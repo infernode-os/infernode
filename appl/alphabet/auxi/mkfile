@@ -1,0 +1,26 @@
+<../../../mkconfig
+
+TARG=\
+	endpoints.dis\
+	endpointsrv.dis\
+	rexecsrv.dis\
+	fsfilter.dis\
+
+SYSMODULES=\
+	alphabet.m\
+	alphabet/endpoints.m\
+	alphabet/reports.m\
+	draw.m\
+	sh.m\
+	string.m\
+	sys.m\
+	alphabet/abc.m\
+	alphabet/abctypes.m\
+	fslib.m\
+
+DISBIN=$ROOT/dis/alphabet
+
+MODULES=
+
+<$ROOT/mkfiles/mkdis
+LIMBOFLAGS=-F $LIMBOFLAGS

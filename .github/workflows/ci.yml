@@ -326,6 +326,13 @@ jobs:
         # path a program names is missing (one missing fails the widget
         # naming it).
         ROOT=. sh tests/host/icons_test.sh
+
+    - name: Check the catalogue of pieces against the manual
+      run: |
+        # docs/PIECES.md and docs/DESIGN-PRINCIPLES.md name manual pages
+        # as name(n); each must exist, every page must have a NAME
+        # section, and a command the catalogue says has no page must
+        # still have none (tools/whatis prints the list).
         ROOT=. sh tests/host/pieces_test.sh
 
     - name: Check what goes on a Raspberry Pi card image

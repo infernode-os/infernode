@@ -94,7 +94,7 @@ name elsewhere. A mount point under `/n` appears when named; one under
 | The job | The piece |
 |---|---|
 | A camera as a feed of frames | camsrv(4); shown, wm-camera(1) |
-| A clip, or a host decoder's output, as the same feed | `vid9p` (*no page*; `appl/cmd/vid9p.b`) |
+| A clip, or a host decoder's output, as the same feed | vid9p(4) |
 | One frame as a picture | `read -o offset n < feed/frame`, then i420(1), which shows how the offset is found (offset 0 is a camera's first frame only) |
 | A picture as PNG or JPEG | topng(1) (`tojpg -q`) |
 | A feed between machines at a fraction of the bytes | videnc(1) (`videnc` beside the feed, `vidjpeg` at the viewer) |

@@ -97,7 +97,7 @@ subagent.dis: subagent.b subagent.m tool.m $MODDIR/agentlib.m $MODDIR/auditprov.
 veltrosrv.dis: veltrosrv.b veltrosrv.m $MODDIR/agentlib.m $MODDIR/arg.m $MODDIR/audit.m $MODDIR/auditprov.m $MODDIR/draw.m $MODDIR/nsconstruct.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw veltrosrv.b
 
-mc9p.dis: mc9p.b $MODDIR/arg.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m $MODDIR/tls.m
+mc9p.dis: mc9p.b $MODDIR/arg.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m $MODDIR/tls.m
 	limbo $LIMBOFLAGS -gw mc9p.b
 
 speech9p.dis: speech9p.b $MODDIR/arg.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m

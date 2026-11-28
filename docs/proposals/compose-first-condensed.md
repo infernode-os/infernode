@@ -1,7 +1,7 @@
 # Proposal: the composition guidance, condensed
 
 Status: adopted. The skill of section 1 is the tree's
-`compose-first` skill, the casebook of section 2 is
+`compose-first` skill, the casebook of section 4 is
 `docs/COMPOSITION-CASES.md`, and the two sections of
 `docs/DESIGN-PRINCIPLES.md` were rewritten as section 3 describes,
 though to about 460 lines, not 150: what a composition trusts and what

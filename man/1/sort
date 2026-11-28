@@ -1,33 +1,190 @@
 .TH SORT 1
 .SH NAME
-sort \- sort file
+sort \- sort and merge lines
 .SH SYNOPSIS
 .B sort
 [
-.B -nr
+.B -cmubdfinrgMw
 ] [
-.I file
+.BI -t c
+] [
+.BI -k " pos1\fR[\fP,pos2\fR]"
+] ... [
+.BI + pos1
+[
+.BI - pos2
+] ] ... [
+.BI -o " output"
+] [
+.I file ...
 ]
 .SH DESCRIPTION
 .I Sort
-sorts the lines of
-.I file
-(default: standard input)
-and writes the sorted output to
-standard output.
+sorts the lines of the
+.I files
+together (default: standard input, also named
+.BR - )
+and writes them to the standard output.
+A last line with no newline is given one.
 .PP
-Whole lines are sorted into increasing order, using lexicographic ordering of Unicode characters
-by default.
-The sort is stable, so that lines that compare equal will appear in the output
-in the same order as in the original file.
-The sort order is affected by the following options:
+Lines are compared by their keys, in the order the keys are given;
+with no key the whole line is the key.
+Keys are compared as strings of Unicode characters unless a flag says
+otherwise.
+The sort is stable: lines whose keys are all equal keep the order in
+which they were read.
+.PP
+These flags apply to every key that has no flags of its own:
+.TP
+.B -b
+Leading blanks of a field (or, with no key, of the line) are not part
+of it.
+.TP
+.B -d
+Only letters, digits, blanks and characters past ASCII are compared
+(dictionary order).
+.TP
+.B -f
+Upper and lower case compare alike.
+.TP
+.B -i
+Control characters are not compared.
+.TP
+.B -w
+Blanks and tabs are not compared.
 .TP
 .B -n
-Each line is assumed to have an initial numeric string representing an integer,
-with optional plus or minus sign, and the lines
-are sorted by those numeric values into increasing order.
+The key is a number: leading blanks, an optional sign, digits with an
+optional point.
+A key with no number is 0.
+.TP
+.B -g
+As
+.BR -n ,
+and the number may have an exponent
+.RB ( 1e3 ).
+.TP
+.B -M
+The key's first three letters are a month,
+.B jan
+to
+.B dec
+in either case; anything else is before January.
 .TP
 .B -r
-Reverses the sense of comparisons.
+Reverse the sense of the comparison.
+.PP
+The other options:
+.TP
+.BI -t c
+Fields are separated by the character
+.IR c ;
+each occurrence of it ends one.
+By default a field is a run of blanks and what follows it up to the
+next blank, so its leading blanks are part of it.
+.TP
+.BI -k " pos1\fR[\fP,pos2\fR]"
+A key from
+.I pos1
+to
+.I pos2
+(default: the end of the line).
+A position is
+.IR f [ .c ][ flags ]:
+character
+.I c
+(default 1) of field
+.IR f ,
+both counted from 1.
+In
+.IR pos2 ,
+a
+.I c
+of 0, or none, is the end of field
+.IR f .
+The
+.I flags
+are any of
+.BR bdfinrgMw ,
+and give the key its own; a
+.B b
+applies to the position it follows.
+.TP
+.BI + pos1 " \fR[\fP-" pos2 \fR]\fP
+The old form of a key, counted from 0:
+.BI + f . c
+is
+.BI -k " f+1.c+1"\fR,
+and
+.BI - f . c
+ends the key before character
+.I c
+of field
+.I f
+(a
+.I c
+of 0, or none, is the end of the field before).
+.TP
+.B -u
+Write only the first of a run of lines whose keys are equal.
+.TP
+.B -c
+Write nothing: check that the input is sorted (with
+.BR -u ,
+that no two lines are equal) and fail if not, naming the first line
+out of order.
+.TP
+.B -m
+Accepted for Plan 9's merge of sorted files; the files are sorted,
+with the same result.
+.TP
+.BI -o " output"
+Write to
+.I output
+instead, made once all the input has been read, so it may be one of
+the
+.IR files .
+.TP
+.BI -T " dir"
+Accepted and ignored: no temporary files are made.
+.SH EXAMPLES
+Lines by their second field, as numbers, largest first:
+.IP
+.EX
+sort -k2,2nr scores
+.EE
+.PP
+Records of the form
+.IB name : count : month
+by month, then by count:
+.IP
+.EX
+sort -t: -k3,3M -k2,2n records
+.EE
+.PP
+Distinct words, most frequent first:
+.IP
+.EX
+tr -cs a-zA-Z '\e012' < text | sort | uniq -c | sort -nr
+.EE
+.SH SOURCE
+.B /appl/cmd/sort.b
+.SH SEE ALSO
+.IR esort (1),
+.IR uniq (1),
+.IR comm (1),
+.IR tsort (1)
+.SH DIAGNOSTICS
+A file that cannot be opened, a bad key and, with
+.BR -c ,
+a line out of order are reported, and the exit status is the
+message.
 .SH BUGS
-The entire file is read into memory to be sorted.
+The input is held in memory to be sorted;
+.IR esort (1)
+does not hold it.
+.PP
+Plan 9's
+.I sort
+orders lines with equal keys by the whole line; this one keeps them in
+their input order.

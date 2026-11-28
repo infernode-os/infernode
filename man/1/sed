@@ -56,8 +56,8 @@ in order; then the pattern space is printed with a newline (unless
 .BR -n )
 and the next line is read.
 .PP
-Commands are separated by newlines or semicolons; a semicolon follows
-its command with no blank between.
+Commands are separated by newlines or semicolons, with or without
+blanks.
 A line beginning
 .B #
 is a comment.
@@ -73,7 +73,7 @@ A command has the form
 An address is a decimal line number, counted through all the files
 together;
 .BR $ ,
-the last line; or
+the last line of the last file; or
 .BI / regexp /\fR,
 a line the regular expression matches.
 With no address a command applies to every line; with one, to the
@@ -106,17 +106,20 @@ and no back-references within an expression.
 .B \en
 in an expression matches a newline in the pattern space.
 The empty expression
-.B //
-as an address stands for the last expression compiled.
+.BR // ,
+as an address or in
+.BR s ,
+stands for the last expression compiled.
 .PP
 The functions, with the most addresses each takes:
 .TP
 .RB (1) a\e
-Print the text on the script's next line after the pattern space,
-before the next line is read.
+Print the text on the script's following lines after the pattern
+space, before the next line is read.
 Nothing may follow the
 .B a\e
-on its own line.
+on its own line; the text goes on while its lines end in a backslash,
+and a backslash in it quotes the next character, so neither is printed.
 .TP
 .RB (2) b " \fIlabel\fP"
 Branch to the
@@ -125,8 +128,11 @@ command bearing
 .IR label ;
 with no label, or none that matches, to the end of the script.
 .TP
-.RB (1) c\e
-Delete the pattern space and print the text on the script's next line.
+.RB (2) c\e
+Delete the pattern space and print the text, as
+.B a\e
+takes it: for each line with no address or one, and at the end of a
+range with two.
 .TP
 .RB (2) d
 Delete the pattern space and start on the next line.
@@ -140,16 +146,18 @@ again on what is left; with no newline, as
 Replace the pattern space by the hold space.
 .TP
 .RB (2) G
-Append the hold space to the pattern space.
+Append a newline and the hold space to the pattern space.
 .TP
 .RB (2) h
 Replace the hold space by the pattern space.
 .TP
 .RB (2) H
-Append the pattern space to the hold space.
+Append a newline and the pattern space to the hold space.
 .TP
 .RB (1) i\e
-Print the text on the script's next line now, before the pattern space.
+Print the text, as
+.B a\e
+takes it, now, before the pattern space.
 .TP
 .RB (2) l
 Print the pattern space with each character outside printable ASCII as
@@ -201,12 +209,14 @@ a digit from 1 to 9) is the text the
 .IR n th
 parenthesized part of the expression matched,
 .B \e0
-is the whole match,
+and
+.B &
+are the whole match,
 .B \en
 is a newline, and a backslash before any other character gives that
-character.
-.B &
-is an ordinary character.
+character
+.RB ( \e&
+is an ampersand).
 The
 .I flags
 are zero or more of the following, in this order:
@@ -239,7 +249,10 @@ command has made a replacement since the line was read or the last
 .RB (2) w " \fIfile\fP"
 Write the pattern space to
 .IR file ,
-which is opened when the script is read.
+which is made empty when the script is read.
+Every
+.B w
+of one name writes to the one file.
 .TP
 .RB (2) x
 Exchange the pattern and hold spaces.
@@ -284,16 +297,10 @@ echo 'state=playing frames=276 fps=30' |
 	sed -n 's/.* frames=([0-9]+) .*/\e1/p'
 .EE
 .PP
-Put each match in brackets
-.RB ( \e0 ,
-where Unix
-.I sed
-has
-.BR & ),
-and swap two words:
+Put each match in brackets, and swap two words:
 .IP
 .EX
-echo alpha beta | sed 's/[a-z]+/[\e0]/g'
+echo alpha beta | sed 's/[a-z]+/[&]/g'
 echo alpha beta | sed 's/([a-z]+) ([a-z]+)/\e2 \e1/'
 .EE
 .PP
@@ -336,16 +343,12 @@ file that is missing, stops
 .I sed
 where it is.
 .SH BUGS
-This is a partial transliteration of Plan 9's
-.IR sed ;
-habits from Unix go wrong in these places.
+This is a transliteration of Plan 9's
+.IR sed ,
+not of Unix's; these Unix habits go wrong.
 .PP
-.B &
-in a replacement is not the match
-.RB ( \e0
-is), and
 .B \et
-is the letter t: type the tab.
+in a replacement is the letter t: type the tab.
 .PP
 There is no
 .BR -i ,
@@ -362,37 +365,11 @@ flag, no address
 and no
 .IB addr ,+ n\fR.
 .PP
-.B a\e
-and
+.BR a\e ,
 .B i\e
-need their text on the following line (there is no one-line form), and
-when the text is several lines the backslashes that continue it are
-printed.
-.B c
-takes one address, and prints nothing when that address is
-.B $
-or absent.
-.PP
-.B G
 and
-.B H
-append with no newline between.
-.PP
-.B s//x/
-with an empty expression replaces nothing.
-.PP
-With several input files
-.B $
-selects the last line of the first file and every line after it.
-.PP
-A blank before a semicolon, or after
-.BR s 's
-flags, is an error
-.RB ( "leftover junk" ).
-A semicolon between two addresses separates them as a comma does.
-.PP
-.B w
-files are not truncated: a shorter result leaves the old tail.
+.B c\e
+need their text on the following line: there is no one-line form.
 .PP
 Input that does not end in a newline is given one.
 An option

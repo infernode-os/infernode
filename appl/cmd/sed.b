@@ -201,7 +201,7 @@ nextline:
 			None =>
 				ad2 = ref Addr.None();
 			* =>
-				if (s != "" && (s[0] == ',' || s[0] == ';')) {
+				if (s != "" && s[0] == ',') {
 					(s, ad2) = address(s[1:]);
 				}
 				else {
@@ -222,7 +222,7 @@ nextline:
 
 			# mop up commands that got two addresses but only want one.
 			case c {
-				'a' or 'c' or 'q' or '=' or 'i' =>
+				'a' or 'q' or 'i' or 'r' =>
 					if (tagof ad2 != tagof Addr.None)
 						fatal(sys->sprint("only one address allowed:  '%s'",
 						      linebuf));
@@ -237,21 +237,21 @@ nextline:
 					s = s[1:];
 				if (s == "" || s[0] != '\n')
 					fatal("unexpected characters in a command: " + s);
-				rep = ref Sedcom.A (ad1, ad2, negfl, 0, s[1:]);
+				rep = ref Sedcom.A (ad1, ad2, negfl, 0, unescape(s[1:]));
 				s = "";
 			'c' =>
 				if (s != "" && s[0] == '\\')
 					s = s[1:];
 				if (s == "" || s[0] != '\n')
 					fatal("unexpected characters in c command: " + s);
-				rep = ref Sedcom.C (ad1, ad2, negfl, 0, s[1:]);
+				rep = ref Sedcom.C (ad1, ad2, negfl, 0, unescape(s[1:]));
 				s = "";
 			'i' =>
 				if (s != "" && s[0] == '\\')
 					s = s[1:];
 				if (s == "" || s[0] != '\n')
 					fatal("unexpected characters in i command: " + s);
-				rep = ref Sedcom.I (ad1, ad2, negfl, 0, s[1:]);
+				rep = ref Sedcom.I (ad1, ad2, negfl, 0, unescape(s[1:]));
 				s = "";
 			'r' =>
 				s = str->drop(s, " \t");
@@ -262,13 +262,7 @@ nextline:
 					s = str->drop(s, " \t");
 				if (s == "")
 					fatal("no filename in w command: " + linebuf);
-				bo := bufio->open(s, bufio->OWRITE);
-				if (bo == nil)
-					bo = bufio->create(s, bufio->OWRITE, 8r666);
-				if (bo == nil)
-					fatal(sys->sprint("can't create output file: '%s'", s));
-				bufioflush = bo :: bufioflush;
-				rep = ref Sedcom.W (ad1, ad2, negfl, 0, bo);
+				rep = ref Sedcom.W (ad1, ad2, negfl, 0, wfile(s));
 				s = "";
 				
 			'd' =>
@@ -326,6 +320,10 @@ nextline:
 				seof := s[0:1];
 				re: Re;
 				(re, s) = recomp(s);
+				if (re == nil)
+					re = lastregex;
+				if (re == nil)
+					fatal("first regular expression may not be null: " + linebuf);
 				rhs: string;
 				(s, rhs) = compsub(seof + s);
 
@@ -352,12 +350,7 @@ nextline:
 						s = str->drop(s, " \t");
 					if (s == "")
 						fatal("no filename in s with w: " + linebuf);
-					b = bufio->open(s, bufio->OWRITE);
-					if (b == nil)
-						b = bufio->create(s, bufio->OWRITE, 8r666);
-					if (b == nil)
-						fatal(sys->sprint("can't create output file: '%s'", s));
-					bufioflush = b :: bufioflush;
+					b = wfile(s);
 					s = "";
 				}
 				rep = ref Sedcom.S (ad1, ad2, negfl, 0, gfl, pfl, re, b, rhs);
@@ -398,12 +391,41 @@ nextline:
 			}
 
 			l = rep :: l;
+			if (s != nil)
+				s = str->drop(s, " \t");
 		} while (s != nil && str->in(s[0], ";{}"));
 
-		if (s != nil)
+		if (s != nil && s[0] != '#')
 			fatal("leftover junk: " + s);
 	}
 	return l;
+}
+
+wfiles: list of (string, ref Iobuf);
+
+wfile(name: string): ref Iobuf
+{
+	for (l := wfiles; l != nil; l = tl l)
+		if ((hd l).t0 == name)
+			return (hd l).t1;
+	b := bufio->create(name, bufio->OWRITE, 8r666);
+	if (b == nil)
+		fatal(sys->sprint("can't create output file: '%s': %r", name));
+	wfiles = (name, b) :: wfiles;
+	bufioflush = b :: bufioflush;
+	return b;
+}
+
+# text of a, i and c: \ newline is a newline, \c is c
+unescape(t: string): string
+{
+	r := "";
+	for (i := 0; i < len t; i++) {
+		if (t[i] == '\\' && i+1 < len t)
+			i++;
+		r[len r] = t[i];
+	}
+	return r;
 }
 
 findlabel(lab: string) : bool
@@ -454,7 +476,7 @@ Sedcom.command(c: self ref Sedcom)
 		appendlist = c :: appendlist;
 	C =>
 		delflag++;
-		if (c.active == 1)
+		if (tagof c.ad2 == tagof Addr.None || c.active == 0)
 			fout.puts(x.text + "\n");
 	I =>
 		fout.puts(x.text + "\n");
@@ -463,11 +485,11 @@ Sedcom.command(c: self ref Sedcom)
 	G =>
 		patsp = holdsp;
 	CG =>
-		patsp += holdsp;
+		patsp += "\n" + holdsp;
 	H =>
 		holdsp = patsp;
 	CH =>
-		holdsp += patsp;
+		holdsp += "\n" + patsp;
 	X =>
 		(holdsp, patsp) = (patsp, holdsp);
 	Y =>
@@ -823,17 +845,22 @@ substitute(c: ref Sedcom.S, s: string) : (bool, string)
 		(l, r) := m[0];
 		rep := "";
 		for (i := 0; i < len c.rhs; i++){
-			if (c.rhs[i] != '\\' )
-				rep[len rep] = c.rhs[i];
-			else {
+			if (c.rhs[i] != '\\' || i+1 == len c.rhs){
+				if (c.rhs[i] == '&')
+					rep += s[l: r];
+				else
+					rep[len rep] = c.rhs[i];
+			}else {
 				i++;
 				case c.rhs[i] {
 				'0' to '9' =>
 					n := c.rhs[i] - '0';
 					# elide if too big
+					# a group that matched nothing is -1: no text
 					if (n < len m) {
 						(beg, end) := m[n];
-						rep += s[beg:end];
+						if (beg >= 0 && end >= beg)
+							rep += s[beg:end];
 					}
 				'n' =>
 					rep[len rep] = '\n';
@@ -866,16 +893,14 @@ gline() : (string, int)
 		for (; c != bufio->EOF; c = infile.getc()) {
 			if (c == '\n') {
 				if ((peekc = infile.getc()) == bufio->EOF)
-					if (fhead == 0)
-						dolflag = 1;
+					dolflag = atend();
 				return (s, 1);
 			}
 			s[len s] = c;
 		}
 		if (len s != 0) {
 			peekc = bufio->EOF;
-			if (fhead == 0)
-				dolflag = 1;
+			dolflag = atend();
 			return (s, 1);
 		}
 		peekc = 0;
@@ -883,6 +908,19 @@ gline() : (string, int)
 	} while (opendatafile() > 0);
 	infile = nil;
 	return (nil, -1);
+}
+
+# the current file is at its end: whether every file after it is empty.
+# The next with something in it is opened, its first character in peekc.
+atend(): int
+{
+	while (files != nil) {
+		opendatafile();
+		if ((peekc = infile.getc()) != bufio->EOF)
+			return 0;
+	}
+	peekc = bufio->EOF;
+	return 1;
 }
 
 opendatafile() : int

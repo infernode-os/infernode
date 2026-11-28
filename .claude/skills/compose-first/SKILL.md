@@ -152,8 +152,10 @@ record formatted and parsed. Where a path is crossed for every frame,
 sample or pixel, or has a deadline, fuse it:
 
 - per pixel or sample: one loop (`$Bayer->merge` is one pass, in C);
-- per frame or block: a module call in one process (vidplay9p calling
-  `remap` and `layers`), never a pipe between programs;
+- per frame or block: a module call, or threads joined by channels, in
+  one process (vidplay9p calling `remap` and `layers`), never a pipe
+  between programs: a channel is 0.35 µs, a pipe or any 9P round trip
+  10 to 30;
 - per stream or session: files and pipes, as everywhere else.
 
 Fuse inside, compose outside: keep the file interface others already
@@ -162,9 +164,12 @@ source lets a slow reader skip (numbered frames, the newest, skips
 counted), not hold it back. The burden is a number: the rate or
 deadline, and a measurement of the composed version or arithmetic that
 settles it; "it would be faster" is not one, and most code is not on a
-hot path. `tools/boundary-bench` prints what each boundary costs on this
-machine (docs/BENCHMARKS.md, "What a boundary costs"): message size
-matters more than the kind of boundary. Try the cheaper repairs first (more reads in flight, an
+hot path. docs/BENCHMARKS.md, "What a boundary costs", has the figures
+(`tools/boundary-bench` makes them here): a pipe, a file and a 9P server
+cost the same, so choose among them by shape; a link is eight local
+round trips and an open ten reads, so hold files open and keep reads in
+flight; a larger message buys throughput with delay and memory;
+encryption costs bulk, not small messages. Try the cheaper repairs first (more reads in flight, an
 encoder beside the feed, `-c1`). Say which boundary went and what can no
 longer be put there; a close call is the user's.
 

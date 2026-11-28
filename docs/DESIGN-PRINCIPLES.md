@@ -629,10 +629,11 @@ is to cut at the rate of the data:
   raw frame in a single pass, in C, because separate passes over
   every frame do not keep up at video rates. Nobody should cut
   it into six filters.
-- *For each frame or block: a call, in one process.* vidplay9p
-  converts and draws a frame and lays its layers over it by
-  calling modules (`remap`, `layers`), not by piping frames
-  between programs. A module is composition that costs a
+- *For each frame or block: a call or a channel, in one
+  process.* vidplay9p converts and draws a frame and lays its
+  layers over it by calling modules (`remap`, `layers`), not by
+  piping frames between programs. Where the stages should run at
+  once, they are threads joined by channels. A module is composition that costs a
   function call, which is why "the reusable half is a module"
   matters most exactly where pipes are too slow.
 - *For each stream or session: files and pipes.* What is opened
@@ -654,19 +655,35 @@ camera. Frames are numbered, a reader may ask for the newest,
 and what was skipped is counted (camsrv(4), visionfs(4)'s
 `skipped=`).
 
-The arithmetic has figures to start from. `tools/boundary-bench`
-measures, on the machine it is run on, what each kind of
-boundary costs (a pipe, a 9P mount on a pipe, 9P over TCP plain
-and encrypted, a turn of a shell loop), and
-[BENCHMARKS.md](BENCHMARKS.md), "What a boundary costs", has a
-run of it and how to read it. Three things it shows carry to any
-machine: a message costs about the same whatever its size, so
-the size of the messages matters more than the kind of boundary;
-encryption costs less than a small message size does; and
-between machines the link's round trip is the cost, which is why
-reads are kept in flight. The table tells you whether a design
-is worth building and which knob to turn. It does not replace
-measuring the thing built against its own requirement.
+The arithmetic has figures to start from:
+[BENCHMARKS.md](BENCHMARKS.md), "What a boundary costs", has them
+measured on a board and hosted, and `tools/boundary-bench` makes
+the hosted ones again on any machine. What they say:
+
+- On one machine there are three prices. A channel inside a
+  program is a third of a microsecond; a system call, two;
+  anything between two processes (a pipe, a `file2chan` file, 9P
+  to any server, on this core or another) ten to thirty. So a
+  pipe, a file and a file server are chosen by shape, never by
+  speed, and serving files costs nothing extra. The one choice
+  that is about speed is whether to cross a process at all.
+- That is why the per-frame rung above is a call or a channel.
+  Threads joined by channels are a pipeline at a fortieth of a
+  pipe's price, and still pieces: each a function that reads one
+  channel and writes another.
+- A link costs about eight local round trips and an open about
+  ten reads, so across machines count round trips: hold files
+  open, read at offsets, keep reads in flight.
+- Larger messages buy throughput and are paid for in delay,
+  memory and the connection held ("What a larger message
+  costs"): a stream is sized by the delay its consumer can
+  stand, not by what goes fastest.
+- Encryption is paid by the byte. It takes a quarter off small
+  messages and two thirds off bulk on a board.
+
+The figures tell you whether a design is worth building and
+which repair to try first. They do not replace measuring the
+thing built against its own requirement.
 
 The burden is a number. Fusing is justified by the requirement
 (the rate, the deadline, the machine) and either a measurement

@@ -132,17 +132,53 @@ Limbo JIT reaches 69% of unoptimized C throughput on the Jetson — closer to na
 
 ## What a boundary costs
 
-Composing puts boundaries between pieces: a pipe, a mount, a
+Composing puts boundaries between pieces: a channel, a pipe, a mount, a
 connection. "When speed decides" in
 [DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md) asks for arithmetic before
 pieces are fused or a composition is given up, and these are the
-figures to do it with. `tools/boundary-bench` moves a file through each
-kind of boundary in one hosted emulator and prints them for the machine
-it runs on.
+figures to do it with.
 
-One run: a 4-core x86-64 cloud VM, Linux, hosted, JIT on, 2026-11-28.
-64 MB of random bytes; `cat` reads and writes 8K at a time, so the
-first six rows are 8192 messages each.
+### On a board: Raspberry Pi 5, native kernel
+
+Microseconds for one round trip (a request and its answer), the least
+of three runs, measured on the board, 2026-11-28. The second column is
+the same crossing between two Dis virtual machines, each on a core of
+its own (`vm(1)`).
+
+| Crossing | Same VM | VM 0 to VM 1 |
+|---|---|---|
+| A Limbo channel | 0.35 | |
+| A system call (a write to `/dev/null`, a read of a kernel device's file) | 2.1 to 2.2 | |
+| Spawn a thread and hear it exit | 3.9 | |
+| A pipe | 15.0 | 22.5 |
+| A `file2chan` read | 11.5 | 11.8 |
+| 9P to a Limbo server (`styxservers`) | 22.3 | 19.0 |
+| 9P to the kernel's `export`, over a pipe | 11.0 | |
+| 9P to `export`, over TCP on the loopback | 20.6 | |
+| 9P to `/tmp` (the memfs server) | 32.3 | |
+| Load a module already loaded | 14.0 | |
+| Load a module nothing else holds | 36.3 | |
+| Run a command | 83.8 | 258.5 (started in VM 1) |
+
+Bulk through a pipe: 0.75 to 1.6 GB/s.
+
+9P to the same board, from itself and from a mini PC on its LAN (the
+mini PC's ping to the board: 0.21 ms at best, 0.32 ms on average):
+
+| | A read | Open, read, close | Bulk write, one writer |
+|---|---|---|---|
+| Pi 5 loopback, plain | 20.8 µs | 217 µs | 278 MB/s |
+| Pi 5 loopback, AES-256-GCM | 26.0 µs | 247 µs | 96 MB/s |
+| Mini PC to Pi 5 over the LAN, plain | 158 µs | 1350 µs | 31 MB/s |
+| Mini PC to Pi 5 over the LAN, AES-256-GCM | 171 µs | 1444 µs | 11 MB/s |
+
+### Hosted: `tools/boundary-bench`
+
+`tools/boundary-bench` moves a file through each kind of boundary in
+one hosted emulator and prints the figures for the machine it runs on.
+One run: a 4-core x86-64 cloud VM, Linux, JIT on, 2026-11-28. 64 MB of
+random bytes; `cat` reads and writes 8K at a time, so the first six
+rows are 8192 messages each.
 
 | Boundary | 64 MB | MB/s | One message more than no boundary |
 |---|---|---|---|
@@ -163,55 +199,113 @@ A reader that asks for messages as large as the mount allows
 | 9P, TCP loopback, AES-256-GCM | 8K | 0.89 s | 72 |
 | 9P, TCP loopback, AES-256-GCM | 31K (the most an encrypted mount agrees to) | 0.30 s | 211 |
 
-A small request and its answer (a stat of the file): 423 µs plain,
-640 µs encrypted. A turn of a shell loop that starts one command:
-0.6 ms. A shell loop that does real work for each record, parsing it
-with the shell's string functions: about 3 ms a record (5000 records
-in 16 s).
+A turn of a shell loop that starts one command: 0.6 ms. A shell loop
+that does real work for each record, parsing it with the shell's string
+functions: about 3 ms a record (5000 records in 16 s).
 
-What to take from it, on any machine:
+### What to take from it
 
-- **A message costs about the same whatever is in it.** A pipe is
-  tens of microseconds a write, a 9P read and reply about seventy,
-  whether it carries 64 bytes or 64K. So the size of the messages
-  decides the throughput far more than the kind of boundary does: the
-  same loopback mount is 121 MB/s at 8K and 762 MB/s at 64K. Before
-  giving up a boundary, raise what crosses it at a time.
-- **Encryption is the cheaper cost.** It took a third to a half off
-  the throughput and added about 50 µs a message. A small message size
-  costs several times that.
-- **A mount on a pipe and a mount over the loopback cost the same.**
-  The 9P round trip is the cost, not the transport under it.
+- **There are three prices on one machine, not ten.** Inside a
+  program, a channel is a third of a microsecond. Into the kernel and
+  back is two. Between two processes it is ten to thirty, and it hardly
+  matters how: a pipe, a `file2chan` file, 9P to the kernel or to a
+  Limbo server, over a pipe or over the loopback, in the same virtual
+  machine or on another core. So the choice among a pipe, a file and a
+  file server is not a question of speed. Choose by shape: one reader
+  and one direction, or several readers, control and a late joiner
+  ("Compose in space, in time, and in both").
+- **The question of speed is whether to cross a process at all.** A
+  channel is forty times cheaper than a pipe. Where a path is crossed
+  for every frame or sample, the composition that survives is the one
+  inside a program: modules called, or threads joined by channels,
+  which is Limbo's own pipeline. Spawning a thread is four
+  microseconds.
+- **Serving files costs nothing extra.** A `file2chan` read is cheaper
+  than a pipe's round trip, and a 9P server no dearer. "Serve it as
+  files so others can bind it" is not paid for in speed.
+- **Another core is nearly free for a message.** A pipe is half as dear
+  again across two virtual machines and 9P is no dearer. Starting a
+  command there is three times the price: move work to a core once,
+  not for each item.
+- **A command is 84 microseconds on the board** (0.6 ms a turn of a
+  shell loop hosted, with the shell's own work). A loop that runs a
+  command for each record does ten thousand records a second at the
+  very best, and a few hundred when it parses them in the shell. That
+  is fine for tens of records and wrong for a log.
+- **A link costs eight local round trips.** 158 µs across the LAN
+  against 20.8 on the loopback, and less than a ping: it is the wire
+  and the two stacks, and nothing in 9P will shrink it. What a
+  composition controls is how many round trips it spends.
+- **An open costs ten reads.** Open, read, close is 217 µs where a read
+  is 20.8, and 1.35 ms across the LAN. Hold a file open and read at
+  offsets; a design that has its reader open a file for each item (a
+  file that gives "the newest" at each open) is right for a still and
+  ten times too dear for a stream.
+- **With one request in flight, throughput is the message size over the
+  round trip.** That is why one writer across the LAN gets 31 MB/s on a
+  link that carries four times that. The two repairs are more requests
+  in flight (`parread(2)`) and larger messages; the hosted mount is
+  121 MB/s at 8K and 762 MB/s at 64K.
+- **Encryption is paid by the byte, not by the message.** A small
+  message costs a quarter more encrypted on the loopback and a twelfth
+  more across the LAN, where the link hides it: control files, records
+  and status lose nothing. Bulk is a third of the plain rate, on the
+  loopback and across the LAN alike (278 to 96, 31 to 11 MB/s). A
+  design that must move bulk encrypted on a board should know that
+  before it starts; one that moves records should not think about it.
 - **Do the division for the thing that is periodic.** A 1080p I420
-  frame is 3.1 MB. At this run's 60 MB/s through three pipes it is
-  about 50 ms a frame, against 33 ms at 30 frames a second: the piped
-  player cannot work here, and that is known before it is written. A
-  reading a second through the same three pipes spends a ten-thousandth
-  of its time on them.
-- **A shell loop is for tens of turns.** At a millisecond or three a
-  record it is the wrong tool for a large input; `awk` or a Limbo
-  filter is the next piece.
+  frame is 3.1 MB. Through three hosted pipes at 60 MB/s it is 50 ms a
+  frame against 33 ms at 30 frames a second: the piped player cannot
+  work there, known before it is written. A reading a second through
+  the same pipes spends a ten-thousandth of its time on them.
 
-What it is not:
+### What a larger message costs
 
-- **Not another machine's numbers.** A Pi 4 and an M4 differ by more
-  than these rows differ from each other. Run the tool where the
-  composition will run.
-- **Not two machines.** Across a link, the link's round trip is the
-  cost: a millisecond of it is fourteen of this table's 9P messages.
-  That is why a stream read as files keeps several reads in flight
-  (`parread(2)`), and what `tests/host/ninep_bench.sh label=addr:path`
-  measures against a real far end.
-- **Not two cores.** One emulator runs its Dis processes a thread at a
-  time, so a pipe here never crosses a core. On the native kernel, Dis
-  virtual machines (`vm(1)`) run a core each; nothing here measures a
-  boundary between two of them yet.
-- **Not a substitute for measuring the thing built.** The table says
-  whether a design is worth building and which knob to turn first
-  (message size, reads in flight, an encoder beside the feed). Whether
-  the result meets its requirement is found by running it against that
-  requirement, as `tests/host/ninep_bench.sh -f` does for a feed's
-  frames.
+Raising the message size is the cheapest repair for throughput, and it
+is not free.
+
+- **For anything paced, message size is latency.** A message is not
+  sent until it is full, or is sent short and gains nothing. CD sound
+  is 176 KB a second: a 64K message of it is 370 ms old when it
+  arrives, an 8K one 46 ms, and a mixer that must add under 20 ms
+  works in pieces of 1K. A camera's frame is one message's worth of
+  delay whatever is done. Size the message to the delay the consumer
+  can stand, then count what that leaves for throughput.
+- **A large message holds the connection.** 9P gives each request a
+  tag, not a priority: a small request sent behind a 64K one waits for
+  all of it. On a LAN that is half a millisecond. On a link of 1 MB/s
+  it is 64 ms, and a keystroke or a `ctl` write on the same mount
+  waits that long behind a file copy. Where a mount carries both, keep
+  the size down or give the bulk a mount of its own.
+- **Every request in flight holds a buffer of that size, at both
+  ends.** A server may have a thousand outstanding on a connection
+  (`export`'s limit is 1024). At 8K that is 8 MB at worst; at 64K,
+  64 MB, on a board whose kernel pools are a few hundred. More reads in
+  flight and larger messages multiply.
+- **An encrypted mount stops at about 31K**, the record of the
+  transport under it. Asking for more gets that.
+- **On a link that loses packets, a larger message is lost in larger
+  pieces**, and what waits behind it waits for its retransmission.
+
+So: a file or a clip, read as fast as it will go, wants the largest
+size the mount gives. A stream wants the smallest that keeps up. A
+mount that carries control beside bulk wants them apart.
+
+### What it is not
+
+- **Not another machine's numbers.** The Pi 5's rows and the hosted
+  VM's differ by more than neighbouring rows do. Run the tool where the
+  composition will run; what carries is the order of the rows and their
+  ratios.
+- **Not a wide-area link.** The LAN here answers in a fifth of a
+  millisecond. At 20 ms a round trip, every count of round trips above
+  matters a hundred times more, and nothing else matters at all.
+- **Not a substitute for measuring the thing built.** The tables say
+  whether a design is worth building and which repair to try first
+  (fewer round trips, more in flight, a larger message, an encoder
+  beside the feed, one program). Whether the result meets its
+  requirement is found by running it against that requirement, as
+  `tests/host/ninep_bench.sh -f` does for a feed's frames.
 
 ## Methodology
 

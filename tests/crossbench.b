@@ -133,6 +133,7 @@ openpath: string;
 nsdir: string;
 osfd: ref Sys->FD;
 pmsg: ref Msg;
+vmpids: list of int;	# the roles run started in VM 1, killed at its end
 vmok := 0;
 only := 0;	# run DIR tail: only the command runs and the bulk pipes
 one := array[1] of {byte 'x'};
@@ -204,6 +205,8 @@ usage()
 fatal(s: string)
 {
 	sys->fprint(stderr, "crossbench: %s: %r\n", s);
+	if(dir != nil)		# run's, or a role it spawned here: all of it goes
+		cleanup();
 	raise "fail:error";
 }
 
@@ -241,7 +244,35 @@ vmstart(n: int, args: list of string): int
 	b := array of byte s;
 	if(sys->write(fd, b, len b) != len b)
 		return -1;
+	pb := array[32] of byte;
+	r := sys->pread(fd, pb, len pb, big 0);
+	if(r > 0)
+		return int string pb[0:r];
 	return 0;
+}
+
+# a role in VM 1 that lasts the run: killed when it ends
+vmrole(args: list of string)
+{
+	pid := vmstart(1, args);
+	if(pid > 0)
+		vmpids = pid :: vmpids;
+}
+
+# what run started goes with it: the roles in VM 1 by their pids, and
+# those here with this program's own process group, last
+cleanup()
+{
+	for(; vmpids != nil; vmpids = tl vmpids)
+		writefile(sys->sprint("/prog/%d/ctl", hd vmpids), "kill");
+	writefile(sys->sprint("/prog/%d/ctl", sys->pctl(0, nil)), "killgrp");
+}
+
+writefile(f, s: string)
+{
+	fd := sys->open(f, Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "%s", s);
 }
 
 # n operations of f take at least WINDOW ms; microseconds per operation,
@@ -296,6 +327,7 @@ throughput(name, file: string)
 run(d: string)
 {
 	dir = d;
+	sys->pctl(Sys->NEWPGRP, nil);
 	me = dir + "/crossbench.dis";
 	if(sys->stat(me).t0 < 0)
 		fatal(me + " is not there: run copies itself to other VMs from DIR");
@@ -323,16 +355,20 @@ run(d: string)
 	spawn srvread(dir + "/s", "r0");
 	spawn styxsrv(dir + "/q0/data1");
 	if(vmok){
-		vmstart(1, me :: "pipeecho" :: dir + "/p1/data1" :: nil);
-		vmstart(1, me :: "sink" :: dir + "/b1/data1" :: string BULK :: nil);
-		vmstart(1, me :: "srvread" :: dir + "/s" :: "r1" :: nil);
-		vmstart(1, me :: "styxsrv" :: dir + "/q1/data1" :: nil);
+		vmrole(me :: "pipeecho" :: dir + "/p1/data1" :: nil);
+		vmrole(me :: "sink" :: dir + "/b1/data1" :: string BULK :: nil);
+		vmrole(me :: "srvread" :: dir + "/s" :: "r1" :: nil);
+		vmrole(me :: "styxsrv" :: dir + "/q1/data1" :: nil);
 	}
 	sys->sleep(2000);
 
 	sys->print("crossing                                         min        max\n");
-	if(only)
-		return tail();
+	if(only){
+		tail();
+		sys->print("crossbench: done\n");
+		cleanup();
+		return;
+	}
 
 	c1 = chan of int;
 	c2 = chan of int;
@@ -398,6 +434,8 @@ run(d: string)
 	}
 
 	tail();
+	sys->print("crossbench: done\n");
+	cleanup();
 }
 
 tail()
@@ -428,9 +466,6 @@ tail()
 	throughput("pipe, bulk, same VM", dir + "/b0/data");
 	if(vmok)
 		throughput("pipe, bulk, VM 0 -> VM 1", dir + "/b1/data");
-	sys->print("crossbench: done\n");
-	# the roles in VM 1 go when their pipes close: this program's group
-	# holds the near ends
 }
 
 chanecho()

@@ -1,117 +1,137 @@
 ---
 name: compose-first
-description: Before writing any new program, service, tool, driver, daemon, module or kernel/emulator code in InferNode, or adding a dependency — find out whether existing name spaces, commands and modules already do the job, decide where any new code must run, and surface trade-offs to the user. Use whenever asked to build, add, make, implement or port something new, before any code is written.
+description: Before writing any new program, service, tool, driver, daemon, module or kernel/emulator code in InferNode, adding a feature, option or mode to an existing one, or adding a dependency — sketch the name space the job needs (which machines, which mounts and binds, what exists and what is missing), compose what exists, and write only the missing primitive, where everything else can use it. Use whenever asked to build, add, make, implement, extend or port something, before any code is written.
 ---
 
-# Compose before you write
+# Compose first
 
-The reasoning is in [docs/DESIGN-PRINCIPLES.md](../../../docs/DESIGN-PRINCIPLES.md):
-"Compose before you write", "Where the code runs" and "Dependencies are a
-decision". This is the procedure. Do it before opening an editor.
+Solve the problem by finding the right primitive operations and putting
+them in the right place. Here most primitives already exist, as
+commands, modules, file servers and other machines, and most of the
+work is arranging them. Writing software is right when a primitive is
+missing, and then the job is to add that primitive where everything
+else can use it.
 
-## 0. Start from the requirements
+Do this before writing anything new, and before adding a feature, an
+option or a mode to something that exists.
 
-What has to be true decides what is built; the ladder below is how to
-read the requirements, finding the least new software that meets them.
-The examples illustrate; none is the answer to every request with its
-name.
+## 1. Sketch the name space first
 
-If no requirement is given, or it is unknown, start with the composition
-(cheap, reversible, likely to meet the objective sooner) and say which
-requirement you assumed, so the user can correct it. What costs the user
-(new software, a dependency, the kernel) is still asked first.
+Before deciding what to build, write the name space the user will have
+when the job is done, as ns(1) prints one: `mount` and `bind` lines.
+For each line say which machine it comes from and whether it exists
+now. Then the two or three commands the user will type in it.
 
-## 1. Look before you build
+    mount -k key 'tcp!pi!5640' /mnt/video       # the Pi's camera     have
+    mount -k key 'tcp!jetson!5641' /mnt/vision  # the Jetson's GPU    have
+    bind -a /mnt/vision/1/layer /mnt/video/0/layer   # boxes over it  have
+    ; mpeg/vidplay9p /mnt/video/0
 
-Agents miss compositions because they do not know the pieces exist. Look:
+Read the sketch back:
 
-- `man/1` (commands), `man/4` (file servers), `man/2` and `module/`
-  (modules), `appl/lib/`.
-- "What the system already gives you" in DESIGN-PRINCIPLES.md: audit,
-  provenance, durability under `/usr`, factotum/secstore, the wallet.
-- `ns` in a running system: what is already mounted where.
+- Every line exists: the job is a composition. Run it and show it.
+- A line needs something nobody serves: that is the missing piece,
+  and the only thing to consider writing (step 2).
+- One machine in the sketch: is that the requirement, or habit? See
+  "Other machines", below.
+- Something you were about to make a flag (a host, a key, a place to
+  save, a way to page or select): if it can be a line of the sketch or
+  a stage of a pipeline, it is not a flag.
 
-Then state the job as a name space: what must be reachable, from where,
-under what name.
+### Other machines
 
-## 2. Work down the ladder; stop at the first rung that does the job
+The camera, the GPU, the disks and the display may each be elsewhere,
+and a job built whole on the machine the request arrived at is the
+network's monolith.
 
-1. **Name spaces.** `mount`, `bind`, `export`/`listen`, `import`, `cpu`,
-   `rcmd`, `post`. For example, if the requirement is that connections leave
-   through another InferNode machine, its `/net` mounted and bound over
-   this one's meets it (early in boot for the whole system;
-   `bind '#I' /n/localnet` first, so it can be mounted again over `/net`,
-   by address, if it goes away). A VPN with other requirements may need
-   more. Sound elsewhere is the far end's `/dev` bound in.
-2. **Tools.** Pipelines, the shell's modules (`sh-std`, `sh-regex`,
-   `sh-expr`), `sh-file2chan` for a script that serves a file, the host's
-   programs through `os`. For a simple job the answer is the commands; no
-   new software.
-3. **Modules.** If code is needed, most of it is calls to existing
-   modules (`bufio`, `styxservers`, `nametree`, `imgload`, `layers`,
-   `nmea`, `jpeg`, `keyring`, ...).
-4. **Build the composition, measure it** against the stated requirement
-   (throughput, latency, clients, target machine). For each shortfall:
-   first a better composition (more reads in flight, an encoder beside a
-   feed), and only then the one missing mechanism, served as files so the
-   rest stays composed.
+- Look: `ns`, registry(4), a description the user keeps of their
+  machines.
+- If that does not settle it, ask the user, early and beside the first
+  sketch: what other machines are there, what does each have, and
+  which may this job use? Carry on meanwhile with what does not depend
+  on the answer.
+- Propose, whether or not you know such a machine exists, where a part
+  of the job plainly sits better elsewhere, with the sketch line that
+  would change:
+  - it needs hardware this machine lacks (GPU, camera, radio, screen);
+  - it must go on while this machine sleeps or is closed (a watch, a
+    schedule, a log);
+  - the data is large and already somewhere: take the program to it
+    (`cpu`) or mount it, do not copy it;
+  - two machines want the same state: one copy, mounted;
+  - a key should stay where it is kept: use that machine's factotum.
+- Say what it costs: what the other machine is trusted with, the round
+  trips over the link, and what happens when it is away.
 
-New software needs a composition built or shown impossible, failing a
-stated requirement a better composition cannot meet. "Cleaner as one
-program" and "I didn't know it could" are not reasons.
+These are proposals. Using a machine the user did not name is theirs
+to approve, and when everything the job needs is here, a second
+machine adds only a way to fail.
 
-The real exceptions are few: the host's own processes (in hosted
-InferNode they do not use its `/net`), and a far end that does not speak
-9P. Name the requirement the composition cannot meet; most claimed
-exceptions are a bind made too late or in the wrong name space.
+### Finding the pieces
 
-## 3. If something must be written, decide where it runs
+Find pieces by the job, not by a name you would have to guess:
+`docs/PIECES.md`, `tools/whatis | grep -i word`. The commands have Unix
+names and are not the Unix commands: `docs/UNIX-HABITS.md`.
 
-Safest first:
+## 2. Sort each missing piece
 
-1. **Limbo** — the default; security-relevant logic, anything that must
-   run native and on phones, small open protocols. Measure under `-c1`
-   before calling it slow.
-2. **A host service over 9P**, local or remote — host hardware, large
-   foreign libraries, vendor SDKs, heavy compute (llmsrv's backends,
-   `tools/trtsrv`). The InferNode side is an adapter: a mount, the file
-   contract, a man page. Treat it as an untrusted 9P server:
-   authenticated mount, narrow grants, answers validated.
-3. **A builtin module in C** — a measured hot loop that must run where
-   there is no host. It runs with the kernel's authority; every argument
-   hostile, edges tested.
-4. **A kernel or emulator device** — last resort: hardware, or a platform
-   API only the emulator's process can call. Drivers in Limbo first. An
-   emulator device is kernel code; binding in a local host service beats
-   building one in.
+1. Existing tools do it. Compose them. If it will be used again, keep
+   it under a name, as a command like any other.
+2. It is a variation on a job some program already has. It is an
+   option of that program.
+3. It is a new function. Write it, as general as it can be, doing the
+   common thing by default, and cooperating with the rest.
 
-## 4. Dependencies: ask, never decide
+Three questions decide between them:
 
-Any new third-party library, crate or package, in the tree or in a host
-service kept in the tree, is the maintainer's decision. Stop and ask
-(an outside contributor opens an issue first) with: the alternatives
-tried (composition, existing module, out-of-tree host service, rewrite),
-whether it ships or is linked into emu or the kernel, how it is pinned
-(exact version plus lock file or hash), and why it is worth the risk
-(maintenance, use, history, reach, removal). A tested rewrite against
-the original's answers is often the safer choice. Never port GPL code.
+- Can you name what the system lacks in a sentence, and say where you
+  looked? ("Nothing in man/1, man/4 or module/ decodes CBOR.") If not,
+  it is 1 or 2.
+- Is it environmental or functional? What every program would want
+  (reaching a machine, a key, encryption, selecting, sorting, saving,
+  showing) belongs in the name space or the pipeline, once, for all of
+  them. What only this job does belongs in the program.
+- Does the requirement hold a guarantee a script cannot give: a
+  deadline, all-or-nothing, surviving a restart, bytes from a
+  stranger? Then it is 3, whatever a script could approximate.
 
-## 5. Surface the trade-offs
+It depends on the problem. A program per function is as wrong as one
+program for everything: cut where a second use can be named.
+`docs/COMPOSITION-CASES.md` has these decisions made, with what was
+weighed: read the two or three nearest your job before deciding.
 
-Decide what the rules settle (`/mnt` vs `/n`, text not JSON). Do not
-decide tensions: whether a shortfall justifies new code, whether an
-exception holds, host service vs builtin module (isolation vs
-portability), any dependency. Put them to the user: the options, what
-each costs, your recommendation.
+## 3. What a new piece looks like
 
-## 6. Then, and only then
+Write its manual page first. If the NAME line needs "and", or the
+EXAMPLES cannot show it beside programs it was not written for, the
+cut is wrong.
 
-- Rungs 1–3: show the commands. No proposal needed.
-- Either way, explain what you did in the guidance's terms: what was
-  composed, the requirement it meets (stated or assumed), what it does not
-  cover, and the section of DESIGN-PRINCIPLES.md that explains it. A few
-  lines, so a user new to InferNode learns how it works; not a lecture.
-- New software: a proposal issue (`.github/ISSUE_TEMPLATE/service_proposal.md`)
-  starting with the composition tried and where it fell short, then the
-  namespace sketch. For a 9P server, continue with the `ninep-server`
-  skill; for emulator C, `emu-dev`.
+- A command: one job; the files named, or standard input; the data
+  alone on standard output; text the next program reads.
+- The part a second program would want: a module, with its own test.
+- State, control, several readers, or another machine: a file server
+  (`ninep-server` skill), its tree sketched as step 1 sketched the
+  whole.
+- In Limbo. A host service, C in the VM, or the kernel only for a
+  stated reason (docs/DESIGN-PRINCIPLES.md, "Where the code runs"). A
+  third-party dependency is the user's decision.
+
+Crossing a process costs ten to thirty microseconds however it is done
+(docs/BENCHMARKS.md), so a pipe, a file and a server are chosen by
+shape, not speed. What runs for every frame or sample stays in one
+process, as calls or channels, behind the same files.
+
+## 4. Answer in stages
+
+Now: the composition that works today. Next: the small piece that
+would make it better. Only if: what would justify more, as a number.
+
+## 5. Show it
+
+The sketch. What you ran, with its output, or the words "not run".
+What it trusts: what is imported and from whom, what is exported and to
+whom, anything run on the host. What it does not cover.
+
+Decide what is cheap to undo and say what you assumed. Ask first only
+for what costs: new software, a dependency, the kernel, a bind in boot,
+an export, another machine put to use.

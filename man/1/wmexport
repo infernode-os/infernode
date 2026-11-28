@@ -1,0 +1,158 @@
+.TH WMEXPORT 1
+.SH NAME
+wmexport, wmimport \- a window manager as files, and a command run in a window got through them
+.SH SYNOPSIS
+.B mount {wmexport}
+.I dir
+.PP
+.B wmimport
+[
+.BI -d " devdir"
+] [
+.BI -w " dir"
+]
+.I cmd
+[
+.I arg ...
+]
+.SH DESCRIPTION
+The two are the ends of one thing: a program on one machine given a
+window by the window manager of another, with nothing between them but
+files.
+.PP
+.I Wmexport
+serves, as 9P on its standard input, the window manager it was started
+under.
+It must be started by a program that has one (a shell in a window of
+.IR wm (1)),
+and takes no arguments.
+The tree:
+.TF n/keyboard
+.PD
+.TP
+.B clone
+Opening it makes a new client of the window manager.
+The open file is then that client's
+.BR wmctl ,
+and its first read gives the client's number
+.IR n .
+.TP
+.IB n /wmctl
+Written, a request to the window manager, in the words of
+.IR wm (1)'s
+control interface
+.RB ( !reshape ,
+.BR raise ,
+.B delete
+and the rest).
+Read (after the first read), the window manager's next message for this
+client, waiting for one.
+Closing the file opened from
+.B clone
+ends the client.
+.TP
+.IB n /winname
+The name of the client's window image, once a request beginning
+.B !
+has made it one.
+The image is not served: it has that name on the display, and a
+process that has the same display finds it there.
+.TP
+.IB n /pointer
+Opening it asks the window manager for the client's mouse.
+Each read waits for one event and gives it as
+.B m
+and four decimal numbers, each 11 characters wide and followed by a
+blank: x, y, buttons and time in milliseconds.
+.TP
+.IB n /keyboard
+Opening it asks for the client's keyboard.
+Each read waits for one character and gives it, in UTF-8.
+.PP
+.I Wmimport
+is the other end.
+It takes
+.I dir
+(default
+.BR /mnt/wm )
+to be such a tree, makes a display of the draw device in
+.I devdir
+(default
+.BR /dev ),
+and runs
+.I cmd
+with its arguments, as
+.IR sh (1)
+would, with a draw context made of the two.
+A window program run so asks for its window in the usual way
+.RI ( wmlib (2))
+and gets one from the exporting window manager.
+.I Devdir
+must hold the draw device of the screen the window manager draws on,
+since the window is passed by name: across machines,
+.B /dev
+is exported beside the tree, as
+.IR cpu (1)
+does.
+.PP
+Whoever can open
+.B clone
+can put windows on the screen, and reads the keys and mouse those
+windows are given while they have the focus; with the draw device they
+can also read the screen.
+.I Wmexport
+checks nothing: give the tree only to those who may have that.
+.SH EXAMPLES
+A shell on another machine in a window here, with only the display
+devices and the window manager sent over:
+.IP
+.EX
+mkdir -p /tmp/x/dev /tmp/x/wm
+bind /dev /tmp/x/dev
+mount {wmexport} /tmp/x/wm
+cpu -e /tmp/x tcp!node wmimport -w /n/client/wm wm/sh &
+.EE
+.PP
+On one machine, a clock as a client of this window manager through the
+files:
+.IP
+.EX
+mkdir -p /mnt/wm
+mount {wmexport} /mnt/wm
+wmimport wm/clock &
+.EE
+.SH SOURCE
+.B /appl/cmd/wmexport.b
+.br
+.B /appl/cmd/wmimport.b
+.br
+.B /appl/lib/wmlib.b
+.SH SEE ALSO
+.IR cpu (1),
+.IR wm (1),
+.IR wmlib (2),
+.IR wmsrv (2)
+.br
+.B /docs/REMOTE-DESKTOP.md
+.SH DIAGNOSTICS
+.TP
+.B "wmexport: no window manager context"
+it was not started under a window manager; the mount then fails.
+.TP
+.B "wmimport: no wm at \fIdir\fP"
+there is no
+.B clone
+there.
+.TP
+.B "wmimport: remote connect failed"
+no display could be made from
+.IR devdir ,
+with the reason.
+.SH BUGS
+The files' owner is
+.BR me .
+.br
+After a client has gone, a read or write of one of its files still open
+is answered with the error
+.BR "connection is dead" ,
+and the process that answered then faults on the missing client.

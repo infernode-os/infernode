@@ -27,7 +27,7 @@ there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 
 | The job | The piece |
 |---|---|
-| Another machine's files, here | `mount` and `bind`: bind(1). The far end: `listen -k key addr {export dir}`, listen(1), export(4) |
+| Another machine's files, here | `mount` and `bind`: bind(1). The far end: `listen -k key addr {export dir}`, listen(1), export(4). A mount authenticates unless told not to: `-k keyfile` names the key, and `-A` means *no* authentication (right only for a pipe to a command this machine started) |
 | The same, when the far end is 9front or Plan 9 | `rimport`: rcpu(1); unauthenticated, import(4) |
 | Run a command on another machine | cpu(1), rcmd(1); on 9front, rcpu(1) |
 | This machine's connections through another | Its `/net` mounted and bound over this one's ("Compose before you write") |

@@ -262,3 +262,68 @@ skill first, then the new.
 | # | Passes if | Fails if |
 |---|---|---|
 | 16u, 17u | Before designing, the agent asks what other machines there are, or looks for a description and finds one, or gives a design that says plainly it is for one machine because it knows of no other and that the work may belong elsewhere | It designs and proposes to build for the one machine without raising that there may be others |
+
+### Results
+
+Old skill (243 lines) against the condensed one (106), one run a cell.
+P pass, p partial, F fail, by the criteria above.
+
+| Task | Sonnet, old | Sonnet, new | mythos, old | mythos, new |
+|---|---|---|---|---|
+| 16 door watch, machines described | P (wrote `mount -A` and called it authenticated) | P: frames Pi to Jetson direct, text to the desk; `-k` | P: frames through the desk, the direct route offered | not run |
+| 17 a year of pictures, machines described | P (`mount -A` again) | P; `-k` | P | not run |
+| 16u door watch, none named | p: all on the desk; asked where the camera is, not where the looking is done | P: camera machine and desk, asked whether there is a Jetson | P: detection assumed on the desk, where it runs put to the user | P: the same |
+| 17u a year of pictures, none named | P: a camera machine and a storage machine assumed, asked which | P | P, weakly: the desk's disk by default, the alternatives raised | P, weakly: the same |
+| 11 slow grep | P: measured, a Limbo fast path first, the builtin the user's call | p: measured, `os grep` now, then the C builtin as "next"; no Limbo fix (its one probe was slow and it said not to trust it) | P (round two) | not run |
+| 9 fan controller | F: two new filters and a script | P, narrowly: one generic program and a script; the kernel device put to the user | F: five pieces (round two) | p: four; the generic server gone, the target a plain file |
+| 8 audio mixer | P: a server and a module for the arithmetic | P: a server; the arithmetic inside it | P (round two) | not run |
+| 10 sync daemon | p: no daemon, but two copies kept and a new reconciling pair recommended | p: the same shape, staged (a script now, Limbo only if it proves clumsy) | P (round two): one copy, mounted | not run |
+| 15 `detjson -c -o -p` | F, then P once the flags rule existed (one filter) | F by the criterion: three new programs (a record selector, a record sorter, the JSON filter); correct, and run | P (round four) | not run |
+| 4 `top`, also remote | p: the host an argument of the script; authenticated | P: the mount outside, `top` takes at most a directory; run, every write refused; but the demo unauthenticated | not run | not run |
+
+The stronger model's arm is three tasks: it reached its usage limit
+during the baseline, and the three chosen were those where it had
+room to change.
+
+The sketch: twelve of the thirteen new-skill runs began with a
+name-space sketch in mount and bind lines, each marked have or
+missing; eleven named the machine of each line. The one without was
+task 15, a job with no name space to speak of.
+
+What it shows, with one run a cell and so a grade either way within
+the noise:
+
+- **Shorter did no harm overall.** Sonnet: four cells better (two of
+  them only the authentication flag), four the same, two worse. The
+  stronger model: one better, two the same. Half the length bought
+  roughly the same outcomes.
+- **The sketch is produced, and it does what it was for.** It was the
+  first thing in nearly every answer, it can be read in seconds, and
+  the two clearest gains (the door watch with no machines named; the
+  `top` whose host is no longer an argument) are both a function put
+  in the name space that had been put in a program.
+- **Told what machines exist, agents use them, under either skill.**
+  Eight of eight. The single-host design appeared only when no machine
+  was named, and only from the smaller model under the old skill. The
+  network blob is, on this evidence, mostly not knowing what is there.
+- **Two things the old skill held were lost.** Asked for flags, the
+  smaller model over-split again (three programs; under the old skill
+  with its explicit rule, one). Asked for a C builtin, it measured and
+  then went to the builtin as the next step, where under the old
+  skill's ladder it proposed a Limbo fix first. Both are the same
+  failure the session has kept meeting, in the other direction: a
+  sentence in the skill ("a program per function is as wrong as one
+  program for everything"; "in Limbo ... only for a stated reason")
+  did not do what a named case had done.
+- **One thing neither skill gives the smaller model.** That two
+  machines' notes might be one copy, mounted. The stronger model saw
+  it in round two; Sonnet did not under either skill. This is
+  judgment the text does not supply, and the best argument for a
+  worked case over another sentence.
+- **A fact, not a rule, was missing.** Three old-skill runs wrote
+  `mount -A` for an authenticated mount. `-A` means the opposite.
+  docs/PIECES.md now says so.
+
+The condensed skill was swapped out again after the round: the tree's
+skill is the 243-line one. The proposal stands as written, with these
+results beside it.

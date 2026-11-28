@@ -94,7 +94,8 @@ To make that painless rather than painful:
   from this codebase, and lists the subsystems (audit, provenance,
   persistence, factotum, wallet) new work is expected to compose with.
 - **Compose before you write.** Most new capabilities are a few mounts,
-  binds and commands, not a program (for example, another machine's
+  binds and commands, not a program ([docs/PIECES.md](docs/PIECES.md)
+  lists what there is to compose, by the job; for example, another machine's
   `/net` bound over yours routes your connections through it). Show what composition of existing name spaces,
   commands and modules you tried, and where it measurably fell short,
   before proposing new software ("Compose before you write" in

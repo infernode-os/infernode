@@ -159,6 +159,43 @@ catalogue. The enforcement mechanism and the agent's
 self-knowledge are the same object. There is no concept of an
 "unavailable" tool — an ungranted tool simply isn't there.
 
+### Where the name space is not the whole answer
+
+"Nothing to forget to check" is true of names. It is not true
+of everything an agent can do, and the tree does not pretend it
+is. Some effects cannot be expressed as a name's presence or
+absence, and each has a second mechanism, written down in
+[appl/veltro/SECURITY.md](../appl/veltro/SECURITY.md) with the
+tests that hold it:
+
+- *A destination is not a name.* A tool that may use `/net` can
+  dial anything, so the tools that fetch from the web reach
+  public addresses only, by a check (`publicnet`) made before
+  the request and again at every redirect.
+- *A write the user has not seen.* A folder granted for writing
+  is not written: each call's writes are staged in an overlay
+  and reach the folder when the user promotes them.
+- *An effect with no proposal to hold it.* Applying a task's
+  staged changes, sending a text message and placing a call are
+  asked of the user by the coordinator before the call is sent
+  (the gate), because there is no file whose absence would do.
+- *A tool that keeps a wider name space.* `git`'s worker keeps
+  the name space the tool server started in and holds its
+  boundary by checking names. It is the one such tool, it says
+  so in its manifest, and for that reason it is in no default
+  delegation budget.
+- *What a sentence does to a model.* "The honest boundaries",
+  below.
+
+These are exceptions with reasons, not a second design. The
+order of preference stands: make the thing unnameable; if it
+cannot be, make the effect a proposal someone else commits
+("Mechanism, not policy"); only then a check, in one place,
+shared, with a test that fails without it. A new check on a path
+the caller can name is still the smell it was. And a design
+that needs one of these says which, and why the name space
+could not do it.
+
 ### This is checked, not merely asserted
 
 The namespace isolation property — that a mount performed in one
@@ -211,10 +248,13 @@ software, a dependency, the kernel) is still put to them first.
 
 Most of the time an agent misses a composition, it is not
 because it weighed one and rejected it, but because it did not
-know the pieces were there. So the first step is to look:
-`man/1` (commands), `man/4` (file servers), `man/2` and
-`module/` (modules), and "What the system already gives you",
-below. Then state the job as a name space (what must be
+know the pieces were there. So the first step is to look, and
+to look by the job, not by a name you would have to guess:
+[PIECES.md](PIECES.md) lists the pieces by what they do, and
+`tools/whatis | grep -i <word>` searches a line for every page
+of the manual (`man/1` commands, `man/4` file servers, `man/2`
+and `module/` modules). Then "What the system already gives
+you", below. Then state the job as a name space (what must be
 reachable, from where, under what name) before thinking about
 code.
 
@@ -271,7 +311,8 @@ loadable modules (`sh-std(1)`, `sh-regex(1)`, `sh-expr(1)`), and
 `sh-file2chan(1)` lets a script serve a file, so a small service
 can be twenty lines of `sh`. The host's programs are one `os`
 away: `os ffmpeg ...` is cheaper than a port and better than a
-rewrite. For a simple job this rung is the end: the answer is
+rewrite, where there is a host and its authority is acceptable
+("What a composition trusts", below). For a simple job this rung is the end: the answer is
 the commands, kept as a script only if someone will run them
 again, and no new software is written.
 
@@ -300,7 +341,7 @@ for each weak point, in this order:
 - *Only then, the missing mechanism.* If no arrangement of
   existing pieces can meet the requirement, write the one piece
   that cannot be composed, and serve it as files so everything
-  around it stays composed. vision(4) is new software because
+  around it stays composed. visionfs(4) is new software because
   nothing ran a detector; the camera feed, the picture, the
   overlay, moving work between GPU and DLA, and running it on
   another machine are all mount, bind and a line written to a
@@ -332,6 +373,54 @@ tunnel"). Most claimed exceptions turn out to be compositions
 made in the wrong place, a bind too late or in the wrong name
 space; the VPN example above shows one.
 
+**What a composition trusts.** The security half of this
+document says a process's authority is its name space. The
+converse is the part to remember while composing: every mount,
+bind and `os` changes somebody's authority, and a composition
+is not finished until it says whose and by how much.
+
+- *What is imported is trusted.* With the office's `/net` bound
+  over this machine's, the office carries every connection made
+  here and answers every name looked up: it can read what is not
+  encrypted end to end and send a connection anywhere. That is
+  what a VPN is, and it is still a decision. A mounted server's
+  answers are input from that machine, to be treated as the
+  machine is trusted.
+- *What is exported is granted.* `export /net` lets every
+  holder of a key dial from the office's network as the office.
+  `export /prog` lets them kill its processes, not only list
+  them. Export the least that does the job: the directory, not
+  the root; read-only where reading is the job (`post -r`,
+  `Sys->EXPREADONLY`); authenticated (`-k`, a certificate),
+  never `-A`, across anything but a pipe to a command this
+  machine started.
+- *`os` leaves the name space.* A host command runs with the
+  user's whole authority on the host, confined by nothing here,
+  and what it is given is parsed by code that is not ours. At
+  the user's own shell, on files the user trusts, that is the
+  right tool. It is the wrong one for bytes from a stranger (a
+  download, a message, a peer's stream), and it is not something
+  an agent has: a tool call can attach no device and has no
+  `/cmd` (SECURITY.md). A host program used again and again is a
+  host service with a file interface ("Where the code runs"),
+  where its answers are treated as an untrusted server's.
+- *A bind made for the whole system is the user's.* Done in one
+  shell, a composition is undone by leaving the shell. Done in
+  boot, or in a profile, it changes what every program on the
+  machine reaches, and it is put to the user first with what it
+  changes.
+- *An agent's name space is composed for it, not by it.* What an
+  agent can reach is built by the harness from its grants
+  (`tools9p`, `nsconstruct`); `bind` and `mount` in a tool call
+  are gated, and the composition an agent's task needs is asked
+  for as a grant. This document's ladder is for the people and
+  coding agents who build the system; the agents that live in it
+  are under [appl/veltro/SECURITY.md](../appl/veltro/SECURITY.md).
+
+So what is shown for a composition includes a line on trust:
+what it imports and from whom, what it exports and to whom, and
+anything that runs on the host.
+
 **Hard trade-offs go to the user.** The ladder settles most
 choices; where it does not, the agent does not decide. When the
 rules conflict or the cost falls on the user (whether a measured
@@ -357,7 +446,7 @@ mechanism named, and the places looked in for it: "nothing in
 `man/1`, `man/4` or `module/` runs a neural network; the feed,
 the picture and the overlay exist and are composed; the detector
 is the one piece to write" is such a showing, in two lines, and
-it is the case for vision(4). "A composition would be awkward"
+it is the case for visionfs(4). "A composition would be awkward"
 is not one: it names no mechanism and no place looked.
 
 
@@ -604,11 +693,13 @@ services are remote; a hosted desktop can do either.
 authority, outside InferNode's name-space confinement, and its
 own dependencies are not ours to vouch for: if one of them is
 compromised, the service can answer anything. So its 9P surface
-is the only boundary that matters. The mount is authenticated
-(keyring, not `-A`); agents are granted its files narrowly,
+is the only boundary that matters. A mount that crosses a
+network is authenticated (keyring, not `-A`; a pipe to a command
+this machine started, as `mount -A {os trtsrv >[1=0]}` is, has
+nobody else on it to authenticate); agents are granted its files narrowly,
 never the service; secrets reach it through factotum, not the
 host's environment; and every consumer treats its answers as
-input from a stranger, as the hostile-server tests of export(2),
+input from a stranger, as the hostile-server tests of sys-export(2),
 styxservers(2) and the mount driver do. JSON and vendor APIs
 stay behind it; text files face InferNode.
 
@@ -724,7 +815,7 @@ reader's own place in a stream — and `appl/cmd/webfs.b`.
 
 **Exemplars worth studying** before writing your own:
 `visionfs.b` (clone multiplexing), `webfs.b` (remote-backed
-`/mnt` service), `auditfs.b` (a five-file surface whose header
+`/mnt` service), `auditfs.b` (a surface of six files whose header
 comment explains every design choice), `man/4/mail9p` (the man
 page format a service should ship with), and
 `appl/veltro/tools9p.b` (the tool registry). The `styxservers`
@@ -794,13 +885,22 @@ tamper-evidence by construction, not by an ACL that must be
 right in every configuration.
 
 **Authentication for a confined process.**
-Wrong: bind `/mnt/factotum` into the sandbox so code can
-authenticate.
-Right: bind only factotum's `proto`/`rpc` files, so factotum
-acts as a delegated authenticator; the keys and control surface
-stay outside.
-Why: reading factotum's `ctl` leaks key attributes. Delegate
-the operation, don't expose the authority.
+Wrong: grant `/mnt/factotum` as a path, so that code in the
+sandbox can authenticate.
+Right: factotum is bound in by the harness, never granted as a
+path, and only for a fixed-function tool (one that makes a
+request with a key, as `websearch` does) whose agent cannot also
+run code. An agent with `exec` or a shell gets no factotum; a
+mix of the two fails closed, and the tool reports its key
+unavailable.
+Why: factotum performs the operation and keeps the secret, so a
+tool that only authenticates never holds a key. But anything
+that can run arbitrary code against factotum can ask it for
+every credential it keeps, not the one the tool was meant to
+use. Delegate the operation, don't expose the authority; and
+where one mount cannot be narrowed to one credential, do not
+combine it with code. (A broker that hands out one credential
+would lift the restriction: INFR-363.)
 
 **Scheduling future work.**
 Wrong: a scheduler service with a job registry and a cron
@@ -1082,6 +1182,10 @@ any code is written:
 | Stages fused "for speed" with no rate, deadline or measurement named | What is the number, and which cheaper repair was tried? ("When speed decides") |
 | Frames, samples or pixels piped between programs, or sent as text, on a live path | Cut at the rate of the data: one loop per pixel, a module call per frame, files and pipes per stream. |
 | A live feed whose slow reader holds the source back | Numbered frames, the newest on request, skips counted. |
+| An export of `/`, `/net` or `/prog`, or one with `-A` across a network | What is the least that does the job: which directory, read-only, to which key holders? ("What a composition trusts") |
+| `os` on bytes that came from somewhere else | A host program has the user's whole authority and parses with code that is not ours. A host service behind a file interface, or Limbo. |
+| A bind in boot or a profile made without asking | It changes what every program reaches: the user's decision. |
+| A composition shown with no word on trust | What does it import and from whom, export and to whom, run on the host? |
 | A tunnel, proxy, relay or sync daemon | Would mounting the far end's `/net` or tree, and a bind, do it? |
 | A new kernel or emulator device, or a builtin module in C | Why not Limbo, or a host service bound in? ("Where the code runs") |
 | A new third-party library, crate or package | Was it put to the maintainer, with the alternatives tried? ("Dependencies are a decision") |

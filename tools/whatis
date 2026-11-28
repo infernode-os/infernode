@@ -1,0 +1,51 @@
+#!/bin/sh
+# whatis - one line for each piece the system has, to grep by the job.
+#
+#	tools/whatis | grep -i frame
+#	tools/whatis | grep '(4)'		# the file servers
+#	tools/whatis | grep 'no manual page'	# what is not documented
+#
+# Prints, for every page of man/1 (commands), man/2 (modules), man/3
+# (devices), man/4 (file servers), man/6 (formats) and man/8
+# (administration), the page and its NAME line:
+#
+#	i420(1)	i420 - a video frame as a picture
+#
+# then a line for each command of appl/cmd itself that no page names:
+#
+#	rawkbd(-)	no manual page: appl/cmd/rawkbd.b
+#
+# It reads the tree as it is; nothing is generated or kept. See
+# "Compose before you write" in docs/DESIGN-PRINCIPLES.md and
+# docs/PIECES.md, the same pieces by the job they do.
+
+root=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+cd "$root" || exit 1
+
+pages=$(for sec in 1 2 3 4 6 8; do
+	for f in man/$sec/*; do
+		case ${f##*/} in INDEX|0intro) continue;; esac
+		[ -f "$f" ] || continue
+		awk -v page="${f##*/}($sec)" '
+			/^\.S[Hh] NAME/ { inname = 1; next }
+			inname && /^\.S[Hh]/ { exit }
+			inname && /^\./ { next }
+			inname && NF { gsub(/\\-/, "-"); gsub(/\\/, ""); s = s (s == "" ? "" : " ") $0 }
+			END { if(s == "") s = "(no NAME section)"; print page "\t" s }
+		' "$f"
+	done
+done)
+printf '%s\n' "$pages"
+
+# the commands of appl/cmd itself that no page names (a directory of
+# commands, fs or git, has one page for all of them and is not looked at)
+names=$(printf '%s\n' "$pages" | awk -F'\t' '{
+	s = $2; sub(/ - .*/, "", s); n = split(s, a, /[, ]+/)
+	for(i = 1; i <= n; i++){ b = a[i]; sub(/.*\//, "", b); if(b != "") print b }
+	p = $1; sub(/\(.*/, "", p); sub(/^(wm|sh|math)-/, "", p); print p
+}' | sort -u)
+
+for f in appl/cmd/*.b; do
+	b=${f##*/}; b=${b%.b}
+	printf '%s\n' "$names" | grep -qx -- "$b" || printf '%s(-)\tno manual page: %s\n' "$b" "$f"
+done

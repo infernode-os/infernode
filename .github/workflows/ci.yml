@@ -326,6 +326,7 @@ jobs:
         # path a program names is missing (one missing fails the widget
         # naming it).
         ROOT=. sh tests/host/icons_test.sh
+        ROOT=. sh tests/host/pieces_test.sh
 
     - name: Check what goes on a Raspberry Pi card image
       run: |

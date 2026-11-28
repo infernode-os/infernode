@@ -1,0 +1,180 @@
+# The pieces, by the job they do
+
+"Compose before you write"
+([DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)) starts with looking,
+and looking by name fails when the name is not known: nobody guesses
+that the command that cuts one frame out of a feed is `read`, or that
+`mount` is on the page called `bind`. This is the same tree looked up
+the other way, by what is wanted.
+
+It is a guide to where to look, not the list. The list is the manual,
+and one command prints all of it, a line a page, to be searched:
+
+```
+tools/whatis | grep -i frame
+tools/whatis | grep '(4)'               # every file server
+tools/whatis | grep 'no manual page'    # commands that have none
+```
+
+`name(n)` below is the page `man/n/name`. A piece marked *no page* is
+in `appl/cmd` with a header comment and no manual page yet; read the
+source. `tests/host/pieces_test.sh` fails if a page named here is gone.
+
+
+## Reach: what a name space can be made to hold
+
+| The job | The piece |
+|---|---|
+| Another machine's files, here | `mount` and `bind`: bind(1). The far end: `listen -k key addr {export dir}`, listen(1), export(4) |
+| The same, when the far end is 9front or Plan 9 | `rimport`: rcpu(1); unauthenticated, import(4) |
+| Run a command on another machine | cpu(1), rcmd(1); on 9front, rcpu(1) |
+| This machine's connections through another | Its `/net` mounted and bound over this one's ("Compose before you write") |
+| A device that is elsewhere (sound, a camera, a display) | Mount the far end's `/dev` or its feed and bind it; audio(3), camsrv(4) |
+| A tree for other name spaces, or other Dis VMs, on this machine | post(1), srv(3); read-only with `post -r` |
+| An export nobody can write through | `post -r`, `Sys->EXPREADONLY`: sys-export(2) |
+| What is mounted where | ns(1); as a diagram of machines, ns2mmd(1) |
+| A name space from a description | nsbuild(1), namespace(6), newns(2) |
+| Mount points made as they are named | mntgen(4) |
+| The host's files, the host's programs | fs(3) (`#U`), `/n/local`; os(1), cmd(3). Read "What a composition trusts" first |
+| Find a service by what it is | registry(4), grid-register(1) |
+| 9P over datagrams, for a link that drops and reorders | sdgsrv(8), sdg(2) |
+| Another Dis VM, a core of its own | vm(1), vm(3) |
+
+
+## Files without writing a file server
+
+| The job | The piece |
+|---|---|
+| A script that serves a file | sh-file2chan(1) |
+| A filter in front of one file, or of a tree's files | pipefile(1); pipefs(4) |
+| A scratch tree; one made-up file | memfs(4); ramfile(4) |
+| A log that keeps its last so many bytes | logfile(4) |
+| A directory where each file written is an overlay | layerfs(4) |
+| An archive, a remote site or a disk as a tree | tarfs(4), archfs(4), vacfs(4), ftpfs(4), dossrv(4) |
+| A small database as files | dbfs(4) |
+| One user of a file at a time | lockfs(4) |
+| Names with blanks in them, made plain | trfs(4) |
+| What a program reads and writes, and how long it takes | iostats(4) |
+| Watch, or speak, 9P by hand | styxmon(8), styxchat(8) |
+
+
+## Text: the stages of a pipeline
+
+| The job | The piece |
+|---|---|
+| Select lines | grep(1), look(1), comm(1), uniq(1) (`-u`, `-d`; no count: use awk) |
+| Select or rearrange fields | awk(1), cut(1) |
+| Edit a stream | `sed` (*no page*), tr(1), dcr(1), tcs(1) |
+| Order | sort(1) (`-n`, `-r`, on the line's start only: put the key first with awk), tsort(1) |
+| Count | wc(1), freq(1), `awk` for counts by value |
+| The first lines, the last | `sed 10q`; tail(1) |
+| So many bytes of a file, from an offset | read(1) |
+| Copy a stream; two ways at once | cat(1), stream(1), dd(1); tee(1) |
+| A command for each line of input | `xargs` (*no page*); `getlines` in sh-std(1) |
+| A run of numbers | `seq` (*no page*) |
+| Compare | diff(1), cmp(1) |
+| Bytes as text | xd(1), strings(1), uuencode(1); a checksum, sum(1) |
+| Columns, filled paragraphs | mc(1), fmt(1); Markdown, md(1) |
+| A stamp on each line; how long a command took | timestamp(1); time(1) |
+| Wait | sleep(1) |
+| Names | basename(1), cleanname(1), ls(1), du(1), fs(1) (walk, filter and copy trees) |
+
+The shell is a language with modules to load: sh(1), sh-std(1) (`if`,
+`while`, `apply`, `rescue`, `getlines`), sh-expr(1), sh-regex(1),
+sh-string(1), sh-arg(1), sh-csv(1), sh-sexprs(1), sh-tk(1). Its
+dialect is rc's, not POSIX: [INFERNO-SHELL.md](INFERNO-SHELL.md).
+
+
+## Pictures, video, sound, radio
+
+| The job | The piece |
+|---|---|
+| A camera as a feed of frames | camsrv(4); shown, wm-camera(1) |
+| A clip, or a host decoder's output, as the same feed | `vid9p` (*no page*; `appl/cmd/vid9p.b`) |
+| One frame as a picture | `read n < feed/frame`, then i420(1) |
+| A picture as PNG or JPEG | topng(1) (`tojpg -q`) |
+| A feed between machines at a fraction of the bytes | videnc(1) (`videnc` beside the feed, `vidjpeg` at the viewer) |
+| What is in a picture or a feed | visionfs(4); as filters over records, vision(1) |
+| Something drawn over a feed | A file of records bound into its `layer/`: layerfs(4), layers(2) |
+| A document or picture shown | page(1); plumbed to whatever shows its kind, plumb(1) |
+| The screen as a picture | `scap` (*no page*) |
+| Sound played; raw samples given a header | auplay(1) (`raw2iaf`), audio(6), audio(3) |
+| Speech out and in | speech(4) |
+| A radio's samples; as sound | sdrfs(4); sdr(1) (`sdr/fm`, `sdr/am`) |
+
+
+## Place, time, the network
+
+| The job | The piece |
+|---|---|
+| Where this machine is | gpsfs(4), location(3); on a map, wm-road(1) |
+| The clock, set | timesync(8) (from a GPS), sntp(8) |
+| A web page's bytes; a browsing session as files | webgrab(1); webfs(4), web9p(4) |
+| A name space served to browsers | httpd(8); a werc site, wercfs(4) |
+| Mail as files; one message sent | mail9p(4); sendmail(1) |
+| Connections made and taken from the shell | `dial`, `listen`: listen(1); netstat(1), ping(8) |
+| Names and addresses | cs(8), dns(8), ndb(6) |
+| An address by DHCP; Wi-Fi | dhcp(8); wpa(8) |
+| Bluetooth | bt9p(4), bthid(1) |
+
+
+## Processes, storage, keys
+
+| The job | The piece |
+|---|---|
+| What is running; stop it | ps(1), prog(3) (`/prog/n/status`, `ctl`); kill(1) |
+| Why it stopped | stack(1), deb(1) |
+| Something done later, or again | A loop with sleep(1) in a process of its own ("Scheduling future work") |
+| State that survives an update | Anywhere under `/usr`; history by snapd(8) |
+| Content kept by its hash | ventisrv(8), vacget(1) (`vacput`), vacfs(4) |
+| A disk file system | gefs(4), kfs(4) |
+| A key used without being held | factotum(4), factotum(2) |
+| Secrets at rest | secstore(1), secstored(8), keyfs(4) |
+| A certificate to mount with | getauthinfo(8), createsignerkey(8) |
+| A record that cannot be rewritten | auditfs(4), auditget(1) |
+| What a set of grants adds up to | nsaudit(1); the running system, security-check(8) |
+| An agent's tools and its harness, as files | tools9p(8), veltrosrv(4) |
+
+On the native kernel, hardware is files too: gpio(3), i2c(3), spi(3),
+pwm(3), eia(3) (serial), sd(3), camera(3), touch(3), ether(3).
+
+
+## Modules: when code must be written, most of it is here
+
+| The job | The module |
+|---|---|
+| Lines and bytes, buffered | bufio(2) |
+| Arguments | arg(2) |
+| Strings, patterns, lists, tables | string(2), regex(2), lists(2), hash(2), sets(2) |
+| A 9P server | styxservers(2) with styxservers-nametree(2); one or two flat files, sys-file2chan(2); posted for others, post9p(2), appfs(2) |
+| A connection made or announced | dial(2) |
+| A stream read as files without a round trip a message | parread(2) |
+| Records of `attr=value` | attrdb(2), attrdb(6) |
+| Time | daytime(2), timers(2) |
+| Pictures read; JPEG written | imagefile(2); jpegenc(2) |
+| Video frames to RGB | i420(2) |
+| Overlays | layers(2) |
+| A network's arithmetic, in C | tensor(2) |
+| GPS and traffic sentences | nmea(2), gdl90(2), garminav(2) |
+| Markdown to HTML | mdhtml(2) |
+| Compression | filter-deflate(2) |
+| Digests, signatures, ciphers | keyring-0intro(2) and its pages |
+| Run a command and have its output | sh(2), fdrun(2) |
+| Plumbing messages | plumbmsg(2) |
+| A window | tkclient(2), wmclient(2) |
+| JSON, at an outside boundary only | json(2) |
+
+`module/` has headers the manual has no page for (`sdrdsp.m`,
+`visrec.m`, `mermaid.m` and others); `ls module` and each header's
+comments are the rest of this table.
+
+
+## Formats that are already agreed
+
+A new piece reads and writes one of these before it invents another:
+image(6) (a picture), audio(6) (sound, and the header a stream of
+samples carries), attrdb(6) and ndb(6) (`attr=value` records),
+namespace(6), plumbing(6), sexprs(6), regexp(6). A video feed's files
+(`ctl`, `fmt`, `frame`, `status`, `layer/`) are camsrv(4)'s; a
+detection's record is visionfs(4)'s; the rest of the conventions are in
+[9p-data-conventions.md](9p-data-conventions.md).

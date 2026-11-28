@@ -26,10 +26,17 @@ requirement you assumed, so the user can correct it. What costs the user
 
 ## 1. Look before you build
 
-Agents miss compositions because they do not know the pieces exist. Look:
+Agents miss compositions because they do not know the pieces exist. Look
+by the job, not by a name you would have to guess:
 
-- `man/1` (commands), `man/4` (file servers), `man/2` and `module/`
-  (modules), `appl/lib/`.
+- `docs/PIECES.md`: the pieces by what they do (reach, files without a
+  server, pipeline stages, pictures and sound, processes and keys,
+  modules, formats).
+- `tools/whatis | grep -i <word>`: a line for every manual page, and for
+  each command with none. `man/1` (commands), `man/4` (file servers),
+  `man/2` and `module/` (modules), `appl/lib/`. Read the page before
+  using a piece: `sort` has no key option, `uniq` no count, `mount` is
+  on bind(1).
 - "What the system already gives you" in DESIGN-PRINCIPLES.md: audit,
   provenance, durability under `/usr`, factotum/secstore, the wallet.
 - `ns` in a running system: what is already mounted where.
@@ -67,6 +74,23 @@ The real exceptions are few: the host's own processes (in hosted
 InferNode they do not use its `/net`), and a far end that does not speak
 9P. Name the requirement the composition cannot meet; most claimed
 exceptions are a bind made too late or in the wrong name space.
+
+**Say what the composition trusts.** Every mount, bind and `os` changes
+somebody's authority:
+
+- imported: the far end carries or answers it (a mounted `/net` sees
+  every connection and name lookup);
+- exported: every key holder gets it (`export /prog` lets them kill;
+  `export /net` lets them dial as you). Export the least: the directory,
+  read-only where reading is the job (`post -r`), authenticated (`-k`),
+  never `-A` across a network;
+- `os`: the user's whole host authority, outside every name space. Fine
+  on the user's own trusted files; not for bytes from a stranger; a host
+  program used repeatedly is a host service (step 4);
+- a bind in boot or a profile changes the whole machine: ask first.
+
+Agents that live in InferNode do not compose their own name space: the
+harness builds it from grants (`appl/veltro/SECURITY.md`).
 
 "Shown impossible" means the missing mechanism named and the places
 looked for it ("nothing in `man/1`, `man/4` or `module/` runs a
@@ -178,8 +202,8 @@ each costs, your recommendation.
 
 - Rungs 1–3: show the commands. No proposal needed.
 - Either way, explain what you did in the guidance's terms: what was
-  composed, the requirement it meets (stated or assumed), what it does not
-  cover, and the section of DESIGN-PRINCIPLES.md that explains it. A few
+  composed, the requirement it meets (stated or assumed), what it trusts
+  (imports, exports, anything on the host), what it does not cover, and the section of DESIGN-PRINCIPLES.md that explains it. A few
   lines, so a user new to InferNode learns how it works; not a lecture.
 - New software: a proposal issue (`.github/ISSUE_TEMPLATE/service_proposal.md`)
   starting with the composition tried and where it fell short, then the

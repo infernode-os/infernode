@@ -13,12 +13,14 @@ and one command prints all of it, a line a page, to be searched:
 ```
 tools/whatis | grep -i frame
 tools/whatis | grep '(4)'               # every file server
-tools/whatis | grep 'no manual page'    # commands that have none
 ```
 
-`name(n)` below is the page `man/n/name`. A piece marked *no page* is
-in `appl/cmd` with a header comment and no manual page yet; read the
-source. `tests/host/pieces_test.sh` fails if a page named here is gone.
+Every command in `appl/cmd` has a page; the check below fails when one
+is added without.
+
+`name(n)` below is the page `man/n/name`. A page's BUGS section is part of the piece: several of these
+commands differ from the Unix ones of the same name, and say so
+there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 
 
 ## Reach: what a name space can be made to hold
@@ -65,14 +67,14 @@ source. `tests/host/pieces_test.sh` fails if a page named here is gone.
 | Select lines | grep(1), look(1), comm(1), uniq(1) (`-u`, `-d`; no count: use awk) |
 | Select or rearrange fields | awk(1), cut(1) |
 | Records as CSV, and back | `csv` and `getcsv` in sh-csv(1); csv(2) |
-| Edit a stream | `sed` (*no page*), tr(1), dcr(1), tcs(1) |
+| Edit a stream | sed(1) (regexp(6) expressions; the match is `\0`, not `&`), tr(1), dcr(1), tcs(1) |
 | Order | sort(1) (`-n`, `-r`, on the line's start only: put the key first with awk), tsort(1) |
 | Count | wc(1), freq(1), `awk` for counts by value |
 | The first lines, the last | `sed 10q`; tail(1) |
-| So many bytes of a file, from an offset | read(1) |
+| So many bytes of a file, from an offset | read(1); one line, leaving the rest for the next reader, getline(1) |
 | Copy a stream; two ways at once | cat(1), stream(1), dd(1); tee(1) |
-| A command for each line of input | `xargs` (*no page*); `getlines` in sh-std(1) |
-| A run of numbers | `seq` (*no page*) |
+| A command for each line of input | `getlines` in sh-std(1). xargs(1) stops after the first line if the command exits or fails: see its BUGS |
+| A run of numbers | seq(1) (`-f width.precision`, not a printf format) |
 | Compare | diff(1), cmp(1) |
 | Bytes as text | xd(1), strings(1), uuencode(1); a checksum, sum(1) |
 | Columns, filled paragraphs | mc(1), fmt(1); Markdown, md(1) |
@@ -101,7 +103,7 @@ name elsewhere. A mount point under `/n` appears when named; one under
 | What is in a picture or a feed | visionfs(4); as filters over records, vision(1) |
 | Something drawn over a feed | A file of records bound into its `layer/`: layerfs(4), layers(2) |
 | A document or picture shown | page(1); plumbed to whatever shows its kind, plumb(1) |
-| The screen as a picture | `scap` (*no page*) |
+| The screen as a picture | scap(1) |
 | Sound played; raw samples given a header | auplay(1) (`raw2iaf`), audio(6), audio(3) |
 | Speech out and in | speech(4) |
 | A radio's samples; as sound | sdrfs(4); sdr(1) (`sdr/fm`, `sdr/am`) |

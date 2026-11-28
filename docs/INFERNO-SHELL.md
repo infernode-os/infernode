@@ -49,9 +49,11 @@ semantics; semantics are this page's job.
 - `time` runs a `.dis`: time a script as `time sh script`, a pipeline
   as `time sh -c '...'`.
 - `sleep` takes whole seconds; `sort` sorts on the start of the line
-  (`-n`, `-r`, no key); `uniq` has no count; `sed` and `seq` have no
-  manual page and differ from POSIX's in places (read `appl/cmd/sed.b`,
-  `seq.b`). Check a command's page before leaning on a POSIX habit.
+  (`-n`, `-r`, no key); `uniq` has no count; `sed`'s expressions are
+  regexp(6)'s and its whole match is `\0`, not `&`; `seq -f` takes
+  `width.precision`; `xargs` runs one line and stops if the command
+  exits. Check a command's page, and its BUGS, before leaning on a
+  POSIX habit.
 - `/n/name` appears when it is named (the profile runs `mntgen` on
   `/n`); `/mnt/name` does not: `mkdir -p /mnt/name` before mounting
   there. A shell started without the profile (`sh`, not `sh -l`) has

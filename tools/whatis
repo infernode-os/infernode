@@ -13,7 +13,12 @@
 #
 # then a line for each command of appl/cmd itself that no page names:
 #
-#	rawkbd(-)	no manual page: appl/cmd/rawkbd.b
+#	newcmd(-)	no manual page: appl/cmd/newcmd.b
+#
+# (tests/host/pieces_test.sh fails while there is one), or, for the
+# benchmarks, probes and unfinished programs listed below,
+#
+#	jitbench(-)	not a piece (a test, benchmark, probe or unfinished): ...
 #
 # It reads the tree as it is; nothing is generated or kept. See
 # "Compose before you write" in docs/DESIGN-PRINCIPLES.md and
@@ -45,7 +50,20 @@ names=$(printf '%s\n' "$pages" | awk -F'\t' '{
 	p = $1; sub(/\(.*/, "", p); sub(/^(wm|sh|math)-/, "", p); print p
 }' | sort -u)
 
+# Programs in appl/cmd that are not pieces to compose with and have no
+# page on purpose: benchmarks and tests of the VM and kernel, probes left
+# from a debugging session, and programs their own sources call
+# unfinished. A new command is not added here to quiet the check: it is
+# given a page.
+notpieces=' copybench drawbench jitbench jitbench2 jitbug jitbug2 jitcrash
+ jitshift jittest limbtest mermaid_test procstorm tlsperf vmstress
+ gateprobe test9p mkroot bytes calendar9p llmctl9p '
+
 for f in appl/cmd/*.b; do
 	b=${f##*/}; b=${b%.b}
-	printf '%s\n' "$names" | grep -qx -- "$b" || printf '%s(-)\tno manual page: %s\n' "$b" "$f"
+	printf '%s\n' "$names" | grep -qx -- "$b" && continue
+	case $notpieces in
+	*[[:space:]]$b[[:space:]]*)	printf '%s(-)\tnot a piece (a test, benchmark, probe or unfinished): %s\n' "$b" "$f";;
+	*)	printf '%s(-)\tno manual page: %s\n' "$b" "$f";;
+	esac
 done

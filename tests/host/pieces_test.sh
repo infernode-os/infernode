@@ -13,7 +13,9 @@
 #     page tools/whatis lists;
 #   - every command PIECES.md marks "no page" is still in appl/cmd and
 #     still has none (given a page, it is cited as one);
-#   - every man page of sections 1, 4 and 8 has a NAME section.
+#   - every man page has a NAME section;
+#   - every command of appl/cmd has a page, unless tools/whatis lists it
+#     as not a piece (a benchmark, a probe, unfinished).
 #
 # No emulator needed.
 #
@@ -34,6 +36,13 @@ n=$(printf '%s\n' "$all" | wc -l)
 
 bad=$(printf '%s\n' "$all" | grep '(no NAME section)')
 [ -z "$bad" ] && pass "every page has a NAME section" || fail "pages with no NAME section: $(echo $bad)"
+
+# every command of appl/cmd has a page, or is on whatis's list of
+# programs that are not pieces: a command with no page is not found by
+# anyone working down "Compose before you write", and is written again
+nopage=$(printf '%s\n' "$all" | grep 'no manual page' | cut -f1)
+[ -z "$nopage" ] && pass "every command in appl/cmd has a manual page" ||
+	fail "commands with no manual page (write man/1/NAME): $(echo $nopage)"
 
 pages=$(printf '%s\n' "$all" | cut -f1)
 for doc in "$P" "$D"; do

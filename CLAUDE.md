@@ -7,20 +7,22 @@ This guide ensures Claude Code works correctly with the InferNode (Inferno® OS)
 The design philosophy — namespace-as-capability, file interfaces not APIs,
 text not JSON, mechanism not policy — is in
 [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md), with wrong/right examples
-from this tree. Before building, adding to or extending anything, sketch
-the name space the job needs: the mounts and binds the user will have when
-it is done, the machine each comes from, and which exist already. If they
-all exist, the job is a composition: run it and show it. Write only the
-piece that is missing, where everything else can use it (a filter, a
-module, a file server), and put what every program would want (another
-machine, a key, selecting, sorting, saving) in the name space or the
-pipeline, not in a flag. The `compose-first` skill is the procedure;
-[docs/PIECES.md](docs/PIECES.md) lists the pieces by the job they do and
-`tools/whatis | grep -i word` searches the manual. New code runs in Limbo
-or a host service over 9P before the kernel or emulator; a new dependency,
-and anything that costs the user, is put to them, never decided. A new
-service starts with that sketch in an issue, not with code. Limbo is close
-to Go:
+from this tree. Before writing anything new, find whether mounts, binds,
+existing commands and modules already do it ("Compose before you write":
+[docs/PIECES.md](docs/PIECES.md) lists the pieces by the job they do,
+`tools/whatis | grep -i word` searches the manual's one-line descriptions),
+and say what a composition trusts (what it imports, exports and runs on
+the host);
+what must be written, and any feature added to an existing program, is cut
+into pieces that compose: filters on standard input and output, modules, a
+server beside a tree, not one program with a flag for each job, even when
+the request names the flags: deliver the pipeline and the pieces it lacks,
+and say what you did in place of the flags ("Write programs that compose");
+new code runs in Limbo or a host service over 9P before the kernel or
+emulator ("Where the code runs"); a new dependency, and any hard trade-off,
+is put to the user, never decided ("Dependencies are a decision"). The
+`compose-first` skill is the procedure. New services that survive that start
+with a namespace sketch in an issue, not with code. Limbo is close to Go:
 [docs/LIMBO-FOR-GO-PROGRAMMERS.md](docs/LIMBO-FOR-GO-PROGRAMMERS.md).
 Task playbooks (compile loop, tests, headless GUI harness, authoring 9P
 servers, emulator C) are project skills under `.claude/skills/`.

@@ -34,9 +34,13 @@ by the job, not by a name you would have to guess:
   modules, formats).
 - `tools/whatis | grep -i <word>`: a line for every manual page, and for
   each command with none. `man/1` (commands), `man/4` (file servers),
-  `man/2` and `module/` (modules), `appl/lib/`. Read the page before
-  using a piece: `sort` has no key option, `uniq` no count, `mount` is
-  on bind(1).
+  `man/2` and `module/` (modules), `appl/lib/`. Read the page, and its
+  BUGS, before using a piece.
+- `docs/UNIX-HABITS.md` before writing a pipeline from Unix habit: the
+  commands have Unix names and are not the Unix commands. `sort` has no
+  key, `uniq` no count, `awk` compares fields as strings unless `+0` is
+  added, `sed`'s match is `\0`, `xargs` stops after one line if its
+  command exits, a script needs `load std` for `for` and `if`.
 - "What the system already gives you" in DESIGN-PRINCIPLES.md: audit,
   provenance, durability under `/usr`, factotum/secstore, the wallet.
 - `ns` in a running system: what is already mounted where.

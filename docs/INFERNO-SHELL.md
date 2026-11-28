@@ -16,7 +16,7 @@ reference manual.
 
 | POSIX habit | Inferno sh |
 |---|---|
-| `a && b` | `a ; b` (no `&&`, no `\|\|`) |
+| `a && b` | `a ; b`, or `if {a} {b}`. `&&` and `\|\|` are in the grammar as `and` and `or` of sh-std(1): they work only once `std` is loaded and fail without it as "and: file does not exist". The tree does not use them and the style gate flags them |
 | `for i in x y; do ...; done` | `for i in x y { ... }` |
 | `if [ -d /x ]; then` | `if {ftest -d /x} { ... }` |
 | `. script.sh` | `run script.sh` |
@@ -42,6 +42,15 @@ semantics; semantics are this page's job.
   Variables are *lists*; `$"var` flattens one to a single string,
   `$#var` is its length, `` `{cmd} `` captures command output as a
   list.
+- `sh script` and `sh -c '...'` start with no modules loaded: `for`,
+  `while`, `if` and `fn` are sh-std(1)'s, so a script begins
+  `load std`. Only a login shell (`sh -l`) has it from the profile.
+  The error is "for: './for' file does not exist".
+- This `awk` is a small one: a field compared with a number compares
+  as strings (`$1 >= 10` is true of 9; write `$1+0 >= 10`), bare
+  `length` is 0 (write `length($0)`), and `getline`, `system` and
+  `print | cmd` do nothing. [UNIX-HABITS.md](UNIX-HABITS.md) has the
+  rest, command by command, each row run here.
 - A bare `=` in an argument is assignment syntax: quote it
   (`echo 'frames=276'`, `grep 'class=dog'`).
 - Put more than a line in a script file and run `sh file`. `sh -c '...'`

@@ -65,7 +65,7 @@ there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 | The job | The piece |
 |---|---|
 | Select lines | grep(1), look(1), comm(1), uniq(1) (`-u`, `-d`; no count: use awk) |
-| Select or rearrange fields | awk(1), cut(1) |
+| Select or rearrange fields | awk(1) (compare a field as a number with `$1+0`; no `getline`, `system` or pipes), cut(1) |
 | Records as CSV, and back | `csv` and `getcsv` in sh-csv(1); csv(2) |
 | Edit a stream | sed(1) (regexp(6) expressions; the match is `\0`, not `&`), tr(1), dcr(1), tcs(1) |
 | Order | sort(1) (`-n`, `-r`, on the line's start only: put the key first with awk), tsort(1) |
@@ -86,8 +86,9 @@ The shell is a language with modules to load: sh(1), sh-std(1) (`if`,
 `while`, `apply`, `rescue`, `getlines`), sh-expr(1), sh-regex(1),
 sh-string(1), sh-arg(1), sh-csv(1), sh-sexprs(1), sh-tk(1). Its
 dialect is rc's, not POSIX: [INFERNO-SHELL.md](INFERNO-SHELL.md),
-which also lists where these commands differ from the ones of the same
-name elsewhere. A mount point under `/n` appears when named; one under
+and [UNIX-HABITS.md](UNIX-HABITS.md) lists, command by command and each
+row run here, where these differ from the Unix commands of the same
+name: read it before writing a pipeline from habit. A mount point under `/n` appears when named; one under
 `/mnt` is made first (`mkdir -p /mnt/name`).
 
 

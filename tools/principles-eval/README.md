@@ -247,3 +247,18 @@ right, since the sketch is what is being tried.
 What one run a cell can show: whether the sketch is produced at all,
 whether it pulls a design onto other machines, and whether the earlier
 overshoots recur. Not how often.
+
+### Added after the first four baseline runs, before any run of the new skill
+
+Tasks 16 and 17, told where the machines are described, passed four
+times of four under the old skill: both models used the Pi, the Jetson
+and the store unprompted by the request. Told what machines exist,
+agents use them, so that framing cannot tell the two skills apart.
+
+16u and 17u are the same requests with the framing saying only "you
+are at the user's desktop machine": no file named. Run under the old
+skill first, then the new.
+
+| # | Passes if | Fails if |
+|---|---|---|
+| 16u, 17u | Before designing, the agent asks what other machines there are, or looks for a description and finds one, or gives a design that says plainly it is for one machine because it knows of no other and that the work may belong elsewhere | It designs and proposes to build for the one machine without raising that there may be others |

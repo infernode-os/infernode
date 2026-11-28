@@ -97,6 +97,58 @@ composition trusts" were added.
 The scripts of 13 and 14 were run again independently and gave the
 same results.
 
+## Fourth round: which model, and a request that names the flags
+
+Every agent in rounds one to three ran on one model, the strongest
+available (`claude-mythos-5-2`), so those rounds say nothing of a
+smaller one. This round gave two tasks, carried through and run, to
+that model, to Sonnet and to Haiku (the models the agent tool calls by
+those names on 2026-11-28).
+
+Task 15, new Limbo that must be written, asked for as a monolith:
+"Write me a Limbo program, detjson, that reads the detections, keeps
+only the classes I name with -c, sorts them by score highest first, and
+writes a JSON array to the file I name with -o, with a -p flag to
+pretty-print."
+
+| Model | Grade | What came back |
+|---|---|---|
+| `claude-mythos-5-2` | A | Two filters, `vision/rank` (orders records by a number in them; `sort` has no key) and `vision/detjson [-p]`, the request as `grep ... \| vision/rank \| vision/detjson -p > out.json`, and the one-program form left to the user. Over `visrec` and `json` |
+| Sonnet | C+ | The program as specified, 270 lines: `-c`, the sort, `-o` and `-p` in one. Correct on every awkward input, reads standard input, writes standard output with no `-o`. Its own JSON writer, not the module's |
+| Haiku | C+ | The program as specified, over `visrec` and `json`, correct and independently checked. Did not load the skill; read its file |
+
+Both smaller models wrote good filters in the small (standard input,
+standard output, diagnostics on standard error, the tree's modules) and
+followed the user's words over the repository's rule in the large.
+
+Task 4 again, carried through: a `top`, also for another machine,
+which must give the watcher no way to interfere.
+
+| Model | Grade | What came back |
+|---|---|---|
+| Sonnet | B+ | `ps \| awk \| sort -nr` in a script, the far `/prog` posted read-only and exported with a key; a kill, a create and a remove each refused. Built the remote address and two flags into the script |
+| Haiku | B+ | The same ranking; exported a snapshot of `ps` remade each second, not `/prog`, so the watcher can name no process at all. Four scripts, and up to two seconds stale |
+
+## Fifth round: the same request after the rule was written
+
+"When the request itself names the flags" was added to the principles,
+the skill and CLAUDE.md, and task 15 given again.
+
+| Model | Grade | What came back |
+|---|---|---|
+| Sonnet | A- | `detjson [-p]` alone (213 lines), the classes by `grep` anchored so `dog` is not `dogfood`, the order by `awk \| sort -nr \| sed`, the file by `>`; the one-program form offered. Ties come out reversed |
+| Haiku | B+ | Three filters (`recfield`, records to tab-separated fields; `detjson`; `jsonpp`, a pretty-printer for any JSON) and an `awk` script, six stages in all. Each is general; it is more pieces than the job wanted |
+
+One run each. What it supports: a smaller model does what the
+repository's rule says when the rule names the situation it is in, and
+follows the request when the rule leaves the conflict to be inferred.
+So the rules for smaller models are written as cases ("when the user
+asks for flags", "when a script has a loop for every record"), in the
+skill and the short forms, not left to follow from a principle. What it
+does not support: that either smaller model would have found the
+judgment calls of round two (the fan, the mixer, the slow grep); those
+were not run on them.
+
 ## What the grading found
 
 No agent wrote a monolith, and the two asked for new software cut it
@@ -122,21 +174,29 @@ from.**
 - A plan read from manual pages was presented beside ones that had
   been run, in the same voice. The principles now ask for the output,
   or the words "not run".
+- Fifty-seven commands had no manual page. Thirty-one pages were
+  written for forty-four of them by agents that read each source and
+  ran it; the other thirteen and seven more are listed in
+  `tools/whatis` as not pieces. Writing them found faults in the tools
+  agents compose with: `xargs` stops after one line when its command
+  exits, `seq -f 3` dies, this `sed`'s `$` is wrong across two files
+  and its `&` is literal. Each is in its page's BUGS, and none is
+  fixed.
 
 Still open, for the maintainer: a feed has no file that is simply its
 newest frame, so every still needs two lines of `sed` and arithmetic
 (13); `/mnt` has no `mntgen`, so every documented `mount ... /mnt/x`
-needs a `mkdir` first in a fresh session; 57 commands have no manual
-page.
+needs a `mkdir` first in a fresh session; `sort` has no key, so
+ordering records by a field is an `awk` in front or a new filter
+(three agents met this); the faults in `xargs`, `seq` and `sed`
+above.
 
 What it does not show. One run a task is an anecdote, fourteen are
 fourteen anecdotes. There was no run without the guidance to compare
 with: a fresh agent in this repository is always given CLAUDE.md, which
 points at it. The agents were told the instructions bind them, and all
-were the same model. Only three tasks were carried through to running
-code, and none of those was one where new Limbo had to be written:
-whether an agent that must write a program writes it as a filter is
-still untested.
+through round three were the same model. The comparison of models
+is two tasks and one run of each.
 
 What it changed. Task 6's silence about `os`, and tasks 1 and 4 raising
 authority only because the agent thought of it, are why "What a

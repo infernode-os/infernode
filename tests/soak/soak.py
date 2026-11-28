@@ -1001,6 +1001,36 @@ class Run:
             self.lat.append((float(m.group(1)), float(m.group(2)), int(l.group(1)) if l else 0))
         return (m is not None and (not l or l.group(1) != '100')), ''
 
+    VMSTRESS = re.compile(r'vmstress: (\d+)s starts (\d+) startfail (\d+) done (\d+) bursts (\d+) burstfail (\d+) '
+                          r'kills (\d+) killfail (\d+) traffic ok (\d+) bad (\d+)')
+
+    def h_vmstress(self):
+        """vmstress's own minute report, from its held session: one must have
+        come, its traffic grown since the last look, and no failure count risen.
+        A session at a prompt after a usage message stayed 'held' for a whole run."""
+        try:
+            text = open(os.path.join(self.dir, 'held-vmstress.txt'), 'rb').read().decode(errors='replace')
+        except OSError:
+            text = ''
+        if 'usage: vmstress' in text:
+            return False, 'vmstress refused its arguments: ' + text.strip().splitlines()[-1][:200]
+        reps = self.VMSTRESS.findall(text)
+        if not reps:
+            return False, 'no report from vmstress yet'
+        r = [int(x) for x in reps[-1]]
+        prev, self.vmlast = getattr(self, 'vmlast', None), r
+        fails = {'startfail': r[2], 'burstfail': r[5], 'killfail': r[7], 'bad': r[9]}
+        note = 'ok %d bad %d starts %d kills %d' % (r[8], r[9], r[1], r[6])
+        if prev is not None:
+            if r[8] <= prev[8]:
+                return False, 'vmstress traffic stopped: %s' % note
+            risen = [k for k, i in (('startfail', 2), ('burstfail', 5), ('killfail', 7), ('bad', 9)) if r[i] > prev[i]]
+            if risen:
+                return False, 'vmstress %s rose: %s' % (', '.join(risen), note)
+        elif any(fails.values()):
+            return False, 'vmstress failures: %s' % note
+        return True, note
+
     def h_wifi(self):
         return self.push(self.wifiaddr, 32, 'wifi')
 
@@ -1263,7 +1293,12 @@ class Run:
         if st('vm'):
             va, vb = (2, 3) if self.loopsvm == 1 else (1, 2)
             self.holdhost('vm', "vm %d sh -c 'load std; while {ftest -e /tmp/soak/run} {jitbench > /dev/null}'; vm %d sh -c 'load std; while {ftest -e /tmp/soak/run} {jitbench > /dev/null}'; while {ftest -e /tmp/soak/run} {sleep 30}" % (va, vb))
-        if st('vmstress'): self.holdhost('vmstress', 'vmstress /tmp/soak/vs')
+        if st('vmstress'):
+            # vmstress(1) runs until DIR/stop exists: made when the run file
+            # goes, so its roles in the other VMs are killed by vmstress itself
+            self.holdhost('vmstress', 'rm -f /tmp/soak/vs/stop; vmstress run /tmp/soak/vs & '
+                          'while {ftest -e /tmp/soak/run} {sleep 30}; echo stop > /tmp/soak/vs/stop; sleep 15')
+            self.every(300, self.h_vmstress, 'vmstress', first=240)
         if st('flood'):
             def flood():
                 while not self.stop.is_set():

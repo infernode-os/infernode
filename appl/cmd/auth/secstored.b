@@ -145,7 +145,13 @@ sname := "secstore";	# server identity for PAK
 # Per-account failure state, shared across the spawned per-connection procs.
 # Dis scheduling is cooperative (one proc runs until it blocks), and none of the
 # guard helpers below yield, so their read-modify-write of this list is atomic
-# without an explicit lock. In-memory only: the throttle is per server lifetime,
+# without an explicit lock. The check and the count are taken together, before
+# the exchange (pakserver): an attempt is counted when it is asked and uncounted
+# if it proves the password or turns out to be no guess, so attempts in flight on
+# parallel connections cannot pile past Maxfail while each waits on its client.
+# (They were counted when they failed, after the network reads: N connections
+# opened at once all passed the check, and the bound was N a cooldown, not 10.)
+# In-memory only: the throttle is per server lifetime,
 # which is the right scope for an online rate-limit (offline attack on the blob
 # is a separate concern, mitigated by the PAK design + the FIDO2 factor).
 Acctguard: adt {
@@ -250,6 +256,28 @@ recordfail(user: string): int
 	return g.fails;
 }
 
+# Take back an attempt counted on ask that proved to be no guess at the
+# password (no account, a version refused): neither proof nor failure. A lock
+# the count alone set is lifted with it, and a guard left at nothing is dropped,
+# so names that are no account (counted on ask like any) are not kept.
+uncount(user: string)
+{
+	g := findguard(user);
+	if(g == nil)
+		return;
+	if(g.fails > 0)
+		g.fails--;
+	if(g.fails < Maxfail)
+		g.lockeduntil = 0;
+	if(g.fails == 0){
+		ng: list of ref Acctguard;
+		for(l := guards; l != nil; l = tl l)
+			if(hd l != g)
+				ng = hd l :: ng;
+		guards = ng;
+	}
+}
+
 # Clear failure state after a successful authentication.
 recordok(user: string)
 {
@@ -260,14 +288,16 @@ recordok(user: string)
 	}
 }
 
-# Note a wrong-password attempt and emit the lock audit event exactly once, at
-# the moment the threshold is crossed. Called from every branch that means the
-# client failed to prove knowledge of the password (see pakserver).
+# Count an attempt as it is asked, and emit the lock audit event exactly once,
+# at the moment the threshold is crossed. Called once per attempt, in the same
+# run of the proc as the lockremaining check (see pakserver); a proof of the
+# password clears the count (recordok), an attempt that is no guess takes it
+# back (uncount).
 notefail(user: string)
 {
 	nf := recordfail(user);
 	if(nf == Maxfail){
-		log(sys->sprint("account %s locked after %d failed attempts (%ds cooldown)", user, nf, Locksecs));
+		log(sys->sprint("account %s locked after %d unproven attempts (%ds cooldown)", user, nf, Locksecs));
 		auditlog("secstore", "authlock",
 			sys->sprint("user=%s fails=%d locksecs=%d", auditval(user), nf, Locksecs));
 	}
@@ -494,10 +524,15 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		auditlog("secstore", "authlock", sys->sprint("user=%s reason=throttled remaining=%d", auditval(C), rem));
 		return (nil, nil, C);
 	}
+	# Counted now, before anything below yields: every way out from here
+	# that is not a proof of the password stays counted, except the few
+	# below that are no guess at it, which uncount.
+	notefail(C);
 
 	# Look up user's PAK verifier
 	verifiers := readverifiers(C);
 	if(verifiers == nil){
+		uncount(C);
 		writerr(fd, "no account");
 		return (nil, nil, C);
 	}
@@ -508,16 +543,19 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		# an account at version 6 is not spoken to at 5 in CNSA mode:
 		# version 5 is for moving to it
 		if(ver == VERSION5 && (hd vl).t0 == VERSION6 && login->cnsamode()){
+			uncount(C);
 			writerr(fd, "bad protocol: CNSA mode: the account is at secstore6");
 			return (nil, nil, C);
 		}
 	}
 	if(hexHi == nil){
+		uncount(C);
 		writerr(fd, "account version mismatch");
 		return (nil, nil, C);
 	}
 	Hi := IPint.strtoip(hexHi, 64);
 	if(!goodverifier(verver(ver), hexHi)){
+		uncount(C);
 		log(sys->sprint("the verifier kept for %s is not one", C));
 		writerr(fd, "no account");
 		return (nil, nil, C);
@@ -536,7 +574,6 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		log(sys->sprint("rejected m outside the group for %s", C));
 		writerr(fd, "bad m");
 		auditlog("secstore", "authfail", sys->sprint("user=%s reason=badm", auditval(C)));
-		notefail(C);
 		return (nil, nil, C);
 	}
 
@@ -560,7 +597,6 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 			return (nil, nil, C);
 		n = sys->read(fd, buf, len buf);
 		if(n <= 0){
-			notefail(C);
 			return (nil, nil, C);
 		}
 		eks := ex("ek=", string buf[0:n]);
@@ -572,7 +608,6 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		if(msg == nil || len msg != Keyring->MLKEM1024_PKLEN){
 			writerr(fd, "bad ML-KEM key");
 			auditlog("secstore", "authfail", sys->sprint("user=%s reason=badkey", auditval(C)));
-			notefail(C);
 			return (nil, nil, C);
 		}
 		rl := 32;
@@ -591,7 +626,6 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 			# nothing of the password
 			writerr(fd, "bad ML-KEM key");
 			auditlog("secstore", "authfail", sys->sprint("user=%s reason=badkey", auditval(C)));
-			notefail(C);
 			return (nil, nil, C);
 		}
 		proofs: array of byte;
@@ -624,7 +658,6 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		# The client has already received the server verifier above. A guessing
 		# tool can learn that its password guess was wrong from that verifier and
 		# then close before sending k'. Count that abort as a failed password proof.
-		notefail(C);
 		return (nil, nil, C);
 	}
 	s := string buf[0:n];
@@ -642,7 +675,6 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		# valid k' (secstore.b: "verifier didn't match"). So a normally mistyped
 		# password lands here, not the k'-mismatch branch below — count it.
 		writerr(fd, "no client verifier");
-		notefail(C);
 		return (nil, nil, C);
 	}
 	# Strip trailing newline from kprime
@@ -654,9 +686,11 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		# A client that proceeds with a wrong session key (e.g. a guessing tool
 		# that does not self-abort on the server-hash check). Also a failure.
 		writerr(fd, "client verifier didn't match");
-		notefail(C);
 		return (nil, nil, C);
 	}
+	# The password is proven: the attempt counted on ask, and any before it,
+	# are cleared now, whatever of the session's setting up fails below.
+	recordok(C);
 
 	# Set session secret (direction=1 for server, opposite of client's 0)
 	digest := session;
@@ -682,8 +716,6 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 	if(sys->fprint(conn.cfd, "alg aes_256_gcm") < 0)
 		return (nil, nil, C);
 
-	# Authenticated: clear any accumulated failure state for this account.
-	recordok(C);
 	# logged in with a verifier: those older than it, kept while the
 	# account moved, are done with (a newer one, set in a session of
 	# this version and not yet logged in with, is kept)

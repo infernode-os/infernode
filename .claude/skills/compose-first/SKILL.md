@@ -111,6 +111,26 @@ formats and displays, a flag for each variation. Do not write it.
 Do not overdo it: stages that only ever run together in one order are
 one program. Cut where a second use is plausible.
 
+**When speed decides.** This is a preference with a price, not dogma.
+A pipe is a copy and a process switch, a 9P read a round trip, a text
+record formatted and parsed. Where a path is crossed for every frame,
+sample or pixel, or has a deadline, fuse it:
+
+- per pixel or sample: one loop (`$Bayer->merge` is one pass, in C);
+- per frame or block: a module call in one process (vidplay9p calling
+  `remap` and `layers`), never a pipe between programs;
+- per stream or session: files and pipes, as everywhere else.
+
+Fuse inside, compose outside: keep the file interface others already
+read (camsrv is one program serving the common feed schema). A live
+source lets a slow reader skip (numbered frames, the newest, skips
+counted), not hold it back. The burden is a number: the rate or
+deadline, and a measurement of the composed version or arithmetic that
+settles it; "it would be faster" is not one, and most code is not on a
+hot path. Try the cheaper repairs first (more reads in flight, an
+encoder beside the feed, `-c1`). Say which boundary went and what can no
+longer be put there; a close call is the user's.
+
 The models: `read ... | i420 w h | topng` (a still from a feed, no
 snapshot program), `vision/detect | grep | vision/draw` (vision(1)),
 `sdr/fm < /mnt/sdr/iq | auplay /fd/0` (sdr(1)), `ns | ns2mmd | wm/page -s`.

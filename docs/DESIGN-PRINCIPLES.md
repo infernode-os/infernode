@@ -314,7 +314,10 @@ did not know the system did that": the second is a reason to
 look.
 
 **When composition is the wrong answer.** There are real cases,
-and they are few. A composition inside InferNode does not reach
+and they are few. One is speed: a path crossed for every frame
+or sample, or one with a deadline, where the boundaries cost
+more than the requirement allows; "When speed decides", below,
+says how to tell and what to keep. The others are about reach. A composition inside InferNode does not reach
 the host's own processes: in hosted InferNode, the macOS or Linux
 programs beside the emulator do not use its `/net`, and a
 requirement that they do is not met by a bind. And a far end that
@@ -482,6 +485,62 @@ order, are one program. And not a pipe where the problem is
 shaped like a name space: several readers, control, a late
 joiner or another machine are served as files. The cut is made
 where a second use is plausible, and no finer.
+
+**When speed decides.** This is a preference with a price, not
+a creed, and the price is real. Every boundary costs something:
+a pipe is a copy and a change of process, a 9P read is a request
+and its reply, a text record is formatted by one side and parsed
+by the other. On a path crossed once a job that is nothing. On a
+path crossed for every frame, sample or pixel it adds up (1080p
+I420 at 30 frames a second is 93 MB a second, copied again by
+each stage it is piped through), and where there is a deadline,
+a result that arrives late is a wrong result. Then the pieces
+are fused, and that is the right design, not a lapse from it.
+
+The tree's own video and radio code is the model, and its rule
+is to cut at the rate of the data:
+
+- *For each pixel or sample: one loop.* `$Bayer->merge` scales,
+  turns, applies the tone tables and converts the colours of a
+  raw frame in a single pass, in C, because separate passes over
+  every frame do not keep up at video rates. Nobody should cut
+  it into six filters.
+- *For each frame or block: a call, in one process.* vidplay9p
+  converts and draws a frame and lays its layers over it by
+  calling modules (`remap`, `layers`), not by piping frames
+  between programs. A module is composition that costs a
+  function call, which is why "the reusable half is a module"
+  matters most exactly where pipes are too slow.
+- *For each stream or session: files and pipes.* What is opened
+  once, steered now and then, or read by several (the feed, its
+  `ctl`, a `layer/` bound in, the machine it runs on) stays
+  composed, because there the boundary costs nothing that
+  matters.
+
+So fuse inside and compose outside. camsrv is one program with a
+C kernel in it, and what it serves is the same feed schema every
+player, encoder and detector already reads; nothing around it
+knows or cares how it is built. A fast path that also gives up
+the file interface has given up more than speed needed.
+
+A live source needs one thing more from its interface: a reader
+that falls behind must be able to skip, not hold the source
+back. A pipe's backpressure is right for a file and wrong for a
+camera. Frames are numbered, a reader may ask for the newest,
+and what was skipped is counted (camsrv(4), visionfs(4)'s
+`skipped=`).
+
+The burden is a number. Fusing is justified by the requirement
+(the rate, the deadline, the machine) and either a measurement
+of the composed version against it or arithmetic that settles it
+beforehand, as the line above about 1080p does. "It would be
+faster" is not one, and most code is not on a hot path: a
+program that runs once a request has no claim. Try the cheaper
+repairs first (more reads in flight, an encoder beside the feed,
+a larger message size, the JIT), since each keeps the pieces.
+And say what was given up: which boundary went, and what can no
+longer be put there. Whether that is worth it, where it is
+close, is the user's call ("Hard trade-offs go to the user").
 
 What to show for it. With a new program, say in a line or two
 what jobs it was cut into, which already existed, and what
@@ -1020,6 +1079,9 @@ any code is written:
 | Output only its own author's program can read | One record per line, fields by position or `attr=value`, read back in the form written. |
 | A parser, codec or protocol private to one command | Would a second program want it? Then it is `module/x.m`, with a test of its own. |
 | A feature added to an existing program that is a second job | A new program beside it, or a filter after it. |
+| Stages fused "for speed" with no rate, deadline or measurement named | What is the number, and which cheaper repair was tried? ("When speed decides") |
+| Frames, samples or pixels piped between programs, or sent as text, on a live path | Cut at the rate of the data: one loop per pixel, a module call per frame, files and pipes per stream. |
+| A live feed whose slow reader holds the source back | Numbered frames, the newest on request, skips counted. |
 | A tunnel, proxy, relay or sync daemon | Would mounting the far end's `/net` or tree, and a bind, do it? |
 | A new kernel or emulator device, or a builtin module in C | Why not Limbo, or a host service bound in? ("Where the code runs") |
 | A new third-party library, crate or package | Was it put to the maintainer, with the alternatives tried? ("Dependencies are a decision") |

@@ -1,9 +1,12 @@
 # Proposal: the composition guidance, condensed
 
-Status: a proposal to read. Nothing it describes has been done: the
-`compose-first` skill, `docs/DESIGN-PRINCIPLES.md` and the short forms
-in `AGENTS.md` and `CLAUDE.md` are as they were. It is untested; the
-last section says what a test would be.
+Status: adopted in part. The skill of section 1 is the tree's
+`compose-first` skill, with the matching sentences in `AGENTS.md` and
+`CLAUDE.md`; the casebook of section 4 is
+`docs/COMPOSITION-CASES.md`. The rewrite of
+`docs/DESIGN-PRINCIPLES.md` in section 3 has not been done. It was
+tried before it was adopted: `tools/principles-eval/README.md`, sixth
+round. The rest of this page is as it was proposed.
 
 ## Why
 

@@ -9,8 +9,8 @@
 # sending its reader to nothing, so:
 #
 #   - tools/whatis prints a line for every page, each with a description;
-#   - every name(n) in docs/PIECES.md and docs/DESIGN-PRINCIPLES.md is a
-#     page tools/whatis lists;
+#   - every name(n) in docs/PIECES.md, docs/DESIGN-PRINCIPLES.md and
+#     docs/COMPOSITION-CASES.md is a page tools/whatis lists;
 #   - every command PIECES.md marks "no page" is still in appl/cmd and
 #     still has none (given a page, it is cited as one);
 #   - every man page has a NAME section;
@@ -45,7 +45,7 @@ nopage=$(printf '%s\n' "$all" | grep 'no manual page' | cut -f1)
 	fail "commands with no manual page (write man/1/NAME): $(echo $nopage)"
 
 pages=$(printf '%s\n' "$all" | cut -f1)
-for doc in "$P" "$D"; do
+for doc in "$P" "$D" "$ROOT/docs/COMPOSITION-CASES.md"; do
 	missing=
 	for ref in $(grep -o '[a-z0-9][a-z0-9-]*([1-9])' "$doc" | sort -u); do
 		printf '%s\n' "$pages" | grep -qxF -- "$ref" || missing="$missing $ref"

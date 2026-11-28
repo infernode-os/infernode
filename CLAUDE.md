@@ -14,7 +14,9 @@ all exist, the job is a composition: run it and show it. Write only the
 piece that is missing, where everything else can use it (a filter, a
 module, a file server), and put what every program would want (another
 machine, a key, selecting, sorting, saving) in the name space or the
-pipeline, not in a flag. The `compose-first` skill is the procedure;
+pipeline, not in a flag. The `compose-first` skill is the procedure, and
+[docs/COMPOSITION-CASES.md](docs/COMPOSITION-CASES.md) has such decisions
+as they were made;
 [docs/PIECES.md](docs/PIECES.md) lists the pieces by the job they do and
 `tools/whatis | grep -i word` searches the manual. New code runs in Limbo
 or a host service over 9P before the kernel or emulator; a new dependency,

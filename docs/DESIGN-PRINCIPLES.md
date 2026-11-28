@@ -214,6 +214,13 @@ Design that adds a second enforcement path dilutes it.
 
 ## Compose before you write
 
+The procedure for what this section and the next argue is the
+`compose-first` skill, and [COMPOSITION-CASES.md](COMPOSITION-CASES.md)
+has a dozen of these decisions as they were made, with what was weighed
+and what would have changed each. Where a rule here and a case there
+seem to pull apart, the case is the better guide: it has a problem
+attached.
+
 The commonest mistake, for agents above all, is not a bad file
 interface. It is writing software at all. Asked for something
 new, the instinct is to start a program; the question that

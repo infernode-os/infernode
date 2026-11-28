@@ -67,7 +67,9 @@ Three questions decide between them:
   stranger? Then it is 3, whatever a script could approximate.
 
 It depends on the problem. A program per function is as wrong as one
-program for everything: cut where a second use is plausible.
+program for everything: cut where a second use can be named.
+`docs/COMPOSITION-CASES.md` has these decisions made, with what was
+weighed: read the two or three nearest your job before deciding.
 
 ## 3. What a new piece looks like
 

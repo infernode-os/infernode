@@ -1,0 +1,279 @@
+# sed(1) against Plan 9's; see check.py
+
+## amp
+$ sed 's/o/[&]/g' a
+[o]ne
+tw[o]
+three
+f[o]ur
+five
+
+## amplit
+$ sed 's/o/[\&]/' a
+[&]ne
+tw[&]
+three
+f[&]ur
+five
+
+## groups
+$ sed 's/\(t\)\(h\)/\2\1/' a
+one
+two
+three
+four
+five
+
+## dollar2
+$ sed '$p' a b
+one
+two
+three
+four
+five
+six
+seven
+seven
+
+## dollarn
+$ sed -n '$p' a b
+seven
+
+## dollareq
+$ sed -n '$=' a b
+7
+
+## q
+$ sed 2q a
+one
+two
+
+## range
+$ sed -n 2,4p a
+two
+three
+four
+
+## rerange
+$ sed -n '/two/,/four/p' a
+two
+three
+four
+
+## back
+$ sed 4,2p a
+one
+two
+three
+four
+four
+five
+
+## not
+$ sed '2!d' a
+two
+
+## two
+$ sed '1d;3d' a
+two
+four
+five
+
+## G
+$ sed G a
+one
+
+two
+
+three
+
+four
+
+five
+
+
+## H
+$ sed 'H;$!d;x' a
+
+one
+two
+three
+four
+five
+
+## tac
+$ sed '1h;1!H;$!d;x' a
+one
+two
+three
+four
+five
+
+## NPD
+$ sed 'N;P;D' a
+one
+two
+three
+four
+
+## N
+$ sed N a
+one
+two
+three
+four
+
+## join
+$ sed '$!N;s/\n/-/' a
+one-two
+three-four
+five
+
+## y
+$ sed 'y/otf/OTF/' a
+One
+TwO
+Three
+FOur
+Five
+
+## eq
+$ sed = a
+
+## l
+$ sed l t
+x\ty
+x	y
+
+## lastre
+$ sed '/two/s//X/' a
+one
+X
+three
+four
+five
+
+## c2
+$ sed '2,3c\<NL>CHANGED' a
+one
+CHANGED
+four
+five
+
+## a
+$ sed '2a\<NL>after' a
+one
+two
+after
+three
+four
+five
+
+## i
+$ sed '2i\<NL>before' a
+one
+before
+two
+three
+four
+five
+
+## amulti
+$ sed '2a\<NL>l1\<NL>l2' a
+one
+two
+l1
+l2
+three
+four
+five
+
+## nonl
+$ sed 's/$/!/' nn
+no newline!
+
+## n
+$ sed 'n;d' a
+one
+three
+five
+
+## dollard
+$ sed '$d' a b
+one
+two
+three
+four
+five
+six
+
+## hold
+$ sed '2{h;d;};$G' a
+one
+three
+four
+five
+two
+
+## blank
+$ sed '1d ; 3d' a
+!plan9 Plan 9's sed refuses a blank before a semicolon (Command garbled); this one takes it
+two
+four
+five
+
+## blank2
+$ sed 's/o/0/g ;p' a
+!plan9 Plan 9's sed refuses a blank after s's flags; this one takes it
+0ne
+0ne
+tw0
+tw0
+three
+three
+f0ur
+f0ur
+five
+five
+
+## cdollar
+$ sed '$c\<NL>LAST' a
+!plan9 Plan 9's sed prints no text for c on $; sed(1) prints it in place of the line
+one
+two
+three
+four
+LAST
+
+## call
+$ sed 'c\<NL>ALL' a
+!plan9 Plan 9's sed prints no text for c with no address; sed(1) prints it for each line
+ALL
+ALL
+ALL
+ALL
+ALL
+
+## empty
+$ sed '$p' a empty
+!plan9 Plan 9's sed misses $ when the last file is empty
+one
+two
+three
+four
+five
+five
+
+## star
+$ sed 's/x*/-/g' a
+!plan9 Plan 9's sed does not match the empty string after the last character
+-o-n-e-
+-t-w-o-
+-t-h-r-e-e-
+-f-o-u-r-
+-f-i-v-e-
+
+## nullre
+$ sed 's//X/' a >[2=1]
+!plan9 the same refusal, in this sed's words
+<stdin>:2 first regular expression may not be null: s//X/

@@ -17,7 +17,7 @@ the job it does, see [PIECES.md](PIECES.md).
 - **Options.** Only the options a row names exist. An unknown one is
   usually a usage error, but some commands take it for a file name
   (`cat -n`, `mkdir -m 700 d`, `mv -f a b`, `md5sum -c`, `strings -n`,
-  `gunzip -c`) and `seq` ignores it without a word.
+  `gunzip -c`).
 - **Regular expressions** (`grep`, `sed`, `awk`, sh-regex) are
   regexp(6): `( ) | + ?` are operators as they stand and `\(` is a
   literal parenthesis. There is no `\{n,m\}`, no `{n}`, no
@@ -25,9 +25,7 @@ the job it does, see [PIECES.md](PIECES.md).
   pattern. A backslash makes the next character itself, so `\t` is
   `t` and `\d` is `d`: type the tab.
 - **Exit status is a string**, empty for success, and a pipeline's is
-  its stages' joined by `|`. Some commands fail with an empty status:
-  `ls nosuch`, `tail` and `seq` given bad arguments, `xargs` with a
-  command it cannot load, `awk` after `exit 1`.
+  its stages' joined by `|`.
 - **`-` as standard input** is taken by `cat` and `comm`. `cmp`,
   `diff`, `cp` and the checksums read or write a file named `-`.
 
@@ -98,38 +96,35 @@ the job it does, see [PIECES.md](PIECES.md).
 | `while read l; do ...; done` | `cmd \| getlines {echo $line}` | `while {l = ...}` never ends: an assignment always succeeds |
 | `head -n 10 f` | `sed 10q f` | No `head` |
 | `cmd \| head -1`, in a test | save the output, then test it | A writer cut short leaves `write on closed pipe` in the status |
-| `tail -n 3`, `-3`, `+18`, `-c 6`, `-f` | same | One file only |
+| `tail -n 3`, `-3`, `+18`, `-c 6`, `-f` | same | One file only; two are a usage error |
 | `tac f` | `tail -r f` | |
 | `sed -i 's/a/b/' f` | `sed 's/a/b/' f > f.new; mv f.new f` | No `-i` |
 | `sed -E`, `sed -r` | `sed` | Always extended; `-E` is a usage error |
 | `sed 's/\(a*\)b/\1/'` | `sed 's/(a*)b/\1/'` | |
-| `sed 's/x*/[&]/'` | `sed 's/x*/[\0]/'` | `&` is an ordinary character |
+| `sed 's/x*/[&]/'` | same | `&` is the match and `\&` an ampersand; `\0` is the match too |
 | `s/(a*)(.*)/` taking all the `a`s | make a group unable to match what follows it | A group takes the least when the next can take the rest: `(a*)(.*)` on `aaa bbb` gives `\1` empty; `([a-z]+) *(.*)` on `foo  bar` gives `f` |
-| `s/(x)?y/\1/` | avoid | A group that matched nothing, used in the replacement, ends `sed` (`array bounds error`) |
+| `s/(x)?y/\1/` | same | A group that matched nothing is empty in the replacement |
 | `s/x/y/2`, `s/x/y/I` | none | `leftover junk` |
 | `sed '2,+3d'`, `'0~2d'`, `'1a text'` | line numbers, `$`, `/re/`; `a\` and the text on the next line | |
 | `\t`, `\s` in a `sed` script | type the tab; `[ 	]` | `\n` in a replacement is a newline |
 | `sed 's/x/y/g'` on every command | `sed -g ...` | `-g` makes every `s` global |
 | `awk -v n=5`, `awk -F=` | `awk -v 'n=5'`, `awk -F'='` | A bare `=` is shell syntax |
-| `awk -F'\t'` | `awk 'BEGIN {FS="\t"} ...'`, or the tab typed | `-F` takes no escapes |
-| `print x > "f"` | `print x >> "f"` after `rm -f f`; or redirect `awk` itself | After an expression `>` is a comparison: it prints `1` or `0`. `>>` appends as expected |
-| `print x \| "cmd"`, `system("cmd")` | do it in the shell, around `awk` | The pipe's text goes to standard output; `system` runs nothing and returns 0 |
-| `"cmd" \| getline x`, `getline x` | `getline x < "file"` | Only the file form reads. `cmd \| getline` is an error or waits for ever |
-| `$1 > 9`, `$1 >= 10` | `$1+0 > 9` | A field against a number compares as strings |
-| `length > 72` | `length($0) > 72` | Bare `length` is 0 |
-| `exit 1` for the shell to see | print a word and test the output | The status is empty |
-| `/a{3}/`, `a[i,j]`, `2**3`, `printf(...)`, `RS=""`, `ENVIRON`, `ARGV` | `2^3`; `printf` unparenthesised | Not there. Nor gawk's `strftime`, `gensub`, `systime` |
+| `awk -F'\t'` | same | `-Ft` is a tab too, as in Plan 9 |
+| `print x \| "cmd"`, `system("cmd")`, `"cmd" \| getline x` | same | The command is an Inferno shell command (`sh -c`); `close(cmd)` waits for it |
+| `exit 1` for the shell to see | same | The status is `exit 1` |
+| `/a{3}/` | `/aaa/` | No counted repetition in regexp(6). Nor `strftime`, `gensub`, `systime`, which are not Plan 9's |
+| `0x1f` read as a number | none: `$1+0` is 0 | Input numbers are decimal, as one-true-awk reads them |
 | `grep -E 'a\|b'`, `egrep` | `grep 'a\|b'` | Always extended; `-E` is a usage error |
 | `grep -q p f` | `grep -s p f` | Status `no matches` |
 | `grep -c p f` | `grep p f \| wc -l` | |
 | `grep -r p d` | ``grep p `{du -an d}`` | |
 | `grep -F 'a.b'` | `grep 'a\.b'` | |
 | `grep -o`, `-w`, `-A`, `-B`, `-e`, `-h` | `sed -n 's/.*(re).*/\1/p'`; `awk` | Options are `-l -L -n -v -i -s` |
-| `grep p f1 f2 \| cut -d: -f1` | `grep -l p f1 f2`; `sed 's/: .*//'` | Lines come as `file: line` and `file:3: line`; one file with `-n`, `3:line` |
-| `sort -k2`, `sort -t: -k3` | `awk '{print $2 "	" $0}' \| sort \| sed 's/^[^	]*	//'` | Whole lines only; one file |
-| `sort -u` | `sort \| uniq` | |
-| `sort -n` | `sort -n` | The line's leading integer: `2.5` and `2.25` are equal, text is 0 |
-| `sort \| uniq -c` | `awk '{c[$0]++} END {for (k in c) print c[k], k}'` | `uniq` has `-u` and `-d`. The `awk` comes out in no order |
+| `grep p f1 f2 \| cut -d: -f1` | `grep -l p f1 f2`; `sed 's/: .*//'` | Lines come as `file: line` and `file:3: line`; one file with `-n`, `3:line` (Plan 9's `grep` writes `file:line` and `3: line`) |
+| `sort -k2`, `sort -t: -k3n`, `sort +1 -2` | same | Plan 9's keys and flags (`-bdfinrgMw`, `-c`, `-u`, `-o`); many files |
+| `sort -n` | `sort -n` | The leading number with its point: `2.25` before `2.5`; text is 0. `-g` takes an exponent |
+| `sort -s` | `sort` | Always stable: equal keys keep their order |
+| `sort \| uniq -c` | same | The count and a tab |
 | `comm -12 a b` | same | `-` is standard input |
 | `cut -d' ' -f2`, `-c1-3` | same | No `-b`, no `--complement`; a tab is the default delimiter |
 | `tr '\n' ' '`, `tr '\t' ,` | `tr '\012' ' '`, `tr '\x09' ,` | Octal and `\x` hex only |
@@ -138,7 +133,7 @@ the job it does, see [PIECES.md](PIECES.md).
 | `wc -c f` | `wc -b f` | `-c` counts characters, `-b` bytes; no `-m`, `-L` |
 | `tee -a f` | same | No `-i` |
 | `cmd \| xargs rm` | ``rm `{cmd}`` | |
-| `xargs cmd`, `-n1`, `-I{}` | `getlines {cmd $line}` | `xargs` runs a `.dis` once for each line, takes no options, and stops after the first line if the command exits (`wc`, `sed`, `sh`) |
+| `xargs cmd`, `xargs -n 100 cmd` | same | Once for each line, or `-n` words at a time; a `.dis`, each run in a process of its own. No `-I`, `-0`, `-P`: for more than a command use `getlines {cmd $line}` |
 | `yes` | `awk 'BEGIN {for (i = 0; i < 100; i++) print "y"}'` | None. A `while` loop writing to a pipe does not stop when its reader does |
 | `less f`, `more f` | `p f` | *(source)* |
 | `column`, `nl`, `rev`, `paste`, `join`, `split` | `mc` for columns; `awk` | None |
@@ -149,10 +144,8 @@ the job it does, see [PIECES.md](PIECES.md).
 | Unix habit | Write here | What is different |
 |---|---|---|
 | `seq 5 1` | `seq 5 -1 1` | Counting down needs the increment |
-| `seq -1 3` | `seq -- -1 3` | A leading minus is read as an option |
-| `seq -f '%03g' 1 5` | `seq -w 1 100`; `seq -f 3.0 1 5` | `-f` is `width.precision`, zero filled; without the point `seq` dies (`array bounds error`) |
-| `seq -s, 1 3` | `seq 1 3 \| tr '\012' ,` | `-s` is ignored and `,` read as 0 |
-| `seq 1000000 1000002` | `seq -f 7.0 1000000 1000002` | Seven digits print as `1e+06`; `seq 0 .1 .3` ends `.30000000000000004` |
+| `seq -f '%03g' 1 5` | same | A print(2) format with one `e f g E G`; `-f 3.0` is the older `width.precision` |
+| `seq -s, 1 3` | `seq 1 3 \| tr '\012' ,` | No `-s`: a usage error |
 | `$((a + b))`, `expr`, `let` | `load expr; echo ${expr $a $b +}` | Reverse Polish; quote `*`, `<`, `>`. `$((1+2))` gives an empty word and no error |
 | `[ $a -lt $b ]` | `ntest ${expr $a $b '<'}` | `ntest` is sh-expr's |
 | `bc`, `dc` | `calc 1+2`; `fc 1 2 +` | |

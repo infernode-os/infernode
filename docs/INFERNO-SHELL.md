@@ -46,10 +46,9 @@ semantics; semantics are this page's job.
   `while`, `if` and `fn` are sh-std(1)'s, so a script begins
   `load std`. Only a login shell (`sh -l`) has it from the profile.
   The error is "for: './for' file does not exist".
-- This `awk` is a small one: a field compared with a number compares
-  as strings (`$1 >= 10` is true of 9; write `$1+0 >= 10`), bare
-  `length` is 0 (write `length($0)`), and `getline`, `system` and
-  `print | cmd` do nothing. [UNIX-HABITS.md](UNIX-HABITS.md) has the
+- `awk` is Plan 9's (one-true-awk's): fields compare as numbers when
+  they look like numbers, and `getline`, `system` and `print | cmd`
+  run Inferno shell commands. [UNIX-HABITS.md](UNIX-HABITS.md) has the
   rest, command by command, each row run here.
 - A bare `=` in an argument is assignment syntax: quote it
   (`echo 'frames=276'`, `grep 'class=dog'`).
@@ -57,12 +56,11 @@ semantics; semantics are this page's job.
   from the host needs every inner quote doubled, and goes wrong quietly.
 - `time` runs a `.dis`: time a script as `time sh script`, a pipeline
   as `time sh -c '...'`.
-- `sleep` takes whole seconds; `sort` sorts on the start of the line
-  (`-n`, `-r`, no key); `uniq` has no count; `sed`'s expressions are
-  regexp(6)'s and its whole match is `\0`, not `&`; `seq -f` takes
-  `width.precision`; `xargs` runs one line and stops if the command
-  exits. Check a command's page, and its BUGS, before leaning on a
-  POSIX habit.
+- `sleep` takes whole seconds; `sed`'s expressions are regexp(6)'s
+  (`(` and `+` are operators as they stand); `xargs` runs its command
+  once for each line unless given `-n`. The text tools are Plan 9's,
+  not Unix's: check a command's page, and its BUGS, before leaning on a
+  Unix habit.
 - `/n/name` appears when it is named (the profile runs `mntgen` on
   `/n`); `/mnt/name` does not: `mkdir -p /mnt/name` before mounting
   there. A shell started without the profile (`sh`, not `sh -l`) has

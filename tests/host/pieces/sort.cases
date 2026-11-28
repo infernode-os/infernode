@@ -1,0 +1,239 @@
+# sort(1) against Plan 9's; see check.py
+
+## plain
+$ sort k
+  d 3 v
+-e -1.5 u
+B 2 w
+a 10 a
+a 10 y
+b 2 x
+c 1 z
+f 1e2 t
+g 2.5 s
+
+## n
+$ sort -n k
+b 2 x
+a 10 y
+c 1 z
+B 2 w
+  d 3 v
+a 10 a
+-e -1.5 u
+f 1e2 t
+g 2.5 s
+
+## r
+$ sort -r k
+g 2.5 s
+f 1e2 t
+c 1 z
+b 2 x
+a 10 y
+a 10 a
+B 2 w
+-e -1.5 u
+  d 3 v
+
+## k2n
+$ sort -k2,2n k
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+-e -1.5 u
+c 1 z
+f 1e2 t
+b 2 x
+B 2 w
+g 2.5 s
+  d 3 v
+a 10 y
+a 10 a
+
+## k2nr
+$ sort -k2,2nr k
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+a 10 y
+a 10 a
+  d 3 v
+g 2.5 s
+b 2 x
+B 2 w
+c 1 z
+f 1e2 t
+-e -1.5 u
+
+## k3
+$ sort -k3 k
+a 10 a
+g 2.5 s
+f 1e2 t
+-e -1.5 u
+  d 3 v
+B 2 w
+b 2 x
+a 10 y
+c 1 z
+
+## f
+$ sort -f k
+  d 3 v
+-e -1.5 u
+a 10 a
+a 10 y
+B 2 w
+b 2 x
+c 1 z
+f 1e2 t
+g 2.5 s
+
+## k12
+$ sort -k1.2 k
+c 1 z
+a 10 a
+a 10 y
+f 1e2 t
+B 2 w
+b 2 x
+g 2.5 s
+  d 3 v
+-e -1.5 u
+
+## t2n
+$ sort -t: -k2n c
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+y:1:mar
+w:1:dec
+x:3:Jan
+z:22:Feb
+
+## M
+$ sort -t: -k3M c
+x:3:Jan
+z:22:Feb
+y:1:mar
+w:1:dec
+
+## Mr
+$ sort -t: -k3,3Mr c
+w:1:dec
+y:1:mar
+z:22:Feb
+x:3:Jan
+
+## t
+$ sort -t : -k2,2 c
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+y:1:mar
+w:1:dec
+z:22:Feb
+x:3:Jan
+
+## u
+$ sort -u -k1,1 k
+  d 3 v
+-e -1.5 u
+B 2 w
+a 10 y
+b 2 x
+c 1 z
+f 1e2 t
+g 2.5 s
+
+## files
+$ sort nn k
+  d 3 v
+-e -1.5 u
+B 2 w
+a 10 a
+a 10 y
+b 2 x
+c 1 z
+f 1e2 t
+g 2.5 s
+no newline
+
+## d
+$ sort -d k
+  d 3 v
+B 2 w
+a 10 a
+a 10 y
+b 2 x
+c 1 z
+-e -1.5 u
+f 1e2 t
+g 2.5 s
+
+## kc
+$ sort -k2.2,2.3 k
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+-e -1.5 u
+c 1 z
+a 10 y
+a 10 a
+f 1e2 t
+b 2 x
+B 2 w
+g 2.5 s
+  d 3 v
+
+## two
+$ sort -t: -k1.1,1.1 -k2,2nr c
+w:1:dec
+x:3:Jan
+y:1:mar
+z:22:Feb
+
+## old
+$ sort +1 -2 k
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+-e -1.5 u
+c 1 z
+a 10 y
+a 10 a
+f 1e2 t
+b 2 x
+B 2 w
+g 2.5 s
+  d 3 v
+
+## oldn
+$ sort +1n -2 k
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+-e -1.5 u
+c 1 z
+f 1e2 t
+b 2 x
+B 2 w
+g 2.5 s
+  d 3 v
+a 10 y
+a 10 a
+
+## oldc
+$ sort +0.1 -1 k
+!plan9 sort(1) is stable: equal keys keep their input order; Plan 9 orders them by the whole line
+b 2 x
+a 10 y
+c 1 z
+B 2 w
+a 10 a
+f 1e2 t
+g 2.5 s
+  d 3 v
+-e -1.5 u
+
+## g
+$ sort -g -k2,2 k
+-e -1.5 u
+c 1 z
+b 2 x
+B 2 w
+g 2.5 s
+  d 3 v
+a 10 y
+a 10 a
+f 1e2 t
+
+## c
+$ sort k | sort -c >[2=1]

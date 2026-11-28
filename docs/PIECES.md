@@ -64,17 +64,17 @@ there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 
 | The job | The piece |
 |---|---|
-| Select lines | grep(1), look(1), comm(1), uniq(1) (`-u`, `-d`; no count: use awk) |
-| Select or rearrange fields | awk(1) (compare a field as a number with `$1+0`; no `getline`, `system` or pipes), cut(1) |
+| Select lines | grep(1), look(1), comm(1), uniq(1) (`-u`, `-d`, `-c`) |
+| Select or rearrange fields | awk(1), cut(1) |
 | Records as CSV, and back | `csv` and `getcsv` in sh-csv(1); csv(2) |
-| Edit a stream | sed(1) (regexp(6) expressions; the match is `\0`, not `&`), tr(1), dcr(1), tcs(1) |
-| Order | sort(1) (`-n`, `-r`, on the line's start only: put the key first with awk), tsort(1) |
+| Edit a stream | sed(1) (regexp(6) expressions), tr(1), dcr(1), tcs(1) |
+| Order | sort(1) (Plan 9's keys: `-k`, `-t`, `-n`, `-u`; stable), tsort(1) |
 | Count | wc(1), freq(1), `awk` for counts by value |
 | The first lines, the last | `sed 10q`; tail(1) |
 | So many bytes of a file, from an offset | read(1); one line, leaving the rest for the next reader, getline(1) |
 | Copy a stream; two ways at once | cat(1), stream(1), dd(1); tee(1) |
-| A command for each line of input | `getlines` in sh-std(1). xargs(1) stops after the first line if the command exits or fails: see its BUGS |
-| A run of numbers | seq(1) (`-f width.precision`, not a printf format) |
+| A command for each line of input | xargs(1) for a `.dis` (`-n` to gather lines); `getlines` in sh-std(1) for anything else |
+| A run of numbers | seq(1) (`-w`; `-f` a print(2) format, as Plan 9's) |
 | Compare | diff(1), cmp(1) |
 | Bytes as text | xd(1), strings(1), uuencode(1); a checksum, sum(1) |
 | Columns, filled paragraphs | mc(1), fmt(1); Markdown, md(1) |

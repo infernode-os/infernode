@@ -1,0 +1,23 @@
+# uniq(1) against Plan 9's; see check.py
+
+## plain
+$ uniq u
+a
+b
+c
+
+## c
+$ uniq -c u
+!plan9 uniq(1)'s count is followed by a tab (upstream 2023); Plan 9 pads it to four. Plan 9 also counts the last c, with no newline, as another line
+2	a
+1	b
+3	c
+
+## d
+$ uniq -d u
+a
+c
+
+## u
+$ uniq -u u
+b

@@ -1,0 +1,31 @@
+# xargs(1) against Plan 9's; see check.py
+
+## perline
+$ seq 1 3 | xargs echo n
+!inferno Plan 9 has no xargs
+n 1
+n 2
+n 3
+
+## exits
+$ echo a b | xargs wc -l
+!inferno Plan 9 has no xargs
+      5 a
+      2 b
+      7 total
+
+## exitsn
+$ echo a b | xargs -n 2 wc -l
+!inferno Plan 9 has no xargs
+      5 a
+      2 b
+      7 total
+
+## fails
+$ echo b a | xargs grep two
+!inferno Plan 9 has no xargs
+a: two
+
+## quote
+$ echo '''sp ace'' a' | xargs -n 9 cat
+!inferno Plan 9 has no xargs

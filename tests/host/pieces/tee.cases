@@ -1,0 +1,7 @@
+# tee(1) against Plan 9's; see check.py
+
+## missing
+$ echo hi | tee /nonexist/x teeout >[2=1] | sed s/:.*//; cat teeout
+tee
+hi
+hi

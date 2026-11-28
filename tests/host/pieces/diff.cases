@@ -1,0 +1,89 @@
+# diff(1) against Plan 9's; see check.py
+
+## nonl
+$ diff e1 e2
+2c2
+< abc
+---
+> abd
+
+## nlonly
+$ diff d1 d3
+
+## nlonly2
+$ diff d3 d1
+
+## b
+$ diff -b w1 w2
+
+## nob
+$ diff w1 w2
+1,2c1,2
+< a  b
+< c 
+---
+> a b
+> c
+
+## w
+$ diff -w w1 w3
+
+## bw
+$ diff -b w1 w3
+1c1
+< a  b
+---
+> ab
+3c3
+<  d
+---
+> d
+
+## c
+$ diff a a2
+2c2
+< two
+---
+> TWO
+5c5
+< five
+---
+> new
+
+## c2
+$ diff a2 a
+2c2
+< TWO
+---
+> two
+5c5
+< new
+---
+> five
+
+## empty
+$ diff a empty
+1,5d0
+< one
+< two
+< three
+< four
+< five
+
+## empty2
+$ diff empty a
+0a1,5
+> one
+> two
+> three
+> four
+> five
+
+## e
+$ diff -e a a2
+5c
+new
+.
+2c
+TWO
+.

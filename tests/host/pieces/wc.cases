@@ -1,0 +1,13 @@
+# wc(1) against Plan 9's; see check.py
+
+## utf
+$ wc -lwce utf
+!inferno 9base has no wc
+      1       3      10       0 utf
+
+## files
+$ wc a b
+!inferno 9base has no wc
+      5       5      24 a
+      2       2      10 b
+      7       7      34 total

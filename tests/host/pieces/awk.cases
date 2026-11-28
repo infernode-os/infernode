@@ -1,0 +1,157 @@
+# awk(1) against Plan 9's; see check.py
+
+## strnum
+$ awk '$1 >= 10' n
+!plan9 0x10 is not a number: 9base's awk takes hex only through glibc's strtod; one-true-awk reads decimal
+10 b
+100 d
+abc e
+1e1 g
+
+## strnum2
+$ awk '{x = $1; if (x < 3) print}' n
+!plan9 0x10 is not a number: 9base's awk takes hex only through glibc's strtod; one-true-awk reads decimal
+2 c
+0x10 h
+
+## sum
+$ awk '{s += $1} END {print s}' n
+!plan9 0x10 is not a number: 9base's awk takes hex only through glibc's strtod; one-true-awk reads decimal
+134
+
+## prefix
+$ awk '{print $1+0}' n
+!plan9 0x10 is not a number: 9base's awk takes hex only through glibc's strtod; one-true-awk reads decimal
+9
+10
+2
+100
+0
+3
+10
+0
+
+## length
+$ awk 'length > 5' w
+alpha beta
+delta  epsilon   zeta
+
+## length2
+$ awk '{print length}' w
+10
+5
+0
+21
+
+## getline
+$ awk 'NR==1 { getline; print "got", $0 }' w
+got gamma
+
+## getlinevar
+$ awk 'NR==1 { getline x; print "x=" x, $0 }' w
+x=gamma alpha beta
+
+## cmdgetline
+$ awk 'BEGIN { "echo hi" | getline v; print v }'
+hi
+
+## system
+$ awk 'BEGIN { system("echo sys"); print "after" }'
+sys
+after
+
+## pipe
+$ awk '{ print | "sort" }' w
+
+alpha beta
+delta  epsilon   zeta
+gamma
+
+## redirect
+$ awk 'BEGIN { print "a" > "/dev/stdout" }'
+a
+
+## integer
+$ awk 'BEGIN { print 100000 * 100000 }'
+10000000000
+
+## convfmt
+$ awk 'BEGIN { CONVFMT="%.2f"; x = 3.14159; y = x ""; print y }'
+3.14
+
+## pow
+$ awk 'BEGIN { print 2^10, 7%3, -7%3, int(-3.7), int("4x") }'
+1024 1 -1 -3 4
+
+## arrayref
+$ awk 'function g(arr) { arr["x"] = 1 } BEGIN { g(A); print A["x"] }'
+1
+
+## recurse
+$ awk 'function f(n) { return n <= 1 ? 1 : n * f(n-1) } BEGIN { print f(10) }'
+3628800
+
+## para
+$ awk 'BEGIN { RS = "" } { print NR ": " $1 }' w
+1: alpha
+2: delta
+
+## create
+$ awk '{ a[$1] } END { n = 0; for (k in a) n++; print n }' n
+8
+
+## exitbegin
+$ awk 'BEGIN { exit 3 } END { print "end" }'
+end
+
+## multisub
+$ awk 'BEGIN { a[1,2] = 3; for (k in a) { split(k, p, SUBSEP); print p[1], p[2] }; print ((1,2) in a) }'
+1 2
+1
+
+## unset
+$ awk 'BEGIN { print x "|" x+0 }'
+|0
+
+## fs
+$ awk -F: '{print $2, NF}' colon
+b 3
+ 3
+
+## ofs
+$ awk 'BEGIN{FS=":"; OFS="-"} {$1=$1; print}' colon
+a-b-c
+d--f
+
+## gsub
+$ awk 'BEGIN { s = "aaa"; n = gsub(/a/, "b&b", s); print n, s }'
+3 babbabbab
+
+## split
+$ awk 'BEGIN { n = split("a1b22c", p, /[0-9]+/); print n, p[1], p[2], p[3] }'
+3 a b c
+
+## v
+$ awk -v 'lim=10' '$1 >= lim' n
+!plan9 0x10 is not a number: 9base's awk takes hex only through glibc's strtod; one-true-awk reads decimal
+10 b
+100 d
+abc e
+1e1 g
+
+## field
+$ awk '{$99999999999 = 1}' n >[2=1]
+!plan9 the same refusal: 9base's awk wraps the number to an int first, and says where in the program
+awk: trying to access out of range field 99999999999
+ input record n:1
+
+## range
+$ awk '/alpha/,/delta/' w
+alpha beta
+gamma
+
+delta  epsilon   zeta
+
+## printf
+$ awk 'BEGIN { printf "%5.2f|%-4s|%d|%x|%c\n", 3.14159, "ab", 42.9, 255, 65 }'
+ 3.14|ab  |42|ff|A

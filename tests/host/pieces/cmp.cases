@@ -1,0 +1,17 @@
+# cmp(1) against Plan 9's; see check.py
+
+## hex
+$ cmp o1 o2 0x5 0x5
+o1 o2 differ: char 6
+
+## dec
+$ cmp o1 o2 5 5
+o1 o2 differ: char 6
+
+## oct
+$ cmp o1 o2 010 010
+o1 o2 differ: char 3
+
+## plain
+$ cmp o1 o2
+o1 o2 differ: char 11

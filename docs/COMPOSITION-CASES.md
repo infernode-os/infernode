@@ -159,7 +159,10 @@ its four jobs:
 - keep some classes: existing tools do it (`grep`, or `vision/detect
   -c` at the source);
 - order by score: nothing does it, since `sort` here has no key. A
-  genuinely new function, and one every stream of records could use;
+  genuinely new function, and one every stream of records could use
+  (sort(1) has since had Plan 9's keys, `-k`, `-t`; a record's score is
+  found by its name, `score=`, not by its place, so a key does not
+  reach it);
 - records to JSON: new, and the reason for the request;
 - write to a file: `>`;
 - pretty-print: a variation on how the JSON is written, so an option

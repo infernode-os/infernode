@@ -1,0 +1,39 @@
+# tail(1) against Plan 9's; see check.py
+
+## n
+$ tail -3 a
+three
+four
+five
+
+## plus
+$ tail +2 a
+two
+three
+four
+five
+
+## r
+$ tail -r a
+five
+four
+three
+two
+one
+
+## bytes
+$ tail -3 tb
+aÿb
+â‚¬
+last
+
+## rbytes
+$ tail -r tb
+last
+â‚¬
+aÿb
+
+## nonl
+$ tail -1 nn
+no newline
+\ no newline

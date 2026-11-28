@@ -447,6 +447,135 @@ testBreakContinue(t: ref T)
 	t.assertseq(result, "0 0\n1 0\n", "break leaves inner loop only");
 }
 
+
+# Regression tests for the POSIX semantics put right in November 2026
+Regcase: adt {
+	name, prog, input, want, msg: string;
+};
+
+regcases := array[] of {
+	Regcase("Strnum",
+		"$1 >= 10",
+		"9\n10\n100\nabc\n1e1\n 3 \n", "10\n100\nabc\n1e1\n",
+		"fields compare as numbers when both look like numbers"),
+	Regcase("NumPrefix",
+		"{print $1+0}",
+		"1e1\n 3 f\n4x\n.5\n", "10\n3\n4\n0.5\n",
+		"a string's leading number, exponent included"),
+	Regcase("Uninit",
+		"BEGIN{print x \"|\" x+0; if (x == 0 && x == \"\") print \"both\"}",
+		"", "|0\nboth\n",
+		"an unset variable is \"\" and 0"),
+	Regcase("StringZeroTrue",
+		"BEGIN{x = \"0\"; if (x) print \"t\"; else print \"f\"}",
+		"", "t\n",
+		"a string constant \"0\" is true"),
+	Regcase("FieldZeroFalse",
+		"{if ($1) print \"t\"; else print \"f\"}",
+		"0\n0.0\nx\n", "f\nf\nt\n",
+		"a field that is the number 0 is false"),
+	Regcase("IntegerOutput",
+		"BEGIN{print 1e10, 2^53, 0.1, 100/3, -0}",
+		"", "10000000000 9007199254740992 0.1 33.3333 -0\n",
+		"integral values print as integers"),
+	Regcase("Convfmt",
+		"BEGIN{CONVFMT = \"%.2g\"; x = 3.14159 \"\"; print x; OFMT = \"%.3f\"; print 3.14159}",
+		"", "3.1\n3.142\n",
+		"CONVFMT converts, OFMT prints"),
+	Regcase("ModReal",
+		"BEGIN{print 7.5 % 2, -7 % 3, 2**3, -2^2, 2^3^2, 2^-1}",
+		"", "1.5 -1 8 -4 512 0.5\n",
+		"% of reals, ** and the power's precedence"),
+	Regcase("BareLength",
+		"{print length, length()}",
+		"abc\n\n", "3 3\n0 0\n",
+		"length with no parentheses"),
+	Regcase("PrintRedirect",
+		"BEGIN{print \"a\" > \"/tmp/awk_test_out\"; close(\"/tmp/awk_test_out\"); getline l < \"/tmp/awk_test_out\"; print l, (1 > 0)}",
+		"", "a 1\n",
+		"> in print is a redirection, in parentheses a comparison"),
+	Regcase("Subscripts",
+		"BEGIN{a[1,2] = 3; print ((1,2) in a), ((2,1) in a); for (k in a) {split(k, p, SUBSEP); print p[1], p[2]}}",
+		"", "1 0\n1 2\n",
+		"multiple subscripts and (i,j) in a"),
+	Regcase("ArrayCreate",
+		"{a[$1]} END{for (k in a) n++; print n, (\"z\" in a), n}",
+		"x\ny\nx\n", "2 0 2\n",
+		"a reference makes an element, in does not"),
+	Regcase("HashScale",
+		"BEGIN{for (i = 0; i < 50000; i++) a[i] = i; for (k in a) n += a[k]; print n}",
+		"", "1249975000\n",
+		"50000 elements"),
+	Regcase("Getline",
+		"NR==1{getline; print $0, NR}",
+		"a\nb\nc\n", "b 2\n",
+		"getline reads the next record"),
+	Regcase("GetlineVar",
+		"NR==1{getline x; print x, $0, NR}",
+		"a\nb\nc\n", "b a 2\n",
+		"getline var sets var and NR"),
+	Regcase("GetlineBegin",
+		"BEGIN{getline; print \"first\", $0}",
+		"a\nb\n", "first a\n",
+		"getline in BEGIN reads the first file"),
+	Regcase("CmdGetline",
+		"BEGIN{\"echo hi there\" | getline v; print v; while ((\"echo a; echo b\" | getline w) > 0) n++; print n}",
+		"", "hi there\n2\n",
+		"cmd | getline"),
+	Regcase("System",
+		"BEGIN{printf \"x\"; r = system(\"echo y\"); print r; print system(\"\")}",
+		"", "xy\n0\n0\n",
+		"system runs sh, after what was printed"),
+	Regcase("PrintPipe",
+		"BEGIN{print \"b\" | \"sort\"; print \"a\" | \"sort\"; close(\"sort\"); print \"z\"}",
+		"", "a\nb\nz\n",
+		"print | cmd, close waits for it"),
+	Regcase("FuncArrayRef",
+		"function g(arr) {arr[\"x\"] = 1} BEGIN{g(A); print A[\"x\"]}",
+		"", "1\n",
+		"an unset variable passed as an array"),
+	Regcase("FuncLocals",
+		"function h(a,   loc) {loc = a; return loc * 2} function f(n) {return n <= 1 ? 1 : n * f(n-1)} BEGIN{loc = \"g\"; print h(2), loc, f(10)}",
+		"", "4 g 3628800\n",
+		"parameters are local; recursion"),
+	Regcase("ReturnType",
+		"function n() {return \"10\"} BEGIN{if (n() < 9) print \"string\"; else print \"number\"}",
+		"", "string\n",
+		"a returned string stays a string"),
+	Regcase("Paragraphs",
+		"BEGIN{RS = \"\"} {print NR \": \" $1 \"|\" NF}",
+		"a b\nc\n\n\nd\n", "1: a|3\n2: d|1\n",
+		"RS empty: paragraphs, newline a field separator"),
+	Regcase("ExitBegin",
+		"BEGIN{exit} END{print \"end\"}",
+		"a\n", "end\n",
+		"exit in BEGIN runs END"),
+	Regcase("GsubAnchor",
+		"BEGIN{s = \"aaa\"; gsub(/^a/, \"x\", s); t = \"abc\"; gsub(/b*/, \"-\", t); print s, t}",
+		"", "xaa -a-c-\n",
+		"^ anchors at the start only; no empty match after a match"),
+	Regcase("SplitChars",
+		"BEGIN{n = split(\"abc\", q, \"\"); print n, q[1], q[3]; n = split(\"\", r); print n}",
+		"", "3 a c\n0\n",
+		"split on the empty string"),
+	Regcase("SubstrEdges",
+		"BEGIN{print substr(\"hello\", 0, 2) \"|\" substr(\"hello\", -1) \"|\" substr(\"hello\", 2.7, 1.6) \"|\" substr(\"hello\", 9) \"|\"}",
+		"", "h|hello|e||\n",
+		"substr covers the positions asked for"),
+};
+
+regtest: Regcase;
+
+testReg(t: ref T)
+{
+	result := runawk(regtest.prog :: nil, regtest.input);
+	if(result == nil) {
+		t.skip("cannot run awk");
+		return;
+	}
+	t.assertseq(result, regtest.want, regtest.msg);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -502,6 +631,10 @@ init(nil: ref Draw->Context, args: list of string)
 	run("FieldAssignRebuild", testFieldAssignRebuild);
 	run("TabFS", testTabFS);
 	run("BreakContinue", testBreakContinue);
+	for(i := 0; i < len regcases; i++) {
+		regtest = regcases[i];
+		run(regtest.name, testReg);
+	}
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

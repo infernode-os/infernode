@@ -11,7 +11,7 @@ awk \- pattern-directed scanning and processing language
 .B -safe
 ] [
 .BI -f " progfile"
-] [
+\&... ] [
 .I 'prog'
 ] [
 .IR file ...
@@ -104,6 +104,10 @@ Statements include:
 .IR expr-list ]
 [
 .BI > file
+|
+.BI >> file
+|
+.BI | cmd
 ]
 .br
 .B printf
@@ -113,6 +117,10 @@ Statements include:
 ]
 [
 .BI > file
+|
+.BI >> file
+|
+.BI | cmd
 ]
 .br
 .B return
@@ -120,11 +128,15 @@ Statements include:
 .I expr
 ]
 .br
-.BI next
+.B next
+.br
+.B nextfile
 .br
 .BI exit " [expr]"
 .br
 .BI delete " array[expr]"
+.br
+.BI delete " array"
 .PP
 Statements are terminated by semicolons, newlines, or right braces.
 .PP
@@ -171,6 +183,69 @@ is either
 .B !~
 (does not match).
 .PP
+.PP
+Expressions take string or numeric values as appropriate, and are
+built from the operators
+.B "?: || && in ~ !~ < <= == != >= > + - * / % ^ ! ++ --"
+and
+.BR "= += -= *= /= %= ^=" ,
+with
+.B **
+and
+.B **=
+for
+.B ^
+and
+.BR ^= ,
+and concatenation by juxtaposition.
+In the arguments of
+.B print
+and
+.B printf
+a
+.B >
+outside parentheses is a redirection, not a comparison.
+Variables need not be declared; an unset variable is the empty string
+and 0.
+An array subscript of several expressions,
+.BI a[ i , j ]R,
+is their values joined by
+.BR SUBSEP ,
+and
+.BI ( i , j ") in " a
+tests for one.
+Referring to an element makes it;
+.B in
+does not.
+.PP
+A field, a line read by
+.BR getline ,
+an element made by
+.BR split ,
+a value given by
+.B -v
+or on the command line, and an element of
+.B ARGV
+or
+.B ENVIRON
+is a string that is also a number when it looks like one
+(blanks, a sign, digits with a point and an exponent, blanks).
+Two values compare as numbers when both are numbers, else as strings:
+.B "$1 >= 10"
+is false of
+.B 9
+and true of
+.BR abc .
+A string used as a number is its leading number, so
+.B \(dq4x\(dq+0
+is 4.
+A number used as a string is an integer when it is one, and otherwise
+is formatted by
+.BR CONVFMT ;
+.B print
+formats such numbers by
+.BR OFMT .
+.PP
 The mathematical functions
 .BR exp ,
 .BR log ,
@@ -183,10 +258,10 @@ are built in.
 Other built-in functions:
 .TP
 .BI length( s )
-the length of its argument taken as a string,
+the length of its argument taken as a string, in characters,
 or of
 .B $0
-if no argument.
+if no argument or no parentheses.
 .TP
 .BI rand()
 random number on [0,1)
@@ -194,10 +269,11 @@ random number on [0,1)
 .BI srand( expr )
 sets seed for
 .B rand
+(the time of day if there is none)
 and returns the previous seed.
 .TP
 .BI int( x )
-truncates to an integer value
+truncates toward zero to an integer value
 .TP
 .BI substr( s ", " m  [ ", " n ] )
 the at most
@@ -206,7 +282,13 @@ substring of
 .I s
 starting at position
 .IR m ,
-counted from 1. If
+counted from 1;
+.I m
+and
+.I n
+are truncated, and the positions that fall outside the string give
+nothing.
+If
 .I n
 is omitted, the rest of the string is used.
 .TP
@@ -227,7 +309,8 @@ The variables
 .B RSTART
 and
 .B RLENGTH
-are set to the position and length of the matched string.
+are set to the position and length of the matched string,
+or 0 and \-1.
 .TP
 .BI split( s ", " a  [ ", " fs ] )
 splits the string
@@ -245,7 +328,12 @@ or with the regular expression
 .I fs
 if it is given,
 otherwise with the one in effect at the time of execution of
-.BR split .
+.BR split ;
+an empty
+.I fs
+splits
+.I s
+into its characters.
 .TP
 .BI sub( r ", " t  [ ", " s ] )
 substitutes
@@ -264,7 +352,11 @@ An ampersand
 in
 .I t
 is replaced by the matched substring of
-.IR s .
+.IR s ;
+.B \e&
+is an ampersand.
+.I S
+must be a variable, a field or an element.
 Returns the number of substitutions.
 .TP
 .BI gsub( r ", " t  [ ", " s ] )
@@ -276,18 +368,32 @@ Returns the number of substitutions.
 .TP
 .BI sprintf( fmt ", " expr ", " ... )
 the string resulting from formatting the expressions
-according to the
-.IR sys-print (2)
-format string
-.IR fmt .
+according to the format string
+.IR fmt ,
+as
+.B printf
+does.
 .TP
 .BI system( cmd )
-executes
+runs
 .I cmd
-and returns its exit status.
+with
+.IR sh (1),
+after writing out what has been printed, and returns 0 if it succeeds
+and 1 if not.
 Not available in
 .B -safe
 mode.
+.TP
+.BI close( name )
+closes the file or command
+.IR name ,
+waiting for a command, and returns 0, 1 for a command that failed, or
+\-1 if nothing of that name is open.
+.TP
+.BI fflush( [name] )
+writes out what has been printed on the standard output, or on
+.IR name .
 .TP
 .BI tolower( str )
 returns a copy of
@@ -302,15 +408,41 @@ with all lower-case characters converted to upper-case.
 The input/output function
 .B getline
 sets
-.B $0
-to the next input record from the current input file;
-.B "getline x"
-sets variable
-.I x
+.BR $0 ,
+.BR NF ,
+.B NR
+and
+.B FNR
+from the next input record of the current input, in
+.B BEGIN
+the first file's;
+.BI "getline " x
+sets the variable
+.IR x ,
+.B NR
+and
+.B FNR
 instead.
-.B "getline < file"
-reads from
-.IR file .
+.BI "getline < " file
+and
+.BI "getline " x " < " file
+read from
+.I file
+and leave
+.B NR
+alone;
+.IB cmd " | getline"
+and
+.IB cmd " | getline " x
+read the output of the command
+.IR cmd ,
+run by
+.IR sh (1),
+and count
+.BR NR .
+.B getline
+returns 1 for a record, 0 at the end and \-1 for a file that cannot be
+opened.
 .PP
 The
 .B print
@@ -319,14 +451,92 @@ file if
 .BI > file
 or
 .BI >> file
-is present, or on a pipe if
+is present, or to the input of a command run by
+.IR sh (1)
+if
 .BI | cmd
 is present).
+A file or command stays open until it is closed with
+.BR close ;
+at the end, commands are waited for.
+The names
+.B /dev/stdout
+(and
+.BR - )
+and
+.B /dev/stderr
+are the standard output and error.
 .PP
 The
 .B printf
-statement formats its expression list according to the format (see
-.IR sys-print (2)).
+statement formats its expression list according to the format, whose
+conversions are those of C:
+.BR %c ,
+.BR %d ,
+.BR %i ,
+.BR %o ,
+.BR %x ,
+.BR %X ,
+.BR %u ,
+.BR %e ,
+.BR %E ,
+.BR %f ,
+.BR %g ,
+.BR %G ,
+.B %s
+and
+.BR %% ,
+with flags, width and precision (and
+.B *
+for either).
+A format with more conversions than values is an error.
+.PP
+The variables awk sets or reads are
+.BR NR ,
+.BR NF ,
+.B FNR
+and
+.B FILENAME
+(the records so far, the fields of this one, the records of this file
+and its name),
+.B FS
+and
+.B RS
+(the field and record separators),
+.B OFS
+and
+.B ORS
+(their output forms),
+.B OFMT
+and
+.B CONVFMT
+(the formats of numbers printed and converted, default
+.BR %.6g ),
+.B SUBSEP
+(default \e034),
+.B RSTART
+and
+.BR RLENGTH ,
+.B ARGC
+and the array
+.B ARGV
+(the operands, which
+.B BEGIN
+may change), and
+.BR ENVIRON .
+.PP
+.B FS
+is a single blank by default: fields are separated by blanks, tabs and
+newlines, and there are none at either end.
+Any other single character separates fields by itself; a longer
+.B FS
+is a regular expression.
+.B RS
+is one character, a newline by default; an empty
+.B RS
+makes records of paragraphs, separated by empty lines, and a newline
+separates fields too.
+A carriage return before a newline is part of the record.
 .PP
 User-defined functions may be declared with the syntax:
 .IP
@@ -334,13 +544,19 @@ User-defined functions may be declared with the syntax:
 .IB name ( args ") {" " stmts" " }"
 .PP
 Function arguments are passed by value if scalar and by
-reference if array name.
+reference if array name; a variable not yet used as either is passed so
+that the function may make it an array.
+Parameters are local to the call, and extra parameters, listed after
+the arguments, are the way to have local variables.
 .PP
 The options are:
 .TP
 .BI -F " fs"
 Set the input field separator to the string or regular expression
-.IR fs .
+.IR fs ,
+with the escapes of a string constant;
+.B -Ft
+is a tab.
 .TP
 .BI -v " var=value"
 Assign
@@ -354,16 +570,21 @@ May be specified multiple times.
 Read the awk program from
 .I progfile
 instead of the command line.
+Several
+.B -f
+options are read one after another.
 .TP
 .B -safe
 Disable
-.B system
-and I/O redirection to prevent access to the
-underlying operating system.
+.BR system ,
+commands, and reading and writing files other than the input, to
+prevent access to the underlying operating system.
 .PP
 The special variable
 .B ENVIRON
-is an array of environment variables; the subscripts are names.
+is an array of the environment variables of
+.BR /env ;
+the subscripts are names.
 It is not available in
 .B -safe
 mode.
@@ -391,10 +612,51 @@ Print lines longer than 72 characters:
 .IR sed (1),
 .IR grep (1),
 .IR regex (2)
+.SH DIAGNOSTICS
+An error in the program, or while running it, is reported with the
+input record it happened at, and the exit status is
+.BR fail:error .
+.BI exit " n"
+with
+.I n
+not 0 gives
+.BR "fail:exit \fIn" ;
+.B exit
+in
+.B BEGIN
+or a rule still runs
+.BR END .
+.PP
+The behaviour is that of Kernighan's awk, Plan 9's, and where they
+differ of
+.IR "The AWK Programming Language" :
+a number is printed by
+.BR OFMT ,
+assigning
+.B NF
+rebuilds
+.BR $0 ,
+.B $0
+is kept in
+.BR END ,
+.B substr
+gives the positions it is asked for, and
+.B int
+of a small negative number is 0.
 .SH BUGS
 Input is limited to the available memory.
-There are no explicit conversions between numbers and strings.
-To force an expression to be treated as a number add 0 to it;
-to force it to be treated as a string concatenate
-.B ""
-to it.
+Regular expressions are those of
+.IR regex (2):
+there are no counted repetitions
+.RB ( {n,m} )
+and no character class names.
+.B RS
+of more than one character is its first character.
+Numbers in input are decimal:
+.B 0x10
+is not a number.
+.B system
+and
+.B close
+of a command give 0 or 1, not an exit code: an Inferno status is a
+string.

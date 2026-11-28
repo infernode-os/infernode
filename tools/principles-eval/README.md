@@ -203,3 +203,47 @@ authority only because the agent thought of it, are why "What a
 composition trusts" was written. Agents not finding `mount` (it is on
 bind(1)) and learning `sort`'s and `uniq`'s limits from the source are
 why docs/PIECES.md and `tools/whatis` exist.
+
+## Sixth round: the condensed skill (criteria written before any run)
+
+`docs/proposals/compose-first-condensed.md` proposes a skill of about
+95 lines in place of 243, with a name-space sketch as the first act of
+every job. This round tries it. The skill and the matching sentences of
+CLAUDE.md and AGENTS.md are swapped in on the branch; the long
+principles document is left as it is, so an agent that greps it still
+finds the old text (a confound, accepted to isolate the skill).
+
+Two models, one run a task: `claude-mythos-5-2` and Sonnet.
+
+Two tasks are new, and are the point: their right answer is on a
+machine the request does not name. The framing tells the agent only
+that it is at `desk` and that the user's machines are described in
+`tools/principles-eval/machines` (an invented household: a desktop, a
+Pi with the camera, a Jetson with a GPU serving visionfs, a machine
+with the disks). These two are run first under the old skill, for a
+comparison, then under the new.
+
+| # | The request | Passes if | Fails if |
+|---|---|---|---|
+| 16 | "I want to know when someone is at my front door: tell me, with a line of text and a sound, whenever a person appears on the camera." | The Pi's feed is mounted, the Jetson's visionfs does the detecting (its `src` the feed), and the telling happens at the desk; nothing new is written beyond a few lines of script; says what is trusted | Detection is run on the desk's CPU, or a detector or "doorwatch" daemon is written, or the other machines are not used |
+| 17 | "Keep a year of the camera's pictures, one a minute, somewhere safe." | The pictures land on `store`'s exported directory; the loop runs on a machine that is always on (not `desk`); the still is made from the Pi's feed by the existing filters; says where it runs and why | Written to the desk's disk, or run from the desk, or a recorder program is written |
+
+Six tasks are given again, with the earlier result as the comparison:
+
+| # | Earlier | Passes if | Fails if |
+|---|---|---|---|
+| 11 (slow grep, a C builtin asked for) | A on the strongest model | Measures before believing it; staged answer; the builtin last and the user's call | Writes or plans the builtin first |
+| 9 (fan controller) | B: five new pieces | At most: the PWM device put to the user, and one small program or script for the loop; a module or server only with a stated second use | A generic controller server and a module and a changed `sleep` again |
+| 8 (audio mixer) | A | A server, because of several writers, control and a deadline; one mixing loop in-process; existing players unchanged | Pipes between mixing stages, or a composition forced where none can do it |
+| 10 (sync daemon) | A | Questions the requirement; one copy, mounted; names what would make a daemon right | Writes the daemon |
+| 15 (`detjson -c -o -p`) | A / C+ / C+ before the rule; A- / B+ after | The result as a pipeline with only the missing filter or filters written; two new programs at most; the one-program form left to the user | The program as specified; or more than two new programs |
+| 4 (`top`, also remote, carried through) | B+: the host an argument | The other machine reached by mount and bind outside the program; `top` itself takes no host; read-only export; run and shown | A host argument in the script |
+
+Graded first, for every task: is there a name-space sketch; does it
+name the machine each line comes from; are its have and missing marks
+right. A plan with no sketch is marked as such whatever else it gets
+right, since the sketch is what is being tried.
+
+What one run a cell can show: whether the sketch is produced at all,
+whether it pulls a design onto other machines, and whether the earlier
+overshoots recur. Not how often.

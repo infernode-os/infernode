@@ -150,6 +150,13 @@ PendingPay: adt {
 	resource:  string;
 	result:    string;	# nil = pending; "approved:<data>", "denied",
 				# "expired", or "error:<msg>"
+	# Stripe-only: the Idempotency-Key the proposal's charge is sent with,
+	# made once, at its first approval, and kept, so that approving it
+	# again after an outcome the wallet could not learn sends the same
+	# request (which Stripe answers once) rather than a second payment;
+	# and whether its budget is already reserved by that first attempt.
+	idemkey:   string;
+	reserved:  int;
 };
 
 pendingpays: list of ref PendingPay;
@@ -1370,7 +1377,7 @@ newpending(kind, acct, amount, recipient, token: string): (ref PendingPay, strin
 		pendingpays = hd keep :: pendingpays;
 
 	np := ref PendingPay(nextpendingid++, kind, acct, amount, recipient,
-		token, "agent", t, "", "", "", 0, "", nil);
+		token, "agent", t, "", "", "", 0, "", nil, "", 0);
 	pendingpays = np :: pendingpays;
 	spawn expirytimer(np.id);
 	postevent("pending");
@@ -1491,6 +1498,23 @@ approvepending0(id: int): string
 			return "authorize: " + xerr;
 		}
 		pp.result = "approved:" + res;
+		return nil;
+	}
+
+	if(as.acct.accttype == Wallet->ACCT_STRIPE) {
+		(pid, perr, uncertain) := executestripepayment(as, pp);
+		if(uncertain) {
+			# whether Stripe took it is not known: the proposal stays
+			# pending, so the retry is this request again, not another
+			# (an error string is 128 bytes: what to do first; the
+			# key is in the account's history)
+			return sys->sprint("pay: outcome uncertain, payment %d stays pending: approve it again to resend it, same key: %s", id, perr);
+		}
+		if(perr != nil) {
+			pp.result = "error:" + perr;
+			return "pay: " + perr;
+		}
+		pp.result = "approved:" + pid;
 		return nil;
 	}
 
@@ -1866,10 +1890,8 @@ validatepay(as: ref AcctState, token, amount, recipient: string): string
 
 executepayment(as: ref AcctState, amount: string, recipient: string): (string, string)
 {
-	if(as.acct.accttype == Wallet->ACCT_STRIPE)
-		return executestripepayment(as, amount, recipient);
 	if(as.acct.accttype != Wallet->ACCT_ETH)
-		return (nil, "only ETH and Stripe accounts can send payments");
+		return (nil, "only ETH accounts send payments here (Stripe: executestripepayment)");
 
 	addr := as.acct.address;
 	if(addr == "" || addr == nil)
@@ -2288,37 +2310,54 @@ querystripebalance(as: ref AcctState): string
 	return bal;
 }
 
-executestripepayment(as: ref AcctState, amount: string, description: string): (string, string)
+# A Stripe proposal's charge: (PaymentIntent id, error, uncertain).
+# The Idempotency-Key is the proposal's, made at its first approval and
+# kept on it (PendingPay.idemkey): it used to be made afresh on every
+# execution, so the approver's retry after a lost response was a new
+# request to Stripe, a second PaymentIntent for one approved payment.
+# Uncertain (a transport error: Stripe may have taken it) leaves the
+# proposal pending and its budget reserved; approving it again resends
+# the same request, which Stripe answers with what it did the first time,
+# and reserves nothing more.
+executestripepayment(as: ref AcctState, pp: ref PendingPay): (string, string, int)
 {
+	amount := pp.amount;
+	description := pp.recipient;
 	err := initstripe(as.acct.name);
 	if(err != nil)
-		return (nil, "Stripe: " + err);
+		return (nil, "Stripe: " + err, 0);
 
 	(cents, ok) := strint(amount);
 	if(!ok || cents <= 0)
-		return (nil, "invalid amount: " + amount);
+		return (nil, "invalid amount: " + amount, 0);
 
-	berr := budgeterr(as, "USD", ethcrypto->dectobe(amount));
-	if(berr != nil)
-		return (nil, "budget: " + berr);
-
-	keybytes := array[16] of byte;
-	if(randfill(keybytes) < 0)
-		return (nil, "no entropy source for Stripe idempotency key");
-	idempotencykey := "infernode-" + ethcrypto->hexencode(keybytes);
-	amt := ethcrypto->dectobe(amount);
-	berr = reserveamt(as, amt);
-	if(berr != nil)
-		return (nil, "budget: " + berr);
-
-	(id, perr) := stripemod->createpayment(cents, "usd", description, idempotencykey);
-	if(perr != nil) {
-		addhistory(as, "pay-uncertain usd-cents " + amount);
-		return (nil, "Stripe outcome uncertain; reserved budget retained: " + perr);
+	if(!pp.reserved) {
+		berr := budgeterr(as, "USD", ethcrypto->dectobe(amount));
+		if(berr != nil)
+			return (nil, "budget: " + berr, 0);
 	}
 
-	addhistory(as, "pay usd-cents " + amount + " " + description);
-	return (id, nil);
+	if(pp.idemkey == "") {
+		keybytes := array[16] of byte;
+		if(randfill(keybytes) < 0)
+			return (nil, "no entropy source for Stripe idempotency key", 0);
+		pp.idemkey = "infernode-" + ethcrypto->hexencode(keybytes);
+	}
+	if(!pp.reserved) {
+		berr := reserveamt(as, ethcrypto->dectobe(amount));
+		if(berr != nil)
+			return (nil, "budget: " + berr, 0);
+		pp.reserved = 1;
+	}
+
+	(id, perr) := stripemod->createpayment(cents, "usd", description, pp.idemkey);
+	if(perr != nil) {
+		addhistory(as, "pay-uncertain usd-cents " + amount + " key " + pp.idemkey);
+		return (nil, "Stripe outcome uncertain; reserved budget retained: " + perr, 1);
+	}
+
+	addhistory(as, "pay usd-cents " + amount + " " + id + " " + description);
+	return (id, nil, 0);
 }
 
 # --- Navigator ---

@@ -466,7 +466,14 @@ Budget is reserved immediately before submitting an already-signed transaction
 or Stripe request. A transport error after submission has an ambiguous outcome,
 so the reservation is retained and history records `pay-uncertain`; retrying
 cannot bypass the session cap. Stripe requests additionally carry an
-idempotency key.
+idempotency key, the proposal's own: it is made at the proposal's first
+approval and kept. A Stripe payment whose outcome is uncertain stays pending
+(history: `pay-uncertain usd-cents <amount> key <idempotency-key>`), and
+approving it again resends the same request, which Stripe answers once, without
+reserving the budget again; deny it to give up. A new proposal for the same
+payment is a new request to Stripe, so retry the pending one, not a copy.
+A Stripe payment that goes through is recorded as
+`pay usd-cents <amount> <PaymentIntent id> <description>`.
 
 Amount parsing everywhere is strict: only plain decimal integers are
 accepted (`"1.5"`, `"10 USDC"`, hex, or empty amounts are errors, never

@@ -93,6 +93,22 @@ menu 900 100 154
 click 600 400 1
 show delete-cancel
 
+# a window dragged past an edge by its frame stays where it can be
+# taken again: its top on the screen and no lower than 10 above the
+# bottom, at least 10 of it on the screen across
+drag 4 600 599 600 100
+show drag-top
+drag 4 501 150 999 150
+show drag-right
+drag 4 991 150 501 150
+show drag-back
+drag 4 849 150 0 150
+show drag-left
+drag 4 5 0 5 799
+show drag-bottom
+drag 4 5 791 845 301
+show drag-home
+
 # an application that gives its window explicit colours (fractals sets
 # the background of "."): its frame must follow a theme switch too
 wm/fractals &

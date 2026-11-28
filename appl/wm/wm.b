@@ -587,13 +587,13 @@ dragwin(ptr: chan of ref Pointer, c: ref Client, w: ref Window, off: Point, tell
 	p: ref Pointer;
 	do{
 		p = <-ptr;
-		w.img.origin(w.img.r.min, p.xy.sub(off));
+		w.img.origin(w.img.r.min, onscreen(p.xy.sub(off), w.r.size()));
 	} while (p.buttons != 0);
 	if(tell)
 		c.ptr <-= p;
 	buttons = 0;
 	r: Rect;
-	r.min = p.xy.sub(off);
+	r.min = onscreen(p.xy.sub(off), w.r.size());
 	r.max = r.min.add(w.r.size());
 	if(r.eq(w.r))
 		return "not moved";
@@ -604,6 +604,24 @@ dragwin(ptr: chan of ref Pointer, c: ref Client, w: ref Window, off: Point, tell
 	}
 	reshape(c, w.tag, r);
 	return nil;
+}
+
+# Where a window dragged to org goes: its top no higher than the
+# screen's and no lower than Margin above its bottom, and at least
+# Margin of it on the screen across, so it can always be taken again.
+Margin: con 10;
+onscreen(org, size: Point): Point
+{
+	scr := screen.image.r;
+	if(org.y < scr.min.y)
+		org.y = scr.min.y;
+	else if(org.y > scr.max.y - Margin)
+		org.y = scr.max.y - Margin;
+	if(org.x + size.x < scr.min.x + Margin)
+		org.x = scr.min.x + Margin - size.x;
+	else if(org.x > scr.max.x - Margin)
+		org.x = scr.max.x - Margin;
+	return org;
 }
 
 # Reshape window w by sweeping from xy, where the press began, while

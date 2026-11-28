@@ -3,9 +3,9 @@
 # wm_test.sh — wm/wm (appl/wm/wm.b) under the SDL dummy driver, driven
 # by the pointer (tests/wm/drive.sh): rio's button-3 menu, New by a
 # click or a hold, the sweep cancelled or too small, the frame's move
-# and reshape, click to focus, Move, Resize, Hide and back, Delete, and
-# the background, and a theme switched (frames, fractals' among them,
-# and the menu, by pixel).
+# and reshape, a move held to the screen at each edge, click to focus,
+# Move, Resize, Hide and back, Delete, and the background, and a theme
+# switched (frames, fractals' among them, and the menu, by pixel).
 # Checks where each step leaves the windows, as wm/wm lists them
 # (/chan/uitest).
 #
@@ -64,6 +64,14 @@ expect menu-hide	0 100 450 400 700
 expect menu-unhide	1 500 300 850 600  0 100 450 400 700
 expect menu-delete	1 500 300 850 600
 expect delete-cancel	1 500 300 850 600
+
+# dragged past each edge: 350x300, held to the screen's 1000x800
+expect drag-top		1 500 0 850 300
+expect drag-right	1 990 0 1340 300
+expect drag-back	1 500 0 850 300
+expect drag-left	1 -340 0 10 300
+expect drag-bottom	1 -340 790 10 1090
+expect drag-home	1 500 300 850 600
 
 # fractals asks for 400x400: 408x408 with its frame
 expect fractals		0 0 0 408 408  1 500 300 850 600

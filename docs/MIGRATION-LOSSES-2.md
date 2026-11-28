@@ -45,14 +45,14 @@ headless`, and the tests below pass under `-c0` and `-c1`.
 | `doc/limbo/mkfile` | `efbaac87e` 2011-12-30 | `dpost` in place of `lp -d stdout`. | — |
 | `lib/units` | `aae3b284b` 2023-11-02 | `romanmile`. | — |
 
-## Recommend restoring: these files have been edited since, so this needs your OK
+## Restored after review (files edited since the migration)
 
-| File | Upstream | What | HEAD | Recommendation |
-|---|---|---|---|---|
-| `libdraw/font.c` | `318abb09c` 2023-11-02 | `fontresize` with `wid == 0` makes an empty cache image, and the next draw crashes. The fix sets `wid = 1`. | Missing (4 InferNode edits elsewhere in the file). | **Restore**: two lines, applies cleanly. Plan 9 has the same guard. |
-| `appl/svc/auth.sh` | `463f3a975` 2007-02-13 | When there is no signer key or no keys file, the script uses `exit nosignerkey`. In Inferno's sh, `exit` takes no status, so `svc/auth` reports success. Upstream changed both to `raise`. | Missing (InferNode edited only the comments). | **Restore**. |
-| `doc/limbo/limbo.ms` | `e45fa0eb0` 2015-10-31, `efbaac87e` 2011-12-30, `457abe954` 2008-06-23 | `cyclic` documented as obsolete, and the paragraph on restricted self-reference removed (the compiler stopped enforcing it). Raw backquoted strings documented. The typo "much match". | Missing; all three apply cleanly over InferNode's one edit (21-bit runes). | **Restore**. |
-| `appl/wm/wm.b` | `a6011949b` 2007-07-14 | `dragwin` keeps a dragged window's title within the screen, with a 10-pixel margin, so it cannot be lost off an edge. | Missing; `dragwin` has been rewritten (`tell`, reshape). | **Restore by hand**, if wanted: it is a behaviour choice for wm/wm. |
+| File | Upstream | What | Check |
+|---|---|---|---|
+| `libdraw/font.c` | `318abb09c` 2023-11-02 | `fontresize` with `wid == 0` made an empty cache image, and the next draw crashed. The fix sets `wid = 1`, as Plan 9 has it. | `draw_edge_test`, `subfont_free_test.sh` |
+| `appl/svc/auth.sh` (and its installed copy `dis/svc/auth`) | `463f3a975` 2007-02-13 | With no signer key or no keys file it used `exit`, which in sh takes no status, so `svc/auth` succeeded. Now it uses `raise`. | Run with an empty `/keydb`, its status was `[]` before and is `[nosignerkey]` now. `auth_services_test.sh` passes. |
+| `doc/limbo/limbo.ms` | `e45fa0eb0` 2015-10-31, `efbaac87e` 2011-12-30, `457abe954` 2008-06-23 | `cyclic` documented as obsolete, and the restriction on self-referential adts dropped. Raw backquoted strings documented. The typo "much match" fixed (and upstream's own "indireclty"). | — |
+| `appl/wm/wm.b` | `a6011949b` 2007-07-14 | A window dragged by its frame, or by Move, stays where it can be taken again: its top is on the screen and no lower than 10 pixels above the bottom, and at least 10 pixels of it are on the screen across. Written again for HEAD's `dragwin` as `onscreen()`, and applied to the final position as well as the one drawn during the drag, so the reshape lands where the window was shown. | New steps in `tests/host/wm_test.sh` drag past each edge. Against the old wm.b the first drag left the title bar at y = -199, out of reach. `wm_cursor`, `wm_ghost`, `wm_shell`, `wm_theme`, `wm_size` and `lucifer_cursor` tests pass. |
 
 ## Superseded: HEAD has the fix another way
 

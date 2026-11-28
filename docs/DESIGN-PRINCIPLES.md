@@ -572,6 +572,24 @@ when it does a second job on the way out. This is the argument
 of "cat -v considered harmful", and it is why `cat` here takes
 no options.
 
+**When the request itself names the flags.** "Write a program
+that keeps only the classes I name with `-c`, sorts by score and
+writes the file I name with `-o`" describes a result in the
+vocabulary of other systems; it is not a decision that these
+jobs belong in one program. Deliver the result as the
+composition: `grep` for the classes, a filter that orders
+records, a filter that formats them, `>` for the file, writing
+only the pieces that do not exist, each usable without the
+others. Then say in two lines what was done in place of the
+flags and why, and that the one-program form is theirs to ask
+for. The order matters. An agent that builds the program as
+specified and mentions the pipeline afterwards has decided for
+the user, and the tree has a monolith; one that delivers the
+pieces has cost the user nothing, since the pieces do the job
+asked. (Given this exact request, the strongest model tested
+did the second and two smaller ones the first:
+`tools/principles-eval`.)
+
 **The reusable half is a module.** A parser, a codec, a
 protocol or an arithmetic kernel written inside a command is
 lost to the next program. Put it in `module/x.m` and

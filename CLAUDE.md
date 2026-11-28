@@ -15,8 +15,9 @@ and say what a composition trusts (what it imports, exports and runs on
 the host);
 what must be written, and any feature added to an existing program, is cut
 into pieces that compose: filters on standard input and output, modules, a
-server beside a tree, not one program with a flag for each job ("Write
-programs that compose");
+server beside a tree, not one program with a flag for each job, even when
+the request names the flags: deliver the pipeline and the pieces it lacks,
+and say what you did in place of the flags ("Write programs that compose");
 new code runs in Limbo or a host service over 9P before the kernel or
 emulator ("Where the code runs"); a new dependency, and any hard trade-off,
 is put to the user, never decided ("Dependencies are a decision"). The

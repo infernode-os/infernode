@@ -131,6 +131,14 @@ formats and displays, a flag for each variation. Do not write it.
    selects, sorts, counts, reformats, saves, repeats or displays is
    `grep`, `sort`, `wc`, a filter after, `>`, a loop or a viewer. Keep
    flags that change how the one job is done.
+   **This holds when the user asked for the flags.** "A program that
+   keeps the classes I name with -c, sorts by score and writes the file I
+   name with -o" is a request for a result, in the words of other
+   systems. Deliver the result as the pipeline (`grep ... | rank |
+   detjson > file`), write only the pieces that do not exist, each
+   usable alone, and say in two lines what you did instead of the flags
+   and why; the one-program form is then the user's to ask for. Do not
+   build it first and mention the alternative after.
 5. **The reusable half is a module**: a parser, codec, protocol or
    arithmetic a second program could want goes in `module/x.m` and
    `appl/lib/x.b` with its own test; the command is a few lines round

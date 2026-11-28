@@ -772,6 +772,11 @@ jobs:
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
+        # A command whose module data is a cycle (a global ref fn of its
+        # own) holding an FD of its output pipe does not keep the reader
+        # waiting: the idle collector's rest is ended when FD handles
+        # alone outlive their fd group's Progs.
+        ROOT=. sh tests/host/fdcycle_test.sh
 
     - name: Run system call fuzzing (fixed seeds)
       run: |
@@ -1493,6 +1498,11 @@ jobs:
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
+        # A command whose module data is a cycle (a global ref fn of its
+        # own) holding an FD of its output pipe does not keep the reader
+        # waiting: the idle collector's rest is ended when FD handles
+        # alone outlive their fd group's Progs.
+        ROOT=. sh tests/host/fdcycle_test.sh
 
     - name: Run ML-DSA decompose test
       run: |
@@ -2138,6 +2148,11 @@ jobs:
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
+        # A command whose module data is a cycle (a global ref fn of its
+        # own) holding an FD of its output pipe does not keep the reader
+        # waiting: the idle collector's rest is ended when FD handles
+        # alone outlive their fd group's Progs.
+        ROOT=. sh tests/host/fdcycle_test.sh
 
     - name: Run ML-DSA decompose test
       if: matrix.gui != 'osk'

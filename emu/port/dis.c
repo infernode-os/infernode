@@ -128,25 +128,53 @@ static uvlong idledestroys;	/* gcdestroys then */
 static int idlebig;		/* it began after a large change */
 static long idlegap;		/* the rest after the last round, ms */
 static long idlenext;		/* osmillisec() when that rest ends */
+static int idlewanted;		/* a round wanted at the next idle moment, rest or not */
+
+/*
+ * Descriptors that outlive their Progs.  A Sys->FD holds its fd group
+ * (inferno.c, mkfd), all of it, and an FD in module data that refers to
+ * itself -- a global ref fn naming one of the module's own functions, a
+ * shell's $self -- is freed by the collector alone, not by its last
+ * Prog's exit.  Until then the group's pipes stay open, and the reader
+ * of one waits for an end of file: `look a lk | wc` waited, and with
+ * every Prog blocked the VM was idle, the collector resting (idlegap)
+ * and nothing to end the rest -- for good.  So when the last Prog of a
+ * group goes and FD handles alone are left holding it, a round is
+ * wanted at the next idle moment, whatever the rest.  A handle that is
+ * live (sent to a Prog of another group) costs a round that frees
+ * nothing.  Called with the VM held, before the group's close.
+ */
+static void
+fgrpleaving(Fgrp *f)
+{
+	long h;
+
+	if(f == nil)
+		return;
+	h = f->handles.ref;
+	if(h > 0 && f->r.ref == h+1)
+		idlewanted = 1;
+}
 
 static void
-execatidle(void)
+idlecollect(void)
 {
 	int done;
 	long d;
 
 	if(tready(nil))
 		return;
-	if(idleknown && heapactivity() == idleseen)
+	if(idleknown && heapactivity() == idleseen && !idlewanted)
 		return;
 	if(!idleround) {
 		idlebig = !idleknown || heapactivity() - idleseen > heaplive()/4;
-		if(idleknown && !idlebig) {
+		if(idleknown && !idlebig && !idlewanted) {
 			d = idlenext - osmillisec();
 			if(d > 0 && d <= Idlegcmax)	/* resting (a clock gone back ends it) */
 				return;
 		}
 		idleround = 1;
+		idlewanted = 0;	/* this round begins after the descriptors were left */
 		idlefrom = gccolor;
 		idledestroys = gcdestroys;
 	}
@@ -182,6 +210,21 @@ execatidle(void)
 	}
 	up->type = Interp;
 	delrunq(up->prog);
+}
+
+/*
+ * A round wanted (fgrpleaving) while one was under way is not that
+ * round: it began before the descriptors were left, so what they are in
+ * may outlast it.  The next begins at once, rather than at an idle
+ * moment that, with every Prog waiting on those descriptors, would not
+ * come.
+ */
+static void
+execatidle(void)
+{
+	do
+		idlecollect();
+	while(idlewanted && !idleround && !tready(nil));
 }
 
 Prog*
@@ -343,6 +386,7 @@ delprog(Prog *p, char *msg)
 	*ph = p->pidlink;
 
 	o = p->osenv;
+	fgrpleaving(o->fgrp);
 	release();
 	/*
 	 * The fds before the name space: a Prog that mounted a pipe and

@@ -304,6 +304,7 @@ struct Fgrp
 {
 	Lock	l;
 	Ref	r;
+	Ref	handles;		/* of r, the Sys->FD handles holding it (mkfd) */
 	Chan**	fd;
 	int	nfd;			/* number of fd slots */
 	int	maxfd;			/* highest fd in use */

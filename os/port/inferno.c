@@ -76,6 +76,7 @@ freeFD(Heap *h, int swept)
 	release();
 	if(handle->fd.fd >= 0)
 		kfgrpclose(handle->grp, handle->fd.fd);
+	decref(&handle->grp->handles);
 	closefgrp(handle->grp);
 	acquire();
 	destroyrestore(&ds);
@@ -107,6 +108,7 @@ mkfd(int fd)
 	fg = up->env->fgrp;
 	handle->grp = fg;
 	incref(&fg->r);
+	incref(&fg->handles);
 	return (Sys_FD*)handle;
 }
 #define fdchk(x)	((x) == (Sys_FD*)H ? -1 : (x)->fd)

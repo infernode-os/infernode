@@ -49,6 +49,7 @@ struct Isched
 	int	inround;	/* a round of idle collection is under way */
 	int	idlefrom;	/* gccolor when it began */
 	ulong	idlenext;	/* MACHP(0)->ticks before which no new round starts */
+	int	idlewanted;	/* a round wanted now, gap or not (fgrpleaving) */
 };
 static	Isched	sched0;		/* vm0's */
 #define	VMSCHED(v)	((Isched*)(v)->vsched)
@@ -513,7 +514,7 @@ accountant(void)
 static int
 idlegcpending(void)
 {
-	return gcruns() && !(isched.idleknown && heapactivity() == isched.idleseen);
+	return gcruns() && (isched.idlewanted || !(isched.idleknown && heapactivity() == isched.idleseen));
 }
 
 /* how long until a round may start, in milliseconds, or -1 for none pending */
@@ -524,10 +525,37 @@ idlegcwait(void)
 
 	if(!idlegcpending())
 		return -1;
+	if(isched.idlewanted && !isched.inround)
+		return 0;
 	d = (long)(isched.idlenext - MACHP(0)->ticks);
 	if(d <= 0)
 		return 0;
 	return TK2MS(d);
+}
+
+/*
+ * Descriptors that outlive their Progs.  A Sys->FD holds its fd group
+ * (inferno.c, mkfd), all of it, and an FD in module data that refers to
+ * itself -- a global ref fn naming one of the module's own functions, a
+ * shell's $self -- is freed by the collector alone, not by its last
+ * Prog's exit.  Until then the group's pipes stay open, and the reader
+ * of one waits for an end of file: `look a lk | wc` waited, Idlegcgap
+ * at most here and for good in emu.  So when the last Prog of a group
+ * goes and FD handles alone are left holding it, a round is wanted at
+ * once, whatever the gap.  A handle that is live (sent to a Prog of
+ * another group) costs a round that frees nothing.  Called with the VM
+ * held, before the group's close.
+ */
+static void
+fgrpleaving(Fgrp *f)
+{
+	long h;
+
+	if(f == nil)
+		return;
+	h = f->handles.ref;
+	if(h > 0 && f->r.ref == h+1)
+		isched.idlewanted = 1;
 }
 
 static void
@@ -546,6 +574,7 @@ idlegc(void)
 	 */
 	if(!isched.inround) {
 		isched.inround = 1;
+		isched.idlewanted = 0;	/* this round begins after the descriptors were left */
 		isched.idlefrom = gccolor;
 	}
 	gcidle++;
@@ -771,6 +800,7 @@ delprog(Prog *p, char *msg)
 	unlock(&pidlk);
 
 	o = p->osenv;
+	fgrpleaving(o->fgrp);
 	release();
 	/*
 	 * The fds before the name space: a Prog that mounted a pipe and
@@ -2328,7 +2358,14 @@ vmachine(void*)
 			if((w = idlegcwait()) >= 0) {
 				/* quiet for Idlegcms, and the gap since the last round over */
 				tsleep(&isched.irend, tready, 0, w > Idlegcms ? w : Idlegcms);
-				idlegc();
+				/*
+				 * A round wanted while one was under way is not
+				 * that round (fgrpleaving): the next begins now,
+				 * not at an idle moment that may not come.
+				 */
+				do
+					idlegc();
+				while(isched.idlewanted && !isched.inround && tready(nil) == 0 && idlegcwait() == 0);
 			}
 			if(tready(nil) == 0)
 				sleep(&isched.irend, tready, 0);

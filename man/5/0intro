@@ -153,9 +153,8 @@ bytes of UTF-8 text.
 to reduce syntactic problems,
 for example to remove slashes from name components,
 but the protocol has no such restriction.
-Inferno names may contain any printable character (that is, any character
-outside hexadecimal 00-1F and 80-9F)
-except slash.)
+Inferno names may contain any character outside hexadecimal 00-1F
+except 7F and slash.)
 Messages are transported in byte form to allow for machine independence;
 .IR styx (10.2)
 describes routines that convert to and from this form into a machine-dependent

@@ -159,6 +159,7 @@ catalogue. The enforcement mechanism and the agent's
 self-knowledge are the same object. There is no concept of an
 "unavailable" tool — an ungranted tool simply isn't there.
 
+### Part of this is checked by machine
 ### Where the name space is not the whole answer
 
 "Nothing to forget to check" is true of names. It is not true

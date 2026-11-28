@@ -373,8 +373,12 @@ Jetson says it saw.
 
 *The rule under it:* a sketch with one machine in it is a question, not
 an answer. Where there is no description of the machines to read, ask
-what there are before designing. Told what machines existed, every
-agent used them; the single-machine design came only from not knowing.
+the user what there are, what each has and which may be used, before
+designing. And where none is known, still say what one would do: "the
+looking wants a GPU and the watch wants a machine that is always on;
+if you have either, the sketch changes by one mount" is a proposal the
+user can answer in a word. Told what machines existed, every agent used
+them; the single-machine design came only from not knowing.
 
 *What would change it:* no Jetson. Then the CPU does the looking, at
 two frames a second, and the composition is otherwise the same.

@@ -32,13 +32,42 @@ Read the sketch back:
 - Every line exists: the job is a composition. Run it and show it.
 - A line needs something nobody serves: that is the missing piece,
   and the only thing to consider writing (step 2).
-- One machine in the sketch: is that the requirement, or habit? The
-  camera, the GPU, the disk and the display may each be elsewhere. If
-  you do not know what machines there are, look (a description the
-  user keeps of them, `ns`, registry(4)) and ask.
+- One machine in the sketch: is that the requirement, or habit? See
+  "Other machines", below.
 - Something you were about to make a flag (a host, a key, a place to
   save, a way to page or select): if it can be a line of the sketch or
   a stage of a pipeline, it is not a flag.
+
+### Other machines
+
+The camera, the GPU, the disks and the display may each be elsewhere,
+and a job built whole on the machine the request arrived at is the
+network's monolith.
+
+- Look: `ns`, registry(4), a description the user keeps of their
+  machines.
+- If that does not settle it, ask the user, early and beside the first
+  sketch: what other machines are there, what does each have, and
+  which may this job use? Carry on meanwhile with what does not depend
+  on the answer.
+- Propose, whether or not you know such a machine exists, where a part
+  of the job plainly sits better elsewhere, with the sketch line that
+  would change:
+  - it needs hardware this machine lacks (GPU, camera, radio, screen);
+  - it must go on while this machine sleeps or is closed (a watch, a
+    schedule, a log);
+  - the data is large and already somewhere: take the program to it
+    (`cpu`) or mount it, do not copy it;
+  - two machines want the same state: one copy, mounted;
+  - a key should stay where it is kept: use that machine's factotum.
+- Say what it costs: what the other machine is trusted with, the round
+  trips over the link, and what happens when it is away.
+
+These are proposals. Using a machine the user did not name is theirs
+to approve, and when everything the job needs is here, a second
+machine adds only a way to fail.
+
+### Finding the pieces
 
 Find pieces by the job, not by a name you would have to guess:
 `docs/PIECES.md`, `tools/whatis | grep -i word`. The commands have Unix
@@ -105,4 +134,4 @@ whom, anything run on the host. What it does not cover.
 
 Decide what is cheap to undo and say what you assumed. Ask first only
 for what costs: new software, a dependency, the kernel, a bind in boot,
-an export.
+an export, another machine put to use.

@@ -1,12 +1,13 @@
 # Proposal: the composition guidance, condensed
 
-Status: adopted in part. The skill of section 1 is the tree's
-`compose-first` skill, with the matching sentences in `AGENTS.md` and
-`CLAUDE.md`; the casebook of section 4 is
-`docs/COMPOSITION-CASES.md`. The rewrite of
-`docs/DESIGN-PRINCIPLES.md` in section 3 has not been done. It was
-tried before it was adopted: `tools/principles-eval/README.md`, sixth
-round. The rest of this page is as it was proposed.
+Status: adopted. The skill of section 1 is the tree's
+`compose-first` skill, the casebook of section 2 is
+`docs/COMPOSITION-CASES.md`, and the two sections of
+`docs/DESIGN-PRINCIPLES.md` were rewritten as section 3 describes,
+though to about 460 lines, not 150: what a composition trusts and what
+a boundary costs are reasons, and were kept. The rewrite also has the
+agent ask the user what other machines there are and propose what one
+would do better; that part has not been tested on agents.
 
 ## Why
 

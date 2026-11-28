@@ -10,7 +10,10 @@ text not JSON, mechanism not policy — is in
 from this tree. Before building, adding to or extending anything, sketch
 the name space the job needs: the mounts and binds the user will have when
 it is done, the machine each comes from, and which exist already. If they
-all exist, the job is a composition: run it and show it. Write only the
+all exist, the job is a composition: run it and show it. If the sketch
+has one machine in it and you do not know what others there are, ask
+the user, and propose what another machine would do better (a GPU, an
+always-on watch, the disks the data is on). Write only the
 piece that is missing, where everything else can use it (a filter, a
 module, a file server), and put what every program would want (another
 machine, a key, selecting, sorting, saving) in the name space or the

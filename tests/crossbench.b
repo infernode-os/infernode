@@ -33,7 +33,10 @@ implement Crossbench;
 #	crossbench plumb PORT		a message to the running plumber and back
 #					on PORT (a rule routing dst PORT there)
 #
-# Not a test: it measures and reports, and asserts nothing.
+# Not a test: it measures and reports, and asserts nothing. The scripts
+# that set up the other cases (loopback and LAN 9P, plain and encrypted,
+# sdg, the plumber, the JIT suites) and the way to run them on a board are
+# in tests/bench/crossings.
 #
 # Measured 2026-11-29, microseconds a round trip (least of three runs):
 #

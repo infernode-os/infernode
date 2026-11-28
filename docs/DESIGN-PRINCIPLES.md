@@ -154,7 +154,7 @@ catalogue. The enforcement mechanism and the agent's
 self-knowledge are the same object. There is no concept of an
 "unavailable" tool — an ungranted tool simply isn't there.
 
-### This is checked, not merely asserted
+### Part of this is checked by machine
 
 The namespace isolation property — that a mount performed in one
 process group never appears in another's mount table except by

@@ -505,6 +505,21 @@ testLongBessel(t: ref T)
 	t.assert(w < dt/2, "other Progs run during a long order");
 }
 
+# norm2 is sqrt(dot(x, x)) (math-linalg(2)); it returned the sum of
+# squares.  asin of |x| < 0.5 above 2^-27 is the series; t was set only
+# on the path that returns, which a compiler may take as never set.
+testNorm2Asin(t: ref T)
+{
+	t.assert(math->norm2(array[] of {3.0, 4.0}) == 5.0, "norm2(3, 4) is 5");
+	t.assert(math->norm2(array[] of {2.0}) == 2.0, "norm2(2) is 2");
+	t.assert(math->norm2(array[0] of real) == 0.0, "norm2 of nothing is 0");
+	for(x := -0.45; x < 0.45; x += 0.05){
+		y := math->asin(x);
+		t.assert(math->fabs(math->sin(y) - x) < 1e-15, sys->sprint("sin(asin(%g)) is %g", x, math->sin(y)));
+	}
+	t.assert(math->asin(1e-10) == 1e-10, "asin of a tiny x is x");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -526,6 +541,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("IntWords", testIntWords);
 	run("NilArrays", testNilArrays);
 	run("LongBessel", testLongBessel);
+	run("Norm2Asin", testNorm2Asin);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

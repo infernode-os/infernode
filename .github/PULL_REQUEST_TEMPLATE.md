@@ -35,6 +35,7 @@ How was this tested?
 Design principles (see [docs/DESIGN-PRINCIPLES.md](https://github.com/infernode-os/infernode/blob/master/docs/DESIGN-PRINCIPLES.md); check what applies):
 
 - [ ] Composition of existing name spaces, commands and modules was tried first; new code covers only what it measurably could not
+- [ ] New code is cut where its jobs meet: commands are filters (one job, standard input to standard output, text the next program reads), reusable parts are modules, and no flag does another program's job
 - [ ] New code is in Limbo or a host service over 9P, not the kernel or emulator (or the issue says why not)
 - [ ] No new third-party dependency, or one agreed with the maintainer in an issue first
 - [ ] New capabilities are exposed as file interfaces (9P), not libraries/RPC/bespoke protocols

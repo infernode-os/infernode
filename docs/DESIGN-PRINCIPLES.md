@@ -26,7 +26,7 @@ It explains the head-space, so you can design correctly from the
 first sketch — and it explains *why*, because rules without
 reasons get misapplied at the boundaries.
 
-If you take two procedural rules from this page, take these.
+If you take three procedural rules from this page, take these.
 **First, assume the system can already do it.** Most new
 capabilities are a composition of name spaces, commands and
 modules that already exist, and the right deliverable is a
@@ -35,7 +35,12 @@ before you write", below). **Second, when something new really
 must be built, design the file interface first, and show it to
 us before you build.** In this system the file interface *is*
 the design. A twenty-line namespace sketch can be reviewed in
-minutes; three weeks of code cannot.
+minutes; three weeks of code cannot. **Third, whatever you
+write should itself be a piece.** One job, standard input to
+standard output or one tree served beside another, text the
+next program can read, the reusable half a module ("Write
+programs that compose", below), so that the next job is a
+composition that includes yours.
 
 
 ## The worldview
@@ -343,11 +348,152 @@ composition that was tried, what it was measured against, and
 where it fell short, and its namespace sketch shows how the new
 piece sits inside the composition rather than replacing it.
 
+**What "shown concretely to be impossible" looks like.** Not
+every job needs a failed prototype first. It needs the missing
+mechanism named, and the places looked in for it: "nothing in
+`man/1`, `man/4` or `module/` runs a neural network; the feed,
+the picture and the overlay exist and are composed; the detector
+is the one piece to write" is such a showing, in two lines, and
+it is the case for vision(4). "A composition would be awkward"
+is not one: it names no mechanism and no place looked.
+
+
+## Write programs that compose
+
+The ladder decides whether to write. This section is about what
+is written when the answer is yes, and about every change made
+to a program that already exists. A new program is not only a
+consumer of the system's composability; it owes some back. The
+next person, or agent, working down the ladder should find it
+there as a piece.
+
+The easy thing is one program that fetches, decides, formats and
+displays, with a flag for each variation. It works the day it is
+written and composes with nothing. The same code, cut where its
+jobs meet, is three small programs and a module that the next
+ten jobs use without being changed.
+
+**Take it apart before writing it.** List the jobs the program
+does: where the data comes from, what is done to it, what form
+it leaves in, where it goes. Each job that would be useful
+without the others is a program or module of its own, and each
+that already exists is not written at all. Then decide what
+stands between the pieces, by "Compose in space, in time, and in
+both", below: a pipe where there is one reader and nothing to
+steer, files where there are several, or control, or another
+machine.
+
+*A still from a camera, as a PNG.*
+Wrong: `camsnap -f png -s 410x308 -o still.png /mnt/video/0`,
+one program that opens the feed, converts the colours, encodes,
+and writes the file, with a flag for the format and another for
+JPEG's quality next month.
+Right: `read 189420 < /mnt/video/0/frame | i420 410 308 | topng > still.png`.
+Why: `read` already cuts bytes from a file, and the feed is
+already a file. `i420` knows nothing of where its frame came
+from and `topng` nothing of video, so `tojpg` in `topng`'s place
+is JPEG with no flag added to anything, and both encoders serve
+every other program that has a picture.
+
+*Finding things in pictures.*
+Wrong: `vision -draw -crop -class person -o png *.jpg`.
+Right: `vision/detect *.jpg | grep 'class=person' | vision/draw`.
+Why: the selection is `grep`'s job and was never written.
+`vision/draw` "knows nothing of models: the records may have come
+from anywhere" (vision(1)), so a person, a file or another
+detector can stand in the same place, and a second model looks
+at what the first found by one more stage:
+`... | vision/crop | vision/detect -m breeds`.
+
+**A command is a filter unless it cannot be.** The conventions,
+each of which exists so that the program can stand anywhere in a
+pipeline:
+
+- *One job.* If the description needs "and", there are two
+  programs.
+- *Input from the files named, or standard input when none is.*
+  A program that can only open a path it was given cannot stand
+  after a pipe; one that reads standard input takes a file, a
+  mount, another machine or another program with no change.
+- *Output is the data and nothing else*, on standard output:
+  no banner, no progress, no "done". Diagnostics go to standard
+  error, and failure is the exit status (`raise "fail:..."`), so
+  the next stage and the shell's `if` both see it.
+- *Text another program can read*: one record per line, fields
+  by position or as `attr=value`
+  ([9p-data-conventions.md](9p-data-conventions.md)), the same
+  form read as written where a program does both, so its output
+  can be its own input and `grep`, `sort` and a person can stand
+  between any two stages. Binary data (samples, frames,
+  pictures) is a stream in a format the tree already has
+  (image(6), audio(6)'s header), not a new container.
+- *No knowledge of the neighbours.* Not where the input came
+  from, not what will read the output, not whether there is a
+  display. `sdr/fm` demodulates samples from a radio, a
+  recording or another machine alike because it only reads
+  standard input.
+- *No interaction.* A prompt stops a pipeline. What must be
+  asked is an argument, or a file read.
+
+**An option is a question about another program.** Before
+adding a flag, to a new program or an old one, ask whether it
+selects, sorts, counts, reformats, saves, repeats or displays:
+those are `grep`, `sort`, `wc`, a filter after, `>`, the shell's
+loop, and a viewer. A flag is right when it changes how the
+program does its own one job (`-t` thresh, `-m` model) and wrong
+when it does a second job on the way out. This is the argument
+of "cat -v considered harmful", and it is why `cat` here takes
+no options.
+
+**The reusable half is a module.** A parser, a codec, a
+protocol or an arithmetic kernel written inside a command is
+lost to the next program. Put it in `module/x.m` and
+`appl/lib/x.b` with a test of its own, and let the command be a
+few lines round it. `sdrdsp` is the demodulators' arithmetic,
+loaded by `sdr/fm`, `sdr/am`, `sdr/rawiq`, `sdr/iqhdr` and
+sdrfs; `layers` draws overlays in wm/camera, vidplay9p and
+Matrix's video pane alike; `jpeg` is behind `tojpg`, videnc and
+vidjpeg. The test for whether something is a module: could a
+second program want it without wanting this command's
+arguments, files or output?
+
+**A server does one thing to a tree.** The same cut applies to
+file servers. A feed that is too large for the network is not
+given a `-compress` option; `videnc` is union-mounted after it
+and serves `jpeg/` beside its frames, and neither the camera nor
+the player was changed (videnc(1)). A new server that reads one
+mounted tree and serves another beside it composes with
+everything that already serves or reads that schema.
+
+**Existing programs are held to the same rule.** A change that
+adds a second job to a program is a new program beside it, or a
+filter after it. And where code we have added already does two
+jobs (a command that both fetches and formats, a tool with a
+private parser, a server with a mode per consumer), cutting it
+at the joint is worth proposing when the work is there anyway.
+Proposing, not doing unasked: a cut changes an interface others
+may call, so say what would move where and what would call it
+afterwards, and let the user decide.
+
+**What this does not mean.** Not a program per function. A
+piece earns its own name when it is useful without its
+neighbours; three stages that only ever run together, in one
+order, are one program. And not a pipe where the problem is
+shaped like a name space: several readers, control, a late
+joiner or another machine are served as files. The cut is made
+where a second use is plausible, and no finer.
+
+What to show for it. With a new program, say in a line or two
+what jobs it was cut into, which already existed, and what
+stands between them; and show it used in a pipeline or a mount
+with programs it was not written for, in its man page's
+examples and in a test.
+
 
 ## Where the code runs
 
-When something new must be written, the second decision is where
-it runs. From safest to least safe:
+When something new must be written, the next decision, after
+what its pieces are, is where each runs. From safest to least safe:
 
 1. **Limbo, in InferNode.** The default. The system's own logic,
    anything that bears on security (authentication, an agent's
@@ -868,6 +1014,12 @@ any code is written:
 | A daemon with a bespoke socket protocol | Why not a 9P server? |
 | A central registry/manager/bus | What existing mechanism composes instead? |
 | A new program with no composition tried first | Which mounts, binds, commands and modules were tried, measured against what? ("Compose before you write") |
+| A new program that fetches, transforms, formats and displays | Which of those jobs is useful alone, and which already exists? ("Write programs that compose") |
+| A flag that selects, sorts, counts, reformats, saves or repeats | Isn't that `grep`, `sort`, `wc`, a filter after, `>` or the shell's loop? |
+| A command that opens only a named path, or prints banners and progress on standard output | Can it stand in the middle of a pipeline? Standard input when no file is named; data alone on standard output. |
+| Output only its own author's program can read | One record per line, fields by position or `attr=value`, read back in the form written. |
+| A parser, codec or protocol private to one command | Would a second program want it? Then it is `module/x.m`, with a test of its own. |
+| A feature added to an existing program that is a second job | A new program beside it, or a filter after it. |
 | A tunnel, proxy, relay or sync daemon | Would mounting the far end's `/net` or tree, and a bind, do it? |
 | A new kernel or emulator device, or a builtin module in C | Why not Limbo, or a host service bound in? ("Where the code runs") |
 | A new third-party library, crate or package | Was it put to the maintainer, with the alternatives tried? ("Dependencies are a decision") |
@@ -897,7 +1049,10 @@ an issue before you build, containing:
    that do the job without new software, what they were measured
    against, and where they fell short; or why no composition can
    do it at all.
-2. The namespace sketch: the tree, each file's read/write
+2. The pieces: the jobs the new software was cut into, which
+   already exist, which are commands, modules or a server, and
+   what stands between them ("Write programs that compose").
+   The namespace sketch: the tree, each file's read/write
    behavior, one example shell session, and where the new piece
    sits in the composition it completes.
 3. Placement and why (`/mnt/<app>` or `/n/<source>`).

@@ -1,13 +1,16 @@
 ---
 name: compose-first
-description: Before writing any new program, service, tool, driver, daemon, module or kernel/emulator code in InferNode, or adding a dependency — find out whether existing name spaces, commands and modules already do the job, decide where any new code must run, and surface trade-offs to the user. Use whenever asked to build, add, make, implement or port something new, before any code is written.
+description: Before writing any new program, service, tool, driver, daemon, module or kernel/emulator code in InferNode, adding a feature, option or mode to an existing one, or adding a dependency — find out whether existing name spaces, commands and modules already do the job, cut what must be written into pieces that compose (filters, modules, a server beside a tree), decide where each runs, and surface trade-offs to the user. Use whenever asked to build, add, make, implement, extend or port something, before any code is written.
 ---
 
 # Compose before you write
 
 The reasoning is in [docs/DESIGN-PRINCIPLES.md](../../../docs/DESIGN-PRINCIPLES.md):
-"Compose before you write", "Where the code runs" and "Dependencies are a
-decision". This is the procedure. Do it before opening an editor.
+"Compose before you write", "Write programs that compose", "Where the code
+runs" and "Dependencies are a decision". This is the procedure. Do it
+before opening an editor, for a new program and for a change to an old
+one: a feature, option or mode added to an existing program goes through
+steps 2 and 3 like anything else.
 
 ## 0. Start from the requirements
 
@@ -65,7 +68,54 @@ InferNode they do not use its `/net`), and a far end that does not speak
 9P. Name the requirement the composition cannot meet; most claimed
 exceptions are a bind made too late or in the wrong name space.
 
-## 3. If something must be written, decide where it runs
+"Shown impossible" means the missing mechanism named and the places
+looked for it ("nothing in `man/1`, `man/4` or `module/` runs a
+detector; the feed and the overlay exist"), not "a composition would be
+awkward".
+
+## 3. If something must be written, cut it into pieces that compose
+
+The blob is the easy thing: one program that fetches, transforms,
+formats and displays, a flag for each variation. Do not write it.
+
+1. **List the jobs**: where the data comes from, what is done to it,
+   what form it leaves in, where it goes. A job that already exists is
+   not written (`read`, `grep`, `sort`, `topng`, `auplay`, a viewer). A
+   job useful without the others is a program or module of its own.
+2. **Choose what stands between the pieces**: a pipe for one reader, one
+   direction, nothing to steer; files (a server, bound in) for several
+   readers, control, a late joiner or another machine.
+3. **A command is a filter unless it cannot be.** One job. The files
+   named, or standard input when none is. Data alone on standard output;
+   diagnostics on standard error; failure as the exit status
+   (`raise "fail:..."`). Text another program reads: a record a line,
+   fields by position or `attr=value`, read back in the form written.
+   Binary streams in a format the tree has (image(6), audio(6)'s
+   header). No prompt, no banner, no knowledge of what is on either side.
+4. **An option is a question about another program.** A flag that
+   selects, sorts, counts, reformats, saves, repeats or displays is
+   `grep`, `sort`, `wc`, a filter after, `>`, a loop or a viewer. Keep
+   flags that change how the one job is done.
+5. **The reusable half is a module**: a parser, codec, protocol or
+   arithmetic a second program could want goes in `module/x.m` and
+   `appl/lib/x.b` with its own test; the command is a few lines round
+   it. Name the new header in the mkfile (`tools/check-mkfile-deps.py`).
+6. **A server does one thing to a tree**: read one mounted tree, serve
+   another beside it (`videnc` after a feed), not a mode in the server
+   that was there.
+7. **Changing an existing program**: a second job is a new program
+   beside it or a filter after it, not a flag. If the code you are in
+   already does two jobs, say so and propose the cut (what moves where,
+   what calls it afterwards); do not restructure it unasked.
+
+Do not overdo it: stages that only ever run together in one order are
+one program. Cut where a second use is plausible.
+
+The models: `read ... | i420 w h | topng` (a still from a feed, no
+snapshot program), `vision/detect | grep | vision/draw` (vision(1)),
+`sdr/fm < /mnt/sdr/iq | auplay /fd/0` (sdr(1)), `ns | ns2mmd | wm/page -s`.
+
+## 4. Decide where each piece runs
 
 Safest first:
 
@@ -85,7 +135,7 @@ Safest first:
    emulator device is kernel code; binding in a local host service beats
    building one in.
 
-## 4. Dependencies: ask, never decide
+## 5. Dependencies: ask, never decide
 
 Any new third-party library, crate or package, in the tree or in a host
 service kept in the tree, is the maintainer's decision. Stop and ask
@@ -96,7 +146,7 @@ whether it ships or is linked into emu or the kernel, how it is pinned
 (maintenance, use, history, reach, removal). A tested rewrite against
 the original's answers is often the safer choice. Never port GPL code.
 
-## 5. Surface the trade-offs
+## 6. Surface the trade-offs
 
 Decide what the rules settle (`/mnt` vs `/n`, text not JSON). Do not
 decide tensions: whether a shortfall justifies new code, whether an
@@ -104,7 +154,7 @@ exception holds, host service vs builtin module (isolation vs
 portability), any dependency. Put them to the user: the options, what
 each costs, your recommendation.
 
-## 6. Then, and only then
+## 7. Then, and only then
 
 - Rungs 1–3: show the commands. No proposal needed.
 - Either way, explain what you did in the guidance's terms: what was
@@ -113,5 +163,7 @@ each costs, your recommendation.
   lines, so a user new to InferNode learns how it works; not a lecture.
 - New software: a proposal issue (`.github/ISSUE_TEMPLATE/service_proposal.md`)
   starting with the composition tried and where it fell short, then the
-  namespace sketch. For a 9P server, continue with the `ninep-server`
+  pieces it was cut into and the namespace sketch. A new command's man
+  page and a test show it in a pipeline or mount with programs it was
+  not written for. For a 9P server, continue with the `ninep-server`
   skill; for emulator C, `emu-dev`.

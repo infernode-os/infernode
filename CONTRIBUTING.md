@@ -100,6 +100,13 @@ To make that painless rather than painful:
   before proposing new software ("Compose before you write" in
   [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md)). New code runs in
   Limbo or a host service over 9P before the kernel or emulator.
+- **Write programs that compose.** What you do write should be a piece
+  the next job can use: a command that does one job, reads standard input
+  and writes text on standard output; a module for the part a second
+  program could want; a server that reads one tree and serves another
+  beside it. A flag that selects, sorts, reformats or saves is another
+  program's job ("Write programs that compose" in
+  [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md)).
 - **Open an issue before adding a dependency.** A new third-party library,
   crate or package needs an issue first, with the alternatives tried and
   a risk assessment ("Dependencies are a decision"). Often a small tested

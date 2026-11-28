@@ -26,6 +26,12 @@ implement Crossbench;
 #					(made outside: loopback or another machine,
 #					plain or encrypted): a read, an open, read
 #					and close, and bulk writes to its null
+#	crossbench sdg KEYDIR ADDR MNT [LABEL]
+#					remote's measurements through an sdg(2)
+#					session with sdgsrv(8) at ADDR (UDP),
+#					serving an export of #c, mounted on MNT
+#	crossbench plumb PORT		a message to the running plumber and back
+#					on PORT (a rule routing dst PORT there)
 #
 # Not a test: it measures and reports, and asserts nothing.
 #
@@ -53,6 +59,9 @@ implement Crossbench;
 #	spawn with FORKNS		 92.4		110.8
 #	pipe through a host program	  -		 40.5
 #	  (os cat: what a host service's crossing costs)
+#	plumber, a message there and back 52.9		 65.0
+#	  (its log on /dev/null: plumber(8) prints two lines a message,
+#	   -v or not, and on the board's console that doubled the time)
 #	load a module nothing holds	 36.3		290
 #	load a module already loaded	 14.0		 17.7
 #	run a command			 83.8		318
@@ -72,6 +81,9 @@ implement Crossbench;
 #	minipc -> Pi 5, LAN, plain	157.8	1349.8		 31 MB/s
 #	minipc -> Pi 5, LAN, AES-GCM	170.7	1443.8		 11 MB/s
 #	hephaestus -> Pi 5, LAN, plain	1063	7776		  8 MB/s
+#	Pi 5 sdg (UDP) loopback		 81.7	 752.7		 11.7 MB/s
+#	minipc emu sdg loopback		 98.0	 867.2		 10.7 MB/s
+#	minipc -> Pi 5, LAN, sdg	243.4	1864.0		  4.1 MB/s
 #	  (ping minipc -> Pi 5 0.21 min, 0.32 avg ms; hephaestus -> Pi 5
 #	   0.74 min, 0.81 avg, and it was busy: its figures are its own)
 #
@@ -87,6 +99,11 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 include "sh.m";
+include "sdg.m";
+	sdg: Sdg;
+include "plumbmsg.m";
+	plumbmsg: Plumbmsg;
+	Msg: import plumbmsg;
 include "styx.m";
 	styx: Styx;
 	Tmsg, Rmsg: import Styx;
@@ -115,6 +132,7 @@ loaded: Command;
 openpath: string;
 nsdir: string;
 osfd: ref Sys->FD;
+pmsg: ref Msg;
 vmok := 0;
 only := 0;	# run DIR tail: only the command runs and the bulk pipes
 one := array[1] of {byte 'x'};
@@ -142,6 +160,16 @@ init(nil: ref Draw->Context, args: list of string)
 		srvread(arg(args, 0), arg(args, 1));
 	"styxsrv" =>
 		styxsrv(arg(args, 0));
+	"sdg" =>
+		label := "";
+		if(len args > 3)
+			label = arg(args, 3);
+		sdgmount(arg(args, 0), arg(args, 1), arg(args, 2));
+		remote(arg(args, 2), label);
+	"plumb" =>
+		if(args == nil)
+			usage();
+		plumbrt(hd args);
 	"remote" =>
 		if(args == nil)
 			usage();
@@ -169,7 +197,7 @@ arg(a: list of string, i: int): string
 
 usage()
 {
-	sys->fprint(stderr, "usage: crossbench run DIR [tail] | remote MNT [LABEL] | pipeecho FILE | sink FILE BYTES | srvread DIR NAME | styxsrv FILE | done FILE\n");
+	sys->fprint(stderr, "usage: crossbench run DIR [tail] | remote MNT [LABEL] | sdg KEYDIR ADDR MNT [LABEL] | plumb PORT | pipeecho FILE | sink FILE BYTES | srvread DIR NAME | styxsrv FILE | done FILE\n");
 	raise "fail:usage";
 }
 
@@ -667,6 +695,81 @@ remote(mnt, label: string)
 	t = sys->millisec() - t;
 	sys->print("%-44s %10.1f MB/s  (%d MB in %d ms, %d-byte writes)\n", "9P bulk write" + label,
 		real sent / (1024.0*1024.0) / (real t / 1000.0), sent/(1024*1024), t, len b);
+}
+
+# a session with sdgsrv(8), as sdgsrv_test makes one: relay 9P over it
+# onto a pipe, and mount the pipe's other end
+sdgmount(kd, addr, mnt: string)
+{
+	sdg = load Sdg Sdg->PATH;
+	if(sdg == nil)
+		fatal("load " + Sdg->PATH);
+	if((e := sdg->init()) != nil)
+		fatal("sdg init: " + e);
+	keys := ref Sdg->Keys(hexfile(kd + "/sdg.key"), hexfile(kd + "/sdg.brick"),
+		hexfile(kd + "/sdg.psk"), kd + "/sdg.ctr");
+	if(keys.key == nil)
+		fatal("no " + kd + "/sdg.key");
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		fatal("pipe");
+	if((e = sdg->relay(addr, keys, p[1])) != nil)
+		fatal("sdg relay " + addr + ": " + e);
+	p[1] = nil;
+	(got, nil) := sys->fversion(p[0], 8192, "9P2000");
+	if(got <= 0)
+		fatal("fversion over sdg");
+	mkdir(mnt);
+	if(sys->mount(p[0], nil, mnt, Sys->MREPL, nil) < 0)
+		fatal("mount over sdg on " + mnt);
+}
+
+hexfile(f: string): array of byte
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	b := array[200] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		return nil;
+	s := string b[0:n];
+	while(len s > 0 && (s[len s-1] == '\n' || s[len s-1] == ' '))
+		s = s[0:len s-1];
+	a := array[len s/2] of byte;
+	for(i := 0; i < len a; i++){
+		v := 0;
+		for(j := 0; j < 2; j++){
+			c := s[2*i+j];
+			if(c >= 'a')
+				v = v*16 + c - 'a' + 10;
+			else
+				v = v*16 + c - '0';
+		}
+		a[i] = byte v;
+	}
+	return a;
+}
+
+# a message through the plumber to PORT and received from it
+plumbrt(port: string)
+{
+	plumbmsg = load Plumbmsg Plumbmsg->PATH;
+	if(plumbmsg == nil)
+		fatal("load " + Plumbmsg->PATH);
+	if(plumbmsg->init(1, port, 0) < 0)
+		fatal("plumbmsg init: is a plumber running, with a rule for " + port + "?");
+	pmsg = ref Msg("crossbench", port, "/", "text", "", one);
+	if(pmsg.send() < 0 || Msg.recv() == nil)
+		fatal("plumb to " + port + " and back");
+	timeit("plumber, a message sent and received", plumbloop);
+}
+
+plumbloop(n: int)
+{
+	for(i := 0; i < n; i++)
+		if(pmsg.send() < 0 || Msg.recv() == nil)
+			fatal("plumb round trip");
 }
 
 # the roles

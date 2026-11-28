@@ -22,6 +22,10 @@ implement Crossbench;
 #	crossbench styxsrv FILE		a 9P server (styxservers) on the pipe end
 #					FILE: one file, x, whose reads are a byte
 #	crossbench done FILE		write a byte to FILE and exit
+#	crossbench remote MNT [LABEL]	the same through a mounted export of #c
+#					(made outside: loopback or another machine,
+#					plain or encrypted): a read, an open, read
+#					and close, and bulk writes to its null
 #
 # Not a test: it measures and reports, and asserts nothing.
 #
@@ -39,11 +43,16 @@ implement Crossbench;
 #	file2chan read, same VM		 11.5		 24.1
 #	file2chan read, server in VM 1	 11.8		  -
 #	9P, styxservers server, same VM	 22.3		 30.8
+#	9P open, read, close, same	255.7		425.5
 #	9P, styxservers server in VM 1	 19.0		  -
 #	9P, export(2) over a pipe	 11.0		 22.2
 #	9P, export(2) over TCP loopback	 20.6		 29.2
 #	9P, the file server DIR is on	 32.3		  6.0
 #	  (the Pi's /tmp is memfs; minipc's is the host's disk through #U)
+#	bind a directory, unmount it	183.2		497.6
+#	spawn with FORKNS		 92.4		110.8
+#	pipe through a host program	  -		 40.5
+#	  (os cat: what a host service's crossing costs)
 #	load a module nothing holds	 36.3		290
 #	load a module already loaded	 14.0		 17.7
 #	run a command			 83.8		318
@@ -51,8 +60,27 @@ implement Crossbench;
 #	pipe, bulk			~0.75-1.6 GB/s	0.78 GB/s
 #	  (one run each; the Pi's varied by twice between runs)
 #
+# 9P through export(2) of #c, mounted outside (crossbench remote),
+# microseconds a round trip and MB/s of 8K writes, one writer:
+#
+#					read	open,read,	bulk write
+#						close
+#	Pi 5 TCP loopback, plain	 20.8	 216.7		278 MB/s
+#	Pi 5 TCP loopback, AES-256-GCM	 26.0	 246.5		 96 MB/s
+#	minipc emu loopback, plain	 29.6	 209.0		246 MB/s
+#	minipc emu loopback, AES-GCM	 41.3	 278.4		155 MB/s
+#	minipc -> Pi 5, LAN, plain	157.8	1349.8		 31 MB/s
+#	minipc -> Pi 5, LAN, AES-GCM	170.7	1443.8		 11 MB/s
+#	hephaestus -> Pi 5, LAN, plain	1063	7776		  8 MB/s
+#	  (ping minipc -> Pi 5 0.21 min, 0.32 avg ms; hephaestus -> Pi 5
+#	   0.74 min, 0.81 avg, and it was busy: its figures are its own)
+#
 # A crossing between VMs costs microseconds, not milliseconds; a
 # command's run is mostly its module's load when nothing else holds it.
+# Over the LAN a read costs the network's round trip and little more,
+# but an open, read and close costs about eight of them; and one writer
+# with one message in flight is held to the round trip, encrypted or
+# not.
 #
 
 include "sys.m";
@@ -84,6 +112,9 @@ dir: string;
 c1, c2: chan of int;
 nullfd, pfd, f2cfd, styxfd, devfd, expfd, tcpfd, memfd, donefd: ref Sys->FD;
 loaded: Command;
+openpath: string;
+nsdir: string;
+osfd: ref Sys->FD;
 vmok := 0;
 only := 0;	# run DIR tail: only the command runs and the bulk pipes
 one := array[1] of {byte 'x'};
@@ -111,6 +142,13 @@ init(nil: ref Draw->Context, args: list of string)
 		srvread(arg(args, 0), arg(args, 1));
 	"styxsrv" =>
 		styxsrv(arg(args, 0));
+	"remote" =>
+		if(args == nil)
+			usage();
+		label := "";
+		if(tl args != nil)
+			label = hd tl args;
+		remote(hd args, label);
 	"done" =>
 		fd := sys->open(arg(args, 0), Sys->OWRITE);
 		if(fd != nil)
@@ -131,7 +169,7 @@ arg(a: list of string, i: int): string
 
 usage()
 {
-	sys->fprint(stderr, "usage: crossbench run DIR [tail] | pipeecho FILE | sink FILE BYTES | srvread DIR NAME | styxsrv FILE | done FILE\n");
+	sys->fprint(stderr, "usage: crossbench run DIR [tail] | remote MNT [LABEL] | pipeecho FILE | sink FILE BYTES | srvread DIR NAME | styxsrv FILE | done FILE\n");
 	raise "fail:usage";
 }
 
@@ -298,6 +336,8 @@ run(d: string)
 
 	styxfd = mountstyx(dir + "/q0/data", dir + "/m0");
 	timeit("9P read, Limbo server (styxservers), same VM", styxloop);
+	openpath = dir + "/m0/x";
+	timeit("9P open, read, close, Limbo server, same VM", openloop);
 	if(vmok){
 		styxfd = mountstyx(dir + "/q1/data", dir + "/m1");
 		timeit("9P read, Limbo server in VM 1", styxloop);
@@ -334,6 +374,16 @@ run(d: string)
 
 tail()
 {
+	nsdir = dir + "/nsb";
+	mkdir(nsdir);
+	timeit("bind a directory and unmount it", bindloop);
+	timeit("spawn with a name space of its own (FORKNS)", forknsloop);
+	if(sys->stat("#C").t0 >= 0){
+		osfd = startos();
+		if(osfd != nil)
+			timeit("pipe through a host program (os cat)", osloop);
+	}
+
 	timeit("load a module, nothing else holding it", loadloop);
 	loaded = load Command "/dis/echo.dis";
 	timeit("load a module, already loaded", loadloop);
@@ -524,6 +574,99 @@ tcpserve(c: Sys->Connection)
 	dfd := sys->open(nc.dir + "/data", Sys->ORDWR);
 	if(dfd != nil)
 		sys->export(dfd, dir + "/c", Sys->EXPASYNC);
+}
+
+openloop(n: int)
+{
+	b := array[1] of byte;
+	for(i := 0; i < n; i++){
+		fd := sys->open(openpath, Sys->OREAD);
+		if(fd == nil || sys->read(fd, b, 1) <= 0)
+			fatal("open and read " + openpath);
+	}
+}
+
+bindloop(n: int)
+{
+	for(i := 0; i < n; i++){
+		if(sys->bind("#e", nsdir, Sys->MREPL) < 0)
+			fatal("bind #e " + nsdir);
+		if(sys->unmount(nil, nsdir) < 0)
+			fatal("unmount " + nsdir);
+	}
+}
+
+forknsone(c: chan of int)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	c <-= 1;
+}
+
+forknsloop(n: int)
+{
+	c := chan of int;
+	for(i := 0; i < n; i++){
+		spawn forknsone(c);
+		<-c;
+	}
+}
+
+# a host cat on a pipe: what a host service's crossing costs (hosted only)
+startos(): ref Sys->FD
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return nil;
+	spawn runos(p[1]);
+	p[1] = nil;
+	b := array[1] of byte;
+	# the first round trip waits for the host process to start
+	if(sys->write(p[0], one, 1) != 1 || sys->read(p[0], b, 1) != 1){
+		sys->fprint(stderr, "crossbench: os cat did not answer: %r (skipped)\n");
+		return nil;
+	}
+	return p[0];
+}
+
+runos(fd: ref Sys->FD)
+{
+	sys->pctl(Sys->NEWFD, fd.fd :: 2 :: nil);
+	sys->dup(fd.fd, 0);
+	sys->dup(fd.fd, 1);
+	fd = nil;
+	m := load Command "/dis/os.dis";
+	if(m != nil)
+		m->init(nil, "os" :: "cat" :: nil);
+}
+
+osloop(n: int)
+{
+	b := array[1] of byte;
+	for(i := 0; i < n; i++)
+		if(sys->write(osfd, one, 1) != 1 || sys->read(osfd, b, 1) != 1)
+			fatal("os cat round trip");
+}
+
+# through a mount made outside: MNT is an export of #c
+remote(mnt, label: string)
+{
+	devfd = openf(mnt + "/user", Sys->OREAD);
+	timeit("9P read" + label, preadloop);
+	openpath = mnt + "/user";
+	timeit("9P open, read, close" + label, openloop);
+	fd := openf(mnt + "/null", Sys->OWRITE);
+	b := array[Sys->ATOMICIO] of byte;
+	t := sys->millisec();
+	sent := 0;
+	while(sys->millisec() - t < 2*WINDOW){
+		for(i := 0; i < 64; i++)
+			if(sys->write(fd, b, len b) != len b)
+				fatal("write " + mnt + "/null");
+		sent += 64 * len b;
+	}
+	t = sys->millisec() - t;
+	sys->print("%-44s %10.1f MB/s  (%d MB in %d ms, %d-byte writes)\n", "9P bulk write" + label,
+		real sent / (1024.0*1024.0) / (real t / 1000.0), sent/(1024*1024), t, len b);
 }
 
 # the roles

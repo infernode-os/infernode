@@ -28,3 +28,10 @@ option causes data to be appended instead.
 .SH SEE ALSO
 .IR cat (1),
 .IR tail (1)
+.SH DIAGNOSTICS
+A
+.I file
+that cannot be made, or written, is reported and left out, and the
+copy goes on to the others and the standard output; the exit status is
+then
+.BR error .

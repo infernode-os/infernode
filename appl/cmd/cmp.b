@@ -62,7 +62,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	if(args != nil){
-		o := big hd args;
+		o := offset(hd args);
 		if(sys->seek(f1, o, 0) < big 0){
 			sys->fprint(stderr, "cmp: seek by offset1 failed: %r\n");
 			raise "fail:seek 1";
@@ -71,9 +71,9 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	if(args != nil){
-		o := big hd args;
+		o := offset(hd args);
 		if(sys->seek(f2, o, 0) < big 0){
-			sys->fprint(stderr, "cmp: seek by offset2 failed: %r");
+			sys->fprint(stderr, "cmp: seek by offset2 failed: %r\n");
 			raise "fail:seek 2";
 		}
 		args = tl args;
@@ -148,4 +148,32 @@ usage()
 {
 	sys->fprint(stderr, "Usage: cmp [-lsL] file1 file2 [offset1 [offset2] ]\n");
 	raise "fail:usage";
+}
+
+# an offset: decimal, 0x hexadecimal, or 0 octal, as cmp(1) says
+offset(arg: string): big
+{
+	s := arg;
+	base := 10;
+	if(len s > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+		(base, s) = (16, s[2:]);
+	else if(len s > 1 && s[0] == '0')
+		(base, s) = (8, s[1:]);
+	o := big 0;
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		d := 99;
+		if(c >= '0' && c <= '9')
+			d = c-'0';
+		else if(c >= 'a' && c <= 'f')
+			d = c-'a'+10;
+		else if(c >= 'A' && c <= 'F')
+			d = c-'A'+10;
+		if(d >= base || o > (big 1<<60)){
+			sys->fprint(sys->fildes(2), "cmp: bad offset %s\n", arg);
+			raise "fail:usage";
+		}
+		o = o*big base + big d;
+	}
+	return o;
 }

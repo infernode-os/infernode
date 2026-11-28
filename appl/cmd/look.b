@@ -28,7 +28,17 @@ bout: ref Iobuf;
 debug := 0;
 fold, direc, exact, iflag, range: int;
 rev := 1;	# -1 for reverse-ordered file, not implemented
-compare: ref fn(a, b: string): int;
+# -n compares numerically. Not a ref fn of this module's own: that made
+# its data refer to itself, freed only by the collector's sweep, and
+# until then bout's descriptor held a pipe open (look x f | wc waited).
+nflag := 0;
+
+compare(a, b: string): int
+{
+	if(nflag)
+		return ncomp(a, b);
+	return acomp(a, b);
+}
 tab := '\t';
 entry: string;
 word: string;
@@ -66,7 +76,6 @@ init(nil: ref Draw->Context, args: list of string)
 
 	arg->init(args);
 	arg->setusage("look -[dfinx] [-r lastkey] [-t c] [string] [file]");
-	compare = acomp;
 	while((c := arg->opt()) != 0)
 		case c {
 		'D' =>
@@ -78,7 +87,7 @@ init(nil: ref Draw->Context, args: list of string)
 		'i' =>
 			iflag++;
 		'n' =>
-			compare = ncomp;
+			nflag = 1;
 		't' =>
 			tab = (arg->earg())[0];
 		'x' =>
@@ -317,7 +326,7 @@ ncomp(s: string, t: string): int
 		if(is[--i] != '0')
 			return -ssgn;
 	while(j > 0)
-		if(it[--i] != '0')
+		if(it[--j] != '0')
 			return tsgn;
 	if(a)
 		return sgn(a)*ssgn;

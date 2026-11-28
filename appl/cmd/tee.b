@@ -57,19 +57,34 @@ init(nil: ref Draw->Context, args: list of string)
 				fd = sys->create(f, Sys->OWRITE, 8r666);
 		}else
 			fd = sys->create(f, Sys->OWRITE, 8r666 );
-		if(fd == nil)
-			err(sys->sprint("cannot open %s: %r", f));
+		# as Plan 9's tee: say so and copy to the others
+		if(fd == nil){
+			warn(sys->sprint("cannot open %s: %r", f));
+			continue;
+		}
 		files[nf++] = ref File(fd, f);
 	}
 	files[nf++] = ref File(sys->fildes(1), "standard output");
 	buf := array[Sys->ATOMICIO] of byte;
 	while((n := sys->read(fd0, buf, len buf)) > 0){
 		for(i := 0; i < nf; i++)
-			if(sys->write(files[i].fd, buf, n) != n)
-				err(sys->sprint("error writing %s: %r", files[i].name));
+			if(files[i].fd != nil && sys->write(files[i].fd, buf, n) != n){
+				warn(sys->sprint("error writing %s: %r", files[i].name));
+				files[i].fd = nil;
+			}
 	}
 	if(n < 0)
 		err(sys->sprint("read error: %r"));
+	if(bad)
+		raise "fail:error";
+}
+
+bad := 0;
+
+warn(s: string)
+{
+	sys->fprint(sys->fildes(2), "tee: %s\n", s);
+	bad = 1;
 }
 
 err(s: string)

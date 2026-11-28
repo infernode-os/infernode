@@ -86,22 +86,30 @@ init(nil: ref Context, argv: list of string)
 		raise "fail:bad regex";
 	}
 
+	out = bufio->fopen(sys->fildes(1), Bufio->OWRITE);
 	matched := 0;
+	errors := 0;
 	if(argv == nil)
 		matched = grep(re, bufio->fopen(stdin, Bufio->OREAD), "stdin");
 	else {
 		multi = (tl argv != nil);
 		for (; argv != nil; argv = tl argv) {
 			f := bufio->open(hd argv, Bufio->OREAD);
-			if(f == nil)
+			if(f == nil){
 				sys->fprint(stderr, "grep: cannot open %s: %r\n", hd argv);
-			else
+				errors++;
+			}else
 				matched += grep(re, f, hd argv);
 		}
 	}
+	out.flush();
+	if (errors)
+		raise "fail:error";
 	if (!matched)
 		raise "fail:no matches";
 }
+
+out: ref Iobuf;
 
 usage()
 {
@@ -116,31 +124,34 @@ grep(re: Re, f: ref Iobuf, file: string): int
 		s := t := f.gets('\n');
 		if(s == nil)
 			break;
+		# the line without its newline, which the last may not have
+		if(s[len s-1] == '\n')
+			s = s[0:len s-1];
 		if (iflag)
 			s = tolower(s);
-		if((regex->executese(re, s, (0, len s-1), 1, 1) != nil) ^ vflag) {
+		if((regex->executese(re, s, (0, len s), 1, 1) != nil) ^ vflag) {
 			matched = 1;
 			if(lflag || sflag) {
 				if (!sflag)
-					sys->print("%s\n", file);
+					out.puts(file+"\n");
 				return matched;
 			}
 			if (!Lflag) {
 				if(nflag)
 					if(multi)
-						sys->print("%s:%d: %s", file, line, t);
+						out.puts(sys->sprint("%s:%d: ", file, line)+t);
 					else
-						sys->print("%d:%s", line, t);
+						out.puts(string line+":"+t);
 				else
 					if(multi)
-						sys->print("%s: %s", file, t);
+						out.puts(file+": "+t);
 					else
-						sys->print("%s", t);
+						out.puts(t);
 			}
 		}
 	}
 	if (Lflag && matched == 0 && !sflag)
-		sys->print("%s\n", file);
+		out.puts(file+"\n");
 	return matched;
 }
 

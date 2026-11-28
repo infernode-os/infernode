@@ -5,7 +5,7 @@ implement Wc;
 # Bugs:
 #	The only white space characters recognized are ' ', '\t' and '\n', even though
 #	ISO 10646 has many more blanks scattered through it.
-#	Should count characters that cannot occur in any rune (hex f0-ff) separately.
+#	Should count characters that cannot occur in any rune (hex f8-ff) separately.
 #	Should count non-canonical runes (e.g. hex c1,80 instead of hex 40).
 #
 
@@ -32,6 +32,7 @@ init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
+	fourbytes();
 
 	for(argv = tl argv; argv != nil; argv = tl argv){
 		arg := hd argv;
@@ -122,8 +123,31 @@ report(nline, nword, nchar, nbadr, nbyte: int, fname: string)
 	AWDR,		# enter statewd, don't count a rune
 	AWDW,		# enter statewd, count a word
 	AWDWX,		# enter statewd, count a word, count a bad rune
-	AWDX:		# enter statewd, count a bad rune
+	AWDX,		# enter statewd, count a bad rune
+	AC3R,		# enter statec3, don't count a rune
+	AC4,		# enter statec4
+	AC4W,		# enter statec4, count a word
+	AC4X:		# enter statec4, count a bad rune
 		con byte iota;
+
+# statec4, looking for the second byte of a four-byte rune (to U+10FFFF),
+# is statec3 with 80-bf going on to statec3; f0-f7 begin one everywhere
+statec4: array of byte;
+
+fourbytes()
+{
+	statec4 = array[256] of byte;
+	statec4[0:] = statec3;
+	for(c := 16r80; c <= 16rbf; c++)
+		statec4[c] = AC3R;
+	for(c = 16rf0; c <= 16rf7; c++){
+		statesp[c] = AC4W;
+		statewd[c] = AC4;
+		statec2[c] = AC4X;
+		statec3[c] = AC4X;
+		statec4[c] = AC4X;
+	}
+}
 
 statesp := array[256] of{	# looking for the start of a word
 AWDW, AWDW, AWDW, AWDW, AWDW, AWDW, AWDW, AWDW,	# 00-07
@@ -283,6 +307,10 @@ count(f: ref Sys->FD, name: string)
 			int AC3 =>   state = statec3;
 			int AC3W =>  state = statec3; nword++;
 			int AC3X =>  state = statec3;          nbadr++;
+			int AC3R =>  state = statec3; nchar--;
+			int AC4 =>   state = statec4;
+			int AC4W =>  state = statec4; nword++;
+			int AC4X =>  state = statec4;          nbadr++;
 			int ASP =>   state = statesp;
 			int ASPN =>  state = statesp; nline++;
 			int ASPNX => state = statesp; nline++; nbadr++;

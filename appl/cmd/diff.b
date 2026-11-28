@@ -468,7 +468,7 @@ readhash(bp : ref Iobuf) : int
 	buf := bp.gets('\n');
 	if (buf == nil)
 		return 0;
-	buf = buf[0:len buf -1];
+	buf = chomp(buf);
 	p := 0;
 	case bflag {
 		# various types of white space handling 
@@ -492,7 +492,6 @@ readhash(bp : ref Iobuf) : int
 					space = 0;
 				}
 				sum +=  (buf[p] << (shift &= (HALFINT-1)));
-				p++;
 				shift += 7;
 			}
 		* =>
@@ -588,7 +587,7 @@ check(bf, bt : ref Iobuf)
 	for (; f < ilen[0]; f++) {
 		fbuf = bf.gets('\n');
 		if (fbuf!=nil)
-			fbuf=fbuf[0:len fbuf -1];
+			fbuf = chomp(fbuf);
 		ixold[f] = ftell(bf);
 		if (J[f] == 0)
 			continue;
@@ -596,7 +595,7 @@ check(bf, bt : ref Iobuf)
 		do {
 			tbuf = bt.gets('\n');
 			if (tbuf!=nil)
-				tbuf=tbuf[0:len tbuf -1];
+				tbuf = chomp(tbuf);
 			tbuflen = len array of byte tbuf;
 			ixnew[t] = ftell(bt);
 		} while (t++ < J[f]);
@@ -610,7 +609,7 @@ check(bf, bt : ref Iobuf)
 	while (t < ilen[1]) {
 		tbuf = bt.gets('\n');
 		if (tbuf!=nil)
-			tbuf=tbuf[0:len tbuf -1];
+			tbuf = chomp(tbuf);
 		ixnew[t] = ftell(bt);
 		t++;
 	}
@@ -628,6 +627,14 @@ range(a, b : int, separator : string)
 		out.puts(sys->sprint("%s%d", separator, b-a+1));
 }
 
+# a line without its newline; the last of a file may have none
+chomp(s: string): string
+{
+	if(s != nil && s[len s-1] == '\n')
+		return s[0:len s-1];
+	return s;
+}
+
 fetch(f : array of int, a,b : int , bp : ref Iobuf, s : string) 
 {
 	buf : string;
@@ -636,6 +643,8 @@ fetch(f : array of int, a,b : int , bp : ref Iobuf, s : string)
 		buf=bp.gets('\n');
 		out.puts(s);
 		out.puts(buf);
+		if(buf == nil || buf[len buf-1] != '\n')
+			out.putc('\n');	# the last line of a file with no newline
 	}
 }
 

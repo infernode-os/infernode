@@ -54,31 +54,31 @@ init(nil: ref Draw->Context, args: list of string)
 
 	ib1 := openfil(hd args);
 	ib2 := openfil(hd tl args);
-	if((lb1 := ib1.gets('\n')) == nil){
-		if((lb2 := ib2.gets('\n')) == nil)
+	if((lb1 := getl(ib1)) == nil){
+		if((lb2 := getl(ib2)) == nil)
 			exit;
 		copy(ib2, lb2, 2);
 	}
-	if((lb2 := ib2.gets('\n')) == nil)
+	if((lb2 := getl(ib2)) == nil)
 		copy(ib1, lb1, 1);
 	for(;;)
 		case compare(lb1, lb2) {
 		0 =>
 			wr(lb1, 3);
-			if((lb1 = ib1.gets('\n')) == nil){
-				if((lb2 = ib2.gets('\n')) == nil)
+			if((lb1 = getl(ib1)) == nil){
+				if((lb2 = getl(ib2)) == nil)
 					exit;
 				copy(ib2, lb2, 2);
 			}
-			if((lb2 = ib2.gets('\n')) == nil)
+			if((lb2 = getl(ib2)) == nil)
 				copy(ib1, lb1, 1);
 		1 =>
 			wr(lb1, 1);
-			if((lb1 = ib1.gets('\n')) == nil)
+			if((lb1 = getl(ib1)) == nil)
 				copy(ib2, lb2, 2);
 		2 =>
 			wr(lb2, 2);
-			if((lb2 = ib2.gets('\n')) == nil)
+			if((lb2 = getl(ib2)) == nil)
 				copy(ib1, lb1, 1);
 		}
 }
@@ -86,14 +86,27 @@ init(nil: ref Draw->Context, args: list of string)
 wr(str: string, n: int)
 {
 	if(cols & (1<<(n-1)))
-		sys->print("%s%s", ldr[n-1], str);
+	{
+		# bytes, not print: print's %s stops at a NUL
+		b := array of byte (ldr[n-1]+str);
+		sys->write(sys->fildes(1), b, len b);
+	}
+}
+
+# a line with its newline; the last of a file may have none
+getl(b: ref Iobuf): string
+{
+	s := b.gets('\n');
+	if(s != nil && s[len s-1] != '\n')
+		s[len s] = '\n';
+	return s;
 }
 
 copy(ibuf: ref Iobuf, lbuf: string, n: int)
 {
 	do
 		wr(lbuf, n);
-	while((lbuf = ibuf.gets('\n')) != nil);
+	while((lbuf = getl(ibuf)) != nil);
 	exit;
 }
 

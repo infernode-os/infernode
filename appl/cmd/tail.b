@@ -267,9 +267,10 @@ tread(buf: array of byte, n: int): int
 
 twrite(buf:array of byte)
 {
-	str1:= string buf;
-	if(bout.puts(str1)!=len str1)
-		fatal("");
+	# the bytes as they are: through a string, ones that are not
+	# UTF-8 were changed
+	if(bout.write(buf, len buf) != len buf)
+		fatal("write error");
 }
 
 
@@ -277,20 +278,20 @@ twrite(buf:array of byte)
 fatal(s : string)
 {
 	sys->fprint(sys->fildes(2), "tail: %s: %r\n", s);
-	exit;
+	raise "fail:error";
 }
 
 fail(s : string)
 {
 	sys->fprint(sys->fildes(2), "tail: %s\n", s);
-	exit;
+	raise "fail:usage";
 }
 
 
 usage()
 {
 	sys->fprint(sys->fildes(2), "usage: tail [-n N] [-c N] [-f] [-r] [+-N[bc][fr]] [file]\n");
-	exit;
+	raise "fail:usage";
 }
 
 

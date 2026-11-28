@@ -1,0 +1,59 @@
+.TH ESORT 1
+.SH NAME
+esort \- sort the lines of a file too large to hold in memory
+.SH SYNOPSIS
+.B esort
+[
+.B -n
+] [
+.I file
+]
+.SH DESCRIPTION
+.I Esort
+sorts the lines of
+.I file
+(default: standard input) into increasing order and writes them to the
+standard output.
+It does what
+.IR sort (1)
+does without holding the whole input: every 10000 lines are sorted and
+written to a file in
+.BR /tmp ,
+and the files are merged, ten at a time, at the end.
+Input of fewer lines is sorted in memory.
+.PP
+Lines are compared as strings of Unicode characters.
+The sort is stable.
+.TP
+.B -n
+Compare the integers that begin the lines (after an optional sign);
+a line that begins with no number counts as 0.
+.SH EXAMPLES
+Sort a long log by its leading time stamp:
+.IP
+.EX
+esort -n < events > events.sorted
+.EE
+.SH FILES
+.TF /tmp/sort.pid.n
+.TP
+.BI /tmp/sort. pid . n
+sorted runs, removed at the end
+.SH SOURCE
+.B /appl/cmd/esort.b
+.SH SEE ALSO
+.IR sort (1),
+.IR uniq (1)
+.SH DIAGNOSTICS
+It calls itself
+.B sort
+in its messages.
+.SH BUGS
+.B -r
+is accepted and does nothing: use
+.IR sort (1)
+to reverse.
+.PP
+There are no keys, fields or merging of files already sorted, as there
+are in Unix
+.IR sort .

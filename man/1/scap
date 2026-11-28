@@ -1,0 +1,60 @@
+.TH SCAP 1
+.SH NAME
+scap \- capture the screen as a picture (screenshot)
+.SH SYNOPSIS
+.B scap
+[
+.I file
+]
+.SH DESCRIPTION
+.I Scap
+writes the whole display, as it is drawn at that moment, to
+.I file
+(default
+.BR /scap.img )
+as a compressed
+.IR image (6)
+picture in the display's own pixel format.
+It uses the display of the window system it is started under, or
+opens the draw device itself when there is none, so it works from a
+plain shell beside a running interface and in an emulator started with
+no window.
+.PP
+It reports what it does on its standard error, and leaves the last
+line of that in
+.BR /scap.status ,
+for a script that cannot see the error output.
+.SH EXAMPLES
+Capture the screen to
+.B /scap.img
+and have the host turn it into PNG; the emulator's root is the host
+directory
+.BR $emuroot :
+.IP
+.EX
+scap
+os python3 $emuroot/tools/p9img2png.py $emuroot/scap.img $emuroot/scap.png
+.EE
+.SH FILES
+.TF /scap.status
+.TP
+.B /scap.img
+the picture, when no file is named
+.TP
+.B /scap.status
+the last message
+.SH SOURCE
+.B /appl/cmd/scap.b
+.SH SEE ALSO
+.IR os (1),
+.IR topng (1),
+.IR draw (3),
+.IR image (6)
+.SH DIAGNOSTICS
+With no display, or a file it cannot create, it says so and writes no
+picture.
+The exit status is always empty: read
+.BR /scap.status ,
+which begins
+.L wrote
+on success.

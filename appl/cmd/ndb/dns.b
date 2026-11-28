@@ -1174,7 +1174,11 @@ Step1:
 					ttl += now;
 				else
 					ttl = now+10*60;
-				cachec <-= (ref RR.Error(label, attr, Cin, ttl, auth, "resource does not exist")::soa::nil, auth);
+				# a negative answer with no SOA caches no nil record (upstream 20140501)
+				l: list of ref RR;
+				if(soa != nil)
+					l = soa :: nil;
+				cachec <-= (ref RR.Error(label, attr, Cin, ttl, auth, "resource does not exist")::l, auth);
 				return (nil, "resource does not exist");
 			}
 			if(isdelegation(dm)){

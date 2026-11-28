@@ -13,7 +13,7 @@ Uniq: module
 
 usage()
 {
-	fail("usage", sys->sprint("usage: uniq [-ud] [file]"));
+	fail("usage", sys->sprint("usage: uniq [-udc] [file]"));
 }
 
 init(nil : ref Draw->Context, args : list of string)
@@ -31,6 +31,7 @@ init(nil : ref Draw->Context, args : list of string)
 
 	uflag := 0;
 	dflag := 0;
+	cflag := 0;
 	arg->init(args);
 	while ((opt := arg->opt()) != 0) {
 		case opt {
@@ -38,6 +39,8 @@ init(nil : ref Draw->Context, args : list of string)
 			uflag = 1;
 		'd' =>
 			dflag = 1;
+		'c' =>
+			cflag = 1;
 		* =>
 			usage();
 		}
@@ -58,17 +61,26 @@ init(nil : ref Draw->Context, args : list of string)
 	prev := "";
 	n := 0;
 	while ((s := bio.gets('\n')) != nil) {
+		# a last line without its newline is the same line
+		if (s[len s - 1] != '\n')
+			s[len s] = '\n';
 		if (s == prev)
 			n++;
 		else {
-			if ((uflag && n == 1) || (dflag && n > 1))
+			if ((uflag && n == 1) || (dflag && n > 1)) {
+				if(cflag)
+					prev = string n + "\t" + prev;
 				stdout.puts(prev);
+			}
 			n = 1;
 			prev = s;
 		}
 	}
-	if ((uflag && n == 1) || (dflag && n > 1))
+	if ((uflag && n == 1) || (dflag && n > 1)) {
+		if(cflag)
+			prev = string n + "\t" + prev;
 		stdout.puts(prev);
+	}
 	stdout.close();
 }
 

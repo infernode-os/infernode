@@ -56,7 +56,10 @@ under what name.
 2. **Tools.** Pipelines, the shell's modules (`sh-std`, `sh-regex`,
    `sh-expr`), `sh-file2chan` for a script that serves a file, the host's
    programs through `os`. For a simple job the answer is the commands; no
-   new software.
+   new software. A script that has grown a loop for every record or its
+   own parsing is a program in the wrong language (about a millisecond a
+   turn, and rc's quoting): go to rung 3. A kept script is `name.sh`
+   beside the commands, installed by the mkfile, with a page and a test.
 3. **Modules.** If code is needed, most of it is calls to existing
    modules (`bufio`, `styxservers`, `nametree`, `imgload`, `layers`,
    `nmea`, `jpeg`, `keyring`, ...).
@@ -65,6 +68,14 @@ under what name.
    first a better composition (more reads in flight, an encoder beside a
    feed), and only then the one missing mechanism, served as files so the
    rest stays composed.
+
+**Run it.** Show the commands as they ran, with their output, from a
+script file (`sh file`; `sh -c` with nested quotes goes wrong). If you
+could not run it, say "not run": pages leave out edges (`post` does not
+return: `&`; `/mnt/name` must be made; a bare `=` is syntax;
+`docs/INFERNO-SHELL.md` has the list). If the composition needs parsing
+or arithmetic only to find its input, the server is missing a file:
+say so and propose it.
 
 New software needs a composition built or shown impossible, failing a
 stated requirement a better composition cannot meet. "Cleaner as one
@@ -151,7 +162,9 @@ source lets a slow reader skip (numbered frames, the newest, skips
 counted), not hold it back. The burden is a number: the rate or
 deadline, and a measurement of the composed version or arithmetic that
 settles it; "it would be faster" is not one, and most code is not on a
-hot path. Try the cheaper repairs first (more reads in flight, an
+hot path. `tools/boundary-bench` prints what each boundary costs on this
+machine (docs/BENCHMARKS.md, "What a boundary costs"): message size
+matters more than the kind of boundary. Try the cheaper repairs first (more reads in flight, an
 encoder beside the feed, `-c1`). Say which boundary went and what can no
 longer be put there; a close call is the user's.
 

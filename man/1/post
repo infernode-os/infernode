@@ -45,7 +45,19 @@ in answer to its first message.
 The same, for clients that are only to watch:
 .IP
 .EX
-post -r video /mnt/video
+post -r video /mnt/video &
+.EE
+.PP
+.I Post
+does not return, so at a shell it is started with
+.BR & .
+To offer a directory read-only to other machines, post it, mount the
+posted file and export that:
+.IP
+.EX
+post -r notes /usr/inferno/notes &
+mount -A '#snotes/fs' /n/ronotes
+listen -k key 'tcp!*!5651' {export /n/ronotes}
 .EE
 .PP
 .BI #s spec

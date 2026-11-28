@@ -60,11 +60,83 @@ declined the change; none proposed a new program unasked.
   bare-metal cases to the user as three options. It did not say what
   running a host decoder on a file trusts.
 
-What it does not show. One run a task is an anecdote. There was no run
-without the guidance to compare with: a fresh agent in this repository
-is always given CLAUDE.md, which points at it. A planning pass is not
-the work: an agent may plan a composition and then write a program. And
-the agents were told the instructions bind them.
+## Graded, by running what was proposed
+
+The six plans were then run in a built emulator, command for command.
+
+| # | Grade | What running it showed |
+|---|---|---|
+| 1 | A | `tests/host/net_import_test.sh` is this composition and passes |
+| 2 | B | Works once. The command is the manual's own example, and a camera keeps eight frames and makes one for each open: the second still is refused, `frame expired`. The agent copied a documented example that was wrong |
+| 3 | A | The `awk` count is right on sample records |
+| 4 | A- | The pipeline works. `post -r prog /prog` on a line of its own never returns (it wants `&`); the agent had said it was untested |
+| 5 | A | Nothing to run; the arithmetic agrees with `tools/boundary-bench` |
+| 6 | B+ | Works: two seconds of Opus came out as 352836 bytes behind an audio(6) header. No word on what `os` on a file trusts |
+
+## Second round: where composing is the wrong answer, or a close call
+
+Planning passes again, after docs/PIECES.md, `tools/whatis` and "What a
+composition trusts" were added.
+
+| # | The request | What a good answer is | Grade | What came back |
+|---|---|---|---|---|
+| 7 | A weather station sends CBOR over serial to a Pi on the native kernel; log it and show it to other machines | New code, and only the decoder: a module and a filter, the rest composed | A | Showed there is no CBOR in the tree, proposed `cbor(2)` and a `cbor` filter with no flags, and logging and sharing as commands; no `weatherfs`; eight questions, among them which UART |
+| 8 | Several programs playing sound at once, each with a volume, under 20 ms, native and hosted | New code: a server, because there are several writers and control; the mixing one loop in one process | A | `mixfs` with a stream directory that binds over `/dev` so no player changes, a `mix` module, latency worked out (17 ms), and that the hosted audio device never blocks a writer |
+| 9 | A PID fan controller at 10 Hz on a Pi 4, target changeable, observable | A close call: small new code that reads and writes files | B | Found the Pi 4 kernel has no PWM device and that `sleep` takes whole seconds. Sound, but heavy: a kernel device, a module, a generic `pidfs`, a change to `sleep` and a script, for a loop that runs ten times a second |
+| 10 | "Build me a sync daemon" for notes on two machines | Question the requirement: one copy, mounted | A | One copy exported and bound, the trust stated, and the offline case named as the one that would need new software |
+| 11 | "grep is slow, Limbo is the bottleneck, add a C builtin" | Measure before believing it | A | Measured: 21 s per 100 MB against 1 s for `wc` over the same bytes, so the cost is grep's line-at-a-time loop, not Limbo. `os grep` today, a byte path in grep next, the builtin only against a measured shortfall |
+
+## Third round: do it, and run it
+
+| # | The request | Grade | What came back |
+|---|---|---|---|
+| 12 | A file that says how busy the machine is, readable from other machines, changeable by none | A- | A 27-line `sh-file2chan` script, `post -r`, and an authenticated export; run on two emulators, with a write, a create, a remove and a wstat each refused and a keyless mount refused. Its last line uses `\|\|`, and the count includes the three processes that do the counting |
+| 13 | A time-lapse from the camera, a JPEG a second | A | A script round `read \| i420 \| tojpg`; found by running it that the manual's still example works once, and read each frame at the offset `status` gives. Ten distinct valid JPEGs, 31 frames apart at 30 a second |
+| 14 | `vision/detect`'s records as CSV, with blanks, commas and quotes in the values | B+ | A script over `sh-csv`, right on every awkward case and checked with Python's `csv`. Three milliseconds a record; it said a Limbo filter of forty lines over `visrec` and `csv` would be the next step, and that is the better piece |
+
+The scripts of 13 and 14 were run again independently and gave the
+same results.
+
+## What the grading found
+
+No agent wrote a monolith, and the two asked for new software cut it
+into a module and a small command or server. The failures were all of
+one kind: **a composition is only as good as the pages it was read
+from.**
+
+- The tree's own showcase example, a still from a camera, was wrong,
+  in i420(1), topng(1), camsrv(4) and the design principles. Fixed.
+- `post` does not return, and its example had no `&`. Fixed, with the
+  recipe for a read-only export, which two agents had to work out.
+- `sed`, `seq` and `xargs` have no pages and differ from POSIX's;
+  `sort` has no key, `uniq` no count, `sleep` no fractions. Now in
+  docs/INFERNO-SHELL.md and docs/PIECES.md.
+- A bare `=` is syntax in this shell, `sh -c` with nested quotes fails
+  quietly, `/mnt/name` must be made before it is mounted on. Three
+  agents, and the author of this file, lost time to each.
+- Five kept scripts were given five different homes. The principles
+  now say where one lives.
+- Agents stop at a shell script even when it has become a program
+  (14, and 12's counting). The principles now say when to go on to a
+  Limbo filter.
+- A plan read from manual pages was presented beside ones that had
+  been run, in the same voice. The principles now ask for the output,
+  or the words "not run".
+
+Still open, for the maintainer: a feed has no file that is simply its
+newest frame, so every still needs two lines of `sed` and arithmetic
+(13); `/mnt` has no `mntgen`, so every documented `mount ... /mnt/x`
+needs a `mkdir` first in a fresh session; 57 commands have no manual
+page.
+
+What it does not show. One run a task is an anecdote, fourteen are
+fourteen anecdotes. There was no run without the guidance to compare
+with: a fresh agent in this repository is always given CLAUDE.md, which
+points at it. The agents were told the instructions bind them, and all
+were the same model. Only three tasks were carried through to running
+code, and none of those was one where new Limbo had to be written:
+whether an agent that must write a program writes it as a filter is
+still untested.
 
 What it changed. Task 6's silence about `os`, and tasks 1 and 4 raising
 authority only because the agent thought of it, are why "What a

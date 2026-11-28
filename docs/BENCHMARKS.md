@@ -130,6 +130,89 @@ Limbo JIT reaches 69% of unoptimized C throughput on the Jetson — closer to na
 
 **Where Limbo JIT struggles.** Recursive Fibonacci (210 ms JIT vs 9 ms Java) highlights the cost of Dis frame allocation. Each recursive call allocates a new frame, checks module pointers, and validates types. Java's HotSpot inlines these calls; the Dis JIT cannot, because frame layout is determined at compile time by the Limbo compiler, not the JIT.
 
+## What a boundary costs
+
+Composing puts boundaries between pieces: a pipe, a mount, a
+connection. "When speed decides" in
+[DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md) asks for arithmetic before
+pieces are fused or a composition is given up, and these are the
+figures to do it with. `tools/boundary-bench` moves a file through each
+kind of boundary in one hosted emulator and prints them for the machine
+it runs on.
+
+One run: a 4-core x86-64 cloud VM, Linux, hosted, JIT on, 2026-11-28.
+64 MB of random bytes; `cat` reads and writes 8K at a time, so the
+first six rows are 8192 messages each.
+
+| Boundary | 64 MB | MB/s | One message more than no boundary |
+|---|---|---|---|
+| None (`cat file > /dev/null`) | 0.44 s | 146 | |
+| One pipe | 0.51 s | 125 | 9 µs |
+| Three pipes | 1.06 s | 60 | 33 µs for each further pipe |
+| 9P, a mount on a pipe (`mount {export dir}`) | 1.01 s | 63 | 70 µs a read and its reply |
+| 9P, TCP on the loopback | 1.00 s | 64 | 69 µs |
+| 9P, TCP on the loopback, AES-256-GCM | 1.41 s | 45 | 119 µs |
+
+A reader that asks for messages as large as the mount allows
+(`tests/ninep_bench.b`), best of three:
+
+| Boundary | Message size | 64 MB | MB/s |
+|---|---|---|---|
+| 9P, TCP loopback | 8K | 0.53 s | 121 |
+| 9P, TCP loopback | 64K | 0.08 s | 762 |
+| 9P, TCP loopback, AES-256-GCM | 8K | 0.89 s | 72 |
+| 9P, TCP loopback, AES-256-GCM | 31K (the most an encrypted mount agrees to) | 0.30 s | 211 |
+
+A small request and its answer (a stat of the file): 423 µs plain,
+640 µs encrypted. A turn of a shell loop that starts one command:
+0.6 ms. A shell loop that does real work for each record, parsing it
+with the shell's string functions: about 3 ms a record (5000 records
+in 16 s).
+
+What to take from it, on any machine:
+
+- **A message costs about the same whatever is in it.** A pipe is
+  tens of microseconds a write, a 9P read and reply about seventy,
+  whether it carries 64 bytes or 64K. So the size of the messages
+  decides the throughput far more than the kind of boundary does: the
+  same loopback mount is 121 MB/s at 8K and 762 MB/s at 64K. Before
+  giving up a boundary, raise what crosses it at a time.
+- **Encryption is the cheaper cost.** It took a third to a half off
+  the throughput and added about 50 µs a message. A small message size
+  costs several times that.
+- **A mount on a pipe and a mount over the loopback cost the same.**
+  The 9P round trip is the cost, not the transport under it.
+- **Do the division for the thing that is periodic.** A 1080p I420
+  frame is 3.1 MB. At this run's 60 MB/s through three pipes it is
+  about 50 ms a frame, against 33 ms at 30 frames a second: the piped
+  player cannot work here, and that is known before it is written. A
+  reading a second through the same three pipes spends a ten-thousandth
+  of its time on them.
+- **A shell loop is for tens of turns.** At a millisecond or three a
+  record it is the wrong tool for a large input; `awk` or a Limbo
+  filter is the next piece.
+
+What it is not:
+
+- **Not another machine's numbers.** A Pi 4 and an M4 differ by more
+  than these rows differ from each other. Run the tool where the
+  composition will run.
+- **Not two machines.** Across a link, the link's round trip is the
+  cost: a millisecond of it is fourteen of this table's 9P messages.
+  That is why a stream read as files keeps several reads in flight
+  (`parread(2)`), and what `tests/host/ninep_bench.sh label=addr:path`
+  measures against a real far end.
+- **Not two cores.** One emulator runs its Dis processes a thread at a
+  time, so a pipe here never crosses a core. On the native kernel, Dis
+  virtual machines (`vm(1)`) run a core each; nothing here measures a
+  boundary between two of them yet.
+- **Not a substitute for measuring the thing built.** The table says
+  whether a design is worth building and which knob to turn first
+  (message size, reads in flight, an encoder beside the feed). Whether
+  the result meets its requirement is found by running it against that
+  requirement, as `tests/host/ninep_bench.sh -f` does for a feed's
+  frames.
+
 ## Methodology
 
 - **Protocol:** Best-of-N reported (N=3 or N=4 depending on suite) for v1/v2/cross-language. System idle during runs.

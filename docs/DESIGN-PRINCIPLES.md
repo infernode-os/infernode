@@ -316,6 +316,31 @@ rewrite, where there is a host and its authority is acceptable
 the commands, kept as a script only if someone will run them
 again, and no new software is written.
 
+A script is the right size while it is a pipeline with a little
+glue. When it has grown a loop that runs for every record, or
+parses with string functions, it has become a program written in
+the wrong language: a turn of a shell loop costs about a
+millisecond, its quoting rules are a trap
+([INFERNO-SHELL.md](INFERNO-SHELL.md)), and nothing checks its
+types. Then rung 3 is the better answer, not a worse one: a
+filter of thirty lines of Limbo over modules that exist
+(`bufio`, `string`, `csv`) is a smaller thing to own than thirty
+lines of `sh`.
+
+A script that is kept is a command like any other: its source
+beside the commands as `name.sh`, installed by the mkfile (as
+`appl/svc`'s are), with a manual page and a test. One left in
+`/tmp`, or in a place of the agent's own choosing, will not be
+found by the next person to work down this ladder.
+
+**Run it.** A composition is shown as it ran: the commands and
+their output. One put together from manual pages and not run
+says so, in those words, and is not finished. The pieces have
+edges the pages do not always give (`post` does not return, a
+camera's frame 0 is gone after eight more, `sleep` takes whole
+seconds), and a composition that fails at the first of them is
+worse than a program, because it looked like less work.
+
 **3. Compose modules.** When code is needed, most of it should
 already exist. Before writing a parser, a protocol, a codec or a
 server loop, look in `module/` and `appl/lib/`: `bufio`,
@@ -480,12 +505,22 @@ Wrong: `camsnap -f png -s 410x308 -o still.png /mnt/video/0`,
 one program that opens the feed, converts the colours, encodes,
 and writes the file, with a flag for the format and another for
 JPEG's quality next month.
-Right: `read 189420 < /mnt/video/0/frame | i420 410 308 | topng > still.png`.
+Right: `read -o $at $size < /mnt/video/0/frame | i420 $w $h | topng > still.png`,
+the size from the feed's `fmt` and the frame's place from its
+`status` (i420(1) has the lines).
 Why: `read` already cuts bytes from a file, and the feed is
 already a file. `i420` knows nothing of where its frame came
 from and `topng` nothing of video, so `tojpg` in `topng`'s place
 is JPEG with no flag added to anything, and both encoders serve
 every other program that has a picture.
+
+The example teaches a second thing. Working out `$at` takes two
+lines of `sed` and arithmetic, because a camera's feed offers
+its frames by number and has no file that is simply the newest
+one. When a composition needs parsing or arithmetic only to find
+its input, the piece on the other side is missing a file. Say
+so, and propose the file; do not bury the gap in a script, and
+do not write `camsnap` to hide it.
 
 *Finding things in pictures.*
 Wrong: `vision -draw -crop -class person -o png *.jpg`.
@@ -618,6 +653,20 @@ back. A pipe's backpressure is right for a file and wrong for a
 camera. Frames are numbered, a reader may ask for the newest,
 and what was skipped is counted (camsrv(4), visionfs(4)'s
 `skipped=`).
+
+The arithmetic has figures to start from. `tools/boundary-bench`
+measures, on the machine it is run on, what each kind of
+boundary costs (a pipe, a 9P mount on a pipe, 9P over TCP plain
+and encrypted, a turn of a shell loop), and
+[BENCHMARKS.md](BENCHMARKS.md), "What a boundary costs", has a
+run of it and how to read it. Three things it shows carry to any
+machine: a message costs about the same whatever its size, so
+the size of the messages matters more than the kind of boundary;
+encryption costs less than a small message size does; and
+between machines the link's round trip is the cost, which is why
+reads are kept in flight. The table tells you whether a design
+is worth building and which knob to turn. It does not replace
+measuring the thing built against its own requirement.
 
 The burden is a number. Fusing is justified by the requirement
 (the rate, the deadline, the machine) and either a measurement
@@ -1186,6 +1235,10 @@ any code is written:
 | `os` on bytes that came from somewhere else | A host program has the user's whole authority and parses with code that is not ours. A host service behind a file interface, or Limbo. |
 | A bind in boot or a profile made without asking | It changes what every program reaches: the user's decision. |
 | A composition shown with no word on trust | What does it import and from whom, export and to whom, run on the host? |
+| A composition shown that was never run | The commands and their output, or the words "not run". |
+| A shell script with a loop for every record, or its own parser | A Limbo filter over existing modules is the smaller thing to own. |
+| A script that finds its input by parsing a status file and doing arithmetic | The server is missing a file: propose it. |
+| A kept script in a place of its own | `name.sh` beside the commands, installed by the mkfile, with a page and a test. |
 | A tunnel, proxy, relay or sync daemon | Would mounting the far end's `/net` or tree, and a bind, do it? |
 | A new kernel or emulator device, or a builtin module in C | Why not Limbo, or a host service bound in? ("Where the code runs") |
 | A new third-party library, crate or package | Was it put to the maintainer, with the alternatives tried? ("Dependencies are a decision") |

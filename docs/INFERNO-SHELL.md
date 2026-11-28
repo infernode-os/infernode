@@ -42,6 +42,24 @@ semantics; semantics are this page's job.
   Variables are *lists*; `$"var` flattens one to a single string,
   `$#var` is its length, `` `{cmd} `` captures command output as a
   list.
+- A bare `=` in an argument is assignment syntax: quote it
+  (`echo 'frames=276'`, `grep 'class=dog'`).
+- Put more than a line in a script file and run `sh file`. `sh -c '...'`
+  from the host needs every inner quote doubled, and goes wrong quietly.
+- `time` runs a `.dis`: time a script as `time sh script`, a pipeline
+  as `time sh -c '...'`.
+- `sleep` takes whole seconds; `sort` sorts on the start of the line
+  (`-n`, `-r`, no key); `uniq` has no count; `sed` and `seq` have no
+  manual page and differ from POSIX's in places (read `appl/cmd/sed.b`,
+  `seq.b`). Check a command's page before leaning on a POSIX habit.
+- `/n/name` appears when it is named (the profile runs `mntgen` on
+  `/n`); `/mnt/name` does not: `mkdir -p /mnt/name` before mounting
+  there. A shell started without the profile (`sh`, not `sh -l`) has
+  neither.
+- A shell loop costs milliseconds a turn (each command in it is a
+  module loaded and a process made): fine for tens of lines, a second a
+  few hundred. Work done for every record of a large input belongs in
+  `awk` or a Limbo filter.
 - A backgrounded 9P server (`svc &`) keeps the emulator alive until
   killed — remember that in test scripts (the poll-for-sentinel
   pattern in the `limbo-test` skill exists because of it).

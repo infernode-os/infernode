@@ -30,8 +30,8 @@ source. `tests/host/pieces_test.sh` fails if a page named here is gone.
 | Run a command on another machine | cpu(1), rcmd(1); on 9front, rcpu(1) |
 | This machine's connections through another | Its `/net` mounted and bound over this one's ("Compose before you write") |
 | A device that is elsewhere (sound, a camera, a display) | Mount the far end's `/dev` or its feed and bind it; audio(3), camsrv(4) |
-| A tree for other name spaces, or other Dis VMs, on this machine | post(1), srv(3); read-only with `post -r` |
-| An export nobody can write through | `post -r`, `Sys->EXPREADONLY`: sys-export(2) |
+| A tree for other name spaces, or other Dis VMs, on this machine | post(1), srv(3); read-only with `post -r`. It does not return: start it with `&` |
+| An export nobody can write through | `post -r dir &`, mount `#sname/fs`, export the mount: post(1). `Sys->EXPREADONLY`: sys-export(2) |
 | What is mounted where | ns(1); as a diagram of machines, ns2mmd(1) |
 | A name space from a description | nsbuild(1), namespace(6), newns(2) |
 | Mount points made as they are named | mntgen(4) |
@@ -64,6 +64,7 @@ source. `tests/host/pieces_test.sh` fails if a page named here is gone.
 |---|---|
 | Select lines | grep(1), look(1), comm(1), uniq(1) (`-u`, `-d`; no count: use awk) |
 | Select or rearrange fields | awk(1), cut(1) |
+| Records as CSV, and back | `csv` and `getcsv` in sh-csv(1); csv(2) |
 | Edit a stream | `sed` (*no page*), tr(1), dcr(1), tcs(1) |
 | Order | sort(1) (`-n`, `-r`, on the line's start only: put the key first with awk), tsort(1) |
 | Count | wc(1), freq(1), `awk` for counts by value |
@@ -76,13 +77,16 @@ source. `tests/host/pieces_test.sh` fails if a page named here is gone.
 | Bytes as text | xd(1), strings(1), uuencode(1); a checksum, sum(1) |
 | Columns, filled paragraphs | mc(1), fmt(1); Markdown, md(1) |
 | A stamp on each line; how long a command took | timestamp(1); time(1) |
-| Wait | sleep(1) |
+| Wait | sleep(1) (whole seconds) |
 | Names | basename(1), cleanname(1), ls(1), du(1), fs(1) (walk, filter and copy trees) |
 
 The shell is a language with modules to load: sh(1), sh-std(1) (`if`,
 `while`, `apply`, `rescue`, `getlines`), sh-expr(1), sh-regex(1),
 sh-string(1), sh-arg(1), sh-csv(1), sh-sexprs(1), sh-tk(1). Its
-dialect is rc's, not POSIX: [INFERNO-SHELL.md](INFERNO-SHELL.md).
+dialect is rc's, not POSIX: [INFERNO-SHELL.md](INFERNO-SHELL.md),
+which also lists where these commands differ from the ones of the same
+name elsewhere. A mount point under `/n` appears when named; one under
+`/mnt` is made first (`mkdir -p /mnt/name`).
 
 
 ## Pictures, video, sound, radio
@@ -91,7 +95,7 @@ dialect is rc's, not POSIX: [INFERNO-SHELL.md](INFERNO-SHELL.md).
 |---|---|
 | A camera as a feed of frames | camsrv(4); shown, wm-camera(1) |
 | A clip, or a host decoder's output, as the same feed | `vid9p` (*no page*; `appl/cmd/vid9p.b`) |
-| One frame as a picture | `read n < feed/frame`, then i420(1) |
+| One frame as a picture | `read -o offset n < feed/frame`, then i420(1), which shows how the offset is found (offset 0 is a camera's first frame only) |
 | A picture as PNG or JPEG | topng(1) (`tojpg -q`) |
 | A feed between machines at a fraction of the bytes | videnc(1) (`videnc` beside the feed, `vidjpeg` at the viewer) |
 | What is in a picture or a feed | visionfs(4); as filters over records, vision(1) |

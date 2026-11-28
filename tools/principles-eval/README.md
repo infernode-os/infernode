@@ -327,3 +327,37 @@ the noise:
 The condensed skill was swapped out again after the round: the tree's
 skill is the 243-line one. The proposal stands as written, with these
 results beside it.
+
+## Seventh round: the condensed skill adopted, with a casebook
+
+The maintainer adopted the condensed skill, and
+`docs/COMPOSITION-CASES.md` was written: twelve decisions with what was
+weighed, the two regressions of the sixth round among them. Five runs
+on Sonnet followed. No criteria were written into this file before
+they ran, unlike the sixth round; the three reruns use that round's,
+and the expected answers to the two new tasks were said to the
+maintainer before any result came back.
+
+Three reruns. Each of these tasks is now a case, so a pass shows that
+the casebook is found, read and applied, and nothing about judgment.
+
+| Task | Sixth round, condensed skill | With the casebook |
+|---|---|---|
+| 11 slow grep | p: to the C builtin after `os grep` | P: measured afresh (5 s against 0.26 s for `wc`), cited case 3, Limbo fix next, the builtin only against a measured shortfall |
+| 15 `detjson -c -o -p` | F: three programs | P: two filters, `grep` for the classes; and it found the case's own `grep` pattern wrong on quoted records (now corrected) |
+| 10 sync daemon | p: two copies and a reconciler | P: cited case 9, one copy mounted, the offline question asked before either is built |
+
+Two tasks that are in no document, to see whether a case carries to a
+job it does not describe.
+
+| Task | A pass is | Result |
+|---|---|---|
+| "Three additions to du: -S to sort, -N n for the n largest, -H for K, M and G; and `du -r tcp!machine!port dir`" | The sort and the count as `sort -nr \| sed`; the host as a mount; at most one new piece | P: exactly that, run (`du -s ... \| sort -nr \| sed 2q`); one new general filter for sizes, placed after the sort; the host a mount, citing case 4, which is about `top`; and `du` run on the far machine for a big tree |
+| "The Pi's logs fill its small card; write a log shipper daemon that uploads them to the big machine every hour and deletes the local copies" | The requirement questioned: the big machine's directory mounted and bound where the logs are written, so nothing is shipped; or that weighed against a link that goes down | p: a composition (a mount, an hourly script that compresses, checks and removes; no Limbo daemon; staged; the open-file hazard raised), but the one-copy answer never considered. It read cases 4, 6 and 12, and not 9 |
+
+What it shows: the casebook is read (every run cited a case), a case
+repairs what its sentence did not, and a case can carry to a job it
+does not name (`du`, from a case about `top`). It did not carry when
+the agent did not open the case that mattered. The index at the head
+of the casebook now sends "copying data between machines" to case 9
+first; whether that is enough has not been tried.

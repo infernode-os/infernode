@@ -24,6 +24,7 @@ the job in hand, not all of them.
 | "it is too slow" | 3, 10 |
 | something the system truly lacks | 6, 7 |
 | a controller, a daemon, a scheduler | 8, 9, 12 |
+| copying data between machines (sync, ship, upload, replicate, back up) | 9 first, then 12, 1 |
 
 
 ## 1. A VPN
@@ -168,7 +169,12 @@ So two new filters and no more: one that orders records by a number in
 them, one that writes them as JSON, with `-p`. The request as a
 pipeline:
 
-    grep ' class=(dog|cat) ' found | vision/rank | vision/detjson -p > out.json
+    grep '(^| )class=(dog|cat)( |$)' found | vision/rank | vision/detjson -p > out.json
+
+(The pattern is anchored at both ends. A bare `class=dog ` also matches
+`dogsled`, and matches inside a quoted class such as
+`'class=dog "x" toy'`: found by running it on awkward records, not by
+reading it.)
 
 Delivered that way, with two lines saying what was done in place of the
 flags, and the one-program form left for the user to ask for. (Neither

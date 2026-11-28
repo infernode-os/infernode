@@ -60,8 +60,8 @@ implement Crossbench;
 #	pipe through a host program	  -		 40.5
 #	  (os cat: what a host service's crossing costs)
 #	plumber, a message there and back 52.9		 65.0
-#	  (its log on /dev/null: plumber(8) prints two lines a message,
-#	   -v or not, and on the board's console that doubled the time)
+#	  (the Pi's with the plumber's output on /dev/null: plumber(8)
+#	   prints two lines a message, -v or not; minipc's to a terminal)
 #	load a module nothing holds	 36.3		290
 #	load a module already loaded	 14.0		 17.7
 #	run a command			 83.8		318

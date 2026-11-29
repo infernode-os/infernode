@@ -44,6 +44,15 @@ in an
 .I emu
 started with
 .BR "-D -c0" .
+A module's symbols (its
+.B .sbl
+file) are looked for beside its source, where
+.IR mk (1)
+leaves them, and then beside its
+.BR .dis ,
+where
+.B limbo -o
+leaves them.
 .SS Files
 .TF clone
 .PD

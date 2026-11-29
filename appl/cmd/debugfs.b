@@ -792,7 +792,9 @@ progevent(sid, pid: int, e: string)
 
 # ---- modules and breakpoints ----
 
-# A module the session's Progs run or load, with its symbols.
+# A module the session's Progs run or load, with its symbols: beside its
+# source, where mk puts them, or else beside the .dis, where limbo -o
+# (tools/compile-limbo.sh) puts them.
 addmod(path: string): ref Mod
 {
 	for(ml := mods; ml != nil; ml = tl ml)
@@ -801,6 +803,8 @@ addmod(path: string): ref Mod
 	m := ref Mod(path, dis->src(path), nil);
 	if(m.src != nil && suffix(".b", m.src))
 		(m.sym, nil) = debug->sym(m.src[0:len m.src - 2] + ".sbl");
+	if(m.sym == nil && suffix(".dis", path))
+		(m.sym, nil) = debug->sym(path[0:len path - 4] + ".sbl");
 	mods = m :: mods;
 	return m;
 }

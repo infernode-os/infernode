@@ -20,7 +20,11 @@
 #   - a session's files closed, the Prog it started is gone;
 #   - an unknown command, a step of no Prog and a start of no module are
 #     refused, saying why;
-#   - with -s, the root lists nothing and the secret walks.
+#   - with -s, the root lists nothing and the secret walks;
+#   - a module whose symbols are beside its .dis, as tools/compile-limbo.sh
+#     (limbo -o) leaves them, and not beside its source, as mk does: its
+#     breakpoint is set and stopped at (they were looked for beside the
+#     source alone, and stayed pending).
 #
 # Skips (exit 77) with no emulator, or debugfs or the target not built.
 #
@@ -83,6 +87,37 @@ check "with -s the root lists nothing" "^rootlist:$"
 check "and the secret walks" "^secretclone: [0-9]+$"
 check "and a guess does not" "/mnt/dbg2/guess.*(does not exist|not found)"
 check "the script ran to its end" "^DONE$"
+# symbols beside the .dis: the target compiled as limbo -o compiles it, in
+# a directory of its own
+SCR=tests/debugfs/sbl.$$
+mkdir -p "$ROOT/$SCR/src" "$ROOT/$SCR/dis"
+trap 'rm -rf "$ROOT/$SCR"' EXIT
+cp "$ROOT/tests/debug_target.b" "$ROOT/$SCR/src/t.b"
+if [ -x "$LIMBO" ] && (cd "$ROOT" && "$LIMBO" -I"$ROOT/module" -gw -o "$ROOT/$SCR/dis/t.dis" "$SCR/src/t.b") >/dev/null 2>&1 &&
+	[ -f "$ROOT/$SCR/dis/t.sbl" ] && [ ! -f "$ROOT/$SCR/src/t.sbl" ]; then
+	sout=$(with_timeout "$TIMEOUT" "$EMU" -D -c0 -r"$ROOT" /dis/sh.dis -c "
+		load std
+		debugfs -m /mnt/dbgsbl
+		{
+			n=\`{read}
+			c=/mnt/dbgsbl/\$n/ctl
+			echo bpt add /$SCR/src/t.b $SUM > \$c
+			echo start /$SCR/dis/t.dis > \$c
+			read < /mnt/dbgsbl/\$n/event > /dev/null
+			echo cont > \$c
+			echo sblevent: \`{read < /mnt/dbgsbl/\$n/event}
+			echo sblctl: \`{cat \$c}
+			echo kill > \$c
+		} < /mnt/dbgsbl/clone
+		echo halt > /dev/sysctl" 2>&1 < /dev/null)
+	out="$out
+$sout"
+	check "symbols beside the .dis: the breakpoint is set" "^sblctl: bpt /$SCR/src/t.b $SUM $SUM$"
+	check "and stopped at" "^sblevent: stopped [0-9]+ breakpoint$"
+else
+	echo "FAIL: could not compile the target with limbo -o"; rc=1
+fi
+
 # the target broken on purpose prints its own Broken line; nothing else may
 crash=$(echo "$out" | grep -E 'SEGV: addr=|BUS: addr=|panic:|Broken:' | grep -v '^\[DebugTarget\] Broken: "dereference of nil"$')
 if [ -n "$crash" ]; then

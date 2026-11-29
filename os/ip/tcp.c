@@ -269,6 +269,8 @@ struct Tcpctl
 	u32int	sacklast;		/* seq of the segment queued most recently: its block goes first */
 	Tcptimer	timer;			/* Activity timer */
 	Tcptimer	acktimer;		/* Acknowledge timer */
+	uvlong	holdts;		/* probe: fastticks when data waiting was first held */
+	ulong	holdwnd, holdcwind, holdsent, holdcnt;
 	Tcptimer	rtt_timer;		/* Round trip timer */
 	Tcptimer	katimer;		/* keep alive timer */
 	u32int	rttseq;			/* Round trip sequence */
@@ -2770,6 +2772,24 @@ tcpoutput(Conv *s)
 		dsize = ssize;
 		seg.urg = 0;
 
+		if(ssize == 0 && sndcnt > sent && tcb->holdts == 0){
+			tcb->holdts = fastticks(nil);
+			tcb->holdwnd = tcb->snd.wnd;
+			tcb->holdcwind = tcb->cwind;
+			tcb->holdsent = sent;
+			tcb->holdcnt = sndcnt;
+		}
+		if(dsize != 0 && tcb->holdts != 0){
+			uvlong d = probeus(tcb->holdts);
+			if(d > 20000){
+				char why[16];
+				snprint(why, sizeof why, "w%lud c%lud", tcb->holdwnd, tcb->holdcwind);
+				notelate("tcphold", tcb->holdsent, why, d);
+				snprint(why, sizeof why, "s%lud q%lud", tcb->holdsent, tcb->holdcnt);
+				notelate("tcphold2", s->x, why, d);
+			}
+			tcb->holdts = 0;
+		}
 		if(ssize == 0)
 		if((tcb->flags&FORCE) == 0)
 			break;

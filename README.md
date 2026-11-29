@@ -168,7 +168,7 @@ running it, the card image, the QEMU flags that fail silently, what controls it:
 
 Contributions welcome — security audits, 9P integrations, bug fixes, and documentation all help. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Writing Limbo in another editor: [Limbo for VS Code](https://github.com/infernode-os/vscode-limbo) (highlighting, and errors from the tree's native compiler as you type; VSCodium and other builds of VS Code too), and [`lib/limbo.vim`](lib/limbo.vim) for Vim.
+Writing Limbo in another editor: [Limbo for VS Code](https://github.com/infernode-os/vscode-limbo) (VSCodium, Cursor and other builds of VS Code too) highlights Limbo, Inferno shell scripts and mkfiles, checks Limbo with the tree's native compiler as you type, and builds with `mk install` and runs the result in the tree's `emu` in a terminal in the editor. [`lib/limbo.vim`](lib/limbo.vim) is for Vim.
 
 ## Sponsor
 

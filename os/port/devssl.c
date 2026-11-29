@@ -528,7 +528,7 @@ sslbread(Chan *c, long n, ulong offset)
 		/* read in the whole message */
 		tp = fastticks(nil);
 		ensure(s.s, &s.s->unprocessed, 2);
-		ptrace(2, 0);
+		probetrace(2, 0);
 		if(probeus(tp) > 20000)
 			notelate("sslhdr", up->pid, up->text, probeus(tp));
 
@@ -540,7 +540,7 @@ sslbread(Chan *c, long n, ulong offset)
 		len = ((count[0] & 0x7f)<<8) | count[1];
 		tp = fastticks(nil);
 		ensure(s.s, &s.s->unprocessed, len);
-		ptrace(3, len);
+		probetrace(3, len);
 		if(probeus(tp) > 20000)
 			notelate("sslbody", up->pid, up->text, probeus(tp));
 		nc.nc = 0;
@@ -580,7 +580,7 @@ sslbread(Chan *c, long n, ulong offset)
 			break;
 		}
 		s.s->in.mid++;
-		ptrace(4, 0);
+		probetrace(4, 0);
 		if(probeus(tp) > 20000)
 			notelate("sslopen", up->pid, up->text, probeus(tp));
 		qunlock(&s.s->in.ctlq);

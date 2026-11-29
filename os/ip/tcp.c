@@ -2564,7 +2564,7 @@ reset:
 					if(bp == nil)
 						panic("tcp packblock");
 					if(s->lport == 17472)
-						ptrace(11, BLEN(bp));
+						probetrace(11, BLEN(bp));
 					qpassnolim(s->rq, bp);
 					bp = nil;
 
@@ -2774,7 +2774,7 @@ tcpoutput(Conv *s)
 		dsize = ssize;
 		seg.urg = 0;
 		if(dsize != 0 && s->lport == 17472)
-			ptrace(10, dsize | (sent << 16));
+			probetrace(10, dsize | (sent << 16));
 		if(dsize != 0 && sent == 0 && qtdata(s->wq) != 0){
 			uvlong d = probeus(qtdata(s->wq));
 

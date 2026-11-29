@@ -1350,7 +1350,7 @@ static ulong	nptev;
 static Lock	ptlk;
 
 void
-ptrace(int code, ulong arg)
+probetrace(int code, ulong arg)
 {
 	Ptev *e;
 

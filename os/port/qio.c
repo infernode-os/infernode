@@ -1297,8 +1297,10 @@ qbwrite(Queue *q, Block *b)
 	/* queue the block */
 	if(q->bfirst)
 		q->blast->next = b;
-	else
+	else{
 		q->bfirst = b;
+		q->tdata = fastticks(nil);
+	}
 	q->blast = b;
 	b->next = 0;
 	q->len += BALLOC(b);

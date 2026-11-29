@@ -38,7 +38,9 @@ was started with
 .B -D
 (see
 .IR emu (1)),
-and only interpreted code stops at a breakpoint: run
+or the native kernel booted with
+.B progdebug
+on its command line, and only interpreted code stops at a breakpoint: run
 .I debugfs
 in an
 .I emu

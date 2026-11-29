@@ -81,7 +81,11 @@ given to them.
 The emulator must have been started with
 .B -D
 (see
-.IR emu (1)).
+.IR emu (1)),
+or the native kernel booted with
+.B progdebug
+on its command line (see
+.IR prog (3)).
 .PP
 .I Auth
 must be run (only) on a host that is to act as an authentication server,

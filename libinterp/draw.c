@@ -1946,6 +1946,13 @@ freeallsubfonts(Display *d)
 				free(c->name);
 				sf = c->u.sf;
 				if(--sf->ref==0){
+					/*
+					 * allocsubfont's copy of its name, which nothing
+					 * freed: every display closed lost one for each of
+					 * its subfonts (a Pi Zero 2 W, 203 an hour to
+					 * drawbench, which opens a display each run)
+					 */
+					free(sf->name);
 					free(sf->info);
 					locked = lockdisplay(c->display);
 					freeimage(sf->bits);

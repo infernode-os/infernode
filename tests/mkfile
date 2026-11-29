@@ -128,6 +128,7 @@ TARG=\
 	icon_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
+	subfont_free_test.dis\
 	pdfrender.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
@@ -252,6 +253,7 @@ TARG=\
 	kill_escape_test.dis\
 	jit_small_test.dis\
 	jit_callresched_test.dis\
+	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
 	json_test.dis\

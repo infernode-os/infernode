@@ -2792,7 +2792,7 @@ tcpoutput(Conv *s)
 				snprint(why, sizeof why, "w%lud c%lud", tcb->holdwnd, tcb->holdcwind);
 				notelate("tcphold", tcb->holdsent, why, d);
 				snprint(why, sizeof why, "s%lud q%lud", tcb->holdsent, tcb->holdcnt);
-				notelate("tcphold2", s->x, why, d);
+				notelate("tcphld2", s->x, why, d);
 			}
 			tcb->holdts = 0;
 		}

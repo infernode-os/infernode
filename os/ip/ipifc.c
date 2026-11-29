@@ -151,7 +151,7 @@ ipifcbind(Conv *c, char **argv, int argc)
 		return "unknown interface type";
 	}
 
-	wlock(&ifc->rwl); notelate("ifcwlock", 154, up != nil ? up->text : "intr", 0);
+	wlock(&ifc->rwl); notelate("ifcwl", 154, up != nil ? up->text : "intr", 0);
 	if(ifc->m != nil){
 		wunlock(&ifc->rwl);
 		return "interface already bound";	
@@ -160,7 +160,7 @@ ipifcbind(Conv *c, char **argv, int argc)
 	ifc->arg = nil;
 	wunlock(&ifc->rwl);
 	if(waserror()){
-		wlock(&ifc->rwl); notelate("ifcwlock", 163, up != nil ? up->text : "intr", 0);
+		wlock(&ifc->rwl); notelate("ifcwl", 163, up != nil ? up->text : "intr", 0);
 		ifc->m = nil;
 		ifc->arg = nil;
 		wunlock(&ifc->rwl);
@@ -172,7 +172,7 @@ ipifcbind(Conv *c, char **argv, int argc)
 	(*m->bind)(ifc, argc, argv);
 	poperror();
 
-	wlock(&ifc->rwl); notelate("ifcwlock", 175, up != nil ? up->text : "intr", 0);
+	wlock(&ifc->rwl); notelate("ifcwl", 175, up != nil ? up->text : "intr", 0);
 
 	/* set the bound device name */
 	if(argc > 2)
@@ -221,7 +221,7 @@ ipifcunbind(Ipifc *ifc)
 	char *err;
 	Medium *m;
 
-	wlock(&ifc->rwl); notelate("ifcwlock", 224, up != nil ? up->text : "intr", 0);
+	wlock(&ifc->rwl); notelate("ifcwl", 224, up != nil ? up->text : "intr", 0);
 	if(waserror()){
 		wunlock(&ifc->rwl);
 		nexterror();
@@ -251,7 +251,7 @@ ipifcunbind(Ipifc *ifc)
 			(*m->unbind)(ifc);
 			poperror();
 		}
-		wlock(&ifc->rwl); notelate("ifcwlock", 254, up != nil ? up->text : "intr", 0);
+		wlock(&ifc->rwl); notelate("ifcwl", 254, up != nil ? up->text : "intr", 0);
 	}
 	memset(ifc->dev, 0, sizeof(ifc->dev));
 	ifc->arg = nil;
@@ -477,7 +477,7 @@ ipifcadd(Ipifc *ifc, char **argv, int argc, int tentative, Iplifc *lifcp)
 	}
 	if(isv4(ip))
 		tentative = 0;
-	wlock(&ifc->rwl); notelate("ifcwlock", 480, up != nil ? up->text : "intr", 0);
+	wlock(&ifc->rwl); notelate("ifcwl", 480, up != nil ? up->text : "intr", 0);
 	/*
 	 * Bound, as seen with the lock held: an unbind lets the lock go
 	 * with its placeholder medium in place and then sets none at all,
@@ -697,7 +697,7 @@ ipifcrem(Ipifc *ifc, char **argv, int argc)
 	else
 		parseip(rem, argv[3]);
 
-	wlock(&ifc->rwl); notelate("ifcwlock", 700, up != nil ? up->text : "intr", 0);
+	wlock(&ifc->rwl); notelate("ifcwl", 700, up != nil ? up->text : "intr", 0);
 
 	/*
 	 *  find address on this interface and remove from chain.
@@ -780,7 +780,7 @@ ipifcconnect(Conv* c, char **argv, int argc)
 	if(ifc->m == nil)
 		 return "ipifc not yet bound to device";
 
-	wlock(&ifc->rwl); notelate("ifcwlock", 783, up != nil ? up->text : "intr", 0);
+	wlock(&ifc->rwl); notelate("ifcwl", 783, up != nil ? up->text : "intr", 0);
 	while(ifc->lifc){
 		err = ipifcremlifc(ifc, ifc->lifc);
 		if(err){
@@ -1655,7 +1655,7 @@ ipifcaddmulti(Conv *c, uchar *ma, uchar *ia)
 		if((*p)->inuse == 0)
 			continue;
 		ifc = (Ipifc*)(*p)->ptcl;
-		wlock(&ifc->rwl); notelate("ifcwlock", 1658, up != nil ? up->text : "intr", 0);
+		wlock(&ifc->rwl); notelate("ifcwl", 1658, up != nil ? up->text : "intr", 0);
 		if(waserror()){
 			wunlock(&ifc->rwl);
 			nexterror();
@@ -1700,7 +1700,7 @@ ipifcremmulti(Conv *c, uchar *ma, uchar *ia)
 			continue;
 
 		ifc = (Ipifc*)(*p)->ptcl;
-		wlock(&ifc->rwl); notelate("ifcwlock", 1703, up != nil ? up->text : "intr", 0);
+		wlock(&ifc->rwl); notelate("ifcwl", 1703, up != nil ? up->text : "intr", 0);
 		if(!waserror()){
 			for(lifc = ifc->lifc; lifc; lifc = lifc->next)
 				if(ipcmp(ia, lifc->local) == 0)

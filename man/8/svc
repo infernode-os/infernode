@@ -1,12 +1,19 @@
 .TH SVC 8
 .SH NAME
-svc: auth, net, registry, rstyx, styx \- start Inferno network services
+svc: auth, debug, net, registry, rstyx, styx \- start Inferno network services
 .SH SYNOPSIS
 .B svc/net
 .br
 .B svc/auth
 [
 .B -n
+]
+.br
+.B svc/debug
+[
+.B -A
+] [
+.I addr
 ]
 .br
 .B svc/registry
@@ -37,6 +44,44 @@ instead, to start local name and authentication services, and a listener
 for each authentication service but
 .I not
 file service or remote execution.
+.PP
+.I Debug
+serves this machine's debugger,
+.IR debugfs (4),
+to an editor on another, so that a program can be debugged where it runs (a board with its camera or GPU).
+It mounts a
+.IR memfs (4)
+on
+.B /mnt/debug
+holding three directories:
+.B debug
+(debugfs's tree),
+.B up
+(where the editor puts a module it starts here, with its
+.BR .sbl )
+and
+.B prog
+(this machine's
+.IR prog (3),
+to attach to),
+and exports it on
+.I addr
+(default
+.BR tcp!*!17020 ),
+authenticated by
+.IR listen (1)
+with this machine's keys.
+.B -A
+serves it without authentication, for a network nobody else is on.
+Whoever is served may stop, read and kill any Prog of this machine:
+it is
+.IR prog (3)'s
+.B dbgctl
+given to them.
+The emulator must have been started with
+.B -D
+(see
+.IR emu (1)).
 .PP
 .I Auth
 must be run (only) on a host that is to act as an authentication server,

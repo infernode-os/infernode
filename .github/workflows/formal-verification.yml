@@ -41,8 +41,8 @@ jobs:
 
     - name: Install SPIN
       run: |
-        sudo apt-get update
-        sudo apt-get install -y spin=6.5.2+dfsg-1 gcc
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y spin=6.5.2+dfsg-1 gcc
 
     - name: Verify SPIN version
       run: spin -V
@@ -76,8 +76,8 @@ jobs:
 
     - name: Install CBMC
       run: |
-        sudo apt-get update
-        sudo apt-get install -y cbmc=5.95.1-4ubuntu1
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y cbmc=5.95.1-4ubuntu1
 
     - name: Verify CBMC version
       run: cbmc --version

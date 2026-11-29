@@ -1,0 +1,78 @@
+.TH GIF2BIT 1
+.SH NAME
+gif2bit, bit2gif \- convert pictures between GIF and Inferno image format
+.SH SYNOPSIS
+.B gif2bit
+.I file.gif ...
+.PP
+.B bit2gif
+.I file.bit ...
+.SH DESCRIPTION
+.I Gif2bit
+reads the first picture of each GIF file and writes it beside the file
+as a compressed
+.IR image (6)
+picture of 32 bits a pixel
+.RB ( r8g8b8a8 ),
+a transparent colour left clear.
+The output's name is the input's up to its first
+.BR .gif ,
+with
+.B .bit
+added.
+.PP
+.I Bit2gif
+reads each
+.IR image (6)
+file and writes it as a GIF, named by the input's name up to its first
+.BR .bit ,
+with
+.B .gif
+added.
+The picture must be grey-scale of 1, 2, 4 or 8 bits or colour-mapped of
+8 bits
+.RB ( k1 ,
+.BR k2 ,
+.BR k4 ,
+.BR k8 ,
+.BR m8 ).
+.PP
+Both need a display
+.RI ( draw (3)),
+and read and write only named files, never standard input or output.
+An existing output file is replaced.
+.SH EXAMPLES
+Make
+.B logo.bit
+from a GIF and look at its header:
+.IP
+.EX
+gif2bit logo.gif; read 71 < logo.bit
+.EE
+.SH SOURCE
+.B /appl/cmd/gif2bit.b
+.br
+.B /appl/cmd/bit2gif.b
+.SH SEE ALSO
+.IR topng (1),
+.IR imagefile (2),
+.IR image (6)
+.SH DIAGNOSTICS
+Messages are printed on the standard output, and the exit status is
+empty whatever happened.
+.SH BUGS
+.I Bit2gif
+cannot write what
+.I gif2bit
+makes: given a picture of a kind it does not handle, such as any of 32
+bits, it leaves an empty
+.B .gif
+and says nothing.
+So
+.B "bit2gif x.bit"
+after
+.B "gif2bit x.gif"
+destroys
+.BR x.gif .
+.PP
+Only the first picture of an animated GIF is read.

@@ -42,6 +42,13 @@ ok 3 items
 ; echo refresh > /mnt/example/ctl
 ```
 
+## Pieces
+
+The jobs the new software is cut into: which already exist, which are
+commands (filters), modules or a server, and what stands between them
+(a pipe, or files bound in). See "Write programs that compose" in
+docs/DESIGN-PRINCIPLES.md.
+
 ## Placement
 
 `/mnt/<app>` (we author the schema) or `/n/<source>` (foreign tree

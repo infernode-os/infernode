@@ -7,13 +7,25 @@ This guide ensures Claude Code works correctly with the InferNode (Inferno® OS)
 The design philosophy — namespace-as-capability, file interfaces not APIs,
 text not JSON, mechanism not policy — is in
 [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md), with wrong/right examples
-from this tree. Before writing anything new, find whether mounts, binds,
-existing commands and modules already do it ("Compose before you write");
-new code runs in Limbo or a host service over 9P before the kernel or
-emulator ("Where the code runs"); a new dependency, and any hard trade-off,
-is put to the user, never decided ("Dependencies are a decision"). The
-`compose-first` skill is the procedure. New services that survive that start
-with a namespace sketch in an issue, not with code. Limbo is close to Go:
+from this tree. Before building, adding to or extending anything, sketch
+the name space the job needs: the mounts and binds the user will have when
+it is done, the machine each comes from, and which exist already. If they
+all exist, the job is a composition: run it and show it. If the sketch
+has one machine in it and you do not know what others there are, ask
+the user, and propose what another machine would do better (a GPU, an
+always-on watch, the disks the data is on). Write only the
+piece that is missing, where everything else can use it (a filter, a
+module, a file server), and put what every program would want (another
+machine, a key, selecting, sorting, saving) in the name space or the
+pipeline, not in a flag. The `compose-first` skill is the procedure, and
+[docs/COMPOSITION-CASES.md](docs/COMPOSITION-CASES.md) has such decisions
+as they were made;
+[docs/PIECES.md](docs/PIECES.md) lists the pieces by the job they do and
+`tools/whatis | grep -i word` searches the manual. New code runs in Limbo
+or a host service over 9P before the kernel or emulator; a new dependency,
+and anything that costs the user, is put to them, never decided. A new
+service starts with that sketch in an issue, not with code. Limbo is close
+to Go:
 [docs/LIMBO-FOR-GO-PROGRAMMERS.md](docs/LIMBO-FOR-GO-PROGRAMMERS.md).
 Task playbooks (compile loop, tests, headless GUI harness, authoring 9P
 servers, emulator C) are project skills under `.claude/skills/`.
@@ -543,6 +555,7 @@ timeoutTask(ch: chan of int, ms: int)
 | `tk_edge_test.b` | `$Tk` (`libinterp/tk.c`, libtk) with no screen: a binding that destroys its own widget while its event is delivered (the widget is kept until no event is in delivery; it was freed under the code using it), a widget told of its destroy once, a binding that raises its own event and a button whose command invokes itself held to sixteen scripts deep (each was the C stack run off its end), a frame made a window of what is packed in it refused (it looped for ever holding the VM), a toplevel swept by the collector running no binding script, a cursor image with no bits and its reference given back (`abort()`), a grab reaching only descendants, `putimage` leaving the caller's string alone, a panel's images counted once |
 | `tests/host/draw_pools_test.sh`, `tests/host/tk_nomem_test.sh` | `$Draw` and `$Tk` with a pool full, each in an emulator of its own (`tests/draw_pools.b`, `tests/tk_nomem.b`): a Draw builtin refused for want of heap leaves the display's lock free (every maker takes its heap cell before it locks), `Display.allocate` refused gives no half-made display, a display with no default font is not read through; toplevels that cannot be made leave the collector running, a `send` refused inside a toplevel's lock does not leave its own Prog and the collector waiting for it for ever |
 | `memdraw_far_test.b` | An image whose rectangle is far from 0 in its coordinates (its top at row 700000, or -700000, 3400 pixels wide) is made, drawn on, read back and drawn from: memdraw's offset to (0,0) was an int, wrapped past 2^31 bytes of lines, and the allocation faulted (a strip far down a long Markdown document at 2x came out blank) |
+| `subfont_free_test.b` | A display closed gives back its subfonts whole: 2000 displays opened, a four-range font loaded, text drawn, the display dropped, and the main pool settled (least of three readings, as the collector frees later under `-c1`) grows under 400 bytes a display (freeallsubfonts freed each subfont but not its name: 641 bytes a display; a Pi Zero 2 W lost 203 names an hour to drawbench); `tests/host/subfont_free_test.sh` runs it under `-c0` and `-c1` |
 | `strcat_test.b` | A string appended to itself (`s += s`, `s = s + s`; ASCII and runes, every short length) is the string twice and leaves the heap whole: the append in place copied the new length, past the block; `tests/host/strcat_test.sh` runs it under `-c0` and `-c1` |
 | `refadt_zero_test.b` | `ref T` with no initializer zero-fills every scalar member; `tests/host/refadt_zero_test.sh` runs it under `-c0` and `-c1` |
 | `limbo_inline_test.b` | Code the compiler inlines: an inlined call's temporary argument outlives the use of its element; `v = f(v)` reads the old `v` |
@@ -703,6 +716,7 @@ timeoutTask(ch: chan of int, ms: int)
 | `tests/host/release_scrub_test.sh` | `tools/release-scrub.sh`: a package staged from the tree loses `usr/inferno/keyring/default` (a test key) and keeps an empty `keyring/`; an Inferno or PEM private key left anywhere refuses the package; every package job in `release.yml` scrubs what it copied, Windows included |
 | `tests/host/nt_root_path_test.ps1` | The Windows emulator started from folders named as users' folders are, each a junction to the tree (`-Root` another, as the release job gives each package): a blank, `José Müller`, `李明 Иван`, `O'Brien`: it starts and runs sh, `$emuroot` is the folder as Windows spells it, an argument not in ASCII arrives as given, and `USERPROFILE` reaches the profile as `$emuhomedrive` and `$emuhomepath`. emu read the C runtime's ANSI argv as UTF-8 (`panic: root path ... does not exist`; outside the code page `'?'` and `panic: illegal root path`), `devfs.c` then cut a root with an accent by a byte for each (`'/dis' file does not exist`: GetFullPathName's count of UTF-16 units used as a byte index), and the profile took the home to be `C:\Users\<account name>`, which a renamed account's folder is not (`setup-windows.ps1` wrote to `USERPROFILE`, which the profile did not read). v0.12.0 did not start unpacked in such a user's Downloads. CI's Windows job and every release package run it |
 | `tests/host/nt_clean_host_test.ps1` | The Windows packages on a Windows with nothing installed: each run in a Server Core container (no Visual C++ runtime; `nt_clean_host_inner.ps1` refuses an image whose System32 has one), copied under `C:\Users\<accent, Chinese, Cyrillic>\Downloads`, must start (no `STATUS_DLL_NOT_FOUND`), run sh and pass `nt_root_path_test.ps1`. v0.11.0's GUI zip lacked `libz.dll` and v0.12.0's `VCRUNTIME140.dll` (its four third-party DLLs import it): each passed every check on the runner, whose System32 had them. `release.yml` runs it on the three zips; `-Isolation hyperv` elsewhere than Windows Server 2022. Skips with no Docker running Windows containers |
+| `tests/host/pieces_test.sh` | The catalogue of pieces by job (`docs/PIECES.md`) and `tools/whatis`, which prints a line for every manual page and for each command of `appl/cmd` with none: every `name(n)` that `PIECES.md` and `DESIGN-PRINCIPLES.md` cite is a page that exists (it found `vision(4)` and `export(2)`, which are `visionfs(4)` and `sys-export(2)`), every page has a NAME section (`sort(1)` had `.TH NAME`), and every command of `appl/cmd` has a page unless `tools/whatis` lists it as not a piece (a benchmark, a probe, unfinished): 57 had none, `sed`, `seq` and `xargs` among them. No emulator needed |
 | `tests/host/default_budget_test.sh` | The tools a task agent can be given by default (`lib/lucifer/boot.sh`'s `-b`): none whose manifest (`lib/veltro/nsaudit/authorities`) says its effects are outside the call's grants. git's says so (its worker keeps the name space tools9p started in: what it adds, removes, checks out or pushes is bounded by no grant and staged by no overlay) and git was in the budget; it is given to an activity by hand (`budget-add git`). No emulator needed |
 | `veltro_child_test.b` | A subagent's name space (`nsconstruct->restrictchildns`, `spawn`): its `/tool` is a directory of its own with no tool server to call (it kept `/tool/<tool>/ctl` of its parent's, and read its parent's files and results through it), `/mnt/llm`, `/mnt/veltro` and the other control mounts refused as grants (a child read another session), `sms`, `dial` and `task` refused to it (their calls are gated on the user's approval, which a child's are not), with auditing required a child that cannot record refused; `/tmp/veltro` grants drilled and read-only unless a write path, memory and plans one activity's entry each, the wallet view without the wallet's own files, a tool's view of `/mnt/ui` its own activity without `conversation`; entry names, reserved tool names, stale overlays, the exec manifest with its name space |
 | `tests/host/spawn_life_test.sh`, `tests/host/spawn_provenance_test.sh` | `spawn` through tools9p against a scripted model (`tests/spawn/life.sh`, `provenance.sh`, `tests/spawnfake.b`): a child that timed out asks the model nothing more (it asked three times more) and leaves no process, a scheduled child ends with its tool server, every model session closed, a child's probe of `/tool/read/ctl` and grants of `/mnt/llm` refused, all refusals before anything starts; with auditing required the chain holds the spawn's and the child's records (it held `nsrestrict` alone), and with no sink or store nothing starts |

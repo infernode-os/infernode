@@ -26,7 +26,7 @@ It explains the head-space, so you can design correctly from the
 first sketch — and it explains *why*, because rules without
 reasons get misapplied at the boundaries.
 
-If you take two procedural rules from this page, take these.
+If you take three procedural rules from this page, take these.
 **First, assume the system can already do it.** Most new
 capabilities are a composition of name spaces, commands and
 modules that already exist, and the right deliverable is a
@@ -35,7 +35,12 @@ before you write", below). **Second, when something new really
 must be built, design the file interface first, and show it to
 us before you build.** In this system the file interface *is*
 the design. A twenty-line namespace sketch can be reviewed in
-minutes; three weeks of code cannot.
+minutes; three weeks of code cannot. **Third, whatever you
+write should itself be a piece.** One job, standard input to
+standard output or one tree served beside another, text the
+next program can read, the reusable half a module ("Write
+programs that compose", below), so that the next job is a
+composition that includes yours.
 
 
 ## The worldview
@@ -154,6 +159,44 @@ catalogue. The enforcement mechanism and the agent's
 self-knowledge are the same object. There is no concept of an
 "unavailable" tool — an ungranted tool simply isn't there.
 
+### Part of this is checked by machine
+### Where the name space is not the whole answer
+
+"Nothing to forget to check" is true of names. It is not true
+of everything an agent can do, and the tree does not pretend it
+is. Some effects cannot be expressed as a name's presence or
+absence, and each has a second mechanism, written down in
+[appl/veltro/SECURITY.md](../appl/veltro/SECURITY.md) with the
+tests that hold it:
+
+- *A destination is not a name.* A tool that may use `/net` can
+  dial anything, so the tools that fetch from the web reach
+  public addresses only, by a check (`publicnet`) made before
+  the request and again at every redirect.
+- *A write the user has not seen.* A folder granted for writing
+  is not written: each call's writes are staged in an overlay
+  and reach the folder when the user promotes them.
+- *An effect with no proposal to hold it.* Applying a task's
+  staged changes, sending a text message and placing a call are
+  asked of the user by the coordinator before the call is sent
+  (the gate), because there is no file whose absence would do.
+- *A tool that keeps a wider name space.* `git`'s worker keeps
+  the name space the tool server started in and holds its
+  boundary by checking names. It is the one such tool, it says
+  so in its manifest, and for that reason it is in no default
+  delegation budget.
+- *What a sentence does to a model.* "The honest boundaries",
+  below.
+
+These are exceptions with reasons, not a second design. The
+order of preference stands: make the thing unnameable; if it
+cannot be, make the effect a proposal someone else commits
+("Mechanism, not policy"); only then a check, in one place,
+shared, with a test that fails without it. A new check on a path
+the caller can name is still the smell it was. And a design
+that needs one of these says which, and why the name space
+could not do it.
+
 ### This is checked, not merely asserted
 
 The namespace isolation property — that a mount performed in one
@@ -172,182 +215,471 @@ Design that adds a second enforcement path dilutes it.
 
 ## Compose before you write
 
-The commonest mistake, for agents above all, is not a bad file
-interface. It is writing software at all. Asked for something
-new, the instinct is to start a program; the question that
-should come first is whether the system already does it once
-its pieces are arranged. In InferNode it usually does, because
-it composes at every level: name spaces (`mount`, `bind`,
-`export`, `import`, `cpu`), commands and pipelines (the shell,
-its loadable modules, the host's own programs through `os`),
-and Limbo modules (`module/*.m`, a library for nearly everything
-in the tree). New code is the last resort, and when it is
-needed it should be the smallest piece that lets a composition
-work, not a replacement for it.
+The procedure for what this section and the next argue is the
+`compose-first` skill, and [COMPOSITION-CASES.md](COMPOSITION-CASES.md)
+has a dozen of these decisions as they were made, with what was weighed
+and what would have changed each. Where a rule here and a case there
+seem to pull apart, the case is the better guide: it has a problem
+attached.
 
-**The requirements come first.** The ladder below does not
-replace them; it is how to read them. What has to be true (which
-traffic, which machines, what peer, what guarantees) decides
-what is built, and the ladder finds the least new software that
-makes it true. The examples under each rung show how a
-requirement can be met by composing; none of them is the answer
-to every request that shares its name.
+Pike and Kernighan's "Program Design in the UNIX Environment" (the
+paper behind "cat -v considered harmful") ends on the point this
+section is built on: a problem is solved by finding the right
+primitive operations and putting them in the right place. It was
+written before Plan 9 and Inferno, and what those added is more
+places. Here a function can live in an option of a program, in a
+program, in a module, in the name space, or on another machine,
+and most of the primitives already exist in one of them. So most
+of the work is arranging, and the commonest mistake, for agents
+above all, is not a bad file interface. It is writing software at
+all, on one machine, when the system already did the job once its
+pieces were arranged.
 
-**When no requirement is given**, or it is not known, start with
-the composition: it is cheap to build, easy to undo, and likely
-to meet the objective sooner than anything written. Say which
-requirement you assumed, so it can be corrected, and explain
-what you did in the terms of this document: what was composed,
-why that meets the objective without new software, and what it
-does not cover, naming the section that explains it. A user who
-does not yet know how InferNode works learns it from that, in a
-few lines, not a lecture. Anything that costs the user (new
-software, a dependency, the kernel) is still put to them first.
+The requirement comes first: which traffic, which machines, what
+peer, what guarantees. Everything below is how to read it, and no
+example here is the answer to every request that shares its name.
 
-Most of the time an agent misses a composition, it is not
-because it weighed one and rejected it, but because it did not
-know the pieces were there. So the first step is to look:
-`man/1` (commands), `man/4` (file servers), `man/2` and
-`module/` (modules), and "What the system already gives you",
-below. Then state the job as a name space (what must be
-reachable, from where, under what name) before thinking about
-code.
+**Sketch the name space first.** Before deciding what to build,
+write the name space the user will have when the job is done, as
+ns(1) prints one: `mount` and `bind` lines, each with the machine
+it comes from and whether it exists now, then the two or three
+commands typed in it.
 
-Work down this ladder, and stop at the first rung that does the
-job.
+```
+mount -k key 'tcp!pi!5640' /mnt/video        # the Pi's camera     have
+mount -k key 'tcp!jetson!5641' /mnt/vision   # the Jetson's GPU    have
+bind -a /mnt/vision/1/layer /mnt/video/0/layer   # boxes over it   have
+; mpeg/vidplay9p /mnt/video/0
+```
 
-**1. Compose name spaces.** Ask whether `mount` and `bind` of
-things that already exist build the name space the job needs.
+The sketch does the deciding. If every line exists, the job is a
+composition: run it and show it. A line that needs something
+nobody serves is the missing piece, and the only thing to consider
+writing. It also turns what an agent misses into something it can
+see. Most missed compositions were never weighed and rejected; the
+pieces were not known to be there. So look by the job, not by a
+name you would have to guess: [PIECES.md](PIECES.md) lists the
+pieces by what they do, `tools/whatis | grep -i <word>` searches a
+line for every page of the manual, and "What the system already
+gives you", below, has the rest.
 
-- *An example: a VPN.* Say the requirement is that this
-  machine's connections leave through an office machine that
-  runs InferNode. That needs no tunnel written: the office
-  machine runs
-  `listen -k key 'tcp!*!5650' {export /net}`; here:
+**Other machines are a question, and it is asked.** A sketch with
+one machine in it may be the requirement, or it may be habit: the
+network's form of the monolith is everything built on the host the
+request arrived at, while the camera, the GPU, the disks and the
+display are each somewhere else. Tested, agents told what machines
+existed used them every time; the single-host design came from not
+knowing (`tools/principles-eval`). So:
 
-  ```
-  mount -k key 'tcp!office!5650' /n/office
-  bind '#I' /n/localnet
-  bind /n/office /net
-  ```
+- *Look.* `ns` shows what is already mounted, registry(4) what
+  has been announced, and the user may keep a description of
+  their machines.
+- *Ask.* If that does not settle it, ask the user: what other
+  machines are there, what does each have, and which may this job
+  use? It is one question, asked early and beside the first
+  sketch, not after the design. The work that does not depend on
+  the answer goes on meanwhile, and what was assumed is said.
+- *Propose.* Where part of the job would plainly sit better
+  elsewhere, say so, with the line of the sketch that would
+  change, whether or not such a machine is known to exist. The
+  signs are few:
+  - it needs hardware this machine lacks (a GPU, a camera, a
+    radio, a screen): mount the machine that has it;
+  - it must go on while this machine sleeps, moves or is closed
+    (a watch, a schedule, a log): run it on one that is always
+    on, and mount its results;
+  - the data is large and already somewhere: take the program to
+    the data (cpu(1)) or mount it, and do not copy it here;
+  - two machines want the same state: one copy, mounted, before
+    two copies and something to reconcile them;
+  - a key should not leave where it is kept: use it through that
+    machine's factotum.
+- *Say what it costs.* The other machine is trusted with what it
+  serves ("What a composition trusts"); the link costs round
+  trips ("When speed decides"); and when it is away, that part of
+  the job stops. A proposal says what happens then.
 
-  Every connection dialled afterwards in that name space is the
-  office's, its names resolved by the office's `cs`, the link
-  authenticated and encrypted by the mount; this machine's own
-  stack carries only the mount. For one shell, do it in that
-  shell. For the whole system, do it early in boot, before
-  anything forks a name space of its own, and everything started
-  after inherits it. The details: the mount to the office is
-  dialled through the local `/net` before the bind replaces it;
-  only programs started after the bind see it, so it belongs in
-  boot, not in a profile some programs never read; and the local
-  stack is kept at `/n/localnet` because, if the office goes
-  away, `/net` is hung up with it. When the office is back,
-  `mount -k key '/n/localnet/tcp!192.0.2.10!5650' /net` mounts it
-  over `/net` again through the local stack, by address (the
-  local stack has no connection server of its own). All of it
-  is tested on two emulators (`tests/host/net_import_test.sh`): a
-  connection dialled after the bind appears in the office's
-  `/net/tcp`, not this machine's. A VPN with other requirements
-  (a commercial endpoint, the host's own programs, a particular
-  protocol) may need more; the ladder is how to find how much.
-- *"Play sound on the other machine."* Mount its `/dev` and bind
-  its `audio` over yours ("Compose, don't invent", below:
-  `speech9p` was never changed to do this).
-- *"Run this on the Jetson's GPU."* `cpu` or `rcmd` to it, or
-  mount its service; the name stays the same either way.
-- *"Keep a copy of this state."* Put it under `/usr`, which is
-  durable and snapshotted, and is a bind, not an API
-  ("What the system already gives you", below).
+A proposal is not a decision. Using a machine the user did not
+name, exporting from one, or starting something on it at boot is
+theirs to approve. Nor is spreading a job across machines a
+virtue: when everything it needs is here, a second machine adds
+only a way to fail.
 
-**2. Compose tools.** Ask whether existing commands, piped and
-bound, do the transforming. The shell is a real language with
-loadable modules (`sh-std(1)`, `sh-regex(1)`, `sh-expr(1)`), and
-`sh-file2chan(1)` lets a script serve a file, so a small service
-can be twenty lines of `sh`. The host's programs are one `os`
-away: `os ffmpeg ...` is cheaper than a port and better than a
-rewrite. For a simple job this rung is the end: the answer is
-the commands, kept as a script only if someone will run them
-again, and no new software is written.
+**Sort what is missing.** For each line nothing serves, the
+paper's three cases:
 
-**3. Compose modules.** When code is needed, most of it should
-already exist. Before writing a parser, a protocol, a codec or a
-server loop, look in `module/` and `appl/lib/`: `bufio`,
-`styxservers` and `nametree`, `imgload`, `layers`, `nmea`,
-`jpeg`, the crypto in `keyring`, and many more. A new program
-that is mostly calls to these is a small program.
+1. *Existing tools do it.* Compose them. If it will be used
+   again, keep it under a name, as a command like any other.
+2. *It is a variation on a job some program already has.* It is
+   an option of that program.
+3. *It is a new function.* Write it: as general as it can be,
+   doing the common thing by default, and cooperating with the
+   rest ("Write programs that compose").
 
-**4. Build the composition, then measure it.** For a large job
-the composition is the first version, not a sketch to be thrown
-away. Build it from what exists, run it against the real
-requirement (the throughput, the latency, the number of clients,
-the machine it must run on) and find where it falls short. Then,
-for each weak point, in this order:
+Three questions tell them apart.
 
-- *Can a better composition fix it?* Usually it can. A 9P stream
-  across a network was slow because each read waited for its
-  reply; the fix was keeping several reads in flight
-  (`parread(2)`), not a socket. Raw frames between machines were
-  too large; the fix was an encoder that serves `jpeg/` beside
-  the feed's frames and a decoder that mounts it (`videnc(1)`),
-  with the feed, the display and the transport still
-  compositions.
-- *Only then, the missing mechanism.* If no arrangement of
-  existing pieces can meet the requirement, write the one piece
-  that cannot be composed, and serve it as files so everything
-  around it stays composed. vision(4) is new software because
-  nothing ran a detector; the camera feed, the picture, the
-  overlay, moving work between GPU and DLA, and running it on
-  another machine are all mount, bind and a line written to a
-  `ctl` file.
+- *Can the lack be named in a sentence, with where you looked?*
+  "Nothing in `man/1`, `man/4` or `module/` runs a neural
+  network; the feed, the picture and the overlay exist and are
+  composed; the detector is the one piece to write" is the case
+  for visionfs(4), in two lines, and needed no failed prototype.
+  "A composition would be awkward" names no mechanism and no
+  place looked. "I did not know the system did that" is a reason
+  to look.
+- *Is it environmental or functional?* What every program would
+  want (reaching another machine, a key, encryption, selecting,
+  sorting, saving, showing) is not a function of this program. It
+  goes in the name space or the pipeline, once, for all of them.
+  The paper put such things in the shell and the terminal; here
+  the name space takes most of them. What only this job does
+  belongs in the program.
+- *Does the requirement hold a guarantee a script cannot give?*
+  A deadline, all or nothing, surviving a restart, bytes from a
+  stranger. Then it is case 3, whatever a script could
+  approximate.
 
-New software is justified when, and only when, a composition was
-built (or shown concretely to be impossible) and failed a stated
-requirement that a better composition could not meet. "It would
-be cleaner as one program" is not a reason, and neither is "I
-did not know the system did that": the second is a reason to
-look.
+*An example: a VPN.* Say the requirement is that this machine's
+connections leave through an office machine that runs InferNode.
+Reaching the network through another machine is something every
+program that dials wants, so it is environmental, and no tunnel
+is written. The office runs
+`listen -k key 'tcp!*!5650' {export /net}`; here:
+
+```
+mount -k key 'tcp!office!5650' /n/office
+bind '#I' /n/localnet
+bind /n/office /net
+```
+
+Every connection dialled afterwards in that name space is the
+office's, its names resolved by the office's `cs`, the link
+authenticated and encrypted by the mount; this machine's own
+stack carries only the mount. The details are the part worth
+learning: the mount is dialled through the local `/net` before
+the bind replaces it; only programs started after the bind see
+it, so for the whole system it is done early in boot; and the
+local stack is kept at `/n/localnet` because, if the office goes
+away, `/net` is hung up with it, and
+`mount -k key '/n/localnet/tcp!192.0.2.10!5650' /net` brings it
+back by address. `tests/host/net_import_test.sh` runs all of it on
+two emulators. A peer that will not run InferNode, or host
+programs that must use the tunnel, are other requirements, and
+each would be a missing mechanism named in a sentence.
+
+**Answer in stages.** *Now:* the composition that works today.
+*Next:* the small piece that would make it better. *Only if:*
+what would justify more, as a number. For a large job the
+composition is the first version, not a sketch to throw away:
+build it, run it against the real requirement (the throughput,
+the latency, the clients, the machine) and find where it falls
+short. A better arrangement usually repairs it. A 9P stream
+across a network was slow because each read waited for its
+reply; the fix was several reads in flight (parread(2)), not a
+socket. Raw frames between machines were too large; the fix was
+an encoder serving `jpeg/` beside the feed (videnc(1)), with the
+feed, the display and the transport still compositions. Only
+when no arrangement meets the requirement is the one missing
+mechanism written, and it is served as files so that everything
+round it stays composed.
+
+A script is the right size while it is a pipeline with a little
+glue. Once it has a loop that runs for every record, or parses
+with string functions, it is a program in the wrong language (a
+turn of a shell loop costs about a millisecond and nothing checks
+its types), and thirty lines of Limbo over `bufio` and `string`
+are the smaller thing to own. A script that is kept is a command
+like any other: `name.sh` beside the commands, installed by the
+mkfile, with a manual page and a test.
 
 **When composition is the wrong answer.** There are real cases,
-and they are few. A composition inside InferNode does not reach
-the host's own processes: in hosted InferNode, the macOS or Linux
-programs beside the emulator do not use its `/net`, and a
-requirement that they do is not met by a bind. And a far end that
-does not speak 9P (a commercial VPN endpoint, a vendor's API) has
-to be spoken to in its own protocol, which is new code; even
-then, the result is served as files (a `/net`, a `/mnt/<app>`)
-so that everything above it is still a bind. Invoking this
-carries the same burden as everything else: name the requirement
-the composition cannot meet ("the peer speaks WireGuard and will
-not run InferNode", "the host's own browser must use the
-tunnel"). Most claimed exceptions turn out to be compositions
-made in the wrong place, a bind too late or in the wrong name
-space; the VPN example above shows one.
+and each can be named. The guarantee a script cannot give, above.
+Speed: a path crossed for every frame or sample, or one with a
+deadline ("When speed decides"). And reach: a composition inside
+InferNode does not reach the host's own processes, and a far end
+that does not speak 9P (a commercial VPN endpoint, a vendor's
+API) has to be spoken to in its own protocol, which is new code.
+Even then the result is served as files (a `/net`, a
+`/mnt/<app>`), so everything above it is still a bind. Most
+claimed exceptions turn out to be compositions made in the wrong
+place: a bind too late, or in the wrong name space.
 
-**Hard trade-offs go to the user.** The ladder settles most
-choices; where it does not, the agent does not decide. When the
-rules conflict or the cost falls on the user (whether a measured
-shortfall justifies new software, whether an exception holds,
-isolation against portability in "Where the code runs", any new
-dependency), stop and put it to the person you are working for:
-the options, what each costs, and a recommendation. A
-contributor puts it in the proposal issue. What the rules do
-settle (`/mnt/<app>` or `/n/<source>`, text not JSON) is not a
-question; asking it is noise.
+**Run it.** A composition is shown as it ran: the commands and
+their output. One put together from manual pages and not run says
+so, in those words, and is not finished. The pieces have edges
+the pages do not always give (`post` does not return, a camera's
+frame 0 is gone after eight more, `sleep` takes whole seconds),
+and a composition that fails at the first of them is worse than a
+program, because it looked like less work.
 
-What to show for it. A job finished at rungs 1 to 3 needs no
-proposal: show the commands, with the requirement they meet and
-what they do not cover. A proposal for new software
-("Proposing a new service or tool", below) starts with the
-composition that was tried, what it was measured against, and
-where it fell short, and its namespace sketch shows how the new
-piece sits inside the composition rather than replacing it.
+**What a composition trusts.** The security half of this
+document says a process's authority is its name space. The
+converse is the part to remember while composing: every mount,
+bind and `os` changes somebody's authority, and a composition
+is not finished until it says whose and by how much.
+
+- *What is imported is trusted.* With the office's `/net` bound
+  over this machine's, the office carries every connection made
+  here and answers every name looked up: it can read what is not
+  encrypted end to end and send a connection anywhere. That is
+  what a VPN is, and it is still a decision. A mounted server's
+  answers are input from that machine, to be treated as the
+  machine is trusted.
+- *What is exported is granted.* `export /net` lets every
+  holder of a key dial from the office's network as the office.
+  `export /prog` lets them kill its processes, not only list
+  them. Export the least that does the job: the directory, not
+  the root; read-only where reading is the job (`post -r`,
+  `Sys->EXPREADONLY`); authenticated (`-k`, a certificate),
+  never `-A`, across anything but a pipe to a command this
+  machine started.
+- *`os` leaves the name space.* A host command runs with the
+  user's whole authority on the host, confined by nothing here,
+  and what it is given is parsed by code that is not ours. At
+  the user's own shell, on files the user trusts, that is the
+  right tool. It is the wrong one for bytes from a stranger (a
+  download, a message, a peer's stream), and it is not something
+  an agent has: a tool call can attach no device and has no
+  `/cmd` (SECURITY.md). A host program used again and again is a
+  host service with a file interface ("Where the code runs"),
+  where its answers are treated as an untrusted server's.
+- *A bind made for the whole system is the user's.* Done in one
+  shell, a composition is undone by leaving the shell. Done in
+  boot, or in a profile, it changes what every program on the
+  machine reaches, and it is put to the user first with what it
+  changes.
+- *An agent's name space is composed for it, not by it.* What an
+  agent can reach is built by the harness from its grants
+  (`tools9p`, `nsconstruct`); `bind` and `mount` in a tool call
+  are gated, and the composition an agent's task needs is asked
+  for as a grant. This section is for the people and coding
+  agents who build the system; the agents that live in it are
+  under [appl/veltro/SECURITY.md](../appl/veltro/SECURITY.md).
+
+So what is shown for a composition includes a line on trust:
+what it imports and from whom, what it exports and to whom, and
+anything that runs on the host.
+
+**What goes to the user.** Decide what is cheap to undo, and say
+what was assumed so it can be corrected. Put to the person you
+are working for, before doing it, whatever costs them: new
+software, a dependency, the kernel, a bind in boot, an export,
+another machine put to use, and any trade-off the rules do not
+settle (whether a measured shortfall justifies new software,
+isolation against portability in "Where the code runs"). Give
+the options, what each costs, and a recommendation; a contributor
+puts it in the proposal issue. What the rules do settle
+(`/mnt/<app>` or `/n/<source>`, text not JSON) is not a question,
+and asking it is noise.
+
+A job that turned out to be a composition needs no proposal: show
+the sketch, what ran, what it trusts and what it does not cover,
+in the terms of this document, so that a user who does not yet
+know how InferNode works learns it from a few lines. A proposal
+for new software ("Proposing a new service or tool", below) starts
+from the same sketch, with the missing line marked.
+
+
+## Write programs that compose
+
+The section above decides whether to write. This one is about
+what is written when the answer is yes, and about every change
+made to a program that already exists. A new program is not only
+a consumer of the system's composability; it owes some back. The
+next person, or agent, sketching a name space should find it
+there as a piece.
+
+The paper's warning is that programs "should not attempt special
+solutions to general problems". The easy thing is one program
+that fetches, decides, formats and displays, with a flag for each
+variation. It works the day it is written and composes with
+nothing. The same code, cut where its jobs meet, is three small
+programs and a module that the next ten jobs use unchanged.
+
+**Write its manual page first.** List the jobs: where the data
+comes from, what is done to it, what form it leaves in, where it
+goes. Each job that would be useful without the others is a piece
+of its own, and each that already exists is not written. If the
+NAME line needs "and", or the EXAMPLES cannot show the piece
+beside programs it was not written for, the cut is wrong. What
+stands between the pieces follows "Compose in space, in time, and
+in both", below: a pipe where there is one reader and nothing to
+steer; files where there are several, or control, or another
+machine.
+
+*A still from a camera, as a PNG.*
+Wrong: `camsnap -f png -s 410x308 -o still.png /mnt/video/0`,
+one program that opens the feed, converts the colours, encodes,
+and writes the file, with a flag for the format and another for
+JPEG's quality next month.
+Right: `read -o $at $size < /mnt/video/0/frame | i420 $w $h | topng > still.png`,
+the size from the feed's `fmt` and the frame's place from its
+`status` (i420(1) has the lines).
+Why: `read` already cuts bytes from a file, and the feed is
+already a file. `i420` knows nothing of where its frame came
+from and `topng` nothing of video, so `tojpg` in `topng`'s place
+is JPEG with no flag added to anything, and both encoders serve
+every other program that has a picture.
+
+The example teaches a second thing. Working out `$at` takes two
+lines of `sed` and arithmetic, because a camera's feed offers
+its frames by number and has no file that is simply the newest
+one. When a composition needs parsing or arithmetic only to find
+its input, the piece on the other side is missing a file. Say
+so, and propose the file; do not bury the gap in a script, and
+do not write `camsnap` to hide it.
+
+**A command is a filter unless it cannot be.** Each convention
+exists so that the program can stand anywhere in a pipeline:
+
+- *One job.*
+- *Input from the files named, or standard input when none is.*
+  Then a file, a mount, another machine or another program are
+  all the same to it.
+- *Output is the data and nothing else*, on standard output: no
+  banner, no progress, no "done". Diagnostics go to standard
+  error, and failure is the exit status (`raise "fail:..."`).
+- *Text another program can read*: one record per line, fields
+  by position or as `attr=value`
+  ([9p-data-conventions.md](9p-data-conventions.md)), read in the
+  form it is written, so `grep`, `sort` and a person can stand
+  between any two stages. Binary data is a stream in a format
+  the tree already has (image(6), audio(6)'s header).
+- *No knowledge of the neighbours*: not where the input came
+  from, what will read the output, or whether there is a
+  display. `vision/draw` "knows nothing of models: the records
+  may have come from anywhere" (vision(1)), so
+  `vision/detect *.jpg | grep 'class=person' | vision/draw` has a
+  selection nobody wrote, and a person, a file or another
+  detector can stand in the same place.
+- *No interaction.* A prompt stops a pipeline.
+
+**An option is a question about another program.** Before
+adding a flag, to a new program or an old one, ask whether it
+selects, sorts, counts, reformats, saves, repeats, displays or
+reaches another machine: those are `grep`, `sort`, `wc`, a filter
+after, `>`, the shell's loop, a viewer and a mount. A flag is
+right when it changes how the program does its own one job (`-t`
+thresh, `-m` model) and wrong when it does a second job on the
+way out, which is why `cat` here takes no options. A request that
+names its flags ("keep the classes I give with `-c`, write the
+file I name with `-o`") describes a result in another system's
+vocabulary, not a decision that those jobs belong in one program:
+deliver the result as pieces, say in two lines what stands in
+place of the flags, and leave the one-program form theirs to ask
+for (case 5 of [COMPOSITION-CASES.md](COMPOSITION-CASES.md)).
+
+**The reusable half is a module.** A parser, a codec, a protocol
+or an arithmetic kernel written inside a command is lost to the
+next program. Put it in `module/x.m` and `appl/lib/x.b` with a
+test of its own, and let the command be a few lines round it:
+`sdrdsp` is behind `sdr/fm`, `sdr/am` and sdrfs; `layers` draws
+overlays in wm/camera, vidplay9p and Matrix's video pane alike.
+The test: could a second program want it without wanting this
+command's arguments, files or output?
+
+**A server does one thing to a tree.** A feed too large for the
+network is not given a `-compress` option; `videnc` is
+union-mounted after it and serves `jpeg/` beside its frames, and
+neither the camera nor the player was changed (videnc(1)). A
+server that reads one mounted tree and serves another beside it
+composes with everything that already serves or reads that
+schema.
+
+**Existing programs are held to the same rule.** A change that
+adds a second job to a program is a new program beside it, or a
+filter after it. Where code already here does two jobs, cutting
+it at the joint is worth proposing when the work is there anyway:
+proposing, since a cut changes an interface others may call.
+
+**It depends on the problem.** "Separate programs are not always
+better than wider options; which is better depends on the
+problem." Not a program per function: a piece earns its own name
+when a second use can be named, and three stages that only ever
+run together, in one order, are one program. And not a pipe where
+the problem is shaped like a name space: several readers,
+control, a late joiner or another machine are served as files.
+
+**When speed decides.** Composing is a preference with a price,
+not a creed. Every boundary costs something: a pipe is a copy
+and a change of process, a 9P read is a request and its reply, a
+text record is formatted by one side and parsed by the other. On
+a path crossed once a job that is nothing. On a path crossed for
+every frame, sample or pixel it adds up (1080p I420 at 30 frames
+a second is 93 MB a second, copied again by each stage it is
+piped through), and where there is a deadline, a result that
+arrives late is a wrong result. Then the pieces are fused, and
+that is the right design, not a lapse from it.
+
+The tree's own video and radio code cuts at the rate of the
+data:
+
+- *For each pixel or sample: one loop.* `$Bayer->merge` scales,
+  turns, applies the tone tables and converts the colours of a
+  raw frame in a single pass, in C. Nobody should cut it into
+  six filters.
+- *For each frame or block: a call or a channel, in one
+  process.* vidplay9p converts and draws a frame and lays its
+  layers over it by calling modules, not by piping frames
+  between programs; stages that should run at once are threads
+  joined by channels. A module is composition at the price of a
+  function call.
+- *For each stream or session: files and pipes.* What is opened
+  once, steered now and then, or read by several (the feed, its
+  `ctl`, a `layer/` bound in, the machine it runs on) stays
+  composed, because there the boundary costs nothing that
+  matters.
+
+So fuse inside and compose outside. camsrv is one program with a
+C kernel in it, and what it serves is the feed schema every
+player, encoder and detector already reads. A fast path that
+also gives up the file interface has given up more than speed
+needed. A live source needs one thing more: a reader that falls
+behind must be able to skip, not hold the source back, so frames
+are numbered, a reader may ask for the newest, and what was
+skipped is counted (camsrv(4), visionfs(4)'s `skipped=`).
+
+The figures are in [BENCHMARKS.md](BENCHMARKS.md), "What a
+boundary costs", and `tools/boundary-bench` makes the hosted ones
+again on any machine. What they say:
+
+- On one machine there are three prices. A channel inside a
+  program is a third of a microsecond; a system call, two;
+  anything between two processes (a pipe, a `file2chan` file, 9P
+  to any server, on this core or another) ten to thirty. So a
+  pipe, a file and a file server are chosen by shape, never by
+  speed, and the one choice that is about speed is whether to
+  cross a process at all.
+- A link costs about eight local round trips and an open about
+  ten reads, so across machines count round trips: hold files
+  open, read at offsets, keep reads in flight. A job put on
+  another machine is priced the same way.
+- Larger messages buy throughput and are paid for in delay,
+  memory and the connection held: a stream is sized by the delay
+  its consumer can stand, not by what goes fastest.
+- Encryption is paid by the byte. It takes a quarter off small
+  messages and two thirds off bulk on a board.
+
+The burden is a number. Fusing is justified by the requirement
+(the rate, the deadline, the machine) and either a measurement
+of the composed version against it or arithmetic that settles it
+beforehand, as the line about 1080p does. "It would be faster"
+is not one, and most code is not on a hot path. Try the cheaper
+repairs first (more reads in flight, an encoder beside the feed,
+a larger message, the JIT), since each keeps the pieces, and say
+what was given up: which boundary went, and what can no longer
+be put there. Where it is close, that is the user's call.
+
+What to show for it. With a new program, say in a line or two
+what jobs it was cut into, which already existed, and what stands
+between them; and show it used in a pipeline or a mount with
+programs it was not written for, in its manual page's examples
+and in a test.
 
 
 ## Where the code runs
 
-When something new must be written, the second decision is where
-it runs. From safest to least safe:
+When something new must be written, the next decision, after
+what its pieces are, is where each runs. From safest to least safe:
 
 1. **Limbo, in InferNode.** The default. The system's own logic,
    anything that bears on security (authentication, an agent's
@@ -399,11 +731,13 @@ services are remote; a hosted desktop can do either.
 authority, outside InferNode's name-space confinement, and its
 own dependencies are not ours to vouch for: if one of them is
 compromised, the service can answer anything. So its 9P surface
-is the only boundary that matters. The mount is authenticated
-(keyring, not `-A`); agents are granted its files narrowly,
+is the only boundary that matters. A mount that crosses a
+network is authenticated (keyring, not `-A`; a pipe to a command
+this machine started, as `mount -A {os trtsrv >[1=0]}` is, has
+nobody else on it to authenticate); agents are granted its files narrowly,
 never the service; secrets reach it through factotum, not the
 host's environment; and every consumer treats its answers as
-input from a stranger, as the hostile-server tests of export(2),
+input from a stranger, as the hostile-server tests of sys-export(2),
 styxservers(2) and the mount driver do. JSON and vendor APIs
 stay behind it; text files face InferNode.
 
@@ -519,7 +853,7 @@ reader's own place in a stream — and `appl/cmd/webfs.b`.
 
 **Exemplars worth studying** before writing your own:
 `visionfs.b` (clone multiplexing), `webfs.b` (remote-backed
-`/mnt` service), `auditfs.b` (a five-file surface whose header
+`/mnt` service), `auditfs.b` (a surface of six files whose header
 comment explains every design choice), `man/4/mail9p` (the man
 page format a service should ship with), and
 `appl/veltro/tools9p.b` (the tool registry). The `styxservers`
@@ -589,13 +923,22 @@ tamper-evidence by construction, not by an ACL that must be
 right in every configuration.
 
 **Authentication for a confined process.**
-Wrong: bind `/mnt/factotum` into the sandbox so code can
-authenticate.
-Right: bind only factotum's `proto`/`rpc` files, so factotum
-acts as a delegated authenticator; the keys and control surface
-stay outside.
-Why: reading factotum's `ctl` leaks key attributes. Delegate
-the operation, don't expose the authority.
+Wrong: grant `/mnt/factotum` as a path, so that code in the
+sandbox can authenticate.
+Right: factotum is bound in by the harness, never granted as a
+path, and only for a fixed-function tool (one that makes a
+request with a key, as `websearch` does) whose agent cannot also
+run code. An agent with `exec` or a shell gets no factotum; a
+mix of the two fails closed, and the tool reports its key
+unavailable.
+Why: factotum performs the operation and keeps the secret, so a
+tool that only authenticates never holds a key. But anything
+that can run arbitrary code against factotum can ask it for
+every credential it keeps, not the one the tool was meant to
+use. Delegate the operation, don't expose the authority; and
+where one mount cannot be narrowed to one credential, do not
+combine it with code. (A broker that hands out one credential
+would lift the restriction: INFR-363.)
 
 **Scheduling future work.**
 Wrong: a scheduler service with a job registry and a cron
@@ -867,7 +1210,24 @@ any code is written:
 | A client library other programs must link | Why isn't `open`/`read`/`write` enough? |
 | A daemon with a bespoke socket protocol | Why not a 9P server? |
 | A central registry/manager/bus | What existing mechanism composes instead? |
-| A new program with no composition tried first | Which mounts, binds, commands and modules were tried, measured against what? ("Compose before you write") |
+| A new program with no name-space sketch before it | Which lines of the sketch exist, and which one line is missing? ("Compose before you write") |
+| A design with one machine in it, and nobody asked what others there are | Is that the requirement, or habit? Look, ask, and propose what another machine would do better. |
+| Data copied to where the program is; a second copy kept in step | Can the program go to the data, or the one copy be mounted? |
+| A new program that fetches, transforms, formats and displays | Which of those jobs is useful alone, and which already exists? ("Write programs that compose") |
+| A flag, or a feature added to an existing program, that selects, sorts, counts, reformats, saves, repeats or names a host | Isn't that `grep`, `sort`, `wc`, a filter after, `>`, the shell's loop or a mount? |
+| A command that opens only a named path, or prints banners and progress on standard output | Can it stand in the middle of a pipeline? Standard input when no file is named; data alone on standard output. |
+| Output only its own author's program can read | One record per line, fields by position or `attr=value`, read back in the form written. |
+| A parser, codec or protocol private to one command | Would a second program want it? Then it is `module/x.m`, with a test of its own. |
+| Stages fused "for speed" with no rate, deadline or measurement named | What is the number, and which cheaper repair was tried? ("When speed decides") |
+| Frames, samples or pixels piped between programs, or sent as text, on a live path | Cut at the rate of the data: one loop per pixel, a module call per frame, files and pipes per stream. |
+| A live feed whose slow reader holds the source back | Numbered frames, the newest on request, skips counted. |
+| An export of `/`, `/net` or `/prog`, or one with `-A` across a network | What is the least that does the job: which directory, read-only, to which key holders? ("What a composition trusts") |
+| `os` on bytes that came from somewhere else | A host program has the user's whole authority and parses with code that is not ours. A host service behind a file interface, or Limbo. |
+| A bind in boot or a profile made without asking | It changes what every program reaches: the user's decision. |
+| A composition shown that was never run, or with no word on trust | The commands and their output, or the words "not run"; what it imports and from whom, exports and to whom, runs on the host. |
+| A shell script with a loop for every record, or its own parser | A Limbo filter over existing modules is the smaller thing to own. |
+| A script that finds its input by parsing a status file and doing arithmetic | The server is missing a file: propose it. |
+| A kept script in a place of its own | `name.sh` beside the commands, installed by the mkfile, with a page and a test. |
 | A tunnel, proxy, relay or sync daemon | Would mounting the far end's `/net` or tree, and a bind, do it? |
 | A new kernel or emulator device, or a builtin module in C | Why not Limbo, or a host service bound in? ("Where the code runs") |
 | A new third-party library, crate or package | Was it put to the maintainer, with the alternatives tried? ("Dependencies are a decision") |
@@ -893,11 +1253,16 @@ done by mounts, binds, commands and existing modules, there is
 nothing to propose: do it, or show the commands. Otherwise, open
 an issue before you build, containing:
 
-1. The composition tried: the name spaces, commands and modules
-   that do the job without new software, what they were measured
-   against, and where they fell short; or why no composition can
-   do it at all.
-2. The namespace sketch: the tree, each file's read/write
+1. The name space the job needs, as `mount` and `bind` lines:
+   the machine each comes from, which exist now, and the one that
+   is missing, named in a sentence with where you looked. If a
+   composition was built first, what it was measured against and
+   where it fell short. Which other machines were considered, and
+   what the user said of them.
+2. The pieces: the jobs the new software was cut into, which
+   already exist, which are commands, modules or a server, and
+   what stands between them ("Write programs that compose").
+   The namespace sketch: the tree, each file's read/write
    behavior, one example shell session, and where the new piece
    sits in the composition it completes.
 3. Placement and why (`/mnt/<app>` or `/n/<source>`).

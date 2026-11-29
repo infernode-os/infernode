@@ -29,9 +29,9 @@ encrypted by a master key using AES
 .I Keyfs
 should be started only on the machine acting as authentication server (signer),
 before a listener is started for
-.IR signer (8).
+.IR logind (8).
 Note that
-.I signer
+.I logind
 and
 .I keyfs
 must share the name space.

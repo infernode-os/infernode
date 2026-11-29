@@ -129,6 +129,7 @@ TARG=\
 	icon_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
+	subfont_free_test.dis\
 	pdfrender.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\

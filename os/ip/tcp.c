@@ -2771,6 +2771,12 @@ tcpoutput(Conv *s)
 			ssize = tcb->mss;
 		dsize = ssize;
 		seg.urg = 0;
+		if(dsize != 0 && sent == 0 && qtdata(s->wq) != 0){
+			uvlong d = probeus(qtdata(s->wq));
+
+			if(d > 20000)
+				notelate("tcpsend", (ulong)getcallerpc(&s), up != nil ? up->text : "intr", d);
+		}
 
 		if(ssize == 0 && sndcnt > sent && tcb->holdts == 0){
 			tcb->holdts = fastticks(nil);

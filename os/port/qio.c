@@ -66,6 +66,12 @@ enum
 
 uint	qiomaxatomic = Maxatomic;
 
+uvlong
+qtdata(Queue *q)
+{
+	return q->tdata;
+}
+
 void
 ixsummary(void)
 {

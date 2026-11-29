@@ -94,7 +94,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev valgrind
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -341,7 +341,7 @@ jobs:
         # board's firmware, config.txt and kernel, the built dis/, and of
         # lib/ fonts/ icons/ only what git tracks; read back by the test's
         # own FAT32 reader, and by fsck.fat.
-        sudo apt-get install -y dosfstools
+        sudo apt-get -o Acquire::Retries=5 install -y dosfstools
         ROOT=. bash tests/host/piimage_test.sh
         # the Raspberry Pi Imager entry each release attaches: the release's
         # files' sizes and hashes, the reviewed wording, mismatches refused
@@ -897,7 +897,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1014,7 +1014,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get update && sudo apt-get install -y \
+        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1301,7 +1301,7 @@ jobs:
         # FFmpeg 6.1, as the crate is pinned to.  ffmpeg-next's default
         # features link libavdevice, libavfilter and libswresample too;
         # libavdevice-dev brings the other two.
-        sudo apt-get install -y clang ffmpeg libavcodec-dev libavformat-dev \
+        sudo apt-get -o Acquire::Retries=5 install -y clang ffmpeg libavcodec-dev libavformat-dev \
           libavutil-dev libswscale-dev libavdevice-dev
         # no --locked: Cargo.lock is ignored (tools/vdec/.gitignore);
         # Cargo.toml pins ffmpeg-next to 6.1
@@ -1375,7 +1375,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev valgrind
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1591,7 +1591,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get update && sudo apt-get install -y \
+        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1793,8 +1793,8 @@ jobs:
 
     - name: Install the cross compiler and qemu-user
       run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
 
     # The host's mk and limbo drive the cross build; dis/ is portable
     # bytecode, built once by the host.

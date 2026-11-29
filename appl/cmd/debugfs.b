@@ -388,7 +388,7 @@ endsess(s: ref Sess)
 		dp := hd pl;
 		if(dp.state == "exited")
 			continue;
-		if(dp.started)
+		if(dp.started || dp.state == "broken")
 			dp.p.kill();
 		else{
 			for(bl := s.bpts; bl != nil; bl = tl bl)
@@ -531,6 +531,8 @@ ctl(s: ref Sess, line: string): string
 			dp := hd pl;
 			if(dp.state == "stopped")
 				run(s, dp, "cont");
+			else if(dp.state == "broken")
+				finish(s, dp);
 			else if(dp.state == "running" && dp.stopping){
 				# told to stop while blocked (on a channel, say), so not
 				# stopped yet: it would stop when it woke, after this cont
@@ -544,6 +546,8 @@ ctl(s: ref Sess, line: string): string
 		dp := prog(s, int hd toks);
 		if(dp == nil)
 			return "no such prog";
+		if(dp.state == "broken")
+			return "broken: it can only be looked at, or ended by cont or kill";
 		if(dp.state != "stopped")
 			return "not stopped";
 		run(s, dp, cmd);
@@ -561,7 +565,9 @@ ctl(s: ref Sess, line: string): string
 			dp := hd pl;
 			if(dp.state == "exited")
 				continue;
-			if(dp.started)
+			if(dp.state == "broken")
+				finish(s, dp);
+			else if(dp.started)
 				dp.p.kill();
 			else{
 				dp.p.unstop();
@@ -673,7 +679,7 @@ stopped(sid, pid: int, how, r: string)
 	if(s == nil)
 		return;
 	dp := prog(s, pid);
-	if(dp == nil || dp.state == "exited")
+	if(dp == nil || dp.state == "exited" || dp.state == "broken")
 		return;
 	if(str->prefix("child: ", r))
 		r = r[len "child: ":];
@@ -700,30 +706,51 @@ stopped(sid, pid: int, how, r: string)
 			dp.atbpt = stk[0].pc;
 	}
 	event(s, sys->sprint("stopped %d %s", pid, why));
-	if(why != "pause"){
-		# one has stopped: so do the rest
-		for(pl := s.progs; pl != nil; pl = tl pl){
-			q := hd pl;
-			if(q != dp && q.state == "running"){
-				q.stopping = 1;
-				q.p.stop();
-			}
+	if(why != "pause")
+		stopothers(s, dp);
+}
+
+# One has stopped, at a breakpoint, a step or where it broke: so do the rest.
+stopothers(s: ref Sess, dp: ref Dprog)
+{
+	for(pl := s.progs; pl != nil; pl = tl pl){
+		q := hd pl;
+		if(q != dp && q.state == "running"){
+			q.stopping = 1;
+			q.p.stop();
 		}
 	}
 }
 
+# A Prog's end. The kernel keeps a Prog a debugger holds when it ends,
+# broken (prog(3)), until it is killed. One that broke is kept so that
+# its stack and variables can be read where it broke, the others stopped
+# with it, until cont or kill ends it (finish); one that exited is let
+# go at once. (Each Prog that ended was left so, for as long as emu ran.)
 exited(s: ref Sess, dp: ref Dprog, r: string)
 {
-	if(dp.state == "exited")
+	if(dp.state == "exited" || dp.state == "broken")
 		return;
-	dp.state = "exited";
 	if(str->prefix("broken", r)){
+		dp.state = "broken";
 		msg := r[len "broken":];
 		if(str->prefix(": ", msg))
 			msg = msg[2:];
 		event(s, sys->sprint("broken %d %s", dp.pid, msg));
-	}else
-		event(s, sys->sprint("exited %d", dp.pid));
+		stopothers(s, dp);
+		return;
+	}
+	dp.state = "exited";
+	dp.p.kill();
+	event(s, sys->sprint("exited %d", dp.pid));
+}
+
+# A broken Prog ended.
+finish(s: ref Sess, dp: ref Dprog)
+{
+	dp.state = "exited";
+	dp.p.kill();
+	event(s, sys->sprint("exited %d", dp.pid));
 }
 
 progevent(sid, pid: int, e: string)
@@ -759,13 +786,15 @@ progevent(sid, pid: int, e: string)
 		exited(s, dp, e);
 		return;
 	}
-	if(e == "gone" && dp.state != "exited")
+	if(e == "gone" && dp.state != "exited" && dp.state != "broken")
 		exited(s, dp, "exited");
 }
 
 # ---- modules and breakpoints ----
 
-# A module the session's Progs run or load, with its symbols.
+# A module the session's Progs run or load, with its symbols: beside its
+# source, where mk puts them, or else beside the .dis, where limbo -o
+# (tools/compile-limbo.sh) puts them.
 addmod(path: string): ref Mod
 {
 	for(ml := mods; ml != nil; ml = tl ml)
@@ -774,6 +803,8 @@ addmod(path: string): ref Mod
 	m := ref Mod(path, dis->src(path), nil);
 	if(m.src != nil && suffix(".b", m.src))
 		(m.sym, nil) = debug->sym(m.src[0:len m.src - 2] + ".sbl");
+	if(m.sym == nil && suffix(".dis", path))
+		(m.sym, nil) = debug->sym(path[0:len path - 4] + ".sbl");
 	mods = m :: mods;
 	return m;
 }
@@ -836,7 +867,7 @@ stopstack(s: ref Sess, pid: int): (string, array of ref Exp)
 	dp := prog(s, pid);
 	if(dp == nil)
 		return ("no such prog", nil);
-	if(dp.state != "stopped")
+	if(dp.state != "stopped" && dp.state != "broken")
 		return ("not stopped", nil);
 	(stk, err) := dp.p.stack();
 	if(err != nil)
@@ -875,7 +906,7 @@ procstext(s: ref Sess): string
 	for(pl := s.progs; pl != nil; pl = tl pl){
 		dp := hd pl;
 		at := "- -";
-		if(dp.state == "stopped"){
+		if(dp.state == "stopped" || dp.state == "broken"){
 			(nil, stk) := stopstack(s, dp.pid);
 			if(len stk > 0){
 				(f, l, nil) := where(stk[0]);

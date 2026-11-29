@@ -44,6 +44,15 @@ in an
 .I emu
 started with
 .BR "-D -c0" .
+A module's symbols (its
+.B .sbl
+file) are looked for beside its source, where
+.IR mk (1)
+leaves them, and then beside its
+.BR .dis ,
+where
+.B limbo -o
+leaves them.
 .SS Files
 .TF clone
 .PD
@@ -141,7 +150,21 @@ A Prog of the session spawned another, which is now debugged with it.
 .BI "exited " pid
 .TP
 .BI "broken " "pid error"
+The Prog raised an exception nothing caught.
+It is held where it broke, and the others are stopped with it:
+.BR procs ,
+.B stack
+and
+.B vars
+answer for it as for a stopped Prog, but it cannot be stepped.
+.B cont
+or
+.B kill
+ends it
+.RB ( exited ).
 .RE
+.IP
+A Prog that exits is let go at once.
 .TP
 .IB n /procs
 A line for each Prog of the session:
@@ -149,7 +172,8 @@ A line for each Prog of the session:
 .I state
 being
 .BR running ,
-.B stopped
+.BR stopped ,
+.B broken
 or
 .BR exited .
 .TP

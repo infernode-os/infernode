@@ -90,15 +90,25 @@ Proof is accomplished using secret information kept by
 in conjunction with a cryptographic protocol.
 .PP
 .I Factotum
-can act in the role of client for any process possessing the
-same user id as it.
+acts for whoever can open its files.
+They are files of
+.IR srv (3),
+owned by the user that started
+.I factotum
+and closed to others by their mode, and they are in the name space
+.I factotum
+was started in and those made from it: that mode and that name space
+are the whole of the protection.
+.I Factotum
+is not told who a caller is, and keeps no list of users for a key;
+a process that is to use some keys and not others is given a
+.I factotum
+of its own that holds only those.
 .\" For select protocols such as
 .\" .B p9sk1
 .\" it can also act as a client for other processes provided
 .\" its user id may speak for the other process' user id (see
 .\" .IR authsrv (6)).
-.I Factotum
-can act in the role of server for any process.
 .PP
 .IR Factotum 's
 structure is independent of
@@ -218,17 +228,10 @@ or as selectors to distinguish them in the
 and other
 library calls.
 .PP
-The factotum owner can use any key stored by factotum.
-Any key may have one or more
+Plan 9's
 .B owner
-attributes listing the users who can use the key
-as though they were the owner.
-For example, the TLS and SSH host keys on a server
-often have an attribute
-.B owner=*
-to allow any user (and in particular,
-.L none )
-to run the TLS or SSH server-side protocol.
+attribute, a list of the users who may use a key, means nothing here:
+it is kept as any attribute is, and gives nobody anything.
 .PP
 Any key may have a
 .B role
@@ -241,16 +244,20 @@ for authenticating outbound calls
 .TP
 .B server
 for authenticating inbound calls
-.TP
+.PP
+A key with a role answers only requests that name that role;
+a request that names none is answered by any key.
+(Plan 9's
 .B speaksfor
-for authenticating processes whose
-user id does not match
-.IR factotum 's.
+is no role here.)
 .PP
 If a key has a
 .B disabled
 attribute (with any value), the key is not used
-during any protocols.
+during any protocols; it is still listed by
+.B ctl
+and removed by
+.BR delkey .
 .\" Factotum automatically marks
 .\" keys with
 .\" .B disabled=by.factotum
@@ -513,9 +520,13 @@ file the string:
 .BI tag= tagno
 .PP
 .B Needkey
-is exclusive open and can only be opened by a process with
-the same user id as
-.IR factotum .
+is exclusive open
+.RB ( DMEXCL ):
+while one process has it open, another's open fails
+(``device or object already in use'').
+Like the other files it is open to the user that started
+.I factotum
+alone.
 .SS "The RPC Protocol
 Authentication is performed by
 .IP 1)

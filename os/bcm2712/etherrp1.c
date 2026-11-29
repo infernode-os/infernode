@@ -363,8 +363,10 @@ sendproc(void *arg)
 			for(k = 0; k < 50; k++){
 				microdelay(1);
 				coherence();
-				if((d->ctrl & Txused) != 0 || (GEM(Tsr) & Tgo) != 0)
-					break;
+				if((d->ctrl & Txused) != 0)
+					break;	/* sent */
+				if((GEM(Tsr) & Tgo) != 0)
+					continue;	/* going, or still stopping: look again */
 				ctlr->nsendkick++;
 				GEM(Ncr) |= Tstart;
 				(void)GEM(Ncr);

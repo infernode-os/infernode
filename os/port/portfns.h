@@ -331,6 +331,8 @@ int		readnum(ulong, char*, ulong, ulong, int);
 int		readnum_vlong(ulong, char*, ulong, vlong, int);
 int		readstr(ulong, char*, ulong, char*);
 void		ready(Proc*);
+void		notelate(char*, ulong, char*, uvlong);
+uvlong		probeus(uvlong);
 void		renameproguser(char*, char*);
 void		renameuser(char*, char*);
 void		resrcwait(char*);

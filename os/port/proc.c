@@ -287,6 +287,7 @@ ready(Proc *p)
 
 	nrdy++;
 	occupied |= 1<<p->pri;
+	p->readyts = fastticks(nil);
 	SETSTATEC(p, Ready, getcallerpc(&p));	/* who readied it */
 	unlock(&runq[0].l);
 	splx(s);
@@ -502,6 +503,11 @@ loop:
 	SETMACH(p, MACHP(m->machno));
 	p->samecore = 0;
 	unlock(&runq[0].l);
+	if(p->readyts != 0){
+		uvlong d = probeus(p->readyts);
+		if(d > 20000)
+			notelate("run", p->pid, p->text, d);
+	}
 	/*
 	 * The birth of a double-run, if there is one: this core has just
 	 * taken p off the run queue, and some other core's m->proc is p

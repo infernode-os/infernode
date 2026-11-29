@@ -557,6 +557,7 @@ struct Proc
 	Mach*		mp;		/* machine this process last ran on */
 	Mach*		wired;		/* non-nil: only this core may run it */
 	ulong		movetime;	/* next time process should switch processors */
+	uvlong		readyts;	/* probe: fastticks at its last ready() */
 	ulong		delaysched;
 	int			preempted;	/* process yielding in interrupt */
 	int			samecore;	/* switched out while Running: resume on the same core (see mayrun) */

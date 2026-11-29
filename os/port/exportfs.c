@@ -257,6 +257,7 @@ struct Exq
 	Fcall	in, out;
 	uchar*	buf;
 	int	bsize;
+	uvlong	tq;	/* probe: fastticks when it was queued */
 };
 
 struct
@@ -570,6 +571,7 @@ exportproc(void *a)
 			exq.tail->next = q;
 		q->next = nil;
 		exq.tail = q;
+		q->tq = fastticks(nil);
 		unlock(&exq.l);
 		if(exq.qwait.head == nil)
 			kproc("exslave", exslave, nil, 0);
@@ -790,6 +792,11 @@ exslave(void *a)
 			continue;
 		}
 		exq.head = q->next;
+		if(q->tq != 0){
+			uvlong d = probeus(q->tq);
+			if(d > 20000)
+				notelate("exq", up->pid, up->text, d);
+		}
 
 		qunlock(&exq.qwait);
 
@@ -967,7 +974,11 @@ exreply(Exq *q, char *who)
 		print("%s %ld -> %F\n", who, up->pid, r);
 
 	if(!waserror()){
+		uvlong t0 = fastticks(nil), d;
 		devtab[fs->io->type]->write(fs->io, q->buf, n, 0);
+		d = probeus(t0);
+		if(d > 20000)
+			notelate("exreply", up->pid, up->text, d);
 		poperror();
 	}
 }

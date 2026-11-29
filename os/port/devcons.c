@@ -1298,6 +1298,54 @@ consclose(Chan *c)
 	}
 }
 
+
+/*
+ * Probe (probe/native-stall): waits longer than 20 ms, noted where they
+ * end and listed after /dev/sysstat's cores. Not for master.
+ */
+typedef struct Late Late;
+struct Late {
+	char	what[8];
+	char	text[16];
+	ulong	pid;
+	uvlong	us;
+	int	cpu;
+	ulong	at;
+};
+static Late	lateev[32];
+static ulong	nlate;
+static Lock	latelk;
+
+uvlong
+probeus(uvlong t0)
+{
+	uvlong t;
+
+	t = fastticks(nil);
+	if(t < t0)
+		return 0;
+	return fastticks2ns(t - t0) / 1000;
+}
+
+void
+notelate(char *what, ulong pid, char *text, uvlong us)
+{
+	Late *l;
+
+	ilock(&latelk);
+	l = &lateev[nlate % nelem(lateev)];
+	strncpy(l->what, what, sizeof(l->what)-1);
+	l->what[sizeof(l->what)-1] = 0;
+	strncpy(l->text, text != nil ? text : "", sizeof(l->text)-1);
+	l->text[sizeof(l->text)-1] = 0;
+	l->pid = pid;
+	l->us = us;
+	l->cpu = m->machno;
+	l->at = MACHP(0)->ticks;
+	nlate++;
+	iunlock(&latelk);
+}
+
 static long
 consread(Chan *c, void *buf, long n, vlong offset)
 {
@@ -1517,6 +1565,20 @@ consread(Chan *c, void *buf, long n, vlong offset)
 				continue;
 			l += snprint(p+l, READSTR-l, "cpu%d ticks %lud idle %lud intrs %lud timers %lud\n",
 				i, MACHP(i)->ticks, MACHP(i)->idleticks, intrcount[i], fcallcount[i]);
+		}
+		{
+			ulong k, first;
+			Late *e;
+
+			ilock(&latelk);
+			first = nlate > nelem(lateev) ? nlate - nelem(lateev) : 0;
+			l += snprint(p+l, READSTR-l, "late %lud\n", nlate);
+			for(k = first; k < nlate && l < READSTR-128; k++){
+				e = &lateev[k % nelem(lateev)];
+				l += snprint(p+l, READSTR-l, "late %s %lud %s %llud us cpu%d at %lud\n",
+					e->what, e->pid, e->text, e->us, e->cpu, e->at);
+			}
+			iunlock(&latelk);
 		}
 		if(waserror()){
 			free(p);

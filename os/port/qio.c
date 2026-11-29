@@ -56,6 +56,7 @@ struct Queue
 	Rendez	wr;		/* process waiting to write */
 
 	char	err[ERRMAX];
+	uvlong	tdata;	/* probe: fastticks when data reached the empty queue */
 };
 
 enum
@@ -596,8 +597,10 @@ qpass(Queue *q, Block *b)
 	/* add buffer to queue */
 	if(q->bfirst)
 		q->blast->next = b;
-	else
+	else{
 		q->bfirst = b;
+		q->tdata = fastticks(nil);
+	}
 	len = BALLOC(b);
 	dlen = BLEN(b);
 	QDEBUG checkb(b, "qpass");
@@ -645,8 +648,10 @@ qpassnolim(Queue *q, Block *b)
 	/* add buffer to queue */
 	if(q->bfirst)
 		q->blast->next = b;
-	else
+	else{
 		q->bfirst = b;
+		q->tdata = fastticks(nil);
+	}
 	len = BALLOC(b);
 	dlen = BLEN(b);
 	QDEBUG checkb(b, "qpass");
@@ -881,6 +886,12 @@ qwait(Queue *q)
 		iunlock(&q->l);
 		sleep(&q->rr, notempty, q);
 		ilock(&q->l);
+	}
+	if(q->tdata != 0){
+		uvlong d = probeus(q->tdata);
+		if(d > 20000)
+			notelate("qdata", up->pid, up->text, d);
+		q->tdata = fastticks(nil);	/* what is left is waited for from now */
 	}
 	return 1;
 }

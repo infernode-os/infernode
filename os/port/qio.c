@@ -1430,8 +1430,10 @@ qiwrite(Queue *q, void *vp, int len)
 		}
 		if(q->bfirst)
 			q->blast->next = b;
-		else
+		else{
 			q->bfirst = b;
+			q->tdata = fastticks(nil);
+		}
 		q->blast = b;
 		q->len += BALLOC(b);
 		q->dlen += n;

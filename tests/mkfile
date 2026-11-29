@@ -80,6 +80,7 @@ TARG=\
 	kbdecode_test.dis\
 	osk_accuracy.dis\
 	ninep_bench.dis\
+	crossbench.dis\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
 	export_limits.dis\

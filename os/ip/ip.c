@@ -299,8 +299,10 @@ ipoput4(Fs *f, Block *bp, int gating, int ttl, int tos, Conv *c)
 	if(!gating)
 		eh->tos = tos;
 
-	if(!canrlock(&ifc->rwl))
+	if(!canrlock(&ifc->rwl)){
+		notelate("ipdrop", 0, up != nil ? up->text : "intr", 0);
 		goto free;
+	}
 	if(waserror()){
 		runlock(&ifc->rwl);
 		nexterror();

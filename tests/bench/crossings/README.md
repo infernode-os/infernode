@@ -26,6 +26,7 @@ cp /dis/tests/crossbench.dis /tmp/xb/crossbench.dis
 | `sdgserve.sh PORT` + `crossbench.dis sdg KEYDIR udp!HOST!PORT MNT LABEL` | 9P over sdg between two machines |
 | `plumb.sh` | a message through the plumber and back |
 | `jit.sh` | jitbench v1 and v2, three JIT runs and one interpreted (native kernel) |
+| `native.sh [DIS LIB]` | all of the above that one board can do alone, in one run on a native kernel, with another `dis` and `lib` (copied beside the card's) bound over `/dis` and `/lib` first; the kernel's sha1 in `versions.txt` |
 
 `remote` and `sdg` report a read, an open-read-close and bulk 8K writes
 through the mount, so every transport is measured by the same code with the

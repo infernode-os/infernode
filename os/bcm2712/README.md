@@ -113,7 +113,7 @@ bootloader of 2026-05-26. `report` is that run of `probe.c`.
 | bridge | link up; outbound window CPU `0x1C00000000`, 1GB, to PCIe `0x80000000`; `rc_bar2` `0x15` |
 | RP1 | chip id `0x20001927`, at `0x1C00000000` |
 | GIC | GIC-400, 320 interrupts, 4 CPUs |
-| clocks | generic counter 54MHz; the system timer agrees to the microsecond over 100ms; ARM 1.5GHz |
+| clocks | generic counter 54MHz; the system timer agrees to the microsecond over 100ms; ARM 1.5GHz from the firmware, 2.4GHz once `boardclock` asks for its maximum |
 | uart10 | enabled by the firmware, CR `0x301` |
 
 ## Things found on the way

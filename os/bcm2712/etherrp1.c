@@ -329,6 +329,15 @@ txkick(Ctlr *ctlr, volatile Desc *d)
 	(void)GEM(Ncr);		/* a read: the write is posted, over PCIe */
 }
 
+/*
+ * probe: the boot word "txgap" holds each frame until Txgapus have
+ * passed since the one before it was given to the MAC, to learn
+ * whether replies lost on the LAN are frames sent back to back.
+ */
+enum { Txgapus = 50 };
+static int txgap;
+static ulong ntxgap;
+
 static void
 sendproc(void *arg)
 {
@@ -363,6 +372,16 @@ sendproc(void *arg)
 		if(ctlr->txhead == Ntx-1)
 			ctl |= Txwrap;
 		coherence();
+		if(txgap){
+			static uvlong last;
+
+			if(last != 0 && probeus(last) < Txgapus){
+				ntxgap++;
+				while(probeus(last) < Txgapus)
+					;
+			}
+			last = fastticks(nil);
+		}
 		ctlr->txts[ctlr->txhead] = fastticks(nil);
 		d->ctrl = ctl;		/* clears Txused: it is the MAC's */
 		coherence();
@@ -618,6 +637,8 @@ attach(Ether *edev)
 		mdiow(ctlr, 14, 0x003C);
 		mdiow(ctlr, 13, 0x4007);
 		adv = mdior(ctlr, 14);
+		txgap = cmdlineword("txgap");
+		print("#l%d: rp1: txgap %d\n", edev->ctlrno, txgap ? Txgapus : 0);
 		if(!cmdlineword("eee")){
 			mdiow(ctlr, 13, 0x0007);
 			mdiow(ctlr, 14, 0x003C);
@@ -655,11 +676,11 @@ ifstat(Ether *edev, void *a, long n, ulong off)
 	if(p == nil)
 		error(Enomem);
 	snprint(p, READSTR, "rp1 gem mid %#ux\nintr %lud rx %lud rxbad %lud tx %lud mdiotimeout %lud rxtail %d txhead %d\n"
-		"txkick %lud txirqkick %lud tbqp %d\n"
+		"txkick %lud txirqkick %lud tbqp %d txgap %lud\n"
 		"tsr %#ux rsr %#ux isr %#ux ncfgr %#ux dmacfg %#ux\n"
 		"mac txframes %ud txunder %ud rxframes %ud rxfcs %ud rxalign %ud rxover %ud rxres %ud\n",
 		GEM(Mid), ctlr->nintr, ctlr->nrx, ctlr->nrxbad, ctlr->ntx, ctlr->nmdiotimeout, ctlr->rxtail, ctlr->txhead,
-		ctlr->nkick, ctlr->nirqkick, (int)((GEM(Tbqp) - (u32int)(uintptr)ctlr->tx) / sizeof(Desc)),
+		ctlr->nkick, ctlr->nirqkick, (int)((GEM(Tbqp) - (u32int)(uintptr)ctlr->tx) / sizeof(Desc)), ntxgap,
 		GEM(Tsr), GEM(0x20), GEM(0x24), GEM(Ncfgr), GEM(Dmacfg),
 		GEM(0x108), GEM(0x134), GEM(0x158), GEM(0x190), GEM(0x194), GEM(0x1A4), GEM(0x1A0));
 	n = readstr(off, a, n, p);

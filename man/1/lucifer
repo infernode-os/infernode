@@ -1,0 +1,293 @@
+.TH LUCIFER 1
+.SH NAME
+lucifer, luciconv, lucictx, lucipres \- the agent-first GUI: conversation, presentation and context zones drawn from /mnt/ui
+.SH SYNOPSIS
+.B lucifer
+[
+.B -m
+.I mountpoint
+]
+.SH DESCRIPTION
+.I Lucifer
+is the full-screen interface of the Assistant session: a header and
+three zones, each a view of the files
+.IR luciuisrv (4)
+serves at
+.B /mnt/ui
+(or at
+.I mountpoint
+with
+.BR -m ).
+It keeps no state of its own that matters: what it shows is read from
+those files, it redraws when their
+.B event
+files say something changed, and what the user does is written back to
+them.
+So anything that writes those files (an agent through
+.IR lucibridge (8),
+a tool, a shell) drives the interface, and
+.I lucifer
+can be absent, restarted or run with no display without the rest
+noticing.
+.PP
+.I Luciuisrv
+must be mounted first.
+.I Lucifer
+is normally the last command of
+.BR /lib/lucifer/boot.sh ,
+which starts the services it expects: the model service, the tool
+server
+.RI ( tools9p (8)),
+.I luciuisrv
+with activity 0,
+.I lucibridge
+for it, and a plumber with a
+.B presentation
+port.
+It does not return until the session ends; closing its window halts
+the system.
+.PP
+The header shows the brand, the current activity's label and status,
+and a tile for each open activity.
+Button 1 on a tile makes that activity current (a write to
+.BR activity/current );
+button 3 on any but activity 0's offers
+.BR "End Task" ,
+which closes it
+.RB ( "activity delete" ).
+A tile whose activity has raised its
+.B urgency
+blinks until it is looked at.
+.PP
+The zones are three modules that
+.I lucifer
+loads and gives a part of its window; they are not commands.
+.TP
+.I luciconv
+The conversation, on the left: the current activity's
+.BI conversation/ n
+messages, a dialogue or form message drawn as a tile with its
+.B options
+as buttons, and an input line.
+A line typed, or a button pressed, is written to
+.BR conversation/input ,
+where the activity's agent reads it.
+Text can be selected and copied to the snarf buffer.
+Where
+.B /mnt/speech/hear
+exists a microphone button dictates into the input line.
+Typing goes to this zone, except while an app is showing in the
+presentation zone and the pointer is over that zone (in the accordion,
+while that zone is the open one): then it goes to the app.
+.TP
+.I lucipres
+The presentation, in the centre: a tab for each artifact of the
+current activity, and the one named by
+.B presentation/current
+shown.
+Content artifacts (Markdown, Mermaid, images, PDF, code, tables,
+diffs) are drawn by
+.BR /dis/wm/presrender.dis ;
+they can be scrolled, zoomed and panned.
+An artifact of type
+.B taskboard
+(made as
+.B tasks
+in activity 0 if it has no artifacts) lists the activities, with a
+.B +
+that writes
+.B newtask
+to the top
+.BR ctl .
+.I Lucipres
+also reads the plumber's
+.B presentation
+port: a file plumbed there becomes an artifact by its kind (a PDF, an
+image, Markdown or Mermaid as content; other text in the
+.B editor
+app), and a web address is opened in
+.IR charon (1).
+With no plumber the zone still works.
+.TP
+.I lucictx
+The context, on the right: what the current activity's agent has.
+It lists the tools loaded and those that could be, read from the
+activity's tool server, the paths of the agent's name space with
+.B ro
+or
+.BR rw ,
+and the
+.B context
+entries (resources, gaps, background tasks) with the catalog.
+A click on a tool removes or adds it; on a path's badge, changes its
+permission; on a path, opens the file or browses the directory;
+a browse row binds a folder for the agent.
+These are writes to the activity's
+.B /mnt/toolctl
+.RB ( add ,
+.BR remove ,
+.BR bindpath ,
+.BR unbindpath ,
+.BR setperm ):
+this zone is where the user grants and withdraws an agent's
+capabilities.
+.SS Apps
+When an artifact of type
+.B app
+is made
+.RB ( applaunch
+on the top
+.B event
+file),
+.I lucifer
+loads the Dis file its
+.B dispath
+names and runs it in the presentation zone, with the artifact's
+.B data
+split at blanks as its arguments, and writes
+.B running
+or
+.B dead
+to its
+.BR appstatus .
+Only a file under
+.B /dis/wm
+or
+.B /dis/xenith
+is loaded.
+The app is an ordinary
+.IR wm (1)
+client: each activity has a window server of its own
+.RI ( wmsrv (2)):
+activity 0's is
+.B /chan/wmctl
+itself, and activity
+.IR n 's
+is posted as
+.BI /chan/wmctl. n
+and bound over
+.B /chan/wmctl
+in its apps' name space, so a program written for
+.I wm
+runs unchanged, sized to the zone.
+An app runs in a process group of its own, in the user's name space
+(not an agent's).
+Its tab goes when it exits;
+.B "kill id="
+on the activity's
+.B presentation/ctl
+ends it, and closing an activity asks each of its apps to exit and
+after three seconds kills what is left.
+.PP
+Each activity's windows are also served, read-only, at
+.BI /mnt/wsys/ n
+.RI ( wmsrv (2));
+an app of an activity other than 0 does not see them.
+.SS "New tasks
+On
+.BI newtask " id"
+.I lucifer
+writes
+.BI provision " id"
+with the current tool server's paths to
+.BR /mnt/toolctl/ctl ,
+which starts a tool server and a
+.I lucibridge
+for the new activity, and makes it current.
+.SS "Layouts
+On a desktop the zones are columns.
+With
+.B $infmobile
+set to 1 (as
+.B /lib/lucifer/boot-mobile.sh
+sets it for a phone) they are an accordion, one zone open at a time
+under its title bar; with
+.B $inftablet
+also 1 the columns are used when the screen is wider than it is tall.
+Unless
+.B $osk
+is
+.BR off ,
+.IR wm-osk (1)
+is started as the keyboard on the screen, in a strip along the bottom,
+and its files mounted at
+.BR /mnt/osk .
+The colours are the theme's
+.RB ( /lib/lucifer/theme )
+and follow a change of theme at once.
+.SH EXAMPLES
+A session with no login screen, as the tests boot it with no display:
+.IP
+.EX
+SDL_VIDEODRIVER=dummy emu -c1 -g1024x768 -r$ROOT sh -l -c \e
+	'skiplogon=1; run /lib/lucifer/boot.sh'
+.EE
+.PP
+Open a clock in the current session's presentation zone:
+.IP
+.EX
+p=/mnt/ui/activity/0/presentation
+echo 'create id=clock type=app dis=/dis/wm/clock.dis label=Clock' > $p/ctl
+echo 'center id=clock' > $p/ctl
+.EE
+.PP
+Show a file there, by its kind:
+.IP
+.EX
+plumb /usr/inferno/notes.md
+.EE
+.SH FILES
+.TF /lib/lucifer/boot.sh
+.TP
+.B /mnt/ui
+the interface's state,
+.IR luciuisrv (4).
+.TP
+.B /lib/lucifer/boot.sh
+starts the session.
+.TP
+.B /lib/lucifer/theme
+the themes.
+.TP
+.B /lib/lucifer/plumbing
+the session's default plumbing rules.
+.TP
+.B /dis/luciconv.dis
+.TP
+.B /dis/lucictx.dis
+.TP
+.B /dis/lucipres.dis
+the zones.
+.SH SOURCE
+.B /appl/cmd/lucifer.b
+.br
+.B /appl/cmd/luciconv.b
+.br
+.B /appl/cmd/lucictx.b
+.br
+.B /appl/cmd/lucipres.b
+.br
+.B /appl/wm/presrender.b
+.SH SEE ALSO
+.IR luciuisrv (4),
+.IR lucibridge (8),
+.IR tools9p (8),
+.IR wm (1),
+.IR wm-osk (1),
+.IR logon (1),
+.IR plumb (1),
+.IR wmsrv (2)
+.SH BUGS
+.I Luciconv
+and
+.I lucictx
+are in
+.B /dis
+beside the commands but cannot be run from a shell;
+.I lucipres
+is written as a window-manager client but is run only by
+.IR lucifer .
+.PP
+An app started from an artifact is not confined, whoever made the
+artifact; see
+.IR luciuisrv (4).

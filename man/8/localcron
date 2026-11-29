@@ -1,0 +1,131 @@
+.TH LOCALCRON 8
+.SH NAME
+localcron \- run the user's commands at set times of day (cron)
+.SH SYNOPSIS
+.B localcron
+[
+.B -d
+]
+.B &
+.SH DESCRIPTION
+.I Localcron
+runs commands at the times a table gives for them.
+The table is the file
+.BI /cron/ user /cron\fR,
+.I user
+being the name read from
+.BR /dev/user ;
+it serves that one user, on this machine.
+It does not return: start it in the background.
+.PP
+Each line of the table is a job:
+.IP
+.I "minute hour day month weekday host command"
+.PP
+The first five fields say when: minutes 0 to 59, hours 0 to 23, days of
+the month 1 to 31, months 1 to 12, and days of the week 0 to 6, 0 being
+Sunday.
+Each is
+.B *
+(any), a number, a range
+.IB a - b \fR,
+or several of those with commas between and no blanks.
+The times are local time.
+.I Host
+must be the word
+.BR local :
+a job for any other host is read and never run.
+.I Command
+is the rest of the line, run as
+.B sh -c
+.I command
+in a process group of its own, with a copy of
+.IR localcron 's
+name space and its standard input, output and error.
+A line beginning with
+.B #
+is a comment.
+A line whose times do not parse is left out, silently.
+.PP
+Time is kept in slots of two minutes.
+A job runs once in each slot its fields match, so minute 0 and minute 1
+are the same time, and the command starts within two minutes of the
+minute named.
+On starting,
+.I localcron
+runs the jobs of the present slot at once.
+If it falls behind (the machine was stopped), it runs the jobs of
+every slot it passed over, in order, before it waits again.
+.PP
+The table is read again whenever the file has changed, looked at every
+two minutes.
+While there is no file there are no jobs.
+.PP
+With
+.BR -d ,
+.I localcron
+prints the jobs it reads from the table and exits.
+.PP
+.I Localcron
+runs whatever the table says with all its own rights: whoever can write
+the table has them.
+It keeps no log.
+.SH EXAMPLES
+The tree has no
+.BR /cron ;
+bind a directory of one's own there, then check the table and start:
+.IP
+.EX
+mkdir -p $home/cron/$user
+bind $home/cron /cron
+cat > /cron/$user/cron
+# on the hour; at 03:30 on weekdays; every two minutes
+0 * * * * local date >> /tmp/hours
+30 3 * * 1-5 local sh /usr/inferno/lib/nightly
+* * * * * local echo tick > /dev/cons
+.EE
+.PP
+(end the table with control-D), then
+.IP
+.EX
+localcron -d
+localcron &
+.EE
+.PP
+.B "localcron -d"
+prints
+.IP
+.EX
+user inferno
+	job echo tick > /dev/cons on host local
+	job sh /usr/inferno/lib/nightly on host local
+	job date >> /tmp/hours on host local
+.EE
+.SH FILES
+.TF /cron/user/cron
+.TP
+.BI /cron/ user /cron
+the table
+.SH SOURCE
+.B /appl/cmd/localcron.b
+.SH SEE ALSO
+.IR sh (1),
+.IR daytime (2)
+.SH BUGS
+An empty line in the table, or a job with no command after the host,
+stops
+.I localcron
+with an exception.
+.br
+The last line needs its newline: without one its last character is
+lost.
+.br
+The usage message names the program
+.B cron
+and an option
+.B -c
+it does not take.
+.br
+A command's output goes wherever
+.IR localcron 's
+does; it is not mailed or kept.

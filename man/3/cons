@@ -301,7 +301,17 @@ file can be read to return the current Inferno version. Writing the string
 .B reboot
 to it attempts to reboot the system, writing
 .B halt
-attempts to halt the system. Writing
+attempts to halt the system.
+On a native kernel, writing
+.B tryboot
+restarts the machine into the candidate kernel once (see
+.IR boot (3)),
+and
+.B booted
+says the boot is over and releases the boot watchdog
+.RI ( osinit (8)
+writes it).
+Writing
 .B nobroken
 ensures that broken processes have all associated memory freed before
 being destroyed,

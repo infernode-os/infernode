@@ -146,6 +146,7 @@ dis/dbm/list.dis
 dis/dbm/store.dis
 dis/dcr.dis
 dis/dd.dis
+dis/debugfs.dis
 dis/dial.dis
 dis/dict.dis
 dis/dict/adict.dis
@@ -1350,6 +1351,8 @@ dis/tests/listeners_test.dis
 dis/tests/mounts_test.dis
 dis/tests/feed_flush_test.dis
 dis/tests/cnsa_auth_test.dis
+dis/tests/debug_target.dis
+dis/tests/debug_test.dis
 dis/tests/keyring_noresult_test.dis
 dis/tests/keyring_rsapub_test.dis
 dis/tests/file2chan_close_test.dis

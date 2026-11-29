@@ -55,6 +55,40 @@ debugfs
 	ev
 } < /mnt/debug/clone
 
+# a program that breaks: stopped where it broke, looked at, then ended
+{
+	n=`{read}
+	d=/mnt/debug/$n
+	echo start /dis/tests/debug_target.dis die > $d/ctl
+	ev
+	bpid=${index 2 $e}
+	echo cont > $d/ctl
+	ev
+	echo brokenprocs: `{cat $d/procs}
+	{echo $bpid >[1=0]; cat} <> $d/stack | sed 's/^/brokenstack: /'
+	{echo $bpid 0 0 >[1=0]; cat} <> $d/vars | sed 's/^/brokenvars: /'
+	{echo step $bpid > $d/ctl} >[2=1] | sed 's/^/brokenstep: /'
+	if {ftest -e /prog/$bpid/status} {echo brokenheld: yes} {echo brokenheld: no}
+	echo cont > $d/ctl
+	ev
+	sleep 1
+	if {ftest -e /prog/$bpid/status} {echo brokengone: no} {echo brokengone: yes}
+} < /mnt/debug/clone
+
+# a program that exits is let go at once, not kept for the session
+{
+	n=`{read}
+	d=/mnt/debug/$n
+	echo start /dis/tests/debug_target.dis > $d/ctl
+	ev
+	xpid=${index 2 $e}
+	echo cont > $d/ctl
+	ev
+	sleep 1
+	if {ftest -e /prog/$xpid/status} {echo exitgone: no} {echo exitgone: yes}
+	echo sessionstill: `{cat $d/procs}
+} < /mnt/debug/clone
+
 # a session gone: what it started is gone
 {
 	n=`{read}

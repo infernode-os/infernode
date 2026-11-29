@@ -128,6 +128,7 @@ struct Ctlr
 	uchar	*tbuf;
 	int	rxtail;
 	int	txhead;
+	uvlong	txts[Ntx];	/* probe: fastticks each frame was given to the MAC */
 	int	txdone;
 
 	Rendez	rr;
@@ -237,7 +238,18 @@ interrupt(Ureg*, void *arg)
 	if(s & Irxcomp)
 		wakeup(&ctlr->rr);
 	if(s & (Itxcomp|Itxubr)){
+		ulong k0 = ctlr->nirqkick;
+		int i;
+
 		txrestart(ctlr);
+		for(i = 0; i < Ntx; i++)
+			if(ctlr->txts[i] != 0 && (ctlr->tx[i].ctrl & Txused) != 0){
+				uvlong d = probeus(ctlr->txts[i]);
+
+				ctlr->txts[i] = 0;
+				if(d > 20000)
+					notelate("txdone", i, ctlr->nirqkick != k0 ? "irqkick" : "nokick", d);
+			}
 		wakeup(&ctlr->tr);
 	}
 }
@@ -351,6 +363,7 @@ sendproc(void *arg)
 		if(ctlr->txhead == Ntx-1)
 			ctl |= Txwrap;
 		coherence();
+		ctlr->txts[ctlr->txhead] = fastticks(nil);
 		d->ctrl = ctl;		/* clears Txused: it is the MAC's */
 		coherence();
 		GEM(Ncr) |= Tstart;

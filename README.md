@@ -1,34 +1,34 @@
 # InferNode analytics
 
-Snapshot captured `2026-11-28T11:56:54+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
+Snapshot captured `2026-11-29T12:28:29+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
 
 ## Engagement
 
 | Metric | Current | Δ 7d | Δ 30d |
 |---|---:|---:|---:|
-| Stars | 49 | +12 | +18 |
+| Stars | 50 | +13 | +18 |
 | Forks | 7 | +1 | +2 |
-| Watchers | 49 | +12 | +18 |
+| Watchers | 50 | +13 | +18 |
 | Subscribers | 4 | +1 | +2 |
 
 ## Issues & pull requests
 
 | State | Issues | PRs |
 |---|---:|---:|
-| Open | 44 | 14 |
-| Merged | — | 1149 |
+| Open | 45 | 14 |
+| Merged | — | 1165 |
 | Closed (unmerged) | 42 | 56 |
 
 ## Release downloads
 
-Lifetime downloads across published releases: **1713** (Δ 7d +298, Δ 30d +714).
+Lifetime downloads across published releases: **1727** (Δ 7d +296, Δ 30d +689).
 
 | Release | Published | Downloads |
 |---|---|---:|
-| `v0.12.1` | 2026-11-25 | 110 |
+| `v0.12.1` | 2026-11-25 | 123 |
 | `v0.12.0` | 2026-11-24 | 143 |
 | `v0.11.0` | 2026-11-19 | 146 |
-| `v0.10.1` | 2026-11-12 | 156 |
+| `v0.10.1` | 2026-11-12 | 157 |
 | `v0.10.0` | 2026-11-09 | 96 |
 | `v0.9.0` | 2026-10-29 | 81 |
 | `v0.8.1` | 2026-10-22 | 86 |
@@ -71,17 +71,17 @@ Lifetime downloads across published releases: **1713** (Δ 7d +298, Δ 30d +714)
 
 ## Traffic (last 14 days)
 
-- Views: **1188** total, **157** unique visitors
-- Clones: **13248** total, **1079** unique cloners
+- Views: **1221** total, **165** unique visitors
+- Clones: **13240** total, **1043** unique cloners
 
 ### Top referrers
 
 | Referrer | Views | Uniques |
 |---|---:|---:|
-| github.com | 96 | 24 |
-| infernode.io | 56 | 38 |
-| theregister.com | 42 | 31 |
-| Google | 13 | 12 |
+| github.com | 92 | 24 |
+| infernode.io | 64 | 42 |
+| theregister.com | 43 | 32 |
+| Google | 15 | 14 |
 | DuckDuckGo | 9 | 5 |
 | forums.raspberrypi.com | 4 | 4 |
 
@@ -89,13 +89,13 @@ Lifetime downloads across published releases: **1713** (Δ 7d +298, Δ 30d +714)
 
 | Path | Views | Uniques |
 |---|---:|---:|
-| `/infernode-os/infernode` | 317 | 116 |
-| `/infernode-os/infernode/pulls` | 266 | 8 |
+| `/infernode-os/infernode` | 330 | 122 |
+| `/infernode-os/infernode/pulls` | 271 | 8 |
 | `/infernode-os/infernode/commits/v0.1` | 34 | 1 |
+| `/infernode-os/infernode/issues` | 31 | 9 |
 | `/infernode-os/infernode/stargazers` | 29 | 1 |
-| `/infernode-os/infernode/issues` | 23 | 10 |
 | `/infernode-os/infernode/releases/tag/v0.12.0` | 23 | 7 |
-| `/infernode-os/infernode/releases/tag/v0.12.1` | 15 | 9 |
-| `/infernode-os/infernode/tree/master` | 14 | 10 |
+| `/infernode-os/infernode/tree/master` | 16 | 11 |
+| `/infernode-os/infernode/releases/tag/v0.12.1` | 16 | 10 |
 | `/infernode-os/infernode/blob/master/docs/XENITH.md` | 13 | 9 |
-| `/infernode-os/infernode/releases/tag/v0.10.1` | 12 | 11 |
+| `/infernode-os/infernode/releases/tag/v0.10.1` | 11 | 10 |

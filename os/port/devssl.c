@@ -381,7 +381,11 @@ ensure(Dstate *s, Block **l, int n)
 		l = &b->next;
 	}
 
+	uvlong te = 0;
+	int loops = 0;
 	while(sofar < n){
+		if(loops++ == 1)
+			te = fastticks(nil);	/* waiting for the rest of a record */
 		bl = devtab[s->c->type]->bread(s->c, Maxdmsg, 0);
 		if(bl == 0)
 			error(Ehungup);
@@ -396,6 +400,8 @@ ensure(Dstate *s, Block **l, int n)
 
 		sofar += i;
 	}
+	if(te != 0 && probeus(te) > 20000)
+		notelate("sslens", up->pid, up->text, probeus(te));
 }
 
 /*

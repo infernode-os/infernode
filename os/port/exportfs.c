@@ -475,6 +475,7 @@ exportproc(void *a)
 		msize = fs->msize;
 		if(msize == 0)
 			msize = MAXRPCDEF;
+		uvlong ta = fastticks(nil), tr;
 		for(n=0;; n++){	/* we don't use smalloc, to avoid memset */
 			q = mallocz(sizeof(*q)+msize, 0);
 			if(q != nil || n > 6000)
@@ -499,11 +500,16 @@ exportproc(void *a)
 			n = -1;
 			break;
 		}
+		if(probeus(ta) > 20000)
+			notelate("exalloc", up->pid, up->text, probeus(ta));
 		memset(q, 0, sizeof(*q));
 		q->buf = (uchar*)q + sizeof(*q);
 		q->bsize = msize;
 
+		tr = fastticks(nil);
 		n = exreadmsg(fs->io, q->buf, msize);	/* TO DO: avoid copy */
+		if(probeus(tr) > 20000)
+			notelate("exread", up->pid, up->text, probeus(tr));
 		if(n <= 0)
 			break;
 		if(convM2S(q->buf, n, &q->in) != n){
@@ -805,6 +811,7 @@ exslave(void *a)
 		 * visible as off of the head queue, so it's always
 		 * findable for flushes and shutdown
 		 */
+		uvlong tw = fastticks(nil);
 		notkilled();
 		q->slave = up;
 		q->busy = 1;	/* fcall in progress: interruptible */
@@ -907,6 +914,8 @@ exslave(void *a)
 		 * might have changed state), unless the export has shut down completely.
 		 * must also reply to each flush in order, and only after the original reply (if sent).
 		 */
+		if(probeus(tw) > 20000)
+			notelate("exwork", up->pid, up->text, probeus(tw));
 		lock(&q->l);
 		notkilled();
 		q->busy = 0;	/* operation complete */

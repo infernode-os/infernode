@@ -3,6 +3,13 @@ implement Wallet9pStripeTest;
 #
 # wallet9p's Stripe payments, when the wallet cannot learn what Stripe did.
 #
+#   - a Stripe payment created a PaymentIntent and never confirmed it
+#     (no customer, no payment method, no confirm): no money moved, and
+#     history said "pay".  Now an account's payments charge its
+#     customer's saved payment method (its secret is
+#     sk_...:cus_...:pm_...), and an account with no one to charge,
+#     or a secret of another shape, is refused up front.
+#
 #   - the Idempotency-Key was made afresh on every execution of a Stripe
 #     payment.  A transport error after the request left the outcome
 #     unknown ("Stripe outcome uncertain"), the proposal was closed as an
@@ -38,8 +45,7 @@ W: con "/mnt/wallet";
 ACCT: con "stripetest";
 AMT: con "5000";
 DESC: con "invoice-4471";
-# "sk_test_" and no key: wallet9p keeps a Stripe key's text as given
-FAKEKEY_HEX: con "736b5f746573745f6e6f6b6579";
+KEYONLY: con "keyonly";
 
 passed := 0;
 failed := 0;
@@ -78,6 +84,18 @@ has(s, sub: string): int
 {
 	return find(s, sub) >= 0;
 }
+
+hex(s: string): string
+{
+	h := "";
+	b := array of byte s;
+	for(i := 0; i < len b; i++)
+		h += sys->sprint("%02x", int b[i]);
+	return h;
+}
+
+# "sk_test_nokey": wallet9p keeps a Stripe secret's text as given
+FAKESECRET: con "sk_test_nokey:cus_test1:pm_test1";
 
 count(s, sub: string): int
 {
@@ -200,7 +218,7 @@ keys(hist: string): list of string
 
 testUncertainRetry(t: ref T)
 {
-	(n, err) := wr(W + "/new", "import stripe base " + ACCT + " " + FAKEKEY_HEX);
+	(n, err) := wr(W + "/new", "import stripe base " + ACCT + " " + hex(FAKESECRET));
 	if(n <= 0)
 		t.fatal("import: " + err);
 	# room for two such payments: the cap is not what stops a second
@@ -256,6 +274,36 @@ testUncertainRetry(t: ref T)
 	wr(W + "/ctl", "deny " + id2);
 }
 
+# a secret of another shape is refused; a key with no one to charge
+# can be kept (for its balance) but cannot pay
+testSecretShape(t: ref T)
+{
+	bad := array[] of {
+		"sk_test_x:cus_1",		# two parts
+		"sk_test_x:pm_1:cus_1",		# out of order
+		"sk_test_x:cus_1:pm_1 user=x",	# a factotum attribute
+		"pk_test_x",			# a publishable key
+		"sk_test_x::pm_1",
+	};
+	for(i := 0; i < len bad; i++) {
+		(n, err) := wr(W + "/new", "import stripe base bad" + string i + " " + hex(bad[i]));
+		t.assert(n <= 0 && has(err, "Stripe secret"), "refused: " + bad[i] + ": " + err);
+		t.assert(!has(rd(W + "/accounts"), "bad" + string i), "and not made: " + bad[i]);
+	}
+
+	(n, err) := wr(W + "/new", "import stripe base " + KEYONLY + " " + hex("sk_test_nokey"));
+	if(n <= 0)
+		t.fatal("a key alone: " + err);
+	fd := sys->open(W + "/" + KEYONLY + "/pay", Sys->ORDWR);
+	if(fd == nil)
+		t.fatal(sys->sprint("open pay: %r"));
+	b := array of byte (AMT + " " + DESC);
+	r := sys->write(fd, b, len b);
+	err = sys->sprint("%r");
+	t.assert(r <= 0 && has(err, "no customer and payment method"), "a key alone cannot pay: " + err);
+	t.assert(!has(rd(W + "/pending"), KEYONLY), "and queues nothing: " + rd(W + "/pending"));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -275,6 +323,7 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:" + err;
 	}
 
+	run("SecretShape", testSecretShape);
 	run("UncertainRetry", testUncertainRetry);
 
 	if(testing->summary(passed, failed, skipped) > 0)

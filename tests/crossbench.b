@@ -87,6 +87,15 @@ implement Crossbench;
 #	Pi 5 sdg (UDP) loopback		 81.7	 752.7		 11.7 MB/s
 #	minipc emu sdg loopback		 98.0	 867.2		 10.7 MB/s
 #	minipc -> Pi 5, LAN, sdg	243.4	1864.0		  4.1 MB/s
+#	Pi 5 hosted (Raspberry Pi OS, emu -c1), the same evening:
+#	Pi 5 emu loopback, plain	 26.9	 407.5		259 MB/s
+#	Pi 5 emu loopback, AES-GCM	 40.0	 491.9		 97 MB/s
+#	minipc -> Pi 5 emu, LAN, plain	167.1	1422.6		 37 MB/s
+#	minipc -> Pi 5 emu, LAN, AES-GCM 192.9	1566.3		 30 MB/s
+#	Pi 5 emu sdg loopback		100.3	 912.2		  9.5 MB/s
+#	minipc -> Pi 5 emu, LAN, sdg	279.1	2019.8		  3.6 MB/s
+#	  (the rest of the hosted Pi 5, and the JIT suites, are in
+#	   docs/arm64-jit/BENCHMARK-arm64-bcm2712.md)
 #	  (ping minipc -> Pi 5 0.21 min, 0.32 avg ms; hephaestus -> Pi 5
 #	   0.74 min, 0.81 avg, and it was busy: its figures are its own)
 #
@@ -96,6 +105,11 @@ implement Crossbench;
 # but an open, read and close costs about eight of them; and one writer
 # with one message in flight is held to the round trip, encrypted or
 # not.
+# The exception is encrypted bulk served by the native kernel, 11 MB/s:
+# the emulator under Linux on the same board serves 30, and both encrypt
+# at 96 on the loopback, so the loss is in the native kernel's path to
+# the wire: its devssl (which writes from the caller; the emulator's
+# queues records to a kproc) or os/ip. Not yet told apart.
 #
 
 include "sys.m";

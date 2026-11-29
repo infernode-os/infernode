@@ -13,6 +13,9 @@ svc: auth, debug, net, registry, rstyx, styx \- start Inferno network services
 [
 .B -A
 ] [
+.B -k
+.I keyfile
+] [
 .I addr
 ]
 .br
@@ -70,9 +73,13 @@ and exports it on
 .BR tcp!*!17020 ),
 authenticated by
 .IR listen (1)
-with this machine's keys.
+with this machine's keys
+.RB ( -k
+names a key file other than the default) and encrypted with AES-256-GCM.
 .B -A
-serves it without authentication, for a network nobody else is on.
+serves it without authentication or encryption, for a network nobody else is on.
+A client that cannot authenticate is refused, and so is one asking for no
+encryption.
 Whoever is served may stop, read and kill any Prog of this machine:
 it is
 .IR prog (3)'s

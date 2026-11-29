@@ -1327,12 +1327,39 @@ probeus(uvlong t0)
 	return fastticks2ns(t - t0) / 1000;
 }
 
+typedef struct Latekind Latekind;
+struct Latekind {
+	char	what[8];
+	ulong	n;
+	uvlong	total, max;
+};
+static Latekind	latekind[16];
+
 void
 notelate(char *what, ulong pid, char *text, uvlong us)
 {
 	Late *l;
+	Latekind *k;
+	int i;
 
 	ilock(&latelk);
+	for(i = 0; i < nelem(latekind); i++){
+		k = &latekind[i];
+		if(k->what[0] == 0)
+			strncpy(k->what, what, sizeof(k->what)-1);
+		if(strcmp(k->what, what) == 0){
+			k->n++;
+			k->total += us;
+			if(us > k->max)
+				k->max = us;
+			break;
+		}
+	}
+	/* a reader waiting for its client is idle, not late: counted, not listed */
+	if(strcmp(what, "exread") == 0 || strcmp(what, "sslhdr") == 0){
+		iunlock(&latelk);
+		return;
+	}
 	l = &lateev[nlate % nelem(lateev)];
 	strncpy(l->what, what, sizeof(l->what)-1);
 	l->what[sizeof(l->what)-1] = 0;
@@ -1573,6 +1600,9 @@ consread(Chan *c, void *buf, long n, vlong offset)
 			ilock(&latelk);
 			first = nlate > nelem(lateev) ? nlate - nelem(lateev) : 0;
 			l += snprint(p+l, READSTR-l, "late %lud\n", nlate);
+			for(k = 0; k < nelem(latekind) && latekind[k].what[0]; k++)
+				l += snprint(p+l, READSTR-l, "latekind %s n %lud total %llud max %llud us\n",
+					latekind[k].what, latekind[k].n, latekind[k].total, latekind[k].max);
 			for(k = first; k < nlate && l < READSTR-128; k++){
 				e = &lateev[k % nelem(lateev)];
 				l += snprint(p+l, READSTR-l, "late %s %lud %s %llud us cpu%d at %lud\n",

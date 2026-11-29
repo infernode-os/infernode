@@ -138,12 +138,12 @@ An export of `#c` mounted outside the benchmark (`crossbench remote` and `crossb
 
 Encrypted bulk over the LAN is 11 MB/s when the native kernel serves and 30 MB/s when Linux serves (7–28 MB/s over later runs). On the loopback the cipher runs at the same 96–97 MB/s on both sides, so the loss isn't in the encryption.
 
-The pauses come from the native RP1 driver (`os/bcm2712/etherrp1.c`) sending frames back to back. The native runs have pauses of 26–476 ms after the board has acknowledged a write, with the 9P reply reaching minipc late, or only when the board's retransmission timer sends it again. Probes in the native kernel (on branch `probe/native-stall`, not merged) show its software handing each reply to IP on time.
-- **Spacing the frames removes the pauses.** A probe that holds each frame until 50 µs after the one before it gave no pause over 2 ms in eight runs, plain and encrypted. In the same kernel without it, encrypted ran 14–22 MB/s with pauses.
-- **The transmitter stops less with spacing.** Without it, the driver found the transmitter stopped with a frame still given to it about 6,700 times a run; with it, none.
-- **The client's timing decides which flow is hit.** With minipc's NAPI deferral turned off (`napi_defer_hard_irqs` and `gro_flush_timeout` 0), encrypted ran without pauses and plain paused instead.
+The pauses are in minipc's receive path, not the board's. The native runs have pauses of 26–476 ms after the board has acknowledged a write, while the 9P reply waits. Probes in the native kernel (on branch `probe/native-stall`, not merged) show its software handing each reply to IP on time and its MAC sending every frame.
+- **The reply was in minipc all along.** Where the board's retransmission timer ended a pause, minipc's capture shows the original reply and the board's resend with one timestamp. The original had sat in minipc's receive ring until the resend's interrupt; a capture's time is when the host takes a frame, not when it arrives. minipc (an RTL8125B on Linux's r8169) counts no missed or bad frames.
+- **Only timing changes it.** With minipc's NAPI deferral turned off (`napi_defer_hard_irqs` and `gro_flush_timeout` 0), encrypted ran without pauses and plain paused instead. A probe on the board holding each frame 50 µs after the one before removed the pauses from both, 30 µs removed most of them, and 5 and 15 µs none.
+- **Another client has none.** With hephaestus as the client, encrypted runs as fast as plain against the native board, and hosted Linux on the Pi does not meet the pauses from minipc.
 
-The 50 µs gap is a diagnostic: it caps bulk at 26–28 MB/s. The fix belongs in how the driver hands a frame to a transmitter that is finishing the one before.
+So the encrypted figure here measures minipc's network card as much as the board.
 
 Plain bulk shows a smaller gap (31 against 37), and that one is the board's: the native RP1 driver (`os/bcm2712/etherrp1.c`) leaves the PHY advertising Energy Efficient Ethernet (`0x0006`), where the Pi 4's driver turns it off. With EEE off, plain bulk ran 37–38 MB/s. Everything else here is a round trip, and those are close: the network decides them.
 

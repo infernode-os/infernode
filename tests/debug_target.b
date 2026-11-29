@@ -19,11 +19,12 @@ Pt: adt
 };
 
 count := 7;
-label := "global";
+label: string;	# set at run time: a string with a constant initialiser has no symbols (sbl.c isvis)
 
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	label = "glo" + string len "ba";
 	n := 42;
 	s := "hello";
 	l := 1 :: 2 :: 3 :: nil;

@@ -13,6 +13,7 @@ extern	char*	hosttype;
 char*	tkfont;	/* for libtk/utils.c */
 int	tkstylus;	/* libinterp/tk.c */
 extern	int	mflag;
+extern	int	SECURE;		/* devprog.c: refuse dbgctl and heap */
 	int	dflag = 0;
 	int vflag;
 	int	vflag;
@@ -59,6 +60,7 @@ usage(void)
 		"\t-7\n"
 		"\t-B\n"
 		"\t-L\n"
+		"\t-D\n"
 		"\t-C<channel string>\n"
 		"\t-S\n");
 
@@ -202,6 +204,9 @@ option(int argc, char *argv[], void (*badusage)(void))
 		break;
 	case 'L':		/* link modules by their type digests only */
 		strictlink = 1;
+		break;
+	case 'D':		/* allow debugging: prog(3)'s dbgctl and heap */
+		SECURE = 0;
 		break;
 	case 'S':
 		tkstylus = 1;

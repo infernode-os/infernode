@@ -5,8 +5,11 @@ implement DebugTest;
 # breakpoint set by source line and reached, the stack with each frame's
 # function and line, locals of each kind read through the heap file, a
 # step into, over and out of a call, globals, the end of the program, and
-# a program that dies. Skipped where the kernel refuses debugging
-# (devprog.c's SECURE). A startprog the kernel refused waited for ever.
+# a program that dies. Needs emu -D (prog(3)'s dbgctl and heap are
+# refused without it) and skips without; turns the JIT off for its
+# target, so it runs under -c0 and -c1. On a 64-bit host debug(2) read
+# the stack at 32-bit columns and addresses into ints, and dis(2)'s src
+# read the type digests as the source path: nothing here worked.
 
 include "sys.m";
 	sys: Sys;
@@ -87,6 +90,30 @@ mark(t: ref T, name: string): int
 	return 0;
 }
 
+# Continue, for at most 5 s: what stopped it ("breakpoint", "exited",
+# "broken: ..."), from the kernel's answer to the write.
+cont(t: ref T, p: ref Prog): string
+{
+	c := chan of string;
+	spawn conter(p, c);
+	tick := chan of int;
+	spawn timer(tick, 5000);
+	alt{
+	e := <-c =>
+		if(str->prefix("child: ", e))
+			e = e[len "child: ":];
+		return e;
+	<-tick =>
+		t.fatal("cont: not stopped in 5 s");
+	}
+	return nil;
+}
+
+conter(p: ref Prog, c: chan of string)
+{
+	c <-= p.cont();
+}
+
 # Wait for the Prog's next debug event, for at most ms.
 event(t: ref T, p: ref Prog, ms: int): string
 {
@@ -161,9 +188,8 @@ breakat(t: ref T, p: ref Prog, name: string)
 	t.asserteq(src.start.line, line, "the breakpoint's pc is on its line");
 	if((err := p.setbpt(m.dis(), pc)) != nil)
 		t.fatal("setbpt: "+err);
-	if((err = p.cont()) != nil)
-		t.fatal("cont: "+err);
-	e := event(t, p, 5000);
+	# a stop is the answer to the write that ran to it
+	e := cont(t, p);
 	t.assertseq(e, "breakpoint", "stopped at the breakpoint");
 	p.delbpt(m.dis(), pc);
 }
@@ -187,6 +213,24 @@ value(t: ref T, vs: array of ref Exp, name: string): (string, ref Exp)
 		names += " "+vs[i].name;
 	t.fatal("no variable "+name+" among"+names);
 	return (nil, nil);
+}
+
+# /dev/jit set to v; what it was. Nil, and nothing done, given nil.
+jit(v: string): string
+{
+	if(v == nil)
+		return nil;
+	fd := sys->open("/dev/jit", Sys->ORDWR);
+	if(fd == nil)
+		return nil;
+	buf := array[16] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	b := array of byte v;
+	if(sys->pwrite(fd, b, len b, big 0) != len b)
+		return nil;
+	return string buf[0:n];
 }
 
 finish(p: ref Prog)
@@ -213,18 +257,18 @@ testLocals(t: ref T)
 	p := start(t, nil);
 	breakat(t, p, "after");
 	s := stack(t, p);
-	vs := s[0].expand();
+	vs := framevars(t, s[0]);
 	t.assert(len vs > 0, "init's frame has variables");
 	(v, nil) := value(t, vs, "n");
 	t.assertseq(v, "42", "int");
 	(v, nil) = value(t, vs, "s");
-	t.assertseq(v, "\"hello\"", "string");
+	t.assertseq(v, "[5] \"hello\"", "string, with its length");
 	(v, nil) = value(t, vs, "b");
 	t.assertseq(v, "1099511627776", "big");
 	(v, nil) = value(t, vs, "r");
 	t.assertseq(v, "2.5", "real");
 	(v, nil) = value(t, vs, "t");
-	t.assertseq(v, "42", "a call's result: sum(42, 0)");
+	t.assertseq(v, "43", "a call's result: sum(42, len args), args being the program's name");
 	e: ref Exp;
 	(v, e) = value(t, vs, "l");
 	t.assert(v != "nil", "list: "+v);
@@ -250,7 +294,7 @@ testLocals(t: ref T)
 	(fv, nil) = value(t, f, "y");
 	t.assertseq(fv, "-4", "adt field y, negative");
 	(fv, nil) = value(t, f, "name");
-	t.assertseq(fv, "\"pt\"", "adt field name");
+	t.assertseq(fv, "[2] \"pt\"", "adt field name");
 	finish(p);
 }
 
@@ -262,8 +306,27 @@ testGlobals(t: ref T)
 	(v, nil) := value(t, vs, "count");
 	t.assertseq(v, "7", "a global int");
 	(v, nil) = value(t, vs, "label");
-	t.assertseq(v, "\"global\"", "a global string");
+	t.assertseq(v, "[4] \"glo2\"", "a global string");
 	finish(p);
+}
+
+# A frame's arguments and locals: it expands to the groups locals, args
+# and module, as deb(1) shows them.
+framevars(t: ref T, f: ref Exp): array of ref Exp
+{
+	g := f.expand();
+	vs: array of ref Exp;
+	for(i := 0; i < len g; i++)
+		if(g[i].name == "locals" || g[i].name == "args"){
+			k := g[i].expand();
+			nv := array[len vs + len k] of ref Exp;
+			nv[0:] = vs;
+			nv[len vs:] = k;
+			vs = nv;
+		}
+	if(vs == nil)
+		t.fatal("a frame with no locals or args");
+	return vs;
 }
 
 # The module's globals, as wm/deb reads them: the frame's module's data.
@@ -284,42 +347,45 @@ testStep(t: ref T)
 {
 	p := start(t, nil);
 	breakat(t, p, "call");
-	# into sum
-	if((err := p.step(Debug->StepStmt)) != nil)
-		t.fatal("step: "+err);
+	# over the call, to the next line
+	if((err := p.step(Debug->StepOver)) != nil)
+		t.fatal("step over: "+err);
 	s := stack(t, p);
-	t.assertseq(s[0].findsym(), "", "symbol found");
+	t.asserteq(line(s[0]), mark(t, "after"), "step over went over the call to the next line");
+	finish(p);
+
+	p = start(t, nil);
+	breakat(t, p, "call");
+	# into sum
+	if((err = p.step(Debug->StepStmt)) != nil)
+		t.fatal("step: "+err);
+	s = stack(t, p);
 	t.asserteq(line(s[0]), mark(t, "sum"), "step went into sum");
-	# out of it, back at the call
+	(v, nil) := value(t, framevars(t, s[0]), "a");
+	t.assertseq(v, "42", "sum's argument");
+	# out of it, back in init: at the call, or past it if the call was
+	# the line's last instruction (as Go's debugger also lands)
 	if((err = p.step(Debug->StepOut)) != nil)
 		t.fatal("step out: "+err);
 	s = stack(t, p);
-	t.asserteq(line(s[0]), mark(t, "call"), "step out returned to the call");
-	# over the rest of the statement, to the next
-	if((err = p.step(Debug->StepOver)) != nil)
-		t.fatal("step over: "+err);
-	s = stack(t, p);
-	t.asserteq(line(s[0]), mark(t, "after"), "step over reached the next line");
+	l := line(s[0]);
+	t.assert(l == mark(t, "call") || l == mark(t, "after"),
+		sys->sprint("step out returned to init (line %d)", l));
+	t.asserteq(len s, 1, "one frame fewer: init alone");
 	finish(p);
 }
 
 testExit(t: ref T)
 {
 	p := start(t, nil);
-	p.cont();
-	e := event(t, p, 5000);
-	for(i := 0; i < 20 && e != "exited" && !str->prefix("broken", e); i++)
-		e = event(t, p, 5000);
+	e := cont(t, p);
 	t.assertseq(e, "exited", "the program ran to its end");
 }
 
 testBroken(t: ref T)
 {
 	p := start(t, "die" :: nil);
-	p.cont();
-	e := event(t, p, 5000);
-	for(i := 0; i < 20 && e != "exited" && !str->prefix("broken", e); i++)
-		e = event(t, p, 5000);
+	e := cont(t, p);
 	t.assert(str->prefix("broken", e), "the program died: "+e);
 	t.assert(str->splitstrl(e, "nil").t1 != nil, "of a nil dereference: "+e);
 	p.kill();
@@ -330,6 +396,10 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	str = load String String->PATH;
 	testing = load Testing Testing->PATH;
+	# Only interpreted code stops, and debug(2) finds the program it
+	# starts by stepping its own spawn: load it and the target with the
+	# JIT off, under -c1 too, and put it back after.
+	was := jit("0");
 	debug = load Debug Debug->PATH;
 	if(testing == nil || str == nil){
 		sys->fprint(sys->fildes(2), "cannot load testing or string: %r\n");
@@ -340,6 +410,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(hd a == "-v")
 			testing->verbose(1);
 	if(debug == nil){
+		jit(was);
 		sys->fprint(sys->fildes(2), "cannot load %s: %r\n", Debug->PATH);
 		raise "fail:cannot load debug";
 	}
@@ -349,6 +420,7 @@ init(nil: ref Draw->Context, args: list of string)
 	# allowed when emu started; say so rather than fail.
 	(p, err) := debug->startprog(TARGET, "/", nil, "debug_target" :: nil);
 	if(p == nil){
+		jit(was);
 		if(str->splitstrl(err, "permission denied").t1 != nil)
 			raise "skip:the kernel refuses debugging here (" + err + ")";
 		sys->fprint(sys->fildes(2), "debug_test: startprog: %s\n", err);
@@ -363,6 +435,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Exit", testExit);
 	run("Broken", testBroken);
 
+	jit(was);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

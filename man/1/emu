@@ -27,6 +27,7 @@ emu \- Inferno emulator (hosted Inferno)
 .RB \-C " channel"
 ]
 .RB [ \-L ]
+.RB [ \-D ]
 [
 .RB \-S
 ]
@@ -183,6 +184,26 @@ to
 (see
 .IR cons (3)),
 which nothing undoes.
+.TP
+.B \-D
+Allow debugging.
+Without it,
+.IR prog (3)'s
+.B dbgctl
+and
+.B heap
+files are refused to everyone, so no program can stop another or read its
+memory, and
+.IR debug (2),
+.IR deb (1)
+and the editors' debuggers cannot work.
+Give it only to an
+.I emu
+started for debugging; it is not a setting for a running system.
+Only interpreted code stops at a breakpoint, so such an
+.I emu
+is usually started with
+.BR \-c0 .
 .TP
 .B \-s
 Specify how the emulator deals with traps reported by the operating system.

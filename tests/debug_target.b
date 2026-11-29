@@ -33,9 +33,20 @@ init(nil: ref Draw->Context, args: list of string)
 	r := 2.5;
 	t := sum(n, len args);	# MARK:call
 	count += t;	# MARK:after
+	if(args != nil && tl args != nil && hd tl args == "spawn"){
+		c := chan of int;
+		spawn worker(c, 5);
+		count += <-c;	# MARK:recv
+	}
 	if(args != nil && tl args != nil && hd tl args == "die")
 		p = nil;
 	sys->print("%d %s %d %d %bd %g %d %s\n", n, s, len l, p.x, b, r, count, label);
+}
+
+worker(c: chan of int, n: int)
+{
+	v := n * 2;	# MARK:worker
+	c <-= v;
 }
 
 sum(a, b: int): int

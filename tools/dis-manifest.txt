@@ -146,6 +146,7 @@ dis/dbm/list.dis
 dis/dbm/store.dis
 dis/dcr.dis
 dis/dd.dis
+dis/debugfs.dis
 dis/dial.dis
 dis/dict.dis
 dis/dict/adict.dis

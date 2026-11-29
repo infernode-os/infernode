@@ -63,6 +63,7 @@ TARG=\
 	cut.dis\
 	crypt.dis\
 	date.dis\
+	debugfs.dis\
 	dbfs.dis\
 	dcr.dis\
 	dd.dis\

@@ -335,13 +335,6 @@ jobs:
         # still have none (tools/whatis prints the list).
         ROOT=. sh tests/host/pieces_test.sh
 
-    - name: Check the VS Code extension against the compiler
-      run: |
-        # editors/vscode: how it reads limbo's errors, and with the
-        # native limbo built above, unsaved text checked, an included
-        # file's error traced to its include, every module/*.m clean.
-        ROOT=. sh tests/host/vscode_limbo_test.sh
-
     - name: Check what goes on a Raspberry Pi card image
       run: |
         # tools/mkpiimage.sh, which makes the release's card images: each

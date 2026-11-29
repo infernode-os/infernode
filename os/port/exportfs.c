@@ -258,6 +258,7 @@ struct Exq
 	uchar*	buf;
 	int	bsize;
 	uvlong	tq;	/* probe: fastticks when it was queued */
+	int	ptssl;	/* probe: over devssl, traced */
 };
 
 struct
@@ -507,7 +508,13 @@ exportproc(void *a)
 		q->bsize = msize;
 
 		tr = fastticks(nil);
+		int isssl = devtab[fs->io->type]->dc == 'D';
+		if(isssl)
+			ptrace(1, 0);
 		n = exreadmsg(fs->io, q->buf, msize);	/* TO DO: avoid copy */
+		if(isssl)
+			ptrace(5, n);
+		q->ptssl = isssl;
 		if(probeus(tr) > 20000)
 			notelate("exread", up->pid, up->text, probeus(tr));
 		if(n <= 0)
@@ -578,6 +585,8 @@ exportproc(void *a)
 		q->next = nil;
 		exq.tail = q;
 		q->tq = fastticks(nil);
+		if(q->ptssl)
+			ptrace(6, q->in.type);
 		unlock(&exq.l);
 		if(exq.qwait.head == nil)
 			kproc("exslave", exslave, nil, 0);
@@ -812,6 +821,8 @@ exslave(void *a)
 		 * findable for flushes and shutdown
 		 */
 		uvlong tw = fastticks(nil);
+		if(q->ptssl)
+			ptrace(7, q->in.type);
 		notkilled();
 		q->slave = up;
 		q->busy = 1;	/* fcall in progress: interruptible */
@@ -984,7 +995,11 @@ exreply(Exq *q, char *who)
 
 	if(!waserror()){
 		uvlong t0 = fastticks(nil), d;
+		if(q->ptssl)
+			ptrace(8, n);
 		devtab[fs->io->type]->write(fs->io, q->buf, n, 0);
+		if(q->ptssl)
+			ptrace(9, n);
 		d = probeus(t0);
 		if(d > 20000)
 			notelate("exreply", up->pid, up->text, d);

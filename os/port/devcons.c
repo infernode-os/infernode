@@ -710,6 +710,7 @@ enum{
 	Quser,
 	Qjit,
 	Qsysstat,
+	Qprobetrace,
 	Qchaos,
 	Qstrictlink,
 };
@@ -742,6 +743,7 @@ static Dirtab consdir[]=
 	"user",		{Quser},	0,	0644,
 	"jit",		{Qjit},	0,	0666,
 	"sysstat",	{Qsysstat},	0,	0444,
+	"probetrace",	{Qprobetrace},	0,	0444,
 	"strictlink",	{Qstrictlink},	0,	0644,
 #ifdef CHAOS
 	"chaos",	{Qchaos},	0,	0664,	/* chaos.c: faults made often */
@@ -1335,6 +1337,62 @@ struct Latekind {
 };
 static Latekind	latekind[16];
 
+typedef struct Ptev Ptev;
+struct Ptev {
+	uvlong	t;
+	ulong	arg;
+	int	code;
+	int	cpu;
+};
+enum { Nptev = 4096 };
+static Ptev	ptev[Nptev];
+static ulong	nptev;
+static Lock	ptlk;
+
+void
+ptrace(int code, ulong arg)
+{
+	Ptev *e;
+
+	ilock(&ptlk);
+	e = &ptev[nptev++ % Nptev];
+	e->t = fastticks(nil);
+	e->code = code;
+	e->arg = arg;
+	e->cpu = m->machno;
+	iunlock(&ptlk);
+}
+
+static long
+ptread(void *buf, long n, vlong offset)
+{
+	char *p;
+	long l, r;
+	ulong k, first, last;
+	Ptev *e;
+
+	p = malloc(Nptev*40);
+	if(p == nil)
+		error(Enomem);
+	l = 0;
+	ilock(&ptlk);
+	last = nptev;
+	first = last > Nptev ? last - Nptev : 0;
+	iunlock(&ptlk);
+	for(k = first; k < last; k++){
+		e = &ptev[k % Nptev];
+		l += snprint(p+l, Nptev*40-l, "%llud %d %lud %d\n", fastticks2ns(e->t)/1000, e->code, e->arg, e->cpu);
+	}
+	if(waserror()){
+		free(p);
+		nexterror();
+	}
+	r = readstr(offset, buf, n, p);
+	poperror();
+	free(p);
+	return r;
+}
+
 void
 notelate(char *what, ulong pid, char *text, uvlong us)
 {
@@ -1582,6 +1640,9 @@ consread(Chan *c, void *buf, long n, vlong offset)
 	 * tell the two apart from outside. osinit reads this twice at
 	 * boot and reports which cores' clocks move.
 	 */
+	case Qprobetrace:
+		return ptread(buf, n, offset);
+
 	case Qsysstat:
 		p = malloc(READSTR);
 		if(p == nil)

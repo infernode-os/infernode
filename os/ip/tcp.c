@@ -2771,6 +2771,8 @@ tcpoutput(Conv *s)
 			ssize = tcb->mss;
 		dsize = ssize;
 		seg.urg = 0;
+		if(dsize != 0 && s->lport == 17472)
+			ptrace(10, dsize | (sent << 16));
 		if(dsize != 0 && sent == 0 && qtdata(s->wq) != 0){
 			uvlong d = probeus(qtdata(s->wq));
 

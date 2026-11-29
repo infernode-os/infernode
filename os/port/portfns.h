@@ -333,6 +333,7 @@ int		readstr(ulong, char*, ulong, char*);
 void		ready(Proc*);
 void		notelate(char*, ulong, char*, uvlong);
 uvlong		qtdata(Queue*);
+void		ptrace(int, ulong);
 uvlong		probeus(uvlong);
 void		renameproguser(char*, char*);
 void		renameuser(char*, char*);

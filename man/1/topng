@@ -31,7 +31,9 @@ is read through the draw device, which then has to be there.
 Neither knows where the picture came from: they are the last link of a
 pipe whose first is whatever makes pictures.
 .SH EXAMPLES
-A still from a camera:
+The first still from a camera (for a later one, which names its
+frame's offset, see
+.IR i420 (1)):
 .IP
 .EX
 read 189420 < /mnt/video/0/frame | i420 410 308 | topng > still.png

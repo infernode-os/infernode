@@ -1,0 +1,161 @@
+.TH TONE 1
+.SH NAME
+tone, audiotone \- play test tones on the audio device
+.SH SYNOPSIS
+.B tone
+[
+.B -d
+.I dev
+] [
+.B -r
+.I rate
+] [
+.B -s
+.I secs
+]
+.B left
+|
+.B right
+|
+.B both
+|
+.B sweep
+|
+.B sequence
+[
+.I hz
+]
+.PP
+.B audiotone
+[
+.B -r
+.I rate
+] [
+.B -c
+.I chans
+] [
+.I file
+]
+.SH DESCRIPTION
+Both write sine tones as 16-bit signed little-endian samples to
+.B /dev/audio
+.RI ( audio (3)),
+for a listener to tell whether sound comes out, and from which side.
+Neither reads anything.
+.PP
+.I Tone
+writes stereo at
+.I rate
+samples a second (default 44100), which it first asks of the device by
+writing
+.B rate
+.I rate
+.B "chans 2 bits 16"
+to
+.IB dev ctl\fR,
+if that file exists.
+The tone is
+.I hz
+Hz (default 440) at about a third of full scale and lasts
+.I secs
+seconds (default 2).
+Its argument says what is played:
+.TP
+.B left
+the tone on the left channel, silence on the right
+.PD 0
+.TP
+.B right
+the tone on the right channel, silence on the left
+.TP
+.B both
+the tone on both channels
+.TP
+.B sweep
+a tone rising from 200 Hz to 2 kHz on both channels
+.TP
+.B sequence
+left, right, both and a sweep of twice the length, with a second or
+two of silence between, again and again until killed
+.PD
+.PP
+.BI -d " dev"
+names a file to write instead of
+.BR /dev/audio .
+.PP
+.I Audiotone
+writes ten pulses of a 1 kHz tone, a quarter of a second on and a
+quarter off, at about a quarter of full scale, the same in each of
+.I chans
+channels (default 2) at
+.I rate
+samples a second (default 44100), to
+.I file
+(default
+.BR /dev/audio ).
+If the file's name ends in
+.B audio
+it first writes the rate, channels,
+.B "bits 16"
+and
+.B "enc pcm"
+to the
+.B audioctl
+beside it.
+When it has written everything it reports the count on its standard
+error and waits five and a half seconds for the device to play it.
+It binds
+.B #A
+after
+.BR /dev .
+.SH EXAMPLES
+Check the wiring of a headphone jack by ear:
+.IP
+.EX
+tone left; tone right; tone -s 4 sweep
+.EE
+.PP
+A second of 1 kHz as raw samples in a file, for a test of something
+that reads sound:
+.IP
+.EX
+tone -d /fd/1 -s 1 both 1000 > /tmp/1k.pcm
+.EE
+.PP
+Pulses through another machine's audio device, mounted on
+.BR /n/voice :
+.IP
+.EX
+audiotone /n/voice/audio
+.EE
+.SH SOURCE
+.B /appl/cmd/tone.b
+.br
+.B /appl/cmd/audiotone.b
+.SH SEE ALSO
+.IR auplay (1),
+.IR audio (3),
+.IR audio (6)
+.SH DIAGNOSTICS
+A device that cannot be opened or written is reported;
+.I tone
+returns
+.B fail:open
+or
+.BR fail:write ,
+.I audiotone
+.BR fail .
+.SH BUGS
+.I Tone
+writes whole buffers of 2756 frames, so a tone runs up to a sixteenth
+of a second (at 44100) past
+.IR secs ;
+.B -d
+does not create its file.
+.PP
+.I Audiotone
+takes its options in any place among its arguments, and ignores a
+.B -r
+or
+.B -c
+that is last.

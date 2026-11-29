@@ -24,12 +24,12 @@ to that theory.
 
 A real service starts with a question this tutorial answers in
 advance: can existing pieces do the job? Most new capabilities
-are a few mounts, binds and commands, not a program; work down
-the ladder in "Compose before you write"
-([DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)) first, and write
-code only for what it shows cannot be composed.
+are a few mounts, binds and commands, not a program; sketch the
+name space the job needs, as "Compose before you write"
+([DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)) says, first, and
+write code only for the line of it that nothing serves.
 
-Honestly applied, that ladder would not produce countfs. A
+Honestly applied, that sketch would not produce countfs. A
 counter in a file is a shell script: `sh-file2chan(1)` serves a
 file from a few lines of `sh`, with the count kept in a variable
 or under `/usr`. countfs exists to teach the conventions a

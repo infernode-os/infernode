@@ -519,11 +519,17 @@ sslbread(Chan *c, long n, ulong offset)
 			sslhangup(s.s);
 		nexterror();
 	}
+	uvlong tp = fastticks(nil);
 	qlock(&s.s->in.q);
+	if(probeus(tp) > 20000)
+		notelate("sslq", up->pid, up->text, probeus(tp));
 
 	if(s.s->processed == 0){
 		/* read in the whole message */
+		tp = fastticks(nil);
 		ensure(s.s, &s.s->unprocessed, 2);
+		if(probeus(tp) > 20000)
+			notelate("sslhdr", up->pid, up->text, probeus(tp));
 
 		consume(&s.s->unprocessed, count, 2);
 		nc.nc += 2;
@@ -531,7 +537,10 @@ sslbread(Chan *c, long n, ulong offset)
 		if((count[0] & 0x80) == 0)
 			error("ssl record with a padded header");
 		len = ((count[0] & 0x7f)<<8) | count[1];
+		tp = fastticks(nil);
 		ensure(s.s, &s.s->unprocessed, len);
+		if(probeus(tp) > 20000)
+			notelate("sslbody", up->pid, up->text, probeus(tp));
 		nc.nc = 0;
 
 		/* put extra on unprocessed queue */
@@ -541,7 +550,11 @@ sslbread(Chan *c, long n, ulong offset)
 			qunlock(&s.s->in.ctlq);
 			nexterror();
 		}
+		tp = fastticks(nil);
 		qlock(&s.s->in.ctlq);
+		if(probeus(tp) > 20000)
+			notelate("sslctl", up->pid, up->text, probeus(tp));
+		tp = fastticks(nil);
 		if(s.s->state != Sclear && s.s->in.mid >= Maxmid)
 			error("ssl: too many records on one key");
 		switch(s.s->state){
@@ -565,6 +578,8 @@ sslbread(Chan *c, long n, ulong offset)
 			break;
 		}
 		s.s->in.mid++;
+		if(probeus(tp) > 20000)
+			notelate("sslopen", up->pid, up->text, probeus(tp));
 		qunlock(&s.s->in.ctlq);
 		poperror();
 	}

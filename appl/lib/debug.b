@@ -135,9 +135,10 @@ startprog(dis, dir: string, ctxt: ref Draw->Context, argv: list of string): (ref
 
 	fd := sys->open("/prog/"+string kid+"/dbgctl", sys->ORDWR);
 	if(fd == nil){
+		err := sprint("can't open debug ctl file: %r");
 		spin.spin = -1;
-		<- end;
-		return (nil, sprint("can't open debug ctl file: %r"));
+		reap(ack, end);
+		return (nil, err);
 	}
 	done := chan of string;
 	spawn stepper(done, fd, spin);
@@ -148,7 +149,8 @@ wait:	for(;;){
 			sys->sleep(0);
 		err := <-done =>
 			if(err != ""){
-				<- end;
+				spin.spin = -1;
+				reap(ack, end);
 				return(nil, err);
 			}
 			break wait;
@@ -175,6 +177,20 @@ wait:	for(;;){
 
 	<- end;
 	return prog(kid);
+}
+
+# Wait for execer to go. It may be offering its pid on ack, which nobody
+# else will take: waiting on end alone, as this did, waited for ever
+# whenever the debug file could not be opened or written (as when the
+# kernel refuses debugging).
+reap(ack, end: chan of int)
+{
+	for(;;) alt{
+	<-ack =>
+		;
+	<-end =>
+		return;
+	}
 }
 
 stepper(done: chan of string, ctl: ref FD, spin: ref Spin)

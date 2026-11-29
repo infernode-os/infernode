@@ -157,6 +157,8 @@ TARG=\
 	jit_ownhandler_test.dis\
 	jit_unload_helper.dis\
 	jit_small_helper.dis\
+	debug_test.dis\
+	debug_target.dis\
 	print_edge_test.dis\
 	math_edge_test.dis\
 	alt_edge_test.dis\
@@ -640,6 +642,7 @@ SYSMODULES=\
 	webget.m\
 	smtp.m\
 	web.m\
+	debug.m\
 
 DISBIN=$ROOT/dis/tests
 

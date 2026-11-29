@@ -1076,15 +1076,19 @@ wmctl(s: string)
 		return;
 	}
 	if(len s > 0 && s[0] == '!'){
-		# the window manager moved us, or the screen changed
+		# the window manager moved us, or the screen changed; or gave
+		# the window it could not when asked (Lucifer makes the strip
+		# only once it has laid out the zones again), so status's
+		# height changes here too
 		if(win.wmctl(s) == nil){
 			img = win.image;
-			if(img != nil && (rowh != computerowh(screenr()))){
+			if(img != nil && (rowh != computerowh(screenr())))
 				place();
-				return;
+			else{
+				geometry();
+				redraw();
 			}
-			geometry();
-			redraw();
+			statuschanged();
 		}
 		return;
 	}

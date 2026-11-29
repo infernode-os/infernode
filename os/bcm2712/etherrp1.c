@@ -139,7 +139,6 @@ struct Ctlr
 	ulong	ntx;
 	ulong	nmdiotimeout;
 	ulong	nkick;		/* transmitter found idle with a frame of ours: TSTART again */
-	ulong	nsendkick;	/* probe: sendproc's TSTART not taken, written again */
 	ulong	nirqkick;	/* the same, from the interrupt that says it stopped */
 };
 
@@ -356,20 +355,6 @@ sendproc(void *arg)
 		coherence();
 		GEM(Ncr) |= Tstart;
 		(void)GEM(Ncr);		/* flush the posted write */
-		{
-			/* probe: did the MAC take it? a TSTART while it is stopping is lost */
-			int k;
-
-			for(k = 0; k < 50; k++){
-				microdelay(1);
-				coherence();
-				if((d->ctrl & Txused) != 0 || (GEM(Tsr) & Tgo) != 0)
-					break;
-				ctlr->nsendkick++;
-				GEM(Ncr) |= Tstart;
-				(void)GEM(Ncr);
-			}
-		}
 		ctlr->txhead = (ctlr->txhead + 1) % Ntx;
 		ctlr->ntx++;
 		edev->nif.outpackets++;
@@ -632,11 +617,11 @@ ifstat(Ether *edev, void *a, long n, ulong off)
 	if(p == nil)
 		error(Enomem);
 	snprint(p, READSTR, "rp1 gem mid %#ux\nintr %lud rx %lud rxbad %lud tx %lud mdiotimeout %lud rxtail %d txhead %d\n"
-		"txkick %lud txirqkick %lud txsendkick %lud tbqp %d\n"
+		"txkick %lud txirqkick %lud tbqp %d\n"
 		"tsr %#ux rsr %#ux isr %#ux ncfgr %#ux dmacfg %#ux\n"
 		"mac txframes %ud txunder %ud rxframes %ud rxfcs %ud rxalign %ud rxover %ud rxres %ud\n",
 		GEM(Mid), ctlr->nintr, ctlr->nrx, ctlr->nrxbad, ctlr->ntx, ctlr->nmdiotimeout, ctlr->rxtail, ctlr->txhead,
-		ctlr->nkick, ctlr->nirqkick, ctlr->nsendkick, (int)((GEM(Tbqp) - (u32int)(uintptr)ctlr->tx) / sizeof(Desc)),
+		ctlr->nkick, ctlr->nirqkick, (int)((GEM(Tbqp) - (u32int)(uintptr)ctlr->tx) / sizeof(Desc)),
 		GEM(Tsr), GEM(0x20), GEM(0x24), GEM(Ncfgr), GEM(Dmacfg),
 		GEM(0x108), GEM(0x134), GEM(0x158), GEM(0x190), GEM(0x194), GEM(0x1A4), GEM(0x1A0));
 	n = readstr(off, a, n, p);

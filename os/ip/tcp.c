@@ -2563,6 +2563,8 @@ reset:
 					bp = packblock(bp);
 					if(bp == nil)
 						panic("tcp packblock");
+					if(s->lport == 17472)
+						ptrace(11, BLEN(bp));
 					qpassnolim(s->rq, bp);
 					bp = nil;
 

@@ -604,6 +604,31 @@ attach(Ether *edev)
 		mdiow(ctlr, Anar, 0x01E1);
 		mdiow(ctlr, Gtcr, 3<<8);
 	}
+	{
+		/*
+		 * probe: Energy Efficient Ethernet. The PHY advertises it
+		 * by default (7.60, reached through 13 and 14); the Pi 4's
+		 * driver turns it off, this one never touched it. Off unless
+		 * the boot word "eee" asks to keep it, so the two can be
+		 * compared.
+		 */
+		int adv;
+
+		mdiow(ctlr, 13, 0x0007);
+		mdiow(ctlr, 14, 0x003C);
+		mdiow(ctlr, 13, 0x4007);
+		adv = mdior(ctlr, 14);
+		if(!cmdlineword("eee")){
+			mdiow(ctlr, 13, 0x0007);
+			mdiow(ctlr, 14, 0x003C);
+			mdiow(ctlr, 13, 0x4007);
+			mdiow(ctlr, 14, 0);
+		}
+		mdiow(ctlr, 13, 0x0007);
+		mdiow(ctlr, 14, 0x003C);
+		mdiow(ctlr, 13, 0x4007);
+		print("#l%d: rp1: eee advertised %#.4ux, now %#.4ux\n", edev->ctlrno, adv, mdior(ctlr, 14));
+	}
 	mdiow(ctlr, Bmcr, 1<<12 | 1<<9);
 
 	GEM(Intmod) = 50;

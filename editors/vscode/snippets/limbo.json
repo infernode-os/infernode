@@ -1,0 +1,129 @@
+{
+	"Command module": {
+		"prefix": "implement",
+		"description": "A command: implement, includes and init",
+		"body": [
+			"implement ${1:${TM_FILENAME_BASE/(.*)/${1:/capitalize}/}};",
+			"",
+			"include \"sys.m\";",
+			"\tsys: Sys;",
+			"include \"draw.m\";",
+			"",
+			"$1: module",
+			"{",
+			"\tinit: fn(nil: ref Draw->Context, args: list of string);",
+			"};",
+			"",
+			"init(nil: ref Draw->Context, args: list of string)",
+			"{",
+			"\tsys = load Sys Sys->PATH;",
+			"\t$0",
+			"}"
+		]
+	},
+	"Load a module": {
+		"prefix": "load",
+		"body": [
+			"${1:mod} = load ${2:Mod} $2->PATH;",
+			"if($1 == nil)",
+			"\traise sys->sprint(\"fail:load $2: %r\");"
+		]
+	},
+	"Spawn": {
+		"prefix": "spawn",
+		"body": ["spawn ${1:worker}(${2});"]
+	},
+	"Alt": {
+		"prefix": "alt",
+		"body": [
+			"alt {",
+			"${1:v} := <-${2:c} =>",
+			"\t$0",
+			"}"
+		]
+	},
+	"For over a list": {
+		"prefix": "forl",
+		"body": [
+			"for(${1:l} := ${2:list}; $1 != nil; $1 = tl $1){",
+			"\t${3:x} := hd $1;",
+			"\t$0",
+			"}"
+		]
+	},
+	"Exception handler": {
+		"prefix": "exception",
+		"body": [
+			"{",
+			"\t$1",
+			"} exception ${2:e} {",
+			"\"${3:fail:*}\" =>",
+			"\t$0",
+			"}"
+		]
+	},
+	"Test file": {
+		"prefix": "test",
+		"description": "A unit test using testing.m (see CLAUDE.md, tests/example_test.b)",
+		"body": [
+			"implement ${1:My}Test;",
+			"",
+			"include \"sys.m\";",
+			"\tsys: Sys;",
+			"include \"draw.m\";",
+			"include \"testing.m\";",
+			"\ttesting: Testing;",
+			"\tT: import testing;",
+			"",
+			"$1Test: module",
+			"{",
+			"\tinit: fn(nil: ref Draw->Context, args: list of string);",
+			"};",
+			"",
+			"SRCFILE: con \"/tests/${TM_FILENAME}\";",
+			"",
+			"passed := 0;",
+			"failed := 0;",
+			"skipped := 0;",
+			"",
+			"run(name: string, testfn: ref fn(t: ref T))",
+			"{",
+			"\tt := testing->newTsrc(name, SRCFILE);",
+			"\t{",
+			"\t\ttestfn(t);",
+			"\t} exception {",
+			"\t\"fail:fatal\" =>",
+			"\t\t;",
+			"\t\"fail:skip\" =>",
+			"\t\t;",
+			"\t* =>",
+			"\t\tt.failed = 1;",
+			"\t}",
+			"\tif(testing->done(t))",
+			"\t\tpassed++;",
+			"\telse if(t.skipped)",
+			"\t\tskipped++;",
+			"\telse",
+			"\t\tfailed++;",
+			"}",
+			"",
+			"test${2:Example}(t: ref T)",
+			"{",
+			"\t$0",
+			"}",
+			"",
+			"init(nil: ref Draw->Context, args: list of string)",
+			"{",
+			"\tsys = load Sys Sys->PATH;",
+			"\ttesting = load Testing Testing->PATH;",
+			"\ttesting->init();",
+			"\tfor(a := args; a != nil; a = tl a)",
+			"\t\tif(hd a == \"-v\")",
+			"\t\t\ttesting->verbose(1);",
+			"\trun(\"$2\", test$2);",
+			"\tif(testing->summary(passed, failed, skipped) > 0)",
+			"\t\traise \"fail:tests failed\";",
+			"}"
+		]
+	}
+}

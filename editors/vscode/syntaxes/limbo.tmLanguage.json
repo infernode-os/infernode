@@ -1,0 +1,406 @@
+{
+	"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+	"name": "Limbo",
+	"scopeName": "source.limbo",
+	"comment": "Limbo, the language of Inferno and InferNode. Keywords and literals follow the native compiler's lexer (limbo/lex.c).",
+	"patterns": [
+		{
+			"include": "#comment"
+		},
+		{
+			"include": "#include"
+		},
+		{
+			"include": "#module-decl"
+		},
+		{
+			"include": "#adt-decl"
+		},
+		{
+			"include": "#function-def"
+		},
+		{
+			"include": "#expression"
+		}
+	],
+	"repository": {
+		"comment": {
+			"match": "(#).*$",
+			"name": "comment.line.number-sign.limbo",
+			"captures": {
+				"1": {
+					"name": "punctuation.definition.comment.limbo"
+				}
+			}
+		},
+		"include": {
+			"match": "\\b(include)\\s*(\"[^\"]*\")",
+			"captures": {
+				"1": {
+					"name": "keyword.control.import.include.limbo"
+				},
+				"2": {
+					"name": "string.quoted.double.include.limbo"
+				}
+			}
+		},
+		"module-decl": {
+			"comment": "Name: module",
+			"match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(module)\\b",
+			"captures": {
+				"1": {
+					"name": "entity.name.type.module.limbo"
+				},
+				"2": {
+					"name": "punctuation.separator.declaration.limbo"
+				},
+				"3": {
+					"name": "storage.type.module.limbo"
+				}
+			}
+		},
+		"adt-decl": {
+			"comment": "Name: adt, Name: type ..., and pick variants Name =>",
+			"patterns": [
+				{
+					"match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(adt)\\b",
+					"captures": {
+						"1": {
+							"name": "entity.name.type.adt.limbo"
+						},
+						"2": {
+							"name": "punctuation.separator.declaration.limbo"
+						},
+						"3": {
+							"name": "storage.type.adt.limbo"
+						}
+					}
+				},
+				{
+					"match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(type)\\b",
+					"captures": {
+						"1": {
+							"name": "entity.name.type.alias.limbo"
+						},
+						"2": {
+							"name": "punctuation.separator.declaration.limbo"
+						},
+						"3": {
+							"name": "storage.type.limbo"
+						}
+					}
+				}
+			]
+		},
+		"function-def": {
+			"comment": "A function's body starts in column 0 by convention: name(…) or Adt.name(…).",
+			"match": "^([A-Za-z_][A-Za-z0-9_]*)(?:(\\.)([A-Za-z_][A-Za-z0-9_]*))?(?=\\s*\\()",
+			"captures": {
+				"1": {
+					"name": "entity.name.function.limbo"
+				},
+				"2": {
+					"name": "punctuation.accessor.limbo"
+				},
+				"3": {
+					"name": "entity.name.function.limbo"
+				}
+			}
+		},
+		"expression": {
+			"patterns": [
+				{
+					"include": "#comment"
+				},
+				{
+					"include": "#string"
+				},
+				{
+					"include": "#raw-string"
+				},
+				{
+					"include": "#char"
+				},
+				{
+					"include": "#number"
+				},
+				{
+					"include": "#keyword"
+				},
+				{
+					"include": "#module-access"
+				},
+				{
+					"include": "#call"
+				},
+				{
+					"include": "#type-name"
+				},
+				{
+					"include": "#operator"
+				},
+				{
+					"include": "#punctuation"
+				}
+			]
+		},
+		"string": {
+			"begin": "\"",
+			"end": "\"|$",
+			"name": "string.quoted.double.limbo",
+			"beginCaptures": {
+				"0": {
+					"name": "punctuation.definition.string.begin.limbo"
+				}
+			},
+			"endCaptures": {
+				"0": {
+					"name": "punctuation.definition.string.end.limbo"
+				}
+			},
+			"patterns": [
+				{
+					"include": "#escape"
+				}
+			]
+		},
+		"raw-string": {
+			"begin": "`",
+			"end": "`",
+			"name": "string.quoted.other.raw.limbo",
+			"beginCaptures": {
+				"0": {
+					"name": "punctuation.definition.string.begin.limbo"
+				}
+			},
+			"endCaptures": {
+				"0": {
+					"name": "punctuation.definition.string.end.limbo"
+				}
+			}
+		},
+		"char": {
+			"match": "(')(\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|\\\\.|[^'\\\\])(')",
+			"name": "string.quoted.single.limbo",
+			"captures": {
+				"1": {
+					"name": "punctuation.definition.string.begin.limbo"
+				},
+				"2": {
+					"patterns": [
+						{
+							"include": "#escape"
+						}
+					]
+				},
+				"3": {
+					"name": "punctuation.definition.string.end.limbo"
+				}
+			}
+		},
+		"escape": {
+			"patterns": [
+				{
+					"match": "\\\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|['\"\\\\abfnrtv0])",
+					"name": "constant.character.escape.limbo"
+				},
+				{
+					"match": "\\\\.",
+					"name": "invalid.illegal.escape.limbo"
+				}
+			]
+		},
+		"number": {
+			"patterns": [
+				{
+					"comment": "Radix constants: 16rFF, 2r1010, 8r777",
+					"match": "\\b[0-9]+[rR][0-9A-Za-z]+(?:\\.[0-9A-Za-z]*)?\\b",
+					"name": "constant.numeric.radix.limbo"
+				},
+				{
+					"match": "(?:\\b[0-9]+\\.[0-9]*|(?<![A-Za-z0-9_])\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\b|\\b[0-9]+[eE][+-]?[0-9]+\\b",
+					"name": "constant.numeric.real.limbo"
+				},
+				{
+					"match": "\\b[0-9]+\\b",
+					"name": "constant.numeric.integer.limbo"
+				}
+			]
+		},
+		"keyword": {
+			"patterns": [
+				{
+					"match": "\\b(if|else|for|while|do|case|alt|break|continue|return|exit|raise|spawn|or|to)\\b",
+					"name": "keyword.control.limbo"
+				},
+				{
+					"match": "\\b(exception|raises)\\b",
+					"name": "keyword.control.exception.limbo"
+				},
+				{
+					"match": "\\b(implement|import|include|load)\\b",
+					"name": "keyword.control.import.limbo"
+				},
+				{
+					"match": "\\b(adt|module|pick|fn|con|type)\\b",
+					"name": "storage.type.limbo"
+				},
+				{
+					"match": "\\b(ref|cyclic|self|dynamic|of)\\b",
+					"name": "storage.modifier.limbo"
+				},
+				{
+					"match": "\\b(array|list|chan|fixed)\\b",
+					"name": "storage.type.constructor.limbo"
+				},
+				{
+					"match": "\\b(int|big|byte|real|string)\\b",
+					"name": "storage.type.primitive.limbo"
+				},
+				{
+					"match": "\\b(hd|tl|len|tagof)\\b",
+					"name": "keyword.operator.word.limbo"
+				},
+				{
+					"match": "\\bnil\\b",
+					"name": "constant.language.nil.limbo"
+				},
+				{
+					"match": "\\biota\\b",
+					"name": "constant.language.iota.limbo"
+				}
+			]
+		},
+		"module-access": {
+			"comment": "sys->print, Draw->Context, Sys->PATH: called, ALL_CAPS (constant by convention), Capitalised (type)",
+			"patterns": [
+				{
+					"match": "(->)\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+					"captures": {
+						"1": {
+							"name": "punctuation.accessor.module.limbo"
+						},
+						"2": {
+							"name": "entity.name.function.member.limbo"
+						}
+					}
+				},
+				{
+					"match": "(->)\\s*([A-Z][A-Z0-9_]+)\\b",
+					"captures": {
+						"1": {
+							"name": "punctuation.accessor.module.limbo"
+						},
+						"2": {
+							"name": "variable.other.constant.limbo"
+						}
+					}
+				},
+				{
+					"match": "(->)\\s*([A-Z][A-Za-z0-9_]*)",
+					"captures": {
+						"1": {
+							"name": "punctuation.accessor.module.limbo"
+						},
+						"2": {
+							"name": "entity.name.type.limbo"
+						}
+					}
+				},
+				{
+					"match": "(->)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+					"captures": {
+						"1": {
+							"name": "punctuation.accessor.module.limbo"
+						},
+						"2": {
+							"name": "variable.other.member.limbo"
+						}
+					}
+				}
+			]
+		},
+		"call": {
+			"match": "\\b([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+			"name": "entity.name.function.call.limbo"
+		},
+		"type-name": {
+			"patterns": [
+				{
+					"comment": "ALL_CAPS names are constants by convention (OREAD, PATH)",
+					"match": "\\b[A-Z][A-Z0-9_]+\\b",
+					"name": "variable.other.constant.limbo"
+				},
+				{
+					"comment": "Capitalised names are modules and adts by convention (Sys, Draw, Context)",
+					"match": "\\b[A-Z][A-Za-z0-9_]*\\b",
+					"name": "entity.name.type.limbo"
+				}
+			]
+		},
+		"operator": {
+			"patterns": [
+				{
+					"match": "<-=?",
+					"name": "keyword.operator.channel.limbo"
+				},
+				{
+					"match": ":=",
+					"name": "keyword.operator.assignment.declaration.limbo"
+				},
+				{
+					"match": "=>",
+					"name": "keyword.operator.arrow.limbo"
+				},
+				{
+					"match": "::",
+					"name": "keyword.operator.cons.limbo"
+				},
+				{
+					"match": "(\\*\\*|<<|>>|[-+*/%&|^])=",
+					"name": "keyword.operator.assignment.compound.limbo"
+				},
+				{
+					"match": "==|!=|<=|>=|<|>",
+					"name": "keyword.operator.comparison.limbo"
+				},
+				{
+					"match": "&&|\\|\\||!",
+					"name": "keyword.operator.logical.limbo"
+				},
+				{
+					"match": "\\+\\+|--",
+					"name": "keyword.operator.increment.limbo"
+				},
+				{
+					"match": "\\*\\*|<<|>>|[-+*/%&|^~]",
+					"name": "keyword.operator.arithmetic.limbo"
+				},
+				{
+					"match": "=",
+					"name": "keyword.operator.assignment.limbo"
+				}
+			]
+		},
+		"punctuation": {
+			"patterns": [
+				{
+					"match": ";",
+					"name": "punctuation.terminator.statement.limbo"
+				},
+				{
+					"match": ",",
+					"name": "punctuation.separator.comma.limbo"
+				},
+				{
+					"match": ":",
+					"name": "punctuation.separator.declaration.limbo"
+				},
+				{
+					"match": "\\.",
+					"name": "punctuation.accessor.limbo"
+				}
+			]
+		}
+	}
+}

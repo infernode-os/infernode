@@ -1,0 +1,197 @@
+{
+	"name": "limbo",
+	"displayName": "Limbo (InferNode)",
+	"description": "Limbo language support for Inferno® and InferNode: highlighting, snippets, and errors from the native compiler as you type. From the InferNode project (infernode.io).",
+	"version": "0.1.0",
+	"publisher": "infernode",
+	"author": {
+		"name": "The InferNode project",
+		"url": "https://infernode.io"
+	},
+	"license": "MIT",
+	"homepage": "https://infernode.io",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/infernode-os/infernode.git",
+		"directory": "editors/vscode"
+	},
+	"bugs": {
+		"url": "https://github.com/infernode-os/infernode/issues"
+	},
+	"icon": "icon.png",
+	"galleryBanner": {
+		"color": "#000000",
+		"theme": "dark"
+	},
+	"engines": {
+		"vscode": "^1.75.0"
+	},
+	"categories": [
+		"Programming Languages",
+		"Snippets",
+		"Linters"
+	],
+	"keywords": [
+		"limbo",
+		"inferno",
+		"infernode",
+		"plan 9",
+		"dis"
+	],
+	"main": "./src/extension.js",
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"contributes": {
+		"languages": [
+			{
+				"id": "limbo",
+				"aliases": [
+					"Limbo",
+					"limbo"
+				],
+				"extensions": [
+					".b"
+				],
+				"firstLine": "^\\s*implement\\s+[A-Za-z_]\\w*\\s*;",
+				"configuration": "./language-configuration.json"
+			}
+		],
+		"grammars": [
+			{
+				"language": "limbo",
+				"scopeName": "source.limbo",
+				"path": "./syntaxes/limbo.tmLanguage.json"
+			}
+		],
+		"snippets": [
+			{
+				"language": "limbo",
+				"path": "./snippets/limbo.json"
+			}
+		],
+		"commands": [
+			{
+				"command": "limbo.check",
+				"title": "Check File",
+				"category": "Limbo"
+			},
+			{
+				"command": "limbo.compileInstall",
+				"title": "Compile and Install to Module Path",
+				"category": "Limbo"
+			},
+			{
+				"command": "limbo.showOutput",
+				"title": "Show Output",
+				"category": "Limbo"
+			}
+		],
+		"menus": {
+			"commandPalette": [
+				{
+					"command": "limbo.check",
+					"when": "editorLangId == limbo"
+				},
+				{
+					"command": "limbo.compileInstall",
+					"when": "editorLangId == limbo && resourceExtname == .b"
+				}
+			]
+		},
+		"taskDefinitions": [
+			{
+				"type": "limbo",
+				"required": [
+					"command"
+				],
+				"properties": {
+					"command": {
+						"type": "string",
+						"description": "What the task does (install)."
+					},
+					"file": {
+						"type": "string",
+						"description": "The source file, relative to the Inferno root."
+					}
+				}
+			}
+		],
+		"problemMatchers": [
+			{
+				"name": "limbo",
+				"label": "Limbo compiler",
+				"owner": "limbo",
+				"source": "limbo",
+				"fileLocation": [
+					"autoDetect",
+					"${workspaceFolder}"
+				],
+				"pattern": {
+					"regexp": "^([^\\s:][^:]*?|[A-Za-z]:[^:]*?):(\\d+):\\s+(?:(warning):\\s+)?(.*)$",
+					"file": 1,
+					"line": 2,
+					"severity": 3,
+					"message": 4
+				}
+			}
+		],
+		"configuration": {
+			"title": "Limbo",
+			"properties": {
+				"limbo.root": {
+					"type": "string",
+					"default": "",
+					"scope": "resource",
+					"markdownDescription": "The Inferno root: the directory holding `module/sys.m`. Empty: `$ROOT`, else the nearest such directory above the file. `${workspaceFolder}` and `~` are expanded."
+				},
+				"limbo.compilerPath": {
+					"type": "string",
+					"default": "",
+					"scope": "machine-overridable",
+					"markdownDescription": "The native `limbo` compiler. Empty: the one the tree's build made for this host (`MacOSX/arm64/bin/limbo`, `Linux/amd64/bin/limbo`, `Nt/amd64/bin/limbo.exe`, ...), else `limbo` on `PATH`."
+				},
+				"limbo.includePaths": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"scope": "resource",
+					"markdownDescription": "More directories for `include`, searched after the file's own and before the root's `module/`."
+				},
+				"limbo.check": {
+					"type": "string",
+					"enum": [
+						"onType",
+						"onSave",
+						"off"
+					],
+					"enumDescriptions": [
+						"Check as you type (the buffer, not the file on disk), on open and on save.",
+						"Check on open and on save.",
+						"Do not run the compiler."
+					],
+					"default": "onType",
+					"scope": "resource",
+					"description": "When to check Limbo files with the compiler."
+				},
+				"limbo.checkDelay": {
+					"type": "number",
+					"default": 500,
+					"minimum": 0,
+					"description": "Milliseconds after the last keystroke before checking, with limbo.check set to onType."
+				},
+				"limbo.warnings": {
+					"type": "boolean",
+					"default": true,
+					"scope": "resource",
+					"markdownDescription": "Report the compiler's warnings (`limbo -w`)."
+				}
+			}
+		}
+	},
+	"scripts": {
+		"test": "node --test test/*.test.js"
+	}
+}

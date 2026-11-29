@@ -330,12 +330,11 @@ txkick(Ctlr *ctlr, volatile Desc *d)
 }
 
 /*
- * probe: the boot word "txgap" holds each frame until Txgapus have
+ * probe: the boot word "txgap" (or "txgapN", N us) holds each frame until 50 us have
  * passed since the one before it was given to the MAC, to learn
  * whether replies lost on the LAN are frames sent back to back.
  */
-enum { Txgapus = 50 };
-static int txgap;
+static int txgap;	/* us; 0: none */
 static ulong ntxgap;
 
 static void
@@ -375,9 +374,9 @@ sendproc(void *arg)
 		if(txgap){
 			static uvlong last;
 
-			if(last != 0 && probeus(last) < Txgapus){
+			if(last != 0 && probeus(last) < txgap){
 				ntxgap++;
-				while(probeus(last) < Txgapus)
+				while(probeus(last) < txgap)
 					;
 			}
 			last = fastticks(nil);
@@ -637,8 +636,19 @@ attach(Ether *edev)
 		mdiow(ctlr, 14, 0x003C);
 		mdiow(ctlr, 13, 0x4007);
 		adv = mdior(ctlr, 14);
-		txgap = cmdlineword("txgap");
-		print("#l%d: rp1: txgap %d\n", edev->ctlrno, txgap ? Txgapus : 0);
+		{
+			static int gaps[] = { 2, 5, 10, 15, 20, 30, 50 };
+			char w[16];
+			int g;
+
+			txgap = cmdlineword("txgap") ? 50 : 0;
+			for(g = 0; g < nelem(gaps); g++){
+				snprint(w, sizeof w, "txgap%d", gaps[g]);
+				if(cmdlineword(w))
+					txgap = gaps[g];
+			}
+		}
+		print("#l%d: rp1: txgap %d\n", edev->ctlrno, txgap);
 		if(!cmdlineword("eee")){
 			mdiow(ctlr, 13, 0x0007);
 			mdiow(ctlr, 14, 0x003C);

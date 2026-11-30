@@ -9,6 +9,8 @@
 | **ARM64 macOS** | Apple M4 | 10 (4P+6E) | 32 GB | macOS 15.4 (Darwin 24.6.0) |
 | **ARM64 Linux** | ARM Cortex-A78AE | 12 | 64 GB | Linux 5.15.148-tegra (Jetson AGX Orin) |
 | **ARM64 bare metal** | ARM Cortex-A53, 1.4 GHz | 4 | 1 GB | InferNode native kernel, no host OS (Raspberry Pi 3B+) |
+| **ARM64 bare metal, Pi 5** | ARM Cortex-A76, 2.4 GHz | 4 | 8 GB | InferNode native kernel, no host OS (Raspberry Pi 5) |
+| **ARM64 Linux, Pi 5** | ARM Cortex-A76, 2.4 GHz | 4 | 8 GB | Raspberry Pi OS, Debian 13.7, Linux 6.18.50+rpt-rpi-2712 (the same board) |
 
 ## JIT Compiler Performance
 
@@ -25,6 +27,8 @@ Two benchmark suites measure JIT speedup: **v1** (6 compute-intensive benchmarks
 | ARM64 macOS | 16,697 ms | 1,735 ms | **9.6x** | 1,086 ms | 413 ms | **2.6x** |
 | ARM64 Linux | 38,320 ms | 4,615 ms | **8.3x** | 2,743 ms | 938 ms | **2.9x** |
 | ARM64 bare metal | 273,572 ms | 37,816 ms | **7.2x** | 17,752 ms | 2,607 ms | **6.8x** |
+| ARM64 bare metal, Pi 5 | 41,791 ms | 5,884 ms | **7.1x** | 3,256 ms | 582 ms | **5.6x** |
+| ARM64 Linux, Pi 5 | 41,671 ms | 5,650 ms | **7.4x** | 2,867 ms | 461 ms | **6.2x** |
 
 The AMD64 JIT achieves the highest speedup ratios (14.2x on v1) due to efficient x86-64 instruction encoding for the Dis VM's register-based bytecode. AMD64 Windows matches Linux within 3% on JIT absolute performance (1,437 ms vs 1,500 ms on v1) despite different ABIs and W^X mechanisms, confirming the Windows x64 ABI adaptation (callee-saved RSI/RDI, shadow space) introduces no measurable overhead. In absolute terms, AMD64 and Apple M4 JIT performance are comparable (~1,500 ms vs 1,735 ms on v1) despite different architectures. The Jetson Cortex-A78AE is roughly 2.5x slower in absolute terms but achieves similar JIT-over-interpreter ratios, confirming the ARM64 JIT generates efficient code on both microarchitectures.
 

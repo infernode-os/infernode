@@ -3,8 +3,9 @@
 ## Platform
 - **Hardware:** Raspberry Pi 5 Model B Rev 1.0 (BCM2712), 8 GB RAM
 - **CPU:** ARM Cortex-A76, 4 cores at 2.4 GHz (out of order)
-- **Native:** InferNode's own kernel (`os/bcm2712`, kernel sha1 `f3a37b36`), the Dis VM in the kernel, no host OS. The firmware starts the cores at 1.5 GHz and `boardclock` (`os/bcm/board.c`) asks it for the maximum at boot: the console says `mbox: ARM clock 1500 MHz, max 2400, now 2400 MHz`.
+- **Native:** InferNode's own kernel (`os/bcm2712`), the Dis VM in the kernel, no host OS. The tables are from a kernel whose boot banner gave sha1 `f3a37b36` and whose commit was not recorded; a kernel built from master at `dd6436e73` (sha1 `b19198bc`) gave the same JIT figures (v1 5,867 ms, v2 579 ms). The firmware starts the cores at 1.5 GHz and `boardclock` (`os/bcm/board.c`) asks it for the maximum at boot: the console says `mbox: ARM clock 1500 MHz, max 2400, now 2400 MHz`.
 - **Hosted:** the emulator (`emu/Linux/o.emu`, headless, built on the board with its gcc 14.2.0 from master at `778c23137`) under Raspberry Pi OS (Debian 13 trixie, kernel `6.18.50+rpt-rpi-2712`, firmware 2026/09/25) from a second SD card. Its cpufreq governor is `ondemand`, which runs the cores at the same 2.4 GHz under load. The board stayed between 45 and 51 °C with `get_throttled` 0 throughout.
+- **Versions:** see [Versions](#versions) below.
 - **Date:** 2026-11-29, native in the morning and hosted the same evening, on the same board, wired to the same switch.
 
 The same two suites and protocol as the [Raspberry Pi 3B+](BENCHMARK-arm64-bcm2837.md) and [Pi 4B](BENCHMARK-arm64-bcm2711.md):
@@ -135,16 +136,34 @@ An export of `#c` mounted outside the benchmark (`crossbench remote` and `crossb
 | minipc -> Pi 5, LAN, sdg | 243 | 1,864 | 4.1 | 279 | 2,020 | 3.6 |
 | plumber, a message there and back | 52.9 | | | 65.0 | | |
 
-Encrypted bulk over the LAN is 11 MB/s when the native kernel serves and 30 MB/s when Linux serves. The Limbo and the client are the same in both. On the loopback the cipher runs at the same 96–97 MB/s on both sides, so the loss isn't in the encryption. It's in the native kernel's way to a real link. That's one of two things, and these runs don't tell them apart:
-- **its devssl:** `os/port/devssl.c` encrypts and writes each record from the caller, where the emulator's `emu/port/devssl.c` queues records to a writer kproc;
-- **its TCP:** `os/ip`.
+Encrypted bulk over the LAN is 11 MB/s when the native kernel serves and 30 MB/s when Linux serves (7–28 MB/s over later runs). On the loopback the cipher runs at the same 96–97 MB/s on both sides, so the loss isn't in the encryption.
 
-Plain bulk shows a smaller gap of the same kind (31 against 37). Everything else here is a round trip, and those are close: the network decides them.
+The pauses are in minipc's receive path, not the board's. The native runs have pauses of 26–476 ms after the board has acknowledged a write, while the 9P reply waits. Probes in the native kernel (on branch `probe/native-stall`, not merged) show its software handing each reply to IP on time and its MAC sending every frame.
+- **The reply was in minipc all along.** Where the board's retransmission timer ended a pause, minipc's capture shows the original reply and the board's resend with one timestamp. The original had sat in minipc's receive ring until the resend's interrupt; a capture's time is when the host takes a frame, not when it arrives. minipc (an RTL8125B on Linux's r8169) counts no missed or bad frames.
+- **Only timing changes it.** With minipc's NAPI deferral turned off (`napi_defer_hard_irqs` and `gro_flush_timeout` 0), encrypted ran without pauses and plain paused instead. A probe on the board holding each frame 50 µs after the one before removed the pauses from both, 30 µs removed most of them, and 5 and 15 µs none.
+- **Another client has none.** With hephaestus as the client, encrypted runs as fast as plain against the native board, and hosted Linux on the Pi does not meet the pauses from minipc.
+
+So the encrypted figure here measures minipc's network card as much as the board.
+
+Plain bulk shows a smaller gap (31 against 37), and that one is the board's: the native RP1 driver (`os/bcm2712/etherrp1.c`) leaves the PHY advertising Energy Efficient Ethernet (`0x0006`), where the Pi 4's driver turns it off. With EEE off, plain bulk ran 37–38 MB/s. Everything else here is a round trip, and those are close: the network decides them.
+
+### Versions
+
+| | |
+|---|---|
+| Board | Raspberry Pi 5 Model B Rev 1.0, revision `d04170`, 8 GB; Cortex-A76 r4p1 |
+| Firmware and bootloader | `1accd665`, 2026/09/25 |
+| InferNode, native | kernel built from master `dd6436e73` (boot sha1 `b19198bc`) with clang and ld.lld via `tests/host/baremetal_test.sh`; tables from an earlier kernel, sha1 `f3a37b36`, commit unrecorded |
+| InferNode, hosted | master `778c23137` for the tables; reruns at `dd6436e73` kept in `hb-dd6436e73/` |
+| Linux | Raspberry Pi OS (2026-10-06 image), Debian 13.7 trixie; kernel `6.18.50+rpt-rpi-2712` (`#1 SMP PREEMPT Debian 1:6.18.50-1+rpt1`, 2026-09-11); glibc 2.41-12+rpt1+deb13u4; gcc 14.2.0-19; cpufreq governor `ondemand` |
+| Linux card | SanDisk SS08G, 8 GB |
+| LAN client | minipc: AMD Ryzen 7 H 255, RTL8125 2.5 GbE (r8169), hosted emulator under `-c1`; one switch |
 
 ### Provenance
 
 The raw output of every run named here is kept with the bench evidence on hephaestus, in `~/bench/pi5-20261129/`:
-- `jitbench-native-raw.txt` and `crossings-raw.txt`: native.
+- `jitbench-native-raw.txt` and `crossings-raw.txt`: native (`f3a37b36`).
+- `hb-dd6436e73/`: the hosted reruns at master `dd6436e73`.
 - `hosted/`: `j1-c1-{1,2,3}`, `j2-c1-{1,2,3}`, `j1-c0`, `j2-c0`, `local-c1`, `local-c0`, `loop-c1`, `sdg-c1`, `plumb-c1`, `lan-minipc-client`, and `progress`, which holds the temperature and throttle state at each run.
 
 The hosted tree was built on the board with the tree's own `utils/iyacc`, because the image has no `yacc`:

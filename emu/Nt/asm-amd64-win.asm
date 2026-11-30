@@ -64,6 +64,14 @@ FPrestore PROC
 FPrestore ENDP
 
 ;
+; uvlong getrbp(void)  -- diag/win-heap: the caller's RBP, untouched
+;
+getrbp PROC
+	mov rax, rbp
+	ret
+getrbp ENDP
+
+;
 ; uintptr getcallerpc(void *dummy)
 ;
 ; Return the return address of the caller.

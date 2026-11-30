@@ -1285,6 +1285,8 @@ poolcompact(Pool *pool)
 
 #ifdef _WIN32
 extern void osbacktrace(void);
+extern uvlong diagjitret;
+extern void jitwhere(uvlong, char*, int);
 #endif
 static void
 _poolfault(void *v, char *msg, ulong c)
@@ -1297,6 +1299,11 @@ _poolfault(void *v, char *msg, ulong c)
 		vmowner == up ? "self" : "other", ctx, R.PC);
 #ifdef _WIN32
 	osbacktrace();
+	if(diagjitret != 0){
+		char w[256];
+		jitwhere(diagjitret, w, sizeof w);
+		print("macfrp called from %s\n", w);
+	}
 #endif
 	auditmemloc(msg, v);
 	panic("%s %lux (from %lux/%lux)", msg, v, getcallerpc(&v), c);

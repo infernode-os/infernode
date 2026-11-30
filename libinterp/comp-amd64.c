@@ -385,10 +385,49 @@ nilref(void)
 	error(exNilref);
 }
 
+#ifdef _WIN32
+extern uvlong getrbp(void);
+uvlong diagjitret;	/* diag/win-heap: where compiled code called macfrp */
+#endif
+
 static void
 rdestroy(void)
 {
+#ifdef _WIN32
+	uvlong *bp, old;
+
+	old = diagjitret;
+	bp = (uvlong*)getrbp();	/* macfrp's: its caller's return address above it */
+	diagjitret = bp != nil ? bp[1] : 0;
 	destroy(R.s);
+	diagjitret = old;
+#else
+	destroy(R.s);
+#endif
+}
+
+/* diag/win-heap: a native address in compiled code as module and Dis pc */
+void
+jitwhere(uvlong a, char *buf, int n)
+{
+	Module *m;
+	uvlong off;
+	int i;
+
+	snprint(buf, n, "jit %#llux in no module", a);
+	for(m = modules; m != nil; m = m->link){
+		if(!m->compiled || m->prog == nil)
+			continue;
+		if(a < (uvlong)m->prog || a >= (uvlong)m->prog + m->jitsize)
+			continue;
+		off = a - (uvlong)m->prog;
+		i = -1;
+		if(m->pctab != nil)
+			for(i = 0; i < m->nprog && m->pctab[i+1] <= off-1; i++)
+				;
+		snprint(buf, n, "jit %#llux in %s (%s) +%#llux dis pc %d of %d", a, m->name, m->path, off, i, m->nprog);
+		return;
+	}
 }
 
 /*
@@ -3684,6 +3723,12 @@ compile(Module *m, int size, Modlink *ml)
 	m->prog = (Inst*)text;
 	m->jitsize = textsize;
 	m->compiled = 1;
+	/* diag/win-heap: keep the Dis pc to code table */
+	free(m->pctab);
+	m->pctab = malloc((size+1)*sizeof(*m->pctab));
+	if(m->pctab != nil)
+		for(i = 0; i <= size; i++)
+			m->pctab[i] = patch[i];
 
 #ifndef __APPLE__
 	segflush(text, textsize);

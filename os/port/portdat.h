@@ -634,6 +634,16 @@ extern  Ref	noteidalloc;
 extern  Queue	*printq;
 extern	uint	qiomaxatomic;
 extern	char*	statename[];
+
+/* The process table (sched.c), which proc.c and error.c read too. */
+typedef struct Procalloc Procalloc;
+struct Procalloc
+{
+	Lock	l;
+	Proc*	arena;
+	Proc*	free;
+};
+extern	Procalloc	procalloc;
 extern	char*	sysname;
 extern	Talarm	talarm;
 

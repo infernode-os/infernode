@@ -267,6 +267,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Compiling port sources..."
 $portSources = @(
     "alloc.c", "cache.c", "chan.c", "dev.c", "devtab.c", "dial.c",
+    "devaux.c", "eve.c", "kstr.c", "ref.c",
     "dis.c", "discall.c", "env.c", "error.c", "errstr.c",
     "exception.c", "exportfs.c", "inferno.c", "latin1.c",
     "main.c", "parse.c", "pgrp.c", "print.c", "proc.c",

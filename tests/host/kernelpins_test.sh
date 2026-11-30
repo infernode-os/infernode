@@ -67,7 +67,7 @@ if echo "$idle" | grep -q '"wfi' ; then no "idlehands has a wfi: sev will not wa
 elif echo "$idle" | grep -q '"wfe'; then ok "every core idles in wfe"
 else no "idlehands has no wfe"; fi
 
-retry=$(sed -n '/^runproc(void)/,/^}/p' os/port/proc.c | grep -A22 'if(p == 0 || p->mach) {' | grep -v '^[[:space:]]*\*\|/\*')
+retry=$(sed -n '/^runproc(void)/,/^}/p' os/port/sched.c | grep -A22 'if(p == 0 || p->mach) {' | grep -v '^[[:space:]]*\*\|/\*')
 if echo "$retry" | grep -q 'spllo' && echo "$retry" | grep -q 'microdelay'; then ok "runproc's retry lets go, with interrupts on"
 else no "runproc's retry spins on the run queue lock"; fi
 
@@ -118,8 +118,8 @@ for f in os/arm64/clockgt.c os/bcm2837/clock.c; do
 	if [ -n "$t" ] && [ $(echo $a | wc -w) -eq 1 ] && [ "$a" -lt "$t" ]; then ok "$f arms the tick before timerintr's deadline"
 	else no "$f: clockintr must call armtick() once, before timerintr(), or the tick runs late and the clock loses it"; fi
 done
-sec=$(sed -n '/^seconds(void)/,/^}/p' os/port/devcons.c)
-if echo "$sec" | grep -q 'todget' && ! grep -q 'boottime' os/port/devcons.c; then ok "the time of day is the hardware counter's"
+sec=$(sed -n '/^seconds(void)/,/^}/p' os/port/tod.c)
+if echo "$sec" | grep -q 'todget' && ! grep -q 'boottime' os/port/devcons.c os/port/tod.c; then ok "the time of day is the hardware counter's"
 else no "seconds() is not todget()'s: the time of day loses every missed tick"; fi
 if sed -n '/^timerintr(Ureg/,/^}/p' os/port/portclock.c | grep -q 'm->ticks += callhzclock - 1'; then ok "timerintr counts every overdue tick"
 else no "timerintr runs hzclock once however many ticks were due"; fi

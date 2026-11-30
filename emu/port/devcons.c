@@ -401,15 +401,6 @@ hostopen(char *path)
 	qproduce(hostopenq, buf, n);
 }
 
-/*
- *  return true if current user is eve
- */
-int
-iseve(void)
-{
-	return strcmp(eve, up->env->user) == 0;
-}
-
 static Chan*
 consattach(char *spec)
 {

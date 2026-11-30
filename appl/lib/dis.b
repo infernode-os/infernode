@@ -603,31 +603,16 @@ inst2s(o: ref Inst): string
 	return s;
 }
 
-getsb(fd: ref Sys->FD, o: int): (string, int)
-{
-	b := array[1] of byte;
-	buf := array[8192] of byte;
-	p := len buf;
-	for( ; ; o++){
-		sys->seek(fd, big -o, Sys->SEEKEND);
-		if(sys->read(fd, b, 1) != 1)
-			return (nil, 0);
-		if(b[0] == byte 0){
-			if(p < len buf)
-				break;
-		}
-		else if(p > 0)
-			buf[--p] = b[0];
-	}
-	return (string buf[p: ], o);
-}
-
+# The source path a module was compiled from, as loadobj reads it. It
+# was the last string of the file until the type digests came after it
+# (dis(6)); taken from the end, it was digest bytes, and every caller
+# (debug(2), stack(1), the profiler, deb(1)) found no source.
 src(disf: string): string
 {
-	fd := sys->open(disf, sys->OREAD);
-	if(fd == nil)
+	(m, nil) := loadobj(disf);
+	if(m == nil)
 		return nil;
-	(s, nil) := getsb(fd, 1);
+	s := m.srcpath;
 	if(s != nil && s[0] == '/')
 		return s;
 	return nil;

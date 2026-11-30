@@ -1,0 +1,82 @@
+.TH BTBOARDADDR 8
+.SH NAME
+btboardaddr \- give a Raspberry Pi 3's Bluetooth controller an address of its own, made from the board's serial number
+.SH SYNOPSIS
+.B btboardaddr
+[
+.B -m
+.I mnt
+] [
+.B -b
+.I bootargs
+]
+.SH DESCRIPTION
+The Bluetooth controller of a Raspberry Pi 3B+ (a CYW43455) has no
+address of its own: once its patch firmware is loaded it reports the
+patch's default,
+.BR 43:45:c0:00:1f:ac ,
+as every other 3B+ does, and two such boards are one device to
+whatever they pair with.
+.I Btboardaddr
+gives the controller the address Raspberry Pi OS gives it:
+.B b8:27:eb
+followed by the low three bytes of the board's serial number, each
+exclusive-ORed with
+.BR aa .
+.PP
+It reads the controller's address from
+.IB mnt /addr
+.RI ( bt9p (4),
+by default
+.BR /net/bt ).
+Only if that is the patch's default does it change anything: it finds
+the word
+.BI bcm2709.serial=0x hex
+in the kernel's command line
+.RI ( bootargs ,
+by default
+.BR /dev/bootargs ),
+writes
+.BI bdaddr " address"
+to
+.IB mnt /ctl\fR,
+and prints the address the controller then reports.
+A controller with another address (a Pi 4's has its own; one already
+set) is left alone, as is one that reports none yet, and a line says
+which.
+.PP
+The native kernel's
+.IR osinit (8)
+runs it after it has brought the controller up from the card's
+Bluetooth file, unless that file has a
+.B bdaddr
+line of its own.
+.SH EXAMPLES
+What a board with serial number
+.B 0x12345678
+gets:
+.IP
+.EX
+btboardaddr
+btboardaddr: b8:27:eb:9e:fc:d2, from the board's serial (was the patch's default)
+.EE
+.SH SOURCE
+.B /appl/cmd/btboardaddr.b
+.SH SEE ALSO
+.IR bt9p (4),
+.IR boot (3),
+.IR osinit (8)
+.SH DIAGNOSTICS
+The exit status is empty when the address is the board's or was not
+the default;
+.B "no serial"
+when the command line has no serial number to make one from; and
+.B "bdaddr failed"
+when the controller's
+.B ctl
+cannot be opened or refuses the request
+.RI ( bt9p
+takes
+.B bdaddr
+only for a Broadcom or Cypress controller).
+In both cases the reason is printed on standard error.

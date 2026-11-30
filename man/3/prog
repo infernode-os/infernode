@@ -181,6 +181,15 @@ The
 .B dbgctl
 file provides facilities for debugging a process.
 Messages written to the file control the execution of the process.
+It, and the
+.B heap
+file below, are refused to everyone unless
+.I emu
+was started with
+.B -D
+(see
+.IR emu (1)):
+otherwise any program could stop another of its user's, or read its memory.
 .TP 10n
 .BI step " n"
 Step the interpreter for at most

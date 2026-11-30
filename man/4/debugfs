@@ -1,0 +1,243 @@
+.TH DEBUGFS 4
+.SH NAME
+debugfs \- debug(2) served as files: breakpoints, stepping, stacks and variables
+.SH SYNOPSIS
+.B debugfs
+[
+.B -m
+.I mountpoint
+]
+[
+.B -s
+.I secret
+]
+.SH DESCRIPTION
+.I Debugfs
+serves the debugger of
+.IR debug (2)
+as a file tree, by default at
+.BR /mnt/debug .
+Anything that reads and writes files can then debug a Limbo program:
+the shell, a script, a program on another machine that mounts the tree,
+or an editor's debugger (Limbo for VS Code drives it over
+.IR export (4)).
+.PP
+With
+.BI -s " secret"
+the tree is served one level down, at
+.IB mountpoint / secret\fR,
+and the root lists nothing: only a client that knows the name can walk to
+it. An editor that starts
+.I emu
+for a debugging session chooses a secret, exports the mount point on the
+loopback, and so keeps other users of the machine out of the session.
+.PP
+The kernel refuses to debug unless
+.I emu
+was started with
+.B -D
+(see
+.IR emu (1)),
+and only interpreted code stops at a breakpoint: run
+.I debugfs
+in an
+.I emu
+started with
+.BR "-D -c0" .
+A module's symbols (its
+.B .sbl
+file) are looked for beside its source, where
+.IR mk (1)
+leaves them, and then beside its
+.BR .dis ,
+where
+.B limbo -o
+leaves them.
+.SS Files
+.TF clone
+.PD
+.TP
+.B clone
+Opening it makes a session, whose number a read gives.
+The session and everything it started go when no file of it is open.
+.TP
+.IB n /ctl
+Commands, a line each:
+.RS
+.TP
+.BI start " path arg ..."
+Load the module at
+.I path
+and start its
+.B init
+with the arguments (quoted as
+.IR sh (1)
+quotes them), stopped before its first instruction:
+.B event
+gives
+.BI "stopped " "pid " entry\fR.
+Its standard output and error are
+.IR debugfs 's.
+.TP
+.BI attach " pid"
+Debug a Prog that is running, stopping it.
+.TP
+.BI "bpt add " "file line"
+A breakpoint at the first statement on or after
+.I line
+of
+.I file
+(its name in Inferno, as
+.B /appl/cmd/cat.b\fR).
+It is set in every Prog of the session, and in each it spawns.
+A breakpoint in a module not yet loaded waits for its load.
+.TP
+.BI "bpt del " "file line"
+.TP
+.B "bpt clear"
+.TP
+.B cont
+Continue every stopped Prog.
+.TP
+.BI step " pid"
+.PD 0
+.TP
+.BI next " pid"
+.TP
+.BI out " pid"
+.PD
+Step the Prog into the next statement, over it, or out of the function,
+the others staying stopped.
+.TP
+.B stop
+Stop every running Prog.
+.TP
+.B kill
+Kill every Prog started, and let every Prog attached go.
+.RE
+.IP
+When one Prog stops, at a breakpoint or at the end of a step, the others
+are stopped too, and
+.B cont
+continues them all, as Go's debugger does with goroutines.
+A read of
+.B ctl
+gives the breakpoints, a line each:
+.IP
+.EX
+bpt /appl/cmd/cat.b 31 32
+bpt /appl/lib/bufio.b 120 pending
+.EE
+.IP
+(the file, the line asked for, and the line it was set at).
+.TP
+.IB n /event
+Each read waits for an event and gives one line:
+.RS
+.TP
+.BI "stopped " "pid why"
+.I why
+is
+.BR entry ,
+.BR breakpoint ,
+.B step
+or
+.BR pause .
+.TP
+.BI "new " pid
+A Prog of the session spawned another, which is now debugged with it.
+.TP
+.BI "exited " pid
+.TP
+.BI "broken " "pid error"
+The Prog raised an exception nothing caught.
+It is held where it broke, and the others are stopped with it:
+.BR procs ,
+.B stack
+and
+.B vars
+answer for it as for a stopped Prog, but it cannot be stepped.
+.B cont
+or
+.B kill
+ends it
+.RB ( exited ).
+.RE
+.IP
+A Prog that exits is let go at once.
+.TP
+.IB n /procs
+A line for each Prog of the session:
+.IB "pid state file" : "line function"\fR,
+.I state
+being
+.BR running ,
+.BR stopped ,
+.B broken
+or
+.BR exited .
+.TP
+.IB n /stack
+Write a pid; read its frames, the innermost first, a line each, fields
+separated by tabs:
+.IR "frame function file line column module" .
+The first read after a write starts at the answer's beginning, whatever its
+offset, so a shell can write and read on one descriptor:
+.BI "{echo " pid " >[1=0]; cat} <> stack"\fR.
+.TP
+.IB n /vars
+Write
+.I "pid frame"
+and a path of indices; read the children of what they name, a line each,
+fields separated by tabs:
+.IR "index name type more value" .
+A frame's children are the groups
+.BR locals ,
+.B args
+and
+.BR module ;
+.I more
+is 1 when the child has children of its own (an adt, a list cell, an
+array), and the next query adds its index to the path.
+The value is last on its line; a tab or newline in it is written
+.B \et
+or
+.BR \en .
+The Prog must be stopped.
+.SH EXAMPLE
+Debug a command from the shell:
+.IP
+.EX
+emu -D -c0 -r$ROOT sh -l
+; debugfs
+; {
+	n=`{read}
+	echo bpt add /appl/cmd/cat.b 31 > /mnt/debug/$n/ctl
+	echo start /dis/cat.dis /lib/sh/profile > /mnt/debug/$n/ctl
+	read < /mnt/debug/$n/event	# stopped 42 entry
+	echo cont > /mnt/debug/$n/ctl
+	read < /mnt/debug/$n/event	# stopped 42 breakpoint
+	{echo 42 >[1=0]; cat} <> /mnt/debug/$n/stack
+} < /mnt/debug/clone
+.EE
+.PP
+Serve a session to an editor on this machine alone:
+.IP
+.EX
+debugfs -s 6cd51b0f
+listen -A tcp!127.0.0.1!17020 {export /mnt/debug}
+.EE
+.SH SOURCE
+.B /appl/cmd/debugfs.b
+.SH SEE ALSO
+.IR deb (1),
+.IR emu (1),
+.IR debug (2),
+.IR prog (3),
+.IR export (4)
+.SH BUGS
+Compiled code does not stop: run under
+.BR -c0 .
+.br
+A string variable with a constant initialiser has no symbols, and is not
+shown (the compiler's choice).

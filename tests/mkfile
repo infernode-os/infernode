@@ -80,6 +80,7 @@ TARG=\
 	kbdecode_test.dis\
 	osk_accuracy.dis\
 	ninep_bench.dis\
+	crossbench.dis\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
 	export_limits.dis\
@@ -128,6 +129,8 @@ TARG=\
 	icon_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
+	draw_release_test.dis\
+	subfont_free_test.dis\
 	pdfrender.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
@@ -156,6 +159,8 @@ TARG=\
 	jit_ownhandler_test.dis\
 	jit_unload_helper.dis\
 	jit_small_helper.dis\
+	debug_test.dis\
+	debug_target.dis\
 	print_edge_test.dis\
 	math_edge_test.dis\
 	alt_edge_test.dis\
@@ -251,6 +256,7 @@ TARG=\
 	jit_retslice_test.dis\
 	kill_escape_test.dis\
 	jit_small_test.dis\
+	jit_callresched_test.dis\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
@@ -643,6 +649,7 @@ SYSMODULES=\
 	web.m\
 	stripe.m\
 	wallet.m\
+	debug.m\
 
 DISBIN=$ROOT/dis/tests
 

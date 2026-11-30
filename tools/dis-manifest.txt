@@ -146,6 +146,7 @@ dis/dbm/list.dis
 dis/dbm/store.dis
 dis/dcr.dis
 dis/dd.dis
+dis/debugfs.dis
 dis/dial.dis
 dis/dict.dis
 dis/dict/adict.dis
@@ -740,6 +741,8 @@ dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis
+dis/tests/draw_release_test.dis
+dis/tests/subfont_free_test.dis
 dis/tests/edit_test.dis
 dis/tests/editor_test.dis
 dis/tests/env_rclose_test.dis
@@ -796,6 +799,7 @@ dis/tests/jit_retslice_test.dis
 dis/tests/kill_escape_test.dis
 dis/tests/jit_small_helper.dis
 dis/tests/jit_small_test.dis
+dis/tests/jit_callresched_test.dis
 dis/tests/shift_count_test.dis
 dis/tests/jit_unload_helper.dis
 dis/tests/keyring_degenerate_test.dis
@@ -872,6 +876,7 @@ dis/tests/originfs_test.dis
 dis/tests/ninep_bench.dis
 dis/tests/ninep_disconnect_test.dis
 dis/tests/ninep_msize_test.dis
+dis/tests/crossbench.dis
 dis/tests/crypto_bench.dis
 dis/tests/ssl_record_test.dis
 dis/tests/styxservers_hostile_test.dis
@@ -1348,6 +1353,8 @@ dis/tests/listeners_test.dis
 dis/tests/mounts_test.dis
 dis/tests/feed_flush_test.dis
 dis/tests/cnsa_auth_test.dis
+dis/tests/debug_target.dis
+dis/tests/debug_test.dis
 dis/tests/keyring_noresult_test.dis
 dis/tests/keyring_rsapub_test.dis
 dis/tests/file2chan_close_test.dis

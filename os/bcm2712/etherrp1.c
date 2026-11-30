@@ -591,6 +591,16 @@ attach(Ether *edev)
 		mdiow(ctlr, Anar, 0x01E1);
 		mdiow(ctlr, Gtcr, 3<<8);
 	}
+	/*
+	 * Energy Efficient Ethernet off, as the Pi 4's driver has it: the
+	 * BCM54213 advertises it (MMD 7.60, reached through registers 13
+	 * and 14), and its wake from low power cost plain 9P over the LAN
+	 * a fifth of its throughput (31 MB/s against 37-38).
+	 */
+	mdiow(ctlr, 13, 0x0007);
+	mdiow(ctlr, 14, 0x003C);
+	mdiow(ctlr, 13, 0x4007);
+	mdiow(ctlr, 14, 0);
 	mdiow(ctlr, Bmcr, 1<<12 | 1<<9);
 
 	GEM(Intmod) = 50;

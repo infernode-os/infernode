@@ -9,6 +9,8 @@
 | **ARM64 macOS** | Apple M4 | 10 (4P+6E) | 32 GB | macOS 15.4 (Darwin 24.6.0) |
 | **ARM64 Linux** | ARM Cortex-A78AE | 12 | 64 GB | Linux 5.15.148-tegra (Jetson AGX Orin) |
 | **ARM64 bare metal** | ARM Cortex-A53, 1.4 GHz | 4 | 1 GB | InferNode native kernel, no host OS (Raspberry Pi 3B+) |
+| **ARM64 bare metal, Pi 5** | ARM Cortex-A76, 2.4 GHz | 4 | 8 GB | InferNode native kernel, no host OS (Raspberry Pi 5) |
+| **ARM64 Linux, Pi 5** | ARM Cortex-A76, 2.4 GHz | 4 | 8 GB | Raspberry Pi OS, Debian 13.7, Linux 6.18.50+rpt-rpi-2712 (the same board) |
 
 ## JIT Compiler Performance
 
@@ -25,6 +27,8 @@ Two benchmark suites measure JIT speedup: **v1** (6 compute-intensive benchmarks
 | ARM64 macOS | 16,697 ms | 1,735 ms | **9.6x** | 1,086 ms | 413 ms | **2.6x** |
 | ARM64 Linux | 38,320 ms | 4,615 ms | **8.3x** | 2,743 ms | 938 ms | **2.9x** |
 | ARM64 bare metal | 273,572 ms | 37,816 ms | **7.2x** | 17,752 ms | 2,607 ms | **6.8x** |
+| ARM64 bare metal, Pi 5 | 41,791 ms | 5,884 ms | **7.1x** | 3,256 ms | 582 ms | **5.6x** |
+| ARM64 Linux, Pi 5 | 41,671 ms | 5,650 ms | **7.4x** | 2,867 ms | 461 ms | **6.2x** |
 
 The AMD64 JIT achieves the highest speedup ratios (14.2x on v1) due to efficient x86-64 instruction encoding for the Dis VM's register-based bytecode. AMD64 Windows matches Linux within 3% on JIT absolute performance (1,437 ms vs 1,500 ms on v1) despite different ABIs and W^X mechanisms, confirming the Windows x64 ABI adaptation (callee-saved RSI/RDI, shadow space) introduces no measurable overhead. In absolute terms, AMD64 and Apple M4 JIT performance are comparable (~1,500 ms vs 1,735 ms on v1) despite different architectures. The Jetson Cortex-A78AE is roughly 2.5x slower in absolute terms but achieves similar JIT-over-interpreter ratios, confirming the ARM64 JIT generates efficient code on both microarchitectures.
 
@@ -130,6 +134,183 @@ Limbo JIT reaches 69% of unoptimized C throughput on the Jetson — closer to na
 
 **Where Limbo JIT struggles.** Recursive Fibonacci (210 ms JIT vs 9 ms Java) highlights the cost of Dis frame allocation. Each recursive call allocates a new frame, checks module pointers, and validates types. Java's HotSpot inlines these calls; the Dis JIT cannot, because frame layout is determined at compile time by the Limbo compiler, not the JIT.
 
+## What a boundary costs
+
+Composing puts boundaries between pieces: a channel, a pipe, a mount, a
+connection. "When speed decides" in
+[DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md) asks for arithmetic before
+pieces are fused or a composition is given up, and these are the
+figures to do it with.
+
+### On a board: Raspberry Pi 5, native kernel
+
+Microseconds for one round trip (a request and its answer), the least
+of three runs, measured on the board, 2026-11-28. The second column is
+the same crossing between two Dis virtual machines, each on a core of
+its own (`vm(1)`).
+
+| Crossing | Same VM | VM 0 to VM 1 |
+|---|---|---|
+| A Limbo channel | 0.35 | |
+| A system call (a write to `/dev/null`, a read of a kernel device's file) | 2.1 to 2.2 | |
+| Spawn a thread and hear it exit | 3.9 | |
+| A pipe | 15.0 | 22.5 |
+| A `file2chan` read | 11.5 | 11.8 |
+| 9P to a Limbo server (`styxservers`) | 22.3 | 19.0 |
+| 9P to the kernel's `export`, over a pipe | 11.0 | |
+| 9P to `export`, over TCP on the loopback | 20.6 | |
+| 9P to `/tmp` (the memfs server) | 32.3 | |
+| Load a module already loaded | 14.0 | |
+| Load a module nothing else holds | 36.3 | |
+| Run a command | 83.8 | 258.5 (started in VM 1) |
+
+Bulk through a pipe: 0.75 to 1.6 GB/s.
+
+9P to the same board, from itself and from a mini PC on its LAN (the
+mini PC's ping to the board: 0.21 ms at best, 0.32 ms on average):
+
+| | A read | Open, read, close | Bulk write, one writer |
+|---|---|---|---|
+| Pi 5 loopback, plain | 20.8 µs | 217 µs | 278 MB/s |
+| Pi 5 loopback, AES-256-GCM | 26.0 µs | 247 µs | 96 MB/s |
+| Mini PC to Pi 5 over the LAN, plain | 158 µs | 1350 µs | 31 MB/s |
+| Mini PC to Pi 5 over the LAN, AES-256-GCM | 171 µs | 1444 µs | 11 MB/s |
+
+### Hosted: `tools/boundary-bench`
+
+`tools/boundary-bench` moves a file through each kind of boundary in
+one hosted emulator and prints the figures for the machine it runs on.
+One run: a 4-core x86-64 cloud VM, Linux, JIT on, 2026-11-28. 64 MB of
+random bytes; `cat` reads and writes 8K at a time, so the first six
+rows are 8192 messages each.
+
+| Boundary | 64 MB | MB/s | One message more than no boundary |
+|---|---|---|---|
+| None (`cat file > /dev/null`) | 0.44 s | 146 | |
+| One pipe | 0.51 s | 125 | 9 µs |
+| Three pipes | 1.06 s | 60 | 33 µs for each further pipe |
+| 9P, a mount on a pipe (`mount {export dir}`) | 1.01 s | 63 | 70 µs a read and its reply |
+| 9P, TCP on the loopback | 1.00 s | 64 | 69 µs |
+| 9P, TCP on the loopback, AES-256-GCM | 1.41 s | 45 | 119 µs |
+
+A reader that asks for messages as large as the mount allows
+(`tests/ninep_bench.b`), best of three:
+
+| Boundary | Message size | 64 MB | MB/s |
+|---|---|---|---|
+| 9P, TCP loopback | 8K | 0.53 s | 121 |
+| 9P, TCP loopback | 64K | 0.08 s | 762 |
+| 9P, TCP loopback, AES-256-GCM | 8K | 0.89 s | 72 |
+| 9P, TCP loopback, AES-256-GCM | 31K (the most an encrypted mount agrees to) | 0.30 s | 211 |
+
+A turn of a shell loop that starts one command: 0.6 ms. A shell loop
+that does real work for each record, parsing it with the shell's string
+functions: about 3 ms a record (5000 records in 16 s).
+
+### What to take from it
+
+- **There are three prices on one machine, not ten.** Inside a
+  program, a channel is a third of a microsecond. Into the kernel and
+  back is two. Between two processes it is ten to thirty, and it hardly
+  matters how: a pipe, a `file2chan` file, 9P to the kernel or to a
+  Limbo server, over a pipe or over the loopback, in the same virtual
+  machine or on another core. So the choice among a pipe, a file and a
+  file server is not a question of speed. Choose by shape: one reader
+  and one direction, or several readers, control and a late joiner
+  ("Compose in space, in time, and in both").
+- **The question of speed is whether to cross a process at all.** A
+  channel is forty times cheaper than a pipe. Where a path is crossed
+  for every frame or sample, the composition that survives is the one
+  inside a program: modules called, or threads joined by channels,
+  which is Limbo's own pipeline. Spawning a thread is four
+  microseconds.
+- **Serving files costs nothing extra.** A `file2chan` read is cheaper
+  than a pipe's round trip, and a 9P server no dearer. "Serve it as
+  files so others can bind it" is not paid for in speed.
+- **Another core is nearly free for a message.** A pipe is half as dear
+  again across two virtual machines and 9P is no dearer. Starting a
+  command there is three times the price: move work to a core once,
+  not for each item.
+- **A command is 84 microseconds on the board** (0.6 ms a turn of a
+  shell loop hosted, with the shell's own work). A loop that runs a
+  command for each record does ten thousand records a second at the
+  very best, and a few hundred when it parses them in the shell. That
+  is fine for tens of records and wrong for a log.
+- **A link costs eight local round trips.** 158 µs across the LAN
+  against 20.8 on the loopback, and less than a ping: it is the wire
+  and the two stacks, and nothing in 9P will shrink it. What a
+  composition controls is how many round trips it spends.
+- **An open costs ten reads.** Open, read, close is 217 µs where a read
+  is 20.8, and 1.35 ms across the LAN. Hold a file open and read at
+  offsets; a design that has its reader open a file for each item (a
+  file that gives "the newest" at each open) is right for a still and
+  ten times too dear for a stream.
+- **With one request in flight, throughput is the message size over the
+  round trip.** That is why one writer across the LAN gets 31 MB/s on a
+  link that carries four times that. The two repairs are more requests
+  in flight (`parread(2)`) and larger messages; the hosted mount is
+  121 MB/s at 8K and 762 MB/s at 64K.
+- **Encryption is paid by the byte, not by the message.** A small
+  message costs a quarter more encrypted on the loopback and a twelfth
+  more across the LAN, where the link hides it: control files, records
+  and status lose nothing. Bulk is a third of the plain rate, on the
+  loopback and across the LAN alike (278 to 96, 31 to 11 MB/s). A
+  design that must move bulk encrypted on a board should know that
+  before it starts; one that moves records should not think about it.
+- **Do the division for the thing that is periodic.** A 1080p I420
+  frame is 3.1 MB. Through three hosted pipes at 60 MB/s it is 50 ms a
+  frame against 33 ms at 30 frames a second: the piped player cannot
+  work there, known before it is written. A reading a second through
+  the same pipes spends a ten-thousandth of its time on them.
+
+### What a larger message costs
+
+Raising the message size is the cheapest repair for throughput, and it
+is not free.
+
+- **For anything paced, message size is latency.** A message is not
+  sent until it is full, or is sent short and gains nothing. CD sound
+  is 176 KB a second: a 64K message of it is 370 ms old when it
+  arrives, an 8K one 46 ms, and a mixer that must add under 20 ms
+  works in pieces of 1K. A camera's frame is one message's worth of
+  delay whatever is done. Size the message to the delay the consumer
+  can stand, then count what that leaves for throughput.
+- **A large message holds the connection.** 9P gives each request a
+  tag, not a priority: a small request sent behind a 64K one waits for
+  all of it. On a LAN that is half a millisecond. On a link of 1 MB/s
+  it is 64 ms, and a keystroke or a `ctl` write on the same mount
+  waits that long behind a file copy. Where a mount carries both, keep
+  the size down or give the bulk a mount of its own.
+- **Every request in flight holds a buffer of that size, at both
+  ends.** A server may have a thousand outstanding on a connection
+  (`export`'s limit is 1024). At 8K that is 8 MB at worst; at 64K,
+  64 MB, on a board whose kernel pools are a few hundred. More reads in
+  flight and larger messages multiply.
+- **An encrypted mount stops at about 31K**, the record of the
+  transport under it. Asking for more gets that.
+- **On a link that loses packets, a larger message is lost in larger
+  pieces**, and what waits behind it waits for its retransmission.
+
+So: a file or a clip, read as fast as it will go, wants the largest
+size the mount gives. A stream wants the smallest that keeps up. A
+mount that carries control beside bulk wants them apart.
+
+### What it is not
+
+- **Not another machine's numbers.** The Pi 5's rows and the hosted
+  VM's differ by more than neighbouring rows do. Run the tool where the
+  composition will run; what carries is the order of the rows and their
+  ratios.
+- **Not a wide-area link.** The LAN here answers in a fifth of a
+  millisecond. At 20 ms a round trip, every count of round trips above
+  matters a hundred times more, and nothing else matters at all.
+- **Not a substitute for measuring the thing built.** The tables say
+  whether a design is worth building and which repair to try first
+  (fewer round trips, more in flight, a larger message, an encoder
+  beside the feed, one program). Whether the result meets its
+  requirement is found by running it against that requirement, as
+  `tests/host/ninep_bench.sh -f` does for a feed's frames.
+
 ## Methodology
 
 - **Protocol:** Best-of-N reported (N=3 or N=4 depending on suite) for v1/v2/cross-language. System idle during runs.
@@ -148,5 +329,6 @@ Per-platform breakdowns with all individual runs and v2 per-benchmark data:
 - [ARM64 Linux](arm64-jit/BENCHMARK-arm64-Linux.md)
 - [ARM64 bare metal, Raspberry Pi 3B+](arm64-jit/BENCHMARK-arm64-bcm2837.md)
 - [ARM64 bare metal, Raspberry Pi 4B](arm64-jit/BENCHMARK-arm64-bcm2711.md) — 3.6x the 3B+ on jitbench v1 under the JIT, 2.6x on v2
+- [ARM64 bare metal and hosted, Raspberry Pi 5](arm64-jit/BENCHMARK-arm64-bcm2712.md) — the native kernel against the emulator under Raspberry Pi OS on one board: the JIT's straight-line code level, allocation and calls up to 2.75x dearer bare, system calls and pipes 1.3-2.5x cheaper bare, encrypted 9P over the LAN 11 MB/s served bare against 30 hosted
 
 Benchmark source code and runner scripts: `benchmarks/`.

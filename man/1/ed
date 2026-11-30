@@ -1,0 +1,308 @@
+.TH ED 1
+.SH NAME
+ed \- line editor driven by commands: edit a file from a script or a terminal
+.SH SYNOPSIS
+.B ed
+[
+.B -o
+] [
+.B -
+] [
+.I file
+]
+.SH DESCRIPTION
+.I Ed
+is the line editor of Unix and Plan 9.
+It keeps a copy of
+.I file
+in a buffer, reads commands from its standard input and applies them to
+the buffer; nothing changes in the file until a
+.B w
+command.
+It needs no window, so it is the editor for a script: the commands are
+piped in.
+.PP
+The options are, in this order:
+.TP
+.B -o
+Write the buffer to standard output at
+.BR w ,
+and everything
+.I ed
+itself prints to standard error; start in append mode, as though the
+first command were
+.BR a .
+For use as a filter that makes text from typed lines.
+.TP
+.B -
+Do not print the character counts of
+.BR e ,
+.B r
+and
+.BR w ,
+or the
+.B !
+after a shell command, and do not ask for confirmation before
+discarding a changed buffer.
+.PP
+Commands have the form
+.RI [ address
+.RB [ ,
+.IR address ]]
+.IR command ,
+one to a line.
+A line is addressed by its number;
+.B .
+(the current line);
+.B $
+(the last);
+.BI ' x
+(the line marked
+.IR x );
+.BI / regexp /
+(the next line that matches, searching round the end of the buffer);
+.BI ? regexp ?
+(the same, backwards); and any of those followed by
+.BI + n
+or
+.BI - n\fR.
+Two addresses are separated by a comma, or by a semicolon, which sets
+the current line to the first before the second is worked out.
+.PP
+Regular expressions are those of
+.IR regexp (6),
+as in
+.IR grep (1)
+and
+.IR sed (1):
+parentheses group without backslashes.
+.PP
+The commands, with their default addresses, are:
+.TP \w'(1,$)\f5s\fP\fIn\fP\f5/\fP\fIre\fP\f5/\fP\fItext\fP\f5/g\fP\ \ 'u
+.RB (.) a
+Append the lines that follow, up to a line holding only a point, after
+the addressed line.
+.PD 0
+.TP
+.RB (.) b [ +- ][\fIn\fP]
+Browse: print the next (or with
+.BR - ,
+the previous)
+.I n
+lines; the count, 20 at first, is remembered.
+.TP
+.RB (.,.) c
+Change: delete the lines and append text in their place.
+.TP
+.RB (.,.) d
+Delete the lines.
+.TP
+.BI e " file"
+Edit
+.IR file :
+empty the buffer and read the file.
+.B E
+does so without asking when the buffer has changed.
+.TP
+.BI f " file"
+Print the remembered file name, or set it.
+.TP
+.RB (1,$) g/\fIre\fP/\fIcommands\fP
+Run the commands at every line that matches
+.IR re ;
+with no commands, print the lines.
+.TP
+.RB (.) i
+Insert text before the line.
+.TP
+.RB (.,.+1) j
+Join the lines into one.
+.TP
+.RB (.) k \fIx\fP
+Mark the line with the lower-case letter
+.IR x .
+.TP
+.RB (.,.) l
+Print the lines with tabs, backspaces and other non-printing
+characters shown as escapes.
+.TP
+.RB (.,.) m \fIaddress\fP
+Move the lines to after
+.IR address .
+.TP
+.RB (.,.) n
+Print the lines, each with its number and a tab.
+.TP
+.RB (.,.) p
+Print the lines.
+.TP
+.B q
+Quit.
+.B Q
+quits without asking when the buffer has changed.
+.TP
+.RB ($) r " \fIfile\fP"
+Read
+.I file
+into the buffer after the line.
+.TP
+.RB (.,.) s \fIn\fP / \fIre\fP / \fItext\fP /g
+Substitute
+.I text
+for the
+.IR n th
+match of
+.I re
+in each line (default the first), or with
+.B g
+for every match.
+In
+.IR text ,
+.B &
+is the text matched and
+.BI \e d
+the text the
+.IR d th
+parenthesized part matched.
+.TP
+.RB (.,.) t \fIaddress\fP
+Copy the lines to after
+.IR address .
+.TP
+.RB (.) u
+Undo the last substitution, if the line is the one it changed.
+.TP
+.RB (1,$) v/\fIre\fP/\fIcommands\fP
+As
+.BR g ,
+for the lines that do not match.
+.TP
+.RB (1,$) w " \fIfile\fP"
+Write the lines to
+.I file
+(default the remembered name).
+.B W
+appends to the file instead of replacing it.
+.B wq
+writes and quits.
+.TP
+.RB ($) =
+Print the line's number.
+.TP
+.BI ! command
+Run
+.I command
+by
+.IR sh (1).
+.TP
+.RB (.+1) newline
+Print the line.
+.PD
+.PP
+.BR p ,
+.B l
+or
+.B n
+may follow most commands, to print the current line afterwards.
+.PP
+.I Ed
+answers a command it cannot do with
+.BR ? ,
+or
+.BI ? name
+when a file is at fault.
+A
+.B q
+or
+.B e
+that would discard changes is refused once in the same way; given
+again, it is done.
+.SH EXAMPLES
+Change a word throughout a file, and write it back, without a word
+from
+.IR ed :
+.IP
+.EX
+echo '1,$s/colour/color/g
+w
+q' | ed - notes
+.EE
+.PP
+Delete every comment line and append a line at the end:
+.IP
+.EX
+echo 'g/^#/d
+$a
+# end
+\&.
+w' | ed - config
+.EE
+.PP
+Print, with their numbers, the lines that match:
+.IP
+.EX
+echo 'g/TODO/n' | ed - plan.txt
+.EE
+.SH FILES
+.TF /tmp/eNNNNNa
+.TP
+.BI /tmp/e NNNNN a
+the buffer, removed at exit
+.SH SOURCE
+.B /appl/cmd/ed.b
+.SH SEE ALSO
+.IR sed (1),
+.IR edit (1),
+.IR acme (1),
+.IR regexp (6)
+.SH DIAGNOSTICS
+.L ?
+for an error, as above;
+a note that
+.B \en
+was appended when a file read did not end in a newline;
+.L ?TMP
+when the buffer file cannot be made or grows past its limit.
+The exit status is always empty.
+.SH BUGS
+After an error
+.I ed
+skips to the end of its input when that is a file: a script given as
+.B "ed file < script"
+stops at its first mistake, where one piped in carries on.
+.PP
+The buffer holds 16 bits a character.
+A character beyond U+FFFF in a file larger than a few thousand
+characters is damaged when the file is written, and
+.B l
+of a line holding one ends
+.I ed
+with
+.LR "array bounds error" .
+.PP
+A line is at most 4096 characters.
+.PP
+.B u
+restores only the last line changed by the last
+.BR s .
+.PP
+Interrupts are not caught: there is no way to stop a long listing
+short of killing
+.IR ed .
+.PP
+The expressions are not Unix
+.IR ed 's:
+.B \e(
+is a literal parenthesis, and there is no
+.BI \e{ n \e}\fR.
+There are no
+.BR h ,
+.BR H ,
+.BR x ,
+.B z
+or
+.B P
+(prompt) commands, and no
+.B -s
+or
+.BR -p .

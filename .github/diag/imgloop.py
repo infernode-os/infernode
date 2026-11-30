@@ -9,7 +9,7 @@ targs = sys.argv[5] if len(sys.argv) > 5 else ""
 os.makedirs("tmp", exist_ok=True)
 with open("tmp/imgloop.sh", "w", newline="\n") as f:
 	f.write("load std\nfor n in %s {\n\techo ITER $n\n\t/dis/tests/imgload_test.dis %s >[2=1]\n}\necho halt > /dev/sysctl\n" % (" ".join(str(i) for i in range(1, per + 1)), targs))
-CRASH = re.compile(r"panic:|D2B|ACCESS VIOLATION|bad rectangle|faults|DOUBLE OWNER")
+CRASH = re.compile(r"panic:|D2B|ACCESS VIOLATION|bad rectangle|faults|DOUBLE OWNER|STALE TYPE")
 runs = passed = crashes = fails = hangs = 0
 t0 = time.time()
 for r in range(rounds):

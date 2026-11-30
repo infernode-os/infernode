@@ -3299,6 +3299,39 @@ typecom_alloc(int n, ulong *sizep)
 	return p;
 }
 
+#ifdef _WIN32
+/* diag/win-heap: the type code freed lately, to name a block a stale call lands in */
+typedef struct Typefreed Typefreed;
+struct Typefreed
+{
+	uchar*	base;
+	ulong	size;
+	Type*	t;
+	int	np;
+	int	tsize;
+	int	map0;
+};
+static Typefreed typefreed[512];
+static ulong ntypefreed;
+
+void
+typefreedwhere(uvlong a, char *buf, int n)
+{
+	int i;
+	Typefreed *r;
+
+	snprint(buf, n, "%#llux: not freed type code (of %lud freed)", a, ntypefreed);
+	for(i = 0; i < nelem(typefreed); i++){
+		r = &typefreed[i];
+		if(r->base != nil && a >= (uvlong)r->base && a < (uvlong)r->base + r->size){
+			snprint(buf, n, "%#llux: freed type code, block %#p size %lud, type %#p size %d np %d map0 %#ux (%lud freed)",
+				a, r->base, r->size, r->t, r->tsize, r->np, r->map0, ntypefreed);
+			return;
+		}
+	}
+}
+#endif
+
 /*
  * Release a type's compiled initialize/destroy code to the free list,
  * by the size in the header typecom() put in front of it.  Called from
@@ -3315,6 +3348,28 @@ freetypejit(Type *t)
 		return;
 	base = (uchar*)t->initialize - Typejithdr;
 	size = *(ulong*)base;
+#ifdef _WIN32
+	{
+		/* diag/win-heap: poison freed type code with int3, never reuse it */
+		unsigned long old;
+		__declspec(dllimport) int __stdcall VirtualProtect(void*, size_t, unsigned long, unsigned long*);
+		Typefreed *r;
+
+		r = &typefreed[ntypefreed++ % nelem(typefreed)];
+		r->base = base;
+		r->size = size;
+		r->t = t;
+		r->np = t->np;
+		r->tsize = t->size;
+		r->map0 = t->np > 0 ? t->map[0] : 0;
+		VirtualProtect(base, size, PAGE_READWRITE, &old);
+		memset(base + Typejithdr, 0xCC, size - Typejithdr);
+		segflush(base, size);
+		t->initialize = nil;
+		t->destroy = nil;
+		return;
+	}
+#endif
 	f = typefree_nodes;
 	if(f != nil)
 		typefree_nodes = f->next;

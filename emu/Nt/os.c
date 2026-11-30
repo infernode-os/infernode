@@ -400,6 +400,32 @@ TrapHandler(LPEXCEPTION_POINTERS ureg)
 	code = ureg->ExceptionRecord->ExceptionCode;
 	// pc = ureg->ContextRecord->Eip;
 
+#if defined(_AMD64_)
+	/* diag/win-heap: a call into freed (int3-poisoned) type code */
+	if(code == EXCEPTION_BREAKPOINT){
+		extern void typefreedwhere(unsigned long long, char*, int);
+		extern void jitwhere(unsigned long long, char*, int);
+		extern void osbacktrace(void);
+		char w[300], r[300];
+		ULONG_PTR *sp;
+
+		typefreedwhere((unsigned long long)ureg->ContextRecord->Rip - 1, w, sizeof w);
+		print("STALE TYPE CODE: rip %s\n", w);
+		sp = (ULONG_PTR*)ureg->ContextRecord->Rsp;
+		jitwhere((unsigned long long)sp[0], r, sizeof r);
+		print("  [rsp] %s\n", r);
+		jitwhere((unsigned long long)sp[1], r, sizeof r);
+		print("  [rsp+8] %s\n", r);
+		jitwhere((unsigned long long)sp[2], r, sizeof r);
+		print("  [rsp+16] %s\n", r);
+		jitwhere((unsigned long long)ureg->ContextRecord->Rbp, r, sizeof r);
+		print("  rbp %p; rbx %p rax %p rdi %p\n", (void*)ureg->ContextRecord->Rbp,
+			(void*)ureg->ContextRecord->Rbx, (void*)ureg->ContextRecord->Rax, (void*)ureg->ContextRecord->Rdi);
+		osbacktrace();
+		panic("stale type code");
+	}
+#endif
+
 	/*
 	 * A fault in compiled code: R.PC and R.FP are stale there (the JIT
 	 * stores them only where it leaves compiled code), so handler()

@@ -173,8 +173,8 @@ mini PC's ping to the board: 0.21 ms at best, 0.32 ms on average):
 |---|---|---|---|
 | Pi 5 loopback, plain | 20.8 µs | 217 µs | 278 MB/s |
 | Pi 5 loopback, AES-256-GCM | 26.0 µs | 247 µs | 96 MB/s |
-| Mini PC to Pi 5 over the LAN, plain | 158 µs | 1350 µs | 31 MB/s |
-| Mini PC to Pi 5 over the LAN, AES-256-GCM | 171 µs | 1444 µs | 11 MB/s |
+| Mini PC to Pi 5 over the LAN, plain | 158 µs | 1350 µs | 30 MB/s |
+| Mini PC to Pi 5 over the LAN, AES-256-GCM | 171 µs | 1444 µs | 26 MB/s |
 
 ### Hosted: `tools/boundary-bench`
 
@@ -253,8 +253,9 @@ functions: about 3 ms a record (5000 records in 16 s).
 - **Encryption is paid by the byte, not by the message.** A small
   message costs a quarter more encrypted on the loopback and a twelfth
   more across the LAN, where the link hides it: control files, records
-  and status lose nothing. Bulk is a third of the plain rate, on the
-  loopback and across the LAN alike (278 to 96, 31 to 11 MB/s). A
+  and status lose nothing. Bulk on the loopback is a third of the plain
+  rate (278 to 96 MB/s); across the LAN the link holds both near it
+  (30 to 26 MB/s). A
   design that must move bulk encrypted on a board should know that
   before it starts; one that moves records should not think about it.
 - **Do the division for the thing that is periodic.** A 1080p I420
@@ -329,6 +330,6 @@ Per-platform breakdowns with all individual runs and v2 per-benchmark data:
 - [ARM64 Linux](arm64-jit/BENCHMARK-arm64-Linux.md)
 - [ARM64 bare metal, Raspberry Pi 3B+](arm64-jit/BENCHMARK-arm64-bcm2837.md)
 - [ARM64 bare metal, Raspberry Pi 4B](arm64-jit/BENCHMARK-arm64-bcm2711.md) — 3.6x the 3B+ on jitbench v1 under the JIT, 2.6x on v2
-- [ARM64 bare metal and hosted, Raspberry Pi 5](arm64-jit/BENCHMARK-arm64-bcm2712.md) — the native kernel against the emulator under Raspberry Pi OS on one board: the JIT's straight-line code level, allocation and calls up to 2.75x dearer bare, system calls and pipes 1.3-2.5x cheaper bare, encrypted 9P over the LAN 11 MB/s served bare against 30 hosted
+- [ARM64 bare metal and hosted, Raspberry Pi 5](arm64-jit/BENCHMARK-arm64-bcm2712.md) — the native kernel against the emulator under Raspberry Pi OS on one board: the JIT's straight-line code level, allocation and calls up to 2.75x dearer bare, system calls and pipes 1.3-2.5x cheaper bare, encrypted 9P over the LAN 26 MB/s served bare against 30 hosted (30 with EEE off)
 
 Benchmark source code and runner scripts: `benchmarks/`.

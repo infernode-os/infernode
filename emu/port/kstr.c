@@ -32,7 +32,7 @@ kstrcpy(char *s, char *t, int ns)
 	/* look for first byte of UTF-8 sequence by skipping continuation bytes */
 	while(ns>0 && (s[--ns]&0xC0)==0x80)
 		;
-	strcpy(s+ns, "...");
+	strcpy(s+ns, "...");	/* Flawfinder: ignore — a constant of four bytes; ns was at least 4 */
 }
 
 int

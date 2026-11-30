@@ -8,7 +8,7 @@ emu, mode, rounds, per = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.arg
 os.makedirs("tmp", exist_ok=True)
 with open("tmp/imgloop.sh", "w", newline="\n") as f:
 	f.write("for n in `{seq 1 %d} {\n\techo ITER $n\n\t/dis/tests/imgload_test.dis >[2=1]\n}\necho halt > /dev/sysctl\n" % per)
-CRASH = re.compile(r"panic:|D2B|ACCESS VIOLATION|bad rectangle|faults")
+CRASH = re.compile(r"panic:|D2B|ACCESS VIOLATION|bad rectangle|faults|DOUBLE OWNER")
 runs = passed = crashes = fails = hangs = 0
 t0 = time.time()
 for r in range(rounds):

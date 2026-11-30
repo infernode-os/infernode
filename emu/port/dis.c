@@ -1360,6 +1360,10 @@ ulong	vmownerms;
 static void
 vmsetowner(void)
 {
+	/* diag/win-heap: two threads in the VM at once */
+	if(vmowner != nil && vmowner != up)
+		print("VM DOUBLE OWNER: %#p text=%s took it from %#p text=%s\n",
+			up, up->text, vmowner, vmownertext);
 	vmowner = up;
 	strncpy(vmownertext, up->text, KNAMELEN-1);
 	vmownerms = osmillisec();

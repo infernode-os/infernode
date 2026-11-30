@@ -790,9 +790,13 @@ keys(suite: int, name: string, pw, hello, reply, share, ct, z, k: array of byte)
 }
 
 #
-# CNSA 2.0 mode: the /env/cnsamode policy flag (the emulator sets it
-# from the host's CNSAMODE).  Anything in it but 0, n or N as its first
-# byte is on, so a word nobody expected errs to the stricter side.
+# CNSA 2.0 mode: the machine's switch (Keyring->cnsamode: the host's
+# CNSAMODE, a board's cnsamode card file), or the /env/cnsamode policy
+# flag (which the emulator sets from the same CNSAMODE).  Either is
+# enough: a program that has made an environment of its own (NEWENV)
+# has no /env/cnsamode, and its machine is in the mode all the same.
+# Anything in the flag but 0, n or N as its first byte is on, so a word
+# nobody expected errs to the stricter side.
 #
 # The mode is a rule, not a default: what it takes is ML-DSA-87 for
 # signatures (FIPS 204, category 5), SHA-384 or SHA-512 under them, and
@@ -807,6 +811,8 @@ cnsamode(): int
 {
 	if(init() != nil)
 		return 1;	# cannot tell: the stricter side
+	if(kr->cnsamode())
+		return 1;
 	fd := sys->open("/env/cnsamode", Sys->OREAD);
 	if(fd == nil)
 		return 0;

@@ -50,20 +50,22 @@ run() {
 	[ "$(line alive)" -ge 1 ] 2>/dev/null && pass "Settings still running" || fail "Settings not running: $(line alive)"
 }
 
-# png of a shot's rectangle, its digest: did the panel change?
+# a shot's rectangle, its digest: did the panel change?
 digest() {
-	python3 - "$ROOT/$T/$1.img" "$2" <<'EOF'
-import sys, hashlib, subprocess, tempfile, os
-img, box = sys.argv[1], [int(v) for v in sys.argv[2].split(',')]
-png = tempfile.mktemp(suffix='.png')
-subprocess.run([sys.executable, 'tools/p9img2png.py', img, png], capture_output=True)
+	python3 - "$ROOT/tools" "$ROOT/$T/$1.img" "$2" <<'EOF'
+import sys, hashlib
+sys.path.insert(0, sys.argv[1])
+from p9img2png import load
+x0, y0, x1, y1 = [int(v) for v in sys.argv[3].split(',')]
 try:
-	from PIL import Image
-	print(hashlib.md5(Image.open(png).crop(box).tobytes()).hexdigest())
+	im = load(sys.argv[2])
+	h = hashlib.md5()
+	for y in range(y0, y1):
+		p = (y*im.w + x0)*3
+		h.update(im.rgb[p:p + (x1 - x0)*3])
+	print(h.hexdigest())
 except Exception as e:
 	print('none:' + str(e))
-finally:
-	if os.path.exists(png): os.remove(png)
 EOF
 }
 

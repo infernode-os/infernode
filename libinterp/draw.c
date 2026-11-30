@@ -2597,6 +2597,53 @@ startrefresh(Display *disp)
 	USED(disp);
 }
 
+/*
+ * A local display's buffer is guarded by the VM, as draw.c's header
+ * says: every Prog that fills it does so holding the VM, and no caller
+ * takes the display's lock. But the write that hands it to devdraw was
+ * made with the VM held too, so every Prog in the VM waited while
+ * devdraw drew all of it: on a Pi Zero 2 W drawbench froze its VM for
+ * 4.7 s at a time, and the card's file server and /tmp, served from the
+ * same VM, froze with it (a soak's verified TLS handshakes took 15 s and
+ * the server hung up).
+ *
+ * So the write goes out from a copy, with the VM let go. flushq keeps it
+ * to one flush at a time: the next flusher waits for it (libqlock lets
+ * the VM go while it waits), then copies what the buffer holds by then.
+ * Each batch is taken under the VM and sent before the next is taken, so
+ * devdraw sees requests in the order Progs made them, and the buffer
+ * itself is never read while a Prog writes it. A request whose answer is
+ * then read (unloadimage) sets holdvm and keeps the VM throughout, so no
+ * other Prog's request comes between it and its answer.
+ */
+static int
+localflush(Display *d)
+{
+	int m, n;
+	char err[ERRMAX];
+
+	libqlock(d->flushq);
+	n = d->bufp-d->buf;
+	if(n <= 0){
+		libqunlock(d->flushq);
+		return 1;
+	}
+	memmove(d->flushbuf, d->buf, n);
+	d->bufp = d->buf;
+	release();
+	m = kchanio(d->datachan, d->flushbuf, n, OWRITE);
+	if(m != n)
+		kgerrstr(err, sizeof err);
+	acquire();
+	libqunlock(d->flushq);
+	if(m != n){
+		if(_drawdebug || strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0)
+			print("flushimage fail: (%d not %d) d=%lux: %s\n", m, n, (ulong)d, err);
+		return -1;
+	}
+	return 1;
+}
+
 static
 int
 doflush(Display *d)
@@ -2605,14 +2652,26 @@ doflush(Display *d)
 	char err[ERRMAX];
 	uchar *tp;
 
+	/*
+	 * Before the empty-buffer test, not after it: another Prog's flush
+	 * may have taken this Prog's requests with its own and still be
+	 * writing them. An empty buffer is not a flushed one until flushq
+	 * says no write is in flight; returning at once let a Prog go on as
+	 * though its drawing were on the screen while it was not (Lucifer's
+	 * apps were checked, and found, half drawn).
+	 */
+	if(d->local && !d->holdvm)
+		return localflush(d);
+
 	n = d->bufp-d->buf;
 	if(n <= 0)
 		return 1;
 
-	/* the display's lock, not the VM, keeps the buffer (lockdisplay) */
-	release();
+	if(d->local == 0)
+		release();
 	if((m = kchanio(d->datachan, d->buf, n, OWRITE)) != n){
-		acquire();
+		if(d->local == 0)
+			acquire();
 		kgerrstr(err, sizeof err);
 		if(_drawdebug || strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0){
 			print("flushimage fail: (%d not %d) d=%lux: %s\n", m, n, (ulong)d, err);
@@ -2628,7 +2687,8 @@ doflush(Display *d)
 		return -1;
 	}
 	d->bufp = d->buf;
-	acquire();
+	if(d->local == 0)
+		acquire();
 	return 1;
 }
 
@@ -2725,8 +2785,12 @@ bufimage(Display *d, int n)
 		kwerrstr("bad count in bufimage");
 		return 0;
 	}
-	if(d->bufp+n > d->buf+Displaybufsize){
-		if(currun()!=libqlowner(d->qlock)) {
+	/*
+	 * a loop, not a test: a local flush lets the VM go while it writes,
+	 * and other Progs may fill the buffer again before this one has it back
+	 */
+	while(d->bufp+n > d->buf+Displaybufsize){
+		if(d->local==0 && currun()!=libqlowner(d->qlock)) {
 			print("bufimage: %lux %lux\n", (ulong)libqlowner(d->qlock), (ulong)currun());
 			abort();
 		}

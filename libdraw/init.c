@@ -188,6 +188,9 @@ initdisplay(char *dev, char *win, void(*error)(Display*, char*))
 	disp->windir = t;
 	disp->devdir = strdup(dev);
 	disp->qlock = q;
+	disp->flushq = libqlalloc();
+	if(disp->flushq == nil)
+		goto Error5;
 	libqlock(q);
 	disp->white = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DWhite);
 	disp->black = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DBlack);
@@ -250,6 +253,8 @@ closedisplay(Display *disp)
 	/* should cause refresh slave to shut down */
 	libqunlock(disp->qlock);
 	libqlfree(disp->qlock);
+	if(disp->flushq != nil)
+		libqlfree(disp->flushq);
 	free(disp);
 }
 

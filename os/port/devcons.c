@@ -27,28 +27,18 @@ extern int keepbroken;
 extern ulong intrcount[];	/* portclock.c: clock interrupts, per core */
 extern ulong fcallcount[];	/* portclock.c: Timer callbacks run, per core */
 
-void	(*serwrite)(char *, int);
 
 Queue*	kscanq;			/* keyboard raw scancodes (when needed) */
 char*	kscanid;		/* name of raw scan format (if defined) */
 Queue*	kbdq;			/* unprocessed console input */
 Queue*	kbdrawq;		/* the local keyboard, while a /dev/keyboard reader holds it */
 Queue*	lineq;			/* processed console input */
-Queue*	printq;			/* console output */
-Queue*	klogq;			/* kernel print (log) output */
 int	iprintscreenputs;
-
-static struct
-{
-	RWlock	rw;
-	Queue*	q;
-} kprintq;
 
 static struct
 {
 	QLock	q;
 
-	int	raw;		/* true if we shouldn't process input */
 	int	ctl;		/* number of opens to the control file */
 	int	kbdr;		/* number of open reads to the keyboard */
 	int	scan;		/* true if reading raw scancodes */
@@ -133,136 +123,10 @@ prflush(void)
 			break;
 }
 
-/*
- *   Print a string on the console.  Convert \n to \r\n for serial
- *   line consoles.  Locking of the queues is left up to the screen
- *   or uart code.  Multi-line messages to serial consoles may get
- *   interspersed with other messages.
- */
-static void
-putstrn0(char *str, int n, int usewrite)
-{
-	int m;
-	char *t;
-	char buf[PRINTSIZE+2];
 
-	/*
-	 *  if kprint is open, put the message there, otherwise
-	 *  if there's an attached bit mapped display,
-	 *  put the message there.
-	 */
-	m = consoleprint;
-	if(canrlock(&kprintq.rw)){
-		if(kprintq.q != nil){
-			if(waserror()){
-				runlock(&kprintq.rw);
-				nexterror();
-			}
-			if(usewrite)
-				qwrite(kprintq.q, str, n);
-			else
-				qiwrite(kprintq.q, str, n);
-			poperror();
-			m = 0;
-		}
-		runlock(&kprintq.rw);
-	}
-	if(m && screenputs != nil)
-		screenputs(str, n);
 
-	/*
-	 *  if there's a serial line being used as a console,
-	 *  put the message there.
-	 */
-	if(serwrite != nil) {
-		serwrite(str, n);
-		return;
-	}
 
-	if(printq == 0)
-		return;
 
-	while(n > 0) {
-		t = memchr(str, '\n', n);
-		if(t && !kbd.raw) {
-			m = t - str;
-			if(m > sizeof(buf)-2)
-				m = sizeof(buf)-2;
-			memmove(buf, str, m);
-			buf[m] = '\r';
-			buf[m+1] = '\n';
-			if(usewrite)
-				qwrite(printq, buf, m+2);
-			else
-				qiwrite(printq, buf, m+2);
-			str = t + 1;
-			n -= m + 1;
-		} else {
-			if(usewrite)
-				qwrite(printq, str, n);
-			else 
-				qiwrite(printq, str, n);
-			break;
-		}
-	}
-}
-
-void
-putstrn(char *str, int n)
-{
-	putstrn0(str, n, 0);
-}
-
-/*
- * snprint and sprint are in printfp.c, compiled with floating point:
- * a double passed to them must reach va_arg (see there).
- */
-
-int
-print(char *fmt, ...)
-{
-	int n;
-	va_list arg;
-	char buf[PRINTSIZE];
-
-	va_start(arg, fmt);
-	n = vseprint(buf, buf+sizeof(buf), fmt, arg) - buf;
-	va_end(arg);
-	putstrn(buf, n);
-
-	return n;
-}
-
-int
-fprint(int fd, char *fmt, ...)
-{
-	int n;
-	va_list arg;
-	char buf[PRINTSIZE];
-
-	USED(fd);
-	va_start(arg, fmt);
-	n = vseprint(buf, buf+sizeof(buf), fmt, arg) - buf;
-	va_end(arg);
-	putstrn(buf, n);
-
-	return n;
-}
-
-int
-kprint(char *fmt, ...)
-{
-	va_list arg;
-	char buf[PRINTSIZE];
-	int n;
-
-	va_start(arg, fmt);
-	n = vseprint(buf, buf+sizeof(buf), fmt, arg) - buf;
-	va_end(arg);
-	if(qfull(klogq))
-		qflush(klogq);
-	return qproduce(klogq, buf, n);
-}
 
 int
 iprint(char *fmt, ...)
@@ -283,47 +147,8 @@ iprint(char *fmt, ...)
 	return n;
 }
 
-void
-panic(char *fmt, ...)
-{
-	int n;
-	va_list arg;
-	char buf[PRINTSIZE];
 
-	setpanic();
-	kprintq.q = nil;
-	strcpy(buf, "panic: ");
-	va_start(arg, fmt);
-	n = vseprint(buf+strlen(buf), buf+sizeof(buf)-1, fmt, arg) - buf;
-	va_end(arg);
-	buf[n] = '\n';
-	putstrn(buf, n+1);
-	spllo();
-	dumpstack();
 
-	exit(1);
-}
-
-void
-_assert(char *fmt)
-{
-	panic("assert failed: %s", fmt);
-}
-
-/*
- * mainly for libmp
- */
-void
-sysfatal(char *fmt, ...)
-{
-	va_list arg;
-	char buf[64];
-
-	va_start(arg, fmt);
-	vsnprint(buf, sizeof(buf), fmt, arg);
-	va_end(arg);
-	error(buf);
-}
 
 int
 pprint(char *fmt, ...)
@@ -367,7 +192,7 @@ pprint(char *fmt, ...)
 void
 echo(Rune r, char *buf, int n)
 {
-	if(kbd.raw)
+	if(kbdraw)
 		return;
 
 	if(r == '\n'){
@@ -383,38 +208,6 @@ echo(Rune r, char *buf, int n)
 		qiwrite(printq, buf, n);
 }
 
-/*
- *	Debug key support.  Allows other parts of the kernel to register debug
- *	key handlers, instead of devcons.c having to know whatever's out there.
- *	A kproc is used to invoke most handlers, rather than tying up the CPU at
- *	splhi, which can choke some device drivers (eg softmodem).
- */
-typedef struct {
-	Rune	r;
-	char	*m;
-	void	(*f)(Rune);
-	int	i;	/* function called at interrupt time */
-} Dbgkey;
-
-static struct {
-	Rendez	r;
-	Dbgkey	*work;
-	Dbgkey	keys[50];
-	int	nkeys;
-	int	on;
-} dbg;
-
-static Dbgkey *
-finddbgkey(Rune r)
-{
-	int i;
-	Dbgkey *dp;
-
-	for(dp = dbg.keys, i = 0; i < dbg.nkeys; i++, dp++)
-		if(dp->r == r)
-			return dp;
-	return nil;
-}
 
 static int
 dbgwork(void *)
@@ -438,26 +231,6 @@ dbgproc(void *)
 	}
 }
 
-void
-debugkey(Rune r, char *msg, void (*fcn)(), int iflag)
-{
-	Dbgkey *dp;
-
-	if(dbg.nkeys >= nelem(dbg.keys))
-		return;
-	if(finddbgkey(r) != nil)
-		return;
-	for(dp = &dbg.keys[dbg.nkeys++] - 1; dp >= dbg.keys; dp--) {
-		if(strcmp(dp->m, msg) < 0)
-			break;
-		dp[1] = dp[0];
-	}
-	dp++;
-	dp->r = r;
-	dp->m = msg;
-	dp->f = fcn;
-	dp->i = iflag;
-}
 
 static int
 isdbgkey(Rune r)
@@ -1136,7 +909,7 @@ consopen(Chan *c, int omode)
 			 * the shell runs INSIDE the window system. On a board
 			 * whose console is the only way in, it is.
 			 *
-			 * Dropping it is safe here. kbd.kbdr and kbd.raw are
+			 * Dropping it is safe here. kbd.kbdr and kbdraw are
 			 * single words the reader samples once at the top of
 			 * a read, and flushkbdline goes through the queue's
 			 * own locking. The worst case is a reader part way
@@ -1206,7 +979,7 @@ consclose(Chan *c)
 		/* last close of control file turns off raw */
 		qlock(&kbd.q);
 		if(--kbd.ctl == 0)
-			kbd.raw = 0;
+			kbdraw = 0;
 		qunlock(&kbd.q);
 		break;
 
@@ -1276,7 +1049,7 @@ consread(Chan *c, void *buf, long n, vlong offset)
 		 * lock guards the line buffer, so it is taken only while
 		 * the line buffer is touched.
 		 */
-		if(kbd.raw) {
+		if(kbdraw) {
 			if(qcanread(lineq))
 				n = qread(lineq, buf, n);
 			else {
@@ -1543,11 +1316,11 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 			if(strncmp(a, "rawon", 5) == 0){
 				qlock(&kbd.q);
 				flushkbdline(kbdq);
-				kbd.raw = 1;
+				kbdraw = 1;
 				qunlock(&kbd.q);
 			} else if(strncmp(a, "rawoff", 6) == 0){
 				qlock(&kbd.q);
-				kbd.raw = 0;
+				kbdraw = 0;
 				kbd.x = 0;
 				qunlock(&kbd.q);
 			} else if(strncmp(a, "kbd attach ", 11) == 0 ||

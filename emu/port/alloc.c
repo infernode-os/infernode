@@ -1287,6 +1287,7 @@ poolcompact(Pool *pool)
 extern void osbacktrace(void);
 extern uvlong diagjitret;
 extern void jitwhere(uvlong, char*, int);
+extern void typecomdwhere(uvlong, char*, int);
 #endif
 static void
 _poolfault(void *v, char *msg, ulong c)
@@ -1303,6 +1304,8 @@ _poolfault(void *v, char *msg, ulong c)
 		char w[256];
 		jitwhere(diagjitret, w, sizeof w);
 		print("macfrp called from %s\n", w);
+		typecomdwhere(diagjitret, w, sizeof w);
+		print("  %s\n", w);
 	}
 #endif
 	auditmemloc(msg, v);

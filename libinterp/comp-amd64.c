@@ -3300,6 +3300,42 @@ typecom_alloc(int n, ulong *sizep)
 }
 
 #ifdef _WIN32
+/* diag/win-heap: every block of type code made, with its type */
+typedef struct Typecomd Typecomd;
+struct Typecomd
+{
+	uchar*	base;
+	ulong	size;
+	Type*	t;
+	int	np;
+	int	tsize;
+	uchar	map[16];
+	char	mod[48];
+};
+static Typecomd typecomd[20000];
+static int ntypecomd;
+
+void
+typecomdwhere(uvlong a, char *buf, int n)
+{
+	int i, j, k;
+	Typecomd *r;
+
+	snprint(buf, n, "%#llux: in no type code made (%d made)", a, ntypecomd);
+	for(i = ntypecomd-1; i >= 0; i--){
+		r = &typecomd[i];
+		if(a >= (uvlong)r->base && a < (uvlong)r->base + r->size){
+			k = snprint(buf, n, "%#llux: type code +%#llux of type %#p size %d np %d, made for %s, map",
+				a, a - (uvlong)r->base, r->t, r->tsize, r->np, r->mod);
+			for(j = 0; j < r->np && j < (int)sizeof r->map && k < n-4; j++)
+				k += snprint(buf+k, n-k, " %.2ux", r->map[j]);
+			if(r->t->initialize == nil)
+				snprint(buf+k, n-k, " (type freed since)");
+			return;
+		}
+	}
+}
+
 /* diag/win-heap: the type code freed lately, to name a block a stale call lands in */
 typedef struct Typefreed Typefreed;
 struct Typefreed
@@ -3472,6 +3508,23 @@ typecom(Type *t)
 #endif
 
 	*(ulong*)base = size;
+#ifdef _WIN32
+	{
+		/* diag/win-heap: which type each block of type code is */
+		Typecomd *r;
+
+		if(ntypecomd < nelem(typecomd)){
+			r = &typecomd[ntypecomd++];
+			r->base = base;
+			r->size = size;
+			r->t = t;
+			r->np = t->np;
+			r->tsize = t->size;
+			memmove(r->map, t->map, t->np < (int)sizeof r->map ? t->np : (int)sizeof r->map);
+			strncpy(r->mod, mod != nil && mod->path != nil ? mod->path : "?", sizeof r->mod - 1);
+		}
+	}
+#endif
 	code = base + Typejithdr;
 	t->initialize = code;
 	comi(t);

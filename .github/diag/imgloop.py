@@ -7,7 +7,7 @@ import os, re, subprocess, sys, time
 emu, mode, rounds, per = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 os.makedirs("tmp", exist_ok=True)
 with open("tmp/imgloop.sh", "w", newline="\n") as f:
-	f.write("load std\nfor n in %s {\n\techo ITER $n\n\t/dis/tests/imgload_test.dis >[2=1]\n}\necho halt > /dev/sysctl\n" % " ".join(str(i) for i in range(1, per + 1)))
+	f.write("load std\nfor n in %s {\n\techo ITER $n\n\t/dis/tests/imgload_test.dis -v >[2=1]\n}\necho halt > /dev/sysctl\n" % " ".join(str(i) for i in range(1, per + 1)))
 CRASH = re.compile(r"panic:|D2B|ACCESS VIOLATION|bad rectangle|faults|DOUBLE OWNER")
 runs = passed = crashes = fails = hangs = 0
 t0 = time.time()
@@ -32,7 +32,8 @@ for r in range(rounds):
 		lines = out.splitlines()
 		last = max([i for i, l in enumerate(lines) if l.startswith("ITER ")] or [0])
 		print("=== round %d: rc=%s iters=%d passed=%d" % (r, rc, iters, ok))
-		print("\n".join(l for l in lines[last:] if not l.startswith("--- PASS") and not l.startswith("=== RUN"))[-4000:])
+		bad_i = max([i for i, l in enumerate(lines) if CRASH.search(l)] or [len(lines)-1])
+		print("\n".join(lines[max(0, bad_i-40):bad_i+12]))
 	sys.stdout.flush()
 print("SUMMARY mode=%s rounds=%d per=%d runs=%d passed=%d bad_rounds=%d crash_rounds=%d hangs=%d secs=%.0f"
 	% (mode, rounds, per, runs, passed, fails, crashes, hangs, time.time() - t0))

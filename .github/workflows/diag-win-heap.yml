@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ["-c1", "-c0"]
+        mode: ["-c1"]
     env:
       ROOT: ${{ github.workspace }}
     steps:
@@ -36,11 +36,7 @@ jobs:
       run: .\build-windows-amd64.ps1
     - name: Many runs in one emulator
       shell: powershell
-      run: python .github/diag/imgloop.py emu\Nt\o.emu.exe "${{ matrix.mode }}" 20 50
-    - name: One run per emulator
-      if: always()
-      shell: powershell
-      run: python .github/diag/imgloop.py emu\Nt\o.emu.exe "${{ matrix.mode }}" 200 1
+      run: python .github/diag/imgloop.py emu\Nt\o.emu.exe "${{ matrix.mode }}" 30 50
     - name: Keep the binary
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

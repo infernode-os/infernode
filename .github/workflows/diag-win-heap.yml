@@ -7,13 +7,14 @@ permissions:
   contents: read
 jobs:
   loop:
-    name: imgload loop ${{ matrix.mode }}
+    name: imgload loop ${{ matrix.mode }} [${{ matrix.targs }}]
     runs-on: windows-2022
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         mode: ["-c1"]
+        targs: ["", "-v"]
     env:
       ROOT: ${{ github.workspace }}
     steps:
@@ -36,12 +37,12 @@ jobs:
       run: .\build-windows-amd64.ps1
     - name: Many runs in one emulator
       shell: powershell
-      run: python .github/diag/imgloop.py emu\Nt\o.emu.exe "${{ matrix.mode }}" 30 50
+      run: python .github/diag/imgloop.py emu\Nt\o.emu.exe "${{ matrix.mode }}" 30 50 "${{ matrix.targs }}"
     - name: Keep the binary
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: emu-${{ matrix.mode }}
+        name: emu-${{ matrix.mode }}${{ matrix.targs }}
         path: |
           emu\Nt\o.emu.exe
           emu\Nt\*.pdb

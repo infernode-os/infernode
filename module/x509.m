@@ -118,6 +118,12 @@ X509: module {
 		crls: list of array of byte, now: int, usage: int): (int, string);
 
 	Usage_Any, Usage_ServerAuth, Usage_ClientAuth: con iota;
+	# or'd into usage: the path held to CNSA's algorithms (CNSA 1.0's
+	# for certificates, RFC 9151 5; no CA issues ML-DSA certificates
+	# yet): every signature on it ECDSA or RSA with SHA-384 or SHA-512,
+	# every key on it P-384 or RSA of 3072 bits or more, the leaf's
+	# and the trust anchor's too.  tls(2) asks for it in CNSA mode.
+	Usage_CNSA: con 16r100;
 
 	# Is a CRL (DER) the CA's whose certificate (DER) is given?
 	# (1, nil): it has the CA's name, the CA's key signed it, and

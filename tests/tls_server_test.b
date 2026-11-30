@@ -98,6 +98,7 @@ PIN: con "9f80a5421aaa2bc1b5ec475a06b1546cf8984c67c2a38501ddc82d1b5aae5aed";
 AES128:		con 16r1301;
 AES256:		con 16r1302;
 CHACHA:		con 16r1303;
+CNSAHYB:	con 16r11ED;	# SecP384r1MLKEM1024
 MLKEM768:	con 16r11EC;
 X25519:		con 16r001D;
 P256:		con 16r0017;
@@ -309,7 +310,7 @@ testHandshake(t: ref T)
 {
 	(cc, sc) := connect(t, serverconfig(t), clientconfig());
 	t.asserteq(cc.version, TLS->TLS13, "TLS 1.3");
-	t.asserteq(cc.group, MLKEM768, "the hybrid chosen by default");
+	t.asserteq(cc.group, CNSAHYB, "the CNSA hybrid chosen by default: two InferNode machines agree on it with no setting");
 	t.assertseq(sc.servername, "localhost", "the server has the client's SNI");
 
 	# both ways, past a record (16K) each
@@ -388,25 +389,146 @@ contains(s, t: string): int
 	return 0;
 }
 
-testHRR(t: ref T)
+setenv(name, val: string)
 {
-	# /env/cnsatls makes the client offer SecP384r1MLKEM1024 alone,
-	# which this server does not take: refused, saying so
+	if(val == nil) {
+		sys->remove("/env/" + name);
+		return;
+	}
+	fd := sys->create("/env/" + name, Sys->OWRITE, 8r600);
+	if(fd != nil)
+		sys->fprint(fd, "%s", val);
+}
+
+cnsaserverconfig(t: ref T): ref ServerConfig
+{
+	(key, err) := tls->eckey(hex(N_SRVKEY8));
+	if(err != nil)
+		t.fatal("eckey: " + err);
+	return ref ServerConfig(hex(N_SRV) :: nil, key, "http/1.1" :: nil, 0, nil, nil, nil, 0, nil);
+}
+
+cnsaclientconfig(): ref Config
+{
+	c := tls->defaultconfig();
+	c.servername = "localhost";
+	c.pinspki = hex(N_SRVPIN);
+	return c;
+}
+
+# A P-384 server answers a default client with the CNSA hybrid; its key
+# from SEC1 and PKCS #8 alike
+testP384(t: ref T)
+{
+	(k1, e1) := tls->eckey(hex(N_SRVKEY));
+	(k8, e8) := tls->eckey(hex(N_SRVKEY8));
+	t.assert(e1 == nil && e8 == nil && len k1 == 48 && same(k1, k8), "a P-384 key from SEC1 and PKCS #8: " + e1 + e8);
+	(nil, pe) := tls->p256key(hex(N_SRVKEY8));
+	t.assertnotnil(pe, "p256key refuses a P-384 key");
+	(kp, nil) := tls->eckey(hex(KEYPKCS8));
+	t.asserteq(len kp, 32, "eckey takes P-256 too");
+	scfg := cnsaserverconfig(t);
+	t.assertnil(tls->checkserver(scfg), "checkserver takes a P-384 key and its certificate");
+	bad := cnsaserverconfig(t);
+	bad.certs = hex(N_P256) :: nil;
+	t.assertnotnil(tls->checkserver(bad), "checkserver refuses a P-384 key with a P-256 certificate");
+
+	(cc, sc) := connect(t, scfg, cnsaclientconfig());
+	t.asserteq(cc.group, CNSAHYB, "default client and server: the CNSA hybrid");
+	m := pattern(20000, 7);
+	spawn writer(cc, m, chan[1] of int);
+	t.assert(same(readn(sc, len m), m), "data under a P-384 certificate");
+}
+
+# CNSA mode is one switch, the server's as the client's:
+# /env/cnsamode (or the machine's CNSAMODE, or /env/cnsatls)
+testCNSAMode(t: ref T)
+{
+	if(sys->stat("/env").t0 < 0)
+		t.skip("no /env");
+	setenv("cnsamode", "1");
+	{
+		cnsamode(t);
+	} exception e {
+	"*" =>
+		setenv("cnsamode", nil);
+		raise e;
+	}
+	setenv("cnsamode", nil);
+}
+
+cnsamode(t: ref T)
+{
+	# a P-256 server does not start: refused before anything is read
 	p := array[2] of ref Sys->FD;
 	sys->pipe(p);
+	(nil, err) := tls->server(p[1], serverconfig(t));
+	t.assert(contains(err, "not P-384"), "a P-256 server refused in CNSA mode: " + err);
+	t.assert(contains(tls->checkserver(serverconfig(t)), "CNSA"), "and checkserver says so");
+
+	# a CNSA client and a CNSA server: the hybrid, TLS 1.3, AES-256
+	(cc, sc) := connect(t, cnsaserverconfig(t), cnsaclientconfig());
+	t.asserteq(cc.group, CNSAHYB, "SecP384r1MLKEM1024");
+	t.asserteq(cc.version, TLS->TLS13, "TLS 1.3");
+	t.asserteq(cc.suite, AES256, "TLS_AES_256_GCM_SHA384");
+	t.asserteq(sc.suite, AES256, "the server's the same");
+	m := pattern(30000, 9);
+	spawn writer(sc, m, chan[1] of int);
+	t.assert(same(readn(cc, len m), m), "data under CNSA mode");
+
+	# the server's suite preference cannot take it out of the mode
+	scfg := cnsaserverconfig(t);
+	scfg.suites = AES128 :: CHACHA :: nil;
+	(cc, nil) = connect(t, scfg, cnsaclientconfig());
+	t.asserteq(cc.suite, AES256, "AES-256 whatever the server's preference");
+
+	# client certificates in the mode: a P-384 one from the CA, and the
+	# CertificateRequest asking for SHA-384 schemes alone
+	scfg = cnsaserverconfig(t);
+	scfg.clientroots = hex(N_CA) :: nil;
+	ccfg := cnsaclientconfig();
+	ccfg.clientcert = hex(N_CLI);
+	(ccfg.clientkey, nil) = tls->eckey(hex(N_CLIKEY));
+	(nil, sc) = connect(t, scfg, ccfg);
+	t.assert(sc.peercerts != nil, "a P-384 client certificate taken");
+	t.assertseq(tls->certcn(hd sc.peercerts), "cnsa-client", "its name");
+	# a P-256 one: the client in the mode will not send it
+	ccfg.clientcert = hex(C_GOOD);
+	(ccfg.clientkey, nil) = tls->p256key(hex(K_GOOD));
+	p = array[2] of ref Sys->FD;
+	sys->pipe(p);
 	rc := chan of ref Result;
-	fd := sys->create("/env/cnsatls", Sys->OWRITE, 8r600);
-	if(fd == nil)
-		t.skip("no /env");
-	sys->fprint(fd, "1");
-	fd = nil;
-	spawn serve(p[1], serverconfig(t), rc);
-	(nil, cerr) := tls->client(p[0], clientconfig());
-	sys->remove("/env/cnsatls");
+	spawn serve(p[1], scfg, rc);
+	p[1] = nil;
+	(nil, cerr) := tls->client(p[0], ccfg);
+	p[0] = nil;
 	r := <-rc;
-	t.assertnotnil(r.err, "a CNSA-only client refused");
-	t.assert(cerr != nil, "the client told");
-	t.log("server: " + r.err);
+	# the server asks for SHA-384 schemes alone (and a client in the
+	# mode would not sign with P-256 if it asked for more)
+	t.assert(contains(cerr, "0x0403") || contains(cerr, "not P-384"), "a P-256 client key not sent in the mode: " + cerr);
+	t.assertnotnil(r.err, "and the server has no client: " + r.err);
+}
+
+# X.509 paths held to CNSA's algorithms (Usage_CNSA)
+testCNSAChains(t: ref T)
+{
+	now := 1800000000;
+	srv := X509->Usage_ServerAuth;
+	cn := srv | X509->Usage_CNSA;
+	(ok, err) := x509->verify_certchain_roots(hex(N_SRV) :: nil, hex(N_CA) :: nil, nil, now, cn);
+	t.assert(ok, "P-384 over SHA-384 to a P-384 root: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(N_SRV256) :: nil, hex(N_CA) :: nil, nil, now, srv);
+	t.assert(ok, "the same over SHA-256 outside the mode: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(N_SRV256) :: nil, hex(N_CA) :: nil, nil, now, cn);
+	t.assert(!ok && contains(err, "SHA-384"), "over SHA-256 refused in the mode: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(N_P256) :: nil, hex(N_CA) :: nil, nil, now, cn);
+	t.assert(!ok && contains(err, "P-384"), "a P-256 leaf refused in the mode: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(N_P256) :: nil, hex(N_CA) :: nil, nil, now, srv);
+	t.assert(ok, "and taken outside it: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(C_GOOD) :: nil, hex(C_CA) :: nil, nil, now, X509->Usage_ClientAuth | X509->Usage_CNSA);
+	t.assert(!ok && contains(err, "CNSA"), "a P-256 chain over SHA-256 refused in the mode: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(N_CLI) :: nil, hex(N_CA) :: nil, nil, now, X509->Usage_ClientAuth | X509->Usage_CNSA);
+	t.assert(ok, "a P-384 client chain taken: " + err);
 }
 
 # A ClientHello as the client sends it
@@ -526,6 +648,21 @@ K_SRVONLY: con "307702010104205e667e63570eb3b5bb9f135d28af559d9c2213719e4509da61
 K_REVOKED: con "30770201010420c4b988ff4e7247936a583e4b2b8502d192219721a2324ec5451bd76cd38d8edca00a06082a8648ce3d030107a14403420004fff161eb363f613c1f080b96e923ba2e764887bf93e28bf9a1482e2ba2a87834ee572bcdcb290d6f2311f61010844d378447136bfefd3e62d59636356b608800";
 CRL_CA: con "3081de308184020101300a06082a8648ce3d04030230193117301506035504030c0e5465737420436c69656e74204341170d3236313131343132313830395a180f32313236313032313132313830395a30273025021418af9f5c7d4db39bd0727e74465834f543b09295170d3236313131343132313830395aa00f300d300b0603551d14040402021000300a06082a8648ce3d0403020349003046022100ad21730c73f23433549deb3e9932f9736c04c9a803cfe751f8afd47d31a0d0e9022100a0c950738ae8394bc83e53acff3126f851ad2c50af88f2970a056372682cedcf";
 CRL_OTHER: con "3081d6307e020101300a06082a8648ce3d04030230133111300f06035504030c084f74686572204341170d3236313131343132313830395a180f32313236313032313132313830395a30273025021418af9f5c7d4db39bd0727e74465834f543b09295170d3236313131343132313830395aa00f300d300b0603551d14040402021001300a06082a8648ce3d04030203480030450220208ad70ff9103a45c78f1f8263845bb43352b3722971ba6ba6a8f53c47eb4ff702210090a875709936706e94bdba25a82797580010fb514b5ae7c4ec4fbf0bb771d2dd";
+
+# CNSA mode's fixtures, made with OpenSSL 3.0 for this test (100 years):
+# a P-384 CA over SHA-384, its P-384 server (CN and SAN localhost,
+# serverAuth) and client (CN cnsa-client, clientAuth) certificates over
+# SHA-384; the server's certificate again over SHA-256, and a P-256 one
+# over SHA-384, neither CNSA's.  Keys as hex DER, not PEM, as above.
+N_CA: con "308201d230820158a0030201020214285808a597da728cc8a4ce557c1e6e7c65ee2910300a06082a8648ce3d04030330173115301306035504030c0c434e534120546573742043413020170d3236313133303031333632375a180f32313236313130363031333632375a30173115301306035504030c0c434e534120546573742043413076301006072a8648ce3d020106052b810400220362000453566f11c3dea49486027fef72dfbef9959ad5307c1e56f10f77c861602c6ad9ac52903c83f4daeb986a44d6f40783afc71c59e5501ee0002b080003b621bba895a479298a1b18386c981eb5a1d0a8bef310fe036abbaee8eccaaf4469b2c4dda3633061301f0603551d230418301680145ae92f6ce836c5f7567368774023fc2362fcf8a1300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106301d0603551d0e041604145ae92f6ce836c5f7567368774023fc2362fcf8a1300a06082a8648ce3d040303036800306502306a8d157f88e0f14f9d5751fcd269e89e8645454fa8bb250542f04141a76ebac6804a53843d732ee9b1679f27b5bc274d023100b006917313a9ada08ec13bd1813aa364f1730a793942f87543194894791f0f1deb11413122d0258074b77ecc971b532f";
+N_SRV: con "308201ea30820170a003020102020819d72e81658b2d1b300a06082a8648ce3d04030330173115301306035504030c0c434e534120546573742043413020170d3236313133303031333632385a180f32313236313130363031333632385a30143112301006035504030c096c6f63616c686f73743076301006072a8648ce3d020106052b8104002203620004383b45cf6613612e502f4d51f9e0d91f5f494ceeaec86ec933c1308093ecb58d87db646f5b5c9901c494ebfbf9bb5b5ac638d7dfc01eadc32707c827b247a9a5ef52e9b0012b6ce12ee17f0f8554e8c93df03a623c77ded3df08069d2b70829ca3818930818630090603551d1304023000300e0603551d0f0101ff04040302078030130603551d25040c300a06082b0601050507030130140603551d11040d300b82096c6f63616c686f7374301d0603551d0e041604148af2efb6a8c3e968929bae32f0e24e9df41fc0be301f0603551d230418301680145ae92f6ce836c5f7567368774023fc2362fcf8a1300a06082a8648ce3d0403030368003065023100ac0dad574e993686c0fa42d8a6ee217707c7d5f14fd74cce912e2c382c097da762f657ce8169237f75414a3a96b453470230489c214addddc1297274164ccee807e62bc59fe35b8722c9d995137815583eefbad66bd8e08e5987ea0cb15c25eca223";
+N_SRVKEY: con "3081a40201010430c184eb6eb2b59d4d05aaf3a0501ce64d6d8234fee8a19585e62dcd488afaef5c3922444cd4a80621f6c850ad18e0d722a00706052b81040022a16403620004383b45cf6613612e502f4d51f9e0d91f5f494ceeaec86ec933c1308093ecb58d87db646f5b5c9901c494ebfbf9bb5b5ac638d7dfc01eadc32707c827b247a9a5ef52e9b0012b6ce12ee17f0f8554e8c93df03a623c77ded3df08069d2b70829c";
+N_SRVKEY8: con "3081b6020100301006072a8648ce3d020106052b8104002204819e30819b0201010430c184eb6eb2b59d4d05aaf3a0501ce64d6d8234fee8a19585e62dcd488afaef5c3922444cd4a80621f6c850ad18e0d722a16403620004383b45cf6613612e502f4d51f9e0d91f5f494ceeaec86ec933c1308093ecb58d87db646f5b5c9901c494ebfbf9bb5b5ac638d7dfc01eadc32707c827b247a9a5ef52e9b0012b6ce12ee17f0f8554e8c93df03a623c77ded3df08069d2b70829c";
+N_SRVPIN: con "8145bdd41d24159699d2b30844d83d4f4ffb8d67bdfa99b1204137d4024e8f7f";
+N_CLI: con "308201d53082015ba00302010202090084e8a016a6724f49300a06082a8648ce3d04030330173115301306035504030c0c434e534120546573742043413020170d3236313133303031333632385a180f32313236313130363031333632385a30163114301206035504030c0b636e73612d636c69656e743076301006072a8648ce3d020106052b8104002203620004fca911022e90a22ba55d1f97f572e5ebd42831cf3e0132201ca792be0e45623df94e27f7b859629c02e6d892d47a8961692bed8c60f9cb8da140c6d7fa49ea3a14c7972fae76fa4a5076acc35d089236838c670fd1d7cb0a6bf445e87ec5e05ca372307030090603551d1304023000300e0603551d0f0101ff04040302078030130603551d25040c300a06082b06010505070302301d0603551d0e04160414ec82174defb823c221be2016fa54b3bf972c6702301f0603551d230418301680145ae92f6ce836c5f7567368774023fc2362fcf8a1300a06082a8648ce3d0403030368003065023100afbea1c0e41e5236f067414c2e5ece735830a7dbe952bb06a06831b45e8a9120777d4dd7c514a0f4507b8564fc1d3b78023069ce72641561f61fb288b12998143e6c6d7443a13117ab1a19ffa416f3b74c5053f67564d72d950be953f9552ae7748e";
+N_CLIKEY: con "3081a40201010430413d62fee1b603eef02e67ce515dc5fe85f93fccfcfba1c2980bace3f24be951a8f05990b77dde719e1c626347a5369aa00706052b81040022a16403620004fca911022e90a22ba55d1f97f572e5ebd42831cf3e0132201ca792be0e45623df94e27f7b859629c02e6d892d47a8961692bed8c60f9cb8da140c6d7fa49ea3a14c7972fae76fa4a5076acc35d089236838c670fd1d7cb0a6bf445e87ec5e05c";
+N_SRV256: con "308201eb30820171a00302010202090083b675db021aa7ee300a06082a8648ce3d04030230173115301306035504030c0c434e534120546573742043413020170d3236313133303031333632385a180f32313236313130363031333632385a30143112301006035504030c096c6f63616c686f73743076301006072a8648ce3d020106052b8104002203620004383b45cf6613612e502f4d51f9e0d91f5f494ceeaec86ec933c1308093ecb58d87db646f5b5c9901c494ebfbf9bb5b5ac638d7dfc01eadc32707c827b247a9a5ef52e9b0012b6ce12ee17f0f8554e8c93df03a623c77ded3df08069d2b70829ca3818930818630090603551d1304023000300e0603551d0f0101ff04040302078030130603551d25040c300a06082b0601050507030130140603551d11040d300b82096c6f63616c686f7374301d0603551d0e041604148af2efb6a8c3e968929bae32f0e24e9df41fc0be301f0603551d230418301680145ae92f6ce836c5f7567368774023fc2362fcf8a1300a06082a8648ce3d040302036800306502303247e5ea426333051285d5a95cba4704ce008ac2e4454a155a97f1185d23a009d760dd9be9a39f555f237cb21f532433023100989c7c28e6040fb6c6911793e868a7bdc902d07befe216fbacbda6421b5f89c77db8b83871ad9fc1152f975f7cb4cbb1";
+N_P256: con "308201cd30820154a003020102020900b2d04df7d4d56bb1300a06082a8648ce3d04030330173115301306035504030c0c434e534120546573742043413020170d3236313133303031333632385a180f32313236313130363031333632385a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03010703420004665c014bc79b6d8a8acecc4b87b0fd0c46a7f8f0f1374af0a4f24615bb7fab892cbab1eed8ac2192ee5710efb28fea157cbc52f2f83c727e0a8f9317fefb167aa3818930818630090603551d1304023000300e0603551d0f0101ff04040302078030130603551d25040c300a06082b0601050507030130140603551d11040d300b82096c6f63616c686f7374301d0603551d0e0416041435281adcb2d6c16bf067345dacfd1c5502a3d98a301f0603551d230418301680145ae92f6ce836c5f7567368774023fc2362fcf8a1300a06082a8648ce3d040303036700306402300acecf8eaa9dac43ffadf965101e8b7439e4c2328f65a489d8ae246b1ed920697bd3b2b038fe27dab90b954f9d6e7f6402307fd3f8b0868e1c612e09743f91b6adae54923ff1c10506b9c3267afe731396e9f0650933c42993afb7dae0faf989e304";
 
 clientcfg(cert, key: string): ref Config
 {
@@ -671,7 +808,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Suites", testSuites);
 	run("Preference", testPreference);
 	run("ClientCerts", testClientCerts);
-	run("CNSAClientRefused", testHRR);
+	run("P384", testP384);
+	run("CNSAMode", testCNSAMode);
+	run("CNSAChains", testCNSAChains);
 	run("MutatedHellos", testMutatedHellos);
 
 	if(testing->summary(passed, failed, skipped) > 0)

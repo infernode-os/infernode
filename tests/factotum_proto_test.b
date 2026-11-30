@@ -274,6 +274,47 @@ testSecretQuery(t: ref T)
 }
 
 #
+# factotum(4): a key with a disabled attribute "is not used during any
+# protocols", and a key's role restricts how it can be used.  Neither
+# was looked at: both attributes were left out of the match, so a
+# disabled key was given out, and a role=server key answered a client.
+#
+testRoleDisabled(t: ref T)
+{
+	ctl(t, "key proto=pass service=rdoff user=dora disabled=yes !password=offpassword");
+	r := ask(t, "proto=pass role=client service=rdoff");
+	t.assert(!contains(r, "offpassword"), "a disabled key is not given out: " + r);
+	r = ask(t, "proto=pass service=rdoff");
+	t.assert(!contains(r, "offpassword"), "nor to a request that names no role: " + r);
+
+	ctl(t, "key proto=pass role=server service=rdsrv user=sam !password=srvpassword");
+	r = ask(t, "proto=pass role=client service=rdsrv");
+	t.assert(!contains(r, "srvpassword"), "a role=server key does not answer a client's request: " + r);
+	r = ask(t, "proto=pass role=server service=rdsrv");
+	t.assert(contains(r, "ok") && contains(r, "srvpassword"), "it answers a server's: " + r);
+
+	ctl(t, "key proto=pass role=client service=rdcli user=cleo !password=clipassword");
+	r = ask(t, "proto=pass role=client service=rdcli");
+	t.assert(contains(r, "ok") && contains(r, "clipassword"), "a role=client key answers a client: " + r);
+	r = ask(t, "proto=pass role=server service=rdcli");
+	t.assert(!contains(r, "clipassword"), "and not a server: " + r);
+
+	# a key with no role is used in any, as before
+	ctl(t, "key proto=pass service=rdany user=ann !password=anypassword");
+	r = ask(t, "proto=pass role=client service=rdany");
+	t.assert(contains(r, "anypassword"), "a key with no role answers a client: " + r);
+	r = ask(t, "proto=pass role=server service=rdany");
+	t.assert(contains(r, "anypassword"), "and a server: " + r);
+
+	# a disabled key is still there to be listed and removed
+	ctl(t, "delkey proto=pass service=rdoff");
+	fd := sys->open(MNT + "/ctl", Sys->OREAD);
+	buf := array[8192] of byte;
+	n := sys->read(fd, buf, len buf);
+	t.assert(n >= 0 && !contains(string buf[0:n], "rdoff"), "a disabled key is removed by delkey");
+}
+
+#
 # Each protocol's check of its own keys, which no code called: a key
 # the protocol could never use is refused when it is stored.
 #
@@ -577,6 +618,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Sign", testSign);
 	run("P9any", testP9any);
 	run("SecretQuery", testSecretQuery);
+	run("RoleDisabled", testRoleDisabled);
 	run("Keycheck", testKeycheck);
 	run("RpcTool", testRpcTool);
 	run("Alive", testAlive);

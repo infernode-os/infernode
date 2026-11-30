@@ -35,10 +35,44 @@
 #include	"runt.h"
 
 /*
- * Enable the heap device for environments that allow debugging =>
- * Must be 1 for a production environment.
+ * Debugging (a Prog's dbgctl and heap, which stop it and read its
+ * memory) is refused unless the boot command line has the word
+ * progdebug, as the hosted emulator refuses it unless started with -D.
+ * Only who can write the boot medium can allow it, and nothing that runs
+ * can (#B/bootargs is read-only). It is decided once, at the first open
+ * that asks: this kernel runs no device reset, and the command line is
+ * in hand long before. A Prog that has made its memory private (ctl
+ * "private": factotum, secstore) is refused either way.
  */
 int	SECURE = 1;
+
+static int
+secure(void)
+{
+	static int known;
+	char *p, *q, *w;
+	int n;
+
+	if(known)
+		return SECURE;
+	w = "progdebug";
+	n = strlen(w);
+	p = boardcmdline();
+	for(; p != nil && *p != 0; p = q){
+		while(*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+			p++;
+		for(q = p; *q != 0 && *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n'; q++)
+			;
+		if(q - p == n && memcmp(p, w, n) == 0){
+			SECURE = 0;
+			break;
+		}
+	}
+	known = 1;
+	if(!SECURE)
+		print("prog: debugging allowed (progdebug on the boot command line)\n");
+	return SECURE;
+}
 
 enum
 {
@@ -396,14 +430,14 @@ progopen(Chan *c, int omode)
 			error(Enomem);
 		break;
 	case Qheap:
-		if(SECURE || p->group->flags&Pprivatemem || omode != ORDWR)
+		if(secure() || p->group->flags&Pprivatemem || omode != ORDWR)
 			error(Eperm);
 		c->aux = malloc(sizeof(Heapqry));
 		if(c->aux == nil)
 			error(Enomem);
 		break;
 	case Qdbgctl:
-		if(SECURE || p->group->flags&Pprivatemem || omode != ORDWR)
+		if(secure() || p->group->flags&Pprivatemem || omode != ORDWR)
 			error(Eperm);
 		ctl = malloc(sizeof(Progctl));
 		if(ctl == nil)

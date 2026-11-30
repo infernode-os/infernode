@@ -2279,6 +2279,20 @@ cnsamode(void)
 }
 
 /*
+ * The switch as a builtin, for tls(2) and login(2): a program that has
+ * made an environment of its own has no /env/cnsamode, and the machine
+ * is in CNSA mode all the same.
+ */
+void
+Keyring_cnsamode(void *fp)
+{
+	F_Keyring_cnsamode *f;
+
+	f = fp;
+	*f->ret = cnsamode();
+}
+
+/*
  * The mode's rule for the keys of an authentication, as login(2)'s
  * cnsakey has it for the programs that make and issue them (CNSA 2.0):
  * ML-DSA-87 for every signature, SHA-384 or SHA-512 under one, and a
@@ -4675,6 +4689,29 @@ Keyring_p384_ecdsa_verify(void *fp)
 	memmove(pt.y, f->pubkey->data + 49, 48);
 
 	*f->ret = p384_ecdsa_verify(f->sig->data, &pt, f->hash->data, f->hash->len);
+}
+
+void
+Keyring_p384_ecdsa_sign(void *fp)
+{
+	F_Keyring_p384_ecdsa_sign *f;
+	uchar sig[96];
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->priv == H || f->priv->len != 48)
+		error(exBadKey);
+	if(f->hash == H || f->hash->len == 0)
+		error(exBadDigest);
+
+	if(p384_ecdsa_sign(sig, f->priv->data, f->hash->data, f->hash->len) != 0)
+		return;
+
+	*f->ret = mem2array(sig, 96);
 }
 
 void

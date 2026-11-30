@@ -78,7 +78,7 @@ else
 	command -v clang >/dev/null 2>&1 && [ "$CC" != clang ] && ccs="$ccs clang"
 	for cc in $ccs; do
 		$cc $CFLAGS -DCTGRIND $INC -o "$TMP/ecctest-ct" "$D/ecctest.c" $SRCS || { echo "FAIL: ecctest -DCTGRIND does not compile with $cc"; exit 1; }
-		for what in ptmul256 ptmul384 ecdh256 ecdh384 keygen256 keygen384 sign256; do
+		for what in ptmul256 ptmul384 ecdh256 ecdh384 keygen256 keygen384 sign256 sign384; do
 			valgrind --error-limit=no --read-inline-info=yes --log-file="$TMP/vg.$what" "$TMP/ecctest-ct" ct "$what" >/dev/null 2>&1
 			# the function each report is in
 			awk '/depends on uninitialised|Use of uninitialised/ { getline; sub(/.*: /, ""); sub(/ \(.*/, ""); print }' "$TMP/vg.$what" | sort | uniq -c >"$TMP/fns.$what"

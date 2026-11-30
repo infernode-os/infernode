@@ -153,7 +153,10 @@ while read -r label kind ask want why; do
 		python3 "$HERE/fake_tls12.py" "$port" "$kind" "$key" "$T/$label".*.der >"$T/$label.srv" 2>&1 &
 		pids="$pids $!"
 	fi
-	echo "/tests/tlsverify.dis $label 'tcp!127.0.0.1!$port' $ask" >>"$TMP/client.sh"
+	# RSA key exchange is not offered by default: these cases ask for it
+	extra=
+	[ "$kind" = rsakex ] && extra=rsakex
+	echo "/tests/tlsverify.dis $label 'tcp!127.0.0.1!$port' $ask $extra" >>"$TMP/client.sh"
 	echo "$label $kind $want $why" >>"$TMP/tls.expect"
 done <"$T/cases"
 # wait for the last server to listen

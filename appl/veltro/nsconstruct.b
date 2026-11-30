@@ -528,7 +528,8 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# entry is capability-driven, never auto-exposed by existence. restrictpath
 	# drills as deep as the caps specify, so a "/mnt/mcp/osm" grant exposes ONLY
 	# that subtree (least privilege for the sub-agent MCP bridge, INFR-247);
-	# caps.mcproviders (generic mc9p) grants the whole /mnt/mcp. "mnt" is added
+	# caps.mcproviders (generic mc9p) grants the whole /mnt/mcp, whatever its
+	# entries say (their domains and netgrant are not read). "mnt" is added
 	# to the root safe-list (step 8) only when something here is granted —
 	# otherwise a confined agent sees no /mnt at all.
 	# Every /mnt mount is capability-driven (least privilege): a child sees a
@@ -763,10 +764,13 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# 7. Restrict /env to the one application-owned session pointer. Environment
 	# groups are commonly inherited from the launching shell and may contain
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
-	# captures the shared slot that plan/todo legitimately require.
+	# captures the shared slot that plan/todo legitimately require.  The
+	# machine's CNSA policy (tls(2)) stays too, read-only like the rest: an
+	# agent's fetches are held to the node's TLS, reach the servers the node
+	# names as exceptions, and cannot name more.
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: nil, 0);
+		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: "cnsatlsexempt" :: nil, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}

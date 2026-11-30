@@ -52,6 +52,7 @@ VCtx: adt {
 	stores:	int;	# the stores and /dev/time, not these
 	work:	int;	# signatures left to check in the search for a path
 	usage:	int;	# Usage_*: what the path is for
+	cnsa:	int;	# Usage_CNSA was asked: CNSA's algorithms alone (cnsasig)
 };
 
 # A path search may check at most this many signatures: a chain of
@@ -2003,7 +2004,7 @@ verify_certchain(cs: list of array of byte, usage: int): (int, string)
 	# of a handshake with nothing to catch an exception: whatever goes
 	# wrong in here is a chain that did not verify.
 	{
-		return verify_chain(cs, ref VCtx(nil, nil, 0, 1, MAXWORK, usage));
+		return verify_chain(cs, ref VCtx(nil, nil, 0, 1, MAXWORK, usage & ~Usage_CNSA, usage & Usage_CNSA));
 	} exception e {
 	"*" =>
 		return (0, "certificate chain: internal error: " + e);
@@ -2053,7 +2054,7 @@ verify_certchain_roots(cs: list of array of byte, roots: list of array of byte,
 verify_roots(cs: list of array of byte, roots: list of array of byte,
 	crls: list of array of byte, now: int, usage: int): (int, string)
 {
-	ctx := ref VCtx(nil, nil, now, 0, MAXWORK, usage);
+	ctx := ref VCtx(nil, nil, now, 0, MAXWORK, usage & ~Usage_CNSA, usage & Usage_CNSA);
 	for(r := roots; r != nil; r = tl r) {
 		(serr, s) := Signed.decode(hd r);
 		if(serr != "")
@@ -2174,6 +2175,8 @@ verify_leaf(leaf: ref Node, pool: list of ref Node, ctx: ref VCtx): (int, string
 		return (0, "certificate: " + xerr + ": " + leaf.c.subject.tostring());
 	if(!validat(leaf.c.validity, ctxnow(ctx)))
 		return (0, "certificate expired or not yet valid: " + leaf.c.subject.tostring());
+	if(ctx.cnsa && (e := cnsakey(leaf.c)) != nil)
+		return (0, "CNSA mode: " + e + ": " + leaf.c.subject.tostring());
 	return findpath(leaf, pool, 0, leaf :: nil, ctx);
 }
 
@@ -2214,6 +2217,8 @@ findpath(n: ref Node, pool: list of ref Node, depth: int, path: list of ref Node
 		if(--ctx.work < 0)
 			return (0, "certificate path: too many signatures to check");
 		(ok, err) := verify_issued(n.s, tr.cert);
+		if(ok && ctx.cnsa && (err = cnsasig(n.s, tr.cert)) != nil)
+			ok = 0;
 		if(ok) {
 			# n's revocation, by the CRLs of the issuer just found
 			# (the leaf's was asked before any issuer was known, of
@@ -2246,6 +2251,8 @@ findpath(n: ref Node, pool: list of ref Node, depth: int, path: list of ref Node
 			(ok, e) := verify_issued(n.s, cand.c);
 			if(!ok)
 				err = e;
+			else if(ctx.cnsa)
+				err = cnsasig(n.s, cand.c);
 		}
 		if(err == nil) {
 			# cand's own revocation is asked when its issuer is found
@@ -3171,6 +3178,42 @@ gn_text(g: ref GName): string
 # The issuer's key is one getPublicKey takes: for RSA, at least 2048
 # bits with an odd exponent of 3 or more (PKCS->decode_rsapubkey),
 # whether the issuer is an intermediate or a root of the store.
+# CNSA mode's rule for one signature on a path: SHA-384 or SHA-512
+# under RSA or ECDSA, by a key cnsakey takes (RFC 9151 5: P-384, RSA of
+# 3072 bits or more).  The signature is verify_issued's to check; this
+# says only whether its algorithms are the mode's.
+cnsasig(child: ref Signed, issuer: ref Certificate): string
+{
+	case asn1->oid_lookup(child.alg.oid, pkcs->objIdTab) {
+	PKCS->id_sha384WithRSAEncryption or PKCS->id_sha512WithRSAEncryption or
+	PKCS->id_ecdsa_sha384 or PKCS->id_ecdsa_sha512 =>
+		;
+	* =>
+		return "CNSA mode: a signature not over SHA-384 or SHA-512 (" + child.alg.oid.tostring() + ") by " + issuer.subject.tostring();
+	}
+	if((e := cnsakey(issuer)) != nil)
+		return "CNSA mode: " + e + ": " + issuer.subject.tostring();
+	return nil;
+}
+
+cnsakey(c: ref Certificate): string
+{
+	(err, nil, pk) := c.subject_pkinfo.getPublicKey();
+	if(err != "")
+		return "key: " + err;
+	pick k := pk {
+	RSA =>
+		if(k.pk == nil || k.pk.modulus == nil || k.pk.modulus.bits() < 3072)
+			return "an RSA key under 3072 bits";
+	EC =>
+		if(len k.point != 97)
+			return "an EC key not on P-384";
+	* =>
+		return "a key that is not P-384 or RSA";
+	}
+	return nil;
+}
+
 verify_issued(child: ref Signed, issuer: ref Certificate): (int, string)
 {
 	(err, nil, pk) := issuer.subject_pkinfo.getPublicKey();

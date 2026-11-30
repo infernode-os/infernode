@@ -12,6 +12,11 @@ implement Mc9pHttpTest;
 # its body's characters, not its bytes. A server's refusal (a 404) came
 # back as though its page were the answer. The headers file said
 # application/json where post sends a form.
+# With -n, a URL naming the loopback or the LAN was dialled for whoever
+# could write the endpoint (any child given /mnt/mcp): -n alone now dials
+# public addresses only, as webfetch does, and -l is needed for the rest
+# (these tests run with -n -l against their own server; PublicOnly
+# without -l).
 #
 
 include "sys.m";
@@ -37,6 +42,7 @@ failed := 0;
 skipped := 0;
 
 mnt: string;
+pubmnt: string;	# an mc9p with -n alone
 port: string;
 reqc: chan of string;	# each request the server took, whole
 
@@ -158,7 +164,12 @@ timer(c: chan of int, ms: int)
 # write a request to an endpoint and read its answer on the same fd
 request(ep, data: string): (string, string)
 {
-	fd := sys->open(mnt + "/http/" + ep, Sys->ORDWR);
+	return requestat(mnt, ep, data);
+}
+
+requestat(m, ep, data: string): (string, string)
+{
+	fd := sys->open(m + "/http/" + ep, Sys->ORDWR);
 	if(fd == nil)
 		return (nil, sys->sprint("open: %r"));
 	b := array of byte data;
@@ -177,6 +188,25 @@ request(ep, data: string): (string, string)
 url(path: string): string
 {
 	return "http://127.0.0.1:" + port + path;
+}
+
+# -n without -l: the test's own server, on the loopback, is not dialled,
+# by address or by name, for a get or a post
+testPublicOnly(t: ref T)
+{
+	for(l := url("/ok") :: "http://localhost:" + port + "/ok" :: "http://0x7f.0.0.1:" + port + "/ok" :: nil; l != nil; l = tl l) {
+		(r, err) := requestat(pubmnt, "get", hd l);
+		t.assert(err == nil && hasprefix(r, "error:") && contains(r, "internal/private"),
+			"a get of " + hd l + " is refused: " + r + err);
+	}
+	(r, err) := requestat(pubmnt, "post", url("/ok") + "\nbody");
+	t.assert(err == nil && hasprefix(r, "error:") && contains(r, "internal/private"),
+		"and a post: " + r + err);
+	(r, err) = requestat(pubmnt, "get", "https://127.0.0.1:" + port + "/ok");
+	t.assert(err == nil && hasprefix(r, "error:") && contains(r, "internal/private"),
+		"and https: " + r + err);
+	q := nextreq(1500);
+	t.assert(q == nil, "and nothing reaches the server: " + q);
 }
 
 testGet(t: ref T)
@@ -283,20 +313,29 @@ init(nil: ref Draw->Context, args: list of string)
 	sh := load Sh Sh->PATH;
 	if(sh == nil)
 		raise "fail:cannot load sh";
-	if((err := sh->system(nil, "/dis/veltro/mc9p.dis -n -m " + mnt + " http")) != nil)
+	if((err := sh->system(nil, "/dis/veltro/mc9p.dis -n -l -m " + mnt + " http")) != nil)
 		raise "fail:mc9p: " + err;
 	(sok, nil) := sys->stat(mnt + "/http/get");
 	if(sok < 0)
 		raise "fail:no mc9p at " + mnt;
+	pubmnt = mnt + ".public";
+	if((err = sh->system(nil, "/dis/veltro/mc9p.dis -n -m " + pubmnt + " http")) != nil)
+		raise "fail:mc9p: " + err;
+	(sok, nil) = sys->stat(pubmnt + "/http/get");
+	if(sok < 0)
+		raise "fail:no mc9p at " + pubmnt;
 
 	run("Http/Get", testGet);
 	run("Http/Status", testStatus);
 	run("Http/NoLineBreakInURL", testNoLineBreakInURL);
 	run("Http/PostLength", testPostLength);
 	run("Http/LongRequest", testLongRequest);
+	run("Http/PublicOnly", testPublicOnly);
 
 	sys->unmount(nil, mnt);
 	sys->remove(mnt);
+	sys->unmount(nil, pubmnt);
+	sys->remove(pubmnt);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

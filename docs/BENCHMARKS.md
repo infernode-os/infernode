@@ -9,6 +9,8 @@
 | **ARM64 macOS** | Apple M4 | 10 (4P+6E) | 32 GB | macOS 15.4 (Darwin 24.6.0) |
 | **ARM64 Linux** | ARM Cortex-A78AE | 12 | 64 GB | Linux 5.15.148-tegra (Jetson AGX Orin) |
 | **ARM64 bare metal** | ARM Cortex-A53, 1.4 GHz | 4 | 1 GB | InferNode native kernel, no host OS (Raspberry Pi 3B+) |
+| **ARM64 bare metal, Pi 5** | ARM Cortex-A76, 2.4 GHz | 4 | 8 GB | InferNode native kernel, no host OS (Raspberry Pi 5) |
+| **ARM64 Linux, Pi 5** | ARM Cortex-A76, 2.4 GHz | 4 | 8 GB | Raspberry Pi OS, Debian 13.7, Linux 6.18.50+rpt-rpi-2712 (the same board) |
 
 ## JIT Compiler Performance
 
@@ -25,6 +27,8 @@ Two benchmark suites measure JIT speedup: **v1** (6 compute-intensive benchmarks
 | ARM64 macOS | 16,697 ms | 1,735 ms | **9.6x** | 1,086 ms | 413 ms | **2.6x** |
 | ARM64 Linux | 38,320 ms | 4,615 ms | **8.3x** | 2,743 ms | 938 ms | **2.9x** |
 | ARM64 bare metal | 273,572 ms | 37,816 ms | **7.2x** | 17,752 ms | 2,607 ms | **6.8x** |
+| ARM64 bare metal, Pi 5 | 41,791 ms | 5,884 ms | **7.1x** | 3,256 ms | 582 ms | **5.6x** |
+| ARM64 Linux, Pi 5 | 41,671 ms | 5,650 ms | **7.4x** | 2,867 ms | 461 ms | **6.2x** |
 
 The AMD64 JIT achieves the highest speedup ratios (14.2x on v1) due to efficient x86-64 instruction encoding for the Dis VM's register-based bytecode. AMD64 Windows matches Linux within 3% on JIT absolute performance (1,437 ms vs 1,500 ms on v1) despite different ABIs and W^X mechanisms, confirming the Windows x64 ABI adaptation (callee-saved RSI/RDI, shadow space) introduces no measurable overhead. In absolute terms, AMD64 and Apple M4 JIT performance are comparable (~1,500 ms vs 1,735 ms on v1) despite different architectures. The Jetson Cortex-A78AE is roughly 2.5x slower in absolute terms but achieves similar JIT-over-interpreter ratios, confirming the ARM64 JIT generates efficient code on both microarchitectures.
 
@@ -169,8 +173,8 @@ mini PC's ping to the board: 0.21 ms at best, 0.32 ms on average):
 |---|---|---|---|
 | Pi 5 loopback, plain | 20.8 µs | 217 µs | 278 MB/s |
 | Pi 5 loopback, AES-256-GCM | 26.0 µs | 247 µs | 96 MB/s |
-| Mini PC to Pi 5 over the LAN, plain | 158 µs | 1350 µs | 31 MB/s |
-| Mini PC to Pi 5 over the LAN, AES-256-GCM | 171 µs | 1444 µs | 11 MB/s |
+| Mini PC to Pi 5 over the LAN, plain | 158 µs | 1350 µs | 30 MB/s |
+| Mini PC to Pi 5 over the LAN, AES-256-GCM | 171 µs | 1444 µs | 26 MB/s |
 
 ### Hosted: `tools/boundary-bench`
 
@@ -249,8 +253,9 @@ functions: about 3 ms a record (5000 records in 16 s).
 - **Encryption is paid by the byte, not by the message.** A small
   message costs a quarter more encrypted on the loopback and a twelfth
   more across the LAN, where the link hides it: control files, records
-  and status lose nothing. Bulk is a third of the plain rate, on the
-  loopback and across the LAN alike (278 to 96, 31 to 11 MB/s). A
+  and status lose nothing. Bulk on the loopback is a third of the plain
+  rate (278 to 96 MB/s); across the LAN the link holds both near it
+  (30 to 26 MB/s). A
   design that must move bulk encrypted on a board should know that
   before it starts; one that moves records should not think about it.
 - **Do the division for the thing that is periodic.** A 1080p I420
@@ -325,5 +330,6 @@ Per-platform breakdowns with all individual runs and v2 per-benchmark data:
 - [ARM64 Linux](arm64-jit/BENCHMARK-arm64-Linux.md)
 - [ARM64 bare metal, Raspberry Pi 3B+](arm64-jit/BENCHMARK-arm64-bcm2837.md)
 - [ARM64 bare metal, Raspberry Pi 4B](arm64-jit/BENCHMARK-arm64-bcm2711.md) — 3.6x the 3B+ on jitbench v1 under the JIT, 2.6x on v2
+- [ARM64 bare metal and hosted, Raspberry Pi 5](arm64-jit/BENCHMARK-arm64-bcm2712.md) — the native kernel against the emulator under Raspberry Pi OS on one board: the JIT's straight-line code level, allocation and calls up to 2.75x dearer bare, system calls and pipes 1.3-2.5x cheaper bare, encrypted 9P over the LAN 26 MB/s served bare against 30 hosted (30 with EEE off)
 
 Benchmark source code and runner scripts: `benchmarks/`.

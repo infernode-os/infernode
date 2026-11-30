@@ -1,0 +1,190 @@
+.TH TLS 2
+.SH NAME
+tls \- TLS 1.3 and 1.2 client, TLS 1.3 server, and the system's CNSA policy for them
+.SH SYNOPSIS
+.EX
+include "tls.m";
+tls := load TLS TLS->PATH;
+
+init:          fn(): string;
+defaultconfig: fn(): ref Config;
+client:        fn(fd: ref Sys->FD, config: ref Config): (ref Conn, string);
+server:        fn(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string);
+checkserver:   fn(config: ref ServerConfig): string;
+pemblocks:     fn(pem: string, label: string): list of array of byte;
+eckey:         fn(der: array of byte): (array of byte, string);
+p256key:       fn(der: array of byte): (array of byte, string);
+fastsuites:    fn(): list of int;
+
+Conn.read:     fn(c: self ref Conn, buf: array of byte, n: int): int;
+Conn.write:    fn(c: self ref Conn, buf: array of byte, n: int): int;
+Conn.close:    fn(c: self ref Conn): string;
+.EE
+.SH DESCRIPTION
+.B Client
+makes a TLS connection over
+.IR fd ,
+a connection already dialled, as
+.I config
+says;
+.B server
+answers one.
+Each returns a
+.B Conn
+whose
+.B read
+and
+.B write
+carry the peer's data, or nil and the reason.
+Neither raises an exception, whatever the peer sends.
+.B Module/tls.m
+has the fields of
+.BR Config ,
+.B ServerConfig
+and
+.BR Conn .
+.PP
+.B Defaultconfig
+offers TLS 1.3 and TLS 1.2 with AEAD suites and forward secrecy alone:
+TLS 1.2's RSA key exchange
+.RB ( TLS_RSA_* )
+is not offered, as a recording of such a connection is read by
+whoever has, or can factor, the server's key.
+A program that must reach a server with nothing else names the suite in
+.BR Config.suites .
+.PP
+The client offers, with a share for each, the SecP384r1MLKEM1024 hybrid
+(P-384 and ML-KEM-1024) first, X25519MLKEM768 next and X25519 last;
+P-256 and P-384 are offered without a share, made if a server asks for
+one by HelloRetryRequest.
+The server prefers the groups in the same order.
+Two InferNode machines therefore agree on CNSA 2.0's key exchange with
+no setting, and a server with neither hybrid still has X25519.
+The client verifies the server's chain against
+.B /lib/certs
+(and its CRLs in
+.BR /lib/crls ,
+by
+.BR module/x509.m 's
+.BR verify_certchain ),
+its name, and its CertificateVerify, unless
+.B Config.pinspki
+names the key instead.
+.PP
+The server speaks TLS 1.3 alone, with an ECDSA P-256 or P-384
+certificate:
+.B ServerConfig.key
+is the private scalar, 32 or 48 bytes, which
+.B eckey
+reads from DER (SEC1's
+.B "EC PRIVATE KEY"
+or PKCS #8's
+.BR "PRIVATE KEY" ;
+.B pemblocks
+takes the DER out of PEM).
+.B P256key
+is
+.B eckey
+for P-256 alone.
+.B Checkserver
+says whether a configuration can serve: the key is the leaf's, and of
+the mode's curve.
+.SS CNSA mode
+CNSA mode is the system's one policy for CNSA 2.0, the same switch the
+native authentication obeys
+.RI ( keyring-auth (2),
+.IR login (6)).
+It is on when any of these is:
+.TP
+.B Keyring->cnsamode()
+the machine's: the host's
+.B CNSAMODE
+for the hosted emulator, a
+.B cnsamode
+file on a board's card.
+It holds in a program that makes an environment of its own
+.RB ( NEWENV ),
+and nothing a program does turns it off.
+.TP
+.B /env/cnsamode
+the same, as the emulator copies it into the environment.
+.TP
+.B /env/cnsatls
+TLS's part of the mode alone (the host's
+.BR CNSATLS ).
+.PP
+In it a client offers SecP384r1MLKEM1024, TLS 1.3 and
+.B TLS_AES_256_GCM_SHA384
+alone, and takes only CNSA's certificate algorithms (RFC 9151): every
+signature on the server's chain, and its CertificateVerify, ECDSA or
+RSA with SHA-384 or SHA-512, every key P-384 or RSA of 3072 bits or more
+.RB ( X509->Usage_CNSA ).
+A client certificate it sends is P-384.
+A server in the mode serves the same alone, with a P-384 key, and holds
+client certificates to the same rule; a server configured with a
+P-256 key does not start.
+Nothing negotiates down: a peer that cannot is refused, saying why.
+.PP
+Public servers do not offer SecP384r1MLKEM1024.
+A CNSA machine reaches one only if it is named as an exception, in
+.B /env/cnsatlsexempt
+(the host's
+.BR CNSATLSEXEMPT ,
+a board's
+.B cnsatlsexempt
+card file): host names and
+.BI *. domain\f1s,
+separated by blanks, commas or newlines, matched against the
+.B Config.servername
+the client is given, case ignored.
+.BI *. domain
+names every name ending
+.BI . domain\f1,
+not
+.I domain
+itself; nothing else is a pattern, and
+.B *
+alone names nothing.
+A connection to an exception is made as one outside the mode is.
+A server takes no exceptions.
+The exceptions are the environment's: a program in an environment of
+its own has none.
+.SH EXAMPLES
+A machine in CNSA mode whose agent uses a model's API and fetches
+nothing else from the web (in the host's shell, before
+.IR emu (1)):
+.IP
+.EX
+CNSAMODE=1 CNSATLSEXEMPT='api.anthropic.com' emu ...
+.EE
+.PP
+A web server in CNSA mode, with a P-384 key:
+.IP
+.EX
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 \e
+	-sha384 -nodes -keyout key.pem -out cert.pem -subj /CN=here
+CNSAMODE=1 emu svc/httpd/httpd -c cert.pem -k key.pem /usr/web
+.EE
+.SH FILES
+.TF /env/cnsatlsexempt
+.TP
+.B /lib/certs
+the roots a server's chain must end at
+.TP
+.B /env/cnsatlsexempt
+the servers a CNSA machine may reach with TLS that is not the mode's
+.SH SOURCE
+.B /appl/lib/crypt/tls.b
+.br
+.B /module/tls.m
+.SH SEE ALSO
+.IR httpd (8),
+.IR keyring-auth (2),
+.IR login (6),
+.I docs/compliance/CNSA-2.0.md
+.SH BUGS
+No CA issues ML-DSA certificates, so CNSA mode's certificates are CNSA
+1.0's (P-384 and RSA-3072): the key exchange is post-quantum, the
+server's authentication is not.
+The server takes no RSA key and no client certificate under TLS 1.2;
+the client sends none under TLS 1.2.

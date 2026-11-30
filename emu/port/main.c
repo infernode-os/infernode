@@ -401,18 +401,24 @@ emuinit(void *imod)
 	if(cputype != nil)
 		ksetenv("cputype", cputype, 1);
 	{
-		/* CNSA 2.0 strict policy: reflect the host CNSAMODE into Inferno
-		 * /env/cnsamode so Limbo tools (createsignerkey, tls) honour the
-		 * same fleet-wide flag the native STS handshake reads via getenv. */
+		/* CNSA 2.0 policy: reflect the host CNSAMODE into Inferno
+		 * /env/cnsamode for the Limbo programs that read it there.  It
+		 * is one mode: the native handshake (keyring.c's getenv), the
+		 * authentication programs and TLS (tls(2), which asks the
+		 * machine's switch, Keyring->cnsamode, as well) all follow it.
+		 * CNSATLS asks for TLS's part of the mode alone. */
 		char *cnsa = getenv("CNSAMODE");
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsamode", cnsa, 1);
-		/* CNSA-strict TLS is a separate choice: public servers do not
-		 * offer SecP384r1MLKEM1024, so a node CNSA-strict to its peers
-		 * still needs the web. tls(2) reads /env/cnsatls. */
 		cnsa = getenv("CNSATLS");
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsatls", cnsa, 1);
+		/* The servers a CNSA node may reach with TLS that is not the
+		 * mode's (public servers offer no SecP384r1MLKEM1024): names
+		 * and *.domains, tls(2) */
+		cnsa = getenv("CNSATLSEXEMPT");	/* Flawfinder: ignore — the host user's own setting, copied by length (ksetenv) */
+		if(cnsa != nil && cnsa[0] != 0)
+			ksetenv("cnsatlsexempt", cnsa, 1);
 	}
 	putenvqv("emuargs", rebootargv, rebootargc, 1);
 	putenvq("emuroot", rootdir, 1);

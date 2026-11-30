@@ -205,8 +205,11 @@ defaultconfig(): ref Config
 		TLS_CHACHA20_POLY1305_SHA256 ::
 		TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ::
 		TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 ::
-		TLS_RSA_WITH_AES_128_GCM_SHA256 ::
-		nil,			# suites
+		nil,			# suites: no RSA key exchange (TLS_RSA_*), which has no
+					# forward secrecy: a recording is read by whoever gets the
+					# server's key, or factors it.  A program that must reach a
+					# server with nothing else puts it in its suites.
+		
 		TLS12,		# minver
 		TLS13,		# maxver
 		"",			# servername
@@ -236,6 +239,13 @@ client(fd: ref Sys->FD, config: ref Config): (ref Conn, string)
 	cs.insecure = config.insecure;
 	cs.pinspki = config.pinspki;
 	cs.hsencrypted = 0;
+	# CNSA mode, unless this server is one the policy names as an
+	# exception; the caller's config is left as it was
+	cs.cnsa = cnsatls(config.servername);
+	if(cs.cnsa) {
+		config = ref *config;
+		strictcnsaconfig(config);
+	}
 	cs.hsbuf = nil;
 	cs.hsoff = 0;
 
@@ -829,16 +839,51 @@ isccpoly(suite: int): int
 # Handshake
 # ================================================================
 
-# CNSA 2.0 strict TLS: read the /env/cnsatls policy flag (off by default; the
-# emu reflects the host CNSATLS into it). When set, the TLS client offers only
-# the SecP384r1MLKEM1024 hybrid (P-384 is the CNSA-approved curve; X25519 is
-# not) and refuses any server that will not take it. Public servers do not, so
-# this is for networks whose TLS servers are all your own. It is apart from
-# /env/cnsamode, which governs the native STS handshake between nodes: a node
-# can be CNSA-strict to its peers and still reach the web.
-cnsatls(): int
+# CNSA 2.0 for TLS.  The policy is the system's one CNSA mode
+# (docs/compliance/CNSA-2.0.md): on when the machine is in it
+# (Keyring->cnsamode: the host's CNSAMODE, a board's cnsamode card
+# file), or /env/cnsamode, or /env/cnsatls says so (the emulator sets
+# each from the host variable of its name: CNSATLS asks for TLS's part
+# of the mode alone).  In it a client offers SecP384r1MLKEM1024 alone
+# (P-384 ECDH and ML-KEM-1024), TLS 1.3 and TLS_AES_256_GCM_SHA384
+# alone, and takes only CNSA's certificate algorithms (P-384 or RSA of
+# 3072 bits or more, SHA-384 or SHA-512); a server serves the same
+# alone.  Nothing negotiates down: a peer that will not is refused.
+#
+# Public servers do not offer that group, so a CNSA node reaches one
+# only if it is named as an exception: /env/cnsatlsexempt (the host's
+# CNSATLSEXEMPT, a board's cnsatlsexempt card file) holds names,
+# separated by blanks, commas or newlines, each a host name or *.domain
+# (any name ending .domain); case is ignored and nothing else is a
+# pattern.  An exception is a destination: a connection to it is made as
+# one outside the mode is (SecP384r1MLKEM1024 still offered first, then
+# X25519MLKEM768, X25519 for a server with neither), and is the one
+# place a CNSA node speaks less than CNSA's TLS.  A server takes no
+# exceptions.
+#
+# The mode cannot be turned off by a program: the machine's switch is
+# read here whatever the program's environment.  The exceptions are
+# the environment's, so a program in an environment of its own
+# (NEWENV) has none, which is the stricter side.  (A program that wants
+# weaker TLS than the policy can always bring its own; the policy is
+# what every program that uses tls(2) gets.)
+cnsapolicy(): int
 {
-	fd := sys->open("/env/cnsatls", Sys->OREAD);
+	if(keyring->cnsamode())
+		return 1;
+	return envflag("/env/cnsamode") || envflag("/env/cnsatls");
+}
+
+cnsatls(servername: string): int
+{
+	if(!cnsapolicy())
+		return 0;
+	return !cnsaexempt(servername);
+}
+
+envflag(name: string): int
+{
+	fd := sys->open(name, Sys->OREAD);
 	if(fd == nil)
 		return 0;
 	buf := array[8] of byte;
@@ -847,6 +892,41 @@ cnsatls(): int
 		return 0;
 	c := int buf[0];
 	return c != '0' && c != 'n' && c != 'N' && c != '\n';
+}
+
+MAXEXEMPT: con 16384;
+
+cnsaexempt(servername: string): int
+{
+	if(servername == nil)
+		return 0;	# a server we have no name for is no exception
+	fd := sys->open("/env/cnsatlsexempt", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array[MAXEXEMPT] of byte;
+	n := 0;
+	while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
+		n += m;
+	host := strlower(servername);
+	(nil, names) := sys->tokenize(string buf[0:n], " \t\r\n,");
+	for(; names != nil; names = tl names)
+		if(exemptmatch(host, strlower(hd names)))
+			return 1;
+	return 0;
+}
+
+# A name, or *.domain for the names ending .domain (not domain itself:
+# an exception for a domain's servers is not one for its apex).
+exemptmatch(host, pat: string): int
+{
+	if(len pat > 2 && pat[0:2] == "*.") {
+		d := pat[1:];
+		return len host > len d && host[len host - len d:] == d;
+	}
+	for(i := 0; i < len pat; i++)
+		if(pat[i] == '*')
+			return 0;	# no other pattern
+	return host == pat;
 }
 
 wipebytes(a: array of byte)
@@ -897,28 +977,29 @@ handshake0(cs: ref ConnState, config: ref Config): string
 	if(client_random == nil || session_id == nil)
 		return "tls: no source of random numbers";
 
-	# Key exchange: only the CNSA hybrid (SecP384r1MLKEM1024) when
-	# /env/cnsatls is set; else the X25519MLKEM768 hybrid first, then
-	# X25519.  P-256 and P-384 are offered in supported_groups but get
-	# no share until a server asks for one by HelloRetryRequest: a
-	# share costs a scalar multiplication, and most servers take
-	# X25519 or the hybrid.
+	# Key exchange.  In CNSA mode the CNSA hybrid (SecP384r1MLKEM1024)
+	# alone.  Otherwise it first, X25519MLKEM768 next and X25519 last,
+	# a share for each: two InferNode machines agree on the CNSA
+	# hybrid with no setting and no extra round trip, and a server
+	# that has neither hybrid still has X25519.  P-256 and P-384 are
+	# offered in supported_groups with no share, made only when a
+	# server asks for one by HelloRetryRequest.
 	x25519_priv: array of byte;
 	x25519_pub: array of byte;
 	groups: list of int;			# supported_groups, in preference order
 	shares: list of (int, array of byte);	# key_share entries sent
-	cnsa := cnsatls();
+	cnsa := cs.cnsa;
+	(p384priv, p384pub) := keyring->p384_keygen();
+	(mlkem_ek, mlkem_sk) := keyring->mlkem1024_keygen();
+	if(p384priv == nil || p384pub == nil || mlkem_ek == nil || mlkem_sk == nil)
+		return "tls: CNSA hybrid keygen failed";
+	cs.eph_p384_priv = p384priv;
+	cs.eph_mlkem_sk = mlkem_sk;
+	# key_share entry: P-384 point (97) || ML-KEM-1024 ek (1568)
+	cnsashare := (GROUP_SECP384R1MLKEM1024, catbytes(p384pub, mlkem_ek));
 	if(cnsa){
-		strictcnsaconfig(config);
-		(p384priv, p384pub) := keyring->p384_keygen();
-		(mlkem_ek, mlkem_sk) := keyring->mlkem1024_keygen();
-		if(p384priv == nil || p384pub == nil || mlkem_ek == nil || mlkem_sk == nil)
-			return "tls: CNSA hybrid keygen failed";
-		cs.eph_p384_priv = p384priv;
-		cs.eph_mlkem_sk = mlkem_sk;
-		# key_share entry: P-384 point (97) || ML-KEM-1024 ek (1568)
 		groups = GROUP_SECP384R1MLKEM1024 :: nil;
-		shares = (GROUP_SECP384R1MLKEM1024, catbytes(p384pub, mlkem_ek)) :: nil;
+		shares = cnsashare :: nil;
 	}else{
 		x25519_priv = randombytes(32);
 		if(x25519_priv == nil)
@@ -926,19 +1007,21 @@ handshake0(cs: ref ConnState, config: ref Config): string
 		x25519_pub = keyring->x25519_base(x25519_priv);
 		groups = GROUP_X25519 :: GROUP_SECP256R1 :: GROUP_SECP384R1 :: nil;
 		shares = (GROUP_X25519, x25519_pub) :: nil;
-		# The post-quantum hybrid, preferred: ML-KEM-768 ek (1184) ||
-		# X25519 (32), the X25519 key shared with the plain X25519
-		# share (draft-ietf-tls-ecdhe-mlkem allows it, as browsers do).
-		(mlkem_ek, mlkem_sk) := keyring->mlkem768_keygen();
-		if(mlkem_ek != nil && mlkem_sk != nil) {
-			cs.eph_mlkem768_sk = mlkem_sk;
+		# ML-KEM-768 ek (1184) || X25519 (32), the X25519 key shared
+		# with the plain X25519 share (draft-ietf-tls-ecdhe-mlkem
+		# allows it, as browsers do)
+		(ek768, sk768) := keyring->mlkem768_keygen();
+		if(ek768 != nil && sk768 != nil) {
+			cs.eph_mlkem768_sk = sk768;
 			groups = GROUP_X25519MLKEM768 :: groups;
-			shares = (GROUP_X25519MLKEM768, catbytes(mlkem_ek, x25519_pub)) :: shares;
+			shares = (GROUP_X25519MLKEM768, catbytes(ek768, x25519_pub)) :: shares;
 		}
+		groups = GROUP_SECP384R1MLKEM1024 :: groups;
+		shares = cnsashare :: shares;
 	}
 
 	# Build and send ClientHello
-	hello := buildclienthello(config, client_random, session_id, groups, shares, nil);
+	hello := buildclienthello(config, client_random, session_id, groups, shares, nil, cnsa);
 	err := sendhsmsg(cs, HT_CLIENT_HELLO, hello);
 	if(err != nil)
 		return err;
@@ -974,7 +1057,7 @@ handshake0(cs: ref ConnState, config: ref Config): string
 				return serr;
 			shares = (group, share) :: nil;
 		}
-		hello = buildclienthello(config, client_random, session_id, groups, shares, cookie);
+		hello = buildclienthello(config, client_random, session_id, groups, shares, cookie, cnsa);
 		err = sendhsmsg(cs, HT_CLIENT_HELLO, hello);
 		if(err != nil)
 			return err;
@@ -1686,8 +1769,10 @@ handshake13(cs: ref ConnState, config: ref Config,
 	if(cert_requested) {
 		entry: array of byte;
 		if(config.clientcert != nil && config.clientkey != nil) {
-			if(!certreqsigalg(cert_request, ECDSA_SECP256R1_SHA256))
-				return "tls: server does not accept an ecdsa_secp256r1_sha256 client signature";
+			if(!certreqsigalg(cert_request, ecscheme(config.clientkey)))
+				return sys->sprint("tls: server does not accept a 0x%04x client signature", ecscheme(config.clientkey));
+			if(cs.cnsa && len config.clientkey != 48)
+				return "tls: CNSA mode: the client's key is not P-384";
 			# CertificateEntry: cert_data<1..2^24-1>, extensions<0..2^16-1>
 			c := config.clientcert;
 			entry = array [3 + len c + 2] of byte;
@@ -1739,7 +1824,7 @@ handshake13(cs: ref ConnState, config: ref Config,
 
 buildclienthello(config: ref Config, random, session_id: array of byte,
 	groups: list of int, shares: list of (int, array of byte),
-	cookie: array of byte): array of byte
+	cookie: array of byte, cnsa: int): array of byte
 {
 	# Build extensions
 
@@ -1750,8 +1835,8 @@ buildclienthello(config: ref Config, random, session_id: array of byte,
 	else
 		sni = nil;
 
-	# Supported groups + key share: the CNSA hybrid alone, or the
-	# X25519MLKEM768 hybrid ahead of the classical groups.
+	# Supported groups + key share: the CNSA hybrid alone, or it and
+	# the X25519MLKEM768 hybrid ahead of the classical groups.
 	groupsext := buildsupportedgroups(groups);
 	keyshare := buildkeyshare(shares);
 
@@ -1766,7 +1851,7 @@ buildclienthello(config: ref Config, random, session_id: array of byte,
 	}
 
 	# Signature algorithms extension
-	sigalgs := buildsigalgsext();
+	sigalgs := buildsigalgsext(cnsa);
 
 	# Supported versions extension (for TLS 1.3)
 	suppver: array of byte;
@@ -1855,7 +1940,7 @@ buildsupportedgroups(groups: list of int): array of byte
 	return ext;
 }
 
-buildsigalgsext(): array of byte
+buildsigalgsext(cnsa: int): array of byte
 {
 	# Advertise in preference order:
 	#   ECDSA P-256/SHA-256 and P-384/SHA-384  (EC certificates)
@@ -1864,6 +1949,11 @@ buildsigalgsext(): array of byte
 	#
 	# P-384 is common for certificates signed by Let's Encrypt and DigiCert
 	# using ECDSA; omitting it causes handshake_failure on those sites.
+	#
+	# In CNSA mode the SHA-384 and SHA-512 ones alone (RFC 9151 5): the
+	# server's CertificateVerify by P-384 or RSA-PSS, its chain's
+	# signatures by those or by PKCS #1 (which TLS 1.3 takes in a
+	# certificate, 4.2.3).
 	algs := array[] of {
 		ECDSA_SECP256R1_SHA256,
 		ECDSA_SECP384R1_SHA384,
@@ -1873,6 +1963,13 @@ buildsigalgsext(): array of byte
 		RSA_PKCS1_SHA384,
 		RSA_PKCS1_SHA512,
 	};
+	if(cnsa)
+		algs = array[] of {
+			ECDSA_SECP384R1_SHA384,
+			RSA_PSS_RSAE_SHA384,
+			RSA_PKCS1_SHA384,
+			RSA_PKCS1_SHA512,
+		};
 	nalgs := len algs;
 	ext := array [4 + 2 + nalgs * 2] of byte;
 	put16(ext, 0, EXT_SIGNATURE_ALGORITHMS);
@@ -2237,7 +2334,10 @@ verifycerts(cs: ref ConnState, certs: list of array of byte): string
 		return verifyspkipin(cs.pinspki, hd certs);
 
 	# Use X509 to verify certificate chain
-	(ok, err) := x509->verify_certchain(certs, X509->Usage_ServerAuth);
+	usage := X509->Usage_ServerAuth;
+	if(cs.cnsa)
+		usage |= X509->Usage_CNSA;
+	(ok, err) := x509->verify_certchain(certs, usage);
 	if(!ok && !cs.insecure)
 		return "tls: certificate chain verification failed: " + err;
 
@@ -2407,17 +2507,26 @@ certreqsigalg(m: array of byte, alg: int): int
 	return 0;
 }
 
-# TLS 1.3 client CertificateVerify (RFC 8446 §4.4.3), signed
-# ecdsa_secp256r1_sha256 with the raw P-256 private scalar key.
+# TLS 1.3 client CertificateVerify (RFC 8446 §4.4.3), signed with the
+# raw private scalar key: P-256's 32 bytes, P-384's 48.
 clientcertverify13(transcript_hash, key: array of byte): (array of byte, string)
 {
-	if(len key != 32)
-		return (nil, "tls: client key is not a P-256 private key");
+	if(len key != 32 && len key != 48)
+		return (nil, "tls: client key is not a P-256 or P-384 private key");
 	return certverify13("TLS 1.3, client CertificateVerify", transcript_hash, key);
 }
 
+# The signature scheme of an ECDSA private scalar, by its length
+ecscheme(key: array of byte): int
+{
+	if(len key == 48)
+		return ECDSA_SECP384R1_SHA384;
+	return ECDSA_SECP256R1_SHA256;
+}
+
 # A CertificateVerify's body (RFC 8446 §4.4.3): ecdsa_secp256r1_sha256
-# over 64 spaces, the context string, a zero byte and the transcript hash.
+# (a 32-byte key) or ecdsa_secp384r1_sha384 (48) over 64 spaces, the
+# context string, a zero byte and the transcript hash.
 certverify13(context_str: string, transcript_hash, key: array of byte): (array of byte, string)
 {
 	content := array [64 + len context_str + 1 + len transcript_hash] of byte;
@@ -2427,23 +2536,42 @@ certverify13(context_str: string, transcript_hash, key: array of byte): (array o
 	content[64 + len context_str] = byte 0;
 	content[64 + len context_str + 1:] = transcript_hash;
 
-	digest := array [Keyring->SHA256dlen] of byte;
-	keyring->sha256(content, len content, digest, nil);
+	(raw, n) := ecsign(key, content);
+	if(raw == nil)
+		return (nil, "tls: CertificateVerify signature failed");
+	sig := ecdsadersig(raw[0:n], raw[n:2*n]);
+	cv := array [4 + len sig] of byte;
+	put16(cv, 0, ecscheme(key));
+	put16(cv, 2, len sig);
+	cv[4:] = sig;
+	return (cv, nil);
+}
+
+# An ECDSA signature of msg by a raw private scalar: P-256 over SHA-256
+# (32 bytes), P-384 over SHA-384 (48).  (r || s, the length of each),
+# or (nil, 0).
+ecsign(key, msg: array of byte): (array of byte, int)
+{
 	raw: array of byte;
+	n := len key;
 	{
-		raw = keyring->p256_ecdsa_sign(key, digest);
+		case n {
+		32 =>
+			digest := array [Keyring->SHA256dlen] of byte;
+			keyring->sha256(msg, len msg, digest, nil);
+			raw = keyring->p256_ecdsa_sign(key, digest);
+		48 =>
+			digest := array [Keyring->SHA384dlen] of byte;
+			keyring->sha384(msg, len msg, digest, nil);
+			raw = keyring->p384_ecdsa_sign(key, digest);
+		}
 	} exception {
 	* =>
 		raw = nil;
 	}
-	if(raw == nil || len raw != 64)
-		return (nil, "tls: CertificateVerify signature failed");
-	sig := ecdsadersig(raw[0:32], raw[32:64]);
-	cv := array [4 + len sig] of byte;
-	put16(cv, 0, ECDSA_SECP256R1_SHA256);
-	put16(cv, 2, len sig);
-	cv[4:] = sig;
-	return (cv, nil);
+	if(raw == nil || len raw != 2*n)
+		return (nil, 0);
+	return (raw, n);
 }
 
 # Ecdsa-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER }, from raw r and s.
@@ -2719,6 +2847,8 @@ verifycertverify_hash(cs: ref ConnState, data: array of byte, certs: list of arr
 
 	if(certs == nil)
 		return "tls: CertificateVerify without a server Certificate";
+	if(cs.cnsa && (cerr := cnsaserversig(certs, sig_alg)) != nil)
+		return cerr;
 	verr := verifyserversig(certs, sig_alg, content, sig, 1);
 	if(verr != nil)
 		# When this fails on a network where openssl s_client succeeds,
@@ -2790,6 +2920,31 @@ verifyserversig(certs: list of array of byte, scheme: int, msg, sig: array of by
 		}
 	* =>
 		return sys->sprint("unsupported signature scheme 0x%04x", scheme);
+	}
+	return nil;
+}
+
+# CNSA mode's CertificateVerify: P-384 with SHA-384, or RSA-PSS with
+# SHA-384 by a key of 3072 bits or more (RFC 9151 5).  Asked whatever
+# else is skipped: a pinned key or an insecure config still has the
+# mode's key and signature.
+cnsaserversig(certs: list of array of byte, scheme: int): string
+{
+	case scheme {
+	ECDSA_SECP384R1_SHA384 =>
+		(pt, perr) := extractecpointbytes(certs);
+		if(pt == nil)
+			return "tls: CNSA mode: " + perr;
+		if(len pt != P384_POINTLEN)
+			return "tls: CNSA mode: the server's key is not on P-384";
+	RSA_PSS_RSAE_SHA384 =>
+		(k, kerr) := extractrsakey(certs);
+		if(k == nil)
+			return kerr;
+		if(k.modulus.bits() < 3072)
+			return "tls: CNSA mode: the server's RSA key is under 3072 bits";
+	* =>
+		return sys->sprint("tls: CNSA mode: the server signed with scheme 0x%04x, not P-384 or RSA-PSS with SHA-384", scheme);
 	}
 	return nil;
 }
@@ -3668,14 +3823,20 @@ Hello: adt {
 
 # The suites a server takes, and the groups, in its preference.  The
 # client's order decides among suites (it knows whether it has AES
-# instructions); ours among groups, the post-quantum hybrid first.
-servergroups(): list of int
+# instructions); ours among groups, the CNSA hybrid first, then the
+# other post-quantum one.  In CNSA mode (cnsapolicy) the CNSA hybrid
+# and TLS_AES_256_GCM_SHA384 alone.
+servergroups(cnsa: int): list of int
 {
-	return GROUP_X25519MLKEM768 :: GROUP_X25519 :: GROUP_SECP256R1 :: nil;
+	if(cnsa)
+		return GROUP_SECP384R1MLKEM1024 :: nil;
+	return GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 :: GROUP_SECP256R1 :: nil;
 }
 
-serversuite(s: int): int
+serversuite(s: int, cnsa: int): int
 {
+	if(cnsa)
+		return s == TLS_AES_256_GCM_SHA384;
 	return s == TLS_AES_128_GCM_SHA256 || s == TLS_AES_256_GCM_SHA384 ||
 		s == TLS_CHACHA20_POLY1305_SHA256;
 }
@@ -3689,17 +3850,22 @@ sharelen(group: int): int
 		return 65;
 	GROUP_X25519MLKEM768 =>
 		return MLKEM768_EKLEN + 32;
+	GROUP_SECP384R1MLKEM1024 =>
+		return P384_POINTLEN + MLKEM1024_EKLEN;
 	}
 	return -1;
 }
 
 server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
 {
-	if(config == nil || config.certs == nil || len config.key != 32)
+	if(config == nil || config.certs == nil || (len config.key != 32 && len config.key != 48))
 		return (nil, "tls: server has no certificate or key");
 	cs := ref ConnState;
 	cs.fd = fd;
 	cs.isserver = 1;
+	cs.cnsa = cnsapolicy();
+	if(cs.cnsa && len config.key != 48)
+		return (nil, "tls: CNSA mode: the server's key is not P-384");
 	cs.hsmax = config.maxhello;
 	if(cs.hsmax <= 0)
 		cs.hsmax = 16384;
@@ -3771,17 +3937,18 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 	# ours if we say (the cipher fastest here), else the client's order
 	suite := 0;
 	for(l := config.suites; l != nil && suite == 0; l = tl l)
-		if(serversuite(hd l) && member(h.suites, hd l))
+		if(serversuite(hd l, cs.cnsa) && member(h.suites, hd l))
 			suite = hd l;
 	for(l = h.suites; l != nil && suite == 0; l = tl l)
-		if(serversuite(hd l))
+		if(serversuite(hd l, cs.cnsa))
 			suite = hd l;
 	if(suite == 0)
 		return (ALERT_HANDSHAKE_FAILURE, nil, "tls: no cipher suite in common");
 	if(!h.hassigalgs)
 		return (ALERT_MISSING_EXTENSION, nil, "tls: no signature_algorithms");
-	if(!member(h.sigalgs, ECDSA_SECP256R1_SHA256))
-		return (ALERT_HANDSHAKE_FAILURE, nil, "tls: client does not take ecdsa_secp256r1_sha256");
+	myscheme := ecscheme(config.key);
+	if(!member(h.sigalgs, myscheme))
+		return (ALERT_HANDSHAKE_FAILURE, nil, sys->sprint("tls: client does not take signature scheme 0x%04x", myscheme));
 	if(!h.haskeyshare)
 		return (ALERT_MISSING_EXTENSION, nil, "tls: no key_share");
 
@@ -3801,7 +3968,7 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 	# share: asked for by HelloRetryRequest, once.
 	group := 0;
 	share: array of byte;
-	for(g := servergroups(); g != nil && group == 0; g = tl g)
+	for(g := servergroups(cs.cnsa); g != nil && group == 0; g = tl g)
 		if((d := sharefor(h.shares, hd g)) != nil) {
 			group = hd g;
 			share = d;
@@ -3810,7 +3977,7 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 	cs.version = TLS13;
 	sentccs := 0;
 	if(group == 0) {
-		for(g = servergroups(); g != nil && group == 0; g = tl g)
+		for(g = servergroups(cs.cnsa); g != nil && group == 0; g = tl g)
 			if(member(h.groups, hd g))
 				group = hd g;
 		if(group == 0)
@@ -3840,7 +4007,7 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 			return (alert, nil, herr);
 		# §4.1.2: the same but for the share asked for
 		if(!member(h2.versions, TLS13) || !member(h2.suites, suite) ||
-		   !bytescmp(h2.sessid, h.sessid) || !member(h2.sigalgs, ECDSA_SECP256R1_SHA256))
+		   !bytescmp(h2.sessid, h.sessid) || !member(h2.sigalgs, myscheme))
 			return (ALERT_ILLEGAL_PARAMETER, nil, "tls: second ClientHello differs from the first");
 		if(h2.shares == nil || tl h2.shares != nil || (hd h2.shares).t0 != group)
 			return (ALERT_ILLEGAL_PARAMETER, nil, "tls: second ClientHello does not answer the HelloRetryRequest");
@@ -3900,7 +4067,7 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 	# and the CAs we take, so a browser offers only certificates they
 	# issued (and asks no one else to choose)
 	if(config.clientroots != nil) {
-		if((err = sendhsmsg(cs, HT_CERTIFICATE_REQUEST, certrequest(config.clientroots))) != nil)
+		if((err = sendhsmsg(cs, HT_CERTIFICATE_REQUEST, certrequest(config.clientroots, cs.cnsa))) != nil)
 			return (0, nil, err);
 		cs.hsmax = 65536;	# a client's chain, RSA keys and all
 	}
@@ -3966,9 +4133,12 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 				return (0, nil, err);
 			if(mtype != HT_CERTIFICATE_VERIFY)
 				return (ALERT_UNEXPECTED_MESSAGE, nil, "tls: expected the client's CertificateVerify");
-			if((err = verifyclientcv(cv, certs, cvhash)) != nil)
+			if((err = verifyclientcv(cv, certs, cvhash, cs.cnsa)) != nil)
 				return (ALERT_DECRYPT_ERROR, nil, err);
-			(ok, verr) := x509->verify_certchain_roots(certs, config.clientroots, config.clientcrls, clocknow(config.clock), X509->Usage_ClientAuth);
+			usage := X509->Usage_ClientAuth;
+			if(cs.cnsa)
+				usage |= X509->Usage_CNSA;
+			(ok, verr) := x509->verify_certchain_roots(certs, config.clientroots, config.clientcrls, clocknow(config.clock), usage);
 			if(!ok)
 				return (ALERT_BAD_CERTIFICATE, nil, "tls: client certificate refused: " + verr);
 			if((err = clientusage(hd certs)) != nil)
@@ -4024,6 +4194,32 @@ serverkeyex(cs: ref ConnState, group: int, share: array of byte): (array of byte
 		if(xss == nil)
 			return (nil, nil, "tls: X25519 key share is not usable");
 		return (catbytes(ct, pub), catbytes(kss, xss), nil);
+	GROUP_SECP384R1MLKEM1024 =>
+		# client: P-384 point || ML-KEM-1024 ek; ours: P-384 point ||
+		# ciphertext; the secret ECDH's then ML-KEM's, as the client's
+		ct, kss: array of byte;
+		{
+			(ct, kss) = keyring->mlkem1024_encaps(share[P384_POINTLEN:]);
+		} exception {
+		* =>
+			ct = nil;
+		}
+		if(ct == nil || kss == nil || len ct != MLKEM1024_CTLEN)
+			return (nil, nil, "tls: ML-KEM-1024 key share is not usable");
+		(priv, mine) := keyring->p384_keygen();
+		if(priv == nil || mine == nil)
+			return (nil, nil, "tls: P-384 key generation failed");
+		ess: array of byte;
+		{
+			ess = keyring->p384_ecdh(priv, share[0:P384_POINTLEN]);
+		} exception {
+		* =>
+			ess = nil;
+		}
+		wipebytes(priv);
+		if(ess == nil)
+			return (nil, nil, "tls: P-384 key share is not a point on the curve");
+		return (catbytes(mine, ct), catbytes(ess, kss), nil);
 	GROUP_SECP256R1 =>
 		pt := keyring->p256_make_point(share);
 		if(pt == nil)
@@ -4279,27 +4475,39 @@ checkserver(config: ref ServerConfig): string
 {
 	if(config == nil || config.certs == nil)
 		return "no certificate";
-	if(len config.key != 32)
-		return "the key is not a P-256 private key";
+	if(len config.key != 32 && len config.key != 48)
+		return "the key is not a P-256 or P-384 private key";
+	if(cnsapolicy() && len config.key != 48)
+		return "CNSA mode: the key is not a P-384 private key";
 	for(c := config.certs; c != nil; c = tl c) {
 		(serr, nil) := x509->Signed.decode(hd c);
 		if(serr != nil)
 			return "a certificate does not parse: " + serr;
 	}
-	(pt, perr) := extractecpoint(config.certs);
-	if(perr != nil)
-		return "the certificate's key is not P-256 (" + perr + ")";
-	digest := array[Keyring->SHA256dlen] of byte;
+	(pt, perr) := extractecpointbytes(config.certs);
+	if(pt == nil)
+		return "the certificate's key is not an EC key (" + perr + ")";
+	want := 65;
+	if(len config.key == 48)
+		want = P384_POINTLEN;
+	if(len pt != want)
+		return "the certificate's key is not on the key's curve";
 	msg := array of byte "InferNode TLS: does this key match its certificate?";
-	keyring->sha256(msg, len msg, digest, nil);
-	sig: array of byte;
-	{
-		sig = keyring->p256_ecdsa_sign(config.key, digest);
-	} exception {
-	* =>
-		sig = nil;
+	(sig, n) := ecsign(config.key, msg);
+	if(sig == nil)
+		return "the key does not sign";
+	ok := 0;
+	if(n == 32) {
+		digest := array[Keyring->SHA256dlen] of byte;
+		keyring->sha256(msg, len msg, digest, nil);
+		ept := keyring->p256_make_point(pt);
+		ok = ept != nil && keyring->p256_ecdsa_verify(ept, digest, sig) == 1;
+	} else {
+		digest := array[Keyring->SHA384dlen] of byte;
+		keyring->sha384(msg, len msg, digest, nil);
+		ok = keyring->p384_ecdsa_verify(pt, digest, sig) == 1;
 	}
-	if(sig == nil || keyring->p256_ecdsa_verify(pt, digest, sig) != 1)
+	if(!ok)
 		return "the key is not the certificate's";
 	return nil;
 }
@@ -4383,6 +4591,23 @@ P256OID := array[] of {byte 16r2A, byte 16r86, byte 16r48, byte 16rCE, byte 16r3
 
 p256key(der: array of byte): (array of byte, string)
 {
+	(k, err) := eckey(der);
+	if(k != nil && len k != 32)
+		return (nil, "not a P-256 key");
+	return (k, err);
+}
+
+P384OID := array[] of {byte 16r2B, byte 16r81, byte 16r04, byte 16r00, byte 16r22};
+
+# The scalar of a P-256 (32 bytes) or P-384 (48 bytes) private key in
+# DER: SEC1's ECPrivateKey or PKCS #8's PrivateKeyInfo
+eckey(der: array of byte): (array of byte, string)
+{
+	return eckey0(der, 0);
+}
+
+eckey0(der: array of byte, curve: int): (array of byte, string)
+{
 	(t, h, n) := dertlv(der, 0);
 	if(t != 16r30 || h + n != len der)
 		return (nil, "not a DER key");
@@ -4394,29 +4619,43 @@ p256key(der: array of byte): (array of byte, string)
 	off += h + n;
 	case version {
 	0 =>
-		# PKCS #8: AlgorithmIdentifier { id-ecPublicKey, prime256v1 },
+		# PKCS #8: AlgorithmIdentifier { id-ecPublicKey, the curve },
 		# then the SEC1 key in an OCTET STRING
 		(t, h, n) = dertlv(der, off);
 		if(t != 16r30)
 			return (nil, "not a PKCS #8 key");
-		if(!hasbytes(der[off+h:off+h+n], P256OID))
-			return (nil, "not a P-256 key");
+		alg := der[off+h:off+h+n];
+		if(hasbytes(alg, P256OID))
+			curve = 32;
+		else if(hasbytes(alg, P384OID))
+			curve = 48;
+		else
+			return (nil, "not a P-256 or P-384 key");
 		off += h + n;
 		(t, h, n) = dertlv(der, off);
 		if(t != 16r04)
 			return (nil, "not a PKCS #8 key");
-		return p256key(der[off+h:off+h+n]);
+		return eckey0(der[off+h:off+h+n], curve);
 	1 =>
 		# SEC1 ECPrivateKey: privateKey OCTET STRING, [0] the curve
 		(t, h, n) = dertlv(der, off);
-		if(t != 16r04 || n != 32)
-			return (nil, "not a P-256 private key");
+		if(t != 16r04 || (n != 32 && n != 48))
+			return (nil, "not a P-256 or P-384 private key");
 		k := der[off+h:off+h+n];
 		off += h + n;
-		(t, h, n) = dertlv(der, off);
-		if(t == 16rA0 && !hasbytes(der[off+h:off+h+n], P256OID))
-			return (nil, "not a P-256 key");
-		key := array[32] of byte;
+		if(off < len der) {
+			(t, h, n) = dertlv(der, off);
+			if(t == 16rA0) {
+				p := der[off+h:off+h+n];
+				if(len k == 32 && !hasbytes(p, P256OID))
+					return (nil, "not a P-256 key");
+				if(len k == 48 && !hasbytes(p, P384OID))
+					return (nil, "not a P-384 key");
+			}
+		}
+		if(curve != 0 && len k != curve)
+			return (nil, "the key is not of its algorithm's curve");
+		key := array[len k] of byte;
 		key[0:] = k;
 		return (key, nil);
 	}
@@ -4476,13 +4715,17 @@ fastsuites(): list of int
 # The schemes a client's CertificateVerify may use: what
 # verifyserversig takes under TLS 1.3
 CLIENTSCHEMES := array[] of {ECDSA_SECP256R1_SHA256, ECDSA_SECP384R1_SHA384, RSA_PSS_RSAE_SHA256, RSA_PSS_RSAE_SHA384};
+CNSACLIENTSCHEMES := array[] of {ECDSA_SECP384R1_SHA384, RSA_PSS_RSAE_SHA384};
 
-certrequest(roots: list of array of byte): array of byte
+certrequest(roots: list of array of byte, cnsa: int): array of byte
 {
-	sa := array[2 + 2 * len CLIENTSCHEMES] of byte;
-	put16(sa, 0, 2 * len CLIENTSCHEMES);
-	for(i := 0; i < len CLIENTSCHEMES; i++)
-		put16(sa, 2 + 2 * i, CLIENTSCHEMES[i]);
+	schemes := CLIENTSCHEMES;
+	if(cnsa)
+		schemes = CNSACLIENTSCHEMES;
+	sa := array[2 + 2 * len schemes] of byte;
+	put16(sa, 0, 2 * len schemes);
+	for(i := 0; i < len schemes; i++)
+		put16(sa, 2 + 2 * i, schemes[i]);
 	dns: array of byte;
 	for(r := roots; r != nil; r = tl r) {
 		dn := certsubject(hd r);
@@ -4582,7 +4825,7 @@ parseclientcerts(m: array of byte): (list of array of byte, string)
 
 # The client's CertificateVerify over the transcript through its
 # Certificate, with the client's context string, by its leaf's key
-verifyclientcv(data: array of byte, certs: list of array of byte, transcript_hash: array of byte): string
+verifyclientcv(data: array of byte, certs: list of array of byte, transcript_hash: array of byte, cnsa: int): string
 {
 	if(len data < 4)
 		return "tls: client CertificateVerify too short";
@@ -4596,6 +4839,8 @@ verifyclientcv(data: array of byte, certs: list of array of byte, transcript_has
 			ok = 1;
 	if(!ok)
 		return sys->sprint("tls: client CertificateVerify by scheme 0x%04x, not asked for", scheme);
+	if(cnsa && (cerr := cnsaserversig(certs, scheme)) != nil)
+		return cerr;
 	ctx := "TLS 1.3, client CertificateVerify";
 	content := array[64 + len ctx + 1 + len transcript_hash] of {* => byte 16r20};
 	content[64:] = array of byte ctx;

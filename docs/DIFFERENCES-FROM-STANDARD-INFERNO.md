@@ -126,9 +126,10 @@ encrypted connection to standard Inferno®**, nor to an InferNode older than
 - **Random numbers** come from NIST's HMAC_DRBG with SHA-512 (SP 800-90A) in
   the emulator and the native kernels, not upstream's generators. See
   [TLS-ENTROPY.md](TLS-ENTROPY.md).
-- **CNSA 2.0 mode** (`CNSAMODE`, `/env/cnsamode`) holds node authentication
-  and login to ML-KEM-1024, ML-DSA-87 and AES-256-GCM; `CNSATLS` does the same
-  for TLS. Two nodes must agree on it.
+- **CNSA 2.0 mode** (`CNSAMODE`, `/env/cnsamode`) holds node authentication,
+  login and TLS to ML-KEM-1024 (TLS's SecP384r1MLKEM1024), ML-DSA-87 (P-384
+  for TLS certificates) and AES-256-GCM; public TLS servers only as named
+  exceptions (`CNSATLSEXEMPT`, tls(2)). Two nodes must agree on it.
 
 ## Build System
 

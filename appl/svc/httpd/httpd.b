@@ -162,7 +162,6 @@ init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
-	cnsa = readcnsa();
 	daytime = load Daytime Daytime->PATH;
 	if(daytime == nil)
 		fatal(sys->sprint("cannot load %s: %r", Daytime->PATH));
@@ -175,6 +174,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	base64 = load Encoding Encoding->BASE64PATH;
 	if(keyring == nil || base64 == nil)
 		fatal(sys->sprint("cannot load keyring or base64: %r"));
+	cnsa = readcnsa();
 	arg->init(argv);
 	arg->setusage("svc/httpd/httpd [-Lv] [-a addr] [-c cert -k key] [-l log] [-p path]... [-w wikibase]\n\t[-T type] [-r httpsport] [-S hstssecs] [-C maxage] [-m maxlog] [-M oldlogs]\n\t[-A clientcas] [-P passwords] [-x rules] [-n maxconns] [-s persource] [-b maxbody] root");
 	while((o := arg->opt()) != 0)
@@ -344,8 +344,9 @@ loadidentity(certfile, keyfile: string): ref ServerConfig
 	if(kb == nil)
 		kb = tls->pemblocks(ktext, "EC PRIVATE KEY");
 	if(kb == nil)
-		fatal(keyfile + ": no PEM P-256 private key (PRIVATE KEY or EC PRIVATE KEY)");
-	(key, err) := tls->p256key(hd kb);
+		fatal(keyfile + ": no PEM P-256 or P-384 private key (PRIVATE KEY or EC PRIVATE KEY)");
+	# P-384 in CNSA mode: checkserver says so
+	(key, err) := tls->eckey(hd kb);
 	ktext = nil;
 	if(err != nil)
 		fatal(keyfile + ": " + err);
@@ -2984,9 +2985,12 @@ count(key: string, t: int)
 USERFAIL: con 50;
 
 # A password asked about: answered at once from the cache or the
-# /env/cnsamode as login(2) reads it: on unless it begins 0, n or N
+# CNSA mode as login(2) reads it: the machine's switch, or /env/cnsamode
+# on unless it begins 0, n or N
 readcnsa(): int
 {
+	if(keyring->cnsamode())
+		return 1;
 	fd := sys->open("/env/cnsamode", Sys->OREAD);
 	if(fd == nil)
 		return 0;

@@ -74,6 +74,7 @@ P256:		con 16r0017;
 P384:		con 16r0018;
 P521:		con 16r0019;
 MLKEM768:	con 16r11EC;
+CNSAHYB:	con 16r11ED;	# SecP384r1MLKEM1024
 
 AES128:		con 16r1301;	# TLS_AES_128_GCM_SHA256
 AES256:		con 16r1302;	# TLS_AES_256_GCM_SHA384
@@ -109,6 +110,7 @@ Hello: adt {
 	groups:	list of int;
 	shares:	list of (int, array of byte);
 	cookie:	array of byte;
+	sigalgs:	list of int;
 };
 
 # ================================================================
@@ -393,6 +395,10 @@ readhello(fd: ref Sys->FD): (ref Hello, string)
 			h.shares = revshares(h.shares);
 		44 =>
 			h.cookie = d[2:];
+		13 =>
+			for(i := 2; i < len d; i += 2)
+				h.sigalgs = get16(d, i) :: h.sigalgs;
+			h.sigalgs = rev(h.sigalgs);
 		}
 	}
 	return (h, nil);
@@ -538,9 +544,9 @@ server0(fd: ref Sys->FD, sc: ref Scenario): string
 	if(ch1 == nil)
 		return "ClientHello1: " + e1;
 
-	# shares for the hybrid and X25519 only; P-256 and P-384 offered without
-	if(!listeq(sharegroups(ch1), MLKEM768 :: X25519 :: nil))
-		return "ClientHello1 shares" + groupstr(sharegroups(ch1)) + ", want 11ec 001d";
+	# shares for the two hybrids and X25519 only; P-256 and P-384 offered without
+	if(!listeq(sharegroups(ch1), CNSAHYB :: MLKEM768 :: X25519 :: nil))
+		return "ClientHello1 shares" + groupstr(sharegroups(ch1)) + ", want 11ed 11ec 001d";
 	if(!member(ch1.groups, P256) || !member(ch1.groups, P384))
 		return "ClientHello1 supported_groups" + groupstr(ch1.groups) + " lacks P-256 or P-384";
 	if(ch1.cookie != nil)
@@ -982,6 +988,148 @@ testServerHelloVersion(t: ref T)
 	runscenariomin(t, v12(V12plain), "outside what is configured", TLS->TLS13);
 }
 
+# ================================================================
+# The policy: what the client offers, by the system's CNSA mode
+# ================================================================
+
+setenv(name, val: string)
+{
+	if(val == nil) {
+		sys->remove("/env/" + name);
+		return;
+	}
+	fd := sys->create("/env/" + name, Sys->OWRITE, 8r644);
+	if(fd != nil)
+		sys->fprint(fd, "%s", val);
+}
+
+# A listener that reads the ClientHello and hangs up
+hellotaker(fd: ref Sys->FD, r: chan of ref Hello)
+{
+	h: ref Hello;
+	{
+		(h, nil) = readhello(fd);
+	} exception {
+	"*" =>
+		h = nil;
+	}
+	r <-= h;
+}
+
+# The ClientHello a client sends to servername, as the policy has it now
+hellofor(t: ref T, servername: string): ref Hello
+{
+	p := array [2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		t.fatal(sys->sprint("pipe: %r"));
+	r := chan[1] of ref Hello;
+	spawn hellotaker(p[1], r);
+	p[1] = nil;
+	config := tls->defaultconfig();
+	config.servername = servername;
+	config.insecure = 1;
+	done := chan[1] of int;
+	spawn hellodial(p[0], config, done);
+	p[0] = nil;
+	h := <-r;
+	<-done;
+	if(h == nil)
+		t.fatal("no ClientHello read");
+	return h;
+}
+
+hellodial(fd: ref Sys->FD, config: ref TLS->Config, done: chan of int)
+{
+	tls->client(fd, config);
+	done <-= 1;
+}
+
+suitelist(h: ref Hello): list of int
+{
+	l: list of int;
+	for(i := 0; i + 1 < len h.suites; i += 2)
+		l = get16(h.suites, i) :: l;
+	return rev(l);
+}
+
+strict(t: ref T, h: ref Hello, what: string)
+{
+	t.assert(listeq(sharegroups(h), CNSAHYB :: nil), what + ": the CNSA hybrid's share alone:" + groupstr(sharegroups(h)));
+	t.assert(listeq(h.groups, CNSAHYB :: nil), what + ": supported_groups the CNSA hybrid alone:" + groupstr(h.groups));
+	t.assert(listeq(suitelist(h), AES256 :: nil), what + ": TLS_AES_256_GCM_SHA384 alone:" + groupstr(suitelist(h)));
+	t.assert(listeq(h.sigalgs, 16r0503 :: 16r0805 :: 16r0501 :: 16r0601 :: nil), what + ": SHA-384 and SHA-512 signatures alone:" + groupstr(h.sigalgs));
+}
+
+relaxed(t: ref T, h: ref Hello, what: string)
+{
+	t.assert(listeq(sharegroups(h), CNSAHYB :: MLKEM768 :: X25519 :: nil), what + ": shares 11ed 11ec 001d:" + groupstr(sharegroups(h)));
+	t.assert(member(suitelist(h), AES128), what + ": the other suites offered");
+	t.assert(member(h.sigalgs, 16r0403), what + ": P-256 signatures taken");
+}
+
+# The default offers the CNSA hybrid first, with its share, so two
+# InferNode machines agree on it with no setting; and no TLS 1.2 RSA
+# key exchange (TLS_RSA_*: no forward secrecy)
+testPolicyDefault(t: ref T)
+{
+	h := hellofor(t, "test.example.com");
+	relaxed(t, h, "default");
+	t.asserteq(len share(h, CNSAHYB), 97 + 1568, "the CNSA share: a P-384 point and an ML-KEM-1024 key");
+	t.asserteq(len share(h, MLKEM768), 1184 + 32, "the X25519MLKEM768 share");
+	for(l := suitelist(h); l != nil; l = tl l)
+		t.assert(hd l != 16r009C && hd l != 16r009D, sys->sprint("no RSA key exchange suite offered: %04x", hd l));
+}
+
+# CNSA mode is one switch: /env/cnsamode governs TLS as it governs the
+# native transport, and /env/cnsatls asks for TLS's part alone
+testPolicyCNSAMode(t: ref T)
+{
+	setenv("cnsamode", "1");
+	strict(t, hellofor(t, "test.example.com"), "/env/cnsamode");
+	setenv("cnsamode", nil);
+	setenv("cnsatls", "1");
+	strict(t, hellofor(t, "test.example.com"), "/env/cnsatls");
+	setenv("cnsatls", nil);
+	relaxed(t, hellofor(t, "test.example.com"), "neither");
+}
+
+# Exceptions are named destinations: a host name exactly, or *.domain
+testPolicyExempt(t: ref T)
+{
+	setenv("cnsamode", "1");
+	setenv("cnsatlsexempt", "api.example.org, *.example.com\nTEST.Example.NET");
+	relaxed(t, hellofor(t, "test.example.com"), "*.example.com names test.example.com");
+	relaxed(t, hellofor(t, "a.b.example.com"), "and a.b.example.com");
+	relaxed(t, hellofor(t, "api.example.org"), "a name");
+	relaxed(t, hellofor(t, "test.example.net"), "case ignored");
+	strict(t, hellofor(t, "example.com"), "*.example.com does not name example.com");
+	strict(t, hellofor(t, "xexample.com"), "nor xexample.com");
+	strict(t, hellofor(t, "www.example.org"), "a name is not its domain");
+	strict(t, hellofor(t, ""), "no server name: no exception");
+	setenv("cnsatlsexempt", "*");
+	strict(t, hellofor(t, "test.example.com"), "* is no pattern");
+	setenv("cnsatlsexempt", "*example.com ex*.com");
+	strict(t, hellofor(t, "test.example.com"), "nor any other");
+	setenv("cnsatlsexempt", nil);
+	strict(t, hellofor(t, "test.example.com"), "the exception gone");
+	setenv("cnsamode", nil);
+}
+
+# The machine's switch (the host's CNSAMODE) holds in a program that has
+# made an environment of its own, which has no /env/cnsamode.
+# tests/host/tls_cnsa_policy_test.sh runs this with CNSAMODE=1.
+testPolicyMachine(t: ref T)
+{
+	if(!kr->cnsamode())
+		t.skip("the machine is not in CNSA mode (run with CNSAMODE=1)");
+	sys->pctl(Sys->NEWENV, nil);
+	t.assert(sys->open("/env/cnsamode", Sys->OREAD) == nil, "a new environment has no /env/cnsamode");
+	strict(t, hellofor(t, "test.example.com"), "in a new environment");
+	setenv("cnsatls", "0");
+	setenv("cnsamode", "0");
+	strict(t, hellofor(t, "test.example.com"), "with the flags written 0");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -1008,13 +1156,27 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:TLS init";
 	}
 	# the scripted server's first ClientHello check assumes the default
-	# key shares, which /env/cnsatls would change
+	# key shares, which CNSA mode would change
 	sys->remove("/env/cnsatls");
+	sys->remove("/env/cnsamode");
+	sys->remove("/env/cnsatlsexempt");
 
+	machine := 0;
 	for(a := args; a != nil; a = tl a)
 		if(hd a == "-v")
 			testing->verbose(1);
+		else if(hd a == "-machine")
+			machine = 1;	# the machine's switch alone (tests/host/tls_cnsa_policy_test.sh)
+	if(machine) {
+		run("PolicyMachine", testPolicyMachine);
+		if(testing->summary(passed, failed, skipped) > 0)
+			raise "fail:tests failed";
+		return;
+	}
 
+	run("PolicyDefault", testPolicyDefault);
+	run("PolicyCNSAMode", testPolicyCNSAMode);
+	run("PolicyExempt", testPolicyExempt);
 	run("HRRP256Cookie", testHRRP256Cookie);
 	run("HRRP384", testHRRP384);
 	run("HRRCookieOnlySHA384", testHRRCookieOnlySHA384);
@@ -1034,6 +1196,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Order13Whole", testOrder13Whole);
 	run("Order12", testOrder12);
 	run("ServerHelloVersion", testServerHelloVersion);
+	# last: it leaves the test in an environment of its own
+	run("PolicyMachine", testPolicyMachine);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

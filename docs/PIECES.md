@@ -167,6 +167,7 @@ pwm(3), eia(3) (serial), sd(3), camera(3), touch(3), ether(3).
 | Markdown to HTML | mdhtml(2) |
 | Compression | filter-deflate(2) |
 | Digests, signatures, ciphers | keyring-0intro(2) and its pages |
+| TLS, client and server, under the system's CNSA policy | tls(2) |
 | Run a command and have its output | sh(2), fdrun(2) |
 | Plumbing messages | plumbmsg(2) |
 | A window | tkclient(2), wmclient(2) |

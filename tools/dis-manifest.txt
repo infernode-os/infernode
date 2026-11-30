@@ -991,6 +991,8 @@ dis/tests/veltro_test.dis
 dis/tests/veltro_tools_test.dis
 dis/tests/voice_scripts_test.dis
 dis/tests/wallet9p_test.dis
+dis/tests/wallet9p_stripe_test.dis
+dis/tests/stripe_test.dis
 dis/tests/wallet_capability_test.dis
 dis/tests/wallet_policy_test.dis
 dis/tests/web_browser_test.dis

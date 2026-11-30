@@ -150,6 +150,13 @@ PendingPay: adt {
 	resource:  string;
 	result:    string;	# nil = pending; "approved:<data>", "denied",
 				# "expired", or "error:<msg>"
+	# Stripe-only: the Idempotency-Key the proposal's charge is sent with,
+	# made once, at its first approval, and kept, so that approving it
+	# again after an outcome the wallet could not learn sends the same
+	# request (which Stripe answers once) rather than a second payment;
+	# and whether its budget is already reserved by that first attempt.
+	idemkey:   string;
+	reserved:  int;
 };
 
 pendingpays: list of ref PendingPay;
@@ -1046,6 +1053,14 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write)
 				srv.reply(ref Rmsg.Error(m.tag, "invalid hex key"));
 				return;
 			}
+			if(accttype == Wallet->ACCT_STRIPE) {
+				(nil, nil, nil, serr) := stripesecret(string privkey);
+				if(serr != nil) {
+					zeroarray(privkey);
+					srv.reply(ref Rmsg.Error(m.tag, serr));
+					return;
+				}
+			}
 			(acct, err) := wallet->importaccount(name, accttype, chain, privkey);
 			zeroarray(privkey);
 			if(err != nil) {
@@ -1370,7 +1385,7 @@ newpending(kind, acct, amount, recipient, token: string): (ref PendingPay, strin
 		pendingpays = hd keep :: pendingpays;
 
 	np := ref PendingPay(nextpendingid++, kind, acct, amount, recipient,
-		token, "agent", t, "", "", "", 0, "", nil);
+		token, "agent", t, "", "", "", 0, "", nil, "", 0);
 	pendingpays = np :: pendingpays;
 	spawn expirytimer(np.id);
 	postevent("pending");
@@ -1491,6 +1506,23 @@ approvepending0(id: int): string
 			return "authorize: " + xerr;
 		}
 		pp.result = "approved:" + res;
+		return nil;
+	}
+
+	if(as.acct.accttype == Wallet->ACCT_STRIPE) {
+		(pid, perr, uncertain) := executestripepayment(as, pp);
+		if(uncertain) {
+			# whether Stripe took it is not known: the proposal stays
+			# pending, so the retry is this request again, not another
+			# (an error string is 128 bytes: what to do first; the
+			# key is in the account's history)
+			return sys->sprint("pay: outcome uncertain, payment %d stays pending: approve it again to resend it, same key: %s", id, perr);
+		}
+		if(perr != nil) {
+			pp.result = "error:" + perr;
+			return "pay: " + perr;
+		}
+		pp.result = "approved:" + pid;
 		return nil;
 	}
 
@@ -1848,6 +1880,8 @@ validatepay(as: ref AcctState, token, amount, recipient: string): string
 		(cents, ok) := strint(amount);
 		if(!ok || cents <= 0)
 			return "invalid amount (cents, up to 9 digits): " + amount;
+		if((serr := stripecanpay(as)) != nil)
+			return serr;
 		return budgeterr(as, "USD", ethcrypto->dectobe(amount));
 	}
 
@@ -1866,10 +1900,8 @@ validatepay(as: ref AcctState, token, amount, recipient: string): string
 
 executepayment(as: ref AcctState, amount: string, recipient: string): (string, string)
 {
-	if(as.acct.accttype == Wallet->ACCT_STRIPE)
-		return executestripepayment(as, amount, recipient);
 	if(as.acct.accttype != Wallet->ACCT_ETH)
-		return (nil, "only ETH and Stripe accounts can send payments");
+		return (nil, "only ETH accounts send payments here (Stripe: executestripepayment)");
 
 	addr := as.acct.address;
 	if(addr == "" || addr == nil)
@@ -2252,18 +2284,73 @@ executex402(as: ref AcctState, req: ref AuthReq): (string, string)
 # One Stripe module, holding one key: the key is the account's whose
 # payment or balance this is. It was read once, for the first Stripe
 # account touched, and every other Stripe account then paid with it.
+# With it, whom that account's payments charge: its customer and the
+# customer's saved payment method (nil when the account has none).
 stripeacct: string;
+stripecust: string;
+stripepm: string;
+
+# A Stripe account's secret, as imported and as kept in factotum:
+#	sk_...				balance only; it cannot pay
+#	sk_...:cus_...:pm_...		its payments charge customer cus_...
+#					with the saved payment method pm_...
+# (key, customer, payment method, error).  Each part is letters,
+# digits and '_': the secret goes into a factotum ctl line as written.
+stripesecret(s: string): (string, string, string, string)
+{
+	(n, parts) := sys->tokenize(s, ":");
+	if(len s == 0 || s[len s - 1] == ':' || s[0] == ':' || (n != 1 && n != 3))
+		return (nil, nil, nil, "Stripe secret is sk_... or sk_...:cus_...:pm_...");
+	for(l := parts; l != nil; l = tl l)
+		if(!stripeword(hd l))
+			return (nil, nil, nil, "Stripe secret: letters, digits and _ only");
+	key := hd parts;
+	if(!prefixed(key, "sk_") && !prefixed(key, "rk_"))
+		return (nil, nil, nil, "Stripe secret: the key is sk_... or rk_...");
+	if(n == 1)
+		return (key, nil, nil, nil);
+	cust := hd tl parts;
+	pm := hd tl tl parts;
+	if(!prefixed(cust, "cus_"))
+		return (nil, nil, nil, "Stripe secret: the customer is cus_...");
+	if(!prefixed(pm, "pm_") && !prefixed(pm, "card_"))
+		return (nil, nil, nil, "Stripe secret: the payment method is pm_... or card_...");
+	return (key, cust, pm, nil);
+}
+
+stripeword(s: string): int
+{
+	if(s == "" || len s > 255)
+		return 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		   (c >= '0' && c <= '9') || c == '_'))
+			return 0;
+	}
+	return 1;
+}
+
+prefixed(s, p: string): int
+{
+	return len s > len p && s[0:len p] == p;
+}
 
 initstripe(acctname: string): string
 {
 	if(stripemod != nil && stripeacct == acctname)
 		return nil;	# already holds this account's key
 	stripeacct = nil;
+	stripecust = nil;
+	stripepm = nil;
 
 	svc := "wallet-stripe-" + acctname;
-	(nil, apikey) := factotum->getuserpasswd("proto=pass service=" + svc);
-	if(apikey == nil || apikey == "")
+	(nil, secret) := factotum->getuserpasswd("proto=pass service=" + svc);
+	if(secret == nil || secret == "")
 		return "no Stripe API key in factotum for " + acctname;
+	(apikey, cust, pm, serr) := stripesecret(secret);
+	if(serr != nil)
+		return serr;
 
 	if(stripemod == nil)
 		stripemod = load Stripe Stripe->PATH;
@@ -2271,9 +2358,23 @@ initstripe(acctname: string): string
 		return sys->sprint("cannot load Stripe: %r");
 
 	err := stripemod->init(apikey);
-	if(err == nil)
+	if(err == nil) {
 		stripeacct = acctname;
+		stripecust = cust;
+		stripepm = pm;
+	}
 	return err;
+}
+
+# nil when this Stripe account's payments have someone to charge
+stripecanpay(as: ref AcctState): string
+{
+	err := initstripe(as.acct.name);
+	if(err != nil)
+		return "Stripe: " + err;
+	if(stripecust == nil || stripepm == nil)
+		return "this Stripe account has no customer and payment method to charge (import its secret as sk_...:cus_...:pm_...)";
+	return nil;
 }
 
 querystripebalance(as: ref AcctState): string
@@ -2288,37 +2389,72 @@ querystripebalance(as: ref AcctState): string
 	return bal;
 }
 
-executestripepayment(as: ref AcctState, amount: string, description: string): (string, string)
+# A Stripe proposal's charge: (PaymentIntent id, error, uncertain).
+# The charge is the account's customer's saved payment method, confirmed
+# at Stripe in the one request; it is a payment when Stripe says the
+# intent "succeeded" (or "processing": accepted, settling).  An intent
+# was created before and never confirmed, and recorded as paid.
+#
+# The Idempotency-Key is the proposal's, made at its first approval and
+# kept on it (PendingPay.idemkey): it used to be made afresh on every
+# execution, so the approver's retry after a lost response was a new
+# request to Stripe, a second PaymentIntent for one approved payment.
+# Uncertain (Stripe may have taken it) leaves the proposal pending and
+# its budget reserved; approving it again resends the same request,
+# which Stripe answers with what it did the first time, and reserves
+# nothing more.  A refusal (a decline) closes it and gives the budget
+# back: nothing was spent.
+executestripepayment(as: ref AcctState, pp: ref PendingPay): (string, string, int)
 {
-	err := initstripe(as.acct.name);
+	amount := pp.amount;
+	description := pp.recipient;
+	err := stripecanpay(as);
 	if(err != nil)
-		return (nil, "Stripe: " + err);
+		return (nil, err, 0);
 
 	(cents, ok) := strint(amount);
 	if(!ok || cents <= 0)
-		return (nil, "invalid amount: " + amount);
+		return (nil, "invalid amount: " + amount, 0);
 
-	berr := budgeterr(as, "USD", ethcrypto->dectobe(amount));
-	if(berr != nil)
-		return (nil, "budget: " + berr);
-
-	keybytes := array[16] of byte;
-	if(randfill(keybytes) < 0)
-		return (nil, "no entropy source for Stripe idempotency key");
-	idempotencykey := "infernode-" + ethcrypto->hexencode(keybytes);
-	amt := ethcrypto->dectobe(amount);
-	berr = reserveamt(as, amt);
-	if(berr != nil)
-		return (nil, "budget: " + berr);
-
-	(id, perr) := stripemod->createpayment(cents, "usd", description, idempotencykey);
-	if(perr != nil) {
-		addhistory(as, "pay-uncertain usd-cents " + amount);
-		return (nil, "Stripe outcome uncertain; reserved budget retained: " + perr);
+	if(!pp.reserved) {
+		berr := budgeterr(as, "USD", ethcrypto->dectobe(amount));
+		if(berr != nil)
+			return (nil, "budget: " + berr, 0);
 	}
 
-	addhistory(as, "pay usd-cents " + amount + " " + description);
-	return (id, nil);
+	if(pp.idemkey == "") {
+		keybytes := array[16] of byte;
+		if(randfill(keybytes) < 0)
+			return (nil, "no entropy source for Stripe idempotency key", 0);
+		pp.idemkey = "infernode-" + ethcrypto->hexencode(keybytes);
+	}
+	if(!pp.reserved) {
+		berr := reserveamt(as, ethcrypto->dectobe(amount));
+		if(berr != nil)
+			return (nil, "budget: " + berr, 0);
+		pp.reserved = 1;
+	}
+
+	(id, status, perr, uncertain) := stripemod->charge(cents, "usd", description,
+		stripecust, stripepm, pp.idemkey);
+	if(uncertain) {
+		addhistory(as, "pay-uncertain usd-cents " + amount + " key " + pp.idemkey);
+		return (nil, "Stripe outcome uncertain; reserved budget retained: " + perr, 1);
+	}
+	if(perr != nil) {
+		wallet->release(as.acct, ethcrypto->dectobe(amount));
+		pp.reserved = 0;
+		if(id == "")
+			id = "-";
+		addhistory(as, "pay-failed usd-cents " + amount + " " + id + " " + perr);
+		return (nil, "Stripe: " + perr, 0);
+	}
+
+	if(status == "processing")
+		addhistory(as, "pay-processing usd-cents " + amount + " " + id + " " + description);
+	else
+		addhistory(as, "pay usd-cents " + amount + " " + id + " " + description);
+	return (id, nil, 0);
 }
 
 # --- Navigator ---

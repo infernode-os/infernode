@@ -32,6 +32,11 @@ implement SecstoredTest;
 #     SHA-384 (secstore(2)'s PAK5); version 4's exchange is not spoken,
 #     and in CNSA mode version 6, with version 5's exchange only to
 #     move an account at version 4 (one at 3 is refused, saying how).
+#   - the lockout counted an attempt when it failed, after the reads
+#     that wait on the client: connections opened together all passed
+#     the check before any had failed, and as many guesses were had a
+#     cooldown as connections were opened.  An attempt is counted when
+#     it is asked now, and uncounted when it proves the password.
 #
 
 include "sys.m";
@@ -454,6 +459,60 @@ testVersion5(t: ref T)
 	setcnsa(0);
 }
 
+Maxfail: con 10;	# secstored's
+
+# Attempts held open together: each is answered mu and S and then waits
+# on its client, its count not yet taken when it was taken at failure.
+testParallel(t: ref T)
+{
+	account(t, "racer", "racer's password", "secstore4");
+	two := IPint.inttoip(2).iptostr(64);
+	N := 2*Maxfail;
+	held: list of ref Raw;
+	answered := 0;
+	locked := 0;
+	for(i := 0; i < N; i++){
+		r := rawdial(t);
+		a := rawsay(r, "secstore5\tPAK\nC=racer\nm=" + two + "\n");
+		if(has(a, "mu="))
+			answered++;
+		else if(has(a, "locked"))
+			locked++;
+		held = r :: held;
+	}
+	t.assert(answered == Maxfail, sys->sprint("of %d attempts held open together, %d are answered (want %d)", N, answered, Maxfail));
+	t.assert(locked == N - Maxfail, sys->sprint("and the rest, %d, are told the account is locked", locked));
+	held = nil;	# dropped: abandoned attempts, and still counted
+	sys->sleep(200);
+	(conn, diag) := login("racer", "racer's password");
+	t.assert(conn == nil && has(diag, "locked"), "and the right password waits out the cooldown: " + diag);
+
+	# fewer than Maxfail abandoned, then the password proven: counted on
+	# ask and cleared by the proof, as many again are let be
+	account(t, "steady", "steady's password", "secstore4");
+	for(k := 0; k < 2; k++){
+		for(i = 0; i < Maxfail-1; i++){
+			r := rawdial(t);
+			rawsay(r, "secstore5\tPAK\nC=steady\nm=" + two + "\n");
+		}
+		sys->sleep(200);
+		(conn, diag) = login("steady", "steady's password");
+		t.assert(conn != nil, sys->sprint("after %d abandoned, the password logs in (round %d): %s", Maxfail-1, k, diag));
+		if(conn != nil)
+			secstore->bye(conn);
+	}
+
+	# a name that is no account is no guess: never locked, however often
+	for(i = 0; i < N; i++){
+		r := rawdial(t);
+		a := rawsay(r, "secstore5\tPAK\nC=nobody\nm=" + two + "\n");
+		if(has(a, "locked")){
+			t.error(sys->sprint("a name with no account is locked after %d attempts", i));
+			break;
+		}
+	}
+}
+
 # a login as clients do now (connect6), moving the account if it must
 login6(user, pass: string): (ref Dial->Connection, string)
 {
@@ -693,6 +752,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Version6", testVersion6);
 	run("Verifier", testVerifier);
 	run("Vault", testVault);
+	run("Parallel", testParallel);
 
 	fd := sys->open("#p/" + string srvgrp + "/ctl", Sys->OWRITE);
 	if(fd != nil)

@@ -135,7 +135,7 @@ Capabilities are granted at **namespace construction time**, not per call. The `
 | `llmconfig`   | Per-agent model, temperature, system prompt, thinking budget. |
 | `xenith`      | Grant `/chan` (Xenith window access). |
 | `memory`      | Enable persistent memory store. |
-| `mcproviders` | mc9p providers to spawn (HTTP, fs, search) with domain/network grants. |
+| `mcproviders` | Non-empty grants the whole `/mnt/mcp` (every `mc9p` provider the parent has mounted). The entries' `domains` and `netgrant` are not enforced; to grant one provider, grant its path (`/mnt/mcp/<server>`) instead. `mc9p -n` dials public addresses only (`-l` adds loopback and private). |
 
 When `tools9p` is started, two flags shape what agents see:
 

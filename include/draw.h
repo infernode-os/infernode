@@ -251,6 +251,9 @@ struct Display
 	uchar		buf[Displaybufsize+1];	/* +1 for flush message */
 	int			bufsize;
 	uchar		*bufp;
+	void*		flushq;		/* local: one flush at a time, in the VM's order */
+	uchar		flushbuf[Displaybufsize+1];	/* local: what that flush is writing */
+	int		holdvm;		/* local: a write then read of its answer; keep the VM */
 	Font		*defaultfont;
 	Subfont		*defaultsubfont;
 	Image		*windows;

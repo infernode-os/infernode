@@ -1,0 +1,53 @@
+# Diagnostic only, on branch diag/win-heap; never merged.
+name: diag-win-heap
+on:
+  push:
+    branches: [diag/win-heap]
+permissions:
+  contents: read
+jobs:
+  loop:
+    name: imgload loop ${{ matrix.mode }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ["-c1", "-c0"]
+    env:
+      ROOT: ${{ github.workspace }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Install build dependencies
+      shell: powershell
+      run: |
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+          choco install winflexbison3 -y --no-progress
+          $bin = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\winflexbison3" -Filter win_bison.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($bin) { break }
+          if ($attempt -eq 3) { throw "winflexbison3 not installed" }
+          Start-Sleep -Seconds (15 * $attempt)
+        }
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      with:
+        arch: amd64
+    - name: Build
+      shell: powershell
+      run: .\build-windows-amd64.ps1
+    - name: Many runs in one emulator
+      shell: powershell
+      run: python .github/diag/imgloop.py emu\Nt\o.emu.exe "${{ matrix.mode }}" 20 50
+    - name: One run per emulator
+      if: always()
+      shell: powershell
+      run: python .github/diag/imgloop.py emu\Nt\o.emu.exe "${{ matrix.mode }}" 200 1
+    - name: Keep the binary
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: emu-${{ matrix.mode }}
+        path: |
+          emu\Nt\o.emu.exe
+          emu\Nt\*.pdb
+        if-no-files-found: ignore
+        retention-days: 7

@@ -416,7 +416,7 @@ emuinit(void *imod)
 		/* The servers a CNSA node may reach with TLS that is not the
 		 * mode's (public servers offer no SecP384r1MLKEM1024): names
 		 * and *.domains, tls(2) */
-		cnsa = getenv("CNSATLSEXEMPT");
+		cnsa = getenv("CNSATLSEXEMPT");	/* Flawfinder: ignore — the host user's own setting, copied by length (ksetenv) */
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsatlsexempt", cnsa, 1);
 	}

@@ -519,6 +519,16 @@ display_dec(void *v)
 		return;
 
 	d = dr->display;
+	/*
+	 * The last reference: nothing else can reach this display, and its
+	 * teardown (its fonts, its subfonts' images, closedisplay) holds the
+	 * VM throughout, as before #1301. Often this is the collector's sweep
+	 * (an image's free dropping the display's last reference), which must
+	 * not let the VM go: freeallsubfonts' freeimage flushed, the flush let
+	 * the VM go, and the sweep paused mid-free with other Progs running.
+	 * Not decremented: closedisplay frees d.
+	 */
+	d->holdvm++;
 	locked = lockdisplay(d);
 	/*
 	 * A display made when there was no room for the default font's
@@ -1764,10 +1774,14 @@ freedrawscreen(Heap *h, int swept)
 	if(s == nil)	/* a cell no screen was put in; its pointers went above */
 		return;
 	disp = s->display;
+	if(swept)
+		disp->holdvm++;	/* the collector's: the VM is not let go (lockdisplay) */
 	locked = lockdisplay(disp);
 	freescreen(s);
 	if(locked)
 		unlockdisplay(disp);
+	if(swept)
+		disp->holdvm--;
 	display_dec(ds->dref);
 	/* screen header will be freed by caller */
 }
@@ -2380,10 +2394,14 @@ freedrawimage(Heap *h, int swept)
 		return;
 	}
 	disp = i->display;
+	if(swept)
+		disp->holdvm++;	/* the collector's: the VM is not let go (lockdisplay) */
 	locked = lockdisplay(disp);
 	freeimage(i);
 	if(locked)
 		unlockdisplay(disp);
+	if(swept)
+		disp->holdvm--;
 	display_dec(((DImage*)d)->dref);
 	/* image/layer header will be freed by caller */
 }

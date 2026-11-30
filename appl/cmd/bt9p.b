@@ -1876,8 +1876,21 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 	case r.kind {
 	"conntimeout" =>
 		cv := conv(int r.who);
+		if(cv == nil || cv.state != "Connecting" || cv.accepted)
+			return;
+		if(cv.lnk != nil && cv.lnk.state == Lup){
+			# the peer answered and its setup is under way --
+			# encryption, then for LE the GATT discovery -- so the
+			# time to reach it is over and the setup has its own
+			spawn timer("setuptimeout", cv.id, Setupms);
+			return;
+		}
+		hangup(srv, cv, "connection timed out");
+		return;
+	"setuptimeout" =>
+		cv := conv(int r.who);
 		if(cv != nil && cv.state == "Connecting" && !cv.accepted)
-			hangup(srv, cv, "connection timed out");
+			hangup(srv, cv, "setup timed out");
 		return;
 	"linkfail" =>
 		lk := linkbyaddr(r.who);
@@ -4084,14 +4097,25 @@ fire(op: int, params: array of byte)
 #
 # A connect that neither completes nor fails -- a peer that never
 # answers the L2CAP request, a link that pages for ever -- is failed
-# from here, so a write to ctl always returns.
+# from here, so a write to ctl always returns. Connms is for reaching
+# the peer. A link that is up by then has Setupms more for what comes
+# after it, which a peer that wakes late in the first span needs: a
+# mouse asleep until moved came up 13 s into a dial and was hung up 2
+# s later, in the middle of its GATT discovery. Setupms is ATT's
+# transaction limit (30 s, Vol 3 Part F 3.3.3) and a margin.
 #
 Connms: con 15000;
+Setupms: con 35000;
 
 conntimer(id: int)
 {
-	sys->sleep(Connms);
-	r := ref Ctlres(nil, nil, 0, "conntimeout", sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
+	timer("conntimeout", id, Connms);
+}
+
+timer(kind: string, id: int, ms: int)
+{
+	sys->sleep(ms);
+	r := ref Ctlres(nil, nil, 0, kind, sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
 	ctldone <-= r;
 }
 

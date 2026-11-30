@@ -32,6 +32,11 @@ implement Btmockcmd;
 #     -t   the tick, in ms (default 200): one inquiry result per tick
 #     -H   write a small .hcd patch file there, for exercising bt9p's
 #          firmware upload against this controller
+#     -A   an LE device that, once connected, asks the central an ATT
+#          request and hangs up unless it is answered within -T ticks
+#          (default 300); repeatable. ctl then also reads "answered N"
+#     -W   'addr ticks': an LE device asleep for so many ticks after
+#          each LE Create Connection, as a mouse is until it is moved
 #
 
 include "sys.m";
@@ -78,7 +83,10 @@ init(nil: ref Draw->Context, args: list of string)
 	tickms := 200;
 	arg->init(args);
 	hcd := "";
-	arg->setusage("btmock [-a addr] [-n 'addr class rssi name']... [-s] [-t ms] [-H hcdfile] [path]");
+	arg->setusage("btmock [-a addr] [-n 'addr class rssi name']... [-s] [-t ms] [-H hcdfile] [-A addr]... [-T ticks] [-W 'addr ticks']... [path]");
+	asks: list of string;
+	askticks := 300;
+	wakes: list of (string, int);
 	while((o := arg->opt()) != 0)
 		case o {
 		'a' =>	addr = arg->earg();
@@ -96,6 +104,13 @@ init(nil: ref Draw->Context, args: list of string)
 		's' =>	stingy = 1;
 		't' =>	tickms = int arg->earg();
 		'H' =>	hcd = arg->earg();
+		'A' =>	asks = arg->earg() :: asks;
+		'T' =>	askticks = int arg->earg();
+		'W' =>
+			(nw, w) := sys->tokenize(arg->earg(), " ");
+			if(nw != 2)
+				arg->usage();
+			wakes = (hd w, int hd tl w) :: wakes;
 		* =>	arg->usage();
 		}
 	args = arg->argv();
@@ -107,6 +122,9 @@ init(nil: ref Draw->Context, args: list of string)
 	c.nearby = nearby;
 	c.auth = auth;
 	c.stingy = stingy;
+	c.asks = asks;
+	c.askticks = askticks;
+	c.wakes = wakes;
 
 	if(hcd != nil && writehcd(hcd) < 0){
 		sys->fprint(stderr, "btmock: %s: %r\n", hcd);
@@ -271,6 +289,8 @@ serve(c: ref Ctlr, fio, cio: ref Sys->FileIO, tickms: int)
 			s := "";
 			for(rl := c.received; rl != nil; rl = tl rl)
 				s = hd rl + "\n" + s;
+			if(c.asks != nil)
+				s += sys->sprint("answered %d\n", c.answered);
 			b := array of byte s;
 			if(off >= len b)
 				rc <-= (nil, nil);

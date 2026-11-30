@@ -108,6 +108,16 @@ dirfits(d: Sys->Dir): int
 	return fits(d.name :: d.uid :: d.gid :: d.muid :: nil) && packdirsize(d)-LEN <= MAXSTR;
 }
 
+# Whether a Dir fits an Rstat or a Twstat.  Each says the length of its
+# stat in 16 bits, and the stat's own size does not count itself: an
+# entry of 65536 or 65537 bytes (size 65534 or 65535) is a directory
+# read's, but no message's.  It was packed with its length mod 65536,
+# 0 or 1, in front of all of its bytes, which its own unpack refused.
+statfits(d: Sys->Dir): int
+{
+	return dirfits(d) && packdirsize(d) <= MAXSTR;
+}
+
 # An error's text, cut to what its count can say: a server must always
 # be able to say no.
 cuterr(s: string): string
@@ -370,7 +380,7 @@ Tmsg.packedsize(t: self ref Tmsg): int
 	Write =>
 		ml += len m.data;
 	Wstat =>
-		if(!dirfits(m.stat))
+		if(!statfits(m.stat))
 			return 0;
 		ml += packdirsize(m.stat);
 	}
@@ -746,7 +756,7 @@ Rmsg.packedsize(r: self ref Rmsg): int
 	Read =>
 		ml += len m.data;
 	Stat =>
-		if(!dirfits(m.stat))
+		if(!statfits(m.stat))
 			return 0;
 		ml += packdirsize(m.stat);
 	}

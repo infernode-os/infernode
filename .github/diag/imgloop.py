@@ -7,7 +7,7 @@ import os, re, subprocess, sys, time
 emu, mode, rounds, per = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 os.makedirs("tmp", exist_ok=True)
 with open("tmp/imgloop.sh", "w", newline="\n") as f:
-	f.write("for n in %s {\n\techo ITER $n\n\t/dis/tests/imgload_test.dis >[2=1]\n}\necho halt > /dev/sysctl\n" % " ".join(str(i) for i in range(1, per + 1)))
+	f.write("load std\nfor n in %s {\n\techo ITER $n\n\t/dis/tests/imgload_test.dis >[2=1]\n}\necho halt > /dev/sysctl\n" % " ".join(str(i) for i in range(1, per + 1)))
 CRASH = re.compile(r"panic:|D2B|ACCESS VIOLATION|bad rectangle|faults|DOUBLE OWNER")
 runs = passed = crashes = fails = hangs = 0
 t0 = time.time()
@@ -22,7 +22,7 @@ for r in range(rounds):
 	iters = len(re.findall(r"(?m)^ITER ", out))
 	if r == 0 or iters == 0:
 		print("=== round %d output (rc=%s):\n%s" % (r, rc, out[-3000:]))
-	ok = len(re.findall(r"(?m)^\d+ passed, 0 failed", out))
+	ok = len(re.findall(r"(?m)^\d+ passed(?!, [1-9])", out))
 	runs += iters; passed += ok
 	bad = CRASH.search(out) is not None
 	if bad:

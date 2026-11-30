@@ -1210,3 +1210,17 @@ widebytes(wchar_t *ws)
 	}
 	return n+1;
 }
+
+/* diag/win-heap: the C stack at a heap fault, for the image's map */
+void
+osbacktrace(void)
+{
+	void *f[32];
+	USHORT n, i;
+
+	n = RtlCaptureStackBackTrace(0, 32, f, NULL);
+	print("backtrace (image at %p):", (void*)GetModuleHandleW(NULL));
+	for(i = 0; i < n; i++)
+		print(" %p", f[i]);
+	print("\n");
+}

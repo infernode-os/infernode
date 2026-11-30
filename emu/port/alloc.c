@@ -1283,9 +1283,21 @@ poolcompact(Pool *pool)
 	return compacted;
 }
 
+#ifdef _WIN32
+extern void osbacktrace(void);
+#endif
 static void
 _poolfault(void *v, char *msg, ulong c)
 {
+	char ctx[128];
+
+	/* diag/win-heap */
+	limbowhere(ctx, sizeof ctx);
+	print("poolfault context: up=%s vmowner=%s%s rpc=%p\n", up != nil ? up->text : "nil",
+		vmowner == up ? "self" : "other", ctx, R.PC);
+#ifdef _WIN32
+	osbacktrace();
+#endif
 	auditmemloc(msg, v);
 	panic("%s %lux (from %lux/%lux)", msg, v, getcallerpc(&v), c);
 }

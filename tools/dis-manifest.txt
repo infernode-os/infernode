@@ -1121,6 +1121,7 @@ dis/wercfs.dis
 dis/webgrab.dis
 dis/wiki.dis
 dis/wikifs.dis
+dis/wifi.dis
 dis/wm/about.dis
 dis/wm/bounce.dis
 dis/wm/camera.dis

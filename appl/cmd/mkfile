@@ -232,6 +232,7 @@ TARG=\
 	webfs.dis\
 	wercfs.dis\
 	webgrab.dis\
+	wifi.dis\
 	wmexport.dis\
 	wmimport.dis\
 	xargs.dis\

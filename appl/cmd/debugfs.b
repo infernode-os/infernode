@@ -67,6 +67,7 @@ Dprog: adt {
 	started:	int;		# started here (killed at the end), not attached (let go)
 	stopping:	int;		# told to stop because another stopped
 	atbpt:		int;		# the pc it was last told stopped at a breakpoint, or -1
+	runner:		int;		# the pid of the Prog running it (a cont, a step, an attach's grab), or 0
 };
 
 Bpt: adt {
@@ -390,18 +391,33 @@ endsess(s: ref Sess)
 			continue;
 		if(dp.started || dp.state == "broken")
 			dp.p.kill();
-		else{
-			for(bl := s.bpts; bl != nil; bl = tl bl)
-				if((hd bl).at >= 0)
-					dp.p.delbpt((hd bl).dis, (hd bl).pc);
-			dp.p.unstop();
-			dp.p.start();
-		}
+		else
+			letgo(s, dp);
 		dp.state = "exited";
 	}
 	for(r := s.reads; r != nil; r = tl r)
 		srv.reply(ref Rmsg.Error((hd r).tag, "session gone"));
 	s.reads = nil;
+}
+
+# An attached Prog let go, running as it was. A run still waiting in the
+# kernel (an attach's grab of a Prog blocked in a system call) holds it:
+# its runner is killed, which ends the wait and gives it back (dbgstep's
+# error path), and start would otherwise be refused ("prog debugged").
+letgo(s: ref Sess, dp: ref Dprog)
+{
+	if(dp.runner != 0){
+		fd := sys->open(sys->sprint("/prog/%d/ctl", dp.runner), Sys->OWRITE);
+		if(fd != nil)
+			sys->fprint(fd, "kill");
+		dp.runner = 0;
+	}
+	for(bl := s.bpts; bl != nil; bl = tl bl)
+		if((hd bl).at >= 0)
+			dp.p.delbpt((hd bl).dis, (hd bl).pc);
+	dp.p.unstop();
+	dp.p.start();
+	dp.state = "exited";
 }
 
 # ---- events ----
@@ -484,11 +500,13 @@ ctl(s: ref Sess, line: string): string
 		(p, err) := debug->prog(pid);
 		if(p == nil)
 			return "attach: " + err;
-		if((err = p.grab()) != nil)
-			return "attach: " + err;
-		addprog(s, p, 0);
-		event(s, sys->sprint("stopped %d pause", p.id));
-		modules(s, p);
+		# grabbed by a runner, as a cont is: a Prog blocked in a system
+		# call (a server waiting for a request) runs no instruction until
+		# the call returns, and the grab waits for one. It is "running"
+		# until then; "stopped pid pause" says it has stopped.
+		dp := addprog(s, p, 0);
+		dp.state = "running";
+		dp.runner = spawnrun(s, dp, "grab");
 	"bpt" =>
 		if(toks == nil)
 			return "usage: bpt add|del file line, bpt clear";
@@ -570,9 +588,7 @@ ctl(s: ref Sess, line: string): string
 			else if(dp.started)
 				dp.p.kill();
 			else{
-				dp.p.unstop();
-				dp.p.start();
-				dp.state = "exited";
+				letgo(s, dp);
 				event(s, sys->sprint("exited %d", dp.pid));
 			}
 		}
@@ -592,7 +608,7 @@ prog(s: ref Sess, pid: int): ref Dprog
 
 addprog(s: ref Sess, p: ref Prog, started: int): ref Dprog
 {
-	dp := ref Dprog(p.id, p, "stopped", started, 0, -1);
+	dp := ref Dprog(p.id, p, "stopped", started, 0, -1, 0);
 	s.progs = append(s.progs, dp);
 	for(bl := s.bpts; bl != nil; bl = tl bl)
 		if((hd bl).at >= 0)
@@ -631,17 +647,26 @@ run(s: ref Sess, dp: ref Dprog, how: string)
 	dp.p.unstop();
 	dp.state = "running";
 	dp.stopping = 0;
-	spawn runner(s.id, dp.pid, dp.p, how);
+	dp.runner = spawnrun(s, dp, how);
 }
 
-runner(sid, pid: int, p: ref Prog, how: string)
+spawnrun(s: ref Sess, dp: ref Dprog, how: string): int
 {
+	pidc := chan of int;
+	spawn runner(s.id, dp.pid, dp.p, how, pidc);
+	return <-pidc;
+}
+
+runner(sid, pid: int, p: ref Prog, how: string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
 	r: string;
 	case how {
 	"cont" =>	r = p.cont();
 	"step" =>	r = p.step(Debug->StepStmt);
 	"next" =>	r = p.step(Debug->StepOver);
 	"out" =>	r = p.step(Debug->StepOut);
+	"grab" =>	r = p.grab();
 	}
 	donec <-= (sid, pid, how, r);
 }
@@ -681,6 +706,7 @@ stopped(sid, pid: int, how, r: string)
 	dp := prog(s, pid);
 	if(dp == nil || dp.state == "exited" || dp.state == "broken")
 		return;
+	dp.runner = 0;
 	if(str->prefix("child: ", r))
 		r = r[len "child: ":];
 	if(r == "exited" || str->prefix("broken", r)){
@@ -691,7 +717,14 @@ stopped(sid, pid: int, how, r: string)
 	why := "pause";
 	if(r == "breakpoint")
 		why = "breakpoint";
-	else if(r == "" && how != "cont")
+	else if(how == "grab"){
+		if(r != nil){	# gone before it ran again
+			dp.state = "exited";
+			event(s, sys->sprint("exited %d", pid));
+			return;
+		}
+		modules(s, dp.p);
+	}else if(r == "" && how != "cont")
 		why = "step";
 	if(dp.stopping){
 		dp.stopping = 0;

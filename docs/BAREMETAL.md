@@ -620,6 +620,7 @@ can be read back from `/dev/bootargs`.
 | `nowatchdog` | never arm it; wins over the others |
 | `wdogtest` | arm it and ignore the release, to watch the reset happen |
 | `fb=WxH` | (virt) the screen size; default 1280x720 |
+| `progdebug` | allow debugging: a Prog's `dbgctl` and `heap` (prog(3)), which debugfs(4) and `svc/debug` (svc(8)) need, as `emu -D` allows them. Without it they are refused to everyone. Only who can write the card can allow it; factotum and secstore are refused either way |
 
 Nothing else is consulted. In particular which SD controller is used is
 a build-time choice (`-DSDCARD_ARASAN`), not a word here.

@@ -38,7 +38,9 @@ was started with
 .B -D
 (see
 .IR emu (1)),
-and only interpreted code stops at a breakpoint: run
+or the native kernel booted with
+.B progdebug
+on its command line, and only interpreted code stops at a breakpoint: run
 .I debugfs
 in an
 .I emu
@@ -80,7 +82,16 @@ Its standard output and error are
 .IR debugfs 's.
 .TP
 .BI attach " pid"
-Debug a Prog that is running, stopping it.
+Debug a Prog that is running. It stops when it next runs an instruction, and
+.B event
+gives
+.BI "stopped " "pid " pause\fR.
+A Prog blocked in a system call (a server waiting for a request) runs none
+until the call returns, and is
+.B running
+until then;
+.B kill
+lets it go at once.
 .TP
 .BI "bpt add " "file line"
 A breakpoint at the first statement on or after
@@ -221,7 +232,11 @@ emu -D -c0 -r$ROOT sh -l
 } < /mnt/debug/clone
 .EE
 .PP
-Serve a session to an editor on this machine alone:
+Serve this machine's debugger to an editor on another, as
+.B svc/debug
+(see
+.IR svc (8))
+does:
 .IP
 .EX
 debugfs -s 6cd51b0f
@@ -234,7 +249,8 @@ listen -A tcp!127.0.0.1!17020 {export /mnt/debug}
 .IR emu (1),
 .IR debug (2),
 .IR prog (3),
-.IR export (4)
+.IR export (4),
+.IR svc (8)
 .SH BUGS
 Compiled code does not stop: run under
 .BR -c0 .

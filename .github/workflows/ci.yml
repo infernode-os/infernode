@@ -901,6 +901,7 @@ jobs:
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
+              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test
     permissions:
       contents: read
     env:

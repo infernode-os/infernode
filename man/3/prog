@@ -188,8 +188,17 @@ file below, are refused to everyone unless
 was started with
 .B -D
 (see
-.IR emu (1)):
+.IR emu (1)),
+or the native kernel booted with the word
+.B progdebug
+on its command line:
 otherwise any program could stop another of its user's, or read its memory.
+Nothing that runs can allow it.
+A process whose
+.B ctl
+was written
+.B private
+is refused either way.
 .TP 10n
 .BI step " n"
 Step the interpreter for at most

@@ -253,8 +253,9 @@ functions: about 3 ms a record (5000 records in 16 s).
 - **Encryption is paid by the byte, not by the message.** A small
   message costs a quarter more encrypted on the loopback and a twelfth
   more across the LAN, where the link hides it: control files, records
-  and status lose nothing. Bulk is a third of the plain rate, on the
-  loopback and across the LAN alike (278 to 96, 31 to 11 MB/s). A
+  and status lose nothing. Bulk on the loopback is a third of the plain
+  rate (278 to 96 MB/s); across the LAN the link holds both near it
+  (30 to 26 MB/s). A
   design that must move bulk encrypted on a board should know that
   before it starts; one that moves records should not think about it.
 - **Do the division for the thing that is periodic.** A 1080p I420

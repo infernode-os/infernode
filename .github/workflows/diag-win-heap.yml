@@ -32,6 +32,11 @@ jobs:
     - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
       with:
         arch: amd64
+    - name: Machine
+      shell: powershell
+      run: |
+        Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
+        Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
     - name: Build
       shell: powershell
       run: .\build-windows-amd64.ps1

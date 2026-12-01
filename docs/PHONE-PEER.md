@@ -217,11 +217,31 @@ put in the background inside it so the session's end does not kill it;
 output after a pause is not read, so it goes to a file read by a second
 command):
 
-	mkdir -p /tmp/cam; {mount -A {camsrv} /tmp/cam;
-		listen -A 'tcp!*!17070' {export /tmp/cam} & ; echo started} > /tmp/c.out >[2=1] &
+	PIHOST=$(PIBOARD=pi4 ./boardip.py) ./netcons.py \
+		"mkdir -p /tmp/cam; {mount -A {camsrv} /tmp/cam;
+		listen -A 'tcp!*!17079' {export /tmp/cam} & ; echo started} > /tmp/c.out >[2=1] &"
 
-Find the board's address from its console (`cat /net/ipifc/*/status`), not
-from an old note: a reboot gave the Pi 4 another address by DHCP.
+`netcons.py` talks to 192.168.1.104 (the Pi 3B+) unless `PIHOST` says
+otherwise; `PIBOARD` alone does not change it. Check which board answered
+(`cat /net/ipifc/*/status` gives its address).
+
+JPEG on the hop (videnc(1) beside the feed on the phone, vidjpeg on the
+Mac). The phone's listener serves the name space it had when it started,
+so videnc is mounted first and the listener started (or restarted) after:
+
+	# phone
+	mount -a {videnc /tmp/feed/0} /tmp/feed/0
+	kill Listen
+	listen -v -k /lib/keyring/serve-llm 'tcp!*!17071' {export /tmp/feed} &
+	# Mac: vidjpeg's frames served on the loopback for the bench
+	mount -k $key 'tcp!galaxy!17071' /tmp/x
+	mount {vidjpeg /tmp/x/0} /tmp/j
+	listen -A 'tcp!127.0.0.1!17090' {export /tmp/j} &
+	/dis/tests/ninep_bench.dis -D /tmp -A -m 65536 -c 1 -f 15 -p 8 -n 1 'tcp!127.0.0.1!17090' /0
+
+One frame's encode on the phone, timed from the Mac: the record of a frame
+two ahead of the newest read from `jpeg/index` (it waits for the frame,
+then encodes it), beside a read of `fmt` for the round trip.
 
 Results, 640x480 I420 (460800 bytes a frame), the phone camera at 30 a
 second, msize 32512 (the most an encrypted mount takes), 15 s each:
@@ -233,12 +253,27 @@ second, msize 32512 (the most an encrypted mount takes), 15 s each:
 | Galaxy, ZeroTier | | 8 | 3.2 | 320 / 450 ms |
 | Galaxy, ssh forward through a LAN host | | 8 | 3.0 | 316 / 441 ms |
 | Galaxy, LAN | 5-112 ms | 8 | 3.5 | 280 / 487 ms |
+| Galaxy, LAN, JPEG (videnc/vidjpeg) | | 1 | 5.5 | 177 / 224 ms |
+| Galaxy, LAN, JPEG | | 8 | 5.8 | 167 / 224 ms |
+| Pi 4, wired, 576x324 (279936 bytes), not encrypted | 3-123 ms | 1 | 29.6 | 33 / 37 ms |
+| Pi 4, same | | 8 | 29.3 | 33 / 36 ms |
 
-The camera makes 30 a second and the reader gets 3: about 1.5 MB/s of the
-13.8 a raw feed needs. Reads in flight help a little. The phone's Wi-Fi
-round trip swings from 5 to 112 ms (its power saving), and ZeroTier between
-two machines on one LAN went through a relay (75-98 ms) rather than
-directly.
+Raw, the phone's camera makes 30 a second and the reader gets 3: about
+1.5 MB/s of the 13.8 a raw feed needs, through the phone's Wi-Fi, whose
+round trip swings from 5 to 112 ms (its power saving). ZeroTier between two
+machines on one LAN went through a relay (75-98 ms) rather than directly.
+The Pi 4, wired, gives every frame: the reader and the Mac are not the
+limit.
+
+As JPEG a frame is 6 KB, and the link no longer matters: each frame is one
+after another, index record, encode on the phone, data, decode, nothing
+overlapping. A round trip (a read of `fmt`) took 53-104 ms; a record two
+frames ahead 187-294 ms, so an encode on the phone is about 100-200 ms at
+640x480 (`jpegenc` under the JIT, the app's Lucifer running beside it).
+videnc has four encoders (`NWORK`), but vidjpeg asks for a frame only when
+its reader does, so one works at a time. Reading ahead in vidjpeg (the
+next frames' records asked for while one is fetched) would keep the four
+busy.
 
 Found on the way:
 
@@ -251,11 +286,17 @@ Found on the way:
   A reader waited for ever on a frame that never came. Starting the feed
   again needed every old reader killed first (`kill -g` on the old vid9p's
   group).
-- The Pi 4's camera after a reboot: `camsrv: nothing answers at the
-  sensor's address` (I2C), not yet looked at.
-- The Pi 4's key had been put in its memory file system, so a reboot lost
-  it; its card's keyring is empty, and there is no authenticated way to put
-  a key on a board that has none.
+- The Pi 4's CNSA key had been put in its memory file system, so a power
+  cycle lost it; its card's key is the old kind (a 2048-bit group), which
+  CNSA mode refuses, so its feed was measured unauthenticated. There is no
+  authenticated way to put a CNSA key on a board that has only the old one.
+- On the Pi 3B+, a listener killed left its port announced (`::!17070` in
+  `/net/tcp/*/local`) and refusing connections; another listener on it was
+  "address in use".
+- The Pi 3B+'s camera: `camsrv: nothing answers at the sensor's address`.
+- A phone's listener serves the name space it had when it started: a mount
+  made after (videnc's `jpeg/`) is not seen by its clients until it is
+  restarted.
 
 ### 2026-12-01, the sensors (phase 2)
 

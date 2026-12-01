@@ -114,7 +114,9 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
   press held and slid to a menu item. Text goes through InferNode's keyboard
   (taps on its keys); XCUITest's typing does not reach it.
 - Seen: InferNode's keyboard did not appear for Keyring's API key field (it does
-  for the login field and the chat).
+  for the login field and the chat): nothing raised it for a form's field
+  since Tk. Tk now asks for it on focus (16a451761); on the Galaxy Keyring's
+  form opens with the keyboard below it, and it goes with the form.
 - Seen: `project.yml` does not link (no CoreLocation); a development profile was
   made through it, the app built and signed by `build-ios-app.sh` with
   `IOS_PROFILE`.
@@ -130,9 +132,9 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
   `api.anthropic.com`; the question opened in the Workspace (its own tab, the
   zone opened), Allow tapped, the same message reached the API (its 401 for
   the dummy key), the question gone.
-- Seen: at the login screen the first key typed after the field is tapped is
-  lost (7 dots for 8 keys, every time; the chat field keeps it). Not yet
-  known whether a real keyboard does the same.
+- Seen: at the login screen the first key typed after the field is tapped was
+  lost (7 dots for 8 keys). wm/logon emptied its field when the keyboard on
+  the screen hid (5eaa993bc); 8 dots for 8 keys since.
 - Seen: launched while the phone lay on its side, the login screen drew in a
   portrait strip with no field; upright it is right.
 

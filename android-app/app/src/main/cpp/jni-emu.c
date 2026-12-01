@@ -51,6 +51,7 @@ extern JavaVM *g_vm;
  * and can't reach io.infernode.* classes. */
 extern void phonebridge_jni_init(JNIEnv *env);
 /* emu/Android/locationbridge.c: the same, for InfernodeLocationBridge (#o). */
+extern void biobridge_jni_init(JNIEnv *env);
 extern void locationbridge_jni_init(JNIEnv *env);
 static jobject g_listener;          /* global ref */
 static jmethodID g_onLine_mid;
@@ -328,6 +329,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 	 * loader is the system one and our app classes are invisible. */
 	if((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) == JNI_OK){
 		phonebridge_jni_init(env);
+		biobridge_jni_init(env);
 		locationbridge_jni_init(env);
 	}
 	return JNI_VERSION_1_6;

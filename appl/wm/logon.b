@@ -641,7 +641,7 @@ biooffer(pass: string): int
 		return 0;
 	biopass = pass;
 	state = STATE_BIOOFFER;
-	statusmsg = "Unlock with your face or fingerprint next time?";
+	statusmsg = "Unlock with face or fingerprint?";
 	redraw();
 	return 1;
 }

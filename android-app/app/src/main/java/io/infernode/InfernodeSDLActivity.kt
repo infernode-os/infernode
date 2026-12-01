@@ -125,6 +125,7 @@ class InfernodeSDLActivity : SDLActivity() {
         android.system.Os.setenv("EMUHOME", home.absolutePath, true)
         InfernodePhoneBridge.attach(this)
         InfernodeLocationBridge.attach(this)
+        InfernodeBiometric.attach(this)
         super.onCreate(savedInstanceState)
 
         // Runtime permissions (mic, call, SMS) must be requested *after*

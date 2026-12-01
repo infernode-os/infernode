@@ -125,10 +125,12 @@ One of the board's pins on a phone (the Pi 4's activity LED, BCM 42):
 	bind /dev/gpio/42 /tmp/pin/42
 	listen -k key 'tcp!*!17076' {export /tmp/pin} &
 
-The iPhone sees `42` alone and reads its level. A write is refused
+The iPhone sees `42` alone and reads its level. A write was refused
 (`permission denied`): the export serves the phone as its own user, and the
-pin's files are the board owner's. Giving a phone a pin to drive is the
-owner's decision, not made here.
+pin's files were mode 0664, the board owner's. That was a permission bit
+doing the name space's job: what the phone may drive is what the board
+exports to it. #1344 makes the board's device files 0666, so the export
+alone decides.
 
 The phone as the board's uplink:
 
@@ -178,6 +180,82 @@ camera's picture; launched again, it drew. Not yet explained.
 The Mac's own routes sent the LAN to a VPN that claims 192.168.1/24, so its
 dials went through ssh forwards to a host on the LAN; the 9P connections
 were still authenticated and encrypted end to end inside them.
+
+### 2026-12-02, the video paths measured
+
+Every machine but the Pis on one ZeroTier network as well as the LAN; the
+Pis have no ZeroTier client. Feeds are read from the Mac by
+`tests/ninep_bench.b` in feed mode, which reads a feed as wm/camera does
+(newest frame first, each frame whole at its offset, `-p` reads in
+flight):
+
+	# Mac, a hosted emulator of its own, a key from the bench's signer
+	o.emu -c1 -r. /dis/sh.dis -c "bind '#U*' /n;
+		/dis/tests/ninep_bench.dis -D /tmp -k $key -m 65536 -c 1 -f 15 -p 8 -n 1 'tcp!host!port' /0"
+
+`/0` because vid9p and camsrv serve the feed one directory down
+(`0/fmt`, `0/frame`, `0/status`). `-A` in place of `-k` for an
+unauthenticated listener.
+
+Starting a phone's feed (the Galaxy: a script pushed into the app's home,
+then run in a shell in Lucifer's workspace, typed by `adb shell input`):
+
+	# files/home/g.sh
+	load std
+	mkdir -p /tmp/feed
+	mount {vid9p -w 30 -f '#Λ/y4m'} /tmp/feed
+	listen -v -k /lib/keyring/serve-llm 'tcp!*!17071' {export /tmp/feed} > g.out >[2=1] &
+
+	adb push g.sh /data/local/tmp/g.sh
+	adb shell run-as io.infernode.dev cp /data/local/tmp/g.sh files/home/g.sh
+	adb shell input text 'run%sg.sh'; adb shell input keyevent 66
+
+Starting a board's (the Pi 4, through its network console from hephaestus,
+`netcons.py` in `~/pitools`; each console session has a name space of its
+own, so the mount and the listener go in one command, and the listener is
+put in the background inside it so the session's end does not kill it;
+output after a pause is not read, so it goes to a file read by a second
+command):
+
+	mkdir -p /tmp/cam; {mount -A {camsrv} /tmp/cam;
+		listen -A 'tcp!*!17070' {export /tmp/cam} & ; echo started} > /tmp/c.out >[2=1] &
+
+Find the board's address from its console (`cat /net/ipifc/*/status`), not
+from an old note: a reboot gave the Pi 4 another address by DHCP.
+
+Results, 640x480 I420 (460800 bytes a frame), the phone camera at 30 a
+second, msize 32512 (the most an encrypted mount takes), 15 s each:
+
+| Path | RTT (ping) | Reads in flight | Frames/s | Frame read p50 / p95 |
+|---|---|---|---|---|
+| Galaxy, ZeroTier | 75-98 ms | 1 | 2.1 | 452 / 673 ms |
+| Galaxy, ZeroTier | | 4 | 2.8 | 351 / 471 ms |
+| Galaxy, ZeroTier | | 8 | 3.2 | 320 / 450 ms |
+| Galaxy, ssh forward through a LAN host | | 8 | 3.0 | 316 / 441 ms |
+| Galaxy, LAN | 5-112 ms | 8 | 3.5 | 280 / 487 ms |
+
+The camera makes 30 a second and the reader gets 3: about 1.5 MB/s of the
+13.8 a raw feed needs. Reads in flight help a little. The phone's Wi-Fi
+round trip swings from 5 to 112 ms (its power saving), and ZeroTier between
+two machines on one LAN went through a relay (75-98 ms) rather than
+directly.
+
+Found on the way:
+
+- A phone app put in the background stops serving: the Galaxy's listener
+  refused connections until the app was brought to the front.
+- After that, the Galaxy's feed never moved again: Android took the camera
+  away while the app was in the background (`InfernodeVideoBridge`'s
+  `onDisconnected` closes the device and nothing opens it again), and the
+  readers still open on `#Λ/y4m` kept the device from starting it afresh.
+  A reader waited for ever on a frame that never came. Starting the feed
+  again needed every old reader killed first (`kill -g` on the old vid9p's
+  group).
+- The Pi 4's camera after a reboot: `camsrv: nothing answers at the
+  sensor's address` (I2C), not yet looked at.
+- The Pi 4's key had been put in its memory file system, so a reboot lost
+  it; its card's keyring is empty, and there is no authenticated way to put
+  a key on a board that has none.
 
 ### 2026-12-01, the sensors (phase 2)
 

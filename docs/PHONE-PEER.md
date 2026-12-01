@@ -36,11 +36,20 @@ The sketch lines are the issue's.
   can reach it (`nc -vz` equivalent from the app's shell: `dial`).
 - Pi 4 on the LAN, phone on the same Wi-Fi.
 
-### 2. Enrolment
+### 2. Enrolment, post-quantum
 
-Today: certificates made on a computer (REMOTE-DESKTOP section 1).
-Record how long that took and what was confusing; that is the case
-for the `logind` one-time-password path.
+Inferno's own pieces only: nothing on the 9front compatibility layer
+(`rcpu`, `rimport`, dp9ik), here or anywhere in this work.
+
+- Today's path: certificates made on a computer (REMOTE-DESKTOP
+  section 1), but with an ML-DSA-87 signer in CNSA mode:
+  `CNSAMODE=1` on every machine, `auth/createsignerkey -a mldsa87`.
+  REMOTE-DESKTOP says this is not yet verified on a bare-metal node:
+  verify it first, on both Pis.
+- Time the handshake on the Pi Zero 2 W (no ARMv8 crypto
+  instructions) and the Pi 4, CNSA mode against the default.
+- Record how long enrolment took and what was confusing; that is the
+  case for the `logind` one-time-password path.
 
 ### 3. Terminal
 
@@ -52,25 +61,21 @@ for the `logind` one-time-password path.
 - Lock the phone. Record what the node does (the session should end
   within seconds, and what it started with it).
 
-### 4. 9front
-
-- `rcpu` from each phone to a 9front cpu server; a graphical program.
-
-### 5. Uplink
+### 4. Uplink
 
 - In the session: `bind /net /n/localnet; bind /n/client/net /net`;
   fetch something only reachable from the phone's cellular side (turn
   the phone's Wi-Fi off). Confirm the node's own services still use
   `/n/localnet`.
 
-### 6. Sensors and clock
+### 5. Sensors and clock
 
 - The phone's `#o` in the tree; on the node,
   `gpsfs source /n/client/loc/nmea` and `cat /mnt/gps/time`.
 - Record `sync=` and `offset=`. Then `timesync` on a node whose clock
   is wrong (a Pi just booted with no network time).
 
-### 7. Node devices to the phone
+### 6. Node devices to the phone
 
 - By hand from the node's console (no boot switch yet): an export of a
   tree holding only `gpio`, then from the phone mount it and toggle an
@@ -81,13 +86,13 @@ for the `logind` one-time-password path.
 | Step | iPhone 17 Pro | Galaxy A55 | Notes |
 |-|-|-|-|
 | 1 hotspot, Zero 2 W | | | |
+| 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | | |
 | 3 connect to first frame | | | |
 | 3 window drag | | | |
 | 3 lock: session ended in | | | |
-| 4 rcpu to 9front | | | |
-| 5 uplink through cellular | | | |
-| 6 gpsfs sync / offset | | | |
-| 7 GPIO round trip | | | |
+| 4 uplink through cellular | | | |
+| 5 gpsfs sync / offset | | | |
+| 6 GPIO round trip | | | |
 
 ## Sensors to confirm on each phone
 
@@ -98,4 +103,5 @@ for the `logind` one-time-password path.
 | GNSS dual-frequency | | |
 | Raw GNSS measurements (Android) | n/a | |
 | Hardware key store (Secure Enclave / Knox Vault, StrongBox) | | |
+| ML-DSA in the hardware key store (iOS 26 CryptoKit) | | |
 | Location in background with the app as shipped | | |

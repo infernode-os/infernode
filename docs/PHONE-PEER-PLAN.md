@@ -76,17 +76,15 @@ pieces work before a phone is involved.
   (`android-app/app/src/main/cpp/jni-emu.c:356`). `emu/port/main.c:398-419`
   then sets `/env/cnsamode`; `libinterp/keyring.c:2269` reads it.
 - InferNode to InferNode is full CNSA, with no exceptions.
-- `llmsrv` must reach its backend host, and keeps doing so on the phone
-  (`lib/lucifer/llmsrv.sh` local mode, as today). The mechanism exists:
-  CNSA's TLS exceptions are read from the program's environment
-  (`/env/cnsatlsexempt`, `appl/lib/crypt/tls.b` ~842-903, man/2/tls), while
-  the mode itself is the machine's and no program can turn it off. So
-  `llmsrv.sh` starts `llmsrv` in an environment of its own (NEWENV) holding
-  only its backend's host (from `/lib/ndb/llm`'s `url=`); every other program
-  has no exception. A localhost backend (Ollama, the CLI gateways) is not
-  TLS and is unaffected. Test: `tests/host/tls_cnsa_policy_test.sh`'s shape,
-  `llmsrv` reaching an exempted host while another program in the same boot
-  is refused.
+- Public TLS (llmsrv's backend, Charon, webfs, mail9p) only with the
+  user's consent, one way for every program (decided; sketch in #1337): a
+  factotum key `proto=cnsaexempt server=host`. tls(2) offers the mode alone
+  to a host not yet allowed; when the server refuses it, factotum asks the
+  user through `needkey`, and the allowed host is reached on the next
+  connection (llmclient makes it again by itself). `CNSATLSEXEMPT` and
+  `/env/cnsatlsexempt` are gone. Tests: `tls_cnsa_policy_test.sh`,
+  `llmsrv_cnsa_consent_test.sh`. Still to do: the prompter in Lucifer
+  (a reader of `needkey`), without which a phone refuses every public host.
 
 ### 1.4 Biometric unlock of secstore (decided: allowed)
 - In `appl/wm/logon.b`, using `appl/lib/bioauth.b`: after a password unlock,

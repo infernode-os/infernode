@@ -36,9 +36,9 @@ each, which machines can play it today.
 | Role | Phone | Pi | Jetson | Laptop | Server |
 |-|-|-|-|-|-|
 | **Interface**: display, input, audio | have (cpu's `/dev`) | Pi touch panel: have | — | have | — |
-| **Sensors**: GNSS, heading, pressure, motion | GNSS have; rest missing | GNSS by serial or USB receiver: have | — | — | — |
-| **Camera** | missing (no bridge) | have (camsrv) | USB camera: have | USB camera: have | — |
-| **Devices, actuators**: GPIO, I2C, SPI, PWM, UART | — | have; export to others missing | — | — | — |
+| **Sensors**: GNSS, heading, pressure, motion | have: `#o` (GNSS, heading, pressure altitude), `#Θ` sensor(3) | GNSS by serial or USB receiver: have | — | — | — |
+| **Camera** | have: `#Λ` video(3), `vid9p -f` | have (camsrv) | USB camera: have | USB camera: have | — |
+| **Devices, actuators**: GPIO, I2C, SPI, PWM, UART | — | have; to others by an export the owner composes | — | — | — |
 | **General compute** (a `cpu` target) | have, while in the foreground | have, small | have | have | have |
 | **Inference**: LLM, vision | missing (engines) | too small | vision: have | LLM through llmsrv: have | LLM through llmsrv: have |
 | **Storage** | have (`#U`) | card, USB disk: have | have | have | have |
@@ -98,19 +98,20 @@ Proposed:
 
 ## 5. The phone apps' logon
 
-**Today both apps skip it.** `emu/iOS/app/main_ios_gui.m` passes
-`--no-logon` always; `InfernodeSDLActivity.kt` passes it from
-`DEV_SKIP_LOGON`, which its comment calls temporary, for UI iteration.
-With it, `boot.sh` skips `wm/logon`: secstore stays locked and factotum
-starts empty. So a phone has no keys of its own, and a certificate
-given to it sits in a file. That degrades InferNode's security and
-blocks the token, signer and CNSA roles.
+**Done (branch `claude/pensive-franklin-p0c54m`, December 2026).** Both
+apps start with `wm/logon`; `/usr` (the secstore account, keys) is in a
+durable home the app names (`EMUHOME`), kept across updates; the apps
+run in CNSA mode, public TLS servers allowed by the user at a prompt
+(factotum `proto=cnsaexempt`, `auth/needkeyui`); Face ID or a fingerprint
+unlocks secstore (`/usr/<user>/lib/biounlock`, the password sealed in
+the Keychain or the Keystore). Results on both phones in
+`docs/PHONE-PEER.md`.
 
 Separate authentication inside an app is normal for apps holding keys
 (banking, password managers, authenticators): the phone's unlock says
 who holds the phone; the app's says who may use the keys.
 
-Proposed:
+As proposed, and now built:
 
 - The apps start with `wm/logon` (it already runs on touch screens with
   the keyboard on the screen: `osk_logon_test.sh`, `logon_osk_test.sh`).
@@ -118,8 +119,8 @@ Proposed:
   fingerprint may stand in for it, under the conditions in #1337: the
   password sealed by an AES-256 key bound to biometrics, invalidated on
   re-enrolment, on this device only, the password still sufficient and
-  still what sets it up, each unlock audited. `InfernodeBiometric.kt`
-  already sketches the Android side.
+  still what sets it up, each unlock audited. Android's is
+  `InfernodeBiometric.kt`, the Keystore's AES-256-GCM.
 - A first run with no account makes one: `wm/logon` creates a local
   version-6 secstore account and asks for the password twice.
 - `--no-logon` stays a developer's build option, never a release's.
@@ -257,14 +258,14 @@ later:
 
 | Piece | Where | Size |
 |-|-|-|
-| The apps' logon, with biometric unlock of secstore | apps, `boot-mobile.sh` | small; security |
-| CNSA mode passed by the apps | apps | small |
+| The apps' logon, with biometric unlock of secstore | apps, `wm/logon` | done |
+| CNSA mode passed by the apps; public TLS by the user's consent | apps, tls(2), factotum | done |
 | Desktop on phones by circumstance; remote desktops at login | `boot.sh`, `wm/logon`'s list | small |
-| Heading and pressure into `#o` | location bridges | small |
-| The phone's power and battery state | `/phone` | small |
+| Heading and pressure into `#o` | location bridges | done |
+| The phone's power and battery state | `#Θ/power` | done |
 | A serving mode for the apps | apps | bounded by each platform |
-| Camera bridge in camsrv's schema | apps | medium |
-| Motion sensors | apps | medium; where it lives is open |
+| Camera bridge, served by vid9p | `#Λ`, `vid9p -f` | done |
+| Motion sensors | `#Θ/motion` | done |
 | Approvals and notifications | apps, `/phone` | medium |
 | LLM and vision engines | apps | large; dependencies to decide |
 | USB gadget mode (Ethernet over the Zero's data port) | native kernel | large |
@@ -273,7 +274,7 @@ later:
 | Remote factotum (the phone as a token for others) | factotum export | a decision first |
 | Remote Assistant (Lucia here, agent there) | Lucia | a design of its own |
 | A shared positions tree for a team | a file server | medium |
-| Android `/phone/bio_*` | `phonebridge.c` | medium |
+| Android `/phone/bio_*` | `phonebridge.c`, `InfernodeBiometric.kt` | done |
 
 ## 11. What is excluded, and by what
 

@@ -86,6 +86,25 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 ## Results
 
+### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
+
+- 1.1 durable `/usr`: the account in `Library/Application Support/InferNode/.infernode/usr`
+  (excluded from backup); a new build, which rebuilt the Caches root, kept it and the
+  same password unlocked it.
+- 1.2 logon: first run made the account (`mobile`); each launch asks for it.
+- 1.3 CNSA: with `/lib/ndb/llm` pointing at `https://api.openai.com/v1`, a chat
+  message raised the question for `api.openai.com` in the Workspace; Allow tapped;
+  the same message reached the API (its 401 for no key).
+- Driven from the Mac by WebDriverAgent (XCUITest, built under the team) over a
+  USB port forward (pymobiledevice3 `usbmux forward`): screenshots, taps, a long
+  press held and slid to a menu item. Text goes through InferNode's keyboard
+  (taps on its keys); XCUITest's typing does not reach it.
+- Seen: InferNode's keyboard did not appear for Keyring's API key field (it does
+  for the login field and the chat).
+- Seen: `project.yml` does not link (no CoreLocation); a development profile was
+  made through it, the app built and signed by `build-ios-app.sh` with
+  `IOS_PROFILE`.
+
 ### 2026-12-01, Galaxy A55 (Android 17), dev build `io.infernode.dev` from `claude/pensive-franklin-p0c54m` at e2fee3578
 
 - 1.1 durable `/usr`: the profile's overlay made in `filesDir/home/.infernode/usr`;

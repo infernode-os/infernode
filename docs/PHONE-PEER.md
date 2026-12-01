@@ -105,4 +105,5 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 | GNSS dual-frequency | | |
 | Raw GNSS measurements (Android) | n/a | |
 | `/phone/bio_status` (an optional unlock of secstore, never required) | | |
+| Biometric unlock wrapped by AES-256, invalidated on re-enrolment, device-only | | |
 | Location in background with the app as shipped | | |

@@ -22,6 +22,9 @@
 #   - the message layer: msg9p's generic ninepsrc reading the
 #     workspace's event (bound under /n) makes each message a
 #     notification
+#   - boot.sh's own lines for Slack (the fake's address the one change):
+#     the workspace slack.conf names connected, its event a message
+#     source, a message in it a notification
 #   - refused: a workspace whose token Slack refuses (the reason in ctl),
 #     one with no key in factotum (said, and factotum not asked), a
 #     second connect of a name, an empty post; disconnect
@@ -73,6 +76,13 @@ P=$(head -1 "$D/port")
 [[ -n "$P" ]] || { echo "FAIL: the fake Slack did not start"; cat "$D/err"; exit 1; }
 API=https://127.0.0.1:$P/api
 
+# boot.sh's own lines for Slack, with the fake's address the one change
+mkdir -p "$D/veltro/sources"
+echo boot > "$D/veltro/sources/slack.conf"
+{ echo 'load std'; awk '/^# Slack — only/ { on = 1 } on { print } on && /^}$/ { exit }' lib/lucifer/boot.sh; } |
+    sed "s|/dis/slack9p.dis|/dis/slack9p.dis -a $API|" > "$D/slackboot.sh"
+grep -q 'register slack-' "$D/slackboot.sh" || { echo "FAIL: no Slack block in boot.sh"; exit 1; }
+
 W=/mnt/slack/test
 T=$D/transcript
 with_timeout 120 "$EMU" -r"$ROOT" /dis/sh.dis -c "path=(/dis /dis/cmd .)
@@ -84,6 +94,8 @@ auth/factotum
 echo 'key proto=pass service=slack dom=test user=alice !password=xoxp-test' > /mnt/factotum/ctl
 echo 'key proto=pass service=slack-socket dom=test user=alice !password=xapp-test' > /mnt/factotum/ctl
 echo 'key proto=pass service=slack dom=bad user=alice !password=xoxp-wrong' > /mnt/factotum/ctl
+echo 'key proto=pass service=slack dom=boot user=alice !password=xoxp-test' > /mnt/factotum/ctl
+echo 'key proto=pass service=slack-socket dom=boot user=alice !password=xapp-test' > /mnt/factotum/ctl
 slack9p
 echo connect test 'api=$API' > /mnt/slack/ctl
 sleep 3
@@ -139,6 +151,16 @@ cat /mnt/slack/ctl
 echo '<<< 09 disconnect >>>'
 echo disconnect test > /mnt/slack/ctl
 ls /mnt/slack
+
+echo '<<< 11 boot >>>'
+bind '#U*'$D/veltro /lib/veltro
+load std; run /n/t/slackboot.sh
+sleep 3
+echo '!from bob booted' > /mnt/slack/boot/dm/bob/post
+sleep 3
+cat /mnt/slack/ctl
+cat /mnt/msg/status
+echo
 
 echo '<<< end >>>'
 " </dev/null >"$T" 2>&1
@@ -196,6 +218,9 @@ expect 08 "a refused token: the workspace disconnected, saying why" "^bad discon
 expect 08 "no key: said, factotum not asked" "^nokey disconnected (no key in factotum for service=slack dom=nokey)"
 expect 08 "a second connect of a name refused" "test is connected: disconnect it first"
 expect 08 "an empty post refused" "empty message"
+expect 11 "boot.sh: the workspace named in slack.conf connected" "^boot connected"
+expect 11 "boot.sh: its event registered as a message source" "^slack-boot"
+has notify.out "boot.sh: a message in it reached msg9p" "@bob [0-9.]* bob booted"
 out=$(slice 09)
 if ! echo "$out" | grep -q '^/mnt/slack/test$'; then pass "09 disconnected: the workspace gone"; else fail "09 disconnect: $out"; fi
 expect 09 "a reader waiting on its feed told it is disconnected" "error reading /mnt/slack/test/channels/general/feed: test: disconnected"

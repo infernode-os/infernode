@@ -110,6 +110,25 @@ or
 only what is fetched.
 An app of your own workspace keeps Slack's ordinary rate limits;
 one installed from outside it is held to one history request a minute.
+.PP
+At boot,
+.B /lib/lucifer/boot.sh
+starts
+.I slack9p
+when
+.B /lib/veltro/sources/slack.conf
+exists, connects each workspace it names (names separated by blanks),
+binds
+.B /mnt/slack
+on
+.B /n/slack
+and registers each workspace's
+.B event
+with
+.IR msg9p
+as the message source
+.BI slack- workspaceR,
+so its messages are notifications.
 .SH CAPABILITY MODEL
 The name space is the only enforcement.
 A conversation's

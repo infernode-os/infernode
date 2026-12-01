@@ -1974,47 +1974,23 @@ notsent(a: ref Account, cf: ref Compose, err: string)
 	sys->fprint(stderr, "mail9p: %s: %s: not sent: %s\n", a.name, msgfieldname(FTYPE(cf.path)), err);
 }
 
-# Whether factotum holds an OAuth key for service and dom: read from
-# its ctl, which lists keys without their secrets.  (Asking for one
-# that is not there would have factotum ask the user for it.)
+# Whether factotum holds an OAuth key for service and dom
 oauthkey(service, dom: string): int
 {
 	if(service == nil || dom == nil)
 		return 0;
-	fd := sys->open("/mnt/factotum/ctl", Sys->OREAD);
-	if(fd == nil)
+	fac := load Factotum Factotum->PATH;
+	if(fac == nil)
 		return 0;
-	text := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		text += string buf[0:n];
-	(nil, lines) := sys->tokenize(text, "\n");
-	for(; lines != nil; lines = tl lines) {
-		(nil, at) := sys->tokenize(hd lines, " ");
-		p, s, d: string;
-		for(; at != nil; at = tl at) {
-			(n, v) := splitattr(hd at);
-			case n {
-			"proto" =>	p = v;
-			"service" =>	s = v;
-			"dom" =>	d = v;
-			}
-		}
-		if(p == "oauth" && s == service && d == dom)
-			return 1;
-	}
-	return 0;
+	fac->init();
+	return fac->haskey("proto=oauth service=" + service + " dom=" + dom);
 }
 
 splitattr(a: string): (string, string)
 {
 	for(i := 0; i < len a; i++)
-		if(a[i] == '=') {
-			v := a[i+1:];
-			if(len v >= 2 && v[0] == '\'' && v[len v-1] == '\'')
-				v = v[1:len v-1];
-			return (a[0:i], v);
-		}
+		if(a[i] == '=')
+			return (a[0:i], a[i+1:]);
 	return (a, nil);
 }
 

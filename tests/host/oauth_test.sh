@@ -19,6 +19,8 @@
 #     a message sent, each with a token refreshed from the one before
 #   - IMAP AUTHENTICATE XOAUTH2 and SMTP AUTH XOAUTH2 with it; a token
 #     the server does not know refused, saying why
+#   - the message layer's email source on the same keys: it watches the
+#     inbox and sends an approved draft, with the token
 #   - the device grant (-d): pending until the user approves the code
 #   - refused: the user denying the sign-in, a connector with no
 #     client_id (saying what to do), a key with a refresh token and no
@@ -38,7 +40,7 @@ fail()  { echo "FAIL: $1"; FAILED=$((FAILED+1)); }
 info()  { [[ "$VERBOSE" -eq 1 ]] && echo "  $1" || true; }
 
 [[ -x "$EMU" ]] || { echo "SKIP: emu not found at $EMU"; exit 77; }
-for f in dis/mail9p.dis dis/auth/factotum.dis dis/auth/oauth.dis dis/auth/proto/oauth.dis dis/lib/oauth.dis; do
+for f in dis/mail9p.dis dis/veltro/msg9p.dis dis/veltro/sources/email.dis dis/auth/factotum.dis dis/auth/oauth.dis dis/auth/proto/oauth.dis dis/lib/oauth.dis; do
     [[ -f "$ROOT/$f" ]] || { echo "SKIP: $f not built"; exit 77; }
 done
 for c in python3 openssl curl; do
@@ -156,6 +158,17 @@ sleep 1
 echo connect bob 127.0.0.1!$P_IMAP > /mnt/mail/ctl
 cat $A/ctl
 
+echo '<<< 11 msg >>>'
+/dis/veltro/msg9p.dis >[2] /dev/null
+echo register email /dis/veltro/sources/email.dis 'server=127.0.0.1!$P_IMAP' 'smtpserver=127.0.0.1!$P_SMTP' > /mnt/msg/ctl
+cat /mnt/msg/status
+echo
+echo 'email
+7.101
+Noon works.' > /mnt/msg/draft
+echo approve 1 > /mnt/msg/approve
+sleep 1
+
 echo '<<< 06 deny >>>'
 auth/oauth -n -u alice@example.com deny > /n/t/deny.out >[2=1]
 cat /n/t/deny.out
@@ -227,6 +240,10 @@ logged smtp "the message arrived" "^data Subject: Sent with a token"
 expect 05 "connected again" "connected.*box=INBOX"
 logged as "the near-expired token refreshed at each use, the rotated refresh token used next (3 refreshes)" "^token refresh ok" 3
 if grep -q 'token refresh refused' "$D/as.log"; then fail "a refresh was refused: $(cat "$D/as.log")"; else pass "no refresh refused (the old refresh token never sent again)"; fi
+expect 11 "the message layer's email source connected" "email"
+logged imap "the email source signed in with the token too (3 sign-ins in all)" "^AUTHENTICATE XOAUTH2 user=alice@example.com" 3
+logged smtp "an approved draft sent with the token (AUTH XOAUTH2)" "^AUTH XOAUTH2" 2
+logged smtp "the reply arrived" "^data Subject: Re: Lunch on Friday"
 expect 06 "a denied sign-in refused, saying why" "access_denied: the user said no"
 absent 06 "no key for the denied sign-in" "key(s) in factotum"
 expect 07 "the device sign-in: the code to type" "enter the code"

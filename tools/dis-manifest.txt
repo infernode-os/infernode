@@ -972,6 +972,7 @@ dis/tests/tls_pq_test.dis
 dis/tests/tls_protocol_test.dis
 dis/tests/tlsclient.dis
 dis/tests/needkeyanswer.dis
+dis/tests/fakebio.dis
 dis/tests/tlspinclient.dis
 dis/tests/tool_schema_test.dis
 dis/tests/tooldoc_test.dis

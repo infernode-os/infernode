@@ -86,6 +86,23 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 ## Results
 
+### 2026-12-01, the sensors (phase 2)
+
+Galaxy A55, read in a shell on the phone:
+- `#o/nmea` through gpsfs: `heading=347.1 mheading=348.4 magvar=-1.3`, from
+  the rotation vector and GeomagneticField; no `baroalt` (no barometer).
+- `#Θ` (sensor(3)): `heading present`, `pressure absent` (an open says "no
+  pressure sensor on this host"), `motion present`, `power present`; power
+  `battery=1.00 charging=yes thermal=nominal lowpower=yes`; heading lines on
+  each change; motion about 41 a second (the accelerometer's events come 8 ms
+  apart; thinned to 20 ms).
+- `#Λ` (video(3)): the back camera streaming 640x480; `vid9p -f '#Λ/y4m'`
+  served it at 30 frames a second; a recorded frame is the camera's picture.
+
+iPhone 17 Pro Max: the same code built and installed; not yet read on the
+phone (a shell there is opened through the agent, and the phone was on 5G,
+away from the Mac's LLM).
+
 ### 2026-12-01, unlock with the face or fingerprint (1.4, 1.5)
 
 - Galaxy A55 (258fa87be): after a password unlock, "Unlock with face or
@@ -166,8 +183,8 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 | | iPhone 17 Pro | Galaxy A55 |
 |-|-|-|
-| Barometer present | | |
-| Heading available, true and magnetic | | |
+| Barometer present | (CMAltimeter; not yet read) | no |
+| Heading available, true and magnetic | (CLHeading; not yet read) | yes (true from the fix's declination) |
 | GNSS dual-frequency | | |
 | Raw GNSS measurements (Android) | n/a | |
 | `/phone/bio_status` (an optional unlock of secstore, never required) | available | available |

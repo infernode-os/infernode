@@ -159,6 +159,26 @@ untested in Lucifer until now):
 window among the iPhone's workspace's, a strip of it beside the shell and
 the camera.
 
+### 2026-12-01, three cameras on a desktop
+
+A hosted emulator on the Mac (`wm/wm`, CNSA mode, a certificate from the
+same signer) showing the Pi 4's camera, the iPhone's and the Galaxy's at
+once, each `wm/camera` in a name space of its own with its feed at
+`/mnt/video`:
+
+	@{ mount -k $k 'tcp!pi!17070' /mnt/video; wm/camera } &
+	@{ mount -k $k 'tcp!iphone!17071' /mnt/video; wm/camera } &
+	@{ mount -k $k 'tcp!galaxy!17071' /mnt/video; wm/camera } &
+
+started as `wm/wm sh desk.sh`. All three live, the phones at 30 frames a
+second each. On the first launch the iPhone's window stayed black, with no
+error, though its feed was streaming and a frame read from it whole was the
+camera's picture; launched again, it drew. Not yet explained.
+
+The Mac's own routes sent the LAN to a VPN that claims 192.168.1/24, so its
+dials went through ssh forwards to a host on the LAN; the 9P connections
+were still authenticated and encrypted end to end inside them.
+
 ### 2026-12-01, the sensors (phase 2)
 
 Galaxy A55, read in a shell on the phone:

@@ -44,7 +44,7 @@ each, which machines can play it today.
 | **Storage** | have (`#U`) | card, USB disk: have | have | have | have |
 | **Uplink** (`/net` lent to others) | have (cellular) | have | have | have | have |
 | **Clock** | have, trust to decide | GNSS receiver: have | NTP | NTP | NTP |
-| **Signer** (issues certificates) | possible; see 6 | possible (first-boot signer, missing) | — | have | have |
+| **Signer** (issues certificates) | possible; see 6 | possible (`svc/auth`) | — | have | have |
 | **Secstore** (keeps factotum's keys) | have, but locked: see 5 | have | have | have | have |
 | **Token**: approvals, a factotum others use | approvals missing; remote factotum missing | — | — | possible | — |
 | **Presence**: jobs that must not stop | **no** | have | have | no (sleeps) | have |
@@ -120,21 +120,22 @@ Proposed:
   re-enrolment, on this device only, the password still sufficient and
   still what sets it up, each unlock audited. `InfernodeBiometric.kt`
   already sketches the Android side.
-- A first run with no account makes one (`changelogin`), as the
-  boards' first boot does.
+- A first run with no account makes one: `wm/logon` creates a local
+  version-6 secstore account and asks for the password twice.
 - `--no-logon` stays a developer's build option, never a release's.
-- Open: where the phone's secstore lives. On the phone (works offline),
+- Decided: the phone's secstore lives on the phone for now; a secstore
+  server is not excluded (secstore is a service by address). Was open: On the phone (works offline),
   on the grid's server (one copy for all of a person's machines), or
   both, the phone's a cache of the server's.
 
 ## 6. Identity across the grid
 
-- **One signer per grid**, kept where it is safest: the server, or a
-  laptop. Every machine and person gets a certificate from it (ML-DSA-87,
+- **One signer per grid**, wherever `svc/auth` runs: a laptop, a server
+  or a phone; none is a dependency. Every machine and person gets a certificate from it (ML-DSA-87,
   with an expiry).
 - **Enrolment** by login(6): a machine or person proves a password to
-  `logind` and gets a certificate; no files copied. A board on first
-  boot, a phone at first run.
+  `logind` and gets a certificate with `getauthinfo`, typed in the
+  phone's shell or a board's serial console; no files copied.
 - **The phone as token**: approvals (a payment, an agent's effectful
   action) on the phone with its biometric prompt. Further: another
   machine authenticating through the phone's factotum, the keys never
@@ -259,7 +260,6 @@ later:
 | The apps' logon, with biometric unlock of secstore | apps, `boot-mobile.sh` | small; security |
 | CNSA mode passed by the apps | apps | small |
 | Desktop on phones by circumstance; remote desktops at login | `boot.sh`, `wm/logon`'s list | small |
-| Enrolment by `logind` and a one-time password; a first-boot signer | boards, apps | medium |
 | Heading and pressure into `#o` | location bridges | small |
 | The phone's power and battery state | `/phone` | small |
 | A serving mode for the apps | apps | bounded by each platform |

@@ -50,8 +50,9 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
   reads it from the host). Record how it was set for the bench.
 - Time the handshake on the Pi Zero 2 W (no ARMv8 crypto
   instructions) and the Pi 4, CNSA mode against the default.
-- Record how long enrolment took and what was confusing; that is the
-  case for the `logind` one-time-password path.
+- Enrolment: `getauthinfo` against the machine running `svc/auth`, from
+  the phone's shell and a board's serial console. Record how long it took
+  and what was confusing.
 
 ### 3. Terminal
 

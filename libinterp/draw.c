@@ -129,7 +129,7 @@ drawmodinit(void)
 static int
 drawhash(char *s)
 {
-	int h;
+	uint h;		/* shifted past its top bit, which an int may not be */
 
 	h = 0;
 	while(*s){

@@ -43,6 +43,8 @@ struct Sess
 	size_t	nbuf;
 	pthread_mutex_t	lk;	/* out, against close */
 	int	closed;
+	int	made;		/* decode: a picture given out since the last write */
+	OSStatus	decerr;	/* decode: the last picture's status */
 };
 
 static const unsigned char startcode[4] = {0, 0, 0, 1};
@@ -265,6 +267,7 @@ decoded(void *ref, void *frameref, OSStatus st, VTDecodeInfoFlags flags, CVImage
 
 	(void)frameref; (void)flags; (void)pts; (void)dur;
 	s = ref;
+	s->decerr = st;
 	if(st != noErr || ib == NULL)
 		return;
 	w = (int)CVPixelBufferGetWidth(ib);
@@ -291,6 +294,7 @@ decoded(void *ref, void *frameref, OSStatus st, VTDecodeInfoFlags flags, CVImage
 		}
 	CVPixelBufferUnlockBaseAddress(ib, kCVPixelBufferLock_ReadOnly);
 	emit(s, s->buf, s->w*s->h + 2*cw*ch);
+	s->made = 1;
 }
 
 static void
@@ -463,10 +467,19 @@ decwrite(Sess *s, const unsigned char *p, int n, char *err, int errlen)
 		seterr(err, errlen, "sample buffer", st);
 		return -1;
 	}
+	/* synchronous: the picture, or why not, is given before this returns */
+	s->made = 0;
+	s->decerr = noErr;
 	st = VTDecompressionSessionDecodeFrame(s->ds, sb, 0, NULL, NULL);
 	CFRelease(sb);
+	if(st == noErr)
+		st = s->decerr;
 	if(st != noErr){
-		seterr(err, errlen, "decode", st);
+		seterr(err, errlen, "picture not decoded", st);
+		return -1;
+	}
+	if(!s->made){
+		snprintf(err, errlen, "videotoolbox: picture not decoded (not %dx%d, or no picture)", s->w, s->h);
 		return -1;
 	}
 	return 0;

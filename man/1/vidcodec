@@ -1,0 +1,151 @@
+.TH VIDCODEC 1
+.SH NAME
+vidcodec \- a video feed's frames as H.264 between machines
+.SH SYNOPSIS
+.B mount -a {vidcodec -e
+[
+.B -b
+.I bitrate
+] [
+.B -k
+.I keyint
+]
+.I feed
+.B }
+.I feed
+.br
+.B mount {vidcodec
+.I feed
+.B } /mnt/video
+.SH DESCRIPTION
+A feed in the schema of
+.IR camsrv (4)
+and
+.IR vid9p (4)
+serves raw I420 frames: 460 KB a frame at 640x480, 13.8 MB a second at
+30 frames a second for each viewer.
+.I Vidcodec
+compresses them on the hop between machines with the hosts' video
+hardware,
+.IR codec (3),
+and leaves both ends raw: with
+.B -e
+beside the feed, on its machine; without, on the viewer's.
+Each finds the hardware at
+.B /dev/codec
+(which may be another machine's, bound there) or
+.BR #Ψ/codec .
+.PP
+With
+.BR -e ,
+it reads
+.IB feed /fmt
+and
+.IB feed /frame
+and serves a directory
+.BR h264 ,
+union-mounted after the feed so that it appears beside
+.BR frame :
+.TF h264/index
+.PD
+.TP
+.B h264/ctl
+Written
+.BI bitrate " n"
+(bits a second, default 2000000) or
+.BI keyint " n"
+(frames between key pictures, default a second's worth), taking effect
+when the encoder next starts; read, both.
+.TP
+.B h264/fmt
+.BI h264 " w h fps"
+.TP
+.B h264/index
+Frame
+.IR N 's
+record, at offset
+.IR N *32:
+its picture's offset and length in
+.BR data ,
+and 1 if it is a key picture (its parameter sets before it, where a
+decoder may begin) or 0, as decimal numbers, padded with blanks to 31
+bytes and ended by a newline.
+.TP
+.B h264/data
+The pictures end to end, H.264 in Annex B form, at offsets that only
+grow.
+.PD
+.PP
+A picture follows from those before it, so the frames are encoded in
+order: the first read of a record starts an encoder at that frame,
+with a key picture, and it follows the feed while records are read,
+stopping when none has been read for five seconds.
+A record for a frame not yet encoded waits for it; one older than the
+last 120 pictures, or from before the encoder began, is
+.LR "frame expired" .
+An encoder that falls behind the feed starts again at its newest
+frame.
+.PP
+Without
+.BR -e ,
+.I vidcodec
+reads such a feed's
+.B h264/
+and serves
+.BR 0/ctl ,
+.BR 0/fmt ,
+.BR 0/frame ,
+.B 0/status
+and an empty
+.BR 0/layer/
+as
+.IR vid9p (4)
+does, so a viewer
+.RI ( wm/camera ,
+.IR vidplay9p ,
+.IR vision (4))
+reads it as any feed.
+A read of frame
+.I N
+starts a decoder at the newest key picture at or before
+.IR N ,
+or the next after it, which decodes on in order, fetching four
+pictures ahead, while frames are read; the last eight are kept.
+Frame
+.I N
+is the feed's frame
+.IR N .
+.B status
+and
+.B ctl
+are the feed's, read and written through.
+.SH EXAMPLES
+A phone's camera on a desktop: on the phone,
+.IP
+.EX
+bind -a '#Ψ' /dev
+mount {vid9p -w 30 -f '#Λ/y4m'} /tmp/feed
+mount -a {vidcodec -e /tmp/feed/0} /tmp/feed/0
+listen -k key 'tcp!*!17071' {export /tmp/feed/0} &
+.EE
+.PP
+and on the desktop:
+.IP
+.EX
+bind -a '#Ψ' /dev
+mount -k key 'tcp!phone!17071' /n/phone
+mount {vidcodec /n/phone} /mnt/video
+wm/camera &
+.EE
+.SH SOURCE
+.B /appl/cmd/vidcodec.b
+.SH SEE ALSO
+.IR codec (3),
+.IR videnc (1),
+.IR camsrv (4),
+.IR vid9p (4)
+.SH BUGS
+H.264 alone; a feed turned while it is read
+.RI ( camsrv (4)'s
+.BR rotate )
+is not followed.

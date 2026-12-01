@@ -323,7 +323,7 @@ jobs:
         # httpd(8) and the TLS client in two emulators, in and out of CNSA
         # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
         # default ones on it with no setting, a P-256 server refused and
-        # taken once named in CNSATLSEXEMPT, the machine's switch held
+        # taken once the user allows it (factotum's needkey), the machine's switch held
         # after NEWENV.  CNSAMODE once left TLS classical.
         chmod +x tests/host/tls_cnsa_policy_test.sh
         ROOT=. bash tests/host/tls_cnsa_policy_test.sh
@@ -850,7 +850,7 @@ jobs:
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
-              llmsrv_flush_test llmsrv_models_stall_test llmsrv_cnsa_exempt_test location_test sdrfs_test
+              llmsrv_flush_test llmsrv_models_stall_test llmsrv_cnsa_consent_test location_test sdrfs_test
               sdr_demod_test
               timesync_test mail9p_imap_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test

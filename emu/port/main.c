@@ -413,12 +413,6 @@ emuinit(void *imod)
 		cnsa = getenv("CNSATLS");
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsatls", cnsa, 1);
-		/* The servers a CNSA node may reach with TLS that is not the
-		 * mode's (public servers offer no SecP384r1MLKEM1024): names
-		 * and *.domains, tls(2) */
-		cnsa = getenv("CNSATLSEXEMPT");	/* Flawfinder: ignore — the host user's own setting, copied by length (ksetenv) */
-		if(cnsa != nil && cnsa[0] != 0)
-			ksetenv("cnsatlsexempt", cnsa, 1);
 	}
 	putenvqv("emuargs", rebootargv, rebootargc, 1);
 	putenvq("emuroot", rootdir, 1);

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 #
 # tests/host/needkeyui_test.sh
 #
@@ -23,11 +23,11 @@
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$(dirname "$0")/common.sh"
 VERBOSE=
-[[ "${1:-}" == -v ]] && VERBOSE=1
+[ "${1:-}" = -v ] && VERBOSE=1
 
-[[ -x "$EMU" ]] || { echo "SKIP: emu not found at $EMU"; exit 77; }
+[ -x "$EMU" ] || { echo "SKIP: emu not found at $EMU"; exit 77; }
 for f in dis/auth/needkeyui.dis dis/wm/needkey.dis dis/auth/proto/cnsaexempt.dis dis/tests/tlsclient.dis; do
-    [[ -f "$ROOT/$f" ]] || { echo "SKIP: $f not built"; exit 77; }
+    [ -f "$ROOT/$f" ] || { echo "SKIP: $f not built"; exit 77; }
 done
 if ! strings "$EMU" 2>/dev/null | grep -q SDL_Init; then
     echo "SKIP: $EMU is a headless build and has no display"; exit 77
@@ -65,7 +65,7 @@ echo '<<< keys'; cat /mnt/factotum/ctl; echo '>>> keys'
 echo '<<< after'; ls /mnt/ui/activity/0/presentation; echo '>>> after'
 echo '<<< second'; /dis/tests/tlsclient.dis tcp!127.0.0.1!$PORT; echo '>>> second'
 echo halt > /dev/sysctl" </dev/null >"$D/$1.log" 2>&1
-    [[ -n "$VERBOSE" ]] && { echo "== $1"; cat "$D/$1.log"; python3 tools/p9img2png.py "$D/$1/tmp/asked.img" "/tmp/needkeyui_$1.png" 2>/dev/null; }
+    [ -n "$VERBOSE" ] && { echo "== $1"; cat "$D/$1.log"; python3 tools/p9img2png.py "$D/$1/tmp/asked.img" "/tmp/needkeyui_$1.png" 2>/dev/null; }
 }
 
 fails=0
@@ -99,8 +99,8 @@ fi
 section deny keys | grep -q cnsaexempt && fail "Deny: a key was made" || pass "Deny: no key"
 section deny after | grep -q needkey && fail "Deny: the question stayed" || pass "Deny: the question gone"
 
-if [[ $fails -ne 0 ]]; then
-    [[ -n "$VERBOSE" ]] || for f in allow deny; do echo "== $f"; tail -40 "$D/$f.log"; done
+if [ $fails -ne 0 ]; then
+    [ -n "$VERBOSE" ] || for f in allow deny; do echo "== $f"; tail -40 "$D/$f.log"; done
     exit 1
 fi
 echo "needkeyui_test: PASS"

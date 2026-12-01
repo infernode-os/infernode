@@ -86,6 +86,18 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 ## Results
 
+### 2026-12-01, unlock with the face or fingerprint (1.4, 1.5)
+
+- Galaxy A55 (258fa87be): after a password unlock, "Unlock with face or
+  fingerprint?"; Yes, the fingerprint touched at the system's prompt, the
+  password sealed (Keystore AES-256-GCM, strong biometric per use,
+  invalidated on re-enrolment, `no_backup/bio/secstore`, 37 bytes); the next
+  start unlocked by the fingerprint with nothing typed.
+- iPhone 17 Pro Max: the same offer; Yes stored the password in the Keychain
+  (biometryCurrentSet, this device only, no prompt to store); the next start
+  unlocked by Face ID with nothing typed.
+- The flag `/usr/<user>/lib/biounlock` holds `slot secstore` and nothing else.
+
 ### 2026-12-01, the Galaxy's LLM from the Mac, over CNSA 9P
 
 - The Mac: `tools/claude-gate` (the Claude CLI's login) on 127.0.0.1:11435; an
@@ -158,6 +170,6 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 | Heading available, true and magnetic | | |
 | GNSS dual-frequency | | |
 | Raw GNSS measurements (Android) | n/a | |
-| `/phone/bio_status` (an optional unlock of secstore, never required) | | |
-| Biometric unlock wrapped by AES-256, invalidated on re-enrolment, device-only | | |
+| `/phone/bio_status` (an optional unlock of secstore, never required) | available | available |
+| Biometric unlock wrapped by AES-256, invalidated on re-enrolment, device-only | Keychain, biometryCurrentSet, ThisDeviceOnly | Keystore AES-256-GCM, invalidated, StrongBox where present |
 | Location in background with the app as shipped | | |

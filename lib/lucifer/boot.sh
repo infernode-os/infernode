@@ -356,8 +356,8 @@ if {ftest -f /lib/veltro/sources/email.conf} {
 # directmailsendpath).
 /dis/mail9p.dis -r /mnt/mailro >[2] /dev/null &
 
-# Calendar depth service — /mnt/cal (local ICS stores via lib/ics, man
-# pending; INFR-9). Connect the default local store when it exists; the
+# Calendar depth service — /mnt/cal (local ICS stores via lib/ics,
+# calendar9p(4)). Connect the default local store when it exists; the
 # reminder stream /mnt/cal/alerts feeds msg9p below.
 /dis/calendar9p.dis >[2] /dev/null &
 sleep 1

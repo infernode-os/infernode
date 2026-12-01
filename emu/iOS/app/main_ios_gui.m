@@ -318,6 +318,11 @@ main(int argc, char *argv[])
 		 * umask 0 keeps created dirs fully writable. */
 		umask(0);
 
+		/* CNSA 2.0, strict: the phone talks to InferNode machines
+		 * only in the mode (keyring.c, tls(2)); a public server only
+		 * once the user allows it (factotum's needkey, auth/needkeyui). */
+		setenv("CNSAMODE", "1", 1);
+
 		char *root = prepare_writable_root();
 
 		/* The durable home: the root above is in Caches, refreshed from
@@ -377,14 +382,13 @@ main(int argc, char *argv[])
 		char a_sh[]   = "sh";
 		char a_l[]    = "-l";
 		char a_boot[] = "/lib/lucifer/boot-mobile.sh";
-		char a_nolog[]= "--no-logon";
 		/* On an iPad, Lucifer takes the desktop's columns while it is
 		 * held on its side (boot-mobile.sh --tablet). */
 		char a_tablet[] = "--tablet";
 		int ipad = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
 		char *av[] = {
 			a_name, a_c0, a_ph, a_pm, a_pi, a_r, a_dot,
-			a_sh, a_l, a_boot, a_nolog, ipad ? a_tablet : NULL, NULL
+			a_sh, a_l, a_boot, ipad ? a_tablet : NULL, NULL
 		};
 		int ac = (int)(sizeof(av) / sizeof(av[0])) - 1 - !ipad;
 

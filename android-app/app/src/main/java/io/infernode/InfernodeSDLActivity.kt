@@ -296,20 +296,13 @@ class InfernodeSDLActivity : SDLActivity() {
         private const val REQ_RUNTIME_PERMS = 1001
 
         /**
-         * TEMPORARY: skip wm/logon during mobile dev iteration.
-         *
-         * Typing a password on every test rebuild is wasted time when
-         * iterating on fonts / layouts / hit-targets. When this is
-         * true, the Activity appends `--no-logon` to the argv;
-         * /lib/lucifer/boot-mobile.sh forwards it as `$skiplogon=1`;
-         * /lib/lucifer/boot.sh skips wm/logon. secstore stays locked,
-         * factotum has no keys — LLM/keyring features won't work in
-         * this mode.
-         *
-         * Flip back to `false` once we're past the UI iteration phase
-         * and ready to wire INFR-117 (LLM in the APK), which needs
-         * factotum to be populated.
+         * The login screen (wm/logon) runs: it unlocks secstore, puts the
+         * user's keys in factotum, and makes the account on first run.
+         * Without it there is no factotum, so nothing to hold keys and
+         * nobody to ask whether to allow a server (CNSA mode, tls(2)).
+         * `--no-logon` (boot-mobile.sh's skiplogon) is for UI iteration
+         * on a debug build: set this true by hand there, never shipped.
          */
-        private const val DEV_SKIP_LOGON = true
+        private const val DEV_SKIP_LOGON = false
     }
 }

@@ -1059,6 +1059,7 @@ dis/veltro/speech9p.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
 dis/veltro/tools/browse.dis
+dis/veltro/tools/calendar.dis
 dis/veltro/tools/charon.dis
 dis/veltro/tools/contacts.dis
 dis/veltro/tools/dial.dis

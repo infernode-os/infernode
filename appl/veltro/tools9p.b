@@ -186,6 +186,8 @@ TOOL_PATHS := array[] of {
 	# Network tools
 	("websearch", "/dis/veltro/tools/websearch.dis"),
 	# Mail: superseded by mail9p (mounts /mnt/mail). See man/4/mail9p.
+	# Calendar: read-only client over calendar9p (/mnt/cal)
+	("calendar", "/dis/veltro/tools/calendar.dis"),
 	# Web browsing
 	("browse",    "/dis/veltro/tools/browse.dis"),
 	("charon",    "/dis/veltro/tools/charon.dis"),

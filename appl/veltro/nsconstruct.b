@@ -632,6 +632,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		if(wikiaok >= 0 && !inlist("wikia", mntpaths))
 			mntpaths = "wikia" :: mntpaths;
 	}
+	# Calendar is a fixed-function read capability. Derive /mnt/cal from the
+	# tool name so generic filesystem and shell tools cannot request it; the
+	# subtree is narrowed below to the read-only query files.
+	if(inlist("calendar", caps.tools)) {
+		(calok, nil) := sys->stat("/mnt/cal");
+		if(calok >= 0 && !inlist("cal", mntpaths))
+			mntpaths = "cal" :: mntpaths;
+	}
 	# /mnt/ui — presentation surface (luciuisrv), granted only to fixed-function
 	# UI tools. Per-invocation caps prevent unrelated tools from inheriting it.
 	# Capability-gated exactly as before, now under /mnt. The grant exposes the
@@ -730,6 +738,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				werr := restrictwallet();
 				if(werr != nil)
 					return sys->sprint("restrict /mnt/wallet: %s", werr);
+			}
+			# /mnt/cal sub-restriction: the calendar tool (the only way to
+			# /mnt/cal; a path grant of it is refused) exposes only the read-only aggregated query
+			# files. Account management and event creation (ctl) and the
+			# reminder stream (alerts — msg9p's feed, not the agent's)
+			# stay with the trusted controller.
+			if(inlist("cal", mntpaths)) {
+				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: nil, 0);
+				if(cerr != nil)
+					return sys->sprint("restrict /mnt/cal: %s", cerr);
 			}
 		}
 	}
@@ -1982,12 +2000,13 @@ calendarcontrolpath(path: string): int
 	# root and account roots include writable ctl siblings that configure CalDAV.
 	if(path == "/mnt/cal" || path == "/mnt/cal/ctl" || path == "/mnt/cal/accounts")
 		return 1;
-	if(prefix(path, "/mnt/cal/accounts/")) {
-		if(componentcount(path) <= 4)
-			return 1;
-		if(pathhascomponent(path, "ctl"))
-			return 1;
-	}
+	if(prefix(path, "/mnt/cal/accounts/") && componentcount(path) <= 4)
+		return 1;
+	# Any ctl (root, account, calendar) configures the server or creates
+	# events; alerts is the reminder stream msg9p reads, not the agent's.
+	if(prefix(path, "/mnt/cal/"))
+		return pathhascomponent(path, "ctl") ||
+			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/");
 	return 0;
 }
 

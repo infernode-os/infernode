@@ -49,6 +49,7 @@ TOOLS=\
     tools/grep.dis\
     tools/memory.dis\
     tools/todo.dis\
+    tools/calendar.dis\
     tools/say.dis\
     tools/hear.dis\
     tools/sms.dis\
@@ -185,6 +186,9 @@ tools/memory.dis: tools/memory.b tool.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/s
 
 tools/todo.dis: tools/todo.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/todo.dis tools/todo.b
+
+tools/calendar.dis: tools/calendar.b tool.m $MODDIR/draw.m $MODDIR/sys.m
+	limbo $LIMBOFLAGS -gw -o tools/calendar.dis tools/calendar.b
 
 # Speech tools
 tools/say.dis: tools/say.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m

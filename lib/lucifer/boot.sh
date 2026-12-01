@@ -348,6 +348,26 @@ if {ftest -f /lib/veltro/sources/email.conf} {
 	echo register email /dis/veltro/sources/email.dis `{cat /lib/veltro/sources/email.conf} > /mnt/msg/ctl
 }
 
+# Mail depth service — /mnt/mail (IMAP/SMTP as files, man/4/mail9p). Started
+# unconnected; accounts connect on demand via /mnt/mail/ctl (creds come from
+# the same keyring "Email Account" factotum entry the email source uses).
+# Direct send surfaces are never agent-grantable (nsconstruct directmailsendpath).
+/dis/mail9p.dis >[2] /dev/null &
+
+# Calendar depth service — /mnt/cal (local ICS stores via lib/ics, man
+# pending; INFR-9). Connect the default local store when it exists; the
+# reminder stream /mnt/cal/alerts feeds msg9p below.
+/dis/calendar9p.dis >[2] /dev/null &
+sleep 1
+if {ftest -d /lib/veltro/calendar} {
+	echo 'connect local /lib/veltro/calendar' > /mnt/cal/ctl
+}
+
+# Calendar reminders — bridge /mnt/cal/alerts into /mnt/msg via the generic
+# 9P event source. Lines calendar9p prefixes with '!' (imminent start) become
+# FURGENT so msg9p triages them as preempt.
+echo 'register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/mnt/cal file=alerts name=calendar urgentprefix=!' > /mnt/msg/ctl
+
 # Desktop: windows, the way Inferno always had them.  wm/wm, its first
 # command /lib/wm/desktop.sh: a plumber on the desktop's rules, which
 # start a program for what nobody has open (a file in Xenith, a web
@@ -380,7 +400,7 @@ echo activity create Main > /mnt/ui/ctl
 # it could change the user's files unasked.  Give it to an activity by hand
 # (budget-add git) where that is wanted; tests/host/default_budget_test.sh
 # holds the line.
-/dis/veltro/tools9p -v -m /tool -b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,mail,keyring,present,gap,limbo,sms,dial,contacts -p /dis/wm -p /mnt/msg:ro -p /mnt/msg/draft:rw -p /mnt/msg/flag:rw read list find present say hear task memory gap keyring editor shell limbo sms dial contacts
+/dis/veltro/tools9p -v -m /tool -b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,mail,calendar,keyring,present,gap,limbo,sms,dial,contacts -p /dis/wm -p /mnt/msg:ro -p /mnt/msg/draft:rw -p /mnt/msg/flag:rw read list find present say hear task memory gap keyring editor shell limbo sms dial contacts calendar
 # /tmp is bound by lib/sh/profile; on Windows the bind has hit edge
 # cases where it silently failed and the redirect below produced no log
 # file (GH #230 sphynkx report). Force /tmp into existence and pre-create

@@ -235,6 +235,12 @@ unhexkey(s: string): array of byte
 	return a;
 }
 
+keychanged()
+{
+	if(dirtyc != nil)
+		alt { dirtyc <-= 1 => ; * => ; }
+}
+
 user(): string
 {
 	fd := sys->open("/dev/user", Sys->OREAD);

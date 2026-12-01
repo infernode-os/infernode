@@ -78,6 +78,7 @@ TARG=\
 	html.dis\
 	ics.dis\
 	imap.dis\
+	oauth.dis\
 	imageremap.dis\
 	icon.dis\
 	touchgest.dis\
@@ -395,6 +396,7 @@ SYSMODULES=\
 	keyboard.m\
 	sdg.m\
 	ics.m\
+	oauth.m\
 
 
 

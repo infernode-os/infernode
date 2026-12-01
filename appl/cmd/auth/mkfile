@@ -24,6 +24,7 @@ TARG=\
 	dsagen.dis\
 	needkeyui.dis\
 	rsagen.dis\
+	oauth.dis\
 
 SYSMODULES=\
 	arg.m\
@@ -46,6 +47,9 @@ SYSMODULES=\
 	lucitheme.m\
 	tk.m\
 	tkclient.m\
+	env.m\
+	oauth.m\
+	plumbmsg.m\
 
 DISBIN=$ROOT/dis/auth
 

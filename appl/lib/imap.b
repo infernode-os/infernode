@@ -31,6 +31,7 @@ include "mailconn.m";
 	mailconn: Mailconn;
 	Link: import mailconn;
 
+include "encoding.m";
 include "factotum.m";
 	factotum: Factotum;
 
@@ -116,6 +117,19 @@ isup(): int
 
 open(user, password, server: string, mode: int): string
 {
+	return open1(user, password, server, mode, 0);
+}
+
+# Signed in with an OAuth 2.0 access token (SASL XOAUTH2), as Gmail and
+# Microsoft 365 take, which no longer take a password; with no token,
+# one from factotum's proto=oauth key for the host
+openbearer(user, token, server: string, mode: int): string
+{
+	return open1(user, token, server, mode, 1);
+}
+
+open1(user, password, server: string, mode, bearer: int): string
+{
 	lerr := loadall();
 	if(lerr != nil)
 		return lerr;
@@ -137,8 +151,11 @@ open(user, password, server: string, mode: int): string
 		factotum = load Factotum Factotum->PATH;
 		if(factotum != nil) {
 			factotum->init();
+			proto := "pass";
+			if(bearer)
+				proto = "oauth";
 			(u, p) := factotum->getuserpasswd(
-				"proto=pass service=imap dom=" + host);
+				"proto=" + proto + " service=imap dom=" + host);
 			if(u != nil && p != nil) {
 				user = u;
 				password = p;
@@ -182,7 +199,11 @@ open(user, password, server: string, mode: int): string
 	}
 
 	# Authenticate
-	err := authenticate(user, password);
+	err: string;
+	if(bearer)
+		err = authbearer(user, password);
+	else
+		err = authenticate(user, password);
 	if(err != nil) {
 		down(nil);
 		return err;
@@ -203,6 +224,56 @@ authenticate(user, password: string): string
 		return "LOGIN failed: " + redact(resp.statusline, password);
 
 	return nil;
+}
+
+# AUTHENTICATE XOAUTH2 with the response in the command (RFC 4959).  A
+# refusal comes as a continuation holding the server's reason, which is
+# answered with an empty line before the tagged NO.
+authbearer(user, token: string): string
+{
+	b64 := load Encoding Encoding->BASE64PATH;
+	if(b64 == nil)
+		return "cannot load base64";
+	ir := b64->enc(array of byte ("user=" + user + "\u0001auth=Bearer " + token + "\u0001\u0001"));
+	tag := nexttag();
+	conn.deadline(iotime, 20*iotime);
+	err := conn.write(array of byte (tag + " AUTHENTICATE XOAUTH2 " + ir + "\r\n"));
+	if(err != nil)
+		return "AUTHENTICATE: " + down(err);
+	why := "";
+	for(;;) {
+		(ln, nil, rerr) := readline();
+		if(rerr != nil)
+			return "AUTHENTICATE: " + down(rerr);
+		line := ln.text;
+		if(hasprefix(line, "+")) {
+			# the reason, base64 JSON; it names no secret
+			d := b64->dec(trimsp(line[1:]));
+			if(d != nil)
+				why = string d;
+			if((err = conn.write(array of byte "\r\n")) != nil)
+				return "AUTHENTICATE: " + down(err);
+			continue;
+		}
+		if(hasprefix(line, tag + " ")) {
+			rest := line[len tag + 1:];
+			if(hasprefix(str->toupper(rest), "OK"))
+				return nil;
+			s := "XOAUTH2 refused: " + redact(rest, token);
+			if(why != "")
+				s += " (" + redact(why, token) + ")";
+			return s;
+		}
+	}
+}
+
+trimsp(s: string): string
+{
+	while(len s > 0 && (s[0] == ' ' || s[0] == '\t'))
+		s = s[1:];
+	while(len s > 0 && (s[len s-1] == ' ' || s[len s-1] == '\r'))
+		s = s[0:len s-1];
+	return s;
 }
 
 folders(): (list of string, string)

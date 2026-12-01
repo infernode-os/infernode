@@ -351,8 +351,10 @@ if {ftest -f /lib/veltro/sources/email.conf} {
 # Mail depth service — /mnt/mail (IMAP/SMTP as files, man/4/mail9p). Started
 # unconnected; accounts connect on demand via /mnt/mail/ctl (creds come from
 # the same keyring "Email Account" factotum entry the email source uses).
-# Direct send surfaces are never agent-grantable (nsconstruct directmailsendpath).
-/dis/mail9p.dis >[2] /dev/null &
+# -r mounts its read-only view at /mnt/mailro, the one the mail tool is
+# given; compose and draft-reply are never agent-grantable (nsconstruct
+# directmailsendpath).
+/dis/mail9p.dis -r /mnt/mailro >[2] /dev/null &
 
 # Calendar depth service — /mnt/cal (local ICS stores via lib/ics, man
 # pending; INFR-9). Connect the default local store when it exists; the
@@ -400,7 +402,7 @@ echo activity create Main > /mnt/ui/ctl
 # it could change the user's files unasked.  Give it to an activity by hand
 # (budget-add git) where that is wanted; tests/host/default_budget_test.sh
 # holds the line.
-/dis/veltro/tools9p -v -m /tool -b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,mail,calendar,keyring,present,gap,limbo,sms,dial,contacts -p /dis/wm -p /mnt/msg:ro -p /mnt/msg/draft:rw -p /mnt/msg/flag:rw read list find present say hear task memory gap keyring editor shell limbo sms dial contacts calendar
+/dis/veltro/tools9p -v -m /tool -b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,mail,calendar,keyring,present,gap,limbo,sms,dial,contacts -p /dis/wm -p /mnt/msg:ro -p /mnt/msg/draft:rw -p /mnt/msg/flag:rw read list find present say hear task memory gap keyring editor shell limbo sms dial contacts mail calendar
 # /tmp is bound by lib/sh/profile; on Windows the bind has hit edge
 # cases where it silently failed and the redirect below produced no log
 # file (GH #230 sphynkx report). Force /tmp into existence and pre-create

@@ -1080,6 +1080,7 @@ dis/veltro/tools/keyring.dis
 dis/veltro/tools/launch.dis
 dis/veltro/tools/limbo.dis
 dis/veltro/tools/list.dis
+dis/veltro/tools/mail.dis
 dis/veltro/tools/man.dis
 dis/veltro/tools/matrix.dis
 dis/veltro/tools/memory.dis

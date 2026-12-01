@@ -587,6 +587,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		   !inlist("wsys", mntpaths))
 			mntpaths = "wsys" :: mntpaths;
 	}
+	# /mnt/mail — the mail tool's, and only mail9p's read-only view
+	# (mail9p -r, /mnt/mailro) bound over it: reading, searching and
+	# marking mail, never compose, draft-reply or the root's ctl.  With no
+	# view mounted the tool gets nothing: the full tree is never given.
+	if(inlist("mail", caps.tools)) {
+		(mrok, nil) := sys->stat("/mnt/mailro");
+		if(mrok >= 0 && sys->bind("/mnt/mailro", "/mnt/mail", Sys->MREPL) >= 0 &&
+		   !inlist("mail", mntpaths))
+			mntpaths = "mail" :: mntpaths;
+	}
 	# /mnt/vision — recognition (visionfs(4)). Fixed-function service
 	# authority: the vision tool receives it per-invocation; generic path
 	# grants cannot. It is a picture's words, not a camera's frames:
@@ -2032,7 +2042,7 @@ fixedservicecontrolpath(path: string): int
 
 directmailsendpath(path: string): int
 {
-	if(path == "/mnt/mail")
+	if(path == "/mnt/mail" || path == "/mnt/mailro" || prefix(path, "/mnt/mailro/"))
 		return 1;
 	if(prefix(path, "/mnt/mail/")) {
 		if(pathhascomponent(path, "compose") || pathhascomponent(path, "draft-reply"))

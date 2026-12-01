@@ -244,24 +244,31 @@ testDecodePieces(t: ref T)
 	decodecheck(t, <-r, "cut anywhere");
 }
 
-# the access units of the stream, as the encoder gave them
+# the access units of the stream: one begins, once a picture has been
+# seen, at an access unit delimiter, SEI or parameter set, or at a slice
+# whose first_mb_in_slice is 0 (the first bit after the unit's header)
 units(): list of array of byte
 {
 	l: list of array of byte;
 	start := -1;
-	for(i := 0; i+3 < len stream; i++){
+	vcl := 0;
+	for(i := 0; i+4 < len stream; i++){
 		if(!(int stream[i] == 0 && int stream[i+1] == 0 && int stream[i+2] == 1))
 			continue;
 		ty := int stream[i+3] & 16r1F;
-		# an access unit starts at its parameter sets or at a slice not after them
 		s := i;
 		if(s > 0 && int stream[s-1] == 0)
 			s--;
-		if(ty == 7 || (ty == 1 || ty == 5) && !prevsets(i)){
-			if(start >= 0)
-				l = stream[start:s] :: l;
+		isvcl := ty == 1 || ty == 5;
+		if(start < 0)
 			start = s;
+		else if(vcl && (ty == 6 || ty == 7 || ty == 8 || ty == 9 || isvcl && (int stream[i+4] & 16r80))){
+			l = stream[start:s] :: l;
+			start = s;
+			vcl = 0;
 		}
+		if(isvcl)
+			vcl = 1;
 		i += 2;
 	}
 	if(start >= 0)
@@ -270,15 +277,6 @@ units(): list of array of byte
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return r;
-}
-
-# whether the unit before the one at i is a PPS (so i's slice belongs with it)
-prevsets(i: int): int
-{
-	for(j := i-1; j >= 2; j--)
-		if(int stream[j-2] == 0 && int stream[j-1] == 0 && int stream[j] == 1)
-			return j+1 < len stream && (int stream[j+1] & 16r1F) == 8;
-	return 0;
 }
 
 testDecodeAligned(t: ref T)
@@ -347,6 +345,67 @@ writeunits(c: ref Conv, us: list of array of byte, done: chan of int)
 	for(; us != nil; us = tl us)
 		sys->write(c.data, hd us, len hd us);
 	done <-= 1;
+}
+
+# each frame's stream is out before the next frame is written
+testOneByOne(t: ref T)
+{
+	if(frames == nil)
+		t.skip("no frames");
+	c := newconv(t);
+	if((e := cmd(c, sys->sprint("encode h264 %d %d 30 2000000", W, H))) != nil)
+		t.fatal("encode: " + e);
+	buf := array[256*1024] of byte;
+	worst := 0;
+	for(i := 0; i < 10; i++){
+		t0 := sys->millisec();
+		if(sys->write(c.data, frames[i], len frames[i]) != len frames[i])
+			t.fatal(sys->sprint("frame %d: %r", i));
+		n := sys->read(c.data, buf, len buf);
+		if(n <= 0)
+			t.fatal(sys->sprint("frame %d's stream: %r", i));
+		if(sys->millisec() - t0 > worst)
+			worst = sys->millisec() - t0;
+		# a picture's stream ends with its slice; another read would wait
+		t.assert(slices(buf[0:n]) == 1, sys->sprint("frame %d: its own picture, one slice (%d)", i, slices(buf[0:n])));
+	}
+	t.log(sys->sprint("a frame written to its stream read: at most %d ms", worst));
+}
+
+slices(b: array of byte): int
+{
+	n := 0;
+	for(i := 0; i+3 < len b; i++)
+		if(int b[i] == 0 && int b[i+1] == 0 && int b[i+2] == 1){
+			ty := int b[i+3] & 16r1F;
+			if(ty == 1 || ty == 5)
+				n++;
+		}
+	return n;
+}
+
+# noise at a low rate: every frame still comes out (a rate control that
+# drops frames to keep the rate gave 15 of 30)
+testNoDrops(t: ref T)
+{
+	c := newconv(t);
+	if((e := cmd(c, sys->sprint("encode h264 %d %d 30 200000", W, H))) != nil)
+		t.fatal("encode: " + e);
+	r := chan of array of byte;
+	spawn readall(c.data, r);
+	seed := 1;
+	f := array[framesize()] of byte;
+	for(i := 0; i < 30; i++){
+		for(j := 0; j < len f; j++){
+			seed = (seed * 1103515245 + 12345) & 16r7FFFFFFF;
+			f[j] = byte (seed >> 16);
+		}
+		if(sys->write(c.data, f, len f) != len f)
+			t.fatal(sys->sprint("frame %d: %r", i));
+	}
+	cmd(c, "eof");
+	s := <-r;
+	t.asserteq(slices(s), 30, "a picture for each of 30 frames of noise at 200 kbit/s");
 }
 
 testDirs(t: ref T)
@@ -424,6 +483,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("DecodeAligned", testDecodeAligned);
 	run("Backpressure", testBackpressure);
 	run("Dirs", testDirs);
+	run("OneByOne", testOneByOne);
+	run("NoDrops", testNoDrops);
 	run("Refusals", testRefusals);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

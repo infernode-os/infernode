@@ -1,0 +1,138 @@
+.TH CODEC 3 hosted
+.SH NAME
+codec \- the host's media hardware: H.264 encode and decode
+.SH SYNOPSIS
+.nf
+.B bind -a '#Ψ' /dev
+.sp 0.3v
+.B /dev/codec/clone
+.B /dev/codec/offers
+.BI /dev/codec/ n /ctl
+.BI /dev/codec/ n /data
+.BI /dev/codec/ n /status
+.fi
+.SH DESCRIPTION
+Under
+.IR emu (1),
+.B #Ψ
+gives the video encoders and decoders of the host's hardware as
+files, the same files on every host that has them.
+Where a host has none the device is there and refuses to start a
+conversation, saying so; a program then gets what its name space
+gives it in their place: another machine's
+.BR /dev/codec ,
+mounted, or a program in Limbo
+.RI ( jpegenc (2)).
+.PP
+.B offers
+holds a line for each codec and direction the hardware has, as
+.L h264 encode
+and
+.LR "h264 decode" .
+.PP
+Opening
+.B clone
+makes a conversation, a directory
+.I n
+of its own, and gives its
+.BR ctl ,
+which reads as
+.IR n .
+The conversation lasts while any of its files is open.
+One command written to
+.B ctl
+starts it:
+.TP
+.BI "encode h264 " "w h fps bitrate " "\fR[\fPkeyint " n\fR]
+Frames of
+.I w
+by
+.I h
+(even, 16 to 4096) written to
+.B data
+as I420
+.RI ( w * h
+bytes of Y, then U and V each a quarter of that) are encoded at
+.I fps
+frames a second and about
+.I bitrate
+bits a second, with a key frame at least every
+.I n
+frames (a second's worth, by default).
+The encoder works in real time: no frame is held to be reordered, so
+each frame's stream follows it out.
+A frame may be written in any number of writes.
+Reading
+.B data
+gives the stream, H.264 in Annex B form: each unit after a start code,
+the parameter sets before each key frame, so a reader that joins at a
+key frame can decode from it.
+.TP
+.BI "decode h264 " "w h " \fR[\fPaligned\fR]
+The stream written to
+.BR data ,
+in pieces of any size, is decoded; reading
+.B data
+gives the pictures as I420 frames of
+.I w
+by
+.I h
+bytes, one after another.
+The stream is taken an access unit at a time, and one is known to be
+whole when the next begins;
+.B aligned
+says each write ends one, so a picture is out before the next unit is
+written.
+.TP
+.B flush
+Gives out whatever the hardware still holds.
+.TP
+.B eof
+As
+.BR flush ;
+then a reader of
+.B data
+reads to the end of what is there and is given end of file.
+.PP
+The output is a queue; a writer waits while it holds more than a
+little (four frames decoded, 4 MB of stream), so a reader that falls
+behind slows the writer down and nothing is lost.
+.B status
+gives the settings, then the units or frames given to the hardware,
+the outputs it has made, any dropped for want of memory, and the bytes
+queued.
+.PP
+The files are mode 0666: what a program may use is what its name space
+holds.
+.SH EXAMPLES
+A clip's frames encoded, and the stream decoded again:
+.IP
+.EX
+bind -a '#Ψ' /dev
+<> /dev/codec/clone {
+	n=`{read}
+	echo encode h264 640 480 30 2000000 >[1=0]
+	cat clip.i420 > /dev/codec/$n/data &
+	cat /dev/codec/$n/data > clip.h264
+}
+.EE
+.SH SOURCE
+.B /emu/port/devcodec.c
+.br
+.B /emu/port/codecbridge.h
+.br
+.B /emu/port/codecbridge-vt.c
+(VideoToolbox: macOS)
+.br
+.B /emu/port/codecbridge-stub.c
+(every other host)
+.SH SEE ALSO
+.IR jpegenc (2),
+.IR videnc (1),
+.IR vid9p (4)
+.SH BUGS
+H.264 alone, and only on macOS so far; Android's MediaCodec, iOS's
+VideoToolbox and the Raspberry Pi's VideoCore are to come
+(issue #1345).
+Streams with reordered frames (B-frames) are decoded in the order
+they arrive.

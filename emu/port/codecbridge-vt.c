@@ -168,7 +168,12 @@ encopen(Sess *s, int bitrate, int keyint, char *err, int errlen)
 
 	spec = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	CFDictionarySetValue(spec, kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder, kCFBooleanTrue);
-	CFDictionarySetValue(spec, kVTVideoEncoderSpecification_EnableLowLatencyRateControl, kCFBooleanTrue);
+	/*
+	 * Not EnableLowLatencyRateControl: it keeps to the bitrate by
+	 * dropping frames (noise at 1 Mbit/s: 15 of 30 came out), and every
+	 * frame written must come out.  RealTime and no reordering keep
+	 * each frame's stream following it.
+	 */
 	attrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	v = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 	n = CFNumberCreate(NULL, kCFNumberIntType, &v);

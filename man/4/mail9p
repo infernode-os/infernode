@@ -9,6 +9,9 @@ mail9p \- IMAP/SMTP mailbox as a 9P filesystem
 .B -m
 .I mountpoint
 ] [
+.B -r
+.I romountpoint
+] [
 .B -t
 .I seconds
 ]
@@ -28,6 +31,11 @@ The
 flag relocates the mount; the
 .B -D
 flag enables Styx tracing on stderr.
+.B -r
+also mounts the read-only view (below) at
+.IR romountpoint ;
+the boot mounts it at
+.BR /mnt/mailro .
 .PP
 A mail server is waited for
 .I seconds
@@ -265,6 +273,27 @@ and a box's
 .B ctl
 change the mailbox (flags, search, archive, move): bind them only for
 an agent that is to do that.
+.PP
+Attached with the name
+.B ro
+.RB ( -r ),
+.I mail9p
+serves the read-only view: the same tree without the root's
+.BR ctl ,
+an account's
+.B compose
+or a message's
+.BR draft-reply ,
+which are not found, listed or created there.
+It reads and searches mail, marks it, selects and archives, and cannot
+send mail or connect an account.
+The agents' mail tool is given this view, bound over
+.B /mnt/mail
+in its name space; a path grant of
+.B /mnt/mailro
+is refused, as one of
+.B /mnt/mail
+is.
 .SH AUTHENTICATION
 IMAP credentials are read from
 .IR factotum (4)

@@ -515,9 +515,10 @@ iskey(b: array of byte): int
 	return 0;
 }
 
-# the feed's frames from n on, in order, each to the hardware and its
-# picture to the server; it stops when nothing has read a record for a
-# while, and begins again at the feed's newest frame if it falls behind
+# the feed's frames from n on, in order, to the hardware; encread files
+# each picture as it comes, numbered in order (a hardware encoder may
+# hold a frame or two before its picture is out).  It stops when nothing
+# has read a record for a while.
 encoder(n, rate, kint: int)
 {
 	(ctl, cd, e) := codec(sys->sprint("encode h264 %d %d %d %d keyint %d", w, h, fps, rate, kint));
@@ -530,12 +531,14 @@ encoder(n, rate, kint: int)
 		epics <-= (nil, sys->sprint("%s/frame: %r", src));
 		return;
 	}
+	nums := chan[256] of int;
+	why := chan[1] of string;
+	spawn encread(cd, nums, why);
 	f := array[framesize] of byte;
-	pb := array[framesize] of byte;	# a picture is far smaller than its frame
 	for(;; n++){
 		if(sys->millisec() - lastread > IDLE){
-			epics <-= (nil, "idle");
-			return;
+			e = "idle";
+			break;
 		}
 		got := 0;
 		while(got < framesize){
@@ -544,25 +547,44 @@ encoder(n, rate, kint: int)
 				e = sys->sprint("%r");
 				if(k == 0)
 					e = "the feed ended";
-				epics <-= (nil, e);
-				return;
+				break;
 			}
 			got += k;
 		}
+		if(got < framesize)
+			break;
+		nums <-= n;
 		if(sys->write(cd, f, framesize) != framesize){
-			epics <-= (nil, sys->sprint("encode: %r"));
-			return;
+			e = sys->sprint("encode: %r");
+			break;
 		}
+	}
+	# the pictures still inside come out, then the reader ends with why
+	why <-= e;
+	sys->fprint(ctl, "eof");
+}
+
+encread(cd: ref Sys->FD, nums: chan of int, why: chan of string)
+{
+	pb := array[4*1024*1024] of byte;	# a picture is far smaller than this
+	for(;;){
 		k := sys->read(cd, pb, len pb);
 		if(k <= 0){
-			epics <-= (nil, sys->sprint("encode: %r"));
+			e := "the encoder ended";
+			alt {
+			e = <-why =>
+				;
+			* =>
+				;
+			}
+			epics <-= (nil, e);
 			return;
 		}
+		n := <-nums;
 		p := array[k] of byte;
 		p[0:] = pb[0:k];
 		epics <-= (ref Pic(n, big 0, p, iskey(p)), nil);
 	}
-	ctl = nil;
 }
 
 #
@@ -733,22 +755,23 @@ decoder(n, g: int)
 		dfrms <-= (nil, e);
 		return;
 	}
+	nums := chan[256] of int;
+	why := chan[1] of string;
+	spawn decread(cd, nums, why, g);
 	fetched := chan[DEPTH*2] of (int, array of byte, int, string);
 	pending := array[DEPTH] of (int, array of byte, int, string);
 	for(i = 0; i < DEPTH; i++){
 		pending[i] = (-1, nil, 0, nil);
 		spawn fetch(k+i, fetched);
 	}
-	next := k;
-	f := array[framesize] of byte;
-	for(;;){
+	for(next := k;; next++){
 		if(g != decgen){
-			dfrms <-= (nil, "stale");
-			return;
+			e = "stale";
+			break;
 		}
 		if(sys->millisec() - lastread > IDLE){
-			dfrms <-= (nil, "idle");
-			return;
+			e = "idle";
+			break;
 		}
 		# the next picture, from those fetched (out of order)
 		(pn, pb, nil, pe) := pending[next % DEPTH];
@@ -758,27 +781,45 @@ decoder(n, g: int)
 			(pn, pb, nil, pe) = pending[next % DEPTH];
 		}
 		if(pe != nil){
-			dfrms <-= (nil, pe);
-			return;
+			e = pe;
+			break;
 		}
 		spawn fetch(next+DEPTH, fetched);
+		nums <-= next;
 		if(sys->write(cd, pb, len pb) != len pb){
-			dfrms <-= (nil, sys->sprint("decode: %r"));
-			return;
+			e = sys->sprint("decode: %r");
+			break;
 		}
+	}
+	why <-= e;
+	sys->fprint(ctl, "eof");
+}
+
+# the decoder's frames as they come, numbered in order (a hardware
+# decoder may hold a picture or two)
+decread(cd: ref Sys->FD, nums: chan of int, why: chan of string, g: int)
+{
+	f := array[framesize] of byte;
+	for(;;){
 		for(got := 0; got < framesize; ){
 			r := sys->read(cd, f[got:], framesize - got);
 			if(r <= 0){
-				dfrms <-= (nil, sys->sprint("decode: %r"));
+				e := "the decoder ended";
+				alt {
+				e = <-why =>
+					;
+				* =>
+					;
+				}
+				dfrms <-= (nil, e);
 				return;
 			}
 			got += r;
 		}
+		n := <-nums;
 		b := array[framesize] of byte;
 		b[0:] = f;
 		if(g == decgen)
-			dfrms <-= (ref Frm(next, b), nil);
-		next++;
+			dfrms <-= (ref Frm(n, b), nil);
 	}
-	ctl = nil;
 }

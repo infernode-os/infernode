@@ -243,7 +243,7 @@ freeslots: list of int;
 
 usage()
 {
-	sys->fprint(stderr, "Usage: mail9p [-D] [-m mountpt] [-t seconds]\n");
+	sys->fprint(stderr, "Usage: mail9p [-D] [-m mountpt] [-r romountpt] [-t seconds]\n");
 	raise "fail:usage";
 }
 
@@ -279,10 +279,12 @@ init(nil: ref Draw->Context, args: list of string)
 	arg->init(args);
 
 	mountpt := "/mnt/mail";
+	romountpt: string;
 	while((o := arg->opt()) != 0)
 		case o {
 		'D' => styxservers->traceset(1);
 		'm' => mountpt = arg->earg();
+		'r' => romountpt = arg->earg();
 		't' =>
 			iotime = int arg->earg() * 1000;
 			if(iotime <= 0)
@@ -314,7 +316,9 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	navops := chan of ref Navop;
-	spawn navigator(navops);
+	inner := chan of ref Navop;
+	spawn navigator(inner);
+	spawn ronavigator(navops, inner);
 
 	tchan: chan of ref Tmsg;
 	(tchan, srv) = Styxserver.new(fds[0], Navigator.new(navops), big Qroot);
@@ -333,6 +337,73 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(stderr, "mail9p: mount %s: %r\n", mountpt);
 		raise "fail:mount";
 	}
+	if(romountpt != nil) {
+		ensuredir(romountpt);
+		if(sys->mount(fds[1], nil, romountpt, Sys->MREPL, "ro") < 0) {
+			sys->fprint(stderr, "mail9p: mount %s: %r\n", romountpt);
+			raise "fail:mount";
+		}
+	}
+}
+
+# Between styxservers and the navigator: a path of the read-only view is
+# looked up as its own, the files that view lacks are not found or
+# listed, and what comes back is marked as the view's.
+ronavigator(navops, inner: chan of ref Navop)
+{
+	reply := chan of (ref Sys->Dir, string);
+	while((m := <-navops) != nil) {
+		ro := RO(m.path);
+		path := m.path & ~ROBIT;
+		pick n := m {
+		Stat =>
+			inner <-= ref Navop.Stat(reply, path);
+			(d, err) := <-reply;
+			n.reply <-= (romark(d, ro), err);
+		Walk =>
+			if(ro && rohidden(FTYPE(path), n.name)) {
+				n.reply <-= (nil, Enotfound);
+				continue;
+			}
+			inner <-= ref Navop.Walk(reply, path, n.name);
+			(d, err) := <-reply;
+			n.reply <-= (romark(d, ro), err);
+		Readdir =>
+			if(!ro) {
+				inner <-= ref Navop.Readdir(n.reply, path, n.offset, n.count);
+				continue;
+			}
+			# the whole listing, less what the view lacks, then the
+			# part asked for
+			inner <-= ref Navop.Readdir(reply, path, 0, 16r7FFFFFFF);
+			i := 0;
+			count := n.count;
+			for(;;) {
+				(d, err) := <-reply;
+				if(d == nil) {
+					if(err != nil)
+						continue;
+					break;
+				}
+				if(rohidden(FTYPE(path), d.name))
+					continue;
+				if(i++ >= n.offset && count > 0) {
+					n.reply <-= (romark(d, 1), nil);
+					count--;
+				}
+			}
+			n.reply <-= (nil, nil);
+		}
+	}
+}
+
+romark(d: ref Sys->Dir, ro: int): ref Sys->Dir
+{
+	if(d == nil || !ro)
+		return d;
+	e := *d;
+	e.qid.path |= ROBIT;
+	return ref e;
 }
 
 #
@@ -348,7 +419,25 @@ MKPATH(ft, acct, box: int, uid: big): big
 	return p;
 }
 
-FTYPE(path: big):  int { return int (path & big 16rFF); }
+FTYPE(path: big):  int { return int (path & big 16r7F); }
+
+# The read-only view (attach name "ro", mounted by -r): the same files
+# less those that send mail or change accounts (the root's ctl, compose,
+# draft-reply), its paths marked by this bit.  It is what an agent given
+# the mail tool sees as /mnt/mail: it reads and searches mail, marks it
+# and selects boxes, and sends nothing.
+ROBIT: con big 16r80;
+RO(path: big): int { return (path & ROBIT) != big 0; }
+
+rohidden(parentft: int, name: string): int
+{
+	case parentft {
+	Qroot =>	return name == "ctl";
+	Qacctdir =>	return name == "compose";
+	Qmsgdir =>	return name == "draft-reply";
+	}
+	return 0;
+}
 ACCT(path: big):   int { return int ((path >> 8) & big 16rFFF); }
 BOX(path: big):    int { return int ((path >> 20) & big 16rFFF); }
 UID(path: big):    big { return (path >> 32) & big 16rFFFFFFFF; }
@@ -1018,7 +1107,23 @@ serve(m: ref Tmsg)
 {
 	pick gm := m {
 	Attach =>
-		srv.attach(gm);
+		case gm.aname {
+		"" =>
+			srv.attach(gm);
+		"ro" =>
+			c := srv.newfid(gm.fid);
+			if(c == nil) {
+				srv.reply(ref Rmsg.Error(gm.tag, "fid in use"));
+				return;
+			}
+			c.uname = gm.uname;
+			c.param = gm.aname;
+			c.path = PROOT | ROBIT;
+			c.qtype = Sys->QTDIR;
+			srv.reply(ref Rmsg.Attach(gm.tag, Sys->Qid(c.path, vers, Sys->QTDIR)));
+		* =>
+			srv.reply(ref Rmsg.Error(gm.tag, "unknown attach name: " + gm.aname));
+		}
 
 	Walk =>
 		srv.walk(gm);
@@ -1163,6 +1268,10 @@ servewrite(gm: ref Tmsg.Write)
 	}
 
 	ft := FTYPE(c.path);
+	if(RO(c.path) && (ft == Qrootctl || ft == Qcompose || ft == Qdraftreply)) {
+		srv.reply(ref Rmsg.Error(gm.tag, Eperm));
+		return;
+	}
 	case ft {
 	Qrootctl =>
 		rootctl(gm);

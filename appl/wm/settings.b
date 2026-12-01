@@ -88,8 +88,8 @@ Runnable: module
 # ── Categories ─────────────────────────────────────────────────
 
 # What the system does first, how it looks last.
-CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatTheme: con iota;
-NCATS: con 12;
+CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatTheme, CatNetwork: con iota;
+NCATS: con 13;
 
 catnames := array[] of {
 	"LLM Service",
@@ -104,6 +104,7 @@ catnames := array[] of {
 	"Snapshots",
 	"Web Pages",
 	"Theme",
+	"Network",
 };
 
 # Short aliases for -c <name>: tab-friendly identifiers a launcher can
@@ -122,6 +123,7 @@ catshortnames := array[] of {
 	"snapshots",
 	"web",
 	"theme",
+	"network",
 };
 
 # ── State ──────────────────────────────────────────────────────
@@ -180,6 +182,7 @@ prompt_files := array[] of {
 
 stderr: ref Sys->FD;
 themech: chan of int;
+netch: chan of string;	# the Network panel's workers: scans, joins, pairing
 
 init(ctxt: ref Draw->Context, argv: list of string)
 {
@@ -270,6 +273,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	actch = chan[16] of string;
 	tk->namechan(top, actch, "act");
+	netch = chan[8] of string;
 
 	category = startcat;
 	buildui();
@@ -297,6 +301,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			tk->pointer(top, *ptr);
 		a := <-actch =>
 			handleaction(a);
+		r := <-netch =>
+			netresult(r);
 		<-themech =>
 			reloadcolors();
 		}
@@ -376,6 +382,7 @@ buildpanel(cat: int)
 	CatAudit =>	panelaudit();
 	CatSnapshots =>	panelsnapshots();
 	CatWeb =>	panelweb();
+	CatNetwork =>	panelnetwork();
 	}
 	tk->cmd(top, "update");
 }
@@ -663,11 +670,13 @@ panelprofile()
 
 panelmessaging()
 {
-	hdr("msgh", "Registered sources:");
-	lbl("msgs", readmsgstatus());
+	# the buttons first: the list of sources grows with each one
+	# registered (calendar's at boot), and would move them
 	btn("msge", "Edit Email Account", "msgedit");
 	btn("msgr", "Register Email Now", "msgregister");
 	lbl("msgc", "Credentials: add an Email Account in the Keyring app.");
+	hdr("msgh", "Registered sources:");
+	lbl("msgs", readmsgstatus());
 }
 
 panelsecurity()
@@ -1011,10 +1020,17 @@ readfile1(p: string): string
 Waitfile: con 2000;
 Waitctl: con 5000;
 Waitslow: con 60000;	# audit's verify and checkpoint do real work
+Waitjoin: con 150000;	# wifi's join: 90 s for the key, 30 for an address
 Waitllmctl: con 90000;	# llmctl starts a stack (a minute, cold)
 
-reader(path: string, c: chan of (string, string))
+#
+# The timed helpers say who they are on pidc first, so that a wait that
+# gives up on one can kill it: one left blocked on a server that never
+# answers was a proc for every look at the panel, for good.
+#
+reader(pidc: chan of int, path: string, c: chan of (string, string))
 {
+	pidc <-= sys->pctl(0, nil);
 	fd := sys->open(path, Sys->OREAD);
 	if(fd == nil) {
 		c <-= (nil, sys->sprint("%r"));
@@ -1028,8 +1044,9 @@ reader(path: string, c: chan of (string, string))
 		c <-= (string buf[:n], nil);
 }
 
-writer(path, data: string, c: chan of (string, string))
+writer(pidc: chan of int, path, data: string, c: chan of (string, string))
 {
+	pidc <-= sys->pctl(0, nil);
 	fd := sys->open(path, Sys->OWRITE);
 	if(fd == nil) {
 		c <-= (nil, sys->sprint("%r"));
@@ -1042,8 +1059,9 @@ writer(path, data: string, c: chan of (string, string))
 		c <-= (nil, nil);
 }
 
-statter(path: string, c: chan of (string, string))
+statter(pidc: chan of int, path: string, c: chan of (string, string))
 {
+	pidc <-= sys->pctl(0, nil);
 	if(sys->stat(path).t0 < 0)
 		c <-= (nil, "no");
 	else
@@ -1059,12 +1077,26 @@ after(c: chan of int, ms: int)
 # the answer on c, or an error if there is none in time
 twait(c: chan of (string, string), path: string, ms: int): (string, string)
 {
+	return twaitk(c, nil, path, ms);
+}
+
+# the same, killing the helpers whose pids are in pids when it gives up:
+# a pid as itself, a negative one as the group it leads (a command run
+# in a group of its own; the helpers are in Settings's, which a killgrp
+# of theirs would end)
+twaitk(c: chan of (string, string), pids: list of int, path: string, ms: int): (string, string)
+{
 	t := chan[1] of int;
 	spawn after(t, ms);
 	alt {
 	r := <-c =>
 		return r;
 	<-t =>
+		for(; pids != nil; pids = tl pids)
+			if(hd pids < 0)
+				killgrp(-hd pids);
+			else
+				kill(hd pids);
 		e := "no answer from " + path;
 		flashstatus(e);
 		sys->fprint(stderr, "settings: %s\n", e);
@@ -1075,8 +1107,9 @@ twait(c: chan of (string, string), path: string, ms: int): (string, string)
 tread(path: string, ms: int): string
 {
 	c := chan[1] of (string, string);
-	spawn reader(path, c);
-	(s, nil) := twait(c, path, ms);
+	pidc := chan of int;
+	spawn reader(pidc, path, c);
+	(s, nil) := twaitk(c, <-pidc :: nil, path, ms);
 	return s;
 }
 
@@ -1084,16 +1117,18 @@ tread(path: string, ms: int): string
 twrite(path, data: string, ms: int): string
 {
 	c := chan[1] of (string, string);
-	spawn writer(path, data, c);
-	(nil, e) := twait(c, path, ms);
+	pidc := chan of int;
+	spawn writer(pidc, path, data, c);
+	(nil, e) := twaitk(c, <-pidc :: nil, path, ms);
 	return e;
 }
 
 texists(path: string): int
 {
 	c := chan[1] of (string, string);
-	spawn statter(path, c);
-	(nil, e) := twait(c, path, Waitfile);
+	pidc := chan of int;
+	spawn statter(pidc, path, c);
+	(nil, e) := twaitk(c, <-pidc :: nil, path, Waitfile);
 	return e == nil;
 }
 
@@ -1130,6 +1165,10 @@ handleaction(a: string)
 	arg := -1;
 	if(tl toks != nil)
 		arg = int hd tl toks;
+	if((len tok > 4 && tok[0:4] == "wifi") || (len tok > 2 && tok[0:2] == "bt")){
+		netaction(tok);
+		return;
+	}
 	case tok {
 	"cat" =>
 		s := tk->cmd(top, ".cats.lb curselection");
@@ -2158,4 +2197,975 @@ flashstatus(msg: string)
 		tk->cmd(top, ".status configure -text " + tk->quote(msg));
 		tk->cmd(top, "update");
 	}
+}
+
+
+# ── Network panel ──────────────────────────────────────────────
+# Wi-Fi through wifi(1) (status, scan, join, leave: ip/wpa, ip/dhcp and
+# factotum composed), Bluetooth through bt9p's /net/bt (status, ctl,
+# scan, lescan, pair, paired) and bthid(1) for an LE mouse. Nothing here
+# speaks to a radio: it reads and writes the files those serve. What
+# takes seconds -- a scan, a join, pairing -- is done by a proc of its
+# own, which reports on netch; the window is never held by it.
+
+BT: con "/net/bt";
+wifi_nets: array of string;		# the scan list's names, by row
+wifi_rows: array of string;		# and what each row shows
+wifi_sec: array of string;		# and its security: open, wpa, wpa2
+bt_devs: array of (string, string);	# the device list's (addr, kind), by row
+bt_names: array of string;		# and each one's name, as it gave it
+wifi_known: list of string;		# networks factotum holds a key for
+bt_paired: array of string;		# the paired list's addresses, by row
+pairfd: ref Sys->FD;			# /net/bt/pair, held open while pairing
+pairq: string;				# the question it asks now, if any
+
+netview := "ifc";	# the Network panel's view: ifc, wifi or bt
+wifi_ifc: string;	# the wireless interface, if there is one
+
+panelnetwork()
+{
+	wifi_ifc = wirelessifc();
+	tk->cmd(top, "frame .content.nv -background " + c_bg);
+	views := array[] of {("ifc", "Interfaces"), ("wifi", "Wi-Fi"), ("bt", "Bluetooth")};
+	for(i := 0; i < len views; i++){
+		(v, t) := views[i];
+		fg := c_fg;
+		bg := c_bg;
+		if(v == netview){
+			fg = c_bg;
+			bg = c_accent;
+		}
+		tk->cmd(top, sys->sprint("button .content.nv.%s -text {%s} -foreground %s -background %s -activeforeground %s -activebackground %s -command {send act btview_%s}",
+			v, t, fg, bg, fg, bg, v));
+		tk->cmd(top, sys->sprint("pack .content.nv.%s -side left -padx 2", v));
+	}
+	tk->cmd(top, "pack .content.nv -side top -anchor w -pady 4");
+	tk->cmd(top, sys->sprint("frame .content.sec -background %s -borderwidth 1 -relief ridge", c_border));
+	tk->cmd(top, sys->sprint("frame .content.sec.in -background %s", c_bg));
+	tk->cmd(top, "pack .content.sec.in -fill both -expand 1 -padx 1 -pady 1");
+	tk->cmd(top, "pack .content.sec -side top -fill both -expand 1");
+	case netview {
+	"wifi" =>	netwifi();
+	"bt" =>		netbt();
+	* =>		netifcs();
+	}
+}
+
+# widgets of the section, at .content.sec.in.<name>
+shdr(name, text: string)
+{
+	tk->cmd(top, sys->sprint("label .content.sec.in.%s -anchor w -background %s -foreground %s -text %s",
+		name, c_bg, c_accent, tk->quote(text)));
+	tk->cmd(top, sys->sprint("pack .content.sec.in.%s -side top -anchor w -padx 4 -pady 2", name));
+}
+
+slbl(name, text: string)
+{
+	tk->cmd(top, sys->sprint("label .content.sec.in.%s -anchor w -justify left -background %s -foreground %s -text %s",
+		name, c_bg, c_fg, tk->quote(text)));
+	tk->cmd(top, sys->sprint("pack .content.sec.in.%s -side top -anchor w -padx 8", name));
+}
+
+sdim(name, text: string)
+{
+	tk->cmd(top, sys->sprint("label .content.sec.in.%s -anchor w -justify left -background %s -foreground %s -text %s",
+		name, c_bg, c_dim, tk->quote(text)));
+	tk->cmd(top, sys->sprint("pack .content.sec.in.%s -side top -anchor w -padx 8", name));
+}
+
+#
+# Interfaces: every network interface this machine has, as /net serves
+# it -- each etherN (wired, USB or wireless, its address, link, speed)
+# and the IP interfaces bound to them -- found, not assumed. Hosted, emu
+# has none of its own: its /net is the host's IP (tcp, udp), and the
+# host's interfaces, Wi-Fi and Bluetooth are the host's to configure.
+#
+netifcs()
+{
+	ethers := etherdirs();
+	ipifcs := ipifclist();
+	if(ethers == nil && ipifcs == nil){
+		shdr("h", "Hosted on " + sysname());
+		slbl("a", "This InferNode has no interfaces of its own.");
+		slbl("b", "It reaches the network through the host's,");
+		slbl("c", "by /net/tcp and /net/udp.");
+		sdim("d", "The host's own settings configure its");
+		sdim("e", "Ethernet, Wi-Fi and Bluetooth.");
+		return;
+	}
+	n := 0;
+	for(l := ethers; l != nil; l = tl l){
+		e := hd l;
+		st := tread("/net/" + e + "/ifstats", Waitfile);
+		kind := "wired";
+		if(field(st, "essid:") != nil || field(st, "radio:") != nil)
+			kind = "wireless";
+		else if(contains(st, "usb") || contains(st, "USB"))
+			kind = "USB Ethernet";
+		mac := trimnl(tread("/net/" + e + "/addr", Waitfile));
+		stats := tread("/net/" + e + "/stats", Waitfile);
+		link := field(stats, "link:");
+		mbps := field(stats, "mbps:");
+		line := sys->sprint("%s  %s", e, kind);
+		if(link == "1")
+			line += "  up";
+		else if(link == "0")
+			line += "  down";
+		if(mbps != nil && mbps != "0")
+			line += "  " + mbps + " Mbit/s";
+		if(kind == "wireless" && field(st, "essid:") != nil && field(st, "status:") == "associated")
+			line += "  joined: " + field(st, "essid:");
+		shdr(sys->sprint("e%d", n), line);
+		addrs := "";
+		for(il := ipifcs; il != nil; il = tl il){
+			(dev, as) := hd il;
+			if(dev == "/net/" + e)
+				addrs += " " + as;
+		}
+		if(addrs == "")
+			addrs = " none";
+		sdim(sys->sprint("m%d", n), "hardware " + mac + "   IP" + addrs);
+		n++;
+	}
+	others := "";
+	for(il := ipifcs; il != nil; il = tl il){
+		(dev, as) := hd il;
+		if(len dev < 10 || dev[0:10] != "/net/ether")
+			others += sys->sprint("%s %s   ", dev, as);
+	}
+	if(others != ""){
+		shdr("oh", "Other IP interfaces");
+		sdim("o", others);
+	}
+}
+
+netwifi()
+{
+	if(wifi_ifc == nil){
+		shdr("h", "No Wi-Fi radio");
+		if(etherdirs() == nil)
+			sdim("a", "Hosted: the host's own settings configure it.");
+		else
+			sdim("a", "None of this machine's interfaces is wireless.");
+		return;
+	}
+	shdr("h", "Wi-Fi on " + wifi_ifc);
+	slbl("wst", wifistatusline());
+	(kout, nil) := runwait("wifi" :: "-i" :: wifi_ifc :: "known" :: nil, nil, 3000);
+	wifi_known = lines(kout);
+	slist("wl", 4);
+	for(i := 0; i < len wifi_rows; i++){
+		row := wifi_rows[i];
+		if(member(wifi_nets[i], wifi_known))
+			row += "  · key in factotum";
+		tk->cmd(top, ".content.sec.in.wl.lb insert end " + tk->quote(row));
+	}
+	tk->cmd(top, "frame .content.sec.in.wb -background " + c_bg);
+	tk->cmd(top, "button .content.sec.in.wb.scan -text Scan -command {send act wifiscan}");
+	tk->cmd(top, "button .content.sec.in.wb.join -text {Join selected} -command {send act wifijoin}");
+	tk->cmd(top, "button .content.sec.in.wb.forget -text {Forget key} -command {send act wififorget}");
+	tk->cmd(top, "button .content.sec.in.wb.leave -text Leave -command {send act wifileave}");
+	tk->cmd(top, "pack .content.sec.in.wb.scan .content.sec.in.wb.join .content.sec.in.wb.forget .content.sec.in.wb.leave -side left -padx 3");
+	tk->cmd(top, "pack .content.sec.in.wb -side top -anchor w -padx 4 -pady 3");
+	sdim("wpl", "Passphrase (none once factotum has the key):");
+	tk->cmd(top, sys->sprint("entry .content.sec.in.wpass -show * -background %s -foreground %s", c_bg, c_fg));
+	tk->cmd(top, "pack .content.sec.in.wpass -side top -anchor w -fill x -padx 8 -pady 2");
+	tk->cmd(top, "variable wremember 0");
+	tk->cmd(top, sys->sprint("checkbutton .content.sec.in.wrem -text {Also join at boot}" +
+		" -variable wremember -background %s -foreground %s; pack .content.sec.in.wrem -side top -anchor w -padx 6", c_bg, c_fg));
+	sdim("wrm", "  puts the passphrase on the card as plain text");
+	sdim("wsv", "Keys are kept by factotum, " + keysaving());
+}
+
+# where factotum keeps a key added now, in words (factotum(4)'s secstore file)
+keysaving(): string
+{
+	st := trimnl(tread("/mnt/factotum/secstore", Waitfile));
+	if(st == nil)
+		return "until restart";
+	(n, f) := sys->tokenize(st, " ");
+	if(n == 0 || hd f == "none")
+		return "until restart:\nno secstore is unlocked";
+	if(hd f == "saving" && n >= 2){
+		if(hd tl f == "secstore")
+			return "saved in secstore";
+		return "saved in factotum's key file";
+	}
+	return "not saved: " + st;
+}
+
+member(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
+}
+
+netbt()
+{
+	if(tread(BT + "/status", Waitfile) == nil){
+		shdr("h", "No Bluetooth");
+		if(etherdirs() == nil)
+			sdim("a", "Hosted: the host's own settings configure it.");
+		else{
+			sdim("a", "bt9p is not serving /net/bt");
+			sdim("b", "(no radio, or no /n/dos/bt on the card).");
+		}
+		return;
+	}
+	(bst, up) := btstatusline();
+	shdr("h", "Bluetooth " + bst);
+	tk->cmd(top, "frame .content.sec.in.bb -background " + c_bg);
+	if(up)
+		tk->cmd(top, "button .content.sec.in.bb.pow -text {Turn off} -command {send act btoff}");
+	else
+		tk->cmd(top, "button .content.sec.in.bb.pow -text {Turn on} -command {send act bton}");
+	tk->cmd(top, "button .content.sec.in.bb.scan -text Scan -command {send act btscan}");
+	tk->cmd(top, "button .content.sec.in.bb.conn -text Connect -command {send act btconnect}");
+	tk->cmd(top, "variable btdisc 0");
+	d := btfield(BT + "/status", "discoverable");
+	if(d == "1" || d == "on")
+		tk->cmd(top, "variable btdisc 1");
+	tk->cmd(top, sys->sprint("checkbutton .content.sec.in.disc -text {Discoverable (others can find this machine)} -variable btdisc" +
+		" -command {send act btdisc} -background %s -foreground %s", c_bg, c_fg));
+	tk->cmd(top, "pack .content.sec.in.bb.pow .content.sec.in.bb.scan .content.sec.in.bb.conn -side left -padx 3");
+	tk->cmd(top, "pack .content.sec.in.bb -side top -anchor w -padx 4 -pady 3");
+	tk->cmd(top, "pack .content.sec.in.disc -side top -anchor w -padx 6");
+	sdim("bdl", "Nearby (Scan, pick one, Connect):");
+	slist("bl", 4);
+	for(i := 0; i < len bt_devs; i++){
+		(a, k) := bt_devs[i];
+		nm := bt_names[i];
+		if(nm == "")
+			nm = "(no name)";
+		tk->cmd(top, ".content.sec.in.bl.lb insert end " + tk->quote(sys->sprint("%s  %s  %s", a, k, nm)));
+	}
+	(nq, q) := sys->tokenize(pairq, " ");
+	if(nq >= 2){
+		frame := ".content.sec.in.bqb";
+		tk->cmd(top, "frame " + frame + " -background " + c_bg);
+		case hd q {
+		"confirm" =>
+			pqlabel(sys->sprint("Does %s show %s?", hd tl q, word(q, 2)));
+			tk->cmd(top, "button " + frame + ".yes -text {Yes, it matches} -command {send act btyes}");
+			tk->cmd(top, "button " + frame + ".no -text No -command {send act btno}");
+			tk->cmd(top, "pack " + frame + ".yes " + frame + ".no -side left -padx 3");
+		"passkey" =>
+			pqlabel(sys->sprint("Type %s on %s, then Enter there", word(q, 2), hd tl q));
+		"passkey?" =>
+			pqlabel(sys->sprint("Type the number %s shows:", hd tl q));
+			tk->cmd(top, sys->sprint("entry %s.pk -width 10w -background %s -foreground %s", frame, c_bg, c_fg));
+			tk->cmd(top, "button " + frame + ".ok -text Send -command {send act btpasskey}");
+			tk->cmd(top, "button " + frame + ".no -text Cancel -command {send act btno}");
+			tk->cmd(top, "pack " + frame + ".pk " + frame + ".ok " + frame + ".no -side left -padx 3");
+		}
+		tk->cmd(top, "pack " + frame + " -side top -anchor w -padx 4");
+	}
+	tk->cmd(top, "frame .content.sec.in.pin -background " + c_bg);
+	tk->cmd(top, sys->sprint("label .content.sec.in.pin.l -text {Older device's PIN:} -background %s -foreground %s", c_bg, c_dim));
+	tk->cmd(top, sys->sprint("entry .content.sec.in.pin.e -show * -width 6w -background %s -foreground %s", c_bg, c_fg));
+	tk->cmd(top, "button .content.sec.in.pin.set -text {Set} -command {send act btpin}");
+	tk->cmd(top, "pack .content.sec.in.pin.l .content.sec.in.pin.e .content.sec.in.pin.set -side left -padx 3");
+	tk->cmd(top, "pack .content.sec.in.pin -side top -anchor w -padx 4 -pady 2");
+	tk->cmd(top, "frame .content.sec.in.ph -background " + c_bg);
+	tk->cmd(top, sys->sprint("label .content.sec.in.ph.l -text Paired: -background %s -foreground %s", c_bg, c_dim));
+	tk->cmd(top, "button .content.sec.in.ph.forget -text {Forget selected} -command {send act btforget}");
+	tk->cmd(top, "pack .content.sec.in.ph.l .content.sec.in.ph.forget -side left -padx 3");
+	tk->cmd(top, "pack .content.sec.in.ph -side top -anchor w -padx 4 -pady 2");
+	slist("pl", 3);
+	bt_paired = nil;
+	for(l := readlist(BT + "/paired"); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n < 1)
+			continue;
+		bt_paired = append(bt_paired, hd f);
+		tk->cmd(top, ".content.sec.in.pl.lb insert end " + tk->quote(hd l));
+	}
+}
+
+pqlabel(text: string)
+{
+	tk->cmd(top, sys->sprint("label .content.sec.in.bq -anchor w -background %s -foreground %s -text %s",
+		c_bg, c_accent, tk->quote(text)));
+	tk->cmd(top, "pack .content.sec.in.bq -side top -anchor w -padx 8");
+}
+
+# the nth word of a list, from 0, or ""
+word(l: list of string, n: int): string
+{
+	for(; n > 0 && l != nil; n--)
+		l = tl l;
+	if(l == nil)
+		return "";
+	return hd l;
+}
+
+# the etherN directories /net has, in order
+etherdirs(): list of string
+{
+	(n, d) := readdirs("/net");
+	names: list of string;
+	for(i := 0; i < n; i++)
+		if(len d[i].name > 5 && d[i].name[0:5] == "ether")
+			names = d[i].name :: names;
+	return sortstrs(names);
+}
+
+# (device, addresses) per IP interface, from /net/ipifc/N/status
+ipifclist(): list of (string, string)
+{
+	(n, d) := readdirs("/net/ipifc");
+	r: list of (string, string);
+	for(i := 0; i < n; i++){
+		if(d[i].name == "clone" || d[i].name == "stats")
+			continue;
+		ls := lines(tread("/net/ipifc/" + d[i].name + "/status", Waitfile));
+		if(ls == nil)
+			continue;
+		(nf, f) := sys->tokenize(hd ls, " \t");
+		if(nf < 2 || hd f != "device")
+			continue;
+		dev := hd tl f;
+		as := "";
+		for(ls = tl ls; ls != nil; ls = tl ls){
+			(na, a) := sys->tokenize(hd ls, " \t");
+			if(na > 0){
+				if(as != "")
+					as += " ";
+				as += hd a;
+			}
+		}
+		r = (dev, as) :: r;
+	}
+	return r;
+}
+
+# the wireless interface: the etherN whose ifstats says it has a radio
+wirelessifc(): string
+{
+	for(l := etherdirs(); l != nil; l = tl l){
+		st := tread("/net/" + hd l + "/ifstats", Waitfile);
+		if(field(st, "essid:") != nil || field(st, "radio:") != nil)
+			return "/net/" + hd l;
+	}
+	return nil;
+}
+
+sysname(): string
+{
+	s := trimnl(tread("/dev/sysname", Waitfile));
+	if(s == "")
+		return "this host";
+	return s;
+}
+
+readdirs(dir: string): (int, array of Sys->Dir)
+{
+	fd := sys->open(dir, Sys->OREAD);
+	if(fd == nil)
+		return (0, nil);
+	all: array of Sys->Dir;
+	for(;;){
+		(n, a) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		b := array[len all + n] of Sys->Dir;
+		b[0:] = all;
+		b[len all:] = a[0:n];
+		all = b;
+	}
+	return (len all, all);
+}
+
+sortstrs(l: list of string): list of string
+{
+	a := array[len l] of string;
+	for(i := 0; l != nil; l = tl l)
+		a[i++] = hd l;
+	for(i = 1; i < len a; i++)
+		for(j := i; j > 0 && a[j] < a[j-1]; j--)
+			(a[j], a[j-1]) = (a[j-1], a[j]);
+	r: list of string;
+	for(i = len a - 1; i >= 0; i--)
+		r = a[i] :: r;
+	return r;
+}
+
+contains(s, t: string): int
+{
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i+len t] == t)
+			return 1;
+	return 0;
+}
+
+trimnl(s: string): string
+{
+	while(len s > 0 && (s[len s-1] == '\n' || s[len s-1] == ' '))
+		s = s[0:len s-1];
+	return s;
+}
+
+# a list in the section, at .content.sec.in.<name>.lb
+slist(name: string, h: int)
+{
+	w := ".content.sec.in." + name;
+	tk->cmd(top, sys->sprint("frame %s -background %s", w, c_bg));
+	tk->cmd(top, sys->sprint("listbox %s.lb -height %dh -width 40w -font %s -selectmode browse" +
+		" -yscrollcommand {%s.sb set} -background %s -foreground %s" +
+		" -selectbackground %s -selectforeground %s", w, h, SFONT, w, c_bg, c_fg, c_accent, c_bg));
+	tk->cmd(top, sys->sprint("scrollbar %s.sb -command {%s.lb yview} -background %s", w, w, c_bg));
+	tk->cmd(top, sys->sprint("pack %s.sb -side right -fill y; pack %s.lb -side left -fill x -expand 1", w, w));
+	tk->cmd(top, sys->sprint("pack %s -side top -anchor w -fill x -padx 4 -pady 2", w));
+}
+
+wifistatusline(): string
+{
+	(out, err) := runwait("wifi" :: "-i" :: wifi_ifc :: "status" :: nil, nil, 3000);
+	if(err != nil)
+		return "no Wi-Fi radio (" + err + ")";
+	st := field(out, "status");
+	es := field(out, "essid");
+	ad := field(out, "address");
+	sg := field(out, "signal");
+	if(st != "associated")
+		return "not joined (" + st + ")";
+	s := "joined: " + es;
+	if(ad != nil)
+		s += " · " + ad;
+	if(sg != nil)
+		s += " · " + sg;
+	return s;
+}
+
+btstatusline(): (string, int)
+{
+	st := tread(BT + "/status", Waitfile);
+	if(st == nil)
+		return ("no Bluetooth (bt9p is not at /net/bt)", 0);
+	up := field(st, "up") == "yes" || field(st, "up") == "1";
+	if(!up)
+		return ("off", 0);
+	s := "on";
+	nm := field(st, "name");
+	ad := field(st, "addr");
+	if(nm != nil)
+		s += ": " + nm;
+	if(ad != nil)
+		s += " · " + ad;
+	return (s, 1);
+}
+
+btfield(path, key: string): string
+{
+	return field(tread(path, Waitfile), key);
+}
+
+# "key value" lines; the value is the rest of the line
+field(txt, key: string): string
+{
+	for(l := lines(txt); l != nil; l = tl l){
+		s := hd l;
+		if(len s > len key && s[0:len key] == key && (s[len key] == ' ' || s[len key] == '\t')){
+			v := s[len key:];
+			while(len v > 0 && (v[0] == ' ' || v[0] == '\t'))
+				v = v[1:];
+			return v;
+		}
+	}
+	return nil;
+}
+
+netaction(verb: string)
+{
+	if(len verb > 7 && verb[0:7] == "btview_"){
+		netview = verb[7:];
+		buildpanel(CatNetwork);
+		return;
+	}
+	if(wifi_ifc == nil && len verb > 4 && verb[0:4] == "wifi"){
+		flashstatus("no Wi-Fi radio");
+		return;
+	}
+	case verb {
+	"wifiscan" =>
+		flashstatus("scanning for networks...");
+		spawn worker("wifiscan", "wifi" :: "-i" :: wifi_ifc :: "scan" :: "6" :: nil, nil);
+	"wifijoin" =>
+		i := selected(".content.sec.in.wl.lb");
+		if(i < 0 || i >= len wifi_nets){
+			flashstatus("pick a network from the list first (Scan fills it)");
+			return;
+		}
+		if(wifi_sec[i] == "open"){
+			tk->cmd(top, ".content.sec.in.wpass delete 0 end");
+			flashstatus("joining " + wifi_nets[i] + " (open: no encryption)...");
+			spawn worker("wifijoin", "wifi" :: "-i" :: wifi_ifc :: "-n" :: "join" :: wifi_nets[i] :: nil, nil);
+			return;
+		}
+		pass := eget(".content.sec.in.wpass");
+		if(pass == "" && !member(wifi_nets[i], wifi_known)){
+			flashstatus("type the passphrase for " + wifi_nets[i] + " first");
+			return;
+		}
+		argv := "join" :: wifi_nets[i] :: nil;
+		if(tkv("wremember") == "1")
+			argv = "-r" :: argv;
+		argv = "wifi" :: "-i" :: wifi_ifc :: argv;
+		tk->cmd(top, ".content.sec.in.wpass delete 0 end");
+		flashstatus("joining " + wifi_nets[i] + " (up to a minute and a half)...");
+		spawn worker("wifijoin", argv, pass + "\n");
+		pass = nil;
+	"wififorget" =>
+		i := selected(".content.sec.in.wl.lb");
+		if(i < 0 || i >= len wifi_nets){
+			flashstatus("pick a network from the list first");
+			return;
+		}
+		spawn worker("wififorget", "wifi" :: "-i" :: wifi_ifc :: "forget" :: wifi_nets[i] :: nil, nil);
+	"wifileave" =>
+		spawn worker("wifileave", "wifi" :: "-i" :: wifi_ifc :: "leave" :: nil, nil);
+	"bton" or "btoff" =>
+		v := "up";
+		if(verb == "btoff")
+			v = "down";
+		flashstatus("Bluetooth " + v + "...");
+		spawn ctlworker(v, v);
+	"btdisc" =>
+		v := "off";
+		if(tkv("btdisc") == "1")
+			v = "on";
+		spawn ctlworker("discoverable " + v, "discoverable " + v);
+	"btscan" =>
+		flashstatus("scanning for Bluetooth devices (classic, then LE)...");
+		spawn btscanworker();
+	"btconnect" =>
+		i := selected(".content.sec.in.bl.lb");
+		if(i < 0 || i >= len bt_devs){
+			flashstatus("pick a device from the list first (Scan fills it)");
+			return;
+		}
+		(a, k) := bt_devs[i];
+		if(k == "le"){
+			# an LE mouse: bthid pairs if it must and keeps it connected
+			spawn bthidrun(a);
+			flashstatus("using " + a + " as a mouse (bthid); move it to wake it");
+		}else{
+			if(pairfd != nil){
+				flashstatus("already pairing; answer or wait for that first");
+				return;
+			}
+			pairfd = sys->open(BT + "/pair", Sys->ORDWR);
+			if(pairfd == nil){
+				flashstatus(sys->sprint("%s/pair: %r", BT));
+				return;
+			}
+			flashstatus("pairing with " + a + "...");
+			spawn pairworker(a, pairfd);
+		}
+	"btforget" =>
+		i := selected(".content.sec.in.pl.lb");
+		if(i < 0 || i >= len bt_paired){
+			flashstatus("pick a paired device first");
+			return;
+		}
+		spawn ctlworker("forget " + bt_paired[i], "forget " + bt_paired[i]);
+	"btpin" =>
+		i := selected(".content.sec.in.bl.lb");
+		if(i < 0 || i >= len bt_devs){
+			flashstatus("pick the device from the Nearby list first (Scan fills it)");
+			return;
+		}
+		(a, nil) := bt_devs[i];
+		pin := eget(".content.sec.in.pin.e");
+		tk->cmd(top, ".content.sec.in.pin.e delete 0 end");
+		if(pin == ""){
+			spawn ctlworker("pin " + a, "PIN for " + a + " removed");
+			return;
+		}
+		# into bt9p's factotum, by its ctl: the PIN in the data of a write
+		spawn ctlworker("pin " + a + " " + pin, "PIN for " + a + " given to factotum");
+		pin = nil;
+	"btpasskey" =>
+		(nq, q) := sys->tokenize(pairq, " ");
+		pk := eget(".content.sec.in.bqb.pk");
+		if(pairfd == nil || nq < 2 || hd q != "passkey?")
+			return;
+		if(len pk < 1 || len pk > 6 || !alldigits(pk)){
+			flashstatus("the passkey is the six digits (or fewer) the device shows");
+			return;
+		}
+		if(sys->fprint(pairfd, "passkey %s %s", hd tl q, pk) < 0)
+			flashstatus(sys->sprint("pair: %r"));
+		pairq = nil;
+		buildpanel(CatNetwork);
+	"btyes" or "btno" =>
+		if(pairfd != nil){
+			ans := "yes";
+			if(verb == "btno")
+				ans = "no";
+			# the question is "confirm <addr> <n>" or "passkey? <addr>"
+			(n, f) := sys->tokenize(pairq, " ");
+			if(n >= 2 && sys->fprint(pairfd, "%s %s", ans, hd tl f) < 0)
+				flashstatus(sys->sprint("pair: %r"));
+			pairq = nil;
+			buildpanel(CatNetwork);
+		}
+	}
+}
+
+alldigits(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return 1;
+}
+
+selected(lb: string): int
+{
+	s := tk->cmd(top, lb + " curselection");
+	if(s == nil || len s == 0 || s[0] < '0' || s[0] > '9')
+		return -1;
+	return int s;
+}
+
+# a worker's report: "<what>\n<text>"
+netresult(r: string)
+{
+	what := r;
+	txt := "";
+	for(i := 0; i < len r; i++)
+		if(r[i] == '\n'){
+			what = r[0:i];
+			txt = r[i+1:];
+			break;
+		}
+	case what {
+	"wifiscan" =>
+		wifi_nets = nil;
+		wifi_rows = nil;
+		wifi_sec = nil;
+		for(l := lines(txt); l != nil; l = tl l){
+			# signal channel security essid
+			(n, f) := sys->tokenize(hd l, " ");
+			if(n < 4)
+				continue;
+			sg := hd f;
+			sec := hd tl tl f;
+			es := hd tl tl tl f;
+			for(f = tl tl tl tl f; f != nil; f = tl f)
+				es += " " + hd f;
+			wifi_nets = append(wifi_nets, es);
+			wifi_sec = append(wifi_sec, sec);
+			wifi_rows = append(wifi_rows, es + "   " + sg + " dBm  " + sec);
+		}
+		if(category == CatNetwork)
+			buildpanel(CatNetwork);
+		flashstatus(sys->sprint("%d networks", len wifi_nets));
+	"btscan" =>
+		bt_devs = nil;
+		bt_names = nil;
+		for(l := lines(txt); l != nil; l = tl l){
+			(n, f) := sys->tokenize(hd l, " ");
+			if(n >= 2){
+				bt_devs = appendd(bt_devs, (hd f, hd tl f));
+				bt_names = append(bt_names, rest(f, 2));
+			}
+		}
+		if(category == CatNetwork)
+			buildpanel(CatNetwork);
+		flashstatus(sys->sprint("%d devices", len bt_devs));
+	"pairq" =>
+		# "confirm <addr> <n>", "passkey <addr> <n>" or "passkey? <addr>":
+		# shown, answered by the panel's buttons
+		pairq = txt;
+		netview = "bt";
+		if(category == CatNetwork)
+			buildpanel(CatNetwork);
+		flashstatus("Bluetooth pairing needs you: see the Bluetooth view");
+	* =>
+		flashstatus(txt);
+		if(category == CatNetwork)
+			buildpanel(CatNetwork);
+	}
+	tk->cmd(top, "update");
+}
+
+# a command run in-process, its output (stdout and stderr) on c
+worker(what: string, argv: list of string, input: string)
+{
+	(out, err) := runwait(argv, input, Waitjoin);
+	if(err != nil){
+		if(out != nil)
+			err = out;
+		netch <-= what + "\n" + err;
+		return;
+	}
+	if(what == "wifiscan")
+		netch <-= what + "\n" + out;
+	else
+		netch <-= what + "\n" + lastline(out);
+}
+
+# a line to /net/bt/ctl; what is said of it is label, never cmd, which
+# may hold a PIN
+ctlworker(cmd, label: string)
+{
+	c := chan[1] of (string, string);
+	pidc := chan of int;
+	spawn writer(pidc, BT + "/ctl", cmd, c);
+	cmd = nil;
+	(nil, err) := twaitk(c, <-pidc :: nil, BT + "/ctl", Waitllmctl);
+	if(err != nil)
+		netch <-= "bt\n" + label + ": " + err;
+	else
+		netch <-= "bt\n" + label + ": done";
+}
+
+# a classic inquiry then an LE scan; "<addr> classic|le" per device
+btscanworker()
+{
+	out := "";
+	for(l := readlist(BT + "/scan"); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n >= 1)
+			out += hd f + " classic " + rest(f, 3) + "\n";
+	}
+	for(l = readlist(BT + "/lescan"); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n >= 1)
+			out += hd f + " le " + rest(f, 3) + "\n";
+	}
+	netch <-= "btscan\n" + out;
+}
+
+# words n onward, the device's name
+rest(f: list of string, n: int): string
+{
+	for(; n > 0 && f != nil; n--)
+		f = tl f;
+	s := "";
+	for(; f != nil; f = tl f){
+		if(s != "")
+			s += " ";
+		s += hd f;
+	}
+	return s;
+}
+
+# "pair <addr>" with /net/bt/pair held open: its questions to the panel,
+# answered by its buttons, until "paired" or "failed"
+pairworker(addr: string, fd: ref Sys->FD)
+{
+	# the panel has a screen and Yes and No, so the pairing is one that
+	# protects against a man in the middle (numeric comparison, or a
+	# passkey) rather than Just Works; bt9p's setting is put back after
+	was := btfield(BT + "/status", "iocap");
+	if(was == nil)
+		was = "none";
+	setiocap("yesno");
+	c := chan[1] of (string, string);
+	wpidc := chan of int;
+	spawn writer(wpidc, BT + "/ctl", "pair " + addr, c);
+	wpid := <-wpidc;
+	lc := chan[16] of string;
+	pidc := chan of int;
+	spawn pairreader(fd, lc, pidc);
+	rpid := <-pidc;
+	t := chan[1] of int;
+	spawn after(t, 90000);
+	result := "";
+	while(result == ""){
+		alt {
+		ln := <-lc =>
+			if(ln == nil)
+				result = "pairing with " + addr + " ended";
+			else if(len ln > 7 && (ln[0:7] == "confirm" || ln[0:7] == "passkey"))
+				netch <-= "pairq\n" + ln;
+			else if(len ln > 6 && (ln[0:6] == "paired" || ln[0:6] == "failed"))
+				result = ln;
+		(nil, err) := <-c =>
+			if(err != nil)
+				result = "pair " + addr + ": " + err;
+		<-t =>
+			result = "pairing with " + addr + " took too long; given up";
+		}
+	}
+	kill(rpid);
+	kill(wpid);
+	setiocap(was);
+	if(pairfd == fd){
+		pairfd = nil;
+		pairq = nil;
+	}
+	if(result == "")
+		result = "pairing with " + addr + " ended";
+	netch <-= "bt\n" + result;
+}
+
+# the group a command leads (runinner's NEWPGRP), never Settings's own
+killgrp(pid: int)
+{
+	if(pid <= 0 || pid == sys->pctl(0, nil))
+		return;
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "killgrp");
+}
+
+kill(pid: int)
+{
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+setiocap(v: string)
+{
+	c := chan[1] of (string, string);
+	pidc := chan of int;
+	spawn writer(pidc, BT + "/ctl", "iocap " + v, c);
+	twaitk(c, <-pidc :: nil, BT + "/ctl", Waitctl);
+}
+
+pairreader(fd: ref Sys->FD, lc: chan of string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	buf := array[512] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		for(l := lines(string buf[0:n]); l != nil; l = tl l)
+			lc <-= hd l;
+	lc <-= nil;
+}
+
+bthidrun(addr: string)
+{
+	m := load Runnable "/dis/bthid.dis";
+	if(m == nil){
+		netch <-= sys->sprint("bt\ncannot load bthid: %r");
+		return;
+	}
+	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	{
+		m->init(ctxt_g, "bthid" :: addr :: nil);
+	} exception e {
+	"*" =>
+		netch <-= "bt\nbthid " + addr + ": " + e;
+	}
+}
+
+# argv run in-process; its stdout and stderr gathered; input on its stdin
+runwait(argv: list of string, input: string, ms: int): (string, string)
+{
+	c := chan[1] of (string, string);
+	pidc := chan[2] of int;
+	spawn runcmd(pidc, argv, input, c);
+	# runcmd's pid, then the command's group's
+	p1 := <-pidc;
+	p2 := <-pidc;
+	pids := p1 :: nil;
+	if(p2 > 0)
+		pids = -p2 :: pids;
+	return twaitk(c, pids, hd argv, ms);
+}
+
+#
+# The module is loaded by the proc that runs it, not here: a command's
+# module data can hold an fd (wifi keeps stderr), an fd holds its fd
+# group, and a module held here kept the pipe's writing end open, so
+# the read below never saw its end.
+#
+runcmd(pidc: chan of int, argv: list of string, input: string, c: chan of (string, string))
+{
+	pidc <-= sys->pctl(0, nil);
+	out := array[2] of ref Sys->FD;
+	in := array[2] of ref Sys->FD;
+	if(sys->pipe(out) < 0 || sys->pipe(in) < 0){
+		pidc <-= -1;
+		c <-= (nil, sys->sprint("pipe: %r"));
+		return;
+	}
+	done := chan[1] of string;
+	spawn runinner(pidc, argv, out[1], in[0], done);
+	out[1] = nil;
+	in[0] = nil;
+	if(input != nil)
+		sys->fprint(in[1], "%s", input);
+	in[1] = nil;
+	txt := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(out[0], buf, len buf)) > 0)
+		txt += string buf[0:n];
+	err := <-done;
+	c <-= (txt, err);
+}
+
+runinner(pidc: chan of int, argv: list of string, out, in: ref Sys->FD, done: chan of string)
+{
+	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	pidc <-= sys->pctl(0, nil);
+	sys->dup(in.fd, 0);
+	sys->dup(out.fd, 1);
+	sys->dup(out.fd, 2);
+	out = in = nil;
+	m := load Runnable "/dis/" + hd argv + ".dis";
+	if(m == nil){
+		done <-= sys->sprint("cannot load %s: %r", hd argv);
+		return;
+	}
+	err: string;
+	{
+		m->init(ctxt_g, argv);
+	} exception e {
+	"fail:*" =>
+		err = e[5:];
+	"*" =>
+		err = e;
+	}
+	done <-= err;
+}
+
+lastline(s: string): string
+{
+	l := lines(s);
+	last := "";
+	for(; l != nil; l = tl l)
+		last = hd l;
+	return last;
+}
+
+lines(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, "\n");
+	return l;
+}
+
+readlist(path: string): list of string
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	txt := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		txt += string buf[0:n];
+	return lines(txt);
+}
+
+append(a: array of string, s: string): array of string
+{
+	b := array[len a + 1] of string;
+	b[0:] = a;
+	b[len a] = s;
+	return b;
+}
+
+appendd(a: array of (string, string), d: (string, string)): array of (string, string)
+{
+	b := array[len a + 1] of (string, string);
+	b[0:] = a;
+	b[len a] = d;
+	return b;
 }

@@ -44,7 +44,8 @@ Ctlr.new(addr: string): ref Ctlr
 	a := bthci->parsebdaddr(addr);
 	if(a == nil)
 		a = array[6] of { * => byte 0 };
-	return ref Ctlr(a, "btmock", 8, 8, 15, 0, 0, nil, 0, 0, nil, 0, nil, 0, 0, 0, nil, nil, Deframer.new(), nil, nil, nil, 1, nil, nil, nil, nil, 0);
+	return ref Ctlr(a, "btmock", 8, 8, 15, 0, 0, nil, 0, 0, nil, 0, nil, 0, 0, 0, nil, nil, Deframer.new(), nil, nil, nil, 1, nil, nil, nil, nil, 0,
+		nil, 300, nil, 0, nil, nil);
 }
 
 Ctlr.seen(c: self ref Ctlr, op: int): int
@@ -236,8 +237,28 @@ handle(c: ref Ctlr, op: int, params: array of byte): array of byte
 		pr := ref Peer(addr, 0, 0, nil, 0, 0, nil, 0, nil, nil, 0, 1, hidtable(kind == "lereport"), 0, nil, nil, nil, nil, nil, nil, 0, 0, nil);
 		if(lookup(c, addr) != nil && (kind == "le" || kind == "lereport"))
 			pr.handle = c.nexthandle++;
-		c.pendconn = appendpeer(c.pendconn, pr);
+		w := wakeof(c, addr);
+		if(w > 0)
+			c.sleeping = (pr, w) :: c.sleeping;
+		else
+			c.pendconn = appendpeer(c.pendconn, pr);
 		return cmdstatus(c, op, Bthci->Sok);
+	Bthci->LeCreateConnCancel =>
+		# a connection still waiting for its device ends: Command
+		# Complete, then LE Connection Complete with Unknown Connection
+		# Identifier (Vol 4 Part E 7.8.13)
+		if(c.sleeping == nil)
+			return complete(c, op, Bthci->Scmddisallowed, nil);
+		(pr, nil) := hd c.sleeping;
+		c.sleeping = tl c.sleeping;
+		d := array[19] of { * => byte 0 };
+		d[0] = byte Bthci->LeConnComplete;
+		d[1] = byte 16r02;
+		a := bthci->parsebdaddr(pr.addr);
+		if(a != nil)
+			d[6:] = a;
+		d[5] = byte 1;
+		return cat(complete(c, op, Bthci->Sok, nil), event(Bthci->EvLeMeta, d));
 	Bthci->LeStartEncryption =>
 		if(len params < 28)
 			return cmdstatus(c, op, Bthci->Sinvalidparams);
@@ -638,6 +659,11 @@ peerevents(c: ref Ctlr, pr: ref Peer, evs: list of ref Ev): array of byte
 			L2cap->Cidsmp =>
 				out = cat(out, peerevents(c, pr, smpresponder(c, pr, e.sdu)));
 			L2cap->Cidatt =>
+				if(len e.sdu >= 2 && (int e.sdu[0] == Att->Oreadbytypersp ||
+				    int e.sdu[0] == Att->Oerror && int e.sdu[1] == Att->Oreadbytypereq) && asked(c, pr.handle)){
+					c.answered++;
+					continue;
+				}
 				rsp := gattserve(pr, e.sdu);
 				if(rsp != nil)
 					out = cat(out, peerevents(c, pr, pr.l2.sendfixed(L2cap->Cidatt, rsp)));
@@ -1031,6 +1057,40 @@ Ctlr.call(c: self ref Ctlr, addr: string, psm: int, text: string): string
 
 # the peer goes away: its link ends with the peer's reason, as when a
 # device is switched off mid-call
+member(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
+}
+
+wakeof(c: ref Ctlr, addr: string): int
+{
+	for(l := c.wakes; l != nil; l = tl l){
+		(a, n) := hd l;
+		if(a == addr)
+			return n;
+	}
+	return 0;
+}
+
+# the host answered a request a device asked it: it is asked no more
+asked(c: ref Ctlr, h: int): int
+{
+	r: list of (int, int);
+	found := 0;
+	for(l := c.asking; l != nil; l = tl l){
+		(ah, n) := hd l;
+		if(ah == h && !found)
+			found = 1;
+		else
+			r = (ah, n) :: r;
+	}
+	c.asking = r;
+	return found;
+}
+
 Ctlr.drop(c: self ref Ctlr, addr: string): string
 {
 	pr := findpeer(c, addr);
@@ -1068,6 +1128,28 @@ Ctlr.callrf(c: self ref Ctlr, addr: string, channel: int, text: string): string
 Ctlr.tick(c: self ref Ctlr): array of byte
 {
 	out := array[0] of byte;
+	# devices waking, and requests unanswered too long
+	sl: list of (ref Peer, int);
+	for(; c.sleeping != nil; c.sleeping = tl c.sleeping){
+		(pr, n) := hd c.sleeping;
+		if(n <= 1)
+			c.pendconn = appendpeer(c.pendconn, pr);
+		else
+			sl = (pr, n-1) :: sl;
+	}
+	c.sleeping = sl;
+	al: list of (int, int);
+	for(; c.asking != nil; c.asking = tl c.asking){
+		(h, n) := hd c.asking;
+		if(n > 1){
+			al = (h, n-1) :: al;
+			continue;
+		}
+		pr := findhandle(c, h);
+		if(pr != nil)
+			c.drop(pr.addr);
+	}
+	c.asking = al;
 	if(c.dropped != nil){
 		out = cat(out, c.dropped);
 		c.dropped = nil;
@@ -1169,6 +1251,13 @@ Ctlr.tick(c: self ref Ctlr): array of byte
 				c.links = pr :: c.links;
 			}
 			out = cat(out, event(Bthci->EvLeMeta, d));
+			if(pr.handle != 0 && member(pr.addr, c.asks)){
+				# what a Microsoft mouse asks at once: the central's
+				# Central Address Resolution characteristic
+				q := array[] of {byte Att->Oreadbytypereq, byte 1, byte 0, byte 16rff, byte 16rff, byte 16ra6, byte 16r2a};
+				c.asking = (pr.handle, c.askticks) :: c.asking;
+				out = cat(out, peerevents(c, pr, pr.l2.sendfixed(L2cap->Cidatt, q)));
+			}
 		}else{
 			# Connection Complete: status, handle, addr, link type ACL, no encryption
 			d := array[11] of byte;

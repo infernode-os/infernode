@@ -34,6 +34,10 @@ implement Ninepsrc;
 #   tsfield=  "unixnanos" or "unixsecs": derive the message timestamp from a
 #             leading numeric token on each line instead of "now". Any other
 #             value (or unset) uses the current time. (default unset)
+#   urgentprefix=  single character; a line starting with it gets FURGENT
+#             and the prefix stripped. Lets a service mark individual
+#             events urgent (e.g. calendar9p's '!' for an imminent
+#             meeting) without making the whole source urgent. (default unset)
 #
 
 include "sys.m";
@@ -75,6 +79,7 @@ evfile    := "events";	# events file under the mount (file=)
 urgent    := 0;		# set FURGENT on each message (urgent=1)
 mounted   := 0;		# service already mounted; skip our mount (mounted=1)
 tsfield:   string;	# unixnanos|unixsecs|"" — timestamp derivation
+urgentprefix: string;	# per-line urgency marker character (urgentprefix=)
 
 mountdone := 0;		# whether we have mounted (so close can clean up)
 lasterr:   string;	# why nothing is being read now (nil: reading)
@@ -120,6 +125,7 @@ init(config: string): string
 	if(getcfg(config, "mounted") == "1")
 		mounted = 1;
 	tsfield = getcfg(config, "tsfield");
+	urgentprefix = getcfg(config, "urgentprefix");
 
 	if(!safesrcname(srcname))
 		return "ninepsrc: config: unsafe source name";
@@ -338,6 +344,10 @@ mkmsg(line: string): ref Message
 	flags := MsgSrc->FUNREAD;
 	if(urgent)
 		flags |= MsgSrc->FURGENT;
+	if(urgentprefix != nil && len line > 1 && line[0] == urgentprefix[0]) {
+		flags |= MsgSrc->FURGENT;
+		line = strip(line[1:]);
+	}
 
 	ts := derivetime(line);
 

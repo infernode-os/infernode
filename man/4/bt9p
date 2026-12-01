@@ -172,9 +172,24 @@ first
 instead.
 .TP
 .BI forget " addr"
-Delete the link key for
+Delete the link key and LE long-term key held for
 .IR addr ,
-from factotum and from the keys file.
+from factotum and from the keys file. A PIN given for it is
+configuration, not the bond, and stays until
+.B pin
+takes it away.
+.TP
+.BI pin " addr \fR[\fPpin\fR]\fP"
+Keep a legacy device's PIN (1 to 16 printable characters, no blanks)
+in factotum as
+.BI "proto=btpin addr=" addr
+and in the keys file, replacing one held for it, for the device's next
+PIN Code Request; with no
+.IR pin ,
+take the one held away. A PIN goes in the data of a write, never in an
+argument a
+.IR prog (3)
+listing would show.
 .TP
 .BI firmware " path"
 Name a Broadcom
@@ -236,6 +251,17 @@ and
 .B ctl
 verbs that would issue commands are refused. For bring-up and tests.
 Owner-only.
+.TP
+.B paired
+The devices this machine is bonded with, one per line:
+.IB addr " classic"
+for a link key,
+.IB addr " le"
+for an LE long-term key, as
+.IR factotum (4)
+holds them at the time of the read.
+.B forget
+takes a line away; a new bond adds one.
 .TP
 .B pair
 Read-only stream of pairing prompts while held open:

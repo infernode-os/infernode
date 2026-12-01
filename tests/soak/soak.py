@@ -1201,6 +1201,7 @@ class Run:
         self.samples.write('time\tsecs\tmain\theap\timage\tbootimage\ttemp\tticks\tprocs\ttcpconv\tclockdrift\trtt_avg\trtt_max\tthrottled\n')
         self.hres = HostRes(self.info.name, self.log)
         self.failcount = {}; self.batt = {}
+        self.outages = []	# (start, end) of each span the board's network did not answer
         self.log('soak %s: kernel %s bytes sha1 %s; driven over %s; serial %s; options: %s' % (
             self.info.name, self.kernel[0], self.kernel[1], 'network console' if self.cons else 'serial',
             'captured' if self.ser else 'none', self.options()))
@@ -1313,10 +1314,25 @@ class Run:
         # the watch
         end = self.t0 + a.hours * 3600; n = 0; miss = 0; nexttags = time.time() + 3600; alarm = None
         first = None
+        #
+        # A board that stops answering is an outage before it is an alarm:
+        # a Zero 2 W's only link is Wi-Fi, and a home router's Wi-Fi went
+        # for 79 min and came back (2026-12-01) with the board rejoining by
+        # itself; the run gave up three minutes in, losing a day's soak to
+        # the router. So the run waits --outage-max minutes for it, logs the
+        # span, and goes on: what the board did meanwhile is checked when it
+        # answers (the run file is still there, the kernel the same).
+        #
+        outage = None
+        outmax = a.outage_max * 60
         while time.time() < end and not alarm and not self.stop.is_set():
             self.stop.wait(60); n += 1
             try:
                 pools, size, running, ticks = self.sample(n); miss = 0
+                if outage is not None:
+                    self.outages.append((outage, time.time()))
+                    self.log('OUTAGE over: the board answers again after %.0f min' % ((time.time() - outage) / 60))
+                    outage = None
                 if first is None:
                     first = pools
                 if size and size != self.kernel[0]:
@@ -1325,8 +1341,11 @@ class Run:
                     alarm = '/tmp/soak/run is gone: the board rebooted or the loops were stopped'
             except Exception as e:
                 miss += 1; self.log('sample failed (%d in a row): %s' % (miss, e))
-                if miss >= 3:
-                    alarm = 'the board has not answered three samples'
+                if miss >= 3 and outage is None:
+                    outage = time.time() - 3 * 60
+                    self.log('OUTAGE: the board has not answered three samples; waiting up to %d min for it' % a.outage_max)
+                if outage is not None and time.time() - outage > outmax:
+                    alarm = 'the board has not answered for %d min' % ((time.time() - outage) / 60)
             bad = self.serialscan()
             if bad:
                 alarm = 'serial: ' + bad[0]
@@ -1343,6 +1362,8 @@ class Run:
                 self.log('t=%dm main %s heap %s; ticks %s; failures %s' % (
                     (time.time() - self.t0) / 60, pools.get('main', ('?',))[0] if not miss else '?',
                     pools.get('heap', ('?',))[0] if not miss else '?', ticks if not miss else '?', self.failcount))
+        if outage is not None:
+            self.outages.append((outage, time.time()))
         if alarm:
             self.log('ALARM: ' + alarm)
         elif self.stop.is_set():
@@ -1400,6 +1421,11 @@ class Run:
         out.append('kernel %s bytes, sha1 %s; driven over %s; %s' % (self.kernel[0], self.kernel[1],
                    'network console' if self.cons else 'serial', 'ALARM: ' + alarm if alarm else 'no alarm'))
         out.append('options: %s; length %.1f h' % (self.options(), (time.time() - self.t0) / 3600))
+        if self.outages:
+            out.append('network outages: %d, %.0f min in all (%s); failures counted in them are the outage\'s' % (
+                len(self.outages), sum(e - b for b, e in self.outages) / 60,
+                ', '.join('%s-%s' % (time.strftime('%H:%M', time.localtime(b)), time.strftime('%H:%M', time.localtime(e)))
+                          for b, e in self.outages)))
         if self.cons:
             out.append('console sessions opened by this run: %d (one kept for commands, plus one per held load and upload)' % self.cons.sessions)
         if self.hres.waits:
@@ -1518,6 +1544,8 @@ def main():
     p = argparse.ArgumentParser(description='one soak for every Raspberry Pi (docs/SOAK.md)')
     p.add_argument('--board', required=True, help='a name in ~/pitools/boards')
     p.add_argument('--hours', type=float, default=12)
+    p.add_argument('--outage-max', type=float, default=120,
+                   help='minutes a board that stops answering is waited for before it is an alarm')
     p.add_argument('--profile', choices=sorted(PROFILES), default='normal', help='intensity of every area')
     p.add_argument('--stress', type=lambda s: s.split(','), default=[], help='areas raised to stress: ' + ','.join(AREAS))
     p.add_argument('--scratch', action='append', default=[], help='DEV=PART that may be written: nvme=PART raw, fs=PART (an NVMe partition) for kfs and gefs, 1 GB each at its start, e.g. fs=nvme0p3')

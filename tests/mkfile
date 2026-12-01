@@ -459,6 +459,7 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	tlsclient.dis\
+	needkeyanswer.dis\
 	tlsverify.dis\
 	x509_chain.dis\
 	tlspinclient.dis\

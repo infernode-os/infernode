@@ -369,6 +369,7 @@ dis/lib/html.dis
 dis/lib/icon.dis
 dis/lib/ida/ida.dis
 dis/lib/ida/idatab.dis
+dis/lib/ics.dis
 dis/lib/imageremap.dis
 dis/lib/imap.dis
 dis/lib/imgload.dis
@@ -776,6 +777,7 @@ dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/html_test.dis
 dis/tests/icon_test.dis
+dis/tests/ics_test.dis
 dis/tests/idlepoll.dis
 dis/tests/imap_test.dis
 dis/tests/imgload_test.dis
@@ -1057,6 +1059,7 @@ dis/veltro/speech9p.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
 dis/veltro/tools/browse.dis
+dis/veltro/tools/calendar.dis
 dis/veltro/tools/charon.dis
 dis/veltro/tools/contacts.dis
 dis/veltro/tools/dial.dis
@@ -1077,6 +1080,7 @@ dis/veltro/tools/keyring.dis
 dis/veltro/tools/launch.dis
 dis/veltro/tools/limbo.dis
 dis/veltro/tools/list.dis
+dis/veltro/tools/mail.dis
 dis/veltro/tools/man.dis
 dis/veltro/tools/matrix.dis
 dis/veltro/tools/memory.dis

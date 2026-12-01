@@ -142,6 +142,23 @@ The phone as the board's uplink:
 A listener on the Mac saw the board's connection arrive from the iPhone's
 address; dialled before the bind, from the board's own.
 
+A board's program in a window of the phone's Lucifer (REMOTE-DESKTOP 3b,
+untested in Lucifer until now):
+
+	# Pi
+	listen -k key 'tcp!*!17077' auxi/rstyxd &
+	# phone, in a shell in Lucifer's workspace; cpu(1) takes
+	# /usr/$user/keyring/<address> before default
+	cp /lib/keyring/serve-llm /usr/$user/keyring/'tcp!pi!17077'
+	mkdir -p /tmp/cpuexport/dev /tmp/cpuexport/wmx
+	bind /dev /tmp/cpuexport/dev
+	mount {wmexport} /tmp/cpuexport/wmx
+	cpu -e /tmp/cpuexport 'tcp!pi!17077' wmimport -w /n/client/wmx wm/clock &
+
+`wm/clock` ran on the Pi as `mobile` (the iPhone's user) and drew in a
+window among the iPhone's workspace's, a strip of it beside the shell and
+the camera.
+
 ### 2026-12-01, the sensors (phase 2)
 
 Galaxy A55, read in a shell on the phone:

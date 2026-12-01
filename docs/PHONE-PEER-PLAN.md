@@ -179,12 +179,15 @@ kproc, bounded sleep) and a host test in the shape of
 ## Phase 3 — the rest of phase 1 of #1337, as compositions
 
 - Remote desktop from the phone: REMOTE-DESKTOP 3b inside Lucifer
-  (`wmexport`, `wmimport`, `cpu -e`), run on the bench; untested in Lucifer
-  until then.
+  (`wmexport`, `wmimport`, `cpu -e`). Done on the bench: a Pi 4's
+  `wm/clock` in the iPhone's workspace (`docs/PHONE-PEER.md`).
 - The phone's uplink: `bind /net /n/localnet; bind /n/client/net /net` in the
-  session (DESIGN-PRINCIPLES' VPN example, `net_import_test.sh`).
+  session (DESIGN-PRINCIPLES' VPN example, `net_import_test.sh`). Done on the bench
+  the other way too: a Pi 4 dialling out through the iPhone's `/net`.
 - A board's devices to the phone: the board's owner composes the export
-  (Phase 0's lines); the phone mounts it. No boot change.
+  (Phase 0's lines); the phone mounts it. No boot change. Done on the bench:
+  the Pi 4's camera in `wm/camera` on both phones; one GPIO pin read (a
+  write refused: the pin is the owner's, see PHONE-PEER.md).
 - Decision to put to the user, not taken here: offering Desktop on phones
   (`boot.sh` `interfaces` line) when a keyboard is attached.
 

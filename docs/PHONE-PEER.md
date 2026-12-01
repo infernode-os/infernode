@@ -86,6 +86,20 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 ## Results
 
+### 2026-12-01, the Galaxy's LLM from the Mac, over CNSA 9P
+
+- The Mac: `tools/claude-gate` (the Claude CLI's login) on 127.0.0.1:11435; an
+  emulator with `CNSAMODE=1` and a home of its own: `auth/createsignerkey -a
+  mldsa87`, `auth/mkauthinfo` for itself, `u0_a395` (the Galaxy's user) and
+  `mobile` (the iPhone's); `llmsrv -b openai -u http://127.0.0.1:11435/v1 -M
+  sonnet`; `listen -s -k keyring/default 'tcp!*!5640' {export /mnt/llm &}`.
+- The Galaxy: its certificate as `lib/keyring/serve-llm` and `lib/ndb/llm` with
+  `mode=remote dial=tcp!<mac>!5640 auth=keyring`, both in its durable home
+  (copied with `run-as`, standing in for `getauthinfo`, which needs a shell the
+  app has not). A chat message answered by Claude.
+- The iPhone was on 5G, not the Mac's network: not yet tried.
+- Seen (Android, key events): Shift is lost ("Reply" arrives "reply", ":" as ";").
+
 ### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
 
 - 1.1 durable `/usr`: the account in `Library/Application Support/InferNode/.infernode/usr`

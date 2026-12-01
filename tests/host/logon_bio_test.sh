@@ -34,7 +34,7 @@ fail(){ echo "FAIL: $1"; fails=$((fails+1)); }
 boot(){
 	CNSAMODE= CNSATLS= SDL_VIDEODRIVER=dummy HOME="$ROOT/$T/home" with_timeout 150 "$EMU" -c1 \
 		-pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" \
-		/dis/sh.dis -l -c "bind '#s' /phone; /dis/tests/fakebio.dis $2 /$T/biostore; phase=$1; run /lib/lucifer/boot.sh & bind -c /$T /tmp; run /tests/logon/bio.sh" \
+		/dis/sh.dis -l -c "bind '#s' /phone; /dis/tests/fakebio.dis $2 /n/local$ROOT/$T/biostore; phase=$1; run /lib/lucifer/boot.sh & bind -c /$T /tmp; run /tests/logon/bio.sh" \
 		</dev/null >"$ROOT/$T/$1.log" 2>&1 || true
 	grep -q '^R done' "$ROOT/$T/$1.log" || { echo "  ($1 did not finish)"; grep -v '^fs:' "$ROOT/$T/$1.log" | tail -8 | sed 's/^/    /'; }
 }

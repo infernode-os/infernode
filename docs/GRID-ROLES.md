@@ -239,6 +239,19 @@ link, the phone states it survives, and what is missing.
 
 ## 10. Missing pieces, gathered
 
+**Order (decided).** Authentication first, sensors second, the rest
+later:
+
+1. The apps' logon, secstore and biometric unlock; CNSA mode in the
+   apps; enrolment by login(6). Nothing is exported from a phone before
+   this.
+2. Every sensor mountable: GNSS (have), heading, pressure, motion,
+   cameras, the phone's power state; each with a host test against a
+   fake, as `location_test.sh` does for `#o`.
+3. Later, as optimisation: sessions that survive sleep (sdg or a
+   reconnecting layer), rendezvous across NAT, USB gadget mode, the
+   engines, the serving mode, remote Assistant and factotum.
+
 | Piece | Where | Size |
 |-|-|-|
 | The apps' logon, with biometric unlock of secstore | apps, `boot-mobile.sh` | small; security |
@@ -297,6 +310,10 @@ can be worked around, at a cost, and should be known.
      locked longer loses its session, as over TCP.
    - **It carries a mount, not a `cpu` session**: no remote desktop
      over it yet.
+   **Deferred** (decided): the first work is sensors mountable in the
+   name space and authentication; session survival is an optimisation
+   for later. Nothing in the first work depends on the transport.
+
    So: not an exclusion. Either sdg grows a post-quantum, CNSA,
    certificate-keyed handshake (a hybrid with ML-KEM, AES-256-GCM, the
    grid's ML-DSA-87 certificates) and a longer life, or a reconnecting

@@ -87,6 +87,7 @@ dis/auth/rpc.dis
 dis/auth/rsagen.dis
 dis/auth/secstore-setup.dis
 dis/auth/secstore.dis
+dis/auth/needkeyui.dis
 dis/auth/secstored.dis
 dis/auth/signer.dis
 dis/auth/verify.dis
@@ -1139,6 +1140,7 @@ dis/wm/editor.dis
 dis/wm/fractals.dis
 dis/wm/ftree.dis
 dis/wm/keyring.dis
+dis/wm/needkey.dis
 dis/wm/lens.dis
 dis/wm/logon.dis
 dis/wm/man.dis

@@ -14,6 +14,7 @@ TARG=\
 	colors.dis\
 	ftree.dis\
 	keyring.dis\
+	needkey.dis\
 	wallet.dis\
 	lens.dis\
 	man.dis\

@@ -316,6 +316,11 @@ echo 'boot: interface' $interface
 # with a dead panel.
 boardup='boot: the desktop has exited. The machine is still up: a Quit from the panel cannot halt the board (its /dev/sysctl is null). Halt or reboot from the serial console.'
 
+# The user's answers to factotum's questions (needkey): whether to allow
+# a TLS server that is not CNSA's (tls(2)).  Before llmsrv, whose backend
+# may be one.  With no factotum it says so and goes.
+auth/needkeyui >[2] /dev/null &
+
 # (Re-)start LLM service in the background: lib/lucifer/llmsrv.sh,
 # which a standalone Xenith runs too.  Backgrounded so the desktop
 # comes up whether or not a remote /mnt/llm answers.

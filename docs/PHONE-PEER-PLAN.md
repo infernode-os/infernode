@@ -83,8 +83,10 @@ pieces work before a phone is involved.
   user through `needkey`, and the allowed host is reached on the next
   connection (llmclient makes it again by itself). `CNSATLSEXEMPT` and
   `/env/cnsatlsexempt` are gone. Tests: `tls_cnsa_policy_test.sh`,
-  `llmsrv_cnsa_consent_test.sh`. Still to do: the prompter in Lucifer
-  (a reader of `needkey`), without which a phone refuses every public host.
+  `llmsrv_cnsa_consent_test.sh`. The reader of `needkey` is
+  `auth/needkeyui` (started by `boot.sh`), its question `wm/needkey`, an app
+  in the presentation zone (`needkeyui_test.sh`). It needs factotum, which
+  comes with the logon: CNSA mode on the phones goes with 1.2.
 
 ### 1.4 Biometric unlock of secstore (decided: allowed)
 - In `appl/wm/logon.b`, using `appl/lib/bioauth.b`: after a password unlock,

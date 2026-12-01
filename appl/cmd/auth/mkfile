@@ -22,6 +22,7 @@ TARG=\
 	aescbc.dis\
 	createuser.dis\
 	dsagen.dis\
+	needkeyui.dis\
 	rsagen.dis\
 
 SYSMODULES=\
@@ -42,6 +43,9 @@ SYSMODULES=\
 	msgio.m\
 	readdir.m\
 	secstore.m\
+	lucitheme.m\
+	tk.m\
+	tkclient.m\
 
 DISBIN=$ROOT/dis/auth
 

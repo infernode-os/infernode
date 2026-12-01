@@ -519,6 +519,16 @@ file the string:
 .PP
 .BI tag= tagno
 .PP
+In the graphical interfaces the reader is
+.BR auth/needkeyui ,
+which the boot starts: it asks the user about each request for a
+.B proto=cnsaexempt
+key with
+.BR wm/needkey ,
+a window with Allow and Deny (in Lucifer an app of its own in the
+presentation zone, gone when answered), writes the key on Allow, and
+declines every other request at once, as with nobody reading.
+.PP
 .B Needkey
 is exclusive open
 .RB ( DMEXCL ):

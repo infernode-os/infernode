@@ -63,6 +63,9 @@ Imap: module
 
 	# Connect, authenticate, return error string or nil
 	open:		fn(user, password, server: string, mode: int): string;
+	# The same signed in with an OAuth 2.0 access token (XOAUTH2); with
+	# none given, factotum's proto=oauth key for the host gives one
+	openbearer:	fn(user, token, server: string, mode: int): string;
 
 	# Every operation ends by a deadline: ms without a byte from the
 	# server (30 seconds unless set here), twenty times that for one

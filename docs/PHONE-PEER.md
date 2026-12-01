@@ -79,7 +79,7 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 ### 6. Node devices to the phone
 
-- By hand from the node's console (no boot switch yet): an export of a
+- From the node's console, as its owner composes any export: an export of a
   tree holding only `gpio`, then from the phone mount it and toggle an
   LED. Note the round trip.
 

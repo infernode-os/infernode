@@ -231,7 +231,9 @@ link, the phone states it survives, and what is missing.
 12. **Two phones, nothing else.** Sensors and files shared over a
     hotspot or Bluetooth. Missing: #1212 for Bluetooth.
 13. **The laptop drives a board's pins.** The classic composition.
-    Missing: the node device export switch.
+    Nothing missing: the board's owner composes the export
+    (`bind '#G' dir; listen -k key addr {export dir}`) and the phone or
+    laptop mounts it. CNSA mode covers the connection.
 14. **Bootstrap and rescue** of a board with no network: #647.
 15. **Board on battery, phone as backup power.** A Pi whose supply fails
     runs on, powered from the phone, and says so. Missing: the phone's
@@ -257,7 +259,6 @@ later:
 | The apps' logon, with biometric unlock of secstore | apps, `boot-mobile.sh` | small; security |
 | CNSA mode passed by the apps | apps | small |
 | Desktop on phones by circumstance; remote desktops at login | `boot.sh`, `wm/logon`'s list | small |
-| Node device export, opted into on the card | `boot.sh` | small; a decision (a listener at boot) |
 | Enrolment by `logind` and a one-time password; a first-boot signer | boards, apps | medium |
 | Heading and pressure into `#o` | location bridges | small |
 | The phone's power and battery state | `/phone` | small |

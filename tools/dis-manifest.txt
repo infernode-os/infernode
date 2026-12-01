@@ -502,6 +502,7 @@ dis/lib/web/style.dis
 dis/lib/web/wordbreak.dis
 dis/lib/web/hyphen.dis
 dis/lib/webclient.dis
+dis/lib/websocket.dis
 dis/lib/winplace.dis
 dis/lib/wirefmt.dis
 dis/lib/wmclient.dis
@@ -997,6 +998,7 @@ dis/tests/stripe_test.dis
 dis/tests/wallet_capability_test.dis
 dis/tests/wallet_policy_test.dis
 dis/tests/web_browser_test.dis
+dis/tests/websocket_test.dis
 dis/tests/web_css_test.dis
 dis/tests/web_fonts_test.dis
 dis/tests/web_wordbreak_test.dis

@@ -262,6 +262,18 @@ int
 lockdisplay(Display *disp)
 {
 	/*
+	 * Not for the collector's sweep. A free routine it runs (freedrawimage,
+	 * freedrawscreen, swept) must not let the VM go, and libqlock waits
+	 * with it let go: since #1301 the sweep did, a sweep paused mid-free
+	 * with another Prog running, and a Windows run's heap now and then
+	 * held a block freed twice (alloc:D2B). Those routines set holdvm,
+	 * and a local display's buffer needs no lock to be safe (localflush
+	 * writes a copy), so the sweep's free goes in unlocked, as it did
+	 * before #1301.
+	 */
+	if(disp->local && disp->holdvm)
+		return 0;
+	/*
 	 * A local display is locked as a remote one is. Its buffer was
 	 * guarded by the VM alone, which meant holding the VM while devdraw
 	 * drew everything in it: on a Pi Zero 2 W a drawing program froze

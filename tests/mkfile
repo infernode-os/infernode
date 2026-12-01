@@ -130,6 +130,7 @@ TARG=\
 	icon_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
+	draw_stress_test.dis\
 	draw_release_test.dis\
 	subfont_free_test.dis\
 	pdfrender.dis\

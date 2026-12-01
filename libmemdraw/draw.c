@@ -2231,7 +2231,7 @@ imgtorgba(Memimage *img, ulong val)
 			break;
 		}
 	}
-	return (r<<24)|(g<<16)|(b<<8)|a;	
+	return ((ulong)r<<24)|(g<<16)|(b<<8)|a;	/* r promoted to int: 128 or more shifted into its sign */
 }
 
 static ulong

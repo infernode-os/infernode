@@ -86,6 +86,62 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 ## Results
 
+### 2026-12-01, phones and a board (phase 3)
+
+A Pi 4 (native kernel, CNSA mode, wired), the two phones on the same LAN,
+all three holding certificates from one signer (the bench's ML-DSA-87
+signer; the Pi's key in its memory file system, not its card). Every mount
+below is `mount -k` against `listen -k`: CNSA, each end authenticated.
+
+The board's camera on a phone:
+
+	# Pi
+	mount -A {camsrv -r 90} /mnt/video
+	listen -k key 'tcp!*!17070' {export /mnt/video &}
+	# phone
+	mount -k /lib/keyring/serve-llm 'tcp!pi!17070' /mnt/video
+	wm/camera &
+
+Live in Lucifer's workspace on the Galaxy and the iPhone (needed two
+fixes: `$I420` in the phones' builds, `/mnt/video` in the tree).
+
+A phone's camera and sensors on the board:
+
+	# phone
+	mount {vid9p -w 30 -f '#Λ/y4m'} /tmp/feed
+	listen -k /lib/keyring/serve-llm 'tcp!*!17071' {export /tmp/feed} &
+	listen -k /lib/keyring/serve-llm 'tcp!*!17072' {export '#Θ'} &
+	# Pi
+	mount -k key 'tcp!phone!17071' /tmp/pf
+
+The Pi read the Galaxy's feed's status (640x480, 30 a second), a whole
+frame at its offset (460800 bytes), its power and heading (needed one fix:
+the Android runtime was 0600, so a peer authenticated as itself could load
+no module).
+
+One of the board's pins on a phone (the Pi 4's activity LED, BCM 42):
+
+	# Pi
+	bind /dev/gpio/42 /tmp/pin/42
+	listen -k key 'tcp!*!17076' {export /tmp/pin} &
+
+The iPhone sees `42` alone and reads its level. A write is refused
+(`permission denied`): the export serves the phone as its own user, and the
+pin's files are the board owner's. Giving a phone a pin to drive is the
+owner's decision, not made here.
+
+The phone as the board's uplink:
+
+	# phone
+	listen -k /lib/keyring/serve-llm 'tcp!*!17075' {export /net} &
+	# Pi
+	mount -k key 'tcp!phone!17075' /tmp/phonenet
+	bind /tmp/phonenet /net
+	dial -A 'tcp!host!port' {...}
+
+A listener on the Mac saw the board's connection arrive from the iPhone's
+address; dialled before the bind, from the board's own.
+
 ### 2026-12-01, the sensors (phase 2)
 
 Galaxy A55, read in a shell on the phone:

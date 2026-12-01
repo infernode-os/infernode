@@ -459,6 +459,44 @@ reserve(acct: ref Account, amount: array of byte): string
 	return nil;
 }
 
+# What reserve took, given back: the request it was taken for was
+# refused (a Stripe decline), and nothing was spent.
+release(acct: ref Account, amount: array of byte)
+{
+	if(acct == nil || amount == nil)
+		return;
+	budgetsema.obtain();
+	b := getbudget(acct.name);
+	if(b != nil && b.spent != nil)
+		b.spent = besubfloor(b.spent, amount);
+	budgetsema.release();
+}
+
+# a - b, or zero when b >= a (big-endian unsigned)
+besubfloor(a, b: array of byte): array of byte
+{
+	if(ethcrypto->becmp(a, b) <= 0)
+		return array[0] of byte;
+	r := array[len a] of byte;
+	borrow := 0;
+	for(i := 0; i < len a; i++) {
+		av := int a[len a - 1 - i];
+		bv := 0;
+		if(i < len b)
+			bv = int b[len b - 1 - i];
+		d := av - bv - borrow;
+		borrow = 0;
+		if(d < 0) {
+			d += 256;
+			borrow = 1;
+		}
+		r[len r - 1 - i] = byte d;
+	}
+	for(k := 0; k < len r - 1 && r[k] == byte 0; k++)
+		;
+	return r[k:];
+}
+
 budgetfor(acct: ref Account): ref Budget
 {
 	if(acct == nil)

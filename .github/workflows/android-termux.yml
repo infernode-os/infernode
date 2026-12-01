@@ -73,8 +73,8 @@ jobs:
             # keeps soft deps (ncurses-ui-libs etc.) out of the install
             # set; those are the primary source of the historical
             # version-skew failures.
-            apt-get update -y
-            apt-get install -y --no-install-recommends \
+            apt-get -o Acquire::Retries=5 update -y
+            apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
               clang make binutils pkg-config which perl git byacc
             echo "::endgroup::"
 

@@ -632,8 +632,49 @@ extern  Queue	*kbdq;
 extern  Queue	*kscanq;
 extern  Ref	noteidalloc;
 extern  Queue	*printq;
+extern  Queue	*klogq;
 extern	uint	qiomaxatomic;
 extern	char*	statename[];
+
+/* The process table (sched.c), which proc.c and error.c read too. */
+typedef struct Procalloc Procalloc;
+struct Procalloc
+{
+	Lock	l;
+	Proc*	arena;
+	Proc*	free;
+};
+extern	Procalloc	procalloc;
+
+/* The kernel print queue (/dev/kprint): print.c writes it, devcons.c serves it. */
+typedef struct Kprintq Kprintq;
+struct Kprintq
+{
+	RWlock	rw;
+	Queue*	q;
+};
+extern	Kprintq	kprintq;
+extern	int	kbdraw;
+
+/* The debug keys (dbgkey.c), which devcons.c's keyboard runs. */
+typedef struct Dbgkey Dbgkey;
+struct Dbgkey
+{
+	Rune	r;
+	char	*m;
+	void	(*f)(Rune);
+	int	i;	/* function called at interrupt time */
+};
+typedef struct Dbg Dbg;
+struct Dbg
+{
+	Rendez	r;
+	Dbgkey	*work;
+	Dbgkey	keys[50];
+	int	nkeys;
+	int	on;
+};
+extern	Dbg	dbg;
 extern	char*	sysname;
 extern	Talarm	talarm;
 

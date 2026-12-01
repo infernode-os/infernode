@@ -1,0 +1,400 @@
+.TH SED 1
+.SH NAME
+sed \- stream editor: change, select and delete lines of text by pattern
+.SH SYNOPSIS
+.B sed
+[
+.B -ng
+] [
+.B -e
+.I script
+] [
+.B -f
+.I sfile
+] [
+.I script
+] [
+.I file ...
+]
+.SH DESCRIPTION
+.I Sed
+copies the named
+.I files
+(default: standard input) to the standard output, a line at a time,
+edited by a script of commands.
+If there is no
+.B -e
+and no
+.BR -f ,
+the first argument is the script.
+The options are:
+.TP
+.B -n
+Do not print the pattern space after the commands have been applied:
+only what a command prints is printed.
+.TP
+.B -g
+Every
+.B s
+command replaces all matches on the line, as though it had the
+.B g
+flag.
+.TP
+.BI -e " script"
+Add
+.I script
+to the commands.
+.TP
+.BI -f " sfile"
+Add the commands in
+.IR sfile .
+.PP
+Each line in turn is put in the
+.IR "pattern space" ,
+without its newline; every command whose addresses select it is applied,
+in order; then the pattern space is printed with a newline (unless
+.BR -n )
+and the next line is read.
+.PP
+Commands are separated by newlines or semicolons; a semicolon follows
+its command with no blank between.
+A line beginning
+.B #
+is a comment.
+A command has the form
+.IP
+.RI [ address
+.RB [ ,
+.IR address ]]
+.RB [ ! ]
+.I function
+.RI [ arguments ]
+.PP
+An address is a decimal line number, counted through all the files
+together;
+.BR $ ,
+the last line; or
+.BI / regexp /\fR,
+a line the regular expression matches.
+With no address a command applies to every line; with one, to the
+lines it selects; with two, to each range from a line the first selects
+to the next line the second selects (or, the second being a number not
+after the first, to that one line).
+.B !
+applies the command to the lines not selected.
+.PP
+Regular expressions are those of
+.IR regexp (6),
+the notation of
+.IR grep (1),
+not that of Unix
+.IR sed :
+.BR ( ,
+.BR ) ,
+.BR | ,
+.B +
+and
+.B ?
+are operators as they stand, and
+.B \e(
+is a literal parenthesis.
+There are no counted repetitions
+.RB ( \e{ n \e} ),
+no character class names
+.RB ( [:alpha:] )
+and no back-references within an expression.
+.B \en
+in an expression matches a newline in the pattern space.
+The empty expression
+.B //
+as an address stands for the last expression compiled.
+.PP
+The functions, with the most addresses each takes:
+.TP
+.RB (1) a\e
+Print the text on the script's next line after the pattern space,
+before the next line is read.
+Nothing may follow the
+.B a\e
+on its own line.
+.TP
+.RB (2) b " \fIlabel\fP"
+Branch to the
+.B :
+command bearing
+.IR label ;
+with no label, or none that matches, to the end of the script.
+.TP
+.RB (1) c\e
+Delete the pattern space and print the text on the script's next line.
+.TP
+.RB (2) d
+Delete the pattern space and start on the next line.
+.TP
+.RB (2) D
+Delete the pattern space up to its first newline and start the script
+again on what is left; with no newline, as
+.BR d .
+.TP
+.RB (2) g
+Replace the pattern space by the hold space.
+.TP
+.RB (2) G
+Append the hold space to the pattern space.
+.TP
+.RB (2) h
+Replace the hold space by the pattern space.
+.TP
+.RB (2) H
+Append the pattern space to the hold space.
+.TP
+.RB (1) i\e
+Print the text on the script's next line now, before the pattern space.
+.TP
+.RB (2) l
+Print the pattern space with each character outside printable ASCII as
+.BR \eb ,
+.BR \en ,
+.BR \er ,
+.BR \et ,
+.B \e\e
+or
+.BI \eu xxxx\fR,
+folding lines longer than 72 characters with a backslash.
+.TP
+.RB (2) n
+Print the pattern space (unless
+.BR -n )
+and replace it by the next line of input.
+.TP
+.RB (2) N
+Append a newline and the next line of input to the pattern space.
+If there is no next line the pattern space is deleted unprinted.
+.TP
+.RB (2) p
+Print the pattern space.
+.TP
+.RB (2) P
+Print the pattern space up to its first newline.
+.TP
+.RB (1) q
+Print the pattern space (unless
+.BR -n )
+and exit.
+.TP
+.RB (2) r " \fIfile\fP"
+Print the contents of
+.I file
+after the line, before the next is read.
+.TP
+.RB (2) s/\fIregexp\fP/\fIreplacement\fP/\fIflags\fP
+Replace the first match of
+.I regexp
+in the pattern space by
+.IR replacement .
+Any character may stand for the
+.BR / .
+In the replacement
+.BI \e n
+.RI ( n
+a digit from 1 to 9) is the text the
+.IR n th
+parenthesized part of the expression matched,
+.B \e0
+is the whole match,
+.B \en
+is a newline, and a backslash before any other character gives that
+character.
+.B &
+is an ordinary character.
+The
+.I flags
+are zero or more of the following, in this order:
+.RS
+.TP
+.B g
+Replace every match, not just the first.
+.TP
+.B p
+Print the pattern space if a replacement was made.
+.TP
+.B P
+If a replacement was made, print the pattern space up to its first
+newline and delete that much of it.
+.TP
+.BI w " file"
+Write the pattern space to
+.I file
+if a replacement was made.
+.RE
+.TP
+.RB (2) t " \fIlabel\fP"
+Branch as
+.B b
+does, if an
+.B s
+command has made a replacement since the line was read or the last
+.BR t .
+.TP
+.RB (2) w " \fIfile\fP"
+Write the pattern space to
+.IR file ,
+which is opened when the script is read.
+.TP
+.RB (2) x
+Exchange the pattern and hold spaces.
+.TP
+.RB (2) y/\fIstring1\fP/\fIstring2\fP/
+Replace each character of
+.I string1
+in the pattern space by the character at the same place in
+.IR string2 .
+The strings are the same length and are taken as written: there are no
+escapes.
+.TP
+.RB (1) =
+Print the line number.
+.TP
+.RB (0) : " \fIlabel\fP"
+Does nothing; it is where
+.B b
+and
+.B t
+branch to.
+.TP
+.RB (2) {
+Apply the commands up to the matching
+.B }
+to the lines selected.
+Groups nest 20 deep.
+.SH EXAMPLES
+A file's first ten lines, and its second to fourth:
+.IP
+.EX
+sed 10q file
+sed -n '2,4p' file
+.EE
+.PP
+A value out of a status line; the parentheses are not escaped and the
+part is
+.BR \e1 :
+.IP
+.EX
+echo 'state=playing frames=276 fps=30' |
+	sed -n 's/.* frames=([0-9]+) .*/\e1/p'
+.EE
+.PP
+Put each match in brackets
+.RB ( \e0 ,
+where Unix
+.I sed
+has
+.BR & ),
+and swap two words:
+.IP
+.EX
+echo alpha beta | sed 's/[a-z]+/[\e0]/g'
+echo alpha beta | sed 's/([a-z]+) ([a-z]+)/\e2 \e1/'
+.EE
+.PP
+Delete comments and empty lines; join each pair of lines with a tab
+typed in the script:
+.IP
+.EX
+sed '/^#/d;/^$/d' config
+sed '$!N;s/\en/	/' file
+.EE
+.PP
+Comment out the lines from one pattern to another, and number the
+lines that hold a word:
+.IP
+.EX
+sed '/^begin/,/^end/s/^/# /' file
+sed -n '/error/{=;p}' log
+.EE
+.SH SOURCE
+.B /appl/cmd/sed.b
+.SH SEE ALSO
+.IR awk (1),
+.IR grep (1),
+.IR tr (1),
+.IR regexp (6)
+.SH DIAGNOSTICS
+An error in the script is reported as
+.IB file : line
+.I message
+.RB ( <stdin>
+for a script given as an argument) and nothing is read; the exit status
+is then
+.BR fail:error ,
+or
+.B fail:usage
+for an unknown option.
+A file that cannot be opened, or an
+.B r
+file that is missing, stops
+.I sed
+where it is.
+.SH BUGS
+This is a partial transliteration of Plan 9's
+.IR sed ;
+habits from Unix go wrong in these places.
+.PP
+.B &
+in a replacement is not the match
+.RB ( \e0
+is), and
+.B \et
+is the letter t: type the tab.
+.PP
+There is no
+.BR -i ,
+.BR -E ,
+.B -r
+or
+.BR -s ;
+no
+.BR s///\fIn\fP ,
+no
+.B I
+flag, no address
+.B 0
+and no
+.IB addr ,+ n\fR.
+.PP
+.B a\e
+and
+.B i\e
+need their text on the following line (there is no one-line form), and
+when the text is several lines the backslashes that continue it are
+printed.
+.B c
+takes one address, and prints nothing when that address is
+.B $
+or absent.
+.PP
+.B G
+and
+.B H
+append with no newline between.
+.PP
+.B s//x/
+with an empty expression replaces nothing.
+.PP
+With several input files
+.B $
+selects the last line of the first file and every line after it.
+.PP
+A blank before a semicolon, or after
+.BR s 's
+flags, is an error
+.RB ( "leftover junk" ).
+A semicolon between two addresses separates them as a comma does.
+.PP
+.B w
+files are not truncated: a shorter result leaves the old tail.
+.PP
+Input that does not end in a newline is given one.
+An option
+.B -d
+is accepted and does nothing.

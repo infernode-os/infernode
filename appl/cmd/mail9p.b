@@ -243,7 +243,7 @@ freeslots: list of int;
 
 usage()
 {
-	sys->fprint(stderr, "Usage: mail9p [-D] [-m mountpt] [-t seconds]\n");
+	sys->fprint(stderr, "Usage: mail9p [-D] [-m mountpt] [-r romountpt] [-t seconds]\n");
 	raise "fail:usage";
 }
 
@@ -279,10 +279,12 @@ init(nil: ref Draw->Context, args: list of string)
 	arg->init(args);
 
 	mountpt := "/mnt/mail";
+	romountpt: string;
 	while((o := arg->opt()) != 0)
 		case o {
 		'D' => styxservers->traceset(1);
 		'm' => mountpt = arg->earg();
+		'r' => romountpt = arg->earg();
 		't' =>
 			iotime = int arg->earg() * 1000;
 			if(iotime <= 0)
@@ -314,7 +316,9 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	navops := chan of ref Navop;
-	spawn navigator(navops);
+	inner := chan of ref Navop;
+	spawn navigator(inner);
+	spawn ronavigator(navops, inner);
 
 	tchan: chan of ref Tmsg;
 	(tchan, srv) = Styxserver.new(fds[0], Navigator.new(navops), big Qroot);
@@ -333,6 +337,73 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(stderr, "mail9p: mount %s: %r\n", mountpt);
 		raise "fail:mount";
 	}
+	if(romountpt != nil) {
+		ensuredir(romountpt);
+		if(sys->mount(fds[1], nil, romountpt, Sys->MREPL, "ro") < 0) {
+			sys->fprint(stderr, "mail9p: mount %s: %r\n", romountpt);
+			raise "fail:mount";
+		}
+	}
+}
+
+# Between styxservers and the navigator: a path of the read-only view is
+# looked up as its own, the files that view lacks are not found or
+# listed, and what comes back is marked as the view's.
+ronavigator(navops, inner: chan of ref Navop)
+{
+	reply := chan of (ref Sys->Dir, string);
+	while((m := <-navops) != nil) {
+		ro := RO(m.path);
+		path := m.path & ~ROBIT;
+		pick n := m {
+		Stat =>
+			inner <-= ref Navop.Stat(reply, path);
+			(d, err) := <-reply;
+			n.reply <-= (romark(d, ro), err);
+		Walk =>
+			if(ro && rohidden(FTYPE(path), n.name)) {
+				n.reply <-= (nil, Enotfound);
+				continue;
+			}
+			inner <-= ref Navop.Walk(reply, path, n.name);
+			(d, err) := <-reply;
+			n.reply <-= (romark(d, ro), err);
+		Readdir =>
+			if(!ro) {
+				inner <-= ref Navop.Readdir(n.reply, path, n.offset, n.count);
+				continue;
+			}
+			# the whole listing, less what the view lacks, then the
+			# part asked for
+			inner <-= ref Navop.Readdir(reply, path, 0, 16r7FFFFFFF);
+			i := 0;
+			count := n.count;
+			for(;;) {
+				(d, err) := <-reply;
+				if(d == nil) {
+					if(err != nil)
+						continue;
+					break;
+				}
+				if(rohidden(FTYPE(path), d.name))
+					continue;
+				if(i++ >= n.offset && count > 0) {
+					n.reply <-= (romark(d, 1), nil);
+					count--;
+				}
+			}
+			n.reply <-= (nil, nil);
+		}
+	}
+}
+
+romark(d: ref Sys->Dir, ro: int): ref Sys->Dir
+{
+	if(d == nil || !ro)
+		return d;
+	e := *d;
+	e.qid.path |= ROBIT;
+	return ref e;
 }
 
 #
@@ -348,7 +419,25 @@ MKPATH(ft, acct, box: int, uid: big): big
 	return p;
 }
 
-FTYPE(path: big):  int { return int (path & big 16rFF); }
+FTYPE(path: big):  int { return int (path & big 16r7F); }
+
+# The read-only view (attach name "ro", mounted by -r): the same files
+# less those that send mail or change accounts (the root's ctl, compose,
+# draft-reply), its paths marked by this bit.  It is what an agent given
+# the mail tool sees as /mnt/mail: it reads and searches mail, marks it
+# and selects boxes, and sends nothing.
+ROBIT: con big 16r80;
+RO(path: big): int { return (path & ROBIT) != big 0; }
+
+rohidden(parentft: int, name: string): int
+{
+	case parentft {
+	Qroot =>	return name == "ctl";
+	Qacctdir =>	return name == "compose";
+	Qmsgdir =>	return name == "draft-reply";
+	}
+	return 0;
+}
 ACCT(path: big):   int { return int ((path >> 8) & big 16rFFF); }
 BOX(path: big):    int { return int ((path >> 20) & big 16rFFF); }
 UID(path: big):    big { return (path >> 32) & big 16rFFFFFFFF; }
@@ -563,7 +652,7 @@ delaccount(name: string): int
 # the convention `imap.<rest>` → `smtp.<rest>`; if the IMAP server does
 # not start with `imap.`, fall back to the IMAP server itself (so a
 # generic mail host works).  A host made up here is a guess: it is sent
-# only a key that names it (smtpcreds).
+# only a key that names it (smtpcreds1).
 defaultsmtp(imapserver: string): string
 {
 	imapserver = hostof(imapserver);
@@ -1018,7 +1107,23 @@ serve(m: ref Tmsg)
 {
 	pick gm := m {
 	Attach =>
-		srv.attach(gm);
+		case gm.aname {
+		"" =>
+			srv.attach(gm);
+		"ro" =>
+			c := srv.newfid(gm.fid);
+			if(c == nil) {
+				srv.reply(ref Rmsg.Error(gm.tag, "fid in use"));
+				return;
+			}
+			c.uname = gm.uname;
+			c.param = gm.aname;
+			c.path = PROOT | ROBIT;
+			c.qtype = Sys->QTDIR;
+			srv.reply(ref Rmsg.Attach(gm.tag, Sys->Qid(c.path, vers, Sys->QTDIR)));
+		* =>
+			srv.reply(ref Rmsg.Error(gm.tag, "unknown attach name: " + gm.aname));
+		}
 
 	Walk =>
 		srv.walk(gm);
@@ -1163,6 +1268,10 @@ servewrite(gm: ref Tmsg.Write)
 	}
 
 	ft := FTYPE(c.path);
+	if(RO(c.path) && (ft == Qrootctl || ft == Qcompose || ft == Qdraftreply)) {
+		srv.reply(ref Rmsg.Error(gm.tag, Eperm));
+		return;
+	}
 	case ft {
 	Qrootctl =>
 		rootctl(gm);
@@ -1473,10 +1582,16 @@ connect(a: ref Account): string
 		return lerr;
 	im->timeout(iotime);
 
-	# IMAP credentials come from factotum:
-	#   proto=pass service=imap dom=<server>
-	# Passing nil/nil tells the lib to query factotum itself.
-	err := im->open(nil, nil, a.server, a.mode);
+	# IMAP credentials come from factotum: an OAuth key
+	# (proto=oauth service=imap dom=<server>, auth/oauth(8)) when there
+	# is one, signed in with XOAUTH2 and its access token, refreshed by
+	# factotum at each connection; else proto=pass.  Passing nil/nil
+	# tells the lib to query factotum itself.
+	err: string;
+	if(oauthkey("imap", hostof(a.server)))
+		err = im->openbearer(nil, nil, a.server, a.mode);
+	else
+		err = im->open(nil, nil, a.server, a.mode);
 	if(err != nil)
 		return err;
 	a.imap = im;
@@ -1968,6 +2083,26 @@ notsent(a: ref Account, cf: ref Compose, err: string)
 	sys->fprint(stderr, "mail9p: %s: %s: not sent: %s\n", a.name, msgfieldname(FTYPE(cf.path)), err);
 }
 
+# Whether factotum holds an OAuth key for service and dom
+oauthkey(service, dom: string): int
+{
+	if(service == nil || dom == nil)
+		return 0;
+	fac := load Factotum Factotum->PATH;
+	if(fac == nil)
+		return 0;
+	fac->init();
+	return fac->haskey("proto=oauth service=" + service + " dom=" + dom);
+}
+
+splitattr(a: string): (string, string)
+{
+	for(i := 0; i < len a; i++)
+		if(a[i] == '=')
+			return (a[0:i], a[i+1:]);
+	return (a, nil);
+}
+
 include_smtp(): (Smtp, string)
 {
 	smtp := load Smtp Smtp->PATH;
@@ -1991,23 +2126,39 @@ member(x: string, l: list of string): int
 # any SMTP host, so the password of "service=imap dom=imap.X" went to
 # smtp.X, a host no key names and nobody chose: its certificate says it
 # is smtp.X, not that it should have the password.
-smtpcreds(a: ref Account): (string, string, string)
+# The credentials and whether they are an OAuth access token
+smtpcreds1(a: ref Account): (string, string, int, string)
 {
 	fac := load Factotum Factotum->PATH;
 	if(fac == nil)
-		return (nil, nil, "cannot load Factotum");
+		return (nil, nil, 0, "cannot load Factotum");
 	fac->init();
 	imaphost := hostof(a.server);
 	smtphost := hostof(a.smtpserver);
 	for(keys := mailparse->smtpkeys(imaphost, smtphost, a.smtpnamed); keys != nil; keys = tl keys) {
-		(u, p) := fac->getuserpasswd(hd keys);
+		k := hd keys;
+		bearer := 0;
+		(nil, at) := sys->tokenize(k, " ");
+		svc, dom: string;
+		for(; at != nil; at = tl at) {
+			(n, v) := splitattr(hd at);
+			if(n == "service")
+				svc = v;
+			else if(n == "dom")
+				dom = v;
+		}
+		if(oauthkey(svc, dom)) {
+			k = "proto=oauth service=" + svc + " dom=" + dom;
+			bearer = 1;
+		}
+		(u, p) := fac->getuserpasswd(k);
 		if(u != nil && p != nil)
-			return (u, p, nil);
+			return (u, p, bearer, nil);
 	}
 	if(!a.smtpnamed && smtphost != imaphost)
-		return (nil, nil, "no service=smtp key in factotum for " + smtphost +
+		return (nil, nil, 0, "no service=smtp key in factotum for " + smtphost +
 			": the key of " + imaphost + " is not sent to a host it does not name (add a key, or connect with smtp=host)");
-	return (nil, nil, "no SMTP creds in factotum (tried service=smtp,imap)");
+	return (nil, nil, 0, "no SMTP creds in factotum (tried service=smtp,imap)");
 }
 
 # A reply to the message the file belongs to.  It goes to the message's
@@ -2115,7 +2266,7 @@ smtpsend(a: ref Account, msg: string, recips: list of string, acctfrom: int): (s
 	if(smtp == nil)
 		return (nil, lerr);
 
-	(u, p, cerr) := smtpcreds(a);
+	(u, p, bearer, cerr) := smtpcreds1(a);
 	if(cerr != nil)
 		return (nil, cerr);
 
@@ -2150,7 +2301,12 @@ smtpsend(a: ref Account, msg: string, recips: list of string, acctfrom: int): (s
 	mode := Smtp->IMPLICIT_TLS;
 	if(a.mode == Imap->STARTTLS)
 		mode = Smtp->STARTTLS;
-	(ok, oerr) := smtp->authopen(u, p, a.smtpserver, mode);
+	ok: int;
+	oerr: string;
+	if(bearer)
+		(ok, oerr) = smtp->authopenbearer(u, p, a.smtpserver, mode);
+	else
+		(ok, oerr) = smtp->authopen(u, p, a.smtpserver, mode);
 	if(ok < 0)
 		return (nil, "smtp authopen: " + oerr);
 

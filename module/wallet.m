@@ -50,6 +50,9 @@ Wallet: module {
 	recordspend:	fn(acct: ref Account, amount: array of byte);
 	reserve:	fn(acct: ref Account, amount: array of byte): string;
 		# checks and records before an irreversible external request
+	release:	fn(acct: ref Account, amount: array of byte);
+		# gives back what reserve took, for a request refused outright
+		# (nothing was spent); never below zero
 	budgetfor:	fn(acct: ref Account): ref Budget;
 		# returns the configured budget, or nil if none
 	setfeebudget:	fn(acct: ref Account, b: ref FeeBudget);

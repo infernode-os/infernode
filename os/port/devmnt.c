@@ -763,6 +763,16 @@ mntwstat(Chan *c, uchar *dp, int n)
 	Mntrpc *r;
 
 	m = mntchk(c);
+	/*
+	 * A Twstat says its stat's length in 16 bits, and the stat's own
+	 * size does not count itself: an entry of 65536 or 65537 bytes
+	 * (size 65534 or 65535) has no Twstat.  Fcall's nstat is a ushort,
+	 * so it went as 0 or 1 bytes of a stat, small enough to pass the
+	 * message size, and a server that took it was said to have made
+	 * the change asked for.
+	 */
+	if(n < 0 || n > 0xFFFF)
+		error("stat too long for a 9P message");
 	r = mntralloc(c, m->msize);
 	if(waserror()) {
 		mntfree(r);

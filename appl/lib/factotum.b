@@ -281,6 +281,29 @@ done:
 # insecure passwords, role=client
 #
 
+haskey(keyspec: string): int
+{
+	want := parseattrs(keyspec);
+	fd := sys->open("/mnt/factotum/ctl", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	text := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		text += string buf[0:n];
+	(nil, lines) := sys->tokenize(text, "\n");
+	for(; lines != nil; lines = tl lines) {
+		have := parseattrs(hd lines);
+		l: list of ref Attr;
+		for(l = want; l != nil; l = tl l)
+			if(findattrval(have, (hd l).name) != (hd l).val)
+				break;
+		if(l == nil)
+			return 1;
+	}
+	return 0;
+}
+
 getuserpasswd(keyspec: string): (string, string)
 {
 	str := load String String->PATH;

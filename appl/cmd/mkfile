@@ -63,6 +63,7 @@ TARG=\
 	cut.dis\
 	crypt.dis\
 	date.dis\
+	debugfs.dis\
 	dbfs.dis\
 	dcr.dis\
 	dd.dis\
@@ -231,6 +232,7 @@ TARG=\
 	webfs.dis\
 	wercfs.dis\
 	webgrab.dis\
+	wifi.dis\
 	wmexport.dis\
 	wmimport.dis\
 	xargs.dis\
@@ -366,6 +368,7 @@ SYSMODULES=\
 	mdhtml.m\
 	sdrdsp.m\
 	visrec.m\
+	ics.m\
 
 DISBIN=$ROOT/dis
 

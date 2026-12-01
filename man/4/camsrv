@@ -388,6 +388,13 @@ mount -A {camsrv} /mnt/video
 read 189420 < /mnt/video/0/frame > still.i420
 .EE
 .PP
+That is frame 0, and it is there only until eight more have been made,
+one for each open among them: a later still reads at
+.BR frames= \(muframesize,
+as
+.IR i420 (1)
+shows.
+.PP
 The same works for any feed in this schema,
 .IR vid9p 's
 recordings and a camera mounted from another machine alike: the feed

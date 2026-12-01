@@ -266,6 +266,14 @@ namespace and console, and
 prints its pid.
 With no file, every program runs in VM 0.
 .TP
+.B strictlink
+Its existence makes the kernel link modules only by their type digests
+(it writes 1 to
+.BR /dev/strictlink ;
+see
+.IR cons (3)).
+Its contents are not read.
+.TP
 .B skiplogon
 Its existence starts the desktop without
 .BR wm/logon ,

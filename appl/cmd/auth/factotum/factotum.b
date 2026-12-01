@@ -175,6 +175,16 @@ init(nil: ref Draw->Context, args: list of string)
 	files.secstore = sys->file2chan(mntpt, "secstore");
 	if(files.ctl == nil || files.rpc == nil || files.proto == nil || files.needkey == nil || files.secstore == nil)
 		err(sys->sprint("can't create %s/*: %r", mntpt));
+	# needkey has one opener at a time (factotum(4)): srv(3) keeps a file
+	# with DMEXCL to one open.  It was a claim of the manual's alone: a
+	# second program could open the file beside the agent's own prompter.
+	(sok, nd) := sys->stat(mntpt+"/needkey");
+	if(sok < 0)
+		err(sys->sprint("can't stat %s/needkey: %r", mntpt));
+	xd := sys->nulldir;
+	xd.mode = (nd.mode & 8r777) | Sys->DMEXCL;
+	if(sys->wstat(mntpt+"/needkey", xd) < 0)
+		err(sys->sprint("can't make %s/needkey exclusive: %r", mntpt));
 	keymanc = chan of (list of ref Attr, int, chan of (list of ref Key, string));
 	spawn factotumsrv();
 }
@@ -223,6 +233,12 @@ unhexkey(s: string): array of byte
 		a[i] = byte((hi << 4) | lo);
 	}
 	return a;
+}
+
+keychanged()
+{
+	if(dirtyc != nil)
+		alt { dirtyc <-= 1 => ; * => ; }
 }
 
 user(): string
@@ -1198,12 +1214,28 @@ shellsort(a: array of ref Attr)
 	}
 }
 
+# Whether a key may answer a request (factotum(4)): one with a disabled
+# attribute answers none, and one with a role answers only requests in
+# that role.  Both attributes were left out of the match and then never
+# looked at, so a disabled key was used and a role=server key was given
+# to a client's request.  Removing a key (delkey) does not ask.
+usable(k: ref Key, attrs: list of ref Attr): int
+{
+	if(lookattr(k.attrs, "disabled") != nil)
+		return 0;
+	kr := lookattr(k.attrs, "role");
+	rr := lookattr(attrs, "role");
+	if(kr != nil && rr != nil && kr.val != rr.val)
+		return 0;
+	return 1;
+}
+
 findkey(keys: array of ref Key, attrs: list of ref Attr): ref Key
 {
 	if(debug)
 		sys->print("findkey %q\n", attrtext(attrs));
 	for(i := 0; i < len keys; i++)
-		if((k := keys[i]) != nil && matchattrs(k.attrs, k.secrets, attrs))
+		if((k := keys[i]) != nil && usable(k, attrs) && matchattrs(k.attrs, k.secrets, attrs))
 			return k;
 	return nil;
 }
@@ -1214,7 +1246,7 @@ findkeys(keys: array of ref Key, attrs: list of ref Attr): list of ref Key
 		sys->print("findkey %q\n", attrtext(attrs));
 	kl: list of ref Key;
 	for(i := 0; i < len keys; i++)
-		if((k := keys[i]) != nil && matchattrs(k.attrs, k.secrets, attrs))
+		if((k := keys[i]) != nil && usable(k, attrs) && matchattrs(k.attrs, k.secrets, attrs))
 			kl = k :: kl;
 	return reverse(kl);
 }

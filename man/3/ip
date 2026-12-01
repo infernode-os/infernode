@@ -205,7 +205,8 @@ to
 .I n
 (default: 255).
 .PP
-Port numbers must be in the range 1 to 32767.
+Port numbers are in the range 0 to 65535;
+0 asks for a port to be assigned.
 .PP
 Several read-only files report the status of a
 connection.

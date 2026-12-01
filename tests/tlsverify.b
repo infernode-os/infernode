@@ -31,10 +31,13 @@ TlsVerify: module
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
-	if(len args != 4) {
-		sys->print("usage: tlsverify label addr servername\n");
+	# rsakex: offer TLS 1.2's RSA key exchange too, which the default
+	# config does not, for a server that has nothing else
+	if(len args != 4 && !(len args == 5 && hd tl tl tl tl args == "rsakex")) {
+		sys->print("usage: tlsverify label addr servername [rsakex]\n");
 		return;
 	}
+	rsakex := len args == 5;
 	label := hd tl args;
 	addr := hd tl tl args;
 	name := hd tl tl tl args;
@@ -50,6 +53,8 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	config := tls->defaultconfig();
 	config.servername = name;
+	if(rsakex)
+		config.suites = TLS->TLS_RSA_WITH_AES_128_GCM_SHA256 :: config.suites;
 	{
 		(tc, err) := tls->client(c.dfd, config);
 		if(tc == nil)

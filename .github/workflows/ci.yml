@@ -94,7 +94,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev valgrind
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -318,6 +318,16 @@ jobs:
         chmod +x tests/host/release_scrub_test.sh
         ROOT=. bash tests/host/release_scrub_test.sh
 
+    - name: Check CNSA mode is one policy for TLS
+      run: |
+        # httpd(8) and the TLS client in two emulators, in and out of CNSA
+        # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
+        # default ones on it with no setting, a P-256 server refused and
+        # taken once named in CNSATLSEXEMPT, the machine's switch held
+        # after NEWENV.  CNSAMODE once left TLS classical.
+        chmod +x tests/host/tls_cnsa_policy_test.sh
+        ROOT=. bash tests/host/tls_cnsa_policy_test.sh
+
     - name: Check the tree's icons
       run: |
         # icons/ holds icon(2)'s glyphs (icons/ui), Tk's cursors and the
@@ -327,13 +337,21 @@ jobs:
         # naming it).
         ROOT=. sh tests/host/icons_test.sh
 
+    - name: Check the catalogue of pieces against the manual
+      run: |
+        # docs/PIECES.md and docs/DESIGN-PRINCIPLES.md name manual pages
+        # as name(n); each must exist, every page must have a NAME
+        # section, and a command the catalogue says has no page must
+        # still have none (tools/whatis prints the list).
+        ROOT=. sh tests/host/pieces_test.sh
+
     - name: Check what goes on a Raspberry Pi card image
       run: |
         # tools/mkpiimage.sh, which makes the release's card images: each
         # board's firmware, config.txt and kernel, the built dis/, and of
         # lib/ fonts/ icons/ only what git tracks; read back by the test's
         # own FAT32 reader, and by fsck.fat.
-        sudo apt-get install -y dosfstools
+        sudo apt-get -o Acquire::Retries=5 install -y dosfstools
         ROOT=. bash tests/host/piimage_test.sh
         # the Raspberry Pi Imager entry each release attaches: the release's
         # files' sizes and hashes, the reviewed wording, mismatches refused
@@ -769,6 +787,12 @@ jobs:
         # A module of fewer than 128 instructions is compiled: the amd64
         # JIT refused them, so they ran interpreted under -c1.
         ROOT=. sh tests/host/jit_small_test.sh
+        # A recursion gives up the VM: the arm64 and riscv64 JITs checked
+        # the time slice only at backward jumps, so fib kept it.
+        ROOT=. sh tests/host/jit_callresched_test.sh
+        # A shift by its width or more agrees across the interpreter and
+        # the JITs: the count mod 64 (byte and big shifts were undefined C).
+        ROOT=. sh tests/host/shift_count_test.sh
 
     - name: Run system call fuzzing (fixed seeds)
       run: |
@@ -828,7 +852,7 @@ jobs:
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
               llmsrv_flush_test llmsrv_models_stall_test location_test sdrfs_test
               sdr_demod_test
-              timesync_test mail9p_imap_test network_capability_test pathmanage_test
+              timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
               statcheck_bounds_test tools9p_env_isolation_test
               ecc_test secp256k1_test rwlock_test tls_matrix_test
@@ -851,11 +875,11 @@ jobs:
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test
-              export_limits_test devip_conv_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test tk_nomem_test link_digest_test
+              export_limits_test devip_conv_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
-              listen_announce_test listen_plain_test listen_rate_fairness_test mail9p_test
+              listen_announce_test listen_plain_test listen_rate_fairness_test net_import_test mail9p_test
               modifier_mouse_emulation_test mount_clone_walk_test
               nsaudit_metadata_test nosystemkeyboard_test prof_test profile_legacykey_test
               refadt_zero_test sdl3_keyboard_test
@@ -877,6 +901,7 @@ jobs:
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
+              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test
     permissions:
       contents: read
     env:
@@ -886,7 +911,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1003,7 +1028,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get update && sudo apt-get install -y \
+        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1235,7 +1260,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test; do
+        for t in wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -1290,7 +1315,7 @@ jobs:
         # FFmpeg 6.1, as the crate is pinned to.  ffmpeg-next's default
         # features link libavdevice, libavfilter and libswresample too;
         # libavdevice-dev brings the other two.
-        sudo apt-get install -y clang ffmpeg libavcodec-dev libavformat-dev \
+        sudo apt-get -o Acquire::Retries=5 install -y clang ffmpeg libavcodec-dev libavformat-dev \
           libavutil-dev libswscale-dev libavdevice-dev
         # no --locked: Cargo.lock is ignored (tools/vdec/.gitignore);
         # Cargo.toml pins ffmpeg-next to 6.1
@@ -1364,7 +1389,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev valgrind
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1487,6 +1512,12 @@ jobs:
         ROOT=. sh tests/host/jit_bounds_test.sh
         ROOT=. sh tests/host/utf21_test.sh
         ROOT=. sh tests/host/jit_small_test.sh
+        # A recursion gives up the VM: the arm64 and riscv64 JITs checked
+        # the time slice only at backward jumps, so fib kept it.
+        ROOT=. sh tests/host/jit_callresched_test.sh
+        # A shift by its width or more agrees across the interpreter and
+        # the JITs: the count mod 64 (byte and big shifts were undefined C).
+        ROOT=. sh tests/host/shift_count_test.sh
 
     - name: Run ML-DSA decompose test
       run: |
@@ -1577,7 +1608,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get update && sudo apt-get install -y \
+        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1779,8 +1810,8 @@ jobs:
 
     - name: Install the cross compiler and qemu-user
       run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
 
     # The host's mk and limbo drive the cross build; dis/ is portable
     # bytecode, built once by the host.
@@ -2129,6 +2160,12 @@ jobs:
         ROOT=. sh tests/host/jit_bounds_test.sh
         ROOT=. sh tests/host/utf21_test.sh
         ROOT=. sh tests/host/jit_small_test.sh
+        # A recursion gives up the VM: the arm64 and riscv64 JITs checked
+        # the time slice only at backward jumps, so fib kept it.
+        ROOT=. sh tests/host/jit_callresched_test.sh
+        # A shift by its width or more agrees across the interpreter and
+        # the JITs: the count mod 64 (byte and big shifts were undefined C).
+        ROOT=. sh tests/host/shift_count_test.sh
 
     - name: Run ML-DSA decompose test
       if: matrix.gui != 'osk'
@@ -2224,7 +2261,7 @@ jobs:
         # As the Linux GUI job's wm and osk parts; wm_cursor_test and
         # lucifer_cursor_test need LD_PRELOAD and skip here (77).
         case $GUI in
-        wm)	tests="wm_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test" ;;
         esac
         failed=

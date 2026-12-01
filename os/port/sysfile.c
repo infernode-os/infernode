@@ -147,19 +147,6 @@ kchanio(void *vc, void *buf, int n, int mode)
 	return r;
 }
 
-int
-openmode(ulong o)
-{
-	if(o >= (OTRUNC|OCEXEC|ORCLOSE|OEXEC))
-		error(Ebadarg);
-	o &= ~(OTRUNC|OCEXEC|ORCLOSE);
-	if(o > OEXEC)
-		error(Ebadarg);
-	if(o == OEXEC)
-		return OREAD;
-	return o;
-}
-
 void
 fdclose(Fgrp *f, int fd)
 {
@@ -915,33 +902,6 @@ kseek(int fd, vlong off, int whence)
 	cclose(c);
 	poperror();
 	return off;
-}
-
-void
-validstat(uchar *s, int n)
-{
-	int m;
-	char buf[64];
-
-	if(n < 0 || statcheckbuf(s, n) != n)
-		error(Ebadstat);
-	/* verify that name entry is acceptable */
-	s += STATFIXLEN - 4*BIT16SZ;	/* location of first string */
-	/*
-	 * s now points at count for first string.
-	 * if it's too long, let the server decide; this is
-	 * only for his protection anyway. otherwise
-	 * we'd have to allocate and waserror.
-	 */
-	m = GBIT16(s);
-	s += BIT16SZ;
-	if(m+1 > sizeof buf)
-		return;
-	memmove(buf, s, m);
-	buf[m] = '\0';
-	/* name could be '/' */
-	if(strcmp(buf, "/") != 0)
-		validname(buf, 0);
 }
 
 int

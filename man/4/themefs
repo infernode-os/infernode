@@ -1,0 +1,88 @@
+.TH THEMEFS 4
+.SH NAME
+themefs \- the colour theme's name as a file to write and a file to wait on
+.SH SYNOPSIS
+.B themefs
+.SH DESCRIPTION
+The directory
+.B /lib/lucifer/theme
+holds a file for each colour theme
+.RB ( brimstone ,
+.BR halo ,
+and so on: lines of
+.IB "key rrggbb" \fR)
+and a file
+.B current
+naming the one in use.
+.I Themefs
+mounts two served files before that directory, so that a change of theme
+reaches every program at once and none of them polls.
+The themes' own files stay the directory's.
+It takes no arguments, mounts in its caller's name space and returns;
+the server runs on until the mount goes.
+The login profile runs it once a session, after the user's theme
+directory is bound over
+.BR /lib/lucifer/theme .
+.TF current
+.PD
+.TP
+.B current
+Read, the name of the theme in use and a newline.
+Written, a name: it must be a file of the directory, and not a path,
+.BR current ,
+.BR event ,
+or a name that begins with a dot or holds a blank.
+Blanks and newlines at its ends are dropped.
+The name is also written into the directory's own
+.BR current ,
+which is where the next session finds it.
+.TP
+.B event
+A read waits for the next write of
+.B current
+that changes the name, and gives the new name and a newline, at any
+offset.
+Each open has the change it has not read yet, the latest only: a slow
+reader misses the names between, never the last.
+A write of the name already in use wakes nobody.
+.PP
+Any program that can write
+.B current
+switches the theme of every program watching; there is no other
+control.
+.I Themefs
+dials nothing and runs nothing.
+.PP
+If
+.B event
+is already there,
+.I themefs
+does nothing and succeeds.
+.SH EXAMPLES
+Watch the theme change, then change it:
+.IP
+.EX
+themefs
+cat /lib/lucifer/theme/event &
+echo halo > /lib/lucifer/theme/current
+cat /lib/lucifer/theme/current
+.EE
+.SH SOURCE
+.B /appl/cmd/themefs.b
+.br
+.B /appl/lib/lucitheme.b
+.SH DIAGNOSTICS
+A write of
+.B current
+fails with
+.B "invalid theme name"
+or
+.BI "no theme " name \fR.
+A refused write ends the shell that made the redirection; make it in a
+shell of its own.
+.SH BUGS
+The files are served with the owner
+.BR theme ,
+whoever started the server;
+.B current
+is mode 666.

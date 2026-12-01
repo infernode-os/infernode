@@ -368,9 +368,9 @@ auth/createsignerkey -a mldsa65 signer_name
 auth/createsignerkey -a mldsa87 signer_name
 ```
 
-TLS hybrid key exchange is automatic — clients advertise X25519MLKEM768 first with X25519 fallback.
-`/env/cnsatls` (the host `CNSATLS`) makes the client offer SecP384r1MLKEM1024
-alone instead; see "CNSA 2.0 strict mode" below.
+TLS hybrid key exchange is automatic: clients offer SecP384r1MLKEM1024 first,
+then X25519MLKEM768, with X25519 as the fallback. In CNSA mode they offer
+SecP384r1MLKEM1024 alone; see "CNSA 2.0 strict mode" below and section 12.
 
 #### Testing
 
@@ -521,11 +521,9 @@ record the choice in the certificate's `ha` field, which verifiers re-hash
 from. `tests/cnsa_nodepair_test.sh` runs two CNSA-mode nodes through the
 handshake with ML-DSA-87 certificates.
 
-`CNSAMODE` does not touch TLS. CNSA-strict TLS (SecP384r1MLKEM1024 only,
-TLS 1.3, `TLS_AES_256_GCM_SHA384`) is the host `CNSATLS`, reflected into
-`/env/cnsatls`. Public servers do not offer that group, so it suits only a
-network whose TLS servers are all its own; a node CNSA-strict to its peers
-keeps the web, over X25519MLKEM768 where the server has it.
+`CNSAMODE` governs TLS too: it is one mode (section 12). Until November 2026
+it did not, and a CNSA node spoke classical TLS to anyone, other InferNode
+servers included.
 
 **Files modified:**
 - `libinterp/keyring.c` — `Keyring_auth` hybrid handshake (ML-KEM exchange,
@@ -730,6 +728,72 @@ in CNSA mode one not yet moved is refused. See
 
 Tests: `tests/login_test.b`, `tests/host/login_test.sh`,
 `tests/signer_test.b`, `tests/passwd_test.b`.
+
+### 12. TLS under the one CNSA mode (November 2026)
+
+CNSA 2.0 covers every key establishment and signature, TLS's included.
+NSA's TLS profiles say so: RFC 9151 is the CNSA 1.0 profile, and the CNSA
+2.0 profile adds ML-KEM-1024 and ML-DSA-87. TLS was nonetheless a switch of
+its own (`CNSATLS`), apart from `CNSAMODE`, because public servers do not
+offer SecP384r1MLKEM1024 and a strict node would lose them. That left a
+node in CNSA mode speaking classical TLS to everyone, its own TLS server
+outside the mode altogether, and CNSA-strict clients unable to reach an
+InferNode server at all. Now:
+
+- **One switch.** TLS is CNSA-strict when the machine is in CNSA mode
+  (`Keyring->cnsamode`, a new builtin over the C switch the native
+  handshake reads: the host's `CNSAMODE`, a board's `cnsamode` card file),
+  or `/env/cnsamode` or `/env/cnsatls` says so. The builtin holds in a
+  program that has made an environment of its own (`NEWENV`, as httpd's
+  confinement does), and nothing a program does turns it off. `login(2)`'s
+  `cnsamode` asks it too, so every program that asks login has the same
+  answer.
+- **Client and server alike.** In the mode the client offers, and the
+  server serves, SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384`
+  alone; certificates are held to CNSA's algorithms (RFC 9151 section 5:
+  ECDSA P-384 or RSA of 3072 bits or more, SHA-384 or SHA-512) on every
+  signature and key of the path (`X509->Usage_CNSA`) and in the
+  CertificateVerify, client certificates included. The server signs with
+  P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged nonces, checked
+  constant time by `tests/host/ecc_test.sh`), and a server in the mode with
+  a P-256 key does not start.
+- **Exceptions are named destinations.** A CNSA node reaches a public
+  server only if it is named in `/env/cnsatlsexempt` (the host's
+  `CNSATLSEXEMPT`, a board's `cnsatlsexempt` card file): host names and
+  `*.domain`s. A connection to an exception is made as one outside the mode
+  is. A server takes no exceptions; a program in an environment of its own
+  has none.
+- **Safer defaults outside the mode.** The client offers SecP384r1MLKEM1024
+  first, with its share, then X25519MLKEM768 and X25519, and the server
+  prefers them in that order: two InferNode machines agree on CNSA 2.0's key
+  exchange with no setting. TLS 1.2's RSA key exchange (`TLS_RSA_*`), which
+  has no forward secrecy, is no longer offered by `defaultconfig`; a program
+  that must reach such a server names the suite.
+
+What it costs: the ClientHello is 1665 bytes larger (a P-384 point and an
+ML-KEM-1024 key) and the client makes a P-384 and an ML-KEM-1024 key per
+handshake, about a millisecond. What it does not do: no CA issues ML-DSA
+certificates, so the mode's certificates are CNSA 1.0's (P-384, RSA-3072).
+The key exchange is post-quantum; the server's authentication is not.
+
+| Where | Before | After |
+|---|---|---|
+| CNSA node, TLS client | classical X25519 to anyone unless `CNSATLS` | CNSA-strict; public servers only if named |
+| InferNode TLS server | X25519MLKEM768, X25519, P-256; any suite; P-256 key | SecP384r1MLKEM1024 first; in the mode it alone, AES-256, P-384 key |
+| Certificates in the mode | RSA-2048, P-256, SHA-256 taken | P-384 or RSA-3072+, SHA-384/512 |
+| Two default InferNodes | X25519MLKEM768 | SecP384r1MLKEM1024 |
+| TLS 1.2 RSA key exchange | offered by default | not offered |
+
+Files: `appl/lib/crypt/tls.b`, `appl/lib/crypt/x509.b`, `module/tls.m`,
+`module/x509.m`, `module/keyring.m`, `libinterp/keyring.c`, `libsec/ecc.c`,
+`appl/lib/login.b`, `appl/svc/httpd/httpd.b`, `emu/port/main.c`,
+`os/init/osinit.b`; `man/2/tls` is the manual. Tests: `tests/tls_hrr_test.b`
+(the Policy cases: what the client offers by each switch and exception),
+`tests/tls_server_test.b` (P384, CNSAMode, CNSAChains),
+`tests/host/tls_cnsa_policy_test.sh` (two emulators, httpd and client, in
+and out of the mode), `tests/tls_cnsa_hybrid_test.sh` (OpenSSL 3.5+),
+`tests/host/tls_matrix_test.sh` (RSA key exchange refused),
+`tests/host/ecc_test.sh` (P-384 signing).
 
 ## Security Properties (Updated)
 

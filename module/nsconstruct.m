@@ -28,6 +28,9 @@ NsConstruct: module {
 	# MCP provider configuration (for mc9p integration)
 	MCProvider: adt {
 		name:     string;          # Provider name ("http", "fs", "search")
+		# NOT ENFORCED: restrictns reads only whether mcproviders is
+		# non-empty (and then grants all of /mnt/mcp).  Grant a path,
+		# /mnt/mcp/<server>, to narrow to one provider.
 		domains:  list of string;  # Domains to grant within provider
 		netgrant: int;             # 1 = provider has /net access
 	};

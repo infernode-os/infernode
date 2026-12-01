@@ -1946,6 +1946,13 @@ freeallsubfonts(Display *d)
 				free(c->name);
 				sf = c->u.sf;
 				if(--sf->ref==0){
+					/*
+					 * allocsubfont's copy of its name, which nothing
+					 * freed: every display closed lost one for each of
+					 * its subfonts (a Pi Zero 2 W, 203 an hour to
+					 * drawbench, which opens a display each run)
+					 */
+					free(sf->name);
 					free(sf->info);
 					locked = lockdisplay(c->display);
 					freeimage(sf->bits);
@@ -2597,6 +2604,55 @@ startrefresh(Display *disp)
 	USED(disp);
 }
 
+/*
+ * A local display's write goes out from a copy.
+ *
+ * lockdisplay keeps a drawing Prog's requests together, and every caller
+ * in Draw and Tk takes it; but not every Prog that fills a local
+ * display's buffer does, because before the VM was let go for the write
+ * none had to (the VM was the buffer's lock). CI found two that don't:
+ * editor_capability_test aborted in bufimage's owner check on Linux amd64,
+ * and on Windows imgload_test's buffer was written while it was being sent
+ * (a garbage rectangle, then the heap's free list broken). Writing a copy
+ * makes such a Prog harmless: the buffer is only ever read and emptied
+ * under the VM, and devdraw is sent what was taken.
+ *
+ * flushq keeps it to one write at a time, each batch taken under the VM
+ * and sent before the next is taken, so devdraw sees requests in the order
+ * they were made. It is taken before the buffer is looked at: another
+ * Prog's flush may have taken this one's requests and still be writing
+ * them, and an empty buffer is not a flushed one until it is done.
+ * unloadimage, which writes a request and then reads its answer, holds
+ * flushq and the VM throughout (holdvm).
+ */
+static int
+localflush(Display *d)
+{
+	int m, n;
+	char err[ERRMAX];
+
+	libqlock(d->flushq);
+	n = d->bufp-d->buf;
+	if(n <= 0){
+		libqunlock(d->flushq);
+		return 1;
+	}
+	memmove(d->flushbuf, d->buf, n);
+	d->bufp = d->buf;
+	release();
+	m = kchanio(d->datachan, d->flushbuf, n, OWRITE);
+	if(m != n)
+		kgerrstr(err, sizeof err);
+	acquire();
+	libqunlock(d->flushq);
+	if(m != n){
+		if(_drawdebug || strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0)
+			print("flushimage fail: (%d not %d) d=%lux: %s\n", m, n, (ulong)d, err);
+		return -1;
+	}
+	return 1;
+}
+
 static
 int
 doflush(Display *d)
@@ -2605,14 +2661,21 @@ doflush(Display *d)
 	char err[ERRMAX];
 	uchar *tp;
 
+	if(d->local && !d->holdvm)
+		return localflush(d);
+
 	n = d->bufp-d->buf;
 	if(n <= 0)
 		return 1;
 
-	if(d->local == 0)
+	/*
+	 * a remote display's buffer is kept by its lock; a local one's, written
+	 * here only for unloadimage (holdvm), is written with the VM held
+	 */
+	if(!d->holdvm)
 		release();
 	if((m = kchanio(d->datachan, d->buf, n, OWRITE)) != n){
-		if(d->local == 0)
+		if(!d->holdvm)
 			acquire();
 		kgerrstr(err, sizeof err);
 		if(_drawdebug || strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0){
@@ -2629,7 +2692,7 @@ doflush(Display *d)
 		return -1;
 	}
 	d->bufp = d->buf;
-	if(d->local == 0)
+	if(!d->holdvm)
 		acquire();
 	return 1;
 }
@@ -2727,7 +2790,12 @@ bufimage(Display *d, int n)
 		kwerrstr("bad count in bufimage");
 		return 0;
 	}
-	if(d->bufp+n > d->buf+Displaybufsize){
+	/*
+	 * a loop, not a test: a local flush lets the VM go while it writes,
+	 * and other Progs may fill the buffer again before this one has it back.
+	 * A remote display's filler must hold it; a local one's need not.
+	 */
+	while(d->bufp+n > d->buf+Displaybufsize){
 		if(d->local==0 && currun()!=libqlowner(d->qlock)) {
 			print("bufimage: %lux %lux\n", (ulong)libqlowner(d->qlock), (ulong)currun());
 			abort();

@@ -395,36 +395,6 @@ devwstat(Chan *c, uchar *dp, int n)
 	return 0;
 }
 
-int
-readstr(ulong off, char *buf, ulong n, char *str)
-{
-	int size;
-
-	size = strlen(str);
-	if(off >= size)
-		return 0;
-	if(off+n > size)
-		n = size-off;
-	memmove(buf, str+off, n);
-	return n;
-}
-
-int
-readnum(ulong off, char *buf, ulong n, ulong val, int size)
-{
-	char tmp[64];
-
-	if(size > 64) size = 64;
-
-	snprint(tmp, sizeof(tmp), "%*.0lud ", size, val);
-	if(off >= size)
-		return 0;
-	if(off+n > size)
-		n = size-off;
-	memmove(buf, tmp+off, n);
-	return n;
-}
-
 /*
  * check that the name in a wstat is plausible
  */

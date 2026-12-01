@@ -107,7 +107,9 @@ gateway is configured, but I can't reach it." Three ways to run it:
    `launchctl bootout gui/$(id -u)/com.nervsystems.claude-gate`.
 
 Config (env, read at start): `CLAUDE_GATE_HOST` / `CLAUDE_GATE_PORT`
-(default `127.0.0.1:11435`), `CLAUDE_GATE_MODEL` (default `sonnet`),
+(default `127.0.0.1:11435`; a non-loopback host is refused at start, since the
+gate has no authentication, unless `CLAUDE_GATE_ALLOW_REMOTE=1`, which logs a
+warning), `CLAUDE_GATE_MODEL` (default `sonnet`),
 `CLAUDE_GATE_HOLD_TIMEOUT` (seconds, default 1800), `CLAUDE_GATE_MOCK`,
 `CLAUDE_GATE_DEBUG`.
 

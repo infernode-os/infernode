@@ -237,7 +237,7 @@ vectors(const char *file)
 static void
 roundtrips(void)
 {
-	uchar da[48], db[48], s1[48], s2[48], sig[64], hash[32];
+	uchar da[48], db[48], s1[48], s2[48], sig[64], sig3[96], hash[32], h384[48];
 	ECpoint A, B;
 	ECpoint384 A3, B3;
 	int i;
@@ -253,6 +253,14 @@ roundtrips(void)
 		check(p256_ecdsa_verify(sig, &A, hash, 32) == 1, "p256 sign, then verify", "");
 		hash[31] ^= 1;
 		check(p256_ecdsa_verify(sig, &A, hash, 32) == 0, "p256 verify refuses another hash", "");
+		/* P-384 signing (TLS's CNSA mode): over SHA-384's 48 bytes */
+		genrandom(h384, sizeof h384);
+		check(p384_keygen(da, &A3) == 0 && p384_ecdsa_sign(sig3, da, h384, 48) == 0, "p384 sign", "");
+		check(p384_ecdsa_verify(sig3, &A3, h384, 48) == 1, "p384 sign, then verify", "");
+		h384[47] ^= 1;
+		check(p384_ecdsa_verify(sig3, &A3, h384, 48) == 0, "p384 verify refuses another hash", "");
+		h384[47] ^= 1;
+		check(p384_ecdsa_verify(sig3, &B3, h384, 48) == 0, "p384 verify refuses another key", "");
 	}
 }
 
@@ -302,6 +310,13 @@ badkeys(void)
 	memset(d, 0, sizeof d);
 	d[31] = 1;
 	check(p256_ecdsa_sign(sig, d, hash, 32) == 0, "P-256 signing with a key of 1", "");
+
+	memset(d, 0, sizeof d);
+	check(p384_ecdsa_sign(sig, d, hash, 32) != 0, "P-384 signing with a key of 0 refused", "");
+	ftobytes(d, P384.q.m, 6);
+	check(p384_ecdsa_sign(sig, d, hash, 32) != 0, "P-384 signing with a key of n refused", "");
+	d[47] ^= 1;	/* n is odd: n-1 */
+	check(p384_ecdsa_sign(sig, d, hash, 32) == 0, "P-384 signing with a key of n-1", "");
 }
 
 /*
@@ -460,6 +475,8 @@ ct(const char *what)
 		secretrng = 1;	/* the nonce, the new private key */
 		if(strcmp(what, "sign256") == 0)
 			p256_ecdsa_sign(sig, d, h, 32);
+		else if(strcmp(what, "sign384") == 0)
+			p384_ecdsa_sign(sig, d, h, 48);
 		else if(strcmp(what, "keygen256") == 0)
 			p256_keygen(s, &A);
 		else if(strcmp(what, "keygen384") == 0)

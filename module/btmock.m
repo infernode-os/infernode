@@ -57,6 +57,16 @@ Btmock: module
 		lekeys:	list of (string, array of byte);	# LTKs given out, by address, for the next encryption
 		keys:	list of (string, array of byte);	# link keys issued, by address
 		pairings:	int;		# how many pairings completed
+		# LE peripherals as real ones behave, which the host must cope with:
+		asks:	list of string;		# devices that, once connected, ask the central an ATT
+						# request (Read By Type, 0x2AA6) and hang up if it is
+						# not answered within askticks, as ATT's 30 s allows
+		askticks:	int;
+		asking:	list of (int, int);	# (handle, ticks left) of requests unanswered
+		answered:	int;		# how many such requests the host answered
+		wakes:	list of (string, int);	# devices asleep for so many ticks after each
+						# LE Create Connection, as a mouse is until moved
+		sleeping:	list of (ref Peer, int);	# connections waiting for their device to wake
 
 		new:	fn(addr: string): ref Ctlr;
 		feed:	fn(c: self ref Ctlr, b: array of byte): array of byte;

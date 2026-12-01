@@ -79,7 +79,8 @@ doc(): string
 		"  wallet pay stripe-acct 500 'Payment for service'     Stripe: $5.00\n\n" +
 		"Account types:\n" +
 		"  eth/ethereum  — Ethereum/Base crypto wallet (secp256k1)\n" +
-		"  stripe/fiat   — Stripe fiat payments (requires API key in factotum)\n\n" +
+		"  stripe/fiat   — Stripe fiat payments: charges the account's saved\n" +
+		"                  card (its secret is sk_...:cus_...:pm_...)\n\n" +
 		"Notes:\n" +
 		"  - Amounts must be plain integers in base units: wei for ETH\n" +
 		"    (1 ETH = 10^18 wei), 1 USDC = 1000000, cents for Stripe\n" +

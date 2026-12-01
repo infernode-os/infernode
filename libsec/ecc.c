@@ -892,6 +892,12 @@ p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub)
 }
 
 int
+p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen)
+{
+	return ecdsasign(&P384, sig, priv, hash, hashlen);
+}
+
+int
 p384_ecdsa_verify(uchar sig[96], ECpoint384 *pub, uchar *hash, int hashlen)
 {
 	return ecdsaverify(&P384, sig, pub->x, pub->y, hash, hashlen);

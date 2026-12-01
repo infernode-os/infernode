@@ -199,10 +199,19 @@ Pending: adt {
 	rc:	Sys->Rread;
 };
 
+#
+# Ticks keep to the clock: a sleep can last longer than asked (Windows'
+# timer is coarse), and ticks counted from the end of the last one
+# drifted a peer's 14.8 s wake past bt9p's 15 s dial.
+#
 ticker(c: chan of int, ms: int)
 {
+	t := sys->millisec();
 	for(;;){
-		sys->sleep(ms);
+		t += ms;
+		d := t - sys->millisec();
+		if(d > 0)
+			sys->sleep(d);
 		c <-= 1;
 	}
 }

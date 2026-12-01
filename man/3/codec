@@ -68,6 +68,9 @@ Reading
 gives the stream, H.264 in Annex B form: each unit after a start code,
 the parameter sets before each key frame, so a reader that joins at a
 key frame can decode from it.
+A read gives at most one picture's stream: with a buffer large enough,
+each read is one frame's picture, however many are waiting; with a
+smaller one, the rest of the picture comes with the next read.
 .TP
 .BI "decode h264 " "w h " \fR[\fPaligned\fR]
 The stream written to
@@ -78,7 +81,7 @@ gives the pictures as I420 frames of
 .I w
 by
 .I h
-bytes, one after another.
+pixels, one after another, a read giving at most one.
 The stream is taken an access unit at a time, and one is known to be
 whole when the next begins;
 .B aligned

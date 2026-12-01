@@ -11,9 +11,11 @@
  *				  eof		flush, then data's reader reads
  *						to its end and is told it
  *	#Ψ/codec/n/data		encode: I420 frames written, in any number of
- *				writes; read: the stream, Annex B
+ *				writes; read: the stream, Annex B, a read
+ *				giving at most one picture's
  *				decode: the stream written, in any pieces;
- *				read: I420 frames, w*h*3/2 bytes each
+ *				read: I420 frames, w*h*3/2 bytes each, a read
+ *				giving at most one
  *	#Ψ/codec/n/status	the settings and counts
  *
  * The stream is split into access units here (Annex B's start codes, a
@@ -86,16 +88,29 @@ framesize(Conv *c)
 	return (long)c->w*c->h + 2L*(c->w/2)*(c->h/2);
 }
 
-/* the bridge's output, from any thread */
+Block*	iallocb(int);	/* qio.c's: no proc needed, so a bridge's thread may call it */
+
+/*
+ * The bridge's output, from any thread: one picture's stream, or one
+ * frame, as one block, so a read of data gives at most one
+ */
 static void
 convout(void *arg, const unsigned char *p, int n)
 {
 	Conv *c;
+	Block *b;
 
 	c = arg;
 	if(c->out == nil || n <= 0)
 		return;
-	if(qiwrite(c->out, (void*)p, n) != n){
+	b = iallocb(n);
+	if(b == nil){
+		c->drops++;
+		return;
+	}
+	memmove(b->wp, p, n);
+	b->wp += n;
+	if(qpass(c->out, b) < 0){
 		c->drops++;
 		return;
 	}
@@ -300,6 +315,7 @@ codecread(Chan *c, void *va, long n, vlong off)
 	Conv *cv;
 	char buf[512], *p, *e;	/* Flawfinder: ignore — written by seprint and codecbridge_offers bounded by its end */
 	long r;
+	Block *b;
 
 	if(c->qid.type & QTDIR)
 		return devdirread(c, va, n, nil, 0, gen);
@@ -328,8 +344,13 @@ codecread(Chan *c, void *va, long n, vlong off)
 		cv = &convs[QCONV(c->qid.path)];
 		if(cv->out == nil)
 			error("codec: not started: write encode or decode to ctl");
-		r = qread(cv->out, va, n);
+		b = qbread(cv->out, n);	/* at most one picture or frame; the rest of one left for the next read */
 		Wakeup(&cv->room);
+		if(b == nil)
+			return 0;
+		r = BLEN(b);
+		memmove(va, b->rp, r);
+		freeb(b);
 		return r;
 	}
 	error(Egreg);

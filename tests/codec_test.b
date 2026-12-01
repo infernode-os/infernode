@@ -347,7 +347,8 @@ writeunits(c: ref Conv, us: list of array of byte, done: chan of int)
 	done <-= 1;
 }
 
-# each frame's stream is out before the next frame is written
+# each frame's stream is out before the next frame is written; a read
+# gives one picture's, however many are queued
 testOneByOne(t: ref T)
 {
 	if(frames == nil)
@@ -370,6 +371,14 @@ testOneByOne(t: ref T)
 		t.assert(slices(buf[0:n]) == 1, sys->sprint("frame %d: its own picture, one slice (%d)", i, slices(buf[0:n])));
 	}
 	t.log(sys->sprint("a frame written to its stream read: at most %d ms", worst));
+	# two frames written before a read: a read still gives one picture
+	for(i = 10; i < 12; i++)
+		sys->write(c.data, frames[i], len frames[i]);
+	sys->sleep(200);
+	for(i = 10; i < 12; i++){
+		n := sys->read(c.data, buf, len buf);
+		t.assert(n > 0 && slices(buf[0:n]) == 1, sys->sprint("with two queued, a read gives one picture (%d)", slices(buf[0:n])));
+	}
 }
 
 slices(b: array of byte): int

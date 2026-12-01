@@ -47,6 +47,8 @@
 	<!-- #o, the phone's location for gpsfs(4) (emu/iOS/locationbridge.m).
 	     Asked for the first time something reads #o/nmea; updates run only
 	     while something does. iOS shows this string in the prompt. -->
+	<key>NSCameraUsageDescription</key>
+	<string>InferNode reads a camera while a program you run asks for it, such as a viewer or a detector you have given its feed.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>InferNode reads the barometer for pressure altitude, and the phone's motion, when a program asks for them.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

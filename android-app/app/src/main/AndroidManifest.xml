@@ -63,6 +63,9 @@
       reads #o/nmea. Coarse alone (the user's choice on Android 12+)
       still works, less precisely.
     -->
+    <!-- #Λ, video(3): a camera, while a program reads its stream -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-feature android:name="android.hardware.location" android:required="false" />

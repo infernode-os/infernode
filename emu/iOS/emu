@@ -26,6 +26,7 @@ dev
 	phone	phonebridge
 	location	locationbridge
 	sensor	sensorbridge
+	video	videobridge
 
 lib
 	interp

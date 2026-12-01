@@ -79,6 +79,8 @@ SYSLIBS=\
 	-framework LocalAuthentication\
 	-framework Security\
 	-framework AVFoundation\
+	-framework CoreMedia\
+	-framework CoreVideo\
 	-framework AudioToolbox\
 	-framework CoreAudio\
 

@@ -127,6 +127,7 @@ class InfernodeSDLActivity : SDLActivity() {
         InfernodeLocationBridge.attach(this)
         InfernodeBiometric.attach(this)
         InfernodeSensorBridge.attach(this)
+        InfernodeVideoBridge.attach(this)
         super.onCreate(savedInstanceState)
 
         // Runtime permissions (mic, call, SMS) must be requested *after*
@@ -226,6 +227,9 @@ class InfernodeSDLActivity : SDLActivity() {
      *     phone's location for gpsfs(4), through InfernodeLocationBridge.
      *     Updates run only while something reads #o/nmea.
      *
+     *   * CAMERA — #Λ: a camera as a live stream (video(3)), through
+     *     InfernodeVideoBridge. It runs only while something reads it.
+     *
      * Android collapses consecutive prompts within a group, so the user
      * sees one dialog per group, not one per permission.
      */
@@ -238,6 +242,7 @@ class InfernodeSDLActivity : SDLActivity() {
             Manifest.permission.READ_SMS,
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.CAMERA,
         )
         val missing = wanted.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED

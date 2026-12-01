@@ -86,6 +86,24 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 
 ## Results
 
+### 2026-12-01, Galaxy A55 (Android 17), dev build `io.infernode.dev` from `claude/pensive-franklin-p0c54m` at e2fee3578
+
+- 1.1 durable `/usr`: the profile's overlay made in `filesDir/home/.infernode/usr`;
+  the secstore account (`usr/inferno/secstore/<user>/PAK`) there; an app update
+  (`adb install -r`) kept it and the same password unlocked it.
+- 1.2 logon: first run made the account; each launch since asks for it;
+  "logged in — secstore keys are in factotum".
+- 1.3 CNSA: a chat message with an Anthropic key (a dummy) made llmsrv reach
+  `api.anthropic.com`; the question opened in the Workspace (its own tab, the
+  zone opened), Allow tapped, the same message reached the API (its 401 for
+  the dummy key), the question gone.
+- Seen: at the login screen the first key typed after the field is tapped is
+  lost (7 dots for 8 keys, every time; the chat field keeps it). Not yet
+  known whether a real keyboard does the same.
+- Seen: launched while the phone lay on its side, the login screen drew in a
+  portrait strip with no field; upright it is right.
+
+
 | Step | iPhone 17 Pro | Galaxy A55 | Notes |
 |-|-|-|-|
 | 1 hotspot, Zero 2 W | | | |

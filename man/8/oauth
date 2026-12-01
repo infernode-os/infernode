@@ -1,0 +1,127 @@
+.TH OAUTH 8
+.SH NAME
+oauth \- sign in to a service with OAuth 2.0
+.SH SYNOPSIS
+.B auth/oauth
+[
+.B -dnv
+] [
+.B -u
+.I user
+] [
+.B -c
+.I client_id
+] [
+.B -s
+.I client_secret
+] [
+.B -p
+.I port
+] [
+.B -f
+.I ctlfile
+]
+.I connector
+.SH DESCRIPTION
+.I Oauth
+signs in to a service and puts what it gave in
+.IR factotum (4):
+a
+.B proto=oauth
+key for each service the connector names, holding the refresh token.
+From then on
+.I factotum
+gives services a current access token, and nobody signs in again
+until the service ends the grant.
+.PP
+The connector is a manifest,
+.BI /lib/connectors/ connector\fR,
+or the user's own,
+.BI $home/lib/connectors/ connector\fR,
+which is read first.
+Its lines are a word and its value:
+.TP
+.BI authorize " url"
+where the user signs in
+.TP
+.BI token " url"
+the token endpoint
+.TP
+.BI device " url"
+the device authorization endpoint, for
+.B -d
+.TP
+.BI scope " scopes"
+.TP
+.BI param " name value"
+a further parameter of the sign-in
+.RB ( "access_type offline" )
+.TP
+.BI client_id " id"
+.TP
+.BI client_secret " secret"
+the client registered with the service
+.TP
+.BI key " attributes"
+a key to make: its
+.B service
+and
+.BR dom ,
+not its protocol or a secret
+.TP
+.BI about " text"
+what to say when there is no client id: where to register one
+.PP
+The sign-in is the authorization code grant with PKCE (RFC 7636): the
+service's page is opened by the plumber, in a browser on this machine
+or the host, and the address printed; the page sends the browser back
+to a port on the loopback
+.RI ( port ,
+any by default), where
+.I oauth
+takes the code and checks the state it sent.
+.B -n
+only prints the address.
+.B -d
+is the device grant (RFC 8628): a code to type at an address, on any
+device, for a machine with no browser.
+.PP
+.B -u
+names the user (the address, for mail), which a key's
+.B user
+needs for IMAP and SMTP.
+.B -c
+and
+.B -s
+give the client in place of the manifest's.
+.B -f
+writes the keys elsewhere than
+.BR /mnt/factotum/ctl .
+.PP
+A service signs in only clients registered with it, and InferNode does
+not register one for you: the manifests say where to make your own.
+.SH EXAMPLES
+.EX
+auth/oauth -u me@gmail.com -c 1234.apps.googleusercontent.com -s GOCSPX-... gmail
+mail9p
+echo connect gmail imap.gmail.com > /mnt/mail/ctl
+.EE
+.PP
+A machine with no browser, signing in to Microsoft 365:
+.EX
+auth/oauth -d -u me@example.com -c 00000000-0000-0000-0000-000000000000 microsoft
+.EE
+.SH FILES
+.BI /lib/connectors/ connector
+.br
+.BI $home/lib/connectors/ connector
+.SH SOURCE
+.B /appl/cmd/auth/oauth.b
+.br
+.B /appl/lib/oauth.b
+.br
+.B /appl/cmd/auth/factotum/proto/oauth.b
+.SH SEE ALSO
+.IR oauth (2),
+.IR factotum (4),
+.IR mail9p (4)

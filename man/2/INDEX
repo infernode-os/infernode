@@ -237,6 +237,7 @@ relative names
 rooted names
 newns newns
 nmea nmea
+oauth oauth
 plumbmsg plumbmsg
 mailconn mailconn
 pop3 pop3

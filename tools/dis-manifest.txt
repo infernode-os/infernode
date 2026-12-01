@@ -73,12 +73,14 @@ dis/auth/keyfs.dis
 dis/auth/keysrv.dis
 dis/auth/logind.dis
 dis/auth/mkauthinfo.dis
+dis/auth/oauth.dis
 dis/auth/passwd.dis
 dis/auth/proto/btlink.dis
 dis/auth/proto/btltk.dis
 dis/auth/proto/dp9ik.dis
 dis/auth/proto/p9any.dis
 dis/auth/proto/btpin.dis
+dis/auth/proto/oauth.dis
 dis/auth/proto/pass.dis
 dis/auth/proto/sign.dis
 dis/auth/proto/wpapsk.dis
@@ -401,6 +403,7 @@ dis/lib/names.dis
 dis/lib/nametree.dis
 dis/lib/newns.dis
 dis/lib/nmea.dis
+dis/lib/oauth.dis
 dis/lib/osklayout.dis
 dis/lib/outlinefont.dis
 dis/lib/parseman.dis

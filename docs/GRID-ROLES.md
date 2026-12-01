@@ -255,6 +255,7 @@ link, the phone states it survives, and what is missing.
 | LLM and vision engines | apps | large; dependencies to decide |
 | USB gadget mode (Ethernet over the Zero's data port) | native kernel | large |
 | Rendezvous across NAT | server | large; a design of its own |
+| Sessions that survive the phone sleeping: sdg(2) made post-quantum, CNSA and certificate-keyed, or a reconnecting layer under 9P over TCP | sdg, or new | a decision first |
 | Remote factotum (the phone as a token for others) | factotum export | a decision first |
 | Remote Assistant (Lucia here, agent there) | Lucia | a design of its own |
 | A shared positions tree for a team | a file server | medium |
@@ -274,13 +275,32 @@ can be worked around, at a cost, and should be known.
    reply. A control loop whose safety depends on a reply arriving in
    time cannot be built across machines. By design: such loops stay on
    the machine with the pins (section 7's rule).
-2. **A session outliving its connection.** A mount is its connection:
-   when it drops, its fids, open files and the programs using them are
-   gone. Nothing in the tree reconnects underneath 9P (Plan 9's `aan`
-   did this for a cpu session; there is no Inferno equivalent here). Not
-   permanent: a reconnecting transport below 9P can be written, and is
-   what a phone that sleeps would want. Until then every phone role ends
-   when its connection does.
+2. **A session outliving its connection.** Over TCP, a mount is its
+   connection: when it drops, its fids, open files and the programs
+   using them are gone, and `cpu` sessions are TCP. Plan 9's `aan` is
+   not in the tree (it is named only as a word in 9export's handshake
+   and as unsupported in docs/9FRONT.md). **sdg(2) is the tree's answer
+   to this**, over datagrams: 9P one message per datagram under Noise
+   IKpsk2, each request retransmitted until answered and never run
+   twice, keepalives, a session that outlives outages, replies sent to
+   where the last authenticated packet came from (confirm that this
+   follows a phone from Wi-Fi to cellular), and sdgsrv(8) serving a
+   directory with it. For the phone, what it lacks:
+   - **Not post-quantum, and not CNSA**: X25519, ChaCha20-Poly1305,
+     SHA-256. Its pre-shared key keeps recorded traffic private against
+     a quantum attacker as long as the key stays secret (WireGuard's
+     argument), but the mode's algorithms are not CNSA's, so a CNSA node
+     would refuse it.
+   - **One commander per server**, by key files copied by hand, not
+     Keyring certificates from the grid's signer.
+   - **State lasts a minute** with no word from the server; a phone
+     locked longer loses its session, as over TCP.
+   - **It carries a mount, not a `cpu` session**: no remote desktop
+     over it yet.
+   So: not an exclusion. Either sdg grows a post-quantum, CNSA,
+   certificate-keyed handshake (a hybrid with ML-KEM, AES-256-GCM, the
+   grid's ML-DSA-87 certificates) and a longer life, or a reconnecting
+   layer is written under 9P over TCP. A decision, then work.
 3. **Offline work on shared files.** The grid's rule is one copy,
    mounted. There is no replication, caching with coherence, or merge
    of changes made apart. A phone that works offline and syncs later is
@@ -353,6 +373,7 @@ can be worked around, at a cost, and should be known.
 
 - A phone as a server to other machines: possible while in front, by
   dialling out (it can serve over a connection it made).
+- A session surviving a dropped link: sdg(2) does, today, for mounts (item 2 above).
 - The phone and the Pi on one cable: needs USB device mode in the
   native kernel, which is work, not a limit.
 - Across the internet: needs a rendezvous on a reachable server, which

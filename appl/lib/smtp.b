@@ -86,6 +86,17 @@ open(server : string): (int, string)
 
 authopen(user, password, server : string, mode: int): (int, string)
 {
+	return authopen1(user, password, server, mode, 0);
+}
+
+# The same signed in with an OAuth 2.0 access token: AUTH XOAUTH2
+authopenbearer(user, token, server : string, mode: int): (int, string)
+{
+	return authopen1(user, token, server, mode, 1);
+}
+
+authopen1(user, password, server : string, mode, bearer: int): (int, string)
+{
 	ierr := init();
 	if(ierr != nil)
 		return (-1, ierr);
@@ -143,6 +154,27 @@ authopen(user, password, server : string, mode: int): (int, string)
 	(ok, s) = cmd("EHLO "+domain, "EHLO", 250);
 	if(ok < 0)
 		return (-1, teardown(s));
+	if(bearer){
+		ir := base64->enc(array of byte ("user=" + user + "\u0001auth=Bearer " + password + "\u0001\u0001"));
+		c.deadline(iotime, 4*iotime);
+		if((werr := c.write(array of byte ("AUTH XOAUTH2 " + ir + "\r\n"))) != nil)
+			return (-1, teardown("AUTH send failed: " + werr));
+		(code, text, rerr) := reply();
+		if(rerr != nil)
+			return (-1, teardown("AUTH receive failed (" + rerr + ")"));
+		if(code == 334){
+			# the reason, base64; an empty line has the refusal come
+			why := "";
+			if(len text > 4 && (d := base64->dec(text[4:])) != nil)
+				why = " (" + redact(string d, password) + ")";
+			(nil, s) = cmd("", "AUTH XOAUTH2", 235);
+			return (-1, teardown(redact(s, password) + why));
+		}
+		if(code != 235)
+			return (-1, teardown(redact("AUTH XOAUTH2 refused: " + text, password)));
+		conn = 1;
+		return (1, nil);
+	}
 	(ok, s) = cmd("AUTH PLAIN", "AUTH", 334);
 	if(ok < 0)
 		return (-1, teardown(s));

@@ -144,6 +144,10 @@ currently supports the following protocols:
 .\" .B rsa
 .\" RSA public key decryption, used by SSH and TLS.
 .TP
+.B oauth
+OAuth 2.0 access tokens, refreshed by
+.IR factotum .
+.TP
 .B pass
 passwords in the clear.
 .\" .TP
@@ -847,6 +851,42 @@ asks nobody: done when a key names the host, and an error when none does.
 A key with no
 .BR server= ,
 or one that is not a host name, is refused when it is stored.
+.PP
+.B Oauth
+answers as
+.B pass
+does, with the key's
+.B user
+and an OAuth 2.0 access token in place of the password, so a service
+that asks for a password with
+.I getuserpasswd
+(see
+.IR factotum (2))
+and naming
+.B proto=oauth
+gets a token.
+The key holds the client
+.RB ( client_id ,
+and
+.B !client_secret
+if the client has one), the token endpoint
+.RB ( tokenurl ,
+https), the
+.BR !refresh_token ,
+and the current
+.B !access_token
+with when it
+.BR expires .
+A token within a minute of its end is refreshed before it is given, and
+what the server sends back replaces it, in this key and in every other
+holding the same refresh token (one sign-in makes a key for each
+service); the keys are then saved.
+No service sees the refresh token.
+A key with an
+.B !access_token
+and no refresh token (one that does not expire) is answered with it.
+.IR Oauth (8)
+signs in and makes these keys.
 .PP
 .B Wpapsk
 gives the passphrase of a wireless network to

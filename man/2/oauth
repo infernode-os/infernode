@@ -1,0 +1,81 @@
+.TH OAUTH 2
+.SH NAME
+oauth \- OAuth 2.0 for a client
+.SH SYNOPSIS
+.EX
+include "oauth.m";
+oauth := load OAuth OAuth->PATH;
+
+Client: adt { id, secret, tokenurl: string; };
+Token: adt {
+	access, refresh: string;
+	expires: int;
+	scope, kind: string;
+};
+Device: adt {
+	code, usercode, uri, uricomplete: string;
+	interval, expires: int;
+};
+
+init:        fn(): string;
+pkce:        fn(): (string, string);
+state:       fn(): string;
+authurl:     fn(authorize: string, c: ref Client, redirect, scope,
+                 state, challenge: string,
+                 extra: list of (string, string)): string;
+exchange:    fn(c: ref Client, code, verifier, redirect: string): (ref Token, string);
+refresh:     fn(c: ref Client, refreshtoken, scope: string): (ref Token, string);
+devicestart: fn(c: ref Client, deviceurl, scope: string): (ref Device, string);
+devicepoll:  fn(c: ref Client, d: ref Device): (ref Token, string);
+formencode:  fn(l: list of (string, string)): string;
+formdecode:  fn(s: string): list of (string, string);
+formval:     fn(l: list of (string, string), name: string): string;
+pctencode:   fn(s: string): string;
+.EE
+.SH DESCRIPTION
+.B OAuth
+has the pieces of an OAuth 2.0 client's sign-in and of a token's
+refresh.
+It keeps nothing:
+.IR factotum (4)
+keeps the tokens.
+.PP
+.B Pkce
+makes a PKCE verifier and its S256 challenge (RFC 7636), and
+.B state
+an unguessable state.
+.B Authurl
+is the authorization request's address for the code grant, its
+.B extra
+parameters after the rest.
+.B Exchange
+trades the code the redirect brought for tokens;
+.B refresh
+a refresh token for a new access token, and a new refresh token where
+the server rotates them.
+.B Devicestart
+and
+.B devicepoll
+are the device grant (RFC 8628): the second waits, at the interval the
+server says (longer when told to slow down), until the user approves,
+refuses, or the code expires.
+.PP
+A token's
+.B expires
+is seconds since the epoch, 0 when the server did not say.
+An error from the server (RFC 6749 5.2) is returned as its code, a
+colon and its description.
+Tokens are sent only to
+.B https
+addresses, or
+.B http
+on the loopback.
+.PP
+The form functions are
+.B application/x-www-form-urlencoded
+both ways.
+.SH SOURCE
+.B /appl/lib/oauth.b
+.SH SEE ALSO
+.IR oauth (8),
+.IR factotum (4)

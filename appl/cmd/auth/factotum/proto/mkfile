@@ -10,8 +10,10 @@ TARG=\
 	p9any.dis\
 	dp9ik.dis\
 	cnsaexempt.dis\
+	oauth.dis\
 
 SYSMODULES=\
+	oauth.m\
 	factotum.m\
 	keyring.m\
 	security.m\

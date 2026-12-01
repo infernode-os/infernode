@@ -16,6 +16,8 @@ Smtp : module
 	# clear, is refused.
 	PLAIN, IMPLICIT_TLS, STARTTLS: con iota;
 	authopen: fn(user, password, server : string, mode: int) : (int, string);
+	# the same signed in with an OAuth 2.0 access token (AUTH XOAUTH2)
+	authopenbearer: fn(user, token, server : string, mode: int) : (int, string);
 	# send mail - returns (status, error string)
 	# fromwho and each recipient is an address as okaddr has it, and is
 	# refused otherwise before anything is sent.  msg is the message's

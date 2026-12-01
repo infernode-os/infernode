@@ -429,6 +429,16 @@ emuinit(void *imod)
 			putenvq("emuwdir", wdir, 1);
 		free(wdir);
 	}
+	{
+		/* The durable home a host gives that the profile cannot ask
+		 * the host for: the phone apps have no os(1), so they name it
+		 * here (iOS's Application Support, Android's filesDir), and
+		 * lib/sh/profile makes /usr's overlay in it as on a desktop
+		 * (docs/PERSISTENCE.md). */
+		char *h = getenv("EMUHOME");	/* Flawfinder: ignore — the host app's own setting, copied by length (putenvq) */
+		if(h != nil && h[0] == '/')
+			putenvq("emuhome", h, 1);
+	}
 #ifdef _WIN32
 	{
 		extern void oshomeenv(void);	/* emu/Nt/os.c: $emuhomedrive, $emuhomepath */

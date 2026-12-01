@@ -319,6 +319,30 @@ main(int argc, char *argv[])
 		umask(0);
 
 		char *root = prepare_writable_root();
+
+		/* The durable home: the root above is in Caches, refreshed from
+		 * the bundle on every update and purgeable by iOS, so /usr
+		 * (the secstore account, keys, the user's files) lives in
+		 * Application Support, which survives updates and is never
+		 * purged, kept out of backups (this device only). emu gives
+		 * it to the profile as $emuhome, which makes /usr's overlay
+		 * in it as on a desktop (docs/PERSISTENCE.md). */
+		{
+			NSFileManager *fm = [NSFileManager defaultManager];
+			NSURL *as = [[fm URLsForDirectory:NSApplicationSupportDirectory
+					inDomains:NSUserDomainMask] firstObject];
+			NSURL *home = [as URLByAppendingPathComponent:@"InferNode" isDirectory:YES];
+			NSError *err = nil;
+			if ([fm createDirectoryAtURL:home withIntermediateDirectories:YES
+					attributes:nil error:&err]) {
+				if (![home setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&err])
+					fprintf(stderr, "InferNode: %s not excluded from backup: %s\n",
+						home.fileSystemRepresentation, err.localizedDescription.UTF8String);
+				setenv("EMUHOME", home.fileSystemRepresentation, 1);
+			} else
+				fprintf(stderr, "InferNode: no durable home (%s): /usr will not persist\n",
+					err.localizedDescription.UTF8String);
+		}
 		/* chdir + "-r ." dodged emu's old MAXROOT(140) rootdir overflow
 		 * on the long container path; devfs-posix resolves relative to
 		 * CWD. */

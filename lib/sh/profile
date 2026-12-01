@@ -54,7 +54,11 @@ if {~ $emuhost MacOSX Linux} {
 	# at all, `/n/local/^` of nothing raised "null list in
 	# concatenation" and the rest of the profile was never run (#737):
 	# now it says so and goes on as a machine with no host home does.
-	_hh="{os sh -c 'h=$HOME; [ -n "$h" ] || h=$(eval echo ~$(id -un) 2>/dev/null); case $h in /*) printf %s "$h";; esac' >[2] /dev/null}
+	# A phone app names its durable home ($emuhome, from EMUHOME): it
+	# has no os(1) to ask, and its emu root is refreshed on update.
+	_hh=()
+	if {~ $#emuhome 1} {_hh=$emuhome}
+	if {~ $#_hh 0} {_hh="{os sh -c 'h=$HOME; [ -n "$h" ] || h=$(eval echo ~$(id -un) 2>/dev/null); case $h in /*) printf %s "$h";; esac' >[2] /dev/null}}
 	if {~ $_hh '/*'} {
 		ghome=/n/local^$_hh
 	}{

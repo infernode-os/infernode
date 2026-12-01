@@ -117,6 +117,12 @@ class InfernodeSDLActivity : SDLActivity() {
         // if the SDL activity was launched directly (harness / am start) on
         // a fresh install.
         AssetExtractor.extractInfernoRootIfNeeded(this)
+        // The durable home, outside the emu root: emu gives it to the
+        // profile as $emuhome, which makes /usr's overlay in it as on a
+        // desktop (docs/PERSISTENCE.md). filesDir survives upgrades and
+        // is not backed up (allowBackup="false").
+        val home = File(filesDir, "home").apply { mkdirs() }
+        android.system.Os.setenv("EMUHOME", home.absolutePath, true)
         InfernodePhoneBridge.attach(this)
         InfernodeLocationBridge.attach(this)
         super.onCreate(savedInstanceState)

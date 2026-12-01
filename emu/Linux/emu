@@ -26,6 +26,7 @@ dev
 	tfa	fido2bridge
 	location	locationbridge-stub
 	sensor	sensorbridge-stub
+	video	videobridge-stub
 
 lib
 	interp

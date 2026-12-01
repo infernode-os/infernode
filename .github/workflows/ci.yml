@@ -850,7 +850,7 @@ jobs:
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
-              llmsrv_flush_test llmsrv_models_stall_test llmsrv_cnsa_consent_test location_test sensor_test sdrfs_test
+              llmsrv_flush_test llmsrv_models_stall_test llmsrv_cnsa_consent_test location_test sensor_test video_test sdrfs_test
               sdr_demod_test
               timesync_test mail9p_imap_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test

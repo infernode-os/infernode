@@ -116,7 +116,8 @@ schedule, read an HTML body — it uses the domain's own filesystem:
   `lib/ics`; CalDAV later behind the same files). The root's `today` and
   `upcoming` are what an agent reads: the `calendar` tool is given them alone.
   `alerts` is a reminder stream read by the generic `ninepsrc`
-  (`register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/mnt/cal
+  (`/mnt/cal` bound at `/n/cal`, as ninepsrc reads only under `/n`, then
+  `register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/n/cal
   file=alerts name=calendar urgentprefix=!`), so an event about to start
   preempts and an ordinary reminder wakes.
 

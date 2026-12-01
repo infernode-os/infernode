@@ -367,8 +367,11 @@ if {ftest -d /lib/veltro/calendar} {
 
 # Calendar reminders — bridge /mnt/cal/alerts into /mnt/msg via the generic
 # 9P event source. Lines calendar9p prefixes with '!' (imminent start) become
-# FURGENT so msg9p triages them as preempt.
-echo 'register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/mnt/cal file=alerts name=calendar urgentprefix=!' > /mnt/msg/ctl
+# FURGENT so msg9p triages them as preempt.  ninepsrc reads only under /n
+# (a source never reads /mnt/msg, its own sink), so the calendar is bound
+# there for it.
+bind /mnt/cal /n/cal
+echo 'register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/n/cal file=alerts name=calendar urgentprefix=!' > /mnt/msg/ctl
 
 # Desktop: windows, the way Inferno always had them.  wm/wm, its first
 # command /lib/wm/desktop.sh: a plumber on the desktop's rules, which

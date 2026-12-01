@@ -48,12 +48,26 @@ if {~ $llmmode remote} {
 	# (llmsrv -c; its own default when unset).
 	llmcompact=`{sed -n 's/^autocompact=//p' /lib/ndb/llm >[2] /dev/null}
 	llmwindow=`{sed -n 's/^window=//p' /lib/ndb/llm >[2] /dev/null}
+	# CNSA mode (tls(2)): llmsrv alone may reach its backend's host
+	# with public TLS, which offers no SecP384r1MLKEM1024. The
+	# exception is the environment's, so llmsrv runs in a subshell
+	# with an environment of its own naming that host and nothing
+	# else; the caller (this script is `run`, in its process) and
+	# every other program keep the machine's. A backend on localhost
+	# is not TLS: no matter.
+	llmhost=api.anthropic.com
+	if {! ~ $#llmurl 0} {
+		llmhost=`{echo $llmurl | sed -e 's,^[a-zA-Z]*://,,' -e 's,[/:].*,,'}
+	}
 	llmopts=()
 	if {! ~ $#llmcompact 0} { llmopts=(-c $llmcompact) }
 	if {! ~ $#llmwindow 0} { llmopts=($llmopts -C $llmwindow) }
 	# backend=cli/codex are the host-side CLI gateways (claude-gate,
 	# codex-gate) — OpenAI-shaped on localhost, so llmsrv dials them
 	# the same way.
+	@{
+	pctl forkenv
+	echo -n $llmhost > /env/cnsatlsexempt
 	if {~ $llmbackend openai cli codex} {
 		if {! ~ $#llmmodel 0} {
 			llmsrv $llmopts -b openai -u $llmurl -M $llmmodel >[2] /dev/null
@@ -66,5 +80,6 @@ if {~ $llmmode remote} {
 		}{
 			llmsrv $llmopts >[2] /dev/null
 		}
+	}
 	}
 }

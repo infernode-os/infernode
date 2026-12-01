@@ -587,6 +587,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		   !inlist("wsys", mntpaths))
 			mntpaths = "wsys" :: mntpaths;
 	}
+	# /mnt/mail — the mail tool's, and only mail9p's read-only view
+	# (mail9p -r, /mnt/mailro) bound over it: reading, searching and
+	# marking mail, never compose, draft-reply or the root's ctl.  With no
+	# view mounted the tool gets nothing: the full tree is never given.
+	if(inlist("mail", caps.tools)) {
+		(mrok, nil) := sys->stat("/mnt/mailro");
+		if(mrok >= 0 && sys->bind("/mnt/mailro", "/mnt/mail", Sys->MREPL) >= 0 &&
+		   !inlist("mail", mntpaths))
+			mntpaths = "mail" :: mntpaths;
+	}
 	# /mnt/vision — recognition (visionfs(4)). Fixed-function service
 	# authority: the vision tool receives it per-invocation; generic path
 	# grants cannot. It is a picture's words, not a camera's frames:
@@ -631,6 +641,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		(wikiaok, nil) := sys->stat("/mnt/wikia");
 		if(wikiaok >= 0 && !inlist("wikia", mntpaths))
 			mntpaths = "wikia" :: mntpaths;
+	}
+	# Calendar is a fixed-function read capability. Derive /mnt/cal from the
+	# tool name so generic filesystem and shell tools cannot request it; the
+	# subtree is narrowed below to the read-only query files.
+	if(inlist("calendar", caps.tools)) {
+		(calok, nil) := sys->stat("/mnt/cal");
+		if(calok >= 0 && !inlist("cal", mntpaths))
+			mntpaths = "cal" :: mntpaths;
 	}
 	# /mnt/ui — presentation surface (luciuisrv), granted only to fixed-function
 	# UI tools. Per-invocation caps prevent unrelated tools from inheriting it.
@@ -730,6 +748,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				werr := restrictwallet();
 				if(werr != nil)
 					return sys->sprint("restrict /mnt/wallet: %s", werr);
+			}
+			# /mnt/cal sub-restriction: the calendar tool (the only way to
+			# /mnt/cal; a path grant of it is refused) exposes only the read-only aggregated query
+			# files. Account management and event creation (ctl) and the
+			# reminder stream (alerts — msg9p's feed, not the agent's)
+			# stay with the trusted controller.
+			if(inlist("cal", mntpaths)) {
+				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: nil, 0);
+				if(cerr != nil)
+					return sys->sprint("restrict /mnt/cal: %s", cerr);
 			}
 		}
 	}
@@ -1982,12 +2010,13 @@ calendarcontrolpath(path: string): int
 	# root and account roots include writable ctl siblings that configure CalDAV.
 	if(path == "/mnt/cal" || path == "/mnt/cal/ctl" || path == "/mnt/cal/accounts")
 		return 1;
-	if(prefix(path, "/mnt/cal/accounts/")) {
-		if(componentcount(path) <= 4)
-			return 1;
-		if(pathhascomponent(path, "ctl"))
-			return 1;
-	}
+	if(prefix(path, "/mnt/cal/accounts/") && componentcount(path) <= 4)
+		return 1;
+	# Any ctl (root, account, calendar) configures the server or creates
+	# events; alerts is the reminder stream msg9p reads, not the agent's.
+	if(prefix(path, "/mnt/cal/"))
+		return pathhascomponent(path, "ctl") ||
+			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/");
 	return 0;
 }
 
@@ -2013,7 +2042,7 @@ fixedservicecontrolpath(path: string): int
 
 directmailsendpath(path: string): int
 {
-	if(path == "/mnt/mail")
+	if(path == "/mnt/mail" || path == "/mnt/mailro" || prefix(path, "/mnt/mailro/"))
 		return 1;
 	if(prefix(path, "/mnt/mail/")) {
 		if(pathhascomponent(path, "compose") || pathhascomponent(path, "draft-reply"))

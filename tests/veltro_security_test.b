@@ -2500,6 +2500,11 @@ privilegedGrantPathsWorker(result: chan of string)
 		"/n/wallet/ctl",
 		"/mnt/mail/accounts/alice/compose",
 		"/mnt/mail/accounts/alice/boxes/INBOX/1/draft-reply",
+		"/mnt/cal/ctl",
+		"/mnt/cal/alerts",
+		"/mnt/cal/accounts/local/ctl",
+		"/mnt/mailro",
+		"/mnt/mailro/accounts",
 		"/tmp/veltro/.ns",
 		"/tmp/veltro/cow",
 		"/tmp/veltro/tasks",
@@ -2527,6 +2532,158 @@ privilegedGrantPathsWorker(result: chan of string)
 		}
 	}
 
+	result <-= "";
+}
+
+# ============================================================================
+# Calendar tool derived grant: the `calendar` tool exposes exactly the
+# read-only query files of /mnt/cal; control surfaces and the reminder
+# stream stay invisible.
+# ============================================================================
+testRestrictNsCalendarTool(t: ref T)
+{
+	result := chan of string;
+	spawn calendarToolWorker(result);
+	r := <-result;
+	if(r != "")
+		t.error(r);
+}
+
+calendarToolWorker(result: chan of string)
+{
+	sys->pctl(Sys->FORKNS, nil);
+
+	# Seed a representative /mnt/cal before restriction.
+	mkdirp("/mnt/cal");
+	createfile("/mnt/cal/ctl");
+	createfile("/mnt/cal/today");
+	createfile("/mnt/cal/upcoming");
+	createfile("/mnt/cal/alerts");
+	mkdirp("/mnt/cal/accounts");
+	mkdirp("/mnt/cal/accounts/local");
+	createfile("/mnt/cal/accounts/local/ctl");
+
+	caps := ref NsConstruct->Capabilities(
+		"calendar" :: nil,        # tool name derives the grant
+		nil,                      # no explicit paths
+		nil, nil,
+		0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil
+	, nil);
+	err := nsconstruct->restrictns(caps);
+	if(err != nil) {
+		result <-= sys->sprint("restrictns (calendar tool) failed: %s", err);
+		return;
+	}
+
+	(tok, nil) := sys->stat("/mnt/cal/today");
+	if(tok < 0) {
+		result <-= "/mnt/cal/today should be visible to the calendar tool";
+		return;
+	}
+	(uok, nil) := sys->stat("/mnt/cal/upcoming");
+	if(uok < 0) {
+		result <-= "/mnt/cal/upcoming should be visible to the calendar tool";
+		return;
+	}
+	(cok, nil) := sys->stat("/mnt/cal/ctl");
+	if(cok >= 0) {
+		result <-= "/mnt/cal/ctl must NOT be visible to the calendar tool";
+		return;
+	}
+	(aok, nil) := sys->stat("/mnt/cal/alerts");
+	if(aok >= 0) {
+		result <-= "/mnt/cal/alerts must NOT be visible to the calendar tool";
+		return;
+	}
+	(acok, nil) := sys->stat("/mnt/cal/accounts");
+	if(acok >= 0) {
+		result <-= "/mnt/cal/accounts must NOT be visible to the calendar tool";
+		return;
+	}
+
+	result <-= "";
+}
+
+# ============================================================================
+# Mail tool derived grant: the `mail` tool is given mail9p's read-only
+# view (/mnt/mailro) bound over /mnt/mail, never the full tree: no root
+# ctl, no compose, no draft-reply.  With no view mounted it gets nothing.
+# ============================================================================
+testRestrictNsMailTool(t: ref T)
+{
+	result := chan of string;
+	spawn mailToolWorker(result, 1);
+	r := <-result;
+	if(r != "")
+		t.error(r);
+	spawn mailToolWorker(result, 0);
+	r = <-result;
+	if(r != "")
+		t.error(r);
+}
+
+mailToolWorker(result: chan of string, view: int)
+{
+	sys->pctl(Sys->FORKNS, nil);
+
+	# The full tree, as mail9p serves /mnt/mail
+	mkdirp("/mnt/mail");
+	createfile("/mnt/mail/ctl");
+	mkdirp("/mnt/mail/accounts/alice/boxes/INBOX/101");
+	createfile("/mnt/mail/accounts/alice/ctl");
+	createfile("/mnt/mail/accounts/alice/compose");
+	createfile("/mnt/mail/accounts/alice/boxes/INBOX/101/draft-reply");
+	createfile("/mnt/mail/accounts/alice/boxes/INBOX/101/subject");
+	if(view) {
+		# and the read-only view, as mail9p -r serves /mnt/mailro
+		mkdirp("/mnt/mailro/accounts/alice/boxes/INBOX/101");
+		createfile("/mnt/mailro/accounts/alice/ctl");
+		createfile("/mnt/mailro/accounts/alice/boxes/INBOX/101/subject");
+	} else {
+		removetree("/mnt/mailro");
+		(rok, nil) := sys->stat("/mnt/mailro");
+		if(rok >= 0) {
+			result <-= "could not remove /mnt/mailro for the no-view case";
+			return;
+		}
+	}
+
+	caps := ref NsConstruct->Capabilities(
+		"mail" :: nil,
+		nil,
+		nil, nil,
+		0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil
+	, nil);
+	err := nsconstruct->restrictns(caps);
+	if(err != nil) {
+		result <-= sys->sprint("restrictns (mail tool) failed: %s", err);
+		return;
+	}
+
+	(sok, nil) := sys->stat("/mnt/mail/accounts/alice/boxes/INBOX/101/subject");
+	if(view && sok < 0) {
+		result <-= "the mail tool should read a message through the view";
+		return;
+	}
+	if(!view && sok >= 0) {
+		result <-= "with no read-only view the mail tool must get no /mnt/mail";
+		return;
+	}
+	hidden := array[] of {
+		"/mnt/mail/ctl",
+		"/mnt/mail/accounts/alice/compose",
+		"/mnt/mail/accounts/alice/boxes/INBOX/101/draft-reply",
+		"/mnt/mailro",
+	};
+	for(k := 0; k < len hidden; k++) {
+		(hok, nil) := sys->stat(hidden[k]);
+		if(hok >= 0) {
+			result <-= hidden[k] + " must NOT be visible to the mail tool";
+			return;
+		}
+	}
 	result <-= "";
 }
 
@@ -2704,6 +2861,24 @@ directwritemanifest1(t: ref T)
 # ============================================================================
 
 # Create directory with parents
+removetree(path: string)
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd != nil) {
+		for(;;) {
+			(n, d) := sys->dirread(fd);
+			if(n <= 0)
+				break;
+			for(i := 0; i < n; i++)
+				if(d[i].mode & Sys->DMDIR)
+					removetree(path + "/" + d[i].name);
+				else
+					sys->remove(path + "/" + d[i].name);
+		}
+	}
+	sys->remove(path);
+}
+
 mkdirp(path: string)
 {
 	(ok, nil) := sys->stat(path);
@@ -3161,6 +3336,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RestrictNsSpeechGrant", testRestrictNsSpeechGrant);
 	run("RestrictNsWikiaToolDerived", testRestrictNsWikiaToolDerived);
 	run("RestrictNsMntCombined", testRestrictNsMntCombined);
+	run("RestrictNsCalendarTool", testRestrictNsCalendarTool);
+	run("RestrictNsMailTool", testRestrictNsMailTool);
 	run("RestrictNsMcpDeny", testRestrictNsMcpDeny);
 	run("RestrictNsRace", testRestrictNsRace);
 	run("VerifyNs", testVerifyNs);

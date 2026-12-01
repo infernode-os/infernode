@@ -21,6 +21,8 @@ implement Bt9p;
 #                     discoverable on|off | connectable on|off | scan <secs>
 #                     firmware <path> | baud <n> | bdaddr <addr> | iocap none|display|yesno|keyboard
 #                     pairable on|off | forget <addr>
+#     paired    read  the devices bonded with, "<addr> classic|le" per line,
+#                     from factotum's keys at the time of the read
 #     pair      read  pairing prompts, one per line, while held open:
 #                     "confirm <addr> <123456>", "passkey <addr> <123456>",
 #                     "passkey? <addr>", "paired <addr>", "failed <addr> <why>";
@@ -146,7 +148,7 @@ Bt9p: module
 	init:	fn(ctxt: ref Draw->Context, args: list of string);
 };
 
-Qroot, Qbt, Qaddr, Qstatus, Qctl, Qscan, Qlescan, Qevent, Qhci, Qclone, Qpair: con iota;
+Qroot, Qbt, Qaddr, Qstatus, Qctl, Qscan, Qlescan, Qevent, Qhci, Qclone, Qpair, Qpaired: con iota;
 
 # a conversation's files: path is (id+1)<<8 | one of these
 Qcdir, Qcctl, Qcdata, Qcstatus, Qclocal, Qcremote, Qclisten: con 1 + iota;
@@ -444,6 +446,7 @@ init(nil: ref Draw->Context, args: list of string)
 	tree.create(big Qbt, dir("hci", Sys->DMEXCL|8r600, Qhci));
 	tree.create(big Qbt, dir("clone", 8r666, Qclone));
 	tree.create(big Qbt, dir("pair", 8r600, Qpair));
+	tree.create(big Qbt, dir("paired", 8r444, Qpaired));
 	thetree = tree;
 
 	fds := array[2] of ref Sys->FD;
@@ -639,6 +642,8 @@ request(tmsg: ref Tmsg, srv: ref Styxserver): int
 				srv.reply(styxservers->readstr(tm, addr + "\n"));
 		Qstatus =>
 			srv.reply(styxservers->readstr(tm, status()));
+		Qpaired =>
+			srv.reply(styxservers->readstr(tm, paired()));
 		Qctl =>
 			srv.reply(ref Rmsg.Error(tm.tag, Styxservers->Eperm));
 		Qscan =>
@@ -1485,6 +1490,26 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 		if(lk.state == Lup)
 			secure(srv, lk);
 		return;
+	"pin" =>
+		# a legacy device's PIN, into factotum (and the keys file) as
+		# the PIN Code Request will look for it; given no PIN, the one
+		# held for the device is taken out
+		if((nf != 2 && nf != 3) || bthci->parsebdaddr(hd args) == nil || nf == 3 && !pinok(hd tl args)){
+			srv.reply(ref Rmsg.Error(tm.tag, "usage: pin <addr> [pin of 1 to 16 characters]"));
+			return;
+		}
+		err: string;
+		if(nf == 3)
+			err = storepin(hd args, hd tl args);
+		else
+			err = forgetpin(hd args);
+		if(err != nil)
+			srv.reply(ref Rmsg.Error(tm.tag, err));
+		else{
+			auditlog("pin", sys->sprint("peer=%s set=%d", hd args, nf == 3));
+			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
+		}
+		return;
 	"forget" =>
 		if(nf != 2 || bthci->parsebdaddr(hd args) == nil){
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: forget <addr>"));
@@ -1876,8 +1901,21 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 	case r.kind {
 	"conntimeout" =>
 		cv := conv(int r.who);
+		if(cv == nil || cv.state != "Connecting" || cv.accepted)
+			return;
+		if(cv.lnk != nil && cv.lnk.state == Lup){
+			# the peer answered and its setup is under way --
+			# encryption, then for LE the GATT discovery -- so the
+			# time to reach it is over and the setup has its own
+			spawn timer("setuptimeout", cv.id, Setupms);
+			return;
+		}
+		hangup(srv, cv, "connection timed out");
+		return;
+	"setuptimeout" =>
+		cv := conv(int r.who);
 		if(cv != nil && cv.state == "Connecting" && !cv.accepted)
-			hangup(srv, cv, "connection timed out");
+			hangup(srv, cv, "setup timed out");
 		return;
 	"linkfail" =>
 		lk := linkbyaddr(r.who);
@@ -4084,14 +4122,25 @@ fire(op: int, params: array of byte)
 #
 # A connect that neither completes nor fails -- a peer that never
 # answers the L2CAP request, a link that pages for ever -- is failed
-# from here, so a write to ctl always returns.
+# from here, so a write to ctl always returns. Connms is for reaching
+# the peer. A link that is up by then has Setupms more for what comes
+# after it, which a peer that wakes late in the first span needs: a
+# mouse asleep until moved came up 13 s into a dial and was hung up 2
+# s later, in the middle of its GATT discovery. Setupms is ATT's
+# transaction limit (30 s, Vol 3 Part F 3.3.3) and a margin.
 #
 Connms: con 15000;
+Setupms: con 35000;
 
 conntimer(id: int)
 {
-	sys->sleep(Connms);
-	r := ref Ctlres(nil, nil, 0, "conntimeout", sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
+	timer("conntimeout", id, Connms);
+}
+
+timer(kind: string, id: int, ms: int)
+{
+	sys->sleep(ms);
+	r := ref Ctlres(nil, nil, 0, kind, sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
 	ctldone <-= r;
 }
 
@@ -4192,6 +4241,61 @@ auditval(s: string): string
 }
 
 # one secret from factotum, or nil with the reason in errstr
+#
+# paired: the devices this machine is bonded with, one per line,
+# "<addr> classic" for a link key (proto=btlink) and "<addr> le" for a
+# long-term key (proto=btltk), as factotum holds them now: forget, a
+# new bond and keys loaded at "up" all show at the next read, and there
+# is no second list to drift. An LE peer's IRK (proto=btirk) is not a
+# bond of its own.
+#
+paired(): string
+{
+	fd := sys->open(factdir + "/ctl", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	txt := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		txt += string buf[0:n];
+	out := "";
+	seen: list of string;
+	(nil, lines) := sys->tokenize(txt, "\n");
+	for(; lines != nil; lines = tl lines){
+		kind := "";
+		peer := "";
+		(nil, f) := sys->tokenize(hd lines, " \t");
+		for(; f != nil; f = tl f){
+			a := hd f;
+			if(a == "proto=btlink")
+				kind = "classic";
+			else if(a == "proto=btltk")
+				kind = "le";
+			else if(len a > 5 && a[0:5] == "addr=")
+				peer = unquote(a[5:]);
+		}
+		if(kind == "" || peer == "")
+			continue;
+		k := peer + " " + kind;
+		dup := 0;
+		for(l := seen; l != nil; l = tl l)
+			if(hd l == k)
+				dup = 1;
+		if(dup)
+			continue;
+		seen = k :: seen;
+		out += k + "\n";
+	}
+	return out;
+}
+
+unquote(s: string): string
+{
+	if(len s >= 2 && s[0] == '\'' && s[len s - 1] == '\'')
+		return s[1:len s - 1];
+	return s;
+}
+
 secret(keyspec: string): string
 {
 	fd := sys->open(factdir + "/rpc", Sys->ORDWR);
@@ -4425,6 +4529,42 @@ attrval(ln: string, attr: string): string
 		if(len hd f > len want && (hd f)[0:len want] == want)
 			return (hd f)[len want:];
 	return nil;
+}
+
+# a PIN is what the controller is given in a PIN Code Request Reply:
+# 1 to 16 bytes; here printable and without blanks, so it is one word
+pinok(p: string): int
+{
+	b := array of byte p;
+	if(len b < 1 || len b > 16)
+		return 0;
+	for(i := 0; i < len b; i++)
+		if(b[i] <= byte ' ' || b[i] >= byte 16r7f)
+			return 0;
+	return 1;
+}
+
+storepin(who, pin: string): string
+{
+	forgetpin(who);
+	line := sys->sprint("key proto=btpin addr=%q !pin=%q", who, pin);
+	fd := sys->open(factdir + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/ctl: %r", factdir);
+	if(sys->fprint(fd, "%s", line) < 0)
+		return sys->sprint("factotum refused the PIN: %r");
+	addkeyline(line);
+	return nil;
+}
+
+forgetpin(who: string): string
+{
+	fd := sys->open(factdir + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/ctl: %r", factdir);
+	if(sys->fprint(fd, "delkey proto=btpin addr=%q", who) < 0)
+		return "no PIN for " + who;
+	return dropkeylines("proto=btpin", who);
 }
 
 # forget a peer: its key out of factotum, and out of the keys file

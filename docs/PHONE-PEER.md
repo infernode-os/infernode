@@ -46,6 +46,8 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
   `CNSAMODE=1` on every machine, `auth/createsignerkey -a mldsa87`.
   REMOTE-DESKTOP says this is not yet verified on a bare-metal node:
   verify it first, on both Pis.
+- The apps in CNSA mode: they do not set `CNSAMODE` today (`emu/port/main.c`
+  reads it from the host). Record how it was set for the bench.
 - Time the handshake on the Pi Zero 2 W (no ARMv8 crypto
   instructions) and the Pi 4, CNSA mode against the default.
 - Record how long enrolment took and what was confusing; that is the
@@ -102,6 +104,5 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 | Heading available, true and magnetic | | |
 | GNSS dual-frequency | | |
 | Raw GNSS measurements (Android) | n/a | |
-| Hardware key store (Secure Enclave / Knox Vault, StrongBox) | | |
-| ML-DSA in the hardware key store (iOS 26 CryptoKit) | | |
+| `/phone/bio_status` (an optional unlock of secstore, never required) | | |
 | Location in background with the app as shipped | | |

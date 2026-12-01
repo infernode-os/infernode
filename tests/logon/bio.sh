@@ -44,6 +44,9 @@ if {~ $phase deny nobio} {
 	if {~ $phase deny} {unicode -t 1b > /dev/keyboard}
 }
 waitfor unlock {unlockedp}
+# and the login screen gone: an answer to the offer is acted on before it
+# returns (the store written), and the unlock came before the offer
+waitfor logon {! grep -s 'Logon' /prog/*/status}
 echo R unlocked
 echo R done
 echo halt > '#c/sysctl'

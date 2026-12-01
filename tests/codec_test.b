@@ -175,8 +175,10 @@ encode(t: ref T)
 	r := chan of array of byte;
 	spawn readall(c.data, r);
 	frames = array[N] of array of byte;
-	for(i := 0; i < N; i++){
+	for(i := 0; i < N; i++)
 		frames[i] = frame(i);
+	t0 := sys->millisec();
+	for(i = 0; i < N; i++){
 		# a frame in two writes, to show writes need not be frames
 		h := len frames[i] / 3;
 		if(sys->write(c.data, frames[i][0:h], h) != h || sys->write(c.data, frames[i][h:], len frames[i] - h) != len frames[i] - h)
@@ -185,7 +187,8 @@ encode(t: ref T)
 	if((e = cmd(c, "eof")) != nil)
 		t.fatal("eof: " + e);
 	stream = <-r;
-	t.log(sys->sprint("%d frames, %d bytes of stream (%d bits a frame)", N, len stream, len stream * 8 / N));
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("%d frames of %dx%d in %d ms (%.1f ms a frame), %d bytes of stream (%d bits a frame)", N, W, H, ms, real ms / real N, len stream, len stream * 8 / N));
 	t.assert(len stream > 1000 && len stream < N * framesize() / 10, sys->sprint("a stream of %d bytes, much smaller than the frames", len stream));
 	t.assert(len stream >= 4 && int stream[0] == 0 && int stream[1] == 0 && int stream[2] == 0 && int stream[3] == 1, "it begins with a start code");
 	types := array[32] of {* => 0};

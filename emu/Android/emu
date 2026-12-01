@@ -25,6 +25,7 @@ dev
 	mem
 	phone	phonebridge
 	location	locationbridge
+	codec	codecbridge-mc
 
 lib
 	interp

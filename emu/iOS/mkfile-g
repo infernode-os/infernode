@@ -75,6 +75,7 @@ SYSLIBS=\
 	-framework CallKit\
 	-framework Contacts\
 	-framework CoreLocation\
+	-framework CoreMotion\
 	-framework LocalAuthentication\
 	-framework Security\
 	-framework AVFoundation\

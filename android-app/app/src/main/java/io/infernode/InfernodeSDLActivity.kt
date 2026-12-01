@@ -126,6 +126,7 @@ class InfernodeSDLActivity : SDLActivity() {
         InfernodePhoneBridge.attach(this)
         InfernodeLocationBridge.attach(this)
         InfernodeBiometric.attach(this)
+        InfernodeSensorBridge.attach(this)
         super.onCreate(savedInstanceState)
 
         // Runtime permissions (mic, call, SMS) must be requested *after*

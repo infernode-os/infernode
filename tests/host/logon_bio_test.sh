@@ -38,15 +38,14 @@ boot(){
 		</dev/null >"$ROOT/$T/$1.log" 2>&1 || true
 	grep -q '^R done' "$ROOT/$T/$1.log" || { echo "  ($1 did not finish)"; grep -v '^fs:' "$ROOT/$T/$1.log" | tail -8 | sed 's/^/    /'; }
 }
-flag=$(echo "$ROOT/$T/home/.infernode/usr"/*/lib/biounlock)
 store="$ROOT/$T/biostore"
 
 boot setpw allow
 grep -q '^R unlocked' "$ROOT/$T/setpw.log" && pass "first boot: the password set, unlocked" || fail "first boot: not unlocked"
 grep -qx 'secstore bioTest-pass1' "$store" 2>/dev/null && pass "the face taken: the password in slot secstore" || fail "the store: $(cat "$store" 2>/dev/null)"
-flag=$(ls "$ROOT/$T/home/.infernode/usr"/*/lib/biounlock 2>/dev/null | head -1)
-[ -n "$flag" ] && pass "the flag in the user's lib" || fail "no flag"
-[ -n "$flag" ] && ! grep -q bioTest "$flag" && pass "the flag holds no password" || fail "the flag: $(cat "$flag" 2>/dev/null)"
+flag="$ROOT/$T/flag"
+[ -f "$flag" ] && pass "the flag in the user's lib" || fail "no flag"
+[ -f "$flag" ] && ! grep -q bioTest "$flag" && pass "the flag holds no password" || fail "the flag: $(cat "$flag" 2>/dev/null)"
 
 boot auto allow
 grep -q '^R unlocked' "$ROOT/$T/auto.log" && grep -q 'retrieve secstore ok' "$store.log" && pass "the face accepted: unlocked with nothing typed" || fail "the face accepted: not unlocked"

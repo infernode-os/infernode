@@ -48,5 +48,8 @@ waitfor unlock {unlockedp}
 # returns (the store written), and the unlock came before the offer
 waitfor logon {! grep -s 'Logon' /prog/*/status}
 echo R unlocked
+# the flag as logon sees it, wherever the overlay put it (a /usr/$user
+# the emu root already has is not the home's)
+if {~ $phase setpw} {cp /usr/^`{cat /dev/user}^/lib/biounlock /tmp/flag >[2] /dev/null}
 echo R done
 echo halt > '#c/sysctl'

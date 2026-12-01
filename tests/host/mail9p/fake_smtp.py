@@ -27,6 +27,17 @@
 import argparse, base64, socket, ssl, threading, time
 
 SCEN = "ok"
+TOKENS = None
+
+def tokens():
+    # the access tokens the fake OAuth server has given, one a line
+    if not TOKENS:
+        return set()
+    try:
+        with open(TOKENS) as f:
+            return set(l.strip() for l in f if l.strip())
+    except OSError:
+        return set()
 WIRE = None
 
 
@@ -50,7 +61,26 @@ def serve(f, log, intls, mode):
         if l is None:
             return None
         verb = l.split(" ", 1)[0].upper()
-        if verb == "AUTH":
+        if verb == "AUTH" and l.upper().startswith("AUTH XOAUTH2 "):
+            try:
+                s = base64.b64decode(l.split(" ")[2]).decode()
+            except Exception:
+                s = ""
+            user = token = ""
+            for fld in s.split("\x01"):
+                if fld.startswith("user="):
+                    user = fld[5:]
+                elif fld.startswith("auth=Bearer "):
+                    token = fld[12:]
+            log.write("AUTH XOAUTH2\nuser %s\n" % user)
+            log.flush()
+            if user in ("alice", "alice@example.com") and token in tokens():
+                send("235 2.7.0 Authentication successful\r\n")
+            else:
+                send("334 %s\r\n" % base64.b64encode(b'{"status":"401","schemes":"bearer"}').decode())
+                line()
+                send("535 5.7.8 Username and Password not accepted\r\n")
+        elif verb == "AUTH":
             log.write("AUTH PLAIN\n")
             send("334 \r\n")
             cred = line("cred") or ""
@@ -85,7 +115,7 @@ def serve(f, log, intls, mode):
                 send("250-fake.smtp\r\n")
                 if not intls and mode in ("starttls", "refuse"):
                     send("250-STARTTLS\r\n")
-                send("250 AUTH PLAIN\r\n")
+                send("250 AUTH PLAIN XOAUTH2\r\n")
                 if SCEN == "blank":
                     send("\n")
             elif verb == "STARTTLS" and not intls:
@@ -110,9 +140,11 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--wire")
     ap.add_argument("--scen", default="ok")
+    ap.add_argument("--tokens")
     a = ap.parse_args()
-    global SCEN, WIRE
+    global SCEN, WIRE, TOKENS
     SCEN = a.scen
+    TOKENS = a.tokens
     if a.wire:
         WIRE = open(a.wire, "a")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

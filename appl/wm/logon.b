@@ -935,15 +935,15 @@ buildform(): int
 		". configure -width " + string win.r.dx() + " -height " + string win.r.dy(),
 		"pack propagate . 0",
 		"frame .f -bd 0 -bg " + tkcol(bg),
-		"label .f.prompt -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
+		"label .f.prompt -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
 		"entry .f.pw -show • -width " + string FIELDW + " -bd 0 -relief flat"
 			+ " -bg " + tkcol(input) + " -fg " + tkcol(text)
 			+ " -highlightthickness 1 -highlightcolor " + tkcol(accent)
 			+ " -selectbackground " + tkcol(accent)
 			+ bodyf,
-		"label .f.status -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
-		"label .f.err -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(red) + bodyf,
-		"label .f.choice -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(text) + bodyf,
+		"label .f.status -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
+		"label .f.err -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(red) + bodyf,
+		"label .f.choice -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(text) + bodyf,
 		"label .f.warn1 -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + smallf
 			+ " -text {Keys and secrets will not be available.}",
 		"label .f.warn2 -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + smallf
@@ -1030,6 +1030,39 @@ redraw()
 	layout();
 }
 
+# A label given text broken between words to fit the window's width (a
+# Tk label does not wrap: on a phone a status line ran off both edges),
+# each line measured on the label itself.
+fitlabel(w, text: string)
+{
+	if(win_g == nil){
+		tk->cmd(top, w + " configure -text " + tk->quote(text));
+		return;
+	}
+	maxw := win_g.r.dx() - 4*PADDING;
+	out := "";
+	(nil, paras) := sys->tokenize(text, "\n");
+	for(; paras != nil; paras = tl paras){
+		line := "";
+		(nil, words) := sys->tokenize(hd paras, " ");
+		for(; words != nil; words = tl words){
+			cand := hd words;
+			if(line != "")
+				cand = line + " " + hd words;
+			tk->cmd(top, w + " configure -text " + tk->quote(cand));
+			if(line != "" && int tk->cmd(top, w + " cget -actwidth") > maxw){
+				out += line + "\n";
+				line = hd words;
+			}else
+				line = cand;
+		}
+		out += line;
+		if(tl paras != nil)
+			out += "\n";
+	}
+	tk->cmd(top, w + " configure -text " + tk->quote(out));
+}
+
 # The form laid out in its window, the field left as it is: relayout
 # calls it when the keyboard on the screen comes or goes, which a key
 # typed on the machine's keyboard does (osk hides), and redraw's clear
@@ -1054,7 +1087,7 @@ layout()
 		tk->cmd(top, "pack forget .b");
 
 	if(state == STATE_BIOOFFER) {
-		tk->cmd(top, ".f.prompt configure -text " + tk->quote(statusmsg));
+		fitlabel(".f.prompt", statusmsg);
 		tk->cmd(top, "pack .f.prompt -side top -pady 8");
 		tk->cmd(top, "pack .f.bio -side top -pady 8");
 	} else if(state == STATE_LOGIN_FAILED) {
@@ -1067,10 +1100,10 @@ layout()
 				errline = errline[0:si];
 				break;
 			}
-		tk->cmd(top, ".f.err configure -text " + tk->quote(errline));
+		fitlabel(".f.err", errline);
 		tk->cmd(top, "pack .f.err -side top -pady 8");
 		if(choiceline != "") {
-			tk->cmd(top, ".f.choice configure -text " + tk->quote(choiceline));
+			fitlabel(".f.choice", choiceline);
 			tk->cmd(top, "pack .f.choice -side top -pady 8");
 		}
 		tk->cmd(top, "pack .f.warn1 .f.warn2 -side top");
@@ -1089,7 +1122,7 @@ layout()
 		tk->cmd(top, ".f.prompt configure -text " + tk->quote(prompt));
 		tk->cmd(top, "pack .f.prompt -side top -pady 2");
 		tk->cmd(top, "pack .f.pw -side top");
-		tk->cmd(top, ".f.status configure -text " + tk->quote(statusmsg));
+		fitlabel(".f.status", statusmsg);
 		if(statusmsg != nil && statusmsg != "")
 			tk->cmd(top, "pack .f.status -side top -pady " + string PADDING);
 		tk->cmd(top, "focus .f.pw");

@@ -96,13 +96,14 @@ object InfernodeBiometric {
         val dir = File(a.noBackupFilesDir, "bio")
         var err: String? = "timed out"
         val done = CountDownLatch(1)
+        val sig = CancellationSignal()
         main.post {
             try {
                 val key = newKey(ALIAS + name)
                 val c = Cipher.getInstance("AES/GCM/NoPadding")
                 c.init(Cipher.ENCRYPT_MODE, key)
                 prompt(a, "Use your fingerprint or face to unlock InferNode",
-                    c, { ok ->
+                    c, sig, { ok ->
                         try {
                             val ct = ok.doFinal(data)
                             dir.mkdirs()
@@ -119,7 +120,7 @@ object InfernodeBiometric {
                 done.countDown()
             }
         }
-        done.await(WAIT_S, TimeUnit.SECONDS)
+        giveup(done, sig)
         return err?.let { fail(it) }
     }
 
@@ -135,6 +136,7 @@ object InfernodeBiometric {
         var out: ByteArray? = null
         var err: String? = "timed out"
         val done = CountDownLatch(1)
+        val sig = CancellationSignal()
         main.post {
             try {
                 val b = f.readBytes()
@@ -155,7 +157,7 @@ object InfernodeBiometric {
                     done.countDown()
                     return@post
                 }
-                prompt(a, "Unlock InferNode", c, { ok ->
+                prompt(a, "Unlock InferNode", c, sig, { ok ->
                     try {
                         out = ok.doFinal(ct)
                         err = null
@@ -169,7 +171,7 @@ object InfernodeBiometric {
                 done.countDown()
             }
         }
-        done.await(WAIT_S, TimeUnit.SECONDS)
+        giveup(done, sig)
         if (err != null) {
             fail(err!!)
             return null
@@ -207,7 +209,7 @@ object InfernodeBiometric {
         }
     }
 
-    private fun prompt(a: Activity, title: String, c: Cipher,
+    private fun prompt(a: Activity, title: String, c: Cipher, sig: CancellationSignal,
                        ok: (Cipher) -> Unit, failed: (String) -> Unit) {
         val exec = a.mainExecutor
         val b = BiometricPrompt.Builder(a)
@@ -215,7 +217,7 @@ object InfernodeBiometric {
             .setNegativeButton("Use password", exec) { _, _ -> failed("declined") }
         if (Build.VERSION.SDK_INT >= 30)
             b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-        b.build().authenticate(BiometricPrompt.CryptoObject(c), CancellationSignal(), exec,
+        b.build().authenticate(BiometricPrompt.CryptoObject(c), sig, exec,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
                     val rc = r.cryptoObject?.cipher
@@ -227,6 +229,17 @@ object InfernodeBiometric {
                 // onAuthenticationFailed: one try that did not match; the
                 // prompt stays up for another
             })
+    }
+
+    /*
+     * Wait for the prompt's answer; past WAIT_S the prompt is taken down
+     * (cancelled), so an answer given after the wait gave up is not one
+     * nothing hears: it stayed on the screen, and a face accepted then
+     * unlocked nothing.
+     */
+    private fun giveup(done: CountDownLatch, sig: CancellationSignal) {
+        if (!done.await(WAIT_S, TimeUnit.SECONDS))
+            main.post { sig.cancel() }
     }
 
     private fun onMain(waitS: Long, f: () -> Unit) {

@@ -558,11 +558,43 @@ codecbridge_close(void *v)
 	free(s);
 }
 
+/* whether VideoToolbox's H.264 encoder is the hardware's, asked of a small session */
+static int
+hwencoder(void)
+{
+	VTCompressionSessionRef cs;
+	CFMutableDictionaryRef spec;
+	CFBooleanRef hw;
+	int r;
+
+	spec = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	CFDictionarySetValue(spec, kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder, kCFBooleanTrue);
+	cs = NULL;
+	r = -1;
+	if(VTCompressionSessionCreate(NULL, 320, 240, kCMVideoCodecType_H264, spec, NULL, NULL, NULL, NULL, &cs) == noErr){
+		hw = NULL;
+		r = 0;
+		if(VTSessionCopyProperty(cs, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, NULL, &hw) == noErr && hw != NULL){
+			r = CFBooleanGetValue(hw);
+			CFRelease(hw);
+		}
+		VTCompressionSessionInvalidate(cs);
+		CFRelease(cs);
+	}
+	CFRelease(spec);
+	return r;
+}
+
 int
 codecbridge_offers(char *buf, int n)
 {
-	int k;
+	int k, e;
 
-	k = snprintf(buf, n, "h264 encode\nh264 decode\n");
+	e = hwencoder();
+	k = 0;
+	if(e >= 0)
+		k = snprintf(buf, n, "h264 encode %s\n", e ? "hardware" : "software");
+	if(k < n)
+		k += snprintf(buf+k, n-k, "h264 decode %s\n", VTIsHardwareDecodeSupported(kCMVideoCodecType_H264) ? "hardware" : "software");
 	return k < n ? k : n - 1;
 }

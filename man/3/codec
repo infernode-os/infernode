@@ -25,10 +25,11 @@ mounted, or a program in Limbo
 .RI ( jpegenc (2)).
 .PP
 .B offers
-holds a line for each codec and direction the hardware has, as
-.L h264 encode
+holds a line for each codec and direction the host has, and whether
+the hardware does it or the host's software, as
+.L h264 encode hardware
 and
-.LR "h264 decode" .
+.LR "h264 decode hardware" .
 .PP
 Opening
 .B clone

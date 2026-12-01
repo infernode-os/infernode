@@ -534,6 +534,7 @@ dis/lucipres.dis
 dis/luciuisrv.dis
 dis/m4.dis
 dis/mail9p.dis
+dis/slack9p.dis
 dis/man2html.dis
 dis/man2txt.dis
 dis/math/ack.dis

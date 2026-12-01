@@ -1,0 +1,150 @@
+.TH SLACK9P 4
+.SH NAME
+slack9p \- Slack workspaces as a file system
+.SH SYNOPSIS
+.B slack9p
+[
+.B -D
+] [
+.B -m
+.I mountpoint
+] [
+.B -a
+.I apiurl
+]
+.SH DESCRIPTION
+.I Slack9p
+serves Slack workspaces as files, mounted by default at
+.BR /mnt/slack :
+their channels and direct conversations, what is said in them as it is
+said, and a file to say something.
+It asks Slack's Web API for what is read and written, and hears what
+happens through Socket Mode, a WebSocket
+.RI ( websocket (2)).
+.B -a
+names another Web API (a test's);
+.B -D
+traces Styx.
+.SH FILES
+.TP
+.B ctl
+Written:
+.BI connect " workspace " \fR[\fPapi= url \fR]\fP
+or
+.BI disconnect " workspace" .
+Read: a line a workspace, its name,
+.BR connected ,
+.B connecting
+or
+.B disconnected
+with the reason, its team, the user, whether Socket Mode is
+.BR up ,
+and how many conversations it has.
+.TP
+.IB workspace /event
+Each message in any of the workspace's conversations, as it comes: the
+conversation
+.RB ( # channel
+or
+.BR @ user ),
+its time stamp, who, and the text.
+A reader is given what comes after it opened the file, and waits for it.
+.TP
+.IB workspace /channels/ name /
+.PD 0
+.TP
+.IB workspace /dm/ user /
+.PD
+A channel the user is in, or a direct conversation, named by its user.
+Each has
+.B info
+(its id, name, topic, purpose and members),
+.B history
+(its last hundred messages, oldest first, fetched when it is first read),
+.B feed
+(each new message, as
+.B event
+gives them but this conversation's alone)
+and
+.B post
+(each write a message, sent as the user).
+.PP
+A message is a line: its time stamp, who said it, and its text with
+Slack's markup made plain (a mention as
+.BI @ name\fR,
+a channel as
+.BI # name\fR,
+a link as its label and its address); a text of several lines has its
+lines after the first begun with a tab.
+.SH SETTING UP
+Slack is reached through an app of your own in your workspace.
+At
+.B https://api.slack.com/apps
+choose Create New App, From a manifest, the workspace, and paste
+.BR /lib/slack/app.json .
+Install the app to the workspace; its user token
+.RB ( xoxp- )
+acts as you.
+Under Basic Information make an app-level token with the scope
+.B connections:write
+.RB ( xapp- )
+for Socket Mode.
+Give both to
+.IR factotum (4):
+.IP
+.EX
+key proto=pass service=slack dom=work user=me !password=xoxp-...
+key proto=pass service=slack-socket dom=work user=me !password=xapp-...
+.EE
+.PP
+where
+.B dom
+is the name the workspace is connected by.
+A key with
+.B proto=oauth
+for the same service and domain is used in its place.
+With no Socket Mode key there is no
+.B event
+or
+.BR feed ,
+only what is fetched.
+An app of your own workspace keeps Slack's ordinary rate limits;
+one installed from outside it is held to one history request a minute.
+.SH CAPABILITY MODEL
+The name space is the only enforcement.
+A conversation's
+.B feed
+bound for an agent lets it read that conversation and nothing else;
+its
+.B post
+lets it write there and nowhere else.
+.BR Nsconstruct 's
+path grants refuse
+.BR ctl ,
+the root, a workspace's directory and its
+.B channels
+and
+.B dm
+directories, which hold every conversation's
+.BR post .
+.SH EXAMPLES
+.EX
+slack9p
+echo connect work > /mnt/slack/ctl
+cat /mnt/slack/work/channels/general/history
+cat /mnt/slack/work/event &
+echo 'on my way' > /mnt/slack/work/dm/alice/post
+.EE
+.SH SOURCE
+.B /appl/cmd/slack9p.b
+.SH SEE ALSO
+.IR websocket (2),
+.IR factotum (4),
+.IR mail9p (4)
+.SH BUGS
+Threads, reactions, files, search and edits are not served yet.
+Messages are kept, for
+.B feed
+and
+.BR event ,
+two hundred to a conversation.

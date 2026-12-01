@@ -369,6 +369,7 @@ dis/lib/html.dis
 dis/lib/icon.dis
 dis/lib/ida/ida.dis
 dis/lib/ida/idatab.dis
+dis/lib/ics.dis
 dis/lib/imageremap.dis
 dis/lib/imap.dis
 dis/lib/imgload.dis
@@ -776,6 +777,7 @@ dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/html_test.dis
 dis/tests/icon_test.dis
+dis/tests/ics_test.dis
 dis/tests/idlepoll.dis
 dis/tests/imap_test.dis
 dis/tests/imgload_test.dis

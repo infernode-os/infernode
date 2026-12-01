@@ -76,6 +76,7 @@ TARG=\
 	scene.dis\
 	hash.dis\
 	html.dis\
+	ics.dis\
 	imap.dis\
 	imageremap.dis\
 	icon.dis\
@@ -393,6 +394,7 @@ SYSMODULES=\
 	appfs.m\
 	keyboard.m\
 	sdg.m\
+	ics.m\
 
 
 

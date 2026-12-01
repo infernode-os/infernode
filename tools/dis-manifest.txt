@@ -727,6 +727,7 @@ dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
+dis/tests/codec_test.dis
 dis/tests/concurrency_test.dis
 dis/tests/concurrent_auth_test.dis
 dis/tests/contacts_tool_test.dis

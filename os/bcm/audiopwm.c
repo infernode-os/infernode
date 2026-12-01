@@ -142,6 +142,8 @@ struct Ctlr {
 	u32int	*buf[Nbuf];	/* the ring */
 	Ring	rg;		/* the engine's place, the writer's, what waits: audioring.h */
 	int	woff;		/* words already in the writer's buffer */
+	uchar	part[4];	/* a frame begun by a write that ended in it */
+	int	npart;		/* its bytes */
 	int	frames;		/* stereo frames per buffer now: Maxframes unless audioctl's buf said less (#653) */
 	ulong	played;		/* buffers played out, open or not */
 	ulong	underruns;	/* buffers silenced for want of data while sounding: gaps heard */
@@ -237,6 +239,7 @@ static void
 audiointr(void *a)
 {
 	Ctlr *c;
+	int done;
 
 	c = a;
 	c->played++;
@@ -267,6 +270,18 @@ audiointr(void *a)
 			c->underruns++;
 		break;
 	}
+	/*
+	 * And the buffer just played, silenced now, while the engine is
+	 * three buffers from it (audiohdmi.c's fix, heard there first).
+	 * Silenced only when the engine reached it again, it was being
+	 * read as it was cleared: the first of it played what it held
+	 * from last time round, and a sound stopped by a close was
+	 * followed by a click a buffer. A writer still in it (it filled a
+	 * buffer as the engine played it) keeps it.
+	 */
+	done = (c->rg.pbuf + Nbuf - 1) % Nbuf;
+	if(done != c->rg.writing && !c->rg.full[done])
+		fillsilence(c->buf[done]);
 	iunlock(&c->rlk);
 	wakeup(&c->r);
 }
@@ -392,6 +407,7 @@ pwmopen(Chan *c, int omode)
 		error(Einuse);
 	start(&ctlr);
 	ctlr.sounding = 0;
+	ctlr.npart = 0;
 	ctlr.open = 1;
 	poperror();
 	qunlock(&ctlr.lk);
@@ -404,6 +420,7 @@ pwmclose(Chan *c)
 	qlock(&ctlr.lk);
 	ctlr.open = 0;
 	ctlr.sounding = 0;
+	ctlr.npart = 0;		/* half a frame at the end is not played */
 	/*
 	 * The last buffer, part written: the rest is silence, and it goes
 	 * to be played. It used to stay as it was -- the end of the sound
@@ -490,8 +507,6 @@ pwmwrite(Chan *c, void *va, long count, vlong offset)
 	lg = ctlr.av.out.left;
 	rg = ctlr.av.out.right;
 	ba = bits * chans / Bits_Per_Byte;
-	if(count % ba)
-		error(Ebadarg);
 	p = va;
 	/*
 	 * Back: the interrupt leaves a buffer begun alone from here, and
@@ -501,7 +516,18 @@ pwmwrite(Chan *c, void *va, long count, vlong offset)
 	ilock(&ctlr.rlk);
 	ringunpark(&ctlr.rg);
 	iunlock(&ctlr.rlk);
-	for(n = 0; n < count; n += ba){
+	/*
+	 * A write need not be whole frames. It was refused if it was not,
+	 * and sound from a network connection -- cat from a TCP stream,
+	 * whose reads are what arrived -- stopped at the first write with a
+	 * frame cut in two. The part of a frame a write ends with is kept,
+	 * and the next write finishes it.
+	 */
+	for(n = 0; n < count; n++){
+		ctlr.part[ctlr.npart++] = p[n];
+		if(ctlr.npart < ba)
+			continue;
+		ctlr.npart = 0;
 		if(ctlr.woff == 0){
 			ringbegin(&ctlr.rg);	/* where it starts: audioring.h */
 			/* a fresh buffer: wait for the engine to be done with it */
@@ -512,11 +538,11 @@ pwmwrite(Chan *c, void *va, long count, vlong offset)
 			iunlock(&ctlr.rlk);
 		}
 		if(bits == 16){
-			l = (short)(p[n] | (p[n+1] << 8));
-			r = chans == 2? (short)(p[n+2] | (p[n+3] << 8)) : l;
+			l = (short)(ctlr.part[0] | (ctlr.part[1] << 8));
+			r = chans == 2? (short)(ctlr.part[2] | (ctlr.part[3] << 8)) : l;
 		}else{
-			l = ((int)p[n] - 128) << 8;
-			r = chans == 2? ((int)p[n+1] - 128) << 8 : l;
+			l = ((int)ctlr.part[0] - 128) << 8;
+			r = chans == 2? ((int)ctlr.part[1] - 128) << 8 : l;
 		}
 		b = ctlr.buf[ctlr.rg.wbuf];
 		b[ctlr.woff++] = level(l, lg, &ctlr.carry[0]);
@@ -550,8 +576,16 @@ pwmctl(Chan *c, void *va, long count, vlong offset)
 	tmp.out.flags = 0;
 	if(!audioparse(va, count, &tmp))
 		error(Ebadarg);
-	if(tmp.in.flags != 0)
+	/*
+	 * A verb with no "in" or "out" sets both (audioparse), and was
+	 * refused here for the input it named: "rate 48000", as tone -r
+	 * writes it, was an error and the tone never played. Only a line
+	 * that sets input alone is refused; the input half of one that
+	 * sets both is dropped.
+	 */
+	if(tmp.in.flags != 0 && tmp.out.flags == 0)
 		error("audio: the jack has no input");
+	tmp.in = ctlr.av.in;
 	qlock(&ctlr.lk);
 	if(waserror()){
 		qunlock(&ctlr.lk);
@@ -570,6 +604,8 @@ pwmctl(Chan *c, void *va, long count, vlong offset)
 	}
 	if(tmp.out.flags & AUDIO_BUF_FLAG)
 		setframes(&ctlr, framesfor(tmp.out.buf));
+	if(tmp.out.bits != ctlr.av.out.bits || tmp.out.chan != ctlr.av.out.chan)
+		ctlr.npart = 0;		/* a frame begun in the old size is not one in the new */
 	tmp.out.flags = 0;
 	ctlr.av = tmp;
 	poperror();

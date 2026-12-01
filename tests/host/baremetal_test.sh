@@ -6960,7 +6960,7 @@ SRC="$ROOT/os/$PLAT"
 QEMUARGS="$PI4ARGS"
 SERIALARGS="-serial null -serial stdio"
 SHARED="$ROOT/os/bcm"
-SHAREDSKIP="audiohdmi.c"	# the BCM2835 family's HDMI block; the Pi 4's is #1216's second phase
+SHAREDSKIP=""
 ARCHSKIP=""
 PORTSKIP=""
 

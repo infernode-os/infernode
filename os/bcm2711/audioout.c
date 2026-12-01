@@ -1,7 +1,8 @@
 /*
- * A BCM2711 board's outputs: the jack, #A (os/bcm/audiopwm.c). The Pi 4's
- * HDMI audio, its own blocks behind the BCM2711's HDMI PHY, is #1216's
- * second phase.
+ * A BCM2711 board's outputs (#1216): the jack, #A (os/bcm/audiopwm.c),
+ * then the two HDMI ports, HDMI0 as #A1 and HDMI1 as #A2
+ * (os/bcm/audiohdmi.c), in the order the board's silkscreen numbers
+ * them.
  */
 
 #include "u.h"
@@ -14,12 +15,12 @@
 #include "../port/error.h"
 #include "../port/audio.h"
 
-extern Audioout audiopwmout;
+extern Audioout audiopwmout, audiohdmi0out, audiohdmi1out;
 
 Audioout*
 audioout(int n)
 {
-	static Audioout *pi4[] = { &audiopwmout, nil };
+	static Audioout *pi4[] = { &audiopwmout, &audiohdmi0out, &audiohdmi1out, nil };
 	Audioout **l;
 	int i;
 

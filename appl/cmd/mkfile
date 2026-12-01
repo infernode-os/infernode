@@ -233,6 +233,7 @@ TARG=\
 	webfs.dis\
 	wercfs.dis\
 	webgrab.dis\
+	wifi.dis\
 	wmexport.dis\
 	wmimport.dis\
 	xargs.dis\
@@ -369,6 +370,7 @@ SYSMODULES=\
 	sdrdsp.m\
 	visrec.m\
 	websocket.m\
+	ics.m\
 
 DISBIN=$ROOT/dis
 

@@ -31,6 +31,10 @@ Factotum: module
 	rpcattrs:	fn(afd: ref Sys->FD): list of ref Attr;
 
 	getuserpasswd:	fn(keyspec: string): (string, string);
+	# whether factotum holds a key with each of keyspec's attributes,
+	# read from its ctl (which lists no secret): asking for one it has
+	# not would have factotum ask the user for it
+	haskey:	fn(keyspec: string): int;
 
 	# challenge/response
 	Challenge: adt {

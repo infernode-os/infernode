@@ -44,13 +44,39 @@
 # usage: fake_imap.py --mode tls|starttls|refuse --cert C --key K --log F
 #            [--expunge FILE] [--msgs 3] [--who X] [--scen S] [--validity N]
 
-import argparse, os, socket, ssl, sys, threading, time
+import argparse, base64, os, socket, ssl, sys, threading, time
 
 EXPUNGE = None
 SCEN = "base"
 CONNS = 0
 VALIDITY = 7
 
+
+TOKENS = None
+
+def tokens():
+    # the access tokens the fake OAuth server has given, one a line
+    if not TOKENS:
+        return set()
+    try:
+        with open(TOKENS) as f:
+            return set(l.strip() for l in f if l.strip())
+    except OSError:
+        return set()
+
+def xoauth2(ir):
+    # "user=U\x01auth=Bearer T\x01\x01", base64
+    try:
+        s = base64.b64decode(ir).decode()
+    except Exception:
+        return "?", ""
+    user = token = ""
+    for f in s.split("\x01"):
+        if f.startswith("user="):
+            user = f[5:]
+        elif f.startswith("auth=Bearer "):
+            token = f[12:]
+    return user, token
 
 def expunge():
     if EXPUNGE is None or not os.path.exists(EXPUNGE):
@@ -171,6 +197,8 @@ class Session:
             args = parts[2] if len(parts) > 2 else ""
             if cmd == "LOGIN":
                 self.log.write("LOGIN %s\n" % args.split(" ")[0])
+            elif cmd == "AUTHENTICATE":
+                self.log.write("AUTHENTICATE %s user=%s\n" % (args.split(" ")[0], xoauth2(args.split(" ")[-1])[0]))
             else:
                 self.log.write("%s %s\n" % (cmd, args))
             self.log.flush()
@@ -225,6 +253,20 @@ class Session:
         global VALIDITY
         if cmd == "UID":
             return self.uidcommand(tag, args)
+        if cmd == "AUTHENTICATE":
+            mech, _, ir = args.partition(" ")
+            if mech.upper() != "XOAUTH2":
+                self.send("%s NO unsupported mechanism\r\n" % tag)
+                return True
+            user, token = xoauth2(ir)
+            if user in ("alice", "alice@example.com") and token in tokens():
+                self.send("%s OK AUTHENTICATE completed\r\n" % tag)
+            else:
+                err = base64.b64encode(b'{"status":"401","schemes":"Bearer","scope":"https://mail.example.com/"}').decode()
+                self.send("+ %s\r\n" % err)
+                self.line()
+                self.send("%s NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n" % tag)
+            return True
         if cmd == "LOGIN":
             a = args.split(" ")
             if len(a) == 2 and a[0].strip('"') in ("alice", "alice@example.com") and a[1].strip('"') == "x":
@@ -329,8 +371,10 @@ def main():
     ap.add_argument("--who", default="")
     ap.add_argument("--scen", default="base")
     ap.add_argument("--validity", type=int)
+    ap.add_argument("--tokens")
     a = ap.parse_args()
-    global EXPUNGE, SCEN, VALIDITY
+    global EXPUNGE, SCEN, VALIDITY, TOKENS
+    TOKENS = a.tokens
     if a.validity is not None:
         VALIDITY = a.validity
     EXPUNGE = a.expunge

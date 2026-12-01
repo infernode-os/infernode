@@ -491,8 +491,26 @@ if {~ $#v 0} {
 	raise 'fail:the SSP link key did not reach the keys file'
 }
 
+# paired: both bonds, as factotum holds them
+v=`{grep '^aa:aa:aa:aa:aa:01 classic$' $BT/paired}
+if {~ $#v 0} {
+	raise 'fail:paired did not list the PIN-paired peer: '^"{cat $BT/paired}
+}
+v=`{grep '^bb:bb:bb:bb:bb:02 classic$' $BT/paired}
+if {~ $#v 0} {
+	raise 'fail:paired did not list the SSP-paired peer: '^"{cat $BT/paired}
+}
+
 # forget: out of factotum and out of the file.
 echo forget aa:aa:aa:aa:aa:01 > $BT/ctl
+v=`{grep 'aa:aa:aa:aa:aa:01' $BT/paired}
+if {! ~ $#v 0} {
+	raise 'fail:paired still listed a forgotten peer'
+}
+v=`{grep '^bb:bb:bb:bb:bb:02 classic$' $BT/paired}
+if {~ $#v 0} {
+	raise 'fail:forget took another peer out of paired'
+}
 v=`{cat $FACT/ctl | grep 'proto=btlink addr=aa:aa:aa:aa:aa:01'}
 if {! ~ $#v 0} {
 	raise 'fail:forget left the key in factotum'
@@ -508,6 +526,37 @@ if {! ~ $"v 'bt9p forget peer=aa:aa:aa:aa:aa:01'*} {
 v=`{cat $KEYS | grep 'bb:bb:bb:bb:bb:02'}
 if {~ $#v 0} {
 	raise 'fail:forget took the wrong key with it'
+}
+
+# pin: a legacy device's PIN given through ctl goes to factotum and
+# the keys file, one for the device, never echoed; a PIN that is no PIN
+# is refused; pin with no PIN takes it away again, from both.
+echo pin cc:cc:cc:cc:cc:09 4711 > $BT/ctl
+echo pin cc:cc:cc:cc:cc:09 8642 > $BT/ctl
+v=`{cat $FACT/ctl | grep 'proto=btpin addr=cc:cc:cc:cc:cc:09'}
+if {! ~ $#v 3} {
+	raise 'fail:pin did not leave one PIN in factotum: '^$"v
+}
+if {~ $"v *8642* *4711*} {
+	raise 'fail:factotum showed a PIN: '^$"v
+}
+v=`{grep 'cc:cc:cc:cc:cc:09' $KEYS}
+if {! ~ $"v 'key proto=btpin addr=cc:cc:cc:cc:cc:09 !pin=8642'} {
+	raise 'fail:the keys file did not hold the newer PIN alone: '^$"v
+}
+for (bad in 'pin cc:cc:cc:cc:cc:09 12345678901234567' 'pin nonsense 1234' 'pin cc:cc:cc:cc:cc:09 a b') {
+	if {echo $bad > $BT/ctl >[2] /dev/null} {
+		raise 'fail:a bad pin command was taken: '^$bad
+	}
+}
+echo pin cc:cc:cc:cc:cc:09 > $BT/ctl
+v=`{cat $FACT/ctl | grep 'cc:cc:cc:cc:cc:09'}
+if {! ~ $#v 0} {
+	raise 'fail:pin with no PIN left it in factotum'
+}
+v=`{grep 'cc:cc:cc:cc:cc:09' $KEYS}
+if {! ~ $#v 0} {
+	raise 'fail:pin with no PIN left it in the keys file'
 }
 
 # The keys file has a limit, and a pairing does not take it past it:
@@ -782,6 +831,10 @@ if {! ~ $"v 'ee:ee:ee:ee:ee:05 random -55 mockmouse'} {
 	v=`{cat $KEYS | grep 'proto=btltk addr=ee:ee:ee:ee:ee:05 type=1 ediv=4660 rand=030405060708090a'}
 	if {~ $#v 0} {
 		raise 'fail:the LTK did not reach the keys file with its EDIV and Rand: '^`{cat $KEYS}
+	}
+	v=`{grep '^ee:ee:ee:ee:ee:05 le$' $BT/paired}
+	if {~ $#v 0} {
+		raise 'fail:paired did not list the LE peer: '^"{cat $BT/paired}
 	}
 	echo 'notify ee:ee:ee:ee:ee:05 01 05 fb' > $MNT/chan/btmockctl
 	v=`{read 100 < $BT/$id/data | xd -1x}

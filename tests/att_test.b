@@ -506,6 +506,65 @@ testMtuFloor(t: ref T)
 	t.assert(c.mtu <= 64 && c.mtu >= Att->Defmtu, "a real one is taken");
 }
 
+#
+# The peer's requests are answered: a peripheral asks the central over
+# the same bearer, and one not answered in 30 s gives the bearer up (a
+# Microsoft mouse dropped its link 30 s after each connection). Every
+# request gets exactly one PDU back; commands, confirmations and
+# responses get none; a request of ours stays out meanwhile.
+#
+testServe(t: ref T)
+{
+	c := Client.new();
+	c.discover(Att->Uhidservice);	# a request of ours out
+	mine := c.pending;
+	# (request, its handle field, the error code wanted; 0: the MTU response)
+	cases := array[] of {
+		(array[] of {byte 16r02, byte 16r05, byte 16r02}, 0, 0),
+		(array[] of {byte 16r10, byte 1, byte 0, byte 16rff, byte 16rff, byte 0, byte 16r28}, 1, Att->Eattrnotfound),
+		(array[] of {byte 16r08, byte 1, byte 0, byte 16rff, byte 16rff, byte 16r03, byte 16r2a}, 1, Att->Eattrnotfound),
+		(array[] of {byte 16r04, byte 7, byte 0, byte 16rff, byte 16rff}, 7, Att->Eattrnotfound),
+		(array[] of {byte 16r06, byte 1, byte 0, byte 16rff, byte 16rff, byte 0, byte 16r28, byte 0, byte 16r18}, 1, Att->Eattrnotfound),
+		(array[] of {byte 16r0a, byte 16r34, byte 16r12}, 16r1234, Att->Einvalidhandle),
+		(array[] of {byte 16r0c, byte 3, byte 0, byte 0, byte 0}, 3, Att->Einvalidhandle),
+		(array[] of {byte 16r12, byte 9, byte 0, byte 1, byte 0}, 9, Att->Einvalidhandle),
+		(array[] of {byte 16r16, byte 9, byte 0, byte 0, byte 0}, 9, Att->Einvalidhandle),
+		(array[] of {byte 16r18, byte 1}, 0, Att->Einvalidhandle),
+		(array[] of {byte 16r0e, byte 2, byte 0, byte 3, byte 0}, 2, Att->Einvalidhandle),
+		(array[] of {byte 16r20, byte 2, byte 0, byte 3, byte 0}, 2, Att->Einvalidhandle),
+		(array[] of {byte 16r3e, byte 1, byte 0}, 1, Att->Enotsupported),
+		(array[] of {byte 16r02}, 0, 0),		# short: answered all the same
+	};
+	for(i := 0; i < len cases; i++){
+		(req, h, code) := cases[i];
+		l := sends(c.recv(req));
+		t.asserteq(len l, 1, sys->sprint("request 0x%02x is answered once", int req[0]));
+		if(l == nil)
+			continue;
+		r := hd l;
+		if(code == 0){
+			t.asserteq(int r[0], Att->Omtursp, "an MTU exchange gets an MTU response");
+			t.asserteq(len r, 3, "of three bytes");
+			if(len r == 3)
+				t.asserteq(int r[1] | int r[2]<<8, Att->Defmtu, "offering the MTU this client works to");
+			continue;
+		}
+		t.asserteq(len r, 5, sys->sprint("0x%02x: an Error Response", int req[0]));
+		if(len r < 5)
+			continue;
+		t.asserteq(int r[0], Att->Oerror, "is an error response");
+		t.asserteq(int r[1], int req[0], "naming the request");
+		t.asserteq(int r[2] | int r[3]<<8, h, "and its handle");
+		t.asserteq(int r[4], code, sys->sprint("0x%02x: with its reason", int req[0]));
+	}
+	for(nl := array[] of {16r52, 16rd2, 16r1e, 16r1b, 16r13}; len nl > 0; nl = nl[1:]){
+		evs := c.recv(array[] of {byte nl[0], byte 1, byte 0, byte 0});
+		t.asserteq(len sends(evs), 0, sys->sprint("0x%02x is not answered", nl[0]));
+	}
+	t.asserteq(c.pending, mine, "our own request is still the one out");
+	t.asserteq(c.mtu, Att->Defmtu, "the peer's MTU request leaves ours as it was");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -524,6 +583,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Stalled", testStalled);
 	run("QueueAfterDiscovery", testQueueAfterDiscovery);
 	run("MtuFloor", testMtuFloor);
+	run("Serve", testServe);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

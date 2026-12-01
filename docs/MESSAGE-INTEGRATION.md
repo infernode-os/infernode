@@ -106,7 +106,26 @@ When an agent needs more than triage — manage folders, search archives, walk a
 schedule, read an HTML body — it uses the domain's own filesystem:
 
 - **email depth:** `mail9p` → `/mnt/mail` (IMAP/SMTP as files; see `man/4/mail9p`).
-- **calendar depth:** `calendar9p` → `/mnt/cal` (CalDAV as files).
+  `compose` and `draft-reply` send as the account with nobody asked, so they
+  are the owner's alone. Agents read mail through mail9p's read-only view
+  (`mail9p -r /mnt/mailro`, attached as `ro`): the same tree without the
+  root's `ctl`, `compose` or `draft-reply`. The `mail` tool is given that view
+  bound over `/mnt/mail`, and nothing else; a reply it wants sent is a draft
+  in `/mnt/msg/draft`, sent when the user approves it.
+- **calendar depth:** `calendar9p` → `/mnt/cal` (local `.ics` stores read with
+  `lib/ics`; CalDAV later behind the same files). The root's `today` and
+  `upcoming` are what an agent reads: the `calendar` tool is given them alone.
+  `alerts` is a reminder stream read by the generic `ninepsrc`
+  (`/mnt/cal` bound at `/n/cal`, as ninepsrc reads only under `/n`, then
+  `register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/n/cal
+  file=alerts name=calendar urgentprefix=!`), so an event about to start
+  preempts and an ordinary reminder wakes.
+
+What an agent may be given has to be either a file at a fixed name
+(`nsconstruct` can keep it and hide its siblings) or a tree the server itself
+makes safe (mail9p's read-only view). A directory whose entries are made per
+account or per message cannot be cut down from outside, so what must not be
+reached in it is left out by the server.
 
 These synthesize their own schema, so by the schema-provenance rule they live
 under `/mnt`, and they are bound into an agent's namespace as a capability only

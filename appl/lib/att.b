@@ -225,6 +225,8 @@ Client.recv(c: self ref Client, pdu: array of byte): list of ref Ev
 			return nil;
 		return errorrsp(c, int pdu[1], get2(pdu, 2), int pdu[4]);
 	}
+	if(isrequest(op))
+		return ref Ev.Send(serve(pdu)) :: nil;
 	# everything else answers the request out
 	if(c.pending == 0 || op != c.pending + 1)
 		return nil;
@@ -251,6 +253,58 @@ Client.recv(c: self ref Client, pdu: array of byte): list of ref Ev
 		return infos(c, pdu);
 	}
 	return next(c);
+}
+
+#
+# The peer's requests to us. ATT is both ways on one bearer: a
+# peripheral asks the central too -- an MTU exchange first, often its
+# GATT database next -- and a request is answered or the asker's ATT
+# transaction times out after 30 seconds (Vol 3 Part F 3.3.3), after
+# which a peer may use the bearer no more. A mouse hangs up then.
+# These were dropped unanswered. We serve no attributes: the MTU is
+# answered with the one this client works to (it never asks for more),
+# discovery with "not found" (an empty database, which is allowed),
+# reads and writes of a handle with "invalid handle", the rest with
+# "not supported". Commands (bit 6) are never answered.
+#
+isrequest(op: int): int
+{
+	return (op & 1) == 0 && op != Oconfirm && (op & 16r40) == 0;
+}
+
+serve(pdu: array of byte): array of byte
+{
+	op := int pdu[0];
+	if(op == Omtureq){
+		r := array[3] of byte;
+		r[0] = byte Omtursp;
+		put2(r, 1, Defmtu);
+		return r;
+	}
+	h := 0;
+	if(len pdu >= 3)
+		h = get2(pdu, 1);
+	code := Enotsupported;
+	case op {
+	Ofindinforeq or Ofindbytypereq or Oreadbytypereq or Oreadbygroupreq =>
+		code = Eattrnotfound;
+	Oreadreq or Oreadblobreq or Owritereq or Opreparewritereq or Oreadmultreq or Oreadmultvarreq =>
+		code = Einvalidhandle;
+	Oexecwritereq =>
+		h = 0;
+		code = Einvalidhandle;
+	}
+	return errpdu(op, h, code);
+}
+
+errpdu(op, h, code: int): array of byte
+{
+	r := array[5] of byte;
+	r[0] = byte Oerror;
+	r[1] = byte op;
+	put2(r, 2, h);
+	r[4] = byte code;
+	return r;
 }
 
 # an Error Response ends a request; during discovery "attribute not

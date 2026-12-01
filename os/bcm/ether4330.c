@@ -2486,6 +2486,20 @@ wljoin1(Ctlr *ctl, char *ssid, int chan)
 		p = put4(p, 0);		/* num chans */
 
 	ctl->joinstatus = 0;
+	/*
+	 * A join made over a live association ends that association, and
+	 * whoever was negotiating on it is told so here as for any other
+	 * loss. An access point that went away silently left the radio
+	 * "associated" and hearing nothing; osinit's watch asked for a
+	 * join, this set Connecting straight over Connected, the join
+	 * failed, and linkdown -- which acts only on Connected -- never
+	 * ran. The supplicant stayed blocked on a read of a queue nobody
+	 * would end, the watch took "unassociated" for the supplicant at
+	 * work, and the board was off the network for good (a Zero 2 W,
+	 * 2026-12-01, the router out at 07:42; seen 7.5 h later).
+	 */
+	if(ctl->status == Connected)
+		linkdown(ctl);
 	ctl->status = Connecting;
 	memset(ctl->bssid, 0, Eaddrlen);
 	wlsetvar(ctl, "join", params, chan? sizeof params : sizeof params - 4);

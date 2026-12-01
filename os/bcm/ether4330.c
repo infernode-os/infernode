@@ -1793,8 +1793,20 @@ txstart(Ether *edev)
  * of its EAPOL conversation learns that the association it was
  * negotiating no longer exists, which is the only way it can know.
  */
+static void linkgone(Ctlr*);
+
 static void
 linkdown(Ctlr *ctl)
+{
+	if(ctl->edev == nil || ctl->status != Connected)
+		return;
+	ctl->status = Disconnected;
+	linkgone(ctl);
+}
+
+/* linkdown's telling: the interface's link off, and end-of-file to each supplicant */
+static void
+linkgone(Ctlr *ctl)
 {
 	Ether *edev;
 	Netif *nif;
@@ -1802,9 +1814,8 @@ linkdown(Ctlr *ctl)
 	int i;
 
 	edev = ctl->edev;
-	if(edev == nil || ctl->status != Connected)
+	if(edev == nil)
 		return;
-	ctl->status = Disconnected;
 	nif = &edev->nif;
 	nif->link = 0;
 	/*
@@ -2448,12 +2459,22 @@ wljoin(Ctlr *ctl, char *ssid, int chan)
 	poperror();
 }
 
+/* a join has failed; one that replaced a live association tells its supplicant */
+static void
+joinfailed(Ctlr *ctl, int wasup, char *why)
+{
+	ctl->status = Disconnected;
+	if(wasup)
+		linkgone(ctl);
+	error(why);
+}
+
 static void
 wljoin1(Ctlr *ctl, char *ssid, int chan)
 {
 	uchar params[72];
 	uchar *p;
-	int n;
+	int n, wasup;
 
 	if(chan != 0)
 		chan |= 0x2b00;		/* 20MHz channel width */
@@ -2487,19 +2508,25 @@ wljoin1(Ctlr *ctl, char *ssid, int chan)
 
 	ctl->joinstatus = 0;
 	/*
-	 * A join made over a live association ends that association, and
-	 * whoever was negotiating on it is told so here as for any other
-	 * loss. An access point that went away silently left the radio
-	 * "associated" and hearing nothing; osinit's watch asked for a
-	 * join, this set Connecting straight over Connected, the join
-	 * failed, and linkdown -- which acts only on Connected -- never
-	 * ran. The supplicant stayed blocked on a read of a queue nobody
-	 * would end, the watch took "unassociated" for the supplicant at
-	 * work, and the board was off the network for good (a Zero 2 W,
-	 * 2026-12-01, the router out at 07:42; seen 7.5 h later).
+	 * A join made over a live association that FAILS has ended that
+	 * association, and whoever was negotiating on it is told so (the
+	 * end of file linkdown sends), as for any other loss. An access
+	 * point that went away silently left the radio "associated" and
+	 * hearing nothing; osinit's watch asked for a join, this set
+	 * Connecting straight over Connected, the join failed, and
+	 * linkdown -- which acts only on Connected -- never ran. The
+	 * supplicant stayed blocked on a read of a queue nobody would end,
+	 * the watch took "unassociated" for the supplicant at work, and the
+	 * board was off the network for good (a Zero 2 W, 2026-12-01, the
+	 * router out at 07:42; seen 7.5 h later).
+	 *
+	 * Not one that succeeds: the supplicant carries on with the
+	 * handshake the new association brings. Told at every such join,
+	 * a Pi 5 lost its first handshake on every boot (wpa's TKIP retry
+	 * writes auth, which joins, just after the first association) and
+	 * spent a second one to get a lease.
 	 */
-	if(ctl->status == Connected)
-		linkdown(ctl);
+	wasup = ctl->status == Connected;
 	ctl->status = Connecting;
 	memset(ctl->bssid, 0, Eaddrlen);
 	wlsetvar(ctl, "join", params, chan? sizeof params : sizeof params - 4);
@@ -2521,17 +2548,13 @@ wljoin1(Ctlr *ctl, char *ssid, int chan)
 		}
 		break;
 	case 3:
-		ctl->status = Disconnected;
-		error("ether4330: network not found");
+		joinfailed(ctl, wasup, "ether4330: network not found");
 	case 1:
-		ctl->status = Disconnected;
-		error("ether4330: join failed");
+		joinfailed(ctl, wasup, "ether4330: join failed");
 	case -1:
-		ctl->status = Disconnected;
-		error("ether4330: the firmware did not report an association");
+		joinfailed(ctl, wasup, "ether4330: the firmware did not report an association");
 	default:
-		ctl->status = Disconnected;
-		error("ether4330: join error");
+		joinfailed(ctl, wasup, "ether4330: join error");
 	}
 }
 

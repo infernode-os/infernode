@@ -135,17 +135,20 @@ else
 	fail "wlreadpkt spins without bound after a bad header"
 fi
 
-# a join made over a live association tells the supplicant the
-# association is gone (linkdown) before it sets Connecting: else a join
-# that fails leaves the supplicant reading a queue nobody ends
+# a join made over a live association that fails tells the supplicant
+# the association is gone; one that succeeds does not (its handshake
+# goes on): else a failed join leaves the supplicant reading a queue
+# nobody ends, and a supplicant's own re-join cost it its handshake
 awk '/^wljoin1\(/,/^}/' "$SRCFILE" > "$BUILD/join.c"
-ld=$(grep -n 'if(ctl->status == Connected)' "$BUILD/join.c" | head -1 | cut -d: -f1)
-ldc=$(grep -n 'linkdown(ctl);' "$BUILD/join.c" | head -1 | cut -d: -f1)
-cn=$(grep -n 'ctl->status = Connecting;' "$BUILD/join.c" | head -1 | cut -d: -f1)
-if [ -n "$ld" ] && [ -n "$ldc" ] && [ -n "$cn" ] && [ "$ld" -lt "$ldc" ] && [ "$ldc" -lt "$cn" ]; then
-	pass "a join over a live association ends it with linkdown before Connecting"
+awk '/^joinfailed\(/,/^}/' "$SRCFILE" > "$BUILD/joinfailed.c"
+nf=$(grep -c 'joinfailed(ctl, wasup,' "$BUILD/join.c")
+if grep -q 'wasup = ctl->status == Connected;' "$BUILD/join.c" &&
+   ! grep -q 'linkdown(ctl)' "$BUILD/join.c" && [ "$nf" -eq 4 ] &&
+   grep -q 'if(wasup)' "$BUILD/joinfailed.c" && grep -q 'linkgone(ctl);' "$BUILD/joinfailed.c" &&
+   ! grep -q 'ctl->status = Disconnected;' "$BUILD/join.c"; then
+	pass "a failed join over a live association tells the supplicant; a successful one does not"
 else
-	fail "a join sets Connecting over Connected with no linkdown: the supplicant is never told"
+	fail "wljoin1's failures do not all tell the supplicant, or a successful join does"
 fi
 
 echo "Passed: $PASSED  Failed: $FAILED"

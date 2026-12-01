@@ -99,9 +99,17 @@ Galaxy A55, read in a shell on the phone:
 - `#Λ` (video(3)): the back camera streaming 640x480; `vid9p -f '#Λ/y4m'`
   served it at 30 frames a second; a recorded frame is the camera's picture.
 
-iPhone 17 Pro Max: the same code built and installed; not yet read on the
-phone (a shell there is opened through the agent, and the phone was on 5G,
-away from the Mac's LLM).
+iPhone 17 Pro Max, the same way (its agent through the Mac's Claude CLI over
+CNSA 9P on the LAN, as the Galaxy's):
+- `#Θ`: heading, pressure, motion and power all present; heading `268.2 269.2`
+  (true, magnetic) with an accuracy of 89; pressure `970.23` hPa with the
+  altimeter's relative height; motion in m/s² and rad/s; power
+  `battery=0.80 charging=yes thermal=nominal lowpower=no`. The first read of
+  pressure asks for Motion & Fitness, as the usage string says.
+- `#o/nmea`: HDT and PGRMZ beside RMC, whose variation is filled in (1.0 W).
+- `#Λ`: the back camera, 640x480; `vid9p -f '#Λ/y4m'` served 54 frames in
+  1.8 s (30 a second). A reader that opens the stream while the capture
+  session is first being made waits for its first frame (here more than 3 s).
 
 ### 2026-12-01, unlock with the face or fingerprint (1.4, 1.5)
 
@@ -183,8 +191,8 @@ away from the Mac's LLM).
 
 | | iPhone 17 Pro | Galaxy A55 |
 |-|-|-|
-| Barometer present | (CMAltimeter; not yet read) | no |
-| Heading available, true and magnetic | (CLHeading; not yet read) | yes (true from the fix's declination) |
+| Barometer present | yes | no |
+| Heading available, true and magnetic | yes | yes (true from the fix's declination) |
 | GNSS dual-frequency | | |
 | Raw GNSS measurements (Android) | n/a | |
 | `/phone/bio_status` (an optional unlock of secstore, never required) | available | available |

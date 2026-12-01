@@ -367,6 +367,7 @@ SYSMODULES=\
 	mdhtml.m\
 	sdrdsp.m\
 	visrec.m\
+	ics.m\
 
 DISBIN=$ROOT/dis
 

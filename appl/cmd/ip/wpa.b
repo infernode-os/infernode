@@ -258,6 +258,18 @@ init(nil: ref Draw->Context, args: list of string)
 		#
 		if(rsne == nil)
 			rsne = wpakey->rsnie();
+		#
+		# A name already set on the interface (an earlier supplicant
+		# of this boot set it; the driver keeps it) makes the
+		# element's write a join of its own: offering CCMP to a
+		# mixed-mode network, refused for its group cipher, and this
+		# program exited on "auth: join failed" before the TKIP
+		# retry below was reached. On a Pi 5 every supplicant after
+		# the first of a boot did so, and the board had no Wi-Fi.
+		# Clearing the name first makes the element a setting again,
+		# as on a fresh boot, so the name's write is the join.
+		#
+		sys->fprint(cfd, "essid default");
 		if(sys->fprint(cfd, "auth %s", wpakey->hex(rsne)) < 0)
 			fatal(sys->sprint("auth: %r"));
 		#
@@ -268,11 +280,17 @@ init(nil: ref Draw->Context, args: list of string)
 		#
 		if(sys->fprint(cfd, "essid %q", essid) < 0){
 			#
+			# The write's error, before ifstats() opens and reads
+			# files of its own: read after, it was theirs ("file does
+			# not exist" for a join that failed).
+			#
+			err := sys->sprint("%r");
+			#
 			# Refused for its group cipher: a network in WPA/WPA2
 			# mixed mode. The same join once more, offering the other.
 			#
 			if(ifstats("assocfail:") != Invalidgroup)
-				fatal(sys->sprint("essid %q: %r", essid));
+				fatal(sys->sprint("essid %q: %s", essid, err));
 			othergroup();
 			sys->fprint(cfd, "essid default");
 			if(sys->fprint(cfd, "auth %s", wpakey->hex(rsne)) < 0)

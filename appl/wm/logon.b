@@ -496,7 +496,7 @@ relayout(h: int)
 	if(tk->putimage(top, ".", win, nil) != nil)
 		return;
 	tk->cmd(top, ". configure -width " + string win.r.dx() + " -height " + string win.r.dy());
-	redraw();
+	layout();
 }
 
 # osk's status, followed: a read after the first waits for a change.
@@ -875,7 +875,22 @@ buildform(): int
 # Show the state: which widgets are packed and what they say. Every
 # state change in the handlers ends by calling this.
 #
+# The form drawn for its state, an empty password field cleared (a
+# password entered and refused, or a new state, leaves passbuf "").
 redraw()
+{
+	if(top == nil)
+		return;
+	if(state != STATE_LOGIN_FAILED && passbuf == "")
+		tk->cmd(top, ".f.pw delete 0 end");
+	layout();
+}
+
+# The form laid out in its window, the field left as it is: relayout
+# calls it when the keyboard on the screen comes or goes, which a key
+# typed on the machine's keyboard does (osk hides), and redraw's clear
+# took that key out of the field.
+layout()
 {
 	if(top == nil)
 		return;
@@ -925,8 +940,6 @@ redraw()
 		}
 		tk->cmd(top, ".f.prompt configure -text " + tk->quote(prompt));
 		tk->cmd(top, "pack .f.prompt -side top -pady 2");
-		if(passbuf == "")
-			tk->cmd(top, ".f.pw delete 0 end");
 		tk->cmd(top, "pack .f.pw -side top");
 		tk->cmd(top, ".f.status configure -text " + tk->quote(statusmsg));
 		if(statusmsg != nil && statusmsg != "")

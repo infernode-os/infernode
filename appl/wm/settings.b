@@ -663,11 +663,13 @@ panelprofile()
 
 panelmessaging()
 {
-	hdr("msgh", "Registered sources:");
-	lbl("msgs", readmsgstatus());
+	# the buttons first: the list of sources grows with each one
+	# registered (calendar's at boot), and would move them
 	btn("msge", "Edit Email Account", "msgedit");
 	btn("msgr", "Register Email Now", "msgregister");
 	lbl("msgc", "Credentials: add an Email Account in the Keyring app.");
+	hdr("msgh", "Registered sources:");
+	lbl("msgs", readmsgstatus());
 }
 
 panelsecurity()

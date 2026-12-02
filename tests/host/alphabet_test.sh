@@ -47,7 +47,8 @@ autoconvert fd status {(fd); /print \$1 1}
 define wc {(fd); /filter \$1 \"{wc -c}}
 echo REWRITE \${rewrite {cat /$name/x/a.b /$name/x/b.b | wc} status}
 echo -n 'WC '; - {cat /$name/x/a.b /$name/x/b.b | wc}
-echo END" 2>&1)
+echo END
+echo halt > /dev/sysctl" 2>&1)
 	want="REWRITE {/read /$name/x/a.b|/cat {/read /$name/x/b.b}|/filter \"{wc -c}|/print 1} -> status"
 	if printf '%s\n' "$out" | grep -qxF "$want"; then pass "$mode rewrite"; else bad "$mode rewrite"; printf '%s\n' "$out"; fi
 	n=$(cat "$dir/x/a.b" "$dir/x/b.b" | wc -c | tr -d ' ')
@@ -72,7 +73,8 @@ echo -n 'SIZE '; -{size /$name/x}
 echo TYPEERROR
 ls /$name/t/drop.dis /$name/t/sub/drop2.dis
 -{walk /$name/t | select '*.dis' | exec \"{rm \$file}}
-echo END" 2>&1)
+echo END
+echo halt > /dev/sysctl" 2>&1)
 
 	n=$(cat "$dir"/x/*.b "$dir"/x/sub/*.b | wc -c | tr -d ' ')
 	got=$(printf '%s\n' "$out" | sed -n 's/^SIZE *//p')

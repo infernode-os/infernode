@@ -435,17 +435,24 @@ wm/camera &
 
 The boxes appear over the phone's own picture: the records carry the
 feed's frame numbers, so they fall on their frames. YOLOX-nano on the
-Jetson's CPU, 221 ms a picture, 1.3-2.4 pictures a second (raw frames
-over the phone's 2.4 GHz Wi-Fi; the rest skipped, as vision(4) does).
+Jetson's CPU, 221 ms a picture; on its GPU (trtsrv mounted at
+/mnt/trt, `engine /mnt/trt`, `place gpu`), 56-61 ms. Either way 1-2.6
+pictures a second are looked at: the rest are skipped, as vision(4)
+does, because raw frames (460 KB) over the phone's 2.4 GHz Wi-Fi arrive
+about three a second. The Jetson has no H.264 decoder behind codec(3)
+yet (the Linux bridge is the stub); with one, the phone's own encoder
+(MediaCodec) would bring the feed at the camera's rate.
 
 Found on the way:
 
 - minipc's checkout was at #1311, before ML-DSA keys signed with
   SHA-384 in CNSA mode: the phone refused it ("the peer signed the
   exchange over a hash that is not SHA-384 or SHA-512"). Updated.
-- hephaestus's firewall (ufw) drops inbound connections on 17000-17199,
-  so the phone could not mount the layer from it: it came back through
-  `ssh -L 0.0.0.0:17090:127.0.0.1:17090 hephaestus` on the Mac.
+- hephaestus's firewall (ufw) dropped inbound connections from the LAN
+  but for its own services, so the phone could not mount the layer from
+  it (it came back through an ssh tunnel from the Mac until then). Its
+  owner added `ufw allow from 192.168.1.0/24 to any port 17000:17199
+  proto tcp`; the phone mounts it directly.
 - hephaestus has no H.264 decoder (codec(3) is the stub on Linux), so
   it took raw frames.
 - The two phones lie face down: a black picture is the table.

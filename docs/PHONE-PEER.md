@@ -298,6 +298,68 @@ Found on the way:
   made after (videnc's `jpeg/`) is not seen by its clients until it is
   restarted.
 
+
+### 2026-12-02, the Galaxy's camera as H.264 (vidcodec, #1346)
+
+A test build with #1346 (codec(3) over Android's MediaCodec, vidcodec)
+merged in, as `io.infernode.dev`. On the phone, in the app's shell (a
+script pushed as before, `run h.sh`):
+
+```
+load std
+bind -a '#Ψ' /dev
+cat /dev/codec/offers                  # h264 encode hardware, h264 decode hardware
+mkdir -p /tmp/hfeed
+mount {vid9p -w 30 -f '#Λ/y4m'} /tmp/hfeed
+mount -a {vidcodec -e /tmp/hfeed/0} /tmp/hfeed/0
+listen -v -k /lib/keyring/serve-llm 'tcp!*!17071' {export /tmp/hfeed/0} &
+```
+
+On the Mac (`CNSAMODE=1`, the bench key as before), decoded with
+VideoToolbox and measured as a feed:
+
+```
+bind -a '#Ψ' /dev
+mount -k $key 'tcp!192.168.1.175!17071' /tmp/x
+mount {vidcodec /tmp/x} /tmp/v
+listen -A 'tcp!127.0.0.1!17090' {export /tmp/v} &
+/dis/tests/ninep_bench.dis -D /tmp -A -m 65536 -c 1 -f 15 -p 8 -n 1 'tcp!127.0.0.1!17090' /0
+```
+
+| Path, Galaxy to Mac over Wi-Fi | frames a second |
+|-|-|
+| raw | 3.1-3.5 |
+| JPEG (videnc, Limbo) | 5.8 |
+| H.264, MediaCodec | 15.7 |
+| H.264, MediaCodec, with the emulator's threads spinning before they sleep (experiment) | 29.8 |
+
+The camera makes 30. At 15.7 the phone's encoder was the limit: index
+records appeared 15 a second while the camera's frame count rose by 30.
+The hardware encoder takes 3 ms a frame (60 frames written and out in
+200 ms); the time went in reading each frame from the local vid9p mount,
+54-64 ms for 460 KB with nothing to wait for (frames already held), 1.4 ms
+on the Mac. Everything that hands the Dis VM from one thread to another
+is that much slower on the phone, small or large:
+
+| | Galaxy | Galaxy, spinning 100 µs | Mac |
+|-|-|-|-|
+| 1-byte pipe write, a reader waiting | 227 µs | 8 µs | 5.6 µs |
+| 1-byte 9P read through a mount | 1.0 ms | 0.05-0.3 ms | 0.03 ms |
+| 64 KB 9P read | 8 ms | 0.4 ms | 0.17 ms |
+| a held 460 KB frame | 54-64 ms | 13 ms (1.1 with 2 reads in flight) | 1.4 ms |
+
+Not the JIT (a compute loop is 2.5 times the Mac's, a 460 KB copy 0.03
+ms on both) and not the copying: each system call gives up the VM and
+another OS thread is woken (`sem_post`) for it, and a thread waiting for
+the VM sleeps in `sem_wait`. On the phone each sleep and wake costs about
+200 µs: its cores idle deep and the governor keeps short, bursty threads
+slow (eight shell loops keeping every core busy made it 35% faster, no
+more). A waiter that tries the semaphore for 100 µs before it sleeps
+(`osblock`, `emu/port/kproc-pthreads.c`, the experiment) does not reach
+the kernel's wake path for short waits. Its cost is CPU: the app at rest,
+the camera running, used 70% of a core against 15% without it; the CPU
+streaming H.264 without it is still to be measured.
+
 ### 2026-12-01, the sensors (phase 2)
 
 Galaxy A55, read in a shell on the phone:

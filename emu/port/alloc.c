@@ -1286,8 +1286,17 @@ poolcompact(Pool *pool)
 static void
 _poolfault(void *v, char *msg, ulong c)
 {
+	char w1[128], w2[128];
+	ulong pc;
+
 	auditmemloc(msg, v);
-	panic("%s %lux (from %lux/%lux)", msg, v, getcallerpc(&v), c);
+	pc = getcallerpc(&v);
+	/* where in the image, which a bare address does not say under ASLR */
+	if(poolpcwhere == nil || poolpcwhere(pc, w1, sizeof(w1)) == nil)
+		snprint(w1, sizeof(w1), "%lux", pc);
+	if(poolpcwhere == nil || poolpcwhere(c, w2, sizeof(w2)) == nil)
+		snprint(w2, sizeof(w2), "%lux", c);
+	panic("%s %lux (from %lux/%lux: %s, %s)", msg, v, pc, c, w1, w2);
 }
 
 static void

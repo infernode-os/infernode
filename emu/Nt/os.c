@@ -643,6 +643,29 @@ emuinit_worker(LPVOID arg)
 }
 #endif
 
+/*
+ * A pc as the module it is in and the offset there ("o.emu.exe+0x1a2b"),
+ * for the pool's messages and panics: the image's base changes with
+ * every run (ASLR), and a bare address could not be found in the map
+ * or the .pdb afterwards (Windows CI's "alloc:D2B" panics).
+ */
+static char*
+pcwhere(ulong pc, char *buf, int n)
+{
+	HMODULE m;
+	char name[MAX_PATH], *p;
+
+	if(!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	    (LPCSTR)(uintptr)pc, &m))
+		return nil;
+	if(GetModuleFileNameA(m, name, sizeof(name)) == 0)
+		strcpy(name, "?");
+	p = strrchr(name, '\\');
+	p = p != nil ? p+1 : name;
+	snprint(buf, n, "%s+%#llux", p, (uvlong)(pc - (uintptr)m));
+	return buf;
+}
+
 void
 libinit(char *imod)
 {
@@ -652,6 +675,8 @@ libinit(char *imod)
 	char sys[64], uname[64];
 	wchar_t wuname[64];
 	char *uns;
+
+	poolpcwhere = pcwhere;
 
 	os.dwOSVersionInfoSize = sizeof(os);
 	if(!GetVersionEx(&os))

@@ -1031,11 +1031,13 @@ redraw()
 }
 
 # A label given text broken between words to fit the window's width (a
-# Tk label does not wrap: on a phone a status line ran off both edges),
-# each line measured on the label itself.
+# Tk label does not wrap: on a phone a status line ran off both edges).
+# Each line is measured in the labels' font: a label's own -actwidth is
+# its size when last laid out, and layout() breaks the text while the
+# label is unpacked, so it read a stale width and broke nothing.
 fitlabel(w, text: string)
 {
-	if(win_g == nil){
+	if(win_g == nil || (f := labelfont()) == nil){
 		tk->cmd(top, w + " configure -text " + tk->quote(text));
 		return;
 	}
@@ -1049,8 +1051,7 @@ fitlabel(w, text: string)
 			cand := hd words;
 			if(line != "")
 				cand = line + " " + hd words;
-			tk->cmd(top, w + " configure -text " + tk->quote(cand));
-			if(line != "" && int tk->cmd(top, w + " cget -actwidth") > maxw){
+			if(line != "" && f.width(cand) > maxw){
 				out += line + "\n";
 				line = hd words;
 			}else
@@ -1061,6 +1062,20 @@ fitlabel(w, text: string)
 			out += "\n";
 	}
 	tk->cmd(top, w + " configure -text " + tk->quote(out));
+}
+
+labelfont_g: ref Font;
+
+# The font the labels are drawn in (fontopt's choice)
+labelfont(): ref Font
+{
+	if(labelfont_g == nil && display_g != nil){
+		if(sys->stat(BODYFONT).t0 >= 0)
+			labelfont_g = Font.open(display_g, BODYFONT);
+		if(labelfont_g == nil)
+			labelfont_g = Font.open(display_g, "*default*");
+	}
+	return labelfont_g;
 }
 
 # The form laid out in its window, the field left as it is: relayout

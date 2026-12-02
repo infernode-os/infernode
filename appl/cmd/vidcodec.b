@@ -101,7 +101,7 @@ frms: list of ref Frm;
 nfrms := 0;
 decnext := -1;		# the frame it will decode next, -1: none running
 wanted := -1;		# the newest frame asked for
-dfrms: chan of (ref Frm, string);
+dfrms: chan of (int, ref Frm, string);	# a decoder's generation, a frame or why it ended
 decgen := 0;		# bumped when a decoder is started; an older one's frames are dropped
 index, data: ref Sys->FD;
 
@@ -149,7 +149,7 @@ init(nil: ref Draw->Context, args: list of string)
 		keyint = fps;
 	sys->pctl(Sys->NEWPGRP, nil);
 	epics = chan of (ref Pic, string);
-	dfrms = chan of (ref Frm, string);
+	dfrms = chan of (int, ref Frm, string);
 
 	(tree, treeop) := nametree->start();
 	tree.create(big Qroot, dir(".", Sys->DMDIR|8r555, Qroot));
@@ -309,7 +309,12 @@ serve(tc: chan of ref Tmsg, tree: ref Tree, enc: int)
 				sys->fprint(stderr, "vidcodec: encoder: %s\n", e);
 		}
 		answerindex(e);
-	(f, e) := <-dfrms =>
+	(g, f, e) := <-dfrms =>
+		# an earlier decoder's frames and end are not this one's: its
+		# end, arriving after a new decoder started, stopped that one's
+		# readers ("the decoder stopped" for a frame merely expired)
+		if(g != decgen)
+			continue;
 		if(f != nil){
 			addfrm(f);
 			decnext = f.n + 1;
@@ -727,7 +732,7 @@ decoder(n, g: int)
 		(nil, nil, key, e) := record(i);
 		if(e != nil){
 			if(i == n){
-				dfrms <-= (nil, e);
+				dfrms <-= (g, nil, e);
 				return;
 			}
 			break;	# older than the far end keeps
@@ -740,19 +745,19 @@ decoder(n, g: int)
 	for(i = n+1; k < 0 && i <= n + 8*fps; i++){
 		(nil, nil, key, e) := record(i);
 		if(e != nil){
-			dfrms <-= (nil, e);
+			dfrms <-= (g, nil, e);
 			return;
 		}
 		if(key)
 			k = i;
 	}
 	if(k < 0){
-		dfrms <-= (nil, "vidcodec: no key picture near frame " + string n);
+		dfrms <-= (g, nil, "vidcodec: no key picture near frame " + string n);
 		return;
 	}
 	(ctl, cd, e) := codec(sys->sprint("decode h264 %d %d aligned", w, h));
 	if(e != nil){
-		dfrms <-= (nil, e);
+		dfrms <-= (g, nil, e);
 		return;
 	}
 	nums := chan[256] of int;
@@ -811,7 +816,7 @@ decread(cd: ref Sys->FD, nums: chan of int, why: chan of string, g: int)
 				* =>
 					;
 				}
-				dfrms <-= (nil, e);
+				dfrms <-= (g, nil, e);
 				return;
 			}
 			got += r;
@@ -819,7 +824,6 @@ decread(cd: ref Sys->FD, nums: chan of int, why: chan of string, g: int)
 		n := <-nums;
 		b := array[framesize] of byte;
 		b[0:] = f;
-		if(g == decgen)
-			dfrms <-= (ref Frm(n, b), nil);
+		dfrms <-= (g, ref Frm(n, b), nil);
 	}
 }

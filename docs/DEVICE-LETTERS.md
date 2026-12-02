@@ -131,6 +131,7 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `Λ` |  | video | video |  | free here |  |
 | `Σ` |  |  |  | sign | free here | Inferno's sign (man/3/sign, no source here) |
 | `Φ` |  |  | mii |  | free here |  |
+| `Ψ` | codec (hosted) |  |  |  | in use | codec(3), the host's video hardware (#1345); free in all three |
 | `κ` |  | kbmap |  |  | free here |  |
 | `λ` |  |  | loopback |  | free here |  |
 | `σ` |  |  | shr |  | free here |  |

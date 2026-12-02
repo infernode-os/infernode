@@ -164,10 +164,15 @@ testSameFrames(t: ref T)
 	t.assert(worst > 35.0, sys->sprint("frame N decoded is the camera's frame N (worst %.1f dB)", worst));
 }
 
+# The frames through the codec keep the camera's own pace: as many as it
+# made in the same time.  camsrv -t makes its frames in Limbo, 30 a second
+# on a desktop and fewer on a slow one (14 under -c0 here, 5 on CI's
+# virtual Macs), so the pace asked for is the camera's, not a number.
 testPace(t: ref T)
 {
 	st := readfile("/tmp/vct/far/status");
 	n := field(st, "frames");
+	made0 := n;
 	t0 := sys->millisec();
 	got := 0;
 	for(; sys->millisec() - t0 < 3000; n++){
@@ -181,9 +186,13 @@ testPace(t: ref T)
 		}
 		got++;
 	}
-	fps := real got * 1000.0 / real (sys->millisec() - t0);
-	t.log(sys->sprint("%d frames in 3 s: %.1f a second", got, fps));
-	t.assert(fps > 20.0, sys->sprint("the camera's pace through the codec (%.1f a second)", fps));
+	ms := sys->millisec() - t0;
+	made := field(readfile("/tmp/vct/far/status"), "frames") - made0;
+	fps := real got * 1000.0 / real ms;
+	cam := real made * 1000.0 / real ms;
+	t.log(sys->sprint("%d frames in %d ms: %.1f a second; the camera made %d, %.1f a second", got, ms, fps, made, cam));
+	t.assert(made > 0 && real got >= 0.8 * real made,
+		sys->sprint("the camera's pace through the codec (%.1f a second of its %.1f)", fps, cam));
 }
 
 testExpired(t: ref T)

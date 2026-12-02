@@ -331,7 +331,7 @@ listen -A 'tcp!127.0.0.1!17090' {export /tmp/v} &
 | raw | 3.1-3.5 |
 | JPEG (videnc, Limbo) | 5.8 |
 | H.264, MediaCodec | 15.7 |
-| H.264, MediaCodec, with the emulator's threads spinning before they sleep (experiment) | 29.8 |
+| H.264, MediaCodec, styxservers taking 32 KB messages | 29.7 |
 
 The camera makes 30. At 15.7 the phone's encoder was the limit: index
 records appeared 15 a second while the camera's frame count rose by 30.
@@ -355,61 +355,27 @@ the VM sleeps in `sem_wait`. On the phone each sleep and wake costs about
 200 µs: its cores idle deep and the governor keeps short, bursty threads
 slow (eight shell loops keeping every core busy made it 35% faster, no
 more). A waiter that tries the semaphore for 100 µs before it sleeps
-(`osblock`, `emu/port/kproc-pthreads.c`, the experiment) does not reach
-the kernel's wake path for short waits. Its cost is CPU: the app at rest,
-the camera running, used 70% of a core against 15% without it; the CPU
-streaming H.264 without it is still to be measured.
+(`osblock`, `emu/port/kproc-pthreads.c`, an experiment) does not reach
+the kernel's wake path for short waits.
 
-### 2026-12-01, the sensors (phase 2)
+Why a frame cost so many hand-offs: vid9p's mount had agreed on 8 KB
+messages (the frame file's iounit was 8192), so a frame was 56 round
+trips. styxservers(2) took the client's Tversion size only up to
+`Styx->DEFMSIZE`, 8 KB, whatever the mount proposed. With it taking up to
+1 MB (the mount proposes 32 KB over a pipe, the pipe's own limit), and no
+spin:
 
-Galaxy A55, read in a shell on the phone:
-- `#o/nmea` through gpsfs: `heading=347.1 mheading=348.4 magvar=-1.3`, from
-  the rotation vector and GeomagneticField; no `baroalt` (no barometer).
-- `#Θ` (sensor(3)): `heading present`, `pressure absent` (an open says "no
-  pressure sensor on this host"), `motion present`, `power present`; power
-  `battery=1.00 charging=yes thermal=nominal lowpower=yes`; heading lines on
-  each change; motion about 41 a second (the accelerometer's events come 8 ms
-  apart; thinned to 20 ms).
-- `#Λ` (video(3)): the back camera streaming 640x480; `vid9p -f '#Λ/y4m'`
-  served it at 30 frames a second; a recorded frame is the camera's picture.
+| Galaxy, no spin | 8 KB messages | 32 KB messages |
+|-|-|-|
+| a held 460 KB frame | 54-64 ms | 18 ms (12 with 2 reads in flight) |
+| H.264 to the Mac, frames a second | 15.7 | 29.7 (p95 53 ms) |
+| app CPU, feed served, nothing reading | | 63-71% |
+| app CPU, streaming H.264 | | 137-171% |
 
-iPhone 17 Pro Max, the same way (its agent through the Mac's Claude CLI over
-CNSA 9P on the LAN, as the Galaxy's):
-- `#Θ`: heading, pressure, motion and power all present; heading `268.2 269.2`
-  (true, magnetic) with an accuracy of 89; pressure `970.23` hPa with the
-  altimeter's relative height; motion in m/s² and rad/s; power
-  `battery=0.80 charging=yes thermal=nominal lowpower=no`. The first read of
-  pressure asks for Motion & Fitness, as the usage string says.
-- `#o/nmea`: HDT and PGRMZ beside RMC, whose variation is filled in (1.0 W).
-- `#Λ`: the back camera, 640x480; `vid9p -f '#Λ/y4m'` served 54 frames in
-  1.8 s (30 a second). A reader that opens the stream while the capture
-  session is first being made waits for its first frame (here more than 3 s).
-
-### 2026-12-01, unlock with the face or fingerprint (1.4, 1.5)
-
-- Galaxy A55 (258fa87be): after a password unlock, "Unlock with face or
-  fingerprint?"; Yes, the fingerprint touched at the system's prompt, the
-  password sealed (Keystore AES-256-GCM, strong biometric per use,
-  invalidated on re-enrolment, `no_backup/bio/secstore`, 37 bytes); the next
-  start unlocked by the fingerprint with nothing typed.
-- iPhone 17 Pro Max: the same offer; Yes stored the password in the Keychain
-  (biometryCurrentSet, this device only, no prompt to store); the next start
-  unlocked by Face ID with nothing typed.
-- The flag `/usr/<user>/lib/biounlock` holds `slot secstore` and nothing else.
-
-### 2026-12-01, the Galaxy's LLM from the Mac, over CNSA 9P
-
-- The Mac: `tools/claude-gate` (the Claude CLI's login) on 127.0.0.1:11435; an
-  emulator with `CNSAMODE=1` and a home of its own: `auth/createsignerkey -a
-  mldsa87`, `auth/mkauthinfo` for itself, `u0_a395` (the Galaxy's user) and
-  `mobile` (the iPhone's); `llmsrv -b openai -u http://127.0.0.1:11435/v1 -M
-  sonnet`; `listen -s -k keyring/default 'tcp!*!5640' {export /mnt/llm &}`.
-- The Galaxy: its certificate as `lib/keyring/serve-llm` and `lib/ndb/llm` with
-  `mode=remote dial=tcp!<mac>!5640 auth=keyring`, both in its durable home
-  (copied with `run-as`, standing in for `getauthinfo`, which needs a shell the
-  app has not). A chat message answered by Claude.
-- The iPhone was on 5G, not the Mac's network: not yet tried.
-- Seen (Android, key events): Shift is lost ("Reply" arrives "reply", ":" as ";").
+The spin build streamed at 29.8 (p95 64-71 ms) using about 200%, and
+63-73% at rest with the feed served; a 15% figure taken earlier was the
+app at its login screen, with no camera or feed, and compares nothing.
+Small round trips are still about 1 ms on the phone (30 µs on the Mac).
 
 ### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
 

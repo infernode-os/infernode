@@ -4,6 +4,36 @@ All notable changes to InferNode are documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **CNSA mode is one policy, TLS included.** `CNSAMODE` (a board's
+  `cnsamode` card file) made the native authentication CNSA 2.0's and
+  left TLS classical: a CNSA node spoke X25519 to any server, other
+  InferNodes included, unless `CNSATLS` was set as well, and the TLS
+  server was outside the mode altogether. TLS now follows the same
+  switch, read from the machine (`Keyring->cnsamode`, which holds after
+  `NEWENV` and which no program can turn off) as well as from
+  `/env/cnsamode` and `/env/cnsatls`. In the mode client and server
+  speak SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone,
+  and certificates are held to CNSA's algorithms (P-384 or RSA-3072+,
+  SHA-384/512; `X509->Usage_CNSA`). **A CNSA node now reaches a public
+  TLS server only if it is named** in `CNSATLSEXEMPT` (a board's
+  `cnsatlsexempt` card file): set it for the model's API and anything
+  else the node must reach, or the agent stops working in CNSA mode.
+  See `tls(2)` and CNSA-2.0.md §3.9 (G10–G12).
+- **The TLS server has the CNSA hybrid and P-384.** `tls->server` (and
+  httpd(8)'s `-c -k`) offers SecP384r1MLKEM1024 first, takes ECDSA
+  P-384 keys and signs with them (`Keyring->p384_ecdsa_sign`, RFC 6979
+  hedged, constant time), and in CNSA mode serves the mode's alone; a
+  P-256 key in the mode does not start. A CNSA client could not reach an
+  InferNode server before.
+- **Safer TLS defaults.** The client offers SecP384r1MLKEM1024 first,
+  with its share, then X25519MLKEM768 and X25519, so two InferNode
+  machines agree on CNSA 2.0's key exchange with no setting (the
+  ClientHello is 1665 bytes larger). TLS 1.2's RSA key exchange, which
+  has no forward secrecy, is no longer offered by `defaultconfig`: a
+  program that must reach a server with nothing else names the suite.
+
 ## [0.12.1] - 2026-11-24
 
 ### Added

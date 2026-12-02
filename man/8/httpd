@@ -507,7 +507,8 @@ without).
 .BI -c " cert" " -k" " key"
 Serve TLS 1.3 alone
 .RB ( module/tls.m 's
-server: the X25519MLKEM768 hybrid first, then X25519, then P-256 by
+server: the SecP384r1MLKEM1024 hybrid first, then X25519MLKEM768, then
+X25519, then P-256 by
 HelloRetryRequest; of AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, the
 one fastest on this machine that the client offers, timed when
 .I httpd
@@ -516,8 +517,21 @@ has AES instructions; where this one has none, ChaCha20-Poly1305 is
 several times faster); ALPN
 .BR http/1.1 ;
 no resumption or early data).
+In CNSA mode (the machine's
+.BR CNSAMODE ,
+or
+.B /env/cnsamode
+or
+.BR /env/cnsatls ;
+see
+.IR tls (2))
+SecP384r1MLKEM1024 and AES-256-GCM alone, a P-384 key, and client
+certificates
+.RB ( -A )
+held to CNSA's algorithms.
 .I Cert
-is a PEM chain, leaf first, whose key is ECDSA P-256;
+is a PEM chain, leaf first, whose key is ECDSA P-256 or P-384 (P-384 in
+CNSA mode);
 .I key
 is its PEM private key, SEC1
 .RB ( "EC PRIVATE KEY" )
@@ -721,5 +735,5 @@ Rules for paths that did not exist when
 .I httpd
 started match by name alone; restart it after making a protected
 directory on a host that folds case.
-Certificates are ECDSA P-256 only, and there is no ACME client to keep
+Certificates are ECDSA P-256 or P-384 only, and there is no ACME client to keep
 one renewed.

@@ -21,6 +21,6 @@ fi
 ${CC:-cc} -DEMU -ffunction-sections -fdata-sections "$deadstrip" \
 	-Wno-everything -I"$ROOT/emu/port" -I"$platform/include" \
 	-I"$ROOT/include" -I"$ROOT/libinterp" \
-	"$ROOT/tests/host/kstrcpy_helper.c" "$ROOT/emu/port/chan.c" \
+	"$ROOT/tests/host/kstrcpy_helper.c" "$ROOT/emu/port/kstr.c" \
 	"$platform/lib/lib9.a" -lm -lpthread -o "$tmp"
 "$tmp"

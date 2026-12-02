@@ -251,8 +251,11 @@ Keyring: module
 	p256_make_point:   fn(pubkey: array of byte): ref ECpoint;
 	p256_point_bytes:  fn(pub: ref ECpoint): array of byte;
 
-	# P-384 ECDSA verify + ECDH (raw byte arrays, no ADT).
+	# P-384 ECDSA + ECDH (raw byte arrays, no ADT).
 	# pub is SEC1 uncompressed: 0x04 || x || y (97 bytes).
+	# sign: r || s, 48 bytes each (nil if the key is 0 or past n);
+	# the nonce as p256_ecdsa_sign's, RFC 6979 hedged
+	p384_ecdsa_sign:   fn(priv: array of byte, hash: array of byte): array of byte;
 	p384_ecdsa_verify: fn(pubkey: array of byte, hash: array of byte, sig: array of byte): int;
 	p384_keygen: fn(): (array of byte, array of byte);	# => (priv[48], pub[97]=04||x||y)
 	p384_ecdh:   fn(priv: array of byte, pub: array of byte): array of byte;	# => shared[48]
@@ -287,6 +290,14 @@ Keyring: module
 	mlkem1024_keygen: fn(): (array of byte, array of byte);	# => (pk, sk)
 	mlkem1024_encaps: fn(pk: array of byte): (array of byte, array of byte);	# => (ct, ss)
 	mlkem1024_decaps: fn(sk: array of byte, ct: array of byte): array of byte;	# => ss
+
+	# The machine's CNSA 2.0 switch: 1 if this machine was started in
+	# CNSA mode (the hosted emulator's CNSAMODE, a board's cnsamode
+	# card file), else 0.  It is the machine's, not the environment's:
+	# a program that makes an environment of its own (NEWENV) still
+	# has it, and nothing a program does turns it off.  login(2)'s
+	# cnsamode and tls(2) ask it beside /env/cnsamode.
+	cnsamode: fn(): int;
 
 	# RC4 is here for one thing: a PDF encrypted with it (revisions 2
 	# to 4 of the standard security handler) cannot be read without.

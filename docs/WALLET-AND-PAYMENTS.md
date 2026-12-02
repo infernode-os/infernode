@@ -466,7 +466,24 @@ Budget is reserved immediately before submitting an already-signed transaction
 or Stripe request. A transport error after submission has an ambiguous outcome,
 so the reservation is retained and history records `pay-uncertain`; retrying
 cannot bypass the session cap. Stripe requests additionally carry an
-idempotency key.
+idempotency key, the proposal's own: it is made at the proposal's first
+approval and kept. A Stripe payment whose outcome is uncertain stays pending
+(history: `pay-uncertain usd-cents <amount> key <idempotency-key>`), and
+approving it again resends the same request, which Stripe answers once, without
+reserving the budget again; deny it to give up. A new proposal for the same
+payment is a new request to Stripe, so retry the pending one, not a copy.
+A Stripe payment charges the account's customer's saved payment method and is
+confirmed at Stripe in the same request (`confirm=true`, `off_session=true`,
+no redirect-based methods). It is recorded as paid only when Stripe reports
+the PaymentIntent `succeeded`:
+`pay usd-cents <amount> <PaymentIntent id> <description>`. A `processing`
+intent (accepted, still settling) is recorded as `pay-processing ...` and keeps
+its reservation. A refusal, such as a decline or a card that needs its holder
+to authenticate, is not a payment: the proposal closes as an error, the
+reservation is given back, and history records
+`pay-failed usd-cents <amount> <PaymentIntent id or -> <reason>`. Before this,
+wallet9p created an unconfirmed PaymentIntent, moved no money, and recorded it
+as `pay`.
 
 Amount parsing everywhere is strict: only plain decimal integers are
 accepted (`"1.5"`, `"10 USDC"`, hex, or empty amounts are errors, never
@@ -693,14 +710,40 @@ Balances are fetched asynchronously in a background goroutine. The GUI shows "lo
 
 ## Stripe Fiat Backend (module/stripe.m)
 
-Basic Stripe API client for fiat payments. API key stored in factotum.
+A Stripe account's secret is kept in factotum
+(`service=wallet-stripe-<name>`) in one of two forms:
+
+| Secret | The account can |
+|---|---|
+| `sk_...` (or a restricted `rk_...`) | read its balance; it cannot pay |
+| `sk_...:cus_...:pm_...` | pay, by charging customer `cus_...` with the saved payment method `pm_...` (or a legacy `card_...`) |
+
+Each part is letters, digits and `_`. Import it hex-encoded like any other
+key; anything of another shape is refused:
+
+```sh
+secret=$(printf '%s' 'sk_live_...:cus_...:pm_...' | od -An -tx1 | tr -d ' \n')
+echo "import stripe fiat shop $secret" > /mnt/wallet/new
+```
+
+The payment method must be attached to the customer and set up for off-session
+use (for example, saved with a SetupIntent whose `usage` is `off_session`).
+Otherwise the card's bank may ask for authentication that no one is there to
+give, and the charge is refused (`authentication_required`).
 
 ```limbo
 stripe->init(apikey);
-(id, err) := stripe->createpayment(amount, "usd", "description", idempotencykey);
+(id, status, err, uncertain) := stripe->charge(amount, "usd", "description",
+	customer, paymentmethod, idempotencykey);
 (balance, err) := stripe->balance();
 (charges, err) := stripe->recent(10);
 ```
+
+`charge` returns `err == nil` only when the intent `succeeded` or is
+`processing`. If `uncertain` is set, Stripe's answer did not say what it did:
+a transport error, a 5xx, a 409 or 429, or a body that is not Stripe's.
+Sending the same request with the same idempotency key is safe. Any other
+error is Stripe's refusal, and no money moved.
 
 ## Post-Quantum Readiness
 

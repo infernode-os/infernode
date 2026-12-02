@@ -1,0 +1,99 @@
+.TH XARGS 1
+.SH NAME
+xargs \- run a command once for each line of standard input
+.SH SYNOPSIS
+.B xargs
+.I command
+[
+.I arg ...
+]
+.SH DESCRIPTION
+.I Xargs
+reads its standard input a line at a time and, for each line that is
+not empty, runs
+.I command
+with the given
+.IR args ,
+followed by the words of the line (split at blanks and tabs) as further
+arguments.
+.PP
+.I Command
+names a Dis module, not a shell command:
+.I xargs
+adds
+.B .dis
+if it is missing and loads the file by that name, then
+.BI /dis/ command .dis\fR.
+Shell functions, builtins and braced blocks cannot be run.
+The command runs in
+.IR xargs 's
+own process, one line after another.
+.SH EXAMPLES
+A checksum for each Limbo source file in a directory:
+.IP
+.EX
+ls *.b | xargs md5sum
+.EE
+.PP
+Print each number with a label:
+.IP
+.EX
+seq 1 3 | xargs echo n
+.EE
+.PP
+The same for a command
+.I xargs
+cannot run more than once
+.RI ( wc
+exits when it is done):
+.IP
+.EX
+load std
+ls *.b | getlines { wc -l $line }
+.EE
+.SH SOURCE
+.B /appl/cmd/xargs.b
+.SH SEE ALSO
+.IR sh (1),
+.I getlines
+in
+.IR sh-std (1)
+.SH DIAGNOSTICS
+A command that cannot be loaded is reported.
+The exit status is empty unless the command raises an error.
+.SH BUGS
+Lines are not gathered: there is one run of the command for each line,
+however short, and none of Unix
+.IR xargs 's
+options
+.RB ( -n ,
+.BR -I ,
+.BR -0 ,
+.BR -P ).
+.PP
+Quotes mean nothing: a file name with a blank in it becomes two
+arguments.
+.PP
+Because the command runs in
+.IR xargs 's
+process, a command that ends by exiting (as
+.IR wc (1),
+.IR sed (1)
+and
+.IR sh (1)
+do, where
+.IR cat (1),
+.IR ls (1),
+.IR grep (1),
+.IR rm (1)
+and
+.I md5sum
+just return), or that fails with an error status (as
+.I grep
+does when nothing matches), ends
+.I xargs
+there, with the rest of the input unread and nothing said.
+For anything but a simple command use
+.B getlines
+in
+.IR sh-std (1).

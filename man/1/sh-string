@@ -139,7 +139,7 @@ of
 is similar to
 .B ${split}
 in
-.IR sh (1),
+.IR sh-std (1),
 but does not merge field separator characters.
 It splits
 .I s

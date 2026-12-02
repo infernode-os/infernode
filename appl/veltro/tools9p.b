@@ -185,7 +185,10 @@ TOOL_PATHS := array[] of {
 	("todo",    "/dis/veltro/tools/todo.dis"),
 	# Network tools
 	("websearch", "/dis/veltro/tools/websearch.dis"),
-	# Mail: superseded by mail9p (mounts /mnt/mail). See man/4/mail9p.
+	# Mail: read-only client over mail9p's read-only view. See man/4/mail9p.
+	("mail", "/dis/veltro/tools/mail.dis"),
+	# Calendar: read-only client over calendar9p (/mnt/cal)
+	("calendar", "/dis/veltro/tools/calendar.dis"),
 	# Web browsing
 	("browse",    "/dis/veltro/tools/browse.dis"),
 	("charon",    "/dis/veltro/tools/charon.dis"),
@@ -1262,20 +1265,31 @@ releasetaskcreate(locked: int)
 # A tool worker must not inherit the launcher's environment group.  /env is
 # narrowed later by restrictns(), but the private #e device otherwise names
 # the inherited group directly.  Preserve only the session pointer that the
-# plan and todo tools consume through the canonical /env path.
+# plan and todo tools consume through the canonical /env path, and the
+# machine's CNSA policy (tls(2)): a worker's fetches are the node's, held
+# to the node's TLS, and reach the servers the node names as exceptions.
+# (The mode itself does not depend on it: tls(2) asks the machine's switch,
+# Keyring->cnsamode, too.  /env/cnsatls and the exceptions are the
+# environment's alone.)
+KEPTENV := array[] of {"VELTRO_SESSION", "cnsamode", "cnsatls", "cnsatlsexempt"};
+
 isolateenv(): string
 {
-	session := rf("/env/VELTRO_SESSION");
+	vals := array[len KEPTENV] of string;
+	for(i := 0; i < len KEPTENV; i++)
+		vals[i] = rfall("/env/" + KEPTENV[i], 16384);
 	if(sys->pctl(Sys->NEWENV, nil) < 0)
 		return sys->sprint("cannot create private environment: %r");
-	if(session == nil)
-		return nil;
-	fd := sys->create("/env/VELTRO_SESSION", Sys->OWRITE, 8r600);
-	if(fd == nil)
-		return sys->sprint("cannot restore session environment: %r");
-	b := array of byte session;
-	if(sys->write(fd, b, len b) != len b)
-		return sys->sprint("cannot restore session environment: %r");
+	for(i = 0; i < len KEPTENV; i++) {
+		if(vals[i] == nil)
+			continue;
+		fd := sys->create("/env/" + KEPTENV[i], Sys->OWRITE, 8r600);
+		if(fd == nil)
+			return sys->sprint("cannot restore %s in the environment: %r", KEPTENV[i]);
+		b := array of byte vals[i];
+		if(sys->write(fd, b, len b) != len b)
+			return sys->sprint("cannot restore %s in the environment: %r", KEPTENV[i]);
+	}
 	return nil;
 }
 
@@ -1552,6 +1566,21 @@ rf(f: string): string
 	b := array[Sys->NAMEMAX] of byte;
 	n := sys->read(fd, b, len b);
 	if(n < 0)
+		return nil;
+	return string b[0:n];
+}
+
+# The whole of a small file (to max bytes), or nil
+rfall(f: string, max: int): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	b := array[max] of byte;
+	n := 0;
+	while(n < max && (m := sys->read(fd, b[n:], max - n)) > 0)
+		n += m;
+	if(n <= 0)
 		return nil;
 	return string b[0:n];
 }

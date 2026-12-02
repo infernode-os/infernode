@@ -54,6 +54,9 @@ include "tls.m";
 	tlsmod: TLS;
 	Conn: import tlsmod;
 
+include "publicnet.m";
+	publicnet: Publicnet;
+
 Mc9p: module {
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
@@ -91,6 +94,11 @@ providername := "mc9p";
 providerversion := "1.0";
 mountpt := "/mnt/mcp";	# application mount point — we author the schema (docs/NAMESPACE-LAYOUT.md)
 hasnet := 0;
+# -n alone dials public addresses only, as webfetch does: whoever can write
+# the http endpoints (any child given /mnt/mcp) is not given the loopback
+# and the LAN the server's host can reach.  -l allows them (tests, a local
+# service meant to be reached).
+allowlocal := 0;
 fsroot: string;
 
 nomod(s: string)
@@ -101,10 +109,11 @@ nomod(s: string)
 
 usage()
 {
-	sys->fprint(stderr, "Usage: mc9p [-D] [-m mountpoint] [-n] [-r fsroot] domain [domain ...]\n");
+	sys->fprint(stderr, "Usage: mc9p [-D] [-m mountpoint] [-n [-l]] [-r fsroot] domain [domain ...]\n");
 	sys->fprint(stderr, "  -D            Enable 9P debug tracing\n");
 	sys->fprint(stderr, "  -m mountpoint Mount point (default: /mnt/mcp)\n");
-	sys->fprint(stderr, "  -n            Enable network access (for http domain)\n");
+	sys->fprint(stderr, "  -n            Enable network access (for http domain), public addresses only\n");
+	sys->fprint(stderr, "  -l            With -n, also dial loopback and private addresses\n");
 	sys->fprint(stderr, "  -r fsroot     Clamp fs endpoints to this directory (required for fs)\n");
 	sys->fprint(stderr, "\n");
 	sys->fprint(stderr, "Available domains:\n");
@@ -147,6 +156,7 @@ init(nil: ref Draw->Context, args: list of string)
 		'D' =>	styxservers->traceset(1);
 		'm' =>	mountpt = arg->earg();
 		'n' =>	hasnet = 1;
+		'l' =>	allowlocal = 1;
 		'r' =>	fsroot = strip(arg->earg());
 		* =>	usage();
 		}
@@ -693,6 +703,33 @@ pathwithin(root, path: string): int
 }
 
 # HTTP GET request
+# Dial host!port for the http domain: unless -l, through publicnet, which
+# resolves the name, refuses a private or reserved address (loopback, the
+# LAN, link-local, cloud metadata) and dials the address it checked.
+dialhost(host, port: string): (int, Sys->Connection, string)
+{
+	none: Sys->Connection;
+	addr := "tcp!" + host + "!" + port;
+	if(!allowlocal) {
+		if(publicnet == nil) {
+			publicnet = load Publicnet Publicnet->PATH;
+			if(publicnet == nil)
+				return (-1, none, sys->sprint("can't load publicnet: %r"));
+			publicnet->init();
+		}
+		if(publicnet->hostblocked(host))
+			return (-1, none, "requests to internal/private network addresses are not allowed (mc9p -l allows them)");
+		err: string;
+		(addr, err) = publicnet->dialaddr(host, port);
+		if(err != nil)
+			return (-1, none, err);
+	}
+	(ok, conn) := sys->dial(addr, nil);
+	if(ok < 0)
+		return (ok, conn, sys->sprint("%r"));
+	return (ok, conn, nil);
+}
+
 httpget(url: string): string
 {
 	# Simple HTTP client - requires /net access
@@ -703,9 +740,9 @@ httpget(url: string): string
 	if(scheme == "https")
 		return httpsget(host, port, path);
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect to %s: %r", host);
+		return sys->sprint("error: cannot connect to %s: %s", host, derr);
 
 	# Send request
 	req := "GET " + path + " HTTP/1.0\r\n" +
@@ -759,9 +796,9 @@ httppost(url, body: string): string
 	if(scheme == "https")
 		return httpspost(host, port, path, body);
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect: %r");
+		return sys->sprint("error: cannot connect: %s", derr);
 
 	data := postrequest(host, path, body);
 	if(sys->write(conn.dfd, data, len data) != len data)
@@ -808,9 +845,9 @@ httpsget(host, port, path: string): string
 	if(lerr != nil)
 		return "error: " + lerr;
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect to %s: %r", host);
+		return sys->sprint("error: cannot connect to %s: %s", host, derr);
 
 	config := tlsmod->defaultconfig();
 	config.servername = host;
@@ -845,9 +882,9 @@ httpspost(host, port, path, body: string): string
 	if(lerr != nil)
 		return "error: " + lerr;
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect: %r");
+		return sys->sprint("error: cannot connect: %s", derr);
 
 	config := tlsmod->defaultconfig();
 	config.servername = host;

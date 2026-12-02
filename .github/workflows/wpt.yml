@@ -61,7 +61,7 @@ jobs:
     - name: Install build dependencies
       # numpy and Pillow (wptrun.py keeps pictures of failures) from
       # Ubuntu's archive, signed, not from PyPI
-      run: sudo apt-get update && sudo apt-get install -y build-essential python3-numpy python3-pil
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential python3-numpy python3-pil
 
     - name: Build the emulator and the runtime tree
       id: build

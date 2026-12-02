@@ -299,6 +299,37 @@ testProbe(t: ref T)
 	alive(t);
 }
 
+#
+# needkey is the agent's one way of asking for a key, and factotum(4)
+# says it is exclusive open.  It was not: a second program opened it
+# beside the prompter, and whichever read first was the one asked.
+#
+testExclusive(t: ref T)
+{
+	(ok, d) := sys->stat(MNT + "/needkey");
+	t.assert(ok >= 0 && (d.mode & Sys->DMEXCL) != 0, "needkey's mode says exclusive use");
+	first := sys->open(MNT + "/needkey", Sys->ORDWR);
+	if(first == nil)
+		t.fatal(sys->sprint("open needkey: %r"));
+	fd := sys->open(MNT + "/needkey", Sys->ORDWR);
+	e := sys->sprint("%r");
+	t.assert(fd == nil, "a second open of needkey is refused while the first holds it");
+	if(fd == nil)
+		t.assert(contains(e, "in use"), "and says the file is in use: " + e);
+	fd = sys->open(MNT + "/needkey", Sys->OREAD);
+	t.assert(fd == nil, "a second open to read alone is refused too");
+	# the other files are not exclusive
+	a := sys->open(MNT + "/rpc", Sys->ORDWR);
+	b := sys->open(MNT + "/rpc", Sys->ORDWR);
+	t.assert(a != nil && b != nil, "rpc is opened twice, each a conversation of its own");
+	# the holder gone, the next opener has the file
+	first = nil;
+	fd = sys->open(MNT + "/needkey", Sys->ORDWR);
+	t.assert(fd != nil, sys->sprint("needkey opens again once its holder has closed it: %r"));
+	fd = nil;
+	alive(t);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -327,6 +358,8 @@ init(nil: ref Draw->Context, args: list of string)
 			break;
 		sys->sleep(100);
 	}
+
+	run("Exclusive", testExclusive);	# before the agent's reader holds the file
 
 	nk = sys->open(MNT + "/needkey", Sys->ORDWR);
 

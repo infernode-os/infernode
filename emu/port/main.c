@@ -13,6 +13,7 @@ extern	char*	hosttype;
 char*	tkfont;	/* for libtk/utils.c */
 int	tkstylus;	/* libinterp/tk.c */
 extern	int	mflag;
+extern	int	SECURE;		/* devprog.c: refuse dbgctl and heap */
 	int	dflag = 0;
 	int vflag;
 	int	vflag;
@@ -59,6 +60,7 @@ usage(void)
 		"\t-7\n"
 		"\t-B\n"
 		"\t-L\n"
+		"\t-D\n"
 		"\t-C<channel string>\n"
 		"\t-S\n");
 
@@ -202,6 +204,9 @@ option(int argc, char *argv[], void (*badusage)(void))
 		break;
 	case 'L':		/* link modules by their type digests only */
 		strictlink = 1;
+		break;
+	case 'D':		/* allow debugging: prog(3)'s dbgctl and heap */
+		SECURE = 0;
 		break;
 	case 'S':
 		tkstylus = 1;
@@ -396,18 +401,24 @@ emuinit(void *imod)
 	if(cputype != nil)
 		ksetenv("cputype", cputype, 1);
 	{
-		/* CNSA 2.0 strict policy: reflect the host CNSAMODE into Inferno
-		 * /env/cnsamode so Limbo tools (createsignerkey, tls) honour the
-		 * same fleet-wide flag the native STS handshake reads via getenv. */
+		/* CNSA 2.0 policy: reflect the host CNSAMODE into Inferno
+		 * /env/cnsamode for the Limbo programs that read it there.  It
+		 * is one mode: the native handshake (keyring.c's getenv), the
+		 * authentication programs and TLS (tls(2), which asks the
+		 * machine's switch, Keyring->cnsamode, as well) all follow it.
+		 * CNSATLS asks for TLS's part of the mode alone. */
 		char *cnsa = getenv("CNSAMODE");
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsamode", cnsa, 1);
-		/* CNSA-strict TLS is a separate choice: public servers do not
-		 * offer SecP384r1MLKEM1024, so a node CNSA-strict to its peers
-		 * still needs the web. tls(2) reads /env/cnsatls. */
 		cnsa = getenv("CNSATLS");
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsatls", cnsa, 1);
+		/* The servers a CNSA node may reach with TLS that is not the
+		 * mode's (public servers offer no SecP384r1MLKEM1024): names
+		 * and *.domains, tls(2) */
+		cnsa = getenv("CNSATLSEXEMPT");	/* Flawfinder: ignore — the host user's own setting, copied by length (ksetenv) */
+		if(cnsa != nil && cnsa[0] != 0)
+			ksetenv("cnsatlsexempt", cnsa, 1);
 	}
 	putenvqv("emuargs", rebootargv, rebootargc, 1);
 	putenvq("emuroot", rootdir, 1);
@@ -431,120 +442,7 @@ emuinit(void *imod)
 		ospause(); 
 }
 
-void
-errorf(char *fmt, ...)
-{
-	va_list arg;
-	char buf[PRINTSIZE];
-
-	va_start(arg, fmt);
-	vseprint(buf, buf+sizeof(buf), fmt, arg);
-	va_end(arg);
-	error(buf);
-}
-
-void
-error(char *err)
-{
-	if(err == nil)
-		err = "unknown error";
-	if(up != nil && up->env != nil && up->env->errstr != nil && err != up->env->errstr)
-		kstrcpy(up->env->errstr, err, ERRMAX);
-//	ossetjmp(up->estack[NERR-1]);
-	nexterror();
-}
-
-void
-exhausted(char *resource)
-{
-	char buf[64];
-	int n;
-
-	n = snprint(buf, sizeof(buf), "no free %s\n", resource);
-	iprint(buf);
-	buf[n-1] = 0;
-	error(buf);
-}
-
-void
-nexterror(void)
-{
-	oslongjmp(nil, up->estack[--up->nerr], 1);
-}
-
 /* for dynamic modules - functions not macros */
-
-void*
-waserr(void)
-{
-	up->nerr++;
-	return up->estack[up->nerr-1];
-}
-
-void
-poperr(void)
-{
-	up->nerr--;
-}
-
-char*
-enverror(void)
-{
-	return up->env->errstr;
-}
-
-void
-panic(char *fmt, ...)
-{
-	va_list arg;
-	char buf[512];
-
-	va_start(arg, fmt);
-	vseprint(buf, buf+sizeof(buf), fmt, arg);
-	va_end(arg);
-	fprint(2, "panic: %s\n", buf);
-	if(sflag)
-		abort();
-
-	cleanexit(1);
-}
-
-int
-iprint(char *fmt, ...)
-{
-
-	int n;	
-	va_list va;
-	char buf[1024];
-
-	va_start(va, fmt);
-	n = vseprint(buf, buf+sizeof buf, fmt, va) - buf;
-	va_end(va);
-
-	if(write(1, buf, n)){/*nothing*/}
-	return 1;
-}
-
-void
-_assert(char *fmt)
-{
-	panic("assert failed: %s", fmt);
-}
-
-/*
- * mainly for libmp
- */
-void
-sysfatal(char *fmt, ...)
-{
-	va_list arg;
-	char buf[64];
-
-	va_start(arg, fmt);
-	vsnprint(buf, sizeof(buf), fmt, arg);
-	va_end(arg);
-	error(buf);
-}
 
 void
 oserror(void)

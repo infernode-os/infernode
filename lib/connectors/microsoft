@@ -1,0 +1,17 @@
+# Microsoft 365 and Outlook.com: IMAP and SMTP with an OAuth 2.0 token
+# (auth/oauth(8)).
+#
+# Microsoft signs in only clients registered with it: register an
+# application in Microsoft Entra (App registrations), a public client
+# ("Mobile and desktop applications", redirect http://localhost), with
+# the delegated permissions IMAP.AccessAsUser.All, SMTP.Send and
+# offline_access, and give its application (client) id with -c, or as
+# a client_id line in $home/lib/connectors/microsoft.  It takes the
+# device sign-in too (-d): a code typed at microsoft.com/devicelogin.
+about Microsoft signs in only clients registered with it: register a public client in Microsoft Entra (App registrations) and give its id with -c (see /lib/connectors/microsoft).
+authorize https://login.microsoftonline.com/common/oauth2/v2.0/authorize
+token https://login.microsoftonline.com/common/oauth2/v2.0/token
+device https://login.microsoftonline.com/common/oauth2/v2.0/devicecode
+scope https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access
+key service=imap dom=outlook.office365.com
+key service=smtp dom=smtp.office365.com

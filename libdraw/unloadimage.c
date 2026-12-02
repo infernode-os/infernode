@@ -59,13 +59,33 @@ unloadimage(Image *i, Rectangle r, uchar *data, int ndata)
 		BPLONG(a+9, r.min.y);
 		BPLONG(a+13, r.max.x);
 		BPLONG(a+17, r.min.y+dy);
-		if(flushimage(d, 0) < 0)
+		/*
+		 * A local display: wait for any write in flight (it may carry
+		 * what is to be read), then write the request and read its
+		 * answer holding the VM and the flush, so no other Prog's
+		 * request comes between them (one that does not take
+		 * lockdisplay could). A remote display's lock does that.
+		 */
+		if(d->local){
+			libqlock(d->flushq);
+			d->holdvm++;
+		}
+		if(flushimage(d, 0) < 0){
+			if(d->local){
+				d->holdvm--;
+				libqunlock(d->flushq);
+			}
 			return -1;
-		if(d->local == 0)
+		}
+		if(!d->local)
 			release();
 		n = kchanio(d->datachan, data+ntot, ndata-ntot, OREAD);
-		if(d->local == 0)
+		if(!d->local)
 			acquire();
+		else{
+			d->holdvm--;
+			libqunlock(d->flushq);
+		}
 		if(n < 0)
 			return n;
 		ntot += n;

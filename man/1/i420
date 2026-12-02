@@ -35,11 +35,34 @@ gives
 and
 .IR h .
 .SH EXAMPLES
-A still from a camera, as PNG and as JPEG:
+A feed's first frame, of a clip or of a camera nothing has read yet, as
+PNG and as JPEG:
 .IP
 .EX
 read 189420 < /mnt/video/0/frame | i420 410 308 | topng > still.png
 read 189420 < /mnt/video/0/frame | i420 410 308 | tojpg > still.jpg
+.EE
+.PP
+Frame
+.I N
+is at offset
+.IR N \(muframesize,
+and a camera keeps only its last eight frames and makes one for each
+open, so that command works once: after it a read at offset 0 is
+refused,
+.LR "frame expired" .
+A still at any later time names its place.
+.BR status 's
+.B frames=
+is the number of the next frame, and a read there waits for it:
+.IP
+.EX
+load std expr
+f=/mnt/video/0
+(w h nil) := `{cat $f/fmt}
+size=`{sed -n 's/.* framesize=([0-9]+) .*/\e1/p' $f/status}
+n=`{sed -n 's/.* frames=([0-9]+) .*/\e1/p' $f/status}
+read -o ${expr $n $size '*'} $size < $f/frame | i420 $w $h | topng > still.png
 .EE
 .SH SOURCE
 .B /appl/cmd/i420.b

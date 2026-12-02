@@ -3026,11 +3026,17 @@ dosmount(dos: string)
 # CNSAMODE does for the hosted emulator, so a board can be one of a
 # CNSA-mode fleet: every node must agree, and a mixed pair fails, by
 # design. The kernel's switch is what the handshake obeys (one way, for
-# the whole machine: os/port/devcons.c); /env/cnsamode is set as well,
-# as the hosted emulator sets it, for the programs that read it there
+# the whole machine: os/port/devcons.c), and TLS too (tls(2) asks it
+# by Keyring->cnsamode); /env/cnsamode is set as well, as the hosted
+# emulator sets it, for the programs that read it there
 # (createsignerkey, signer). No file, no change: ML-KEM-768.
 #
+# A file /n/dos/cnsatlsexempt names the servers this board may reach
+# with TLS that is not the mode's (names and *.domains, as the hosted
+# emulator's CNSATLSEXEMPT): it goes to /env/cnsatlsexempt.
+#
 Cnsafile: con "/n/dos/cnsamode";
+Cnsaexemptfile: con "/n/dos/cnsatlsexempt";
 
 cnsasetup()
 {
@@ -3044,7 +3050,27 @@ cnsasetup()
 	fd = sys->create("/env/cnsamode", Sys->OWRITE, 8r664);
 	if(fd == nil || sys->fprint(fd, "1") < 0)
 		sys->print("init: cnsamode: /env/cnsamode: %r\n");
-	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication\n");
+	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
+	cnsaexempt();
+}
+
+cnsaexempt()
+{
+	fd := sys->open(Cnsaexemptfile, Sys->OREAD);
+	if(fd == nil)
+		return;
+	buf := array[16384] of byte;
+	n := 0;
+	while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
+		n += m;
+	if(n <= 0)
+		return;
+	fd = sys->create("/env/cnsatlsexempt", Sys->OWRITE, 8r664);
+	if(fd == nil || sys->write(fd, buf, n) != n) {
+		sys->print("init: cnsatlsexempt: /env/cnsatlsexempt: %r\n");
+		return;
+	}
+	sys->print("init: cnsamode: TLS exceptions from %s\n", Cnsaexemptfile);
 }
 
 #

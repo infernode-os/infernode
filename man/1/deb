@@ -159,6 +159,13 @@ of the form
 .IR limbo (1),
 .IR prog (3)
 .SH BUGS
+The kernel refuses to debug unless
+.I emu
+was started with
+.B -D
+(see
+.IR emu (1)).
+.PP
 Displaying large arrays in the Stack window can use excessive amounts of
 memory.
 .PP
@@ -166,6 +173,19 @@ When setting breakpoints there is no visual cue for the selected statement or op
 the breakpoint is actually set.
 .PP
 It is only possible to debug modules executed by the interpreter.
+.IR Debug (2)
+itself must be interpreted too, as it finds the program it starts by
+stepping its own
+.BR spawn :
+start
+.I emu
+with
+.BR -c0 ,
+or write
+.B 0
+to
+.B /dev/jit
+before loading it.
 Code that has been JITed, the compilation execution method, yields
 stack information that does not correspond to information in the symbol
 .RB ( .sbl )

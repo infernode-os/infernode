@@ -93,6 +93,25 @@ To make that painless rather than painful:
   anything.** It explains the head-space with concrete wrong/right examples
   from this codebase, and lists the subsystems (audit, provenance,
   persistence, factotum, wallet) new work is expected to compose with.
+- **Compose before you write.** Most new capabilities are a few mounts,
+  binds and commands, not a program ([docs/PIECES.md](docs/PIECES.md)
+  lists what there is to compose, by the job; for example, another machine's
+  `/net` bound over yours routes your connections through it). Show what composition of existing name spaces,
+  commands and modules you tried, and where it measurably fell short,
+  before proposing new software ("Compose before you write" in
+  [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md)). New code runs in
+  Limbo or a host service over 9P before the kernel or emulator.
+- **Write programs that compose.** What you do write should be a piece
+  the next job can use: a command that does one job, reads standard input
+  and writes text on standard output; a module for the part a second
+  program could want; a server that reads one tree and serves another
+  beside it. A flag that selects, sorts, reformats or saves is another
+  program's job ("Write programs that compose" in
+  [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md)).
+- **Open an issue before adding a dependency.** A new third-party library,
+  crate or package needs an issue first, with the alternatives tried and
+  a risk assessment ("Dependencies are a decision"). Often a small tested
+  rewrite is the better answer.
 - **Propose a namespace sketch first.** For a new service or 9P tool, open
   an issue with the file tree you intend to serve, each file's read/write
   behavior, and an example shell session — before writing code. A sketch is

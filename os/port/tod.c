@@ -288,3 +288,18 @@ mk64fract(uvlong to, uvlong from)
 */
 	return (to<<32)/from;
 }
+
+/*
+ * DIVERGENCE FROM UPSTREAM: the time of day is tod.c's, as Plan 9's
+ * is. Upstream had it as the boot time plus MACHP(0)->ticks, which
+ * loses every tick the clock interrupt misses; tod.c reads the
+ * hardware counter, which misses nothing. The kernel had two clocks
+ * that had to be set together (the virt boards set both), and the
+ * one /dev/time read was the one that drifted: 2.6 s an hour slow
+ * on a Pi 5, 4.5 on a Pi 3.
+ */
+long
+seconds(void)
+{
+	return todget(nil) / 1000000000LL;
+}

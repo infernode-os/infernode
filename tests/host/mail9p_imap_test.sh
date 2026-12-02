@@ -110,7 +110,7 @@ bind '#U*'$D/certs /lib/certs
 mount -ac {mntgen} /mnt
 auth/factotum
 echo 'key proto=pass service=imap dom=127.0.0.1 user=alice !password=x' > /mnt/factotum/ctl
-mail9p &
+mail9p -r /mnt/mailro &
 sleep 1
 
 echo '<<< 01 connect-tls >>>'
@@ -141,6 +141,23 @@ cat $B/102/flags
 echo '<<< 09 search >>>'
 echo search FROM alice > $B/ctl
 cat $B/ctl
+
+echo '<<< 20 ro-root >>>'
+ls /mnt/mailro
+echo '<<< 21 ro-account >>>'
+ls /mnt/mailro/accounts/bob
+echo '<<< 22 ro-message >>>'
+ls /mnt/mailro/accounts/bob/boxes/INBOX/101
+cat /mnt/mailro/accounts/bob/boxes/INBOX/101/subject
+echo '<<< 23 ro-refused >>>'
+sh -c 'echo To: x@example.org > /mnt/mailro/accounts/bob/compose'
+sh -c 'echo Hi. > /mnt/mailro/accounts/bob/boxes/INBOX/101/draft-reply'
+sh -c 'echo connect evil 127.0.0.1!1 > /mnt/mailro/ctl'
+echo '<<< 24 ro-search >>>'
+echo search FROM alice > /mnt/mailro/accounts/bob/boxes/INBOX/ctl
+cat /mnt/mailro/accounts/bob/boxes/INBOX/ctl
+echo '<<< 25 full-view >>>'
+ls /mnt/mail /mnt/mail/accounts/bob
 
 echo '<<< 10 archive >>>'
 echo archive 101 > $B/ctl
@@ -245,6 +262,16 @@ expect 12 "a certificate naming only localhost refused for 127.0.0.1" "connect: 
 expect 13 "a certificate from an untrusted CA refused" "connect: tlsdial: tls: certificate chain verification failed"
 expect 14 "a server declining STARTTLS refused" "connect: STARTTLS refused"
 served refuse "14 nothing sent after STARTTLS's NO" '^after NO: nothing$'
+out=$(slice 20)
+if echo "$out" | grep -q accounts && ! echo "$out" | grep -q ctl; then pass "20 the read-only view's root: accounts, no ctl"; else fail "20 read-only root: $out"; fi
+out=$(slice 21)
+if echo "$out" | grep -q boxes && ! echo "$out" | grep -q compose; then pass "21 the read-only view's account: no compose"; else fail "21 read-only account: $out"; fi
+out=$(slice 22)
+if echo "$out" | grep -q '^Lunch on Friday$' && echo "$out" | grep -q /subject && ! echo "$out" | grep -q draft-reply; then pass "22 a message read through the read-only view, no draft-reply"; else fail "22 read-only message: $out"; fi
+if [[ "$(slice 23 | grep -c "cannot open\|does not exist\|not found\|permission denied")" -ge 3 ]]; then pass "23 compose, draft-reply and ctl refused through the read-only view"; else fail "23 read-only refusals: $(slice 23)"; fi
+expect 24 "search through the read-only view" "^101$"
+out=$(slice 25)
+if echo "$out" | grep -q '/mnt/mail/ctl' && echo "$out" | grep -q compose; then pass "25 the full view still has ctl and compose"; else fail "25 full view: $out"; fi
 expect 16 "compose over implicit TLS sent, and compose says so" "^sent to carol@example.org$"
 served smtps "16 AUTH PLAIN as the factotum key's user, inside TLS" '^user alice$'
 served smtps "16 the message sent: its Subject arrived" '^data Subject: Sent over TLS$'

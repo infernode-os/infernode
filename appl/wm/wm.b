@@ -577,14 +577,13 @@ reshaped(win: ref Wmclient->Window)
 			nr.min.y = nr.min.y * my / Fix;
 			rounding := 1;
 			nr.max.x = nr.max.x * mx / Fix + rounding;
-			if(nr.max.x > newr.max.x)
-				nr.max.x = newr.max.x;
 			nr.max.y = nr.max.y * my / Fix + rounding;
-			if(nr.max.y > newr.max.y)
-				nr.max.y = newr.max.y;
-			nr = nr.addpt(newr.min);
+			# kept on the new screen whole: a window off it (a
+			# keyboard placed for the old screen, a turn before)
+			# clamped at its far corner alone was inside out
+			# (top below bottom), and no window could be made
+			nr = fitrect(nr.addpt(newr.min), newr);
 			w.img = screen.newwindow(nr, Draw->Refbackup, Draw->Nofill);
-			# XXX check for creation failure
 			w.r = nr;
 			spawn reshapenotify(z.ctl, sys->sprint("!reshape %q -1 %s", w.tag, r2s(nr)), "rect " + r2s(newr));
 		}
@@ -601,10 +600,13 @@ tellreshape(c: ref Client, tag: string, r: Rect)
 	spawn reshapenotify(c.ctl, sys->sprint("!reshape %q -1 %s", tag, r2s(r)), "rect " + r2s(screen.image.r));
 }
 
+# The screen's rect first: a client asked to reshape places itself by
+# the screen (wm/osk along its bottom), and placed by the old one when
+# it came second.
 reshapenotify(ctl: chan of string, reshape, rect: string)
 {
-	ctl <-= reshape;
 	ctl <-= rect;
+	ctl <-= reshape;
 }
 
 controlevent(e: string)
@@ -637,8 +639,7 @@ dragwin(ptr: chan of ref Pointer, c: ref Client, w: ref Window, off: Point, tell
 		tellreshape(c, w.tag, r);
 		return nil;
 	}
-	reshape(c, w.tag, r);
-	return nil;
+	return reshape(c, w.tag, r);
 }
 
 # Reshape window w by sweeping from xy, where the press began, while
@@ -749,8 +750,10 @@ reshape(c: ref Client, tag: string, r: Rect): string
 {
 	w := c.window(tag);
 	# if window hasn't changed size, then just change its origin and use the same image.
-	if((c.flags & Fixedorigin) == 0 && w != nil && w.r.size().eq(r.size())){
-		c.setorigin(tag, r.min);
+	# (a refusal said: the client waits for an image until it is told)
+	if((c.flags & Fixedorigin) == 0 && w != nil && w.r.size().eq(r.size()) &&
+			c.setorigin(tag, r.min) != -1){
+		;
 	} else {
 		img := screen.newwindow(r, Draw->Refbackup, Draw->Nofill);
 		if(img == nil)
@@ -907,9 +910,9 @@ fitrect(w, r: Rect): Rect
 		w.max.y = w.min.y + r.dy();
 	size := w.size();
 	if (w.max.x > r.max.x)
-		(w.min.x, w.max.x) = (r.min.x - size.x, r.max.x - size.x);
+		(w.min.x, w.max.x) = (r.max.x - size.x, r.max.x);
 	if (w.max.y > r.max.y)
-		(w.min.y, w.max.y) = (r.min.y - size.y, r.max.y - size.y);
+		(w.min.y, w.max.y) = (r.max.y - size.y, r.max.y);
 	if (w.min.x < r.min.x)
 		(w.min.x, w.max.x) = (r.min.x, r.min.x + size.x);
 	if (w.min.y < r.min.y)

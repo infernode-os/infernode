@@ -2336,7 +2336,7 @@ jobs:
         ./build-sdl3-ios.sh > /tmp/sdl3.log 2>&1 || { tail -40 /tmp/sdl3.log; exit 1; }
         ./build-ios-app.sh --gui
         xcrun simctl terminate booted os.infernode.ios || true
-        ( xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ios-gui.log 2>&1 ) &
+        ( SIMCTL_CHILD_INFERNODE_SKIPLOGON=1 xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ios-gui.log 2>&1 ) &
         for i in $(seq 1 24); do
           grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log && break
           sleep 5
@@ -2361,7 +2361,7 @@ jobs:
       run: |
         ./build-ios-app.sh --gui
         xcrun simctl terminate booted os.infernode.ios || true
-        ( xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ipad-gui.log 2>&1 ) &
+        ( SIMCTL_CHILD_INFERNODE_SKIPLOGON=1 xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ipad-gui.log 2>&1 ) &
         for i in $(seq 1 24); do
           grep -q 'lucipres: plumb consumer listening' /tmp/ipad-gui.log && break
           sleep 5

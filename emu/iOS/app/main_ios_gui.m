@@ -385,12 +385,24 @@ main(int argc, char *argv[])
 		/* On an iPad, Lucifer takes the desktop's columns while it is
 		 * held on its side (boot-mobile.sh --tablet). */
 		char a_tablet[] = "--tablet";
+		/* No login screen when the launch asks (INFERNODE_SKIPLOGON=1,
+		 * as CI's simulator boot does through SIMCTL_CHILD_): only a
+		 * developer's launch (Xcode, simctl, devicectl) sets an app's
+		 * environment. */
+		char a_nolog[] = "--no-logon";
+		char *sk = getenv("INFERNODE_SKIPLOGON");
+		int nolog = sk != NULL && strcmp(sk, "1") == 0;
 		int ipad = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
-		char *av[] = {
-			a_name, a_c0, a_ph, a_pm, a_pi, a_r, a_dot,
-			a_sh, a_l, a_boot, ipad ? a_tablet : NULL, NULL
-		};
-		int ac = (int)(sizeof(av) / sizeof(av[0])) - 1 - !ipad;
+		char *av[16];
+		int ac = 0;
+		av[ac++] = a_name; av[ac++] = a_c0; av[ac++] = a_ph; av[ac++] = a_pm;
+		av[ac++] = a_pi; av[ac++] = a_r; av[ac++] = a_dot;
+		av[ac++] = a_sh; av[ac++] = a_l; av[ac++] = a_boot;
+		if(ipad)
+			av[ac++] = a_tablet;
+		if(nolog)
+			av[ac++] = a_nolog;
+		av[ac] = NULL;
 
 		fprintf(stderr, "InferNode GUI: emu_run booting lucifer (-c0), root=%s\n", root);
 		return emu_run(ac, av);

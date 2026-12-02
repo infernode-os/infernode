@@ -231,12 +231,18 @@ if {~ $osk on} {
 # the interface chosen is the one the screen offers next time.  It is
 # the login screen's: with skiplogon the interface is Assistant,
 # whatever was chosen there.  $interface, set before this runs, starts
-# that one either way.  A phone or tablet has Assistant alone: wm/wm's
-# windows are not for a touch screen held in the hand.  Assistant was
-# called Lucia here: a file or $interface naming Lucia is taken for
-# Assistant.
+# that one either way.  A phone or tablet offers both: the Desktop is
+# for one with a keyboard and mouse attached, the screen of a machine
+# that has none (its name space bound in, its programs run with cpu),
+# and comes first, the choice made if none was, when a keyboard is
+# listed in /dev/keyboards (read once: a second read waits for a
+# change).  Android lists none until one types.  Assistant was called
+# Lucia here: a file or $interface naming Lucia is taken for Assistant.
 interfaces=(Assistant Desktop)
-if {~ $infmobile 1} {interfaces=(Assistant)}
+if {~ $infmobile 1} {
+	kbs=`{read 4096 < /dev/keyboards >[2] /dev/null}
+	if {~ $kbs keyboard} {interfaces=(Desktop Assistant)}
+}
 about=(-d 'Assistant=Agent-first. Voice, touch and keyboard input. Adaptive layout.' -d 'Desktop=Overlapping windows, pointer input, command shell.')
 interfacefile=/usr/^$user^/lib/interface
 if {! ftest -d /usr/^$user^/lib} {

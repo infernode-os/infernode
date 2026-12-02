@@ -23,7 +23,7 @@
 #     unlocks with it and has the key; a wrong one refused (factotum
 #     still empty) and the right one after it taken
 #   - with $skiplogon the boot starts Assistant whatever was chosen;
-#     $interface starts that one; a phone ($infmobile) has Assistant alone
+#     $interface starts that one; a phone ($infmobile) offers the Desktop too
 #
 # The boots with the login screen have the keyboard on the screen
 # running, as every boot has: it read /dev/pointer, which has one
@@ -266,7 +266,7 @@ has pick '^R windows 2$'; check $? 'a file plumbed on the Desktop opens in a win
 [ "$(cat "$ROOT/$T/kept" 2>/dev/null)" = Desktop ]; check $? 'the choice is kept in the user'"'"'s /usr/inferno/lib/interface'
 has skip '^R started Assistant$'; check $? 'with $skiplogon the boot starts Assistant, whatever was chosen'
 has override '^R started Desktop$'; check $? '$interface starts the interface it names'
-has phone '^R started Assistant$'; check $? 'a phone ($infmobile) has Assistant alone'
+has phone '^R started Desktop$'; check $? 'a phone ($infmobile) asked for the Desktop starts it (its keyboard and mouse attached, the phone the screen)'
 has skip '^R osk no$'; check $? 'a hosted boot starts no keyboard on the screen ($osk unset: a hosted desktop has a keyboard)'
 has phone '^R osk yes$'; check $? 'a phone starts the keyboard on the screen'
 has setpw 'boot: logged in' && has setpw 'boot: interface Desktop' && [ "$(grep '^R key' "$ROOT/$T/setpw.log" | tr '\n' ' ')" = 'R key no R key yes ' ]

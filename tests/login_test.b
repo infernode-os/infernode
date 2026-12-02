@@ -1055,8 +1055,11 @@ Conv: adt {
 };
 
 # A read from a signer or a client that may never answer (the code
-# before waited five minutes for a message that was not coming).
-Readwait: con 10000;
+# before waited five minutes for a message that was not coming).  It
+# bounds a hang, not an answer's time: logsigner works out five
+# 4096-bit exponentiations before it answers, which took more than ten
+# seconds on CI's Intel Macs (Login/Logarithms: "no answer").
+Readwait: con 60000;
 
 getstr(fd: ref Sys->FD): (string, string)
 {

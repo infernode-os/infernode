@@ -362,15 +362,17 @@ Why a frame cost so many hand-offs: vid9p's mount had agreed on 8 KB
 messages (the frame file's iounit was 8192), so a frame was 56 round
 trips. styxservers(2) took the client's Tversion size only up to
 `Styx->DEFMSIZE`, 8 KB, whatever the mount proposed. With it taking up to
-1 MB (the mount proposes 32 KB over a pipe, the pipe's own limit), and no
-spin:
+1 MB, the mount over a pipe proposes 32 KB (the pipe's limit, `Maxatomic`
+in qio.c); with the mount's `MAXRPC`, the pipe's queue and `Maxatomic`
+raised to 1 MB as well (an experiment), a frame is one message. No spin
+in either:
 
-| Galaxy, no spin | 8 KB messages | 32 KB messages |
-|-|-|-|
-| a held 460 KB frame | 54-64 ms | 18 ms (12 with 2 reads in flight) |
-| H.264 to the Mac, frames a second | 15.7 | 29.7 (p95 53 ms) |
-| app CPU, feed served, nothing reading | | 63-71% |
-| app CPU, streaming H.264 | | 137-171% |
+| Galaxy, no spin | 8 KB messages | 32 KB | 1 MB |
+|-|-|-|-|
+| a held 460 KB frame | 54-64 ms | 18 ms (12 with 2 reads in flight) | 2.1 ms |
+| H.264 to the Mac, frames a second | 15.7 | 29.7 (p95 53 ms) | 29.9 (p95 48 ms) |
+| app CPU, feed served, nothing reading | | 63-71% | 63-70% |
+| app CPU, streaming H.264 | | 137-171% | 108-121% |
 
 The spin build streamed at 29.8 (p95 64-71 ms) using about 200%, and
 63-73% at rest with the feed served; a 15% figure taken earlier was the

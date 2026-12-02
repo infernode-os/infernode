@@ -94,7 +94,10 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
+      # update tried three times: a mirror in the middle of a sync serves
+      # an index of the wrong size, which Acquire::Retries does not
+      # retry, and apt gives up (Linux ARM64, PR #1350)
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -911,7 +914,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1028,7 +1031,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1389,7 +1392,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1608,7 +1611,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1810,7 +1813,7 @@ jobs:
 
     - name: Install the cross compiler and qemu-user
       run: |
-        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update)
         sudo apt-get -o Acquire::Retries=5 install -y build-essential gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
 
     # The host's mk and limbo drive the cross build; dis/ is portable
@@ -2442,6 +2445,14 @@ jobs:
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       shell: powershell
+      # Debug information beside the optimized code (/Z7 in each object,
+      # a .pdb from the link), kept with the emulator when the job fails:
+      # a panic names its callers as o.emu.exe+offset, which the .pdb
+      # turns into source lines (the suite's "alloc:D2B" panics gave bare
+      # addresses of a binary nobody kept).
+      env:
+        INFERNODE_CFLAGS: /Z7
+        INFERNODE_LDFLAGS: /DEBUG /OPT:REF /OPT:ICF
       run: |
         .\build-windows-amd64.ps1
 
@@ -2610,6 +2621,18 @@ jobs:
 
         Get-Content 'jit-bench.txt'
         Write-Host "JIT benchmarks complete (informational only)."
+
+    - name: Keep the emulator and its symbols
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: failure()
+      with:
+        name: windows-emu-symbols
+        path: |
+          emu\Nt\o.emu.exe
+          emu\Nt\o.emu.pdb
+          test-output.txt
+        if-no-files-found: ignore
+        retention-days: 14
 
     - name: Upload Windows build artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

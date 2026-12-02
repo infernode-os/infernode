@@ -379,6 +379,77 @@ The spin build streamed at 29.8 (p95 64-71 ms) using about 200%, and
 app at its login screen, with no camera or feed, and compares nothing.
 Small round trips are still about 1 ms on the phone (30 µs on the Mac).
 
+### 2026-12-02, exercise 5: the phone's GPS and camera on other machines
+
+The phone running the Desktop (wm/wm; boot.sh offers it on phones now),
+scripts pushed and run in its shell as before. The bench key on minipc
+and hephaestus, copied over ssh.
+
+GPS, read on minipc. On the phone:
+
+```
+listen -v -k /lib/keyring/serve-llm 'tcp!*!17080' {export '#o'} &
+```
+
+On minipc (`CNSAMODE=1`):
+
+```
+mount -k $key 'tcp!phone!17080' /n/phone
+gpsfs
+echo source /n/phone/nmea > /mnt/gps/ctl
+cat /mnt/gps/fix
+```
+
+A 3D fix (`mode=3d q=gps`, `err=100.0`: the phone's own estimate) a
+few seconds after the source was set.
+
+The camera, detected on the Jetson (hephaestus), the boxes drawn on the
+phone. On the phone:
+
+```
+mount {vid9p -w 30 -f '#Λ/y4m'} /mnt/video
+listen -v -k /lib/keyring/serve-llm 'tcp!*!17071' {export /mnt/video/0} &
+```
+
+On hephaestus (`CNSAMODE=1`, a master worktree on orin-ssd):
+
+```
+mount -k $key 'tcp!phone!17071' /n/phone
+visionfs load nano /tmp/models/yolox-nano
+{
+	id=`{read}
+	echo src /n/phone > /mnt/vision/$id/ctl
+	echo rate 3 > /mnt/vision/$id/ctl
+	listen -v -k $key 'tcp!127.0.0.1!17090' {export /mnt/vision/$id/layer} &
+	...
+} < /mnt/vision/clone
+```
+
+Back on the phone:
+
+```
+mount -k /lib/keyring/serve-llm 'tcp!<mac>!17090' /tmp/vl
+bind -a /tmp/vl /mnt/video/0/layer
+wm/camera &
+```
+
+The boxes appear over the phone's own picture: the records carry the
+feed's frame numbers, so they fall on their frames. YOLOX-nano on the
+Jetson's CPU, 221 ms a picture, 1.3-2.4 pictures a second (raw frames
+over the phone's 2.4 GHz Wi-Fi; the rest skipped, as vision(4) does).
+
+Found on the way:
+
+- minipc's checkout was at #1311, before ML-DSA keys signed with
+  SHA-384 in CNSA mode: the phone refused it ("the peer signed the
+  exchange over a hash that is not SHA-384 or SHA-512"). Updated.
+- hephaestus's firewall (ufw) drops inbound connections on 17000-17199,
+  so the phone could not mount the layer from it: it came back through
+  `ssh -L 0.0.0.0:17090:127.0.0.1:17090 hephaestus` on the Mac.
+- hephaestus has no H.264 decoder (codec(3) is the stub on Linux), so
+  it took raw frames.
+- The two phones lie face down: a black picture is the table.
+
 ### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
 
 - 1.1 durable `/usr`: the account in `Library/Application Support/InferNode/.infernode/usr`

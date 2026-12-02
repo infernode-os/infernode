@@ -54,6 +54,8 @@ fakekbdin: chan of string;
 buttons := 0;
 presspt: Point;		# where the current press began
 held := 0;		# a press wm/wm has taken is still down: the rest is wm/wm's
+heldon: ref Client;	# what a held button 1 was pressed on: nil, the background
+heldbuttons := 0;	# the buttons of the held press, as last seen
 hidden: list of ref Client;	# rio's Hide: off the screen, listed on the menu
 sweptr: Rect;			# rio's New: where the next new window goes
 
@@ -202,8 +204,37 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		if(held){
 			# the rest of a press wm/wm has taken: motion while it
 			# is down must not reach a window, a frame or a menu
-			if(p.buttons == 0)
+			if(p.buttons == 0){
 				held = 0;
+				heldon = nil;
+				heldbuttons = 0;
+				break;
+			}
+			# A finger held still on a touch screen is button 1 that
+			# becomes button 3 (touchgest(2), and draw-sdl3.c on a
+			# phone): the press wm/wm took as button 1 is a button-3
+			# press from here.  On the background it is the window
+			# menu; on a window, that window's.  The change was
+			# ignored with the rest of the held press, so a hold
+			# never showed a menu.
+			if(heldbuttons == 1 && p.buttons == 4){
+				heldbuttons = 4;
+				if(heldon == nil){
+					held = button3menu(wmctxt, clientctxt, p);
+					break;
+				}
+				c := heldon;
+				held = 0;
+				heldon = nil;
+				ptrfocus = c;
+				c.ctl <-= "raise";
+				if((c.flags & Ptrstarted) != 0){
+					buttons = p.buttons;
+					c.ptr <-= p;
+				}
+				break;
+			}
+			heldbuttons = p.buttons;
 			break;
 		}
 		# the cursor of the window the pointer is over, or of the one a
@@ -249,6 +280,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 					totop(c);
 					setkbdfocus(c);
 					held = 1;
+					heldon = c;
+					heldbuttons = p.buttons;
 					break;
 				}
 				ptrfocus = c;
@@ -259,6 +292,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 				# menu and buttons 1 and 2 do nothing
 				ptrfocus = nil;
 				held = 1;
+				heldon = nil;
+				heldbuttons = p.buttons;
 				if(p.buttons & 4)
 					held = button3menu(wmctxt, clientctxt, p);
 				break;
@@ -1111,6 +1146,7 @@ pointto(ptr: chan of ref Pointer, release, buttons: int): (ref Client, Point)
 	p := <-ptr;
 	while(p.buttons == 0)
 		p = <-ptr;
+	p = held3(ptr, p);
 	at := p.xy;
 	c: ref Client;
 	if(p.buttons == 4){
@@ -1128,6 +1164,18 @@ pointto(ptr: chan of ref Pointer, release, buttons: int): (ref Client, Point)
 	return (c, at);
 }
 
+# A press that is button 1 alone may be a finger on a touch screen that
+# becomes button 3 when held (touchgest(2); draw-sdl3.c on a phone): it is
+# followed until it is something else, and that is the press.  A tap
+# (button 1, then nothing) cancels as before, given back as its release;
+# with a mouse, button 1 is let go at once and nothing changes.
+held3(ptr: chan of ref Pointer, p: ref Pointer): ref Pointer
+{
+	while(p.buttons == 1)
+		p = <-ptr;
+	return p;
+}
+
 # rio's sweep: the cross, then a button-3 drag sweeps out a rectangle.
 # Too small, or any other button, and there is none.  Buttons are
 # those still down when it is called, as for pointto.
@@ -1140,6 +1188,7 @@ sweepout(ptr: chan of ref Pointer, buttons: int): Rect
 	p := <-ptr;
 	while(p.buttons == 0)
 		p = <-ptr;
+	p = held3(ptr, p);
 	r := Rect(p.xy, p.xy);
 	ok := p.buttons == 4;
 	borders := array[4] of ref Image;

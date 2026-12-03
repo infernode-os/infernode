@@ -342,8 +342,12 @@ What each line does:
 
 This needs no `bind -a '#i' /dev` on any release: your window manager
 already has the display in `/dev`. It has been checked with the stock
-`wm/wm` as the viewer's window manager; whether it works from a shell
-inside the Lucia desktop is untested.
+`wm/wm` as the viewer's window manager.
+
+Before wmimport waited for its windows, a program whose start
+returns at once, leaving its window to a process it started (`wm/sh`,
+most `wm/` programs), never got its window: the session ended with the
+command and took the window's connection with it. `wm/clock` worked.
 
 ---
 

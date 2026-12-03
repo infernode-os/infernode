@@ -276,6 +276,7 @@ struct Ctlr
 	int	status;		/* Disconnected, Connecting, Connected */
 	int	present;	/* the probe found a radio */
 	int	running;	/* firmware running and answering */
+	int	fwfail;		/* commands in a row the firmware did not take or answer */
 	int	reader;		/* rproc has been started */
 	int	timer;		/* lproc has been started */
 	int	fwbytes;	/* size of the firmware uploaded */
@@ -342,6 +343,7 @@ enum
 	CMessid,
 	CMfirmware,
 	CMjoin,
+	CMreset,
 	CMkey1,
 	CMkey2,
 	CMkey3,
@@ -363,6 +365,7 @@ static Cmdtab cmds[] =
 	{CMessid,	"essid",	0},	/* the rest of the line: an SSID may contain spaces */
 	{CMfirmware,	"firmware",	0},	/* bin nvram [clm]: not every chip has a regulatory table */
 	{CMjoin,	"join",		4},
+	{CMreset,	"reset",	1},	/* the radio power-cycled, its firmware to be loaded again */
 	{CMkey1,	"key1",		2},
 	{CMkey2,	"key2",		2},
 	{CMkey3,	"key3",		2},
@@ -1794,6 +1797,7 @@ txstart(Ether *edev)
  * negotiating no longer exists, which is the only way it can know.
  */
 static void linkgone(Ctlr*);
+static void radioreset(Ctlr*);
 
 static void
 linkdown(Ctlr *ctl)
@@ -1875,6 +1879,19 @@ rproc(void *a)
 		 * transmitter stopped on a closed window and only this
 		 * process knows it has reopened.
 		 */
+		/*
+		 * Nothing to read while there is no firmware: a reset is
+		 * power-cycling the chip, or its firmware is not loaded yet.
+		 * Reading it then is a bus error a second.
+		 */
+		if(!ctl->running){
+			poperror();
+			if(!waserror()){
+				pause(100);
+				poperror();
+			}
+			continue;
+		}
 		if(flowstart){
 			flowstart = 0;
 			txstart(edev);
@@ -2224,6 +2241,7 @@ wlcmd(Ctlr *ctl, int write, int op, void *data, int dlen, void *res, int rlen)
 	if(iodebug) dump("cmd", v.b->rp, len);
 	if(packetrw(1, v.b->rp, len) < 0){
 		qunlock(&ctl->pktlock);
+		ctl->fwfail++;
 		error("ether4330: cannot send a command to the firmware");
 	}
 	ctl->txseq++;
@@ -2237,8 +2255,10 @@ wlcmd(Ctlr *ctl, int write, int op, void *data, int dlen, void *res, int rlen)
 	unlock(&ctl->rsplock);
 	if(v.b == nil){
 		print("ether4330: no answer to cmd %d\n", op);
+		ctl->fwfail++;
 		error("ether4330: firmware does not answer");
 	}
+	ctl->fwfail = 0;	/* it answered: whatever it says, it is alive */
 	/*
 	 * The answer is the device's: its Cmd is where its own header says
 	 * only if that, and the bytes this command asked for, were received,
@@ -2461,11 +2481,17 @@ wljoin(Ctlr *ctl, char *ssid, int chan)
 
 /* a join has failed; one that replaced a live association tells its supplicant */
 static void
-joinfailed(Ctlr *ctl, int wasup, char *why)
+joinlost(Ctlr *ctl, int wasup)
 {
 	ctl->status = Disconnected;
 	if(wasup)
 		linkgone(ctl);
+}
+
+static void
+joinfailed(Ctlr *ctl, int wasup, char *why)
+{
+	joinlost(ctl, wasup);
 	error(why);
 }
 
@@ -2474,7 +2500,7 @@ wljoin1(Ctlr *ctl, char *ssid, int chan)
 {
 	uchar params[72];
 	uchar *p;
-	int n, wasup;
+	int n, r, wasup;
 
 	if(chan != 0)
 		chan |= 0x2b00;		/* 20MHz channel width */
@@ -2528,9 +2554,22 @@ wljoin1(Ctlr *ctl, char *ssid, int chan)
 	 */
 	wasup = ctl->status == Connected;
 	ctl->status = Connecting;
+	/*
+	 * A join that raises before its answer (the firmware refusing the
+	 * join command, or not taking it at all) has failed as surely as
+	 * one the firmware answers no: it left the status "connecting" for
+	 * good, which the supplicant waits on and osinit's watch takes for
+	 * a join under way.
+	 */
+	if(waserror()){
+		joinlost(ctl, wasup);
+		nexterror();
+	}
 	memset(ctl->bssid, 0, Eaddrlen);
 	wlsetvar(ctl, "join", params, chan? sizeof params : sizeof params - 4);
-	switch(waitjoin(ctl, chan)){
+	r = waitjoin(ctl, chan);
+	poperror();
+	switch(r){
 	case 0:
 		ctl->status = Connected;
 		ctl->edev->nif.link = 1;
@@ -2826,7 +2865,7 @@ lproc(void *a)
 			continue;
 		}
 		tsleep(&up->sleep, return0, nil, 1000);
-		if(ctlr->scansecs == 0)
+		if(ctlr->scansecs == 0 || !ctlr->running)
 			secs = 0;
 		else{
 			if(secs == 0){
@@ -3279,6 +3318,27 @@ etherbcmctl(Ether *edev, void *a, long n)
 		poperror();
 		qunlock(&ctl->alock);
 		break;
+	case CMreset:
+		if(!ctl->present)
+			error("ether4330: no radio");
+		qlock(&ctl->alock);
+		qlock(&ctl->joinlock);
+		qlock(&ctl->cmdlock);
+		qlock(&ctl->pktlock);
+		if(waserror()){
+			qunlock(&ctl->pktlock);
+			qunlock(&ctl->cmdlock);
+			qunlock(&ctl->joinlock);
+			qunlock(&ctl->alock);
+			nexterror();
+		}
+		radioreset(ctl);
+		poperror();
+		qunlock(&ctl->pktlock);
+		qunlock(&ctl->cmdlock);
+		qunlock(&ctl->joinlock);
+		qunlock(&ctl->alock);
+		break;
 	case CMauth:
 		i = parseauthie(cb, wpaie, sizeof wpaie, cb->f[1]);
 		wlrunning(ctl);
@@ -3474,6 +3534,16 @@ etherbcmifstat(Ether *edev, void *a, long n, ulong offset)
 	if(ctl->running)
 		l += snprint(p+l, 512-l, "firmware bytes: %d\n", ctl->fwbytes);
 	/*
+	 * Commands in a row the firmware has not taken or answered: what
+	 * tells whoever watches the radio that its firmware is dead and
+	 * wants "reset" and a "firmware" load. A firmware that stopped
+	 * taking commands (a Zero 2 W, 2026-12-03, at a router's swap) left
+	 * the radio "connecting" for good, its supplicant's joins refused
+	 * with "cannot send a command to the firmware", until a reboot.
+	 */
+	if(ctl->present)
+		l += snprint(p+l, 512-l, "fwfail: %d\n", ctl->fwfail);
+	/*
 	 * Associated, the channel is the one in use and the link's rate
 	 * and signal are the firmware's own, asked now: what was asked
 	 * for on ctl is 0 (any channel) for nearly every join, and a
@@ -3523,6 +3593,77 @@ etherbcmshutdown(Ether *edev)
 	ctl = edev->ctlr;
 	if(ctl->running)
 		sdioreset();
+}
+
+/*
+ * Power-cycle the radio's WLAN side: WL_REG_ON low for 20 ms, high, and
+ * 150 ms for the regulator (see the probe). Bluetooth has a power line
+ * of its own and is not touched.
+ */
+static void
+radiocycle(void)
+{
+#ifdef SOCRADIO
+	radiopins();
+	radiopower(0);
+	pause(20);
+	radiopower(1);
+#else
+	if(mboxsetgpio(Wlregon, 0) < 0)
+		uartputstr("ether4330: WL_REG_ON low: mailbox refused; trying anyway\n");
+	pause(20);
+	if(mboxsetgpio(Wlregon, 1) < 0)
+		uartputstr("ether4330: WL_REG_ON: mailbox refused; trying anyway\n");
+#endif
+	pause(150);
+}
+
+/*
+ * The "reset" verb: the radio as the probe leaves it, power-cycled and
+ * its bus and backplane set up again, with no firmware, which a
+ * "firmware" write then loads as at boot. For a firmware that has died:
+ * one that stopped taking commands left a Zero 2 W off the network
+ * until it was rebooted (2026-12-03). Whoever was negotiating on the
+ * link is told it has gone. Called with alock, joinlock, cmdlock and
+ * pktlock held, so no attach, join, command or packet is under way;
+ * the reader and the scan timer leave the chip alone while it is not
+ * running.
+ */
+static void
+radioreset(Ctlr *ctl)
+{
+	Block *b;
+
+	ctl->running = 0;
+	if(ctl->status == Connected)
+		linkdown(ctl);
+	else{
+		ctl->status = Disconnected;
+		linkgone(ctl);
+	}
+	ctl->fwfail = 0;
+	ctl->fwbytes = 0;
+	ctl->joinstatus = 0;
+	ctl->assocfail = 0;
+	ctl->nwpaie = 0;
+	memset(ctl->bssid, 0, Eaddrlen);
+	lock(&ctl->rsplock);
+	b = ctl->rsp;
+	ctl->rsp = nil;
+	unlock(&ctl->rsplock);
+	if(b != nil)
+		freeb(b);
+	/* the flow control a new firmware starts from, as at boot */
+	lock(&ctl->txwinlock);
+	ctl->txseq = 0;
+	ctl->txwindow = 0;
+	ctl->fcmask = 0;
+	unlock(&ctl->txwinlock);
+	ctl->rxseq = 0;
+	radiocycle();
+	if(sdioinit() < 0 || sbinit(ctl) < 0)
+		error("ether4330: the radio did not come back from its reset");
+	print("ether4330: radio reset; its firmware is to be loaded again\n");
 }
 
 /*
@@ -3616,20 +3757,8 @@ ether4330probe(void)
 	 * afterwards is the regulator's own settling time, which was
 	 * already here and is what the first CMD5 waits on.
 	 */
-#ifdef SOCRADIO
-	radiopins();
-	radiopower(0);
-	microdelay(20000);
-	radiopower(1);
-#else
-	if(mboxsetgpio(Wlregon, 0) < 0)
-		uartputstr("ether4330: WL_REG_ON low: mailbox refused; trying anyway\n");
-	microdelay(20000);
-	if(mboxsetgpio(Wlregon, 1) < 0)
-		uartputstr("ether4330: WL_REG_ON: mailbox refused; trying anyway\n");
-#endif
-	microdelay(150000);
 	booting = 1;
+	radiocycle();
 	if(sdioinit() < 0 || sbinit(ctl) < 0){
 		booting = 0;
 		return;

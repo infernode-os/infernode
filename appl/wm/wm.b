@@ -46,6 +46,7 @@ shown := "cursor";	# the cursor the screen has
 lastxy: Point;	# where the pointer was last
 kbdfocus: ref Client;
 docked: ref Client;	# a keyboard on the screen ("dock"), above every other window
+dockh := 0;		# its height, along the screen's bottom
 controller: ref Client;
 allowcontrol := 1;
 forcec: chan of ref Client;		# a Delete the client did not take
@@ -493,11 +494,15 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		if(int hd tl tl args > 0){
 			c.flags |= Docked;
 			docked = c;
+			dockh = int hd tl tl args;
 			c.top();
+			uncover(kbdfocus);
 		}else{
 			c.flags &= ~Docked;
-			if(docked == c)
+			if(docked == c){
 				docked = nil;
+				dockh = 0;
+			}
 		}
 	"fixedorigin" =>
 		c.flags |= Fixedorigin;
@@ -860,8 +865,36 @@ setkbdfocus(new: ref Client)
 	if(new != nil){
 		spawn sendctl2(new.ctl, "raise", "haskbdfocus 1");
 		kbdfocus = new;
+		uncover(new);
 	} else
 		kbdfocus = nil;
+}
+
+# The window typed into kept clear of a docked keyboard, as a phone
+# pans its app above its own: moved up by as much as the keyboard
+# covers of it, and if it is taller than the room above the keyboard,
+# made that tall.  Otherwise a window under the keyboard (where a
+# phone's screen puts the second one) was typed into unseen.
+uncover(c: ref Client)
+{
+	if(c == nil || docked == nil || c == docked || dockh <= 0)
+		return;
+	sr := screen.image.r;
+	top := sr.max.y - dockh;
+	if(top - sr.min.y < 50)
+		return;
+	for(hl := hidden; hl != nil; hl = tl hl)
+		if(hd hl == c)
+			return;
+	for(wl := c.wins; wl != nil; wl = tl wl){
+		w := hd wl;
+		if(w.r.max.y <= top || w.r.min.y >= sr.max.y)
+			continue;
+		nr := w.r.subpt((0, w.r.max.y - top));
+		if(nr.min.y < sr.min.y)
+			nr.min.y = sr.min.y;
+		tellreshape(c, w.tag, nr);
+	}
 }
 
 sendctl(ctl: chan of string, msg: string)

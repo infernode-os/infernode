@@ -100,6 +100,7 @@ enum
 
 	Corescansz	= 512,
 	Wlregon		= 129,		/* WL_REG_ON on the firmware GPIO expander (128+1) */
+	Wlregonz2w	= 41,		/* on a Zero 2 W, which has no expander: BCM GPIO 41, as Linux's has it */
 	Uploadsz	= 2048,
 	Cfgmax		= 16*1024,	/* the NVRAM text, whole; the pinned file is ~2 KB */
 
@@ -682,7 +683,7 @@ sdioinit(void)
 	 * above, and the same one bt9p relies on for 128 being its own.
 	 */
 #ifndef SOCRADIO
-	gpioclaim(Wlregon, "ether4330");
+	gpioclaim(boardtype() == Btzero2w? Wlregonz2w : Wlregon, "ether4330");
 #endif
 	if(sdio->init() < 0){
 		bootsay("controller will not reset", 0, -1);
@@ -3613,11 +3614,25 @@ radiocycle(void)
 	pause(20);
 	radiopower(1);
 #else
-	if(mboxsetgpio(Wlregon, 0) < 0)
-		uartputstr("ether4330: WL_REG_ON low: mailbox refused; trying anyway\n");
-	pause(20);
-	if(mboxsetgpio(Wlregon, 1) < 0)
-		uartputstr("ether4330: WL_REG_ON: mailbox refused; trying anyway\n");
+	/*
+	 * A Zero 2 W's WL_REG_ON is a BCM pin, 41; the mailbox's expander
+	 * pin 129 is a 3B+'s and on a Zero changes nothing. At boot that
+	 * went unseen, the radio coming up from cold; a reset that did not
+	 * power-cycle the chip found it still set up from before, and it
+	 * did not answer the bus's bring-up ("no radio").
+	 */
+	if(boardtype() == Btzero2w){
+		gpioout(Wlregonz2w, 0);
+		gpiofunc(Wlregonz2w, Gpioout);
+		pause(20);
+		gpioout(Wlregonz2w, 1);
+	}else{
+		if(mboxsetgpio(Wlregon, 0) < 0)
+			uartputstr("ether4330: WL_REG_ON low: mailbox refused; trying anyway\n");
+		pause(20);
+		if(mboxsetgpio(Wlregon, 1) < 0)
+			uartputstr("ether4330: WL_REG_ON: mailbox refused; trying anyway\n");
+	}
 #endif
 	pause(150);
 }

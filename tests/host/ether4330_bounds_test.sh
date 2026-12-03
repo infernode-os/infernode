@@ -190,5 +190,15 @@ else
 	fail "reset can run beside a join, a command or a packet"
 fi
 
+# a Zero 2 W's radio is power-cycled on its own pin, BCM GPIO 41: the
+# expander's 129 is a 3B+'s and changes nothing on a Zero
+awk '/^radiocycle\(/,/^}/' "$SRCFILE" > "$BUILD/cycle.c"
+if grep -q 'Wlregonz2w	= 41,' "$SRCFILE" && grep -q 'boardtype() == Btzero2w' "$BUILD/cycle.c" &&
+   grep -q 'gpioout(Wlregonz2w, 0);' "$BUILD/cycle.c" && grep -q 'gpioout(Wlregonz2w, 1);' "$BUILD/cycle.c"; then
+	pass "a Zero 2 W's radio is power-cycled on GPIO 41"
+else
+	fail "a Zero 2 W's radio reset toggles the expander's pin, which it does not have"
+fi
+
 echo "Passed: $PASSED  Failed: $FAILED"
 [ "$FAILED" -eq 0 ]

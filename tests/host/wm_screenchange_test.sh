@@ -3,7 +3,8 @@
 # wm_screenchange_test.sh - wm/wm's screen changing shape (a phone or
 # tablet turned) with wm/osk docked along its bottom: after each turn
 # the keyboard is still on the screen, along its bottom and as wide as
-# it, and still answers.
+# it, and still answers; and hidden at the end, where it was is the
+# window manager's again.
 #
 # A phone's Desktop turned to landscape and back left the keyboard
 # dead, by four faults in wm/wm:
@@ -19,6 +20,11 @@
 #     ever, and took no touch again
 #   - fitrect put a window past the screen's far edge at its near one
 #
+# And wmclient let go of a window it had deleted only in the window
+# manager: still held, it stayed on the display under everything drawn
+# after it (the phone showed keys, half the screen wide, from a
+# keyboard hidden long before).
+#
 # One emu under SDL's dummy driver: a wm/wm whose screen is a window
 # of another (a nested wm/wm), resized by the outer one's menu from
 # landscape to portrait and back, three times.  The inner one records
@@ -30,7 +36,7 @@ set -e
 set -u
 
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
-for f in wm/wm.dis wm/osk.dis; do
+for f in wm/wm.dis wm/osk.dis scap.dis; do
 	[ -f "$ROOT/dis/$f" ] || { echo "SKIP: dis/$f not built"; exit 77; }
 done
 
@@ -59,6 +65,11 @@ for n in 1 2 3 4 5 6 {
 	echo W \$n : \`{cat /chan/wmwindows} > $E/w.\$n
 	echo -n > $E/done.\$n
 }
+while {! ftest -f $E/t.hide} {sleep 1}
+echo hide > /mnt/osk/ctl
+sleep 2
+echo W hide : \`{cat /chan/wmwindows} > $E/w.hide
+echo -n > $E/done.hide
 sleep 1000
 INNER
 
@@ -80,6 +91,10 @@ for n in 1 2 3 4 5 6 {
 	echo -n > $E/t.\$n
 	while {! ftest -f $E/done.\$n} {sleep 1}
 }
+scap $E/shown.img
+echo -n > $E/t.hide
+while {! ftest -f $E/done.hide} {sleep 1}
+scap $E/hidden.img
 echo TURNS-DONE
 echo halt > '#c/sysctl'
 RUN
@@ -124,4 +139,40 @@ for n in 1 2 3 4 5 6; do
 		echo "FAIL: turn $n: the keyboard does not answer (its main loop is stuck)"; fail=1
 	fi
 done
+
+# hidden: no window of the inner wm/wm's, and where the keyboard was
+# (turn 6's place) is not what it was
+if grep -q ': *[0-9]' "$W/w.hide" 2>/dev/null; then
+	echo "FAIL: hidden, the keyboard's window is still listed ($(cat "$W/w.hide"))"; fail=1
+fi
+set -- $(sed 's/.*: *//' "$W/w.6" 2>/dev/null)
+if [ $# -ge 5 ] && command -v python3 >/dev/null; then
+	same=$(python3 - "$ROOT/tools" "$W" $2 $3 $4 $5 <<'PY'
+import sys, os
+sys.path.insert(0, sys.argv[1])
+import p9img2png as P
+d = sys.argv[2]
+x0, y0, x1, y1 = (int(v) for v in sys.argv[3:7])
+try:
+    a = P.load(os.path.join(d, 'shown.img'))
+    b = P.load(os.path.join(d, 'hidden.img'))
+except Exception as e:
+    print('none'); sys.exit(0)
+n = same = 0
+for y in range(y0 + 6, y1 - 6, 3):
+    for x in range(x0 + 6, x1 - 6, 3):
+        n += 1
+        same += a.px(x, y) == b.px(x, y)
+print(same, n)
+PY
+)
+	set -- $same
+	if [ "${1:-none}" = none ]; then
+		echo "FAIL: the screen shown and hidden not captured"; fail=1
+	elif [ $(($1 * 10)) -lt "$2" ]; then
+		echo "PASS: hidden, its keys are gone from the screen"
+	else
+		echo "FAIL: hidden, its keys are still on the screen: $1 of $2 points unchanged"; fail=1
+	fi
+fi
 exit $fail

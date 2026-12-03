@@ -2468,6 +2468,10 @@ jobs:
           Write-Error "Limbo compiler not built"
           exit 1
         }
+        # The volume the tests' files are on: a remove of an open file
+        # leaves its name behind where it does not delete the POSIX way
+        # (emu/Nt/devfs.c fsdelnow).
+        fsutil fsinfo volumeinfo ((Get-Location).Drive.Name + ':') | Select-String 'File System Name|Volume Name|Supports POSIX'
 
     - name: Launchers carry the release's version
       shell: powershell

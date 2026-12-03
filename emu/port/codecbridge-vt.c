@@ -196,6 +196,13 @@ encopen(Sess *s, int bitrate, int keyint, char *err, int errlen)
 	}
 	VTSessionSetProperty(s->cs, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
 	VTSessionSetProperty(s->cs, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+	/*
+	 * Nor held back: with no hardware encoder (an Intel Mac without
+	 * one, as CI's) the software encoder kept frames for lookahead, and
+	 * a frame's stream came after the next frames, or never (codec_test
+	 * OneByOne waited its 900 s; vidcodec's decoder ran dry).
+	 */
+	setint(s->cs, kVTCompressionPropertyKey_MaxFrameDelayCount, 0);
 	VTSessionSetProperty(s->cs, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Main_AutoLevel);
 	setint(s->cs, kVTCompressionPropertyKey_AverageBitRate, bitrate);
 	setint(s->cs, kVTCompressionPropertyKey_MaxKeyFrameInterval, keyint);

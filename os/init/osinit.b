@@ -2265,9 +2265,34 @@ wifiwatch(ifcno, essid: string)
 	quiet := 0;		# ms since the radio last delivered a frame
 	deaf := Deaf;		# how long that may last before joining again
 	sincejoin := Deaf;	# ms since this watcher last asked for a join
+	resetwait := Resetfirst;	# how long after a reset before another
+	sincereset := Resetfirst;
 	for(;;){
 		sys->sleep(Livepoll);
 		sincejoin += Livepoll;
+		sincereset += Livepoll;
+
+		#
+		# A radio whose firmware has died answers nothing and joins
+		# nothing, and neither the supplicant nor the watch below can
+		# bring it back: a Zero 2 W's stopped taking commands at a
+		# router's swap and the board was off the network until it was
+		# rebooted (2026-12-03). The driver counts the commands in a row
+		# the firmware did not take or answer (fwfail), and says when no
+		# firmware is loaded; either way the radio is reset and its
+		# firmware loaded again, as at boot, and the supplicant, told
+		# its link has gone, joins on its own. A reset that does not
+		# help waits twice as long before the next.
+		#
+		if(sincereset >= resetwait && firmwaredead()){
+			sys->print("init: wifi: the radio's firmware is not answering; resetting it\n");
+			radioreset();
+			sincereset = 0;
+			if(resetwait < Deafmax)
+				resetwait *= 2;
+			quiet = 0;
+			continue;
+		}
 
 		#
 		# A radio can be associated and hear nothing. An access point
@@ -2326,15 +2351,49 @@ wifiwatch(ifcno, essid: string)
 			continue;
 		}
 		seen = n;
+		resetwait = Resetfirst;	# keyed: the radio works again
 		sys->print("init: wifi: re-joined; the address and its lease are left to ip/dhcp\n");
 	}
 }
 
 Wifidev: con "/net/ether1";
 Livepoll: con 10*1000;
+Resetfirst: con 60*1000;
+Fwdead: con 3;		# commands in a row the firmware has not taken or answered
 Probeafter: con 30*1000;
 Deaf: con 60*1000;
 Deafmax: con 16*60*1000;
+
+# the radio has a dead firmware: fwfail at Fwdead or more, or none loaded
+firmwaredead(): int
+{
+	(st, nil) := slurp(Wifidev + "/ifstats");
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		(nf, f) := sys->tokenize(hd lines, " \t");
+		if(nf == 2 && hd f == "fwfail:" && int hd tl f >= Fwdead)
+			return 1;
+		if(nf == 3 && hd f == "firmware:" && hd tl f == "not" && hd tl tl f == "loaded")
+			return 1;
+	}
+	return 0;
+}
+
+# the radio power-cycled and its firmware loaded again, as at boot
+radioreset()
+{
+	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
+	if(fd == nil){
+		sys->print("init: wifi: reset: %r\n");
+		return;
+	}
+	if(sys->fprint(fd, "reset") < 0){
+		sys->print("init: wifi: reset: %r\n");
+		return;
+	}
+	fd = nil;
+	radiosetup();
+}
 
 # the driver's "status:" line in ifstats: associated, connecting, ...
 wifistatus(): string

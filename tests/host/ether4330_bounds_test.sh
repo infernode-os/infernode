@@ -140,15 +140,53 @@ fi
 # goes on): else a failed join leaves the supplicant reading a queue
 # nobody ends, and a supplicant's own re-join cost it its handshake
 awk '/^wljoin1\(/,/^}/' "$SRCFILE" > "$BUILD/join.c"
+awk '/^joinlost\(/,/^}/' "$SRCFILE" > "$BUILD/joinlost.c"
 awk '/^joinfailed\(/,/^}/' "$SRCFILE" > "$BUILD/joinfailed.c"
 nf=$(grep -c 'joinfailed(ctl, wasup,' "$BUILD/join.c")
 if grep -q 'wasup = ctl->status == Connected;' "$BUILD/join.c" &&
    ! grep -q 'linkdown(ctl)' "$BUILD/join.c" && [ "$nf" -eq 4 ] &&
-   grep -q 'if(wasup)' "$BUILD/joinfailed.c" && grep -q 'linkgone(ctl);' "$BUILD/joinfailed.c" &&
+   grep -q 'if(wasup)' "$BUILD/joinlost.c" && grep -q 'linkgone(ctl);' "$BUILD/joinlost.c" &&
+   grep -q 'joinlost(ctl, wasup);' "$BUILD/joinfailed.c" &&
    ! grep -q 'ctl->status = Disconnected;' "$BUILD/join.c"; then
 	pass "a failed join over a live association tells the supplicant; a successful one does not"
 else
 	fail "wljoin1's failures do not all tell the supplicant, or a successful join does"
+fi
+
+# a join that raises before its answer leaves no "connecting": its
+# handler is joinlost, set after Connecting and popped before the result
+h=$(grep -n 'if(waserror()){' "$BUILD/join.c" | head -1 | cut -d: -f1)
+c=$(grep -n 'ctl->status = Connecting;' "$BUILD/join.c" | cut -d: -f1)
+pe=$(grep -n 'poperror();' "$BUILD/join.c" | awk -F: -v c="$c" '$1>c{print $1; exit}')
+sw=$(grep -n 'switch(r)' "$BUILD/join.c" | cut -d: -f1)
+if [ -n "$h" ] && [ -n "$c" ] && [ -n "$pe" ] && [ -n "$sw" ] && [ "$c" -lt "$h" ] && [ "$pe" -lt "$sw" ] &&
+   sed -n "$h,$((h+3))p" "$BUILD/join.c" | grep -q 'joinlost(ctl, wasup);'; then
+	pass "a join that raises before its answer sets the status back (joinlost), once"
+else
+	fail "a join that raises before its answer can leave the status connecting"
+fi
+
+# the firmware's death is told (fwfail in ifstats), and "reset" brings the
+# radio back to where a firmware load can start: locks held, the
+# supplicant told, the reader and scan timer off the chip meanwhile
+awk '/^radioreset\(/,/^}/' "$SRCFILE" > "$BUILD/reset.c"
+awk '/^rproc\(/,/^}/' "$SRCFILE" > "$BUILD/rproc.c"
+if grep -q 'ctl->fwfail++;' "$SRCFILE" && [ "$(grep -c 'ctl->fwfail++;' "$SRCFILE")" -eq 2 ] &&
+   grep -q 'ctl->fwfail = 0;	/\* it answered' "$SRCFILE" &&
+   grep -q '"fwfail: %d' "$SRCFILE" &&
+   grep -q '{CMreset,	"reset",	1}' "$SRCFILE" &&
+   grep -q 'ctl->running = 0;' "$BUILD/reset.c" && grep -q 'linkgone(ctl);' "$BUILD/reset.c" &&
+   grep -q 'radiocycle();' "$BUILD/reset.c" && grep -q 'sdioinit() < 0 || sbinit(ctl) < 0' "$BUILD/reset.c" &&
+   grep -q 'if(!ctl->running){' "$BUILD/rproc.c" &&
+   grep -q 'ctlr->scansecs == 0 || !ctlr->running' "$SRCFILE"; then
+	pass "a dead firmware is counted in ifstats, and reset power-cycles the radio with nothing on its bus"
+else
+	fail "no way to see a dead firmware or bring the radio back without a reboot"
+fi
+if awk '/case CMreset:/,/break;/' "$SRCFILE" | tr -d '\t' | grep -c '^qlock(&ctl->\(alock\|joinlock\|cmdlock\|pktlock\));' | grep -qx 4; then
+	pass "reset takes the attach, join, command and packet locks"
+else
+	fail "reset can run beside a join, a command or a packet"
 fi
 
 echo "Passed: $PASSED  Failed: $FAILED"

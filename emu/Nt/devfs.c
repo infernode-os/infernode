@@ -1200,6 +1200,29 @@ enum
 	DispNoRdonly = 0x10,
 };
 
+/* ".inferno-removed-<pid>-<seq>", in hex: 35 characters and a NUL at most */
+static void
+delname(wchar_t *w, DWORD pid, LONG seq)
+{
+	static wchar_t pre[] = L".inferno-removed-";
+	DWORD v[2];
+	int i, j;
+
+	memmove(w, pre, sizeof pre);
+	w += sizeof pre/sizeof pre[0] - 1;
+	v[0] = pid;
+	v[1] = seq;
+	for(i = 0; i < 2; i++){
+		if(i > 0)
+			*w++ = L'-';
+		for(j = 28; j > 0 && (v[i]>>j) == 0; j -= 4)
+			;
+		for(; j >= 0; j -= 4)
+			*w++ = L"0123456789abcdef"[(v[i]>>j)&0xF];
+	}
+	*w = 0;
+}
+
 static int
 fsdelnow(wchar_t *wspath, int isdir)
 {
@@ -1235,8 +1258,7 @@ fsdelnow(wchar_t *wspath, int isdir)
 				memset(ri, 0, sizeof(Renameinfo));
 				w = ri->name;
 				memmove(w, wspath, n*sizeof(WCHAR));
-				_snwprintf(w+n, 39, L".inferno-removed-%lx-%lx", (unsigned long)GetCurrentProcessId(), (unsigned long)InterlockedIncrement(&seq));
-				w[len-1] = 0;
+				delname(w+n, GetCurrentProcessId(), InterlockedIncrement(&seq));
 				ri->len = wcslen(w)*sizeof(WCHAR);
 				renamed = setinfo(h, FileRenameInfo_, ri, sizeof(Renameinfo) + ri->len);
 				free(ri);

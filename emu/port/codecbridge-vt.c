@@ -45,6 +45,7 @@ struct Sess
 	int	closed;
 	int	made;		/* decode: a picture given out since the last write */
 	OSStatus	decerr;	/* decode: the last picture's status */
+	int	swenc;		/* encode: VideoToolbox's software encoder, not the hardware's */
 };
 
 static const unsigned char startcode[4] = {0, 0, 0, 1};
@@ -165,6 +166,7 @@ encopen(Sess *s, int bitrate, int keyint, char *err, int errlen)
 {
 	CFMutableDictionaryRef spec, attrs;
 	CFNumberRef n;
+	CFBooleanRef hw;
 	OSStatus st;
 	int v;
 
@@ -212,6 +214,12 @@ encopen(Sess *s, int bitrate, int keyint, char *err, int errlen)
 		seterr(err, errlen, "encoder not prepared", st);
 		return -1;
 	}
+	hw = NULL;
+	s->swenc = 1;
+	if(VTSessionCopyProperty(s->cs, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, NULL, &hw) == noErr && hw != NULL){
+		s->swenc = !CFBooleanGetValue(hw);
+		CFRelease(hw);
+	}
 	return 0;
 }
 
@@ -252,6 +260,16 @@ encwrite(Sess *s, const unsigned char *p, char *err, int errlen)
 	CVPixelBufferUnlockBaseAddress(pb, 0);
 	st = VTCompressionSessionEncodeFrame(s->cs, pb, CMTimeMake(s->frame, s->fps), CMTimeMake(1, s->fps), NULL, NULL, NULL);
 	CVPixelBufferRelease(pb);
+	if(st == noErr && s->swenc){
+		/*
+		 * The software encoder (an Intel Mac with no hardware one, as
+		 * CI's) holds frames whatever MaxFrameDelayCount says: a
+		 * frame's stream never came (codec_test OneByOne waited its
+		 * 900 s).  Each frame is finished as it is written, as the
+		 * hardware encoder does of itself.
+		 */
+		st = VTCompressionSessionCompleteFrames(s->cs, CMTimeMake(s->frame, s->fps));
+	}
 	s->frame++;
 	if(st != noErr){
 		seterr(err, errlen, "encode", st);

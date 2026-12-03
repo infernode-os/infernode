@@ -1349,9 +1349,26 @@ class Run:
             bad = self.serialscan()
             if bad:
                 alarm = 'serial: ' + bad[0]
-            if time.time() >= nexttags:
-                self.memtags(time.strftime('%H%M')); nexttags += 3600
-                self.res = rr = self.probe()
+            #
+            # The hourly look at the board: not while it does not answer,
+            # and never ending the run if it stops answering in the middle.
+            # It ended one three minutes into a Wi-Fi outage (2026-12-03):
+            # memtags' console session was refused, and nothing caught it.
+            #
+            if time.time() >= nexttags and outage is not None:
+                nexttags += 3600
+            elif time.time() >= nexttags:
+                nexttags += 3600
+                try:
+                    self.memtags(time.strftime('%H%M'))
+                    rr = self.probe()
+                except Exception as e:
+                    self.log('hourly look failed: %s' % e)
+                    rr = None
+            else:
+                rr = None
+            if rr is not None:
+                self.res = rr
                 for l in sel:
                     if self.state[l['name']] == 'run':
                         miss2 = self.gate(l, rr)

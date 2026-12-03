@@ -220,6 +220,7 @@ TARG=\
 	ventisrv.dis\
 	vid9p.dis\
 	videnc.dis\
+	vidcodec.dis\
 	vidjpeg.dis\
 	i420.dis\
 	topng.dis\

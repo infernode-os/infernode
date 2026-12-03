@@ -177,7 +177,8 @@ if grep -q 'ctl->fwfail++;' "$SRCFILE" && [ "$(grep -c 'ctl->fwfail++;' "$SRCFIL
    grep -q '{CMreset,	"reset",	1}' "$SRCFILE" &&
    grep -q 'ctl->running = 0;' "$BUILD/reset.c" && grep -q 'linkgone(ctl);' "$BUILD/reset.c" &&
    grep -q 'radiocycle();' "$BUILD/reset.c" && grep -q 'sdioinit() < 0 || sbinit(ctl) < 0' "$BUILD/reset.c" &&
-   grep -q 'if(!ctl->running){' "$BUILD/rproc.c" &&
+   grep -q 'if(ctl->fwbytes == 0){' "$BUILD/rproc.c" && ! grep -q 'if(!ctl->running){' "$BUILD/rproc.c" &&
+   grep -q 'ctl->fwbytes = 0;' "$BUILD/reset.c" &&
    grep -q 'ctlr->scansecs == 0 || !ctlr->running' "$SRCFILE"; then
 	pass "a dead firmware is counted in ifstats, and reset power-cycles the radio with nothing on its bus"
 else

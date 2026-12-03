@@ -1880,11 +1880,15 @@ rproc(void *a)
 		 * process knows it has reopened.
 		 */
 		/*
-		 * Nothing to read while there is no firmware: a reset is
-		 * power-cycling the chip, or its firmware is not loaded yet.
-		 * Reading it then is a bus error a second.
+		 * Nothing to read while no firmware has been uploaded: a reset
+		 * has cleared it and is power-cycling the chip, or its firmware
+		 * is still to be named. Reading it then is a bus error a second.
+		 * Not "running", which is set only once bringup is done: the
+		 * firmware's answers to bringup's own commands come through
+		 * here, and a reader waiting for "running" left them unread
+		 * ("no answer to cmd 263": the firmware never came up).
 		 */
-		if(!ctl->running){
+		if(ctl->fwbytes == 0){
 			poperror();
 			if(!waserror()){
 				pause(100);

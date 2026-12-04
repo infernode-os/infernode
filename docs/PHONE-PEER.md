@@ -84,6 +84,11 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
   tree holding only `gpio`, then from the phone mount it and toggle an
   LED. Note the round trip.
 
+## Demos
+
+Each exercise that works, as a recipe to run again from nothing:
+[PHONE-PEER-DEMOS.md](PHONE-PEER-DEMOS.md).
+
 ## Results
 
 ### 2026-12-01, phones and a board (phase 3)

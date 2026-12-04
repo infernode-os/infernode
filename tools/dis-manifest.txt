@@ -78,6 +78,7 @@ dis/auth/passwd.dis
 dis/auth/proto/btlink.dis
 dis/auth/proto/btltk.dis
 dis/auth/proto/dp9ik.dis
+dis/auth/proto/cnsaexempt.dis
 dis/auth/proto/p9any.dis
 dis/auth/proto/btpin.dis
 dis/auth/proto/oauth.dis
@@ -88,6 +89,7 @@ dis/auth/rpc.dis
 dis/auth/rsagen.dis
 dis/auth/secstore-setup.dis
 dis/auth/secstore.dis
+dis/auth/needkeyui.dis
 dis/auth/secstored.dis
 dis/auth/signer.dis
 dis/auth/verify.dis
@@ -976,6 +978,8 @@ dis/tests/tls_live_test.dis
 dis/tests/tls_pq_test.dis
 dis/tests/tls_protocol_test.dis
 dis/tests/tlsclient.dis
+dis/tests/needkeyanswer.dis
+dis/tests/fakebio.dis
 dis/tests/tlspinclient.dis
 dis/tests/tool_schema_test.dis
 dis/tests/tooldoc_test.dis
@@ -1148,6 +1152,7 @@ dis/wm/editor.dis
 dis/wm/fractals.dis
 dis/wm/ftree.dis
 dis/wm/keyring.dis
+dis/wm/needkey.dis
 dis/wm/lens.dis
 dis/wm/logon.dis
 dis/wm/man.dis

@@ -2977,18 +2977,18 @@ testEnvironmentAllowlist(t: ref T)
 	oldsession := readfilecontent("/env/VELTRO_SESSION");
 	writefilecontent("/env/VELTRO_SESSION", "/tmp/veltro/test-session");
 	writefilecontent("/env/INFERNODE_NS_CANARY", "synthetic-secret-canary");
-	oldexempt := readfilecontent("/env/cnsatlsexempt");
-	writefilecontent("/env/cnsatlsexempt", "api.example.com");
+	oldmode := readfilecontent("/env/cnsatls");
+	writefilecontent("/env/cnsatls", "1");
 
 	result := chan of string;
 	spawn environmentAllowlistWorker(result);
 	r := <-result;
 
 	sys->remove("/env/INFERNODE_NS_CANARY");
-	if(oldexempt != nil)
-		writefilecontent("/env/cnsatlsexempt", oldexempt);
+	if(oldmode != nil)
+		writefilecontent("/env/cnsatls", oldmode);
 	else
-		sys->remove("/env/cnsatlsexempt");
+		sys->remove("/env/cnsatls");
 	if(oldok >= 0)
 		writefilecontent("/env/VELTRO_SESSION", oldsession);
 	else
@@ -3157,13 +3157,12 @@ environmentAllowlistWorker(result: chan of string)
 		return;
 	}
 	# the node's TLS policy (tls(2)) stays, and the agent cannot change it
-	# or name exceptions of its own
-	if(readfilecontent("/env/cnsatlsexempt") != "api.example.com") {
-		result <-= "the CNSA TLS exceptions should remain visible after restriction";
+	if(readfilecontent("/env/cnsatls") != "1") {
+		result <-= "the CNSA TLS policy should remain visible after restriction";
 		return;
 	}
-	if(sys->open("/env/cnsatlsexempt", Sys->OWRITE) != nil) {
-		result <-= "the CNSA TLS exceptions are writable after restriction";
+	if(sys->open("/env/cnsatls", Sys->OWRITE) != nil) {
+		result <-= "the CNSA TLS policy is writable after restriction";
 		return;
 	}
 	if(sys->create("/env/INFERNODE_NS_NEW", Sys->OWRITE, 8r600) != nil) {

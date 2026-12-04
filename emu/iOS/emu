@@ -25,6 +25,8 @@ dev
 	mem
 	phone	phonebridge
 	location	locationbridge
+	sensor	sensorbridge
+	video	videobridge
 
 lib
 	interp
@@ -51,6 +53,9 @@ mod
 	math
 	srv	srv
 	keyring
+	i420
+	tensor
+	bayer
 #	loader
 #	freetype
 

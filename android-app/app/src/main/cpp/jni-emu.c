@@ -51,6 +51,9 @@ extern JavaVM *g_vm;
  * and can't reach io.infernode.* classes. */
 extern void phonebridge_jni_init(JNIEnv *env);
 /* emu/Android/locationbridge.c: the same, for InfernodeLocationBridge (#o). */
+extern void biobridge_jni_init(JNIEnv *env);
+extern void sensorbridge_jni_init(JNIEnv *env);
+extern void videobridge_jni_init(JNIEnv *env);
 extern void locationbridge_jni_init(JNIEnv *env);
 static jobject g_listener;          /* global ref */
 static jmethodID g_onLine_mid;
@@ -328,6 +331,9 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 	 * loader is the system one and our app classes are invisible. */
 	if((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) == JNI_OK){
 		phonebridge_jni_init(env);
+		biobridge_jni_init(env);
+		sensorbridge_jni_init(env);
+		videobridge_jni_init(env);
 		locationbridge_jni_init(env);
 	}
 	return JNI_VERSION_1_6;
@@ -357,6 +363,10 @@ SDL_main(int argc, char *argv[])
 {
 	__android_log_print(ANDROID_LOG_INFO, TAG,
 		"SDL_main starting (argc=%d)", argc);
+	/* CNSA 2.0, strict: the phone talks to InferNode machines only
+	 * in the mode (keyring.c, tls(2)); a public server only once the
+	 * user allows it (factotum's needkey, auth/needkeyui). */
+	setenv("CNSAMODE", "1", 1);
 	return emu_run(argc, argv);
 }
 #endif

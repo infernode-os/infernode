@@ -9,6 +9,7 @@ TARG=\
 	btltk.dis\
 	p9any.dis\
 	dp9ik.dis\
+	cnsaexempt.dis\
 	oauth.dis\
 
 SYSMODULES=\

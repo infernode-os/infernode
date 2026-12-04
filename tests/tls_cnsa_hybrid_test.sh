@@ -15,7 +15,8 @@
 #   8. CNSATLS client vs TLS 1.2 server            -> FAILS
 #   9. CNSAMODE alone, as 5 and 7                  -> the same: one mode governs
 #      the native handshake and TLS
-#  10. CNSAMODE with the server named in CNSATLSEXEMPT vs X25519 -> succeeds
+#  10. CNSAMODE with the server allowed (factotum's proto=cnsaexempt key)
+#      vs X25519 -> succeeds
 #
 # Requires a built emu and OpenSSL >= 3.5 (ML-KEM + the hybrid groups).
 #
@@ -53,7 +54,7 @@ trap cleanup EXIT INT TERM
 "$OSSL" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -keyout "$ECKEY" -out "$ECCERT" -days 1 -nodes -subj "/CN=localhost" 2>/dev/null
 "$LIMBO" -gw -I"$ROOT/module" -o "$ROOT/dis/tests/tlsclient.dis" "$ROOT/tests/tlsclient.b" 2>&1 | head -3
 
-# case_run <name> <env: none|CNSATLS|CNSAMODE|EXEMPT> <cert: rsa|ec384> <expect: OK|FAIL> <want group or -> <s_server args...>
+# case_run <name> <env: none|CNSATLS|CNSAMODE|ALLOWED> <cert: rsa|ec384> <expect: OK|FAIL> <want group or -> <s_server args...>
 case_run(){
 	local name="$1" env="$2" kind="$3" expect="$4" group="$5"; shift 5
 	local c="$CERT" k="$KEY"
@@ -66,7 +67,7 @@ case_run(){
 	case $env in
 	CNSATLS)	CNSATLS=1 "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
 	CNSAMODE)	CNSAMODE=1 "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
-	EXEMPT)		CNSAMODE=1 CNSATLSEXEMPT='localhost' "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
+	ALLOWED)	CNSAMODE=1 "$EMU" -r"$ROOT" /dis/sh.dis -c "auth/factotum; echo 'key proto=cnsaexempt server=localhost' > /mnt/factotum/ctl; /dis/tests/tlsclient.dis tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
 	*)		env -u CNSATLS -u CNSAMODE "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
 	esac
 	cp=$!
@@ -100,7 +101,7 @@ case_run "cnsatls-vs-x25519-rejected"       CNSATLS  ec384 FAIL -    -tls1_3 -gr
 case_run "cnsatls-vs-tls12-rejected"        CNSATLS  ec384 FAIL -    -tls1_2 -cipher ECDHE-ECDSA-AES256-GCM-SHA384
 case_run "cnsamode-governs-tls"             CNSAMODE ec384 OK   11ed -tls1_3 -groups SecP384r1MLKEM1024
 case_run "cnsamode-vs-x25519-rejected"      CNSAMODE ec384 FAIL -    -tls1_3 -groups X25519
-case_run "cnsamode-exempt-server-x25519"    EXEMPT   rsa   OK   001d -tls1_3 -groups X25519
+case_run "cnsamode-allowed-server-x25519"   ALLOWED  rsa   OK   001d -tls1_3 -groups X25519
 
 echo "----"
 if [ "$fails" -eq 0 ]; then echo "TLS hybrid: ALL PASS"; exit 0; else echo "TLS hybrid: $fails FAILED"; exit 1; fi

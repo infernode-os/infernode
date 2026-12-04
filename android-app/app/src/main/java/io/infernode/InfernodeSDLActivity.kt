@@ -117,8 +117,17 @@ class InfernodeSDLActivity : SDLActivity() {
         // if the SDL activity was launched directly (harness / am start) on
         // a fresh install.
         AssetExtractor.extractInfernoRootIfNeeded(this)
+        // The durable home, outside the emu root: emu gives it to the
+        // profile as $emuhome, which makes /usr's overlay in it as on a
+        // desktop (docs/PERSISTENCE.md). filesDir survives upgrades and
+        // is not backed up (allowBackup="false").
+        val home = File(filesDir, "home").apply { mkdirs() }
+        android.system.Os.setenv("EMUHOME", home.absolutePath, true)
         InfernodePhoneBridge.attach(this)
         InfernodeLocationBridge.attach(this)
+        InfernodeBiometric.attach(this)
+        InfernodeSensorBridge.attach(this)
+        InfernodeVideoBridge.attach(this)
         super.onCreate(savedInstanceState)
 
         // Runtime permissions (mic, call, SMS) must be requested *after*
@@ -218,6 +227,9 @@ class InfernodeSDLActivity : SDLActivity() {
      *     phone's location for gpsfs(4), through InfernodeLocationBridge.
      *     Updates run only while something reads #o/nmea.
      *
+     *   * CAMERA — #Λ: a camera as a live stream (video(3)), through
+     *     InfernodeVideoBridge. It runs only while something reads it.
+     *
      * Android collapses consecutive prompts within a group, so the user
      * sees one dialog per group, not one per permission.
      */
@@ -230,6 +242,7 @@ class InfernodeSDLActivity : SDLActivity() {
             Manifest.permission.READ_SMS,
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.CAMERA,
         )
         val missing = wanted.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -290,20 +303,13 @@ class InfernodeSDLActivity : SDLActivity() {
         private const val REQ_RUNTIME_PERMS = 1001
 
         /**
-         * TEMPORARY: skip wm/logon during mobile dev iteration.
-         *
-         * Typing a password on every test rebuild is wasted time when
-         * iterating on fonts / layouts / hit-targets. When this is
-         * true, the Activity appends `--no-logon` to the argv;
-         * /lib/lucifer/boot-mobile.sh forwards it as `$skiplogon=1`;
-         * /lib/lucifer/boot.sh skips wm/logon. secstore stays locked,
-         * factotum has no keys — LLM/keyring features won't work in
-         * this mode.
-         *
-         * Flip back to `false` once we're past the UI iteration phase
-         * and ready to wire INFR-117 (LLM in the APK), which needs
-         * factotum to be populated.
+         * The login screen (wm/logon) runs: it unlocks secstore, puts the
+         * user's keys in factotum, and makes the account on first run.
+         * Without it there is no factotum, so nothing to hold keys and
+         * nobody to ask whether to allow a server (CNSA mode, tls(2)).
+         * `--no-logon` (boot-mobile.sh's skiplogon) is for UI iteration
+         * on a debug build: set this true by hand there, never shipped.
          */
-        private const val DEV_SKIP_LOGON = true
+        private const val DEV_SKIP_LOGON = false
     }
 }

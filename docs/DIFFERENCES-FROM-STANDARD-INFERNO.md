@@ -128,8 +128,8 @@ encrypted connection to standard Inferno®**, nor to an InferNode older than
   [TLS-ENTROPY.md](TLS-ENTROPY.md).
 - **CNSA 2.0 mode** (`CNSAMODE`, `/env/cnsamode`) holds node authentication,
   login and TLS to ML-KEM-1024 (TLS's SecP384r1MLKEM1024), ML-DSA-87 (P-384
-  for TLS certificates) and AES-256-GCM; public TLS servers only as named
-  exceptions (`CNSATLSEXEMPT`, tls(2)). Two nodes must agree on it.
+  for TLS certificates) and AES-256-GCM; public TLS servers only with the
+  user's consent (factotum's `proto=cnsaexempt` keys, tls(2)). Two nodes must agree on it.
 
 ## Build System
 

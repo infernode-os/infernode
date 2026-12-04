@@ -105,6 +105,14 @@ pinstepping(void)
 	sdf = d0 ? d0sd : c0sd;
 }
 
+/* the D0 stepping (2GB boards and later), by the firmware's device tree */
+int
+socd0(void)
+{
+	pinstepping();
+	return pins == d0pins;
+}
+
 static void
 muxset(int pin, int f)
 {

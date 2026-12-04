@@ -899,13 +899,16 @@ that as
 .BR #I1 ,
 with TCP and UDP of its own, each conversation's socket bound to that
 network whatever the host's default is.
-On Android
+On Android and iOS
 .B #I1
 is the phone's cellular data, so that a conversation leaves by the
-carrier while Wi-Fi is up; the cellular network is asked for when
+carrier while Wi-Fi is up.
+Android brings the cellular network up when
 .B #I1
-is attached, and an attach refused, saying why, where there is none to
-be had (no SIM, data off, no signal).
+is attached; iOS keeps its cellular interface up beside Wi-Fi while
+cellular data is on, and each socket is bound to that interface.
+An attach is refused, saying why, where there is no cellular data to
+be had (no SIM, no data plan, data off, no signal).
 It is used as Plan 9 uses a second network, by binding it where a
 program looks, or by exporting it to another machine:
 .IP

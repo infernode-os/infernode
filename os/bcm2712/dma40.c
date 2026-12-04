@@ -105,7 +105,7 @@ dmaintr(Ureg*, void *a)
 }
 
 static void
-halt(int c)
+chanhalt(int c)
 {
 	int i;
 
@@ -135,7 +135,7 @@ dmaenable(int c, void (*f)(void*), void *arg, char *owner)
 	chans[c].intr = f;
 	chans[c].arg = arg;
 	chans[c].owner = owner;
-	halt(c);
+	chanhalt(c);
 	DREG(c, Cs) = Int | End | Prot;
 	intrenable(IRQdma6 + (c - Chan0), dmaintr, &chans[c], 0, owner);
 	return 0;
@@ -154,7 +154,7 @@ dmastart(int c, void *cb)
 void
 dmastop(int c)
 {
-	halt(c);
+	chanhalt(c);
 	DREG(c, Cs) = Int | End | Prot;
 }
 

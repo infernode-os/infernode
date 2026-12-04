@@ -183,7 +183,16 @@ and set the user's password again with `auth/changeuser`.
   server and auth server: the session secret agrees, plus each refusal.
 - `tests/host/dp9ik_live_test.sh` runs everything against 9front itself
   under QEMU (opt-in: `NINEFRONT=1`). It fetches the release by SHA-256 and
-  provisions it as a cpu and auth server (`tests/host/dp9ik/nine.py`).
+  provisions it as a cpu and auth server (`tests/host/dp9ik/nine.py`). Its
+  text half covers `rimport`, `rcpu`, the password prompt and stopping a
+  session; its graphical half (the SDL emulator, under `wm/wm`,
+  `tests/rcpu/drive.sh`) covers the window, keys, the pointer, DEL, `colors`,
+  `rio` and acme in this machine's font, checked by pixel.
+- `tests/drawwarp_test.b` checks the draw device's `w` message against 37
+  warps 9front's own libmemdraw made; `tests/host/drawwarp_fuzz_test.sh` grinds
+  the warp under ASan and UBSan (in CI); `tests/drawscope_test.b` checks what
+  a client in a session's scope can reach.
+- What rcpu lends, and why no more: `REMOTE-SESSIONS-THREAT-MODEL.md`.
 
 A login costs about a tenth of a second of curve arithmetic, under the JIT or
 the interpreter alike, since the arithmetic is IPint's C. `rimport` mounts in

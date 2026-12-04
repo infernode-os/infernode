@@ -348,6 +348,22 @@ if {ftest -f /lib/veltro/sources/email.conf} {
 	echo register email /dis/veltro/sources/email.dis `{cat /lib/veltro/sources/email.conf} > /mnt/msg/ctl
 }
 
+# Slack — only when workspaces are named: /lib/veltro/sources/slack.conf
+# holds their names, each with its tokens in factotum (service=slack and
+# service=slack-socket, dom= the name; slack9p(4)).  slack9p serves them
+# at /mnt/slack; each workspace's event file, bound under /n where
+# ninepsrc reads, is a message source, so a Slack message is a
+# notification as mail is.  A workspace with no key is disconnected
+# saying so, and its source waits.
+if {ftest -f /lib/veltro/sources/slack.conf} {
+	/dis/slack9p.dis
+	bind /mnt/slack /n/slack
+	for ws in `{cat /lib/veltro/sources/slack.conf} {
+		echo connect $ws > /mnt/slack/ctl
+		echo register slack-^$ws /dis/veltro/ninepsrc.dis 'mounted=1' 'mountpt=/n/slack' 'file='^$ws^'/event' 'name=slack-'^$ws > /mnt/msg/ctl
+	}
+}
+
 # Mail depth service — /mnt/mail (IMAP/SMTP as files, man/4/mail9p). Started
 # unconnected; accounts connect on demand via /mnt/mail/ctl (creds come from
 # the same keyring "Email Account" factotum entry the email source uses).

@@ -2456,6 +2456,11 @@ privilegedGrantPathsWorker(result: chan of string)
 		"/mnt/cal/accounts",
 		"/mnt/cal/accounts/alice",
 		"/mnt/cal/accounts/alice/ctl",
+		"/mnt/slack",
+		"/mnt/slack/ctl",
+		"/mnt/slack/work",
+		"/mnt/slack/work/channels",
+		"/mnt/slack/work/dm",
 		"/llm",
 		"/llm/ctl",
 		"/mnt/audit",
@@ -2703,6 +2708,9 @@ safeGrantPathsWorker(result: chan of string)
 		"/tmp/veltro/scratch",
 		"/mnt/msg",
 		"/mnt/msg/draft",
+		"/mnt/slack/work/event",
+		"/mnt/slack/work/channels/ops/feed",
+		"/mnt/slack/work/dm/alice/post",
 	};
 
 	for(i := 0; i < len good; i++) {
@@ -2722,13 +2730,18 @@ safeGrantPathOne(path: string, result: chan of string)
 {
 	sys->pctl(Sys->FORKNS, nil);
 
-	if((serr := scratchroot("/mnt/msg" :: nil)) != nil) {
+	if((serr := scratchroot("/mnt/msg" :: "/mnt/slack" :: nil)) != nil) {
 		result <-= serr;
 		return;
 	}
 	createfile("/mnt/msg/status");
 	createfile("/mnt/msg/draft");
 	mkdirp("/tmp/veltro/scratch");
+	mkdirp("/mnt/slack/work/channels/ops");
+	mkdirp("/mnt/slack/work/dm/alice");
+	createfile("/mnt/slack/work/event");
+	createfile("/mnt/slack/work/channels/ops/feed");
+	createfile("/mnt/slack/work/dm/alice/post");
 
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil,

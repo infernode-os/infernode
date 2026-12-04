@@ -2349,6 +2349,11 @@ jobs:
         grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log || {
           echo "::error::Lucifer did not finish booting in the iOS Simulator"; exit 1; }
 
+    # The bridges (emu/iOS/*.m) built with ARC, as they are written: under
+    # manual counting a cancelled Face ID faulted the emulator.
+    - name: iOS Objective-C bridges compile under ARC
+      run: SDL3_IOS_INCLUDE=$HOME/sdks/SDL3-ios-sim-arm64/include ./tests/host/ios_objc_arc_test.sh
+
     # iPadOS: the same universal app (UIDeviceFamily 1 and 2) on an iPad
     # simulator. The iPhone is shut down first: build-ios-app.sh installs
     # on "booted", which must name one device.

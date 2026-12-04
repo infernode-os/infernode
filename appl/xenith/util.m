@@ -29,6 +29,19 @@ Utils : module {
 	getuser : fn() : string;
 	gethome : fn(user : string) : string;
 	access : fn(s : string) : int;
+	# a file that may never end, or never answer: its stat gives no
+	# size (a device's file, a server's stream, a host FIFO), or a pipe
+	isstream : fn(d : Sys->Dir) : int;
+	Streamwait : con 1000;		# ms a stream is read for at most
+	Streammax : con 4*1024*1024;	# bytes a window loads from a stream at most
+	Streamread : con 1024*1024;	# bytes read from one in a bounded read at most
+	# path (or fd, open on it) read by a proc of its own until its end,
+	# ms milliseconds or max bytes, whichever is first: the proc killed
+	# then, as a read of a stream may never return. err says if it was
+	# cut short or failed; the bytes are what came
+	readlimited : fn(path : string, fd : ref Sys->FD, ms : int, max : int) : (array of byte, string);
+	# a proc killed, if it is there
+	killproc : fn(pid : int);
 	isalnum : fn(c : int) : int;
 	savemouse : fn(w : ref Windowm->Window);
 	restoremouse : fn(w : ref Windowm->Window);

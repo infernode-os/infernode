@@ -484,6 +484,93 @@ access(s : string) : int
 	return 0;
 }
 
+isstream(d : Sys->Dir) : int
+{
+	return (d.qid.qtype & Sys->QTDIR) == 0 && (d.length == big 0 || d.dtype == '|');
+}
+
+killproc(pid : int)
+{
+	if(pid <= 0)
+		return;
+	fd := sys->open(sys->sprint("#p/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+readlimited(path : string, fd : ref Sys->FD, ms : int, max : int) : (array of byte, string)
+{
+	c := chan[1] of (int, array of byte, string);
+	spawn limitedreader(path, fd, c);
+	(pid, nil, nil) := <-c;
+	t := chan[1] of int;
+	spawn limitedtimer(t, ms);
+	# the pieces kept as they come, joined once at the end
+	bl: list of array of byte;
+	nb := 0;
+	err := "";
+	for(;;){
+		alt{
+		(n, b, e) := <-c =>
+			if(n < 0){
+				err = e;
+				pid = 0;
+				break;
+			}
+			if(n == 0){
+				err = nil;
+				pid = 0;
+				break;
+			}
+			if(nb + n > max)
+				n = max - nb;
+			bl = b[0:n] :: bl;
+			nb += n;
+			if(nb >= max){
+				err = sys->sprint("read %d bytes and stopped: it does not end", nb);
+				break;
+			}
+			continue;
+		<-t =>
+			err = sys->sprint("read for %d ms and stopped: it does not end", ms);
+		}
+		break;
+	}
+	killproc(pid);
+	data := array[nb] of byte;
+	for(; bl != nil; bl = tl bl){
+		nb -= len hd bl;
+		data[nb:] = hd bl;
+	}
+	return (data, err);
+}
+
+limitedreader(path : string, fd : ref Sys->FD, c : chan of (int, array of byte, string))
+{
+	c <-= (sys->pctl(0, nil), nil, nil);
+	if(fd == nil && (fd = sys->open(path, Sys->OREAD)) == nil){
+		c <-= (-1, nil, sys->sprint("can't open %s: %r", path));
+		return;
+	}
+	for(;;){
+		b := array[Dat->Maxblock] of byte;
+		n := sys->read(fd, b, len b);
+		if(n < 0){
+			c <-= (-1, nil, sys->sprint("%r"));
+			return;
+		}
+		c <-= (n, b, nil);
+		if(n == 0)
+			return;
+	}
+}
+
+limitedtimer(t : chan of int, ms : int)
+{
+	sys->sleep(ms);
+	t <-= 1;
+}
+
 errorwin(dir : string, ndir : int, incl : array of string, nincl : int) : ref Window
 {
 	w : ref Window;

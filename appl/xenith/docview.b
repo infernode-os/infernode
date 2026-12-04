@@ -102,7 +102,7 @@ kind(name: string): ref Kind
 head(name: string): array of byte
 {
 	(ok, d) := sys->stat(name);
-	if(ok < 0 || (d.mode & Sys->DMDIR) || d.length == big 0 || d.dtype == '|')
+	if(ok < 0 || (d.mode & Sys->DMDIR) || utils->isstream(d))
 		return nil;
 	fd := sys->open(name, Sys->OREAD);
 	if(fd == nil)

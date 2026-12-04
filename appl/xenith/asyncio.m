@@ -79,9 +79,9 @@ Asyncio: module {
 		# device's file, a server's stream) may never reach its end
 		stream: int;
 		pid: int;           # a text load's reader, killed when cancelled
-		# a stream's file, kept open from the first open to the last
-		# read: opened again, a pipe has hung up, and what a device or
-		# server gave the first open is gone
+		# a stream's file, kept open from the load's open to loadrest's
+		# last read: opened again, a pipe has hung up, and what a device
+		# or server gave the first open is gone
 		fd: ref Sys->FD;
 	};
 
@@ -103,6 +103,10 @@ Asyncio: module {
 	# of the text, taken before (a Buffer is not to be read from another
 	# process while the window edits it)
 	asyncsavefile: fn(path: string, winid: int, data: array of byte): ref AsyncOp;
+
+	# The same to a file that may never answer: its writer killed when
+	# cancelled
+	asyncsavestream: fn(path: string, winid: int, data: array of byte): ref AsyncOp;
 
 	# Cancel an async operation
 	asynccancel: fn(op: ref AsyncOp);

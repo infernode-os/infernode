@@ -203,7 +203,7 @@ init(nil: ref Draw->Context, args: list of string)
 	ptr(W/2, H/2, 0);
 	sys->print("fuzz: done mouse %d keys %d client %d\n", nact[0], nact[1], nact[2]);
 	sys->sleep(1000);
-	if(health() && settle())
+	if(health() && settle(secs))
 		integrity();
 	if(halt){
 		fd := sys->open("#c/sysctl", Sys->OWRITE);
@@ -286,11 +286,12 @@ health(): int
 # Lucifer the keys go through its window server, slower than they are
 # written, and a window took them for seconds after (its text read and
 # its ctl read a moment apart differed: DATA, from the check). Wait for
-# the windows to stop changing; one still changing after a minute is
-# reported. A window still loading a file that never ends (-H's slow)
+# the windows to stop changing: a backlog is no longer than the input
+# that made it, so a window still changing after the input's time and
+# half a minute more is reported, with what changed. A window still loading a file that never ends (-H's slow)
 # changes for ever: a read of each body first ends its load, as a
 # client's read does.
-settle(): int
+settle(secs: int): int
 {
 	t0 := sys->millisec();
 	for(l := windows(); l != nil; l = tl l)
@@ -304,8 +305,17 @@ settle(): int
 			return 1;
 		}
 		last = now;
-		if(sys->millisec() - t0 > 60*1000){
-			sys->print("fuzz: STUCK: the windows still change a minute after the input stopped\n");
+		if(sys->millisec() - t0 > (secs+30)*1000){
+			sys->print("fuzz: STUCK: the windows still change %d s after the input stopped:\n", secs+30);
+			(nil, a) := sys->tokenize(last, "\n");
+			(nil, b) := sys->tokenize(xread(X+"/index"), "\n");
+			for(; b != nil; b = tl b){
+				for(o := a; o != nil; o = tl o)
+					if(hd o == hd b)
+						break;
+				if(o == nil)
+					sys->print("fuzz:\t%s\n", hd b);
+			}
 			return 0;
 		}
 	}

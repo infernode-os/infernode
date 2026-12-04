@@ -5,6 +5,8 @@
 #	xenith-fuzz [-n runs] [-s seed] [-t secs] [-j jobs] [-i] [-l] [-k]
 #		[-- fuzz options]
 #
+# (A run may take twice its seconds and more: the check waits for input
+# still on its way, as long as the input took.)
 # Each run starts a headless Xenith (the SDL dummy driver), standalone or
 # inside Lucifer (-l), whose start-up command runs tests/xenith_fuzz.b: a
 # storm of random clicks, drags, chords, wheel and scroll-bar use and
@@ -161,15 +163,15 @@ one() {
 	echo "/dis/tests/xenith_fuzz.dis -s $s -t $secs -d /tmp/xenith-fuzz/r$s/files -H /tmp/xenith-fuzz/r$s/hostile -F /tmp/xenith-fuzz/r$s/fifo $region $extra >'#c/cons' >[2=1]" > "$r/run"
 	log=$logs/$s.log
 	if [ $lucifer = 1 ]; then
-		SDL_VIDEODRIVER=dummy with_timeout $((secs+180)) "$EMU" $flag \
+		SDL_VIDEODRIVER=dummy with_timeout $((2*secs+210)) "$EMU" $flag \
 			-pheap=1024m -pmain=1024m -pimage=1024m -g1024x768 -r"$sandbox" /dis/sh.dis -l -c "
 $hostile
 skiplogon=1; cd /tmp/xenith-fuzz/r$s/w; run /lib/lucifer/boot.sh & sleep 45
 echo 'create id=xenith type=app dis=/dis/xenith/xenith.dis label=Xenith data=-c 1 -E -l /tmp/xenith-fuzz/r$s/dump' > /mnt/ui/activity/0/presentation/ctl
 echo 'center id=xenith' > /mnt/ui/activity/0/presentation/ctl
-sleep $((secs+100)); echo 'fuzz: NO OUTCOME'; echo halt > /dev/sysctl" </dev/null > "$log" 2>&1
+sleep $((2*secs+130)); echo 'fuzz: NO OUTCOME'; echo halt > /dev/sysctl" </dev/null > "$log" 2>&1
 	else
-		SDL_VIDEODRIVER=dummy with_timeout $((secs+90)) "$EMU" $flag -g800x600 -r"$sandbox" \
+		SDL_VIDEODRIVER=dummy with_timeout $((2*secs+120)) "$EMU" $flag -g800x600 -r"$sandbox" \
 			/dis/sh.dis -c "load std
 bind -bc '#splumber' /chan; plumber /tests/xenith/plumbing & sleep 1
 $hostile

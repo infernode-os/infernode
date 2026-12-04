@@ -203,7 +203,7 @@ init(nil: ref Draw->Context, args: list of string)
 	ptr(W/2, H/2, 0);
 	sys->print("fuzz: done mouse %d keys %d client %d\n", nact[0], nact[1], nact[2]);
 	sys->sleep(1000);
-	if(health())
+	if(health() && settle(secs))
 		integrity();
 	if(halt){
 		fd := sys->open("#c/sysctl", Sys->OWRITE);
@@ -282,6 +282,45 @@ health(): int
 	return 1;
 }
 
+# Input written may still be on its way when the threads stop: inside
+# Lucifer the keys go through its window server, slower than they are
+# written, and a window took them for seconds after (its text read and
+# its ctl read a moment apart differed: DATA, from the check). Wait for
+# the windows to stop changing: a backlog is no longer than the input
+# that made it, so a window still changing after the input's time and
+# half a minute more is reported, with what changed. A window still loading a file that never ends (-H's slow)
+# changes for ever: a read of each body first ends its load, as a
+# client's read does.
+settle(secs: int): int
+{
+	t0 := sys->millisec();
+	for(l := windows(); l != nil; l = tl l)
+		xread(X+"/"+(hd l).id+"/body");
+	last := xread(X+"/index");
+	for(;;){
+		sys->sleep(1000);
+		now := xread(X+"/index");
+		if(now == last){
+			sys->print("fuzz: SETTLED in %d ms\n", sys->millisec() - t0);
+			return 1;
+		}
+		last = now;
+		if(sys->millisec() - t0 > (secs+30)*1000){
+			sys->print("fuzz: STUCK: the windows still change %d s after the input stopped:\n", secs+30);
+			(nil, a) := sys->tokenize(last, "\n");
+			(nil, b) := sys->tokenize(xread(X+"/index"), "\n");
+			for(l := b; l != nil; l = tl l)
+				if(!inlist(hd l, a))
+					sys->print("fuzz:\tnow\t%s\n", hd l);
+			for(l = a; l != nil; l = tl l)
+				if(!inlist(hd l, b))
+					sys->print("fuzz:\tbefore\t%s\n", hd l);
+			sys->print("fuzz:\t%d windows before, %d now\n", len a, len b);
+			return 0;
+		}
+	}
+}
+
 dumpprocs()
 {
 	(d, n) := readdir("/prog");
@@ -344,16 +383,28 @@ xwrite(f, s: string): int
 	return sys->write(fd, b, len b);
 }
 
+# A file's bytes as text, turned into runes once at the end: a read
+# ends where its count does, in the middle of a rune if it falls there
+# (a window's body is read so), and each read turned into runes on its
+# own made two or three of one (DATA, from the check)
 xread(f: string): string
 {
 	fd := sys->open(f, Sys->OREAD);
 	if(fd == nil)
 		return nil;
-	s := "";
+	all := array[0] of byte;
+	nall := 0;
 	b := array[8192] of byte;
-	while((n := sys->read(fd, b, len b)) > 0)
-		s += string b[0:n];
-	return s;
+	while((n := sys->read(fd, b, len b)) > 0){
+		if(nall + n > len all){
+			na := array[2*(nall+n)] of byte;
+			na[0:] = all[0:nall];
+			all = na;
+		}
+		all[nall:] = b[0:n];
+		nall += n;
+	}
+	return string all[0:nall];
 }
 
 copybytes(src, dst: string)
@@ -784,6 +835,9 @@ integrity()
 			size := int hd tl tl f;
 			if(len b == size)
 				break;
+			sys->print("fuzz: DIAG try %d window %s ctl=%q bytes=%d runes=%d tag=%q tail=%q doc=%q\n",
+				try, w.id, xread(X+"/"+w.id+"/ctl"), len array of byte b, len b,
+				xread(X+"/"+w.id+"/tag"), tail(b, 60), xread(X+"/"+w.id+"/doc/ctl"));
 			if(try == 2)
 				data(sys->sprint("window %s (%s): its ctl says %d characters, its body reads %d",
 					w.id, w.name, size, len b));
@@ -855,4 +909,19 @@ isworkfile(name: string): int
 isdoc(w: ref Win): int
 {
 	return xread(X+"/"+w.id+"/doc/ctl") != nil;
+}
+
+tail(s: string, n: int): string
+{
+	if(len s <= n)
+		return s;
+	return s[len s - n:];
+}
+
+inlist(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
 }

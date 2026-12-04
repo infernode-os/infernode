@@ -630,6 +630,47 @@ errorwinforwin(w : ref Window) : ref Window
 	return w;
 }
 
+held : list of (ref Mntdir, string);
+holding := 0;
+holders : list of int;	# the procs whose warnings are held
+
+# Only the Edit's own warnings (its caller's and its thread's) are
+# held, and only those to +Errors at large, which take no window's
+# lock: another proc's, or one for a client's directory (which locks
+# its +Errors window), written when the Edit is done was written by
+# the proc that ends it, holding a window's lock, and they waited for
+# each other for good
+holdwarnings(on : int)
+{
+	holding = on;
+	if(on){
+		holders = sys->pctl(0, nil) :: nil;
+		return;
+	}
+	holders = nil;
+	l : list of (ref Mntdir, string);
+	for(; held != nil; held = tl held)
+		l = hd held :: l;
+	for(; l != nil; l = tl l){
+		(md, s) := hd l;
+		warning(md, s);
+	}
+}
+
+holdalso()
+{
+	if(holding)
+		holders = sys->pctl(0, nil) :: holders;
+}
+
+isholder(pid : int) : int
+{
+	for(l := holders; l != nil; l = tl l)
+		if(hd l == pid)
+			return 1;
+	return 0;
+}
+
 warning(md : ref Mntdir, s : string)
 {
 	n, q0, owner : int;
@@ -637,6 +678,10 @@ warning(md : ref Mntdir, s : string)
 	t : ref Text;
 
 	debug(sys->sprint("warning %s\n", s));
+	if(holding && md == nil && isholder(sys->pctl(0, nil))){
+		held = (md, s) :: held;
+		return;
+	}
 	if (row == nil) {
 		sys->fprint(sys->fildes(2), "warning: %s\n", s);
 		debug(s); 

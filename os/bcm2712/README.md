@@ -7,7 +7,7 @@ card at 19 MB/s, Ethernet at 1000, 100 and 10 Mbit/s, USB through RP1,
 real MSI-X, Wi-Fi with WPA2, Bluetooth pairing, L2CAP and LE scan, GPIO with
 edges, I2C, SPI, PWM, the real-time clock, the fan, an NVMe drive on the
 external PCIe connector, a Camera Module 3 on either camera connector,
-and the desktop on either HDMI port.
+the desktop on either HDMI port, and sound out of HDMI0.
 [INVENTORY.md](INVENTORY.md) says what each of those means, and what
 "proved" was on each.
 
@@ -15,8 +15,8 @@ No emulator models a Pi 5: QEMU master has no `raspi5`. So this port goes
 the other way from the Pi 4's: the board first, and each step asks the
 hardware instead of assuming.
 
-Not done or not proved: two screens at once; audio, since a Pi 5 has no
-analogue output; DSI. The D0 stepping (2GB boards and later) has its own pin
+Not done or not proved: two screens at once; sound out of HDMI1 (built,
+not yet heard); DSI. The D0 stepping (2GB boards and later) has its own pin
 tables in `radio.c`, and has not run on a D0 chip.
 
 ## What is here
@@ -36,6 +36,8 @@ tables in `radio.c`, and has not run on a D0 chip.
 | `uartbt.c` | Bluetooth's UART, as `/dev/eia0` |
 | `rtcfan.c`, `devrtc.c` | the firmware's clock as `#r`; the fan, LED and button in `#P` |
 | `pcie1.c`, `nvme.c` | the external PCIe bridge and a drive on it, `#S/nvme0` |
+| `dma40.c` | the SoC's 40-bit DMA engines (channels 6-10), under `../bcm/dma.c`'s interface |
+| `audioout.c` | `#A` and `#A1`: HDMI0 and HDMI1's sound, `../bcm/audiohdmi.c` |
 | `recover.c`, `intr.c`, `devtab.c`, `stubs.c`, `kernel.ld` | the rest of a board |
 | `loader/` | `serialboot` for this board: the report (`probe.c`), and a loader carried in the kernel |
 

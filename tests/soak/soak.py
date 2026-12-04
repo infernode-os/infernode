@@ -1089,6 +1089,7 @@ class Run:
                     c.settimeout(60)
                     # what the session prints (a loop's shell error among it) is kept
                     held = open(os.path.join(self.dir, 'held-%s.txt' % name), 'ab', 0)
+                    why = 'the board closed it (end of file)'
                     while not self.stop.is_set():
                         try:
                             b = c.recv(65536)
@@ -1097,10 +1098,24 @@ class Run:
                             held.write(b)
                         except socket.timeout:
                             pass
-                except OSError:
-                    pass
+                except OSError as e:
+                    why = 'host socket error: %s' % e
                 if not self.stop.is_set():
-                    self.log('%s: session down; again in 60 s' % name); self.stop.wait(60)
+                    self.log('%s: session down (%s); again in 60 s' % (name, why))
+                    #
+                    # Every held session of a run dropped at once on
+                    # 2026-12-04 03:13, with the board answering the samples
+                    # throughout, and nothing said why. What the board's TCP
+                    # had then goes beside the failure records.
+                    #
+                    try:
+                        out = self.sh("for(c in /net/tcp/[0-9]*) {echo $c `{cat $c/status} `{cat $c/remote >[2] /dev/null}}",
+                                      'cat /net/tcp/stats >[2] /dev/null', limit=30)
+                        with open(os.path.join(self.dir, 'held-drop-%s-%s.txt' % (name, time.strftime('%H%M%S'))), 'w') as f:
+                            f.write('%s\n%s\n' % (why, out))
+                    except Exception as e:
+                        self.log('%s: board TCP state at the drop: %s' % (name, e))
+                    self.stop.wait(60)
         threading.Thread(target=keep, daemon=True).start()
 
     # samplers -----------------------------------------------------------

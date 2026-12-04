@@ -182,7 +182,7 @@ handle(c: ref Ctlr, op: int, params: array of byte): array of byte
 		c.lemeta = (int params[7] & 16r20) != 0;
 		return complete(c, op, Bthci->Sok, nil);
 	Bthci->WriteInquiryMode or Bthci->InquiryCancel
-	or Bthci->LeSetScanParameters =>
+	or Bthci->LeSetScanParameters or Bthci->WritePageScanActivity or Bthci->WritePageScanType =>
 		if(op == Bthci->InquiryCancel){
 			c.inquiring = nil;
 			c.inquirydone = 0;

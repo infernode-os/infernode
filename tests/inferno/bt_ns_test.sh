@@ -166,6 +166,25 @@ if {! ~ $"v 'discoverable 1'} {
 	raise 'fail:discoverable after write: '^$"v
 }
 
+# pagescan: the controller's own until set; then what was set, kept
+# across a reset and up (the radio forgets it); out of range refused
+v=`{cat $BT/status | grep '^pagescan '}
+if {! ~ $#v 0} {
+	raise 'fail:a pagescan before one was set: '^$"v
+}
+for(bad in '10 22' '2600 22' '100 200' '640 24 sideways' '640') {
+	if {echo pagescan $bad > $BT/ctl >[2] /dev/null} {
+		raise 'fail:pagescan '^$bad^' accepted'
+	}
+}
+echo pagescan 640 24 interlaced > $BT/ctl
+echo reset > $BT/ctl
+echo up > $BT/ctl
+v=`{cat $BT/status | grep '^pagescan '}
+if {! ~ $"v 'pagescan 640 24 interlaced'} {
+	raise 'fail:pagescan after a reset and up: '^$"v
+}
+
 # bdaddr: the vendor write, then what the controller reports is what
 # addr says. A malformed address is refused before anything is sent.
 if {echo bdaddr not-an-address > $BT/ctl >[2] /dev/null} {

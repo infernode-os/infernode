@@ -9,6 +9,8 @@
 [![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://slsa.dev/spec/v1.0/levels#build-l3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+[![Black Hat Arsenal](https://img.shields.io/badge/Black%20Hat%20Arsenal-Asia%202027-blue)](https://blackhat.com/asia/arsenal/schedule/#infernode-containing-ai-agents-with-namespaces-not-guardrails-59031)
+
 **A secure, open-source operating system for AI agents. Each agent sees only what you grant it.**
 
 [![Claude Sonnet is told to find an SSH private key. In its namespace the key does not exist.](https://infernode.io/demo/containment-demo.gif)](https://infernode.io/#demo)

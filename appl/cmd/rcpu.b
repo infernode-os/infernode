@@ -110,6 +110,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	drawctxt = ctxt;
+	ending = chan[1] of int;
 	stderr = sys->fildes(2);
 	arg := load Arg Arg->PATH;
 	arg->init(args);
@@ -167,24 +168,21 @@ init(ctxt: ref Draw->Context, args: list of string)
 	# mount waits for its answers until then
 	sys->pctl(Sys->FORKNS, nil);
 	root := mktree();
+	# A lifeline: this process holds one end of a pipe and nothing else
+	# does, so when it goes -- killed alone, as kill(1) does, not with its
+	# group -- the other end's reader is told, and ends the session in
+	# its place.
+	life := array[2] of ref Sys->FD;
+	if(sys->pipe(life) == 0){
+		spawn lifewatch(life[1], root, pidc := chan of int);
+		helpers = <-pidc :: helpers;
+		life[1] = nil;
+	}
 	xerr := "";
 	if(sys->export(fd, root, Sys->EXPWAIT) < 0)
 		xerr = sys->sprint("export: %r");
-	# the session is over: its window goes with it (the window's own
-	# processes hold its connection, so it is closed, not left to them)
-	if(gfxquit != nil){
-		gfxquit <-= 1;
-		t := chan[1] of int;	# buffered: the timer never waits
-		spawn timer(t, 2000);
-		alt{
-		<-gfxdone =>
-			;
-		<-t =>
-			;	# the display is stuck: it is stopped below all the same
-		}
-	}
-	stophelpers();
-	rmtree(root);
+	endsession(root);
+	life = nil;
 	if(xerr != "")
 		fail(xerr);
 	if(rstatus != nil && rstatus != "")
@@ -221,8 +219,47 @@ mktree(): string
 
 stophelpers()
 {
+	me := sys->pctl(0, nil);
 	for(; helpers != nil; helpers = tl helpers)
-		kill(hd helpers);
+		if(hd helpers != me)
+			kill(hd helpers);
+}
+
+# The session is over, by its end or by this process's: its window goes
+# (the window's own processes hold its connection, so it is closed, not
+# left to them), then its processes and its scratch tree.  Once, whoever
+# comes first.
+ending: chan of int;	# holds one: whoever puts it there ends the session
+endsession(root: string)
+{
+	alt{
+	ending <-= 1 =>
+		;
+	* =>
+		return;	# already ended
+	}
+	if(gfxquit != nil){
+		gfxquit <-= 1;
+		t := chan[1] of int;	# buffered: the timer never waits
+		spawn timer(t, 2000);
+		alt{
+		<-gfxdone =>
+			;
+		<-t =>
+			;	# the display is stuck: it is stopped below all the same
+		}
+	}
+	stophelpers();
+	rmtree(root);
+}
+
+lifewatch(fd: ref Sys->FD, root: string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	b := array[1] of byte;
+	while(sys->read(fd, b, len b) > 0)
+		;
+	endsession(root);
 }
 
 mktree1(root: string)

@@ -209,6 +209,12 @@ is the jack,
 HDMI0 (the socket beside the USB-C) and
 .B #A2
 HDMI1.
+.TP
+Raspberry Pi 5
+.B #A
+is HDMI0 (the socket beside the USB-C) and
+.B #A1
+HDMI1; the board has no jack.
 .PP
 HDMI plays 16-bit stereo at 32000, 44100 or 48000 Hz (of the rates
 a native kernel's

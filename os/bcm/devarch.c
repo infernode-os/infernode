@@ -52,7 +52,7 @@ static Dirtab archtab[]={
 	"maxtemp",	{Qmaxtemp},		0,	0444,
 	"throttled",	{Qthrottled},		0,	0444,
 #ifdef FWRTC
-	"fan",		{Qfan},			0,	0664,	/* 0-255, or auto */
+	"fan",		{Qfan},			0,	0666,	/* 0-255, or auto */
 	"fanrpm",	{Qfanrpm},		0,	0444,
 	"led",		{Qled},			0,	0222,	/* ACT: 0 or 1 */
 	"button",	{Qbutton},		0,	0444,	/* 1 while pressed */

@@ -75,9 +75,14 @@ netbind(int fd, int net)
 	return nil;
 }
 
-static void netbridge_init(void) __attribute__((constructor));
+void netbridge_init(void) __attribute__((constructor));
 
-static void
+/*
+ * A constructor alone is not enough: the emulator is a static library
+ * (libemu.a) and the linker leaves out a member nothing refers to, so
+ * os.c refers to this.
+ */
+void
 netbridge_init(void)
 {
 	ipnetbind = netbind;

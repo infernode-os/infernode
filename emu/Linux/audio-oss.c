@@ -310,10 +310,20 @@ audio_ctl_write(Chan *c, void *va, long count, vlong offset)
 	}
 
 	if(tmpav.in.flags & AUDIO_MOD_FLAG){
+		ulong want;
+
+		want = tmpav.in.rate;
 		if(!audio_pause(tfd, A_Pause))
 			error(Ebadarg);
 		if(!audio_set_info(tfd, &tmpav.in, A_In))
 			error(Ebadarg);
+		/* a percent either way is what OSS calls the same rate */
+		if(tmpav.in.flags & AUDIO_RATE_FLAG && (tmpav.in.rate < want - want/100 || tmpav.in.rate > want + want/100)){
+			/* back to the rate it was, which the device had */
+			tmpav.in.rate = av.in.rate;
+			audio_set_info(tfd, &tmpav.in, A_In);
+			error("audio: the device does not play at that rate");
+		}
 	}
 
 	poperror();
@@ -384,16 +394,17 @@ audio_set_info(int fd, Audio_d *i, int d)
 
 	/*
 	 * Sample rate. OSS sets the nearest rate the device has and says
-	 * which in arg; taken without looking, a rate the device lacks
-	 * played at the wrong pitch. Refused instead (a percent either way
-	 * is what OSS calls the same rate).
+	 * which in arg: that is the rate the device plays at, and it is
+	 * what is kept, so audioctl says it. audio_ctl_write refuses a
+	 * rate asked for that the device did not take; taken without
+	 * looking, it played at the wrong pitch.
 	 */
 	if(i->flags & AUDIO_RATE_FLAG){
 		arg = i->rate;
 		if(ioctl(fd, SNDCTL_DSP_SPEED, &arg) < 0)
 			return 0;
-		if(arg < i->rate - i->rate/100 || arg > i->rate + i->rate/100)
-			return 0;
+		if(arg > 0)
+			i->rate = arg;
 	}
 	
 	/* channels */

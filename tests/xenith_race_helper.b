@@ -57,6 +57,7 @@ init(nil: ref Draw->Context, args: list of string)
 	check("streamedit", "Edit r, e and w on files that never end or never answer", streamedit);
 	check("streamtyping", "typing into a window while its file still comes, then undo", streamtyping);
 	check("docsqueezed", "a document's window squeezed to its tag by one filling the column", docsqueezed);
+	check("barname", "a window whose name has a bar in it keeps its tag", barname);
 	check("fifoopen", "a host FIFO, whose open waits for a writer, opened and Put to", fifoopen);
 	if(failed)
 		raise "fail:tests failed";
@@ -1070,4 +1071,31 @@ docsqueezed(): string
 	put(other+"/ctl", "delete\n");
 	put(pdf+"/ctl", "delete\n");
 	return answers(200, "the squeeze");
+}
+
+# A name with a bar in it (quoted in the tag): settag took the name's bar
+# for the one that ends the commands, and kept all after it as the
+# user's text behind a new list of commands, every time; the tag grew
+# by itself to 300K in a fuzz run
+barname(): string
+{
+	w := newwin("/tmp/xrace|bar");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	put(w+"/body", "text\n");
+	before := readall(w+"/tag");
+	if(index(before, "xrace|bar") < 0)
+		return "the name is not in the tag: "+before;
+	for(i := 0; i < 20; i++){
+		put(w+"/ctl", "dirty\n");
+		put(w+"/ctl", "clean\n");
+	}
+	after := readall(w+"/tag");
+	put(w+"/ctl", "delete\n");
+	n := 0;
+	for(s := after; (j := index(s, "Del")) >= 0; s = s[j+3:])
+		n++;
+	if(n != 1 || len after > len before + 10)
+		return sys->sprint("the tag was %q, and %d characters after 20 changes, %d Del in it", before, len after, n);
+	return nil;
 }

@@ -138,6 +138,47 @@ testGenerated(t: ref T)
 	t.asserteq(g->add(-3, 5), -14, "and again");
 }
 
+# A signed module (dis(6)): SMAGIC, the signature's length and bytes,
+# then the header from the runtime flags on, as libinterp/load.c reads
+# it.  loadobj and writeobj looked for and wrote a second XMAGIC after
+# the signature, which the kernel does not: neither read the other's
+# signed modules.  The kernel's verifysigner (libinterp/sign.c) takes
+# any signature while module signing is not configured.
+testSigned(t: ref T)
+{
+	(tm, err) := dis->loadobj("/dis/tests/gentmpl.dis");
+	if(tm == nil)
+		t.fatal("the template: " + err);
+	m := ref *tm;
+	m.sign = array[] of {byte 1, byte 2, byte 3, byte 4, byte 5};
+	m.magic = Dis->SMAGIC;
+	b := dis->writeobj(m);
+	# SMAGIC is a four-byte operand, the length one byte, then the
+	# signature; the runtime flags follow it, not XMAGIC
+	t.assert(len b > 10 && int b[4] == 5 && int b[5] == 1 && int b[9] == 5,
+		"the signature follows SMAGIC and its length");
+	t.assert(!(int b[10] == 16rC0 && int b[11] == 16r0C), "no second magic after the signature");
+	path := "/tmp/diswrite_signed.dis";
+	fd := sys->create(path, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		t.fatal(sys->sprint("%s: %r", path));
+	sys->write(fd, b, len b);
+	fd = nil;
+	(rm, rerr) := dis->loadobj(path);
+	if(rm == nil)
+		t.error("loadobj of a signed module: " + rerr);
+	else {
+		t.asserteq(rm.magic, Dis->SMAGIC, "read back signed");
+		t.asserteq(len rm.sign, 5, "the signature read back");
+		t.asserteq(rm.rt, m.rt, "the runtime flags read back");
+		t.assert(same(dis->writeobj(rm), b), "written again, the same bytes");
+	}
+	g := load Gentmpl path;
+	sys->remove(path);
+	if(g == nil)
+		t.error(sys->sprint("the kernel loads the signed module: %r"));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -150,6 +191,7 @@ init(nil: ref Draw->Context, args: list of string)
 	dis->init();
 	run("RoundTrip", testRoundTrip);
 	run("Generated", testGenerated);
+	run("Signed", testSigned);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

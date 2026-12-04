@@ -137,14 +137,61 @@ removed one at a time:
 - **Documents**: `ebook/` (Open eBook reader, CSS, OEB packages),
   `wm/brutus` (SGML screen editor) with `cmd/cook`.
 - **Programming**: `alphabet/` (typed shell pipelines, with grid
-  operators), `wm/mash`, `cmd/tclsh` and `wm/wish` (Tcl), `demo/odbc`,
-  `demo/cpupool`, `demo/ns`.
+  operators), `wm/mash`, `cmd/tclsh` and `wm/wish` (Tcl),
+  `demo/cpupool`, `demo/ns`, and `cmd/asm` (the Dis assembler, `asm.y`:
+  its page `asm(1)` is here without it, so the `.s` files `wm/rt` and
+  `limbo -S` write cannot be assembled again).
+- **Databases**: SQL through ODBC on a Windows machine, in three
+  generations. 1E1's `db/db.b`, a `DB` client hard-wired to
+  `tcp!hati.research.att.com!infdb` at Bell Labs; 2E–4E's db(7) and
+  dbsrv(7) (`appl/lib/db.b`, `dbsrv.b`, `module/db.m`), a Limbo client
+  with `DB_Handle.SQL`, `nextRow`, `read` and an authenticated server
+  run under svc, which runs the host helper `infdb`
+  (`tools/db/infdb.c`, "Copyright 1997 Lucent Technologies", without
+  the restrictive notice; `Nt/386/bin/infdb.exe`) through `cmd(3)`; and
+  4E's 9P file server `tools/odbc/odbc.c` (with mkfiles for Linux,
+  macOS, NT, Plan 9 and Solaris), a conversation directory per
+  connection (`db/new`, `ctl`, `cmd`, `data`, `format`, `error`). Its
+  page `odbc(10)` is here without it, and so are Acme's and Xenith's
+  `bin/Sql.b`, which expect it at `/n/odbc`. Vita Nuova's
+  `demo/odbc/odbcmnt.b` (2003) serves a source as a directory over it:
+  an `sql` file and `tables/<table>/<column>`, the schema as files,
+  registered with the grid registry by `runodbc.sh`. The design is the
+  part worth keeping: a database as conversation directories, text
+  records, an error as a failed write. A revival would serve SQLite or
+  Postgres, not ODBC, the same way.
+- **Java**: `mkfiles/mkjava` (2E–4E) builds against a `$ROOT/java` tree
+  (`java/module`, `java/pkg`) that no public release has: what is left
+  of Lucent's Java on Inferno. Lucent licensed Java from Sun and
+  translated Java bytecode to Dis; the translator survives outside the
+  releases as `inferno-j2d` (Google Code archive).
 - **Small wm programs**: `mand`, `polyhedra`, `collide` (physics, via
   c2l), `sweeper`, `snake`, `reversi`, `c4`, `calendar`, `stopwatch`,
   `unibrowse` (Unicode browser, by rog), `vt`, `telnet`, `rmtdir`,
   `readmail`/`sendmail`, `toolbar`, `smenu`, `cprof`/`mprof`/`prof`.
 - **Minitel** (`examples/minitel`): removed on purpose. See
   `GPL-LICENSE-AUDIT.md`.
+
+### Pages here with no program
+
+Manual pages kept from 4E whose source this tree does not have:
+`odbc(10)` (`tools/odbc/odbc.c`), `asm(1)` (`appl/cmd/asm`), and
+`sign(3)` (`emu/port/devsign.c`, `os/port/devsign.c`: the device that
+held a process to signed modules; `libinterp/sign.c`'s stubs stand in
+for it and take any signature).
+
+### Kept, and once advertised
+
+`wm/rt`, the "Dis Module Manager" of Lucent's sample applications, is
+here (`appl/wm/rt.b`, System ▸ Module manager, `wm-rt(1)`). It shows a
+module's sections and sets its runtime flags (`rt`, the name) and stack
+extent. Its Write did nothing from 3E to 2026 (the file was opened
+read-only), and dis(2) read signed modules with a second magic number
+the kernel does not have; both are fixed and tested
+(`tests/host/wm_rt_test.sh`, `diswrite_test.b`). Its "Sign module" was
+never implemented in any public release: 1E's comment says module
+signing "is part of the commercial Inferno product". `cs(8)`, the
+connection server of the same list, never left.
 
 ## Candidates, by fit
 

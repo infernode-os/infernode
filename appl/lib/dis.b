@@ -221,14 +221,20 @@ loadobj(disfile: string): (ref Mod, string)
 
 	disptr = 0;
 	m := ref Mod;
+	# a signature, then the header as an unsigned module's from its
+	# runtime flags on (dis(6), libinterp/load.c): there is no second
+	# magic number, though this reader looked for one from 1E on
 	m.magic = operand();
 	if(m.magic == SMAGIC) {
 		n := operand();
+		if(n < 0 || disptr+n > len disobj){
+			disobj = nil;
+			return (nil, "corrupt signature");
+		}
 		m.sign = disobj[disptr:disptr+n];
 		disptr += n;
-		m.magic = operand();
 	}
-	if(m.magic != XMAGIC){
+	if(m.magic != XMAGIC && m.magic != SMAGIC){
 		disobj = nil;
 		return (nil, "bad magic number");
 	}
@@ -698,8 +704,8 @@ writeobj(m: ref Mod): array of byte
 		oop(o, SMAGIC);
 		oop(o, len m.sign);
 		obytes(o, m.sign);
-	}
-	oop(o, XMAGIC);
+	} else
+		oop(o, XMAGIC);
 	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS);
 	if(m.imports != nil)
 		rt |= HASLDT;

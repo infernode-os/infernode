@@ -26,8 +26,8 @@ include "selectfile.m";
 include "dis.m";
 	dis: Dis;
 	Inst, Type, Data, Link, Mod: import dis;
-	XMAGIC: import Dis;
-	MUSTCOMPILE, DONTCOMPILE: import Dis;
+	XMAGIC, SMAGIC: import Dis;
+	MUSTCOMPILE, DONTCOMPILE, SHAREMP, DYNMOD, HASLDT0, HASEXCEPT, HASLDT, HASSIGS: import Dis;
 	AMP, AFP, AIMM, AXXX, AIND, AMASK: import Dis;
 	ARM, AXNON, AXIMM, AXINF, AXINM: import Dis;
 	DEFB, DEFW, DEFS, DEFF, DEFA, DIND, DAPOP, DEFL: import Dis;
@@ -42,6 +42,7 @@ t: ref Toplevel;
 disfile: string;
 
 TK:	con 1;
+MONOFONT:	con "/fonts/combined/gomono.14.font";
 
 m: ref Mod;
 rt := 0;
@@ -56,18 +57,22 @@ rt_cfg := array[] of {
 	"pack .m.open .m.view .m.prop -side left",
 	"pack .m.l -side right",
 	"frame .b",
-	"text .b.t -width 12c -height 7c -yscrollcommand {.b.s set}",
+	"text .b.t -width 12c -height 7c -font "+MONOFONT+" -wrap none -yscrollcommand {.b.s set} -xscrollcommand {.x.s set}",
 	"scrollbar .b.s -command {.b.t yview}",
+	"frame .x",
+	"scrollbar .x.s -orient horizontal -command {.b.t xview}",
+	"pack .x.s -fill x -expand 1",
 	"pack .b.s -fill y -side left",
 	"pack .b.t -fill both -expand 1",
 	"pack .m -anchor w -fill x",
+	"pack .x -side bottom -fill x",
 	"pack .b -fill both -expand 1",
 	"pack propagate . 0",
 	"update",
 
 	"menu .prop",
-	".prop add checkbutton -text {Must compile} -command {send cmd must}",
-	".prop add checkbutton -text {Don't compile} -command {send cmd dont}",
+	".prop add checkbutton -text {Must compile} -variable must -command {send cmd must}",
+	".prop add checkbutton -text {Don't compile} -variable dont -command {send cmd dont}",
 	".prop add separator",
 	".prop add command -text {Set stack extent} -command {send cmd stack}",
 	".prop add command -text {Sign module} -command {send cmd sign}",
@@ -162,9 +167,9 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		"handlers" =>
 			handlers(TK);
 		"must" =>
-			rt ^= MUSTCOMPILE;
+			rt = setflag(rt, MUSTCOMPILE, tk->cmd(t, "variable must"));
 		"dont" =>
-			rt ^= DONTCOMPILE;
+			rt = setflag(rt, DONTCOMPILE, tk->cmd(t, "variable dont"));
 		"stack" =>
 			spawn stack(ctxt);
 		"sign" =>
@@ -213,9 +218,9 @@ stack(ctxt: ref Draw->Context)
 
 openfile(ctxt: ref Draw->Context)
 {
+	# selectfile lists what matches any pattern: "*" too would list everything
 	pattern := list of {
 		"*.dis (Dis VM module)",
-		"* (All files)"
 	};
 
 	for(;;) {
@@ -228,6 +233,7 @@ openfile(ctxt: ref Draw->Context)
 		if(s == nil) {
 			ss = m.ssize;
 			rt = m.rt;
+			status();
 			tk->cmd(t, ".m.l configure -text {"+m.name+"}");
 			das(TK);
 			return;
@@ -249,69 +255,39 @@ writedis()
 				0, "Continue"::nil);
 		return;
 	}
-	if(rt < 0)
-		rt = m.rt;
 	if(ss < 0)
 		ss = m.ssize;
 	if(rt == m.rt && ss == m.ssize)
 		return;
-	while((fd := sys->open(disfile, Sys->OREAD)) == nil){
-		if(dialog->prompt(gctxt, t.image, "error -fg red", "Open Dis File", "open failed: "+sprint("%r"),
-		     0, "Retry" :: "Abort" :: nil))
+	# the signature covers the header (dis(6)): a module changed is
+	# no longer the module that was signed
+	nm := ref *m;
+	nm.rt = rt;
+	nm.ssize = ss;
+	if(m.sign != nil){
+		if(dialog->prompt(gctxt, t.image, "warning -fg yellow", "Write .dis",
+		    "changing a signed module voids its signature;\nit will be written unsigned",
+		    0, "Write" :: "Abort" :: nil) != 0)
 			return;
+		nm.sign = nil;
+		nm.magic = XMAGIC;
 	}
-	if(len discona(rt) == len discona(m.rt) && len discona(ss) == len discona(m.ssize)){
-		sys->seek(fd, big 4, Sys->SEEKSTART);	# skip magic
-		discon(fd, rt);
-		discon(fd, ss);
-		m.rt = rt;
-		m.ssize = ss;
+	b := dis->writeobj(nm);
+	if(b == nil){
+		ioerror("Write .dis", "cannot encode "+disfile);
 		return;
 	}
-	# rt and ss representations changed in length: read the file in,
-	# make a copy and update rt and ss when copying
-	(ok, d) := sys->fstat(fd);
-	if(ok < 0){
-		ioerror("Reading Dis file "+disfile, "can't find file length: "+sprint("%r"));
-		return;
-	}
-	length := int d.length;
-	disbuf := array[length] of byte;
-	if(sys->read(fd, disbuf, length) != length){
-		ioerror("Reading Dis file "+disfile, "read error: "+sprint("%r"));
-		return;
-	}
-	outbuf := array[length+2*4] of byte;	# could avoid this buffer if required, by writing portions of disbuf
-	(magic, i) := operand(disbuf, 0);
-	o := putoperand(outbuf, magic);
-	if(magic == Dis->SMAGIC){
-		ns: int;
-		(ns, i) = operand(disbuf, i);
-		o += putoperand(outbuf[o:], ns);
-		sign := disbuf[i:i+ns];
-		i += ns;
-		outbuf[o:] = sign;
-		o += ns;
-	}
-	(nil, i) = operand(disbuf, i);
-	(nil, i) = operand(disbuf, i);
-	if(i < 0){
-		ioerror("Reading Dis file "+disfile, "Dis header too short");
-		return;
-	}
-	o += putoperand(outbuf[o:], rt);
-	o += putoperand(outbuf[o:], ss);
-	outbuf[o:] = disbuf[i:];
-	o += len disbuf - i;
-	fd = sys->create(disfile, Sys->OWRITE, 8r666);
+	fd := sys->create(disfile, Sys->OWRITE, 8r666);
 	if(fd == nil){
-		ioerror("Rewriting "+disfile, sys->sprint("can't create %s: %r",disfile));
+		ioerror("Write .dis", sprint("cannot create %s: %r", disfile));
 		return;
 	}
-	if(sys->write(fd, outbuf, o) != o)
-		ioerror("Rewriting "+disfile, "write error: "+sprint("%r"));
-	m.rt = rt;
-	m.ssize = ss;
+	if(sys->write(fd, b, len b) != len b){
+		ioerror("Write .dis", sprint("writing %s: %r", disfile));
+		return;
+	}
+	m = nm;
+	status();
 }
 
 ioerror(title: string, err: string)
@@ -319,63 +295,27 @@ ioerror(title: string, err: string)
 	dialog->prompt(gctxt, t.image, "error -fg red", title, err, 0, "Dismiss" :: nil);
 }
 
-putoperand(out: array of byte, v: int): int
+# the Properties menu shows the flags as they will be written
+status()
 {
-	a := discona(v);
-	out[0:] = a;
-	return len a;
+	tk->cmd(t, "variable must "+string ((rt & MUSTCOMPILE) != 0));
+	tk->cmd(t, "variable dont "+string ((rt & DONTCOMPILE) != 0));
 }
 
-discona(val: int): array of byte
+setflag(rt, flag: int, on: string): int
 {
-	if(val >= -64 && val <= 63)
-		return array[] of { byte(val & ~16r80) };
-	else if(val >= -8192 && val <= 8191)
-		return array[] of { byte((val>>8) & ~16rC0 | 16r80), byte val };
-	else
-		return array[] of { byte(val>>24 | 16rC0), byte(val>>16), byte(val>>8), byte val };
+	if(on == "1")
+		return rt | flag;
+	return rt & ~flag;
 }
 
-discon(fd: ref Sys->FD, val: int)
+# a line of the listing in the window: the .s file's leading tab
+# is no indentation there
+show(s: string)
 {
-	a := discona(val);
-	sys->write(fd, a, len a);
-}
-
-operand(disobj: array of byte, o: int): (int, int)
-{
-	if(o >= len disobj)
-		return (-1, -1);
-	b := int disobj[o++];
-	case b & 16rC0 {
-	16r00 =>
-		return (b, o);
-	16r40 =>
-		return (b | ~16r7F, o);
-	16r80 =>
-		if(o >= len disobj)
-			return (-1, -1);
-		if(b & 16r20)
-			b |= ~16r3F;
-		else
-			b &= 16r3F;
-		b = (b<<8) | int disobj[o++];
-		return (b, o);
-	16rC0 =>
-		if(o+2 >= len disobj)
-			return (-1, -1);
-		if(b & 16r20)
-			b |= ~16r3F;
-		else
-			b &= 16r3F;
-		b = b<<24 |
-			(int disobj[o]<<16) |
-		    	(int disobj[o+1]<<8)|
-		    	int disobj[o+2];
-		o += 3;
-		return (b, o);
-	}
-	return (0, -1);	# can't happen
+	if(s != nil && s[0] == '\t')
+		s = s[1:];
+	tk->cmd(t, ".b.t insert end '"+s);
 }
 
 fasm: ref Iobuf;
@@ -442,7 +382,7 @@ link(flag: int)
 		s := sprint("	link %d,%d, 0x%ux, \"%s\"\n",
 					l.desc, l.pc, l.sig, l.name);
 		if(flag == TK)
-			tk->cmd(t, ".b.t insert end '"+s);
+			show(s);
 		else
 			fasm.puts(s);
 	}
@@ -469,7 +409,7 @@ imports(flag: int)
 			ai := a[j];
 			s := sprint("	import 0x%ux, \"%s\"\n", ai.sig, ai.name);
 			if(flag == TK)
-				tk->cmd(t, ".b.t insert end '"+s);
+				show(s);
 			else
 				fasm.puts(s);
 		}
@@ -502,7 +442,7 @@ handlers(flag: int)
 		}
 		s := sprint("	%d-%d, o=%d, e=%d t=%d\n", h.pc1, h.pc2, h.eoff, h.ne, tt);
 		if(flag == TK)
-			tk->cmd(t, ".b.t insert end '"+s);
+			show(s);
 		else
 			fasm.puts(s);
 		et := h.etab;
@@ -513,7 +453,7 @@ handlers(flag: int)
 			else
 				s = sprint("		%d	\"%s\"\n", e.pc, e.s);
 			if(flag == TK)
-				tk->cmd(t, ".b.t insert end '"+s);
+				show(s);
 			else
 				fasm.puts(s);
 		}
@@ -541,7 +481,7 @@ desc(flag: int)
 			s += sprint("%.2ux", int h.map[j]);
 		s += "\"\n";
 		if(flag == TK)
-			tk->cmd(t, ".b.t insert end '"+s);
+			show(s);
 		else
 			fasm.puts(s);
 	}
@@ -560,7 +500,10 @@ hdr()
 
 	tk->cmd(t, ".b.t delete 1.0 end");
 
-	s := sprint("%.8ux Version %d Dis VM\n", m.magic, m.magic - XMAGIC + 1);
+	s := sprint("%.8ux Dis VM", m.magic);
+	if(m.magic == SMAGIC)
+		s += sprint(", signed (%d bytes of signature)", len m.sign);
+	s += "\n";
 	s += sprint("%.8ux Runtime flags %s\n", m.rt, rtflag(m.rt));
 	s += sprint("%8d bytes per stack extent\n\n", m.ssize);
 
@@ -575,27 +518,40 @@ hdr()
 	if(m.sign == nil)
 		s += "Module is Insecure\n";
 
-	tk->cmd(t, ".b.t insert end '"+s);
+	show(s);
 	tk->cmd(t, ".b.t see 1.0; update");
 }
 
 rtflag(flag: int): string
 {
-	if(flag == 0)
-		return "";
-
-	s := "[";
-
-	if(flag & MUSTCOMPILE)
-		s += "MustCompile";
-	if(flag & DONTCOMPILE) {
-		if(flag & MUSTCOMPILE)
-			s += "|";
-		s += "DontCompile";
+	names := array[] of {
+		(MUSTCOMPILE, "MustCompile"),
+		(DONTCOMPILE, "DontCompile"),
+		(SHAREMP, "ShareMP"),
+		(DYNMOD, "DynMod"),
+		(HASLDT0, "HasLDT0"),
+		(HASEXCEPT, "HasExcept"),
+		(HASLDT, "HasLDT"),
+		(HASSIGS, "HasSigs"),
+	};
+	s := "";
+	for(i := 0; i < len names; i++){
+		(bit, name) := names[i];
+		if(flag & bit){
+			if(s != nil)
+				s += "|";
+			s += name;
+		}
+		flag &= ~bit;
 	}
-	s[len s] = ']';
-
-	return s;
+	if(flag != 0){
+		if(s != nil)
+			s += "|";
+		s += sprint("0x%ux", flag);
+	}
+	if(s == nil)
+		return "";
+	return "["+s+"]";
 }
 
 das(flag: int)
@@ -641,7 +597,7 @@ dat(flag: int)
 	s := sprint("	var @mp, %d\n", m.types[0].size);
 	if(flag == TK) {
 		tk->cmd(t, ".b.t delete 1.0 end");
-		tk->cmd(t, ".b.t insert end '"+s);
+		show(s);
 	} else
 		fasm.puts(s);
 
@@ -676,7 +632,7 @@ dat(flag: int)
 				s += sprint(", %bd", dat.bigs[n]);
 		}
 		if(flag == TK)
-			tk->cmd(t, ".b.t insert end '"+s+"\n");
+			show(s+"\n");
 		else
 			fasm.puts(s+"\n");
 	}

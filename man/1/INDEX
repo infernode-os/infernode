@@ -224,6 +224,8 @@ wm-camera wm-camera
 videnc videnc
 vidjpeg videnc
 wm-road wm-road
+wm-rt wm-rt
+rt wm-rt
 wm-shell wm-shell
 shell wm-shell
 wm-osk wm-osk

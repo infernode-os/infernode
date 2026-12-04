@@ -1,0 +1,83 @@
+.TH WM-RT 1
+.SH NAME
+wm/rt \- Dis module manager
+.SH SYNOPSIS
+.B wm/rt
+.SH DESCRIPTION
+.I Wm/rt
+shows a Dis module file
+(see
+.IR dis (6))
+and sets the attributes its header holds.
+Its name is the header's runtime flag word,
+.BR rt .
+It is on the window manager's
+.B System
+menu as
+.BR "Module manager" .
+.PP
+The
+.B File
+menu's
+.B "Open module"
+reads a
+.B .dis
+file through
+.IR dis (2)
+and shows its code.
+.B "Write .dis module"
+writes the file again with the flags and stack extent set
+in the
+.B Properties
+menu, and does nothing if they are as the file has them.
+.B "Write .s file"
+writes the module as Dis assembly language beside it,
+with the name ending
+.B .s
+in place of
+.BR .dis .
+.PP
+The
+.B View
+menu shows the module's sections: the header, the code, the
+data, the type descriptors, the link, import and exception
+handler sections.
+The header gives the magic number, the runtime flags by name, the
+stack extent, the sizes of the sections and the entry point, and
+says
+.B "Module is Insecure"
+when the module carries no signature.
+.PP
+The
+.B Properties
+menu's
+.B "Must compile"
+and
+.B "Don't compile"
+show and set the
+.B MUSTCOMPILE
+and
+.B DONTCOMPILE
+flags, which ask that the module be compiled by the JIT before it
+runs, or never compiled.
+.B "Set stack extent"
+sets the number of bytes by which a thread's stack is extended
+when its calls exhaust it.
+.SH SOURCE
+.B /appl/wm/rt.b
+.SH SEE ALSO
+.IR asm (1),
+.IR emu (1),
+.IR limbo (1),
+.IR dis (2),
+.IR dis (6)
+.SH BUGS
+.B "Sign module"
+is not implemented, and nothing in the system signs a module.
+A signed module that is changed and written is written unsigned,
+as its signature no longer covers it.
+.PP
+.IR Asm (1)
+is not in this tree: a
+.B .s
+file cannot yet be assembled again.

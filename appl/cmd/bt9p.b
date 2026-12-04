@@ -1386,6 +1386,8 @@ status(): string
 			s += version.text() + "\n";
 		s += sys->sprint("class 0x%6.6ux\n", class);
 		s += sys->sprint("discoverable %d\nconnectable %d\n", discoverable, connectable);
+		if(pagescan != nil)
+			s += sys->sprint("pagescan %d %d %s\n", (pagescan[0]*5+4)/8, (pagescan[1]*5+4)/8, pagetypes[pagescan[2]]);
 	}
 	s += sys->sprint("transport %s\n", transportname);
 	s += sys->sprint("iocap %s\npairable %d\n", iocapname(iocap), pairable);
@@ -1539,7 +1541,7 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
 		}
 		return;
-	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" =>
+	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" or "pagescan" =>
 		;
 	* =>
 		srv.reply(ref Rmsg.Error(tm.tag, "unknown ctl verb: " + verb));
@@ -1572,6 +1574,11 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 	"discoverable" or "connectable" =>
 		if(nf != 2 || (hd args != "on" && hd args != "off")){
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: " + verb + " on|off"));
+			return;
+		}
+	"pagescan" =>
+		if(pagescanargs(args) == nil){
+			srv.reply(ref Rmsg.Error(tm.tag, "usage: pagescan interval-ms window-ms [standard|interlaced]: 12 <= window <= interval <= 2560"));
 			return;
 		}
 	"bdaddr" =>
@@ -1646,6 +1653,35 @@ must(what: string, op: int, params: array of byte): (array of byte, string)
 	return (ret, nil);
 }
 
+# pagescan's interval and window, in the 0.625 ms slots Write_Page_Scan_Activity
+# takes (7.3.20: 0x12 to 0x1000, the window no longer than the interval), and
+# its type (7.3.52: 0 standard, 1 interlaced); nil if they are none
+pagescan: array of int;
+pagetypes := array[] of {"standard", "interlaced"};
+
+pagescanargs(args: list of string): array of int
+{
+	if(len args != 2 && len args != 3)
+		return nil;
+	(iv, ir) := str->toint(hd args, 10);
+	(wv, wr) := str->toint(hd tl args, 10);
+	if(ir != nil || wr != nil)
+		return nil;
+	iv = iv * 8 / 5;
+	wv = wv * 8 / 5;
+	if(iv > 16r1000 || wv < 16r12 || wv > iv)
+		return nil;
+	t := 0;
+	if(len args == 3){
+		case hd tl tl args {
+		"standard" =>	t = 0;
+		"interlaced" =>	t = 1;
+		* =>	return nil;
+		}
+	}
+	return array[] of { iv, wv, t };
+}
+
 scanenable(): array of byte
 {
 	v := 0;
@@ -1704,6 +1740,16 @@ ctlwork(tm: ref Tmsg.Write, verb: string, args: list of string)
 		(nil, r.err) = must("class", Bthci->WriteClassOfDevice, p);
 		if(r.err == nil)
 			r.class = v;
+	"pagescan" =>
+		a := pagescanargs(args);
+		p := array[4] of byte;
+		bthci->put2(p, 0, a[0]);
+		bthci->put2(p, 2, a[1]);
+		(nil, r.err) = must("page scan activity", Bthci->WritePageScanActivity, p);
+		if(r.err == nil)
+			(nil, r.err) = must("page scan type", Bthci->WritePageScanType, array[] of { byte a[2] });
+		if(r.err == nil)
+			pagescan = a;
 	"discoverable" or "connectable" =>
 		on := hd args == "on";
 		v := 0;
@@ -1826,6 +1872,14 @@ bringup(r: ref Ctlres): string
 	cmd(Bthci->WriteInquiryMode, array[] of { byte 1 });
 	# Secure Simple Pairing, if the controller has it; a 2.0 part refuses and pairs with PINs
 	cmd(Bthci->WriteSimplePairingMode, array[] of { byte 1 });
+	# a page scan set by ctl, which the reset above forgot
+	if(pagescan != nil){
+		p := array[4] of byte;
+		bthci->put2(p, 0, pagescan[0]);
+		bthci->put2(p, 2, pagescan[1]);
+		cmd(Bthci->WritePageScanActivity, p);
+		cmd(Bthci->WritePageScanType, array[] of { byte pagescan[2] });
+	}
 	(nil, err) = must("scan enable", Bthci->WriteScanEnable, scanenable());
 	if(err != nil)
 		return err;

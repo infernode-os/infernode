@@ -518,10 +518,28 @@ A listener on the Mac saw the first dial from the Pi's address and the
 second from the phone's; the Pi's own listeners went on serving on its
 own network. `cpu -e` refuses a tree with no `dev` in it, and the
 session's output goes to the phone's console (its `/dev/cons` is the
-phone's), not to the file `cpu`'s output was sent to. Not done: a fetch
-over the phone's cellular network, which needs the Pi on the phone's
-hotspot (turning the phone's Wi-Fi off ends a session that runs over
-it).
+phone's), not to the file `cpu`'s output was sent to.
+
+The phone's own `/net` is its default network, Wi-Fi while Wi-Fi is up;
+its cellular data is `#I1` (ip(3), #1363), served beside it. The iPhone
+exported it with a file of its own, the Pi on the LAN mounted it over
+Wi-Fi and dialled out through it:
+
+```
+# phone
+mkdir -p /tmp/x/net
+bind '#I1' /tmp/x/net
+listen -k /lib/keyring/serve-llm 'tcp!*!17075' {export /tmp/x} &
+# Pi
+mount -k key 'tcp!phone!17075' /tmp/c
+# a connection on /tmp/c/net/tcp, as on /net/tcp
+```
+
+A service that answers with the address it was reached from saw the
+Pi's request through the phone come from the carrier's address, and
+the Pi's own from the router's. The Galaxy has no data plan: its `#I1`
+is refused, `cellular: no cellular data network (no SIM, data off, or
+no signal)`.
 
 Exercise 5, the phone's clock for a board with none: the Pi 4 just
 booted, its clock at 1970. On the phone:
@@ -620,7 +638,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | | | |
 | 3 lock: session ended in | | | |
-| 4 uplink through cellular | | not done | the phone's /net shown over Wi-Fi; cellular needs the Pi on its hotspot |
+| 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
 | 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
 

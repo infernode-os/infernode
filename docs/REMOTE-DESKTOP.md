@@ -422,6 +422,15 @@ only other way is a new signer and new certificates for everyone.
   certificate names, as in section 5.
 - **One host cannot lock others out** by opening many connections: each
   address may hold at most four handshakes in progress (`listen -P`).
+- **Known exposure: a node reaches more of the viewer than this page
+  implies.** The `/dev` a default session lends includes the viewer's whole
+  screen, its keyboard, `kbdin`, its snarf buffer, its host terminal and
+  `/dev/sysctl`: tested, a node copied the viewer's screen, read some of its
+  keystrokes and halted it. Until
+  [#1356](https://github.com/infernode-os/infernode/issues/1356) narrows
+  what is lent, `cpu` only to nodes you trust as much as the viewer.
+  [REMOTE-SESSIONS-THREAT-MODEL.md](REMOTE-SESSIONS-THREAT-MODEL.md) has the
+  details.
 
 ---
 

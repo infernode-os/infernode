@@ -45,6 +45,45 @@ All notable changes to InferNode are documented in this file.
   has no forward secrecy, is no longer offered by `defaultconfig`: a
   program that must reach a server with nothing else names the suite.
 
+### Added
+
+- **9front's graphical programs through `rcpu`.** Run one and it draws in
+  a window here, as from a rio window on 9front; there is no flag, and a
+  command that draws nothing gets no window. `rcpu -h host -c rio` gives a
+  9front desktop in the window. The window has 9front's `winname`,
+  `mouse`, `cursor`, `consctl`, `kbd`, `label` and `snarf`; DEL in it is an
+  interrupt for the far end, as rio sends one. This machine's fonts are
+  served read-only at `/mnt/term/fonts` for a 9front program to choose
+  (`acme -f /mnt/term/fonts/combined/go.16.font`); 9front's stay the
+  default. See `docs/9FRONT.md`.
+- **The draw device speaks 9front's affine warp** (`w`, which 9front's
+  `page` and image tools send), checked against 37 answers 9front 11952's
+  own libmemdraw gave and ground under ASan and UBSan
+  (`tests/host/drawwarp_fuzz_test.sh`, in CI). The fuzzing found, in the
+  code as 9front has it, a clip that misses its image drawn outside the
+  image's pixels and inverted rectangles reaching `memmove`; fixed before
+  any release.
+- **Draw scopes** (draw(3), `#i<scope>`): a client attached that way
+  reaches its own images and the window it is given, not the screen,
+  other programs' images or names, the colour map or other clients'
+  connections. `rcpu` gives 9front's programs the draw device this way.
+- **`rcpu` and `rimport` ask for a password** when factotum has no dp9ik
+  key for the domain, as 9front's factotum does at the terminal; a
+  password that does not work is not kept.
+- **`docs/REMOTE-SESSIONS-THREAT-MODEL.md`**: what `cpu`, `rcpu` and
+  `rimport` lend another machine, and what each restriction is for. Its
+  tested findings about InferNode's own `cpu` are #1356.
+
+### Fixed
+
+- **`rcpu`'s output could not be read to its end.** The processes serving
+  its files went on after the session, holding its output open, so a
+  pipeline or `` `{} `` reading `rcpu` never finished, and every session
+  left them running. They end with the session, and so do the window and
+  the scratch tree when `rcpu` is killed alone.
+- **memdraw**: filling an image of under 8 bits a pixel, a row ending on a
+  byte rewrote the byte after it, past the image on its last row.
+
 ## [0.12.1] - 2026-11-24
 
 ### Added

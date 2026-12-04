@@ -67,6 +67,24 @@ echo 'key proto=dp9ik dom=9front user=glenda !password=...' \e
 	'auth=tcp!authhost!567' >/mnt/factotum/ctl
 .EE
 .PP
+Without one, they ask at the console, as 9front's factotum does:
+.IP
+.EX
+!Adding key: dom=9front proto=dp9ik
+user[glenda]:
+password:
+.EE
+.PP
+and give factotum the key, for the auth server the
+.B auth=
+of
+.I keyspec
+names, or ndb's for the domain, or
+.BR $auth ,
+or else the cpu server itself.
+A key so given that then fails is taken out again, so the next attempt asks
+again.
+.PP
 .I Host
 is a name or address
 (network
@@ -125,7 +143,10 @@ This serves a tree of its own with those files in it and nothing else of this ma
 .B fd/10 fd/11 fd/12
 .BR dev/cons ,
 .BR mnt/cpunote/data ,
-from which no note is ever read (interrupts are not passed on), and
+the notes for the command: an
+.B interrupt
+when DEL is typed in the window (below) with no program there taking keys
+raw, as rio sends one, and
 .BR env/rstatus ,
 where the server leaves the command's exit status, which becomes
 .IR rcpu 's.
@@ -243,8 +264,16 @@ rcpu -h cirno -c rio
 .IR factotum (4),
 .IR import (4),
 .IR draw (3)
+.PP
+To stop a command run this way, stop
+.I rcpu
+as any command here is stopped (DEL in a
+.IR xenith (1)
+window kills it, or
+.IR kill (1)):
+the far end is then hung up on, and its command ends.
 .SH BUGS
-Notes (an interrupt) are not sent to the far end, and 9front's
+9front's
 .B -p
 (the
 .I aan

@@ -23,14 +23,26 @@ CNSA 2.0.
 You need an account in the 9front machine's authentication domain, and the
 domain's auth server must be reachable on port 567 (the ticket service).
 
+Run `rcpu` or `rimport`. With no key for the domain in factotum, they ask, as
+9front's factotum does at the terminal:
+
+```
+!Adding key: dom=9front proto=dp9ik
+user[glenda]: glenda
+password:
+!
+```
+
+The auth server is the domain's in ndb (`authdom=9front auth=authhost` in
+`/lib/ndb/local`), or `$auth`, or else the cpu server itself, as drawterm
+assumes. A password that does not work is not kept: the next try asks again.
+To put the key in beforehand, or name its auth server:
+
 ```sh
-auth/factotum        # if it is not already running
 echo 'key proto=dp9ik dom=9front user=glenda !password=yourpassword auth=tcp!authhost!567' > /mnt/factotum/ctl
 ```
 
-`auth=` names the auth server. Without it, factotum asks ndb for the domain
-(`authdom=9front auth=authhost` in `/lib/ndb/local`). To keep the key, save it
-to secstore as you would any other.
+To keep the key, save it to secstore as you would any other.
 
 Then:
 
@@ -125,8 +137,10 @@ answers (`tests/drawwarp_test.b`).
   program that watches keys held (a game) sees each as a tap.
 - **`wctl` and `wsys`.** A 9front program cannot move or resize its window, or
   make another here (rio inside the window makes its own).
-- **Interrupts.** No note is sent to the far end, so `DEL` does not reach the
-  remote command.
+- **DEL outside the window.** DEL in rcpu's window is an interrupt there, as
+  rio sends one. A text session is stopped as any InferNode command is (DEL in
+  a Xenith window kills it, or `kill`), and the far end's command then ends:
+  InferNode has no interrupt note to pass on.
 - **`-p` (aan).** No session survives a dropped connection.
 - **9front's other services.** `import` and `cpu` on port 17007 and Tauth on
   plain 9P speak p9sk1 or p9any over a 9P connection; only rcpu's form is

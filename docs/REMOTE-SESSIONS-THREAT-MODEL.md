@@ -5,7 +5,8 @@ who might abuse it, and what each restriction is for. A restriction not
 traced to a threat here should not exist; a threat here with no control
 is a gap, listed as one.
 
-Status: **draft for decision** (2026-11-25). Each claim about present
+Status: drafted 2026-11-25; §6.2 and §6.3 decided 2026-12-04, §6.1 open
+(#1356). Each claim about present
 behaviour is marked **tested** (with the test) or **not tested**.
 
 ## 1. Scope
@@ -89,11 +90,15 @@ user's explicit choice (an `-e` tree, a flag), never a default.
    never `sysctl`, `kbdin`, `host*`, `kprint`, `memory` or the snarf buffer
    unless the user grants them. The documented uses (whole desktop, single
    windows with `-e`) keep working.
-2. **`rcpu` and the 9front way.** 9front's `rcpu` lends the whole name
-   space. Ours lends its own tree (§4). Whether 9front's breadth should be
-   available as an explicit opt-in is open.
-3. **T8 for `rcpu`.** Keep `dev/snarf` (copy and paste work, as on 9front),
-   or make it opt-in.
+   Open: issue #1356.
+2. **`rcpu` and the 9front way.** Decided 2026-12-04: `rcpu` is a
+   compatibility mode for 9front alone. It behaves as 9front users expect
+   where that does not change InferNode or set a convention for it: same
+   commands and flags, the profile's binds, windows, rio, DEL, the password
+   asked for. It lends its own tree (§4), not 9front's whole name space, and
+   offers no mode that does.
+3. **T8 for `rcpu`.** Decided 2026-12-04: `dev/snarf` stays, as rio serves
+   it to 9front's rcpu, so copy and paste work.
 
 ## 7. Compatibility rule
 

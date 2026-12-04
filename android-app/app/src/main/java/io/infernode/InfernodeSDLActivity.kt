@@ -125,6 +125,7 @@ class InfernodeSDLActivity : SDLActivity() {
         android.system.Os.setenv("EMUHOME", home.absolutePath, true)
         InfernodePhoneBridge.attach(this)
         InfernodeLocationBridge.attach(this)
+        InfernodeNetBridge.attach(this)
         InfernodeBiometric.attach(this)
         InfernodeSensorBridge.attach(this)
         InfernodeVideoBridge.attach(this)

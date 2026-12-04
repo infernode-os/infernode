@@ -20,6 +20,12 @@ Utils : module {
 	abs : fn(x : int) : int;
 	error : fn(s : string);
 	warning : fn(md : ref Dat->Mntdir, t : string);
+	# warnings held while an Edit runs (on), written in order once its
+	# changes are in (off): written at once, one went into +Errors in
+	# the middle of the Edit's own changes to it
+	holdwarnings : fn(on : int);
+	# the calling proc's warnings held too (the edit thread's)
+	holdalso : fn();
 	errorwinforwin : fn(w : ref Windowm->Window) : ref Windowm->Window;
 	debuginit : fn();
 	debug : fn(s : string);
@@ -34,7 +40,7 @@ Utils : module {
 	isstream : fn(d : Sys->Dir) : int;
 	Streamwait : con 1000;		# ms a stream is read for at most
 	Streammax : con 4*1024*1024;	# bytes a window loads from a stream at most
-	Streamread : con 1024*1024;	# bytes read from one in a bounded read at most
+	Streamread : con 256*1024;	# bytes read from one in a bounded read at most (Edit X reads one into every window)
 	# path (or fd, open on it) read by a proc of its own until its end,
 	# ms milliseconds or max bytes, whichever is first: the proc killed
 	# then, as a read of a stream may never return. err says if it was

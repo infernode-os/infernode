@@ -287,10 +287,14 @@ health(): int
 # written, and a window took them for seconds after (its text read and
 # its ctl read a moment apart differed: DATA, from the check). Wait for
 # the windows to stop changing; one still changing after a minute is
-# reported.
+# reported. A window still loading a file that never ends (-H's slow)
+# changes for ever: a read of each body first ends its load, as a
+# client's read does.
 settle(): int
 {
 	t0 := sys->millisec();
+	for(l := windows(); l != nil; l = tl l)
+		xread(X+"/"+(hd l).id+"/body");
 	last := xread(X+"/index");
 	for(;;){
 		sys->sleep(1000);

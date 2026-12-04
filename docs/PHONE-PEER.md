@@ -457,6 +457,72 @@ Found on the way:
   it took raw frames.
 - The two phones lie face down: a black picture is the table.
 
+### 2026-12-04, exercises 3 and 4 from the phone's Desktop
+
+The Galaxy running the Desktop (wm/wm and wm/osk), the Pi 4 in CNSA
+mode, both listeners on a certificate from the bench signer (the Pi's
+own key file is refused in CNSA mode: its Diffie-Hellman modulus has
+2048 bits, and CNSA mode takes 3072 or more).
+
+On the Pi:
+
+```
+listen -k key 'tcp!*!17070' {export /mnt/video} &
+listen -k key 'tcp!*!17077' auxi/rstyxd &
+```
+
+The Pi's camera and shell in windows of the phone's wm/wm, from the
+phone's shell:
+
+```
+@{ mount -k /lib/keyring/serve-llm 'tcp!pi!17070' /mnt/video; wm/camera } &
+mkdir -p /tmp/cpux/dev /tmp/cpux/wmx
+bind /dev /tmp/cpux/dev
+mount {wmexport} /tmp/cpux/wmx
+cpu -e /tmp/cpux 'tcp!pi!17077' wmimport -w /n/client/wmx sh -c 'wm/sh; sleep 100000' &
+```
+
+The camera live 0.6 s after the mount began; the shell's window 1.1 s
+after `cpu`. Typed into by touch on wm/osk, `ls` listed the Pi's root.
+`sh -c '...; sleep ...'` stands in for #1351 until the Pi has it:
+wm/sh's init returns, and the Pi's wmimport ended the session with it.
+
+What this found, each fixed with a test that fails without the fix:
+
+- A turn to landscape and back left wm/osk dead (wm/wm told it to
+  reshape before the new screen's size, then scaled its window inside
+  out): `wm_screenchange_test`.
+- A keyboard hidden altogether stayed on the screen, under everything
+  drawn later (wmclient held the window wm/wm had let go of): the same
+  test's last check.
+- The Pi's window, low on the screen, was left under the keyboard and
+  typed into unseen: wm/wm now moves the window with the keyboard focus
+  clear of a docked keyboard, as a phone pans its app (`wm_dock_test`).
+
+Still open: a remote program draws in the far machine's fonts, at the
+size of its window, so a small window on the phone is hard to read; a
+tap in the phone's shell puts the caret where it lands, so a command
+typed after it goes into the middle of earlier output.
+
+Exercise 4, the uplink, the phone's `/net` given to the Pi's session:
+
+```
+mkdir -p /tmp/cpun/net /tmp/cpun/dev
+bind /dev /tmp/cpun/dev
+bind /net /tmp/cpun/net
+cpu -e /tmp/cpun 'tcp!pi!17077' sh -c 'mount -A tcp!mac!17099 /n/x;
+	bind /net /n/localnet; bind /n/client/net /net; mount -A tcp!mac!17099 /n/x'
+```
+
+A listener on the Mac saw the first dial from the Pi's address and the
+second from the phone's; the Pi's own listeners went on serving on its
+own network. `cpu -e` refuses a tree with no `dev` in it, and the
+session's output goes to the phone's console (its `/dev/cons` is the
+phone's), not to the file `cpu`'s output was sent to. Not done: a fetch
+over the phone's cellular network, which needs the Pi on the phone's
+hotspot (turning the phone's Wi-Fi off ends a session that runs over
+it).
+
 ### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
 
 - 1.1 durable `/usr`: the account in `Library/Application Support/InferNode/.infernode/usr`

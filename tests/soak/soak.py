@@ -247,6 +247,16 @@ class HostRes:
 # board (sh body run in a loop under soakd), host (a function run in a
 # thread), what, and an optional pass note. Resources are probed by PROBES.
 
+def live(name):
+    """a held instance's loop condition: the run file, and its token still current ($g)"""
+    return "{and {ftest -e /tmp/soak/run} {~ `{cat /tmp/soak/held/%s >[2] /dev/null} $g}}" % name
+
+
+def ownsh(name, body):
+    """a shell of its own (another VM's): it takes the instance's token as it starts"""
+    return "load std; g = `{cat /tmp/soak/held/%s}; %s" % (name, body)
+
+
 SOAKD_HEAD = r'''load std; load expr
 mkdir -p /tmp/soak
 # Each loop keeps its counts as numbers (nr runs, nt passes; a background
@@ -277,7 +287,28 @@ fn bad {
 		for(o in /tmp/soak/$name/out /tmp/soak/$name/err) { ftest -e $o && { echo '== '^$o >> $f; cat $o >> $f } }
 	}
 }
+# The script is told its held load's name; it runs while the run file
+# exists and its instance is still the current one: a held load's next
+# instance writes a new token to /tmp/soak/held/<name>, and every loop
+# of this one stops at its next turn, in whatever VM it runs.
+heldname = $1
 fn run { ftest -e /tmp/soak/run }
+if {! ~ $#heldname 0} {
+	heldgen = `{cat /tmp/soak/held/$heldname >[2] /dev/null}
+	fn run { and {ftest -e /tmp/soak/run} {~ `{cat /tmp/soak/held/$heldname >[2] /dev/null} $heldgen} }
+}
+# The instance this one replaces ($2, its token) first finishes: its
+# loops stop at their next turn and its teardown runs (the video
+# setup's camera and listener are the run's, not the instance's: an
+# old teardown run after the new setup killed the new camera, and the
+# video load failed at once for the rest of the run, 2026-12-04). It
+# writes its token to <name>.end when it is done; five minutes at most.
+heldold = $2
+if {! ~ $#heldold 0} {
+	w = 0
+	while {and {! ~ `{cat /tmp/soak/held/$heldname.end >[2] /dev/null} $heldold} {! ~ $w 30}} {sleep 10; w = ${expr $w 1 +}}
+	if {~ $w 30} {echo instance $heldold of $heldname did not finish in five minutes}
+}
 # A file-system cycle waits for the host's word that a network push has
 # begun (its go file), so the writes meet the push's interrupts and DMA;
 # with no word in fsmaxwait seconds (no push load running) it goes anyway.
@@ -801,6 +832,8 @@ class Run:
         downs = [l['teardown'] for l in loads if l.get('teardown')]
         if downs:
             body += 'sleep 70\n' + '\n'.join(downs) + '\n'
+        # the next instance, if one replaced this, may now set up
+        body += 'if {! ~ $#heldname 0} {echo $heldgen > /tmp/soak/held/$heldname.end}\n'
         return body
 
     # host loads ----------------------------------------------------------
@@ -1077,10 +1110,24 @@ class Run:
         # the board, and the next one first kills every process of the
         # group the last recorded, by pid: the run's own processes only.
         #
-        prologue = ("mkdir -p /tmp/soak/held; "
-                    "for(k in `{cat /tmp/soak/held/%s >[2] /dev/null}) "
-                    "{for(p in `{ps | awk '$2 == '^$k^' {print $1}'}) {echo kill > /prog/$p/ctl >[2] /dev/null}}; "
-                    "pctl newpgrp; echo ${pid} > /tmp/soak/held/%s; " % (name, name))
+        #
+        # That reaches what runs in VM 0 under the session (the network
+        # sinks' listeners). The loads in other Dis VMs (vm N sh ...) are in
+        # no group of VM 0's: each instance writes a new token (its pid) to
+        # /tmp/soak/held/<name>, and their loops run only while the token
+        # is theirs (soakd.sh's run; live() below), so the last instance's
+        # stop at their next turn. $old is the last instance's token.
+        #
+        # kill(1), not "echo kill > /prog/$p/ctl": a process ps listed that
+        # has gone by the time its ctl is opened makes the redirection fail,
+        # and a failed redirection ends the whole command line, in "or" and
+        # in @{} as well: half the re-held sessions ended so, at once
+        # (2026-12-04). kill(1) says so and the line goes on.
+        prologue = ("mkdir -p /tmp/soak/held >[2] /dev/null; "
+                    "old = `{cat /tmp/soak/held/%s >[2] /dev/null}; "
+                    "for(k in $old) "
+                    "{for(p in `{ps | awk '$2 == '^$k^' {print $1}'}) {kill $p >[2] /dev/null}}; "
+                    "pctl newpgrp; g = ${pid}; echo $g > /tmp/soak/held/%s; " % (name, name))
         def keep():
             while not self.stop.is_set():
                 try:
@@ -1291,19 +1338,24 @@ class Run:
         # inbound rate from ~920 to ~150 Mbit/s (infernode-e5's bisection,
         # 2026-11-08), so a push measured beside them measures the loops.
         sinks = ("listen -A 'tcp!*!8702' {cat > /dev/null} &; listen -A 'tcp!*!8703' {zeros 65536 1024} &; "
-                 "while {ftest -e /tmp/soak/run} {sleep 30}")
+                 "while %s {sleep 30}" % live('sinks'))
         if self.loopsvm:
-            loops = 'vm %d sh /tmp/soak/soakd.sh; while {ftest -e /tmp/soak/run} {sleep 30}' % self.loopsvm
+            loops = 'vm %d sh /tmp/soak/soakd.sh soakd $old; while %s {sleep 30}' % (self.loopsvm, live('soakd'))
         else:
-            loops = 'sh /tmp/soak/soakd.sh'
+            loops = 'sh /tmp/soak/soakd.sh soakd $old'
         if self.cons:
             self.holdhost('sinks', sinks)
             self.holdhost('soakd', loops)
             if getattr(self, 'vm0loads', False):
-                self.holdhost('soakd0', 'sh /tmp/soak/soakd0.sh')
+                self.holdhost('soakd0', 'sh /tmp/soak/soakd0.sh soakd0 $old')
         else:
-            self.drv.hold(sinks)
-            self.drv.hold(loops)
+            # over serial: no held sessions, so no instances to tell apart
+            plain = "{ftest -e /tmp/soak/run}"
+            self.drv.hold(sinks.replace(live('sinks'), plain))
+            if self.loopsvm:
+                self.drv.hold('vm %d sh /tmp/soak/soakd.sh; while %s {sleep 30}' % (self.loopsvm, plain))
+            else:
+                self.drv.hold('sh /tmp/soak/soakd.sh')
             if getattr(self, 'vm0loads', False):
                 self.drv.hold('sh /tmp/soak/soakd0.sh')
         time.sleep(20)
@@ -1323,12 +1375,18 @@ class Run:
         if st('video-remote'): self.every(1800, self.h_video, 'video-remote', first=900)
         if st('vm'):
             va, vb = (2, 3) if self.loopsvm == 1 else (1, 2)
-            self.holdhost('vm', "vm %d sh -c 'load std; while {ftest -e /tmp/soak/run} {jitbench > /dev/null}'; vm %d sh -c 'load std; while {ftest -e /tmp/soak/run} {jitbench > /dev/null}'; while {ftest -e /tmp/soak/run} {sleep 30}" % (va, vb))
+            jb = ownsh('vm', 'while %s {jitbench > /dev/null}' % live('vm'))
+            self.holdhost('vm', "vm %d sh -c '%s'; vm %d sh -c '%s'; while %s {sleep 30}" % (va, jb, vb, jb, live('vm')))
         if st('vmstress'):
             # vmstress(1) runs until DIR/stop exists: made when the run file
             # goes, so its roles in the other VMs are killed by vmstress itself
-            self.holdhost('vmstress', 'rm -f /tmp/soak/vs/stop; vmstress run /tmp/soak/vs & '
-                          'while {ftest -e /tmp/soak/run} {sleep 30}; echo stop > /tmp/soak/vs/stop; sleep 15')
+            # a new instance stops the last one's vmstress (its stop file),
+            # waits for it, and starts its own; an instance no longer the
+            # current one leaves the stop file alone at its end
+            self.holdhost('vmstress', 'if {! ~ $#old 0} {echo stop > /tmp/soak/vs/stop >[2] /dev/null; sleep 20}; '
+                          'rm -f /tmp/soak/vs/stop; vmstress run /tmp/soak/vs & '
+                          'while %s {sleep 30}; '
+                          'if {~ `{cat /tmp/soak/held/vmstress >[2] /dev/null} $g} {echo stop > /tmp/soak/vs/stop}; sleep 15' % live('vmstress'))
             self.every(300, self.h_vmstress, 'vmstress', first=240)
         if st('flood'):
             def flood():
@@ -1379,6 +1437,18 @@ class Run:
             bad = self.serialscan()
             if bad:
                 alarm = 'serial: ' + bad[0]
+            #
+            # The Jetson's own address, from the router's DHCP: it moved from
+            # .151 to .116 at 03:12 on 2026-12-04 (NetworkManager's renewal
+            # got a new lease), and every held session, bound to the old
+            # one, dropped a minute later. tls-live's certificate and the
+            # board's dial name the address the run began with.
+            #
+            ja = jetson_addr()
+            if ja and ja != self.jetson:
+                self.log("the Jetson's address changed from %s to %s (its DHCP lease): "
+                         "held sessions drop and tls-live, which names %s, fails" % (self.jetson, ja, self.jetson))
+                self.jetson = ja
             #
             # The hourly look at the board: not while it does not answer,
             # and never ending the run if it stops answering in the middle.

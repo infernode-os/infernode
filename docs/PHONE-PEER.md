@@ -84,6 +84,11 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
   tree holding only `gpio`, then from the phone mount it and toggle an
   LED. Note the round trip.
 
+## Demos
+
+Each exercise that works, as a recipe to run again from nothing:
+[PHONE-PEER-DEMOS.md](PHONE-PEER-DEMOS.md).
+
 ## Results
 
 ### 2026-12-01, phones and a board (phase 3)
@@ -457,6 +462,141 @@ Found on the way:
   it took raw frames.
 - The two phones lie face down: a black picture is the table.
 
+### 2026-12-04, exercises 3 and 4 from the phone's Desktop
+
+The Galaxy running the Desktop (wm/wm and wm/osk), the Pi 4 in CNSA
+mode, both listeners on a certificate from the bench signer (the Pi's
+own key file is refused in CNSA mode: its Diffie-Hellman modulus has
+2048 bits, and CNSA mode takes 3072 or more).
+
+On the Pi:
+
+```
+listen -k key 'tcp!*!17070' {export /mnt/video} &
+listen -k key 'tcp!*!17077' auxi/rstyxd &
+```
+
+The Pi's camera and shell in windows of the phone's wm/wm, from the
+phone's shell:
+
+```
+@{ mount -k /lib/keyring/serve-llm 'tcp!pi!17070' /mnt/video; wm/camera } &
+mkdir -p /tmp/cpux/dev /tmp/cpux/wmx
+bind /dev /tmp/cpux/dev
+mount {wmexport} /tmp/cpux/wmx
+cpu -e /tmp/cpux 'tcp!pi!17077' wmimport -w /n/client/wmx sh -c 'wm/sh; sleep 100000' &
+```
+
+The camera live 0.6 s after the mount began; the shell's window 1.1 s
+after `cpu`. Typed into by touch on wm/osk, `ls` listed the Pi's root.
+`sh -c '...; sleep ...'` stands in for #1351 until the Pi has it:
+wm/sh's init returns, and the Pi's wmimport ended the session with it.
+
+What this found, each fixed with a test that fails without the fix:
+
+- A turn to landscape and back left wm/osk dead (wm/wm told it to
+  reshape before the new screen's size, then scaled its window inside
+  out): `wm_screenchange_test`.
+- A keyboard hidden altogether stayed on the screen, under everything
+  drawn later (wmclient held the window wm/wm had let go of): the same
+  test's last check.
+- The Pi's window, low on the screen, was left under the keyboard and
+  typed into unseen: wm/wm now moves the window with the keyboard focus
+  clear of a docked keyboard, as a phone pans its app (`wm_dock_test`).
+
+Still open: a remote program draws in the far machine's fonts, at the
+size of its window, so a small window on the phone is hard to read; a
+tap in the phone's shell puts the caret where it lands, so a command
+typed after it goes into the middle of earlier output.
+
+Exercise 4, the uplink, the phone's `/net` given to the Pi's session:
+
+```
+mkdir -p /tmp/cpun/net /tmp/cpun/dev
+bind /dev /tmp/cpun/dev
+bind /net /tmp/cpun/net
+cpu -e /tmp/cpun 'tcp!pi!17077' sh -c 'mount -A tcp!mac!17099 /n/x;
+	bind /net /n/localnet; bind /n/client/net /net; mount -A tcp!mac!17099 /n/x'
+```
+
+A listener on the Mac saw the first dial from the Pi's address and the
+second from the phone's; the Pi's own listeners went on serving on its
+own network. `cpu -e` refuses a tree with no `dev` in it, and the
+session's output goes to the phone's console (its `/dev/cons` is the
+phone's), not to the file `cpu`'s output was sent to.
+
+The phone's own `/net` is its default network, Wi-Fi while Wi-Fi is up;
+its cellular data is `#I1` (ip(3), #1363), served beside it. The iPhone
+exported it with a file of its own, the Pi on the LAN mounted it over
+Wi-Fi and dialled out through it:
+
+```
+# phone
+mkdir -p /tmp/x/net
+bind '#I1' /tmp/x/net
+listen -k /lib/keyring/serve-llm 'tcp!*!17075' {export /tmp/x} &
+# Pi
+mount -k key 'tcp!phone!17075' /tmp/c
+# a connection on /tmp/c/net/tcp, as on /net/tcp
+```
+
+A service that answers with the address it was reached from saw the
+Pi's request through the phone come from the carrier's address, and
+the Pi's own from the router's. The Galaxy has no data plan: its `#I1`
+is refused, `cellular: no cellular data network (no SIM, data off, or
+no signal)`.
+
+Exercise 5, the phone's clock for a board with none: the Pi 4 just
+booted, its clock at 1970. On the phone:
+
+```
+listen -v -k /lib/keyring/serve-llm 'tcp!*!17080' {export '#o'} &
+```
+
+On the Pi, in one shell (each of its console's shells has a name space
+of its own, and its root has no `/mnt/gps` to mount on):
+
+```
+mkdir -p /tmp/phone /tmp/gps
+mount -k key 'tcp!phone!17080' /tmp/phone
+gpsfs -m /tmp/gps
+echo source /tmp/phone/nmea > /tmp/gps/ctl
+cat /tmp/gps/time
+timesync /tmp/gps/time
+```
+
+`time=2026-12-04T13:56:00.28Z ... sync=yes` a few seconds after the
+source was set; `timesync: clock slow by 1796374113.217618 s: set`,
+and `date` the phone's. Run within 15 s of the source, `timesync` said
+`no fix with a time yet` and set nothing, as it should: `-p` samples
+again until a fix comes, the form for a board that boots with no clock.
+
+Exercise 6, a pin of the board's driven from the phone (the Pi 4's
+activity LED, BCM 42), on a kernel from master 7fe8621f7 (sha1
+b7f0a3eb, booted once by tryboot, then made `infernode8.img`), which
+has #1344: the pin's files are 0666, so what the phone may drive is
+what the board exports to it. On the Pi:
+
+```
+mkdir -p /tmp/pin/42
+bind /dev/gpio/42 /tmp/pin/42
+listen -k key 'tcp!*!17076' {export /tmp/pin} &
+```
+
+On the phone:
+
+```
+mount -k /lib/keyring/serve-llm 'tcp!pi!17076' /tmp/pipin
+echo 1 > /tmp/pipin/42/level
+```
+
+The LED on and off five times, the level read back each time as
+written. A write on the open file took 9.7 ms from the Galaxy and 3.8
+ms from the Mac (the LAN's ping 2.7 ms); `echo 1 >` the file, a walk,
+open, write and clunk with the shell's own work, 63 ms from the Galaxy
+(25 ms of it the same on a local file) and 24 ms from the Mac. The
+Galaxy's extra 6 ms a message is its wake latency, as its video showed.
+
 ### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
 
 - 1.1 durable `/usr`: the account in `Library/Application Support/InferNode/.infernode/usr`
@@ -500,12 +640,12 @@ Found on the way:
 |-|-|-|-|
 | 1 hotspot, Zero 2 W | | | |
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | | |
-| 3 connect to first frame | | | |
+| 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | | | |
 | 3 lock: session ended in | | | |
-| 4 uplink through cellular | | | |
-| 5 gpsfs sync / offset | | | |
-| 6 GPIO round trip | | | |
+| 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
+| 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
+| 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
 
 ## Sensors to confirm on each phone
 

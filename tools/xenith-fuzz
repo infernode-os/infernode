@@ -177,7 +177,9 @@ cd /tmp/xenith-fuzz/r$s/w; xenith -l /tmp/xenith-fuzz/r$s/dump" </dev/null > "$l
 	fi
 	# Xenith's buffer file, left by the halt
 	find "$sandbox/tmp" -maxdepth 1 -name '*xenith' -newer "$r/dump" -exec rm -f {} + 2>/dev/null
-	bad=$(grep -E '^fuzz: (HUNG|BROKEN|STUCK|DATA|NO OUTCOME)|^xenith: ' "$log" | head -4)
+	# and an image asked for with no area (a program's mistake, which the
+	# draw device refuses: "bad rectangle")
+	bad=$(grep -E '^fuzz: (HUNG|BROKEN|STUCK|DATA|NO OUTCOME)|^xenith: |bad rectangle' "$log" | head -4)
 	if [ -z "$bad" ] && ! grep -q '^fuzz: INTEGRITY ok' "$log"; then
 		bad="no outcome: $(grep -v '^fs: fsqid' "$log" | tail -2 | tr '\n' ' ')"
 	fi

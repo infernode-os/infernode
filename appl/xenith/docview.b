@@ -485,8 +485,16 @@ hideframe(w: ref Window)
 	d := w.doc;
 	if(d == nil)
 		return;
-	if(d.offb == nil || !d.offb.r.eq(w.body.all))
-		d.offb = display.newimage(w.body.all, mainwin.chans, 0, Draw->Nofill);
+	# A body with no room (its column has squeezed the window to its
+	# tag) has an empty rectangle, which no image is made for: it was
+	# asked for at every redraw ("bad rectangle", hundreds in a fuzz
+	# run), and the text, left on the screen, drew there. One pixel
+	# where it begins keeps the text off the screen
+	r := w.body.all;
+	if(r.dx() <= 0 || r.dy() <= 0)
+		r = Rect(r.min, r.min.add((1, 1)));
+	if(d.offb == nil || !d.offb.r.eq(r))
+		d.offb = display.newimage(r, mainwin.chans, 0, Draw->Nofill);
 	if(d.offb != nil)
 		f.b = d.offb;
 }

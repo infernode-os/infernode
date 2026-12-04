@@ -56,6 +56,7 @@ init(nil: ref Draw->Context, args: list of string)
 	check("streamput", "Put to a file whose writes are never answered", streamput);
 	check("streamedit", "Edit r, e and w on files that never end or never answer", streamedit);
 	check("streamtyping", "typing into a window while its file still comes, then undo", streamtyping);
+	check("docsqueezed", "a document's window squeezed to its tag by one filling the column", docsqueezed);
 	check("fifoopen", "a host FIFO, whose open waits for a writer, opened and Put to", fifoopen);
 	if(failed)
 		raise "fail:tests failed";
@@ -1036,4 +1037,37 @@ streamtyping(): string
 	if(index(body, "slow line") < 0)
 		return "the file's text is gone: "+body;
 	return nil;
+}
+
+# A PDF's window with no room for its body (another grown over the
+# column), the document set again while it has none: its text's buffer
+# off the screen was asked for with the body's empty rectangle at every
+# redraw, and refused ("bad rectangle" on the emulator's output, which
+# xenith_inside.sh fails a run on), and the text drew on the screen
+docsqueezed(): string
+{
+	pdf := newwin("/tests/page/three.pdf");
+	other := newwin("/tmp/xrace-squeeze");
+	if(pdf == nil || other == nil)
+		return sys->sprint("no window: %r");
+	put(pdf+"/ctl", "get\n");
+	sys->sleep(1000);
+	put(other+"/body", "the other window\n");
+	# squeezed each way a window is, and the document set again while
+	# it is: Render, fit, a sheet, refresh
+	sq := array[] of {"growmax", "growfull", "grow"};
+	dc := array[] of {"refresh", "fit page", "render", "sheet 2", "scale 150"};
+	for(i := 0; i < len sq; i++){
+		put(other+"/ctl", sq[i]+"\n");
+		sys->sleep(300);
+		for(j := 0; j < len dc; j++){
+			put(pdf+"/doc/ctl", dc[j]+"\n");
+			sys->sleep(100);
+		}
+	}
+	sys->sleep(500);
+	put(other+"/ctl", "clean\n");
+	put(other+"/ctl", "delete\n");
+	put(pdf+"/ctl", "delete\n");
+	return answers(200, "the squeeze");
 }

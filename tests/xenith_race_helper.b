@@ -50,6 +50,13 @@ init(nil: ref Draw->Context, args: list of string)
 	check("putonechar", "Put with a name one character long from a window with no name", putonechar);
 	check("redostale", "a change by a client with nomark set after an undo empties the redo list", redostale);
 	check("pipeshort", "a window's text changed while an Edit pipe command runs on it is kept", pipeshort);
+	check("streamget", "a file that never ends (a pipe, a theme's event file) opened", streamget);
+	check("streamlook", "a file that never ends looked at (B3) from a window", streamlook);
+	check("streamfull", "a file that never ends holding a line before it is opened", streamfull);
+	check("streamput", "Put to a file whose writes are never answered", streamput);
+	check("streamedit", "Edit r, e and w on files that never end or never answer", streamedit);
+	check("streamtyping", "typing into a window while its file still comes, then undo", streamtyping);
+	check("fifoopen", "a host FIFO, whose open waits for a writer, opened and Put to", fifoopen);
 	if(failed)
 		raise "fail:tests failed";
 	sys->print("ALL PASS\n");
@@ -721,5 +728,312 @@ putonechar(): string
 	sys->remove("/x");	# Xenith's directory is the root here
 	if(index(errs, "nil") >= 0)
 		return "the Put raised an exception: "+errs;
+	return nil;
+}
+
+# A file that never ends: the pipe xenith_race_test.sh binds at
+# /n/client before Xenith starts, Xenith reading data1 and this writing
+# data, held open so the pipe never hangs up. Its stat gives no size,
+# as a theme's event file's (a stream whose reads answer at the next
+# switch) does; Xenith read such a file to its end on its own thread,
+# and opening /lib/lucifer/theme/event froze it for good.
+PIPE: con "/n/client";
+
+# A line that arrives after the open is shown, and Del comes back and
+# takes the window's reader with it, so the pipe hangs up. With read,
+# the window's text is read and edited first: a client working on a
+# loading window has the rest of its file read in first, and a file
+# that never ends has none, so what came is kept and the load ends.
+streamwin(w: string, wfd: ref Sys->FD, read: int): string
+{
+	if(sys->fprint(wfd, "first line\n") < 0)
+		return sys->sprint("write %s/data: %r", PIPE);
+	sys->sleep(1000);
+	if(!alive())
+		return "Xenith stopped answering with the file open";
+	if(read){
+		body := readall(w+"/body");
+		if(index(body, "first line") < 0)
+			return sys->sprint("the line written is not in the window: %q", body);
+		if((e := put(w+"/edit", "$a/END/")) != nil)
+			return e;
+		body = readall(w+"/body");
+		if(index(body, "first line\nEND") < 0)
+			return sys->sprint("the edit did not reach the window: %q", body);
+	}
+	put(w+"/ctl", "clean\n");
+	if((e := deltag(w)) != nil)
+		return e;
+	sys->sleep(500);
+	if(!alive())
+		return "Xenith stopped answering after Del";
+	if(pipewrite(wfd, "after\n") >= 0)
+		return "the window's reader still holds the pipe after Del";
+	return nil;
+}
+
+pipeopen(): (ref Sys->FD, string)
+{
+	wfd := sys->open(PIPE+"/data", Sys->OWRITE);
+	if(wfd == nil)
+		return (nil, sys->sprint("open %s/data: %r (not bound by the test?)", PIPE));
+	return (wfd, nil);
+}
+
+streamget(): string
+{
+	(wfd, e) := pipeopen();
+	if(e != nil)
+		return e;
+	w := newwin(PIPE+"/data1");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	if((e = put(w+"/ctl", "get\n")) != nil)
+		return e;
+	return streamwin(w, wfd, 1);
+}
+
+# the user's way: B3 on the name in another window
+streamlook(): string
+{
+	(wfd, e) := pipeopen();
+	if(e != nil)
+		return e;
+	w := newwin("/tmp/xrace-look");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	name := PIPE+"/data1";
+	put(w+"/body", name+"\n");
+	efd := sys->open(w+"/event", Sys->ORDWR);
+	if(efd == nil)
+		return sys->sprint("event: %r");
+	sys->fprint(efd, "ML%d %d\n", 0, len name);	# L: a look in the body
+	efd = nil;
+	sys->sleep(500);
+	put(w+"/ctl", "clean\n");
+	put(w+"/ctl", "delete\n");
+	if(!alive())
+		return "Xenith stopped answering after the look";
+	id := winid(name);
+	if(id == nil)
+		return "the look opened no window on "+name;
+	return streamwin(X+"/"+id, wfd, 0);
+}
+
+# a pipe holding a line has a size, the line's: read past it, it waits
+streamfull(): string
+{
+	(wfd, e) := pipeopen();
+	if(e != nil)
+		return e;
+	sys->fprint(wfd, "already\n");
+	w := newwin(PIPE+"/data1");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	if((e = put(w+"/ctl", "get\n")) != nil)
+		return e;
+	sys->sleep(500);
+	if(!alive())
+		return "Xenith stopped answering with the file open";
+	if(index(readall(w+"/body"), "already") < 0)
+		return "the line held is not in the window";
+	put(w+"/ctl", "clean\n");
+	if((e = deltag(w)) != nil)
+		return e;
+	sys->sleep(500);
+	if(!alive())
+		return "Xenith stopped answering after Del";
+	return nil;
+}
+
+# the id of the window whose tag starts with name, or nil
+winid(name: string): string
+{
+	for(l := lines(readall(X+"/index")); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " \t");
+		if(n >= 6){
+			id := hd f;
+			for(i := 0; i < 5; i++)
+				f = tl f;
+			if(hd f == name)
+				return id;
+		}
+	}
+	return nil;
+}
+
+lines(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, "\n");
+	return l;
+}
+
+# Del run from the window's tag, as its user would: a window the user
+# opened (by a look) is not a client's to delete through ctl
+deltag(w: string): string
+{
+	tag := readall(w+"/tag");
+	q := index(tag, "Del");
+	if(q < 0)
+		return "no Del in the tag: "+tag;
+	efd := sys->open(w+"/event", Sys->ORDWR);
+	if(efd == nil)
+		return sys->sprint("event: %r");
+	sys->fprint(efd, "Mx%d %d\n", q, q+3);	# x: the tag
+	return nil;
+}
+
+# a write to a pipe its reader has left raises "write on closed pipe"
+pipewrite(fd: ref Sys->FD, s: string): int
+{
+	{
+		return sys->fprint(fd, "%s", s);
+	}exception{
+	"*" =>
+		return -1;
+	}
+}
+
+# xenith_hostile's files (xenith_race_test.sh starts it before Xenith)
+H: con "/tmp/xrace-hostile";
+FIFO: con "/tmp/xrace-fifo";
+
+# Xenith answers within ms, and its +Errors window says what it told
+answers(ms: int, what: string): string
+{
+	sys->sleep(ms);
+	if(!alive())
+		return "Xenith stopped answering after "+what;
+	return nil;
+}
+
+# a window's text Put to a file that never answers a write (Put with
+# its name, from the tag: Put to the window's own name, never read, is
+# refused before it writes): the save waits in the background, and Del
+# (killing it) comes back
+streamput(): string
+{
+	w := newwin("/tmp/xrace-put");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	put(w+"/body", "text\n");
+	cmd := "Put "+H+"/never";
+	put(w+"/tag", " "+cmd);
+	efd := sys->open(w+"/event", Sys->ORDWR);
+	if(efd == nil)
+		return sys->sprint("event: %r");
+	q := index(readall(w+"/tag"), cmd);
+	sys->fprint(efd, "Mx%d %d\n", q, q+len cmd);
+	efd = nil;
+	if((e := answers(500, cmd)) != nil)
+		return e;
+	put(w+"/ctl", "clean\n");
+	if((e = put(w+"/ctl", "delete\n")) != nil)
+		return e;
+	return answers(500, "Del of the window saving");
+}
+
+# Edit's r reads for a second at most, e the same, and w writes in the
+# background: each command comes back
+streamedit(): string
+{
+	w := newwin("/tmp/xrace-edit");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	put(w+"/body", "start\n");
+	t0 := sys->millisec();
+	put(w+"/edit", "$r "+H+"/slow");
+	put(w+"/edit", "$r "+H+"/never");
+	put(w+"/edit", "$r "+H+"/endless");
+	if((dt := sys->millisec() - t0) > 6000)
+		return sys->sprint("three Edit r of streams took %d ms", dt);
+	body := readall(w+"/body");
+	if(index(body, "endless text") < 0)
+		return "Edit r of an endless file put none of it in";
+	if(len body > 2*1024*1024)
+		return sys->sprint("Edit r of an endless file put %d characters in", len body);
+	put(w+"/edit", "w "+H+"/never");
+	put(w+"/edit", "e "+H+"/late");
+	if((e := answers(500, "Edit w and e on streams")) != nil)
+		return e;
+	put(w+"/ctl", "clean\n");
+	put(w+"/ctl", "delete\n");
+	return nil;
+}
+
+# a FIFO with nothing at its other end: its open waits, so the load and
+# the save do theirs in the background; Del kills them
+fifoopen(): string
+{
+	w := newwin(FIFO);
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	if((e := put(w+"/ctl", "get\n")) != nil)
+		return e;
+	if((e = answers(500, "a get of "+FIFO)) != nil)
+		return e;
+	put(w+"/body", "x\n");
+	if((e = put(w+"/ctl", "put\n")) != nil)
+		return e;
+	if((e = answers(500, "Put to "+FIFO)) != nil)
+		return e;
+	put(w+"/ctl", "clean\n");
+	put(w+"/ctl", "delete\n");
+	return answers(500, "Del");
+}
+
+# Typing waits in its window's cache until it is committed, and a load
+# in the background puts its chunks straight into the file: a chunk that
+# came while the typing waited went into the text with no undo record,
+# and the typing was put in after it where the text had been, so the
+# undo history no longer fitted the text. A file still loading after
+# seconds is a stream (slow: a line every second or two)
+streamtyping(): string
+{
+	pfd := sys->open("#m/pointer", Sys->OWRITE);
+	kfd := sys->open("#c/keyboard", Sys->OWRITE);
+	if(pfd == nil || kfd == nil)
+		return sys->sprint("pointer or keyboard: %r");
+	w := newwin(H+"/slow");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	put(w+"/ctl", "get\n");
+	put(w+"/ctl", "growfull\n");
+	sys->sleep(2500);	# a line or two in
+	ptr(pfd, 60, 500, 0);	# below the text: the caret at its end, where the next line goes
+	sys->sleep(300);
+	ptr(pfd, 60, 500, 1);
+	ptr(pfd, 60, 500, 0);
+	sys->sleep(300);
+	sys->fprint(kfd, "xy");
+	sys->sleep(4000);	# more lines while the typing waits
+	before := readall(X+"/"+errorsid()+"/body");
+	# Undo from the tag, as its user would, twice: before anything a
+	# client does (which reads the rest of a loading file first)
+	tag := readall(w+"/tag");
+	q := index(tag, "Undo");
+	if(q < 0){
+		put(w+"/tag", " Undo");
+		tag = readall(w+"/tag");
+		q = index(tag, "Undo");
+	}
+	efd := sys->open(w+"/event", Sys->ORDWR);
+	if(efd == nil)
+		return sys->sprint("event: %r");
+	sys->fprint(efd, "Mx%d %d\n", q, q+4);
+	sys->sleep(300);
+	sys->fprint(efd, "Mx%d %d\n", q, q+4);
+	sys->sleep(300);
+	efd = nil;
+	body := readall(w+"/body");
+	errs := readall(X+"/"+errorsid()+"/body");
+	put(w+"/ctl", "clean\n");
+	put(w+"/ctl", "delete\n");
+	if(len errs > len before && index(errs[len before:], "no longer matched") >= 0)
+		return "the undo history no longer fitted the text: "+errs[len before:];
+	if(index(before, "no longer matched") >= 0)
+		return "the undo history no longer fitted the text: "+before;
+	if(index(body, "slow line") < 0)
+		return "the file's text is gone: "+body;
 	return nil;
 }

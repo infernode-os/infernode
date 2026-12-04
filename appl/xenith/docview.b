@@ -95,11 +95,14 @@ kind(name: string): ref Kind
 	return docreg->kind(name, head(name));
 }
 
-# The bytes a regular file begins with
+# The bytes a regular file begins with. Not those of a file whose stat
+# gives no size (a device's, a server's stream) or of a pipe: its read
+# may wait for good (a theme's event file answers at the next switch),
+# and here it held Xenith, as Text.loadx's read did
 head(name: string): array of byte
 {
 	(ok, d) := sys->stat(name);
-	if(ok < 0 || (d.mode & Sys->DMDIR))
+	if(ok < 0 || (d.mode & Sys->DMDIR) || utils->isstream(d))
 		return nil;
 	fd := sys->open(name, Sys->OREAD);
 	if(fd == nil)

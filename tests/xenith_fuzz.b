@@ -14,7 +14,7 @@ implement XenithFuzz;
 # halts the emulator (unless -n).
 #
 #	xenith_fuzz [-s seed] [-t secs] [-w wins] [-d dir] [-R x0 y0 x1 y1]
-#		[-m] [-k] [-a] [-n]
+#		[-H dir] [-F fifo] [-m] [-k] [-a] [-n]
 #
 #	-s	seed (default the time)
 #	-t	seconds of input (30)
@@ -22,6 +22,11 @@ implement XenithFuzz;
 #	-d	the directory its files are made in (/tmp/xenith-fuzz)
 #	-R	the screen rectangle clicked in (default the screen below the
 #		row's tag, so its Exit is not)
+#	-H	files that misbehave, served there by xenith_hostile (never
+#		answered, late, endless, refused, a pipe): their names are
+#		among what is clicked, looked at, typed and plumbed, and the
+#		client opens, Puts to and Edits them
+#	-F	a host FIFO, whose open waits for the other end: the same
 #	-m -k -a	mouse, keys, client alone (default all three)
 #	-n	do not halt the emulator at the end
 #
@@ -50,6 +55,7 @@ Y0 := 20;
 X1 := -1;
 Y1 := -1;
 dir := "/tmp/xenith-fuzz";
+hostile: array of string;	# names of files that misbehave (-H, -F)
 deadline: int;
 stop := 0;
 halt := 1;
@@ -86,6 +92,20 @@ dirwords := array[] of {
 	"/three.pdf", "/rb.png",
 };
 
+# what xenith_hostile serves in its directory
+hostilenames := array[] of {
+	"never", "slow", "late", "endless", "eof", "refuse", "garbage",
+	"never.pdf", "slow.md", "pipe/data1", "",
+};
+
+addname(a: array of string, s: string): array of string
+{
+	b := array[len a + 1] of string;
+	b[0:] = a;
+	b[len a] = s;
+	return b;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -104,6 +124,11 @@ init(nil: ref Draw->Context, args: list of string)
 		"-t" => secs = int hd args; args = tl args;
 		"-w" => nwin = int hd args; args = tl args;
 		"-d" => dir = hd args; args = tl args;
+		"-H" =>
+			h := hd args; args = tl args;
+			for(i := 0; i < len hostilenames; i++)
+				hostile = addname(hostile, h+"/"+hostilenames[i]);
+		"-F" => hostile = addname(hostile, hd args); args = tl args;
 		"-n" => halt = 0;
 		"-R" =>
 			X0 = int hd args; args = tl args;
@@ -125,10 +150,11 @@ init(nil: ref Draw->Context, args: list of string)
 	rand->init(seed);
 	sys->pctl(Sys->NEWPGRP, nil);	# outlive Xenith killing its commands
 	sys->print("fuzz: seed %d secs %d\n", seed, secs);
-	words = array[len basewords + len dirwords] of string;
+	words = array[len basewords + len dirwords + len hostile] of string;
 	words[0:] = basewords;
 	for(i := 0; i < len dirwords; i++)
 		words[len basewords + i] = dir + dirwords[i];
+	words[len basewords + len dirwords:] = hostile;
 	(W, H) = screensize();
 	if(X1 < 0)
 		X1 = W;
@@ -616,7 +642,10 @@ agentfuzz(seed: int, done: chan of int)
 			continue;
 		}
 		d := X+"/"+w.id;
-		case rand->rand(27) {
+		nc := 27;
+		if(hostile != nil)
+			nc = 32;
+		case rand->rand(nc) {
 		0 or 1 or 2 =>
 			xwrite(d+"/body", randtext(1+rand->rand(5)));
 		3 =>
@@ -684,6 +713,29 @@ agentfuzz(seed: int, done: chan of int)
 			plumb(words[rand->rand(len words)]);
 		26 =>
 			xwrite(d+"/ctl", (array[] of {"mark", "nomark", "menu", "nomenu", "cleartag", "dump echo hi", "dumpdir /tmp"})[rand->rand(7)]);
+		27 =>
+			# a file that misbehaves opened in a window of its own
+			if((id := newwin()) != nil){
+				xwrite(X+"/"+id+"/ctl", "name "+hostile[rand->rand(len hostile)]);
+				xwrite(X+"/"+id+"/ctl", "get");
+			}
+		28 =>
+			# ... and Put to: a new window's text written to one
+			if((id := newwin()) != nil){
+				xwrite(X+"/"+id+"/body", randtext(2));
+				xwrite(X+"/"+id+"/ctl", "name "+hostile[rand->rand(len hostile)]);
+				xwrite(X+"/"+id+"/ctl", "put");
+			}
+		29 =>
+			# ... read into a window, or a window written to one
+			c := (array[] of {"r ", "w ", "e ", "1r ", ",w "})[rand->rand(5)];
+			xwrite(d+"/edit", c+hostile[rand->rand(len hostile)]);
+		30 =>
+			# ... plumbed, as from another program
+			plumb(hostile[rand->rand(len hostile)]);
+		31 =>
+			# ... looked at from a window's tag
+			xwrite(d+"/tag", " "+hostile[rand->rand(len hostile)]);
 		}
 		sys->sleep(rand->rand(60));
 	}

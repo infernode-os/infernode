@@ -548,6 +548,32 @@ and `date` the phone's. Run within 15 s of the source, `timesync` said
 `no fix with a time yet` and set nothing, as it should: `-p` samples
 again until a fix comes, the form for a board that boots with no clock.
 
+Exercise 6, a pin of the board's driven from the phone (the Pi 4's
+activity LED, BCM 42), on a kernel from master 7fe8621f7 (sha1
+b7f0a3eb, booted once by tryboot, then made `infernode8.img`), which
+has #1344: the pin's files are 0666, so what the phone may drive is
+what the board exports to it. On the Pi:
+
+```
+mkdir -p /tmp/pin/42
+bind /dev/gpio/42 /tmp/pin/42
+listen -k key 'tcp!*!17076' {export /tmp/pin} &
+```
+
+On the phone:
+
+```
+mount -k /lib/keyring/serve-llm 'tcp!pi!17076' /tmp/pipin
+echo 1 > /tmp/pipin/42/level
+```
+
+The LED on and off five times, the level read back each time as
+written. A write on the open file took 9.7 ms from the Galaxy and 3.8
+ms from the Mac (the LAN's ping 2.7 ms); `echo 1 >` the file, a walk,
+open, write and clunk with the shell's own work, 63 ms from the Galaxy
+(25 ms of it the same on a local file) and 24 ms from the Mac. The
+Galaxy's extra 6 ms a message is its wake latency, as its video showed.
+
 ### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
 
 - 1.1 durable `/usr`: the account in `Library/Application Support/InferNode/.infernode/usr`
@@ -591,12 +617,12 @@ again until a fix comes, the form for a board that boots with no clock.
 |-|-|-|-|
 | 1 hotspot, Zero 2 W | | | |
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | | |
-| 3 connect to first frame | | | |
+| 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | | | |
 | 3 lock: session ended in | | | |
-| 4 uplink through cellular | | | |
-| 5 gpsfs sync / offset | | | |
-| 6 GPIO round trip | | | |
+| 4 uplink through cellular | | not done | the phone's /net shown over Wi-Fi; cellular needs the Pi on its hotspot |
+| 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
+| 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
 
 ## Sensors to confirm on each phone
 

@@ -948,11 +948,27 @@ hdmistatus(Ctlr *c, char *buf, char *e)
 		mode = (HDMI(c, sched) & Modehdmi)? "hdmi" : "dvi";
 		mai = HD(c, maictl);
 	}
-	return seprint(buf, e, "engine %s open %d mode %s rate %lud chans %lud bits %lud frames %d ahead %d played %lud underruns %lud hsm %lud pixel %lud from %s n %d cts %lud smp %#ux mai %#ux\n",
+	buf = seprint(buf, e, "engine %s open %d mode %s rate %lud chans %lud bits %lud frames %d ahead %d played %lud underruns %lud hsm %lud pixel %lud from %s n %d cts %lud smp %#ux mai %#ux\n",
 		c->running? "running" : "idle", c->open, mode,
 		c->av.out.rate, c->av.out.chan, c->av.out.bits,
 		c->frames, c->rg.ahead, c->played, c->underruns,
 		c->hsm, c->pixel, c->pixfrom, c->n, c->cts, c->smp, mai);
+	/* the registers as they stand, for comparing with what prepare wrote */
+	if(c->running){
+		Port *p;
+		uintptr pk;
+
+		p = c->p;
+		pk = p->ram + Packetstride * (Audioinfo - 0x80);
+		buf = seprint(buf, e, "regs sched %#ux crp %#ux cts %#ux %#ux packet %#ux ramcfg %#ux ramstatus %#ux maiconfig %#ux chanmap %#ux fmt %#ux thr %#ux smp %#ux",
+			HDMI(c, sched), HDMI(c, crpcfg), HDMI(c, cts0), HDMI(c, cts1), HDMI(c, audiopacket),
+			HDMI(c, ramcfg), HDMI(c, ramstatus), HDMI(c, maiconfig), HDMI(c, chanmap),
+			HD(c, maifmt), HD(c, maithr), HD(c, maismp));
+		if(p->vc5)
+			buf = seprint(buf, e, " dvp %#ux phypd %#ux", REG(DVPREGS, Dvpmisc), REG(p->phy, Phypowerdown));
+		buf = seprint(buf, e, " infoframe %#ux %#ux %#ux %#ux\n", REG(pk, 0), REG(pk, 4), REG(pk, 8), REG(pk, 12));
+	}
+	return buf;
 }
 
 /*

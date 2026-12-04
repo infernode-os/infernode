@@ -7,7 +7,7 @@ card at 19 MB/s, Ethernet at 1000, 100 and 10 Mbit/s, USB through RP1,
 real MSI-X, Wi-Fi with WPA2, Bluetooth pairing, L2CAP and LE scan, GPIO with
 edges, I2C, SPI, PWM, the real-time clock, the fan, an NVMe drive on the
 external PCIe connector, a Camera Module 3 on either camera connector,
-the desktop on either HDMI port, and sound out of HDMI0.
+the desktop and sound on either HDMI port.
 [INVENTORY.md](INVENTORY.md) says what each of those means, and what
 "proved" was on each.
 
@@ -15,8 +15,7 @@ No emulator models a Pi 5: QEMU master has no `raspi5`. So this port goes
 the other way from the Pi 4's: the board first, and each step asks the
 hardware instead of assuming.
 
-Not done or not proved: two screens at once; sound out of HDMI1 (built,
-not yet heard); DSI. The D0 stepping (2GB boards and later) has its own pin
+Not done or not proved: two screens at once; DSI. The D0 stepping (2GB boards and later) has its own pin
 tables in `radio.c`, and has not run on a D0 chip.
 
 ## What is here

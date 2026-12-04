@@ -428,6 +428,37 @@ half is not (`RAMLIMIT`). **Displays**: [below](#displays); the short
 version is that with the 7" panel attached a monitor belongs on HDMI0,
 the socket beside the USB-C.
 
+### Sound on a Pi 4: the jack and HDMI, by ear
+
+A Pi 4 has three outputs, each a device of its own (audio(3), #1216):
+`#A` the 3.5 mm jack, `#A1` HDMI0 (the socket beside the USB-C) and
+`#A2` HDMI1. Which one is `/dev/audio` is the profile's choice. Each
+`audiostat` has the jack's line; an HDMI port's adds the mode the
+firmware drives the sink in, its clocks (`hsm` is the DVP's 108 MHz,
+`pixel` read back from the HDMI PHY, `from phy`), N, CTS, and a second
+line of its registers as they stand.
+
+**Heard on a board**, a Pi 4B rev 1.5 with the 7" panel attached and an
+HDMI monitor with its own speakers, 2026-12-04, the kernel of
+`feat/hdmi-audio` by tryboot. Clips were streamed from the Jetson into
+`listen -A 'tcp!*!PORT' {cat > '#A1/audio'}`:
+
+| test | how | result |
+|-|-|-|
+| HDMI0 tones | `tone -d '#A1/audio' -s 20 both`, then `left 440` and `right 660` | heard, continuous; each ends with the click of a sine stopped dead, which is tone(1)'s |
+| HDMI0 edges | a clip of two tones, the first faded out, the second cut | the fade clean, the cut a click, nothing after it |
+| HDMI0 music and speech | Musopen's studio recordings (Borodin, String Quartet No. 2, III; Grieg, *Morning Mood*: noise floors -96 and -61 dBFS), a Spoken Wikipedia reading | clean, no hiss of its own; loud passages distorted by the monitor's speakers, less with its volume down |
+| HDMI0 at 48 kHz | `echo 'rate 48000' > '#A1/audioctl'`, then a 48 kHz recording | the right pitch; `n 6144 cts 65000`, MAI_SMP 108 MHz / 2250 |
+| HDMI0, long | 10 minutes over the network | 618 s for 600 s of sound, no underruns |
+| the jack | headphones: `tone -d '#A/audio' left`, `right` | each ear right, clean |
+| the jack's fixes | the two-tone clip; a stream sent in 1001-byte pieces (never a whole frame); `tone -r 48000` | nothing after a sound ends; the stream plays through (it stopped at the first cut frame); 48 kHz taken (the jack refused `rate 48000` alone) |
+| both at once | 440 Hz on the jack and 660 Hz on HDMI0 together | both heard |
+| **HDMI1** | the monitor moved to HDMI1, restarted | **nothing heard.** `#A2` opens, `mode hdmi`, the samples taken at 44.1 kHz and the registers as on HDMI0, but the firmware does not really drive this monitor: a blue screen with no console, and dark with `ignore_lcd=1`. Not yet heard with the panel unplugged, which is the test that says whether this is the firmware's or this tree's |
+
+`audiohdmi.c` takes the same sequence on both generations; a port's
+table entry says where its registers are, its DREQ (HDMI0 10, HDMI1 17)
+and DMA channel (4 and 6; the jack has 5), and how its clocks are found.
+
 ### And on a Raspberry Pi Zero 2 W
 
 The Zero 2 W (`rpizero2w`) is a BCM2837 with 512 MB, so it takes the
@@ -444,8 +475,9 @@ beside Raspberry Pi OS on its card:
 | the camera | a Camera Module 2 (NoIR): `init: camera: /mnt/video 410 308 i420 30`, `camsrv` status `sensor=imx219`, 30 frames a second |
 | HDMI audio | `#A` is HDMI (the board has no jack: GPIO 40 and 41 are its camera's enable and its radio's power). `tone -d '#A/audio' left`, `right`, `both`, `sweep` heard from a TV's speakers; `#A/audiostat` says `mode hdmi`, `hsm 163682866`, the pixel clock, and no underruns |
 
-HDMI audio is audio(3)'s `#A` on a Zero 2 W and `#A1` beside the jack
-on a 3B+ (#1216). The firmware chooses the video mode and whether the
+HDMI audio is audio(3)'s `#A` on a Zero 2 W, `#A1` beside the jack on a
+3B+ (not yet heard: the 3B+ was off the bench), and `#A1` and `#A2` on a
+Pi 4 ([above](#sound-on-a-pi-4-the-jack-and-hdmi-by-ear)) (#1216). The firmware chooses the video mode and whether the
 sink is HDMI or DVI; a DVI sink has no sound, and `hdmi_drive=2` in
 `config.txt` forces HDMI.
 
@@ -763,7 +795,7 @@ Inferno; `groff -man -Tutf8 man/3/gpio` on the host.)
 | `#seia` | `/dev` | `eiaU0 eiaU0ctl eiaU0status`, `eiaU1…`: USB serial adapters, served by `usbserial`. Bound at boot, empty until one is plugged in. | both |
 | `#G` | `/dev/gpio/N/` | `ctl` (`function in\|out\|alt0-5`, `pull up\|down\|none`, `edge rising\|falling\|both\|none`), `level`, `event` (blocks for an edge; `<µs> <level>`) | Pi |
 | `#T` | `/dev` | `touch` — the DSI panel's raw buffer; `touch.dis` turns it into pointer events | Pi |
-| `#A` | `/dev` | `audio audioctl` — the 3.5 mm jack | Pi |
+| `#A` | `/dev` | `audio audioctl audiostat` — the 3.5 mm jack; HDMI is `#A1` (and `#A2`, HDMI1, on a Pi 4); on a Zero 2 W `#A` is HDMI | Pi |
 | `#V` | `/dev/unicam/` | `ctl` (`format W H`, `power on\|off`, `stream on\|off`; read for the state), `frame` (one raw frame an open): the camera receiver and nothing beyond it; on a Pi 5 also `port 0\|1` (the connector), and a read names the sensor's bus (`i2c i2cN`) | Pi 4, Pi 5, bcm2837 (run on the Zero 2 W) |
 | `#J` | `/dev` | `i2c0ctl`, `i2c0data`: the bus on the ribbon connectors (Pi 4, bcm2837); `i2cNctl`, `i2cNdata` for the header's i2c0 and i2c1 and the camera connectors' i2c4 and i2c6 (Pi 5) | Pi 4, Pi 5, bcm2837 (run on the Zero 2 W) |
 | `#X` | `/dev/vm` | `ctl`, and `N/run`, `N/status` for each Dis VM: `vm(3)` | both |
@@ -900,5 +932,5 @@ unless `BAREMETAL_QEMU_PATCHED=1` says otherwise.
 - **The tryboot firmware handshake and the watchdog's countdown** are
   things QEMU models neither of.
 - **USB storage and USB serial** (`diskusb` and `usbserial`, section 8) run only on xHCI machines (virt, Pi 4); a Pi 3 enumerates such a device and leaves it alone. **The Pi 4** (`os/bcm2711`) is built and booted under QEMU's `raspi4b` in CI; see [os/bcm2711/README.md](../os/bcm2711/README.md).
-- Not started: an audio or HDMI acceptance battery.
+- Audio and HDMI sound are checked by ear on a board, not automatically ([the Pi 4's](#sound-on-a-pi-4-the-jack-and-hdmi-by-ear)); the Pi 5 has no audio device yet.
 - On virt only: KVM untried. USB there is xHCI on the PCI bus and optional (`-device qemu-xhci`).

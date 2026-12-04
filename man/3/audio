@@ -204,7 +204,11 @@ is HDMI; the board has no jack.
 .TP
 Raspberry Pi 4
 .B #A
-is the jack. HDMI audio is not yet served.
+is the jack,
+.B #A1
+HDMI0 (the socket beside the USB-C) and
+.B #A2
+HDMI1.
 .PP
 HDMI plays 16-bit stereo at 32000, 44100 or 48000 Hz (of the rates
 a native kernel's
@@ -223,9 +227,15 @@ line has more after
 .RB ( hdmi
 or
 .BR dvi ),
-the state machine's and the pixel clocks in Hz
+the audio FIFO's clock and the pixel clock in Hz
 .RB ( hsm ,
 .BR pixel ),
+where the pixel clock was found
+.RB ( from :
+.B mbox
+the firmware,
+.B phy
+the HDMI PHY's PLL on a Pi 4),
 the
 .B n
 and
@@ -234,6 +244,9 @@ sent for the sink to make its audio clock from, and the audio FIFO's
 divider and control register
 .RB ( smp ,
 .BR mai ).
+While the port is running a second line,
+.BR regs ,
+gives its HDMI registers as they stand.
 .SH SOURCE
 .B /emu/port/devaudio*.c
 .br
@@ -246,6 +259,8 @@ divider and control register
 .B /os/bcm/audiohdmi.c
 .br
 .B /os/bcm2837/audioout.c
+.br
+.B /os/bcm2711/audioout.c
 .br
 .B /os/*/devaudio.c
 .br

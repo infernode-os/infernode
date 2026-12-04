@@ -382,10 +382,17 @@ audio_set_info(int fd, Audio_d *i, int d)
 	if(fd < 0)
 		return 0;
 
-	/* sample rate */
+	/*
+	 * Sample rate. OSS sets the nearest rate the device has and says
+	 * which in arg; taken without looking, a rate the device lacks
+	 * played at the wrong pitch. Refused instead (a percent either way
+	 * is what OSS calls the same rate).
+	 */
 	if(i->flags & AUDIO_RATE_FLAG){
 		arg = i->rate;
 		if(ioctl(fd, SNDCTL_DSP_SPEED, &arg) < 0)
+			return 0;
+		if(arg < i->rate - i->rate/100 || arg > i->rate + i->rate/100)
 			return 0;
 	}
 	

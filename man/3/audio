@@ -80,7 +80,8 @@ is
 .BR rate ,
 .I value
 represents the
-rate at which the data was recorded in Hz. The default is 22050.
+rate at which the data was recorded in Hz: 8000, 11025, 22050, 32000, 44100
+or 48000, of which each output plays those it can, refusing the rest. The default is 22050.
 If the
 .I source
 is
@@ -213,7 +214,7 @@ HDMI1.
 HDMI plays 16-bit stereo at 32000, 44100 or 48000 Hz
 (a native kernel's
 .B audioctl
-takes all three; the hosted emulator's stops at 44100) into the
+takes all three) into the
 mode the firmware set up. A sink the firmware
 drove as DVI carries no sound, and the open is refused saying so;
 .B hdmi_drive=2

@@ -523,6 +523,31 @@ over the phone's cellular network, which needs the Pi on the phone's
 hotspot (turning the phone's Wi-Fi off ends a session that runs over
 it).
 
+Exercise 5, the phone's clock for a board with none: the Pi 4 just
+booted, its clock at 1970. On the phone:
+
+```
+listen -v -k /lib/keyring/serve-llm 'tcp!*!17080' {export '#o'} &
+```
+
+On the Pi, in one shell (each of its console's shells has a name space
+of its own, and its root has no `/mnt/gps` to mount on):
+
+```
+mkdir -p /tmp/phone /tmp/gps
+mount -k key 'tcp!phone!17080' /tmp/phone
+gpsfs -m /tmp/gps
+echo source /tmp/phone/nmea > /tmp/gps/ctl
+cat /tmp/gps/time
+timesync /tmp/gps/time
+```
+
+`time=2026-12-04T13:56:00.28Z ... sync=yes` a few seconds after the
+source was set; `timesync: clock slow by 1796374113.217618 s: set`,
+and `date` the phone's. Run within 15 s of the source, `timesync` said
+`no fix with a time yet` and set nothing, as it should: `-p` samples
+again until a fix comes, the form for a board that boots with no clock.
+
 ### 2026-12-01, iPhone 17 Pro Max, dev build `os.infernode.ios` (team TJ448C32Q3) at e2fee3578
 
 - 1.1 durable `/usr`: the account in `Library/Application Support/InferNode/.infernode/usr`

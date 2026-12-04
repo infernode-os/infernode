@@ -50,6 +50,9 @@ init(nil: ref Draw->Context, args: list of string)
 	check("putonechar", "Put with a name one character long from a window with no name", putonechar);
 	check("redostale", "a change by a client with nomark set after an undo empties the redo list", redostale);
 	check("pipeshort", "a window's text changed while an Edit pipe command runs on it is kept", pipeshort);
+	check("streamget", "a file that never ends (a pipe, a theme's event file) opened", streamget);
+	check("streamlook", "a file that never ends looked at (B3) from a window", streamlook);
+	check("streamfull", "a file that never ends holding a line before it is opened", streamfull);
 	if(failed)
 		raise "fail:tests failed";
 	sys->print("ALL PASS\n");
@@ -722,4 +725,167 @@ putonechar(): string
 	if(index(errs, "nil") >= 0)
 		return "the Put raised an exception: "+errs;
 	return nil;
+}
+
+# A file that never ends: the pipe xenith_race_test.sh binds at
+# /n/client before Xenith starts, Xenith reading data1 and this writing
+# data, held open so the pipe never hangs up. Its stat gives no size,
+# as a theme's event file's (a stream whose reads answer at the next
+# switch) does; Xenith read such a file to its end on its own thread,
+# and opening /lib/lucifer/theme/event froze it for good.
+PIPE: con "/n/client";
+
+# A line that arrives after the open is shown, and Del comes back and
+# takes the window's reader with it, so the pipe hangs up. With read,
+# the window's text is read and edited first: a client working on a
+# loading window has the rest of its file read in first, and a file
+# that never ends has none, so what came is kept and the load ends.
+streamwin(w: string, wfd: ref Sys->FD, read: int): string
+{
+	if(sys->fprint(wfd, "first line\n") < 0)
+		return sys->sprint("write %s/data: %r", PIPE);
+	sys->sleep(1000);
+	if(!alive())
+		return "Xenith stopped answering with the file open";
+	if(read){
+		body := readall(w+"/body");
+		if(index(body, "first line") < 0)
+			return sys->sprint("the line written is not in the window: %q", body);
+		if((e := put(w+"/edit", "$a/END/")) != nil)
+			return e;
+		body = readall(w+"/body");
+		if(index(body, "first line\nEND") < 0)
+			return sys->sprint("the edit did not reach the window: %q", body);
+	}
+	put(w+"/ctl", "clean\n");
+	if((e := deltag(w)) != nil)
+		return e;
+	sys->sleep(500);
+	if(!alive())
+		return "Xenith stopped answering after Del";
+	if(pipewrite(wfd, "after\n") >= 0)
+		return "the window's reader still holds the pipe after Del";
+	return nil;
+}
+
+pipeopen(): (ref Sys->FD, string)
+{
+	wfd := sys->open(PIPE+"/data", Sys->OWRITE);
+	if(wfd == nil)
+		return (nil, sys->sprint("open %s/data: %r (not bound by the test?)", PIPE));
+	return (wfd, nil);
+}
+
+streamget(): string
+{
+	(wfd, e) := pipeopen();
+	if(e != nil)
+		return e;
+	w := newwin(PIPE+"/data1");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	if((e = put(w+"/ctl", "get\n")) != nil)
+		return e;
+	return streamwin(w, wfd, 1);
+}
+
+# the user's way: B3 on the name in another window
+streamlook(): string
+{
+	(wfd, e) := pipeopen();
+	if(e != nil)
+		return e;
+	w := newwin("/tmp/xrace-look");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	name := PIPE+"/data1";
+	put(w+"/body", name+"\n");
+	efd := sys->open(w+"/event", Sys->ORDWR);
+	if(efd == nil)
+		return sys->sprint("event: %r");
+	sys->fprint(efd, "ML%d %d\n", 0, len name);	# L: a look in the body
+	efd = nil;
+	sys->sleep(500);
+	put(w+"/ctl", "clean\n");
+	put(w+"/ctl", "delete\n");
+	if(!alive())
+		return "Xenith stopped answering after the look";
+	id := winid(name);
+	if(id == nil)
+		return "the look opened no window on "+name;
+	return streamwin(X+"/"+id, wfd, 0);
+}
+
+# a pipe holding a line has a size, the line's: read past it, it waits
+streamfull(): string
+{
+	(wfd, e) := pipeopen();
+	if(e != nil)
+		return e;
+	sys->fprint(wfd, "already\n");
+	w := newwin(PIPE+"/data1");
+	if(w == nil)
+		return sys->sprint("no window: %r");
+	if((e = put(w+"/ctl", "get\n")) != nil)
+		return e;
+	sys->sleep(500);
+	if(!alive())
+		return "Xenith stopped answering with the file open";
+	if(index(readall(w+"/body"), "already") < 0)
+		return "the line held is not in the window";
+	put(w+"/ctl", "clean\n");
+	if((e = deltag(w)) != nil)
+		return e;
+	sys->sleep(500);
+	if(!alive())
+		return "Xenith stopped answering after Del";
+	return nil;
+}
+
+# the id of the window whose tag starts with name, or nil
+winid(name: string): string
+{
+	for(l := lines(readall(X+"/index")); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " \t");
+		if(n >= 6){
+			id := hd f;
+			for(i := 0; i < 5; i++)
+				f = tl f;
+			if(hd f == name)
+				return id;
+		}
+	}
+	return nil;
+}
+
+lines(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, "\n");
+	return l;
+}
+
+# Del run from the window's tag, as its user would: a window the user
+# opened (by a look) is not a client's to delete through ctl
+deltag(w: string): string
+{
+	tag := readall(w+"/tag");
+	q := index(tag, "Del");
+	if(q < 0)
+		return "no Del in the tag: "+tag;
+	efd := sys->open(w+"/event", Sys->ORDWR);
+	if(efd == nil)
+		return sys->sprint("event: %r");
+	sys->fprint(efd, "Mx%d %d\n", q, q+3);	# x: the tag
+	return nil;
+}
+
+# a write to a pipe its reader has left raises "write on closed pipe"
+pipewrite(fd: ref Sys->FD, s: string): int
+{
+	{
+		return sys->fprint(fd, "%s", s);
+	}exception{
+	"*" =>
+		return -1;
+	}
 }

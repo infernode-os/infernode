@@ -62,8 +62,25 @@ asyncloadtext(path: string, q0: int, winid: int): ref AsyncOp
 	return op;
 }
 
+asyncloadstream(fd: ref Sys->FD, path: string, q0: int, winid: int): ref AsyncOp
+{
+	op := ref AsyncOp;
+	op.opid = nextopid++;
+	op.ctl = chan[1] of int;
+	op.path = path;
+	op.active = 1;
+	op.winid = winid;
+	op.q0 = q0;
+	op.stream = 1;
+	op.fd = fd;
+
+	spawn texttask(op, path, q0, winid);
+	return op;
+}
+
 texttask(op: ref AsyncOp, path: string, q0: int, winid: int)
 {
+	op.pid = sys->pctl(0, nil);
 	# Check for cancellation before starting
 	alt {
 		<-op.ctl =>
@@ -72,7 +89,9 @@ texttask(op: ref AsyncOp, path: string, q0: int, winid: int)
 		* => ;
 	}
 
-	fd := sys->open(path, Sys->OREAD);
+	fd := op.fd;
+	if(fd == nil)
+		fd = sys->open(path, Sys->OREAD);
 	if(fd == nil) {
 		# Non-blocking send - if cancelled, just exit
 		alt {
@@ -174,6 +193,15 @@ asynccancel(op: ref AsyncOp)
 		alt {
 			op.ctl <-= 1 => ;
 			* => ;
+		}
+		# a text load waits in its read for as long as the file takes:
+		# a stream's next read may never come (a theme's event file
+		# answers at the next switch), and a reader left there holds
+		# the file open
+		if(op.pid > 0){
+			fd := sys->open(sys->sprint("#p/%d/ctl", op.pid), Sys->OWRITE);
+			if(fd != nil)
+				sys->fprint(fd, "kill");
 		}
 	}
 }

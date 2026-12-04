@@ -472,12 +472,15 @@ strfree(s : ref Astring)
 	s = nil;
 }
 
+# whether s names a file: by its stat, as Acme's access(AEXIST), not by
+# opening it. An open does what the file does when opened: a pipe
+# opened and closed has hung up, and a device may start (a camera, a
+# location service) or a server dial; a look at the name of one did it
 access(s : string) : int
 {
-	fd := sys->open(s, 0);
-	if (fd == nil)
+	(ok, nil) := sys->stat(s);
+	if (ok < 0)
 		return -1;
-	fd = nil;
 	return 0;
 }
 

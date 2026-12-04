@@ -410,16 +410,27 @@ Text.loadx(t : self ref Text, q0 : int, file : string, setqid : int) : int
 
 			t.w.isdir = FALSE;
 			t.w.filemenu = TRUE;
-			# Use async loading for files > 10KB
-			if(int d.length > 10*1024) {
-				fd = nil;  # Close fd, async will reopen
+			# Loaded in the background: a file over 10K, and one whose
+			# stat does not say how long it is (a device's file, a
+			# server's stream, a pipe), which may never end: a theme's
+			# event file answers its next read at the next switch, and
+			# read here to its end it froze Xenith for good
+			stream := d.length == big 0 || d.dtype == '|';
+			if(int d.length > 10*1024 || stream) {
+				afd := fd;
+				fd = nil;
+				if(!stream)
+					afd = nil;  # Close fd, async will reopen
 				if(setqid){
 					t.file.dev = d.dev;
 					t.file.mtime = d.mtime;
 					t.file.qidpath = d.qid.path;
 				}
 				t.file.unread = 1;  # Mark as still loading
-				t.w.asyncload = asyncio->asyncloadtext(file, q0, t.w.id);
+				if(stream)
+					t.w.asyncload = asyncio->asyncloadstream(afd, file, q0, t.w.id);
+				else
+					t.w.asyncload = asyncio->asyncloadtext(file, q0, t.w.id);
 				return 0;  # Async loading started
 			}
 			tmp = t.file.loadx(q0, fd);
@@ -1239,8 +1250,11 @@ loadrest(f : ref File)
 	op := w.asyncload;
 	w.asyncload = nil;
 	asyncio->asynccancel(op);
-	fd := sys->open(op.path, Sys->OREAD);
-	if(fd == nil)
+	if(op.stream){
+		# on the file the load read: a stream's place is its own
+		streamrest(f, op, op.fd);
+		op.fd = nil;
+	}else if((fd := sys->open(op.path, Sys->OREAD)) == nil)
 		warning(nil, sys->sprint("%s: the rest not read: %r\n", op.path));
 	else{
 		sys->seek(fd, big op.nbytes, Sys->SEEKSTART);
@@ -1253,6 +1267,72 @@ loadrest(f : ref File)
 		f.text[i].fill();
 		scrdraw(f.text[i]);
 	}
+}
+
+# The rest of a file that may never end (Text.loadx's stream), read by
+# a proc of its own for Streamwait at most: whatever has not come by
+# then (a read still waiting, a file that never stops giving) is taken
+# as no more to come, and the proc killed, rather than holding Xenith
+# for ever. What it read is put in,
+# and the load is over: the window holds what came, as text like any
+# other (a client working on it wants all of it, and there is no all).
+Streamwait: con 1000;
+
+streamrest(f: ref File, op: ref Asyncio->AsyncOp, fd: ref Sys->FD)
+{
+	if(fd == nil)
+		return;
+	c := chan[1] of (int, array of byte);
+	spawn streamread(fd, c);
+	(pid, nil) := <-c;
+	data := array[0] of byte;
+	t := chan[1] of int;
+	spawn streamtimer(t);
+	for(;;){
+		alt{
+		(n, b) := <-c =>
+			if(n <= 0){
+				pid = 0;
+				break;
+			}
+			nd := array[len data + n] of byte;
+			nd[0:] = data;
+			nd[len data:] = b[0:n];
+			data = nd;
+			continue;
+		<-t =>
+			;
+		}
+		break;
+	}
+	if(pid > 0){
+		kfd := sys->open(sys->sprint("#p/%d/ctl", pid), Sys->OWRITE);
+		if(kfd != nil)
+			sys->fprint(kfd, "kill");
+	}
+	nb := sys->utfbytes(data, len data);
+	if(nb > 0){
+		s := string data[0:nb];
+		f.buf.insert(op.q0+op.nrunes, s, len s);
+	}
+}
+
+streamread(fd: ref Sys->FD, c: chan of (int, array of byte))
+{
+	c <-= (sys->pctl(0, nil), nil);
+	for(;;){
+		b := array[Dat->Maxblock] of byte;
+		n := sys->read(fd, b, len b);
+		c <-= (n, b);
+		if(n <= 0)
+			return;
+	}
+}
+
+streamtimer(t: chan of int)
+{
+	sys->sleep(Streamwait);
+	t <-= 1;
 }
 
 # Typing not yet in the file put there before the file is changed: it

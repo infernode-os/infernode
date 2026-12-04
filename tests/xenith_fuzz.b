@@ -309,13 +309,13 @@ settle(secs: int): int
 			sys->print("fuzz: STUCK: the windows still change %d s after the input stopped:\n", secs+30);
 			(nil, a) := sys->tokenize(last, "\n");
 			(nil, b) := sys->tokenize(xread(X+"/index"), "\n");
-			for(; b != nil; b = tl b){
-				for(o := a; o != nil; o = tl o)
-					if(hd o == hd b)
-						break;
-				if(o == nil)
-					sys->print("fuzz:\t%s\n", hd b);
-			}
+			for(l := b; l != nil; l = tl l)
+				if(!inlist(hd l, a))
+					sys->print("fuzz:\tnow\t%s\n", hd l);
+			for(l = a; l != nil; l = tl l)
+				if(!inlist(hd l, b))
+					sys->print("fuzz:\tbefore\t%s\n", hd l);
+			sys->print("fuzz:\t%d windows before, %d now\n", len a, len b);
 			return 0;
 		}
 	}
@@ -916,4 +916,12 @@ tail(s: string, n: int): string
 	if(len s <= n)
 		return s;
 	return s[len s - n:];
+}
+
+inlist(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
 }

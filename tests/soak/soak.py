@@ -1066,10 +1066,25 @@ class Run:
 
     def holdhost(self, name, cmd):
         """a board command held on its own console session for the run"""
+        #
+        # One instance a load, whatever happens to its session. A held
+        # command's loops run in the background and outlive the session:
+        # on 2026-12-04 03:13 every held session of a Zero's run dropped at
+        # once, each was held again, and from then on the board ran every
+        # held load twice -- 75 more processes, the video load at 1.5 fps
+        # and 1274 failures, vmstress, fs and net starved, for 13 hours.
+        # So each instance runs in a process group of its own, recorded on
+        # the board, and the next one first kills every process of the
+        # group the last recorded, by pid: the run's own processes only.
+        #
+        prologue = ("mkdir -p /tmp/soak/held; "
+                    "for(k in `{cat /tmp/soak/held/%s >[2] /dev/null}) "
+                    "{for(p in `{ps | awk '$2 == '^$k^' {print $1}'}) {echo kill > /prog/$p/ctl >[2] /dev/null}}; "
+                    "pctl newpgrp; echo ${pid} > /tmp/soak/held/%s; " % (name, name))
         def keep():
             while not self.stop.is_set():
                 try:
-                    c = self.cons.hold('load std; ' + cmd)
+                    c = self.cons.hold('load std; ' + prologue + cmd)
                     self.log('%s: held' % name)
                     c.settimeout(60)
                     # what the session prints (a loop's shell error among it) is kept

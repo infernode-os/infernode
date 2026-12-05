@@ -202,6 +202,20 @@ static float touch_scroll_accum_y = 0.0f;
 static int touch_in_multi_gesture = 0;
 
 /*
+ * A two-finger tap is button 2 (a click), which a touch screen had no
+ * way to give: both fingers down and up within Tap2ms, moving no more
+ * than a long press's slop, no third finger.  The first finger's touch
+ * has already gone out as a button-1 click by then (SDL's mouse events
+ * come from it); button 2 follows where it was.  AssistiveTouch can map
+ * a mouse's middle button to this gesture on an iPhone, which gives an
+ * app no mouse of its own.
+ */
+enum { Tap2ms = 350 };
+static int tap2_armed;
+static Uint64 tap2_t0;
+static float tap2_travel;
+
+/*
  * Alt (Option on macOS) tapped alone is the compose key: its release sends
  * Latin, and devcons composes the next keys (latin1.h).  Only alone: on
  * macOS Option is how Option-Shift-hyphen types an em dash, and Option-click
@@ -1881,7 +1895,11 @@ sdl3_mainloop(void)
 					touch_scroll_accum_x = 0.0f;
 					touch_scroll_accum_y = 0.0f;
 					touch_in_multi_gesture = 1;
-				}
+					tap2_armed = 1;
+					tap2_t0 = now;
+					tap2_travel = 0.0f;
+				} else if (touch_finger_count > 2)
+					tap2_armed = 0;
 				break;
 			}
 
@@ -1907,6 +1925,13 @@ sdl3_mainloop(void)
 					touch_lp_fired = 0;
 				}
 				touch_lp_armed = 0;
+				if (touch_finger_count == 0 && tap2_armed) {
+					tap2_armed = 0;
+					if (now - tap2_t0 <= Tap2ms) {
+						mousetrack(2, mouse_x, mouse_y, 0);
+						mousetrack(0, mouse_x, mouse_y, 0);
+					}
+				}
 				break;
 			}
 
@@ -1938,6 +1963,11 @@ sdl3_mainloop(void)
 				}
 				if (!touch_in_multi_gesture)
 					break;
+				if (tap2_armed) {
+					tap2_travel += (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+					if (tap2_travel > LONGPRESS_SLOP_PX)
+						tap2_armed = 0;
+				}
 				touch_scroll_accum_x += dx;
 				touch_scroll_accum_y += dy;
 				/*

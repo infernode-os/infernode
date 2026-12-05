@@ -204,13 +204,15 @@ static int touch_in_multi_gesture = 0;
 /*
  * A two-finger tap is button 2 (a click), which a touch screen had no
  * way to give: both fingers down and up within Tap2ms, moving no more
- * than a long press's slop, no third finger.  The first finger's touch
+ * than a long press's slop, no third finger.  Tap2ms is generous: a
+ * gesture AssistiveTouch replays for a mouse's button is held as it was
+ * recorded (three quarters of a second, measured on an iPhone).  The first finger's touch
  * has already gone out as a button-1 click by then (SDL's mouse events
  * come from it); button 2 follows where it was.  AssistiveTouch can map
  * a mouse's middle button to this gesture on an iPhone, which gives an
  * app no mouse of its own.
  */
-enum { Tap2ms = 350 };
+enum { Tap2ms = 1500 };
 static int tap2_armed;
 static Uint64 tap2_t0;
 static float tap2_travel;

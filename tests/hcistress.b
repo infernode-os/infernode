@@ -437,6 +437,7 @@ fuzz(secs: int)
 	spawn fzopen(end, done);
 	rc := chan of int;
 	spawn fzread(c.fd, rc);
+	rpid := <-rc;
 	for(i := 0; i < 5; i++){
 		(who, ok, bad) := <-done;
 		say(sys->sprint("fuzz %s: %d ok, %d unexpected", who, ok, bad));
@@ -444,6 +445,7 @@ fuzz(secs: int)
 	say("fuzz: reader saw " + summary(hcistatus()));
 	# the controller still answers, after a reset of the line
 	ctl("reset");
+	kill(rpid);
 	c.fd = nil;
 	sys->sleep(500);
 	(c, e) = openc();
@@ -463,8 +465,9 @@ fuzz(secs: int)
 		raise "fail:fuzz";
 }
 
-fzread(fd: ref Sys->FD, nil: chan of int)
+fzread(fd: ref Sys->FD, pidc: chan of int)
 {
+	pidc <-= sys->pctl(0, nil);
 	buf := array[65540] of byte;
 	for(;;){
 		n := sys->read(fd, buf, len buf);

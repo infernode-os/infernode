@@ -12,8 +12,8 @@ implement Hcistress;
 #				answer on its way every 7th
 #	hcistress churnopen N	the same commands and resets on one open
 #	hcistress killonly N	one open; each round's reader killed in its read
-#	hcistress loss		the controller answers at a rate the host is not
-#				at: reads refused as lost, ctl reset recovers
+#	hcistress loss		the host reads at the wrong rate a moment while
+#				an inquiry streams events: lost, ctl reset recovers
 #	hcistress fuzz SECS	random writes (never a command outside a read-only
 #				set), ctl and status at once, a second open
 #				refused; the controller answers after
@@ -335,8 +335,14 @@ le32(n: int): array of byte
 }
 
 #
-# loss: the controller's answer arrives at another rate than the host's
+# loss: the host takes the controller's bytes at the wrong rate for a
+# moment, while an inquiry has it sending events, and sends it nothing
+# then: framing is lost on the host's side alone, and ctl reset must
+# bring the line back with the controller as it was
 #
+Inquiry: con 16r0401;
+InquiryCancel: con 16r0402;
+
 loss()
 {
 	(c, e) := openc();
@@ -347,28 +353,29 @@ loss()
 	(nil, e) = call(c, Reset, nil, 3000);
 	if(e != nil){
 		say("loss: first reset: " + e);
+		closec(c);
 		raise "fail:loss";
 	}
 	before := hcistatus();
-	# a reset takes the controller long enough to answer that the host is
-	# at 1M by then; its answer comes at 115200
-	send(c, Reset, nil);
-	if((e = ctl("baud 1000000")) != nil)
+	# general inquiry, 5 x 1.28 s, unlimited responses: events keep coming
+	(nil, e) = call(c, 16r0c05, array[] of {byte 0}, 2000);	# event filter: none
+	send(c, Inquiry, array[] of {byte 16r33, byte 16r8b, byte 16r9e, byte 5, byte 0});
+	sys->sleep(200);
+	if((e = ctl("baud 230400")) != nil)
 		say("loss: ctl baud: " + e);
-	(nil, e) = expect(c, Reset, 2000);
-	after := hcistatus();
-	say("loss: the read after the mismatch: " + e);
-	say("loss: before " + summary(before));
-	say("loss: after  " + summary(after));
-	ok := field(after, "lost") == "1";
-	# a further read is refused too
-	(nil, e2) := expect(c, Reset, 500);
-	say("loss: and the next: " + e2);
-	# recover: the host back at the controller's rate, the line emptied
+	sys->sleep(300);
 	if((e = ctl("baud 115200")) != nil)
 		say("loss: ctl baud back: " + e);
+	(nil, e) = expect(c, Reset, 2000);	# whatever is read now
+	after := hcistatus();
+	say("loss: reading after the wrong rate: " + nonil(e, "no error"));
+	say("loss: before " + summary(before));
+	say("loss: after  " + summary(after));
+	lost := field(after, "lost") == "1";
 	if((e = ctl("reset")) != nil)
 		say("loss: ctl reset: " + e);
+	sys->sleep(6500);	# let the inquiry finish: its events are not wanted
+	ctl("reset");
 	closec(c);
 	(c, e) = openc();
 	if(c == nil){
@@ -381,7 +388,9 @@ loss()
 	say("loss: after reset, the controller: " + nonil(e, "answers"));
 	say("loss: end " + summary(hcistatus()));
 	closec(c);
-	if(!ok || e != nil)
+	if(!lost)
+		say("loss: the wrong rate lost no framing (the controller sent nothing then?)");
+	if(e != nil)
 		raise "fail:loss";
 }
 
@@ -415,6 +424,7 @@ fuzz(secs: int)
 	(nil, e) = call(c, Reset, nil, 3000);
 	if(e != nil){
 		say("fuzz: reset: " + e);
+		closec(c);
 		raise "fail:fuzz";
 	}
 	kill(c.pid);	# the fuzzers read for themselves

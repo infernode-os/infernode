@@ -145,6 +145,7 @@ cp "$ROOT/$T/home/.infernode/usr/inferno/lib/interface" "$ROOT/$T/kept" 2>/dev/n
 boot skip 'phase=which; skiplogon=1;'
 boot override 'phase=which; skiplogon=1; interface=Desktop;'
 boot phone 'phase=which; skiplogon=1; interface=Desktop; infmobile=1;'
+boot phonekbd 'phase=which; skiplogon=1; infmobile=1; echo kbd attach kb1 Test Keyboard > /dev/consctl;'
 boot oldname 'phase=which; skiplogon=1; interface=Lucia;'
 
 # a password, in a home where none was set
@@ -267,6 +268,7 @@ has pick '^R windows 2$'; check $? 'a file plumbed on the Desktop opens in a win
 has skip '^R started Assistant$'; check $? 'with $skiplogon the boot starts Assistant, whatever was chosen'
 has override '^R started Desktop$'; check $? '$interface starts the interface it names'
 has phone '^R started Desktop$'; check $? 'a phone ($infmobile) asked for the Desktop starts it (its keyboard and mouse attached, the phone the screen)'
+has phonekbd '^R started Assistant$'; check $? 'a phone with a keyboard attached and $skiplogon starts Assistant (the Desktop comes first in its offer; the iOS Simulator, the Mac'"'"'s keyboard attached, started it and CI waited for Lucifer)'
 has skip '^R osk no$'; check $? 'a hosted boot starts no keyboard on the screen ($osk unset: a hosted desktop has a keyboard)'
 has phone '^R osk yes$'; check $? 'a phone starts the keyboard on the screen'
 has setpw 'boot: logged in' && has setpw 'boot: interface Desktop' && [ "$(grep '^R key' "$ROOT/$T/setpw.log" | tr '\n' ' ')" = 'R key no R key yes ' ]
@@ -277,7 +279,7 @@ check $? 'the next boot, Assistant chosen, unlocks with the password and has the
 check $? 'a wrong password is refused (factotum empty while the screen waits), the right one after it taken'
 has oldname 'boot: interface Assistant' && has oldname '^R started Assistant$'
 check $? 'Lucia, the old name kept in a file or set in $interface, starts Assistant'
-for b in pick again skip override phone oldname shown touch setpw unlock retry; do
+for b in pick again skip override phone phonekbd oldname shown touch setpw unlock retry; do
 	if grep -q 'R timeout' "$ROOT/$T/$b.log"; then
 		echo "FAIL: the $b boot timed out: $(grep 'R timeout' "$ROOT/$T/$b.log")"
 		failed=1

@@ -892,6 +892,7 @@ dis/tests/ssl_record_test.dis
 dis/tests/styxservers_hostile_test.dis
 dis/tests/tcpwatch.dis
 dis/tests/osk_accuracy.dis
+dis/tests/hcistress.dis
 dis/tests/osk_fuzz.dis
 dis/tests/outlinefont_test.dis
 dis/tests/pathmanage_test.dis

@@ -1,9 +1,10 @@
 /*
- * /dev/eia0: the Bluetooth half of the radio, on the SoC's Broadcom
- * UART, a 16550 with its registers a word apart and a 96MHz clock
- * (Linux's bcm2712-rpi-5-b.dts). bt9p opens it by that name on every
- * board. On a Pi 3 or 4 the same job is ../bcm/uartpl011.c's, and this
- * has its name so that ../bcm/uart.c's table needs no change.
+ * The Bluetooth half of the radio, on the SoC's Broadcom UART, a 16550
+ * with its registers a word apart and a 96MHz clock (Linux's
+ * bcm2712-rpi-5-b.dts). It is #H's hci0 (devhci.c, #1330), not a
+ * serial port: it is not in #t's table (../bcm/uart.c names
+ * pl011physuart, which this board has none of: stubs.c), and the
+ * table below gives it to #H with BT_ON (radio.c) to switch it.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -14,8 +15,9 @@
 #include "board.h"
 #include "../port/error.h"
 #include "../port/uart.h"
+#include "../port/hci.h"
 
-extern PhysUart pl011physuart;
+extern PhysUart btphysuart;
 
 #define R(r)	(*(volatile u32int*)(uintptr)(0x107D50C000ULL + 4*(r)))
 
@@ -72,7 +74,7 @@ static Uart btuart = {
 	.bits	= 8,
 	.stop	= 1,
 	.parity	= 'n',
-	.phys	= &pl011physuart,
+	.phys	= &btphysuart,
 };
 
 static ulong nintr, nrx, ntx;
@@ -313,7 +315,7 @@ getc(Uart*)
 	return R(Rbr) & 0xFF;
 }
 
-PhysUart pl011physuart = {
+PhysUart btphysuart = {
 	.name		= "bcm7271",
 	.pnp		= pnp,
 	.enable		= enable,
@@ -332,4 +334,9 @@ PhysUart pl011physuart = {
 	.getc		= getc,
 	.putc		= putc,
 	.rxhold		= rxhold,
+};
+
+Hcitransport hcitransports[] = {
+	{ "hci0", &btphysuart, btpower },
+	{ nil },
 };

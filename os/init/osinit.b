@@ -1938,8 +1938,13 @@ btsetup()
 	(txt, found) := slurp(Btfile);
 	if(!found)
 		return;
-	if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
-		sys->print("init: bt: no serial ports (#t): %r\n");
+	# the radio's own device where the board has one (#H, #1330), its
+	# UART as a serial port where it has not yet
+	transport := "/dev/eia0";
+	if(sys->bind("#H", "/dev", Sys->MAFTER) >= 0 && sys->stat("/dev/hci0/data").t0 == 0)
+		transport = "/dev/hci0/data";
+	else if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
+		sys->print("init: bt: no radio (#H) and no serial ports (#t): %r\n");
 		return;
 	}
 	# the srv entry binds whether or not factotum has posted to it yet;
@@ -1953,7 +1958,7 @@ btsetup()
 		return;
 	}
 	{
-		bt->init(nil, "bt9p" :: "-t" :: "/dev/eia0" :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
+		bt->init(nil, "bt9p" :: "-t" :: transport :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
 	} exception e {
 	"fail:*" =>
 		sys->print("init: bt: bt9p: %s\n", e[5:]);

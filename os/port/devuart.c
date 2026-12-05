@@ -68,12 +68,28 @@ static void	uartclock(void);
 static void	uartflow(void*);
 
 /*
- *  enable/disable uart and add/remove to list of enabled uarts
+ *  enable/disable uart and add/remove to list of enabled uarts.
+ *  devhci.c (#H) uses them too, for a radio's UART that is not in #t:
+ *  the clock that moves staged input is linked at the first enable,
+ *  so it runs whichever device enabled a UART, and only once.
  */
-static Uart*
+Uart*
 uartenable(Uart *p)
 {
 	Uart **l;
+	static Lock clocklk;
+	static int clocked;
+
+	lock(&clocklk);
+	if(!clocked){
+		/*
+		 * at 115200 baud, the 1024 char buffer takes 56 ms to process,
+		 * processing it every 22 ms should be fine
+		 */
+		addclock0link(uartclock, 22);
+		clocked = 1;
+	}
+	unlock(&clocklk);
 
 	if(p->iq == nil){
 		if((p->iq = qopen(4*1024, 0, uartflow, p)) == nil)
@@ -129,7 +145,7 @@ uartenable(Uart *p)
 	return p;
 }
 
-static void
+void
 uartdisable(Uart *p)
 {
 	Uart **l;
@@ -233,14 +249,6 @@ uartreset(void)
 			}
 		}
 		p = p->next;
-	}
-
-	if(uartnuart){
-		/*
-		 * at 115200 baud, the 1024 char buffer takes 56 ms to process,
-		 * processing it every 22 ms should be fine
-		 */
-		addclock0link(uartclock, 22);
 	}
 }
 

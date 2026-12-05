@@ -49,6 +49,12 @@ grep -q '^R done' "$LOG" || { fail "the driver did not finish"; tail -20 "$LOG";
 [ "$(nlines echo hello)" = 1 ] && pass "a line sent, its output shown" ||
 	fail "echo: no line 'hello' in: $(body echo)"
 
+if [ "$(nlines backspace hello)" = 1 ] && [ "$(nlines backspace afterdel)" = 1 ]; then
+	pass "Backspace with nothing typed leaves the output and the prompt, and the next line runs"
+else
+	fail "backspace: the output or the command lost: $(body backspace | tail -4)"
+fi
+
 if [ "$(nlines eof catdone)" = 1 ] && body eof | grep -q '^abc'; then
 	pass "^D sends what is typed, and alone is end of file"
 else

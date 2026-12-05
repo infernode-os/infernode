@@ -298,12 +298,8 @@ typed(t: ref Tk->Toplevel, c: string)
 	EOT =>
 		cmd(t, ".ft.t insert insert "+c);
 		sendinput(t);
-	'\b' =>
-		cmd(t, ".ft.t tkTextDelIns -c");
-	BSL =>
-		cmd(t, ".ft.t tkTextDelIns -l");
-	BSW =>
-		cmd(t, ".ft.t tkTextDelIns -w");
+	'\b' or BSL or BSW =>
+		delinput(t, char);
 	ETX =>
 		cmd(t, ".ft.t delete outpoint end; .ft.t mark set insert end");
 		histpos = -1;
@@ -1003,6 +999,47 @@ paste(t: ref Tk->Toplevel)
 	}else{
 		cmd(t, ".ft.t insert insert '"+snarf);
 		cmd(t, ".ft.t tag add sel insert-"+string len snarf+"chars insert");
+	}
+}
+
+# Delete, delete-line and delete-word take back what was typed, not
+# what a program wrote: they stop at outpoint.  They deleted past it,
+# into the output and the prompt: a phone's Delete pressed once too often
+# cut an error message short, and the command typed after it, glued to
+# the output's line, was never sent.
+delinput(t: ref Tk->Toplevel, char: int)
+{
+	if(cmd(t, ".ft.t compare insert > outpoint") != "1"){
+		# at the output point nothing typed is left to take back;
+		# before it (a tap put the caret in the output) the text is
+		# the user's to change, as it was
+		if(cmd(t, ".ft.t compare insert < outpoint") == "1")
+			deltk(t, char);
+		return;
+	}
+	from := "";
+	case char {
+	BSL =>
+		from = "{insert linestart}";
+	BSW =>
+		from = "{insert -1c wordstart}";
+	}
+	if(from != "" && cmd(t, ".ft.t compare "+from+" < outpoint") == "1"){
+		cmd(t, ".ft.t delete outpoint insert");
+		return;
+	}
+	deltk(t, char);
+}
+
+deltk(t: ref Tk->Toplevel, char: int)
+{
+	case char {
+	'\b' =>
+		cmd(t, ".ft.t tkTextDelIns -c");
+	BSL =>
+		cmd(t, ".ft.t tkTextDelIns -l");
+	BSW =>
+		cmd(t, ".ft.t tkTextDelIns -w");
 	}
 }
 

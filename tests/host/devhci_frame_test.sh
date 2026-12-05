@@ -189,10 +189,16 @@ fresh(uchar *bytes, long n)
 	interruptat = -1;
 	duringread = NULL;
 	memset(&uart, 0, sizeof uart);
+	static uchar *pkt, *rbuf;	/* one of each for every case: LeakSanitizer */
+
+	if(pkt == NULL){
+		pkt = malloc(Maxpkt);
+		rbuf = malloc(Rbuf);
+	}
 	memset(&hci, 0, sizeof hci);
 	hci.u = &uart;
-	hci.pkt = malloc(Maxpkt);
-	hci.rbuf = malloc(Rbuf);
+	hci.pkt = pkt;
+	hci.rbuf = rbuf;
 	hci.gen = 1;
 	errlk = &hci.lk;
 }

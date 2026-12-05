@@ -226,19 +226,6 @@ static float tap2_x, tap2_y;	/* between the two fingers, window pixels */
  * them), and lifting them chooses.  Quicker, they are the click above.
  */
 static int tap2_held;
-/*
- * A mouse's middle button on an iPhone comes as a gesture AssistiveTouch
- * replays: two fingers landing in one event batch (a hand's do not), held
- * for as long as it was recorded, whatever the button does; iOS never
- * says when the button is let go.  For that, button 2 goes down as the
- * fingers land (the menu up on the down-click) and stays down when the
- * replay lifts; the next touch (the mouse's next click) moves the
- * pointer there and lets go, choosing what is there.  The touches' own
- * mouse events (SDL's) are left out meanwhile.
- */
-static int sticky2;		/* button 2 held for a replayed gesture */
-static int sticky2_end;		/* the touch that will let it go is down */
-static Uint64 first_down_ns;	/* when the first finger of a gesture landed */
 
 /*
  * Alt (Option on macOS) tapped alone is the compose key: its release sends
@@ -1843,8 +1830,6 @@ sdl3_mainloop(void)
 				break;
 
 			case SDL_EVENT_MOUSE_MOTION:
-				if ((sticky2 || sticky2_end) && event.motion.which == SDL_TOUCH_MOUSEID)
-					break;	/* a replayed gesture's, or its chooser's */
 				/* SDL event coords are in window logical points;
 				 * display_scale converts to pixels (1.0 on Android,
 				 * where logical == pixels). */
@@ -1854,8 +1839,6 @@ sdl3_mainloop(void)
 
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 			case SDL_EVENT_MOUSE_BUTTON_UP:
-				if ((sticky2 || sticky2_end) && event.button.which == SDL_TOUCH_MOUSEID)
-					break;
 				alt_alone = 0;
 				{
 					Uint32 mask = button_event_mask(event.button.button);
@@ -1908,19 +1891,6 @@ sdl3_mainloop(void)
 					touch_fingers[touch_finger_count].last_y = py;
 					touch_finger_count++;
 				}
-				if (touch_finger_count == 1)
-					first_down_ns = event.tfinger.timestamp;
-				if (touch_finger_count == 1 && sticky2) {
-					/* the click that chooses: there, with button 2 held, then let go */
-					window_to_texture_coords(px, py, &mouse_x, &mouse_y);
-					mousetrack(2, mouse_x, mouse_y, 0);
-					mousetrack(0, mouse_x, mouse_y, 0);
-					sdl_button_state = 0;
-					sticky2 = 0;
-					sticky2_end = 1;
-					touch_lp_armed = 0;
-					break;
-				}
 				if (touch_finger_count == 1) {
 					/* Arm a possible long-press for this single finger. */
 					touch_lp_armed = 1;
@@ -1952,15 +1922,6 @@ sdl3_mainloop(void)
 					tap2_travel = 0.0f;
 					tap2_x = (touch_fingers[0].last_x + touch_fingers[1].last_x) / 2;
 					tap2_y = (touch_fingers[0].last_y + touch_fingers[1].last_y) / 2;
-					if (event.tfinger.timestamp == first_down_ns) {
-						/* replayed: button 2 down now, held */
-						tap2_armed = 0;
-						sticky2 = 1;
-						window_to_texture_coords(tap2_x, tap2_y, &mouse_x, &mouse_y);
-						mousetrack(0, mouse_x, mouse_y, 0);
-						sdl_button_state = SDL_BUTTON_MMASK;
-						mousetrack(map_buttons(sdl_button_state), mouse_x, mouse_y, 0);
-					}
 				} else if (touch_finger_count > 2)
 					tap2_armed = 0;
 				break;
@@ -1988,8 +1949,6 @@ sdl3_mainloop(void)
 					touch_lp_fired = 0;
 				}
 				touch_lp_armed = 0;
-				if (sticky2_end && touch_finger_count == 0)
-					sticky2_end = 0;
 				if (tap2_held && touch_finger_count < 2) {
 					/* a finger lifted: button 2 up where the pointer is */
 					sdl_button_state &= ~SDL_BUTTON_MMASK;

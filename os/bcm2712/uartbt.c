@@ -40,6 +40,7 @@ enum
 
 	Iidmask	= 0xF,
 	Iidbusy	= 0x7,		/* an LCR write while the UART was busy */
+	Iidtimeout= 0xC,	/* received data sat in the FIFO unread */
 
 	Irx	= 1<<0,
 	Itx	= 1<<1,
@@ -81,7 +82,7 @@ static Uart btuart = {
 	.phys	= &btphysuart,
 };
 
-static ulong nintr, nrx, ntx, nbusy;
+static ulong nintr, nrx, ntx, nbusy, nbogus;
 
 static int	baud(Uart*, int);
 
@@ -157,13 +158,29 @@ static void
 interrupt(Ureg*, void *arg)
 {
 	Uart *uart;
-	u32int l;
+	u32int l, iir;
 
 	uart = arg;
 	nintr++;
-	if((R(Iir) & Iidmask) == Iidbusy){
+	iir = R(Iir) & Iidmask;
+	if(iir == Iidbusy){
 		(void)R(Usr);
 		nbusy++;
+	}else if(iir == Iidtimeout && (R(Lsr) & (Ldr|Bi)) == 0){
+		/*
+		 * A receive timeout with nothing to receive. This UART
+		 * (DesignWare) gets into it when its FIFO is reset as a
+		 * character arrives -- enable() does that, and #H's data
+		 * opened again just after a close with the controller's
+		 * answer on its way does it every few dozen times -- and
+		 * only a read of RBR ends it. Unread, the interrupt is
+		 * taken again at once for ever: a million a second, the
+		 * core that takes it never returns to its process, and the
+		 * Dis programs waiting on that process wait for good
+		 * (#1368). Linux's 8250_dw reads RBR for the same reason.
+		 */
+		(void)R(Rbr);
+		nbogus++;
 	}
 	for(;;){
 		l = R(Lsr);
@@ -321,11 +338,11 @@ status(Uart *uart, void *buf, long n, long offset)
 	snprint(p, READSTR,
 		"b%d c%d d%d e%d l%d m%d p%c r%d s%d\n"
 		"dev(%d) type(%d) framing(%d) overruns(%d) parity(%d) freq(%lud)\n"
-		"lsr(0x%ux) mcr(0x%ux) ier(0x%ux) intrs(%lud) rx(%lud) tx(%lud) busy(%lud)\n",
+		"lsr(0x%ux) mcr(0x%ux) ier(0x%ux) intrs(%lud) rx(%lud) tx(%lud) busy(%lud) bogus(%lud)\n",
 		uart->baud, uart->hup_dcd, uart->dsr, uart->hup_dsr,
 		uart->bits, uart->modem, uart->parity, uart->cts, uart->stop,
 		uart->dev, uart->type, uart->ferr, uart->oerr, uart->perr, uart->freq,
-		R(Lsr), R(Mcr), R(Ier), nintr, nrx, ntx, nbusy);
+		R(Lsr), R(Mcr), R(Ier), nintr, nrx, ntx, nbusy, nbogus);
 	n = readstr(offset, buf, n, p);
 	free(p);
 	return n;

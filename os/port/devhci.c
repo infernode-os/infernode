@@ -75,7 +75,8 @@ struct Hci
 	uchar*	pkt;
 	int	have;
 	int	rgen;		/* the reset the packet belongs to */
-	ulong	gen;		/* resets so far */
+	ulong	gen;		/* opens and resets so far */
+	ulong	nreset;		/* ctl's resets */
 	int	lost;		/* framing lost: reads refused until reset */
 	ulong	uerr;		/* the UART's error counts at the last reset */
 
@@ -128,21 +129,32 @@ uarterrs(Uart *u)
 	return u->ferr + u->oerr + u->perr + u->berr + u->serr;
 }
 
+/*
+ * At the first attach, not at reset: the arm64 kernels run no
+ * chandevreset() (os/arm64/main.c names each reset it needs), and a
+ * device most boards do not have is not named there.
+ */
 static void
-hcireset(void)
+hciinit(void)
 {
 	int i;
 	Hci *h;
 	Uart *u;
+	int n;
+	static QLock ql;
+	static int done;
 
-	for(nhci = 0; hcitransports[nhci].name != nil; nhci++)
-		;
-	if(nhci == 0)
+	qlock(&ql);
+	if(done){
+		qunlock(&ql);
 		return;
-	hcis = xalloc(nhci*sizeof(Hci));
+	}
+	for(n = 0; hcitransports[n].name != nil; n++)
+		;
+	hcis = malloc((n+1)*sizeof(Hci));
 	if(hcis == nil)
-		panic("hcireset: no memory");
-	for(i = 0; i < nhci; i++){
+		panic("hciinit: no memory");
+	for(i = 0; i < n; i++){
 		h = &hcis[i];
 		h->t = &hcitransports[i];
 		u = nil;
@@ -158,6 +170,9 @@ hcireset(void)
 		h->u = u;
 		h->poweron = h->t->power != nil;	/* the firmware leaves it on */
 	}
+	nhci = n;
+	done = 1;
+	qunlock(&ql);
 }
 
 static int
@@ -202,6 +217,7 @@ hcigen(Chan *c, char*, Dirtab*, int, int s, Dir *dp)
 static Chan*
 hciattach(char *spec)
 {
+	hciinit();
 	return devattach('H', spec);
 }
 
@@ -374,7 +390,7 @@ hcistatus(Hci *h, void *buf, long n, vlong off)
 	p = seprint(p, e, "overrun %d\n", u->oerr);
 	p = seprint(p, e, "dropped %d\n", u->berr + u->serr);
 	p = seprint(p, e, "held %lud\n", u->nhold);
-	seprint(p, e, "resets %lud\n", h->gen);
+	seprint(p, e, "resets %lud\n", h->nreset);
 	n = readstr(off, buf, n, s);
 	free(s);
 	return n;
@@ -482,6 +498,7 @@ hcictl(Hci *h, char *cmd)
 		h->uerr = uarterrs(u);
 		h->lost = 0;
 		h->gen++;
+		h->nreset++;
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "power") == 0){
 		if(h->t->power == nil)
 			error(Enopower);
@@ -550,7 +567,7 @@ Dev hcidevtab = {
 	'H',
 	"hci",
 
-	hcireset,
+	devreset,
 	devinit,
 	devshutdown,
 	hciattach,

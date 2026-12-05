@@ -181,23 +181,6 @@ btpins(void)
 	microdelay(100000);
 }
 
-/*
- * BT_ON, for #H's ctl "power" and "reset" (devhci.c). Off, the
- * controller forgets everything, its firmware patch and rate too.
- */
-void
-btpower(int on)
-{
-	btpins();
-	if(on)
-		GIO(Giodata) |= (u32int)(1<<Wlon+1);
-	else
-		GIO(Giodata) &= ~(u32int)(1<<Wlon+1);
-	coherence();
-	if(on)
-		microdelay(100000);
-}
-
 void
 radiopower(int on)
 {

@@ -4,7 +4,7 @@
  * bcm2712-rpi-5-b.dts). It is #H's hci0 (devhci.c, #1330), not a
  * serial port: it is not in #t's table (../bcm/uart.c names
  * pl011physuart, which this board has none of: stubs.c), and the
- * table below gives it to #H with BT_ON (radio.c) to switch it.
+ * table below gives it to #H.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -336,7 +336,15 @@ PhysUart btphysuart = {
 	.rxhold		= rxhold,
 };
 
+/*
+ * No power switch yet. BT_ON is GPIO 29 (radio.c, btpins), but a
+ * cycle of it while the kernel runs, 50 ms or a second off, leaves a
+ * controller that answers HCI_Reset and then nothing (Read Local
+ * Version times out) until the board is reset; the pulse btpins gives
+ * at the first open does not. Until that is understood, #H's reset
+ * only empties the line, and bt9p's HCI_Reset does the rest.
+ */
 Hcitransport hcitransports[] = {
-	{ "hci0", &btphysuart, btpower },
+	{ "hci0", &btphysuart, nil },
 	{ nil },
 };

@@ -1,0 +1,154 @@
+.TH HCI 3
+.SH NAME
+hci \- Bluetooth controllers
+.SH SYNOPSIS
+.nf
+.B bind -a '#H' /dev
+
+.B /dev/hci0/data
+.B /dev/hci0/ctl
+.B /dev/hci0/status
+.fi
+.SH DESCRIPTION
+.PP
+The HCI device serves a directory for each Bluetooth controller the
+board has, named
+.BR hci0 ,
+.BR hci1 ,
+and so on, each holding three files.
+It moves packets between the host and the controller and nothing
+more: the controller's firmware, its commands and every protocol
+above HCI are
+.IR bt9p (4)'s.
+.PP
+The
+.B data
+file carries one whole HCI packet per read and per write, its H4
+packet type byte first:
+1 a command, 2 ACL data, 3 SCO data, 4 an event, 5 ISO data.
+The device finds where each packet the controller sends ends, so a
+read returns one packet, never part of one or two.
+A read whose buffer is shorter than the packet is refused, and the
+packet kept for the next read; 65540 bytes holds any packet.
+A write must be one whole packet of type 1, 2, 3 or 5, its length
+what its header says, or it is refused and nothing is sent.
+.B data
+is open to one process at a time; a second open is refused with
+.BR "device or object already in use" .
+.PP
+H4 cannot find the start of a packet again once a byte is lost.
+A type byte that is none, or a byte the line says it lost (an overrun,
+a framing or parity error, no room to keep it), stops the device:
+from then on reads of
+.B data
+are refused with
+.B "HCI framing lost: write reset to ctl"
+until
+.B reset
+is written to
+.BR ctl .
+What to do then (reset the controller, load its firmware again) is the
+program's.
+.PP
+The
+.B ctl
+file takes:
+.TP
+.BI baud " n"
+Set the line's rate to
+.I n
+bits a second.
+The controller's own rate is changed by a vendor command sent on
+.B data
+first; this changes the host's side to match.
+.TP
+.B reset
+Empty both directions and, where the board can switch the radio,
+switch it off and on, which puts the controller and the line back to
+its rate out of reset, 115200.
+.B data
+is read again from the next packet.
+.TP
+.BR power " on|off"
+Switch the radio.
+Refused with
+.B "not on this board"
+where the board cannot.
+.PP
+Hardware flow control is always on: the controller overruns the
+host's FIFO within one event without it at the rates it runs at, and
+nothing can turn it off.
+.PP
+Reading
+.B status
+gives one
+.I "key value"
+line for each of:
+.BR transport ,
+the driver of the controller's line;
+.BR baud ;
+.BR clock ,
+the line's reference clock in Hz;
+.BR flow ;
+.BR power ,
+.BR on ,
+.B off
+or
+.B fixed
+where the board cannot switch it;
+.BR open ,
+1 while
+.B data
+is open;
+.BR lost ,
+1 while reads are refused;
+.B rx
+and
+.BR tx ,
+packets each way;
+.BR badtype ;
+.BR refused ,
+writes that were not one packet;
+.BR framing ,
+.BR parity ,
+.B overrun
+and
+.BR dropped ,
+the line's errors;
+.BR held ,
+times input was held back by flow control;
+and
+.BR resets .
+.SH EXAMPLE
+Bring up the Raspberry Pi 5's radio:
+.IP
+.EX
+bind -a '#H' /dev
+bt9p -t /dev/hci0/data
+echo firmware /n/dos/firmware/BCM4345C0.hcd > /net/bt/ctl
+echo up > /net/bt/ctl
+.EE
+.SH SOURCE
+.B /os/port/devhci.c
+.br
+.B /os/port/hci.h
+.br
+.B /os/bcm2712/uartbt.c
+.SH SEE ALSO
+.IR eia (3),
+.IR bt9p (4)
+.SH BUGS
+Only the Raspberry Pi 5 has the device so far; on the Pi Zero 2 W,
+3B+ and 4 the radio is still
+.IR eia (3)'s
+.BR eia0 .
+.PP
+The Pi 5 cannot switch its radio yet: cycling its enable line while
+the kernel runs leaves a controller that answers HCI_Reset and nothing
+after, so
+.B power
+reads
+.B fixed
+and
+.B reset
+only empties the line.

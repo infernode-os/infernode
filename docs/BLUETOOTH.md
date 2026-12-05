@@ -95,6 +95,43 @@ made the decisions that matter.
    open `/net/<net>/clone`, write `connect addr!service`. A Bluetooth
    service that serves it inherits every program that already dials.
 
+## Decision (#1330): the radio gets its own device, `#H`
+
+Precedent 2 put the radio on `#t` as `eia0`, and that was right for a
+first port: one import, no new device. It left three faults, and #1330
+replaces it with `#H` (`os/port/devhci.c`, hci(3)):
+
+- **Framing was nobody's.** bt9p read a byte stream and found packet
+  boundaries itself. A lost byte (an overrun, a stray open of `eia0`
+  taking half the input) left it reading garbage with nothing to say
+  so. `#H/hci0/data` is one whole packet per read and write, for every
+  H4 type (command, ACL, SCO, event, ISO), and a type byte that is none
+  or a byte the line says it lost stops reads until `ctl` says `reset`.
+  Deciding when to reset is still bt9p's.
+- **Flow control was the program's to remember** (`m1` on `eia0ctl`).
+  At 3 Mbaud the radio overruns a 16-byte FIFO within one event without
+  it. `#H` turns it on and nothing turns it off.
+- **`#t` was not free for serial ports.** A flight controller's MAVLink
+  link, a GPS or a USB adapter belongs on `#t`, and the radio took its
+  first name on every board.
+
+The line between mechanism and protocol has not moved: `#H` frames
+packets and switches the radio, which is mechanism, and every HCI
+command, the firmware patch, Classic and LE stay in bt9p, built once
+for every board. A board gives `#H` its radio through
+`hcitransports[]` (`os/port/hci.h`): the `PhysUart` it is on and how to
+switch it, or nil where the firmware keeps it on. The `PhysUart` is the
+same driver `#t` would use, and leaves `#t`'s table.
+
+The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`), with no power
+switch yet: cycling its BT_ON (GPIO 29) while the kernel runs leaves a
+controller that answers HCI_Reset and nothing after, so `power` reads
+`fixed` there until that is understood. The Zero 2 W, 3B+ and 4 move next, each with its own table entry.
+Until then osinit gives bt9p `/dev/hci0/data` where `#H` has it and
+`/dev/eia0` where it does not, so the boards can move one at a time.
+The rest of this document describes the `#t` arrangement those boards
+still have.
+
 ## Hardware facts (verified against the Raspberry Pi device tree)
 
 From `bcm2837-rpi-3-b-plus.dts` and `bcm283x-rpi-wifi-bt.dtsi`

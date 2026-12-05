@@ -61,10 +61,15 @@ cat > "$BUILD/test.c" <<'EOT'
 #include <string.h>
 #include <setjmp.h>
 
+#define nil NULL
 typedef unsigned char uchar;
 typedef unsigned long ulong;
 typedef long long vlong;
 typedef struct { int x; } QLock;
+typedef struct { int held; } Lock;
+static int lockbad;
+static void lock(Lock *l) { if(l->held) lockbad++; l->held = 1; }
+static void unlock(Lock *l) { if(!l->held) lockbad++; l->held = 0; }
 typedef struct Queue Queue;
 typedef struct PhysUart PhysUart;
 typedef struct Hcitransport Hcitransport;
@@ -77,9 +82,12 @@ typedef struct Uart {
 
 static jmp_buf errjmp;
 static const char *errmsg;
+static Lock *errlk;
 static void
 error(const char *s)
 {
+	if(errlk != NULL && errlk->held)
+		lockbad++;
 	errmsg = s;
 	longjmp(errjmp, 1);
 }
@@ -184,7 +192,9 @@ fresh(uchar *bytes, long n)
 	memset(&hci, 0, sizeof hci);
 	hci.u = &uart;
 	hci.pkt = malloc(Maxpkt);
+	hci.rbuf = malloc(Rbuf);
 	hci.gen = 1;
+	errlk = &hci.lk;
 }
 
 static void
@@ -196,8 +206,10 @@ reset(void)
 }
 
 static long resetpos;
-/* the reset lands while a read waits: what that read gets is from before it */
-static void reseton(void) { reset(); linepos = resetpos; }
+/* a reset begins while a read waits: what the read gets is from before it */
+static void resetbegins(void) { hci.resetting = 1; hci.gen++; }
+/* and ends: the line is at the controller's next packet */
+static void resetends(void) { reset(); hci.resetting = 0; linepos = resetpos; }
 
 int
 main(void)
@@ -299,7 +311,8 @@ main(void)
 	printf(bad == n ? "PASS: an overrun or a dropped byte the UART counted refuses reads until reset\n" : "FAIL: UART errors\n");
 	n = bad;
 
-	/* 6: a reset while a read waits discards the part it had */
+	/* 6: a reset while a read waits: the part it had and what the line
+	 * brings during the reset are dropped; what comes after is new */
 	maxpiece = 1;
 	s = mkpkt(stream, Tacl, 10, 1, 0);
 	m = s;
@@ -307,11 +320,54 @@ main(void)
 	fresh(stream, s);
 	interruptat = 4;
 	check(readone(got, Maxpkt) == -1, "interrupted with part of a packet");
-	resetpos = m - 1;	/* the ACL's last byte, then the event */
-	duringread = reseton;
+	resetpos = m;		/* the event, the controller's first after the reset */
+	duringread = resetends;
 	m = readone(got, Maxpkt);
-	check(m == 6 && got[0] == Tevent && got[1] == 2, "the part discarded, the next packet whole");
-	printf(bad == n ? "PASS: a reset while a read waits discards the part it had\n" : "FAIL: reset while reading\n");
+	check(m == 6 && got[0] == Tevent && got[1] == 2, "the part discarded, what came after the reset whole");
+	/* bytes while the reset empties the line are its */
+	s = mkpkt(stream, Tacl, 10, 1, 0);
+	m = s;
+	s += mkpkt(stream + s, Tevent, 3, 2, 0);
+	fresh(stream, s);
+	linepos = 3;		/* mid-ACL: stale */
+	duringread = resetbegins;
+	interruptat = 2;	/* the reader's next call is interrupted, as the reset ends */
+	check(readone(got, Maxpkt) == -1, "a read while the reset runs");
+	resetpos = m;
+	resetends();
+	m = readone(got, Maxpkt);
+	check(m == 6 && got[1] == 2 && hci.badtype == 0, "the stale byte dropped, the next packet whole");
+	printf(bad == n ? "PASS: a reset while a read waits drops the part it had and what the line brought meanwhile; what comes after is a new packet\n" : "FAIL: reset while reading\n");
+	n = bad;
+
+	/* 6b: the first read after a reset can bring several packets; all kept */
+	maxpiece = 3000;
+	s = mkpkt(stream, Tacl, 1000, 1, 0);
+	m = s;
+	for(i = 0; i < 20; i++)
+		s += mkpkt(stream + s, Tevent, i, 100 + i, 0);
+	fresh(stream, s);
+	linepos = 0;
+	maxpiece = 5;		/* the ACL's header and a little of its body */
+	interruptat = 3;
+	check(readone(got, Maxpkt) == -1, "interrupted in the ACL's body");
+	maxpiece = 3000;
+	resetpos = m;
+	duringread = resetends;
+	for(i = 0; i < 20; i++){
+		long l = readone(got, Maxpkt);
+		if(l != 3 + i || got[0] != Tevent || got[1] != (uchar)(100 + i)){
+			printf("  event %d after the reset read as %ld bytes, type %d, seed %d\n", i, l, got[0], got[1]);
+			bad++;
+			break;
+		}
+	}
+	check(qcalls < 10, "the 20 events came in few reads of the line");
+	printf(bad == n ? "PASS: the first read after a reset brings 20 packets in one piece; each read whole, in order\n" : "FAIL: packets past the first after a reset\n");
+	n = bad;
+
+	check(lockbad == 0, "the packet's lock held across an error, or unbalanced");
+	printf(lockbad == 0 ? "PASS: no error raised with the packet's lock held\n" : "FAIL: lock\n");
 	n = bad;
 
 	/* 7: writes */

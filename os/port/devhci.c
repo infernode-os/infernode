@@ -53,6 +53,7 @@ enum
 
 	Maxhdr	= 5,			/* type byte and ACL's or ISO's header */
 	Maxpkt	= Maxhdr + 0xFFFF,	/* ACL's 16-bit length */
+	Rbuf	= 4096,
 
 	Radiobaud = 115200,		/* the controller's rate out of reset */
 };
@@ -71,11 +72,14 @@ struct Hci
 	int	dataopen;
 	int	poweron;
 
-	QLock	rl;		/* the reader's packet */
-	uchar*	pkt;
+	QLock	rl;		/* one reader at a time */
+	Lock	lk;		/* the packet, against a reset */
+	uchar*	pkt;		/* what has been read: a packet's start, and after a reset perhaps more */
 	int	have;
-	int	rgen;		/* the reset the packet belongs to */
+	uchar*	rbuf;		/* what one qread brings */
+	ulong	rgen;		/* the open or reset the packet belongs to */
 	ulong	gen;		/* opens and resets so far */
+	int	resetting;	/* what qread brings now is from before the reset */
 	ulong	nreset;		/* ctl's resets */
 	int	lost;		/* framing lost: reads refused until reset */
 	ulong	uerr;		/* the UART's error counts at the last reset */
@@ -256,8 +260,13 @@ hciopen(Chan *c, int omode)
 		error(Einuse);
 	if(h->pkt == nil){
 		h->pkt = malloc(Maxpkt);
-		if(h->pkt == nil)
+		h->rbuf = malloc(Rbuf);
+		if(h->pkt == nil || h->rbuf == nil){
+			free(h->pkt);
+			free(h->rbuf);
+			h->pkt = h->rbuf = nil;
 			error(Enomem);
+		}
 	}
 	/* the radio's line, whatever it was left at, and its flow control */
 	u->bits = 8;
@@ -268,10 +277,12 @@ hciopen(Chan *c, int omode)
 		error(Enodev);
 	(*u->phys->modemctl)(u, 1);
 	h->dataopen = 1;
+	lock(&h->lk);
 	h->have = 0;
 	h->lost = 0;
 	h->gen++;
 	h->uerr = uarterrs(u);
+	unlock(&h->lk);
 	qunlock(&h->ql);
 	poperror();
 	c->iounit = qiomaxatomic;
@@ -298,61 +309,83 @@ hciclose(Chan *c)
 }
 
 /*
- * One whole packet. What has been read of one is kept across reads,
- * so an interrupted read loses nothing; a reset (gen) discards it.
+ * One whole packet. What has been read is kept across reads, so an
+ * interrupted read loses nothing. A reset (gen) discards it; what a
+ * read brings while the reset empties the line is from before it and
+ * is dropped too, and what comes after is the start of a new packet.
+ * A read asks for no more than the packet it is reading needs, but the
+ * first after a reset may bring the start of more than one, so what is
+ * past the packet delivered is kept for the next read.
  */
 static long
 hciread1(Hci *h, uchar *buf, long n)
 {
 	Uart *u;
-	int need, m, hl;
+	char *err;
+	long need, m, hl, total;
 
 	u = h->u;
-	if(h->rgen != h->gen){
-		h->rgen = h->gen;
-		h->have = 0;
-	}
 	for(;;){
-		if(h->lost)
-			error(Elost);
-		if(uarterrs(u) != h->uerr){
-			h->lost = 1;
-			error(Elost);
+		err = nil;
+		need = 0;
+		total = -1;
+		lock(&h->lk);
+		if(h->rgen != h->gen){
+			h->rgen = h->gen;
+			h->have = 0;
 		}
-		if(h->have == 0)
+		if(!h->lost && uarterrs(u) != h->uerr)
+			h->lost = 1;
+		if(!h->lost && h->have > 0 && hdrlen(h->pkt[0]) < 0){
+			h->badtype++;
+			h->lost = 1;
+		}
+		if(h->lost)
+			err = Elost;
+		else if(h->have == 0)
 			need = 1;
 		else{
 			hl = 1 + hdrlen(h->pkt[0]);
 			if(h->have < hl)
 				need = hl - h->have;
-			else
-				need = hl + bodylen(h->pkt) - h->have;
+			else{
+				total = hl + bodylen(h->pkt);
+				if(h->have < total)
+					need = total - h->have;
+			}
 		}
+		if(err == nil && need == 0){
+			if(n < total)
+				err = "read buffer shorter than the packet";
+			else{
+				memmove(buf, h->pkt, total);
+				h->have -= total;
+				memmove(h->pkt, h->pkt + total, h->have);
+				h->rx++;
+				u->nread += total;
+			}
+		}
+		unlock(&h->lk);
+		if(err != nil)
+			error(err);
 		if(need == 0)
-			break;
-		m = qread(u->iq, h->pkt + h->have, need);
+			return total;
+		if(need > Rbuf)
+			need = Rbuf;
+		m = qread(u->iq, h->rbuf, need);
 		if(m <= 0)
 			return 0;		/* hung up */
-		if(h->rgen != h->gen){	/* reset while we waited */
-			h->rgen = h->gen;
-			h->have = 0;
-			continue;
+		lock(&h->lk);
+		if(!h->resetting){
+			if(h->rgen != h->gen){
+				h->rgen = h->gen;
+				h->have = 0;
+			}
+			memmove(h->pkt + h->have, h->rbuf, m);
+			h->have += m;
 		}
-		if(h->have == 0 && hdrlen(h->pkt[0]) < 0){
-			h->badtype++;
-			h->lost = 1;
-			error(Elost);
-		}
-		h->have += m;
+		unlock(&h->lk);
 	}
-	if(n < h->have)
-		error("read buffer shorter than the packet");
-	m = h->have;
-	memmove(buf, h->pkt, m);
-	h->have = 0;
-	h->rx++;
-	u->nread += m;
-	return m;
 }
 
 static long
@@ -477,6 +510,10 @@ hcictl(Hci *h, char *cmd)
 		 * Empty both ways. The radio out of reset is at its own
 		 * rate, so the line goes back to it when it is switched.
 		 */
+		lock(&h->lk);
+		h->resetting = 1;
+		h->gen++;
+		unlock(&h->lk);
 		if(u->enabled){
 			qflush(u->oq);
 			qflush(u->iq);
@@ -495,9 +532,12 @@ hcictl(Hci *h, char *cmd)
 		tsleep(&up->sleep, return0, 0, 50);
 		if(u->enabled)
 			qflush(u->iq);
+		lock(&h->lk);
 		h->uerr = uarterrs(u);
 		h->lost = 0;
 		h->gen++;
+		h->resetting = 0;
+		unlock(&h->lk);
 		h->nreset++;
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "power") == 0){
 		if(h->t->power == nil)

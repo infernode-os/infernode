@@ -219,6 +219,13 @@ static int tap2_armed;
 static Uint64 tap2_t0;
 static float tap2_travel;
 static float tap2_x, tap2_y;	/* between the two fingers, window pixels */
+/*
+ * Two fingers held still past LONGPRESS_MS press button 2 and hold it
+ * while they stay, as one finger's long press holds button 3: a menu on
+ * button 2 stays up, the fingers slide the pointer through it (between
+ * them), and lifting them chooses.  Quicker, they are the click above.
+ */
+static int tap2_held;
 
 /*
  * Alt (Option on macOS) tapped alone is the compose key: its release sends
@@ -1793,6 +1800,16 @@ sdl3_mainloop(void)
 			touch_lp_armed = 0;
 		}
 
+		/* two fingers held still: button 2 down while they stay */
+		if (tap2_armed && !tap2_held && touch_finger_count == 2 &&
+		    now - tap2_t0 >= LONGPRESS_MS) {
+			tap2_held = 1;
+			window_to_texture_coords(tap2_x, tap2_y, &mouse_x, &mouse_y);
+			mousetrack(0, mouse_x, mouse_y, 0);
+			sdl_button_state = SDL_BUTTON_MMASK;
+			mousetrack(map_buttons(sdl_button_state), mouse_x, mouse_y, 0);
+		}
+
 		/* Poll for events (non-blocking) */
 		while (SDL_PollEvent(&event)) {
 			switch (event.type) {
@@ -1932,6 +1949,13 @@ sdl3_mainloop(void)
 					touch_lp_fired = 0;
 				}
 				touch_lp_armed = 0;
+				if (tap2_held && touch_finger_count < 2) {
+					/* a finger lifted: button 2 up where the pointer is */
+					sdl_button_state &= ~SDL_BUTTON_MMASK;
+					mousetrack(map_buttons(sdl_button_state), mouse_x, mouse_y, 0);
+					tap2_held = 0;
+					tap2_armed = 0;
+				}
 				if (touch_finger_count == 0 && tap2_armed) {
 					tap2_armed = 0;
 					if (now - tap2_t0 <= Tap2ms) {
@@ -1972,6 +1996,16 @@ sdl3_mainloop(void)
 				}
 				if (!touch_in_multi_gesture)
 					break;
+				if (tap2_held) {
+					/* the pointer between the fingers, button 2 held */
+					if (touch_finger_count >= 2) {
+						tap2_x = (touch_fingers[0].last_x + touch_fingers[1].last_x) / 2;
+						tap2_y = (touch_fingers[0].last_y + touch_fingers[1].last_y) / 2;
+						window_to_texture_coords(tap2_x, tap2_y, &mouse_x, &mouse_y);
+					}
+					mousetrack(map_buttons(sdl_button_state), mouse_x, mouse_y, 0);
+					break;
+				}
 				if (tap2_armed) {
 					tap2_travel += (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
 					if (tap2_travel > LONGPRESS_SLOP_PX)

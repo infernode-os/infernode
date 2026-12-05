@@ -15,6 +15,7 @@ env env
 ether ether
 fs fs
 gpio gpio
+hci hci
 i2c i2c
 indir indir
 intro 0intro

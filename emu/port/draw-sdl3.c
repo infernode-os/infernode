@@ -208,7 +208,9 @@ static int touch_in_multi_gesture = 0;
  * gesture AssistiveTouch replays for a mouse's button is held as it was
  * recorded (three quarters of a second, measured on an iPhone).  The first finger's touch
  * has already gone out as a button-1 click by then (SDL's mouse events
- * come from it); button 2 follows where it was.  AssistiveTouch can map
+ * come from it); button 2 is clicked between the two fingers, where a
+ * replayed gesture is centred on AssistiveTouch's pointer (at the first
+ * finger it missed what the pointer was on).  AssistiveTouch can map
  * a mouse's middle button to this gesture on an iPhone, which gives an
  * app no mouse of its own.
  */
@@ -216,6 +218,7 @@ enum { Tap2ms = 1500 };
 static int tap2_armed;
 static Uint64 tap2_t0;
 static float tap2_travel;
+static float tap2_x, tap2_y;	/* between the two fingers, window pixels */
 
 /*
  * Alt (Option on macOS) tapped alone is the compose key: its release sends
@@ -1900,6 +1903,8 @@ sdl3_mainloop(void)
 					tap2_armed = 1;
 					tap2_t0 = now;
 					tap2_travel = 0.0f;
+					tap2_x = (touch_fingers[0].last_x + touch_fingers[1].last_x) / 2;
+					tap2_y = (touch_fingers[0].last_y + touch_fingers[1].last_y) / 2;
 				} else if (touch_finger_count > 2)
 					tap2_armed = 0;
 				break;
@@ -1930,6 +1935,8 @@ sdl3_mainloop(void)
 				if (touch_finger_count == 0 && tap2_armed) {
 					tap2_armed = 0;
 					if (now - tap2_t0 <= Tap2ms) {
+						window_to_texture_coords(tap2_x, tap2_y, &mouse_x, &mouse_y);
+						mousetrack(0, mouse_x, mouse_y, 0);
 						mousetrack(2, mouse_x, mouse_y, 0);
 						mousetrack(0, mouse_x, mouse_y, 0);
 					}

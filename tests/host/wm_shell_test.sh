@@ -55,6 +55,9 @@ else
 	fail "backspace: the output or the command lost: $(body backspace | tail -4)"
 fi
 
+[ "$(nlines clickout afterclick)" = 1 ] && pass "typed with the caret put in old output, a command still goes on the command line and runs" ||
+	fail "clickout: $(body clickout | tail -4)"
+
 if [ "$(nlines eof catdone)" = 1 ] && body eof | grep -q '^abc'; then
 	pass "^D sends what is typed, and alone is end of file"
 else

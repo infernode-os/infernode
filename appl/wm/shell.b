@@ -277,6 +277,11 @@ typed(t: ref Tk->Toplevel, c: string)
 	# a key that is not a character (an arrow, a function key)
 	# goes to a program reading raw, and otherwise types nothing
 	spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
+	# typed with the caret in the output (a tap put it there): it goes
+	# on the command line, as a terminal's does, not into the output,
+	# where it was never sent (a phone has no End key to get back)
+	if(char != ESC && !spec)
+		toinput(t);
 	if(char != ESC && !spec)
 		cut(t, 1);
 	if(rawon){
@@ -999,6 +1004,16 @@ paste(t: ref Tk->Toplevel)
 	}else{
 		cmd(t, ".ft.t insert insert '"+snarf);
 		cmd(t, ".ft.t tag add sel insert-"+string len snarf+"chars insert");
+	}
+}
+
+# The caret before the output point: to the end, the selection dropped
+# (typing replaces a selection, and one in the output was the output)
+toinput(t: ref Tk->Toplevel)
+{
+	if(cmd(t, ".ft.t compare insert < outpoint") == "1"){
+		cmd(t, ".ft.t tag remove sel 1.0 end");
+		cmd(t, ".ft.t mark set insert end");
 	}
 }
 

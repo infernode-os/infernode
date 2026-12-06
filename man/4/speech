@@ -280,7 +280,22 @@ and
 bracket an utterance;
 .BI "voice " v
 and
-.BI "lang " l\fR.
+.BI "lang " l\fR;
+and, where the engine can use it,
+.BI "hint " "words"\fR:
+words the recogniser may hear and how they are spelt, given to it as
+what was said before
+.RB ( hint
+alone for none).
+.I Speech9p
+writes the wake phrase there while it is set, as
+.B "Hey Veltro. Veltro."
+for
+.BR "hey veltro" ,
+so that a recogniser which does not know the name does not write
+another word for it; an engine without
+.B hint
+refuses the write, and nothing is lost.
 A read gives
 .BI "name " n\fR,
 .BI "rate " r

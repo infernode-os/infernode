@@ -910,6 +910,7 @@ setwake(w: list of string, start: int): string
 		if(!openline)
 			stopstandby();
 		awaitcmd = 0;
+		enginehint();
 		return nil;
 	}
 	p := "";
@@ -924,6 +925,7 @@ setwake(w: list of string, start: int): string
 		n++;
 	}
 	wake = p;
+	enginehint();
 	if(start){
 		stopstandby();
 		startstandby();
@@ -1004,6 +1006,42 @@ syncengine()
 		enginectl("lang " + lang);
 	if(model != nil)
 		enginectl("model " + model);
+	enginehint();
+}
+
+# the wake phrase told to the engine as a hint, so that a recogniser
+# which does not know the word spells it as it is ("Veltro", not
+# "Filtro" or "Beltro", which near() cannot bring back).  Its form is
+# what a recogniser takes as said before: each word with a capital, a
+# full stop after; and after a greeting the name again by itself
+# ("Hey Veltro. Veltro."), as it may be said.  Lower case and without
+# the stop, whisper took the phrase as said already and left it out.
+# An engine without hint refuses it: nothing lost.
+enginehint()
+{
+	if(wake == nil){
+		enginectl("hint");
+		return;
+	}
+	(nil, w) := sys->tokenize(wake, " ");
+	h := capwords(w) + ".";
+	if(len w > 1 && isgreeting(hd w))
+		h += " " + capwords(tl w) + ".";
+	enginectl("hint " + h);
+}
+
+capwords(w: list of string): string
+{
+	s := "";
+	for(; w != nil; w = tl w){
+		x := hd w;
+		if(len x > 0 && x[0] >= 'a' && x[0] <= 'z')
+			x[0] += 'A' - 'a';
+		if(s != "")
+			s += " ";
+		s += x;
+	}
+	return s;
 }
 
 safename(s: string): int

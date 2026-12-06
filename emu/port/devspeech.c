@@ -3,7 +3,8 @@
  * contract, served as #W, so speech9p has an engine on a machine with
  * nothing else (a phone) and needs no host program.
  *
- *	ctl	start, end, cancel: an utterance; voice v, lang l, model m.
+ *	ctl	start, end, cancel: an utterance; voice v, lang l, model m,
+ *		hint words.
  *		read: name native, rate (tts's), stt and tts (what is built
  *		in, or none), the model and whether it is loaded, the voice,
  *		the language, and counts
@@ -63,6 +64,7 @@ enum {
 	Maxtts	= 4096,			/* bytes of text to say at once */
 	Textq	= 64*1024,		/* a reader's records not yet read */
 	Namelen	= 64,
+	Hintlen		= 128,
 };
 
 static
@@ -96,6 +98,7 @@ static struct {
 	long	npcm;
 	char	voice[Namelen];
 	char	lang[16];
+	char	hint[Hintlen];	/* said before, to the recogniser: words it may hear */
 	char	model[Namelen];
 	int	modelset;	/* model changed: load it at the next utterance */
 	long	utterances;
@@ -312,7 +315,7 @@ recognise(short *pcm, long n)
 {
 	struct whisper_full_params p;
 	float *f;
-	char *rec, *e, lang[16];
+	char *rec, *e, lang[16], hint[Hintlen];
 	int ns, nt, i, j, k, len;
 	whisper_token eot;
 	double psum;
@@ -335,6 +338,7 @@ recognise(short *pcm, long n)
 		f[i] = pcm[i] / 32768.0f;
 	qlock(&sp.l);
 	strcpy(lang, sp.lang);
+	strcpy(hint, sp.hint);
 	qunlock(&sp.l);
 	p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
 	p.print_progress = false;
@@ -345,6 +349,12 @@ recognise(short *pcm, long n)
 	p.single_segment = false;
 	p.language = lang;
 	p.n_threads = 4;
+	/*
+	 * the hint is given as what was said before: whisper spells a name
+	 * it does not know (a wake phrase's) as the hint does
+	 */
+	if(hint[0] != 0)
+		p.initial_prompt = hint;
 	if(whisper_full(sp.wctx, p, f, n) != 0){
 		free(f);
 		post("error the recogniser failed");
@@ -550,6 +560,8 @@ speechread(Chan *c, void *va, long n, vlong off)
 #endif
 		k += snprint(buf+k, sizeof buf-k, "lang %s\nutterances %ld\nfinals %ld\n",
 			sp.lang, sp.utterances, sp.finals);
+		if(sp.hint[0] != 0)
+			k += snprint(buf+k, sizeof buf-k, "hint %s\n", sp.hint);
 		qunlock(&sp.l);
 		USED(k);
 		return readstr(off, va, n, buf);
@@ -576,6 +588,17 @@ speechread(Chan *c, void *va, long n, vlong off)
 	}
 	error(Egreg);
 	return 0;
+}
+
+static int
+hintword(char *s)
+{
+	if(*s == 0)
+		return 0;
+	for(; *s; s++)
+		if(!(*s >= 'a' && *s <= 'z') && !(*s >= 'A' && *s <= 'Z') && !(*s >= '0' && *s <= '9') && *s != '.')
+			return 0;
+	return 1;
 }
 
 static long
@@ -633,6 +656,22 @@ ctlwrite(char *a, long n)
 			error("a model is a name in /lib/speech/models");
 		strcpy(sp.model, cb->f[1]);
 		sp.modelset = 1;
+	}else if(strcmp(cb->f[0], "hint") == 0){
+		char h[Hintlen];
+		int i, k;
+
+		/* hint alone: none; else words of letters, digits and stops */
+		k = 0;
+		h[0] = 0;
+		for(i = 1; i < cb->nf; i++){
+			if(!hintword(cb->f[i]) || k + strlen(cb->f[i]) + 2 > sizeof h)
+				error("a hint is words of letters, digits and full stops, 127 bytes at most");
+			if(k > 0)
+				h[k++] = ' ';
+			strcpy(h+k, cb->f[i]);
+			k += strlen(cb->f[i]);
+		}
+		strcpy(sp.hint, h);
 	}else
 		error(Ebadctl);
 	poperror();

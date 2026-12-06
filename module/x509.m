@@ -69,9 +69,10 @@ X509: module {
   		signature		: array of byte; # BIT STRING, DER encoding
 		
 		decode: fn(a: array of byte): (string, ref Signed);
-		# is the signature pk's, by the algorithm alg names?
-		# RSA PKCS #1 v1.5 and ECDSA (P-256, P-384), each with
-		# SHA-256, SHA-384 or SHA-512; anything else does not verify
+		# is the signature pk's, by the algorithm alg names?  It is
+		# if a signature scheme in /dis/lib/crypt/sig (tlssig.m)
+		# that verifies that algorithm says so; anything else does
+		# not verify
 		verify: fn(s: self ref Signed, pk: ref PublicKey): int;
 		tostring: fn(s: self ref Signed): string;
 	};
@@ -122,7 +123,9 @@ X509: module {
 	# for certificates, RFC 9151 5; no CA issues ML-DSA certificates
 	# yet): every signature on it ECDSA or RSA with SHA-384 or SHA-512,
 	# every key on it P-384 or RSA of 3072 bits or more, the leaf's
-	# and the trust anchor's too.  tls(2) asks for it in CNSA mode.
+	# and the trust anchor's too.  Those are the signature schemes
+	# Tlssig->CNSA names, and in the mode they alone are asked.
+	# tls(2) asks for it in CNSA mode.
 	Usage_CNSA: con 16r100;
 
 	# Is a CRL (DER) the CA's whose certificate (DER) is given?
@@ -193,6 +196,7 @@ X509: module {
 	SubjectPKInfo: adt {
   		alg_id			: ref AlgIdentifier;
   		subject_pk		: array of byte; # BIT STRING
+		der			: array of byte; # the SubjectPublicKeyInfo's own bytes, as a signature scheme takes a key (tlssig.m)
 
 		# (error, the algorithm as PKCS->id_pkcs_rsaEncryption or
 		# PKCS->id_ec_publicKey, the key)

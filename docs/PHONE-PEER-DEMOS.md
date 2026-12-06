@@ -202,6 +202,11 @@ The phone's location (`#o`, NMEA) exported; on the board gpsfs(4) reads
 it as a receiver, and timesync(8) sets a clock that has never been set
 (a board with no battery clock boots at 1970).
 
+The phone may be locked while the board reads it: a Galaxy keeps
+serving through its foreground service, an iPhone through iOS's
+location background mode, which keeps the app running while its
+location is read (PHONE-PEER.md, a phone locked).
+
 Phone:
 
 ```
@@ -292,6 +297,15 @@ wm/camera &
 Seen: boxes over the phone's own picture, on the frames they were found
 in. With trtsrv on the Jetson's GPU (`engine /mnt/trt`, `place gpu`),
 56-61 ms a picture.
+
+Run again on 2026-12-06 with the keys of section 0 (the Jetson's
+certificate made by the same signer, `mkauthinfo ... jetson`): the
+iPhone's camera followed on the Jetson's GPU at 61-64 ms a picture
+(p50; 70-82 ms p95), and its boxes drawn over the iPhone's picture in
+wm/camera. A listener left from an earlier run held 17090 with another
+key: the Jetson's `listen` said `Address already in use`, and the
+phone's mount reached the old one, `pk doesn't match certificate`.
+Take a run down before starting another (Taking it down).
 
 ## Taking it down
 

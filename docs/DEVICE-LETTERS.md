@@ -76,7 +76,7 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `E` |  | sdp |  | mpeg | free here |  |
 | `F` |  | flash | flash | flash, tinyfs | free here | flash in all three; 2fa, which had it, moved to #h (#1040) |
 | `G` | gpio (native) |  | gpio | fpga, gpio | in use |  |
-| `H` |  |  |  | ata | free here |  |
+| `H` | hci (native) |  |  | ata | in use | the Bluetooth controller's HCI packets (hci(3), #1330); Inferno's ata is not here |
 | `I` | ip (hosted/native) | ip | ip | ip | in use |  |
 | `J` | i2c (native) |  | i2c | i2c | in use | I2C, as 9front and Inferno: Pi 4 (camera bus), Pi 5 (header) |
 | `K` | prof (hosted) | kprof | kprof | kprof | in use | the hosted profiler, moved from #P (#1037): kprof in all three |

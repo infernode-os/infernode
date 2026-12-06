@@ -36,6 +36,7 @@ extern Dev pointerdevtab;
 extern Dev sddevtab;
 extern Dev rtcdevtab;
 extern Dev uartdevtab;
+extern Dev hcidevtab;
 extern Dev gpiodevtab;
 extern Dev i2cdevtab;
 extern Dev spidevtab;
@@ -67,7 +68,8 @@ Dev*	devtab[] =
 	&i2cdevtab,		/* 'J' -- #J, I2C on the header */
 	&spidevtab,		/* 'Q' -- #Q, SPI on the header */
 	&pwmdevtab,		/* 'W' -- #W, PWM on the header */
-	&uartdevtab,		/* 't' -- #t, serial ports: eia0 Bluetooth's */
+	&uartdevtab,		/* 't' -- #t, serial ports (none yet: the radio's is #H's) */
+	&hcidevtab,		/* 'H' -- #H, the Bluetooth controller (os/port/devhci.c) */
 	&rtcdevtab,		/* 'r' -- #r, the real-time clock */
 	&sddevtab,		/* 'S' -- #S, the SD card as a file */
 	&bootdevtab,		/* 'B' -- #B, the running kernel image */

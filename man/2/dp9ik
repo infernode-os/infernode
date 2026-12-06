@@ -93,6 +93,23 @@ and sends
 for the server's
 .I rc
 to run.
+If factotum has no
+.B dp9ik
+key for the domain, it asks for one at
+.B /dev/cons
+as 9front's factotum does
+.RB ( "!Adding key: dom=" ...,
+then the user and, with echo off, the password), gives factotum the key
+(for the auth server the
+.B auth=
+of
+.I keyspec
+names, ndb's for the domain,
+.BR $auth ,
+or else
+.IR host 's
+port 567) and tries once more; a key so given that then fails is
+taken out again.
 .SH SOURCE
 .B /appl/lib/dp9ik.b
 .br

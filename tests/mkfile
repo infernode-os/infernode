@@ -79,6 +79,7 @@ TARG=\
 	example_test.dis\
 	kbdecode_test.dis\
 	osk_accuracy.dis\
+	hcistress.dis\
 	ninep_bench.dis\
 	crossbench.dis\
 	ninep_msize_test.dis\

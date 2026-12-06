@@ -756,6 +756,8 @@ testClientCerts(t: ref T)
 	for(l := "7258118400000000" :: "1000000" :: nil; l != nil; l = tl l) {
 		f := "/tmp/tls_server_clock." + string sys->pctl(0, nil);
 		fd := sys->create(f, Sys->ORDWR, 8r600);
+		if(fd == nil)
+			t.fatal(sys->sprint("create %s: %r", f));	# else the handshake has no clock to refuse by
 		sys->fprint(fd, "%s", hd l);
 		scfg.clock = fd;
 		(serr, nil) = refusedhs(scfg, clientcfg(C_GOOD, K_GOOD));

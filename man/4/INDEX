@@ -36,6 +36,7 @@ registry registry
 regquery registry
 scenefs scenefs
 sdrfs sdrfs
+slack9p slack9p
 tarfs tarfs
 veltrosrv veltrosrv
 visionfs visionfs

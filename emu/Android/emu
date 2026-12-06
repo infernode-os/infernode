@@ -19,12 +19,14 @@ dev
 	snarf
 	wmsz
 
-	ip	ipif6-posix ipaux
+	ip	ipif6-posix ipaux netbridge
 	eia
 	audio	audio-sdl3
 	mem
 	phone	phonebridge
 	location	locationbridge
+	sensor	sensorbridge
+	video	videobridge
 
 lib
 	interp
@@ -50,6 +52,9 @@ mod
 	math
 	srv	srv
 	keyring
+	i420
+	tensor
+	bayer
 #	loader
 #	freetype
 

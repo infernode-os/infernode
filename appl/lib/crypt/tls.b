@@ -25,6 +25,8 @@ include "ip.m";
 	ip: IP;
 	IPaddr: import ip;
 
+include "factotum.m";
+
 include "tls.m";
 
 # Record content types
@@ -239,9 +241,12 @@ client(fd: ref Sys->FD, config: ref Config): (ref Conn, string)
 	cs.insecure = config.insecure;
 	cs.pinspki = config.pinspki;
 	cs.hsencrypted = 0;
-	# CNSA mode, unless this server is one the policy names as an
-	# exception; the caller's config is left as it was
-	cs.cnsa = cnsatls(config.servername);
+	# CNSA mode, unless the user has allowed this server already (a
+	# key of factotum's: cnsaconsent); the caller's config is left as
+	# it was
+	pol := cnsapolicy();
+	cs.cnsa = pol && !cnsaallowed(config.servername);
+	cs.cnsarefused = 0;
 	if(cs.cnsa) {
 		config = ref *config;
 		strictcnsaconfig(config);
@@ -262,6 +267,12 @@ client(fd: ref Sys->FD, config: ref Config): (ref Conn, string)
 		clearephemeral(cs);
 		err = "tls: handshake: " + e;
 	}
+	# Refused for want of CNSA alone: the user is asked to allow the
+	# server.  This connection is spent (a hello offering CNSA alone
+	# was refused), so the caller connects again: tls(2) is given a
+	# connection, and cannot make another (it may be a proxy's tunnel).
+	if(err != nil && cs.cnsa && (cs.cnsarefused || serverrefused(err)))
+		err = cnsaconsent(config.servername, err);
 	if(err != nil)
 		return (nil, err);
 	cs.done = 1;
@@ -844,27 +855,22 @@ isccpoly(suite: int): int
 # (Keyring->cnsamode: the host's CNSAMODE, a board's cnsamode card
 # file), or /env/cnsamode, or /env/cnsatls says so (the emulator sets
 # each from the host variable of its name: CNSATLS asks for TLS's part
-# of the mode alone).  In it a client offers SecP384r1MLKEM1024 alone
-# (P-384 ECDH and ML-KEM-1024), TLS 1.3 and TLS_AES_256_GCM_SHA384
-# alone, and takes only CNSA's certificate algorithms (P-384 or RSA of
-# 3072 bits or more, SHA-384 or SHA-512); a server serves the same
-# alone.  Nothing negotiates down: a peer that will not is refused.
+# of the mode alone).  The mode is SecP384r1MLKEM1024 (P-384 ECDH and
+# ML-KEM-1024), TLS 1.3 and TLS_AES_256_GCM_SHA384, and CNSA's
+# certificate algorithms (P-384 or RSA of 3072 bits or more, SHA-384 or
+# SHA-512): a server serves that alone, and a client offers and takes
+# that alone.  Nothing negotiates down: a peer that will not is refused.
 #
-# Public servers do not offer that group, so a CNSA node reaches one
-# only if it is named as an exception: /env/cnsatlsexempt (the host's
-# CNSATLSEXEMPT, a board's cnsatlsexempt card file) holds names,
-# separated by blanks, commas or newlines, each a host name or *.domain
-# (any name ending .domain); case is ignored and nothing else is a
-# pattern.  An exception is a destination: a connection to it is made as
-# one outside the mode is (SecP384r1MLKEM1024 still offered first, then
-# X25519MLKEM768, X25519 for a server with neither), and is the one
-# place a CNSA node speaks less than CNSA's TLS.  A server takes no
-# exceptions.
+# Public servers do not offer that group.  A server the user has
+# allowed is reached as a machine outside the mode reaches it (the CNSA
+# hybrid still offered first): its allowance is a key of factotum's
+# (proto=cnsaexempt), and when a server refuses the mode the user is
+# asked through factotum's needkey (cnsaconsent).  That is the one place
+# a CNSA node speaks less than CNSA's TLS, and the one way it comes to.
+# A server takes no exceptions.
 #
 # The mode cannot be turned off by a program: the machine's switch is
-# read here whatever the program's environment.  The exceptions are
-# the environment's, so a program in an environment of its own
-# (NEWENV) has none, which is the stricter side.  (A program that wants
+# read here whatever the program's environment.  (A program that wants
 # weaker TLS than the policy can always bring its own; the policy is
 # what every program that uses tls(2) gets.)
 cnsapolicy(): int
@@ -872,13 +878,6 @@ cnsapolicy(): int
 	if(keyring->cnsamode())
 		return 1;
 	return envflag("/env/cnsamode") || envflag("/env/cnsatls");
-}
-
-cnsatls(servername: string): int
-{
-	if(!cnsapolicy())
-		return 0;
-	return !cnsaexempt(servername);
 }
 
 envflag(name: string): int
@@ -894,39 +893,73 @@ envflag(name: string): int
 	return c != '0' && c != 'n' && c != 'N' && c != '\n';
 }
 
-MAXEXEMPT: con 16384;
-
-cnsaexempt(servername: string): int
+# Whether a handshake error is the server's refusal of a hello in the
+# mode: an alert of handshake_failure (no group or suite in common),
+# protocol_version or insufficient_security.  Anything else (the
+# network, a bad certificate, a server breaking the protocol) is no
+# reason to ask the user.
+serverrefused(err: string): int
 {
-	if(servername == nil)
-		return 0;	# a server we have no name for is no exception
-	fd := sys->open("/env/cnsatlsexempt", Sys->OREAD);
-	if(fd == nil)
-		return 0;
-	buf := array[MAXEXEMPT] of byte;
-	n := 0;
-	while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
-		n += m;
-	host := strlower(servername);
-	(nil, names) := sys->tokenize(string buf[0:n], " \t\r\n,");
-	for(; names != nil; names = tl names)
-		if(exemptmatch(host, strlower(hd names)))
+	for(d := "desc=40" :: "desc=70" :: "desc=71" :: "alert 40 " :: "alert 70 " :: "alert 71 " :: nil; d != nil; d = tl d)
+		if(contains(err + " ", hd d))
 			return 1;
 	return 0;
 }
 
-# A name, or *.domain for the names ending .domain (not domain itself:
-# an exception for a domain's servers is not one for its apex).
-exemptmatch(host, pat: string): int
+contains(s, t: string): int
 {
-	if(len pat > 2 && pat[0:2] == "*.") {
-		d := pat[1:];
-		return len host > len d && host[len host - len d:] == d;
-	}
-	for(i := 0; i < len pat; i++)
-		if(pat[i] == '*')
-			return 0;	# no other pattern
-	return host == pat;
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i+len t] == t)
+			return 1;
+	return 0;
+}
+
+# A server that does not speak CNSA's TLS is reached from a machine in
+# CNSA mode only with the user's consent: a key of factotum's for it
+# (proto=cnsaexempt, factotum(4)).  cnsaallowed asks whether there is
+# one, and asks nobody; cnsaconsent, after the server refused the mode,
+# asks factotum for one, which asks the user through needkey when it
+# has none.  One way for every program.
+cnsaallowed(server: string): int
+{
+	if(server == nil)
+		return 0;
+	return cnsafactotum("check", server) == nil;
+}
+
+cnsaconsent(server, why: string): string
+{
+	if(server == nil)
+		return why + " (CNSA mode: a server with no name cannot be allowed)";
+	if((e := cnsafactotum("client", server)) != nil)
+		return why + " (CNSA mode: " + server + " does not speak CNSA's TLS and is not allowed: " + e + ")";
+	return "tls: CNSA mode: " + server + " does not speak CNSA's TLS (" + why + "); allowed now: connect again";
+}
+
+cnsafactotum(role, server: string): string
+{
+	fac := load Factotum Factotum->PATH;
+	if(fac == nil)
+		return sys->sprint("cannot load factotum(2): %r");
+	fac->init();
+	fd := fac->open();
+	if(fd == nil)
+		return "no factotum";
+	(o, d) := fac->rpc(fd, "start", array of byte ("proto=cnsaexempt role=" + role + " server=" + server));
+	if(o == "ok")
+		(o, d) = fac->rpc(fd, "read", nil);
+	if(o == "done" || o == "ok")
+		return nil;
+	if(d != nil)
+		o += " " + string d;
+	return o;
+}
+
+strictcnsaconfig(config: ref Config)
+{
+	config.suites = TLS_AES_256_GCM_SHA384 :: nil;
+	config.minver = TLS13;
+	config.maxver = TLS13;
 }
 
 wipebytes(a: array of byte)
@@ -935,13 +968,6 @@ wipebytes(a: array of byte)
 		return;
 	for(i := 0; i < len a; i++)
 		a[i] = byte 0;
-}
-
-strictcnsaconfig(config: ref Config)
-{
-	config.suites = TLS_AES_256_GCM_SHA384 :: nil;
-	config.minver = TLS13;
-	config.maxver = TLS13;
 }
 
 # Wipe whatever ephemeral key material this handshake made.
@@ -1716,6 +1742,15 @@ handshake13(cs: ref ConnState, config: ref Config,
 				verr := verifycertverify_hash(cs, mdata, server_certs, pre_read_hash);
 				if(verr != nil)
 					return verr;
+			} else if(cs.cnsa) {
+				# insecure skips the chain and the signature, not the
+				# mode's key and scheme (cnsaserversig)
+				if(len mdata < 2)
+					return "tls: CertificateVerify too short";
+				if((cerr := cnsaserversig(server_certs, get16(mdata, 0))) != nil) {
+					cs.cnsarefused = 1;
+					return cerr;
+				}
 			}
 			got_cv = 1;
 
@@ -2338,8 +2373,12 @@ verifycerts(cs: ref ConnState, certs: list of array of byte): string
 	if(cs.cnsa)
 		usage |= X509->Usage_CNSA;
 	(ok, err) := x509->verify_certchain(certs, usage);
-	if(!ok && !cs.insecure)
+	if(!ok && !cs.insecure) {
+		# refused for CNSA's rules alone: a chain good outside them
+		if(cs.cnsa && x509->verify_certchain(certs, X509->Usage_ServerAuth).t0)
+			cs.cnsarefused = 1;
 		return "tls: certificate chain verification failed: " + err;
+	}
 
 	# Verify hostname matches certificate CN/SAN
 	if(cs.servername != nil && len cs.servername > 0) {
@@ -2847,8 +2886,10 @@ verifycertverify_hash(cs: ref ConnState, data: array of byte, certs: list of arr
 
 	if(certs == nil)
 		return "tls: CertificateVerify without a server Certificate";
-	if(cs.cnsa && (cerr := cnsaserversig(certs, sig_alg)) != nil)
+	if(cs.cnsa && (cerr := cnsaserversig(certs, sig_alg)) != nil) {
+		cs.cnsarefused = 1;
 		return cerr;
+	}
 	verr := verifyserversig(certs, sig_alg, content, sig, 1);
 	if(verr != nil)
 		# When this fails on a network where openssl s_client succeeds,

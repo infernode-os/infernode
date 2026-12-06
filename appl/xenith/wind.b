@@ -485,7 +485,16 @@ Window.settag1(w : self ref Window)
 		old = nil;
 		old = utils->stralloc(w.tag.file.buf.nc);
 		w.tag.file.buf.read(0, old, 0, w.tag.file.buf.nc);
+		ii = len qname;
 	}
+	# The bar that ends the commands is the first after the name: a
+	# name with a bar in it (quoted) had its own taken for it, and all
+	# after it kept as the user's text after a new list of commands, at
+	# every settag: a tag grew without end, with no input (300K)
+	r = -1;
+	if((rb := utils->strchr(old.s[ii:w.tag.file.buf.nc], '|')) >= 0)
+		r = ii + rb;
+	bar0 := r;
 	new = qname + " Del Snarf";
 	if(w.filemenu){
 		if(w.body.file.delta.nc>0 || w.body.ncache)
@@ -503,7 +512,7 @@ Window.settag1(w : self ref Window)
 		new += " Limbo";
 	new += docview->commands(w);
 	new += " |";
-	r = utils->strchr(old.s, '|');
+	r = bar0;
 	if(r >= 0)
 		k = r+1;
 	else{
@@ -525,11 +534,11 @@ Window.settag1(w : self ref Window)
 		w.tag.delete(j, k, TRUE);
 		w.tag.insert(j, new[j:], len new - j, TRUE, 0);
 		# try to preserve user selection 
-		r = utils->strchr(old.s, '|');
+		r = bar0;
 		if(r >= 0){
 			bar = r;
 			if(q0 > bar){
-				bar = utils->strchr(new, '|')-bar;
+				bar = (len qname + utils->strchr(new[len qname:], '|'))-bar;
 				w.tag.q0 = q0+bar;
 				w.tag.q1 = q1+bar;
 			}

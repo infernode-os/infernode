@@ -318,7 +318,36 @@ main(int argc, char *argv[])
 		 * umask 0 keeps created dirs fully writable. */
 		umask(0);
 
+		/* CNSA 2.0, strict: the phone talks to InferNode machines
+		 * only in the mode (keyring.c, tls(2)); a public server only
+		 * once the user allows it (factotum's needkey, auth/needkeyui). */
+		setenv("CNSAMODE", "1", 1);
+
 		char *root = prepare_writable_root();
+
+		/* The durable home: the root above is in Caches, refreshed from
+		 * the bundle on every update and purgeable by iOS, so /usr
+		 * (the secstore account, keys, the user's files) lives in
+		 * Application Support, which survives updates and is never
+		 * purged, kept out of backups (this device only). emu gives
+		 * it to the profile as $emuhome, which makes /usr's overlay
+		 * in it as on a desktop (docs/PERSISTENCE.md). */
+		{
+			NSFileManager *fm = [NSFileManager defaultManager];
+			NSURL *as = [[fm URLsForDirectory:NSApplicationSupportDirectory
+					inDomains:NSUserDomainMask] firstObject];
+			NSURL *home = [as URLByAppendingPathComponent:@"InferNode" isDirectory:YES];
+			NSError *err = nil;
+			if ([fm createDirectoryAtURL:home withIntermediateDirectories:YES
+					attributes:nil error:&err]) {
+				if (![home setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&err])
+					fprintf(stderr, "InferNode: %s not excluded from backup: %s\n",
+						home.fileSystemRepresentation, err.localizedDescription.UTF8String);
+				setenv("EMUHOME", home.fileSystemRepresentation, 1);
+			} else
+				fprintf(stderr, "InferNode: no durable home (%s): /usr will not persist\n",
+					err.localizedDescription.UTF8String);
+		}
 		/* chdir + "-r ." dodged emu's old MAXROOT(140) rootdir overflow
 		 * on the long container path; devfs-posix resolves relative to
 		 * CWD. */
@@ -353,16 +382,27 @@ main(int argc, char *argv[])
 		char a_sh[]   = "sh";
 		char a_l[]    = "-l";
 		char a_boot[] = "/lib/lucifer/boot-mobile.sh";
-		char a_nolog[]= "--no-logon";
 		/* On an iPad, Lucifer takes the desktop's columns while it is
 		 * held on its side (boot-mobile.sh --tablet). */
 		char a_tablet[] = "--tablet";
+		/* No login screen when the launch asks (INFERNODE_SKIPLOGON=1,
+		 * as CI's simulator boot does through SIMCTL_CHILD_): only a
+		 * developer's launch (Xcode, simctl, devicectl) sets an app's
+		 * environment. */
+		char a_nolog[] = "--no-logon";
+		char *sk = getenv("INFERNODE_SKIPLOGON");
+		int nolog = sk != NULL && strcmp(sk, "1") == 0;
 		int ipad = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
-		char *av[] = {
-			a_name, a_c0, a_ph, a_pm, a_pi, a_r, a_dot,
-			a_sh, a_l, a_boot, a_nolog, ipad ? a_tablet : NULL, NULL
-		};
-		int ac = (int)(sizeof(av) / sizeof(av[0])) - 1 - !ipad;
+		char *av[16];
+		int ac = 0;
+		av[ac++] = a_name; av[ac++] = a_c0; av[ac++] = a_ph; av[ac++] = a_pm;
+		av[ac++] = a_pi; av[ac++] = a_r; av[ac++] = a_dot;
+		av[ac++] = a_sh; av[ac++] = a_l; av[ac++] = a_boot;
+		if(ipad)
+			av[ac++] = a_tablet;
+		if(nolog)
+			av[ac++] = a_nolog;
+		av[ac] = NULL;
 
 		fprintf(stderr, "InferNode GUI: emu_run booting lucifer (-c0), root=%s\n", root);
 		return emu_run(ac, av);

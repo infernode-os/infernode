@@ -413,12 +413,6 @@ emuinit(void *imod)
 		cnsa = getenv("CNSATLS");
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsatls", cnsa, 1);
-		/* The servers a CNSA node may reach with TLS that is not the
-		 * mode's (public servers offer no SecP384r1MLKEM1024): names
-		 * and *.domains, tls(2) */
-		cnsa = getenv("CNSATLSEXEMPT");	/* Flawfinder: ignore — the host user's own setting, copied by length (ksetenv) */
-		if(cnsa != nil && cnsa[0] != 0)
-			ksetenv("cnsatlsexempt", cnsa, 1);
 	}
 	putenvqv("emuargs", rebootargv, rebootargc, 1);
 	putenvq("emuroot", rootdir, 1);
@@ -428,6 +422,16 @@ emuinit(void *imod)
 		if(getwd(wdir, 1024) != nil)
 			putenvq("emuwdir", wdir, 1);
 		free(wdir);
+	}
+	{
+		/* The durable home a host gives that the profile cannot ask
+		 * the host for: the phone apps have no os(1), so they name it
+		 * here (iOS's Application Support, Android's filesDir), and
+		 * lib/sh/profile makes /usr's overlay in it as on a desktop
+		 * (docs/PERSISTENCE.md). */
+		char *h = getenv("EMUHOME");	/* Flawfinder: ignore — the host app's own setting, copied by length (putenvq) */
+		if(h != nil && h[0] == '/')
+			putenvq("emuhome", h, 1);
 	}
 #ifdef _WIN32
 	{

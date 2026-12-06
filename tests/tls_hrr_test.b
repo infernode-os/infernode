@@ -1093,28 +1093,6 @@ testPolicyCNSAMode(t: ref T)
 	relaxed(t, hellofor(t, "test.example.com"), "neither");
 }
 
-# Exceptions are named destinations: a host name exactly, or *.domain
-testPolicyExempt(t: ref T)
-{
-	setenv("cnsamode", "1");
-	setenv("cnsatlsexempt", "api.example.org, *.example.com\nTEST.Example.NET");
-	relaxed(t, hellofor(t, "test.example.com"), "*.example.com names test.example.com");
-	relaxed(t, hellofor(t, "a.b.example.com"), "and a.b.example.com");
-	relaxed(t, hellofor(t, "api.example.org"), "a name");
-	relaxed(t, hellofor(t, "test.example.net"), "case ignored");
-	strict(t, hellofor(t, "example.com"), "*.example.com does not name example.com");
-	strict(t, hellofor(t, "xexample.com"), "nor xexample.com");
-	strict(t, hellofor(t, "www.example.org"), "a name is not its domain");
-	strict(t, hellofor(t, ""), "no server name: no exception");
-	setenv("cnsatlsexempt", "*");
-	strict(t, hellofor(t, "test.example.com"), "* is no pattern");
-	setenv("cnsatlsexempt", "*example.com ex*.com");
-	strict(t, hellofor(t, "test.example.com"), "nor any other");
-	setenv("cnsatlsexempt", nil);
-	strict(t, hellofor(t, "test.example.com"), "the exception gone");
-	setenv("cnsamode", nil);
-}
-
 # The machine's switch (the host's CNSAMODE) holds in a program that has
 # made an environment of its own, which has no /env/cnsamode.
 # tests/host/tls_cnsa_policy_test.sh runs this with CNSAMODE=1.
@@ -1159,7 +1137,6 @@ init(nil: ref Draw->Context, args: list of string)
 	# key shares, which CNSA mode would change
 	sys->remove("/env/cnsatls");
 	sys->remove("/env/cnsamode");
-	sys->remove("/env/cnsatlsexempt");
 
 	machine := 0;
 	for(a := args; a != nil; a = tl a)
@@ -1176,7 +1153,6 @@ init(nil: ref Draw->Context, args: list of string)
 
 	run("PolicyDefault", testPolicyDefault);
 	run("PolicyCNSAMode", testPolicyCNSAMode);
-	run("PolicyExempt", testPolicyExempt);
 	run("HRRP256Cookie", testHRRP256Cookie);
 	run("HRRP384", testHRRP384);
 	run("HRRCookieOnlySHA384", testHRRCookieOnlySHA384);

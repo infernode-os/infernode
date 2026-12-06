@@ -54,7 +54,7 @@ check() {
 }
 
 run_emu() {
-    OUTPUT=$(timeout "$1" "$EMU" -r"$ROOT" -c0 sh "$2" 2>&1 || true)
+    OUTPUT=$(with_timeout "$1" "$EMU" -r"$ROOT" -c0 sh "$2" 2>&1 || true)
     echo "$OUTPUT"
 }
 

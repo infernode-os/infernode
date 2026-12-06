@@ -5,9 +5,11 @@
  * map on a desk, $INFERNODE_LOCATION_FAKE, read when the emulator
  * starts, gives a service that reports a fix a second:
  *
- *	INFERNODE_LOCATION_FAKE='lat lon [alt [accuracy]]'
+ *	INFERNODE_LOCATION_FAKE='lat lon [alt [accuracy [heading mheading baroalt]]]'
  *
- * degrees, metres above sea level and metres; the position moves
+ * degrees, metres above sea level and metres, then a compass's true
+ * and magnetic headings (degrees) and a barometer's pressure altitude
+ * (metres); the position moves
  * north a metre with each fix, at a metre a second, so a reader sees
  * it change.  A desktop that wants a real position mounts a phone's
  * /mnt/gps, or runs gpsfs on a receiver of its own.
@@ -24,11 +26,11 @@ static int	gen;	/* the running fake's generation; a stop ends it */
 void
 locationbridge_init(void)
 {
-	char buf[128], *s, *f[4];	/* Flawfinder: ignore — buf filled only after strlen(s) < sizeof buf */
+	char buf[128], *s, *f[7];	/* Flawfinder: ignore — buf filled only after strlen(s) < sizeof buf */
 	int n;
 	size_t l;
 
-	/* four numbers: anything longer is not one, and is refused */
+	/* seven numbers at most: anything longer is not one, and is refused */
 	s = getenv("INFERNODE_LOCATION_FAKE");	/* Flawfinder: ignore — the user's own setting for tests; length checked, fields parsed by strtod */
 	if(s == nil || (l = strlen(s)) >= sizeof buf){	/* Flawfinder: ignore — getenv's string is NUL-terminated */
 		locationbridge_post_state("unavailable");
@@ -47,6 +49,14 @@ locationbridge_init(void)
 		fake.alt = strtod(f[2], nil);
 	}
 	fake.hacc = n > 3 ? strtod(f[3], nil) : -1;
+	if(n > 6){
+		fake.hasheading = 1;
+		fake.heading = strtod(f[4], nil);
+		fake.hasmheading = 1;
+		fake.mheading = strtod(f[5], nil);
+		fake.hasbaro = 1;
+		fake.baroalt = strtod(f[6], nil);
+	}
 	fake.vacc = -1;
 	fake.hasspeed = 1;
 	fake.speed = 1.0;

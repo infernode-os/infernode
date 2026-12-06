@@ -14,6 +14,7 @@ TARG=\
 	colors.dis\
 	ftree.dis\
 	keyring.dis\
+	needkey.dis\
 	wallet.dis\
 	lens.dis\
 	man.dis\
@@ -121,6 +122,7 @@ SYSMODULES=\
 	layers.m\
 	parread.m\
 	visrec.m\
+	audit.m\
 
 DISBIN=$ROOT/dis/wm
 

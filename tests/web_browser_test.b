@@ -415,6 +415,8 @@ testNoAction(t: ref T)
 	t.assertseq(nav(t, sys->sprint("click %d", go)), "done " + DIR + "noaction.html?q=x", "submitted to the page itself");
 }
 
+Freedms: con 90*1000;	# how long a left page's cycles may wait for the collector
+
 # A page left is let go: a long page, then about:blank, and the heap
 # back near where it was.  The layout kept its last documents' boxes
 # (for frames) and its words, so a session's last pages stayed whole.
@@ -437,11 +439,25 @@ testLeftPageFreed(t: ref T)
 	t.assertseq(nav(t, "open file://" + f), "done file://" + f, "load the long page");
 	h1 := heap();
 	t.assert(prefix(nav(t, "open about:blank"), "done"), "leave it");
-	sys->sleep(3000);	# (its boxes are cycles: the collector's, when idle)
-	h2 := heap();
-	t.log(sys->sprint("heap: blank %d MB, long page %d MB, blank again %d MB", h0>>20, h1>>20, h2>>20));
+	# Its boxes are cycles, the collector's when idle: what references
+	# free goes at once, the rest when a round of it has gone over the
+	# heap.  In the suite the heap holds every test's leavings before
+	# this one, and on the slowest runner (macOS AMD64, the page laid
+	# out in 10 s, 0.3 s on Linux amd64) a round outlasted a fixed 3 s
+	# wait: 38 of 90 MB, the cycles, were still held.  Waited for, up
+	# to longer than the collector rests (Idlegcmax, 60 s, emu/port/dis.c),
+	# as gc_cycle_test does; a page still referenced is never freed.
+	h2 := 0;
+	waited := 0;
+	for(; waited < Freedms; waited += 500) {
+		sys->sleep(500);
+		h2 = heap();
+		if(h2 - h0 < (h1 - h0)/4)
+			break;
+	}
+	t.log(sys->sprint("heap: blank %d MB, long page %d MB, blank again %d MB after %d ms", h0>>20, h1>>20, h2>>20, waited+500));
 	t.assert(h1 - h0 > 20<<20, sys->sprint("the page took memory (%d MB)", (h1 - h0)>>20));
-	t.assert(h2 - h0 < (h1 - h0)/4, sys->sprint("and gave it back: %d of %d MB still held", (h2 - h0)>>20, (h1 - h0)>>20));
+	t.assert(h2 - h0 < (h1 - h0)/4, sys->sprint("and gave it back: %d of %d MB still held after %d s", (h2 - h0)>>20, (h1 - h0)>>20, Freedms/1000));
 	sys->remove(f);
 }
 

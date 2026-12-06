@@ -55,7 +55,7 @@ def status(s):
         f = l.split(None, 1)
         if len(f) == 2: st[f[0]] = f[1].strip()
     return st
-im = {s: P.load(os.path.join(d, s + '.img')) for s in ('boot', 'shown', 'typed', 'handle')}
+im = {s: P.load(os.path.join(d, s + '.img')) for s in ('boot', 'shown', 'typed', 'handle', 'machine')}
 bg = im['boot'].px(4, 4)
 def ink(i, y0, y1):	# points not the background in rows y0..y1
     return sum(1 for y in range(y0, y1, 2) for x in range(0, W, 2) if i.px(x, y) != bg)
@@ -89,6 +89,23 @@ hh = int(st.get('height', '0') or 0)
 check(st.get('state') == 'handle', 'hidden to its handle (a strip of %d)' % hh)
 back = logoink(im['handle'])
 check(back > logo * 3 // 4, 'the form has the screen back, its logo with it (%d points)' % back)
+# The field's dots: the commonest colour the six taps drew above the strip,
+# counted above the strip when typed and over the screen once it is gone.
+if h > 0:
+    dc = Counter(im['typed'].px(x, y) for y in range(0, top, 1) for x in range(0, W, 1)
+                 if im['typed'].px(x, y) != im['shown'].px(x, y))
+    dotc = dc.most_common(1)[0][0] if dc else None
+    def dots(i, y1):
+        return sum(1 for y in range(0, y1) for x in range(0, W) if i.px(x, y) == dotc)
+    six = dots(im['typed'], top)
+    kept = dots(im['handle'], H - hh)
+    check(six > 0 and kept >= six * 9 // 10,
+          'the password kept when the keyboard hides (%d points of its dots, %d before)' % (kept, six))
+    st = status('machine')
+    mh = int(st.get('height', '0') or 0)
+    seven = dots(im['machine'], H - mh)
+    check(seven >= six * 11 // 10,
+          "a key on the machine's keyboard, the screen's shown, added to the field, not clearing it (%d points, %d for six)" % (seven, six))
 sys.exit(failed)
 PY
 echo ALL PASS

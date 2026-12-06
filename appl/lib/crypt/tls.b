@@ -33,6 +33,8 @@ include "tlsgroup.m";
 
 include "tlssig.m";
 
+include "tlssuite.m";
+
 # Record content types
 CT_CHANGE_CIPHER_SPEC:	con 20;
 CT_ALERT:		con 21;
@@ -113,15 +115,9 @@ MAXCIPHER12:	con MAXRECORD + 2048;	# a TLS 1.2 one (RFC 5246 6.2.3)
 # After the handshake
 MAXIDLE:	con 64;		# records in a row that give the reader no data: empty ones, tickets, KeyUpdates, warnings
 MAXTICKET:	con 1<<17;	# a NewSessionTicket (a ticket and its extensions are 64K each at most)
-# Records under one key.  RFC 8446 5.5: with AES-GCM 2^24.5 full
-# records keep the margin its analysis wants, and "implementations
-# SHOULD do a key update before reaching these limits"; with
-# ChaCha20-Poly1305 the sequence number runs out first.  At KEYSOFT a
-# writer changes its key and a reader asks its peer to; at KEYHARD a
-# reader that has been sent that many under one key stops.  A sequence
-# number never wraps (5.3; RFC 5246 6.1): MAXSEQ is the last.
-KEYSOFT:	con big (1<<23);
-KEYHARD:	con big 23000000;
+# A sequence number never wraps (RFC 8446 5.3; RFC 5246 6.1): MAXSEQ
+# is the last.  How many records a key takes before that is its
+# suite's to say (tlssuite.m: keysoft, keyhard).
 MAXSEQ:		con big 16r3fffffffffffffff;
 
 # TLS 1.2 record version
@@ -539,6 +535,196 @@ sigkey(certs: list of array of byte, id, tls13, cnsa: int): string
 	return first;
 }
 
+# The cipher suites: a module each (tlssuite.m), whatever
+# Tlssuite->DIR holds when init is called, found as the groups are.
+# A suite is its version of TLS, its key exchange if that is TLS
+# 1.2, its hash and its AEAD.  Nothing here knows which AEAD that
+# is, or reads anything from a suite's id: what a piece says of
+# itself is read once, below, and a record is one call of its seal
+# or open.  A suite whose file is not there is not offered, not
+# accepted from a server and not chosen for a client; and a version
+# of TLS is offered and accepted only where a suite of that version
+# is there (versions).
+Suite: adt {
+	id:	int;		# the CipherSuite
+	name:	string;		# its file's
+	tls13:	int;		# TLS 1.3's; else TLS 1.2's
+	kex:	int;		# TLS 1.2's key exchange: Tlssuite->ECDHE or Tlssuite->RSA
+	hash:	int;		# Tlssuite->SHA256 or Tlssuite->SHA384: its digest's length
+	keylen:	int;
+	ivlen:	int;		# of the IV that comes with the key
+	explicit:	int;	# of the nonce a TLS 1.2 record carries: 8, or 0 for none
+	taglen:	int;
+	soft:	big;		# TLS 1.3: records under one key before it is replaced; 0: no count
+	hard:	big;		# and before a reader stops; 0: no count, and it asks for no new key
+	cnsa:	int;		# CNSA mode takes it (Tlssuite->CNSA)
+	m:	Tlssuite;
+};
+ciphers: list of ref Suite;	# in the order of their names
+nosuitewhy: string;	# why the directory could not be listed, if it could not
+
+# The suites in the order they are offered by default (defaultconfig)
+# and timed (fastsuites): the ids alone.  No RSA key exchange
+# (TLS_RSA_*) by default: it has no forward secrecy, and a recording
+# is read by whoever gets the server's key, or factors it.  A program
+# that must reach a server with nothing else puts it in its suites.
+TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:	con 16rC02C;
+DEFAULTSUITES := array[] of {
+	TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	TLS_AES_128_GCM_SHA256,
+	TLS_AES_256_GCM_SHA384,
+	TLS_CHACHA20_POLY1305_SHA256,
+	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+};
+FASTSUITES := array[] of {
+	TLS_AES_128_GCM_SHA256,
+	TLS_CHACHA20_POLY1305_SHA256,
+	TLS_AES_256_GCM_SHA384,
+};
+
+loadsuites()
+{
+	ciphers = nil;
+	nosuitewhy = nil;
+	readdir := load Readdir Readdir->PATH;
+	if(readdir == nil) {
+		nosuitewhy = sys->sprint(": cannot load %s: %r", Readdir->PATH);
+		return;
+	}
+	(dirs, nil) := readdir->init(Tlssuite->DIR, Readdir->NAME|Readdir->COMPACT);
+	for(i := 0; i < len dirs; i++) {
+		n := dirs[i].name;
+		if(len n <= 4 || n[len n-4:] != ".dis")
+			continue;
+		m := load Tlssuite Tlssuite->DIR + "/" + n;
+		if(m == nil)
+			continue;
+		n = n[0:len n-4];
+		s: ref Suite;
+		{
+			if(m->init() == nil)
+				s = ref Suite(m->id(), n, m->tls13() != 0, m->kex(), m->hash(),
+					m->keylen(), m->ivlen(), m->explicitlen(), m->taglen(),
+					m->keysoft(), m->keyhard(), named(Tlssuite->CNSA, n), m);
+		} exception {
+		"*" =>
+			s = nil;
+		}
+		# the first of a name, should two files claim an id
+		if(s != nil && usable(s) && suitefor(s.id) == nil)
+			ciphers = s :: ciphers;
+	}
+	r: list of ref Suite;
+	for(; ciphers != nil; ciphers = tl ciphers)
+		r = hd ciphers :: r;
+	ciphers = r;
+}
+
+# Whether the record layer and the handshakes here can run what a
+# piece says it is: a hash there is a transcript for; a nonce that is
+# an IV of eight bytes or more under the record's number, or an IV
+# and the eight bytes of the number (which a TLS 1.3 record does not
+# carry); a TLS 1.2 key exchange handshake12 has.
+usable(s: ref Suite): int
+{
+	if(s.hash != Tlssuite->SHA256 && s.hash != Tlssuite->SHA384)
+		return 0;
+	if(s.keylen <= 0 || s.taglen <= 0 || s.ivlen < 0 || s.soft < big 0 || s.hard < big 0)
+		return 0;
+	if(s.explicit == 0 && s.ivlen < 8 || s.explicit != 0 && s.explicit != 8)
+		return 0;
+	if(s.tls13)
+		return s.explicit == 0;
+	return s.kex == Tlssuite->ECDHE || s.kex == Tlssuite->RSA;
+}
+
+suitefor(id: int): ref Suite
+{
+	for(l := ciphers; l != nil; l = tl l)
+		if((hd l).id == id)
+			return hd l;
+	return nil;
+}
+
+# Those of ids whose suite is loaded, in their order.
+havesuites(ids: list of int): list of int
+{
+	r, l: list of int;
+	for(; ids != nil; ids = tl ids)
+		if(suitefor(hd ids) != nil)
+			r = hd ids :: r;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+# The suites CNSA mode takes, of those that are loaded
+cnsasuites(): list of int
+{
+	r, l: list of int;
+	for(c := ciphers; c != nil; c = tl c)
+		if((hd c).cnsa)
+			r = (hd c).id :: r;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+# A server's (TLS 1.3 alone): any suite of TLS 1.3's that is loaded,
+# in CNSA mode the mode's alone
+serversuite(id: int, cnsa: int): int
+{
+	s := suitefor(id);
+	return s != nil && s.tls13 && (!cnsa || s.cnsa);
+}
+
+# No suite is there: for a client, none of its configuration's; for a
+# server, none of TLS 1.3's; in CNSA mode, none of the mode's, worded
+# as the mode's want of a signature scheme is (nosig)
+nosuite(cnsa, server: int): string
+{
+	s := "tls: no cipher suite is available";
+	which := "none of the configuration's";
+	if(server)
+		which = "none of TLS 1.3's";
+	if(cnsa) {
+		s = "tls: CNSA mode: no cipher suite of the mode's (" + Tlssuite->CNSAWHAT + ") is available";
+		which = "none";
+	}
+	if(server)
+		s += " to a server";
+	return s + ": " + which + " loaded from " + Tlssuite->DIR + nosuitewhy;
+}
+
+# The versions a client speaks: of minver to maxver, those that a
+# suite of ids (each loaded) belongs to.  TLS 1.3 is offered, and
+# taken from a server, only with a TLS 1.3 suite to run it, and TLS
+# 1.2 only with one of its own.  (minver, maxver, nil), or why
+# there is no version left.
+versions(ids: list of int, minver, maxver: int): (int, int, string)
+{
+	lo := minver;
+	hi := maxver;
+	has12 := 0;
+	has13 := 0;
+	for(; ids != nil; ids = tl ids)
+		if(suitefor(hd ids).tls13)
+			has13 = 1;
+		else
+			has12 = 1;
+	if(!has13 && hi >= TLS13)
+		hi = TLS12;
+	if(!has12 && lo <= TLS12)
+		lo = TLS13;
+	# no suite of a version it allows: its list has none of that
+	# version, or has and their pieces are not there
+	if(lo > hi)
+		return (0, 0, sys->sprint("tls: no cipher suite is available for the TLS versions the configuration allows (0x%04x to 0x%04x): its suites that are loaded from %s are of another version", minver, maxver, Tlssuite->DIR));
+	return (lo, hi, nil);
+}
+
 # how far a server has got through its handshake messages (handshake12, handshake13)
 S12cert, S12kx, S12req: con iota + 1;
 S13ee, S13req, S13cert, S13cv: con iota + 1;
@@ -574,25 +760,20 @@ init(): string
 
 	loadgroups();
 	loadsigs();
+	loadsuites();
 
 	return nil;
 }
 
+# The suites are DEFAULTSUITES's that are loaded; the versions those
+# client() finds a suite for.
 defaultconfig(): ref Config
 {
+	ids: list of int;
+	for(i := len DEFAULTSUITES - 1; i >= 0; i--)
+		ids = DEFAULTSUITES[i] :: ids;
 	return ref Config(
-		TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 ::
-		TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 ::
-		TLS_AES_128_GCM_SHA256 ::
-		TLS_AES_256_GCM_SHA384 ::
-		TLS_CHACHA20_POLY1305_SHA256 ::
-		TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ::
-		TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 ::
-		nil,			# suites: no RSA key exchange (TLS_RSA_*), which has no
-					# forward secrecy: a recording is read by whoever gets the
-					# server's key, or factors it.  A program that must reach a
-					# server with nothing else puts it in its suites.
-		
+		havesuites(ids),	# suites
 		TLS12,		# minver
 		TLS13,		# maxver
 		"",			# servername
@@ -622,12 +803,27 @@ client(fd: ref Sys->FD, config: ref Config): (ref Conn, string)
 	cs.insecure = config.insecure;
 	cs.pinspki = config.pinspki;
 	cs.hsencrypted = 0;
-	# CNSA mode: the caller's config is left as it was
+	# The caller's config is left as it was.  Its suites are read
+	# through what is loaded, and its versions through the suites
+	# (versions).  In CNSA mode the mode's suites stand in place of
+	# the caller's, and TLS 1.3 in place of its versions whatever
+	# they were.  The mode's suites are TLS 1.3's, so versions alone
+	# would come to the same for every caller but one that had set
+	# maxver below TLS 1.3: it would be refused before anything was
+	# sent, where the mode has always overridden it.
 	cs.cnsa = cnsapolicy();
+	config = ref *config;
 	if(cs.cnsa) {
-		config = ref *config;
-		strictcnsaconfig(config);
-	}
+		config.suites = cnsasuites();
+		config.minver = TLS13;
+		config.maxver = TLS13;
+	} else
+		config.suites = havesuites(config.suites);
+	noway: string;
+	if(config.suites == nil)
+		noway = nosuite(cs.cnsa, 0);
+	else
+		(config.minver, config.maxver, noway) = versions(config.suites, config.minver, config.maxver);
 	cs.hsbuf = nil;
 	cs.hsoff = 0;
 
@@ -638,7 +834,9 @@ client(fd: ref Sys->FD, config: ref Config): (ref Conn, string)
 	# The server side has had the same since it was written.
 	err: string;
 	{
-		err = handshake(cs, config);
+		err = noway;
+		if(err == nil)
+			err = handshake(cs, config);
 	} exception e {
 	"*" =>
 		clearephemeral(cs);
@@ -867,7 +1065,7 @@ write0(cs: ref ConnState, buf: array of byte, n: int): int
 # Before an application data record under TLS 1.3: our KeyUpdate, if
 # the peer has asked for one (RFC 8446 4.6.3: "prior to sending its
 # next Application Data record"), if we want one of the peer (its key
-# has opened KEYSOFT records), or if our own key has sealed that many
+# has opened the records its suite gives one), or if our own key has sealed that many
 # (5.5).  The message goes under the old key and the new one follows.
 # (A client never sent one; a server sent it from its reader, beside
 # whatever its writer was sending.)
@@ -875,7 +1073,10 @@ rekey(cs: ref ConnState): string
 {
 	if(cs.version != TLS13 || cs.cts == nil || cs.sts == nil)
 		return nil;
-	if(!cs.kureply && !cs.kuask && cs.writeseq < KEYSOFT)
+	s := suitefor(cs.suite);
+	if(s == nil)
+		return lostsuite(cs.suite);
+	if(!cs.kureply && !cs.kuask && (s.soft == big 0 || cs.writeseq < s.soft))
 		return nil;
 	ask := cs.kuask;
 	cs.kureply = 0;
@@ -883,16 +1084,24 @@ rekey(cs: ref ConnState): string
 	err := writerecord(cs, CT_HANDSHAKE, hsmsg(HT_KEY_UPDATE, array[1] of {byte ask}));
 	if(err != nil)
 		return err;
-	hashlen := hashlength(cs.suite);
+	hashlen := s.hash;
 	if(cs.isserver) {
-		cs.sts = hkdf_expand_label(cs.suite, cs.sts, "traffic upd", nil, hashlen);
-		(cs.writekey, cs.writeiv) = derivekeys(cs.sts, cs.suite);
+		cs.sts = hkdf_expand_label(hashlen, cs.sts, "traffic upd", nil, hashlen);
+		(cs.writekey, cs.writeiv) = derivekeys(cs.sts, s);
 	} else {
-		cs.cts = hkdf_expand_label(cs.suite, cs.cts, "traffic upd", nil, hashlen);
-		(cs.writekey, cs.writeiv) = derivekeys(cs.cts, cs.suite);
+		cs.cts = hkdf_expand_label(hashlen, cs.cts, "traffic upd", nil, hashlen);
+		(cs.writekey, cs.writeiv) = derivekeys(cs.cts, s);
 	}
 	cs.writeseq = big 0;
 	return nil;
+}
+
+# A connection whose suite has no piece: its State was made by hand
+# (tls.m lets one be), or init was called again after the piece had
+# left the name space.  It seals and opens nothing more, and says why.
+lostsuite(id: int): string
+{
+	return sys->sprint("tls: cipher suite 0x%04x of this connection is not loaded from %s", id, Tlssuite->DIR);
 }
 
 # The connection is over for this end: close_notify is sent (if
@@ -1021,6 +1230,7 @@ readn(fd: ref Sys->FD, buf: array of byte, n: int): int
 writerecord(cs: ref ConnState, ctype: int, data: array of byte): string
 {
 	payload := data;
+	explicit: array of byte;	# the part of the nonce a TLS 1.2 record carries, if any
 
 	if(cs.writekey != nil) {
 		plaintext := data;
@@ -1031,18 +1241,20 @@ writerecord(cs: ref ConnState, ctype: int, data: array of byte): string
 			plaintext[len data] = byte ctype;
 			ctype = CT_APPLICATION_DATA;
 		}
-		(ciphertext, err) := encrypt_record(cs, ctype, plaintext);
+		err: string;
+		(explicit, payload, err) = encrypt_record(cs, ctype, plaintext);
 		if(err != nil)
 			return err;
-		payload = ciphertext;
 	}
 
 	# Build record: type(1) + version(2) + length(2) + payload
-	rec := array [5 + len payload] of byte;
+	rec := array [5 + len explicit + len payload] of byte;
 	rec[0] = byte ctype;
 	put16(rec, 1, RECVERSION);
-	put16(rec, 3, len payload);
-	rec[5:] = payload;
+	put16(rec, 3, len explicit + len payload);
+	if(explicit != nil)
+		rec[5:] = explicit;
+	rec[5 + len explicit:] = payload;
 
 	n := sys->write(cs.fd, rec, len rec);
 	if(n != len rec)
@@ -1054,53 +1266,62 @@ writerecord(cs: ref ConnState, ctype: int, data: array of byte): string
 # ================================================================
 # AEAD Encryption/Decryption
 # ================================================================
+#
+# What is the version's is here: the associated data (TLS 1.3's is the
+# record's header as sent, RFC 8446 5.2; TLS 1.2's the record's
+# number, type, version and the length of its plaintext, RFC 5246
+# 6.2.3.3), the sequence numbers, and a nonce put together from the
+# key's IV and the record's number by the lengths the suite gives.
+# What is the AEAD's is the suite's (tlssuite.m): one call of seal or
+# open for a record.
 
-# Build nonce for AEAD: XOR fixed IV with sequence number
+# The nonce of the record numbered seq where the record carries none
+# of it: the IV with the number XORed into its last eight bytes (RFC
+# 8446 5.3; a TLS 1.2 suite that says so, as RFC 7905's would)
 buildnonce(iv: array of byte, seq: big): array of byte
 {
-	nonce := array [12] of byte;
+	nonce := array [len iv] of byte;
 	nonce[0:] = iv;
 
-	# XOR sequence number into rightmost 8 bytes
+	o := len iv - 8;
 	for(i := 0; i < 8; i++) {
 		shift := 56 - i * 8;
-		nonce[4 + i] ^= byte (int (seq >> shift) & 16rFF);
+		nonce[o + i] ^= byte (int (seq >> shift) & 16rFF);
 	}
 	return nonce;
 }
 
-encrypt_record(cs: ref ConnState, ctype: int, plaintext: array of byte): (array of byte, string)
+# (the part of the nonce the record carries, before the rest; the
+# ciphertext and its tag; error)
+encrypt_record(cs: ref ConnState, ctype: int, plaintext: array of byte): (array of byte, array of byte, string)
 {
-	nonce: array of byte;
-	aad: array of byte;
-	explicit_nonce: array of byte;
-
 	# a sequence number is used once under a key, and never wraps
 	if(cs.writeseq < big 0 || cs.writeseq >= MAXSEQ)
-		return (nil, "tls: no sequence numbers left under this key");
+		return (nil, nil, "tls: no sequence numbers left under this key");
+	s := suitefor(cs.suite);
+	if(s == nil)
+		return (nil, nil, lostsuite(cs.suite));
 
-	if(cs.version == TLS13) {
-		# TLS 1.3: implicit nonce (IV XOR seq), 5-byte AAD
+	nonce, explicit: array of byte;
+	if(s.explicit > 0) {
+		# TLS 1.2 (RFC 5246 6.2.3.3; AES-GCM's, RFC 5288): the IV
+		# from the key material, then the record's number, which
+		# goes before the ciphertext
+		explicit = array [s.explicit] of byte;
+		put64(explicit, 0, cs.writeseq);
+		nonce = array [s.ivlen + s.explicit] of byte;
+		nonce[0:] = cs.writeiv[0:s.ivlen];
+		nonce[s.ivlen:] = explicit;
+	} else
 		nonce = buildnonce(cs.writeiv, cs.writeseq);
+
+	aad: array of byte;
+	if(cs.version == TLS13) {
 		aad = array [5] of byte;
 		aad[0] = byte ctype;
 		put16(aad, 1, RECVERSION);
-		put16(aad, 3, len plaintext + 16);
-	} else if(!isccpoly(cs.suite)) {
-		# TLS 1.2 AES-GCM (RFC 5288): 8-byte explicit nonce prepended to record
-		explicit_nonce = array [8] of byte;
-		put64(explicit_nonce, 0, cs.writeseq);
-		nonce = array [12] of byte;
-		nonce[0:] = cs.writeiv[0:4];	# 4-byte fixed IV from key material
-		nonce[4:] = explicit_nonce;	# 8-byte explicit nonce
-		aad = array [13] of byte;
-		put64(aad, 0, cs.writeseq);
-		aad[8] = byte ctype;
-		put16(aad, 9, RECVERSION);
-		put16(aad, 11, len plaintext);
+		put16(aad, 3, len plaintext + s.taglen);
 	} else {
-		# TLS 1.2 ChaCha20-Poly1305 (RFC 7905): implicit nonce, 13-byte AAD
-		nonce = buildnonce(cs.writeiv, cs.writeseq);
 		aad = array [13] of byte;
 		put64(aad, 0, cs.writeseq);
 		aad[8] = byte ctype;
@@ -1108,118 +1329,65 @@ encrypt_record(cs: ref ConnState, ctype: int, plaintext: array of byte): (array 
 		put16(aad, 11, len plaintext);
 	}
 
-	ct: array of byte;
-	tag: array of byte;
-
-	if(isccpoly(cs.suite)) {
-		(ct, tag) = keyring->ccpolyencrypt(plaintext, aad, cs.writekey, nonce);
-	} else {
-		gcmstate := keyring->aesgcmsetup(cs.writekey, nonce);
-		if(gcmstate == nil)
-			return (nil, "tls: aesgcm setup failed");
-		(ct, tag) = keyring->aesgcmencrypt(gcmstate, plaintext, aad);
-	}
-
-	if(ct == nil || tag == nil)
-		return (nil, "tls: encrypt failed");
-
-	# TLS 1.2 AES-GCM: prepend explicit nonce; otherwise ct|tag only
-	result: array of byte;
-	if(explicit_nonce != nil) {
-		result = array [8 + len ct + len tag] of byte;
-		result[0:] = explicit_nonce;
-		result[8:] = ct;
-		result[8 + len ct:] = tag;
-	} else {
-		result = array [len ct + len tag] of byte;
-		result[0:] = ct;
-		result[len ct:] = tag;
-	}
+	sealed := s.m->seal(cs.writekey, nonce, aad, plaintext);
+	if(sealed == nil)
+		return (nil, nil, "tls: encrypt failed");
 
 	cs.writeseq++;
-	return (result, nil);
+	return (explicit, sealed, nil);
 }
 
 decrypt_record(cs: ref ConnState, ctype: int, ciphertext: array of byte): (array of byte, string)
 {
-	nonce: array of byte;
-	ct, tag, aad: array of byte;
-
 	if(cs.readseq < big 0 || cs.readseq >= MAXSEQ)
 		return (nil, "tls: no sequence numbers left under the peer's key");
-	if(cs.done && cs.version == TLS13 && !isccpoly(cs.suite)) {
-		# the peer's AES-GCM key has opened as many records as one
-		# should (RFC 8446 5.5): it is asked for a new one, and
-		# refused if it sends on to the limit without one
-		if(cs.readseq >= KEYHARD)
+	s := suitefor(cs.suite);
+	if(s == nil)
+		return (nil, lostsuite(cs.suite));
+	if(cs.done && cs.version == TLS13 && s.hard > big 0) {
+		# the peer's key has opened as many records as one of its
+		# suite should (RFC 8446 5.5): it is asked for a new one,
+		# and refused if it sends on to the limit without one
+		if(cs.readseq >= s.hard)
 			return (nil, "tls: too many records under one key from the peer, and no KeyUpdate");
-		if(cs.readseq > KEYSOFT)	# (at KEYSOFT a peer of this kind sends its own)
+		if(cs.readseq > s.soft)	# (at that count a peer of this kind sends its own)
 			cs.kuask = 1;
 	}
 
-	if(cs.version == TLS13) {
-		if(len ciphertext < 16)
-			return (nil, "tls: ciphertext too short");
+	# the plaintext's length: what is left without the nonce the
+	# record carries, if any, and the tag
+	ptlen := len ciphertext - s.explicit - s.taglen;
+	if(ptlen < 0)
+		return (nil, "tls: ciphertext too short");
+	nonce: array of byte;
+	if(s.explicit > 0) {
+		nonce = array [s.ivlen + s.explicit] of byte;
+		nonce[0:] = cs.readiv[0:s.ivlen];
+		nonce[s.ivlen:] = ciphertext[0:s.explicit];
+		ciphertext = ciphertext[s.explicit:];
+	} else
 		nonce = buildnonce(cs.readiv, cs.readseq);
-		ctlen := len ciphertext - 16;
-		ct = ciphertext[0:ctlen];
-		tag = ciphertext[ctlen:];
+
+	aad: array of byte;
+	if(cs.version == TLS13) {
 		aad = array [5] of byte;
 		aad[0] = byte ctype;
 		put16(aad, 1, RECVERSION);
 		put16(aad, 3, len ciphertext);
-	} else if(!isccpoly(cs.suite)) {
-		# TLS 1.2 AES-GCM (RFC 5288): first 8 bytes of payload are explicit nonce
-		if(len ciphertext < 8 + 16)
-			return (nil, "tls: ciphertext too short");
-		explicit_nonce := ciphertext[0:8];
-		nonce = array [12] of byte;
-		nonce[0:] = cs.readiv[0:4];	# 4-byte fixed IV from key material
-		nonce[4:] = explicit_nonce;	# 8-byte explicit nonce from record
-		ctlen := len ciphertext - 8 - 16;
-		ct = ciphertext[8:8+ctlen];
-		tag = ciphertext[8+ctlen:];
+	} else {
 		aad = array [13] of byte;
 		put64(aad, 0, cs.readseq);
 		aad[8] = byte ctype;
 		put16(aad, 9, RECVERSION);
-		put16(aad, 11, ctlen);
-	} else {
-		# TLS 1.2 ChaCha20-Poly1305 (RFC 7905): implicit nonce, 13-byte AAD
-		if(len ciphertext < 16)
-			return (nil, "tls: ciphertext too short");
-		nonce = buildnonce(cs.readiv, cs.readseq);
-		ctlen := len ciphertext - 16;
-		ct = ciphertext[0:ctlen];
-		tag = ciphertext[ctlen:];
-		aad = array [13] of byte;
-		put64(aad, 0, cs.readseq);
-		aad[8] = byte ctype;
-		put16(aad, 9, RECVERSION);
-		put16(aad, 11, ctlen);
+		put16(aad, 11, ptlen);
 	}
 
-	plaintext: array of byte;
-
-	if(isccpoly(cs.suite)) {
-		plaintext = keyring->ccpolydecrypt(ct, aad, tag, cs.readkey, nonce);
-	} else {
-		gcmstate := keyring->aesgcmsetup(cs.readkey, nonce);
-		if(gcmstate == nil)
-			return (nil, "tls: aesgcm setup failed");
-		plaintext = keyring->aesgcmdecrypt(gcmstate, ct, aad, tag);
-	}
-
+	plaintext := s.m->open(cs.readkey, nonce, aad, ciphertext);
 	if(plaintext == nil)
 		return (nil, "tls: decrypt/auth failed (bad_record_mac)");
 
 	cs.readseq++;
 	return (plaintext, nil);
-}
-
-isccpoly(suite: int): int
-{
-	return suite == TLS_CHACHA20_POLY1305_SHA256;
 }
 
 # ================================================================
@@ -1271,13 +1439,6 @@ namescnsa(s: string): int
 		if(s[i:i+4] == "CNSA")
 			return 1;
 	return 0;
-}
-
-strictcnsaconfig(config: ref Config)
-{
-	config.suites = TLS_AES_256_GCM_SHA384 :: nil;
-	config.minver = TLS13;
-	config.maxver = TLS13;
 }
 
 wipebytes(a: array of byte)
@@ -1421,8 +1582,8 @@ handshake0(cs: ref ConnState, config: ref Config): string
 	if(cnsa) {
 		if(cs.version != TLS13)
 			return "tls: CNSA mode requires TLS 1.3";
-		if(cs.suite != TLS_AES_256_GCM_SHA384)
-			return "tls: CNSA mode requires TLS_AES_256_GCM_SHA384";
+		if(!suitefor(cs.suite).cnsa)
+			return "tls: CNSA mode requires " + Tlssuite->CNSAWHAT;
 		if(key_share_group != GROUP_SECP384R1MLKEM1024)
 			return "tls: CNSA mode requires SecP384r1MLKEM1024";
 	}
@@ -1534,7 +1695,7 @@ parsehrr(data: array of byte, session_id: array of byte, config: ref Config,
 
 	if(version != TLS13)
 		return (0, 0, nil, "tls: HelloRetryRequest is not TLS 1.3");
-	if((suite >> 8) != 16r13 || !member(config.suites, suite))
+	if(!member(config.suites, suite) || !suitefor(suite).tls13)
 		return (0, 0, nil, sys->sprint("tls: HelloRetryRequest chose unsupported suite 0x%04x", suite));
 	if(group != 0) {
 		if(!member(groups, group))
@@ -1591,6 +1752,7 @@ handshake12(cs: ref ConnState, config: ref Config,
 	server_ecpoint: array of byte;
 	server_curve := 0;
 	uses_ecdhe := 0;
+	s := suitefor(cs.suite);
 
 	# Read server messages until ServerHelloDone, each once and in the
 	# order RFC 5246 7.3 gives them: Certificate, ServerKeyExchange (an
@@ -1619,7 +1781,7 @@ handshake12(cs: ref ConnState, config: ref Config,
 		HT_SERVER_KEY_EXCHANGE =>
 			if(st12 != S12cert)
 				return "tls: ServerKeyExchange out of order or sent twice";
-			if(!isecdhe(cs.suite))
+			if(s.kex != Tlssuite->ECDHE)
 				return "tls: ServerKeyExchange for a suite that has none";
 			# ECDHE key exchange - parse and verify signature
 			(curve, ecpoint, skerr) := parseserverkeyexchange(mdata,
@@ -1657,7 +1819,7 @@ handshake12(cs: ref ConnState, config: ref Config,
 		if(verr != nil)
 			return verr;
 	}
-	if(isecdhe(cs.suite) && !uses_ecdhe)
+	if(s.kex == Tlssuite->ECDHE && !uses_ecdhe)
 		return "tls: ECDHE suite without ServerKeyExchange";
 
 	# RFC 5246 7.4.6: a client asked for a certificate that has none
@@ -1724,15 +1886,15 @@ handshake12(cs: ref ConnState, config: ref Config,
 	}
 
 	# Derive keys using TLS 1.2 PRF
-	master := tls12_prf(cs.suite, premaster,
+	master := tls12_prf(s.hash, premaster,
 		s2b("master secret"),
 		catbytes(client_random, server_random),
 		48);
 
-	keyblock := tls12_prf(cs.suite, master,
+	keyblock := tls12_prf(s.hash, master,
 		s2b("key expansion"),
 		catbytes(server_random, client_random),
-		keyblocklen(cs.suite));
+		2 * (s.keylen + s.ivlen));	# RFC 5246 6.3: two keys and two IVs; an AEAD has no MAC keys
 
 	# Extract keys from key block.
 	# In TLS 1.2:
@@ -1741,7 +1903,7 @@ handshake12(cs: ref ConnState, config: ref Config,
 	# Keep both keys local until the right moment.
 	writekey, writeiv: array of byte;
 	readkey, readiv: array of byte;
-	(writekey, writeiv, readkey, readiv) = splitkeyblock(cs.suite, keyblock);
+	(writekey, writeiv, readkey, readiv) = splitkeyblock(s, keyblock);
 
 	# Send ChangeCipherSpec UNENCRYPTED (cs.writekey still nil here).
 	err := writerecord(cs, CT_CHANGE_CIPHER_SPEC, array [] of {byte 1});
@@ -1753,7 +1915,7 @@ handshake12(cs: ref ConnState, config: ref Config,
 	cs.writeiv = writeiv;
 
 	# Send Finished (now encrypted, seq=0).
-	verify_data := tls12_prf(cs.suite, master,
+	verify_data := tls12_prf(s.hash, master,
 		s2b("client finished"),
 		hashfinish(cs),
 		12);
@@ -1791,7 +1953,7 @@ handshake12(cs: ref ConnState, config: ref Config,
 		return "tls: expected Finished";
 
 	# Verify server Finished using hash that excludes server Finished itself.
-	expected := tls12_prf(cs.suite, master,
+	expected := tls12_prf(s.hash, master,
 		s2b("server finished"),
 		pre_server_finished,
 		12);
@@ -1825,25 +1987,26 @@ handshake13(cs: ref ConnState, config: ref Config,
 	if(shared_secret == nil)
 		return kexerr(g);
 
-	hashlen := hashlength(cs.suite);
+	s := suitefor(cs.suite);
+	hashlen := s.hash;
 
 	# TLS 1.3 Key Schedule (RFC 8446 §7.1)
 	# Hash algorithm is determined by cs.suite: SHA-256 or SHA-384
 	zeros := array [hashlen] of {* => byte 0};
-	early_secret := hkdf_extract(cs.suite, zeros, zeros);
+	early_secret := hkdf_extract(hashlen, zeros, zeros);
 
 	# Derive handshake secret
-	derived := hkdf_expand_label(cs.suite, early_secret, "derived", hash_empty(cs), hashlen);
-	handshake_secret := hkdf_extract(cs.suite, derived, shared_secret);
+	derived := hkdf_expand_label(hashlen, early_secret, "derived", hash_empty(cs), hashlen);
+	handshake_secret := hkdf_extract(hashlen, derived, shared_secret);
 
 	# Derive handshake traffic secrets
 	hs_hash := hashcurrent(cs);
-	c_hs_traffic := hkdf_expand_label(cs.suite, handshake_secret, "c hs traffic", hs_hash, hashlen);
-	s_hs_traffic := hkdf_expand_label(cs.suite, handshake_secret, "s hs traffic", hs_hash, hashlen);
+	c_hs_traffic := hkdf_expand_label(hashlen, handshake_secret, "c hs traffic", hs_hash, hashlen);
+	s_hs_traffic := hkdf_expand_label(hashlen, handshake_secret, "s hs traffic", hs_hash, hashlen);
 
 	# Derive handshake keys
-	(cs.readkey, cs.readiv) = derivekeys(s_hs_traffic, cs.suite);
-	(cs.writekey, cs.writeiv) = derivekeys(c_hs_traffic, cs.suite);
+	(cs.readkey, cs.readiv) = derivekeys(s_hs_traffic, s);
+	(cs.writekey, cs.writeiv) = derivekeys(c_hs_traffic, s);
 	cs.readseq = big 0;
 	cs.writeseq = big 0;
 	cs.hsencrypted = 1;
@@ -1965,12 +2128,12 @@ handshake13(cs: ref ConnState, config: ref Config,
 
 	# Derive application traffic secrets BEFORE sending Client Finished.
 	# Per RFC 8446 §7.1, app secrets use transcript through Server Finished only.
-	master_derived := hkdf_expand_label(cs.suite, handshake_secret, "derived", hash_empty(cs), hashlen);
-	master_secret := hkdf_extract(cs.suite, master_derived, zeros);
+	master_derived := hkdf_expand_label(hashlen, handshake_secret, "derived", hash_empty(cs), hashlen);
+	master_secret := hkdf_extract(hashlen, master_derived, zeros);
 
 	app_hash := hashcurrent(cs);	# includes Server Finished, not Client Finished
-	cs.cts = hkdf_expand_label(cs.suite, master_secret, "c ap traffic", app_hash, hashlen);
-	cs.sts = hkdf_expand_label(cs.suite, master_secret, "s ap traffic", app_hash, hashlen);
+	cs.cts = hkdf_expand_label(hashlen, master_secret, "c ap traffic", app_hash, hashlen);
+	cs.sts = hkdf_expand_label(hashlen, master_secret, "s ap traffic", app_hash, hashlen);
 
 	# If the server requested a client certificate, RFC 8446 §4.4.2 requires
 	# us to send a Certificate message before our Finished — even when we
@@ -2021,16 +2184,16 @@ handshake13(cs: ref ConnState, config: ref Config,
 	}
 
 	# Send client Finished
-	finished_key := hkdf_expand_label(cs.suite, c_hs_traffic, "finished", nil, hashlen);
+	finished_key := hkdf_expand_label(hashlen, c_hs_traffic, "finished", nil, hashlen);
 	finished_hash := hashcurrent(cs);
-	verify_data := hmac_hash(cs.suite, finished_key, finished_hash);
+	verify_data := hmac_hash(hashlen, finished_key, finished_hash);
 	ferr := sendhsmsg(cs, HT_FINISHED, verify_data);
 	if(ferr != nil)
 		return ferr;
 
 	# Switch to application traffic keys
-	(cs.readkey, cs.readiv) = derivekeys(cs.sts, cs.suite);
-	(cs.writekey, cs.writeiv) = derivekeys(cs.cts, cs.suite);
+	(cs.readkey, cs.readiv) = derivekeys(cs.sts, s);
+	(cs.writekey, cs.writeiv) = derivekeys(cs.cts, s);
 	cs.readseq = big 0;
 	cs.writeseq = big 0;
 
@@ -2358,7 +2521,7 @@ parseserverhello(data: array of byte, config: ref Config): (array of byte, int, 
 		return (nil, 0, 0, 0, nil, sys->sprint("tls: server chose version 0x%04x, outside what is configured", version));
 	# the suite is one of its version's: a 1.3 suite under 1.2 has no key
 	# exchange of its own, and was run as RSA key transport
-	if((version == TLS13) != ((suite>>8) == 16r13))
+	if((version == TLS13) != suitefor(suite).tls13)
 		return (nil, 0, 0, 0, nil, sys->sprint("tls: suite 0x%04x is not one of version 0x%04x", suite, version));
 	# RFC 8446 4.1.3: a server that speaks 1.3 and was asked for less
 	# says so in the last eight bytes of its random; we offered 1.3, so
@@ -2536,7 +2699,8 @@ verifycerts(cs: ref ConnState, certs: list of array of byte): string
 
 	# and that it is a server's certificate, for what this handshake
 	# does with its key
-	uerr := serverusage(hd certs, cs.version == TLS13 || isecdhe(cs.suite));
+	s := suitefor(cs.suite);
+	uerr := serverusage(hd certs, s.tls13 || s.kex == Tlssuite->ECDHE);
 	if(uerr != nil && !cs.insecure)
 		return uerr;
 	return nil;
@@ -2988,12 +3152,12 @@ verifyfinished13(cs: ref ConnState, data: array of byte, traffic_secret: array o
 verifyfinished13_hash(cs: ref ConnState, data: array of byte, traffic_secret: array of byte,
 	transcript_hash: array of byte): string
 {
-	hashlen := hashlength(cs.suite);
+	hashlen := suitefor(cs.suite).hash;
 	if(len data != hashlen)
 		return "tls: Finished wrong length";
 
-	finished_key := hkdf_expand_label(cs.suite, traffic_secret, "finished", nil, hashlen);
-	expected := hmac_hash(cs.suite, finished_key, transcript_hash);
+	finished_key := hkdf_expand_label(hashlen, traffic_secret, "finished", nil, hashlen);
+	expected := hmac_hash(hashlen, finished_key, transcript_hash);
 
 	if(!bytescmp(data, expected))
 		return "tls: server Finished verification failed";
@@ -3153,7 +3317,7 @@ trcat(a, b: array of byte): array of byte
 hashcurrent(cs: ref ConnState): array of byte
 {
 	# The transcript hash for the negotiated suite
-	if(hashlength(cs.suite) == 48) {
+	if(suitefor(cs.suite).hash == Tlssuite->SHA384) {
 		digest := array [Keyring->SHA384dlen] of byte;
 		keyring->sha384(cs.tr384, len cs.tr384, digest, nil);
 		return digest;
@@ -3171,9 +3335,9 @@ hashfinish(cs: ref ConnState): array of byte
 hash_empty(cs: ref ConnState): array of byte
 {
 	# Hash of empty string using the suite's hash algorithm
-	hashlen := hashlength(cs.suite);
+	hashlen := suitefor(cs.suite).hash;
 	digest := array [hashlen] of byte;
-	if(hashlen == 48)
+	if(hashlen == Tlssuite->SHA384)
 		keyring->sha384(nil, 0, digest, nil);
 	else
 		keyring->sha256(nil, 0, digest, nil);
@@ -3184,8 +3348,11 @@ hash_empty(cs: ref ConnState): array of byte
 # Key Derivation
 # ================================================================
 
+# A suite's hash is h below: Tlssuite->SHA256 or Tlssuite->SHA384,
+# which is the length of its digest.
+
 # TLS 1.2 PRF — RFC 5246 §5: P_hash where hash is suite's PRF hash (SHA-256 or SHA-384)
-tls12_prf(suite: int, secret, label, seed: array of byte, n: int): array of byte
+tls12_prf(h: int, secret, label, seed: array of byte, n: int): array of byte
 {
 	labelseed := catbytes(label, seed);
 	result := array [n] of byte;
@@ -3194,8 +3361,8 @@ tls12_prf(suite: int, secret, label, seed: array of byte, n: int): array of byte
 	# A(0) = seed, A(i) = HMAC(secret, A(i-1))
 	a := labelseed;
 	while(off < n) {
-		a = hmac_hash(suite, secret, a);
-		p := hmac_hash(suite, secret, catbytes(a, labelseed));
+		a = hmac_hash(h, secret, a);
+		p := hmac_hash(h, secret, catbytes(a, labelseed));
 		m := len p;
 		if(off + m > n)
 			m = n - off;
@@ -3206,15 +3373,15 @@ tls12_prf(suite: int, secret, label, seed: array of byte, n: int): array of byte
 }
 
 # HKDF-Extract (RFC 5869)
-hkdf_extract(suite: int, salt, ikm: array of byte): array of byte
+hkdf_extract(h: int, salt, ikm: array of byte): array of byte
 {
-	return hmac_hash(suite, salt, ikm);
+	return hmac_hash(h, salt, ikm);
 }
 
-# HKDF-Expand (RFC 5869) — suite selects SHA-256 or SHA-384
-hkdf_expand(suite: int, prk, info: array of byte, length: int): array of byte
+# HKDF-Expand (RFC 5869)
+hkdf_expand(h: int, prk, info: array of byte, length: int): array of byte
 {
-	hashlen := hashlength(suite);
+	hashlen := h;
 	n := (length + hashlen - 1) / hashlen;
 	result := array [n * hashlen] of byte;
 	t: array of byte;
@@ -3225,15 +3392,15 @@ hkdf_expand(suite: int, prk, info: array of byte, length: int): array of byte
 			input = catbytes(info, array [1] of {byte i});
 		else
 			input = catbytes(t, catbytes(info, array [1] of {byte i}));
-		t = hmac_hash(suite, prk, input);
+		t = hmac_hash(h, prk, input);
 		off := (i - 1) * hashlen;
 		result[off:] = t;
 	}
 	return result[0:length];
 }
 
-# HKDF-Expand-Label (TLS 1.3) — suite selects hash algorithm
-hkdf_expand_label(suite: int, secret: array of byte, label: string, context: array of byte, length: int): array of byte
+# HKDF-Expand-Label (TLS 1.3)
+hkdf_expand_label(h: int, secret: array of byte, label: string, context: array of byte, length: int): array of byte
 {
 	# HkdfLabel = length(2) + label_len(1) + "tls13 " + label + context_len(1) + context
 	full_label := s2b("tls13 " + label);
@@ -3249,37 +3416,26 @@ hkdf_expand_label(suite: int, secret: array of byte, label: string, context: arr
 	if(len ctx > 0)
 		info[4 + len full_label:] = ctx;
 
-	return hkdf_expand(suite, secret, info, length);
+	return hkdf_expand(h, secret, info, length);
 }
 
-# Derive traffic keys from a traffic secret
-derivekeys(secret: array of byte, suite: int): (array of byte, array of byte)
+# Derive traffic keys from a traffic secret (RFC 8446 7.3), of the
+# lengths the suite's AEAD takes
+derivekeys(secret: array of byte, s: ref Suite): (array of byte, array of byte)
 {
-	keylen := keylength(suite);
-	ivlen := 12;
-
-	key := hkdf_expand_label(suite, secret, "key", nil, keylen);
-	iv := hkdf_expand_label(suite, secret, "iv", nil, ivlen);
+	key := hkdf_expand_label(s.hash, secret, "key", nil, s.keylen);
+	iv := hkdf_expand_label(s.hash, secret, "iv", nil, s.ivlen);
 
 	return (key, iv);
 }
 
-# HMAC-SHA256
-hmac256(key, data: array of byte): array of byte
+# HMAC with the hash h
+hmac_hash(h: int, key, data: array of byte): array of byte
 {
-	digest := array [Keyring->SHA256dlen] of byte;
-	keyring->hmac_sha256(data, len data, key, digest, nil);
-	return digest;
-}
+	digest := array [h] of byte;
 
-# HMAC using suite's hash algorithm
-hmac_hash(suite: int, key, data: array of byte): array of byte
-{
-	hashlen := hashlength(suite);
-	digest := array [hashlen] of byte;
-
-	case hashlen {
-	48 =>
+	case h {
+	Tlssuite->SHA384 =>
 		keyring->hmac_sha384(data, len data, key, digest, nil);
 	* =>
 		keyring->hmac_sha256(data, len data, key, digest, nil);
@@ -3287,71 +3443,21 @@ hmac_hash(suite: int, key, data: array of byte): array of byte
 	return digest;
 }
 
-# ================================================================
-# Suite Parameters
-# ================================================================
-
-hashlength(suite: int): int
+# A TLS 1.2 key block (RFC 5246 6.3) as the client's key and IV and
+# the server's, each of the lengths the suite's AEAD takes
+splitkeyblock(s: ref Suite, keyblock: array of byte): (array of byte, array of byte, array of byte, array of byte)
 {
-	case suite {
-	TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 or
-	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 or
-	TLS_RSA_WITH_AES_256_GCM_SHA384 or
-	TLS_AES_256_GCM_SHA384 =>
-		return 48;
-	* =>
-		return 32;
-	}
-}
-
-TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:	con 16rC02C;
-
-isecdhe(suite: int): int
-{
-	case suite {
-	TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 or TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 or
-	TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 or TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 =>
-		return 1;
-	}
-	return 0;
-}
-
-keylength(suite: int): int
-{
-	case suite {
-	TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 or
-	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 or
-	TLS_AES_256_GCM_SHA384 or
-	TLS_RSA_WITH_AES_256_GCM_SHA384 or
-	TLS_CHACHA20_POLY1305_SHA256 =>	# ChaCha20 takes only a 256-bit key
-		return 32;
-	* =>
-		return 16;
-	}
-}
-
-keyblocklen(suite: int): int
-{
-	# For TLS 1.2 GCM: 2 * (key_len + iv_len)
-	klen := keylength(suite);
-	return 2 * (klen + 4);	# GCM uses 4-byte implicit IV for TLS 1.2
-}
-
-splitkeyblock(suite: int, keyblock: array of byte): (array of byte, array of byte, array of byte, array of byte)
-{
-	klen := keylength(suite);
-	ivlen := 4;	# TLS 1.2 GCM implicit nonce
+	klen := s.keylen;
+	ivlen := s.ivlen;
 	off := 0;
 
 	cw_key := keyblock[off:off+klen];
 	off += klen;
 	sw_key := keyblock[off:off+klen];
 	off += klen;
-	cw_iv := array [12] of {* => byte 0};
-	cw_iv[0:] = keyblock[off:off+ivlen];
+	cw_iv := keyblock[off:off+ivlen];
 	off += ivlen;
-	sw_iv := array [12] of {* => byte 0};
-	sw_iv[0:] = keyblock[off:off+ivlen];
+	sw_iv := keyblock[off:off+ivlen];
 
 	return (cw_key, cw_iv, sw_key, sw_iv);
 }
@@ -3531,13 +3637,14 @@ posthandshake(cs: ref ConnState, data: array of byte): string
 			# what follows a KeyUpdate is under the new one
 			if(off != len data)
 				return "tls: more in a KeyUpdate's record (unexpected_message)";
-			hashlen := hashlength(cs.suite);
+			s := suitefor(cs.suite);
+			hashlen := s.hash;
 			if(cs.isserver) {
-				cs.cts = hkdf_expand_label(cs.suite, cs.cts, "traffic upd", nil, hashlen);
-				(cs.readkey, cs.readiv) = derivekeys(cs.cts, cs.suite);
+				cs.cts = hkdf_expand_label(hashlen, cs.cts, "traffic upd", nil, hashlen);
+				(cs.readkey, cs.readiv) = derivekeys(cs.cts, s);
 			} else {
-				cs.sts = hkdf_expand_label(cs.suite, cs.sts, "traffic upd", nil, hashlen);
-				(cs.readkey, cs.readiv) = derivekeys(cs.sts, cs.suite);
+				cs.sts = hkdf_expand_label(hashlen, cs.sts, "traffic upd", nil, hashlen);
+				(cs.readkey, cs.readiv) = derivekeys(cs.sts, s);
 			}
 			cs.readseq = big 0;
 			if(int body[0] == 1)
@@ -3573,11 +3680,11 @@ Hello: adt {
 	haskeyshare:	int;
 };
 
-# The suites a server takes, and the groups, in its preference.  The
-# client's order decides among suites (it knows whether it has AES
-# instructions); ours among groups, the CNSA hybrid first, then the
-# other post-quantum one, of those that are loaded.  In CNSA mode
-# (cnsapolicy) the CNSA hybrid and TLS_AES_256_GCM_SHA384 alone.
+# The groups a server takes, in its preference: the CNSA hybrid
+# first, then the other post-quantum one, of those that are loaded;
+# in CNSA mode (cnsapolicy) the CNSA hybrid alone.  Among the suites
+# (serversuite) the client's order decides: it knows whether it has
+# AES instructions.
 servergroups(cnsa: int): list of int
 {
 	if(cnsa)
@@ -3585,12 +3692,13 @@ servergroups(cnsa: int): list of int
 	return have(GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 :: GROUP_SECP256R1 :: nil);
 }
 
-serversuite(s: int, cnsa: int): int
+# Is a suite there for a server at all?
+anyserversuite(cnsa: int): int
 {
-	if(cnsa)
-		return s == TLS_AES_256_GCM_SHA384;
-	return s == TLS_AES_128_GCM_SHA256 || s == TLS_AES_256_GCM_SHA384 ||
-		s == TLS_CHACHA20_POLY1305_SHA256;
+	for(l := ciphers; l != nil; l = tl l)
+		if(serversuite((hd l).id, cnsa))
+			return 1;
+	return 0;
 }
 
 server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
@@ -3609,6 +3717,8 @@ server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
 		return (nil, "tls: CNSA mode: the server's key is not P-384");
 	if(servergroups(cs.cnsa) == nil)
 		return (nil, nogroup());
+	if(!anyserversuite(cs.cnsa))
+		return (nil, nosuite(cs.cnsa, 1));
 	cs.hsmax = config.maxhello;
 	if(cs.hsmax <= 0)
 		cs.hsmax = 16384;
@@ -3778,17 +3888,18 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 			return (0, nil, err);
 
 	# The key schedule (RFC 8446 §7.1), as the client's but turned round
-	hashlen := hashlength(suite);
+	s := suitefor(suite);
+	hashlen := s.hash;
 	zeros := array [hashlen] of {* => byte 0};
-	early_secret := hkdf_extract(suite, zeros, zeros);
-	derived := hkdf_expand_label(suite, early_secret, "derived", hash_empty(cs), hashlen);
-	hs_secret := hkdf_extract(suite, derived, secret);
+	early_secret := hkdf_extract(hashlen, zeros, zeros);
+	derived := hkdf_expand_label(hashlen, early_secret, "derived", hash_empty(cs), hashlen);
+	hs_secret := hkdf_extract(hashlen, derived, secret);
 	wipebytes(secret);
 	hs_hash := hashcurrent(cs);
-	c_hs := hkdf_expand_label(suite, hs_secret, "c hs traffic", hs_hash, hashlen);
-	s_hs := hkdf_expand_label(suite, hs_secret, "s hs traffic", hs_hash, hashlen);
-	(cs.readkey, cs.readiv) = derivekeys(c_hs, suite);
-	(cs.writekey, cs.writeiv) = derivekeys(s_hs, suite);
+	c_hs := hkdf_expand_label(hashlen, hs_secret, "c hs traffic", hs_hash, hashlen);
+	s_hs := hkdf_expand_label(hashlen, hs_secret, "s hs traffic", hs_hash, hashlen);
+	(cs.readkey, cs.readiv) = derivekeys(c_hs, s);
+	(cs.writekey, cs.writeiv) = derivekeys(s_hs, s);
 	cs.readseq = big 0;
 	cs.writeseq = big 0;
 	cs.hsencrypted = 1;
@@ -3842,16 +3953,16 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 	if((err = sendhsmsg(cs, HT_CERTIFICATE_VERIFY, cv)) != nil)
 		return (0, nil, err);
 
-	fkey := hkdf_expand_label(suite, s_hs, "finished", nil, hashlen);
-	if((err = sendhsmsg(cs, HT_FINISHED, hmac_hash(suite, fkey, hashcurrent(cs)))) != nil)
+	fkey := hkdf_expand_label(hashlen, s_hs, "finished", nil, hashlen);
+	if((err = sendhsmsg(cs, HT_FINISHED, hmac_hash(hashlen, fkey, hashcurrent(cs)))) != nil)
 		return (0, nil, err);
 
 	# the application secrets cover the transcript through our Finished
-	md := hkdf_expand_label(suite, hs_secret, "derived", hash_empty(cs), hashlen);
-	master := hkdf_extract(suite, md, zeros);
+	md := hkdf_expand_label(hashlen, hs_secret, "derived", hash_empty(cs), hashlen);
+	master := hkdf_extract(hashlen, md, zeros);
 	app_hash := hashcurrent(cs);
-	cs.cts = hkdf_expand_label(suite, master, "c ap traffic", app_hash, hashlen);
-	cs.sts = hkdf_expand_label(suite, master, "s ap traffic", app_hash, hashlen);
+	cs.cts = hkdf_expand_label(hashlen, master, "c ap traffic", app_hash, hashlen);
+	cs.sts = hkdf_expand_label(hashlen, master, "s ap traffic", app_hash, hashlen);
 	wipebytes(hs_secret);
 	wipebytes(master);
 
@@ -3905,8 +4016,8 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 	wipebytes(c_hs);
 	wipebytes(s_hs);
 
-	(cs.readkey, cs.readiv) = derivekeys(cs.cts, suite);
-	(cs.writekey, cs.writeiv) = derivekeys(cs.sts, suite);
+	(cs.readkey, cs.readiv) = derivekeys(cs.cts, s);
+	(cs.writekey, cs.writeiv) = derivekeys(cs.sts, s);
 	cs.readseq = big 0;
 	cs.writeseq = big 0;
 	cs.tr256 = nil;
@@ -4316,34 +4427,35 @@ hasbytes(a, b: array of byte): int
 
 fastsuites(): list of int
 {
-	key := array[32] of {* => byte 16r5A};
-	nonce := array[12] of {* => byte 16rA5};
 	rec := array[MAXRECORD + 1] of {* => byte 16r33};
 	aad := array[5] of {* => byte 16r17};
-	suites := array[] of {TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256, TLS_AES_256_GCM_SHA384};
-	cost := array[len suites] of int;
-	for(i := 0; i < len suites; i++) {
-		k := key[0:keylength(suites[i])];
+	ss := array[len FASTSUITES] of ref Suite;
+	n := 0;
+	for(i := 0; i < len FASTSUITES; i++)
+		if(serversuite(FASTSUITES[i], 0))
+			ss[n++] = suitefor(FASTSUITES[i]);
+	cost := array[n] of int;
+	for(i = 0; i < n; i++) {
+		s := ss[i];
+		k := array[s.keylen] of {* => byte 16r5A};
+		nonce := array[s.ivlen] of {* => byte 16rA5};
 		t0 := sys->millisec();
-		n := 0;
+		recs := 0;
 		# at least 8 records and 20ms: a coarse clock on a slow board
-		while(n < 8 || sys->millisec() - t0 < 20) {
-			if(suites[i] == TLS_CHACHA20_POLY1305_SHA256)
-				keyring->ccpolyencrypt(rec, aad, k, nonce);
-			else
-				keyring->aesgcmencrypt(keyring->aesgcmsetup(k, nonce), rec, aad);
-			n++;
+		while(recs < 8 || sys->millisec() - t0 < 20) {
+			s.m->seal(k, nonce, aad, rec);
+			recs++;
 		}
-		cost[i] = (sys->millisec() - t0) * 1000 / n;
+		cost[i] = (sys->millisec() - t0) * 1000 / recs;
 	}
 	# cheapest first; ties keep the order above
 	l: list of int;
-	for(j := 0; j < len suites; j++) {
+	for(j := 0; j < n; j++) {
 		best := -1;
-		for(i = 0; i < len suites; i++)
+		for(i = 0; i < n; i++)
 			if(cost[i] >= 0 && (best < 0 || cost[i] < cost[best]))
 				best = i;
-		l = suites[best] :: l;
+		l = ss[best].id :: l;
 		cost[best] = -1;
 	}
 	r: list of int;

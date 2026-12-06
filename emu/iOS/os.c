@@ -5,3 +5,7 @@
  * iOS needs to diverge. The :N: rule in mkfile-g tracks the dependency.
  */
 #include "../MacOSX/os.c"
+
+/* #I1 (netbridge.c): referred to so that the linker keeps it */
+extern void netbridge_init(void);
+__attribute__((used)) static void (*keepnetbridge)(void) = netbridge_init;

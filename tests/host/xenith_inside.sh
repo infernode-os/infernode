@@ -91,6 +91,13 @@ xenith -l /$_d/dump" 2>&1)
     done
 
     printf '%s\n' "$_out" | grep -E '^(PASS|FAIL|ALL PASS)'
+    # an image asked for with no area, which the draw device refuses
+    # and the emulator prints: a program's mistake, whatever it checked
+    if printf '%s\n' "$_out" | grep -q 'bad rectangle'; then
+        echo "FAIL: $_name: an image was asked for with no area"
+        printf '%s\n' "$_out" | grep 'bad rectangle' | sort | uniq -c | head -5 | sed 's/^/    /'
+        return 1
+    fi
     if printf '%s\n' "$_out" | grep -q '^ALL PASS'; then
         return 0
     fi

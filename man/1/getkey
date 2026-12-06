@@ -1,0 +1,53 @@
+.TH GETKEY 1
+.SH NAME
+getkey \- print a user name and password held by factotum
+.SH SYNOPSIS
+.B getkey
+[
+.I keyspec
+]
+.SH DESCRIPTION
+.I Getkey
+asks the
+.IR factotum (4)
+mounted on
+.B /mnt/factotum
+for a key matching
+.IR keyspec ,
+a list of
+.IB attr = value
+pairs in one argument, and prints the key's
+.B user
+and
+.B !password
+on one line, separated by a blank.
+The specification names the protocol,
+.BR proto=pass ,
+and whatever else picks the key:
+.BR service ,
+.BR server ,
+.BR user .
+.PP
+It is for scripts that must hand a stored password to a program that
+cannot ask factotum itself.
+The password goes to standard output in clear.
+.SH EXAMPLES
+Store a key, then use it:
+.IP
+.EX
+echo 'key proto=pass service=ftp server=example.com user=glenda !password=secret' > /mnt/factotum/ctl
+(user pass) := `{getkey 'proto=pass service=ftp server=example.com'}
+.EE
+.SH SOURCE
+.B /appl/cmd/getkey.b
+.SH SEE ALSO
+.IR factotum (2),
+.IR factotum (4)
+.SH DIAGNOSTICS
+None: when factotum has no such key, refuses, or is not mounted,
+.I getkey
+prints a line holding only the blank, and its exit status is empty all
+the same.
+.SH BUGS
+A user name or password with a blank in it cannot be told from the
+separator.

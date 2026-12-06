@@ -38,6 +38,8 @@ Squeue: adt {
 # that have the same button state.
 Ptrqueue: adt {
 	last: ref Pointer;
+	lastb: int;	# the buttons of the last event put
+	lastmove: int;	# last was a motion, not a change of buttons
 	h, t: list of ref Pointer;
 	put:			fn(q: self ref Ptrqueue, s: ref Pointer);
 	get:			fn(q: self ref Ptrqueue): ref Pointer;
@@ -606,13 +608,20 @@ Squeue.nonempty(q: self ref Squeue): int
 	return q.h != nil || q.t != nil;
 }
 
+# A motion (buttons as the event before it) is merged into the last
+# event queued only if that was a motion too: merged into a press or a
+# release it moved where the buttons changed (a drag's second press,
+# queued behind a client still drawing, arrived where the drag ended).
 Ptrqueue.put(q: self ref Ptrqueue, s: ref Pointer)
 {
-	if(q.last != nil && s.buttons == q.last.buttons)
+	move := s.buttons == q.lastb;
+	q.lastb = s.buttons;
+	if(q.last != nil && move && q.lastmove)
 		*q.last = *s;
 	else{
 		q.t = s :: q.t;
 		q.last = s;
+		q.lastmove = move;
 	}
 }
 Ptrqueue.get(q: self ref Ptrqueue): ref Pointer
@@ -651,6 +660,7 @@ Ptrqueue.nonempty(q: self ref Ptrqueue): int
 Ptrqueue.flush(q: self ref Ptrqueue)
 {
 	q.h = q.t = nil;
+	q.last = nil;
 }
 
 # ── wsys: the windows as a read-only file tree ──────────────────────

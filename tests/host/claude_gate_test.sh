@@ -153,4 +153,34 @@ asyncio.run(main())
 [ "$out" = "old new newer newest" ] || fail "repeated call: results crossed ($out)"
 pass "identical calls in a turn each get their own result"
 
+# Bind guard: no authentication of its own, so a non-loopback host is
+# refused at start unless CLAUDE_GATE_ALLOW_REMOTE=1, and then warned of.
+out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_PORT=21499 timeout 10 python3 "$GATE" 2>&1 || true)"
+echo "$out" | grep -q "is not a loopback address" || fail "gate started on 0.0.0.0 without the override ($out)"
+out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST= CLAUDE_GATE_PORT=21499 timeout 10 python3 "$GATE" 2>&1 || true)"
+echo "$out" | grep -q "is not a loopback address" || fail "gate started on every interface (empty host) ($out)"
+CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_ALLOW_REMOTE=1 CLAUDE_GATE_PORT=21499 \
+    python3 "$GATE" >"${TMPDIR:-/tmp}/gate_remote.$$" 2>&1 &
+RPID=$!
+i=0
+while ! curl -sf -m 1 "http://127.0.0.1:21499/health" >/dev/null 2>&1; do
+    i=$((i+1))
+    [ $i -lt 30 ] || { kill $RPID 2>/dev/null; fail "gate with the override did not come up"; }
+    sleep 0.2
+done
+kill $RPID 2>/dev/null || true
+wait $RPID 2>/dev/null || true
+grep -q "WARNING listening on non-loopback" "${TMPDIR:-/tmp}/gate_remote.$$" || fail "override served without a warning ($(cat "${TMPDIR:-/tmp}/gate_remote.$$"))"
+rm -f "${TMPDIR:-/tmp}/gate_remote.$$"
+CLAUDE_GATE_MOCK=1 python3 - "$GATE" <<'PY' || fail "loopback classifier"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+for h in ("127.0.0.1", "127.1.2.3", "::1", "[::1]", "localhost"):
+    assert g.is_loopback(h), h
+for h in ("0.0.0.0", "", "::", "192.168.1.5", "10.0.0.1", "example.com", "localhost.evil"):
+    assert not g.is_loopback(h), h
+PY
+pass "non-loopback bind refused without CLAUDE_GATE_ALLOW_REMOTE=1, warned of with it"
+
 echo "=== claude-gate mock-mode tests: all green ==="

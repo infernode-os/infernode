@@ -1,0 +1,170 @@
+.TH WIFI 1
+.SH NAME
+wifi \- the wireless interface: what it is joined to, what is in range, joining and leaving
+.SH SYNOPSIS
+.B wifi
+[
+.B -i
+.I ifc
+]
+.B status
+.br
+.B wifi
+[
+.B -i
+.I ifc
+]
+.B scan
+[
+.I secs
+]
+.br
+.B wifi
+[
+.B -i
+.I ifc
+] [
+.B -r
+]
+.B join
+.I essid
+.br
+.B wifi
+[
+.B -i
+.I ifc
+]
+.B -n
+.B join
+.I essid
+.br
+.B wifi
+[
+.B -i
+.I ifc
+]
+.B leave
+.br
+.B wifi known
+.br
+.B wifi forget
+.I essid
+.SH DESCRIPTION
+.I Wifi
+works the radio through the files its driver serves at
+.I ifc
+(default
+.BR /net/ether1 )
+and the programs that already do the protocol:
+.IR wpa (8)
+for the WPA2 handshake and
+.IR dhcp (8)
+for an address.
+It is what
+.IR init 's
+join at boot does, made available after boot, to a person or to
+Settings' Network panel.
+.TP
+.B status
+Lines of
+.I "name value"
+from the interface's
+.BR ifstats :
+.BR status ,
+.BR essid ,
+.BR channel ,
+.BR signal ,
+.BR rate ,
+.BR crypt ,
+.BR bssid ,
+and
+.B address
+when IP has one on the interface.
+.TP
+.BI scan " \fR[\fPsecs\fR]\fP"
+Sweeps the channels for
+.I secs
+seconds (default 6) and prints one line per network, strongest first:
+.I "signal channel security essid".
+A network seen through several access points is listed once, by its
+strongest; a hidden one, which cannot be joined by name, is left out.
+.TP
+.BI join " essid"
+Reads the passphrase from the first line of standard input (never an
+argument: arguments are readable in
+.BR /prog );
+8 to 63 characters, or the key's 64 hex digits, as 802.11i has it.
+It goes to
+.IR factotum (4)
+at
+.BR /mnt/factotum
+as
+.BI "key proto=wpapsk role=client essid=" essid " !password=" ...
+in place of any key held for that network, so a wrong one is put right
+by joining again. With nothing on standard input the key factotum
+already holds for
+.I essid
+is used, and with none the join is refused. Whether the key outlasts a
+restart is factotum's affair: it is saved in secstore when one is
+unlocked, as factotum's
+.B secstore
+file says. Then it stops any supplicant already running (two on one radio re-associate over
+each other), starts
+.I wpa
+for
+.IR essid ,
+waits up to 90 seconds for its group key, and, if IP has no address on
+the interface, starts
+.B "dhcp -m"
+on it. With
+.BR -r ,
+the network is also written to
+.BR /n/dos/wifi ,
+which
+.I init
+reads at boot, before anyone has logged in or unlocked a secstore, in
+the plain text that file holds; it needs the passphrase on standard
+input, since factotum does not give its keys back.
+.TP
+.BI "-n join" " essid"
+An open network: no supplicant and no key. The driver is told
+.B "crypt off"
+and the network's name, the association is waited for (30 seconds),
+and an address asked for as above.
+.TP
+.B known
+The networks factotum holds a key for, one a line.
+.TP
+.BI forget " essid"
+Deletes the network's key from factotum, and
+.B /n/dos/wifi
+if that names it.
+.TP
+.B leave
+Stops the supplicant.
+.SH EXAMPLES
+.EX
+; wifi scan
+-31 5 wpa2 Home Net
+-55 6 open Cafe
+; echo 'correct horse' | wifi join Home Net
+joined Home Net
+address 192.168.1.149
+.EE
+.SH FILES
+.B /tmp/wpa.log
+.IR wpa 's
+output, where the group key is looked for.
+.SH SOURCE
+.B /appl/cmd/wifi.b
+.SH SEE ALSO
+.IR wpa (8),
+.IR dhcp (8),
+.IR factotum (4),
+.IR bt9p (4)
+.SH BUGS
+The join's progress is read from
+.IR wpa 's
+log, as
+.IR init 's
+is. WEP and WPA3 are not joined by this.

@@ -26,6 +26,8 @@ dev
 	mem
 	tfa	fido2bridge
 	location	locationbridge-stub
+	sensor	sensorbridge-stub
+	video	videobridge-stub
 	speech
 
 lib
@@ -54,6 +56,8 @@ mod
 	srv	srv
 	keyring
 	i420
+	tensor
+	bayer
 #	loader
 #	freetype
 
@@ -61,6 +65,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	devtab
 	dial

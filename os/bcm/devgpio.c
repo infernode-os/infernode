@@ -212,9 +212,15 @@ gpioinit(void)
 		pullstate[i] = -1;
 	for(i = 0; i < Nexppin; i++)
 		expstate[i] = -1;
+#ifdef RP1GPIO
+	rp1intrenable(RP1intgpio0, gpiointr, nil, 1, "gpio0");
+	rp1intrenable(RP1intgpio1, gpiointr, nil, 1, "gpio1");
+	rp1intrenable(RP1intgpio2, gpiointr, nil, 1, "gpio2");
+#else
 	intrenable(IRQgpio0, gpiointr, nil, 0, "gpio0");
 	intrenable(IRQgpio1, gpiointr, nil, 0, "gpio1");
 	intrenable(IRQgpio2, gpiointr, nil, 0, "gpio2");
+#endif
 }
 
 static int
@@ -291,12 +297,12 @@ gpiogen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 		}
 		if(s == 0){
 			mkqid(&q, QPATH(pin, Qctl), 0, QTFILE);
-			devdir(c, q, "ctl", 0, eve, 0664, dp);
+			devdir(c, q, "ctl", 0, eve, 0666, dp);
 			return 1;
 		}
 		if(s == 1){
 			mkqid(&q, QPATH(pin, Qlevel), 0, QTFILE);
-			devdir(c, q, "level", 0, eve, 0664, dp);
+			devdir(c, q, "level", 0, eve, 0666, dp);
 			return 1;
 		}
 		/* the expander's lines have no interrupt, so no event file */

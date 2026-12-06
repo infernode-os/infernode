@@ -1,0 +1,291 @@
+.TH LUCIBRIDGE 8
+.SH NAME
+lucibridge \- give a Lucifer activity its agent: carry /mnt/ui conversation to and from the Veltro harness
+.SH SYNOPSIS
+.B lucibridge
+[
+.B -v
+] [
+.B -s
+] [
+.B -n
+.I maxsteps
+] [
+.B -a
+.I actid
+] [
+.B -t
+.IR tool , ...
+] [
+.B -p
+.IR path , ...
+]
+.SH DESCRIPTION
+.I Lucibridge
+connects one activity of
+.IR luciuisrv (4)
+to an agent.
+It reads what the user says from
+.BI /mnt/ui/activity/ actid /conversation/input\fR,
+gives each message to the agent as a turn, and writes what the agent
+does back into the activity: its text as conversation messages, shown
+as it is generated; the tool it is running as the activity's
+.BR status ;
+its requests for leave as dialogue tiles; the tools and paths it has
+as context resources.
+It draws nothing and holds no agent loop of its own.
+The loop is
+.IR veltrosrv (4),
+which
+.I lucibridge
+starts with the activity's grants and mounts at
+.B /mnt/veltro
+in a name space forked for the purpose, so each activity's bridge
+sees only its own agent.
+.PP
+There is one
+.I lucibridge
+for each activity.
+.B /lib/lucifer/boot.sh
+starts the one for activity 0;
+.IR tools9p (8)
+starts one, with a tool server of its own, for each task it
+provisions.
+.I Lucibridge
+runs until its activity is closed (a read of
+.B input
+returns end of file), when it cancels the turn in progress, closes the
+agent's session and exits.
+.PP
+The options:
+.TP
+.B -v
+write the agent's trajectory and the bridge's own progress to standard
+error, each line beginning
+.BR lucibridge: .
+.TP
+.B -s
+list a
+.B speech
+resource in the activity's context.
+.TP
+.BI -n " maxsteps"
+the most model steps one turn may take (default 100, at most 500).
+.TP
+.BI -a " actid"
+the activity (default 0).
+Activity 0 uses the tool server at
+.B /tool
+and its control files at
+.BR /mnt/toolctl ;
+activity
+.I n
+uses
+.BI /tool. n
+and
+.BI /mnt/toolctl. n\fR.
+.TP
+.BI -t " tool,..."
+.TP
+.BI -p " path,..."
+passed to
+.IR veltrosrv :
+the agent's tools and the paths it is granted.
+.PP
+.B /mnt/ui
+must be mounted, and a model service configured in
+.BR /lib/ndb/llm .
+With none configured, the bridge runs the first-run set-up dialogue in
+the conversation; with one configured that does not answer at
+.B /mnt/llm
+within about ten seconds it says so in the conversation, offers
+Settings, and takes no turns until the system is restarted.
+With no tool server the agent only converses.
+.SS Roles
+Activity 0's agent is given the role
+.B meta
+.RB ( /lib/veltro/meta.txt ):
+it converses with the user and delegates.
+The agent of any other activity is given the role
+.BR task ,
+or the agent type named in
+.BI /tmp/veltro/tasks/agenttype. actid
+if
+.BI /lib/veltro/agents/ type .txt
+exists.
+If
+.BI /tmp/veltro/tasks/brief. actid
+or
+.BI instructions. actid
+exists (the
+.B task
+tool writes them), their text is added to the system prompt and the
+agent starts on it at once, with no message from the user.
+When that first turn ends, the bridge writes a report to activity 0's
+.BR input ,
+beginning
+.BR "[task-event]" :
+the task's label and status, the agent's last message, and what it left
+(artifacts, staged changes, files), cut to fit one 9P message.
+Activity 0's bridge gives such an input to its agent as a turn of its
+own, not as the user's words.
+An input beginning
+.B "[message-event]"
+(from the message watcher) is treated the same way and shown as a
+notice.
+.SS "Status and urgency
+During a turn the activity's
+.B status
+is
+.B working
+or the tool's name, and
+.B blocked
+with
+.B urgency
+2 while a call waits for the user's leave.
+A turn ends with status
+.BR idle ,
+.B complete
+(a task's assignment),
+.B stopped
+or
+.BR "failed: ..." ,
+and, for a task the user has not yet written to, urgency 1.
+.SS Approvals
+A call the harness gates
+.RI ( veltrosrv (4),
+.BR approve )
+is shown as a dialogue titled
+.B "Permission required"
+with
+.B Allow
+and
+.BR Deny ;
+the user's next input answers it, and anything but
+.B Allow
+denies.
+For
+.B "task promote"
+the dialogue lists what would change.
+If
+.B /tmp/veltro/.headless-approval-deny
+exists every such call is denied without asking, and the conversation
+says so.
+.SS "Slash commands
+An input beginning with
+.B /
+and one of these words is acted on by the bridge and not given to the
+agent; any other is.
+.TP
+.B /stop
+stop the turn in progress.
+It is taken while the agent works and while a dialogue waits.
+.TP
+.BI /bind " path " \fR[ ro \fR| rw \fR]
+.TP
+.BI /unbind " path"
+grant the agent a path, or withdraw it
+.RB ( bindpath
+and
+.B unbindpath
+on the tool server's
+.BR ctl ).
+.TP
+.BI "/tools +" name
+.TP
+.BI "/tools -" name
+add or remove a tool.
+.TP
+.B /diff
+.TP
+.BR /promote " [\fIpath\fP]"
+.TP
+.BR /revert " [\fIpath\fP]"
+show, apply or discard the changes the activity's agent has staged in
+its copy-on-write overlays under
+.BR /tmp/veltro/cow .
+.TP
+.BR /kept " [" apply | discard " \fIn\fP]"
+list, apply or discard changes staged in an earlier session and
+neither applied nor discarded then.
+Activity 0 offers them at start.
+.TP
+.BR "/voice on" | off
+.TP
+.BI /voice " name"
+set the bridge's speech flag, or write
+.BI voice " name"
+to
+.BR /mnt/speech/ctl .
+.TP
+.B /help
+list these.
+.SH FILES
+.TF /tmp/veltro/tasks/brief.n
+.TP
+.B /mnt/ui
+the interface,
+.IR luciuisrv (4).
+.TP
+.B /mnt/veltro
+the agent, in the bridge's own name space.
+.TP
+.B /lib/ndb/llm
+the model service's configuration.
+.TP
+.B /lib/veltro/meta.txt
+.TP
+.B /lib/veltro/agents/*.txt
+the roles.
+.TP
+.B /lib/veltro/agent-name
+.TP
+.B /lib/veltro/os-name
+the names the agent and the system go by.
+.TP
+.B /lib/veltro/welcome.md
+shown as an artifact the first time; the marker is
+.BR /lib/veltro/welcome_shown .
+.TP
+.BI /tmp/veltro/tasks/brief. n
+.TP
+.BI /tmp/veltro/tasks/instructions. n
+.TP
+.BI /tmp/veltro/tasks/agenttype. n
+a task's assignment.
+.TP
+.B /tmp/lucibridge.log
+where the boot script sends activity 0's standard error.
+.SH SOURCE
+.B /appl/cmd/lucibridge.b
+.SH SEE ALSO
+.IR lucifer (1),
+.IR luciuisrv (4),
+.IR veltrosrv (4),
+.IR tools9p (8),
+.IR veltro (1)
+.SH DIAGNOSTICS
+.I Lucibridge
+exits with an error if
+.B /mnt/ui
+is not mounted
+.RB (`` "start luciuisrv first" ''),
+if
+.I veltrosrv
+does not start within twenty seconds, or if no agent session can be
+made.
+What goes wrong later is said in the conversation.
+.SH BUGS
+.B -s
+and
+.B "/voice on"
+do no more than is said above: nothing in the bridge speaks the
+agent's replies.
+.PP
+The usage message describes
+.B -p
+as paths exposed under
+.BR /n/local ;
+they are passed to
+.I veltrosrv
+as given.

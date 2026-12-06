@@ -6,6 +6,7 @@ include "sys.m";
 include "testing.m";
 
 verbosemode := 0;
+nrefused := 0;		# tests the far end refused (T.refused), counted by done()
 
 init()
 {
@@ -25,7 +26,7 @@ getverbose(): int
 newT(name: string): ref T
 {
 	sys->fprint(sys->fildes(2), "=== RUN   %s\n", name);
-	return ref T(name, nil, 0, 0, nil, sys->millisec());
+	return ref T(name, nil, 0, 0, nil, sys->millisec(), nil);
 }
 
 # newTsrc: create test with source file for clickable addresses
@@ -33,7 +34,7 @@ newT(name: string): ref T
 newTsrc(name, srcfile: string): ref T
 {
 	sys->fprint(sys->fildes(2), "=== RUN   %s\n", name);
-	return ref T(name, srcfile, 0, 0, nil, sys->millisec());
+	return ref T(name, srcfile, 0, 0, nil, sys->millisec(), nil);
 }
 
 # T.log: add message to test output
@@ -74,6 +75,27 @@ T.skip(t: self ref T, msg: string)
 	if(!t.failed)
 		t.skipped = 1;
 	t.log(msg);
+	raise "fail:skip";
+}
+
+# T.refused: the far end answered, and said no
+#
+# A refusal by a server we do not run -- an HTTP 403 or 429, a rate
+# limit, a challenge page, an exhausted quota -- is that server's
+# policy, not a failure of the code under test, and kept being chased
+# as one: a soak's "TLS failures" were example.com answering a GET
+# with 403 on handshakes that had succeeded. It is reported as REFUSED,
+# counted apart, and never fails a run. It stops the test as skip does
+# (and is tallied with the skips by every test file's run() helper,
+# which catches "fail:skip"), and like skip it cannot retract a
+# failure already recorded.
+T.refused(t: self ref T, why: string)
+{
+	if(!t.failed){
+		t.skipped = 1;
+		t.refusal = why;
+	}
+	t.log("refused by the far end: " + why);
 	raise "fail:skip";
 }
 
@@ -183,6 +205,10 @@ done(t: ref T): int
 		if(!verbosemode && t.output != nil)
 			printoutput(t);
 		return 0;
+	} else if(t.skipped && t.refusal != nil) {
+		nrefused++;
+		sys->fprint(sys->fildes(2), "--- REFUSED: %s (%.2fs): %s\n", t.name, elapsedSec, t.refusal);
+		return 0;
 	} else if(t.skipped) {
 		sys->fprint(sys->fildes(2), "--- SKIP: %s (%.2fs)\n", t.name, elapsedSec);
 		if(!verbosemode && t.output != nil)
@@ -194,6 +220,78 @@ done(t: ref T): int
 	return 1;
 }
 
+# own, reap: a test's processes are its own, and none outlives it
+mygrp := -1;
+groups: list of int;	# the process groups there were at own()
+
+# (pid, group) of every Prog
+progs(): list of (int, int)
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	l: list of (int, int);
+	for(;;){
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++){
+			sfd := sys->open("/prog/" + d[i].name + "/status", Sys->OREAD);
+			if(sfd == nil)
+				continue;	# gone since
+			buf := array[256] of byte;
+			m := sys->read(sfd, buf, len buf);
+			if(m <= 0)
+				continue;
+			(nf, f) := sys->tokenize(string buf[0:m], " \t\n");
+			if(nf >= 2)
+				l = (int hd f, int hd tl f) :: l;
+		}
+	}
+	return l;
+}
+
+ingroups(g: int, l: list of int): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == g)
+			return 1;
+	return 0;
+}
+
+own()
+{
+	if(sys == nil)
+		init();
+	mygrp = sys->pctl(Sys->NEWPGRP, nil);
+	groups = nil;
+	for(l := progs(); l != nil; l = tl l)
+		if(!ingroups((hd l).t1, groups))
+			groups = (hd l).t1 :: groups;
+}
+
+reap()
+{
+	if(mygrp < 0)
+		return;
+	# the groups made since: servers the test started, each in its own
+	killed: list of int;
+	for(l := progs(); l != nil; l = tl l){
+		(pid, g) := hd l;
+		if(g == mygrp || ingroups(g, groups) || ingroups(g, killed))
+			continue;
+		killed = g :: killed;
+		fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+		if(fd != nil)
+			sys->fprint(fd, "killgrp");
+	}
+	# and the test's own Progs (the one running is not killed by its
+	# own kill)
+	fd := sys->open(sys->sprint("/prog/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "killgrp");
+}
+
 # summary: print final summary and return exit code
 summary(passed, failed, skipped: int): int
 {
@@ -201,6 +299,7 @@ summary(passed, failed, skipped: int): int
 	if(failed > 0) {
 		sys->fprint(sys->fildes(2), "FAIL\n");
 		sys->fprint(sys->fildes(2), "%d passed, %d failed, %d skipped\n", passed, failed, skipped);
+		refusedline();
 		return failed;
 	}
 
@@ -209,5 +308,14 @@ summary(passed, failed, skipped: int): int
 		sys->fprint(sys->fildes(2), "%d passed, %d skipped\n", passed, skipped);
 	else
 		sys->fprint(sys->fildes(2), "%d passed\n", passed);
+	refusedline();
 	return 0;
+}
+
+# Its own line, after the counts scripts read: of the skipped, how many
+# were the far end saying no rather than something missing here.
+refusedline()
+{
+	if(nrefused > 0)
+		sys->fprint(sys->fildes(2), "%d of the skipped refused by the far end (REFUSED above)\n", nrefused);
 }

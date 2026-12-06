@@ -10,39 +10,35 @@
 #include	"mem.h"
 #include	"dat.h"
 #include	"fns.h"
+#ifdef FWRTC
+int	rtcset(u32int);
+#endif
 #include	"../port/error.h"
 #include	<version.h>
+
+extern char*	heapaudittext(void);	/* libinterp/heapaudit.c */
 #include	"mp.h"
 #include	"libsec.h"
 #include	"keyboard.h"
 
 extern int cflag;
+extern int strictlink;	/* libinterp/link.c */
 extern int keepbroken;
 extern ulong intrcount[];	/* portclock.c: clock interrupts, per core */
 extern ulong fcallcount[];	/* portclock.c: Timer callbacks run, per core */
 
-void	(*serwrite)(char *, int);
 
 Queue*	kscanq;			/* keyboard raw scancodes (when needed) */
 char*	kscanid;		/* name of raw scan format (if defined) */
 Queue*	kbdq;			/* unprocessed console input */
 Queue*	kbdrawq;		/* the local keyboard, while a /dev/keyboard reader holds it */
 Queue*	lineq;			/* processed console input */
-Queue*	printq;			/* console output */
-Queue*	klogq;			/* kernel print (log) output */
 int	iprintscreenputs;
-
-static struct
-{
-	RWlock	rw;
-	Queue*	q;
-} kprintq;
 
 static struct
 {
 	QLock	q;
 
-	int	raw;		/* true if we shouldn't process input */
 	int	ctl;		/* number of opens to the control file */
 	int	kbdr;		/* number of open reads to the keyboard */
 	int	scan;		/* true if reading raw scancodes */
@@ -55,7 +51,6 @@ static struct
 } kbd;
 
 char*	sysname;
-char*	eve;
 
 enum
 {
@@ -67,6 +62,7 @@ enum
 	CMbroken,
 	CMnobroken,
 	CMconsole,
+	CMcnsamode,
 };
 
 static Cmdtab sysctlcmd[] =
@@ -76,10 +72,28 @@ static Cmdtab sysctlcmd[] =
 	CMbooted,	"booted",	0,	/* the boot is over: release its watchdog */
 	CMhalt,	"halt", 0,
 	CMpanic,	"panic", 0,
-	CMconsole,	"console", 1,
+	CMconsole,	"console", 2,	/* lookupcmd counts the verb: console on|off */
 	CMbroken,	"broken", 0,
 	CMnobroken,	"nobroken", 0,
+	CMcnsamode,	"cnsamode", 2,	/* cnsamode on: CNSA 2.0 strict authentication, from now on */
 };
+
+/*
+ * CNSA 2.0 strict mode, for the machine: ML-KEM-1024 in every
+ * authentication instead of ML-KEM-768 (libinterp/keyring.c). The hosted
+ * emulator takes it from the host's CNSAMODE, fixed for its life; here
+ * there is no host, so osinit throws this switch at boot when the card
+ * has a cnsamode file. One way only, and for the whole machine: not the
+ * environment, which every process may rewrite for itself, because a
+ * process that could clear it could make its own connections weaker
+ * than the machine's policy. keyring.c asks once, through getenv, and
+ * keeps the answer, so the switch is refused once that answer was "no":
+ * set after an authentication, it would say a mode the handshake is not
+ * using.
+ */
+int	cnsastrict;
+int	cnsaasked;
+Lock	cnsalk;
 
 void
 printinit(void)
@@ -88,18 +102,6 @@ printinit(void)
 	if(lineq == nil)
 		panic("printinit");
 	qnoblock(lineq, 1);
-}
-
-/*
- *  return true if current user is eve
- */
-int
-iseve(void)
-{
-	Osenv *o;
-
-	o = up->env;
-	return strcmp(eve, o->user) == 0;
 }
 
 static int
@@ -121,136 +123,10 @@ prflush(void)
 			break;
 }
 
-/*
- *   Print a string on the console.  Convert \n to \r\n for serial
- *   line consoles.  Locking of the queues is left up to the screen
- *   or uart code.  Multi-line messages to serial consoles may get
- *   interspersed with other messages.
- */
-static void
-putstrn0(char *str, int n, int usewrite)
-{
-	int m;
-	char *t;
-	char buf[PRINTSIZE+2];
 
-	/*
-	 *  if kprint is open, put the message there, otherwise
-	 *  if there's an attached bit mapped display,
-	 *  put the message there.
-	 */
-	m = consoleprint;
-	if(canrlock(&kprintq.rw)){
-		if(kprintq.q != nil){
-			if(waserror()){
-				runlock(&kprintq.rw);
-				nexterror();
-			}
-			if(usewrite)
-				qwrite(kprintq.q, str, n);
-			else
-				qiwrite(kprintq.q, str, n);
-			poperror();
-			m = 0;
-		}
-		runlock(&kprintq.rw);
-	}
-	if(m && screenputs != nil)
-		screenputs(str, n);
 
-	/*
-	 *  if there's a serial line being used as a console,
-	 *  put the message there.
-	 */
-	if(serwrite != nil) {
-		serwrite(str, n);
-		return;
-	}
 
-	if(printq == 0)
-		return;
 
-	while(n > 0) {
-		t = memchr(str, '\n', n);
-		if(t && !kbd.raw) {
-			m = t - str;
-			if(m > sizeof(buf)-2)
-				m = sizeof(buf)-2;
-			memmove(buf, str, m);
-			buf[m] = '\r';
-			buf[m+1] = '\n';
-			if(usewrite)
-				qwrite(printq, buf, m+2);
-			else
-				qiwrite(printq, buf, m+2);
-			str = t + 1;
-			n -= m + 1;
-		} else {
-			if(usewrite)
-				qwrite(printq, str, n);
-			else 
-				qiwrite(printq, str, n);
-			break;
-		}
-	}
-}
-
-void
-putstrn(char *str, int n)
-{
-	putstrn0(str, n, 0);
-}
-
-/*
- * snprint and sprint are in printfp.c, compiled with floating point:
- * a double passed to them must reach va_arg (see there).
- */
-
-int
-print(char *fmt, ...)
-{
-	int n;
-	va_list arg;
-	char buf[PRINTSIZE];
-
-	va_start(arg, fmt);
-	n = vseprint(buf, buf+sizeof(buf), fmt, arg) - buf;
-	va_end(arg);
-	putstrn(buf, n);
-
-	return n;
-}
-
-int
-fprint(int fd, char *fmt, ...)
-{
-	int n;
-	va_list arg;
-	char buf[PRINTSIZE];
-
-	USED(fd);
-	va_start(arg, fmt);
-	n = vseprint(buf, buf+sizeof(buf), fmt, arg) - buf;
-	va_end(arg);
-	putstrn(buf, n);
-
-	return n;
-}
-
-int
-kprint(char *fmt, ...)
-{
-	va_list arg;
-	char buf[PRINTSIZE];
-	int n;
-
-	va_start(arg, fmt);
-	n = vseprint(buf, buf+sizeof(buf), fmt, arg) - buf;
-	va_end(arg);
-	if(qfull(klogq))
-		qflush(klogq);
-	return qproduce(klogq, buf, n);
-}
 
 int
 iprint(char *fmt, ...)
@@ -271,47 +147,8 @@ iprint(char *fmt, ...)
 	return n;
 }
 
-void
-panic(char *fmt, ...)
-{
-	int n;
-	va_list arg;
-	char buf[PRINTSIZE];
 
-	setpanic();
-	kprintq.q = nil;
-	strcpy(buf, "panic: ");
-	va_start(arg, fmt);
-	n = vseprint(buf+strlen(buf), buf+sizeof(buf)-1, fmt, arg) - buf;
-	va_end(arg);
-	buf[n] = '\n';
-	putstrn(buf, n+1);
-	spllo();
-	dumpstack();
 
-	exit(1);
-}
-
-void
-_assert(char *fmt)
-{
-	panic("assert failed: %s", fmt);
-}
-
-/*
- * mainly for libmp
- */
-void
-sysfatal(char *fmt, ...)
-{
-	va_list arg;
-	char buf[64];
-
-	va_start(arg, fmt);
-	vsnprint(buf, sizeof(buf), fmt, arg);
-	va_end(arg);
-	error(buf);
-}
 
 int
 pprint(char *fmt, ...)
@@ -355,7 +192,7 @@ pprint(char *fmt, ...)
 void
 echo(Rune r, char *buf, int n)
 {
-	if(kbd.raw)
+	if(kbdraw)
 		return;
 
 	if(r == '\n'){
@@ -371,38 +208,6 @@ echo(Rune r, char *buf, int n)
 		qiwrite(printq, buf, n);
 }
 
-/*
- *	Debug key support.  Allows other parts of the kernel to register debug
- *	key handlers, instead of devcons.c having to know whatever's out there.
- *	A kproc is used to invoke most handlers, rather than tying up the CPU at
- *	splhi, which can choke some device drivers (eg softmodem).
- */
-typedef struct {
-	Rune	r;
-	char	*m;
-	void	(*f)(Rune);
-	int	i;	/* function called at interrupt time */
-} Dbgkey;
-
-static struct {
-	Rendez	r;
-	Dbgkey	*work;
-	Dbgkey	keys[50];
-	int	nkeys;
-	int	on;
-} dbg;
-
-static Dbgkey *
-finddbgkey(Rune r)
-{
-	int i;
-	Dbgkey *dp;
-
-	for(dp = dbg.keys, i = 0; i < dbg.nkeys; i++, dp++)
-		if(dp->r == r)
-			return dp;
-	return nil;
-}
 
 static int
 dbgwork(void *)
@@ -426,26 +231,6 @@ dbgproc(void *)
 	}
 }
 
-void
-debugkey(Rune r, char *msg, void (*fcn)(), int iflag)
-{
-	Dbgkey *dp;
-
-	if(dbg.nkeys >= nelem(dbg.keys))
-		return;
-	if(finddbgkey(r) != nil)
-		return;
-	for(dp = &dbg.keys[dbg.nkeys++] - 1; dp >= dbg.keys; dp--) {
-		if(strcmp(dp->m, msg) < 0)
-			break;
-		dp[1] = dp[0];
-	}
-	dp++;
-	dp->r = r;
-	dp->m = msg;
-	dp->f = fcn;
-	dp->i = iflag;
-}
 
 static int
 isdbgkey(Rune r)
@@ -538,6 +323,38 @@ kbdcr2nl(Queue *q, int ch)
 	if(ch == '\r')
 		ch = '\n';
 	return kbdputc(q, ch);
+}
+
+/*
+ *  A byte of console input from a serial line, which carries UTF-8:
+ *  the bytes of a character are collected and kbdputc given the
+ *  rune. Given each byte as a rune of its own, as the UARTs did,
+ *  a character outside ASCII arrived as two or three Latin-1 ones,
+ *  each encoded again: an SSID with a curly apostrophe typed at a
+ *  Zero 2 W's serial console named no network. A sequence cut short
+ *  is U+FFFD, and the byte that cut it is kept. One line feeds this,
+ *  at interrupt time, so the half-read character is static.
+ */
+int
+kbdputbyte(Queue *q, int c)
+{
+	static char ub[UTFmax];
+	static int nub;
+	Rune r;
+
+	c &= 0xFF;
+	if(nub > 0 && (c & 0xC0) != 0x80){
+		nub = 0;
+		kbdputc(q, Runeerror);
+	}
+	if(nub == 0 && c < Runeself)
+		return kbdputc(q, c);
+	ub[nub++] = c;
+	if(nub < UTFmax && !fullrune(ub, nub))
+		return 0;
+	chartorune(&r, ub);
+	nub = 0;
+	return kbdputc(q, r);
 }
 
 /*
@@ -641,16 +458,20 @@ enum{
 	Qscancode,
 	Qmemory,
 	Qmemtags,
+	Qheaptypes,
 	Qmsec,
 	Qnull,
 	Qrandom,
 	Qnotquiterandom,
+	Qhwrandom,
+	Qhwrandomboot,
 	Qsysname,
 	Qtime,
 	Quser,
 	Qjit,
 	Qsysstat,
 	Qchaos,
+	Qstrictlink,
 };
 
 static Dirtab consdir[]=
@@ -669,15 +490,19 @@ static Dirtab consdir[]=
 	"scancode",	{Qscancode},	0,		0444,
 	"memory",	{Qmemory},	0,		0444,
 	"memtags",	{Qmemtags},	0,		0444,
+	"heaptypes",	{Qheaptypes},	0,		0444,
 	"msec",		{Qmsec},	NUMSIZE,	0444,
 	"null",		{Qnull},	0,		0666,
 	"random",	{Qrandom},	0,		0444,
 	"notquiterandom", {Qnotquiterandom}, 0,	0444,
+	"hwrandom",	{Qhwrandom},	0,		0400,	/* random.c: rngassess boots only */
+	"hwrandomboot",	{Qhwrandomboot},	0,	0400,
 	"sysname",	{Qsysname},	0,		0664,
 	"time",		{Qtime},	0,		0664,
 	"user",		{Quser},	0,	0644,
 	"jit",		{Qjit},	0,	0666,
 	"sysstat",	{Qsysstat},	0,	0444,
+	"strictlink",	{Qstrictlink},	0,	0644,
 #ifdef CHAOS
 	"chaos",	{Qchaos},	0,	0664,	/* chaos.c: faults made often */
 #endif
@@ -880,60 +705,22 @@ kbdsread(Chan *c, void *va, long n)
 	return n;
 }
 
-ulong	boottime;		/* seconds since epoch at boot */
-
-long
-seconds(void)
-{
-	return boottime + TK2SEC(MACHP(0)->ticks);
-}
-
 vlong
 mseconds(void)
 {
-	return ((vlong)boottime*1000)+((vlong)(TK2MS(MACHP(0)->ticks)));
+	return todget(nil) / 1000000LL;
 }
 
 vlong
 osusectime(void)
 {
-	return (((vlong)boottime*1000)+((vlong)(TK2MS(MACHP(0)->ticks)))*1000);
+	return todget(nil) / 1000LL;
 }
 
 vlong
 nsec(void)
 {
-	return osusectime()*1000;	/* TO DO */
-}
-
-int
-readnum(ulong off, char *buf, ulong n, ulong val, int size)
-{
-	char tmp[64];
-
-	if(size > 64) size = 64;
-
-	snprint(tmp, sizeof(tmp), "%*.0lud ", size, val);
-	if(off >= size)
-		return 0;
-	if(off+n > size)
-		n = size-off;
-	memmove(buf, tmp+off, n);
-	return n;
-}
-
-int
-readstr(ulong off, char *buf, ulong n, char *str)
-{
-	int size;
-
-	size = strlen(str);
-	if(off >= size)
-		return 0;
-	if(off+n > size)
-		n = size-off;
-	memmove(buf, str+off, n);
-	return n;
+	return todget(nil);
 }
 
 void
@@ -945,7 +732,8 @@ fddump()
 	Chan *c;
 
 	p = proctab(6);
-	o = p->env;
+	if(p == nil || (o = p->env) == nil || o->fgrp == nil)
+		return;	/* (process 6 need not have descriptors, or be there) */
 	for(i = 0; i <= o->fgrp->maxfd; i++) {
 		if((c = o->fgrp->fd[i]) == nil)
 			continue;
@@ -1067,7 +855,25 @@ static Chan*
 consopen(Chan *c, int omode)
 {
 	c->aux = 0;
+	/*
+	 * Whether it may be opened, first. That was asked last, after the
+	 * file's own state had been set up, and a refusal undid none of
+	 * it: an open of kprint for reading and writing was refused and
+	 * left its queue installed (in use for ever after, and the
+	 * screen's console silent), one of keyboard with a mode no file
+	 * has left the local keyboard taken from the console for good.
+	 */
+	c = devopen(c, omode, consdir, nelem(consdir), devgen);
+	if(waserror()){
+		c->flag &= ~COPEN;
+		nexterror();
+	}
 	switch((ulong)c->qid.path){
+	case Qhwrandom:
+	case Qhwrandomboot:
+		rngassessopen();
+		break;
+
 	case Qconsctl:
 		if(!iseve())
 			error(Eperm);
@@ -1103,7 +909,7 @@ consopen(Chan *c, int omode)
 			 * the shell runs INSIDE the window system. On a board
 			 * whose console is the only way in, it is.
 			 *
-			 * Dropping it is safe here. kbd.kbdr and kbd.raw are
+			 * Dropping it is safe here. kbd.kbdr and kbdraw are
 			 * single words the reader samples once at the top of
 			 * a read, and flushkbdline goes through the queue's
 			 * own locking. The worst case is a reader part way
@@ -1156,8 +962,11 @@ consopen(Chan *c, int omode)
 		}
 		break;
 	}
-	return devopen(c, omode, consdir, nelem(consdir), devgen);
+	poperror();
+	return c;
 }
+
+static QLock heaptypesl;	/* one reader of heaptypes at a time: its text is on the channel */
 
 static void
 consclose(Chan *c)
@@ -1170,7 +979,7 @@ consclose(Chan *c)
 		/* last close of control file turns off raw */
 		qlock(&kbd.q);
 		if(--kbd.ctl == 0)
-			kbd.raw = 0;
+			kbdraw = 0;
 		qunlock(&kbd.q);
 		break;
 
@@ -1193,6 +1002,13 @@ consclose(Chan *c)
 		qfree(kprintq.q);
 		kprintq.q = nil;
 		wunlock(&kprintq.rw);
+		break;
+
+	case Qheaptypes:
+		qlock(&heaptypesl);
+		free(c->aux);
+		c->aux = nil;
+		qunlock(&heaptypesl);
 		break;
 	}
 }
@@ -1233,7 +1049,7 @@ consread(Chan *c, void *buf, long n, vlong offset)
 		 * lock guards the line buffer, so it is taken only while
 		 * the line buffer is touched.
 		 */
-		if(kbd.raw) {
+		if(kbdraw) {
 			if(qcanread(lineq))
 				n = qread(lineq, buf, n);
 			else {
@@ -1262,8 +1078,17 @@ consread(Chan *c, void *buf, long n, vlong offset)
 				eol = 0;
 				switch(ch){
 				case '\b':
-					if(kbd.x)
+					/*
+					 * A character, not a byte: the line holds
+					 * UTF-8, and erasing one byte of a
+					 * character outside ASCII left the rest of
+					 * it, which read as U+FFFD.
+					 */
+					while(kbd.x > 0){
 						kbd.x--;
+						if((kbd.line[kbd.x] & 0xC0) != 0x80)
+							break;
+					}
 					break;
 				case 0x15:
 					kbd.x = 0;
@@ -1295,7 +1120,7 @@ consread(Chan *c, void *buf, long n, vlong offset)
 			return qread(kscanq, buf, n);
 
 	case Qtime:
-		snprint(tmp, sizeof(tmp), "%.lld", (vlong)mseconds()*1000);
+		snprint(tmp, sizeof(tmp), "%.lld", osusectime());
 		return readstr(offset, buf, n, tmp);
 
 	case Qhostowner:
@@ -1306,6 +1131,10 @@ consread(Chan *c, void *buf, long n, vlong offset)
 
 	case Qjit:
 		snprint(tmp, sizeof(tmp), "%d", cflag);
+		return readstr(offset, buf, n, tmp);
+
+	case Qstrictlink:
+		snprint(tmp, sizeof(tmp), "%d", strictlink);
 		return readstr(offset, buf, n, tmp);
 
 #ifdef CHAOS
@@ -1331,6 +1160,12 @@ consread(Chan *c, void *buf, long n, vlong offset)
 	case Qrandom:
 		return randomread(buf, n);
 
+	case Qhwrandom:
+		return hwrandomread(buf, n);
+
+	case Qhwrandomboot:
+		return hwrandombootread(buf, n, offset);
+
 	case Qmemory:
 		return poolread(buf, n, offset);
 
@@ -1341,6 +1176,36 @@ consread(Chan *c, void *buf, long n, vlong offset)
 	 */
 	case Qmemtags:
 		return pooltagsread(buf, n, offset);
+
+	/*
+	 * The heap's objects, as memtags is the main pool's blocks: the
+	 * reader's VM's live objects by type and the module that declared
+	 * it (libinterp/heapaudit.c). Made at offset 0; the later reads of
+	 * the same open take the same text.
+	 */
+	case Qheaptypes:
+		/*
+		 * One reader at a time. The text is kept on the channel
+		 * and made again at offset 0, and reads of one channel are
+		 * not otherwise kept apart: two at once both freed the old
+		 * text, or one freed what the other was copying from.
+		 */
+		qlock(&heaptypesl);
+		if(waserror()){
+			qunlock(&heaptypesl);
+			nexterror();
+		}
+		if(offset == 0 || c->aux == nil){
+			free(c->aux);
+			c->aux = nil;
+			c->aux = heapaudittext();
+			if(c->aux == nil)
+				error(Enomem);
+		}
+		n = readstr(offset, buf, n, c->aux);
+		poperror();
+		qunlock(&heaptypesl);
+		return n;
 
 	/*
 	 * One line per running core: its tick count, how many clock
@@ -1417,7 +1282,7 @@ consread(Chan *c, void *buf, long n, vlong offset)
 static long
 conswrite(Chan *c, void *va, long n, vlong offset)
 {
-	vlong t;
+	vlong t, us;
 	long l, bp;
 	char *a = va;
 	Cmdbuf *cb;
@@ -1451,11 +1316,11 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 			if(strncmp(a, "rawon", 5) == 0){
 				qlock(&kbd.q);
 				flushkbdline(kbdq);
-				kbd.raw = 1;
+				kbdraw = 1;
 				qunlock(&kbd.q);
 			} else if(strncmp(a, "rawoff", 6) == 0){
 				qlock(&kbd.q);
-				kbd.raw = 0;
+				kbdraw = 0;
 				kbd.x = 0;
 				qunlock(&kbd.q);
 			} else if(strncmp(a, "kbd attach ", 11) == 0 ||
@@ -1516,8 +1381,12 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 			n = sizeof(buf)-1;
 		strncpy(buf, a, n);
 		buf[n] = 0;
-		t = strtoll(buf, 0, 0)/1000000;
-		boottime = t - TK2SEC(MACHP(0)->ticks);
+		us = strtoll(buf, 0, 0);
+		todset(us * 1000LL, 0, 0);
+		t = us / 1000000;
+#ifdef FWRTC
+		rtcset((u32int)t);	/* a clock worth setting is worth keeping */
+#endif
 		break;
 
 	case Qhostowner:
@@ -1565,6 +1434,24 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 		if(x < 0 || x > 9)
 			error(Ebadarg);
 		cflag = x;
+		return n;
+
+	case Qstrictlink:
+		/*
+		 * Modules are linked by their type digests alone from now on
+		 * (libinterp/link.c).  One way: init sets it when the card
+		 * has a strictlink file, and nothing that runs later can
+		 * take it back.
+		 */
+		if(!iseve())
+			error(Eperm);
+		if(n >= sizeof(buf))
+			n = sizeof(buf)-1;
+		strncpy(buf, va, n);
+		buf[n] = '\0';
+		if(buf[0] != '1' || (buf[1] != '\0' && buf[1] != '\n'))
+			error("strictlink: only 1; it stays set until the machine restarts");
+		strictlink = 1;
 		return n;
 
 	case Qnull:
@@ -1615,6 +1502,17 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 		case CMnobroken:
 			keepbroken = 0;
 			break;
+		case CMcnsamode:
+			if(strcmp(cb->f[1], "on") != 0)
+				error("cnsamode: only on; it is off until the machine restarts");
+			lock(&cnsalk);
+			if(cnsaasked && !cnsastrict){
+				unlock(&cnsalk);
+				error("cnsamode: too late, an authentication has already run without it");
+			}
+			cnsastrict = 1;
+			unlock(&cnsalk);
+			break;
 		}
 		poperror();
 		free(cb);
@@ -1664,7 +1562,7 @@ seedrand(void)
 	ulong r;
 
 	r = 0;
-	if(hwrandom((uchar*)&r, sizeof(r)) < 0)
+	if(rnghw((uchar*)&r, sizeof(r)) < 0)
 		r = 0;
 	randn = r ^ (ulong)fastticks(nil);
 	if(randn == 0)

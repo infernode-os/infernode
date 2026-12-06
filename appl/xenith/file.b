@@ -227,7 +227,7 @@ File.undo(f : self ref File, isundo : int, q0 : int, q1 : int) : (int, int)
 	while(delta.nc > 0){
 		up = delta.nc-Undosize;
 		if(up < 0){
-			forget(f);
+			forget(f, sys->sprint("%s: a record cut short (%d runes left of it)", undoname(isundo), delta.nc));
 			return (q0, q1);
 		}
 		delta.read(up, a, 0, Undosize);
@@ -237,7 +237,8 @@ File.undo(f : self ref File, isundo : int, q0 : int, q1 : int) : (int, int)
 		# a record in the other list (undo after it read text as one),
 		# with an Edit's window lock held
 		if(!fits(f, u, up)){
-			forget(f);
+			forget(f, sys->sprint("%s: %s at %d of %d runes, the text %d runes, %d before it in the list",
+				undoname(isundo), recname(u.typex), u.p0, u.n, f.buf.nc, up));
 			return (q0, q1);
 		}
 		if(isundo){
@@ -328,14 +329,31 @@ fits(f : ref File, u : Undo, up : int) : int
 
 # The undo history dropped, the text kept as it is: changed, and with
 # a sequence of its own, so no window shows it saved
-forget(f : ref File)
+undoname(isundo : int) : string
+{
+	if(isundo)
+		return "undo";
+	return "redo";
+}
+
+recname(t : int) : string
+{
+	case t {
+	Delete =>	return "a delete";
+	Insert =>	return "an insert";
+	Filename =>	return "a name";
+	}
+	return sys->sprint("a record of type %d", t);
+}
+
+forget(f : ref File, why : string)
 {
 	f.delta.reset();
 	f.epsilon.reset();
 	dat->seq++;
 	f.seq = dat->seq;
 	f.mod = TRUE;
-	m := sys->sprint("%s: the undo history no longer matched the text and was dropped\n", f.name);
+	m := sys->sprint("%s: the undo history no longer matched the text and was dropped (%s)\n", f.name, why);
 	sys->fprint(sys->fildes(2), "xenith: %s", m);	# a log keeps it
 	utils->warning(nil, m);
 }

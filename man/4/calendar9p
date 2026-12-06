@@ -1,0 +1,143 @@
+.TH CALENDAR9P 4
+.SH NAME
+calendar9p \- calendars as a file system
+.SH SYNOPSIS
+.B calendar9p
+[
+.B -D
+] [
+.B -m
+.I mountpoint
+] [
+.B -r
+.I minutes
+]
+.SH DESCRIPTION
+.I Calendar9p
+serves one or more calendar accounts as files, mounted by default at
+.BR /mnt/cal .
+An account is an iCalendar (RFC 5545) store on a file system: a single
+.B .ics
+file, or a directory of them, one calendar to a file.
+Events are read with
+.IR ics (2),
+which expands their recurrence rules.
+.PP
+.B -m
+mounts it elsewhere;
+.B -D
+traces Styx on standard error;
+.B -r
+sets how many minutes before an event its reminder comes (15).
+.SH FILES
+.TP
+.B ctl
+Written, one command a write:
+.RS
+.TP
+.BI connect " name path"
+Make an account of the store at
+.IR path .
+.TP
+.BI disconnect " name"
+.TP
+.BI sync " name"
+Read the account's store again.
+(The server also reads a store again when its files change.)
+.TP
+.BI remind " minutes"
+.TP
+.BI add " name cal start end summary ..."
+Add an event to calendar
+.I cal
+of a directory store
+.RI ( cal .ics,
+made if it is not there).
+.I Start
+and
+.I end
+are iCalendar times:
+.BR 20261201 ,
+.B 20261201T090000
+(local) or
+.B 20261201T090000Z
+(UTC).
+.RE
+.TP
+.B today
+Today's events in every account, in order, one a line:
+the time, the summary,
+.BI @ location
+when it has one, and
+.BI [ account / calendar ]\fR.
+.TP
+.B upcoming
+The same for the next seven days, each line with its date.
+.TP
+.B alerts
+A reader waits here for reminders, one a line, each given once to the
+readers waiting:
+.B Reminder:
+and the event, its time and the minutes to it.
+A line for an event that starts within five minutes begins with
+.BR ! .
+The boot gives this file to
+.IR msg9p 's
+generic source,
+.BR ninepsrc ,
+with
+.BR urgentprefix=! ,
+so such a reminder interrupts and another only wakes.
+.TP
+.BI accounts/ name /ctl
+Read: the account's store and its counts of calendars and events.
+Write:
+.BR sync .
+.TP
+.BI accounts/ name /calendars/ cal /events/ uid /
+One directory an event:
+.BR summary ,
+.BR dtstart ,
+.BR dtend ,
+.BR location ,
+.BR description ,
+.B status
+and
+.BR ics ,
+the event as iCalendar.
+.SH CAPABILITY MODEL
+The name space is the only enforcement.
+What an agent may read is
+.B today
+and
+.BR upcoming :
+the agents' calendar tool is given them and nothing else of
+.BR /mnt/cal .
+.BR ctl ,
+an account's
+.B ctl
+and
+.B alerts
+are refused as grants, so no path grant reaches the commands that add
+events or connect stores, or the reminders, which are
+.IR msg9p 's.
+.SH EXAMPLES
+.EX
+calendar9p
+echo connect local /lib/veltro/calendar > /mnt/cal/ctl
+echo add local work 20261202T100000 20261202T110000 Review > /mnt/cal/ctl
+cat /mnt/cal/today
+.EE
+.SH SOURCE
+.B /appl/cmd/calendar9p.b
+.SH SEE ALSO
+.IR ics (2),
+.IR mail9p (4),
+.B /docs/MESSAGE-INTEGRATION.md
+.SH BUGS
+Accounts are local stores; CalDAV is not spoken yet.
+.br
+A recurrence rule's positional
+.B BYDAY
+.RB ( 2MO ,
+the second Monday) is not expanded.

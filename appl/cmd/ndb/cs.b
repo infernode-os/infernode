@@ -20,6 +20,7 @@ include "attrdb.m";
 
 include "ip.m";
 	ip: IP;
+	IPaddr: import ip;
 include "ipattr.m";
 	ipattr: IPattr;
 
@@ -40,10 +41,12 @@ CSdial: module
 Reply: adt
 {
 	fid:	int;
-	pid:	int;
+	cancel:	chan of int;	# buffered: cs's loop tells the query its client has gone
 	addrs:	list of string;
 	err:	string;
 };
+
+Ecancelled: con "cs: request cancelled";
 
 Cached: adt
 {
@@ -121,12 +124,15 @@ init(ctxt: ref Draw->Context, args: list of string)
 
 	sys->remove(svcname+"/cs");
 	sys->unmount(svcname, mntpt);
-	publish(svcname);
 	if(sys->bind(svcname, mntpt, Sys->MBEFORE) < 0)
 		error(sys->sprint("can't bind #s on %s: %r", mntpt));
 	file := sys->file2chan(mntpt, "cs");
 	if(file == nil)
 		error(sys->sprint("can't make %s/cs: %r", mntpt));
+	publish(svcname, mntpt+"/cs");
+	(sok, sd) := sys->stat(mntpt+"/cs");
+	if(sok >= 0)
+		myfile = sd.qid.path;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
 	refresh();
 	if(dialmod != nil){
@@ -145,12 +151,27 @@ svcpt(s: string): string
 	return s;
 }
 
-publish(dir: string)
+#
+# The file is for every program of the name space, whoever it runs
+# as (a listener's command runs as its caller); the directory stays
+# its owner's, so that nobody else can attach it and put a file of
+# their own (a dns, a tcp) before /net's.  The directory used to be
+# made 0777 before it was bound: on a first start nothing held it, so
+# it was made again 0770 by the bind and the file was the owner's
+# alone; started again while the old one was still bound, it stayed
+# 0777 and anyone could post into it.  Both are now set once the
+# directory is bound and the file made, the same at every start.
+#
+publish(dir: string, file: string)
 {
 	d := Sys->nulldir;
-	d.mode = 8r777;
+	d.mode = Sys->DMDIR|8r770;
 	if(sys->wstat(dir, d) < 0)
-		sys->fprint(sys->fildes(2), "cs: can't publish %s: %r\n", dir);
+		sys->fprint(sys->fildes(2), "cs: can't set mode of %s: %r\n", dir);
+	d = Sys->nulldir;
+	d.mode = 8r666;
+	if(sys->wstat(file, d) < 0)
+		sys->fprint(sys->fildes(2), "cs: can't publish %s: %r\n", file);
 }
 
 cantload(m: string)
@@ -167,6 +188,10 @@ error(s: string)
 refresh()
 {
 	myname = sysname();
+	# what was answered from the old data is not kept
+	nets = nil;
+	for(i := 0; i < len cache; i++)
+		cache[i] = nil;
 	if(ndb == nil){
 		ndb2 := Db.open(ndbfile);
 		if(ndb2 == nil){
@@ -192,6 +217,12 @@ refresh()
 			ndb = ndb2;
 	}else
 		ndb.reopen();
+	# a file that cannot be read, or lines of one that are not
+	# attributes, are not left out without a word
+	if(ndb != nil)
+		for(dbs := ndb.dbs; dbs != nil; dbs = tl dbs)
+			for(el := (hd dbs).errs; el != nil; el = tl el)
+				sys->fprint(sys->fildes(2), "cs: %s\n", hd el);
 }
 
 sysname(): string
@@ -229,15 +260,65 @@ rf(name: string): string
 	return string buf[0:n];
 }
 
+#
+# A cs started again removes the file of the one before and makes its
+# own: nothing more would ever come to the old one's loop, which waited
+# for it for good, with its database and its name space.  The loop now
+# looks every few seconds whether the file it serves is still the one
+# there, and ends when it is not.
+#
+Lookevery: con 5000;
+myfile := big -1;
+
+ticker(c: chan of int)
+{
+	c <-= sys->pctl(Sys->NEWFD, nil);
+	for(;;){
+		sys->sleep(Lookevery);
+		c <-= 1;
+	}
+}
+
+replaced(): int
+{
+	if(myfile == big -1)
+		return 0;
+	(ok, d) := sys->stat(mntpt+"/cs");
+	return ok < 0 || d.qid.path != myfile;
+}
+
+#
+# No more than Maxqueries are being answered at once: each is a Prog,
+# and one waiting for dns stays until its client goes.  There was no
+# bound; a program with the file could have cs make them without end.
+#
+Maxqueries: con 64;
+nqueries := 0;
+
 cs(file: ref Sys->FileIO)
 {
-	pidc := chan of int;
-	donec := chan of ref Reply;
+	tick := chan of int;
+	donec := chan[Maxqueries] of int;
+	spawn ticker(tick);
+	tickpid := <-tick;
 	for (;;) {
 		alt {
+		<-tick =>
+			if(replaced()){
+				if(verbose)
+					sys->fprint(stderr, "cs: %s/cs is another's now: this one ends\n", mntpt);
+				# Queries still running answer their writers and
+				# end by themselves; with this loop's channels
+				# dropped, whoever still has the old file open is
+				# told it has hung up.
+				kill(tickpid);
+				exit;
+			}
+		<-donec =>
+			nqueries--;
 		(nil, buf, fid, wc) := <-file.write =>
 			cleanfid(fid);	# each write cancels previous requests
-			if(dialmod != nil){
+			if(wc != nil && dialmod != nil){	# not for a close, which has nobody to tell
 				e := dialmod->connect();
 				if(e != nil){
 					if(len e > 5 && e[0:5]=="fail:")
@@ -256,11 +337,16 @@ cs(file: ref Sys->FileIO)
 					wc <-= (nbytes, nil);
 					break;
 				}
+				if(nqueries >= Maxqueries){
+					wc <-= (0, "cs: too many queries outstanding");
+					break;
+				}
 				now := time();
 				r := ref Reply;
 				r.fid = fid;
-				spawn request(r, query, nbytes, now, wc, pidc, donec);
-				r.pid = <-pidc;
+				r.cancel = chan[1] of int;
+				nqueries++;
+				spawn request(r, query, nbytes, now, wc, donec);
 				rlist = r :: rlist;
 			}
 
@@ -273,9 +359,6 @@ cs(file: ref Sys->FileIO)
 					rc <-= (nil, "unknown request");
 			} else
 				;	# cleanfid(fid);		# compensate for csendq in file2chan
-
-		r := <-donec =>
-			r.pid = 0;
 		}
 	}
 }
@@ -290,6 +373,16 @@ findfid(fid: int): ref Reply
 	return nil;
 }
 
+#
+# A query whose client has gone, or has written another, is dropped
+# from the list and told so; its Prog is not killed.  It used to be,
+# wherever it was: in the middle of a database search it died holding
+# the database's lock, and then no name was translated for anyone; and
+# the client whose write it was to answer waited for ever.  The query
+# now always answers its write (the reply channel is buffered, so that
+# cannot block), and only the Prog reading /net/dns for it, which
+# holds nothing of cs's, is killed.
+#
 cleanfid(fid: int)
 {
 	rl := rlist;
@@ -299,22 +392,24 @@ cleanfid(fid: int)
 		if(r.fid != fid)
 			rlist = r :: rlist;
 		else
-			killgrp(r.pid);
+			alt{
+			r.cancel <-= 1 =>
+				;
+			* =>
+				;	# told already
+			}
 	}
 }
 
-killgrp(pid: int)
+kill(pid: int)
 {
-	if(pid != 0){
-		fd := sys->open("#p/"+string pid+"/ctl", Sys->OWRITE);
-		if(fd == nil || sys->fprint(fd, "killgrp") < 0)
-			sys->fprint(stderr, "cs: can't killgrp %d: %r\n", pid);
-	}
+	fd := sys->open("#p/"+string pid+"/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
 }
 
-request(r: ref Reply, query: string, nbytes: int, now: int, wc: chan of (int, string), pidc: chan of int, donec: chan of ref Reply)
+request(r: ref Reply, query: string, nbytes: int, now: int, wc: chan of (int, string), donec: chan of int)
 {
-	pidc <-= sys->pctl(Sys->NEWPGRP, nil);
 	# Run the translation under an exception handler.  A fault in the
 	# resolver (e.g. a nil dereference deep in the ndb/ip lookup path)
 	# must never kill this worker silently: if it dies before the
@@ -326,7 +421,7 @@ request(r: ref Reply, query: string, nbytes: int, now: int, wc: chan of (int, st
 			# general query
 			(r.addrs, r.err) = genquery(query[1:]);
 		}else{
-			(r.addrs, r.err) = xlate(query, now);
+			(r.addrs, r.err) = xlate(query, now, r.cancel);
 			if(r.addrs == nil && r.err == nil)
 				r.err = "cs: can't translate address";
 		}
@@ -335,13 +430,20 @@ request(r: ref Reply, query: string, nbytes: int, now: int, wc: chan of (int, st
 		r.addrs = nil;
 		r.err = "cs: " + ex;
 	}
+	alt{
+	<-r.cancel =>
+		r.addrs = nil;
+		r.err = Ecancelled;
+	* =>
+		;
+	}
 	if(r.err != nil){
 		if(verbose)
-			sys->fprint(stderr, "cs: %s: %s\n", query, r.err);
+			sys->fprint(stderr, "cs: %q: %s\n", query, r.err);
 		wc <-= (0, r.err);
 	} else
 		wc <-= (nbytes, nil);
-	donec <-= r;
+	donec <-= 1;	# cannot block: there is room for every query there may be
 }
 
 reply(r: ref Reply, off: int, nbytes: int, rc: chan of (array of byte, string))
@@ -381,7 +483,7 @@ lookcache(query: string, now: int): ref Cached
 		c := cache[i];
 		if(c != nil && c.query == query && now < c.expire){
 			if(verbose)
-				sys->print("cache: %s -> %s\n", query, hd c.addrs);
+				sys->print("cache: %q -> %q\n", query, hd c.addrs);
 			return c;
 		}
 	}
@@ -391,6 +493,8 @@ lookcache(query: string, now: int): ref Cached
 putcache(query: string, addrs: list of string, now: int)
 {
 	ce := ref Cached;
+	if(now == 0)
+		return;	# no clock: it would never expire
 	ce.expire = now+120;
 	ce.query = query;
 	ce.addrs = addrs;
@@ -398,7 +502,7 @@ putcache(query: string, addrs: list of string, now: int)
 	nextcache = (nextcache+1)%Ncache;
 }
 
-xlate(address: string, now: int): (list of string, string)
+xlate(address: string, now: int, cancel: chan of int): (list of string, string)
 {
 	n: int;
 	l, rl, results: list of string;
@@ -469,7 +573,7 @@ xlate(address: string, now: int): (list of string, string)
 		}
 		if(attr != "ip"){
 			err: string;
-			(results, err) = querydns(mach, "ip");
+			(results, err) = querydns(mach, "ip", cancel);
 			if(err != nil)
 				return (nil, err);
 		}else if(results == nil)
@@ -503,7 +607,7 @@ xlate(address: string, now: int): (list of string, string)
 
 		repl = mntpt+"/"+dnetw+"/clone "+s;
 		if(verbose)
-			sys->fprint(stderr, "cs: %s!%s!%s -> %s\n", netw, mach, service, repl);
+			sys->fprint(stderr, "cs: %q!%q!%q -> %q\n", netw, mach, service, repl);
 
 		rl = repl :: rl;
 	}
@@ -512,7 +616,33 @@ xlate(address: string, now: int): (list of string, string)
 	return (rl, nil);
 }
 
-querydns(name: string, rtype: string): (list of string, string)
+#
+# The read of /net/dns can take as long as the Internet likes, so it
+# is made by a Prog of its own, which is the one killed if the client
+# goes away meanwhile.
+#
+querydns(name: string, rtype: string, cancel: chan of int): (list of string, string)
+{
+	pidc := chan of int;
+	resc := chan[1] of (list of string, string);
+	spawn dnsproc(name, rtype, pidc, resc);
+	pid := <-pidc;
+	alt{
+	(rl, err) := <-resc =>
+		return (rl, err);
+	<-cancel =>
+		kill(pid);
+		return (nil, Ecancelled);
+	}
+}
+
+dnsproc(name: string, rtype: string, pidc: chan of int, resc: chan of (list of string, string))
+{
+	pidc <-= sys->pctl(0, nil);
+	resc <-= askdns(name, rtype);
+}
+
+askdns(name: string, rtype: string): (list of string, string)
 {
 	fd := sys->open(mntpt+"/dns", Sys->ORDWR);
 	if(fd == nil)
@@ -522,16 +652,55 @@ querydns(name: string, rtype: string): (list of string, string)
 	rl: list of string;
 	buf := array[256] of byte;
 	sys->seek(fd, big 0, 0);
+	odd := 0;
 	while((n := sys->read(fd, buf, len buf)) > 0){
-		# name rtype value
-		(nf, fld) := sys->tokenize(string buf[0:n], " \t");
-		if(nf != 3){
-			sys->fprint(stderr, "cs: odd result from dns: %s\n", string buf[0:n]);
+		# name rtype value.  The value went into the answer as it
+		# came; an answer to an address query is an address, and
+		# what is not is left out and said (once the answers have
+		# all been read: a line each would be the sender's to fill
+		# the log with).
+		(nf, fld) := sys->tokenize(string buf[0:n], " \t\n");
+		if(nf != 3 || hd tl fld != rtype || rtype == "ip" && !isaddr(hd tl tl fld)){
+			if(odd++ == 0)
+				sys->fprint(stderr, "cs: odd result from dns for %q: %q\n", name, string buf[0:n]);
 			continue;
 		}
 		rl = hd tl tl fld :: rl;
 	}
+	# dns answered, with nothing that can be used: that is its answer,
+	# and nobody else is asked
+	if(rl == nil && odd > 0)
+		return (nil, "cs: dns gave no usable answer for " + name);
 	return (reverse(rl), nil);
+}
+
+# an IP address written out: four numbers of a byte each, or v6's digits
+# and colons that parse (IPaddr.parse alone takes 300.1.2.3.4.5)
+isaddr(s: string): int
+{
+	v6 := 0;
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(c == ':')
+			v6 = 1;
+		else if(!(c >= '0' && c <= '9' || c == '.' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'))
+			return 0;
+	}
+	if(v6)
+		return IPaddr.parse(s).t0 >= 0;
+	(n, f) := sys->tokenize(s, ".");
+	if(n != 4 || len s > 15)
+		return 0;
+	for(; f != nil; f = tl f){
+		d := hd f;
+		if(len d > 3 || !isnumeric(d) || int d > 255)
+			return 0;
+	}
+	# and no empty field between two dots
+	for(i = 0; i < len s; i++)
+		if(s[i] == '.' && (i == 0 || i == len s-1 || s[i+1] == '.'))
+			return 0;
+	return 1;
 }
 
 dblook(attr: string, val: string, rattr: string): list of string
@@ -587,6 +756,15 @@ nets: list of string;
 
 isnetwork(s: string) : int
 {
+	# a network is one name in the network directory.  With a slash
+	# in it, any directory of cs's name space with a file called
+	# clone was a network (../x), was given back as a clone file to
+	# open, and was remembered for good.
+	if(s == nil || s == "." || s == "..")
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/')
+			return 0;
 	if(find(s, nets))
 		return 1;
 	(ok, nil) := sys->stat(mntpt+"/"+s+"/clone");

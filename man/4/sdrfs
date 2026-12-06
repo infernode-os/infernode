@@ -6,11 +6,17 @@ sdrfs \- software-defined radio receiver as a file system
 [
 .B -S
 ] [
+.B -l
+.I seconds
+] [
 .B -m
 .I mountpoint
 ] [
 .B -s
 .I spec
+] [
+.B -t
+.I ms
 ] [
 .B -w
 .I seconds
@@ -52,6 +58,16 @@ client leaves it takes five seconds to take the next.
 .B -w
 is how long a dial waits for the greeting (15 seconds) before it is
 refused as busy.
+So the connection, the source command's dial included, is held
+.B -l
+seconds (10) after the last reader of
+.B iq
+leaves or the last setting is sent, and a reader within that takes it
+at once.
+Hanging up on
+.I rtl_tcp
+while it is still applying settings has crashed it; holding avoids that
+too.
 .SH FILESYSTEM
 .TF status
 .TP
@@ -69,7 +85,11 @@ at
 .IB host ! port\f1,\fP
 or
 .I host
-(port 1234).
+(port 1234);
+.B localhost
+is dialled as
+.BR 127.0.0.1 ,
+which needs no connection server.
 It is dialled at once, to see that it is
 .I rtl_tcp
 and learn its tuner, and the write returns when it has been, or fails
@@ -91,6 +111,14 @@ are taken
 .BI rate " samples"
 samples a second: 225001 to 300000, or 900001 to 3200000, as librtlsdr
 takes; 2.4M is the most a dongle gives reliably.
+.TP
+.B enc cu8
+the encoding: 8-bit unsigned I then Q, the only one an RTL-SDR has.
+It is taken so that every line of
+.BR iq 's
+header is a command
+.B ctl
+takes; any other is refused.
 .TP
 .BR gain " auto | \fIdB\fP"
 automatic gain, or the tuner's gain nearest
@@ -117,7 +145,7 @@ one line, attr=value:
 .B link=none
 (no source),
 .B idle
-(a source; nothing listening),
+(a source, not held),
 .BR opening ,
 .BR open ,
 .B closed
@@ -133,9 +161,11 @@ the opens of
 .B iq
 reading;
 .BI bytes= n
-received and
+given to readers,
 .BI dropped= n
-lost by readers that fell behind, since start;
+lost by readers that fell behind, and
+.BI skipped= n
+dropped as tuned before a setting took (below), since start;
 .BI error= reason
 for the last that failed.
 .TP
@@ -143,14 +173,72 @@ for the last that failed.
 the tuner's gains, dB, one a line.
 .TP
 .B iq
-the samples, from the open on: 8-bit unsigned I then Q, two bytes a
-sample, 4.8 MB a second at 2.4M.
-Each read waits for more and gives a whole number of samples when it
-can.
+each open: a header, then the samples, from the open on: 8-bit unsigned
+I then Q, two bytes a sample, 4.8 MB a second at 2.4M.
+The header says what the samples are, in
+.IR audio (6)'s
+form: lines that are each a command
+.B ctl
+takes, an empty line, padded with a line of blanks to a multiple of 4
+bytes; the first read is given it alone.
+.IP
+.EX
+rate 2400000
+enc cu8
+freq 99500000
+.EE
+.IP
+The header is true for the whole stream: a write to
+.B ctl
+that changes the
+.B rate
+or the
+.B freq
+ends every open's stream once what it has queued is read, with end of
+file, and a reader that wants to go on opens
+.B iq
+again and is given the new header.
+The connection is held, so that costs no dial.
+The other settings change nothing the header says, and end nothing.
+Each read waits for more and gives as much as is queued, up to its
+count, a whole number of samples when it can.
 The first open dials
 .I rtl_tcp
-and sends every setting; the last close hangs up, so the radio is read
-only while something listens.
+if the connection is not held, and sends every setting; it is hung up
+.B -l
+seconds after the last close, so the radio is read only while something
+listens or has just.
+.I Rtl_tcp
+answers no command and applies them one at a time, in 25 to 120
+milliseconds each, so
+.I sdrfs
+reckons 150 each: samples arriving before the last should be done, and
+.B -t
+milliseconds (300) more, were tuned before it took, and are dropped,
+so a stream opened after a retune starts with samples tuned as its
+header says.
+A hang-up waits for them too.
+A setting written while
+.I rtl_tcp
+is still applying the last is kept and sent when it should have done,
+once, as it then is: a frequency written a hundred times in a second (a
+knob turned) is a few commands, the last the last value, and
+.B ctl
+reads back what was written at once.
+Commands are written by a process of their own: an
+.I rtl_tcp
+that stops taking them is hung up on
+.RB ( "rtl_tcp is not taking commands" )
+and the files go on answering.
+The stream is given to the readers in pieces of at least 4096 bytes
+however
+.I rtl_tcp
+sends it.
+A
+.B source
+command whose writer gives it up before
+.I rtl_tcp
+has greeted (the write interrupted) is not done.
 Every open has its own queue; one that falls more than 8 MB behind
 loses the oldest, whole samples, counted in
 .BR status .
@@ -193,27 +281,34 @@ In InferNode:
 .EX
 ; sdrfs source localhost
 ; cat /mnt/sdr/status
-link=idle source=tcp!localhost!1234 tuner=R828D gains=29 readers=0 bytes=0 dropped=0
+link=open source=tcp!127.0.0.1!1234 tuner=R828D gains=29 readers=0 bytes=0 dropped=0 skipped=0
 ; echo 'freq 1090M
 rate 2M
 gain 49.6' > /mnt/sdr/ctl
-; read 16384 < /mnt/sdr/iq > /tmp/adsb.cu8
+; cat /mnt/sdr/iq > /tmp/adsb.iq
 .EE
+.PP
+The recording keeps its header, so it says what it is:
+.IR sdr (1)'s
+demodulators read the rate from it, and
+.B sdr/iqhdr < /tmp/adsb.iq > /mnt/sdr/ctl
+tunes the radio back to it.
 .SH SOURCE
 .B /appl/cmd/sdrfs.b
 .SH SEE ALSO
+.IR sdr (1),
 .IR gpsfs (4),
-.IR audio (3)
+.IR audio (3),
+.IR audio (6)
 .br
 .B /docs/SDR.md
 .SH BUGS
 Only
 .I rtl_tcp
 is a source; there is no driver of its own for the dongle.
-Since
-.I sdrfs
-hangs up when the last reader goes, the next first reader waits the
-five seconds
+A first reader more than
+.B -l
+seconds after the last waits the five seconds
 .I rtl_tcp
 takes to take a new client.
 .PP

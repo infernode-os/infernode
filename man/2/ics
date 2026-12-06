@@ -1,0 +1,98 @@
+.TH ICS 2
+.SH NAME
+ics \- iCalendar events and their recurrences
+.SH SYNOPSIS
+.EX
+include "ics.m";
+ics := load Ics Ics->PATH;
+Event: adt {
+	uid, summary, location, description: string;
+	dtstart, dtend: int;	# seconds since the epoch
+	allday: int;
+	rrule: string;
+	status: string;
+	isutc: int;
+};
+
+init:          fn(): string;
+parse:         fn(data: string): (list of ref Event, string);
+occurrences:   fn(e: ref Event, t0, t1: int): list of int;
+mkvevent:      fn(uid, summary, location, description: string,
+                   start, end, allday: int): string;
+mkvcalendar:   fn(body: string): string;
+parsedatetime: fn(v: string): (int, int, string);
+.EE
+.SH DESCRIPTION
+.B Ics
+reads the events of an iCalendar (RFC 5545) stream.
+.PP
+.B Parse
+returns the stream's
+.B VEVENT
+components; others
+.RB ( VTODO ,
+.BR VTIMEZONE )
+are skipped.
+Folded lines are joined and a text value's escapes undone.
+A time with a trailing
+.B Z
+is UTC
+.RB ( isutc ),
+one with a
+.B TZID
+or none is taken in the host's zone, and a date alone
+.RB ( VALUE=DATE )
+is a day
+.RB ( allday ).
+.B Dtend
+is the start plus the event's
+.B DURATION
+when it gives one.
+.PP
+.B Occurrences
+gives the start times of
+.I e
+in the window from
+.I t0
+up to
+.IR t1 ,
+in order, following its
+.B RRULE
+when it has one:
+.B FREQ
+of
+.BR DAILY ,
+.BR WEEKLY ,
+.B MONTHLY
+or
+.BR YEARLY ,
+with
+.BR INTERVAL ,
+.BR COUNT ,
+.BR UNTIL ,
+.B BYDAY
+(weekly) and
+.B BYMONTHDAY
+(monthly).
+An event in local time recurs at the same time of day across a change
+of daylight saving; one in UTC recurs in UTC.
+.PP
+.B Mkvevent
+makes a
+.B VEVENT
+and
+.B mkvcalendar
+wraps events in a
+.BR VCALENDAR .
+.B Parsedatetime
+reads a date or date-time value and returns the time, whether it was a
+date alone, and an error.
+.SH SOURCE
+.B /appl/lib/ics.b
+.SH SEE ALSO
+.IR calendar9p (4)
+.SH BUGS
+A positional
+.B BYDAY
+.RB ( 2MO )
+is not expanded.

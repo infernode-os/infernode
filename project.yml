@@ -84,6 +84,12 @@ targets:
           - -framework AVFoundation
           - -framework CoreBluetooth
           - -framework CoreMotion
+          - -framework CoreLocation
+          - -framework MessageUI
+          - -framework CallKit
+          - -framework Contacts
+          - -framework LocalAuthentication
+          - -framework Security
           - -framework GameController
           - -framework OpenGLES
           - -weak_framework CoreHaptics

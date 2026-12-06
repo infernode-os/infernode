@@ -199,7 +199,7 @@ source for
 .TP
 .B /libkfs
 The emu version of
-.IR kfs (3).
+.IR kfs (4).
 .TP
 .B /libbio
 .TP

@@ -16,7 +16,7 @@ reference manual.
 
 | POSIX habit | Inferno sh |
 |---|---|
-| `a && b` | `a ; b` (no `&&`, no `\|\|`) |
+| `a && b` | `a ; b`, or `if {a} {b}`. `&&` and `\|\|` are in the grammar as `and` and `or` of sh-std(1): they work only once `std` is loaded and fail without it as "and: file does not exist". The tree does not use them and the style gate flags them |
 | `for i in x y; do ...; done` | `for i in x y { ... }` |
 | `if [ -d /x ]; then` | `if {ftest -d /x} { ... }` |
 | `. script.sh` | `run script.sh` |
@@ -42,6 +42,35 @@ semantics; semantics are this page's job.
   Variables are *lists*; `$"var` flattens one to a single string,
   `$#var` is its length, `` `{cmd} `` captures command output as a
   list.
+- `sh script` and `sh -c '...'` start with no modules loaded: `for`,
+  `while`, `if` and `fn` are sh-std(1)'s, so a script begins
+  `load std`. Only a login shell (`sh -l`) has it from the profile.
+  The error is "for: './for' file does not exist".
+- This `awk` is a small one: a field compared with a number compares
+  as strings (`$1 >= 10` is true of 9; write `$1+0 >= 10`), bare
+  `length` is 0 (write `length($0)`), and `getline`, `system` and
+  `print | cmd` do nothing. [UNIX-HABITS.md](UNIX-HABITS.md) has the
+  rest, command by command, each row run here.
+- A bare `=` in an argument is assignment syntax: quote it
+  (`echo 'frames=276'`, `grep 'class=dog'`).
+- Put more than a line in a script file and run `sh file`. `sh -c '...'`
+  from the host needs every inner quote doubled, and goes wrong quietly.
+- `time` runs a `.dis`: time a script as `time sh script`, a pipeline
+  as `time sh -c '...'`.
+- `sleep` takes whole seconds; `sort` sorts on the start of the line
+  (`-n`, `-r`, no key); `uniq` has no count; `sed`'s expressions are
+  regexp(6)'s and its whole match is `\0`, not `&`; `seq -f` takes
+  `width.precision`; `xargs` runs one line and stops if the command
+  exits. Check a command's page, and its BUGS, before leaning on a
+  POSIX habit.
+- `/n/name` appears when it is named (the profile runs `mntgen` on
+  `/n`); `/mnt/name` does not: `mkdir -p /mnt/name` before mounting
+  there. A shell started without the profile (`sh`, not `sh -l`) has
+  neither.
+- A shell loop costs milliseconds a turn (each command in it is a
+  module loaded and a process made): fine for tens of lines, a second a
+  few hundred. Work done for every record of a large input belongs in
+  `awk` or a Limbo filter.
 - A backgrounded 9P server (`svc &`) keeps the emulator alive until
   killed — remember that in test scripts (the poll-for-sentinel
   pattern in the `limbo-test` skill exists because of it).

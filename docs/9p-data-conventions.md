@@ -322,8 +322,8 @@ If a field may contain spaces (e.g., a place name like
 "San Francisco"), there are two options:
 
 1. **Quote the field.** Use Plan 9 quoting conventions (single
-   quotes with doubled internal quotes). `sys->tokenize` handles
-   quoted fields automatically.
+   quotes with doubled internal quotes). `str->unquoted` (string(2))
+   splits such a line; `sys->tokenize` does not look at quotes.
 
 2. **Put it in its own file.** If the value is complex enough to
    need quoting, it probably deserves its own file in the hierarchy.

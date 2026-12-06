@@ -26,6 +26,8 @@ emu \- Inferno emulator (hosted Inferno)
 [
 .RB \-C " channel"
 ]
+.RB [ \-L ]
+.RB [ \-D ]
 [
 .RB \-S
 ]
@@ -164,6 +166,44 @@ The default value is
 on most systems, but
 .BR \einferno
 on Windows.
+.TP
+.B \-L
+Link modules strictly: a module is linked to another only if the type digests
+of the functions it imports are the same as the other's (see
+.IR dis (6)).
+Without
+.BR \-L ,
+a module that has no digests (one made by a compiler from before there
+were any, or by something that is not the compiler) is linked by the
+32-bit signatures alone, which do not tell two types apart reliably.
+With it, such a module is not linked, and must be rebuilt.
+A running system is made strict by writing
+.B 1
+to
+.B /dev/strictlink
+(see
+.IR cons (3)),
+which nothing undoes.
+.TP
+.B \-D
+Allow debugging.
+Without it,
+.IR prog (3)'s
+.B dbgctl
+and
+.B heap
+files are refused to everyone, so no program can stop another or read its
+memory, and
+.IR debug (2),
+.IR deb (1)
+and the editors' debuggers cannot work.
+Give it only to an
+.I emu
+started for debugging; it is not a setting for a running system.
+Only interpreted code stops at a breakpoint, so such an
+.I emu
+is usually started with
+.BR \-c0 .
 .TP
 .B \-s
 Specify how the emulator deals with traps reported by the operating system.

@@ -146,7 +146,8 @@ Config (env, read at start):
 
 | var | default | meaning |
 |---|---|---|
-| `CODEX_GATE_HOST` / `CODEX_GATE_PORT` | `127.0.0.1:11436` | listen address |
+| `CODEX_GATE_HOST` / `CODEX_GATE_PORT` | `127.0.0.1:11436` | listen address; a non-loopback host is refused at start (the gate has no authentication) |
+| `CODEX_GATE_ALLOW_REMOTE` | *(unset)* | `1` = serve a non-loopback `CODEX_GATE_HOST` anyway, with a warning logged |
 | `CODEX_GATE_BIN` | `codex` | the CLI binary |
 | `CODEX_GATE_MODEL` | *(empty)* | model when the request names none; empty = let the CLI use its own configured default (no `-m` passed) |
 | `CODEX_GATE_MODELS` | `default` | advertised on `/v1/models`; `default` omits `codex -m` so the CLI chooses its configured current model |

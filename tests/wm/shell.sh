@@ -36,6 +36,23 @@ sleep 1
 line echo hello
 snap echo
 
+# Backspace with nothing typed takes nothing of the output or the prompt,
+# and a command typed after it runs (it deleted the output and the
+# prompt, and the command, glued to the output's line, was never sent)
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 { code 8 }
+line echo afterdel
+snap backspace
+
+# a click on old output (a tap on a phone) puts the caret there; what is
+# typed next goes on the command line and runs (it went into the output,
+# where it was never sent)
+y0=${expr ${index 3 $w} 12 +}
+ptr $x $y0 1
+ptr $x $y0 0
+sleep 1
+line echo afterclick
+snap clickout
+
 # ^D ends what is typed without a newline, and on its own is end of file
 line cat
 sleep 1

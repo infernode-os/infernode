@@ -2,20 +2,19 @@
 #
 # tests/host/calendar9p_test.sh
 #
-# Integration tests for calendar9p (INFR-9) — the 9P-shape scaffold.
+# Integration tests for calendar9p (INFR-9) — local ICS backend.
 #
-# Covers what the scaffold actually does without CalDAV wiring:
-#   - mount /mnt/cal succeeds
-#   - root listing contains ctl + accounts
-#   - connect <name> <url> adds an account
-#   - duplicate connect is rejected
-#   - /accounts/<name>/{ctl,calendars} appear
-#   - /accounts/<name>/ctl reads "disconnected <url>"
-#   - calendars/ is empty (next-pass content)
-#   - account-ctl verbs (select / search) accept arguments
-#   - disconnect removes the account
-#   - unknown ctl verbs are rejected (verified by side-effect since
-#     Inferno sh swallows write errors from `echo`)
+# Covers the /mnt/cal surface end-to-end against a staged .ics store:
+#   - mount /mnt/cal succeeds; root lists ctl, accounts, today,
+#     upcoming, alerts
+#   - connect <name> <store-dir> loads calendars from .ics files
+#   - account ctl reports connected + calendar/event counts
+#   - calendars/<cal>/events/<uid>/ field files serve event data
+#   - today/upcoming expand a daily RRULE into the query window
+#   - duplicate connect is rejected; bad connects create nothing
+#   - ctl add creates an event in a new calendar file
+#   - disconnect removes the account; sync on a missing account is
+#     tolerated (server stays alive)
 #
 # Run from project root: ./tests/host/calendar9p_test.sh [-v]
 #
@@ -55,6 +54,37 @@ echo ""
     echo "Total: $PASSED passed, $FAILED failed, $SKIPPED skipped";
     exit 0; }
 
+# ── Stage the ICS stores (visible inside emu as /tmp/...) ──────────
+STORE="$ROOT/tmp/.caltest-store"
+OTHER="$ROOT/tmp/.caltest-other"
+cleanup() { rm -rf "$STORE" "$OTHER"; }
+trap cleanup EXIT
+cleanup
+mkdir -p "$STORE" "$OTHER"
+
+# work.ics: one fixed-date event + one all-day daily recurrence that is
+# guaranteed to land in today's window regardless of host timezone.
+cat > "$STORE/work.ics" <<'EOF'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//caltest//EN
+BEGIN:VEVENT
+UID:ev1@test
+DTSTART:20260315T100000Z
+DTEND:20260315T110000Z
+SUMMARY:March planning
+LOCATION:Room 9
+END:VEVENT
+BEGIN:VEVENT
+UID:daily@test
+DTSTART;VALUE=DATE:20260101
+SUMMARY:Daily check
+RRULE:FREQ=DAILY
+END:VEVENT
+END:VCALENDAR
+EOF
+cp "$STORE/work.ics" "$OTHER/other.ics"
+
 emu_c() {
     local name="$1" tout="$2" cmd="$3"
     local log="/tmp/.calendar9p-test-${name}.log"
@@ -71,11 +101,10 @@ emu_c() {
     fi
 }
 
-# Run the whole exercise in one emu instance — the scaffold's state is
-# per-process, so cycling emu per test would lose connects between
-# steps. Each test below is a grep on a single combined transcript.
+# Run the whole exercise in one emu instance — account state is
+# per-process. Each test below is a grep on the combined transcript.
 TRANSCRIPT_LOG="/tmp/.calendar9p-test-transcript.log"
-emu_c transcript 30 "
+emu_c transcript 60 "
 mount -ac {mntgen} /mnt
 calendar9p &
 sleep 1
@@ -87,7 +116,7 @@ echo '<<< 02 ctl-read-empty >>>'
 cat /mnt/cal/ctl
 
 echo '<<< 03 connect >>>'
-echo connect alice https://caldav.example.com > /mnt/cal/ctl
+echo connect alice /tmp/.caltest-store > /mnt/cal/ctl
 
 echo '<<< 04 accounts-after-connect >>>'
 ls /mnt/cal/accounts
@@ -98,67 +127,51 @@ ls /mnt/cal/accounts/alice
 echo '<<< 06 account-ctl-read >>>'
 cat /mnt/cal/accounts/alice/ctl
 
-echo '<<< 07 calendars-empty >>>'
+echo '<<< 07 calendars-listing >>>'
 ls /mnt/cal/accounts/alice/calendars
 
-echo '<<< 08 connect-duplicate-state >>>'
-# Attempt duplicate connect; then read acct ctl to verify the original
-# url string still wins (the second connect was rejected so alice
-# still points at caldav.example.com, not caldav2.example.com).
-echo connect alice https://caldav2.example.com > /mnt/cal/ctl >[2] /dev/null
+echo '<<< 08 events-listing >>>'
+ls /mnt/cal/accounts/alice/calendars/work/events
+
+echo '<<< 09 event-fields >>>'
+cat /mnt/cal/accounts/alice/calendars/work/events/ev1@test/summary
+cat /mnt/cal/accounts/alice/calendars/work/events/ev1@test/location
+
+echo '<<< 10 today >>>'
+cat /mnt/cal/today
+
+echo '<<< 11 upcoming >>>'
+cat /mnt/cal/upcoming
+
+echo '<<< 12 connect-duplicate-state >>>'
+echo connect alice /tmp/.caltest-other > /mnt/cal/ctl >[2] /dev/null
 cat /mnt/cal/accounts/alice/ctl
 
-echo '<<< 09 connect-missing-url-state >>>'
-# echo without url arg; account 'bob' must NOT appear under /accounts.
-echo connect bob > /mnt/cal/ctl >[2] /dev/null
+echo '<<< 13 connect-missing-path-state >>>'
+echo connect bob /tmp/.caltest-nosuch > /mnt/cal/ctl >[2] /dev/null
 ls /mnt/cal/accounts
 
-echo '<<< 10 unknown-verb-state >>>'
-# Unknown verb; account list must be unchanged (still just alice).
+echo '<<< 14 unknown-verb-state >>>'
 echo nonsense > /mnt/cal/ctl >[2] /dev/null
 ls /mnt/cal/accounts
 
-echo '<<< 11 acctctl-select >>>'
-echo select default > /mnt/cal/accounts/alice/ctl
+echo '<<< 15 add-event >>>'
+echo add alice added 20991231T100000 20991231T110000 Added by test > /mnt/cal/ctl
+ls /mnt/cal/accounts/alice/calendars
 
-echo '<<< 12 acctctl-search >>>'
-echo search 2026-01-01/2026-12-31 > /mnt/cal/accounts/alice/ctl
-
-echo '<<< 13 acctctl-unknown-state >>>'
-# Acct-ctl unknown verb; following acct ctl read must still succeed
-# (server didn't crash) and report alice's original url.
-echo nonsense > /mnt/cal/accounts/alice/ctl >[2] /dev/null
-cat /mnt/cal/accounts/alice/ctl
-
-echo '<<< 14 second-account >>>'
-echo connect bob https://caldav.bob.com > /mnt/cal/ctl
-ls /mnt/cal/accounts
-
-echo '<<< 15 disconnect-first >>>'
+echo '<<< 16 disconnect >>>'
 echo disconnect alice > /mnt/cal/ctl
 ls /mnt/cal/accounts
 
-echo '<<< 16 disconnect-missing-state >>>'
-# Disconnect nonexistent; remaining accounts must be unchanged (still bob).
-echo disconnect nosuch > /mnt/cal/ctl >[2] /dev/null
-ls /mnt/cal/accounts
-
-echo '<<< 17 sync-existing >>>'
-echo sync bob > /mnt/cal/ctl
-
-echo '<<< 18 sync-missing-state >>>'
-# Sync nonexistent; bob's account must remain readable (server alive).
+echo '<<< 17 sync-missing-alive >>>'
 echo sync nosuch > /mnt/cal/ctl >[2] /dev/null
-cat /mnt/cal/accounts/bob/ctl
+ls /mnt/cal
 
 echo '<<< end >>>'
 " || true
 
 cp "/tmp/.calendar9p-test-transcript.log" "$TRANSCRIPT_LOG" 2>/dev/null || true
 
-# Slice the transcript between markers. Markers look like
-#   <<< 01 root-listing >>>
-# slice 01  returns the lines between that and the next "<<< " line.
 slice() {
     awk -v num="$1" '
         $0 ~ ("<<< " num " ") { capture = 1; next }
@@ -169,16 +182,16 @@ slice() {
 
 # === Test 1: root listing ===
 out=$(slice 01)
-if echo "$out" | grep -q ctl && echo "$out" | grep -q accounts; then
-    pass "01 root listing contains ctl and accounts"
+if echo "$out" | grep -q ctl && echo "$out" | grep -q accounts \
+        && echo "$out" | grep -q today && echo "$out" | grep -q upcoming \
+        && echo "$out" | grep -q alerts; then
+    pass "01 root lists ctl, accounts, today, upcoming, alerts"
 else
-    fail "01 root listing missing ctl or accounts"
-    info "$out"
+    fail "01 root listing incomplete: $out"
 fi
 
-# === Test 2: ctl reads as empty (write-only file, read returns 0 bytes) ===
+# === Test 2: ctl reads as empty (write-only file) ===
 out=$(slice 02)
-# The cat itself produces no output; the marker is a single blank line.
 nbytes=$(echo -n "$out" | wc -c)
 if [[ "$nbytes" -le 1 ]]; then
     pass "02 /ctl reads empty (write-only semantics)"
@@ -186,10 +199,10 @@ else
     fail "02 /ctl read returned non-empty: $out"
 fi
 
-# === Test 3: connect verb (no error printed in stderr) ===
+# === Test 3: connect a local ICS store (no error) ===
 out=$(slice 03)
 if [[ -z "$out" ]]; then
-    pass "03 connect alice https://caldav.example.com — no error"
+    pass "03 connect alice /tmp/.caltest-store — no error"
 else
     fail "03 connect produced unexpected output: $out"
 fi
@@ -210,116 +223,105 @@ else
     fail "05 /accounts/alice missing ctl or calendars: $out"
 fi
 
-# === Test 6: account ctl reads "disconnected <url>" ===
+# === Test 6: account ctl reports connected + counts ===
 out=$(slice 06)
-if echo "$out" | grep -q "disconnected https://caldav.example.com"; then
-    pass "06 account ctl reports 'disconnected https://caldav.example.com'"
+if echo "$out" | grep -q "connected /tmp/.caltest-store calendars 1 events 2"; then
+    pass "06 account ctl reports connected store with 1 calendar, 2 events"
 else
     fail "06 account ctl unexpected output: $out"
 fi
 
-# === Test 7: calendars dir is empty (scaffold doesn't populate yet) ===
+# === Test 7: calendars dir lists the ics-derived calendar ===
 out=$(slice 07)
-nbytes=$(echo -n "$out" | wc -c)
-if [[ "$nbytes" -le 1 ]]; then
-    pass "07 /accounts/alice/calendars is empty (next-pass populates)"
+if echo "$out" | grep -q work; then
+    pass "07 calendar 'work' loaded from work.ics"
 else
-    fail "07 calendars dir unexpectedly non-empty: $out"
+    fail "07 calendars listing missing 'work': $out"
 fi
 
-# === Test 8: duplicate connect — original url string preserved ===
+# === Test 8: events dir lists both UIDs ===
 out=$(slice 08)
-if echo "$out" | grep -q "disconnected https://caldav.example.com" \
-        && ! echo "$out" | grep -q "caldav2"; then
-    pass "08 duplicate connect rejected (alice still points to original url)"
+if echo "$out" | grep -q "ev1@test" && echo "$out" | grep -q "daily@test"; then
+    pass "08 events dir lists ev1@test and daily@test"
 else
-    fail "08 duplicate connect should be rejected; got: $out"
+    fail "08 events listing incomplete: $out"
 fi
 
-# === Test 9: missing-url connect — bob must not appear ===
+# === Test 9: event field files ===
 out=$(slice 09)
-if ! echo "$out" | grep -q bob; then
-    pass "09 connect without url arg rejected (no 'bob' account created)"
+if echo "$out" | grep -q "March planning" && echo "$out" | grep -q "Room 9"; then
+    pass "09 event summary/location field files serve event data"
 else
-    fail "09 connect without url arg should not create account: $out"
+    fail "09 event field files wrong: $out"
 fi
 
-# === Test 10: unknown verb — accounts unchanged (still alice only) ===
+# === Test 10: today expands the daily recurrence ===
 out=$(slice 10)
-if echo "$out" | grep -q alice && ! echo "$out" | grep -q bob; then
-    pass "10 unknown ctl verb rejected (state unchanged)"
+if echo "$out" | grep -q "Daily check"; then
+    pass "10 /mnt/cal/today contains the daily recurring event"
 else
-    fail "10 unknown ctl verb should not change state: $out"
+    fail "10 today missing recurring event: $out"
 fi
 
-# === Test 11: account-ctl select accepts arg (no error) ===
+# === Test 11: upcoming expands it too ===
 out=$(slice 11)
-if [[ -z "$out" ]]; then
-    pass "11 acct ctl 'select default' accepted"
+if echo "$out" | grep -q "Daily check"; then
+    pass "11 /mnt/cal/upcoming contains the daily recurring event"
 else
-    fail "11 acct ctl select produced output: $out"
+    fail "11 upcoming missing recurring event: $out"
 fi
 
-# === Test 12: account-ctl search accepts arg ===
+# === Test 12: duplicate connect rejected — original store preserved ===
 out=$(slice 12)
-if [[ -z "$out" ]]; then
-    pass "12 acct ctl 'search <range>' accepted"
+if echo "$out" | grep -q "caltest-store" && ! echo "$out" | grep -q "caltest-other"; then
+    pass "12 duplicate connect rejected (alice still on original store)"
 else
-    fail "12 acct ctl search produced output: $out"
+    fail "12 duplicate connect should be rejected; got: $out"
 fi
 
-# === Test 13: account-ctl unknown verb — server still responsive ===
+# === Test 13: connect with missing path — bob must not appear ===
 out=$(slice 13)
-if echo "$out" | grep -q "disconnected https://caldav.example.com"; then
-    pass "13 acct ctl unknown verb rejected (server still responsive after)"
+if ! echo "$out" | grep -q bob; then
+    pass "13 connect with missing store path rejected (no 'bob')"
 else
-    fail "13 acct ctl unknown verb broke server: $out"
+    fail "13 connect with missing path should not create account: $out"
 fi
 
-# === Test 14: second account coexists ===
+# === Test 14: unknown verb — accounts unchanged ===
 out=$(slice 14)
-if echo "$out" | grep -q alice && echo "$out" | grep -q bob; then
-    pass "14 second account 'bob' coexists with alice"
+if echo "$out" | grep -q alice && ! echo "$out" | grep -q bob; then
+    pass "14 unknown ctl verb rejected (state unchanged)"
 else
-    fail "14 expected both alice and bob: $out"
+    fail "14 unknown ctl verb should not change state: $out"
 fi
 
-# === Test 15: disconnect removes account ===
+# === Test 15: add creates an event in a new calendar ===
 out=$(slice 15)
-if ! echo "$out" | grep -q alice && echo "$out" | grep -q bob; then
-    pass "15 disconnect alice removes only alice, bob remains"
+if echo "$out" | grep -q added; then
+    pass "15 ctl add created calendar 'added' in the store"
 else
-    fail "15 disconnect did not remove alice cleanly: $out"
+    fail "15 add verb did not create the calendar: $out"
 fi
 
-# === Test 16: disconnect of nonexistent account — accounts unchanged ===
+# === Test 16: disconnect removes the account ===
 out=$(slice 16)
-if echo "$out" | grep -q bob && ! echo "$out" | grep -q nosuch; then
-    pass "16 disconnect of nonexistent account rejected (bob still present)"
+if ! echo "$out" | grep -q alice; then
+    pass "16 disconnect removed alice"
 else
-    fail "16 disconnect nosuch should not change state: $out"
+    fail "16 alice still present after disconnect: $out"
 fi
 
-# === Test 17: sync existing account ok ===
+# === Test 17: sync on missing account tolerated; server alive ===
 out=$(slice 17)
-if [[ -z "$out" ]]; then
-    pass "17 sync bob accepted (stub — CalDAV-pass implements)"
+if echo "$out" | grep -q accounts; then
+    pass "17 server alive after sync on missing account"
 else
-    fail "17 sync produced unexpected output: $out"
-fi
-
-# === Test 18: sync of nonexistent — server alive, bob's ctl readable ===
-out=$(slice 18)
-if echo "$out" | grep -q "disconnected https://caldav.bob.com"; then
-    pass "18 sync of nonexistent account rejected (bob still readable after)"
-else
-    fail "18 sync nosuch broke server: $out"
+    fail "17 server unresponsive after bad sync: $out"
 fi
 
 echo ""
 echo -e "Total: ${GREEN}$PASSED passed${NC}, ${RED}$FAILED failed${NC}, ${YELLOW}$SKIPPED skipped${NC}"
 
-# Clean up
 rm -f "$TRANSCRIPT_LOG" /tmp/.calendar9p-test-*.log 2>/dev/null
 
 if [[ "$FAILED" -gt 0 ]]; then

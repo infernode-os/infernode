@@ -44,6 +44,8 @@
 #
 # Config (env):
 #   CODEX_GATE_HOST       default 127.0.0.1
+#   CODEX_GATE_ALLOW_REMOTE "1" = serve a non-loopback CODEX_GATE_HOST anyway
+#                           (refused otherwise: the gate has no auth)
 #   CODEX_GATE_PORT       default 11436
 #   CODEX_GATE_MOCK       "1" = deterministic mock backend (tests; no CLI)
 #   CODEX_GATE_MOCK_ERROR non-empty = fail every mock turn with this message
@@ -74,6 +76,7 @@
 import asyncio
 import datetime
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -1106,6 +1109,18 @@ async def health(request):
     return web.json_response(body)
 
 
+def is_loopback(host):
+    """True if host names only the loopback interface ("localhost" or a
+    loopback literal).  Anything else, the empty string (every interface)
+    included, is not."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def main():
     logging.basicConfig(
         level=logging.DEBUG if os.environ.get("CODEX_GATE_DEBUG") else logging.INFO,
@@ -1117,6 +1132,21 @@ def main():
             "codex-gate: OPENAI_API_KEY is set — the CLI may bill the API "
             "instead of your ChatGPT plan. Unset it (serve-codex-gate.sh "
             "does) or set CODEX_GATE_ALLOW_API_KEY=1 to override.")
+
+    # No authentication of its own: the gate is safe only on loopback, so a
+    # non-loopback CODEX_GATE_HOST is refused, as an API key is above,
+    # unless deliberately overridden -- and then said loudly.
+    if not is_loopback(HOST):
+        if os.environ.get("CODEX_GATE_ALLOW_REMOTE") != "1":
+            raise SystemExit(
+                "codex-gate: CODEX_GATE_HOST=%s is not a loopback address, and the "
+                "gate has no authentication: anyone who can reach it runs "
+                "turns on your ChatGPT plan. Bind 127.0.0.1 (the default), put an "
+                "authenticating proxy in front of it, or set "
+                "CODEX_GATE_ALLOW_REMOTE=1 to serve it anyway." % (HOST or "(empty: every interface)"))
+        log.warning("listening on non-loopback %s with NO authentication "
+                    "(CODEX_GATE_ALLOW_REMOTE=1): anyone who can reach port %d "
+                    "runs turns on this account", HOST or "*", PORT)
 
     # An isolated Codex home is only isolated if nothing else got in. Check it
     # before the first request, because the CLI may populate it once serving.

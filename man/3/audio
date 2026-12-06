@@ -3,10 +3,14 @@
 audio \- digital audio input and output
 .SH SYNOPSIS
 .B bind -a '#A' /dev
+.br
+.B bind -a '#A1' /dev
 .PP
 .B /dev/audio
 .br
 .B /dev/audioctl
+.br
+.B /dev/audiostat
 .br
 .B /dev/mix/new
 .br
@@ -16,7 +20,14 @@ audio \- digital audio input and output
 .SH DESCRIPTION
 The
 .I audio
-device serves the host or native audio device in a platform-independent way.
+device serves the host or native audio device in a platform-independent way:
+.BR audio ,
+.BR audioctl ,
+and on the native Raspberry Pi kernels
+.B audiostat
+(see
+.B Audiostat
+below).
 In the emulator it is shared: every open of
 .BR audio ,
 and every stream made in
@@ -25,6 +36,11 @@ is a stream of its own.
 What the streams write is mixed into what the speaker plays, each converted
 from its own format; every stream reading gets the whole of the microphone,
 in its own format, from its open on.
+The native kernels have no
+.BR mix :
+their
+.B audio
+is one program's at a time.
 .PP
 .B Audio
 is the data file, which can be read or written to exchange data with the device. Audio
@@ -86,7 +102,8 @@ is
 .BR rate ,
 .I value
 represents the
-rate at which the data was recorded in Hz. The default is 22050.
+rate at which the data was recorded in Hz: 8000, 11025, 22050, 32000, 44100
+or 48000, of which each output plays those it can, refusing the rest. The default is 22050.
 If the
 .I source
 is
@@ -263,12 +280,120 @@ play is read from
 .B fakein
 is the microphone, both in the mixer's format.
 For tests.
+.PP
+.B Audiostat
+is read-only, and says what the device has done rather than what it is
+set to: one line of names and values,
+.IP
+.EX
+engine running open 1 rate 44100 chans 2 bits 16 frames 2048 ahead 3 played 1722 underruns 4
+.EE
+.PP
+.B engine
+is whether the output is running (on a Raspberry Pi it stays running, at
+silence, from the first open on);
+.BR open ,
+whether a program has
+.BR audio ;
+.B frames
+the length of a buffer
+.RB ( audioctl 's
+.B buf
+sets it) and
+.B ahead
+how many the writer may run in front of the output;
+.B played
+the buffers played since boot;
+.B underruns
+those of them that were silence in the middle of a sound (the device open
+and written to since), each a gap of
+.IR frames / rate
+seconds that was heard.
+The counts only go up: a program that wants a rate compares two readings.
+Only the native Raspberry Pi kernels serve it.
+.SS Outputs
+A native kernel serves each of its board's outputs as a device of its own:
+.B #A
+is the first,
+.B #A1
+the second, each with its own three files, opened and stopped apart from
+the other. Nothing mixes them or moves a stream from one to the other;
+which one is
+.B /dev/audio
+is the profile's
+.BR bind .
+.TP
+Raspberry Pi 3B+, 3A+
+.B #A
+is the 3.5 mm jack and
+.B #A1
+HDMI.
+.TP
+Raspberry Pi Zero 2 W
+.B #A
+is HDMI; the board has no jack.
+.TP
+Raspberry Pi 4
+.B #A
+is the jack,
+.B #A1
+HDMI0 (the socket beside the USB-C) and
+.B #A2
+HDMI1.
+.PP
+HDMI plays 16-bit stereo at 32000, 44100 or 48000 Hz
+(a native kernel's
+.B audioctl
+takes all three) into the
+mode the firmware set up. A sink the firmware
+drove as DVI carries no sound, and the open is refused saying so;
+.B hdmi_drive=2
+in
+.B config.txt
+makes it drive HDMI. HDMI's
+.B audiostat
+line has more after
+.BR underruns :
+.B mode
+.RB ( hdmi
+or
+.BR dvi ),
+the audio FIFO's clock and the pixel clock in Hz
+.RB ( hsm ,
+.BR pixel ),
+where the pixel clock was found
+.RB ( from :
+.B mbox
+the firmware,
+.B phy
+the HDMI PHY's PLL on a Pi 4),
+the
+.B n
+and
+.B cts
+sent for the sink to make its audio clock from, and the audio FIFO's
+divider and control register
+.RB ( smp ,
+.BR mai ).
+While the port is running a second line,
+.BR regs ,
+gives its HDMI registers as they stand.
 .SH SOURCE
 .B /emu/port/devaudio*.c
 .br
 .B /emu/port/audiomix.c
 .br
 .B /emu/*/devaudio.c
+.br
+.B /os/port/devaudio.c
+.br
+.B /os/bcm/audiopwm.c
+.br
+.B /os/bcm/audiohdmi.c
+.br
+.B /os/bcm2837/audioout.c
+.br
+.B /os/bcm2711/audioout.c
 .br
 .B /os/*/devaudio.c
 .br

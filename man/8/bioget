@@ -1,0 +1,99 @@
+.TH BIOGET 8
+.SH NAME
+bioget \- fetch a secret kept behind the phone's fingerprint or face check into a file
+.SH SYNOPSIS
+.B bioget
+.I slot
+.I file
+.SH DESCRIPTION
+.I Bioget
+asks the phone's secure store for the secret kept under the name
+.I slot
+and writes it to
+.IR file ,
+which it creates with mode 0600.
+The store is the phone device's
+.BR /phone/bio_retrieve ;
+reading a slot makes the host system ask the user for a fingerprint or
+face, and
+.I bioget
+waits for the answer.
+The secret goes only to
+.IR file ;
+nothing is printed.
+.PP
+It is one program because the device ties the slot named to the open
+file it was written on: the name is written and the secret read on the
+same descriptor, which two shell redirections would not give.
+.PP
+A secret is put in a slot by writing the name, a newline and the secret
+to
+.BR /phone/bio_store ,
+as
+.B Bioauth->store
+does
+.RB ( /module/bioauth.m ;
+Settings uses it).
+A slot name has no
+.BR / ,
+newline or NUL and is at most 63 bytes.
+.SH EXAMPLES
+From
+.BR /lib/lucifer/llmsrv.sh :
+the key for a remote model service, kept in the phone's store and
+fetched to
+.B /tmp
+for
+.IR mount (1)
+.BR -k ,
+when the phone says a check can be made:
+.IP
+.EX
+if {~ `{cat /phone/bio_status} available} {
+	if {bioget serve-llm /tmp/serve-llm} {
+		llmkey=/tmp/serve-llm
+	}
+}
+.EE
+.SH FILES
+.TF /phone/bio_retrieve
+.TP
+.B /phone/bio_status
+.BR available ,
+.B unavailable
+(nothing enrolled, or locked out) or
+.B unsupported
+(no such hardware).
+.TP
+.B /phone/bio_store
+.TP
+.B /phone/bio_retrieve
+.SH SOURCE
+.B /appl/cmd/bioget.b
+.br
+.B /appl/lib/bioauth.b
+.SH DIAGNOSTICS
+The reason for a failure (the check refused or cancelled, nothing
+enrolled, an empty slot,
+.I file
+not created) is printed on standard error, and the exit status is
+.BR usage ,
+.BR load ,
+.BR init ,
+.BR retrieve ,
+.B create
+or
+.BR write .
+Where there is no phone device,
+.B /phone
+does not exist and the status is
+.BR retrieve .
+.SH BUGS
+The phone device is in the iOS and Android emulators only, and on
+Android its store is not yet made:
+.B bio_status
+reads
+.B unsupported
+and
+.I bioget
+fails.

@@ -40,7 +40,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev patchelf
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev patchelf
 
     - name: Build (headless)
       run: |
@@ -77,7 +77,7 @@ jobs:
         for f in *.b; do
           name="${f%.b}"
           echo "Compiling $f..."
-          if ! "$LIMBO" -I "$ROOT/module" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
+          if ! "$LIMBO" -I "$ROOT/module" -I "$ROOT/appl/veltro" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
             echo "ERROR: Failed to compile $f"
             COMPILE_FAILURES=$((COMPILE_FAILURES + 1))
           fi
@@ -278,7 +278,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get update && sudo apt-get install -y \
+        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -337,7 +337,7 @@ jobs:
         for f in *.b; do
           name="${f%.b}"
           echo "Compiling $f..."
-          if ! "$LIMBO" -I "$ROOT/module" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
+          if ! "$LIMBO" -I "$ROOT/module" -I "$ROOT/appl/veltro" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
             echo "ERROR: Failed to compile $f"
             COMPILE_FAILURES=$((COMPILE_FAILURES + 1))
           fi
@@ -568,7 +568,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev patchelf
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev patchelf
 
     - name: Build (headless)
       run: |
@@ -605,7 +605,7 @@ jobs:
         for f in *.b; do
           name="${f%.b}"
           echo "Compiling $f..."
-          if ! "$LIMBO" -I "$ROOT/module" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
+          if ! "$LIMBO" -I "$ROOT/module" -I "$ROOT/appl/veltro" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
             echo "ERROR: Failed to compile $f"
             COMPILE_FAILURES=$((COMPILE_FAILURES + 1))
           fi
@@ -805,7 +805,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get update && sudo apt-get install -y \
+        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -864,7 +864,7 @@ jobs:
         for f in *.b; do
           name="${f%.b}"
           echo "Compiling $f..."
-          if ! "$LIMBO" -I "$ROOT/module" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
+          if ! "$LIMBO" -I "$ROOT/module" -I "$ROOT/appl/veltro" -o "$ROOT/tests/$name.dis" "$f" 2>&1; then
             echo "ERROR: Failed to compile $f"
             COMPILE_FAILURES=$((COMPILE_FAILURES + 1))
           fi
@@ -1208,6 +1208,11 @@ jobs:
       run: |
         echo "$APPLE_CERTIFICATE_P12" | base64 --decode > /tmp/certificate.p12
         security create-keychain -p "" build.keychain
+        # A new keychain locks after 300 s idle; the bundle is packaged
+        # between here and signing, and on the Intel leg that took longer
+        # (v0.10.1): codesign then waited on a password prompt until the
+        # job's timeout. No timeout and no lock on sleep.
+        security set-keychain-settings build.keychain
         security default-keychain -s build.keychain
         security unlock-keychain -p "" build.keychain
         security import /tmp/certificate.p12 -k build.keychain \
@@ -1413,7 +1418,7 @@ jobs:
         include:
           - arch: arm64
             label: ARM64
-            runner: macos-15
+            runner: macos-15   # macos-14 is gone: "The configuration 'macos-14-arm64-us-default' is not supported" (v0.10.1)
             homebrew: /opt/homebrew
           # Intel Macs (#786), for as long as GitHub has an Intel image.
           - arch: amd64
@@ -1649,6 +1654,10 @@ jobs:
       shell: pwsh
       run: |
         $version = ("${{ github.ref_name }}" -replace '^v','') -replace '/','-'
+        # A manual run on a branch has no version; give it a numeric one, as
+        # emu\Nt\build-launcher.ps1 reads "InferNode N.N" from version.h for
+        # the launchers' VERSIONINFO and fails on "InferNode fix-...".
+        if ("${{ github.ref_type }}" -ne "tag") { $version = "0.0.0-$version" }
         echo "version=$version" >> $env:GITHUB_OUTPUT
 
     - name: Install build dependencies (win_bison via choco)
@@ -1814,7 +1823,10 @@ jobs:
             ($head.Count -eq 2 -and $head[0] -match '^\d+$' -and $head[1] -match '^(ed25519|elgamal|rsa|dsa)$') -or
             (Select-String -LiteralPath $_.FullName -Pattern '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' -Quiet -ErrorAction SilentlyContinue) }
           if ($keys) { $keys | ForEach-Object { Write-Host "release-scrub: a private key is in the package: $($_.FullName)" }; throw "release-scrub: refusing $Stage" }
+          # Compress-Archive leaves out empty directories: v0.12.0's zips had
+          # no tmp\, and what ran before the profile's mkdir found no /tmp.
           New-Item -ItemType Directory -Force -Path "$Stage\tmp" | Out-Null
+          Set-Content -Path "$Stage\tmp\.keep" -Value $null
           foreach ($f in @("LICENSE", "NOTICE", "TRADEMARK.md", "README.md", "QUICKSTART.md", "setup-windows.ps1", "setup-windows.bat")) {
             if (Test-Path $f) { Copy-Item $f "$Stage\" }
           }
@@ -1850,6 +1862,52 @@ jobs:
           Write-Host "Archive: $Stage.zip ($([math]::Round((Get-Item "$Stage.zip").Length / 1MB, 1)) MB)"
         }
 
+        # Refuse a bundle whose binaries import a DLL that is neither staged
+        # nor part of Windows, then run what ships, from the stage, before
+        # archiving it, as the macOS and Linux jobs do: v0.10.x and v0.11.0
+        # shipped a Windows emu that could not load (no libz.dll) on a tree
+        # with no /dis/sh.dis. The Visual C++ runtime counts as not part of
+        # Windows even where this runner's System32 has it (every GitHub
+        # runner does; a new PC need not): v0.12.0's DLLs imported
+        # VCRUNTIME140.dll and its zips did not carry it. build-windows-sdl3.ps1
+        # copies it beside o.emu.exe.
+        function Assert-Bundle {
+          param([string]$Stage)
+          $staged = @{}
+          Get-ChildItem "$Stage\*.dll" | ForEach-Object { $staged[$_.Name.ToLower()] = $true }
+          $missing = @()
+          foreach ($bin in Get-ChildItem "$Stage\*.exe", "$Stage\*.dll") {
+            foreach ($line in (& dumpbin /nologo /dependents $bin.FullName)) {
+              if ($line -notmatch '^\s+(\S+\.dll)\s*$') { continue }
+              $dep = $Matches[1].ToLower()
+              if ($staged[$dep] -or $dep -like 'api-ms-win-*') { continue }
+              if ($dep -notmatch '^(vcruntime|msvcp|concrt|vccorlib)' -and (Test-Path "$env:SystemRoot\System32\$dep")) { continue }
+              $missing += "$($bin.Name) -> $dep"
+            }
+          }
+          if ($missing) {
+            $missing | ForEach-Object { Write-Host "missing runtime DLL: $_" }
+            throw "Assert-Bundle: $Stage imports DLLs it does not ship"
+          }
+          $root = (Resolve-Path $Stage).Path
+          $env:SDL_VIDEODRIVER = "dummy"
+          $p = Start-Process -FilePath "$root\o.emu.exe" -NoNewWindow -PassThru `
+            -ArgumentList @("-c1", "-r$root", "/dis/sh.dis", "-c", '"echo staged-emu-ok"') `
+            -RedirectStandardOutput "$Stage.smoke.out" -RedirectStandardError "$Stage.smoke.err"
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Assert-Bundle: staged o.emu.exe timed out" }
+          $out = (Get-Content "$Stage.smoke.out", "$Stage.smoke.err" -ErrorAction SilentlyContinue) -join "`n"
+          Remove-Item "$Stage.smoke.out", "$Stage.smoke.err" -ErrorAction SilentlyContinue
+          if ($out -notmatch '(?m)^staged-emu-ok\r?$') {
+            Write-Host $out
+            throw "Assert-Bundle: staged o.emu.exe did not run /dis/sh.dis"
+          }
+          Write-Host "staged o.emu.exe runs sh"
+          # and from folders named as users' folders are: v0.12.0's emu did
+          # not start under C:\Users\<a name with an accent>
+          pwsh -NoProfile -File tests\host\nt_root_path_test.ps1 -Emu "$root\o.emu.exe" -Root $root
+          if ($LASTEXITCODE -ne 0) { throw "Assert-Bundle: staged o.emu.exe fails from a folder whose name is not ASCII" }
+        }
+
         # GUI bundle: flat layout matching the launcher's expectations —
         # $STAGE\InferNode.exe invokes %dir%\o.emu.exe with -r ., so launcher +
         # GUI emu + SDL3.dll + runtime tree all live at the bundle's top level.
@@ -1864,11 +1922,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$Stage\tools" | Out-Null
           Copy-Item "tools\xen.ps1" "$Stage\tools\"
           # FIDO2 runtime DLLs (present only when libfido2 was linked). The build
-          # script copied them next to o.emu.exe; bundle whichever exist so
-          # /dev/2fa works without a separate libfido2 install.
-          foreach ($dll in @("fido2.dll", "cbor.dll", "libcrypto-3-x64.dll", "zlib1.dll")) {
-            if (Test-Path "emu\Nt\$dll") { Copy-Item "emu\Nt\$dll" "$Stage\" }
-          }
+          # script walked fido2.dll's imports and copied every non-system DLL
+          # next to o.emu.exe; bundle all of them. A name list here once missed
+          # libz.dll and v0.11.0's emu would not start.
+          Get-ChildItem "emu\Nt\*.dll" | Where-Object { $_.Name -ne "SDL3.dll" } |
+            ForEach-Object { Copy-Item $_.FullName "$Stage\" }
+          Assert-Bundle $Stage
           Write-Zip $Stage
         }
         Stage-GUI "infernode-$VERSION-windows-amd64-gui" "InferNode.exe"
@@ -1882,7 +1941,30 @@ jobs:
         $HL = "infernode-$VERSION-windows-amd64"
         Stage-Common $HL
         Copy-Item "emu\Nt\o.emu.headless.exe" "$HL\o.emu.exe"
+        Assert-Bundle $HL
         Write-Zip $HL
+
+    # Charon, Xenith and Lucifer in the staged packages, as on macOS and
+    # Linux: fails the release if not. (Its one-time "intermittent" failure on
+    # Windows was another process killing every o.emu.exe on the machine.)
+    - name: Release smoke test (Windows GUI, Xenith and headless packages)
+      shell: bash
+      run: |
+        sh tests/host/release_smoke_test.sh "infernode-${{ steps.version.outputs.version }}-windows-amd64-gui" o.emu.exe . gui
+        sh tests/host/release_smoke_test.sh "xenith-${{ steps.version.outputs.version }}-windows-amd64" o.emu.exe . gui
+        sh tests/host/release_smoke_test.sh "infernode-${{ steps.version.outputs.version }}-windows-amd64" o.emu.exe .
+
+    # The packages on a Windows with nothing installed: a Server Core
+    # container (no Visual C++ runtime, nothing this runner has added to
+    # System32), unpacked under C:\Users\<a name not in ASCII>. v0.11.0
+    # (libz.dll) and v0.12.0 (VCRUNTIME140.dll) passed every check above
+    # and did not start on a new PC. It fails the release.
+    - name: Packages on a clean Windows (Server Core container)
+      shell: pwsh
+      run: |
+        $V = "${{ steps.version.outputs.version }}"
+        & .\tests\host\nt_clean_host_test.ps1 -Packages "infernode-$V-windows-amd64-gui", "xenith-$V-windows-amd64", "infernode-$V-windows-amd64"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -1932,8 +2014,8 @@ jobs:
     # 3B+'s image (raspi3b) before it ships.
     - name: Install the cross toolchain
       run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential clang lld llvm python3 dosfstools xz-utils qemu-system-arm
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential clang lld llvm python3 dosfstools xz-utils qemu-system-arm
 
     # The 4B's image boots on QEMU's raspi4b, which arrived in 9.0; the
     # runner's is 8.2. The same QEMU, built the same way and under the
@@ -1951,7 +2033,7 @@ jobs:
         QEMU_VERSION: 9.2.4
       run: |
         set -e
-        sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3-venv flex bison
+        sudo apt-get -o Acquire::Retries=5 install -y ninja-build pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3-venv flex bison
         cd "$RUNNER_TEMP"
         curl -fsSL -o qemu.tar.xz "https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz"
         tar xf qemu.tar.xz
@@ -1965,7 +2047,7 @@ jobs:
         make install
 
     - name: The QEMU libraries
-      run: sudo apt-get install -y libglib2.0-0 libpixman-1-0 libslirp0
+      run: sudo apt-get -o Acquire::Retries=5 install -y libglib2.0-0 libpixman-1-0 libslirp0
 
     - name: Build mk and limbo
       run: |
@@ -1990,13 +2072,13 @@ jobs:
         export PATH="$ROOT/Linux/amd64/bin:$PATH"
         mkdir -p "$RUNNER_TEMP/bm"
         set +e
-        BAREMETAL_BUILD_ONLY=1 BAREMETAL_PLATFORMS="bcm2837 bcm2711" BAREMETAL_BUILD_DIR="$RUNNER_TEMP/bm" \
+        BAREMETAL_BUILD_ONLY=1 BAREMETAL_PLATFORMS="bcm2837 bcm2711 bcm2712" BAREMETAL_BUILD_DIR="$RUNNER_TEMP/bm" \
           ./tests/host/baremetal_test.sh 2>&1 | tee "$RUNNER_TEMP/bm/harness.log"
         st=${PIPESTATUS[0]}
         set -e
         [ "$st" = 0 ] || { tail -20 "$RUNNER_TEMP/bm/cc.log"; echo "::error::the harness exited $st"; exit 1; }
         grep -q 'Skipped: 0' "$RUNNER_TEMP/bm/harness.log" || { echo "::error::the harness skipped something"; exit 1; }
-        for k in bcm2837 bcm2711; do
+        for k in bcm2837 bcm2711 bcm2712; do
           test -s "$RUNNER_TEMP/bm/$k-kernel.img" || { echo "::error::no $k kernel"; exit 1; }
         done
 
@@ -2010,9 +2092,9 @@ jobs:
 
         # CI guard: refuse to ship testing-only harness files. See CLAUDE.md
         # ring-fence rule. Here the stage is what the images are made of.
-        if find dis lib fonts icons os/bcm/card os/bcm2837/card os/bcm2711/card \( -name 'serve-agent*' -o -path '*agent-harness*' \) -print -quit | grep -q .; then
+        if find dis lib fonts icons os/bcm/card os/bcm2837/card os/bcm2711/card os/bcm2712/card \( -name 'serve-agent*' -o -path '*agent-harness*' \) -print -quit | grep -q .; then
           echo "FATAL: testing-only harness files found in what a card carries:" >&2
-          find dis lib fonts icons os/bcm/card os/bcm2837/card os/bcm2711/card \( -name 'serve-agent*' -o -path '*agent-harness*' \) >&2
+          find dis lib fonts icons os/bcm/card os/bcm2837/card os/bcm2711/card os/bcm2712/card \( -name 'serve-agent*' -o -path '*agent-harness*' \) >&2
           exit 1
         fi
 
@@ -2022,7 +2104,7 @@ jobs:
         mkdir -p "$RUNNER_TEMP/bootfw"
         sh tools/pi-firmware.sh --manifest tools/pi-bootfw-manifest.txt "$RUNNER_TEMP/bootfw"
 
-        for board in rpi3bplus:bcm2837:qemu-system-aarch64 rpi4b:bcm2711:$RUNNER_TEMP/qemu/bin/qemu-system-aarch64; do
+        for board in rpi3bplus:bcm2837:qemu-system-aarch64 rpizero2w:bcm2837:qemu-system-aarch64 rpi4b:bcm2711:$RUNNER_TEMP/qemu/bin/qemu-system-aarch64 rpi5:bcm2712:none; do
           b=${board%%:*} rest=${board#*:} soc=${rest%%:*} qemu=${rest#*:}
           img="infernode-$VERSION-$b.img"
           sh tools/mkpiimage.sh "$b" "$RUNNER_TEMP/bm/$soc-kernel.img" "$img"
@@ -2034,6 +2116,8 @@ jobs:
           # login screen. Either failing stops the release here; neither
           # may skip.
           python3 tools/piromcheck.py --firmware "$RUNNER_TEMP/bootfw/firmware" "$b" "$img"
+          # no emulator models a Pi 5: it has only the check above
+          [ "$qemu" = none ] && { xz -T0 -9 "$img"; continue; }
           set +e
           QEMU="$qemu" sh tests/host/piimage_boot_test.sh "$b" "$img" "$RUNNER_TEMP/bm/$soc-kernel.img"
           st=$?
@@ -2051,7 +2135,7 @@ jobs:
         # URL Raspberry Pi has, so each release brings the listing up to
         # date with no hand edit (docs/store/rpi-imager/listing.md)
         python3 tools/mkimagerjson.py "$VERSION" "$(date -u +%F)" \
-          "infernode-$VERSION-rpi3bplus.img.xz" "infernode-$VERSION-rpi4b.img.xz" > os_list_infernode.json
+          "infernode-$VERSION-rpi3bplus.img.xz" "infernode-$VERSION-rpizero2w.img.xz" "infernode-$VERSION-rpi4b.img.xz" "infernode-$VERSION-rpi5.img.xz" > os_list_infernode.json
         cat os_list_infernode.json
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2093,13 +2177,33 @@ jobs:
     - name: Generate SBOM (SPDX)
       # Named infernode-*-sbom.spdx.json so the checksum, cosign-signing and
       # release-upload steps below cover it automatically (no extra wiring).
-      # Same pinned action proven CI-verifiable in sbom.yml.
-      uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      # Same pinned action proven CI-verifiable in sbom.yml, and the same
+      # second try: its syft download fails now and then with a 500 or
+      # 504 from GitHub's release CDN.
+      id: sbom1
+      continue-on-error: true
+      uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       with:
         path: .
         format: spdx-json
         output-file: artifacts/infernode-${{ steps.version.outputs.version }}-sbom.spdx.json
         upload-artifact: false
+
+    - name: Wait before trying the SBOM again
+      if: steps.sbom1.outcome == 'failure'
+      run: sleep 60
+
+    - name: Generate SBOM (SPDX), second try
+      if: steps.sbom1.outcome == 'failure'
+      uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      with:
+        path: .
+        format: spdx-json
+        output-file: artifacts/infernode-${{ steps.version.outputs.version }}-sbom.spdx.json
+        upload-artifact: false
+
+    - name: Check the SBOM was made
+      run: test -s "artifacts/infernode-${{ steps.version.outputs.version }}-sbom.spdx.json"
 
     - name: Generate checksums
       run: |
@@ -2108,7 +2212,7 @@ jobs:
         cat SHA256SUMS.txt
 
     - name: Install cosign
-      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
     - name: Sign release artifacts
       run: |
@@ -2147,7 +2251,7 @@ jobs:
         subject-path: artifacts/xenith-*.tar.gz
 
     - name: Create GitHub Release
-      uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+      uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
       with:
         tag_name: ${{ github.ref_name }}
         name: InferNode ${{ steps.version.outputs.version }}
@@ -2176,7 +2280,9 @@ jobs:
           | Windows | AMD64 (SDL3 GUI) | `infernode-${{ steps.version.outputs.version }}-windows-amd64-gui.zip` |
           | Windows | AMD64 (headless) | `infernode-${{ steps.version.outputs.version }}-windows-amd64.zip` |
           | Raspberry Pi 3B+ | ARM64, native (no host OS) | `infernode-${{ steps.version.outputs.version }}-rpi3bplus.img.xz` |
+          | Raspberry Pi Zero 2 W | ARM64, native (no host OS) | `infernode-${{ steps.version.outputs.version }}-rpizero2w.img.xz` |
           | Raspberry Pi 4B | ARM64, native (no host OS) | `infernode-${{ steps.version.outputs.version }}-rpi4b.img.xz` |
+          | Raspberry Pi 5 | ARM64, native (no host OS) | `infernode-${{ steps.version.outputs.version }}-rpi5.img.xz` |
 
           **Xenith**, the text environment on its own, as an app:
 
@@ -2202,7 +2308,7 @@ jobs:
 
           **Windows (headless):** Extract the zip, double-click `setup-windows.bat` to clear Mark-of-the-Web, then from a console run `o.emu.exe -c1 -r. sh -l`.
 
-          **Raspberry Pi:** Write the image for your board to an SD card with Raspberry Pi Imager ("Use custom"; leave its OS customisation off, which InferNode does not read), `dd` or Etcher, and boot. The first boot asks for a new password. The 3B+ and 4B images are not interchangeable. For Wi-Fi, put a `wifi` file on the card (`essid` and `password` lines); for Bluetooth, a `bt` file: see `README.txt` on the card and [docs/BAREMETAL.md](https://github.com/infernode-os/infernode/blob/master/docs/BAREMETAL.md). The images carry Broadcom's boot firmware and Cypress's Wi-Fi firmware and Bluetooth patch, each with its licence, for use on the Raspberry Pi they are for.
+          **Raspberry Pi:** Write the image for your board to an SD card with Raspberry Pi Imager ("Use custom"; leave its OS customisation off, which InferNode does not read), `dd` or Etcher, and boot. The first boot asks for a new password. The 3B+, 4B and 5 images are not interchangeable. For Wi-Fi, put a `wifi` file on the card (`essid` and `password` lines); for Bluetooth, a `bt` file: see `README.txt` on the card and [docs/BAREMETAL.md](https://github.com/infernode-os/infernode/blob/master/docs/BAREMETAL.md). The images carry Broadcom's boot firmware and Cypress's Wi-Fi firmware and Bluetooth patch, each with its licence, for use on the Raspberry Pi they are for.
 
           **Xenith (Linux):** Extract, then `./xenith [file ...]`. `./setup-desktop.sh` adds it to the app menu (files open with it) and puts `xenith` on your PATH. It shares `~/.infernode` with InferNode.
 

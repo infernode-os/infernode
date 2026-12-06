@@ -1,0 +1,129 @@
+.TH AUDITVERIFY 8
+.SH NAME
+auditverify \- check an audit log's hash chain, signatures and anchor, off line
+.SH SYNOPSIS
+.B auditverify
+[
+.BI -k " pubkeyfile"
+] [
+.BI -a " anchorfile"
+] [
+.I chainfile
+]
+.SH DESCRIPTION
+.I Auditverify
+reads the records of an audit log as
+.IR auditfs (4)
+writes them (its
+.B chain
+file, or its backing file, which is the same text), from
+.I chainfile
+or standard input, and recomputes the hash chain over them.
+It needs no server and no key to do that, so a copy of a log can be
+checked anywhere.
+If every record follows from the one before it, it prints
+.IP
+.EX
+ok: \fIn\fP records, \fIc\fP checkpoints, \fIs\fP signatures verified
+.EE
+.PP
+and otherwise says on standard error what is wrong and fails.
+.PP
+A record must be exactly the line the server writes for its fields,
+carry the next sequence number (1, 2, 3 and so on) and the hash of the
+chain so far.
+A checkpoint record must also name the head of the chain and the
+sequence number just before it.
+At a record that breaks the chain,
+.I auditverify
+reads on from that record's own stored hash, so as to report the first
+break, how many there are and the file's last sequence number; any
+break is a failure.
+.TP
+.BI -k " pubkeyfile"
+The audit public key, as
+.IR auditfs 's
+.B pubkey
+file gives it.
+With it, every checkpoint must carry a signature that verifies under
+the key, and there must be at least one: a log rewritten whole can be
+given new hashes but not new signatures.
+Without it, signatures are not looked at.
+.TP
+.BI -a " anchorfile"
+A copy of
+.IR auditfs 's
+.B head
+file
+.RI ( "hash seq" )
+kept somewhere the log's writer cannot reach.
+The chain must hold record
+.I seq
+with that hash.
+This is what shows a log cut short or rewritten: a chain with its tail
+removed is still a sound chain.
+.PP
+The file is read as bytes, whole, before it is checked; a read error
+is a failure, not the end of the file.
+.SH EXAMPLES
+The running log checked, a head kept, and the log checked against it
+later:
+.IP
+.EX
+cat /mnt/audit/chain | auditverify
+cp /mnt/audit/head /n/elsewhere/head
+auditverify -a /n/elsewhere/head /usr/inferno/audit/log
+.EE
+.PP
+which prints, for a log of four records,
+.IP
+.EX
+ok: 4 records, 0 checkpoints, 0 signatures verified
+ok: 4 records, 0 checkpoints, 0 signatures verified, anchored at seq 3
+.EE
+.PP
+With signed checkpoints:
+.IP
+.EX
+cat /mnt/audit/pubkey > /tmp/auditpub
+echo checkpoint > /mnt/audit/ctl
+cat /mnt/audit/chain | auditverify -k /tmp/auditpub
+.EE
+.SH SOURCE
+.B /appl/cmd/auditverify.b
+.br
+.B /appl/lib/auditchain.b
+.SH SEE ALSO
+.IR auditfs (4),
+.IR auditprov (2)
+.SH DIAGNOSTICS
+On failure the exit status is not empty and standard error has one of:
+.TP
+.BI "broken at seq " n
+the record's hash is not that of the chain before it and the record;
+or, with
+.RI ``(it\ follows\ seq\  m )'',
+its number is not the next.
+.TP
+.BI "malformed record after seq " n
+a line that is not a record.
+.PP
+Both are followed by the count of breaks and the last sequence number.
+.TP
+.BI "checkpoint head mismatch at seq " n
+.TP
+.BI "unsigned checkpoint at seq " n
+.TP
+.BI "bad checkpoint signature at seq " n
+.TP
+.B "no signed checkpoints"
+with
+.BR -k .
+.TP
+.BI "anchor mismatch at seq " n
+the record is there with another hash: history rewritten.
+.TP
+.BI "chain does not reach anchor seq " n
+the log is shorter than the anchor: cut short.
+.SH BUGS
+Records after the last signed checkpoint are held by the chain alone.

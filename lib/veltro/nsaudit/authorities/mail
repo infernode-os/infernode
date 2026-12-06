@@ -1,0 +1,4 @@
+tool=mail
+	description='Read the mail of the user: accounts, listings and messages through the read-only view of mail9p'
+	authorities='reads_fs writes_fs'
+	notes='Given /mnt/mailro bound over /mnt/mail (PII: the mail of the user). Writes only to select a box, search and mark messages seen. No compose, draft-reply or root ctl: it cannot send mail or connect accounts.'

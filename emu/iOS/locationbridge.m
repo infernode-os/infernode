@@ -20,6 +20,7 @@
 
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
+#import <CoreMotion/CoreMotion.h>
 
 #include <string.h>
 #include <dispatch/dispatch.h>
@@ -28,6 +29,13 @@
 @interface InfernodeLocationDelegate : NSObject <CLLocationManagerDelegate>
 @property (nonatomic, strong) CLLocationManager *manager;
 @property (nonatomic, assign) BOOL running;	/* main queue only */
+@property (nonatomic, strong) CMAltimeter *altimeter;
+/* the compass and the barometer's latest, put with each fix (main queue) */
+@property (nonatomic, assign) BOOL hasheading;
+@property (nonatomic, assign) double heading, mheading;
+@property (nonatomic, assign) BOOL hasmheading;
+@property (nonatomic, assign) BOOL hasbaro;
+@property (nonatomic, assign) double baroalt;
 @end
 
 static InfernodeLocationDelegate *delegate;	/* main queue only */
@@ -63,7 +71,42 @@ authstatus(CLLocationManager *m)
 	default:
 		locationbridge_post_state("waiting");
 		[self.manager startUpdatingLocation];
+		if([CLLocationManager headingAvailable])
+			[self.manager startUpdatingHeading];
+		[self startbaro];
 		break;
+	}
+}
+
+/* The barometer: its pressure as pressure altitude, the standard
+ * atmosphere's (ICAO), as an aircraft's encoder gives it. */
+- (void)startbaro
+{
+	if(![CMAltimeter isRelativeAltitudeAvailable])
+		return;
+	if(self.altimeter == nil)
+		self.altimeter = [[CMAltimeter alloc] init];
+	[self.altimeter startRelativeAltitudeUpdatesToQueue:[NSOperationQueue mainQueue]
+		withHandler:^(CMAltitudeData *d, NSError *e){
+			if(d == nil || !self.running)
+				return;
+			double hpa = d.pressure.doubleValue * 10.0;	/* kPa */
+			if(hpa <= 0)
+				return;
+			self.baroalt = 44330.77 * (1.0 - pow(hpa / 1013.25, 0.190263));
+			self.hasbaro = YES;
+		}];
+}
+
+- (void)locationManager:(CLLocationManager *)m didUpdateHeading:(CLHeading *)h
+{
+	if(h.headingAccuracy < 0)
+		return;
+	self.mheading = h.magneticHeading;
+	self.hasmheading = YES;
+	if(h.trueHeading >= 0){
+		self.heading = h.trueHeading;
+		self.hasheading = YES;
 	}
 }
 
@@ -106,6 +149,12 @@ authstatus(CLLocationManager *m)
 			f.course = loc.course;
 		}
 		f.utcms = (long long)(loc.timestamp.timeIntervalSince1970 * 1000.0);
+		f.hasheading = self.hasheading;
+		f.heading = self.heading;
+		f.hasmheading = self.hasmheading;
+		f.mheading = self.mheading;
+		f.hasbaro = self.hasbaro;
+		f.baroalt = self.baroalt;
 		locationbridge_post_fix(&f);
 	}
 }
@@ -153,5 +202,8 @@ locationbridge_stop(void)
 			return;
 		delegate.running = NO;
 		[delegate.manager stopUpdatingLocation];
+		[delegate.manager stopUpdatingHeading];
+		[delegate.altimeter stopRelativeAltitudeUpdates];
+		delegate.hasheading = delegate.hasmheading = delegate.hasbaro = NO;
 	});
 }

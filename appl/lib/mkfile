@@ -14,6 +14,8 @@ DIRS=\
 
 TARG=\
 	woff2.dis\
+	parread.dis\
+	sdg.dis\
 	bidi.dis\
 	brotli.dis\
 	popup.dis\
@@ -30,7 +32,6 @@ TARG=\
 	attrdb.dis\
 	attrhash.dis\
 	auth.dis\
-	auth9.dis\
 	bloomfilter.dis\
 	bthci.dis\
 	btmock.dis\
@@ -52,6 +53,7 @@ TARG=\
 	dialnorm.dis\
 	dialspeech.dis\
 	dialog.dis\
+	dp9ik.dis\
 	selectfile.dis\
 	tabs.dis\
 	debdata.dis\
@@ -63,7 +65,6 @@ TARG=\
 	env.dis\
 	ethcrypto.dis\
 	ethrpc.dis\
-	ether.dis\
 	exception.dis\
 	factotum.dis\
 	fdrun.dis\
@@ -76,12 +77,16 @@ TARG=\
 	scene.dis\
 	hash.dis\
 	html.dis\
+	ics.dis\
 	imap.dis\
+	oauth.dis\
 	imageremap.dis\
 	icon.dis\
+	touchgest.dis\
 	imgload.dis\
 	pngload.dis\
 	mailparse.dis\
+	mailconn.dis\
 	inflate.dis\
 	ip.dis\
 	ipattr.dis\
@@ -112,9 +117,8 @@ TARG=\
 	newns.dis\
 	nmea.dis\
 	gdl90.dis\
+	sdrdsp.dis\
 	garminav.dis\
-	ninep.dis\
-	oldauth.dis\
 	parseman.dis\
 	plumbing.dis\
 	plumbmsg.dis\
@@ -127,10 +131,13 @@ TARG=\
 	rabin.dis\
 	rand.dis\
 	random.dis\
+	rconnect.dis\
+	tlspsk.dis\
 	readdir.dis\
 	readavif.dis\
 	readgif.dis\
 	readjpg.dis\
+	jpegenc.dis\
 	readpicfile.dis\
 	readpng.dis\
 	readsvg.dis\
@@ -158,7 +165,6 @@ TARG=\
 	styxpersist.dis\
 	styxservers.dis\
 	tables.dis\
-	tftp.dis\
 	timers.dis\
 	titlebar.dis\
 	tkclient.dis\
@@ -169,7 +175,6 @@ TARG=\
 	url.dis\
 	vac.dis\
 	venti.dis\
-	virgil.dis\
 	wait.dis\
 	wallet.dis\
 	watchvars.dis\
@@ -179,6 +184,7 @@ TARG=\
 	sheetview.dis\
 	pdf.dis\
 	webclient.dis\
+	websocket.dis\
 	winplace.dis\
 	wmclient.dis\
 	wmlib.dis\
@@ -194,21 +200,33 @@ TARG=\
 	kbdecode.dis\
 	osklayout.dis\
 	viewport.dis\
+	layers.dis\
+	visnet.dis\
+	visrec.dis\
+	mdhtml.dis\
 
 
 MODULES=
 SYSMODULES=\
 	bidi.m\
+	mdhtml.m\
+	jpeg.m\
+	parread.m\
+	layers.m\
+	visnet.m\
+	visrec.m\
+	filter.m\
+	tensor.m\
+	imgload.m\
+	imagefile.m\
 	woff2.m\
 	brotli.m\
-	9p.m\
 	acmewin.m\
 	agentlib.m\
 	arg.m\
 	xenithwin.m\
 	asn1.m\
 	attrdb.m\
-	auth9.m\
 	bloomfilter.m\
 	bthci.m\
 	btmock.m\
@@ -223,7 +241,6 @@ SYSMODULES=\
 	cfgfile.m\
 	complete.m\
 	crc.m\
-	crypt.m\
 	csv.m\
 	daytime.m\
 	dbm.m\
@@ -242,7 +259,6 @@ SYSMODULES=\
 	env.m\
 	ethcrypto.m\
 	ethrpc.m\
-	ether.m\
 	exception.m\
 	factotum.m\
 	fdrun.m\
@@ -257,6 +273,7 @@ SYSMODULES=\
 	html.m\
 	imap.m\
 	icon.m\
+	touchgest.m\
 	imagefile.m\
 	imgload.m\
 	pngload.m\
@@ -291,8 +308,8 @@ SYSMODULES=\
 	newns.m\
 	nmea.m\
 	gdl90.m\
+	sdrdsp.m\
 	garminav.m\
-	oldauth.m\
 	pkcs.m\
 	plumbing.m\
 	plumbmsg.m\
@@ -315,8 +332,6 @@ SYSMODULES=\
 	sh.m\
 	smtp.m\
 	sort.m\
-	ssl3.m\
-	sslsession.m\
 	string.m\
 	stripe.m\
 	strinttab.m\
@@ -329,7 +344,6 @@ SYSMODULES=\
 	tables.m\
 	testing.m\
 	textwidget.m\
-	tftp.m\
 	timers.m\
 	titlebar.m\
 	tk.m\
@@ -345,6 +359,7 @@ SYSMODULES=\
 	watchvars.m\
 	web.m\
 	webclient.m\
+	websocket.m\
 	webget.m\
 	winplace.m\
 	wmclient.m\
@@ -360,9 +375,13 @@ SYSMODULES=\
 	bioauth.m\
 	dhcp.m\
 	dialog.m\
+	dp9ik.m\
+	rconnect.m\
+	tlspsk.m\
 	docreg.m\
 	keyringinst.m\
 	mailparse.m\
+	mailconn.m\
 	mermaid.m\
 	popup.m\
 	publicnet.m\
@@ -379,6 +398,9 @@ SYSMODULES=\
 	post9p.m\
 	appfs.m\
 	keyboard.m\
+	sdg.m\
+	ics.m\
+	oauth.m\
 
 
 

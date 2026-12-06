@@ -1,0 +1,14 @@
+calendar - Read the user's schedule
+
+  calendar today       Today's events, sorted, local time
+  calendar upcoming    The next 7 days
+
+Events show as: HH:MM-HH:MM  summary [@ location]  [account/calendar]
+Recurring events are already expanded — trust the listing.
+
+Use this to answer "what's on my calendar", "am I free at ...",
+"when is my next meeting". Read-only: you cannot create or modify
+events; if the user asks to schedule something, surface it with gap.
+
+  calendar today
+  calendar upcoming

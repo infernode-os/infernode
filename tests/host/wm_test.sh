@@ -64,6 +64,10 @@ expect menu-hide	0 100 450 400 700
 expect menu-unhide	1 500 300 850 600  0 100 450 400 700
 expect menu-delete	1 500 300 850 600
 expect delete-cancel	1 500 300 850 600
+# a finger held still (button 1, then 3): New by it and swept by it, then
+# Delete by it and the window chosen by it
+expect touch-new	0 100 450 300 600  1 500 300 850 600
+expect touch-delete	1 500 300 850 600
 
 # fractals asks for 400x400: 408x408 with its frame
 expect fractals		0 0 0 408 408  1 500 300 850 600

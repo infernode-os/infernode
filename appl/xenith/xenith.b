@@ -241,6 +241,8 @@ main(argl : list of string)
 		dat->globalautoindent = TRUE;
 	'b' =>
 		dat->bartflag = TRUE;
+	'w' =>
+		dat->globalwrapword = TRUE;
 	'c' =>
 		ncol = int argf(arg);
 	'f' =>
@@ -929,6 +931,9 @@ mousetask()
 								# Ensure frame is fully populated and displayed
 								w.body.fill();
 								scrl->scrdraw(w.body);
+								# a source document shown of it set
+								# again, all of it here now (get)
+								docview->edited(w);
 							}
 						}
 						row.qlock.unlock();
@@ -1070,10 +1075,29 @@ internalerror(s : string)
 	pid := sys->pctl(0, nil);
 	if(pid == rescuer)	# a window that cannot be read: left out
 		raise "xenith: "+s;
+	# where it was, on the console (a log keeps it, and tools/xenith-fuzz
+	# maps its lines to the source): the exception says only where it
+	# was raised, which is here. Read by another proc while this one
+	# waits: a proc's stack is not read while it runs
+	sc := chan of string;
+	spawn stackof(pid, sc);
+	if((st := <-sc) != nil)
+		sys->fprint(sys->fildes(2), "xenith: %s, from:\n%s", s, st);
 	for(l := recoverers; l != nil; l = tl l)
 		if(hd l == pid)
 			raise "xenith: "+s;
 	xenithexit("error");
+}
+
+stackof(pid : int, c : chan of string)
+{
+	s := "";
+	if((fd := sys->open(sprint("#p/%d/stack", pid), Sys->OREAD)) != nil){
+		b := array[16*1024] of byte;
+		while((n := sys->read(fd, b, len b)) > 0)
+			s += string b[0:n];
+	}
+	c <-= s;
 }
 
 errtimes : list of int;

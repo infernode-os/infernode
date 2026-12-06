@@ -1,0 +1,118 @@
+.TH SEQ 1
+.SH NAME
+seq \- print a run of numbers, one a line
+.SH SYNOPSIS
+.B seq
+[
+.B -w
+] [
+.B -f
+.IB width . precision
+] [
+.I first
+[
+.I incr
+] ]
+.I last
+.SH DESCRIPTION
+.I Seq
+prints the numbers from
+.I first
+(default 1) to
+.I last
+in steps of
+.I incr
+(default 1), one to a line.
+The numbers are reals;
+.I incr
+may be negative, and is then needed to count down:
+.B "seq 5 1"
+prints nothing.
+With no option each number is printed in the shortest form that reads
+back as the same real.
+.TP
+.B -w
+Print every number at the same width, padded on the left with zeros,
+with as many decimal places as the longest needs.
+.TP
+.BI -f " width.precision"
+Print every number
+.I width
+characters wide with
+.I precision
+decimal places, padded on the left with zeros.
+Both numbers and the point are required.
+It is not a
+.IR print (2)
+format.
+.SH EXAMPLES
+Count, and count down:
+.IP
+.EX
+seq 3
+seq 10 -2 0
+.EE
+.PP
+Names that sort in order, for a loop:
+.IP
+.EX
+for i in `{seq -w 8 11} { echo frame$i.png }
+.EE
+.PP
+Quarters, to two places:
+.IP
+.EX
+seq -f 4.2 0 .25 1
+.EE
+.SH SOURCE
+.B /appl/cmd/seq.b
+.SH SEE ALSO
+.IR sh-expr (1),
+.IR fc (1)
+.SH DIAGNOSTICS
+A zero increment is reported.
+Wrong arguments print the usage.
+The exit status is empty either way.
+.SH BUGS
+Without
+.B -w
+or
+.BR -f ,
+a number of seven digits or more is printed with an exponent
+.RB ( "seq 1000000 1000000"
+prints
+.BR 1e+06 ),
+and a fraction shows its rounding error and has no leading zero
+.RB ( "seq 0 .1 .3"
+ends
+.BR .30000000000000004 ).
+Use
+.BR -f .
+.PP
+The count of steps is rounded to the nearest, so the last number can
+pass
+.IR last :
+.B "seq 1.5"
+prints 1 and 2.
+.PP
+A negative first argument is taken for an option, and unknown options
+are ignored without a word: write
+.BR "seq -- -1 1" .
+.PP
+.B -f
+without a point
+.RB ( "-f 3" ,
+or a format such as
+.BR %g )
+ends
+.I seq
+with
+.LR "array bounds error" .
+.PP
+Unix
+.IR seq 's
+.BR -s ,
+.B -t
+and
+.B %
+formats are absent.

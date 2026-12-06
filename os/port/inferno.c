@@ -164,7 +164,7 @@ void
 Sys_pipe(void *fp)
 {
 	Array *a;
-	int fd[2];
+	int fd[2], r;
 	Sys_FD **sfd;
 	F_Sys_pipe *f;
 
@@ -172,9 +172,19 @@ Sys_pipe(void *fp)
 	*f->ret = -1;
 
 	a = f->fds;
-	if(a->len < 2)
+	/* (a nil array was read: a fault, in the native kernel's own code) */
+	if(a == (Array*)H || a->len < 2)
 		return;
-	if(kpipe(fd) < 0)
+	/*
+	 * With the VM let go, as every other call into the kernel here:
+	 * kpipe waits in smalloc when memory is short, for memory that
+	 * only the Progs it held up could give back (emu/port/inferno.c,
+	 * found by tools/sysfuzz -P on Windows).
+	 */
+	release();
+	r = kpipe(fd);
+	acquire();
+	if(r < 0)
 		return;
 
 	sfd = (Sys_FD**)a->data;
@@ -432,7 +442,14 @@ packdir(Sys_Dir *sd)
 	n = 0;
 	for(i=0; i<4; i++)
 		n += strlen(nm[i])+1;
-	d = smalloc(sizeof(*d)+n);
+	/*
+	 * malloc, not smalloc: the caller holds the VM, and smalloc's wait
+	 * for memory, which only the Progs it holds up could give back,
+	 * had no end (emu/port/inferno.c, tools/sysfuzz -P).  The call fails.
+	 */
+	d = malloc(sizeof(*d)+n);
+	if(d == nil)
+		return nil;
 	p = (char*)d+sizeof(*d);
 	for(i=0; i<4; i++){
 		n = strlen(nm[i])+1;
@@ -549,6 +566,11 @@ Sys_wstat(void *fp)
 
 	f = fp;
 	d = packdir(&f->d);
+	if(d == nil){
+		kwerrstr(Enomem);
+		*f->ret = -1;
+		return;
+	}
 	release();
 	*f->ret = kdirwstat(string2c(f->s), d);
 	acquire();
@@ -563,6 +585,11 @@ Sys_fwstat(void *fp)
 
 	f = fp;
 	d = packdir(&f->d);
+	if(d == nil){
+		kwerrstr(Enomem);
+		*f->ret = -1;
+		return;
+	}
 	release();
 	*f->ret = kdirfwstat(fdchk(f->fd), d);
 	acquire();
@@ -578,7 +605,10 @@ Sys_print(void *fp)
 	char buf[1024], *b = buf;
 	F_Sys_print *f;
 	f = fp;
+	/* under the group's lock: the table is replaced, and the old freed, when it grows */
+	lock(&up->env->fgrp->l);
 	c = up->env->fgrp->fd[1];
+	unlock(&up->env->fgrp->l);
 	if(c == nil)
 		return;
 	p = currun();
@@ -738,6 +768,15 @@ Sys_stream(void *fp)
 	int nbytes, t, n;
 
 	f = fp;
+	/*
+	 * The size is the program's: negative, it was a size no allocator
+	 * should be asked for and a count no read should be given.
+	 */
+	if(f->bufsiz <= 0) {
+		kwerrstr(Ebadarg);
+		*f->ret = -1;
+		return;
+	}
 	buf = malloc(f->bufsiz);
 	if(buf == nil) {
 		kwerrstr(Enomem);
@@ -781,10 +820,17 @@ void
 Sys_export(void *fp)
 {
 	F_Sys_export *f;
+	int flag;
 
 	f = fp;
+	flag = f->flag;
 	release();
-	*f->ret = export(fdchk(f->c), string2c(f->dir), f->flag&Sys_EXPASYNC);
+	if(flag & ~(Sys_EXPASYNC|Sys_EXPREADONLY)){
+		/* a flag that is none was taken for EXPWAIT or EXPASYNC by its low bit */
+		kwerrstr("%s", Ebadarg);
+		*f->ret = -1;
+	}else
+		*f->ret = export(fdchk(f->c), string2c(f->dir), flag&Sys_EXPASYNC, flag&Sys_EXPREADONLY);
 	acquire();
 }
 
@@ -838,6 +884,7 @@ Sys_pctl(void *fp)
 	volatile struct {Pgrp *np;} np;
 	Pgrp *opg;
 	Chan *dot;
+	Cname *cn;
 	Osenv *o;
 	F_Sys_pctl *f;
 	Fgrp *fg, *ofg, *nfg;
@@ -913,8 +960,25 @@ Sys_pctl(void *fp)
 		np.np->dot = cclone(dot);
 		np.np->slash = cclone(dot);
 		cclose(dot);
+		/*
+		 * the new name first: made after the old was let go, a
+		 * failure to make it left the name space closing a name
+		 * it no longer had a reference to
+		 */
+		cn = newcname("/");
 		cnameclose(np.np->slash->name);
-		np.np->slash->name = newcname("/");
+		np.np->slash->name = cn;
+		/*
+		 * dot is the new root too, and gets a name of its own: the
+		 * clone kept the name dot had, with the mount points crossed
+		 * on the way to it, so a relative ".." after NEWNS popped to
+		 * the old parent, outside the new root (/.. was held; ../x and
+		 * chdir("..") were not). A fresh name has no stack: a walk
+		 * from it pins it as its origin, as a walk from slash does.
+		 */
+		cn = newcname("/");
+		cnameclose(np.np->dot->name);
+		np.np->dot->name = cn;
 		opg = pg;
 		o->pgrp = np.np;
 		np.np = nil;
@@ -945,9 +1009,6 @@ Sys_pctl(void *fp)
 		closeegrp(oe);
 	}
 
-	if(f->flags & Sys_NEWPGRP)
-		newgrp(p);
-
 	if(f->flags & Sys_NODEVS)
 		o->pgrp->nodevs = 1;
 
@@ -955,6 +1016,22 @@ Sys_pctl(void *fp)
 
 	if(f->flags & BlockingPctl)
 		acquire();
+
+	/*
+	 * With the VM, as the hosted kernel has it: the groups' lists are
+	 * the VM's, changed by spawn, exit and kill on other processors.
+	 * newgrp ran above with the VM let go when the same call also
+	 * forked the name space (a common pairing), and a list could keep
+	 * a Prog that had exited and been freed.
+	 */
+	if(f->flags & Sys_NEWPGRP){
+		if(waserror()){
+			*f->ret = -1;
+			return;
+		}
+		newgrp(p);
+		poperror();
+	}
 
 	*f->ret = p->pid;
 }
@@ -1024,6 +1101,7 @@ Sys_fversion(void *fp)
 	void *r;
 	F_Sys_fversion *f;
 	int n;
+	uint got;
 	char buf[20], *s;
 
 	f = fp;
@@ -1038,10 +1116,11 @@ Sys_fversion(void *fp)
 	memmove(buf, s, n);
 	buf[n] = 0;
 	release();
-	n = kfversion(fdchk(f->fd), f->msize, buf, sizeof(buf));
+	n = kfversion(fdchk(f->fd), f->msize, buf, sizeof(buf), &got);
 	acquire();
 	if(n >= 0){
-		f->ret->t0 = f->msize;
+		/* the size agreed, not the size asked (it gave the second) */
+		f->ret->t0 = got;
 		retnstr(buf, n, &f->ret->t1);
 	}
 }

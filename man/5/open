@@ -214,7 +214,11 @@ messages; only
 .I create
 generates a
 .B create
-message.
+message
+(with
+.BR OEXCL ,
+described below, only the
+.BR create ).
 The
 .B iounit
 associated with an open file may be discovered by calling

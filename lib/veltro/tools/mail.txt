@@ -1,0 +1,16 @@
+mail - Read the user's email
+
+  mail accounts             List configured accounts + status
+  mail list [box]           Recent messages (default INBOX)
+  mail unread [box]         Only unread messages
+  mail read <uid> [box]     One full message; marks it seen
+  mail flag <uid> <+/-flag>...   e.g. mail flag 4412 seen
+
+Listings show: <uid>  <from>  <subject>  [unread]
+
+READ-ONLY: this tool cannot send email. To reply, draft through the
+message layer (/mnt/msg/draft) and the user approves before anything
+is sent. Never attempt to send any other way.
+
+  mail unread
+  mail read 4412

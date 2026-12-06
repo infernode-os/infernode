@@ -1,38 +1,51 @@
 implement Calendar9p;
 
 #
-# calendar9p - CalDAV as a 9P filesystem at /mnt/cal
+# calendar9p - calendars as a 9P filesystem at /mnt/cal
 #
-# Plan-9-style Styx server exposing one or more CalDAV accounts so an
-# agent can read schedules, find free/busy windows, and (separately)
-# create or modify events using ordinary file operations. The
-# namespace-composition model: binding the right paths is the
-# capability. There is no permission system anywhere in this server —
-# bind read-only event-field paths for a read-only assistant, bind the
-# new file and writable event fields for a scheduling assistant, and
-# so on.
+# Plan-9-style Styx server exposing one or more calendar accounts so an
+# agent can read schedules and reminders using ordinary file
+# operations. The namespace-composition model: binding the right paths
+# is the capability. There is no permission system anywhere in this
+# server — see the guard-rail note below.
 #
-# See INFR-9 for the design ticket and the full namespace shape.
+# Backend: local iCalendar stores. An account is a single .ics file or
+# a directory of .ics files (one calendar per file); parsing and
+# recurrence expansion come from /dis/lib/ics.dis. A CalDAV account
+# type slots in behind the same file surface in a later pass (INFR-9
+# tracks it) — the tree shape below is backend-agnostic.
 #
-# Filesystem layout (this scaffold implements the directories and ctl
-# paths; per-event field files and free/busy query files come in the
-# next implementation pass):
+# Filesystem layout:
 #
 #   /mnt/cal/
-#       ctl                    write: connect <name> <url> [http|https]
-#                              write: disconnect <name>
-#                              write: sync <name>
-#                              read:  (write-only; reads return empty)
+#       ctl                    write: connect <name> <path>
+#                                     disconnect <name>
+#                                     sync <name>
+#                                     remind <minutes>
+#                                     add <name> <cal> <start> <end> <summary...>
+#                              (trusted controller surface — never
+#                               granted to agents)
+#       today          (r)     today's occurrences, all accounts, sorted
+#       upcoming       (r)     next 7 days, all accounts, sorted
+#       alerts         (r)     blocking read: one reminder line per due
+#                              event, park-and-wake; feed this to
+#                              msg9p via ninepsrc for notifications
 #       accounts/
 #           <name>/
-#               ctl            read:  status line (connected|disconnected,
-#                                     url, calendar if selected)
-#                              write: per-account ops (select <calname>,
-#                                     search <range>, ...)
-#               calendars/     [next-pass: contains <calname>/ dirs with
-#                              events/<uid>/ sub-trees; next-pass also
-#                              adds free and busy sibling files per the
-#                              INFR-9 design]
+#               ctl            read: status; write: sync
+#               calendars/
+#                   <cal>/
+#                       events/
+#                           <uid>/
+#                               summary dtstart dtend location
+#                               description status ics
+#
+# Agent-grantable surface: the root query files (today, upcoming) —
+# static names, so nsconstruct can shadow /mnt/cal down to exactly
+# them. Everything under accounts/ is read-only by construction except
+# the per-account ctl (sync only). Event creation and account
+# management live on the root ctl, which stays with the trusted
+# controller.
 #
 # Architectural guard-rail (binding): the namespace is the only
 # enforcement primitive. No permission daemon, no policy engine, no
@@ -60,18 +73,28 @@ include "styxservers.m";
 include "string.m";
 	str: String;
 
+include "daytime.m";
+	daytime: Daytime;
+
+include "readdir.m";
+	readdir: Readdir;
+
+include "ics.m";
+	ics: Ics;
+	Event: import Ics;
+
 Calendar9p: module {
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
 
 #
 # Qid layout. 64 bits packed:
-#   bits  0..7   filetype (256 distinct files; we use ~10)
+#   bits  0..7   filetype
 #   bits  8..19  account index (4096 accounts)
 #   bits 20..31  calendar index (4096 calendars per account)
-#   bits 32..63  event UID (32 bits, reserved for the CalDAV-wiring pass)
+#   bits 32..63  event slot (32 bits)
 #
-# Files that have no account / calendar / uid (e.g. /ctl, /accounts)
+# Files that have no account / calendar / event (e.g. /ctl, /accounts)
 # zero the higher bits.
 #
 
@@ -81,13 +104,40 @@ Qacctsdir:  con 2;	# /accounts
 Qacctdir:   con 3;	# /accounts/<name>
 Qacctctl:   con 4;	# /accounts/<name>/ctl
 Qcalsdir:   con 5;	# /accounts/<name>/calendars
+Qcaldir:    con 6;	# /accounts/<name>/calendars/<cal>
+Qeventsdir: con 7;	# .../calendars/<cal>/events
+Qeventdir:  con 8;	# .../events/<uid>
+Qtoday:     con 9;	# /today
+Qupcoming:  con 10;	# /upcoming
+Qalerts:    con 11;	# /alerts
+# per-event field files
+Qevsummary: con 12;
+Qevstart:   con 13;
+Qevend:     con 14;
+Qevloc:     con 15;
+Qevdesc:    con 16;
+Qevstatus:  con 17;
+Qevics:     con 18;
 
-# Account state (in-memory only for this scaffold).
-Account: adt {
+# One calendar: a single backing .ics file. Event slots are
+# append-only within a process lifetime — sync matches slots by UID so
+# qid paths stay stable across reloads; vanished events nil their slot.
+Cal: adt {
 	name:    string;
-	url:     string;
-	mode:    int;	# 0 = implicit-https (default), 1 = plain-http
-	# CalDAV-wiring pass will add: caldavconnected, currentcal, etc.
+	file:    string;
+	mtime:   int;
+	events:  array of ref Event;
+	nevents: int;
+};
+
+# Account state. Slot discipline identical to Cal (see the pool
+# comment on `accounts` below).
+Account: adt {
+	name:  string;
+	path:  string;	# .ics file or directory of .ics files
+	isdir: int;
+	cals:  array of ref Cal;
+	ncals: int;
 };
 
 stderr: ref Sys->FD;
@@ -102,9 +152,23 @@ vers:   int;
 accounts: array of ref Account;
 naccounts: int;
 
+# Reminder machinery. All state below is touched only from serveloop
+# (the ticker proc just sends ticks), matching the navigator/serveloop
+# state discipline.
+remindlead := 15 * 60;		# seconds before start to alert
+UPCOMINGDAYS: con 7;
+SCANMS: con 30000;		# reminder scan period
+IMMINENT: con 5 * 60;		# alert for an event this close is urgent
+MAXALERTQ: con 64;
+
+fired: list of (string, int);	# (uid, occurrence start) already alerted
+alertq: list of string;		# pending alert lines (oldest last)
+nalertq := 0;
+parked: list of ref Tmsg.Read;	# blocked /alerts readers
+
 usage()
 {
-	sys->fprint(stderr, "Usage: calendar9p [-D] [-m mountpt]\n");
+	sys->fprint(stderr, "Usage: calendar9p [-D] [-m mountpt] [-r minutes]\n");
 	raise "fail:usage";
 }
 
@@ -131,6 +195,19 @@ init(nil: ref Draw->Context, args: list of string)
 	str = load String String->PATH;
 	if(str == nil) nomod(String->PATH);
 
+	daytime = load Daytime Daytime->PATH;
+	if(daytime == nil) nomod(Daytime->PATH);
+
+	readdir = load Readdir Readdir->PATH;
+	if(readdir == nil) nomod(Readdir->PATH);
+
+	ics = load Ics Ics->PATH;
+	if(ics == nil) nomod(Ics->PATH);
+	if((ierr := ics->init()) != nil) {
+		sys->fprint(stderr, "calendar9p: ics init: %s\n", ierr);
+		raise "fail:ics";
+	}
+
 	arg := load Arg Arg->PATH;
 	if(arg == nil) nomod(Arg->PATH);
 	arg->init(args);
@@ -140,6 +217,10 @@ init(nil: ref Draw->Context, args: list of string)
 		case o {
 		'D' => styxservers->traceset(1);
 		'm' => mountpt = arg->earg();
+		'r' =>
+			mins := int arg->earg();
+			if(mins > 0)
+				remindlead = mins * 60;
 		*   => usage();
 		}
 	arg = nil;
@@ -167,8 +248,11 @@ init(nil: ref Draw->Context, args: list of string)
 	srv.msize = 65536 + Styx->IOHDRSZ;
 	fds[0] = nil;
 
+	tickchan := chan of int;
+	spawn ticker(tickchan);
+
 	pidc := chan of int;
-	spawn serveloop(tchan, srv, pidc);
+	spawn serveloop(tchan, srv, tickchan, pidc);
 	<-pidc;
 
 	ensuredir(mountpt);
@@ -179,45 +263,127 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 }
 
+ticker(tickchan: chan of int)
+{
+	for(;;) {
+		sys->sleep(SCANMS);
+		tickchan <-= 1;
+	}
+}
+
 #
 # QID encoding
 #
 
-MKPATH(ft, acct, cal: int, uid: big): big
+MKPATH(ft, acct, cal: int, ev: big): big
 {
 	p := big ft & big 16rFF;
 	p |= (big acct & big 16rFFF) << 8;
 	p |= (big cal & big 16rFFF) << 20;
-	p |= (uid & big 16rFFFFFFFF) << 32;
+	p |= (ev & big 16rFFFFFFFF) << 32;
 	return p;
 }
 
 FTYPE(path: big):  int { return int (path & big 16rFF); }
 ACCT(path: big):   int { return int ((path >> 8) & big 16rFFF); }
 CAL(path: big):    int { return int ((path >> 20) & big 16rFFF); }
-UID(path: big):    big { return (path >> 32) & big 16rFFFFFFFF; }
+EV(path: big):     int { return int ((path >> 32) & big 16rFFFFFFFF); }
 
-# Convenience for files that don't carry account / calendar / uid.
-PROOT:    con big Qroot;
-PROOTCTL: con big Qrootctl;
-PACCTS:   con big Qacctsdir;
+PROOT:     con big Qroot;
+PROOTCTL:  con big Qrootctl;
+PACCTS:    con big Qacctsdir;
+PTODAY:    con big Qtoday;
+PUPCOMING: con big Qupcoming;
+PALERTS:   con big Qalerts;
 
-mkacctdir(idx: int): big { return MKPATH(Qacctdir, idx, 0, big 0); }
-mkacctctl(idx: int): big { return MKPATH(Qacctctl, idx, 0, big 0); }
-mkcalsdir(idx: int): big { return MKPATH(Qcalsdir, idx, 0, big 0); }
+mkacctdir(idx: int): big  { return MKPATH(Qacctdir, idx, 0, big 0); }
+mkacctctl(idx: int): big  { return MKPATH(Qacctctl, idx, 0, big 0); }
+mkcalsdir(idx: int): big  { return MKPATH(Qcalsdir, idx, 0, big 0); }
+mkcaldir(a, c: int): big  { return MKPATH(Qcaldir, a, c, big 0); }
+mkeventsdir(a, c: int): big { return MKPATH(Qeventsdir, a, c, big 0); }
+mkeventdir(a, c, e: int): big { return MKPATH(Qeventdir, a, c, big e); }
+mkevfield(ft, a, c, e: int): big { return MKPATH(ft, a, c, big e); }
 
 #
-# Account management
+# Account / calendar / event lookup
 #
 
-newaccount(name, url: string, mode: int): int
+getaccount(idx: int): ref Account
 {
-	# Reject duplicates by name.
+	if(idx < 0 || idx >= naccounts)
+		return nil;
+	return accounts[idx];
+}
+
+getcal(a: ref Account, idx: int): ref Cal
+{
+	if(a == nil || idx < 0 || idx >= a.ncals)
+		return nil;
+	return a.cals[idx];
+}
+
+getevent(c: ref Cal, idx: int): ref Event
+{
+	if(c == nil || idx < 0 || idx >= c.nevents)
+		return nil;
+	return c.events[idx];
+}
+
+findaccountbyname(name: string): (int, ref Account)
+{
 	for(i := 0; i < naccounts; i++)
 		if(accounts[i] != nil && accounts[i].name == name)
-			return -1;
+			return (i, accounts[i]);
+	return (-1, nil);
+}
 
-	# Place into first nil slot, else grow.
+findcalbyname(a: ref Account, name: string): (int, ref Cal)
+{
+	for(i := 0; i < a.ncals; i++)
+		if(a.cals[i] != nil && a.cals[i].name == name)
+			return (i, a.cals[i]);
+	return (-1, nil);
+}
+
+findeventbyname(c: ref Cal, name: string): (int, ref Event)
+{
+	for(i := 0; i < c.nevents; i++)
+		if(c.events[i] != nil && evname(c.events[i]) == name)
+			return (i, c.events[i]);
+	return (-1, nil);
+}
+
+# 9P-safe event directory name derived from the UID.
+evname(e: ref Event): string
+{
+	s := e.uid;
+	if(s == nil)
+		s = "no-uid";
+	r := "";
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == '/' || c == ' ' || c == '\t' || c < 16r20)
+			c = '_';
+		r[len r] = c;
+	}
+	return r;
+}
+
+#
+# Store loading
+#
+
+newaccount(name, path: string): (int, string)
+{
+	for(i := 0; i < naccounts; i++)
+		if(accounts[i] != nil && accounts[i].name == name)
+			return (-1, "account already exists");
+
+	(rc, dir) := sys->stat(path);
+	if(rc < 0)
+		return (-1, sys->sprint("%s: %r", path));
+	isdir := (dir.mode & Sys->DMDIR) != 0;
+
 	idx := -1;
 	for(i = 0; i < naccounts; i++) {
 		if(accounts[i] == nil) {
@@ -234,17 +400,15 @@ newaccount(name, url: string, mode: int): int
 		idx = naccounts++;
 	}
 
-	accounts[idx] = ref Account(name, url, mode);
+	a := ref Account(name, path, isdir, array[4] of ref Cal, 0);
+	accounts[idx] = a;
+	err := loadaccount(a);
+	if(err != nil) {
+		accounts[idx] = nil;
+		return (-1, err);
+	}
 	vers++;
-	return idx;
-}
-
-findaccountbyname(name: string): (int, ref Account)
-{
-	for(i := 0; i < naccounts; i++)
-		if(accounts[i] != nil && accounts[i].name == name)
-			return (i, accounts[i]);
-	return (-1, nil);
+	return (idx, nil);
 }
 
 delaccount(name: string): int
@@ -255,6 +419,381 @@ delaccount(name: string): int
 	accounts[idx] = nil;
 	vers++;
 	return 0;
+}
+
+# (Re)load every calendar in the account from disk, preserving
+# calendar and event slots by name/UID.
+loadaccount(a: ref Account): string
+{
+	if(a.isdir) {
+		(dirs, n) := readdir->init(a.path, Readdir->NAME);
+		if(n < 0)
+			return sys->sprint("%s: %r", a.path);
+		for(i := 0; i < n; i++) {
+			nm := dirs[i].name;
+			if(len nm > 4 && nm[len nm - 4:] == ".ics")
+				loadcal(a, nm[0:len nm - 4], a.path + "/" + nm);
+		}
+	} else {
+		nm := basename(a.path);
+		if(len nm > 4 && nm[len nm - 4:] == ".ics")
+			nm = nm[0:len nm - 4];
+		loadcal(a, nm, a.path);
+	}
+	return nil;
+}
+
+loadcal(a: ref Account, name, file: string)
+{
+	(idx, c) := findcalbyname(a, name);
+	if(c == nil) {
+		if(a.ncals >= len a.cals) {
+			nc := array[len a.cals * 2] of ref Cal;
+			nc[0:] = a.cals[0:a.ncals];
+			a.cals = nc;
+		}
+		idx = a.ncals++;
+		c = ref Cal(name, file, 0, array[16] of ref Event, 0);
+		a.cals[idx] = c;
+	}
+	c.file = file;
+
+	(rc, dir) := sys->stat(file);
+	mtime := 0;
+	if(rc >= 0)
+		mtime = dir.mtime;
+
+	data := rf(file);
+	if(data == nil) {
+		sys->fprint(stderr, "calendar9p: %s: cannot read\n", file);
+		return;
+	}
+	(evs, err) := ics->parse(data);
+	if(err != nil) {
+		sys->fprint(stderr, "calendar9p: %s: %s\n", file, err);
+		return;
+	}
+	c.mtime = mtime;
+
+	# Merge into slots by UID: update in place, append new, nil vanished.
+	seen := array[c.nevents] of int;
+	for(l := evs; l != nil; l = tl l) {
+		e := hd l;
+		if(e.status == "CANCELLED")
+			continue;
+		(idx2, nil) := findeventbyuid(c, e.uid);
+		if(idx2 >= 0) {
+			c.events[idx2] = e;
+			if(idx2 < len seen)
+				seen[idx2] = 1;
+		} else {
+			if(c.nevents >= len c.events) {
+				ne := array[len c.events * 2] of ref Event;
+				ne[0:] = c.events[0:c.nevents];
+				c.events = ne;
+			}
+			c.events[c.nevents++] = e;
+		}
+	}
+	for(i := 0; i < len seen; i++)
+		if(!seen[i])
+			c.events[i] = nil;
+	vers++;
+}
+
+findeventbyuid(c: ref Cal, uid: string): (int, ref Event)
+{
+	for(i := 0; i < c.nevents; i++)
+		if(c.events[i] != nil && c.events[i].uid == uid)
+			return (i, c.events[i]);
+	return (-1, nil);
+}
+
+# Reload any calendar whose backing file changed on disk.
+checkreload()
+{
+	for(i := 0; i < naccounts; i++) {
+		a := accounts[i];
+		if(a == nil)
+			continue;
+		if(a.isdir) {
+			# pick up newly-dropped .ics files too
+			loadaccountquiet(a);
+		} else
+			reloadifstale(a);
+	}
+}
+
+loadaccountquiet(a: ref Account)
+{
+	(dirs, n) := readdir->init(a.path, Readdir->NAME);
+	if(n < 0)
+		return;
+	for(i := 0; i < n; i++) {
+		nm := dirs[i].name;
+		if(!(len nm > 4 && nm[len nm - 4:] == ".ics"))
+			continue;
+		cname := nm[0:len nm - 4];
+		file := a.path + "/" + nm;
+		(nil, c) := findcalbyname(a, cname);
+		if(c == nil) {
+			loadcal(a, cname, file);
+			continue;
+		}
+		(rc, dir) := sys->stat(file);
+		if(rc >= 0 && dir.mtime != c.mtime)
+			loadcal(a, cname, file);
+	}
+}
+
+reloadifstale(a: ref Account)
+{
+	for(i := 0; i < a.ncals; i++) {
+		c := a.cals[i];
+		if(c == nil)
+			continue;
+		(rc, dir) := sys->stat(c.file);
+		if(rc >= 0 && dir.mtime != c.mtime)
+			loadcal(a, c.name, c.file);
+	}
+}
+
+basename(p: string): string
+{
+	for(i := len p - 1; i >= 0; i--)
+		if(p[i] == '/')
+			return p[i+1:];
+	return p;
+}
+
+#
+# Occurrence queries
+#
+
+# One expanded occurrence for query/report generation.
+Occ: adt {
+	start:  int;
+	end:    int;
+	e:      ref Event;
+	acct:   string;
+	cal:    string;
+};
+
+# All occurrences across all accounts within [t0, t1), sorted by start.
+gather(t0, t1: int): list of ref Occ
+{
+	out: list of ref Occ;
+	for(i := 0; i < naccounts; i++) {
+		a := accounts[i];
+		if(a == nil)
+			continue;
+		for(j := 0; j < a.ncals; j++) {
+			c := a.cals[j];
+			if(c == nil)
+				continue;
+			for(k := 0; k < c.nevents; k++) {
+				e := c.events[k];
+				if(e == nil)
+					continue;
+				dur := e.dtend - e.dtstart;
+				for(ol := ics->occurrences(e, t0, t1); ol != nil; ol = tl ol) {
+					s := hd ol;
+					out = ref Occ(s, s + dur, e, a.name, c.name) :: out;
+				}
+			}
+		}
+	}
+	return sortoccs(out);
+}
+
+# Insertion sort — query windows hold tens of events, not thousands.
+sortoccs(l: list of ref Occ): list of ref Occ
+{
+	sorted: list of ref Occ;
+	for(; l != nil; l = tl l)
+		sorted = insertocc(sorted, hd l);
+	return sorted;
+}
+
+insertocc(l: list of ref Occ, o: ref Occ): list of ref Occ
+{
+	if(l == nil || o.start <= (hd l).start)
+		return o :: l;
+	return hd l :: insertocc(tl l, o);
+}
+
+# Local midnight at the start of the day containing t.
+daystart(t: int): int
+{
+	tm := daytime->local(t);
+	tm.hour = 0;
+	tm.min = 0;
+	tm.sec = 0;
+	return daytime->tm2epoch(tm);
+}
+
+fmthm(t: int): string
+{
+	tm := daytime->local(t);
+	return sys->sprint("%02d:%02d", tm.hour, tm.min);
+}
+
+fmtdate(t: int): string
+{
+	tm := daytime->local(t);
+	return sys->sprint("%04d-%02d-%02d", tm.year + 1900, tm.mon + 1, tm.mday);
+}
+
+fmtdatetime(t: int): string
+{
+	return fmtdate(t) + " " + fmthm(t);
+}
+
+occline(o: ref Occ, withdate: int): string
+{
+	s: string;
+	if(o.e.allday) {
+		if(withdate)
+			s = fmtdate(o.start) + " (all day)";
+		else
+			s = "(all day)  ";
+	} else {
+		if(withdate)
+			s = fmtdatetime(o.start) + "-" + fmthm(o.end);
+		else
+			s = fmthm(o.start) + "-" + fmthm(o.end);
+	}
+	s += "  " + o.e.summary;
+	if(o.e.location != nil)
+		s += " @ " + o.e.location;
+	s += "  [" + o.acct + "/" + o.cal + "]";
+	return s;
+}
+
+gentoday(): string
+{
+	now := daytime->now();
+	t0 := daystart(now);
+	occs := gather(t0, t0 + 86400);
+	s := "# " + fmtdate(now) + " — today's calendar\n";
+	n := 0;
+	for(; occs != nil; occs = tl occs) {
+		s += occline(hd occs, 0) + "\n";
+		n++;
+	}
+	if(n == 0)
+		s += "(no events)\n";
+	return s;
+}
+
+genupcoming(): string
+{
+	now := daytime->now();
+	t0 := daystart(now);
+	occs := gather(t0, t0 + UPCOMINGDAYS * 86400);
+	s := sys->sprint("# next %d days from %s\n", UPCOMINGDAYS, fmtdate(now));
+	n := 0;
+	for(; occs != nil; occs = tl occs) {
+		s += occline(hd occs, 1) + "\n";
+		n++;
+	}
+	if(n == 0)
+		s += "(no events)\n";
+	return s;
+}
+
+#
+# Reminder scan: emit one alert line per occurrence entering its
+# reminder window. Lines starting with '!' mark an imminent start —
+# ninepsrc's urgentprefix config turns that into FURGENT so msg9p
+# triages it as preempt.
+#
+
+scanreminders()
+{
+	now := daytime->now();
+	occs := gather(now - 60, now + remindlead + 60);
+	for(; occs != nil; occs = tl occs) {
+		o := hd occs;
+		if(o.start < now)
+			continue;	# already started
+		key := o.e.uid;
+		if(alreadyfired(key, o.start))
+			continue;
+		fired = (key, o.start) :: fired;
+		line := "";
+		if(o.start - now <= IMMINENT)
+			line = "!";
+		mins := (o.start - now) / 60;
+		line += sys->sprint("Reminder: %s at %s (in %d min)",
+			o.e.summary, fmthm(o.start), mins);
+		if(o.e.location != nil)
+			line += " @ " + o.e.location;
+		line += "  [" + o.acct + "/" + o.cal + "]";
+		pushalert(line);
+	}
+	prunefired(now);
+}
+
+alreadyfired(uid: string, start: int): int
+{
+	for(l := fired; l != nil; l = tl l) {
+		(u, s) := hd l;
+		if(u == uid && s == start)
+			return 1;
+	}
+	return 0;
+}
+
+prunefired(now: int)
+{
+	keep: list of (string, int);
+	for(l := fired; l != nil; l = tl l) {
+		(nil, s) := hd l;
+		if(s > now - 86400)
+			keep = hd l :: keep;
+	}
+	fired = keep;
+}
+
+#
+# /alerts park-and-wake plumbing (pattern as in msg9p).
+#
+
+pushalert(line: string)
+{
+	if(parked != nil) {
+		gm := hd parked;
+		parked = tl parked;
+		replyalert(gm, line);
+		return;
+	}
+	if(nalertq >= MAXALERTQ) {
+		# drop oldest
+		if(alertq != nil) {
+			alertq = tl alertq;
+			nalertq--;
+		}
+	}
+	alertq = appendstr(alertq, line);
+	nalertq++;
+}
+
+appendstr(l: list of string, s: string): list of string
+{
+	if(l == nil)
+		return s :: nil;
+	return hd l :: appendstr(tl l, s);
+}
+
+pendingsrv: ref Styxserver;
+
+replyalert(gm: ref Tmsg.Read, line: string)
+{
+	data := array of byte (line + "\n");
+	if(len data > gm.count)
+		data = data[0:gm.count];
+	pendingsrv.reply(ref Rmsg.Read(gm.tag, data));
 }
 
 #
@@ -280,6 +819,12 @@ navigator(navops: chan of ref Navop)
 					n.path = PROOTCTL;
 				"accounts" =>
 					n.path = PACCTS;
+				"today" =>
+					n.path = PTODAY;
+				"upcoming" =>
+					n.path = PUPCOMING;
+				"alerts" =>
+					n.path = PALERTS;
 				* =>
 					n.reply <-= (nil, Enotfound);
 					continue;
@@ -316,25 +861,101 @@ navigator(navops: chan of ref Navop)
 				n.reply <-= dirgen(n.path);
 
 			Qcalsdir =>
-				# Next-pass: walk into <calname> here. For the
-				# scaffold the directory is empty.
+				aidx := ACCT(n.path);
 				case n.name {
 				".." =>
-					n.path = mkacctdir(ACCT(n.path));
+					n.path = mkacctdir(aidx);
 					n.reply <-= dirgen(n.path);
 				* =>
-					n.reply <-= (nil, Enotfound);
+					a := getaccount(aidx);
+					if(a == nil) {
+						n.reply <-= (nil, Enotfound);
+						continue;
+					}
+					(cidx, c) := findcalbyname(a, n.name);
+					if(c == nil) {
+						n.reply <-= (nil, Enotfound);
+						continue;
+					}
+					n.path = mkcaldir(aidx, cidx);
+					n.reply <-= dirgen(n.path);
 				}
+
+			Qcaldir =>
+				aidx := ACCT(n.path);
+				cidx := CAL(n.path);
+				case n.name {
+				".." =>
+					n.path = mkcalsdir(aidx);
+				"events" =>
+					n.path = mkeventsdir(aidx, cidx);
+				* =>
+					n.reply <-= (nil, Enotfound);
+					continue;
+				}
+				n.reply <-= dirgen(n.path);
+
+			Qeventsdir =>
+				aidx := ACCT(n.path);
+				cidx := CAL(n.path);
+				case n.name {
+				".." =>
+					n.path = mkcaldir(aidx, cidx);
+					n.reply <-= dirgen(n.path);
+				* =>
+					c := getcal(getaccount(aidx), cidx);
+					if(c == nil) {
+						n.reply <-= (nil, Enotfound);
+						continue;
+					}
+					(eidx, e) := findeventbyname(c, n.name);
+					if(e == nil) {
+						n.reply <-= (nil, Enotfound);
+						continue;
+					}
+					n.path = mkeventdir(aidx, cidx, eidx);
+					n.reply <-= dirgen(n.path);
+				}
+
+			Qeventdir =>
+				aidx := ACCT(n.path);
+				cidx := CAL(n.path);
+				eidx := EV(n.path);
+				case n.name {
+				".." =>
+					n.path = mkeventsdir(aidx, cidx);
+				"summary" =>
+					n.path = mkevfield(Qevsummary, aidx, cidx, eidx);
+				"dtstart" =>
+					n.path = mkevfield(Qevstart, aidx, cidx, eidx);
+				"dtend" =>
+					n.path = mkevfield(Qevend, aidx, cidx, eidx);
+				"location" =>
+					n.path = mkevfield(Qevloc, aidx, cidx, eidx);
+				"description" =>
+					n.path = mkevfield(Qevdesc, aidx, cidx, eidx);
+				"status" =>
+					n.path = mkevfield(Qevstatus, aidx, cidx, eidx);
+				"ics" =>
+					n.path = mkevfield(Qevics, aidx, cidx, eidx);
+				* =>
+					n.reply <-= (nil, Enotfound);
+					continue;
+				}
+				n.reply <-= dirgen(n.path);
 
 			* =>
 				# Files are not directories. Only ".." is meaningful.
 				case n.name {
 				".." =>
 					case ft {
-					Qrootctl =>
+					Qrootctl or Qtoday or Qupcoming or Qalerts =>
 						n.path = PROOT;
 					Qacctctl =>
 						n.path = mkacctdir(ACCT(n.path));
+					Qevsummary or Qevstart or Qevend or Qevloc
+					or Qevdesc or Qevstatus or Qevics =>
+						n.path = mkeventdir(ACCT(n.path), CAL(n.path), EV(n.path));
 					* =>
 						n.path = PROOT;
 					}
@@ -347,47 +968,56 @@ navigator(navops: chan of ref Navop)
 		Readdir =>
 			ft := FTYPE(m.path);
 
-			# Build the entry list (qid paths). The per-arm code
-			# constructs entries in forward order.
 			entries: list of big;
 			case ft {
 			Qroot =>
-				# Reverse-add then reverse so the final order is
-				# ctl, accounts.
-				entries = PROOTCTL :: nil;
-				entries = PACCTS :: entries;
-				rev0: list of big;
-				for(; entries != nil; entries = tl entries)
-					rev0 = hd entries :: rev0;
-				entries = rev0;
+				entries = PROOTCTL :: PTODAY :: PUPCOMING :: PALERTS :: PACCTS :: nil;
 
 			Qacctsdir =>
-				for(i := 0; i < naccounts; i++)
+				for(i := naccounts - 1; i >= 0; i--)
 					if(accounts[i] != nil)
 						entries = mkacctdir(i) :: entries;
-				rev: list of big;
-				for(; entries != nil; entries = tl entries)
-					rev = hd entries :: rev;
-				entries = rev;
 
 			Qacctdir =>
 				idx := ACCT(m.path);
-				entries = mkcalsdir(idx) :: nil;
-				entries = mkacctctl(idx) :: entries;
+				entries = mkacctctl(idx) :: mkcalsdir(idx) :: nil;
 
 			Qcalsdir =>
-				# Empty in the scaffold; next-pass fills with the
-				# CalDAV calendar list.
-				entries = nil;
+				aidx := ACCT(m.path);
+				a := getaccount(aidx);
+				if(a != nil)
+					for(i := a.ncals - 1; i >= 0; i--)
+						if(a.cals[i] != nil)
+							entries = mkcaldir(aidx, i) :: entries;
+
+			Qcaldir =>
+				entries = mkeventsdir(ACCT(m.path), CAL(m.path)) :: nil;
+
+			Qeventsdir =>
+				aidx := ACCT(m.path);
+				cidx := CAL(m.path);
+				c := getcal(getaccount(aidx), cidx);
+				if(c != nil)
+					for(i := c.nevents - 1; i >= 0; i--)
+						if(c.events[i] != nil)
+							entries = mkeventdir(aidx, cidx, i) :: entries;
+
+			Qeventdir =>
+				aidx := ACCT(m.path);
+				cidx := CAL(m.path);
+				eidx := EV(m.path);
+				entries = mkevfield(Qevsummary, aidx, cidx, eidx) ::
+					mkevfield(Qevstart, aidx, cidx, eidx) ::
+					mkevfield(Qevend, aidx, cidx, eidx) ::
+					mkevfield(Qevloc, aidx, cidx, eidx) ::
+					mkevfield(Qevdesc, aidx, cidx, eidx) ::
+					mkevfield(Qevstatus, aidx, cidx, eidx) ::
+					mkevfield(Qevics, aidx, cidx, eidx) :: nil;
 
 			* =>
 				entries = nil;
 			}
 
-			# Emit entries [offset, offset+count). Idiom mirrors
-			# llmsrv: send one (dir, "") per accepted entry via
-			# n.reply, terminate with (nil, nil). dirgen errors
-			# for vanished slots are skipped.
 			i := 0;
 			for(e := entries; e != nil && n.count > 0; e = tl e) {
 				if(i >= n.offset) {
@@ -407,14 +1037,9 @@ navigator(navops: chan of ref Navop)
 }
 
 #
-# dirgen — produce a Sys->Dir for a given qid path. Returns (dir, err);
-# (nil, Enotfound) if the path is unknown.
+# dirgen — produce a Sys->Dir for a given qid path.
 #
 
-# Helper: build a Sys->Dir for a fully-specified qid + name + mode.
-# Mirrors llmsrv's `dir()` to avoid per-arm-local-leak issues that
-# appeared when dirgen used shared locals (name/mode/isdir) across
-# case arms.
 mkdir(qid: Sys->Qid, name: string, perm: int): ref Sys->Dir
 {
 	d := ref sys->zerodir;
@@ -429,52 +1054,129 @@ mkdir(qid: Sys->Qid, name: string, perm: int): ref Sys->Dir
 	return d;
 }
 
+qdir(path: big, name: string): (ref Sys->Dir, string)
+{
+	return (mkdir(Sys->Qid(path, vers, Sys->QTDIR), name, 8r555), nil);
+}
+
+qfile(path: big, name: string, perm: int): (ref Sys->Dir, string)
+{
+	return (mkdir(Sys->Qid(path, vers, Sys->QTFILE), name, perm), nil);
+}
+
 dirgen(path: big): (ref Sys->Dir, string)
 {
 	ft := FTYPE(path);
 
 	case ft {
 	Qroot =>
-		return (mkdir(Sys->Qid(path, vers, Sys->QTDIR), "/", 8r555), nil);
-
+		return qdir(path, "/");
 	Qrootctl =>
-		return (mkdir(Sys->Qid(path, vers, Sys->QTFILE), "ctl", 8r666), nil);
-
+		return qfile(path, "ctl", 8r666);
+	Qtoday =>
+		return qfile(path, "today", 8r444);
+	Qupcoming =>
+		return qfile(path, "upcoming", 8r444);
+	Qalerts =>
+		return qfile(path, "alerts", 8r444);
 	Qacctsdir =>
-		return (mkdir(Sys->Qid(path, vers, Sys->QTDIR), "accounts", 8r555), nil);
-
+		return qdir(path, "accounts");
 	Qacctdir =>
-		idx := ACCT(path);
-		if(idx >= naccounts || accounts[idx] == nil)
+		a := getaccount(ACCT(path));
+		if(a == nil)
 			return (nil, Enotfound);
-		return (mkdir(Sys->Qid(path, vers, Sys->QTDIR), accounts[idx].name, 8r555), nil);
-
+		return qdir(path, a.name);
 	Qacctctl =>
-		idx := ACCT(path);
-		if(idx >= naccounts || accounts[idx] == nil)
+		if(getaccount(ACCT(path)) == nil)
 			return (nil, Enotfound);
-		return (mkdir(Sys->Qid(path, vers, Sys->QTFILE), "ctl", 8r666), nil);
-
+		return qfile(path, "ctl", 8r666);
 	Qcalsdir =>
-		idx := ACCT(path);
-		if(idx >= naccounts || accounts[idx] == nil)
+		if(getaccount(ACCT(path)) == nil)
 			return (nil, Enotfound);
-		return (mkdir(Sys->Qid(path, vers, Sys->QTDIR), "calendars", 8r555), nil);
-
+		return qdir(path, "calendars");
+	Qcaldir =>
+		c := getcal(getaccount(ACCT(path)), CAL(path));
+		if(c == nil)
+			return (nil, Enotfound);
+		return qdir(path, c.name);
+	Qeventsdir =>
+		if(getcal(getaccount(ACCT(path)), CAL(path)) == nil)
+			return (nil, Enotfound);
+		return qdir(path, "events");
+	Qeventdir =>
+		e := getevent(getcal(getaccount(ACCT(path)), CAL(path)), EV(path));
+		if(e == nil)
+			return (nil, Enotfound);
+		return qdir(path, evname(e));
+	Qevsummary or Qevstart or Qevend or Qevloc or Qevdesc or Qevstatus or Qevics =>
+		e := getevent(getcal(getaccount(ACCT(path)), CAL(path)), EV(path));
+		if(e == nil)
+			return (nil, Enotfound);
+		return qfile(path, fieldname(ft), 8r444);
 	* =>
 		return (nil, Enotfound);
 	}
 }
 
+fieldname(ft: int): string
+{
+	case ft {
+	Qevsummary => return "summary";
+	Qevstart =>   return "dtstart";
+	Qevend =>     return "dtend";
+	Qevloc =>     return "location";
+	Qevdesc =>    return "description";
+	Qevstatus =>  return "status";
+	Qevics =>     return "ics";
+	}
+	return "?";
+}
+
+fieldtext(e: ref Event, ft: int): string
+{
+	case ft {
+	Qevsummary =>
+		return e.summary + "\n";
+	Qevstart =>
+		return fmtdatetime(e.dtstart) + "\n";
+	Qevend =>
+		return fmtdatetime(e.dtend) + "\n";
+	Qevloc =>
+		if(e.location == nil)
+			return "\n";
+		return e.location + "\n";
+	Qevdesc =>
+		if(e.description == nil)
+			return "\n";
+		return e.description + "\n";
+	Qevstatus =>
+		if(e.status == nil)
+			return "CONFIRMED\n";
+		return e.status + "\n";
+	Qevics =>
+		return ics->mkvevent(e.uid, e.summary, e.location, e.description,
+			e.dtstart, e.dtend, e.allday);
+	}
+	return "";
+}
+
 #
-# Server loop: dispatches Tmsg.
+# Server loop: dispatches Tmsg, reminder ticks, and alert delivery.
 #
 
-serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int)
+serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, pidc: chan of int)
 {
 	pidc <-= sys->pctl(0, nil);
+	pendingsrv = srv;
 
-	while((m := <-tchan) != nil) {
+	for(;;) alt {
+	<-tickchan =>
+		checkreload();
+		scanreminders();
+
+	m := <-tchan =>
+		if(m == nil)
+			return;
 		pick gm := m {
 		Readerror =>
 			return;
@@ -506,6 +1208,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int)
 			srv.reply(ref Rmsg.Open(gm.tag, qid, srv.iounit()));
 
 		Clunk =>
+			unpark(gm.fid);
 			srv.clunk(gm);
 
 		Stat =>
@@ -526,20 +1229,47 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int)
 			ft := FTYPE(c.path);
 			case ft {
 			Qrootctl =>
-				# Write-only; reading returns empty.
 				srv.reply(styxservers->readbytes(gm, nil));
 
+			Qtoday =>
+				srv.reply(styxservers->readbytes(gm, array of byte gentoday()));
+
+			Qupcoming =>
+				srv.reply(styxservers->readbytes(gm, array of byte genupcoming()));
+
+			Qalerts =>
+				if(alertq != nil) {
+					line := hd alertq;
+					alertq = tl alertq;
+					nalertq--;
+					replyalert(gm, line);
+				} else
+					parked = appendread(parked, gm);
+
 			Qacctctl =>
-				idx := ACCT(c.path);
-				if(idx >= naccounts || accounts[idx] == nil) {
+				a := getaccount(ACCT(c.path));
+				if(a == nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, Enotfound));
 					continue;
 				}
-				a := accounts[idx];
-				status := "disconnected " + a.url + "\n";
-				# Next-pass: report selected calendar, event
-				# counts, etc. from a live CalDAV connection.
+				nev := 0;
+				for(i := 0; i < a.ncals; i++)
+					if(a.cals[i] != nil)
+						for(j := 0; j < a.cals[i].nevents; j++)
+							if(a.cals[i].events[j] != nil)
+								nev++;
+				status := sys->sprint("connected %s calendars %d events %d\n",
+					a.path, a.ncals, nev);
 				srv.reply(styxservers->readbytes(gm, array of byte status));
+
+			Qevsummary or Qevstart or Qevend or Qevloc
+			or Qevdesc or Qevstatus or Qevics =>
+				e := getevent(getcal(getaccount(ACCT(c.path)), CAL(c.path)), EV(c.path));
+				if(e == nil) {
+					srv.reply(ref Rmsg.Error(gm.tag, Enotfound));
+					continue;
+				}
+				srv.reply(styxservers->readbytes(gm, array of byte fieldtext(e, ft)));
 
 			* =>
 				srv.reply(ref Rmsg.Error(gm.tag, Enotfound));
@@ -563,12 +1293,12 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int)
 				srv.reply(ref Rmsg.Write(gm.tag, len gm.data));
 
 			Qacctctl =>
-				idx := ACCT(c.path);
-				if(idx >= naccounts || accounts[idx] == nil) {
+				a := getaccount(ACCT(c.path));
+				if(a == nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, Enotfound));
 					continue;
 				}
-				err = handleacctctl(accounts[idx], string gm.data);
+				err = handleacctctl(a, string gm.data);
 				if(err != nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, err));
 					continue;
@@ -588,14 +1318,31 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int)
 	}
 }
 
+appendread(l: list of ref Tmsg.Read, gm: ref Tmsg.Read): list of ref Tmsg.Read
+{
+	if(l == nil)
+		return gm :: nil;
+	return hd l :: appendread(tl l, gm);
+}
+
+# Drop any parked alert read whose fid is being clunked.
+unpark(fid: int)
+{
+	keep: list of ref Tmsg.Read;
+	for(l := parked; l != nil; l = tl l)
+		if((hd l).fid != fid)
+			keep = hd l :: keep;
+	parked = keep;
+}
+
 #
 # /ctl write commands.
 #
-#   connect <name> <url> [http|https]
+#   connect <name> <path>
 #   disconnect <name>
 #   sync <name>
-#
-# Returns nil on success, error string otherwise.
+#   remind <minutes>
+#   add <name> <cal> <YYYYMMDDTHHMMSS> <YYYYMMDDTHHMMSS> <summary...>
 #
 
 handlerootctl(cmd: string): string
@@ -608,19 +1355,13 @@ handlerootctl(cmd: string): string
 		(name, after) := splitfield(rest);
 		if(name == "")
 			return "connect: name required";
-		(url, modearg) := splitfield(after);
-		if(url == "")
-			return "connect: url required";
-		mode := 0;	# implicit-https default
-		if(modearg == "http")
-			mode = 1;	# plain-http (rare; for local CalDAV testing)
-		else if(modearg != "" && modearg != "https")
-			return "connect: mode must be http or https";
-
-		if(newaccount(name, url, mode) < 0)
-			return "connect: account already exists";
-		# Next-pass: trigger CalDAV PROPFIND for calendar discovery
-		# via factotum credentials here.
+		path := stripnl(after);
+		if(path == "")
+			return "connect: path required";
+		(nil, err) := newaccount(name, path);
+		if(err != nil)
+			return "connect: " + err;
+		scanreminders();
 		return nil;
 
 	"disconnect" =>
@@ -635,40 +1376,108 @@ handlerootctl(cmd: string): string
 		name := stripnl(rest);
 		if(name == "")
 			return "sync: name required";
-		(idx, a) := findaccountbyname(name);
-		idx = idx;	# index unused in scaffold; next-pass uses it
+		(nil, a) := findaccountbyname(name);
 		if(a == nil)
 			return "sync: no such account";
-		# Next-pass: re-fetch calendar list + event etags from CalDAV.
+		err := loadaccount(a);
+		if(err != nil)
+			return "sync: " + err;
 		return nil;
 
+	"remind" =>
+		mins := int stripnl(rest);
+		if(mins <= 0)
+			return "remind: minutes required";
+		remindlead = mins * 60;
+		return nil;
+
+	"add" =>
+		return doadd(rest);
+
 	* =>
-		return "unknown ctl verb (want: connect|disconnect|sync)";
+		return "unknown ctl verb (want: connect|disconnect|sync|remind|add)";
 	}
 }
 
+# add <name> <cal> <start> <end> <summary...> — creates a new .ics
+# file in a directory-backed account's store.
+doadd(rest: string): string
+{
+	(name, r1) := splitfield(rest);
+	(calname, r2) := splitfield(r1);
+	(startstr, r3) := splitfield(r2);
+	(endstr, summary) := splitfield(r3);
+	summary = stripnl(summary);
+	if(name == "" || calname == "" || startstr == "" || endstr == "" || summary == "")
+		return "add: usage: add <name> <cal> <start> <end> <summary>";
+
+	(nil, a) := findaccountbyname(name);
+	if(a == nil)
+		return "add: no such account";
+	if(!a.isdir)
+		return "add: account store is a single read-only file";
+
+	(start, sallday, serr) := ics->parsedatetime(startstr);
+	if(serr != nil)
+		return "add: start: " + serr;
+	(end, nil, eerr) := ics->parsedatetime(endstr);
+	if(eerr != nil)
+		return "add: end: " + eerr;
+	if(end < start)
+		return "add: end before start";
+
+	uid := sys->sprint("%d.%d@infernode", daytime->now(), start);
+	ve := ics->mkvevent(uid, summary, nil, nil, start, end, sallday);
+	data := ics->mkvcalendar(ve);
+
+	file := a.path + "/" + calname + ".ics";
+	(rc, nil) := sys->stat(file);
+	if(rc >= 0) {
+		# calendar file exists: append the event inside the envelope
+		old := rf(file);
+		if(old == nil)
+			return "add: cannot read " + file;
+		idx := strfind(old, "END:VCALENDAR");
+		if(idx < 0)
+			return "add: malformed calendar file";
+		data = old[0:idx] + ve + old[idx:];
+	}
+	fd := sys->create(file, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		return sys->sprint("add: create %s: %r", file);
+	b := array of byte data;
+	if(sys->write(fd, b, len b) != len b)
+		return sys->sprint("add: write %s: %r", file);
+	fd = nil;
+
+	loadcal(a, calname, file);
+	scanreminders();
+	return nil;
+}
+
+strfind(s, sub: string): int
+{
+	n := len sub;
+	for(i := 0; i + n <= len s; i++)
+		if(s[i:i+n] == sub)
+			return i;
+	return -1;
+}
+
 #
-# /accounts/<name>/ctl write commands. Scaffold accepts the verbs but
-# defers actual CalDAV work to the CalDAV-wiring pass.
+# /accounts/<name>/ctl write commands.
 #
 
 handleacctctl(a: ref Account, cmd: string): string
 {
 	cmd = stripnl(cmd);
-	(verb, rest) := splitfield(cmd);
-
-	# `a` and `rest` are unused in the scaffold; the CalDAV-wiring
-	# pass will dispatch (a, rest) to per-verb CalDAV operations.
-	rest = rest;
-	a = a;
+	(verb, nil) := splitfield(cmd);
 
 	case verb {
-	"select" =>
-		return nil;
-	"search" =>
-		return nil;
+	"sync" =>
+		return loadaccount(a);
 	* =>
-		return "unknown account-ctl verb (want: select|search)";
+		return "unknown account-ctl verb (want: sync)";
 	}
 }
 
@@ -693,13 +1502,20 @@ rf(path: string): string
 	fd := sys->open(path, Sys->OREAD);
 	if(fd == nil)
 		return nil;
-	buf := array[256] of byte;
-	n := sys->read(fd, buf, len buf);
+	(rc, dir) := sys->fstat(fd);
+	size := 65536;
+	if(rc >= 0 && int dir.length > 0)
+		size = int dir.length;
+	buf := array[size] of byte;
+	n := 0;
+	while(n < size) {
+		r := sys->read(fd, buf[n:], size - n);
+		if(r <= 0)
+			break;
+		n += r;
+	}
 	if(n <= 0)
 		return nil;
-	# strip trailing newline
-	while(n > 0 && (buf[n-1] == byte '\n' || buf[n-1] == byte '\r'))
-		n--;
 	return string buf[0:n];
 }
 
@@ -714,18 +1530,15 @@ stripnl(s: string): string
 # whitespace trimmed). If no field, returns ("", "").
 splitfield(s: string): (string, string)
 {
-	# trim leading whitespace
 	i := 0;
 	while(i < len s && (s[i] == ' ' || s[i] == '\t'))
 		i++;
 	if(i >= len s)
 		return ("", "");
-	# find end of field
 	j := i;
 	while(j < len s && s[j] != ' ' && s[j] != '\t')
 		j++;
 	field := s[i:j];
-	# trim leading whitespace from rest
 	while(j < len s && (s[j] == ' ' || s[j] == '\t'))
 		j++;
 	return (field, s[j:]);

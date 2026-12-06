@@ -35,10 +35,44 @@
 #include	"runt.h"
 
 /*
- * Enable the heap device for environments that allow debugging =>
- * Must be 1 for a production environment.
+ * Debugging (a Prog's dbgctl and heap, which stop it and read its
+ * memory) is refused unless the boot command line has the word
+ * progdebug, as the hosted emulator refuses it unless started with -D.
+ * Only who can write the boot medium can allow it, and nothing that runs
+ * can (#B/bootargs is read-only). It is decided once, at the first open
+ * that asks: this kernel runs no device reset, and the command line is
+ * in hand long before. A Prog that has made its memory private (ctl
+ * "private": factotum, secstore) is refused either way.
  */
 int	SECURE = 1;
+
+static int
+secure(void)
+{
+	static int known;
+	char *p, *q, *w;
+	int n;
+
+	if(known)
+		return SECURE;
+	w = "progdebug";
+	n = strlen(w);
+	p = boardcmdline();
+	for(; p != nil && *p != 0; p = q){
+		while(*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+			p++;
+		for(q = p; *q != 0 && *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n'; q++)
+			;
+		if(q - p == n && memcmp(p, w, n) == 0){
+			SECURE = 0;
+			break;
+		}
+	}
+	known = 1;
+	if(!SECURE)
+		print("prog: debugging allowed (progdebug on the boot command line)\n");
+	return SECURE;
+}
 
 enum
 {
@@ -204,7 +238,7 @@ extern	Type	*Trdchan;
 extern	Type	*Twrchan;
 static  char 	Emisalign[] = "misaligned address";
 
-static /*
+/*
  * A Prog is touched only under its own VM's interpreter (#944): its
  * VM may be running it, or freeing it, on another core. So devprog
  * takes the VM of the Prog it is asked about, and gives the caller's
@@ -236,7 +270,7 @@ proggen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 {
 	Qid qid;
 	Prog *p;
-	char *e;
+	char *e, *user;
 	Osenv *o;
 	ulong pid, path, perm, len;
 
@@ -279,7 +313,15 @@ proggen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 			return -1;
 		}
 		mkqid(&qid, pid<<QSHIFT, pid, QTDIR);
-		devdir(c, qid, up->genbuf, 0, o->user, DMDIR|0555, dp);
+		/*
+		 * devdir keeps the pointers it is given and the caller packs
+		 * the entry after the VM is let go here, when the Prog can
+		 * have gone and its owner's name been freed: the name is
+		 * copied to this process's buffer, after the pid.
+		 */
+		user = up->genbuf+strlen(up->genbuf)+1;
+		snprint(user, sizeof(up->genbuf)-(user-up->genbuf), "%s", o->user);
+		devdir(c, qid, up->genbuf, 0, user, DMDIR|0555, dp);
 		prelease();
 		return 1;
 	}
@@ -304,7 +346,8 @@ proggen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 
 	len = tab->length;
 	mkqid(&qid, path|tab->qid.path, c->qid.vers, QTFILE);
-	devdir(c, qid, tab->name, len, o->user, perm, dp);
+	snprint(up->genbuf, sizeof(up->genbuf), "%s", o->user);	/* as above */
+	devdir(c, qid, tab->name, len, up->genbuf, perm, dp);
 	prelease();
 	return 1;
 }
@@ -387,14 +430,14 @@ progopen(Chan *c, int omode)
 			error(Enomem);
 		break;
 	case Qheap:
-		if(SECURE || p->group->flags&Pprivatemem || omode != ORDWR)
+		if(secure() || p->group->flags&Pprivatemem || omode != ORDWR)
 			error(Eperm);
 		c->aux = malloc(sizeof(Heapqry));
 		if(c->aux == nil)
 			error(Enomem);
 		break;
 	case Qdbgctl:
-		if(SECURE || p->group->flags&Pprivatemem || omode != ORDWR)
+		if(secure() || p->group->flags&Pprivatemem || omode != ORDWR)
 			error(Eperm);
 		ctl = malloc(sizeof(Progctl));
 		if(ctl == nil)
@@ -883,8 +926,11 @@ progheap(Heapqry *hq, char *va, int count, ulong offset)
 			if(addr & 3)
 				return -1;
 			ml = *(Modlink**)addr;
-			fmt = ml == H ? "nil\n" : "%lux\n";
-			n += psnprint(va+n, count-n, fmt, ml->MP);
+			/* (ml->MP was read to print "nil" too: a fault at H) */
+			if(ml == H)
+				n += psnprint(va+n, count-n, "nil\n");
+			else
+				n += psnprint(va+n, count-n, "%lux\n", ml->MP);
 			s = sizeof(WORD);
 			break;
 		case 'c':
@@ -932,7 +978,12 @@ modstatus(REG *r, char *ptr, int len)
 			return (WORD)f->lr;
 		return f->lr - f->mr->prog;
 	}
-	memmove(ptr, r->M->m->name, len);
+	/*
+	 * the name, ended: len bytes were copied whatever the name's
+	 * length, a short one read past its block and a long one left
+	 * the buffer without an end
+	 */
+	snprint(ptr, len, "%s", r->M->m->name);
 	if(r->M->compiled)
 		return (WORD)r->PC;
 	PC = r->PC;
@@ -1160,7 +1211,13 @@ progread(Chan *c, void *va, long n, vlong offset)
 		if(p->exstr == nil)
 			up->genbuf[0] = 0;
 		else
-			snprint(up->genbuf, sizeof(up->genbuf), p->exstr);
+			/*
+			 * as text, not as a format: it is what the program
+			 * raised ("%lux%lux" read the kernel's stack back
+			 * to it; "%s" and "%n" followed and wrote through
+			 * whatever was there)
+			 */
+			snprint(up->genbuf, sizeof(up->genbuf), "%s", p->exstr);
 		prelease();
 		return readstr(offset, va, n, up->genbuf);
 	}
@@ -1231,7 +1288,9 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 	Progctl *ctl;
 	char *b;
 	int i, pc;
-	Cmdbuf *cb;
+	Cmdbuf *volatile cb, scb;
+	char cbuf[128], *cf[8];
+	int m;
 	Cmdtab *ct;
 
 	USED(offset);
@@ -1240,9 +1299,36 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 	if(c->qid.type & QTDIR)
 		error(Eisdir);
 
+	/*
+	 * A control message is parsed before the VM is taken: parsecmd
+	 * allocates with smalloc, whose wait for memory with the VM held
+	 * had no end (emu/port/devprog.c, found by tools/sysfuzz -P).
+	 */
+	cb = nil;
+	if(QID(c->qid) == Qctl && n < sizeof(cbuf)){
+		/*
+		 * A ctl message (kill, killgrp, ...) is parsed on the stack:
+		 * a kill is how memory comes back when it has run out, and
+		 * one that waited in smalloc for memory to parse its message
+		 * waited with every Prog it was to kill (tools/sysfuzz -P).
+		 */
+		m = n;
+		memmove(cbuf, va, m);
+		if(m > 0 && cbuf[m-1] == '\n')
+			m--;
+		cbuf[m] = '\0';
+		scb.buf = cbuf;
+		scb.f = cf;
+		scb.nf = tokenize(cbuf, cf, nelem(cf)-1);
+		cf[scb.nf] = nil;
+		cb = &scb;
+	}else if(QID(c->qid) == Qctl || QID(c->qid) == Qdbgctl)
+		cb = parsecmd(va, n);
 	pacquire(PID(c->qid));
 	if(waserror()) {
 		prelease();
+		if(cb != &scb)
+			free(cb);
 		nexterror();
 	}
 	p = progpid(PID(c->qid));
@@ -1251,9 +1337,10 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 
 	switch(QID(c->qid)){
 	case Qctl:
-		cb = parsecmd(va, n);
 		if(waserror()){
-			free(cb);
+			if(cb != &scb)
+				free(cb);
+			cb = nil;
 			nexterror();
 		}
 		ct = lookupcmd(cb, progcmd, nelem(progcmd));
@@ -1285,12 +1372,15 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 			break;
 		}
 		poperror();
-		free(cb);
+		if(cb != &scb)
+			free(cb);
+		cb = nil;
 		break;
 	case Qdbgctl:
-		cb = parsecmd(va, n);
 		if(waserror()){
-			free(cb);
+			if(cb != &scb)
+				free(cb);
+			cb = nil;
 			nexterror();
 		}
 		if(cb->nf == 1 && strncmp(cb->f[0], "step", 4) == 0)
@@ -1345,7 +1435,9 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 			break;
 		}
 		poperror();
-		free(cb);
+		if(cb != &scb)
+			free(cb);
+		cb = nil;
 		break;
 	case Qheap:
 		/*
@@ -1362,7 +1454,8 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 		hq->addr = strtoul(buf, &b, 0);
 		if(*b == '+')
 			hq->module = strtoul(b, &b, 0);
-		if(*b++ != '.')
+		/* a query ending at the '.' took its count from past the terminator */
+		if(*b++ != '.' || *b == '\0')
 			error(Ebadctl);
 		hq->fmt = *b++;
 		hq->count = strtoul(b, nil, 0);
@@ -1681,8 +1774,15 @@ save:
 
 	p->reg = R;
 
+	/*
+	 * The reference taken above is on ctl, and ctl is what gives it
+	 * back: the debugger can have gone while this Prog was blocked
+	 * (the reference was then never dropped) or another taken its
+	 * place (the other's was dropped, and its Progctl freed under it).
+	 */
 	if(env->debug == nil) {
 		poperror();
+		closedbgctl(ctl, p);
 		return;
 	}
 
@@ -1691,7 +1791,7 @@ save:
 
 	telldbg(env->debug, buf);
 	poperror();
-	closedbgctl(env->debug, p);
+	closedbgctl(ctl, p);
 }
 
 /*

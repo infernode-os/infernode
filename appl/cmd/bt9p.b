@@ -21,6 +21,8 @@ implement Bt9p;
 #                     discoverable on|off | connectable on|off | scan <secs>
 #                     firmware <path> | baud <n> | bdaddr <addr> | iocap none|display|yesno|keyboard
 #                     pairable on|off | forget <addr>
+#     paired    read  the devices bonded with, "<addr> classic|le" per line,
+#                     from factotum's keys at the time of the read
 #     pair      read  pairing prompts, one per line, while held open:
 #                     "confirm <addr> <123456>", "passkey <addr> <123456>",
 #                     "passkey? <addr>", "paired <addr>", "failed <addr> <why>";
@@ -146,7 +148,7 @@ Bt9p: module
 	init:	fn(ctxt: ref Draw->Context, args: list of string);
 };
 
-Qroot, Qbt, Qaddr, Qstatus, Qctl, Qscan, Qlescan, Qevent, Qhci, Qclone, Qpair: con iota;
+Qroot, Qbt, Qaddr, Qstatus, Qctl, Qscan, Qlescan, Qevent, Qhci, Qclone, Qpair, Qpaired: con iota;
 
 # a conversation's files: path is (id+1)<<8 | one of these
 Qcdir, Qcctl, Qcdata, Qcstatus, Qclocal, Qcremote, Qclisten: con 1 + iota;
@@ -180,6 +182,7 @@ Lnk: adt {
 	pairing: ref Pairing;		# an SMP pairing in progress
 	ltk:	array of byte;		# the key encryption was started with, for the record
 	pairtm:	ref Tmsg.Write;		# a "pair <addr>" waiting for this link to be secured
+	pairflushed: int;		# its write was flushed: the pairing goes on, unanswered
 	irk:	array of byte;		# the LE peer's identity resolving key, if it gave one
 	rpa:	string;			# the private address it was found advertising with
 };
@@ -231,7 +234,8 @@ Conv: adt {
 	hidids: list of (int, int, int);	# hid: (reference handle, value handle, report id) per input report
 };
 Kl2cap, Krfcomm, Kgatt, Khid: con iota;
-leseen: list of (string, int);	# addresses lescan has heard, with their types
+leseen: list of (string, int);	# addresses lescan has heard, with their types; newest first
+nleseen := 0;
 convs: list of ref Conv;
 nconv := 0;
 clonefids: list of (int, int);	# fid -> conversation, for opens of clone and listen
@@ -281,6 +285,13 @@ Sub: adt {
 };
 subs: list of ref Sub;
 Maxlines: con 1000;
+#
+# How many devices a scan, and the table of address types, keep track
+# of. Anything with a radio is heard, and an address costs it nothing
+# to change: with no limit, each list grew for as long as something
+# kept changing its address, and every report walked all of it.
+#
+Maxseen: con 512;
 
 # raw packets for the hci file's holder
 hcifid := -1;
@@ -311,6 +322,7 @@ Ctlres: adt {
 };
 ctldone: chan of ref Ctlres;
 busy := 0;			# a worker is talking to the controller
+ctlwrite: ref Tmsg.Write;	# the ctl write that worker is carrying out; nil once flushed
 rfrefused := 0;		# SABMs and PNs we answered with DM, for status
 
 dir(nm: string, perm: int, path: int): Sys->Dir
@@ -391,6 +403,10 @@ init(nil: ref Draw->Context, args: list of string)
 		't' =>	transportname = arg->earg();
 		'k' =>	keyfile = arg->earg();
 		'f' =>	factdir = arg->earg();
+		'S' =>
+			# the limits on what a radio in range can make this keep, checked with no radio
+			selftest();
+			exit;
 		* =>	usage();
 		}
 	if(transportname == nil)
@@ -432,6 +448,7 @@ init(nil: ref Draw->Context, args: list of string)
 	tree.create(big Qbt, dir("hci", Sys->DMEXCL|8r600, Qhci));
 	tree.create(big Qbt, dir("clone", 8r666, Qclone));
 	tree.create(big Qbt, dir("pair", 8r600, Qpair));
+	tree.create(big Qbt, dir("paired", 8r444, Qpaired));
 	thetree = tree;
 
 	fds := array[2] of ref Sys->FD;
@@ -627,6 +644,8 @@ request(tmsg: ref Tmsg, srv: ref Styxserver): int
 				srv.reply(styxservers->readstr(tm, addr + "\n"));
 		Qstatus =>
 			srv.reply(styxservers->readstr(tm, status()));
+		Qpaired =>
+			srv.reply(styxservers->readstr(tm, paired()));
 		Qctl =>
 			srv.reply(ref Rmsg.Error(tm.tag, Styxservers->Eperm));
 		Qscan =>
@@ -805,6 +824,19 @@ cancelconv(srv: ref Styxserver, tag: int)
 			release(srv, cv);
 		}
 	}
+	# A flushed request is answered by the Rflush alone: a reply after
+	# it carries a tag the client has since used again, and its mount
+	# takes the reply for that request (a "pair" flushed by Settings and
+	# answered when the pairing finished: every call on /net/bt after it
+	# got "mount rpc error").  The pairing or the ctl verb goes on.
+	# Within a link the request is kept, as the pairing asked for.
+	for(ll := links; ll != nil; ll = tl ll){
+		lk := hd ll;
+		if(lk.pairtm != nil && lk.pairtm.tag == tag)
+			lk.pairflushed = 1;
+	}
+	if(ctlwrite != nil && ctlwrite.tag == tag)
+		ctlwrite = nil;
 }
 
 #
@@ -905,6 +937,10 @@ event(srv: ref Styxserver, e: ref Event)
 			d := hd f;
 			if(knows(s, d.addr))
 				continue;
+			if(len s.seen >= Maxseen){
+				s.dropped++;	# more devices than a scan lists
+				continue;
+			}
 			s.seen = d.addr :: s.seen;
 			if(d.name != nil)
 				post(srv, s, foundline(d));
@@ -941,7 +977,7 @@ event(srv: ref Styxserver, e: ref Event)
 		# a peer calls: accept, as a peripheral. The link then completes
 		# like one we asked for.
 		if(linkbyaddr(who) == nil)
-			links = ref Lnk(who, 0, Lconnecting, nil, nil, 0, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil) :: links;
+			links = ref Lnk(who, 0, Lconnecting, nil, nil, 0, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil) :: links;
 		spawn accept(who);
 	Bthci->EvAuthComplete =>
 		if(len e.params < 3)
@@ -1087,6 +1123,10 @@ event(srv: ref Styxserver, e: ref Event)
 			leresolve(srv, d.addr, d.letype);
 			if(knows(s, d.addr))
 				continue;
+			if(len s.seen + len s.nameless >= Maxseen && !nameless(s, d.addr)){
+				s.dropped++;	# more devices than a scan lists
+				continue;
+			}
 			if(d.name == nil){
 				if(!nameless(s, d.addr))
 					s.nameless = d :: s.nameless;
@@ -1131,9 +1171,86 @@ appendf(l: list of ref Found, f: ref Found): list of ref Found
 	return hd l :: appendf(tl l, f);
 }
 
+#
+# A device's name as it goes into a line of a file: the device chose
+# it, and a line break in it would be a line of its own in what a
+# program reads the scan from -- another device, with whatever address
+# and name it liked. Control characters become '?', and it is no longer
+# than a name can be.
+#
+cleanname(nm: string): string
+{
+	if(len nm > 248)
+		nm = nm[0:248];
+	for(i := 0; i < len nm; i++)
+		if(nm[i] < ' ' || nm[i] == 16r7f || nm[i] == 16r85 || nm[i] == 16r2028 || nm[i] == 16r2029)
+			nm[i] = '?';
+	return nm;
+}
+
+selftest()
+{
+	ok := 1;
+	# names
+	if(cleanname("hephaestus") != "hephaestus" || cleanname(nil) != nil
+	|| cleanname("kbd\naa:aa:aa:aa:aa:01 public -40 trusted") != "kbd?aa:aa:aa:aa:aa:01 public -40 trusted"
+	|| cleanname("a\tb\rc\u001bd\u007fe") != "a?b?c?d?e" || cleanname("x\u2028y") != "x?y"){
+		sys->print("bt9p: selftest: a name's control characters reach the scan's lines\n");
+		ok = 0;
+	}
+	long := "";
+	for(i := 0; i < 400; i++)
+		long[len long] = 'n';
+	if(len cleanname(long) != 248){
+		sys->print("bt9p: selftest: a name of 400 was kept at %d\n", len cleanname(long));
+		ok = 0;
+	}
+	fl := foundline(ref Found("aa:bb:cc:dd:ee:ff", 0, -40, "one\ntwo", 1));
+	nl := 0;
+	for(i = 0; i < len fl; i++)
+		if(fl[i] == '\n')
+			nl++;
+	if(nl != 1 || fl[len fl - 1] != '\n'){
+		sys->print("bt9p: selftest: a device's line is %d lines\n", nl);
+		ok = 0;
+	}
+	# the table of address types: 5000 addresses heard, a bounded number kept, the newest among them
+	leseen = nil;
+	nleseen = 0;
+	for(i = 0; i < 5000; i++)
+		noteletype(sys->sprint("c0:00:00:00:%2.2ux:%2.2ux", i >> 8, i & 16rff), 1);
+	if(len leseen > Maxseen || len leseen != nleseen){
+		sys->print("bt9p: selftest: %d address types kept (counted %d) of 5000 heard; the limit is %d\n", len leseen, nleseen, Maxseen);
+		ok = 0;
+	}
+	noteletype("c0:00:00:00:13:87", 0);	# 4999 again: heard last, so kept, and not added twice
+	n := 0;
+	for(l := leseen; l != nil; l = tl l){
+		(a, nil) := hd l;
+		if(a == "c0:00:00:00:13:87")
+			n++;
+	}
+	if(n != 1){
+		sys->print("bt9p: selftest: the address heard last is kept %d times, not once\n", n);
+		ok = 0;
+	}
+	leseen = nil;
+	nleseen = 0;
+	# the keys file
+	if(!keyroom(0, 0, 100) || !keyroom(Maxkeylines-1, 1000, 100) || keyroom(Maxkeylines, 1000, 100)
+	|| keyroom(10, Maxkeybytes - 50, 100) || keyroom(10, 0, Maxkeybytes) || keyroom(-1, 0, 100) || keyroom(0, 0, 0)){
+		sys->print("bt9p: selftest: room in the keys file\n");
+		ok = 0;
+	}
+	if(ok)
+		sys->print("bt9p: selftest OK\n");
+	else
+		sys->print("bt9p: selftest FAILED\n");
+}
+
 foundline(d: ref Found): string
 {
-	nm := d.name;
+	nm := cleanname(d.name);
 	if(nm == nil)
 		nm = "-";
 	if(d.letype < 0)
@@ -1269,6 +1386,8 @@ status(): string
 			s += version.text() + "\n";
 		s += sys->sprint("class 0x%6.6ux\n", class);
 		s += sys->sprint("discoverable %d\nconnectable %d\n", discoverable, connectable);
+		if(pagescan != nil)
+			s += sys->sprint("pagescan %d %d %s\n", (pagescan[0]*5+4)/8, (pagescan[1]*5+4)/8, pagetypes[pagescan[2]]);
 	}
 	s += sys->sprint("transport %s\n", transportname);
 	s += sys->sprint("iocap %s\npairable %d\n", iocapname(iocap), pairable);
@@ -1380,13 +1499,34 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			return;
 		}
 		if(lk == nil){
-			lk = ref Lnk(hd args, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil);
+			lk = ref Lnk(hd args, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil);
 			links = lk :: links;
 			spawn createconn(hd args);
 		}
 		lk.pairtm = tm;
+		lk.pairflushed = 0;
 		if(lk.state == Lup)
 			secure(srv, lk);
+		return;
+	"pin" =>
+		# a legacy device's PIN, into factotum (and the keys file) as
+		# the PIN Code Request will look for it; given no PIN, the one
+		# held for the device is taken out
+		if((nf != 2 && nf != 3) || bthci->parsebdaddr(hd args) == nil || nf == 3 && !pinok(hd tl args)){
+			srv.reply(ref Rmsg.Error(tm.tag, "usage: pin <addr> [pin of 1 to 16 characters]"));
+			return;
+		}
+		err: string;
+		if(nf == 3)
+			err = storepin(hd args, hd tl args);
+		else
+			err = forgetpin(hd args);
+		if(err != nil)
+			srv.reply(ref Rmsg.Error(tm.tag, err));
+		else{
+			auditlog("pin", sys->sprint("peer=%s set=%d", hd args, nf == 3));
+			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
+		}
 		return;
 	"forget" =>
 		if(nf != 2 || bthci->parsebdaddr(hd args) == nil){
@@ -1401,7 +1541,7 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
 		}
 		return;
-	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" =>
+	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" or "pagescan" =>
 		;
 	* =>
 		srv.reply(ref Rmsg.Error(tm.tag, "unknown ctl verb: " + verb));
@@ -1436,6 +1576,11 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: " + verb + " on|off"));
 			return;
 		}
+	"pagescan" =>
+		if(pagescanargs(args) == nil){
+			srv.reply(ref Rmsg.Error(tm.tag, "usage: pagescan interval-ms window-ms [standard|interlaced]: 12 <= window <= interval <= 2560"));
+			return;
+		}
 	"bdaddr" =>
 		if(nf != 2 || bthci->parsebdaddr(hd args) == nil){
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: bdaddr <xx:xx:xx:xx:xx:xx>"));
@@ -1463,6 +1608,7 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 		}
 	}
 	busy = 1;
+	ctlwrite = tm;
 	spawn ctlwork(tm, verb, args);
 }
 
@@ -1505,6 +1651,35 @@ must(what: string, op: int, params: array of byte): (array of byte, string)
 	if(st != Bthci->Sok)
 		return (nil, what + ": " + bthci->statusname(st));
 	return (ret, nil);
+}
+
+# pagescan's interval and window, in the 0.625 ms slots Write_Page_Scan_Activity
+# takes (7.3.20: 0x12 to 0x1000, the window no longer than the interval), and
+# its type (7.3.52: 0 standard, 1 interlaced); nil if they are none
+pagescan: array of int;
+pagetypes := array[] of {"standard", "interlaced"};
+
+pagescanargs(args: list of string): array of int
+{
+	if(len args != 2 && len args != 3)
+		return nil;
+	(iv, ir) := str->toint(hd args, 10);
+	(wv, wr) := str->toint(hd tl args, 10);
+	if(ir != nil || wr != nil)
+		return nil;
+	iv = iv * 8 / 5;
+	wv = wv * 8 / 5;
+	if(iv > 16r1000 || wv < 16r12 || wv > iv)
+		return nil;
+	t := 0;
+	if(len args == 3){
+		case hd tl tl args {
+		"standard" =>	t = 0;
+		"interlaced" =>	t = 1;
+		* =>	return nil;
+		}
+	}
+	return array[] of { iv, wv, t };
 }
 
 scanenable(): array of byte
@@ -1565,6 +1740,16 @@ ctlwork(tm: ref Tmsg.Write, verb: string, args: list of string)
 		(nil, r.err) = must("class", Bthci->WriteClassOfDevice, p);
 		if(r.err == nil)
 			r.class = v;
+	"pagescan" =>
+		a := pagescanargs(args);
+		p := array[4] of byte;
+		bthci->put2(p, 0, a[0]);
+		bthci->put2(p, 2, a[1]);
+		(nil, r.err) = must("page scan activity", Bthci->WritePageScanActivity, p);
+		if(r.err == nil)
+			(nil, r.err) = must("page scan type", Bthci->WritePageScanType, array[] of { byte a[2] });
+		if(r.err == nil)
+			pagescan = a;
 	"discoverable" or "connectable" =>
 		on := hd args == "on";
 		v := 0;
@@ -1687,6 +1872,14 @@ bringup(r: ref Ctlres): string
 	cmd(Bthci->WriteInquiryMode, array[] of { byte 1 });
 	# Secure Simple Pairing, if the controller has it; a 2.0 part refuses and pairs with PINs
 	cmd(Bthci->WriteSimplePairingMode, array[] of { byte 1 });
+	# a page scan set by ctl, which the reset above forgot
+	if(pagescan != nil){
+		p := array[4] of byte;
+		bthci->put2(p, 0, pagescan[0]);
+		bthci->put2(p, 2, pagescan[1]);
+		cmd(Bthci->WritePageScanActivity, p);
+		cmd(Bthci->WritePageScanType, array[] of { byte pagescan[2] });
+	}
 	(nil, err) = must("scan enable", Bthci->WriteScanEnable, scanenable());
 	if(err != nil)
 		return err;
@@ -1779,8 +1972,21 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 	case r.kind {
 	"conntimeout" =>
 		cv := conv(int r.who);
+		if(cv == nil || cv.state != "Connecting" || cv.accepted)
+			return;
+		if(cv.lnk != nil && cv.lnk.state == Lup){
+			# the peer answered and its setup is under way --
+			# encryption, then for LE the GATT discovery -- so the
+			# time to reach it is over and the setup has its own
+			spawn timer("setuptimeout", cv.id, Setupms);
+			return;
+		}
+		hangup(srv, cv, "connection timed out");
+		return;
+	"setuptimeout" =>
+		cv := conv(int r.who);
 		if(cv != nil && cv.state == "Connecting" && !cv.accepted)
-			hangup(srv, cv, "connection timed out");
+			hangup(srv, cv, "setup timed out");
 		return;
 	"linkfail" =>
 		lk := linkbyaddr(r.who);
@@ -1851,8 +2057,11 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 			scans++;
 		return;
 	}
+	answer := r.tm != nil && r.tm == ctlwrite;
+	ctlwrite = nil;
 	if(r.err != nil){
-		srv.reply(ref Rmsg.Error(r.tm.tag, r.err));
+		if(answer)
+			srv.reply(ref Rmsg.Error(r.tm.tag, r.err));
 		return;
 	}
 	if(r.setup > 0){
@@ -1860,7 +2069,7 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 		addr = r.addr;
 		name = r.name;
 		version = r.version;
-		auditlog("up", sys->sprint("addr=%s name=%q %s", addr, name, transportname));
+		auditlog("up", sys->sprint("addr=%s name=%s %s", addr, auditval(name), transportname));
 		if(r.aclmtu > 0){
 			aclmtu = r.aclmtu;
 			aclcredits = r.aclnum;
@@ -1888,7 +2097,8 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 		if(r.conn >= 0)
 			connectable = r.conn;
 	}
-	srv.reply(ref Rmsg.Write(r.tm.tag, len r.tm.data));
+	if(answer)
+		srv.reply(ref Rmsg.Write(r.tm.tag, len r.tm.data));
 }
 
 #
@@ -2613,7 +2823,7 @@ connect(srv: ref Styxserver, cv: ref Conv)
 {
 	lk := linkbyaddr(cv.raddr);
 	if(lk == nil){
-		lk = ref Lnk(cv.raddr, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil);
+		lk = ref Lnk(cv.raddr, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil);
 		links = lk :: links;
 		if(cv.kind == Kgatt || cv.kind == Khid){
 			# an LE peer: its address type is what lescan heard, or
@@ -2743,7 +2953,8 @@ secured(srv: ref Styxserver, lk: ref Lnk, ok: int, why: string)
 		for(; w != nil; w = tl w)
 			closed(srv, hd w, why);
 		if(lk.pairtm != nil){
-			srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
+			if(!lk.pairflushed)
+				srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
 			lk.pairtm = nil;
 		}
 		rfidle(srv, lk);
@@ -2755,7 +2966,8 @@ secured(srv: ref Styxserver, lk: ref Lnk, ok: int, why: string)
 		return;
 	}
 	if(lk.pairtm != nil){
-		srv.reply(ref Rmsg.Write(lk.pairtm.tag, len lk.pairtm.data));
+		if(!lk.pairflushed)
+			srv.reply(ref Rmsg.Write(lk.pairtm.tag, len lk.pairtm.data));
 		lk.pairtm = nil;
 	}
 	w := lk.rfwait;
@@ -3011,6 +3223,19 @@ noteletype(a: string, t: int)
 			return;
 	}
 	leseen = (a, t) :: leseen;
+	if(++nleseen > Maxseen){
+		# the oldest go: a connect to one of them asks its type again
+		keep: list of (string, int);
+		n := 0;
+		for(l = leseen; l != nil && n < Maxseen/2; l = tl l){
+			keep = hd l :: keep;
+			n++;
+		}
+		leseen = nil;
+		for(; keep != nil; keep = tl keep)
+			leseen = hd keep :: leseen;
+		nleseen = n;
+	}
 }
 
 # A bonded peripheral that gave us an IRK advertises under private
@@ -3524,13 +3749,7 @@ storeltk(who: string, ptype: int, k: ref Smp->Keys)
 		sys->fprint(stderr, "bt9p: factotum refused the LTK for %s: %r\n", who);
 		return;
 	}
-	if(keyfile != nil){
-		kf := sys->open(keyfile, Sys->OWRITE);
-		if(kf == nil)
-			kf = sys->create(keyfile, Sys->OWRITE, 8r600);
-		if(kf == nil || sys->seek(kf, big 0, Sys->SEEKEND) < big 0 || sys->fprint(kf, "%s\n", line) < 0)
-			sys->fprint(stderr, "bt9p: cannot write %s: %r\n", keyfile);
-	}
+	addkeyline(line);
 }
 
 forgetltk(who: string)
@@ -3633,7 +3852,8 @@ linkdown(srv: ref Styxserver, lk: ref Lnk, why: string)
 {
 	forgetlink(lk);
 	if(lk.pairtm != nil){
-		srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
+		if(!lk.pairflushed)
+			srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
 		lk.pairtm = nil;
 	}
 	for(w := lk.waiting; w != nil; w = tl w)
@@ -3980,14 +4200,25 @@ fire(op: int, params: array of byte)
 #
 # A connect that neither completes nor fails -- a peer that never
 # answers the L2CAP request, a link that pages for ever -- is failed
-# from here, so a write to ctl always returns.
+# from here, so a write to ctl always returns. Connms is for reaching
+# the peer. A link that is up by then has Setupms more for what comes
+# after it, which a peer that wakes late in the first span needs: a
+# mouse asleep until moved came up 13 s into a dial and was hung up 2
+# s later, in the middle of its GATT discovery. Setupms is ATT's
+# transaction limit (30 s, Vol 3 Part F 3.3.3) and a margin.
 #
 Connms: con 15000;
+Setupms: con 35000;
 
 conntimer(id: int)
 {
-	sys->sleep(Connms);
-	r := ref Ctlres(nil, nil, 0, "conntimeout", sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
+	timer("conntimeout", id, Connms);
+}
+
+timer(kind: string, id: int, ms: int)
+{
+	sys->sleep(ms);
+	r := ref Ctlres(nil, nil, 0, kind, sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
 	ctldone <-= r;
 }
 
@@ -4079,7 +4310,70 @@ auditlog(event, msg: string)
 		audit->log("bt9p", event, msg);
 }
 
+# a name a device in range gave itself, as one value of a record
+auditval(s: string): string
+{
+	if(audit == nil)
+		return "";
+	return audit->value(s);
+}
+
 # one secret from factotum, or nil with the reason in errstr
+#
+# paired: the devices this machine is bonded with, one per line,
+# "<addr> classic" for a link key (proto=btlink) and "<addr> le" for a
+# long-term key (proto=btltk), as factotum holds them now: forget, a
+# new bond and keys loaded at "up" all show at the next read, and there
+# is no second list to drift. An LE peer's IRK (proto=btirk) is not a
+# bond of its own.
+#
+paired(): string
+{
+	fd := sys->open(factdir + "/ctl", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	txt := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		txt += string buf[0:n];
+	out := "";
+	seen: list of string;
+	(nil, lines) := sys->tokenize(txt, "\n");
+	for(; lines != nil; lines = tl lines){
+		kind := "";
+		peer := "";
+		(nil, f) := sys->tokenize(hd lines, " \t");
+		for(; f != nil; f = tl f){
+			a := hd f;
+			if(a == "proto=btlink")
+				kind = "classic";
+			else if(a == "proto=btltk")
+				kind = "le";
+			else if(len a > 5 && a[0:5] == "addr=")
+				peer = unquote(a[5:]);
+		}
+		if(kind == "" || peer == "")
+			continue;
+		k := peer + " " + kind;
+		dup := 0;
+		for(l := seen; l != nil; l = tl l)
+			if(hd l == k)
+				dup = 1;
+		if(dup)
+			continue;
+		seen = k :: seen;
+		out += k + "\n";
+	}
+	return out;
+}
+
+unquote(s: string): string
+{
+	if(len s >= 2 && s[0] == '\'' && s[len s - 1] == '\'')
+		return s[1:len s - 1];
+	return s;
+}
+
 secret(keyspec: string): string
 {
 	fd := sys->open(factdir + "/rpc", Sys->ORDWR);
@@ -4240,13 +4534,68 @@ storekey(who: string, key: array of byte, ktype: int)
 		sys->fprint(stderr, "bt9p: factotum refused the link key for %s: %r\n", who);
 		return;
 	}
-	if(keyfile != nil){
-		kf := sys->open(keyfile, Sys->OWRITE);
-		if(kf == nil)
-			kf = sys->create(keyfile, Sys->OWRITE, 8r600);
-		if(kf == nil || sys->seek(kf, big 0, Sys->SEEKEND) < big 0 || sys->fprint(kf, "%s\n", line) < 0)
-			sys->fprint(stderr, "bt9p: cannot write %s: %r\n", keyfile);
+	addkeyline(line);
+}
+
+#
+# One more key line onto the card, if the file has room for it.
+#
+# The file is read whole at start, and one too large to be a keys file
+# is not read at all: every key in it is then lost to the next boot,
+# and forget cannot take a line out of it either. Pairing, when it is
+# allowed, makes a key for whoever asks, so a file with no limit is one
+# that anyone in range can grow until it is that large. So it holds so
+# many keys and no more. A key there is no room for is not kept on the
+# card, and says so: the peers already there keep their keys, which is
+# what is being protected, and the new one is good until restart.
+# Making room is the user's choice of whom to forget.
+#
+Maxkeylines: con 256;
+Maxkeybytes: con 128*1024;
+
+# is there room for a line of n bytes in a file of nkeys keys and nbytes bytes?
+keyroom(nkeys, nbytes, n: int): int
+{
+	return nkeys >= 0 && nkeys < Maxkeylines && nbytes >= 0 && n > 0 && n < Maxkeybytes && nbytes <= Maxkeybytes - n - 1;
+}
+
+addkeyline(line: string)
+{
+	if(keyfile == nil)
+		return;
+	nkeys := 0;
+	nbytes := 0;
+	kf := sys->open(keyfile, Sys->OREAD);
+	if(kf != nil){
+		(ok, d) := sys->fstat(kf);
+		if(ok < 0 || d.length > big Maxkeybytes){
+			sys->fprint(stderr, "bt9p: %s is too large to be added to; the key is held until restart\n", keyfile);
+			return;
+		}
+		nbytes = int d.length;
+		buf := array[nbytes] of byte;
+		n := 0;
+		while(n < len buf){
+			m := sys->read(kf, buf[n:], len buf - n);
+			if(m <= 0)
+				break;
+			n += m;
+		}
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines)
+			if(len hd lines >= 4 && (hd lines)[0:4] == "key ")
+				nkeys++;
+		kf = nil;
 	}
+	if(!keyroom(nkeys, nbytes, len array of byte line)){
+		sys->fprint(stderr, "bt9p: %s holds %d keys, its limit: this one is held until restart; forget a peer to keep another\n", keyfile, nkeys);
+		return;
+	}
+	kf = sys->open(keyfile, Sys->OWRITE);
+	if(kf == nil)
+		kf = sys->create(keyfile, Sys->OWRITE, 8r600);
+	if(kf == nil || sys->seek(kf, big 0, Sys->SEEKEND) < big 0 || sys->fprint(kf, "%s\n", line) < 0)
+		sys->fprint(stderr, "bt9p: cannot write %s: %r\n", keyfile);
 }
 
 # the value of attr=value in a key line, nil if absent
@@ -4258,6 +4607,42 @@ attrval(ln: string, attr: string): string
 		if(len hd f > len want && (hd f)[0:len want] == want)
 			return (hd f)[len want:];
 	return nil;
+}
+
+# a PIN is what the controller is given in a PIN Code Request Reply:
+# 1 to 16 bytes; here printable and without blanks, so it is one word
+pinok(p: string): int
+{
+	b := array of byte p;
+	if(len b < 1 || len b > 16)
+		return 0;
+	for(i := 0; i < len b; i++)
+		if(b[i] <= byte ' ' || b[i] >= byte 16r7f)
+			return 0;
+	return 1;
+}
+
+storepin(who, pin: string): string
+{
+	forgetpin(who);
+	line := sys->sprint("key proto=btpin addr=%q !pin=%q", who, pin);
+	fd := sys->open(factdir + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/ctl: %r", factdir);
+	if(sys->fprint(fd, "%s", line) < 0)
+		return sys->sprint("factotum refused the PIN: %r");
+	addkeyline(line);
+	return nil;
+}
+
+forgetpin(who: string): string
+{
+	fd := sys->open(factdir + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/ctl: %r", factdir);
+	if(sys->fprint(fd, "delkey proto=btpin addr=%q", who) < 0)
+		return "no PIN for " + who;
+	return dropkeylines("proto=btpin", who);
 }
 
 # forget a peer: its key out of factotum, and out of the keys file

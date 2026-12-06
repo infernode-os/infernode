@@ -1,0 +1,593 @@
+.TH LUCIUISRV 4
+.SH NAME
+luciuisrv \- the state of Lucifer's interface (activities, conversation, presentation, context) as files at /mnt/ui
+.SH SYNOPSIS
+.B luciuisrv
+[
+.B -D
+] [
+.B -m
+.I mountpoint
+]
+.SH DESCRIPTION
+.I Luciuisrv
+holds everything
+.IR lucifer (1)
+shows and serves it as a file tree, by default at
+.BR /mnt/ui .
+It draws nothing.
+The programs that draw
+.RI ( lucifer
+and the modules it loads)
+read these files and wait on the
+.B event
+files; the programs that have something to show (an agent through
+.IR lucibridge (8),
+a tool, a shell with
+.IR echo )
+write them.
+It needs no display, so the interface can be driven and tested with
+none.
+.PP
+It mounts itself in the name space of the process that starts it and
+returns; the server goes on in a process group of its own.
+All state is in memory and is lost when it exits.
+The options:
+.TP
+.B -D
+trace the 9P messages on standard error.
+.TP
+.BI -m " mountpoint"
+mount there instead (the directory is made if it is missing).
+.PP
+The unit is the
+.IR activity :
+one conversation with one agent, with its own artifacts and context.
+Activities are numbered from 0 in the order they are made, and a
+number is not used again.
+Activity 0 is the session's own conversation and cannot be closed.
+At most 64 are open at once.
+.PP
+Each
+.B ctl
+file takes one request a write.
+A request is a command word and then, for most, attributes
+.IB key = value
+separated by blanks.
+A value runs to the blank before the next
+.IB key =\fR;
+it may be put in double quotes, which are taken off.
+The values of
+.B text
+and
+.B data
+run to the end of the request whatever they hold, so they come last.
+A request longer than one 9P message is gathered from its pieces and
+run once, whole; one of more than 1 MB is refused.
+In the other attributes
+.B =
+is stored as
+.B :
+and a tab or newline as a blank.
+A refused request is an error on the write, with the reason.
+.SH FILES
+At the top:
+.TF notification
+.TP
+.B ctl
+Read: a line
+.BI activities: " id ..."
+(when there are any) and a line
+.BI current: " id" \fR.
+Write, one of:
+.RS
+.TP
+.BI "activity create " label
+make an activity.
+The first one made becomes the current one.
+.TP
+.BI "activity delete " id
+close an activity: its status becomes
+.BR hidden ,
+what it held is freed, every read waiting on its files returns end of
+file, and every later write to them is refused
+.RB (`` "activity closed" '').
+Its directory remains.
+If it was current, activity 0 is.
+.TP
+.B newtask
+make an activity labelled
+.B "New task"
+and announce it as
+.BI newtask " id"\fR,
+on which
+.I lucifer
+has
+.IR tools9p (8)
+give it an agent.
+.TP
+.BI "catalog mounted name=" name " path=" path
+.TP
+.BI "catalog unmounted " name
+record where a catalog entry is mounted, or that it no longer is.
+.RE
+.TP
+.B event
+Read only.
+Each read waits for and returns one line.
+Every open has a queue of its own, so each reader gets every event.
+The events are
+.BI "activity new " id\fR,
+.BI "activity delete " id\fR,
+.BI "activity " id
+(it is now current),
+.BI "activity urgency " id\fR,
+.BI newtask " id"
+and
+.BI applaunch " id artifact"
+(an artifact of type
+.B app
+was made in activity
+.IR id ).
+.TP
+.B notification
+.TP
+.B toast
+Queues of one-line texts, at most 256 each.
+A write adds one; a read takes the oldest, or returns nothing at once
+when there is none.
+.TP
+.B activity/current
+Read: the current activity's number.
+Write: make another open activity current.
+.TP
+.BI catalog/ n
+Read only: one resource the user could mount, as
+.BI name= "... " desc= "... " type= ...
+and
+.BI mntpath= ...
+when it is mounted.
+The entries are read once at start from the files
+.B /lib/veltro/resources/*.resource
+(lines
+.BR name= ,
+.BR desc= ,
+.BR type= ,
+.BR mount= ).
+.PD
+.PP
+Under
+.BI activity/ id\fR:
+.TF conversation/input
+.TP
+.B label
+Read and write: the activity's name.
+.TP
+.B status
+Read and write: one line, by convention
+.BR active ,
+.BR idle ,
+.BR working ,
+.BR blocked ,
+.B complete
+or the name of the tool running.
+.B hidden
+is the mark of a closed activity and cannot be written.
+.TP
+.B urgency
+Read and write: 0 (normal), 1 (attention) or 2 (urgent); other numbers
+are brought into that range.
+.TP
+.B event
+Each read waits for and returns one line saying what changed in this
+activity; the reader then reads the file named.
+Every open has a queue of its own (the newest 512 events are kept for
+a reader that falls behind).
+Events with no reader at all wait for the first.
+The events are
+.BR label ,
+.BR status ,
+.BR urgency ,
+.B input
+(a message was written to
+.BR conversation/input ),
+.BI conversation " n"
+(message
+.I n
+was added),
+.BI "conversation update " n\fR,
+.BR "conversation clear" ,
+.BI "presentation new " id\fR,
+.BI presentation " id"
+(its data, label or type changed),
+.BR "presentation current" ,
+.BI "presentation delete " id\fR,
+.BI "presentation kill " id\fR,
+.BI "presentation app " id " status=" s\fR,
+.BR "context resources" ,
+.B "context gaps"
+and
+.BR "context background" ;
+activity 0 also gets
+.B catalog
+when a catalog entry's mount changes.
+Once the activity is closed a read returns end of file.
+A write (of anything) discards the events not yet read.
+.TP
+.B conversation/ctl
+Write, one of:
+.RS
+.TP
+.BI role= "role " text= text
+add a message.
+The role is
+.BR human ,
+.BR veltro
+(the agent),
+.B system
+or
+.BR tool .
+Optional attributes before
+.BR text :
+.B using=
+(the resources it drew on, separated by commas),
+.B dtype=dialogue
+or
+.B dtype=form
+with
+.BR title= ,
+.B progress=
+(0 to 100) and
+.B options=
+(button labels separated by commas; a button clicked is written to
+.B input
+as its label).
+.TP
+.BI "update idx=" n " ..."
+change message
+.IR n 's
+.BR text ,
+.BR progress ,
+.BR title ,
+.B options
+or
+.BR dtype ,
+those named; an agent's reply is shown as it is generated this way.
+.TP
+.B clear
+forget every message.
+.RE
+.TP
+.BI conversation/ n
+Read only: message
+.IR n ,
+one line
+.BI role= role
+then the optional attributes it has, then
+.BI text= text\fR.
+There are at most 10000.
+.TP
+.B conversation/input
+What the user says to the agent.
+A write is one message (of any length up to 1 MB, however many 9P
+messages carry it); at most 256 wait unread.
+A read waits for a message and returns it, over as many reads as it
+takes, then end of file: open, read to the end, and open again for the
+next.
+Each message goes to one reader.
+Once the activity is closed a read returns end of file at once.
+.TP
+.B presentation/ctl
+Write, one of:
+.RS
+.TP
+.BI "create id=" id " type=" type " label=" label
+make an artifact.
+An
+.I id
+is letters, digits, hyphens, underscores and dots,
+and not
+.B ctl
+or
+.BR current .
+The type defaults to
+.B text
+and the label to the id.
+The types
+.I lucifer
+draws are
+.B text
+or
+.BR code ,
+.B markdown
+or
+.BR doc ,
+.BR mermaid ,
+.BR image ,
+.BR pdf ,
+.BR table ,
+.BR diff ,
+.B taskboard
+and
+.BR app .
+For an app,
+.BI dis= path
+names its Dis file, which must be under
+.B /dis/wm
+or
+.BR /dis/xenith ,
+and
+.BI data= args
+its arguments; for the others
+.BI data= text
+gives initial content.
+At most 256 an activity.
+.TP
+.BI "update id=" id " ..."
+replace its
+.BR data ,
+.B label
+or
+.BR type .
+.TP
+.BI "append id=" id " data=" text
+add to its data.
+.TP
+.BI "center id=" id
+show it: it becomes
+.BR presentation/current .
+.TP
+.BI "delete id=" id
+remove it; if it was showing, a neighbour is.
+.TP
+.BI "kill id=" id
+the same, after the event
+.BI "presentation kill " id\fR,
+on which
+.I lucifer
+ends the app's processes.
+.TP
+.BI "appstatus id=" id " status=" s
+record an app's state.
+.RE
+.TP
+.B presentation/current
+Read: the id of the artifact showing, or an empty line.
+Write: an id, as
+.BR center .
+.TP
+.BI presentation/ id /type
+.TP
+.BI presentation/ id /label
+Read only.
+.TP
+.BI presentation/ id /data
+Read and write: the artifact's content, up to 1 MB of UTF-8.
+A write at offset 0 replaces it and writes that follow in order add to
+it, so content of any length is copied in with
+.I cp
+or
+.IR cat ;
+a trailing newline is dropped.
+For
+.B pdf
+and
+.B image
+the data is the path of the file.
+.TP
+.BI presentation/ id /dispath
+Read only: an app's Dis file (empty for other types).
+.TP
+.BI presentation/ id /appstatus
+Read and write: an app's state:
+.B launching
+when made, then
+.B running
+or
+.BR dead ,
+written by
+.IR lucifer .
+.TP
+.B context/ctl
+Write, one of:
+.RS
+.TP
+.BI "resource add path=" "p " label= "l " type= "t " status= s
+(also
+.BR latency= ,
+.BR via= ).
+A path has no blank, comma or equals sign.
+At most 256.
+.TP
+.BI "resource update path=" "p ..."
+change the
+.BR status ,
+.BR staleFor ,
+.B latency
+or
+.B via
+of one that exists.
+.TP
+.BI "resource upsert path=" "p ..."
+add it or change its
+.BR label ,
+.BR type ,
+.B status
+or
+.BR via ,
+and mark it used now.
+.TP
+.BI "resource activity " path
+mark it used now.
+Resources are kept most recently used first.
+.TP
+.BI "resource remove " path
+.TP
+.BI "gap add desc=" "text " relevance= r
+something the agent lacks;
+.I r
+is by convention
+.BR high ,
+.B medium
+(the default) or
+.BR low .
+At most 64.
+.TP
+.BI "gap upsert desc=" "text " relevance= r
+.TP
+.BI "gap resolve desc=" text
+.TP
+.BI "gap remove " n
+.TP
+.BI "bg add label=" "l " status= s
+a background task.
+At most 64.
+.TP
+.BI "bg update " n " ..."
+change its
+.BR status ,
+.B progress
+or
+.BR label .
+.TP
+.BI "bg remove " n
+.RE
+.TP
+.BI context/resources/ n
+.TP
+.BI context/gaps/ n
+.TP
+.BI context/background/ n
+Read only: one entry, as a line of the attributes it was given
+.RB ( path=
+.B label=
+.B type=
+.BR status= ...;
+.B desc=
+.BR relevance= ;
+.B label=
+.B status=
+.BR progress= ).
+Removing an entry renumbers those after it.
+.PD
+.SH EXAMPLES
+The interface with no display:
+.IP
+.EX
+luciuisrv
+echo activity create Main > /mnt/ui/ctl
+ui=/mnt/ui/activity/0
+echo 'create id=notes type=markdown label=Notes' > $ui/presentation/ctl
+cp notes.md $ui/presentation/notes/data
+echo 'center id=notes' > $ui/presentation/ctl
+.EE
+.PP
+Say something as the agent, then wait for what the user answers:
+.IP
+.EX
+echo 'role=veltro text=Which file?' > $ui/conversation/ctl
+cat $ui/conversation/input
+.EE
+.PP
+The next thing to change in the activity:
+.IP
+.EX
+read < $ui/event
+.EE
+.PP
+Events not read when the last reader closes the file wait for the
+next to open it, so a loop of such reads misses none.
+.SH SECURITY
+The server checks no identity: whoever can name a file can use it, so
+the tree is granted by name space.
+The whole of it is the user's authority.
+A
+.B create
+of type
+.B app
+has
+.I lucifer
+start that program, with those arguments, in the user's name space
+and outside any agent's confinement;
+.B conversation/input
+is the user's voice to an agent;
+the top
+.B ctl
+makes and closes activities.
+.PP
+An agent is therefore not given
+.B /mnt/ui
+as a path.
+A tool that needs it
+.RB ( present ,
+.BR launch ,
+.B gap
+and the like) is given, for its own call, a view cut down to
+.BI activity/ id
+of its own activity, and there to
+.BR presentation ,
+.BR context ,
+.BR label ,
+.B status
+and
+.BR urgency ,
+with
+.B activity/current
+replaced by a read-only file holding its own number;
+the top
+.B ctl
+is added only for the
+.B task
+tool
+.RB ( restrictns
+in
+.BR /appl/veltro/nsconstruct.b ;
+.BR /appl/veltro/SECURITY.md ).
+A tool that writes model text into a
+.B ctl
+must keep it in
+.B text=
+or
+.BR data= ,
+or send it through an artifact's
+.B data
+file.
+.SH SOURCE
+.B /appl/cmd/luciuisrv.b
+.SH SEE ALSO
+.IR lucifer (1),
+.IR lucibridge (8),
+.IR tools9p (8),
+.IR veltrosrv (4)
+.SH DIAGNOSTICS
+A write is refused with
+.RB `` "activity closed" '',
+.RB `` "unknown activity" '',
+.RB `` "invalid role" '',
+.RB `` "invalid app path: \fIpath\fP" '',
+.RB `` "artifact already exists: \fIid\fP" '',
+.RB `` "data written out of order" ''
+(a write to
+.B data
+at an offset that does not follow the last), and the like.
+The shell's
+.B >
+reports it as a write error.
+After a request is refused part way through, the rest of what is
+written on that open is refused too.
+.SH BUGS
+An artifact's
+.BR type ,
+.B label
+and
+.B dispath
+files cannot be written; they are changed through
+.BR ctl .
+.PP
+.B dispath
+and
+.B appstatus
+are listed for every artifact, though only an app has them.
+.PP
+Deleting an artifact, resource, gap or background task renumbers the
+ones after it under a file already open on one of them.

@@ -5,12 +5,18 @@
 #	xenith-fuzz [-n runs] [-s seed] [-t secs] [-j jobs] [-i] [-l] [-k]
 #		[-- fuzz options]
 #
+# (A run may take twice its seconds and more: the check waits for input
+# still on its way, as long as the input took.)
 # Each run starts a headless Xenith (the SDL dummy driver), standalone or
 # inside Lucifer (-l), whose start-up command runs tests/xenith_fuzz.b: a
 # storm of random clicks, drags, chords, wheel and scroll-bar use and
 # typing through the pointer and keyboard devices, while a client changes
 # windows through /mnt/xenith and plumbs to it, as an agent does (a
-# plumber is started for a standalone Xenith); then checks that Xenith
+# plumber is started for a standalone Xenith). Among what it clicks,
+# looks at, opens, Puts to and Edits are files that misbehave, as a
+# device's or a server's can (tests/xenith_hostile.b: reads never
+# answered, answered late, endless, refused; a pipe; a host FIFO, whose
+# open waits): Xenith froze for good on one. Then it checks that Xenith
 # still answers, that each window's text reads back whole, that Put writes
 # what a window holds and that undo and redo restore a window's text.
 #
@@ -140,6 +146,10 @@ one() {
 	r=$sandbox/tmp/xenith-fuzz/r$s
 	rm -rf "${r:?}"
 	mkdir -p "$r/w"
+	# files that misbehave: a host FIFO (its open waits for a writer),
+	# and xenith_hostile's, served in the name space Xenith starts in
+	mkfifo "$r/fifo"
+	hostile="/dis/tests/xenith_hostile.dis /tmp/xenith-fuzz/r$s/hostile"
 	# the start-up command: run from Xenith, so it sees /mnt/xenith
 	{
 		echo /tmp/xenith-fuzz/r$s/w; echo; echo
@@ -150,24 +160,28 @@ one() {
 	} > "$r/dump"
 	region=
 	[ $lucifer = 1 ] && region="-R 312 92 766 766"
-	echo "/dis/tests/xenith_fuzz.dis -s $s -t $secs -d /tmp/xenith-fuzz/r$s/files $region $extra >'#c/cons' >[2=1]" > "$r/run"
+	echo "/dis/tests/xenith_fuzz.dis -s $s -t $secs -d /tmp/xenith-fuzz/r$s/files -H /tmp/xenith-fuzz/r$s/hostile -F /tmp/xenith-fuzz/r$s/fifo $region $extra >'#c/cons' >[2=1]" > "$r/run"
 	log=$logs/$s.log
 	if [ $lucifer = 1 ]; then
-		SDL_VIDEODRIVER=dummy with_timeout $((secs+180)) "$EMU" $flag \
+		SDL_VIDEODRIVER=dummy with_timeout $((2*secs+210)) "$EMU" $flag \
 			-pheap=1024m -pmain=1024m -pimage=1024m -g1024x768 -r"$sandbox" /dis/sh.dis -l -c "
+$hostile
 skiplogon=1; cd /tmp/xenith-fuzz/r$s/w; run /lib/lucifer/boot.sh & sleep 45
 echo 'create id=xenith type=app dis=/dis/xenith/xenith.dis label=Xenith data=-c 1 -E -l /tmp/xenith-fuzz/r$s/dump' > /mnt/ui/activity/0/presentation/ctl
 echo 'center id=xenith' > /mnt/ui/activity/0/presentation/ctl
-sleep $((secs+100)); echo 'fuzz: NO OUTCOME'; echo halt > /dev/sysctl" </dev/null > "$log" 2>&1
+sleep $((2*secs+130)); echo 'fuzz: NO OUTCOME'; echo halt > /dev/sysctl" </dev/null > "$log" 2>&1
 	else
-		SDL_VIDEODRIVER=dummy with_timeout $((secs+90)) "$EMU" $flag -g800x600 -r"$sandbox" \
+		SDL_VIDEODRIVER=dummy with_timeout $((2*secs+120)) "$EMU" $flag -g800x600 -r"$sandbox" \
 			/dis/sh.dis -c "load std
 bind -bc '#splumber' /chan; plumber /tests/xenith/plumbing & sleep 1
+$hostile
 cd /tmp/xenith-fuzz/r$s/w; xenith -l /tmp/xenith-fuzz/r$s/dump" </dev/null > "$log" 2>&1
 	fi
 	# Xenith's buffer file, left by the halt
 	find "$sandbox/tmp" -maxdepth 1 -name '*xenith' -newer "$r/dump" -exec rm -f {} + 2>/dev/null
-	bad=$(grep -E '^fuzz: (HUNG|BROKEN|STUCK|DATA|NO OUTCOME)|^xenith: ' "$log" | head -4)
+	# and an image asked for with no area (a program's mistake, which the
+	# draw device refuses: "bad rectangle")
+	bad=$(grep -E '^fuzz: (HUNG|BROKEN|STUCK|DATA|NO OUTCOME)|^xenith: |bad rectangle' "$log" | head -4)
 	if [ -z "$bad" ] && ! grep -q '^fuzz: INTEGRITY ok' "$log"; then
 		bad="no outcome: $(grep -v '^fs: fsqid' "$log" | tail -2 | tr '\n' ' ')"
 	fi

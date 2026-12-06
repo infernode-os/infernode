@@ -339,7 +339,17 @@ dis/lib/crypt/sig/rsa-pss-sha256.dis
 dis/lib/crypt/sig/rsa-pss-sha384.dis
 dis/lib/crypt/sig/rsa-pss-sha384-3072.dis
 dis/lib/crypt/sigalg.dis
+dis/lib/crypt/suite/aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/aes-256-gcm-sha384.dis
+dis/lib/crypt/suite/chacha20-poly1305-sha256.dis
+dis/lib/crypt/suite/ecdhe-ecdsa-aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/ecdhe-ecdsa-aes-256-gcm-sha384.dis
+dis/lib/crypt/suite/ecdhe-rsa-aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/ecdhe-rsa-aes-256-gcm-sha384.dis
+dis/lib/crypt/suite/rsa-aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/rsa-aes-256-gcm-sha384.dis
 dis/lib/crypt/tls.dis
+dis/lib/crypt/tlsgcm.dis
 dis/lib/crypt/x509.dis
 dis/lib/csv.dis
 dis/lib/daytime.dis
@@ -995,6 +1005,7 @@ dis/tests/tls_hrr_test.dis
 dis/tests/tls_server_test.dis
 dis/tests/tlsgroup_test.dis
 dis/tests/tlssig_test.dis
+dis/tests/tlssuite_test.dis
 dis/tests/tls_live_test.dis
 dis/tests/tls_pq_test.dis
 dis/tests/tls_protocol_test.dis

@@ -1,0 +1,24 @@
+<$ROOT/mkconfig
+
+TARG=\
+	aes-128-gcm-sha256.dis\
+	aes-256-gcm-sha384.dis\
+	chacha20-poly1305-sha256.dis\
+	ecdhe-ecdsa-aes-128-gcm-sha256.dis\
+	ecdhe-ecdsa-aes-256-gcm-sha384.dis\
+	ecdhe-rsa-aes-128-gcm-sha256.dis\
+	ecdhe-rsa-aes-256-gcm-sha384.dis\
+	rsa-aes-128-gcm-sha256.dis\
+	rsa-aes-256-gcm-sha384.dis\
+
+MODULES=
+
+SYSMODULES= \
+	keyring.m\
+	sys.m\
+	tlsgcm.m\
+	tlssuite.m\
+
+DISBIN=$ROOT/dis/lib/crypt/suite
+
+<$ROOT/mkfiles/mkdis

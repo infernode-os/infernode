@@ -6,17 +6,17 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
-- **CNSA mode's TLS exceptions are the user's consent.** A CNSA node
-  reached a public TLS server when the server was named in
-  `CNSATLSEXEMPT` (a board's `cnsatlsexempt` card file); each program's
-  environment carried its own list. Now an exception is a key of
-  factotum's (`proto=cnsaexempt server=host`, factotum(4)): with none the
-  client offers the mode alone, and when a server refuses it factotum
-  asks the user through `needkey`; the allowed server is reached on the
-  next connection. `CNSATLSEXEMPT` and the card file are gone: put the
-  servers a node must reach in its factotum. In the mode an `insecure`
-  client config now holds the server's CertificateVerify to the mode's
-  key and scheme, as the documentation said it did. See `tls(2)`.
+- **CNSA mode's TLS takes no exceptions.** A machine in CNSA mode
+  offers and accepts CNSA's TLS (SecP384r1MLKEM1024, TLS 1.3,
+  `TLS_AES_256_GCM_SHA384`, CNSA's certificate algorithms) and nothing
+  else, for every server. One that does not speak it is refused, and
+  the error ends `(CNSA mode: only CNSA's TLS is offered and accepted)`.
+  There is no list of servers to reach outside the mode and no question
+  to the user. A machine that must reach a public API (a model's, a mail
+  server's) is not run in the mode, or reaches it through an InferNode
+  machine that is not. In the mode an `insecure` client config holds
+  the server's CertificateVerify to the mode's key and scheme, as the
+  documentation said it did. See `tls(2)`.
 - **CNSA mode is one policy, TLS included.** `CNSAMODE` (a board's
   `cnsamode` card file) made the native authentication CNSA 2.0's and
   left TLS classical: a CNSA node spoke X25519 to any server, other
@@ -27,10 +27,9 @@ All notable changes to InferNode are documented in this file.
   `/env/cnsamode` and `/env/cnsatls`. In the mode client and server
   speak SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone,
   and certificates are held to CNSA's algorithms (P-384 or RSA-3072+,
-  SHA-384/512; `X509->Usage_CNSA`). **A CNSA node now reaches a public
-  TLS server only if it is named** in `CNSATLSEXEMPT` (a board's
-  `cnsatlsexempt` card file): set it for the model's API and anything
-  else the node must reach, or the agent stops working in CNSA mode.
+  SHA-384/512; `X509->Usage_CNSA`). **A CNSA node no longer reaches a public
+  TLS server**: the model's API and anything else that is not CNSA's is
+  refused, so an agent whose backend is one stops working in CNSA mode.
   See `tls(2)` and CNSA-2.0.md §3.9 (G10–G12).
 - **The TLS server has the CNSA hybrid and P-384.** `tls->server` (and
   httpd(8)'s `-c -k`) offers SecP384r1MLKEM1024 first, takes ECDSA

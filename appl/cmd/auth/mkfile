@@ -22,7 +22,6 @@ TARG=\
 	aescbc.dis\
 	createuser.dis\
 	dsagen.dis\
-	needkeyui.dis\
 	rsagen.dis\
 	oauth.dis\
 

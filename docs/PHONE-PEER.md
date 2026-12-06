@@ -640,7 +640,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | Step | iPhone 17 Pro | Galaxy A55 | Notes |
 |-|-|-|-|
 | 1 hotspot, Zero 2 W | | | |
-| 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | | |
+| 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | | | |
 | 3 lock: session ended in | | | |
@@ -703,6 +703,32 @@ shell wm density` did the same every time. Every kind of change is now
 declared (#1363), and two density changes leave the app running with
 its Desktop drawn; the export started again was read from the Mac, 30
 frames whole.
+
+### 2026-12-06, the Pi 4's handshake, CNSA mode against the default
+
+`kr->auth` alone (the mutual authentication `mount -k` and `listen -k`
+do, before the cipher is pushed), timed by a probe that dials and
+authenticates six times 300 ms apart, against the Pi 4's `listen -k`
+on its pin export; the Pi rebooted with `cnsamode` on its card and
+without, a certificate for each mode from a signer made in that mode
+(CNSA: ML-DSA-87, a 3072-bit group; default: Ed25519, 2048 bits):
+
+| Handshake with the Pi 4 | CNSA | default |
+|-|-|-|
+| from the Mac (hosted, macOS) | 165-172 ms | 55-57 ms |
+| from minipc (hosted, Linux) | 147-156 ms | 47-48 ms |
+| a whole `mount -k` from the Galaxy (ping 38-115 ms) | 280-355 ms | |
+
+Dialling took 0-11 ms of each. A phone's mounts are CNSA-only: the apps
+are in CNSA mode.
+
+Ten mounts back to back gave four of about 150 ms and six of 4 ms, and
+the 4 ms ones were refusals: `listen` takes at most half its `-R` rate
+(8 a second) of handshakes from one address in a second, and hangs up
+the rest. The "190 ms outliers" of earlier mounts were the handshakes;
+the fast ones had not mounted. A script that mounts several of one
+board's services at once from one machine meets the same limit
+(`listen -R`).
 
 ## Sensors to confirm on each phone
 

@@ -160,14 +160,14 @@ The same intervals on every board:
 The runner stops and alarms (soakwatch's job, folded in) on:
 - a panic or a fault on serial
 - a reboot or a fallback to the old kernel
-- the board not answering three times
+- the board not answering for `--outage-max` minutes (default 120). Three samples unanswered begin an **outage**, not an alarm: the run logs it, waits, and goes on when the board answers again, checking then that it did not reboot or change kernel. A board whose only link is Wi-Fi loses it whenever the router's Wi-Fi goes, which a home router's did for 79 min (2026-12-01) while the Zero 2 W rejoined by itself; the run had given up three minutes in. The summary lists the outages and their length; failures counted during one are the outage's
 - heat past the soft limit (hard throttling, a capped clock, under-voltage, 85 °C)
 - a core load failing twice in a row
 
 A network push (net, wifi, usbnet) fails when it moves less than 1 MB in 15 s. It is followed until it moves again, or for 180 s, and then abandoned. The failure's file says which step it stopped in (connect, send, the board closing, receive), at which byte, and for how long. It also holds both ends' TCP view at 15 s and again afterwards: the host's `ss -ti` for the socket, and the board's conversations on the sink ports, `/net/tcp/stats` and `/net/ipifc/*/status`. If the board's console did not answer during the stall, the file says so and how long it waited. A single 15 s socket timeout used to end the push as `exception: timed out` and recorded nothing more.
 
 At the end it writes a **summary**:
-- **header:** board, kernel size and sha1, commit, card `/dis` state, options, host contention seen
+- **header:** board, kernel size and sha1, commit, card `/dis` state, options, host contention seen, network outages
 - one row per load: ran / skipped (why) / lost (when); passes, failures, the first failure's file
 - pool floors at the start and end, and the slope per hour
 - the ten call sites that grew most, by bytes and blocks

@@ -20,7 +20,13 @@ implement TLSHRRTest;
 #
 # And the groups themselves (tlsgroup.m): a TLS loaded where
 # /dis/lib/crypt/group holds one group offers that one, and where it
-# holds none has no handshake to offer.
+# holds none has no handshake to offer.  The signature schemes
+# (tlssig.m) the same: where /dis/lib/crypt/sig holds one, the
+# ClientHello's signature_algorithms is that one and X509 checks a
+# chain's signatures with it or not at all; where it holds none, no
+# ClientHello is sent, no server starts and no chain verifies, each
+# saying that no signature scheme is available and where they are
+# looked for.
 #
 
 include "sys.m";
@@ -36,6 +42,14 @@ include "tls.m";
 	Conn, Config: import tls;
 
 include "tlsgroup.m";
+
+include "tlssig.m";
+
+include "asn1.m";
+
+include "pkcs.m";
+
+include "x509.m";
 
 include "testing.m";
 	testing: Testing;
@@ -1115,16 +1129,19 @@ testPolicyMachine(t: ref T)
 }
 
 # ================================================================
-# The groups that are there: a TLS loaded in a name space offers the
-# groups its /dis/lib/crypt/group holds, and no others
+# The pieces that are there: a TLS loaded in a name space offers the
+# groups its /dis/lib/crypt/group holds and the signature schemes its
+# /dis/lib/crypt/sig holds, and no others
 # ================================================================
 
-# What a TLS loaded with only these groups in its directory did
+# What a TLS and an X509 loaded with only these pieces in a directory did
 Absent: adt {
 	err:	string;		# why it could not be tried
 	h:	ref Hello;	# the ClientHello its client sent, if it sent one
 	cerr:	string;		# its client's error
 	serr:	string;		# its server's
+	rsa:	string;		# why a chain signed with RSA did not verify; nil if it did
+	ec:	string;		# and one signed by P-256 with SHA-256
 };
 
 copyfile(src, dst: string): string
@@ -1151,13 +1168,14 @@ hellodialm(m: TLS, fd: ref Sys->FD, config: ref TLS->Config, done: chan of strin
 }
 
 # In a name space of its own, a scratch directory holding names alone
-# bound over the groups' and a TLS loaded there: its ClientHello, and
-# what its client and server say.
-withgroups(names: list of string, r: chan of ref Absent)
+# bound over piecedir (the groups', the signature schemes') and a TLS
+# and an X509 loaded there: its ClientHello, what its client and
+# server say, and what becomes of two chains.
+within(piecedir: string, names: list of string, r: chan of ref Absent)
 {
 	a := ref Absent;
 	{
-		withgroups0(names, a);
+		within0(piecedir, names, a);
 	} exception e {
 	"*" =>
 		a.err = "exception: " + e;
@@ -1165,21 +1183,23 @@ withgroups(names: list of string, r: chan of ref Absent)
 	r <-= a;
 }
 
-withgroups0(names: list of string, a: ref Absent)
+within0(piecedir: string, names: list of string, a: ref Absent)
 {
 	if(sys->pctl(Sys->FORKNS, nil) < 0) {
 		a.err = sys->sprint("pctl FORKNS: %r");
 		return;
 	}
-	dir := sys->sprint("/tmp/tlsgroup.%d", sys->pctl(0, nil));
+	dir := sys->sprint("/tmp/tlspiece.%d", sys->pctl(0, nil));
 	if(sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755) == nil) {
 		a.err = sys->sprint("mkdir %s: %r", dir);
 		return;
 	}
 	for(l := names; l != nil && a.err == nil; l = tl l)
-		a.err = copyfile(Tlsgroup->DIR + "/" + hd l + ".dis", dir + "/" + hd l + ".dis");
-	if(a.err == nil && sys->bind(dir, Tlsgroup->DIR, Sys->MREPL) < 0)
-		a.err = sys->sprint("bind %s %s: %r", dir, Tlsgroup->DIR);
+		a.err = copyfile(piecedir + "/" + hd l + ".dis", dir + "/" + hd l + ".dis");
+	if(a.err == nil && sys->bind(dir, piecedir, Sys->MREPL) < 0)
+		a.err = sys->sprint("bind %s %s: %r", dir, piecedir);
+	if(a.err == nil)
+		(a.rsa, a.ec, a.err) = chains();
 	if(a.err == nil) {
 		m := load TLS TLS->PATH;
 		if(m == nil)
@@ -1226,10 +1246,10 @@ tryclient(m: TLS, a: ref Absent)
 	a.cerr = <-done;
 }
 
-absent(t: ref T, names: list of string): ref Absent
+absent(t: ref T, piecedir: string, names: list of string): ref Absent
 {
 	r := chan of ref Absent;
-	spawn withgroups(names, r);
+	spawn within(piecedir, names, r);
 	a := <-r;
 	if(a.err != nil)
 		t.fatal("could not try it: " + a.err);
@@ -1239,7 +1259,7 @@ absent(t: ref T, names: list of string): ref Absent
 # One group there: that one offered, with its share, and nothing else
 testGroupAlone(t: ref T)
 {
-	a := absent(t, "secp384r1mlkem1024" :: nil);
+	a := absent(t, Tlsgroup->DIR, "secp384r1mlkem1024" :: nil);
 	if(a.h == nil)
 		t.fatal("no ClientHello: " + a.cerr);
 	t.assert(listeq(a.h.groups, CNSAHYB :: nil), "supported_groups the one group there:" + groupstr(a.h.groups));
@@ -1251,7 +1271,7 @@ testGroupAlone(t: ref T)
 # offered, in the order of preference, a share for the one
 testGroupPair(t: ref T)
 {
-	a := absent(t, "secp256r1" :: "x25519" :: nil);
+	a := absent(t, Tlsgroup->DIR, "secp256r1" :: "x25519" :: nil);
 	if(a.h == nil)
 		t.fatal("no ClientHello: " + a.cerr);
 	t.assert(listeq(a.h.groups, X25519 :: P256 :: nil), "supported_groups 001d 0017:" + groupstr(a.h.groups));
@@ -1261,7 +1281,7 @@ testGroupPair(t: ref T)
 # None there: nothing is sent, and client and server say why
 testGroupNone(t: ref T)
 {
-	a := absent(t, nil);
+	a := absent(t, Tlsgroup->DIR, nil);
 	t.assert(a.h == nil, "no ClientHello sent");
 	t.assert(contains(a.cerr, "no key-exchange group is available") && contains(a.cerr, Tlsgroup->DIR),
 		"the client says no group is available, and where they are looked for: " + a.cerr);
@@ -1269,6 +1289,115 @@ testGroupNone(t: ref T)
 		"the server says the same: " + a.serr);
 	# and this name space's groups are as they were
 	relaxed(t, hellofor(t, "test.example.com"), "outside it");
+}
+
+# Two chains of tests/certs/pki as an X509 loaded now sees them, at a
+# time they are valid: a leaf an RSA root signed, with SHA-512, and
+# one under an intermediate and a root, all P-256 with SHA-256.  Why
+# each did not verify, nil if it did; and why they could not be tried.
+PKI: con "/tests/certs/pki/";
+
+chains(): (string, string, string)
+{
+	x := load X509 X509->PATH;
+	if(x == nil)
+		return (nil, nil, sys->sprint("load X509: %r"));
+	e := x->init();
+	if(e != nil)
+		return (nil, nil, "X509: " + e);
+	rleaf := readfile(PKI + "rleaf.der");
+	rroot := readfile(PKI + "rroot.der");
+	leaf := readfile(PKI + "leaf.der");
+	inter := readfile(PKI + "inter.der");
+	root := readfile(PKI + "root.der");
+	if(rleaf == nil || rroot == nil || leaf == nil || inter == nil || root == nil)
+		return (nil, nil, sys->sprint("cannot read the certificates of %s: %r", PKI));
+	now := 1800000000;
+	(ok, rsa) := x->verify_certchain_roots(rleaf :: nil, rroot :: nil, nil, now, X509->Usage_Any);
+	if(ok)
+		rsa = nil;
+	else if(rsa == nil)
+		rsa = "refused, with no reason";
+	ec: string;
+	(ok, ec) = x->verify_certchain_roots(leaf :: inter :: nil, root :: nil, nil, now, X509->Usage_Any);
+	if(ok)
+		ec = nil;
+	else if(ec == nil)
+		ec = "refused, with no reason";
+	return (rsa, ec, nil);
+}
+
+readfile(path: string): array of byte
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	(ok, d) := sys->fstat(fd);
+	if(ok < 0)
+		return nil;
+	buf := array [int d.length] of byte;
+	n := sys->readn(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return buf[0:n];
+}
+
+nosig(s: string): int
+{
+	return contains(s, "no signature scheme") && contains(s, Tlssig->DIR);
+}
+
+# One scheme there, ECDSA by P-384 with SHA-384: signature_algorithms
+# lists it alone, and a chain signed with anything else has no scheme
+# to be checked by
+testSigAlone(t: ref T)
+{
+	a := absent(t, Tlssig->DIR, "ecdsa-p384-sha384" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(a.h.sigalgs, 16r0503 :: nil), "signature_algorithms the one scheme there:" + groupstr(a.h.sigalgs));
+	t.assert(listeq(sharegroups(a.h), CNSAHYB :: MLKEM768 :: X25519 :: nil), "its groups as they were:" + groupstr(sharegroups(a.h)));
+	t.assert(nosig(a.rsa) && contains(a.rsa, "1.2.840.113549.1.1.13"),
+		"a chain signed with RSA is refused, there being no scheme for it, saying where they are looked for: " + a.rsa);
+	t.assert(nosig(a.ec) && contains(a.ec, "1.2.840.10045.4.3.2"),
+		"and one signed by P-256 with SHA-256: " + a.ec);
+}
+
+# Several there: offered in the order of preference, whatever their
+# names', each id once though two schemes have it; the chains checked
+# by the schemes that are there
+testSigSome(t: ref T)
+{
+	a := absent(t, Tlssig->DIR, "rsa-pkcs1-sha512" :: "rsa-pss-sha384-3072" :: "rsa-pss-sha384" ::
+		"ecdsa-p256-sha256" :: "ecdsa-p384-sha256" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(a.h.sigalgs, 16r0403 :: 16r0805 :: 16r0601 :: nil), "signature_algorithms 0403 0805 0601:" + groupstr(a.h.sigalgs));
+	t.assertnil(a.rsa, "a chain signed with RSA and SHA-512 verifies");
+	t.assertnil(a.ec, "and one signed by P-256 with SHA-256");
+	# the same with RSA's larger keys alone: the root's 2048 bits are
+	# under what the one scheme for its algorithm takes
+	a = absent(t, Tlssig->DIR, "rsa-pkcs1-sha512-3072" :: "ecdsa-p384-sha384" :: nil);
+	t.assert(a.rsa != nil && !nosig(a.rsa) && contains(a.rsa, "under 3072 bits"),
+		"with the scheme for 3072 bits alone, a root of 2048 is refused for its key: " + a.rsa);
+}
+
+# None there: nothing is sent, client and server say why, and no
+# chain verifies
+testSigNone(t: ref T)
+{
+	a := absent(t, Tlssig->DIR, nil);
+	t.assert(a.h == nil, "no ClientHello sent");
+	t.assert(nosig(a.cerr), "the client says no signature scheme is available, and where they are looked for: " + a.cerr);
+	t.assert(nosig(a.serr), "the server says none signs with its key: " + a.serr);
+	t.assert(nosig(a.rsa), "a chain signed with RSA is refused for the want of one: " + a.rsa);
+	t.assert(nosig(a.ec), "and one signed with ECDSA: " + a.ec);
+	# and this name space's schemes are as they were
+	h := hellofor(t, "test.example.com");
+	t.assert(listeq(h.sigalgs, 16r0403 :: 16r0503 :: 16r0804 :: 16r0805 :: 16r0401 :: 16r0501 :: 16r0601 :: nil),
+		"outside it, the seven ids in their order:" + groupstr(h.sigalgs));
+	(rsa, ec, e) := chains();
+	t.assert(e == nil && rsa == nil && ec == nil, sys->sprint("and both chains verify: %s %s %s", e, rsa, ec));
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -1338,6 +1467,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("GroupAlone", testGroupAlone);
 	run("GroupPair", testGroupPair);
 	run("GroupNone", testGroupNone);
+	run("SigAlone", testSigAlone);
+	run("SigSome", testSigSome);
+	run("SigNone", testSigNone);
 	# last: it leaves the test in an environment of its own
 	run("PolicyMachine", testPolicyMachine);
 

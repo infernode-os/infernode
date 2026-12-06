@@ -2,9 +2,11 @@
 
 DIRS=\
 	group\
+	sig\
 
 TARG=\
 	pkcs.dis\
+	sigalg.dis\
 	tls.dis\
 	x509.dis\
 
@@ -17,9 +19,11 @@ SYSMODULES= \
 	pkcs.m\
 	readdir.m\
 	security.m\
+	sigalg.m\
 	sys.m\
 	tls.m\
 	tlsgroup.m\
+	tlssig.m\
 	x509.m\
 	draw.m\
 	ip.m\

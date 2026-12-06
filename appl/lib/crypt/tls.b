@@ -31,6 +31,8 @@ include "readdir.m";
 
 include "tlsgroup.m";
 
+include "tlssig.m";
+
 # Record content types
 CT_CHANGE_CIPHER_SPEC:	con 20;
 CT_ALERT:		con 21;
@@ -97,7 +99,6 @@ GROUP_SECP384R1:	con 16r0018;
 GROUP_X25519:		con 16r001D;
 GROUP_X25519MLKEM768:	con 16r11EC;	# hybrid: ML-KEM-768 + X25519 (4588 decimal), offered by default
 GROUP_SECP384R1MLKEM1024: con 16r11ED;	# CNSA 2.0 hybrid: P-384 ECDH + ML-KEM-1024
-P384_POINTLEN:		con 97;		# SEC1 uncompressed point (0x04||x||y), a certificate's key
 
 # A ServerHello with this random is a HelloRetryRequest (RFC 8446 §4.1.3):
 # SHA-256("HelloRetryRequest")
@@ -286,6 +287,258 @@ kexerr(g: ref Group): string
 	return "tls: " + g.name + " key agreement failed";
 }
 
+# The signature schemes: a module each (tlssig.m), a scheme with its
+# rule for the key, whatever Tlssig->DIR holds when init is called,
+# found as the groups are.  A signature is good if a scheme that is
+# there with its id says so.  The ids offered (signature_algorithms,
+# a CertificateRequest) are those of the schemes that are there, in
+# SIGORDER's order; a scheme whose file is not there is not offered,
+# not taken and not signed with.  Nothing here knows a hash, a curve,
+# a padding or the size of a key.  x509.b loads them for itself, for
+# the signatures in a chain.
+Sig: adt {
+	name:	string;		# its file's, for messages
+	id:	int;		# the SignatureScheme
+	tls13:	int;		# a TLS 1.3 CertificateVerify may use it
+	cnsa:	int;		# CNSA mode takes it (Tlssig->CNSA)
+	m:	Tlssig;
+};
+sigs: list of ref Sig;		# in the order of their names
+nosigwhy: string;	# why the directory could not be listed, if it could not
+
+loadsigs()
+{
+	sigs = nil;
+	nosigwhy = nil;
+	readdir := load Readdir Readdir->PATH;
+	if(readdir == nil) {
+		nosigwhy = sys->sprint(": cannot load %s: %r", Readdir->PATH);
+		return;
+	}
+	(dirs, nil) := readdir->init(Tlssig->DIR, Readdir->NAME|Readdir->COMPACT);
+	for(i := len dirs - 1; i >= 0; i--) {
+		n := dirs[i].name;
+		if(len n <= 4 || n[len n-4:] != ".dis")
+			continue;
+		m := load Tlssig Tlssig->DIR + "/" + n;
+		if(m == nil)
+			continue;
+		e: string;
+		{
+			e = m->init();
+		} exception ex {
+		"*" =>
+			e = "exception " + ex;
+		}
+		if(e != nil)
+			continue;
+		n = n[0:len n-4];
+		sigs = ref Sig(n, m->id(), m->tls13(), named(Tlssig->CNSA, n), m) :: sigs;
+	}
+}
+
+# Is word one of the words of s, which blanks separate?
+named(s, word: string): int
+{
+	for(i := 0; i < len s; i++) {
+		for(j := i; j < len s && s[j] != ' '; j++)
+			;
+		if(s[i:j] == word)
+			return 1;
+		i = j;
+	}
+	return 0;
+}
+
+# The ids offered, in preference: ECDSA by P-256 and by P-384 (common
+# under Let's Encrypt and DigiCert: omitting it is handshake_failure
+# at those sites), RSA-PSS (TLS 1.3's RSA), then RSA PKCS #1 v1.5
+# (TLS 1.2's RSA, and the signatures in a chain, where TLS 1.3 takes
+# it: RFC 8446 4.2.3).  A scheme with another id (TLS 1.2's ecdsa with
+# SHA-512) is taken, if it is there, and not offered.
+SIGORDER := array[] of {
+	ECDSA_SECP256R1_SHA256,
+	ECDSA_SECP384R1_SHA384,
+	RSA_PSS_RSAE_SHA256,
+	RSA_PSS_RSAE_SHA384,
+	RSA_PKCS1_SHA256,
+	RSA_PKCS1_SHA384,
+	RSA_PKCS1_SHA512,
+};
+
+# The schemes with id, in their order: with tls13, those a TLS 1.3
+# CertificateVerify may use (RFC 8446 4.4.3: no PKCS #1 v1.5, and an
+# ECDSA scheme names its curve); with cnsa, CNSA mode's alone.
+sigsfor(id, tls13, cnsa: int): list of ref Sig
+{
+	r, l: list of ref Sig;
+	for(l = sigs; l != nil; l = tl l)
+		if((hd l).id == id && (!tls13 || (hd l).tls13) && (!cnsa || (hd l).cnsa))
+			r = hd l :: r;
+	for(l = nil; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+# Those of SIGORDER that a scheme which is there has, in its order
+sigids(tls13, cnsa: int): list of int
+{
+	r, ids: list of int;
+	for(i := 0; i < len SIGORDER; i++)
+		for(l := sigs; l != nil; l = tl l)
+			if((hd l).id == SIGORDER[i] && (!tls13 || (hd l).tls13) && (!cnsa || (hd l).cnsa)) {
+				r = SIGORDER[i] :: r;
+				break;
+			}
+	for(; r != nil; r = tl r)
+		ids = hd r :: ids;
+	return ids;
+}
+
+# No scheme with id (any, if id is negative) is there to ask
+nosig(id, tls13, cnsa: int): string
+{
+	s := "no signature scheme";
+	if(cnsa)
+		s = "CNSA mode: no signature scheme of the mode's (" + Tlssig->CNSAWHAT + ")";
+	s += " is available";
+	if(id >= 0)
+		s += sys->sprint(" for 0x%04x", id);
+	if(tls13)
+		s += " in TLS 1.3";
+	return s + ": none loaded from " + Tlssig->DIR + nosigwhy;
+}
+
+# A scheme's answers: nil, or why not.  Whatever a scheme does with a
+# peer's bytes, the answer is one of those.
+sigask(p: ref Sig, spki, msg, sig: array of byte): string
+{
+	e: string;
+	{
+		e = p.m->verify(spki, msg, sig);
+	} exception ex {
+	"*" =>
+		e = "exception " + ex;
+	}
+	return e;
+}
+
+keyask(p: ref Sig, spki: array of byte): string
+{
+	e: string;
+	{
+		e = p.m->key(spki);
+	} exception ex {
+	"*" =>
+		e = "exception " + ex;
+	}
+	return e;
+}
+
+# The scheme we sign with by a raw private key: the first of
+# SIGORDER's, of those a TLS 1.3 CertificateVerify may use, that is
+# there and signs with it; nil if there is none.
+signer(key: array of byte): ref Sig
+{
+	for(i := 0; i < len SIGORDER; i++)
+		for(l := sigs; l != nil; l = tl l) {
+			p := hd l;
+			if(p.id != SIGORDER[i] || !p.tls13)
+				continue;
+			ok := 0;
+			{
+				ok = p.m->signs(key);
+			} exception {
+			"*" =>
+				ok = 0;
+			}
+			if(ok)
+				return p;
+		}
+	return nil;
+}
+
+nosigner(whose: string): string
+{
+	return "no signature scheme signs with " + whose + " key: none loaded from " + Tlssig->DIR + nosigwhy;
+}
+
+# The leaf's SubjectPublicKeyInfo, as X509 reads the certificate: the
+# key a scheme is asked about.
+leafspki(certs: list of array of byte): (array of byte, string)
+{
+	if(certs == nil)
+		return (nil, "no certificates");
+	(serr, signed) := x509->Signed.decode(hd certs);
+	if(serr != nil)
+		return (nil, "decode cert: " + serr);
+	(cerr, cert) := x509->Certificate.decode(signed.tobe_signed);
+	if(cerr != nil)
+		return (nil, "decode TBSCert: " + cerr);
+	if(cert.subject_pkinfo == nil || cert.subject_pkinfo.der == nil)
+		return (nil, "no public key");
+	return (cert.subject_pkinfo.der, nil);
+}
+
+# Is sig the signature of msg, under scheme id (a TLS 1.2
+# SignatureAndHashAlgorithm has the same encoding), by the leaf key
+# in certs?  nil if a scheme that is there with the id says so; else
+# why not.  With tls13, the schemes of a TLS 1.3 CertificateVerify
+# alone; with cnsa, CNSA mode's alone.  Fails closed.
+sigverify(certs: list of array of byte, id: int, msg, sig: array of byte, tls13, cnsa: int): string
+{
+	l := sigsfor(id, tls13, cnsa);
+	if(l == nil)
+		return nosig(id, tls13, cnsa);
+	(spki, err) := leafspki(certs);
+	if(err != nil)
+		return err;
+	# Why not, if no scheme says so: by one that takes the key (the
+	# signature is not the key's), else by the first (the key is none
+	# of theirs: in CNSA mode, none of the mode's)
+	first, taken: string;
+	for(c := l; c != nil; c = tl c) {
+		p := hd c;
+		e := sigask(p, spki, msg, sig);
+		if(e == nil)
+			return nil;
+		e = p.name + ": " + e;
+		if(first == nil)
+			first = e;
+		if(taken == nil && (tl l != nil || cnsa) && keyask(p, spki) == nil)
+			taken = e;
+	}
+	if(taken != nil)
+		return taken;
+	if(cnsa)
+		return "CNSA mode: " + first;
+	return first;
+}
+
+# Is the leaf key in certs one that a scheme with id takes?  Asked
+# where the signature is not: a client that verifies nothing
+# (Config.insecure) still holds a server to CNSA mode's scheme and key.
+sigkey(certs: list of array of byte, id, tls13, cnsa: int): string
+{
+	l := sigsfor(id, tls13, cnsa);
+	if(l == nil)
+		return nosig(id, tls13, cnsa);
+	(spki, err) := leafspki(certs);
+	if(err != nil)
+		return err;
+	first: string;
+	for(; l != nil; l = tl l) {
+		e := keyask(hd l, spki);
+		if(e == nil)
+			return nil;
+		if(first == nil)
+			first = (hd l).name + ": " + e;
+	}
+	if(cnsa)
+		return "CNSA mode: " + first;
+	return first;
+}
+
 # how far a server has got through its handshake messages (handshake12, handshake13)
 S12cert, S12kx, S12req: con iota + 1;
 S13ee, S13req, S13cert, S13cv: con iota + 1;
@@ -320,6 +573,7 @@ init(): string
 	randomfd = openrandom();
 
 	loadgroups();
+	loadsigs();
 
 	return nil;
 }
@@ -1072,6 +1326,10 @@ handshake0(cs: ref ConnState, config: ref Config): string
 	groups := clientgroups(cnsa);		# supported_groups, in preference order
 	if(groups == nil)
 		return nogroup();
+	# and the signature schemes that are loaded: a server's signature
+	# is one of theirs, or there is nothing to ask of it
+	if(sigids(0, cnsa) == nil)
+		return "tls: " + nosig(-1, 0, cnsa);
 	shares: list of (int, array of byte);	# key_share entries sent
 	rshares: list of (int, array of byte);
 	for(sl := clientshares(cnsa); sl != nil; sl = tl sl) {
@@ -1667,11 +1925,11 @@ handshake13(cs: ref ConnState, config: ref Config,
 					return verr;
 			} else if(cs.cnsa) {
 				# insecure skips the chain and the signature, not the
-				# mode's key and scheme (cnsaserversig)
+				# mode's scheme and key (sigkey)
 				if(len mdata < 2)
 					return "tls: CertificateVerify too short";
-				if((cerr := cnsaserversig(server_certs, get16(mdata, 0))) != nil)
-					return cerr;
+				if((cerr := sigkey(server_certs, get16(mdata, 0), 1, 1)) != nil)
+					return "tls: CertificateVerify: " + cerr;
 			}
 			got_cv = 1;
 
@@ -1724,10 +1982,15 @@ handshake13(cs: ref ConnState, config: ref Config,
 	# empty we MUST NOT send CertificateVerify (§4.4.3).
 	if(cert_requested) {
 		entry: array of byte;
+		csig: ref Sig;
 		if(config.clientcert != nil && config.clientkey != nil) {
-			if(!certreqsigalg(cert_request, ecscheme(config.clientkey)))
-				return sys->sprint("tls: server does not accept a 0x%04x client signature", ecscheme(config.clientkey));
-			if(cs.cnsa && len config.clientkey != 48)
+			csig = signer(config.clientkey);
+			if(csig == nil)
+				return "tls: " + nosigner("the client's");
+			if(!certreqsigalg(cert_request, csig.id))
+				return sys->sprint("tls: server does not accept a 0x%04x client signature", csig.id);
+			# the mode signs with its own schemes alone
+			if(cs.cnsa && !csig.cnsa)
 				return "tls: CNSA mode: the client's key is not P-384";
 			# CertificateEntry: cert_data<1..2^24-1>, extensions<0..2^16-1>
 			c := config.clientcert;
@@ -1748,7 +2011,7 @@ handshake13(cs: ref ConnState, config: ref Config,
 		if(cerr != nil)
 			return cerr;
 		if(entry != nil) {
-			(cv, cverr) := clientcertverify13(hashcurrent(cs), config.clientkey);
+			(cv, cverr) := certverify13("TLS 1.3, client CertificateVerify", hashcurrent(cs), config.clientkey, csig);
 			if(cverr != nil)
 				return cverr;
 			cerr = sendhsmsg(cs, HT_CERTIFICATE_VERIFY, cv);
@@ -1896,43 +2159,20 @@ buildsupportedgroups(groups: list of int): array of byte
 	return ext;
 }
 
+# signature_algorithms: the ids of the schemes that are there, in
+# SIGORDER's order; in CNSA mode the mode's alone (RFC 9151 5: the
+# server's CertificateVerify by one of them, and its chain's
+# signatures).
 buildsigalgsext(cnsa: int): array of byte
 {
-	# Advertise in preference order:
-	#   ECDSA P-256/SHA-256 and P-384/SHA-384  (EC certificates)
-	#   RSA-PSS SHA-256 and SHA-384            (modern RSA, required for TLS 1.3)
-	#   RSA-PKCS1 SHA-256/SHA-384/SHA-512      (legacy RSA, TLS 1.2 compat)
-	#
-	# P-384 is common for certificates signed by Let's Encrypt and DigiCert
-	# using ECDSA; omitting it causes handshake_failure on those sites.
-	#
-	# In CNSA mode the SHA-384 and SHA-512 ones alone (RFC 9151 5): the
-	# server's CertificateVerify by P-384 or RSA-PSS, its chain's
-	# signatures by those or by PKCS #1 (which TLS 1.3 takes in a
-	# certificate, 4.2.3).
-	algs := array[] of {
-		ECDSA_SECP256R1_SHA256,
-		ECDSA_SECP384R1_SHA384,
-		RSA_PSS_RSAE_SHA256,
-		RSA_PSS_RSAE_SHA384,
-		RSA_PKCS1_SHA256,
-		RSA_PKCS1_SHA384,
-		RSA_PKCS1_SHA512,
-	};
-	if(cnsa)
-		algs = array[] of {
-			ECDSA_SECP384R1_SHA384,
-			RSA_PSS_RSAE_SHA384,
-			RSA_PKCS1_SHA384,
-			RSA_PKCS1_SHA512,
-		};
-	nalgs := len algs;
+	ids := sigids(0, cnsa);
+	nalgs := len ids;
 	ext := array [4 + 2 + nalgs * 2] of byte;
 	put16(ext, 0, EXT_SIGNATURE_ALGORITHMS);
 	put16(ext, 2, 2 + nalgs * 2);
 	put16(ext, 4, nalgs * 2);
-	for(i := 0; i < nalgs; i++)
-		put16(ext, 6 + i*2, algs[i]);
+	for(i := 0; ids != nil; ids = tl ids)
+		put16(ext, 6 + 2 * i++, hd ids);
 	return ext;
 }
 
@@ -2257,7 +2497,7 @@ parseserverkeyexchange(data: array of byte,
 		signed_content[32:] = server_random;
 		signed_content[64:] = data[0:params_len];
 
-		verr := verifyserversig(server_certs, scheme, signed_content, sig, 0);
+		verr := sigverify(server_certs, scheme, signed_content, sig, 0, 0);
 		if(verr != nil)
 			return (0, nil, "tls: ServerKeyExchange: " + verr);
 	}
@@ -2314,7 +2554,7 @@ verifyspkipin(pin: array of byte, leaf: array of byte): string
 
 	# The pinned key must be the key the server's signature is checked
 	# with.  certspki finds the bytes the pin is over; the signature is
-	# checked (verifyserversig) with the key X509 reads from the same
+	# checked (sigverify) with the key X509 reads from the same
 	# certificate.  A certificate the two read differently could pass
 	# the pin on one key and sign with another, so the key bits and
 	# algorithm the pinned bytes hold are matched against X509's.
@@ -2453,27 +2693,10 @@ certreqsigalg(m: array of byte, alg: int): int
 	return 0;
 }
 
-# TLS 1.3 client CertificateVerify (RFC 8446 §4.4.3), signed with the
-# raw private scalar key: P-256's 32 bytes, P-384's 48.
-clientcertverify13(transcript_hash, key: array of byte): (array of byte, string)
-{
-	if(len key != 32 && len key != 48)
-		return (nil, "tls: client key is not a P-256 or P-384 private key");
-	return certverify13("TLS 1.3, client CertificateVerify", transcript_hash, key);
-}
-
-# The signature scheme of an ECDSA private scalar, by its length
-ecscheme(key: array of byte): int
-{
-	if(len key == 48)
-		return ECDSA_SECP384R1_SHA384;
-	return ECDSA_SECP256R1_SHA256;
-}
-
-# A CertificateVerify's body (RFC 8446 §4.4.3): ecdsa_secp256r1_sha256
-# (a 32-byte key) or ecdsa_secp384r1_sha384 (48) over 64 spaces, the
-# context string, a zero byte and the transcript hash.
-certverify13(context_str: string, transcript_hash, key: array of byte): (array of byte, string)
+# A CertificateVerify's body (RFC 8446 §4.4.3): scheme p's signature,
+# with the raw private key, over 64 spaces, the context string, a
+# zero byte and the transcript hash.
+certverify13(context_str: string, transcript_hash, key: array of byte, p: ref Sig): (array of byte, string)
 {
 	content := array [64 + len context_str + 1 + len transcript_hash] of byte;
 	for(i := 0; i < 64; i++)
@@ -2482,72 +2705,26 @@ certverify13(context_str: string, transcript_hash, key: array of byte): (array o
 	content[64 + len context_str] = byte 0;
 	content[64 + len context_str + 1:] = transcript_hash;
 
-	(raw, n) := ecsign(key, content);
-	if(raw == nil)
+	sig := signwith(p, key, content);
+	if(sig == nil)
 		return (nil, "tls: CertificateVerify signature failed");
-	sig := ecdsadersig(raw[0:n], raw[n:2*n]);
 	cv := array [4 + len sig] of byte;
-	put16(cv, 0, ecscheme(key));
+	put16(cv, 0, p.id);
 	put16(cv, 2, len sig);
 	cv[4:] = sig;
 	return (cv, nil);
 }
 
-# An ECDSA signature of msg by a raw private scalar: P-256 over SHA-256
-# (32 bytes), P-384 over SHA-384 (48).  (r || s, the length of each),
-# or (nil, 0).
-ecsign(key, msg: array of byte): (array of byte, int)
+signwith(p: ref Sig, key, msg: array of byte): array of byte
 {
-	raw: array of byte;
-	n := len key;
+	sig: array of byte;
 	{
-		case n {
-		32 =>
-			digest := array [Keyring->SHA256dlen] of byte;
-			keyring->sha256(msg, len msg, digest, nil);
-			raw = keyring->p256_ecdsa_sign(key, digest);
-		48 =>
-			digest := array [Keyring->SHA384dlen] of byte;
-			keyring->sha384(msg, len msg, digest, nil);
-			raw = keyring->p384_ecdsa_sign(key, digest);
-		}
+		sig = p.m->sign(key, msg);
 	} exception {
-	* =>
-		raw = nil;
+	"*" =>
+		sig = nil;
 	}
-	if(raw == nil || len raw != 2*n)
-		return (nil, 0);
-	return (raw, n);
-}
-
-# Ecdsa-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER }, from raw r and s.
-ecdsadersig(r, s: array of byte): array of byte
-{
-	ri := derposint(r);
-	si := derposint(s);
-	seq := array [2 + len ri + len si] of byte;	# at most 70 bytes: short form
-	seq[0] = byte 16r30;
-	seq[1] = byte (len ri + len si);
-	seq[2:] = ri;
-	seq[2 + len ri:] = si;
-	return seq;
-}
-
-# A minimal DER INTEGER for the unsigned big-endian b.
-derposint(b: array of byte): array of byte
-{
-	i := 0;
-	while(i < len b - 1 && b[i] == byte 0)
-		i++;
-	pad := 0;
-	if(int b[i] & 16r80)
-		pad = 1;
-	n := len b - i + pad;
-	e := array [2 + n] of {* => byte 0};
-	e[0] = byte 16r02;
-	e[1] = byte n;
-	e[2 + pad:] = b[i:];
-	return e;
+	return sig;
 }
 
 # Verify that hostname matches the leaf certificate's CN or SAN dNSName entries.
@@ -2793,9 +2970,7 @@ verifycertverify_hash(cs: ref ConnState, data: array of byte, certs: list of arr
 
 	if(certs == nil)
 		return "tls: CertificateVerify without a server Certificate";
-	if(cs.cnsa && (cerr := cnsaserversig(certs, sig_alg)) != nil)
-		return cerr;
-	verr := verifyserversig(certs, sig_alg, content, sig, 1);
+	verr := sigverify(certs, sig_alg, content, sig, 1, cs.cnsa);
 	if(verr != nil)
 		# When this fails on a network where openssl s_client succeeds,
 		# the most likely cause is a TLS-intercepting middlebox presenting
@@ -2804,276 +2979,6 @@ verifycertverify_hash(cs: ref ConnState, data: array of byte, certs: list of arr
 	return nil;
 }
 
-# Verify a server signature over msg with the leaf key in certs, for TLS
-# SignatureScheme scheme (a TLS 1.2 SignatureAndHashAlgorithm has the same
-# encoding). Returns nil if valid. Fails closed on anything unsupported.
-# In TLS 1.3 (RFC 8446 §4.4.3) RSA PKCS#1 v1.5 is not allowed and an
-# ECDSA scheme names its curve; in TLS 1.2 it names only the hash.
-verifyserversig(certs: list of array of byte, scheme: int, msg, sig: array of byte, tls13: int): string
-{
-	hashlen := 0;
-	case scheme >> 8 {
-	16r04 =>	hashlen = Keyring->SHA256dlen;
-	16r05 =>	hashlen = Keyring->SHA384dlen;
-	16r06 =>	hashlen = Keyring->SHA512dlen;
-	}
-	case scheme {
-	RSA_PKCS1_SHA256 or RSA_PKCS1_SHA384 or RSA_PKCS1_SHA512 =>
-		if(tls13)
-			return "RSA PKCS#1 v1.5 is not allowed in TLS 1.3";
-		(rsakey, kerr) := extractrsakey(certs);
-		if(kerr != nil)
-			return kerr;
-		di := catbytes(digestinfoprefix(hashlen), hashbytes(msg, hashlen));
-		if(!pkcs1v15_verify(sig, rsakey, di))
-			return "RSA signature verification failed";
-	RSA_PSS_RSAE_SHA256 or RSA_PSS_RSAE_SHA384 =>
-		if(scheme == RSA_PSS_RSAE_SHA256)
-			hashlen = Keyring->SHA256dlen;
-		else
-			hashlen = Keyring->SHA384dlen;
-		(rsakey, kerr) := extractrsakey(certs);
-		if(kerr != nil)
-			return kerr;
-		perr := rsapss_verify(hashbytes(msg, hashlen), sig, rsakey);
-		if(perr != nil)
-			return perr;
-	ECDSA_SECP256R1_SHA256 or ECDSA_SECP384R1_SHA384 or ECDSA_SHA512 =>
-		(pt, perr) := extractecpointbytes(certs);
-		if(pt == nil)
-			return perr;
-		digest := hashbytes(msg, hashlen);
-		case len pt {
-		65 =>
-			if(tls13 && scheme != ECDSA_SECP256R1_SHA256)
-				return "ECDSA scheme does not match the P-256 key";
-			ecpt := keyring->p256_make_point(pt);
-			raw := parse_ecdsa_der_sig_n(sig, 32);
-			if(ecpt == nil || raw == nil)
-				return "invalid ECDSA P-256 key or signature";
-			if(!keyring->p256_ecdsa_verify(ecpt, digest, raw))
-				return "ECDSA-P256 verification failed";
-		97 =>
-			if(tls13 && scheme != ECDSA_SECP384R1_SHA384)
-				return "ECDSA scheme does not match the P-384 key";
-			raw := parse_ecdsa_der_sig_n(sig, 48);
-			if(raw == nil)
-				return "invalid ECDSA P-384 signature";
-			if(!keyring->p384_ecdsa_verify(pt, digest, raw))
-				return "ECDSA-P384 verification failed";
-		* =>
-			return "unsupported EC key size";
-		}
-	* =>
-		return sys->sprint("unsupported signature scheme 0x%04x", scheme);
-	}
-	return nil;
-}
-
-# CNSA mode's CertificateVerify: P-384 with SHA-384, or RSA-PSS with
-# SHA-384 by a key of 3072 bits or more (RFC 9151 5).  Asked whatever
-# else is skipped: a pinned key or an insecure config still has the
-# mode's key and signature.
-cnsaserversig(certs: list of array of byte, scheme: int): string
-{
-	case scheme {
-	ECDSA_SECP384R1_SHA384 =>
-		(pt, perr) := extractecpointbytes(certs);
-		if(pt == nil)
-			return "tls: CNSA mode: " + perr;
-		if(len pt != P384_POINTLEN)
-			return "tls: CNSA mode: the server's key is not on P-384";
-	RSA_PSS_RSAE_SHA384 =>
-		(k, kerr) := extractrsakey(certs);
-		if(k == nil)
-			return kerr;
-		if(k.modulus.bits() < 3072)
-			return "tls: CNSA mode: the server's RSA key is under 3072 bits";
-	* =>
-		return sys->sprint("tls: CNSA mode: the server signed with scheme 0x%04x, not P-384 or RSA-PSS with SHA-384", scheme);
-	}
-	return nil;
-}
-
-ECDSA_SHA512:	con 16r0603;	# TLS 1.2: ecdsa with SHA-512 (any curve); TLS 1.3: P-521, rejected by key size
-
-hashbytes(msg: array of byte, hashlen: int): array of byte
-{
-	d := array [hashlen] of byte;
-	case hashlen {
-	Keyring->SHA384dlen =>	keyring->sha384(msg, len msg, d, nil);
-	Keyring->SHA512dlen =>	keyring->sha512(msg, len msg, d, nil);
-	* =>	keyring->sha256(msg, len msg, d, nil);
-	}
-	return d;
-}
-
-# DER DigestInfo prefixes for SHA-256/384/512 (RFC 8017 §9.2 note 1)
-digestinfoprefix(hashlen: int): array of byte
-{
-	h := byte 16r01;
-	l := byte 16r31;
-	case hashlen {
-	Keyring->SHA384dlen =>	h = byte 16r02; l = byte 16r41;
-	Keyring->SHA512dlen =>	h = byte 16r03; l = byte 16r51;
-	}
-	return array [] of {
-		byte 16r30, l, byte 16r30, byte 16r0d, byte 16r06, byte 16r09,
-		byte 16r60, byte 16r86, byte 16r48, byte 16r01, byte 16r65, byte 16r03,
-		byte 16r04, byte 16r02, h, byte 16r05, byte 16r00,
-		byte 16r04, byte hashlen };
-}
-
-# EMSA-PKCS1-v1_5 verification (RFC 8017 §8.2.2): rebuild the whole encoded
-# message 00 01 FF..FF 00 DigestInfo and compare exactly.
-pkcs1v15_verify(sig: array of byte, key: ref RSAKey, digestinfo: array of byte): int
-{
-	k := key.modlen;
-	if(len sig != k || len digestinfo > k - 11)
-		return 0;
-	x := IPint.bebytestoip(sig);
-	if(x.cmp(key.modulus) >= 0)
-		return 0;
-	yb := x.expmod(key.exponent, key.modulus).iptobebytes();
-	if(len yb > k)
-		return 0;
-	em := array [k] of {* => byte 0};
-	em[k - len yb:] = yb;
-	if(em[0] != byte 0 || em[1] != byte 1)
-		return 0;
-	pad := k - 3 - len digestinfo;
-	for(i := 2; i < 2 + pad; i++)
-		if(em[i] != byte 16rFF)
-			return 0;
-	if(em[2 + pad] != byte 0)
-		return 0;
-	return bytescmp(em[3 + pad:], digestinfo);
-}
-
-# MGF1 (RFC 8017 §B.2.1) with SHA-256 or SHA-384
-mgf1(seed: array of byte, masklen, hashlen: int): array of byte
-{
-	mask := array [masklen] of byte;
-	off := 0;
-	for(c := 0; off < masklen; c++) {
-		in := array [len seed + 4] of byte;
-		in[0:] = seed;
-		in[len seed] = byte (c >> 24);
-		in[len seed + 1] = byte (c >> 16);
-		in[len seed + 2] = byte (c >> 8);
-		in[len seed + 3] = byte c;
-		d := hashbytes(in, hashlen);
-		n := len d;
-		if(off + n > masklen)
-			n = masklen - off;
-		mask[off:] = d[0:n];
-		off += n;
-	}
-	return mask;
-}
-
-# RSA-PSS verification (PKCS#1 v2.1, EMSA-PSS; SHA-256 or SHA-384 by
-# the length of msghash, MGF1 with the same hash, salt length = hash length
-# as TLS requires). RFC 8017 §8.1.2 + §9.1.2
-rsapss_verify(msghash, sig: array of byte, rsakey: ref RSAKey): string
-{
-	hashlen := len msghash;
-	if(hashlen != Keyring->SHA256dlen && hashlen != Keyring->SHA384dlen)
-		return "PSS: unsupported hash";
-	saltlen := hashlen;
-	if(len sig != rsakey.modlen)
-		return "PSS: bad signature length";
-	# RFC 8017 5.2.2: the signature is a number below the modulus (and
-	# the modulus one that can be divided by: x509 refuses a key
-	# whose modulus is not a modulus, but the arithmetic is here)
-	if(rsakey.modulus == nil || rsakey.exponent == nil || rsakey.modulus.bits() < 2 ||
-	   IPint.bebytestoip(sig).cmp(rsakey.modulus) >= 0)
-		return "PSS: signature representative out of range";
-
-	# Step 1: raw RSA public-key operation (modular exponentiation).
-	# The block is not PKCS#1 v1.5's: no padding to strip.
-	# RFC 8017 §8.1.2 step 2.
-	em: array of byte;
-	{
-		x := IPint.bebytestoip(sig);
-		y := x.expmod(rsakey.exponent, rsakey.modulus);
-		ybytes := y.iptobebytes();
-		k := rsakey.modlen;
-		ylen := len ybytes;
-		if(ylen < k) {
-			em = array[k] of {* => byte 0};
-			em[k-ylen:] = ybytes[0:];
-		} else
-			em = ybytes;
-	}
-
-	embits := rsakey.modlen * 8 - 1;
-	emlen := (embits + 7) / 8;
-
-	# Pad EM to emLen if needed
-	if(len em < emlen) {
-		padded := array [emlen] of {* => byte 0};
-		padded[emlen - len em:] = em;
-		em = padded;
-	} else if(len em > emlen) {
-		em = em[len em - emlen:];
-	}
-
-	# Step 3: check rightmost byte is 0xBC
-	if(int em[emlen - 1] != 16rBC)
-		return "PSS: invalid trailer";
-
-	# Step 4: separate maskedDB and H
-	dblen := emlen - hashlen - 1;
-	if(dblen <= saltlen)
-		return "PSS: encoded message too short";
-	maskeddb := em[0:dblen];
-	h := em[dblen:dblen + hashlen];
-
-	# Step 5: check top bits are zero
-	topbits := 8 * emlen - embits;
-	if(topbits > 0 && (int maskeddb[0] & (16rFF << (8 - topbits))) != 0)
-		return "PSS: non-zero top bits";
-
-	# Step 6: MGF1 to unmask DB
-	dbmask := mgf1(h, dblen, hashlen);
-
-	# Step 7: DB = maskedDB XOR dbMask
-	db := array [dblen] of byte;
-	for(i := 0; i < dblen; i++)
-		db[i] = maskeddb[i] ^ dbmask[i];
-
-	# Step 8: clear top bits
-	if(topbits > 0)
-		db[0] &= byte (16rFF >> topbits);
-
-	# Step 9: check padding (zeros followed by 0x01)
-	pslen := dblen - saltlen - 1;
-	for(j := 0; j < pslen; j++)
-		if(int db[j] != 0)
-			return "PSS: non-zero padding";
-	if(int db[pslen] != 1)
-		return "PSS: missing 0x01 separator";
-
-	# Step 10: extract salt
-	salt := db[dblen - saltlen:];
-
-	# Step 11: compute M' = 0x00..00 (8 bytes) || mHash || salt
-	mprime := array [8 + hashlen + saltlen] of byte;
-	for(j = 0; j < 8; j++)
-		mprime[j] = byte 0;
-	mprime[8:] = msghash;
-	mprime[8 + hashlen:] = salt;
-
-	# Step 12: H' = Hash(M')
-	hprime := hashbytes(mprime, hashlen);
-
-	# Step 13: compare H and H'
-	if(!bytescmp(h, hprime))
-		return "PSS: hash mismatch";
-
-	return nil;
-}
 
 verifyfinished13(cs: ref ConnState, data: array of byte, traffic_secret: array of byte): string
 {
@@ -3097,7 +3002,7 @@ verifyfinished13_hash(cs: ref ConnState, data: array of byte, traffic_secret: ar
 }
 
 # ================================================================
-# RSA Public Key Extraction
+# RSA Public Key Extraction, for TLS 1.2's RSA key exchange
 # ================================================================
 
 extractrsakey(certs: list of array of byte): (ref RSAKey, string)
@@ -3136,105 +3041,6 @@ extractrsakey(certs: list of array of byte): (ref RSAKey, string)
 	* =>
 		return (nil, "tls: not an RSA public key");
 	}
-}
-
-# Extract raw EC public key bytes from leaf certificate (for P-384 and other curves)
-extractecpointbytes(certs: list of array of byte): (array of byte, string)
-{
-	if(certs == nil)
-		return (nil, "no certs");
-	leaf := hd certs;
-
-	(serr, signed) := x509->Signed.decode(leaf);
-	if(serr != nil)
-		return (nil, "decode cert: " + serr);
-	(cerr, cert) := x509->Certificate.decode(signed.tobe_signed);
-	if(cerr != nil)
-		return (nil, "decode TBSCert: " + cerr);
-	(pkerr, _, pk) := cert.subject_pkinfo.getPublicKey();
-	if(pkerr != nil)
-		return (nil, "getPublicKey: " + pkerr);
-	if(pk == nil)
-		return (nil, "no public key");
-
-	pick epk := pk {
-	EC =>
-		return (epk.point, nil);
-	* =>
-		return (nil, "not an EC key");
-	}
-}
-
-# Extract EC public key (ECpoint) from leaf certificate
-extractecpoint(certs: list of array of byte): (ref Keyring->ECpoint, string)
-{
-	if(certs == nil)
-		return (nil, "no certs");
-	leaf := hd certs;
-
-	(serr, signed) := x509->Signed.decode(leaf);
-	if(serr != nil)
-		return (nil, "decode cert: " + serr);
-	(cerr, cert) := x509->Certificate.decode(signed.tobe_signed);
-	if(cerr != nil)
-		return (nil, "decode TBSCert: " + cerr);
-	(pkerr, _, pk) := cert.subject_pkinfo.getPublicKey();
-	if(pkerr != nil)
-		return (nil, "getPublicKey: " + pkerr);
-	if(pk == nil)
-		return (nil, "no public key");
-
-	pick epk := pk {
-	EC =>
-		pt := keyring->p256_make_point(epk.point);
-		if(pt == nil)
-			return (nil, "make_point failed");
-		return (pt, nil);
-	* =>
-		return (nil, "not an EC key");
-	}
-}
-
-# Parse DER-encoded ECDSA signature into raw r||s bytes.
-# coordlen is the byte length of each scalar: 32 for P-256, 48 for P-384.
-# Returns array of 2*coordlen bytes with r and s right-justified, or nil on error.
-# TLS CertificateVerify provides raw DER (no BIT STRING unused-bits byte).
-# DER and only that, as X509's reader of a certificate's signature: two
-# positive INTEGERs in the fewest bytes (asn1 refuses any other
-# length or padding) and nothing after them.
-parse_ecdsa_der_sig_n(sig: array of byte, coordlen: int): array of byte
-{
-	(err, e) := asn1->decode(sig);
-	if(err != nil || e == nil)
-		return nil;
-	(ok, el) := e.is_seq();
-	if(!ok || len el != 2)
-		return nil;
-	rawsig := array [2 * coordlen] of {* => byte 0};
-	for(k := 0; k < 2; k++) {
-		b: array of byte;
-		(ok, b) = (hd el).is_bigint();
-		el = tl el;
-		if(!ok || len b == 0 || (int b[0] & 16r80))
-			return nil;	# not a positive INTEGER
-		if(b[0] == byte 0)
-			b = b[1:];
-		if(len b > coordlen)
-			return nil;
-		rawsig[(k+1)*coordlen - len b:] = b;
-	}
-	return rawsig;
-}
-
-# Convenience wrappers
-parse_ecdsa_der_sig(sig: array of byte): array of byte
-{
-	return parse_ecdsa_der_sig_n(sig, 32);	# P-256: 32-byte scalars
-}
-
-parse_ecdsa_der_sig_p384(sig: array of byte): array of byte
-{
-	return parse_ecdsa_der_sig_n(sig, 48);	# P-384: 48-byte scalars
 }
 
 # ================================================================
@@ -3789,13 +3595,17 @@ serversuite(s: int, cnsa: int): int
 
 server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
 {
-	if(config == nil || config.certs == nil || (len config.key != 32 && len config.key != 48))
+	if(config == nil || config.certs == nil || config.key == nil)
 		return (nil, "tls: server has no certificate or key");
+	sig := signer(config.key);
+	if(sig == nil)
+		return (nil, "tls: " + nosigner("the server's"));
 	cs := ref ConnState;
 	cs.fd = fd;
 	cs.isserver = 1;
 	cs.cnsa = cnsapolicy();
-	if(cs.cnsa && len config.key != 48)
+	# the mode signs with its own schemes alone
+	if(cs.cnsa && !sig.cnsa)
 		return (nil, "tls: CNSA mode: the server's key is not P-384");
 	if(servergroups(cs.cnsa) == nil)
 		return (nil, nogroup());
@@ -3809,7 +3619,7 @@ server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
 	err: string;
 	alert := 0;
 	{
-		(alert, alpn, err) = server0(cs, config);
+		(alert, alpn, err) = server0(cs, config, sig);
 	} exception e {
 	"tls:*" =>
 		(alert, err) = (ALERT_INTERNAL_ERROR, e);
@@ -3851,7 +3661,7 @@ server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
 }
 
 # The handshake: (alert to send or 0, ALPN protocol, error or nil)
-server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
+server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string, string)
 {
 	(mtype, ch, err) := readhsmsg(cs);
 	if(err != nil)
@@ -3879,7 +3689,7 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 		return (ALERT_HANDSHAKE_FAILURE, nil, "tls: no cipher suite in common");
 	if(!h.hassigalgs)
 		return (ALERT_MISSING_EXTENSION, nil, "tls: no signature_algorithms");
-	myscheme := ecscheme(config.key);
+	myscheme := sig.id;
 	if(!member(h.sigalgs, myscheme))
 		return (ALERT_HANDSHAKE_FAILURE, nil, sys->sprint("tls: client does not take signature scheme 0x%04x", myscheme));
 	if(!h.haskeyshare)
@@ -4026,7 +3836,7 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 	if((err = sendhsmsg(cs, HT_CERTIFICATE, cm)) != nil)
 		return (0, nil, err);
 
-	(cv, cverr) := certverify13("TLS 1.3, server CertificateVerify", hashcurrent(cs), config.key);
+	(cv, cverr) := certverify13("TLS 1.3, server CertificateVerify", hashcurrent(cs), config.key, sig);
 	if(cverr != nil)
 		return (ALERT_INTERNAL_ERROR, nil, cverr);
 	if((err = sendhsmsg(cs, HT_CERTIFICATE_VERIFY, cv)) != nil)
@@ -4322,39 +4132,26 @@ checkserver(config: ref ServerConfig): string
 {
 	if(config == nil || config.certs == nil)
 		return "no certificate";
-	if(len config.key != 32 && len config.key != 48)
-		return "the key is not a P-256 or P-384 private key";
-	if(cnsapolicy() && len config.key != 48)
+	p := signer(config.key);
+	if(p == nil)
+		return nosigner("the");
+	if(cnsapolicy() && !p.cnsa)
 		return "CNSA mode: the key is not a P-384 private key";
 	for(c := config.certs; c != nil; c = tl c) {
 		(serr, nil) := x509->Signed.decode(hd c);
 		if(serr != nil)
 			return "a certificate does not parse: " + serr;
 	}
-	(pt, perr) := extractecpointbytes(config.certs);
-	if(pt == nil)
-		return "the certificate's key is not an EC key (" + perr + ")";
-	want := 65;
-	if(len config.key == 48)
-		want = P384_POINTLEN;
-	if(len pt != want)
-		return "the certificate's key is not on the key's curve";
+	(spki, perr) := leafspki(config.certs);
+	if(perr != nil)
+		return "the certificate's key cannot be read (" + perr + ")";
+	if((kerr := keyask(p, spki)) != nil)
+		return "the certificate's key is not one the key's scheme takes (" + p.name + ": " + kerr + ")";
 	msg := array of byte "InferNode TLS: does this key match its certificate?";
-	(sig, n) := ecsign(config.key, msg);
+	sig := signwith(p, config.key, msg);
 	if(sig == nil)
 		return "the key does not sign";
-	ok := 0;
-	if(n == 32) {
-		digest := array[Keyring->SHA256dlen] of byte;
-		keyring->sha256(msg, len msg, digest, nil);
-		ept := keyring->p256_make_point(pt);
-		ok = ept != nil && keyring->p256_ecdsa_verify(ept, digest, sig) == 1;
-	} else {
-		digest := array[Keyring->SHA384dlen] of byte;
-		keyring->sha384(msg, len msg, digest, nil);
-		ok = keyring->p384_ecdsa_verify(pt, digest, sig) == 1;
-	}
-	if(!ok)
+	if(sigask(p, spki, msg, sig) != nil)
 		return "the key is not the certificate's";
 	return nil;
 }
@@ -4559,20 +4356,16 @@ fastsuites(): list of int
 # Client certificates (server side)
 # ================================================================
 
-# The schemes a client's CertificateVerify may use: what
-# verifyserversig takes under TLS 1.3
-CLIENTSCHEMES := array[] of {ECDSA_SECP256R1_SHA256, ECDSA_SECP384R1_SHA384, RSA_PSS_RSAE_SHA256, RSA_PSS_RSAE_SHA384};
-CNSACLIENTSCHEMES := array[] of {ECDSA_SECP384R1_SHA384, RSA_PSS_RSAE_SHA384};
-
+# The schemes a client's CertificateVerify may use: the ids of those
+# that are there for a TLS 1.3 CertificateVerify (sigids), in CNSA
+# mode the mode's alone
 certrequest(roots: list of array of byte, cnsa: int): array of byte
 {
-	schemes := CLIENTSCHEMES;
-	if(cnsa)
-		schemes = CNSACLIENTSCHEMES;
+	schemes := sigids(1, cnsa);
 	sa := array[2 + 2 * len schemes] of byte;
 	put16(sa, 0, 2 * len schemes);
-	for(i := 0; i < len schemes; i++)
-		put16(sa, 2 + 2 * i, schemes[i]);
+	for(i := 0; schemes != nil; schemes = tl schemes)
+		put16(sa, 2 + 2 * i++, hd schemes);
 	dns: array of byte;
 	for(r := roots; r != nil; r = tl r) {
 		dn := certsubject(hd r);
@@ -4680,20 +4473,14 @@ verifyclientcv(data: array of byte, certs: list of array of byte, transcript_has
 	slen := get16(data, 2);
 	if(4 + slen != len data)
 		return "tls: client CertificateVerify malformed";
-	ok := 0;
-	for(i := 0; i < len CLIENTSCHEMES; i++)
-		if(CLIENTSCHEMES[i] == scheme)
-			ok = 1;
-	if(!ok)
+	if(!member(sigids(1, 0), scheme))
 		return sys->sprint("tls: client CertificateVerify by scheme 0x%04x, not asked for", scheme);
-	if(cnsa && (cerr := cnsaserversig(certs, scheme)) != nil)
-		return cerr;
 	ctx := "TLS 1.3, client CertificateVerify";
 	content := array[64 + len ctx + 1 + len transcript_hash] of {* => byte 16r20};
 	content[64:] = array of byte ctx;
 	content[64 + len ctx] = byte 0;
 	content[64 + len ctx + 1:] = transcript_hash;
-	err := verifyserversig(certs, scheme, content, data[4:], 1);
+	err := sigverify(certs, scheme, content, data[4:], 1, cnsa);
 	if(err != nil)
 		return "tls: client CertificateVerify does not verify: " + err;
 	return nil;

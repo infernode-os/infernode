@@ -27,7 +27,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
@@ -164,10 +164,20 @@
                 android:value="emu" />
         </activity>
 
+        <!--
+          InferNode serving while the phone is locked (InfernodeService):
+          the Activity starts it with the emulator, and a locked phone
+          keeps its network. The subtype is what the Play Console's
+          special-use declaration asks for.
+        -->
         <service
             android:name=".InfernodeService"
-            android:foregroundServiceType="dataSync"
-            android:exported="false" />
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="InferNode is a node of a distributed operating system: while it runs, other machines the user has authorised use this phone's resources over the network (its camera, location and clock, its cellular connection, its files), and those sessions must continue while the screen is locked." />
+        </service>
 
         <!--
           INFR-182 SMS-receive slice. SMS_RECEIVED is one of the

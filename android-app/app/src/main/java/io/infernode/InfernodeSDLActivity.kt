@@ -109,6 +109,12 @@ class InfernodeSDLActivity : SDLActivity() {
         return args.toTypedArray()
     }
 
+    override fun onDestroy() {
+        if (isFinishing)
+            InfernodeService.stop(this)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The asset tree must exist before SDLActivity.onCreate calls
         // SDL_main (emu's argv references it). InfernodeSplashActivity
@@ -130,6 +136,8 @@ class InfernodeSDLActivity : SDLActivity() {
         InfernodeSensorBridge.attach(this)
         InfernodeVideoBridge.attach(this)
         super.onCreate(savedInstanceState)
+        // Serving on while the phone is locked: InfernodeService.
+        InfernodeService.start(this)
 
         // Runtime permissions (mic, call, SMS) must be requested *after*
         // super.onCreate() and in a single batched call. Two faults bit
@@ -244,7 +252,9 @@ class InfernodeSDLActivity : SDLActivity() {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.CAMERA,
-        )
+        ) + (if (Build.VERSION.SDK_INT >= 33)
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS)    // InfernodeService's notice
+            else emptyArray())
         val missing = wanted.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }

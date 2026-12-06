@@ -23,14 +23,26 @@ CNSA 2.0.
 You need an account in the 9front machine's authentication domain, and the
 domain's auth server must be reachable on port 567 (the ticket service).
 
+Run `rcpu` or `rimport`. With no key for the domain in factotum, they ask, as
+9front's factotum does at the terminal:
+
+```
+!Adding key: dom=9front proto=dp9ik
+user[glenda]: glenda
+password:
+!
+```
+
+The auth server is the domain's in ndb (`authdom=9front auth=authhost` in
+`/lib/ndb/local`), or `$auth`, or else the cpu server itself, as drawterm
+assumes. A password that does not work is not kept: the next try asks again.
+To put the key in beforehand, or name its auth server:
+
 ```sh
-auth/factotum        # if it is not already running
 echo 'key proto=dp9ik dom=9front user=glenda !password=yourpassword auth=tcp!authhost!567' > /mnt/factotum/ctl
 ```
 
-`auth=` names the auth server. Without it, factotum asks ndb for the domain
-(`authdom=9front auth=authhost` in `/lib/ndb/local`). To keep the key, save it
-to secstore as you would any other.
+To keep the key, save it to secstore as you would any other.
 
 Then:
 
@@ -125,8 +137,10 @@ answers (`tests/drawwarp_test.b`).
   program that watches keys held (a game) sees each as a tap.
 - **`wctl` and `wsys`.** A 9front program cannot move or resize its window, or
   make another here (rio inside the window makes its own).
-- **Interrupts.** No note is sent to the far end, so `DEL` does not reach the
-  remote command.
+- **DEL outside the window.** DEL in rcpu's window is an interrupt there, as
+  rio sends one. A text session is stopped as any InferNode command is (DEL in
+  a Xenith window kills it, or `kill`), and the far end's command then ends:
+  InferNode has no interrupt note to pass on.
 - **`-p` (aan).** No session survives a dropped connection.
 - **9front's other services.** `import` and `cpu` on port 17007 and Tauth on
   plain 9P speak p9sk1 or p9any over a 9P connection; only rcpu's form is
@@ -169,7 +183,16 @@ and set the user's password again with `auth/changeuser`.
   server and auth server: the session secret agrees, plus each refusal.
 - `tests/host/dp9ik_live_test.sh` runs everything against 9front itself
   under QEMU (opt-in: `NINEFRONT=1`). It fetches the release by SHA-256 and
-  provisions it as a cpu and auth server (`tests/host/dp9ik/nine.py`).
+  provisions it as a cpu and auth server (`tests/host/dp9ik/nine.py`). Its
+  text half covers `rimport`, `rcpu`, the password prompt and stopping a
+  session; its graphical half (the SDL emulator, under `wm/wm`,
+  `tests/rcpu/drive.sh`) covers the window, keys, the pointer, DEL, `colors`,
+  `rio` and acme in this machine's font, checked by pixel.
+- `tests/drawwarp_test.b` checks the draw device's `w` message against 37
+  warps 9front's own libmemdraw made; `tests/host/drawwarp_fuzz_test.sh` grinds
+  the warp under ASan and UBSan (in CI); `tests/drawscope_test.b` checks what
+  a client in a session's scope can reach.
+- What rcpu lends, and why no more: `REMOTE-SESSIONS-THREAT-MODEL.md`.
 
 A login costs about a tenth of a second of curve arithmetic, under the JIT or
 the interpreter alike, since the arithmetic is IPint's C. `rimport` mounts in

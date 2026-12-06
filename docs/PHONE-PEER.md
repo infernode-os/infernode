@@ -643,7 +643,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | | | |
-| 3 lock: session ended in | not ended (7 min watched) | 6.6 s | a mount of the Pi 4, watched from the Pi |
+| 3 lock: session ended in | not ended (7 min watched) | 6.6 s; with InfernodeService (#1363) not ended, and it serves on | a mount of the Pi 4, watched from the Pi |
 | 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
 | 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
@@ -774,10 +774,22 @@ locked:
   for the connection, so the board keeps the session until the phone
   goes away (then TCP's keepalive ends it, in about 12 minutes).
 
-The plan's "the session should end within seconds" holds on Android by
-the system's policy and not on iOS. Ending a phone's sessions when it
-is locked would be the app's to do (iOS and SDL say when it goes to the
-background), on both, rather than left to each system.
+A phone running InferNode is a node others use, so it should go on
+serving when it is locked, as a background service does, not end its
+sessions. On Android the app now runs a foreground service with the
+emulator (`InfernodeService`, #1363: type specialUse, with location and
+camera when those are granted; its notification says InferNode is
+running). Locked with it, a Galaxy kept its session on the Pi (watched
+5 minutes) and served on: a file read from the Mac at 1, 2, 3 and 5
+minutes, fresh position fixes from `#o` at 1 and 3 minutes (none before
+location was among the service's types: a background app gets no
+location), and its camera at 30 frames a second.
+
+iOS has no such service: it suspends the app within seconds of a lock.
+Its connections look alive (the kernel answers for them) but nothing
+behind them runs. The one exception that fits is location: an app
+delivering location in the background keeps running, which would keep
+demo 4 serving; the uplink and the camera need the iPhone unlocked.
 
 ## Sensors to confirm on each phone
 

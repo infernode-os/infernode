@@ -43,7 +43,14 @@
 #include <whisper.h>
 #endif
 #ifdef HAVE_FLITE
+/*
+ * Where up is a macro (emu.h on Android: getup()), it is put aside for
+ * flite's headers, which have a field of that name (cst_rateconv.up).
+ */
+#pragma push_macro("up")
+#undef up
 #include <flite/flite.h>
+#pragma pop_macro("up")
 extern cst_voice *register_cmu_us_slt(const char *voxdir);
 extern cst_voice *register_cmu_us_rms(const char *voxdir);
 extern cst_voice *register_cmu_us_awb(const char *voxdir);

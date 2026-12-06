@@ -142,4 +142,15 @@ if [ "$gone" -ge 2 ] && grep -q 'e->nproc = 2;' os/port/devether.c && grep -q 'e
 then ok "devether's bind waits for the last reader and writer to go"
 else no "devether's bind can start a data path beside an old writer still sending from the buffer it frees"; fi
 
+# A window on the visible screen freed (memldelete) is flushed at once: a
+# client that had it by name (wm/osk, from wm/wm) frees it with no visible
+# flush after, and the area under it waited on the screen for whatever
+# flushed next (a phone kept the keyboard's keys after it was hidden, the
+# screen's memory already the background).  scap reads that memory, so no
+# test drawing through SDL's dummy driver can see it.
+fd=$(sed -n '/^drawfreedimage(DImage/,/^}/p' port/devdraw.c | grep -v '^[[:space:]]*\*\|/\*')
+if echo "$fd" | grep -A3 'drawfreedscreen(ds);' | grep -q 'drawflush();'
+then ok "a window freed on the screen is flushed at once (devdraw's drawfreedimage)"
+else no "a window freed on the screen waits for some other flush to be shown gone"; fi
+
 exit $fail

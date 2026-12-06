@@ -133,8 +133,8 @@ try:
         report(b"mldsa87" in open(rA + "/keydb/signerkey", "rb").read(), "in CNSA mode the signer's key is ML-DSA-87")
     A.cmd(f"auth/secstored -a 'tcp!127.0.0.1!{SECPORT}' >[2] /dev/null &")
 
-    def login(N, who, user, pw, want=True):
-        N.cmd("getauthinfo default", 20, prompt=r"signer.*: ")
+    def login(N, who, user, pw, want=True, keyname="default"):
+        N.cmd("getauthinfo " + keyname, 20, prompt=r"signer.*: ")
         N.line("127.0.0.1"); N.expect(r"user name.*: ", 20)
         N.line(user); N.expect(r"password: ", 20)
         o, dt = secret(N, pw, r"(save in file.*: |use signer.*: |; $)", 120)
@@ -184,6 +184,11 @@ try:
     report("secret changed" in o, "passwd changes alice's password through keysrv" + ("" if "secret changed" in o else ": " + flat(o)))
     login(B, "B", "alice", pws[3])
     login(B, "B", "alice", pws[1], False)
+    # a keyname starting with / is where the certificate goes (it went
+    # under /usr/$user/keyring whatever it was)
+    login(B, "B", "alice", pws[3], keyname="/tmp/alice.cert")
+    o, _ = B.cmd(f"mount -k /tmp/alice.cert -c tcp!127.0.0.1!{EXPORT} /n/a; cat /n/a/hello; unmount /n/a", 60)
+    report("hello from A" in o, "getauthinfo /file writes the certificate there, and it mounts A's export" + ("" if "hello from A" in o else ": " + flat(o)))
 except (TimeoutError, OSError) as e:
     report(False, f"the session stopped: {e}")
 finally:

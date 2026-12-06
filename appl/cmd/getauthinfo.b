@@ -61,7 +61,7 @@ init(nil: ref Draw->Context, argv: list of string)
 
 	user := user();
 	path := keyname;
-	if(path[0] != '/' || len path < 2 || path[0:2] != "./")
+	if(path[0] != '/' && (len path < 2 || path[0:2] != "./"))
 		path = "/usr/" + user + "/keyring/" + keyname;
 
 	signer := defaultsigner();

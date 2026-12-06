@@ -51,7 +51,7 @@ previously stored on the server using
 or a certificate will be refused.
 .TP
 save in file?
-The default is `no'. If the user responds `yes', the certificate is written directly to the file.
+The default is `yes'. If the user responds `yes', the certificate is written directly to the file.
 Otherwise,
 .I getauthinfo
 becomes a file server, serving

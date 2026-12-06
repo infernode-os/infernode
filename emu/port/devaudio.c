@@ -1034,6 +1034,8 @@ audioread(Chan *c, void *va, long n, vlong off)
 		lock(&alk);
 		k = ctlsummary(buf, READSTR, &lav);
 		unlock(&alk);
+		/* n, the reader's count, not the text's length (a read of one byte
+		 * was once given all of it, past the buffer) */
 		n = readstr(off, va, n, buf);
 		USED(k);
 		poperror();

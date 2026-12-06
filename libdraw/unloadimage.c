@@ -11,12 +11,19 @@ unloadimage(Image *i, Rectangle r, uchar *data, int ndata)
 	Display *d;
 	int chunk;
 
-	if(!rectinrect(r, i->r)){
+	/*
+	 * rectinrect takes a rectangle whose max is before its min, and
+	 * one of no width has no bytes in a line, which is the divisor
+	 * below.
+	 */
+	if(!rectinrect(r, i->r) || r.max.x < r.min.x || r.max.y < r.min.y){
 		kwerrstr("unloadimage: bad rectangle");
 		return -1;
 	}
+	if(r.max.x == r.min.x || r.max.y == r.min.y)
+		return 0;
 	bpl = bytesperline(r, i->depth);
-	if(ndata < bpl*Dy(r)){
+	if(bpl <= 0 || ndata < (vlong)bpl*Dy(r)){
 		kwerrstr("unloadimage: buffer too small");
 		return -1;
 	}
@@ -52,13 +59,33 @@ unloadimage(Image *i, Rectangle r, uchar *data, int ndata)
 		BPLONG(a+9, r.min.y);
 		BPLONG(a+13, r.max.x);
 		BPLONG(a+17, r.min.y+dy);
-		if(flushimage(d, 0) < 0)
+		/*
+		 * A local display: wait for any write in flight (it may carry
+		 * what is to be read), then write the request and read its
+		 * answer holding the VM and the flush, so no other Prog's
+		 * request comes between them (one that does not take
+		 * lockdisplay could). A remote display's lock does that.
+		 */
+		if(d->local){
+			libqlock(d->flushq);
+			d->holdvm++;
+		}
+		if(flushimage(d, 0) < 0){
+			if(d->local){
+				d->holdvm--;
+				libqunlock(d->flushq);
+			}
 			return -1;
-		if(d->local == 0)
+		}
+		if(!d->local)
 			release();
 		n = kchanio(d->datachan, data+ntot, ndata-ntot, OREAD);
-		if(d->local == 0)
+		if(!d->local)
 			acquire();
+		else{
+			d->holdvm--;
+			libqunlock(d->flushq);
+		}
 		if(n < 0)
 			return n;
 		ntot += n;

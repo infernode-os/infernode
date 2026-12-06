@@ -53,6 +53,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	dial
 	dis
@@ -87,3 +91,4 @@ root
 	/net	/
 	/chan	/
 	/env	/
+	/nvfs	/

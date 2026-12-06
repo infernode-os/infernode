@@ -301,9 +301,10 @@ enum
 int	typesperm = 1;	/* until the first VM runs its first module: interp.h, Permref */
 
 static void
-destroyh(Heap *h)
+destroyh(Heap *h, ulong pc)
 {
 	Type *t;
+	Prog *p;
 
 	if(heapmonitor != nil)
 		heapmonitor(1, h, 0);
@@ -314,7 +315,14 @@ destroyh(Heap *h)
 		gcunlock();
 		freetype(t);
 	}
+#ifdef INFERNO_NATIVE
+	USED(pc);
+	USED(p);
 	poolfree(heapmem, h);
+#else
+	p = currun();
+	poolfreepc(heapmem, h, pc, p != nil ? p->pid : 0);	/* who, for a block freed twice (alloc.c) */
+#endif
 }
 
 void
@@ -344,10 +352,10 @@ destroy(void *v)
 	}
 
 	ddepth++;
-	destroyh(h);
+	destroyh(h, getcallerpc(&v));
 	if(ddepth == 1) {
 		while(ndq > 0)
-			destroyh(dq[--ndq]);
+			destroyh(dq[--ndq], getcallerpc(&v));
 	}
 	ddepth--;
 }
@@ -513,14 +521,19 @@ initmem(Type *t, void *vw)
 	}
 }
 
+/*
+ * nheap, or nil if there is no memory: for a caller that holds something
+ * a raise would lose (libinterp has no error labels to give it back
+ * with).
+ */
 Heap*
-nheap(int n)
+nheapok(int n)
 {
 	Heap *h;
 
 	h = poolalloc(heapmem, sizeof(Heap)+n);
 	if(h == nil)
-		error(exHeap);
+		return nil;
 
 	h->t = nil;
 	h->ref = 1;
@@ -528,6 +541,17 @@ nheap(int n)
 	if(heapmonitor != nil)
 		heapmonitor(0, h, n);
 
+	return h;
+}
+
+Heap*
+nheap(int n)
+{
+	Heap *h;
+
+	h = nheapok(n);
+	if(h == nil)
+		error(exHeap);
 	return h;
 }
 
@@ -609,9 +633,37 @@ Heap*
 heaparray(Type *t, int sz)
 {
 	Heap *h;
+	uint maxalloc;
+
+	/*
+	 * The size is an int, and so is the product: the callers that
+	 * have a program's number (a channel's buffer) are held to what
+	 * nheap can be asked for, as xec.c's acheck holds an array's.
+	 */
+	if(sz < 0 || t->size < 0)
+		error(exNegsize);
+	maxalloc = ~0U >> 1;
+	if(t->size != 0 && (uint)sz > (maxalloc - sizeof(Array) - sizeof(Heap)) / (uint)t->size)
+		error(exHeap);
+	h = heaparrayok(t, sz);
+	if(h == nil)
+		error(exHeap);
+	return h;
+}
+
+/*
+ * heaparray for a size already checked (as above, or acheck), or nil
+ * if there is no memory.
+ */
+Heap*
+heaparrayok(Type *t, int sz)
+{
+	Heap *h;
 	Array *a;
 
-	h = nheap(sizeof(Array) + (t->size*sz));
+	h = nheapok(sizeof(Array) + (t->size*sz));
+	if(h == nil)
+		return nil;
 	h->t = &Tarray;
 	Tarray.ref++;
 	a = H2D(Array*, h);

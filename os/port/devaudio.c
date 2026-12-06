@@ -5,24 +5,61 @@
 #include	"fns.h"
 #include	"../port/error.h"
 #include	"audio.h"
+#include	"audio-tbls.h"
 
 Dirtab audiotab[] =
 {
 	".",		{Qdir, 0, QTDIR},	0,	0555,
 	"audio",	{Qaudio},	0,	0666,
 	"audioctl",	{Qaudioctl},	0,	0666,
+	"audiostat",	{Qaudiostat},	0,	0444,
 };
+
+/* the output a channel is on: its attach spec's number, in c->dev */
+static Audioout*
+out(Chan *c)
+{
+	Audioout *o;
+
+	o = audioout(c->dev);
+	if(o == nil)
+		error(Enodev);
+	return o;
+}
 
 static void
 audioinit(void)
 {
-	audio_file_init();
+	Audioout *o;
+	int i;
+
+	for(i = 0; (o = audioout(i)) != nil; i++)
+		o->init();
 }
 
+/*
+ * #A is the board's first output and #A1 its second; #A0 is #A. Each is
+ * a device of its own, opened and stopped apart from the other, and
+ * nothing here mixes or switches them.
+ */
 static Chan*
 audioattach(char *spec)
 {
-	return devattach('A', spec);
+	Chan *c;
+	char *e;
+	ulong n;
+
+	n = 0;
+	if(spec != nil && *spec != 0){
+		n = strtoul(spec, &e, 10);
+		if(*e != 0)
+			error(Ebadspec);
+	}
+	if(audioout(n) == nil)
+		error(Enodev);
+	c = devattach('A', spec);
+	c->dev = n;
+	return c;
 }
 
 static Walkqid*
@@ -48,9 +85,10 @@ audioopen(Chan *c, int omode)
 	switch(c->qid.path) {
 	case Qdir:
 	case Qaudioctl:
+	case Qaudiostat:
 		break;
 	case Qaudio:
-		audio_file_open(c, c->mode);
+		out(c)->open(c, c->mode);
 		break;
 	default:
 		error(Egreg);
@@ -68,9 +106,10 @@ audioclose(Chan *c)
 	switch(c->qid.path) {
 	case Qdir:
 	case Qaudioctl:
+	case Qaudiostat:
 		break;
 	case Qaudio:
-		audio_file_close(c);
+		out(c)->close(c);
 		break;
 	default:
 		error(Egreg);
@@ -89,15 +128,41 @@ audioread(Chan *c, void *va, long count, vlong offset)
 		return devdirread(c, va, count, audiotab, nelem(audiotab), devgen);
 	switch(c->qid.path) {
 	case Qaudio:
-		return audio_file_read(c, va, count, offset);
+		return out(c)->read(c, va, count, offset);
 	case Qaudioctl:
 		buf = smalloc(READSTR);
 		if(waserror()){
 			free(buf);
 			nexterror();
 		}
-		n = ctlsummary(buf, READSTR, getaudiodev());
-		count = readstr(offset, va, n, buf);
+		n = ctlsummary(buf, READSTR, out(c)->dev());
+		/*
+		 * count, the reader's: it was n, the text's length, so a
+		 * read of one byte was given all of it, past the buffer
+		 */
+		USED(n);
+		count = readstr(offset, va, count, buf);
+		poperror();
+		free(buf);
+		return count;
+	case Qaudiostat:
+		/*
+		 * What the device has done, as against what it is set to
+		 * (audioctl): the board's half says, one line of name and
+		 * value pairs. 9front calls its file this too.
+		 */
+		buf = smalloc(READSTR);
+		if(waserror()){
+			free(buf);
+			nexterror();
+		}
+		n = out(c)->status(buf, buf+READSTR) - buf;
+		/*
+		 * count, the reader's: it was n, the text's length, so a
+		 * read of one byte was given all of it, past the buffer
+		 */
+		USED(n);
+		count = readstr(offset, va, count, buf);
 		poperror();
 		free(buf);
 		return count;
@@ -110,9 +175,9 @@ audiowrite(Chan *c, void *va, long count, vlong offset)
 {
 	switch(c->qid.path) {
 	case Qaudio:
-		return audio_file_write(c, va, count, offset);
+		return out(c)->write(c, va, count, offset);
 	case Qaudioctl:
-		return audio_ctl_write(c, va, count, offset);
+		return out(c)->ctl(c, va, count, offset);
 	}
 	return 0;
 }

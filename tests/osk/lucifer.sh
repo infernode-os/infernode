@@ -38,12 +38,21 @@ taps h e l l o enter
 sleep 3
 ls /mnt/ui/activity/0/conversation | wc -l > /tmp/nconv.after
 
-# a keyboard attached: it goes, and the zones have the screen
+# a keyboard attached: it stays until the keyboard types (a device
+# that says it is a keyboard and never types, as a Bluetooth mouse on an
+# iPhone, took the only keyboard there was); typed on, it goes, and the
+# zones have the screen
 echo kbd attach kt9 Test Keyboard > /dev/consctl
+snap attachedidle
+echo -n x > /dev/keyboard
 snap attached
 echo kbd detach kt9 > /dev/consctl
 snap detached
+# typed on the screen's keyboard (what it writes to /dev/kbdin), then on
+# the machine's: osk is told when typing moves from one to the other
+echo -n y > /dev/kbdin
 # the machine's keyboard typed on: it goes to its handle
 echo -n x > /dev/keyboard
 snap typedhard
 echo R done
+echo halt > '#c/sysctl'

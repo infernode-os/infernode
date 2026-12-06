@@ -205,7 +205,8 @@ to
 .I n
 (default: 255).
 .PP
-Port numbers must be in the range 1 to 32767.
+Port numbers are in the range 0 to 65535;
+0 asks for a port to be assigned.
 .PP
 Several read-only files report the status of a
 connection.
@@ -321,6 +322,9 @@ On writes, the header provides the destination for the resulting datagram,
 and if the local IP address corresponds to a valid local unicast interface,
 that address is used, otherwise the IP address of the transmitting interface
 is substituted.
+A datagram of no bytes is read as its header alone.
+(Without headers it is a read of no bytes, which a reader cannot tell from
+the end of the file: a conversation that anyone may send to is read with headers.)
 .TP
 .B headers4
 Set the connection to use an address header with IPv4 addresses
@@ -887,6 +891,48 @@ The set of TCP/UDP control requests is limited to:
 .BR hangup
 and
 .BR keepalive .
+.PP
+.B #I0
+is the host's default network: the one its own programs use.
+Where the host reaches another network beside it, the emulator serves
+that as
+.BR #I1 ,
+with TCP and UDP of its own, each conversation's socket bound to that
+network whatever the host's default is.
+On Android and iOS
+.B #I1
+is the phone's cellular data, so that a conversation leaves by the
+carrier while Wi-Fi is up.
+Android brings the cellular network up when
+.B #I1
+is attached; iOS keeps its cellular interface up beside Wi-Fi while
+cellular data is on, and each socket is bound to that interface.
+An attach is refused, saying why, where there is no cellular data to
+be had (no SIM, no data plan, data off, no signal).
+It is used as Plan 9 uses a second network, by binding it where a
+program looks, or by exporting it to another machine:
+.IP
+.EX
+bind '#I1' /net.alt
+listen -k key 'tcp!*!17075' {export '#I1'} &
+.EE
+.PP
+and on the other machine, its connections through the phone's carrier:
+.IP
+.EX
+mount -k key 'tcp!phone!17075' /n/cell
+bind /n/cell /net
+.EE
+.PP
+Elsewhere
+.B #I1
+is refused, as no such network on this host.
+With
+.B INFERNODE_NET1_FAKE
+set in the emulator's environment,
+.B #I1
+is a stack whose sockets are bound to no network in particular, for
+tests.
 .PP
 The write-only
 .B arp

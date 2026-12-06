@@ -1,16 +1,19 @@
 <../../../../../mkconfig
 
 TARG=\
-	p9any.dis\
 	pass.dis\
 	sign.dis\
-	infauth.dis\
 	wpapsk.dis\
 	btpin.dis\
 	btlink.dis\
 	btltk.dis\
+	p9any.dis\
+	dp9ik.dis\
+	cnsaexempt.dis\
+	oauth.dis\
 
 SYSMODULES=\
+	oauth.m\
 	factotum.m\
 	keyring.m\
 	security.m\
@@ -19,15 +22,12 @@ SYSMODULES=\
 	draw.m\
 	bufio.m\
 	string.m\
-	auth9.m\
 	daytime.m\
 	encoding.m\
-	sexprs.m\
-	spki.m\
+	dp9ik.m\
 
 MODULES=\
 	../authio.m\
-	keyreps.m\
 
 DISBIN=$ROOT/dis/auth/proto
 

@@ -59,8 +59,8 @@ jobs:
 
     - name: Install host build prerequisites
       run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential
 
     - name: Bootstrap host mk
       env:
@@ -205,7 +205,7 @@ jobs:
     # set both.
     # ─────────────────────────────────────────────
     - name: Set up JDK 17
-      uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
         java-version: '17'

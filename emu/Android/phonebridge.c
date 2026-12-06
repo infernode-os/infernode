@@ -426,33 +426,218 @@ phonebridge_contacts(char *buf, int buflen)
 }
 
 /*
- * Biometric-protected secret storage. INFR-182 will wire this against
- * BiometricPrompt + EncryptedSharedPreferences keyed by
- * setUserAuthenticationRequired(true) — same contract as iOS, same
- * /phone/bio_* userspace surface, only the JNI shim differs.
+ * Biometric-protected secret storage (/phone/bio_*): InfernodeBiometric
+ * (Kotlin), an AES-256-GCM key of the Android Keystore per slot needing
+ * a strong biometric for each use and invalidated when the biometrics
+ * enrolled change, StrongBox where there is one; the sealed secret in
+ * noBackupFilesDir.  The same contract as emu/iOS/phonebridge.m.
+ *
+ * Called on an Inferno kproc.  The Kotlin side posts the work and the
+ * system's prompt to the main thread and waits a bounded time (two
+ * minutes), so a prompt nobody answers returns an error rather than
+ * holding the kproc for ever.
  */
+static jclass    g_bio_class;		/* global ref, owned */
+static jmethodID g_bio_available_mid;	/* available()I */
+static jmethodID g_bio_store_mid;	/* store(String, byte[])String */
+static jmethodID g_bio_retrieve_mid;	/* retrieve(String)byte[] */
+static jmethodID g_bio_lasterror_mid;	/* lastError()String */
+
+void
+biobridge_jni_init(JNIEnv *env)
+{
+	jclass local;
+
+	local = (*env)->FindClass(env, "io/infernode/InfernodeBiometric");
+	if(local == NULL){
+		(*env)->ExceptionClear(env);
+		fprintf(stderr, "phone: JNI_OnLoad: FindClass(InfernodeBiometric) failed\n");
+		return;
+	}
+	g_bio_class = (*env)->NewGlobalRef(env, local);
+	(*env)->DeleteLocalRef(env, local);
+	g_bio_available_mid = (*env)->GetStaticMethodID(env, g_bio_class, "available", "()I");
+	g_bio_store_mid = (*env)->GetStaticMethodID(env, g_bio_class, "store",
+		"(Ljava/lang/String;[B)Ljava/lang/String;");
+	g_bio_retrieve_mid = (*env)->GetStaticMethodID(env, g_bio_class, "retrieve",
+		"(Ljava/lang/String;)[B");
+	g_bio_lasterror_mid = (*env)->GetStaticMethodID(env, g_bio_class, "lastError",
+		"()Ljava/lang/String;");
+	if((*env)->ExceptionCheck(env) || g_bio_available_mid == NULL || g_bio_store_mid == NULL ||
+	   g_bio_retrieve_mid == NULL || g_bio_lasterror_mid == NULL){
+		(*env)->ExceptionClear(env);
+		fprintf(stderr, "phone: JNI_OnLoad: InfernodeBiometric methods not found\n");
+		g_bio_available_mid = NULL;
+	}
+}
+
+/* The JNIEnv for this thread, attaching it if need be (*attached set). */
+static JNIEnv*
+bioenv(int *attached, char *err, int errlen)
+{
+	JNIEnv *env;
+
+	*attached = 0;
+	if(g_vm == NULL || g_bio_class == NULL || g_bio_available_mid == NULL){
+		snprintf(err, errlen, "biometric bridge not initialised");
+		return NULL;
+	}
+	switch((*g_vm)->GetEnv(g_vm, (void**)&env, JNI_VERSION_1_6)){
+	case JNI_OK:
+		return env;
+	case JNI_EDETACHED:
+		if((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK){
+			snprintf(err, errlen, "biometric: AttachCurrentThread failed");
+			return NULL;
+		}
+		*attached = 1;
+		return env;
+	}
+	snprintf(err, errlen, "biometric: GetEnv failed");
+	return NULL;
+}
+
+static void
+biodetach(int attached)
+{
+	if(attached)
+		(*g_vm)->DetachCurrentThread(g_vm);
+}
+
+/* InfernodeBiometric.lastError() into err */
+static void
+biolasterror(JNIEnv *env, char *err, int errlen)
+{
+	jstring js;
+	const char *s;
+
+	js = (jstring)(*env)->CallStaticObjectMethod(env, g_bio_class, g_bio_lasterror_mid);
+	if((*env)->ExceptionCheck(env) || js == NULL){
+		(*env)->ExceptionClear(env);
+		snprintf(err, errlen, "biometric: failed");
+		return;
+	}
+	s = (*env)->GetStringUTFChars(env, js, NULL);
+	snprintf(err, errlen, "biometric: %s", s != NULL ? s : "failed");
+	if(s != NULL)
+		(*env)->ReleaseStringUTFChars(env, js, s);
+	(*env)->DeleteLocalRef(env, js);
+}
+
 int
 phonebridge_bio_available(void)
 {
-	return -1;	/* "unsupported" — devphone surfaces this verbatim */
+	JNIEnv *env;
+	int attached;
+	jint r;
+	char err[64];
+
+	env = bioenv(&attached, err, sizeof err);
+	if(env == NULL)
+		return -1;
+	r = (*env)->CallStaticIntMethod(env, g_bio_class, g_bio_available_mid);
+	if((*env)->ExceptionCheck(env)){
+		(*env)->ExceptionClear(env);
+		r = -1;
+	}
+	biodetach(attached);
+	return r;
 }
 
 int
 phonebridge_bio_store(const char *name, const char *payload, int n,
                       char *err, int errlen)
 {
-	(void)name; (void)payload; (void)n;
-	snprintf(err, errlen,
-		"bio_store: Android biometric bridge not wired (INFR-182)");
-	return -1;
+	JNIEnv *env;
+	int attached, rc;
+	jstring jname, jerr;
+	jbyteArray jdata;
+	const char *s;
+
+	if(name == NULL || name[0] == 0 || payload == NULL || n <= 0){
+		snprintf(err, errlen, "bio_store: missing name or payload");
+		return -1;
+	}
+	env = bioenv(&attached, err, errlen);
+	if(env == NULL)
+		return -1;
+	jname = (*env)->NewStringUTF(env, name);
+	jdata = (*env)->NewByteArray(env, n);
+	if(jname == NULL || jdata == NULL){
+		(*env)->ExceptionClear(env);
+		snprintf(err, errlen, "bio_store: out of memory");
+		biodetach(attached);
+		return -1;
+	}
+	(*env)->SetByteArrayRegion(env, jdata, 0, n, (const jbyte*)payload);
+	jerr = (jstring)(*env)->CallStaticObjectMethod(env, g_bio_class, g_bio_store_mid, jname, jdata);
+	rc = 0;
+	if((*env)->ExceptionCheck(env)){
+		(*env)->ExceptionClear(env);
+		snprintf(err, errlen, "bio_store: exception");
+		rc = -1;
+	}else if(jerr != NULL){
+		s = (*env)->GetStringUTFChars(env, jerr, NULL);
+		snprintf(err, errlen, "bio_store: %s", s != NULL ? s : "failed");
+		if(s != NULL)
+			(*env)->ReleaseStringUTFChars(env, jerr, s);
+		(*env)->DeleteLocalRef(env, jerr);
+		rc = -1;
+	}
+	/* the secret's copy in the JVM: zeroed, as far as we can */
+	{
+		jbyte *z = (*env)->GetByteArrayElements(env, jdata, NULL);
+		if(z != NULL){
+			memset(z, 0, n);
+			(*env)->ReleaseByteArrayElements(env, jdata, z, 0);
+		}
+	}
+	(*env)->DeleteLocalRef(env, jdata);
+	(*env)->DeleteLocalRef(env, jname);
+	biodetach(attached);
+	return rc;
 }
 
 int
 phonebridge_bio_retrieve(const char *name, char *buf, int buflen,
                          char *err, int errlen)
 {
-	(void)name; (void)buf; (void)buflen;
-	snprintf(err, errlen,
-		"bio_retrieve: Android biometric bridge not wired (INFR-182)");
-	return -1;
+	JNIEnv *env;
+	int attached, n;
+	jstring jname;
+	jbyteArray jdata;
+	jbyte *b;
+
+	if(name == NULL || name[0] == 0 || buf == NULL || buflen <= 0){
+		snprintf(err, errlen, "bio_retrieve: missing name or buffer");
+		return -1;
+	}
+	env = bioenv(&attached, err, errlen);
+	if(env == NULL)
+		return -1;
+	jname = (*env)->NewStringUTF(env, name);
+	jdata = (jbyteArray)(*env)->CallStaticObjectMethod(env, g_bio_class, g_bio_retrieve_mid, jname);
+	if((*env)->ExceptionCheck(env)){
+		(*env)->ExceptionClear(env);
+		jdata = NULL;
+	}
+	(*env)->DeleteLocalRef(env, jname);
+	if(jdata == NULL){
+		biolasterror(env, err, errlen);
+		biodetach(attached);
+		return -1;
+	}
+	n = (*env)->GetArrayLength(env, jdata);
+	if(n > buflen)
+		n = buflen;
+	b = (*env)->GetByteArrayElements(env, jdata, NULL);
+	if(b != NULL){
+		memcpy(buf, b, n);
+		memset(b, 0, n);
+		(*env)->ReleaseByteArrayElements(env, jdata, b, 0);
+	}else
+		n = 0;
+	(*env)->DeleteLocalRef(env, jdata);
+	biodetach(attached);
+	return n;
 }

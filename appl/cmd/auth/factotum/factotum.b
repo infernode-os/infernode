@@ -46,6 +46,7 @@ Files: adt {
 	rpc:	ref Sys->FileIO;
 	proto:	ref Sys->FileIO;
 	needkey:	ref Sys->FileIO;
+	secstore:	ref Sys->FileIO;
 };
 
 Debug: con 0;
@@ -58,24 +59,37 @@ keymanc: chan of (list of ref Attr, int, chan of (list of ref Key, string));
 allkeys: array of ref Key;
 
 # Persistence
-KEYFILE_MAGIC: con "FKEY1\n";
+#
+# The key file: magic, nonce, AES-256-GCM of the keys (the magic its
+# associated data), tag.  FKEY2's key is PBKDF2 with HMAC-SHA-384 of the
+# password, salted with "factotum keyfile 2", a zero byte and the user's
+# name, 200000 iterations, its first 32 bytes; FKEY1's was 10000 rounds
+# of HMAC-SHA256 under a salt fixed for everyone, which is not CNSA 2.0's
+# hash.  An FKEY1 file is read, and written again as FKEY2 at once.
+#
+KEYFILE_MAGIC: con "FKEY2\n";
+KEYFILE_MAGIC1: con "FKEY1\n";
 KEYFILE_KDF_ROUNDS: con 10000;
+KEYFILE_ITER: con 200000;
 AES_GCM_NONCE_LEN: con 12;
 AES_GCM_TAG_LEN: con 16;
 
 keyfilepath: string;
-keyfilepass: array of byte;	# derived key, not raw password
+keyfilepass: array of byte;	# derived key, not raw password (FKEY2's)
+keyfilepass1: array of byte;	# FKEY1's, until an FKEY1 file has been read and written again
+Maxkeyfile: con 16*1024*1024;	# the most a key file may be
 dirtyc: chan of int;		# signal dirty state to persist thread
-syncc: chan of chan of int;	# request sync, reply when done
+syncc: chan of chan of string;	# request sync, reply with persistence error
 
 # Secstore persistence
 secstoreaddr: string;		# secstore server address (e.g. "net!localhost!secstore")
 secstoreuser: string;		# username for secstore auth
-secstorepwhash: array of byte;	# legacy password hash for secstore auth
-secstorepwhash2: array of byte;	# secstore2 password hash for new PAK auth
-secstorerootkey: array of byte;	# SGCM2 root key for new secstore blobs
-secstorefilekey: array of byte;	# SGCM1 key for reading existing secstore blobs
-secstorelkey: array of byte;	# legacy file encryption key (AES-CBC, for reading old files)
+secstorecreds: ref Secstore->Creds;	# every key the password gives (secstore(2) mkcreds)
+keysc: chan of (string, array of byte);	# a secstore password (and data key) for persist to make the keys of
+keyspending: int;	# a password given, its keys not yet made: saving is arranged all the same
+keysvault: int;	# and with a data key
+secstorerootkey: array of byte;	# the root the files are written under: root6, or a second-factor account's data key
+secstorevault: array of byte;	# a second-factor account's vault key, shown before a save
 
 # Cached secstore connection — avoids full PAK handshake on every save
 secstoreconn: ref Dial->Connection;
@@ -136,11 +150,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(secstoreuser == nil)
 			secstoreuser = user();
 		if(secstorepassarg != nil){
-			secstorepwhash = secstore->mkseckey(secstorepassarg);
-			secstorepwhash2 = secstore->mkseckey2(secstorepassarg);
-			secstorerootkey = secstore->mkfilekey3(secstoreuser, secstorepassarg);
-			secstorefilekey = secstore->mkfilekey2(secstorepassarg);
-			secstorelkey = secstore->mkfilekey(secstorepassarg);
+			setsecstorekeys(secstorepassarg, nil);
 			secstorepassarg = nil;
 		}
 	} else if(keyfilepath != nil){
@@ -151,7 +161,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(random == nil)
 			err("cannot load Random");
 		if(keyfilepassarg != nil){
-			keyfilepass = derivekey(keyfilepassarg);
+			setkeyfilepass(keyfilepassarg);
 			keyfilepassarg = nil;
 		}
 	}
@@ -162,10 +172,39 @@ init(nil: ref Draw->Context, args: list of string)
 	files.rpc = sys->file2chan(mntpt, "rpc");
 	files.proto = sys->file2chan(mntpt, "proto");
 	files.needkey = sys->file2chan(mntpt, "needkey");
-	if(files.ctl == nil || files.rpc == nil || files.proto == nil || files.needkey == nil)
+	files.secstore = sys->file2chan(mntpt, "secstore");
+	if(files.ctl == nil || files.rpc == nil || files.proto == nil || files.needkey == nil || files.secstore == nil)
 		err(sys->sprint("can't create %s/*: %r", mntpt));
+	# needkey has one opener at a time (factotum(4)): srv(3) keeps a file
+	# with DMEXCL to one open.  It was a claim of the manual's alone: a
+	# second program could open the file beside the agent's own prompter.
+	(sok, nd) := sys->stat(mntpt+"/needkey");
+	if(sok < 0)
+		err(sys->sprint("can't stat %s/needkey: %r", mntpt));
+	xd := sys->nulldir;
+	xd.mode = (nd.mode & 8r777) | Sys->DMEXCL;
+	if(sys->wstat(mntpt+"/needkey", xd) < 0)
+		err(sys->sprint("can't make %s/needkey exclusive: %r", mntpt));
 	keymanc = chan of (list of ref Attr, int, chan of (list of ref Key, string));
 	spawn factotumsrv();
+}
+
+# The keys a secstore password gives (secstore(2)'s mkcreds: the PAK
+# hashes of each verifier version, the old and version 6 roots), and the
+# root the files are written under, version 6's.  dk, when given, is a
+# second-factor account's data key: the files are under it, and its
+# vault key is shown to the server before each save.
+setsecstorekeys(pass: string, dk: array of byte)
+{
+	secstore->erasecreds(secstorecreds);
+	secstorecreds = secstore->mkcreds(secstoreuser, pass);
+	if(dk != nil){
+		secstorerootkey = dk;
+		secstorevault = secstore->vaultkey(dk);
+	}else{
+		secstorerootkey = secstorecreds.root6;
+		secstorevault = nil;
+	}
 }
 
 hexdig(c: int): int
@@ -194,6 +233,12 @@ unhexkey(s: string): array of byte
 		a[i] = byte((hi << 4) | lo);
 	}
 	return a;
+}
+
+keychanged()
+{
+	if(dirtyc != nil)
+		alt { dirtyc <-= 1 => ; * => ; }
 }
 
 user(): string
@@ -225,21 +270,27 @@ factotumsrv()
 	allkeys = array[0] of ref Key;
 	pidc := chan of int;
 	donec := chan of ref Fid;
+	keysc = chan[1] of (string, array of byte);
 
 	# Load keys from secstore or encrypted keyfile
 	if(secstoreaddr != nil){
-		dirtyc = chan of int;
-		syncc = chan of chan of int;
+		dirtyc = chan[1] of int;	# one change is always remembered, whatever persist is doing
+		syncc = chan of chan of string;
 		e := secstoreload();
+		# the load moved what was in an old form: the old forms' keys
+		# and the password are not kept for the saves
+		secstore->forgetold(secstorecreds);
 		if(e != nil){
-			if(debug)
-				sys->fprint(sys->fildes(2), "factotum: secstore: %s\n", e);
-			# Degrade gracefully — continue with empty keys
+			# Go on with no keys, but save none either: the keys in
+			# the store were not read, and the first key added
+			# here was then saved over them.
+			nosave = "the keys in secstore could not be read when factotum started (" + e + ")";
+			sys->fprint(sys->fildes(2), "factotum: secstore: %s; nothing will be saved there\n", e);
 		}
 		spawn persist();
 	} else if(keyfilepath != nil){
-		dirtyc = chan of int;
-		syncc = chan of chan of int;
+		dirtyc = chan[1] of int;	# one change is always remembered, whatever persist is doing
+		syncc = chan of chan of string;
 		e := loadkeyfile(keyfilepath);
 		if(e != nil && debug)
 			sys->fprint(sys->fildes(2), "factotum: keyfile: %s\n", e);
@@ -295,6 +346,20 @@ factotumsrv()
 				wc <-= (0, "key without proto");
 				break;
 			}
+			# keys are kept a line each
+			if(hasnewline(k.attrs)){
+				wc <-= (0, "key with a line break in it");
+				break;
+			}
+			# its protocol's own check: a key the protocol could
+			# never use (a link key that is not sixteen bytes, a
+			# passphrase WPA does not take) is refused when it is
+			# stored, not found out when it is wanted.  Every
+			# module has a keycheck, and none was ever called.
+			if((kerr := keycheck(k)) != nil){
+				wc <-= (0, kerr);
+				break;
+			}
 			allkeys = addkey(allkeys, k);
 			auditkey("keyadd", k.safetext());
 			wc <-= (len data, nil);
@@ -323,6 +388,11 @@ factotumsrv()
 			galg := lookattrval(gattrs, "alg");
 			if(galg == nil)
 				galg = "mldsa87";
+			# CNSA mode is a rule for every key made in it
+			if((cerr := cnsarefuses(galg)) != nil){
+				wc <-= (0, "genkey: " + cerr);
+				break;
+			}
 			gowner := lookattrval(gattrs, "owner");
 			if(gowner == nil)
 				gowner = "audit";
@@ -337,6 +407,10 @@ factotumsrv()
 					gka = hd gl :: gka;
 			gka = ref Attr(Aval, "!sk", encodesk(kr->sktostr(gsk))) :: gka;
 			gk := Key.mk(gka);
+			if((gerr := keycheck(gk)) != nil){
+				wc <-= (0, "genkey: " + gerr);
+				break;
+			}
 			allkeys = addkey(allkeys, gk);
 			auditkey("keygen", gk.safetext());
 			wc <-= (len data, nil);
@@ -360,16 +434,30 @@ factotumsrv()
 					alt { dirtyc <-= 1 => ; * => ; }
 			}
 		"sync" =>
+			serr: string;
 			if(syncc != nil){
-				rc := chan of int;
+				rc := chan of string;
 				syncc <-= rc;
-				<-rc;
+				serr = <-rc;
 			}
-			wc <-= (len data, nil);
-		"secstore" =>
-			# ctl line: "secstore addr user password"
-			# verb "secstore" already stripped; s = "addr user password"
-			(nil, stoks) := sys->tokenize(s, " \t");
+			else
+				serr = "no persistence backend configured";
+			if(serr != nil)
+				wc <-= (0, "sync: " + serr);
+			else
+				wc <-= (len data, nil);
+		"secstore" or "secstoreq" =>
+			# ctl line: "secstore addr user password [datakey]", its
+			# fields parted by blanks; or "secstoreq ...", the same
+			# with the fields quoted as %q writes them, for a
+			# password with a blank or a quote in it (cut at its
+			# first blank, such an account logged in and then saved
+			# nothing: the save's password was not the account's)
+			stoks: list of string;
+			if(verb == "secstoreq")
+				stoks = str->unquoted(s);
+			else
+				(nil, stoks) = sys->tokenize(s, " \t");
 			if(len stoks < 3){
 				wc <-= (0, "usage: secstore addr user password [datakey]");
 				break;
@@ -397,27 +485,33 @@ factotumsrv()
 				wc <-= (0, "cannot load secstore module");
 				break;
 			}
-			if(secstore != nil){
-				secstorepwhash = secstore->mkseckey(spass);
-				secstorepwhash2 = secstore->mkseckey2(spass);
-				# 2FA: encrypt save-back under the data key (auth still uses the
-				# password); ordinary accounts use the password-derived root key.
-				dk2fa := unhexkey(sdk);
-				if(dk2fa != nil)
-					secstorerootkey = dk2fa;
-				else
-					secstorerootkey = secstore->mkfilekey3(secstoreuser, spass);
-				secstorefilekey = secstore->mkfilekey2(spass);
-				secstorelkey = secstore->mkfilekey(spass);
+			if(sdk != "" && unhexkey(sdk) == nil){
+				wc <-= (0, "the data key is 64 hexadecimal digits");
+				break;
 			}
-			spass = nil;
-			sdk = nil;
+			# 2FA: encrypt save-back under the data key (auth still uses the
+			# password); ordinary accounts use the password-derived root key.
+			# The keys are made by persist, which alone saves: made
+			# here, the serving loop answered nothing for the 0.4 s
+			# PBKDF2 takes (the login screen's own unlock waited on
+			# it, and every reader of ctl, after making the same keys
+			# itself).  A save asked for meanwhile waits for them.
+			secstorecreds = nil;
+			# whoever configured this read the store itself (the
+			# login screen): what a failed load at start forbade
+			# is allowed again
+			nosave = nil;
 			# Start persist thread if not already running
 			if(dirtyc == nil){
-				dirtyc = chan of int;
-				syncc = chan of chan of int;
+				dirtyc = chan[1] of int;	# one change is always remembered, whatever persist is doing
+				syncc = chan of chan of string;
 				spawn persist();
 			}
+			keyspending = 1;
+			keysvault = sdk != "";
+			keysc <-= (spass, unhexkey(sdk));
+			spass = nil;
+			sdk = nil;
 			wc <-= (len data, nil);
 			sys->fprint(sys->fildes(2), "factotum: secstore configured: %s user=%s\n",
 				saddr, suser);
@@ -475,6 +569,17 @@ factotumsrv()
 		if(wc != nil)
 			wc <-= (0, "illegal operation");
 
+	# Where the keys are kept, from the one program that knows: a
+	# file in /tmp said "secstore is unlocked", made by whoever liked
+	# and left there from boot to boot.
+	(off, nbytes, nil, rc) := <-files.secstore.read =>
+		if(rc == nil)
+			break;
+		rc <-= reads(savestatus(), off, nbytes);
+	(nil, nil, nil, wc) := <-files.secstore.write =>
+		if(wc != nil)
+			wc <-= (0, "illegal operation");
+
 	(nil, nil, fid, rc) := <-files.needkey.read =>
 		if(rc == nil)
 			break;
@@ -521,19 +626,34 @@ factotumsrv()
 			if(tag == ntag){
 				found = 1;
 				k := findkey(allkeys, attrs);
+				# never wait for the asker: it is waiting for this,
+				# or it has gone (its fid clunked, its proc killed),
+				# and a send to one that had gone stopped this
+				# loop, and every file it serves, for good
+				reply: (list of ref Key, string);
 				if(k != nil)
-					kc <-= (k :: nil, nil);
+					reply = (k :: nil, nil);
 				else
-					kc <-= (nil, "needkey "+attrtext(attrs));
+					reply = (nil, "needkey "+attrtext(attrs));
+				alt{
+				kc <-= reply =>
+					;
+				* =>
+					;
+				}
 				while((l = tl l) != nil)
 					nl = hd l :: nl;
 				break;
 			}
 			nl = hd l :: nl;
 		}
-		if(found)
+		if(found){
+			# answered, so no longer needed: the list without it was
+			# made and never kept, and the tag answered again sent
+			# to an asker no longer waiting
+			needed = nl;
 			wc <-= (len data, nil);
-		else
+		}else
 			wc <-= (0, "tag not found");
 
 	(attrs, required, kc) := <-keymanc =>
@@ -684,6 +804,24 @@ startproto(request: string): (Authproto, list of ref Attr, string)
 		sys->print("proto=%s\n", p);
 	if(any(p, "./"))	# avoid unpleasantness
 		return (nil, nil, "illegal protocol: "+p);
+	# A secret attribute with a value in the request is a guess at
+	# one: every attribute is a pattern, the secret ones too, so
+	# "start proto=pass ... !password=guess" found a key when the
+	# guess was right and "needkey" when it was not, for whoever can
+	# open rpc.  delkey has always refused it; start refuses it for
+	# every protocol (wpapsk alone did).
+	for(al := attrs; al != nil; al = tl al){
+		a := hd al;
+		if(len a.name > 0 && a.name[0] == '!' && (a.val != nil || a.tag != Aquery))
+			return (nil, nil, "cannot specify values for private fields");
+	}
+	# Plan 9's p9sk1, whose tickets are DES: with DES gone from the
+	# system it could only fail, somewhere in the middle, with "module
+	# not loaded".  Whoever asks for it is told why rather than that a
+	# file is missing.  p9any is 9front's, and offers dp9ik alone
+	# (proto/p9any.b).
+	if(p == "p9sk1")
+		return (nil, nil, "Plan 9's p9sk1 authentication is not available: it needs DES, which this system no longer has; 9front's dp9ik is (proto=p9any or proto=dp9ik)");
 	proto := load Authproto "/dis/auth/proto/"+p+".dis";
 	if(proto == nil)
 		return (nil, nil, sys->sprint("protocol %s: %r", p));
@@ -718,7 +856,9 @@ finish(r: ref Fid): ref Rpc
 					reply(rpc, "error no authinfo available");
 				else{
 					a := packai(r.ai);
-					if(rpc.nbytes-3 < len a)
+					if(a == nil)
+						reply(rpc, "error authinfo too large");
+					else if(rpc.nbytes-3 < len a)
 						reply(rpc, sys->sprint("toosmall %d", len a + 3));
 					else
 						okdata(rpc, a);
@@ -836,7 +976,9 @@ puta(a: array of byte, n: int, v: array of byte): int
 
 packai(ai: ref Authinfo): array of byte
 {
-	a := array[1024] of byte;
+	# as long as what goes in it: it was 1024 bytes, and information
+	# that did not fit was answered "ok" with nothing
+	a := array[4*2 + len array of byte ai.cuid + len array of byte ai.suid + len array of byte ai.cap + len ai.secret] of byte;
 	i := puta(a, 0, array of byte ai.cuid);
 	i = puta(a, i, array of byte ai.suid);
 	i = puta(a, i, array of byte ai.cap);
@@ -892,13 +1034,28 @@ parseline(s: string): list of ref Attr
 	return attrs;
 }
 
+# whether an attribute's name or value would end a key's line
+hasnewline(attrs: list of ref Attr): int
+{
+	for(; attrs != nil; attrs = tl attrs){
+		a := hd attrs;
+		t := a.name + a.val;
+		for(i := 0; i < len t; i++)
+			if(t[i] == '\n' || t[i] == '\r')
+				return 1;
+	}
+	return 0;
+}
+
 Attr.text(a: self ref Attr): string
 {
 	case a.tag {
 	Aattr =>
 		return a.name;
 	Aval =>
-		return a.name+"="+a.val;
+		# quoted where it must be: a value with a blank in it was
+		# written bare, and read back as a value and more attributes
+		return a.name+"="+sys->sprint("%q", a.val);
 	Aquery =>
 		return a.name+"?";
 	* =>
@@ -1057,12 +1214,28 @@ shellsort(a: array of ref Attr)
 	}
 }
 
+# Whether a key may answer a request (factotum(4)): one with a disabled
+# attribute answers none, and one with a role answers only requests in
+# that role.  Both attributes were left out of the match and then never
+# looked at, so a disabled key was used and a role=server key was given
+# to a client's request.  Removing a key (delkey) does not ask.
+usable(k: ref Key, attrs: list of ref Attr): int
+{
+	if(lookattr(k.attrs, "disabled") != nil)
+		return 0;
+	kr := lookattr(k.attrs, "role");
+	rr := lookattr(attrs, "role");
+	if(kr != nil && rr != nil && kr.val != rr.val)
+		return 0;
+	return 1;
+}
+
 findkey(keys: array of ref Key, attrs: list of ref Attr): ref Key
 {
 	if(debug)
 		sys->print("findkey %q\n", attrtext(attrs));
 	for(i := 0; i < len keys; i++)
-		if((k := keys[i]) != nil && matchattrs(k.attrs, k.secrets, attrs))
+		if((k := keys[i]) != nil && usable(k, attrs) && matchattrs(k.attrs, k.secrets, attrs))
 			return k;
 	return nil;
 }
@@ -1073,7 +1246,7 @@ findkeys(keys: array of ref Key, attrs: list of ref Attr): list of ref Key
 		sys->print("findkey %q\n", attrtext(attrs));
 	kl: list of ref Key;
 	for(i := 0; i < len keys; i++)
-		if((k := keys[i]) != nil && matchattrs(k.attrs, k.secrets, attrs))
+		if((k := keys[i]) != nil && usable(k, attrs) && matchattrs(k.attrs, k.secrets, attrs))
 			kl = k :: kl;
 	return reverse(kl);
 }
@@ -1149,9 +1322,22 @@ any(s: string, t: string): int
 	return 0;
 }
 
-IO.findkey(io: self ref IO, attrs: list of ref Attr, extra: string): (ref Key, string)
+#
+# findkey is for the key a protocol needs: with none, an agent reading
+# needkey is asked for one.  findkeys is a look at what there is: the
+# keys that match, or none, and nobody is asked (it asked, as findkey
+# does, so a protocol that looked for a key under each of several names
+# had the agent prompted for every one it did not find).  A protocol
+# that has looked and found nothing asks with needkey.
+#
+IO.findkey(nil: self ref IO, attrs: list of ref Attr, extra: string): (ref Key, string)
 {
-	(kl, err) := io.findkeys(attrs, extra);
+	ea := parseline(extra);
+	for(; ea != nil; ea = tl ea)
+		attrs = hd ea :: attrs;
+	kc := chan of (list of ref Key, string);
+	keymanc <-= (attrs, 1, kc);
+	(kl, err) := <-kc;
 	if(kl != nil)
 		return (hd kl, err);
 	return (nil, err);
@@ -1163,7 +1349,7 @@ IO.findkeys(nil: self ref IO, attrs: list of ref Attr, extra: string): (list of 
 	for(; ea != nil; ea = tl ea)
 		attrs = hd ea :: attrs;
 	kc := chan of (list of ref Key, string);
-	keymanc <-= (attrs, 1, kc);	# TO DO: 1 => 0 for not needed
+	keymanc <-= (attrs, 0, kc);
 	return <-kc;
 }
 
@@ -1347,8 +1533,50 @@ netmkaddr(addr, net, svc: string): string
 
 # ── Keyfile persistence ──────────────────────────────────────
 
+# both keys a key file's password gives: FKEY2's, and FKEY1's for a
+# file not yet written again
+setkeyfilepass(password: string)
+{
+	keyfilepass = derivekey2(password, user());
+	keyfilepass1 = derivekey(password);
+}
+
+# FKEY2's key (see KEYFILE_MAGIC)
+derivekey2(password, owner: string): array of byte
+{
+	pass := array of byte password;
+	label := array of byte "factotum keyfile 2";
+	o := array of byte owner;
+	u := array[len label + 1 + len o + 4] of byte;
+	u[0:] = label;
+	u[len label] = byte 0;
+	u[len label+1:] = o;
+	u[len u-4:] = array[] of {byte 0, byte 0, byte 0, byte 1};
+	t := array[Keyring->SHA384dlen] of byte;
+	kr->hmac_sha384(u, len u, pass, t, nil);
+	u = array[Keyring->SHA384dlen] of byte;
+	u[0:] = t;
+	v := array[Keyring->SHA384dlen] of byte;
+	for(i := 1; i < KEYFILE_ITER; i++){
+		kr->hmac_sha384(u, len u, pass, v, nil);
+		for(j := 0; j < len t; j++)
+			t[j] ^= v[j];
+		(u, v) = (v, u);
+	}
+	key := array[32] of byte;
+	key[0:] = t[0:32];
+	for(i = 0; i < len t; i++){
+		t[i] = byte 0;
+		u[i] = byte 0;
+		v[i] = byte 0;
+	}
+	for(i = 0; i < len pass; i++)
+		pass[i] = byte 0;
+	return key;
+}
+
 #
-# Derive a 32-byte AES-256 key from a password using iterated HMAC-SHA256.
+# FKEY1's key: a 32-byte AES-256 key from a password by iterated HMAC-SHA256.
 #
 derivekey(password: string): array of byte
 {
@@ -1375,14 +1603,21 @@ derivekey(password: string): array of byte
 #
 # Generate cryptographically random bytes using the host CSPRNG.
 #
+# nil, with the error string set, when there are none: it raised, in
+# the thread that saves, which ended it; a sync was then never
+# answered, and the serving loop, waiting for the answer, stopped.
 cryptorand(n: int): array of byte
 {
 	buf := array[n] of byte;
 	fd := sys->open("/dev/random", Sys->OREAD);
-	if(fd == nil)
-		err("can't open /dev/random for nonce generation");
-	if(sys->read(fd, buf, n) != n)
-		err("can't read /dev/random for nonce generation");
+	if(fd == nil){
+		sys->werrstr(sys->sprint("can't open /dev/random: %r"));
+		return nil;
+	}
+	if(sys->readn(fd, buf, n) != n){
+		sys->werrstr(sys->sprint("can't read /dev/random: %r"));
+		return nil;
+	}
 	return buf;
 }
 
@@ -1397,10 +1632,20 @@ loadkeyfile(path: string): string
 	if(fd == nil)
 		return "keyfile does not exist (new installation)";
 
-	# Read the whole file
+	# Read the whole file. It was read into 64K and no more, though
+	# written at any length: seven post-quantum signing keys are more,
+	# and then the file did not decrypt, the agent started with no
+	# keys, and saved none after.
 	buf := array[65536] of byte;
 	total := 0;
 	for(;;){
+		if(total == len buf){
+			if(len buf >= Maxkeyfile)
+				return "keyfile too large";
+			nbuf := array[2 * len buf] of byte;
+			nbuf[0:] = buf;
+			buf = nbuf;
+		}
 		n := sys->read(fd, buf[total:], len buf - total);
 		if(n <= 0)
 			break;
@@ -1411,23 +1656,37 @@ loadkeyfile(path: string): string
 
 	data := buf[0:total];
 
-	# Check magic header
+	# Check magic header: FKEY2, or FKEY1 to be written again
 	magic := array of byte KEYFILE_MAGIC;
 	if(total < len magic)
 		return "keyfile too short";
-	for(i := 0; i < len magic; i++)
+	old := 0;
+	i: int;
+	for(i = 0; i < len magic; i++)
 		if(data[i] != magic[i])
-			return "bad keyfile header";
+			break;
+	if(i < len magic){
+		magic = array of byte KEYFILE_MAGIC1;
+		for(i = 0; i < len magic; i++)
+			if(data[i] != magic[i])
+				return "bad keyfile header";
+		old = 1;
+	}
 
 	# Prompt for password if we don't have one yet
 	if(keyfilepass == nil){
 		pass := promptpassword("keyfile password: ");
 		if(pass == nil)
 			return "no password provided";
-		keyfilepass = derivekey(pass);
+		setkeyfilepass(pass);
 		# Zero the password string
 		pass = nil;
 	}
+	key := keyfilepass;
+	if(old)
+		key = keyfilepass1;
+	if(key == nil)
+		return "an FKEY1 key file, and no key for it";
 
 	# Extract nonce and ciphertext
 	off := len magic;
@@ -1440,12 +1699,13 @@ loadkeyfile(path: string): string
 	tag := data[total-AES_GCM_TAG_LEN:total];
 
 	# Decrypt with AES-GCM
-	state := kr->aesgcmsetup(keyfilepass, nonce);
+	state := kr->aesgcmsetup(key, nonce);
 	if(state == nil)
 		return "AES-GCM setup failed";
 	plaintext := kr->aesgcmdecrypt(state, ciphertext, magic, tag);
 	if(plaintext == nil){
 		keyfilepass = nil;
+		keyfilepass1 = nil;
 		return "decryption failed (wrong password?)";
 	}
 
@@ -1480,6 +1740,18 @@ loadkeyfile(path: string): string
 	if(debug)
 		sys->fprint(sys->fildes(2), "factotum: loaded %d keys from %s\n",
 			len allkeys, path);
+	# an FKEY1 file is written again as FKEY2 now (savekeyfile writes
+	# beside and renames); until that works the old key is kept
+	if(old){
+		if((e := savekeyfile(path)) != nil)
+			sys->fprint(sys->fildes(2), "factotum: %s not written again as FKEY2: %s\n", path, e);
+		else{
+			for(i = 0; i < len keyfilepass1; i++)
+				keyfilepass1[i] = byte 0;
+			keyfilepass1 = nil;
+			sys->fprint(sys->fildes(2), "factotum: %s written again as FKEY2\n", path);
+		}
+	}
 	return nil;
 }
 
@@ -1493,15 +1765,25 @@ savekeyfile(path: string): string
 		return "no keyfile password";
 
 	# Serialize all keys
+	# each slot is read once: the serving thread empties them (delkey)
+	# while this one saves, and a slot found full and then empty was a
+	# nil dereference that ended this thread, and with it every sync
 	s := "";
-	for(i := 0; i < len allkeys; i++)
-		if(allkeys[i] != nil)
-			s += allkeys[i].text() + "\n";
+	keys := allkeys;
+	for(i := 0; i < len keys; i++)
+		if((k := keys[i]) != nil)
+			s += k.text() + "\n";
 
 	plaintext := array of byte s;
 
 	# Generate random nonce using host CSPRNG
 	nonce := cryptorand(AES_GCM_NONCE_LEN);
+	if(nonce == nil){
+		why := sys->sprint("%r");
+		for(j := 0; j < len plaintext; j++)
+			plaintext[j] = byte 0;
+		return "no nonce: " + why;
+	}
 
 	# Encrypt with AES-GCM
 	magic := array of byte KEYFILE_MAGIC;
@@ -1582,41 +1864,127 @@ savekeyfile(path: string): string
 #
 persist()
 {
+	lasterr: string;
 	dirty := 0;
 	ticker := chan of int;
 	spawn timer(ticker, 30000);
 
 	for(;;) alt {
+	(pass, dk) := <-keysc =>
+		setsecstorekeys(pass, dk);
+		pass = nil;
+		# whoever configured this read the store and moved it: the
+		# old forms' keys, and the password, are not kept
+		secstore->forgetold(secstorecreds);
+		secstoreconn = nil;	# a connection kept was another account's, or another password's
+		keyspending = 0;
+
 	<-dirtyc =>
 		dirty = 1;
 
 	<-ticker =>
 		if(dirty){
 			e := dosave();
-			if(e != nil && debug)
-				sys->fprint(sys->fildes(2), "factotum: persist: %s\n", e);
-			else if(e == nil)
+			if(e != nil){
+				# said once for each failure that is not the last one again
+				if(e != lasterr)
+					sys->fprint(sys->fildes(2), "factotum: keys not saved: %s\n", e);
+				lasterr = e;
+			}else{
 				dirty = 0;
+				lasterr = nil;
+			}
 		}
 
 	rc := <-syncc =>
 		e := dosave();
-		if(e != nil && debug)
-			sys->fprint(sys->fildes(2), "factotum: sync: %s\n", e);
-		else
+		if(e != nil){
+			if(debug)
+				sys->fprint(sys->fildes(2), "factotum: sync: %s\n", e);
+		}else
 			dirty = 0;
-		rc <-= 0;
+		rc <-= e;
 	}
 }
 
-# Save keys via whichever backend is configured
+# Save keys via whichever backend is configured.  Whatever goes wrong
+# is an answer: an exception in a save ended the thread that saves, and
+# whoever asked for a sync waited for ever, with the serving loop.
 dosave(): string
 {
+	{
+		return dosave1();
+	} exception e {
+	"*" =>
+		return "save failed: " + e;
+	}
+}
+
+nosave: string;	# why nothing is saved, when nothing may be
+
+# the secstore file: one line saying where keys added now are saved
+savestatus(): string
+{
+	if(secstoreaddr != nil){
+		if(nosave != nil)
+			return "notsaving " + nosave + "\n";
+		# while persist makes the keys of a password given, saving is
+		# arranged: what is added now is saved once they are made
+		if(secstorecreds == nil && !keyspending)
+			return "notsaving no secstore password yet\n";
+		s := sys->sprint("saving secstore %q %q", secstoreaddr, secstoreuser);
+		if(secstorevault != nil || keyspending && keysvault)
+			s += " 2fa";
+		return s + "\n";
+	}
+	if(keyfilepath != nil && keyfilepass != nil)
+		return sys->sprint("saving keyfile %q\n", keyfilepath);
+	return "none\n";
+}
+
+dosave1(): string
+{
+	if(nosave != nil)
+		return "not saved: " + nosave;
 	if(secstoreaddr != nil)
 		return secstoresave();
 	if(keyfilepath != nil && keyfilepass != nil)
 		return savekeyfile(keyfilepath);
 	return "no persistence backend configured";
+}
+
+#
+# A key's protocol module checks it (keycheck): nil, or why it is no key
+# of that protocol.  A protocol with no module is a name for keys some
+# other program asks for, and has no check.
+#
+keycheck(k: ref Key): string
+{
+	p := lookattrval(k.attrs, "proto");
+	if(p == nil || any(p, "./"))
+		return nil;
+	{
+		proto := load Authproto "/dis/auth/proto/"+p+".dis";
+		if(proto == nil)
+			return nil;
+		e := proto->init(authio);
+		if(e != nil)
+			return nil;	# it cannot run here: nothing to say about its keys
+		return proto->keycheck(k);
+	} exception ex {
+	"*" =>
+		return "key check failed: " + ex;
+	}
+}
+
+# In CNSA mode (/env/cnsamode: login(2)) the one signature algorithm
+# is ML-DSA-87; nil, or why alg is refused.
+cnsarefuses(alg: string): string
+{
+	login := load Login Login->PATH;
+	if(login == nil || !login->cnsamode())
+		return nil;
+	return login->cnsaalg(alg);
 }
 
 timer(ch: chan of int, ms: int)
@@ -1632,12 +2000,11 @@ timer(ch: chan of int, ms: int)
 #
 promptpassword(prompt: string): string
 {
-	sys->fprint(sys->fildes(2), "%s", prompt);
-
-	# Try to disable echo
+	# echo off before the prompt, so nothing typed ahead is echoed
 	consctl := sys->open("/dev/consctl", Sys->OWRITE);
 	if(consctl != nil)
 		sys->fprint(consctl, "rawon");
+	sys->fprint(sys->fildes(2), "%s", prompt);
 
 	fd := sys->open("/dev/cons", Sys->OREAD);
 	if(fd == nil)
@@ -1674,7 +2041,7 @@ promptpassword(prompt: string): string
 #
 # Load keys from secstore server.
 # Connects, authenticates, fetches the "factotum" file, decrypts, parses keys.
-# Prompts for password if secstorepwhash is nil.
+# Prompts for password if there are no secstore keys yet.
 #
 secstoreload(): string
 {
@@ -1682,34 +2049,37 @@ secstoreload(): string
 		return "no secstore address";
 
 	# Prompt for password if not provided via -P
-	if(secstorepwhash == nil){
+	if(secstorecreds == nil){
 		pass := promptpassword("secstore password: ");
 		if(pass == nil)
 			return "no password provided";
-		secstorepwhash = secstore->mkseckey(pass);
-		secstorepwhash2 = secstore->mkseckey2(pass);
-		secstorerootkey = secstore->mkfilekey3(secstoreuser, pass);
-		secstorefilekey = secstore->mkfilekey2(pass);
-		secstorelkey = secstore->mkfilekey(pass);
+		setsecstorekeys(pass, nil);
 		pass = nil;
 	}
 
 	# Connect and authenticate
-	(conn, sname, diag) := secstore->connect2(secstoreaddr, secstoreuser, secstorepwhash, secstorepwhash2);
+	(conn, sname, diag) := secstore->connect6(secstoreaddr, secstorecreds);
 	if(conn == nil){
-		# Connect failed — auto-create account if it doesn't exist
 		reason := "";
 		if(diag != nil)
 			reason = diag;
 		else
 			reason = sys->sprint("%r");
-		sys->fprint(sys->fildes(2), "factotum: secstore connect failed: %s\n", reason);
-		sys->fprint(sys->fildes(2), "factotum: creating secstore account...\n");
+		# A new account is made only where it can be: the server said
+		# it has none, and it is this machine's, whose store is the
+		# directory written.  Any failure did it before: a wrong
+		# password, a server of another version or another machine's
+		# (the directory made on this machine's disk, or refused, and
+		# the reason the user was told was the setup's, not the
+		# server's).
+		if(!contains(reason, "no account") || !localaddr(secstoreaddr))
+			return reason;
+		sys->fprint(sys->fildes(2), "factotum: secstore has no account for %s: creating it\n", secstoreuser);
 		e := secstoresetup();
 		if(e != nil)
 			return "secstore setup: " + e;
 		# Retry connect after setup
-		(conn, sname, diag) = secstore->connect2(secstoreaddr, secstoreuser, secstorepwhash, secstorepwhash2);
+		(conn, sname, diag) = secstore->connect6(secstoreaddr, secstorecreds);
 		if(conn == nil){
 			if(diag != nil)
 				return "secstore connect after setup: " + diag;
@@ -1721,20 +2091,59 @@ secstoreload(): string
 		sys->fprint(sys->fildes(2), "factotum: secstore: connected to %s as %s\n",
 			sname, secstoreuser);
 
-	# Fetch the "factotum" file
-	file := secstore->getfile(conn, "factotum", 0);
-	secstore->bye(conn);
+	# Fetch the "factotum" file.  An account with nothing stored has
+	# none, and the server says so; a file that could not be read, or
+	# is empty, is another matter: it was taken for the same, and the
+	# keys added afterwards were saved over the file that was not read.
+	(file, absent, ferr) := secstore->fetch(conn, "factotum", 0);
 
-	if(file == nil){
+	if(absent){
+		secstore->bye(conn);
 		if(debug)
 			sys->fprint(sys->fildes(2), "factotum: secstore: no factotum file (new account)\n");
 		return nil;	# Not an error — new account, no keys yet
 	}
+	if(ferr != nil){
+		secstore->bye(conn);
+		return "cannot read the keys: " + ferr;
+	}
+	if(len file == 0){
+		secstore->bye(conn);
+		return "the key file is empty (damaged)";
+	}
 
 	# Decrypt (auto-detects modern GCM vs legacy CBC format)
-	plaintext := secstore->decrypt3(file, secstorerootkey, secstorefilekey, secstorelkey);
-	if(plaintext == nil)
-		return "secstore: decryption failed (wrong password?)";
+	# The format written, and no other: given the older formats' keys
+	# every time, the file chose its own format, a weaker one if
+	# whoever wrote it liked.
+	# Under the data key, or under the version 6 root; a file under the
+	# old root (SGCM2) opens and is written again in the new form at
+	# once, opened again before it is stored.
+	plaintext := secstore->decrypt3(file, secstorerootkey, nil, nil);
+	if(plaintext == nil && secstorevault == nil)
+		(plaintext, nil) = secstore->openfile(file, secstorecreds);
+	if(plaintext == nil){
+		secstore->bye(conn);
+		if(!secstore->iscurrent(file) && !(len file >= 6 && string file[0:6] == "SGCM2\n"))
+			return "the key file is in an old format: move it with auth/secstore m factotum";
+		return "secstore: decryption failed (wrong password, or a second-factor account's file)";
+	}
+	if(!secstore->iscurrent(file)){
+		shown := secstorevault == nil;
+		if(!shown){
+			(nil, verr) := secstore->showvault(conn, secstorevault);
+			shown = verr == nil;
+		}
+		nf := secstore->encrypt3(plaintext, secstorerootkey);
+		back: array of byte;
+		if(nf != nil)
+			back = secstore->decrypt3(nf, secstorerootkey, nil, nil);
+		if(shown && back != nil && string back == string plaintext && secstore->putfile(conn, "factotum", nf) >= 0)
+			sys->fprint(sys->fildes(2), "factotum: secstore: the key file moved to the new form (SGCM3)\n");
+		if(back != nil)
+			secstore->erasekey(back);
+	}
+	secstore->bye(conn);
 
 	# Parse key lines
 	s := string plaintext;
@@ -1773,15 +2182,18 @@ secstoreload(): string
 #
 # Auto-create secstore account if none exists.
 # Computes the PAK verifier and writes it to the store directory.
-# Uses the password already collected in secstorepwhash.
+# Uses the keys already made from the password (secstorecreds).
 #
 secstoresetup(): string
 {
-	if(secstorepwhash == nil || secstorepwhash2 == nil)
+	if(secstorecreds == nil)
 		return "no password";
 
 	storedir := "/usr/inferno/secstore";
 	userdir := storedir + "/" + secstoreuser;
+	# never over an account that is there
+	if(sys->stat(userdir + "/PAK").t0 >= 0)
+		return userdir + "/PAK exists: the account is there";
 
 	# Create directories
 	sys->create(storedir, Sys->OREAD, Sys->DMDIR | 8r700);
@@ -1790,15 +2202,23 @@ secstoresetup(): string
 		return sys->sprint("can't create %s: %r", userdir);
 	fd = nil;
 
-	hexHi := secstore->mkverifier(secstoreuser, "secstore3", secstorepwhash2);
+	hexHi := secstore->mkverifier(secstoreuser, "secstore6", secstorecreds.h6);
+	if(hexHi == nil)
+		return "can't make the verifier";
 
 	# Write PAK verifier
 	pakpath := userdir + "/PAK";
 	fd = sys->create(pakpath, Sys->OWRITE, 8r600);
 	if(fd == nil)
 		return sys->sprint("can't create %s: %r", pakpath);
-	b := array of byte secstore->formatverifier("secstore3", hexHi);
-	sys->write(fd, b, len b);
+	b := array of byte (secstore->formatverifier("secstore6", hexHi) + "\n");
+	# a verifier cut short locked the account out, with "created" said
+	if(sys->write(fd, b, len b) != len b){
+		why := sys->sprint("%r");
+		fd = nil;
+		sys->remove(pakpath);
+		return sys->sprint("can't write %s: %s", pakpath, why);
+	}
 	fd = nil;
 
 	sys->fprint(sys->fildes(2), "factotum: secstore account created for %s\n", secstoreuser);
@@ -1813,14 +2233,15 @@ secstoresave(): string
 {
 	if(secstoreaddr == nil)
 		return "no secstore address";
-	if(secstorepwhash == nil || secstorerootkey == nil)
+	if(secstorecreds == nil || secstorerootkey == nil)
 		return "no secstore credentials";
 
 	# Serialize all keys
 	s := "";
-	for(i := 0; i < len allkeys; i++)
-		if(allkeys[i] != nil)
-			s += "key " + allkeys[i].text() + "\n";
+	keys := allkeys;	# each slot read once, as in savekeyfile
+	for(i := 0; i < len keys; i++)
+		if((k := keys[i]) != nil)
+			s += "key " + k.text() + "\n";
 
 	plaintext := array of byte s;
 
@@ -1835,6 +2256,8 @@ secstoresave(): string
 	now := int (sys->millisec() / 1000);
 	if(secstoreconn != nil && (now - secstoreconntime) < SECSTORE_CONN_TTL) {
 		rc := secstore->putfile(secstoreconn, "factotum", encrypted);
+		if(rc < 0)
+			sys->fprint(sys->fildes(2), "factotum: secstore: store on the kept connection: %r\n");
 		if(rc >= 0) {
 			secstoreconntime = now;	# refresh TTL on success
 			if(debug)
@@ -1848,18 +2271,32 @@ secstoresave(): string
 	}
 
 	# Connect and authenticate (full PAK handshake)
-	(conn, nil, diag) := secstore->connect2(secstoreaddr, secstoreuser, secstorepwhash, secstorepwhash2);
+	(conn, nil, diag) := secstore->connect6(secstoreaddr, secstorecreds);
 	if(conn == nil){
 		if(diag != nil)
 			return "secstore save connect: " + diag;
 		return sys->sprint("secstore save connect: %r");
 	}
 
-	# Put the file
+	# A second-factor account's files change only in a session that
+	# has shown the vault key; an account whose factor was enrolled
+	# before the server kept such keys is enrolled now.
+	if(secstorevault != nil){
+		(shown, verr) := secstore->showvault(conn, secstorevault);
+		if(shown == 0)
+			verr = secstore->enrolvault(conn, secstorevault);
+		if(verr != nil){
+			secstore->bye(conn);
+			return "secstore: the second factor's vault key: " + verr;
+		}
+	}
+
+	# Put the file (a version 4 session is told whether it was stored)
 	rc := secstore->putfile(conn, "factotum", encrypted);
 	if(rc < 0) {
+		e := sys->sprint("%r");
 		secstore->bye(conn);
-		return sys->sprint("secstore putfile: %r");
+		return "secstore putfile: " + e;
 	}
 
 	# Cache the connection for reuse (don't call bye)
@@ -1869,4 +2306,31 @@ secstoresave(): string
 	if(debug)
 		sys->fprint(sys->fildes(2), "factotum: secstore: saved keys\n");
 	return nil;
+}
+
+# s has t in it
+contains(s, t: string): int
+{
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i+len t] == t)
+			return 1;
+	return 0;
+}
+
+# a dial string naming this machine's own loopback
+localaddr(addr: string): int
+{
+	(n, f) := sys->tokenize(addr, "!");
+	host: string;
+	if(n == 1)
+		host = hd f;
+	else if(n >= 2)
+		host = hd tl f;
+	else
+		return 0;
+	case host {
+	"localhost" or "127.0.0.1" or "::1" or "$localhost" =>
+		return 1;
+	}
+	return 0;
 }

@@ -56,6 +56,9 @@ Riface:		con 1;
 Rgetdesc:	con 6;
 Rsetproto:	con 11;		# HID: SET_PROTOCOL
 Rsetidle:	con 10;		# HID: SET_IDLE
+Rsetreport:	con 9;		# HID: SET_REPORT (the LEDs, an output report)
+Capslock:	con 16r39;	# HID usage
+Ledcaps:	con 1<<1;	# LED report: Num 0, Caps 1, Scroll 2
 
 Dconf:		con 2;
 
@@ -102,6 +105,7 @@ iface := 0;		# the HID interface: class requests and the report descriptor go to
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	usbtrace = sys->stat("/n/dos/usbtrace").t0 >= 0;
 
 	args = tl args;
 	if(args == nil){
@@ -109,6 +113,10 @@ init(nil: ref Draw->Context, args: list of string)
 		return;
 	}
 	dev = hd args;
+	if(dev == "-t"){
+		selftest();
+		return;
+	}
 
 	ctlfd = sys->open("/usb/usb/" + dev + "/ctl", Sys->ORDWR);
 	if(ctlfd == nil){
@@ -160,8 +168,12 @@ init(nil: ref Draw->Context, args: list of string)
 		epnum = int hd args;
 		maxpkt = int hd tl args;
 		ival = int hd tl tl args;
-	} else
+		args = tl tl tl args;
+	} else {
 		(epnum, maxpkt, ival) = intrendpoint();
+		args = nil;	# what was given is not the walk's three numbers and what follows them
+	}
+	(epnum, maxpkt, ival) = sane(epnum, maxpkt, ival);
 	if(epnum < 0){
 		sys->print("kbdusb: %s has no interrupt endpoint\n", dev);
 		return;
@@ -175,7 +187,6 @@ init(nil: ref Draw->Context, args: list of string)
 	#
 	vidpid := "";
 	sub := 1;
-	args = tl tl tl args;
 	if(args != nil){
 		iface = int hd args;
 		if(tl args != nil){
@@ -260,7 +271,7 @@ init(nil: ref Draw->Context, args: list of string)
 	if(keys == nil){
 		sys->print("kbdusb: %s ready on endpoint %d maxpkt %d ival %d\n",
 			dev, epnum, maxpkt, ival);
-		poll(fd, kbd, ival);
+		poll(fd, kbd, ival, maxpkt);
 	}else{
 		ids := "";
 		for(l := keys; l != nil; l = tl l)
@@ -315,6 +326,8 @@ readkeys(): list of ref Keys
 		sys->print("kbdusb: %s report descriptor unreadable (%r)\n", dev);
 		return nil;
 	}
+	if(n == len buf)
+		sys->print("kbdusb: %s report descriptor fills %d bytes: longer ones are cut short\n", dev, n);
 	keys := hid->keyboard(buf[0:n]);
 	if(keys == nil)
 		sys->print("kbdusb: %s report descriptor (%d bytes) describes no keyboard report\n", dev, n);
@@ -382,25 +395,145 @@ intrendpoint(): (int, int, int)
 	cfg := array[total] of byte;
 	if(ctlin(Rd2h, Rgetdesc, Dconf << 8, 0, cfg) < total)
 		return (-1, 0, 0);
+	return findintr(cfg);
+}
 
+#
+# The keyboard's interrupt IN endpoint in a configuration: the first
+# under an interface that says it is a keyboard (HID, protocol 1);
+# failing that the first under any HID interface; failing that the
+# first there is, which is what a device with no interface descriptor
+# worth the name leaves. A composite device's mouse comes before its
+# keyboard as often as after. An endpoint descriptor is seven bytes,
+# and one that says it is shorter has no fields to read: they would
+# be the next descriptor's.
+#
+findintr(cfg: array of byte): (int, int, int)
+{
+	total := len cfg;
+	best := -1;		# 2 a keyboard's, 1 a HID interface's, 0 any
+	ep := -1;
+	mp := 0;
+	iv := 0;
+	rank := 0;
 	for(i := 0; i + 2 <= total; ){
 		dlen := int cfg[i];
-		if(dlen < 2)
+		if(dlen < 2 || dlen > total - i)
 			break;
-		# 5 is an endpoint descriptor; attributes 3 is interrupt
-		if(int cfg[i+1] == 5 && i + 6 < total && (int cfg[i+3] & 3) == 3){
-			addr := int cfg[i+2];
-			if(addr & 16r80){	# IN
-				mp := int cfg[i+4] | (int cfg[i+5] << 8);
-				ival := 10;
-				if(i + 6 < total && int cfg[i+6] > 0)
-					ival = int cfg[i+6];
-				return (addr & 16rF, mp, ival);
+		case int cfg[i+1] {
+		4 =>	# interface: class, subclass, protocol
+			rank = 0;
+			if(dlen >= 9 && int cfg[i+5] == 3){
+				rank = 1;
+				if(int cfg[i+7] == 1)
+					rank = 2;
+			}
+		5 =>	# endpoint: attributes 3 is interrupt
+			if(dlen >= 7 && (int cfg[i+3] & 3) == 3 && (int cfg[i+2] & 16r80) && rank > best){
+				best = rank;
+				ep = int cfg[i+2] & 16rF;
+				mp = int cfg[i+4] | (int cfg[i+5] << 8);
+				iv = int cfg[i+6];
 			}
 		}
 		i += dlen;
 	}
-	return (-1, 0, 0);
+	return (ep, mp, iv);
+}
+
+#
+# The three numbers an endpoint is made with, whoever gave them: the
+# walk passes on what the device's descriptor said. An interval of 0
+# would poll an idle keyboard without a pause, and the packet size is
+# what is read at a time.
+#
+sane(epnum, maxpkt, ival: int): (int, int, int)
+{
+	if(epnum < 1 || epnum > 15)
+		return (-1, 0, 0);
+	if(maxpkt < Reportlen)
+		maxpkt = Reportlen;
+	if(maxpkt > Maxreport)
+		maxpkt = Maxreport;
+	if(ival <= 0)
+		ival = 10;
+	if(ival > 255)
+		ival = 255;
+	return (epnum, maxpkt, ival);
+}
+
+selftest()
+{
+	ok := 1;
+	# a mouse's interface, then a keyboard's
+	composite := array[] of {
+		byte 9, byte 2, byte 59, byte 0, byte 2, byte 1, byte 0, byte 16rA0, byte 50,
+		byte 9, byte 4, byte 0, byte 0, byte 1, byte 3, byte 1, byte 2, byte 0,
+		byte 9, byte 16r21, byte 16r11, byte 1, byte 0, byte 1, byte 16r22, byte 52, byte 0,
+		byte 7, byte 5, byte 16r81, byte 3, byte 4, byte 0, byte 7,
+		byte 9, byte 4, byte 1, byte 0, byte 1, byte 3, byte 1, byte 1, byte 0,
+		byte 9, byte 16r21, byte 16r11, byte 1, byte 0, byte 1, byte 16r22, byte 63, byte 0,
+		byte 7, byte 5, byte 16r82, byte 3, byte 8, byte 0, byte 10,
+	};
+	(ep, mp, iv) := findintr(composite);
+	if(ep != 2 || mp != 8 || iv != 10){
+		sys->print("kbdusb: selftest: composite: endpoint %d maxpkt %d ival %d, want the keyboard's 2 8 10\n", ep, mp, iv);
+		ok = 0;
+	}
+	# an endpoint descriptor too short to have its fields: the bytes
+	# after it are not its attributes
+	short := array[] of {
+		byte 9, byte 4, byte 0, byte 0, byte 1, byte 3, byte 1, byte 1, byte 0,
+		byte 3, byte 5, byte 16r81,
+		byte 7, byte 5, byte 16r83, byte 3, byte 8, byte 0, byte 4,
+	};
+	(ep, mp, iv) = findintr(short);
+	if(ep != 3 || mp != 8 || iv != 4){
+		sys->print("kbdusb: selftest: short endpoint descriptor: endpoint %d maxpkt %d ival %d, want 3 8 4\n", ep, mp, iv);
+		ok = 0;
+	}
+	# a descriptor that says it runs past the end
+	over := array[] of { byte 9, byte 4, byte 0, byte 0, byte 1, byte 3, byte 1, byte 1, byte 0, byte 200, byte 5, byte 16r81, byte 3 };
+	(ep, nil, nil) = findintr(over);
+	if(ep != -1){
+		sys->print("kbdusb: selftest: an endpoint descriptor running past the end gave endpoint %d\n", ep);
+		ok = 0;
+	}
+	(ep, nil, nil) = findintr(array[0] of byte);
+	if(ep != -1){
+		sys->print("kbdusb: selftest: an empty configuration gave endpoint %d\n", ep);
+		ok = 0;
+	}
+	# the numbers as given
+	(ep, mp, iv) = sane(1, 8, 0);
+	if(ep != 1 || mp != 8 || iv != 10){
+		sys->print("kbdusb: selftest: interval 0 became %d\n", iv);
+		ok = 0;
+	}
+	(ep, mp, iv) = sane(1, 0, -5);
+	if(mp != Reportlen || iv != 10){
+		sys->print("kbdusb: selftest: maxpkt 0 ival -5 became %d %d\n", mp, iv);
+		ok = 0;
+	}
+	(ep, mp, iv) = sane(2, 65535, 100000);
+	if(mp != Maxreport || iv != 255){
+		sys->print("kbdusb: selftest: maxpkt 65535 ival 100000 became %d %d\n", mp, iv);
+		ok = 0;
+	}
+	(ep, nil, nil) = sane(0, 8, 10);
+	if(ep != -1){
+		sys->print("kbdusb: selftest: endpoint 0 taken for an interrupt endpoint\n");
+		ok = 0;
+	}
+	(ep, nil, nil) = sane(16, 8, 10);
+	if(ep != -1){
+		sys->print("kbdusb: selftest: endpoint 16 taken\n");
+		ok = 0;
+	}
+	if(ok)
+		sys->print("kbdusb: selftest OK\n");
+	else
+		sys->print("kbdusb: selftest FAILED\n");
 }
 
 openintr(epnum, maxpkt, ival: int): ref Sys->FD
@@ -450,7 +583,7 @@ openintr(epnum, maxpkt, ival: int): ref Sys->FD
 # not been released -- typing it again on every poll is what turns a
 # keyboard into a stuck key.
 #
-poll(fd, kbd: ref Sys->FD, ival: int)
+poll(fd, kbd: ref Sys->FD, ival, maxpkt: int)
 {
 	#
 	# One report per read, not a bufferful.
@@ -465,7 +598,12 @@ poll(fd, kbd: ref Sys->FD, ival: int)
 	# Asking for exactly one report is what makes a keystroke a
 	# keystroke.
 	#
-	buf := array[Reportlen] of byte;
+	# One packet is the endpoint's packet size, which a keyboard may
+	# make larger than its report: the report is the packet's first
+	# Reportlen bytes.
+	if(maxpkt < Reportlen || maxpkt > Maxreport)
+		maxpkt = Reportlen;
+	buf := array[maxpkt] of byte;
 	i: int;
 
 	spawn repeater(kbd);
@@ -477,6 +615,8 @@ poll(fd, kbd: ref Sys->FD, ival: int)
 		#
 		# Time the read.
 		n := sys->read(fd, buf, len buf);
+		if(usbtrace && n > 0)
+			tracerep("kbdusb", dev, buf[0:n]);
 		if(n < 0){
 			if(isdetached()){
 				sys->print("kbdusb: %s detached\n", dev);
@@ -556,6 +696,19 @@ press(kbd: ref Sys->FD, mod: int, down: list of int)
 	lastreport = sys->millisec();
 
 	#
+	# ErrorRollOver (1), POSTFail (2), ErrorUndefined (3) in a key
+	# slot: the keyboard cannot say which keys are down -- more than
+	# it can report, a phantom -- and the HID specification (1.11,
+	# 8.3 and appendix C) has the host ignore the report and keep the
+	# state it had. Taken as a report, it released every key held,
+	# and the next report pressed them again: a keyboard mashed by a
+	# hand on a Zero 2 W typed its held keys twice.
+	#
+	for(e := down; e != nil; e = tl e)
+		if(hd e >= 1 && hd e <= 3)
+			return;
+
+	#
 	# Alt is a PREFIX, not a held modifier.
 	#
 	# Emitted once when it goes down, which is what devcons
@@ -572,12 +725,20 @@ press(kbd: ref Sys->FD, mod: int, down: list of int)
 		k := hd l;
 		if(member(prevdown, k))
 			continue;
+		if(k == Capslock){
+			caps = !caps;
+			setleds();
+			continue;
+		}
 		c := decode(k, mod);
 		if(c > 0){
 			emit(kbd, c);
+			# the time first: the repeater reads these with no lock,
+			# and a new time with the old key repeats nothing, where
+			# a new key with the old time repeats it at once
+			heldat = sys->millisec();
 			heldk = k;
 			heldc = c;
-			heldat = sys->millisec();
 		}
 	}
 	#
@@ -622,6 +783,8 @@ pollreport(fd, kbd: ref Sys->FD, ival, maxpkt: int, keys: list of ref Keys)
 	nerr := 0;
 	for(;;){
 		n := sys->read(fd, buf, len buf);
+		if(usbtrace && n > 0)
+			tracerep("kbdusb", dev, buf[0:n]);
 		if(n < 0){
 			if(isdetached()){
 				sys->print("kbdusb: %s detached\n", dev);
@@ -708,6 +871,8 @@ emit(kbd: ref Sys->FD, c: int)
 {
 	b := array of byte sys->sprint("%c", c);
 	sys->write(kbd, b, len b);
+	if(usbtrace)
+		sys->print("kbdusb: %s typed t=%d %#ux\n", dev, sys->millisec(), c);
 }
 
 #
@@ -725,7 +890,7 @@ decode(k, mod: int): int
 		c := k - 16r04 + 'a';
 		if(ctrl)
 			return c - 'a' + 1;	# control characters
-		if(shift)
+		if(shift != caps)
 			return c - 'a' + 'A';
 		return c;
 	}
@@ -778,6 +943,14 @@ decode(k, mod: int): int
 	16r52 =>	return 16rE012;		# Up
 
 	#
+	# Print Screen, Scroll Lock and Pause, as keyboard.m names them
+	# (Print, Scroll, Pause: Spec|0x65, 0x62, 0x66).
+	#
+	16r46 =>	return 16rE065;		# Print Screen
+	16r47 =>	return 16rE062;		# Scroll Lock
+	16r48 =>	return 16rE066;		# Pause
+
+	#
 	# Keypad, always as digits: there is no Num Lock state to keep
 	# and a keypad that types numbers is what everyone reaches for.
 	#
@@ -791,6 +964,15 @@ decode(k, mod: int): int
 	}
 	if(k >= 16r59 && k <= 16r61)		# keypad 1-9
 		return k - 16r59 + '1';
+	#
+	# Function keys, as KF|n (keyboard.m: KF is Spec|0x40, so F1 is
+	# 16rE041), what the hosted emulator sends for them. They were
+	# not here, and F1 on a board typed nothing.
+	#
+	if(k >= 16r3A && k <= 16r45)		# F1-F12
+		return 16rE040 + k - 16r3A + 1;
+	if(k >= 16r68 && k <= 16r73)		# F13-F24
+		return 16rE040 + k - 16r68 + 13;
 	return 0;
 }
 
@@ -835,6 +1017,54 @@ ctlout(rtype, req, value, index: int): int
 	return 0;
 }
 
+#
+# Caps Lock: a state the keyboard does not keep, so the host does, and
+# says so on the keyboard's LED (an output report, SET_REPORT). Letters
+# only, as a keyboard's own Caps Lock means; Shift inverts it. A
+# keyboard that has no LED report refuses SET_REPORT, and that is said
+# once and ignored.
+#
+caps := 0;
+ledsaid := 0;
+
+setleds()
+{
+	data := array[1] of byte;
+	data[0] = byte 0;
+	if(caps)
+		data[0] = byte Ledcaps;
+	if(ctloutd(Rh2d|Rclass|Riface, Rsetreport, 16r0200, iface, data) < 0 && !ledsaid){
+		sys->print("kbdusb: %s keeps no LEDs (SET_REPORT: %r)\n", dev);
+		ledsaid = 1;
+	}
+	if(usbtrace)
+		sys->print("kbdusb: %s caps lock %s\n", dev, (array[] of {"off", "on"})[caps]);
+}
+
+#
+# A control transfer with an OUT data stage: devusb takes the setup
+# packet and its data as one write (mouseusb's ctloutd).
+#
+ctloutd(rtype, req, value, index: int, data: array of byte): int
+{
+	buf := array[8 + len data] of byte;
+	buf[0] = byte rtype;
+	buf[1] = byte req;
+	buf[2] = byte value;
+	buf[3] = byte (value >> 8);
+	buf[4] = byte index;
+	buf[5] = byte (index >> 8);
+	buf[6] = byte (len data);
+	buf[7] = byte ((len data) >> 8);
+	buf[8:] = data;
+	if(sys->write(ep0, buf, len buf) != len buf)
+		return -1;
+	rep := array[8] of byte;
+	if(sys->read(ep0, rep, len rep) < 0)
+		return -1;
+	return 0;
+}
+
 ctlin(rtype, req, value, index: int, data: array of byte): int
 {
 	buf := array[8] of byte;
@@ -872,4 +1102,27 @@ isinuse(): int
 		if(e[i:i+6] == "in use")
 			return 1;
 	return 0;
+}
+
+#
+# /n/dos/usbtrace on the card: every report this driver reads is printed
+# on the console, raw, with the time in milliseconds -- for testing a
+# device by hand while nobody is watching (the serial capture keeps it).
+# A report the same as the one before it is not printed again.
+#
+usbtrace := 0;
+
+lasttrace := "";
+
+tracerep(who, dev: string, b: array of byte)
+{
+	s := "";
+	for(i := 0; i < len b; i++)
+		s += sys->sprint(" %.2ux", int b[i]);
+	# a report the same as the last one is no news: kbdusb asks for
+	# the keyboard's state every Idlems (SET_IDLE), changed or not
+	if(s == lasttrace)
+		return;
+	lasttrace = s;
+	sys->print("%s: %s report t=%d%s\n", who, dev, sys->millisec(), s);
 }

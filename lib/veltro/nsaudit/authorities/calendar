@@ -1,0 +1,4 @@
+tool=calendar
+	description='The user calendar: today and upcoming events from calendar9p at /mnt/cal'
+	authorities='reads_fs'
+	notes='Reads only /mnt/cal/today and /mnt/cal/upcoming (PII: the schedule of the user). Never ctl or alerts: it cannot connect accounts, create events or take the reminder stream.'

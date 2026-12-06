@@ -207,12 +207,13 @@ init()
 		sys->print("init: cannot bind #A on /dev: %r\n");
 
 	#
-	# And the camera, /dev/camera (os/port/devcam.c), likewise after
-	# /dev. Nothing runs until something writes "stream on" to its
-	# ctl, so it costs nothing to have bound.
+	# And the camera receiver and its I2C, where the board has them
+	# (the Pi 4), likewise after /dev: nothing runs until a program
+	# powers it, so they cost nothing to have bound.
 	#
-	if(sys->bind("#V", "/dev", Sys->MAFTER) < 0)
-		sys->print("init: cannot bind #V on /dev: %r\n");
+	for(devs := "#V" :: "#J" :: nil; devs != nil; devs = tl devs)
+		if(sys->stat(hd devs).t0 >= 0 && sys->bind(hd devs, "/dev", Sys->MAFTER) < 0)
+			sys->print("init: cannot bind %s on /dev: %r\n", hd devs);
 
 	#
 	# And where USB serial ports appear: usbserial makes eiaU0 and its
@@ -295,6 +296,26 @@ init()
 	sdsetup();
 
 	#
+	# CNSA 2.0 strict authentication, if the card asks for it: straight
+	# after the card, before anything that could authenticate (the Wi-Fi
+	# join's factotum, Bluetooth, the network console, the desktop's cpu
+	# listener) has had the chance to.
+	#
+	cnsasetup();
+
+	#
+	# Strict linking, if the card asks for it (strictlinksetup).
+	#
+	strictlinksetup();
+
+	#
+	# SP 800-90B's restart test, if the card and the command line ask
+	# for it (rngrestart): this boot's first generator bytes kept, and
+	# the next boot begun.
+	#
+	rngrestart();
+
+	#
 	# The radio's firmware lives on the card just mounted. The kernel
 	# names no path: this is where the paths come from.
 	#
@@ -344,6 +365,7 @@ init()
 	# into the kernel. Ordered wrongly it announced itself only as
 	# factotum failing to bind, which is a long way from the cause.
 	#
+	spawn buttonwatch();
 	wifisetup();
 
 	#
@@ -352,6 +374,12 @@ init()
 	# wait on a radio.
 	#
 	btsetup();
+
+	#
+	# The camera, where the board has one and the card says how it is
+	# mounted: camsrv on /mnt/video for every session, as Bluetooth is.
+	#
+	camerasetup();
 
 	#
 	# The touch panel, if the kernel found one. Spawned because it is
@@ -440,6 +468,18 @@ Echoreq:	con 8;		# ICMP type: echo request
 Echoreply:	con 0;		# ICMP type: echo reply
 Ipsize:		con 20;		# icmp.c ICMP_IPSIZE
 Hdrsize:	con 8;		# icmp.c ICMP_HDRSIZE
+Pingwait:	con 20*1000;	# ms for the echo reply
+
+pingread(d: ref Sys->FD, rep: array of byte, got: chan of int)
+{
+	got <-= sys->read(d, rep, len rep);
+}
+
+pingtimer(tmo: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	tmo <-= 1;
+}
 
 pingit()
 {
@@ -487,8 +527,25 @@ pingit()
 		return;
 	}
 
+	#
+	# The reply is waited for, not for ever: a lost one used to leave
+	# this thread blocked in read and print nothing at all, so a boot
+	# missing its "echo reply" line said nothing about why.  Loopback
+	# answers in a millisecond; 20 seconds is for QEMU's TCG on a busy
+	# runner.
+	#
 	rep := array[256] of byte;
-	n = sys->read(d, rep, len rep);
+	got := chan[1] of int;
+	spawn pingread(d, rep, got);
+	tmo := chan[1] of int;
+	spawn pingtimer(tmo, Pingwait);
+	alt {
+	n = <-got =>
+		;
+	<-tmo =>
+		sys->print("init: no ICMP echo reply after %d ms\n", Pingwait);
+		return;
+	}
 	if(n < Ipsize + Hdrsize){
 		sys->print("init: no echo reply (read %d): %r\n", n);
 		return;
@@ -937,6 +994,7 @@ rootwalk(name: string, nports: int): int
 	}
 
 	found := 0;
+	hubs := 0;	# root ports with a hub on them
 	devs := array[nports+1] of { * => "" };	# port -> the device on it
 	seen := array[nports+1] of { * => 0 };	# port -> was anything there when this looked
 	for(port := 1; port <= nports; port++){
@@ -990,17 +1048,24 @@ rootwalk(name: string, nports: int): int
 			detachdev(dev);
 		else
 			devs[port] = dev;
+		if(ok >= 0 && enumhub)
+			hubs++;
 	}
 
 	#
 	# Root ports that are sockets get the watcher a hub's ports get: the
 	# same code, since a root hub answers the same requests. A controller
-	# with ONE root port is a DWC OTG, and on the boards this runs on
-	# that port has a hub soldered to it -- it is left as it always was,
-	# unwatched. An xHCI's ports are where things are plugged in: all of
+	# with ONE root port is a DWC OTG. On a 3B+ that port has a hub
+	# soldered to it (its Ethernet's) -- left as it always was, unwatched.
+	# On a Zero 2 W it is the OTG socket: nothing on it at boot, or a
+	# device that is no hub, means a socket, and it is watched, so what
+	# is plugged in after boot is set up (it was never seen). A hub
+	# plugged into a Zero's socket before boot is walked and its ports
+	# watched, as on a 3B+; the hub's own unplugging is not.
+	# An xHCI's ports are where things are plugged in: all of
 	# them under QEMU, the SuperSpeed ones on a Raspberry Pi 4.
 	#
-	if(nports > 1)
+	if(nports > 1 || hubs == 0)
 		spawn hubwatch(d, name, nports, "", devs, seen);
 	return found;
 }
@@ -1053,8 +1118,12 @@ reresetport(d: ref Sys->FD, port: int, indent: string): int
 # has to be able to detach it. Nothing about the device is kept in a
 # global: this runs concurrently, once per hub watcher.
 #
+# Set by enumerate when the device it brought up was a hub.
+enumhub := 0;
+
 enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): (int, string)
 {
+	enumhub = 0;
 	c := sys->open(hubctl, Sys->ORDWR);
 	if(c == nil){
 		sys->print("init: cannot open %s: %r\n", hubctl);
@@ -1234,6 +1303,7 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 
 	if(class == Clhub){
 		hubwalk(name, d, dctl, indent + "  ");
+		enumhub = 1;		# after the walk: its own enumerates clear it
 		return (0, name);
 	}
 
@@ -1302,15 +1372,13 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 			string hidiface :: sys->sprint("%.4ux:%.4ux", vendor, product) ::
 			string hidproto :: nil);
 	#
-	# A disk. Only on a machine with an xHCI controller, for now: the
-	# driver has run on QEMU's xHCI and nowhere else, and a Raspberry
-	# Pi 3 gets no new behaviour on emulator evidence (#679 says why).
-	# On a Pi 3 the disk is enumerated, listed, and left alone.
+	# A disk, on any controller. It was xHCI's alone until it had run on
+	# a DWC OTG board (#679: no new Pi 3 behaviour on emulator evidence):
+	# on a Zero 2 W, a disk on its OTG socket read back whole (16 MB,
+	# the same MD5 as the image) and its FAT mounted.
 	#
-	else if(isdisk && havexhci)
-		startdriver("/dis/diskusb.dis", name, -1, 0, 0, nil);
 	else if(isdisk)
-		sys->print("init: %s%s is a USB disk; diskusb is not started on this machine\n", indent, name);
+		startdriver("/dis/diskusb.dis", name, -1, 0, 0, nil);
 
 	#
 	# Hand it to a class driver, which is a program. The bus walk's
@@ -1336,14 +1404,13 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 	# A serial port: a CDC-ACM control interface that is not part of a
 	# network adapter (the Jetson's gadget is serial AND Ethernet, and
 	# stays etherusb's), or a vendor interface on an FTDI or CP210x.
-	# usbserial serves it as /dev/eiaU<n>. On an xHCI machine only, as
-	# with disks: it has not run on a Pi 3's controller, and a Pi 3
-	# keeps what it did before -- an ACM device goes to etherusb, which
-	# refuses it.
+	# usbserial serves it as /dev/eiaU<n>, on any controller: it was
+	# xHCI's alone (as disks were, #679) until it had run on a DWC OTG
+	# board, the Zero 2 W's socket.
 	#
 	serial := (isacm && !isether) ||
 		(isvendorif && (vendor == Vftdi || vendor == Vsilabs));
-	if(serial && havexhci)
+	if(serial)
 		startdriver("/dis/usbserial.dis", name, -1, 0, 0, nil);
 	#
 	# Ethernet by the device's class (2), or by an Ethernet interface
@@ -1358,8 +1425,6 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 	#
 	else if(class == Clcomm || isether && !isdisk || (class == Clvendor && vendor == Vmicrochip))
 		startdriver("/dis/etherusb.dis", name, -1, 0, 0, nil);
-	if(serial && !havexhci)
-		sys->print("init: %s%s is a USB serial port; usbserial is not started on this machine\n", indent, name);
 	return (0, name);
 }
 
@@ -1716,6 +1781,7 @@ Wififile: con "/n/dos/wifi";
 Btfile: con "/n/dos/bt";
 Btkeys: con "/n/dos/btkeys";
 Btfactotum: con "/tmp/factotum";
+Camerafile: con "/n/dos/camera";
 
 radiosetup()
 {
@@ -1733,11 +1799,60 @@ radiosetup()
 		sys->print("init: radio: %r\n");
 		return;
 	}
-	if(sys->fprint(fd, "firmware %s/brcmfmac43455-sdio.bin %s/brcmfmac43455-sdio.txt %s/brcmfmac43455-sdio.clm_blob",
-			Firmwaredir, Firmwaredir, Firmwaredir) < 0)
-		sys->print("init: radio: firmware: %r\n");
+	base := radiofirmware();
+	if(base == nil)
+		return;
+	f := Firmwaredir + "/" + base;
+	cmd := "firmware " + f + ".bin " + f + ".txt";
+	if(sys->stat(f + ".clm_blob").t0 >= 0)
+		cmd += " " + f + ".clm_blob";
+	if(sys->fprint(fd, "%s", cmd) < 0)
+		sys->print("init: radio: firmware %s: %r\n", base);
 	else
-		sys->print("init: radio: firmware loaded\n");
+		sys->print("init: radio: firmware %s loaded\n", base);
+}
+
+#
+# Which firmware the radio takes, by the chip the driver found
+# ("chip: 0xa9a6 rev 2" in ifstats); the base of the file names on the
+# card, nil if the chip is none this knows. The regulatory table
+# (.clm_blob) goes with it when the card has one.
+#
+#	0x4345 rev 6	CYW43455: the 3B+, 3A+ and Pi 4
+#	43430 rev 2	CYW43436: a Zero 2 W
+#	43430 rev 1	CYW43436s (a Zero 2 W) or CYW43438 (a 3B, a Zero W):
+#			the same id. Linux tells them apart by the board;
+#			here the card does, as it does the Bluetooth patch:
+#			a Zero 2 W card has the 43436s's files and no 43430's.
+#
+radiofirmware(): string
+{
+	(st, nil) := slurp("#l1/ether1/ifstats");
+	(nil, ws) := sys->tokenize(st, " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws){
+		if(hd ws != "chip:")
+			continue;
+		chip := hd tl ws;
+		rev := "";
+		if(tl tl ws != nil && tl tl tl ws != nil && hd tl tl ws == "rev")
+			rev = hd tl tl tl ws;
+		case chip {
+		"0x4345" =>
+			return "brcmfmac43455-sdio";
+		"0xa9a6" =>
+			if(rev == "2")
+				return "brcmfmac43436-sdio";
+			if(rev == "1"){
+				if(sys->stat(Firmwaredir + "/brcmfmac43436s-sdio.bin").t0 >= 0)
+					return "brcmfmac43436s-sdio";
+				return "brcmfmac43430-sdio";
+			}
+		}
+		sys->print("init: radio: chip %s rev %s: no firmware known for it\n", chip, rev);
+		return nil;
+	}
+	sys->print("init: radio: ifstats names no chip\n");
+	return nil;
 }
 
 #
@@ -1823,8 +1938,13 @@ btsetup()
 	(txt, found) := slurp(Btfile);
 	if(!found)
 		return;
-	if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
-		sys->print("init: bt: no serial ports (#t): %r\n");
+	# the radio's own device where the board has one (#H, #1330), its
+	# UART as a serial port where it has not yet
+	transport := "/dev/eia0";
+	if(sys->bind("#H", "/dev", Sys->MAFTER) >= 0 && sys->stat("/dev/hci0/data").t0 == 0)
+		transport = "/dev/hci0/data";
+	else if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
+		sys->print("init: bt: no radio (#H) and no serial ports (#t): %r\n");
 		return;
 	}
 	# the srv entry binds whether or not factotum has posted to it yet;
@@ -1838,7 +1958,7 @@ btsetup()
 		return;
 	}
 	{
-		bt->init(nil, "bt9p" :: "-t" :: "/dev/eia0" :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
+		bt->init(nil, "bt9p" :: "-t" :: transport :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
 	} exception e {
 	"fail:*" =>
 		sys->print("init: bt: bt9p: %s\n", e[5:]);
@@ -1908,6 +2028,89 @@ btjoin(txt: string)
 	(a, got) := slurp("/net/bt/addr");
 	if(got)
 		sys->print("init: bt: %s", a);
+}
+
+#
+# The camera. /n/dos/camera holds ctl lines for camsrv(4), one per
+# line, written in order once it is mounted -- for a camera mounted on
+# its side, say,
+#
+#	rotate 90
+#
+# How the camera sits is a fact about this installation, so it is the
+# card's to say, as the radio's settings are; the same kernel and the
+# same camsrv serve any mounting. No file, nothing started here, and
+# wm/camera starts camsrv for itself as on any other machine. No
+# receiver (#V: a board other than the Pi 4 or 5), the file is not read.
+#
+# In THIS namespace, as /net/bt is, so the console shell, the network
+# console and the desktop all inherit /mnt/video/0; the mount point
+# appears on reference, mntsetup() having put mntgen after /mnt.
+# camsrv costs nothing idle: the sensor is powered only while
+# something reads a frame. The lines are DATA, ctl verbs that camsrv
+# checks; nothing in the file is run.
+#
+camerasetup()
+{
+	if(sys->stat("#V").t0 < 0)
+		return;
+	(txt, found) := slurp(Camerafile);
+	if(!found)
+		return;
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0){
+		sys->print("init: camera: pipe: %r\n");
+		return;
+	}
+	spawn camserve(p[1]);
+	p[1] = nil;
+	if(sys->mount(p[0], nil, "/mnt/video", Sys->MREPL, "") < 0){
+		sys->print("init: camera: mount on /mnt/video: %r\n");
+		return;
+	}
+	p[0] = nil;
+	fd := sys->open("/mnt/video/0/ctl", Sys->OWRITE);
+	if(fd == nil){
+		sys->print("init: camera: /mnt/video/0/ctl: %r\n");
+		return;
+	}
+	for(i := 0; i < len txt;){
+		j := i;
+		while(j < len txt && txt[j] != '\n')
+			j++;
+		line := txt[i:j];
+		i = j + 1;
+		if(line == nil || line[0] == '#')
+			continue;
+		if(sys->fprint(fd, "%s", line) < 0)
+			sys->print("init: camera: %s: %r\n", line);
+	}
+	(f, got) := slurp("/mnt/video/0/fmt");
+	if(got)
+		sys->print("init: camera: /mnt/video %s", f);
+}
+
+# camsrv serves 9P on its standard input
+camserve(fd: ref Sys->FD)
+{
+	# the pipe's other end stays with the mount alone
+	sys->pctl(Sys->NEWFD, fd.fd :: 1 :: 2 :: nil);
+	if(sys->dup(fd.fd, 0) < 0){
+		sys->print("init: camera: dup: %r\n");
+		return;
+	}
+	fd = nil;
+	cam := load Command "/dis/camsrv.dis";
+	if(cam == nil){
+		sys->print("init: camera: cannot load /dis/camsrv.dis: %r\n");
+		return;
+	}
+	{
+		cam->init(nil, "camsrv" :: nil);
+	} exception e {
+	"fail:*" =>
+		sys->print("init: camera: camsrv: %s\n", e[5:]);
+	}
 }
 
 #
@@ -2041,63 +2244,239 @@ wifijoin(essid, pass: string)
 	sys->sleep(1000);
 	ifcno := wifiaddr();
 	if(ifcno != nil)
-		wifiwatch(ifcno);
+		wifiwatch(ifcno, essid);
 }
 
 #
-# A re-join after a lost link is new keys; it may be a different
-# network, or the same one after its lease ran out. The address was
-# asked for once, so it went stale. The supplicant writes "group key"
-# each time it finishes a handshake: one more than last time is a
-# re-join, and the address is asked for again.
+# A re-join after a lost link is a new four-way handshake, and the
+# supplicant writes "pairwise transmit key installed" once in each. It
+# is counted, and said, and nothing else is done: the address and the
+# routes are left as they are.
 #
-wifiwatch(ifcno: string)
+# This counted "group key" lines, and dropped the address and started
+# a new DHCP client at each one. But a router sends new group keys to a
+# station that never left -- a routine rekey -- and every one of those
+# was taken for a re-join: the address went, every connection on Wi-Fi
+# broke, and removing the address took the default route with it, which
+# is ether0's, on the same subnet, so nothing off the subnet was reached
+# again until a reboot. A Pi 5 under a soak did it from the first rekey.
+# The lease needs nothing from here: ip/dhcp -m runs for as long as it
+# does, and renews it, or finds another, by itself.
+#
+wifiwatch(ifcno, essid: string)
 {
 	seen := keycount();
+	rx := rxcount();
+	quiet := 0;		# ms since the radio last delivered a frame
+	deaf := Deaf;		# how long that may last before joining again
+	sincejoin := Deaf;	# ms since this watcher last asked for a join
 	for(;;){
-		sys->sleep(10*1000);
+		sys->sleep(Livepoll);
+		sincejoin += Livepoll;
+
+		#
+		# A radio can be associated and hear nothing. An access point
+		# that restarts forgets its stations; the station learns it
+		# only when it next transmits and is turned away, and this
+		# board, with its wired interface on the same subnet, sends
+		# its replies out the wire: 31 frames on the radio in a day.
+		# So the firmware kept the access point's beacons, reported
+		# nothing, and the board was deaf on Wi-Fi from 10:20 until a
+		# join was asked for by hand at 21:30 (2026-10-11). The
+		# network is quiet at times, so silence alone proves
+		# nothing: after Probeafter of it the gateway is asked for
+		# its address, out of the radio, and a live link answers.
+		# After deaf of silence the network is joined again, as the
+		# supplicant itself does after "link lost"; the handshake
+		# that follows is counted below as a re-join, and the
+		# address is asked for again. A join that does not help
+		# makes the next wait twice as long, so a network that is
+		# simply gone is not joined every minute.
+		#
+		#
+		# Only a radio that says it is associated. One that says it is
+		# not has reported its loss, and the supplicant is already
+		# joining: this watch joining as well raced it (the kernel's
+		# "double sleep", before ether4330 took one join at a time)
+		# and, once the network was back, made a second join and a
+		# second address request (2026-10-14, the 5 GHz radio
+		# switched off at the router for five minutes).
+		#
+		r := rxcount();
+		if(wifistatus() != "associated"){
+			rx = r;
+			quiet = 0;
+		}else if(r != rx){
+			rx = r;
+			quiet = 0;
+			if(sincejoin > Deaf)
+				deaf = Deaf;	# heard, and not just the handshake a join brings
+		}else if(r >= 0){
+			quiet += Livepoll;
+			if(quiet >= deaf){
+				sys->print("init: wifi: nothing heard on %s for %d s; joining %s again\n",
+					Wifidev, quiet/1000, essid);
+				rejoin(essid);
+				quiet = 0;
+				sincejoin = 0;
+				if(deaf < Deafmax)
+					deaf *= 2;
+			}else if(quiet >= Probeafter)
+				arpprobe(ifcno);
+		}
+
 		n := keycount();
 		if(n <= seen){
 			seen = n;	# a supplicant restarted with a new log
 			continue;
 		}
 		seen = n;
-		sys->print("init: wifi: re-joined; asking for an address again\n");
-		dropaddress(ifcno);
-		if(wifidhcp(ifcno)){
-			(ndb, nil) := slurp("/net/ndb");
-			sys->print("init: wifi: %s\n", ndb);
-		}else
-			sys->print("init: wifi: re-joined but no address\n");
+		sys->print("init: wifi: re-joined; the address and its lease are left to ip/dhcp\n");
 	}
+}
+
+Wifidev: con "/net/ether1";
+Livepoll: con 10*1000;
+Probeafter: con 30*1000;
+Deaf: con 60*1000;
+Deafmax: con 16*60*1000;
+
+# the driver's "status:" line in ifstats: associated, connecting, ...
+wifistatus(): string
+{
+	(st, nil) := slurp(Wifidev + "/ifstats");
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		(nf, f) := sys->tokenize(hd lines, " \t");
+		if(nf == 2 && hd f == "status:")
+			return hd tl f;
+	}
+	return nil;
+}
+
+# frames the radio has delivered: "in: n" in its stats; -1 if unreadable
+rxcount(): int
+{
+	(st, nil) := slurp(Wifidev + "/stats");
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		(nf, f) := sys->tokenize(hd lines, " \t");
+		if(nf == 2 && hd f == "in:")
+			return int hd tl f;
+	}
+	return -1;
+}
+
+# what the supplicant writes after "link lost": the firmware joins again
+rejoin(essid: string)
+{
+	fd := sys->open(Wifidev + "/clone", Sys->ORDWR);
+	if(fd == nil || sys->fprint(fd, "essid %s", essid) < 0)
+		sys->print("init: wifi: essid %s: %r\n", essid);
+}
+
+#
+# "Who has the gateway?", broadcast out of the radio itself rather than
+# wherever the routes would send it, from the radio's own address. Its
+# answer is a frame the radio delivers, which is all that is wanted.
+#
+arpprobe(ifcno: string)
+{
+	me := ip4(ifcaddr(ifcno));	# nil for "none"
+	gw := defaultgw();
+	mac := wifimac();
+	if(me == nil || gw == nil || mac == nil)
+		return;
+	fd := sys->open(Wifidev + "/clone", Sys->ORDWR);
+	if(fd == nil)
+		return;
+	b := array[16] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0 || sys->fprint(fd, "connect %d", 16r0806) < 0)
+		return;
+	(nil, conv) := sys->tokenize(string b[0:n], " \t\n");
+	if(conv == nil)
+		return;
+	data := sys->open(Wifidev + "/" + hd conv + "/data", Sys->OWRITE);
+	if(data == nil)
+		return;
+	f := array[14+28] of { * => byte 0 };
+	for(i := 0; i < 6; i++){
+		f[i] = byte 16rff;		# to everyone
+		f[6+i] = mac[i];
+		f[22+i] = mac[i];		# sender hardware address
+	}
+	f[12] = byte 16r08; f[13] = byte 16r06;	# ARP
+	f[15] = byte 1;				# Ethernet
+	f[16] = byte 16r08;			# IPv4
+	f[18] = byte 6; f[19] = byte 4;
+	f[21] = byte 1;				# a request
+	f[28:] = me;				# sender protocol address
+	f[38:] = gw;				# target protocol address
+	sys->write(data, f, len f);
+}
+
+# the default route's gateway: "0.0.0.0 /96 <gateway> ..." in /net/iproute
+defaultgw(): array of byte
+{
+	(rt, nil) := slurp("/net/iproute");
+	(nil, lines) := sys->tokenize(rt, "\n");
+	for(; lines != nil; lines = tl lines){
+		(nf, f) := sys->tokenize(hd lines, " \t");
+		if(nf >= 3 && hd f == "0.0.0.0" && hd tl f == "/96")
+			return ip4(hd tl tl f);
+	}
+	return nil;
+}
+
+wifimac(): array of byte
+{
+	(a, nil) := slurp(Wifidev + "/addr");
+	if(len a < 12)
+		return nil;
+	m := array[6] of byte;
+	for(i := 0; i < 6; i++){
+		hi := hexval(a[2*i]);
+		lo := hexval(a[2*i+1]);
+		if(hi < 0 || lo < 0)
+			return nil;
+		m[i] = byte (hi<<4 | lo);
+	}
+	return m;
+}
+
+hexval(c: int): int
+{
+	if(c >= '0' && c <= '9')
+		return c - '0';
+	if(c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if(c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+ip4(s: string): array of byte
+{
+	(n, f) := sys->tokenize(s, ".");
+	if(n != 4)
+		return nil;
+	b := array[4] of byte;
+	for(i := 0; i < 4; i++){
+		b[i] = byte int hd f;
+		f = tl f;
+	}
+	return b;
 }
 
 keycount(): int
 {
 	(log, nil) := slurp(Wpalog);
 	n := 0;
-	for(i := 0; i + 9 <= len log; i++)
-		if(log[i:i+9] == "group key")
+	for(i := 0; i + 21 <= len log; i++)
+		if(log[i:i+21] == "pairwise transmit key")
 			n++;
 	return n;
-}
-
-# remove whatever addresses the interface has: "\taddr /mask ..." lines of its status
-dropaddress(ifcno: string)
-{
-	(st, nil) := slurp("/net/ipifc/" + ifcno + "/status");
-	ctl := sys->open("/net/ipifc/" + ifcno + "/ctl", Sys->OWRITE);
-	if(ctl == nil)
-		return;
-	(nil, lines) := sys->tokenize(st, "\n");
-	for(; lines != nil; lines = tl lines){
-		l := hd lines;
-		if(l == "" || l[0] != '\t')
-			continue;
-		(nf, f) := sys->tokenize(l, " \t");
-		if(nf >= 2)
-			sys->fprint(ctl, "remove %s %s", hd f, hd tl f);
-	}
 }
 
 Wpalog: con "/tmp/wpa.log";
@@ -2145,13 +2524,47 @@ killproc(pid: int)
 # An interface with an address: its status file lists them one per
 # line after the header, each indented.
 #
+#
+# Whether the interface has an address of its own: a line of the status
+# file after the first, other than the unspecified address. The DHCP
+# client adds 0.0.0.0 before it asks (the stack sends nothing from an
+# interface with no address) and only replaces it when a lease comes.
+# Counted as an address, it made init take the first instant of every
+# DHCP exchange for success: the Wi-Fi was reported up with an empty
+# /net/ndb and never asked again, so a lost offer -- a Zero 2 W on a
+# phone's hotspot at -70 dBm lost one boot in two -- left the board
+# with no address for good.
+#
 hasaddress(ifcno: string): int
 {
 	(st, nil) := slurp("/net/ipifc/" + ifcno + "/status");
 	for(i := 0; i + 1 < len st; i++)
-		if(st[i] == '\n' && st[i+1] == '\t')
-			return 1;
+		if(st[i] == '\n' && st[i+1] == '\t'){
+			j := i + 2;
+			k := j;
+			while(k < len st && st[k] != ' ' && st[k] != '\t' && st[k] != '\n')
+				k++;
+			a := st[j:k];
+			if(a != "0.0.0.0" && a != "::")
+				return 1;
+		}
 	return 0;
+}
+
+# an interface's first address, from its status's lines after the
+# first ("\t192.168.1.153 /120 ..."), or "none"
+ifcaddr(ifcno: string): string
+{
+	(st, nil) := slurp("/net/ipifc/" + ifcno + "/status");
+	(nil, lines) := sys->tokenize(st, "\n");
+	if(lines == nil)
+		return "none";
+	for(lines = tl lines; lines != nil; lines = tl lines){
+		(n, w) := sys->tokenize(hd lines, " \t");
+		if(n >= 1)
+			return hd w;
+	}
+	return "none";
 }
 
 associated(): int
@@ -2274,12 +2687,27 @@ wifiaddr(): string
 		sys->print("init: wifi: no address yet; asking again\n");
 		sys->sleep(5000);
 	}
+	#
+	# Not given up on. This returned nil here, and nothing asked again:
+	# a Pi 5 soak's radio authenticated after re-associating mid-
+	# handshake, got no lease in either try, and had no address for the
+	# rest of the boot -- while ip/dhcp run by hand a little later got
+	# one at once. Authentication already keeps trying (above); the
+	# address now does too, every 30 seconds, and the watcher starts
+	# when it comes.
+	#
 	if(!hasaddress(ifcno)){
-		sys->print("init: wifi: associated but no address\n");
-		return nil;
+		sys->print("init: wifi: associated but no address yet; asking every 30 s\n");
+		while(!wifidhcp(ifcno))
+			sys->sleep(30*1000);
 	}
-	(ndb, nil) := slurp("/net/ndb");
-	sys->print("init: wifi: %s\n", ndb);
+	#
+	# The interface's own address, from its status. This printed
+	# /net/ndb, which is the last DHCP client's: on a board with
+	# Ethernet too it said the wired address (a Pi 5: "ip=192.168.1.100"
+	# for a radio given 192.168.1.153).
+	#
+	sys->print("init: wifi: address %s\n", ifcaddr(ifcno));
 	return ifcno;
 }
 
@@ -2312,7 +2740,9 @@ wifidhcp(ifcno: string): int
 	pidc := chan of int;
 	spawn dhcprun(dhcp, ifcno, pidc);
 	dhcpgrp = <-pidc;
-	for(i := 0; i < 40 && !hasaddress(ifcno); i++)
+	# One round of the client's asking is 2+4+8+16 s (dhcpclient's
+	# Timeout0 and Ntries): wait it out rather than kill it in its last.
+	for(i := 0; i < 70 && !hasaddress(ifcno); i++)
 		sys->sleep(500);
 	return hasaddress(ifcno);
 }
@@ -2348,6 +2778,37 @@ tmpsetup()
 	} exception e {
 	"*" =>
 		sys->print("init: memfs on /tmp failed: %s\n", e);
+	}
+}
+
+#
+# A press of the power button, where a board has one, is a clean halt:
+# #P says whether it is down, and what it means is decided here. kfs and
+# dossrv write through, and kfs marks itself clean when idle, so there is
+# nothing to tell them.
+#
+buttonwatch()
+{
+	fd := sys->open("#P/button", Sys->OREAD);
+	if(fd == nil)
+		return;
+	buf := array[8] of byte;
+	held := 0;
+	for(;;){
+		sys->sleep(100);
+		if(sys->pread(fd, buf, len buf, big 0) < 1)
+			return;
+		if(buf[0] != byte '1'){
+			held = 0;
+			continue;
+		}
+		if(++held < 2)
+			continue;
+		sys->print("init: power button: halting\n");
+		ctl := sys->open("/dev/sysctl", Sys->OWRITE);
+		if(ctl != nil)
+			sys->fprint(ctl, "halt");
+		return;
 	}
 }
 
@@ -2401,6 +2862,17 @@ mntgenproc(mg: Command, fd: ref Sys->FD)
 sdsetup()
 {
 	fd := sys->open("/dev/sdcard", Sys->OREAD);
+
+	#
+	# A board that booted from a drive and has no card, or was told
+	# to on the command line, has this on the drive's first partition.
+	# Only a drive's partition table names it, so elsewhere it is not
+	# there.
+	#
+	if((fd == nil || bootword("nvmeroot")) && sys->stat("/dev/nvme0p1").t0 >= 0){
+		dosmount("nvme0p1");
+		return;
+	}
 	if(fd == nil)
 		return;			# no card, which is not an error
 
@@ -2426,17 +2898,19 @@ sdsetup()
 		ptype := int sec[p+4];	# 'type' is a Limbo keyword
 		if(ptype == 0)
 			continue;
-		start := int sec[p+8] | (int sec[p+9] << 8) |
-			(int sec[p+10] << 16) | (int sec[p+11] << 24);
-		nsec := int sec[p+12] | (int sec[p+13] << 8) |
-			(int sec[p+14] << 16) | (int sec[p+15] << 24);
+		# 32 bits each, unsigned: as ints, a start or a size of 2^31
+		# sectors or more (a terabyte) was written to sdctl negative
+		start := big sec[p+8] | (big sec[p+9] << 8) |
+			(big sec[p+10] << 16) | (big sec[p+11] << 24);
+		nsec := big sec[p+12] | (big sec[p+13] << 8) |
+			(big sec[p+14] << 16) | (big sec[p+15] << 24);
 
 		name := sys->sprint("sd%d", i);
-		if(sys->fprint(ctl, "part %s %d %d", name, start, nsec) < 0){
+		if(sys->fprint(ctl, "part %s %bd %bd", name, start, nsec) < 0){
 			sys->print("init: cannot name partition %d: %r\n", i);
 			continue;
 		}
-		sys->print("init: /dev/%s: type %#2.2x, %d sectors\n",
+		sys->print("init: /dev/%s: type %#2.2x, %bd sectors\n",
 			name, ptype, nsec);
 
 		#
@@ -2453,7 +2927,47 @@ sdsetup()
 
 	if(dos == "")
 		return;
+	dosmount(dos);
+}
 
+# Whether the command line has this word.
+bootword(w: string): int
+{
+	fd := sys->open("/dev/bootargs", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array[1024] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 0;
+	(nil, l) := sys->tokenize(string buf[0:n], " \t\r\n");
+	for(; l != nil; l = tl l)
+		if(hd l == w)
+			return 1;
+	return 0;
+}
+
+# The value of name=value on the boot command line, or nil.
+bootvalue(name: string): string
+{
+	fd := sys->open("/dev/bootargs", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[1024] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	(nil, l) := sys->tokenize(string buf[0:n], " \t\r\n");
+	for(; l != nil; l = tl l){
+		w := hd l;
+		if(len w > len name && w[0:len name+1] == name + "=")
+			return w[len name+1:];
+	}
+	return nil;
+}
+
+dosmount(dos: string)
+{
 	srv := load Command "/dis/dossrv.dis";
 	if(srv == nil){
 		sys->print("init: cannot load dossrv: %r\n");
@@ -2492,10 +3006,14 @@ sdsetup()
 #
 #	local			the card's own dis/ and lib/ trees
 #	net tcp!host!port	a styx server, mounted without auth
+#	gefs part		a gefs(4) disk, #S/part (nvme0p3) or a path
 #
 # One line per source, applied top to bottom, every one a union bind
 # AFTER the kernel root -- so the 47 recovery commands always resolve,
 # and everything they lack falls through to the card or the network.
+# The first source with a usr/ has /usr: "gefs nvme0p3" then "local"
+# is a machine living on its disk with the card's trees behind it, and
+# the card's usr/ must not replace the disk's.
 # No file, or no matching trees, means the machine simply runs its
 # built-in root, which is exactly what it did before this existed.
 #
@@ -2507,6 +3025,217 @@ sdsetup()
 # "local", a bench machine writes "local" and binds a development
 # server over it by hand.
 #
+#
+# CNSA 2.0 strict mode. A file /n/dos/cnsamode (its contents are not
+# read) makes every authentication on this machine use ML-KEM-1024, as
+# CNSAMODE does for the hosted emulator, so a board can be one of a
+# CNSA-mode fleet: every node must agree, and a mixed pair fails, by
+# design. The kernel's switch is what the handshake obeys (one way, for
+# the whole machine: os/port/devcons.c), and TLS too (tls(2) asks it
+# by Keyring->cnsamode); /env/cnsamode is set as well, as the hosted
+# emulator sets it, for the programs that read it there
+# (createsignerkey, signer). No file, no change: ML-KEM-768.
+#
+# The servers the board may reach with TLS that is not the mode's are
+# factotum's keys (proto=cnsaexempt, tls(2)), as on any machine.
+#
+Cnsafile: con "/n/dos/cnsamode";
+
+cnsasetup()
+{
+	if(sys->stat(Cnsafile).t0 < 0)
+		return;
+	fd := sys->open("#c/sysctl", Sys->OWRITE);
+	if(fd == nil || sys->fprint(fd, "cnsamode on") < 0){
+		sys->print("init: cnsamode: the kernel refused strict mode: %r\n");
+		return;
+	}
+	fd = sys->create("/env/cnsamode", Sys->OWRITE, 8r664);
+	if(fd == nil || sys->fprint(fd, "1") < 0)
+		sys->print("init: cnsamode: /env/cnsamode: %r\n");
+	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
+}
+
+#
+# The restart test of SP 800-90B (3.1.4; docs/ENTROPY-ASSESSMENT.md):
+# the first bytes the hardware generator gives after each of a thousand
+# boots. It runs only when the command line says rngassess (the kernel
+# gives #c/hwrandomboot on no other boot) and says how many boots are
+# wanted: the word rngrestart=N on the command line (cmdline.txt, edited
+# with the card out), or a file /n/dos/rngrestart holding N. The word is
+# the way to start it: a file written at the shell and followed at once
+# by "echo reboot > /dev/sysctl" was not on the card after the reset
+# (under QEMU; five seconds later it was), and the loop never began. Each boot
+# appends its Firstbytes (4096) to /n/dos/rngboot.bin and resets the
+# machine until the file holds that many; then it says so and boots on.
+# Each boot also adds a line to /n/dos/rngboot.log, the board's own
+# record of how it was running (#P/throttled, #P/cputemp: under-voltage
+# and throttling now and since boot), so that a sample taken on a bad
+# supply is known from the evidence and not from whoever was watching:
+#
+#	boot 17 throttled=0x00000 ok cputemp=51.2
+#
+# Anything that goes wrong stops the loop rather than resetting again:
+# a loop that cannot write would reset for ever. To stop it by hand,
+# take rngassess off cmdline.txt (or rngrestart=N, or remove
+# /n/dos/rngrestart).
+#
+Rngrestartfile: con "/n/dos/rngrestart";
+Rngbootfile: con "/n/dos/rngboot.bin";
+Rnglogfile: con "/n/dos/rngboot.log";
+Rngfirst: con 4096;
+
+rngrestart()
+{
+	want := 0;
+	from := bootvalue("rngrestart");
+	if(from != nil){
+		want = int from;
+		from = "rngrestart=" + from + " on the command line";
+	}else{
+		fd := sys->open(Rngrestartfile, Sys->OREAD);
+		if(fd == nil)
+			return;
+		buf := array[32] of byte;
+		n := sys->read(fd, buf, len buf);
+		if(n > 0)
+			want = int string buf[0:n];
+		from = Rngrestartfile;
+	}
+	if(want <= 0){
+		sys->print("init: rngrestart: %s is not a number of boots; not collecting\n", from);
+		return;
+	}
+	n: int;
+	in := sys->open("/dev/hwrandomboot", Sys->OREAD);
+	if(in == nil){
+		sys->print("init: rngrestart: /dev/hwrandomboot: %r; not collecting\n");
+		return;
+	}
+	b := array[Rngfirst] of byte;
+	for(got := 0; got < Rngfirst; got += n){
+		n = sys->read(in, b[got:], Rngfirst - got);
+		if(n <= 0){
+			sys->print("init: rngrestart: /dev/hwrandomboot: %r; not collecting\n");
+			return;
+		}
+	}
+	(ok, d) := sys->stat(Rngbootfile);
+	if(ok >= 0 && d.length >= big want * big Rngfirst){
+		sys->print("init: rngrestart: %s already holds %bd boots; done (take rngassess off the command line)\n",
+			Rngbootfile, d.length / big Rngfirst);
+		return;
+	}
+	out: ref Sys->FD;
+	if(ok < 0)
+		out = sys->create(Rngbootfile, Sys->OWRITE, 8r644);
+	else{
+		if(d.length % big Rngfirst != big 0){
+			sys->print("init: rngrestart: %s is %bd bytes, not whole boots; not collecting\n", Rngbootfile, d.length);
+			return;
+		}
+		out = sys->open(Rngbootfile, Sys->OWRITE);
+	}
+	if(out == nil){
+		sys->print("init: rngrestart: %s: %r; not collecting\n", Rngbootfile);
+		return;
+	}
+	off := big 0;
+	if(ok >= 0)
+		off = d.length;
+	if(sys->pwrite(out, b, Rngfirst, off) != Rngfirst){
+		sys->print("init: rngrestart: %s: %r; not collecting\n", Rngbootfile);
+		return;
+	}
+	out = nil;	# its clunk is dossrv's sync
+	(ok, d) = sys->stat(Rngbootfile);
+	if(ok < 0 || d.length != off + big Rngfirst){
+		sys->print("init: rngrestart: %s did not grow by one boot; stopped\n", Rngbootfile);
+		return;
+	}
+	boots := int (d.length / big Rngfirst);
+	if(rnglog(sys->sprint("boot %d %s\n", boots, boardhealth())) < 0){
+		sys->print("init: rngrestart: %s: %r; stopped\n", Rnglogfile);
+		return;
+	}
+	if(boots >= want){
+		sys->print("init: rngrestart: %d boots collected in %s; done (take rngassess off the command line)\n",
+			boots, Rngbootfile);
+		return;
+	}
+	sys->print("init: rngrestart: boot %d of %d kept; resetting\n", boots, want);
+	ctl := sys->open("#c/sysctl", Sys->OWRITE);
+	if(ctl == nil || sys->fprint(ctl, "reboot") < 0)
+		sys->print("init: rngrestart: reboot: %r; stopped\n");
+}
+
+# One line appended to the restart collection's log.
+rnglog(line: string): int
+{
+	fd := sys->open(Rnglogfile, Sys->OWRITE);
+	if(fd == nil)
+		fd = sys->create(Rnglogfile, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		return -1;
+	sys->seek(fd, big 0, Sys->SEEKEND);
+	b := array of byte line;
+	if(sys->write(fd, b, len b) != len b)
+		return -1;
+	return 0;
+}
+
+# The firmware's word on power and heat (#P, os/bcm/devarch.c), as
+# "throttled=0x00000 ok cputemp=51.2"; "none" for a file a board does
+# not have.
+boardhealth(): string
+{
+	t := readline("#P/throttled");
+	if(t == nil)
+		t = "none";
+	c := readline("#P/cputemp");
+	if(c == nil)
+		c = "none";
+	return "throttled=" + t + " cputemp=" + c;
+}
+
+readline(f: string): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	s := string buf[0:n];
+	while(s != nil && (s[len s-1] == '\n' || s[len s-1] == ' '))
+		s = s[0:len s-1];
+	return s;
+}
+
+#
+# Strict linking. A file /n/dos/strictlink (its contents are not read)
+# makes the kernel refuse to link a module that has no type digests
+# (dis(6)), as emu -L does: a module from before the compiler wrote
+# them, or one not made by the compiler, is then not checked by its
+# 32-bit signatures, which do not tell two types apart, but refused.
+# Everything on a card built from this tree has them. One way, for the
+# whole machine (os/port/devcons.c). No file, no change.
+#
+Strictlinkfile: con "/n/dos/strictlink";
+
+strictlinksetup()
+{
+	if(sys->stat(Strictlinkfile).t0 < 0)
+		return;
+	fd := sys->open("#c/strictlink", Sys->OWRITE);
+	if(fd == nil || sys->fprint(fd, "1") < 0){
+		sys->print("init: strictlink: the kernel refused strict linking: %r\n");
+		return;
+	}
+	sys->print("init: strictlink: modules without type digests are refused\n");
+}
+
 rootpolicy()
 {
 	spec := "local";
@@ -2544,11 +3273,57 @@ rootpolicy()
 			}
 			sys->print("init: root server %s on /n/remote\n", addr);
 			rootbind("/n/remote");
+		"gefs" =>
+			if(tl toks == nil){
+				sys->print("init: rootpath: gefs needs a partition\n");
+				continue;
+			}
+			if(gefsroot(hd tl toks))
+				rootbind("/n/gefs");
 		* =>
 			sys->print("init: rootpath: unknown source %s\n", hd toks);
 		}
 	}
 }
+
+#
+# A gefs(4) disk as a root source. The server is the kernel's own copy
+# (/dis/disk/gefs.dis, in the recovery root as dossrv is: the root's
+# file server is part of what boots, and it must match the disk it
+# reads whatever state the card is in). It is CALLED, as dossrv is; it
+# mounts itself and returns, its server left running. Where, as 9front
+# has them: the file system on /n/gefs, its adm tree (users, ctl,
+# status) on /n/gefs.adm, every snapshot on /n/dump. A disk that will
+# not load says why and the next rootpath line is tried.
+#
+gefsroot(part: string): int
+{
+	dev := part;
+	if(dev[0] != '#' && dev[0] != '/')
+		dev = "#S/" + dev;
+	gefs := load Command "/dis/disk/gefs.dis";
+	if(gefs == nil){
+		sys->print("init: rootpath: cannot load /dis/disk/gefs.dis: %r\n");
+		return 0;
+	}
+	{
+		gefs->init(nil, "disk/gefs" :: "-M" :: "main:/n/gefs" ::
+			"-M" :: "adm:/n/gefs.adm" :: "-M" :: "dump:/n/dump" :: dev :: nil);
+	} exception e {
+	"*" =>
+		sys->print("init: rootpath: gefs %s: %s\n", dev, e);
+		return 0;
+	}
+	(ok, d) := sys->stat("/n/gefs");
+	if(ok < 0 || d.dtype != 'M'){
+		sys->print("init: rootpath: gefs %s did not mount\n", dev);
+		return 0;
+	}
+	sys->print("init: gefs %s on /n/gefs\n", dev);
+	return 1;
+}
+
+usrbound := 0;
 
 #
 # Union a root candidate's dis/ and lib/ over the system's, if it has
@@ -2586,11 +3361,13 @@ rootbind(base: string)
 	# the entire purpose is that things get created here.
 	#
 	(ok, nil) := sys->stat(base + "/usr");
-	if(ok >= 0){
+	if(ok >= 0 && !usrbound){
 		if(sys->bind(base + "/usr", "/usr", Sys->MREPL|Sys->MCREATE) < 0)
 			sys->print("init: bind %s/usr: %r\n", base);
-		else
+		else{
 			sys->print("init: /usr from %s/usr (writable)\n", base);
+			usrbound = 1;
+		}
 	}
 }
 
@@ -3246,8 +4023,31 @@ hubwatch(d: ref Sys->FD, name: string, nports: int, indent: string, devs: array 
 				continue;
 			}
 			now := (status & HPpresent) != 0;
-			if(now == was[port])
+			if(now == was[port]){
+				#
+				# Present before and present now is not "nothing
+				# happened". A device that drops off the bus and
+				# comes back between two looks reads present both
+				# times, and the port it left has disabled itself
+				# (xHCI does on any disconnect, as a USB 2.0 hub
+				# does): every transfer to it after that is a
+				# Transaction Error, and nothing resets the port.
+				# A Pi 5 soak lost its USB Ethernet so, 80 minutes
+				# in, for the rest of the boot: PORTSC 0x206e1,
+				# connected, disabled, its connect change never
+				# acknowledged. A port with a device set up on it
+				# that is present but no longer enabled is that
+				# device gone and back; it is set up again as an
+				# attach would be. xHCI only, as above (#679).
+				#
+				if(havexhci && now && devs[port] != "" && (status & HPenable) == 0){
+					sys->print("init: %s%s port %d: %s fell off the bus and came back; setting it up again\n",
+						indent, name, port, devs[port]);
+					detachdev(devs[port]);
+					devs[port] = portsetup(d, name, port, indent);
+				}
 				continue;
+			}
 			was[port] = now;
 
 			if(now){

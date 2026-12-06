@@ -38,8 +38,15 @@ Background: con int 16r777777FF;
 screen: ref Screen;
 display: ref Display;
 ptrfocus: ref Client;
+# each client's last "cursor" request (wmlib's, as Tk's cursor command
+# sends it: a link's hand in Charon), shown while the pointer is over
+# its window, as Lucifer does; "cursor" alone, the arrow, is kept as none
+cursors: list of (ref Client, string);
+shown := "cursor";	# the cursor the screen has
+lastxy: Point;	# where the pointer was last
 kbdfocus: ref Client;
 docked: ref Client;	# a keyboard on the screen ("dock"), above every other window
+dockh := 0;		# its height, along the screen's bottom
 controller: ref Client;
 allowcontrol := 1;
 forcec: chan of ref Client;		# a Delete the client did not take
@@ -48,6 +55,8 @@ fakekbdin: chan of string;
 buttons := 0;
 presspt: Point;		# where the current press began
 held := 0;		# a press wm/wm has taken is still down: the rest is wm/wm's
+heldon: ref Client;	# what a held button 1 was pressed on: nil, the background
+heldbuttons := 0;	# the buttons of the held press, as last seen
 hidden: list of ref Client;	# rio's Hide: off the screen, listed on the menu
 sweptr: Rect;			# rio's New: where the next new window goes
 
@@ -190,14 +199,56 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		if(kbdfocus != nil)
 			kbdfocus.kbd <-= c;
 	p := <-wmctxt.ptr =>
+		lastxy = p.xy;
 		if(wmclient->win.pointer(*p))
 			break;
 		if(held){
 			# the rest of a press wm/wm has taken: motion while it
 			# is down must not reach a window, a frame or a menu
-			if(p.buttons == 0)
+			if(p.buttons == 0){
 				held = 0;
+				heldon = nil;
+				heldbuttons = 0;
+				break;
+			}
+			# A finger held still on a touch screen is button 1 that
+			# becomes button 3 (touchgest(2), and draw-sdl3.c on a
+			# phone): the press wm/wm took as button 1 is a button-3
+			# press from here.  On the background it is the window
+			# menu; on a window, that window's.  The change was
+			# ignored with the rest of the held press, so a hold
+			# never showed a menu.
+			if(heldbuttons == 1 && p.buttons == 4){
+				heldbuttons = 4;
+				if(heldon == nil){
+					held = button3menu(wmctxt, clientctxt, p);
+					break;
+				}
+				c := heldon;
+				held = 0;
+				heldon = nil;
+				ptrfocus = c;
+				c.ctl <-= "raise";
+				if((c.flags & Ptrstarted) != 0){
+					buttons = p.buttons;
+					c.ptr <-= p;
+				}
+				break;
+			}
+			heldbuttons = p.buttons;
 			break;
+		}
+		# the cursor of the window the pointer is over, or of the one a
+		# press went to while it is held; a frame's is the arrow
+		{
+			over := ptrfocus;
+			if(buttons == 0 || over == nil){
+				over = nil;
+				(fc, nil) := framehit(p.xy);
+				if(fc == nil)
+					over = wmsrv->find(p.xy);
+			}
+			setcursor(cursorof(over));
 		}
 		if(p.buttons && (ptrfocus == nil || buttons == 0)){
 			presspt = p.xy;
@@ -230,6 +281,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 					totop(c);
 					setkbdfocus(c);
 					held = 1;
+					heldon = c;
+					heldbuttons = p.buttons;
 					break;
 				}
 				ptrfocus = c;
@@ -240,6 +293,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 				# menu and buttons 1 and 2 do nothing
 				ptrfocus = nil;
 				held = 1;
+				heldon = nil;
+				heldbuttons = p.buttons;
 				if(p.buttons & 4)
 					held = button3menu(wmctxt, clientctxt, p);
 				break;
@@ -392,6 +447,17 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		c.setimage(hd tl args, nil);
 		if(c.wins == nil && c == kbdfocus)
 			setkbdfocus(nil);
+	"cursor" =>
+		# cursor [hotx hoty w h bits]: the window's cursor from now on
+		ncs: list of (ref Client, string);
+		for(l := cursors; l != nil; l = tl l)
+			if((hd l).t0 != c)
+				ncs = hd l :: ncs;
+		cursors = ncs;
+		if(req != "cursor")
+			cursors = (c, req) :: cursors;
+		if(c == ptrfocus || c == wmsrv->find(lastxy))
+			setcursor(req);
 	"raise" =>
 		totop(c);
 	"lower" =>
@@ -428,11 +494,15 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		if(int hd tl tl args > 0){
 			c.flags |= Docked;
 			docked = c;
+			dockh = int hd tl tl args;
 			c.top();
+			uncover(kbdfocus);
 		}else{
 			c.flags &= ~Docked;
-			if(docked == c)
+			if(docked == c){
 				docked = nil;
+				dockh = 0;
+			}
 		}
 	"fixedorigin" =>
 		c.flags |= Fixedorigin;
@@ -512,14 +582,13 @@ reshaped(win: ref Wmclient->Window)
 			nr.min.y = nr.min.y * my / Fix;
 			rounding := 1;
 			nr.max.x = nr.max.x * mx / Fix + rounding;
-			if(nr.max.x > newr.max.x)
-				nr.max.x = newr.max.x;
 			nr.max.y = nr.max.y * my / Fix + rounding;
-			if(nr.max.y > newr.max.y)
-				nr.max.y = newr.max.y;
-			nr = nr.addpt(newr.min);
+			# kept on the new screen whole: a window off it (a
+			# keyboard placed for the old screen, a turn before)
+			# clamped at its far corner alone was inside out
+			# (top below bottom), and no window could be made
+			nr = fitrect(nr.addpt(newr.min), newr);
 			w.img = screen.newwindow(nr, Draw->Refbackup, Draw->Nofill);
-			# XXX check for creation failure
 			w.r = nr;
 			spawn reshapenotify(z.ctl, sys->sprint("!reshape %q -1 %s", w.tag, r2s(nr)), "rect " + r2s(newr));
 		}
@@ -536,10 +605,13 @@ tellreshape(c: ref Client, tag: string, r: Rect)
 	spawn reshapenotify(c.ctl, sys->sprint("!reshape %q -1 %s", tag, r2s(r)), "rect " + r2s(screen.image.r));
 }
 
+# The screen's rect first: a client asked to reshape places itself by
+# the screen (wm/osk along its bottom), and placed by the old one when
+# it came second.
 reshapenotify(ctl: chan of string, reshape, rect: string)
 {
-	ctl <-= reshape;
 	ctl <-= rect;
+	ctl <-= reshape;
 }
 
 controlevent(e: string)
@@ -572,8 +644,7 @@ dragwin(ptr: chan of ref Pointer, c: ref Client, w: ref Window, off: Point, tell
 		tellreshape(c, w.tag, r);
 		return nil;
 	}
-	reshape(c, w.tag, r);
-	return nil;
+	return reshape(c, w.tag, r);
 }
 
 # Reshape window w by sweeping from xy, where the press began, while
@@ -684,8 +755,10 @@ reshape(c: ref Client, tag: string, r: Rect): string
 {
 	w := c.window(tag);
 	# if window hasn't changed size, then just change its origin and use the same image.
-	if((c.flags & Fixedorigin) == 0 && w != nil && w.r.size().eq(r.size())){
-		c.setorigin(tag, r.min);
+	# (a refusal said: the client waits for an image until it is told)
+	if((c.flags & Fixedorigin) == 0 && w != nil && w.r.size().eq(r.size()) &&
+			c.setorigin(tag, r.min) != -1){
+		;
 	} else {
 		img := screen.newwindow(r, Draw->Refbackup, Draw->Nofill);
 		if(img == nil)
@@ -792,8 +865,36 @@ setkbdfocus(new: ref Client)
 	if(new != nil){
 		spawn sendctl2(new.ctl, "raise", "haskbdfocus 1");
 		kbdfocus = new;
+		uncover(new);
 	} else
 		kbdfocus = nil;
+}
+
+# The window typed into kept clear of a docked keyboard, as a phone
+# pans its app above its own: moved up by as much as the keyboard
+# covers of it, and if it is taller than the room above the keyboard,
+# made that tall.  Otherwise a window under the keyboard (where a
+# phone's screen puts the second one) was typed into unseen.
+uncover(c: ref Client)
+{
+	if(c == nil || docked == nil || c == docked || dockh <= 0)
+		return;
+	sr := screen.image.r;
+	top := sr.max.y - dockh;
+	if(top - sr.min.y < 50)
+		return;
+	for(hl := hidden; hl != nil; hl = tl hl)
+		if(hd hl == c)
+			return;
+	for(wl := c.wins; wl != nil; wl = tl wl){
+		w := hd wl;
+		if(w.r.max.y <= top || w.r.min.y >= sr.max.y)
+			continue;
+		nr := w.r.subpt((0, w.r.max.y - top));
+		if(nr.min.y < sr.min.y)
+			nr.min.y = sr.min.y;
+		tellreshape(c, w.tag, nr);
+	}
 }
 
 sendctl(ctl: chan of string, msg: string)
@@ -842,9 +943,9 @@ fitrect(w, r: Rect): Rect
 		w.max.y = w.min.y + r.dy();
 	size := w.size();
 	if (w.max.x > r.max.x)
-		(w.min.x, w.max.x) = (r.min.x - size.x, r.max.x - size.x);
+		(w.min.x, w.max.x) = (r.max.x - size.x, r.max.x);
 	if (w.max.y > r.max.y)
-		(w.min.y, w.max.y) = (r.min.y - size.y, r.max.y - size.y);
+		(w.min.y, w.max.y) = (r.max.y - size.y, r.max.y);
 	if (w.min.x < r.min.x)
 		(w.min.x, w.max.x) = (r.min.x, r.min.x + size.x);
 	if (w.min.y < r.min.y)
@@ -1081,6 +1182,7 @@ pointto(ptr: chan of ref Pointer, release, buttons: int): (ref Client, Point)
 	p := <-ptr;
 	while(p.buttons == 0)
 		p = <-ptr;
+	p = held3(ptr, p);
 	at := p.xy;
 	c: ref Client;
 	if(p.buttons == 4){
@@ -1098,6 +1200,18 @@ pointto(ptr: chan of ref Pointer, release, buttons: int): (ref Client, Point)
 	return (c, at);
 }
 
+# A press that is button 1 alone may be a finger on a touch screen that
+# becomes button 3 when held (touchgest(2); draw-sdl3.c on a phone): it is
+# followed until it is something else, and that is the press.  A tap
+# (button 1, then nothing) cancels as before, given back as its release;
+# with a mouse, button 1 is let go at once and nothing changes.
+held3(ptr: chan of ref Pointer, p: ref Pointer): ref Pointer
+{
+	while(p.buttons == 1)
+		p = <-ptr;
+	return p;
+}
+
 # rio's sweep: the cross, then a button-3 drag sweeps out a rectangle.
 # Too small, or any other button, and there is none.  Buttons are
 # those still down when it is called, as for pointto.
@@ -1110,6 +1224,7 @@ sweepout(ptr: chan of ref Pointer, buttons: int): Rect
 	p := <-ptr;
 	while(p.buttons == 0)
 		p = <-ptr;
+	p = held3(ptr, p);
 	r := Rect(p.xy, p.xy);
 	ok := p.buttons == 4;
 	borders := array[4] of ref Image;
@@ -1177,6 +1292,11 @@ forgetclient(c: ref Client)
 		ptrfocus = nil;
 	if(c == kbdfocus)
 		kbdfocus = nil;
+	ncs: list of (ref Client, string);
+	for(l := cursors; l != nil; l = tl l)
+		if((hd l).t0 != c)
+			ncs = hd l :: ncs;
+	cursors = ncs;
 	if(c == controller)
 		controller = nil;
 	if(c == docked)
@@ -1231,6 +1351,9 @@ hide(c: ref Client)
 	hidden = c :: hidden;
 	if(kbdfocus == c)
 		setkbdfocus(wmsrv->top());
+	# what it draws is off the screen: an app that costs something while
+	# it is seen (a camera, an animation) can stop
+	spawn sendctl(c.ctl, "visible 0");
 }
 
 unhide(c: ref Client)
@@ -1262,6 +1385,7 @@ unhide(c: ref Client)
 	}
 	totop(c);
 	setkbdfocus(c);
+	spawn sendctl(c.ctl, "visible 1");
 }
 
 # Window labels (rio's /dev/label), from the clients' "label" requests.
@@ -1311,6 +1435,18 @@ setcursor(c: string)
 {
 	if(c == nil)
 		c = "cursor";
+	if(c == shown)
+		return;
+	shown = c;
 	if(wmwin != nil)
 		wmclient->wmwin.wmctl(c);
+}
+
+cursorof(c: ref Client): string
+{
+	if(c != nil)
+		for(l := cursors; l != nil; l = tl l)
+			if((hd l).t0 == c)
+				return (hd l).t1;
+	return "cursor";
 }

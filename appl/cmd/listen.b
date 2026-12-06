@@ -119,6 +119,8 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 		'f' or
 		'k' =>
 			keyfile = arg->earg();
+			if (keyfile == nil)
+				arg->usage();	# -k '' indexed an empty string
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
 				keyfile = "/usr/" + user() + "/keyring/" + keyfile;
 		'i' =>
@@ -149,23 +151,35 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 			arg->usage();
 		}
 	}
+	# -A with an algorithm asked for both ways at once, and the -a won
+	# without a word: the listener authenticated (styxlisten refused)
+	if (!doauth && algs != nil) {
+		sys->fprint(stderr(), "listen: -A (no authentication) and -a (the algorithm of an authenticated connection) contradict each other\n");
+		raise "fail:usage";
+	}
 	if (doauth && algs == nil)
-		algs = "aes_256_cbc" :: "sha256" :: nil;
+		algs = "aes_256_gcm" :: nil;
 	if (doauth && algs == nil) {
 		sys->fprint(stderr(), "listen: authentication requested, but no SSL algorithms are available\n");
 		raise "fail:no auth algorithms";
 	}
+	# What is hidden from the command below (the key file, /mnt/keys)
+	# is hidden in a name space of the listener's own.  With -A there
+	# was none, and the unmount took /mnt/keys from whoever started
+	# the listener as well.
+	if(!trusted && sys->pctl(Sys->FORKNS, nil) < 0) {
+		sys->fprint(stderr(), "listen: cannot fork key namespace: %r\n");
+		raise "fail:key namespace";
+	}
 	if (algs != nil) {
+		checkalgs(algs);
+		warnuser();
 		authslots = chan[authlimit] of int;
 		srclock = chan[1] of int;
 		if (keyfile == nil)
 			keyfile = "/usr/" + user() + "/keyring/default";
 		# Keep key masking private to this listener.  Children need the
 		# in-memory Authinfo, never the credential file itself.
-		if(!trusted && sys->pctl(Sys->FORKNS, nil) < 0) {
-			sys->fprint(stderr(), "listen: cannot fork key namespace: %r\n");
-			raise "fail:key namespace";
-		}
 		serverkey = keyring->readauthinfo(keyfile);
 		if (serverkey == nil) {
 			sys->fprint(stderr(), "listen: cannot read %s: %r\n", keyfile);
@@ -245,8 +259,6 @@ listen1(drawctxt: ref Draw->Context, addr: string, argv: list of string,
 	listench := chan of (int, Sys->Connection);
 	spawn listener(listench, acon, addr);
 	for (;;) {
-		user := "";
-		ccon: Sys->Connection;
 		alt {
 		(lok, c) := <-listench =>
 			if (lok == -1){
@@ -263,11 +275,11 @@ listen1(drawctxt: ref Draw->Context, addr: string, argv: list of string,
 							sys->fprint(stderr(), "listen: pre-auth limit per source (%d) reached for %s on %s\n", perlimit, host, addr);
 						nethangup(c.cfd);
 						c.dfd = c.cfd = nil;
-					} else if(!rateallow()) {
+					} else if(!rateallow(host)) {
 						srcrelease(host);
 						<-authslots;
 						if(verbose)
-							sys->fprint(stderr(), "listen: pre-auth rate limit reached on %s\n", addr);
+							sys->fprint(stderr(), "listen: pre-auth rate limit reached on %s for %s\n", addr, host);
 						nethangup(c.cfd);
 						c.dfd = c.cfd = nil;
 					} else {
@@ -284,33 +296,66 @@ listen1(drawctxt: ref Draw->Context, addr: string, argv: list of string,
 				}
 				continue;
 			}
-			ccon = c;
+			# A process of its own, as an authenticated connection
+			# has: run here, the command held the listener, and a
+			# connection arriving while it ran was not taken until
+			# it ended. One idle client kept every other waiting
+			# (a soak's sink stalled behind connections held open).
+			spawn plaincommand(c, ctxt, cmd);
+			c.dfd = c.cfd = nil;
 		}
-		if (user != nil)
-			ctxt.set("user", sh->stringlist2list(user :: nil));
-		ctxt.set("net", ref Sh->Listnode(nil, ccon.dir) :: nil);
-
-		# XXX could do this in a separate process too, to
-		# allow new connections to arrive and start authenticating
-		# while the shell command is still running.
-		sys->dup(ccon.dfd.fd, 0);
-		sys->dup(ccon.dfd.fd, 1);
-		ccon.dfd = ccon.cfd = nil;
-		ctxt.run(cmd, 0);
-		sys->dup(2, 0);
-		sys->dup(2, 1);
 	}
 }
 
-rateallow(): int
+plaincommand(c: Sys->Connection, ctxt: ref Context, cmd: list of ref Sh->Listnode)
+{
+	# the connection's files alone, and the Context copied here, for
+	# the reasons given in authenticatedcommand
+	keep := 0 :: 1 :: 2 :: c.dfd.fd :: nil;
+	if(c.cfd != nil)
+		keep = c.cfd.fd :: keep;
+	sys->pctl(Sys->NEWFD, keep);
+	ctxt = ctxt.copy(1);
+	ctxt.set("net", ref Sh->Listnode(nil, c.dir) :: nil);
+	sys->dup(c.dfd.fd, 0);
+	sys->dup(c.dfd.fd, 1);
+	c.dfd = c.cfd = nil;
+	ctxt.run(cmd, 0);
+}
+
+# One address may start at most half of a second's exchanges (and
+# always one): the budget was one count for every caller, so eight
+# connections a second from one address, each within its own limit of
+# exchanges in flight, used all of it and every other caller was hung
+# up.  Called only by the listener's own process.
+Srcrate: adt {
+	host:	string;
+	n:	int;
+};
+srcrates: list of ref Srcrate;
+
+rateallow(host: string): int
 {
 	now := sys->millisec();
 	if(ratecount == 0 || now < ratewindow || now-ratewindow >= 1000) {
 		ratewindow = now;
 		ratecount = 0;
+		srcrates = nil;
 	}
 	if(ratecount >= authrate)
 		return 0;
+	share := (authrate+1)/2;
+	sr: ref Srcrate;
+	for(l := srcrates; l != nil; l = tl l)
+		if((hd l).host == host)
+			sr = hd l;
+	if(sr == nil){
+		sr = ref Srcrate(host, 0);
+		srcrates = sr :: srcrates;
+	}
+	if(sr.n >= share)
+		return 0;
+	sr.n++;
 	ratecount++;
 	return 1;
 }
@@ -343,20 +388,34 @@ listener(listench: chan of (int, Sys->Connection), c: Sys->Connection, addr: str
 authenticatedcommand(c: Sys->Connection, algs: list of string, addr: string,
 		ctxt: ref Context, cmd: list of ref Sh->Listnode, host: string)
 {
+	# A table of its own with only the connection's files in it: the
+	# dups onto 0 and 1 below went into the table it shared with the
+	# listener, which then held the connection open until the next one
+	# replaced it; and a copy of the listener's (FORKFD) held its
+	# announcement's ctl and listen files, so a connection that outlived
+	# its listen kept the address, and a listen started again on it was
+	# refused ("address in use") until that connection ended.
+	keep := 0 :: 1 :: 2 :: c.dfd.fd :: nil;
+	if(c.cfd != nil)
+		keep = c.cfd.fd :: keep;
+	sys->pctl(Sys->NEWFD, keep);
 	# The copy is made here, in the connection's own process: a
 	# Context's wait file is that of the process that copies it.  Made
 	# in the listener, every connection's shell waited for its command
 	# on the listener's wait file, never saw it end, and kept the
 	# connection open, so a cpu(1) session never ended (#732).
 	ctxt = ctxt.copy(1);
-	# Its own fd table, likewise: the dups onto 0 and 1 below went into
-	# the table it shared with the listener, which then held the
-	# connection open until the next one replaced it.
-	sys->pctl(Sys->FORKFD, nil);
 	err: string;
 	cancel := chan[1] of int;
-	spawn authwatchdog(cancel, sys->pctl(0, nil), c.cfd, authtimeout, host);
+	decided := chan[1] of int;
+	spawn authwatchdog(cancel, decided, sys->pctl(0, nil), c.cfd, authtimeout, host);
 	(c.dfd, err) = auth->server(algs, serverkey, c.dfd, 1);
+	alt {
+	decided <-= 1 =>
+		;
+	* =>
+		return;	# the deadline came first: the watchdog has hung up
+	}
 	cancel <-= 1;
 	if (c.dfd == nil) {
 		sys->fprint(stderr(), "listen: auth on %s failed: %s\n", addr, err);
@@ -396,7 +455,7 @@ kill(pid: int, how: string)
 		sys->fprint(fd, "%s", how);
 }
 
-authwatchdog(cancel: chan of int, pid: int, cfd: ref Sys->FD, ms: int, host: string)
+authwatchdog(cancel, decided: chan of int, pid: int, cfd: ref Sys->FD, ms: int, host: string)
 {
 	tmo := chan[1] of int;
 	spawn timerproc(tmo, ms);
@@ -406,10 +465,21 @@ authwatchdog(cancel: chan of int, pid: int, cfd: ref Sys->FD, ms: int, host: str
 		srcrelease(host);
 		return;
 	<-tmo =>
-		<-authslots;
-		srcrelease(host);
-		nethangup(cfd);
-		kill(pid, "kill");
+		# with both ready alt takes either: an exchange that ended at
+		# its deadline was killed all the same.  Whichever of the two
+		# puts its word in decided first has the connection.
+		alt {
+		decided <-= 1 =>
+			<-authslots;
+			srcrelease(host);
+			nethangup(cfd);
+			kill(pid, "kill");
+			sys->fprint(stderr(), "listen: auth with %s not finished in %d ms: hung up\n", host, ms);
+		* =>
+			<-cancel;
+			<-authslots;
+			srcrelease(host);
+		}
 	}
 }
 
@@ -438,6 +508,54 @@ readfile(f: string): string
 		return nil;
 
 	return string buf[0:n];	
+}
+
+PROG: con "listen";
+
+# The algorithms a listener is given are checked when it starts, not at
+# each call.  A name ssl(3) does not have (a mistyped one; the rc4_256
+# and sha1 of old scripts) was passed on as it was, and a list of such
+# names let a caller that named nothing have a clear session.  "none"
+# may stand beside an algorithm: each caller's choice is confirmed under
+# the secret the two ends authenticated with and is part of the keys
+# (security-auth(2)), so nobody on the path can change it.  (While the
+# choice went in clear that mixture needed -M; the option is gone.)
+checkalgs(algs: list of string)
+{
+	known := getalgs();
+	bad := "";
+	for(l := algs; l != nil; l = tl l){
+		a := hd l;
+		if(a != "none" && a != "clear" && !member(a, known))
+			bad += " " + a;
+	}
+	if(bad != nil){
+		have := "";
+		for(; known != nil; known = tl known)
+			have += " " + hd known;
+		sys->fprint(stderr(), "%s: -a:%s: not an algorithm of ssl(3), which has:%s\n", PROG, bad, have);
+		raise "fail:bad algorithm";
+	}
+}
+
+# Each caller is to run as itself: Auth->server writes the caller's name
+# to /dev/user, which the system takes only from the host owner.  A
+# listener started by anyone else serves every caller under its own
+# name, with its own rights to files; it said nothing of it.
+warnuser()
+{
+	me := readfile("/dev/user");
+	owner := readfile("/dev/hostowner");
+	if(owner != nil && me != owner)
+		sys->fprint(stderr(), "%s: running as %s, not the host owner %s: cannot become the callers it authenticates, so each is served as %s\n", PROG, me, owner, me);
+}
+
+member(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
 }
 
 getalgs(): list of string

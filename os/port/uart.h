@@ -121,6 +121,8 @@ struct Uart
 extern PhysUart*	physuart[];
 
 extern int	uartctl(Uart*, char*);
+extern Uart*	uartenable(Uart*);
+extern void	uartdisable(Uart*);
 extern void	uartkick(void*);
 extern void	uartrecv(Uart*, char);
 extern int	uartroom(Uart*);

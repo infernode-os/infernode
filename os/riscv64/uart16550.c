@@ -194,7 +194,7 @@ consuartputc(Queue *q, int c)
 		uartputc('\r');
 	uartputc(c);
 	uartunlock(held);
-	return kbdputc(kbdq, c);
+	return kbdputbyte(kbdq, c);
 }
 
 /*
@@ -545,6 +545,10 @@ status(Uart *uart, void *buf, long n, long offset)
 	p = malloc(READSTR);
 	if(p == nil)
 		error(Enomem);
+	if(waserror()){
+		free(p);
+		nexterror();
+	}
 	snprint(p, READSTR,
 		"b%d c%d d%d e%d l%d m%d p%c r%d s%d\n"
 		"dev(%d) type(%d) framing(%d) overruns(%d) parity(%d) "
@@ -560,6 +564,7 @@ status(Uart *uart, void *buf, long n, long offset)
 		uart->nstaged, uart->nread, uart->iq != nil ? qlen(uart->iq) : -1, uart->enabled);
 	n = readstr(offset, buf, n, p);
 	free(p);
+	poperror();
 	return n;
 }
 

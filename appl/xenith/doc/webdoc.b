@@ -283,6 +283,8 @@ paint1(h: int, n: int, nil: int, dst: ref Image, r: Rect, org: Point): string
 	s := get(h);
 	if(s == nil || n != 0)
 		return "no such sheet";
+	if(r.dx() <= 0 || r.dy() <= 0)
+		return nil;	# nothing to paint, and no image of no area
 	# laid out into an image of r's size, kept for the next of that
 	# size (a view scrolled asks for the same strips again and again)
 	im := s.scratch;

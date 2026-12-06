@@ -14,20 +14,44 @@ implement Sdrfs;
 #                                   host (port 1234); stop for none
 #                  freq <hz>        k, M and G suffixes taken
 #                  rate <samples a second>
+#                  enc cu8          the only encoding an RTL-SDR has:
+#                                   taken so that every line of iq's
+#                                   header is a command ctl takes
 #                  gain auto | <dB> the nearest the tuner has, once known
 #                  ppm <n>          the frequency correction
 #                  agc on | off     the RTL2832U's own
 #                  direct off | i | q   direct sampling, for HF
 #                  biastee off | on 5 V on the antenna
 #   status  (r)  attr=value: link=none|idle|opening|open|closed|error
-#                source= tuner= gains= readers= bytes= dropped= error=
+#                source= tuner= gains= readers= bytes= dropped=
+#                skipped= error=
 #   gains   (r)  the tuner's gains, dB, one a line
-#   iq      (r)  the samples from the open on, 8-bit unsigned I then Q;
-#                each read waits for more.  The first open dials
-#                rtl_tcp and the last close hangs up, so the radio is
-#                read only while something listens.  Every open has its
-#                own queue; one that falls behind loses the oldest,
-#                counted in status as dropped=.  When the radio's
+#   iq      (r)  each open: a header, then the samples from the open
+#                on, 8-bit unsigned I then Q; each read waits for more.
+#                The header is audio(6)'s form, lines each a command
+#                ctl takes, an empty line, padded to a multiple of 4
+#                bytes:
+#                  rate 2400000
+#                  enc cu8
+#                  freq 99500000
+#                and it is true for the whole stream: a write to ctl
+#                that changes the rate or the frequency ends every
+#                open's stream once what is queued is read (end of
+#                file), and a reader that wants to go on opens iq again
+#                for the new header.  The connection is held, so that
+#                costs no dial; the gain and the other settings change
+#                nothing in the header and end nothing.  The first open dials
+#                rtl_tcp if it is not held, and once the last reader
+#                and the last setting are -l seconds gone it hangs up,
+#                so the radio is read only while something listens or
+#                has just.  Every open has its own queue; one that
+#                falls behind loses the oldest, counted in status as
+#                dropped=.  rtl_tcp answers no command and applies
+#                them one at a time, so sdrfs reckons 150ms each; samples
+#                arriving before then and -t milliseconds (300) more
+#                were tuned before they took, and are dropped, counted
+#                as skipped=, so a stream opened after a retune starts
+#                with samples tuned as its header says.  A hang-up waits for them too.  When the radio's
 #                stream ends, a read gives what was queued, then end
 #                of file.
 #
@@ -45,9 +69,13 @@ implement Sdrfs;
 #
 # -w is how long to wait for rtl_tcp's greeting (15 seconds): while
 # another client holds it, rtl_tcp answers a dial but does not greet,
-# and after one leaves it takes five seconds to take the next.
+# and after one leaves it takes five seconds to take the next.  So the
+# connection is held -l seconds (10) after it is last used, and a
+# source's dial is held as the stream's: reopening iq within that
+# costs nothing.  Hanging up while rtl_tcp is still applying settings
+# has crashed it (librtlsdr 2.0.1, macOS); holding avoids that too.
 #
-# Usage:	sdrfs [-S] [-m mountpoint] [-s spec] [-w seconds] [command ...]
+# Usage:	sdrfs [-S] [-l seconds] [-m mountpoint] [-s spec] [-t ms] [-w seconds] [command ...]
 #
 
 include "sys.m";
@@ -68,6 +96,9 @@ include "styxservers.m";
 include "post9p.m";
 	post9p: Post9p;
 
+include "sdrdsp.m";
+	dsp: Sdrdsp;
+
 Sdrfs: module
 {
 	init: fn(nil: ref Draw->Context, argv: list of string);
@@ -84,6 +115,8 @@ files := array[] of {
 
 Port: con "1234";
 Chunk: con 64*1024;		# a read of the stream
+Minchunk: con 4096;		# the least of it given to the readers at once
+Maxcmds: con 64;		# commands waiting for rtl_tcp to take them
 Maxqueue: con 8*1024*1024;	# what a reader of iq has not read: 1.7s at 2.4 MS/s
 Greeting: con 12;		# "RTL0", the tuner type, the number of gains
 
@@ -96,6 +129,7 @@ Cppm: con 5;
 Cagc: con 8;
 Cdirect: con 9;
 Cbiastee: con 14;
+Cenc: con 0;		# sdrfs's own: nothing is sent
 
 # librtlsdr's tuner types, as rtl_tcp's greeting gives them, and their
 # gains in tenths of a dB
@@ -135,6 +169,8 @@ Client: adt {
 	rd:	ref Tmsg.Read;		# a read waiting
 	ended:	int;			# the stream it was reading is gone
 	err:	string;			# why, if not an end of file
+	hdr:	array of byte;		# the header, until it is read
+	hoff:	int;			# what of it has been
 
 	put:	fn(c: self ref Client, b: array of byte): int;
 	end:	fn(c: self ref Client, err: string);
@@ -155,6 +191,15 @@ directs := array[] of {"off", "i", "q"};
 
 user := "sdr";
 greetwait := 15*1000;	# rtl_tcp takes 5s to take a new client after the last
+lingerms := 10*1000;	# the connection held after its last reader or setting
+settlems := 300;	# samples dropped after rtl_tcp has applied a setting
+Cmdms: con 150;		# rtl_tcp applies a command in 25-120ms, one at a time
+given := big 0;		# bytes the readers of iq were given
+ncmds := 0;		# commands sent to rtl_tcp
+# Commands go to rtl_tcp from a process of their own, through this.  The
+# server wrote them itself: an rtl_tcp that stopped reading, its socket
+# full, stopped the server in a write, and every file with it.
+cmdc: chan of array of byte;
 stderr: ref Sys->FD;
 
 init(nil: ref Draw->Context, argv: list of string)
@@ -164,15 +209,17 @@ init(nil: ref Draw->Context, argv: list of string)
 	arg := load Arg Arg->PATH;
 	styx = load Styx Styx->PATH;
 	styxservers = load Styxservers Styxservers->PATH;
-	if(arg == nil || styx == nil || styxservers == nil)
+	dsp = load Sdrdsp Sdrdsp->PATH;
+	if(arg == nil || styx == nil || styxservers == nil || dsp == nil)
 		fatal(sys->sprint("cannot load modules: %r"));
+	dsp->init();
 	styx->init();
 	styxservers->init(styx);
 
 	mnt := "/mnt/sdr";
 	spec := "sdr";
 	arg->init(argv);
-	arg->setusage("sdrfs [-S] [-m mountpoint] [-s spec] [-w seconds] [command ...]");
+	arg->setusage("sdrfs [-S] [-l seconds] [-m mountpoint] [-s spec] [-t ms] [-w seconds] [command ...]");
 	while((o := arg->opt()) != 0)
 		case o {
 		'm' =>
@@ -181,6 +228,14 @@ init(nil: ref Draw->Context, argv: list of string)
 			spec = arg->earg();
 		'S' =>
 			spec = nil;
+		'l' =>
+			lingerms = int arg->earg() * 1000;
+			if(lingerms < 0)
+				arg->usage();
+		't' =>
+			settlems = int arg->earg();
+			if(settlems < 0)
+				arg->usage();
 		'w' =>
 			greetwait = int arg->earg() * 1000;
 			if(greetwait <= 0)
@@ -286,14 +341,33 @@ server(reqc: chan of ref Req, spec: string, navops: chan of ref Navop,
 	ngains := 0;
 	link := "none";
 	srcerr := "";
-	total := big 0;
 	dropped := big 0;
+	skipped := big 0;
+	settleuntil := sys->millisec();	# samples before this were tuned before a setting took
+	busyuntil := settleuntil;	# rtl_tcp still applying commands until about this
+	n0 := 0;
+	# One linger timer at a time, its channel with room for its tick:
+	# there was a timer for every clunk and setting, each waiting to
+	# say so, and those left when the server ended waited for ever.
+	lingerc := chan[1] of int;
+	lingering := 0;		# a timer is out
+	idlesince := 0;		# when the last listener or setting went
 	clients: list of ref Client;
 
 	evc := chan of ref Event;
 	gen := 0;
 	conn: ref Sys->Connection;	# the stream's, while it is open
 	readerpid := -1;
+	writerpid := -1;
+	# Settings written while rtl_tcp is still applying the last are
+	# kept, and sent, as they then are, when it has done: one command
+	# for each, however often it was written.  Every write was sent as
+	# it came, at 150ms each to apply: a hundred writes of the
+	# frequency, as a knob turned makes, and no sample was given for
+	# fifteen seconds.
+	dirty: list of int;		# settings changed and not sent, newest first
+	flushc := chan[1] of int;
+	flushing := 0;			# a timer is out
 	dialling := 0;
 	ctlwait: ref Tmsg.Write;	# a source command waiting for its dial
 	ctlsrv: ref Styxserver;
@@ -335,16 +409,23 @@ Serve:
 			tuner = ev.tuner;
 			ngains = ev.ngains;
 			set.gain = nearest(tuner, set.gain);
-			if(listening(clients) == 0) {
-				# a source command's dial, with nobody listening
-				link = "idle";
-				gen++;
-				break;
-			}
+			# kept as the stream's, even for a source command's
+			# dial with nobody listening: rtl_tcp takes 5s to
+			# take the next client
 			conn = ev.conn;
 			link = "open";
-			if((e := sendall(conn.dfd, set)) != nil) {
-				hangup(conn, readerpid);
+			cmdc = chan[Maxcmds] of array of byte;
+			wpidc := chan of int;
+			spawn cmdwriter(gen, conn.dfd, cmdc, evc, wpidc);
+			writerpid = <-wpidc;
+			dirty = nil;
+			n0 = ncmds;
+			e := sendall(conn.dfd, set);
+			(busyuntil, settleuntil) = sent(ncmds - n0, busyuntil);
+			if(e != nil) {
+				kill(writerpid);
+				writerpid = -1;
+				hangup(conn, readerpid, settleuntil);
 				conn = nil;
 				link = "error";
 				srcerr = e;
@@ -356,12 +437,28 @@ Serve:
 			rpidc := chan of int;
 			spawn reader(gen, conn.dfd, evc, rpidc);
 			readerpid = <-rpidc;
+			if(listening(clients) == 0)
+			{
+				idlesince = sys->millisec();
+				if(!lingering) {
+					lingering = 1;
+					spawn lingertimer(lingerms, lingerc);
+				}
+			}
 		Ddata =>
-			total += big len ev.data;
+			if(sys->millisec() - settleuntil < 0 || dirty != nil) {
+				skipped += big len ev.data;
+				break;
+			}
 			for(l := clients; l != nil; l = tl l)
 				dropped += big (hd l).put(ev.data);
 		Dend =>
+			# from the reader or the writer: the other goes too
+			kill(readerpid);
+			kill(writerpid);
 			readerpid = -1;
+			writerpid = -1;
+			dirty = nil;
 			conn = nil;
 			gen++;
 			if(ev.err != nil) {
@@ -373,6 +470,53 @@ Serve:
 				(hd l).end(ev.err);
 		}
 
+	<-lingerc =>
+		# held long enough with nothing listening: hang up
+		lingering = 0;
+		if(conn == nil || listening(clients) > 0)
+			break;
+		if((left := lingerms - (sys->millisec() - idlesince)) > 0) {
+			# something listened or was set since: wait out the rest
+			lingering = 1;
+			spawn lingertimer(left, lingerc);
+			break;
+		}
+		kill(writerpid);
+		writerpid = -1;
+		dirty = nil;
+		hangup(conn, readerpid, settleuntil);
+		conn = nil;
+		readerpid = -1;
+		gen++;
+		link = "idle";
+
+	<-flushc =>
+		# rtl_tcp has done with the last commands: what was set since
+		flushing = 0;
+		if(conn == nil || dirty == nil)
+			break;
+		if((left := busyuntil - sys->millisec()) > 0) {
+			flushing = 1;
+			spawn timer(left, flushc);
+			break;
+		}
+		n0 = ncmds;
+		e := sendchanged(conn.dfd, set, dirty);
+		dirty = nil;
+		(busyuntil, settleuntil) = sent(ncmds - n0, busyuntil);
+		if(e != nil) {
+			kill(writerpid);
+			writerpid = -1;
+			hangup(conn, readerpid, settleuntil);
+			conn = nil;
+			readerpid = -1;
+			gen++;
+			link = "error";
+			srcerr = e;
+			for(l := clients; l != nil; l = tl l)
+				(hd l).end(e);
+		}
+
 	r := <-reqc =>
 		srv := r.srv;
 		if(r.m == nil) {
@@ -381,14 +525,20 @@ Serve:
 				if((hd l).srv != srv)
 					nl = hd l :: nl;
 			clients = nl;
-			if(ctlsrv == srv)
+			if(ctlsrv == srv && ctlwait != nil) {
+				# its source command goes with it (as a flush)
 				ctlwait = nil;
-			if(listening(clients) == 0 && conn != nil) {
-				hangup(conn, readerpid);
-				conn = nil;
-				readerpid = -1;
+				dialling = 0;
 				gen++;
-				link = "idle";
+				link = "none";
+			}
+			if(listening(clients) == 0 && conn != nil)
+			{
+				idlesince = sys->millisec();
+				if(!lingering) {
+					lingering = 1;
+					spawn lingertimer(lingerms, lingerc);
+				}
 			}
 			if(--nconn == 0 && !posted)
 				break Serve;
@@ -399,7 +549,7 @@ Serve:
 			f := srv.open(m);
 			if(f == nil || f.path != Qiq)
 				break;
-			clients = ref Client(srv, m.fid, nil, nil, 0, 0, nil, 0, nil) :: clients;
+			clients = ref Client(srv, m.fid, nil, nil, 0, 0, nil, 0, nil, iqheader(set), 0) :: clients;
 			if(conn != nil || dialling)
 				break;
 			if(source == "") {
@@ -430,7 +580,7 @@ Serve:
 					s += " source=" + quote(source);
 				if(tuner >= 0)
 					s += sys->sprint(" tuner=%s gains=%d", tunername(tuner), ngains);
-				s += sys->sprint(" readers=%d bytes=%bd dropped=%bd", listening(clients), total, dropped);
+				s += sys->sprint(" readers=%d bytes=%bd dropped=%bd skipped=%bd", listening(clients), given, dropped, skipped);
 				if(srcerr != nil)
 					s += " error=" + quote(srcerr);
 				srv.reply(styxservers->readstr(m, s + "\n"));
@@ -507,14 +657,51 @@ Serve:
 				srv.reply(ref Rmsg.Error(m.tag, perr));
 				break;
 			}
+			# the header no longer true: every open stream ends,
+			# after what it has queued
+			if(nset.rate != set.rate || nset.freq != set.freq)
+				for(cl := clients; cl != nil; cl = tl cl)
+					(hd cl).end(nil);
 			*set = *nset;
-			if(conn != nil) {
-				e: string;
-				for(l := rev(changed); l != nil && e == nil; l = tl l)
-					e = sendone(conn.dfd, set, hd l);
-				if(e != nil) {
-					srv.reply(ref Rmsg.Error(m.tag, e));
-					break;
+			if(conn != nil && changed != nil) {
+				for(l := rev(changed); l != nil; l = tl l)
+					if(!member(dirty, hd l))
+						dirty = hd l :: dirty;
+				if((left := busyuntil - sys->millisec()) > 0) {
+					# rtl_tcp is still applying the last: when it has done
+					if(!flushing) {
+						flushing = 1;
+						spawn timer(left, flushc);
+					}
+				} else {
+					n0 = ncmds;
+					e := sendchanged(conn.dfd, set, dirty);
+					dirty = nil;
+					(busyuntil, settleuntil) = sent(ncmds - n0, busyuntil);
+					if(e != nil) {
+						# the settings are kept, and sent to the next
+						# connection; this one is not taking them
+						kill(writerpid);
+						writerpid = -1;
+						hangup(conn, readerpid, settleuntil);
+						conn = nil;
+						readerpid = -1;
+						gen++;
+						link = "error";
+						srcerr = e;
+						for(cl := clients; cl != nil; cl = tl cl)
+							(hd cl).end(e);
+						srv.reply(ref Rmsg.Error(m.tag, e));
+						break;
+					}
+				}
+				if(listening(clients) == 0)
+				{
+					idlesince = sys->millisec();
+					if(!lingering) {
+						lingering = 1;
+						spawn lingertimer(lingerms, lingerc);
+					}
 				}
 			}
 			if(!stop && nsrc == "") {
@@ -522,8 +709,11 @@ Serve:
 				break;
 			}
 			# a new source, or none: hang up the old
+			kill(writerpid);
+			writerpid = -1;
+			dirty = nil;
 			if(conn != nil)
-				hangup(conn, readerpid);
+				hangup(conn, readerpid, settleuntil);
 			conn = nil;
 			readerpid = -1;
 			dialling = 0;
@@ -551,8 +741,15 @@ Serve:
 			for(l := clients; l != nil; l = tl l)
 				if((hd l).srv == srv && (hd l).rd != nil && (hd l).rd.tag == m.oldtag)
 					(hd l).rd = nil;
-			if(ctlwait != nil && ctlsrv == srv && ctlwait.tag == m.oldtag)
+			if(ctlwait != nil && ctlsrv == srv && ctlwait.tag == m.oldtag) {
+				# A source command given up is not done.  Its dial
+				# went on: when rtl_tcp answered, status said
+				# link=open with no source, and ctl read back none.
 				ctlwait = nil;
+				dialling = 0;
+				gen++;
+				link = "none";
+			}
 			srv.default(r.m);
 		Clunk =>
 			nl: list of ref Client;
@@ -561,18 +758,63 @@ Serve:
 					nl = hd l :: nl;
 			clients = nl;
 			srv.clunk(m);
-			# the last listener gone: hang up
-			if(listening(clients) == 0 && conn != nil) {
-				hangup(conn, readerpid);
-				conn = nil;
-				readerpid = -1;
-				gen++;
-				link = "idle";
+			# the last listener gone: hang up once it has been
+			# gone a while
+			if(listening(clients) == 0 && conn != nil)
+			{
+				idlesince = sys->millisec();
+				if(!lingering) {
+					lingering = 1;
+					spawn lingertimer(lingerms, lingerc);
+				}
 			}
 		* =>
 			srv.default(r.m);
 		}
 	}
+	# Not posted and its last connection gone: nobody can reach it.  It
+	# left its stream's reader, the connection to rtl_tcp (which takes
+	# one client at a time) and its navigator behind for ever.
+	kill(writerpid);
+	if(conn != nil)
+		hangup(conn, readerpid, settleuntil);
+	navops <-= nil;
+}
+
+member(l: list of int, v: int): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == v)
+			return 1;
+	return 0;
+}
+
+kill(pid: int)
+{
+	if(pid < 0)
+		return;
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+# The settings changed (newest first), as they now are: the gain last,
+# and again after direct or agc, which lose it (sendall).
+sendchanged(fd: ref Sys->FD, set: ref Settings, changed: list of int): string
+{
+	e: string;
+	regain := 0;
+	for(l := rev(changed); l != nil && e == nil; l = tl l) {
+		case hd l {
+		Cgainmode or Cdirect or Cagc =>
+			regain = 1;
+		}
+		if(hd l != Cgainmode)
+			e = sendone(fd, set, hd l);
+	}
+	if(regain && e == nil)
+		e = sendone(fd, set, Cgainmode);
+	return e;
 }
 
 client(l: list of ref Client, srv: ref Styxserver, fid: int): ref Client
@@ -632,15 +874,30 @@ Client.end(c: self ref Client, err: string)
 		return;
 	c.ended = 1;
 	c.err = err;
+	if(err != nil && c.hoff == 0)
+		c.hdr = nil;	# no stream: the error at once
 	c.reply();
 }
 
-# a waiting read given what is queued, a whole number of samples when
-# it can be; a stream, not a file, so the offset is not looked at
+# a waiting read given what is queued, up to its count and from as
+# many chunks as that takes, a whole number of samples when it can be;
+# a stream, not a file, so the offset is not looked at
 Client.reply(c: self ref Client)
 {
 	if(c.rd == nil)
 		return;
+	if(c.hdr != nil) {
+		k := len c.hdr - c.hoff;
+		if(k > c.rd.count)
+			k = c.rd.count;
+		c.srv.reply(ref Rmsg.Read(c.rd.tag, c.hdr[c.hoff:c.hoff+k]));
+		c.rd = nil;
+		c.hoff += k;
+		if(c.hoff == len c.hdr)
+			c.hdr = nil;
+		given += big k;
+		return;
+	}
 	if(c.n == 0) {
 		if(!c.ended)
 			return;
@@ -655,28 +912,62 @@ Client.reply(c: self ref Client)
 		for(; c.back != nil; c.back = tl c.back)
 			c.front = hd c.back :: c.front;
 	}
+	want := c.rd.count;
+	if(want > c.n)
+		want = c.n;
+	if(want > 1)
+		want &= ~1;
 	b := hd c.front;
-	k := len b - c.off;
-	if(k > c.rd.count) {
-		k = c.rd.count;
-		if(k > 1)
-			k &= ~1;
+	out: array of byte;
+	if(len b - c.off >= want) {
+		out = b[c.off:c.off+want];	# within one chunk: no copy
+		c.off += want;
+		if(c.off == len b) {
+			c.front = tl c.front;
+			c.off = 0;
+		}
+	} else {
+		out = array[want] of byte;
+		for(o := 0; o < want; ) {
+			if(c.front == nil) {
+				for(; c.back != nil; c.back = tl c.back)
+					c.front = hd c.back :: c.front;
+			}
+			b = hd c.front;
+			k := len b - c.off;
+			if(k > want - o)
+				k = want - o;
+			out[o:] = b[c.off:c.off+k];
+			o += k;
+			c.off += k;
+			if(c.off == len b) {
+				c.front = tl c.front;
+				c.off = 0;
+			}
+		}
 	}
-	c.srv.reply(ref Rmsg.Read(c.rd.tag, b[c.off:c.off+k]));
+	c.srv.reply(ref Rmsg.Read(c.rd.tag, out));
 	c.rd = nil;
-	c.n -= k;
-	c.off += k;
-	if(c.off == len b) {
-		c.front = tl c.front;
-		c.off = 0;
-	}
+	c.n -= want;
+	given += big want;
 }
 
 #
 # rtl_tcp
 #
 
+# localhost is dialled as 127.0.0.1, where rtl_tcp should listen: with
+# no connection server (sh without -l) the name is not resolved
 dialaddr(a: string): string
+{
+	a = canon(a);
+	(n, f) := sys->tokenize(a, "!");
+	if(n == 3 && hd tl f == "localhost")
+		return hd f + "!127.0.0.1!" + hd tl tl f;
+	return a;
+}
+
+canon(a: string): string
 {
 	n := 0;
 	for(i := 0; i < len a; i++)
@@ -745,49 +1036,88 @@ greeting(fd: ref Sys->FD, gc: chan of (array of byte, string))
 	gc <-= (b, nil);
 }
 
+lingertimer(ms: int, lc: chan of int)
+{
+	sys->sleep(ms);
+	lc <-= 1;
+}
+
 timer(ms: int, tc: chan of int)
 {
 	sys->sleep(ms);
 	tc <-= 1;
 }
 
-# the stream, in chunks of whole samples
+# The stream, in chunks of whole samples, none shorter than Minchunk
+# but the last.  Each read was a chunk whatever it held: an rtl_tcp
+# sending two bytes at a time made a chunk, an event and a list cell in
+# every reader's queue for each two, and the queue's bound, which counts
+# bytes, was passed forty times over in what it cost to hold.
 reader(gen: int, fd: ref Sys->FD, evc: chan of ref Event, pidc: chan of int)
 {
 	pidc <-= sys->pctl(0, nil);
-	buf := array[Chunk+1] of byte;
-	have := 0;	# a byte carried over: half a sample
+	buf := array[Chunk+Minchunk] of byte;
+	have := 0;	# what is read and not yet given
 	for(;;) {
 		n := sys->read(fd, buf[have:], Chunk);
 		if(n <= 0) {
+			k := have & ~1;
+			if(k > 0)
+				evc <-= ref Event(gen, Ddata, nil, 0, 0, buf[0:k], nil);
 			e: string;
 			if(n < 0)
 				e = sys->sprint("%r");
 			evc <-= ref Event(gen, Dend, nil, 0, 0, nil, e);
 			return;
 		}
-		n += have;
-		k := n & ~1;
-		if(k > 0) {
-			d := array[k] of byte;
-			d[0:] = buf[0:k];
-			evc <-= ref Event(gen, Ddata, nil, 0, 0, d, nil);
-		}
-		have = n - k;
+		have += n;
+		if(have < Minchunk)
+			continue;
+		k := have & ~1;
+		d := array[k] of byte;
+		d[0:] = buf[0:k];
+		evc <-= ref Event(gen, Ddata, nil, 0, 0, d, nil);
+		have -= k;
 		if(have)
 			buf[0] = buf[k];
 	}
 }
 
-hangup(c: ref Sys->Connection, readerpid: int)
+# rtl_tcp's commands, written as it takes them
+cmdwriter(gen: int, fd: ref Sys->FD, c: chan of array of byte, evc: chan of ref Event, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	for(;;) {
+		b := <-c;
+		if(sys->write(fd, b, len b) != len b) {
+			evc <-= ref Event(gen, Dend, nil, 0, 0, nil, sys->sprint("rtl_tcp: %r"));
+			return;
+		}
+	}
+}
+
+# the reader stopped now; the connection hung up once settings sent
+# before until have been applied: rtl_tcp (librtlsdr 2.0.1) has crashed
+# hung up on while still applying them
+hangup(c: ref Sys->Connection, readerpid: int, until: int)
 {
 	if(readerpid >= 0) {
 		fd := sys->open("/prog/" + string readerpid + "/ctl", Sys->OWRITE);
 		if(fd != nil)
 			sys->fprint(fd, "kill");
 	}
-	if(c.cfd != nil)
+	if(c.cfd == nil)
+		return;
+	if((d := until - sys->millisec()) > 0)
+		spawn latehangup(c.cfd, d);
+	else
 		sys->fprint(c.cfd, "hangup");
+}
+
+latehangup(cfd: ref Sys->FD, ms: int)
+{
+	sys->sleep(ms);
+	sys->fprint(cfd, "hangup");
 }
 
 get32(b: array of byte, i: int): int
@@ -795,23 +1125,43 @@ get32(b: array of byte, i: int): int
 	return (int b[i] << 24) | (int b[i+1] << 16) | (int b[i+2] << 8) | int b[i+3];
 }
 
+# n commands just sent: when rtl_tcp should be done with them, and
+# when samples are tuned as they say
+sent(n: int, busy: int): (int, int)
+{
+	now := sys->millisec();
+	if(busy - now < 0)
+		busy = now;
+	busy += n * Cmdms;
+	return (busy, busy + settlems);
+}
+
 command(fd: ref Sys->FD, code: int, v: int): string
 {
+	ncmds++;
 	b := array[5] of byte;
 	b[0] = byte code;
 	b[1] = byte (v >> 24);
 	b[2] = byte (v >> 16);
 	b[3] = byte (v >> 8);
 	b[4] = byte v;
-	if(sys->write(fd, b, len b) != len b)
-		return sys->sprint("rtl_tcp: %r");
-	return nil;
+	alt {
+	cmdc <-= b =>
+		return nil;
+	* =>
+		return "rtl_tcp is not taking commands";
+	}
 }
 
-# every setting, in the order librtlsdr's own tools set them
+# every setting, the gain last.  On an RTL-SDR Blog V4 (R828D) through
+# librtlsdr 2.0, direct sampling set (even off, as it was) leaves the
+# tuner's gain at its least, about 45 dB down, and the RTL2832U's AGC
+# turned on and off can leave it stuck high; the gain set after them
+# puts it right.  rtl_tcp keeps a dongle's settings from one client to
+# the next, so all are sent.
 sendall(fd: ref Sys->FD, s: ref Settings): string
 {
-	for(l := Crate :: Cfreq :: Cgainmode :: Cppm :: Cagc :: Cdirect :: Cbiastee :: nil; l != nil; l = tl l)
+	for(l := Crate :: Cfreq :: Cppm :: Cbiastee :: Cagc :: Cdirect :: Cgainmode :: nil; l != nil; l = tl l)
 		if((e := sendone(fd, s, hd l)) != nil)
 			return e;
 	return nil;
@@ -851,8 +1201,14 @@ settings(s: ref Settings): string
 	g := "auto";
 	if(s.gain != Auto)
 		g = tenths(s.gain);
-	return sys->sprint("freq %bd\nrate %d\ngain %s\nppm %d\nagc %s\ndirect %s\nbiastee %s\n",
+	return sys->sprint("freq %bd\nrate %d\nenc cu8\ngain %s\nppm %d\nagc %s\ndirect %s\nbiastee %s\n",
 		s.freq, s.rate, g, s.ppm, onoff(s.agc), directs[s.direct], onoff(s.biastee));
+}
+
+# what iq's header says of the samples after it (sdrdsp's form, audio(6)'s)
+iqheader(s: ref Settings): array of byte
+{
+	return dsp->mkheader(sys->sprint("rate %d", s.rate) :: "enc cu8" :: sys->sprint("freq %bd", s.freq) :: nil);
 }
 
 onoff(v: int): string
@@ -883,6 +1239,10 @@ setting(s: ref Settings, w: list of string, tuner: int): (int, string)
 			return (0, "bad rate " + v + ": 225001-300000 or 900001-3200000 samples a second");
 		s.rate = int f;
 		return (Crate, nil);
+	"enc" =>
+		if(v != "cu8")
+			return (0, "enc: cu8 is the only encoding an RTL-SDR has");
+		return (Cenc, nil);
 	"gain" =>
 		if(v == "auto") {
 			s.gain = Auto;

@@ -26,6 +26,7 @@ dev
 
 lib
 	interp
+	tk
 	math
 	draw
 	memlayer
@@ -41,16 +42,23 @@ link
 mod
 	sys
 	draw
+	tk
 	math
 	srv	srv
 	keyring
-	crypt
 	ipints
+	i420
+	tensor
+	bayer
 
 port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	devtab
 	dial
@@ -86,3 +94,4 @@ root
 	/net	/
 	/chan	/
 	/env	/
+	/nvfs	/

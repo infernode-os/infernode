@@ -56,6 +56,10 @@ where
 and
 .I network
 are optional for some networks.
+.I Network
+is the name of one directory of
+.BR /net ;
+it cannot contain a slash.
 The write returns an error if the address cannot be translated.
 Otherwise, the file offset should be reset to 0 using
 .IR sys-seek (2)
@@ -132,8 +136,20 @@ Otherwise, each subsequent read returns the whole of the next matching entry, in
 .IR ndb (6)
 form.
 .PP
+A query is given up when its file is closed or another is written
+on the same file descriptor;
+a write still waiting for its answer then fails with
+.LR "cs: request cancelled" .
+.PP
 The file
 .B /net/cs
+may be read and written by any process of the name space, whoever it runs as
+(mode 666), but its service directory
+.B #scs
+can be attached only by the user who started
+.IR cs ,
+so no other user can replace the file or put another beside it.
+The file
 persists until it is removed or unmounted from
 .BR /net ,
 or the
@@ -172,6 +188,21 @@ If another instance of
 .IR cs (8)
 is started on the same mount point, the file it serves replaces the
 earlier one if permissions allow.
+The earlier
+.I cs
+finds within a few seconds that its file is no longer the one there, and
+ends; a client that still had the old file open is told it has hung up.
+.PP
+.I Cs
+answers at most 64 queries at once; one more is refused
+.RB (` "too many queries outstanding" ').
+A name it must ask
+.IR dns (8)
+about is taken only as addresses: an answer that is not an address record
+holding an IP address is left out and reported, and if
+.I dns
+answered with nothing else the name does not translate (the host is not
+then asked).
 (On Plan 9, Plan 9's native connection service will be used by default if Inferno's
 .I cs
 is not started.)

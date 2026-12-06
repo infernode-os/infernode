@@ -90,7 +90,6 @@ InferNode provides a native cryptocurrency wallet that enables Veltro AI agents 
    a. Connects to secstore, authenticates (PAK)
    b. Loads encrypted keys into factotum
    c. Establishes save-back path for new keys
-   d. Creates /tmp/.secstore-unlocked sentinel
 6. llmsrv, tools9p, lucibridge, lucifer start
 7. System fully operational with all keys available
 ```
@@ -128,7 +127,7 @@ The profile detects the variable and starts factotum with secstore backing (`-S 
 
 ### Secstore Status Detection
 
-After successful unlock, `wm/logon` creates a sentinel file at `/tmp/.secstore-unlocked`. Other apps (Keyring, Settings) check this file to display persistence status:
+Keyring and Settings read factotum's `secstore` file (`/mnt/factotum/secstore`, factotum(4)), which says where a key added now is saved, to display persistence status. (They used to ask whether `/tmp/.secstore-unlocked`, which `wm/logon` created after an unlock, existed: a file anything can make. `wm/logon` no longer makes it.)
 - **Keyring**: "Keys persist to secstore" or "Keys are in-memory only (login was skipped)"
 - **Settings**: "Key persistence: active" or "Key persistence: inactive (login skipped)"
 
@@ -169,7 +168,7 @@ intentionally short.
 - The PAK exchange uses a 1024-bit prime; the first authentication of a session
   takes ~5 seconds on a laptop because of `H = (...)^r mod p`. Factotum caches
   `Hi` per (user, password) so subsequent auth is fast.
-- The wire is wrapped with Inferno SSL (`alg sha256 aes_128_cbc`); the bulk
+- The wire is wrapped with Inferno SSL (`alg aes_256_gcm`); the bulk
   cipher is AES-128-CBC and integrity is HMAC-SHA-256, with keys derived from
   the PAK shared secret. There is no PKI / no X.509 — the SSL handshake is
   symmetric, keyed entirely by PAK.
@@ -330,7 +329,7 @@ The wallet filesystem mounts at `/mnt/wallet/` and provides account management, 
 └── {name}/
     ├── address      r    public address (EIP-55 checksummed)
     ├── balance      r    live balance from blockchain RPC
-    ├── chain        rw   chain name
+    ├── chain        r    chain name the account was made with
     ├── pay          rw   write: "amount recipient" → read: pending:id
     ├── authorize    rw   write: structured x402 request → read: pending:id;
     │                         signature is returned after trusted approval
@@ -467,7 +466,24 @@ Budget is reserved immediately before submitting an already-signed transaction
 or Stripe request. A transport error after submission has an ambiguous outcome,
 so the reservation is retained and history records `pay-uncertain`; retrying
 cannot bypass the session cap. Stripe requests additionally carry an
-idempotency key.
+idempotency key, the proposal's own: it is made at the proposal's first
+approval and kept. A Stripe payment whose outcome is uncertain stays pending
+(history: `pay-uncertain usd-cents <amount> key <idempotency-key>`), and
+approving it again resends the same request, which Stripe answers once, without
+reserving the budget again; deny it to give up. A new proposal for the same
+payment is a new request to Stripe, so retry the pending one, not a copy.
+A Stripe payment charges the account's customer's saved payment method and is
+confirmed at Stripe in the same request (`confirm=true`, `off_session=true`,
+no redirect-based methods). It is recorded as paid only when Stripe reports
+the PaymentIntent `succeeded`:
+`pay usd-cents <amount> <PaymentIntent id> <description>`. A `processing`
+intent (accepted, still settling) is recorded as `pay-processing ...` and keeps
+its reservation. A refusal, such as a decline or a card that needs its holder
+to authenticate, is not a payment: the proposal closes as an error, the
+reservation is given back, and history records
+`pay-failed usd-cents <amount> <PaymentIntent id or -> <reason>`. Before this,
+wallet9p created an unconfirmed PaymentIntent, moved no money, and recorded it
+as `pay`.
 
 Amount parsing everywhere is strict: only plain decimal integers are
 accepted (`"1.5"`, `"10 USDC"`, hex, or empty amounts are errors, never
@@ -482,19 +498,40 @@ payment and returns `pending:<id>` to the first read of that fid; a read
 there again at offset 0 waits until the payment is approved, denied or
 expires, and gives the outcome. Requests are validated *before* queueing
 (malformed or over-budget requests are rejected immediately), and pending
-entries expire after 15 minutes if unapproved.
+entries expire after 15 minutes if unapproved. An x402 authorization is its
+requester's: when the file it was written to is closed, or `withdraw` is written
+to it (as `x402->authorize` does when its wait runs out), a request still
+awaiting approval is withdrawn, leaves the list, and an approval of it is
+refused, so nothing is signed or taken from a budget for a requester that has
+gone. A payment (`pay`) stays until it is approved, denied or expires. One account holds at most 16
+proposals awaiting approval (and all accounts 100), so one requester cannot use
+up the queue for the others. An amount is written one way, with no leading zero;
+anything else is refused, since the approver is shown the amount as it was
+written. An account cannot be named after one of the wallet's own files (`ctl`,
+`accounts`, `default`, `new`, `pending`, `network`, `event`).
 
 To review: open the wallet GUI and choose **Pending Payments** from the
 right-click menu (the status bar shows a count when payments are waiting),
 or from a trusted shell:
 
 ```sh
-cat /mnt/wallet/pending   # "<id> <kind> <acct> <token> <amount> <recipient> <network> <agent>"
+cat /mnt/wallet/pending   # "<id> <kind> <acct> <token> <amount> <recipient> <network> <agent> <symbol> <decimals>"
 echo 'approve 3' > /mnt/wallet/ctl      # or: deny 3
 ```
 
 A controller that shows the count, as the wallet GUI does, reads
-`/mnt/wallet/event` and re-reads `pending` on each line; nothing polls.
+The last two fields of a `pending` line are what the wallet itself knows the
+token to be and its decimals (`ETH 18`, `USDC 6`, `USD 2`; `unknown -` for an
+x402 asset that is not the active network's USDC contract, whatever name the
+402 server gave it). The approver is shown the amount in the token's units
+with its base units beside it, and for an unknown token base units only, said
+to be of a token the wallet does not know. The RPC endpoint (`rpc <url>`, and
+each network's) must be `https`, or `http` to this machine (127.0.0.1,
+localhost, [::1]); any other is refused.
+
+`/mnt/wallet/event` and re-reads `pending` on each line; nothing polls. It
+shows each proposal with the account, the amount, the token, the whole payee
+and the network on lines of their own, however long they are.
 
 Payments the user initiates in the wallet GUI itself are auto-approved (the
 human just clicked Send); agent proposals always wait.
@@ -673,14 +710,40 @@ Balances are fetched asynchronously in a background goroutine. The GUI shows "lo
 
 ## Stripe Fiat Backend (module/stripe.m)
 
-Basic Stripe API client for fiat payments. API key stored in factotum.
+A Stripe account's secret is kept in factotum
+(`service=wallet-stripe-<name>`) in one of two forms:
+
+| Secret | The account can |
+|---|---|
+| `sk_...` (or a restricted `rk_...`) | read its balance; it cannot pay |
+| `sk_...:cus_...:pm_...` | pay, by charging customer `cus_...` with the saved payment method `pm_...` (or a legacy `card_...`) |
+
+Each part is letters, digits and `_`. Import it hex-encoded like any other
+key; anything of another shape is refused:
+
+```sh
+secret=$(printf '%s' 'sk_live_...:cus_...:pm_...' | od -An -tx1 | tr -d ' \n')
+echo "import stripe fiat shop $secret" > /mnt/wallet/new
+```
+
+The payment method must be attached to the customer and set up for off-session
+use (for example, saved with a SetupIntent whose `usage` is `off_session`).
+Otherwise the card's bank may ask for authentication that no one is there to
+give, and the charge is refused (`authentication_required`).
 
 ```limbo
 stripe->init(apikey);
-(id, err) := stripe->createpayment(amount, "usd", "description", idempotencykey);
+(id, status, err, uncertain) := stripe->charge(amount, "usd", "description",
+	customer, paymentmethod, idempotencykey);
 (balance, err) := stripe->balance();
 (charges, err) := stripe->recent(10);
 ```
+
+`charge` returns `err == nil` only when the intent `succeeded` or is
+`processing`. If `uncertain` is set, Stripe's answer did not say what it did:
+a transport error, a 5xx, a 409 or 429, or a body that is not Stripe's.
+Sending the same request with the same idempotency key is safe. Any other
+error is Stripe's refusal, and no money moved.
 
 ## Post-Quantum Readiness
 

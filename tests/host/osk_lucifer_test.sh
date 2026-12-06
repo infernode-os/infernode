@@ -4,8 +4,10 @@
 # Lucifer and hidden, shown in a strip along the bottom once the screen
 # is touched with no keyboard attached, the zones laid out above it;
 # what is typed on it reaches the zone with the keyboard (the chat) and
-# is sent; a keyboard attached hides it and gives the zones the screen
-# back, detached shows it again; the machine's keyboard typed on hides
+# is sent; a keyboard attached leaves it until the keyboard types (a
+# Bluetooth mouse on an iPhone says it is a keyboard and never types),
+# then hides it and gives the zones the screen back, detached shows it
+# again; the machine's keyboard typed on hides
 # it to its handle.  Needs the SDL emulator (SDL_VIDEODRIVER=dummy).
 #
 set -e
@@ -25,10 +27,10 @@ fi
 T=tmp/osk_lucifer_test.$$
 mkdir -p "$ROOT/$T"
 LOG="$ROOT/$T/log"
-trap 'rm -rf "$ROOT/$T"' EXIT
+trap '[ -n "${KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT
 cd "$ROOT"
 SDL_VIDEODRIVER=dummy with_timeout 150 "$EMU" -c1 -pheap=1024m -pmain=1024m -pimage=1024m -g1024x768 -r"$ROOT" \
-	/dis/sh.dis -l -c "skiplogon=1; run /lib/lucifer/boot.sh & sleep 45; bind -c /$T /tmp; run /tests/osk/lucifer.sh" \
+	/dis/sh.dis -l -c "skiplogon=1; osk=on; run /lib/lucifer/boot.sh & sleep 45; bind -c /$T /tmp; run /tests/osk/lucifer.sh" \
 	</dev/null >"$LOG" 2>&1 || true
 
 failed=0
@@ -57,7 +59,9 @@ nb=$(tr -dc 0-9 < "$ROOT/$T/nconv.before" 2>/dev/null)
 na=$(tr -dc 0-9 < "$ROOT/$T/nconv.after" 2>/dev/null)
 [ -n "$nb" ] && [ -n "$na" ] && [ "$na" -gt "$nb" ] && pass "typed into the chat and sent" ||
 	fail "the conversation did not grow: $nb then $na"
-[ "$(st attached state)" = hidden ] && pass "a keyboard attached hides it" ||
+[ "$(st attachedidle state)" = shown ] && pass "a keyboard attached that has not typed leaves it shown" ||
+	fail "attached, not typed: state '$(st attachedidle state)'"
+[ "$(st attached state)" = hidden ] && pass "a keyboard attached and typed on hides it" ||
 	fail "attached: state '$(st attached state)'"
 [ ! -s "$ROOT/$T/keys.attached" ] && pass "and its strip is gone" || fail "attached: keys still shown"
 [ "$(st attached keyboards)" = 1 ] && pass "status says a keyboard is attached" ||

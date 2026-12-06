@@ -4,6 +4,8 @@ acme acme
 archfs archfs
 bt9p bt9p
 btmock bt9p
+calendar9p calendar9p
+camsrv camsrv
 countfs countfs
 cpu cpu
 dbfs dbfs
@@ -14,12 +16,14 @@ export export
 factotum factotum
 feedkey factotum
 ftpfs ftpfs
+gefs gefs
 gpsfs gpsfs
 9export import
 import import
 keyfs keyfs
 keysrv keysrv
 kfs kfs
+layerfs layerfs
 lockfs lockfs
 logfile logfile
 mail9p mail9p
@@ -32,5 +36,8 @@ registry registry
 regquery registry
 scenefs scenefs
 sdrfs sdrfs
+slack9p slack9p
 tarfs tarfs
 veltrosrv veltrosrv
+visionfs visionfs
+wercfs wercfs

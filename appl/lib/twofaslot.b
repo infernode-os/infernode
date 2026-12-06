@@ -17,6 +17,7 @@ include "security.m";
 include "twofaslot.m";
 
 Slot: adt {
+	path:	string;		# the slot's file
 	kind:	string;		# "key" | "recovery"
 	cred:	string;		# credential id hex (key slots)
 	salt:	string;		# salt hex (key slots)
@@ -140,7 +141,7 @@ readslot(path: string): ref Slot
 	n := sys->read(fd, buf, len buf);
 	if(n <= 0)
 		return nil;
-	s := ref Slot("", "", "", nil);
+	s := ref Slot(path, "", "", "", nil);
 	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
 	for(l := lines; l != nil; l = tl l){
 		(nf, f) := sys->tokenize(hd l, " \t");
@@ -247,7 +248,51 @@ frontload(slots: list of ref Slot, cred: string): list of ref Slot
 	return match :: ord;
 }
 
-unlock(user: string, rootkey: array of byte, recoverypass, pin: string): (array of byte, string)
+#
+# A slot's file, written again with its data key wrapped under kek
+# (verified first, and written beside and renamed): a slot made before
+# version 6 of the store (secstore(2)), its key from the old root by
+# HMAC-SHA256, is wrapped again under the version 6 root the first time
+# it unlocks.  A slot that cannot be written is left as it was, and
+# still opens.
+#
+rewrap(s: ref Slot, DK, kek: array of byte)
+{
+	wrap := secstore->encrypt3(DK, kek);
+	if(wrap == nil || !eq(secstore->decrypt3(wrap, kek, nil, nil), DK))
+		return;
+	content: array of byte;
+	if(s.kind == "key")
+		content = array of byte ("kind key\ncred " + s.cred + "\nsalt " + s.salt + "\nwrap " + tohex(wrap) + "\n");
+	else
+		content = array of byte ("kind recovery\ncred -\nsalt -\nwrap " + tohex(wrap) + "\n");
+	tmp := s.path + ".new";
+	fd := sys->create(tmp, Sys->OWRITE, 8r600);
+	if(fd == nil || sys->write(fd, content, len content) != len content){
+		fd = nil;
+		sys->remove(tmp);
+		return;
+	}
+	fd = nil;
+	d := sys->nulldir;
+	(nil, name) := splitpath(s.path);
+	d.name = name;
+	sys->remove(s.path);
+	if(sys->wstat(tmp, d) < 0)
+		sys->fprint(sys->fildes(2), "2fa: can't rename %s to %s: %r\n", tmp, s.path);
+	else
+		sys->fprint(sys->fildes(2), "2fa: slot %s wrapped again under the version 6 root\n", name);
+}
+
+splitpath(p: string): (string, string)
+{
+	for(i := len p - 1; i >= 0; i--)
+		if(p[i] == '/')
+			return (p[0:i], p[i+1:]);
+	return ("", p);
+}
+
+unlock(user: string, c: ref Secstore->Creds, recoverypass, pin: string): (array of byte, string)
 {
 	stderr := sys->fildes(2);
 	tl0 := sys->millisec();
@@ -293,8 +338,15 @@ unlock(user: string, rootkey: array of byte, recoverypass, pin: string): (array 
 			lastderr = "empty derive result";
 			continue;
 		}
-		kek := secstore->mkkek2fa(rootkey, R);
+		kek := secstore->mkkek2fa(c.root6, R);
 		DK := secstore->decrypt3(s.wrap, kek, nil, nil);
+		if(DK == nil){
+			# a slot made before version 6
+			if(secstore->oldkeys(c))
+				DK = secstore->decrypt3(s.wrap, secstore->oldkek2fa(c.root3, R), nil, nil);
+			if(DK != nil)
+				rewrap(s, DK, kek);
+		}
 		if(DK != nil){
 			writelastgood(user, s.cred);	# try this slot first next time
 			sys->fprint(stderr, "2fa: unlocked (slot %s, tried %d, %dms)\n", sid, si, sys->millisec()-tl0);
@@ -309,8 +361,14 @@ unlock(user: string, rootkey: array of byte, recoverypass, pin: string): (array 
 			s := hd l;
 			if(s.kind != "recovery" || s.wrap == nil)
 				continue;
-			kek := secstore->mkfilekey3(user, recoverypass);
+			kek := secstore->mkfilekey6(user, recoverypass);
 			DK := secstore->decrypt3(s.wrap, kek, nil, nil);
+			if(DK == nil){
+				# a recovery slot made before version 6
+				DK = secstore->decrypt3(s.wrap, secstore->mkfilekey3(user, recoverypass), nil, nil);
+				if(DK != nil)
+					rewrap(s, DK, kek);
+			}
 			if(DK != nil)
 				return (DK, nil);
 		}
@@ -320,7 +378,7 @@ unlock(user: string, rootkey: array of byte, recoverypass, pin: string): (array 
 	return (nil, "no slot could unlock (key absent or wrong recovery passphrase)");
 }
 
-writeslots(user: string, rootkey, DK: array of byte, keys: list of (string, string, string), recoverypass, pin: string): string
+writeslots(user: string, root6, DK: array of byte, keys: list of (string, string, string), recoverypass, pin: string): string
 {
 	# Build + verify every slot in memory before touching disk (never-brick).
 	recs: list of (string, array of byte);
@@ -333,7 +391,7 @@ writeslots(user: string, rootkey, DK: array of byte, keys: list of (string, stri
 		(R, e) := twofa->derive(credhex, salt, pin);	# touch (+PIN if UV)
 		if(e != nil)
 			return "derive " + name + ": " + e;
-		kek := secstore->mkkek2fa(rootkey, R);
+		kek := secstore->mkkek2fa(root6, R);
 		wrap := secstore->encrypt3(DK, kek);
 		if(wrap == nil)
 			return "wrap " + name + " failed";
@@ -344,7 +402,7 @@ writeslots(user: string, rootkey, DK: array of byte, keys: list of (string, stri
 	}
 
 	if(recoverypass != nil && recoverypass != ""){
-		kek := secstore->mkfilekey3(user, recoverypass);
+		kek := secstore->mkfilekey6(user, recoverypass);
 		wrap := secstore->encrypt3(DK, kek);
 		if(wrap == nil)
 			return "wrap recovery failed";
@@ -377,65 +435,137 @@ writeslots(user: string, rootkey, DK: array of byte, keys: list of (string, stri
 
 enroll(user, pass, recoverypass: string, keys: list of (string, string, string), pin: string): string
 {
-	rootkey := secstore->mkfilekey3(user, pass);
-	filekey := secstore->mkfilekey2(pass);
-	legacykey := secstore->mkfilekey(pass);
-	pwhash := secstore->mkseckey(pass);
-	pwhash2 := secstore->mkseckey2(pass);
+	c := secstore->mkcreds(user, pass);
+	err := enroll1(user, c, recoverypass, keys, pin);
+	secstore->erasecreds(c);
+	return err;
+}
 
-	(conn, nil, diag) := secstore->connect2(Addr, user, pwhash, pwhash2);
+enroll1(user: string, c: ref Secstore->Creds, recoverypass: string, keys: list of (string, string, string), pin: string): string
+{
+	(conn, nil, diag) := secstore->connect6(Addr, c);
 	if(conn == nil){
 		if(diag != nil)
 			return "secstore connect: " + diag;
 		return sys->sprint("secstore connect: %r");
 	}
-
-	file := secstore->getfile(conn, "factotum", 0);
+	# The account's keys as they are: none yet (the server says it has
+	# no such file), or a file that decrypts.  A file that could not
+	# be read was taken for none, and the account's new vault was then
+	# an empty one, stored over the file that had not been read.
+	(file, absent, ferr) := secstore->fetch(conn, "factotum", 0);
 	plaintext: array of byte;
-	if(file != nil){
-		plaintext = secstore->decrypt3(file, rootkey, filekey, legacykey);
+	if(absent)
+		plaintext = array[0] of byte;
+	else if(ferr != nil || len file == 0){
+		secstore->bye(conn);
+		if(ferr == nil)
+			ferr = "the file is empty (damaged)";
+		return "cannot read the current factotum: " + ferr;
+	}else{
+		(plaintext, nil) = secstore->openfile(file, c);
 		if(plaintext == nil){
 			secstore->bye(conn);
-			return "wrong password (cannot decrypt current factotum)";
+			return "wrong password, or a format only auth/secstore m moves (cannot decrypt current factotum)";
 		}
-	}else
-		plaintext = array[0] of byte;
+	}
 
-	# Fresh data key; re-encrypt the blob under it and verify it round-trips.
-	DK := random->randombuf(Random->ReallyRandom, 32);
+	DK: array of byte;
+	{
+		DK = random->randombuf(Random->ReallyRandom, 32);
+	} exception e {
+	"random:*" =>
+		secstore->bye(conn);
+		return "cannot generate data key: " + e;
+	}
 	if(DK == nil || len DK != 32){
 		secstore->bye(conn);
 		return "cannot generate data key";
 	}
+
+	# Verify the new blob decrypts under DK before touching anything.
 	newfile := secstore->encrypt3(plaintext, DK);
 	if(newfile == nil || !eq(secstore->decrypt3(newfile, DK, nil, nil), plaintext)){
 		secstore->bye(conn);
 		return "re-encrypt verification failed";
 	}
 
-	# Write + verify all slots BEFORE replacing the blob (touch per key slot).
-	err := writeslots(user, rootkey, DK, keys, recoverypass, pin);
+	# Write slots first (verify-before-commit inside); only then swap the blob.
+	err := writeslots(user, c.root6, DK, keys, recoverypass, pin);
 	if(err != nil){
 		secstore->bye(conn);
 		return "writeslots: " + err;
 	}
-
-	# Commit: swap the factotum blob for the DK-encrypted version.
 	if(secstore->putfile(conn, "factotum", newfile) < 0){
+		e := sys->sprint("%r");
 		removeslots(user);		# rollback: blob unchanged, just drop slots
 		secstore->bye(conn);
-		return sys->sprint("putfile factotum failed (rolled back): %r");
+		return "putfile factotum failed (rolled back): " + e;
 	}
+	# The vault is under the data key: from here the server changes
+	# the account's files only for a session that shows the vault key,
+	# and this machine takes no file that is not under the data key.
+	err = secstore->enrolvault(conn, secstore->vaultkey(DK));
 	secstore->bye(conn);
+	if(err != nil)
+		return "the vault is stored, but the server did not lock it to the second factor: " + err;
+	return markenrolled(user);
+}
+
+#
+# The states of an account's second factor, on this machine:
+#	none		no slots: the password alone
+#	enrolling	slots, and no mark yet: the vault may still be under
+#			the password (an enrolment that stopped before its
+#			last step, or one made before the mark was kept)
+#	enrolled	slots and the mark: the vault is under the data key,
+#			and a file under the password is not the vault
+#	disabling	a disable has begun: the vault may be back under
+#			the password, with the slots still there
+# Only in the two between is a file under the password alone taken at
+# a login (wm/logon).  It was taken whenever it decrypted, so whoever
+# had the password could put a vault of their own making in the store
+# and have it loaded with no second factor; the server now refuses
+# such a store too, once enrolled (secstored(8)).
+#
+state(user: string): string
+{
+	if(!is2fa(user))
+		return "none";
+	(ok, nil) := sys->stat(slotdir(user) + "/.disabling");
+	if(ok >= 0)
+		return "disabling";
+	(ok, nil) = sys->stat(slotdir(user) + "/.enrolled");
+	if(ok >= 0)
+		return "enrolled";
+	return "enrolling";
+}
+
+markenrolled(user: string): string
+{
+	return mark(user, ".enrolled");
+}
+
+mark(user, name: string): string
+{
+	path := slotdir(user) + "/" + name;
+	(ok, nil) := sys->stat(path);
+	if(ok >= 0)
+		return nil;
+	fd := sys->create(path, Sys->OWRITE, 8r600);
+	if(fd == nil)
+		return sys->sprint("can't mark %s: %r", path);
 	return nil;
 }
+
 
 addkey(user, pass, recoverypass: string, cred, salthex, newpin: string): string
 {
 	if(recoverypass == nil || recoverypass == "")
 		return "addkey needs the recovery passphrase";
-	rootkey := secstore->mkfilekey3(user, pass);
-	(DK, e) := unlock(user, rootkey, recoverypass, "");	# recovery slot (no primary key needed)
+	c := secstore->mkcreds(user, pass);
+	(DK, e) := unlock(user, c, recoverypass, "");	# recovery slot (no primary key needed)
+	root6 := c.root6;
 	if(DK == nil)
 		return "cannot unlock with the recovery passphrase: " + e;
 	# Unique slot name per credential so a backup never overwrites the primary
@@ -447,7 +577,9 @@ addkey(user, pass, recoverypass: string, cred, salthex, newpin: string): string
 		name += cred;
 	# recoverypass "" => writeslots does not rewrite the recovery slot, and it
 	# never deletes existing slots — it only adds this one.
-	return writeslots(user, rootkey, DK, (name, cred, salthex) :: nil, "", newpin);
+	err := writeslots(user, root6, DK, (name, cred, salthex) :: nil, "", newpin);
+	secstore->erasecreds(c);
+	return err;
 }
 
 removeslots(user: string): string
@@ -473,40 +605,71 @@ disable(user, pass, recoverypass, pin: string): string
 	if(!is2fa(user))
 		return nil;			# already password-only
 
-	rootkey := secstore->mkfilekey3(user, pass);
-	(DK, e) := unlock(user, rootkey, recoverypass, pin);
+	c := secstore->mkcreds(user, pass);
+	err := disable1(user, c, recoverypass, pin);
+	secstore->erasecreds(c);
+	return err;
+}
+
+disable1(user: string, c: ref Secstore->Creds, recoverypass, pin: string): string
+{
+	rootkey := c.root6;
+	(DK, e) := unlock(user, c, recoverypass, pin);
 	if(DK == nil)
 		return "cannot recover data key to disable: " + e;
 
-	pwhash := secstore->mkseckey(pass);
-	pwhash2 := secstore->mkseckey2(pass);
-	(conn, nil, diag) := secstore->connect2(Addr, user, pwhash, pwhash2);
+	(conn, nil, diag) := secstore->connect6(Addr, c);
 	if(conn == nil){
 		if(diag != nil)
 			return "secstore connect: " + diag;
 		return sys->sprint("secstore connect: %r");
 	}
-	file := secstore->getfile(conn, "factotum", 0);
-	if(file == nil){
+	# the second factor, shown to the server: it stores nothing for an
+	# enrolled account otherwise
+	(nil, verr) := secstore->showvault(conn, secstore->vaultkey(DK));
+	if(verr != nil){
 		secstore->bye(conn);
-		return "no factotum blob to revert";
+		return "the server did not take the vault key: " + verr;
 	}
-	plaintext := secstore->decrypt3(file, DK, nil, nil);
-	if(plaintext == nil){
+	# from here until the slots are gone, a vault under the password
+	# is what a login may find
+	if((merr := mark(user, ".disabling")) != nil){
 		secstore->bye(conn);
-		return "decrypt factotum with data key failed";
+		return merr;
 	}
-	newfile := secstore->encrypt3(plaintext, rootkey);	# back under password
-	if(newfile == nil || !eq(secstore->decrypt3(newfile, rootkey, nil, nil), plaintext)){
-		secstore->bye(conn);
-		return "re-encrypt to password failed";
+	# A file that could not be read is an error: it was "no factotum
+	# blob to revert", as an account with none is.  With none there is
+	# nothing to put back under the password.
+	(file, absent, ferr) := secstore->fetch(conn, "factotum", 0);
+	if(!absent){
+		if(ferr != nil || len file == 0){
+			secstore->bye(conn);
+			if(ferr == nil)
+				ferr = "the file is empty (damaged)";
+			return "cannot read the factotum to revert: " + ferr;
+		}
+		plaintext := secstore->decrypt3(file, DK, nil, nil);
+		if(plaintext == nil)
+			# a disable that stopped after its store: already under the password
+			(plaintext, nil) = secstore->openfile(file, c);
+		if(plaintext == nil){
+			secstore->bye(conn);
+			return "decrypt factotum with data key failed";
+		}
+		newfile := secstore->encrypt3(plaintext, rootkey);	# back under password
+		if(newfile == nil || !eq(secstore->decrypt3(newfile, rootkey, nil, nil), plaintext)){
+			secstore->bye(conn);
+			return "re-encrypt to password failed";
+		}
+		if(secstore->putfile(conn, "factotum", newfile) < 0){
+			e = sys->sprint("%r");
+			secstore->bye(conn);
+			return "putfile factotum failed: " + e;
+		}
 	}
-	# Commit password blob first; logon's cross-fallback covers the brief window
-	# where slots still exist but the blob is already password-encrypted.
-	if(secstore->putfile(conn, "factotum", newfile) < 0){
-		secstore->bye(conn);
-		return sys->sprint("putfile factotum failed: %r");
-	}
+	verr = secstore->unenrolvault(conn);
 	secstore->bye(conn);
+	if(verr != nil)
+		return "the vault is under the password again, but the server still asks for the second factor: " + verr;
 	return removeslots(user);
 }

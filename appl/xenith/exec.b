@@ -73,7 +73,7 @@ Exectab : adt {
 	flag2 : int;
 };
 
-F_ALPHABET, F_CUT, F_DEL, F_DELCOL, F_DUMP, F_EDIT, F_EXITX, F_FONTX, F_GET, F_ID, F_INCL, F_INDENT, F_KILL, F_LIMBO, F_LINENO, F_LOCAL, F_LOOK, F_NEW, F_NEWCOL, F_PASTE, F_PUT, F_PUTALL, F_RENDER, F_LIVE, F_UNDO, F_SEND, F_SORT, F_TAB, F_ZEROX, F_THEME, F_WEB : con iota;
+F_ALPHABET, F_CUT, F_DEL, F_DELCOL, F_DUMP, F_EDIT, F_EXITX, F_FONTX, F_GET, F_ID, F_INCL, F_INDENT, F_KILL, F_LIMBO, F_LINENO, F_LOCAL, F_LOOK, F_NEW, F_NEWCOL, F_PASTE, F_PUT, F_PUTALL, F_RENDER, F_LIVE, F_UNDO, F_SEND, F_SORT, F_TAB, F_ZEROX, F_THEME, F_WEB, F_WRAP : con iota;
 
 exectab := array[] of {
 	Exectab ( "Alphabet",	F_ALPHABET,	FALSE,	XXX,		XXX		),
@@ -113,6 +113,7 @@ exectab := array[] of {
 	Exectab ( "Tab",		F_TAB,		FALSE,	XXX,		XXX		),
 	Exectab ( "Theme",		F_THEME,		FALSE,	XXX,		XXX		),
 	Exectab ( "Undo",		F_UNDO,		FALSE,	TRUE,	XXX		),
+	Exectab ( "Wrap",		F_WRAP,		FALSE,	XXX,		XXX		),
 	Exectab ( "Zerox",		F_ZEROX,		FALSE,	XXX,		XXX		),
 	Exectab ( nil, 			0,			0,		0,		0		),
 };
@@ -133,6 +134,7 @@ runfun(fun : int, et, t, argt : ref Text, flag1, flag2 : int, arg : string, narg
 		F_ID 		=> id(et);
 		F_INCL 		=> incl(et, argt, arg, narg);
 		F_INDENT	=> indent(et, argt, arg, narg);
+		F_WRAP	=> wrap(et, argt, arg, narg);
 		F_KILL 		=> kill(argt, arg, narg);
 		F_LIMBO		=> limbo(et);
 		F_LINENO		=> lineno(et);
@@ -684,6 +686,14 @@ get(et : ref Text, t : ref Text, argt : ref Text, flag1 : int, arg : string, nar
 		u.w.tag.setselect(u.w.tag.file.buf.nc, u.w.tag.file.buf.nc);
 		scrl->scrdraw(u);
 	}
+	# the text read again is a change to it: a window showing the file
+	# as a source document (Live's, a Zerox twin's) set again if live,
+	# stale if not.  Text.reset and the load go round Text.insert and
+	# Text.delete, so nothing told them, and a Live window kept showing
+	# the text from before (a file an agent changed, then Get).  A file
+	# loading in the background is told at its end (TextComplete).
+	if(w.asyncload == nil)
+		docview->edited(w);
 }
 
 # the text of buf from q0 to q1, as UTF-8
@@ -749,6 +759,27 @@ putfile(f: ref File, q0: int, q1: int, name: string)
 		w.saveseq = f.seq;
 		w.savenchange = f.buf.nchange;
 		w.asyncsave = asyncio->asyncsavefile(name, w.id, textbytes(f.buf, q0, q1));
+		return;
+	}
+
+	# A file that may never answer (a device's, a server's, a pipe, a
+	# host FIFO): created and written in the background, its writer
+	# killed if the save is cancelled. Written here, a write never
+	# answered (or a FIFO's open, waiting for a reader) held Xenith
+	(sok, sd) := sys->stat(name);
+	if(sok >= 0 && utils->isstream(sd)){
+		if(w.asyncsave != nil){
+			asyncio->asynccancel(w.asyncsave);
+			w.asyncsave = nil;
+		}
+		# marked saved at its end only if it is the whole file, to its
+		# own name (SaveComplete)
+		w.savename = nil;
+		if(name == f.name && q0 == 0 && q1 == f.buf.nc)
+			w.savename = name;
+		w.saveseq = f.seq;
+		w.savenchange = f.buf.nchange;
+		w.asyncsave = asyncio->asyncsavestream(name, w.id, textbytes(f.buf, q0, q1));
 		return;
 	}
 
@@ -1557,6 +1588,45 @@ indent(et : ref Text, argt : ref Text, arg : string, narg : int)
 		w.autoindent = autoindent;
 }
 
+
+# Wrap: this window's lines by word or anywhere, as Indent's on and off:
+#	Wrap		the other way from how it wraps now
+#	Wrap word	between words (and inside one wider than the window)
+#	Wrap char	anywhere, as Acme does
+#	Wrap WORD	every window and new ones by word
+#	Wrap CHAR	every window and new ones anywhere
+wrap(et : ref Text, argt : ref Text, arg : string, narg : int)
+{
+	r : string;
+	leng, na : int;
+	a : string;
+
+	w : ref Window;
+	if(et!=nil && et.w!=nil)
+		w = et.w;
+	(nil, r, leng) = getarg(argt, FALSE, TRUE);
+	if(r == nil || leng == 0){
+		(a, na) = findbl(arg, narg);
+		if(a != arg)
+			(r, leng) = (arg[0:narg-na], narg-na);
+	}
+	if(r != nil)
+		r = r[0:leng];
+	case r {
+	"" =>
+		if(w != nil)
+			w.setwrap(!w.body.frame.wrapword);
+	"word" or "char" =>
+		if(w != nil)
+			w.setwrap(r == "word");
+	"WORD" or "CHAR" =>
+		dat->globalwrapword = r == "WORD";
+		warning(nil, "Wrap " + r + "\n");
+		allwindows(Edit->FIXWRAP, nil);
+	* =>
+		warning(nil, "Wrap: word, char, WORD or CHAR\n");
+	}
+}
 
 tab(et : ref Text, argt : ref Text, arg : string, narg : int)
 {

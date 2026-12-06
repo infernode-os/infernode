@@ -21,6 +21,9 @@ statcheck(uchar *buf, uint nbuf)
 		remain -= BIT16SZ;
 		if(n > remain)
 			return -1;
+		/* a name with a NUL in it is another name to C */
+		if(n != 0 && memchr(buf, 0, n) != nil)
+			return -1;
 		buf += n;
 		remain -= n;
 	}
@@ -50,7 +53,7 @@ static char nullstring[] = "";
 /*
  * A wstat leaves mode, atime and mtime alone by sending ~0 in their
  * 32 bits. Where ulong is wider than that, keep it ~0 in the whole
- * ulong, or the ~0 and ~0UL tests that look for it never match.
+ * ulong, or the ~0 and ~(ulong)0 tests that look for it never match.
  */
 static ulong
 gbit32dontcare(uchar *p)
@@ -59,10 +62,15 @@ gbit32dontcare(uchar *p)
 
 	v = GBIT32(p);
 	if(v == 0xFFFFFFFFUL)
-		return ~0UL;
+		return ~(ulong)0;	/* not ~0UL: an unsigned long is 32 bits on Windows (LLP64) */
 	return v;
 }
 
+/*
+ * strs is given no length: nbuf bytes are always enough (the four
+ * strings and their NULs take the room of their counts and less),
+ * and a caller whose buffer is of another size checks nbuf first.
+ */
 uint
 convM2D(uchar *buf, uint nbuf, Dir *d, char *strs)
 {
@@ -102,6 +110,8 @@ convM2D(uchar *buf, uint nbuf, Dir *d, char *strs)
 		ns = GBIT16(p);
 		p += BIT16SZ;
 		if(p + ns > ebuf)
+			return 0;
+		if(ns != 0 && memchr(p, 0, ns) != nil)
 			return 0;
 		if(strs){
 			sv[i] = strs;

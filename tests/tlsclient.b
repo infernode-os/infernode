@@ -2,7 +2,8 @@ implement TlsClient;
 
 #
 # Minimal TLS client driver for interop testing the hybrid key exchanges
-# (X25519MLKEM768 by default; SecP384r1MLKEM1024 alone with CNSATLS=1)
+# (SecP384r1MLKEM1024, X25519MLKEM768 and X25519 by default; the first alone
+# in CNSA mode: CNSAMODE=1 or CNSATLS=1)
 # against an external server (e.g. OpenSSL s_server) or a public one.
 #
 #   tlsclient tcp!127.0.0.1!PORT

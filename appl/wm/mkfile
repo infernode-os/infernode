@@ -9,10 +9,12 @@ TARG=\
 	date.dis\
 	bounce.dis\
 	logon.dis\
+	camera.dis\
 	clock.dis\
 	colors.dis\
 	ftree.dis\
 	keyring.dis\
+	needkey.dis\
 	wallet.dis\
 	lens.dis\
 	man.dis\
@@ -118,6 +120,11 @@ SYSMODULES=\
 	names.m\
 	post9p.m\
 	appfs.m\
+	i420.m\
+	layers.m\
+	parread.m\
+	visrec.m\
+	audit.m\
 
 DISBIN=$ROOT/dis/wm
 

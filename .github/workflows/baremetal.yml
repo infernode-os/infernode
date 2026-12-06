@@ -70,7 +70,14 @@ on:
       - 'Inferno/riscv64/**'
       - 'module/runt.m'
       - 'module/bench.m'
-      - 'lib/lucifer/boot-baremetal.sh'
+      # The boot every build runs, and what it starts: a change to any of
+      # them reaches the boards too, so the boards' boot is tested with it
+      # (the login screen's choice of interface went into the hosted boot
+      # alone, and four releases of card images shipped without it).
+      - 'lib/lucifer/**'
+      - 'lib/wm/desktop.sh'
+      - 'lib/sh/plumbrules'
+      - 'appl/wm/logon.b'
       - 'tests/host/baremetal_test.sh'
       - 'tests/host/baremetal_riscv64_test.sh'
       - 'tools/mkrootfs.py'
@@ -80,6 +87,7 @@ on:
       - 'tools/piromcheck.py'
       - 'tools/pi-firmware.sh'
       - 'tools/pi-*manifest.txt'
+      - 'tools/pi-*manifest-*.txt'
       - 'tests/host/piimage_boot_test.sh'
       - 'tests/host/qemu/**'
       - '.github/workflows/baremetal.yml'
@@ -88,6 +96,10 @@ on:
     paths:
       - 'os/**'
       - 'libinterp/**'
+      - 'lib/lucifer/**'
+      - 'lib/wm/desktop.sh'
+      - 'lib/sh/plumbrules'
+      - 'appl/wm/logon.b'
       - 'tests/host/baremetal_test.sh'
       - 'tests/host/baremetal_riscv64_test.sh'
       - 'tools/mkcard.py'
@@ -95,6 +107,7 @@ on:
       - 'tools/piromcheck.py'
       - 'tools/pi-firmware.sh'
       - 'tools/pi-*manifest.txt'
+      - 'tools/pi-*manifest-*.txt'
       - 'tests/host/piimage_boot_test.sh'
       - '.github/workflows/baremetal.yml'
   workflow_dispatch:
@@ -139,6 +152,12 @@ jobs:
             least: 38
             last: 'PASS: bcm2711: Lucifer draws the desktop on the firmware framebuffer'
             qemu: 9.2.4
+          # The Raspberry Pi 5. No QEMU models one, so this only builds:
+          # the board is the test (os/bcm2712/README.md).
+          - platform: bcm2712
+            timeout: 20
+            least: 2
+            last: 'PASS: bcm2712: kernel cross-builds for aarch64-elf'
     env:
       ROOT: ${{ github.workspace }}
       PLATFORM: ${{ matrix.platform }}
@@ -154,8 +173,8 @@ jobs:
     # card image tools/mkcard.py writes.
     - name: Install the cross toolchain and QEMU
       run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential clang lld llvm qemu-system-arm dosfstools python3
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential clang lld llvm qemu-system-arm dosfstools python3
 
     # Only for a machine the distribution's QEMU does not have. Built
     # for one target with everything optional off but the user-mode
@@ -175,7 +194,7 @@ jobs:
         QEMU_VERSION: ${{ matrix.qemu }}
       run: |
         set -e
-        sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3-venv flex bison
+        sudo apt-get -o Acquire::Retries=5 install -y ninja-build pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3-venv flex bison
         cd "$RUNNER_TEMP"
         curl -fsSL -o qemu.tar.xz "https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz"
         tar xf qemu.tar.xz
@@ -194,7 +213,7 @@ jobs:
     - name: Put that QEMU first
       if: matrix.qemu
       run: |
-        sudo apt-get install -y libglib2.0-0 libpixman-1-0 libslirp0
+        sudo apt-get -o Acquire::Retries=5 install -y libglib2.0-0 libpixman-1-0 libslirp0
         echo "$RUNNER_TEMP/qemu/bin" >> "$GITHUB_PATH"
 
     - name: The tools the harness would otherwise skip for
@@ -360,8 +379,8 @@ jobs:
     # dtc that builds os/mpfs/qemu-icicle.dts.
     - name: Install the cross toolchain, QEMU and the firmware
       run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential clang lld llvm qemu-system-misc opensbi u-boot-qemu device-tree-compiler dosfstools python3
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential clang lld llvm qemu-system-misc opensbi u-boot-qemu device-tree-compiler dosfstools python3
 
     - name: Restore a built QEMU ${{ matrix.qemu }}
       if: matrix.qemu
@@ -377,7 +396,7 @@ jobs:
         QEMU_VERSION: ${{ matrix.qemu }}
       run: |
         set -e
-        sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3-venv flex bison
+        sudo apt-get -o Acquire::Retries=5 install -y ninja-build pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3-venv flex bison
         cd "$RUNNER_TEMP"
         curl -fsSL -o qemu.tar.xz "https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz"
         tar xf qemu.tar.xz
@@ -393,7 +412,7 @@ jobs:
     - name: Put that QEMU first
       if: matrix.qemu
       run: |
-        sudo apt-get install -y libglib2.0-0 libpixman-1-0 libslirp0
+        sudo apt-get -o Acquire::Retries=5 install -y libglib2.0-0 libpixman-1-0 libslirp0
         echo "$RUNNER_TEMP/qemu/bin" >> "$GITHUB_PATH"
 
     - name: The tools the harness would otherwise skip for

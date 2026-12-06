@@ -36,7 +36,7 @@ devdir(Chan *c, Qid qid, char *n, long length, char *user, long perm, Dir *db)
 	db->qid = qid;
 	db->type = devtab[c->type]->dc;
 	db->dev = c->dev;
-	db->mode = perm | (qid.type << 24);
+	db->mode = perm | ((ulong)qid.type << 24);
 	db->atime = time(0);
 	db->mtime = kerndate;
 	db->length = length;
@@ -86,7 +86,8 @@ devattach(int tc, char *spec)
 	c->type = devno(tc, 0);
 	if(spec == nil)
 		spec = "";
-	buf = smalloc(4+strlen(spec)+1);
+	/* '#', the device's rune, the spec */
+	buf = smalloc(1+UTFmax+strlen(spec)+1);	/* Flawfinder: ignore — spec is namec's NUL-terminated copy, or empty */
 	sprint(buf, "#%C%s", tc, spec);
 	c->name = newcname(buf);
 	free(buf);
@@ -392,36 +393,6 @@ devwstat(Chan *c, uchar *dp, int n)
 	USED(n);
 	error(Eperm);
 	return 0;
-}
-
-int
-readstr(ulong off, char *buf, ulong n, char *str)
-{
-	int size;
-
-	size = strlen(str);
-	if(off >= size)
-		return 0;
-	if(off+n > size)
-		n = size-off;
-	memmove(buf, str+off, n);
-	return n;
-}
-
-int
-readnum(ulong off, char *buf, ulong n, ulong val, int size)
-{
-	char tmp[64];
-
-	if(size > 64) size = 64;
-
-	snprint(tmp, sizeof(tmp), "%*.0lud ", size, val);
-	if(off >= size)
-		return 0;
-	if(off+n > size)
-		n = size-off;
-	memmove(buf, tmp+off, n);
-	return n;
 }
 
 /*

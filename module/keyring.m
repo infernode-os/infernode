@@ -119,29 +119,8 @@ Keyring: module
 		x:	int;		# dummy for C compiler for runt.h
 	};
 
-	# expanded DES key + state for chaining
-	DESstate: adt
-	{
-		x:	int;		# dummy for C compiler for runt.h
-		# all the state is hidden
-	};
-
-	# expanded IDEA key + state for chaining
-	IDEAstate: adt
-	{
-		x:	int;		# dummy for C compiler for runt.h
-		# all the state is hidden
-	};
-
 	# expanded RC4 key + encryption state
 	RC4state: adt
-	{
-		x:	int;		# dummy for C compiler for runt.h
-		# all the state is hidden
-	};
-
-	# expanded Blowfish key + state for chaining
-	BFstate: adt
 	{
 		x:	int;		# dummy for C compiler for runt.h
 		# all the state is hidden
@@ -194,8 +173,6 @@ Keyring: module
 	sktopk: fn (sk: ref SK): ref PK;
 
 	# digests
-	md4: fn(buf: array of byte, n: int, digest: array of byte, state: ref DigestState):
-		ref DigestState;
 	md5: fn(buf: array of byte, n: int, digest: array of byte, state: ref DigestState):
 		ref DigestState;
 	sha1: fn(buf: array of byte, n: int, digest: array of byte, state: ref DigestState):
@@ -226,7 +203,6 @@ Keyring: module
 	SHA384dlen:	con 48;
 	SHA512dlen:	con 64;
 	MD5dlen:	con 16;
-	MD4dlen:	con 16;
 	SHA3_256dlen:	con 32;
 	SHA3_512dlen:	con 64;
 
@@ -275,8 +251,11 @@ Keyring: module
 	p256_make_point:   fn(pubkey: array of byte): ref ECpoint;
 	p256_point_bytes:  fn(pub: ref ECpoint): array of byte;
 
-	# P-384 ECDSA verify + ECDH (raw byte arrays, no ADT).
+	# P-384 ECDSA + ECDH (raw byte arrays, no ADT).
 	# pub is SEC1 uncompressed: 0x04 || x || y (97 bytes).
+	# sign: r || s, 48 bytes each (nil if the key is 0 or past n);
+	# the nonce as p256_ecdsa_sign's, RFC 6979 hedged
+	p384_ecdsa_sign:   fn(priv: array of byte, hash: array of byte): array of byte;
 	p384_ecdsa_verify: fn(pubkey: array of byte, hash: array of byte, sig: array of byte): int;
 	p384_keygen: fn(): (array of byte, array of byte);	# => (priv[48], pub[97]=04||x||y)
 	p384_ecdh:   fn(priv: array of byte, pub: array of byte): array of byte;	# => shared[48]
@@ -312,24 +291,17 @@ Keyring: module
 	mlkem1024_encaps: fn(pk: array of byte): (array of byte, array of byte);	# => (ct, ss)
 	mlkem1024_decaps: fn(sk: array of byte, ct: array of byte): array of byte;	# => ss
 
-	DESbsize: con 8;
+	# The machine's CNSA 2.0 switch: 1 if this machine was started in
+	# CNSA mode (the hosted emulator's CNSAMODE, a board's cnsamode
+	# card file), else 0.  It is the machine's, not the environment's:
+	# a program that makes an environment of its own (NEWENV) still
+	# has it, and nothing a program does turns it off.  login(2)'s
+	# cnsamode and tls(2) ask it beside /env/cnsamode.
+	cnsamode: fn(): int;
 
-	dessetup: fn(key: array of byte, ivec: array of byte): ref DESstate;
-	desecb: fn(state: ref DESstate, buf: array of byte, n: int, direction: int);
-	descbc: fn(state: ref DESstate, buf: array of byte, n: int, direction: int);
-
-	IDEAbsize: con 8;
-
-	ideasetup: fn(key: array of byte, ivec: array of byte): ref IDEAstate;
-	ideaecb: fn(state: ref IDEAstate, buf: array of byte, n: int, direction: int);
-	ideacbc: fn(state: ref IDEAstate, buf: array of byte, n: int, direction: int);
-
-	BFbsize: con 8;
-
-	blowfishsetup: fn(key: array of byte, ivec: array of byte): ref BFstate;
-#	blowfishecb: fn(state: ref BFstate, buf: array of byte, n: int, direction: int);
-	blowfishcbc: fn(state: ref BFstate, buf: array of byte, n: int, direction: int);
-
+	# RC4 is here for one thing: a PDF encrypted with it (revisions 2
+	# to 4 of the standard security handler) cannot be read without.
+	# Nothing else may use it.  DES, IDEA, Blowfish and MD4 are gone.
 	rc4setup:	fn(seed: array of byte): ref RC4state;
 	rc4:	fn(state: ref RC4state, buf: array of byte, n: int);
 	rc4skip:	fn(state: ref RC4state, n: int);
@@ -345,9 +317,13 @@ Keyring: module
 	readauthinfo: fn(filename: string): ref Authinfo;
 	writeauthinfo: fn(filename: string, info: ref Authinfo): int;
 
+	# The longest message either set of functions below carries: room for
+	# the text of the largest certificate (SLH-DSA-256s, about 40K).
+	# A longer one is refused by the sender and by the receiver, never cut.
+	Maxmsg:	con 49151;
+
 	# message io on a delimited connection (ssl for example)
-	#  messages > 4096 bytes are truncated
-	#  errors > 64 bytes are truncated
+	#  an error's text may be 4095 bytes
 	# getstring and getbytearray return (result, error).
 	getstring: fn(fd: ref Sys->FD): (string, string);
 	putstring: fn(fd: ref Sys->FD, s: string): int;

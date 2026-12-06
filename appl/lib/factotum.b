@@ -62,20 +62,6 @@ open(): ref Sys->FD
 	return sys->open("/mnt/factotum/rpc", Sys->ORDWR);
 }
 
-mount(fd: ref Sys->FD, mnt: string, flags: int, aname: string, keyspec: string): (int, ref Authinfo)
-{
-	ai: ref Authinfo;
-	afd := sys->fauth(fd, aname);
-	if(afd != nil){
-		ai = proxy(afd, open(), "proto=p9any role=client "+keyspec);
-		if(debug && ai == nil){
-			sys->print("proxy failed: %r\n");
-			return (-1, nil);
-		}
-	}
-	return (sys->mount(fd, afd, mnt, flags, aname), ai);
-}
-
 dump(a: array of byte): string
 {
 	s := sys->sprint("[%d]", len a);
@@ -294,6 +280,29 @@ done:
 #
 # insecure passwords, role=client
 #
+
+haskey(keyspec: string): int
+{
+	want := parseattrs(keyspec);
+	fd := sys->open("/mnt/factotum/ctl", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	text := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		text += string buf[0:n];
+	(nil, lines) := sys->tokenize(text, "\n");
+	for(; lines != nil; lines = tl lines) {
+		have := parseattrs(hd lines);
+		l: list of ref Attr;
+		for(l = want; l != nil; l = tl l)
+			if(findattrval(have, (hd l).name) != (hd l).val)
+				break;
+		if(l == nil)
+			return 1;
+	}
+	return 0;
+}
 
 getuserpasswd(keyspec: string): (string, string)
 {

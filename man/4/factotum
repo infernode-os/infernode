@@ -62,6 +62,20 @@ for maintaining keys; when read, it returns a list of keys.
 For secret attributes, only the attribute name follow by a
 .L ?
 is returned.
+.TP
+.B secstore
+when read, one line saying where a key added now is saved:
+.B none
+(nowhere);
+.BI "saving secstore " "address user"
+(followed by
+.B 2fa
+for an account with a second factor);
+.BI "saving keyfile " fileR;
+or
+.BI notsaving " reason"
+when a store is configured and nothing is being saved to it.
+It is the answer to ``is the secstore unlocked'' that no other program can forge.
 .PD
 .PP
 In any authentication, the caller typically acts as a client
@@ -76,15 +90,25 @@ Proof is accomplished using secret information kept by
 in conjunction with a cryptographic protocol.
 .PP
 .I Factotum
-can act in the role of client for any process possessing the
-same user id as it.
+acts for whoever can open its files.
+They are files of
+.IR srv (3),
+owned by the user that started
+.I factotum
+and closed to others by their mode, and they are in the name space
+.I factotum
+was started in and those made from it: that mode and that name space
+are the whole of the protection.
+.I Factotum
+is not told who a caller is, and keeps no list of users for a key;
+a process that is to use some keys and not others is given a
+.I factotum
+of its own that holds only those.
 .\" For select protocols such as
 .\" .B p9sk1
 .\" it can also act as a client for other processes provided
 .\" its user id may speak for the other process' user id (see
 .\" .IR authsrv (6)).
-.I Factotum
-can act in the role of server for any process.
 .PP
 .IR Factotum 's
 structure is independent of
@@ -92,18 +116,6 @@ any particular authentication protocol.
 .I Factotum
 currently supports the following protocols:
 .TF mschap
-.TP
-.B infauth
-Inferno's authentication protocol
-.IR auth (6)
-.TP
-.B p9any
-a metaprotocol used to negotiate which actual protocol to use.
-.TP
-.B p9sk1
-a Plan 9 shared key protocol described in
-.I authsrv
-in section 6 of Plan 9's Programmer's Manual
 .\" .TP
 .\" .B p9sk2
 .\" a variant of
@@ -131,6 +143,10 @@ in section 6 of Plan 9's Programmer's Manual
 .\" .TP
 .\" .B rsa
 .\" RSA public key decryption, used by SSH and TLS.
+.TP
+.B oauth
+OAuth 2.0 access tokens, refreshed by
+.IR factotum .
 .TP
 .B pass
 passwords in the clear.
@@ -202,7 +218,7 @@ See the `Protocols' section below.
 Here are some examples:
 .PP
 .EX
-    proto=p9sk1 dom=avayalabs.com user=presotto !password=lucent
+    proto=wpapsk role=client essid=home !password=correct.horse.battery
     proto=pass user=tb !password=does.it.matter
 .EE
 .PP
@@ -216,17 +232,10 @@ or as selectors to distinguish them in the
 and other
 library calls.
 .PP
-The factotum owner can use any key stored by factotum.
-Any key may have one or more
+Plan 9's
 .B owner
-attributes listing the users who can use the key
-as though they were the owner.
-For example, the TLS and SSH host keys on a server
-often have an attribute
-.B owner=*
-to allow any user (and in particular,
-.L none )
-to run the TLS or SSH server-side protocol.
+attribute, a list of the users who may use a key, means nothing here:
+it is kept as any attribute is, and gives nobody anything.
 .PP
 Any key may have a
 .B role
@@ -239,16 +248,20 @@ for authenticating outbound calls
 .TP
 .B server
 for authenticating inbound calls
-.TP
+.PP
+A key with a role answers only requests that name that role;
+a request that names none is answered by any key.
+(Plan 9's
 .B speaksfor
-for authenticating processes whose
-user id does not match
-.IR factotum 's.
+is no role here.)
 .PP
 If a key has a
 .B disabled
 attribute (with any value), the key is not used
-during any protocols.
+during any protocols; it is still listed by
+.B ctl
+and removed by
+.BR delkey .
 .\" Factotum automatically marks
 .\" keys with
 .\" .B disabled=by.factotum
@@ -322,9 +335,97 @@ add a new key.  This will replace any old key whose
 public attributes match (ie, non
 .B !
 attributes).
+The key is first given to its protocol's module to check, if its
+.B proto
+has one,
+and a key the protocol could never use is refused with the reason:
+see each protocol below.
+A key whose
+.B proto
+names no module is kept as it is.
 .TP
 .B "delkey \fIattribute-value-list\fP
 delete a key whose attributes match those given.
+.TP
+.B sync
+synchronously save all keys through the configured encrypted keyfile or
+secstore backend.  The write fails if no persistence backend is configured or
+if the save fails; success means the backend accepted the complete key set.
+A save that cannot be made is always answered with its reason
+(with no random numbers for a nonce, a
+.B sync
+was once never answered, and
+.I factotum
+then served nothing more).
+If the keys in secstore could not be read when
+.I factotum
+started with
+.BR -S ,
+nothing is saved there, by
+.B sync
+or otherwise, until a
+.B secstore
+request says where to save: keys added after a failed load were once saved
+over the file that had not been read.
+A load that fails makes a new account only when the server says it has
+none for the user and is this machine's own (its address
+.BR localhost ,
+.B 127.0.0.1
+or
+.BR ::1 ),
+and never over a verifier that is there; any failure did, a wrong
+password and another machine's server included, writing the account on
+this machine's disk and reporting the setup's error in place of the
+server's.
+.TP
+.B "secstore \fIaddress user password\fP [\fIdatakey\fP]"
+save the keys, from now on, in the account
+.I user
+of the
+.IR secstore (1)
+server at
+.IR address ,
+authenticating with
+.IR password ;
+with
+.IR datakey
+(64 hexadecimal digits) the file is encrypted under that key and not under the
+one made from the password (a second-factor account).
+The write is answered at once: the keys are made from the password
+(PBKDF2, a large part of a second) by the thread that saves, and a save
+asked for meanwhile waits for them; the serving loop no longer answered
+nothing while they were made.
+Only version 6's keys are kept for the saves: the older versions' keys,
+and the password, are let go once made use of.
+The fields are parted by blanks, so none can hold one.
+.TP
+.B "secstoreq \fIaddress user password\fP [\fIdatakey\fP]"
+the same, the fields quoted as
+.B %q
+writes them (see
+.IR sys-print (2)),
+for a password with a blank or a quote in it.
+.TP
+.B "genkey \fIattribute-value-list\fP
+make a signing key inside
+.I factotum
+and keep it as a key with the attributes given and the secret key as
+.BR !sk ;
+.B alg
+(default
+.BR mldsa87 )
+and
+.B owner
+(default
+.BR audit )
+say what is made and are not kept.
+In CNSA mode
+.RB ( /env/cnsamode ,
+see
+.IR security-login (2))
+only
+.B alg=mldsa87
+is taken.
 .TP
 .B debug
 toggle debugging on and off, i.e., the debugging also
@@ -422,10 +523,24 @@ file the string:
 .PP
 .BI tag= tagno
 .PP
+In the graphical interfaces the reader is
+.BR auth/needkeyui ,
+which the boot starts: it asks the user about each request for a
+.B proto=cnsaexempt
+key with
+.BR wm/needkey ,
+a window with Allow and Deny (in Lucifer an app of its own in the
+presentation zone, gone when answered), writes the key on Allow, and
+declines every other request at once, as with nobody reading.
+.PP
 .B Needkey
-is exclusive open and can only be opened by a process with
-the same user id as
-.IR factotum .
+is exclusive open
+.RB ( DMEXCL ):
+while one process has it open, another's open fails
+(``device or object already in use'').
+Like the other files it is open to the user that started
+.I factotum
+alone.
 .SS "The RPC Protocol
 Authentication is performed by
 .IP 1)
@@ -610,64 +725,93 @@ module in the directory
 .BR /dis/auth/proto .
 Currently only a few are implemented in Inferno:
 .PP
-.B Infauth
-is the Inferno public-key authentication protocol described by
-.IR auth (6).
-It requires a key with
-.BR proto = infauth ,
-and a
-.B !authinfo
-attribute providing Inferno authentication data as an S-expression (see
-.IR sexprs (6)).
-The S-expression has five string elements:
-the signer's public key, the certificate for the user's public key,
-the user's secret key, and the values for parameters
-.I alpha
+.B P9any
 and
-.IR p ,
-selected by the signer when the key was generated.
-The keys and certificates are represented as strings of the form produced by
-.IR keyring-certtostr (2);
-the parameter values are represented as binary in the form produced by
-.B IPint.iptobytes
+.BR dp9ik ,
+9front's authentication, are implemented for the client's side alone,
+for
+.IR rcpu (1)
+and
+.IR rimport (1)
+and anything else that speaks to a 9front server.
+.B P9any
+negotiates
+.B dp9ik
+and nothing else; an offer of
+.B p9sk1
+alone is refused, saying why.
+.B Dp9ik
+is a PAK exchange with the domain's auth server
+(SPAKE2-EE on Ed448, made from the password),
+form1 tickets sealed with ChaCha20-Poly1305,
+and a 256-byte session secret
 (see
-.IR keyring-ipint (2)).
-Normally
-.B infauth
-checks that the other party's key was signed by the signer in the
-.B !authinfo
-data, but
-if the key has the attribute
-.B anysigner
-with non-zero integer value,
-.B infauth
-will accept keys signed by any signer.
-The actual signer can be determined by inspecting the data
-returned by the
-.B authinfo
-request;
-the option is intended for use by services that support calls from many domains,
-each with its own signer.
+.IR dp9ik (2)):
+the password never leaves
+.IR factotum ,
+and a recorded conversation does not test guesses at it.
+It is classical cryptography, there to work with 9front, and is refused in CNSA mode
+.RB ( /env/cnsamode ,
+as
+.I factotum
+found it when it started).
+Its key is
+.IP
+.EX
+key proto=dp9ik dom=\fIauthdom\fP user=\fIuser\fP !password=\fIpassword\fP [auth=\fIaddr\fP]
+.EE
 .PP
-.BR P9sk1
-is the shared-secret protocol used to authenticate to various Plan 9 services.
-It requires a key with
-.BR proto = p9sk1 ,
-a
-.B dom
-attribute identifying the authentication domain, a
-.B user
-name valid in that domain, and either a
-.B !password
-or
-.B !hex
-attribute specifying the password or hexadecimal secret
-to be used.
-.B P9sk1
-normally is invoked by Plan 9's general authentication protocol,
-.BR p9any ,
-which is supported by Inferno's
-.IR factotum .
+with
+.B !hex=
+(the 32 hexadecimal digits of the AES key 9front derives from the password) in place of
+.B !password=
+if wanted.
+The auth server is
+.BR auth= 's
+address (port 567, the ticket service, by default),
+or the one
+.IR ndb (6)
+names for the domain
+.RB ( authdom=\fIauthdom\fP
+.BR auth=\fIhost\fP ).
+A key with no
+.BR dom= ,
+.B user=
+or password is refused when it is stored.
+.PP
+.BR P9sk1 ,
+Plan 9's shared-key protocol, is not implemented:
+its tickets are encrypted with DES, which the system no longer has.
+A
+.B start
+naming it is refused, saying so.
+.IR mount (1)
+and
+.IR namespace (6)
+refuse
+.BR -9 ,
+and
+.B import
+and
+.B 9export
+(see
+.IR import (4))
+run only without authentication.
+A
+.B p9sk1
+key is kept, as any key whose protocol has no module is, and nothing uses it.
+.PP
+A request
+.RB ( start )
+for any protocol may not give a secret attribute a value
+.RB ( !password=\fIguess\fP ):
+every attribute is a pattern, and the answer would say whether the guess was right.
+It is refused, as
+.B delkey
+refuses it.
+A secret asked for by name
+.RB ( !password? )
+is no guess.
 .PP
 .B Pass
 requires a key with
@@ -677,6 +821,156 @@ in addition to
 and
 .B !password
 attributes.
+A key with no
+.B user
+or an empty password is refused when it is stored.
+.PP
+.B Cnsaexempt
+is the user's consent to a TLS server that is not CNSA's, for a machine
+in CNSA mode
+.RI ( tls (2)).
+Its key has no secret:
+.IP
+.EX
+key proto=cnsaexempt server=\fIhost\fP
+.EE
+.PP
+.I host
+is a host name, or
+.BI *. domain
+for every name ending
+.BI . domain\f1;
+case is ignored.
+A request
+.B start proto=cnsaexempt role=client server=\fIhost\fP
+is done when a key names the host; with none it asks
+.B needkey
+for one, which is how the user is asked; with nobody to ask it fails.
+.B role=check
+asks nobody: done when a key names the host, and an error when none does.
+A key with no
+.BR server= ,
+or one that is not a host name, is refused when it is stored.
+.PP
+.B Oauth
+answers as
+.B pass
+does, with the key's
+.B user
+and an OAuth 2.0 access token in place of the password, so a service
+that asks for a password with
+.I getuserpasswd
+(see
+.IR factotum (2))
+and naming
+.B proto=oauth
+gets a token.
+The key holds the client
+.RB ( client_id ,
+and
+.B !client_secret
+if the client has one), the token endpoint
+.RB ( tokenurl ,
+https), the
+.BR !refresh_token ,
+and the current
+.B !access_token
+with when it
+.BR expires .
+A token within a minute of its end is refreshed before it is given, and
+what the server sends back replaces it, in this key and in every other
+holding the same refresh token (one sign-in makes a key for each
+service); the keys are then saved.
+No service sees the refresh token.
+A key with an
+.B !access_token
+and no refresh token (one that does not expire) is answered with it.
+.IR Oauth (8)
+signs in and makes these keys.
+.PP
+.B Wpapsk
+gives the passphrase of a wireless network to
+.IR wpa (8).
+It requires a key with
+.BR proto=wpapsk ,
+an
+.B essid
+attribute naming the network, and a
+.B !password
+attribute.
+The request must name the network with
+.BR essid .
+The key must have an
+.B essid
+and a
+.B !password
+that WPA2 can use: a passphrase of 8 to 63 characters, or the key made from one
+as 64 hexadecimal digits; any other is refused when it is stored.
+.PP
+.B Btpin
+gives a Bluetooth pairing PIN to
+.IR bt9p (4).
+It requires a key with
+.B proto=btpin
+and a
+.B !pin
+attribute; a key with an
+.B addr
+attribute is the PIN for the peer with that address,
+and a key with none is the PIN for any peer not named.
+A request with an
+.B addr
+is answered only by that peer's key,
+and one without only by a key that has no
+.BR addr .
+A PIN is 1 to 16 bytes.
+.PP
+.B Btlink
+and
+.B btltk
+give
+.IR bt9p (4)
+the link key or long-term key it shares with a peer.
+Their keys need an
+.B addr
+and a
+.B !key
+(or
+.BR !ltk )
+of 32 hexadecimal digits, and a
+.B rand
+of 16 if there is one; any other is refused when it is stored.
+.PP
+.B Sign
+signs what its caller writes with a signing key that stays in
+.IR factotum .
+It requires a key with
+.BR proto=sign ,
+a
+.B service
+attribute and an
+.B !sk
+attribute (made by the
+.B genkey
+request).
+A key whose
+.B !sk
+does not read as a secret key, or with no
+.BR service ,
+is refused when it is stored.
+In CNSA mode only an ML-DSA-87 key signs.
+The request must name the
+.BR service ;
+.B op=pubkey
+returns the public key instead of signing, and any other
+.B op
+is refused.
+The result is in the form of
+.IR keyring-certtostr (2),
+with an expiry time of 1, a second into 1970:
+it is a signature over the caller's bytes and can never be taken for
+a certificate that vouches for a public key,
+which everything that authenticates refuses once expired.
 .\" .PP
 .\" .B Rsa
 .\" requires a key with
@@ -714,4 +1008,6 @@ attributes.
 .SH SOURCE
 .B /appl/cmd/auth/factotum
 .SH SEE ALSO
-.IR factotum (2)
+.IR factotum (2),
+.IR dp9ik (2),
+.IR rcpu (1)

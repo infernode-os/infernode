@@ -1,0 +1,128 @@
+.TH RNG 1
+.SH NAME
+rng \- turn a range of dates into start and end times in seconds
+.SH SYNOPSIS
+.B rng
+[
+.I range
+]
+.SH DESCRIPTION
+.I Rng
+reads a range of days and times, in a notation like an editor's line
+addresses, and prints for each range a line of three numbers separated
+by tabs: the time now, the start of the range and its end, each in
+seconds since the epoch (as
+.B "date -n"
+prints).
+With one argument it reads that; otherwise it reads its standard
+input, a range to a line.
+Days begin at midnight, local time.
+.PP
+A day is one of:
+.TP \w'\fIyyyymmdd\fP\ \ 'u
+.I d
+or
+.I dd
+that day of this month
+.PD 0
+.TP
+.I mmdd
+that day of this year
+.TP
+.I yymmdd
+that day of 20\fIyy\fP
+.TP
+.I yyyymmdd
+that day
+.TP
+.B .
+today
+.TP
+.B ^
+the epoch, time 0
+.TP
+.B $
+the end of time, 4294967295
+.TP
+.BI + n
+.I n
+days after today
+.TP
+.BI - n
+.I n
+days before today
+.PD
+.PP
+A day may be followed by
+.BI + n
+or
+.BI - n
+to move it
+.I n
+days (one day if
+.I n
+is missing), and then by
+.BI @ h
+or
+.BI @ h : mm
+to add a time of day.
+An empty day is the epoch before a comma and the end of time after
+one.
+.PP
+A range is one of:
+.TP \w'\fIrange\fP\f5/\fP\fIn\fP\ \ 'u
+empty
+today, midnight to midnight
+.PD 0
+.TP
+.I day
+from that day (and time) to the midnight that ends the day
+.TP
+.IB day , day
+from the first to the second; the second is where the range ends, so
+it ends at the start of that day unless a time is given
+.TP
+.IB day ; day
+the same, but in the second
+.BR . ,
+.BI + n
+and
+.BI - n
+count from the first day, not from today
+.TP
+.IB range / n
+the range cut into pieces of
+.I n
+days, a line for each whole piece
+.PD
+.SH EXAMPLES
+Yesterday, and the working hours of a day:
+.IP
+.EX
+rng -1
+rng '20261127@9,20261127@17:30'
+.EE
+.PP
+The first two weeks of the year, a week to a line, with the start of
+each as a date:
+.IP
+.EX
+for t in `{rng '0101,0115/7' | awk '{print $2}'} { date $t }
+.EE
+.SH SOURCE
+.B /appl/cmd/rng.y
+.br
+.B /appl/cmd/rng.b
+.SH SEE ALSO
+.IR date (1),
+.IR daytime (2)
+.SH DIAGNOSTICS
+A range that does not parse prints
+.LR "syntax error" ;
+a character the notation does not have ends the input without a
+message.
+.SH BUGS
+With two or more arguments it ignores them and reads standard input.
+.PP
+.B $
+is the year 2106.

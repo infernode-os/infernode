@@ -23,6 +23,8 @@
 #
 # Config (env):
 #   CLAUDE_GATE_HOST          default 127.0.0.1
+#   CLAUDE_GATE_ALLOW_REMOTE "1" = serve a non-loopback CLAUDE_GATE_HOST anyway
+#                            (refused otherwise: the gate has no auth)
 #   CLAUDE_GATE_PORT          default 11435
 #   CLAUDE_GATE_MOCK          "1" = deterministic mock backend (tests; no CLI)
 #   CLAUDE_GATE_HOLD_TIMEOUT  seconds a turn may sit waiting for tool results
@@ -36,9 +38,11 @@
 
 import asyncio
 import dataclasses
+import ipaddress
 import json
 import logging
 import os
+import tempfile
 import time
 import uuid
 
@@ -69,6 +73,18 @@ BUILTIN_TOOLS = [
 # What a request with no system prompt of its own is given (llmsrv's
 # summary request is one).
 NEUTRAL_SYSTEM = "You are a helpful assistant."
+
+# A session runs the CLI, which brings in what it finds for its working
+# directory and its user: the project's auto-memory (keyed by the
+# directory), the organisation's.  The gate's working directory is
+# wherever it was started, the InferNode checkout as often as not, and
+# every agent served was given that checkout's memory index (the host
+# user's notes) as context, and could repeat it.  Each turn runs in a
+# different empty directory, removed when the turn ends, with memory off.
+SESSION_ENV = {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_ORG_MEMORY": "1",
+}
 
 
 # ── turn state ─────────────────────────────────────────────────────
@@ -102,6 +118,7 @@ class Turn:
         self.id_to_argkey = {}             # tool_use id -> argkey
         self.task = None                   # backend driver task
         self.last_activity = time.monotonic()
+        self.workdir = tempfile.TemporaryDirectory(prefix="claude-gate-")
 
     def touch(self):
         self.last_activity = time.monotonic()
@@ -148,6 +165,18 @@ class Turn:
         if self.task is not None and not self.task.done():
             self.task.cancel()
 
+    def close(self):
+        if self.workdir is not None:
+            workdir = self.workdir
+            self.workdir = None
+            # A final event can be consumed just before the SDK generator's
+            # task returns.  Let its teardown finish with a valid cwd, then
+            # remove the directory; cancelled held turns take the same path.
+            if self.task is not None and not self.task.done():
+                self.task.add_done_callback(lambda _task: workdir.cleanup())
+            else:
+                workdir.cleanup()
+
 
 class TurnTable:
     """Held turns, addressable by tool_call id for continuation requests."""
@@ -168,6 +197,7 @@ class TurnTable:
         self.turns.discard(turn)
         for tid in [t for t, v in self.by_toolcall.items() if v is turn]:
             del self.by_toolcall[tid]
+        turn.close()
 
     async def reap_stale(self):
         while True:
@@ -428,7 +458,9 @@ if not MOCK:
                 strict_mcp_config=True,          # ignore host MCP configs
                 max_turns=100,
                 include_partial_messages=COALESCE,
-                env={"MCP_TOOL_TIMEOUT": str(int(HOLD_TIMEOUT * 1000))},
+                cwd=turn.workdir.name,
+                env={**SESSION_ENV,
+                     "MCP_TOOL_TIMEOUT": str(int(HOLD_TIMEOUT * 1000))},
             )
 
             usage_tokens = 0
@@ -546,6 +578,7 @@ async def chat_completions(request):
     turn = Turn(model)
     prompt = render_transcript(history)
     if not prompt:
+        turn.close()
         return web.json_response(
             {"error": {"message": "no user content in messages"}}, status=400)
 
@@ -569,6 +602,18 @@ async def health(request):
     })
 
 
+def is_loopback(host):
+    """True if host names only the loopback interface ("localhost" or a
+    loopback literal).  Anything else, the empty string (every interface)
+    included, is not."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def main():
     logging.basicConfig(
         level=logging.DEBUG if os.environ.get("CLAUDE_GATE_DEBUG") else logging.INFO,
@@ -580,6 +625,21 @@ def main():
             "claude-gate: ANTHROPIC_API_KEY is set — the CLI would bill the "
             "API instead of your subscription. Unset it (serve-claude-gate.sh "
             "does) or set CLAUDE_GATE_ALLOW_API_KEY=1 to override.")
+
+    # No authentication of its own: the gate is safe only on loopback, so a
+    # non-loopback CLAUDE_GATE_HOST is refused, as an API key is above,
+    # unless deliberately overridden -- and then said loudly.
+    if not is_loopback(HOST):
+        if os.environ.get("CLAUDE_GATE_ALLOW_REMOTE") != "1":
+            raise SystemExit(
+                "claude-gate: CLAUDE_GATE_HOST=%s is not a loopback address, and the "
+                "gate has no authentication: anyone who can reach it runs "
+                "turns on your Claude subscription. Bind 127.0.0.1 (the default), put an "
+                "authenticating proxy in front of it, or set "
+                "CLAUDE_GATE_ALLOW_REMOTE=1 to serve it anyway." % (HOST or "(empty: every interface)"))
+        log.warning("listening on non-loopback %s with NO authentication "
+                    "(CLAUDE_GATE_ALLOW_REMOTE=1): anyone who can reach port %d "
+                    "runs turns on this account", HOST or "*", PORT)
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", chat_completions)

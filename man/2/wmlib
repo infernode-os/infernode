@@ -10,6 +10,8 @@ include "wmlib.m";
 wmlib := load Wmlib Wmlib->PATH;
 
 init:       fn();
+importdrawcontext: fn(devdraw, mntwm: string): (ref Draw->Context, string);
+importwait: fn(ctxt: ref Draw->Context);
 connect:	fn(ctxt: ref Draw->Context): ref Draw->Wmcontext;
 startinput:	fn(w: ref Draw->Wmcontext, devs: list of string): string;
 wmctl:	fn(w: ref Draw->Wmcontext, request: string): (string, ref Draw->Image, string);
@@ -33,6 +35,19 @@ to provide window manager access to applications.
 .B Init
 should be called once to initialise the internal state of
 .BR Wmlib .
+.PP
+.B Importdrawcontext
+makes a draw context whose window manager is the tree
+.IR wmexport (1)
+serves at
+.IR mntwm ,
+with the display of the draw device in
+.IR devdraw ;
+.IR wmimport (1)
+runs its command in one.
+.B Importwait
+returns once every window such a context served has gone, or, if none
+came, ten seconds after it was called.
 .B Connect
 makes a connection to the window manager through
 .I ctxt

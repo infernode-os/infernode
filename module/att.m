@@ -18,6 +18,8 @@ Att: module
 
 	Cid:		con 4;		# the fixed L2CAP channel
 	Defmtu:		con 23;
+	Maxchars:	con 256;	# the most characteristics kept of one service,
+	Maxdescs:	con 64;		# and descriptors of one characteristic
 
 	# opcodes, 3.4.8
 	Oerror:		con 16r01;
@@ -25,14 +27,20 @@ Att: module
 	Omtursp:	con 16r03;
 	Ofindinforeq:	con 16r04;
 	Ofindinforsp:	con 16r05;
+	Ofindbytypereq:	con 16r06;
 	Oreadbytypereq:	con 16r08;
 	Oreadbytypersp:	con 16r09;
 	Oreadreq:	con 16r0a;
 	Oreadrsp:	con 16r0b;
+	Oreadblobreq:	con 16r0c;
+	Oreadmultreq:	con 16r0e;
 	Oreadbygroupreq: con 16r10;
 	Oreadbygrouprsp: con 16r11;
 	Owritereq:	con 16r12;
 	Owritersp:	con 16r13;
+	Opreparewritereq: con 16r16;
+	Oexecwritereq:	con 16r18;
+	Oreadmultvarreq: con 16r20;
 	Owritecmd:	con 16r52;
 	Onotify:	con 16r1b;
 	Oindicate:	con 16r1d;

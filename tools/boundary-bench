@@ -1,0 +1,100 @@
+#!/bin/sh
+# boundary-bench - what a boundary between two pieces costs, on this machine
+#
+#	tools/boundary-bench [megabytes]
+#
+# Moves a file of random bytes (64 MB unless told) through each kind of
+# boundary a composition can put between two pieces, in one hosted
+# emulator with the JIT on, and prints a table: the time for the whole
+# file, MB a second, and what one message across the boundary costs.
+#
+#	direct		cat file > /dev/null (no boundary: the floor)
+#	1 pipe, 3 pipes	cat file | cat ... > /dev/null
+#	9P, a pipe	the file through a mount of {export dir}
+#	9P, TCP		through listen -A {export dir} on the loopback
+#	9P, TCP, enc	the same authenticated, AES-256-GCM (listen -k, mount -k)
+#	shell loop	one turn of a loop that runs one command
+#
+# For the two TCP rows it also runs tests/ninep_bench.b: a reader that
+# asks for messages as large as the mount allows, at 8K and at the
+# largest size agreed, and a small message's round trip.
+#
+# The numbers are this machine's. What carries to another is their
+# order and their ratios: docs/BENCHMARKS.md, "What a boundary costs".
+# Between two machines the link decides; measure that with
+# tests/host/ninep_bench.sh label=addr:path. Not a test: nothing passes
+# or fails.
+
+ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+MB=${1:-64}
+case "$(uname -s)" in Darwin) H=MacOSX;; *) H=Linux;; esac
+EMU=${EMU:-$ROOT/emu/$H/o.emu}
+[ -x "$EMU" ] || { echo "boundary-bench: no emulator at $EMU" >&2; exit 1; }
+[ -f "$ROOT/dis/tests/ninep_bench.dis" ] || { echo "boundary-bench: build tests first (cd tests; mk install)" >&2; exit 1; }
+
+D=$ROOT/tmp/boundary-bench
+rm -rf "$D"; mkdir -p "$D"
+head -c $((MB * 1048576)) /dev/urandom > "$D/f"
+P=$((21000 + $$ % 20000))
+I=/tmp/boundary-bench
+
+cat > "$D/run.sh" <<ISH
+load std
+ndb/cs
+auth/createsignerkey -f $I/signer bb-signer > /dev/null
+auth/mkauthinfo -k 'key='^$I/signer \$user $I/key
+echo @ direct;	time sh -c 'cat $I/f > /dev/null'
+echo @ pipe1;	time sh -c 'cat $I/f | cat > /dev/null'
+echo @ pipe3;	time sh -c 'cat $I/f | cat | cat | cat > /dev/null'
+mkdir -p $I/m1 $I/m2 $I/m3
+mount -A {export $I} $I/m1
+echo @ 9pipe;	time sh -c 'cat $I/m1/f > /dev/null'
+listen -A 'tcp!127.0.0.1!$P' {export $I}
+mount -A 'tcp!127.0.0.1!$P' $I/m2
+echo @ 9tcp;	time sh -c 'cat $I/m2/f > /dev/null'
+listen -k $I/key 'tcp!127.0.0.1!$((P + 1))' {export $I}
+mount -k $I/key 'tcp!127.0.0.1!$((P + 1))' $I/m3
+echo @ 9enc;	time sh -c 'cat $I/m3/f > /dev/null'
+echo @ loop;	time sh -c 'load std; for i in \`{seq 200} {cat /dev/null}'
+echo @ bplain;	/dis/tests/ninep_bench.dis -A -m 8192,65536 -c 1 -n 3 -l 300 'tcp!127.0.0.1!$P' /f
+echo @ benc;	/dis/tests/ninep_bench.dis -k $I/key -C aes_256_gcm -m 8192,65536 -c 1 -n 3 -l 300 'tcp!127.0.0.1!$((P + 1))' /f
+echo halt > /dev/sysctl
+ISH
+
+if command -v timeout >/dev/null 2>&1; then T="timeout 900"; else T=; fi
+$T "$EMU" -c1 -r"$ROOT" sh -l $I/run.sh < /dev/null > "$D/out" 2>&1
+
+awk -v mb="$MB" '
+function row(name, secs, note) { if(secs > 0) printf "%-44s %6.2f s %6.0f MB/s  %s\n", name, secs, mb/secs, note }
+/^@ / { sect = $2; next }
+/^[0-9.]+l [0-9.]+r / { t[sect] = $2 + 0; next }
+/^msize=/ {
+	for(i = 1; i <= NF; i++){ split($i, kv, "="); v[kv[1]] = kv[2] }
+	k = sect ":" v["msize"]
+	if(!(k in ms) || v["ms"] < ms[k]) ms[k] = v["ms"]
+	if(!(sect in st) || v["stat_us"] < st[sect]) st[sect] = v["stat_us"]
+	if(!(sect in big) || v["msize"] > big[sect]) big[sect] = v["msize"]
+}
+END {
+	msgs = mb * 1048576 / 8192
+	printf "%d MB of random bytes; cat reads and writes 8K at a time (%d messages)\n\n", mb, msgs
+	row("direct (no boundary)", t["direct"], "")
+	row("1 pipe", t["pipe1"], sprintf("%.0f us a message more than direct", (t["pipe1"] - t["direct"]) * 1e6 / msgs))
+	row("3 pipes", t["pipe3"], sprintf("%.0f us a message for each further pipe", (t["pipe3"] - t["pipe1"]) * 1e6 / msgs / 2))
+	row("9P, a mount on a pipe", t["9pipe"], sprintf("%.0f us a read and its reply more than direct", (t["9pipe"] - t["direct"]) * 1e6 / msgs))
+	row("9P, TCP loopback", t["9tcp"], sprintf("%.0f us more than direct", (t["9tcp"] - t["direct"]) * 1e6 / msgs))
+	row("9P, TCP loopback, AES-256-GCM", t["9enc"], sprintf("%.0f us more than direct", (t["9enc"] - t["direct"]) * 1e6 / msgs))
+	print ""
+	print "a reader asking for messages as large as the mount allows (ninep_bench), best of 3:"
+	n = split("bplain benc", S, " ")
+	for(j = 1; j <= n; j++){
+		s = S[j]; nm = (s == "bplain") ? "9P, TCP loopback" : "9P, TCP loopback, AES-256-GCM"
+		if((s ":8192") in ms) row(nm ", 8K messages", ms[s ":8192"] / 1000, "")
+		if((s ":" big[s]) in ms && big[s] != 8192) row(nm ", " int(big[s] / 1024) "K messages", ms[s ":" big[s]] / 1000, "")
+		if(s in st) printf "%-44s %6.0f us a stat (a small request and its answer)\n", nm, st[s]
+	}
+	print ""
+	if(t["loop"] > 0) printf "%-44s %6.1f ms a turn (one command started)\n", "shell loop", t["loop"] * 1000 / 200
+}' "$D/out"
+grep -a 'ninep_bench:.*stall\|syntax error\|does not exist' "$D/out" | head -3
+rm -f "$D/f"

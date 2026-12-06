@@ -20,10 +20,11 @@ TARG=\
 	secstored.dis\
 	secstore-setup.dis\
 	aescbc.dis\
-	ai2key.dis\
 	createuser.dis\
 	dsagen.dis\
+	needkeyui.dis\
 	rsagen.dis\
+	oauth.dis\
 
 SYSMODULES=\
 	arg.m\
@@ -43,6 +44,12 @@ SYSMODULES=\
 	msgio.m\
 	readdir.m\
 	secstore.m\
+	lucitheme.m\
+	tk.m\
+	tkclient.m\
+	env.m\
+	oauth.m\
+	plumbmsg.m\
 
 DISBIN=$ROOT/dis/auth
 

@@ -19,12 +19,14 @@ dev
 	snarf
 	wmsz
 
-	ip	ipif6-posix ipaux
+	ip	ipif6-posix ipaux netbridge
 	eia
 	audio	audio-sdl3 audiomix
 	mem
 	phone	phonebridge
 	location	locationbridge
+	sensor	sensorbridge
+	video	videobridge
 	speech
 
 lib
@@ -52,6 +54,9 @@ mod
 	math
 	srv	srv
 	keyring
+	i420
+	tensor
+	bayer
 #	loader
 #	freetype
 
@@ -59,6 +64,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	devtab
 	dial

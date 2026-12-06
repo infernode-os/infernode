@@ -69,38 +69,87 @@ init(apikey: string): string
 }
 
 #
-# Create a PaymentIntent.
-# POST /v1/payment_intents
-# Body: amount=NNN&currency=usd&description=...
+# Charge a customer's saved payment method: one PaymentIntent, created
+# and confirmed in one request (confirm=true), off_session since no one
+# is there to authenticate it, and with no redirect-based methods (no
+# one to follow a redirect either).  The intent this made before was
+# never confirmed: no payment method, no confirm, so no money moved,
+# yet its id came back as a payment made.
 #
-createpayment(amount: int, currency: string, description, idempotencykey: string): (string, string)
+# POST /v1/payment_intents
+#
+charge(amount: int, currency, description, customer, paymentmethod, idempotencykey: string): (string, string, string, int)
 {
 	if(secretkey == "")
-		return (nil, "stripe not initialized");
+		return (nil, nil, "stripe not initialized", 0);
+	if(customer == nil || customer == "" || paymentmethod == nil || paymentmethod == "")
+		return (nil, nil, "no customer and payment method to charge", 0);
 
 	body := "amount=" + string amount +
-		"&currency=" + currency +
+		"&currency=" + urlencode(currency) +
 		"&description=" + urlencode(description) +
-		"&automatic_payment_methods[enabled]=true";
+		"&customer=" + urlencode(customer) +
+		"&payment_method=" + urlencode(paymentmethod) +
+		"&confirm=true" +
+		"&off_session=true" +
+		"&automatic_payment_methods[enabled]=true" +
+		"&automatic_payment_methods[allow_redirects]=never";
 
 	(resp, err) := apipost("/payment_intents", body, idempotencykey);
 	if(err != nil)
-		return (nil, err);
+		return (nil, nil, err, 1);
+	return chargeresult(resp.statuscode, string resp.body);
+}
 
-	jv := parsejson(string resp.body);
-	if(jv == nil)
-		return (nil, "invalid JSON response");
+#
+# What a charge's response says: (PaymentIntent id, its status, error,
+# uncertain).  Paid is status "succeeded"; "processing" is accepted and
+# not yet settled.  Anything else is not a payment.
+#
+# Uncertain is a response that does not say what Stripe did: a 5xx, a
+# 409 (a request with this key still in flight), a 429, or a body that
+# is not Stripe's.  The same request again (the same Idempotency-Key)
+# is safe and is answered with what Stripe did.  Any other 4xx is
+# Stripe's refusal: no money moved (a 402 decline names the intent it
+# left unpaid).
+#
+chargeresult(statuscode: int, body: string): (string, string, string, int)
+{
+	jv := parsejson(body);
+	if(statuscode >= 500 || statuscode == 409 || statuscode == 429 ||
+	   statuscode < 200 || jv == nil || !jv.isobject())
+		return (nil, nil, sys->sprint("HTTP %d from Stripe", statuscode), 1);
 
-	# Check for error
-	errobj := jv.get("error");
-	if(errobj != nil && errobj.isobject())
-		return (nil, "stripe: " + getstr(errobj, "message"));
+	if(statuscode >= 300) {
+		errobj := jv.get("error");
+		if(errobj == nil || !errobj.isobject())
+			return (nil, nil, sys->sprint("HTTP %d from Stripe", statuscode), 1);
+		msg := getstr(errobj, "code");
+		if(msg == "")
+			msg = getstr(errobj, "type");
+		if((dc := getstr(errobj, "decline_code")) != "")
+			msg += " (" + dc + ")";
+		if(msg == "")
+			msg = sys->sprint("HTTP %d", statuscode);
+		id := "";
+		status := "";
+		pi := errobj.get("payment_intent");
+		if(pi != nil && pi.isobject()) {
+			id = getstr(pi, "id");
+			status = getstr(pi, "status");
+		}
+		return (id, status, "declined: " + msg, 0);
+	}
 
 	id := getstr(jv, "id");
-	if(id == "")
-		return (nil, "no payment intent id in response");
-
-	return (id, nil);
+	status := getstr(jv, "status");
+	if(id == "" || status == "")
+		return (nil, nil, "Stripe's answer names no payment intent", 1);
+	case status {
+	"succeeded" or "processing" =>
+		return (id, status, nil, 0);
+	}
+	return (id, status, "not paid: " + status, 0);
 }
 
 #

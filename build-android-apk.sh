@@ -220,6 +220,10 @@ done
 rm -rf "$ASSETS/dis" "$ASSETS/lib" "$ASSETS/module" "$ASSETS/fonts" "$ASSETS/icons" "$ASSETS/man"
 cp -a "$ROOT/dis"    "$ASSETS/dis"
 [ -d "$ROOT/lib" ]    && cp -a "$ROOT/lib"    "$ASSETS/lib"    || true
+# No recognition model is shipped: one fetched here for this machine
+# (tools/speech-models.sh) stays here.  The phone's user fetches theirs
+# from Settings > Speech (speechmodel(1), lib/speech/catalog).
+rm -f "$ASSETS"/lib/speech/models/*.bin "$ASSETS"/lib/speech/models/.*.part
 [ -d "$ROOT/module" ] && cp -a "$ROOT/module" "$ASSETS/module" || true
 [ -d "$ROOT/fonts" ]  && cp -a "$ROOT/fonts"  "$ASSETS/fonts"  || true
 [ -d "$ROOT/icons" ]  && cp -a "$ROOT/icons"  "$ASSETS/icons"  || true

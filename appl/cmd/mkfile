@@ -64,6 +64,7 @@ TARG=\
 	crypt.dis\
 	date.dis\
 	dictate.dis\
+	speechmodel.dis\
 	debugfs.dis\
 	dbfs.dis\
 	dcr.dis\

@@ -142,4 +142,11 @@ One utterance is recognised at a time; an end while one is being
 recognised gives
 .BR "error the recogniser is busy" .
 .br
-The phone builds do not yet build whisper.cpp or flite in.
+No model is shipped: until one is fetched
+.RI ( speechmodel (1),
+or the Speech panel of Settings) an utterance gives
+.BR "error no model" .
+.br
+The iOS build does not yet build whisper.cpp or flite in; Android's does
+.RI ( build-whisper-android.sh ,
+.IR build-flite-android.sh ).

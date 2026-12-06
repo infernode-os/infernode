@@ -365,6 +365,13 @@ FSBLOCKS = 2097152      # 512-byte blocks: 1 GB
 # what a clean kfs check says; any other line is a finding
 KFSOK = ('^checking file system|^check free list|^lo = [0-9]+; hi = [0-9]+$'
          '|^ *[0-9]+ (files|blocks in the file system|used blocks|free blocks|maximum qid path)$|^$')
+# The Bluetooth data load: the board's listener (rfcomm channel) and what
+# goes each way. 512 KB takes ~50 s at bt9p's 115200 and ~5 s at 3 Mbaud.
+BTDATA_CH = 3
+BTDATA_KB = 512
+# hci(3)'s status counts that are a finding whenever they rise
+HCIBAD = ('framing', 'parity', 'overrun', 'dropped', 'badtype', 'refused', 'resets')
+
 TREE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 
 # Kernel complaints worth a line in the summary (an alarm only for the first group).
@@ -512,6 +519,10 @@ unmount /tmp/soak/gefs/m; unmount /tmp/soak/gefs/a; unmount /tmp/soak/gefs/d''')
 	ftest -e /net/bt/lescan && { cat /net/bt/lescan > /dev/null >[2] /tmp/soak/bt-scan/err || bad bt-scan lescan }
 	tick bt-scan; sleep 20''', needs=['bt']),
     L('bt', 'from the Jetson: l2ping x20 every 10 min (hci0 reserved)', host='bt', needs=['bt', 'bdaddr']),
+    L('bt-data', 'from the Jetson: an RFCOMM echo of %d KB through the board\'s bt9p, every byte checked, every 10 min (hci0 reserved)' % (BTDATA_KB,),
+      host='bt-data', needs=['bt', 'bdaddr']),
+    L('hci', 'the radio\'s line through #H (hci(3)): its status every 2 min; a framing, parity, overrun, dropped, bad-type or refused count risen, '
+      'lost framing, a reset or the device closed fails, as does no traffic while bt-scan runs', host='hci', needs=['bt', 'hci']),
     L('wifi', '32 MB pushed to the Wi-Fi address every 10 min', host='wifi', needs=['wifi']),
     L('usbnet', '32 MB each way over the USB gadget link every 10 min (gadget reserved)', host='usbnet', needs=['usbnet']),
     L('video', 'camsrv(4)\'s simulated sensor (288x162, 30 fps; Bayer to I420) held for the run with videnc(1) beside it and exported on 8704; read whole as a live viewer reads it, a minute at a time', board=r'''
@@ -611,9 +622,9 @@ class Run:
         out = self.sh(
             "for(f in jitbench drawbench memtouch auth/rsagen vm zeros tlsperf vmstress tests/tls_live_test tests/sysfuzz dd cmp camsrv videnc tests/feedrate disk/kfs disk/kfscmd disk/gefs) { ftest -e /dis/$f.dis && echo HAVE $f }",
             "cat '#S/sdctl' >[2] /dev/null | grep '^part '",
-            "for(f in '#S/sdcard' '#S/sd0' '#S/nvme0' '#Q/spi0' '#J/i2c1data' '#r/rtc' '#P/fanrpm' '#P/cputemp' '#S/nvmestat' /dev/memtags /dev/heapaudit /net/bt/status '#i/draw') { ftest -e $f && echo DEV $f }",
+            "for(f in '#S/sdcard' '#S/sd0' '#S/nvme0' '#Q/spi0' '#J/i2c1data' '#r/rtc' '#P/fanrpm' '#P/cputemp' '#S/nvmestat' /dev/memtags /dev/heapaudit /net/bt/status '#H/hci0/status' '#i/draw') { ftest -e $f && echo DEV $f }",
             "ls '#X' >[2] /dev/null > /dev/null && echo DEV vm",
-            "cat /net/bt/status >[2] /dev/null | sed 1q",
+            "cat /net/bt/status >[2] /dev/null | grep '^(up|transport) '",
             "cat /net/ipifc/*/status | grep '^device|^	[0-9]'",
             "echo BOARDTIME `{date -n}",
             limit=60)
@@ -656,6 +667,11 @@ class Run:
         r['vm'] = ('vm' in dev and 'vm' in have, '#X and /dis/vm.dis')
         r['bt'] = ('up 1' in out, '/net/bt up' if 'up 1' in out else '/net/bt not up (no /n/dos/bt?)')
         r['bdaddr'] = (self.info.bdaddr is not None, 'Bluetooth address in ~/pitools/boards')
+        # the radio's line through #H, with bt9p on it rather than on #t's eia
+        onh = re.search(r'^transport \S*hci0/data', out, re.M) is not None
+        r['hci'] = ('#H/hci0/status' in dev and onh,
+                    '#H, bt9p on /dev/hci0/data' if '#H/hci0/status' in dev and onh else
+                    ('#H, but bt9p is not on /dev/hci0/data' if '#H/hci0/status' in dev else 'no #H (hci(3)) in this kernel'))
         addrs = re.findall(r'^\t(\d+\.\d+\.\d+\.\d+) ', out, re.M)
         devs = re.findall(r'^device (\S+)', out, re.M)
         ifs = list(zip(devs, addrs))
@@ -1084,6 +1100,77 @@ class Run:
         ok = bool(m) and m.group(1) == m.group(2)
         return ok, 'l2ping %s' % (('%s/%s answered' % (m.group(2), m.group(1))) if m else (r.stdout + r.stderr).strip()[-80:])
 
+    def h_btdata(self):
+        """BTDATA_KB of a pattern to the board's RFCOMM echo, read back and
+        compared; the writer and reader run at once, as a link is used"""
+        n = BTDATA_KB * 1024
+        pat = bytes(((i * 7 + (i >> 8) + (i >> 16)) & 255) for i in range(n))
+        lk = self.hres.take('hci0')
+        try:
+            s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+            s.settimeout(30)
+            try:
+                s.connect((self.info.bdaddr, BTDATA_CH))
+            except OSError as e:
+                s.close()
+                return False, 'rfcomm connect: %s' % e
+            werr = []
+            def writer():
+                off = 0
+                try:
+                    while off < n:
+                        off += s.send(pat[off:off + 990])
+                except OSError as e:
+                    werr.append('write at %d: %s' % (off, e))
+            t0 = time.time()
+            w = threading.Thread(target=writer, daemon=True); w.start()
+            got = bytearray(); rerr = None
+            try:
+                while len(got) < n and time.time() - t0 < 600:
+                    b = s.recv(65536)
+                    if not b:
+                        rerr = 'the board closed after %d bytes' % len(got)
+                        break
+                    got += b
+            except OSError as e:
+                rerr = 'read after %d bytes: %s' % (len(got), e)
+            dt = time.time() - t0
+            s.close(); w.join(5)
+        finally:
+            self.hres.give(lk)
+        bad = next((i for i in range(len(got)) if got[i] != pat[i]), -1)
+        note = '%d/%d KB echoed in %.0f s (%.1f KB/s)' % (len(got) // 1024, BTDATA_KB, dt, len(got) / 1024 / max(dt, 0.001))
+        if bad >= 0:
+            return False, '%s; wrong from byte %d' % (note, bad)
+        if werr or rerr or len(got) != n:
+            return False, '%s; %s' % (note, '; '.join(werr + ([rerr] if rerr else [])) or 'short')
+        return True, note
+
+    def h_hci(self):
+        """hci(3)'s status: no error count risen since the last look, framing
+        not lost, the device still open, and traffic while bt-scan scans"""
+        out = self.sh("cat '#H/hci0/status'", limit=30)
+        st = {m.group(1): m.group(2) for m in re.finditer(r'^(\w+) (\S+)$', out, re.M)}
+        if 'rx' not in st:
+            return False, 'no status from #H/hci0: ' + out.strip()[-120:]
+        c = {k: int(v) for k, v in st.items() if v.isdigit()}
+        prev, self.hcilast = getattr(self, 'hcilast', None), c
+        note = 'rx %d tx %d baud %s' % (c['rx'], c['tx'], st.get('baud', '?'))
+        bad = []
+        if c.get('lost'):
+            bad.append('framing lost')
+        if c.get('open') == 0:
+            bad.append('data not open (bt9p gone?)')
+        if prev is None:
+            bad += ['%s %d' % (k, c[k]) for k in HCIBAD if k != 'resets' and c.get(k)]
+        else:
+            bad += ['%s %d->%d' % (k, prev.get(k, 0), c[k]) for k in HCIBAD if c.get(k, 0) > prev.get(k, 0)]
+            if c['rx'] <= prev['rx'] and self.state.get('bt-scan') == 'run':
+                bad.append('nothing received in 2 min with bt-scan running')
+        if bad:
+            return False, '%s: %s' % (', '.join(bad), note)
+        return True, note
+
     def h_console(self):
         mark = 'chk%d' % int(time.time())
         log = self.info.caplog(); off = os.path.getsize(log)
@@ -1345,6 +1432,11 @@ class Run:
             loops = 'sh /tmp/soak/soakd.sh soakd $old'
         if self.cons:
             self.holdhost('sinks', sinks)
+            if self.state.get('bt-data') == 'run':
+                # bt9p answers connections only while connectable; the echo
+                # is cat, as the network sink's is
+                self.holdhost('bt-echo', "echo connectable on > /net/bt/ctl; echo pairable on > /net/bt/ctl; "
+                              "listen -A 'bt!*!rfcomm%d' {cat} &; while %s {sleep 30}" % (BTDATA_CH, live('bt-echo')))
             self.holdhost('soakd', loops)
             if getattr(self, 'vm0loads', False):
                 self.holdhost('soakd0', 'sh /tmp/soak/soakd0.sh soakd0 $old')
@@ -1371,6 +1463,8 @@ class Run:
         if st('wifi'): self.every(600, self.h_wifi, 'wifi', first=180)
         if st('usbnet'): self.every(600, self.h_usbnet, 'usbnet', first=300)
         if st('bt'): self.every(600, self.h_bt, 'bt', first=420)
+        if st('bt-data'): self.every(600, self.h_btdata, 'bt-data', first=120)
+        if st('hci'): self.every(120, self.h_hci, 'hci', first=90)
         if st('console'): self.every(3600, self.h_console, 'console', first=600)
         if st('video-remote'): self.every(1800, self.h_video, 'video-remote', first=900)
         if st('vm'):

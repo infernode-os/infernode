@@ -255,8 +255,15 @@ testPostLength(t: ref T)
 
 testLongRequest(t: ref T)
 {
+	# longer than one message of the mount, whatever size it agreed
+	# (8K when styxservers took no more; up to a megabyte now)
+	fd := sys->open(mnt + "/http/post", Sys->ORDWR);
+	if(fd == nil)
+		t.fatal(sys->sprint("open post: %r"));
+	n := sys->iounit(fd) + 1000;
+	fd = nil;
 	body := "";
-	for(i := 0; i < 9000; i++)
+	for(i := 0; i < n; i++)
 		body[len body] = 'a' + i % 26;
 	(r, err) := request("post", url("/ok") + "\n" + body);
 	t.assert(err != nil && contains(err, "longer than one 9P message"),

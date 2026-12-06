@@ -336,8 +336,10 @@ lastcount: list of (string, string);
 
 report(dir: string, clients: list of string, t0: int)
 {
-	tok := 0;
-	tbad := 0;
+	# big: the Pi 5's clients passed 2^31 round trips together in 16 h
+	# (2026-12-06), and the total, an int, went negative
+	tok := big 0;
+	tbad := big 0;
 	per := "";
 	for(l := clients; l != nil; l = tl l){
 		s := oneline(readfile(hd l));
@@ -351,15 +353,15 @@ report(dir: string, clients: list of string, t0: int)
 					(n, f) = sys->tokenize(s, " ");
 				}
 		if(n >= 2){
-			tok += int hd f;
-			tbad += int hd tl f;
+			tok += big hd f;
+			tbad += big hd tl f;
 		}
 		per += sys->sprint(" %s=%s", basename(hd l), s);
 	}
 	vms := "";
 	for(k := 0; k < NVM; k++)
 		vms += " |" + oneline(readfile(sys->sprint("#X/vm/%d/status", k)));
-	line := sys->sprint("vmstress: %ds starts %d startfail %d done %d bursts %d burstfail %d kills %d killfail %d traffic ok %d bad %d;%s;%s\n",
+	line := sys->sprint("vmstress: %ds starts %d startfail %d done %d bursts %d burstfail %d kills %d killfail %d traffic ok %bd bad %bd;%s;%s\n",
 		(sys->millisec() - t0) / 1000, cnt.starts, cnt.startfail, cnt.done,
 		cnt.bursts, cnt.burstfail, cnt.kills, cnt.killfail, tok, tbad, vms, per);
 	sys->print("%s", line);
@@ -412,13 +414,13 @@ client(file, out: string)
 {
 	fd := sys->open(file, Sys->ORDWR);
 	if(fd == nil){
-		writecount(out, 0, 1);
+		writecount(out, big 0, big 1);
 		sys->fprint(stderr, "vmstress: client: open %s: %r\n", file);
 		return;
 	}
 	seed = sys->millisec() | 1;
-	ok := 0;
-	bad := 0;
+	ok := big 0;
+	bad := big 0;
 	last := sys->millisec();
 	buf := array[512] of byte;
 	for(i := 0; ; i++){
@@ -441,7 +443,7 @@ client(file, out: string)
 		}
 		if(got != n || !same(buf[0:got], p)){
 			bad++;
-			if(bad < 5){
+			if(bad < big 5){
 				why := "";
 				if(got == n)
 					why = ", different";
@@ -467,11 +469,11 @@ same(a, b: array of byte): int
 	return 1;
 }
 
-writecount(out: string, ok, bad: int)
+writecount(out: string, ok, bad: big)
 {
 	fd := sys->create(out, Sys->OWRITE, 8r666);
 	if(fd != nil)
-		sys->fprint(fd, "%d %d\n", ok, bad);
+		sys->fprint(fd, "%bd %bd\n", ok, bad);
 }
 
 job(kind, done: string)

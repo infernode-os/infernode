@@ -523,6 +523,16 @@ file the string:
 .PP
 .BI tag= tagno
 .PP
+In the graphical interfaces the reader is
+.BR auth/needkeyui ,
+which the boot starts: it asks the user about each request for a
+.B proto=cnsaexempt
+key with
+.BR wm/needkey ,
+a window with Allow and Deny (in Lucifer an app of its own in the
+presentation zone, gone when answered), writes the key on Allow, and
+declines every other request at once, as with nobody reading.
+.PP
 .B Needkey
 is exclusive open
 .RB ( DMEXCL ):
@@ -814,6 +824,33 @@ attributes.
 A key with no
 .B user
 or an empty password is refused when it is stored.
+.PP
+.B Cnsaexempt
+is the user's consent to a TLS server that is not CNSA's, for a machine
+in CNSA mode
+.RI ( tls (2)).
+Its key has no secret:
+.IP
+.EX
+key proto=cnsaexempt server=\fIhost\fP
+.EE
+.PP
+.I host
+is a host name, or
+.BI *. domain
+for every name ending
+.BI . domain\f1;
+case is ignored.
+A request
+.B start proto=cnsaexempt role=client server=\fIhost\fP
+is done when a key names the host; with none it asks
+.B needkey
+for one, which is how the user is asked; with nobody to ask it fails.
+.B role=check
+asks nobody: done when a key names the host, and an error when none does.
+A key with no
+.BR server= ,
+or one that is not a host name, is refused when it is stored.
 .PP
 .B Oauth
 answers as

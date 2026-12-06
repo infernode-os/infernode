@@ -554,6 +554,18 @@ focusdirty(Tk *tk)
 	}
 }
 
+/*
+ * Whether a widget is one the user types into: an entry or a text
+ * widget that is not disabled.
+ */
+static int
+tktypedinto(Tk *tk)
+{
+	if(tk == nil || (tk->flag & Tkdisabled))
+		return 0;
+	return tk->type == TKentry || tk->type == TKtext;
+}
+
 void
 tksetkeyfocus(TkTop *top, Tk *new, int dir)
 {
@@ -566,6 +578,15 @@ tksetkeyfocus(TkTop *top, Tk *new, int dir)
 	if(old == new)
 		return;
 	c->tkkeygrab = new;
+	/*
+	 * Focus moving onto a field typed into, or off one, is told to the
+	 * window manager ("kbd 1", "kbd 0"): with no keyboard but the one
+	 * on the screen (a phone), Lucifer shows it for the field and hides
+	 * it after.  Window managers that have no use for it refuse it, and
+	 * tkclient takes no notice.
+	 */
+	if(tktypedinto(old) != tktypedinto(new))
+		tkwreq(top, "kbd %d", tktypedinto(new));
 	if(top->focused == 0)
 		return;
 	if(old != nil && old != top->root){

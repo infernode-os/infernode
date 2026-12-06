@@ -385,6 +385,7 @@ counter(f: string): (array of byte, string)
 # read as a slot until the first is written.
 #
 CTRLOCKWAIT:	con 5000;	# ms to wait for the lock
+CTRLOCKREFUSE:	con 500;	# ms the directory must refuse it
 
 ctrnext(f: string, now: big): (big, string)
 {
@@ -511,7 +512,7 @@ ctrwrite(f: string, v: big): string
 ctrlock(lf: string): (ref Sys->FD, string)
 {
 	t0 := sys->millisec();
-	gone := 0;
+	gone := -1;	# when the lock was first found not made and not there
 	for(;;){
 		fd := sys->create(lf, Sys->OWRITE|Sys->OEXCL|Sys->ORCLOSE, 8r600);
 		if(fd != nil)
@@ -520,11 +521,21 @@ ctrlock(lf: string): (ref Sys->FD, string)
 		(ok, nil) := sys->stat(lf);
 		if(ok < 0){
 			# Not made, and not there to be waited for: the directory
-			# refuses it (a holder that has just let go is retried).
-			if(++gone >= 3)
+			# refuses it, or a holder let go between the create and the
+			# stat (with several allocators that happens many times in
+			# a row; on Windows a file removed on close stays, delete
+			# pending, while another handle is open).  Refused only
+			# when it lasts CTRLOCKREFUSE, or the directory is not there.
+			(dok, nil) := sys->stat(dirname(lf));
+			if(dok < 0)
+				return (nil, sys->sprint("sdg: can't make counter lock %s: %s", lf, err));
+			now := sys->millisec();
+			if(gone < 0)
+				gone = now;
+			else if(now - gone >= CTRLOCKREFUSE)
 				return (nil, sys->sprint("sdg: can't make counter lock %s: %s", lf, err));
 		}else
-			gone = 0;
+			gone = -1;
 		if(sys->millisec() - t0 > CTRLOCKWAIT)
 			return (nil, sys->sprint("sdg: counter lock %s held for %d ms", lf, CTRLOCKWAIT));
 		sys->sleep(10);

@@ -794,11 +794,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
 	# captures the shared slot that plan/todo legitimately require.  The
 	# machine's CNSA policy (tls(2)) stays too, read-only like the rest: an
-	# agent's fetches are held to the node's TLS, reach the servers the node
-	# names as exceptions, and cannot name more.
+	# agent's fetches are held to the node's TLS.  (The servers the user
+	# has allowed are factotum's keys, not the environment's.)
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: "cnsatlsexempt" :: nil, 0);
+		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: nil, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}
@@ -1845,6 +1845,8 @@ privilegedcontrolpath(path: string, tools: list of string): int
 		return 1;
 	if(calendarcontrolpath(path))
 		return 1;
+	if(slackcontrolpath(path))
+		return 1;
 	if(fixedservicecontrolpath(path))
 		return 1;
 	return 0;
@@ -2002,6 +2004,21 @@ auditcontrolpath(path: string): int
 	return path == "/mnt/audit" ||
 		path == "/mnt/audit/ctl" || prefix(path, "/mnt/audit/ctl/") ||
 		path == "/mnt/audit/chain" || prefix(path, "/mnt/audit/chain/");
+}
+
+slackcontrolpath(path: string): int
+{
+	# slack9p(4): ctl connects workspaces with the user's tokens; a
+	# workspace's directory, its channels/ and dm/ hold every
+	# conversation's post, so a grant of one would let an agent write
+	# anywhere as the user.  A conversation's own directory, or its
+	# feed, history or post, is granted by name; event is read-only.
+	if(path == "/mnt/slack" || path == "/mnt/slack/ctl")
+		return 1;
+	if(prefix(path, "/mnt/slack/") && componentcount(path) <= 4 &&
+	   !(componentcount(path) == 4 && pathhascomponent(path, "event")))
+		return 1;
+	return 0;
 }
 
 calendarcontrolpath(path: string): int

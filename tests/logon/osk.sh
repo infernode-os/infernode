@@ -29,5 +29,12 @@ shot typed
 # hidden to its handle (as its keyboard glyph does)
 echo toggle > /mnt/osk/ctl
 shot handle
+# shown again, and a key typed on the machine's keyboard: osk hides, and
+# the key is in the field with the six (the form laid out again cleared it)
+echo f0 400 60 1 > /dev/fingers
+echo f0 400 60 0 > /dev/fingers
+sleep 2
+echo -n z > /dev/keyboard
+shot machine
 echo R done
 echo halt > '#c/sysctl'

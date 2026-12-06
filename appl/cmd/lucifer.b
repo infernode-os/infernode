@@ -1216,24 +1216,27 @@ reqkbd(on: int)
 }
 
 # 1 if the focused activity's active workspace app subscribed to the
-# keyboard, else 0. Used to restore the keyboard when the Workspace zone
-# is brought back on screen.
+# keyboard or has a field typed into focused, else 0. Used to restore the
+# keyboard when the Workspace zone is brought back on screen.
 activeappwantskbd(): int
 {
 	if(curtaskpres == nil)
 		return 0;
-	return istextapp(curtaskpres.activeappid);
+	return istextapp(curtaskpres.activeappid) || appkbdwant;
 }
+
+# A workspace app's Tk focus is on a field typed into ("kbd 1"): the
+# keyboard on the screen comes back with the Workspace.
+appkbdwant := 0;
 
 # Whether a workspace app should auto-raise the soft keyboard when it
 # becomes the active app. Many wm apps call startinput("kbd") as
 # boilerplate without actually being text editors (about, fractals, …),
 # so the kbd subscription is NOT a reliable signal — it popped the
 # keyboard over non-text apps. Gate on a small allowlist of apps that own
-# a full-window text area instead. (Form apps like settings use widget
-# Textfields, which raise the keyboard on field focus via widget.b, so
-# they are deliberately NOT here — otherwise the keyboard would pop on
-# open before any field is tapped.) The artifact id is the app basename.
+# a full-window text area instead. (A form's fields raise it when one has
+# Tk's focus: libtk sends "kbd 1", appkbdwant.) The artifact id is the
+# app basename.
 istextapp(id: string): int
 {
 	case id {
@@ -1785,6 +1788,16 @@ preswmloop(scr: ref Screen, zoner: Rect,
 				cursors = setcursor(cursors, c, s);
 				if(c == ptrto)
 					shown = showcursor(s, shown);
+			}
+			# "kbd 1" / "kbd 0": Tk's focus moved onto a field typed
+			# into, or off one (libtk's tksetkeyfocus).  On a phone the
+			# keyboard on the screen follows it while the Workspace is
+			# shown: a form's fields (Keyring's, Settings') could not
+			# be typed into by touch.
+			if(s == "kbd 1" || s == "kbd 0") {
+				appkbdwant = s == "kbd 1";
+				if(mobile && expanded_zone == 1)
+					reqkbd(appkbdwant || activeappwantskbd());
 			}
 			if(len s >= 8 && s[0:8] == "!reshape" ||
 			   len s >= 9 && s[0:9] == "!onscreen") {
@@ -4372,6 +4385,7 @@ handleprescurrent()
 	# but only while the Workspace zone is the one on screen, else the
 	# chat zone owns the keyboard. Only genuine text apps raise it (not
 	# every kbd-subscribing app — see istextapp). reqkbd no-ops off mobile.
+	appkbdwant = 0;		# the new app says again if a field of its has focus
 	if(!mobile || expanded_zone == 1) {
 		if(atype == "app" && istextapp(newid))
 			reqkbd(1);

@@ -301,9 +301,10 @@ enum
 int	typesperm = 1;	/* until the first VM runs its first module: interp.h, Permref */
 
 static void
-destroyh(Heap *h)
+destroyh(Heap *h, ulong pc)
 {
 	Type *t;
+	Prog *p;
 
 	if(heapmonitor != nil)
 		heapmonitor(1, h, 0);
@@ -314,7 +315,14 @@ destroyh(Heap *h)
 		gcunlock();
 		freetype(t);
 	}
+#ifdef INFERNO_NATIVE
+	USED(pc);
+	USED(p);
 	poolfree(heapmem, h);
+#else
+	p = currun();
+	poolfreepc(heapmem, h, pc, p != nil ? p->pid : 0);	/* who, for a block freed twice (alloc.c) */
+#endif
 }
 
 void
@@ -344,10 +352,10 @@ destroy(void *v)
 	}
 
 	ddepth++;
-	destroyh(h);
+	destroyh(h, getcallerpc(&v));
 	if(ddepth == 1) {
 		while(ndq > 0)
-			destroyh(dq[--ndq]);
+			destroyh(dq[--ndq], getcallerpc(&v));
 	}
 	ddepth--;
 }

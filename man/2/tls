@@ -126,36 +126,50 @@ P-256 key does not start.
 Nothing negotiates down: a peer that cannot is refused, saying why.
 .PP
 Public servers do not offer SecP384r1MLKEM1024.
-A CNSA machine reaches one only if it is named as an exception, in
-.B /env/cnsatlsexempt
-(the host's
-.BR CNSATLSEXEMPT ,
-a board's
-.B cnsatlsexempt
-card file): host names and
-.BI *. domain\f1s,
-separated by blanks, commas or newlines, matched against the
-.B Config.servername
-the client is given, case ignored.
-.BI *. domain
-names every name ending
-.BI . domain\f1,
-not
-.I domain
-itself; nothing else is a pattern, and
-.B *
-alone names nothing.
-A connection to an exception is made as one outside the mode is.
-A server takes no exceptions.
-The exceptions are the environment's: a program in an environment of
-its own has none.
-.SH EXAMPLES
-A machine in CNSA mode whose agent uses a model's API and fetches
-nothing else from the web (in the host's shell, before
-.IR emu (1)):
+A CNSA machine reaches one only with its user's consent, which is a key
+of
+.IR factotum (4)'s:
 .IP
 .EX
-CNSAMODE=1 CNSATLSEXEMPT='api.anthropic.com' emu ...
+key proto=cnsaexempt server=api.anthropic.com
+.EE
+.PP
+naming the
+.B Config.servername
+the client is given (case ignored), or
+.BI server=*. domain
+for every name ending
+.BI . domain1
+(not
+.I domain
+itself).
+A connection to a server so allowed is made as one outside the mode is.
+With no key for the server, the client offers the mode alone; if the
+server refuses it (an alert of handshake_failure, protocol_version or
+insufficient_security), or its chain or signature is not CNSA's, the
+client asks factotum for the key, and factotum asks the user through
+.B needkey
+when it has none.
+Allowed, the client returns the error
+.IP
+.EX
+tls: CNSA mode: IserverP does not speak CNSA's TLS (IwhyP); allowed now: connect again
+.EE
+.PP
+since the connection it was given is spent and it cannot make another
+(it may be a proxy's tunnel): the caller connects again.
+Denied, or with no factotum or nobody reading
+.BR needkey ,
+the server is refused, saying why.
+It is the one way an exception is made, for every program.
+A server takes no exceptions.
+.SH EXAMPLES
+A machine in CNSA mode whose user has allowed a model's API ahead of
+time, as a key put in factotum (and saved with
+.BR sync ):
+.IP
+.EX
+echo 'key proto=cnsaexempt server=api.anthropic.com' >/mnt/factotum/ctl
 .EE
 .PP
 A web server in CNSA mode, with a P-384 key:
@@ -166,18 +180,19 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 \e
 CNSAMODE=1 emu svc/httpd/httpd -c cert.pem -k key.pem /usr/web
 .EE
 .SH FILES
-.TF /env/cnsatlsexempt
+.TF /mnt/factotum/rpc
 .TP
 .B /lib/certs
 the roots a server's chain must end at
 .TP
-.B /env/cnsatlsexempt
-the servers a CNSA machine may reach with TLS that is not the mode's
+.B /mnt/factotum/rpc
+asked whether the user allows a server that is not CNSA's
 .SH SOURCE
 .B /appl/lib/crypt/tls.b
 .br
 .B /module/tls.m
 .SH SEE ALSO
+.IR factotum (4),
 .IR httpd (8),
 .IR keyring-auth (2),
 .IR login (6),

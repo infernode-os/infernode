@@ -18,6 +18,7 @@ SYSMODULES= \
 	x509.m\
 	draw.m\
 	ip.m\
+	factotum.m\
 
 DISBIN=$ROOT/dis/lib/crypt
 

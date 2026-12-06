@@ -128,6 +128,12 @@ case "$(line le)" in
 *) fail "LE: $(line le)" ;;
 esac
 [ "$(line bthid)" -ge 1 ] 2>/dev/null && pass "bthid runs for it" || fail "bthid: $(line bthid)"
+# what bt9p, btmock and the rest said, which the checks above do not
+# show: a server that went ("mount rpc error") says why only there
+if [ $failed != 0 ]; then
+	echo "--- the emulator's console, less the driver's lines:"
+	sed -n '/^R /!p' "$LOG" | tail -60
+fi
 
 # ── hosted: no interface of its own, no bt9p ──
 cat > "$ROOT/$T/steps.sh" <<'EOF'

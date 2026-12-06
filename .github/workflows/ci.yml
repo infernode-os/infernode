@@ -94,7 +94,10 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
+      # update tried three times: a mirror in the middle of a sync serves
+      # an index of the wrong size, which Acquire::Retries does not
+      # retry, and apt gives up (Linux ARM64, PR #1350)
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -323,7 +326,7 @@ jobs:
         # httpd(8) and the TLS client in two emulators, in and out of CNSA
         # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
         # default ones on it with no setting, a P-256 server refused and
-        # taken once named in CNSATLSEXEMPT, the machine's switch held
+        # taken once the user allows it (factotum's needkey), the machine's switch held
         # after NEWENV.  CNSAMODE once left TLS classical.
         chmod +x tests/host/tls_cnsa_policy_test.sh
         ROOT=. bash tests/host/tls_cnsa_policy_test.sh
@@ -850,7 +853,7 @@ jobs:
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
-              llmsrv_flush_test llmsrv_models_stall_test location_test sdrfs_test
+              llmsrv_flush_test llmsrv_models_stall_test llmsrv_cnsa_consent_test location_test sensor_test video_test sdrfs_test
               sdr_demod_test
               timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
@@ -865,9 +868,10 @@ jobs:
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
               cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
+              websocket_test slack9p_test
           - shard: 2
             tests: >-
-              amd64_jit_code_leak_test audiolevel_test audioring_test kernelpins_test kernrandom_test awk_builtins_test calendar9p_test kfscheck_test gefs_test gefs_crash_test gefsroot_test
+              amd64_jit_code_leak_test audiolevel_test audioring_test kernelpins_test kernrandom_test awk_builtins_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
               cpu_boundary_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
@@ -875,7 +879,7 @@ jobs:
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test
-              export_limits_test devip_conv_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              export_limits_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
@@ -911,7 +915,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1028,7 +1032,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1260,7 +1264,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test remote_window_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test needkeyui_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -1389,7 +1393,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1608,7 +1612,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1810,7 +1814,7 @@ jobs:
 
     - name: Install the cross compiler and qemu-user
       run: |
-        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update)
         sudo apt-get -o Acquire::Retries=5 install -y build-essential gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
 
     # The host's mk and limbo drive the cross build; dis/ is portable
@@ -2261,7 +2265,7 @@ jobs:
         # As the Linux GUI job's wm and osk parts; wm_cursor_test and
         # lucifer_cursor_test need LD_PRELOAD and skip here (77).
         case $GUI in
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test needkeyui_test logon_bio_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test" ;;
         esac
         failed=
@@ -2336,7 +2340,7 @@ jobs:
         ./build-sdl3-ios.sh > /tmp/sdl3.log 2>&1 || { tail -40 /tmp/sdl3.log; exit 1; }
         ./build-ios-app.sh --gui
         xcrun simctl terminate booted os.infernode.ios || true
-        ( xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ios-gui.log 2>&1 ) &
+        ( SIMCTL_CHILD_INFERNODE_SKIPLOGON=1 xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ios-gui.log 2>&1 ) &
         for i in $(seq 1 24); do
           grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log && break
           sleep 5
@@ -2344,6 +2348,11 @@ jobs:
         grep -vE '^$' /tmp/ios-gui.log | tail -40
         grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log || {
           echo "::error::Lucifer did not finish booting in the iOS Simulator"; exit 1; }
+
+    # The bridges (emu/iOS/*.m) built with ARC, as they are written: under
+    # manual counting a cancelled Face ID faulted the emulator.
+    - name: iOS Objective-C bridges compile under ARC
+      run: SDL3_IOS_INCLUDE=$HOME/sdks/SDL3-ios-sim-arm64/include ./tests/host/ios_objc_arc_test.sh
 
     # iPadOS: the same universal app (UIDeviceFamily 1 and 2) on an iPad
     # simulator. The iPhone is shut down first: build-ios-app.sh installs
@@ -2361,7 +2370,7 @@ jobs:
       run: |
         ./build-ios-app.sh --gui
         xcrun simctl terminate booted os.infernode.ios || true
-        ( xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ipad-gui.log 2>&1 ) &
+        ( SIMCTL_CHILD_INFERNODE_SKIPLOGON=1 xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ipad-gui.log 2>&1 ) &
         for i in $(seq 1 24); do
           grep -q 'lucipres: plumb consumer listening' /tmp/ipad-gui.log && break
           sleep 5
@@ -2442,6 +2451,14 @@ jobs:
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       shell: powershell
+      # Debug information beside the optimized code (/Z7 in each object,
+      # a .pdb from the link), kept with the emulator when the job fails:
+      # a panic names its callers as o.emu.exe+offset, which the .pdb
+      # turns into source lines (the suite's "alloc:D2B" panics gave bare
+      # addresses of a binary nobody kept).
+      env:
+        INFERNODE_CFLAGS: /Z7
+        INFERNODE_LDFLAGS: /DEBUG /OPT:REF /OPT:ICF
       run: |
         .\build-windows-amd64.ps1
 
@@ -2457,6 +2474,10 @@ jobs:
           Write-Error "Limbo compiler not built"
           exit 1
         }
+        # The volume the tests' files are on: a remove of an open file
+        # leaves its name behind where it does not delete the POSIX way
+        # (emu/Nt/devfs.c fsdelnow).
+        fsutil fsinfo volumeinfo ((Get-Location).Drive.Name + ':') | Select-String 'File System Name|Volume Name|Supports POSIX'
 
     - name: Launchers carry the release's version
       shell: powershell
@@ -2610,6 +2631,18 @@ jobs:
 
         Get-Content 'jit-bench.txt'
         Write-Host "JIT benchmarks complete (informational only)."
+
+    - name: Keep the emulator and its symbols
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: failure()
+      with:
+        name: windows-emu-symbols
+        path: |
+          emu\Nt\o.emu.exe
+          emu\Nt\o.emu.pdb
+          test-output.txt
+        if-no-files-found: ignore
+        retention-days: 14
 
     - name: Upload Windows build artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

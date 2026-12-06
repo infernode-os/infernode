@@ -231,12 +231,18 @@ if {~ $osk on} {
 # the interface chosen is the one the screen offers next time.  It is
 # the login screen's: with skiplogon the interface is Assistant,
 # whatever was chosen there.  $interface, set before this runs, starts
-# that one either way.  A phone or tablet has Assistant alone: wm/wm's
-# windows are not for a touch screen held in the hand.  Assistant was
-# called Lucia here: a file or $interface naming Lucia is taken for
-# Assistant.
+# that one either way.  A phone or tablet offers both: the Desktop is
+# for one with a keyboard and mouse attached, the screen of a machine
+# that has none (its name space bound in, its programs run with cpu),
+# and comes first, the choice made if none was, when a keyboard is
+# listed in /dev/keyboards (read once: a second read waits for a
+# change).  Android lists none until one types.  Assistant was called
+# Lucia here: a file or $interface naming Lucia is taken for Assistant.
 interfaces=(Assistant Desktop)
-if {~ $infmobile 1} {interfaces=(Assistant)}
+if {~ $infmobile 1} {
+	kbs=`{read 4096 < /dev/keyboards >[2] /dev/null}
+	if {~ $kbs keyboard} {interfaces=(Desktop Assistant)}
+}
 about=(-d 'Assistant=Agent-first. Voice, touch and keyboard input. Adaptive layout.' -d 'Desktop=Overlapping windows, pointer input, command shell.')
 interfacefile=/usr/^$user^/lib/interface
 if {! ftest -d /usr/^$user^/lib} {
@@ -301,9 +307,12 @@ if {~ $loggedin 0} {
 
 # The interface to start: $interface if it was set, else the one chosen
 # at the login screen, else the first; and one of $interfaces
-# whichever it is.
+# whichever it is.  With no login screen it is Assistant, as said
+# above: the first offered is the Desktop on a phone with a keyboard
+# attached (the iOS Simulator has the Mac's), and CI's simulator boot,
+# waiting for Lucifer, waited for ever.
 if {~ $#interface 0} {
-	if {~ $skip 0} {interface=`{cat $interfacefile >[2] /dev/null}}
+	if {~ $skip 0} {interface=`{cat $interfacefile >[2] /dev/null}} {interface=Assistant}
 }
 if {~ $interface Lucia} {interface=Assistant}
 known=0
@@ -315,6 +324,11 @@ echo 'boot: interface' $interface
 # into the null over its /dev/sysctl, so the board is still running,
 # with a dead panel.
 boardup='boot: the desktop has exited. The machine is still up: a Quit from the panel cannot halt the board (its /dev/sysctl is null). Halt or reboot from the serial console.'
+
+# The user's answers to factotum's questions (needkey): whether to allow
+# a TLS server that is not CNSA's (tls(2)).  Before llmsrv, whose backend
+# may be one.  With no factotum it says so and goes.
+auth/needkeyui >[2] /dev/null &
 
 # (Re-)start LLM service in the background: lib/lucifer/llmsrv.sh,
 # which a standalone Xenith runs too.  Backgrounded so the desktop
@@ -346,6 +360,22 @@ echo 'register sms /dis/veltro/sources/sms.dis' > /mnt/msg/ctl
 # absent (same posture as sms above). See docs/MESSAGE-INTEGRATION.md.
 if {ftest -f /lib/veltro/sources/email.conf} {
 	echo register email /dis/veltro/sources/email.dis `{cat /lib/veltro/sources/email.conf} > /mnt/msg/ctl
+}
+
+# Slack — only when workspaces are named: /lib/veltro/sources/slack.conf
+# holds their names, each with its tokens in factotum (service=slack and
+# service=slack-socket, dom= the name; slack9p(4)).  slack9p serves them
+# at /mnt/slack; each workspace's event file, bound under /n where
+# ninepsrc reads, is a message source, so a Slack message is a
+# notification as mail is.  A workspace with no key is disconnected
+# saying so, and its source waits.
+if {ftest -f /lib/veltro/sources/slack.conf} {
+	/dis/slack9p.dis
+	bind /mnt/slack /n/slack
+	for ws in `{cat /lib/veltro/sources/slack.conf} {
+		echo connect $ws > /mnt/slack/ctl
+		echo register slack-^$ws /dis/veltro/ninepsrc.dis 'mounted=1' 'mountpt=/n/slack' 'file='^$ws^'/event' 'name=slack-'^$ws > /mnt/msg/ctl
+	}
 }
 
 # Mail depth service — /mnt/mail (IMAP/SMTP as files, man/4/mail9p). Started

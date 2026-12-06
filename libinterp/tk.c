@@ -1101,8 +1101,15 @@ tkfreetop(Heap *h, int swept)
 	int wgtype, locked;
 	void *r;
 	TkPanelimage *pi, *nextpi;
+	Dsave ds;
 
 	t = H2D(TkTop*, h);
+	/*
+	 * Freeing the widgets frees their images, whose display lock and
+	 * flush let the VM go: this destroy's state is kept across that
+	 * (heap.c), as freedrawimage's is.
+	 */
+	destroysave(&ds);
 	/*
 	 * Tk_toplevel frees a top it could not finish, which has no
 	 * context yet; its lock was taken all the same, through nil, and
@@ -1223,6 +1230,7 @@ tkfreetop(Heap *h, int swept)
 		t->wmctxt = H;
 		destroy(r);
 	}
+	destroyrestore(&ds);
 }
 
 static void

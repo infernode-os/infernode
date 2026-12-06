@@ -541,6 +541,7 @@ freedrawdisplay(Heap *h, int swept)
 {
 	DDisplay *dd;
 	Display *d;
+	Dsave ds;
 
 	dd = H2D(DDisplay*, h);
 
@@ -560,7 +561,9 @@ freedrawdisplay(Heap *h, int swept)
 	d->black = nil;
 	d->opaque = nil;
 	d->transparent = nil;
+	destroysave(&ds);	/* lockdisplay and the flush let the VM go: heap.c */
 	display_dec(dd->dref);
+	destroyrestore(&ds);
 	/* Draw_Display header will be freed by caller */
 }
 
@@ -1753,6 +1756,7 @@ freedrawscreen(Heap *h, int swept)
 	Screen *s;
 	Display *disp;
 	int locked;
+	Dsave dsv;
 
 	ds = H2D(DScreen*, h);
 	if(!swept) {
@@ -1764,11 +1768,13 @@ freedrawscreen(Heap *h, int swept)
 	if(s == nil)	/* a cell no screen was put in; its pointers went above */
 		return;
 	disp = s->display;
+	destroysave(&dsv);	/* lockdisplay and the flush let the VM go: heap.c */
 	locked = lockdisplay(disp);
 	freescreen(s);
 	if(locked)
 		unlockdisplay(disp);
 	display_dec(ds->dref);
+	destroyrestore(&dsv);
 	/* screen header will be freed by caller */
 }
 
@@ -2053,6 +2059,8 @@ freedrawfont(Heap*h, int swept)
 {
 	Draw_Font *d;
 	Font *f;
+	Dsave ds;
+
 	d = H2D(Draw_Font*, h);
 	f = lookupfont(d);
 	if(!swept) {
@@ -2061,8 +2069,10 @@ freedrawfont(Heap*h, int swept)
 	}
 	if(f == nil)	/* a cell no font was put in */
 		return;
+	destroysave(&ds);	/* lockdisplay and the flush let the VM go: heap.c */
 	font_close(f);
 	display_dec(((DFont*)d)->dref);
+	destroyrestore(&ds);
 }
 
 void
@@ -2371,6 +2381,7 @@ freedrawimage(Heap *h, int swept)
 	int locked;
 	Display *disp;
 	Draw_Image *d;
+	Dsave ds;
 
 	d = H2D(Draw_Image*, h);
 	i = lookupimage(d);
@@ -2380,11 +2391,21 @@ freedrawimage(Heap *h, int swept)
 		return;
 	}
 	disp = i->display;
+	/*
+	 * Since lockdisplay waits by letting the VM go and a flush writes
+	 * with it let go (8cc2e369a), another thread can run destroy and
+	 * the collector meanwhile: this destroy's state is kept across it,
+	 * as heap.c asks of every free routine that lets the VM go. Without
+	 * it, a block queued by a deep destroy can be freed as garbage and
+	 * then destroyed again ("alloc:D2B ... in free blk").
+	 */
+	destroysave(&ds);
 	locked = lockdisplay(disp);
 	freeimage(i);
 	if(locked)
 		unlockdisplay(disp);
 	display_dec(((DImage*)d)->dref);
+	destroyrestore(&ds);
 	/* image/layer header will be freed by caller */
 }
 

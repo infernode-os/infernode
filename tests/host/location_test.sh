@@ -22,7 +22,7 @@ command -v python3 >/dev/null || { echo "SKIP: python3 not found"; exit 77; }
 
 T=tmp/location_test.$$
 D="$ROOT/$T"
-mkdir -p "$D/none" "$D/fake"
+mkdir -p "$D/none" "$D/fake" "$D/sensors"
 trap 'rm -rf "$D"' EXIT
 cd "$ROOT"
 (unset INFERNODE_LOCATION_FAKE
@@ -32,12 +32,16 @@ with_timeout 30 "$EMU" -r"$ROOT" /dis/sh.dis /tests/gps/location.sh "/$T/none" n
 with_timeout 30 "$EMU" -r"$ROOT" /dis/sh.dis /tests/gps/location.sh "/$T/fake" fake \
 	</dev/null >"$D/fake/log" 2>&1) || true
 
+(export INFERNODE_LOCATION_FAKE='-33.856800 151.215300 12.5 4.5 87.5 85.0 230'
+with_timeout 30 "$EMU" -r"$ROOT" /dis/sh.dis /tests/gps/location.sh "/$T/sensors" fake \
+	</dev/null >"$D/sensors/log" 2>&1) || true
+
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 pass() { echo "PASS: $*"; }
 f() { cat "$D/$1" 2>/dev/null || true; }
 
-for r in none fake; do
+for r in none fake sensors; do
 	grep -q '^R done' "$D/$r/log" || { fail "the $r driver did not finish"; tail -20 "$D/$r/log"; exit 1; }
 done
 
@@ -90,6 +94,28 @@ echo "$fix" | grep -Eq '^time=[0-9-]+T[0-9:.]+Z lat=-33\.85(6[0-9]|5[0-9])[0-9]{
 
 [ "$(f fake/status.after)" = stopped ] && pass "the last reader to go stops it" ||
 	fail "status after the last: '$(f fake/status.after)'"
+
+# a compass and a barometer: HDT, HDM and PGRMZ with the fix, the
+# variation in RMC, and gpsfs's heading, magnetic heading and pressure
+# altitude
+if python3 -I - "$D/sensors/raw" <<'PY'
+import sys
+lines = [l.rstrip("\r\n")[1:].split("*")[0] for l in open(sys.argv[1], newline="") if l.strip()]
+first = lines[:6]
+kinds = [l.split(",")[0] for l in first]
+assert kinds == ["GPRMC", "GPGST", "GPGGA", "GPHDT", "GPHDM", "PGRMZ"], kinds
+rmc = first[0].split(",")
+assert rmc[10] == "2.5" and rmc[11] == "E", rmc
+assert first[3] == "GPHDT,87.5,T", first[3]
+assert first[4] == "GPHDM,85.0,M", first[4]
+assert first[5] == "PGRMZ,755,f,3", first[5]          # 230 m in feet
+PY
+then pass "a compass and a barometer: HDT, HDM, PGRMZ, the variation in RMC"
+else fail "raw: $(f sensors/raw | head -6)"
+fi
+sfix=$(f sensors/fix)
+echo "$sfix" | grep -q 'baroalt=23[01]' && echo "$sfix" | grep -q 'heading=87\.5' &&
+	pass "gpsfs reads them: heading and pressure altitude" || fail "fix: '$sfix'"
 
 [ $failed = 0 ] && echo "location_test: PASS"
 exit $failed

@@ -287,6 +287,16 @@ Window.wmctl(w: self ref Window, req: string): string
 		w.saved = w.r.min;
 	"untask" =>
 		wmreq(w, req, next);
+	"delete" =>
+		# the window manager lets go of the window; so must we, or
+		# it stays on the display, over what is drawn after it
+		# (wm/osk hidden left its keys there)
+		e := wmreq(w, req, next);
+		if(e == nil){
+			w.image = nil;
+			w.screen = nil;
+		}
+		return e;
 	* =>
 		return wmreq(w, req, next);
 	}

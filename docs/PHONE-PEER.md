@@ -643,7 +643,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | | | |
-| 3 lock: session ended in | | | |
+| 3 lock: session ended in | not ended (7 min watched) | 6.6 s | a mount of the Pi 4, watched from the Pi |
 | 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
 | 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
@@ -758,6 +758,26 @@ What was in the way, each fixed (#1363):
   could not type a capital.
 - After a refusal getauthinfo asks again, the answers given as the
   defaults; a person sees why it failed, and Enter twice retries.
+
+### 2026-12-06, a phone locked with a session on a board
+
+Each phone mounted the Pi 4's pin export (`mount -k`), and the Pi's
+console polled its connections twice a second while the phone was
+locked:
+
+- The Galaxy: the connection was gone 6.6 s after the lock, InferNode
+  still running. Android closes the sockets of an app that loses the
+  network in the background (the Pi sees the far end reset); InferNode
+  does nothing of its own when it goes to the background.
+- The iPhone: still established 6 min 40 s after the lock, when the
+  watch ended. iOS suspends the app and its kernel goes on answering
+  for the connection, so the board keeps the session until the phone
+  goes away (then TCP's keepalive ends it, in about 12 minutes).
+
+The plan's "the session should end within seconds" holds on Android by
+the system's policy and not on iOS. Ending a phone's sessions when it
+is locked would be the app's to do (iOS and SDL say when it goes to the
+background), on both, rather than left to each system.
 
 ## Sensors to confirm on each phone
 

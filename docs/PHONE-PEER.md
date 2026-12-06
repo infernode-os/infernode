@@ -785,9 +785,10 @@ minutes, fresh position fixes from `#o` at 1 and 3 minutes (none before
 location was among the service's types: a background app gets no
 location), and its camera at 30 frames a second.
 
-iOS has no such service: it suspends the app within seconds of a lock.
-Its connections look alive (the kernel answers for them) but nothing
-behind them runs. The one exception that fits is location: an app
+iOS has no such service: it suspends an app within seconds of a lock,
+by Apple's documentation; its connections look alive (the kernel
+answers for them), and nothing behind them should run. Not yet measured
+here: an iPhone serving a file, locked, read from the Mac. The one exception that fits is location: an app
 delivering location in the background keeps running, which would keep
 demo 4 serving; the uplink and the camera need the iPhone unlocked.
 

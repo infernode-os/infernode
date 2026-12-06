@@ -103,6 +103,8 @@ Core loads run on every board. Gated loads run where their resource exists.
 | **usbhid** | gadget `hid` reservation (gated) | extras | FunctionFS pointer; board must claim it | claimed every cycle |
 | **wifi** | Wi-Fi associated (gated) | radios.py, soak5 | 32 MB push to its address | no failure |
 | **bt** | `/net/bt` up + Jetson adapter reservation (gated) | radios.py, soak5 | l2ping, L2CAP 2000×600 B, RFCOMM 1000×500 B, inquiry, LE scan; links back to 0 | data intact, no leaks |
+| **bt-data** | `/net/bt` up, the board's address, Jetson adapter reservation (gated) | new | an RFCOMM echo of 512 KB from the Jetson to the board's bt9p (`listen` on `rfcomm3`, held beside the network sinks), every 10 min | every byte echoed and equal |
+| **hci** | `#H` (hci(3)) with bt9p on `/dev/hci0/data` (gated) | new | the radio line's status every 2 min | no framing, parity, overrun, dropped, bad-type or refused count risen; framing never lost; no reset; still open; rx moving while bt-scan runs |
 | **gpio** | GPIO jig (gated, probed by loopback) | gpio battery, soak5 | toggle and read back each loop pair; PWM | every read |
 | **spi / i2c** | `#Q` / `#J` with loopback/device (gated) | soak5 | SPI loopback compare; I2C reads | compare equal |
 | **draw** | a display (gated) | soak5 | drawbench every 30 s | no error |

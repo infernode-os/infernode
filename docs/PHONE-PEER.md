@@ -647,6 +647,49 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
 | 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
 
+### 2026-12-06, the phones' Desktop under random use, and mice
+
+Random use of the Desktop on both phones, driven from the Mac (an
+iPhone through WebDriverAgent's touches, a Galaxy through adb): keys,
+strokes, shift, the symbols, delete, the keyboard hidden and shown,
+taps and drags in the shell, two-finger scrolls, taps and holds, turns,
+the app sent to the background and back. Every 15 actions a check: the
+keyboard brought back, `run mark.sh <word>` typed on it, the word read
+back from the file the shell wrote. 900 actions on each phone at the
+end: the Galaxy 30 checks of 30, the iPhone 29 of 30.
+
+What it found in InferNode, each fixed with a test (#1363):
+
+- Delete went past the output point into the shell's output and its
+  prompt; the command typed after it, glued to the output's line, was
+  never sent (wm/sh, wm/shell; `wm_shell_test`).
+- Typed with the caret put in old output by a tap, a command went into
+  the output, never sent: on a phone, with no End key, every command
+  after a tap in the window (wm/sh, wm/shell; `wm_shell_test`).
+- The keyboard on the screen hidden left its keys on the screen though
+  the screen's memory had the background: a window freed by a client
+  that had it by name was not flushed (devdraw; `kernelpins_test`).
+- A Bluetooth mouse is also announced as a keyboard, and the keyboard on
+  the screen hid itself for it: a keyboard now hides it once it types
+  (osk; `osk_lucifer_test`).
+- With no login screen a phone with a keyboard attached started the
+  Desktop (the CI simulator's boot, waiting for Lucifer; `interface_test`).
+
+Open: once in 30 checks on the iPhone a command's first letter came out
+a capital with shift shown off, after a turn and a hide; not yet
+explained.
+
+Mice. On Android a mouse is the app's own: all three buttons, a menu
+held up while its button is held, chosen on release, in wm/wm's windows
+and Xenith. On an iPhone an app gets no mouse (GCMouse sends nothing
+without pointer lock, an iPad's): the mouse works through
+AssistiveTouch, as touches. Left is a tap, right the long press (button
+3, its menu held while the button is); the middle button can only be a
+recorded gesture, replayed with its recorded timing (iOS never says
+when the button is let go): a two-finger tap is button 2 now, held still
+it is button 2 held, so the middle button clicks (Xenith runs the word)
+but cannot hold a menu up. Two fingers on the screen do both.
+
 ## Sensors to confirm on each phone
 
 | | iPhone 17 Pro | Galaxy A55 |

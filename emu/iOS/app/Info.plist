@@ -70,6 +70,7 @@
 	<array>
 		<string>audio</string>
 		<string>voip</string>
+		<string>location</string>
 	</array>
 	<key>UIDeviceFamily</key>
 	<array>

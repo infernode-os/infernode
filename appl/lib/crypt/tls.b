@@ -27,6 +27,10 @@ include "ip.m";
 
 include "tls.m";
 
+include "readdir.m";
+
+include "tlsgroup.m";
+
 # Record content types
 CT_CHANGE_CIPHER_SPEC:	con 20;
 CT_ALERT:		con 21;
@@ -85,17 +89,15 @@ EXT_SUPPORTED_VERSIONS:		con 43;
 EXT_COOKIE:			con 44;
 EXT_KEY_SHARE:			con 51;
 
-# Named groups
+# Named groups: the ids alone, for the orders of preference below
+# (clientgroups, clientshares, servergroups, tls12curves) and CNSA
+# mode's check.  What each does is its module's (tlsgroup.m).
 GROUP_SECP256R1:	con 16r0017;
 GROUP_SECP384R1:	con 16r0018;
 GROUP_X25519:		con 16r001D;
 GROUP_X25519MLKEM768:	con 16r11EC;	# hybrid: ML-KEM-768 + X25519 (4588 decimal), offered by default
 GROUP_SECP384R1MLKEM1024: con 16r11ED;	# CNSA 2.0 hybrid: P-384 ECDH + ML-KEM-1024
-P384_POINTLEN:		con 97;		# SEC1 uncompressed point (0x04||x||y)
-MLKEM768_EKLEN:		con 1184;	# ML-KEM-768 encapsulation key
-MLKEM768_CTLEN:		con 1088;	# ML-KEM-768 ciphertext
-MLKEM1024_EKLEN:	con 1568;	# ML-KEM-1024 encapsulation key
-MLKEM1024_CTLEN:	con 1568;	# ML-KEM-1024 ciphertext
+P384_POINTLEN:		con 97;		# SEC1 uncompressed point (0x04||x||y), a certificate's key
 
 # A ServerHello with this random is a HelloRetryRequest (RFC 8446 §4.1.3):
 # SHA-256("HelloRetryRequest")
@@ -159,6 +161,131 @@ ConnState: type State;
 # docs/TLS-ENTROPY.md for the full picture.
 randomfd: ref Sys->FD;
 
+# The key-exchange groups: a module each (tlsgroup.m), whatever
+# Tlsgroup->DIR holds when init is called, as factotum finds its
+# protocols in /dis/auth/proto.  A group whose file is not there is
+# not offered, not accepted from a server and not chosen for a
+# client: the lists of ids below are read through have(), and there
+# is nothing to refuse.
+Group: adt {
+	id:	int;		# the NamedGroup
+	name:	string;		# its file's, for messages
+	m:	Tlsgroup;
+};
+kexgroups: list of ref Group;
+nogroupwhy: string;	# why the directory could not be listed, if it could not
+
+loadgroups()
+{
+	kexgroups = nil;
+	nogroupwhy = nil;
+	readdir := load Readdir Readdir->PATH;
+	if(readdir == nil) {
+		nogroupwhy = sys->sprint(": cannot load %s: %r", Readdir->PATH);
+		return;
+	}
+	(dirs, nil) := readdir->init(Tlsgroup->DIR, Readdir->NAME|Readdir->COMPACT);
+	for(i := 0; i < len dirs; i++) {
+		n := dirs[i].name;
+		if(len n <= 4 || n[len n-4:] != ".dis")
+			continue;
+		m := load Tlsgroup Tlsgroup->DIR + "/" + n;
+		if(m == nil)
+			continue;
+		e: string;
+		{
+			e = m->init();
+		} exception ex {
+		"*" =>
+			e = "exception " + ex;
+		}
+		if(e != nil)
+			continue;
+		id := m->id();
+		if(groupfor(id) == nil)		# the first of a name, should two files claim an id
+			kexgroups = ref Group(id, n[0:len n-4], m) :: kexgroups;
+	}
+}
+
+groupfor(id: int): ref Group
+{
+	for(l := kexgroups; l != nil; l = tl l)
+		if((hd l).id == id)
+			return hd l;
+	return nil;
+}
+
+# Those of ids whose group is loaded, in their order.
+have(ids: list of int): list of int
+{
+	r, l: list of int;
+	for(; ids != nil; ids = tl ids)
+		if(groupfor(hd ids) != nil)
+			r = hd ids :: r;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+nogroup(): string
+{
+	return "tls: no key-exchange group is available: none loaded from " + Tlsgroup->DIR + nogroupwhy;
+}
+
+# A client's supported_groups, in its preference: in CNSA mode the
+# CNSA hybrid (SecP384r1MLKEM1024) alone; otherwise it first,
+# X25519MLKEM768 next, then X25519, P-256 and P-384.
+clientgroups(cnsa: int): list of int
+{
+	if(cnsa)
+		return have(GROUP_SECP384R1MLKEM1024 :: nil);
+	return have(GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 ::
+		GROUP_SECP256R1 :: GROUP_SECP384R1 :: nil);
+}
+
+# Those of them a first ClientHello has a share for: two InferNode
+# machines agree on the CNSA hybrid with no setting and no extra
+# round trip, and a server that has neither hybrid still has X25519.
+# P-256 and P-384 get a share only when a server asks for one by
+# HelloRetryRequest.
+clientshares(cnsa: int): list of int
+{
+	if(cnsa)
+		return have(GROUP_SECP384R1MLKEM1024 :: nil);
+	return have(GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 :: nil);
+}
+
+# The curves of a TLS 1.2 ECDHE key exchange (RFC 8422)
+tls12curves(): list of int
+{
+	return have(GROUP_X25519 :: GROUP_SECP256R1 :: GROUP_SECP384R1 :: nil);
+}
+
+# A key for group and its share, the private half kept in cs.eph
+# until the server answers (clearephemeral); nil if there is none.
+newshare(cs: ref ConnState, group: int): array of byte
+{
+	g := groupfor(group);
+	if(g == nil)
+		return nil;
+	(priv, share) := g.m->keygen();
+	if(priv == nil || share == nil || len share != g.m->clientlen()) {
+		wipebytes(priv);
+		return nil;
+	}
+	cs.eph = (group, priv) :: cs.eph;
+	return share;
+}
+
+# Why a peer's share gave no secret.  The CNSA hybrid keeps the name
+# the mode's other messages give it.
+kexerr(g: ref Group): string
+{
+	if(g.id == GROUP_SECP384R1MLKEM1024)
+		return "tls: CNSA hybrid key agreement failed";
+	return "tls: " + g.name + " key agreement failed";
+}
+
 # how far a server has got through its handshake messages (handshake12, handshake13)
 S12cert, S12kx, S12req: con iota + 1;
 S13ee, S13req, S13cert, S13cv: con iota + 1;
@@ -191,6 +318,8 @@ init(): string
 	# Open entropy source once; reuse fd for all subsequent randombuf() calls.
 	# See the ENTROPY SOURCE SELECTION comment above randomfd for the full rationale.
 	randomfd = openrandom();
+
+	loadgroups();
 
 	return nil;
 }
@@ -905,17 +1034,13 @@ wipebytes(a: array of byte)
 		a[i] = byte 0;
 }
 
-# Wipe whatever ephemeral key material this handshake made.
+# Wipe whatever ephemeral key material this handshake made and holds:
+# the private half of each share offered.
 clearephemeral(cs: ref ConnState)
 {
-	wipebytes(cs.eph_p384_priv);
-	wipebytes(cs.eph_mlkem_sk);
-	wipebytes(cs.eph_mlkem768_sk);
-	wipebytes(cs.eph_p256_priv);
-	cs.eph_p384_priv = nil;
-	cs.eph_mlkem_sk = nil;
-	cs.eph_mlkem768_sk = nil;
-	cs.eph_p256_priv = nil;
+	for(l := cs.eph; l != nil; l = tl l)
+		wipebytes((hd l).t1);
+	cs.eph = nil;
 }
 
 handshake(cs: ref ConnState, config: ref Config): string
@@ -938,48 +1063,25 @@ handshake0(cs: ref ConnState, config: ref Config): string
 	if(client_random == nil || session_id == nil)
 		return "tls: no source of random numbers";
 
-	# Key exchange.  In CNSA mode the CNSA hybrid (SecP384r1MLKEM1024)
-	# alone.  Otherwise it first, X25519MLKEM768 next and X25519 last,
-	# a share for each: two InferNode machines agree on the CNSA
-	# hybrid with no setting and no extra round trip, and a server
-	# that has neither hybrid still has X25519.  P-256 and P-384 are
-	# offered in supported_groups with no share, made only when a
-	# server asks for one by HelloRetryRequest.
-	x25519_priv: array of byte;
-	x25519_pub: array of byte;
-	groups: list of int;			# supported_groups, in preference order
-	shares: list of (int, array of byte);	# key_share entries sent
+	# Key exchange: the groups that are loaded, in clientgroups's
+	# order, and a share for each of clientshares's.  Each share has
+	# a key of its own: the X25519 share and X25519MLKEM768's X25519
+	# half were one key (draft-ietf-tls-ecdhe-mlkem allows it, as
+	# browsers do); they are now two, each its group's alone.
 	cnsa := cs.cnsa;
-	(p384priv, p384pub) := keyring->p384_keygen();
-	(mlkem_ek, mlkem_sk) := keyring->mlkem1024_keygen();
-	if(p384priv == nil || p384pub == nil || mlkem_ek == nil || mlkem_sk == nil)
-		return "tls: CNSA hybrid keygen failed";
-	cs.eph_p384_priv = p384priv;
-	cs.eph_mlkem_sk = mlkem_sk;
-	# key_share entry: P-384 point (97) || ML-KEM-1024 ek (1568)
-	cnsashare := (GROUP_SECP384R1MLKEM1024, catbytes(p384pub, mlkem_ek));
-	if(cnsa){
-		groups = GROUP_SECP384R1MLKEM1024 :: nil;
-		shares = cnsashare :: nil;
-	}else{
-		x25519_priv = randombytes(32);
-		if(x25519_priv == nil)
-			return "tls: no source of random numbers";
-		x25519_pub = keyring->x25519_base(x25519_priv);
-		groups = GROUP_X25519 :: GROUP_SECP256R1 :: GROUP_SECP384R1 :: nil;
-		shares = (GROUP_X25519, x25519_pub) :: nil;
-		# ML-KEM-768 ek (1184) || X25519 (32), the X25519 key shared
-		# with the plain X25519 share (draft-ietf-tls-ecdhe-mlkem
-		# allows it, as browsers do)
-		(ek768, sk768) := keyring->mlkem768_keygen();
-		if(ek768 != nil && sk768 != nil) {
-			cs.eph_mlkem768_sk = sk768;
-			groups = GROUP_X25519MLKEM768 :: groups;
-			shares = (GROUP_X25519MLKEM768, catbytes(ek768, x25519_pub)) :: shares;
-		}
-		groups = GROUP_SECP384R1MLKEM1024 :: groups;
-		shares = cnsashare :: shares;
+	groups := clientgroups(cnsa);		# supported_groups, in preference order
+	if(groups == nil)
+		return nogroup();
+	shares: list of (int, array of byte);	# key_share entries sent
+	rshares: list of (int, array of byte);
+	for(sl := clientshares(cnsa); sl != nil; sl = tl sl) {
+		share := newshare(cs, hd sl);
+		if(share == nil)
+			return sys->sprint("tls: %s key generation failed", groupfor(hd sl).name);
+		rshares = (hd sl, share) :: rshares;
 	}
+	for(; rshares != nil; rshares = tl rshares)
+		shares = hd rshares :: shares;
 
 	# Build and send ClientHello
 	hello := buildclienthello(config, client_random, session_id, groups, shares, nil, cnsa);
@@ -1013,9 +1115,11 @@ handshake0(cs: ref ConnState, config: ref Config): string
 		hrrtranscript(cs, hsmsg(HT_CLIENT_HELLO, hello), hsmsg(HT_SERVER_HELLO, shdata));
 
 		if(group != 0) {
-			(share, serr) := keyshare(cs, group);
-			if(serr != nil)
-				return serr;
+			# the keys of the shares it passed over have no further use
+			clearephemeral(cs);
+			share := newshare(cs, group);
+			if(share == nil)
+				return sys->sprint("tls: %s key generation failed", groupfor(group).name);
 			shares = (group, share) :: nil;
 		}
 		hello = buildclienthello(config, client_random, session_id, groups, shares, cookie, cnsa);
@@ -1067,9 +1171,11 @@ handshake0(cs: ref ConnState, config: ref Config): string
 
 	if(cs.version == TLS13)
 		return handshake13(cs, config, client_random, server_random,
-			x25519_priv, key_share_group, key_share_data);
-	return handshake12(cs, config, client_random, server_random,
-		x25519_priv);
+			key_share_group, key_share_data);
+	# TLS 1.2 has no use for the shares: its key is made when the
+	# ClientKeyExchange is, for the server's curve
+	clearephemeral(cs);
+	return handshake12(cs, config, client_random, server_random);
 }
 
 # ================================================================
@@ -1190,26 +1296,6 @@ member(l: list of int, x: int): int
 	return 0;
 }
 
-# A share for group, made when a HelloRetryRequest asks for it.
-keyshare(cs: ref ConnState, group: int): (array of byte, string)
-{
-	case group {
-	GROUP_SECP256R1 =>
-		(priv, pt) := keyring->p256_keygen();
-		if(priv == nil || pt == nil)
-			return (nil, "tls: P-256 key generation failed");
-		cs.eph_p256_priv = priv;
-		return (keyring->p256_point_bytes(pt), nil);
-	GROUP_SECP384R1 =>
-		(priv, pub) := keyring->p384_keygen();
-		if(priv == nil || pub == nil)
-			return (nil, "tls: P-384 key generation failed");
-		cs.eph_p384_priv = priv;
-		return (pub, nil);
-	}
-	return (nil, sys->sprint("tls: no key share for group 0x%04x", group));
-}
-
 # After a HelloRetryRequest the transcript is message_hash(ClientHello1)
 # followed by the HRR (RFC 8446 §4.4.1), each transcript hashing
 # ClientHello1 with its own algorithm.
@@ -1240,8 +1326,7 @@ hsmsg(mtype: int, data: array of byte): array of byte
 # ================================================================
 
 handshake12(cs: ref ConnState, config: ref Config,
-	client_random, server_random: array of byte,
-	x25519_priv: array of byte): string
+	client_random, server_random: array of byte): string
 {
 	server_certs: list of array of byte;
 	server_pubkey: array of byte;
@@ -1332,58 +1417,26 @@ handshake12(cs: ref ConnState, config: ref Config,
 	premaster: array of byte;
 
 	if(uses_ecdhe) {
-		if(server_curve == GROUP_SECP384R1) {
-			# ECDHE with P-384: points are SEC1 uncompressed (0x04 || x || y)
-			(p384_priv, p384_pub) := keyring->p384_keygen();
-			if(p384_priv == nil || p384_pub == nil)
-				return "tls: P-384 key generation failed";
-			if(server_ecpoint == nil || len server_ecpoint != P384_POINTLEN)
-				return "tls: invalid server P-384 point";
-			{
-				premaster = keyring->p384_ecdh(p384_priv, server_ecpoint);
-			} exception {
-			* =>
-				premaster = nil;
-			}
-			wipebytes(p384_priv);
-			if(premaster == nil)
-				return "tls: P-384 ECDH failed";
-			cke := buildclientkeyexchange_ecdhe(p384_pub);
-			err := sendhsmsg(cs, HT_CLIENT_KEY_EXCHANGE, cke);
-			if(err != nil)
-				return err;
-		} else if(server_curve == GROUP_SECP256R1) {
-			# ECDHE with P-256
-			(p256_priv, p256_pub) := keyring->p256_keygen();
-			if(p256_priv == nil)
-				return "tls: P-256 key generation failed";
-			srv_pt := keyring->p256_make_point(server_ecpoint);
-			if(srv_pt == nil)
-				return "tls: invalid server P-256 point";
-			premaster = keyring->p256_ecdh(p256_priv, srv_pt);
-			if(premaster == nil)
-				return "tls: P-256 ECDH failed";
-			# CKE: uncompressed P-256 point (0x04 || 32-byte X || 32-byte Y)
-			pub_bytes := keyring->p256_point_bytes(p256_pub);
-			if(pub_bytes == nil)
-				return "tls: P-256 public key encoding failed";
-			cke := buildclientkeyexchange_ecdhe(pub_bytes);
-			err := sendhsmsg(cs, HT_CLIENT_KEY_EXCHANGE, cke);
-			if(err != nil)
-				return err;
-		} else {
-			# ECDHE with X25519 (default)
-			if(server_ecpoint == nil || len server_ecpoint != 32)
-				return "tls: invalid server X25519 point";
-			premaster = keyring->x25519(x25519_priv, server_ecpoint);
-			if(premaster == nil || allzero(premaster))
-				return "tls: X25519 computation failed";
-			x25519_pub := keyring->x25519_base(x25519_priv);
-			cke_x := buildclientkeyexchange_ecdhe(x25519_pub);
-			err_x := sendhsmsg(cs, HT_CLIENT_KEY_EXCHANGE, cke_x);
-			if(err_x != nil)
-				return err_x;
+		# ECDHE on the server's curve (parseserverkeyexchange took
+		# only one of tls12curves): a key of our own, the premaster
+		# secret its group's with the server's point, which the
+		# group checks
+		g := groupfor(server_curve);
+		if(g == nil)
+			return sys->sprint("tls: unsupported named curve 0x%04x", server_curve);
+		(priv, pub) := g.m->keygen();
+		if(priv == nil || pub == nil) {
+			wipebytes(priv);
+			return "tls: " + g.name + " key generation failed";
 		}
+		premaster = g.m->finish(priv, server_ecpoint);
+		wipebytes(priv);
+		if(premaster == nil)
+			return kexerr(g);
+		cke := buildclientkeyexchange_ecdhe(pub);
+		err := sendhsmsg(cs, HT_CLIENT_KEY_EXCHANGE, cke);
+		if(err != nil)
+			return err;
 	} else {
 		# RSA key exchange
 		premaster = array [48] of byte;
@@ -1496,88 +1549,23 @@ handshake12(cs: ref ConnState, config: ref Config,
 
 handshake13(cs: ref ConnState, config: ref Config,
 	client_random, server_random: array of byte,
-	x25519_priv: array of byte,
 	key_share_group: int,
 	key_share_data: array of byte): string
 {
-	shared_secret: array of byte;
-
-	if(key_share_group == GROUP_SECP384R1MLKEM1024){
-		# CNSA hybrid: server share = P-384 point (97) || ML-KEM-1024 ct (1568)
-		if(key_share_data == nil || len key_share_data != P384_POINTLEN + MLKEM1024_CTLEN)
-			return "tls: invalid server hybrid key share";
-		if(cs.eph_p384_priv == nil || cs.eph_mlkem_sk == nil)
-			return "tls: server chose a hybrid group we did not offer";
-		srv_p384 := key_share_data[0:P384_POINTLEN];
-		srv_ct := key_share_data[P384_POINTLEN:];
-		ecdh_ss: array of byte;
-		mlkem_ss: array of byte;
-		{
-			ecdh_ss = keyring->p384_ecdh(cs.eph_p384_priv, srv_p384);
-			mlkem_ss = keyring->mlkem1024_decaps(cs.eph_mlkem_sk, srv_ct);
-		} exception {
-		* =>
-			return "tls: CNSA hybrid key agreement failed";
-		}
-		if(ecdh_ss == nil || mlkem_ss == nil)
-			return "tls: CNSA hybrid key agreement failed";
-		# combiner: ECDH secret first, then ML-KEM (SecP-prefixed codepoint order)
-		shared_secret = catbytes(ecdh_ss, mlkem_ss);
-	}else if(key_share_group == GROUP_X25519MLKEM768){
-		# server share = ML-KEM-768 ct (1088) || X25519 (32)
-		if(key_share_data == nil || len key_share_data != MLKEM768_CTLEN + 32)
-			return "tls: invalid server hybrid key share";
-		if(cs.eph_mlkem768_sk == nil)
-			return "tls: server chose X25519MLKEM768, which we did not offer";
-		mlkem_ss: array of byte;
-		x_ss: array of byte;
-		{
-			mlkem_ss = keyring->mlkem768_decaps(cs.eph_mlkem768_sk, key_share_data[0:MLKEM768_CTLEN]);
-			x_ss = keyring->x25519(x25519_priv, key_share_data[MLKEM768_CTLEN:]);
-		} exception {
-		* =>
-			return "tls: X25519MLKEM768 key agreement failed";
-		}
-		if(mlkem_ss == nil || x_ss == nil || allzero(x_ss))
-			return "tls: X25519MLKEM768 key agreement failed";
-		# combiner: ML-KEM secret first, then X25519 (the codepoint's order)
-		shared_secret = catbytes(mlkem_ss, x_ss);
-	}else if(key_share_group == GROUP_X25519){
-		if(key_share_data == nil || len key_share_data != 32)
-			return "tls: invalid server key share";
-		shared_secret = keyring->x25519(x25519_priv, key_share_data);
-		if(shared_secret == nil || allzero(shared_secret))
-			return "tls: X25519 computation failed";
-	}else if(key_share_group == GROUP_SECP256R1){
-		if(cs.eph_p256_priv == nil)
-			return "tls: server chose secp256r1, which we did not offer";
-		if(key_share_data == nil || len key_share_data != 65)
-			return "tls: invalid server P-256 key share";
-		srv_pt := keyring->p256_make_point(key_share_data);
-		if(srv_pt == nil)
-			return "tls: invalid server P-256 point";
-		shared_secret = keyring->p256_ecdh(cs.eph_p256_priv, srv_pt);
-		wipebytes(cs.eph_p256_priv);
-		cs.eph_p256_priv = nil;
-		if(shared_secret == nil)
-			return "tls: P-256 ECDH failed";
-	}else if(key_share_group == GROUP_SECP384R1){
-		if(cs.eph_p384_priv == nil)
-			return "tls: server chose secp384r1, which we did not offer";
-		if(key_share_data == nil || len key_share_data != P384_POINTLEN)
-			return "tls: invalid server P-384 key share";
-		{
-			shared_secret = keyring->p384_ecdh(cs.eph_p384_priv, key_share_data);
-		} exception {
-		* =>
-			shared_secret = nil;
-		}
-		wipebytes(cs.eph_p384_priv);
-		cs.eph_p384_priv = nil;
-		if(shared_secret == nil)
-			return "tls: P-384 ECDH failed";
-	}else
-		return "tls: unsupported key share group";
+	# The secret is the group's, from the key made with the share and
+	# the server's share, which the group checks (its length, that it
+	# is a point on the curve, that X25519 does not give zeros).
+	g := groupfor(key_share_group);
+	priv: array of byte;
+	for(el := cs.eph; el != nil; el = tl el)
+		if((hd el).t0 == key_share_group)
+			priv = (hd el).t1;
+	if(g == nil || priv == nil)
+		return sys->sprint("tls: server chose key share group 0x%04x, which we did not send", key_share_group);
+	shared_secret := g.m->finish(priv, key_share_data);
+	clearephemeral(cs);
+	if(shared_secret == nil)
+		return kexerr(g);
 
 	hashlen := hashlength(cs.suite);
 
@@ -2043,16 +2031,6 @@ downgraded(random: array of byte): int
 	return random[31] == byte 1 || random[31] == byte 0;
 }
 
-# an X25519 result of all zeros: the peer's point was of small order
-# (RFC 8446 7.4.2, RFC 7748 6.1), and the secret is one anyone knows
-allzero(a: array of byte): int
-{
-	z := 0;
-	for(i := 0; i < len a; i++)
-		z |= int a[i];
-	return z == 0;
-}
-
 parseserverhello(data: array of byte, config: ref Config): (array of byte, int, int, int, array of byte, string)
 {
 	if(len data < 38)
@@ -2246,7 +2224,7 @@ parseserverkeyexchange(data: array of byte,
 	named_curve := get16(data, off);
 	off += 2;
 
-	if(named_curve != GROUP_X25519 && named_curve != GROUP_SECP256R1 && named_curve != GROUP_SECP384R1)
+	if(!member(tls12curves(), named_curve))
 		return (0, nil, sys->sprint("tls: unsupported named curve 0x%04x", named_curve));
 
 	point_len := int data[off];
@@ -3792,13 +3770,13 @@ Hello: adt {
 # The suites a server takes, and the groups, in its preference.  The
 # client's order decides among suites (it knows whether it has AES
 # instructions); ours among groups, the CNSA hybrid first, then the
-# other post-quantum one.  In CNSA mode (cnsapolicy) the CNSA hybrid
-# and TLS_AES_256_GCM_SHA384 alone.
+# other post-quantum one, of those that are loaded.  In CNSA mode
+# (cnsapolicy) the CNSA hybrid and TLS_AES_256_GCM_SHA384 alone.
 servergroups(cnsa: int): list of int
 {
 	if(cnsa)
-		return GROUP_SECP384R1MLKEM1024 :: nil;
-	return GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 :: GROUP_SECP256R1 :: nil;
+		return have(GROUP_SECP384R1MLKEM1024 :: nil);
+	return have(GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 :: GROUP_SECP256R1 :: nil);
 }
 
 serversuite(s: int, cnsa: int): int
@@ -3807,21 +3785,6 @@ serversuite(s: int, cnsa: int): int
 		return s == TLS_AES_256_GCM_SHA384;
 	return s == TLS_AES_128_GCM_SHA256 || s == TLS_AES_256_GCM_SHA384 ||
 		s == TLS_CHACHA20_POLY1305_SHA256;
-}
-
-sharelen(group: int): int
-{
-	case group {
-	GROUP_X25519 =>
-		return 32;
-	GROUP_SECP256R1 =>
-		return 65;
-	GROUP_X25519MLKEM768 =>
-		return MLKEM768_EKLEN + 32;
-	GROUP_SECP384R1MLKEM1024 =>
-		return P384_POINTLEN + MLKEM1024_EKLEN;
-	}
-	return -1;
 }
 
 server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
@@ -3834,6 +3797,8 @@ server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
 	cs.cnsa = cnsapolicy();
 	if(cs.cnsa && len config.key != 48)
 		return (nil, "tls: CNSA mode: the server's key is not P-384");
+	if(servergroups(cs.cnsa) == nil)
+		return (nil, nogroup());
 	cs.hsmax = config.maxhello;
 	if(cs.hsmax <= 0)
 		cs.hsmax = 16384;
@@ -3985,9 +3950,12 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 	cs.group = group;
 	cs.servername = h.sni;
 
-	(myshare, secret, kerr) := serverkeyex(cs, group, share);
-	if(kerr != nil)
-		return (ALERT_ILLEGAL_PARAMETER, nil, kerr);
+	# our share and the secret, from the group; it refuses a share of
+	# the wrong length, a point not on its curve, an X25519 point of
+	# small order
+	(myshare, secret) := groupfor(group).m->answer(share);
+	if(myshare == nil || secret == nil)
+		return (ALERT_ILLEGAL_PARAMETER, nil, sys->sprint("tls: client's %s key share is not usable", groupfor(group).name));
 
 	srandom := randombytes(32);
 	if(srandom == nil)
@@ -4134,95 +4102,6 @@ server0(cs: ref ConnState, config: ref ServerConfig): (int, string, string)
 	cs.tr256 = nil;
 	cs.tr384 = nil;
 	return (0, alpn, nil);
-}
-
-# Our share and the shared secret for the client's share in group.
-serverkeyex(cs: ref ConnState, group: int, share: array of byte): (array of byte, array of byte, string)
-{
-	if(len share != sharelen(group))
-		return (nil, nil, "tls: client key share is the wrong length");
-	case group {
-	GROUP_X25519 =>
-		(pub, ss) := x25519pair(share);
-		if(ss == nil)
-			return (nil, nil, "tls: X25519 key share is not usable");
-		return (pub, ss, nil);
-	GROUP_X25519MLKEM768 =>
-		# client: ML-KEM-768 ek || X25519; ours: ciphertext || X25519
-		ct, kss: array of byte;
-		{
-			(ct, kss) = keyring->mlkem768_encaps(share[0:MLKEM768_EKLEN]);
-		} exception {
-		* =>
-			ct = nil;
-		}
-		if(ct == nil || kss == nil || len ct != MLKEM768_CTLEN)
-			return (nil, nil, "tls: ML-KEM-768 key share is not usable");
-		(pub, xss) := x25519pair(share[MLKEM768_EKLEN:]);
-		if(xss == nil)
-			return (nil, nil, "tls: X25519 key share is not usable");
-		return (catbytes(ct, pub), catbytes(kss, xss), nil);
-	GROUP_SECP384R1MLKEM1024 =>
-		# client: P-384 point || ML-KEM-1024 ek; ours: P-384 point ||
-		# ciphertext; the secret ECDH's then ML-KEM's, as the client's
-		ct, kss: array of byte;
-		{
-			(ct, kss) = keyring->mlkem1024_encaps(share[P384_POINTLEN:]);
-		} exception {
-		* =>
-			ct = nil;
-		}
-		if(ct == nil || kss == nil || len ct != MLKEM1024_CTLEN)
-			return (nil, nil, "tls: ML-KEM-1024 key share is not usable");
-		(priv, mine) := keyring->p384_keygen();
-		if(priv == nil || mine == nil)
-			return (nil, nil, "tls: P-384 key generation failed");
-		ess: array of byte;
-		{
-			ess = keyring->p384_ecdh(priv, share[0:P384_POINTLEN]);
-		} exception {
-		* =>
-			ess = nil;
-		}
-		wipebytes(priv);
-		if(ess == nil)
-			return (nil, nil, "tls: P-384 key share is not a point on the curve");
-		return (catbytes(mine, ct), catbytes(ess, kss), nil);
-	GROUP_SECP256R1 =>
-		pt := keyring->p256_make_point(share);
-		if(pt == nil)
-			return (nil, nil, "tls: P-256 key share is not a point on the curve");
-		(priv, mine) := keyring->p256_keygen();
-		if(priv == nil || mine == nil)
-			return (nil, nil, "tls: P-256 key generation failed");
-		cs.eph_p256_priv = priv;
-		ss := keyring->p256_ecdh(priv, pt);
-		if(ss == nil)
-			return (nil, nil, "tls: P-256 ECDH failed");
-		return (keyring->p256_point_bytes(mine), ss, nil);
-	}
-	return (nil, nil, "tls: unsupported group");
-}
-
-# A fresh X25519 key's public half and its secret with peer, or nil
-# for a peer whose secret comes out all zeros (a small-order point,
-# RFC 8446 §7.4.2).
-x25519pair(peer: array of byte): (array of byte, array of byte)
-{
-	priv := randombytes(32);
-	if(priv == nil)
-		return (nil, nil);	# no generator: no key, as the client's side
-	pub := keyring->x25519_base(priv);
-	ss := keyring->x25519(priv, peer);
-	wipebytes(priv);
-	if(pub == nil || ss == nil || len ss != 32)
-		return (nil, nil);
-	z := 0;
-	for(i := 0; i < len ss; i++)
-		z |= int ss[i];
-	if(z == 0)
-		return (nil, nil);
-	return (pub, ss);
 }
 
 # A ServerHello (or, with HRRRANDOM, a HelloRetryRequest: share nil,

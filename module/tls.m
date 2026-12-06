@@ -101,15 +101,10 @@ TLS: module {
 		hsbuf:		array of byte;
 		hsoff:		int;
 
-		# Ephemeral CNSA hybrid (SecP384r1MLKEM1024) private material; nil otherwise
-		eph_p384_priv:	array of byte;
-		eph_mlkem_sk:	array of byte;
-
-		# Ephemeral ML-KEM-768 secret key for the X25519MLKEM768 share; nil otherwise
-		eph_mlkem768_sk:	array of byte;
-
-		# Ephemeral P-256 private key for the TLS 1.3 secp256r1 key share; nil otherwise
-		eph_p256_priv:	array of byte;
+		# The private half of each key share offered, by group
+		# (tlsgroup.m): its group's to read, wiped once the server
+		# has answered or the handshake has ended
+		eph:		list of (int, array of byte);
 
 		# A server's connection (server()): the peer's traffic secret is
 		# then cts, and a KeyUpdate it sends replaces that
@@ -169,11 +164,11 @@ TLS: module {
 	# Primary API
 	client:		fn(fd: ref Sys->FD, config: ref Config): (ref Conn, string);
 	# Answer a client on fd: TLS 1.3 alone, SecP384r1MLKEM1024,
-	# X25519MLKEM768, X25519 or P-256 (by HelloRetryRequest), the
-	# suites the client puts first, an ECDSA P-256 or P-384
-	# certificate.  In CNSA mode SecP384r1MLKEM1024,
-	# TLS_AES_256_GCM_SHA384 and a P-384 certificate alone.  No
-	# resumption, no early data.
+	# X25519MLKEM768, X25519 or P-256 (by HelloRetryRequest), those
+	# of them init found in Tlsgroup->DIR, the suites the client
+	# puts first, an ECDSA P-256 or P-384 certificate.  In CNSA mode
+	# SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384 and a P-384
+	# certificate alone.  No resumption, no early data.
 	server:		fn(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string);
 	# Whether config can serve: the chain parses, the key is P-256 or
 	# P-384 (P-384 in CNSA mode) and is the leaf's (a signature made

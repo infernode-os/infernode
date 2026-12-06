@@ -56,6 +56,7 @@ dis/ip/ppp
 dis/lib
 dis/lib/convcs
 dis/lib/crypt
+dis/lib/crypt/group
 dis/lib/encoding
 dis/lib/ida
 dis/lib/spki

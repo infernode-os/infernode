@@ -1307,8 +1307,10 @@ forgetclient(c: ref Client)
 	setkbdfocus(z);
 	# A window leaves the screen when its image is freed.  tellexit
 	# holds c through Exitgrace, so the images go now, not then.
-	for(wl := c.wins; wl != nil; wl = tl wl)
+	for(wl := c.wins; wl != nil; wl = tl wl){
+		wmsrv->offscreen((hd wl).img);
 		(hd wl).img = nil;
+	}
 	c.wins = nil;
 }
 

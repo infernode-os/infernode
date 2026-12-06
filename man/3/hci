@@ -134,21 +134,20 @@ echo up > /net/bt/ctl
 .B /os/port/hci.h
 .br
 .B /os/bcm2712/uartbt.c
+.br
+.B /os/bcm/uart.c
 .SH SEE ALSO
 .IR eia (3),
 .IR bt9p (4)
 .SH BUGS
-Only the Raspberry Pi 5 has the device so far; on the Pi Zero 2 W,
-3B+ and 4 the radio is still
-.IR eia (3)'s
-.BR eia0 .
-.PP
-The Pi 5 cannot switch its radio yet: cycling its enable line while
-the kernel runs leaves a controller that answers HCI_Reset and nothing
-after, so
+No board can switch its radio yet:
 .B power
 reads
 .B fixed
 and
 .B reset
-only empties the line.
+only empties the line, everywhere. On the Pi Zero 2 W, 3B+ and 4 the
+radio is left on, as the firmware leaves it, until a power switch has
+been tested on each. On the Pi 5, cycling its enable line while
+the kernel runs leaves a controller that answers HCI_Reset and nothing
+after.

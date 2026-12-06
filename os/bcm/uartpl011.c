@@ -1,13 +1,14 @@
 /*
- * The PL011 (UART0) as a PhysUart: /dev/eia0.
+ * The PL011 (UART0) as a PhysUart: the radio's, #H's hci0 (#1330;
+ * uart.c's hcitransports[]). It was #t's /dev/eia0 until then.
  *
  * On a Pi 3 this UART is the radio's: the CYW43455's Bluetooth core
  * takes HCI over it on GPIO 32/33 with CTS/RTS on 30/31 (the device
  * tree: uart0_gpio32, uart0_ctsrts_gpio30), not the header pins the
  * console used to borrow. The console is on the mini-UART now
- * (uartmini.c), and this driver exists so that a program -- bt9p,
- * docs/BLUETOOTH.md -- can open /dev/eia0, set the baud, turn on
- * hardware flow control with 'm1' and speak H4 to the controller.
+ * (uartmini.c), and this driver exists so that #H can give bt9p
+ * (docs/BLUETOOTH.md) whole HCI packets over it, at the rate it asks
+ * for, with hardware flow control on.
  *
  * Structure from 9front's sys/src/9/bcm/uartpl011.c (MIT); the
  * register code is the PL011 this tree drove polled as its console
@@ -200,6 +201,17 @@ enable(Uart *uart, int ie)
 	uartoff(uart);
 	R(uart, Lcrh) = (R(uart, Lcrh) & ~Wlenmask) | Fen | Wlen8;
 	/*
+	 * Nothing from before this open is read as part of it: what the
+	 * receive FIFO holds is the end of what a closed reader left. Read
+	 * out here, with the UART off and before uarton unmasks RX; not in
+	 * uarton, which a rate change on an open line runs too. A close in
+	 * the middle of an event still leaves the rest of it in the
+	 * controller, held by flow control: #H's reader sees that as lost
+	 * framing, and its ctl reset is the answer (hci(3)).
+	 */
+	for(i = 0; (R(uart, Fr) & Rxfe) == 0 && i < 64; i++)
+		USED(R(uart, Dr));
+	/*
 	 * Program the divisors for the rate we claim, rather than trust
 	 * what is in them: on the board that is whatever serialboot left
 	 * (115200, as it happens), under QEMU nothing at all.
@@ -213,6 +225,11 @@ enable(Uart *uart, int ie)
 static void
 disable(Uart *uart)
 {
+	/*
+	 * uartoff writes Cr 0: UARTEN, RXE and TXE off, and RTS and RTSEN
+	 * with them, so the radio is told to hold what it has to send
+	 * while nothing reads.
+	 */
 	uartoff(uart);
 	R(uart, Icr) = 0x7FF;
 	R(uart, Lcrh) &= ~Fen;		/* flush the FIFOs */

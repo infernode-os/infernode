@@ -642,7 +642,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | 1 hotspot, Zero 2 W | | | |
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
-| 3 window drag | moved by a finger held on its frame (#1381: it resized); the Pi's window placed 38-83 ms after the drop, a local one 1 ms | | the drop to wm/wm listing the new place, timed on the phone; the drag itself is the phone's alone |
+| 3 window drag | moved by a finger held on its frame (#1381: it resized); the Pi's window placed 38-83 ms after the drop, a local one 1 ms | not measured (the Galaxy was released before it) | the drop to wm/wm listing the new place, timed on the phone; the drag itself is the phone's alone |
 | 3 lock: session ended in | not ended (7 min watched); suspended, serving nothing, unless its location is read (then it serves on) | 6.6 s; with InfernodeService (#1363) not ended, and it serves on | a mount of the Pi 4, watched from the Pi |
 | 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |

@@ -247,6 +247,16 @@ class HostRes:
 # board (sh body run in a loop under soakd), host (a function run in a
 # thread), what, and an optional pass note. Resources are probed by PROBES.
 
+def live(name):
+    """a held instance's loop condition: the run file, and its token still current ($g)"""
+    return "{and {ftest -e /tmp/soak/run} {~ `{cat /tmp/soak/held/%s >[2] /dev/null} $g}}" % name
+
+
+def ownsh(name, body):
+    """a shell of its own (another VM's): it takes the instance's token as it starts"""
+    return "load std; g = `{cat /tmp/soak/held/%s}; %s" % (name, body)
+
+
 SOAKD_HEAD = r'''load std; load expr
 mkdir -p /tmp/soak
 # Each loop keeps its counts as numbers (nr runs, nt passes; a background
@@ -277,7 +287,28 @@ fn bad {
 		for(o in /tmp/soak/$name/out /tmp/soak/$name/err) { ftest -e $o && { echo '== '^$o >> $f; cat $o >> $f } }
 	}
 }
+# The script is told its held load's name; it runs while the run file
+# exists and its instance is still the current one: a held load's next
+# instance writes a new token to /tmp/soak/held/<name>, and every loop
+# of this one stops at its next turn, in whatever VM it runs.
+heldname = $1
 fn run { ftest -e /tmp/soak/run }
+if {! ~ $#heldname 0} {
+	heldgen = `{cat /tmp/soak/held/$heldname >[2] /dev/null}
+	fn run { and {ftest -e /tmp/soak/run} {~ `{cat /tmp/soak/held/$heldname >[2] /dev/null} $heldgen} }
+}
+# The instance this one replaces ($2, its token) first finishes: its
+# loops stop at their next turn and its teardown runs (the video
+# setup's camera and listener are the run's, not the instance's: an
+# old teardown run after the new setup killed the new camera, and the
+# video load failed at once for the rest of the run, 2026-12-04). It
+# writes its token to <name>.end when it is done; five minutes at most.
+heldold = $2
+if {! ~ $#heldold 0} {
+	w = 0
+	while {and {! ~ `{cat /tmp/soak/held/$heldname.end >[2] /dev/null} $heldold} {! ~ $w 30}} {sleep 10; w = ${expr $w 1 +}}
+	if {~ $w 30} {echo instance $heldold of $heldname did not finish in five minutes}
+}
 # A file-system cycle waits for the host's word that a network push has
 # begun (its go file), so the writes meet the push's interrupts and DMA;
 # with no word in fsmaxwait seconds (no push load running) it goes anyway.
@@ -801,6 +832,8 @@ class Run:
         downs = [l['teardown'] for l in loads if l.get('teardown')]
         if downs:
             body += 'sleep 70\n' + '\n'.join(downs) + '\n'
+        # the next instance, if one replaced this, may now set up
+        body += 'if {! ~ $#heldname 0} {echo $heldgen > /tmp/soak/held/$heldname.end}\n'
         return body
 
     # host loads ----------------------------------------------------------
@@ -1066,14 +1099,44 @@ class Run:
 
     def holdhost(self, name, cmd):
         """a board command held on its own console session for the run"""
+        #
+        # One instance a load, whatever happens to its session. A held
+        # command's loops run in the background and outlive the session:
+        # on 2026-12-04 03:13 every held session of a Zero's run dropped at
+        # once, each was held again, and from then on the board ran every
+        # held load twice -- 75 more processes, the video load at 1.5 fps
+        # and 1274 failures, vmstress, fs and net starved, for 13 hours.
+        # So each instance runs in a process group of its own, recorded on
+        # the board, and the next one first kills every process of the
+        # group the last recorded, by pid: the run's own processes only.
+        #
+        #
+        # That reaches what runs in VM 0 under the session (the network
+        # sinks' listeners). The loads in other Dis VMs (vm N sh ...) are in
+        # no group of VM 0's: each instance writes a new token (its pid) to
+        # /tmp/soak/held/<name>, and their loops run only while the token
+        # is theirs (soakd.sh's run; live() below), so the last instance's
+        # stop at their next turn. $old is the last instance's token.
+        #
+        # kill(1), not "echo kill > /prog/$p/ctl": a process ps listed that
+        # has gone by the time its ctl is opened makes the redirection fail,
+        # and a failed redirection ends the whole command line, in "or" and
+        # in @{} as well: half the re-held sessions ended so, at once
+        # (2026-12-04). kill(1) says so and the line goes on.
+        prologue = ("mkdir -p /tmp/soak/held >[2] /dev/null; "
+                    "old = `{cat /tmp/soak/held/%s >[2] /dev/null}; "
+                    "for(k in $old) "
+                    "{for(p in `{ps | awk '$2 == '^$k^' {print $1}'}) {kill $p >[2] /dev/null}}; "
+                    "pctl newpgrp; g = ${pid}; echo $g > /tmp/soak/held/%s; " % (name, name))
         def keep():
             while not self.stop.is_set():
                 try:
-                    c = self.cons.hold('load std; ' + cmd)
+                    c = self.cons.hold('load std; ' + prologue + cmd)
                     self.log('%s: held' % name)
                     c.settimeout(60)
                     # what the session prints (a loop's shell error among it) is kept
                     held = open(os.path.join(self.dir, 'held-%s.txt' % name), 'ab', 0)
+                    why = 'the board closed it (end of file)'
                     while not self.stop.is_set():
                         try:
                             b = c.recv(65536)
@@ -1082,10 +1145,24 @@ class Run:
                             held.write(b)
                         except socket.timeout:
                             pass
-                except OSError:
-                    pass
+                except OSError as e:
+                    why = 'host socket error: %s' % e
                 if not self.stop.is_set():
-                    self.log('%s: session down; again in 60 s' % name); self.stop.wait(60)
+                    self.log('%s: session down (%s); again in 60 s' % (name, why))
+                    #
+                    # Every held session of a run dropped at once on
+                    # 2026-12-04 03:13, with the board answering the samples
+                    # throughout, and nothing said why. What the board's TCP
+                    # had then goes beside the failure records.
+                    #
+                    try:
+                        out = self.sh("for(c in /net/tcp/[0-9]*) {echo $c `{cat $c/status} `{cat $c/remote >[2] /dev/null}}",
+                                      'cat /net/tcp/stats >[2] /dev/null', limit=30)
+                        with open(os.path.join(self.dir, 'held-drop-%s-%s.txt' % (name, time.strftime('%H%M%S'))), 'w') as f:
+                            f.write('%s\n%s\n' % (why, out))
+                    except Exception as e:
+                        self.log('%s: board TCP state at the drop: %s' % (name, e))
+                    self.stop.wait(60)
         threading.Thread(target=keep, daemon=True).start()
 
     # samplers -----------------------------------------------------------
@@ -1201,6 +1278,7 @@ class Run:
         self.samples.write('time\tsecs\tmain\theap\timage\tbootimage\ttemp\tticks\tprocs\ttcpconv\tclockdrift\trtt_avg\trtt_max\tthrottled\n')
         self.hres = HostRes(self.info.name, self.log)
         self.failcount = {}; self.batt = {}
+        self.outages = []	# (start, end) of each span the board's network did not answer
         self.log('soak %s: kernel %s bytes sha1 %s; driven over %s; serial %s; options: %s' % (
             self.info.name, self.kernel[0], self.kernel[1], 'network console' if self.cons else 'serial',
             'captured' if self.ser else 'none', self.options()))
@@ -1260,19 +1338,24 @@ class Run:
         # inbound rate from ~920 to ~150 Mbit/s (infernode-e5's bisection,
         # 2026-11-08), so a push measured beside them measures the loops.
         sinks = ("listen -A 'tcp!*!8702' {cat > /dev/null} &; listen -A 'tcp!*!8703' {zeros 65536 1024} &; "
-                 "while {ftest -e /tmp/soak/run} {sleep 30}")
+                 "while %s {sleep 30}" % live('sinks'))
         if self.loopsvm:
-            loops = 'vm %d sh /tmp/soak/soakd.sh; while {ftest -e /tmp/soak/run} {sleep 30}' % self.loopsvm
+            loops = 'vm %d sh /tmp/soak/soakd.sh soakd $old; while %s {sleep 30}' % (self.loopsvm, live('soakd'))
         else:
-            loops = 'sh /tmp/soak/soakd.sh'
+            loops = 'sh /tmp/soak/soakd.sh soakd $old'
         if self.cons:
             self.holdhost('sinks', sinks)
             self.holdhost('soakd', loops)
             if getattr(self, 'vm0loads', False):
-                self.holdhost('soakd0', 'sh /tmp/soak/soakd0.sh')
+                self.holdhost('soakd0', 'sh /tmp/soak/soakd0.sh soakd0 $old')
         else:
-            self.drv.hold(sinks)
-            self.drv.hold(loops)
+            # over serial: no held sessions, so no instances to tell apart
+            plain = "{ftest -e /tmp/soak/run}"
+            self.drv.hold(sinks.replace(live('sinks'), plain))
+            if self.loopsvm:
+                self.drv.hold('vm %d sh /tmp/soak/soakd.sh; while %s {sleep 30}' % (self.loopsvm, plain))
+            else:
+                self.drv.hold('sh /tmp/soak/soakd.sh')
             if getattr(self, 'vm0loads', False):
                 self.drv.hold('sh /tmp/soak/soakd0.sh')
         time.sleep(20)
@@ -1292,12 +1375,18 @@ class Run:
         if st('video-remote'): self.every(1800, self.h_video, 'video-remote', first=900)
         if st('vm'):
             va, vb = (2, 3) if self.loopsvm == 1 else (1, 2)
-            self.holdhost('vm', "vm %d sh -c 'load std; while {ftest -e /tmp/soak/run} {jitbench > /dev/null}'; vm %d sh -c 'load std; while {ftest -e /tmp/soak/run} {jitbench > /dev/null}'; while {ftest -e /tmp/soak/run} {sleep 30}" % (va, vb))
+            jb = ownsh('vm', 'while %s {jitbench > /dev/null}' % live('vm'))
+            self.holdhost('vm', "vm %d sh -c '%s'; vm %d sh -c '%s'; while %s {sleep 30}" % (va, jb, vb, jb, live('vm')))
         if st('vmstress'):
             # vmstress(1) runs until DIR/stop exists: made when the run file
             # goes, so its roles in the other VMs are killed by vmstress itself
-            self.holdhost('vmstress', 'rm -f /tmp/soak/vs/stop; vmstress run /tmp/soak/vs & '
-                          'while {ftest -e /tmp/soak/run} {sleep 30}; echo stop > /tmp/soak/vs/stop; sleep 15')
+            # a new instance stops the last one's vmstress (its stop file),
+            # waits for it, and starts its own; an instance no longer the
+            # current one leaves the stop file alone at its end
+            self.holdhost('vmstress', 'if {! ~ $#old 0} {echo stop > /tmp/soak/vs/stop >[2] /dev/null; sleep 20}; '
+                          'rm -f /tmp/soak/vs/stop; vmstress run /tmp/soak/vs & '
+                          'while %s {sleep 30}; '
+                          'if {~ `{cat /tmp/soak/held/vmstress >[2] /dev/null} $g} {echo stop > /tmp/soak/vs/stop}; sleep 15' % live('vmstress'))
             self.every(300, self.h_vmstress, 'vmstress', first=240)
         if st('flood'):
             def flood():
@@ -1313,10 +1402,25 @@ class Run:
         # the watch
         end = self.t0 + a.hours * 3600; n = 0; miss = 0; nexttags = time.time() + 3600; alarm = None
         first = None
+        #
+        # A board that stops answering is an outage before it is an alarm:
+        # a Zero 2 W's only link is Wi-Fi, and a home router's Wi-Fi went
+        # for 79 min and came back (2026-12-01) with the board rejoining by
+        # itself; the run gave up three minutes in, losing a day's soak to
+        # the router. So the run waits --outage-max minutes for it, logs the
+        # span, and goes on: what the board did meanwhile is checked when it
+        # answers (the run file is still there, the kernel the same).
+        #
+        outage = None
+        outmax = a.outage_max * 60
         while time.time() < end and not alarm and not self.stop.is_set():
             self.stop.wait(60); n += 1
             try:
                 pools, size, running, ticks = self.sample(n); miss = 0
+                if outage is not None:
+                    self.outages.append((outage, time.time()))
+                    self.log('OUTAGE over: the board answers again after %.0f min' % ((time.time() - outage) / 60))
+                    outage = None
                 if first is None:
                     first = pools
                 if size and size != self.kernel[0]:
@@ -1325,14 +1429,46 @@ class Run:
                     alarm = '/tmp/soak/run is gone: the board rebooted or the loops were stopped'
             except Exception as e:
                 miss += 1; self.log('sample failed (%d in a row): %s' % (miss, e))
-                if miss >= 3:
-                    alarm = 'the board has not answered three samples'
+                if miss >= 3 and outage is None:
+                    outage = time.time() - 3 * 60
+                    self.log('OUTAGE: the board has not answered three samples; waiting up to %d min for it' % a.outage_max)
+                if outage is not None and time.time() - outage > outmax:
+                    alarm = 'the board has not answered for %d min' % ((time.time() - outage) / 60)
             bad = self.serialscan()
             if bad:
                 alarm = 'serial: ' + bad[0]
-            if time.time() >= nexttags:
-                self.memtags(time.strftime('%H%M')); nexttags += 3600
-                self.res = rr = self.probe()
+            #
+            # The Jetson's own address, from the router's DHCP: it moved from
+            # .151 to .116 at 03:12 on 2026-12-04 (NetworkManager's renewal
+            # got a new lease), and every held session, bound to the old
+            # one, dropped a minute later. tls-live's certificate and the
+            # board's dial name the address the run began with.
+            #
+            ja = jetson_addr()
+            if ja and ja != self.jetson:
+                self.log("the Jetson's address changed from %s to %s (its DHCP lease): "
+                         "held sessions drop and tls-live, which names %s, fails" % (self.jetson, ja, self.jetson))
+                self.jetson = ja
+            #
+            # The hourly look at the board: not while it does not answer,
+            # and never ending the run if it stops answering in the middle.
+            # It ended one three minutes into a Wi-Fi outage (2026-12-03):
+            # memtags' console session was refused, and nothing caught it.
+            #
+            if time.time() >= nexttags and outage is not None:
+                nexttags += 3600
+            elif time.time() >= nexttags:
+                nexttags += 3600
+                try:
+                    self.memtags(time.strftime('%H%M'))
+                    rr = self.probe()
+                except Exception as e:
+                    self.log('hourly look failed: %s' % e)
+                    rr = None
+            else:
+                rr = None
+            if rr is not None:
+                self.res = rr
                 for l in sel:
                     if self.state[l['name']] == 'run':
                         miss2 = self.gate(l, rr)
@@ -1343,6 +1479,8 @@ class Run:
                 self.log('t=%dm main %s heap %s; ticks %s; failures %s' % (
                     (time.time() - self.t0) / 60, pools.get('main', ('?',))[0] if not miss else '?',
                     pools.get('heap', ('?',))[0] if not miss else '?', ticks if not miss else '?', self.failcount))
+        if outage is not None:
+            self.outages.append((outage, time.time()))
         if alarm:
             self.log('ALARM: ' + alarm)
         elif self.stop.is_set():
@@ -1400,6 +1538,11 @@ class Run:
         out.append('kernel %s bytes, sha1 %s; driven over %s; %s' % (self.kernel[0], self.kernel[1],
                    'network console' if self.cons else 'serial', 'ALARM: ' + alarm if alarm else 'no alarm'))
         out.append('options: %s; length %.1f h' % (self.options(), (time.time() - self.t0) / 3600))
+        if self.outages:
+            out.append('network outages: %d, %.0f min in all (%s); failures counted in them are the outage\'s' % (
+                len(self.outages), sum(e - b for b, e in self.outages) / 60,
+                ', '.join('%s-%s' % (time.strftime('%H:%M', time.localtime(b)), time.strftime('%H:%M', time.localtime(e)))
+                          for b, e in self.outages)))
         if self.cons:
             out.append('console sessions opened by this run: %d (one kept for commands, plus one per held load and upload)' % self.cons.sessions)
         if self.hres.waits:
@@ -1518,6 +1661,8 @@ def main():
     p = argparse.ArgumentParser(description='one soak for every Raspberry Pi (docs/SOAK.md)')
     p.add_argument('--board', required=True, help='a name in ~/pitools/boards')
     p.add_argument('--hours', type=float, default=12)
+    p.add_argument('--outage-max', type=float, default=120,
+                   help='minutes a board that stops answering is waited for before it is an alarm')
     p.add_argument('--profile', choices=sorted(PROFILES), default='normal', help='intensity of every area')
     p.add_argument('--stress', type=lambda s: s.split(','), default=[], help='areas raised to stress: ' + ','.join(AREAS))
     p.add_argument('--scratch', action='append', default=[], help='DEV=PART that may be written: nvme=PART raw, fs=PART (an NVMe partition) for kfs and gefs, 1 GB each at its start, e.g. fs=nvme0p3')

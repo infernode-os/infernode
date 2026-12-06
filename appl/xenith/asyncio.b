@@ -62,8 +62,25 @@ asyncloadtext(path: string, q0: int, winid: int): ref AsyncOp
 	return op;
 }
 
+asyncloadstream(fd: ref Sys->FD, path: string, q0: int, winid: int): ref AsyncOp
+{
+	op := ref AsyncOp;
+	op.opid = nextopid++;
+	op.ctl = chan[1] of int;
+	op.path = path;
+	op.active = 1;
+	op.winid = winid;
+	op.q0 = q0;
+	op.stream = 1;
+	op.fd = fd;
+
+	spawn texttask(op, path, q0, winid);
+	return op;
+}
+
 texttask(op: ref AsyncOp, path: string, q0: int, winid: int)
 {
+	op.pid = sys->pctl(0, nil);
 	# Check for cancellation before starting
 	alt {
 		<-op.ctl =>
@@ -72,7 +89,12 @@ texttask(op: ref AsyncOp, path: string, q0: int, winid: int)
 		* => ;
 	}
 
-	fd := sys->open(path, Sys->OREAD);
+	fd := op.fd;
+	if(fd == nil){
+		fd = sys->open(path, Sys->OREAD);	# a FIFO's waits for a writer
+		if(op.stream)
+			op.fd = fd;	# loadrest reads on where this stopped
+	}
 	if(fd == nil) {
 		# Non-blocking send - if cancelled, just exit
 		alt {
@@ -119,6 +141,18 @@ texttask(op: ref AsyncOp, path: string, q0: int, winid: int)
 			break;
 
 		m += n;
+		# a file that never stops giving (one with no size: a device's,
+		# a server's) read until it has filled the window this much
+		if(op.stream && nbytes + m > Utils->Streammax){
+			fd = nil;
+			op.fd = nil;
+			alt {
+				dat->casync <-= ref AsyncMsg.TextComplete(op.opid, winid, path, nbytes, nrunes, sys->sprint("read %d bytes and stopped: it does not end", nbytes)) => ;
+				<-op.ctl => ;
+			}
+			op.active = 0;
+			return;
+		}
 		# Find valid UTF-8 boundary
 		nb := sys->utfbytes(pbuf, m);
 		if(nb == 0 && m > 0) {
@@ -174,6 +208,15 @@ asynccancel(op: ref AsyncOp)
 		alt {
 			op.ctl <-= 1 => ;
 			* => ;
+		}
+		# a text load waits in its read for as long as the file takes:
+		# a stream's next read may never come (a theme's event file
+		# answers at the next switch), and a reader left there holds
+		# the file open
+		if(op.pid > 0){
+			fd := sys->open(sys->sprint("#p/%d/ctl", op.pid), Sys->OWRITE);
+			if(fd != nil)
+				sys->fprint(fd, "kill");
 		}
 	}
 }
@@ -367,8 +410,29 @@ asyncsavefile(path: string, winid: int, data: array of byte): ref AsyncOp
 # reads and edits moved it under this one.  A Markdown file shown
 # rendered beside its text was written empty when Put, and its Buffer
 # left broken ("array bounds error", "block not found").
+# The same, to a file that may never answer (Utils->isstream): its
+# writer is killed when the save is cancelled (Del, another Put), as
+# its create or write may never return
+asyncsavestream(path: string, winid: int, data: array of byte): ref AsyncOp
+{
+	op := ref AsyncOp;
+	op.opid = nextopid++;
+	op.ctl = chan[1] of int;
+	op.path = path;
+	op.active = 1;
+	op.winid = winid;
+	op.stream = 1;
+
+	spawn savetask(op, path, winid, data);
+	return op;
+}
+
 savetask(op: ref AsyncOp, path: string, winid: int, data: array of byte)
 {
+	# a disk file's writer is left to stop at its next block, not
+	# killed in the middle of one
+	if(op.stream)
+		op.pid = sys->pctl(0, nil);
 	# Check for cancellation before starting
 	alt {
 		<-op.ctl =>

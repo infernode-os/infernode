@@ -608,16 +608,37 @@ poolalloc(Pool *p, ulong asize)
 	return pallocpc(p, asize, getcallerpc(&p));
 }
 
+/*
+ * Who freed a block, kept in it while it is free, past the free tree's
+ * pointers: the code that freed it and, for the Dis heap, the Prog it
+ * ran for.  A block freed a second time (alloc:D2B ... in free blk)
+ * then says where the first free came from (_auditmemloc's report), which
+ * the second's own pc does not.
+ */
+#define	Bhdrdata	((ulong)((Bhdr*)0)->u.data)
+#define	Freedpc	((Bhdrdata + 5*sizeof(Bhdr*))/sizeof(ulong))
+#define	Freedmin	((Freedpc+2)*sizeof(ulong) + sizeof(Btail))
+
 void
 poolfree(Pool *p, void *v)
+{
+	poolfreepc(p, v, getcallerpc(&p), 0);
+}
+
+void
+poolfreepc(Pool *p, void *v, ulong pc, ulong who)
 {
 	Bhdr *b, *c;
 	Bhdr **gcp;
 
 	D2B(b, v);
+	if(b->size >= Freedmin){
+		((ulong*)b)[Freedpc] = pc;
+		((ulong*)b)[Freedpc+1] = who;
+	}
 	gcp = (Bhdr**)&VM->gcptr;	/* the collector's place in its sweep (gc.c): moved off a block absorbed here */
 	if(p->monitor)
-		MM(p->pnum|(1<<8), getcallerpc(&p), (ulong)v, b->size);
+		MM(p->pnum|(1<<8), pc, (ulong)v, b->size);
 
 	lock(&p->l);
 	p->nfree++;
@@ -1283,11 +1304,36 @@ poolcompact(Pool *pool)
 	return compacted;
 }
 
+/* who freed the block v was in, if poolfreepc's record of it is whole */
+static void
+freedby(void *v, Bhdr *fb, ulong fsz)
+{
+	ulong *ob, pc;
+	char where[128];
+
+	ob = (ulong*)((uchar*)v - Bhdrdata);
+	if((uchar*)ob < (uchar*)fb || (uchar*)ob + Freedmin > (uchar*)fb + fsz)
+		return;
+	pc = ob[Freedpc];
+	if(poolpcwhere == nil || poolpcwhere(pc, where, sizeof(where)) == nil)
+		snprint(where, sizeof(where), "%lux", pc);
+	print("first freed from %lux: %s, for pid %lud\n", pc, where, ob[Freedpc+1]);
+}
+
 static void
 _poolfault(void *v, char *msg, ulong c)
 {
+	char w1[128], w2[128];
+	ulong pc;
+
 	auditmemloc(msg, v);
-	panic("%s %lux (from %lux/%lux)", msg, v, getcallerpc(&v), c);
+	pc = getcallerpc(&v);
+	/* where in the image, which a bare address does not say under ASLR */
+	if(poolpcwhere == nil || poolpcwhere(pc, w1, sizeof(w1)) == nil)
+		snprint(w1, sizeof(w1), "%lux", pc);
+	if(poolpcwhere == nil || poolpcwhere(c, w2, sizeof(w2)) == nil)
+		snprint(w2, sizeof(w2), "%lux", c);
+	panic("%s %lux (from %lux/%lux: %s, %s)", msg, v, pc, c, w1, w2);
 }
 
 static void
@@ -1392,6 +1438,8 @@ badchunk:
 		else
 			print(" in %s at %p'%lux\n", fmsg, fb, fsz);
 		dumpvl("area", (ulong *)((ulong)v & ~7)-4, 20);
+		if(strcmp(fmsg, "free blk") == 0)
+			freedby(v, fb, fsz);
 	}
 }
 

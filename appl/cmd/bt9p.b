@@ -182,6 +182,7 @@ Lnk: adt {
 	pairing: ref Pairing;		# an SMP pairing in progress
 	ltk:	array of byte;		# the key encryption was started with, for the record
 	pairtm:	ref Tmsg.Write;		# a "pair <addr>" waiting for this link to be secured
+	pairflushed: int;		# its write was flushed: the pairing goes on, unanswered
 	irk:	array of byte;		# the LE peer's identity resolving key, if it gave one
 	rpa:	string;			# the private address it was found advertising with
 };
@@ -321,6 +322,7 @@ Ctlres: adt {
 };
 ctldone: chan of ref Ctlres;
 busy := 0;			# a worker is talking to the controller
+ctlwrite: ref Tmsg.Write;	# the ctl write that worker is carrying out; nil once flushed
 rfrefused := 0;		# SABMs and PNs we answered with DM, for status
 
 dir(nm: string, perm: int, path: int): Sys->Dir
@@ -822,6 +824,19 @@ cancelconv(srv: ref Styxserver, tag: int)
 			release(srv, cv);
 		}
 	}
+	# A flushed request is answered by the Rflush alone: a reply after
+	# it carries a tag the client has since used again, and its mount
+	# takes the reply for that request (a "pair" flushed by Settings and
+	# answered when the pairing finished: every call on /net/bt after it
+	# got "mount rpc error").  The pairing or the ctl verb goes on.
+	# Within a link the request is kept, as the pairing asked for.
+	for(ll := links; ll != nil; ll = tl ll){
+		lk := hd ll;
+		if(lk.pairtm != nil && lk.pairtm.tag == tag)
+			lk.pairflushed = 1;
+	}
+	if(ctlwrite != nil && ctlwrite.tag == tag)
+		ctlwrite = nil;
 }
 
 #
@@ -962,7 +977,7 @@ event(srv: ref Styxserver, e: ref Event)
 		# a peer calls: accept, as a peripheral. The link then completes
 		# like one we asked for.
 		if(linkbyaddr(who) == nil)
-			links = ref Lnk(who, 0, Lconnecting, nil, nil, 0, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil) :: links;
+			links = ref Lnk(who, 0, Lconnecting, nil, nil, 0, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil) :: links;
 		spawn accept(who);
 	Bthci->EvAuthComplete =>
 		if(len e.params < 3)
@@ -1482,11 +1497,12 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			return;
 		}
 		if(lk == nil){
-			lk = ref Lnk(hd args, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil);
+			lk = ref Lnk(hd args, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil);
 			links = lk :: links;
 			spawn createconn(hd args);
 		}
 		lk.pairtm = tm;
+		lk.pairflushed = 0;
 		if(lk.state == Lup)
 			secure(srv, lk);
 		return;
@@ -1585,6 +1601,7 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 		}
 	}
 	busy = 1;
+	ctlwrite = tm;
 	spawn ctlwork(tm, verb, args);
 }
 
@@ -1986,8 +2003,11 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 			scans++;
 		return;
 	}
+	answer := r.tm != nil && r.tm == ctlwrite;
+	ctlwrite = nil;
 	if(r.err != nil){
-		srv.reply(ref Rmsg.Error(r.tm.tag, r.err));
+		if(answer)
+			srv.reply(ref Rmsg.Error(r.tm.tag, r.err));
 		return;
 	}
 	if(r.setup > 0){
@@ -2023,7 +2043,8 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 		if(r.conn >= 0)
 			connectable = r.conn;
 	}
-	srv.reply(ref Rmsg.Write(r.tm.tag, len r.tm.data));
+	if(answer)
+		srv.reply(ref Rmsg.Write(r.tm.tag, len r.tm.data));
 }
 
 #
@@ -2748,7 +2769,7 @@ connect(srv: ref Styxserver, cv: ref Conv)
 {
 	lk := linkbyaddr(cv.raddr);
 	if(lk == nil){
-		lk = ref Lnk(cv.raddr, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil);
+		lk = ref Lnk(cv.raddr, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil);
 		links = lk :: links;
 		if(cv.kind == Kgatt || cv.kind == Khid){
 			# an LE peer: its address type is what lescan heard, or
@@ -2878,7 +2899,8 @@ secured(srv: ref Styxserver, lk: ref Lnk, ok: int, why: string)
 		for(; w != nil; w = tl w)
 			closed(srv, hd w, why);
 		if(lk.pairtm != nil){
-			srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
+			if(!lk.pairflushed)
+				srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
 			lk.pairtm = nil;
 		}
 		rfidle(srv, lk);
@@ -2890,7 +2912,8 @@ secured(srv: ref Styxserver, lk: ref Lnk, ok: int, why: string)
 		return;
 	}
 	if(lk.pairtm != nil){
-		srv.reply(ref Rmsg.Write(lk.pairtm.tag, len lk.pairtm.data));
+		if(!lk.pairflushed)
+			srv.reply(ref Rmsg.Write(lk.pairtm.tag, len lk.pairtm.data));
 		lk.pairtm = nil;
 	}
 	w := lk.rfwait;
@@ -3775,7 +3798,8 @@ linkdown(srv: ref Styxserver, lk: ref Lnk, why: string)
 {
 	forgetlink(lk);
 	if(lk.pairtm != nil){
-		srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
+		if(!lk.pairflushed)
+			srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
 		lk.pairtm = nil;
 	}
 	for(w := lk.waiting; w != nil; w = tl w)

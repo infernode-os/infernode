@@ -730,6 +730,35 @@ the fast ones had not mounted. A script that mounts several of one
 board's services at once from one machine meets the same limit
 (`listen -R`).
 
+### 2026-12-06, enrolment: getauthinfo from a phone and a board
+
+A signer on the Mac in CNSA mode (`auth/createsignerkey`, `svc/auth`,
+an account each made with `auth/changelogin`), and `getauthinfo enrol`
+against it, as a person types it:
+
+| From | Time | |
+|-|-|-|
+| the Galaxy's Desktop shell | 0.95 s | typed, then timed with the answers piped |
+| the Pi 4's network console | 2.2 s | answers piped (`{echo signer; echo user; echo password; echo yes} \| getauthinfo enrol`) |
+
+Each certificate then mounted an export served under a certificate the
+same signer made, and a certificate from another signer was refused
+(`pk doesn't match certificate`).
+
+What was in the way, each fixed (#1363):
+
+- On the Pi's console, `can't contact login service: '/net/net' file
+  does not exist`: a console session's namespace is a copy of init's
+  from before the boot's profile starts `ndb/cs`, so a dial of a name
+  (`net!signer!inflogin`) found no connection server. The session now
+  binds the posted `#scs` and `#sdns` in `/net`.
+- On the Galaxy, `name or secret incorrect` for a right password: a
+  hardware keyboard's Shift was dropped (`Gx4` arrived as `gx4`), as
+  the app took the key's unmodified character. A Bluetooth keyboard
+  could not type a capital.
+- After a refusal getauthinfo asks again, the answers given as the
+  defaults; a person sees why it failed, and Enter twice retries.
+
 ## Sensors to confirm on each phone
 
 | | iPhone 17 Pro | Galaxy A55 |

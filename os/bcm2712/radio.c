@@ -189,6 +189,21 @@ btpins(void)
 	microdelay(100000);
 }
 
+/*
+ * BT_ON. Only through uartbt.c's btuartpower, which holds the chip's
+ * CTS (our RTS) deasserted across the rising edge: see there.
+ */
+void
+btpower(int on)
+{
+	btpins();
+	if(on)
+		GIO(Giodata) |= (u32int)1<<(Wlon+1);
+	else
+		GIO(Giodata) &= ~((u32int)1<<(Wlon+1));
+	coherence();
+}
+
 void
 radiopower(int on)
 {

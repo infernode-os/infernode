@@ -142,13 +142,3 @@ Only the Raspberry Pi 5 has the device so far; on the Pi Zero 2 W,
 3B+ and 4 the radio is still
 .IR eia (3)'s
 .BR eia0 .
-.PP
-The Pi 5 cannot switch its radio yet: cycling its enable line while
-the kernel runs leaves a controller that answers HCI_Reset and nothing
-after, so
-.B power
-reads
-.B fixed
-and
-.B reset
-only empties the line.

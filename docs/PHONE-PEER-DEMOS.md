@@ -298,6 +298,15 @@ Seen: boxes over the phone's own picture, on the frames they were found
 in. With trtsrv on the Jetson's GPU (`engine /mnt/trt`, `place gpu`),
 56-61 ms a picture.
 
+Run again on 2026-12-06 with the keys of section 0 (the Jetson's
+certificate made by the same signer, `mkauthinfo ... jetson`): the
+iPhone's camera followed on the Jetson's GPU at 61-64 ms a picture
+(p50; 70-82 ms p95), and its boxes drawn over the iPhone's picture in
+wm/camera. A listener left from an earlier run held 17090 with another
+key: the Jetson's `listen` said `Address already in use`, and the
+phone's mount reached the old one, `pk doesn't match certificate`.
+Take a run down before starting another (Taking it down).
+
 ## Taking it down
 
 Each `listen` is a process of the shell it was started in: `kill`

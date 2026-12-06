@@ -153,4 +153,17 @@ if echo "$fd" | grep -A3 'drawfreedscreen(ds);' | grep -q 'drawflush();'
 then ok "a window freed on the screen is flushed at once (devdraw's drawfreedimage)"
 else no "a window freed on the screen waits for some other flush to be shown gone"; fi
 
+# A board's network console session has the connection server and DNS:
+# its namespace is a copy of init's, made before the boot's profile
+# starts ndb/cs and ndb/dns (posted as #scs and #sdns), so it had no
+# /net/cs and a dial of a name went to /net/net/clone (getauthinfo from
+# a Pi 4's console).  The bare-metal test's kernel carries no ndb/cs, so
+# the session is checked by reading netshell; seen on a Pi 4.
+ns=$(sed -n '/^netshell(/,/^}/p' os/init/osinit.b)
+if echo "$ns" | grep -q 'sys->bind("#scs", "/net", Sys->MBEFORE)' &&
+   echo "$ns" | grep -q 'sys->bind("#sdns", "/net", Sys->MBEFORE)' &&
+   [ "$(echo "$ns" | grep -n 'FORKNS' | cut -d: -f1)" -lt "$(echo "$ns" | grep -n '#scs' | head -1 | cut -d: -f1)" ]
+then ok "a network console session binds the connection server and DNS (#scs, #sdns) after forking its namespace"
+else no "a network console session has no /net/cs: a dial of a name fails from the board's console"; fi
+
 exit $fail

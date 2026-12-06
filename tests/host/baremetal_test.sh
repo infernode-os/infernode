@@ -3819,7 +3819,7 @@ NC1="$(shell_session "$BUILD/$PLAT-kernel.img" \
 NC2="$(shell_session "$BUILD/$PLAT-kernel.img" \
         'path=(/dis .)' \
         'sleep 2' \
-        "dial -A tcp!127.0.0.1!17010 {echo t0k; echo 'echo NETCONS-LO-SERVED > /dev/cons'; echo 'ls /net/cs > /dev/cons'; sleep 3}" \
+        "dial -A tcp!127.0.0.1!17010 {echo t0k; echo 'echo NETCONS-LO-SERVED > /dev/cons'; sleep 3}" \
         'sleep 4' \
 		"echo 'interface ether0' >> /n/dos/netconsole" \
         "dial -A tcp!127.0.0.1!17010 {sleep 30} &" \
@@ -3887,15 +3887,6 @@ if grep -q 'init: network console on tcp!\*!17010 (every interface), token requi
     pass "network console: a token-only card file still serves every interface, and the boot line says so"
 else
     fail "network console: token-only file -- $(grep -a -E 'network console|NETCONS' <<<"$NC2" | head -2 | tr '\n' ' ')"
-fi
-# The session's /net has the connection server the boot's profile
-# started (ndb/cs, posted as #scs): the session's namespace is a copy of
-# init's, made before it, and getauthinfo's net!signer!inflogin went to
-# /net/net/clone from the console.
-if grep -q '^/net/cs$' <<<"$(tr -d '\r' <<<"$NC2")"; then
-    pass "network console: a session's /net has the connection server (/net/cs)"
-else
-    fail "network console: no /net/cs in a session -- $(grep -a -E 'net/cs' <<<"$NC2" | head -3 | tr '\n' ' ')"
 fi
 # Each silent client's command holds its socket for 30 seconds.  Recovery at
 # 18 seconds therefore proves the server's 15-second watchdog, rather than a

@@ -407,9 +407,10 @@ audio_ctl_write(Chan *c, void *va, long n, vlong off)
 	 * leaves the live av untouched. audioparse mutates only the
 	 * fields the verb mentions, so we start from a copy of av. */
 	tmp = av;
+	/* audioparse says 1 or 0, never less: a bad line was taken as a good one */
 	r = audioparse((char*)va, (int)n, &tmp);
-	if(r < 0)
-		error("audio ctl: bad verb");
+	if(r == 0)
+		error(Ebadarg);
 
 	/* Apply: if rate/chan/bits changed on the input side and a stream
 	 * is open, we'd need to reopen it. For v0 we only reopen on

@@ -879,7 +879,7 @@ jobs:
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test devhci_frame_test
-              export_limits_test devip_conv_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              export_limits_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
@@ -2348,6 +2348,11 @@ jobs:
         grep -vE '^$' /tmp/ios-gui.log | tail -40
         grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log || {
           echo "::error::Lucifer did not finish booting in the iOS Simulator"; exit 1; }
+
+    # The bridges (emu/iOS/*.m) built with ARC, as they are written: under
+    # manual counting a cancelled Face ID faulted the emulator.
+    - name: iOS Objective-C bridges compile under ARC
+      run: SDL3_IOS_INCLUDE=$HOME/sdks/SDL3-ios-sim-arm64/include ./tests/host/ios_objc_arc_test.sh
 
     # iPadOS: the same universal app (UIDeviceFamily 1 and 2) on an iPad
     # simulator. The iPhone is shut down first: build-ios-app.sh installs

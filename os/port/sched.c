@@ -219,7 +219,7 @@ sched(void)
 void
 ready(Proc *p)
 {
-	int s;
+	int s, pri;
 	Schedq *rq;
 
 	s = splhi();
@@ -229,7 +229,14 @@ ready(Proc *p)
 		return;
 	}
 */
-	rq = &runq[p->pri];
+	/*
+	 * One reading of p->pri for both the queue and its bit. p may
+	 * still be running on another core, at the tail of sleep(): it
+	 * holds its rlock there at PriLock, and its unlock puts its own
+	 * priority back while it is already on this queue (#1368).
+	 */
+	pri = p->pri;
+	rq = &runq[pri];
 	lock(&runq[0].l);
 	/*
 	 * Tripwire: readying a proc that is already Ready means two
@@ -265,7 +272,7 @@ ready(Proc *p)
 	rq->tail = p;
 
 	nrdy++;
-	occupied |= 1<<p->pri;
+	occupied |= 1<<pri;
 	SETSTATEC(p, Ready, getcallerpc(&p));	/* who readied it */
 	unlock(&runq[0].l);
 	splx(s);
@@ -455,9 +462,20 @@ loop:
 		l->rnext = p->rnext;
 	else
 		rq->head = p->rnext;
+	/*
+	 * The bit of the queue p was on, not of p's priority now. They
+	 * differ when p was readied while its own core was still in
+	 * sleep() with its rlock held (PriLock) and that unlock put its
+	 * priority back after: the old way cleared PriNormal's bit and
+	 * left PriLock's set for good with nothing on its queue, so
+	 * anyhigher() was true for ever, every unlock() and every tick
+	 * yielded to nothing, and a core went round sched() without
+	 * running its process again (#1368: the Pi 5, under the radio
+	 * UART's open, kill and close).
+	 */
 	if(rq->head == nil){
 		rq->tail = nil;
-		occupied &= ~(1<<p->pri);
+		occupied &= ~(1<<(rq - runq));
 	}
 	nrdy--;
 	if(p->dbgstop){

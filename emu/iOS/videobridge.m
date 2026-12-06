@@ -75,7 +75,7 @@ static int i420size;
 @end
 
 /* the presets, smallest first, and their sizes (landscape) */
-static struct { NSString *__unsafe_unretained *p; int w, h; } presets[] = {
+static struct { AVCaptureSessionPreset const *p; int w, h; } presets[] = {
 	{ &AVCaptureSessionPreset352x288, 352, 288 },
 	{ &AVCaptureSessionPreset640x480, 640, 480 },
 	{ &AVCaptureSessionPreset1280x720, 1280, 720 },

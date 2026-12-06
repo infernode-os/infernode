@@ -564,7 +564,12 @@ init(ctxt: ref Draw->Context, args: list of string)
 	luciStatusCh= chan[1] of string;
 
 	convMouseCh = chan[16] of ref Pointer;
-	convKbdCh   = chan[16] of int;
+	# Room for what arrives all at once: an utterance dictated (dictate(1)
+	# writes its words to /dev/keyboard in one write) or a paste.  The
+	# key router does not wait for the conversation (a send that would
+	# block is dropped), and with 16 here a dictated sentence reached the
+	# chat as its first 17 characters: "What is the batte".
+	convKbdCh   = chan[4096] of int;
 	convEvCh    = chan[16] of string;
 	convRszCh   = chan[1] of ref Draw->Image;
 

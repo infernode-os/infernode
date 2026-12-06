@@ -11,6 +11,7 @@ int	socd0(void);
 void	radiopins(void);
 void	radiopower(int);
 void	btpins(void);
+void	btpower(int);
 
 /* rp1.c */
 enum

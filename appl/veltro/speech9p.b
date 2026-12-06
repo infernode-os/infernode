@@ -85,6 +85,19 @@ talking := 0;
 speaking := 0;		# read by the microphone's pump: what duplex half needs
 speaktext := "";
 micstop: chan of int;
+answer := "voice";	# an agent's answers said: aloud (all), voice (those to what was said), silent
+heardn := 0;		# what the user has said to be acted on (talk's finals, commands), counted
+micfloor := 0;		# the last talk's noise floor and peak (RMS): ctl's "level"
+micpeak := 0;
+micarm: chan of int;		# to the microphone's process: end at a pause
+
+# talk ended by a pause (talk's "pause"): once something has been said,
+# quiet this long ends it as "stop" would; nothing said at all, and it
+# ends with nothing heard
+Pausequiet:	con 60;		# chunks of quiet (1.2 s) after speech
+Pausewait:	con 300;	# chunks (6 s) for speech to begin
+Pausemax:	con 1500;	# and 30 s at most
+pausec: chan of (int, int);	# from the microphone: (talk's seq, something was said)
 heartalk := 0;		# talk was started by hear (or ask), and stops with it
 talkseq := 0;		# talk's starts, counted: the utterance a final is of
 
@@ -193,6 +206,7 @@ init(nil: ref Draw->Context, args: list of string)
 	retryc = chan of int;
 	sayc = chan[64] of string;
 	chimec = chan[8] of string;
+	pausec = chan[1] of (int, int);
 	starttext();
 	spawn chimeproc();
 	startspeaker();
@@ -247,7 +261,13 @@ serve(f: array of ref Sys->FileIO)
 		case word(string data) {
 		"start" =>	e = talkon();
 		"stop" =>	talkoff();
-		* =>	e = "talk is start or stop";
+		"pause" =>
+			# the talk that is on ends itself at the speaker's pause
+			if(!talking)
+				e = "talk is not on";
+			else
+				alt { micarm <-= 1 => ; * => ; }
+		* =>	e = "talk is start, stop or pause";
 		}
 		heartalk = 0;	# someone else has the switch now
 		wc <-= reply(len data, e);
@@ -343,6 +363,23 @@ serve(f: array of ref Sys->FileIO)
 		hearend(fid, isask);
 	w := <-wakec =>
 		wakeevent(w);
+	(seq, said) := <-pausec =>
+		if(!talking || seq != talkseq)
+			continue;
+		if(said){
+			talkoff();
+			alt { chimec <-= "stop" => ; * => ; }
+		}else{
+			# nothing was said: nothing goes to the engine, and
+			# whoever waits for this utterance's final has an empty one
+			micstop <-= 1;
+			talking = 0;
+			enginectl("cancel");
+			startstandby();
+			post("final confidence=0");
+			alt { chimec <-= "error" => ; * => ; }
+			telltalkers();
+		}
 	<-retryc =>
 		if((wake != nil || openline) && !standby && !talking)
 			startstandby();
@@ -367,6 +404,8 @@ serve(f: array of ref Sys->FileIO)
 		post(rec);
 		if(final){
 			words := finalwords(rec);
+			if(prefix("final ", rec) && words != "")
+				heardn++;
 			for(hl := hearers; hl != nil; hl = tl hl){
 				h := hd hl;
 				# an ask hears only what the user began after it
@@ -560,12 +599,14 @@ wakeevent(w: int)
 standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 {
 	buf := array[Micchunk] of byte;
-	pre := array[Wakepre] of array of byte;
+	pre := array[Wakepre * 8] of array of byte;	# 300 ms, in reads as short as an eighth of a chunk
 	npre := 0;
+	prebytes := 0;
 	inseg := 0;
 	loud := 0;
 	quiet := 0;
 	nseg := 0;
+	v := ref Vad(-1, 0);
 	for(;;){
 		alt {
 		ack := <-stop =>
@@ -587,21 +628,24 @@ standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 			# what plays is not heard: no utterance begins in it
 			loud = 0;
 			npre = 0;
+			prebytes = 0;
 			continue;
 		}
-		r := rms(buf[0:n]);
+		sp := v.speech(rms(buf[0:n]), n);
 		if(!inseg){
-			if(npre == Wakepre){
-				pre[0:] = pre[1:];
+			while(npre > 0 && (npre == len pre || prebytes + n > Wakepre * Micchunk)){
+				prebytes -= len pre[0];
+				pre[0:] = pre[1:npre];
 				npre--;
 			}
 			pre[npre++] = array[n] of byte;
 			pre[npre-1][0:] = buf[0:n];
-			if(r > Wakethresh)
-				loud++;
+			prebytes += n;
+			if(sp)
+				loud += n;
 			else
 				loud = 0;
-			if(loud < Wakeloud)
+			if(loud < Wakeloud * Micchunk)
 				continue;
 			wakec <-= 1;
 			syncengine();
@@ -617,15 +661,16 @@ standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 			for(i := 0; i < npre; i++)
 				sys->write(afd, pre[i], len pre[i]);
 			npre = 0;
+			prebytes = 0;
 			continue;
 		}
 		sys->write(afd, buf, n);
-		nseg++;
-		if(r > Wakethresh)
+		nseg += n;
+		if(sp)
 			quiet = 0;
 		else
-			quiet++;
-		if(quiet >= Wakequiet || nseg >= Wakemax){
+			quiet += n;
+		if(quiet >= Wakequiet * Micchunk || nseg >= Wakemax * Micchunk){
 			# the owner known before the final can come
 			wakec <-= 0;
 			enginectl("end");
@@ -633,6 +678,34 @@ standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 			loud = 0;
 		}
 	}
+}
+
+# Is this sound speech?  Not by a fixed loudness: microphones differ by
+# ten times (a phone's is far quieter than a desk array's, which gates
+# its silence to nothing).  The floor follows the quietest the room has
+# been lately (down at once, up slowly); speech is well above it.
+Vad: adt {
+	floor:	int;	# the room's noise, RMS; -1 before any sound
+	peak:	int;	# the loudest heard
+	speech:	fn(v: self ref Vad, r, n: int): int;
+};
+Vadmin:	con 60;		# above the floor by at least this
+Vadmax:	con Wakethresh;	# and this loud is speech whatever the floor
+
+Vad.speech(v: self ref Vad, r, n: int): int
+{
+	if(v.floor < 0 || r < v.floor)
+		v.floor = r;
+	else
+		v.floor += (r - v.floor) * n / (Micchunk * 150);	# about 3 s to rise
+	if(r > v.peak)
+		v.peak = r;
+	t := v.floor * 3;
+	if(t < v.floor + Vadmin)
+		t = v.floor + Vadmin;
+	if(t > Vadmax)
+		t = Vadmax;
+	return r > t;
 }
 
 rms(b: array of byte): int
@@ -685,6 +758,7 @@ wakefinal(rec: string)
 
 command(s: string)
 {
+	heardn++;
 	post("command " + s);
 	chime("done");
 }
@@ -830,6 +904,9 @@ ctlstatus(): string
 		s += "model " + model + "\n";
 	s += "duplex " + duplex + "\n";
 	s += "agentmic " + onoff(agentmic) + "\n";
+	s += "answer " + answer + "\n";
+	s += "heard " + string heardn + "\n";
+	s += "level " + string micfloor + " " + string micpeak + "\n";
 	if(openline)
 		s += "line open\n";
 	if(audiodir != nil)
@@ -858,7 +935,7 @@ ctlwrite(s: string): string
 		return savesettings();
 	}
 	if(n != 2)
-		return "speech: ctl is engine dir, voice v, lang l, model m, duplex half|full, agentmic off|on or wake off|phrase";
+		return "speech: ctl is engine dir, voice v, lang l, model m, duplex half|full, agentmic off|on, answer aloud|voice|silent or wake off|phrase";
 	v := hd tl f;
 	case hd f {
 	"engine" =>
@@ -892,6 +969,10 @@ ctlwrite(s: string): string
 		if(v != "on" && v != "off")
 			return "speech: agentmic is off or on";
 		agentmic = v == "on";
+	"answer" =>
+		if(v != "aloud" && v != "voice" && v != "silent")
+			return "speech: answer is aloud, voice or silent";
+		answer = v;
 	* =>
 		return "speech: no such setting " + hd f;
 	}
@@ -964,6 +1045,9 @@ loadsettings()
 				duplex = v;
 		"agentmic" =>
 			agentmic = v == "on";
+		"answer" =>
+			if(v == "aloud" || v == "voice" || v == "silent")
+				answer = v;
 		}
 	}
 }
@@ -979,15 +1063,15 @@ savesettings(): string
 		s += "model " + model + "\n";
 	s += "duplex " + duplex + "\n";
 	s += "agentmic " + onoff(agentmic) + "\n";
+	s += "answer " + answer + "\n";
 	if(wake != nil)
 		s += "wake " + wake + "\n";
 	fd := sys->create(settings, Sys->OWRITE, 8r600);
 	if(fd == nil){
-		# its directory, once
-		for(i := len settings - 1; i > 0 && settings[i] != '/'; i--)
-			;
-		if(i > 0)
-			sys->create(settings[0:i], Sys->OREAD, Sys->DMDIR | 8r700);
+		# its directories, once (a phone's user has no /usr/user yet)
+		for(i := 1; i < len settings; i++)
+			if(settings[i] == '/' && sys->stat(settings[0:i]).t0 < 0)
+				sys->create(settings[0:i], Sys->OREAD, Sys->DMDIR | 8r700);
 		fd = sys->create(settings, Sys->OWRITE, 8r600);
 	}
 	b := array of byte s;
@@ -1101,9 +1185,10 @@ talkon(): string
 		return sys->sprint("speech: engine audio: %r");
 	}
 	micstop = chan[1] of int;
-	spawn micproc(mic, afd, micstop);
+	micarm = chan[1] of int;
 	talking = 1;
 	talkseq++;
+	spawn micproc(mic, afd, micstop, micarm, talkseq);
 	telltalkers();
 	return nil;
 }
@@ -1156,13 +1241,23 @@ newstream(): (ref Sys->FD, string)
 	return (nil, nil);
 }
 
-micproc(mic, afd: ref Sys->FD, stop: chan of int)
+micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 {
 	buf := array[Micchunk] of byte;
+	# counted in bytes of sound, not reads: a phone's microphone gives
+	# less than a chunk at a time
+	armed := 0;
+	loud := 0;
+	said := 0;
+	quiet := 0;
+	total := 0;
+	v := ref Vad(-1, 0);
 	for(;;){
 		alt {
 		<-stop =>
 			return;
+		<-arm =>
+			armed = 1;
 		* =>
 			;
 		}
@@ -1174,6 +1269,24 @@ micproc(mic, afd: ref Sys->FD, stop: chan of int)
 			continue;
 		if(sys->write(afd, buf, n) != n)
 			return;
+		# the pause that ends it, if it is to end itself
+		total += n;
+		sp := v.speech(rms(buf[0:n]), n);
+		micfloor = v.floor;
+		micpeak = v.peak;
+		if(sp){
+			quiet = 0;
+			loud += n;
+			if(loud >= Wakeloud * Micchunk)
+				said = 1;
+		}else{
+			loud = 0;
+			quiet += n;
+		}
+		if(armed && (said && quiet >= Pausequiet * Micchunk || !said && total >= Pausewait * Micchunk || total >= Pausemax * Micchunk)){
+			armed = 0;
+			pausec <-= (seq, said);
+		}
 	}
 }
 

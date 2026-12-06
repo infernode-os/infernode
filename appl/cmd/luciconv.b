@@ -25,6 +25,7 @@ include "menu.m";
 include "softkbd.m";
 
 include "keyboard.m";
+include "mickey.m";
 	softkbd: Softkbd;
 
 LuciConv: module
@@ -222,6 +223,7 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 		agentname = an;
 	}
 	voicech = chan of string;
+	micnotify = chan[1] of int;
 	msgstore = array[32] of ref ConvMsg;
 	nmsg = 0;
 
@@ -236,6 +238,19 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 	p := <-mouse =>
 		wasdown := prevbuttons;
 		prevbuttons = p.buttons;
+		# the microphone let go: what was said while it was held is sent
+		# (a finger held still becomes button 3 after half a second:
+		# the key is down until every button is up, and nothing else
+		# sees that press)
+		if(micpressed) {
+			if(p.buttons == 0) {
+				micpressed = 0;
+				if(mickey != nil)
+					mickey->up();
+				redrawconv();
+			}
+			continue;
+		}
 		# Scroll wheel (buttons 8=up, 16=down)
 		if(p.buttons & 8) {
 			scrollpx += mainfont.height * 3;
@@ -253,7 +268,15 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 			# Mobile soft keyboard: raise it only when the input field
 			# is tapped; hide it on any other tap in the chat zone.
 			if(mobile) {
-				if(inputrect.dx() > 0 && inputrect.contains(p.xy)) {
+				onmic := micrect.dx() > 0 && micrect.contains(p.xy);
+				onsend := sendrect.dx() > 0 && sendrect.contains(p.xy);
+				if(onmic || onsend) {
+					# the microphone and Send lie in the input's row
+					# and are not the input: a press on them leaves
+					# the keyboard as it is (raised under a finger
+					# holding the microphone, the keyboard took the
+					# rest of the press, its letting go included)
+				} else if(inputrect.dx() > 0 && inputrect.contains(p.xy)) {
 					# INFR-166: tell SDL the actual focused
 					# widget rect (in window points) so it
 					# slides this widget — not a hard-coded
@@ -285,7 +308,8 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 			} else
 			# Check mic button first
 			if(micrect.dx() > 0 && micrect.contains(p.xy)) {
-				startvoice();
+				micpressed = 1;
+				startvoice(1);
 				redrawconv();
 			} else {
 				# Check for dialogue button clicks first
@@ -355,7 +379,7 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 		0 =>
 			# NUL.  Ctrl+Space is Lucifer's microphone (dictate(1)),
 			# taken before keys are routed, so it does not come here
-			startvoice();
+			startvoice(0);
 		1 =>
 			# Ctrl-A — beginning of line
 			inputpos = 0;
@@ -442,6 +466,8 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 				inputpos++;
 			}
 		}
+		redrawconv();
+	<-micnotify =>
 		redrawconv();
 	vtext := <-voicech =>
 		# Voice transcription result received
@@ -598,8 +624,15 @@ drawconversation(zone: Rect)
 	miclabel: string;
 	micfill: ref Image;
 	miccol: ref Image;
-	case voicestate {
-	VOICE_REC =>
+	vs := VOICE_IDLE;
+	if(mickey != nil)
+		vs = mickey->state();
+	case vs {
+	Mickey->Waiting =>
+		miclabel = "...";
+		micfill = bordercol;
+		miccol  = accentcol;
+	Mickey->Open =>
 		miclabel = "REC";
 		micfill = accentcol;
 		miccol  = bgcol;
@@ -1176,85 +1209,23 @@ sendinput(text: string)
 
 # --- Voice input ---
 
-startvoice()
+mickey: Mickey;
+micnotify: chan of int;
+micpressed := 0;	# the press on the microphone has not been let go
+
+# the microphone key (mickey.m): held, it hears until let go; tapped,
+# until the speaker pauses; what is heard is sent
+startvoice(held: int)
 {
-	if(voicestate != VOICE_IDLE)
-		return;
-	# Check if speech9p is mounted
-	(ok, nil) := sys->stat("/mnt/speech/hear");
-	if(ok < 0) {
-		sys->fprint(stderr, "luciconv: /mnt/speech not mounted\n");
-		return;
+	if(mickey == nil) {
+		mickey = load Mickey Mickey->PATH;
+		if(mickey == nil) {
+			sys->fprint(stderr, "luciconv: cannot load %s: %r\n", Mickey->PATH);
+			return;
+		}
+		mickey->init("/mnt/speech", micnotify);
 	}
-	voicestate = VOICE_REC;
-	spawn voiceworker(voicech);
-}
-
-VOICE_TIMEOUT_MS: con 30000;
-
-VoiceFD: adt {
-	fd: ref Sys->FD;
-};
-
-voiceworker(ch: chan of string)
-{
-	fd := sys->open("/mnt/speech/hear", Sys->ORDWR);
-	if(fd == nil) {
-		ch <-= "error: cannot open /mnt/speech/hear";
-		return;
-	}
-
-	# Write start command to begin recording
-	cmd := array of byte "start 5000";
-	if(sys->write(fd, cmd, len cmd) < 0) {
-		ch <-= "error: write to hear failed";
-		return;
-	}
-
-	# Read transcription result with timeout.
-	# Use a shared VoiceFD ref so timeout can nil the fd,
-	# preventing voiceread from looping after timeout.
-	# NOTE: if voiceread is blocked inside sys->read when timeout
-	# fires, it will remain blocked until the underlying kernel FD
-	# is closed or the read returns.  This is a known limitation
-	# of Limbo's FD model -- there is no sys->close().
-	sys->seek(fd, big 0, Sys->SEEKSTART);
-	vfd := ref VoiceFD(fd);
-	resultch := chan of string;
-	spawn voiceread(vfd, resultch);
-
-	timeoutch := chan of int;
-	spawn voicetimeout(timeoutch, VOICE_TIMEOUT_MS);
-
-	alt {
-		result := <-resultch =>
-			ch <-= result;
-		<-timeoutch =>
-			vfd.fd = nil;
-			ch <-= "error: voice recognition timed out";
-	}
-}
-
-voiceread(vfd: ref VoiceFD, ch: chan of string)
-{
-	result := "";
-	buf := array[8192] of byte;
-	for(;;) {
-		fd := vfd.fd;
-		if(fd == nil)
-			break;
-		n := sys->read(fd, buf, len buf);
-		if(n <= 0)
-			break;
-		result += string buf[0:n];
-	}
-	ch <-= result;
-}
-
-voicetimeout(ch: chan of int, ms: int)
-{
-	sys->sleep(ms);
-	ch <-= 1;
+	mickey->down(held, sys->sprint("%s/activity/%d/conversation/input", mountpt_g, actid_g));
 }
 
 # --- Word wrapping ---
@@ -1490,6 +1461,13 @@ readdevuser(): string
 		s = s[0:len s - 1];
 	if(len s == 0)
 		return "human";
+	# Android's name for the app's own user (u0_a396) is nobody's name
+	if(len s > 3 && s[0] == 'u' && s[1] >= '0' && s[1] <= '9') {
+		for(i := 2; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+			;
+		if(i + 1 < len s && s[i] == '_' && s[i+1] == 'a')
+			return "you";
+	}
 	return s;
 }
 

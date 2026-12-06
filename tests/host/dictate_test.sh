@@ -62,7 +62,7 @@ if [ -n "$syms" ] && ! printf '%s\n' "$syms" | grep -q sdl3_mainloop; then
 	exit $failed
 fi
 [ -f "$ROOT/dis/lucifer.dis" ] || { fail "lucifer.dis not built"; exit 1; }
-printf 'call sarah at work\ncall bob\nthe answer is yes\nhey veltro what is on my calendar\n' > "$T/script"
+printf 'call sarah at work\ncall bob\nsend on release\nthe answer is yes\nhey veltro what is on my calendar\n' > "$T/script"
 printf '\0' > "$T/nul"
 # the profile's speech9p keeps its settings in the tree's usr/<user>
 # (the wake phrase is set and unset here): put back as they were
@@ -112,12 +112,15 @@ set -- $(count after 2>/dev/null || echo 0 0 0); d=$1; r=$2; a=$3
 
 has ctl.start '^engine /mnt/fakeengine' && has ctl.start '^engine ok' && pass "the fake engine is speech's" || fail "ctl: $(f ctl.start | tr '\n' '|')"
 has ctl.key '^talk on' && pass "Ctrl+Space turns talk on" || fail "after Ctrl+Space: $(f ctl.key | grep talk)"
-grep -q 'call sarah at work' "$T/sent.key" 2>/dev/null && pass "and again off: the words typed into the chat" || fail "the chat sent '$(f sent.key)'"
-has ctl.tap '^talk on' && grep -q 'call bob' "$T/sent.tap" 2>/dev/null &&
-	pass "a tap on the microphone does the same" || fail "tap: $(f ctl.tap | grep talk), sent '$(f sent.tap)'"
+has ctl.keyend '^talk off' && grep -q 'call sarah at work' "$T/sent.key" 2>/dev/null &&
+	pass "and the speaker's pause turns it off: the words sent, nothing more pressed" || fail "pause: $(f ctl.keyend | grep talk), the chat sent '$(f sent.key)'"
+has ctl.tap '^talk on' && has ctl.tapend '^talk off' && grep -q 'call bob' "$T/sent.tap" 2>/dev/null &&
+	pass "a tap on the microphone does the same" || fail "tap: $(f ctl.tap | grep talk) then $(f ctl.tapend | grep talk), sent '$(f sent.tap)'"
+has ctl.hold '^talk on' && has ctl.holdend '^talk off' && grep -q 'send on release' "$T/sent.hold" 2>/dev/null &&
+	pass "held, it hears until let go, and sends then" || fail "hold: $(f ctl.hold | grep talk) then $(f ctl.holdend | grep talk), sent '$(f sent.hold)'"
 has ctl.answer '^talk on' && [ "$(f ask.words)" = "the answer is yes" ] &&
 	pass "while an agent asks, a tap answers it" || fail "answer: $(f ctl.answer | grep talk), ask got '$(f ask.words)'"
-grep -q 'answer is yes' "$T/sent.ask" 2>/dev/null && fail "the answer was typed into the chat too" || pass "and the answer is not typed"
+grep -q 'answer is yes' "$T/sent.ask" 2>/dev/null && fail "the answer was sent to the chat too" || pass "and the answer is not sent"
 set -- $(count wake 2>/dev/null || echo 0 0 0 0); y=$4; d=$1
 [ "$y" -ge 20 ] && pass "yellow while it listens for the wake phrase ($y pixels)" || fail "wake: dim $d yellow $y"
 set -- $(count wakeoff 2>/dev/null || echo 0 0 0 0); y=$4; d=$1

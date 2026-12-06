@@ -201,6 +201,17 @@ enable(Uart *uart, int ie)
 	uartoff(uart);
 	R(uart, Lcrh) = (R(uart, Lcrh) & ~Wlenmask) | Fen | Wlen8;
 	/*
+	 * Nothing from before this open is read as part of it: what the
+	 * receive FIFO holds is the end of what a closed reader left. Read
+	 * out here, with the UART off and before uarton unmasks RX; not in
+	 * uarton, which a rate change on an open line runs too. A close in
+	 * the middle of an event still leaves the rest of it in the
+	 * controller, held by flow control: #H's reader sees that as lost
+	 * framing, and its ctl reset is the answer (hci(3)).
+	 */
+	for(i = 0; (R(uart, Fr) & Rxfe) == 0 && i < 64; i++)
+		USED(R(uart, Dr));
+	/*
 	 * Program the divisors for the rate we claim, rather than trust
 	 * what is in them: on the board that is whatever serialboot left
 	 * (115200, as it happens), under QEMU nothing at all.
@@ -214,6 +225,11 @@ enable(Uart *uart, int ie)
 static void
 disable(Uart *uart)
 {
+	/*
+	 * uartoff writes Cr 0: UARTEN, RXE and TXE off, and RTS and RTSEN
+	 * with them, so the radio is told to hold what it has to send
+	 * while nothing reads.
+	 */
 	uartoff(uart);
 	R(uart, Icr) = 0x7FF;
 	R(uart, Lcrh) &= ~Fen;		/* flush the FIFOs */

@@ -472,13 +472,103 @@ strfree(s : ref Astring)
 	s = nil;
 }
 
+# whether s names a file: by its stat, as Acme's access(AEXIST), not by
+# opening it. An open does what the file does when opened: a pipe
+# opened and closed has hung up, and a device may start (a camera, a
+# location service) or a server dial; a look at the name of one did it
 access(s : string) : int
 {
-	fd := sys->open(s, 0);
-	if (fd == nil)
+	(ok, nil) := sys->stat(s);
+	if (ok < 0)
 		return -1;
-	fd = nil;
 	return 0;
+}
+
+isstream(d : Sys->Dir) : int
+{
+	return (d.qid.qtype & Sys->QTDIR) == 0 && (d.length == big 0 || d.dtype == '|');
+}
+
+killproc(pid : int)
+{
+	if(pid <= 0)
+		return;
+	fd := sys->open(sys->sprint("#p/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+readlimited(path : string, fd : ref Sys->FD, ms : int, max : int) : (array of byte, string)
+{
+	c := chan[1] of (int, array of byte, string);
+	spawn limitedreader(path, fd, c);
+	(pid, nil, nil) := <-c;
+	t := chan[1] of int;
+	spawn limitedtimer(t, ms);
+	# the pieces kept as they come, joined once at the end
+	bl: list of array of byte;
+	nb := 0;
+	err := "";
+	for(;;){
+		alt{
+		(n, b, e) := <-c =>
+			if(n < 0){
+				err = e;
+				pid = 0;
+				break;
+			}
+			if(n == 0){
+				err = nil;
+				pid = 0;
+				break;
+			}
+			if(nb + n > max)
+				n = max - nb;
+			bl = b[0:n] :: bl;
+			nb += n;
+			if(nb >= max){
+				err = sys->sprint("read %d bytes and stopped: it does not end", nb);
+				break;
+			}
+			continue;
+		<-t =>
+			err = sys->sprint("read for %d ms and stopped: it does not end", ms);
+		}
+		break;
+	}
+	killproc(pid);
+	data := array[nb] of byte;
+	for(; bl != nil; bl = tl bl){
+		nb -= len hd bl;
+		data[nb:] = hd bl;
+	}
+	return (data, err);
+}
+
+limitedreader(path : string, fd : ref Sys->FD, c : chan of (int, array of byte, string))
+{
+	c <-= (sys->pctl(0, nil), nil, nil);
+	if(fd == nil && (fd = sys->open(path, Sys->OREAD)) == nil){
+		c <-= (-1, nil, sys->sprint("can't open %s: %r", path));
+		return;
+	}
+	for(;;){
+		b := array[Dat->Maxblock] of byte;
+		n := sys->read(fd, b, len b);
+		if(n < 0){
+			c <-= (-1, nil, sys->sprint("%r"));
+			return;
+		}
+		c <-= (n, b, nil);
+		if(n == 0)
+			return;
+	}
+}
+
+limitedtimer(t : chan of int, ms : int)
+{
+	sys->sleep(ms);
+	t <-= 1;
 }
 
 errorwin(dir : string, ndir : int, incl : array of string, nincl : int) : ref Window
@@ -540,6 +630,47 @@ errorwinforwin(w : ref Window) : ref Window
 	return w;
 }
 
+held : list of (ref Mntdir, string);
+holding := 0;
+holders : list of int;	# the procs whose warnings are held
+
+# Only the Edit's own warnings (its caller's and its thread's) are
+# held, and only those to +Errors at large, which take no window's
+# lock: another proc's, or one for a client's directory (which locks
+# its +Errors window), written when the Edit is done was written by
+# the proc that ends it, holding a window's lock, and they waited for
+# each other for good
+holdwarnings(on : int)
+{
+	holding = on;
+	if(on){
+		holders = sys->pctl(0, nil) :: nil;
+		return;
+	}
+	holders = nil;
+	l : list of (ref Mntdir, string);
+	for(; held != nil; held = tl held)
+		l = hd held :: l;
+	for(; l != nil; l = tl l){
+		(md, s) := hd l;
+		warning(md, s);
+	}
+}
+
+holdalso()
+{
+	if(holding)
+		holders = sys->pctl(0, nil) :: holders;
+}
+
+isholder(pid : int) : int
+{
+	for(l := holders; l != nil; l = tl l)
+		if(hd l == pid)
+			return 1;
+	return 0;
+}
+
 warning(md : ref Mntdir, s : string)
 {
 	n, q0, owner : int;
@@ -547,6 +678,10 @@ warning(md : ref Mntdir, s : string)
 	t : ref Text;
 
 	debug(sys->sprint("warning %s\n", s));
+	if(holding && md == nil && isholder(sys->pctl(0, nil))){
+		held = (md, s) :: held;
+		return;
+	}
 	if (row == nil) {
 		sys->fprint(sys->fildes(2), "warning: %s\n", s);
 		debug(s); 

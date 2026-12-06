@@ -14,7 +14,7 @@ implement XenithFuzz;
 # halts the emulator (unless -n).
 #
 #	xenith_fuzz [-s seed] [-t secs] [-w wins] [-d dir] [-R x0 y0 x1 y1]
-#		[-m] [-k] [-a] [-n]
+#		[-H dir] [-F fifo] [-m] [-k] [-a] [-n]
 #
 #	-s	seed (default the time)
 #	-t	seconds of input (30)
@@ -22,6 +22,11 @@ implement XenithFuzz;
 #	-d	the directory its files are made in (/tmp/xenith-fuzz)
 #	-R	the screen rectangle clicked in (default the screen below the
 #		row's tag, so its Exit is not)
+#	-H	files that misbehave, served there by xenith_hostile (never
+#		answered, late, endless, refused, a pipe): their names are
+#		among what is clicked, looked at, typed and plumbed, and the
+#		client opens, Puts to and Edits them
+#	-F	a host FIFO, whose open waits for the other end: the same
 #	-m -k -a	mouse, keys, client alone (default all three)
 #	-n	do not halt the emulator at the end
 #
@@ -50,6 +55,7 @@ Y0 := 20;
 X1 := -1;
 Y1 := -1;
 dir := "/tmp/xenith-fuzz";
+hostile: array of string;	# names of files that misbehave (-H, -F)
 deadline: int;
 stop := 0;
 halt := 1;
@@ -86,6 +92,20 @@ dirwords := array[] of {
 	"/three.pdf", "/rb.png",
 };
 
+# what xenith_hostile serves in its directory
+hostilenames := array[] of {
+	"never", "slow", "late", "endless", "eof", "refuse", "garbage",
+	"never.pdf", "slow.md", "pipe/data1", "",
+};
+
+addname(a: array of string, s: string): array of string
+{
+	b := array[len a + 1] of string;
+	b[0:] = a;
+	b[len a] = s;
+	return b;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -104,6 +124,11 @@ init(nil: ref Draw->Context, args: list of string)
 		"-t" => secs = int hd args; args = tl args;
 		"-w" => nwin = int hd args; args = tl args;
 		"-d" => dir = hd args; args = tl args;
+		"-H" =>
+			h := hd args; args = tl args;
+			for(i := 0; i < len hostilenames; i++)
+				hostile = addname(hostile, h+"/"+hostilenames[i]);
+		"-F" => hostile = addname(hostile, hd args); args = tl args;
 		"-n" => halt = 0;
 		"-R" =>
 			X0 = int hd args; args = tl args;
@@ -125,10 +150,11 @@ init(nil: ref Draw->Context, args: list of string)
 	rand->init(seed);
 	sys->pctl(Sys->NEWPGRP, nil);	# outlive Xenith killing its commands
 	sys->print("fuzz: seed %d secs %d\n", seed, secs);
-	words = array[len basewords + len dirwords] of string;
+	words = array[len basewords + len dirwords + len hostile] of string;
 	words[0:] = basewords;
 	for(i := 0; i < len dirwords; i++)
 		words[len basewords + i] = dir + dirwords[i];
+	words[len basewords + len dirwords:] = hostile;
 	(W, H) = screensize();
 	if(X1 < 0)
 		X1 = W;
@@ -177,7 +203,7 @@ init(nil: ref Draw->Context, args: list of string)
 	ptr(W/2, H/2, 0);
 	sys->print("fuzz: done mouse %d keys %d client %d\n", nact[0], nact[1], nact[2]);
 	sys->sleep(1000);
-	if(health())
+	if(health() && settle(secs))
 		integrity();
 	if(halt){
 		fd := sys->open("#c/sysctl", Sys->OWRITE);
@@ -256,6 +282,45 @@ health(): int
 	return 1;
 }
 
+# Input written may still be on its way when the threads stop: inside
+# Lucifer the keys go through its window server, slower than they are
+# written, and a window took them for seconds after (its text read and
+# its ctl read a moment apart differed: DATA, from the check). Wait for
+# the windows to stop changing: a backlog is no longer than the input
+# that made it, so a window still changing after the input's time and
+# half a minute more is reported, with what changed. A window still loading a file that never ends (-H's slow)
+# changes for ever: a read of each body first ends its load, as a
+# client's read does.
+settle(secs: int): int
+{
+	t0 := sys->millisec();
+	for(l := windows(); l != nil; l = tl l)
+		xread(X+"/"+(hd l).id+"/body");
+	last := xread(X+"/index");
+	for(;;){
+		sys->sleep(1000);
+		now := xread(X+"/index");
+		if(now == last){
+			sys->print("fuzz: SETTLED in %d ms\n", sys->millisec() - t0);
+			return 1;
+		}
+		last = now;
+		if(sys->millisec() - t0 > (secs+30)*1000){
+			sys->print("fuzz: STUCK: the windows still change %d s after the input stopped:\n", secs+30);
+			(nil, a) := sys->tokenize(last, "\n");
+			(nil, b) := sys->tokenize(xread(X+"/index"), "\n");
+			for(l := b; l != nil; l = tl l)
+				if(!inlist(hd l, a))
+					sys->print("fuzz:\tnow\t%s\n", hd l);
+			for(l = a; l != nil; l = tl l)
+				if(!inlist(hd l, b))
+					sys->print("fuzz:\tbefore\t%s\n", hd l);
+			sys->print("fuzz:\t%d windows before, %d now\n", len a, len b);
+			return 0;
+		}
+	}
+}
+
 dumpprocs()
 {
 	(d, n) := readdir("/prog");
@@ -318,16 +383,28 @@ xwrite(f, s: string): int
 	return sys->write(fd, b, len b);
 }
 
+# A file's bytes as text, turned into runes once at the end: a read
+# ends where its count does, in the middle of a rune if it falls there
+# (a window's body is read so), and each read turned into runes on its
+# own made two or three of one (DATA, from the check)
 xread(f: string): string
 {
 	fd := sys->open(f, Sys->OREAD);
 	if(fd == nil)
 		return nil;
-	s := "";
+	all := array[0] of byte;
+	nall := 0;
 	b := array[8192] of byte;
-	while((n := sys->read(fd, b, len b)) > 0)
-		s += string b[0:n];
-	return s;
+	while((n := sys->read(fd, b, len b)) > 0){
+		if(nall + n > len all){
+			na := array[2*(nall+n)] of byte;
+			na[0:] = all[0:nall];
+			all = na;
+		}
+		all[nall:] = b[0:n];
+		nall += n;
+	}
+	return string all[0:nall];
 }
 
 copybytes(src, dst: string)
@@ -616,7 +693,10 @@ agentfuzz(seed: int, done: chan of int)
 			continue;
 		}
 		d := X+"/"+w.id;
-		case rand->rand(27) {
+		nc := 27;
+		if(hostile != nil)
+			nc = 32;
+		case rand->rand(nc) {
 		0 or 1 or 2 =>
 			xwrite(d+"/body", randtext(1+rand->rand(5)));
 		3 =>
@@ -684,6 +764,29 @@ agentfuzz(seed: int, done: chan of int)
 			plumb(words[rand->rand(len words)]);
 		26 =>
 			xwrite(d+"/ctl", (array[] of {"mark", "nomark", "menu", "nomenu", "cleartag", "dump echo hi", "dumpdir /tmp"})[rand->rand(7)]);
+		27 =>
+			# a file that misbehaves opened in a window of its own
+			if((id := newwin()) != nil){
+				xwrite(X+"/"+id+"/ctl", "name "+hostile[rand->rand(len hostile)]);
+				xwrite(X+"/"+id+"/ctl", "get");
+			}
+		28 =>
+			# ... and Put to: a new window's text written to one
+			if((id := newwin()) != nil){
+				xwrite(X+"/"+id+"/body", randtext(2));
+				xwrite(X+"/"+id+"/ctl", "name "+hostile[rand->rand(len hostile)]);
+				xwrite(X+"/"+id+"/ctl", "put");
+			}
+		29 =>
+			# ... read into a window, or a window written to one
+			c := (array[] of {"r ", "w ", "e ", "1r ", ",w "})[rand->rand(5)];
+			xwrite(d+"/edit", c+hostile[rand->rand(len hostile)]);
+		30 =>
+			# ... plumbed, as from another program
+			plumb(hostile[rand->rand(len hostile)]);
+		31 =>
+			# ... looked at from a window's tag
+			xwrite(d+"/tag", " "+hostile[rand->rand(len hostile)]);
 		}
 		sys->sleep(rand->rand(60));
 	}
@@ -732,6 +835,9 @@ integrity()
 			size := int hd tl tl f;
 			if(len b == size)
 				break;
+			sys->print("fuzz: DIAG try %d window %s ctl=%q bytes=%d runes=%d tag=%q tail=%q doc=%q\n",
+				try, w.id, xread(X+"/"+w.id+"/ctl"), len array of byte b, len b,
+				xread(X+"/"+w.id+"/tag"), tail(b, 60), xread(X+"/"+w.id+"/doc/ctl"));
 			if(try == 2)
 				data(sys->sprint("window %s (%s): its ctl says %d characters, its body reads %d",
 					w.id, w.name, size, len b));
@@ -803,4 +909,19 @@ isworkfile(name: string): int
 isdoc(w: ref Win): int
 {
 	return xread(X+"/"+w.id+"/doc/ctl") != nil;
+}
+
+tail(s: string, n: int): string
+{
+	if(len s <= n)
+		return s;
+	return s[len s - n:];
+}
+
+inlist(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
 }

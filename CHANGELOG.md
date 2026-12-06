@@ -6,6 +6,17 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **CNSA mode's TLS exceptions are the user's consent.** A CNSA node
+  reached a public TLS server when the server was named in
+  `CNSATLSEXEMPT` (a board's `cnsatlsexempt` card file); each program's
+  environment carried its own list. Now an exception is a key of
+  factotum's (`proto=cnsaexempt server=host`, factotum(4)): with none the
+  client offers the mode alone, and when a server refuses it factotum
+  asks the user through `needkey`; the allowed server is reached on the
+  next connection. `CNSATLSEXEMPT` and the card file are gone: put the
+  servers a node must reach in its factotum. In the mode an `insecure`
+  client config now holds the server's CertificateVerify to the mode's
+  key and scheme, as the documentation said it did. See `tls(2)`.
 - **CNSA mode is one policy, TLS included.** `CNSAMODE` (a board's
   `cnsamode` card file) made the native authentication CNSA 2.0's and
   left TLS classical: a CNSA node spoke X25519 to any server, other

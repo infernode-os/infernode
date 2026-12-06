@@ -801,6 +801,33 @@ if {! ~ $"v 'links 0'} {
 if {echo pair 00:11:22:33:44:55 > $BT/ctl >[2] /dev/null} {
 	raise 'fail:pairing with a device that is not there succeeded'
 }
+
+# a pair whose writer is killed while it waits (Settings kills its
+# writer once the pair file says "paired", before the link is
+# encrypted): the flush is its answer, and nothing after it.  bt9p
+# answered the write as well, when the pairing finished, under a tag
+# the mount had used again, and every call on the mount after it
+# failed ("mount rpc error").
+for (i in 1 2 3 4 5) {
+	sleep 1		# the last one's pairing done
+	echo forget cc:cc:cc:cc:cc:03 > $BT/ctl
+	{echo pair cc:cc:cc:cc:cc:03 > $BT/ctl} &
+	pid=$apid
+	sleep 0
+	echo kill > /prog/$pid/ctl >[2] /dev/null
+	for (j in 1 2 3 4 5 6 7 8 9 10) {
+		v=`{cat $BT/status >[2=1] | grep '^links '}
+		if {~ $#v 0} {
+			raise 'fail:after a killed pair, /net/bt/status: '^"{cat $BT/status >[2=1]}
+		}
+		sleep 0
+	}
+}
+sleep 1
+v=`{cat $FACT/ctl | grep 'proto=btlink addr=cc:cc:cc:cc:cc:03'}
+if {~ $#v 0} {
+	raise 'fail:a killed pair did not go on to pair: '^`{cat $FACT/ctl}
+}
 echo pairable off > $BT/ctl
 
 # LE: a mouse. lescan hears it; connect <addr>!hid pairs (Just Works,

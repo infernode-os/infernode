@@ -1,141 +1,258 @@
 package io.infernode
 
+import android.app.Activity
+import android.content.Context
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
 import android.util.Log
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
-import androidx.fragment.app.FragmentActivity
-import java.util.concurrent.Executor
+import java.io.File
+import java.lang.ref.WeakReference
+import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
- * BiometricPrompt scaffolding for InferNode keyring/secstore unlock (INFR-173).
+ * The phone's biometric store, behind /phone/bio_status, bio_store and
+ * bio_retrieve (devphone(3), bioauth(2)), for emu/Android/phonebridge.c:
+ * the Android half of what emu/iOS/phonebridge.m does with the Keychain.
  *
- * The Inferno side (shared `appl/wm/settings.b`, `boot.sh`'s keyring-auth path)
- * already supports a "keyring auth" mode for the LLM connection — the
- * remote-LLM mount uses a keyfile at `/lib/keyring/serve-llm` and the boot
- * sequence asks factotum to authenticate with it. iOS hooks this to Face ID /
- * Touch ID via LocalAuthentication; Android needs the equivalent via
- * `androidx.biometric.BiometricPrompt`. That's what this class provides.
+ * A slot's secret is sealed with an AES-256-GCM key of the Android
+ * Keystore made for that slot, which:
+ *   - needs a strong biometric (class 3) for each use, no device
+ *     credential (PIN, pattern) in its place;
+ *   - is invalidated when the biometrics enrolled change (a face or
+ *     finger added could be a thief's), so the slot is lost with it and
+ *     the password is asked for again;
+ *   - is in StrongBox where the phone has one, else the TEE;
+ *   - never leaves the device.
+ * The sealed secret (IV and ciphertext) is in noBackupFilesDir/bio, never
+ * backed up.  Sealing and opening each show the system's prompt.
  *
- * Scope of this scaffold:
- *
- *   * `availability()` — does the device offer a usable biometric?
- *     Returns one of the BiometricManager.BIOMETRIC_* constants so callers can
- *     decide whether to surface the unlock affordance.
- *   * `authenticate(activity, callback)` — present BiometricPrompt; on success,
- *     fire the callback. The caller can then unblock keyring access (e.g. write
- *     a sentinel to `/tmp/.biometric-unlocked` that boot.sh / settings.b can
- *     stat the same way `secstoreunlocked()` does), or unwrap an Android-
- *     Keystore-bound secret.
- *
- * NOT in this scaffold (future work):
- *
- *   * Android Keystore secret binding. Wraps the secstore passphrase in a
- *     Keystore key requiring biometric auth, decrypts it on success, feeds it
- *     to `wm/logon` via stdin or a transient file. That's the production-grade
- *     keyring-auth flow; this scaffold stops at "user authenticated".
- *   * Integration with the boot sequence. The Activity currently always passes
- *     `--no-logon` (dev-iteration mode). Production wiring is a separate task.
- *   * StrongBox affinity. Devices that advertise hardware-backed StrongBox
- *     should prefer keys generated with `setIsStrongBoxBacked(true)`. Worth
- *     adding when we attach the Keystore secret layer.
- *
- * Design notes:
- *
- *   - The class is intentionally stateless and reusable; one instance per call
- *     site is fine.
- *   - We allow `DEVICE_CREDENTIAL` (PIN / pattern / password) as a fallback
- *     authenticator, so devices without enrolled biometrics still get a usable
- *     unlock affordance — matches iOS' Face-ID-falls-back-to-passcode UX.
- *   - The InferNode SDLActivity is a FragmentActivity (via SDLActivity's
- *     hierarchy in androidx) which is what BiometricPrompt requires.
+ * Called on an Inferno kproc's thread (attached to the JVM, its stack
+ * about 28 KB): the work and the prompt are posted to the main thread
+ * and waited for, at most WAIT_S, so a prompt nobody answers cannot hold
+ * the caller for ever.
  */
-class InfernodeBiometric {
+object InfernodeBiometric {
 
-    /**
-     * Probe whether a usable authenticator (biometric or device credential)
-     * is enrolled on this device. Returns one of:
-     *
-     *  - [BiometricManager.BIOMETRIC_SUCCESS] — ready to authenticate
-     *  - [BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE] — no biometric sensor
-     *  - [BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE] — sensor present
-     *    but temporarily unusable
-     *  - [BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED] — sensor present,
-     *    no fingerprints/faces registered. Caller may prompt the user to
-     *    enrol via Settings.
-     *  - [BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED] — rare;
-     *    treat as unavailable.
-     */
-    fun availability(activity: FragmentActivity): Int {
-        val bm = BiometricManager.from(activity)
-        return bm.canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        )
+    private const val TAG = "InfernodeBiometric"
+    private const val WAIT_S = 120L
+    private const val ALIAS = "infernode.bio."
+
+    @Volatile private var activity: WeakReference<Activity>? = null
+    @Volatile private var lastError: String = ""
+    private val main = Handler(Looper.getMainLooper())
+
+    /** The activity the prompt shows over: the SDL activity's onCreate. */
+    @JvmStatic
+    fun attach(a: Activity) {
+        activity = WeakReference(a)
     }
 
-    /**
-     * Surface BiometricPrompt. The activity must be a FragmentActivity (it is
-     * — SDLActivity extends it through androidx). Fires [onAuthenticated]
-     * exactly once on success, [onFailed] exactly once on a terminal failure
-     * (user cancelled, too many attempts, hardware unavailable). Errors that
-     * aren't terminal (e.g. one wrong fingerprint try) are absorbed by the
-     * prompt itself; the user can retry within the same prompt session.
-     *
-     * `title` and `subtitle` show in the system biometric sheet. Keep them
-     * short and obviously about InferNode unlock, not generic "authenticate".
-     */
-    fun authenticate(
-        activity: FragmentActivity,
-        title: String = "Unlock InferNode keyring",
-        subtitle: String = "Use your fingerprint, face, or device PIN to access the LLM key.",
-        onAuthenticated: () -> Unit,
-        onFailed: (errorCode: Int, errorMessage: String) -> Unit = { _, _ -> }
-    ) {
-        val executor: Executor = activity.mainExecutor
-        val callback = object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                Log.i(TAG, "biometric: succeeded (type=${result.authenticationType})")
-                onAuthenticated()
-            }
+    /** Why the last store or retrieve failed. */
+    @JvmStatic
+    fun lastError(): String = lastError
 
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                Log.w(TAG, "biometric: error code=$errorCode msg=$errString")
-                onFailed(errorCode, errString.toString())
-            }
-
-            override fun onAuthenticationFailed() {
-                // Non-terminal: a single biometric attempt didn't match.
-                // The prompt stays up; user can try again. Don't fire onFailed
-                // here — wait for onAuthenticationError if the user exhausts
-                // attempts or cancels.
-                Log.d(TAG, "biometric: attempt failed (retry available)")
+    /** 1 available, 0 hardware but none enrolled (or locked out), -1 none. */
+    @JvmStatic
+    fun available(): Int {
+        val ctx = activity?.get() ?: return -1
+        var r = -1
+        onMain(10) {
+            r = try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val bm = ctx.getSystemService(BiometricManager::class.java)
+                    when (bm?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
+                        BiometricManager.BIOMETRIC_SUCCESS -> 1
+                        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
+                        BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> 0
+                        else -> -1
+                    }
+                } else -1
+            } catch (e: Exception) {
+                Log.w(TAG, "available: $e")
+                -1
             }
         }
-
-        val prompt = BiometricPrompt(activity, executor, callback)
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            // Accept BIOMETRIC_WEAK (face/fingerprint without StrongBox) or
-            // DEVICE_CREDENTIAL (PIN/pattern/password) — matches the iOS
-            // "Face ID falls back to passcode" UX. Bumping to BIOMETRIC_STRONG
-            // would gate on StrongBox-backed sensors only; revisit when we
-            // bind a Keystore secret that requires it.
-            .setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
-            // Confirmation requirement — Android default is true for weak
-            // biometrics on some OEMs; explicit false avoids an extra tap on
-            // a quick unlock. Stays compliant with the device's security
-            // posture (DEVICE_CREDENTIAL always confirms via the credential
-            // sheet).
-            .setConfirmationRequired(false)
-            .build()
-        prompt.authenticate(info)
+        return r
     }
 
-    companion object {
-        private const val TAG = "InfernodeBiometric"
+    /** Seal data in slot name; null, or why not. */
+    @JvmStatic
+    fun store(name: String, data: ByteArray): String? {
+        val a = activity?.get() ?: return fail("no activity to show the prompt over")
+        val dir = File(a.noBackupFilesDir, "bio")
+        var err: String? = "timed out"
+        val done = CountDownLatch(1)
+        val sig = CancellationSignal()
+        main.post {
+            try {
+                val key = newKey(ALIAS + name)
+                val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.ENCRYPT_MODE, key)
+                prompt(a, "Use your fingerprint or face to unlock InferNode",
+                    c, sig, { ok ->
+                        try {
+                            val ct = ok.doFinal(data)
+                            dir.mkdirs()
+                            val f = File(dir, name)
+                            f.writeBytes(byteArrayOf(ok.iv.size.toByte()) + ok.iv + ct)
+                            err = null
+                        } catch (e: Exception) {
+                            err = "seal: $e"
+                        }
+                        done.countDown()
+                    }, { why -> err = why; done.countDown() })
+            } catch (e: Exception) {
+                err = "keystore: $e"
+                done.countDown()
+            }
+        }
+        giveup(done, sig)
+        return err?.let { fail(it) }
+    }
+
+    /** The secret in slot name, or null (lastError says why). */
+    @JvmStatic
+    fun retrieve(name: String): ByteArray? {
+        val a = activity?.get() ?: run { fail("no activity to show the prompt over"); return null }
+        val f = File(File(a.noBackupFilesDir, "bio"), name)
+        if (!f.exists()) {
+            fail("no such slot")
+            return null
+        }
+        var out: ByteArray? = null
+        var err: String? = "timed out"
+        val done = CountDownLatch(1)
+        val sig = CancellationSignal()
+        main.post {
+            try {
+                val b = f.readBytes()
+                val n = b[0].toInt()
+                val iv = b.copyOfRange(1, 1 + n)
+                val ct = b.copyOfRange(1 + n, b.size)
+                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                val key = ks.getKey(ALIAS + name, null) as SecretKey?
+                    ?: throw IllegalStateException("no key for the slot")
+                val c = Cipher.getInstance("AES/GCM/NoPadding")
+                try {
+                    c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                } catch (e: KeyPermanentlyInvalidatedException) {
+                    // the biometrics changed: the slot goes with its key
+                    ks.deleteEntry(ALIAS + name)
+                    f.delete()
+                    err = "biometrics changed since it was stored"
+                    done.countDown()
+                    return@post
+                }
+                prompt(a, "Unlock InferNode", c, sig, { ok ->
+                    try {
+                        out = ok.doFinal(ct)
+                        err = null
+                    } catch (e: Exception) {
+                        err = "open: $e"
+                    }
+                    done.countDown()
+                }, { why -> err = why; done.countDown() })
+            } catch (e: Exception) {
+                err = "keystore: $e"
+                done.countDown()
+            }
+        }
+        giveup(done, sig)
+        if (err != null) {
+            fail(err!!)
+            return null
+        }
+        return out
+    }
+
+    private fun newKey(alias: String): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (ks.containsAlias(alias))
+            ks.deleteEntry(alias)
+        fun spec(strongbox: Boolean): KeyGenParameterSpec {
+            val b = KeyGenParameterSpec.Builder(alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setUserAuthenticationRequired(true)
+                .setInvalidatedByBiometricEnrollment(true)
+            if (Build.VERSION.SDK_INT >= 30)
+                b.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            else
+                @Suppress("DEPRECATION") b.setUserAuthenticationValidityDurationSeconds(-1)
+            if (strongbox)
+                b.setIsStrongBoxBacked(true)
+            return b.build()
+        }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        return try {
+            kg.init(spec(true))
+            kg.generateKey()
+        } catch (e: StrongBoxUnavailableException) {
+            kg.init(spec(false))
+            kg.generateKey()
+        }
+    }
+
+    private fun prompt(a: Activity, title: String, c: Cipher, sig: CancellationSignal,
+                       ok: (Cipher) -> Unit, failed: (String) -> Unit) {
+        val exec = a.mainExecutor
+        val b = BiometricPrompt.Builder(a)
+            .setTitle(title)
+            .setNegativeButton("Use password", exec) { _, _ -> failed("declined") }
+        if (Build.VERSION.SDK_INT >= 30)
+            b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        b.build().authenticate(BiometricPrompt.CryptoObject(c), sig, exec,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
+                    val rc = r.cryptoObject?.cipher
+                    if (rc == null) failed("no cipher") else ok(rc)
+                }
+                override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                    failed("$msg ($code)")
+                }
+                // onAuthenticationFailed: one try that did not match; the
+                // prompt stays up for another
+            })
+    }
+
+    /*
+     * Wait for the prompt's answer; past WAIT_S the prompt is taken down
+     * (cancelled), so an answer given after the wait gave up is not one
+     * nothing hears: it stayed on the screen, and a face accepted then
+     * unlocked nothing.
+     */
+    private fun giveup(done: CountDownLatch, sig: CancellationSignal) {
+        if (!done.await(WAIT_S, TimeUnit.SECONDS))
+            main.post { sig.cancel() }
+    }
+
+    private fun onMain(waitS: Long, f: () -> Unit) {
+        val done = CountDownLatch(1)
+        main.post {
+            try { f() } finally { done.countDown() }
+        }
+        done.await(waitS, TimeUnit.SECONDS)
+    }
+
+    private fun fail(why: String): String {
+        lastError = why
+        Log.w(TAG, why)
+        return why
     }
 }

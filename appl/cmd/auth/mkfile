@@ -22,6 +22,7 @@ TARG=\
 	aescbc.dis\
 	createuser.dis\
 	dsagen.dis\
+	needkeyui.dis\
 	rsagen.dis\
 	oauth.dis\
 
@@ -43,6 +44,9 @@ SYSMODULES=\
 	msgio.m\
 	readdir.m\
 	secstore.m\
+	lucitheme.m\
+	tk.m\
+	tkclient.m\
 	env.m\
 	oauth.m\
 	plumbmsg.m\

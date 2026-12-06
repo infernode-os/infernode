@@ -3031,12 +3031,10 @@ dosmount(dos: string)
 # emulator sets it, for the programs that read it there
 # (createsignerkey, signer). No file, no change: ML-KEM-768.
 #
-# A file /n/dos/cnsatlsexempt names the servers this board may reach
-# with TLS that is not the mode's (names and *.domains, as the hosted
-# emulator's CNSATLSEXEMPT): it goes to /env/cnsatlsexempt.
+# The servers the board may reach with TLS that is not the mode's are
+# factotum's keys (proto=cnsaexempt, tls(2)), as on any machine.
 #
 Cnsafile: con "/n/dos/cnsamode";
-Cnsaexemptfile: con "/n/dos/cnsatlsexempt";
 
 cnsasetup()
 {
@@ -3051,26 +3049,6 @@ cnsasetup()
 	if(fd == nil || sys->fprint(fd, "1") < 0)
 		sys->print("init: cnsamode: /env/cnsamode: %r\n");
 	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
-	cnsaexempt();
-}
-
-cnsaexempt()
-{
-	fd := sys->open(Cnsaexemptfile, Sys->OREAD);
-	if(fd == nil)
-		return;
-	buf := array[16384] of byte;
-	n := 0;
-	while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
-		n += m;
-	if(n <= 0)
-		return;
-	fd = sys->create("/env/cnsatlsexempt", Sys->OWRITE, 8r664);
-	if(fd == nil || sys->write(fd, buf, n) != n) {
-		sys->print("init: cnsatlsexempt: /env/cnsatlsexempt: %r\n");
-		return;
-	}
-	sys->print("init: cnsamode: TLS exceptions from %s\n", Cnsaexemptfile);
 }
 
 #

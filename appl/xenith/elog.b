@@ -276,7 +276,18 @@ elogapply(f: ref File)
 		b.nr = a.s[5]|(a.s[6]<<16);
 		case(b.typex){
 		* =>
-			error(sprint("elogapply: 0x%ux\n", b.typex));
+			# the log no longer read as records: say where and what
+			# was read there, to find what put it out of step
+			near := up - 12;
+			if(near < 0)
+				near = 0;
+			nn := log.nc - near;
+			if(nn > 24)
+				nn = 24;
+			nb := stralloc(nn);
+			log.read(near, nb, 0, nn);
+			error(sprint("elogapply: 0x%ux: %s, the log %d runes, a record read at %d (q0 %d nd %d nr %d), around it %q\n",
+				b.typex, f.name, log.nc, up, b.q0, b.nd, b.nr, nb.s[0:nn]));
 			break;
 
 		Replace =>

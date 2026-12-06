@@ -74,8 +74,8 @@ enum
 
 static Dirtab i2ctab[] = {
 	".",		{Qroot, 0, QTDIR},	0,	0555,
-	"i2c0ctl",	{Qctl},			0,	0660,
-	"i2c0data",	{Qdata},		0,	0660,
+	"i2c0ctl",	{Qctl},			0,	0666,
+	"i2c0data",	{Qdata},		0,	0666,
 };
 
 typedef struct Dev1 Dev1;

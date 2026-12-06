@@ -4,6 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -46,6 +51,10 @@ object InfernodeLocationBridge {
     @Volatile
     private var appContext: Context? = null
     private var listening: LocationListener? = null
+    private var sensing: SensorEventListener? = null
+    // the compass's and the barometer's latest, put with each fix
+    @Volatile private var mheading = -1.0
+    @Volatile private var baroalt = Double.NaN
 
     @JvmStatic
     fun attach(ctx: Context) {
@@ -68,6 +77,10 @@ object InfernodeLocationBridge {
         Handler(Looper.getMainLooper()).post {
             listening?.let { lm.removeUpdates(it) }
             listening = null
+            sensing?.let { (ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)?.unregisterListener(it) }
+            sensing = null
+            mheading = -1.0
+            baroalt = Double.NaN
         }
     }
 
@@ -99,8 +112,39 @@ object InfernodeLocationBridge {
             return
         }
         listening = l
+        sense(ctx)
         nativeState(if (lm.isProviderEnabled(provider)) "waiting" else "off")
         Log.i(TAG, "location updates from $provider")
+    }
+
+    /** The compass (the rotation vector's azimuth, magnetic) and the
+     *  barometer (pressure as pressure altitude, the standard atmosphere's). */
+    private fun sense(ctx: Context) {
+        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        val rot = FloatArray(9)
+        val ori = FloatArray(3)
+        val s = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                when (e.sensor.type) {
+                    Sensor.TYPE_ROTATION_VECTOR -> {
+                        SensorManager.getRotationMatrixFromVector(rot, e.values)
+                        SensorManager.getOrientation(rot, ori)
+                        mheading = (Math.toDegrees(ori[0].toDouble()) + 360.0) % 360.0
+                    }
+                    Sensor.TYPE_PRESSURE ->
+                        baroalt = SensorManager.getAltitude(
+                            SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]).toDouble()
+                }
+            }
+            override fun onAccuracyChanged(sn: Sensor, a: Int) {}
+        }
+        sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
+            sm.registerListener(s, it, SensorManager.SENSOR_DELAY_UI)
+        }
+        sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let {
+            sm.registerListener(s, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
+        sensing = s
     }
 
     private fun post(loc: Location) {
@@ -112,6 +156,14 @@ object InfernodeLocationBridge {
             alt = loc.mslAltitudeMeters
             if (loc.hasMslAltitudeAccuracy()) vacc = loc.mslAltitudeAccuracyMeters.toDouble()
         }
+        val mh = mheading
+        var th = -1.0
+        if (mh >= 0) {
+            val gf = GeomagneticField(loc.latitude.toFloat(), loc.longitude.toFloat(),
+                (if (hasAlt) alt else 0.0).toFloat(), loc.time)
+            th = (mh + gf.declination + 360.0) % 360.0
+        }
+        val ba = baroalt
         try {
             nativeFix(
                 loc.latitude, loc.longitude,
@@ -121,6 +173,9 @@ object InfernodeLocationBridge {
                 if (loc.hasAccuracy()) loc.accuracy.toDouble() else -1.0,
                 vacc,
                 loc.time,
+                th >= 0, th,
+                mh >= 0, mh,
+                !ba.isNaN(), if (ba.isNaN()) 0.0 else ba,
             )
         } catch (ule: UnsatisfiedLinkError) {
             Log.w(TAG, "drop: nativeFix not linked")
@@ -134,6 +189,9 @@ object InfernodeLocationBridge {
         hasSpeed: Boolean, speed: Double,
         hasCourse: Boolean, course: Double,
         hacc: Double, vacc: Double, utcms: Long,
+        hasHeading: Boolean, heading: Double,
+        hasMHeading: Boolean, mheading: Double,
+        hasBaro: Boolean, baroalt: Double,
     )
 
     @JvmStatic

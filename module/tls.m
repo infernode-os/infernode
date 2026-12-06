@@ -88,6 +88,10 @@ TLS: module {
 		# CNSA 2.0 (cnsapolicy): only SecP384r1MLKEM1024, TLS 1.3,
 		# TLS_AES_256_GCM_SHA384, and CNSA's certificate algorithms
 		cnsa:		int;
+		# A client's handshake in the mode that failed only for want of
+		# it (the server would not, or its chain or signature was not
+		# CNSA's): the user may be asked to allow the server
+		cnsarefused:	int;
 
 		# Server name for cert verification
 		servername:	string;

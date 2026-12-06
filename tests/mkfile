@@ -358,6 +358,8 @@ TARG=\
 	readwebp_test.dis\
 	readjpg_test.dis\
 	jpeg_test.dis\
+	codec_test.dis\
+	vidcodec_test.dis\
 	vidjpeg_test.dis\
 	tls_crypto_test.dis\
 	tls_live_test.dis\

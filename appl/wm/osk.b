@@ -134,6 +134,7 @@ kc: Kc;
 loadcolours()
 {
 	theme = lucitheme->gettheme();
+	colours = nil;		# a new theme's
 	kc = Kc(theme.header, theme.input, theme.border, theme.text, theme.text,
 		theme.accent, theme.bg, theme.text2, theme.accent, 0);
 	for(l := lucitheme->entries(lucitheme->current()); l != nil; l = tl l){
@@ -671,6 +672,12 @@ place()
 	# the window manager may give the strip only once it has laid out
 	# the screen again; it then asks for the window (wmctl's "!reshape")
 	win.r = Rect((sr.min.x, sr.max.y - h), sr.max);
+	# what the paint will need made first: an image made between the
+	# window's arrival and the paint's copy sends the window's fill to
+	# the screen
+	precolours();
+	if(back == nil || !back.r.eq(win.r))
+		back = display.newimage(win.r, display.image.chans, 0, Draw->Nofill);
 	win.onscreen("exact");
 	img = win.image;
 	geometry();
@@ -745,9 +752,37 @@ flush()
 		img.flush(Draw->Flushnow);
 }
 
+# Colours kept: Display.color makes an image, and making one flushes
+# what is buffered for the display, so each key was sent alone, and the
+# first colour of a paint sent the window's fill (wmclient's, dark) to
+# the screen before the keys: shown, the keyboard flashed dark first.
+colours: list of (int, ref Image);
+
 colour(c: int): ref Image
 {
-	return display.color(c);
+	for(l := colours; l != nil; l = tl l)
+		if((hd l).t0 == c)
+			return (hd l).t1;
+	i := display.color(c);
+	colours = (c, i) :: colours;
+	return i;
+}
+
+# the colours a paint uses, made before a window is asked for
+precolours()
+{
+	colour(theme.bg);
+	colour(kc.board);
+	colour(kc.key);
+	colour(kc.text);
+	colour(kc.meta);
+	colour(kc.metatext);
+	colour(kc.press);
+	colour(kc.presstext);
+	colour(kc.word);
+	colour(kc.auto);
+	if(kc.autobg != 0)
+		colour(kc.autobg);
 }
 
 # Painted off the screen and copied to it in one draw: the screen's

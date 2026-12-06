@@ -125,53 +125,16 @@ client certificates to the same rule; a server configured with a
 P-256 key does not start.
 Nothing negotiates down: a peer that cannot is refused, saying why.
 .PP
-Public servers do not offer SecP384r1MLKEM1024.
-A CNSA machine reaches one only with its user's consent, which is a key
-of
-.IR factotum (4)'s:
+Public servers do not offer SecP384r1MLKEM1024, and a machine in the
+mode does not reach them.
+There are no exceptions, for a client or a server: the mode is what
+every server is offered and held to.
+A client's handshake that fails in the mode returns its error followed by
 .IP
 .EX
-key proto=cnsaexempt server=api.anthropic.com
+(CNSA mode: only CNSA's TLS is offered and accepted)
 .EE
-.PP
-naming the
-.B Config.servername
-the client is given (case ignored), or
-.BI server=*. domain
-for every name ending
-.BI . domain1
-(not
-.I domain
-itself).
-A connection to a server so allowed is made as one outside the mode is.
-With no key for the server, the client offers the mode alone; if the
-server refuses it (an alert of handshake_failure, protocol_version or
-insufficient_security), or its chain or signature is not CNSA's, the
-client asks factotum for the key, and factotum asks the user through
-.B needkey
-when it has none.
-Allowed, the client returns the error
-.IP
-.EX
-tls: CNSA mode: IserverP does not speak CNSA's TLS (IwhyP); allowed now: connect again
-.EE
-.PP
-since the connection it was given is spent and it cannot make another
-(it may be a proxy's tunnel): the caller connects again.
-Denied, or with no factotum or nobody reading
-.BR needkey ,
-the server is refused, saying why.
-It is the one way an exception is made, for every program.
-A server takes no exceptions.
 .SH EXAMPLES
-A machine in CNSA mode whose user has allowed a model's API ahead of
-time, as a key put in factotum (and saved with
-.BR sync ):
-.IP
-.EX
-echo 'key proto=cnsaexempt server=api.anthropic.com' >/mnt/factotum/ctl
-.EE
-.PP
 A web server in CNSA mode, with a P-384 key:
 .IP
 .EX

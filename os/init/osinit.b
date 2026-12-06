@@ -3036,8 +3036,8 @@ dosmount(dos: string)
 # emulator sets it, for the programs that read it there
 # (createsignerkey, signer). No file, no change: ML-KEM-768.
 #
-# The servers the board may reach with TLS that is not the mode's are
-# factotum's keys (proto=cnsaexempt, tls(2)), as on any machine.
+# In the mode the board reaches no TLS server that does not speak
+# CNSA's TLS (tls(2)), as on any machine.
 #
 Cnsafile: con "/n/dos/cnsamode";
 

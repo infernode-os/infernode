@@ -757,13 +757,9 @@ InferNode server at all. Now:
   P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged nonces, checked
   constant time by `tests/host/ecc_test.sh`), and a server in the mode with
   a P-256 key does not start.
-- **Exceptions are the user's consent.** A CNSA node reaches a public
-  server only once its user has allowed it: a key of factotum's,
-  `proto=cnsaexempt server=host` (or `*.domain`), which factotum asks the
-  user for through `needkey` when a server refuses the mode. The client
-  offers the mode alone until then, and the allowed server is reached on
-  the next connection, as one outside the mode is. One way for every
-  program; a server takes no exceptions.
+- **No exceptions.** A CNSA node offers and accepts the mode's TLS and
+  nothing else, for every server: one that does not speak it is refused,
+  and the error says the mode is why. A server takes none either.
 - **Safer defaults outside the mode.** The client offers SecP384r1MLKEM1024
   first, with its share, then X25519MLKEM768 and X25519, and the server
   prefers them in that order: two InferNode machines agree on CNSA 2.0's key

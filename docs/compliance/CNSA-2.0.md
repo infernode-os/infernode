@@ -213,7 +213,7 @@ is in CNSA mode (`Keyring->cnsamode`: the host's `CNSAMODE`, a board's
 |------|--------------|
 | Client | Offers SecP384r1MLKEM1024 alone, TLS 1.3 alone, `TLS_AES_256_GCM_SHA384` alone, and signature schemes over SHA-384 and SHA-512 alone; refuses a server that picks anything else. The server's chain is held to CNSA's algorithms (RFC 9151 §5) on every signature and key of the path, anchor included (`X509->Usage_CNSA`: ECDSA P-384 or RSA ≥ 3072 bits, SHA-384 or SHA-512), and its CertificateVerify to P-384 with SHA-384 or RSA-PSS with SHA-384 by a key ≥ 3072 bits, a pinned key and an `insecure` config included. A client certificate it sends is P-384. |
 | Server (`tls->server`, httpd(8) `-c -k`) | Serves SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone, whatever its configured preference; signs with P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged, constant time under ctgrind); does not start with a P-256 key (`checkserver`, httpd refuses to start); asks client certificates for SHA-384 schemes alone and holds their chains to `Usage_CNSA`. |
-| Exceptions | A CNSA client reaches a server that is not CNSA's only with its user's consent: a key of factotum's, `proto=cnsaexempt server=host` (or `*.domain`), matched against the server name the client is given. With none, the client offers the mode alone; when the server refuses it, factotum asks the user through `needkey` (`tls.b` `cnsaconsent`), and an allowed server is reached on the next connection, as one outside the mode is. Denied, or with nobody to ask, it is refused. It is the one way an exception is made, for every program. The server takes none. Each exception is a boundary an accreditor should see listed: the factotum keys of `proto=cnsaexempt` (`/mnt/factotum/ctl`) are the list, the one place a CNSA node speaks less than CNSA's TLS. |
+| Exceptions | None. A CNSA client offers and accepts the mode's TLS and nothing else, for every server; one that does not speak it is refused, and the error says the mode is why (`tls.b` `client`). A program cannot name a server to be reached outside the mode, and nothing asks the user to. The server takes none either. |
 | Outside the mode | The client offers SecP384r1MLKEM1024 first (with its share), X25519MLKEM768, X25519; the server prefers them in that order, so two InferNode machines agree on the CNSA hybrid with no setting. TLS 1.2's RSA key exchange (no forward secrecy) is not offered by default. |
 
 Evidence: `tests/tls_hrr_test.b` *PolicyDefault*, *PolicyCNSAMode*,
@@ -221,9 +221,7 @@ Evidence: `tests/tls_hrr_test.b` *PolicyDefault*, *PolicyCNSAMode*,
 `NEWENV`); `tests/tls_server_test.b` *P384*, *CNSAMode*,
 *CNSAChains*; `tests/host/tls_cnsa_policy_test.sh` (two emulators: CNSA httpd
 and client agree on 11ed/1302, a CNSA httpd with a P-256 key does not start, a
-CNSA client refuses a P-256 server, takes it on the next connection once the
-user allows it (asked once), refuses it when the user denies it or nobody is
-asked, and takes a server allowed already at once with no prompt, two default
+CNSA client refuses a P-256 server with an error naming the mode, two default
 machines agree on 11ed); `tests/tls_cnsa_hybrid_test.sh` (against OpenSSL
 3.5+); `tests/host/ecc_test.sh` (P-384 signing, constant time).
 
@@ -270,7 +268,7 @@ stricter, transition-safe posture.
 | **G8** | SHA-384 for **signer(8)'s operator digest** | **Closed** for ML-DSA and SLH-DSA signers (`appl/cmd/auth/signer.b`, signer(8)). | — |
 | **G9** | SHA-384 for the **stored secrets** made from passwords | **Closed.** An account's secret (keys(6)) is PBKDF2-HMAC-SHA-384 salted by its name, moved at its next login (`Login->secret`; `tests/login_test.b` *Migration*, `tests/passwd_test.b` *OldForm*). secstore version 6: its verifier and the files' keys from a root of PBKDF2-HMAC-SHA-384, the files SGCM3 (keys by HMAC-SHA-384), second-factor key slots wrapped under HMAC-SHA-384, all moved at the next use (`appl/lib/secstore.b` `connect6`, `openfile`; `appl/lib/twofaslot.b`; `tests/secstored_test.b` *Version6*, `tests/twofaslot_test.b` *OldSlotMoved*, `tests/secstore_crypto_test.b`, `tests/host/secstore_pak5_test.sh` against hashlib). factotum's key file FKEY2 (PBKDF2-HMAC-SHA-384), FKEY1 rewritten when read (`tests/host/factotum_persist_test.sh`). httpd(8)'s password lines `pbkdf2-sha384`, the old refused in CNSA mode (`tests/host/httpd_auth_test.sh`). createuser wrote the password's SHA-1, which no login took; it writes the new form. Secrets still in the old form are moved at their next use (§3.7). | — |
 
-| **G10** | One CNSA mode for **TLS** | **Closed.** `CNSAMODE` alone left TLS classical: a CNSA node spoke X25519 to anyone, its own TLS server included. TLS now follows the machine's switch, `/env/cnsamode` or `/env/cnsatls` (§3.9); public servers only as named exceptions. | — |
+| **G10** | One CNSA mode for **TLS** | **Closed.** `CNSAMODE` alone left TLS classical: a CNSA node spoke X25519 to anyone, its own TLS server included. TLS now follows the machine's switch, `/env/cnsamode` or `/env/cnsatls` (§3.9); a server that does not speak the mode's TLS is refused. | — |
 | **G11** | The **TLS server** in the mode | **Closed.** `tls->server` offered no SecP384r1MLKEM1024, any suite and a P-256 key in every mode, so a CNSA client could not reach an InferNode server at all. It now has the CNSA hybrid (preferred by default), P-384 keys and signatures, and in the mode serves the mode's alone (§3.9). | — |
 | **G12** | CNSA's algorithms for **TLS certificates** | **Closed for CNSA 1.0's algorithms.** Under `CNSATLS` the chain took RSA-2048, P-256 and SHA-256. Paths and CertificateVerify are now held to RFC 9151 §5 (`X509->Usage_CNSA`). ML-DSA in X.509 waits on CAs issuing it (§3.9). | — |
 
@@ -353,8 +351,7 @@ them once now, and the old version's only for an old account or file.
   G4–G12 Closed (G12 at CNSA 1.0's certificate algorithms, §3.9), G3 Resolved as Not
   Applicable (§5).
 - Remaining: the accreditor to confirm the G3 applicability determination (LMS/XMSS
-  vs. SLH-DSA waiver); ML-DSA-87 certificates for TLS when CAs issue them (§3.9); each
-  deployment's TLS exceptions (factotum's `proto=cnsaexempt` keys) listed for the accreditor; a cryptographer's review of the masked-seed construction (§3.7);
+  vs. SLH-DSA waiver); ML-DSA-87 certificates for TLS when CAs issue them (§3.9); a cryptographer's review of the masked-seed construction (§3.7);
   secrets still in their old form, which move at their next use (§3.7).
 
 ## 7. References

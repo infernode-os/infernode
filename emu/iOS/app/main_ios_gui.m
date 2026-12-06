@@ -319,8 +319,8 @@ main(int argc, char *argv[])
 		umask(0);
 
 		/* CNSA 2.0, strict: the phone talks to InferNode machines
-		 * only in the mode (keyring.c, tls(2)); a public server only
-		 * once the user allows it (factotum's needkey, auth/needkeyui). */
+		 * only in the mode (keyring.c, tls(2)), and to no TLS server
+		 * that does not speak CNSA's TLS. */
 		setenv("CNSAMODE", "1", 1);
 
 		char *root = prepare_writable_root();

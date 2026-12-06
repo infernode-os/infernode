@@ -9,10 +9,10 @@
   INTERNET is for the LLM-as-9P-service use case (llmsrv.dis hits
   Anthropic / OpenAI / a self-hosted endpoint).
 
-  FOREGROUND_SERVICE_DATA_SYNC is needed so the 9P daemon Service can
-  run with a sticky notification on Android 14+. The `dataSync` type
-  matches the export-9P-to-LAN use case; revisit if we add
-  `mediaPlayback` for the voice-loop.
+  FOREGROUND_SERVICE_SPECIAL_USE, _LOCATION and _CAMERA are
+  InfernodeService's: it keeps the app serving while the phone is
+  locked (specialUse), with location and the camera added to its types
+  when their permissions are granted (a background app has neither).
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
@@ -172,7 +174,7 @@
         -->
         <service
             android:name=".InfernodeService"
-            android:foregroundServiceType="specialUse"
+            android:foregroundServiceType="specialUse|location|camera"
             android:exported="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

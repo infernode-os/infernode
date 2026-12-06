@@ -1,5 +1,6 @@
 package io.infernode
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,10 +8,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 /**
  * InferNode keeps serving while the phone is locked.
@@ -40,7 +43,7 @@ class InfernodeService : Service() {
         createNotificationChannel()
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(NOTIF_ID, n, types())
         else
             startForeground(NOTIF_ID, n)
     }
@@ -55,6 +58,25 @@ class InfernodeService : Service() {
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
+
+    /*
+     * Location and the camera are a background app's only with a
+     * foreground service of their type: without them a locked phone's
+     * #o gave no fixes (a board's position and clock, demo 4) and #Λ no
+     * frames. Each is declared only if its permission is granted, as
+     * Android refuses the service otherwise (SecurityException).
+     */
+    private fun types(): Int {
+        var t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION))
+            t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        if (granted(Manifest.permission.CAMERA))
+            t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        return t
+    }
+
+    private fun granted(p: String) =
+        ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

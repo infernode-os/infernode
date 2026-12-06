@@ -82,6 +82,7 @@ TARG=\
 	oauth.dis\
 	imageremap.dis\
 	icon.dis\
+	mickey.dis\
 	touchgest.dis\
 	imgload.dis\
 	pngload.dis\

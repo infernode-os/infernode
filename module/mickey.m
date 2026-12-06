@@ -1,0 +1,23 @@
+#
+# The microphone key, as every program that draws one gives it: speaking
+# is not a mode.  Held, it hears while it is held and what was said is
+# sent when it is let go; tapped, it hears until the speaker pauses and
+# sends then; pressed while it is on, it ends there.  What is heard is
+# written to a file (a conversation's input), or is an agent's answer
+# if one had asked (speech(4)'s ask).
+#
+Mickey: module
+{
+	PATH:	con "/dis/lib/mickey.dis";
+
+	Idle, Open, Waiting: con iota;	# Waiting: what was said is with the engine
+
+	# speechdir: speech(4)'s directory; notify, if not nil, is sent to
+	# (never blocking) when state changes
+	init:	fn(speechdir: string, notify: chan of int);
+	# the key went down: held, by something that will call up (a
+	# button, a finger); not held, a key with no release: a tap
+	down:	fn(held: int, sendpath: string);
+	up:	fn();
+	state:	fn(): int;
+};

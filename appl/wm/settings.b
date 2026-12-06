@@ -953,6 +953,21 @@ panelspeech()
 		lbl("spas", "Agents hear you only after you press the key.");
 		btn("spa", "Let agents open the microphone", "spagentmic");
 	}
+	hdr("spnh", "Answers");
+	ans := speechval(st, "answer");
+	case ans {
+	"aloud" =>	lbl("spns", "Every answer is said aloud.");
+	"silent" =>	lbl("spns", "Answers are shown, never said.");
+	* =>
+		ans = "voice";
+		lbl("spns", "Answers are said when you spoke, shown when you typed.");
+	}
+	if(ans != "voice")
+		btn("spnv", "Say answers when I speak", "spanswer 1");
+	if(ans != "aloud")
+		btn("spna", "Say every answer", "spanswer 0");
+	if(ans != "silent")
+		btn("spnq", "Never say answers", "spanswer 2");
 	hdr("spwh", "Wake word");
 	wk := speechval(st, "wake");
 	if(wk == "" || wk == "off"){
@@ -1062,6 +1077,20 @@ speechduplex()
 		d = "half";
 	if((e := twrite("/mnt/speech/ctl", "duplex " + d, Waitfile)) != nil){
 		setpanellbl("spres", "duplex: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechanswer(i: int)
+{
+	v := "voice";
+	if(i == 0)
+		v = "aloud";
+	else if(i == 2)
+		v = "silent";
+	if((e := twrite("/mnt/speech/ctl", "answer " + v, Waitfile)) != nil){
+		setpanellbl("spres", "answer: " + e);
 		return;
 	}
 	buildpanel(CatSpeech);
@@ -1463,6 +1492,7 @@ handleaction(a: string)
 	"spduplex" =>	speechduplex();
 	"spagentmic" =>	speechagentmic();
 	"spmodel" =>	speechmodel(arg);
+	"spanswer" =>	speechanswer(arg);
 	"spwake" =>	speechwake(eget(".content.spwf.e"));
 	"spwakeoff" =>	speechwake("off");
 	"sptest" =>	speechtest();

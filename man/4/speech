@@ -58,13 +58,31 @@ is on, and what is said is a stream with the role
 so a call lowers it and it lowers media.
 .TP
 .B talk
-.B start
+.BR start ,
+.B stop
 or
-.BR stop :
+.BR pause :
 push to talk.
 While talk is on the microphone's sound goes to the engine; at
 .B stop
 the engine is told the utterance has ended.
+.B Pause
+written while talk is on makes it end itself: once something has been
+said, 1.2 seconds of quiet end it as
+.B stop
+would (and the stop chime plays); if nothing is said in 6 seconds it
+ends with nothing given to the engine, an empty
+.B final
+for whoever waits and the error chime; 30 seconds end it whatever is
+said.
+A key held is
+.B start
+and
+.BR stop ;
+a key tapped is
+.B start
+and
+.BR pause .
 A read gives
 .B on
 or
@@ -138,6 +156,13 @@ and
 .B "agentmic off"
 or
 .BR on ,
+.B "answer aloud"
+(an agent's every answer is said as well as shown),
+.B silent
+(none is) or
+.B voice
+(the default: the answer to what was spoken, by the microphone key or
+after the wake word, is said, and the answer to what was typed is not),
 and
 .B "wake off"
 or
@@ -159,8 +184,15 @@ A read gives the settings, whether the engine answers
 or
 .BR missing ),
 the settings file, the states of talk and speaking, and how many asks
-wait.
-The voice, language, model, duplex, agentmic and wake phrase are kept in the settings file
+wait; also
+.BR heard ,
+a count of what the user has said to be acted on (by which an agent's
+bridge tells a spoken message from a typed one), and
+.BR level ,
+the last talk's noise floor and peak (RMS).
+Speech is told from quiet relative to that floor, not by a fixed
+loudness: microphones differ by ten times.
+The voice, language, model, duplex, agentmic, answer and wake phrase are kept in the settings file
 .RI ( settingsfile ,
 or
 .BI /usr/ user /lib/speech\fR),

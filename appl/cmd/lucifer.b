@@ -51,10 +51,7 @@ include "keyboard.m";
 include "tk.m";
 include "icon.m";
 	icon: Icon;
-
-Dictatecmd: module {
-	init: fn(ctxt: ref Draw->Context, args: list of string);
-};
+include "mickey.m";
 
 Lucifer: module {
 	init: fn(ctxt: ref Draw->Context, args: list of string);
@@ -1141,9 +1138,7 @@ drawchrome(r: Rect)
 # red while on, yellow while it listens for the wake phrase (an opt-in
 # setting: talk reads "off wake"), and on the accent while an agent
 # waits for an answer (talk reads "off asked").  A command said after
-# the wake phrase is the current activity's next message.  A tap on it, or Ctrl+Space, switches it:
-# off if it is on; on to answer the agent if one asks; otherwise on for
-# dictate(1), which types what is said where the keyboard types.
+# the wake phrase is the current activity's next message.
 #
 
 micstate: string;	# talk's state; nil while there is no speech
@@ -1156,6 +1151,8 @@ drawmic(r: Rect)
 	col := dimcol;
 	if(hasprefix(micstate, "on"))
 		col = redcol;
+	else if(mickey != nil && mickey->state() == Mickey->Waiting && !contains(micstate, "asked"))
+		col = accentcol;	# what was said is being made words
 	else if(contains(micstate, "wake") && !contains(micstate, "asked"))
 		col = yellowcol;
 	else if(contains(micstate, "asked")) {
@@ -1233,36 +1230,36 @@ commandwatcher()
 	}
 }
 
-togglemic()
+# The microphone is not a mode.  Held, it hears while it is held and
+# what was said is sent when it is let go; tapped (or Ctrl+Space), it
+# hears until the speaker pauses, and sends then; a tap while it is on
+# ends it there.  What is heard is the current activity's next message,
+# or the agent's answer if one asked.
+mickey: Mickey;
+micpressed := 0;	# the press on the microphone has not been let go
+
+micdown(held: int)
 {
-	st := micstate;
-	if(st == nil)
+	if(micstate == nil)
 		return;
-	if(hasprefix(st, "on")) {
-		writefile(speechdir + "/talk", "stop");
-		writefile(speechdir + "/chime", "stop");
-		return;
+	if(mickey == nil) {
+		mickey = load Mickey Mickey->PATH;
+		if(mickey == nil) {
+			sys->fprint(sys->fildes(2), "lucifer: cannot load %s: %r\n", Mickey->PATH);
+			return;
+		}
+		mickey->init(speechdir, uievent);
 	}
-	micstate = "on";	# a second press now stops it, rather than starting twice
-	alt { uievent <-= 1 => ; * => ; }
-	writefile(speechdir + "/chime", "start");
-	sys->sleep(250);	# the chime played before the microphone opens
-	if(contains(st, "asked")) {
-		# the answer is the agent's (ask), not typed
-		writefile(speechdir + "/talk", "start");
-		return;
-	}
-	d := load Dictatecmd "/dis/dictate.dis";
-	if(d == nil) {
-		sys->fprint(sys->fildes(2), "lucifer: cannot load dictate: %r\n");
-		return;
-	}
-	{
-		d->init(nil, "dictate" :: "-m" :: speechdir :: nil);
-	} exception {
-	"*" =>
-		writefile(speechdir + "/chime", "error");
-	}
+	path: string;
+	if(actid >= 0)
+		path = sys->sprint("%s/activity/%d/conversation/input", mountpt, actid);
+	mickey->down(held, path);
+}
+
+micup()
+{
+	if(mickey != nil)
+		mickey->up();
 }
 
 # KLUDGE-MOBILE-ACCORDION-INFR-119
@@ -3138,6 +3135,18 @@ mouseproc()
 	inpres := 0;	# the last event went to the presentation zone
 	for(;;) {
 		p := <-win.ctxt.ptr;
+		# the microphone let go: what was said while it was held is sent
+		# (a finger held still becomes button 3 after half a second:
+		# the key is down until every button is up, and nothing else
+		# sees that press)
+		if(micpressed) {
+			prevb = p.buttons;
+			if(p.buttons == 0) {
+				micpressed = 0;
+				micup();
+			}
+			continue;
+		}
 		# Leaving the zone, buttons up: its cursor goes (preswmloop
 		# shows the cursor of the app the pointer is in).  A press
 		# begun there keeps it until let go, as a window's grab does.
@@ -3189,7 +3198,8 @@ mouseproc()
 			# The microphone: a press on it switches talk
 			if(micx0 >= 0 && (p.buttons & 1) && (wasdown & 1) == 0 &&
 			   p.xy.y < mainwin.r.min.y + headerh && p.xy.x >= micx0) {
-				spawn togglemic();
+				micpressed = 1;
+				micdown(1);
 				continue;
 			}
 			# Touch: tile-strip (activity bar) touch gesture.  A press
@@ -3335,7 +3345,7 @@ kbdproc()
 
 		# Ctrl+Space, anywhere: the microphone (togglemic)
 		if(c == 0 && escstate == 0) {
-			spawn togglemic();
+			micdown(0);
 			continue;
 		}
 

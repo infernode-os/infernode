@@ -999,11 +999,14 @@ handleslash(cmd: string): int
 		}
 	"voice" =>
 		if(cmdarg == "" || cmdarg == "on") {
-			autospeak = 1;
-			ack = "voice: auto-speak enabled";
+			writefile("/mnt/speech/ctl", "answer aloud");
+			ack = "voice: every answer said aloud";
 		} else if(cmdarg == "off") {
-			autospeak = 0;
-			ack = "voice: auto-speak disabled";
+			writefile("/mnt/speech/ctl", "answer silent");
+			ack = "voice: answers not said";
+		} else if(cmdarg == "voice") {
+			writefile("/mnt/speech/ctl", "answer voice");
+			ack = "voice: answers said to what is spoken";
 		} else {
 			# Set voice name
 			writefile("/mnt/speech/ctl", "voice " + cmdarg);
@@ -1776,6 +1779,40 @@ stepone(): int
 # long answer is on the screen; the voice gives its beginning).
 Speakmax: con 600;
 
+# Whether this turn's answer is said: speech(4)'s answer setting (the
+# Speech panel's) -- aloud, every one; silent, none; voice, the answer
+# to what was spoken (its count of what it has heard has gone up since
+# the turn before: the message came by the microphone or the wake word).
+speakturn := 0;
+heardbefore := 0;
+
+turnspoken()
+{
+	speakturn = 0;
+	fd := sys->open("/mnt/speech/ctl", Sys->OREAD);
+	if(fd == nil)
+		return;
+	b := array[2048] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		return;
+	mode := "voice";
+	heard := 0;
+	(nil, lines) := sys->tokenize(string b[0:n], "\n");
+	for(; lines != nil; lines = tl lines) {
+		(k, f) := sys->tokenize(hd lines, " ");
+		if(k != 2)
+			continue;
+		if(hd f == "answer")
+			mode = hd tl f;
+		else if(hd f == "heard")
+			heard = int hd tl f;
+	}
+	spoken := heard > heardbefore;
+	heardbefore = heard;
+	speakturn = mode == "aloud" || mode == "voice" && spoken;
+}
+
 speaktext(text: string)
 {
 	t := speakable(text);
@@ -1843,7 +1880,7 @@ endmessage(role, title, body: string, idx: int)
 		# auto-speak (-s, /voice on|off): the answer said as well as
 		# shown.  It was set and never used since the session moved to
 		# veltrosrv: Veltro could not be heard at all.
-		if(autospeak && body != "")
+		if(autospeak && speakturn && body != "")
 			spawn speaktext(body);
 	"note" =>
 		# A titled note is a tile only under a title the harness gives
@@ -2686,6 +2723,7 @@ init(nil: ref Draw->Context, args: list of string)
 			break;
 		}
 		log("human: " + human);
+		turnspoken();
 
 		# A task's report: a turn for the agent, not words from the human.
 		if(actid == 0 && agentlib->hasprefix(human, MSGEVENT)) {

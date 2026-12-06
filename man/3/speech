@@ -32,9 +32,15 @@ bracket an utterance;
 .BI "voice " v
 (one of
 .BR voices ),
-.BI "lang " l
+.BI "lang " l\fR,
+.BI "model " m
 and
-.BI "model " m\fR.
+.BI "hint " "words"
+(given to the recogniser as what was said before the utterance, so
+that it spells a name it does not know as the hint does:
+words of letters, digits and full stops, 127 bytes at most;
+.B hint
+alone for none).
 A read gives
 .BR "name native" ,
 .B "rate 16000"
@@ -49,8 +55,8 @@ each the engine built in
 .BR flite )
 or
 .BR none ,
-the model and whether it is loaded, the voice, the language, and how
-many utterances and finals there have been.
+the model and whether it is loaded, the voice, the language, how
+many utterances and finals there have been, and the hint if there is one.
 .TP
 .B audio
 The utterance's sound, written between

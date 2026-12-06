@@ -8,7 +8,7 @@ implement Speechcmd;
 #
 # Serves, at mountpoint (/mnt/speechengine):
 #
-#	ctl	start, end, cancel, voice v, lang l; read: name cmd,
+#	ctl	start, end, cancel, voice v, lang l, hint words; read: name cmd,
 #		rate, voice, lang, and the commands it runs
 #	audio	the utterance's microphone, 16 kHz mono 16-bit,
 #		between start and end
@@ -50,6 +50,7 @@ sttcmd := "";
 sttmodel := "";
 voice := "";
 lang := "en";
+hint := "";
 
 active := 0;
 utterance: array of byte;	# the microphone since start
@@ -238,11 +239,25 @@ status(): string
 	if(voice != nil)
 		s += "voice " + voice + "\n";
 	s += "lang " + lang + "\n";
+	if(hint != nil)
+		s += "hint " + hint + "\n";
 	s += "tts " + ttscmd + "\n";
 	s += "stt " + sttcmd + "\n";
 	if(sttmodel != nil)
 		s += "sttmodel " + sttmodel + "\n";
 	return s;
+}
+
+hintword(s: string): int
+{
+	if(s == nil)
+		return 0;
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '.')
+			return 0;
+	}
+	return 1;
 }
 
 ctlwrite(s: string, n: int): (int, string)
@@ -272,8 +287,18 @@ ctlwrite(s: string, n: int): (int, string)
 		if(nf != 2 || !safename(hd tl f))
 			return (0, "lang: letters, digits, '.', '-' and '_' only");
 		lang = hd tl f;
+	"hint" =>
+		h := "";
+		for(l := tl f; l != nil; l = tl l){
+			if(!hintword(hd l) || len h + len hd l > 126)
+				return (0, "hint: words of letters, digits and full stops, 127 bytes at most");
+			if(h != "")
+				h += " ";
+			h += hd l;
+		}
+		hint = h;
 	* =>
-		return (0, "speechcmd: ctl is start, end, cancel, voice or lang");
+		return (0, "speechcmd: ctl is start, end, cancel, voice, lang or hint");
 	}
 	return (n, nil);
 }
@@ -321,6 +346,8 @@ recognise(pcm: array of byte, seq: int)
 	cmd := sttcmd + " -nt -np";
 	if(sttmodel != nil)
 		cmd += " -m " + sttmodel;
+	if(hint != nil)
+		cmd += " --prompt '" + hint + "'";	# letters, digits, stops, spaces: nothing to quote
 	cmd += " -f " + host + " 2>/dev/null; rm -f " + host;
 	(out, e) := run(cmd, nil);
 	if(e != nil){

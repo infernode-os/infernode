@@ -154,6 +154,7 @@ sleep 0
 echo wake hey veltro > /mnt/speech/ctl
 sleep 1
 cat /mnt/speech/ctl > /tmp/ctl.wakeon
+engctl wake.on
 cp /tmp/settings /tmp/settings.wake
 mic
 sleep 2

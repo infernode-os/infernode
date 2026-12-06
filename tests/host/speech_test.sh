@@ -138,6 +138,9 @@ grep -qx 'agentmic off' "$T/settings" && pass "agentmic back off, kept" || fail 
 has ctl.wakeoff '^wake off$' && pass "the wake phrase is off unless set" || fail "ctl: $(f ctl.wakeoff | grep wake)"
 has ctl.wakeon '^wake hey veltro$' && grep -qx 'wake hey veltro' "$T/settings.wake" &&
 	pass "set, and kept" || fail "wake on: $(f ctl.wakeon | grep wake), kept: $(f settings.wake | grep wake)"
+grep -qx 'hint Hey Veltro. Veltro.' "$T/wake.on.engine" && grep -qx 'hint ' "$T/wake.before.engine" &&
+	pass "the phrase is the engine's hint while it is set (as said before: capitals, stops, the name again), and none after" ||
+	fail "the engine's hint: set '$(f wake.on.engine | grep hint)', after off '$(f wake.before.engine | grep hint)'"
 [ "$(head -2 "$T/talk.wake" | tr '\n' '|')" = "off|off wake|" ] && pass "talk reads off wake while it listens for it (the indicator's cue)" ||
 	fail "talk: $(f talk.wake | tr '\n' '|')"
 cmds=$(grep '^command ' "$T/listen.wake" | tr '\n' '|')

@@ -146,14 +146,19 @@
             launchMode=singleInstance — SDL3 expects one instance.
             configChanges= — SDL3 handles these internally; without
               this, every rotate / IME open destroys + recreates the
-              Activity and the SDL window goes with it.
+              Activity and the SDL window goes with it. Every kind
+              there is: SDL will not re-create the Activity under a
+              running emulator and calls System.exit(0) instead, so a
+              change left out ended InferNode (the display's density
+              changed: exit-info EXIT_SELF, status 0, no crash record;
+              a Galaxy exited so as it opened its camera).
         -->
         <activity
             android:name=".InfernodeSDLActivity"
             android:label="@string/app_name"
             android:exported="true"
             android:launchMode="singleInstance"
-            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|colorMode|touchscreen|mcc|mnc|fontWeightAdjustment|grammaticalGender">
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="emu" />

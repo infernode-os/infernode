@@ -8,6 +8,7 @@ void		FPinit(void);
 void		addprog(Proc*);
 Block*	adjustblock(Block*, int);
 Block*	allocb(int);
+Block*	iallocb(int);
 Block*	bl2mem(uchar*, Block*, int);
 int	blocklen(Block*);
 char*	c2name(Chan*);

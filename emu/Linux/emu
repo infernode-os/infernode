@@ -25,6 +25,8 @@ dev
 	mem
 	tfa	fido2bridge
 	location	locationbridge-stub
+	sensor	sensorbridge-stub
+	video	videobridge-stub
 	codec	codecbridge-stub
 
 lib

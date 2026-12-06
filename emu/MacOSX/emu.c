@@ -6,7 +6,7 @@
 
 #include "emu.root.h"
 
-ulong ndevs = 34;
+ulong ndevs = 36;
 
 extern Dev rootdevtab;
 extern Dev consdevtab;
@@ -33,6 +33,8 @@ extern Dev opusdevtab;
 extern Dev memdevtab;
 extern Dev tfadevtab;
 extern Dev locationdevtab;
+extern Dev sensordevtab;
+extern Dev videodevtab;
 extern Dev codecdevtab;
 Dev* devtab[]={
 	&rootdevtab,
@@ -60,6 +62,8 @@ Dev* devtab[]={
 	&memdevtab,
 	&tfadevtab,
 	&locationdevtab,
+	&sensordevtab,
+	&videodevtab,
 	&codecdevtab,
 	nil,
 	nil,

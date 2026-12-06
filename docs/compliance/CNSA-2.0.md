@@ -213,15 +213,17 @@ is in CNSA mode (`Keyring->cnsamode`: the host's `CNSAMODE`, a board's
 |------|--------------|
 | Client | Offers SecP384r1MLKEM1024 alone, TLS 1.3 alone, `TLS_AES_256_GCM_SHA384` alone, and signature schemes over SHA-384 and SHA-512 alone; refuses a server that picks anything else. The server's chain is held to CNSA's algorithms (RFC 9151 §5) on every signature and key of the path, anchor included (`X509->Usage_CNSA`: ECDSA P-384 or RSA ≥ 3072 bits, SHA-384 or SHA-512), and its CertificateVerify to P-384 with SHA-384 or RSA-PSS with SHA-384 by a key ≥ 3072 bits, a pinned key and an `insecure` config included. A client certificate it sends is P-384. |
 | Server (`tls->server`, httpd(8) `-c -k`) | Serves SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone, whatever its configured preference; signs with P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged, constant time under ctgrind); does not start with a P-256 key (`checkserver`, httpd refuses to start); asks client certificates for SHA-384 schemes alone and holds their chains to `Usage_CNSA`. |
-| Exceptions | A CNSA client reaches a server that is not CNSA's only if it is named in `/env/cnsatlsexempt` (host `CNSATLSEXEMPT`, a board's `cnsatlsexempt` card file): host names and `*.domain`s, matched against the server name the client is given. An exception is made as a connection outside the mode is. The server takes none; a program in an environment of its own has none. Each exception is a boundary an accreditor should see listed: it is the one place a CNSA node speaks less than CNSA's TLS. |
+| Exceptions | A CNSA client reaches a server that is not CNSA's only with its user's consent: a key of factotum's, `proto=cnsaexempt server=host` (or `*.domain`), matched against the server name the client is given. With none, the client offers the mode alone; when the server refuses it, factotum asks the user through `needkey` (`tls.b` `cnsaconsent`), and an allowed server is reached on the next connection, as one outside the mode is. Denied, or with nobody to ask, it is refused. It is the one way an exception is made, for every program. The server takes none. Each exception is a boundary an accreditor should see listed: the factotum keys of `proto=cnsaexempt` (`/mnt/factotum/ctl`) are the list, the one place a CNSA node speaks less than CNSA's TLS. |
 | Outside the mode | The client offers SecP384r1MLKEM1024 first (with its share), X25519MLKEM768, X25519; the server prefers them in that order, so two InferNode machines agree on the CNSA hybrid with no setting. TLS 1.2's RSA key exchange (no forward secrecy) is not offered by default. |
 
 Evidence: `tests/tls_hrr_test.b` *PolicyDefault*, *PolicyCNSAMode*,
-*PolicyExempt*, *PolicyMachine* (what the client offers, by each switch,
-exception and after `NEWENV`); `tests/tls_server_test.b` *P384*, *CNSAMode*,
+*PolicyMachine* (what the client offers, by each switch and after
+`NEWENV`); `tests/tls_server_test.b` *P384*, *CNSAMode*,
 *CNSAChains*; `tests/host/tls_cnsa_policy_test.sh` (two emulators: CNSA httpd
 and client agree on 11ed/1302, a CNSA httpd with a P-256 key does not start, a
-CNSA client refuses a P-256 server and takes it once named, two default
+CNSA client refuses a P-256 server, takes it on the next connection once the
+user allows it (asked once), refuses it when the user denies it or nobody is
+asked, and takes a server allowed already at once with no prompt, two default
 machines agree on 11ed); `tests/tls_cnsa_hybrid_test.sh` (against OpenSSL
 3.5+); `tests/host/ecc_test.sh` (P-384 signing, constant time).
 
@@ -352,7 +354,7 @@ them once now, and the old version's only for an old account or file.
   Applicable (§5).
 - Remaining: the accreditor to confirm the G3 applicability determination (LMS/XMSS
   vs. SLH-DSA waiver); ML-DSA-87 certificates for TLS when CAs issue them (§3.9); each
-  deployment's TLS exceptions (`CNSATLSEXEMPT`) listed for the accreditor; a cryptographer's review of the masked-seed construction (§3.7);
+  deployment's TLS exceptions (factotum's `proto=cnsaexempt` keys) listed for the accreditor; a cryptographer's review of the masked-seed construction (§3.7);
   secrets still in their old form, which move at their next use (§3.7).
 
 ## 7. References

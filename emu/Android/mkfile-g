@@ -68,6 +68,7 @@ SYSLIBS=\
 	-lm\
 	-laaudio\
 	-llog\
+	-landroid\
 	-lmediandk\
 
 # Note: no -lpthread on Android. Bionic merges pthread into libc.

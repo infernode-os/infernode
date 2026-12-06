@@ -100,6 +100,7 @@ TARG=\
 	llmctl9p.dis\
 	llmsrv.dis\
 	mail9p.dis\
+	slack9p.dis\
 	grep.dis\
 	gunzip.dis\
 	gzip.dis\
@@ -369,6 +370,7 @@ SYSMODULES=\
 	mdhtml.m\
 	sdrdsp.m\
 	visrec.m\
+	websocket.m\
 	ics.m\
 
 DISBIN=$ROOT/dis

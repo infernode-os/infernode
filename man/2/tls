@@ -60,6 +60,29 @@ one by HelloRetryRequest.
 The server prefers the groups in the same order.
 Two InferNode machines therefore agree on CNSA 2.0's key exchange with
 no setting, and a server with neither hybrid still has X25519.
+.PP
+Each group is a module of its own
+.RB ( module/tlsgroup.m ),
+a file in
+.BR /dis/lib/crypt/group ,
+and
+.B init
+loads the ones it finds there, whatever their names.
+A group whose file is not in the name space is not offered by the
+client, not taken from a server's answer, and not chosen by the
+server: a name space with
+.B secp384r1mlkem1024.dis
+alone bound there speaks CNSA's key exchange and no other, with
+nothing set and nothing to refuse.
+With no group there,
+.B client
+and
+.B server
+fail, saying that no key-exchange group is available and naming the
+directory.
+The orders of preference above are
+.BR tls 's;
+they are read through what is loaded.
 The client verifies the server's chain against
 .B /lib/certs
 (and its CRLs in
@@ -148,12 +171,19 @@ CNSAMODE=1 emu svc/httpd/httpd -c cert.pem -k key.pem /usr/web
 .B /lib/certs
 the roots a server's chain must end at
 .TP
+.B /dis/lib/crypt/group
+the key-exchange groups, a module each
+.TP
 .B /mnt/factotum/rpc
 asked whether the user allows a server that is not CNSA's
 .SH SOURCE
 .B /appl/lib/crypt/tls.b
 .br
 .B /module/tls.m
+.br
+.B /appl/lib/crypt/group
+.br
+.B /module/tlsgroup.m
 .SH SEE ALSO
 .IR factotum (4),
 .IR httpd (8),

@@ -1,5 +1,8 @@
 <$ROOT/mkconfig
 
+DIRS=\
+	group\
+
 TARG=\
 	pkcs.dis\
 	tls.dis\
@@ -12,9 +15,11 @@ SYSMODULES= \
 	daytime.m\
 	keyring.m\
 	pkcs.m\
+	readdir.m\
 	security.m\
 	sys.m\
 	tls.m\
+	tlsgroup.m\
 	x509.m\
 	draw.m\
 	ip.m\
@@ -22,3 +27,4 @@ SYSMODULES= \
 DISBIN=$ROOT/dis/lib/crypt
 
 <$ROOT/mkfiles/mkdis
+<$ROOT/mkfiles/mksubdirs

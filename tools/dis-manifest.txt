@@ -318,6 +318,11 @@ dis/lib/convcs/utf16_stob.dis
 dis/lib/convcs/utf8_btos.dis
 dis/lib/convcs/utf8_stob.dis
 dis/lib/crc.dis
+dis/lib/crypt/group/secp256r1.dis
+dis/lib/crypt/group/secp384r1.dis
+dis/lib/crypt/group/secp384r1mlkem1024.dis
+dis/lib/crypt/group/x25519.dis
+dis/lib/crypt/group/x25519mlkem768.dis
 dis/lib/crypt/pkcs.dis
 dis/lib/crypt/tls.dis
 dis/lib/crypt/x509.dis
@@ -973,6 +978,7 @@ dis/tests/tkrender.dis
 dis/tests/tls_crypto_test.dis
 dis/tests/tls_hrr_test.dis
 dis/tests/tls_server_test.dis
+dis/tests/tlsgroup_test.dis
 dis/tests/tls_live_test.dis
 dis/tests/tls_pq_test.dis
 dis/tests/tls_protocol_test.dis

@@ -18,6 +18,10 @@ implement TLSHRRTest;
 # a ServerHello that does not agree with the HRR; an extension it did not
 # send; a session id not echoed.
 #
+# And the groups themselves (tlsgroup.m): a TLS loaded where
+# /dis/lib/crypt/group holds one group offers that one, and where it
+# holds none has no handshake to offer.
+#
 
 include "sys.m";
 	sys: Sys;
@@ -30,6 +34,8 @@ include "keyring.m";
 include "tls.m";
 	tls: TLS;
 	Conn, Config: import tls;
+
+include "tlsgroup.m";
 
 include "testing.m";
 	testing: Testing;
@@ -1108,6 +1114,163 @@ testPolicyMachine(t: ref T)
 	strict(t, hellofor(t, "test.example.com"), "with the flags written 0");
 }
 
+# ================================================================
+# The groups that are there: a TLS loaded in a name space offers the
+# groups its /dis/lib/crypt/group holds, and no others
+# ================================================================
+
+# What a TLS loaded with only these groups in its directory did
+Absent: adt {
+	err:	string;		# why it could not be tried
+	h:	ref Hello;	# the ClientHello its client sent, if it sent one
+	cerr:	string;		# its client's error
+	serr:	string;		# its server's
+};
+
+copyfile(src, dst: string): string
+{
+	f := sys->open(src, Sys->OREAD);
+	if(f == nil)
+		return sys->sprint("open %s: %r", src);
+	o := sys->create(dst, Sys->OWRITE, 8r644);
+	if(o == nil)
+		return sys->sprint("create %s: %r", dst);
+	buf := array [8192] of byte;
+	while((n := sys->read(f, buf, len buf)) > 0)
+		if(sys->write(o, buf, n) != n)
+			return sys->sprint("write %s: %r", dst);
+	if(n < 0)
+		return sys->sprint("read %s: %r", src);
+	return nil;
+}
+
+hellodialm(m: TLS, fd: ref Sys->FD, config: ref TLS->Config, done: chan of string)
+{
+	(nil, e) := m->client(fd, config);
+	done <-= e;
+}
+
+# In a name space of its own, a scratch directory holding names alone
+# bound over the groups' and a TLS loaded there: its ClientHello, and
+# what its client and server say.
+withgroups(names: list of string, r: chan of ref Absent)
+{
+	a := ref Absent;
+	{
+		withgroups0(names, a);
+	} exception e {
+	"*" =>
+		a.err = "exception: " + e;
+	}
+	r <-= a;
+}
+
+withgroups0(names: list of string, a: ref Absent)
+{
+	if(sys->pctl(Sys->FORKNS, nil) < 0) {
+		a.err = sys->sprint("pctl FORKNS: %r");
+		return;
+	}
+	dir := sys->sprint("/tmp/tlsgroup.%d", sys->pctl(0, nil));
+	if(sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755) == nil) {
+		a.err = sys->sprint("mkdir %s: %r", dir);
+		return;
+	}
+	for(l := names; l != nil && a.err == nil; l = tl l)
+		a.err = copyfile(Tlsgroup->DIR + "/" + hd l + ".dis", dir + "/" + hd l + ".dis");
+	if(a.err == nil && sys->bind(dir, Tlsgroup->DIR, Sys->MREPL) < 0)
+		a.err = sys->sprint("bind %s %s: %r", dir, Tlsgroup->DIR);
+	if(a.err == nil) {
+		m := load TLS TLS->PATH;
+		if(m == nil)
+			a.err = sys->sprint("load TLS: %r");
+		else
+			a.err = m->init();
+		if(a.err == nil)
+			tryclient(m, a);
+		if(a.err == nil) {
+			# a server reaches its groups after its certificate and
+			# key are seen to be there: any will do
+			sc := ref TLS->ServerConfig;
+			sc.certs = array [10] of {* => byte 16r30} :: nil;
+			sc.key = array [32] of {* => byte 1};
+			p := array [2] of ref Sys->FD;
+			if(sys->pipe(p) < 0)
+				a.err = sys->sprint("pipe: %r");
+			else if(names == nil)
+				(nil, a.serr) = m->server(p[0], sc);
+		}
+	}
+	for(l = names; l != nil; l = tl l)
+		sys->remove(dir + "/" + hd l + ".dis");
+	sys->remove(dir);
+}
+
+tryclient(m: TLS, a: ref Absent)
+{
+	p := array [2] of ref Sys->FD;
+	if(sys->pipe(p) < 0) {
+		a.err = sys->sprint("pipe: %r");
+		return;
+	}
+	r := chan[1] of ref Hello;
+	spawn hellotaker(p[1], r);
+	p[1] = nil;
+	config := m->defaultconfig();
+	config.servername = "test.example.com";
+	config.insecure = 1;
+	done := chan[1] of string;
+	spawn hellodialm(m, p[0], config, done);
+	p[0] = nil;
+	a.h = <-r;
+	a.cerr = <-done;
+}
+
+absent(t: ref T, names: list of string): ref Absent
+{
+	r := chan of ref Absent;
+	spawn withgroups(names, r);
+	a := <-r;
+	if(a.err != nil)
+		t.fatal("could not try it: " + a.err);
+	return a;
+}
+
+# One group there: that one offered, with its share, and nothing else
+testGroupAlone(t: ref T)
+{
+	a := absent(t, "secp384r1mlkem1024" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(a.h.groups, CNSAHYB :: nil), "supported_groups the one group there:" + groupstr(a.h.groups));
+	t.assert(listeq(sharegroups(a.h), CNSAHYB :: nil), "one share, its:" + groupstr(sharegroups(a.h)));
+	t.asserteq(len share(a.h, CNSAHYB), 97 + 1568, "the share: a P-384 point and an ML-KEM-1024 key");
+}
+
+# Two there, one of them with no share in a first ClientHello: both
+# offered, in the order of preference, a share for the one
+testGroupPair(t: ref T)
+{
+	a := absent(t, "secp256r1" :: "x25519" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(a.h.groups, X25519 :: P256 :: nil), "supported_groups 001d 0017:" + groupstr(a.h.groups));
+	t.assert(listeq(sharegroups(a.h), X25519 :: nil), "X25519's share alone:" + groupstr(sharegroups(a.h)));
+}
+
+# None there: nothing is sent, and client and server say why
+testGroupNone(t: ref T)
+{
+	a := absent(t, nil);
+	t.assert(a.h == nil, "no ClientHello sent");
+	t.assert(contains(a.cerr, "no key-exchange group is available") && contains(a.cerr, Tlsgroup->DIR),
+		"the client says no group is available, and where they are looked for: " + a.cerr);
+	t.assert(contains(a.serr, "no key-exchange group is available") && contains(a.serr, Tlsgroup->DIR),
+		"the server says the same: " + a.serr);
+	# and this name space's groups are as they were
+	relaxed(t, hellofor(t, "test.example.com"), "outside it");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -1172,6 +1335,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Order13Whole", testOrder13Whole);
 	run("Order12", testOrder12);
 	run("ServerHelloVersion", testServerHelloVersion);
+	run("GroupAlone", testGroupAlone);
+	run("GroupPair", testGroupPair);
+	run("GroupNone", testGroupNone);
 	# last: it leaves the test in an environment of its own
 	run("PolicyMachine", testPolicyMachine);
 

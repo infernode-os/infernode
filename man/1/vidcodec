@@ -79,7 +79,7 @@ grow.
 A picture follows from those before it, so the frames are encoded in
 order: the first read of a record starts an encoder at that frame,
 with a key picture, and it follows the feed while records are read,
-stopping when none has been read for five seconds.
+stopping when none has been read for five seconds and none waits.
 A record for a frame not yet encoded waits for it; one older than the
 last 120 pictures, or from before the encoder began, is
 .LR "frame expired" .

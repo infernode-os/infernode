@@ -63,7 +63,7 @@ Qroot, Qdir, Qctl, Qfmt, Qindex, Qdata, Qframe, Qstatus, Qlayer: con iota;
 RECLEN: con 32;
 NKEEP: con 120;		# pictures (encoder) or frames (decoder) kept
 DEPTH: con 4;		# pictures fetched ahead by the decoder
-IDLE: con 5000;		# ms with no reads before the encoder or decoder stops
+IDLE: con 5000;		# ms with no read come or waiting before the encoder or decoder stops
 WAYS: con 4;		# reads in flight for one picture's bytes
 
 Pic: adt {
@@ -541,7 +541,7 @@ encoder(n, rate, kint: int)
 	spawn encread(cd, nums, why);
 	f := array[framesize] of byte;
 	for(;; n++){
-		if(sys->millisec() - lastread > IDLE){
+		if(waiting == nil && sys->millisec() - lastread > IDLE){
 			e = "idle";
 			break;
 		}
@@ -774,7 +774,7 @@ decoder(n, g: int)
 			e = "stale";
 			break;
 		}
-		if(sys->millisec() - lastread > IDLE){
+		if(waiting == nil && sys->millisec() - lastread > IDLE){
 			e = "idle";
 			break;
 		}

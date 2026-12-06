@@ -1515,7 +1515,11 @@ startharness()
 	spawn runsrv(srv, args);
 	timeout := chan[1] of int;
 	pidc := chan of int;
-	spawn timer(pidc, timeout, 20000);
+	# A phone under its boot's load took more than the 20 s this once
+	# allowed (a Galaxy A55: veltrosrv said "serving" after the bridge
+	# had given up), and with no bridge every message typed or spoken
+	# into the chat went nowhere, with nothing said.
+	spawn timer(pidc, timeout, 120000);
 	tpid := <-pidc;
 	alt {
 	<-srvdone =>
@@ -1766,6 +1770,69 @@ stepone(): int
 	return 1;
 }
 
+# An answer said through speech(4), not waited for.  What is said is
+# the answer as a person would read it out: no code blocks, no marks of
+# emphasis or headings, and not more than a short paragraph's worth (a
+# long answer is on the screen; the voice gives its beginning).
+Speakmax: con 600;
+
+speaktext(text: string)
+{
+	t := speakable(text);
+	if(t == "")
+		return;
+	fd := sys->open("/mnt/speech/say", Sys->OWRITE);
+	if(fd == nil) {
+		log(sys->sprint("speak: /mnt/speech/say: %r"));
+		return;
+	}
+	b := array of byte t;
+	if(sys->write(fd, b, len b) < 0)
+		log(sys->sprint("speak: %r"));
+}
+
+speakable(text: string): string
+{
+	out := "";
+	incode := 0;
+	(nil, lines) := sys->tokenize(text, "\n");
+	for(; lines != nil; lines = tl lines) {
+		l := hd lines;
+		if(len l >= 3 && l[0:3] == "```") {
+			incode = !incode;
+			continue;
+		}
+		if(incode)
+			continue;
+		w := "";
+		for(i := 0; i < len l; i++) {
+			c := l[i];
+			if(c == '*' || c == '`' || c == '#' || c == '_' || c == '|' || c == '>')
+				continue;
+			w[len w] = c;
+		}
+		w = agentlib->strip(w);
+		if(w == "")
+			continue;
+		if(out != "")
+			out += " ";
+		out += w;
+		if(len out >= Speakmax)
+			break;
+	}
+	if(len out > Speakmax) {
+		# to the end of a sentence, if one ends in reach
+		cut := Speakmax;
+		for(i := Speakmax - 1; i > Speakmax / 2; i--)
+			if(out[i] == '.' || out[i] == '?' || out[i] == '!') {
+				cut = i + 1;
+				break;
+			}
+		out = out[0:cut];
+	}
+	return out;
+}
+
 endmessage(role, title, body: string, idx: int)
 {
 	body = trimnl(body);
@@ -1773,6 +1840,11 @@ endmessage(role, title, body: string, idx: int)
 	"veltro" =>
 		if(idx >= 0)
 			updateliveconvmsg(idx, body);
+		# auto-speak (-s, /voice on|off): the answer said as well as
+		# shown.  It was set and never used since the session moved to
+		# veltrosrv: Veltro could not be heard at all.
+		if(autospeak && body != "")
+			spawn speaktext(body);
 	"note" =>
 		# A titled note is a tile only under a title the harness gives
 		# one.  The text is the session's, the model's words among it: a

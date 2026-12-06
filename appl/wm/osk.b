@@ -750,10 +750,58 @@ colour(c: int): ref Image
 	return display.color(c);
 }
 
+# Painted off the screen and copied to it in one draw: the screen's
+# pixels are shown as they are whenever the host takes a frame (SDL
+# uploads the screen's memory each pass of its loop), and every tap
+# repainted the board and then each key on the window itself, so a
+# frame between showed the board bare: on a Galaxy the keys flickered
+# as they were typed on.
+back: ref Image;
+inback := 0;
+
+# begin painting r into the off-screen copy of the window; 0 if there
+# is none (then onto the window, as before)
+backbegin(r: Rect): int
+{
+	if(inback || img == nil)
+		return 0;
+	if(back == nil || !back.r.eq(img.r) || back.chans.desc != img.chans.desc)
+		back = display.newimage(img.r, img.chans, 0, Draw->Nofill);
+	if(back == nil)
+		return 0;
+	back.draw(r, img, nil, r.min);	# what of r is not painted stays as it is
+	w := img;
+	img = back;
+	back = w;		# the window, while painting
+	inback = 1;
+	return 1;
+}
+
+# copy r of what was painted to the window
+backend(r: Rect)
+{
+	if(!inback)
+		return;
+	off := img;
+	img = back;
+	back = off;
+	inback = 0;
+	img.draw(r, back, nil, r.min);
+}
+
 redraw()
 {
 	if(img == nil)
 		return;
+	b := backbegin(img.r);
+	paint();
+	if(b)
+		backend(img.r);
+	flush();
+}
+
+paint()
+{
 	# its own rectangle only when there is no window manager: its
 	# window is then the whole screen, a login screen's; with one, a
 	# window taller than the keyboard (an app's in Lucifer's zone) is
@@ -763,14 +811,12 @@ redraw()
 	img.draw(handlerect, colour(kc.board), nil, (0, 0));
 	if(state == Handle){
 		drawhandle();
-		flush();
 		return;
 	}
 	drawstrip();
 	for(i := 0; i < len layer.rows; i++)
 		for(j := 0; j < len layer.rows[i]; j++)
 			drawkey(layer.rows[i][j], 0);
-	flush();
 }
 
 drawhandle()
@@ -859,6 +905,16 @@ drawkey(k: ref Lkey, pressed: int)
 {
 	if(img == nil || state != Shown)
 		return;
+	if(backbegin(k.r)){
+		paintkey(k, pressed);
+		backend(k.r);
+		return;
+	}
+	paintkey(k, pressed);
+}
+
+paintkey(k: ref Lkey, pressed: int)
+{
 	g := gap();
 	outer := k.r;
 	r := outer.inset(g);

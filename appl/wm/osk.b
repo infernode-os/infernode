@@ -173,7 +173,9 @@ touched := 0;			# a finger has been on the screen
 state := Off;
 want := 1;			# asked to be shown
 userhidden := 0;		# swiped down
-hwkbd := 0;			# a keyboard of the machine's attached
+hwkbd := 0;			# a keyboard of the machine's attached, and typed on
+kbdtyped := 0;			# typed on since one was attached
+nkbd := 0;			# keyboards attached
 hardlatch := 0;			# typed on one since last asked for
 shift := Unshifted;
 lastshift := 0;			# msec of the last shift tap
@@ -1095,11 +1097,24 @@ wmctl(s: string)
 	win.wmctl(s);
 }
 
+# A keyboard of the machine's hides the keyboard on the screen once it
+# has typed, not when it is attached: a device that says it is a
+# keyboard and never types (a Bluetooth mouse does, on an iPhone) took
+# the only keyboard there was.  When the last one goes, the screen's is
+# shown again.
 keyboards(n, last: int)
 {
-	hw := n > 0;
-	if(last == 1)
+	if(n == 0 && nkbd > 0){
+		kbdtyped = 0;
+		hardlatch = 0;
+	}
+	nkbd = n;
+	if(last == 1){
 		hardlatch = 1;
+		if(n > 0)
+			kbdtyped = 1;
+	}
+	hw := n > 0 && kbdtyped;
 	if(hw != hwkbd || last == 1){
 		hwkbd = hw;
 		restate();

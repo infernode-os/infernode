@@ -252,6 +252,7 @@ TARG=\
 	tk_nomem.dis\
 	xenith_race_helper.dis\
 	xenith_fuzz.dis\
+	xenith_hostile.dis\
 	wmapp_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\

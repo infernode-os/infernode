@@ -75,6 +75,14 @@ Asyncio: module {
 		q0: int;            # where the file goes in the text
 		nbytes: int;        # bytes of the file put in
 		nrunes: int;        # and the runes they made
+		# a text load of a file whose stat gives no size (length 0: a
+		# device's file, a server's stream) may never reach its end
+		stream: int;
+		pid: int;           # a text load's reader, killed when cancelled
+		# a stream's file, kept open from the load's open to loadrest's
+		# last read: opened again, a pipe has hung up, and what a device
+		# or server gave the first open is gone
+		fd: ref Sys->FD;
 	};
 
 	# Start async file read - returns operation handle
@@ -82,6 +90,9 @@ Asyncio: module {
 
 	# Start async text file load - returns operation handle
 	asyncloadtext: fn(path: string, q0: int, winid: int): ref AsyncOp;
+
+	# The same for a file that may never end, open on fd (AsyncOp.stream)
+	asyncloadstream: fn(fd: ref Sys->FD, path: string, q0: int, winid: int): ref AsyncOp;
 
 	# Start async directory listing - returns operation handle
 	asyncloaddir: fn(path: string, winid: int): ref AsyncOp;
@@ -92,6 +103,10 @@ Asyncio: module {
 	# of the text, taken before (a Buffer is not to be read from another
 	# process while the window edits it)
 	asyncsavefile: fn(path: string, winid: int, data: array of byte): ref AsyncOp;
+
+	# The same to a file that may never answer: its writer killed when
+	# cancelled
+	asyncsavestream: fn(path: string, winid: int, data: array of byte): ref AsyncOp;
 
 	# Cancel an async operation
 	asynccancel: fn(op: ref AsyncOp);

@@ -642,7 +642,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | 1 hotspot, Zero 2 W | | | |
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
-| 3 window drag | | | |
+| 3 window drag | moved by a finger held on its frame (#1381: it resized); the Pi's window placed 38-83 ms after the drop, a local one 1 ms | | the drop to wm/wm listing the new place, timed on the phone; the drag itself is the phone's alone |
 | 3 lock: session ended in | not ended (7 min watched); suspended, serving nothing, unless its location is read (then it serves on) | 6.6 s; with InfernodeService (#1363) not ended, and it serves on | a mount of the Pi 4, watched from the Pi |
 | 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
@@ -802,6 +802,27 @@ every 30 s was answered each time. So a locked iPhone serves, everything
 and not only its position, while something reads its location (demo 4);
 iOS shows its location arrow meanwhile. With nothing reading it, it is
 suspended. The camera is not had in the background on iOS at all.
+
+### 2026-12-06, dragging a window
+
+On the iPhone a window could not be moved by its frame: a finger is
+button 1 until held 500 ms, and wm/wm took the press at once, so a
+finger held on the frame and dragged reshaped the window (its right
+edge followed). wm/wm now follows a button-1 press on a frame while it
+stays where it was: becoming button 3 it moves the window, moving first
+it reshapes (#1381, wm_test drives it). The menu's Move already worked
+by touch.
+
+The drag itself is wm/wm's alone (it moves the window's image on the
+phone at each event), so a window from the Pi drags as a local one
+does. What crosses the network is after the drop: the Pi's shell is
+told its new place and draws there, and wm/wm lists the window once it
+has. Timed on the phone (a program writing a held press and a drag of
+200 pixels to `/dev/pointer`, then reading `/chan/wmwindows` every
+10 ms): the Pi's window 38, 50 and 83 ms after the drop, a local
+window 1 ms, four times. Once, while the iPhone's screen was being
+streamed to the Mac at 30 frames a second, the Pi's window was still
+not listed 3 s after the drop; not seen again.
 
 ## Sensors to confirm on each phone
 

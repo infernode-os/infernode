@@ -512,6 +512,18 @@ opentransport(spec: string): ref Sys->FD
 	fd := sys->open(spec, Sys->ORDWR);
 	if(fd == nil)
 		return nil;
+	#
+	# An HCI device keeps its line's rate across opens: a bt9p before
+	# this one may have left it at 3 Mbaud, and the controller, reset
+	# by "up", answers at the ROM's rate. So the host's side goes back
+	# to that rate before the first command.
+	#
+	if((dir := hcidir(spec)) != nil){
+		ctl := sys->open(dir + "ctl", Sys->OWRITE);
+		if(ctl == nil || sys->fprint(ctl, "baud %d", Rombaud) < 0)
+			sys->fprint(stderr, "bt9p: %sctl: baud %d: %r\n", dir, Rombaud);
+		return fd;
+	}
 	if(iseia(spec)){
 		ctl := sys->open(spec + "ctl", Sys->OWRITE);
 		if(ctl == nil || sys->fprint(ctl, "m1") < 0)
@@ -1619,7 +1631,8 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: baud <9600..4000000>"));
 			return;
 		}
-		if(sys->open(transportname + "ctl", Sys->OWRITE) == nil){
+		# an HCI device's ctl is beside its data file, not after it (transportbaud)
+		if(hcidir(transportname) == nil && sys->open(transportname + "ctl", Sys->OWRITE) == nil){
 			srv.reply(ref Rmsg.Error(tm.tag, sys->sprint("transport has no ctl file: %sctl: %r", transportname)));
 			return;
 		}

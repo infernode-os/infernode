@@ -367,8 +367,8 @@ testOneByOne(t: ref T)
 			t.fatal(sys->sprint("frame %d's stream: %r", i));
 		if(sys->millisec() - t0 > worst)
 			worst = sys->millisec() - t0;
-		# a picture's stream ends with its slice; another read would wait
-		t.assert(slices(buf[0:n]) == 1, sys->sprint("frame %d: its own picture, one slice (%d)", i, slices(buf[0:n])));
+		# a picture's stream ends with its slices; another read would wait
+		t.assert(pictures(buf[0:n]) == 1, sys->sprint("frame %d: its own picture, one (%d)", i, pictures(buf[0:n])));
 	}
 	t.log(sys->sprint("a frame written to its stream read: at most %d ms", worst));
 	# two frames written before a read: a read still gives one picture
@@ -377,17 +377,20 @@ testOneByOne(t: ref T)
 	sys->sleep(200);
 	for(i = 10; i < 12; i++){
 		n := sys->read(c.data, buf, len buf);
-		t.assert(n > 0 && slices(buf[0:n]) == 1, sys->sprint("with two queued, a read gives one picture (%d)", slices(buf[0:n])));
+		t.assert(n > 0 && pictures(buf[0:n]) == 1, sys->sprint("with two queued, a read gives one picture (%d)", pictures(buf[0:n])));
 	}
 }
 
-slices(b: array of byte): int
+# the pictures in a stream: slices whose first_mb_in_slice is 0 (its
+# ue(v) a single 1 bit).  A picture may be in several slices: Intel
+# Macs' software encoder makes two of each
+pictures(b: array of byte): int
 {
 	n := 0;
-	for(i := 0; i+3 < len b; i++)
+	for(i := 0; i+4 < len b; i++)
 		if(int b[i] == 0 && int b[i+1] == 0 && int b[i+2] == 1){
 			ty := int b[i+3] & 16r1F;
-			if(ty == 1 || ty == 5)
+			if((ty == 1 || ty == 5) && (int b[i+4] & 16r80))
 				n++;
 		}
 	return n;
@@ -414,7 +417,7 @@ testNoDrops(t: ref T)
 	}
 	cmd(c, "eof");
 	s := <-r;
-	t.asserteq(slices(s), 30, "a picture for each of 30 frames of noise at 200 kbit/s");
+	t.asserteq(pictures(s), 30, "a picture for each of 30 frames of noise at 200 kbit/s");
 }
 
 testDirs(t: ref T)

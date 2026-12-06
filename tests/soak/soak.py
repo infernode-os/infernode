@@ -1051,7 +1051,7 @@ class Run:
         return (m is not None and (not l or l.group(1) != '100')), ''
 
     VMSTRESS = re.compile(r'vmstress: (\d+)s starts (\d+) startfail (\d+) done (\d+) bursts (\d+) burstfail (\d+) '
-                          r'kills (\d+) killfail (\d+) traffic ok (\d+) bad (\d+)')
+                          r'kills (\d+) killfail (\d+) traffic ok (-?\d+) bad (-?\d+)')
 
     def h_vmstress(self):
         """vmstress's own minute report, from its held session: one must have
@@ -1071,7 +1071,12 @@ class Run:
         fails = {'startfail': r[2], 'burstfail': r[5], 'killfail': r[7], 'bad': r[9]}
         note = 'ok %d bad %d starts %d kills %d' % (r[8], r[9], r[1], r[6])
         if prev is not None:
-            if r[8] <= prev[8]:
+            # A vmstress built before its counts were big wraps them at
+            # 2^31 (a Pi 5 passed it in 19 h, 2026-12-02); read across
+            # the wrap, so a count that went negative is not traffic stopped.
+            if (r[8] - prev[8]) % 2**32 in range(1, 2**31):
+                pass
+            else:
                 return False, 'vmstress traffic stopped: %s' % note
             risen = [k for k, i in (('startfail', 2), ('burstfail', 5), ('killfail', 7), ('bad', 9)) if r[i] > prev[i]]
             if risen:

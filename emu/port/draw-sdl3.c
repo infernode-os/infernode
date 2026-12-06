@@ -1807,10 +1807,14 @@ handle_key_down(SDL_Event *event)
 	 * keyboard SDL knows of: Android reports none): what the key types
 	 * with its modifiers, from SDL's keymap.  With text input on they
 	 * come as SDL_EVENT_TEXT_INPUT, and are not taken here as well.
+	 * key_event false: a key event's keycode is the key's unmodified
+	 * one, so asked for as one (true) Shift was dropped -- a Galaxy's
+	 * keyboard typed "Gx4" as "gx4", and a password with a capital in
+	 * it could not be typed.
 	 */
 	if (key == 0 && sdl_window != NULL && !SDL_TextInputActive(sdl_window) &&
 	    (mods & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) == 0) {
-		SDL_Keycode k = SDL_GetKeyFromScancode(event->key.scancode, mods, true);
+		SDL_Keycode k = SDL_GetKeyFromScancode(event->key.scancode, mods, false);
 		if ((k & SDLK_SCANCODE_MASK) == 0 && k >= ' ' && k != 0x7F && k < 0x110000)
 			key = (int)k;
 	}

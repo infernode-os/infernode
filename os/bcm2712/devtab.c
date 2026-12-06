@@ -51,6 +51,7 @@ extern Dev srvdevtab;
 extern Dev ssldevtab;
 extern Dev archdevtab;
 extern Dev camdevtab;
+extern Dev audiodevtab;
 
 Dev*	devtab[] =
 {
@@ -80,5 +81,6 @@ Dev*	devtab[] =
 	&ssldevtab,		/* 'D' -- #D, SSL/TLS record layer; secstore's transport */
 	&archdevtab,		/* 'P' -- #P, the firmware's temperature and throttling flags (os/bcm/devarch.c) */
 	&camdevtab,		/* 'V' -- #V, the camera receiver */
+	&audiodevtab,		/* 'A' -- #A, #A1: HDMI0 and HDMI1 (../bcm/audiohdmi.c, audioout.c); a Pi 5 has no jack */
 	nil,
 };

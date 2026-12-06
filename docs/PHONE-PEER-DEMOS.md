@@ -103,9 +103,13 @@ Mac, in an InferNode `wm/wm` started with `CNSAMODE=1`:
 @{ mount -k key 'tcp!phone!17071' /mnt/video; wm/camera } &
 ```
 
-Seen: the phone's camera live in a window, 30 frames a second from
-either phone. Several phones and a board at once: one such line each,
-each in a name space of its own.
+Seen: the phone's camera live in a window. Raw frames (460 KB each at
+640x480) cross Wi-Fi at 3 to 3.5 a second from a Galaxy, whose Wi-Fi
+answers a ping in 65 to 130 ms; the camera makes 30. For 30 on the
+desktop the phone encodes H.264 and the desktop decodes it (vidcodec,
+codec(3); PHONE-PEER.md, "the Galaxy's camera as H.264"). Several
+phones and a board at once: one such line each, each in a name space
+of its own.
 
 ## 2. A board's camera and shell in the phone's windows
 

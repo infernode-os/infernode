@@ -177,8 +177,9 @@ once, each `wm/camera` in a name space of its own with its feed at
 	@{ mount -k $k 'tcp!iphone!17071' /mnt/video; wm/camera } &
 	@{ mount -k $k 'tcp!galaxy!17071' /mnt/video; wm/camera } &
 
-started as `wm/wm sh desk.sh`. All three live, the phones at 30 frames a
-second each. On the first launch the iPhone's window stayed black, with no
+started as `wm/wm sh desk.sh`. All three live; each phone's camera made
+30 frames a second, of which raw frames over Wi-Fi bring the Mac 3 to
+3.5 (measured below). On the first launch the iPhone's window stayed black, with no
 error, though its feed was streaming and a frame read from it whole was the
 camera's picture; launched again, it drew. Not yet explained.
 
@@ -689,6 +690,19 @@ recorded gesture, replayed with its recorded timing (iOS never says
 when the button is let go): a two-finger tap is button 2 now, held still
 it is button 2 held, so the middle button clicks (Xenith runs the word)
 but cannot hold a menu up. Two fingers on the screen do both.
+
+### 2026-12-06, the Galaxy exiting as it opened its camera
+
+Starting demo 1's export on the Galaxy, InferNode was gone a second
+after the camera opened: no crash record, Android's exit record
+`EXIT_SELF`, status 0. The app's Activity was being re-created for a
+configuration change its manifest did not declare (density, colour
+mode, touch screen, mcc/mnc and others), and SDL does not re-create an
+Activity under a running emulator: it calls `System.exit(0)`. `adb
+shell wm density` did the same every time. Every kind of change is now
+declared (#1363), and two density changes leave the app running with
+its Desktop drawn; the export started again was read from the Mac, 30
+frames whole.
 
 ## Sensors to confirm on each phone
 

@@ -828,7 +828,7 @@ its own `/net` the router's (the Mac's, through the router, the same).
 Seen: `getauthinfo /usr/inferno/keyring/demo` put the certificate
 under `/usr/inferno/keyring//usr/inferno/...` and failed: a keyname
 starting with `/`, which getauthinfo(8) says is the file, never was.
-Fixed in this branch; `twonode_auth_test.sh` enrols to a path.
+Fixed in #1387; `twonode_auth_test.sh` enrols to a path.
 
 ### 2026-12-06, dragging a window
 

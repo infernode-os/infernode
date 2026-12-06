@@ -260,10 +260,13 @@ init(ctxt: ref Draw->Context, argv: list of string)
 				# client never sees the press.
 				totop(hc);
 				setkbdfocus(hc);
-				buttons = p.buttons;
-				if(p.buttons & 4)
+				q := p;
+				if(p.buttons == 1)
+					q = heldstill(wmctxt.ptr, p);
+				buttons = q.buttons;
+				if(q.buttons & 4)
 					dragwin(wmctxt.ptr, hc, w, p.xy.sub(w.r.min), 0);
-				else
+				else if(q.buttons != 0)
 					sizewin(wmctxt.ptr, hc, w, Point(0, 0), p.xy, 0);
 				buttons = 0;
 				break;
@@ -780,7 +783,11 @@ totop(c: ref Client)
 
 sweep(ptr: chan of ref Pointer, r: Rect, offset: Point, borders: array of ref Image, move, show: int, min: Point): Rect
 {
-	while((p := <-ptr).buttons != 0){
+	# to where the button is let go, as dragwin: the motion before
+	# it may have been read already (heldstill)
+	p: ref Pointer;
+	do{
+		p = <-ptr;
 		xy := p.xy.sub(offset);
 		if(move&Minx)
 			r.min.x = xy.x;
@@ -790,8 +797,9 @@ sweep(ptr: chan of ref Pointer, r: Rect, offset: Point, borders: array of ref Im
 			r.max.x = xy.x;
 		if(move&Maxy)
 			r.max.y = xy.y;
-		showborders(borders, r, show);
-	}
+		if(p.buttons != 0)
+			showborders(borders, r, show);
+	}while(p.buttons != 0);
 	r = r.canon();
 	if(r.min.y < screen.image.r.min.y){
 		r.min.y = screen.image.r.min.y;
@@ -1210,6 +1218,25 @@ held3(ptr: chan of ref Pointer, p: ref Pointer): ref Pointer
 	while(p.buttons == 1)
 		p = <-ptr;
 	return p;
+}
+
+# A press of button 1 on a frame, followed while it stays where it was:
+# a finger held there becomes button 3 (draw-sdl3.c, touchgest(2)) and
+# moves the window; one that moves first, or a mouse's drag, reshapes it.
+# It reshaped either way, as the press was taken at once: on a phone a
+# window could not be moved by its frame.  Within Slop of the press is
+# where it was (a finger is not still); a tap is let go.
+Slop: con 16;
+heldstill(ptr: chan of ref Pointer, p: ref Pointer): ref Pointer
+{
+	q := p;
+	while(q.buttons == 1){
+		d := q.xy.sub(p.xy);
+		if(d.x*d.x + d.y*d.y > Slop*Slop)
+			break;
+		q = <-ptr;
+	}
+	return q;
 }
 
 # rio's sweep: the cross, then a button-3 drag sweeps out a rectangle.

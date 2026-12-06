@@ -65,6 +65,18 @@ show frame-move
 drag 1 448 250 498 250
 show frame-reshape
 
+# a finger held on the frame, as a phone gives it: button 1, then 3
+# where it was (draw-sdl3.c's long press), then the drag: it moves the
+# window (it reshaped, button 1 having been taken at once); and back
+ptr 300 151 1
+ptr 300 151 4
+drag 4 300 151 250 101
+show frame-held
+ptr 250 101 1
+ptr 250 101 4
+drag 4 250 101 300 151
+show frame-held-back
+
 # Move: the gunsight, then button 3 drags the window chosen
 menu 900 100 136
 drag 4 600 500 650 450

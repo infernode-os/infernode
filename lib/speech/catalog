@@ -1,0 +1,4 @@
+# What speechmodel(1) and the Speech panel of Settings can fetch into
+# /lib/speech/models: none is shipped.  name bytes sha256 url what
+ggml-tiny.en.bin 77704715 921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin English, smallest: quick, rougher (for a slow phone)
+ggml-base.en.bin 147964211 a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin English, the default: better, about a second on a mid-range phone

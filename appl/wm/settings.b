@@ -276,6 +276,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	actch = chan[16] of string;
 	tk->namechan(top, actch, "act");
 	netch = chan[8] of string;
+	speechch = chan[8] of string;
 
 	category = startcat;
 	buildui();
@@ -305,6 +306,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			handleaction(a);
 		r := <-netch =>
 			netresult(r);
+		r := <-speechch =>
+			speechresult(r);
 		<-themech =>
 			reloadcolors();
 		}
@@ -931,15 +934,34 @@ panelspeech()
 	if(hasline(tread(eng + "/ctl", Waitfile), "stt whisper")){
 		speechmodels = modelfiles();
 		cur := speechval(st, "model");
+		hdr("spmh", "Recognition model");
 		if(speechmodels == nil)
-			lbl("spm", "No model fetched (tools/speech-models.sh).");
+			lbl("spm", "None yet: nothing is heard until one is fetched.");
 		else
 			for(i := 0; i < len speechmodels; i++){
-				t := "Model " + speechmodels[i];
-				if(speechmodels[i] == cur)
-					t += " (in use)";
+				t := "Use " + speechmodels[i];
+				if(speechmodels[i] == cur || cur == "" && speechmodels[i] == "ggml-base.en.bin")
+					t = speechmodels[i] + " (in use)";
 				btn("spm" + string i, t, "spmodel " + string i);
 			}
+		# what can be fetched (speechmodel(1), /lib/speech/catalog): none
+		# is shipped
+		speechcat = speechcatalog();
+		for(i = 0; i < len speechcat; i++){
+			(name, mb, what) := speechcat[i];
+			have := 0;
+			for(j := 0; j < len speechmodels; j++)
+				if(speechmodels[j] == name)
+					have = 1;
+			if(have)
+				btn("spr" + string i, "Remove " + name + " (" + mb + " MB)", "spremove " + string i);
+			else
+				btn("spf" + string i, "Fetch " + name + " (" + mb + " MB): " + what, "spfetch " + string i);
+		}
+		if(speechfetching != nil)
+			lbl("spfp", "Fetching " + speechfetching + "...");
+		else
+			lbl("spfp", "");
 	}
 	if(speechval(st, "duplex") == "full")
 		btn("spd", "Listens while speaking: stop that", "spduplex");
@@ -1013,6 +1035,116 @@ speechset(k, v: string)
 }
 
 speechmodels: array of string;
+speechcat: array of (string, string, string);	# name, MB, what it is
+speechfetching: string;		# the model being fetched, nil if none
+speechch: chan of string;	# from the fetch: "progress text", or "done name\nerror"
+Speechprog: con "/tmp/speechmodel.progress";
+
+Cmdmod: module
+{
+	init: fn(ctxt: ref Draw->Context, args: list of string);
+};
+
+# the catalogue's lines: name bytes sha256 url what
+speechcatalog(): array of (string, string, string)
+{
+	(nil, lines) := sys->tokenize(tread("/lib/speech/catalog", Waitfile), "\n");
+	l: list of (string, string, string);
+	n := 0;
+	for(; lines != nil; lines = tl lines){
+		(k, f) := sys->tokenize(hd lines, " \t");
+		if(k < 4 || (hd f)[0] == '#')
+			continue;
+		what := "";
+		for(w := tl tl tl tl f; w != nil; w = tl w){
+			if(what != "")
+				what += " ";
+			what += hd w;
+		}
+		l = (hd f, string (big hd tl f / big (1024*1024)), what) :: l;
+		n++;
+	}
+	a := array[n] of (string, string, string);
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+speechfetch(i: int)
+{
+	if(i < 0 || i >= len speechcat)
+		return;
+	if(speechfetching != nil){
+		setpanellbl("spfp", "Still fetching " + speechfetching + ".");
+		return;
+	}
+	(name, nil, nil) := speechcat[i];
+	speechfetching = name;
+	setpanellbl("spfp", "Fetching " + name + "...");
+	spawn speechfetchproc(name);
+	spawn speechfetchtick(name);
+}
+
+speechfetchproc(name: string)
+{
+	err := "";
+	c := load Cmdmod "/dis/speechmodel.dis";
+	if(c == nil)
+		err = sys->sprint("cannot load speechmodel: %r");
+	else {
+		c->init(nil, "speechmodel" :: "-p" :: Speechprog :: name :: nil);
+	} exception e {
+	"*" =>
+		err = e;
+	}
+	speechch <-= "done " + name + "\n" + err;
+}
+
+speechfetchtick(name: string)
+{
+	while(speechfetching == name){
+		sys->sleep(1000);
+		(k, f) := sys->tokenize(tread(Speechprog, Waitfile), " \n");
+		if(k >= 3 && hd f == name && speechfetching == name)
+			speechch <-= sys->sprint("progress Fetching %s: %bd of %bd MB", name,
+				big hd tl f / big (1024*1024), big hd tl tl f / big (1024*1024));
+	}
+}
+
+# in the main loop's process: the only one that draws
+speechresult(r: string)
+{
+	if(len r > 9 && r[0:9] == "progress "){
+		if(category == CatSpeech && speechfetching != nil)
+			setpanellbl("spfp", r[9:]);
+		return;
+	}
+	(nil, l) := sys->tokenize(r, "\n");
+	err := "";
+	if(l != nil && tl l != nil)
+		err = hd tl l;
+	name := speechfetching;
+	speechfetching = nil;
+	if(category != CatSpeech)
+		return;
+	buildpanel(CatSpeech);
+	if(err != "")
+		setpanellbl("spfp", "Not fetched: " + err);
+	else
+		setpanellbl("spfp", name + " fetched and checked.");
+}
+
+speechremove(i: int)
+{
+	if(i < 0 || i >= len speechcat)
+		return;
+	(name, nil, nil) := speechcat[i];
+	if(sys->remove("/lib/speech/models/" + name) < 0){
+		setpanellbl("spfp", sys->sprint("%s: %r", name));
+		return;
+	}
+	buildpanel(CatSpeech);
+}
 
 # the models fetched for the engine's recogniser
 modelfiles(): array of string
@@ -1492,6 +1624,8 @@ handleaction(a: string)
 	"spduplex" =>	speechduplex();
 	"spagentmic" =>	speechagentmic();
 	"spmodel" =>	speechmodel(arg);
+	"spfetch" =>	speechfetch(arg);
+	"spremove" =>	speechremove(arg);
 	"spanswer" =>	speechanswer(arg);
 	"spwake" =>	speechwake(eget(".content.spwf.e"));
 	"spwakeoff" =>	speechwake("off");

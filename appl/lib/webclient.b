@@ -806,8 +806,8 @@ redirectheaders(hdrs: list of Header): list of Header
 		# only representation metadata rather than trying to enumerate secrets.
 		if(name != "accept" && name != "accept-encoding" &&
 		   name != "accept-language" && name != "content-type" &&
-		   name != "user-agent")
-			continue;
+		   name != "user-agent" && name != "range")
+			continue;	# (Range is which bytes, no secret: a download sent on to a CDN keeps it)
 		kept = h :: kept;
 	}
 	result: list of Header;

@@ -643,7 +643,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | | | |
-| 3 lock: session ended in | not ended (7 min watched) | 6.6 s; with InfernodeService (#1363) not ended, and it serves on | a mount of the Pi 4, watched from the Pi |
+| 3 lock: session ended in | not ended (7 min watched); suspended, serving nothing, unless its location is read (then it serves on) | 6.6 s; with InfernodeService (#1363) not ended, and it serves on | a mount of the Pi 4, watched from the Pi |
 | 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
 | 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
@@ -785,12 +785,23 @@ minutes, fresh position fixes from `#o` at 1 and 3 minutes (none before
 location was among the service's types: a background app gets no
 location), and its camera at 30 frames a second.
 
-iOS has no such service: it suspends an app within seconds of a lock,
-by Apple's documentation; its connections look alive (the kernel
-answers for them), and nothing behind them should run. Not yet measured
-here: an iPhone serving a file, locked, read from the Mac. The one exception that fits is location: an app
-delivering location in the background keeps running, which would keep
-demo 4 serving; the uplink and the camera need the iPhone unlocked.
+iOS has no such service: it suspends the app when the phone is locked.
+Measured on the iPhone, serving a file read from the Mac: locked, a call
+to it connects (the kernel answers) and then hangs, the mount giving up
+after 40 s, at 1 and 3 minutes alike. Unlocked, the app answers again;
+`listen` had exited, as the emulator took each call made during the lock
+(iOS hands them back with no address) for the listener's own error, and
+now goes on to the next (#1381).
+
+The one background mode that fits is location: updates begun while the
+app was in front go on while it is locked, and keep it running (#1381:
+`UIBackgroundModes` location, the bridge allowing background updates).
+With a Mac reading the iPhone's `#o` over the network, the locked iPhone
+gave a fix a second through 4.6 minutes, and a fresh call for a file
+every 30 s was answered each time. So a locked iPhone serves, everything
+and not only its position, while something reads its location (demo 4);
+iOS shows its location arrow meanwhile. With nothing reading it, it is
+suspended. The camera is not had in the background on iOS at all.
 
 ## Sensors to confirm on each phone
 

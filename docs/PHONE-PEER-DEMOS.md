@@ -202,6 +202,11 @@ The phone's location (`#o`, NMEA) exported; on the board gpsfs(4) reads
 it as a receiver, and timesync(8) sets a clock that has never been set
 (a board with no battery clock boots at 1970).
 
+The phone may be locked while the board reads it: a Galaxy keeps
+serving through its foreground service, an iPhone through iOS's
+location background mode, which keeps the app running while its
+location is read (PHONE-PEER.md, a phone locked).
+
 Phone:
 
 ```

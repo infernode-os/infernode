@@ -141,6 +141,22 @@ script's decision, not this program's.
 .BR connectable " on|off"
 Write_Scan_Enable, inquiry scan and page scan respectively.
 .TP
+.BI pagescan " interval window \fR[\fPstandard\fR|\fPinterlaced\fR]"
+How often the controller listens for pages, and for how long, in
+milliseconds (12 to 2560, the window no longer than the interval;
+Write_Page_Scan_Activity), and whether each window is doubled on the
+other train (Write_Page_Scan_Type; default standard). Kept across
+.B up
+and
+.BR reset ,
+and shown in
+.BR status .
+Unset, the controller's own (1280 and 11.25, standard) stand. On a
+radio that shares its antenna with Wi-Fi those lose pages to it: a
+Zero 2 W answered half of a host's pages, and every one of them with
+.BR "pagescan 640 24 interlaced" ,
+at a few per cent more of the radio's time.
+.TP
 .BI scan " seconds"
 How long the next inquiry runs, 1 to 61 (default 10).
 .TP

@@ -462,7 +462,7 @@ run_riscvvirt() {
     SRC="$ROOT/os/$PLAT"
     QEMUARGS="$RVVIRTARGS"
     BIOS=default
-    PORTSKIP="devaudio.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
+    PORTSKIP="devaudio.c devhci.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
     SHARED="$ROOT/os/virtio"
     SHAREDSKIP=""
     EXTRASRC=""
@@ -686,7 +686,7 @@ run_mpfs() {
     SRC="$ROOT/os/$PLAT"
     QEMUARGS="-M microchip-icicle-kit -smp 5 -m 2G -dtb $BUILD/mpfs-icicle.dtb"
     BIOS="$OPENSBI"
-    PORTSKIP="devaudio.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
+    PORTSKIP="devaudio.c devhci.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
     SHARED="$ROOT/os/virtio"
     SHAREDSKIP="virtio.c blkvirtio.c ethervirtio.c inputvirtio.c ramfb.c"
     EXTRASRC="$ROOT/os/bcm/sdmmc.c"

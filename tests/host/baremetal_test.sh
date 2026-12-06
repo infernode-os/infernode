@@ -1450,7 +1450,7 @@ QEMUARGS="$2"
 SHARED="$ROOT/os/bcm"
 SHAREDSKIP="rng200.c"		# the BCM2837 has the BCM2835's generator: os/bcm2837/random.c
 ARCHSKIP="gic.c clockgt.c"	# the BCM2837 has its own controller: os/bcm2837/intr.c, clock.c
-PORTSKIP="ethermii.c pci.c usbxhci.c usbxhcipci.c"	# a PHY library, a bus and what is on it: this board has none
+PORTSKIP="devhci.c ethermii.c pci.c usbxhci.c usbxhcipci.c"	# a PHY library, a bus and what is on it: this board has none
 SERIALARGS="-serial null -serial stdio"
 
 [[ -d "$SRC" ]] || { echo "ERROR: $SRC not found" >&2; exit 1; }
@@ -5056,7 +5056,7 @@ PLAT=virt
 SRC="$ROOT/os/$PLAT"
 QEMUARGS="$VIRTARGS"
 SERIALARGS="-serial stdio"
-PORTSKIP="devaudio.c ethermii.c"
+PORTSKIP="devaudio.c devhci.c ethermii.c"
 SHARED="$ROOT/os/virtio"
 SHAREDSKIP=""
 ARCHSKIP=""
@@ -6962,7 +6962,7 @@ SERIALARGS="-serial null -serial stdio"
 SHARED="$ROOT/os/bcm"
 SHAREDSKIP=""
 ARCHSKIP=""
-PORTSKIP=""
+PORTSKIP="devhci.c"	# the radio is #t's eia0 here until its #H entry (#1330)
 
 [[ -d "$SRC" ]] || { echo "ERROR: $SRC not found" >&2; exit 1; }
 platform_flags

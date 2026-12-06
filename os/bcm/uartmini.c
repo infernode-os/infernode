@@ -5,7 +5,7 @@
  * Plan 9 boots a Pi 3: the console on the mini-UART at GPIO 14/15 on
  * ALT5, so that the PL011 is free for the radio it is wired to (see
  * docs/BLUETOOTH.md). Two halves live here. The PhysUart is what #t
- * (os/port/devuart.c) drives, interrupt-fed, as /dev/eia1. The polled
+ * (os/port/devuart.c) drives, interrupt-fed, as /dev/eia0. The polled
  * routines at the bottom are the early console that uart.c wraps:
  * they run before there are interrupts, before the MMU, and inside
  * panic, and they never wait on anything but the FIFO.

@@ -126,11 +126,12 @@ same driver `#t` would use, and leaves `#t`'s table.
 The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`), with no power
 switch yet: cycling its BT_ON (GPIO 29) while the kernel runs leaves a
 controller that answers HCI_Reset and nothing after, so `power` reads
-`fixed` there until that is understood. The Zero 2 W, 3B+ and 4 move next, each with its own table entry.
-Until then osinit gives bt9p `/dev/hci0/data` where `#H` has it and
-`/dev/eia0` where it does not, so the boards can move one at a time.
-The rest of this document describes the `#t` arrangement those boards
-still have.
+`fixed` there until that is understood. The Zero 2 W, 3B+ and 4 have
+moved too (`os/bcm/uart.c`): their PL011 is `#H`'s `hci0` and has left
+`#t`, whose `eia0` is now the mini-UART, the console. None of them has
+a power switch in `#H` yet. osinit gives bt9p `/dev/hci0/data` where
+`#H` has it and `/dev/eia0` where it does not. The rest of this
+document describes the `#t` arrangement as it was before.
 
 ## Hardware facts (verified against the Raspberry Pi device tree)
 

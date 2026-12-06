@@ -1,13 +1,14 @@
 /*
- * The PL011 (UART0) as a PhysUart: /dev/eia0.
+ * The PL011 (UART0) as a PhysUart: the radio's, #H's hci0 (#1330;
+ * uart.c's hcitransports[]). It was #t's /dev/eia0 until then.
  *
  * On a Pi 3 this UART is the radio's: the CYW43455's Bluetooth core
  * takes HCI over it on GPIO 32/33 with CTS/RTS on 30/31 (the device
  * tree: uart0_gpio32, uart0_ctsrts_gpio30), not the header pins the
  * console used to borrow. The console is on the mini-UART now
- * (uartmini.c), and this driver exists so that a program -- bt9p,
- * docs/BLUETOOTH.md -- can open /dev/eia0, set the baud, turn on
- * hardware flow control with 'm1' and speak H4 to the controller.
+ * (uartmini.c), and this driver exists so that #H can give bt9p
+ * (docs/BLUETOOTH.md) whole HCI packets over it, at the rate it asks
+ * for, with hardware flow control on.
  *
  * Structure from 9front's sys/src/9/bcm/uartpl011.c (MIT); the
  * register code is the PL011 this tree drove polled as its console

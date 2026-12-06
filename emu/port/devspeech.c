@@ -65,6 +65,8 @@ enum {
 	Textq	= 64*1024,		/* a reader's records not yet read */
 	Namelen	= 64,
 	Hintlen		= 128,
+	Minctx		= 512,	/* the encoder's frames (20 ms each), at least */
+	Ctxmargin	= 64,	/* and beyond the utterance's own */
 };
 
 static
@@ -355,6 +357,24 @@ recognise(short *pcm, long n)
 	 */
 	if(hint[0] != 0)
 		p.initial_prompt = hint;
+	/*
+	 * whisper encodes thirty seconds whatever is said (1500 frames of
+	 * 20 ms); a command is two.  The encoder is given the utterance's
+	 * length and a margin, not less than Minctx (ten seconds): on a
+	 * phone that is most of the wait between the last word and the
+	 * words appearing.  With less than ten seconds (256, 384 frames)
+	 * whisper now and then said a command twice or ran on for seconds;
+	 * at 512 it heard as well as at 1500 and in a third of the time.
+	 */
+	{
+		int ctx;
+
+		ctx = n / 320 + Ctxmargin;
+		if(ctx < Minctx)
+			ctx = Minctx;
+		if(ctx < 1500)
+			p.audio_ctx = ctx;
+	}
 	if(whisper_full(sp.wctx, p, f, n) != 0){
 		free(f);
 		post("error the recogniser failed");

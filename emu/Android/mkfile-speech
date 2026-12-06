@@ -1,0 +1,14 @@
+# The speech engine built in (#W, devspeech.c) on Android.
+#
+# whisper.cpp (MIT): recognition, where build-whisper-android.sh has put
+# its static libraries (WHISPER_PREFIX, default
+# $HOME/sdks/whisper-android-arm64).  Without them #W says "stt none"
+# and the phone's speech(4) needs an engine from another machine.
+# It is C++: the NDK's static libc++ goes in with it.
+#
+# No synthesiser yet: flite is not built for Android ("tts none").
+
+WHISPER_PREFIX=$HOME/sdks/whisper-android-arm64
+
+SPEECHFLAGS=`if test -f $WHISPER_PREFIX/lib/libwhisper.a; then echo -DHAVE_WHISPER -I$WHISPER_PREFIX/include; fi`
+SPEECHLIBS=`if test -f $WHISPER_PREFIX/lib/libwhisper.a; then echo -L$WHISPER_PREFIX/lib -Wl,--start-group -lwhisper -lggml -lggml-cpu -lggml-base -Wl,--end-group -lc++_static -lc++abi -lm; fi`

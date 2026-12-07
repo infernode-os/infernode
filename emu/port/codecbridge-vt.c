@@ -421,14 +421,23 @@ decwrite(Sess *s, const unsigned char *p, int n, char *err, int errlen)
 {
 	const unsigned char *e, *u, *ue;
 	unsigned char *avcc;
-	size_t na, len;
+	size_t na, len, cap;
 	int t, newsets;
 	CMBlockBufferRef bb = NULL;
 	CMSampleBufferRef sb;
 	OSStatus st;
 
 	e = p + n;
-	avcc = malloc((size_t)n + 64);
+	/*
+	 * A unit after a three-byte start code (00 00 01) takes a
+	 * four-byte length here: one byte more than it had.  The most
+	 * units n bytes hold is n/4 (a start code and a byte each), so
+	 * n/3 more is room for any input; and each copy is checked
+	 * against it, should that ever not be so.  (n + 64 was
+	 * overrun by an access unit of one-byte slices.)
+	 */
+	cap = (size_t)n + (size_t)n/3 + 64;
+	avcc = malloc(cap);
 	if(avcc == NULL){
 		snprintf(err, errlen, "videotoolbox: no memory");
 		return -1;
@@ -451,6 +460,11 @@ decwrite(Sess *s, const unsigned char *p, int n, char *err, int errlen)
 				newsets = 1;
 			}
 		}else if(t >= 1 && t <= 5){
+			if(len > cap - na || cap - na - len < 4){
+				free(avcc);
+				snprintf(err, errlen, "videotoolbox: access unit does not fit its buffer");
+				return -1;
+			}
 			avcc[na] = len>>24;
 			avcc[na+1] = len>>16;
 			avcc[na+2] = len>>8;

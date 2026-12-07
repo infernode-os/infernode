@@ -77,8 +77,9 @@ Copy-Item "$ROOT\Nt\amd64\bin\mk.exe"    "$OutDir\Nt\amd64\bin\"
 # have them: the profile binds ~/.infernode\usr over /usr and mounts
 # services under /mnt, and makes neither mount point (without them /usr's
 # bind, factotum and speech9p fail). acme\ and xenith\ hold the editors'
-# own commands (xenith\dis: Agent, Chat and the rest), as in the release.
-foreach ($d in @("dis", "acme", "xenith", "lib", "fonts", "man", "doc", "icons", "module", "services", "locale", "n", "appl", "usr", "mnt")) {
+# own commands (xenith\dis: Agent, Chat and the rest), as in the release;
+# bridge\ the bridges the tree was built with (bridge(6)).
+foreach ($d in @("dis", "bridge", "acme", "xenith", "lib", "fonts", "man", "doc", "icons", "module", "services", "locale", "n", "appl", "usr", "mnt")) {
     if (Test-Path "$ROOT\$d") {
         Copy-Item -Recurse "$ROOT\$d" "$OutDir\$d"
     }

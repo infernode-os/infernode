@@ -47,6 +47,10 @@
 #
 
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+# the tree's bridges (bridge(6)), for the cards below that carry dis/:
+# beside it where the tree has them, as tools/mkpiimage.sh puts them
+CARDBRIDGE=
+[ -d "$ROOT/bridge" ] && CARDBRIDGE="/bridge=$ROOT/bridge"
 VERBOSE=0
 
 while getopts "v" opt; do
@@ -6272,7 +6276,8 @@ vrefute "modern: nothing panics"                   "panic:"
 #
 # The desktop, from a populated card.
 #
-# tools/mkcard.py writes what a Raspberry Pi's card holds -- dis/, lib/,
+# tools/mkcard.py writes what a Raspberry Pi's card holds -- dis/, the
+# tree's bridge/, lib/,
 # fonts/, icons/, a writable usr/, a rootpath saying "local" -- as a
 # FAT32 image, and the kernel takes its userspace from it through the
 # same rootpath policy, dossrv and boot-baremetal.sh the board uses.
@@ -6294,7 +6299,7 @@ printf 'local\n' > "$BUILD/rootpath"
 # /mnt/llm with no key.  With nothing configured llmsrv is not started on
 # any machine (it wants a key), here or hosted.
 printf 'backend=openai\nurl=http://10.0.2.2:9/v1\nmodel=test\n' > "$BUILD/llm"
-if python3 "$ROOT/tools/mkcard.py" "$VCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
+if python3 "$ROOT/tools/mkcard.py" "$VCARD" 192 /dis="$ROOT/dis" ${CARDBRIDGE:+"$CARDBRIDGE"} /lib="$ROOT/lib" \
         /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /lib/ndb/llm="$BUILD/llm" > "$BUILD/mkcard.txt" 2>&1; then
     pass "virt: mkcard builds a populated FAT32 card ($(sed 's/^mkcard: [^:]*: //' "$BUILD/mkcard.txt"))"
@@ -6502,7 +6507,7 @@ PYEOF
     LUSR="$BUILD/$PLAT-loginusr"
     rm -rf "$LUSR"; mkdir -p "$LUSR/inferno/secstore" "$LUSR/inferno/keyring" "$LUSR/inferno/lib" "$LUSR/inferno/tmp"
     LCARD="$BUILD/$PLAT-card-login.img"
-    if python3 "$ROOT/tools/mkcard.py" "$LCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
+    if python3 "$ROOT/tools/mkcard.py" "$LCARD" 192 /dis="$ROOT/dis" ${CARDBRIDGE:+"$CARDBRIDGE"} /lib="$ROOT/lib" \
             /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr="$LUSR" \
             /rootpath="$BUILD/rootpath" > "$BUILD/mkcard-login.txt" 2>&1; then
         rm -f "$VQMP"
@@ -6725,7 +6730,7 @@ PYEOF
     # its own card: the desktop's, with a vms file placing one program
     # at boot and naming one that is not there
     printf '# boot placement (#944)\n1 sleep 600\n3 nosuchprogram\n' > "$BUILD/vms"
-    python3 "$ROOT/tools/mkcard.py" "$BUILD/$PLAT-card-vm.img" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
+    python3 "$ROOT/tools/mkcard.py" "$BUILD/$PLAT-card-vm.img" 192 /dis="$ROOT/dis" ${CARDBRIDGE:+"$CARDBRIDGE"} /lib="$ROOT/lib" \
         /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /vms="$BUILD/vms" > "$BUILD/mkcard-vm.txt" 2>&1
     python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-card-vm.img" <<'PYEOF' > "$BUILD/$PLAT-vm.txt" 2>&1
@@ -7081,7 +7086,7 @@ pcheck "init reaches the shell"                     "init: starting the shell"
 PCARD="$BUILD/$PLAT-card.img"
 printf 'local\n' > "$BUILD/rootpath"
 : > "$BUILD/skiplogon"
-if python3 "$ROOT/tools/mkcard.py" "$PCARD" 256 /dis="$ROOT/dis" /lib="$ROOT/lib" \
+if python3 "$ROOT/tools/mkcard.py" "$PCARD" 256 /dis="$ROOT/dis" ${CARDBRIDGE:+"$CARDBRIDGE"} /lib="$ROOT/lib" \
         /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" > "$BUILD/$PLAT-mkcard.txt" 2>&1; then
     PQMP="$BUILD/$PLAT-qmp.sock"

@@ -103,6 +103,23 @@ and five signature schemes: see
 .IR tls (2).
 A strict image's TLS is CNSA's alone, and it does not reach public
 servers.
+.PP
+Whatever makes an image from a built tree copies
+.B bridge
+as it copies
+.BR dis ,
+if the tree has it: the release packages, the app bundles, the
+Android and iOS applications, the Docker image, a Raspberry Pi card
+.RB ( mkpiimage.sh )
+and a gefs root filled from one
+.RI ( gefs (4)'s
+.IR gefsroot ,
+which also removes the disk's
+.B bridge
+when its source has none).
+None of them chooses: to make a strict image, build or package a tree
+with no
+.BR bridge .
 The host's
 .B CNSAMODE
 (a board's
@@ -153,7 +170,3 @@ builds them
 .IR tls (2),
 .IR namespace (4),
 .IR osinit (8)
-.SH BUGS
-Release packages and card images are not yet built with
-.BR /bridge :
-until their recipes copy it, what they make is strict.

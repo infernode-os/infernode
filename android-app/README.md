@@ -48,7 +48,7 @@ build-android-apk.sh
     1. build-android-ndk-arm64.sh                  # cross-build libs + emu
     2. relink emu/Android/o.emu as libemu.so       # libemu.so target in emu/Android/mkfile-g
     3. cp libemu.so → android-app/app/src/main/jniLibs/arm64-v8a/
-    4. cp -r dis/  → android-app/app/src/main/assets/inferno-root/dis/
+    4. cp -r dis/  → android-app/app/src/main/assets/inferno-root/dis/   # and bridge/ beside it, if built
     5. ./gradlew assembleDebug                     # Gradle does the rest
 ```
 

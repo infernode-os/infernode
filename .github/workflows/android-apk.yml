@@ -187,6 +187,16 @@ jobs:
         DIS_COUNT=$(find "$ASSETS/dis" -name '*.dis' | wc -l)
         echo "dis/ files staged: $DIS_COUNT"
         test "$DIS_COUNT" -gt 100 || { echo "::error::suspiciously few .dis files"; exit 1; }
+        # bridge/ (bridge(6)) goes beside dis/ where the tree has it: an
+        # APK without it speaks TLS to no public server
+        if [ -d bridge ]; then
+          WANT=$(find bridge -name '*.dis' | wc -l)
+          GOT=$(find "$ASSETS/bridge" -name '*.dis' 2>/dev/null | wc -l)
+          echo "bridge/ files staged: $GOT of $WANT"
+          test "$GOT" -eq "$WANT" || { echo "::error::$ASSETS/bridge is not the tree's bridge/"; exit 1; }
+        elif [ -e "$ASSETS/bridge" ]; then
+          echo "::error::$ASSETS/bridge staged from a tree with no bridge/"; exit 1
+        fi
 
     # ─────────────────────────────────────────────
     # Gradle assemble — produces app-debug.apk.

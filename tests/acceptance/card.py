@@ -3,7 +3,7 @@
 Card acceptance: what is on the board's card is what the build produced.
 
 The kernel carries a shell and a few utilities; everything else the
-system runs is loaded from the card's dis, lib, fonts and icons trees.
+system runs is loaded from the card's dis, bridge, lib, fonts and icons trees.
 Nothing else checks those. A module that is missing, stale, or present
 under the wrong name fails only when something asks for it, which for
 most modules is never during a battery or a soak -- seventeen were
@@ -66,7 +66,7 @@ def card_sums(b, tree):
 def main():
     ap = args(__doc__.split("\n")[1])
     ap.add_argument("--root", default=os.environ.get("ROOT", os.getcwd()), help="the built tree the card should match")
-    ap.add_argument("--trees", default="dis,lib,fonts,icons")
+    ap.add_argument("--trees", default="dis,bridge,lib,fonts,icons")
     ap.add_argument("--fix", action="store_true", help="print the board commands that would repair the card")
     a = ap.parse_args()
     b = Board(a.board, token_file=a.token, serial_log=a.serial_log)

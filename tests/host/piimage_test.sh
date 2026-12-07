@@ -8,7 +8,9 @@
 #	firmware, config.txt and tryboot files and none of the others',
 #	and the files are the tree's;
 #	the kernel is on it as infernode8.img, byte for byte;
-#	dis/ is the built tree's; lib/, fonts/ and icons/ hold what git
+#	dis/ is the built tree's, and bridge/ beside it (bridge/cnsa1 and
+#	bridge/web, with their dis/lib/crypt pieces) where the tree has
+#	it, absent where it has not; lib/, fonts/ and icons/ hold what git
 #	tracks and nothing else (an untracked file in lib/ stays off);
 #	tools/piromcheck.py, reading the card as the boot ROM and firmware
 #	do, finds what they need: the boot files by their own short names
@@ -245,6 +247,26 @@ for board in rpi3bplus rpizero2w rpi4b rpi5; do
 	ndis=$(find dis -type f | wc -l | tr -d ' ')
 	ncard=$(grep -c '^/dis/.* [0-9]* ' "$L")
 	[ "$ndis" = "$ncard" ] && pass "$board: every file of dis/ ($ndis)" || failed "$board: dis/ has $ndis files and the card $ncard"
+	# the tree's bridges (bridge(6)) beside dis/: a card without them is
+	# strict, its TLS reaching no public server
+	if [ -d bridge ]; then
+		ok=1
+		for f in bridge/cnsa1/dis/lib/crypt/group/secp384r1.dis \
+			bridge/cnsa1/dis/lib/crypt/suite/ecdhe-ecdsa-aes-256-gcm-sha384.dis \
+			bridge/web/dis/lib/crypt/group/x25519.dis \
+			bridge/web/dis/lib/crypt/sig/rsa-pss-sha256.dis \
+			bridge/web/dis/lib/crypt/suite/chacha20-poly1305-sha256.dis; do
+			has "$L" "/$f" "$f" || ok=0
+		done
+		[ $ok = 1 ] && pass "$board: bridge/cnsa1 and bridge/web, with their dis/lib/crypt pieces, are the tree's" \
+			|| failed "$board: bridge/cnsa1 or bridge/web"
+		nbr=$(find bridge -type f | wc -l | tr -d ' ')
+		ncard=$(grep -c '^/bridge/.* [0-9]* ' "$L")
+		[ "$nbr" = "$ncard" ] && pass "$board: every file of bridge/ ($nbr)" || failed "$board: bridge/ has $nbr files and the card $ncard"
+	else
+		grep -q '^/bridge\(/\| \|$\)' "$L" && failed "$board: the tree has no bridge/ and the card has one" \
+			|| pass "$board: no bridge/ in the tree, none on the card"
+	fi
 	ngit=$(git ls-files -- lib fonts icons | wc -l | tr -d ' ')
 	ncard=$(grep -c '^/\(lib\|fonts\|icons\)/.* [0-9]* ' "$L")
 	[ "$ngit" = "$ncard" ] && pass "$board: lib/, fonts/ and icons/ are git's $ngit files, no more" \

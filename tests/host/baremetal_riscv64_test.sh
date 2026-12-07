@@ -437,13 +437,16 @@ PYEOF
 
 #
 # A card with the userspace on it, as a board's card is: tools/mkcard.py
-# writes dis/, lib/, fonts/ and a writable usr/ into a FAT32 partition,
+# writes dis/, the tree's bridge/ (bridge(6)) where it has one, lib/,
+# fonts/ and a writable usr/ into a FAT32 partition,
 # and rootpath "local" tells osinit to grow /dis and /lib from it. 256MB,
 # a power of two, because QEMU's SD model will not present anything else.
 #
 make_card() {
     printf 'local\n' > "$BUILD/rootpath"
-    python3 "$ROOT/tools/mkcard.py" "$1" 256 /dis="$ROOT/dis" /lib="$ROOT/lib" \
+    CARDBRIDGE=
+    [ -d "$ROOT/bridge" ] && CARDBRIDGE="/bridge=$ROOT/bridge"
+    python3 "$ROOT/tools/mkcard.py" "$1" 256 /dis="$ROOT/dis" ${CARDBRIDGE:+"$CARDBRIDGE"} /lib="$ROOT/lib" \
         /fonts="$ROOT/fonts" /usr= /rootpath="$BUILD/rootpath" > "$BUILD/mkcard.txt" 2>&1
 }
 

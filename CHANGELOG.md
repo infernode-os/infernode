@@ -30,9 +30,11 @@ All notable changes to InferNode are documented in this file.
     it no longer does: build or install an image without `bridge/`.
     `security-check` now reports TLS by what is bound (`CRYPTO-TLS`),
     apart from the mode.
-  - Release packages and Raspberry Pi card images are not yet built with
-    `bridge/`, so until they are, what they install is strict. A tree
-    built from source (`mk install` in `appl`) has both bridges.
+  - Release packages, the app bundles, the Android and iOS apps, the
+    Docker image, Raspberry Pi card images and a gefs root filled by
+    `disk/gefsroot` carry the `bridge/` of the tree they are made from,
+    beside `dis/`: both bridges for a tree built from source (`mk
+    install` in `appl`), none (a strict image) for a tree without it.
   - The error of a refused handshake no longer ends `(CNSA mode: only
     CNSA's TLS is offered and accepted)`: the peer had no group, suite
     or scheme in common, and the error says which. An `insecure` client

@@ -76,7 +76,7 @@ Get-ChildItem "$ROOT\emu\Nt\*.dll" | Where-Object { $_.Name -ne "SDL3.dll" } |
 
 # --- Copy Inferno root filesystem ---
 
-$rootDirs = @("dis", "lib", "fonts", "man", "doc", "icons", "module", "services", "locale", "n", "appl")
+$rootDirs = @("dis", "bridge", "lib", "fonts", "man", "doc", "icons", "module", "services", "locale", "n", "appl")
 foreach ($d in $rootDirs) {
     $src = "$ROOT\$d"
     if (Test-Path $src) {

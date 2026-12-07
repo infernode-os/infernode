@@ -8,11 +8,14 @@ WORKDIR /src
 COPY . .
 
 ARG TARGETARCH
+# bridge/ (bridge(6)) is copied below as dis/ is; a tree built with no
+# bridge has none, and COPY refuses a source that is not there, so it is
+# made, empty: an image with no bridges.
 RUN if [ "$TARGETARCH" = "arm64" ]; then \
       chmod +x build-linux-arm64.sh && ./build-linux-arm64.sh headless; \
     else \
       chmod +x build-linux-amd64.sh && ./build-linux-amd64.sh headless; \
-    fi
+    fi && mkdir -p bridge
 
 # --- Runtime image ---
 FROM ubuntu:24.04
@@ -27,6 +30,7 @@ WORKDIR /inferno
 COPY --from=builder /src/emu/Linux/o.emu /inferno/emu
 # Runtime tree
 COPY --from=builder /src/dis /inferno/dis
+COPY --from=builder /src/bridge /inferno/bridge
 COPY --from=builder /src/lib /inferno/lib
 COPY --from=builder /src/fonts /inferno/fonts
 COPY --from=builder /src/module /inferno/module

@@ -180,7 +180,7 @@ jobs:
         "$ROOT/tools/verify-dis-build.sh"
 
         # Shared runtime tree
-        for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+        for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
           [ -d "$d" ] && cp -a "$d" "$STAGE/"
         done
         # the tree's usr/inferno/keyring/default is a test key: out, and the
@@ -481,7 +481,7 @@ jobs:
         "$ROOT/tools/verify-dis-build.sh"
 
         # Runtime tree into resources/
-        for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+        for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
           [ -d "$d" ] && cp -a "$d" "$STAGE/resources/"
         done
         # the tree's usr/inferno/keyring/default is a test key: out, and the
@@ -707,7 +707,7 @@ jobs:
         "$ROOT/tools/verify-dis-build.sh"
 
         # Shared runtime tree
-        for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+        for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
           [ -d "$d" ] && cp -a "$d" "$STAGE/"
         done
         # the tree's usr/inferno/keyring/default is a test key: out, and the
@@ -1006,7 +1006,7 @@ jobs:
         "$ROOT/tools/verify-dis-build.sh"
 
         # Runtime tree into resources/
-        for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+        for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
           [ -d "$d" ] && cp -a "$d" "$STAGE/resources/"
         done
         # the tree's usr/inferno/keyring/default is a test key: out, and the
@@ -1254,7 +1254,7 @@ jobs:
         "$ROOT/tools/verify-dis-build.sh"
 
         # Runtime tree goes in Contents/Resources/
-        for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+        for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
           [ -d "$d" ] && cp -a "$d" "$RESOURCES/"
         done
         # the tree's usr/inferno/keyring/default is a test key: out, and the
@@ -1557,7 +1557,7 @@ jobs:
         "$ROOT/tools/verify-dis-build.sh"
 
         # Shared runtime tree
-        for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+        for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
           [ -d "$d" ] && cp -a "$d" "$STAGE/"
         done
         # the tree's usr/inferno/keyring/default is a test key: out, and the
@@ -1809,7 +1809,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$Stage\Nt\amd64\bin" | Out-Null
           Copy-Item "Nt\amd64\bin\limbo.exe" "$Stage\Nt\amd64\bin\"
           Copy-Item "Nt\amd64\bin\mk.exe"    "$Stage\Nt\amd64\bin\"
-          foreach ($d in @("dis", "acme", "xenith", "lib", "fonts", "module", "services", "locale", "usr", "mnt")) {
+          foreach ($d in @("dis", "bridge", "acme", "xenith", "lib", "fonts", "module", "services", "locale", "usr", "mnt")) {
             if (Test-Path $d) { Copy-Item -Recurse $d "$Stage\$d" }
           }
           # The tree's usr/inferno/keyring/default is a test key: every file
@@ -2091,10 +2091,13 @@ jobs:
         VERSION="${{ steps.version.outputs.version }}"
 
         # CI guard: refuse to ship testing-only harness files. See CLAUDE.md
-        # ring-fence rule. Here the stage is what the images are made of.
-        if find dis lib fonts icons os/bcm/card os/bcm2837/card os/bcm2711/card os/bcm2712/card \( -name 'serve-agent*' -o -path '*agent-harness*' \) -print -quit | grep -q .; then
+        # ring-fence rule. Here the stage is what the images are made of
+        # (bridge/ where the tree has it, as mkpiimage.sh takes it).
+        carried="dis lib fonts icons os/bcm/card os/bcm2837/card os/bcm2711/card os/bcm2712/card"
+        [ -d bridge ] && carried="bridge $carried"
+        if find $carried \( -name 'serve-agent*' -o -path '*agent-harness*' \) -print -quit | grep -q .; then
           echo "FATAL: testing-only harness files found in what a card carries:" >&2
-          find dis lib fonts icons os/bcm/card os/bcm2837/card os/bcm2711/card os/bcm2712/card \( -name 'serve-agent*' -o -path '*agent-harness*' \) >&2
+          find $carried \( -name 'serve-agent*' -o -path '*agent-harness*' \) >&2
           exit 1
         fi
 

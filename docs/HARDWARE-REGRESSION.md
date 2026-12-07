@@ -49,6 +49,8 @@ and a board.
 
 ## Before a release: the bench pass
 
+One step of [RELEASING.md](RELEASING.md).
+
 Run this on every board the release supports, using the release's own
 card image (from `tools/mkpiimage.sh`, which is what users flash), with
 a serial capture running. A panic or fault on serial fails the board,

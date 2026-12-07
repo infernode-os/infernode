@@ -4,6 +4,42 @@ All notable changes to InferNode are documented in this file.
 
 ## [Unreleased]
 
+### Highlights
+
+- **9front's graphical programs through `rcpu`**, drawing here in a
+  window of their own, with the draw device's affine warp and scopes.
+- **The Bluetooth controller as a device** (`#H/hci0`), and **HDMI
+  audio on the Raspberry Pis**; the Pi 5's Bluetooth UART, power and
+  scheduler fixed on the bench and held in CI.
+- **Debugging Limbo programs through files**, on this machine or a
+  board (debugfs(4), `svc/debug`).
+- **Phones:** the login screen, keys kept across updates, unlock by
+  face or fingerprint, the compass, barometer, motion and camera as
+  devices, a second network (`#I1`), and the hardware video codec.
+- **The agent's services:** Slack, OAuth sign-in for mail, calendar
+  and mail.
+- **CNSA 2.0 as one switch for the machine, TLS included.**
+- **Testing:** every host test runs in CI or says why not, and a bench
+  checklist for each board (`docs/HARDWARE-REGRESSION.md`).
+
+### Upgrading
+
+- **CNSA mode now covers TLS and takes no exceptions.** A machine with
+  `CNSAMODE` set (a board's `cnsamode` file) reaches no TLS server that
+  does not speak CNSA's TLS, a model's public API included. Run such an
+  agent's model on a machine outside the mode and reach it over 9P.
+- **The phone apps run in CNSA mode**, so the same holds for a phone:
+  its agent reaches a model through another machine
+  (`docs/PHONE-PEER.md`).
+- **TLS 1.2's RSA key exchange is no longer offered by default.** A
+  program that must reach a server with nothing else names the suite.
+- **TLS groups are modules in `/dis/lib/crypt/group`:** a name space
+  without that directory offers no key exchange.
+- **The board's GPIO, I2C, camera and fan files are 0666:** what a
+  program may touch is what its name space holds, not their mode.
+- **claude-gate and codex-gate refuse a non-loopback address** unless
+  `*_GATE_ALLOW_REMOTE=1`.
+
 ### Security
 
 - **CNSA mode's TLS takes no exceptions.** A machine in CNSA mode

@@ -97,12 +97,14 @@ testStreamSize(t: ref T)
 testBindFlag(t: ref T)
 {
 	sys->pctl(Sys->FORKNS, nil);
-	t.asserteq(sys->bind("/dis", "/n", int 16r80000001), -1, "bind with bit 31 set in its flag is refused");
-	t.asserteq(sys->bind("/dis", "/n", 16r100), -1, "and with a bit no flag has");
-	t.asserteq(sys->bind("/dis", "/n", 16r20), -1, "and another");
-	t.assert(sys->bind("/dis", "/n", Sys->MREPL) >= 0, sys->sprint("a plain bind works: %r"));
+	# /tests, not /dis: where the root carries bridges (bridge(6))
+	# /dis is a union, and a union is not bound with MCREATE
+	t.asserteq(sys->bind("/tests", "/n", int 16r80000001), -1, "bind with bit 31 set in its flag is refused");
+	t.asserteq(sys->bind("/tests", "/n", 16r100), -1, "and with a bit no flag has");
+	t.asserteq(sys->bind("/tests", "/n", 16r20), -1, "and another");
+	t.assert(sys->bind("/tests", "/n", Sys->MREPL) >= 0, sys->sprint("a plain bind works: %r"));
 	sys->unmount(nil, "/n");
-	t.assert(sys->bind("/dis", "/n", Sys->MAFTER|Sys->MCREATE) >= 0, sys->sprint("and one with flags there are: %r"));
+	t.assert(sys->bind("/tests", "/n", Sys->MAFTER|Sys->MCREATE) >= 0, sys->sprint("and one with flags there are: %r"));
 	sys->unmount(nil, "/n");
 }
 

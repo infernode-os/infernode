@@ -1266,11 +1266,11 @@ releasetaskcreate(locked: int)
 # narrowed later by restrictns(), but the private #e device otherwise names
 # the inherited group directly.  Preserve only the session pointer that the
 # plan and todo tools consume through the canonical /env path, and the
-# machine's CNSA policy (tls(2)): a worker's fetches are the node's, held
-# to the node's TLS.  (The mode itself does not depend on it: tls(2) asks
-# the machine's switch, Keyring->cnsamode, too.  /env/cnsatls is the
-# environment's alone; the servers the user has allowed are factotum's.)
-KEPTENV := array[] of {"VELTRO_SESSION", "cnsamode", "cnsatls"};
+# machine's CNSA mode for the native protocols (login, the 9P handshake),
+# which read it there.  A worker's TLS is not the environment's: it is
+# what /dis/lib/crypt holds in the worker's name space, the node's core
+# and bridges (bridge(6)), which restrictns leaves as they were.
+KEPTENV := array[] of {"VELTRO_SESSION", "cnsamode"};
 
 isolateenv(): string
 {

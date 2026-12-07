@@ -6,37 +6,48 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
-- **CNSA mode's TLS takes no exceptions.** A machine in CNSA mode
-  offers and accepts CNSA's TLS (SecP384r1MLKEM1024, TLS 1.3,
-  `TLS_AES_256_GCM_SHA384`, CNSA's certificate algorithms) and nothing
-  else, for every server. One that does not speak it is refused, and
-  the error ends `(CNSA mode: only CNSA's TLS is offered and accepted)`.
-  There is no list of servers to reach outside the mode and no question
-  to the user. A machine that must reach a public API (a model's, a mail
-  server's) is not run in the mode, or reaches it through an InferNode
-  machine that is not. In the mode an `insecure` client config holds
-  the server's CertificateVerify to the mode's key and scheme, as the
-  documentation said it did. See `tls(2)`.
-- **CNSA mode is one policy, TLS included.** `CNSAMODE` (a board's
-  `cnsamode` card file) made the native authentication CNSA 2.0's and
-  left TLS classical: a CNSA node spoke X25519 to any server, other
-  InferNodes included, unless `CNSATLS` was set as well, and the TLS
-  server was outside the mode altogether. TLS now follows the same
-  switch, read from the machine (`Keyring->cnsamode`, which holds after
-  `NEWENV` and which no program can turn off) as well as from
-  `/env/cnsamode` and `/env/cnsatls`. In the mode client and server
-  speak SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone,
-  and certificates are held to CNSA's algorithms (P-384 or RSA-3072+,
-  SHA-384/512; `X509->Usage_CNSA`). **A CNSA node no longer reaches a public
-  TLS server**: the model's API and anything else that is not CNSA's is
-  refused, so an agent whose backend is one stops working in CNSA mode.
-  See `tls(2)` and CNSA-2.0.md §3.9 (G10–G12).
+- **TLS has no mode: a machine speaks what its image carries.**
+  `CNSAMODE` (a board's `cnsamode` card file) no longer decides what TLS
+  speaks, and `CNSATLS` (`/env/cnsatls`) is gone. TLS's key-exchange
+  groups, signature schemes and cipher suites are files. CNSA's are in
+  `/dis` on every machine: SecP384r1MLKEM1024,
+  `TLS_AES_256_GCM_SHA384`, and signatures by P-384 or RSA of 3072 bits
+  or more with SHA-384 or SHA-512. Everything else is in a *bridge*, a
+  tree beside `/dis` that boot unions over it if the image has it:
+  `/bridge/cnsa1` (CNSA 1.0, RFC 9151: P-384, TLS 1.2's ECDHE suites
+  with AES-256) and `/bridge/web` (the public Internet's TLS: X25519
+  and its hybrid, P-256, AES-128, ChaCha20, RSA-2048 and SHA-256
+  signatures). There is no list of bridges and no switch. See
+  `bridge(6)` and `tls(2)`.
+  - **A machine's TLS is CNSA's alone when its image carries no
+    bridge.** It then offers and accepts SecP384r1MLKEM1024, TLS 1.3 and
+    `TLS_AES_256_GCM_SHA384`, client and server, takes no exceptions,
+    and does not reach a public TLS server (a model's API, a mail
+    server's): reach those through an InferNode machine that carries
+    `web`.
+  - **A machine in CNSA mode that carries `web` speaks the web's TLS.**
+    If you relied on `CNSAMODE=1` (or `CNSATLS=1`) to hold TLS to CNSA,
+    it no longer does: build or install an image without `bridge/`.
+    `security-check` now reports TLS by what is bound (`CRYPTO-TLS`),
+    apart from the mode.
+  - Release packages, the app bundles, the Android and iOS apps, the
+    Docker image, Raspberry Pi card images and a gefs root filled by
+    `disk/gefsroot` carry the `bridge/` of the tree they are made from,
+    beside `dis/`: both bridges for a tree built from source (`mk
+    install` in `appl`), none (a strict image) for a tree without it.
+  - The error of a refused handshake no longer ends `(CNSA mode: only
+    CNSA's TLS is offered and accepted)`: the peer had no group, suite
+    or scheme in common, and the error says which. An `insecure` client
+    config checks no signature, on any machine; a strict client used to
+    hold the server's key to CNSA's all the same.
+  - For programs: `X509->Usage_CNSA`, `Tlssig->CNSA` and
+    `Tlssuite->CNSA` are removed, with `TLS->State.cnsa`. An X.509 path
+    is checked by the signature schemes that are bound.
 - **The TLS server has the CNSA hybrid and P-384.** `tls->server` (and
   httpd(8)'s `-c -k`) offers SecP384r1MLKEM1024 first, takes ECDSA
   P-384 keys and signs with them (`Keyring->p384_ecdsa_sign`, RFC 6979
-  hedged, constant time), and in CNSA mode serves the mode's alone; a
-  P-256 key in the mode does not start. A CNSA client could not reach an
-  InferNode server before.
+  hedged, constant time). On a machine with no bridge it serves the
+  CNSA hybrid and AES-256 alone, and does not start with a P-256 key.
 - **Safer TLS defaults.** The client offers SecP384r1MLKEM1024 first,
   with its share, then X25519MLKEM768 and X25519, so two InferNode
   machines agree on CNSA 2.0's key exchange with no setting (the

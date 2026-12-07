@@ -1,0 +1,172 @@
+.TH BRIDGE 6
+.SH NAME
+bridge \- a tree beside /dis that boot unions over it if the image carries it
+.SH SYNOPSIS
+.EX
+/bridge/\f2name\fP/dis/...
+.EE
+.SH DESCRIPTION
+.B /dis
+holds the core: what every machine has.
+A
+.I bridge
+is a tree of the same shape beside it,
+.BI /bridge/ name /dis\f1,
+holding modules that not every machine should have: the pieces that let
+it speak to something outside the core's rules.
+At boot each bridge the image carries is unioned after
+.BR /dis ,
+and after each directory of
+.B /dis
+that the bridge has too, so that
+.B /bridge/web/dis/lib/crypt/group/x25519.dis
+is found as
+.BR /dis/lib/crypt/group/x25519.dis .
+The core's file wins where both have a name.
+.B /dis
+is then a union: nothing can be made in it from inside Inferno
+(``mounted directory forbids creation''; build with
+.B mk
+on the host), and the kernel does not bind it elsewhere with leave to
+create
+.RB ( "bind -c /dis"
+.IR x :
+``inconsistent mount'').
+.PP
+A machine has a bridge by carrying it.
+There is no list of bridges, no switch that enables one and no check
+that refuses one: an image built without
+.B /bridge/web
+has no
+.BR web ,
+and its programs find in
+.B /dis
+what is left.
+An image that carries no bridge at all is a
+.I strict
+one.
+Nothing is said at boot of a bridge that is not there.
+.PP
+The hosted emulator's first module,
+.BR emuinit ,
+does the union for the root it was started on, before it runs the
+command.
+The native kernel's
+.IR osinit (8)
+does it for each root source as it grows
+.B /dis
+from it
+.RB ( bridge/*/dis
+on the card, beside
+.BR dis ).
+Both use
+.IR rootunion (2).
+.PP
+A name space made later keeps what it was given: a bind of
+.B /dis/lib
+carries its unions with it, so an agent confined by Veltro has the
+node's bridges and no means to add one.
+To give a program less, unmount a bridge's directories in a name
+space of its own
+.RI ( bind (1)).
+A name space begun again
+.RB ( NEWNS ,
+.IR sys-pctl (2))
+has no binds at all, a bridge's among them.
+.SS The bridges
+.TP
+.B cnsa1
+CNSA 1.0 (RFC 9151) for
+.IR tls (2):
+the group
+.B secp384r1
+and TLS 1.2's
+.B ecdhe-ecdsa-aes-256-gcm-sha384
+and
+.BR ecdhe-rsa-aes-256-gcm-sha384 .
+.TP
+.B web
+The public Internet's TLS: the groups
+.BR x25519mlkem768 ,
+.B x25519
+and
+.BR secp256r1 ;
+the AES-128 and ChaCha20 suites and TLS 1.2's two with RSA key
+exchange; the signature schemes with P-256, with SHA-256, and with
+RSA keys of 2048 bits.
+.PP
+The core's TLS is the group
+.BR secp384r1mlkem1024 ,
+the suite
+.B aes-256-gcm-sha384
+and five signature schemes: see
+.IR tls (2).
+A strict image's TLS is CNSA's alone, and it does not reach public
+servers.
+.PP
+Whatever makes an image from a built tree copies
+.B bridge
+as it copies
+.BR dis ,
+if the tree has it: the release packages, the app bundles, the
+Android and iOS applications, the Docker image, a Raspberry Pi card
+.RB ( mkpiimage.sh )
+and a gefs root filled from one
+.RI ( gefs (4)'s
+.IR gefsroot ,
+which also removes the disk's
+.B bridge
+when its source has none).
+None of them chooses: to make a strict image, build or package a tree
+with no
+.BR bridge .
+The host's
+.B CNSAMODE
+(a board's
+.B cnsamode
+file) does not decide what TLS speaks; it is the mode of the native
+protocols
+.RI ( login (6)).
+.SH EXAMPLES
+What this name space has from bridges, and what TLS is made of:
+.IP
+.EX
+ns | grep bridge
+ls /dis/lib/crypt/group
+.EE
+.PP
+A shell with the core alone, on a machine that has bridges:
+.IP
+.EX
+pctl forkns
+for d in group sig suite {
+	unmount /bridge/web/dis/lib/crypt/$d /dis/lib/crypt/$d
+	unmount /bridge/cnsa1/dis/lib/crypt/$d /dis/lib/crypt/$d
+}
+.EE
+.SH FILES
+.TF /bridge/name/dis
+.TP
+.BI /bridge/ name /dis
+a bridge's modules, laid out as
+.B /dis
+is
+.TP
+.B /appl/bridge
+their source;
+.B "mk install"
+in
+.B /appl
+builds them
+.SH SOURCE
+.B /appl/lib/rootunion.b
+.br
+.B /appl/cmd/emuinit.b
+.br
+.B /os/init/osinit.b
+.SH SEE ALSO
+.IR bind (1),
+.IR rootunion (2),
+.IR tls (2),
+.IR namespace (4),
+.IR osinit (8)

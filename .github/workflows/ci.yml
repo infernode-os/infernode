@@ -321,15 +321,16 @@ jobs:
         chmod +x tests/host/release_scrub_test.sh
         ROOT=. bash tests/host/release_scrub_test.sh
 
-    - name: Check CNSA mode is one policy for TLS
+    - name: Check a machine's TLS is what is bound
       run: |
-        # httpd(8) and the TLS client in two emulators, in and out of CNSA
-        # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
-        # default ones on it with no setting, a P-256 server refused
-        # with an error naming the mode, the machine's switch held
-        # after NEWENV.  CNSAMODE once left TLS classical.
-        chmod +x tests/host/tls_cnsa_policy_test.sh
-        ROOT=. bash tests/host/tls_cnsa_policy_test.sh
+        # httpd(8) and the TLS client in two emulators, each with every
+        # bridge bound or with the core alone (bridge(6)): two with the
+        # core alone on SecP384r1MLKEM1024 and AES-256, two default
+        # ones on it with no setting, a P-256 server refused by a
+        # client with the core alone and not started with it, and
+        # CNSAMODE deciding nothing of TLS.
+        chmod +x tests/host/tls_bound_test.sh
+        ROOT=. bash tests/host/tls_bound_test.sh
 
     - name: Check the tree's icons
       run: |

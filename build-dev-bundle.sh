@@ -44,7 +44,7 @@ cp "$ROOT/MacOSX/arm64/bin/limbo" "$MACOS/tools/"
 cp "$ROOT/MacOSX/arm64/bin/mk" "$MACOS/tools/"
 
 # Runtime tree
-for d in dis lib fonts man doc icons module services locale usr mnt n appl; do
+for d in dis bridge lib fonts man doc icons module services locale usr mnt n appl; do
 	[ -d "$ROOT/$d" ] && cp -a "$ROOT/$d" "$RESOURCES/"
 done
 # appl: the source, and the .sbl files beside it that the debugger and

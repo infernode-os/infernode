@@ -1,0 +1,8 @@
+<$ROOT/mkconfig
+
+DIRS=\
+	group\
+	sig\
+	suite\
+
+<$ROOT/mkfiles/mksubdirs

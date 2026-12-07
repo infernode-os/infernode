@@ -1,0 +1,6 @@
+<$ROOT/mkconfig
+
+DIRS=\
+	crypt\
+
+<$ROOT/mkfiles/mksubdirs

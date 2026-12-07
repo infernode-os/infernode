@@ -372,6 +372,7 @@ SYSMODULES=\
 	visrec.m\
 	websocket.m\
 	ics.m\
+	rootunion.m\
 
 DISBIN=$ROOT/dis
 

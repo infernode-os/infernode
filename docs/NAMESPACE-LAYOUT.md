@@ -116,6 +116,7 @@ schema *you* author is a `/mnt` candidate even when served from a remote node.
 |----------------|-----------------------------------------------------------------|
 | `/appl/<x>`    | Limbo source (`.b`, `.m`)                                        |
 | `/dis/<x>`     | compiled Dis bytecode **and** the command vocabulary (sh resolves commands relative to `/dis`) |
+| `/bridge/<name>/dis/<x>` | a bridge: Dis modules laid out as `/dis` is, that boot unions after `/dis` if the image carries them (`bridge(6)`). What a machine has is what it carries; a strict image carries none |
 | `/mnt/<app>`   | application mount points we synthesize (`mcp`, `acme`, `wiki`, …)|
 | `/n/<source>`  | foreign trees imported intact, named per source                 |
 | `/srv`         | service registry — posted channels other procs can mount        |

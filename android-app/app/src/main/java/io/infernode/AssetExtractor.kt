@@ -31,11 +31,15 @@ object AssetExtractor {
         // ignore the new APK's runtime — surfacing as "I rebuilt and reinstalled
         // but my fix isn't there", and the only escape was `pm clear`.
         // copyAssetTree overwrites in place, so user-added files outside the
-        // asset tree (e.g. anything under usr/inferno/) survive.
+        // asset tree (e.g. anything under usr/inferno/) survive. bridge/
+        // (bridge(6)) is the APK's alone and goes first: a machine has the
+        // bridges its image carries, and one left from an older APK would
+        // give a strict build the web's TLS.
         val installTime = try {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
         } catch (e: Exception) { 0L }
         if (marker.exists() && marker.lastModified() >= installTime) return
+        File(root, "bridge").deleteRecursively()
         copyAssetTree(ctx.assets, "inferno-root", root)
         marker.createNewFile()
         marker.setLastModified(System.currentTimeMillis())

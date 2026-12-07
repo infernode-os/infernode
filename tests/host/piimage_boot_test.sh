@@ -6,7 +6,8 @@
 #
 #	the kernel's banner for the board, and its console readable;
 #	the card found and mounted, and dis/, lib/, fonts/ and icons/
-#	grown from it, and usr/ from it, writable;
+#	grown from it, /dis from each bridge the tree has (bridge(6)), and
+#	usr/ from it, writable;
 #	the shell started, on the serial console, and answering there
 #	(it reads /dev/sysctl back);
 #	the login screen taking the framebuffer from the text console, and
@@ -181,6 +182,14 @@ need "the card's partition table read" "sd: MBR ok"
 need "the card mounted" "init: /dev/sd0 mounted on /n/dos"
 for d in dis lib fonts icons; do
 	need "/$d from the card" "init: /$d grown from /n/dos/$d"
+done
+# and /dis from each bridge (bridge(6)): the image is made from the tree
+# this test is in (mkpiimage.sh), and carries the bridges that tree has
+tree=$(cd "$(dirname "$0")/../.." && pwd)
+for b in "$tree"/bridge/*/dis; do
+	[ -d "$b" ] || continue
+	b=${b#"$tree"/}
+	need "/dis from the card's $b" "init: /dis grown from /n/dos/$b"
 done
 need "/usr from the card, writable" "init: /usr from /n/dos/usr (writable)"
 need "the shell started" "init: starting the shell"

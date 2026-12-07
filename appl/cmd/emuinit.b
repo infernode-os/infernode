@@ -5,6 +5,7 @@ include "draw.m";
 include "sh.m";
 include "arg.m";
 	arg: Arg;
+include "rootunion.m";
 
 Emuinit: module
 {
@@ -15,6 +16,7 @@ init()
 {
 	sys = load Sys Sys->PATH;
 	sys->bind("#e", "/env", sys->MREPL|sys->MCREATE);	# if #e not configured, that's fine
+	bridges();
 	args := getenv("emuargs");
 	arg = load Arg Arg->PATH;
 	if (arg == nil)
@@ -31,6 +33,31 @@ init()
 	mod: Command;
 	(mod, args) = loadmod(args);
 	mod->init(nil, args);
+}
+
+#
+# The bridges this root carries (bridge(6)): each /bridge/NAME/dis
+# unioned over /dis, before anything is loaded from it but this and
+# what does the union, so that every program started from here on
+# finds in /dis what the image has.  A root with no /bridge has none,
+# and nothing is done or said: that is a machine whose /dis is the
+# core alone.  The union itself is rootunion(2), the one copy of it,
+# which the native kernel's osinit loads for the same purpose.
+#
+bridges()
+{
+	if(sys->stat("/bridge").t0 < 0)
+		return;
+	ru := load Rootunion Rootunion->PATH;
+	if(ru == nil){
+		sys->fprint(sys->fildes(2), "emuinit: cannot load %s: %r: /bridge is not bound\n", Rootunion->PATH);
+		return;
+	}
+	for(l := ru->bridges("", "/dis"); l != nil; l = tl l){
+		(nil, err) := hd l;
+		if(err != nil)
+			sys->fprint(sys->fildes(2), "emuinit: %s\n", err);
+	}
 }
 
 loadmod(args: list of string): (Command, list of string)

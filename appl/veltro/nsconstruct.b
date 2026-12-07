@@ -450,6 +450,18 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("restrict /dis/veltro/tools: %s", err);
 	}
 
+	# 2a. Read-only all the way down.  A bind's MREADONLY is its mount
+	# point's: a walk that crosses another mount point below takes that
+	# one's flags instead (chan.c's walk).  /dis has such points wherever
+	# a bridge's tree was unioned over it (bridge(6): /dis/lib,
+	# /dis/lib/crypt and so on), and beneath them the library and its
+	# pieces opened for writing.  So every directory left in /dis is
+	# bound onto itself read-only, parents first; a union keeps its
+	# members.
+	err = sealdirs("/dis");
+	if(err != nil)
+		return sys->sprint("seal /dis: %s", err);
+
 	# 3. Restrict /dev to: cons, null, time
 	# time is read-only clock; required by daytime->now() for TLS cert validation.
 	err = filterdir("/dev", "cons" :: "null" :: "time" :: nil, 0);
@@ -793,12 +805,12 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# groups are commonly inherited from the launching shell and may contain
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
 	# captures the shared slot that plan/todo legitimately require.  The
-	# machine's CNSA policy (tls(2)) stays too, read-only like the rest: an
-	# agent's fetches are held to the node's TLS.  (The servers the user
-	# has allowed are factotum's keys, not the environment's.)
+	# machine's CNSA mode (the native protocols') stays too, read-only like
+	# the rest.  An agent's TLS is not here: it is what /dis/lib/crypt holds,
+	# the node's core and bridges (bridge(6)), kept by step 1's /dis/lib.
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: nil, 0);
+		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: nil, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}
@@ -1309,6 +1321,35 @@ hideusercredentials(root: string): string
 				}
 			}
 		}
+	}
+	return nil;
+}
+
+# Bind every directory beneath dir onto itself read-only, parents
+# before children.  For a small tree of the system's own (/dis): it
+# reads every directory, so it is not for one a file server may be
+# mounted in.
+sealdirs(dir: string): string
+{
+	fd := sys->open(dir, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	subs: list of string;
+	for(;;) {
+		(n, dirs) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			if(dirs[i].mode & Sys->DMDIR)
+				subs = dir + "/" + dirs[i].name :: subs;
+	}
+	fd = nil;
+	for(; subs != nil; subs = tl subs) {
+		if(sys->bind(hd subs, hd subs, Sys->MREPL|Sys->MREADONLY) < 0)
+			return sys->sprint("cannot bind %s read-only: %r", hd subs);
+		err := sealdirs(hd subs);
+		if(err != nil)
+			return err;
 	}
 	return nil;
 }

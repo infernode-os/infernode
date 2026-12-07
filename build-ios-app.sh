@@ -73,14 +73,14 @@ if [ "$GUI" -eq 1 ]; then
 		-framework AudioToolbox -framework AVFoundation -framework CoreBluetooth \
 		-framework CoreMotion -framework GameController -framework OpenGLES \
 		-weak_framework CoreHaptics"
-	STAGE_DIRS="dis lib fonts icons man"	# icons: icon(2)'s glyphs (/icons/ui), Tk's cursors (/icons/tk); man: wm/man
+	STAGE_DIRS="dis bridge lib fonts icons man"	# bridge: bridge(6), where the tree has it; icons: icon(2)'s glyphs (/icons/ui), Tk's cursors (/icons/tk); man: wm/man
 else
 	MODE="headless"
 	APPSRC=main_ios.m
 	MK_GUI=""
 	CC_EXTRA_INC=""
 	GUI_LINK=""
-	STAGE_DIRS="dis tests lib"
+	STAGE_DIRS="dis bridge tests lib"
 fi
 
 echo "=== InferNode iOS app build (Phase 2b) — $MODE ==="
@@ -172,7 +172,8 @@ if [ -d "$ICON_CATALOG" ]; then
 	rm -f "$ICON_PARTIAL"
 fi
 # Stage the Inferno root the app boots from (<App>.app/root). dis/ is the
-# runtime (emuinit, sh, modules); tests/ has the compiled *_test.dis;
+# runtime (emuinit, sh, modules); bridge/ the bridges the tree was built
+# with (bridge(6)); tests/ has the compiled *_test.dis;
 # lib/ carries the shell profile + lucifer boot; fonts/ feeds the GUI.
 mkdir -p "$APPDIR/root"
 for d in $STAGE_DIRS; do

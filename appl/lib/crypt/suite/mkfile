@@ -1,0 +1,16 @@
+<$ROOT/mkconfig
+
+TARG=\
+	aes-256-gcm-sha384.dis\
+
+MODULES=
+
+SYSMODULES= \
+	keyring.m\
+	sys.m\
+	tlsgcm.m\
+	tlssuite.m\
+
+DISBIN=$ROOT/dis/lib/crypt/suite
+
+<$ROOT/mkfiles/mkdis

@@ -27,7 +27,7 @@ TLS: module {
 	SECP256R1:		con 16r0017;
 	SECP384R1:		con 16r0018;
 	X25519MLKEM768:		con 16r11EC;	# 4588 decimal; offered first by default
-	SECP384R1MLKEM1024:	con 16r11ED;	# offered first; alone in CNSA mode
+	SECP384R1MLKEM1024:	con 16r11ED;	# offered first; alone where the image carries no bridge
 
 	# Signature algorithms
 	RSA_PKCS1_SHA256:		con 16r0401;
@@ -40,13 +40,17 @@ TLS: module {
 
 	# Configuration
 	Config: adt {
-		suites:		list of int;	# cipher suite IDs (preference order)
+		# Cipher suite ids, in preference.  Those of them init found
+		# in Tlssuite->DIR are offered and taken.  TLS 1.3 is spoken
+		# only with a TLS 1.3 suite among those, TLS 1.2 only with one
+		# of its own; minver and maxver narrow that.
+		suites:		list of int;
 		minver:		int;		# minimum TLS version
 		maxver:		int;		# maximum TLS version
 		servername:	string;		# SNI hostname
 		insecure:	int;		# skip cert verification
 		clientcert:	array of byte;	# DER certificate offered if the server asks (TLS 1.3); nil: none
-		clientkey:	array of byte;	# its raw private scalar: 32 bytes P-256, 48 P-384 (CNSA mode's)
+		clientkey:	array of byte;	# its raw private scalar: 32 bytes P-256, 48 P-384
 		pinspki:	array of byte;	# SHA-256 of the server's SubjectPublicKeyInfo: replaces chain and name checks
 	};
 
@@ -84,10 +88,6 @@ TLS: module {
 		# TLS 1.3 traffic secrets
 		cts:		array of byte;	# client traffic secret
 		sts:		array of byte;	# server traffic secret
-
-		# CNSA 2.0 (cnsapolicy): only SecP384r1MLKEM1024, TLS 1.3,
-		# TLS_AES_256_GCM_SHA384, and CNSA's certificate algorithms
-		cnsa:		int;
 
 		# Server name for cert verification
 		servername:	string;
@@ -150,7 +150,7 @@ TLS: module {
 	# A server's identity and what it offers (server(), TLS 1.3 only)
 	ServerConfig: adt {
 		certs:		list of array of byte;	# the chain in DER, leaf first
-		key:		array of byte;		# the leaf's private scalar: P-256's 32 bytes, P-384's 48 (CNSA mode's)
+		key:		array of byte;		# the leaf's private scalar: P-256's 32 bytes, P-384's 48
 		alpn:		list of string;		# protocols taken, in preference order; nil: no ALPN
 		maxhello:	int;			# the longest ClientHello taken; 0: 16384
 		suites:		list of int;		# the server's preference, first that the client offers taken; nil: the client's order
@@ -166,13 +166,16 @@ TLS: module {
 	# Answer a client on fd: TLS 1.3 alone, SecP384r1MLKEM1024,
 	# X25519MLKEM768, X25519 or P-256 (by HelloRetryRequest), those
 	# of them init found in Tlsgroup->DIR, the suites the client
-	# puts first, an ECDSA P-256 or P-384 certificate.  In CNSA mode
-	# SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384 and a P-384
-	# certificate alone.  No resumption, no early data.
+	# puts first of TLS 1.3's that it found in Tlssuite->DIR, an
+	# ECDSA P-256 or P-384 certificate, of the schemes it found in
+	# Tlssig->DIR.  On a machine that carries no bridge (bridge(6))
+	# those are SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384 and a
+	# P-384 certificate alone.  No resumption, no early data.
 	server:		fn(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string);
-	# Whether config can serve: the chain parses, the key is P-256 or
-	# P-384 (P-384 in CNSA mode) and is the leaf's (a signature made
-	# with it verifies with the leaf's key).
+	# Whether config can serve: the chain parses, the key is one a
+	# scheme in Tlssig->DIR signs with (P-256 or P-384; P-384 alone
+	# with no bridge) and is the leaf's (a signature made with it
+	# verifies with the leaf's key).
 	checkserver:	fn(config: ref ServerConfig): string;
 	# The DER of each PEM block labelled label ("CERTIFICATE"), in order
 	pemblocks:	fn(pem: string, label: string): list of array of byte;
@@ -181,7 +184,7 @@ TLS: module {
 	p256key:	fn(der: array of byte): (array of byte, string);
 	# The same for P-256 or P-384: the 32- or 48-byte scalar
 	eckey:		fn(der: array of byte): (array of byte, string);
-	# The TLS 1.3 suites, fastest first on this machine: each times a
+	# The TLS 1.3 suites that are loaded, fastest first on this machine: each times a
 	# few records of its AEAD (AES-GCM is several times slower where the
 	# processor has no AES instructions; ChaCha20-Poly1305 is not), for
 	# ServerConfig.suites

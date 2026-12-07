@@ -7,6 +7,8 @@ DIRS=\
 
 TARG=\
 	authnode.dis\
+	bridgens.dis\
+	rootunion_test.dis\
 	diswrite_test.dis\
 	gefs_hash_test.dis\
 	inflate_test.dis\
@@ -367,6 +369,8 @@ TARG=\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
 	tlsgroup_test.dis\
+	tlssig_test.dis\
+	tlssuite_test.dis\
 	httpd_confine_test.dis\
 	mdhtml_test.dis\
 	webclient_test.dis\
@@ -563,6 +567,7 @@ SYSMODULES=\
 	pdf.m\
 	pkcs.m\
 	readdir.m\
+	rootunion.m\
 	regex.m\
 	docengine.m\
 	docreg.m\
@@ -576,7 +581,10 @@ SYSMODULES=\
 	textwidget.m\
 	tk.m\
 	tls.m\
+	tlsgcm.m\
 	tlsgroup.m\
+	tlssig.m\
+	tlssuite.m\
 	webclient.m\
 	wpakey.m\
 	x509.m\

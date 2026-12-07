@@ -36,23 +36,64 @@ fn fail {
 	echo 'FAIL' $1 $2
 }
 
+# A fact reported and not judged: it does not change the result.
+fn info {
+	echo 'INFO' $1 $2
+}
+
 fn readscalar {
 	cat $1 >[2] /dev/null
 }
 
 echo 'security-check profile='^$profile 'root='^$root
 
-# Strict crypto policy. An explicitly disabled or missing policy is unsafe for
-# a network server; desktops may legitimately operate in classical mode.
+# Strict crypto policy for the native protocols (login, the 9P handshake,
+# signer keys). An explicitly disabled or missing policy is unsafe for a
+# network server; desktops may legitimately operate in classical mode.
+# It says nothing of TLS, which the next check reports.
 cnsafile=$root^/env/cnsamode
 cnsa=`{readscalar $cnsafile}
 if {~ $cnsa 1 y Y yes YES on ON true TRUE} {
-	pass CRYPTO-CNSA 'strict mode enabled'
+	pass CRYPTO-CNSA 'strict mode enabled for the native protocols'
 } {
 	if {~ $profile server agent} {
-		fail CRYPTO-CNSA 'strict mode is not enabled'
+		fail CRYPTO-CNSA 'strict mode is not enabled for the native protocols'
 	} {
-		warn CRYPTO-CNSA 'strict mode is not enabled'
+		warn CRYPTO-CNSA 'strict mode is not enabled for the native protocols'
+	}
+}
+
+# TLS has no mode: it speaks what /dis/lib/crypt holds, the core and
+# whatever the image's bridges union over it (bridge(6)). With the default
+# root that is this name space as it stands; an offline tree's bridges are
+# read where they lie, since nothing has bound them.
+tlscore=(secp384r1mlkem1024.dis aes-256-gcm-sha384.dis ecdsa-p384-sha384.dis ecdsa-p384-sha512.dis rsa-pkcs1-sha384-3072.dis rsa-pkcs1-sha512-3072.dis rsa-pss-sha384-3072.dis)
+tlshas=()
+for k in group sig suite {
+	tlshas=($tlshas `{ls -p $root^/dis/lib/crypt/^$k >[2] /dev/null})
+	if {! ~ $root ''} {
+		tlshas=($tlshas `{ls -p $root^/bridge/*/dis/lib/crypt/^$k >[2] /dev/null})
+	}
+}
+tlsextra=()
+tlsn=0
+for f in $tlshas {
+	if {~ $f *.dis} {
+		tlsn=1
+		if {! ~ $f $tlscore} { tlsextra=($tlsextra $f) }
+	}
+}
+if {~ $tlsn 0} {
+	info CRYPTO-TLS 'no TLS pieces in '^$root^'/dis/lib/crypt'
+} {
+	if {~ $#tlsextra 0} {
+		pass CRYPTO-TLS 'TLS is the core alone: SecP384r1MLKEM1024, TLS 1.3, AES-256-GCM, P-384 or RSA-3072 signatures'
+	} {
+		if {~ $profile server agent} {
+			warn CRYPTO-TLS 'TLS is not the core alone; bridges add: '^$"tlsextra
+		} {
+			info CRYPTO-TLS 'TLS is the core and what bridges add: '^$"tlsextra
+		}
 	}
 }
 

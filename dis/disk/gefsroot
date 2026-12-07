@@ -2,12 +2,13 @@
 #
 # disk/gefsroot [-r] [-s src] part -- put a userland on a gefs root
 #
-# Copies the card's dis/ lib/ fonts/ icons/ (or src's) onto the gefs(4)
+# Copies the card's dis/ bridge/ lib/ fonts/ icons/ (or src's) onto the gefs(4)
 # file system on part (#S/part, as rootpath names it, or a path), so
 # that rootpath's "gefs part" line boots from it. A snapshot is taken
 # first, install.<seconds>, so an update can be undone from /n/dump.
 # usr/ is copied only when the disk has none: it is the machine's own,
-# never overwritten.
+# never overwritten. A source with no bridge/ (bridge(6)) leaves the
+# disk with none: a machine has the bridges its image carries.
 #
 # Each tree is copied whole beside the old one and then put in its
 # place, so files the new tree no longer has go too. A running gefs
@@ -69,13 +70,21 @@ snap=install.`{date -n}
 echo snap main $snap > /n/gefs.adm/ctl
 echo gefsroot: snapshot $snap, in /n/dump/$snap
 
-for(d in dis lib fonts icons) {
+for(d in dis bridge lib fonts icons) {
 	if {ftest -d $src/$d} {
 		echo gefsroot: $d
 		rm -rf /n/gefs/$d.new
 		cp -r $src/$d /n/gefs/$d.new
 		rm -rf /n/gefs/$d
 		mv /n/gefs/$d.new /n/gefs/$d
+	}
+}
+if {ftest -d $src/dis} {
+	if {! ftest -d $src/bridge} {
+		if {ftest -d /n/gefs/bridge} {
+			echo gefsroot: no bridge
+			rm -rf /n/gefs/bridge
+		}
 	}
 }
 if {ftest -d $src/usr} {

@@ -248,6 +248,7 @@ profile prof
 pslib pslib
 rand rand
 readdir readdir
+rootunion rootunion
 regex regex
 registries registries
 intro security-0intro

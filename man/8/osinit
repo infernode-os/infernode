@@ -172,7 +172,12 @@ unions the card's
 .B fonts
 and
 .B icons
-after the kernel's own and binds its
+after the kernel's own, each
+.B bridge/*/dis
+it carries after
+.B /dis
+.RI ( bridge (6)),
+and binds its
 .B usr
 over
 .B /usr

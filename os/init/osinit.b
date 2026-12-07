@@ -35,6 +35,7 @@ include "sh.m";
 include "keyring.m";
 
 include "hid.m";
+include "rootunion.m";
 
 Init: module
 {
@@ -3347,6 +3348,7 @@ rootbind(base: string)
 {
 	if(rootunion(base + "/dis", "/dis"))
 		sys->print("init: /dis grown from %s/dis\n", base);
+	bridgebind(base);
 	if(rootunion(base + "/lib", "/lib"))
 		sys->print("init: /lib grown from %s/lib\n", base);
 	if(rootunion(base + "/fonts", "/fonts"))
@@ -3384,53 +3386,53 @@ rootbind(base: string)
 }
 
 #
-# Union src over dst -- and then union each shared SUBDIRECTORY too.
+# Union src over dst, and each subdirectory both carry: rootunion(2),
+# which has the reasons. It was a function here; it is a module now
+# (/dis/lib/rootunion.dis, in the kernel's built-in root) because the
+# emulator's boot does the same with its bridges, and there is one
+# copy of it.
 #
-# A union binds one level: after "bind -a card/dis /dis", the name
-# /dis/lib still resolves to the FIRST lib in the union, the kernel
-# root's, and the card's dis/lib behind it might as well not exist.
-# Every directory both trees carry (lib, sh, wm...) needs its own
-# union or the kernel's copy silently hides the card's -- which
-# presented as /dis/lib/auth "not existing" on a card that plainly
-# held it. Directories only the card has need nothing: the top-level
-# union already reaches them.
-#
+ru: Rootunion;
+
 rootunion(src, dst: string): int
 {
-	(ok, nil) := sys->stat(src);
-	if(ok < 0)
-		return 0;
-
-	# Which subdirectories BOTH trees carry -- decided BEFORE the
-	# bind, because afterwards the union itself answers every stat
-	# and a card-only directory would get pointlessly unioned with
-	# itself, listing its entries twice.
-	shared: list of string;
-	fd := sys->open(src, Sys->OREAD);
-	if(fd != nil){
-		for(;;){
-			(n, dirs) := sys->dirread(fd);
-			if(n <= 0)
-				break;
-			for(i := 0; i < n; i++){
-				d := dirs[i];
-				if((d.mode & Sys->DMDIR) == 0)
-					continue;
-				(dok, nil) := sys->stat(dst + "/" + d.name);
-				if(dok >= 0)
-					shared = d.name :: shared;
-			}
+	if(ru == nil){
+		ru = load Rootunion Rootunion->PATH;
+		if(ru == nil){
+			sys->print("init: cannot load %s: %r\n", Rootunion->PATH);
+			return 0;
 		}
-		fd = nil;
 	}
+	(ok, err) := ru->union(src, dst);
+	if(err != nil)
+		sys->print("init: %s\n", err);
+	return ok;
+}
 
-	if(sys->bind(src, dst, Sys->MAFTER) < 0){
-		sys->print("init: bind %s: %r\n", src);
-		return 0;
+#
+# A root source's bridges (bridge(6)): each base/bridge/NAME/dis over
+# /dis, as the emulator's emuinit does with its root's. Which bridges
+# a machine has is which its card carries; a card with none leaves
+# /dis the core alone.
+#
+bridgebind(base: string)
+{
+	if(sys->stat(base + "/bridge").t0 < 0)
+		return;
+	if(ru == nil){
+		ru = load Rootunion Rootunion->PATH;
+		if(ru == nil){
+			sys->print("init: cannot load %s: %r\n", Rootunion->PATH);
+			return;
+		}
 	}
-	for(; shared != nil; shared = tl shared)
-		rootunion(src + "/" + hd shared, dst + "/" + hd shared);
-	return 1;
+	for(l := ru->bridges(base, "/dis"); l != nil; l = tl l){
+		(src, err) := hd l;
+		if(err != nil)
+			sys->print("init: %s\n", err);
+		else
+			sys->print("init: /dis grown from %s\n", src);
+	}
 }
 
 #

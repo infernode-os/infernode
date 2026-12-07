@@ -252,11 +252,16 @@ takes a snapshot,
 .BI install. secondsR,
 then copies the card's
 .BR dis ,
+.BR bridge ,
 .BR lib ,
 .B fonts
 and
 .B icons
-whole (files the card no longer has go), and
+whole (files the card no longer has go, and
+.B bridge
+itself when the card has none:
+.IR bridge (6)),
+and
 .B usr
 only when the disk has none.
 Run again to update; the next boot uses the new trees.

@@ -2977,8 +2977,8 @@ testEnvironmentAllowlist(t: ref T)
 	oldsession := readfilecontent("/env/VELTRO_SESSION");
 	writefilecontent("/env/VELTRO_SESSION", "/tmp/veltro/test-session");
 	writefilecontent("/env/INFERNODE_NS_CANARY", "synthetic-secret-canary");
-	oldmode := readfilecontent("/env/cnsatls");
-	writefilecontent("/env/cnsatls", "1");
+	oldmode := readfilecontent("/env/cnsamode");
+	writefilecontent("/env/cnsamode", "1");
 
 	result := chan of string;
 	spawn environmentAllowlistWorker(result);
@@ -2986,9 +2986,9 @@ testEnvironmentAllowlist(t: ref T)
 
 	sys->remove("/env/INFERNODE_NS_CANARY");
 	if(oldmode != nil)
-		writefilecontent("/env/cnsatls", oldmode);
+		writefilecontent("/env/cnsamode", oldmode);
 	else
-		sys->remove("/env/cnsatls");
+		sys->remove("/env/cnsamode");
 	if(oldok >= 0)
 		writefilecontent("/env/VELTRO_SESSION", oldsession);
 	else
@@ -3156,13 +3156,14 @@ environmentAllowlistWorker(result: chan of string)
 		result <-= "inherited environment secret remains visible";
 		return;
 	}
-	# the node's TLS policy (tls(2)) stays, and the agent cannot change it
-	if(readfilecontent("/env/cnsatls") != "1") {
-		result <-= "the CNSA TLS policy should remain visible after restriction";
+	# the node's CNSA mode (the native protocols') stays, and the
+	# agent cannot change it
+	if(readfilecontent("/env/cnsamode") != "1") {
+		result <-= "the CNSA mode should remain visible after restriction";
 		return;
 	}
-	if(sys->open("/env/cnsatls", Sys->OWRITE) != nil) {
-		result <-= "the CNSA TLS policy is writable after restriction";
+	if(sys->open("/env/cnsamode", Sys->OWRITE) != nil) {
+		result <-= "the CNSA mode is writable after restriction";
 		return;
 	}
 	if(sys->create("/env/INFERNODE_NS_NEW", Sys->OWRITE, 8r600) != nil) {
@@ -3172,6 +3173,86 @@ environmentAllowlistWorker(result: chan of string)
 	result <-= "";
 }
 
+
+# ============================================================================
+# The node's TLS in an agent's name space
+# A confined agent's /dis is made of shadow directories (restrictdir), and
+# its TLS is what /dis/lib/crypt holds there: the groups, signature schemes
+# and cipher suites the node has, its core and its bridges' (bridge(6)),
+# no fewer and no more, each still loaded; and /bridge itself is gone.
+# ============================================================================
+CRYPTDIRS := array[] of {"/dis/lib/crypt/group", "/dis/lib/crypt/sig", "/dis/lib/crypt/suite"};
+
+testBridgesInAgentNamespace(t: ref T)
+{
+	if(len lsnames("/dis/lib/crypt/group") < 5)
+		t.skip("this name space has no bridge bound over /dis");
+	result := chan of string;
+	spawn bridgesWorker(result);
+	r := <-result;
+	if(r != "")
+		t.error(r);
+}
+
+Piece: module
+{
+	init:	fn(): string;
+	id:	fn(): int;
+};
+
+bridgesWorker(result: chan of string)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	before := array[len CRYPTDIRS] of list of string;
+	for(i := 0; i < len CRYPTDIRS; i++)
+		before[i] = lsnames(CRYPTDIRS[i]);
+	caps := ref NsConstruct->Capabilities(
+		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil
+	, nil);
+	err := nsconstruct->restrictns(caps);
+	if(err != nil) {
+		result <-= sys->sprint("restrictns failed: %s", err);
+		return;
+	}
+	for(i = 0; i < len CRYPTDIRS; i++) {
+		after := lsnames(CRYPTDIRS[i]);
+		if(before[i] == nil || !samenames(after, before[i]) || len after != len before[i]) {
+			result <-= sys->sprint("%s: %d entries before restriction, %d after", CRYPTDIRS[i], len before[i], len after);
+			return;
+		}
+	}
+	# a piece that came with a bridge still loads, and says what it is
+	m := load Piece "/dis/lib/crypt/group/x25519.dis";
+	if(m == nil) {
+		result <-= sys->sprint("the web bridge's x25519 does not load after restriction: %r");
+		return;
+	}
+	if(m->init() != nil || m->id() != 16r001D) {
+		result <-= "the web bridge's x25519 is not X25519 after restriction";
+		return;
+	}
+	if(sys->stat("/bridge").t0 >= 0) {
+		result <-= "/bridge is visible after restriction";
+		return;
+	}
+	if(sys->create("/dis/lib/crypt/group/new.dis", Sys->OWRITE, 8r644) != nil) {
+		result <-= "a confined program could add a key-exchange group";
+		return;
+	}
+	# read-only holds below the unions' mount points too: neither the
+	# library nor a piece, the core's or a bridge's, opens for writing
+	for(w := "/dis/lib/crypt/tls.dis" :: "/dis/lib/crypt/group/secp384r1mlkem1024.dis" ::
+		"/dis/lib/crypt/group/x25519.dis" :: "/dis/lib/sh.dis" :: "/dis/sh.dis" :: nil; w != nil; w = tl w) {
+		if(sys->stat(hd w).t0 < 0)
+			continue;
+		if(sys->open(hd w, Sys->OWRITE) != nil || sys->open(hd w, Sys->ORDWR) != nil) {
+			result <-= "a confined program could open " + hd w + " for writing";
+			return;
+		}
+	}
+	result <-= "";
+}
 
 # ============================================================================
 # Process namespace allowlist
@@ -3336,6 +3417,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ExecTraversalContainment", testExecTraversalContainment);
 	run("NetworkCapability", testNetworkCapability);
 	run("EnvironmentAllowlist", testEnvironmentAllowlist);
+	run("BridgesInAgentNamespace", testBridgesInAgentNamespace);
 	run("BaselineCapabilitySurface", testBaselineCapabilitySurface);
 	run("ConcurrentShadowContainment", testConcurrentShadowContainment);
 	run("ProgAllowlist", testProgAllowlist);

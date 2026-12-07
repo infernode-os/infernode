@@ -212,6 +212,16 @@ if [ "$IS_DEVICE" -eq 1 ]; then
 				[ -f "$p" ] || continue
 				security cms -D -i "$p" >/tmp/_ppscan.plist 2>/dev/null || continue
 				aid=$(/usr/libexec/PlistBuddy -c 'Print:Entitlements:application-identifier' /tmp/_ppscan.plist 2>/dev/null)
+				# one this machine can sign with: a distribution (App
+				# Store) profile for the same id, its certificate not
+				# here, was taken when it came first ("no identity found")
+				cert=$(python3 - /tmp/_ppscan.plist <<'PY'
+import sys, plistlib, hashlib
+p = plistlib.load(open(sys.argv[1], 'rb'))
+print(hashlib.sha1(bytes(p['DeveloperCertificates'][0])).hexdigest().upper() if p.get('ProvisionedDevices') else '')
+PY
+)
+				[ -n "$cert" ] && security find-identity -v -p codesigning | grep -q "$cert" || continue
 				case "$aid" in
 					*".$BUNDLE_ID") PROFILE="$p"; break ;;
 				esac

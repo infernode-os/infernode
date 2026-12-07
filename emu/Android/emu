@@ -27,6 +27,7 @@ dev
 	location	locationbridge
 	sensor	sensorbridge
 	video	videobridge
+	codec	codecbridge-mc
 
 lib
 	interp

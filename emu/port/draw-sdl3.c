@@ -97,6 +97,7 @@ static int sdl_running = 0;
 static int sdl_initialized = 0;  /* Flag: SDL already initialized on main thread */
 
 /* Mouse state */
+static void clip_init(void);	/* the clipboard, on the main thread: see apply_clip */
 static int mouse_x = 0;
 static int mouse_y = 0;
 static int mouse_buttons = 0;
@@ -1067,6 +1068,7 @@ attachscreen(Rectangle *r, ulong *chan, int *d, int *width, int *softscreen)
 	}
 #endif
 
+	clip_init();
 	sdl_running = 1;
 
 #if !MOBILE_TOUCH
@@ -1363,26 +1365,108 @@ apply_cursor(void)
 }
 
 /*
+ * The clipboard, on the main thread.  SDL's clipboard calls reach the
+ * host's (Java and binder on Android, Cocoa on macOS); /dev/snarf calls
+ * clipread and clipwrite from a kproc, whose stack is small: on a
+ * Galaxy, Java's stack overflowed reading the clipboard's text and
+ * again writing it (StackOverflowError, stack size 31KB), and the next
+ * JNI call aborted the app.  The kproc posts the request; sdl3_mainloop
+ * does it (apply_clip) on its next pass and signals; the kproc waits a
+ * bounded while, out of the Dis VM (osenter), and gives up saying so.
+ */
+enum { ClipNone, ClipRead, ClipWrite, Clipwaitms = 3000 };
+static SDL_Mutex *clip_mu;		/* one request at a time */
+static SDL_Semaphore *clip_sem;		/* the main thread's answer */
+static SDL_SpinLock clip_lock;
+static int clip_req;			/* the request posted */
+static char *clip_text;			/* a write's text; a read's answer */
+static int clip_ok;
+
+static void
+clip_init(void)
+{
+	clip_mu = SDL_CreateMutex();
+	clip_sem = SDL_CreateSemaphore(0);
+}
+
+/* MUST be called on the main thread; sdl3_mainloop calls it each pass */
+static void
+apply_clip(void)
+{
+	int r;
+	char *t;
+
+	SDL_LockSpinlock(&clip_lock);
+	r = clip_req;
+	SDL_UnlockSpinlock(&clip_lock);
+	if (r == ClipNone)
+		return;
+	if (r == ClipRead) {
+		clip_text = nil;
+		if (SDL_HasClipboardText() && (t = SDL_GetClipboardText()) != NULL) {
+			clip_text = strdup(t);
+			SDL_free(t);
+		}
+		clip_ok = clip_text != nil;
+	} else
+		clip_ok = SDL_SetClipboardText(clip_text);
+	SDL_LockSpinlock(&clip_lock);
+	clip_req = ClipNone;
+	SDL_UnlockSpinlock(&clip_lock);
+	SDL_SignalSemaphore(clip_sem);
+}
+
+/* a request to the main thread, from a kproc; 1 if it was done */
+static int
+cliprequest(int r, char *in, char **out)
+{
+	int done, ok;
+
+	if (!sdl_running || clip_mu == NULL)
+		return 0;
+	osenter();
+	SDL_LockMutex(clip_mu);
+	clip_text = in;
+	clip_ok = 0;
+	SDL_LockSpinlock(&clip_lock);
+	clip_req = r;
+	SDL_UnlockSpinlock(&clip_lock);
+	done = SDL_WaitSemaphoreTimeout(clip_sem, Clipwaitms);
+	if (!done) {
+		/* not taken in time: withdrawn, or, if the main thread took it
+		 * meanwhile, its answer taken so the next request waits for its own */
+		int taken;
+
+		SDL_LockSpinlock(&clip_lock);
+		taken = clip_req != r;
+		if (!taken)
+			clip_req = ClipNone;
+		SDL_UnlockSpinlock(&clip_lock);
+		if (taken)
+			done = SDL_WaitSemaphoreTimeout(clip_sem, Clipwaitms);
+	}
+	ok = done && clip_ok;
+	if (out != nil)
+		*out = ok ? clip_text : nil;
+	else if (done == 0)
+		ok = 0;
+	clip_text = nil;
+	SDL_UnlockMutex(clip_mu);
+	osleave();
+	return ok;
+}
+
+/*
  * Read clipboard/snarf buffer
  */
 char*
 clipread(void)
 {
-	if (!sdl_running)
+	char *text;
+
+	if (!cliprequest(ClipRead, nil, &text))
 		return nil;
-
-	if (!SDL_HasClipboardText())
-		return nil;
-
-	char *text = SDL_GetClipboardText();
-	if (!text)
-		return nil;
-
-	/* Copy to InferNode-managed memory */
-	char *result = strdup(text);
-	SDL_free(text);
-
-	return result;
+	return text;
 }
 
 /*
@@ -1391,12 +1475,8 @@ clipread(void)
 int
 clipwrite(char *buf)
 {
-	if (!sdl_running)
+	if (!cliprequest(ClipWrite, buf, nil))
 		return 0;
-
-	if (!SDL_SetClipboardText(buf))
-		return 0;
-
 	return strlen(buf);
 }
 
@@ -1727,10 +1807,14 @@ handle_key_down(SDL_Event *event)
 	 * keyboard SDL knows of: Android reports none): what the key types
 	 * with its modifiers, from SDL's keymap.  With text input on they
 	 * come as SDL_EVENT_TEXT_INPUT, and are not taken here as well.
+	 * key_event false: a key event's keycode is the key's unmodified
+	 * one, so asked for as one (true) Shift was dropped -- a Galaxy's
+	 * keyboard typed "Gx4" as "gx4", and a password with a capital in
+	 * it could not be typed.
 	 */
 	if (key == 0 && sdl_window != NULL && !SDL_TextInputActive(sdl_window) &&
 	    (mods & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) == 0) {
-		SDL_Keycode k = SDL_GetKeyFromScancode(event->key.scancode, mods, true);
+		SDL_Keycode k = SDL_GetKeyFromScancode(event->key.scancode, mods, false);
 		if ((k & SDLK_SCANCODE_MASK) == 0 && k >= ' ' && k != 0x7F && k < 0x110000)
 			key = (int)k;
 	}
@@ -1783,6 +1867,8 @@ sdl3_mainloop(void)
 
 		/* and any cursor change (drawcursor only recorded it) */
 		apply_cursor();
+		/* and any clipboard request (a kproc's /dev/snarf waits for it) */
+		apply_clip();
 		/* and any warp of the pointer (setpointer only recorded it) */
 		apply_warp();
 

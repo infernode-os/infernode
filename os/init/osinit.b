@@ -1724,6 +1724,18 @@ netshell(fd: ref Sys->FD, tok, remote: string)
 	sys->dup(fd.fd, 1);
 	sys->dup(fd.fd, 2);
 
+	#
+	# The connection server and DNS, which the boot's shell starts
+	# (lib/sh/profile's ndb/cs) and which post themselves in #s, bound
+	# in /net as that shell has them. The session's namespace is a copy
+	# of init's, made before them: without /net/cs a dial of a name
+	# (getauthinfo's net!signer!inflogin) went to /net/net/clone, and
+	# enrolment from the console failed. Neither is there yet early in
+	# a boot: then the session is as it was.
+	#
+	sys->bind("#scs", "/net", Sys->MBEFORE);
+	sys->bind("#sdns", "/net", Sys->MBEFORE);
+
 	sh := load Command "/dis/sh.dis";
 	if(sh == nil){
 		sys->fprint(fd, "cannot load /dis/sh.dis: %r\n");

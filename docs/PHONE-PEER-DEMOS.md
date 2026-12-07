@@ -103,9 +103,13 @@ Mac, in an InferNode `wm/wm` started with `CNSAMODE=1`:
 @{ mount -k key 'tcp!phone!17071' /mnt/video; wm/camera } &
 ```
 
-Seen: the phone's camera live in a window, 30 frames a second from
-either phone. Several phones and a board at once: one such line each,
-each in a name space of its own.
+Seen: the phone's camera live in a window. Raw frames (460 KB each at
+640x480) cross Wi-Fi at 3 to 3.5 a second from a Galaxy, whose Wi-Fi
+answers a ping in 65 to 130 ms; the camera makes 30. For 30 on the
+desktop the phone encodes H.264 and the desktop decodes it (vidcodec,
+codec(3); PHONE-PEER.md, "the Galaxy's camera as H.264"). Several
+phones and a board at once: one such line each, each in a name space
+of its own.
 
 ## 2. A board's camera and shell in the phone's windows
 
@@ -198,6 +202,11 @@ The phone's location (`#o`, NMEA) exported; on the board gpsfs(4) reads
 it as a receiver, and timesync(8) sets a clock that has never been set
 (a board with no battery clock boots at 1970).
 
+The phone may be locked while the board reads it: a Galaxy keeps
+serving through its foreground service, an iPhone through iOS's
+location background mode, which keeps the app running while its
+location is read (PHONE-PEER.md, a phone locked).
+
 Phone:
 
 ```
@@ -288,6 +297,15 @@ wm/camera &
 Seen: boxes over the phone's own picture, on the frames they were found
 in. With trtsrv on the Jetson's GPU (`engine /mnt/trt`, `place gpu`),
 56-61 ms a picture.
+
+Run again on 2026-12-06 with the keys of section 0 (the Jetson's
+certificate made by the same signer, `mkauthinfo ... jetson`): the
+iPhone's camera followed on the Jetson's GPU at 61-64 ms a picture
+(p50; 70-82 ms p95), and its boxes drawn over the iPhone's picture in
+wm/camera. A listener left from an earlier run held 17090 with another
+key: the Jetson's `listen` said `Address already in use`, and the
+phone's mount reached the old one, `pk doesn't match certificate`.
+Take a run down before starting another (Taking it down).
 
 ## Taking it down
 

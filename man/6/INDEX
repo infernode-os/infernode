@@ -25,3 +25,6 @@ users users
 ascii utf
 unicode utf
 utf utf
+json json
+keytext keytext
+ubfa ubfa

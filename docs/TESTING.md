@@ -2,32 +2,62 @@
 
 ## Overview
 
-The test suite covers: Limbo unit tests (run inside Inferno), host-side integration tests
-(bash), and Inferno shell tests. Most Limbo tests skip gracefully when required services
-(llmsrv, tools9p) are not running.
+Four tiers, each run in CI unless it says otherwise:
+
+| Tier | Where | Run by | How many (2026-12) |
+|------|-------|--------|--------------------|
+| Limbo unit tests | `tests/*_test.b` | `tests/runner.dis`, which finds every `*_test.dis` | 393 |
+| Inferno shell tests | `tests/inferno/*.sh` | `tests/runner.dis` (`runshtests`) | 53 files |
+| Host tests | `tests/host/*_test.sh`, `*_test.ps1` | a CI job naming each, or `tests/host/not-in-ci.txt` with the reason | 433 |
+| Native kernels | `tests/host/baremetal_test.sh`, `baremetal_riscv64_test.sh` | `.github/workflows/baremetal.yml`, under QEMU | 5 platforms |
+
+The complete, current description of each test is the table in
+[CLAUDE.md](../CLAUDE.md) ("Test Categories"); the tables below are the
+older, shorter guide. To see which host tests CI runs and which it cannot:
+
+```sh
+grep -Ev '^#|^$' tests/host/not-in-ci.txt    # not in CI, and why
+sh tests/host/ci_coverage_test.sh             # every other one is named by a workflow
+```
+
+**Every host test is run by CI or says why not.** `tests/host/ci_coverage_test.sh`
+fails on a `tests/host/*_test.sh` that no workflow names and
+`tests/host/not-in-ci.txt` does not list. A skip (exit 77) inside a CI job
+fails the job, so a test needing what CI lacks (a display, a board, a live
+service, a model's weights, macOS or Windows) belongs in the list, not in a
+job. In December 2026, 67 host tests were run by nothing, and two of them had
+been failing unseen for weeks.
+
+**Hardware.** A fix that only a board shows is held in CI by reading the
+source (`tests/host/kernelpins_test.sh`) or by extracting the function and
+running it on the host (the `*_bounds_test.sh`, `*_guard_test.sh` and
+`*_rxlen_test.sh` tests), each checked to fail against the code before the
+fix. What only a board can show is on the bench checklist,
+[HARDWARE-REGRESSION.md](HARDWARE-REGRESSION.md).
 
 ---
 
 ## Quick Start
 
-From the project root:
+From the project root (Linux shown; on macOS the tools are in
+`MacOSX/arm64/bin` and the emulator `emu/MacOSX/o.emu`):
 
 ```sh
 export ROOT=$PWD
-export PATH=$PWD/MacOSX/arm64/bin:$PATH
+export PATH=$PWD/Linux/amd64/bin:$PATH
 
-# Build all tests
-cd tests && mk install && cd ..
+# Build the runtime and the tests (dis/ is a build product)
+for d in appl appl/mpeg appl/veltro tests; do (cd $d && mk install); done
 
-# Run all Limbo tests via the runner
-./emu/MacOSX/o.emu -r. /tests/runner.dis
+# Run all Limbo and Inferno shell tests via the runner
+./emu/Linux/o.emu -c1 -r. /dis/tests/runner.dis
 
-# Run a specific test
-./emu/MacOSX/o.emu -r. /tests/veltro_tools_test.dis -v
+# Run a specific test, verbose
+./emu/Linux/o.emu -c1 -r. /dis/tests/veltro_tools_test.dis -v
 
-# Run host integration tests
-./tests/host/pathmanage_test.sh
-./tests/host/tools9p_integration_test.sh
+# Run host tests
+ROOT=. bash tests/host/kernelpins_test.sh
+./run-tests.sh -h                 # every tests/host/*_test.sh
 ```
 
 ---

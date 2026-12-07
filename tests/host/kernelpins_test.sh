@@ -52,6 +52,29 @@
 #                last data path's reader and writer to go (it freed the
 #                buffer an old writer was sending from) (2026-11-21).
 #
+#   runq bit     runproc clears the bit of the queue it took a process
+#                from, not of the process's priority now: a proc readied
+#                at PriLock whose unlock put its priority back left
+#                PriLock's bit set with nothing queued, and every unlock
+#                and tick yielded to nothing (#1368, Pi 5, 2026-12).
+#   Pi 5 BT UART the DesignWare UART's receive timeout with nothing to
+#                read is ended by a read of RBR (a million interrupts a
+#                second, one core lost: #1368), a busy detect by a read
+#                of USR, and every LCR write is read back until it holds
+#                (written while receiving it is ignored, and the divisor
+#                went into THR and IER).
+#   BT power     BT_ON is switched with the chip's CTS (our RTS and
+#                automatic flow control) held off across its rising
+#                edge, or the controller comes up in autobaud mode and
+#                answers HCI_Reset and then nothing.
+#   RP1 EEE      the Pi 5's PHY has Energy Efficient Ethernet turned off
+#                (MMD 7.60 cleared): left on, 9P bulk lost a fifth.
+#   device modes #G, #I2C, the camera and the fan open to whoever has
+#                them in their name space (0666): at 0664/0660 a pin
+#                exported to another machine read and did not write.
+#   32000        audioctl's rate table has 32000 (HDMI's least) and
+#                48000 on the native kernels and the emulator.
+#
 # Usage: tests/host/kernelpins_test.sh
 #
 
@@ -165,5 +188,58 @@ if echo "$ns" | grep -q 'sys->bind("#scs", "/net", Sys->MBEFORE)' &&
    [ "$(echo "$ns" | grep -n 'FORKNS' | cut -d: -f1)" -lt "$(echo "$ns" | grep -n '#scs' | head -1 | cut -d: -f1)" ]
 then ok "a network console session binds the connection server and DNS (#scs, #sdns) after forking its namespace"
 else no "a network console session has no /net/cs: a dial of a name fails from the board's console"; fi
+
+# #1368: the run queue's bit is the queue's, not the process's priority now.
+nc() { grep -v '^[[:space:]]*\*\|/\*'; }
+rdy=$(sed -n '/^ready(Proc \*p)/,/^}/p' os/port/sched.c | nc)
+rp=$(sed -n '/^runproc(void)/,/^}/p' os/port/sched.c | nc)
+if echo "$rdy" | grep -q 'pri = p->pri;' && echo "$rdy" | grep -q 'rq = &runq\[pri\];' \
+   && echo "$rdy" | grep -q 'occupied |= 1<<pri;' && ! echo "$rdy" | grep -q '1<<p->pri' \
+   && echo "$rp" | grep -q 'occupied &= ~(1<<(rq - runq));' && ! echo "$rp" | grep -q 'occupied &= ~(1<<p->pri)'
+then ok "a run queue's bit is set and cleared by the queue, p->pri read once (#1368)"
+else no "sched: ready() and runproc() must use the queue's bit, not p->pri, or anyhigher() is true for good (#1368)"; fi
+
+# The Pi 5's Bluetooth UART (DesignWare 16550).
+ub=os/bcm2712/uartbt.c
+bi=$(sed -n '/^interrupt(Ureg\*, void \*arg)/,/^}/p' $ub | nc)
+if echo "$bi" | grep -A3 'iir == Iidtimeout && (R(Lsr) & (Ldr|Bi)) == 0' | grep -q '(void)R(Rbr);'
+then ok "the Pi 5's BT UART ends an empty receive timeout by reading RBR (#1368)"
+else no "$ub: a receive timeout with nothing to read must read RBR, or it is taken a million times a second (#1368)"; fi
+if echo "$bi" | grep -A2 'iir == Iidbusy' | grep -q '(void)R(Usr);'
+then ok "the Pi 5's BT UART ends a busy detect by reading USR"
+else no "$ub: a busy-detect interrupt must read USR, or it is taken again for ever"; fi
+lc=$(sed -n '/^lcr(u32int v)/,/^}/p' $ub | nc)
+raw=$(grep -v '^lcr\|^[[:space:]]*R(Lcr) = v;' $ub | grep -c 'R(Lcr)[[:space:]]*=[^=]')
+if echo "$lc" | grep -q 'if((R(Lcr) & 0xFF) == (v & 0xFF))' && echo "$lc" | grep -q '(void)R(Usr);' && [ "$raw" = 0 ]
+then ok "every LCR write on the Pi 5's BT UART is read back until it holds"
+else no "$ub: LCR must be written through lcr(), read back, USR read while it does not hold ($raw raw writes)"; fi
+bp=$(sed -n '/^btuartpower(int on)/,/^}/p' $ub | nc)
+clr=$(echo "$bp" | grep -n 'R(Mcr) = mcr & ~(u32int)(Rts|Afe);' | cut -d: -f1)
+pw=$(echo "$bp" | grep -n 'btpower(on);' | cut -d: -f1)
+rst=$(echo "$bp" | grep -n 'R(Mcr) = mcr;' | cut -d: -f1)
+if [ -n "$clr" ] && [ -n "$pw" ] && [ -n "$rst" ] && [ "$clr" -lt "$pw" ] && [ "$pw" -lt "$rst" ] \
+   && grep -q '{ "hci0", &btphysuart, btuartpower }' $ub
+then ok "the Pi 5's radio is powered with its CTS held off, and #H's power uses it"
+else no "$ub: BT_ON must be switched with RTS and AFE off across it, or the radio comes up autobauding"; fi
+
+# The Pi 5's Ethernet PHY: Energy Efficient Ethernet off.
+at=$(sed -n '/^attach(Ether \*edev)/,/^}/p' os/bcm2712/etherrp1.c | nc)
+if echo "$at" | grep -q 'mdiow(ctlr, 14, 0x003C);' && echo "$at" | grep -A2 'mdiow(ctlr, 13, 0x4007);' | grep -q 'mdiow(ctlr, 14, 0);'
+then ok "the RP1 port's PHY advertises no Energy Efficient Ethernet"
+else no "os/bcm2712/etherrp1.c: EEE (MMD 7.60) must be cleared, or 9P bulk loses a fifth"; fi
+
+# Device files a board's name space hands out are open to whoever has them.
+modes=$( { grep -n '"fan",' os/bcm/devarch.c; grep -n '"ctl",\|"frame",' os/bcm/devcam.c;
+	   grep -n 'devdir(c, q, "ctl"\|devdir(c, q, "level"' os/bcm/devgpio.c; grep -n '"i2c0ctl",\|"i2c0data",' os/bcm/devi2c.c; } )
+nm=$(echo "$modes" | grep -c .)
+open=$(echo "$modes" | grep -c '066[6]\|0444')
+if [ "$nm" -ge 7 ] && [ "$nm" = "$open" ]; then ok "#G, #I2C, the camera and the fan open to whoever has them ($nm files)"
+else echo "$modes"; no "a board's device files must be 0666 (0444 to read): a pin exported to another machine could not be written"; fi
+
+# 32000 (HDMI's least rate) and 48000 in audioctl's table, both kernels.
+for f in os/port/audio-tbls.h emu/port/audio-tbls.c; do
+	if grep -q '{ "32000", 32000 }' $f && grep -q '{ "48000", 48000 }' $f; then ok "$f takes 32000 and 48000"
+	else no "$f: audioctl must take 32000 and 48000 ('rate 32000' was a bad argument on every board)"; fi
+done
 
 exit $fail

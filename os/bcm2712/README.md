@@ -32,7 +32,7 @@ tables in `radio.c`, and has not run on a D0 chip.
 | `devcam.c` | `#V`: RP1's CSI-2 receiver, the camera connectors, as the Pi 4's Unicam files |
 | `emmc2.c` | the card: `../bcm/emmc.c` again |
 | `radio.c` | Wi-Fi's pins, power and SDIO2 for `../bcm/ether4330.c`; Bluetooth's pins |
-| `uartbt.c` | Bluetooth's UART, as `/dev/eia0` |
+| `uartbt.c` | Bluetooth's UART (a DesignWare 16550), as `/dev/eia0` and as `#H`'s `hci0` (hci(3)), with the radio's power switch |
 | `rtcfan.c`, `devrtc.c` | the firmware's clock as `#r`; the fan, LED and button in `#P` |
 | `pcie1.c`, `nvme.c` | the external PCIe bridge and a drive on it, `#S/nvme0` |
 | `dma40.c` | the SoC's 40-bit DMA engines (channels 6-10), under `../bcm/dma.c`'s interface |

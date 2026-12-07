@@ -283,6 +283,8 @@ exactly the same symptom and is the more likely cause.
 
 Behavior changes should include tests. Prefer the repository’s Limbo test setup instead of ad hoc harnesses: build tests with `mk install`, then run them through `tests/runner.dis` or `./run-tests.sh`. Host integration checks belong in `tests/host/`. `.dis` files are never committed; if a change adds or removes a module, update `tools/dis-manifest.txt` to match (see above).
 
+A new `tests/host/*_test.sh` goes into a CI job in `.github/workflows`, or into `tests/host/not-in-ci.txt` with the reason it cannot run there (a display, hardware, a live service); `tests/host/ci_coverage_test.sh` fails otherwise. A fix only a board shows is pinned in `tests/host/kernelpins_test.sh` or by extracting the function and running it on the host, and the pin is checked to fail against the code before the fix. What no CI can check is on the bench checklist, `docs/HARDWARE-REGRESSION.md`.
+
 ## Security Review Priorities
 
 Model threats in this order unless a task says otherwise:

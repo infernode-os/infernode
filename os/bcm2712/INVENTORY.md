@@ -32,7 +32,7 @@ has the feature, which is what parity means.
 | RP1 MSI-X | n/a | `rp1.c` | **Proved** with Ethernet and USB |
 | Wi-Fi, 5GHz WPA2 | yes | `radio.c` | **Proved** |
 | Wi-Fi, TKIP group cipher | no | shared | Not supported, any board (`wpa.b`) |
-| Bluetooth classic | yes | `uartbt.c` | **Proved** by inquiry |
+| Bluetooth classic | yes | `uartbt.c` | **Proved** by inquiry. The controller is `#H`'s `hci0` (hci(3)), powered by `#H` with its CTS held off; `hcistress` (`tests/hcistress.b`) churn, churnopen, killonly, fuzz and loss pass 3 x 400 rounds since #1368 |
 | Bluetooth LE scan | yes | shared | **Proved**: `/net/bt/lescan` found 13 neighbours |
 | Bluetooth pairing, L2CAP | yes | shared | **Proved** against a Jetson: Just Works pairing, then an L2CAP channel out and an SDP query answered |
 | GPIO function, level, pull | yes | `gpiorp1.c` | **Proved** |
@@ -81,5 +81,6 @@ has the feature, which is what parity means.
 
 ## Blocks probably left alone
 
-V3D GPU, HEVC decoder, the IOMMUs, the SoC's DMA engines, the PiSP
+V3D GPU, HEVC decoder, the IOMMUs, the PiSP
 image pipeline: real work, with nothing in the system to use them yet.
+(The SoC's 40-bit DMA engines are used: `dma40.c`, for HDMI audio.)

@@ -898,6 +898,14 @@ jobs:
               digest_edge_test elgamal_test ipint_nomem_test libmp_edge_test rsa_edge_test
               x25519_test mnt_unexpected_test ninep_conv_test mldsa_test mlkem_test slhdsa_test
               pq_nodivide_test pq_residue_test
+              arp_rxmit_test arpread_bounds_test block_custom_pool_test devip_ctl_unwind_test
+              devip_read_cleanup_test devusb_lifetime_test ip_medium_lifetime_test ip_memsafe_test
+              ipifc_unbound_test ipv6_bounds_test parsecmd_limit_test proc_wakeup_order_test
+              qio_bypass_test qio_flow_test status_read_cleanup_test tcp_control_test tcpctl_args_test
+              tcpopt_bounds_test uart_open_unwind_test unmount_qid_test usbxhci_residue_test
+              kstrcpy_test rsagen_default_test draw_bounds_test draw_clip_test draw_name_test draw_op_test
+              freesubfont_test gengetwindow_test devfs_fsinfo_init_test exec_reap_test
+              gateway_dependencies_test veltro_xenith_policy_test ci_coverage_test
           - shard: 3
             tests: >-
               tools9p_integration_test activity_switch_test httpd_test httpd_auth_test
@@ -906,6 +914,9 @@ jobs:
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test
+              emurandom_test camera_layers_test idle_poll_cpu_test imgfilters_test layerfs_test
+              layers_view_test lucibridge_approval_test mc9p_fid_isolation_test nodevs_symlink_test
+              post_test veltro_git_security_test vidplay9p_layers_test
     permissions:
       contents: read
     env:

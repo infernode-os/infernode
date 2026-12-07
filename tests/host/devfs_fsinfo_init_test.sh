@@ -181,7 +181,13 @@ else
     fail "stat reported the wrong file - Fsinfo fd default is not -1: $(grep '^STATPROBE' "$LOG" || echo 'no STATPROBE line')"
 fi
 
-if grep -q 'fsqid: top-bit dev' "$LOG"; then
+# fsqid says so once when a stat's st_dev has its top bit set.  A disk
+# can have such a number (virtio's /dev/vda is 0xfe00), so the notice is
+# a fault only when the tree's own device does not have it.
+hostdev=$(stat -c %d "$CHURN" 2>/dev/null || stat -f %d "$CHURN" 2>/dev/null || echo 0)
+if [ $(( hostdev & 0x8000 )) -ne 0 ]; then
+    pass "fsqid's dev check skipped: this disk's own number has its top bit set ($(printf %#x "$hostdev"))"
+elif grep -q 'fsqid: top-bit dev' "$LOG"; then
     fail "fsqid saw a bogus dev - Fsinfo fields uninitialised"
 else
     pass "no fsqid dev warnings"

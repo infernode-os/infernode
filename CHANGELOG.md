@@ -43,6 +43,40 @@ All notable changes to InferNode are documented in this file.
   ClientHello is 1665 bytes larger). TLS 1.2's RSA key exchange, which
   has no forward secrecy, is no longer offered by `defaultconfig`: a
   program that must reach a server with nothing else names the suite.
+- **secstored's lockout counts every guess** (#1324). The lockout (ten
+  wrong passwords, then 60 s) checked the account before the PAK
+  exchange and counted a failure only after it, so connections opened
+  together all passed the check: N connections held open had N guesses
+  a cooldown, not ten. An attempt is now counted when it is asked, and
+  given back by a proof of the password or by an attempt that was no
+  guess (no account, a version or CNSA refusal). `secstored_test`'s
+  Parallel: 20 hellos for one account held open together, 10 answered
+  and 10 told the account is locked.
+- **factotum does what factotum(4) says of its keys** (#1312). `needkey`
+  is exclusive use: it was never given DMEXCL, so a second program could
+  open it and be asked for a key in the prompter's place. A key with a
+  `disabled` attribute answers no request, and a key with a `role` only
+  requests in that role: both attributes were left out of the match, so
+  a disabled key was given out and a `role=server` key answered a
+  client. The page no longer describes Plan 9's owner lists and
+  `speaksfor`, which were never implemented. `factotum_needkey_test`'s
+  Exclusive, `factotum_proto_test`'s RoleDisabled.
+- **claude-gate and codex-gate refuse an address beyond the loopback**
+  (#1324). Neither gate authenticates its clients, and the address it
+  bound was taken from `CLAUDE_GATE_HOST` or `CODEX_GATE_HOST`
+  unchecked: set to `0.0.0.0`, anyone who could reach the port ran turns
+  on the owner's subscription. A host that is not loopback, the empty
+  host included, is refused at start unless `*_GATE_ALLOW_REMOTE=1`,
+  which serves it and logs a warning.
+- **mc9p's `-n` dials public addresses only** (#1324). Its http domain
+  dialled whatever host a URL named, so any writer of `/mnt/mcp/http`
+  (a child given `caps.mcproviders`) reached the loopback and the LAN of
+  the server's host. `-n` now goes through publicnet, as `webfetch`
+  does: the name resolved, a private or reserved address refused, the
+  address checked the one dialled; `-l` allows loopback and private
+  addresses. `caps.mcproviders`' `domains` and `netgrant` were never
+  enforced and are now documented as such: the capability grants all of
+  `/mnt/mcp`, and VELTRO.md says how to grant one provider.
 
 ### Added
 
@@ -72,6 +106,265 @@ All notable changes to InferNode are documented in this file.
 - **`docs/REMOTE-SESSIONS-THREAT-MODEL.md`**: what `cpu`, `rcpu` and
   `rimport` lend another machine, and what each restriction is for. Its
   tested findings about InferNode's own `cpu` are #1356.
+- **The Bluetooth controller as a device, `#H/hci0`** (hci(3); #1367,
+  #1371, #1386). `data` is one whole HCI packet a read and a write, its
+  H4 type byte first, framed by the device (command, ACL, SCO, event,
+  ISO); `ctl` takes `baud`, `reset` and `power`; `status` counts what
+  the line did. A type byte that is none, or a byte the UART dropped,
+  makes reads refuse until a reset, and a reset keeps what the
+  controller sends after it. The Raspberry Pi 5 is the first board: its
+  radio's UART leaves `#t`, and `power` cycles BT_ON with the
+  controller's CTS held off across the rising edge (without that it came
+  up in autobaud mode and answered `HCI_Reset` and nothing after). The
+  Zero 2 W, 3B+ and 4 keep `/dev/eia0` for now; osinit gives bt9p
+  whichever the kernel has. `bt9p -t /dev/hci0/data` sets 115200 when it
+  opens the device (the line keeps its rate across opens) and changes
+  the rate through the device's own `ctl`. Tested by
+  `tests/host/devhci_frame_test.sh` (the framing against a scripted
+  line) and `tests/inferno/bt_hcidev_test.sh`; `tests/hcistress.b` is
+  the load the board ran (not a `_test`: it needs a radio nothing
+  holds), and the soak checks `#H/hci0/status` and moves 512 KB through
+  an RFCOMM echo every ten minutes.
+- **HDMI audio on the Raspberry Pis** (audio(3); #1269, #1365, #1366).
+  Each output is a device of its own: on a Zero 2 W `#A` is HDMI; on a
+  3B+ or 3A+ `#A` is the jack and `#A1` HDMI; on a Pi 4 `#A` the jack,
+  `#A1` HDMI0 and `#A2` HDMI1; on a Pi 5, which has no jack, `#A` HDMI0
+  and `#A1` HDMI1, fed by the BCM2712's 40-bit DMA engines. 16-bit
+  stereo at 32000, 44100 or 48000 Hz, sent as IEC 958 subframes; a sink
+  the firmware drives as DVI is refused at open, saying so. A write need
+  not end on a frame (sound from a TCP stream stopped at the first
+  segment that cut one), and a change of rate holds the clock packets
+  while N and CTS change and plays 300 ms of silence while the sink
+  locks. Heard on a Zero 2 W (two hours with no underrun; 37 minutes
+  streamed over Wi-Fi), on the Pi 4's HDMI0 and on both of the Pi 5's
+  ports. The Pi 4's HDMI1 has not been heard (it was silent with the 7"
+  panel attached) and a 3B+'s HDMI has not been run. audioctl takes
+  `rate 32000` and `rate 48000` on every board; the jack now takes a
+  bare verb, a write of part of a frame, and silences a buffer as it
+  finishes, so a close no longer clicks a buffer later.
+- **Debugging Limbo programs through files, and on another machine**
+  (#1319, #1327). debugfs(4) serves debug(2) as files: `clone` makes a
+  session whose `ctl` takes start, attach, breakpoints by source line
+  (pending until their module loads), cont, step, next, out, stop and
+  kill, with `event`, `procs`, `stack` and `vars` beside it, so a shell,
+  a script or an editor can debug. Spawned Progs are debugged with
+  their parent and stopped with it; a Prog that breaks is held where it
+  broke with its stack and variables readable. `emu -D` allows prog(3)'s
+  `dbgctl` and `heap`, refused otherwise; on the native kernel the word
+  `progdebug` on the boot command line does (they were refused for good,
+  so no board could be debugged, #1322). `svc/debug` (svc(8)) serves a
+  board's debugger to an editor on another machine, authenticated and
+  encrypted with listen's keys or those `-k` names. Tested by
+  `debug_test`, `debugfs_test.sh`, `debug_remote_test.sh`,
+  `debug_remote_auth_test.sh` and `progdebug_test.sh`. The VS Code
+  extension for Limbo is in its own repository,
+  `infernode-os/vscode-limbo`.
+- **Media hardware as files: codec(3), `#Ψ`, and vidcodec(1)** (#1346).
+  A conversation cloned from `#Ψ/codec` encodes I420 frames to an H.264
+  Annex B stream or decodes one, through its `data`, one picture or
+  frame a read, the output queue holding the writer back rather than
+  dropping. VideoToolbox on macOS, MediaCodec through the NDK on
+  Android; elsewhere the stub says there is no hardware, and `offers`
+  says whether the hardware or the host's software does each. vidcodec
+  serves a feed's frames as H.264 between machines (`-e` beside the
+  feed) and decodes them on the viewer as a vid9p feed, so wm/camera
+  reads it as any other. `codec_test`, `vidcodec_test`.
+- **A second IP stack on another of the host's networks, `#I1`**
+  (ip(3); #1363). A phone's `/net`, exported, reached only what its
+  default network did: with Wi-Fi up, Wi-Fi. `#I1` has its own tcp and
+  udp, each socket bound to the other network: on Android the carrier
+  (`ConnectivityManager.requestNetwork`), on an iPhone `pdp_ip0`. Where
+  the platform has none `#I1` is refused, saying so.
+  `listen ... {export '#I1'}` on the phone and a bind over a board's
+  `/net` give the board the phone's carrier. `devip_net1_test.sh`.
+- **A phone's compass, barometer, motion, power and camera as devices**
+  (#1341). sensor(3), `#Θ`: `status`, then `heading`, `pressure` and
+  `motion` as streams of lines and `power` read whole. video(3), `#Λ`:
+  the camera as a live YUV4MPEG2 stream, `ctl` choosing the camera,
+  size and rate; `vid9p -f '#Λ/y4m'` serves it as a feed for vision(4),
+  wm/camera and the rest. location(3)'s `#o` adds a true and magnetic
+  heading and a pressure altitude to each fix (HDT, HDM, PGRMZ), which
+  gpsfs reads as `heading=`, `mheading=`, `magvar=` and `baroalt=`. iOS
+  and Android bridges; on a desktop the stubs say absent, and
+  `INFERNODE_SENSOR_FAKE` and `INFERNODE_VIDEO_FAKE` give tests
+  something to read (`sensor_test.sh`, `video_test.sh`,
+  `location_test.sh`). wm/camera runs on the phones (their builds lacked
+  `$I420`, `$Tensor` and `$Bayer`), and every tree has `/mnt/video`.
+- **Unlock with the face or fingerprint** (#1341). After a password
+  unlock on a machine whose biometric store is available, wm/logon
+  offers to use it next time; accepted, the password is sealed in the
+  store (iOS's Keychain; on Android an AES-256-GCM key of the Android
+  Keystore made for the slot, needing a strong biometric for each use
+  and invalidated when the enrolled biometrics change) and the flag
+  `/usr/<user>/lib/biounlock`, which holds no secret, is made. The next
+  start unlocks secstore from the store; anything wrong falls back to
+  the password field and says so. Each unlock and enrolment is an audit
+  record where `/mnt/audit` is. `logon_bio_test.sh`.
+- **Slack workspaces as files: slack9p(4)** (#1340). `/mnt/slack/ctl`
+  connects a workspace; its channels and direct conversations are
+  directories of `info`, `history`, `feed` and `post`, and its `event`
+  gives each message as it comes, through Slack's Web API and Socket
+  Mode. Tokens are factotum's (`service=slack`, `service=slack-socket`);
+  a missing one is said in `ctl` and factotum never asks the user.
+  `lib/slack/app.json` is the app to make in one's own workspace. Boot
+  connects the workspaces `/lib/veltro/sources/slack.conf` names and
+  gives each `event` to msg9p. An agent can be given one conversation's
+  `feed` and `post`, never `/mnt/slack` or a workspace. Built on
+  **websocket(2)**, a new RFC 6455 client (ws:// and wss://, verified
+  against `/lib/certs`). `slack9p_test.sh`, `websocket_test.b`,
+  `websocket_test.sh`.
+- **OAuth 2.0 sign-in for mail** (oauth(2), auth/oauth(8); #1339).
+  Gmail and Microsoft 365 no longer take a password over IMAP and SMTP.
+  `auth/oauth` signs in from a connector's manifest
+  (`/lib/connectors/gmail`, `/lib/connectors/microsoft`) by the browser
+  (PKCE, a loopback redirect) or with `-d` by the device grant, and
+  writes a `proto=oauth` key to factotum for each service. factotum
+  answers such a key as `proto=pass` does, with an access token for the
+  password, refreshing it within a minute of its end and saving the
+  rotated refresh token into every key that held the old one. mail9p and
+  the message layer's email source sign in with IMAP `AUTHENTICATE
+  XOAUTH2` and SMTP `AUTH XOAUTH2` where factotum has such a key. No
+  client is registered for InferNode with either service: each manifest
+  says where to make one. factotum(2) gains `haskey`. `oauth_test.sh`.
+- **Calendar and mail for the agent** (#1338). calendar9p(4) serves
+  local `.ics` files and directories (ics(2): RFC 5545 events and the
+  common RRULEs, across daylight saving) with `today`, `upcoming`, the
+  events as files, `ctl`'s `add` and an `alerts` stream that boot gives
+  msg9p, so a reminder reaches the agent (an event about to start as
+  urgent). mail9p gains a read-only view (`-r`, attached `ro`): no root
+  `ctl`, `compose` or `draft-reply`. A `calendar` tool (today and
+  upcoming alone) and a read-only `mail` tool over that view; a reply is
+  still drafted and sent only when the user approves it. `ics_test`,
+  `calendar9p_test.sh`, `mail9p_imap_test.sh`, `veltro_security_test`.
+- **Network settings, and wifi(1)** (#1334). wm/settings gains a Network
+  panel with three views of what `/net` serves: Interfaces (every
+  `etherN` with link, speed and addresses), Wi-Fi (through wifi(1)) and
+  Bluetooth (through bt9p and bthid: scan, pair by numeric comparison
+  or PIN, forget, connect an LE mouse). wifi(1) composes the radio's
+  files, ip/wpa, ip/dhcp and factotum: `status`, `scan`, `join`,
+  `leave`, `known`, `forget`; a passphrase is read from standard input,
+  never an argument, and goes to factotum. bt9p gains `/net/bt/paired`
+  and a `pin` verb. Settings' timed helpers are killed when a wait gives
+  up on them (each left a process blocked for good, in every panel).
+  `settings_network_test.sh`.
+- **bt9p's `pagescan`** (#1361): the controller's page scan interval,
+  window and type, kept across `up` and `reset`. A Zero 2 W, whose radio
+  shares its antenna with Wi-Fi, answered half of a host's pages at the
+  controller's default; `pagescan 640 24 interlaced` answered 24 of 24,
+  at about 7% of the radio's time against 1%. Nothing changes until it
+  is written.
+- **sh-alphabet(1), Inferno's typed shell, is back** (#1349), with its
+  fs, abc and grid typesets (alphabet-fs(1) and the rest), from the 2006
+  tree. `alphabet_test.sh` runs the pages' examples against the host's
+  answers.
+- **Manual pages for the programs that had none, and a catalogue**
+  (#1310). Pages for 33 programs, among them sed, seq, xargs, ed, tone,
+  scap, lucifer, luciuisrv, llmsrv, vid9p, lucibridge and wmexport, each
+  saying where it differs from the Unix command of its name. Every
+  command of `appl/cmd` now has a page or is on `tools/whatis`'s list of
+  programs that are not pieces, and `pieces_test.sh` fails a command
+  with neither. `docs/PIECES.md` lists the pieces by job,
+  `docs/UNIX-HABITS.md` gives 180 Unix command lines as they are written
+  here, and `docs/COMPOSITION-CASES.md` records composition decisions as
+  they were made.
+- **Tools for the native kernel and the boards.** `tools/nativefuzz -R`
+  records each run with QEMU's record/replay, keeping a failed run's
+  recording, card and kernel; `-r` replays it and `-g` puts gdb on the
+  replay, reverse execution included (#1279). `tests/crossbench.b`
+  measures what each crossing a composition uses costs (a channel, a
+  system call, a pipe, file2chan, 9P local and between machines, plain
+  and encrypted, sdg, another Dis VM), and `tools/boundary-bench` the
+  same from the shell (#1307, #1310). The soak runs vmstress as it is
+  run and checks its traffic grows, samples the firmware's throttling
+  flags, rides out a network outage of up to two hours instead of
+  ending the run, and runs a re-held load once in every VM (#1303,
+  #1308, #1370).
+- **Measurements and documents.** The Pi 5's RNG200 assessed under SP
+  800-90B: 6.480 bits a byte, IID tests and restart test passed, so the
+  kernel's claim of 4.0 holds (`docs/ENTROPY-ASSESSMENT.md`, #1375).
+  The Pi 5's native kernel against the hosted emulator, and its LAN
+  bulk rates with an idle client
+  (`docs/arm64-jit/BENCHMARK-arm64-bcm2712.md`; #1323, #1325, #1329).
+  Phones and boards composed on a bench, each measured, with the
+  commands for six demos (`docs/PHONE-PEER.md`,
+  `docs/PHONE-PEER-DEMOS.md`, `docs/GRID-ROLES.md`; #1341, #1359,
+  #1373, #1383).
+
+### Changed
+
+- **The phone apps run the login screen, in CNSA mode, and keep `/usr`
+  across updates** (#1341). Both apps skipped wm/logon, so a phone had
+  no secstore, no factotum and no keys; the login screen now runs and
+  makes the secstore account on first run. The home is durable: the app
+  names it in `EMUHOME` (iOS's Application Support, Android's
+  `filesDir/home`), which the profile takes as `$emuhome` for `/usr`'s
+  overlay, so an update no longer loses the account and keys. Both apps
+  set `CNSAMODE=1`, so a phone speaks only CNSA 2.0 to other InferNode
+  machines and **reaches no TLS server that does not speak CNSA's TLS,
+  a model's public API included**: a phone's agent uses a model through
+  another machine (`docs/PHONE-PEER.md`). The login screen offers a
+  phone the Desktop as well as Assistant, the Desktop first when a
+  keyboard is attached; with no login screen Assistant starts, as
+  documented (#1363). A developer's launch skips the login screen with
+  `INFERNODE_SKIPLOGON=1`.
+- **TLS's key-exchange groups are modules** (#1380). The five groups
+  (SecP384r1MLKEM1024, X25519MLKEM768, X25519, P-256, P-384) are each a
+  module of one type (`module/tlsgroup.m`) found in
+  `/dis/lib/crypt/group` when tls(2) is initialised, as factotum finds
+  its protocols: a group whose file is not in the name space is neither
+  offered nor accepted, and with none client and server say so. Private
+  halves are one list in the connection's state, wiped whole (X25519's
+  was a local never wiped). `tlsgroup_test`, and `tls_hrr_test`'s
+  name-space cases.
+- **The board's GPIO, I2C, camera and fan files open to whoever has
+  them** (#1344). Their modes (0664 and 0660, owned by eve) refused a
+  write to anyone but the board's owner, so a pin exported to another
+  machine read and did not write: listen serves as the user it
+  authenticated. What a program may do is what its name space holds:
+  one not given `#G`, or given one pin's directory, has nothing else to
+  write.
+- **styxservers takes the client's message size, up to a megabyte**
+  (#1347). A Tversion was held to 8K whatever was offered, so every
+  mount of a styxservers server (vid9p among them) read in 8K pieces: a
+  460 KB frame was 56 round trips, and a Galaxy A55's camera reached a
+  Mac at 15.7 frames a second of 30. With the size the client offers
+  taken (a mount over a pipe offers 32K) it reached 29.7.
+  `styxservers_hostile_test`'s LargeVersion.
+- **The window typed into is kept clear of the keyboard on the screen**
+  (#1341). As a phone pans its app above its own keyboard, wm/wm moves
+  the window with the keyboard focus up when wm/osk docks or changes
+  height, and makes one taller than the room above it that tall. The
+  Desktop starts wm/osk where `$osk` is on (boards and phones). A Tk
+  entry or text taking the focus asks the window manager for the
+  keyboard (`kbd 1`, `kbd 0`), and Lucifer on a phone shows and hides it
+  for a form's fields. `wm_dock_test.sh`, `tk_test`'s FieldKbd.
+- **The kernel's common services are in files of their own** (#1332,
+  #1335). Errors, reference counts, kernel strings, the device helpers,
+  `eve`, the scheduler, and print, panic and the debug keys moved out
+  of `proc.c`, `chan.c`, `sysfile.c`, `devcons.c` and `main.c`, in
+  `os/port` and `emu/port`. Functions are moved unchanged.
+- **`tools/compile-limbo.sh` finds a module's `PATH` in the `.m` files
+  it includes** (#1318). It read the `.b` alone and skipped 983 of the
+  993 `.b` files under `appl/`, `acme.b` among them. Includes are
+  followed as limbo follows them; an interface listing a path per
+  implementation gives the one named after the source; `-n` prints
+  where a file would install. `compile_limbo_path_test.sh`.
+- **The design principles and the compose-first skill** (#1305, #1306,
+  #1310, #1378). `docs/DESIGN-PRINCIPLES.md` gains "Compose before you
+  write", "Write programs that compose", where code runs, dependencies
+  as the maintainer's decision, what a composition trusts and when
+  speed decides; a mode switch inside a program is named as cat -v. The
+  VPN example is a test (`net_import_test.sh`). The compose-first skill
+  is the condensed one, and asks the user about other machines.
+- **Contributing** (#1283): a pull request starts from an issue a
+  maintainer has agreed to; large contributions arrive a reviewable
+  step at a time; AI-assisted contributions are allowed, said so, and
+  understood and verified by the contributor.
+- **Documents say what was checked** (#1311). The Zero Trust document
+  no longer calls the kernel's isolation formally verified or the
+  formal results run in CI; errata in sys-open(2), open(5),
+  sys-fversion(2), sys-millisec(2), sys-0intro(2), ip(3), cons(3),
+  osinit(8), keyfs(4) and others.
 
 ### Fixed
 
@@ -82,6 +375,229 @@ All notable changes to InferNode are documented in this file.
   the scratch tree when `rcpu` is killed alone.
 - **memdraw**: filling an image of under 8 bits a pixel, a row ending on a
   byte rewrote the byte after it, past the image on its last row.
+- **Raspberry Pi 5: a Bluetooth UART receive timeout with nothing to
+  read hung the board** (#1369, fixes #1368). The radio's DesignWare
+  UART can raise a receive timeout with its FIFO empty (a FIFO reset as
+  a character arrives does it, and reopening the radio just after a
+  close did it every few dozen times); only a read of RBR ends it. The
+  handler found no data and returned, and the interrupt was taken again
+  at once, a million a second on one core, so the Dis programs waiting
+  on the process it had interrupted waited for good. The handler reads
+  RBR, as Linux's 8250_dw does, and eia status counts it (`bogus`).
+  hcistress's churn hung the board within 0 to 210 rounds on every
+  kernel tried; 3 x 400 rounds now pass.
+- **Raspberry Pi 5: the Bluetooth UART's line control is written until
+  it holds** (#1369). A write to LCR while the UART receives is ignored
+  and raises a busy-detect interrupt that only a read of USR ends, so a
+  rate change wrote its divisor into THR and IER. Every LCR write now
+  reads it back and, until it holds, empties the FIFOs and reads USR, as
+  Linux's `dw8250_check_lcr` does; status counts the busy detects. The
+  staging clock is linked at boot on cpu0, whatever core opens the port
+  first.
+- **Native kernel: a run queue's bit could stay set with nothing on the
+  queue** (#1369). A process readied on one core while still finishing
+  `sleep()` on another was queued at PriLock's level and dequeued after
+  its priority was put back, so the dequeue cleared the wrong level's
+  bit. `anyhigher()` was then true for good, and every `unlock()` and
+  preemption check yielded to nothing. The bit cleared is now the
+  queue's the process was taken from. Seen on the Pi 5.
+- **Raspberry Pi 5: Energy Efficient Ethernet is off on the RP1 port**
+  (#1326). The BCM54213 advertised EEE, which the Pi 4's driver turns
+  off and this one never touched. Plain 9P bulk from a LAN client went
+  from 31 to 37-38 MB/s, above hosted Linux's 36 on the same board.
+- **Wi-Fi rejoins after a join fails over a live association** (#1342;
+  Pi Zero 2 W, Pi 5). A Zero 2 W lost its access point with the radio
+  still saying "associated"; osinit's watch asked for a join, the join
+  failed, and the supplicant, never told the association had gone,
+  waited on a read for ever: the board was off the network 7.5 hours
+  later. A join that fails over a live association now ends it as any
+  loss does, and the supplicant rejoins with its backoff. A join that
+  succeeds tells nobody, as before, so the Pi 5's first WPA2 handshake
+  is not lost (a first version cost it one on every boot).
+  `ether4330_bounds_test.sh`.
+- **Bluetooth LE peripherals stay connected** (#1336). ATT runs both
+  ways on one bearer, and a peripheral asks the central too: a
+  Microsoft mouse asked for Central Address Resolution once connected,
+  bt9p dropped the request, and the mouse hung up 30 s later, every
+  time. A peer's requests are now answered (MTU, attribute not found,
+  invalid handle, not supported). A dial whose link is up when its 15 s
+  end gets 35 s more for its setup, so a mouse that wakes late in a dial
+  is not hung up mid-discovery. btmock(4) gains such peripherals;
+  `bt_le_peer_test.sh`.
+- **bt9p: a flushed pair or ctl write is answered by its Rflush alone**
+  (#1352). Settings' pairing panel kills its `pair` writer once
+  `/net/bt/pair` says "paired"; bt9p answered the flush and then the
+  write, under a tag the client had used again, and every call on
+  `/net/bt` after it failed ("mount rpc error").
+- **A board's network console session has the connection server**
+  (#1381). Its name space was copied from init's before the boot
+  started ndb/cs and DNS, so it had no `/net/cs`, and getauthinfo from a
+  Pi 4's console failed. It binds `#scs` and `#sdns` as the boot's shell
+  has them.
+- **riscvvirt: the second display had no default font** (#1341).
+  getdefont aligned the font's bytes by moving them inside `defontdata`,
+  which held only for the first call; on riscv64, where the data is two
+  bytes off, wm/logon after wm/osk got none and the login screen stayed
+  blank. The bytes are copied.
+- **Compiled recursion kept the VM** (#1302). The arm64 and riscv64 JITs
+  checked the time slice only at backward jumps, so a recursive function
+  held its VM until it returned: fib(30) for 4.7 s on a Pi Zero 2 W, a
+  ticker shut out for 48 s on the Jetson. A call to an earlier address
+  now checks it, at no cost to fib's rate. `jit_callresched_test.sh`.
+- **A shift by its operand's width or more gives one answer** (#1304).
+  Byte and big shifts were undefined C: `200 << 33` was 144 from the
+  interpreter and the amd64 JIT and 0 from the arm64 and riscv64 JITs.
+  The count is taken mod 64 for bytes and bigs as for ints. Found by
+  disfuzz; `shift_count_test.sh`.
+- **Drawing lets the VM go** (#1301, #1331, #1350). A local display's
+  buffer was guarded by the VM alone, so every write to `/dev/draw` held
+  it while devdraw drew: on a Pi Zero 2 W drawbench froze its VM, and
+  the card's file server with it, for 4.7 s at a time, and a soak's
+  verified TLS handshakes took 15-18 s and were hung up on. A local
+  display is now locked as a remote one is, and its batch is written
+  from a copy with the VM let go, in order. The free routines of Draw
+  and Tk keep the collector's state across the release (a block could
+  be destroyed twice: `alloc:D2B`), and wmsrv no longer merges a motion
+  into a press or release. `draw_release_test.sh`.
+- **A display's subfonts are freed with their names** (#1309): 641
+  bytes lost for every display a program opened and drew text on. A
+  Zero 2 W's soak grew all day by it. `subfont_free_test.sh`.
+- **9P: a stat entry no Rstat or Twstat can carry is refused** (#1333).
+  Their length field is 16 bits; entries of 65536 and 65537 bytes were
+  sent with the length mod 65536, and a wstat through a mount sent 0 or
+  1 bytes and reported success. `ninep_statlen_test`.
+- **A program run on another machine in a window here keeps its window**
+  (#1351). wmimport returned with its command, so `cpu` ended the
+  session and the proxy serving the windows went with it: `wm/sh`, whose
+  init spawns its main and returns, never had a window. wmimport now
+  returns when its windows have all gone (`Wmlib->importwait`), or ten
+  seconds after the command if none came. `remote_window_test.sh`.
+- **Debugging works again** (#1319). debug(2) read a Prog's stack at
+  32-bit columns on 64-bit hosts, dis(2)'s `src` took the type digests
+  for the source path (so debug(2), stack(1), the profiler and deb(1)
+  found no source), and `startprog`, refused, waited for ever: wm/deb
+  hung at start. debugfs finds a module's `.sbl` beside its `.dis`, where
+  `tools/compile-limbo.sh` leaves it.
+- **Xenith: a file that never ends or answers no longer freezes it**
+  (#1355). Opening the theme's `event` file froze Xenith for good: it
+  was read to its end on Xenith's own thread. A file with no size, a
+  pipe or a host FIFO is now opened, loaded and Put in the background,
+  its reader killed when the load or save is cancelled; Edit's `r` and
+  `e` read such a file for a second and 256K at most; a look stats a
+  name rather than opening it. `xenith_race_test.sh`, and
+  `tools/xenith-fuzz` now runs among files that misbehave.
+- **Xenith: what random use inside Lucifer found** (#1362). A file name
+  with a bar in it grew its tag without end; an Edit's warnings and
+  another proc's waited for each other for good; a window squeezed to
+  its tag asked the draw device for an image of no area at every redraw
+  ("bad rectangle"). An internal error now prints where it came from.
+- **Phones keep serving while locked** (#1381). Android took a locked
+  app's network away and a Pi 4's session with a Galaxy ended 6.6 s
+  after the lock: the app now runs a foreground service, with location
+  and camera among its types when they are granted. iOS suspends a
+  locked app; while something reads `#o/nmea` the location background
+  mode keeps it serving (a Mac read a fix a second through 4.6 minutes
+  locked). The emulator's accept goes on past a call that ended before
+  it was accepted, which listen(1) took for its own error and exited.
+- **The phones' screens and keyboards** (#1341, #1363, #1381).
+  - A finger held still (button 1 becoming 3) shows wm/wm's menu, works
+    the gunsight and sweeps, and held on a window's frame moves it; a
+    phone could only reshape.
+  - A phone turned and back no longer leaves the docked keyboard dead,
+    and a hidden keyboard's keys no longer stay on the screen: wm/wm
+    reshaped by the old screen, a window let go of stayed on the
+    display while anything held its image, and devdraw did not flush
+    the area of a window freed by name (`wm_screenchange_test.sh`).
+  - wm/osk no longer flickers or flashes dark: it paints off the screen
+    and copies in one draw, and a Plain window is not filled before its
+    app paints. It hides only once an attached keyboard has typed (an
+    iPhone announces a Bluetooth mouse as a keyboard).
+  - Two fingers give button 2: a tap clicks between them, held still
+    they hold it, so a mouse's middle button mapped by AssistiveTouch
+    works on an iPhone.
+  - wm/sh and wm/shell: typing with the caret in old output goes on the
+    command line, and Delete stops at the output point (a command typed
+    after either was never sent; `wm_shell_test.sh`).
+  - wm/logon keeps a password half typed when the keyboard on the screen
+    comes or goes, wraps its lines to the window, and takes down a
+    biometric prompt whose wait gave up.
+  - Android: a hardware keyboard's Shift is kept (a password with a
+    capital was refused); a configuration change no longer exits the app
+    with no crash record; the clipboard is used on the main thread (it
+    aborted the app); the runtime it extracts is readable by every
+    Inferno user, so a peer authenticated as itself can load ssl.
+  - iOS: a Face ID failed and cancelled at the login screen faulted the
+    emulator (the Objective-C bridges were built without ARC;
+    `ios_objc_arc_test.sh`); `#I1` was refused for want of `netbridge.o`
+    in the link.
+- **A Stripe payment moved no money** (#1324). It created a
+  PaymentIntent with no customer, payment method or confirmation, and
+  history recorded it paid. An account's secret is now `sk_...` or
+  `sk_...:cus_...:pm_...`, and a payment is that customer's saved
+  method charged and confirmed in one request, recorded paid only when
+  it succeeded; a refusal closes the proposal and gives the budget
+  back. An uncertain outcome leaves the proposal pending, and approving
+  it again resends the same request under the same Idempotency-Key (a
+  retry was a new PaymentIntent). `stripe_test`,
+  `wallet9p_stripe_test`.
+- **The hosted emulator's audioctl** (#1366). It takes 32000 and 48000
+  Hz; SDL3's back end (macOS, iOS, Android) answered every line it could
+  not parse as done; OSS played a rate its device lacked at the wrong
+  pitch and now refuses it. tone(1) stops, saying why, when its rate is
+  refused.
+- **Windows: a removed file's name goes at once** (#1352). A file
+  removed while open kept its name until the last handle closed, so a
+  stat found it and a create of the name was refused. Remove asks for a
+  POSIX delete, or renames the file aside first.
+- **vmstress counts its round trips in a big** (#1376). The Pi 5's 24 h
+  soak passed 2^31 round trips at 19 hours, the total went negative, and
+  the soak called vmstress stopped for the rest of the run.
+- **Smaller fixes found by CI** (#1350): wm/shell types queued
+  characters before Tk takes the next key (`echo abd`, Left, `c` came
+  out reordered); htmldoc's `drop` no longer hides another window's page
+  from a concurrent `find`.
+
+### Build and CI
+
+- **Dependencies:** softprops/action-gh-release 3.0.5,
+  ossf/scorecard-action 2.6.0, sigstore/cosign-installer 4.1.4,
+  anchore/sbom-action 0.24.4 and github/codeql-action 4.39.5 (#1313,
+  #1314, #1315, #1317, #1374);
+  claude-agent-sdk 0.2.189 for `tools/claude-gate` (#1316).
+- **CI** (#1321, #1350, #1352): apt retries its downloads and its index
+  updates; a Windows pool panic names its callers as image and offset,
+  the build keeps its symbols and a failed job its binary, and a block
+  freed twice says who freed it first; tests that failed on slow
+  runners wait for what they measure (`login_test`, `web_browser_test`,
+  sdg's counter lock, `wallet_persist_test` on macOS, which has no
+  timeout(1)).
+- **Every host test runs in CI or says why not.** 67 of
+  `tests/host`'s tests were named by no workflow, and two had been
+  failing unseen: `gateway_dependencies_test` checked exact versions
+  Dependabot had since moved (it now checks each pin is exact and at
+  least the audited release), and `genrandom_test` tested the ChaCha20
+  generator HMAC_DRBG replaced on 2026-11-10 (removed; `emurandom_test`
+  covers the generator). 47 now run in CI's Linux shards, among them 33
+  native-kernel and source checks (IP, TCP options, USB xHCI, UART,
+  qio, draw); `devfs_fsinfo_init_test` no longer takes a disk whose
+  device number has its top bit set (virtio's 0xfe00) for a fault. The
+  rest are in `tests/host/not-in-ci.txt` with the reason (a board, a
+  model's weights, a live service or key, macOS), and
+  `tests/host/ci_coverage_test.sh` fails on a test in neither.
+- **The Pi 5 fixes are held in CI.** `kernelpins_test.sh` pins the run
+  queue's bit (#1368), the Bluetooth UART's RBR and USR reads and its
+  LCR read-back, BT_ON with CTS held off, the RP1 PHY's EEE off, the
+  board device files' modes and audioctl's 32000 and 48000; each pin
+  fails against the code before its fix.
+- **Manifest and manual.** `tools/dis-manifest.txt` lists `rcpu`,
+  `rimport`, `rconnect`, `tlspsk` and ten test modules the build made
+  unlisted (a module the manifest does not list can stop being built
+  unnoticed). 103 manual pages were missing from their section's
+  `INDEX`, which wm/man lists a section from, `codec(3)`, `sensor(3)`
+  and `video(3)` among them: `tools/manindex.py` adds them and
+  `pieces_test` fails on one missing.
+- **`docs/HARDWARE-REGRESSION.md`**: what CI checks for each board and
+  what only the bench can, as a checklist for a release.
 
 ## [0.12.1] - 2026-11-24
 

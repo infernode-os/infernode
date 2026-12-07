@@ -65,5 +65,14 @@ for c in $(grep -o '`[a-z0-9]*` (\*no page\*' "$P" | sed 's/`\([a-z0-9]*\)`.*/\1
 	fi
 done
 
+# Every page is in its section's INDEX, which wm/man lists a section from
+# (103 pages were not, codec(3), sensor(3) and video(3) among them).
+if missing=$(python3 "$ROOT/tools/manindex.py" -n 2>&1); then
+	pass "every manual page is in its section's INDEX"
+else
+	printf '%s\n' "$missing" | head -5
+	fail "pages missing from man/*/INDEX: run tools/manindex.py"
+fi
+
 [ "$fails" -eq 0 ] && { echo "pieces_test: all passed"; exit 0; }
 echo "pieces_test: $fails failed"; exit 1

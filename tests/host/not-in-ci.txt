@@ -1,0 +1,37 @@
+# Host tests no CI job runs, and why.  tests/host/ci_coverage_test.sh
+# fails on a tests/host/*_test.sh that no workflow names and this file does
+# not list.  One line a test: its name without .sh, then the reason.
+# When CI gains what a test needs, move the test into a job and take its
+# line out (the check fails while both say so).
+#
+# Hardware: a board, a GPU or another architecture
+arm64_jit_typecode_leak_test	the arm64 JIT: needs an arm64 host (no arm64 runner builds the emulator)
+trtsrv_test	the Jetson's GPU and DLAs through TensorRT; skips elsewhere
+entropy_assess_test	builds NIST's SP 800-90B tools at a pinned commit, which no job installs; run it with a board's rngdump (docs/ENTROPY-ASSESSMENT.md)
+#
+# Another operating system
+build_test	the macOS build script; macOS only
+#
+# A model's weights, fetched by hash and not in the tree
+visnet_test	YOLOX-nano's ONNX weights and onnxruntime (VISION_ONNX, VISION_MODEL)
+vision_test	a real detector's weights (VISION_MODEL)
+vision_feed_test	a real detector's weights (VISION_MODEL)
+#
+# A live service, a network or a secret
+dp9ik_live_test	9front's image fetched and booted under qemu-system-x86_64 (opt-in, NINEFRONT=1)
+llmsrv_tooluse_test	a real model's API (ANTHROPIC_API_KEY)
+tooluse_protocol_test	a running llmsrv with a model behind it (port 5640)
+veltro_live_test	a real model (VELTRO_LIVE_URL)
+lucifer_agent_test	a real model, and the SDL emulator to boot the desktop
+wallet_e2e_test	Ethereum Sepolia's public RPC node over the network
+wallet_tx_test	a funded Sepolia account in secstore, and the network
+payfetch_test	x402-test-server, a sibling checkout (../x402-test-server)
+stripe_test	Stripe's test API (STRIPE_TEST_KEY)
+#
+# Not yet verified where CI would run them (being checked; move into a job
+# once they pass there)
+charon_quit_test	the SDL emulator under wm/wm: to go in the GUI job's list once it passes there
+charon_select_test	the SDL emulator under wm/wm: to go in the GUI job's list once it passes there
+wm_camera_test	the SDL emulator under wm/wm: to go in the GUI job's list once it passes there
+xen_boot_test	the SDL emulator (dummy driver): to go in the GUI job's list once it passes there
+claude_gate_test	the gateway's Python dependencies, which no Linux job installs: to be checked in CI

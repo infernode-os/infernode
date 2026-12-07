@@ -36,3 +36,7 @@ srv9 srv9
 ssl ssl
 touch touch
 vm vm
+codec codec
+sensor sensor
+snarf snarf
+video video

@@ -931,5 +931,5 @@ unless `BAREMETAL_QEMU_PATCHED=1` says otherwise.
 - **The tryboot firmware handshake and the watchdog's countdown** are
   things QEMU models neither of.
 - **USB storage and USB serial** (`diskusb` and `usbserial`, section 8) run only on xHCI machines (virt, Pi 4); a Pi 3 enumerates such a device and leaves it alone. **The Pi 4** (`os/bcm2711`) is built and booted under QEMU's `raspi4b` in CI; see [os/bcm2711/README.md](../os/bcm2711/README.md).
-- Audio and HDMI sound are checked by ear on a board, not automatically ([the Pi 4's](#sound-on-a-pi-4-the-jack-and-hdmi-by-ear)); the Pi 5 has no audio device yet.
+- Audio and HDMI sound are checked by ear on a board, not automatically ([the Pi 4's](#sound-on-a-pi-4-the-jack-and-hdmi-by-ear)); the Pi 5's HDMI sound (`#A`, `#A1`) was heard on both ports (os/bcm2712/INVENTORY.md). The bench checklist is [HARDWARE-REGRESSION.md](HARDWARE-REGRESSION.md).
 - On virt only: KVM untried. USB there is xHCI on the PCI bus and optional (`-device qemu-xhci`).

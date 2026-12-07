@@ -260,6 +260,8 @@ integrity check recomputed independently from the station nonce the
 supplicant actually drew from `/dev/random`. A wrong passphrase fails
 it.
 
-None of that involves a radio, and none of it can. **No part of this has
-spoken to a real access point.** The board test is in
-`os/bcm2837/README.md`.
+None of that involves a radio, and none of it can. The board test is in
+`os/bcm2837/README.md`; on real access points WPA2-PSK has since joined
+on the 3B+ (`tests/acceptance/wifi.py`, hostapd, 2026-09-17), the Pi 4
+(47 Mbit/s) and the Pi 5 (5 GHz), and the Zero 2 W joins at boot. The
+release checklist is `docs/HARDWARE-REGRESSION.md`.

@@ -60,6 +60,7 @@
 | [CLAUDE.md](../CLAUDE.md) | Development guide for Claude Code (build, test, project structure) |
 | [TUTORIAL-9P-SERVICE.md](TUTORIAL-9P-SERVICE.md) | **Worked tutorial** — design, build, test, and document a 9P service (`countfs`); every artifact ships in-tree |
 | [TESTING.md](TESTING.md) | Testing guide (unit tests, integration tests, CI) |
+| [HARDWARE-REGRESSION.md](HARDWARE-REGRESSION.md) | What CI checks for each board and what only the bench can: the release checklist per board, the bench fixes since 0.12.0, what is open on hardware |
 | [NATIVE-FUZZING.md](NATIVE-FUZZING.md) | Fuzzing the native kernel (`tools/nativefuzz`) under QEMU and on a board, what it found and what is open |
 | [SOAK.md](SOAK.md) | One soak runner for every Raspberry Pi (`tests/soak/`): design and how to run it |
 | [PERFORMANCE-SPECS.md](PERFORMANCE-SPECS.md) | Performance specifications and benchmarks |

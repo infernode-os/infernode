@@ -477,7 +477,7 @@ jobs:
         # dossrv must decide "damaged entry" from the on-disk name, not
         # the badent- alias it hands out: a healthy file named badent-1
         # has to have its clusters freed by rm. The same fixture runs
-        # under QEMU in baremetal_test.sh, which no workflow runs; this
+        # under QEMU in baremetal_test.sh (baremetal.yml, on os/ changes); this
         # is the hosted copy, against the emu built above. 77 = skip
         # (no emu or python3).
         chmod +x tests/host/dossrv_badent_test.sh

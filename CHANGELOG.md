@@ -577,12 +577,14 @@ All notable changes to InferNode are documented in this file.
   Dependabot had since moved (it now checks each pin is exact and at
   least the audited release), and `genrandom_test` tested the ChaCha20
   generator HMAC_DRBG replaced on 2026-11-10 (removed; `emurandom_test`
-  covers the generator). 47 now run in CI's Linux shards, among them 33
-  native-kernel and source checks (IP, TCP options, USB xHCI, UART,
-  qio, draw); `devfs_fsinfo_init_test` no longer takes a disk whose
+  covers the generator). 49 now run in CI (46 in the Linux shards, among
+  them native-kernel and source checks of IP, TCP options, USB xHCI,
+  UART, qio and draw; `charon_quit`, `charon_select` and `wm_camera` in
+  the GUI job); `devfs_fsinfo_init_test` no longer takes a disk whose
   device number has its top bit set (virtio's 0xfe00) for a fault. The
   rest are in `tests/host/not-in-ci.txt` with the reason (a board, a
-  model's weights, a live service or key, macOS), and
+  model's weights, a live service or key, macOS; `xen_boot_test`, which
+  fails: its model is not mounted), and
   `tests/host/ci_coverage_test.sh` fails on a test in neither.
 - **The Pi 5 fixes are held in CI.** `kernelpins_test.sh` pins the run
   queue's bit (#1368), the Bluetooth UART's RBR and USR reads and its

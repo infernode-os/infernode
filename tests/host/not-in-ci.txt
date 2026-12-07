@@ -28,10 +28,6 @@ wallet_tx_test	a funded Sepolia account in secstore, and the network
 payfetch_test	x402-test-server, a sibling checkout (../x402-test-server)
 stripe_test	Stripe's test API (STRIPE_TEST_KEY)
 #
-# Not yet verified where CI would run them (being checked; move into a job
-# once they pass there)
-charon_quit_test	the SDL emulator under wm/wm: to go in the GUI job's list once it passes there
-charon_select_test	the SDL emulator under wm/wm: to go in the GUI job's list once it passes there
-wm_camera_test	the SDL emulator under wm/wm: to go in the GUI job's list once it passes there
-xen_boot_test	the SDL emulator (dummy driver): to go in the GUI job's list once it passes there
-claude_gate_test	the gateway's Python dependencies, which no Linux job installs: to be checked in CI
+# Failing, to be fixed before it goes in a job
+xen_boot_test	fails here (2026-12): /mnt/llm is not mounted after lib/xen/boot.sh starts llmsrv.sh in the background against the test's scripted model; the plumber, profile and plumbed window pass
+claude_gate_test	the gateway's Python dependencies (claude-agent-sdk, aiohttp), which no Linux job installs; skips without them

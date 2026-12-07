@@ -368,6 +368,13 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A standalone Xenith sees its model.** `lib/xen/boot.sh` started
+  llmsrv in the background and Xenith at once; Xenith forks its name
+  space as it starts, so a `/mnt/llm` mounted a moment later was not
+  Xenith's, and the Agent window had no model (four boots in five here).
+  A local llmsrv, which mounts and returns, is now run before Xenith;
+  a remote one is still mounted in the background so it never holds up
+  the editor. `xen_boot_test` now runs in CI.
 - **`rcpu`'s output could not be read to its end.** The processes serving
   its files went on after the session, holding its output open, so a
   pipeline or `` `{} `` reading `rcpu` never finished, and every session
@@ -577,14 +584,13 @@ All notable changes to InferNode are documented in this file.
   Dependabot had since moved (it now checks each pin is exact and at
   least the audited release), and `genrandom_test` tested the ChaCha20
   generator HMAC_DRBG replaced on 2026-11-10 (removed; `emurandom_test`
-  covers the generator). 49 now run in CI (46 in the Linux shards, among
+  covers the generator). 50 now run in CI (46 in the Linux shards, among
   them native-kernel and source checks of IP, TCP options, USB xHCI,
-  UART, qio and draw; `charon_quit`, `charon_select` and `wm_camera` in
-  the GUI job); `devfs_fsinfo_init_test` no longer takes a disk whose
+  UART, qio and draw; `charon_quit`, `charon_select`, `wm_camera` and
+  `xen_boot` in the GUI job); `devfs_fsinfo_init_test` no longer takes a disk whose
   device number has its top bit set (virtio's 0xfe00) for a fault. The
   rest are in `tests/host/not-in-ci.txt` with the reason (a board, a
-  model's weights, a live service or key, macOS; `xen_boot_test`, which
-  fails: its model is not mounted), and
+  model's weights, a live service or key, macOS), and
   `tests/host/ci_coverage_test.sh` fails on a test in neither.
 - **The Pi 5 fixes are held in CI.** `kernelpins_test.sh` pins the run
   queue's bit (#1368), the Bluetooth UART's RBR and USR reads and its

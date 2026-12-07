@@ -28,6 +28,5 @@ wallet_tx_test	a funded Sepolia account in secstore, and the network
 payfetch_test	x402-test-server, a sibling checkout (../x402-test-server)
 stripe_test	Stripe's test API (STRIPE_TEST_KEY)
 #
-# Failing, to be fixed before it goes in a job
-xen_boot_test	fails here (2026-12): /mnt/llm is not mounted after lib/xen/boot.sh starts llmsrv.sh in the background against the test's scripted model; the plumber, profile and plumbed window pass
+# Not yet installed by any Linux job
 claude_gate_test	the gateway's Python dependencies (claude-agent-sdk, aiohttp), which no Linux job installs; skips without them

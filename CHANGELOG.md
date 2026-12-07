@@ -6,6 +6,15 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **An agent's prompts are read-only to agents.** `/lib/veltro` is
+  given to every agent and tool call read-only, but the login profile
+  binds the user's `lib/veltro-agents` inside it, at
+  `/lib/veltro/agents`, and a read-only bind does not cover a mount
+  point beneath it: there a confined program could write, create and
+  remove the prompts later task agents and subagents are started with.
+  Every directory in `/lib/veltro` and `/lib/certs` is now read-only in
+  a confined name space. A bind of the user's own inside a directory
+  granted read-only is not yet covered (#1392).
 - **CNSA mode's TLS takes no exceptions.** A machine in CNSA mode
   offers and accepts CNSA's TLS (SecP384r1MLKEM1024, TLS 1.3,
   `TLS_AES_256_GCM_SHA384`, CNSA's certificate algorithms) and nothing

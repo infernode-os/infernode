@@ -425,6 +425,7 @@ timeoutTask(ch: chan of int, ms: int)
 | `veltro_test.b` | Veltro agent system |
 | `veltro_tools_test.b` | Veltro tool modules |
 | `veltro_security_test.b` | Veltro namespace security |
+| `nsreadonly_test.b` | Read-only is read-only all the way down in a confined name space, with the login profile's binds made from scratch directories: beneath `/lib/veltro/agents` (a mount point inside `/lib/veltro`) wstat, open for writing, truncate, create, mkdir and remove are refused for an agent, a `write` call and an `exec` call, and the backing files are unchanged (each succeeded); `/lib/ndb` and `/lib/keyring` are not there; nothing is created in `/`, `/lib`, `/dis`, `/dev`, `/env`; a directory granted writable, and a bind inside it, are writable and staged; a bind inside a directory granted read-only is skipped (#1392) |
 | `veltro_concurrent_test.b` | Veltro concurrency |
 | `agent_test.b` | Agent operations |
 | `edit_test.b` | Edit operations |

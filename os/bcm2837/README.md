@@ -2216,9 +2216,13 @@ the verbs above.
 
 ## The WPA2 supplicant (WiFi milestone 5)
 
-**Status: the cryptography and the handshake are proven against
-published test vectors and a synthetic capture on the host; nothing has
-spoken to an access point.** No build machine has a radio, and QEMU's
+**Status when this milestone landed: the cryptography and the handshake
+were proven against published test vectors and a synthetic capture on
+the host, and nothing had spoken to an access point.** Since then
+WPA2-PSK has joined real access points on this board (hostapd,
+`tests/acceptance/wifi.py`, 2026-09-17) and on the Pi 4, Pi 5 and
+Zero 2 W ([docs/WIFI-WPA2.md](../../docs/WIFI-WPA2.md)); the rest of
+this section is the record of how it was written. No build machine has a radio, and QEMU's
 `raspi3b` has no CYW43455, so what can be proven off the board is
 exactly the arithmetic — and the arithmetic is where a supplicant goes
 wrong silently, so proving it is worth the trouble. The board test
@@ -2363,8 +2367,10 @@ disagree without either being obviously wrong.
 ## The console is on the mini-UART, and the PL011 is a file (Bluetooth milestone 1)
 
 `docs/BLUETOOTH.md` is the design; this is what landed for its first
-milestone and what QEMU could and could not show about it. Nothing
-below has run on the board yet.
+milestone and what QEMU could and could not show about it. When it
+landed nothing below had run on the board; it has since (the acceptance
+batteries' Bluetooth cases on a 3B+, and the bench checklist in
+[docs/HARDWARE-REGRESSION.md](../../docs/HARDWARE-REGRESSION.md)).
 
 **What changed.** The console moved from the PL011 (UART0) to the AUX
 mini-UART (UART1), on the same header pins -- GPIO 14/15 carry either,

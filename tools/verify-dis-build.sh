@@ -26,12 +26,19 @@
 # self-test into dis/lib/), and with bytecode no longer committable, a
 # stray file cannot be published by accident the way a stale one could.
 #
+# -s (strict), for a fresh checkout such as CI's: an extra fails too, as a
+# module the build makes and the manifest does not list is one that can stop
+# being built unnoticed (by 2026-12, fifteen were).
+#
 # Exit codes:
 #   0  — the build produced everything the manifest lists
-#   1  — modules missing
+#   1  — modules missing, or with -s modules not listed
 #   2  — setup error (wrong directory, missing toolchain, build failure)
 #
 set -e
+
+strict=0
+if [ "${1:-}" = -s ]; then strict=1; shift; fi
 
 # comm(1) requires both inputs in the same collation order, and sort(1)
 # collates differently by locale -- a manifest generated under en_GB and
@@ -122,6 +129,10 @@ if [ -n "$extra" ]; then
 	echo "note: built but not listed in tools/dis-manifest.txt:"
 	echo "$extra" | sed 's/^/    /'
 	echo "  If these are meant to ship, add them to the manifest."
+	if [ "$strict" = 1 ]; then
+		echo "  -s: a module the build makes must be in the manifest." >&2
+		rc=1
+	fi
 fi
 [ "$rc" = 0 ] || exit "$rc"
 

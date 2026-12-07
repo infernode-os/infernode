@@ -39,4 +39,5 @@ jobs:
         run: |
           export ROOT="$PWD"
           export PATH="$ROOT/Linux/amd64/bin:$PATH"
-          ./tools/verify-dis-build.sh
+          # -s: a fresh checkout builds nothing the manifest does not list
+          ./tools/verify-dis-build.sh -s

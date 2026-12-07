@@ -10,6 +10,12 @@ there is no version to bump in the tree.
 
 - **master's CI is green**, `verify-dis-build` included (it runs with
   `-s`: a module built and not in `tools/dis-manifest.txt` fails).
+  Known open as of 2026-12: Windows' test suite ends now and then in
+  `panic: alloc:D2B`, a Dis heap block freed twice (both frees in
+  `destroy()`, `libinterp/heap.c`), after whichever test happens to be
+  running (#1364); it does not happen under `tools/sanemu` on Linux. A
+  Windows package from a run that hit it says nothing about the package;
+  the bug itself is a release blocker until it is understood.
 - **A dry run of the release.** Run `release.yml` by hand
   (`workflow_dispatch`) on master. It builds every package (Linux,
   macOS, Windows, the Raspberry Pi cards), runs their checks (the

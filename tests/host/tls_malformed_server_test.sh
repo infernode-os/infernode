@@ -143,8 +143,10 @@ PY
 	local sp=$!
 	sleep 1
 
-	if [ "$mode" = "cnsa" ]; then
-		( export CNSATLS=1; run_emu -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" 2>&1 </dev/null ) >"$out" &
+	if [ "$mode" = "core" ]; then
+		# with no bridge bound (tests/bridgens.b): the CNSA hybrid is
+		# the one group the client has
+		( run_emu -r"$ROOT" sh -c "/dis/tests/bridgens.dis; /dis/tests/tlsclient.dis tcp!127.0.0.1!$PORT" 2>&1 </dev/null ) >"$out" &
 	else
 		( run_emu -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" 2>&1 </dev/null ) >"$out" &
 	fi
@@ -173,7 +175,7 @@ PY
 	rm -f "$out" "$srvout"
 }
 
-run_case bad-hybrid-point cnsa "CNSA hybrid key agreement failed"
+run_case bad-hybrid-point core "CNSA hybrid key agreement failed"
 run_case serverhello-extlen plain "ServerHello extensions truncated"
 run_case serverhello-extheader plain "ServerHello extension truncated"
 

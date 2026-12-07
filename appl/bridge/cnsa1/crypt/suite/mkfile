@@ -1,0 +1,17 @@
+<$ROOT/mkconfig
+
+TARG=\
+	ecdhe-ecdsa-aes-256-gcm-sha384.dis\
+	ecdhe-rsa-aes-256-gcm-sha384.dis\
+
+MODULES=
+
+SYSMODULES= \
+	keyring.m\
+	sys.m\
+	tlsgcm.m\
+	tlssuite.m\
+
+DISBIN=$ROOT/bridge/cnsa1/dis/lib/crypt/suite
+
+<$ROOT/mkfiles/mkdis

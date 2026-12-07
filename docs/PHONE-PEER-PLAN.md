@@ -77,11 +77,11 @@ pieces work before a phone is involved.
   then sets `/env/cnsamode`; `libinterp/keyring.c:2269` reads it.
 - InferNode to InferNode is full CNSA, with no exceptions.
 - TLS (llmsrv's backend, Charon, webfs, mail9p) is CNSA's or refused, one
-  way for every program and every server: tls(2) offers and accepts the
-  mode alone, and the error of a server that will not says the mode is
-  why. A phone in the mode reaches a model through an InferNode machine
-  (a mounted `/mnt/llm`) or a backend that speaks CNSA's TLS. Test:
-  `tls_cnsa_policy_test.sh`.
+  way for every program and every server, where the phone's image
+  carries no bridge (`bridge(6)`): `CNSAMODE` does not decide TLS, the
+  absence of `/bridge` does. A phone so built reaches a model through an
+  InferNode machine (a mounted `/mnt/llm`) or a backend that speaks
+  CNSA's TLS. Test: `tls_bound_test.sh`, `bridge_boot_test.sh`.
 
 ### 1.4 Biometric unlock of secstore (decided: allowed)
 - In `appl/wm/logon.b`, using `appl/lib/bioauth.b`: after a password unlock,

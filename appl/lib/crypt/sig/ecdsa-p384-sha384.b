@@ -5,7 +5,7 @@ implement Tlssig;
 # (RFC 8446 4.2.3), which a TLS 1.3 CertificateVerify may use and a
 # TLS 1.2 ServerKeyExchange (RFC 8422 5.4), and X.509's
 # ecdsa-with-SHA384 (RFC 5758 3.2).  It signs, with a P-384 private
-# scalar. CNSA mode takes it (RFC 9151 5).
+# scalar. It is the core's (RFC 9151 5).
 #
 
 include "sigalg.m";

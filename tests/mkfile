@@ -7,6 +7,8 @@ DIRS=\
 
 TARG=\
 	authnode.dis\
+	bridgens.dis\
+	rootunion_test.dis\
 	diswrite_test.dis\
 	gefs_hash_test.dis\
 	inflate_test.dis\
@@ -563,6 +565,7 @@ SYSMODULES=\
 	pdf.m\
 	pkcs.m\
 	readdir.m\
+	rootunion.m\
 	regex.m\
 	docengine.m\
 	docreg.m\

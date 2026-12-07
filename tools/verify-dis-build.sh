@@ -75,7 +75,7 @@ if ! command -v mk >/dev/null 2>&1 || ! command -v limbo >/dev/null 2>&1; then
 	exit 2
 fi
 
-# Every tree with a DISBIN under dis/, acme/dis/ or xenith/dis/.
+# Every tree with a DISBIN under dis/, acme/dis/, xenith/dis/ or bridge/.
 # appl/mpeg and appl/veltro are NOT in appl/mkfile's DIRS, so
 # `cd appl && mk install` does not reach them.  Listed explicitly rather
 # than left to be rediscovered by whoever hits it next.
@@ -96,9 +96,12 @@ done
 # acme/dis/ and xenith/dis/ (what a tag runs: win, Mail, Agent and the
 # rest).  Each editor binds its directory before /dis at startup, as
 # upstream Inferno's acme does; releases stage all three.
+# And bridge/: each bridge's tree, bridge/<name>/dis, which boot unions
+# over /dis where the image carries it (bridge(6)).  appl/bridge builds
+# them; a missing piece of one fails as a missing dis file does.
 built="$ROOT/.dis-built-$$.txt"
 want="$ROOT/.dis-want-$$.txt"
-find dis acme/dis xenith/dis -name '*.dis' -type f 2>/dev/null | sed 's|^\./||' | sort > "$built"
+find dis acme/dis xenith/dis bridge -name '*.dis' -type f 2>/dev/null | sed 's|^\./||' | sort > "$built"
 # Sort the manifest here too rather than trusting its committed order: a line
 # added in the wrong place should be a harmless diff, not a CI failure.
 sort "$MANIFEST" > "$want"

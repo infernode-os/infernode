@@ -369,8 +369,8 @@ auth/createsignerkey -a mldsa87 signer_name
 ```
 
 TLS hybrid key exchange is automatic: clients offer SecP384r1MLKEM1024 first,
-then X25519MLKEM768, with X25519 as the fallback. In CNSA mode they offer
-SecP384r1MLKEM1024 alone; see "CNSA 2.0 strict mode" below and section 12.
+then X25519MLKEM768, with X25519 as the fallback. On an image that carries
+no bridge they offer SecP384r1MLKEM1024 alone; see section 13.
 
 #### Testing
 
@@ -731,10 +731,14 @@ Tests: `tests/login_test.b`, `tests/host/login_test.sh`,
 
 ### 12. TLS under the one CNSA mode (November 2026)
 
+*Superseded in December 2026 by section 13: TLS has no mode, and
+`CNSAMODE` no longer decides it. What follows is the record of the step
+between.*
+
 CNSA 2.0 covers every key establishment and signature, TLS's included.
 NSA's TLS profiles say so: RFC 9151 is the CNSA 1.0 profile, and the CNSA
 2.0 profile adds ML-KEM-1024 and ML-DSA-87. TLS was nonetheless a switch of
-its own (`CNSATLS`), apart from `CNSAMODE`, because public servers do not
+its own, apart from `CNSAMODE`, because public servers do not
 offer SecP384r1MLKEM1024 and a strict node would lose them. That left a
 node in CNSA mode speaking classical TLS to everyone, its own TLS server
 outside the mode altogether, and CNSA-strict clients unable to reach an
@@ -743,7 +747,7 @@ InferNode server at all. Now:
 - **One switch.** TLS is CNSA-strict when the machine is in CNSA mode
   (`Keyring->cnsamode`, a new builtin over the C switch the native
   handshake reads: the host's `CNSAMODE`, a board's `cnsamode` card file),
-  or `/env/cnsamode` or `/env/cnsatls` says so. The builtin holds in a
+  or `/env/cnsamode` or the TLS-only variable says so. The builtin holds in a
   program that has made an environment of its own (`NEWENV`, as httpd's
   confinement does), and nothing a program does turns it off. `login(2)`'s
   `cnsamode` asks it too, so every program that asks login has the same
@@ -775,7 +779,7 @@ The key exchange is post-quantum; the server's authentication is not.
 
 | Where | Before | After |
 |---|---|---|
-| CNSA node, TLS client | classical X25519 to anyone unless `CNSATLS` | CNSA-strict; public servers only if named |
+| CNSA node, TLS client | classical X25519 to anyone unless TLS's own switch was set | CNSA-strict; public servers only if named |
 | InferNode TLS server | X25519MLKEM768, X25519, P-256; any suite; P-256 key | SecP384r1MLKEM1024 first; in the mode it alone, AES-256, P-384 key |
 | Certificates in the mode | RSA-2048, P-256, SHA-256 taken | P-384 or RSA-3072+, SHA-384/512 |
 | Two default InferNodes | X25519MLKEM768 | SecP384r1MLKEM1024 |
@@ -787,10 +791,62 @@ Files: `appl/lib/crypt/tls.b`, `appl/lib/crypt/x509.b`, `module/tls.m`,
 `os/init/osinit.b`; `man/2/tls` is the manual. Tests: `tests/tls_hrr_test.b`
 (the Policy cases: what the client offers by each switch and exception),
 `tests/tls_server_test.b` (P384, CNSAMode, CNSAChains),
-`tests/host/tls_cnsa_policy_test.sh` (two emulators, httpd and client, in
-and out of the mode), `tests/tls_cnsa_hybrid_test.sh` (OpenSSL 3.5+),
+`tests/host/tls_bound_test.sh` (then `tls_cnsa_policy_test.sh`: two
+emulators, httpd and client, in and out of the mode),
+`tests/tls_cnsa_hybrid_test.sh` (OpenSSL 3.5+),
 `tests/host/tls_matrix_test.sh` (RSA key exchange refused),
 `tests/host/ecc_test.sh` (P-384 signing).
+
+### 13. TLS by what the image carries (December 2026)
+
+A mode is a question code asks, and every place that asks it is a place
+that can ask it wrongly or not at all. TLS's key-exchange groups, signature
+schemes and cipher suites had already become files (`/dis/lib/crypt/group`,
+`sig`, `suite`), each loaded if it is there. The mode is now gone from TLS
+altogether, and the posture is which files a machine has:
+
+- **The core** stays in `/dis`, on every machine: SecP384r1MLKEM1024,
+  `TLS_AES_256_GCM_SHA384`, and the signature schemes with P-384 or RSA of
+  3072 bits or more under SHA-384 or SHA-512.
+- **Bridges** hold the rest, each a tree beside `/dis` laid out as it is:
+  `/bridge/cnsa1` (CNSA 1.0, RFC 9151: P-384, TLS 1.2's ECDHE suites with
+  AES-256) and `/bridge/web` (the public Internet's TLS: X25519MLKEM768,
+  X25519, P-256, AES-128, ChaCha20, RSA key exchange, the P-256, SHA-256
+  and RSA-2048 signature schemes). Sources are in `appl/bridge`.
+- **Boot unions what the image carries.** The emulator's `emuinit` and the
+  native kernel's `osinit` bind each `bridge/*/dis` after `/dis`, level by
+  level (`rootunion(2)`). A machine has a bridge by carrying it: there is
+  no list, no switch and no check that refuses. An image with no bridge is
+  a strict one, and `tls.b` has no line that knows it.
+
+What went: `cnsapolicy`, the per-connection flag, the checks after the
+ServerHello, the lists of the mode's schemes and suites
+(`Tlssig->CNSA`, `Tlssuite->CNSA`), `X509->Usage_CNSA`, and the TLS-only
+environment variable. `tls.b`'s orders of preference are unchanged and are
+read through what is loaded.
+
+What it means for an operator:
+
+| | Before | Now |
+|---|---|---|
+| `CNSAMODE` set, bridges carried | TLS CNSA-strict | TLS speaks the bridges' pieces too: the mode does not decide TLS |
+| `CNSAMODE` unset, no bridge carried | TLS takes the public web's | TLS is CNSA's alone |
+| A strict client, `Config.insecure` | server's key still held to P-384 or RSA-3072 | no signature is checked, so no scheme is asked |
+| X.509 path with a P-256 leaf under a P-384 CA | refused by the path check in the mode | a good path; TLS has no scheme for the leaf's CertificateVerify |
+
+`security-check(8)` reports TLS by what is bound (`CRYPTO-TLS`). Release
+packages and card images do not yet copy `bridge/`, so what they make
+today is strict. The native protocols (login, the 9P handshake, signer
+keys) keep their mode for now.
+
+Files: `appl/bridge/`, `appl/lib/rootunion.b`, `module/rootunion.m`,
+`appl/cmd/emuinit.b`, `os/init/osinit.b`, `appl/lib/crypt/tls.b`,
+`appl/lib/crypt/x509.b`; `man/6/bridge`, `man/2/tls`. Tests:
+`tests/tls_hrr_test.b` (CoreAlone, Cnsa1Bridge, ModeNotTLS),
+`tests/tls_server_test.b` (CoreAlone, CoreChains),
+`tests/host/tls_bound_test.sh`, `tests/tls_cnsa_hybrid_test.sh`,
+`tests/host/bridge_boot_test.sh`, `tests/rootunion_test.b`,
+`tests/veltro_security_test.b` (BridgesInAgentNamespace).
 
 ## Security Properties (Updated)
 

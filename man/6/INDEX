@@ -9,6 +9,7 @@ subfont font
 image image
 keyboard keyboard
 keys keys
+bridge bridge
 login login
 man man
 namespace namespace

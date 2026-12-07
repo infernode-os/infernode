@@ -517,21 +517,18 @@ has AES instructions; where this one has none, ChaCha20-Poly1305 is
 several times faster); ALPN
 .BR http/1.1 ;
 no resumption or early data).
-In CNSA mode (the machine's
-.BR CNSAMODE ,
-or
-.B /env/cnsamode
-or
-.BR /env/cnsatls ;
-see
+On a machine whose image carries no bridge
+.RI ( bridge (6),
 .IR tls (2))
-SecP384r1MLKEM1024 and AES-256-GCM alone, a P-384 key, and client
-certificates
+that is SecP384r1MLKEM1024 and AES-256-GCM alone, a P-384 key, and
+client certificates
 .RB ( -A )
-held to CNSA's algorithms.
+by P-384 or RSA of 3072 bits or more; the machine's CNSA mode does
+not decide it.
 .I Cert
-is a PEM chain, leaf first, whose key is ECDSA P-256 or P-384 (P-384 in
-CNSA mode);
+is a PEM chain, leaf first, whose key is ECDSA P-256 or P-384 (P-384
+where no bridge is bound: a key no signature scheme signs with is
+refused at start);
 .I key
 is its PEM private key, SEC1
 .RB ( "EC PRIVATE KEY" )

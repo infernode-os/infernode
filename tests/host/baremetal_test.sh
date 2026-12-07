@@ -368,6 +368,10 @@ build_kernel() {
             # osinit asks it whether an interface that names no boot
             # protocol is a keyboard
             "/dis/lib/hid.dis=$ROOT/dis/lib/hid.dis"
+            # rootunion(2): osinit unions a root source's dis, lib, fonts
+            # and icons, and its bridges, through it. It must be here,
+            # in the kernel: it is what reaches the card's own /dis/lib
+            "/dis/lib/rootunion.dis=$ROOT/dis/lib/rootunion.dis"
             # what a finger on a touch screen means (touchgest(2)): the
             # touch panel's driver and mouseusb's for a USB touchscreen
             # both load it, and may start before the card is read

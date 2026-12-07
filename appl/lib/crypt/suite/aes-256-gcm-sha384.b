@@ -4,7 +4,7 @@ implement Tlssuite;
 # TLS_AES_256_GCM_SHA384 (RFC 8446 B.4): TLS 1.3, AES-256-GCM, SHA-384.
 # The nonce of a record is the IV with the record's number XORed
 # in (5.3); a key seals 2^23 records (5.5: tlsgcm.m).
-# CNSA mode's suite.
+# The core's suite.
 #
 
 include "tlsgcm.m";

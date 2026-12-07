@@ -92,7 +92,7 @@ Known: adt {
 	hash:	int;	# its digest's length
 	pss:	int;	# RSA-PSS, not PKCS #1 v1.5
 	signs:	int;
-	cnsa:	int;	# Tlssig->CNSA names it
+	core:	int;	# it is the core's, in /dis itself; else the web bridge's (bridge(6))
 };
 
 ECDSA256: con "1.2.840.10045.4.3.2";
@@ -506,7 +506,8 @@ MSG: con "what a scheme is given to sign: a TLS transcript's hash in its frame, 
 # ================================================================
 
 # every scheme the tree builds is there, under its name, with its id,
-# algorithm and place in TLS 1.3; and CNSA's list is of schemes there
+# algorithm and place in TLS 1.3; the core's five are in /dis itself
+# and the rest the web bridge's
 testPresent(t: ref T)
 {
 	for(i := 0; i < len known; i++) {
@@ -515,27 +516,21 @@ testPresent(t: ref T)
 		t.asserteq(p.m->id(), k.id, k.name + ": its id");
 		t.assertseq(p.m->oid(), k.oid, k.name + ": its X.509 algorithm");
 		t.asserteq(p.m->tls13(), k.tls13, k.name + ": whether a TLS 1.3 CertificateVerify may use it");
-		t.asserteq(named(Tlssig->CNSA, k.name), k.cnsa, k.name + ": whether CNSA mode takes it");
+		t.asserteq(!bridged(k.name), k.core, k.name + ": whether it is the core's");
 	}
 	n := 0;
 	for(l := pieces; l != nil; l = tl l) {
 		if((hd l).k == nil)
 			t.log((hd l).name + ": a scheme this test knows nothing of");
-		n += named(Tlssig->CNSA, (hd l).name);
+		n += !bridged((hd l).name);
 	}
-	t.asserteq(n, 5, "CNSA's five schemes are there");
+	t.asserteq(n, 5, "the core's five schemes are there");
 }
 
-named(s, word: string): int
+# Is the scheme's file the web bridge's?
+bridged(name: string): int
 {
-	for(i := 0; i < len s; i++) {
-		for(j := i; j < len s && s[j] != ' '; j++)
-			;
-		if(s[i:j] == word)
-			return 1;
-		i = j;
-	}
-	return 0;
+	return sys->stat("/bridge/web" + Tlssig->DIR + "/" + name + ".dis").t0 >= 0;
 }
 
 # Each scheme verifies a signature made for it, and refuses it once

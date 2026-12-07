@@ -133,6 +133,7 @@ TARG=\
 	rconnect.dis\
 	tlspsk.dis\
 	readdir.dis\
+	rootunion.dis\
 	readavif.dis\
 	readgif.dis\
 	readjpg.dis\
@@ -317,6 +318,7 @@ SYSMODULES=\
 	rabin.m\
 	rand.m\
 	readdir.m\
+	rootunion.m\
 	regex.m\
 	regexutils.m\
 	registries.m\

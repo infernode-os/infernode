@@ -2,6 +2,7 @@
 
 DIRS=\
 	alphabet\
+	bridge\
 	charon\
 	cmd\
 	acme\

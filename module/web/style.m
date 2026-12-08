@@ -90,7 +90,8 @@ Style: module
 	# flex/grid alignment
 	ALnormal, ALstretch, ALstart, ALend, ALcenter, ALbaseline, ALbetween,
 	ALaround, ALevenly, ALleft, ALright, ALauto,
-	ALflowstart, ALflowend: con iota;	# grid lanes: the stacking flow's ends, which reversing swaps (Grid 3 §7)
+	ALflowstart, ALflowend,	# grid lanes: the stacking flow's ends, which reversing swaps (Grid 3 §7)
+	ALlastbaseline: con iota;
 
 	# a color is 16rRRGGBBAA; Ccurrent stands for currentcolor until computed
 	Ctransparent:	con 0;

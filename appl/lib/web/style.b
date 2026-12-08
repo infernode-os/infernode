@@ -8673,7 +8673,11 @@ alignment(x: array of ref Tok): int
 			a = ALend;
 			sawwm = 1;
 		"center" => a = ALcenter;
-		"baseline" or "first" or "last" => a = ALbaseline;
+		"first" => ;
+		"last" => a = ALlastbaseline;
+		"baseline" =>
+			if(a != ALlastbaseline)
+				a = ALbaseline;
 		"space-between" => a = ALbetween;
 		"space-around" => a = ALaround;
 		"space-evenly" => a = ALevenly;

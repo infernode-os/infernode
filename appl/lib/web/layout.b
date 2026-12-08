@@ -3408,7 +3408,116 @@ Fline: adt {
 	pos:	int;
 	base:	int;	# where its baseline-aligned items' baselines are, from its cross start
 	below:	int;	# how far below it the lowest of them reaches
+	lbelow:	int;	# its last-baseline items': how far below their baseline they reach
+	labove:	int;	# and above it
 };
+
+# g is aligned by baselines with the others of its row: one row, and
+# no auto margin across
+gridbaseline(g: ref Gi, st: ref Style->St): int
+{
+	ks := g.box.st;
+	as := ks.alignself;
+	if(as == Style->ALauto)
+		as = st.alignitems;
+	if(g.empty || g.r1 != g.r0 + 1 || ks.mt.kind == Style->Lauto || ks.mb.kind == Style->Lauto)
+		return 0;
+	# a height of its track's is cyclic with the track's baseline:
+	# such an item does not take part (Align 3 §9.3)
+	if(ks.height.pct != 0.0 || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0)
+		return 0;
+	if(as == Style->ALbaseline)
+		return 1;
+	if(as == Style->ALlastbaseline)
+		return 2;
+	return 0;
+}
+
+# the items of each row that share its first or last baseline: where
+# the row's baseline is from its start (rbase, 2*row) or end (2*row+1),
+# how many share it, how tall a last-baseline group is above it; and
+# each item is moved by what it lacks of its group's, which is added to
+# what it asks of its row (Grid 2 §11.8; grid-self-baseline-changes-
+# grid-area-size-*) until given back
+baseshims(items: array of ref Gi, nr: int, st: ref Style->St): (array of int, array of int, array of int, array of int)
+{
+	rbase := array[2*nr] of int;
+	nbase := array[2*nr] of int;
+	rabove := array[nr] of int;
+	shim := array[len items] of int;
+	for(i := 0; i < len items; i++) {
+		g := items[i];
+		if((bk := gridbaseline(g, st)) == 0 || g.r0 < 0 || g.r0 >= nr)
+			continue;
+		ib := giedgebase(g, bk);
+		r := 2*g.r0 + bk - 1;
+		if(nbase[r]++ == 0 || ib > rbase[r])
+			rbase[r] = ib;
+		if(bk == 2 && (a := g.box.h + g.box.mt + g.box.mb + g.lead - gitembase(g.box, bk)) > rabove[g.r0])
+			rabove[g.r0] = a;
+	}
+	for(i = 0; i < len items; i++) {
+		g := items[i];
+		if((bk := gridbaseline(g, st)) != 0 && g.r0 >= 0 && g.r0 < nr && nbase[r := 2*g.r0 + bk - 1] > 0) {
+			shim[i] = rbase[r] - giedgebase(g, bk);
+			g.extra += shim[i];
+		}
+	}
+	return (rbase, nbase, rabove, shim);
+}
+
+# an item's baseline from its area's start (1) or end (2) in its
+# parent's row: past a subgrid's edges for a subgrid's item
+giedgebase(g: ref Gi, bk: int): int
+{
+	if(bk == 1)
+		return g.lead + itembase(g.box);
+	return g.trail + itemlastbase(g.box);
+}
+
+# the shims a grid gave its subgrids' items aligned by baselines with
+# its own, which the subgrids place them by
+pshims: list of (ref Box, int, int);
+pshimof(l: list of (ref Box, int, int), k: ref Box): (int, int)
+{
+	for(; l != nil; l = tl l) {
+		(pk, bk, sh) := hd l;
+		if(pk == k)
+			return (bk, sh);
+	}
+	return (0, 0);
+}
+
+# an item in one lane of a row of lanes: whether it shares the lane's
+# first (1) or last (2) baseline
+lanebaseline(g: ref Gi, st: ref Style->St, down: int): int
+{
+	if(down)
+		return 0;
+	(a0, a1) := glines(g, down);
+	if(a1 != a0 + 1)
+		return 0;
+	return gridbaseline(ref Gi(g.box, 0, 1, 0, 1, 0, 0, 0, 0), st);
+}
+
+# an item's first (bk 1) or last (2) baseline from its margin box's
+# top or bottom
+gitembase(k: ref Box, bk: int): int
+{
+	if(bk == 1)
+		return itembase(k);
+	return itemlastbase(k);
+}
+
+# an item's last baseline from its margin box's bottom: its last line's,
+# or, with none, its border box's bottom
+itemlastbase(k: ref Box): int
+{
+	(ok, by) := lastbaseline(k);
+	if(!ok)
+		by = k.h;
+	return k.h + k.mb - by;
+}
 
 # the first item of a row flex container's first line aligned by
 # baselines, if any: the first line ends where the items stop going on
@@ -3701,7 +3810,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			need -= real ms;
 		}
 		if(wrap && i > st0 && mainavail >= 0 && used + need > real mainavail + 0.5) {
-			lines = ref Fline(fa[st0:i], 0, 0, 0, 0) :: lines;
+			lines = ref Fline(fa[st0:i], 0, 0, 0, 0, 0, 0) :: lines;
 			st0 = i;
 			used = fa[i].hyp + real fa[i].mm;
 			if(trimstart)
@@ -3710,7 +3819,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			used += outer;
 	}
 	if(n > 0 || lines == nil)
-		lines = ref Fline(fa[st0:n], 0, 0, 0, 0) :: lines;
+		lines = ref Fline(fa[st0:n], 0, 0, 0, 0, 0, 0) :: lines;
 	la := array[len lines] of ref Fline;
 	for(i = len la - 1; i >= 0; i--) {
 		la[i] = hd lines;
@@ -3832,6 +3941,22 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				if(above + below > cross)
 					cross = above + below;
 			}
+			# and those by their last baselines, from the line's end
+			nb = 0;
+			for(j = 0; j < len ln.items; j++) {
+				k := ln.items[j].box;
+				if(selfalign(k, b) != Style->ALlastbaseline || k.st.mt.kind == Style->Lauto || k.st.mb.kind == Style->Lauto ||
+				   again && k.st.visibility == Style->Vcollapse)
+					continue;
+				ib := itemlastbase(k);
+				if(nb == 0 || ib > ln.lbelow)
+					ln.lbelow = ib;
+				if(nb == 0 || ln.items[j].cross - ib > ln.labove)
+					ln.labove = ln.items[j].cross - ib;
+				nb++;
+			}
+			if(nb > 0 && ln.labove + ln.lbelow > cross)
+				cross = ln.labove + ln.lbelow;
 		}
 		# a single line in a definite cross size takes all of it
 		if(len la == 1 && !wrap) {
@@ -4143,6 +4268,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					if(wrapr)	# the group at the line's cross start, its bottom
 						cpos += lc - ln.base - ln.below;
 				}
+				else if(al == Style->ALlastbaseline && ks.mt.kind != Style->Lauto) {
+					# the group at the line's end, or its start in wrap-reverse
+					cpos = max(lc - ln.lbelow, ln.labove) + itemlastbase(k) - outer;	# (safe)
+					if(wrapr)
+						cpos = ln.labove + itemlastbase(k) - outer;
+				}
 				else
 					cpos = crossoff(al, lc, outer);
 				k.x = b.bl + b.pl + fi.pos + k.ml;
@@ -4358,6 +4489,7 @@ Gi: adt {
 	r0, r1, c0, c1:	int;	# lines, 0-based: rows r0..r1-1, columns c0..c1-1
 	extra:	int;		# added to its contribution: a subgrid's edges, for the items at them
 	empty:	int;		# contributes nothing but extra: a subgrid's edge with no item in that track
+	lead, trail:	int;	# of a subgrid's item, rows: the subgrids' edges between its parent's area and its own
 };
 
 # the size a track function names, or Tauto if it is not one
@@ -4810,7 +4942,15 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		k.w = gridw(k, aw, b);
 		layblock(l, k, aw, -1, nil, 0, 0);
 	}
+	# items aligned by baselines in a row share one: each is moved down
+	# by what it lacks of the row's, and its row is that much taller
+	# (Grid 2 §11.8; grid-self-baseline-changes-grid-area-size-*)
 	rowsizing := subgridded(items, 0, rowgap);
+	(rbase, nbase, rabove, shim) := baseshims(rowsizing, len rows, st);
+	opshims := pshims;
+	for(i = 0; i < len rowsizing; i++)
+		if((bk := gridbaseline(rowsizing[i], st)) != 0 && rowsizing[i].r0 >= 0 && rowsizing[i].r0 < len rows)
+			pshims = (rowsizing[i].box, bk, shim[i]) :: pshims;
 	sizetracks(rows, rowsizing, 0, ch, rowgap, b);
 	gh := 0;
 	for(i = 0; i < len rows; i++)
@@ -4825,6 +4965,8 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		sizetracks(again, rowsizing, 0, gh, rowgap, b);
 		rows = again;
 	}
+	for(i = 0; i < len rowsizing; i++)
+		rowsizing[i].extra -= shim[i];
 	if(ch < 0 && b.subrh == nil && st.rowgap.kind != Style->Lnormal && res(st.rowgap, 0) != res(st.rowgap, 1000)) {
 		# a percentage row gap in a height its content decides: none
 		# while that is found, then resolved against it, the height
@@ -4948,10 +5090,23 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		y := ay + k.mt + crossoff(as, ah, k.h + k.mt + k.mb);
 		if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
 			y = ay + (ah - k.h)/2;
+		else if(((pbk, psh) := pshimof(opshims, k)).t0 != 0) {
+			# a subgrid's item in its parent's group
+			if(pbk == 1)
+				y = ay + psh + k.mt;
+			else
+				y = ay + ah - psh - k.mb - k.h;
+		} else if((bk := gridbaseline(g, st)) != 0 && nbase[r := 2*g.r0 + bk - 1] > 0) {
+			if(bk == 1)
+				y = ay + rbase[r] - itembase(k) + k.mt;
+			else	# at the area's end, or its start if the group is too tall (safe)
+				y = ay + max(ah - rbase[r], rabove[g.r0]) + itemlastbase(k) - k.mb - k.h;
+		}
 		k.x = b.bl + b.pl + x;
 		k.y = b.bt + b.pt + y;
 		relative(k, aw, ah);
 	}
+	pshims = opshims;
 	h := sh;
 	if(h < 0) {
 		h = gh + vextra(b);
@@ -5002,7 +5157,7 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 		if(isabs(k))
 			continue;	# placed once the tracks are: gridabs
 		ks := k.st;
-		g := ref Gi(k, -1, -1, -1, -1, 0, 0);
+		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0);
 		if(ks.gridarea != nil) {
 			for(a := ars; a != nil; a = tl a) {
 				(an, r0, r1, c0, c1) := hd a;
@@ -5405,7 +5560,7 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 	r: list of ref Gi;
 	for(i := 0; i < len inner; i++) {
 		ig := inner[i];
-		v := ref Gi(ig.box, g.r0, g.r1, g.c0, g.c1, 0, 0);
+		v := ref Gi(ig.box, g.r0, g.r1, g.c0, g.c1, 0, 0, 0, 0);
 		first := 0;
 		last := 0;
 		if(cols) {
@@ -5433,13 +5588,31 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			v.extra += trail;
 		else
 			v.extra += gd/2;
+		if(!cols) {
+			v.lead = v.extra - gd/2;
+			v.trail = v.extra - (gd - gd/2);
+			if(first)
+				v.lead = lead;
+			else
+				v.lead = gd - gd/2;
+			if(last)
+				v.trail = trail;
+			else
+				v.trail = gd/2;
+		}
 		if(issubgrid(ig.box, cols)) {
 			for(sl := subitems(ig.box, v, cols, pgap); sl != nil; sl = tl sl) {
 				w := hd sl;
-				if(cols && w.c0 == v.c0 || !cols && w.r0 == v.r0)
+				if(cols && w.c0 == v.c0 || !cols && w.r0 == v.r0) {
 					w.extra += lead;
-				if(cols && w.c1 == v.c1 || !cols && w.r1 == v.r1)
+					if(!cols)
+						w.lead += lead;
+				}
+				if(cols && w.c1 == v.c1 || !cols && w.r1 == v.r1) {
 					w.extra += trail;
+					if(!cols)
+						w.trail += trail;
+				}
 				r = w :: r;
 			}
 		} else
@@ -5456,7 +5629,7 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			seenlast = 1;
 	}
 	if(!seenfirst && lead > 0) {
-		e := ref Gi(k, g.r0, g.r0 + 1, g.c0, g.c0 + 1, lead, 1);
+		e := ref Gi(k, g.r0, g.r0 + 1, g.c0, g.c0 + 1, lead, 1, 0, 0);
 		if(!cols)
 			(e.c0, e.c1) = (g.c0, g.c1);
 		else
@@ -5464,7 +5637,7 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 		r = e :: r;
 	}
 	if(!seenlast && trail > 0) {
-		e := ref Gi(k, g.r1 - 1, g.r1, g.c1 - 1, g.c1, trail, 1);
+		e := ref Gi(k, g.r1 - 1, g.r1, g.c1 - 1, g.c1, trail, 1, 0, 0);
 		if(!cols)
 			(e.c0, e.c1) = (g.c0, g.c1);
 		else
@@ -5753,7 +5926,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		if(isabs(k))
 			continue;	# placed once the tracks are: gridabs
 		ks := k.st;
-		g := ref Gi(k, -1, -1, -1, -1, 0, 0);
+		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0);
 		if(down)
 			(g.c0, g.c1) = gridspan(ks.colstart, ks.colend, names, len tr, nil, 1);
 		else
@@ -5801,7 +5974,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			continue;
 		}
 		for(t := 0; t + spans[i] <= n; t++) {
-			v := ref Gi(g.box, -1, -1, -1, -1, 0, 0);
+			v := ref Gi(g.box, -1, -1, -1, -1, 0, 0, 0, 0);
 			setlines(v, down, t, t + spans[i]);
 			if(issubgrid(g.box, down)) {
 				for(sl := subitems(g.box, v, down, tgap); sl != nil; sl = tl sl)
@@ -5828,7 +6001,12 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			layblock(l, k, cw, ch, nil, 0, 0);
 		}
 	}
+	lsh: array of int;
+	if(!down)	# a lane's items aligned by baselines are that much taller
+		(nil, nil, nil, lsh) = baseshims(sizing, n, st);
 	sizetracks(tr, sizing, down, avail, tgap, b);
+	for(i = 0; i < len lsh; i++)
+		sizing[i].extra -= lsh[i];
 	tsum := tgap * nz(n - 1);
 	for(i = 0; i < n; i++)
 		tsum += ir(tr[i].base);
@@ -6087,6 +6265,38 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		for(i = 1; i <= n; i++)
 			tcf[i] += tcf[i-1];
 	}
+	# along a row of lanes, the items of a lane, and of the subgrids in
+	# it, sharing its first or last baseline (a lane is a row of a grid)
+	lbs: list of (ref Box, int, int);
+	lrb: array of int;
+	lab: array of int;
+	opshims := pshims;
+	if(!down) {
+		pl: list of ref Gi;
+		for(i = 0; i < len items; i++) {
+			g := items[i];
+			if(issubgrid(g.box, 0))
+				for(sl := subitems(g.box, g, 0, tgap); sl != nil; sl = tl sl)
+					pl = hd sl :: pl;
+			else
+				pl = g :: pl;
+		}
+		pa := array[len pl] of ref Gi;
+		for(i = len pa - 1; i >= 0; i--) {
+			pa[i] = hd pl;
+			pl = tl pl;
+		}
+		sh: array of int;
+		(lrb, nil, lab, sh) = baseshims(pa, n, st);
+		for(i = 0; i < len pa; i++) {
+			pa[i].extra -= sh[i];
+			if((bk := gridbaseline(pa[i], st)) != 0 && pa[i].r0 >= 0 && pa[i].r0 < n)
+				lbs = (pa[i].box, bk, sh[i]) :: lbs;
+		}
+		pshims = lbs;
+		for(l2 := opshims; l2 != nil; l2 = tl l2)
+			pshims = hd l2 :: pshims;
+	}
 	# place each item: its lane, and its position along the stack
 	for(i = 0; i < len items; i++) {
 		g := items[i];
@@ -6147,6 +6357,16 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			yy := ay + k.mt + crossoff(as, ah, k.h + k.mt + k.mb);
 			if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
 				yy = ay + (ah - k.h)/2;
+			else if(((pbk, psh) := pshimof(opshims, k)).t0 != 0) {
+				# a subgrid's item in its parent's group
+				if(pbk == 1)
+					yy = ay + psh + k.mt;
+				else
+					yy = ay + ah - psh - k.mb - k.h;
+			} else if((bk := lanebaseline(g, st, down)) == 1)
+				yy = ay + pshimof(lbs, k).t1 + k.mt;
+			else if(bk == 2)	# (safe: from the start if too tall)
+				yy = ay + max(ah - lrb[2*a0 + 1], lab[a0]) + itemlastbase(k) - k.mb - k.h;
 			if(st.dirrtl)
 				p = size - p - o[i];
 			pr := real p + ifr[i];
@@ -6157,6 +6377,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 		relative(k, aw, ah);
 	}
+	pshims = opshims;
 	h := sh;
 	if(h < 0) {
 		h = range;

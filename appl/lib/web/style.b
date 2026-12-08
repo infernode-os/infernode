@@ -2640,7 +2640,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -6953,7 +6953,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				vals = Len(Lnum, x[k].n, 0.0, nil) :: vals;
 			} else {
 				(ok, l) := length(x[k:k+1], ctx);
-				if(!ok || l.px < 0.0 || l.pct != 0.0)
+				if(!ok || l.kind != Lpx || l.pct != 0.0)
 					return 0;
 				vals = l :: vals;
 			}
@@ -7865,6 +7865,34 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"anywhere" => st.anywhere = 2;	# counted for min-content too (Text 4 §5.5)
 		* => return 0;
 		}
+	"overflow-clip-margin" =>
+		# a visual box, a length, or both (Overflow 4 §3.4; a negative
+		# one clips inside the box, overflow-clip-margin-016)
+		x := nows(v);
+		if(len x < 1 || len x > 2)
+			return 0;
+		(cb, m, nb, nm) := (CBpadding, 0, 0, 0);
+		for(i := 0; i < len x; i++) {
+			t := x[i];
+			if(t.kind == Kident && !nb) {
+				case t.s {
+				"padding-box" => cb = CBpadding;
+				"content-box" => cb = CBcontent;
+				"border-box" => cb = CBborder;
+				* => return 0;
+				}
+				nb = 1;
+			} else if(!nm && t.kind != Kpercent) {
+				(ok, l) := length(x[i:i+1], ctx);
+				if(!ok || l.kind != Lpx || l.pct != 0.0)
+					return 0;
+				m = int l.px;
+				nm = 1;
+			} else
+				return 0;
+		}
+		st.clipbox = cb;
+		st.clipmargin = m;
 	"text-overflow" =>
 		# one value, or the line's start edge's and its end's: the end's
 		# is the one drawn
@@ -8968,6 +8996,7 @@ copyprop(d, s: ref St, nm: string)
 		d.lbmode = s.lbmode;
 	"overflow-wrap" => d.anywhere = s.anywhere;
 	"text-overflow" => d.ellipsis = s.ellipsis; d.ellipsistext = s.ellipsistext;
+	"overflow-clip-margin" => d.clipmargin = s.clipmargin; d.clipbox = s.clipbox;
 	"text-decoration-line" => d.decoration = s.decoration;
 	"text-decoration-color" => d.decorationcolor = s.decorationcolor;
 	"text-decoration-style" => d.decorationstyle = s.decorationstyle;

@@ -14393,7 +14393,10 @@ innerclip(b: ref Box, r, clip: Rect): Rect
 	st := b.st;
 	if(b.clip)
 		return intersect(clip, r);
-	if(st.overflowx == Style->Ovisible && st.overflowy == Style->Ovisible)
+	# paint containment clips as overflow: clip does (Contain 2 §3.4),
+	# not an inline box's
+	paintc := st.contain & Style->CTpaint && b.kind != Kinline && b.kind != Ktext;
+	if(st.overflowx == Style->Ovisible && st.overflowy == Style->Ovisible && !paintc)
 		return clip;
 	if(b.kind == Krow || isrowgroup(b) || iscolumn(b))
 		return clip;	# overflow does not apply to rows, row groups and columns (CSS 2.2 §11.1.1; overflow-applies-to-001)
@@ -14401,6 +14404,36 @@ innerclip(b: ref Box, r, clip: Rect): Rect
 	   b.parent.st.overflowx == Style->Ovisible && b.parent.st.overflowy == Style->Ovisible)
 		return clip;	# the root's overflow, or the body's when the root's is visible, is the viewport's, not a clip of its own (Overflow 3 §3.3)
 	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+	# (paint containment's margin only where nothing scrolls, overflow-clip-margin-008)
+	clipx := st.overflowx == Style->Oclip || paintc && st.overflowx == Style->Ovisible;
+	clipy := st.overflowy == Style->Oclip || paintc && st.overflowy == Style->Ovisible;
+	if(clipx || clipy) {
+		# overflow: clip clips at overflow-clip-margin past its box
+		# (Overflow 4 §3.4), and an axis left visible beside it is
+		# not clipped
+		vb := pr;
+		case st.clipbox {
+		Style->CBcontent =>
+			vb = Rect((pr.min.x + b.pl, pr.min.y + b.pt), (pr.max.x - b.pr, pr.max.y - b.pb));
+		Style->CBborder =>
+			vb = r;
+		}
+		vb = vb.inset(-st.clipmargin);
+		if(clipx) {
+			pr.min.x = vb.min.x;
+			pr.max.x = vb.max.x;
+		} else if(st.overflowx == Style->Ovisible) {
+			pr.min.x = clip.min.x;
+			pr.max.x = clip.max.x;
+		}
+		if(clipy) {
+			pr.min.y = vb.min.y;
+			pr.max.y = vb.max.y;
+		} else if(st.overflowy == Style->Ovisible) {
+			pr.min.y = clip.min.y;
+			pr.max.y = clip.max.y;
+		}
+	}
 	c := intersect(clip, pr);
 	return c;
 }

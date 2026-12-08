@@ -72,6 +72,7 @@ Style: module
 	# contain
 	CTpaint, CTlayout, CTsize, CTstyle, CTinlinesize: con 1 << iota;
 	WBbox, WBvert, WBclamp: con 1 << iota;
+	CBpadding, CBcontent, CBborder: con iota;	# St.clipbox
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
 	Astart, Aend, Aleft, Aright, Acenter, Ajustify, Aauto: con iota;	# text-align (auto: text-align-last only)
@@ -307,6 +308,8 @@ Style: module
 		clamp:	int;	# line-clamp, -webkit-line-clamp: the lines kept, 0 none
 		wbox:	int;	# WBbox display: -webkit-box, WBvert -webkit-box-orient: vertical, WBclamp clamp is line-clamp's
 		ellipsistext:	string;	# text-overflow: <string>, the ellipsis's text in its place
+		clipmargin:	int;	# overflow-clip-margin: how far past its box overflow: clip clips, px
+		clipbox:	int;	# overflow-clip-margin: the box that is from, CBpadding, CBcontent or CBborder
 
 		new:	fn(): ref St;		# initial values
 	};

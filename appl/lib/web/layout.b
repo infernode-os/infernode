@@ -3220,8 +3220,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		ch = sh - vextra(b);
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
-	else if(quirkpass(b))
-		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child
+	else if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && b.parent.kind == Kblock)
+		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
 		fc = ref Fctx(nil, nil, nil);
@@ -4443,8 +4443,13 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			else if(jc == Style->ALend)
 				jc = Style->ALstart;
 		}
-		if(freem < 0 && (st.safe & 2))
-			jc = Style->ALstart;	# safe: overflow past the end edge
+		if(freem < 0 && (st.safe & 2)) {
+			# safe: overflow past the end edge; the start is the
+			# writing mode's, a reversed line's far end (Align 3 §4.4)
+			jc = Style->ALstart;
+			if(rev)
+				jc = Style->ALend;
+		}
 		# in fractions of a pixel, each position rounded, so that the
 		# shares of the free space do not pile their remainders up
 		rstart := real start;
@@ -4585,8 +4590,11 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					if(wrapr)
 						cpos = ln.labove + itemlastbase(k) - outer;
 				}
-				else
+				else {
 					cpos = crossoff(al, lc, outer);
+					if(outer > lc && itemsafe(b, k))
+						cpos = 0;	# safe: an item that overflows its line at the line's start
+				}
 				k.x = b.bl + b.pl + fi.pos + k.ml;
 				k.y = b.bt + b.pt + ln.pos + cpos + k.mt;
 			} else {
@@ -4611,6 +4619,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					cpos = (lc - outer)/2;
 				else {
 					cpos = crossoff(al, lc, outer);
+					if(outer > lc && itemsafe(b, k))
+						cpos = 0;
 					if(cpos == lc - outer && cpos > 0)
 						k.pfx = fitfrac(b, cw) - boxfrac(k);	# at the end, the container's unrounded: its text from its unrounded width there, as a right float's
 				}
@@ -9152,6 +9162,14 @@ flexspsafe(a: ref Abs, k: ref Box, horiz: int): int
 		return fcb.st.safe & 2;
 	if(k.st.alignself == Style->ALauto)
 		return fcb.st.safe & 4;
+	return k.st.safe & 4;
+}
+
+# an item's align-self (or its container's align-items) is safe
+itemsafe(b, k: ref Box): int
+{
+	if(k.st.alignself == Style->ALauto)
+		return b.st.safe & 4;
 	return k.st.safe & 4;
 }
 

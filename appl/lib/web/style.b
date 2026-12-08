@@ -8099,7 +8099,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"dense" => st.lanespack = 1;
 		* => return 0;
 		}
-	"flow-tolerance" =>
+	"fit-tolerance" or "flow-tolerance" =>
 		case id {
 		"normal" => st.tolerance = kw(Lnormal);
 		"infinite" => st.tolerance = kw(Lnone);
@@ -8967,7 +8967,7 @@ copyprop(d, s: ref St, nm: string)
 	"grid-auto-flow" => d.autoflow = s.autoflow;
 	"grid-lanes-direction" => d.lanesdir = s.lanesdir;
 	"grid-lanes-pack" => d.lanespack = s.lanespack;
-	"flow-tolerance" => d.tolerance = s.tolerance;
+	"fit-tolerance" or "flow-tolerance" => d.tolerance = s.tolerance;
 	"grid-row-start" => d.rowstart = s.rowstart;
 	"grid-row-end" => d.rowend = s.rowend;
 	"grid-column-start" => d.colstart = s.colstart;

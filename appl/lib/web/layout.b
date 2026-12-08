@@ -4381,25 +4381,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	(rows, rownames) := tracks(st.gridrows, ch, rowgap);
 	# a subgrid's tracks in an axis are its parent's, as the parent
 	# sized them (Grid 2 §9)
-	if(b.subcw != nil) {
-		colgap = b.subcgap;
-		own := copyints(b.subcw);	# this layout may run again
-		if((gs := subgap(b, 1, colgap)) >= 0) {
-			regap(own, gs - colgap);
-			colgap = gs;
-		}
-		cols = fixedtracks(own);
-		colnames = b.subcnames;
-	}
+	if(b.subcw != nil)
+		(cols, colnames, colgap, nil) = subowntracks(b, 1);
 	if(b.subrh != nil) {
-		rowgap = b.subrgap;
-		own := copyints(b.subrh);
-		if((gs := subgap(b, 0, rowgap)) >= 0) {
-			regap(own, gs - rowgap);
-			rowgap = gs;
-		}
-		rows = fixedtracks(own);
-		rownames = b.subrnames;
+		own: array of int;
+		(rows, rownames, rowgap, own) = subowntracks(b, 0);
 		# its height is its tracks', whatever its properties say (§9.3)
 		ch = rowgap * nz(len rows - 1);
 		for(i := 0; i < len rows; i++)
@@ -4824,8 +4810,10 @@ clamplines(a0, a1, n: int): (int, int)
 # whether k is a subgrid in an axis: its tracks there are its parent's
 issubgrid(k: ref Box, cols: int): int
 {
-	if(k.kind != Kgrid || islanes(k))
+	if(k.kind != Kgrid)
 		return 0;
+	if(islanes(k) && lanesdown(k) != cols)
+		return 0;	# lanes are a subgrid's only in their grid axis (Grid 3 §6)
 	if(cols)
 		return k.st.subcols;
 	return k.st.subrows;
@@ -5323,6 +5311,11 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	}
 	(tr, names) := tracks(tmpl, avail, tgap);
 	repsize = 0.0;
+	# lanes that are a subgrid's: its parent's tracks
+	if(down && b.subcw != nil)
+		(tr, names, tgap, nil) = subowntracks(b, 1);
+	else if(!down && b.subrh != nil)
+		(tr, names, tgap, nil) = subowntracks(b, 0);
 	tpct := anypct(tr);
 	if(len tr == 0)
 		tr = growtracks(tr, 1, auto, avail);
@@ -5867,6 +5860,26 @@ Lanes.take(s: self ref Lanes, i, a0, a1, y, o: int, ext: array of int)
 		}
 		s.gaps[t] = left;
 	}
+}
+
+# a subgrid's own tracks in an axis: those its parent handed it, its
+# gutters its own gap where it gives one (Grid 2 §9); and their sizes
+subowntracks(b: ref Box, cols: int): (array of ref Track, array of list of string, int, array of int)
+{
+	gap := b.subrgap;
+	own := b.subrh;
+	names := b.subrnames;
+	if(cols) {
+		gap = b.subcgap;
+		own = b.subcw;
+		names = b.subcnames;
+	}
+	own = copyints(own);	# this layout may run again
+	if((gs := subgap(b, cols, gap)) >= 0) {
+		regap(own, gs - gap);
+		gap = gs;
+	}
+	return (fixedtracks(own), names, gap, own);
 }
 
 # a subgrid item of grid lanes gets the lanes it spans as its tracks

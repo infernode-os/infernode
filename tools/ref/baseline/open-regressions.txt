@@ -28,6 +28,7 @@ FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/ro
 FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-006.html	same
 FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html	same
 FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-015.html	same
+FAIL css/css-grid/grid-lanes/tentative/item-placement/row-fill-reverse-orthogonal-container-002.html	vertical writing modes are not implemented; a pass by luck under the default 1em tolerance before fit-tolerance was read
 FAIL css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-005.html	auto-repeat of intrinsic lanes: the count is the items' smallest max-content contribution, which fits most of the directory but not these; Chromium 141 has no grid-lanes to check against
 FAIL css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-017.html	same (no count and placement rule found that fits this and max-content-005 both)
 FAIL css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-018.html	same

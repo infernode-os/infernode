@@ -262,7 +262,7 @@ Style: module
 		# grid lanes (Grid 3)
 		lanesdir:	int;	# grid-lanes-direction: 0 normal, 1 row, 2 column; +4 fill-reverse, +8 track-reverse
 		lanespack:	int;	# grid-lanes-pack: 1 dense
-		tolerance:	Len;	# flow-tolerance: Lnormal (1em), Lnone (infinite), or a length (% of the grid axis)
+		tolerance:	Len;	# fit-tolerance (once flow-tolerance): Lnormal (1em), Lnone (infinite), or a length (% of the grid axis)
 		subcols, subrows:	int;	# grid-template-columns/rows: subgrid (the tokens are then its line names)
 		contain:	int;		# contain: CT bits
 		aspectauto:	int;	# aspect-ratio: auto <ratio>: a replaced box's natural ratio first, else the ratio of the content box

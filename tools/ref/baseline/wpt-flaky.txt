@@ -6,3 +6,6 @@ css/css-text/line-breaking/segment-break-transformation-punctuation-001.html
 # (passes alone and with its directory; in a whole run one pixel of a
 # CJK glyph differs by one level, or the page hangs, with this tree's
 # code and with the code before the quirks-mode changes alike)
+css/CSS2/text/word-spacing-characters-002.xht
+# (passes alone, three runs in three; failed once in a whole run, with
+# no change to text layout between)

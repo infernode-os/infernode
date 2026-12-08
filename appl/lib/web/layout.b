@@ -2589,6 +2589,12 @@ vextra(b: ref Box): int
 # a specified width as a border-box width, or -1 for auto
 specw(b: ref Box, v: Len, cbw: int): int
 {
+	if(zlen(v)) {
+		w := specw(b, Len(v.kind, 0.0, 0.0, nil), cbw);
+		if(w < 0)
+			return w;
+		return zapply(b, v, w);
+	}
 	case v.kind {
 	Style->Lpx or Style->Lcalc =>
 		if(cbw < 0 && v.kind == Style->Lpx && v.pct != 0.0)
@@ -2681,6 +2687,37 @@ exprpct(e: ref Style->Expr): int
 		if(exprpct(e.kids[i]))
 			return 1;
 	return 0;
+}
+
+# calc-size(<keyword>, <calculation>): its basis is the kind, the
+# calculation a 'z' expression
+zlen(l: Style->Len): int
+{
+	return l.e != nil && l.e.op == 'z' &&
+		(l.kind == Style->Lauto || l.kind == Style->Lmin || l.kind == Style->Lmax || l.kind == Style->Lfit);
+}
+
+# the calculation of calc-size l at the border box w: size is the box
+# box-sizing names
+zapply(b: ref Box, l: Style->Len, w: int): int
+{
+	return zapply1(l, w, hextra(b), b.st.borderbox);
+}
+
+zapplyv(b: ref Box, l: Style->Len, h: int): int
+{
+	return zapply1(l, h, vextra(b), b.st.borderbox);
+}
+
+zapply1(l: Style->Len, w, extra, borderbox: int): int
+{
+	ex := 0;
+	if(!borderbox)
+		ex = extra;
+	r := ir(l.e.pct * real (w - ex) + l.e.px) + ex;
+	if(r < extra)
+		r = extra;
+	return r;
 }
 
 # stretch(<length>), which needs no basis
@@ -3989,6 +4026,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					# no larger than a definite specified size
 					if((sw := specw(k, ks.width, mainavail)) >= 0 && sw < minm)
 						minm = sw;
+					if(zlen(mnv))
+						minm = zapply(k, mnv, minm);	# calc-size(auto, ...)
 				} else {
 					if(contenth < 0) {
 						k.w = flexcrossw(k, b, cw);
@@ -3997,6 +4036,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					minm = contenth;
 					if((sh := spech(k, ks.height, maindef)) >= 0 && sh < minm)
 						minm = sh;
+					if(zlen(mnv))
+						minm = zapplyv(k, mnv, minm);
 				}
 			}
 		}
@@ -10519,6 +10560,19 @@ intrinsic1(b: ref Box): (int, int)
 {
 	ex := hextra(b) + mgs(b);
 	st := b.st;
+	if(zlen(st.width) && b != nowidth) {
+		# calc-size(): the basis's contributions through the calculation
+		onw := nowidth;
+		nowidth = b;
+		(mn, mx) := intrinsic1(b);
+		nowidth = onw;
+		mg := mgs(b);
+		case st.width.kind {
+		Style->Lmin => mx = mn;
+		Style->Lmax => mn = mx;
+		}
+		return (zapply(b, st.width, mn - mg) + mg, zapply(b, st.width, mx - mg) + mg);
+	}
 	(cols, nil) := textarea(b);
 	if(cols > 0 && st.width.kind == Style->Lauto) {
 		w := ir(real cols * face(st).width("0")) + ex;	# cols characters wide, whatever it holds

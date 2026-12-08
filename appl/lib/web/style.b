@@ -5039,6 +5039,61 @@ zeropct(v: array of ref Tok, l: Len): Len
 	return l;
 }
 
+# calc-size(<basis>, <calculation>) (Values 5 §8.4) where the basis is
+# auto or a sizing keyword and the calculation is linear in size: the
+# basis's kind, the calculation as a 'z' expression, size times its pct
+# plus its px
+calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
+{
+	v = trim(v);
+	if(len v != 1 || v[0].kind != Kfunction || lower(v[0].s) != "calc-size")
+		return (0, kw(Lauto));
+	args := splitcommas(v[0].kids);
+	if(len args != 2)
+		return (0, kw(Lauto));
+	b := nows(hd args);
+	if(len b != 1 || b[0].kind != Kident)
+		return (0, kw(Lauto));
+	k: int;
+	case lower(b[0].s) {
+	"auto" => k = Lauto;
+	"min-content" => k = Lmin;
+	"max-content" => k = Lmax;
+	"fit-content" => k = Lfit;
+	* => return (0, kw(Lauto));
+	}
+	e := nows(hd tl args);
+	vals := array[3] of real;
+	at := array[] of {0.0, 100.0, 300.0};
+	for(i := 0; i < 3; i++) {
+		x := sizesub(e, at[i]);
+		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, x)}, ctx);
+		if(!ok || l.kind != Lpx || l.pct != 0.0)
+			return (0, kw(Lauto));
+		vals[i] = l.px;
+	}
+	a := (vals[1] - vals[0]) / 100.0;
+	d := vals[2] - vals[0] - 3.0 * (vals[1] - vals[0]);
+	if(d > 0.01 || d < -0.01)
+		return (0, kw(Lauto));	# not linear in size (min(size, ...)): not taken
+	return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, nil)));
+}
+
+# v with size as so many px
+sizesub(v: array of ref Tok, px: real): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind == Kident && lower(t.s) == "size")
+			t = ref Tok(Kdimension, "px", px, 0, nil);
+		else if(t.kids != nil)
+			t = ref Tok(t.kind, t.s, t.n, t.flag, sizesub(t.kids, px));
+		r[i] = t;
+	}
+	return r;
+}
+
 # calc-size(auto, size) (Values 5 §8.4): auto's size, the one
 # calculation of it taken
 calcsizeauto(v: array of ref Tok): int
@@ -7112,6 +7167,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			(ok, l) = (1, kw(Lcontent));
 		if(!ok && nm == "height" && calcsizeauto(v))
 			(ok, l) = (1, kw(Lfit));	# a block's content height, as auto's, but not auto (no quirk fills it)
+		if(!ok && (nm == "width" || nm == "min-width" || nm == "min-height"))
+			(ok, l) = calcsize(v, ctx);
 		if(ok && (nm == "height" || nm == "min-height"))
 			l = zeropct(v, l);
 		if(!ok || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
@@ -7125,7 +7182,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 	"max-width" or "max-height" =>
 		(ok, l) := lennone(v, ctx);
-		if(!ok)
+		if(!ok && nm == "max-width")
+			(ok, l) = calcsize(v, ctx);
+		if(!ok || l.kind == Lauto)
 			return 0;
 		if(nm == "max-width")
 			st.maxwidth = l;

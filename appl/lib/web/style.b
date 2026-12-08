@@ -3746,6 +3746,9 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			bp = c.st[p];
 	}
 	fixup(st, parent, bp, d, n);
+	if(d.quirks == 1 && d.nodes[n].tag == Dom->Ttable && d.nodes[n].ns == Dom->HTML && !setscolor(mds) &&
+	   (b := bodyel(d)) != 0 && c.st[b] != nil)
+		st.color = c.st[b].color;	# quirks mode: a table's colour is the body's, not its parent's (Quirks §3.10)
 	if(pse != nil) {
 		c.before[n] = pseudostyle(pse, "before", st, ctx);
 		c.after[n] = pseudostyle(pse, "after", st, ctx);
@@ -3762,6 +3765,30 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	if(key != nil)
 		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n])) :: share[slot];
 	return st;
+}
+
+# whether any declaration sets color
+setscolor(mds: list of ref Md): int
+{
+	for(; mds != nil; mds = tl mds)
+		case (hd mds).decl.name {
+		"color" or "all" =>
+			return 1;
+		}
+	return 0;
+}
+
+# the document's body element (Quirks §2.2): the first body child of an
+# html root; 0 for none
+bodyel(d: ref Doc): int
+{
+	r := d.root();
+	if(r == 0 || d.nodes[r].tag != Dom->Thtml || d.nodes[r].ns != Dom->HTML)
+		return 0;
+	for(k := d.nodes[r].first; k != 0; k = d.nodes[k].next)
+		if(d.nodes[k].tag == Dom->Tbody && d.nodes[k].ns == Dom->HTML)
+			return k;
+	return 0;
 }
 
 # The inputs to an element's style, as a string; nil if it must not be
@@ -4813,6 +4840,16 @@ lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		return (1, kw(Lfit));
 	}
 	return length(v, ctx);
+}
+
+# 0% as a height: a percentage still, which an indefinite containing
+# block makes auto, not 0px (a calculation of it, which needs its basis)
+zeropct(v: array of ref Tok, l: Len): Len
+{
+	v = trim(v);
+	if(len v == 1 && v[0].kind == Kpercent && v[0].n == 0.0)
+		return Len(Lcalc, 0.0, 0.0, ref Expr('n', 0.0, 0.0, nil));
+	return l;
 }
 
 # calc-size(auto, size) (Values 5 §8.4): auto's size, the one
@@ -6654,6 +6691,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			(ok, l) = (1, kw(Lcontent));
 		if(!ok && nm == "height" && calcsizeauto(v))
 			(ok, l) = (1, kw(Lfit));	# a block's content height, as auto's, but not auto (no quirk fills it)
+		if(ok && (nm == "height" || nm == "min-height"))
+			l = zeropct(v, l);
 		if(!ok || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
 			return 0;	# a negative length or percentage is invalid (height-089)
 		case nm {
@@ -6670,7 +6709,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(nm == "max-width")
 			st.maxwidth = l;
 		else
-			st.maxheight = l;
+			st.maxheight = zeropct(v, l);
 	"aspect-ratio" =>
 		x := nows(v);
 		auto := 0;

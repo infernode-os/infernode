@@ -941,6 +941,15 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 					k.st.filter = f;
 				}
 			}
+			if(box.st.decoration != 0 && !isoof(k) && !quirktable(k)) {
+				# the inline's decorations go on into the block in it
+				# (Text Decoration 3 §2): out of the inline's box tree
+				# here, the block carries them
+				k.st = ref *k.st;
+				if(k.st.decoration == 0)
+					k.st.decorationcolor = box.st.decorationcolor;
+				k.st.decoration |= box.st.decoration;
+			}
 			r = k :: r;
 		} else
 			run = k :: run;
@@ -1606,6 +1615,17 @@ marker(b: ref B, n: int, st: ref St): ref Box
 	if(ms != nil)
 		m.st = ms;
 	return m;
+}
+
+# a marker of a symbol (disc, circle, square, a disclosure triangle):
+# its text the style's, not ::marker content or a string
+symbolmarker(b: ref Box): int
+{
+	case b.st.liststyle {
+	"disc" or "circle" or "square" or "disclosure-open" or "disclosure-closed" =>
+		return b.text == markertext(b.st.liststyle, 0);
+	}
+	return 0;
 }
 
 # A marker's text: the counter's representation and the style's suffix.
@@ -2468,6 +2488,8 @@ clampw(b: ref Box, w, cbw: int): int
 
 clamph(b: ref Box, h, cbh: int): int
 {
+	if(b.parent != nil && !isabs(b) && quirkpass(b.parent) && !(b.st.height.pct != 0.0 || b.st.height.kind == Style->Lcalc))
+		cbh = -1;	# the quirk is for a percentage height: min- and max-height alone do not take it (whatwg/quirks#95)
 	if(b.st.maxheight.kind != Style->Lnone) {
 		mx := spech(b, b.st.maxheight, cbh);
 		if(mx >= 0 && h > mx)
@@ -2875,7 +2897,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		ch = sh - vextra(b);
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
-	else if(curdoc != nil && curdoc.quirks == 1 && b.kind == Kblock && !(b.parent != nil && b.parent.kind == Kcell))
+	else if(quirkpass(b))
 		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
@@ -8099,6 +8121,8 @@ relative(k: ref Box, cbw, cbh: int)
 		k.x += res(st.left, cbw);
 	else if(st.right.kind != Style->Lauto)
 		k.x -= res(st.right, cbw);
+	if(k.parent != nil && quirkpass(k.parent))
+		cbh = -1;	# the quirk's height is for sizing only (whatwg/quirks#94)
 	if(st.top.kind != Style->Lauto && (cbh >= 0 || st.top.pct == 0.0))
 		k.y += res(st.top, cbh);
 	else if(st.bottom.kind != Style->Lauto && (cbh >= 0 || st.bottom.pct == 0.0))
@@ -9789,7 +9813,7 @@ definiteh(b: ref Box): int
 	if(b == pcthbox)
 		return pcthval;
 	st := b.st;
-	if(st.height.kind == Style->Lauto && b.kind == Kblock && curdoc != nil && curdoc.quirks == 1 && !(b.parent != nil && b.parent.kind == Kcell))
+	if(quirkpass(b))
 		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child)
 	if(st.height.kind == Style->Lauto && st.aspect > 0.0 && b.kind != Kreplaced &&
 	   st.width.kind == Style->Lpx && st.width.pct == 0.0) {
@@ -10115,7 +10139,7 @@ flowdeco(b: ref Box): (int, int)
 				c = k.st.decorationcolor;
 			d |= k.st.decoration;
 		}
-		if(k.inl || isoof(k))
+		if(k.inl || isoof(k) || quirktable(k))
 			break;
 	}
 	return (d, c);
@@ -10140,6 +10164,8 @@ flat(f: ref Fl, b: ref Box)
 		edges(b, 0);
 		odeco := f.deco;
 		ocol := f.decocolor;
+		if(quirktable(b))
+			f.deco = 0;
 		if(b.st.decoration != 0) {
 			f.deco |= b.st.decoration;
 			f.decocolor = b.st.decorationcolor;
@@ -11365,6 +11391,8 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 			if(it.box.kind == Kmarker && !it.box.st.listinside) {
 				fr := textfrag(ln, it);
 				fr.x = ir(ln.x - it.w);
+				if(symbolmarker(it.box) && it.face != nil)
+					fr.x = ir(ln.x) - (int it.face.ascent*2/3 + 8);	# Blink's place for a bullet: two-thirds of the ascent and 8px before the content
 				ln.frags = fr :: ln.frags;
 				ln.content = 1;
 				continue;
@@ -13384,6 +13412,22 @@ visible(c: int): int
 # with one's.  layblock1 takes them and clears them.
 quirktop := 0;
 quirkbot := 0;
+
+# the percentage height calculation quirk (Quirks §3.5): an auto-height
+# block passes its containing block's height to the percentage heights
+# inside it, but not a cell's, a flex item's or a grid item's child
+quirkpass(b: ref Box): int
+{
+	return curdoc != nil && curdoc.quirks == 1 && b.kind == Kblock && b.st.height.kind == Style->Lauto &&
+		!(b.parent != nil && (b.parent.kind == Kcell || b.parent.kind == Kflex || b.parent.kind == Kgrid));
+}
+
+# quirks mode: an HTML table takes no decoration from outside it (Quirks
+# §3.11, the text decoration doesn't propagate into tables quirk)
+quirktable(b: ref Box): int
+{
+	return curdoc != nil && curdoc.quirks == 1 && istag(b, Dom->Ttable);
+}
 
 quirkcontainer(b: ref Box): int
 {

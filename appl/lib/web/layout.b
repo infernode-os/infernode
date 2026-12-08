@@ -586,7 +586,7 @@ element1(b: ref B, n: int): list of ref Box
 	}
 	box := newbox(kind, inl, n, st);
 	# (ol, ul and menu reset list-item by the UA sheet; start= and reversed are hints)
-	ctrprops(b, n, st, st.display == Style->Dlistitem);
+	ctrprops(b, n, st, islistitem(st));
 	own := b.counters;
 	# what changes its descendants' boxes as it is built, which reuse
 	# must not hand back changed already: an outside marker put in its
@@ -597,8 +597,15 @@ element1(b: ref B, n: int): list of ref Box
 		kind == Kinline && (st.filter != nil || st.opacity < 1.0);
 	b.noreuse += nr;
 	kids: list of ref Box;
-	if(st.display == Style->Dlistitem)
-		kids = marker(b, n, st) :: nil;
+	if(st.display == Style->Dlistitem || st.inlineli && kind == Kblock)
+		kids = marker(b, n, st) :: nil;	# (inline flow-root list-item: outside, as a block's)
+	else if(st.inlineli) {
+		# an inline list item's marker is inside it
+		m := marker(b, n, st);
+		m.st = ref *m.st;
+		m.st.listinside = 1;
+		kids = m :: nil;
+	}
 	if((bs := b.c.before[n]) != nil && (gb := generated(b, n, bs)) != nil)
 		kids = gb :: kids;
 	for(l := children(b, n, st); l != nil; l = tl l)
@@ -620,7 +627,7 @@ element1(b: ref B, n: int): list of ref Box
 		if(hasblock)
 			return splitinline(box, kids);
 	}
-	if(st.display == Style->Dlistitem && kind == Kblock)
+	if(islistitem(st) && kind == Kblock)
 		kids = placemarker(kids);
 	box.kids = fixkids(box, kids);
 	if((kind == Kblock || kind == Kcell) && (fs := b.c.firstletter[n]) != nil)
@@ -682,7 +689,7 @@ firstlinebox(k: ref Box): ref Box
 # the marker belongs on that block's first line.
 markerline(b: ref Box, frags: array of ref Frag): int
 {
-	if(b.node != 0 || b.parent == nil || b.parent.st.display != Style->Dlistitem || len frags == 0)
+	if(b.node != 0 || b.parent == nil || !islistitem(b.parent.st) || len frags == 0)
 		return 0;
 	for(i := 0; i < len frags; i++)
 		if(frags[i].box == nil || frags[i].box.kind != Kmarker || frags[i].box.st.listinside)
@@ -709,7 +716,7 @@ nextblock(b: ref Box): ref Box
 # offsets of the blocks between them taken back).
 shiftmarkers(b: ref Box)
 {
-	if(b.st.display == Style->Dlistitem && b.kind == Kblock && b.node != 0 && len b.kids > 0 &&
+	if(islistitem(b.st) && b.kind == Kblock && b.node != 0 && len b.kids > 0 &&
 	   (a := b.kids[0]).node == 0 && a.lines != nil && len a.lines > 0 && a.lines[0].h == 0 &&
 	   markerline(a, a.lines[0].frags)) {
 		# a marker line of no height: the marker goes to the next
@@ -726,7 +733,7 @@ shiftmarkers(b: ref Box)
 			f.y += dy;
 			f.base += dy;
 		}
-	} else if(b.st.display == Style->Dlistitem && b.kind == Kblock && b.node != 0) {
+	} else if(islistitem(b.st) && b.kind == Kblock && b.node != 0) {
 		t := b;
 		dx := 0;
 		while(t.lines == nil) {
@@ -1427,7 +1434,7 @@ generated(b: ref B, n: int, st: ref St): ref Box
 	if(st != b.c.before[n])
 		pid = -(2*n + 1);
 	li := st.display == Style->Dlistitem;
-	ctrprops(b, pid, st, li);
+	ctrprops(b, pid, st, islistitem(st));
 	kids: list of ref Box;
 	if(li)
 		kids = marker(b, n, st) :: kids;
@@ -1645,14 +1652,14 @@ revprops(b: ref B, m: int, st: ref St, nm: string, rv: ref Rv, el: int)
 				inc = int v[i+1].n;
 			any = 1;
 		}
-	if(!any && el && nm == "list-item" && st.display == Style->Dlistitem) {
+	if(!any && el && nm == "list-item" && islistitem(st)) {
 		inc = -1;
 		any = 1;
 	}
 	if(any && inc != 0)
 		rv.last = -inc;
 	# a set ends it: its value counts, the element's increment does not
-	if(el && nm == "list-item" && st.display == Style->Dlistitem && (s := b.d.attr(m, "value")) != nil) {
+	if(el && nm == "list-item" && islistitem(st) && (s := b.d.attr(m, "value")) != nil) {
 		rv.found = 1;
 		rv.sum += int s;
 		return;
@@ -2718,6 +2725,12 @@ zapply1(l: Style->Len, w, extra, borderbox: int): int
 	if(r < extra)
 		r = extra;
 	return r;
+}
+
+# display: list-item, block or inline
+islistitem(st: ref St): int
+{
+	return st.display == Style->Dlistitem || st.inlineli;
 }
 
 # stretch(<length>), which needs no basis

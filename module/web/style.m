@@ -322,6 +322,7 @@ Style: module
 		flexlines:	int;	# flex-line-count: the least number of lines a balanced flex container makes
 		flexbalance:	int;	# flex-wrap: balance, with wrap or wrap-reverse (Flexbox 2 §9.7)
 		runin:	int;	# display: run-in (a block unless a block follows it: CSS 2.1 §9.2.3)
+		inlineli:	int;	# display: inline list-item (or inline flow-root list-item): an inline box with a marker inside it
 
 		new:	fn(): ref St;		# initial values
 	};

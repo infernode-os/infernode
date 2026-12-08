@@ -2642,7 +2642,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -7106,6 +7106,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			return 0;
 		st.display = d;
 		st.runin = sawrunin;
+		st.inlineli = sawinlineli;
 		st.wbox &= ~WBbox;
 		if(id == "-webkit-box")
 			st.wbox |= WBbox;
@@ -8852,10 +8853,12 @@ lineheightpx(st: ref St): real
 # whether the last display parsed was run-in (laid out as a block, or
 # put in the block after it by the box tree)
 sawrunin := 0;
+sawinlineli := 0;
 
 display(x: array of ref Tok): int
 {
 	sawrunin = 0;
+	sawinlineli = 0;
 	outer := "";
 	inner := "";
 	li := 0;
@@ -8887,6 +8890,12 @@ display(x: array of ref Tok): int
 		"ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" => return Dinline;
 		* => return -1;
 		}
+	}
+	if(li && outer == "inline" && (inner == "" || inner == "flow" || inner == "flow-root")) {
+		sawinlineli = 1;
+		if(inner == "flow-root")
+			return Dinlineblock;
+		return Dinline;
 	}
 	if(li)
 		return Dlistitem;
@@ -9436,7 +9445,7 @@ copyprop(d, s: ref St, nm: string)
 {
 	aliasrtl = d.dirrtl;
 	case alias(nm) {
-	"display" => d.display = s.display; d.runin = s.runin; d.wbox = d.wbox & ~WBbox | s.wbox & WBbox;
+	"display" => d.display = s.display; d.runin = s.runin; d.inlineli = s.inlineli; d.wbox = d.wbox & ~WBbox | s.wbox & WBbox;
 	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;
 	"line-clamp" or "-webkit-line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp;
 	"position" => d.position = s.position;

@@ -4659,6 +4659,33 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		if(issubgrid(k, 0)) {
 			# its height is its tracks', whatever its properties say (§9.3)
 			imposeh(l, k, ah - k.mt - k.mb, aw, ah);
+		} else if(k.kind == Kreplaced && !checkable(k) && ks.width.kind == Style->Lauto && ks.height.kind == Style->Lauto &&
+		   (as == Style->ALstretch && ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto ||
+		    js == Style->ALstretch && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto)) {
+			# a replaced item stretched in one axis keeps its ratio in
+			# the other; in both it fills its area (csswg-drafts#5713;
+			# replaced-alignment-with-aspect-ratio-*)
+			(rw, rh) := replacedsize(k, aw, ah);
+			sv := as == Style->ALstretch && ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto;
+			sh := js == Style->ALstretch && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto;
+			w := rw;
+			h := rh;
+			if(sv)
+				h = ah - k.mt - k.mb - vextra(k);
+			if(sh)
+				w = aw - k.ml - k.mr - hextra(k);
+			if(sv && !sh && rh > 0)
+				w = ir(real h * real rw / real rh);
+			if(sh && !sv && rw > 0)
+				h = ir(real w * real rh / real rw);
+			# no smaller than its automatic minimum, its natural size (§6.6;
+			# column-item-minmax-img-002-ref, a track of minmax(auto, 0))
+			if(ks.minwidth.kind == Style->Lauto && w < rw)
+				w = rw;
+			if(ks.minheight.kind == Style->Lauto && h < rh)
+				h = rh;
+			k.w = clampw(k, w + hextra(k), aw);
+			k.h = clamph(k, h + vextra(k), ah);
 		} else if((as == Style->ALnormal && !(ks.aspect > 0.0) || as == Style->ALstretch) && ks.height.kind == Style->Lauto &&
 		   ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k))) {
 			# (normal is start for an item with a ratio, Grid 2 §6.2; grid-aspect-ratio-007;

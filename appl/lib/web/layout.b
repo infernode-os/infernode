@@ -4497,10 +4497,19 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	cw := b.w - hextra(b);
 	if(cw < 0)
 		cw = 0;
+	ratfloor := 0;
 	sh := specheight(b, cbh);
 	ch := -1;
 	if(sh >= 0)
 		ch = clamph(b, sh, cbh) - vextra(b);
+	else if(st.height.kind == Style->Lauto && b.subrh == nil && (rh := ratioh(b, b.w)) >= 0) {
+		# from its width through its ratio: definite, as a flex
+		# container's is (grid-aspect-ratio-009); the automatic
+		# minimum lets the content past it (grid-aspect-ratio-039)
+		sh = clamph(b, rh, cbh);
+		ch = sh - vextra(b);
+		ratfloor = st.minheight.kind == Style->Lauto && !isscroller(b);
+	}
 	colgap := 0;
 	rowgap := 0;
 	if(st.colgap.kind != Style->Lnormal)
@@ -4693,6 +4702,8 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			h = fill;
 	}
 	hauto := gh + vextra(b);
+	if(ratfloor && h < hauto)
+		h = hauto;
 	if(kwsize(b.st.maxheight) && h > hauto)
 		h = hauto;	# a keyword block size is the content's (block-size-with-min-or-max-content-3)
 	b.h = clamph(b, h, cbh);
@@ -8410,8 +8421,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			avail -= sx - pr.min.x;
 		w = avail - k.ml - k.mr;
 	}
-	if(w < 0 && (lauto || rauto) && (sh := spech(k, st.height, cbh)) >= 0)
-		w = transferred(k, sh);
+	if(w < 0 && (lauto || rauto || st.aspect > 0.0 && !truereplaced(k)) && (sh := spech(k, st.height, cbh)) >= 0)
+		w = transferred(k, sh);	# (with an aspect ratio its definite height sets its width, whatever the insets: aspect-ratio/abspos-006)
 	else if(w < 0 && (lauto || rauto) && st.height.kind == Style->Lauto && st.aspect > 0.0 && !tauto && !bauto && !truereplaced(k)) {
 		# its height from the vertical insets, its width from that through the ratio (aspect-ratio/abspos-004)
 		edges(k, cbw);

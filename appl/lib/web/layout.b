@@ -4815,9 +4815,15 @@ issubgrid(k: ref Box, cols: int): int
 		return 0;
 	if(islanes(k) && lanesdown(k) != cols)
 		return 0;	# lanes are a subgrid's only in their grid axis (Grid 3 §6)
+	# a grid made an independent formatting context otherwise is no
+	# subgrid (Grid 2 §9.1): layout or paint containment, a query
+	# container (layout containment), out of flow
+	ks := k.st;
+	if(ks.contain & (Style->CTlayout | Style->CTpaint) || ks.cqtype != 0 || isabs(k))
+		return 0;
 	if(cols)
-		return k.st.subcols;
-	return k.st.subrows;
+		return ks.subcols;
+	return ks.subrows;
 }
 
 fixedtracks(a: array of int): array of ref Track
@@ -6025,6 +6031,16 @@ lanesintrinsic(b: ref Box): (int, int)
 		if(st.rowgap.kind != Style->Lnormal)
 			rgap = res(st.rowgap, 0);
 		(rows, names) := tracks(st.gridrows, 0, rgap);
+		if(issubgrid(b, 0)) {
+			# a subgrid's lanes are the rows it spans in its parent
+			if(b.subrh != nil)
+				(rows, names, nil, nil) = subowntracks(b, 0);
+			else {
+				(a0, a1) := gridspan(st.rowstart, st.rowend, nil, 0, nil, 0);
+				rows = growtracks(array[0] of ref Track, spanof(a0, a1, st.rowstart, st.rowend), st.autorows, 0);
+				names = nil;
+			}
+		}
 		if(len rows == 0)
 			rows = growtracks(rows, 1, st.autorows, 0);
 		nk := 0;

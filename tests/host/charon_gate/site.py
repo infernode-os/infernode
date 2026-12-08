@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pages for charon_gate_test.sh.  Every request that sends a form is
+"""Pages for charon_gate_test.sh and charon_watch_test.sh.  Every request that sends a form is
 written to the log given, a line each: "POST path body" or "GET path?query".
 
     site.py port log
@@ -27,6 +27,15 @@ SCRIPT = b'''<!doctype html><meta charset=utf-8><title>script</title>
 <p>a script posts this page's form</p>
 '''
 
+# charon_watch_test.sh: a form whose button is the top of the page, red,
+# for a click on a window lent to the browser
+WATCH = b'''<!doctype html><meta charset=utf-8><title>watch</title>
+<body style="margin:0">
+<form method=post action=/post><input type=hidden name=by value=person>
+<button style="display:block;width:100%;height:320px;border:0;background:#c00000;color:#fff">Send</button>
+</form></body>
+'''
+
 class H(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -47,6 +56,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/form':
             self.send(FORM)
+        elif self.path == '/watch':
+            self.send(WATCH)
         elif self.path == '/script':
             self.send(SCRIPT)
         elif self.path.startswith('/find'):

@@ -449,12 +449,38 @@ Drive the window from a shell:
 ; echo set 31 inferno >/mnt/charon/ctl
 ; echo submit 1 >/mnt/charon/ctl
 .EE
+.PP
+Watch, and take over, an agent's browser on another machine.
+The browser's machine runs Charon in a window the person's machine
+lends it: its window manager and draw device, exported to holders of a
+key.
+Charon runs in the browser machine's own name space, so its files are
+posted there for the agent as for any session; what the agent does is
+drawn in the window, and the person's clicks and keys are theirs (a
+post needs no approval).
+On the person's machine, in a shell under
+.IR wm (1):
+.IP
+.EX
+; mkdir -p /tmp/lend/dev /tmp/lend/wm
+; bind /dev/draw /tmp/lend/dev/draw
+; mount {wmexport} /tmp/lend/wm
+; listen -k key -a aes_256_gcm 'tcp!*!5690' {export /tmp/lend} &
+.EE
+.PP
+On the browser's machine:
+.IP
+.EX
+; mount -k key -C aes_256_gcm 'tcp!viewer!5690' /n/viewer
+; wmimport -d /n/viewer/dev -w /n/viewer/wm wm/charon &
+.EE
 .SH SOURCE
 .B /appl/charon/charon.b
 .br
 .B /appl/lib/web
 .SH SEE ALSO
 .IR webfs (4),
+.IR wmexport (1),
 .B /docs/XEN.md
 (Xenith's browser windows),
 .B /docs/CHARON-ENGINE.md

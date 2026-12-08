@@ -19,7 +19,7 @@ the job in hand, not all of them.
 
 | If the job is | Read |
 |---|---|
-| reaching, or using, another machine | 1, 4, 11, 12 |
+| reaching, or using, another machine | 1, 4, 11, 12, 13 |
 | a request that names its flags, or a feature for an existing program | 2, 5 |
 | "it is too slow" | 3, 10 |
 | something the system truly lacks | 6, 7 |
@@ -410,3 +410,43 @@ what "safe" means beyond one box in one house; whether a year rolls.
 the Pi or the link is down. A shell loop cannot promise that. It would
 need a second loop buffering on the Pi, and then it is worth asking
 whether it is still a script.
+
+
+## 13. A window on an agent's browser
+
+*Asked:* the agent's browser runs on another machine, headless; the
+user wants to see what it is doing and take over.
+
+*First proposed:* `wm/charon -s dir`, a Charon that draws the session
+at `dir` from its `image` file, follows its `event` file, and sends the
+pointer and keys to its `ctl` as two new commands (#1398).
+
+*Weighed:* the request is a window on one machine for a program on
+another, which every program wants, not only Charon, and which
+wmexport(1) and its wmimport already give. A windowed Charon serves the
+same session files as a headless one. So the browser's machine runs
+Charon in a window the person's machine lends it:
+
+    viewer:  mount {wmexport} /tmp/lend/wm; bind /dev/draw /tmp/lend/dev/draw    # have
+             listen -k key -a aes_256_gcm 'tcp!*!5690' {export /tmp/lend}         # have
+    browser: mount -k key -C aes_256_gcm 'tcp!viewer!5690' /n/viewer              # have
+             wmimport -d /n/viewer/dev -w /n/viewer/wm wm/charon                  # have
+    agent:   the session at #scharon/fs, exported to it as before                 # have
+
+The way round matters. REMOTE-DESKTOP.md's 3b (`cpu ... wmimport
+wm/charon`) gives the window too, but runs the browser in rstyxd's
+confined name space, where its files cannot be posted: the agent has
+no session. Run by the browser's machine, in its own name space, with
+the window borrowed, it is a Charon like any other. Clicks and keys in
+the window are the person's, so the approval the agent's posts need is
+not asked of them.
+
+*What it trusts:* the viewer exports its window manager and draw device
+to the key's holders: the browser's machine can draw windows on the
+viewer's screen and read the pointer and keys given to them. Nothing
+else of the viewer's is exported.
+
+*What would change it:* a viewer that cannot lend a window (a phone's
+web page, a machine that is not InferNode). Then a page of the
+session's `image` with the input sent to `ctl` is the missing piece,
+and it belongs to every session, not to Charon.

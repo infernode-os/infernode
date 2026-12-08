@@ -476,6 +476,12 @@ if {grep -s '^watch=on' /lib/veltro/messaging.conf} {
 if {! ~ $noplumber 1} {
 	bind -bc '#splumber' /chan
 	sh /lib/sh/plumbrules start /lib/lucifer/plumbing
+	# Files the host hands InferNode arrive on /dev/hostopen and are
+	# plumbed, as the Desktop has them (lib/wm/desktop.sh): one shared to
+	# it from another app on a phone (kept in $home/Shared by the app),
+	# opened with it, or dropped on its window.  A group of its own, so
+	# that nothing ending here takes it with it.
+	if {ftest -e /dev/hostopen} {{pctl newpgrp; hostplumb -p < /dev/hostopen} &}
 }{
 	echo 'boot: noplumber=1 — plumber not started (pickers use the /mnt/ui fallback)'
 }

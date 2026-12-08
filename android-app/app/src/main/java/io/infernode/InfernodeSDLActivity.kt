@@ -1,6 +1,7 @@
 package io.infernode
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -107,6 +108,23 @@ class InfernodeSDLActivity : SDLActivity() {
             args += "--no-logon"
         }
         return args.toTypedArray()
+    }
+
+    /**
+     * Brought back with a file (one shared to InferNode, through the
+     * splash): SDL's onCreate hands a launch's file to emu, but this
+     * activity is single-instance, so a running one is given it here.
+     * Its path reaches /dev/hostopen as a dropped file's does.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val path = intent.data?.path ?: return
+        try {
+            SDLActivity.onNativeDropFile(path)
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w("InfernodeSDL", "no emu yet for $path", e)
+        }
     }
 
     override fun onDestroy() {

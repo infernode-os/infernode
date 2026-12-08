@@ -7630,7 +7630,12 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		summx += mx[i];
 	}
 	autow := st.width.kind == Style->Lauto;
-	if(autow) {
+	if(autow && b.parent != nil && b.parent.kind == Kflex) {
+		# a flex item: the width flexing gave it, but never narrower
+		# than its columns (table-as-item-narrow-content)
+		if(cw < summn)
+			cw = summn;
+	} else if(autow) {
 		# shrink to fit, between min and the available width
 		w := summx;
 		if(w > cw)

@@ -3071,6 +3071,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		for(j = qlast + 1; qlast >= 0 && j < len b.kids; j++)
 			if(isfloat(b.kids[j]))
 				qlast = -1;	# Blink drops it only at the container's end, after a float that follows is placed below it
+		emptyk: array of int;	# which kids margins collapsed through, for block-end trimming
+		if(b.st.margintrim & 2)
+			emptyk = array[len b.kids] of {* => 0};
 		for(i := 0; i < len b.kids; i++) {
 			k := b.kids[i];
 			if(isabs(k)) {
@@ -3189,8 +3192,10 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			kef := endfrac;
 			if(trimtop) {
 				kt = Margin(0, 0);
-				if(kempty)
+				if(kempty) {
 					kb = Margin(0, 0);	# one collapsed set at the container's start
+					firstflow = 1;	# and the next box's top margin collapses with it: trimmed too (block-container-block-in-inline-*)
+				}
 			}
 			if(trimbot) {
 				kb = Margin(0, 0);
@@ -3198,6 +3203,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					kt = Margin(0, 0);
 			}
 			if(kempty) {
+				if(emptyk != nil)
+					emptyk[i] = 1;
 				# margins collapse through an empty box
 				m := collapse(kt, kb);
 				# where its top border edge would be with a bottom border
@@ -3236,8 +3243,19 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			pendingclear = 0;
 			relative(k, cw, ch);
 		}
-		if(b.st.margintrim & 2)
+		if(b.st.margintrim & 2) {
 			pending = Margin(0, 0);	# the collapsed set at the end, trimmed whole
+			# and the empty boxes in it sit where the content ends, their
+			# margins gone (block-container-block-end-self-collapsing-and-border)
+			for(j = len b.kids - 1; j >= 0 && !adjoining; j--) {
+				k := b.kids[j];
+				if(isabs(k) || isfloat(k))
+					continue;
+				if(!emptyk[j] || k.st.position == Style->Prelative)
+					break;
+				k.y = b.bt + b.pt + cury;
+			}
+		}
 		if(adjoining) {
 			# no in-flow content at all
 			mh := b.st.minheight;

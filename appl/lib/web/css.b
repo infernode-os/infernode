@@ -1207,6 +1207,11 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				pt := v[i++];
 				if(pt.kind != Kident && pt.kind != Kfunction)
 					return (nil, i, nil);
+				if(pseudo == "details-content") {
+					# ::details-content::before: the details
+					# element's content, before or after it there
+					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil)) :: r;
+				}
 				pseudo = lower(pt.s);
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;

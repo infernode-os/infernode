@@ -338,6 +338,8 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			decls := absurls(r.decls, base);
 			for(k := 0; k < len decls && !sibfns; k++)
 				sibfns = hassibfn(decls[k].val);
+			for(k = 0; k < len decls && !attrfns; k++)
+				attrfns = hasattrfn(decls[k].val);
 			for(k = 0; k < len r.sels; k++)
 				addentry(ix.idx, ref Entry(r.sels[k], decls, tier, ix.order, ancbits(r.sels[k]), 0, nil, curcq));
 			ix.order++;
@@ -3745,6 +3747,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			nmd++;
 		}
 	}
+	(oad, oan) := (attrdoc, attrnode);
+	(attrdoc, attrnode) = (d, n);
 	st := cascade(sortmd(mds, nmd), parent, ctx);
 	# the box it is in: past display: contents ancestors, whose boxes
 	# are their children's (BBC's grid items under two of them)
@@ -3772,6 +3776,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		c.firstline[n] = pseudostyle(pse, "first-line", st, ctx);
 		c.placeholder[n] = pseudostyle(pse, "placeholder", st, ctx);
 	}
+	(attrdoc, attrnode) = (oad, oan);
 	if(key != nil)
 		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n])) :: share[slot];
 	return st;
@@ -3829,7 +3834,11 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 		return nil;	# so do its rules
 	if(nd.tag == Dom->Timg && nd.parent != 0 && d.nodes[nd.parent].tag == Dom->Tpicture)
 		return nil;	# its size may be its <source>'s
-	if(nd.attrs != nil) {
+	if(nd.attrs != nil && attrfns) {
+		k += "|" + nd.name;
+		for(l := nd.attrs; l != nil; l = tl l)
+			k += "|" + (hd l).t0 + "=" + (hd l).t1;
+	} else if(nd.attrs != nil) {
 		k += "|" + nd.name;
 		for(l := nd.attrs; l != nil; l = tl l)
 			case (hd l).t0 {
@@ -4213,6 +4222,14 @@ subvars(v: array of ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string)
 				out = val[k] :: out;
 			continue;
 		}
+		if(t.kind == Kfunction && t.s == "attr" && attrdoc != nil) {
+			(ok, val) := attrsubst(t, raw, vars, busy);
+			if(!ok)
+				return (0, nil);
+			for(k := 0; k < len val; k++)
+				out = val[k] :: out;
+			continue;
+		}
 		if(t.kind == Kfunction && t.s == "env") {
 			# environment variables (Environment Variables 1): the
 			# safe-area, titlebar and keyboard insets are none on a
@@ -4256,10 +4273,135 @@ subvars(v: array of ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string)
 	return (1, a);
 }
 
+# the element whose attributes attr() reads, while its style is made
+attrdoc: ref Doc;
+attrnode := 0;
+# a sheet uses attr(): elements' styles may differ by their attributes
+attrfns := 0;
+
+hasattrfn(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && v[i].s == "attr" || v[i].kids != nil && hasattrfn(v[i].kids))
+			return 1;
+	return 0;
+}
+
+# attr(name [type(<syntax>) | unit | raw-string]? [, fallback]?)
+# (Values 5 §7.7): the attribute's value as a string, or parsed as the
+# type asks; else the fallback, else the declaration is invalid
+attrsubst(t: ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string): (int, array of ref Tok)
+{
+	args := trim(t.kids);
+	if(len args == 0 || args[0].kind != Kident)
+		return (0, nil);
+	nm := args[0].s;
+	if(!attrdoc.xml)
+		nm = lower(nm);
+	k := 1;
+	while(k < len args && args[k].kind == Kws)
+		k++;
+	typ: ref Tok;
+	if(k < len args && args[k].kind != Kcomma) {
+		typ = args[k];
+		k++;
+		while(k < len args && args[k].kind == Kws)
+			k++;
+		if(k < len args && args[k].kind != Kcomma)
+			return (0, nil);
+	}
+	if(attrdoc.hasattr(attrnode, nm)) {
+		(ok, val) := attrtyped(attrdoc.attr(attrnode, nm), typ);
+		if(ok)
+			return (1, val);
+	}
+	if(k >= len args) {
+		if(typ == nil)
+			return (1, array[] of {ref Tok(Kstring, "", 0.0, 0, nil)});
+		return (0, nil);
+	}
+	return subvars(trim(args[k+1:]), raw, vars, busy);
+}
+
+attrtyped(v: string, typ: ref Tok): (int, array of ref Tok)
+{
+	if(typ == nil)
+		return (1, array[] of {ref Tok(Kstring, v, 0.0, 0, nil)});
+	if(typ.kind == Kident && lower(typ.s) == "raw-string")
+		return (1, array[] of {ref Tok(Kstring, v, 0.0, 0, nil)});
+	for(i := 0; i < len v; i++)
+		if(v[i] == ';' || v[i] == '{' || v[i] == '}' || v[i] == '!')
+			return (0, nil);
+	d := css->parsedecls("x:" + v);
+	if(len d != 1)
+		return (0, nil);
+	val := trim(d[0].val);
+	if(len val == 0 || hasvar(val) || hasattrfn(val))
+		return (0, nil);
+	if(typ.kind == Kident || typ.kind == Kdelim && typ.s == "%") {
+		# a unit: a number in the attribute, a dimension of it
+		u := lower(typ.s);
+		if(len val != 1 || val[0].kind != Knumber)
+			return (0, nil);
+		if(u == "%")
+			return (1, array[] of {ref Tok(Kpercent, nil, val[0].n, 0, nil)});
+		return (1, array[] of {ref Tok(Kdimension, u, val[0].n, 0, nil)});
+	}
+	if(typ.kind != Kfunction || lower(typ.s) != "type")
+		return (0, nil);
+	syn := trim(typ.kids);
+	if(len syn == 1 && syn[0].kind == Kdelim && syn[0].s == "*")
+		return (1, val);
+	# <name>, one of them, alone
+	if(len syn != 3 || syn[0].kind != Kdelim || syn[0].s != "<" || syn[1].kind != Kident || syn[2].kind != Kdelim || syn[2].s != ">")
+		return (0, nil);
+	x := val[0];
+	one := len val == 1;
+	case lower(syn[1].s) {
+	"length" =>
+		return (one && (x.kind == Kdimension && lenunit(x.s) || x.kind == Knumber && x.n == 0.0), val);
+	"percentage" =>
+		return (one && x.kind == Kpercent, val);
+	"length-percentage" =>
+		return (one && (x.kind == Kpercent || x.kind == Kdimension && lenunit(x.s) || x.kind == Knumber && x.n == 0.0), val);
+	"number" =>
+		return (one && x.kind == Knumber, val);
+	"integer" =>
+		return (one && x.kind == Knumber && x.flag & 1, val);
+	"angle" =>
+		return (one && x.kind == Kdimension && (x.s == "deg" || x.s == "rad" || x.s == "grad" || x.s == "turn"), val);
+	"time" =>
+		return (one && x.kind == Kdimension && (x.s == "s" || x.s == "ms"), val);
+	"custom-ident" =>
+		return (one && x.kind == Kident, val);
+	"string" =>
+		return (one && x.kind == Kstring, val);
+	"color" =>
+		(ok, nil) := color(val);
+		return (ok, val);
+	}
+	return (0, nil);
+}
+
+lenunit(u: string): int
+{
+	case u {
+	"px" or "em" or "rem" or "ex" or "rex" or "ch" or "rch" or "ic" or "ric" or "lh" or "rlh" or "cap" or "rcap" or
+	"cm" or "mm" or "q" or "in" or "pt" or "pc" or
+	"vw" or "vh" or "vi" or "vb" or "vmin" or "vmax" or
+	"svw" or "svh" or "svi" or "svb" or "svmin" or "svmax" or
+	"lvw" or "lvh" or "lvi" or "lvb" or "lvmin" or "lvmax" or
+	"dvw" or "dvh" or "dvi" or "dvb" or "dvmin" or "dvmax" or
+	"cqw" or "cqh" or "cqi" or "cqb" or "cqmin" or "cqmax" =>
+		return 1;
+	}
+	return 0;
+}
+
 hasvar(v: array of ref Tok): int
 {
 	for(i := 0; i < len v; i++) {
-		if(v[i].kind == Kfunction && (v[i].s == "var" || v[i].s == "env"))
+		if(v[i].kind == Kfunction && (v[i].s == "var" || v[i].s == "env" || v[i].s == "attr" && attrdoc != nil))
 			return 1;
 		if(v[i].kids != nil && hasvar(v[i].kids))
 			return 1;

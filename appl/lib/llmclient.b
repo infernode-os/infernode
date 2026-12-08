@@ -37,13 +37,19 @@ include "encoding.m";
 
 include "llmclient.m";
 
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: a copy taken at
+# load is a descriptor number of its own, which a caller making a new
+# descriptor group (llmsrv's serve loop) frees, and the next connection
+# dialled then takes; messages went into the model service's connection.
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 debugseq := 0;
 
 init()
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 
 	str = load String String->PATH;
 	if(str == nil)
@@ -217,7 +223,7 @@ askanthropic(apikey, apiurl: string, req: ref AskRequest): (ref AskResponse, str
 		ms := retrydelay(err, attempt);
 		if(ms < 0)
 			return (resp, err);
-		sys->fprint(stderr, "llmclient: %s; trying again in %d ms\n", err, ms);
+		sys->fprint(stderr(), "llmclient: %s; trying again in %d ms\n", err, ms);
 		sys->sleep(ms);
 	}
 }
@@ -358,7 +364,7 @@ buildanthropicrequest(req: ref AskRequest): string
 			s += ",";
 		first = 0;
 		msg := buildanthropicmessage(m);
-		sys->fprint(stderr, "llmclient: msg[%d] role=%s sc=%d content=%d\n",
+		sys->fprint(stderr(), "llmclient: msg[%d] role=%s sc=%d content=%d\n",
 			mi, m.role, len m.sc, len m.content);
 		s += msg;
 		mi++;
@@ -372,13 +378,13 @@ buildanthropicrequest(req: ref AskRequest): string
 		if(!first)
 			s += ",";
 		s += buildtoolresultsmessage(req.toolresults, 1);
-		sys->fprint(stderr, "llmclient: msg[%d] appended tool_results\n", mi);
+		sys->fprint(stderr(), "llmclient: msg[%d] appended tool_results\n", mi);
 	} else if(req.prompt != "") {
 		if(!first)
 			s += ",";
 		s += "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + jquote(req.prompt) +
 			",\"cache_control\":{\"type\":\"ephemeral\"}}]}";
-		sys->fprint(stderr, "llmclient: msg[%d] appended prompt (%d bytes)\n", mi, len req.prompt);
+		sys->fprint(stderr(), "llmclient: msg[%d] appended prompt (%d bytes)\n", mi, len req.prompt);
 	}
 
 	# Prefill, where the model takes one (legacy, and no tools)
@@ -984,7 +990,7 @@ askopenai(baseurl, apikey: string, req: ref AskRequest): (ref AskResponse, strin
 		ms := retrydelay(err, attempt);
 		if(ms < 0)
 			return (resp, err);
-		sys->fprint(stderr, "llmclient: %s; trying again in %d ms\n", err, ms);
+		sys->fprint(stderr(), "llmclient: %s; trying again in %d ms\n", err, ms);
 		sys->sleep(ms);
 	}
 }
@@ -1790,7 +1796,7 @@ extracttexttoolcalls(content: string, tooldefs: list of ref ToolDef): (string, l
 	count := 0;
 	for(cl := calls; cl != nil; cl = tl cl)
 		count++;
-	sys->fprint(stderr, "llmclient: fallback tool parser: extracted %d tool calls from text\n", count);
+	sys->fprint(stderr(), "llmclient: fallback tool parser: extracted %d tool calls from text\n", count);
 
 	# Reverse calls to preserve original order
 	rev: list of (string, string, string);

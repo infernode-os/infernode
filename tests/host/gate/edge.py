@@ -10,7 +10,10 @@ Each case starts the gates it needs on ports of its own, so settings
 that are read at start (the limits) can be small.  Standard library only.
 Prints "ok: ..." per case; exits 1 at the first failure."""
 
+import atexit
 import json
+import re
+import signal
 import os
 import socket
 import subprocess
@@ -28,6 +31,18 @@ PY = sys.executable
 PORT0 = 21600 if KIND == "claude" else 21700
 _next = [PORT0]
 _procs = []
+
+
+@atexit.register
+def _reap():
+    # Whatever way the driver ends (a failed case, an exception, a
+    # timeout's SIGTERM), no gate is left holding its port.
+    for p in _procs:
+        if p.poll() is None:
+            p.kill()
+
+
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
 
 
 def fail(msg):
@@ -178,6 +193,14 @@ def toolcall_prompt(q):
     if KIND == "claude":
         return 'MOCK_TOOL_CALL geo {"q":"%s"}' % q
     return 'CALL geo {"q":"%s"}' % q
+
+
+def calls_prompt(*qs):
+    word = "MOCK_TOOL_CALLS" if KIND == "claude" else "CALLS"
+    return word + " " + " ;; ".join('geo {"q":"%s"}' % q for q in qs)
+
+
+ERRMARK = "(is_error)" if KIND == "claude" else "success=False"
 
 
 def result_word(r):
@@ -342,6 +365,43 @@ def t_multi_tools(g):
     if h["held_turns"] != held:
         fail("tool: a turn left held (%s)" % h)
     ok("two tool round trips (one an error) in a kept conversation, then on")
+
+
+def t_calls_in_one(g):
+    """Two calls in one model response, their results sent back in
+    one request in the other order; then a response of two calls answered
+    with one result alone, the other refused rather than waited for."""
+    h0 = g.health()
+    held, busy = h0["held_turns"], h0.get("busy", 0)
+    msgs = [sys_("C2"), user(calls_prompt("x", "y"))]
+    st, b = g.post(req(msgs, tools=TOOLS))
+    tc = (b.get("choices") or [{}])[0].get("message", {}).get("tool_calls") or []
+    if len(tc) != 2:
+        fail("two calls in one response: %d made (%s)" % (len(tc), b))
+    msgs += [{"role": "assistant", "content": "", "tool_calls": tc},
+             {"role": "tool", "tool_call_id": tc[1]["id"], "content": "Y1"},
+             {"role": "tool", "tool_call_id": tc[0]["id"], "content": "X1"}]
+    r = content(g.post(req(msgs, tools=TOOLS)))
+    if not re.search(r"X1\b.*\|.*Y1\b", r) or ERRMARK in r:
+        fail("two results in the other order: %s" % r)
+    msgs += [asst(r), user(calls_prompt("p", "q"))]
+    st, b = g.post(req(msgs, tools=TOOLS))
+    tc = (b.get("choices") or [{}])[0].get("message", {}).get("tool_calls") or []
+    if len(tc) != 2:
+        fail("two calls again: %d made (%s)" % (len(tc), b))
+    msgs += [{"role": "assistant", "content": "", "tool_calls": tc},
+             {"role": "tool", "tool_call_id": tc[0]["id"], "content": "P1"}]
+    t0 = time.time()
+    st, b = g.post(req(msgs, tools=TOOLS), timeout=30)
+    r = content((st, b))
+    if not re.search(r"P1\b.*\|.*no result was given", r) or ERRMARK not in r:
+        fail("one result of two: %s %s" % (st, str(b)[:300]))
+    if time.time() - t0 > 10:
+        fail("one result of two: answered only after %.0fs" % (time.time() - t0))
+    h = g.health()
+    if h["held_turns"] != held or h.get("busy", 0) != busy:
+        fail("calls in one response: left %s" % h)
+    ok("two calls in one response answered in either order; one left out refused")
 
 
 def t_duplicate_result(g):
@@ -521,6 +581,7 @@ def main():
     g = Gate(**({"CLAUDE_GATE_HOLD_TIMEOUT": 600} if KIND == "claude" else {}))
     for case in (t_malformed, t_content_parts, t_odd_content, t_big_body, t_stream,
                  t_multi_tools,
+                 t_calls_in_one,
                  t_duplicate_result, t_race, t_hangup,
                  t_hangup_continuation):
         case(g)

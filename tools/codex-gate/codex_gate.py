@@ -102,6 +102,9 @@ DEFAULT_MODEL = os.environ.get("CODEX_GATE_MODEL", "")
 EXEC_TIMEOUT = max(0.05, float(os.environ.get("CODEX_GATE_TIMEOUT", "900")))
 IDLE_TIMEOUT = max(0.0, float(os.environ.get("CODEX_GATE_IDLE_TIMEOUT", "300")))
 HEARTBEAT = max(0.05, float(os.environ.get("CODEX_GATE_HEARTBEAT", "30")))
+# The login check at start: a CLI cold from disk on a busy host took more
+# than the 10 s this once was, and the gate refused to start.
+AUTH_CHECK_TIMEOUT = max(1.0, float(os.environ.get("CODEX_GATE_AUTH_TIMEOUT", "60")))
 CONCURRENCY = int(os.environ.get("CODEX_GATE_CONCURRENCY", "4"))
 # How often held turns and idle threads are looked for.
 REAP_EVERY = min(60.0, max(1.0, min(
@@ -785,11 +788,12 @@ def check_codex_auth():
         result = subprocess.run(
             [CODEX_BIN, "login", "status"], env=child_env(), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, timeout=10, check=False)
+            text=True, timeout=AUTH_CHECK_TIMEOUT, check=False)
     except FileNotFoundError:
         raise SystemExit("codex-gate: codex CLI not found (%s)" % CODEX_BIN)
     except subprocess.TimeoutExpired:
-        raise SystemExit("codex-gate: timed out checking codex login status")
+        raise SystemExit("codex-gate: `codex login status` gave no answer in %gs "
+                         "(CODEX_GATE_AUTH_TIMEOUT)" % AUTH_CHECK_TIMEOUT)
     status = (result.stdout + "\n" + result.stderr).strip()
     if result.returncode != 0:
         detail = status.splitlines()

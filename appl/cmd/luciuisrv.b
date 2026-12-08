@@ -251,7 +251,13 @@ PendingRead: adt {
 };
 
 # --- Globals ---
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: the serve loop's new
+# descriptor group frees a copy taken at start, and the next file opened
+# takes its number (llmsrv_retry_fd_test.sh has the same fault in llmsrv).
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 user: string;
 vers: int;
 
@@ -296,13 +302,13 @@ MAXACTQ: con 512;	# a reader that never reads keeps the newest
 
 nomod(s: string)
 {
-	sys->fprint(stderr, "luciuisrv: can't load %s: %r\n", s);
+	sys->fprint(stderr(), "luciuisrv: can't load %s: %r\n", s);
 	raise "fail:load";
 }
 
 usage()
 {
-	sys->fprint(stderr, "Usage: luciuisrv [-D] [-m mountpoint]\n");
+	sys->fprint(stderr(), "Usage: luciuisrv [-D] [-m mountpoint]\n");
 	raise "fail:usage";
 }
 
@@ -376,7 +382,6 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
-	stderr = sys->fildes(2);
 
 	styx = load Styx Styx->PATH;
 	if(styx == nil)
@@ -423,7 +428,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0) {
-		sys->fprint(stderr, "luciuisrv: can't create pipe: %r\n");
+		sys->fprint(stderr(), "luciuisrv: can't create pipe: %r\n");
 		raise "fail:pipe";
 	}
 
@@ -440,7 +445,7 @@ init(nil: ref Draw->Context, args: list of string)
 	ensuredir(mountpt);
 
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL|Sys->MCREATE, nil) < 0) {
-		sys->fprint(stderr, "luciuisrv: mount failed: %r\n");
+		sys->fprint(stderr(), "luciuisrv: mount failed: %r\n");
 		raise "fail:mount";
 	}
 }
@@ -891,7 +896,7 @@ Serve:
 	while((gm := <-tchan) != nil) {
 		pick m := gm {
 		Readerror =>
-			sys->fprint(stderr, "luciuisrv: fatal read error: %s\n", m.error);
+			sys->fprint(stderr(), "luciuisrv: fatal read error: %s\n", m.error);
 			break Serve;
 
 		Flush =>
@@ -951,7 +956,7 @@ Serve:
 			if(cf != nil && isctl(FTYPE(cf.path)) && cf.data != nil) {
 				cerr := runctl(FTYPE(cf.path), ACTID(cf.path), cf.data);
 				if(cerr != nil)
-					sys->fprint(stderr, "luciuisrv: ctl request refused at close: %s\n", cerr);
+					sys->fprint(stderr(), "luciuisrv: ctl request refused at close: %s\n", cerr);
 				cf.data = nil;
 			}
 			unrefuse(m.fid);
@@ -1608,7 +1613,7 @@ runctl(ft, actid: int, raw: array of byte): string
 			shown := data;
 			if(len shown > 200)
 				shown = shown[0:200] + "...";
-			sys->fprint(stderr, "luciuisrv: convctl rejected %q: %s\n", shown, err);
+			sys->fprint(stderr(), "luciuisrv: convctl rejected %q: %s\n", shown, err);
 		}
 	Qpresctl =>
 		err = presctl(a, data);
@@ -3099,7 +3104,7 @@ ensuredir(path: string)
 	}
 	fd = sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
 	if(fd == nil)
-		sys->fprint(stderr, "luciuisrv: cannot create directory %s: %r\n", path);
+		sys->fprint(stderr(), "luciuisrv: cannot create directory %s: %r\n", path);
 }
 
 rf(f: string): string

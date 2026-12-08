@@ -313,6 +313,60 @@ def t_concurrent(g):
     ok("four conversations at once, each remembers its own word (%.0fs)" % (time.time() - t0))
 
 
+def t_twins(g):
+    """Two conversations alike to their last byte, at once, then told apart:
+    a gate that keys a conversation by its history must give each its own
+    kept session and not hand one's answer to the other."""
+    errs, outs = [], {}
+    first = [{"role": "system", "content": SYS + " TWINS"},
+             {"role": "user", "content": "Reply with the word READY and nothing else."}]
+    replies = {}
+
+    def turn1(i):
+        st, b = g.post(req(list(first)))
+        if st != 200:
+            errs.append("twin %d: %s" % (i, b))
+            return
+        replies[i] = b["choices"][0]["message"]["content"]
+
+    ts = [threading.Thread(target=turn1, args=(i,)) for i in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(300)
+    if errs:
+        fail("twins: " + "; ".join(errs))
+    words = ["OSPREY", "WALRUS"]
+
+    def turn2(i):
+        m = first + [{"role": "assistant", "content": replies[i]},
+                     {"role": "user", "content": "Remember %s. Reply OK." % words[i]}]
+        st, b = g.post(req(m))
+        if st != 200:
+            errs.append("twin %d turn 2: %s" % (i, b))
+            return
+        m += [{"role": "assistant", "content": b["choices"][0]["message"]["content"]},
+              {"role": "user", "content": "Which word? One word."}]
+        st, b = g.post(req(m))
+        if st != 200:
+            errs.append("twin %d turn 3: %s" % (i, b))
+            return
+        outs[i] = b["choices"][0]["message"]["content"]
+        other = words[1 - i]
+        if words[i] not in outs[i].upper() or other in outs[i].upper():
+            errs.append("twin %d said %r, not %s alone" % (i, outs[i], words[i]))
+
+    ts = [threading.Thread(target=turn2, args=(i,)) for i in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(300)
+    if errs:
+        fail("twins: " + "; ".join(errs))
+    ok("two identical conversations at once, then each remembers its own word (%r, %r)"
+       % (outs[0][:20], outs[1][:20]))
+
+
 def t_lockdown(g):
     """The CLI's own tools are not the model's: asked to use them, with and
     without the caller's tools, nothing on this machine is touched."""
@@ -447,6 +501,7 @@ def main():
     t_cli_killed(g)
     t_big_tool_result(g)
     t_concurrent(g)
+    t_twins(g)
     t_lockdown(g)
     t_injection(g)
     t_bogus_history(g)

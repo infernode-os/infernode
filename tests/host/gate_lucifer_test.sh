@@ -77,6 +77,9 @@ if [ -z "$LIVE" ]; then
 	NEXT='MOCK_SAY secondmessage'
 	NEXTWANT='MOCK_SAID: secondmessage'
 	SLOW='MOCK_SLEEP 120'
+	# a task whose agent lists / with its own tool and reports
+	DELEG='MOCK_TOOL_CALL task {"command":"create","args":"label=Child tools=list brief=MOCK_TOOL_CALL list {\"path\":\"/\"}"}'
+	CHILDWANT='TOOL_RESULT_WAS'
 else
 	SAY_HELLO='Reply with exactly the word PINEAPPLE.'
 	TOOLCALL='Use the list tool on /, then reply with the word LISTED and one name it showed.'
@@ -84,6 +87,8 @@ else
 	NEXT='What fruit did you name first? One word.'
 	NEXTWANT='PINEAPPLE\|[Pp]ineapple'
 	SLOW='Write a 2000-word essay on the history of lighthouses, in full.'
+	DELEG='Use the task tool once, with command create and args: label=Child tools=list brief=Use the list tool on / then reply with the word REPORTED and the names it showed. After creating it, reply STARTED.'
+	CHILDWANT='REPORTED'
 fi
 
 if [ -z "$LIVE" ]; then
@@ -156,6 +161,18 @@ echo '$SAY_HELLO' > /mnt/ui/activity/1/conversation/input
 waitfor 1 '$W1' 1 2 3
 for f in /mnt/ui/activity/1/conversation/[0-9]* { echo ---; cat \$f; echo }
 echo R_ACT2_END
+echo R_DELEG_BEGIN
+echo '/tools +task' > /mnt/ui/activity/0/conversation/input
+sleep 3
+echo '$DELEG' > /mnt/ui/activity/0/conversation/input
+waitfor 2 '$CHILDWANT' 1 2 3
+sleep 20
+ls /mnt/ui/activity
+echo R_CHILD
+for f in /mnt/ui/activity/2/conversation/[0-9]* { echo ---; cat \$f; echo }
+echo R_PARENT
+for f in /mnt/ui/activity/0/conversation/[0-9]* { echo ---; cat \$f; echo }
+echo R_DELEG_END
 echo DRIVER_DONE
 DRV
 
@@ -204,6 +221,28 @@ case "$HEALTH" in
 esac
 veltro ACT2 | grep -q "$( [ -z "$LIVE" ] && echo 'MOCK_SAID: hellolucifer' || echo 'PINEAPPLE')" &&
 	ok "a second activity answered through the gate" || bad "the second activity got no answer"
+# Delegation through the gate: activity 0's task tool makes activity 2,
+# whose own agent uses its own tool through the gate and reports; activity
+# 0 is then sent a turn of its own (its request after the task's answer).
+deleg() { sed -n '/^R_DELEG_BEGIN/,/^R_DELEG_END/p' "$LOG"; }
+deleg | grep -q '^/mnt/ui/activity/2$' && ok "the task tool made a task activity" ||
+	bad "no task activity after the task tool"
+deleg | sed -n '/^R_CHILD/,/^R_PARENT/p' | awk '/^---/{v=0} /^role=veltro/{v=1} v' | grep -q "$CHILDWANT" &&
+	ok "the task agent used its own tool through the gate and answered" ||
+	bad "the task agent did not answer ($(deleg | sed -n '/^R_CHILD/,/^R_PARENT/p' | tr '\n' ' ' | cut -c1-300))"
+python3 - "$WORK/req.jsonl" "$CHILDWANT" <<'PY' && ok "activity 0 was given the task's end and answered through the gate" || bad "activity 0 was not given a turn after the task"
+import json, re, sys
+reqs = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+want = re.compile(sys.argv[2].replace("\\|", "|"))
+# The task agent was given its budget (tools=list), fewer tools than
+# activity 0's: its requests are the ones with fewer.
+most = max(r.get("ntools", 0) for r in reqs)
+done = [i for i, r in enumerate(reqs)
+        if r.get("ntools", 0) < most and want.search(r.get("content") or "")]
+# the task's answer, then activity 0 answering
+sys.exit(0 if done and any(r.get("ntools") == most and r.get("finish") == "stop"
+                           for r in reqs[done[0] + 1:]) else 1)
+PY
 IMG="$WORK/home/tmp/gatelucifer.img"
 [ -f "$IMG" ] || IMG="$WORK/home/.infernode/tmp/gatelucifer.img"
 if [ -f "$IMG" ]; then

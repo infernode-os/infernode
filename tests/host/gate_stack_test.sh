@@ -1,7 +1,9 @@
 #!/bin/sh
 #
 # gate_stack_test.sh — a CLI gateway under the whole headless agent stack
-# (tools/gate-bench/CAMPAIGN.md, T3): claude-gate in mock mode, behind
+# (tools/gate-bench/CAMPAIGN.md, T3): claude-gate in mock mode (or, with
+# GATE=codex, codex-gate in app-server mode on the scripted app-server
+# tests/host/codex/fake_appserver.py), behind
 # tools/gate-bench/relay.py to record each request, under llmsrv,
 # tools9p and veltrosrv (/mnt/veltro), as Lucifer and the veltro command
 # use it.  Deterministic and unbilled: the mock answers.
@@ -12,9 +14,20 @@
 #   reaching the gate as reasoning_effort, the gate's own default without
 #   it; two sessions at once, each its own conversation; cancel through
 #   /mnt/veltro stopping the gate's turn (llmsrv hangs up, the gate stops
-#   the CLI's turn: it ran on for the 30 minutes of its hold before).
+#   the CLI's turn: it ran on for the 30 minutes of its hold before); the
+#   gate and its port gone: the turn ends saying the model service did not
+#   answer, and once it is back the same session is answered, its history
+#   replayed to the new gate without the message that failed.
 #
 set -e
+# Both gates unless GATE names one.
+if [ -z "${GATE:-}" ]; then
+	rc=0
+	for g in claude codex; do
+		GATE=$g sh "$0" || { r=$?; [ $r -eq 77 ] || rc=1; }
+	done
+	exit $rc
+fi
 . "$(dirname "$0")/common.sh"
 set -u
 
@@ -42,18 +55,59 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-CLAUDE_GATE_MOCK=1 CLAUDE_GATE_PORT=$GPORT python3 "$ROOT/tools/claude-gate/claude_gate.py" \
-	> "$WORK/gate.log" 2>&1 &
-GATE_PID=$!
-python3 "$ROOT/tools/gate-bench/relay.py" "http://127.0.0.1:$GPORT" $RPORT "$WORK/req.jsonl" \
-	> "$WORK/relay.log" 2>&1 &
-RELAY_PID=$!
-i=0
-until curl -sf -m 1 "http://127.0.0.1:$GPORT/health" >/dev/null 2>&1 &&
-	curl -sf -m 1 "http://127.0.0.1:$RPORT/v1/models" >/dev/null 2>&1; do
-	i=$((i + 1)); [ $i -lt 50 ] || { echo "FAIL: gate or relay did not start"; cat "$WORK"/*.log; exit 1; }
-	sleep 0.2
-done
+case "$GATE" in
+claude)
+	start_gate() {
+		CLAUDE_GATE_MOCK=1 CLAUDE_GATE_PORT=$GPORT python3 "$ROOT/tools/claude-gate/claude_gate.py" \
+			>> "$WORK/gate.log" 2>&1 </dev/null &
+		GATE_PID=$!
+	}
+	# The mock's words, and its answers.
+	SAY_TOOL='MOCK_TOOL_CALL read {"path":"/usr/gatestack/a.txt"}'
+	SAY_E1='MOCK_EFFORT one'; SAY_E2='MOCK_EFFORT two'; SAY_SLOW='MOCK_SLEEP 120'
+	A_PLAIN='MOCK_REPLY: hello gate'
+	A_TOOL='TOOL_RESULT_WAS: .*copper wire forty crates'
+	A_NEXT='MOCK_REPLY: and then?$'
+	A_E1='MOCK_EFFORT: low'; A_E2='MOCK_EFFORT: high'
+	A_FIRST='MOCK_REPLY: first session speaks'; A_SECOND='MOCK_REPLY: second session speaks'
+	A_BACK='MOCK_REPLY: '
+	;;
+codex)
+	mkdir -p "$WORK/cxwork"
+	start_gate() {
+		CODEX_GATE_PORT=$GPORT CODEX_GATE_BIN="$ROOT/tests/host/codex/fake_appserver.py" \
+			CODEX_GATE_APPSERVER=1 CODEX_GATE_WORKDIR="$WORK/cxwork" \
+			python3 "$ROOT/tools/codex-gate/codex_gate.py" >> "$WORK/gate.log" 2>&1 </dev/null &
+		GATE_PID=$!
+	}
+	SAY_TOOL='CALL read {"path":"/usr/gatestack/a.txt"}'
+	SAY_E1='effort one'; SAY_E2='effort two'; SAY_SLOW='HANG'
+	A_PLAIN='ECHO: .*hello gate'
+	A_TOOL='RESULT: .*copper wire forty crates.* success=True'
+	# only the new text: a replay would carry the history before it
+	A_NEXT='ECHO: and then? effort=none$'
+	A_E1='ECHO: effort one effort=none'; A_E2='ECHO: effort two effort=high'
+	A_FIRST='ECHO: .*first session speaks'; A_SECOND='ECHO: .*second session speaks'
+	A_BACK='ECHO: '
+	;;
+*)	echo "FAIL: GATE is claude or codex"; exit 1 ;;
+esac
+start_relay() {
+	python3 "$ROOT/tools/gate-bench/relay.py" "http://127.0.0.1:$GPORT" $RPORT "$WORK/req.jsonl" \
+		>> "$WORK/relay.log" 2>&1 </dev/null &
+	RELAY_PID=$!
+}
+wait_up() {
+	i=0
+	until curl -sf -m 1 "http://127.0.0.1:$GPORT/health" >/dev/null 2>&1 &&
+		curl -sf -m 1 "http://127.0.0.1:$RPORT/v1/models" >/dev/null 2>&1; do
+		i=$((i + 1)); [ $i -lt 50 ] || { echo "FAIL: gate or relay did not start"; cat "$WORK"/*.log; exit 1; }
+		sleep 0.2
+	done
+}
+start_gate
+start_relay
+wait_up
 
 rm -rf "$ROOT/usr/gatestack"
 SCRIPT="$ROOT/tests/inferno/.gatestack.$$.sh"
@@ -77,7 +131,7 @@ cat /mnt/veltro/\$id/text > /dev/null
 cat /mnt/veltro/\$id/text
 
 echo '@@ tool'
-echo 'MOCK_TOOL_CALL read {"path":"/usr/gatestack/a.txt"}' > /mnt/veltro/\$id/input
+echo '$SAY_TOOL' > /mnt/veltro/\$id/input
 cat /mnt/veltro/\$id/text > /dev/null
 cat /mnt/veltro/\$id/text | tail -4
 
@@ -87,14 +141,14 @@ cat /mnt/veltro/\$id/text > /dev/null
 cat /mnt/veltro/\$id/text | tail -2
 
 echo '@@ effort default'
-echo 'MOCK_EFFORT one' > /mnt/veltro/\$id/input
+echo '$SAY_E1' > /mnt/veltro/\$id/input
 cat /mnt/veltro/\$id/text > /dev/null
 cat /mnt/veltro/\$id/text | tail -2
 
 echo '@@ effort think'
 id2=\`{cat /mnt/veltro/new}
 echo think 30000 > /mnt/veltro/\$id2/ctl
-echo 'MOCK_EFFORT two' > /mnt/veltro/\$id2/input
+echo '$SAY_E2' > /mnt/veltro/\$id2/input
 cat /mnt/veltro/\$id2/text > /dev/null
 cat /mnt/veltro/\$id2/text | tail -2
 
@@ -111,7 +165,7 @@ echo B; cat /mnt/veltro/\$b/text | tail -2
 echo '@@ cancel'
 c=\`{cat /mnt/veltro/new}
 t0=\`{date -n}
-echo 'MOCK_SLEEP 120' > /mnt/veltro/\$c/input
+echo '$SAY_SLOW' > /mnt/veltro/\$c/input
 sleep 3
 echo cancel > /mnt/veltro/\$c/ctl
 cat /mnt/veltro/\$c/text > /dev/null
@@ -120,6 +174,26 @@ echo elapsed \`{echo \$t1 - \$t0 | calc}
 cat /mnt/veltro/\$c/status
 echo CANCELLED
 sleep 8
+
+echo '@@ gate down'
+d=\`{cat /mnt/veltro/new}
+echo 'before it goes' > /mnt/veltro/\$d/input
+cat /mnt/veltro/\$d/text > /dev/null
+echo GATE_STOP
+while {! ftest -e /usr/gatestack/gate.down} {sleep 1}
+t0=\`{date -n}
+echo 'while it is down' > /mnt/veltro/\$d/input
+cat /mnt/veltro/\$d/text > /dev/null
+t1=\`{date -n}
+echo elapsed \`{echo \$t1 - \$t0 | calc}
+echo status \`{cat /mnt/veltro/\$d/status}
+cat /mnt/veltro/\$d/text | tail -3
+echo GATE_START
+while {! ftest -e /usr/gatestack/gate.up} {sleep 1}
+echo '@@ gate back'
+echo 'after it is back' > /mnt/veltro/\$d/input
+cat /mnt/veltro/\$d/text > /dev/null
+cat /mnt/veltro/\$d/text
 echo DRIVER_DONE
 EOF
 chmod +x "$SCRIPT"
@@ -129,12 +203,22 @@ SDL_VIDEODRIVER=dummy OPENAI_API_KEY=unused "$EMU" -c1 -r"$ROOT" /dis/sh.dis \
 EMU_PID=$!
 i=0
 HEALTH=
-while kill -0 "$EMU_PID" 2>/dev/null && [ "$i" -lt 240 ]; do
+while kill -0 "$EMU_PID" 2>/dev/null && [ "$i" -lt 400 ]; do
 	if [ -z "$HEALTH" ] && grep -q '^CANCELLED$' "$WORK/emu.log" 2>/dev/null; then
 		# What the gate is doing a few seconds after the cancel, while the
 		# 120-second turn would still be running had it not been stopped.
 		sleep 5
 		HEALTH=$(curl -sf "http://127.0.0.1:$GPORT/health")
+	fi
+	if [ ! -f "$ROOT/usr/gatestack/gate.down" ] && grep -q '^GATE_STOP$' "$WORK/emu.log" 2>/dev/null; then
+		# The gate and the port llmsrv dials go away, as when the
+		# gate is stopped or has crashed.
+		kill "$GATE_PID" "$RELAY_PID" 2>/dev/null; wait "$GATE_PID" "$RELAY_PID" 2>/dev/null || true
+		touch "$ROOT/usr/gatestack/gate.down"
+	fi
+	if [ ! -f "$ROOT/usr/gatestack/gate.up" ] && grep -q '^GATE_START$' "$WORK/emu.log" 2>/dev/null; then
+		start_gate; start_relay; wait_up
+		touch "$ROOT/usr/gatestack/gate.up"
 	fi
 	grep -q '^DRIVER_DONE$' "$WORK/emu.log" 2>/dev/null && break
 	sleep 0.5
@@ -156,21 +240,37 @@ bad() { echo "FAIL: $1"; FAILED=$((FAILED + 1)); }
 
 grep -q '^DRIVER_DONE$' "$LOG" || { echo "FAIL: driver did not finish"; tail -30 "$LOG"; tail -20 "$WORK/gate.log"; exit 1; }
 
-expect "a turn answered through the gate" plain 'MOCK_REPLY: hello gate'
-expect "a tool call held in the gate, its result returned" tool 'TOOL_RESULT_WAS: .*copper wire forty crates'
-expect "the next turn continues the kept conversation (only its text sent)" next 'MOCK_REPLY: and then?$'
-expect "with no think setting, the gate's default effort" "effort default" 'MOCK_EFFORT: low'
-expect "think 30000 reaches the gate as reasoning_effort high" "effort think" 'MOCK_EFFORT: high'
-expect "two sessions at once: the first answered with its own text" "two at once" 'MOCK_REPLY: first session speaks'
-expect "two sessions at once: the second answered with its own text" "two at once" 'MOCK_REPLY: second session speaks'
+expect "a turn answered through the gate" plain "$A_PLAIN"
+expect "a tool call held in the gate, its result returned" tool "$A_TOOL"
+expect "the next turn continues the kept conversation (only its text sent)" next "$A_NEXT"
+expect "with no think setting, the gate's default effort" "effort default" "$A_E1"
+expect "think 30000 reaches the gate as reasoning_effort high" "effort think" "$A_E2"
+expect "two sessions at once: the first answered with its own text" "two at once" "$A_FIRST"
+expect "two sessions at once: the second answered with its own text" "two at once" "$A_SECOND"
 el=$(section cancel | sed -n 's/^elapsed //p')
 if [ -n "$el" ] && [ "$el" -lt 30 ]; then ok "cancel ends the turn (${el}s)"; else bad "cancel did not end the turn (elapsed '$el')"; fi
 case "$HEALTH" in
-*'"mock_running": 0'*'"busy"'*|*'"busy": 0'*'"mock_running": 0'*)
-	echo "$HEALTH" | grep -q '"busy": 0' && ok "cancel stops the gate's turn too ($HEALTH)" ||
-		bad "cancel left the gate's conversation busy ($HEALTH)" ;;
-*)	bad "cancel left the gate's turn running ($HEALTH)" ;;
+*'"mock_running": 1'*|*'"mock_running": 2'*)
+	bad "cancel left the gate's turn running ($HEALTH)" ;;
+*'"busy": 0'*'"held_turns": 0'*|*'"held_turns": 0'*'"busy": 0'*)
+	ok "cancel stops the gate's turn too ($(echo "$HEALTH" | cut -c1-120))" ;;
+*)	bad "cancel left the gate's conversation busy or held ($HEALTH)" ;;
 esac
+# The gate gone: the user is told, within a minute, and nothing hangs;
+# back, the same session is answered (the new gate replays its history).
+el=$(section "gate down" | sed -n 's/^elapsed //p')
+if [ -n "$el" ] && [ "$el" -lt 60 ]; then ok "with the gate down, the turn ends (${el}s)"; else bad "with the gate down, the turn did not end (elapsed '$el')"; fi
+section "gate down" | sed -n '/^status /,$p' | grep -qi 'error\|refused\|connect\|unreachable\|failed' &&
+	ok "with the gate down, the user is told: $(section "gate down" | sed -n '/^status /,$p' | tr '\n' ' ' | cut -c1-160)" ||
+	bad "with the gate down, no error shown ($(section "gate down" | tr '\n' ' ' | cut -c1-300))"
+expect "the gate back, the same session answered" "gate back" "$A_BACK"
+# The new gate kept nothing: it is sent the session's history, which has
+# what was said before and not the message that failed.
+tail -n 1 "$WORK/req.jsonl" | grep 'before it goes' | grep 'after it is back' | grep -vq 'while it is down' &&
+	ok "the gate back, the history replayed to it, the failed message not in it" ||
+	bad "the gate back, the request was not the history ($(tail -n 1 "$WORK/req.jsonl" | cut -c1-300))"
+section "gate back" | grep -qi 'error' && bad "the gate back, still an error ($(section "gate back" | tr '\n' ' '))"
+
 # The relay's record: tool round trip as two requests, the continuation
 # after it sent whole by llmsrv (the gate sends the CLI only the new text).
 n=$(wc -l < "$WORK/req.jsonl")
@@ -180,4 +280,4 @@ grep -q '"effort": "high"' "$WORK/req.jsonl" && ok "llmsrv sent reasoning_effort
 grep -q 'Traceback' "$WORK/gate.log" && { bad "the gate logged a traceback"; grep -A12 Traceback "$WORK/gate.log" | head -30; }
 
 [ "$FAILED" -eq 0 ] || { echo "--- emu"; tail -60 "$LOG"; echo "--- req"; cat "$WORK/req.jsonl"; exit 1; }
-echo "gate_stack_test: all passed"
+echo "gate_stack_test ($GATE): all passed"

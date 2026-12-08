@@ -461,6 +461,13 @@ async def gate_turn(server, model, system_prompt, history, trailing,
             ok = not (content.startswith("Error:") or content.startswith("error:"))
             conv = server.answer(tm.get("tool_call_id", ""), content, ok) or conv
         if conv is not None and conv.turn is not None:
+            # A request carries every result of the calls it answers; a
+            # call of the same turn it leaves out will never be answered,
+            # so it is refused rather than waited for.
+            for cid, (c, _) in list(server.calls.items()):
+                if c is conv:
+                    log.warning("tool call %s given no result: refused", cid)
+                    server.answer(cid, "Error: no result was given for this call", False)
             conv.last_used = time.monotonic()
             conv.held = False
             event = await next_event(conv, timeout)

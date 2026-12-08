@@ -27,26 +27,31 @@ include "wirefmt.m";
 include "agentlib.m";
 
 verbose := 0;
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: spawn's new
+# descriptor group frees a copy taken at load, and the next file the
+# child opens (its model's) takes its number.
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 toolmount_g := "/tool";
 
 init()
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 	str = load String String->PATH;
 	if(str == nil){
-		sys->fprint(stderr, "agentlib: cannot load String: %r\n");
+		sys->fprint(stderr(), "agentlib: cannot load String: %r\n");
 		raise "fail:agentlib: cannot load String module";
 	}
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil){
-		sys->fprint(stderr, "agentlib: cannot load Bufio: %r\n");
+		sys->fprint(stderr(), "agentlib: cannot load Bufio: %r\n");
 		raise "fail:agentlib: cannot load Bufio module";
 	}
 	json = load JSON JSON->PATH;
 	if(json == nil){
-		sys->fprint(stderr, "agentlib: cannot load JSON: %r\n");
+		sys->fprint(stderr(), "agentlib: cannot load JSON: %r\n");
 		raise "fail:agentlib: cannot load JSON module";
 	}
 	json->init(bufio);
@@ -68,7 +73,7 @@ init()
 
 	wirefmt = load WireFmt WireFmt->PATH;
 	if(wirefmt == nil){
-		sys->fprint(stderr, "agentlib: cannot load WireFmt: %r\n");
+		sys->fprint(stderr(), "agentlib: cannot load WireFmt: %r\n");
 		raise "fail:agentlib: cannot load WireFmt module";
 	}
 	wirefmt->init();
@@ -134,7 +139,7 @@ dedupcheck(name, args: string): string
 		(k, s) := hd c;
 		if(k == name + " " + args) {
 			if(verbose)
-				sys->fprint(stderr, "agentlib: dedup skip %s (identical call first ran at step %d)\n", name, s);
+				sys->fprint(stderr(), "agentlib: dedup skip %s (identical call first ran at step %d)\n", name, s);
 			# No step number: the model's count is not this one, and told
 			# "step 12" it took the result from before its own edit for
 			# this one, and said the file had read stale.
@@ -169,8 +174,8 @@ createsession(): string
 {
 	fd := sys->open("/mnt/llm/new", Sys->OREAD);
 	if(fd == nil) {
-		sys->fprint(stderr, "agentlib: cannot open /mnt/llm/new: %r\n");
-		sys->fprint(stderr, "agentlib: hint: is llm9p running and mounted at /mnt/llm?\n");
+		sys->fprint(stderr(), "agentlib: cannot open /mnt/llm/new: %r\n");
+		sys->fprint(stderr(), "agentlib: hint: is llm9p running and mounted at /mnt/llm?\n");
 		return "";
 	}
 	# Session names are now 32-char capability tokens (INFR-321); 64 bytes
@@ -178,7 +183,7 @@ createsession(): string
 	buf := array[64] of byte;
 	n := sys->read(fd, buf, len buf);
 	if(n <= 0) {
-		sys->fprint(stderr, "agentlib: read /mnt/llm/new returned %d: %r\n", n);
+		sys->fprint(stderr(), "agentlib: read /mnt/llm/new returned %d: %r\n", n);
 		return "";
 	}
 	# Trim newline if present
@@ -197,7 +202,7 @@ closesession(id: string)
 	fd := sys->open(path, Sys->OWRITE);
 	if(fd == nil) {
 		if(verbose)
-			sys->fprint(stderr, "agentlib: cannot open %s: %r\n", path);
+			sys->fprint(stderr(), "agentlib: cannot open %s: %r\n", path);
 		return;
 	}
 	data := array of byte "close";
@@ -219,7 +224,7 @@ setprefillpath(path, prefill: string)
 	fd := sys->open(path, Sys->OWRITE);
 	if(fd == nil) {
 		if(verbose)
-			sys->fprint(stderr, "agentlib: cannot open %s: %r\n", path);
+			sys->fprint(stderr(), "agentlib: cannot open %s: %r\n", path);
 		return;
 	}
 	data := array of byte prefill;
@@ -239,7 +244,7 @@ queryllmfd(fd: ref Sys->FD, prompt: string): string
 {
 	data := array of byte prompt;
 	if(verbose)
-		sys->fprint(stderr, "agentlib: queryllmfd: write %d bytes\n", len data);
+		sys->fprint(stderr(), "agentlib: queryllmfd: write %d bytes\n", len data);
 
 	# Retry on transient write failures with exponential backoff
 	delays := array[] of {100, 500, 2000};
@@ -251,17 +256,17 @@ queryllmfd(fd: ref Sys->FD, prompt: string): string
 			break;
 		}
 		if(verbose)
-			sys->fprint(stderr, "agentlib: write attempt %d failed: %r\n", attempt + 1);
+			sys->fprint(stderr(), "agentlib: write attempt %d failed: %r\n", attempt + 1);
 		if(attempt < len delays)
 			sys->sleep(delays[attempt]);
 	}
 	if(!ok) {
-		sys->fprint(stderr, "agentlib: queryllmfd: all write attempts failed\n");
+		sys->fprint(stderr(), "agentlib: queryllmfd: all write attempts failed\n");
 		return "";
 	}
 
 	if(verbose)
-		sys->fprint(stderr, "agentlib: queryllmfd: write done, reading response\n");
+		sys->fprint(stderr(), "agentlib: queryllmfd: write done, reading response\n");
 
 	# Read response using pread from offset 0
 	result := "";
@@ -270,7 +275,7 @@ queryllmfd(fd: ref Sys->FD, prompt: string): string
 	for(;;) {
 		n := sys->pread(fd, buf, len buf, offset);
 		if(n < 0) {
-			sys->fprint(stderr, "agentlib: queryllmfd: read error at offset %bd: %r\n", offset);
+			sys->fprint(stderr(), "agentlib: queryllmfd: read error at offset %bd: %r\n", offset);
 			break;
 		}
 		if(n == 0)
@@ -279,9 +284,9 @@ queryllmfd(fd: ref Sys->FD, prompt: string): string
 		offset += big n;
 	}
 	if(result == "")
-		sys->fprint(stderr, "agentlib: queryllmfd: LLM returned empty response\n");
+		sys->fprint(stderr(), "agentlib: queryllmfd: LLM returned empty response\n");
 	else if(verbose)
-		sys->fprint(stderr, "agentlib: queryllmfd: response %d bytes\n", len array of byte result);
+		sys->fprint(stderr(), "agentlib: queryllmfd: response %d bytes\n", len array of byte result);
 	return result;
 }
 
@@ -291,15 +296,15 @@ setsystemprompt(path, prompt: string)
 {
 	fd := sys->open(path, Sys->OWRITE);
 	if(fd == nil) {
-		sys->fprint(stderr, "agentlib: cannot open %s: %r\n", path);
+		sys->fprint(stderr(), "agentlib: cannot open %s: %r\n", path);
 		return;
 	}
 	data := array of byte prompt;
 	n := sys->write(fd, data, len data);
 	if(n != len data)
-		sys->fprint(stderr, "agentlib: system prompt write: %d/%d bytes: %r\n", n, len data);
+		sys->fprint(stderr(), "agentlib: system prompt write: %d/%d bytes: %r\n", n, len data);
 	else if(verbose)
-		sys->fprint(stderr, "agentlib: system prompt set: %d bytes\n", n);
+		sys->fprint(stderr(), "agentlib: system prompt set: %d bytes\n", n);
 }
 
 #
@@ -393,7 +398,7 @@ buildsystempromptmax(ns, persona: string, max: int): string
 	# Read base system prompt (behavioral policies only — no tool API docs)
 	base := readfile("/lib/veltro/system.txt");
 	if(base == "") {
-		sys->fprint(stderr, "agentlib: warning: /lib/veltro/system.txt is missing or empty: using the built-in policies\n");
+		sys->fprint(stderr(), "agentlib: warning: /lib/veltro/system.txt is missing or empty: using the built-in policies\n");
 		base = defaultsystemprompt();
 	}
 
@@ -432,12 +437,12 @@ buildsystempromptmax(ns, persona: string, max: int): string
 	if(room < 0) {
 		# the long documentation goes first: each tool's is a file the
 		# agent can read (the note says so)
-		sys->fprint(stderr, "agentlib: warning: system prompt over %d bytes: tool documentation left out\n", max);
+		sys->fprint(stderr(), "agentlib: warning: system prompt over %d bytes: tool documentation left out\n", max);
 		docs = "";
 		room = max - steady;
 	}
 	if(utflen(proj) > room) {
-		sys->fprint(stderr, "agentlib: warning: system prompt over %d bytes: project instructions cut\n", max);
+		sys->fprint(stderr(), "agentlib: warning: system prompt over %d bytes: project instructions cut\n", max);
 		cutnote := "\n... (cut: the system prompt is full; read the folders' " + PROJECTFILES + " for the rest)";
 		if(room > utflen(cutnote) + 256)
 			proj = cututf(proj, room - utflen(cutnote)) + cutnote;
@@ -449,7 +454,7 @@ buildsystempromptmax(ns, persona: string, max: int): string
 	# What is left over the limit is policy text itself: cut at the end,
 	# on a character.
 	if(utflen(prompt) > max) {
-		sys->fprint(stderr, "agentlib: WARNING: system prompt %d bytes exceeds %d limit, truncating\n",
+		sys->fprint(stderr(), "agentlib: WARNING: system prompt %d bytes exceeds %d limit, truncating\n",
 			utflen(prompt), max);
 		prompt = cututf(prompt, max);
 	}
@@ -1581,7 +1586,7 @@ initsessiontools(id: string, toollist: list of string)
 	fd := sys->open(path, Sys->OWRITE);
 	if(fd == nil) {
 		if(verbose)
-			sys->fprint(stderr, "agentlib: cannot open %s: %r\n", path);
+			sys->fprint(stderr(), "agentlib: cannot open %s: %r\n", path);
 		return;
 	}
 
@@ -1589,10 +1594,10 @@ initsessiontools(id: string, toollist: list of string)
 	data := array of byte defs;
 	n := sys->write(fd, data, len data);
 	if(n != len data) {
-		sys->fprint(stderr, "agentlib: initsessiontools: write %d/%d bytes: %r\n",
+		sys->fprint(stderr(), "agentlib: initsessiontools: write %d/%d bytes: %r\n",
 			n, len data);
 	} else if(verbose) {
-		sys->fprint(stderr, "agentlib: initsessiontools: installed %d tools\n",
+		sys->fprint(stderr(), "agentlib: initsessiontools: installed %d tools\n",
 			len toollist);
 	}
 }
@@ -1787,7 +1792,7 @@ mcpdiscover(mountpaths: list of string): (list of (string, string), list of (str
 				taken = 1;
 		}
 		if(taken) {
-			sys->fprint(stderr, "agentlib: MCP server at %s calls itself %s, as another does: left out\n",
+			sys->fprint(stderr(), "agentlib: MCP server at %s calls itself %s, as another does: left out\n",
 				mount, prefix);
 			continue;
 		}

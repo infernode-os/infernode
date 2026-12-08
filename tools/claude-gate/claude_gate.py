@@ -53,6 +53,7 @@ import dataclasses
 import hashlib
 import ipaddress
 import json
+import re
 import logging
 import os
 import tempfile
@@ -219,6 +220,7 @@ class Turn:
         self.rendezvous = {}               # argkey -> [Rendezvous] handlers waiting
         self.delivered = {}                # argkey -> [Rendezvous] results not yet claimed
         self.id_to_argkey = {}             # tool_use id -> argkey
+        self.sent = set()                  # ids sent to the caller, unanswered
         self.task = None                   # backend driver task
         self.last_activity = time.monotonic()
         # A fresh session's own; a kept conversation's turns use its.
@@ -248,6 +250,7 @@ class Turn:
         key = self.id_to_argkey.get(tool_use_id)
         if key is None:
             return False
+        self.sent.discard(tool_use_id)
         waiting = self.rendezvous.get(key)
         if waiting:
             waiting.pop(0).resolve(content, is_error)
@@ -537,6 +540,7 @@ async def respond_event(request, turn, event, stream):
         text = event[2]
         body = completion_body(turn.model, text, tcs, "tool_calls", event[3])
         TURNS.hold(turn, [t[0] for t in tool_uses])
+        turn.sent.update(t[0] for t in tool_uses)
         turn.touch()
     else:  # final
         body = completion_body(turn.model, event[1], None, "stop", event[2])
@@ -812,31 +816,58 @@ MOCK_SLEEPING = set()   # mock turns asleep in MOCK_SLEEP, for /health
 
 
 async def mock_turn(turn, system_prompt, prompt, tooldefs):
-    """Deterministic stand-in: `MOCK_TOOL_CALL <name> <json>` in the prompt
-    triggers one tool round-trip; otherwise echoes."""
+    """Deterministic stand-in.  The last of these words in the prompt
+    decides what it does (a replayed history holds earlier ones):
+    `MOCK_TOOL_CALL <name> <json>` one tool round trip;
+    `MOCK_TOOL_CALLS <name> <json> ;; ...` several calls in one response;
+    `MOCK_SLEEP <s>` a turn that takes a while; `MOCK_SAY <word>` answers
+    the word; `MOCK_EFFORT` answers the turn's effort; otherwise echoes."""
     try:
-        if "MOCK_SLEEP" in prompt:
+        # A word counts where it begins a message (a line, or after a
+        # transcript's "user: "): one quoted inside another's arguments
+        # (a task's brief) is not an instruction to this turn.
+        last = None
+        for m in re.finditer(r"(?:^|\n|: )(MOCK_TOOL_CALLS|MOCK_TOOL_CALL|MOCK_SLEEP|MOCK_SAY|MOCK_EFFORT)\b",
+                             prompt):
+            last = m
+        which = last.group(1) if last else None
+        if which and which.startswith("MOCK_TOOL") and not tooldefs:
+            which = None
+        rest = prompt[last.end(1):] if which else ""
+        if which == "MOCK_SLEEP":
             # A turn that takes a while: for clients that hang up mid-turn.
-            secs = float(prompt.split("MOCK_SLEEP", 1)[1].split()[0])
+            secs = float(rest.split()[0])
             MOCK_SLEEPING.add(turn.id)
             try:
                 await asyncio.sleep(secs)
             finally:
                 MOCK_SLEEPING.discard(turn.id)
             await turn.events.put(("final", "MOCK_SLEPT: %g" % secs, 1))
-            return
-        if "MOCK_SAY" in prompt:
-            # The last word asked for, wherever it is in the prompt, and
-            # whether the prompt replayed the history.
-            word = prompt.rsplit("MOCK_SAY", 1)[1].split()[0]
+        elif which == "MOCK_SAY":
+            # The word asked for, and whether the prompt replayed the history.
+            word = rest.split()[0]
             replayed = " REPLAYED" if "<conversation_history>" in prompt else ""
             await turn.events.put(("final", "MOCK_SAID: %s%s" % (word, replayed), 1))
-            return
-        if "MOCK_EFFORT" in prompt:
+        elif which == "MOCK_EFFORT":
             await turn.events.put(("final", "MOCK_EFFORT: %s" % (turn.effort or "cli"), 1))
-            return
-        if tooldefs and "MOCK_TOOL_CALL" in prompt:
-            parts = prompt.split("MOCK_TOOL_CALL", 1)[1].strip().split(" ", 1)
+        elif which == "MOCK_TOOL_CALLS":
+            # Several calls in one model response; the answer names each
+            # result in the order asked.
+            calls = []
+            for spec in rest.split(";;"):
+                name, args = spec.strip().split(" ", 1)
+                args = json.JSONDecoder().raw_decode(args.strip())[0]
+                tid = "toolu_mock_" + uuid.uuid4().hex[:8]
+                turn.register_tool_use(tid, name, args)
+                calls.append((tid, name, args, turn.pop_rendezvous(name, args)))
+            await turn.events.put(("tool_calls", [c[:3] for c in calls], "", 0))
+            got = []
+            for c in calls:
+                content, is_error = await c[3].wait()
+                got.append("TOOL_RESULT_WAS: %s%s" % (content, " (is_error)" if is_error else ""))
+            await turn.events.put(("final", " | ".join(got), 7))
+        elif which == "MOCK_TOOL_CALL":
+            parts = rest.strip().split(" ", 1)
             name = parts[0]
             # The call's JSON, and whatever a replayed transcript has after it.
             args = (json.JSONDecoder().raw_decode(parts[1].strip())[0]
@@ -931,6 +962,12 @@ async def chat_completions(request):
                 content = plain(tm.get("content"))
                 is_error = content.startswith("Error:") or content.startswith("error:")
                 turn.deliver_result(tm.get("tool_call_id", ""), content, is_error)
+            # A request carries every result of the calls it answers; a
+            # call sent and left out will never be answered, and the CLI
+            # would wait for it: refused instead.
+            for tid in list(turn.sent):
+                log.warning("tool call %s given no result: refused", tid)
+                turn.deliver_result(tid, "Error: no result was given for this call", True)
             return await answer_turn(request, turn, answered, stream)
         log.warning("tool results with no held turn — replaying as fresh query")
         history = history + trailing_tools

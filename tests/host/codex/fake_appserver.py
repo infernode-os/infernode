@@ -8,6 +8,10 @@
 # A turn's input text decides what it does:
 #   CALL <tool> <json>   ask the client to run the tool, then answer
 #                        "RESULT: <text> success=<bool>" with its result
+#   CALLS <tool> <json> ;; <tool> <json> ...
+#                        ask for each in one model response; once every
+#                        result is in, answer with them in the order asked,
+#                        "RESULT: <text> success=<bool> | ..."
 #   HANG                 nothing until turn/interrupt
 #   FAIL                 the turn fails with "boom"
 #   DIE                  the process exits
@@ -32,7 +36,8 @@ if sys.argv[1:3] == ["features", "list"]:
 LOG = os.environ.get("FAKE_APPSERVER_LOG")
 threads = 0
 turns = 0
-waiting = {}        # our request id -> (thread, turn id)
+waiting = {}        # our request id -> (thread, turn id, group)
+groups = {}         # turn id -> [request ids in order, {id: result}]
 next_id = 1000
 
 
@@ -81,15 +86,25 @@ def turn_start(p):
     if "FAIL" in text:
         complete(thread, turn, status="failed", error="boom")
         return
-    if "CALL " in text:
-        name, args = text.split("CALL ", 1)[1].split(" ", 1)
-        next_id += 1
-        waiting[next_id] = (thread, turn)
-        send({"id": next_id, "method": "item/tool/call", "params": {
-            "threadId": thread, "turnId": turn, "callId": "call_%d" % next_id,
-            "tool": name,
-            # The call's JSON, and whatever a replayed transcript has after it.
-            "arguments": json.JSONDecoder().raw_decode(args.strip())[0]}})
+    if "CALLS " in text:
+        specs = text.split("CALLS ", 1)[1].split(";;")
+    elif "CALL " in text:
+        specs = [text.split("CALL ", 1)[1]]
+    else:
+        specs = []
+    if specs:
+        ids = []
+        for spec in specs:
+            name, args = spec.strip().split(" ", 1)
+            next_id += 1
+            ids.append(next_id)
+            waiting[next_id] = (thread, turn)
+            send({"id": next_id, "method": "item/tool/call", "params": {
+                "threadId": thread, "turnId": turn, "callId": "call_%d" % next_id,
+                "tool": name,
+                # The call's JSON, and whatever a replayed transcript has after it.
+                "arguments": json.JSONDecoder().raw_decode(args.strip())[0]}})
+        groups[turn] = [ids, {}]
         usage(thread, turn)
         return
     complete(thread, turn, "ECHO: %s effort=%s" % (text, effort))
@@ -103,11 +118,16 @@ for line in sys.stdin:
     log(msg)
     method = msg.get("method")
     if method is None:
-        hit = waiting.pop(msg.get("id"), None)
+        rid = msg.get("id")
+        hit = waiting.pop(rid, None)
         if hit is not None:
             r = msg.get("result") or {}
             text = "".join(i.get("text", "") for i in r.get("contentItems") or [])
-            complete(hit[0], hit[1], "RESULT: %s success=%s" % (text, r.get("success")))
+            ids, got = groups[hit[1]]
+            got[rid] = "RESULT: %s success=%s" % (text, r.get("success"))
+            if len(got) == len(ids):
+                del groups[hit[1]]
+                complete(hit[0], hit[1], " | ".join(got[i] for i in ids))
         continue
     if "id" not in msg:
         continue

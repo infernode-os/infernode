@@ -226,6 +226,7 @@ Config (env, read at start):
 | `CODEX_GATE_TIMEOUT` | `900` | seconds one `codex exec` may run |
 | `CODEX_GATE_IDLE_TIMEOUT` | `300` | seconds a `codex exec` may produce no stdout/stderr before its process group is killed; `0` disables this deadline |
 | `CODEX_GATE_HEARTBEAT` | `30` | seconds between protocol-valid SSE comments while `codex exec` is still running; keep below the caller's no-progress timeout |
+| `CODEX_GATE_AUTH_TIMEOUT` | `60` | seconds `codex login status` may take at start before the gate refuses to start |
 | `CODEX_GATE_CONCURRENCY` | `4` | max simultaneous codex processes |
 | `CODEX_GATE_QUOTA_RESET_GRACE` | `30` | grace added to a minute-precision reset time reported to callers |
 | `CODEX_GATE_SANDBOX` | `read-only` | `--sandbox` value |
@@ -378,8 +379,12 @@ deliberately).
                                     # effort, app-server mode against
                                     # tests/host/codex/fake_appserver.py
 ./tests/host/llmctl_test.sh         # llmctl incl. set codex / backend=codex
+./tests/host/gate_stack_test.sh     # GATE=codex: the mock gate under llmsrv,
+                                    # tools9p and veltrosrv: tools, effort,
+                                    # cancel, two sessions, down and back
 ./tests/host/gate_lucifer_test.sh   # LIVE=codex CODEX_HOME_COPY=<home>:
-                                    # Lucifer chatting through the real gate
+                                    # Lucifer chatting through the real gate,
+                                    # a task agent included
 ```
 
 `codex_gate_test.sh` also runs `tests/host/gate/edge.py` (malformed bodies,

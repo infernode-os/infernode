@@ -260,10 +260,15 @@ serve script unsets it, and the gate refuses to start if it leaks through
 ./tests/host/claude_gate_test.sh    # mock-mode: OpenAI surface, tool bridge,
                                     # kept sessions, effort
 ./tests/host/llmctl_test.sh         # llmctl incl. set claude / backend=cli
-./tests/host/gate_stack_test.sh     # the mock gate under llmsrv, tools9p and
-                                    # veltrosrv: tools, effort, cancel
-./tests/host/gate_lucifer_test.sh   # Lucifer (SDL dummy) chatting through it;
+./tests/host/gate_stack_test.sh     # both mock gates under llmsrv, tools9p and
+                                    # veltrosrv: tools, effort, cancel, two
+                                    # sessions, the gate down and back
+                                    # (GATE=claude or codex for one)
+./tests/host/gate_lucifer_test.sh   # Lucifer (SDL dummy) chatting through it,
+                                    # stop, two activities, a task agent;
                                     # LIVE=claude for the real CLI
+./tests/host/llmsrv_retry_fd_test.sh # a request retried after a 503 on a
+                                    # kept connection arrives intact
 ```
 
 `tools/gate-bench/CAMPAIGN.md` is the test campaign and its results:

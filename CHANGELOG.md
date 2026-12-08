@@ -115,6 +115,23 @@ All notable changes to InferNode are documented in this file.
   could not read (`CLAUDE_GATE_MAX_TOOL_CHARS`), codex-gate never reaping
   a turn held for tool results (`CODEX_GATE_HOLD_TIMEOUT`), and its
   start-up probes waiting on standard input. `/health` gains `busy`.
+- **A model request retried after a refusal was sent corrupted.**
+  llmclient's "trying again in N ms" note, and other notes of llmsrv,
+  luciuisrv, the agent library and subagents, went to the descriptor
+  number `fildes(2)` had given at start; a later `pctl(NEWFD)` freed it
+  and a dial took it, so the note was written into the next request on the
+  kept connection, which the server refused (400). Each note now goes to
+  standard error as it is when the note is made
+  (`tests/host/llmsrv_retry_fd_test.sh`).
+- **A gateway given some of a response's tool results waited for ever.**
+  A request answering two calls of one response with only one result left
+  the turn waiting for the other. claude-gate and codex-gate now give
+  the missing call an error result ("no result was given for this call")
+  and the turn goes on.
+- **codex-gate refused to start on a busy machine.** Its check of the
+  Codex login was given 10 s, which a CLI read cold from disk beside two
+  emulators starting did not meet. It is given 60
+  (`CODEX_GATE_AUTH_TIMEOUT`).
 
 - **`rcpu`'s output could not be read to its end.** The processes serving
   its files went on after the session, holding its output open, so a

@@ -3406,7 +3406,54 @@ Fline: adt {
 	items:	array of ref Fi;
 	cross:	int;
 	pos:	int;
+	base:	int;	# where its baseline-aligned items' baselines are, from its cross start
+	below:	int;	# how far below it the lowest of them reaches
 };
+
+# the first item of a row flex container's first line aligned by
+# baselines, if any: the first line ends where the items stop going on
+# along it
+flexbaseitem(b: ref Box): ref Box
+{
+	rev := b.st.flexdir == 1;
+	if(b.st.dirrtl)
+		rev = !rev;
+	px := 0;
+	first := 1;
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isoof(k))
+			continue;
+		if(!first && (rev && k.x > px || !rev && k.x < px))
+			break;
+		first = 0;
+		px = k.x;
+		if(selfalign(k, b) == Style->ALbaseline && k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto)
+			return k;
+	}
+	return nil;
+}
+
+# an item's baseline from its margin box's top: its first line's, or,
+# with none, its border box's bottom (Align 3 §9.1)
+itembase(k: ref Box): int
+{
+	(ok, by) := firstbaseline(k);
+	if(!ok)
+		by = k.h;
+	return k.mt + by;
+}
+
+# k's used align-self, in a flex container b
+selfalign(k, b: ref Box): int
+{
+	al := k.st.alignself;
+	if(al == Style->ALauto)
+		al = b.st.alignitems;
+	if(al == Style->ALnormal)
+		al = Style->ALstretch;
+	return al;
+}
 
 # a box's border-box main size from a length, or -1
 mainsize(k: ref Box, v: Len, row, avail: int): int
@@ -3654,7 +3701,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			need -= real ms;
 		}
 		if(wrap && i > st0 && mainavail >= 0 && used + need > real mainavail + 0.5) {
-			lines = ref Fline(fa[st0:i], 0, 0) :: lines;
+			lines = ref Fline(fa[st0:i], 0, 0, 0, 0) :: lines;
 			st0 = i;
 			used = fa[i].hyp + real fa[i].mm;
 			if(trimstart)
@@ -3663,7 +3710,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			used += outer;
 	}
 	if(n > 0 || lines == nil)
-		lines = ref Fline(fa[st0:n], 0, 0) :: lines;
+		lines = ref Fline(fa[st0:n], 0, 0, 0, 0) :: lines;
 	la := array[len lines] of ref Fline;
 	for(i = len la - 1; i >= 0; i--) {
 		la[i] = hd lines;
@@ -3760,6 +3807,31 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				fi.cross = sv;
 			if(fi.cross > cross)
 				cross = fi.cross;
+		}
+		if(row) {
+			# the items aligned by their baselines share one, and the
+			# line is tall enough for them so (§9.4 step 8)
+			above := 0;
+			below := 0;
+			nb := 0;
+			for(j = 0; j < len ln.items; j++) {
+				k := ln.items[j].box;
+				if(selfalign(k, b) != Style->ALbaseline || k.st.mt.kind == Style->Lauto || k.st.mb.kind == Style->Lauto ||
+				   again && k.st.visibility == Style->Vcollapse)
+					continue;	# (a strut has its line's size already)
+				ib := itembase(k);
+				if(nb == 0 || ib > above)
+					above = ib;
+				if(nb == 0 || ln.items[j].cross - ib > below)
+					below = ln.items[j].cross - ib;
+				nb++;
+			}
+			if(nb > 0) {
+				ln.base = above;
+				ln.below = below;
+				if(above + below > cross)
+					cross = above + below;
+			}
 		}
 		# a single line in a definite cross size takes all of it
 		if(len la == 1 && !wrap) {
@@ -4066,6 +4138,11 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					cpos = (lc - outer)/2;
 				else if(ks.mt.kind == Style->Lauto)
 					cpos = lc - outer;
+				else if(al == Style->ALbaseline && ks.mb.kind != Style->Lauto) {
+					cpos = ln.base - itembase(k);
+					if(wrapr)	# the group at the line's cross start, its bottom
+						cpos += lc - ln.base - ln.below;
+				}
 				else
 					cpos = crossoff(al, lc, outer);
 				k.x = b.bl + b.pl + fi.pos + k.ml;
@@ -4747,6 +4824,12 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		collapsefit(again, items, 0);
 		sizetracks(again, rowsizing, 0, gh, rowgap, b);
 		rows = again;
+	}
+	if(ch < 0 && b.subrh == nil && st.rowgap.kind != Style->Lnormal && res(st.rowgap, 0) != res(st.rowgap, 1000)) {
+		# a percentage row gap in a height its content decides: none
+		# while that is found, then resolved against it, the height
+		# kept (Grid 2 §10.1, Align 3 §8.1; grid-gutters-009)
+		rowgap = res(st.rowgap, gh);
 	}
 	avh := ch;
 	if(avh < 0)
@@ -5758,6 +5841,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		sizetracks(again, sizing, 0, tsum, tgap, b);
 		tr = again;
 	}
+	if(!down && ch < 0 && b.subrh == nil && st.rowgap.kind != Style->Lnormal && res(st.rowgap, 0) != res(st.rowgap, 1000))
+		tgap = res(st.rowgap, tsum0);	# a percentage row gap, as a grid's (row-percentage-gap-001)
 	# tracks in their physical order
 	ptr := tr;
 	if(trackrev) {
@@ -14567,6 +14652,14 @@ firstbaseline(b: ref Box): (int, int)
 {
 	if(b.lines != nil && len b.lines > 0)
 		return (1, b.lines[0].base);
+	if(b.kind == Kflex && b.st.flexdir < 2 && (k := flexbaseitem(b)) != nil) {
+		# a row flex container's is that of an item of its first line
+		# aligned by baselines, when there is one (Flexbox §8.5)
+		(ok, by) := firstbaseline(k);
+		if(!ok)
+			by = k.h;
+		return (1, k.y + by);
+	}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(k.inl || k.st.display == Style->Dtablecaption || isoof(k))

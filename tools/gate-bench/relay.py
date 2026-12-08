@@ -41,4 +41,4 @@ async def h(req):
     return resp
 app = web.Application(client_max_size=1 << 26)
 app.router.add_route("*", "/{tail:.*}", h)
-web.run_app(app, host="127.0.0.1", port=PORT, print=None)
+web.run_app(app, host="127.0.0.1", port=PORT, print=None, handler_cancellation=True)

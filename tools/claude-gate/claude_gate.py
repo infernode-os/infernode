@@ -62,6 +62,8 @@ SESSIONS = os.environ.get("CLAUDE_GATE_SESSIONS", "1") != "0"
 SESSION_IDLE = float(os.environ.get("CLAUDE_GATE_SESSION_IDLE", "900"))
 SESSION_MAX = int(os.environ.get("CLAUDE_GATE_SESSION_MAX", "8"))
 MAX_BODY = int(os.environ.get("CLAUDE_GATE_MAX_BODY", str(64 << 20)))
+MAX_TOOL_TOKENS = int(os.environ.get("CLAUDE_GATE_MAX_TOOL_TOKENS", "1000000"))
+MAX_TOOL_CHARS = int(os.environ.get("CLAUDE_GATE_MAX_TOOL_CHARS", "4000000"))
 # How hard the model thinks.  A request's reasoning_effort is what llmsrv
 # sends when the session asks for thinking (`thinking` or `reasoning` in
 # /mnt/llm/$id); with none, the session asked for none, which the CLI
@@ -581,6 +583,16 @@ if not MOCK:
         StreamEvent = None
     COALESCE = StreamEvent is not None and "include_partial_messages" in _OPT_FIELDS
 
+    # Past maxResultSizeChars (100K by default) the CLI keeps a tool's
+    # result in a file and shows the model a preview and the path, which it
+    # cannot read: the CLI's own tools are off.  The caller's tools decide
+    # how much they return, so their results go to the model whole.
+    try:
+        from claude_agent_sdk import ToolAnnotations  # noqa: E402
+        TOOL_KW = {"annotations": ToolAnnotations(maxResultSizeChars=MAX_TOOL_CHARS)}
+    except ImportError:
+        TOOL_KW = {}
+
     def make_options(**kw):
         dropped = [k for k in kw if k not in _OPT_FIELDS]
         if dropped:
@@ -610,7 +622,7 @@ if not MOCK:
                     return out
                 return handler
 
-            handlers.append(tool(name, desc, schema)(make_handler(name)))
+            handlers.append(tool(name, desc, schema, **TOOL_KW)(make_handler(name)))
         return handlers
 
     def with_tool_names(system_prompt, tooldefs):
@@ -657,8 +669,13 @@ if not MOCK:
             include_partial_messages=COALESCE,
             cwd=cwd,
             **({"effort": effort} if effort else {}),
+            # MAX_MCP_OUTPUT_TOKENS: past it (25000 by default) the CLI
+            # saves a tool's result to a file and gives the model the path
+            # to read -- with no tool to read it, since the CLI's own are
+            # off.  The caller's tools decide how much they return.
             env={**SESSION_ENV,
-                 "MCP_TOOL_TIMEOUT": str(int(HOLD_TIMEOUT * 1000))},
+                 "MCP_TOOL_TIMEOUT": str(int(HOLD_TIMEOUT * 1000)),
+                 "MAX_MCP_OUTPUT_TOKENS": str(MAX_TOOL_TOKENS)},
         )
 
     async def pump(turn, messages):

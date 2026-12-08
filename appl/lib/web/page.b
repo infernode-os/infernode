@@ -2818,8 +2818,11 @@ decodeimage0(data: array of byte, ctype, url: string): ref Image
 	}
 	# a decoder that faults on one image costs that image, not the page
 	{
-		(raw, err) := rd->read(bufio->aopen(data));
-		if(raw == nil || err != nil)
+		# an image returned with an error string is an image: the string
+		# is a warning (imagefile(2); a GIF whose code size is more than
+		# its colour map needs)
+		(raw, nil) := rd->read(bufio->aopen(data));
+		if(raw == nil)
 			return nil;
 		(img, nil) := imageremap->remap(raw, display, 0);
 		return img;

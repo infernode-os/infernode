@@ -322,6 +322,10 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 			}
 			remaining := 0;
 			if (!seenIDAT) {
+				if (chunk.size < 2) {	# the zlib header is two bytes
+					png.error = "IDAT too short";
+					break;
+				}
 				# open channel to inflate filter
 				if (!processdatainit(png, raw))
 					break;
@@ -339,7 +343,8 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 					if (toget > remaining)
 						toget = remaining;
 					if (!get_bytes(fd, chunk.crc_state, m.buf, toget)) {
-						m.reply <-= -1;
+						m.reply <-= -1;	# inflate exits, saying nothing more
+						inflateFinished = 1;
 						png.error = "eof during IDAT";
 						break;
 					}
@@ -352,8 +357,13 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 				Info =>
 #					sys->print("Info(%s)\n", m.msg);
 				Finished =>
+					# the stream ended before its chunk did: inflate has
+					# gone, so the rest of the chunk is read past here (it
+					# waited on inflate for ever)
 					inflateFinished = 1;
-#					sys->print("Finished\n");
+					if (!skip_bytes(fd, chunk.crc_state, remaining))
+						png.error = "eof during IDAT";
+					remaining = 0;
 				Error =>
 					return (nil, "inflate error\n");
 				}
@@ -856,7 +866,7 @@ get_bytes(fd: ref Iobuf, crc_state: ref CRCstate, buf: array of byte, n: int): i
 skip_bytes(fd: ref Iobuf, crc_state: ref CRCstate, n: int): int
 {
 	buf := array[1024] of byte;
-	while (n) {
+	while (n > 0) {
 		thistime: int = 1024;
 		if (thistime > n)
 			thistime = n;

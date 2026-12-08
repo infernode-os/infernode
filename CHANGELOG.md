@@ -404,6 +404,23 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **Image decoders and hostile images.** A new test,
+  `imgdecode_hostile_test`, gives every decoder its fixtures cut, changed
+  and repeated, and found: readpng waiting for ever on an inflater that
+  had gone (a PNG cut short in its image data, a zlib stream ending
+  before its chunk, a first IDAT under two bytes; 25 of 450 such PNGs
+  held a decode for good, and with it the page showing it); readgif
+  interlacing a frame placed below the screen's top past its pixels (an
+  animated GIF's later frames) and taking a 65535 by 65535 frame's word
+  (it asked for 4GB, or an array of a negative size; it now takes what
+  readpng takes, 64M pixels); readavif slicing at an extent offset past
+  2^31 and walking back by a box size with its top bit set. Each is now
+  an error.
+- **GIFs show in Charon.** A GIF whose LZW code size is more than its
+  colour map needs, as many encoders write them, is decoded with a
+  warning, which imagefile(2) allows beside an image. Charon, webget
+  and pdf(2)'s JPEGs took any warning for a failure and showed nothing.
+  `web_page_test`'s InstallGif.
 - **A standalone Xenith sees its model.** `lib/xen/boot.sh` started
   llmsrv in the background and Xenith at once; Xenith forks its name
   space as it starts, so a `/mnt/llm` mounted a moment later was not

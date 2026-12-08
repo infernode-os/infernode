@@ -348,6 +348,25 @@ testInstallPlaced(t: ref T)
 	t.assert(f != nil && f.img != nil, "the first still has its picture after the relayout");
 }
 
+# A GIF whose LZW code size is more than its colour map needs (rb.gif:
+# code size 8, four colours; many encoders write it so).  The decoder
+# returns the image with a warning, as imagefile(2) allows; Charon took
+# any warning for a failure and showed nothing in its place.
+testInstallGif(t: ref T)
+{
+	needdisplay(t);
+	data := readfile("/tests/imgload/rb.gif");
+	if(data == nil)
+		t.fatal("no /tests/imgload/rb.gif");
+	pg := pageof(t, "<body style='margin:0'><img id=g src=g.gif>", 800, 600);
+	pg.install(page->picture("file:///tmp/g.gif", data, "image/gif", nil) :: nil);
+	g := boxof(pg.doc, pg.root, "g");
+	if(g == nil)
+		t.fatal("no box for #g");
+	t.assert(g.img != nil, "the GIF's picture in its box");
+	t.asserteq(g.w, 8, "sized by its picture (8x8)");
+}
+
 readfile(f: string): array of byte
 {
 	fd := sys->open(f, Sys->OREAD);
@@ -456,6 +475,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Shown", testShown);
 	run("Lazy", testLazy);
 	run("InstallPlaced", testInstallPlaced);
+	run("InstallGif", testInstallGif);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

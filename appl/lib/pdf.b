@@ -3752,8 +3752,8 @@ renderimgxobj(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 		iobuf := bufio->aopen(sdata);
 		if(iobuf == nil)
 			return;
-		(rawimg, rerr) := readjpgmod->read(iobuf);
-		if(rawimg == nil || rerr != nil)
+		(rawimg, nil) := readjpgmod->read(iobuf);
+		if(rawimg == nil)	# an error string beside an image is a warning (imagefile(2))
 			return;
 		# Extract RGB pixels from Rawimage channels
 		jw := rawimg.r.dx();

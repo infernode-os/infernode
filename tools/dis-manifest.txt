@@ -791,6 +791,7 @@ dis/tests/icon_test.dis
 dis/tests/ics_test.dis
 dis/tests/idlepoll.dis
 dis/tests/imap_test.dis
+dis/tests/imgdecode_hostile_test.dis
 dis/tests/imgload_test.dis
 dis/tests/inflate_test.dis
 dis/tests/interop_test.dis

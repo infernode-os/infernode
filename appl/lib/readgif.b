@@ -33,6 +33,8 @@ Entry: adt
 
 tbl: array of Entry;
 
+MAXPIXELS: con 64 * 1024 * 1024;	# the most pixels one frame may have, as readpng(2)
+
 init(iomod: Bufio)
 {
 	if(sys == nil)
@@ -186,6 +188,11 @@ readimage(h: ref Header): (ref Rawimage, string)
 	width := int h.buf[4]+(int h.buf[5]<<8);
 	height := int h.buf[6]+(int h.buf[7]<<8);
 	i.fields = int h.buf[8];
+	# a frame's size is the file's word, up to 65535 by 65535: its
+	# pixels are one array, so at most what readpng(2) takes (it asked
+	# for 4GB, and past 2^31 bytes for an array of a negative size)
+	if(big width * big height > big MAXPIXELS)
+		return (nil, sys->sprint("ReadGIF: image too large: %dx%d", width, height));
 	i.r.min.x = left;
 	i.r.min.y = top;
 	i.r.max.x = left+width;
@@ -419,6 +426,9 @@ Init:
 	return (pic, err1);
 }
 
+# The rows of an image are counted from its own top: a frame placed
+# below the screen's top (its descriptor's top, as an animation's later
+# frames are) was indexed by its screen row, past its pixels.
 interlace(image: ref Rawimage)
 {
 	pic := image.chans[0];
@@ -429,25 +439,25 @@ interlace(image: ref Rawimage)
 	# Group 1: every 8th row, starting with row 0
 	yy := 0;
 	for(y:=r.min.y; y<r.max.y; y+=8){
-		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
+		ipic[(y-r.min.y)*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}
 
 	# Group 2: every 8th row, starting with row 4
 	for(y=r.min.y+4; y<r.max.y; y+=8){
-		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
+		ipic[(y-r.min.y)*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}
 
 	# Group 3: every 4th row, starting with row 2
 	for(y=r.min.y+2; y<r.max.y; y+=4){
-		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
+		ipic[(y-r.min.y)*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}
 
 	# Group 4: every 2nd row, starting with row 1
 	for(y=r.min.y+1; y<r.max.y; y+=2){
-		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
+		ipic[(y-r.min.y)*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}
 

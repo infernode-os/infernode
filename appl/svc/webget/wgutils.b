@@ -236,9 +236,10 @@ getdata(io: ref Iobuf, m: ref Msg, accept: string, url: ref ParsedUrl) : string
 			(rawimg, err) = readjpg->read(io);
 		else if(transform == Xbm2xcompressed)
 			(rawimg, err) = readxbitmap->read(io);
-		# if gif file has multiple images, we are supposed to animate,
-		# but the first one should be there
-		if(err != "" && err != "ReadGIF: can't handle multiple images in file")
+		# an image returned with an error string is an image: the string
+		# is a warning (imagefile(2): a GIF of several images, or whose
+		# code size is more than its colour map needs)
+		if(rawimg == nil)
 			return "error converting image file: " + err;
 		(data, mask, e) := image2enc->image2enc(rawimg, 1);
 		if(e != "")

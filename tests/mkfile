@@ -121,6 +121,7 @@ TARG=\
 	ics_test.dis\
 	imgload_test.dis\
 	png_hostile_test.dis\
+	imgdecode_hostile_test.dis\
 	devaudio_read_test.dis\
 	devfs_longpath_test.dis\
 	devfs_rename_test.dis\

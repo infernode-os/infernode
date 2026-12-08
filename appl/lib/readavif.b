@@ -423,6 +423,11 @@ parse_iinf(data: array of byte): list of (int, string)
 	for(i := 0; i < entry_count && off + 8 <= len data; i++) {
 		boxsize := beu32(data, off);
 		boxtype := string data[off+4:off+8];
+		# a size under a box header's goes nowhere, or backwards (one
+		# with its top bit set is an int below zero: off went before
+		# the data, and was indexed)
+		if(boxsize < 8)
+			break;
 		if(boxtype != INFE || boxsize < 12) {
 			off += boxsize;
 			continue;
@@ -430,6 +435,8 @@ parse_iinf(data: array of byte): list of (int, string)
 		payload := off + 8;
 		end := off + boxsize;
 		if(end > len data) end = len data;
+		if(payload + 4 > end)
+			break;
 
 		infe_version := int data[payload];
 		# flags := (int data[payload+1] << 16) | (int data[payload+2] << 8) | int data[payload+3];
@@ -617,28 +624,33 @@ get_item_data(item_id: int, locs: list of ref ItemLoc, mdat_data, full_data: arr
 			# Use mdat_data directly if no extents
 			return mdat_data;
 		}
+		# The offsets and lengths are the file's, up to 64 bits: in big,
+		# and each extent within what it is read from (an offset past
+		# 2^31 was an int below zero, which passed the check below and
+		# was sliced; extents larger than the file asked for an array of
+		# their size)
+		if(total < big 0 || total > big len full_data)
+			return nil;
 
 		result := array[int total] of byte;
 		roff := 0;
 
 		for(el = loc.extents; el != nil; el = tl el) {
 			(eoff, elen) := hd el;
-			abs_off := int (loc.base_offset + eoff);
+			src: array of byte;
+			if(loc.construction_method == 0)
+				src = full_data;	# file offset
+			else if(loc.construction_method == 1)
+				src = mdat_data;	# idat offset (not commonly used in AVIF)
+			if(src == nil)
+				continue;
+			abs := loc.base_offset + eoff;
+			if(abs < big 0 || elen < big 0 || abs + elen > big len src || roff + int elen > len result)
+				continue;
+			abs_off := int abs;
 			ilen := int elen;
-
-			if(loc.construction_method == 0) {
-				# File offset
-				if(abs_off + ilen <= len full_data) {
-					result[roff:] = full_data[abs_off:abs_off+ilen];
-					roff += ilen;
-				}
-			} else if(loc.construction_method == 1) {
-				# idat offset (not commonly used in AVIF)
-				if(mdat_data != nil && abs_off + ilen <= len mdat_data) {
-					result[roff:] = mdat_data[abs_off:abs_off+ilen];
-					roff += ilen;
-				}
-			}
+			result[roff:] = src[abs_off:abs_off+ilen];
+			roff += ilen;
 		}
 
 		if(roff > 0)

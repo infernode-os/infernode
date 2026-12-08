@@ -3333,6 +3333,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	if((ncl := clampof(b)) < 0 && len b.lines == 0) {
 		# line-clamp: auto, as many lines as fit
 		ncl = 0;
+		clampblocks = 1;
 		if((avail := autoclampavail(b, sh, cbh)) >= 0)
 			ncl = clampfit(b, b.bt + b.pt + avail, 0);
 	}
@@ -3342,6 +3343,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		if(cy >= 0)
 			contenth = cy - b.bt - b.pt;
 	}
+	clampblocks = 0;
 	h := sh;
 	if(h < 0) {
 		h = contenth + vextra(b);
@@ -12349,6 +12351,17 @@ clampable(c: ref Box): int
 	return !isabs(c) && !c.inl && c.st.float == Style->Fnone && !isbfc(c);
 }
 
+# line-clamp: auto's clamp points are after blocks as well as lines: a
+# block that is a formatting context of its own is one, whole, with
+# no ellipsis after it (Overflow 4 §4.1; line-clamp-auto-034)
+clampblocks := 0;
+
+# c is such a block, kept or cut whole
+clampunit(c: ref Box): int
+{
+	return clampblocks && !isabs(c) && !c.inl && c.st.float == Style->Fnone && isbfc(c);
+}
+
 # the lines in b's formatting context
 clampcount(b: ref Box): int
 {
@@ -12358,6 +12371,8 @@ clampcount(b: ref Box): int
 	for(i := 0; i < len b.kids; i++)
 		if(clampable(b.kids[i]))
 			n += clampcount(b.kids[i]);
+		else if(clampunit(b.kids[i]))
+			n++;
 	return n;
 }
 
@@ -12375,8 +12390,23 @@ clampfit(b: ref Box, lim, close: int): int
 	n := 0;
 	for(i := 0; i < len b.kids; i++) {
 		c := b.kids[i];
+		if(clampunit(c)) {
+			if(c.y + c.h + c.mb + close > lim)
+				break;
+			n++;
+			continue;
+		}
 		if(!clampable(c))
 			continue;
+		# a clamp point inside a block whose height or min-height is set
+		# leaves it that tall at least (line-clamp-auto-042)
+		if(clampblocks && c.y + c.h + c.mb + close > lim) {
+			fl := spech(c, c.st.height, -1);
+			if(fl < 0)
+				fl = spech(c, c.st.minheight, -1);
+			if(fl > 0 && c.y + fl + c.mb + close > lim)
+				break;
+		}
 		k := clampfit(c, lim - c.y, close + c.pb + c.bb + c.mb);
 		n += k;
 		if(k < clampcount(c))
@@ -12394,6 +12424,15 @@ clampkids(b: ref Box, n: int): (int, int)
 {
 	for(i := 0; i < len b.kids; i++) {
 		c := b.kids[i];
+		if(clampunit(c)) {
+			if(--n > 0)
+				continue;
+			# the clamp point is after it: no ellipsis
+			for(j := i+1; j < len b.kids; j++)
+				if(!isabs(b.kids[j]))
+					clamphide(b.kids[j]);
+			return (0, c.y + c.h + c.mb);
+		}
 		if(!clampable(c))
 			continue;
 		y := -1;
@@ -12482,6 +12521,32 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	}
 	if(!force && end <= right)
 		return;
+	# a block ellipsis goes after the text where it would be at the
+	# line's start, and the line is aligned after (Overflow 4 §4.2;
+	# webkit-line-clamp-051, -052)
+	realign := force && (b.st.align == Style->Aright || b.st.align == Style->Aend || b.st.align == Style->Acenter);
+	justify := force && b.st.align == Style->Ajustify && b.st.textjustify != 1;
+	if(justify) {
+		# the spaces justification widened back to their width (-053)
+		acc := 0;
+		for(i = 0; i < len ln.frags; i++) {
+			f := ln.frags[i];
+			f.x -= acc;
+			if(f.kind == Ftext && f.text == " " && (nat := ir(f.fw)) < f.w) {
+				acc += f.w - nat;
+				f.w = nat;
+			}
+		}
+	}
+	if(realign) {
+		st0 := right;
+		for(i = 0; i < len ln.frags; i++)
+			if(ln.frags[i].kind != Fspan && ln.frags[i].x < st0)
+				st0 = ln.frags[i].x;
+		if((a0 := st0 - (b.bl + b.pl)) > 0)
+			for(i = 0; i < len ln.frags; i++)
+				ln.frags[i].x -= a0;
+	}
 	fc := face(b.st);
 	e := "\u2026";
 	if(!force && (eb := ellipsisbox(b)).st.ellipsistext != nil)
@@ -12566,6 +12631,32 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		kept = tl kept;
 	}
 	ln.frags = a;
+	if(justify && (free := right - (ef.x + ew)) > 0) {
+		nsp := 0;
+		for(i = 0; i < len a; i++)
+			if(a[i].kind == Ftext && a[i].text == " " && a[i].w > 0 && a[i].x < ef.x)
+				nsp++;
+		if(nsp > 0) {
+			k := 0;
+			acc := 0;
+			for(i = 0; i < len a; i++) {
+				f := a[i];
+				f.x += acc;
+				if(f.kind == Ftext && f.text == " " && f.w > 0 && f.x - acc < ef.x - acc) {
+					k++;
+					d := free * k / nsp - acc;
+					f.w += d;
+					acc += d;
+				}
+			}
+		}
+	}
+	if(realign && (rfree := right - (ef.x + ew)) > 0) {
+		if(b.st.align == Style->Acenter)
+			rfree /= 2;
+		for(i = 0; i < len a; i++)
+			a[i].x += rfree;
+	}
 }
 
 # ellipsize in a right-to-left block: the line's end is at its left

@@ -68,6 +68,15 @@ where the engine looks
 .IR speech (3),
 .IR speech (4)
 .SH BUGS
+On a machine in CNSA mode (a phone's default) the servers the catalogue
+names are not CNSA's: the user is asked to allow each (factotum's
+.BR proto=cnsaexempt ),
+and until they do the connection waits, the server tires of it, and the
+fetch fails with
+.BR "tls: alert" .
+Allowed, the fetch works when run again.
+Nothing says so but the question itself.
+.br
 A fetch interrupted starts again from the beginning.
 .br
 The catalogue is trusted as the rest of the tree is: whoever can write

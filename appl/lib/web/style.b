@@ -8719,6 +8719,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.safe |= bit << 4;
 		else
 			st.safe &= ~(bit << 4);
+		# bit << 8: self-start or self-end, the item's own direction's
+		if(sawself)
+			st.safe |= bit << 8;
+		else
+			st.safe &= ~(bit << 8);
 	"row-gap" or "column-gap" =>
 		l: Len;
 		if(id == "normal")
@@ -9005,12 +9010,14 @@ display(x: array of ref Tok): int
 # whether the last alignment value parsed had the "safe" keyword
 sawsafe := 0;
 sawwm := 0;
+sawself := 0;	# and self-start or self-end: the item's own direction's
 
 alignment(x: array of ref Tok): int
 {
 	a := -1;
 	sawsafe = 0;
 	sawwm = 0;
+	sawself = 0;
 	for(k := 0; k < len x; k++) {
 		if(x[k].kind != Kident)
 			return -1;
@@ -9022,9 +9029,11 @@ alignment(x: array of ref Tok): int
 		"start" or "self-start" =>
 			a = ALstart;
 			sawwm = 1;
+			sawself = len x[k].s > 5;
 		"end" or "self-end" =>
 			a = ALend;
 			sawwm = 1;
+			sawself = len x[k].s > 3;
 		"center" => a = ALcenter;
 		"first" => ;
 		"last" => a = ALlastbaseline;

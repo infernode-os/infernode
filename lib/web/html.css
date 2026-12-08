@@ -140,6 +140,8 @@ select { box-sizing: border-box; }
 input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: 0; box-sizing: border-box; background-color: transparent; }
 textarea { white-space: pre-wrap; display: inline-block; }
 select { display: inline-block; }
+/* §15.5.13 the marquee element (its text does not scroll here) */
+marquee { display: inline-block; text-align: initial; overflow: hidden !important; }
 fieldset { margin-inline: 2px; border: groove 2px ThreeDFace; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
 legend { padding-inline: 2px; }
 

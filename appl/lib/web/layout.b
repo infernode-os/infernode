@@ -3399,7 +3399,25 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 						(tmn, nil) := contribution(k);
 						need = tmn - k.mr;
 					}
-					for(tries := 0; tries < 1000 && rx - lx < need && (lx > cx || rx < cx + cw); tries++) {
+					# of auto size with a ratio, its height is its width's:
+					# it goes where that whole box fits beside the floats
+					# (aspect-ratio/floats-aspect-ratio-001)
+					ratio := sh0 < 0 && k.st.height.kind == Style->Lauto && k.st.aspect > 0.0 && !truereplaced(k) &&
+						(k.st.width.kind == Style->Lauto || stretchkw(k.st.width));
+					for(tries := 0; tries < 1000 && (lx > cx || rx < cx + cw); tries++) {
+						if(rx - lx >= need) {
+							if(!ratio)
+								break;
+							rw := rx - lx - k.ml - k.mr;
+							if(rw > k.w)
+								rw = k.w;
+							rh := ratioh(k, clampw(k, rw, cw));
+							if(rh < 0)
+								break;
+							(l2, r2) := band(fc, cy + ky, cy + ky + nz1(clamph(k, rh, ch)), cx, cx + cw);
+							if(l2 == lx && r2 == rx)
+								break;
+						}
 						n := nextfloat(fc, cy + ky);
 						if(n < 0)
 							break;
@@ -9286,14 +9304,21 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 {
 	g := a.sparent;
 	al := k.st.alignself;
-	if(horiz)
+	bit := 4;
+	if(horiz) {
 		al = k.st.justifyself;
+		bit = 8;
+	}
+	from := k.st;
 	if(al == Style->ALauto) {
+		from = g.st;
 		al = g.st.alignitems;
 		if(horiz)
 			al = g.st.justifyitems;
 	}
 	rtl := horiz && g.st.dirrtl;
+	if(horiz && from.safe & (bit << 8) && k.st.dirrtl != g.st.dirrtl)
+		rtl = !rtl;	# self-start and self-end: the item's direction (grid-abspos-staticpos-justify-self-rtl-002)
 	case al {
 	Style->ALend or Style->ALflowend or Style->ALlastbaseline =>
 		# (last baseline's fallback is safe end)
@@ -9499,6 +9524,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			w = fit(mn, mx, avail + mgs(k)) - mgs(k);
 		}
 	}
+	if(!truereplaced(k))
+		w = transferw(k, w, cbh);	# min/max-height bound it through the ratio (aspect-ratio/abspos-008)
 	k.w = clampw(k, w, cbw);
 	x: int;
 	if(!lauto && !rauto && (mlauto || mrauto)) {

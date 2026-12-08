@@ -3569,7 +3569,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		ncl = 0;
 		clampblocks = 1;
 		if((avail := autoclampavail(b, sh, cbh)) >= 0)
-			ncl = clampfit(b, b.bt + b.pt + avail, 0);
+			ncl = clampfit(b, b.bt + b.pt + avail, 0, 0);
 	}
 	if(ncl > 0 && len b.lines == 0 && clampcount(b) > ncl) {
 		# line-clamp over the lines of the blocks within it, in order
@@ -13519,11 +13519,11 @@ clampcount(b: ref Box): int
 # how many lines of b's formatting context end above lim, from b's
 # top, with what closes the boxes they are in after them (close): the
 # padding, border and margin of each (line-clamp-auto-021, -027)
-clampfit(b: ref Box, lim, close: int): int
+clampfit(b: ref Box, lim, close, m: int): int
 {
 	if(len b.lines > 0) {
 		n := 0;
-		while(n < len b.lines && b.lines[n].y + b.lines[n].h + close <= lim)
+		while(n < len b.lines && b.lines[n].y + b.lines[n].h + close + m <= lim)
 			n++;
 		return n;
 	}
@@ -13531,23 +13531,37 @@ clampfit(b: ref Box, lim, close: int): int
 	for(i := 0; i < len b.kids; i++) {
 		c := b.kids[i];
 		if(clampunit(c)) {
-			if(c.y + c.h + c.mb + close > lim)
+			if(c.y + c.h + mcollapse(c.mb, m) + close > lim)
 				break;
 			n++;
 			continue;
 		}
 		if(!clampable(c))
 			continue;
+		# a block whose height is set, or held by a max-height, that
+		# ends within the limit keeps all its lines, however far they
+		# overflow it (line-clamp-auto-040, -043, -044)
+		if(clampblocks && (c.st.height.kind != Style->Lauto || c.st.maxheight.kind != Style->Lnone) &&
+		   c.y + c.h + mcollapse(c.mb, m) + close <= lim) {
+			n += clampcount(c);
+			continue;
+		}
 		# a clamp point inside a block whose height or min-height is set
 		# leaves it that tall at least (line-clamp-auto-042)
-		if(clampblocks && c.y + c.h + c.mb + close > lim) {
+		if(clampblocks && c.y + c.h + mcollapse(c.mb, m) + close > lim) {
 			fl := spech(c, c.st.height, -1);
 			if(fl < 0)
 				fl = spech(c, c.st.minheight, -1);
-			if(fl > 0 && c.y + fl + c.mb + close > lim)
+			if(fl > 0 && c.y + fl + mcollapse(c.mb, m) + close > lim)
 				break;
 		}
-		k := clampfit(c, lim - c.y, close + c.pb + c.bb + c.mb);
+		# its end margin collapses with what is pending where nothing
+		# parts them (line-clamp-auto-030)
+		k: int;
+		if(c.pb + c.bb == 0 && !isbfc(c) && c.st.height.kind == Style->Lauto && c.st.minheight.kind == Style->Lauto)
+			k = clampfit(c, lim - c.y, close, mcollapse(c.mb, m));
+		else
+			k = clampfit(c, lim - c.y, close + mcollapse(c.mb, m) + c.pb + c.bb, 0);
 		n += k;
 		if(k < clampcount(c))
 			break;
@@ -13589,11 +13603,12 @@ clampkids(b: ref Box, n: int): (int, int, int)
 		} else
 			(n, y, m) = clampkids(c, n);
 		if(y >= 0) {
-			# a box with a height of its own keeps it (line-clamp-013);
+			# a box with a height of its own, or held by a max-height,
+			# keeps it (line-clamp-013, line-clamp-auto-044);
 			# with none, it ends at the clamp point, the last child's
 			# margin collapsing through its end where nothing parts
 			# them (line-clamp-023, -025)
-			if(c.st.height.kind == Style->Lauto) {
+			if(c.st.height.kind == Style->Lauto && c.st.maxheight.kind == Style->Lnone) {
 				if(c.pb + c.bb == 0 && !isbfc(c) && c.st.minheight.kind == Style->Lauto) {
 					c.h = y;
 					m = mcollapse(m, c.mb);

@@ -12834,7 +12834,7 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 		(balancecuts, balancegroup, balancecount) = (ocuts, ogroup, ocount);
 		return h;
 	}
-	if(b.st.textwrap != 1 || cw <= 0) {
+	if(b.st.textwrap != 1 || cw <= 0 || inclamp(b)) {
 		inlinestart = s0;
 		return layinline1(l, b, cw, ch, fc, ox, oy);
 	}
@@ -13351,6 +13351,25 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 
 clampcut := 0;	# line-clamp has just cut a block's lines
 
+# b is in the formatting context of a container that line-clamp cuts
+# by count, below it: its lines are not balanced, as the container's
+# own are not when cut (line-clamp-balance-002); line-clamp: auto
+# balances first and clamps what that leaves (-008, -012).  A block
+# wholly before the clamp point should be balanced, and is not: the
+# count is not known while the container's content is laid out.
+inclamp(b: ref Box): int
+{
+	for(p := b.parent; p != nil; p = p.parent) {
+		if(p.kind == Kinline)
+			continue;
+		if(clampof(p) != 0)
+			return clampof(p) > 0;
+		if(isbfc(p))
+			break;
+	}
+	return 0;
+}
+
 # line-clamp: auto's box and the content height its lines have,
 # set while its lines are laid out
 autoclampbox: ref Box;
@@ -13488,7 +13507,15 @@ ellipsisbox(b: ref Box): ref Box
 # are formatting contexts of their own
 clampable(c: ref Box): int
 {
-	return !isabs(c) && !c.inl && c.st.float == Style->Fnone && !isbfc(c);
+	return !isabs(c) && !c.inl && c.st.float == Style->Fnone && !clampwhole(c);
+}
+
+# a block line-clamp takes or cuts whole: a formatting context of its
+# own, or one whose size its content does not give (contain: size;
+# line-clamp-auto-046, -047)
+clampwhole(c: ref Box): int
+{
+	return isbfc(c) || c.st.contain & Style->CTsize;
 }
 
 # line-clamp: auto's clamp points are after blocks as well as lines: a
@@ -13499,7 +13526,7 @@ clampblocks := 0;
 # c is such a block, kept or cut whole
 clampunit(c: ref Box): int
 {
-	return clampblocks && !isabs(c) && !c.inl && c.st.float == Style->Fnone && isbfc(c);
+	return clampblocks && !isabs(c) && !c.inl && c.st.float == Style->Fnone && clampwhole(c);
 }
 
 # the lines in b's formatting context

@@ -844,6 +844,70 @@ hangsep(t: string): int
 	return len t == 1 && hangsp(t[0]);
 }
 
+# whether other space separators hang at a line's end under st: not
+# where they are preserved and the text does not wrap (pre), nor under
+# break-spaces (trailing-other-space-separators-001's reference)
+hangable(st: ref St): int
+{
+	return st.whitespace != Style->Wbreakspaces && st.whitespace != Style->Wpre;
+}
+
+# glue at the end of a word (the figure space, the narrow no-break
+# space): not a break opportunity, but at a line's end it hangs as
+# the other space separators do (Text 3 ง4.1.3;
+# trailing-other-space-separators-001)
+isglue(c: int): int
+{
+	return c == 16r2007 || c == 16r202F;
+}
+
+allglue(t: string): int
+{
+	for(i := 0; i < len t; i++)
+		if(!isglue(t[i]))
+			return 0;
+	return len t > 0;
+}
+
+# the width of the glue that ends the word at il's head when the word
+# ends its line: nothing but spaces, edges and more glue before a
+# forced break or the end
+gluetail(il: list of ref Item): real
+{
+	it := hd il;
+	n := len it.text;
+	if(n == 0 || !isglue(it.text[n-1]) || !hangable(it.box.st))
+		return 0.0;
+	for(nl := tl il; nl != nil; nl = tl nl) {
+		x := hd nl;
+		case x.kind {
+		Iopen or Iclose or Ifloat or Iabs =>
+			;
+		Ispace =>
+			if(x.text != " " && !hangsep(x.text))
+				return 0.0;
+		Iword =>
+			if(!allglue(x.text))
+				return 0.0;
+		Ibreak =>
+			nl = nil;
+			break;
+		* =>
+			return 0.0;
+		}
+		if(nl == nil)
+			break;
+	}
+	k := n;
+	while(k > 0 && isglue(it.text[k-1]))
+		k--;
+	if(k == 0)
+		return it.w;
+	if(it.face == nil)
+		return 0.0;
+	return it.w - partwidth(it, 0, k);
+}
+
 # a space separator (General_Category Zs) other than the ASCII space
 isspacesep(c: int): int
 {
@@ -9992,11 +10056,19 @@ inlineintrinsic(b: ref Box): (int, int)
 				word = edge + w;	# with the padding of a link it starts
 			edge = 0.0;
 			shy = 0;
+			hw := gluetail(l);	# hangs at the line's end
+			if(hw > w)
+				hw = w;
+			word -= hw;	# (nor in the min-content size)
 			if(word - it.tls > mn)
 				mn = word - it.tls;
-			line += sp + w;
+			if(hw >= w && content) {
+				sp += w;
+				continue;
+			}
+			line += sp + w - hw;
 			trail = it.tls;
-			sp = 0.0;
+			sp = hw;
 			content = 1;
 			prevw = it;
 		Ispace =>
@@ -10012,7 +10084,7 @@ inlineintrinsic(b: ref Box): (int, int)
 				word = 0.0;
 				edge = 0.0;
 			}
-			if(it.text == " " && collapsible(it.box.st) || hangsep(it.text) && it.box.st.whitespace != Style->Wbreakspaces) {
+			if(it.text == " " && collapsible(it.box.st) || hangsep(it.text) && hangable(it.box.st)) {
 				if(content)
 					sp += it.w;	# at the end it hangs
 			} else {
@@ -11478,7 +11550,8 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 				ln.content = 1;
 				continue;
 			}
-			if(it.hang != 2 && ln.content && ln.x + segwidth(il) > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it)) {
+			gt := gluetail(il);	# a no-break space that ends the line hangs
+			if(it.hang != 2 && ln.content && gt < it.w && ln.x + segwidth(il) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it)) {
 				hyphenate(ln);
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
@@ -12611,7 +12684,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			continue;
 		}
 		if(f.kind == Ftext && isblankrun(f.text) && f.box.st.whitespace == Style->Wprewrap && !forced ||
-		   f.kind == Ftext && hangsep(f.text) && f.box.st.whitespace != Style->Wbreakspaces ||
+		   f.kind == Ftext && hangsep(f.text) && hangable(f.box.st) ||
 		   f.kind == Ftext && f.text == " " && collapsible(f.box.st)) {
 			# so does an ideographic space (Text 3 ยง4.1.3, other space
 			# separators), and a space among them, which is not at

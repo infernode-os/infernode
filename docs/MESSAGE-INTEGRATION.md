@@ -114,7 +114,10 @@ schedule, read an HTML body — it uses the domain's own filesystem:
   in `/mnt/msg/draft`, sent when the user approves it.
 - **calendar depth:** `calendar9p` → `/mnt/cal` (local `.ics` stores read with
   `lib/ics`; CalDAV later behind the same files). The root's `today` and
-  `upcoming` are what an agent reads: the `calendar` tool is given them alone.
+  `upcoming` are what an agent reads, and `draft` is where it proposes an
+  event: the `calendar` tool is given those three alone. A proposal waits in
+  `pending` until a trusted controller writes `approve <id>` or `deny <id>`,
+  as msg9p's replies do; `pending`, `approve` and `deny` are never granted.
   `alerts` is a reminder stream read by the generic `ninepsrc`
   (`/mnt/cal` bound at `/n/cal`, as ninepsrc reads only under `/n`, then
   `register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/n/cal

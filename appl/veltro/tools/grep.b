@@ -150,8 +150,9 @@ exec(args: string): string
 			'r' =>	rflag = 1;
 			'l' =>	lflag = 1;
 			'i' =>	iflag = 1;
+			'n' =>	;	# line numbers are always given
 			* =>
-				return "error: unknown flag -" + string flag[j];
+				return "error: unknown flag -" + flag[j:j+1];
 			}
 		}
 	}

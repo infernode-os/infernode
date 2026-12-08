@@ -358,6 +358,13 @@ testGrep(t: ref T)
 	put(dir + "/plain.txt", "nothing here\n");
 	r = grep->exec("needle " + dir + "/plain.txt");
 	t.assertseq(r, "no matches found", "a file without the pattern has no matches");
+	# -n, which every other grep has, was "unknown flag -110": the
+	# letter's number.  Lines are numbered anyway, so it is taken.
+	put(dir + "/n.txt", "a needle\n");
+	r = grep->exec("-n needle " + dir + "/n.txt");
+	t.assert(!iserror(r) && contains(r, "needle"), "-n is taken: " + r);
+	r = grep->exec("-z needle " + dir + "/n.txt");
+	t.assert(iserror(r) && contains(r, "unknown flag -z"), "an unknown flag is named by its letter: " + r);
 
 	# three files of 150 matching lines: 200 are reported, and said to be
 	body := "";

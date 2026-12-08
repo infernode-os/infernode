@@ -12861,10 +12861,46 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	clampcut = 0;
 	h0 := layinline1(l, b, cw, ch, fc, ox, oy);
 	if(clampcut) {
-		# not balanced when clamped: the lines kept are as they fall,
-		# the last ending in its ellipsis (text-wrap-balance-005)
-		balancing = 0;
+		# clamped by count: the lines kept are balanced, the ellipsis
+		# counted in the last: the narrowest width that keeps the
+		# same text (text-wrap-balance-line-clamp-002, -003); where
+		# none is narrower they are as they fall (text-wrap-balance-005)
 		balancecount = nil;
+		if(clampof(b) > 0) {
+			sig := keptsig(b);
+			lo := 0;
+			hi := cw;
+			cuts := array[Maxgroups] of {* => 0};
+			clampbal = 1;
+			while(hi - lo > 1) {
+				mid := (lo + hi)/2;
+				for(g := 0; g < len cuts; g++)
+					cuts[g] = mid;
+				balancecuts = cuts;
+				balancegroup = 0;
+				(fc.left, fc.right) = (fleft, fright);
+				l.pending = pending;
+				inlinestart = s0;
+				clampcut = 0;
+				layinline1(l, b, cw, ch, fc, ox, oy);
+				if(clampcut && keptsig(b) == sig)
+					lo = mid;
+				else
+					hi = mid;
+			}
+			for(g := 0; g < len cuts; g++)
+				cuts[g] = lo;
+			balancecuts = cuts;
+			balancegroup = 0;
+			(fc.left, fc.right) = (fleft, fright);
+			l.pending = pending;
+			inlinestart = s0;
+			clampcut = 0;
+			h0 = layinline1(l, b, cw, ch, fc, ox, oy);
+			clampbal = 0;
+			balancecuts = nil;
+		}
+		balancing = 0;
 		return h0;
 	}
 	want := balancecount;
@@ -12904,6 +12940,26 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	balancing = 0;
 	balancecuts = nil;
 	return h;
+}
+
+clampbal := 0;	# balancing a clamped block's lines: the ellipsis too goes within the cut
+
+# how much text b's lines hold, ellipses aside: whether two layouts of
+# a clamped block keep the same
+keptsig(b: ref Box): int
+{
+	n := 0;
+	for(i := 0; i < len b.lines; i++) {
+		fr := b.lines[i].frags;
+		for(j := 0; j < len fr; j++)
+			if(fr[j].kind == Ftext && fr[j].text != b.st.bellipsis) {
+				t := fr[j].text;
+				for(k := 0; k < len t; k++)
+					if(!iswhite(t[k]))
+						n++;	# (blanks come and go where lines break)
+			}
+	}
+	return n;
 }
 
 # the width a line may fill before it breaks: less the balancing cut
@@ -14685,6 +14741,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	}
 	base := ir(above);
 	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail);
+	if(clampbal)
+		line.right = b.bl + b.pl + int cutavail(ln);
 	if(first)
 		line.fl = firstlinest(b);
 	for(i = 0; i < len frags; i++) {

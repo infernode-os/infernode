@@ -435,7 +435,29 @@ build(d: ref Doc, c: ref Computed): ref Box
 	}
 	setparents(hd l, 0);
 	(hd l).doc = d;
+	bodyoverflow(hd l);
 	return hd l;
+}
+
+# The body's overflow, when the root's is visible, is the viewport's
+# (Overflow 3 §3.4): the body itself is then visible, a box like any
+# other, no formatting context of its own (its margins collapse with
+# its children's)
+bodyoverflow(r: ref Box)
+{
+	if(!istag(r, Dom->Thtml) || r.st.overflowx != Style->Ovisible || r.st.overflowy != Style->Ovisible)
+		return;
+	for(i := 0; i < len r.kids; i++) {
+		b := r.kids[i];
+		if(!istag(b, Dom->Tbody))
+			continue;
+		if(b.st.overflowx != Style->Ovisible || b.st.overflowy != Style->Ovisible) {
+			st := ref *b.st;
+			(st.overflowx, st.overflowy) = (Style->Ovisible, Style->Ovisible);
+			b.st = st;
+		}
+		return;
+	}
 }
 
 # fcb: an ancestor is the containing block of fixed boxes (a transform,
@@ -11541,7 +11563,7 @@ commonbox(a, b: ref Box): ref Box
 
 wstpass(items: list of ref Item)
 {
-	prev: ref Item;	# content before it on the line
+	prev: ref Item;	# content before it on the line (past those left alone)
 	for(l := items; l != nil; l = tl l) {
 		it := hd l;
 		case it.kind {
@@ -11551,27 +11573,46 @@ wstpass(items: list of ref Item)
 			prev = nil;
 			continue;
 		}
-		if(it.kind == Ispace && it.text == "" && it.box.st.wst != 0 && prev != nil) {
+		if(it.kind == Ispace && it.text == "" && it.box.st.wst != 0) {
+			# where spaces collapse, a space beside it, or one it has
+			# become, takes its place (word-space-transform-007); where
+			# they are kept, each is one (-008)
+			coll := it.box.st.wst == 1 && collapsible(it.box.st);	# (an ideographic space does not collapse)
 			after := 0;
 			done := 0;
+			nsp: ref Item;	# the space after it
 			for(m := tl l; m != nil && !done; m = tl m)
 				case (hd m).kind {
 				Iopen or Iclose or Ifloat or Iabs =>
 					;
 				Ibreak =>
 					done = 1;
+				Ispace =>
+					if((hd m).text != "") {
+						after = !coll;
+						nsp = hd m;
+						done = 1;
+					}
 				* =>
 					after = 1;
 					done = 1;
 				}
-			if(after) {
-				if(it.box.st.wst == 1) {
-					it.text = " ";
-					it.w = it.face.space + it.box.st.wordspacing;
-				} else {
-					it.text = "　";
-					it.w = it.face.width("　");
+			if(prev == nil || coll && prev.kind == Ispace && prev.text != "") {
+				# a space on both sides: they are one, with it
+				if(coll && prev != nil && nsp != nil && collapsible(nsp.box.st)) {
+					nsp.text = "";
+					nsp.w = 0.0;
 				}
+				after = 0;
+			}
+			if(!after)
+				continue;
+			if(it.box.st.wst == 1 && !(it.box.st.transform & Style->TTfull)) {	# (full-width makes it an ideographic one, -009)
+				it.text = " ";
+				it.w = it.face.space + it.box.st.wordspacing;
+			} else {
+				it.text = "　";
+				it.w = it.face.width("　");
 			}
 		}
 		prev = it;

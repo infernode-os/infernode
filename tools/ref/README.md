@@ -26,7 +26,9 @@ fails when a test that passed there no longer does, unless
 a ratchet: a commit that makes more pass moves the baseline up with
 `wptgate.py --update baseline results.txt`, and a commit that loses one
 either fixes it or says in `baseline/open-regressions.txt` why the test
-was wrong to pass.  `.github/workflows/wpt.yml` runs it on every pull
+was wrong to pass.  Failures looked into and left, with their causes,
+are in `baseline/known-failures.txt`: read it before choosing what to
+work on next.  `.github/workflows/wpt.yml` runs it on every pull
 request that touches the engine, and nightly; a failure keeps the run's
 `index.html` and pictures as an artifact.  Moving the pin is a change of
 its own: a new commit's results, compared with the old by `wptcmp.py`,

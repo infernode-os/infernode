@@ -351,7 +351,10 @@ def main():
                         continue
                     pn = 'png/%d-%d.png' % (k, j)
                     from PIL import Image
-                    Image.fromarray(im).resize((400, 300)).save(os.path.join(out, pn), optimize=True)
+                    pic = Image.fromarray(im)
+                    if not os.environ.get('WPTFULL'):	# (WPTFULL=1: at full size, to count pixels)
+                        pic = pic.resize((400, 300))
+                    pic.save(os.path.join(out, pn), optimize=True)
                     names.append(pn)
                 fails.append((t, refs, rel, detail, names))
         shutil.rmtree(os.path.join(out, 'img'), ignore_errors=True)

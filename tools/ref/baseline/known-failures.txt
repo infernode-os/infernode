@@ -1,0 +1,18 @@
+# Tests that fail and have been looked into, with what was found: read
+# before choosing the next failures to work on, so that the same ground
+# is not gone over again.  Unlike open-regressions.txt, these never
+# passed.  A line goes when its test passes (wptgate.py --update says
+# which), or when what it says is no longer so.
+#
+# FAIL <test>	<cause; "font" where only a font the tree lacks would pass it>
+#
+FAIL css/CSS2/bidi-text/bidi-001.xht	a 66-pixel remainder: the reordered runs' advances rounded a pixel apart from the reference's, after the span splitting of splitspans; not a reordering error
+FAIL css/CSS2/bidi-text/bidi-002.xht	as bidi-001
+FAIL css/CSS2/bidi-text/bidi-007b.xht	floats with letter-spacing in bidi text, 2560 pixels; not yet examined beyond that
+FAIL css/CSS2/bidi-text/bidi-008b.xht	as bidi-007b
+FAIL css/CSS2/bidi-text/bidi-010b.xht	as bidi-007b
+FAIL css/css-color/hsla-clamp-negative-saturation.html	one colour level off: alpha blending rounds the other way from the reference's
+FAIL css/css-text/word-space-transform/word-space-transform-003.html	font: wants full-width CJK fallback glyphs, which the tree's fonts do not have (narrow fallback)
+FAIL css/css-text/word-space-transform/word-space-transform-013.html	as word-space-transform-003
+FAIL css/css-overflow/text-overflow-string-*	font, as a group: the string ellipses' characters (emoji and CJK) or WOFF web fonts the tree cannot draw; looked at as a group, not one by one
+FAIL css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-*	as text-overflow-string-*

@@ -2191,6 +2191,9 @@ laygen := 0;	# which lay() this is: stamps the intrinsic-width cache
 # boxes positioned against it find it.  The container lays the item
 # out with its height imposed; specheight hands it over.
 imposed: ref Box;
+# visibility: collapse: the struts of collapsed flex items, from the
+# first layout of their container (Flexbox §4.4, §9.4 step 15)
+fstrut: list of (ref Box, int);
 imposedh: int;
 
 specheight(b: ref Box, cbh: int): int
@@ -2414,7 +2417,10 @@ number(b: ref Box, n: int): int
 
 ir(x: real): int
 {
-	return int x;	# rounds
+	n := int x;	# rounds, halves away from zero
+	if(x < 0.0 && real n - x == -0.5)
+		n++;	# a browser's are up, -2.5 to -2 (pixel snapping: flexbox-justify-content-horiz-003)
+	return n;
 }
 
 # A percentage width, truncated: browsers keep the fraction (to 1/64
@@ -2433,6 +2439,18 @@ floorres(v: Len, basis: int): int
 res(v: Len, basis: int): int
 {
 	return ir(v.resolve(real basis));
+}
+
+# the fraction margin m, of length v, was rounded by: none when it is
+# not that length's (auto, or set by the layout)
+mfrac(v: Len, m: int, basis: int): real
+{
+	if(v.kind == Style->Lauto)
+		return 0.0;
+	r := v.resolve(real basis);
+	if(ir(r) != m)
+		return 0.0;
+	return r - real m;
 }
 
 # used padding, borders and margins (auto margins as 0, for now)
@@ -3405,6 +3423,15 @@ orderof(k: ref Box): int
 	return k.st.order;
 }
 
+# a collapsed flex item's strut, or -1
+strutof(k: ref Box): int
+{
+	for(s := fstrut; s != nil; s = tl s)
+		if((hd s).t0 == k)
+			return (hd s).t1;
+	return -1;
+}
+
 layflex(l: ref L, b: ref Box, cbw, cbh: int)
 {
 	st := b.st;
@@ -3457,10 +3484,19 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 	# items, in order-modified document order
 	items: list of ref Fi;
 	n := 0;
-	for(i := 0; i < len b.kids; i++) {
+	collapsed := 0;	# items with visibility: collapse
+	again := 0;	# laid out again, the collapsed items struts
+	for(i := 0; i < len b.kids; i++)
+		if(!isabs(b.kids[i]) && b.kids[i].st.visibility == Style->Vcollapse) {
+			collapsed++;
+			if(strutof(b.kids[i]) >= 0)
+				again = 1;
+		}
+	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k)) {
-			pend(l, ref Abs(k, cbof(l, k), b, b.bl + b.pl, b.bt + b.pt, nil, 0, nil, icbof(k), 2 - row, 0));
+			if(!again)
+				pend(l, ref Abs(k, cbof(l, k), b, b.bl + b.pl, b.bt + b.pt, nil, 0, nil, icbof(k), 2 - row, 0));
 			continue;
 		}
 		items = ref Fi(k, 0.0, 0.0, 0.0, 0.0, -1.0, 0, 0, 0, 0) :: items;
@@ -3579,6 +3615,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		if(mnv.kind == Style->Lauto && fi.maxm >= 0.0 && fi.minm > fi.maxm)
 			fi.minm = fi.maxm;	# the automatic minimum is clamped by a definite maximum (§4.5; auto-margins-002)
 		fi.hyp = clampr(fi.base, fi.minm, fi.maxm);
+		if(again && ks.visibility == Style->Vcollapse) {
+			# a strut: no main size, no margins (§4.4)
+			(fi.base, fi.hyp, fi.minm, fi.maxm) = (0.0, 0.0, 0.0, 0.0);
+			fi.mm = 0;
+			(k.ml, k.mr, k.mt, k.mb) = (0, 0, 0, 0);
+		}
 	}
 
 	# flex lines (§9.3)
@@ -3712,6 +3754,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				k.h = m;
 				fi.cross = k.w + k.ml + k.mr;
 			}
+			if(again && (sv := strutof(k)) >= 0)
+				fi.cross = sv;
 			if(fi.cross > cross)
 				cross = fi.cross;
 		}
@@ -3777,6 +3821,21 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		if(between < 0.0)
 			between = 0.0;
 	}
+	if(collapsed && !again) {
+		# each collapsed item leaves its line's cross size as a strut,
+		# and the container is laid out again (§9.4 step 15)
+		for(i = 0; i < len la; i++)
+			for(j := 0; j < len la[i].items; j++)
+				if((k := la[i].items[j].box).st.visibility == Style->Vcollapse)
+					fstrut = (k, la[i].cross) :: fstrut;
+		layflex(l, b, cbw, cbh);
+		o: list of (ref Box, int);
+		for(; fstrut != nil; fstrut = tl fstrut)
+			if((hd fstrut).t0.parent != b)
+				o = hd fstrut :: o;
+		fstrut = o;
+		return;
+	}
 	rpos := roff;
 	for(i = 0; i < len la; i++) {
 		la[i].pos = int math->floor(rpos + 0.5);
@@ -3827,17 +3886,36 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		gap := gapmain;
 		if(autos > 0 && freem > 0) {
 			# auto margins take the free space
-			per := freem / autos;
+			# in equal shares, each edge where the exact one rounds to
+			# (flexbox-margin-auto-horiz-001: 160px in three, 53 54 53)
+			na := 0;
+			share := array[2] of int;
 			for(j = 0; j < nit; j++) {
 				k := ln.items[j].box;
 				ks := k.st;
+				for(e := 0; e < 2; e++) {
+					auto := 0;
+					if(row && e == 0)
+						auto = ks.ml.kind == Style->Lauto;
+					else if(row)
+						auto = ks.mr.kind == Style->Lauto;
+					else if(e == 0)
+						auto = ks.mt.kind == Style->Lauto;
+					else
+						auto = ks.mb.kind == Style->Lauto;
+					share[e] = -1;
+					if(auto) {
+						share[e] = ir(real freem * real (na+1) / real autos) - ir(real freem * real na / real autos);
+						na++;
+					}
+				}
 				if(row) {
-					if(ks.ml.kind == Style->Lauto) k.ml = per;
-					if(ks.mr.kind == Style->Lauto) k.mr = per;
+					if(share[0] >= 0) k.ml = share[0];
+					if(share[1] >= 0) k.mr = share[1];
 					ln.items[j].mm = k.ml + k.mr;
 				} else {
-					if(ks.mt.kind == Style->Lauto) k.mt = per;
-					if(ks.mb.kind == Style->Lauto) k.mb = per;
+					if(share[0] >= 0) k.mt = share[0];
+					if(share[1] >= 0) k.mb = share[1];
 					ln.items[j].mm = k.mt + k.mb;
 				}
 			}
@@ -8924,14 +9002,20 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 	}
 	(lx, rx) := band(fc, y, y + nz1(mh), bx0, bx1);
 	r: Rect;
+	dx := 0;
 	if(k.st.float == Style->Fleft) {
 		r = Rect((lx, y), (lx + mw, y + mh));
 		# its text from the float before it, unrounded; the next from
 		# its own edge unrounded
 		k.pfx = bandfrac(fc, y, y + nz1(mh), bx0);
-		if((d := k.pfx + boxfrac(k)) != 0.0)
+		# and its margins' fractions: its border box placed by the
+		# fraction before it and its left margin's, rounded (floats-141)
+		mlf := mfrac(k.st.ml, k.ml, cw);
+		if((d := k.pfx + boxfrac(k) + mlf + mfrac(k.st.mr, k.mr, cw)) != 0.0)
 			fc.fr = (r, d) :: fc.fr;
 		fc.left = r :: fc.left;
+		dx = ir(k.pfx + mlf);
+		k.pfx += mlf - real dx;
 	} else {
 		r = Rect((rx - mw, y), (rx, y + mh));
 		# its unrounded width from the edge, or from the float before it
@@ -8941,7 +9025,7 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 			fc.fr = (r, k.pfx) :: fc.fr;
 		fc.right = r :: fc.right;
 	}
-	k.x = r.min.x - ox + k.ml;
+	k.x = r.min.x - ox + k.ml + dx;
 	k.y = r.min.y - oy + k.mt;
 	relative(k, cw, -1);
 }
@@ -10257,7 +10341,9 @@ inlineintrinsic(b: ref Box): (int, int)
 			(kmn, kmx) := contribution(it.box);
 			if(real kmn > mn)
 				mn = real kmn;
-			line += sp + real kmx + kidfrac(it.box, kmx);	# as it advances the line (boxfrac)
+			# as it advances the line (boxfrac), its margins' fractions too
+			k := it.box;
+			line += sp + real kmx + kidfrac(k, kmx) + mfrac(k.st.ml, k.ml, 0) + mfrac(k.st.mr, k.mr, 0);
 			trail = 0.0;
 			sp = 0.0;
 			word = 0.0;
@@ -11985,9 +12071,14 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 			while(!ln.content && ln.x + real w > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
 				tallband(f, ln, ah);
 			runstart(ln);
-			fr := ref Frag(Fatomic, ir(ln.x) + k.ml, 0, k.w, k.h, 0, k, nil, nil, 0, 0, 0, 0, it.level, 0, 0, ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), 0.0);
+			# its margins' fractions too, as an inline-block's are kept
+			# (flexbox-justify-content-horiz-001-ref: calc(140px / 3))
+			mlf := mfrac(k.st.ml, k.ml, cw);
+			mrf := mfrac(k.st.mr, k.mr, cw);
+			px := ln.x + real k.ml + mlf;	# its border box's left edge, unrounded, rounded once
+			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, 0, 0, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0);
 			ln.frags = fr :: ln.frags;
-			ln.x += real w + boxfrac(k);	# the fraction it was rounded by goes on
+			ln.x += real w + boxfrac(k) + mlf + mrf;	# the fractions it was rounded by go on
 			ln.content = 1;
 		Ifloat =>
 			tx := ln.x;

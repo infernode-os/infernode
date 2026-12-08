@@ -58,16 +58,37 @@ What they show:
 - System prompt and tool definitions were already cached across Claude CLI
   processes (about 12K tokens read a call).
 
+## Through the whole stack
+
+`stackrun.sh PORT MODEL OUT` runs three turns of a real Veltro session
+(`veltro`, resumed with `-r last`, its read, list and write tools, llmsrv
+`-b openai`) against a gateway; `relay.py UPSTREAM PORT LOG` sits in front
+of the gateway and logs each request's messages and the usage it reported.
+
+```sh
+tools/gate-bench/relay.py http://127.0.0.1:11435 21541 stack.jsonl &
+tools/gate-bench/stackrun.sh 21541 haiku stack.log
+```
+
+`runs/stack-claude.jsonl` (sessions kept, effort `low`) and
+`runs/stack-claude-nosess.jsonl` (`CLAUDE_GATE_SESSIONS=0`, the CLI's
+effort): the same task, eight requests each, all three turns answered and
+resumed correctly both ways. With sessions every request after the first read
+the conversation from the cache and wrote only what was new: 880, 312 and 134
+tokens at the starts of the three turns, against 1.3K, 1.9K and 2.2K without,
+growing. Leaving out the first request (a cold cache write of the system
+prompt, which the run without sessions then found warm) the run cost 14.5K
+input-equivalent tokens with sessions and 24K without. A short conversation;
+the gap grows with its length.
+
 ## Open
 
-- Map llmsrv's `reasoning_effort` / thinking budget to the SDK's `effort` in
-  claude-gate, and to `effort` on Codex's `turn/start`.
 - llmclient: send `prompt_cache_key` (the llmsrv session and its compaction
   generation) so the gates find a conversation without fingerprinting it.
-- app-server has no `--ignore-user-config` or `--ignore-rules`: the checked,
-  isolated `CODEX_GATE_CODEX_HOME` is what keeps configuration out. Dynamic
-  tools are experimental (`experimentalApi`): pin the CLI version.
+- codex-gate's app-server mode is off by default: `app-server` has no
+  `--ignore-user-config` or `--ignore-rules` (the checked, isolated
+  `CODEX_GATE_CODEX_HOME` keeps configuration out) and dynamic tools are
+  experimental (`experimentalApi`): pin the CLI version.
 - Both kept-session modes lose their sessions when the gate restarts (the
   next request replays, as before) and keep at most 8 (Claude) or 16 (Codex)
   conversations, closing idle ones after 15 minutes.
-- Neither mode has mock-mode tests yet.

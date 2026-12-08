@@ -24,9 +24,11 @@ claude CLI ── subscription login / CLAUDE_CODE_OAUTH_TOKEN ──▶ Anthrop
 the trust boundary; remote consumers go through llmsrv's authenticated 9P
 export, never by exposing this port). Each incoming chat-completions request
 becomes a Claude Agent SDK query, which drives the host's `claude` CLI under
-the host's own login. The daemon is stateless between conversations except
-for **held turns** — tool-calling turns kept alive while InferNode executes
-the tools (see below).
+the host's own login. Between requests it keeps two things: **held turns**,
+tool-calling turns kept alive while InferNode executes the tools, and
+**kept sessions**, the CLI session of each recent conversation, so that the
+next request of a conversation is sent only its new messages (see
+[Kept sessions and the prompt cache](#kept-sessions-and-the-prompt-cache)).
 
 Its sibling [codex-gate](CODEX-GATE.md) does the same for OpenAI models
 over the ChatGPT Codex CLI, on port 11436.
@@ -61,14 +63,15 @@ All endpoints bind `127.0.0.1` only.
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/v1/chat/completions` | POST | OpenAI chat completions. Accepts `messages`, `tools` (OpenAI function format), `model`, `stream`. Returns `choices[0].message.content` / `.tool_calls` (`arguments` is a JSON string), `finish_reason` `stop`/`tool_calls`, `usage.total_tokens`. `stream:true` yields single-chunk SSE ending in `data: [DONE]`. |
+| `/v1/chat/completions` | POST | OpenAI chat completions. Accepts `messages`, `tools` (OpenAI function format), `model`, `stream`, `reasoning_effort`. Returns `choices[0].message.content` / `.tool_calls` (`arguments` is a JSON string), `finish_reason` `stop`/`tool_calls`, and `usage` (below). `stream:true` yields single-chunk SSE ending in `data: [DONE]`. |
 | `/v1/models` | GET | Advertised model aliases (`sonnet`, `opus`, `haiku`) — what llmsrv's `/mnt/llm/models` and the Settings picker show. Full `claude-*` ids are also accepted on requests. |
 | `/health` | GET | Liveness + gauges. |
 
 `/health` response:
 
 ```json
-{"status": "ok", "backend": "claude-agent-sdk", "held_turns": 0}
+{"status": "ok", "backend": "claude-agent-sdk", "held_turns": 0,
+ "sessions": true, "conversations": 2, "effort": "low"}
 ```
 
 - `status` — always `"ok"` if the daemon is serving.
@@ -78,6 +81,62 @@ All endpoints bind `127.0.0.1` only.
   results. Nonzero while an agent is mid-tool-loop is normal; a value that
   never drains suggests an orphaned turn (self-reaped after
   `CLAUDE_GATE_HOLD_TIMEOUT`, default 30 min).
+- `sessions` — whether conversations are kept (`CLAUDE_GATE_SESSIONS`);
+  `conversations` — how many are kept now.
+- `effort` — the effort used when a request names none (`cli`: the CLI's own).
+
+`usage` counts every API call the CLI made for the request: `prompt_tokens`
+is the context of the last call, `completion_tokens` all output (thinking
+included), `prompt_tokens_details.cached_tokens` the tokens read from the
+prompt cache, and `gate` the breakdown as Anthropic bills it:
+`{api_calls, input_tokens, cache_read_input_tokens,
+cache_creation_input_tokens, output_tokens}` (uncached input, cache reads at
+0.1× the input price, cache writes at 2× for the CLI's hour-long entries).
+`tools/gate-bench/` replays an agent conversation and totals these.
+
+## Kept sessions and the prompt cache
+
+llmsrv sends the whole conversation with every request, as the OpenAI API
+expects. Anthropic's prompt cache can serve a repeated prefix at a tenth of
+the price, but only if each request's prompt begins with the last one's. A
+CLI session started afresh for each request, with the history replayed as a
+block of text, does not: the history was written to the cache again at every
+user turn, at twice the input price, and never read back.
+
+So the gate keeps the CLI session (a `ClaudeSDKClient`) of each conversation
+it has answered. A request **continues** a kept conversation when its
+messages are exactly the ones that conversation was last given (compared by
+hash, the system prompt, model, tools and effort included), then the answer
+the gate gave, then only new user messages. Those new messages are all the
+CLI is sent; the history it already holds is read from the cache. Anything
+else (an edited or compacted history, a regenerated answer, other tools)
+starts a new session with the history replayed, as before; nothing is ever
+answered from the wrong conversation. The tool loop within a turn is held as
+it always was.
+
+Measured with `tools/gate-bench` (ten turns of three tool calls, haiku), the
+write at each turn's start grew with the conversation (0.6K to 21.6K tokens)
+without sessions and stayed at 5-8K with them: turn starts 35% cheaper over
+ten turns, a CLI process start (~0.6 s) saved each turn, and the saving grows
+with the conversation. Through the whole Veltro stack (`veltro`, llmsrv,
+three resumed turns) each request after the first read the conversation from
+the cache and wrote only what was new (100-900 tokens).
+
+`CLAUDE_GATE_SESSIONS=0` turns this off. At most `CLAUDE_GATE_SESSION_MAX`
+(8) conversations are kept; one idle for `CLAUDE_GATE_SESSION_IDLE` seconds
+(900) is closed. A gate restart loses them: the next request replays.
+
+## Reasoning effort
+
+The CLI thinks before it answers by default, and on agent turns that was most
+of the output billed: answers of a kilobyte took 2.5-12K output tokens. A
+request's `reasoning_effort` (`low`, `medium`, `high`, `xhigh`, `max`) is
+passed to the CLI as its effort. llmsrv sends one when its `thinking` is set
+(`echo high > /mnt/llm/N/reasoning`); with none in the request the gate uses
+`CLAUDE_GATE_EFFORT`, default `low`, which cut four agent turns from 89 s to
+28 s and their final answers to a third of the tokens. `CLAUDE_GATE_EFFORT=cli`
+leaves the CLI's own default. (Setting thinking off in the SDK had no effect;
+effort does.)
 
 ## Lifecycle & startup
 
@@ -110,8 +169,10 @@ Config (env, read at start): `CLAUDE_GATE_HOST` / `CLAUDE_GATE_PORT`
 (default `127.0.0.1:11435`; a non-loopback host is refused at start, since the
 gate has no authentication, unless `CLAUDE_GATE_ALLOW_REMOTE=1`, which logs a
 warning), `CLAUDE_GATE_MODEL` (default `sonnet`),
-`CLAUDE_GATE_HOLD_TIMEOUT` (seconds, default 1800), `CLAUDE_GATE_MOCK`,
-`CLAUDE_GATE_DEBUG`.
+`CLAUDE_GATE_HOLD_TIMEOUT` (seconds, default 1800), `CLAUDE_GATE_SESSIONS`
+(default `1`), `CLAUDE_GATE_SESSION_MAX` (8), `CLAUDE_GATE_SESSION_IDLE`
+(seconds, 900), `CLAUDE_GATE_EFFORT` (default `low`; `cli` for the CLI's
+own), `CLAUDE_GATE_MOCK`, `CLAUDE_GATE_DEBUG`.
 
 ## Setup (pointing InferNode at it)
 
@@ -160,11 +221,11 @@ serve script unsets it, and the gate refuses to start if it leaks through
 
 ## Limitations / notes
 
-- **Per-turn transcript replay.** llmsrv owns conversation history and sends
-  it in full each call; the gate replays prior turns as text into a fresh
-  SDK query (the within-turn tool loop stays live — no replay there).
-  Cross-call CLI session reuse (`--resume` + prefix hashing) is a possible
-  future optimization, not correctness-relevant.
+- **Replay when a conversation is not kept.** A conversation the gate has
+  not kept (the first request, a changed history, after a restart or with
+  `CLAUDE_GATE_SESSIONS=0`) is replayed as text into a new session. A kept
+  session is the CLI's view of the conversation: compaction in llmsrv
+  changes the history, so the request after it starts a new session.
 - **`temperature`/`max_tokens` are accepted and ignored** — current Anthropic
   models don't take sampling params, and the CLI owns generation limits.
 - The gate strips the SDK's `mcp__nerva__` prefix from tool names so the
@@ -180,7 +241,8 @@ serve script unsets it, and the gate refuses to start if it leaks through
 ## Tests
 
 ```sh
-./tests/host/claude_gate_test.sh    # mock-mode: OpenAI surface + tool bridge
+./tests/host/claude_gate_test.sh    # mock-mode: OpenAI surface, tool bridge,
+                                    # kept sessions, effort
 ./tests/host/llmctl_test.sh         # llmctl incl. set claude / backend=cli
 ```
 

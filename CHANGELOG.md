@@ -46,6 +46,28 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
+- **The CLI gateways keep conversations, so the prompt cache serves them.**
+  claude-gate replayed each conversation into a new CLI session as one
+  block of text, so the history was written to Anthropic's prompt cache
+  again at every user turn, at twice the input price, and never read back.
+  It now keeps the CLI session of each conversation it has answered and
+  sends a request that continues one only its new messages; anything else
+  (an edited or compacted history, other tools) starts afresh as before.
+  Over ten agent turns the writes at turn start stayed at 5-8K tokens where
+  they grew to 21.6K, and through the whole Veltro stack each request after
+  the first wrote only what was new. `CLAUDE_GATE_SESSIONS=0` turns it off.
+  codex-gate gains an app-server mode (`CODEX_GATE_APPSERVER=1`, not yet the
+  default): a `codex app-server` thread per conversation with the caller's
+  tools as dynamic tools, where `codex exec` per request left 91% of input
+  uncached; measured, 94% is read from the cache. See `docs/CLAUDE-GATE.md`,
+  `docs/CODEX-GATE.md` and `tools/gate-bench/`, which replays an agent
+  conversation against a gateway and totals what it cost.
+- **The gateways take the request's reasoning effort.** llmsrv's
+  `reasoning_effort` reaches the CLI (claude-gate's effort, Codex's turn
+  effort or `model_reasoning_effort`); with none, claude-gate uses `low`
+  (`CLAUDE_GATE_EFFORT`), which cut four agent turns from 89 s to 28 s,
+  and codex-gate the CLI's own (`CODEX_GATE_EFFORT`). Both gates now report
+  cached tokens and a per-request breakdown in `usage`.
 - **9front's graphical programs through `rcpu`.** Run one and it draws in
   a window here, as from a rio window on 9front; there is no flag, and a
   command that draws nothing gets no window. `rcpu -h host -c rio` gives a

@@ -69,13 +69,60 @@ durable across a gateway restart; the caller must retry it.
 A reply that isn't the agreed JSON object is treated as plain content rather
 than an error — degraded, never fatal.
 
+## App-server mode (`CODEX_GATE_APPSERVER=1`)
+
+Replayed into a new `codex exec` each request, a conversation is almost never
+served from OpenAI's prompt cache: measured with `tools/gate-bench`, one
+request in ten had a cache hit and 91% of 262K input tokens were uncached,
+and each tool step started a CLI and sent the whole transcript again.
+
+With `CODEX_GATE_APPSERVER=1` the gate runs one `codex app-server` and speaks
+its JSON-RPC instead. Each conversation is an ephemeral thread (in memory, no
+session files) started with the caller's system prompt as its base
+instructions and the caller's tools as **dynamic tools**, which Codex calls
+by asking the gate (`item/tool/call`). That request is answered when llmsrv
+sends the tool's result on its next HTTP request, so a tool loop stays in
+one thread, as claude-gate holds its turns; no prompt-level JSON protocol is
+needed. A request that continues a conversation (the messages its thread was
+last given, the answer, then only user messages; compared by hash with the
+model, system prompt and tools) is sent only its new text. Anything else
+starts a new thread with the history replayed.
+
+Measured over five turns of three tool calls: 94% of input read from the
+cache, uncached input down 91% (240K to 22K tokens), wall time down a third.
+The model there makes tool calls one at a time more often, so there are more
+requests, each small.
+
+A turn is held to `CODEX_GATE_TIMEOUT`. A turn past it, one whose HTTP caller
+hangs up, and a held tool turn the caller does not come back to within
+`CODEX_GATE_THREAD_IDLE` seconds (900) are interrupted (`turn/interrupt`),
+their outstanding tool calls refused and their threads closed. At most
+`CODEX_GATE_THREAD_MAX` (16) conversations are kept. An app-server that exits
+fails the turns in flight and is started again by the next request; kept
+threads are lost with it.
+
+Not the default yet. `app-server` has no `--ignore-user-config` or
+`--ignore-rules`: the checked, isolated `CODEX_GATE_CODEX_HOME` is what keeps
+host configuration out, so set it. Dynamic tools are an experimental API
+(`experimentalApi`): pin the CLI version. Codex reports a model call's usage
+after its tool calls are answered, so a request's usage arrives with the
+next request's; totals are right.
+
+## Reasoning effort
+
+A request's `reasoning_effort` (`minimal`, `low`, `medium`, `high`, `xhigh`;
+claude-gate's `max` is taken as `xhigh`) sets the turn's effort: `effort` on
+`turn/start` in app-server mode, `-c model_reasoning_effort=` in exec mode.
+llmsrv sends one when its `thinking` is set. With none in the request,
+`CODEX_GATE_EFFORT`; empty (the default) leaves the CLI's configured effort.
+
 ## HTTP API
 
 All endpoints bind `127.0.0.1` only.
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/v1/chat/completions` | POST | OpenAI chat completions. Accepts `messages`, `tools` (OpenAI function format), `model`, `stream`. Returns `choices[0].message.content` / `.tool_calls` (`arguments` is a JSON string), `finish_reason` `stop`/`tool_calls`, `usage.total_tokens`. `stream:true` sends SSE keepalive comments while Codex reasons, then one result chunk ending in `data: [DONE]`. |
+| `/v1/chat/completions` | POST | OpenAI chat completions. Accepts `messages`, `tools` (OpenAI function format), `model`, `stream`, `reasoning_effort`. Returns `choices[0].message.content` / `.tool_calls` (`arguments` is a JSON string), `finish_reason` `stop`/`tool_calls`, and `usage` with `prompt_tokens_details.cached_tokens` and a `gate` breakdown (`input_tokens` uncached, `cache_read_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `api_calls`). `stream:true` sends SSE keepalive comments while Codex reasons, then one result chunk ending in `data: [DONE]`. |
 | `/v1/models` | GET | Advertised model ids — what llmsrv's `/mnt/llm/models` and the Settings picker show. Set with `CODEX_GATE_MODELS`; whatever a request names is passed straight to `codex -m`, so the list is a convenience, not a whitelist. |
 | `/health` | GET | Liveness + gauges. |
 
@@ -91,8 +138,8 @@ ordinary untrusted assistant output.
 `/health` response:
 
 ```json
-{"status": "ok", "backend": "codex-cli", "held_turns": 0, "stateless": true,
- "session_stateless": true,
+{"status": "ok", "backend": "codex-cli", "held_turns": 0, "conversations": 0,
+ "stateless": true, "session_stateless": true, "mode": "exec", "effort": "cli",
  "hardened": true, "codex_version": "codex-cli 0.149.0",
  "sandbox": "read-only", "exec_flags": ["--sandbox", "read-only", "..."],
  "disabled_features": ["plugins", "..."], "features_sha256": "…",
@@ -105,11 +152,14 @@ ordinary untrusted assistant output.
   override bypasses this subscription check.
 - `backend` — `"codex-cli"` normally; `"mock"` when started with
   `CODEX_GATE_MOCK=1` (deterministic test backend, no CLI, no billing).
-- `held_turns` — always 0 here (see above); present so monitoring can treat
-  both gates alike.
+- `held_turns` — 0 in exec mode (see above); in app-server mode the turns
+  waiting for their tool results. `conversations` — threads kept.
+- `mode` — `exec`, `app-server` or `mock`; `effort` — the effort used when a
+  request names none (`cli`: the CLI's own).
 - `turn_timeout_seconds` / `idle_timeout_seconds` — the total and no-output
   deadlines applied to each Codex process.
-- `stateless` / `session_stateless` — the HTTP and CLI session contract only.
+- `stateless` / `session_stateless` — the HTTP and CLI session contract only:
+  true in exec mode, false in app-server mode.
   They make no claim that the isolated Codex home remains empty.
 - `hardened`, `codex_version`, `exec_flags`, `disabled_features`,
   `features_sha256`, `adapter_instructions_sha256` — the pinned CLI surface
@@ -164,6 +214,10 @@ Config (env, read at start):
 | `CODEX_GATE_HARDEN` | `1` | pin the CLI feature surface (see below); `0` disables the pinning but never the adapter's own `--disable shell_tool` |
 | `CODEX_GATE_DISABLE_FEATURES` | *(unset)* | comma list replacing the pinned disable set |
 | `CODEX_GATE_HOME_ALLOW` | `auth.json,auth.json.lock,version.json,installation_id` | what the isolated Codex home may contain at startup |
+| `CODEX_GATE_APPSERVER` | *(unset)* | `1` = serve through `codex app-server` (see above) |
+| `CODEX_GATE_THREAD_MAX` | `16` | app-server: conversations kept |
+| `CODEX_GATE_THREAD_IDLE` | `900` | app-server: seconds an idle thread, or a held turn nobody returns to, is kept |
+| `CODEX_GATE_EFFORT` | *(empty)* | effort when a request names none; empty = the CLI's |
 | `CODEX_GATE_MOCK`, `CODEX_GATE_DEBUG` | — | test backend, verbose logs |
 
 ## Pinned CLI surface
@@ -258,11 +312,11 @@ deliberately).
 
 ## Limitations / notes
 
-- **Per-request transcript replay.** llmsrv owns conversation history and
-  sends it in full each call; the gate replays it as text into a fresh
-  `codex exec`. Unlike claude-gate there is no live session even within a
-  tool loop. `codex exec resume` + prefix hashing is a possible future
-  optimization, not correctness-relevant.
+- **Per-request transcript replay in exec mode.** llmsrv owns conversation
+  history and sends it in full each call; exec mode replays it as text into
+  a fresh `codex exec`, with no live session even within a tool loop, and
+  little of it is served from the prompt cache. App-server mode keeps a
+  thread per conversation (above).
 - **`temperature`/`max_tokens` are accepted and ignored** — the CLI owns
   generation limits.
 - **The CLI's native shell is disabled.** The gate enforces
@@ -290,7 +344,9 @@ deliberately).
 
 ```sh
 ./tests/host/codex_gate_test.sh     # mock-mode: OpenAI surface, tool bridge,
-                                    # pinned CLI surface, Codex-home preflight
+                                    # pinned CLI surface, Codex-home preflight,
+                                    # effort, app-server mode against
+                                    # tests/host/codex/fake_appserver.py
 ./tests/host/llmctl_test.sh         # llmctl incl. set codex / backend=codex
 ```
 

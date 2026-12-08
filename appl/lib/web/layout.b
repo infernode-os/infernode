@@ -4919,6 +4919,50 @@ track(t: ref Tok): ref Track
 repsize := 0.0;
 repmin := 0.0;	# and a min-content one
 replanes := 0;	# while lanes count them
+repceil := 0;	# avail is a minimum: the fewest repetitions that reach it
+
+# The content-box minimum of an auto-repeat's axis when its size is not
+# definite: its min-width (min-height), or the other's through the
+# aspect ratio, so that the repetitions are the fewest that fill it
+# (Grid 2 §7.2.3.2; grid-auto-repeat-aspect-ratio-001); -1 for none
+repfloor(b: ref Box, col: int): int
+{
+	m := -1;
+	mw := -1;
+	mh := -1;
+	# lengths alone: an intrinsic minimum is measured through this
+	if(b.st.minwidth.kind == Style->Lpx || b.st.minwidth.kind == Style->Lcalc)
+		mw = specw(b, b.st.minwidth, -1);
+	if(b.st.minheight.kind == Style->Lpx || b.st.minheight.kind == Style->Lcalc)
+		mh = spech(b, b.st.minheight, -1);
+	if(col) {
+		m = mw;
+		if(mh > 0 && (w := ratiow(b, mh)) > m)
+			m = w;
+		if(m >= 0)
+			m -= hextra(b);
+	} else {
+		m = mh;
+		if(mw > 0 && (h := ratioh(b, mw)) > m)
+			m = h;
+		if(m >= 0)
+			m -= vextra(b);
+	}
+	if(m <= 0)
+		return -1;
+	return m;
+}
+
+# tracks at a minimum size, or at avail when it has none
+tracksmin(v: array of ref Tok, avail, gap, floor: int): (array of ref Track, array of list of string)
+{
+	if(floor <= 0)
+		return tracks(v, avail, gap);
+	repceil = 1;
+	(a, n) := tracks(v, floor, gap);
+	repceil = 0;
+	return (a, n);
+}
 
 # A track list, with repeat() expanded (auto-fill/auto-fit against
 # avail) and line names collected: names[i] are the names of line i.
@@ -4934,6 +4978,30 @@ tracks(v: array of ref Tok, avail, gap: int): (array of ref Track, array of list
 	(a, n) := tracks1(v, avail, gap);
 	tavail = outeravail;
 	return (a, n);
+}
+
+# what the tracks of v other than the auto-repeat at v[ri] leave of
+# avail, each with its gap: the repetitions fill the rest (Grid 2
+# §7.2.3.2; grid-positioned-descendant-auto-fill-tracks-002)
+autorepleft(v: array of ref Tok, ri, avail, gap: int): int
+{
+	if(avail <= 0)
+		return avail;
+	x := array[len v - 1] of ref Tok;
+	x[0:] = v[0:ri];
+	x[ri:] = v[ri+1:];
+	(rt, nil) := tracks1(x, -1, gap);
+	for(k := 0; k < len rt; k++) {
+		sz := rt[k].hi;
+		if(sz.kind != Tfixed && sz.kind != Tpct)
+			sz = rt[k].lo;
+		case sz.kind {
+		Tfixed => avail -= int sz.v;
+		Tpct => avail -= int (sz.v * real tavail / 100.0);
+		}
+		avail -= gap;
+	}
+	return avail;
 }
 
 # a track list with an auto-repeat has one, and every other track in it
@@ -5049,11 +5117,18 @@ tracks1(v: array of ref Tok, avail, gap: int): (array of ref Track, array of lis
 						}
 					}
 					per += real (gap * len rt);
+					left := autorepleft(v, i, avail, gap);
 					reps = 1;
-					if(avail > 0 && per > 0.0)
-						reps = int ((real avail + real gap) / per - 0.4999);
+					if(left > 0 && per > 0.0 && repceil) {
+						reps = int ((real left + real gap) / per);
+						if(real reps * per < real left + real gap - 0.01)
+							reps++;
+					} else if(left > 0 && per > 0.0)
+						reps = int ((real left + real gap) / per - 0.4999);
 					if(reps < 1)
 						reps = 1;
+					if(reps * len rt > MAXTRACKS)
+						reps = MAXTRACKS / len rt;
 				}
 				fit := cnt[0].kind == Css->Kident && (cnt[0].s == "auto-fit" || cnt[0].s == "AUTO-FIT");
 				for(k := 0; k < reps; k++) {
@@ -5266,7 +5341,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	if(st.rowgap.kind != Style->Lnormal)
 		rowgap = res(st.rowgap, nz(ch));
 	(cols, colnames) := tracks(st.gridcols, cw, colgap);
-	(rows, rownames) := tracks(st.gridrows, ch, rowgap);
+	rowfloor := -1;
+	if(ch < 0)
+		rowfloor = repfloor(b, 0);
+	(rows, rownames) := tracksmin(st.gridrows, ch, rowgap, rowfloor);
 	# a subgrid's tracks in an axis are its parent's, as the parent
 	# sized them (Grid 2 §9)
 	if(b.subcw != nil)
@@ -5362,7 +5440,8 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		# a percentage row gap in a height its content decides: none
 		# while that is found, then resolved against it, the height
 		# kept (Grid 2 §10.1, Align 3 §8.1; grid-gutters-009)
-		rowgap = res(st.rowgap, gh);
+		# its min-height and max-height applied (grid-gutters-016)
+		rowgap = res(st.rowgap, clamph(b, gh + vextra(b), cbh) - vextra(b));
 	}
 	avh := ch;
 	if(avh < 0)
@@ -5456,7 +5535,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 		x := ax + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
 		if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
-			x = ax + (aw - k.w)/2;
+			x = ax + max(0, (aw - k.w)/2);	# (auto margins are never negative: an item larger than its area is at its start, grid-item-auto-margins-001)
 		if(st.dirrtl && !issubgrid(b, 1) && !islanes(b)) {
 			# the columns run from the right (Grid 2 §7.1): the area
 			# is mirrored, start being its right edge; left and right
@@ -5466,7 +5545,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			if(js == Style->ALleft || js == Style->ALright)
 				x = cw - ax - aw + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
 			if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
-				x = cw - ax - aw + (aw - k.w)/2;
+				x = cw - ax - aw + (aw - k.w) - max(0, (aw - k.w)/2);
 		}
 		# at its area's end: its text from its unrounded width there, as
 		# a right float's
@@ -5480,7 +5559,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		k.pfx = pf - real ir(pf);
 		y := ay + k.mt + crossoff(as, ah, k.h + k.mt + k.mb);
 		if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
-			y = ay + (ah - k.h)/2;
+			y = ay + max(0, (ah - k.h)/2);
 		else if(((pbk, psh) := pshimof(opshims, k)).t0 != 0) {
 			# a subgrid's item in its parent's group
 			if(pbk == 1)
@@ -6241,6 +6320,11 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	ch := -1;
 	if(sh >= 0)
 		ch = clamph(b, sh, cbh) - vextra(b);
+	else if(st.height.kind == Style->Lauto && b.subrh == nil && (rh := ratioh(b, b.w)) >= 0)
+	{
+		sh = clamph(b, rh, cbh);	# from its width through its ratio, as a grid's (column-auto-repeat-003)
+		ch = sh - vextra(b);
+	}
 	colgap := 0;
 	rowgap := 0;
 	if(st.colgap.kind != Style->Lnormal)
@@ -6304,7 +6388,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	}
 	if(first)
 		replanes = 0;	# (none counted: as a grid's)
-	(tr, names) := tracks(tmpl, avail, tgap);
+	tfloor := -1;
+	if(avail < 0)
+		tfloor = repfloor(b, down);
+	(tr, names) := tracksmin(tmpl, avail, tgap, tfloor);
 	repsize = 0.0;
 	repmin = 0.0;
 	replanes = 0;
@@ -6461,7 +6548,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		tr = again;
 	}
 	if(!down && ch < 0 && b.subrh == nil && st.rowgap.kind != Style->Lnormal && res(st.rowgap, 0) != res(st.rowgap, 1000))
-		tgap = res(st.rowgap, tsum0);	# a percentage row gap, as a grid's (row-percentage-gap-001)
+		tgap = res(st.rowgap, clamph(b, tsum0 + vextra(b), cbh) - vextra(b));	# a percentage row gap, as a grid's (row-percentage-gap-001, -002)
 	# tracks in their physical order
 	ptr := tr;
 	if(trackrev) {
@@ -7071,7 +7158,7 @@ lanesintrinsic(b: ref Box): (int, int)
 		rgap := 0;
 		if(st.rowgap.kind != Style->Lnormal)
 			rgap = res(st.rowgap, 0);
-		(rows, names) := tracks(st.gridrows, 0, rgap);
+		(rows, names) := tracksmin(st.gridrows, 0, rgap, repfloor(b, 0));
 		if(issubgrid(b, 0)) {
 			# a subgrid's lanes are the rows it spans in its parent
 			if(b.subrh != nil)
@@ -7132,7 +7219,7 @@ lanesintrinsic(b: ref Box): (int, int)
 		}
 		return (rng[0], rng[1]);
 	}
-	(cols, names) := tracks(st.gridcols, 0, gap);
+	(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
 	if(len cols == 0)
 		cols = growtracks(cols, 1, st.autocols, 0);
 	n := len cols;
@@ -10689,7 +10776,7 @@ intrinsic1(b: ref Box): (int, int)
 		gap := 0;
 		if(st.colgap.kind != Style->Lnormal)
 			gap = res(st.colgap, 0);
-		(cols, names) := tracks(st.gridcols, 0, gap);
+		(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
 		kcol := array[len b.kids] of {* => -1};	# the column each item starts in
 		if(len cols == 0 && st.autoflow & 1) {
 			# flowing by column with no template: as many implicit

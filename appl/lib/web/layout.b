@@ -13061,7 +13061,15 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 	st := b.st;
 	if(bidi == nil)
 		return (items, 0);
-	need := st.dirrtl || st.unicodebidi == Style->UBplaintext;
+	# a block container's override holds for its inline content
+	# (css-writing-modes 2.4), each paragraph of it
+	ovr := 0;
+	if(st.unicodebidi == Style->UBoverride || st.unicodebidi == Style->UBisolateoverride) {
+		ovr = 16r202D;	# LRO
+		if(st.dirrtl)
+			ovr = 16r202E;	# RLO
+	}
+	need := st.dirrtl || ovr || st.unicodebidi == Style->UBplaintext;
 	for(l := items; l != nil && !need; l = tl l) {
 		it := hd l;
 		case it.kind {
@@ -13120,7 +13128,14 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 		if(pe < n)
 			pe++;	# the separator belongs to its paragraph
 		seg := text[ps:pe];
-		sl := bidi->levels(seg, dir);
+		sl: array of int;
+		if(ovr) {
+			os := array[len seg + 1] of int;
+			os[0] = ovr;
+			os[1:] = seg;
+			sl = bidi->levels(os, dir)[1:];
+		} else
+			sl = bidi->levels(seg, dir);
 		pl := dir;
 		if(pl < 0) {
 			pl = bidi->basedir(seg);

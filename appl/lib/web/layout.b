@@ -11628,6 +11628,71 @@ clampof(b: ref Box): int
 	return 0;
 }
 
+# a block ellipsis (line-clamp's) follows the last place the line
+# could have wrapped before it: what is after that goes, and with no
+# such place, the characters cut to fit it, or all the line's text
+# where it may not wrap (Overflow 4 §4.2, block-ellipsis-001, -013,
+# -043; -044 and -045, tentative, would cut characters there too).
+# kept is the line's fragments last first; x0 the line's start
+wrapback(kept: list of ref Frag, x0: int): (list of ref Frag, int, ref Frag)
+{
+	# the fragments as they are on the line
+	a := array[len kept] of ref Frag;
+	i := len a - 1;
+	for(l := kept; l != nil; l = tl l)
+		a[i--] = hd l;
+	cut := -1;	# the fragment, and the character in it, the line ends before
+	at := 0;
+	nowrap := 0;	# text that may not wrap: with no opportunity in it, none of it stays
+	for(i = len a - 1; i >= 0 && cut < 0; i--) {
+		f := a[i];
+		if(f.kind != Ftext || f.text == "")
+			continue;
+		ws := f.box.st.whitespace;
+		if(ws == Style->Wpre || ws == Style->Wnowrap) {
+			nowrap = 1;
+			continue;
+		}
+		t := f.text;
+		for(k := len t - 1; k >= 0; k--)
+			if(t[k] == ' ' || t[k] == '\t') {
+				# the spaces before the opportunity go with it
+				while(k > 0 && (t[k-1] == ' ' || t[k-1] == '\t'))
+					k--;
+				(cut, at) = (i, k);
+				break;
+			}
+	}
+	if(cut < 0 && !nowrap)
+		cut = len a;	# no opportunity: the characters cut already (block-ellipsis-043)
+	nk: list of ref Frag;
+	end := x0;
+	last: ref Frag;
+	for(i = 0; i < len a; i++) {
+		f := a[i];
+		if(f.kind == Ftext && f.text != "") {
+			if(i > cut)
+				continue;
+			if(i == cut) {
+				if(at == 0)
+					continue;
+				f.text = f.text[0:at];
+				f.fw = f.face.width(f.text);
+				f.w = ir(f.fw);
+			}
+		} else if(f.kind == Fatomic && i > cut)
+			continue;
+		if(f.kind != Fspan && f.x + f.w > end) {
+			end = f.x + f.w;
+			last = nil;
+			if(f.kind == Ftext && f.text != "")
+				last = f;
+		}
+		nk = f :: nk;
+	}
+	return (nk, end, last);
+}
+
 # whose text-overflow b's lines take: an anonymous block's are its
 # element's (text-overflow-in-anonymous-block)
 ellipsisbox(b: ref Box): ref Box
@@ -11716,6 +11781,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	end = b.bl + b.pl;
 	first := 1;	# the line's first character or atomic is clipped, never elided (UI 4 §5.2)
 	lastf: ref Frag;	# the text the ellipsis follows
+	cutany := 0;	# made room for it
 	for(i = 0; i < len ln.frags; i++) {
 		f := ln.frags[i];
 		case f.kind {
@@ -11732,6 +11798,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 					k = 1;
 					w = f.face.width(t[0:1]);
 				}
+				cutany = 1;
 				if(k == 0)
 					continue;
 				f.text = t[0:k];
@@ -11741,8 +11808,10 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 			}
 			first = 0;
 		Fatomic =>
-			if(f.x + f.w > lim && !first)
+			if(f.x + f.w > lim && !first) {
+				cutany = 1;
 				continue;
+			}
 			first = 0;
 		Fspan =>
 			if(f.x >= lim)
@@ -11758,6 +11827,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		}
 		kept = f :: kept;
 	}
+	if(force && cutany)
+		(kept, end, lastf) = wrapback(kept, b.bl + b.pl);
 	base := ln.base;
 	ef := ref Frag(Ftext, end, ir(real base - fc.ascent), ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
 	if(lastf != nil) {

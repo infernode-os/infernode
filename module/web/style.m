@@ -39,6 +39,8 @@ Style: module
 	# length kinds
 	Lpx, Lauto, Lnone, Lnormal, Lnum, Lmin, Lmax, Lfit, Lcontent, Lcalc, Lstretch: con iota;
 
+	WTbefore, WTafter, WTinner: con 1<<iota;	# white-space-trim's discard-before, -after, -inner
+
 	Len: adt {
 		kind:	int;	# Lpx: px + pct% of the basis; Lnum: a bare number (line-height);
 				# Lcalc: needs the basis to evaluate (min/max/clamp with %)
@@ -310,6 +312,8 @@ Style: module
 		ellipsistext:	string;	# text-overflow: <string>, the ellipsis's text in its place
 		clipmargin:	int;	# overflow-clip-margin: how far past its box overflow: clip clips, px
 		clipbox:	int;	# overflow-clip-margin: the box that is from, CBpadding, CBcontent or CBborder
+		fskw:	real;	# the font size as a multiple of medium when a keyword (or em or % of one) gave it, 0 otherwise
+		wstrim:	int;	# white-space-trim: WTbefore, WTafter, WTinner
 
 		new:	fn(): ref St;		# initial values
 	};

@@ -2640,13 +2640,22 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
 }
 
 nextsid := 1;
+
+# medium's size in a family: monospace alone is 13px, as browsers
+# have it (HTML §15.3.1's rendering of code, pre and tt)
+mediumsize(fam: list of string): real
+{
+	if(fam != nil && tl fam == nil && hd fam == "monospace")
+		return 13.0 * dpr;
+	return 16.0 * dpr;
+}
 
 # A new style inheriting the inherited properties of p.
 inherit(p: ref St): ref St
@@ -2659,6 +2668,7 @@ inherit(p: ref St): ref St
 	s.dark = p.dark;
 	s.family = p.family;
 	s.fontsize = p.fontsize;
+	s.fskw = p.fskw;
 	s.weight = p.weight;
 	s.fontstyle = p.fontstyle;
 	s.stretch = p.stretch;
@@ -4066,6 +4076,8 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		   nm == "font-family" || nm == "font-weight" || nm == "font-style")
 			applydecl(st, mds[i].decl, parent, ctx);
 	}
+	if(st.fskw > 0.0)
+		st.fontsize = st.fskw * mediumsize(st.family);
 	ctx.fs = st.fontsize;
 	ctx.fam = st.family;
 	ctx.weight = st.weight;
@@ -7547,6 +7559,28 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				return 0;
 		}
 		st.fontsize = sz;
+		# keyword sizes, and em and % of them, are medium's multiples,
+		# which the family settles (monospace's medium is 13px, as
+		# browsers have it); lengths are what they say
+		pkw := 1.0;
+		if(parent != nil)
+			pkw = parent.fskw;
+		case id {
+		"xx-small" or "x-small" or "small" or "medium" or "large" or "x-large" or "xx-large" or "xxx-large" =>
+			st.fskw = sz / (16.0 * dpr);
+		"smaller" or "larger" or "math" =>
+			st.fskw = pkw * sz / pfs;
+		* =>
+			st.fskw = 0.0;
+			if(pkw > 0.0 && pfs > 0.0) {
+				oldfs := ctx.fs;
+				ctx.fs = 2.0 * pfs;
+				(ok2, l2) := length(v, ctx);
+				ctx.fs = oldfs;
+				if(ok2 && math->fabs(l2.resolve(2.0 * pfs) - 2.0 * sz) < 0.001)
+					st.fskw = pkw * sz / pfs;
+			}
+		}
 	"font-weight" =>
 		pw := 400;
 		if(parent != nil)
@@ -7796,7 +7830,32 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			}
 		}
 		st.ffs = revfeats(r);
+	"white-space-trim" =>
+		x := nows(v);
+		t := 0;
+		for(k := 0; k < len x; k++) {
+			if(x[k].kind != Kident)
+				return 0;
+			b := 0;
+			case lower(x[k].s) {
+			"none" =>
+				if(len x != 1)
+					return 0;
+			"discard-before" => b = WTbefore;
+			"discard-after" => b = WTafter;
+			"discard-inner" => b = WTinner;
+			* => return 0;
+			}
+			if(t & b)
+				return 0;
+			t |= b;
+		}
+		if(len x == 0)
+			return 0;
+		st.wstrim = t;
 	"white-space" or "white-space-collapse" or "text-wrap-mode" or "text-wrap" =>
+		if(nm == "white-space")
+			st.wstrim = 0;	# the shorthand's longhand too (Text 4 §4.1)
 		x := nows(v);
 		for(k := 0; k < len x; k++) {
 			if(x[k].kind != Kident)
@@ -8965,7 +9024,9 @@ copyprop(d, s: ref St, nm: string)
 	"outline-offset" => d.outlineoff = s.outlineoff;
 	"border-image-source" or "border-image-slice" or "border-image-width" or "border-image-outset" or "border-image-repeat" => d.bimage = s.bimage;
 	"font-family" => d.family = s.family;
-	"font-size" => d.fontsize = s.fontsize;
+	"font-size" =>
+		d.fontsize = s.fontsize;
+		d.fskw = s.fskw;
 	"font-weight" => d.weight = s.weight;
 	"font-style" =>
 		d.fontstyle = s.fontstyle;
@@ -9002,6 +9063,7 @@ copyprop(d, s: ref St, nm: string)
 	"font-variation-settings" => d.fontvars = s.fontvars;
 	"word-spacing" => d.wordspacing = s.wordspacing;
 	"white-space" or "white-space-collapse" or "text-wrap-mode" => d.whitespace = s.whitespace;
+	"white-space-trim" => d.wstrim = s.wstrim;
 	"text-wrap" =>
 		d.whitespace = s.whitespace;
 		d.textwrap = s.textwrap;

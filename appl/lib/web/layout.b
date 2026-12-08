@@ -10291,6 +10291,18 @@ fitslack(b: ref Box, cw: int): real
 	d := fitfrac(b, cw);
 	if(d > 0.0)
 		return d + 0.01;
+	# a width of its own rounded down: its text has the fraction
+	# (width: 4ch of a 7.83px monospace, overflow-wrap-anywhere-003)
+	wv := b.st.width;
+	if(wv.kind == Style->Lpx && wv.pct == 0.0) {
+		u := wv.px;
+		if(b.st.borderbox)
+			u -= real hextra(b);
+		if(ir(u) == cw && u > real cw)
+			return u - real cw + 0.01;
+	} else if(wv.kind == Style->Lauto && b.node == 0 && b.kind == Kblock && !b.inl && (p := b.parent) != nil &&
+	   p.kind == Kblock && hextra(b) == 0 && p.w - hextra(p) == cw)
+		return fitslack(p, cw);	# an anonymous block's lines are its parent's
 	return 0.0;
 }
 
@@ -10374,7 +10386,130 @@ flatten(b: ref Box): list of ref Item
 	r: list of ref Item;
 	for(l := f.items; l != nil; l = tl l)
 		r = hd l :: r;
+	return trimitems(b, r);
+}
+
+# white-space-trim (Text 4 §4.1.3): the white space a box discards
+# before, after or inside it, taken out before lines are made (and
+# before bidi, in source order).  Inline box edges are passed through.
+trimitems(b: ref Box, items: list of ref Item): list of ref Item
+{
+	n := 0;
+	any := b.st.wstrim & Style->WTinner;
+	for(l := items; l != nil; l = tl l) {
+		it := hd l;
+		n++;
+		if((it.kind == Iopen || it.kind == Iatomic && trimatomic(it.box)) && it.box.st.wstrim != 0)
+			any = 1;
+	}
+	if(!any)
+		return items;
+	a := array[n] of ref Item;
+	n = 0;
+	for(l = items; l != nil; l = tl l)
+		a[n++] = hd l;
+	drop := array[n] of {* => 0};
+	for(i := 0; i < n; i++) {
+		it := a[i];
+		t := it.box.st.wstrim;
+		if(t == 0)
+			continue;
+		case it.kind {
+		Iopen =>
+			if(t & Style->WTbefore)
+				trimrun(a, drop, i - 1, -1, 0, nil);
+			if(t & Style->WTinner)
+				trimrun(a, drop, i + 1, 1, 1, it.box);
+		Iclose =>
+			if(t & Style->WTafter)
+				trimrun(a, drop, i + 1, 1, 0, nil);
+			if(t & Style->WTinner)
+				trimrun(a, drop, i - 1, -1, 1, it.box);
+		Iatomic =>
+			if(trimatomic(it.box)) {
+				if(t & Style->WTbefore)
+					trimrun(a, drop, i - 1, -1, 0, nil);
+				if(t & Style->WTafter)
+					trimrun(a, drop, i + 1, 1, 0, nil);
+			}
+		}
+	}
+	if(b.st.wstrim & Style->WTinner) {
+		# a block container's: its white space to the last segment
+		# break before its content, and from the first after it
+		first := 0;
+		while(first < n && (wsitem(a[first], 1) || edgeitem(a[first])))
+			first++;
+		for(j := first - 1; j >= 0; j--)
+			if(a[j].kind == Ibreak) {
+				for(k := 0; k <= j; k++)
+					if(wsitem(a[k], 1))
+						drop[k] = 1;
+				break;
+			}
+		last := n - 1;
+		while(last >= 0 && (wsitem(a[last], 1) || edgeitem(a[last])))
+			last--;
+		for(j = last + 1; j < n; j++)
+			if(a[j].kind == Ibreak) {
+				for(k := j; k < n; k++)
+					if(wsitem(a[k], 1))
+						drop[k] = 1;
+				break;
+			}
+	}
+	r: list of ref Item;
+	for(i = n - 1; i >= 0; i--)
+		if(!drop[i])
+			r = a[i] :: r;
 	return r;
+}
+
+# from a[i] on in direction d, the white space a trim takes: collapsible
+# spaces, or (all) any white space, preserved spaces and newlines too,
+# within the box in (discard-inner's own edges stop it)
+trimrun(a: array of ref Item, drop: array of int, i, d, all: int, in: ref Box)
+{
+	for(; i >= 0 && i < len a; i += d) {
+		it := a[i];
+		if(edgeitem(it)) {
+			if(in != nil && it.box == in)
+				return;
+			continue;
+		}
+		if(!wsitem(it, all))
+			return;
+		drop[i] = 1;
+	}
+}
+
+edgeitem(it: ref Item): int
+{
+	return it.kind == Iopen || it.kind == Iclose || it.kind == Ifloat || it.kind == Iabs;
+}
+
+# white space: a collapsible space, or (all) a preserved one, a tab or
+# a preserved newline; the collapsibility is its own text's
+wsitem(it: ref Item, all: int): int
+{
+	if(it.kind == Ibreak)
+		return all && it.box != nil && it.box.kind == Ktext;
+	if(it.kind != Ispace)
+		return 0;
+	if(all)
+		return 1;
+	case it.box.st.whitespace {
+	Style->Wnormal or Style->Wnowrap or Style->Wpreline =>
+		return it.text != "\t";
+	}
+	return 0;
+}
+
+# an atomic inline white-space-trim applies to: a block container
+# (an inline-block), not a replaced box, a flex or grid container
+trimatomic(b: ref Box): int
+{
+	return b.kind == Kblock && b.node != 0;
 }
 
 # The text decorations of the block container b's inline content: its
@@ -10424,9 +10559,14 @@ flat(f: ref Fl, b: ref Box)
 			f.decocolor = b.st.decorationcolor;
 		}
 		emit(f, ref Item(Iopen, nil, real (b.ml + b.bl + b.pl), b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		inner := b.st.wstrim & Style->WTinner;	# its edges' white space is its own to discard (trimitems): none collapses across them
+		if(inner)
+			f.space = 0;
 		for(i := 0; i < len b.kids; i++)
 			flat(f, b.kids[i]);
 		emit(f, ref Item(Iclose, nil, real (b.mr + b.br + b.pr), b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		if(inner)
+			f.space = 0;
 		f.deco = odeco;
 		f.decocolor = ocol;
 	* =>
@@ -11026,6 +11166,43 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 	for(; r != nil; r = tl r)
 		segs = hd r :: segs;
 	return segs;
+}
+
+# segwidth, with the hyphen a line ending at the soft hyphen after the
+# segment would show, if the rest of the word does not fit from x0 by
+# avail as well: a piece placed only because it fits without its
+# hyphen leaves the line no break (hyphens-auto-005, 4ch with the
+# box's fraction: "regu" fitted, "regu-" did not, and "reg-" was lost)
+shywidth(il: list of ref Item, x0, avail: real): real
+{
+	w := segwidth(il);
+	rest := 0.0;
+	shy: ref Item;
+	at := 0;	# past the segment's first word
+	for(l := il; l != nil; l = tl l) {
+		x := hd l;
+		case x.kind {
+		Iword =>
+			rest += x.w;
+			at = 1;
+		Iopen or Iclose =>
+			rest += x.w;
+		Ifloat or Iabs =>
+			;
+		Ispace =>
+			if(x.text != "\u00AD")
+				l = nil;
+			else if(shy == nil && at)
+				shy = x;
+		* =>
+			l = nil;
+		}
+		if(l == nil)
+			break;
+	}
+	if(shy == nil || x0 + rest <= avail || shy.face == nil)
+		return w;
+	return w + shy.face.width(shy.box.st.hyphenchar);
 }
 
 # Segments kept by text node: a run's are good while its text, style,
@@ -11659,7 +11836,7 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 				continue;
 			}
 			gt := gluetail(il);	# a no-break space that ends the line hangs
-			if(it.hang != 2 && ln.content && gt < it.w && ln.x + segwidth(il) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it)) {
+			if(it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it)) {
 				hyphenate(ln);
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
@@ -11675,7 +11852,7 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 				# has no other opportunity, as browsers do: overflow-wrap-normal-keep-all-001)
 				# overflow-wrap: break the word where it must, if the
 				# text wraps at all (Text 3 §5.5)
-				(head, tail) := splitword(it, real ln.avail - ln.x);
+				(head, tail) := splitword(it, real ln.avail + rmax(0.01, f.slack) - ln.x);
 				if(head != nil) {
 					ln.frags = textfrag(ln, head) :: ln.frags;
 					ln.x += head.w;

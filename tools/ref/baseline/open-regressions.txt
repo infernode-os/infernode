@@ -2,6 +2,7 @@
 # the seventh session (r64, 81.0%), with the reason as far as known.
 # Update when a run changes it.
 #
+FAIL css/CSS2/bidi-text/bidi-011.xht	monospace at 2em is 26px since the generic's medium is 13px, as browsers have it: the reordered span's right edge lands a pixel off the reference's (78 pixels of its border), a fraction of a 15.65px advance rounded the other way
 FAIL css/CSS2/box-display/root-box-003.xht	display: none on the root: the test wants the root background on the canvas; Chromium (checked) renders white as Charon does; the reference now renders green (body background propagation works), so a former blank pass
 FAIL css/CSS2/css1/c5502-imrgn-r-003.xht	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)
 FAIL css/CSS2/css1/c5504-imrgn-l-003.xht	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)
@@ -48,6 +49,7 @@ FAIL css/css-overflow/line-clamp/block-ellipsis-044.tentative.html	tentative: ch
 FAIL css/css-overflow/line-clamp/block-ellipsis-045.tentative.html	tentative: as -044
 FAIL css/css-tables/collapsed-border-positioned-tr-td.html	relatively positioned rows and cells in the collapsing model: 612 pixels; unexamined
 FAIL css/css-text/hanging-punctuation/hanging-punctuation-first-ascii-quote.html	the reference sets its indent with script; a former blank pass before hanging-punctuation: first was done
+FAIL css/css-text/line-break/line-break-anywhere-001.html	monospace's medium is 13px now: one glyph's antialiased edge (one pixel) shows past the 1ch green box at that size
 FAIL css/css-text/text-autospace/text-autospace-vertical-combine-001.html	vertical writing modes are not implemented; a former blank pass before text-autospace was done
 FAIL css/css-text/text-autospace/text-autospace-vertical-upright-001.html	vertical writing modes are not implemented; a former blank pass before text-autospace was done
 FAIL css/css-text/text-transform/text-transform-capitalize-035.html	capitalize after a "\a" in generated content with white-space: pre: 2,795 pixels; unexamined

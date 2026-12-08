@@ -58,6 +58,27 @@ What they show:
 - System prompt and tool definitions were already cached across Claude CLI
   processes (about 12K tokens read a call).
 
+## Twenty turns
+
+The same conversation at twenty turns of three tool calls, both Claude runs
+at effort `low` so that only the sessions differ (`runs/c20off.jsonl`,
+`c20on`, `x20exec`, `x20app`); in-equiv counts output at 5:
+
+| run | gate | requests | secs | uncached in | cache read | cache write | output | in-equiv |
+|---|---|---|---|---|---|---|---|---|
+| c20off | claude-gate, `CLAUDE_GATE_SESSIONS=0` | 40 | 278 | 80 | 923K | 516K | 55K | 1.40M |
+| c20on | claude-gate, sessions kept | 40 | 82 | 80 | 1.47M | 64K | 9.5K | 322K |
+| x20exec | codex-gate, `CODEX_GATE_APPSERVER=0` | 40 | 446 | 1.23M | 233K | — | 16K | 1.33M |
+| x20app | codex-gate, app-server | 80 | 164 | 48K | 807K | — | 4.3K | 150K |
+
+Claude: 77% less, 3.4 times as fast (at ten turns it was 18%; the cache
+writes of a replayed history grow with its square). Codex: 89% less, 2.7
+times as fast.
+
+Two identical conversations run at once through one claude-gate
+(`runs/twinA.jsonl`, `twinB`), the case where only the answers tell them
+apart: two sessions started, every other request continued its own.
+
 ## Through the whole stack
 
 `stackrun.sh PORT MODEL OUT` runs three turns of a real Veltro session
@@ -90,10 +111,18 @@ refusing to write ("the filesystem is read-only", Codex's own sandbox taken
 for the caller's); the thread now carries developer instructions saying
 whose the tools are, and the write is made.
 
+With llmsrv compacting after nearly every generation (`LLMSRV_ARGS="-c 300"`)
+the three turns still came out right; each compacted history started a fresh
+session. llmsrv's summarising calls also pass through the gate, each a kept
+session that is never continued: bounded (8, least recently used closed
+first), but each holds a CLI process until it idles out.
+
 ## Open
 
-- llmclient: send `prompt_cache_key` (the llmsrv session and its compaction
-  generation) so the gates find a conversation without fingerprinting it.
+- `prompt_cache_key` from llmclient was considered and left out: the gates
+  find a conversation from its messages and the answer given, and llmsrv
+  talks to OpenAI-compatible servers some of which refuse fields they do
+  not know.
 - codex-gate's app-server mode is the default only with an isolated
   `CODEX_GATE_CODEX_HOME`: `app-server` has no `--ignore-user-config` or
   `--ignore-rules`. Dynamic tools are experimental (`experimentalApi`): pin

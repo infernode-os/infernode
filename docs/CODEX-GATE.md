@@ -90,6 +90,8 @@ starts a new thread with the history replayed.
 
 Measured over five turns of three tool calls: 94% of input read from the
 cache, uncached input down 91% (240K to 22K tokens), wall time down a third.
+Over twenty turns: 89% less in input-equivalent tokens (150K against 1.33M),
+2.7 times as fast.
 The model there makes tool calls one at a time more often, so there are more
 requests, each small.
 

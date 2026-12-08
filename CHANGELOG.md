@@ -53,14 +53,14 @@ All notable changes to InferNode are documented in this file.
   It now keeps the CLI session of each conversation it has answered and
   sends a request that continues one only its new messages; anything else
   (an edited or compacted history, other tools) starts afresh as before.
-  Over ten agent turns the writes at turn start stayed at 5-8K tokens where
-  they grew to 21.6K, and through the whole Veltro stack each request after
-  the first wrote only what was new. `CLAUDE_GATE_SESSIONS=0` turns it off.
+  Over twenty agent turns a conversation cost 77% less and ran 3.4 times
+  as fast, and through the whole Veltro stack each request after the first
+  wrote only what was new. `CLAUDE_GATE_SESSIONS=0` turns it off.
   codex-gate gains an app-server mode, the default when an isolated
   `CODEX_GATE_CODEX_HOME` is set: a `codex app-server` thread per
   conversation with the caller's tools as dynamic tools, where `codex exec`
-  per request left 91% of input uncached; measured, 94% is read from the
-  cache, and a three-turn Veltro session cost a quarter as much. See `docs/CLAUDE-GATE.md`,
+  per request left 91% of input uncached; over twenty turns it cost 89% less
+  and ran 2.7 times as fast. See `docs/CLAUDE-GATE.md`,
   `docs/CODEX-GATE.md` and `tools/gate-bench/`, which replays an agent
   conversation against a gateway and totals what it cost.
 - **codex-gate can be restarted on the Codex home it ran on.** Its start-up

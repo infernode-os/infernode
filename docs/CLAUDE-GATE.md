@@ -118,7 +118,8 @@ Measured with `tools/gate-bench` (ten turns of three tool calls, haiku), the
 write at each turn's start grew with the conversation (0.6K to 21.6K tokens)
 without sessions and stayed at 5-8K with them: turn starts 35% cheaper over
 ten turns, a CLI process start (~0.6 s) saved each turn, and the saving grows
-with the conversation. Through the whole Veltro stack (`veltro`, llmsrv,
+with the conversation: over twenty turns the conversation cost 77% less
+(cache writes 64K tokens against 516K) and ran 3.4 times as fast. Through the whole Veltro stack (`veltro`, llmsrv,
 three resumed turns) each request after the first read the conversation from
 the cache and wrote only what was new (100-900 tokens).
 

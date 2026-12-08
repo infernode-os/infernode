@@ -11873,6 +11873,27 @@ clamphide(k: ref Box)
 	k.bl = k.br = k.bt = k.bb = 0;
 }
 
+# s with its runs of white space and line separators as one blank, as
+# text's are where white space collapses (text-overflow-string-010, -016,
+# -018 to -023)
+blanked(s: string): string
+{
+	r := "";
+	sp := 0;
+	for(i := 0; i < len s; i++) {
+		case c := s[i] {
+		' ' or '\t' or '\n' or '\r' or 16r0b or 16r0c or 16r85 or 16r2028 or 16r2029 =>
+			if(!sp)
+				r[len r] = ' ';
+			sp = 1;
+		* =>
+			r[len r] = c;
+			sp = 0;
+		}
+	}
+	return r;
+}
+
 # a line that overflows its block's content edge at right, or one that
 # must show more follows (force), ends with an ellipsis in the block's
 # font: what does not fit before it is cut, a character at a time
@@ -11890,7 +11911,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	fc := face(b.st);
 	e := "\u2026";
 	if(!force && (eb := ellipsisbox(b)).st.ellipsistext != nil)
-		e = eb.st.ellipsistext;	# line-clamp's is always the ellipsis (line-clamp-with-text-overflow-string)
+		e = blanked(eb.st.ellipsistext);	# line-clamp's is always the ellipsis (line-clamp-with-text-overflow-string)
 	ew := ir(fc.width(e));
 	lim := right - ew;
 	kept: list of ref Frag;

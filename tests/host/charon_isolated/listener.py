@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The outside world for charon_airgap_test.sh: an HTTP server on the
+"""The outside world for charon_isolated_test.sh: an HTTP server on the
 loopback that records every connection and request line it receives.
 
 	listener.py PORT LOG

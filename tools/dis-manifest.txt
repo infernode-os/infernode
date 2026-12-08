@@ -732,7 +732,7 @@ dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
-dis/tests/charongap.dis
+dis/tests/charonisolated.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
 dis/tests/codec_test.dis

@@ -1,7 +1,7 @@
-implement Charongap;
+implement CharonIsolated;
 
 #
-# charongap [-c 'setting value']... url image [secs]: Charon's engine, as wm/charon runs it,
+# charonisolated [-c 'setting value']... url image [secs]: Charon's engine, as wm/charon runs it,
 # on one page, from inside whatever name space it is started in, and
 # what came of it on standard output:
 #
@@ -20,7 +20,7 @@ implement Charongap;
 # for the page to be done (30 s at most) and then secs more (default
 # 5) for what the page does after (a refresh, its scripts).
 #
-# Not a test itself: tests/host/charon_airgap_test.sh runs it inside
+# Not a test itself: tests/host/charon_isolated_test.sh runs it inside
 # a name space with no network and no devices (pctl nodevs), where
 # wm/charon -h cannot post its files (#scharon is refused there, as
 # #scs would be) and so cannot be driven from outside.
@@ -42,7 +42,7 @@ include "web/browser.m";
 	browser: Browser;
 	Session: import browser;
 
-Charongap: module
+CharonIsolated: module
 {
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
@@ -67,9 +67,9 @@ init(nil: ref Draw->Context, args: list of string)
 		confs = hd tl args :: confs;
 		args = tl tl args;
 	}
-	args = "charongap" :: args;
+	args = "charonisolated" :: args;
 	if(len args < 3) {
-		sys->fprint(stderr, "usage: charongap [-c 'setting value']... url image [secs]\n");
+		sys->fprint(stderr, "usage: charonisolated [-c 'setting value']... url image [secs]\n");
 		raise "fail:usage";
 	}
 	url := hd tl args;
@@ -82,33 +82,33 @@ init(nil: ref Draw->Context, args: list of string)
 	if(ok < 0 || d.dtype != 'M') {
 		webfs := load Command "/dis/webfs.dis";
 		if(webfs == nil)
-			sys->fprint(stderr, "charongap: cannot load webfs: %r\n");
+			sys->fprint(stderr, "charonisolated: cannot load webfs: %r\n");
 		else {
 			done := chan of string;
 			spawn runwebfs(webfs, done);
 			if((e := <-done) != nil)
-				sys->fprint(stderr, "charongap: webfs: %s\n", e);
+				sys->fprint(stderr, "charonisolated: webfs: %s\n", e);
 		}
 	}
 
 	display := Display.allocate(nil);
 	if(display == nil) {
-		sys->fprint(stderr, "charongap: no display: %r\n");
+		sys->fprint(stderr, "charonisolated: no display: %r\n");
 		raise "fail:display";
 	}
 	browser = load Browser Browser->PATH;
 	if(browser == nil) {
-		sys->fprint(stderr, "charongap: cannot load the engine: %r\n");
+		sys->fprint(stderr, "charonisolated: cannot load the engine: %r\n");
 		raise "fail:load";
 	}
 	if((err := browser->init(display)) != nil) {
-		sys->fprint(stderr, "charongap: %s\n", err);
+		sys->fprint(stderr, "charonisolated: %s\n", err);
 		raise "fail:init";
 	}
 	sess := Session.new(W, H);
 	for(; confs != nil; confs = tl confs)
 		if((cerr := sess.configure(hd confs)) != nil)
-			sys->fprint(stderr, "charongap: %s: %s\n", hd confs, cerr);
+			sys->fprint(stderr, "charonisolated: %s: %s\n", hd confs, cerr);
 	sess.open(url);
 	for(i := 0; i < 300 && !finished(sess.status); i++)
 		sys->sleep(100);
@@ -134,7 +134,7 @@ init(nil: ref Draw->Context, args: list of string)
 			;
 		fd := sys->create(out, Sys->OWRITE, 8r644);
 		if(fd == nil || display.writeimage(fd, img) < 0)
-			sys->fprint(stderr, "charongap: %s: %r\n", out);
+			sys->fprint(stderr, "charonisolated: %s: %r\n", out);
 	}
 	sess.close();
 	sys->print("END\n");

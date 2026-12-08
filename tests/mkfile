@@ -30,7 +30,7 @@ TARG=\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
 	charonsite.dis\
-	charongap.dis\
+	charonisolated.dis\
 	feedrate.dis\
 	idlepoll.dis\
 	trtcheck.dis\

@@ -1,10 +1,10 @@
 #!/bin/bash
 #
-# tests/host/charon_airgap_gui_test.sh
+# tests/host/charon_isolated_gui_test.sh
 #
-# Charon air-gapped in a window, inside InferNode: wm/wm under SDL's
-# dummy driver, driven by tests/wm/airgap.sh.  The gap is
-# charon_airgap_test.sh's, and the host clipboard (#^, on /chan and
+# Charon network-isolated in a window, inside InferNode: wm/wm under SDL's
+# dummy driver, driven by tests/wm/isolated.sh.  The isolation is
+# charon_isolated_test.sh's, and the host clipboard (#^, on /chan and
 # /dev) is taken out of it too:
 #
 #	pctl forkns
@@ -13,23 +13,23 @@
 #	bind -b '#i' /dev
 #	pctl nodevs
 #
-# The outside world is charon_airgap/listener.py on the host's
+# The outside world is charon_isolated/listener.py on the host's
 # loopback, recording every connection.  The page, from this
 # machine's disk, asks for it every way it can and has a link to it
 # across its width; the window is clicked there.  Checked:
 #
-#   the gapped Charon has a window and shows the page (by pixel, the
+#   the isolated Charon has a window and shows the page (by pixel, the
 #   page's own colours) and reads its local file; nothing reaches the listener, before the click or
 #   after; the click leaves the window showing an error page; its
 #   name space has no #I, /net, /mnt/web or #^, and its /chan keeps
 #   wm/wm's files (wmctl) and no snarf;
 #   then the same page in a Charon with the network reaches the
-#   listener (style sheet, image, frame), so the gap is what stops it.
+#   listener (style sheet, image, frame), so the isolation is what stops it.
 #
-# The screens are saved as $ROOT/tmp/charon_airgap_gui-<step>.png.
+# The screens are saved as $ROOT/tmp/charon_isolated_gui-<step>.png.
 # Needs the SDL emulator.
 #
-# Run from project root: ./tests/host/charon_airgap_gui_test.sh
+# Run from project root: ./tests/host/charon_isolated_gui_test.sh
 #
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -45,7 +45,7 @@ for f in dis/wm/wm.dis dis/wm/charon.dis dis/webfs.dis dis/scap.dis dis/calc.dis
 done
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 77; }
 
-NAME="charon_airgap_gui.$$"
+NAME="charon_isolated_gui.$$"
 W="$ROOT/tmp/$NAME"		# the emu sees it as /tmp/$NAME
 T=/tmp/$NAME
 mkdir -p "$W/pages" || exit 1
@@ -59,10 +59,10 @@ trap cleanup EXIT INT TERM
 
 PORT=$((20000 + $$ % 20000))
 L="$W/listen.log"
-for r in ctl gap; do
+for r in ctl iso; do
 	U="http://127.0.0.1:$PORT/$r"
 	cat > "$W/pages/$r.html" <<EOF
-<html><head><title>Air-gapped Charon ($r)</title>
+<html><head><title>Network-isolated Charon ($r)</title>
 <link rel="stylesheet" href="$U-style.css">
 <style>
 body { font-family: sans-serif; margin: 1.5em; background: #f4f4f0 }
@@ -80,21 +80,21 @@ a.out { display: block; height: 140px; background: #335; color: #fff; padding: 1
 EOF
 done
 
-python3 -I "$ROOT/tests/host/charon_airgap/listener.py" $PORT "$L" &
+python3 -I "$ROOT/tests/host/charon_isolated/listener.py" $PORT "$L" &
 pids="$pids $!"
 for i in $(seq 20); do grep -q LISTENING "$L" 2>/dev/null && break; sleep 0.5; done
 
 LOG="$W/emu.log"
 cd "$ROOT"
 SDL_VIDEODRIVER=dummy with_timeout 180 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g1000x760 -r"$ROOT" \
-	/dis/sh.dis -c "dir=$T; wm/wm sh /tests/wm/airgap.sh" \
+	/dis/sh.dis -c "dir=$T; wm/wm sh /tests/wm/isolated.sh" \
 	</dev/null >"$LOG" 2>&1 || true
 
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails+1)); }
 req() { grep "^REQ GET /$1-" "$L" | awk '{print $3}' | sed "s|^/$1-||" | sort -u | tr '\n' ' '; }
-png() { python3 -I "$ROOT/tools/p9img2png.py" "$W/airgap-$1.img" "$W/$1.png" >/dev/null 2>&1; }
+png() { python3 -I "$ROOT/tools/p9img2png.py" "$W/isolated-$1.img" "$W/$1.png" >/dev/null 2>&1; }
 # the share of a box's pixels that are colour r g b (within 8), from the PNG
 share() {
 	python3 -I - "$W/$1.png" "$2" "$3" "$4" "$5" "$6" "$7" "$8" <<'PY'
@@ -130,28 +130,28 @@ PY
 win() { sed -n "s/^R $1 *//p" "$LOG" | head -1; }
 
 grep -q "^R done" "$LOG" || fail "the drive did not finish: $(tail -5 "$LOG" | tr '\n' ' ')"
-for s in start gap gapclick ctl; do png $s && cp "$W/$s.png" "$ROOT/tmp/charon_airgap_gui-$s.png"; done
+for s in start iso isoclick ctl; do png $s && cp "$W/$s.png" "$ROOT/tmp/charon_isolated_gui-$s.png"; done
 
-w=$(win gap)
+w=$(win iso)
 set -- $w
 if [ $# -ge 5 ]; then
-	pass "the gapped Charon has a window ($w)"
+	pass "the isolated Charon has a window ($w)"
 	x0=$2 y0=$3 x1=$4 y1=$5
-	p=$(share gap $x0 $y0 $x1 $y1 244 244 240)
+	p=$(share iso $x0 $y0 $x1 $y1 244 244 240)
 	[ "$p" -ge 20 ] && pass "it shows the page (its background is $p% of the window)" || fail "the page's background is $p% of the window"
-	p=$(share gap $x0 $y0 $x1 $y1 51 51 85)
+	p=$(share iso $x0 $y0 $x1 $y1 51 51 85)
 	[ "$p" -ge 3 ] && pass "and its link block ($p%)" || fail "its link block is $p% of the window"
-	p=$(share gapclick $x0 $y0 $x1 $y1 51 51 85)
+	p=$(share isoclick $x0 $y0 $x1 $y1 51 51 85)
 	[ "$p" -lt 1 ] && pass "the click took it off the page (the link block is gone)" || fail "after the click the link block is $p% of the window"
 else
-	fail "no window for the gapped Charon: '$w' ($(cat "$W/gapcharon.err" 2>/dev/null))"
+	fail "no window for the isolated Charon: '$w' ($(cat "$W/isocharon.err" 2>/dev/null))"
 fi
-grep -qx gap "$W/probe.log" 2>/dev/null && pass "the gapped Charon reads a file of this machine" || fail "the gapped Charon did not read its local file"
-g=$(req gap)
-[ -z "$g" ] && pass "nothing reaches the outside from the gap, the click included" || fail "from the gap the listener saw: $g"
-grep -E -q "'#I'|'#\^'| /net$| /mnt/web$" "$W/gap.ns" && fail "the gap's name space: $(grep -E "'#I'|'#\^'| /net$| /mnt/web$" "$W/gap.ns" | tr '\n' ';')" ||
-	pass "the gap's name space binds no #I, #^, /net or /mnt/web"
-grep -q wmctl "$W/gapchan.txt" && ! grep -q snarf "$W/gapchan.txt" && pass "its /chan has wm/wm's files and no snarf" || fail "its /chan: $(cat "$W/gapchan.txt" | tr '\n' ' ')"
+grep -qx iso "$W/probe.log" 2>/dev/null && pass "the isolated Charon reads a file of this machine" || fail "the isolated Charon did not read its local file"
+g=$(req iso)
+[ -z "$g" ] && pass "nothing reaches the outside from the isolation, the click included" || fail "from the isolation the listener saw: $g"
+grep -E -q "'#I'|'#\^'| /net$| /mnt/web$" "$W/iso.ns" && fail "the isolation's name space: $(grep -E "'#I'|'#\^'| /net$| /mnt/web$" "$W/iso.ns" | tr '\n' ';')" ||
+	pass "the isolation's name space binds no #I, #^, /net or /mnt/web"
+grep -q wmctl "$W/isochan.txt" && ! grep -q snarf "$W/isochan.txt" && pass "its /chan has wm/wm's files and no snarf" || fail "its /chan: $(cat "$W/isochan.txt" | tr '\n' ' ')"
 c=$(req ctl)
 echo "$c" | grep -q style.css && echo "$c" | grep -q img.png && echo "$c" | grep -q frame &&
 	pass "the same page with the network reaches the outside ($c)" || fail "with the network the listener saw only: $c"
@@ -159,10 +159,10 @@ echo "$c" | grep -q style.css && echo "$c" | grep -q img.png && echo "$c" | grep
 if grep -qiE 'panic|SYS: process|sanitizer|fault' "$LOG"; then
 	fail "emu reported a fault: $(grep -iE 'panic|SYS: process|sanitizer|fault' "$LOG" | head -3)"
 fi
-ls "$ROOT"/tmp/charon_airgap_gui-*.png 2>/dev/null | sed 's/^/screen: /'
+ls "$ROOT"/tmp/charon_isolated_gui-*.png 2>/dev/null | sed 's/^/screen: /'
 if [ "$fails" -ne 0 ]; then
 	echo "--- listener"; cat "$L"; echo "--- emu"; tail -30 "$LOG"
-	echo "--- gap.ns"; cat "$W/gap.ns" 2>/dev/null; echo "--- gapcharon.err"; cat "$W/gapcharon.err" 2>/dev/null
+	echo "--- iso.ns"; cat "$W/iso.ns" 2>/dev/null; echo "--- isocharon.err"; cat "$W/isocharon.err" 2>/dev/null
 fi
-echo "charon_airgap_gui_test: $fails failed"
+echo "charon_isolated_gui_test: $fails failed"
 [ "$fails" -eq 0 ]

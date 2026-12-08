@@ -2640,7 +2640,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4057,6 +4057,22 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		   nm != "font-style" && !prefix(nm, "--"))
 			applydecl(st, mds[i].decl, parent, ctx);
 	}
+	# whose the margins are: the last of each wins
+	st.uamargin = 0;
+	for(i = 0; i < len mds; i++) {
+		bits := 0;
+		case mds[i].decl.name {
+		"margin" or "margin-block" or "all" =>	bits = 3;
+		"margin-top" or "margin-block-start" =>	bits = 1;
+		"margin-bottom" or "margin-block-end" =>	bits = 2;
+		}
+		if(bits == 0)
+			continue;
+		if(mds[i].tier == Tua)
+			st.uamargin |= bits;
+		else
+			st.uamargin &= ~bits;
+	}
 	return st;
 }
 
@@ -4797,6 +4813,18 @@ lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		return (1, kw(Lfit));
 	}
 	return length(v, ctx);
+}
+
+# calc-size(auto, size) (Values 5 §8.4): auto's size, the one
+# calculation of it taken
+calcsizeauto(v: array of ref Tok): int
+{
+	v = trim(v);
+	if(len v != 1 || v[0].kind != Kfunction || lower(v[0].s) != "calc-size")
+		return 0;
+	a := nows(v[0].kids);
+	return len a == 3 && a[0].kind == Kident && lower(a[0].s) == "auto" && a[1].kind == Kcomma &&
+		a[2].kind == Kident && lower(a[2].s) == "size";
 }
 
 lennone(v: array of ref Tok, ctx: ref Ctx): (int, Len)
@@ -6624,6 +6652,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		(ok, l) := lenauto(v, ctx);
 		if(!ok && nm == "flex-basis" && id == "content")
 			(ok, l) = (1, kw(Lcontent));
+		if(!ok && nm == "height" && calcsizeauto(v))
+			(ok, l) = (1, kw(Lfit));	# a block's content height, as auto's, but not auto (no quirk fills it)
 		if(!ok || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
 			return 0;	# a negative length or percentage is invalid (height-089)
 		case nm {

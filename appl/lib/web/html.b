@@ -2081,8 +2081,10 @@ quirky(t: ref Tok): int
 	for(i := 0; i < len quirkpfx; i++)
 		if(prefix(pub, quirkpfx[i]))
 			return 1;
-	if(!t.hassys && (prefix(pub, "-//w3c//dtd html 4.01 frameset//") || prefix(pub, "-//w3c//dtd html 4.01 transitional//")))
-		return 1;
+	if(prefix(pub, "-//w3c//dtd html 4.01 frameset//") || prefix(pub, "-//w3c//dtd html 4.01 transitional//"))
+		return 2 - !t.hassys;	# limited-quirks with a system identifier
+	if(prefix(pub, "-//w3c//dtd xhtml 1.0 frameset//") || prefix(pub, "-//w3c//dtd xhtml 1.0 transitional//"))
+		return 2;
 	return 0;
 }
 
@@ -2503,7 +2505,7 @@ bodystart(p: ref P, t: ref Tok)
 		marker(p);
 		p.framesetok = 0;
 	Ttable =>
-		if(!p.d.quirks)
+		if(p.d.quirks != 1)
 			closepinbutton(p);
 		insertelem(p, t);
 		p.framesetok = 0;

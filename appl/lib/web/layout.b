@@ -2751,6 +2751,7 @@ layblock(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margi
 	if((m := memoof(b)) != nil && m.gen == laygen && m.w == b.w && m.cbw == cbw && m.cbh == cbh &&
 	   m.ox == ox && m.oy == oy && m.flags == flags && m.imph == imph && m.pcth == pcth && m.tf == tf) {
 		topfrac = 0.0;
+		quirktop = quirkbot = 0;
 		endfrac = m.ef;
 		b.h = m.h;
 		for(a := m.abs; a != nil; a = tl a) {
@@ -2824,6 +2825,9 @@ layblock(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margi
 
 layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margin, Margin, int)
 {
+	qt := quirktop;	# this box's own top margin is dropped by the quirk: so may its first child's
+	qb := quirkbot;
+	quirktop = quirkbot = 0;
 	tf := topfrac;
 	topfrac = 0.0;
 	endfrac = tf;	# a box whose height is not its content's passes the fraction through
@@ -2871,7 +2875,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		ch = sh - vextra(b);
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
-	else if(curdoc != nil && curdoc.quirks && b.kind == Kblock && !(b.parent != nil && b.parent.kind == Kcell))
+	else if(curdoc != nil && curdoc.quirks == 1 && b.kind == Kblock && !(b.parent != nil && b.parent.kind == Kcell))
 		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
@@ -2887,6 +2891,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	mhhold := passbot && !(mnh.kind == Style->Lauto || mnh.kind == Style->Lpx && mnh.px == 0.0 && mnh.pct == 0.0);
 	if(mhhold)
 		passbot = 0;	# a min-height stops the last child's margin collapsing through (§8.3.1)
+	if(passbot && istag(b, Dom->Tdetails) && !curdoc.hasattr(b.node, "open"))
+		passbot = 0;	# a closed details' content is a hidden box after its summary, contained (HTML §15.3.12): the summary's margin stays inside
 	top := mval(b.mt);
 	bot := mval(b.mb);
 	contenth := 0;
@@ -2918,10 +2924,26 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		# trimmed away (Box 4 §4)
 		firstflow := 1;
 		lastflow := -1;
-		if(b.st.margintrim & 2)
+		# quirks mode: the UA's margins of the first and last in-flow
+		# children of a body or a cell, and of what collapses with them,
+		# are dropped (HTML §15.3.3; Quirks §3.2)
+		qcont := quirkcontainer(b);
+		# (only inside it: a margin that collapses through the body's
+		# edge is the body's, and kept, as Blink keeps it)
+		qfirst := qcont && !passtop || qt && passtop;
+		qlast := -1;
+		qend := qcont && !passbot || qb && passbot;
+		if(b.st.margintrim & 2 || qend)
 			for(j := 0; j < len b.kids; j++)
 				if(!isabs(b.kids[j]) && !isfloat(b.kids[j]))
-					lastflow = j;
+					qlast = j;
+		if(b.st.margintrim & 2)
+			lastflow = qlast;
+		if(!qend)
+			qlast = -1;
+		for(j = qlast + 1; qlast >= 0 && j < len b.kids; j++)
+			if(isfloat(b.kids[j]))
+				qlast = -1;	# Blink drops it only at the container's end, after a float that follows is placed below it
 		for(i := 0; i < len b.kids; i++) {
 			k := b.kids[i];
 			if(isabs(k)) {
@@ -2950,10 +2972,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			edges(k, cw);
 			trimtop := (b.st.margintrim & 1) && firstflow;
 			trimbot := i == lastflow;
+			qtop := qfirst && firstflow;
+			qbot := i == qlast;
 			firstflow = 0;
-			if(trimtop)
+			if(trimtop || qtop && quirkymargin(k, 1))
 				k.mt = 0;
-			if(trimbot)
+			if(trimbot || qbot && quirkymargin(k, 2))
 				k.mb = 0;
 			sizew(k, cw, ch);
 			# where it will go, before its own margins collapse
@@ -3031,6 +3055,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			if(cleared)
 				cfrac = 0.0;	# at the clearance, a whole pixel
 			topfrac = cfrac;
+			quirktop = qtop;
+			quirkbot = qbot;
 			(kt, kb, kempty) := layblock(l, k, cw, ch, fc, ox + k.x, oy + b.bt + b.pt + ky);
 			topfrac = 0.0;
 			kef := endfrac;
@@ -3141,6 +3167,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				empty = 0;
 		}
 	}
+	if(sh < 0 && (fill := quirkfill(l, b, cbh)) > h)
+		h = fill;
 	# min-content, max-content and fit-content block sizes are the
 	# content's (Sizing 3 §3.1: for a block, its auto height), as a
 	# min or a max beside another height (block-size-with-min-or-max-content-2)
@@ -3784,6 +3812,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			h = containercross + vextra(b);
 		else
 			h = usedmain + vextra(b);
+		if((fill := quirkfill(l, b, cbh)) > h)
+			h = fill;
 	}
 	if(ratfloor) {
 		# the automatic minimum: no shorter than its items reach
@@ -4517,8 +4547,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		relative(k, aw, ah);
 	}
 	h := sh;
-	if(h < 0)
+	if(h < 0) {
 		h = gh + vextra(b);
+		if((fill := quirkfill(l, b, cbh)) > h)
+			h = fill;
+	}
 	hauto := gh + vextra(b);
 	if(kwsize(b.st.maxheight) && h > hauto)
 		h = hauto;	# a keyword block size is the content's (block-size-with-min-or-max-content-3)
@@ -5691,6 +5724,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		if(!down)
 			h = tsum0;
 		h += vextra(b);
+		if((fill := quirkfill(l, b, cbh)) > h)
+			h = fill;
 	}
 	b.h = clamph(b, h, cbh);
 	none := array[0] of ref Track;
@@ -9754,7 +9789,7 @@ definiteh(b: ref Box): int
 	if(b == pcthbox)
 		return pcthval;
 	st := b.st;
-	if(st.height.kind == Style->Lauto && b.kind == Kblock && curdoc != nil && curdoc.quirks && !(b.parent != nil && b.parent.kind == Kcell))
+	if(st.height.kind == Style->Lauto && b.kind == Kblock && curdoc != nil && curdoc.quirks == 1 && !(b.parent != nil && b.parent.kind == Kcell))
 		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child)
 	if(st.height.kind == Style->Lauto && st.aspect > 0.0 && b.kind != Kreplaced &&
 	   st.width.kind == Style->Lpx && st.width.pct == 0.0) {
@@ -12042,17 +12077,25 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		above = 0.0;
 		below = 0.0;
 	}
-	# the line height calculation quirk: in quirks mode a line with no
+	# the line height calculation quirk: in quirks and limited-quirks mode a line with no
 	# text takes no strut, nor do the edgeless inline boxes on it, so a
 	# cell holding only an image is the image's height (Quirks §3.3).
-	# A line a break ends is not one: a <br> takes the line's height in
+	# An otherwise empty line a break ends is not one: a <br> takes its height in
 	# browsers in quirks mode too, and a preserved newline is preserved
 	# white space, so <br><br> and the empty lines of a textarea or a
 	# pre keep their height (a wiki's edit form, with no doctype, showed
 	# its paragraphs run together).  A block's last line, with no break,
 	# still has the quirk.
-	quirky := curdoc != nil && curdoc.quirks && !linetext(frags) && !ln.brk;
-	if(quirky) {
+	# The quirk is each inline box's: the block's own (the strut) and a
+	# span's height count only when text is directly in it, as Blink
+	# reckons them (a paragraph all of whose text is in a <small> has
+	# lines of the small's height, not the paragraph's).
+	# A line a break ends with nothing else on it keeps its height (an
+	# empty line of <br><br>, a preserved newline); one with a box or
+	# text beside the break is as any other (Blink).
+	quirky := curdoc != nil && curdoc.quirks != 0 && !(ln.brk && emptyline(frags)) &&
+		b.st.display != Style->Dlistitem;	# a list item's lines are strict (whatwg/quirks#38)
+	if(quirky && !directtext(frags, b)) {
 		above = 0.0;
 		below = 0.0;
 	}
@@ -12071,8 +12114,10 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			subtrees = extend(subtrees, anchor, a - shift, d + shift);
 			continue;
 		}
-		if(quirky && f.kind == Fspan && !vedged(f.box))
+		if(quirky && f.kind == Fspan && !vedged(f.box) && !directtext(frags, f.box))
 			continue;
+		if(quirky && f.kind == Ftext && blanks(f.text))
+			continue;	# collapsed white space is no text to the quirk
 		if(a - shift > above)
 			above = a - shift;
 		if(d + shift > below)
@@ -12885,12 +12930,54 @@ visual(f: ref Frag): string
 	return r;
 }
 
-# whether a line holds text: anything but white space collapsed away
-linetext(frags: array of ref Frag): int
+# quirks mode: the html element fills the viewport, and the body the
+# html element's content box, each less its margins (Quirks §3.6,
+# §3.7); the border-box height it is at least, or -1
+quirkfill(l: ref L, b: ref Box, cbh: int): int
+{
+	if(curdoc == nil || curdoc.quirks != 1 || b.kind != Kblock && b.kind != Kflex && b.kind != Kgrid || b.inl ||
+	   b.st.height.kind != Style->Lauto)
+		return -1;
+	if(istag(b, Dom->Thtml))
+		return l.vh - b.mt - b.mb;
+	p := b.parent;
+	if(!istag(b, Dom->Tbody) || p == nil || !istag(p, Dom->Thtml) || isabs(b) || isfloat(b) || b.inl)
+		return -1;
+	ph: int;
+	if(p.st.height.kind == Style->Lauto)
+		ph = l.vh - p.mt - p.mb;
+	else if((ph = spech(p, p.st.height, l.vh)) < 0)
+		return -1;
+	return ph - vextra(p) - b.mt - b.mb;
+}
+
+# whether a line holds no text but collapsed white space and no atomic box
+emptyline(frags: array of ref Frag): int
 {
 	for(i := 0; i < len frags; i++) {
 		f := frags[i];
-		if(f.kind == Ftext && f.w > 0)
+		if(f.kind == Ftext && f.w > 0 && !blanks(f.text) || f.kind == Fatomic)
+			return 0;
+	}
+	return 1;
+}
+
+# whether a run of text is white space alone
+blanks(t: string): int
+{
+	for(i := 0; i < len t; i++)
+		if(t[i] != ' ' && t[i] != '\t' && t[i] != '\n' && t[i] != '\r' && t[i] != '\f')
+			return 0;
+	return 1;
+}
+
+# whether text on the line is directly in box k, not in a box within it
+# (white space alone, the quirk's collapsed white space, is not text)
+directtext(frags: array of ref Frag, k: ref Box): int
+{
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		if(f.kind == Ftext && f.w > 0 && f.box != nil && f.box.parent == k && !blanks(f.text))
 			return 1;
 	}
 	return 0;
@@ -13292,6 +13379,36 @@ visible(c: int): int
 }
 
 # b is the box of an HTML element with this tag
+# The quirk's flags for the next layblock: its box is the first (last)
+# in-flow child of a body or cell, or of a box whose margins collapse
+# with one's.  layblock1 takes them and clears them.
+quirktop := 0;
+quirkbot := 0;
+
+quirkcontainer(b: ref Box): int
+{
+	if(curdoc == nil || curdoc.quirks != 1)
+		return 0;
+	return istag(b, Dom->Tbody) || istag(b, Dom->Ttd) || istag(b, Dom->Tth);
+}
+
+# a margin of the UA's on an element whose margin is quirky (HTML
+# §15.3.3): side 1 top, 2 bottom
+quirkymargin(b: ref Box, side: int): int
+{
+	if(!(b.st.uamargin & side) || b.node <= 0 || curdoc == nil || b.node >= curdoc.n)
+		return 0;
+	nd := curdoc.nodes[b.node];
+	if(nd.ns != Dom->HTML)
+		return 0;
+	case nd.name {
+	"blockquote" or "dir" or "dl" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or
+	"listing" or "menu" or "ol" or "p" or "plaintext" or "pre" or "ul" or "xmp" =>
+		return 1;
+	}
+	return 0;
+}
+
 istag(b: ref Box, tag: int): int
 {
 	# curdoc is the module's: a frame's document built since can be in

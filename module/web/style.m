@@ -302,6 +302,7 @@ Style: module
 		fvalt:	list of (string, string);	# font-variant-alternates: (function, name), "historical-forms" with no name; resolved by @font-feature-values
 		ffs:	list of (string, int);	# font-feature-settings, in order; nil for normal
 		langover:	string;	# font-language-override: an OpenType language system tag, four characters ("TRK "); nil for normal
+		uamargin:	int;	# 1: margin-top, 2: margin-bottom is the UA style sheet's (quirks mode drops them at a body's or cell's edge)
 
 		new:	fn(): ref St;		# initial values
 	};

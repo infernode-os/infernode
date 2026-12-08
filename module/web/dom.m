@@ -64,7 +64,7 @@ Dom: module
 		nodes:	array of ref Node;
 		n:	int;		# nodes[1:n] are allocated
 		gen:	int;		# bumped by every change
-		quirks:	int;		# document is in quirks mode
+		quirks:	int;		# 1 quirks mode, 2 limited-quirks mode (HTML §13.2.6.4.1), 0 neither
 		url:	string;		# document address, for resolving references
 		xml:	int;		# parsed as XML (attribute values match case-sensitively)
 		charset:	string;		# the encoding it was decoded from (its stylesheets' default)

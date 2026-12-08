@@ -19,3 +19,6 @@ css/css-text
 css/css-values
 css/css-variables
 css/selectors
+quirks
+html/rendering/non-replaced-elements/margin-collapsing-quirks
+html/rendering/the-details-element

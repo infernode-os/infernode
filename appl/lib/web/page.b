@@ -1458,7 +1458,7 @@ applysheets(p: ref Pg, a: array of (string, string, string))
 			p.errors = u + ": " + err :: p.errors;
 			continue;
 		}
-		if(!d.quirks && ctype != nil && lower(mediatype(ctype)) != "text/css") {
+		if(d.quirks != 1 && ctype != nil && lower(mediatype(ctype)) != "text/css") {
 			# in standards mode a linked sheet must be served as text/css (HTML §4.2.4.3; content-type-000)
 			p.errors = u + ": not text/css (" + ctype + ")" :: p.errors;
 			continue;

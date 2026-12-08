@@ -2538,6 +2538,15 @@ specw(b: ref Box, v: Len, cbw: int): int
 		}
 		return fit(mn, mx, avail) - mg;
 	Style->Lstretch =>
+		if(v.e != nil) {
+			# stretch(<length-percentage>): the margin box is the argument
+			if(cbw < 0 && exprpct(v.e))
+				return -1;
+			w := res(Len(Style->Lcalc, 0.0, 0.0, v.e), cbw) - b.ml - b.mr;
+			if(w < hextra(b))
+				w = hextra(b);	# the border box not below its padding
+			return w;
+		}
 		if(cbw < 0)
 			return -1;
 		return cbw - b.ml - b.mr;	# the stretch-fit size (Sizing 4 §3)
@@ -2556,11 +2565,44 @@ spech(b: ref Box, v: Len, cbh: int): int
 			h += vextra(b);
 		return h;
 	Style->Lstretch =>
+		if(v.e != nil) {
+			if(cbh < 0 && exprpct(v.e))
+				return -1;
+			h := res(Len(Style->Lcalc, 0.0, 0.0, v.e), cbh) - b.mt - b.mb;
+			if(h < vextra(b))
+				h = vextra(b);
+			return h;
+		}
 		if(cbh < 0)
 			return -1;
 		return cbh - b.mt - b.mb;
 	}
 	return -1;
+}
+
+# whether a calculation needs its basis
+exprpct(e: ref Style->Expr): int
+{
+	if(e == nil)
+		return 0;
+	if(e.op == 'n')
+		return e.pct != 0.0;
+	for(i := 0; i < len e.kids; i++)
+		if(exprpct(e.kids[i]))
+			return 1;
+	return 0;
+}
+
+# stretch(<length>), which needs no basis
+stretchlen(l: Style->Len): int
+{
+	return l.kind == Style->Lstretch && l.e != nil && !exprpct(l.e);
+}
+
+# stretch, the keyword (not stretch(<length-percentage>), a definite size)
+stretchkw(l: Style->Len): int
+{
+	return l.kind == Style->Lstretch && l.e == nil;
 }
 
 fit(mn, mx, avail: int): int
@@ -3199,7 +3241,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					if(k.st.mr.kind == Style->Lauto)
 						k.mr = 0;
 					need := k.ml + k.mr;	# of auto width: its margins at least (floats-wrap-bfc-with-margin-005)
-					if(k.st.width.kind != Style->Lauto && k.st.width.kind != Style->Lstretch)
+					if(k.st.width.kind != Style->Lauto && !stretchkw(k.st.width))
 						need = k.ml + k.w;
 					else if(k.kind == Ktable) {
 						(tmn, nil) := contribution(k);
@@ -3216,7 +3258,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 						(lx, rx) = band(fc, cy + ky, cy + ky + bh, cx, cx + cw);
 					}
 					avail := rx - lx - k.ml - k.mr;
-					if(k.w > avail && (k.st.width.kind == Style->Lauto || k.st.width.kind == Style->Lstretch))
+					if(k.w > avail && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
 						k.w = clampw(k, avail, cw);
 					automargins(k, rx - lx);
 					k.x = lx - ox + k.ml;
@@ -9101,7 +9143,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	if(mrauto)
 		k.mr = 0;
 	w := specw(k, st.width, cbw);
-	if(st.width.kind == Style->Lstretch) {
+	if(stretchkw(st.width)) {
 		# stretch: what the insets leave, from the static position when both are auto
 		avail := cbw;
 		if(!lauto)
@@ -9247,14 +9289,14 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	}
 	layblock(l, k, cbw, cbh, nil, 0, 0);
 	h := k.h;
-	if((st.height.kind == Style->Lauto && !truereplaced(k) && !(st.aspect > 0.0) || st.height.kind == Style->Lstretch) && !tauto && !bauto) {
+	if((st.height.kind == Style->Lauto && !truereplaced(k) && !(st.aspect > 0.0) || stretchkw(st.height)) && !tauto && !bauto) {
 		# (an auto height with a ratio comes from the width: aspect-ratio/abspos-003)
 		# the insets make it definite: laid out again at it, should its
 		# content care (a flex container's items stretch to it:
 		# web.dev's tabs, a nav at inset: 0, were their text's height)
 		h = clamph(k, cbh - top - bottom - k.mt - k.mb, cbh);
 		imposeh(l, k, h, cbw, cbh);
-	} else if(st.height.kind == Style->Lstretch) {
+	} else if(stretchkw(st.height)) {
 		avail := cbh;
 		if(!tauto)
 			avail -= top;
@@ -10301,11 +10343,13 @@ contribution(b: ref Box): (int, int)
 	(mn, mx) := intrinsic(b);
 	st := b.st;
 	mg := mgs(b);
-	if(st.minwidth.kind == Style->Lpx && st.minwidth.pct == 0.0 || sizekw(st.minwidth)) {
+	if(st.minwidth.kind == Style->Lpx && st.minwidth.pct == 0.0 || sizekw(st.minwidth) || stretchlen(st.minwidth)) {
 		w := ir(st.minwidth.px) + mg;
 		if(!st.borderbox)
 			w += hextra(b);
-		if(sizekw(st.minwidth)) {
+		if(stretchlen(st.minwidth))
+			w = specw(b, st.minwidth, -1) + mg;
+		else if(sizekw(st.minwidth)) {
 			# min-content, max-content, fit-content(<length>); a
 			# percentage argument is cyclic here, and the clamp leaves
 			# the min-content size (fit-content-length-percentage-012)
@@ -10319,11 +10363,13 @@ contribution(b: ref Box): (int, int)
 		if(mx < w)
 			mx = w;
 	}
-	if(st.maxwidth.kind == Style->Lpx && st.maxwidth.pct == 0.0 || sizekw(st.maxwidth)) {
+	if(st.maxwidth.kind == Style->Lpx && st.maxwidth.pct == 0.0 || sizekw(st.maxwidth) || stretchlen(st.maxwidth)) {
 		w := ir(st.maxwidth.px) + mg;
 		if(!st.borderbox)
 			w += hextra(b);
-		if(sizekw(st.maxwidth)) {
+		if(stretchlen(st.maxwidth))
+			w = specw(b, st.maxwidth, -1) + mg;
+		else if(sizekw(st.maxwidth)) {
 			# a cyclic percentage argument: as none, clamped to the
 			# max-content size (fit-content-length-percentage-013)
 			v := st.maxwidth;
@@ -10395,6 +10441,12 @@ intrinsic1(b: ref Box): (int, int)
 		if(compressible(b))
 			return (ex, w + mgs(b));	# <img width=1024> under max-width: 95% (debian.org's carousel)
 		return (w + mgs(b), w + mgs(b));
+	}
+	if(st.width.kind == Style->Lstretch && st.width.e != nil && !exprpct(st.width.e) && b != nowidth) {
+		w := res(Len(Style->Lcalc, 0.0, 0.0, st.width.e), 0);	# stretch(<length>): the margin box
+		if(w < ex)
+			w = ex;
+		return (w, w);
 	}
 	if(st.contain & (Style->CTsize|Style->CTinlinesize)) {
 		# size containment: as if empty, but for its explicit intrinsic
@@ -10734,6 +10786,16 @@ definiteh(b: ref Box): int
 		if(!st.borderbox)
 			w += hextra(b);
 		h := ratioh(b, w) - vextra(b);
+		if(h < 0)
+			h = 0;
+		return h;
+	}
+	if(st.height.kind == Style->Lstretch && st.height.e != nil) {
+		# stretch(<length-percentage>): definite when its argument is
+		h := spech(b, st.height, pcth);
+		if(h < 0)
+			return -1;
+		h -= vextra(b);
 		if(h < 0)
 			h = 0;
 		return h;

@@ -4863,6 +4863,20 @@ lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		"fit-content" or "-webkit-fit-content" or "-moz-fit-content" =>
 			return (1, kw(Lfit));
 		}
+	if(len v == 1 && v[0].kind == Kfunction && lower(v[0].s) == "stretch") {
+		# stretch(<length-percentage>): the margin box's size, its
+		# argument kept as an expression (Sizing 4 §3.1)
+		(ok, l) := length(nows(v[0].kids), ctx);
+		if(!ok)
+			return (0, kw(Lauto));
+		case l.kind {
+		Lpx =>
+			return (1, Len(Lstretch, 0.0, 0.0, ref Expr('n', l.px, l.pct, nil)));
+		Lcalc =>
+			return (1, Len(Lstretch, 0.0, 0.0, l.e));
+		}
+		return (0, kw(Lauto));
+	}
 	if(len v == 1 && v[0].kind == Kfunction && v[0].s == "fit-content") {
 		# fit-content(<length-percentage>): the argument in px and pct
 		(ok, l) := length(nows(v[0].kids), ctx);

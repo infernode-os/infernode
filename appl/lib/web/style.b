@@ -7740,15 +7740,37 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			return 0;
 		st.indent = l;
 	"text-transform" =>
-		case id {
-		"none" => st.transform = TTnone;
-		"uppercase" => st.transform = TTupper;
-		"lowercase" => st.transform = TTlower;
-		"capitalize" => st.transform = TTcap;
-		"full-width" => st.transform = TTfull;
-		"full-size-kana" => ;
-		* => return 0;
+		# none, or a case, full-width and full-size-kana, each at most once
+		x := nows(v);
+		t := 0;
+		for(k := 0; k < len x; k++) {
+			if(x[k].kind != Kident)
+				return 0;
+			c := lower(x[k].s);
+			b := 0;
+			case c {
+			"none" =>
+				if(len x != 1)
+					return 0;
+			"uppercase" or "lowercase" or "capitalize" =>
+				if(t & TTcase)
+					return 0;
+				case c {
+				"uppercase" => t |= TTupper;
+				"lowercase" => t |= TTlower;
+				* => t |= TTcap;
+				}
+			"full-width" => b = TTfull;
+			"full-size-kana" => b = TTkana;
+			* => return 0;
+			}
+			if(t & b)
+				return 0;
+			t |= b;
 		}
+		if(len x == 0)
+			return 0;
+		st.transform = t;
 	"letter-spacing" or "word-spacing" =>
 		sp := 0.0;
 		if(id != "normal") {

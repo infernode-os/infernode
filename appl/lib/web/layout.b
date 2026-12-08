@@ -10769,6 +10769,49 @@ isideo(c: int): int
 # ASCII to the full-width forms
 transform(s: string, t: int, first: int, lang: string): string
 {
+	s = casemap(s, t & Style->TTcase, first, lang);
+	if(t & Style->TTfull) {
+		# spaces are mapped by text() once collapsed
+		for(i := 0; i < len s; i++)
+			if(s[i] >= '!' && s[i] <= '~')
+				s[i] += 16rFF01 - '!';
+	}
+	if(t & Style->TTkana)
+		for(i := 0; i < len s; i++)
+			s[i] = fullkana(s[i]);
+	return s;
+}
+
+# full-size-kana (Text 3 §2.1, its table): small kana to their full size
+smallkana := array[] of {
+	16r3041, 16r3042, 16r3043, 16r3044, 16r3045, 16r3046, 16r3047, 16r3048, 16r3049, 16r304A,
+	16r3063, 16r3064, 16r3083, 16r3084, 16r3085, 16r3086, 16r3087, 16r3088, 16r308E, 16r308F,
+	16r3095, 16r304B, 16r3096, 16r3051,
+	16r30A1, 16r30A2, 16r30A3, 16r30A4, 16r30A5, 16r30A6, 16r30A7, 16r30A8, 16r30A9, 16r30AA,
+	16r30C3, 16r30C4, 16r30E3, 16r30E4, 16r30E5, 16r30E6, 16r30E7, 16r30E8, 16r30EE, 16r30EF,
+	16r30F5, 16r30AB, 16r30F6, 16r30B1,
+	16r31F0, 16r30AF, 16r31F1, 16r30B7, 16r31F2, 16r30B9, 16r31F3, 16r30C8, 16r31F4, 16r30CC,
+	16r31F5, 16r30CF, 16r31F6, 16r30D2, 16r31F7, 16r30D5, 16r31F8, 16r30D8, 16r31F9, 16r30DB,
+	16r31FA, 16r30E0, 16r31FB, 16r30E9, 16r31FC, 16r30EA, 16r31FD, 16r30EB, 16r31FE, 16r30EC,
+	16r31FF, 16r30ED,
+	16rFF67, 16rFF71, 16rFF68, 16rFF72, 16rFF69, 16rFF73, 16rFF6A, 16rFF74, 16rFF6B, 16rFF75,
+	16rFF6C, 16rFF94, 16rFF6D, 16rFF95, 16rFF6E, 16rFF96, 16rFF6F, 16rFF82,
+	16r1B132, 16r3053, 16r1B150, 16r3090, 16r1B151, 16r3091, 16r1B152, 16r3092,
+	16r1B155, 16r30B3, 16r1B164, 16r30F0, 16r1B165, 16r30F1, 16r1B166, 16r30F2, 16r1B167, 16r30F3,
+};
+
+fullkana(c: int): int
+{
+	if(c < 16r3041)
+		return c;
+	for(i := 0; i < len smallkana; i += 2)
+		if(smallkana[i] == c)
+			return smallkana[i+1];
+	return c;
+}
+
+casemap(s: string, t: int, first: int, lang: string): string
+{
 	case t {
 	Style->TTupper =>
 		if(bidi != nil)
@@ -10796,11 +10839,6 @@ transform(s: string, t: int, first: int, lang: string): string
 			at = isspace(c) || bidi != nil && bidi->punct(c) || c == '-';
 		}
 		return r;
-	Style->TTfull =>
-		# spaces are mapped by text() once collapsed
-		for(i := 0; i < len s; i++)
-			if(s[i] >= '!' && s[i] <= '~')
-				s[i] += 16rFF01 - '!';
 	}
 	return s;
 }
@@ -11083,13 +11121,13 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		if(isspace(c) && collapsesp) {
 			while(i < len s && isspace(s[i]) && !(s[i] == '\n' && keepnl))
 				i++;
-			if(st.transform == Style->TTfull)	# full-width: the space that is left is an ideographic one
+			if(st.transform & Style->TTfull)	# full-width: the space that is left is an ideographic one
 				r = ref Seg(ref Item(Ispace, "　", fc.width("　") + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
 			else
 				r = ref Seg(ref Item(Ispace, " ", fc.space + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
 			continue;
 		}
-		if(c == ' ' && st.transform == Style->TTfull)
+		if(c == ' ' && st.transform & Style->TTfull)
 			c = '　';
 		if(c == ' ' || c == '\t' || hangsp(c)) {
 			# preserved spaces: each is a break opportunity (unless nowrap)

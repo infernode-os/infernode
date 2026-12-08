@@ -78,7 +78,10 @@ Style: module
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
 	Astart, Aend, Aleft, Aright, Acenter, Ajustify, Aauto: con iota;	# text-align (auto: text-align-last only)
-	TTnone, TTupper, TTlower, TTcap, TTfull: con iota;			# text-transform
+	TTnone, TTupper, TTlower, TTcap: con iota;			# text-transform's case, and its bits:
+	TTfull: con 4;	# full-width
+	TTkana: con 8;	# full-size-kana
+	TTcase: con 3;	# the case's bits
 	TDunder, TDover, TDthrough: con 1<<iota;			# text-decoration-line bits
 	VAbaseline, VAtop, VAmiddle, VAbottom, VAtexttop, VAtextbottom, VAsub, VAsuper, VAlen: con iota;
 	# unicode-bidi

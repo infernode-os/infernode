@@ -62,8 +62,10 @@ SESSIONS = os.environ.get("CLAUDE_GATE_SESSIONS", "0") == "1"
 SESSION_IDLE = float(os.environ.get("CLAUDE_GATE_SESSION_IDLE", "900"))
 SESSION_MAX = int(os.environ.get("CLAUDE_GATE_SESSION_MAX", "8"))
 # The CLI thinks by default, and its thinking is most of a turn's output.
-THINKING = ({"thinking": {"type": "disabled"}}
-            if os.environ.get("CLAUDE_GATE_THINKING") == "off" else {})
+# CLAUDE_GATE_EFFORT (low, medium, high) sets the SDK's effort; measured,
+# `thinking: disabled` changed nothing on the model tried.
+THINKING = ({"effort": os.environ["CLAUDE_GATE_EFFORT"]}
+            if os.environ.get("CLAUDE_GATE_EFFORT") else {})
 
 # Models advertised on /v1/models — the CLI accepts these aliases directly,
 # and llmsrv/Settings surface them in the model picker via /mnt/llm/models.

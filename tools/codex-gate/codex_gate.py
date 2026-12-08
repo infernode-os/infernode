@@ -148,6 +148,11 @@ ADAPTER_INSTRUCTIONS = (
 # via `-`.  Transcripts outgrow argv, so stdin is the default.
 PROMPT_ARGV = os.environ.get("CODEX_GATE_PROMPT_ARGV", "") == "1"
 
+# Experimental: serve from one `codex app-server` with a thread per
+# conversation instead of a `codex exec` per request (appserver.py).
+APPSERVER = os.environ.get("CODEX_GATE_APPSERVER", "") == "1"
+_appserver = None
+
 
 # ── pinned CLI feature surface (INFR-413) ──────────────────────────
 #
@@ -535,10 +540,12 @@ def toolcalls_json(calls):
     """calls: [(name, args-dict)] → OpenAI tool_calls.  `arguments` MUST be
     a JSON string — llmclient.b picks String."""
     out = []
-    for i, (name, args) in enumerate(calls):
+    for i, call in enumerate(calls):
+        name, args = call[0], call[1]
+        cid = call[2] if len(call) > 2 else "call_" + uuid.uuid4().hex[:16]
         out.append({
             "index": i,
-            "id": "call_" + uuid.uuid4().hex[:16],
+            "id": cid,
             "type": "function",
             "function": {
                 "name": name,
@@ -976,6 +983,28 @@ async def codex_turn(model, system_prompt, prompt, tooldefs):
     return text, [], usage
 
 
+async def appserver_turn(model, system_prompt, history, tooldefs):
+    """(content, [(name, args, call id)], usage) through app-server."""
+    global _appserver
+    import appserver
+    if _appserver is None:
+        argv = [CODEX_BIN, "app-server", "--strict-config"]
+        for feature in disabled_features():
+            argv += ["--disable", feature]
+        _appserver = appserver.AppServer(argv, child_env(), WORKDIR)
+    trailing = []
+    history = list(history)
+    while history and history[-1].get("role") == "tool":
+        trailing.insert(0, history.pop())
+    async with _sem:
+        try:
+            return await appserver.gate_turn(
+                _appserver, model, system_prompt, history, trailing, tooldefs,
+                render_prompt, SANDBOX, WORKDIR)
+        except appserver.AppServerError as e:
+            raise CodexError(str(e))
+
+
 # ── mock backend (CODEX_GATE_MOCK=1) ───────────────────────────────
 
 async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools):
@@ -1032,6 +1061,8 @@ async def chat_completions(request):
     trailing = [m for m in history if m.get("role") == "tool"]
     if MOCK:
         turn = mock_turn(model, system_prompt, prompt, tooldefs, trailing)
+    elif APPSERVER:
+        turn = appserver_turn(model, system_prompt, history, tooldefs)
     else:
         turn = codex_turn(model, system_prompt, prompt, tooldefs)
 

@@ -1,0 +1,395 @@
+# appserver.py — codex-gate over `codex app-server` (CODEX_GATE_APPSERVER=1).
+#
+# Experimental.  The default codex-gate runs one `codex exec` per request:
+# the transcript replayed as text into a new CLI each time, the caller's
+# tools described in the prompt and asked for in a JSON reply.  Measured,
+# none of its input was read from the prompt cache, and every tool step
+# started a process and sent the whole conversation again.
+#
+# Here one `codex app-server` serves the gate.  Each conversation is an
+# ephemeral thread (held in memory, no session files), started with the
+# caller's system prompt as its base instructions and the caller's tools as
+# dynamic tools, which Codex calls by asking the client (item/tool/call).
+# Such a request is answered only when llmsrv sends the tool's result on
+# the next HTTP request, so a turn's tool loop stays in one thread, as
+# claude-gate holds its turns.  A request that continues a conversation --
+# the messages its thread answered last, its answer, then the user's next
+# -- is sent only the new text.  Anything else starts a new thread with the
+# history replayed.
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import time
+import uuid
+
+log = logging.getLogger("codex-gate")
+
+IDLE = float(os.environ.get("CODEX_GATE_THREAD_IDLE", "900"))
+MAXCONVS = int(os.environ.get("CODEX_GATE_THREAD_MAX", "16"))
+FLUSH_WAIT = 0.5        # seconds a batch of calls waits for its usage note
+NEUTRAL_SYSTEM = "You are a helpful assistant."
+
+
+class AppServerError(Exception):
+    pass
+
+
+def msghash(m):
+    calls = [((tc.get("function") or {}).get("name"),
+              (tc.get("function") or {}).get("arguments"))
+             for tc in m.get("tool_calls") or []]
+    c = m.get("content")
+    if not isinstance(c, str):
+        c = json.dumps(c, sort_keys=True)
+    raw = json.dumps([m.get("role"), c, calls, m.get("tool_call_id")])
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def signature(model, system_prompt, tooldefs):
+    raw = json.dumps([model, system_prompt, tooldefs], sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+class Usage:
+    def __init__(self):
+        self.calls = 0
+        self.input = 0
+        self.cached = 0
+        self.output = 0
+        self.reasoning = 0
+        self.context = 0
+
+    def add(self, last):
+        i = int(last.get("inputTokens") or 0)
+        c = int(last.get("cachedInputTokens") or 0)
+        self.calls += 1
+        self.input += i
+        self.cached += c
+        self.output += int(last.get("outputTokens") or 0)
+        self.reasoning += int(last.get("reasoningOutputTokens") or 0)
+        self.context = i
+
+    def openai(self):
+        return {
+            "prompt_tokens": self.context,
+            "completion_tokens": self.output,
+            "total_tokens": self.context + self.output,
+            "prompt_tokens_details": {"cached_tokens": self.cached},
+            "gate": {
+                "api_calls": self.calls,
+                "input_tokens": self.input - self.cached,
+                "cache_read_input_tokens": self.cached,
+                "output_tokens": self.output,
+                "reasoning_output_tokens": self.reasoning,
+            },
+        }
+
+
+class Turn:
+    """One user turn on a thread: the HTTP requests it answers take events
+    from it -- ("tool_calls", [(name, args, id)], text, usage),
+    ("final", text, usage) or ("error", message)."""
+
+    def __init__(self, conv):
+        self.conv = conv
+        self.events = asyncio.Queue()
+        self.batch = []
+        self.text = ""
+        self.usage = Usage()
+        self.flusher = None
+
+    def take(self):
+        u, self.usage = self.usage, Usage()
+        t, self.text = self.text, ""
+        return t, u.openai()
+
+    def flush(self):
+        if self.flusher is not None:
+            self.flusher.cancel()
+            self.flusher = None
+        if self.batch:
+            calls, self.batch = self.batch, []
+            text, usage = self.take()
+            self.events.put_nowait(("tool_calls", calls, text, usage))
+
+    def call(self, call_id, name, args):
+        self.batch.append((name, args, call_id))
+        # The usage note that ends a model response normally comes after
+        # its calls and flushes them; this is in case it does not.
+        if self.flusher is None:
+            self.flusher = asyncio.get_running_loop().call_later(
+                FLUSH_WAIT, self.flush)
+
+
+class Conversation:
+    def __init__(self, server, thread_id, sig):
+        self.server = server
+        self.thread = thread_id
+        self.sig = sig
+        self.prefix = None
+        self.busy = True
+        self.turn = None
+        self.last_used = time.monotonic()
+
+    def continues(self, sig, hashes, history):
+        if self.busy or self.prefix is None or sig != self.sig:
+            return None
+        n = len(self.prefix)
+        if len(hashes) < n + 2 or hashes[:n] != self.prefix:
+            return None
+        if history[n].get("role") != "assistant" or history[n].get("tool_calls"):
+            return None
+        rest = history[n + 1:]
+        if not all(m.get("role") == "user" for m in rest):
+            return None
+        return rest
+
+
+class AppServer:
+    """One `codex app-server` child, spoken to in JSON-RPC over stdio."""
+
+    def __init__(self, argv, env, cwd):
+        self.argv = argv
+        self.env = env
+        self.cwd = cwd
+        self.proc = None
+        self.next_id = 0
+        self.pending = {}
+        self.convs = {}           # thread id -> Conversation
+        self.calls = {}           # tool call id -> (Conversation, rpc id)
+        self.lock = asyncio.Lock()
+
+    async def ensure(self):
+        async with self.lock:
+            if self.proc is not None and self.proc.returncode is None:
+                return
+            self.convs.clear()
+            self.calls.clear()
+            log.info("starting %s", " ".join(self.argv))
+            self.proc = await asyncio.create_subprocess_exec(
+                *self.argv, cwd=self.cwd, env=self.env,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, limit=1 << 26)
+            asyncio.create_task(self.read(self.proc))
+            asyncio.create_task(self.drain(self.proc))
+            await self.request("initialize", {
+                "clientInfo": {"name": "infernode-codex-gate", "version": "1"},
+                "capabilities": {"experimentalApi": True}})
+            self.send({"method": "initialized"})
+
+    def send(self, obj):
+        self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+
+    async def request(self, method, params):
+        self.next_id += 1
+        rid = self.next_id
+        fut = asyncio.get_running_loop().create_future()
+        self.pending[rid] = fut
+        self.send({"id": rid, "method": method, "params": params})
+        msg = await fut
+        if "error" in msg:
+            e = msg["error"]
+            raise AppServerError(e.get("message") if isinstance(e, dict) else str(e))
+        return msg.get("result") or {}
+
+    async def drain(self, proc):
+        while True:
+            line = await proc.stderr.readline()
+            if not line:
+                return
+            log.debug("app-server: %s", line.decode("utf-8", "replace").rstrip())
+
+    async def read(self, proc):
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                break
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            try:
+                self.dispatch(msg)
+            except Exception:                       # noqa: BLE001
+                log.exception("app-server message %s", line[:200])
+        log.warning("app-server exited (rc=%s)", proc.returncode)
+        for fut in self.pending.values():
+            if not fut.done():
+                fut.set_result({"error": {"message": "codex app-server exited"}})
+        self.pending.clear()
+        for conv in list(self.convs.values()):
+            if conv.turn is not None:
+                conv.turn.events.put_nowait(("error", "codex app-server exited"))
+
+    def dispatch(self, msg):
+        if "id" in msg and "method" in msg:
+            self.server_request(msg)
+        elif "id" in msg:
+            fut = self.pending.pop(msg["id"], None)
+            if fut is not None and not fut.done():
+                fut.set_result(msg)
+        else:
+            self.notification(msg.get("method"), msg.get("params") or {})
+
+    def server_request(self, msg):
+        method = msg["method"]
+        p = msg.get("params") or {}
+        conv = self.convs.get(p.get("threadId"))
+        if method == "item/tool/call" and conv is not None and conv.turn is not None:
+            cid = p.get("callId") or ("call_" + uuid.uuid4().hex[:16])
+            args = p.get("arguments")
+            if not isinstance(args, dict):
+                args = {}
+            self.calls[cid] = (conv, msg["id"])
+            conv.turn.call(cid, p.get("tool") or "", args)
+            return
+        # Approvals and anything else: no.  Native tools are disabled; a
+        # request for one is refused rather than left waiting.
+        log.warning("refusing app-server request %s", method)
+        self.send({"id": msg["id"], "error": {"code": -32000,
+                                              "message": "not permitted by codex-gate"}})
+
+    def notification(self, method, p):
+        conv = self.convs.get(p.get("threadId"))
+        if conv is None or conv.turn is None:
+            return
+        turn = conv.turn
+        if method == "thread/tokenUsage/updated":
+            last = (p.get("tokenUsage") or {}).get("last") or {}
+            turn.usage.add(last)
+            turn.flush()
+        elif method == "item/completed":
+            item = p.get("item") or {}
+            if item.get("type") == "agentMessage" and item.get("text"):
+                turn.text += ("\n\n" if turn.text else "") + item["text"]
+        elif method == "turn/completed":
+            t = p.get("turn") or {}
+            turn.flush()
+            if t.get("status") == "completed":
+                text, usage = turn.take()
+                turn.events.put_nowait(("final", text, usage))
+            else:
+                err = t.get("error") or {}
+                if isinstance(err, dict):
+                    err = err.get("message") or json.dumps(err)
+                turn.events.put_nowait(("error", err or "turn %s" % t.get("status")))
+
+    def answer(self, call_id, content, ok):
+        hit = self.calls.pop(call_id, None)
+        if hit is None:
+            return None
+        conv, rid = hit
+        self.send({"id": rid, "result": {
+            "success": bool(ok),
+            "contentItems": [{"type": "inputText", "text": content}]}})
+        return conv
+
+    def make_room(self):
+        idle = sorted((c for c in self.convs.values() if not c.busy),
+                      key=lambda c: c.last_used)
+        now = time.monotonic()
+        for c in idle:
+            if len(self.convs) >= MAXCONVS or now - c.last_used > IDLE:
+                self.convs.pop(c.thread, None)
+                asyncio.create_task(self.unsubscribe(c.thread))
+
+    async def unsubscribe(self, thread):
+        try:
+            await self.request("thread/unsubscribe", {"threadId": thread})
+        except Exception:                           # noqa: BLE001
+            pass
+
+    async def start_thread(self, sig, model, system_prompt, tooldefs,
+                           sandbox, cwd):
+        self.make_room()
+        params = {
+            "ephemeral": True,
+            "cwd": cwd,
+            "sandbox": sandbox,
+            "approvalPolicy": "never",
+            "baseInstructions": system_prompt or NEUTRAL_SYSTEM,
+            "dynamicTools": [{
+                "type": "function",
+                "name": (td.get("function") or {}).get("name", "tool"),
+                "description": (td.get("function") or {}).get("description", ""),
+                "inputSchema": (td.get("function") or {}).get("parameters")
+                or {"type": "object", "properties": {}},
+            } for td in tooldefs],
+        }
+        if model and model != "default":
+            params["model"] = model
+        r = await self.request("thread/start", params)
+        tid = r["thread"]["id"]
+        conv = Conversation(self, tid, sig)
+        self.convs[tid] = conv
+        return conv
+
+    async def start_turn(self, conv, text):
+        conv.turn = Turn(conv)
+        conv.busy = True
+        await self.request("turn/start", {
+            "threadId": conv.thread, "input": [{"type": "text", "text": text}]})
+        return conv.turn
+
+
+def settle(conv, event, answered):
+    conv.last_used = time.monotonic()
+    if event[0] == "final":
+        conv.prefix = answered
+        conv.busy = False
+        conv.turn = None
+    elif event[0] == "error":
+        conv.server.convs.pop(conv.thread, None)
+
+
+async def gate_turn(server, model, system_prompt, history, trailing,
+                    tooldefs, render, sandbox, cwd):
+    """(content, [(name, args, id)], usage) for one HTTP request."""
+    await server.ensure()
+    answered = [msghash(m) for m in history + trailing]
+
+    if trailing:
+        conv = None
+        for tm in trailing:
+            content = tm.get("content") or ""
+            ok = not (content.startswith("Error:") or content.startswith("error:"))
+            conv = server.answer(tm.get("tool_call_id", ""), content, ok) or conv
+        if conv is not None and conv.turn is not None:
+            event = await conv.turn.events.get()
+            return finish(conv, event, answered)
+        log.warning("tool results with no held call: replayed in a new thread")
+        history = history + trailing
+
+    sig = signature(model, system_prompt, tooldefs)
+    hashes = [msghash(m) for m in history]
+    conv = rest = None
+    for c in list(server.convs.values()):
+        rest = c.continues(sig, hashes, history)
+        if rest is not None:
+            conv = c
+            break
+    if conv is not None:
+        text = "\n\n".join((m.get("content") or "") for m in rest)
+        log.debug("thread %s continued (%d messages kept)", conv.thread, len(conv.prefix))
+    else:
+        text = render(history)
+        if not text:
+            raise AppServerError("no user content in messages")
+        conv = await server.start_thread(sig, model, system_prompt, tooldefs,
+                                         sandbox, cwd)
+        log.debug("thread %s started (%d messages replayed)", conv.thread, len(history))
+    turn = await server.start_turn(conv, text)
+    event = await turn.events.get()
+    return finish(conv, event, answered)
+
+
+def finish(conv, event, answered):
+    settle(conv, event, answered)
+    if event[0] == "error":
+        raise AppServerError(event[1])
+    if event[0] == "tool_calls":
+        return event[2], event[1], event[3]
+    return event[1], [], event[2]

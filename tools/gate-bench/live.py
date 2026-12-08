@@ -7,7 +7,8 @@ case starts the gate it needs; every turn is billed, so they are short.
     live.py codex CODEX_HOME [MODEL] codex-gate in app-server mode over a
                                      copy of a Codex home (it is written to)
 
-Environment: CODEX_GATE_BIN for the codex binary.  Prints "ok: ..." per
+Environment: CODEX_GATE_BIN for the codex binary; LIVE_ONLY="revoked idle
+logs" runs those cases alone (the ones that start their own gate).  Prints "ok: ..." per
 case and a summary line of tokens; exits 1 at the first failure."""
 
 import json
@@ -22,6 +23,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from apirelay import Relay  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -125,6 +129,8 @@ class Gate:
         for _ in range(300):
             try:
                 self.health()
+                if self.proc.poll() is not None:
+                    break       # another gate holds the port (a run left over)
                 return
             except Exception:
                 if self.proc.poll() is not None:
@@ -514,8 +520,117 @@ def t_logs():
        % (len(secrets), len(_gates)))
 
 
+
+def t_revoked():
+    """The login is revoked in the middle of a conversation: the turn is
+    answered with an error that says so, in good time, nothing is left
+    busy, and once the login is good again the conversation goes on.
+    claude: a relay before the API refuses as a revoked token is refused.
+    codex: auth.json given tokens that are none and the app-server started
+    again (the real file kept outside the home and put back whatever
+    happens); no request is made with a real token on its behalf."""
+    m = [{"role": "system", "content": SYS},
+         {"role": "user", "content": "Remember the number 41. Reply OK."}]
+    if KIND == "claude":
+        relay = Relay(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+        g = Gate(ANTHROPIC_BASE_URL=relay.url)
+        a = text(g.post(req(m)), "revoked: first turn")
+        if not relay.passed:
+            fail("revoked: the CLI did not go through the relay")
+        relay.revoked = True
+        restore = lambda: setattr(relay, "revoked", False)
+    else:
+        g = Gate()
+        a = text(g.post(req(m)), "revoked: first turn")
+        auth = os.path.join(CXHOME, "auth.json")
+        keep = tempfile.mkdtemp(prefix="revoked-")
+        bak = os.path.join(keep, "auth.json")
+        shutil.copy2(auth, bak)
+        try:
+            j = json.load(open(auth))
+            tok = j.get("tokens") or {}
+            for k in ("access_token", "refresh_token"):
+                if k in tok:
+                    tok[k] = "revoked-" + "x" * 40
+            with open(auth, "w") as f:
+                json.dump(j, f)
+            for p in clis(g):
+                os.kill(p, signal.SIGKILL)
+        except BaseException:
+            shutil.copy2(bak, auth)
+            raise
+
+        def restore():
+            shutil.copy2(bak, auth)
+            shutil.rmtree(keep, ignore_errors=True)
+    try:
+        m += [{"role": "assistant", "content": a},
+              {"role": "user", "content": "What number? One word."}]
+        t0 = time.time()
+        st, b = g.post(req(m), timeout=240)
+        took = time.time() - t0
+        if st == 200:
+            fail("revoked: answered 200 with the login revoked (%s)" % str(b)[:300])
+        msg = json.dumps(b) if not isinstance(b, str) else b
+        if took > 120:
+            fail("revoked: the error took %.0fs" % took)
+        g.until(lambda: g.health().get("busy", 0) == 0, 20,
+                "revoked: a conversation left busy")
+        words = ("auth", "login", "revoked", "401", "token", "credential", "unauthor")
+        said = any(w in msg.lower() for w in words)
+    finally:
+        restore()
+    if KIND == "codex":
+        for p in clis(g):
+            os.kill(p, signal.SIGKILL)
+    m += [{"role": "user", "content": "The number again? Digits only."}]
+    t1 = time.time()
+    c = text(g.post(req(m), timeout=240), "revoked: after the login came back")
+    if "41" not in c:
+        fail("revoked: the conversation forgot the number after the login came back: %r" % c)
+    ok("login revoked mid-conversation: %d in %.1fs (%s), then %r in %.1fs once it "
+       "was good again" % (st, took, "names the login" if said else
+                           "WITHOUT naming the login: " + msg[:160], c[:20],
+                           time.time() - t1))
+    if KIND == "claude":
+        # Revoked while a tool call is held: the refusal comes on the
+        # request that carries the result, and the turn is not left held.
+        relay.revoked = False
+        tm = [{"role": "system", "content": SYS},
+              {"role": "user", "content": "Call lookup with key 'colour', then tell me "
+               "what it says."}]
+        c = answer(g.post(req(tm, tools=TOOLS)), "revoked: tool call")
+        tcs = c["message"].get("tool_calls") or []
+        if not tcs:
+            fail("revoked: no tool call to hold (%r)" % c["message"])
+        relay.revoked = True
+        tm += [c["message"]] + [{"role": "tool", "tool_call_id": t["id"],
+                                 "content": "teal"} for t in tcs]
+        t2 = time.time()
+        st2, b2 = g.post(req(tm, tools=TOOLS), timeout=240)
+        relay.revoked = False
+        if st2 != 401:
+            fail("revoked mid tool loop: %d %s" % (st2, str(b2)[:300]))
+        g.until(lambda: g.health().get("held_turns", 0) == 0 and
+                g.health().get("busy", 0) == 0, 20,
+                "revoked mid tool loop: a turn left held")
+        d = text(g.post(req(tm, tools=TOOLS)), "revoked: tool loop after")
+        if "teal" not in d.lower():
+            fail("revoked: the tool loop's answer after the login came back: %r" % d)
+        ok("login revoked with a tool call held: 401 in %.1fs on the result, nothing "
+           "left held, then %r" % (time.time() - t2, d[:30]))
+        ok("  (the relay refused %d requests and passed %d)" % (relay.refused, relay.passed))
+    g.stop()
+
+
 def main():
     t0 = time.time()
+    only = os.environ.get("LIVE_ONLY")
+    if only:
+        # Cases that start their own gates, by name: LIVE_ONLY="revoked logs".
+        for name in only.split():
+            globals()["t_" + name]()
+        return
     g = Gate()
     m = t_continue(g)
     t_hangup(g)
@@ -531,6 +646,7 @@ def main():
         fail("traceback in the gate's log:\n" + g.log()[-3000:])
     g.stop()
     t_idle()
+    t_revoked()
     t_logs()
     print("live %s: %d requests, %d prompt tokens (%d cached), %d completion, %.0fs"
           % (KIND, TOKENS["requests"], TOKENS["prompt"], TOKENS["cached"],
@@ -538,4 +654,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        # An exception (a request timing out) leaves no gate behind to
+        # answer the next run's requests on its port.
+        for g in _gates:
+            g.stop()

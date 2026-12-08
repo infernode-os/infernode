@@ -680,7 +680,28 @@ async def respond(request, model, text, calls, usage_tokens, stream,
 # ── codex CLI backend ──────────────────────────────────────────────
 
 class CodexError(Exception):
-    pass
+    kind = None             # the app-server's codexErrorInfo, if it gave one
+
+
+# What codex says of a login that is gone (revoked, expired, logged out
+# elsewhere, a refresh token used twice), where it gives no codexErrorInfo:
+# exec mode, and older app-servers.
+LOGIN_REFUSED = re.compile(
+    r"access token could not be refreshed|log out and sign in again|"
+    r"refresh token (?:was already used|has expired|is invalid)|"
+    r"refresh_token_(?:reused|expired|invalidated)|not logged in|"
+    r"\b401 Unauthorized\b", re.I)
+
+
+def login_error_body(e):
+    return {"error": {
+        "message": "codex-gate: the Codex login was refused (%s); run `codex "
+                   "login` for this gate's Codex home, then try again" % e,
+        "type": "authentication_error"}}
+
+
+def login_refused(e):
+    return getattr(e, "kind", None) == "unauthorized" or bool(LOGIN_REFUSED.search(str(e)))
 
 
 class UsageLimitError(CodexError):
@@ -1088,7 +1109,9 @@ async def appserver_turn(model, system_prompt, history, tooldefs, effort=""):
                 _appserver, model, system_prompt, history, trailing, tooldefs,
                 render_prompt, SANDBOX, WORKDIR, effort, EXEC_TIMEOUT)
         except appserver.AppServerError as e:
-            raise CodexError(str(e))
+            err = CodexError(str(e))
+            err.kind = e.kind
+            raise err
 
 
 # ── mock backend (CODEX_GATE_MOCK=1) ───────────────────────────────
@@ -1223,12 +1246,22 @@ async def chat_completions(request):
                     b"\n\ndata: [DONE]\n\n")
                 await stream_response.write_eof()
                 return stream_response
+            if login_refused(e):
+                await stream_response.write(
+                    b"data: " + json.dumps(login_error_body(e)).encode() +
+                    b"\n\ndata: [DONE]\n\n")
+                await stream_response.write_eof()
+                return stream_response
             return await respond(request, model, "ERROR: codex-gate: %s" % e,
                                  [], 0, True, stream_response)
         if quota is not None:
             return web.json_response(quota_error_body(quota), status=429)
         if capacity is not None:
             return web.json_response(capacity_error_body(capacity), status=503)
+        if login_refused(e):
+            # The caller's to hear about, as a refused key is: 401, not a
+            # gate fault to retry.
+            return web.json_response(login_error_body(e), status=401)
         return web.json_response(
             {"error": {"message": "codex-gate: %s" % e, "type": "gate_error"}},
             status=502)

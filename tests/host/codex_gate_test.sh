@@ -230,6 +230,37 @@ if echo "$stream_error" | grep -q '"content"'; then
 fi
 pass "streaming usage-limit error is not assistant content"
 
+# A revoked or expired login: 401 with type authentication_error, the
+# caller told to log in again; streamed, a structured error, not content.
+LOGIN_PORT=$((PORT+5))
+CODEX_GATE_MOCK=1 \
+CODEX_GATE_MOCK_ERROR='Your access token could not be refreshed. Please log out and sign in again.' \
+CODEX_GATE_PORT=$LOGIN_PORT python3 "$GATE" >/dev/null 2>&1 &
+LOGIN_PID=$!
+i=0
+while ! curl -sf -m 1 "http://127.0.0.1:$LOGIN_PORT/health" >/dev/null 2>&1; do
+    i=$((i+1))
+    [ $i -lt 30 ] || { kill $LOGIN_PID; fail "login gate did not come up on :$LOGIN_PORT"; }
+    sleep 0.2
+done
+status="$(curl -s -o "$ERROR_BODY" -w '%{http_code}' \
+    "http://127.0.0.1:$LOGIN_PORT/v1/chat/completions" \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"default","messages":[{"role":"user","content":"hello"}]}')"
+stream_error="$(curl -s --no-buffer "http://127.0.0.1:$LOGIN_PORT/v1/chat/completions" \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"default","stream":true,"messages":[{"role":"user","content":"hello"}]}')"
+kill $LOGIN_PID 2>/dev/null || true
+[ "$status" = 401 ] || fail "a refused login returned HTTP $status ($(cat "$ERROR_BODY"))"
+grep -q '"type": "authentication_error"' "$ERROR_BODY" || fail "a refused login: no authentication_error type"
+grep -q 'codex login' "$ERROR_BODY" || fail "a refused login: the caller not told to log in"
+echo "$stream_error" | grep -q '"type": "authentication_error"' || \
+    fail "streamed refused login lost its structured error ($stream_error)"
+if echo "$stream_error" | grep -q '"content"'; then
+    fail "streamed refused login was emitted as assistant content"
+fi
+pass "a refused login is HTTP 401 authentication_error, streamed as an error"
+
 # A transient capacity failure is also structured at the trusted CLI boundary.
 # It must not become an ordinary successful assistant reply, which would make
 # callers unable to distinguish it safely from model-authored prose.
@@ -697,6 +728,27 @@ async def main():
     assert c == "ECHO: again effort=none", c
     assert len(sent("initialize")) == 2, "app-server not restarted"
     print("ok: app-server: a failed turn is an error, a dead app-server is started again")
+
+    # Killed between requests, the next request at once (before the gate
+    # has read its end): served on a new app-server, the history replayed,
+    # not answered "app-server exited".
+    c1, _, _ = await g.appserver_turn("default", "SYS", [U("kept")], [], "")
+    g._appserver.proc.kill()
+    c, _, _ = await g.appserver_turn("default", "SYS", [U("kept"), A(c1), U("later")], [], "")
+    assert "later" in c and "kept" in c, c
+    assert len(sent("initialize")) == 3, "app-server not restarted after a kill"
+    print("ok: app-server: killed between requests, the next request served on a new one")
+
+    # A revoked login: the error says so and carries its kind, for the
+    # handler's 401 (checked over HTTP below), and the thread is dropped.
+    try:
+        await g.appserver_turn("default", "SYS", [U("UNAUTH")], [], "")
+        raise AssertionError("revoked login returned")
+    except g.CodexError as e:
+        assert e.kind == "unauthorized" and g.login_refused(e), (e, e.kind)
+    assert g.login_refused(g.CodexError("Error: not logged in"))
+    assert not g.login_refused(g.CodexError("boom"))
+    print("ok: app-server: a refused login is a CodexError of kind unauthorized")
 
 asyncio.run(main())
 PY

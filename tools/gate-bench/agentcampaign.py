@@ -20,6 +20,11 @@ status and context dumped beside that for the checks.  -j runs that many
 at once (the gate's concurrency is part of the test); a scenario that
 restarts the gate runs alone, last.
 
+Run nothing else on the same $ROOT meanwhile: the emulators share
+$ROOT/tmp/veltro (tools9p's staged writes among it), which the host
+tests clear (veltrosrv_test.sh did, and a codex scenario's edits, each
+reported done, were gone before its next read).
+
 Prints PASS/FAIL per check and a line per scenario; exits 1 if any check
 failed.  The results are written to tools/gate-bench/runs/agent-KIND.txt
 with -w."""
@@ -32,8 +37,11 @@ import socket
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import urllib.request
+
+from apirelay import Relay
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -88,6 +96,54 @@ class Gate:
         self.proc = None
         self.lock = threading.Lock()
         self.starts = 0
+        self.relay = None
+        self.keep = None
+        if kind == "claude":
+            # The CLI reaches its API through a relay of ours, so that a
+            # scenario can have the login refused (GATE_REVOKE) as a revoked
+            # one is, with the operator's credentials untouched.
+            self.relay = Relay(os.environ.get("ANTHROPIC_BASE_URL",
+                                              "https://api.anthropic.com"))
+
+    def revoke(self):
+        """The login refused from now on: claude's API calls answered 401 by
+        the relay; codex's auth.json given tokens that are none (the real
+        one kept outside its home) and its app-server stopped, so the next
+        reads them."""
+        if self.kind == "claude":
+            self.relay.revoked = True
+        elif self.kind == "codex":
+            auth = os.path.join(os.environ["CODEX_HOME_COPY"], "auth.json")
+            self.keep = tempfile.mkdtemp(prefix="agentc-auth-")
+            shutil.copy2(auth, os.path.join(self.keep, "auth.json"))
+            j = json.load(open(auth))
+            for k in ("access_token", "refresh_token"):
+                if k in (j.get("tokens") or {}):
+                    j["tokens"][k] = "revoked-" + "x" * 40
+            with open(auth, "w") as f:
+                json.dump(j, f)
+            self.stop_cli()
+
+    def unrevoke(self):
+        if self.kind == "claude":
+            self.relay.revoked = False
+        elif self.kind == "codex" and self.keep:
+            shutil.copy2(os.path.join(self.keep, "auth.json"),
+                         os.path.join(os.environ["CODEX_HOME_COPY"], "auth.json"))
+            shutil.rmtree(self.keep, ignore_errors=True)
+            self.keep = None
+            self.stop_cli()
+
+    def stop_cli(self):
+        out = subprocess.run(["ps", "-eo", "pid=,ppid=,args="], capture_output=True,
+                             text=True).stdout
+        for line in out.splitlines():
+            f = line.split(None, 2)
+            if len(f) == 3 and f[1] == str(self.proc.pid) and "app-server" in f[2]:
+                try:
+                    os.kill(int(f[0]), 9)
+                except OSError:
+                    pass
 
     def start(self):
         e = dict(os.environ)
@@ -99,6 +155,8 @@ class Gate:
             gate = "tools/codex-gate/codex_gate.py"
         else:
             e.update(CLAUDE_GATE_PORT=str(self.port))
+            if self.relay is not None:
+                e["ANTHROPIC_BASE_URL"] = self.relay.url
             if self.kind == "mock":
                 e["CLAUDE_GATE_MOCK"] = "1"
             gate = "tools/claude-gate/claude_gate.py"
@@ -357,6 +415,12 @@ def run_scenario(r):
         if "\nDRIVER_DONE" in lg or lg.startswith("DRIVER_DONE"):
             done = True
             break
+        if "\nGATE_REVOKE" in lg and not os.path.exists(os.path.join(r.hO, "gate.revoked")):
+            r.gate.revoke()
+            open(os.path.join(r.hO, "gate.revoked"), "w").close()
+        if "\nGATE_UNREVOKE" in lg and not os.path.exists(os.path.join(r.hO, "gate.good")):
+            r.gate.unrevoke()
+            open(os.path.join(r.hO, "gate.good"), "w").close()
         if not restarted and "\nGATE_RESTART" in lg:
             restarted = True
             with r.gate.lock:
@@ -691,6 +755,50 @@ class Restart:
         r.ok(r.gate.starts >= 2, "the gate was restarted")
 
 
+@scenario("revoked", alone=True, tools="read list")
+class Revoked:
+    """The login is revoked in the middle of a task: the turn ends saying
+    the login was refused (not with something taken for the model's
+    answer), the session is not left working, and once the login is good
+    again the same session remembers and goes on with its tools."""
+
+    def setup(self, r):
+        r.put("ledger.txt", "balance carried forward: 7310\n")
+        self.p1 = r.prompt("p1", "Remember the code word HERON. Reply with just OK.")
+        self.p2 = r.prompt("p2", "Read %s/ledger.txt and tell me the balance." % r.D)
+        self.p3 = r.prompt("p3", "What was the code word? Then read %s/ledger.txt again "
+                           "and give me the balance." % r.D)
+
+    def driver(self, r):
+        return ("sess\nask $id %s\necho GATE_REVOKE\n"
+                "while {! ftest -e %s/gate.revoked} {sleep 1}\n"
+                "t0=`{now}\nask $id %s\nt1=`{now}\necho took $t0 $t1 > %s/took\n"
+                "dump $id a\necho GATE_UNREVOKE\n"
+                "while {! ftest -e %s/gate.good} {sleep 1}\n"
+                "ask $id %s\ndump $id b\n") % (self.p1, r.O, self.p2, r.O, r.O, self.p3)
+
+    def check(self, r):
+        a = r.reply("a")
+        alog = r.out("a.log").lower()
+        said = a.lower() + alog
+        r.ok(any(w in said for w in ("login", "authentication", "401", "unauthorized")),
+             "the refused turn says the login was refused (%r)" % a[-300:])
+        r.ok("7310" not in a.replace(",", ""), "the refused turn did not answer the question")
+        r.ok("Authentication error" not in r.out("b.context"),
+             "no CLI error text kept as the model's reply")
+        st = r.out("a.status").strip()
+        r.ok(st in ("idle", ""), "the session not left working (%r)" % st)
+        try:
+            t0, t1 = [int(x) for x in r.out("took").split()[1:3]]
+            r.ok(t1 - t0 < 60, "the refusal came in %ds" % (t1 - t0))
+        except ValueError:
+            r.ok(False, "the refusal's time (%r)" % r.out("took"))
+        b = r.reply("b")
+        r.ok("HERON" in b.upper(), "the session remembered after the login came back (%r)"
+             % b[-200:])
+        r.ok("7310" in b.replace(",", ""), "and its tool call worked")
+
+
 @scenario("crowd", tools="read list")
 class Crowd:
     """Four sessions in one emulator, each with its own secret and file,
@@ -944,6 +1052,77 @@ class Persona:
 
 
 # ---------------------------------------------------------------- main
+
+@scenario("brief", tools="read list")
+class Brief:
+    """An addition to the instructions (ctl brief) after the first
+    message, followed in the turns after it: as a [harness: ...] note
+    with the next message where the history holds thinking (Claude's),
+    in the rewritten system prompt where it does not (codex's: GPT left
+    the note out when the user asked for one word)."""
+
+    def setup(self, r):
+        self.p1 = r.prompt("p1", "Name a colour. Reply with one word.")
+        self.p2 = r.prompt("p2", "Name an animal. Reply with one word.")
+        self.p3 = r.prompt("p3", "Name a river. Reply with one word.")
+        self.b = r.prompt("b", "brief End every reply, from now on, with a last line that is "
+                          "exactly: -- OVER")
+
+    def driver(self, r):
+        return ("sess\nask $id %s\ndump $id a\ncat %s > /mnt/veltro/$id/ctl\n"
+                "ask $id %s\ndump $id b\nask $id %s\ndump $id s\n") % (
+                    self.p1, self.b, self.p2, self.p3)
+
+    def check(self, r):
+        r.ok("OVER" not in r.reply("a"), "nothing before the brief (%r)" % r.reply("a")[-60:])
+        rb = r.reply("b").strip()
+        r.ok(rb.endswith("-- OVER"), "the turn after the brief follows it (%r)" % rb[-60:])
+        rs = r.reply("s").strip()
+        r.ok(rs.endswith("-- OVER"), "and the turn after that (%r)" % rs[-60:])
+        sysp = set(q["sys"] for q in r.reqs() if q.get("sys"))
+        # With thinking in its history (Claude's) the prompt is kept and
+        # the brief goes as a note; with none (codex's) it is rewritten.
+        want = 1 if r.kind == "claude" else 2
+        r.ok(len(sysp) <= want, "the system prompt rewritten only if need be (%d seen)" % len(sysp))
+
+
+@scenario("sweep", llmargs="-c 7000", tools="read list write todo")
+class Sweep:
+    """One long task over fourteen files, with auto-compaction during it:
+    each file's result written once, none skipped or done twice, the
+    total right, todo keeping the place across the compactions."""
+
+    def setup(self, r):
+        rnd = random.Random(23)
+        names = ["anvil", "basil", "cobalt", "dune", "ember", "fjord", "garnet", "hazel",
+                 "indigo", "jasper", "kelp", "lumen", "mica", "nectar"]
+        self.w = {}
+        for i, n in enumerate(names):
+            self.w[n] = rnd.randint(11, 99)
+            r.put("items/%s.txt" % n, filler(100 + i, 70) + "weight: %d\n" % self.w[n])
+        self.p1 = r.prompt("p1", (
+            "There are fourteen files in %s/items. Track the work with the todo tool. For "
+            "each file, read it whole, find its last line ('weight: N'), and write a file "
+            "%s/out/NAME.txt (NAME the item's file name without .txt) holding just N. Do "
+            "each file once. When all fourteen are done, reply with the sum of the weights "
+            "as a number alone on the last line.") % (r.D, r.D))
+
+    def driver(self, r):
+        return "sess\nask $id %s\ndump $id s\n" % self.p1
+
+    def check(self, r):
+        right = sum(1 for n, w in self.w.items()
+                    if (r.read("out/%s.txt" % n, "") or "").strip() == str(w))
+        r.ok(right == 14, "each item's weight written (%d of 14)" % right)
+        writes = r.tools_called("s").count("write")
+        r.ok(writes <= 16, "no item done over again (%d writes)" % writes)
+        total = str(sum(self.w.values()))
+        last = r.reply("s").strip().splitlines()[-1:] or [""]
+        r.ok(total in last[0], "the sum right (%s in %r)" % (total, last[0]))
+        err = r.out("llmsrv.err")
+        r.ok("auto-compacted" in err, "compacted during the task (%d times)" % err.count("auto-compacted"))
+        r.ok("todo" in r.tools_called("s"), "it used todo")
+
 
 @scenario("window", llmargs="-C 6000 -c 4000", tools="read list")
 class Window:
@@ -1212,6 +1391,7 @@ def main():
             report(r)
         h = gate.health()
     finally:
+        gate.unrevoke()
         gate.stop()
     nfail = sum(1 for r in runs for ok, _ in r.results if not ok)
     lines = ["agentcampaign %s, model %s: %d scenarios, %d checks, %d failed, %.0fs" %

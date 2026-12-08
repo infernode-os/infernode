@@ -29,7 +29,8 @@ pass() { echo "ok: $*"; }
 
 CLAUDE_GATE_MOCK=1 CLAUDE_GATE_PORT=$PORT python3 "$GATE" >/dev/null 2>&1 &
 GATE_PID=$!
-trap 'kill $GATE_PID 2>/dev/null || true' EXIT
+TMP="$(mktemp -d)"
+trap 'kill $GATE_PID 2>/dev/null || true; rm -rf "${TMP:?}"' EXIT
 
 # Wait for the listener.
 i=0
@@ -202,6 +203,22 @@ r="$(req '{"model":"sonnet","reasoning_effort":"high","messages":[{"role":"user"
 r="$(req '{"model":"sonnet","reasoning_effort":"bogus","messages":[{"role":"user","content":"MOCK_EFFORT c"}]}' | content)"
 [ "$r" = "MOCK_EFFORT: low" ] || fail "effort: unknown value not ignored ($r)"
 pass "reasoning_effort taken from the request, low by default"
+
+# 11b. A failed API call (a revoked or expired login): the caller is
+#      answered with the error and its status, not 200 with the CLI's
+#      "Authentication error" as the model's reply, and the conversation
+#      goes on (its history replayed) once the login is good again.
+code="$(curl -s -o "$TMP/apierr" -w '%{http_code}' "$BASE/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_SAY lemur"},{"role":"assistant","content":"MOCK_SAID: lemur"},{"role":"user","content":"MOCK_API_ERROR authentication_failed"}]}')"
+[ "$code" = 401 ] || fail "api error: status $code, not 401 ($(cat "$TMP/apierr"))"
+grep -q '"authentication_error"' "$TMP/apierr" || fail "api error: type not authentication_error ($(cat "$TMP/apierr"))"
+grep -q 'login was refused' "$TMP/apierr" || fail "api error: message does not name the login ($(cat "$TMP/apierr"))"
+code="$(curl -s -o "$TMP/apierr" -w '%{http_code}' "$BASE/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_API_ERROR rate_limit"}]}')"
+[ "$code" = 429 ] || fail "api error: rate_limit status $code, not 429"
+r="$(req '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_SAY lemur"},{"role":"assistant","content":"MOCK_SAID: lemur"},{"role":"user","content":"MOCK_API_ERROR authentication_failed"},{"role":"user","content":"MOCK_SAY okapi"}]}' | content)"
+[ "$r" = "MOCK_SAID: okapi REPLAYED" ] || fail "api error: the next turn not served from the history ($r)"
+pass "a failed API call answered 401/429 with its type, the conversation replayed after"
 
 # 12. CLAUDE_GATE_SESSIONS=0 and CLAUDE_GATE_EFFORT=cli: every request
 #     replays the history, and no effort is passed.

@@ -217,6 +217,7 @@ class Turn:
         self.model = model
         self.events = asyncio.Queue()      # ("tool_calls", [...] ) | ("final", text, usage) | ("error", msg)
         self.text_acc = ""                 # assistant text since the last emit
+        self.api_error = None              # (kind, the CLI's text) of a failed API call
         self.rendezvous = {}               # argkey -> [Rendezvous] handlers waiting
         self.delivered = {}                # argkey -> [Rendezvous] results not yet claimed
         self.id_to_argkey = {}             # tool_use id -> argkey
@@ -526,13 +527,40 @@ def toolcalls_json(tool_uses):
     return out
 
 
+# The CLI's kinds of failed API call, as the status and error type the
+# caller is answered with: a revoked or expired login is the caller's to
+# hear about (401, "authentication_error"), not a model's reply.
+API_ERRORS = {
+    "authentication_failed": (401, "authentication_error"),
+    "billing_error": (402, "billing_error"),
+    "rate_limit": (429, "rate_limit_error"),
+    "invalid_request": (400, "invalid_request_error"),
+    "server_error": (502, "api_error"),
+}
+
+
+def api_error_event(err, api_status=None):
+    kind, said = err
+    status, etype = API_ERRORS.get(kind, (502, "api_error"))
+    if kind == "authentication_failed":
+        msg = ("claude-gate: the Claude login was refused (%s); run `claude` "
+               "and /login, then try again" % (said or kind))
+    else:
+        msg = "claude-gate: the API call failed: %s%s" % (
+            kind, (" (%s)" % said) if said else "")
+    if api_status:
+        msg += " [HTTP %s]" % api_status
+    return ("error", msg, (status, etype))
+
+
 async def respond_event(request, turn, event, stream):
     """Translate a turn event into the HTTP response for this request."""
     kind = event[0]
     if kind == "error":
         TURNS.drop(turn)
+        status, etype = event[2] if len(event) > 2 else (502, "gate_error")
         return web.json_response(
-            {"error": {"message": event[1], "type": "gate_error"}}, status=502)
+            {"error": {"message": event[1], "type": etype}}, status=status)
 
     if kind == "tool_calls":
         tool_uses = event[1]
@@ -728,20 +756,48 @@ if not MOCK:
                     await flush()
                 continue
             if isinstance(message, AssistantMessage):
+                if getattr(message, "error", None):
+                    # A failed API call: the CLI writes its own text in
+                    # the model's place ("Authentication error · ..."),
+                    # which is no answer and must not reach a history.
+                    turn.api_error = (message.error, "".join(
+                        b.text for b in message.content if isinstance(b, TextBlock)))
+                    continue
                 for block in message.content:
                     if isinstance(block, TextBlock):
                         turn.text_acc += block.text
                     elif isinstance(block, ToolUseBlock):
                         # The SDK reports MCP tools as mcp__nerva__<name>;
                         # nerva dispatches on the bare name, and the
-                        # handler's rendezvous key uses it too.
-                        name = block.name
-                        if name.startswith("mcp__nerva__"):
-                            name = name[len("mcp__nerva__"):]
+                        # handler's rendezvous key uses it too.  Any other
+                        # name is a tool the model asked for that is not
+                        # there (Bash, Write: the CLI's own are off): the
+                        # CLI answers it with an error itself, and the
+                        # caller, who never offered it, is not asked.
+                        if not block.name.startswith("mcp__nerva__"):
+                            log.info("turn %s: the model asked for %r, which is not "
+                                     "the caller's; the CLI refuses it", turn.id,
+                                     block.name[:64])
+                            continue
+                        name = block.name[len("mcp__nerva__"):]
                         turn.register_tool_use(block.id, name, block.input)
                         tool_uses.append((block.id, name, block.input))
                 if not COALESCE:
                     await flush()
+                continue
+            if type(message).__name__ == "SystemMessage" and \
+                    getattr(message, "subtype", "") == "api_retry":
+                # The CLI retries a refused login for two minutes before it
+                # says so; a revoked or expired login is not mended by
+                # waiting, so the caller hears at the first refusal.
+                d = getattr(message, "data", None) or {}
+                if d.get("error") == "authentication_failed" or \
+                        d.get("error_status") in (401, 403):
+                    await turn.events.put(api_error_event(
+                        ("authentication_failed", ""), d.get("error_status")))
+                    return False
+                log.info("turn %s: the CLI retries its API call (%s, attempt %s)",
+                         turn.id, d.get("error_status") or d.get("error"), d.get("attempt"))
                 continue
             # Status notices can arrive mid-response; anything else
             # follows it, and calls are never held past that.
@@ -753,6 +809,10 @@ if not MOCK:
                 text = turn.text_acc
                 turn.text_acc = ""
                 text = text or (getattr(message, "result", None) or "")
+                if turn.api_error:
+                    await turn.events.put(api_error_event(
+                        turn.api_error, getattr(message, "api_error_status", None)))
+                    return False
                 if getattr(message, "is_error", False) and not text:
                     await turn.events.put(("error", "claude-gate: SDK error result"))
                     return False
@@ -821,13 +881,15 @@ async def mock_turn(turn, system_prompt, prompt, tooldefs):
     `MOCK_TOOL_CALL <name> <json>` one tool round trip;
     `MOCK_TOOL_CALLS <name> <json> ;; ...` several calls in one response;
     `MOCK_SLEEP <s>` a turn that takes a while; `MOCK_SAY <word>` answers
-    the word; `MOCK_EFFORT` answers the turn's effort; otherwise echoes."""
+    the word; `MOCK_EFFORT` answers the turn's effort; `MOCK_API_ERROR <kind>` fails
+    as the CLI's API call does (authentication_failed, rate_limit...);
+    otherwise echoes."""
     try:
         # A word counts where it begins a message (a line, or after a
         # transcript's "user: "): one quoted inside another's arguments
         # (a task's brief) is not an instruction to this turn.
         last = None
-        for m in re.finditer(r"(?:^|\n|: )(MOCK_TOOL_CALLS|MOCK_TOOL_CALL|MOCK_SLEEP|MOCK_SAY|MOCK_EFFORT)\b",
+        for m in re.finditer(r"(?:^|\n|: )(MOCK_TOOL_CALLS|MOCK_TOOL_CALL|MOCK_SLEEP|MOCK_SAY|MOCK_EFFORT|MOCK_API_ERROR)\b",
                              prompt):
             last = m
         which = last.group(1) if last else None
@@ -848,6 +910,12 @@ async def mock_turn(turn, system_prompt, prompt, tooldefs):
             word = rest.split()[0]
             replayed = " REPLAYED" if "<conversation_history>" in prompt else ""
             await turn.events.put(("final", "MOCK_SAID: %s%s" % (word, replayed), 1))
+        elif which == "MOCK_API_ERROR":
+            # The CLI's API call failed, as with a revoked login: what
+            # pump() makes of an AssistantMessage that carries an error.
+            kind = rest.split()[0]
+            await turn.events.put(api_error_event(
+                (kind, "Authentication error · This may be a temporary network issue"), 401))
         elif which == "MOCK_EFFORT":
             await turn.events.put(("final", "MOCK_EFFORT: %s" % (turn.effort or "cli"), 1))
         elif which == "MOCK_TOOL_CALLS":

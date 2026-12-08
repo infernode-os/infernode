@@ -1431,7 +1431,7 @@ turn1(s: ref Session, input: string)
 				proj = "\n\n" + proj;
 			changeprompt(s, "your namespace has changed since this conversation began.  " +
 				"It is now as follows, and this replaces == Your Namespace == in your " +
-				"instructions:\n\n" + s.al->discovernamespace() + proj);
+				"instructions:\n\n" + s.al->discovernamespace() + proj, 0);
 			log(s, "namespace changed: the model is told");
 		}
 	}
@@ -1771,15 +1771,59 @@ setsystemprompt(s: ref Session): string
 # the system prompt is a new prefix: the cache of everything after it is
 # lost, and a current Claude refuses the thinking it wrote under the old
 # one.
-changeprompt(s: ref Session, note: string)
+#
+# Instructions changed (persona, role, brief) with no thinking in the
+# session's history are the exception: there is nothing to refuse, and
+# the prompt is rewritten, as instructions given in a note were not taken
+# by a model that ranks the system prompt above the conversation (GPT's,
+# under codex-gate, kept the plan role's "Do NOT implement" when made a
+# coder, and said so; given a brief to end each reply with a line, it
+# answered the next "reply with one word" without it; a gate's history
+# never holds thinking).  The cache of what follows the prompt is lost,
+# once.  A namespace change, which tells rather than instructs and comes
+# with every bind, always goes as a note.
+changeprompt(s: ref Session, note: string, instructs: int)
 {
-	if(!s.frozen) {
+	if(!s.frozen || (instructs && !hasthinking(s))) {
 		setsystemprompt(s);
 		return;
 	}
 	if(s.pending != "")
 		s.pending += "\n\n";
 	s.pending += "[harness: " + note + "]";
+}
+
+# Whether the session's history holds a thinking block: llmsrv's context
+# file read to its end (it is often many messages long), its structured
+# content escaped or not, a piece of each read kept for a name that a
+# read's end cut.
+hasthinking(s: ref Session): int
+{
+	if(s.llmid == "")
+		return 0;
+	fd := sys->open("/mnt/llm/" + s.llmid + "/context", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array[Sys->ATOMICIO] of byte;
+	tail := "";
+	while((n := sys->read(fd, buf, len buf)) > 0) {
+		c := tail + string buf[0:n];
+		if(has(c, "\\\"type\\\":\\\"thinking") || has(c, "\"type\":\"thinking") ||
+		   has(c, "redacted_thinking"))
+			return 1;
+		tail = c;
+		if(len tail > 40)
+			tail = tail[len tail - 40:];
+	}
+	return 0;
+}
+
+has(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
 }
 
 llmstart(s: ref Session): string
@@ -2128,7 +2172,7 @@ ctl(s: ref Session, line: string, fid: int): string
 			if(rest != "")
 				persona = readfile("/lib/veltro/agents/" + rest + ".txt");
 			changeprompt(s, "from here on, take this role, in place of any role given " +
-				"before:\n\n" + strip(persona));
+				"before:\n\n" + strip(persona), 1);
 		}
 	"role" =>
 		if(rest != "" && !safename(rest))
@@ -2138,7 +2182,7 @@ ctl(s: ref Session, line: string, fid: int): string
 		s.role = rest;
 		if(s.llmid != "")
 			changeprompt(s, "from here on, follow these instructions, in place of any " +
-				"role instructions given before:" + rolesuffix(s));
+				"role instructions given before:" + rolesuffix(s), 1);
 	"brief" =>
 		# Bounded: the system prompt has room for so much, and a brief of
 		# any length took it from the policies before it.
@@ -2152,7 +2196,7 @@ ctl(s: ref Session, line: string, fid: int): string
 		}
 		s.brief += "\n\n" + rest;
 		if(s.llmid != "")
-			changeprompt(s, "an addition to your instructions:\n\n" + rest);
+			changeprompt(s, "an addition to your instructions:\n\n" + rest, 1);
 		prov("task", sys->sprint("agent=%s", s.llmid), array of byte rest);
 	"think" =>
 		(n, r) := str->toint(rest, 10);

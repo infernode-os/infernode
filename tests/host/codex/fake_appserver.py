@@ -14,6 +14,8 @@
 #                        "RESULT: <text> success=<bool> | ..."
 #   HANG                 nothing until turn/interrupt
 #   FAIL                 the turn fails with "boom"
+#   UNAUTH               the turn fails as a revoked login does
+#                        (codexErrorInfo "unauthorized")
 #   DIE                  the process exits
 #   anything else        "ECHO: <text> effort=<effort or none>"
 # Each model response reports 100 input tokens, 80 of them cached.
@@ -59,7 +61,7 @@ def usage(thread, turn):
                      "outputTokens": 5, "reasoningOutputTokens": 1}}}})
 
 
-def complete(thread, turn, text=None, status="completed", error=None):
+def complete(thread, turn, text=None, status="completed", error=None, info=None):
     if text is not None:
         send({"method": "item/completed", "params": {
             "threadId": thread, "turnId": turn,
@@ -68,6 +70,8 @@ def complete(thread, turn, text=None, status="completed", error=None):
     t = {"id": turn, "items": [], "status": status}
     if error:
         t["error"] = {"message": error}
+        if info:
+            t["error"]["codexErrorInfo"] = info
     send({"method": "turn/completed", "params": {"threadId": thread, "turn": t}})
 
 
@@ -82,6 +86,11 @@ def turn_start(p):
     if text.startswith("DIE"):
         sys.exit(3)
     if "HANG" in text:
+        return
+    if "UNAUTH" in text:
+        complete(thread, turn, status="failed", info="unauthorized",
+                 error="Your access token could not be refreshed because your "
+                       "refresh token was revoked.")
         return
     if "FAIL" in text:
         complete(thread, turn, status="failed", error="boom")

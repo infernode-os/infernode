@@ -51,7 +51,11 @@ ADAPTER_INSTRUCTIONS = (
 
 
 class AppServerError(Exception):
-    pass
+    """kind: the app-server's codexErrorInfo for a failed turn, if any."""
+
+    def __init__(self, msg, kind=None):
+        super().__init__(msg)
+        self.kind = kind
 
 
 def msghash(m):
@@ -185,11 +189,14 @@ class AppServer:
         self.convs = {}           # thread id -> Conversation
         self.calls = {}           # tool call id -> (Conversation, rpc id)
         self.lock = asyncio.Lock()
+        self.dead = False         # its output ended: gone, reaped or not
 
     async def ensure(self):
         async with self.lock:
-            if self.proc is not None and self.proc.returncode is None:
+            if self.proc is not None and self.proc.returncode is None \
+                    and not self.dead:
                 return
+            self.dead = False
             self.convs.clear()
             self.calls.clear()
             log.info("starting %s", " ".join(self.argv))
@@ -239,6 +246,15 @@ class AppServer:
                 self.dispatch(msg)
             except Exception:                       # noqa: BLE001
                 log.exception("app-server message %s", line[:200])
+        # Its output has ended: it is gone, though asyncio sets returncode
+        # only once it is waited for.  ensure() starts another, and the
+        # threads it held are gone with it.
+        if self.proc is proc:
+            self.dead = True
+        try:
+            await asyncio.wait_for(proc.wait(), 5)
+        except asyncio.TimeoutError:
+            pass
         log.warning("app-server exited (rc=%s)", proc.returncode)
         for fut in self.pending.values():
             if not fut.done():
@@ -247,6 +263,9 @@ class AppServer:
         for conv in list(self.convs.values()):
             if conv.turn is not None:
                 conv.turn.events.put_nowait(("error", "codex app-server exited"))
+        if self.proc is proc:
+            self.convs.clear()
+            self.calls.clear()
 
     def dispatch(self, msg):
         if "id" in msg and "method" in msg:
@@ -297,9 +316,15 @@ class AppServer:
                 turn.events.put_nowait(("final", text, usage))
             else:
                 err = t.get("error") or {}
+                info = None
                 if isinstance(err, dict):
+                    # codexErrorInfo: "unauthorized", {"httpConnectionFailed":
+                    # {...}}, ...: the kind, as its one key or itself.
+                    info = err.get("codexErrorInfo")
+                    if isinstance(info, dict):
+                        info = next(iter(info), None)
                     err = err.get("message") or json.dumps(err)
-                turn.events.put_nowait(("error", err or "turn %s" % t.get("status")))
+                turn.events.put_nowait(("error", err or "turn %s" % t.get("status"), info))
 
     def answer(self, call_id, content, ok):
         hit = self.calls.pop(call_id, None)
@@ -477,28 +502,39 @@ async def gate_turn(server, model, system_prompt, history, trailing,
 
     sig = signature(model, system_prompt, tooldefs)
     hashes = [msghash(m) for m in history]
-    conv = rest = None
-    for c in list(server.convs.values()):
-        rest = c.continues(sig, hashes, history)
-        if rest is not None:
-            conv = c
+    for attempt in (1, 2):
+        conv = rest = None
+        for c in list(server.convs.values()):
+            rest = c.continues(sig, hashes, history)
+            if rest is not None:
+                conv = c
+                break
+        try:
+            if conv is not None:
+                text = "\n\n".join(plain(m.get("content")) for m in rest)
+                log.debug("thread %s continued (%d messages kept)", conv.thread,
+                          len(conv.prefix))
+            else:
+                text = render(history)
+                if not text:
+                    raise AppServerError("no user content in messages")
+                conv = await server.start_thread(sig, model, system_prompt, tooldefs,
+                                                 sandbox, cwd)
+                log.debug("thread %s started (%d messages replayed)", conv.thread,
+                          len(history))
+            await server.start_turn(conv, text, effort)
             break
-    if conv is not None:
-        text = "\n\n".join(plain(m.get("content")) for m in rest)
-        log.debug("thread %s continued (%d messages kept)", conv.thread, len(conv.prefix))
-    else:
-        text = render(history)
-        if not text:
-            raise AppServerError("no user content in messages")
-        conv = await server.start_thread(sig, model, system_prompt, tooldefs,
-                                         sandbox, cwd)
-        log.debug("thread %s started (%d messages replayed)", conv.thread, len(history))
-    try:
-        await server.start_turn(conv, text, effort)
-    except AppServerError:
-        conv.busy = False
-        server.drop(conv)
-        raise
+        except AppServerError as e:
+            if conv is not None:
+                conv.busy = False
+                server.drop(conv)
+            # An app-server that died between requests (killed, crashed,
+            # its login gone) took the request with it before the turn
+            # began: once, on a new one, with the history replayed.
+            if attempt == 2 or "app-server exited" not in str(e):
+                raise
+            log.warning("app-server gone before the turn began: starting another")
+            await server.ensure()
     event = await next_event(conv, timeout)
     return finish(conv, event, answered)
 
@@ -507,7 +543,7 @@ def finish(conv, event, answered):
     settle(conv, event, answered)
     conv.held = event[0] == "tool_calls"
     if event[0] == "error":
-        raise AppServerError(event[1])
+        raise AppServerError(event[1], event[2] if len(event) > 2 else None)
     if event[0] == "tool_calls":
         return event[2], event[1], event[3]
     return event[1], [], event[2]

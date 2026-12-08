@@ -128,6 +128,31 @@ All notable changes to InferNode are documented in this file.
   the turn waiting for the other. claude-gate and codex-gate now give
   the missing call an error result ("no result was given for this call")
   and the turn goes on.
+- **A refused login reached the agent as the model's words.** With its
+  login expired or revoked, claude-gate answered 200 with the CLI's
+  "Authentication error" text, after two minutes of the CLI's retries.
+  codex-gate answered 502. Both now answer 401 `authentication_error`,
+  saying which login to renew; claude-gate does so at the first refusal.
+  The next turn replays. codex-gate also starts its app-server again,
+  where one killed between requests failed the next. claude-gate no
+  longer passes on tool calls the CLI's own model makes to tools other
+  than the caller's.
+- **An error in an OpenAI-style stream was taken for an empty reply.**
+  llmclient left out a stream's `error` event, and the agent was nudged
+  to go on. The error is now the request's error.
+- **The agent asked to confirm an edit the user had asked for.** The
+  read-before-modify rule in `lib/veltro/system.txt` now takes the
+  user's own request as the confirmation.
+- **A persona, role or brief changed mid-session was ignored under a
+  gateway.** veltrosrv gave the change as a note with the next message,
+  which GPT, ranking the system prompt above the conversation, did not
+  follow. Where the session's history holds no thinking, the change now
+  rewrites the system prompt (veltrosrv(4)). The agent campaign
+  (`tools/gate-bench/agentcampaign.py`, CAMPAIGN.md T7) found this
+  finding and the three above, and also: cancel not stopping a running
+  tool, a call's views removed by another emulator, spawn with no tools
+  refused, read and grep on NULs and long lines, and todo losing its
+  list.
 - **codex-gate refused to start on a busy machine.** Its check of the
   Codex login was given 10 s, which a CLI read cold from disk beside two
   emulators starting did not meet. It is given 60

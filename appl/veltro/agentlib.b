@@ -405,8 +405,17 @@ buildsystempromptmax(ns, persona: string, max: int): string
 	# A persona (loaded from /lib/veltro/agents/<type>.txt by the caller)
 	# layers a specialised role ON TOP of the base policies, keeping the
 	# environment/grounding sections the base provides.
+	# A session's role can change after its first message, and then comes
+	# as a [harness: ...] note (veltrosrv's changeprompt), the prompt being
+	# kept for the cache.  Said here, at the prompt's own level, that the
+	# note replaces the role: a model that ranks the system prompt above
+	# the conversation (GPT's under codex-gate) otherwise kept the plan
+	# role's "Do NOT implement" after it was made a coder.
 	if(persona != "")
-		base += "\n\n== Agent Role ==\n" + persona;
+		base += "\n\n== Agent Role ==\n" +
+			"(This role holds until a later [harness: ...] note gives another; " +
+			"from then on the note's role replaces this one, its prohibitions included.)\n\n" +
+			persona;
 
 	(nil, toollist) := sys->tokenize(readfile(toolmount_g + "/tools"), "\n");
 

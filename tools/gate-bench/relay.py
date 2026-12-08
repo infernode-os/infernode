@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # relay.py UPSTREAM PORT LOG — sits between llmsrv and a gateway: forwards /v1/* to UPSTREAM, logging each
-# chat request's message count and the usage the gate reported.
-import aiohttp, json, sys, time
+# chat request's message count, its system prompt's hash and the usage the gate reported.
+import aiohttp, hashlib, json, sys, time
 from aiohttp import web
 UP, PORT, LOG = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 async def h(req):
@@ -32,12 +32,15 @@ async def h(req):
                 finish = c.get("finish_reason") or finish
                 d = c.get("message") or c.get("delta") or {}
                 content += d.get("content") or ""
+        msgs = rb.get("messages", [])
+        sysp = msgs[0].get("content") if msgs and msgs[0].get("role") == "system" else None
+        syshash = hashlib.sha256(json.dumps(sysp).encode()).hexdigest()[:16] if sysp is not None else None
         with open(LOG, "a") as f:
             f.write(json.dumps({"t": round(time.time() - t0, 2), "nmsg": len(rb.get("messages", [])),
                 "roles": "".join(m["role"][0] for m in rb.get("messages", [])),
                 "effort": rb.get("reasoning_effort"), "stream": rb.get("stream"),
                 "ntools": len(rb.get("tools") or []), "finish": finish,
-                "usage": usage, "content": content[:200]}) + "\n")
+                "usage": usage, "sys": syshash, "content": content[:200]}) + "\n")
     return resp
 app = web.Application(client_max_size=1 << 26)
 app.router.add_route("*", "/{tail:.*}", h)

@@ -161,3 +161,95 @@ session's thinking budget is nonzero (`think N` in llmsrv's ctl). The
 session's `reasoning` setting alone does not reach the gate. With no
 effort sent, each gate uses its default (`CLAUDE_GATE_EFFORT`,
 `CODEX_GATE_EFFORT`).
+
+## T7 Agent variety
+
+`agentcampaign.py` runs multi-step agent tasks, each strange in its own
+way, under the whole headless stack (llmsrv, tools9p, veltrosrv) through
+a live gate. Each task runs in an emulator and a relay of its own. The
+scenarios cover:
+
+- research over sources that disagree;
+- a multi-file edit;
+- subagent fan-out, many subagents, and subagents across a gate restart;
+- auto-compaction between turns, within a turn, and across a
+  fourteen-file sweep kept on course by todo;
+- a tool result larger than the whole context window, and recall after
+  compaction;
+- a 6 MB file;
+- failing tools;
+- cancel during generation and during a tool;
+- a gate restart, and the login revoked mid-conversation;
+- four sessions at once;
+- effort changed between turns;
+- unicode through tool arguments;
+- a long turn, and a step limit;
+- injection, a 150 KB message, and framing-like text;
+- reset;
+- a persona changed mid-session, and a brief added mid-session;
+- read-only calls in parallel;
+- hostile file names, and a deep tree.
+
+Run it alone on its `$ROOT`. Its emulators share `$ROOT/tmp/veltro`,
+where tools9p stages writes, and the host tests clear it. In one run
+beside `veltrosrv_test.sh`, a codex scenario's edits were all reported
+done and gone before the next read.
+
+### What it found and fixed
+
+- cancel did not stop a running tool. A cancelled spawn ran its
+  subagents to the end. veltrosrv now kills a read-only call's proc, and
+  tools9p ends a call whose write is flushed.
+- status said "working" for the whole of a read-only group.
+- A call's shadows were removed by pid name. That took another
+  emulator's live views, since the pids match across emulators.
+- spawn with no tools was refused where the budget lacked plan.
+- read joined a line with a NUL to the next, and grep matched only a
+  long line's first 16K characters.
+- todo lost its list between calls, and grep said "no matches" when a
+  read failed.
+- The gates took requests a browser can make.
+- **A login refused mid-conversation was hidden.**
+  - claude-gate returned 200 with the CLI's "Authentication error" text
+    as the model's reply, after the CLI had retried the 401 for two
+    minutes. It now answers 401 `authentication_error` at the first
+    refusal, saying to run `claude` and /login, and the next turn
+    replays.
+  - claude-gate passed on tool calls the CLI's own model made to tools
+    other than the caller's. It now leaves them to the CLI, which
+    refuses them.
+  - codex-gate answered a refused login with 502. It now answers 401,
+    saying to run `codex login`. Streamed, that is an error event, not
+    content.
+  - codex-gate's app-server, killed between requests, made the next
+    request fail with "app-server exited". The gate now starts another
+    and replays (`codex_gate_test.sh`, `claude_gate_test.sh` 11b, the
+    `revoked` scenario, `live.py`'s `revoked`).
+- **llmclient ignored an error event in an OpenAI stream.** The reply
+  came back empty, and the agent was nudged to go on, twice. The error
+  is now the request's error (`llmclient_sse_fallback_test`
+  StreamErrorEvent, StreamTextThenError).
+- **An edit the user asked for in so many words was put back to them
+  for confirmation** (GPT, under codex-gate). `system.txt`'s
+  read-before-modify rule now says the user's own request is the
+  confirmation.
+- **A role or brief changed mid-session was not taken by GPT.** veltrosrv
+  sent the change as a `[harness: ...]` note to keep the system prompt,
+  for the cache and because a current Claude refuses the thinking it
+  wrote under another prompt. GPT ranks the system prompt above the
+  conversation:
+  - made a coder after the plan persona, it kept "Do NOT implement";
+  - given a brief to end every reply with a line, it answered "reply
+    with one word" without it.
+
+  Where the session's history holds no thinking (a gate's never does),
+  a persona, role or brief now rewrites the system prompt. A name space
+  change still goes as a note (veltrosrv(4)). The scenarios are
+  `persona` and `brief`.
+
+### Open
+
+- The todo list lives in `/tmp/veltro/todo/<activity>`, and every
+  headless veltrosrv session is activity 0. Two sessions, or a test and
+  a session, share one list, and it outlives them. Whether each session
+  should have its own is a design question, and has not been decided.

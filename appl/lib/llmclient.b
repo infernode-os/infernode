@@ -863,7 +863,7 @@ ERRBODYMAX: con 4096;
 
 _sseconsume(r: ref HResp, req: ref AskRequest, ant: ref AntState): (ref AskResponse, string, int)
 {
-	st := ref _SseState("", 0, "", nil, nil, nil, 0);
+	st := ref _SseState("", 0, "", nil, nil, nil, 0, "");
 	bodybuf := array[0] of byte;
 	status := r.status;
 	httperr := "";
@@ -1476,6 +1476,7 @@ _SseState: adt {
 	tcnames:  list of string;
 	tcargs:   list of string;
 	shown:    int;	# some of the answer reached the stream
+	err:      string;	# an error event in the stream: the answer is that
 };
 
 # Process one parsed SSE event JSON value into the running state.
@@ -1483,6 +1484,15 @@ _SseState: adt {
 # because the adt itself is shared).
 _ssehandle_event(jv: ref JValue, st: ref _SseState, req: ref AskRequest)
 {
+	# An error in the stream ({"error": {...}} in place of a chunk), as
+	# OpenAI sends one that comes after the 200 and as the CLI gates send
+	# a refused login or a spent quota: the answer is the error.  Taken
+	# for a chunk with no choices, it was an empty reply, which the agent
+	# was nudged to answer twice, and the user never told why.
+	if((errv := jv.get("error")) != nil) {
+		st.err = errtext(errv);
+		return;
+	}
 	# Usage
 	usagev := jv.get("usage");
 	if(usagev != nil) {
@@ -1569,8 +1579,25 @@ _ssehandle_event(jv: ref JValue, st: ref _SseState, req: ref AskRequest)
 # Build the final AskResponse from the accumulated SSE state.
 # Shared between the streaming driver (askopenaistream) and the
 # buffered fallback (parseopenaisseresponse).
+# An error value's words: its message, else its type, else its JSON.
+errtext(errv: ref JValue): string
+{
+	pick es := errv { String => return es.s; }
+	m := jstr(errv, "message");
+	t := jstr(errv, "type");
+	if(m != "" && t != "")
+		return t + ": " + m;
+	if(m != "")
+		return m;
+	if(t != "")
+		return t;
+	return "API error: " + errv.text();
+}
+
 _ssebuild_response(st: ref _SseState, req: ref AskRequest): (ref AskResponse, string)
 {
+	if(st.err != "")
+		return (nil, st.err);
 	if(st.tokens == 0)
 		st.tokens = estimatetokens(st.fulltext);
 
@@ -1670,6 +1697,10 @@ _ssedrain_lines(buf: array of byte, st: ref _SseState, req: ref AskRequest, ant:
 			continue;
 		}
 		_ssehandle_event(jv, st, req);
+		if(st.err != "") {
+			done = 1;
+			break;
+		}
 	}
 	# Anything from `start` onwards is the trailing partial line —
 	# return it so the caller carries it forward to the next read.
@@ -1700,7 +1731,7 @@ parseopenaisseresponse(body: string, req: ref AskRequest): (ref AskResponse, str
 	# in one go (askopenaistream's non-streaming peer, error fallback,
 	# or the existing fallback tests). For true incremental streaming,
 	# askopenaistream uses _ssehandle_event + _ssebuild_response directly.
-	st := ref _SseState("", 0, "", nil, nil, nil, 0);
+	st := ref _SseState("", 0, "", nil, nil, nil, 0, "");
 	lines := splitlines(body);
 	for(; lines != nil; lines = tl lines) {
 		line := hd lines;
@@ -1716,6 +1747,8 @@ parseopenaisseresponse(body: string, req: ref AskRequest): (ref AskResponse, str
 		if(jerr != nil)
 			continue;
 		_ssehandle_event(jv, st, req);
+		if(st.err != "")
+			break;
 	}
 	return _ssebuild_response(st, req);
 }

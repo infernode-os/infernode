@@ -145,6 +145,16 @@ to the system prompt, as Lucia's activities do.
 append
 .I text
 to the system prompt.
+After the session's first message these three change what the model
+was told at the start in one of two ways.  Where the session's history
+holds thinking (a current Claude's, which it refuses under a system
+prompt it was not written under), the prompt is kept and the change goes
+with the next message, as a note beginning
+.BR "[harness:" .
+Where it holds none (a gateway's, or a model that does not think) the
+system prompt is rewritten: a model that ranks the system prompt above
+the conversation did not take a role or a brief given in a note.  A
+change of name space always goes as a note.
 .TP
 .BI model " name"
 .TP

@@ -237,8 +237,8 @@ doctl(cmd: string): string
 # by the session's status: "loading ..." while it loads, then "done" or
 # "error ...".  The browser sets "loading" before it answers the write,
 # so a load is seen unless it is already over, which is as good.  A
-# command that loads nothing (a click on a checkbox) leaves the status
-# as it was, and is given a moment.
+# click may load nothing (a checkbox) or load later (a script): it
+# leaves the status as it was, and is given a moment.
 #
 # (It read the event file in a process of its own, with a timer in
 # another, and when it had its answer left both: the reader in a read
@@ -257,9 +257,15 @@ navwait(cmd: string): string
 	if(hasprefix(err, "error:"))
 		return err;
 	t0 := sys->millisec();
-	started := 0;
-	for(;;) {
-		sys->sleep(POLL);
+	# All but a click load at once or not at all, and the status says
+	# which by the time the write is answered: "loading", or the end
+	# of a load already over.  (They were given the moment a click is:
+	# a page that loaded inside one look at the status, as a small one
+	# does, cost 300 ms more, every navigation.)
+	started := !hasprefix(cmd, "click ");
+	for(first := 1;; first = 0) {
+		if(!first)
+			sys->sleep(POLL);
 		st := strip(readfile(BROWSER_DIR + "/status"));
 		waited := sys->millisec() - t0;
 		if(hasprefix(st, "error:"))

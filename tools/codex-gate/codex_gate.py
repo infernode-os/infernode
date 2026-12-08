@@ -488,10 +488,13 @@ def parse_tool_reply(text):
 
 # ── OpenAI response shaping ────────────────────────────────────────
 
-def completion_body(model, text, tool_calls, finish_reason, usage_tokens):
+def completion_body(model, text, tool_calls, finish_reason, usage):
     msg = {"role": "assistant", "content": text}
     if tool_calls:
         msg["tool_calls"] = tool_calls
+    if not isinstance(usage, dict):
+        usage = {"prompt_tokens": 0, "completion_tokens": usage,
+                 "total_tokens": usage}
     return {
         "id": "chatcmpl-" + uuid.uuid4().hex[:16],
         "object": "chat.completion",
@@ -502,10 +505,28 @@ def completion_body(model, text, tool_calls, finish_reason, usage_tokens):
             "message": msg,
             "finish_reason": finish_reason,
         }],
-        "usage": {
-            "prompt_tokens": 0,
-            "completion_tokens": usage_tokens,
-            "total_tokens": usage_tokens,
+        "usage": usage,
+    }
+
+
+def openai_usage(u):
+    """codex's usage (input_tokens, cached_input_tokens, output_tokens,
+    reasoning_output_tokens; input counting what was cached) as OpenAI's,
+    with the gate's breakdown beside it.  Given as one total, it hid what
+    the prompt cache did, and llmsrv took it for the context's size."""
+    i = int(u.get("input_tokens", 0) or 0)
+    c = int(u.get("cached_input_tokens", 0) or 0)
+    o = int(u.get("output_tokens", 0) or 0)
+    return {
+        "prompt_tokens": i,
+        "completion_tokens": o,
+        "total_tokens": i + o,
+        "prompt_tokens_details": {"cached_tokens": c},
+        "gate": {
+            "input_tokens": i - c,
+            "cache_read_input_tokens": c,
+            "output_tokens": o,
+            "reasoning_output_tokens": int(u.get("reasoning_output_tokens", 0) or 0),
         },
     }
 
@@ -765,9 +786,12 @@ def parse_events(stdout):
                 text_parts.append(t)
         elif kind in ("turn.completed", "token_count", "turn_complete"):
             u = msg.get("usage") or msg.get("info") or {}
-            if isinstance(u, dict):
-                usage = (int(u.get("input_tokens", 0) or 0) +
-                         int(u.get("output_tokens", 0) or 0)) or usage
+            if isinstance(u, dict) and "input_tokens" in u:
+                usage = openai_usage(u)
+            elif isinstance(u, dict):
+                tu = u.get("total_token_usage") or u.get("last_token_usage")
+                if isinstance(tu, dict):
+                    usage = openai_usage(tu)
         elif kind in ("error", "turn.failed", "stream_error"):
             err = msg.get("error")
             if isinstance(err, dict):

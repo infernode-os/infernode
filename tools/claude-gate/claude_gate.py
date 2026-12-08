@@ -38,6 +38,7 @@
 
 import asyncio
 import dataclasses
+import hashlib
 import ipaddress
 import json
 import logging
@@ -55,6 +56,14 @@ PORT = int(os.environ.get("CLAUDE_GATE_PORT", "11435"))
 MOCK = os.environ.get("CLAUDE_GATE_MOCK", "") == "1"
 HOLD_TIMEOUT = float(os.environ.get("CLAUDE_GATE_HOLD_TIMEOUT", "1800"))
 DEFAULT_MODEL = os.environ.get("CLAUDE_GATE_MODEL", "sonnet")
+# Conversations kept live between requests (see Conversation).  0 = every
+# user turn is a fresh session with the history replayed as text.
+SESSIONS = os.environ.get("CLAUDE_GATE_SESSIONS", "0") == "1"
+SESSION_IDLE = float(os.environ.get("CLAUDE_GATE_SESSION_IDLE", "900"))
+SESSION_MAX = int(os.environ.get("CLAUDE_GATE_SESSION_MAX", "8"))
+# The CLI thinks by default, and its thinking is most of a turn's output.
+THINKING = ({"thinking": {"type": "disabled"}}
+            if os.environ.get("CLAUDE_GATE_THINKING") == "off" else {})
 
 # Models advertised on /v1/models — the CLI accepts these aliases directly,
 # and llmsrv/Settings surface them in the model picker via /mnt/llm/models.
@@ -85,6 +94,69 @@ SESSION_ENV = {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_ORG_MEMORY": "1",
 }
+
+
+# ── usage ──────────────────────────────────────────────────────────
+#
+# What one HTTP response cost, counted per API call from the stream's own
+# message_start and message_delta events.  The SDK's ResultMessage totals
+# the whole query, which spans every request of a held tool loop, and its
+# input_tokens leave out what was read from or written to the cache: given
+# as the response's usage, llmsrv took a context of a few dozen tokens for a
+# full one, and nothing showed what the cache did.
+
+class Usage:
+    def __init__(self):
+        self.calls = 0
+        self.input = 0          # uncached input, all calls
+        self.cache_read = 0
+        self.cache_write = 0
+        self.output = 0
+        self.context = 0        # the last call's whole prompt
+
+    def start(self, u):
+        """A message_start's usage: one API call's input side."""
+        u = u or {}
+        i = int(u.get("input_tokens") or 0)
+        r = int(u.get("cache_read_input_tokens") or 0)
+        w = int(u.get("cache_creation_input_tokens") or 0)
+        self.calls += 1
+        self.input += i
+        self.cache_read += r
+        self.cache_write += w
+        self.context = i + r + w
+        self.output += int(u.get("output_tokens") or 0)
+
+    def delta(self, u):
+        """A message_delta's usage: output_tokens is the call's running
+        total, and message_start's figure is replaced by it."""
+        u = u or {}
+        if "output_tokens" in u:
+            self._out_last = int(u.get("output_tokens") or 0)
+
+    def end_call(self):
+        out = getattr(self, "_out_last", None)
+        if out is not None:
+            self.output += out
+            self._out_last = None
+
+    def openai(self):
+        """OpenAI's usage object.  prompt_tokens is the last call's whole
+        prompt (what llmsrv takes for the context's size); what was billed
+        across the calls is in `gate`."""
+        return {
+            "prompt_tokens": self.context,
+            "completion_tokens": self.output,
+            "total_tokens": self.context + self.output,
+            "prompt_tokens_details": {"cached_tokens": self.cache_read},
+            "gate": {
+                "api_calls": self.calls,
+                "input_tokens": self.input,
+                "cache_read_input_tokens": self.cache_read,
+                "cache_creation_input_tokens": self.cache_write,
+                "output_tokens": self.output,
+            },
+        }
 
 
 # ── turn state ─────────────────────────────────────────────────────
@@ -119,6 +191,8 @@ class Turn:
         self.task = None                   # backend driver task
         self.last_activity = time.monotonic()
         self.workdir = tempfile.TemporaryDirectory(prefix="claude-gate-")
+        self.usage = Usage()               # API calls since the last emit
+        self.conv = None                   # the kept conversation it runs in
 
     def touch(self):
         self.last_activity = time.monotonic()
@@ -214,6 +288,90 @@ class TurnTable:
 TURNS = TurnTable()
 
 
+# ── kept conversations (CLAUDE_GATE_SESSIONS=1) ───────────────────
+#
+# llmsrv sends the whole history with every request.  Replayed into a fresh
+# CLI session each user turn, as one block of text, none of it could be read
+# from the prompt cache: the block was new each time, so it was written to
+# the cache (at twice the input price, for the CLI's hour-long entries) and
+# never read back.  Kept instead: the CLI session that answered a request
+# stays open, and a request that continues it -- the same messages it was
+# given, then its answer, then the user's next -- is sent only the new user
+# text.  The session's own history is the cached prefix.  Anything else (a
+# compacted or edited history, other tools, another model) starts afresh.
+
+def msghash(m):
+    """A message as llmsrv sends it, for comparing one request's history
+    with an earlier one's."""
+    calls = [((tc.get("function") or {}).get("name"),
+              (tc.get("function") or {}).get("arguments"))
+             for tc in m.get("tool_calls") or []]
+    c = m.get("content")
+    if not isinstance(c, str):
+        c = json.dumps(c, sort_keys=True)
+    raw = json.dumps([m.get("role"), c, calls, m.get("tool_call_id")])
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def signature(model, system_prompt, tooldefs):
+    raw = json.dumps([model, system_prompt, tooldefs], sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+class Conversation:
+    def __init__(self, sig):
+        self.id = "conv-" + uuid.uuid4().hex[:12]
+        self.sig = sig
+        self.prefix = None          # hashes of the messages answered last
+        self.queue = asyncio.Queue()
+        self.turn = None
+        self.task = None
+        self.busy = True
+        self.closed = False
+        self.last_used = time.monotonic()
+        self.workdir = tempfile.TemporaryDirectory(prefix="claude-gate-")
+
+    def continues(self, sig, hashes, history):
+        """The user messages that follow this conversation's last answer in
+        history, or None if history does not continue it."""
+        if self.busy or self.closed or self.prefix is None or sig != self.sig:
+            return None
+        n = len(self.prefix)
+        if len(hashes) < n + 2 or hashes[:n] != self.prefix:
+            return None
+        if history[n].get("role") != "assistant" or history[n].get("tool_calls"):
+            return None
+        rest = history[n + 1:]
+        if not all(m.get("role") == "user" for m in rest):
+            return None
+        return rest
+
+    def close(self):
+        if self.task is not None and not self.task.done():
+            self.queue.put_nowait((None, None))
+
+
+CONVS = set()
+
+
+def find_conversation(sig, hashes, history):
+    for conv in CONVS:
+        rest = conv.continues(sig, hashes, history)
+        if rest is not None:
+            return conv, rest
+    return None, None
+
+
+def make_room():
+    """At most SESSION_MAX conversations: the least recently used idle one
+    goes."""
+    idle = sorted((c for c in CONVS if not c.busy), key=lambda c: c.last_used)
+    while len(CONVS) >= SESSION_MAX and idle:
+        c = idle.pop(0)
+        CONVS.discard(c)
+        c.close()
+
+
 # ── request parsing ────────────────────────────────────────────────
 
 def split_messages(messages):
@@ -274,10 +432,13 @@ def map_model(model: str) -> str:
 
 # ── OpenAI response shaping ────────────────────────────────────────
 
-def completion_body(model, text, tool_calls, finish_reason, usage_tokens):
+def completion_body(model, text, tool_calls, finish_reason, usage):
     msg = {"role": "assistant", "content": text}
     if tool_calls:
         msg["tool_calls"] = tool_calls
+    if not isinstance(usage, dict):
+        usage = {"prompt_tokens": 0, "completion_tokens": usage,
+                 "total_tokens": usage}
     return {
         "id": "chatcmpl-" + uuid.uuid4().hex[:16],
         "object": "chat.completion",
@@ -288,11 +449,7 @@ def completion_body(model, text, tool_calls, finish_reason, usage_tokens):
             "message": msg,
             "finish_reason": finish_reason,
         }],
-        "usage": {
-            "prompt_tokens": 0,
-            "completion_tokens": usage_tokens,
-            "total_tokens": usage_tokens,
-        },
+        "usage": usage,
     }
 
 
@@ -368,7 +525,7 @@ async def respond_event(request, turn, event, stream):
 
 if not MOCK:
     from claude_agent_sdk import (  # noqa: E402
-        AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock,
+        AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, TextBlock,
         ToolUseBlock, create_sdk_mcp_server, query, tool,
     )
 
@@ -391,7 +548,9 @@ if not MOCK:
             log.debug("ClaudeAgentOptions: dropping unsupported %s", dropped)
         return ClaudeAgentOptions(**{k: v for k, v in kw.items() if k in _OPT_FIELDS})
 
-    def build_mcp_tools(turn, tooldefs):
+    def build_mcp_tools(current, tooldefs):
+        """current() is the turn a call belongs to: one turn for a fresh
+        session, whichever turn a kept conversation is running for one."""
         handlers = []
         for td in tooldefs:
             fn = td.get("function", {})
@@ -401,6 +560,7 @@ if not MOCK:
 
             def make_handler(tool_name):
                 async def handler(args):
+                    turn = current()
                     rv = turn.pop_rendezvous(tool_name, args)
                     turn.touch()
                     content, is_error = await rv.wait()
@@ -430,89 +590,152 @@ if not MOCK:
                 "user, use its plain name.</tool_names>")
         return (system_prompt or "") + note
 
+    def sdk_options(model, system_prompt, tooldefs, cwd, current):
+        mcp_servers = {}
+        allowed = []
+        if tooldefs:
+            server = create_sdk_mcp_server(
+                name="nerva", version="1.0.0",
+                tools=build_mcp_tools(current, tooldefs))
+            mcp_servers["nerva"] = server
+            allowed = ["mcp__nerva__" + td.get("function", {}).get("name", "")
+                       for td in tooldefs]
+        return make_options(
+            model=map_model(model),
+            # Never None: with none, the CLI's own prompt is used, and
+            # with it the host's (its working directory, its git, its
+            # rules), which went into a session's summary as if it
+            # were the session's.
+            system_prompt=with_tool_names(system_prompt, tooldefs) or NEUTRAL_SYSTEM,
+            mcp_servers=mcp_servers,
+            allowed_tools=allowed,
+            disallowed_tools=list(BUILTIN_TOOLS),
+            tools=[],                        # dropped if SDK predates it
+            permission_mode="bypassPermissions",
+            setting_sources=[],              # never load host CLAUDE.md etc.
+            strict_mcp_config=True,          # ignore host MCP configs
+            max_turns=100,
+            include_partial_messages=COALESCE,
+            cwd=cwd,
+            **THINKING,
+            env={**SESSION_ENV,
+                 "MCP_TOOL_TIMEOUT": str(int(HOLD_TIMEOUT * 1000))},
+        )
+
+    async def pump(turn, messages):
+        """Run one user turn's messages into turn.events: tool_calls
+        batches as they complete, then final (or error)."""
+        usage_tokens = 0
+        tool_uses = []
+
+        def take_usage():
+            if not COALESCE:
+                return usage_tokens
+            u, turn.usage = turn.usage, Usage()
+            return u.openai()
+
+        async def flush():
+            nonlocal tool_uses
+            if tool_uses:
+                text, turn.text_acc = turn.text_acc, ""
+                await turn.events.put(("tool_calls", tool_uses, text, take_usage()))
+                tool_uses = []
+
+        async for message in messages:
+            if COALESCE and isinstance(message, StreamEvent):
+                ev = message.event or {}
+                kind = ev.get("type")
+                if message.parent_tool_use_id is None:
+                    if kind == "message_start":
+                        turn.usage.start((ev.get("message") or {}).get("usage"))
+                    elif kind == "message_delta":
+                        turn.usage.delta(ev.get("usage"))
+                    elif kind == "message_stop":
+                        turn.usage.end_call()
+                if kind == "message_stop":
+                    await flush()
+                continue
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, TextBlock):
+                        turn.text_acc += block.text
+                    elif isinstance(block, ToolUseBlock):
+                        # The SDK reports MCP tools as mcp__nerva__<name>;
+                        # nerva dispatches on the bare name, and the
+                        # handler's rendezvous key uses it too.
+                        name = block.name
+                        if name.startswith("mcp__nerva__"):
+                            name = name[len("mcp__nerva__"):]
+                        turn.register_tool_use(block.id, name, block.input)
+                        tool_uses.append((block.id, name, block.input))
+                if not COALESCE:
+                    await flush()
+                continue
+            # Status notices can arrive mid-response; anything else
+            # follows it, and calls are never held past that.
+            if type(message).__name__ not in ("SystemMessage", "RateLimitEvent"):
+                await flush()
+            if isinstance(message, ResultMessage):
+                u = getattr(message, "usage", None) or {}
+                usage_tokens = int(u.get("input_tokens", 0)) + int(u.get("output_tokens", 0))
+                text = turn.text_acc
+                turn.text_acc = ""
+                text = text or (getattr(message, "result", None) or "")
+                if getattr(message, "is_error", False) and not text:
+                    await turn.events.put(("error", "claude-gate: SDK error result"))
+                    return False
+                await turn.events.put(("final", text, take_usage()))
+                return True
+        await turn.events.put(("final", turn.text_acc, take_usage()))
+        return True
+
     async def sdk_turn(turn, system_prompt, prompt, tooldefs):
         try:
-            mcp_servers = {}
-            allowed = []
-            if tooldefs:
-                server = create_sdk_mcp_server(
-                    name="nerva", version="1.0.0",
-                    tools=build_mcp_tools(turn, tooldefs))
-                mcp_servers["nerva"] = server
-                allowed = ["mcp__nerva__" + td.get("function", {}).get("name", "")
-                           for td in tooldefs]
-
-            options = make_options(
-                model=map_model(turn.model),
-                # Never None: with none, the CLI's own prompt is used, and
-                # with it the host's (its working directory, its git, its
-                # rules), which went into a session's summary as if it
-                # were the session's.
-                system_prompt=with_tool_names(system_prompt, tooldefs) or NEUTRAL_SYSTEM,
-                mcp_servers=mcp_servers,
-                allowed_tools=allowed,
-                disallowed_tools=list(BUILTIN_TOOLS),
-                tools=[],                        # dropped if SDK predates it
-                permission_mode="bypassPermissions",
-                setting_sources=[],              # never load host CLAUDE.md etc.
-                strict_mcp_config=True,          # ignore host MCP configs
-                max_turns=100,
-                include_partial_messages=COALESCE,
-                cwd=turn.workdir.name,
-                env={**SESSION_ENV,
-                     "MCP_TOOL_TIMEOUT": str(int(HOLD_TIMEOUT * 1000))},
-            )
-
-            usage_tokens = 0
-            tool_uses = []
-
-            async def flush():
-                nonlocal tool_uses
-                if tool_uses:
-                    text, turn.text_acc = turn.text_acc, ""
-                    await turn.events.put(("tool_calls", tool_uses, text, usage_tokens))
-                    tool_uses = []
-
-            async for message in query(prompt=prompt, options=options):
-                if COALESCE and isinstance(message, StreamEvent):
-                    if (message.event or {}).get("type") == "message_stop":
-                        await flush()
-                    continue
-                if isinstance(message, AssistantMessage):
-                    for block in message.content:
-                        if isinstance(block, TextBlock):
-                            turn.text_acc += block.text
-                        elif isinstance(block, ToolUseBlock):
-                            # The SDK reports MCP tools as mcp__nerva__<name>;
-                            # nerva dispatches on the bare name, and the
-                            # handler's rendezvous key uses it too.
-                            name = block.name
-                            if name.startswith("mcp__nerva__"):
-                                name = name[len("mcp__nerva__"):]
-                            turn.register_tool_use(block.id, name, block.input)
-                            tool_uses.append((block.id, name, block.input))
-                    if not COALESCE:
-                        await flush()
-                    continue
-                # Status notices can arrive mid-response; anything else
-                # follows it, and calls are never held past that.
-                if type(message).__name__ not in ("SystemMessage", "RateLimitEvent"):
-                    await flush()
-                if isinstance(message, ResultMessage):
-                    u = getattr(message, "usage", None) or {}
-                    usage_tokens = int(u.get("input_tokens", 0)) + int(u.get("output_tokens", 0))
-                    text = turn.text_acc or (getattr(message, "result", None) or "")
-                    if getattr(message, "is_error", False) and not text:
-                        await turn.events.put(("error", "claude-gate: SDK error result"))
-                        return
-                    await turn.events.put(("final", text, usage_tokens))
-                    return
-            await turn.events.put(("final", turn.text_acc, usage_tokens))
+            options = sdk_options(turn.model, system_prompt, tooldefs,
+                                  turn.workdir.name, lambda: turn)
+            await pump(turn, query(prompt=prompt, options=options))
         except asyncio.CancelledError:
             raise
         except Exception as e:
             log.exception("sdk turn %s failed", turn.id)
             await turn.events.put(("error", "claude-gate: %s" % e))
+
+    async def conversation_worker(conv, options):
+        """Owns one ClaudeSDKClient (its cancel scopes must open and close
+        in one task) and runs the conversation's turns on it in order."""
+        try:
+            async with ClaudeSDKClient(options) as client:
+                while True:
+                    try:
+                        turn, prompt = await asyncio.wait_for(
+                            conv.queue.get(), SESSION_IDLE)
+                    except asyncio.TimeoutError:
+                        log.info("conversation %s idle, closed", conv.id)
+                        return
+                    if turn is None:
+                        return
+                    conv.turn = turn
+                    try:
+                        await client.query(prompt)
+                        ok = await pump(turn, client.receive_response())
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        log.exception("conversation %s failed", conv.id)
+                        await turn.events.put(("error", "claude-gate: %s" % e))
+                        return
+                    if not ok:
+                        return
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.exception("conversation %s could not start", conv.id)
+            if conv.turn is not None:
+                await conv.turn.events.put(("error", "claude-gate: %s" % e))
+        finally:
+            conv.closed = True
+            CONVS.discard(conv)
+            conv.workdir.cleanup()
 
 
 # ── mock backend (CLAUDE_GATE_MOCK=1) ──────────────────────────────
@@ -555,6 +778,7 @@ async def chat_completions(request):
     model = body.get("model") or DEFAULT_MODEL
 
     system_prompt, history, trailing_tools = split_messages(messages)
+    answered = [msghash(m) for m in history + trailing_tools]
 
     # Continuation: trailing tool-role messages matching a held turn.
     if trailing_tools:
@@ -570,9 +794,14 @@ async def chat_completions(request):
                 is_error = content.startswith("Error:") or content.startswith("error:")
                 turn.deliver_result(tm.get("tool_call_id", ""), content, is_error)
             event = await turn.events.get()
+            settle(turn, event, answered)
             return await respond_event(request, turn, event, stream)
         log.warning("tool results with no held turn — replaying as fresh query")
         history = history + trailing_tools
+
+    if SESSIONS and not MOCK:
+        return await session_turn(request, model, system_prompt, history,
+                                  tooldefs, stream, answered)
 
     # Fresh turn.
     turn = Turn(model)
@@ -588,6 +817,54 @@ async def chat_completions(request):
     return await respond_event(request, turn, event, stream)
 
 
+def settle(turn, event, answered):
+    """A kept conversation's turn has answered: the messages it answered
+    are what the next request must begin with to continue it."""
+    conv = turn.conv
+    if conv is None:
+        return
+    conv.last_used = time.monotonic()
+    if event[0] == "final":
+        conv.prefix = answered
+        conv.busy = False
+    elif event[0] == "error":
+        CONVS.discard(conv)
+        conv.close()
+
+
+async def session_turn(request, model, system_prompt, history, tooldefs,
+                       stream, answered):
+    sig = signature(model, system_prompt, tooldefs)
+    hashes = [msghash(m) for m in history]
+    conv, rest = find_conversation(sig, hashes, history)
+    turn = Turn(model)
+    if conv is not None:
+        prompt = "\n\n".join((m.get("content") or "") for m in rest)
+        log.debug("%s continues %s (%d messages kept)", turn.id, conv.id,
+                  len(conv.prefix))
+    else:
+        prompt = render_transcript(history)
+        if not prompt:
+            turn.close()
+            return web.json_response(
+                {"error": {"message": "no user content in messages"}}, status=400)
+        make_room()
+        conv = Conversation(sig)
+        CONVS.add(conv)
+        options = sdk_options(model, system_prompt, tooldefs,
+                              conv.workdir.name, lambda: conv.turn)
+        conv.task = asyncio.create_task(conversation_worker(conv, options))
+        log.debug("%s starts %s (%d messages replayed)", turn.id, conv.id,
+                  len(history))
+    conv.busy = True
+    turn.conv = conv
+    turn.task = conv.task
+    conv.queue.put_nowait((turn, prompt))
+    event = await turn.events.get()
+    settle(turn, event, answered)
+    return await respond_event(request, turn, event, stream)
+
+
 async def models(request):
     data = [{"id": m, "object": "model", "owned_by": "anthropic"}
             for m in ADVERTISED_MODELS]
@@ -599,6 +876,7 @@ async def health(request):
         "status": "ok",
         "backend": "mock" if MOCK else "claude-agent-sdk",
         "held_turns": len(TURNS.turns),
+        "conversations": len(CONVS),
     })
 
 

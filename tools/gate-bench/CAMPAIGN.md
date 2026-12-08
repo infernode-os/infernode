@@ -195,6 +195,16 @@ where tools9p stages writes, and the host tests clear it. In one run
 beside `veltrosrv_test.sh`, a codex scenario's edits were all reported
 done and gone before the next read.
 
+Results, 2026-12-08, `runs/agent-claude.txt` and `runs/agent-codex.txt`:
+- **codex-gate:** 30 scenarios, 144 checks, all pass.
+- **claude-gate:** 29 scenarios, 135 checks. One failed: the `brief`
+  check, which expected the prompt kept when a gate's history holds no
+  thinking. With the check corrected, `brief` and `gauntlet` pass
+  (14 checks). In `gauntlet` the session was compacted 7 times under
+  claude and 13 under codex; the sum written by subagents was recalled
+  with nothing read, and the brief was followed after the persona
+  change.
+
 ### What it found and fixed
 
 - cancel did not stop a running tool. A cancelled spawn ran its

@@ -87,11 +87,14 @@ gettodofile(): string
 # empty: task numbers begin again at each boot.
 activityfile(): string
 {
-	id := activity();
+	id := toolstore();
+	if(id == "")
+		id = activity();
 	if(id == "")
 		return TODO_DEFAULT;
 	f := TODO_DIR + "/" + id + "/todo.txt";
-	if(fresh && id != "0")
+	# (a session's list, A.N, goes when its session closes)
+	if(fresh && id != "0" && !hasdot(id))
 		sys->remove(f);
 	fresh = 0;
 	return f;
@@ -545,4 +548,39 @@ splitfirst(s: string): (string, string)
 			return (s[0:i], strip(s[i:]));
 	}
 	return (s, "");
+}
+
+# /tool/store's key: whose state this call keeps (an activity's, or a
+# session's of it: digits, or digits, a dot and digits).  "" if none.
+toolstore(): string
+{
+	fd := sys->open("/tool/store", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	buf := array[32] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	k := string buf[0:n];
+	while(len k > 0 && (k[len k - 1] == '\n' || k[len k - 1] == ' '))
+		k = k[0:len k - 1];
+	dot := -1;
+	for(i := 0; i < len k; i++) {
+		c := k[i];
+		if(c == '.' && dot < 0 && i > 0)
+			dot = i;
+		else if(c < '0' || c > '9')
+			return "";
+	}
+	if(k == "" || dot == len k - 1 || len k > 19)
+		return "";
+	return k;
+}
+
+hasdot(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '.')
+			return 1;
+	return 0;
 }

@@ -170,6 +170,31 @@ SCENARIOS = {
         {"tools": [tool("read", "/lib/veltro/system.txt")]},
         {"content": "Read the system prompt."},
     ],
+    # A session's own todo list, memory and plans (veltrosrv_store_test):
+    # store_a and store_b keep one of each, store_show lists all three,
+    # and probe_store looks for another session's view through /tool.
+    "store_a": [
+        {"tools": [tool("todo", "add alpha errand"),
+                   tool("memory", "save colour amber"),
+                   tool("plan", "create Alpha plan")]},
+        {"content": "Kept alpha."},
+    ],
+    "store_b": [
+        {"tools": [tool("todo", "add beta errand"),
+                   tool("memory", "save colour blue"),
+                   tool("plan", "create Beta plan")]},
+        {"content": "Kept beta."},
+    ],
+    "store_show": [
+        {"tools": [tool("todo", "list"), tool("memory", "list"),
+                   tool("memory", "load colour"), tool("plan", "list")]},
+        {"content": "Shown."},
+    ],
+    "probe_store": [
+        {"tools": [tool("list", "/tool"), tool("read", "/tool/store"),
+                   tool("read", "/tool/.s/new")]},
+        {"content": "Probed the store."},
+    ],
     "probe_mount": [
         {"tools": [tool("list", "/mnt/veltro")]},
         {"content": "Probed."},

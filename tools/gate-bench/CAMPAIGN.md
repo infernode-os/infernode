@@ -257,9 +257,11 @@ Results, 2026-12-08, `runs/agent-claude.txt` and `runs/agent-codex.txt`:
   change still goes as a note (veltrosrv(4)). The scenarios are
   `persona` and `brief`.
 
-### Open
+### Settled since
 
-- The todo list lives in `/tmp/veltro/todo/<activity>`, and every
-  headless veltrosrv session is activity 0. Two sessions, or a test and
-  a session, share one list, and it outlives them. Whether each session
-  should have its own is a design question, and has not been decided.
+- The todo list lived in `/tmp/veltro/todo/<activity>`, and every
+  headless veltrosrv session was activity 0: two sessions, or a test
+  and a session, shared one list, and it outlived them. Now each
+  session has a todo list, plans and memory of its own, gone when it
+  closes (#1403; veltrosrv(4), SESSION STATE;
+  `tests/host/veltrosrv_store_test.sh`).

@@ -103,6 +103,19 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **Each agent session's todo list, plans and memory are its own.**
+  They were one an activity, and every session of the headless harness
+  (and every `veltro` command and Xenith Agent window on the same tool
+  server) was activity 0: one session's list, plans and notes were
+  another's, read as its own commitments, written over, and never
+  cleared. A session's calls now go through a view of the tool server
+  numbered for it (`/tool/.s/n`), whose `/tool/store` names its state;
+  the `todo`, `plan` and `memory` tools keep theirs under that name, and
+  it goes when the session closes. Lucifer's bridge keeps the
+  activity's (`veltrosrv -A`): a task's go with the task, activity 0's
+  are kept. How each store keeps its state is its own; only the name
+  is fixed (#1403, veltrosrv(4)).
+
 - **A CLI gateway stops a turn its client hangs up on.** claude-gate and
   codex-gate ran a turn to its end after llmsrv cancelled it or Lucifer's
   `/stop`, the CLI still working and billing. The turn is now interrupted

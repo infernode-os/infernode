@@ -76,7 +76,7 @@ Tools9p: module {
 # Qid types for synthetic files
 Qroot, Qtools, Qhelp, Qregistry, Qctl, Qpaths, Qbudget, Qactivity, Qprovision,
 	Qmeta, Qmetarole, Qmetaxenith, Qmetaactid, Qmetanodevs, Qgrantable,
-	Qns, Qevent, Qview, Qmetaaudit: con iota;
+	Qns, Qevent, Qview, Qmetaaudit, Qsessions, Qstore, Qsessnew: con iota;
 Qtoolbase: con 100;       # Tool qid blocks start at 100
 TOOL_STRIDE: con 5;       # Qids per tool: 0=dir, 1=ctl, 2=doc, 3=schema, 4=run
 Qtool_dir: con 0;         # Offset: tool directory
@@ -1483,7 +1483,7 @@ argstring(b: array of byte): string
 # with a scheduled subagent does, would otherwise keep the server's end
 # of the mount open, and what was mounted on it would wait for ever
 # where it should be told the server has gone.
-asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
+asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, session: int, data: string)
 {
 	# The trusted startup manifest needs a restricted namespace in which .ns
 	# remains writable. Finish that one-time probe before model-facing workers
@@ -1565,6 +1565,17 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0) {
 		setresult(ti, c, "error: cannot bind activity tool service");
 		replyerr(cr, "cannot bind activity tool service");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		releasetaskcreate(locked);
+		return;
+	}
+	# A call made through a session's view (.s/N) is that session's: its
+	# /tool is the view, whose store is the session's, and from which no
+	# other session's is named (.s is not there).
+	if(session != 0 &&
+	   sys->bind(sys->sprint("%s/.s/%d", mountpt_g, session-1), "/tool", Sys->MREPL) < 0) {
+		setresult(ti, c, "error: cannot bind the session's tool view");
+		replyerr(cr, "cannot bind the session's tool view");
 		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
@@ -2019,9 +2030,16 @@ provisionstatus(id: int, status: string)
 # is made and when it is closed: its number is given to a later task.
 removetaskstores(id: int)
 {
-	removeshadowdir(sys->sprint("/tmp/veltro/memory/%d", id));
-	removeshadowdir(sys->sprint("/tmp/veltro/plans/a%d", id));
-	removeshadowdir(sys->sprint("/tmp/veltro/todo/%d", id));
+	removestores(string id);
+}
+
+# The stores kept under a store key (/tool/store's): an activity's, or a
+# session's of it ("A.N"), which goes when its session closes.
+removestores(key: string)
+{
+	removeshadowdir("/tmp/veltro/memory/" + key);
+	removeshadowdir("/tmp/veltro/plans/a" + key);
+	removeshadowdir("/tmp/veltro/todo/" + key);
 }
 
 provisioncleanup(mpt: string)
@@ -2537,6 +2555,16 @@ Serve:
 			Qactivity =>
 				srv.reply(styxservers->readbytes(m, array of byte string activityid));
 
+			Qstore =>
+				srv.reply(styxservers->readbytes(m, array of byte storekey(sessionkey(c.path))));
+
+			Qsessnew =>
+				# A session's view, numbered by this server: each
+				# open of new is one, read as often as liked.
+				if(c.data == nil)
+					c.data = array of byte (string newsession() + "\n");
+				srv.reply(styxservers->readbytes(m, c.data));
+
 			Qprovision =>
 				srv.reply(styxservers->readbytes(m, array of byte genprovisionstates()));
 
@@ -2579,7 +2607,7 @@ Serve:
 					Qtool_ctl or Qtool_run =>
 						if((args := takeargs(c.fid)) != nil) {
 							callstart(m.tag);
-							spawn asyncexec(ref Callreply(m.tag, 0, m, 0), ti, c, argstring(args));
+							spawn asyncexec(ref Callreply(m.tag, 0, m, 0), ti, c, sessionkey(c.path), argstring(args));
 						} else if(c.data != nil)
 							srv.reply(styxservers->readbytes(m, c.data));
 						else {
@@ -2743,8 +2771,20 @@ Serve:
 						spawn provisionbg(pid0, pmpt, prargs);
 						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					}
+				} else if(len data > 7 && data[0:7] == "forget ") {
+					# "forget <n>": session n's stores go (.s/n's,
+					# /tool/store "A.n"); its harness has closed it
+					(fid0, ferr) := parseactivityid(data[7:]);
+					if(ferr == nil && len data[7:] > 9)
+						ferr = "too long";
+					if(ferr != nil) {
+						srv.reply(ref Rmsg.Error(m.tag, "invalid session: " + ferr));
+						break;
+					}
+					removestores(storekey(fid0+1));
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else {
-					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or provision <id>"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or provision <id> or forget <session>"));
 				}
 
 			Qprovision =>
@@ -2810,7 +2850,7 @@ Serve:
 						break;
 					}
 					callstart(m.tag);
-					spawn asyncexec(ref Callreply(m.tag, len m.data, nil, 0), ti, c, argstring(args));
+					spawn asyncexec(ref Callreply(m.tag, len m.data, nil, 0), ti, c, sessionkey(c.path), argstring(args));
 				} else {
 					srv.reply(ref Rmsg.Error(m.tag, Eperm));
 				}
@@ -2820,7 +2860,7 @@ Serve:
 			if((args := takeargs(m.fid)) != nil) {
 				f := srv.getfid(m.fid);
 				if(f != nil && (ti := findtoolbyqid(TYPE(f.path))) != nil)
-					spawn asyncexec(ref Callreply(m.tag, 0, nil, 1), ti, nil, argstring(args));
+					spawn asyncexec(ref Callreply(m.tag, 0, nil, 1), ti, nil, sessionkey(f.path), argstring(args));
 			}
 			evclunk(m.fid);
 			viewclunk(m.fid);
@@ -3245,7 +3285,18 @@ dirgen(p: big): (ref Sys->Dir, string)
 
 	case qtype {
 	Qroot =>
+		if(sessionkey(p) != 0)
+			return (dir(Qid(p, vers, Sys->QTDIR), string (sessionkey(p)-1), big 0, 8r555), nil);
 		return (dir(Qid(p, vers, Sys->QTDIR), "/", big 0, 8r755), nil);
+
+	Qsessions =>
+		return (dir(Qid(p, vers, Sys->QTDIR), ".s", big 0, 8r555), nil);
+
+	Qstore =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "store", big 0, 8r444), nil);
+
+	Qsessnew =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "new", big 0, 8r444), nil);
 
 	Qtools =>
 		return (dir(Qid(p, vers, Sys->QTFILE), "tools", big 0, 8r444), nil);
@@ -3329,8 +3380,34 @@ navigator(navops: chan of ref Navop)
 
 		Walk =>
 			qtype := TYPE(n.path);
+			# A session's view (.s/N): the same tree with N in the
+			# high bits of every qid path walked from it, which a call
+			# made on it carries to its name space (sessionkey).
+			key := n.path & ~big 16rFFFF;
 
-			if(qtype == Qroot) {
+			if(qtype == Qroot && key != big 0 &&
+			   (n.name == "ctl" || n.name == "ns" || n.name == "event" || n.name == "view")) {
+				# the control tree's, not a session's
+				n.reply <-= (nil, Enotfound);
+			} else if(qtype == Qsessions) {
+				if(n.name == "..") {
+					n.path = big Qroot;
+					n.reply <-= dirgen(n.path);
+					continue;
+				}
+				if(n.name == "new") {
+					n.path = big Qsessnew;
+					n.reply <-= dirgen(n.path);
+					continue;
+				}
+				(k, rest) := str->toint(n.name, 10);
+				if(rest != "" || k < 0 || (n.name[0] == '0' && n.name != "0") || len n.name > 9) {
+					n.reply <-= (nil, Enotfound);
+					continue;
+				}
+				n.path = big Qroot | (big (k+1) << 32);
+				n.reply <-= dirgen(n.path);
+			} else if(qtype == Qroot) {
 				case n.name {
 				".." =>
 					;  # stay at root
@@ -3350,6 +3427,15 @@ navigator(navops: chan of ref Navop)
 					n.path = big Qbudget;
 				"activity" =>
 					n.path = big Qactivity;
+				"store" =>
+					n.path = big Qstore;
+				".s" =>
+					# one level: no session's view holds another's
+					if(key != big 0) {
+						n.reply <-= (nil, Enotfound);
+						continue;
+					}
+					n.path = big Qsessions;
 				"meta" =>
 					n.path = big Qmeta;
 				"ns" =>
@@ -3373,7 +3459,7 @@ navigator(navops: chan of ref Navop)
 					}
 					n.path = big ti.qid;  # tool directory qid
 				}
-				n.reply <-= dirgen(n.path);
+				n.reply <-= dirgen(n.path | key);
 			} else if(qtype == Qmeta) {
 				# Walk within the meta directory.
 				case n.name {
@@ -3393,7 +3479,7 @@ navigator(navops: chan of ref Navop)
 					n.reply <-= (nil, Enotfound);
 					continue;
 				}
-				n.reply <-= dirgen(n.path);
+				n.reply <-= dirgen(n.path | key);
 			} else if(qtype >= Qtoolbase) {
 				# Walk within a tool directory
 				suboff := toolqtype(qtype).t1;
@@ -3416,7 +3502,7 @@ navigator(navops: chan of ref Navop)
 					n.reply <-= (nil, Enotfound);
 					continue;
 				}
-				n.reply <-= dirgen(n.path);
+				n.reply <-= dirgen(n.path | key);
 			} else {
 				n.reply <-= (nil, "not a directory");
 			}
@@ -3425,6 +3511,12 @@ navigator(navops: chan of ref Navop)
 			qtype := TYPE(m.path);
 
 			case qtype {
+			Qsessions =>
+				# new; the views are walked by number, not listed
+				if(n.offset == 0 && n.count > 0)
+					n.reply <-= dirgen(big Qsessnew);
+				n.reply <-= (nil, nil);
+
 			Qroot =>
 				# Root contains the audit/control scalars, optional provision,
 				# and the active tool directories.
@@ -3454,8 +3546,10 @@ navigator(navops: chan of ref Navop)
 
 				# Entry 3: ctl
 				if(i <= 3 && count > 0) {
-					n.reply <-= dirgen(big Qctl);
-					count--;
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qctl);
+						count--;
+					}
 					i++;
 				}
 
@@ -3497,31 +3591,43 @@ navigator(navops: chan of ref Navop)
 				# Entries 9 and 10: the name space a tool call gets, and
 				# changes to the lists (#1020)
 				if(i <= 9 && count > 0) {
-					n.reply <-= dirgen(big Qns);
-					count--;
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qns);
+						count--;
+					}
 					i++;
 				}
 				if(i <= 10 && count > 0) {
-					n.reply <-= dirgen(big Qevent);
-					count--;
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qevent);
+						count--;
+					}
 					i++;
 				}
 				if(i <= 11 && count > 0) {
-					n.reply <-= dirgen(big Qview);
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qview);
+						count--;
+					}
+					i++;
+				}
+
+				if(i <= 12 && count > 0) {
+					n.reply <-= dirgen(big Qstore);
 					count--;
 					i++;
 				}
 
-				if(findtool("task") != nil && i <= 12 && count > 0) {
+				if(findtool("task") != nil && i <= 13 && count > 0) {
 					n.reply <-= dirgen(big Qprovision);
 					count--;
 					i++;
 				}
 
 				# Remaining entries: registered tool directories
-				baseoff := 12;
+				baseoff := 13;
 				if(findtool("task") != nil)
-					baseoff = 13;
+					baseoff = 14;
 				idx := 0;
 				for(t := tools; t != nil && count > 0; t = tl t) {
 					ti := hd t;
@@ -3606,6 +3712,36 @@ navigator(navops: chan of ref Navop)
 TYPE(path: big): int
 {
 	return int path & 16rFFFF;
+}
+
+# The session a qid path was walked through (.s/N), as N+1, or 0 for
+# the server's own root.
+sessionkey(path: big): int
+{
+	return int (path >> 32);
+}
+
+# Session views are numbered here, for every harness on this server:
+# each harness numbers its own sessions from 0, and two of them (a
+# veltro command and Xenith's Agent window) would have shared a view.
+# A number's stores are emptied as it is given (/tmp outlives a boot).
+nextsession := 0;
+
+newsession(): int
+{
+	n := nextsession++;
+	removestores(storekey(n+1));
+	return n;
+}
+
+# Whose state a call keeps (/tool/store): the activity's, or a session's
+# of it.  The stores (todo/<key>, memory/<key>, plans/a<key>) are named
+# by it; how each keeps its state is its own.
+storekey(session: int): string
+{
+	if(session == 0)
+		return string activityid;
+	return sys->sprint("%d.%d", activityid, session-1);
 }
 
 # Decompose a tool-range qid into (tool_base_qid, subfile_offset)

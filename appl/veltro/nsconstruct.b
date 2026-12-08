@@ -409,6 +409,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		while(len childactivity > 0 && childactivity[len childactivity - 1] == '\n')
 			childactivity = childactivity[0:len childactivity - 1];
 	}
+	# Whose state this name space keeps: the store key its tool server
+	# gives /tool (an activity's, or a session's of it), read before /tool
+	# is narrowed.  A child's is its parent's.
+	storekey := toolstorekey();
+	if(storekey == nil && caps.actid >= 0)
+		storekey = string caps.actid;
+	if(storekey == nil && kind == Kchild && alldigits(childactivity))
+		storekey = string int childactivity;
 
 	# Set up infrastructure directories first (before any restrictdir calls).
 	# These must exist because: (1) restrictdir creates shadow dirs under
@@ -923,12 +931,12 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# put in files of its own.
 	(toolok, nil) := sys->stat("/tool");
 	if(toolok >= 0 && kind == Kchild) {
-		terr := childtoolview(caps, childactivity, auditrequired);
+		terr := childtoolview(caps, childactivity, storekey, auditrequired);
 		if(terr != nil)
 			return sys->sprint("restrict /tool: %s", terr);
 	} else if(toolok >= 0) {
 		toolallow := "tools" :: "grantable" :: "help" :: "_registry" :: "paths" ::
-			"budget" :: "activity" :: nil;
+			"budget" :: "activity" :: "store" :: nil;
 		if(inlist("task", caps.tools))
 			toolallow = "provision" :: toolallow;
 		# The spawn tool asks the server whether the install audits
@@ -1011,17 +1019,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("restrict task metadata: %s", err);
 	}
 
-	# The memory and plan tools keep one store an activity
-	# (memory/<id>, plans/a<id>; the id is /tool/activity's), as the
-	# scratch is one an activity: a call of either sees its own
-	# activity's and no other's.  The directories were whole, so one
-	# task's agent read and rewrote another's memory and plans.
-	storeid := caps.actid;
-	if(kind == Kchild && storeid < 0 && alldigits(childactivity))
-		storeid = int childactivity;
-	if(storeid >= 0) {
+	# The memory, todo and plan tools keep one store a store key
+	# (memory/<key>, todo/<key>, plans/a<key>; the key is /tool/store's:
+	# an activity's, or a session's of it), as the scratch is one an
+	# activity: a call of any sees its own key's and no other's.  The
+	# directories were whole, so one task's agent read and rewrote
+	# another's memory and plans; and keyed by activity alone, every
+	# session of the headless harness shared one list (#1403).
+	if(storekey != nil) {
 		if(inlist("memory", caps.tools)) {
-			own := string storeid;
+			own := storekey;
 			err = mkdirp("/tmp/veltro/memory/" + own);
 			if(err == nil)
 				err = restrictdir("/tmp/veltro/memory", own :: nil, 1);
@@ -1029,7 +1036,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				return sys->sprint("restrict agent memory: %s", err);
 		}
 		if(inlist("todo", caps.tools)) {
-			own := string storeid;
+			own := storekey;
 			err = mkdirp("/tmp/veltro/todo/" + own);
 			if(err == nil)
 				err = restrictdir("/tmp/veltro/todo", own :: nil, 1);
@@ -1037,7 +1044,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				return sys->sprint("restrict agent todo: %s", err);
 		}
 		if(inlist("plan", caps.tools)) {
-			own := "a" + string storeid;
+			own := "a" + storekey;
 			err = mkdirp("/tmp/veltro/plans/" + own);
 			if(err == nil)
 				err = restrictdir("/tmp/veltro/plans", own :: nil, 1);
@@ -1091,6 +1098,26 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		return sys->sprint("restrict /tmp: %s", err);
 
 	return nil;
+}
+
+# /tool/store's key, if there is a /tool with one: digits, or digits, a
+# dot and digits (activity.session).  nil otherwise.
+toolstorekey(): string
+{
+	k := readfile("/tool/store");
+	while(len k > 0 && (k[len k - 1] == '\n' || k[len k - 1] == ' '))
+		k = k[0:len k - 1];
+	if(validstorekey(k))
+		return k;
+	return nil;
+}
+
+validstorekey(k: string): int
+{
+	for(i := 0; i < len k; i++)
+		if(k[i] == '.')
+			return alldigits(k[0:i]) && alldigits(k[i+1:]);
+	return alldigits(k);
 }
 
 alldigits(s: string): int
@@ -1223,7 +1250,7 @@ readonlygrant(path: string, wpaths: list of string): string
 # A spawned child's /tool: files of its own, saying what it holds, where
 # its parent's tool server was.  Made in the trusted backing tree, which
 # the last step hides.
-childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): string
+childtoolview(caps: ref Capabilities, activity, store: string, auditrequired: int): string
 {
 	base := "/tmp/.veltro-ns/tool";
 	err := mkdirp(base);
@@ -1265,13 +1292,14 @@ childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): str
 		("budget", ""),
 		("grantable", ""),
 		("activity", activity),
+		("store", store),
 		("meta/role", "child\n"),
 		("meta/nodevs", "set\n"),
 		("meta/audit", asw),
 	};
 	for(i := 0; i < len files; i++) {
 		(name, text) := files[i];
-		if(name == "activity" && text == "")
+		if((name == "activity" || name == "store") && text == "")
 			continue;
 		fd = sys->create(dir + "/" + name, Sys->OWRITE, 8r444);
 		if(fd == nil)

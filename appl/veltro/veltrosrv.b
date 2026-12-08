@@ -172,6 +172,7 @@ Session: adt {
 	holder:		int;		# the fid that wrote hold to ctl, or -1
 	orphan:		int;		# its holder has gone: closed when the turn ends
 	stopc:		chan of int;	# the user's stop, to a turn waiting on a call
+	view:		int;		# its view of the tool server (/tool/.s/N), or -1
 };
 
 sessions: list of ref Session;
@@ -877,7 +878,7 @@ calltoolworker(s: ref Session, name, args: string, resultch: chan of string, pid
 		resultch <-= s.al->callraw(name, args);
 		return;
 	}
-	brokerc <-= (name, args, resultch, pidc);
+	brokerc <-= (s.view, name, args, resultch, pidc);
 }
 
 # The tool broker.  The agent's namespace is restricted once, at start, and
@@ -887,7 +888,21 @@ calltoolworker(s: ref Session, name, args: string, resultch: chan of string, pid
 # keeps the unrestricted view of the tool server, and does one thing: call
 # a tool the server lists as active now, by a plain name.  The tools still
 # run in the tool server's own confined workers.
-brokerc: chan of (string, string, chan of string, chan of ref Sys->FD);
+brokerc: chan of (int, string, string, chan of string, chan of ref Sys->FD);
+
+# Session views, through the broker, which sees the tool server whole:
+# (-1, r) numbers a new one (r gets it, or -1 if the server has none);
+# (n, r) lets view n go, and its stores with it (r when done).
+viewc: chan of (int, chan of int);
+activitystores := 0;	# -A: sessions keep the activity's stores
+toolctlpath := "";	# the tool server's control file, named before /tool is moved
+
+# A view's AgentLib: its tool mount is the view's.  One each, as an
+# AgentLib's tool mount is its own global, and calls run at once.
+Viewlib: adt {
+	view:	int;
+	al:	AgentLib;
+};
 
 toolbroker(ready: chan of int)
 {
@@ -898,11 +913,38 @@ toolbroker(ready: chan of int)
 		bal->settoolmount(toolmount);
 	}
 	ready <-= 1;
-	for(;;) {
-		(name, args, resultch, pidc) := <-brokerc;
+	vlibs: list of ref Viewlib;
+	for(;;) alt {
+	(vn, vr) := <-viewc =>
+		if(vn < 0) {
+			vr <-= newview();
+			continue;
+		}
+		nl: list of ref Viewlib;
+		for(; vlibs != nil; vlibs = tl vlibs)
+			if((hd vlibs).view != vn)
+				nl = hd vlibs :: nl;
+		vlibs = nl;
+		if(toolctlpath != "")
+			writefile(toolctlpath, "forget " + string vn);
+		vr <-= 1;
+	(view, name, args, resultch, pidc) := <-brokerc =>
 		if(resultch == nil)
 			return;		# the server is going
-		if(bal == nil) {
+		al := bal;
+		if(view >= 0) {
+			al = nil;
+			for(vl := vlibs; vl != nil; vl = tl vl)
+				if((hd vl).view == view)
+					al = (hd vl).al;
+			if(al == nil && (al = load AgentLib AgentLib->PATH) != nil) {
+				al->init();
+				al->setverbose(verbose);
+				al->settoolmount(sys->sprint("%s/.s/%d", toolmount, view));
+				vlibs = ref Viewlib(view, al) :: vlibs;
+			}
+		}
+		if(al == nil) {
 			resultch <-= "error: tool broker unavailable";
 			continue;
 		}
@@ -910,8 +952,19 @@ toolbroker(ready: chan of int)
 			resultch <-= sys->sprint("error: tool not found: %s", name);
 			continue;
 		}
-		spawn brokered(bal, name, args, resultch, pidc);
+		spawn brokered(al, name, args, resultch, pidc);
 	}
+}
+
+# A view of the tool server numbered for a session (its .s/new), or -1:
+# a server that has none (an older one) keeps the activity's stores.
+newview(): int
+{
+	s := strip(readfile(toolmount + "/.s/new"));
+	(n, rest) := str->toint(s, 10);
+	if(s == "" || rest != "" || n < 0)
+		return -1;
+	return n;
 }
 
 # The proc that makes the call: killed, its write to the tool is flushed,
@@ -1900,7 +1953,18 @@ newsession(): ref Session
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
-		-1, 0, chan[1] of int);
+		-1, 0, chan[1] of int, -1);
+	# A session keeps a todo list, plans and memory of its own (#1403):
+	# its calls are made through a view of the tool server numbered for
+	# it, whose /tool/store is its own.  -A keeps the activity's, for a
+	# harness whose one session is the activity's agent (lucibridge).
+	if(!activitystores && viewc != nil) {
+		r := chan of int;
+		viewc <-= (-1, r);
+		s.view = <-r;
+		if(s.view < 0 && verbose)
+			sys->fprint(stderr, "veltrosrv: session %d: no view of its own: the activity's stores\n", s.id);
+	}
 	sessions = s :: sessions;
 	vers++;
 	return s;
@@ -2115,6 +2179,13 @@ stopturn(s: ref Session)
 
 closesession(s: ref Session)
 {
+	# its stores go with it
+	if(s.view >= 0 && viewc != nil) {
+		r := chan of int;
+		viewc <-= (s.view, r);
+		<-r;
+		s.view = -1;
+	}
 	llmstop(s);
 	s.closed = 1;
 	s.holder = -1;
@@ -2545,7 +2616,7 @@ serverdown()
 
 brokerbye()
 {
-	brokerc <-= (nil, nil, nil, nil);
+	brokerc <-= (-1, nil, nil, nil, nil);
 }
 
 serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsConstruct->Capabilities)
@@ -2573,7 +2644,8 @@ serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsCo
 		toolmount = "/tool";
 	}
 	if(exists(toolmount + "/tools")) {
-		brokerc = chan of (string, string, chan of string, chan of ref Sys->FD);
+		brokerc = chan of (int, string, string, chan of string, chan of ref Sys->FD);
+		viewc = chan of (int, chan of int);
 		bready := chan of int;
 		spawn toolbroker(bready);
 		<-bready;
@@ -2960,7 +3032,7 @@ Serve:
 
 usage()
 {
-	sys->fprint(stderr, "usage: veltrosrv [-v] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-t tools] [-p paths] [-M mountpoint]\n");
+	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-t tools] [-p paths] [-M mountpoint]\n");
 	raise "fail:usage";
 }
 
@@ -2997,6 +3069,7 @@ init(nil: ref Draw->Context, args: list of string)
 		't' =>	(nil, toolargs) = sys->tokenize(arg->earg(), ",");
 		'p' =>	(nil, pathargs) = sys->tokenize(arg->earg(), ",");
 		'M' =>	mountpt = arg->earg();
+		'A' =>	activitystores = 1;
 		* =>	usage();
 		}
 	if(arg->argv() != nil)
@@ -3015,6 +3088,9 @@ init(nil: ref Draw->Context, args: list of string)
 		osname = on;
 	ndbtemp = readndbfield("/lib/ndb/llm", "temperature");
 
+	# The broker writes forget there when a session closes; serveloop
+	# moves a child's /tool.N to /tool, whose control tree is another's.
+	toolctlpath = toolctlmount(toolmount) + "/ctl";
 	if(!exists(toolmount) || !exists(toolmount + "/tools"))
 		sys->fprint(stderr, "veltrosrv: warning: %s not mounted (run tools9p first); chat only\n", toolmount);
 

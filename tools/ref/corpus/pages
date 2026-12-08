@@ -20,3 +20,14 @@ bootstrap docs/5.3/components/buttons/index.html
 bootstrap docs/5.3/layout/grid/index.html
 bootstrap docs/5.3/examples/pricing/index.html
 bootstrap docs/5.3/examples/blog/index.html
+lua readme.html
+lua contents.html
+lua manual.html
+bash bash.html
+git git.html
+git git-commit.html
+git gittutorial.html
+sqlite index.html
+sqlite datatype3.html
+sqlite wal.html
+sqlite lang.html

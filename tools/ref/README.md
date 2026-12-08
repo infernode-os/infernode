@@ -48,8 +48,11 @@ renders one test and its reference: test | reference | differences.
 **Real sites, no network: the corpus.** `corpus.py` holds Charon to
 real sites that need no site to answer: documentation and project sites
 published as files (`corpus/sources`: Python's docs, Rust's book and
-standard library, ECMA-262, Bootstrap's site), each fetched by a hash
-(an archive's SHA-256, a git commit), served on the loopback at a root of
+standard library, ECMA-262, Bootstrap's site; Lua's manual, written by
+hand; Bash's, from Texinfo; Git's, from AsciiDoc; SQLite's site), each
+fetched by a hash (a release archive's SHA-256, tar or zip; a git
+commit: an archive rebuilt at a fixed URL, as `docs.python.org/3/archives`
+is, breaks its pin), served on the loopback at a root of
 its own, the same bytes every run.  `corpus/pages` names the pages; each
 is rendered at a laptop's and a phone's size and scored as `compare.py`'s
 "layout" against Chromium's rendering, which is kept as its 8px cells
@@ -69,6 +72,7 @@ tools/ref/corpus.py fetch tmp/corpussrc       # by the pins: about 250 MB
 tools/ref/corpus.py run tmp/corpussrc tmp/corpus
 tools/ref/corpus.py gate tmp/corpus           # tmp/corpus/index.html: Charon beside the cells
 tools/ref/corpus.py ref tmp/corpussrc         # Chromium's cells again (Playwright): when the pins change
+tools/ref/corpus.py ref tmp/corpussrc --site lua   # one site's (its pin changed, or it is new)
 ```
 
 **Real pages: Chromium.** `compare.py` renders a URL in headless Chromium

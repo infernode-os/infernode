@@ -11,7 +11,11 @@
 # of it kept (a directory ends in /).  paths, a git source's sparse
 # checkout.  A page names its files from the site's root (/docs/...),
 # so each is served at a root of its own.
-python archive https://docs.python.org/3/archives/python-3.15-docs-html.tar.bz2 sha256:3695a7510b75cf8ede50eb7058b2fe69509ce01c8e170a870bb9990d5bdf220f strip=python-3.15-docs-html only=index.html,_static/,library/,tutorial/,reference/,whatsnew/
+python archive https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.tar.bz2 sha256:8c913c2eb65a144402c3f692de1fcb0cc79e6dab8ff96f404880486c75277c84 strip=python-3.15.0-docs-html only=index.html,_static/,library/,tutorial/,reference/,whatsnew/
 rust archive https://static.rust-lang.org/dist/2026-11-12/rust-docs-1.100.0-x86_64-unknown-linux-gnu.tar.gz sha256:cf0ac5e78669efb09ad6d29f0b9b85e6161c4378a7c66d3e75b787f7228774bd strip=rust-docs-1.100.0-x86_64-unknown-linux-gnu/rust-docs/share/doc/rust/html only=index.html,rust.css,static.files/,book/,reference/,std/index.html,std/vec/,std/sidebar-items.js
 ecma262 git https://github.com/tc39/ecma262.git 451180efc2792b27acdca0d71b5dfe9ee1e0e06e paths=/multipage/,/assets/,/img/,/index.html
 bootstrap git https://github.com/twbs/bootstrap.git 6c995da30d4230212c7e955bea1383efacf6c107 paths=/index.html,/docs/6.0/,/docs/5.3/
+lua archive https://www.lua.org/ftp/lua-5.4.7.tar.gz sha256:9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30 strip=lua-5.4.7/doc only=manual.html,contents.html,readme.html,lua.css,manual.css,index.css,logo.gif,OSIApproved_100X125.png
+bash archive https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz sha256:0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba strip=bash-5.3/doc only=bash.html
+git archive https://mirrors.edge.kernel.org/pub/software/scm/git/git-htmldocs-2.47.0.tar.xz sha256:fab133e8ef4cf825f5014d2fc708461e7a383fd90e52fbbae0b14ca12ede17b6 strip=. only=git.html,git-commit.html,gittutorial.html
+sqlite archive https://www.sqlite.org/2025/sqlite-doc-3500400.zip sha256:f8a03cf461500310c7a785c9d6f86121ac9465601982cdcac6de0c5987dbfc2f strip=sqlite-doc-3500400 only=index.html,datatype3.html,wal.html,lang.html,sqlite.css,images/

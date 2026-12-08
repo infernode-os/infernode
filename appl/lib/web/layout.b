@@ -12390,10 +12390,10 @@ atomicbreak(ln: ref Ln, k: ref Box): int
 		f := hd fl;
 		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
 			continue;
+		if(f.box != nil && nowrapbetween(f.box, k))
+			return 0;	# nowrap holds even beside a space or another atomic inline
 		if(f.kind != Ftext || f.text == "" || f.text == "\u00AD" || f.text == " " || isblankrun(f.text) || hangsep(f.text))
 			return 1;
-		if(nowrapbetween(f.box, k))
-			return 0;
 		c := f.text[len f.text - 1];
 		if(bidi != nil && bidi->lbclass(c) == Bidi->LBCM)
 			return 0;	# a combining mark holds what follows to its base (line-breaking-atomic-016)

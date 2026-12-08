@@ -77,7 +77,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -1478,10 +1478,14 @@ kindof(d: ref Doc, n: int): string
 	return "text";
 }
 
-field(d: ref Doc, form, n: int): ref Field
+field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 {
 	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"));
 	case f.kind {
+	"file" =>
+		for(; chosen != nil; chosen = tl chosen)
+			if((hd chosen).t0 == n)
+				f.value = (hd chosen).t1;
 	"select" =>
 		first := "";
 		got := 0;
@@ -1546,7 +1550,7 @@ Session.fields(s: self ref Session): array of ref Field
 	r: list of ref Field;
 	for(k := 0; k < len order; k++)
 		if(iscontrol(d, n := order[k])) {
-			f := field(d, forms[n], n);
+			f := field(d, forms[n], n, chosenof(s, pg));
 			# a button's label, as shown: a component's is often what
 			# the page put in its slot
 			if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
@@ -1634,7 +1638,11 @@ Session.set(s: self ref Session, n: int, value: string): string
 	if(disabled(d, n))
 		return sys->sprint("node %d is disabled", n);
 	lock(s);
-	err := setfield(d, n, value);
+	err: string;
+	if(kindof(d, n) == "file")
+		err = choose(s, pg, n, value);
+	else
+		err = setfield(d, n, value);
 	if(err == nil)
 		update(s, pg);
 	unlock(s);
@@ -1695,12 +1703,72 @@ setfield(d: ref Doc, n: int, value: string): string
 		t := d.create(Dom->Text, nil, Dom->HTML);
 		d.settext(t, value);
 		d.append(n, t);
-	"submit" or "reset" or "button" or "image" or "file" =>
+	"submit" or "reset" or "button" or "image" =>
 		return "cannot set a " + kindof(d, n);
 	* =>
 		d.setattr(n, "value", value);
 	}
 	return nil;
+}
+
+# A file input is given a file by its name in Uploads, the directory
+# the person lends the browser's name space for the purpose (charon(1)).
+# A name is one name: nothing else the browser can read is named by it.
+# The choice is the session's, kept apart from the document, so the
+# page's scripts cannot make it, as HTML has it; it goes with the page.
+# The file is read when the form is sent.
+choose(s: ref Session, pg: ref Pg, n: int, name: string): string
+{
+	if(s.chosenpg != pg) {
+		s.chosen = nil;
+		s.chosenpg = pg;
+	}
+	l: list of (int, string);
+	for(c := s.chosen; c != nil; c = tl c)
+		if((hd c).t0 != n)
+			l = hd c :: l;
+	s.chosen = l;
+	if(name == "")
+		return nil;
+	if(name == "." || name == ".." || contains(name, "/") || name[0] == '#')
+		return "a file is named by its name in " + Uploads + " alone";
+	(ok, dir) := sys->stat(Uploads + "/" + name);
+	if(ok < 0)
+		return sys->sprint("no file %s in %s: %r", name, Uploads);
+	if(dir.mode & Sys->DMDIR)
+		return name + " is a directory";
+	if(dir.length > big Maxupload)
+		return name + " is larger than " + string Maxupload + " bytes";
+	s.chosen = (n, name) :: s.chosen;
+	return nil;
+}
+
+chosenof(s: ref Session, pg: ref Pg): list of (int, string)
+{
+	if(s.chosenpg != pg)
+		return nil;
+	return s.chosen;
+}
+
+Uploads: con "/n/upload";
+Maxupload: con 64*1024*1024;
+
+# a chosen file's bytes, read as the form is sent
+upload(name: string): (array of byte, string)
+{
+	fd := sys->open(Uploads + "/" + name, Sys->OREAD);
+	if(fd == nil)
+		return (nil, sys->sprint("cannot open %s: %r", name));
+	(ok, dir) := sys->fstat(fd);
+	if(ok < 0 || dir.length > big Maxupload)
+		return (nil, name + " is larger than " + string Maxupload + " bytes");
+	b := array[int dir.length] of byte;
+	got := 0;
+	while(got < len b && (m := sys->read(fd, b[got:], len b - got)) > 0)
+		got += m;
+	if(got < len b)
+		return (nil, sys->sprint("%s: read %d of %d bytes: %r", name, got, len b));
+	return (b, nil);
 }
 
 Session.submit(s: self ref Session, form, submitter: int): string
@@ -1719,7 +1787,7 @@ Session.submit(s: self ref Session, form, submitter: int): string
 			return nil;
 	}
 	# read after the page's submit event, which may have changed it
-	(r, err) := formreq(d, form, submitter);
+	(r, err) := formreq(d, form, submitter, chosenof(s, pg));
 	if(err != nil)
 		return err;
 	if((err = secretcheck(s, pg, form, r)) != nil)
@@ -1728,7 +1796,9 @@ Session.submit(s: self ref Session, form, submitter: int): string
 		if((err = gatecheck(s, r)) != nil)
 			return err;
 		if(r.enctype == "multipart/form-data") {
-			(ctype, body) := multipart(r.fields);
+			(ctype, body, merr) := multipart(r.fields);
+			if(merr != nil)
+				return "form not sent: " + merr;
 			return navigate(s, r.url, "POST", ctype, body, Hnew);
 		}
 		return navigate(s, r.url, "POST", r.enctype, array of byte urlencoded(r.fields), Hnew);
@@ -1745,7 +1815,7 @@ Session.signin(s: self ref Session, form: int, user: string): string
 	(forms, fnode, order) := formnumbers(d);
 	if(form < 1 || form >= len fnode)
 		return sys->sprint("no form %d", form);
-	(r, err) := formreq(d, form, 0);
+	(r, err) := formreq(d, form, 0, chosenof(s, pg));
 	if(err != nil)
 		return err;
 	if(r.method != "POST")
@@ -1870,7 +1940,7 @@ Formreq: adt {
 	fields:	list of (string, string, string);	# name, value, kind: "file", "password" or ""
 };
 
-formreq(d: ref Doc, form, submitter: int): (ref Formreq, string)
+formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref Formreq, string)
 {
 	(forms, fnode, order) := formnumbers(d);
 	if(form < 1 || form >= len fnode)
@@ -1899,7 +1969,7 @@ formreq(d: ref Doc, form, submitter: int): (ref Formreq, string)
 		n := order[i];
 		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
 			continue;
-		f := field(d, form, n);
+		f := field(d, form, n, chosen);
 		if(f.name == "")
 			continue;
 		case f.kind {
@@ -1908,10 +1978,12 @@ formreq(d: ref Doc, form, submitter: int): (ref Formreq, string)
 				continue;
 			q = (f.name, f.value, "") :: q;
 		"file" =>
-			# no file is chosen (there is no way to choose one): a
-			# multipart form says so, as a browser's does
+			# multipart: the file, or a part saying none is chosen, as
+			# a browser's does; otherwise its name alone (HTML 4.10.21.4)
 			if(multi)
-				q = (f.name, "", "file") :: q;
+				q = (f.name, f.value, "file") :: q;
+			else
+				q = (f.name, f.value, "") :: q;
 		"reset" or "button" =>
 			continue;
 		"checkbox" or "radio" =>
@@ -2026,7 +2098,7 @@ Session.request(s: self ref Session, cmd: string): string
 	(form, submitter) := cmdform(d, cmd);
 	if(form <= 0)
 		return "";
-	(r, err) := formreq(d, form, submitter);
+	(r, err) := formreq(d, form, submitter, chosenof(s, pg));
 	if(err != nil || r.method != "POST")
 		return "";
 	t := "POST " + word(r.url) + "\n" + "enctype " + r.enctype + "\n";
@@ -2036,7 +2108,10 @@ Session.request(s: self ref Session, cmd: string): string
 		"password" =>
 			value = masked(value);
 		"file" =>
-			value = "(no file)";
+			if(value == "")
+				value = "(no file)";
+			else
+				value = "file " + value + " from " + Uploads;
 		}
 		t += "field " + word(name) + " " + oneline(value) + "\n";
 	}
@@ -2185,28 +2260,91 @@ counted(s: string): string
 
 # multipart/form-data (RFC 7578), as HTML has a form encoded: a part a
 # field, its name with quotes and line ends written %XX
-multipart(fl: list of (string, string, string)): (string, array of byte)
+multipart(fl: list of (string, string, string)): (string, array of byte, string)
 {
+	files: list of array of byte;	# each chosen file's, in order
+	for(l := fl; l != nil; l = tl l) {
+		(nil, value, kind) := hd l;
+		if(kind == "file" && value != "") {
+			(b, err) := upload(value);
+			if(err != nil)
+				return (nil, nil, err);
+			files = b :: files;
+		}
+	}
+	files = revbytes(files);
 	bound := "----charon";
 	for(;;) {
 		bound += sys->sprint("%.8ux", sys->millisec() * 40503 + len bound);
 		clash := 0;
-		for(l := fl; l != nil; l = tl l)
+		for(l = fl; l != nil; l = tl l)
 			if(contains((hd l).t1, bound))
+				clash = 1;
+		for(f := files; f != nil; f = tl f)
+			if(contains(string hd f, bound))
 				clash = 1;
 		if(!clash)
 			break;
 	}
-	b := "";
+	parts: list of array of byte;
+	n := 0;
 	for(; fl != nil; fl = tl fl) {
 		(name, value, kind) := hd fl;
-		b += "--" + bound + "\r\nContent-Disposition: form-data; name=\"" + partname(name) + "\"";
-		if(kind == "file")
-			b += "; filename=\"\"\r\nContent-Type: application/octet-stream";
-		b += "\r\n\r\n" + value + "\r\n";
+		h := "--" + bound + "\r\nContent-Disposition: form-data; name=\"" + partname(name) + "\"";
+		data := array of byte value;
+		if(kind == "file") {
+			h += "; filename=\"" + partname(value) + "\"\r\nContent-Type: " + filetype(value);
+			data = nil;
+			if(value != "") {
+				data = hd files;
+				files = tl files;
+			}
+		}
+		parts = array of byte (h + "\r\n\r\n") :: parts;
+		parts = data :: parts;
+		parts = array of byte "\r\n" :: parts;
 	}
-	b += "--" + bound + "--\r\n";
-	return ("multipart/form-data; boundary=" + bound, array of byte b);
+	parts = array of byte ("--" + bound + "--\r\n") :: parts;
+	for(p := parts; p != nil; p = tl p)
+		n += len hd p;
+	b := array[n] of byte;
+	for(p = parts; p != nil; p = tl p) {
+		n -= len hd p;
+		b[n:] = hd p;
+	}
+	return ("multipart/form-data; boundary=" + bound, b, nil);
+}
+
+revbytes(l: list of array of byte): list of array of byte
+{
+	r: list of array of byte;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+# a file's type by its name, for the sites that look at it
+filetype(name: string): string
+{
+	ext := "";
+	for(i := len name - 1; i >= 0 && name[i] != '.'; i--)
+		;
+	if(i >= 0)
+		ext = lower(name[i+1:]);
+	case ext {
+	"txt" => return "text/plain";
+	"html" or "htm" => return "text/html";
+	"csv" => return "text/csv";
+	"pdf" => return "application/pdf";
+	"png" => return "image/png";
+	"jpg" or "jpeg" => return "image/jpeg";
+	"gif" => return "image/gif";
+	"webp" => return "image/webp";
+	"svg" => return "image/svg+xml";
+	"json" => return "application/json";
+	"zip" => return "application/zip";
+	}
+	return "application/octet-stream";
 }
 
 partname(s: string): string

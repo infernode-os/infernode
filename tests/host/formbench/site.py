@@ -245,7 +245,7 @@ def upload(h, t, rest):
     else:
         f = h.fields()
         d = dict(f)
-        h.judge(t, [(k, v) for k, v in f if k != 'doc'], [('caption', 'Receipt')], d.get('doc', '').startswith('file:') and not d['doc'].endswith(':0'), 'doc=%r' % d.get('doc'))
+        h.judge(t, [(k, v) for k, v in f if k != 'doc'], [('caption', 'Receipt')], d.get('doc') == 'file:receipt.txt:10', 'doc=%r' % d.get('doc'))
 
 def longvalue(h, t, rest):
     if rest == '':

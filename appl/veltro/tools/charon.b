@@ -93,7 +93,7 @@ doc(): string
 		"  read forms            Read form fields: <form> <node> <kind> <name> <value>\n" +
 		"  read hidden           Read the page's text a person does not see, each\n" +
 		"                        block with why (read body has only what is seen)\n" +
-		"  set <node> <value>    Set a form field\n" +
+		"  set <node> <value>    Set a form field (a file input: a file's name in /n/upload)\n" +
 		"  click <node>          Click a link, button, checkbox or radio button\n" +
 		"  submit <form> [node]  Submit a form, optionally as the button <node>\n" +
 		"                        (a form sent by POST, by submit or click, is shown\n" +
@@ -123,7 +123,7 @@ schema(): string
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
 				"\"command\":{\"type\":\"string\",\"description\":\"One of: navigate, back, forward, reload, stop, follow, read, set, click, submit, signin, search, status.\"}," +
-				"\"args\":{\"type\":\"string\",\"description\":\"Command argument: a URL for navigate; a link number for follow; one of body|url|title|links|forms|hidden for read; '<node> <value>' for set; a node number for click; '<form> [<node>]' for submit; '<form> [<user>]' for signin; the search string for search. Omit for back/forward/reload/status.\"}" +
+				"\"args\":{\"type\":\"string\",\"description\":\"Command argument: a URL for navigate; a link number for follow; one of body|url|title|links|forms|hidden for read; '<node> <value>' for set (a file input's value is the name of a file in /n/upload, the files the user lent); a node number for click; '<form> [<node>]' for submit; '<form> [<user>]' for signin; the search string for search. Omit for back/forward/reload/status.\"}" +
 			"}," +
 			"\"required\":[\"command\"]" +
 		"}" +

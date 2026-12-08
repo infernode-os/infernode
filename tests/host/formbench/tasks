@@ -99,7 +99,7 @@ press File
 task upload
 go /t/upload/
 fill caption Receipt
-fillfile doc $long
+fill doc receipt.txt
 press Upload
 
 task longvalue

@@ -14,7 +14,7 @@ follow done
 csrf done
 encoding done
 multipart done
-upload not
+upload done
 longvalue done
 multiselect done
 redirects done

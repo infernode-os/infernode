@@ -40,6 +40,9 @@ python3 -I "$D/site.py" $PORT "$W/site.log" &
 spid=$!
 python3 -I "$D/site.py" 0 /dev/null long > "$W/long"
 cp "$D/tasks" "$W/tasks"
+# the file the upload task sends: the person lends it at /n/upload
+mkdir -p "$W/n/upload"
+printf 'a receipt\n' > "$W/n/upload/receipt.txt"
 
 # FORMBENCH_SCRIPTS=1: with the pages' scripts run (they are off unless
 # asked for); what is done then is printed and not gated
@@ -49,6 +52,7 @@ cat > "$W/run.sh" <<INFERNO
 load std
 bind -a '#I' /net
 ndb/cs
+bind -b $T/n /n
 wm/charon -h about:blank >[2] $T/charon.err &
 for i in 1 2 3 4 5 6 7 8 9 10 { if {! ftest -e '#scharon/fs'} { sleep 1 } }
 mount -A '#scharon/fs' /mnt/charon

@@ -163,6 +163,15 @@ or
 .BR unchecked ;
 chooses a select's option by its value; and with no value takes off
 every choice of a select that allows several.
+A file input is set to a file by its name in
+.BR /n/upload ,
+the directory the person lends the browser's name space for files to
+send (a name with a slash,
+.BR .. ,
+a directory and a file not there are refused, and nothing else the
+browser can read can be named); no value takes it off.  The file is
+read when the form is sent, with a type by its extension.  The page's
+scripts cannot choose it, and the choice goes with the page.
 A command is one write of at most 8000 bytes; a longer one is refused,
 since it would arrive as several 9P messages and its tail be taken for
 a command of its own.
@@ -478,6 +487,13 @@ On the browser's machine:
 .B /appl/charon/charon.b
 .br
 .B /appl/lib/web
+.PP
+To let it send one file, lend it alone:
+.IP
+.EX
+mkdir -p /tmp/lend/upload; cp receipt.pdf /tmp/lend/upload
+bind -b /tmp/lend /n
+.EE
 .PP
 To keep an agent's browser to the sites it is meant for, start it in a
 name space whose connection server answers for those hosts alone:

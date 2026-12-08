@@ -30,6 +30,7 @@ OFILES=\
 	string.$O\
 	i420.$O\
 	tensor.$O\
+	jskern.$O\
 	bayer.$O\
 
 HFILES=\
@@ -56,6 +57,9 @@ MODULES=\
 	i420if.m\
 	$ROOT/module/tensor.m\
 	tensorif.m\
+	$ROOT/appl/lib/js/jsjit.m\
+	$ROOT/appl/lib/js/jskern.m\
+	jskernif.m\
 	$ROOT/module/bayer.m\
 	bayerif.m\
 
@@ -126,6 +130,22 @@ tensormod.h:D: $MODULES tensorif.m
 tensorif.h:D: $MODULES tensorif.m
 	rm -f $target && limbo -a -I$ROOT/module tensorif.m > $target
 
+jskern.$O:	jskernmod.h jskernif.h jskernops.h
+
+jskernmod.h:D: $MODULES jskernif.m
+	rm -f $target && limbo -t Jskern -I$ROOT/appl/lib/js jskernif.m > $target
+
+jskernif.h:D: $MODULES jskernif.m
+	rm -f $target && limbo -a -I$ROOT/appl/lib/js jskernif.m > $target
+
+# the engine's opcodes, value tags and object kinds, as it numbers them
+JS=$ROOT/appl/lib/js
+jskernops.h:D: $JS/jsops.b $JS/jsval.b
+	rm -f $target
+	(echo 'enum {'; sed -n '/^Oundef,/,/con iota;/p' $JS/jsops.b | sed 's/#.*//; s/: con iota;//'; echo '};'
+	echo 'enum {'; sed -n '/^Tundef,.*con iota;/p' $JS/jsval.b | sed 's/: con iota;//'; echo '};'
+	echo 'enum {'; sed -n '/^Kord,/,/con iota;/p' $JS/jsval.b | sed 's/: con iota;//'; echo '};') > $target
+
 bayer.$O:	bayermod.h bayerif.h
 
 ipint.$O:	ipint.h ipintsmod.h
@@ -148,5 +168,5 @@ kif.$O: kif.c
 #	it works only on UNIX and Plan 9.
 
 nuke:EV:	nuke-std
-	rm -f runt.h sysmod.h drawmod.h prefabmod.h tkmod.h mathmod.h keyring.h readimagemod.h freetypemod.h kif.c keyringif.h ipintsmod.h i420mod.h i420if.h tensormod.h tensorif.h
+	rm -f runt.h sysmod.h drawmod.h prefabmod.h tkmod.h mathmod.h keyring.h readimagemod.h freetypemod.h kif.c keyringif.h ipintsmod.h i420mod.h i420if.h tensormod.h tensorif.h jskernmod.h jskernif.h jskernops.h
 

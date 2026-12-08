@@ -244,4 +244,5 @@ Code: adt {
 	jitent:	array of byte;	# by pc: 1 where an operation is compiled
 	calltarget:	array of int;	# by pc: the function a call there last called (a handle), for inlining
 	jitsites:	ref Jitsites;	# the inline caches of the functions it has in line
+	kent:	array of byte;	# by pc: 1 where the kernel ($Jskern) is worth entering; made when first run
 };

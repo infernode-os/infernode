@@ -903,7 +903,9 @@ What is left, by samples of the emulator after those changes:
 | lodash | 84% | 8% | 8% |
 
 Within the engine the profile is flat: `loop` has 54% of the Limbo
-time and no line of it more than 5%; `setupframe` 5%, `callv` 2%, then
+time (most of it in its cases for calls, returns and the operations
+that go into the runtime, not in the simple ones: see 3 below) and no
+line of it more than 5%; `setupframe` 5%, `callv` 2%, then
 property lookup and string hashing.  There is no hot spot left to fix.
 The cost is the number of Dis instructions an operation takes and what
 the template JIT makes of each: a register move
@@ -945,17 +947,48 @@ The ways past that, in the order they would be tried:
    something a template JIT can do, but in-line `movmp` and cheaper
    index sequences are; they help all Limbo.  Three JITs to change and
    to fuzz (`tools/disfuzz`).
-3. **The engine's inner loop as a built-in module in C**, with the
-   contract `Jsjit->run(st, pc)` already has: it runs operations on the
-   engine's own arrays until one it does not have, and returns the pc.
-   The arithmetic, moves, branches, property reads through the inline
-   cache and calls of plain functions are a few hundred lines.  It is
-   fixed code, built with the emulator, with no code made at run time:
-   the same standing as `$Tensor` and `$Bayer`.  It is also C that
-   reads bytecode and indexes arrays, so its safety is its own checks
-   and what `jsfuzz` and `tools/sanemu` find, not the Dis VM's.  This is
-   the one that reaches a C interpreter's speed, and the one that is a
-   decision: see DESIGN-PRINCIPLES.md on new C in the emulator.
+3. **The engine's inner loop as a built-in module in C: tried; it
+   answers loops, not pages.**  `$Jskern` (`libinterp/jskern.c`,
+   `appl/lib/js/jskern.m`, 500 lines) runs the operations that touch
+   only values, registers, environments' slots and inline caches that
+   hit (moves, constants, number arithmetic and comparisons, branches,
+   property and element reads and writes) on the engine's own arrays,
+   every index checked, and returns the pc of the first operation it
+   has no case for; the Limbo loop runs that one as before.  It is
+   entered at a jump back, in a function just called and in its caller
+   on return, where `Code.kent` says at least four of its operations
+   follow, and a pc whose runs keep ending short is given up.  It is
+   fixed code and allocates nothing.  It is **off unless `/env/jskern`
+   exists**, and wired into the Linux emulator only.
+
+   | ms (best of 2 to 4, same host and hour) | off | on | QuickJS |
+   |---|---|---|---|
+   | spike: prop | 1442 | 243 | 277 |
+   | spike: float | 565 | 121 | 169 |
+   | spike: poly | 3094 | 2477 | 233 |
+   | spike: call | 1951 | 2161 | 233 |
+   | spike: closure | 1636 | 1505 | 155 |
+   | spike: alloc | 866 | 913 | 430 |
+   | spike: string | 569 | 586 | 104 |
+   | page-shaped script, total | 8606 | 8626 | 985 |
+
+   A loop that stays in the kernel runs at QuickJS's speed (5 to 6
+   times faster than interpreted in Limbo).  The page-shaped script
+   does not move, and the reason corrects what is said above about the
+   loop: that script executes only about 45 million operations in 8.5
+   seconds.  Some 33 million of them are the kernel's kind and cost
+   about 6% of the time between them; the other 12 million (calls,
+   returns, property reads the own-shape cache misses, comparisons and
+   additions of strings, allocations, calls of built-ins) average 650
+   ns each.  The time on a page is in the runtime behind those
+   operations (`callv`, `setupframe`, `getownprop`, `slotof`,
+   `ownkeys`, `addprop`, `argsobject`, the built-ins, the heap), not in
+   dispatch, and it is spread flat across it.  Moving calls and returns
+   into the kernel (the second stage that was planned) would take the
+   `call` and `closure` rows down and perhaps a tenth off a page; the
+   rest is the 30,000 lines of runtime, and moving that to C is
+   writing QuickJS.  Checked with the kernel on: `js_engine_test`, and
+   1,500 of `jsfuzz -p`'s programs giving the same output off and on.
 4. **The compiled tier** (§5) is what goes past an interpreter, and it
    is code generated at run time from a page's script, which is why it
    is off.

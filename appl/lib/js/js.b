@@ -57,6 +57,7 @@ include "draw.m";
 include "dis.m";
 	dis: Dis;
 include "jsjit.m";
+include "jskern.m";
 
 include "jsval.b";
 include "jsobj.b";
@@ -589,6 +590,7 @@ shutdown()
 	# for the collector to find (a busy emulator seldom runs it)
 	jitst = nil;
 	jitlast = nil;
+	kst = nil;
 	# a host's functions: a realm's own (a page's loader) would make it
 	# a cycle only the collector frees
 	loader = nil;

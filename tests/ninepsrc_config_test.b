@@ -1,5 +1,15 @@
 implement NinepsrcConfigTest;
 
+#
+# ninepsrc's configuration (appl/veltro/ninepsrc.b) is refused when it
+# names what it should not, each with its own error: a source name with
+# a slash or a newline, a mount address with a control character, a
+# mount point outside /n or through `..`, an event file that is
+# absolute, has `..` or a newline, a tsfield other than unixsecs or
+# unixnanos. None of these was checked. Two ordinary configurations are
+# still taken.
+#
+
 include "sys.m";
 	sys: Sys;
 include "draw.m";

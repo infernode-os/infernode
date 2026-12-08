@@ -1,5 +1,17 @@
 implement VeltroCharonSecurityTest;
 
+#
+# The agent's charon tool (appl/veltro/tools/charon.b) refuses malformed
+# commands before they reach the browser: a link number that is not one
+# (`3 back`, `../3`, `3=4`, 1234567890, a second line after it), a form
+# value of two lines, malformed `set`, `submit` and `click`, and
+# navigation to anything but http:// and https:// (`file:`, or a URL
+# with a second command line). The follow index was passed on unchecked.
+#
+# A well-formed `follow 3` with no browser running is told to check that
+# charon is running.
+#
+
 include "sys.m";
 	sys: Sys;
 include "draw.m";

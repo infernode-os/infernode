@@ -1,4 +1,16 @@
 #!/bin/sh
+#
+# tests/host/draw_name_test.sh
+#
+# The draw device's names and ctl records (port/devdraw.c, through
+# emu/port/devdraw.c), compiled on the host into
+# tests/host/draw_name_helper.c and run: `drawdelname` frees the removed
+# name and compacts the table, and `drawctlformat` writes a 144-byte
+# record in exactly 144 bytes. Deleting a name leaked its string, and a
+# 144-byte read of a draw ctl file wrote its terminator a byte past the
+# buffer (9front 2c81cf76, 4c7f2e78). No emulator needed.
+#
+
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

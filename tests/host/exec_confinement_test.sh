@@ -1,4 +1,16 @@
 #!/bin/bash
+#
+# tests/host/exec_confinement_test.sh
+#
+# The agent's exec tool runs its command confined
+# (appl/veltro/tools/exec.b, appl/veltro/tools9p.b):
+# tests/exec_confinement_probe.b, run through a real `tools9p exec`,
+# cannot attach `#p`, sees an empty `/prog` and no `/fd`, and reads none
+# of the launcher's environment through `#e` or `/env`. exec had ambient
+# control of other processes (#341), and tool workers shared the
+# launcher's environment (INFR-480).
+#
+
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

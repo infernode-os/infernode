@@ -1,4 +1,14 @@
 #!/bin/sh
+#
+# tests/host/devip_read_cleanup_test.sh
+#
+# The native devip's reads of a conversation's `remote`, `local` and
+# `status` and a protocol's `stats` (os/ip/devip.c) set an error handler
+# as soon as each allocates its buffer, and the way out on success pops
+# it; checked by reading the source. A raise while formatting or copying
+# leaked the buffer (9front 1246287c). No emulator needed.
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

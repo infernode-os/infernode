@@ -1,5 +1,20 @@
 implement PublicnetTest;
 
+#
+# publicnet(2) (appl/lib/publicnet.b), which keeps Charon's fetches off
+# private networks and local files: private and reserved IPv4 addresses
+# are not public, malformed ones are refused, `dialaddr` gives no
+# address for loopback and pins a public one, and `transitionallowed`
+# refuses a page from the network going to `file:`, in any case. Charon
+# fetched private addresses, and went from network pages to local files.
+#
+# The addresses: 0.0.0.0, 10/8, 100.64/10, 127/8, 169.254.169.254,
+# 172.16/12, 192.168/16, 198.18/15, 224/4 and the limited broadcast not
+# public; the empty string, three and five parts, 256, `::1` and
+# `localhost` malformed; 8.8.8.8 public. A page opened directly may
+# still go to `file:`, and a network page to `https:`.
+#
+
 include "sys.m";
 	sys: Sys;
 include "draw.m";

@@ -1,4 +1,17 @@
 #!/bin/sh
+#
+# tests/host/block_custom_pool_test.sh
+#
+# `freeb` (emu/port/qio.c and os/port/allocb.c) clears a Block's `next`
+# and `list` before handing it to a custom free callback, and poisons
+# `list` before an ordinary free; checked by reading the source. A
+# custom pool got its Blocks back still linked to the queue they left
+# (9front 00ea2689). No emulator needed.
+#
+# No driver installs a custom callback yet; the check keeps the
+# invariant for one that does.
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

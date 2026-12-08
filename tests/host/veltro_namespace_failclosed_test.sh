@@ -1,4 +1,12 @@
 #!/bin/sh
+#
+# tests/host/veltro_namespace_failclosed_test.sh
+#
+# veltro (appl/veltro/veltro.b) stops when its name space cannot be
+# restricted: run with the path `/..`, it says `namespace restriction
+# failed` and does not start the task. It went on with the task after
+# such a failure (#319).
+#
 
 set -eu
 

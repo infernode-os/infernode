@@ -54,7 +54,7 @@ correctly and feel instant", not peak arithmetic throughput.
   mechanism the script sandbox reuses (§6). Veltro's v2 model, which built
   the sandbox with `NEWNS` from scratch, was abandoned for v3's
   fork-and-restrict. The reasons are written up in
-  [VELTRO_NAMESPACE_SECURITY.md](VELTRO_NAMESPACE_SECURITY.md) and apply
+  [history/VELTRO_NAMESPACE_SECURITY.md](history/VELTRO_NAMESPACE_SECURITY.md) and apply
   here too.
 - **`webfs`** (`/mnt/web`). HTTP as files, with clone-based connections.
   Today it is **one session**: one cookie jar for every client, readable

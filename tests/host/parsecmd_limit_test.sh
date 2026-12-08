@@ -1,4 +1,14 @@
 #!/bin/sh
+#
+# tests/host/parsecmd_limit_test.sh
+#
+# `parsecmd` (emu/port/parse.c, os/port/parse.c) refuses a user
+# process's control message longer than READSTR before it counts fields
+# or allocates; checked by reading the source. A ctl write of any size
+# made the kernel allocate a buffer of that size (9front 913cf047). No
+# emulator needed.
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

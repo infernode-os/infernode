@@ -1,4 +1,17 @@
 #!/usr/bin/env bash
+#
+# tests/host/tls_malformed_server_test.sh
+#
+# The TLS client (appl/lib/crypt/tls.b, through tests/tlsclient.b)
+# against a scripted server sending a malformed ServerHello: a CNSA
+# hybrid share whose P-384 point is all zeros (with CNSATLS=1), an
+# extensions length past the record, and an extension header cut short
+# each end the handshake with their own error, within 20 seconds, and no
+# Prog is Broken.
+#
+# Needs the emulator and python3; skips without them.
+#
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

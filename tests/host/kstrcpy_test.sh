@@ -1,4 +1,14 @@
 #!/bin/sh
+#
+# tests/host/kstrcpy_test.sh
+#
+# `kstrcpy` (emu/port/kstr.c) compiled on the host and run with
+# destinations of 1, 3 and 8 bytes: each is terminated inside its size,
+# a short one truncated and a long one ending in `...`. Destinations of
+# one to three bytes could be left unterminated (9front 51b00284). No
+# emulator needed.
+#
+
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

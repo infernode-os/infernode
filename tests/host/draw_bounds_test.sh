@@ -1,4 +1,25 @@
 #!/bin/sh
+#
+# tests/host/draw_bounds_test.sh
+#
+# Bounds in libdraw and libmemdraw (libdraw/badrect.c, bytesperline.c,
+# computil.c, window.c, font.c; libmemdraw/arc.c, icossin2.c, cload.c),
+# compiled on the host with tests/host/draw_bounds_helper.c and run
+# against stubs: rectangles that overflow refused, a compressed image's
+# leading repeat disclosing no uninitialized memory, and the cases
+# below. No emulator needed.
+#
+# `badrect` refuses a zero-width rectangle and coordinates or offsets
+# that overflow, and takes an image far down its coordinates;
+# `bytesperline` sizes a line of negative coordinates; `icossin2` at the
+# least int does not overflow; a zero-angle `memarc` draws nothing;
+# `allocscreen` returns no screen once every id is refused; `agefont`
+# does not free the display's default subfont; `_twiddlecompressed`
+# stays inside its input. Ported from 9front's audit
+# (docs/9FRONT-SECURITY-AUDIT.md). Needs the host libraries built; skips
+# on a host it does not know.
+#
+
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

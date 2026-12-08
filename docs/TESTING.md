@@ -6,13 +6,17 @@ Four tiers, each run in CI unless it says otherwise:
 
 | Tier | Where | Run by | How many (2026-12) |
 |------|-------|--------|--------------------|
-| Limbo unit tests | `tests/*_test.b` | `tests/runner.dis`, which finds every `*_test.dis` | 393 |
-| Inferno shell tests | `tests/inferno/*.sh` | `tests/runner.dis` (`runshtests`) | 53 files |
+| Limbo unit tests | `tests/*_test.b` | `tests/runner.dis`, which finds every `*_test.dis` | 394 |
+| Inferno shell tests | `tests/inferno/*.sh` | `tests/runner.dis` (`runshtests`) | 52 files |
 | Host tests | `tests/host/*_test.sh`, `*_test.ps1` | a CI job naming each, or `tests/host/not-in-ci.txt` with the reason | 433 |
 | Native kernels | `tests/host/baremetal_test.sh`, `baremetal_riscv64_test.sh` | `.github/workflows/baremetal.yml`, under QEMU | 5 platforms |
 
-The complete, current description of each test is the table in
-[CLAUDE.md](../CLAUDE.md) ("Test Categories"); the tables below are the
+Every test, with its own description, is in
+[TEST-CATALOGUE.md](TEST-CATALOGUE.md), made from each test's header
+comment by `tools/testcatalogue.py` (`tests/host/pieces_test.sh` fails
+when it is stale or a test has no header comment). The larger tests, and
+the faults each found, are described at length in
+[CLAUDE.md](../CLAUDE.md)'s "Test Categories"; the tables below are the
 older, shorter guide. To see which host tests CI runs and which it cannot:
 
 ```sh
@@ -283,6 +287,11 @@ The following require manual verification or a running full Lucia session:
    ```
 4. Build: `cd tests && mk install`
 5. Run: `./emu/MacOSX/o.emu -r. /tests/<name>_test.dis -v`
+6. Open the file with a header comment whose first paragraph says what it
+   checks (and what went wrong, if it holds a fix), add
+   `dis/tests/<name>_test.dis` to `tools/dis-manifest.txt`, and run
+   `tools/testcatalogue.py`. A host test also goes in a CI job or in
+   `tests/host/not-in-ci.txt`.
 
 Tests go to `dis/tests/<name>_test.dis` (set by `DISBIN=$ROOT/dis/tests` in mkfile).
 

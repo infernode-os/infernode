@@ -1,5 +1,20 @@
 implement TaskConsistencyTest;
 
+#
+# The task tool (appl/veltro/tools/task.b) against a real luciuisrv: an
+# activity whose name space setup failed (status `failed: ...`, no
+# reply) gives `result` an explicit failure, not an empty answer.
+# Provisioning failures were hidden behind a child taken to be still
+# running (INFR-362).
+#
+# testDelayedSetupConsistency, an activity still provisioning when the
+# tool's wait ends, is kept but not run;
+# tests/host/task_provisioning_test.sh exercises delayed creates through
+# a real tools9p. The fake /tool/provision is made in a scratch tree
+# bound before the root, not in the host tree, where later tests took it
+# for a running tools9p.
+#
+
 include "sys.m";
 	sys: Sys;
 include "draw.m";

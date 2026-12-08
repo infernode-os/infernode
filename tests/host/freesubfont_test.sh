@@ -1,4 +1,13 @@
 #!/bin/sh
+#
+# tests/host/freesubfont_test.sh
+#
+# `freesubfont` (libdraw/freesubfont.c) compiled on the host with its
+# `free` instrumented (tests/host/freesubfont_helper.c) and run: a
+# subfont's name, its info and the subfont itself are each freed once.
+# The name was never freed (9front 09cff6e8). No emulator needed.
+#
+
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

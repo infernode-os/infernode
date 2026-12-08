@@ -1,4 +1,15 @@
 #!/bin/sh
+#
+# tests/host/devip_ctl_unwind_test.sh
+#
+# A failed connect or announce puts an IP conversation back to Idle, in
+# the native kernel (os/ip/devip.c) and the hosted one
+# (emu/port/devip.c); checked by reading the source. A failure left the
+# conversation in its transitional state, and the hosted kernel marked a
+# failed socket Connected or Announced (9front 51c5808c). No emulator
+# needed.
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

@@ -1,4 +1,29 @@
 #!/bin/sh
+#
+# tests/host/ip_medium_lifetime_test.sh
+#
+# Lifetimes in the native IP stack (os/ip/ethermedium.c,
+# loopbackmedium.c, ipifc.c, iproute.c, tcp.c), checked by reading the
+# source: a medium's readers are waited for before it is freed,
+# interfaces and routes are used only under their locks, medium bind and
+# unbind callbacks run without the interface's lock, and ARP replies
+# carry no uninitialized padding. No emulator needed.
+#
+# What each held, from 9front's audit (docs/9FRONT-SECURITY-AUDIT.md):
+# Ethernet and loopback readers are marked pending before they are
+# spawned and unbind waits for them (it could free shared state before a
+# new reader published itself); an ARP reply's whole Block is cleared
+# (its padding sent allocator bytes); `findipifc` returns an interface
+# read-locked and still the one it chose, and `tcpmtu` and the route
+# lookups release it (its address chain could be replaced under the
+# caller); `v4lookup` and `v6lookup` hold `routelock` across the tree
+# walk (writers recycled nodes under it); proxy registration takes
+# another interface's lock only with `canrlock`; `ipifcstate` locks
+# before its first read; bind and unbind publish `unboundmedium` and
+# drop the lock around the medium's callback (holding it while the
+# callback walked /net deadlocked readers).
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

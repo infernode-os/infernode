@@ -1,4 +1,15 @@
 #!/bin/sh
+#
+# tests/host/llmsrv_flush_test.sh
+#
+# llmsrv (appl/cmd/llmsrv.b) when a reader of `ask` gives up: against a
+# Python backend that answers after two seconds, four readers killed
+# mid-wait (their reads flushed) leave the mount working, `model` read
+# after each and the next request's reply delivered. A delayed reply to
+# a flushed read went to a later RPC that reused its tag, and the mount
+# broke (INFR-384).
+#
+
 set -e
 
 . "$(dirname "$0")/common.sh"

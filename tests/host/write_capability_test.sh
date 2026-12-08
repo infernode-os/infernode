@@ -1,4 +1,21 @@
 #!/bin/bash
+#
+# tests/host/write_capability_test.sh
+#
+# The agent's tools write only where they are granted
+# (appl/veltro/tools/write.b, edit.b and exec, each through a real
+# tools9p): no write or edit without an rw grant or through an `ro` one,
+# exec's writes to support trees not kept, the trusted name space
+# manifest unchanged, generic writes confined to the activity's scratch
+# and `..` out of it refused.
+#
+# Each case came with a fix: write and edit did not enforce grants
+# (#331), exec wrote through an ro grant (#374), tools could change the
+# name space manifest (#414), and a path through `scratch/..` escaped to
+# the shared workspace (#430). exec's probe is
+# tests/exec_ro_write_probe.b; its support trees are /lib/veltro,
+# /lib/certs and /dis/veltro.
+#
 
 set -u
 

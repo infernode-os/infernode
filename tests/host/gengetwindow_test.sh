@@ -1,4 +1,16 @@
 #!/bin/sh
+#
+# tests/host/gengetwindow_test.sh
+#
+# `gengetwindow` (libdraw/init.c) compiled on the host with stubs
+# (tests/host/gengetwindow_helper.c) and run: when the window's name
+# changes between its read and the attach, the name is read again, the
+# attach retried once, the old window, screen and image freed once each
+# and the discarded image not reused; when `winname` cannot be read, its
+# descriptor is closed and the display's image used. The resize race
+# reused a discarded window image (9front 7658855d). No emulator needed.
+#
+
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

@@ -74,5 +74,14 @@ else
 	fail "pages missing from man/*/INDEX: run tools/manindex.py"
 fi
 
+# docs/TEST-CATALOGUE.md is made from every test's header comment, and
+# every test has one (156 tests were in no document before it).
+if missing=$(python3 "$ROOT/tools/testcatalogue.py" -n 2>&1); then
+	pass "docs/TEST-CATALOGUE.md is current and every test has a header comment"
+else
+	printf '%s\n' "$missing" | head -5
+	fail "docs/TEST-CATALOGUE.md: run tools/testcatalogue.py (and give a test with none a header comment)"
+fi
+
 [ "$fails" -eq 0 ] && { echo "pieces_test: all passed"; exit 0; }
 echo "pieces_test: $fails failed"; exit 1

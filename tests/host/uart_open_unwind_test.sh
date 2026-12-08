@@ -1,4 +1,15 @@
 #!/bin/sh
+#
+# tests/host/uart_open_unwind_test.sh
+#
+# The native UART device (os/port/devuart.c), checked by reading the
+# source: `uartopen` counts an open only after `uartenable` succeeds,
+# and `uartctl` refuses a queue size outside 0 to 1MB before setting it.
+# A failed enable left the count raised, so the port could not be opened
+# again (9front a943170d), and a ctl could set a negative or enormous
+# limit (ae0dd1da). No emulator needed.
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

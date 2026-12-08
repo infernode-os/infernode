@@ -1,4 +1,13 @@
 #!/bin/sh
+#
+# tests/host/ipifc_unbound_test.sh
+#
+# `ipifcaddpref6` (os/ip/ipifc.c) takes the interface's medium once and
+# refuses a nil medium, or one with no `pref2addr`, before calling it;
+# checked by reading the source. On an unbound interface it dereferenced
+# `ifc->m` (9front a2ba35c1). No emulator needed.
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

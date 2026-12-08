@@ -1,4 +1,14 @@
 #!/bin/sh
+#
+# tests/host/draw_clip_test.sh
+#
+# `_drawclip` (libmemdraw/draw.c) given an explicit destination and clip
+# rectangle, as libmemlayer/draw.c calls it, compiled on the host and
+# run: the draw is clipped to the clip and neither rectangle passed is
+# changed. Layered drawing narrowed the shared Memimage's clip rectangle
+# for the time of the draw (9front f1c2de2b). No emulator needed.
+#
+
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

@@ -1,5 +1,19 @@
 implement MsgNotificationEscape;
 
+#
+# Fields a message source supplies cannot add lines to a msg9p
+# notification (appl/veltro/msg9p.b): a sender, id, subject, date and
+# body holding newlines and `Message ID:`, `Triage:` or `From:` leave
+# exactly one of each in /mnt/msg/notify, the real id and triage on
+# their own line and the trusted footer as it was. The fields were
+# copied in as given, so a hostile source could forge the lines an agent
+# reads.
+#
+# A helper: tests/inferno/msg_notification_escape.sh starts msg9p,
+# registers tests/msg_badsrc.b as a source and runs it with `check`. Run
+# alone, as the runner runs it, it raises skip.
+#
+
 include "sys.m";
 	sys: Sys;
 include "draw.m";

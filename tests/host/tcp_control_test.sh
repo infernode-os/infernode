@@ -1,4 +1,18 @@
 #!/bin/sh
+#
+# tests/host/tcp_control_test.sh
+#
+# TCP's acknowledgement and window handling (os/ip/tcp.c), checked by
+# reading the source: an ACK is processed once and refused past
+# `snd.nxt`, window updates are ordered by the segment's sequence
+# (`snd.wl1`) and ACK, a shut window does not enter fast recovery, a
+# forced ACK sends no zero-window probe, and out-of-order input forces
+# its ACK before resequencing. Ghost ACKs were taken (9front 0bfae388).
+# No emulator needed.
+#
+# Both the IPv4 and IPv6 decoders clear the segment's update marker.
+#
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

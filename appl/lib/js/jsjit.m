@@ -20,6 +20,7 @@ Shape: adt {
 	gen:	int;	# an owned shape's changes: an inline cache of one holds its gen too
 	ntrans:	int;	# transitions in trans
 	transtab:	array of list of (int, int, ref Shape);	# trans by key, when there are many
+	id:	int;	# a shape that never changes has a number of its own; an owned one 0
 };
 
 Jitst: adt {

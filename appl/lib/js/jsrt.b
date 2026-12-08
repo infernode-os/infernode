@@ -641,7 +641,7 @@ runjob(j: ref Job)
 			threw = !x.fulfilled;
 		} else {
 			{
-				res = call(handler, undef, array[] of {x.v});
+				res = call1(handler, undef, x.v);
 			} exception e {
 			"js:throw" =>
 				res = thrown;
@@ -651,16 +651,16 @@ runjob(j: ref Job)
 		if(r.promise < 0 && r.resolve.t == Tundef)
 			return;
 		if(threw)
-			call(r.reject, undef, array[] of {res});
+			call1(r.reject, undef, res);
 		else
-			call(r.resolve, undef, array[] of {res});
+			call1(r.resolve, undef, res);
 	Thenable =>
 		(res, rej) := resolvingfns(x.promise);
 		{
-			call(x.then, x.thenable, array[] of {objv(res), objv(rej)});
+			call2(x.then, x.thenable, objv(res), objv(rej));
 		} exception e {
 		"js:throw" =>
-			call(objv(rej), undef, array[] of {thrown});
+			call1(objv(rej), undef, thrown);
 		}
 	Call =>
 		call(x.f, undef, x.args);
@@ -948,7 +948,7 @@ ystep(resr, doner, itr: int, mode, v: V, async: int)
 	r: V;
 	case m {
 	Rnext =>
-		r = call(vs[base+itr+1], it, array[] of {v});
+		r = call1(vs[base+itr+1], it, v);
 	Rthrow =>
 		th := getmethod(it, athrow);
 		if(th.t == Tundef) {
@@ -961,7 +961,7 @@ ystep(resr, doner, itr: int, mode, v: V, async: int)
 				iterclose(it);
 			typeerr("the iterator does not have a 'throw' method");
 		}
-		r = call(th, it, array[] of {v});
+		r = call1(th, it, v);
 	* =>
 		ret := getmethod(it, areturn);
 		if(ret.t == Tundef) {
@@ -969,7 +969,7 @@ ystep(resr, doner, itr: int, mode, v: V, async: int)
 			vs[base+doner] = vtrue;
 			return;
 		}
-		r = call(ret, it, array[] of {v});
+		r = call1(ret, it, v);
 	}
 	if(async) {
 		# the result is awaited by the code that follows
@@ -1013,28 +1013,46 @@ forinstart(v: V): int
 # the enumerable string keys of o, then of its prototypes, not repeating
 forinkeys(o: int): array of int
 {
-	seen: list of int;
-	keys: list of int;
+	a: array of int;
+	n := 0;
+	prev: list of array of int;	# the keys of the objects before p, which hide its own
 	for(p := o; p >= 0; p = getproto(p)) {
 		ks := ownkeys(p);
+		if(prev == nil)
+			a = array[len ks] of int;
 		for(i := 0; i < len ks; i++) {
 			k := ks[i];
 			if(issymkey(k) || isprivkey(k))
 				continue;
-			if(hasint(seen, k))
+			if(prev != nil && inkeys(prev, k))
 				continue;
-			seen = k :: seen;
-			(found, d) := getown(p, k);
-			if(found && (d.attrs & Aenum))
-				keys = k :: keys;
+			if(ownenum(p, k)) {
+				if(n == len a) {
+					na := array[2 * n + 4] of int;
+					na[0:] = a;
+					a = na;
+				}
+				a[n++] = k;
+			}
 		}
+		prev = ks :: prev;
 	}
-	a := array[len keys] of int;
-	for(i := len a - 1; i >= 0; i--) {
-		a[i] = hd keys;
-		keys = tl keys;
+	if(a == nil)
+		return array[0] of int;
+	if(n == len a)
+		return a;
+	return a[0:n];
+}
+
+inkeys(l: list of array of int, k: int): int
+{
+	for(; l != nil; l = tl l) {
+		ks := hd l;
+		for(i := 0; i < len ks; i++)
+			if(ks[i] == k)
+				return 1;
 	}
-	return a;
+	return 0;
 }
 
 hasint(l: list of int, k: int): int
@@ -1294,8 +1312,7 @@ copyprops(target: int, src: V, excl: V)
 			continue;
 		if(excl.t == Tobj && excluded(excl.x, k))
 			continue;
-		(found, d) := getown(s, k);
-		if(found && (d.attrs & Aenum)) {
+		if(ownenum(s, k)) {
 			v := get(s, k, objv(s));
 			createdataorthrow(target, k, v);
 		}

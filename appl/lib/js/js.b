@@ -548,6 +548,7 @@ shutdown()
 	okind = nil;
 	oflags = nil;
 	oshape = nil;
+	ostamp = nil;
 	oproto = nil;
 	oslots = nil;
 	oelems = nil;

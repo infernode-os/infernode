@@ -581,7 +581,7 @@ small separate fix should profiles of Limbo programs justify it.
 | `appl/cmd/jsfs.b` | jsfs(4): realms as files at `/mnt/js` (clone, ctl, status, console, eval, profile) |
 | `appl/lib/web/browser.b` | Charon's side: a realm per page with scripts, the host functions (layout, selectors, parsing), clicks and form input through the realm, a watchdog |
 | `tests/js/jspage.b`, `tests/js/pages/` | A page loaded headlessly with scripts on; `dom.html` checks 188 behaviours, `confine.html` the namespace, `storage.html` what lasts |
-| `tests/js_engine_test.b` | The host interface: values, errors, control flow, lazy compilation, jobs, host functions, realms apart |
+| `tests/js_engine_test.b` | The host interface: values, errors, control flow, lazy compilation, jobs, host functions, realms apart; `FastPaths`: the runtime's paths that make no descriptor, list or argument array, against QuickJS's answers |
 
 `appl/lib/ecmascript`, the old interpreter, is retired: Jwin (Acme's and
 Xenith's scripted window) uses `Js->deffn` and `Js->callfn`.
@@ -992,3 +992,90 @@ The ways past that, in the order they would be tried:
 4. **The compiled tier** (§5) is what goes past an interpreter, and it
    is code generated at run time from a page's script, which is why it
    is off.
+
+### Where a page's time was: the heap, by way of the runtime
+
+Samples of the emulator's program counter under `-c1` (a `SIGPROF`
+timer, each sample set against the JIT's map of Dis instructions to
+code and the engine's `.sbl`, so a sample names a source line and a Dis
+operation; C by `addr2line`) put the page-shaped script at 57% compiled
+engine, 37% C.  The C was nearly all the Limbo heap: `poolfree`,
+`pooladd`, `dopoolalloc`, `destroy`, and 8% of the whole run in `_tas`,
+the pool's lock, taken once to allocate and once to free.  Counted, the
+script made some 13 million heap allocations for its 45 million
+operations.  Counted again by the engine line that asked (the
+interpreter's `R.PC` at `dopoolalloc`, with the line that called it),
+five things made two thirds of them, and none is an object a script
+asked for:
+
+| allocations (of some 13M) | made by | now |
+|---|---|---|
+| 2.3M `ref Desc` | `getown`, asked only "is it there" or "is it enumerable" (for-in, `Object.keys`, `JSON.stringify`, `has`, `delete`), and by `get`/`set` on any object not plain (a function, a regular expression, a date, `arguments`) | `ownattrs`, `ownenum`: the answer from the shape, no descriptor; `get` and `set` take the shape's slot for every kind that keeps its properties as a plain object does |
+| 3.1M list cells and arrays | `ownkeys`: a list of the keys, reversed into a second list, copied to an array, through two more arrays | counted and written once into the array returned, when no index key is among the named ones |
+| 1.0M `array of V` | a native's callback (`sort`'s comparison, `forEach`, `map`, `replace`): `call(f, this, array[] of {x, y})` | `call1` to `call4` push the arguments |
+| 0.9M list cells | for-in's `seen` list (and a search of it for every key) | the earlier objects' key arrays are searched; the first object's keys need no search |
+| 1.0M strings | a fraction's string: `%.*e` at 1, 2, ... digits until one reads back, each parsed | fifteen digits first (a decimal of fifteen digits or fewer comes back from its nearest real unchanged, so those are the fewest, trailing zeros off), then sixteen and seventeen; not for a denormal |
+
+and smaller ones: `JSON.stringify` kept each member's text in a list
+and joined it (now appended to one string); `createdata` on an array (a
+`map`'s or `filter`'s result) went through `defineown` and two
+descriptors an element (now `addelem`, for an extensible array with
+writable length and no index properties in its shape); `strindex` made
+a slice of the subject at every position to compare it.  The script now
+makes under 5 million.
+
+The other change is the inline cache's test.  `code.ics[ic] ==
+oshape[o.x] && code.icgen[ic] == oshape[o.x].gen` reads a `ref Shape`
+out of an array twice, and each read is a counted reference taken and
+dropped: four pointer moves, each two calls in compiled code, for a
+property read that hits.  A shape that never changes now has a number
+(`Shape.id`; 0 for one an object owns and changes in place), each
+object's is kept beside its shape (`ostamp`), and a site keeps the id
+it cached (`Code.icst`, -1 for none): the test is one integer compare,
+and the old one stands behind it for owned shapes.
+
+| ms, median of 5 to 7 interleaved runs | before | after | | QuickJS |
+|---|---|---|---|---|
+| page-shaped script: trees of objects | 2184 | 1772 | 1.23 | 305 |
+| collections | 3355 | 2516 | 1.33 | 370 |
+| text | 849 | 712 | 1.19 | 63 |
+| JSON | 1298 | 786 | 1.65 | 146 |
+| classes, closures | 1324 | 1162 | 1.14 | 201 |
+| total | 8927 | 6991 | 1.28 | 1085 |
+| spike: prop | 1378 | 1148 | 1.20 | 277 |
+| spike: string | 657 | 552 | 1.19 | 104 |
+| spike: call, closure, alloc, poly, float | | | 0.95 to 1.04 | |
+
+The host's clock is noisy at this scale, so the script was also counted
+by instruction (callgrind, `--smc-check=all`, `-c1`): 51.1 thousand
+million before, 39.8 after, 22% fewer.  Checked: `js_engine_test`
+(its `FastPaths` holds each path to QuickJS's answer), `js_dom_test`,
+2,400 `jsfuzz` programs, 1,500 more giving the same output from the
+engine before and after, and 8,716 test262 tests of the directories
+these paths serve (`Object`, `Array.prototype`, `JSON`, `Number`,
+`Reflect`, `Map`, `Set`, for-in, the arguments object, `indexOf`,
+`split`, `replace`, `exec`): 8,670 pass before and after, the same 46
+failing.
+
+**The Dis JIT (way 2 above), tried on amd64 and not kept.**  By the
+same samples the compiled engine's time is in `indx` (8%), `movm` (7%),
+`indl`, `movw`, and pointer moves with their two macros (14% before
+the change above, 9% after).  Two things were tried.  A pointer move
+compiled in line (the count, the collector's colour test and the
+release of the old value, with the macros called only to recolour and
+to free) passed the JIT's tests and 150 `disfuzz` programs, and took
+0.7% off the instruction count and nothing a clock could show: the
+calls it removes are predicted, and what a pointer move costs is the
+write to the cell's header.  A `case` with close values compiled as a
+jump through a table found nothing to do: `limbo` already makes the
+loop's dispatch a `goto` table, and the largest dense `case` left in
+the engine has seven arms.  `indx` is nine instructions, two of them
+loads of the array's type and its element size that only the compiler
+of the Limbo could remove.  The template JIT is not where a page's
+time is.
+
+What is left of the heap's share is the pool itself: the lock is a
+fifth of a microsecond for each allocation and release, and it is
+there because a kernel process may free into the Dis heap while the VM
+runs.  Taking it away means proving nothing does, which is a change to
+the emulator and not to the engine.

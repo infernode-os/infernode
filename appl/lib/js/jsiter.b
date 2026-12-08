@@ -62,7 +62,7 @@ ignoreprotoset(this: V, home, k: int, v: V)
 		typeerr("setter called on non-object");
 	if(this.x == home)
 		typeerr("cannot assign to read only property of the prototype");
-	(found, nil) := getown(this.x, k);
+	found := ownattrs(this.x, k) >= 0;
 	if(!found)
 		createdataorthrow(this.x, k, v);
 	else
@@ -198,7 +198,7 @@ helperstep(kind, s: int): V
 			setslot(s, Scount, num(c + 1.0));
 			r: V;
 			{
-				r = call(f, undef, array[] of {v, num(c)});
+				r = call2(f, undef, v, num(c));
 			} exception e {
 			"js:throw" =>
 				closethrow(it, e);
@@ -266,7 +266,7 @@ helperstep(kind, s: int): V
 			c := slot(s, Scount).n;
 			setslot(s, Scount, num(c + 1.0));
 			{
-				m := call(f, undef, array[] of {v, num(c)});
+				m := call2(f, undef, v, num(c));
 				(ii, inext) := getiteratorflattenable(m, 1);
 				setslot(s, Sinner, ii);
 				setslot(s, Sinnernext, inext);
@@ -485,7 +485,7 @@ iterproto_reduce(this: V, a, n: int, nil: V, nil: int): V
 		if(done)
 			break;
 		{
-			acc = call(f, undef, array[] of {acc, v, num(c)});
+			acc = call3(f, undef, acc, v, num(c));
 		} exception e {
 		"js:throw" =>
 			closethrow(it, e);
@@ -530,7 +530,7 @@ eager(this: V, a, n: int, kind: int, name: string): V
 			break;
 		r: V;
 		{
-			r = call(f, undef, array[] of {v, num(c)});
+			r = call2(f, undef, v, num(c));
 		} exception e {
 		"js:throw" =>
 			closethrow(it, e);

@@ -219,7 +219,7 @@ ds_adopt(this: V, a, n: int, nil: V, nil: int): V
 
 adoptcall(nil: V, nil, nil: int, nil: V, f: int): V
 {
-	return call(capof(f, 1), undef, array[] of {capof(f, 0)});
+	return call1(capof(f, 1), undef, capof(f, 0));
 }
 
 ds_defer(this: V, a, n: int, nil: V, nil: int): V
@@ -424,7 +424,7 @@ asynciterproto_dispose(this: V, nil, nil: int, nil: V, nil: int): V
 		if(ret.t == Tundef)
 			resolvepromise(pr, undef);
 		else {
-			r := call(ret, this, array[] of {undef});
+			r := call1(ret, this, undef);
 			push(r);
 			p := promiseresolve(ipromisector, r);
 			push(objv(p));

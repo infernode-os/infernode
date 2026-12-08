@@ -1704,6 +1704,7 @@ finish(id: ref Node, flen, nformal: int): ref Code
 	}
 	c.ics = array[cs.nic] of ref Shape;
 	c.icslot = array[cs.nic] of int;
+	c.icst = array[cs.nic] of {* => -1};
 	c.icproto = array[cs.nic] of int;
 	c.icgen = array[cs.nic] of int;
 	c.icref = array[cs.nic] of ref V;

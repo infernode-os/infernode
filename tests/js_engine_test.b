@@ -95,6 +95,34 @@ testControl(t: ref T)
 	js->shutdown();
 }
 
+# the paths that answer without a descriptor, a list or an argument array
+# (own keys, for-in, JSON.stringify, a number's string, assignment to an
+# object that is not plain, an array built by map, arguments[i], a
+# native's callback) against QuickJS's answers
+testFastPaths(t: ref T)
+{
+	js := realm(t);
+	t.assertseq(ev(js, "{ function P(a, b) { this.a = a; this.b = b; } function rd(o) { return o.a; } const p1 = new P(1, 2), p2 = new P(3, 4); let s = ''; for (let i = 0; i < 3; i++) s += rd(p1) + rd(p2); delete p2.a; s += rd(p2); p2.a = 7; s += rd(p2); Object.defineProperty(p1, 'a', {get() { return 'g'; }}); s += rd(p1); const p3 = new P(8, 9); s += rd(p3); Object.defineProperty(p3, 'a', {value: 'v', writable: false}); s += rd(p3); function wr(o, v) { o.a = v; } wr(p3, 1); s += p3.a; const p4 = new P(0, 0); wr(p4, 5); s += p4.a; s }"),
+		"444undefined7g8vv5", "a cached property read and write follows a delete, an accessor and a read-only property");
+	t.assertseq(ev(js, "{ const o = {b: 1, 2: 0, a: 2, [Symbol.iterator]: 0, 1: 0, c: 3}; o[10] = 0; o.z = 0; const a = [5, , 7]; a.x = 1; const s = new String('ab'); s.q = 1; [Reflect.ownKeys(o).map(String).join(), Object.keys(a).join(), Reflect.ownKeys(a).join(), Reflect.ownKeys(s).join(), Object.getOwnPropertyNames(function f(a, b) {}).sort().join()].join(';') }"),
+		"1,2,10,b,a,c,z,Symbol(Symbol.iterator);0,2,x;0,2,length,x;0,1,length,q;length,name,prototype", "own keys in order: indices, strings, symbols");
+	t.assertseq(ev(js, "{ const base = {a: 1, b: 2, c: 3}; const mid = Object.create(base, {b: {value: 0, enumerable: false}, d: {value: 4, enumerable: true}}); const top = Object.create(mid); top.c = 9; top.e = 5; Object.defineProperty(top, 'h', {value: 0}); let s = ''; for (const k in top) s += k; for (const k in [7, 8]) s += k; for (const k in 'xy') s += k; for (const k in null) s += k; function f() { for (const k in arguments) s += k; } f(1, 2); s }"),
+		"ceda010101", "for-in: enumerable keys, those up the prototypes hidden by any property below");
+	t.assertseq(ev(js, "{ [JSON.stringify({a: [1, {b: null, u: undefined, f() {}}], 's': 'q\"\\\\\\n', n: 0.1, e: 1e21, z: -0}), JSON.stringify([]), JSON.stringify({}), JSON.stringify([[], {}], null, 1), JSON.stringify({a: [1, 2], b: {c: 3}}, null, '--'), JSON.stringify({a: 1, b: 2, c: {a: 3, b: 4}}, ['a', 'c']), JSON.stringify(Object.create({i: 1}, {o: {value: 2, enumerable: true}, h: {value: 3}}))].join('|') }"),
+		"{\"a\":[1,{\"b\":null}],\"s\":\"q\\\"\\\\\\n\",\"n\":0.1,\"e\":1e+21,\"z\":0}|[]|{}|[\n [],\n {}\n]|{\n--\"a\": [\n----1,\n----2\n--],\n--\"b\": {\n----\"c\": 3\n--}\n}|{\"a\":1,\"c\":{\"a\":3}}|{\"o\":2}", "JSON.stringify, with and without a gap");
+	t.assertseq(ev(js, "{ [0.1, 0.1 + 0.2, 1 / 3, 123.456, 1e21, 1e-7, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 4.35, 100.25, 0.000001, 1.0000000000000002, 9007199254740993, 123456789012345680000, 2.5e-5, 0.1234567890123456, -1.5e-10, 1.2345678901234567].join(' ') }"),
+		"0.1 0.30000000000000004 0.3333333333333333 123.456 1e+21 1e-7 5e-324 2.2250738585072014e-308 1.7976931348623157e+308 4.35 100.25 0.000001 1.0000000000000002 9007199254740992 123456789012345680000 0.000025 0.1234567890123456 -1.5e-10 1.2345678901234567", "a number's shortest string");
+	t.assertseq(ev(js, "{ const r = /a/g; r.lastIndex = 5; const f = function () {}; f.p = 1; f.p = 2; const d = new Date(0); d.k = 1; d.k = 3; const fr = Object.freeze(/b/g); let e = ''; try { (function () { 'use strict'; fr.lastIndex = 1; })(); } catch (x) { e = x.name; } Object.defineProperty(f, 'ro', {value: 1}); f.ro = 2; const m = new Map(); m.x = 1; m.x = 4; [r.lastIndex, f.p, d.k, e, f.ro, m.x, 'abcabc'.replace(/b/g, 'X'), /c/y.test('c')].join() }"),
+		"5,2,3,TypeError,1,4,aXcaXc,true", "assignment to an own property of a regular expression, a function, a date");
+	t.assertseq(ev(js, "{ const a = [1, 2, 3].map(x => x * 2); const b = Array.from({length: 3}, (v, i) => i); const fz = Object.freeze([1, 2]); let e = ''; try { fz.push(3); } catch (x) { e = x.name; } const nl = [1]; Object.defineProperty(nl, 'length', {writable: false}); let e2 = ''; try { nl.push(2); } catch (x) { e2 = x.name; } const sp = [1, , 3].map(x => x); const c = [3, 1, 2].filter(x => x > 1).concat([9]); class A extends Array {} const s = new A(1, 2, 3).map(x => x + 1); [a.join(), a.length, b.join(), e, e2, nl.length, 1 in sp, sp.length, c.join(), s instanceof A, s.length, [3, 1, 2].sort((x, y) => x - y).join(), [1, 2, 3].reduce((p, x, i, arr) => p + x * i + arr.length, 0)].join() }"),
+		"2,4,6,3,0,1,2,TypeError,TypeError,1,false,3,3,2,9,true,3,1,2,3,17", "an array built an element at a time, and the arrays that refuse one");
+	t.assertseq(ev(js, "{ function f(a, b) { arguments[0] = 9; b = 7; const r = [a, arguments[1], arguments.length, arguments[5]]; delete arguments[0]; arguments[0] = 1; r.push(a, arguments[0]); Object.defineProperty(arguments, 1, {get() { return 'g'; }}); r.push(arguments[1], b); return r.join(); } function g(a) { 'use strict'; arguments[0] = 2; return a + ',' + arguments[0]; } f(1, 2, 3) + ';' + g(1) }"),
+		"9,7,3,,9,1,g,7;1,2", "arguments read through its map");
+	t.assertseq(ev(js, "{ let s = ''; [1, 2].forEach(function (v, i, a) { s += v + i + a.length + (this === undefined ? 'u' : typeof this); }, 5); s += [1, 2, 3].map((v, i) => v * i).join() + [1, 2, 3].find((v, i, a) => v > 1 && a.length == 3) + [4, 5].findIndex(v => v == 5) + [1, 2, 3].some(v => v == 2) + [1, 2, 3].every(v => v > 1); s += 'a-b'.replace(/(\\w)-(\\w)/, (m, x, y, off, str) => y + x + off + str.length); s += [...new Set([1, 2])].length + [...new Map([[1, 2]])].join(); new Map([[1, 2]]).forEach((v, k, m) => { s += v + k + m.size; }); s += [3, 1, 2].sort((a, b) => b - a).join(''); function n() { return arguments.length; } s += [1].map(n)[0]; s }"),
+		"3object5object0,2,621truefalseba0321,243213", "native callbacks get their arguments");
+	js->shutdown();
+}
+
 # every function compiled when first called, as a large script's are
 testLazy(t: ref T)
 {
@@ -307,6 +335,7 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 	run("Values", testValues);
 	run("Control", testControl);
+	run("FastPaths", testFastPaths);
 	run("Lazy", testLazy);
 	run("Jit", testJit);
 	run("JitInline", testJitInline);

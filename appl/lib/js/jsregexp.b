@@ -339,7 +339,7 @@ rxexec(r: V, sv: V): V
 {
 	ex := getv(r, intern("exec"));
 	if(iscallable(ex) && !(ex.t == Tobj && okind[ex.x] == Knative && isnativefn(ex.x, rxproto_exec))) {
-		res := call(ex, r, array[] of {sv});
+		res := call1(ex, r, sv);
 		if(res.t != Tobj && res.t != Tnull)
 			typeerr("exec result must be an object or null");
 		return res;

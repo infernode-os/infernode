@@ -206,6 +206,7 @@ Code: adt {
 	decls:	array of ref Gdecl;
 	ics:	array of ref Shape;
 	icslot:	array of int;
+	icst:	array of int;	# the cached shape's id, -1 if it has none: compared with ostamp
 	icproto:	array of int;	# the holder, for a property found on the prototype, or -1
 	icgen:	array of int;	# the shape's gen when cached (an owned shape changes in place)
 	icref:	array of ref V;	# a global lexical binding's cell, for a global name's cache

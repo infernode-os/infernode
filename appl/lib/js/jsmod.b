@@ -713,8 +713,7 @@ dynimport(spec, opts: V): V
 				for(i := 0; i < len ks; i++) {
 					if(issymkey(ks[i]))
 						continue;
-					(found, d) := getown(w.x, ks[i]);
-					if(found && (d.attrs & Aenum)) {
+					if(ownenum(w.x, ks[i])) {
 						v := get(w.x, ks[i], w);
 						if(v.t != Tstr)
 							typeerr("import attribute values must be strings");

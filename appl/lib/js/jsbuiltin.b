@@ -491,8 +491,7 @@ defineproperties(h: int, props: V)
 	ks := ownkeys(p);
 	descs: list of (int, ref Desc);
 	for(i := 0; i < len ks; i++) {
-		(found, pd) := getown(p, ks[i]);
-		if(found && (pd.attrs & Aenum))
+		if(ownenum(p, ks[i]))
 			descs = (ks[i], todesc(get(p, ks[i], objv(p)))) :: descs;
 	}
 	for(l := revdescs(descs); l != nil; l = tl l) {
@@ -585,8 +584,7 @@ enumown(h: int, kind: int): int
 		k := ks[i];
 		if(issymkey(k) || isprivkey(k))
 			continue;
-		(found, d) := getown(h, k);
-		if(!found || (d.attrs & Aenum) == 0)
+		if(!ownenum(h, k))
 			continue;
 		case kind {
 		0 =>
@@ -630,8 +628,7 @@ object_assign(nil: V, a, n: int, nil: V, nil: int): V
 		for(j := 0; j < len ks; j++) {
 			if(isprivkey(ks[j]))
 				continue;
-			(found, d) := getown(s, ks[j]);
-			if(found && (d.attrs & Aenum))
+			if(ownenum(s, ks[j]))
 				setv(tv, ks[j], get(s, ks[j], objv(s)), 1);
 		}
 	}
@@ -801,7 +798,7 @@ object_groupby(nil: V, a, n: int, nil: V, nil: int): V
 			break;
 		key: int;
 		{
-			kv := call(cb, undef, array[] of {v, num(real k)});
+			kv := call2(cb, undef, v, num(real k));
 			key = tokey(kv);
 		} exception ex {
 		"js:throw" =>
@@ -850,8 +847,7 @@ objproto_propertyisenumerable(this: V, a, n: int, nil: V, nil: int): V
 {
 	k := tokey(arg(a, n, 0));
 	h := toobject(this);
-	(found, d) := getown(h, k);
-	return bool(found && (d.attrs & Aenum));
+	return bool(ownenum(h, k));
 }
 
 objproto_tostring(this: V, nil, nil: int, nil: V, nil: int): V

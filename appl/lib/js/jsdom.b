@@ -138,7 +138,7 @@ page1(h: ref Js->Host): string
 	{
 		call(selfhost(isrc), undef, nil);
 		f := selfhost(src);
-		hk := call(f, undef, array[] of {objv(domnatives())});
+		hk := call1(f, undef, objv(domnatives()));
 		if(hk.t != Tobj)
 			typeerr("the DOM prelude returned no hooks");
 		pghooks = keep(hk.x);
@@ -1515,7 +1515,7 @@ modresolve(referrer, spec: string): (string, string)
 {
 	{
 		f := getv(objv(pghooks), intern("resolve"));
-		u := call(f, objv(pghooks), array[] of {strv(tojs(referrer)), strv(tojs(spec))});
+		u := call2(f, objv(pghooks), strv(tojs(referrer)), strv(tojs(spec)));
 		if(u.t != Tstr)
 			return (nil, "cannot resolve module " + spec);
 		return (fromjs(str(u.x)), nil);

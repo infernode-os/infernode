@@ -71,7 +71,7 @@ All endpoints bind `127.0.0.1` only.
 
 ```json
 {"status": "ok", "backend": "claude-agent-sdk", "held_turns": 0,
- "sessions": true, "conversations": 2, "effort": "low"}
+ "sessions": true, "conversations": 2, "busy": 0, "effort": "low"}
 ```
 
 - `status` — always `"ok"` if the daemon is serving.
@@ -83,6 +83,8 @@ All endpoints bind `127.0.0.1` only.
   `CLAUDE_GATE_HOLD_TIMEOUT`, default 30 min).
 - `sessions` — whether conversations are kept (`CLAUDE_GATE_SESSIONS`);
   `conversations` — how many are kept now.
+- `busy` — turns running now (a CLI working on a request). After every
+  client has its answer or has hung up, it is 0.
 - `effort` — the effort used when a request names none (`cli`: the CLI's own).
 
 `usage` counts every API call the CLI made for the request: `prompt_tokens`
@@ -132,8 +134,12 @@ the cache and wrote only what was new (100-900 tokens).
 The CLI thinks before it answers by default, and on agent turns that was most
 of the output billed: answers of a kilobyte took 2.5-12K output tokens. A
 request's `reasoning_effort` (`low`, `medium`, `high`, `xhigh`, `max`) is
-passed to the CLI as its effort. llmsrv sends one when its `thinking` is set
-(`echo high > /mnt/llm/N/reasoning`); with none in the request the gate uses
+passed to the CLI as its effort. llmsrv sends one only when the session's
+thinking budget is not 0 (`echo 30000 > /mnt/llm/N/thinking`, or `max`;
+veltrosrv's `think N`): the level is the session's `reasoning` file if set,
+else one made from the budget. `reasoning` alone sends nothing, since a model
+llmclient does not know is asked to think only when thinking is on. With
+none in the request the gate uses
 `CLAUDE_GATE_EFFORT`, default `low`, which cut four agent turns from 89 s to
 28 s and their final answers to a third of the tokens. `CLAUDE_GATE_EFFORT=cli`
 leaves the CLI's own default. (Setting thinking off in the SDK had no effect;
@@ -173,7 +179,16 @@ warning), `CLAUDE_GATE_MODEL` (default `sonnet`),
 `CLAUDE_GATE_HOLD_TIMEOUT` (seconds, default 1800), `CLAUDE_GATE_SESSIONS`
 (default `1`), `CLAUDE_GATE_SESSION_MAX` (8), `CLAUDE_GATE_SESSION_IDLE`
 (seconds, 900), `CLAUDE_GATE_EFFORT` (default `low`; `cli` for the CLI's
-own), `CLAUDE_GATE_MOCK`, `CLAUDE_GATE_DEBUG`.
+own), `CLAUDE_GATE_MAX_BODY` (bytes of a request, default 64 MB),
+`CLAUDE_GATE_MAX_TOOL_CHARS` (4000000) and `CLAUDE_GATE_MAX_TOOL_TOKENS`
+(1000000), the largest tool result passed to the model whole (past the
+CLI's own limits, 100K characters and 25K tokens, it saved a result to a
+file the model could not read), `CLAUDE_GATE_MOCK`, `CLAUDE_GATE_DEBUG`.
+
+A client that hangs up mid-turn (llmsrv's cancel, Lucifer's `/stop`) stops
+the turn: the CLI's work is interrupted and the conversation dropped, so the
+next request replays the history. A malformed request is a 400 saying what
+is wrong.
 
 ## Setup (pointing InferNode at it)
 
@@ -245,7 +260,15 @@ serve script unsets it, and the gate refuses to start if it leaks through
 ./tests/host/claude_gate_test.sh    # mock-mode: OpenAI surface, tool bridge,
                                     # kept sessions, effort
 ./tests/host/llmctl_test.sh         # llmctl incl. set claude / backend=cli
+./tests/host/gate_stack_test.sh     # the mock gate under llmsrv, tools9p and
+                                    # veltrosrv: tools, effort, cancel
+./tests/host/gate_lucifer_test.sh   # Lucifer (SDL dummy) chatting through it;
+                                    # LIVE=claude for the real CLI
 ```
+
+`tools/gate-bench/CAMPAIGN.md` is the test campaign and its results:
+`live.py` (hang-ups, a killed CLI, large tool results, injection, restart)
+and `soak.py` against the real CLI.
 
 Live end-to-end (needs a logged-in CLI; bills the Agent SDK credit): start
 the gate, then inside emu `llmsrv -b openai -u http://127.0.0.1:11435/v1`

@@ -31,6 +31,18 @@
 #                             before it is reaped (default 1800 — nerva's
 #                             human-on-the-loop authorization can be slow)
 #   CLAUDE_GATE_MODEL         default model when the request names none
+#   CLAUDE_GATE_SESSIONS      "0" = replay every request (default: keep the
+#                             CLI session of each conversation)
+#   CLAUDE_GATE_SESSION_MAX   conversations kept (8)
+#   CLAUDE_GATE_SESSION_IDLE  seconds an idle one is kept (900)
+#   CLAUDE_GATE_EFFORT        effort when a request names none (low; cli)
+#   CLAUDE_GATE_MAX_BODY      largest request body, bytes (64 MB)
+#   CLAUDE_GATE_MAX_TOOL_CHARS / CLAUDE_GATE_MAX_TOOL_TOKENS
+#                             largest tool result passed whole (4M chars,
+#                             1M tokens; the CLI's own are 100K and 25K)
+#
+# A client that hangs up stops its turn (handler_cancellation): the CLI is
+# interrupted and the conversation dropped.
 #
 # Billing guard: if ANTHROPIC_API_KEY is set, the CLI silently prefers it
 # over subscription auth.  serve-claude-gate.sh unsets it; we also refuse to
@@ -812,6 +824,13 @@ async def mock_turn(turn, system_prompt, prompt, tooldefs):
             finally:
                 MOCK_SLEEPING.discard(turn.id)
             await turn.events.put(("final", "MOCK_SLEPT: %g" % secs, 1))
+            return
+        if "MOCK_SAY" in prompt:
+            # The last word asked for, wherever it is in the prompt, and
+            # whether the prompt replayed the history.
+            word = prompt.rsplit("MOCK_SAY", 1)[1].split()[0]
+            replayed = " REPLAYED" if "<conversation_history>" in prompt else ""
+            await turn.events.put(("final", "MOCK_SAID: %s%s" % (word, replayed), 1))
             return
         if "MOCK_EFFORT" in prompt:
             await turn.events.put(("final", "MOCK_EFFORT: %s" % (turn.effort or "cli"), 1))

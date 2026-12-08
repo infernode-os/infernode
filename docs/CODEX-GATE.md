@@ -97,7 +97,8 @@ requests, each small.
 
 A turn is held to `CODEX_GATE_TIMEOUT`. A turn past it, one whose HTTP caller
 hangs up, and a held tool turn the caller does not come back to within
-`CODEX_GATE_THREAD_IDLE` seconds (900) are interrupted (`turn/interrupt`),
+`CODEX_GATE_HOLD_TIMEOUT` seconds (default `CODEX_GATE_THREAD_IDLE`, 900; looked at
+at most every minute) are interrupted (`turn/interrupt`),
 their outstanding tool calls refused and their threads closed. At most
 `CODEX_GATE_THREAD_MAX` (16) conversations are kept. An app-server that exits
 fails the turns in flight and is started again by the next request; kept
@@ -129,7 +130,10 @@ next request's; totals are right.
 A request's `reasoning_effort` (`minimal`, `low`, `medium`, `high`, `xhigh`;
 claude-gate's `max` is taken as `xhigh`) sets the turn's effort: `effort` on
 `turn/start` in app-server mode, `-c model_reasoning_effort=` in exec mode.
-llmsrv sends one when its `thinking` is set. With none in the request,
+llmsrv sends one only when the session's thinking budget is not 0
+(`/mnt/llm/N/thinking`; veltrosrv's `think N`): its `reasoning` file names
+the level, else one made from the budget; `reasoning` alone sends nothing.
+With none in the request,
 `CODEX_GATE_EFFORT`; empty (the default) leaves the CLI's configured effort.
 
 ## HTTP API
@@ -154,7 +158,7 @@ ordinary untrusted assistant output.
 `/health` response:
 
 ```json
-{"status": "ok", "backend": "codex-cli", "held_turns": 0, "conversations": 0,
+{"status": "ok", "backend": "codex-cli", "held_turns": 0, "conversations": 0, "busy": 0,
  "stateless": true, "session_stateless": true, "mode": "exec", "effort": "cli",
  "hardened": true, "codex_version": "codex-cli 0.149.0",
  "sandbox": "read-only", "exec_flags": ["--sandbox", "read-only", "..."],
@@ -170,6 +174,8 @@ ordinary untrusted assistant output.
   `CODEX_GATE_MOCK=1` (deterministic test backend, no CLI, no billing).
 - `held_turns` — 0 in exec mode (see above); in app-server mode the turns
   waiting for their tool results. `conversations` — threads kept.
+  `busy` — turns running now; 0 once every client has its answer or has
+  hung up.
 - `mode` — `exec`, `app-server` or `mock`; `effort` — the effort used when a
   request names none (`cli`: the CLI's own).
 - `turn_timeout_seconds` / `idle_timeout_seconds` — the total and no-output
@@ -233,6 +239,8 @@ Config (env, read at start):
 | `CODEX_GATE_APPSERVER` | *(unset)* | `1` = serve through `codex app-server`, `0` = `codex exec`; unset = app-server when `CODEX_GATE_CODEX_HOME` is set, exec otherwise |
 | `CODEX_GATE_THREAD_MAX` | `16` | app-server: conversations kept |
 | `CODEX_GATE_THREAD_IDLE` | `900` | app-server: seconds an idle thread, or a held turn nobody returns to, is kept |
+| `CODEX_GATE_HOLD_TIMEOUT` | `CODEX_GATE_THREAD_IDLE` | app-server: seconds a turn held for tool results nobody returns is kept |
+| `CODEX_GATE_MAX_BODY` | `67108864` | largest request body, bytes |
 | `CODEX_GATE_EFFORT` | *(empty)* | effort when a request names none; empty = the CLI's |
 | `CODEX_GATE_MOCK`, `CODEX_GATE_DEBUG` | — | test backend, verbose logs |
 
@@ -370,7 +378,14 @@ deliberately).
                                     # effort, app-server mode against
                                     # tests/host/codex/fake_appserver.py
 ./tests/host/llmctl_test.sh         # llmctl incl. set codex / backend=codex
+./tests/host/gate_lucifer_test.sh   # LIVE=codex CODEX_HOME_COPY=<home>:
+                                    # Lucifer chatting through the real gate
 ```
+
+`codex_gate_test.sh` also runs `tests/host/gate/edge.py` (malformed bodies,
+hang-ups, races, limits, large content). A client that hangs up mid-turn
+has its turn interrupted (or, in exec mode, its `codex exec` killed). The
+campaign and its live results are in `tools/gate-bench/CAMPAIGN.md`.
 
 `codex_gate_test.sh` bills nothing. When a `codex` CLI is on `PATH` it also
 checks every pinned feature name against that build — `codex features list`

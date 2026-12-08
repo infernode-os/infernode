@@ -103,6 +103,19 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A CLI gateway stops a turn its client hangs up on.** claude-gate and
+  codex-gate ran a turn to its end after llmsrv cancelled it or Lucifer's
+  `/stop`, the CLI still working and billing. The turn is now interrupted
+  and its conversation dropped, and the next request replays. Found by a
+  test campaign (`tools/gate-bench/CAMPAIGN.md`: the protocol, the real
+  CLIs, the headless stack, Lucifer and a soak), which also fixed:
+  requests over 1 MB refused (`*_MAX_BODY`), malformed requests failing
+  inside the gate (now a 400 saying why), content given as parts, tool
+  results over 100K characters saved by the Claude CLI to a file the model
+  could not read (`CLAUDE_GATE_MAX_TOOL_CHARS`), codex-gate never reaping
+  a turn held for tool results (`CODEX_GATE_HOLD_TIMEOUT`), and its
+  start-up probes waiting on standard input. `/health` gains `busy`.
+
 - **`rcpu`'s output could not be read to its end.** The processes serving
   its files went on after the session, holding its output open, so a
   pipeline or `` `{} `` reading `rcpu` never finished, and every session

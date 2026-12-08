@@ -144,6 +144,25 @@ too.
 .B new
 read: start a session and return its id, a small integer.
 .TP
+.B event
+read: one line for each change of a session's state since this open,
+oldest first,
+.IR "id state" ,
+the state
+.B working
+(a turn began),
+.B blocked
+(a call waits on
+.BR approve ),
+.B done
+(the turn ended) or
+.B closed
+(the session ended).  A read with nothing to give waits.  As many whole
+lines as fit are given; a read too short for one is refused.  Each open
+has its own queue, of at most 1024 lines, the oldest dropped first.  The
+agent's starter learns from it when the agent's turn has ended, without
+reading its conversation.
+.TP
 .BI id /ctl
 write, one request per write:
 .RS
@@ -299,8 +318,13 @@ order.  What remains runs concurrently when every call is read-only
 .BR webfetch ,
 .BR spawn ),
 and one at a time, in order, when any call mutates, so a write precedes
-the read or compile that follows it.  Every call is bounded to sixty
-seconds.  Output too large for the model is written to
+the read or compile that follows it.  A call is waited for 150 seconds,
+and a call of a tool that waits on a model or another agent
+.RB ( limbo ,
+.BR spawn ,
+.BR wiki ,
+.BR agent )
+ten minutes; the call is not stopped, only no longer waited for.  Output too large for the model is written to
 .I scratchdir
 and summarised by its first lines.
 .SH EXAMPLE

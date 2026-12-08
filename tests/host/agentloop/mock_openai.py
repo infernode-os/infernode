@@ -168,13 +168,6 @@ SCENARIOS = {
         {"tools": [tool("list", "/mnt/veltro")]},
         {"content": "Probed."},
     ],
-    # A call of a tool the tool server has and there was no module of
-    # when the agent started: not run, as whether it needs the user's
-    # leave cannot be known (veltrosrv_views_test).
-    "late_tool": [
-        {"tools": [tool("find", FIX)]},
-        {"content": "Told no."},
-    ],
     "approval_deny": [
         {"tools": [tool("write", "/dis/agentloop-probe.txt probe")]},
         {"content": "Write was handled."},
@@ -211,6 +204,47 @@ SCENARIOS = {
     "child_read": [
         {"tools": [tool("read", "/lib/veltro/system.txt")]},
         {"content": "Child is done. SCENARIO:parent_report"},
+    ],
+    # An agent makes an agent with read and the fixture read-only, asks
+    # it, and is answered (agent_tree_test); the agent made runs kid_read.
+    "agent_ask": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read paths=" + FIX + ":ro"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:kid_read go"})]},
+        {"content": "My agent answered."},
+    ],
+    "kid_read": [
+        {"tools": [tool("read", FIX + "/a.txt")]},
+        {"content": "It says alpha."},
+    ],
+    # An agent given the delegation tool hands work on with send and
+    # ends its turn; told by a harness note that its agent has answered,
+    # it waits for the answer (agent_tree_test).
+    "tree_note": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read,agent paths=" + FIX + ":ro"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:mid_send go"})]},
+        {"content": "The middle agent has it."},
+    ],
+    "mid_send": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read paths=" + FIX + ":ro"})]},
+        {"tools": [tool("agent", {"command": "send", "args": "{made} SCENARIO:kid_slow go"})]},
+        {"content": "Sent it on."},
+        {"tools": [tool("agent", {"command": "wait", "args": "{made}"})]},
+        {"content": "Grandchild said alpha."},
+    ],
+    "kid_slow": [
+        {"delay": 2, "tools": [tool("read", FIX + "/a.txt")]},
+        {"content": "It says alpha, slowly."},
+    ],
+    # What other calls see of /tool: no agents directory.
+    "probe_tool": [
+        {"tools": [tool("list", "/tool")]},
+        {"tools": [tool("read", "/tool/agents/ctl")]},
+        {"content": "Probed the tool view."},
+    ],
+    # Asks for what it does not hold: refused in the call.
+    "agent_greedy": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=exec"})]},
+        {"content": "Refused."},
     ],
     "compact_summary": [
         {"content": "Earlier: the user asked for files to be read; some were."},
@@ -474,6 +508,18 @@ class Handler(BaseHTTPRequestHandler):
                     if mt:
                         told = mt.group(1)
             r = {"tools": [tool("read", {"path": told or "/no/spill/path/given"})]}
+        # "{made}" in a call's arguments: the id of the agent the last
+        # "agent new" in this conversation made (agent_tree_test).
+        made = None
+        for m in msgs:
+            if m.get("role") == "tool":
+                mt = re.search(r"agent (\d+) made", str(m.get("content", "")))
+                if mt:
+                    made = mt.group(1)
+        if made and r.get("tools"):
+            r = dict(r)
+            r["tools"] = [tool(t["name"], json.loads(json.dumps(t["args"]).replace("{made}", made)))
+                          for t in r["tools"]]
         calls = calls_of(name, turn, r) if name else []
         finish = r.get("finish") or ("tool_calls" if calls else "stop")
         if r.get("delay"):

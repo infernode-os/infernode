@@ -1,0 +1,9 @@
+# The limits on agents that agents make (tools9p(4), docs/AGENT-TREE.md),
+# read when a root tool server starts.  Change them while it runs with
+#	echo limit agents 32 > /mnt/toolctl/ctl
+# and read them back from /mnt/toolctl/agents/limits.
+#
+# agents: the most alive in one root's tree, made at any depth
+# children: the most alive under any one agent
+agents 16
+children 4

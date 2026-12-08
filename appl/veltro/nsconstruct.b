@@ -902,6 +902,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		# (meta/audit): its children cannot see the install's switch.
 		if(spawnworker)
 			toolallow = "meta" :: toolallow;
+		# The delegation tool's call has the agents this agent made, each
+		# one's client view at agents/<id>, mounted for the call by the
+		# tool server.
+		if(inlist("agent", caps.tools))
+			toolallow = "agents" :: toolallow;
 		for(tl2 := caps.tools; tl2 != nil; tl2 = tl tl2)
 			if(!inlist(hd tl2, toolallow))
 				toolallow = hd tl2 :: toolallow;

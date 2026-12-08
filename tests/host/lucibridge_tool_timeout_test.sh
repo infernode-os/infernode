@@ -11,7 +11,7 @@ ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
 SRC="$ROOT/appl/veltro/veltrosrv.b"
 fail() { echo "lucibridge_tool_timeout_test: FAIL ($1)" >&2; exit 1; }
 
-grep -q 'c := ref Call(tc.id, tc.name, tc.args, chan\[1\] of string, chan\[1\] of int);' "$SRC" ||
+grep -q 'c := ref Call(tc.id, tc.name, tc.args, chan\[1\] of string, chan\[1\] of int, nil);' "$SRC" ||
 	fail "tool result channels are not buffered one-shots"
 grep -q 'r := collect(c);' "$SRC" || fail "parallel batch does not collect through the bound"
 grep -q 'r := collect(launch(s, tc));' "$SRC" || fail "sequential batch does not go through the bound"

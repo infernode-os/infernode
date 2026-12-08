@@ -46,6 +46,54 @@ it, by the tree it serves, not by a check.
 Words written to `input` through the client view are another agent's;
 through the operator view, the user's. The server heads them so.
 
+## How an agent is made (stage 2)
+
+    parent's tool server (tools9p)            the agent's own name space
+      /tool/agents/new  <- "tools=.. paths=.."    /tool        its tools9p
+        checked as provision is (delegation)      /mnt/toolctl its control plane
+        id reserved under the limits              /mnt/veltro  its harness, operator view
+        a process with FORKNS:  ------------->    /mnt/agent   its harness, client view
+                                                  posted: #sagent.<tree>.<id>/fs  (client)
+                                                          #sagent.<tree>.<id>/ctl (operator)
+      a call of the agent tool: each child's
+      fs mounted at /tool/agents/<id> before
+      NODEVS (no confined process can attach #s<spec>)
+
+- **A name space of its own.** The agent's tool server is at `/tool`
+  and its harness at `/mnt/veltro`, in a process that forked its
+  parent's name space; nothing of it is in the parent's or the
+  presenter's. Names do not collide between agents or trees, and no
+  empty mount-point directory is left in the root.
+- **Posted, not mounted.** The parent's calls and the presenter reach
+  an agent through `#s`, which a process that has given up its devices
+  cannot attach: an agent's tools cannot open another's operator view.
+  The views pass through an export from the agent's process
+  (`EXPASYNC`), as post(1) serves a directory.
+- **The workspace is the root's.** An agent's tool server is given its
+  root's activity id: it works in the root's scratch, its writes are
+  staged in the root's overlays and promoted (or discarded) with the
+  root's, and its windows and approvals belong to the root's tab. Its
+  id is a name in the tree, not a key for state of its own; what is its
+  own (its sessions, its tool server, its mounts) goes with its process.
+- **Closing is killing the process tree.** Everything an agent is runs
+  in processes descended from its own, its agents' included, so
+  `killtree` ends the subtree; the tree's records of it are taken out
+  first. The posts go with their processes.
+- **A parent is told of a turn it did not wait for.** veltrosrv serves
+  `event` (both views): `<session> working|blocked|done|closed`, a read
+  waiting for the next. The agent's process follows its harness's and
+  passes each line to its parent's tool server, which posts it on
+  `/tool/event` as `agent <id> <session> <what>`. The agent tool's
+  `send` writes `notify <id>` to `agents/ctl` first and `ask` and `wait`
+  write `quiet <id>`: when a turn the parent did not wait for ends, a
+  parent that is itself an agent gets a harness note in its sessions
+  (its harness is `/mnt/veltro` in its name space by construction); a
+  root's presenter reads `/tool/event` (stage 4).
+- **The delegation tool is `agent`** (new, ask, send, wait, close,
+  list), a thin client of `/tool/agents`; only its calls have that
+  directory. Its tool directory is `/tool/agent`, so the agents'
+  directory is `agents`.
+
 ## Recursion and its limits
 
 Authority is bounded by construction: a child's budget is what it was
@@ -57,14 +105,20 @@ the user sets:
 - children alive under one parent.
 
 **No limit is hardcoded.** tools9p serves them as values: read
-`/mnt/toolctl/limits`, set with `limit <name> <n>` written to
-`/mnt/toolctl/ctl`, live (a change applies to the next agent made). The
-defaults are a starting point, to be measured. No depth counter: depth is
+`/mnt/toolctl/agents/limits` (an agent's delegation call reads its own
+at `/tool/agents/limits`), set with `limit <name> <n>` written to
+`/mnt/toolctl/ctl`, live (a change applies to the next agent made). A
+root reads its first values from `lib/veltro/limits`; with none set, no
+agent is made, and the refusal says how to set them. The values there
+(16 in a tree, 4 under one agent) are a starting point, to be measured. No depth counter: depth is
 who is given the delegation tool, and the total bounds the cost whatever
 the tree's shape.
 
 To do later: wm/settings gets a panel for these limits (and the other
-agent settings), as a client of the same files.
+agent settings), as a client of the same files. veltrosrv's call
+timeouts are still constants (150 s a call, ten minutes for a tool that
+waits on a model or an agent, `agent` among them); they become values of
+its `ctl` in stage 6.
 
 ## What the history says to guard against
 
@@ -97,7 +151,13 @@ agent settings), as a client of the same files.
 2. tools9p: provision makes an agent (veltrosrv, not lucibridge),
    allocates ids, binds children into the parent's calls at
    `/mnt/agent`, posts each agent for the presenter, the limits, closes
-   subtrees, tells a parent of a child's end in its tool view.
+   subtrees, tells a parent of a child's end in its tool view: done,
+   `tests/host/agent_tree_test.sh` (46 checks, three runs in a row).
+   Found on the way: the harness kept a timer process per tool call and
+   per model read for its whole timeout after the answer (150 s or ten
+   minutes), which an agent waiting on children multiplies; a timer now
+   ends within a second of its answer (the session cannot kill it: it
+   runs where `/prog` is not).
 3. One delegation tool; `subagent.b` and the side files go.
 4. lucibridge as presenter: one approver, promote as an operator write.
 5. Remote: export, mount, grant; nsaudit's rule for agent grants.

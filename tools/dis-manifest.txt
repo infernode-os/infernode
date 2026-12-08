@@ -1056,6 +1056,7 @@ dis/veltro/sources/sms.dis
 dis/veltro/speech9p.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
+dis/veltro/tools/agent.dis
 dis/veltro/tools/browse.dis
 dis/veltro/tools/charon.dis
 dis/veltro/tools/contacts.dis

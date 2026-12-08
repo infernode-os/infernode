@@ -100,6 +100,86 @@ shows the agent's world as a tool call sees it.
 It is read-only (a create, remove, wstat, write or open for writing is
 refused), and it goes when the file is closed; a new mount shows changes
 made since.
+.SS Agents
+An agent (veltro's
+.B agent
+tool, docs/AGENT-TREE.md) is a tool server and a harness
+.RI ( veltrosrv (4))
+started by this one in a name space of their own, with part of what this
+server holds: a tools9p narrowed to the tools and paths it was given
+(its
+.B -b
+those tools, so it can give no more than it has) and its harness at
+.B /mnt/veltro
+and
+.B /mnt/agent
+there.  It works in this server's activity: its workspace, overlays and
+approvals are the root's.  Nothing of it is in its starter's name space;
+its two views are posted as
+.BI #sagent. tree . id /fs
+(the client view) and
+.BI #sagent. tree . id /ctl
+(the operator view), which a process that has given up its devices
+cannot open.  The directory
+.B agents
+holds them:
+.TP
+.B agents/new
+write
+.RB [ tools=Itool,...P ]
+.RB [ paths=Ipath[:ro],...P ]
+to make one, then read its id on the same descriptor.  What is given is
+checked as a subagent's is: tools this server holds and its delegation
+budget allows, paths it holds, never wider.  The write is answered when
+the agent is up, or with why it is not.
+.TP
+.B agents/ctl
+read: each agent this server made, one a line,
+.IR "id state spec" ,
+the state
+.B starting
+or
+.BR ready .
+Write
+.BI close " id"
+to end it and every agent below it,
+.BI notify " id"
+to have this server's harness told, in its sessions'
+.BR note ,
+when that agent's turn has ended, and
+.BI quiet " id"
+for not.
+.TP
+.B agents/limits
+read: the limits, one a line,
+.I "name value"
+or
+.IB name " unset" R:
+.B agents
+(alive in the whole tree, this server's and all below it) and
+.B children
+(alive of one agent).  They are read from
+.B /lib/veltro/limits
+at start and set while it runs by
+.BI "limit " "name n"
+written to
+.BR ctl ;
+with a limit unset no agent is made.
+.TP
+.BI agents/ id
+the agent's client view
+.RI ( veltrosrv (4)),
+in a call of the
+.B agent
+tool only: mounted there before the call gives up its devices.
+.PP
+A tool call's
+.B /tool
+has no
+.B agents
+unless the call is the
+.B agent
+tool's.
 .PP
 A call runs in a process with a name space, an environment and
 descriptors of its own: its input is
@@ -178,12 +258,18 @@ Add an ordinary filesystem capability. Repeat as needed.
 	nsaudit -m /tool
 	echo bindpath /usr/inferno ro > /mnt/toolctl/ctl
 	mount -A /mnt/toolctl/view /n/agent; ls /n/agent/usr
+	echo limit children 2 > /mnt/toolctl/ctl; cat /mnt/toolctl/agents/limits
 .fi
 .SH FILES
 .TP
 .B /tmp/veltro/.ns/manifest
 Effective restricted namespace manifest, sealed into the audit chain when
-auditing is enabled.
+auditing is enabled; an agent's is
+.BI manifest.agent. tree . idR.
+.TP
+.B /lib/veltro/limits
+The agent limits at start.
 .SH SEE ALSO
+.IR veltrosrv (4),
 .IR nsaudit (1),
 .IR namespace (6)

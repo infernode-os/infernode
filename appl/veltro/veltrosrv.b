@@ -139,7 +139,7 @@ provrequired := 0;
 
 # ---- Sessions ----
 
-Qroot, Qnew, Qsessdir, Qctl, Qinput, Qtext, Qlog, Qstatus, Qapprove, Qcontext, Qnote: con iota;
+Qroot, Qnew, Qsessdir, Qctl, Qinput, Qtext, Qlog, Qstatus, Qapprove, Qcontext, Qnote, Qevent: con iota;
 
 # Two views of one tree, by the name attached to.  The client view (aname
 # "") is what one agent is given of another: new, and each session's
@@ -465,10 +465,37 @@ llmreadworker(fd: ref Sys->FD, ch: chan of string)
 	ch <-= result;
 }
 
-timer(ch: chan of int, ms: int)
+# A timeout's timer, which ends within a second of what it timed
+# answering (stoptimer): a harness keeps no sleeper per call made.  It
+# cannot be killed: the session runs where /prog is not.
+Timer: adt {
+	stopped: int;
+};
+
+timer(ch: chan of int, ms: int, t: ref Timer)
 {
-	sys->sleep(ms);
-	ch <-= 1;
+	while(ms > 0 && !t.stopped) {
+		n := 1000;
+		if(n > ms)
+			n = ms;
+		sys->sleep(n);
+		ms -= n;
+	}
+	if(!t.stopped)
+		ch <-= 1;
+}
+
+starttimer(ch: chan of int, ms: int): ref Timer
+{
+	t := ref Timer(0);
+	spawn timer(ch, ms, t);
+	return t;
+}
+
+stoptimer(t: ref Timer)
+{
+	if(t != nil)
+		t.stopped = 1;
 }
 
 # Read the complete response from the ask fd at offset 0.  Blocks until
@@ -479,9 +506,10 @@ readllmfd(s: ref Session): string
 	resultch := chan[1] of string;
 	spawn llmreadworker(s.llmfd, resultch);
 	timeoutch := chan[1] of int;
-	spawn timer(timeoutch, LLM_READ_TIMEOUT);
+	tp := starttimer(timeoutch, LLM_READ_TIMEOUT);
 	alt {
 	result := <-resultch =>
+		stoptimer(tp);
 		return result;
 	<-timeoutch =>
 		log(s, sys->sprint("LLM read timed out after %d seconds", LLM_READ_TIMEOUT / 1000));
@@ -1053,13 +1081,14 @@ Call: adt {
 	id, name, args: string;
 	resultch: chan of string;
 	timeoutch: chan of int;
+	timer: ref Timer;
 };
 
 launch(s: ref Session, tc: ref Tcall): ref Call
 {
-	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int);
+	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int, nil);
 	spawn calltoolworker(s, tc.name, tc.cargs, c.resultch);
-	spawn timer(c.timeoutch, tooltimeout(tc.name));
+	c.timer = starttimer(c.timeoutch, tooltimeout(tc.name));
 	return c;
 }
 
@@ -1067,6 +1096,7 @@ collect(c: ref Call): string
 {
 	alt {
 	result := <-c.resultch =>
+		stoptimer(c.timer);
 		return result;
 	<-c.timeoutch =>
 		# Not stopped: the harness cannot stop a tool, only stop waiting.
@@ -1084,7 +1114,7 @@ collect(c: ref Call): string
 tooltimeout(name: string): int
 {
 	case str->tolower(name) {
-	"limbo" or "spawn" or "wiki" =>
+	"limbo" or "spawn" or "wiki" or "agent" =>
 		return LLM_READ_TIMEOUT;
 	}
 	return TOOL_TIMEOUT;
@@ -2112,6 +2142,101 @@ unpark(l: list of (int, ref Tmsg.Read), fid, tag: int): list of (int, ref Tmsg.R
 	return out;
 }
 
+# ---- event ----
+#
+# A line for each change a watcher of the agent waits for: <id> working
+# (a turn begins), <id> blocked (a call waits on approve), <id> done (the
+# turn has ended), <id> closed.  Each open of event has its own queue,
+# from its open on; a read with nothing queued waits.
+Evq: adt {
+	fid:	int;
+	q:	list of string;		# newest first
+	n:	int;
+	rd:	ref Tmsg.Read;
+};
+evfids: list of ref Evq;
+MAXEVQ: con 1024;
+
+tell(s: ref Session, what: string)
+{
+	line := sys->sprint("%d %s\n", s.id, what);
+	for(l := evfids; l != nil; l = tl l) {
+		e := hd l;
+		if(e.n >= MAXEVQ)
+			continue;	# a watcher that does not read misses the rest
+		e.q = line :: e.q;
+		e.n++;
+		evanswer(e);
+	}
+}
+
+evanswer(e: ref Evq)
+{
+	if(e.rd == nil || e.q == nil)
+		return;
+	# as many whole lines as fit, oldest first
+	old: list of string;
+	for(l := e.q; l != nil; l = tl l)
+		old = hd l :: old;
+	out := "";
+	k := 0;
+	for(; old != nil; old = tl old) {
+		if(len array of byte (out + hd old) > e.rd.count)
+			break;
+		out += hd old;
+		k++;
+	}
+	m := e.rd;
+	e.rd = nil;
+	if(k == 0) {
+		srv.reply(ref Rmsg.Error(m.tag, "read too short for an event"));
+		return;
+	}
+	rest: list of string;
+	for(; old != nil; old = tl old)
+		rest = hd old :: rest;
+	e.q = rest;
+	e.n -= k;
+	srv.reply(ref Rmsg.Read(m.tag, array of byte out));
+}
+
+evread(m: ref Tmsg.Read)
+{
+	for(l := evfids; l != nil; l = tl l)
+		if((hd l).fid == m.fid)
+			break;
+	e: ref Evq;
+	if(l == nil) {
+		e = ref Evq(m.fid, nil, 0, nil);
+		evfids = e :: evfids;
+	} else
+		e = hd l;
+	if(e.rd != nil) {
+		srv.reply(ref Rmsg.Error(m.tag, "a read of event already waits"));
+		return;
+	}
+	e.rd = m;
+	evanswer(e);
+}
+
+evunpark(fid, tag: int)
+{
+	for(l := evfids; l != nil; l = tl l) {
+		e := hd l;
+		if(e.rd != nil && (e.fid == fid || e.rd.tag == tag))
+			e.rd = nil;
+	}
+}
+
+evdrop(fid: int): list of ref Evq
+{
+	out: list of ref Evq;
+	for(l := evfids; l != nil; l = tl l)
+		if((hd l).fid != fid)
+			out = hd l :: out;
+	return out;
+}
+
 unparkall(fid, tag: int)
 {
 	for(l := sessions; l != nil; l = tl l) {
@@ -2142,6 +2267,8 @@ stopturn(s: ref Session)
 closesession(s: ref Session)
 {
 	llmstop(s);
+	if(!s.closed)
+		tell(s, "closed");
 	s.closed = 1;
 	s.holder = -1;
 	vers++;
@@ -2313,6 +2440,7 @@ dirgen(path: big): (ref Sys->Dir, string)
 	case ft {
 	Qroot =>	return (dir(".", Sys->DMDIR|8r555, path), nil);
 	Qnew =>		return (dir("new", 8r444, path), nil);
+	Qevent =>	return (dir("event", 8r444, path), nil);
 	}
 	s := findsession(sid);
 	if(s == nil)
@@ -2428,6 +2556,7 @@ beginturn(s: ref Session, q: list of (int, string))
 	s.running = 1;
 	s.cancel = 0;
 	s.status = "working";
+	tell(s, "working");
 	spawn turn(s, joinframed(q));
 }
 
@@ -2482,6 +2611,7 @@ navigator(navops: chan of ref Navop)
 				case n.name {
 				".." =>		;
 				"new" =>	n.path = MKPATH(0, Qnew) | view;
+				"event" =>	n.path = MKPATH(0, Qevent) | view;
 				* =>
 					(id, r) := str->toint(n.name, 10);
 					if(r != "" || findsession(id) == nil) {
@@ -2533,7 +2663,11 @@ navigator(navops: chan of ref Navop)
 					n.reply <-= dirgen(MKPATH(0, Qnew) | view);
 					sent++;
 				}
-				i = 1;
+				if(n.offset <= 1 && sent < n.count) {
+					n.reply <-= dirgen(MKPATH(0, Qevent) | view);
+					sent++;
+				}
+				i = 2;
 				for(; live != nil && sent < n.count; live = tl live) {
 					if(i >= n.offset) {
 						n.reply <-= dirgen(MKPATH((hd live).id, Qsessdir) | view);
@@ -2665,6 +2799,7 @@ Serve:
 			}
 			s.approval = e.a;
 			s.status = "blocked";
+			tell(s, "blocked");
 			wake(s, Qapprove);
 		Take =>
 			e.reply <-= inorder(s.queued);
@@ -2674,6 +2809,7 @@ Serve:
 			s.busy = 0;
 			s.running = 0;
 			s.status = "idle";
+			tell(s, "done");
 			# Its client went while it ran: nothing more is started.
 			if(s.orphan) {
 				s.queued = nil;
@@ -2729,6 +2865,7 @@ Serve:
 			srv.reply(ref Rmsg.Attach(m.tag, Qid(root, vers, Sys->QTDIR)));
 		Flush =>
 			unparkall(-1, m.oldtag);
+			evunpark(-1, m.oldtag);
 			srv.reply(ref Rmsg.Flush(m.tag));
 		Open =>
 			c := srv.getfid(m.fid);
@@ -2743,6 +2880,8 @@ Serve:
 			}
 			qid := Qid(c.path, 0, c.qtype);
 			c.open(mode, qid);
+			if(FTYPE(c.path) == Qevent)
+				evfids = ref Evq(m.fid, nil, 0, nil) :: evfids;
 			srv.reply(ref Rmsg.Open(m.tag, qid, srv.iounit()));
 		Read =>
 			(c, err) := srv.canread(m);
@@ -2756,6 +2895,10 @@ Serve:
 			}
 			ft := FTYPE(c.path);
 			sid := SESSID(c.path);
+			if(ft == Qevent) {
+				evread(m);
+				break;
+			}
 			if(ft == Qnew) {
 				if(m.offset > big 0) {
 					srv.reply(styxservers->readbytes(m, nil));
@@ -2969,6 +3112,8 @@ Serve:
 			}
 		Clunk =>
 			unparkall(m.fid, -1);
+			evunpark(m.fid, -1);
+			evfids = evdrop(m.fid);
 			refused = remove(refused, string m.fid);
 			cf := srv.getfid(m.fid);
 			# The descriptor a session is held by, closed: its client has

@@ -25,6 +25,14 @@ python3 -c "import aiohttp" 2>/dev/null || { echo "SKIP: aiohttp not available";
 LIVE="${LIVE:-}"
 GPORT=21545
 RPORT=21546
+# Another run on these ports would answer for this one's gate (a gate
+# that cannot bind dies, and the emulator reaches the other's).
+for p in $GPORT $RPORT; do
+	if python3 -c "import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', $p))" 2>/dev/null; then :; else
+		echo "gate_lucifer_test: port $p is in use (another run?)" >&2
+		exit 1
+	fi
+done
 WORK="$(mktemp -d)"
 GATE_PID=
 RELAY_PID=

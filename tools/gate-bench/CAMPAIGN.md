@@ -74,7 +74,7 @@ X = codex-gate).
 | T4.1 | boot with the LLM backend set to the gate as a user sets it (`/lib/ndb/llm`) | llmsrv started against the gate; the greeting answers | pass, gate_lucifer_test (mock and LIVE=claude) | pass, gate_lucifer_test LIVE=codex |
 | T4.2 | a chat of several turns in activity 0 | each reply shown once, in order; the gate continues one session | pass, gate_lucifer_test | pass, gate_lucifer_test LIVE=codex |
 | T4.3 | a turn using tools (read a file in a granted folder) | the tool runs; the reply uses its result | pass, gate_lucifer_test (`list /`) | pass, gate_lucifer_test LIVE=codex |
-| T4.4 | delegation: activity 0 makes a task agent; the task reports back | the task's tools run; the report reaches activity 0; both continue | not covered: agent_delegation_test covers delegation against a scripted model | not covered |
+| T4.4 | delegation: activity 0 makes a task agent; the task reports back | the task's tools run; the report reaches activity 0; both continue | pass, gate_lucifer_test (mock and LIVE=claude): the task agent offered fewer tools, its `list` run, its end answered in activity 0 | pass, gate_lucifer_test LIVE=codex: the same |
 | T4.5 | two activities talking at once | each right; none crossed | pass, gate_lucifer_test: a second activity with its own agent | pass, gate_lucifer_test LIVE=codex |
 | T4.6 | stop mid-turn from the UI | the turn stops; the next message is answered | pass, gate_lucifer_test: `/stop`, gate busy 0 after | pass, gate_lucifer_test LIVE=codex |
 | T4.7 | screenshot of the chat | the conversation is drawn | pass, gate_lucifer_test: scap, decoded | pass, gate_lucifer_test LIVE=codex |

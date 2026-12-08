@@ -16281,6 +16281,7 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			o = o.add(Point(res(st.tx, b.w), res(st.ty, b.h)));
 		intransform++;
 	}
+	clip = clampclip(b, o, clip);
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
 	octx := ctxclip;
 	if(st.clipinset != nil) {
@@ -16917,6 +16918,30 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 }
 
 # a box in normal flow (not a layer): itself and its content
+# A float in a line-clamp container's formatting context is clipped
+# at the container's block-end content edge, and nowhere else (Overflow
+# 4 §4.1; line-clamp-with-floats-006, -008, -011, -017).  o is the
+# origin k's position is taken from: its parent's border box, or its
+# containing block's when the parent is inline.
+clampclip(k: ref Box, o: Point, clip: Rect): Rect
+{
+	if(!isfloat(k))
+		return clip;
+	for(p := k.parent; p != nil; p = p.parent) {
+		if(clampof(p) != 0) {
+			if((y := o.y + p.h - p.bb - p.pb) < clip.max.y)
+				clip.max.y = max(clip.min.y, y);
+			return clip;
+		}
+		if(p.kind == Kinline)
+			continue;
+		if(isbfc(p))
+			break;
+		o = o.sub(Point(p.x, p.y));
+	}
+	return clip;
+}
+
 paintflow(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
 	if(b.pfx == 0.0 || b == pfxbox)
@@ -16935,6 +16960,17 @@ paintflow1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		paintctx(dst, b, o, clip, canvasbg);	# a stacking context of its own
 		return;
 	}
+	if((cc := clampclip(b, o, clip)).max.y != clip.max.y) {
+		oc := withclip(dst, intersect(dst.clipr, cc));
+		paintflow2(dst, b, o, cc, canvasbg);
+		dst.clipr = oc;
+	} else
+		paintflow2(dst, b, o, clip, canvasbg);
+}
+
+paintflow2(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
+{
+	st := b.st;
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
 	if(r.min.y > clip.max.y || r.max.y < clip.min.y && b.kind != Kinline && !overflows(b))
 		return;

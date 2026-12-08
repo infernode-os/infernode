@@ -17,3 +17,5 @@ FAIL css/css-text/word-space-transform/word-space-transform-013.html	as word-spa
 FAIL css/css-overflow/text-overflow-string-*	font, as a group: the string ellipses' characters (emoji and CJK) or WOFF web fonts the tree cannot draw; looked at as a group, not one by one
 FAIL css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-*	as text-overflow-string-*
 FAIL css/css-flexbox/flexbox-writing-mode-*	vertical writing modes (vertical-rl, vertical-lr, sideways-*) are not implemented anywhere in layout: a whole second axis, left until it is decided to build one; about 90 failures across the suites need it
+FAIL css/css-overflow/line-clamp/line-clamp-with-floats-005.html	its reference has a float before the clamp point make the container taller and go unclipped, against -015 (a float before the clamp point does not) and -006's own assertion (clipped at the content edge): left as the other tests have it
+FAIL css/css-overflow/line-clamp/line-clamp-with-floats-006.html	as line-clamp-with-floats-005

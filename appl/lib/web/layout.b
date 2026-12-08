@@ -2329,6 +2329,7 @@ res(v: Len, basis: int): int
 edges(b: ref Box, cbw: int)
 {
 	st := b.st;
+	b.clip = 0;
 	b.bt = st.bt;
 	b.br = st.br;
 	b.bb = st.bb;
@@ -2922,7 +2923,11 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	ef := tf;	# where the content's true bottom is below its rounded height
 	if(haslines(b)) {
 		inlinestart = tf;
+		(sacb, sach) := (autoclampbox, autoclamph);
+		if(b.st.clamp < 0)
+			(autoclampbox, autoclamph) = (b, autoclampavail(b, sh, cbh));
 		contenth = layinline(l, b, cw, ch, fc, ox, oy);
+		(autoclampbox, autoclamph) = (sacb, sach);
 		inlinestart = 0.0;
 		ef = inlineend;
 		if(len b.lines > 0)
@@ -3166,7 +3171,13 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		if(contenth > 0)
 			empty = 0;
 	}
-	if((ncl := clampof(b)) > 0 && len b.lines == 0 && clampcount(b) > ncl) {
+	if((ncl := clampof(b)) < 0 && len b.lines == 0) {
+		# line-clamp: auto, as many lines as fit
+		ncl = 0;
+		if((avail := autoclampavail(b, sh, cbh)) >= 0)
+			ncl = clampfit(b, b.bt + b.pt + avail, 0);
+	}
+	if(ncl > 0 && len b.lines == 0 && clampcount(b) > ncl) {
 		# line-clamp over the lines of the blocks within it, in order
 		(nil, cy) := clampkids(b, ncl, b.st.wbox & Style->WBclamp);
 		if(cy >= 0)
@@ -7670,9 +7681,9 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		nhid := 0;
 		for(i = c.c; i < c.c + c.cs; i++)
 			nhid += t.colhid[i];
+		edges(k, cw);
 		if(nhid > 0)
 			k.clip = 1;
-		edges(k, cw);
 		fw := w;	# the width the content is laid out at: with the collapsed columns
 		lead := 0;	# of which before the first column still showing
 		if(nhid == c.cs) {
@@ -11594,22 +11605,70 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	inlineend = f.frac;
 	if(len a > 0 && !b.st.dirrtl) {
 		n := clampof(b);
-		if(n > 0 && len a > n) {
+		if(n < 0)
+			n = autoclamp(b, a);
+		if(n == 0 && len a > 0 && b == autoclampbox) {
+			b.lines = nil;	# not a line fits (line-clamp-auto-011)
+			return 0;
+		}
+		clamped := n > 0 && len a > n;
+		# text-overflow on the lines line-clamp does not end
+		# (line-clamp-with-text-overflow-string-003)
+		eb := ellipsisbox(b);
+		if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
+			for(i = 0; i < len a && !(clamped && i >= n-1); i++)
+				ellipsize(b, a[i], b.bl + b.pl + cw, 0);
+		if(clamped) {
 			# line-clamp: the content ends with the nth line, which
 			# ends with an ellipsis (Overflow 4 §4); -webkit-line-clamp
 			# leaves the lines after it to overflow, the property
 			# discards them
 			ellipsize(b, a[n-1], b.bl + b.pl + cw, 1);
-			if(b.st.wbox & Style->WBclamp)
+			if(b.st.wbox & Style->WBclamp) {
 				b.lines = a[0:n];
+				clampfloats(b, a[n-1].y + a[n-1].h);
+			}
 			return a[n-1].y + a[n-1].h - b.bt - b.pt;
 		}
-		eb := ellipsisbox(b);
-		if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
-			for(i = 0; i < len a; i++)
-				ellipsize(b, a[i], b.bl + b.pl + cw, 0);
 	}
 	return f.y - b.bt - b.pt;
+}
+
+# line-clamp: auto's box and the content height its lines have,
+# set while its lines are laid out
+autoclampbox: ref Box;
+autoclamph := -1;
+
+# how many of b's lines line-clamp: auto keeps: those that end within
+# its height or max-height (Overflow 4 §4.1); -1 for all when neither
+# is definite
+autoclamp(b: ref Box, a: array of ref Line): int
+{
+	if(b != autoclampbox || autoclamph < 0)
+		return -1;
+	n := 0;
+	while(n < len a && a[n].y + a[n].h - b.bt - b.pt <= autoclamph)
+		n++;
+	if(n == len a)
+		return -1;
+	return n;
+}
+
+# the content height line-clamp: auto clamps b's lines to, -1 for none
+autoclampavail(b: ref Box, sh, cbh: int): int
+{
+	h := sh;
+	if(b.st.maxheight.kind != Style->Lnone) {
+		mx := spech(b, b.st.maxheight, cbh);
+		if(mx >= 0 && (h < 0 || mx < h))
+			h = mx;
+	}
+	if(h < 0)
+		return -1;
+	h -= vextra(b);
+	if(h < 0)
+		h = 0;
+	return h;
 }
 
 # the lines line-clamp keeps, 0 for all: the property's, or the legacy
@@ -11623,7 +11682,7 @@ clampof(b: ref Box): int
 	if(istag(b, Dom->Ttextarea) || istag(b, Dom->Tinput) || istag(b, Dom->Tselect) ||
 	   istag(b, Dom->Tbutton) || istag(b, Dom->Tfieldset))
 		return 0;
-	if(st.clamp > 0 && (st.wbox & Style->WBclamp || (st.wbox & (Style->WBbox|Style->WBvert)) == (Style->WBbox|Style->WBvert)))
+	if(st.clamp != 0 && (st.wbox & Style->WBclamp || (st.wbox & (Style->WBbox|Style->WBvert)) == (Style->WBbox|Style->WBvert)))
 		return st.clamp;
 	return 0;
 }
@@ -11722,6 +11781,30 @@ clampcount(b: ref Box): int
 	return n;
 }
 
+# how many lines of b's formatting context end above lim, from b's
+# top, with what closes the boxes they are in after them (close): the
+# padding, border and margin of each (line-clamp-auto-021, -027)
+clampfit(b: ref Box, lim, close: int): int
+{
+	if(len b.lines > 0) {
+		n := 0;
+		while(n < len b.lines && b.lines[n].y + b.lines[n].h + close <= lim)
+			n++;
+		return n;
+	}
+	n := 0;
+	for(i := 0; i < len b.kids; i++) {
+		c := b.kids[i];
+		if(!clampable(c))
+			continue;
+		k := clampfit(c, lim - c.y, close + c.pb + c.bb + c.mb);
+		n += k;
+		if(k < clampcount(c))
+			break;
+	}
+	return n;
+}
+
 # the nth line of b's formatting context ended with an ellipsis, and
 # where b's content ends with it, from b's top; -1 if there are fewer,
 # with how many are still to come.  The property (not the -webkit- one)
@@ -11749,12 +11832,39 @@ clampkids(b: ref Box, n: int, discard: int): (int, int)
 		if(y >= 0) {
 			if(discard) {
 				c.h = y + c.pb + c.bb;
-				return (0, c.y + c.h);
+				# what follows in flow is not shown (line-clamp-with-abspos-004)
+				for(j := i+1; j < len b.kids; j++)
+					if(!isabs(b.kids[j]))
+						clamphide(b.kids[j]);
+				return (0, c.y + c.h + c.mb);
 			}
 			return (0, c.y + y);
 		}
 	}
 	return (n, -1);
+}
+
+# the floats in b's inline content placed below y, after line-clamp's
+# last line, are not shown (line-clamp-with-floats-003)
+clampfloats(b: ref Box, y: int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.st.float != Style->Fnone && !isabs(k)) {
+			if(k.y >= y)
+				clamphide(k);
+		} else if(k.kind == Kinline)
+			clampfloats(k, y);
+	}
+}
+
+# k is after line-clamp's last line: nothing of it is drawn, as a
+# collapsed column's cell is not
+clamphide(k: ref Box)
+{
+	k.clip = 1;
+	k.w = k.h = 0;
+	k.bl = k.br = k.bt = k.bb = 0;
 }
 
 # a line that overflows its block's content edge at right, or one that

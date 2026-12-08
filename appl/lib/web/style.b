@@ -6666,7 +6666,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 	"line-clamp" or "-webkit-line-clamp" =>
 		n := 0;
-		if(id != "none") {
+		if(id == "auto") {
+			if(nm != "line-clamp")
+				return 0;
+			n = -1;	# as many as fit (Overflow 4 §4.1)
+		} else if(id != "none") {
 			(ok, r) := number(v, ctx);
 			if(!ok || r < 1.0 || r != real int r)
 				return 0;

@@ -11,6 +11,7 @@ FAIL css/CSS2/floats/floats-placement-vertical-003.xht	the test wants a float me
 FAIL css/CSS2/floats/floats-wrap-bfc-with-margin-007.tentative.html	tentative; a BFC root beside a float needs its start margin and border box to fit: this one wants something else of a negative margin; unexamined
 FAIL css/CSS2/positioning/position-relative-035.xht	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)
 FAIL css/css-backgrounds/animations/background-color-animation-in-body.html	was a blank pass; needs animations
+FAIL css/css-flexbox/balance/balance-percentage-size-002.html	flex-line-count is not implemented (flex-wrap: balance is wrap): three 60px items and two 20px gaps fit the 220px line exactly, so they stay on one line; it passed while an item's base size came out a fraction over 60
 FAIL css/css-flexbox/flexbox-justify-content-horiz-003.xhtml	items wider than the container: the free space shared in fractions rounds differently from the reference's integer margins (80 pixels)
 FAIL css/css-flexbox/flexbox-justify-content-horiz-004.xhtml	as -003 (128 pixels)
 FAIL css/css-fonts/downloadable-font-in-iframe-print.html	unexamined

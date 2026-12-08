@@ -8080,7 +8080,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		else
 			st.safe &= ~bit;
 		# bit << 4: its start or end is the writing mode's, not the
-		# flex line's (start, not flex-start: Align 3 ง4.2), which a
+		# flex line's (start, not flex-start: Align 3 ยง4.2), which a
 		# reversed flex direction does not swap
 		if(sawwm)
 			st.safe |= bit << 4;

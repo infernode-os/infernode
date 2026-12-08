@@ -439,8 +439,8 @@ build(d: ref Doc, c: ref Computed): ref Box
 }
 
 # fcb: an ancestor is the containing block of fixed boxes (a transform,
-# a filter, layout or paint containment: CSS Transforms 1 ง2, Filter
-# Effects 1 ง2, Containment 2 ง3), so a fixed box under it is an
+# a filter, layout or paint containment: CSS Transforms 1 ยง2, Filter
+# Effects 1 ยง2, Containment 2 ยง3), so a fixed box under it is an
 # absolutely positioned one, against that ancestor
 setparents(b: ref Box, fcb: int)
 {
@@ -878,7 +878,7 @@ hangable(st: ref St): int
 
 # glue at the end of a word (the figure space, the narrow no-break
 # space): not a break opportunity, but at a line's end it hangs as
-# the other space separators do (Text 3 ง4.1.3;
+# the other space separators do (Text 3 ยง4.1.3;
 # trailing-other-space-separators-001)
 isglue(c: int): int
 {
@@ -3466,6 +3466,18 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		if(basis.kind != Style->Lauto && basis.kind != Style->Lcontent)
 			base = mainsize(k, basis, row, maindef);
 		contenth := -1;	# a column item's content height, once known
+		# a row item with an aspect ratio and a definite height, its
+		# own or the line's it stretches to, has its content size
+		# through the ratio (ยง9.2.3 B, ยง9.8 1; flex-aspect-ratio-009)
+		rath := -1;
+		if(row && ks.aspect > 0.0 && k.kind != Kreplaced) {
+			if((sh := spech(k, ks.height, ch)) >= 0)
+				rath = clamph(k, sh, ch);
+			else if(ch >= 0 && !wrap && flexstretched(k, st))
+				rath = clamph(k, ch - k.mt - k.mb, ch);
+		}
+		if(base < 0 && rath >= 0)
+			base = transferred(k, rath);
 		if(base < 0) {
 			# content size
 			if(row) {
@@ -3501,6 +3513,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					(mn, nil) := intrinsic1(k);
 					nowidth = nil;
 					minm = mn - mgs(k);
+					if(rath >= 0)
+						minm = transferred(k, rath);	# its min-content size through the ratio
 					# no larger than a definite specified size
 					if((sw := specw(k, ks.width, mainavail)) >= 0 && sw < minm)
 						minm = sw;

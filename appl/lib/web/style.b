@@ -4584,6 +4584,13 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 	}
 	if(d != nil && isroot(d, n) && st.display == Dcontents)
 		st.display = Dblock;
+	# aspect-ratio does not apply to the boxes inside a table (Sizing 4
+	# §5.1; aspect-ratio/table-element-001)
+	case st.display {
+	Dtablerowgroup or Dtableheadergroup or Dtablefootergroup or Dtablerow or
+	Dtablecell or Dtablecolumngroup or Dtablecolumn =>
+		st.aspect = 0.0;
+	}
 	# a table takes none of the -webkit- alignments, which go back to
 	# start (as Blink's style adjuster has it): <center> places its
 	# table, but not the table's text (Hacker News's titles, centred)

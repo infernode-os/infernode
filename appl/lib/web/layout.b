@@ -8921,6 +8921,8 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		sh = clamph(b, sh, cbh);
 	else if((tmh := spech(b, b.st.minheight, cbh)) > 0 && b != imposed && b != asauto)
 		sh = tmh;	# an auto height's min-height grows them too (min-height-applies-to-013)
+	else if(b.st.height.kind == Style->Lauto && b != imposed && b != asauto && (rh := ratioh(b, b.w)) >= 0)
+		sh = clamph(b, rh, cbh);	# its height from its width through its ratio, as a minimum for its rows (aspect-ratio/table-element-001)
 	if(sh >= 0 && b == imposed) {
 		# a flex container's size is the wrapper's, its captions
 		# with it (table-as-item-stretch-cross-size)
@@ -10024,8 +10026,11 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		# (CSS 2.2 §10.3.2; replaced-elements-height-20)
 		if(w < 0 && h >= 0 && ratio > 0.0)
 			w = ir(real h * ratio);
-		if(h < 0 && w >= 0 && ratio > 0.0)
+		if(h < 0 && w >= 0 && ratio > 0.0) {
 			h = ir(real w / ratio);
+			if(bbratio(b, ratio, iw, ih))
+				h = ir(real (w + hextra(b)) / ratio) - vextra(b);
+		}
 		if(w < 0 && iw > 0)
 			w = iw;
 		if(h < 0 && ih > 0)
@@ -10046,7 +10051,9 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 				w = 300;
 		}
 		if(h < 0) {
-			if(ratio > 0.0)
+			if(ratio > 0.0 && bbratio(b, ratio, iw, ih))
+				h = ir(real (w + hextra(b)) / ratio) - vextra(b);
+			else if(ratio > 0.0)
 				h = ir(real w / ratio);
 			else
 				h = 150;
@@ -10055,12 +10062,16 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		w = iw;
 		h = ih;
 	} else if(w < 0) {
-		if(ratio > 0.0)
+		if(ratio > 0.0 && bbratio(b, ratio, iw, ih))
+			w = ir(real (h + vextra(b)) * ratio) - hextra(b);
+		else if(ratio > 0.0)
 			w = ir(real h * ratio);
 		else
 			w = iw;
 	} else if(h < 0) {
-		if(ratio > 0.0)
+		if(ratio > 0.0 && bbratio(b, ratio, iw, ih))
+			h = ir(real (w + hextra(b)) / ratio) - vextra(b);
+		else if(ratio > 0.0)
 			h = ir(real w / ratio);
 		else
 			h = ih;
@@ -10548,6 +10559,17 @@ textfield(d: ref Doc, n: int): int
 }
 
 # the ratio a replaced box keeps: aspect-ratio, else its content's
+# whether a replaced box's ratio is aspect-ratio's own, of its border
+# box (box-sizing: border-box without auto taking a natural ratio:
+# Sizing 4 §5.1; aspect-ratio/replaced-element-031)
+bbratio(b: ref Box, ratio: real, iw, ih: int): int
+{
+	st := b.st;
+	if(!st.borderbox || st.aspect <= 0.0 || ratio != st.aspect)
+		return 0;
+	return !(st.aspectauto && (b.svg && b.iratio > 0.0 || !b.svg && iw > 0 && ih > 0 && hasratio(b)));
+}
+
 aspect(b: ref Box, iw, ih: int): real
 {
 	ratio := b.st.aspect;
@@ -10808,12 +10830,12 @@ intrinsic1(b: ref Box): (int, int)
 			return (ex, w + ex);	# compressible: a percentage width's min-content contribution is zero (Sizing 3 §5.2.2), so an img { width: 100% } does not hold a grid column at its natural width (bbc.com/news); not when measured for a flex item's automatic minimum, its content size (flex-aspect-ratio-img-row-017)
 		return (w + ex, w + ex);
 	}
-	if(st.aspect > 0.0 && st.height.kind == Style->Lpx && st.height.pct == 0.0 && b != noratio) {
-		# transferred from its height (Sizing 4 §5.2.1); a scroll
-		# container's min-content contribution is nothing (its automatic minimum)
-		h := ir(st.height.px);
-		if(!st.borderbox)
-			h += vextra(b);
+	if(st.aspect > 0.0 && st.height.kind == Style->Lpx && (st.height.pct == 0.0 || pcth >= 0) && b != noratio) {
+		# transferred from its height (Sizing 4 §5.2.1), a percentage
+		# one when its containing block's is definite (intrinsic-size-006);
+		# a scroll container's min-content contribution is nothing (its
+		# automatic minimum)
+		h := spech(b, st.height, pcth);
 		h = clamph(b, h, pcth);	# as used, within min-height and max-height
 		w := transferred(b, h) + mgs(b);
 		if(isscroller(b))

@@ -1040,7 +1040,29 @@ linkstext(a: array of ref Link): string
 {
 	r := "";
 	for(i := 0; i < len a; i++)
-		r += sys->sprint("%d %s %s\n", i+1, a[i].url, a[i].text);
+		r += sys->sprint("%d %s %s\n", i+1, word(a[i].url), a[i].text);
+	return r;
+}
+
+# A field of a line that the page chose: one word.  Blanks and control
+# characters are written %XX (a name or URL with a newline in it was a
+# line of its own, which a reader took for another link or control;
+# with a blank, the fields after it were anyone's guess).
+word(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] <= ' ' || s[i] == 16r7f)
+			break;
+	if(i == len s)
+		return s;
+	r := s[0:i];
+	for(; i < len s; i++) {
+		c := s[i];
+		if(c <= ' ' || c == 16r7f)
+			r += sys->sprint("%%%.2X", c);
+		else
+			r[len r] = c;
+	}
 	return r;
 }
 
@@ -1341,7 +1363,7 @@ fieldstext(a: array of ref Field): string
 	r := "";
 	for(i := 0; i < len a; i++) {
 		f := a[i];
-		name := f.name;
+		name := word(f.name);
 		if(name == "")
 			name = "-";
 		v := oneline(f.value);
@@ -1357,7 +1379,7 @@ fieldstext(a: array of ref Field): string
 		r += "\n";
 		for(o := f.options; o != nil; o = tl o) {
 			(v, label, sel) := hd o;
-			r += "\toption " + oneline(v) + " " + oneline(label);
+			r += "\toption " + word(v) + " " + oneline(label);
 			if(sel)
 				r += " selected";
 			r += "\n";

@@ -48,6 +48,7 @@ BROWSER_DIR: con "/mnt/charon";
 WAIT: con 30*1000;	# ms a navigation may take
 POLL: con 50;		# ms between looks at its status
 GRACE: con 300;		# ms a command has to start a load, before it is taken to load nothing
+MAXVALUE: con 7900;	# bytes of a value set: ctl takes a command in one 9P message
 MAXREAD: con 512*1024;	# bytes of a page's file returned (as webfetch: it is for a model to read)
 
 init(): string
@@ -204,6 +205,8 @@ doset(args: string): string
 	for(i := 0; i < len value; i++)
 		if(value[i] < ' ' && value[i] != '\t')
 			return "error: a value is one line";
+	if(len array of byte value > MAXVALUE)
+		return sys->sprint("error: a value is %d bytes at most", MAXVALUE);
 	err := writefile(BROWSER_DIR + "/ctl", "set " + node + " " + value);
 	if(hasprefix(err, "error:"))
 		return err;

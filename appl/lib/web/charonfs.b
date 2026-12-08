@@ -48,6 +48,7 @@ Evq: adt {
 	srv:	ref Styxserver;	# the connection it is open on
 	fid:	int;
 	lines:	list of string;	# reversed
+	n:	int;	# of them
 	reads:	list of ref Tmsg.Read;	# waiting, reversed
 };
 
@@ -57,6 +58,17 @@ user: string;
 query: string;	# the last thing written to find
 seltext: string;	# the text selected, by ctl's select
 evqs: list of ref Evq;
+
+# A command is one write to ctl, and a write longer than a 9P message
+# reaches us as several: the rest of a long "set" was run as a command
+# of its own ("open ..." in a value typed for a page went there).  A
+# command longer than any client's message is cut short of is refused,
+# so the first piece of a cut write is, and the writer told.
+Maxctl: con 8000;
+# Lines kept for a reader of event that is not reading.
+Maxevents: con 1024;
+# A view's sides: image is this many pixels, four bytes each.
+Maxside: con 4096;
 
 init(): string
 {
@@ -211,7 +223,10 @@ Serve:
 			q := hd l;
 			if(q.srv != srv)
 				continue;
+			if(q.n >= Maxevents)
+				dropoldest(q);
 			q.lines = e :: q.lines;
+			q.n++;
 			drain(srv, q);
 		}
 	}
@@ -234,7 +249,7 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			break;
 		t := ftype(f.path);
 		if(t == Qevent)
-			evqs = ref Evq(srv, f.fid, nil, nil) :: evqs;
+			evqs = ref Evq(srv, f.fid, nil, 0, nil) :: evqs;
 		else if(t != Qctl && t != Qfind && (f.qtype & Sys->QTDIR) == 0)
 			f.data = contents(t, fnode(f.path));
 	Read =>
@@ -270,6 +285,10 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 		if(f == nil) {
 			srv.reply(ref Rmsg.Error(m.tag, err));
 			break;
+		}
+		if(len m.data > Maxctl) {
+			srv.reply(ref Rmsg.Error(m.tag, sys->sprint("write too long: %d bytes at most", Maxctl)));
+			return;
 		}
 		s := string m.data;
 		while(len s > 0 && (s[len s - 1] == '\n' || s[len s - 1] == ' '))
@@ -344,6 +363,7 @@ drain(srv: ref Styxserver, q: ref Evq)
 		m := hd reads;
 		b := array of byte (hd lines + "\n");
 		lines = tl lines;
+		q.n--;
 		if(len b > m.count)
 			b = b[0:m.count];
 		srv.reply(ref Rmsg.Read(m.tag, b));
@@ -354,6 +374,18 @@ drain(srv: ref Styxserver, q: ref Evq)
 	q.lines = nil;
 	for(; lines != nil; lines = tl lines)
 		q.lines = hd lines :: q.lines;
+}
+
+# The oldest line goes.
+dropoldest(q: ref Evq)
+{
+	r: list of string;
+	for(l := q.lines; l != nil && tl l != nil; l = tl l)
+		r = hd l :: r;
+	q.lines = nil;
+	for(; r != nil; r = tl r)
+		q.lines = hd r :: q.lines;
+	q.n--;
 }
 
 ctl(s: string): string
@@ -388,13 +420,15 @@ ctl(s: string): string
 		(f, b) := split(arg);
 		return sess.submit(num(f), num(b));
 	"width" =>
-		if(num(arg) <= 0)
+		if(num(arg) <= 0 || num(arg) > Maxside)
 			return "bad width";
 		sess.resize(num(arg), sess.height);
 	"size" =>
 		(nil, l) := sys->tokenize(arg, "x ");
 		if(len l != 2 || num(hd l) <= 0 || num(hd tl l) <= 0)
 			return "usage: size <w>x<h>";
+		if(num(hd l) > Maxside || num(hd tl l) > Maxside)
+			return sys->sprint("size: %d pixels a side at most", Maxside);
 		sess.resize(num(hd l), num(hd tl l));
 	"scroll" =>
 		sess.scrollto(num(arg));

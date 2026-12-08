@@ -2640,7 +2640,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4361,11 +4361,30 @@ iswide(v: array of ref Tok): string
 	return nil;
 }
 
+# Is currentcolor inside a function of v?
+hascurrent(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind == Kident && lower(t.s) == "currentcolor")
+			return 1;
+		if(t.kids != nil && hascurrent(t.kids))
+			return 1;
+	}
+	return 0;
+}
+
 # Values settled once everything has been applied.
 # boxparent is the style of the element whose box st's box goes in:
 # parent, unless parent is display: contents.
 fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 {
+	if(st.bgexpr != nil) {
+		mixcur = st.color;
+		(ok, c) := color(st.bgexpr);
+		if(ok)
+			st.bgcolor = c;
+	}
 	if(st.bct == Ccurrent) st.bct = st.color;
 	if(st.bcr == Ccurrent) st.bcr = st.color;
 	if(st.bcb == Ccurrent) st.bcb = st.color;
@@ -5306,6 +5325,8 @@ schemedark := -1;	# the element being cascaded's, or -1 outside the cascade
 
 colorfn(t: ref Tok): (int, int)
 {
+	if((k := nows(t.kids)) != nil && k[0].kind == Kident && lower(k[0].s) == "from")
+		return relcolor(t, k);
 	case t.s {
 	"light-dark" =>
 		args := splitcommas(t.kids);
@@ -5323,14 +5344,16 @@ colorfn(t: ref Tok): (int, int)
 		return colorspace(t);
 	}
 	(ok, ch, a) := channels(t);
-	if(!ok)
+	if(!ok || !legacyok(t, ch))
 		return (0, 0);
 	al := alphaof(a);
 	case t.s {
 	"rgb" or "rgba" =>
 		return (1, rgba(round(chval(ch[0], 255.0)), round(chval(ch[1], 255.0)), round(chval(ch[2], 255.0)), al));
 	"hsl" or "hsla" =>
-		(r, g, b) := hsl2rgb(chval(ch[0], 360.0), chval(ch[1], 100.0)/100.0, chval(ch[2], 100.0)/100.0);
+		(r, g, b) := hsl2rgb(chval(ch[0], 360.0), fmax(0.0, chval(ch[1], 100.0)/100.0), chval(ch[2], 100.0)/100.0);
+		if(!ingamut(r, g, b))
+			return (1, topixel(srgblin(r), srgblin(g), srgblin(b), al));
 		return (1, rgba(round(r*255.0), round(g*255.0), round(b*255.0), al));
 	"hwb" =>
 		h := chval(ch[0], 360.0);
@@ -5369,13 +5392,145 @@ colorfn(t: ref Tok): (int, int)
 	return (0, 0);
 }
 
+# The kinds rgb() and hsl() take (Color 4 §5.1, §7.1): a hue is never a
+# percentage; written with commas, rgb's channels are all numbers or
+# all percentages and hsl's saturation and lightness percentages
+legacyok(t: ref Tok, ch: array of (int, real)): int
+{
+	legacy := 0;
+	for(i := 0; i < len t.kids; i++)
+		if(t.kids[i].kind == Kcomma)
+			legacy = 1;
+	(k0, nil) := ch[0];
+	(k1, nil) := ch[1];
+	(k2, nil) := ch[2];
+	case t.s {
+	"rgb" or "rgba" =>
+		return !legacy || (k0 == k1 && k1 == k2);
+	"hsl" or "hsla" or "hwb" =>
+		if(k0 == Kpercent)
+			return 0;
+		return !legacy || (k1 == Kpercent && k2 == Kpercent);
+	}
+	return 1;
+}
+
+# Relative colour syntax (Color 5 §4): f(from <origin> c1 c2 c3 [/ a]),
+# the origin's channels in f's space standing for their names, made
+# into the absolute colour f(n1 n2 n3 / a) and read as that is
+relcolor(t: ref Tok, v: array of ref Tok): (int, int)
+{
+	if(len v < 2)
+		return (0, 0);
+	(ok, oc) := color(v[1:2]);
+	if(!ok)
+		return (0, 0);
+	if(oc == Ccurrent)
+		oc = mixcur;
+	rest := v[2:];
+	names: array of string;
+	sp := -1;
+	scale := array[] of {1.0, 1.0, 1.0};
+	fname := lower(t.s);
+	head: array of ref Tok;
+	case fname {
+	"rgb" or "rgba" =>
+		(names, sp, scale) = (array[] of {"r", "g", "b"}, CSsrgb, array[] of {255.0, 255.0, 255.0});
+	"hsl" or "hsla" =>
+		(names, sp, scale) = (array[] of {"h", "s", "l"}, CShsl, array[] of {1.0, 100.0, 100.0});
+	"hwb" =>
+		(names, sp, scale) = (array[] of {"h", "w", "b"}, CShwb, array[] of {1.0, 100.0, 100.0});
+	"lab" or "oklab" =>
+		names = array[] of {"l", "a", "b"};
+		sp = CSlab;
+		if(fname == "oklab")
+			sp = CSoklab;
+	"lch" or "oklch" =>
+		names = array[] of {"l", "c", "h"};
+		sp = CSlch;
+		if(fname == "oklch")
+			sp = CSoklch;
+	"color" =>
+		if(len rest < 1 || rest[0].kind != Kident)
+			return (0, 0);
+		head = rest[0:1];
+		rest = rest[1:];
+		space := lower(head[0].s);
+		case space {
+		"xyz" or "xyz-d65" or "xyz-d50" =>
+			names = array[] of {"x", "y", "z"};
+		* =>
+			if(!rgbspace(space))
+				return (0, 0);
+			names = array[] of {"r", "g", "b"};
+		}
+		sp = CSxyz;
+		if(space == "xyz-d50")
+			sp = CSxyzd50;
+		if(rgbspace(space)) {
+			(x, y, z, a) := tospace(oc, CSxyz);
+			(x, y, z) = xyz2lin(space, x, y, z);
+			vals := array[] of {linenc(space, x), linenc(space, y), linenc(space, z)};
+			return relcolor1(fname, t, head, rest, names, vals, a);
+		}
+	* =>
+		return (0, 0);
+	}
+	(c1, c2, c3, al) := tospace(oc, sp);
+	vals := array[] of {c1, c2, c3};
+	for(i := 0; i < 3; i++) {
+		if(vals[i] == NOHUE)
+			vals[i] = 0.0;
+		vals[i] *= scale[i];
+	}
+	return relcolor1(fname, t, head, rest, names, vals, al);
+}
+
+relcolor1(fname: string, t: ref Tok, head, rest: array of ref Tok, names: array of string, vals: array of real, al: real): (int, int)
+{
+	i: int;
+	slash := 0;
+	for(i = 0; i < len rest; i++)
+		if(rest[i].kind == Kdelim && rest[i].s == "/")
+			slash = 1;
+	kids := array[len head + len rest + 2] of ref Tok;
+	n := 0;
+	for(i = 0; i < len head; i++)
+		kids[n++] = head[i];
+	sub := relsub(rest, names, vals, al);
+	for(i = 0; i < len sub; i++)
+		kids[n++] = sub[i];
+	if(!slash) {
+		kids[n++] = ref Tok(Kdelim, "/", 0.0, 0, nil);
+		kids[n++] = ref Tok(Knumber, nil, al, 0, nil);
+	}
+	return colorfn(ref Tok(Kfunction, fname, t.n, t.flag, kids[0:n]));
+}
+
+# v with the channel names, and alpha, as their numbers (in calc() too)
+relsub(v: array of ref Tok, names: array of string, vals: array of real, al: real): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		x := v[i];
+		if(x.kind == Kident) {
+			nm := lower(x.s);
+			for(j := 0; j < len names; j++)
+				if(nm == names[j])
+					x = ref Tok(Knumber, nil, vals[j], 0, nil);
+			if(nm == "alpha")
+				x = ref Tok(Knumber, nil, al, 0, nil);
+		} else if(x.kids != nil)
+			x = ref Tok(x.kind, x.s, x.n, x.flag, relsub(x.kids, names, vals, al));
+		r[i] = x;
+	}
+	return r;
+}
+
 hsl2rgb(h, s, l: real): (real, real, real)
 {
 	h = h - 360.0*math->floor(h/360.0);
-	if(s < 0.0) s = 0.0;
-	if(s > 1.0) s = 1.0;
-	if(l < 0.0) l = 0.0;
-	if(l > 1.0) l = 1.0;
+	if(s < 0.0) s = 0.0;	# (Color 4: s and l are not clamped above; out of gamut is mapped)
 	return (hslf(0.0, h, s, l), hslf(8.0, h, s, l), hslf(4.0, h, s, l));
 }
 
@@ -5469,7 +5624,6 @@ colorspace(t: ref Tok): (int, int)
 	c0 := chval(ch[0], 1.0);
 	c1 := chval(ch[1], 1.0);
 	c2 := chval(ch[2], 1.0);
-	x, y, z: real;
 	case space {
 	"srgb" =>
 		if(ingamut(c0, c1, c2))
@@ -5477,36 +5631,106 @@ colorspace(t: ref Tok): (int, int)
 		return (1, topixel(srgblin(c0), srgblin(c1), srgblin(c2), al));
 	"srgb-linear" =>
 		return (1, topixel(c0, c1, c2, al));
+	"xyz" or "xyz-d65" or "xyz-d50" =>
+		;
+	* =>
+		if(!rgbspace(space))
+			return (0, 0);
+	}
+	(x, y, z) := lin2xyz(space, translin(space, c0), translin(space, c1), translin(space, c2));
+	return (1, xyz2rgb(x, y, z, al));
+}
+
+rgbspace(space: string): int
+{
+	case space {
+	"srgb" or "srgb-linear" or "display-p3" or "display-p3-linear" or
+	"a98-rgb" or "prophoto-rgb" or "rec2020" =>
+		return 1;
+	}
+	return 0;
+}
+
+# a space's channel to linear light (XYZ's are linear already)
+translin(space: string, v: real): real
+{
+	case space {
+	"srgb" or "display-p3" => return srgblin(v);
+	"a98-rgb" => return gammalin(v, 563.0/256.0);
+	"prophoto-rgb" => return prophotolin(v);
+	"rec2020" => return rec2020lin(v);
+	}
+	return v;
+}
+
+# and back: the transfer functions are odd and increasing, so bisection
+linenc(space: string, v: real): real
+{
+	if(translin(space, 2.0) == 2.0)
+		return v;
+	s := 1.0;
+	if(v < 0.0)
+		(s, v) = (-1.0, -v);
+	(lo, hi) := (0.0, 1.0);
+	while(translin(space, hi) < v)
+		hi *= 2.0;
+	for(i := 0; i < 60; i++) {
+		m := (lo + hi)/2.0;
+		if(translin(space, m) < v)
+			lo = m;
+		else
+			hi = m;
+	}
+	return s*(lo + hi)/2.0;
+}
+
+# linear light in a space to XYZ (D65)
+lin2xyz(space: string, r, g, b: real): (real, real, real)
+{
+	case space {
+	"srgb" or "srgb-linear" =>
+		return (0.41239079926595934*r + 0.357584339383878*g + 0.1804807884018343*b,
+			0.21263900587151027*r + 0.715168678767756*g + 0.07219231536073371*b,
+			0.01933081871559182*r + 0.11919477979462598*g + 0.9505321522496607*b);
 	"display-p3" or "display-p3-linear" =>
-		(r, g, b) := (srgblin(c0), srgblin(c1), srgblin(c2));
-		if(space == "display-p3-linear")
-			(r, g, b) = (c0, c1, c2);
-		x = 0.4865709486482162*r + 0.26566769316909306*g + 0.1982172852343625*b;
-		y = 0.2289745640697488*r + 0.6917385218365064*g + 0.079286914093745*b;
-		z = 0.04511338185890264*g + 1.043944368900976*b;
+		return (0.4865709486482162*r + 0.26566769316909306*g + 0.1982172852343625*b,
+			0.2289745640697488*r + 0.6917385218365064*g + 0.079286914093745*b,
+			0.04511338185890264*g + 1.043944368900976*b);
 	"a98-rgb" =>
-		(r, g, b) := (gammalin(c0, 563.0/256.0), gammalin(c1, 563.0/256.0), gammalin(c2, 563.0/256.0));
-		x = 0.5766690429101305*r + 0.1855582379065463*g + 0.1882286462349947*b;
-		y = 0.29734497525053605*r + 0.6273635662554661*g + 0.07529145849399788*b;
-		z = 0.02703136138641234*r + 0.07068885253582723*g + 0.9913375368376388*b;
+		return (0.5766690429101305*r + 0.1855582379065463*g + 0.1882286462349947*b,
+			0.29734497525053605*r + 0.6273635662554661*g + 0.07529145849399788*b,
+			0.02703136138641234*r + 0.07068885253582723*g + 0.9913375368376388*b);
 	"prophoto-rgb" =>
-		(r, g, b) := (prophotolin(c0), prophotolin(c1), prophotolin(c2));
-		(x, y, z) = d50to65(0.7977604896723027*r + 0.13518583717574031*g + 0.0313493495815248*b,
+		return d50to65(0.7977604896723027*r + 0.13518583717574031*g + 0.0313493495815248*b,
 			0.2880711282292934*r + 0.7118432178101014*g + 0.00008565396060525902*b,
 			0.8251046025104601*b);
 	"rec2020" =>
-		(r, g, b) := (rec2020lin(c0), rec2020lin(c1), rec2020lin(c2));
-		x = 0.6369580483012914*r + 0.14461690358620832*g + 0.1688809751641721*b;
-		y = 0.2627002120112671*r + 0.6779980715188708*g + 0.05930171646986196*b;
-		z = 0.028072693049087428*g + 1.060985057710791*b;
-	"xyz" or "xyz-d65" =>
-		(x, y, z) = (c0, c1, c2);
+		return (0.6369580483012914*r + 0.14461690358620832*g + 0.1688809751641721*b,
+			0.2627002120112671*r + 0.6779980715188708*g + 0.05930171646986196*b,
+			0.028072693049087428*g + 1.060985057710791*b);
 	"xyz-d50" =>
-		(x, y, z) = d50to65(c0, c1, c2);
-	* =>
-		return (0, 0);
+		return d50to65(r, g, b);
 	}
-	return (1, xyz2rgb(x, y, z, al));
+	return (r, g, b);
+}
+
+# XYZ (D65) to a space's linear light: lin2xyz's matrix inverted
+xyz2lin(space: string, x, y, z: real): (real, real, real)
+{
+	m := array[9] of real;
+	for(j := 0; j < 3; j++) {
+		(p, q, w) := lin2xyz(space, real (j == 0), real (j == 1), real (j == 2));
+		(m[j], m[3+j], m[6+j]) = (p, q, w);
+	}
+	c0 := m[4]*m[8] - m[5]*m[7];
+	c1 := m[5]*m[6] - m[3]*m[8];
+	c2 := m[3]*m[7] - m[4]*m[6];
+	d := m[0]*c0 + m[1]*c1 + m[2]*c2;
+	if(d == 0.0)
+		return (0.0, 0.0, 0.0);
+	return ((c0*x + (m[2]*m[7] - m[1]*m[8])*y + (m[1]*m[5] - m[2]*m[4])*z)/d,
+		(c1*x + (m[0]*m[8] - m[2]*m[6])*y + (m[2]*m[3] - m[0]*m[5])*z)/d,
+		(c2*x + (m[1]*m[6] - m[0]*m[7])*y + (m[0]*m[4] - m[1]*m[3])*z)/d);
 }
 
 # the transfer functions, to linear light
@@ -5541,18 +5765,10 @@ prophotolin(v: real): real
 	return s*math->pow(v, 1.8);
 }
 
+# (Color 4 gives rec2020 BT.1886's 2.4 gamma, not BT.2020's camera curve)
 rec2020lin(v: real): real
 {
-	al := 1.09929682680944;
-	be := 0.018053968510807;
-	s := 1.0;
-	if(v < 0.0) {
-		s = -1.0;
-		v = -v;
-	}
-	if(v < be*4.5)
-		return s*v/4.5;
-	return s*math->pow((v + al - 1.0)/al, 1.0/0.45);
+	return gammalin(v, 2.4);
 }
 
 labf(t: real): real
@@ -7504,6 +7720,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!ok)
 			return 0;
 		st.bgcolor = c;
+		st.bgexpr = nil;
+		if(c != Ccurrent && hascurrent(v))
+			st.bgexpr = v;	# currentcolor in a function: the computed value keeps it (Color 5 §4.1)
 	"background-image" or "background-repeat" or "background-position" or "background-size" or
 	"background-attachment" or "background-origin" or "background-clip" or "background-position-x" or
 	"background-position-y" =>
@@ -9032,7 +9251,9 @@ copyprop(d, s: ref St, nm: string)
 		d.tox = s.tox;
 		d.toy = s.toy;
 	"color" => d.color = s.color;
-	"background-color" => d.bgcolor = s.bgcolor;
+	"background-color" =>
+		d.bgcolor = s.bgcolor;
+		d.bgexpr = s.bgexpr;
 	"background-image" or "background-repeat" or "background-position" or "background-size" or
 	"background-attachment" or "background-origin" or "background-clip" =>
 		d.bg = s.bg;

@@ -317,6 +317,7 @@ Style: module
 		clipbox:	int;	# overflow-clip-margin: the box that is from, CBpadding, CBcontent or CBborder
 		fskw:	real;	# the font size as a multiple of medium when a keyword (or em or % of one) gave it, 0 otherwise
 		wstrim:	int;	# white-space-trim: WTbefore, WTafter, WTinner
+		bgexpr:	array of ref Css->Tok;	# background-color: a function of currentcolor, resolved with each element's own color (inherited as it is)
 
 		new:	fn(): ref St;		# initial values
 	};

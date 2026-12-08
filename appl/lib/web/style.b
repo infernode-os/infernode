@@ -2642,7 +2642,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026");
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -2676,6 +2676,7 @@ inherit(p: ref St): ref St
 	s.stretch = p.stretch;
 	s.slant = p.slant;
 	s.synth = p.synth;
+	s.bellipsis = p.bellipsis;
 	s.imgorient = p.imgorient;
 	s.smallcaps = p.smallcaps;
 	s.lineheight = p.lineheight;
@@ -2759,7 +2760,7 @@ isinherited(nm: string): int
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
-	"font-kerning" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "image-orientation" =>
+	"font-kerning" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "image-orientation" or "block-ellipsis" =>
 		return 1;
 	}
 	return 0;
@@ -7116,7 +7117,82 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"horizontal" or "inline-axis" =>	st.wbox &= ~WBvert;
 		* =>	return 0;
 		}
-	"line-clamp" or "-webkit-line-clamp" =>
+	"line-clamp" =>
+		# none, or a count (or auto) and a block-ellipsis, in either
+		# order (Overflow 4 §4.1)
+		x := nows(v);
+		if(len x == 1 && x[0].kind == Kident && lower(x[0].s) == "none") {
+			(st.clamp, st.bellipsis) = (0, "\u2026");
+			st.wbox |= WBclamp;
+			return 1;
+		}
+		(nok, nr) := number(v, ctx);
+		if(nok) {
+			# a count alone, calc() too
+			if(nr < 1.0 || nr != real int nr)
+				return 0;
+			(st.clamp, st.bellipsis) = (int nr, "\u2026");
+			st.wbox |= WBclamp;
+			return 1;
+		}
+		n := 0;
+		cset := 0;
+		eset := 0;
+		be := "\u2026";
+		for(i := 0; i < len x; i++) {
+			t := x[i];
+			case t.kind {
+			Knumber =>
+				r := t.n;
+				if(cset || r < 1.0 || r != real int r)
+					return 0;
+				(n, cset) = (int r, 1);
+			Kstring =>
+				if(eset)
+					return 0;
+				(be, eset) = (t.s, 1);
+			Kident =>
+				case lower(t.s) {
+				"auto" =>
+					# the count's if there is no number, else the ellipsis's
+					hasnum := 0;
+					for(j := 0; j < len x; j++)
+						if(x[j].kind == Knumber)
+							hasnum = 1;
+					if(!hasnum && !cset)
+						(n, cset) = (-1, 1);
+					else if(!eset)
+						(be, eset) = ("\u2026", 1);
+					else
+						return 0;
+				"no-ellipsis" =>
+					if(eset)
+						return 0;
+					(be, eset) = ("", 1);
+				* =>
+					return 0;
+				}
+			* =>
+				return 0;
+			}
+		}
+		if(!cset && !eset)
+			return 0;
+		(st.clamp, st.bellipsis) = (n, be);
+		st.wbox |= WBclamp;
+	"block-ellipsis" =>
+		x := nows(v);
+		if(len x != 1)
+			return 0;
+		if(x[0].kind == Kstring)
+			st.bellipsis = x[0].s;
+		else if(x[0].kind == Kident && lower(x[0].s) == "auto")
+			st.bellipsis = "\u2026";
+		else if(x[0].kind == Kident && lower(x[0].s) == "no-ellipsis")
+			st.bellipsis = "";
+		else
+			return 0;
+	"-webkit-line-clamp" =>
 		n := 0;
 		if(id == "auto") {
 			if(nm != "line-clamp")
@@ -9451,7 +9527,9 @@ copyprop(d, s: ref St, nm: string)
 	case alias(nm) {
 	"display" => d.display = s.display; d.runin = s.runin; d.inlineli = s.inlineli; d.wbox = d.wbox & ~WBbox | s.wbox & WBbox;
 	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;
-	"line-clamp" or "-webkit-line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp;
+	"line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp; d.bellipsis = s.bellipsis;
+	"-webkit-line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp;
+	"block-ellipsis" => d.bellipsis = s.bellipsis;
 	"position" => d.position = s.position;
 	"float" => d.float = s.float;
 	"clear" => d.clear = s.clear;

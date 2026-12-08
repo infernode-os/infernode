@@ -13132,6 +13132,8 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 						softstart = 0;
 			}
 			ellipsize(b, a[n-1], a[n-1].right, 1 + softstart);
+			if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
+				ellipsize(b, a[n-1], a[n-1].right, 0);	# the block ellipsis is content text-overflow may cut (line-clamp-with-text-overflow-first-character-001)
 			b.lines = a[0:n];
 			clampcut = 1;
 			clampfloats(b, a[n-1].y + a[n-1].h);
@@ -13453,6 +13455,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	}
 	if(!force && end <= right)
 		return;
+	if(force && b.st.bellipsis == nil)
+		return;	# block-ellipsis: no-ellipsis (or ""): the line as it is (block-ellipsis-023, -024)
 	# a block ellipsis goes after the text where it would be at the
 	# line's start, and the line is aligned after (Overflow 4 §4.2;
 	# webkit-line-clamp-051, -052)
@@ -13482,12 +13486,15 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	fc := face(b.st);
 	e := "\u2026";
 	if(!force && (eb := ellipsisbox(b)).st.ellipsistext != nil)
-		e = blanked(eb.st.ellipsistext);	# line-clamp's is always the ellipsis (line-clamp-with-text-overflow-string)
+		e = blanked(eb.st.ellipsistext);	# (not text-overflow's string for line-clamp: line-clamp-with-text-overflow-string)
+	else if(force)
+		e = blanked(b.st.bellipsis);	# block-ellipsis
 	ew := ir(fc.width(e));
 	lim := right - ew;
+	limr := real right - fc.width(e);	# (unrounded, and what passes it by less than half a pixel kept, as the box's width was rounded: "very long" and an ellipsis fill 10ch, line-clamp-text-overflow-001)
 	kept: list of ref Frag;
 	end = b.bl + b.pl;
-	first := 1;	# the line's first character or atomic is clipped, never elided (UI 4 §5.2)
+	first := !force;	# the line's first character or atomic is clipped, never elided (UI 4 §5.2); a block ellipsis displaces it (line-clamp-with-text-overflow-first-character-001)
 	lastf: ref Frag;	# the text the ellipsis follows
 	cutany := 0;	# made room for it
 	for(i = 0; i < len ln.frags; i++) {
@@ -13496,11 +13503,11 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		Ftext =>
 			if(f.text == "")
 				break;
-			if(f.x + f.w > lim) {
+			if(f.fw > 0.0 && real f.x + f.fw > limr + 0.5 || f.fw <= 0.0 && f.x + f.w > lim) {
 				t := f.text;
 				k := len t;
 				w := 0.0;
-				while(k > 0 && real f.x + (w = f.face.width(t[0:k])) > real lim)
+				while(k > 0 && real f.x + (w = f.face.width(t[0:k])) > limr + 0.5)
 					k--;
 				if(k == 0 && first) {
 					k = 1;
@@ -13604,17 +13611,19 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		if(f.kind != Fspan && f.x < start)
 			start = f.x;
 	}
-	if(start == 16r7fffffff || !force && start >= left)
+	if(start == 16r7fffffff || !force && start >= left || force && b.st.bellipsis == nil)
 		return;
 	fc := face(b.st);
 	e := "\u2026";
 	if(!force && (eb := ellipsisbox(b)).st.ellipsistext != nil)
 		e = blanked(eb.st.ellipsistext);
+	else if(force)
+		e = blanked(b.st.bellipsis);
 	ew := ir(fc.width(e));
 	lim := left + ew;
 	kept: list of ref Frag;
 	start = 16r7fffffff;
-	first := 1;	# the line's first character, at its right, is clipped, never elided
+	first := !force;	# the line's first character, at its right, is clipped, never elided (a block ellipsis displaces it)
 	for(i = len ln.frags - 1; i >= 0; i--) {
 		f := ln.frags[i];
 		case f.kind {

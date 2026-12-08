@@ -1056,10 +1056,9 @@ class Persona:
 @scenario("brief", tools="read list")
 class Brief:
     """An addition to the instructions (ctl brief) after the first
-    message, followed in the turns after it: as a [harness: ...] note
-    with the next message where the history holds thinking (Claude's),
-    in the rewritten system prompt where it does not (codex's: GPT left
-    the note out when the user asked for one word)."""
+    message, followed in the turns after it: in the rewritten system
+    prompt, as a gate's history holds no thinking (given as a note, GPT
+    under codex-gate left it out when the user asked for one word)."""
 
     def setup(self, r):
         self.p1 = r.prompt("p1", "Name a colour. Reply with one word.")
@@ -1080,10 +1079,9 @@ class Brief:
         rs = r.reply("s").strip()
         r.ok(rs.endswith("-- OVER"), "and the turn after that (%r)" % rs[-60:])
         sysp = set(q["sys"] for q in r.reqs() if q.get("sys"))
-        # With thinking in its history (Claude's) the prompt is kept and
-        # the brief goes as a note; with none (codex's) it is rewritten.
-        want = 1 if r.kind == "claude" else 2
-        r.ok(len(sysp) <= want, "the system prompt rewritten only if need be (%d seen)" % len(sysp))
+        # A gate's history holds no thinking, so the brief rewrites the
+        # prompt (once); with thinking it would go as a note and keep it.
+        r.ok(len(sysp) <= 2, "the system prompt rewritten once at most (%d seen)" % len(sysp))
 
 
 @scenario("sweep", llmargs="-c 7000", tools="read list write todo")

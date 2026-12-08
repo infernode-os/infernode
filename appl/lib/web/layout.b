@@ -10870,7 +10870,11 @@ casemap(s: string, t: int, first: int, lang: string): string
 		r := "";
 		for(i := 0; i < len s; i++) {
 			c := s[i];
-			if(at && bidi != nil && !isspace(c) && !bidi->punct(c))
+			if(at && (c == 'i' || c == 'I') && i+1 < len s && (s[i+1] == 'j' || s[i+1] == 'J') &&
+			   len lang >= 2 && lang[0:2] == "nl" && (len lang == 2 || lang[2] == '-')) {
+				r += "IJ";	# Dutch's digraph, both letters (text-transform-tailoring-001)
+				i++;
+			} else if(at && bidi != nil && !isspace(c) && !bidi->punct(c))
 				r += bidi->totitle(c, lang);
 			else if(at && c >= 'a' && c <= 'z')
 				r[len r] = c - 32;
@@ -11009,10 +11013,10 @@ cjkpunct(c: int): int
 }
 
 # default-ignorable: variation selectors, joiners, marks of direction,
-# the soft hyphen (segment-break-transformation-ignorable-1)
+# the bidi controls, the soft hyphen (segment-break-transformation-ignorable-1)
 ignorable(c: int): int
 {
-	return c == 16rAD || c == 16r34F || c == 16r180E || c >= 16r200C && c <= 16r200F ||
+	return c == 16rAD || c == 16r34F || c == 16r61C || c == 16r180E || c >= 16r200C && c <= 16r200F || c >= 16r202A && c <= 16r202E ||
 		c >= 16r2060 && c <= 16r206F || c >= 16rFE00 && c <= 16rFE0F || c == 16rFEFF;
 }
 
@@ -11221,7 +11225,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			r = ref Seg(ref Item(Ispace, "\u00AD", 0.0, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 			continue;
 		}
-		w := tw(fc, word, ls) + ls * real len word;
+		w := tw(fc, word, ls) + ls * real spacedn(word);
 		if(st.breakall && !nowrap) {
 			# break-all: letters break like ideographs, but punctuation
 			# keeps its rules (Text 4 §5.2: no break before a full stop);
@@ -11231,7 +11235,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			for(k = 1; k <= len word; k++)
 				if(k == len word || st.breakall == 2 || lbbreak(word[k-1], word[k])) {
 					ch := word[k0:k];
-					r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls * real len ch, nil, nil, 0, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+					r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls * real spacedn(ch), nil, nil, 0, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 					k0 = k;
 				}
 			lbbreakall = 0;
@@ -11478,7 +11482,7 @@ hangpass(items: list of ref Item): list of ref Item
 			fmark.text = first.text[0:1];
 			fmark.w = tw(fmark.face, fmark.text, fmark.box.st.letterspacing) + fmark.box.st.letterspacing;
 			first.text = first.text[1:];
-			first.w = tw(first.face, first.text, first.box.st.letterspacing) + first.box.st.letterspacing * real len first.text;
+			first.w = tw(first.face, first.text, first.box.st.letterspacing) + first.box.st.letterspacing * real spacedn(first.text);
 			fmark.hang = 1;
 		} else
 			first.hang = 1;
@@ -11490,7 +11494,7 @@ hangpass(items: list of ref Item): list of ref Item
 			lmark.text = last.text[n-1:];
 			lmark.w = tw(lmark.face, lmark.text, lmark.box.st.letterspacing) + lmark.box.st.letterspacing;
 			last.text = last.text[0:n-1];
-			last.w = tw(last.face, last.text, last.box.st.letterspacing) + last.box.st.letterspacing * real (n - 1);
+			last.w = tw(last.face, last.text, last.box.st.letterspacing) + last.box.st.letterspacing * real spacedn(last.text);
 			lmark.hang = 2;
 			lmark.nowrap = 1;
 		} else {
@@ -13328,7 +13332,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		hw += (hd hl).w;
 		(hd hl).w = 0;
 	}
-	reorderline(frags, ln.para);
+	frags = reorderline(frags, ln.para);
+	line.frags = frags;
 	if(b.st.dirrtl) {
 		# the hanging marks in a right-to-left line: the opening one
 		# past the right edge, the closing one past the left, the rest
@@ -13504,10 +13509,7 @@ joins(a, b: int): int
 
 rewidth(it: ref Item)
 {
-	n := 0;
-	for(i := 0; i < len it.text; i++)
-		if(it.text[i] != 16r200D)
-			n++;
+	n := spacedn(it.text);
 	it.w = tw(it.face, it.text, it.box.st.letterspacing) + it.box.st.letterspacing * real n;
 }
 
@@ -13746,14 +13748,18 @@ Vis: adt {
 	logr, fx:	real;	# the logical place unrounded; the fraction of the visual place (Frag.fx)
 };
 
-reorderline(frags: array of ref Frag, para: int)
+reorderline(frags: array of ref Frag, para: int): array of ref Frag
 {
 	any := para % 2;
 	for(i := 0; i < len frags; i++)
 		if(frags[i].kind != Fspan && frags[i].level % 2 == 1)
 			any = 1;
 	if(!any)
-		return;
+		return frags;
+	# each inline box fragment's logical place, before anything moves
+	logs := array[len frags] of (int, int);
+	for(i = 0; i < len frags; i++)
+		logs[i] = (frags[i].x, frags[i].w);
 	# The content in logical order, without the edges of the inline
 	# boxes: those go back in afterwards, at the ends of each box.  An
 	# isolate's controls are there, at the level outside it, so that
@@ -13782,7 +13788,7 @@ reorderline(frags: array of ref Frag, para: int)
 		n++;
 	}
 	if(n == 0)
-		return;
+		return frags;
 	v := array[n] of ref Vis;
 	for(k := n - 1; vl != nil; vl = tl vl)
 		v[k--] = hd vl;
@@ -13867,6 +13873,104 @@ reorderline(frags: array of ref Frag, para: int)
 			f.x = v[k].x;
 			f.fx = v[k].fx;	# its glyphs where it now is, unrounded
 		}
+	return splitspans(frags, logs, v);
+}
+
+# An inline box whose content the reordering has parted, other content
+# now between (bidi-001: an override opened in a box and closed after
+# it), is in as many pieces as there are runs of its own; the leftmost
+# carries its left edge, the rightmost its right, those between
+# neither (CSS 2.2 §9.10)
+splitspans(frags: array of ref Frag, logs: array of (int, int), v: array of ref Vis): array of ref Frag
+{
+	n := len v;
+	# what is on the line, left to right
+	ord := array[n] of ref Vis;
+	ord[0:] = v;
+	for(i := 1; i < n; i++)
+		for(j := i; j > 0 && ord[j].x < ord[j-1].x; j--)
+			(ord[j], ord[j-1]) = (ord[j-1], ord[j]);
+	out: list of ref Frag;
+	for(i = 0; i < len frags; i++) {
+		f := frags[i];
+		out = f :: out;
+		if(f.kind != Fspan || !paintsbox(f.box))
+			continue;	# (only what is drawn shows where the pieces are)
+		(lx, lw) := logs[i];
+		# its own: its edges, its content, and the edges of boxes in it
+		mine := array[n] of int;
+		mn := 1 << 30;
+		mx := -(1 << 30);
+		for(k := 0; k < n; k++) {
+			e := ord[k];
+			mine[k] = e.w > 0 && (e.frag == f || e.logx >= lx && e.logx + e.w <= lx + lw &&
+				(e.edge == 0 || inbox(e.frag.box, f.box)));
+			if(mine[k]) {
+				mn = min(mn, e.x);
+				mx = max(mx, e.x + e.w);
+			}
+		}
+		pieces: list of (int, int);	# (left, right) of each run, right to left
+		inrun := 0;
+		split := 0;
+		for(k = 0; k < n; k++) {
+			e := ord[k];
+			if(e.w <= 0 || e.x < mn || e.x + e.w > mx)
+				continue;
+			if(!mine[k]) {
+				if(inrun)
+					split = 1;
+				inrun = 0;
+				continue;
+			}
+			r := e.x + e.w;
+			if(e.edge == 0)
+				r = ir(real e.x + e.fx + fragrw(e));	# where its glyphs end, unrounded till now
+			if(inrun) {
+				(l, nil) := hd pieces;
+				pieces = (l, r) :: tl pieces;
+			} else
+				pieces = (e.x, r) :: pieces;
+			inrun = 1;
+		}
+		if(!split || tl pieces == nil)
+			continue;
+		lefte := leftedge(f);
+		righte := rightedge(f);
+		out = tl out;
+		ps: list of ref Frag;
+		for(pl := pieces; pl != nil; pl = tl pl) {
+			(l, r) := hd pl;
+			p := ref *f;
+			p.x = l;
+			p.w = r - l;
+			setedges(p, lefte && tl pl == nil, righte && pl == pieces);
+			ps = p :: ps;
+		}
+		for(; ps != nil; ps = tl ps)
+			out = hd ps :: out;
+	}
+	if(len out == len frags)
+		return frags;
+	a := array[len out] of ref Frag;
+	for(k := len out - 1; out != nil; out = tl out)
+		a[k--] = hd out;
+	return a;
+}
+
+# does an inline box draw anything of its own: an edge, a background
+paintsbox(b: ref Box): int
+{
+	return b.ml + b.mr + b.bl + b.br + b.pl + b.pr + b.bt + b.bb > 0 || visible(b.st.bgcolor) || b.st.bg != nil;
+}
+
+# give fragment f of its box the left edge, the right, or neither
+setedges(f: ref Frag, l, r: int)
+{
+	if(f.box.st.dirrtl)
+		(f.first, f.last) = (r, l);
+	else
+		(f.first, f.last) = (l, r);
 }
 
 # a fragment's width unrounded: a text run's as it was measured
@@ -18424,7 +18528,9 @@ drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref
 		k := i;
 		if(rtl)
 			k = len s - 1 - i;
-		x += fc.drawat(dst, Point(p.x, p.y), x - real p.x, s[k:k+1], c, rtl) + ls;
+		x += fc.drawat(dst, Point(p.x, p.y), x - real p.x, s[k:k+1], c, rtl);
+		if(!ignorable(s[k]))
+			x += ls;
 		if(i + 1 < len s && !fc.nokern) {
 			if(rtl)
 				x += fc.kernpair(s[k-1], s[k]);
@@ -18440,6 +18546,18 @@ drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref
 # and drawn unkerned, GitHub's "Tools and" lost its space to the
 # T-o kern its first word did not get.  The spacing itself is the
 # caller's to add.
+# how many of s's characters take letter spacing: not the default
+# ignorable ones, drawn as nothing (the bidi controls, the joiners:
+# Text 3 §8.2; bidi-005b)
+spacedn(s: string): int
+{
+	n := 0;
+	for(i := 0; i < len s; i++)
+		if(!ignorable(s[i]))
+			n++;
+	return n;
+}
+
 tw(fc: ref Typeface, s: string, ls: real): real
 {
 	if(ls == 0.0 || len s <= 1)

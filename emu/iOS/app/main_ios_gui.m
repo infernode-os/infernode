@@ -27,6 +27,7 @@
 #include <errno.h>
 #include <string.h>
 #include <limits.h>
+#include <objc/runtime.h>
 
 extern int emu_run(int argc, char *argv[]);
 
@@ -305,6 +306,171 @@ prepare_writable_root(void)
 	return strdup([dst fileSystemRepresentation]);
 }
 
+/*
+ * The durable home: Application Support/InferNode, which survives
+ * updates, is never purged, and is kept out of backups (this device
+ * only). emu gives it to the profile as $emuhome (docs/PERSISTENCE.md).
+ * nil if it cannot be made.
+ */
+static NSURL *
+durable_home(void)
+{
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSURL *as = [[fm URLsForDirectory:NSApplicationSupportDirectory
+			inDomains:NSUserDomainMask] firstObject];
+	NSURL *home = [as URLByAppendingPathComponent:@"InferNode" isDirectory:YES];
+	NSError *err = nil;
+	if (![fm createDirectoryAtURL:home withIntermediateDirectories:YES
+			attributes:nil error:&err]) {
+		fprintf(stderr, "InferNode: no durable home (%s): /usr will not persist\n",
+			err.localizedDescription.UTF8String);
+		return nil;
+	}
+	if (![home setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&err])
+		fprintf(stderr, "InferNode: %s not excluded from backup: %s\n",
+			home.fileSystemRepresentation, err.localizedDescription.UTF8String);
+	return home;
+}
+
+/*
+ * Files shared to InferNode from another app (the share sheet's "Open
+ * in" / "Copy to InferNode", a WhatsApp chat exported, a PDF) are copied
+ * by iOS into Documents/Inbox and opened with application:openURL:.
+ * They are kept in the home's Shared folder ($home/Shared inside
+ * InferNode), as Android's InfernodeShareActivity keeps them, so an agent
+ * is given that one folder; SDL is then handed the new path, which emu
+ * puts on /dev/hostopen and the boot plumbs (lib/lucifer/boot.sh).
+ */
+static NSString *
+shared_name(NSString *raw)
+{
+	NSMutableString *n = [NSMutableString string];
+	NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|#"];
+	for (NSUInteger i = 0; i < raw.length; i++) {
+		unichar c = [raw characterAtIndex:i];
+		if (c < 0x20 || c == 0x7f)
+			[n appendString:@" "];
+		else if ([bad characterIsMember:c])
+			[n appendString:@"_"];
+		else
+			[n appendFormat:@"%C", c];
+	}
+	NSString *t = [n stringByTrimmingCharactersInSet:
+			[NSCharacterSet whitespaceCharacterSet]];
+	while ([t hasPrefix:@"."])
+		t = [t substringFromIndex:1];
+	if (t.length == 0)
+		t = @"Shared file";
+	if (t.length > 120) {
+		NSString *ext = t.pathExtension;
+		if (ext.length == 0 || ext.length > 10)
+			t = [t substringToIndex:120];
+		else
+			t = [[[t stringByDeletingPathExtension] substringToIndex:
+				120 - ext.length - 1] stringByAppendingPathExtension:ext];
+	}
+	return t;
+}
+
+/* Move a file into Shared under a name of its own; the new URL, or nil. */
+static NSURL *
+take_shared(NSURL *url)
+{
+	if (url == nil || !url.isFileURL)
+		return nil;
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSURL *home = durable_home();
+	if (home == nil)
+		return nil;
+	NSURL *dir = [home URLByAppendingPathComponent:@"Shared" isDirectory:YES];
+	[fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+	/* Inferno reads and writes it as another user than the host owner
+	 * (see mk_writable): the "other" bits are the ones that count. */
+	chmod(dir.fileSystemRepresentation, 0777);
+	NSString *name = shared_name(url.lastPathComponent);
+	NSString *base = [name stringByDeletingPathExtension];
+	NSString *ext = name.pathExtension;
+	for (int i = 1; i < 1000; i++) {
+		NSString *n = name;
+		if (i > 1) {
+			n = [NSString stringWithFormat:@"%@ (%d)", base, i];
+			if (ext.length > 0)
+				n = [n stringByAppendingPathExtension:ext];
+		}
+		NSURL *to = [dir URLByAppendingPathComponent:n isDirectory:NO];
+		NSError *err = nil;
+		if ([fm moveItemAtURL:url toURL:to error:&err]) {
+			chmod(to.fileSystemRepresentation, 0666);
+			fprintf(stderr, "InferNode: shared file kept as %s\n", to.fileSystemRepresentation);
+			return to;
+		}
+		if ([fm fileExistsAtPath:to.path])
+			continue;
+		fprintf(stderr, "InferNode: cannot keep shared file %s: %s\n",
+			url.fileSystemRepresentation, err.localizedDescription.UTF8String);
+		return nil;
+	}
+	return nil;
+}
+
+/* Only what iOS put in our own Inbox is moved: nothing else is ours to take. */
+static NSURL *
+inbox_dir(void)
+{
+	NSURL *docs = [[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory
+			inDomains:NSUserDomainMask] firstObject];
+	return [docs URLByAppendingPathComponent:@"Inbox" isDirectory:YES];
+}
+
+static BOOL
+in_inbox(NSURL *url)
+{
+	NSString *inbox = [inbox_dir().URLByResolvingSymlinksInPath.path stringByAppendingString:@"/"];
+	NSString *p = url.URLByResolvingSymlinksInPath.path;
+	return p != nil && [p hasPrefix:inbox];
+}
+
+/* Whatever an earlier launch left in the Inbox (the app ended before the
+ * move, or the hook below was missing) is kept in Shared at launch. */
+static void
+sweep_inbox(void)
+{
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSArray<NSURL *> *left = [fm contentsOfDirectoryAtURL:inbox_dir()
+			includingPropertiesForKeys:nil options:0 error:nil];
+	for (NSURL *u in left)
+		take_shared(u);
+}
+
+static IMP sdl_openurl;
+
+static BOOL
+share_openurl(id self, SEL cmd, UIApplication *app, NSURL *url, NSDictionary *options)
+{
+	NSURL *kept = in_inbox(url) ? take_shared(url) : nil;
+	return ((BOOL (*)(id, SEL, UIApplication *, NSURL *, NSDictionary *))sdl_openurl)(
+		self, cmd, app, kept != nil ? kept : url, options);
+}
+
+/*
+ * SDL's app delegate (SDLUIKitDelegate, SDL_uikitappdelegate.m) answers
+ * application:openURL:options: with a drop of the URL's path. Put the
+ * move in front of it, before SDL's main() starts UIKit: on a cold start
+ * iOS calls it right after launching, before our main runs.
+ */
+__attribute__((constructor)) static void
+hook_openurl(void)
+{
+	Class c = NSClassFromString(@"SDLUIKitDelegate");
+	SEL sel = @selector(application:openURL:options:);
+	Method m = c != Nil ? class_getInstanceMethod(c, sel) : NULL;
+	if (m == NULL) {
+		fprintf(stderr, "InferNode: no SDL openURL to take shared files from\n");
+		return;
+	}
+	sdl_openurl = method_setImplementation(m, (IMP)share_openurl);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -328,25 +494,14 @@ main(int argc, char *argv[])
 		/* The durable home: the root above is in Caches, refreshed from
 		 * the bundle on every update and purgeable by iOS, so /usr
 		 * (the secstore account, keys, the user's files) lives in
-		 * Application Support, which survives updates and is never
-		 * purged, kept out of backups (this device only). emu gives
-		 * it to the profile as $emuhome, which makes /usr's overlay
-		 * in it as on a desktop (docs/PERSISTENCE.md). */
+		 * durable_home(). emu gives it to the profile as $emuhome,
+		 * which makes /usr's overlay in it as on a desktop
+		 * (docs/PERSISTENCE.md). */
 		{
-			NSFileManager *fm = [NSFileManager defaultManager];
-			NSURL *as = [[fm URLsForDirectory:NSApplicationSupportDirectory
-					inDomains:NSUserDomainMask] firstObject];
-			NSURL *home = [as URLByAppendingPathComponent:@"InferNode" isDirectory:YES];
-			NSError *err = nil;
-			if ([fm createDirectoryAtURL:home withIntermediateDirectories:YES
-					attributes:nil error:&err]) {
-				if (![home setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&err])
-					fprintf(stderr, "InferNode: %s not excluded from backup: %s\n",
-						home.fileSystemRepresentation, err.localizedDescription.UTF8String);
+			NSURL *home = durable_home();
+			if (home != nil)
 				setenv("EMUHOME", home.fileSystemRepresentation, 1);
-			} else
-				fprintf(stderr, "InferNode: no durable home (%s): /usr will not persist\n",
-					err.localizedDescription.UTF8String);
+			sweep_inbox();
 		}
 		/* chdir + "-r ." dodged emu's old MAXROOT(140) rootdir overflow
 		 * on the long container path; devfs-posix resolves relative to

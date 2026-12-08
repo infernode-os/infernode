@@ -1,4 +1,4 @@
 tool=calendar
-	description='The user calendar: today and upcoming events from calendar9p at /mnt/cal'
-	authorities='reads_fs'
-	notes='Reads only /mnt/cal/today and /mnt/cal/upcoming (PII: the schedule of the user). Never ctl or alerts: it cannot connect accounts, create events or take the reminder stream.'
+	description='The user calendar: today and upcoming events from calendar9p at /mnt/cal, and proposals of events for the user to approve'
+	authorities='reads_fs writes_fs'
+	notes='Reads only /mnt/cal/today and /mnt/cal/upcoming (PII: the schedule of the user) and writes only /mnt/cal/draft, a proposal the user approves or denies. Never ctl, pending, approve, deny or alerts: it cannot connect accounts, add an event, see or decide proposals, or take the reminder stream.'

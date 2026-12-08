@@ -170,7 +170,10 @@ The
 file returns, one to a read, the host paths of files the host has asked
 this emulator to open, each ending in a newline: on macOS a document
 opened with the application (Finder's Open With, a file dropped on its
-Dock icon), and on every host with a display, a file dropped on the
+Dock icon); on a phone a file shared to InferNode from another app, which
+the app has already kept in the home's
+.B Shared
+folder (below); and on every host with a display, a file dropped on the
 emulator's window. A read blocks until there is one. What to open a file
 in is left to the reader;
 .IR hostplumb (1)
@@ -178,6 +181,35 @@ in is left to the reader;
 plumbs each, as the standalone Xenith's boot does. Paths the host gives
 while nothing reads are kept until about 16K bytes of them are waiting,
 then dropped.
+.PP
+On Android and iOS what another app shares (a WhatsApp chat exported, a
+PDF, a picture, text) is copied by the app into
+.B Shared
+in the durable home, the host folder the profile keeps
+.B /usr
+in
+.RB ( $home/Shared ),
+before its path is given here, under a name of its own: control
+characters and the characters Windows refuses in a name replaced, no
+leading dot, a number added rather than an older file replaced. Android
+takes at most 32 files of 64MB each from one share, takes only
+.B content:
+URIs (a
+.B file:
+URI would have the app copy out a file of its own), and keeps text shared
+as text as a
+.B .txt
+named from its subject. iOS takes text, PDFs, images and zip files from
+the share sheet, which copies them into the app's
+.BR Documents/Inbox ;
+the app moves them from there, and anything an earlier launch left there
+at the next launch. Lucifer's boot gives this file to
+.IR hostplumb (1)
+.BR -p ,
+so a file shared opens as any plumbed file does; an agent reads it only
+if given
+.B $home/Shared
+or the file.
 .PP
 The
 .B null

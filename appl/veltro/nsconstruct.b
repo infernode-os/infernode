@@ -751,11 +751,13 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			}
 			# /mnt/cal sub-restriction: the calendar tool (the only way to
 			# /mnt/cal; a path grant of it is refused) exposes only the read-only aggregated query
-			# files. Account management and event creation (ctl) and the
-			# reminder stream (alerts — msg9p's feed, not the agent's)
-			# stay with the trusted controller.
+			# files and draft, where it proposes an event. Account
+			# management and event creation (ctl), the proposals and
+			# their verdicts (pending, approve, deny) and the reminder
+			# stream (alerts — msg9p's feed, not the agent's) stay with
+			# the trusted controller.
 			if(inlist("cal", mntpaths)) {
-				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: nil, 0);
+				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: "draft" :: nil, 0);
 				if(cerr != nil)
 					return sys->sprint("restrict /mnt/cal: %s", cerr);
 			}
@@ -1807,6 +1809,9 @@ privilegedcontrolpath(path: string, tools: list of string): int
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",
@@ -2030,10 +2035,13 @@ calendarcontrolpath(path: string): int
 	if(prefix(path, "/mnt/cal/accounts/") && componentcount(path) <= 4)
 		return 1;
 	# Any ctl (root, account, calendar) configures the server or creates
-	# events; alerts is the reminder stream msg9p reads, not the agent's.
+	# events; alerts is the reminder stream msg9p reads, not the agent's;
+	# pending, approve and deny are the user's verdict on proposals.
 	if(prefix(path, "/mnt/cal/"))
 		return pathhascomponent(path, "ctl") ||
-			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/");
+			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/") ||
+			path == "/mnt/cal/pending" || path == "/mnt/cal/approve" ||
+			path == "/mnt/cal/deny";
 	return 0;
 }
 
@@ -2457,6 +2465,9 @@ verifyns(expected: list of string): string
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",

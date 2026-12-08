@@ -50,3 +50,44 @@ if grep -qiE "$SIG" launch.log; then
   exit 1
 fi
 echo "Launch smoke OK: no crash signature on fresh-install launch."
+
+# Share into InferNode (InfernodeShareActivity): text shared as text is
+# kept in the durable home's Shared folder, as a WhatsApp chat exported as
+# text is; a file: URI (which would have this app copy its own files,
+# keys among them, into Shared) is refused. run-as reads the app's files:
+# the APK is a debug build.
+adb logcat -c
+adb shell run-as "$PKG" mkdir -p files/home
+adb shell run-as "$PKG" sh -c "'echo secret > files/home/not-for-sharing'"
+adb shell am start -n "$PKG/.InfernodeShareActivity" -a android.intent.action.SEND -t text/plain \
+  --es android.intent.extra.SUBJECT "'WhatsApp Chat with Dana'" \
+  --es android.intent.extra.TEXT "'Dana: Thursday 2pm at Kopi Tiam?'"
+sleep 8
+adb shell am start -n "$PKG/.InfernodeShareActivity" -a android.intent.action.SEND -t text/plain \
+  --eu android.intent.extra.STREAM "file:///data/data/$PKG/files/home/not-for-sharing"
+sleep 5
+adb logcat -d > share.log 2>&1 || true
+cat share.log >> launch.log
+LIST=$(adb shell run-as "$PKG" ls files/home/Shared 2>&1 || true)
+echo "Shared: $LIST"
+if grep -qiE "$SIG" share.log; then
+  echo "::error::sharing to InferNode crashed"
+  grep -iE "$SIG|InfernodeShare" share.log | head -40
+  exit 1
+fi
+if ! echo "$LIST" | grep -q '^WhatsApp Chat with Dana .*\.txt$'; then
+  echo "::error::shared text was not kept in files/home/Shared"
+  grep -iE 'InfernodeShare' share.log | head -20
+  exit 1
+fi
+F=$(echo "$LIST" | grep '^WhatsApp Chat with Dana ' | head -1 | tr -d '\r')
+BODY=$(adb shell run-as "$PKG" cat "'files/home/Shared/$F'" | tr -d '\r')
+if [ "$BODY" != "Dana: Thursday 2pm at Kopi Tiam?" ]; then
+  echo "::error::shared text kept as '$BODY'"
+  exit 1
+fi
+if [ "$(echo "$LIST" | grep -c .)" -ne 1 ]; then
+  echo "::error::a file: URI was copied into Shared: $LIST"
+  exit 1
+fi
+echo "Share smoke OK: text kept in Shared, a file: URI refused."

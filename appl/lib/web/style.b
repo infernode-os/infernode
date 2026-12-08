@@ -8079,6 +8079,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.safe |= bit;
 		else
 			st.safe &= ~bit;
+		# bit << 4: its start or end is the writing mode's, not the
+		# flex line's (start, not flex-start: Align 3 §4.2), which a
+		# reversed flex direction does not swap
+		if(sawwm)
+			st.safe |= bit << 4;
+		else
+			st.safe &= ~(bit << 4);
 	"row-gap" or "column-gap" =>
 		l: Len;
 		if(id == "normal")
@@ -8344,19 +8351,27 @@ display(x: array of ref Tok): int
 
 # whether the last alignment value parsed had the "safe" keyword
 sawsafe := 0;
+sawwm := 0;
 
 alignment(x: array of ref Tok): int
 {
 	a := -1;
 	sawsafe = 0;
+	sawwm = 0;
 	for(k := 0; k < len x; k++) {
 		if(x[k].kind != Kident)
 			return -1;
 		case lower(x[k].s) {
 		"normal" => a = ALnormal;
 		"stretch" => a = ALstretch;
-		"start" or "flex-start" or "self-start" => a = ALstart;
-		"end" or "flex-end" or "self-end" => a = ALend;
+		"flex-start" => a = ALstart;
+		"flex-end" => a = ALend;
+		"start" or "self-start" =>
+			a = ALstart;
+			sawwm = 1;
+		"end" or "self-end" =>
+			a = ALend;
+			sawwm = 1;
 		"center" => a = ALcenter;
 		"baseline" or "first" or "last" => a = ALbaseline;
 		"space-between" => a = ALbetween;

@@ -3793,6 +3793,14 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		# reversed line is then mirrored in its space: that reverses
 		# both the order and the justification at once.
 		jc := st.justifycontent;
+		if((st.flexdir == 1 || st.flexdir == 3) && st.safe & 32) {
+			# start and end are the writing mode's: a reversed line's
+			# far end (flexbox_justifycontent-start)
+			if(jc == Style->ALstart)
+				jc = Style->ALend;
+			else if(jc == Style->ALend)
+				jc = Style->ALstart;
+		}
 		if(freem < 0 && (st.safe & 2))
 			jc = Style->ALstart;	# safe: overflow past the end edge
 		# in fractions of a pixel, each position rounded, so that the

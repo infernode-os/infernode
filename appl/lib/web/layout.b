@@ -3166,6 +3166,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		if(contenth > 0)
 			empty = 0;
 	}
+	if((ncl := clampof(b)) > 0 && len b.lines == 0 && clampcount(b) > ncl) {
+		# line-clamp over the lines of the blocks within it, in order
+		(nil, cy) := clampkids(b, ncl, b.st.wbox & Style->WBclamp);
+		if(cy >= 0)
+			contenth = cy - b.bt - b.pt;
+	}
 	h := sh;
 	if(h < 0) {
 		h = contenth + vextra(b);
@@ -11288,7 +11294,14 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	balancecount = array[Maxgroups] of {* => 0};
 	balancegroup = 0;
 	inlinestart = s0;
-	layinline1(l, b, cw, ch, fc, ox, oy);
+	h0 := layinline1(l, b, cw, ch, fc, ox, oy);
+	if((ncl := clampof(b)) > 0 && len b.lines > ncl) {
+		# not balanced when clamped: the lines kept are as they fall,
+		# the last ending in its ellipsis (text-wrap-balance-005)
+		balancing = 0;
+		balancecount = nil;
+		return h0;
+	}
 	want := balancecount;
 	ngroups := balancegroup + 1;
 	if(ngroups > Maxgroups)
@@ -11579,7 +11592,187 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	}
 	b.lines = a;
 	inlineend = f.frac;
+	if(len a > 0 && !b.st.dirrtl) {
+		n := clampof(b);
+		if(n > 0 && len a > n) {
+			# line-clamp: the content ends with the nth line, which
+			# ends with an ellipsis (Overflow 4 §4); -webkit-line-clamp
+			# leaves the lines after it to overflow, the property
+			# discards them
+			ellipsize(b, a[n-1], b.bl + b.pl + cw, 1);
+			if(b.st.wbox & Style->WBclamp)
+				b.lines = a[0:n];
+			return a[n-1].y + a[n-1].h - b.bt - b.pt;
+		}
+		eb := ellipsisbox(b);
+		if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
+			for(i = 0; i < len a; i++)
+				ellipsize(b, a[i], b.bl + b.pl + cw, 0);
+	}
 	return f.y - b.bt - b.pt;
+}
+
+# the lines line-clamp keeps, 0 for all: the property's, or the legacy
+# -webkit-line-clamp's on a vertical -webkit-box
+clampof(b: ref Box): int
+{
+	st := b.st;
+	if(st.colcount > 0 || st.colwidth.kind != Style->Lauto)
+		return 0;	# not a multicol container's (line-clamp-039)
+	# not a form control's or a fieldset's lines (line-clamp-form-*)
+	if(istag(b, Dom->Ttextarea) || istag(b, Dom->Tinput) || istag(b, Dom->Tselect) ||
+	   istag(b, Dom->Tbutton) || istag(b, Dom->Tfieldset))
+		return 0;
+	if(st.clamp > 0 && (st.wbox & Style->WBclamp || (st.wbox & (Style->WBbox|Style->WBvert)) == (Style->WBbox|Style->WBvert)))
+		return st.clamp;
+	return 0;
+}
+
+# whose text-overflow b's lines take: an anonymous block's are its
+# element's (text-overflow-in-anonymous-block)
+ellipsisbox(b: ref Box): ref Box
+{
+	while(b.node == 0 && b.parent != nil && !b.inl)
+		b = b.parent;
+	return b;
+}
+
+# the in-flow blocks of b's formatting context, in order, that count
+# toward its line-clamp: not floats, not out of flow, not those that
+# are formatting contexts of their own
+clampable(c: ref Box): int
+{
+	return !isabs(c) && !c.inl && c.st.float == Style->Fnone && !isbfc(c);
+}
+
+# the lines in b's formatting context
+clampcount(b: ref Box): int
+{
+	if(len b.lines > 0)
+		return len b.lines;
+	n := 0;
+	for(i := 0; i < len b.kids; i++)
+		if(clampable(b.kids[i]))
+			n += clampcount(b.kids[i]);
+	return n;
+}
+
+# the nth line of b's formatting context ended with an ellipsis, and
+# where b's content ends with it, from b's top; -1 if there are fewer,
+# with how many are still to come.  The property (not the -webkit- one)
+# discards what follows: the lines after it, and each box it is in
+# ends there, its padding and border closing it (line-clamp-012)
+clampkids(b: ref Box, n: int, discard: int): (int, int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		c := b.kids[i];
+		if(!clampable(c))
+			continue;
+		y := -1;
+		if(len c.lines > 0) {
+			if(len c.lines < n) {
+				n -= len c.lines;
+				continue;
+			}
+			ln := c.lines[n-1];
+			ellipsize(c, ln, c.w - c.br - c.pr, 1);
+			if(discard)
+				c.lines = c.lines[0:n];
+			y = ln.y + ln.h;
+		} else
+			(n, y) = clampkids(c, n, discard);
+		if(y >= 0) {
+			if(discard) {
+				c.h = y + c.pb + c.bb;
+				return (0, c.y + c.h);
+			}
+			return (0, c.y + y);
+		}
+	}
+	return (n, -1);
+}
+
+# a line that overflows its block's content edge at right, or one that
+# must show more follows (force), ends with an ellipsis in the block's
+# font: what does not fit before it is cut, a character at a time
+# (UI 4 §5.2)
+ellipsize(b: ref Box, ln: ref Line, right, force: int)
+{
+	end := 0;
+	for(i := 0; i < len ln.frags; i++) {
+		f := ln.frags[i];
+		if(f.kind != Fspan && f.x + f.w > end)
+			end = f.x + f.w;
+	}
+	if(!force && end <= right)
+		return;
+	fc := face(b.st);
+	e := "\u2026";
+	if(!force && (eb := ellipsisbox(b)).st.ellipsistext != nil)
+		e = eb.st.ellipsistext;	# line-clamp's is always the ellipsis (line-clamp-with-text-overflow-string)
+	ew := ir(fc.width(e));
+	lim := right - ew;
+	kept: list of ref Frag;
+	end = b.bl + b.pl;
+	first := 1;	# the line's first character or atomic is clipped, never elided (UI 4 §5.2)
+	lastf: ref Frag;	# the text the ellipsis follows
+	for(i = 0; i < len ln.frags; i++) {
+		f := ln.frags[i];
+		case f.kind {
+		Ftext =>
+			if(f.text == "")
+				break;
+			if(f.x + f.w > lim) {
+				t := f.text;
+				k := len t;
+				w := 0.0;
+				while(k > 0 && real f.x + (w = f.face.width(t[0:k])) > real lim)
+					k--;
+				if(k == 0 && first) {
+					k = 1;
+					w = f.face.width(t[0:1]);
+				}
+				if(k == 0)
+					continue;
+				f.text = t[0:k];
+				f.w = ir(w);
+				f.fw = w;
+				f.tls = 0;
+			}
+			first = 0;
+		Fatomic =>
+			if(f.x + f.w > lim && !first)
+				continue;
+			first = 0;
+		Fspan =>
+			if(f.x >= lim)
+				continue;
+			if(f.x + f.w > lim)
+				f.w = lim - f.x;
+		}
+		if(f.kind != Fspan && f.x + f.w > end) {
+			end = f.x + f.w;
+			lastf = nil;
+			if(f.kind == Ftext && f.text != "")
+				lastf = f;
+		}
+		kept = f :: kept;
+	}
+	base := ln.base;
+	ef := ref Frag(Ftext, end, ir(real base - fc.ascent), ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
+	if(lastf != nil) {
+		# its glyphs go on from the text before it unrounded, as they
+		# would in the same run
+		ef.wfx = lastf.wfx;
+		ef.fx = real (lastf.x - end) + lastf.fx + lastf.fw;
+	}
+	kept = ef :: kept;
+	a := array[len kept] of ref Frag;
+	for(i = len a - 1; i >= 0; i--) {
+		a[i] = hd kept;
+		kept = tl kept;
+	}
+	ln.frags = a;
 }
 
 finishh := -1.0;	# the height finish gave its line, unrounded; -1 where it is no sum of text's

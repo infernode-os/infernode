@@ -2640,7 +2640,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -6655,6 +6655,27 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(d < 0)
 			return 0;
 		st.display = d;
+		st.wbox &= ~WBbox;
+		if(id == "-webkit-box")
+			st.wbox |= WBbox;
+	"-webkit-box-orient" =>
+		case id {
+		"vertical" or "block-axis" =>	st.wbox |= WBvert;
+		"horizontal" or "inline-axis" =>	st.wbox &= ~WBvert;
+		* =>	return 0;
+		}
+	"line-clamp" or "-webkit-line-clamp" =>
+		n := 0;
+		if(id != "none") {
+			(ok, r) := number(v, ctx);
+			if(!ok || r < 1.0 || r != real int r)
+				return 0;
+			n = int r;
+		}
+		st.clamp = n;
+		st.wbox &= ~WBclamp;
+		if(nm == "line-clamp")
+			st.wbox |= WBclamp;
 	"position" =>
 		case id {
 		"static" => st.position = Pstatic;
@@ -7841,7 +7862,20 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		* => return 0;
 		}
 	"text-overflow" =>
-		st.ellipsis = id == "ellipsis";
+		# one value, or the line's start edge's and its end's: the end's
+		# is the one drawn
+		x := nows(v);
+		if(len x < 1 || len x > 2)
+			return 0;
+		t := x[len x - 1];
+		st.ellipsistext = nil;
+		if(t.kind == Kstring) {
+			st.ellipsis = 1;
+			st.ellipsistext = t.s;
+		} else if(t.kind == Kident && (t.s == "ellipsis" || t.s == "clip"))
+			st.ellipsis = t.s == "ellipsis";
+		else
+			return 0;
 	"text-decoration-line" =>
 		dl := 0;
 		x := nows(v);
@@ -8787,7 +8821,9 @@ copyprop(d, s: ref St, nm: string)
 {
 	aliasrtl = d.dirrtl;
 	case alias(nm) {
-	"display" => d.display = s.display;
+	"display" => d.display = s.display; d.wbox = d.wbox & ~WBbox | s.wbox & WBbox;
+	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;
+	"line-clamp" or "-webkit-line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp;
 	"position" => d.position = s.position;
 	"float" => d.float = s.float;
 	"clear" => d.clear = s.clear;
@@ -8927,7 +8963,7 @@ copyprop(d, s: ref St, nm: string)
 		d.keepall = s.keepall;
 		d.lbmode = s.lbmode;
 	"overflow-wrap" => d.anywhere = s.anywhere;
-	"text-overflow" => d.ellipsis = s.ellipsis;
+	"text-overflow" => d.ellipsis = s.ellipsis; d.ellipsistext = s.ellipsistext;
 	"text-decoration-line" => d.decoration = s.decoration;
 	"text-decoration-color" => d.decorationcolor = s.decorationcolor;
 	"text-decoration-style" => d.decorationstyle = s.decorationstyle;

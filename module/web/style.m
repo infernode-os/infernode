@@ -71,6 +71,7 @@ Style: module
 	Ovisible, Ohidden, Oclip, Oscroll, Oauto: con iota;	# overflow
 	# contain
 	CTpaint, CTlayout, CTsize, CTstyle, CTinlinesize: con 1 << iota;
+	WBbox, WBvert, WBclamp: con 1 << iota;
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
 	Astart, Aend, Aleft, Aright, Acenter, Ajustify, Aauto: con iota;	# text-align (auto: text-align-last only)
@@ -303,6 +304,9 @@ Style: module
 		ffs:	list of (string, int);	# font-feature-settings, in order; nil for normal
 		langover:	string;	# font-language-override: an OpenType language system tag, four characters ("TRK "); nil for normal
 		uamargin:	int;	# 1: margin-top, 2: margin-bottom is the UA style sheet's (quirks mode drops them at a body's or cell's edge)
+		clamp:	int;	# line-clamp, -webkit-line-clamp: the lines kept, 0 none
+		wbox:	int;	# WBbox display: -webkit-box, WBvert -webkit-box-orient: vertical, WBclamp clamp is line-clamp's
+		ellipsistext:	string;	# text-overflow: <string>, the ellipsis's text in its place
 
 		new:	fn(): ref St;		# initial values
 	};

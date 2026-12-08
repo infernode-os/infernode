@@ -321,6 +321,7 @@ Style: module
 		bgexpr:	array of ref Css->Tok;	# background-color: a function of currentcolor, resolved with each element's own color (inherited as it is)
 		flexlines:	int;	# flex-line-count: the least number of lines a balanced flex container makes
 		flexbalance:	int;	# flex-wrap: balance, with wrap or wrap-reverse (Flexbox 2 §9.7)
+		runin:	int;	# display: run-in (a block unless a block follows it: CSS 2.1 §9.2.3)
 
 		new:	fn(): ref St;		# initial values
 	};

@@ -1013,7 +1013,97 @@ children(b: ref B, n: int, st: ref St): list of ref Box
 				r = hd l :: r;
 		}
 	}
-	return rev(r);
+	return runins(st, rev(r));
+}
+
+# a run-in's boxes as an inline box's: the anonymous blocks round its
+# inline content opened, an anonymous table made an inline one; none
+# when a block is left
+runinkids(a: array of ref Box): (int, list of ref Box)
+{
+	r: list of ref Box;
+	for(i := len a - 1; i >= 0; i--) {
+		k := a[i];
+		if(k.node == 0 && k.kind == Kblock && !k.inl) {
+			(ok, l) := runinkids(k.kids);
+			if(!ok)
+				return (0, nil);
+			for(l = rev(l); l != nil; l = tl l)
+				r = hd l :: r;
+			continue;
+		}
+		if(k.node == 0 && k.kind == Ktable && !k.inl) {
+			k = ref *k;
+			k.inl = 1;
+		} else if(isblocklevel(k))
+			return (0, nil);
+		r = k :: r;
+	}
+	return (1, r);
+}
+
+# A run-in box with no block in it, followed by a block box (floats,
+# absolutely positioned boxes and white space between), becomes the
+# first inline box of that block; any other is a block (CSS 2.1 §9.2.3)
+runins(st: ref St, kids: list of ref Box): list of ref Box
+{
+	case st.display {
+	Style->Dblock or Style->Dflowroot or Style->Dlistitem or Style->Dinlineblock or Style->Dtablecell or Style->Dtablecaption =>
+		;
+	* =>
+		return kids;
+	}
+	any := 0;
+	for(l := kids; l != nil; l = tl l)
+		if((hd l).kind == Kblock && (hd l).st.runin)
+			any = 1;
+	if(!any)
+		return kids;
+	a := toarray(kids);
+	for(i := 0; i < len a; i++) {
+		k := a[i];
+		if(k == nil || k.kind != Kblock || !k.st.runin || isoof(k) || k.inl || k.node == 0)
+			continue;
+		# (an anonymous table its table parts made is an inline table,
+		# as in an inline box: CSS 2.1 §17.2.1)
+		(ok, rk) := runinkids(k.kids);
+		if(!ok)
+			continue;
+		j: int;
+		j = i + 1;
+		while(j < len a && a[j] != nil && (isoof(a[j]) || blankrun(a[j] :: nil, 1)))
+			j++;
+		if(j >= len a || a[j] == nil)
+			continue;
+		t := a[j];
+		if(t.kind != Kblock || t.inl || t.st.runin || t.st.display != Style->Dblock && t.st.display != Style->Dlistitem || isoof(t))
+			continue;
+		ri := ref *k;
+		ri.kind = Kinline;
+		ri.inl = 1;
+		ri.st = ref *k.st;
+		ri.st.display = Style->Dinline;
+		ri.st.runin = 0;
+		ri.kids = toarray(rk);
+		nt := ref *t;
+		tk: list of ref Box;
+		for(m := len t.kids - 1; m >= 1; m--)
+			tk = t.kids[m] :: tk;
+		if(len t.kids > 0 && t.kids[0].kind == Kmarker)
+			tk = t.kids[0] :: ri :: tk;	# after a list item's marker
+		else if(len t.kids > 0)
+			tk = ri :: t.kids[0] :: tk;
+		else
+			tk = ri :: nil;
+		nt.kids = fixkids(nt, tk);
+		a[j] = nt;
+		a[i] = nil;
+	}
+	r: list of ref Box;
+	for(i = len a - 1; i >= 0; i--)
+		if(a[i] != nil)
+			r = a[i] :: r;
+	return r;
 }
 
 nextkid(b: ref B, c: int): int

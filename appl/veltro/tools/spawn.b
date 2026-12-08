@@ -176,6 +176,10 @@ init(): string
 		storeaddr = sa;
 	}
 	schedlock = chan[1] of int;
+	sesslock = chan[1] of int;
+	# made here, in the loader's proc: tools9p's own, outside every call
+	guardc = chan[32] of (string, int);
+	spawn sesskeeper(guardc);
 	inited = 1;
 	return nil;
 }
@@ -578,6 +582,7 @@ exec(args: string): string
 			continue;
 		}
 		child := ref Child(idx, cpid, kfd, sess, pipefds[0], "");
+		guardsession(sess, cpid);
 		started = child :: started;
 		goc <-= 1;
 
@@ -743,6 +748,69 @@ newsession(cfg: ref NsConstruct->LLMConfig): (string, ref Sys->FD, ref Sys->FD, 
 	return (sess, askfd, toolsfd, nil);
 }
 
+# A subagent's model session is closed when it ends, by its collector
+# or keeper (stopchild).  A call whose caller gave up is killed whole,
+# its collectors with it (tools9p's stopcall), and nothing was left to
+# close the sessions: the model service kept them for good.  So each is
+# also given a guard, made by a proc of the loader's (tools9p's, made at
+# init, outside every call), that closes it when the subagent's process
+# group has gone, if no one has.  Each session is closed once, by the
+# first of the two; one never guarded (no grpwait, as in the native
+# kernel; no keeper) is its collector's alone, as before.
+sesslock: chan of int;
+opensess: list of (string, int);	# session, its subagent's group
+guardc: chan of (string, int);
+
+guardsession(sess: string, pid: int)
+{
+	sesslock <-= 1;
+	opensess = (sess, pid) :: opensess;
+	<-sesslock;
+	alt {
+	guardc <-= (sess, pid) =>
+		;
+	* =>
+		;
+	}
+}
+
+# Close the session of the subagent of pid, unless it has been.
+closeonce(sess: string, pid: int)
+{
+	sesslock <-= 1;
+	found := 0;
+	rest: list of (string, int);
+	for(l := opensess; l != nil; l = tl l) {
+		(s, p) := hd l;
+		if(s == sess && p == pid && !found)
+			found = 1;
+		else
+			rest = hd l :: rest;
+	}
+	opensess = rest;
+	<-sesslock;
+	if(found)
+		closesession(sess);
+}
+
+sesskeeper(c: chan of (string, int))
+{
+	for(;;) {
+		(sess, pid) := <-c;
+		spawn sessguard(sess, pid);
+	}
+}
+
+sessguard(sess: string, pid: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/grpwait", pid), Sys->OREAD);
+	if(fd == nil)
+		return;
+	buf := array[16] of byte;
+	if(sys->read(fd, buf, len buf) > 0)
+		closeonce(sess, pid);
+}
+
 # Release a model session. The ctl "close" decrements the self-reference
 # (refs 1→0), allowing the server to free the session immediately rather
 # than waiting for a server restart.
@@ -762,7 +830,7 @@ stopchild(c: ref Child)
 		c.kfd = nil;
 	}
 	if(c.sess != "") {
-		closesession(c.sess);
+		closeonce(c.sess, c.pid);
 		c.sess = "";
 	}
 }

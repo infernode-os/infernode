@@ -28,6 +28,8 @@ TARG=\
 	layers_test.dis\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
+	charongate.dis\
+	charonsignin.dis\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\

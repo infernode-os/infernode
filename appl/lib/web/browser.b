@@ -30,6 +30,11 @@ include "web/page.m";
 include "web/browser.m";
 include "js.m";
 	js: Js;	# a type only: each page loads its own
+include "keyring.m";
+	keyring: Keyring;
+include "security.m";
+	random: Random;
+include "factotum.m";
 	Event: import js;
 
 # how a navigation changes history
@@ -72,7 +77,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -1485,7 +1490,7 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	if(pg == nil)
 		return "no page";
 	d := pg.doc;
-	(forms, fnode, order) := formnumbers(d);
+	(nil, fnode, nil) := formnumbers(d);
 	if(form < 1 || form >= len fnode)
 		return sys->sprint("no form %d", form);
 	fe := fnode[form];
@@ -1494,6 +1499,164 @@ Session.submit(s: self ref Session, form, submitter: int): string
 		if(ask(s, ref Event.Submit(fe, submitter, reply), reply) || s.pg != pg)
 			return nil;
 	}
+	# read after the page's submit event, which may have changed it
+	(r, err) := formreq(d, form, submitter);
+	if(err != nil)
+		return err;
+	if((err = secretcheck(s, pg, form, r)) != nil)
+		return err;
+	if(r.method == "POST") {
+		if((err = gatecheck(s, r)) != nil)
+			return err;
+		if(r.enctype == "multipart/form-data") {
+			(ctype, body) := multipart(r.fields);
+			return navigate(s, r.url, "POST", ctype, body, Hnew);
+		}
+		return navigate(s, r.url, "POST", r.enctype, array of byte urlencoded(r.fields), Hnew);
+	}
+	return navigate(s, r.url, "GET", nil, nil, Hnew);
+}
+
+Session.signin(s: self ref Session, form: int, user: string): string
+{
+	pg := s.pg;
+	if(pg == nil)
+		return "no page";
+	d := pg.doc;
+	(forms, fnode, order) := formnumbers(d);
+	if(form < 1 || form >= len fnode)
+		return sys->sprint("no form %d", form);
+	(r, err) := formreq(d, form, 0);
+	if(err != nil)
+		return err;
+	if(r.method != "POST")
+		return "not filled: a password goes only into a form sent by POST";
+	if(lower(scheme(d.url)) != "https" || lower(scheme(r.url)) != "https")
+		return "not filled: a password goes only into an https page's form sent over https";
+	host := urlhost(d.url);
+	if(host == nil || urlhost(r.url) != host)
+		return "not filled: the form is sent to " + urlhost(r.url) + ", not to the page's host " + host;
+	pw := 0;
+	uf := 0;
+	for(i := 0; i < len order; i++) {
+		n := order[i];
+		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
+			continue;
+		case kindof(d, n) {
+		"password" =>
+			if(pw != 0)
+				return "not filled: the form has two password fields (a new password?)";
+			pw = n;
+		"text" or "email" =>
+			if(pw == 0)
+				uf = n;
+		}
+	}
+	if(pw == 0)
+		return "not filled: the form has no password field";
+	for(i = 0; i < len user; i++)
+		if(user[i] <= ' ' || user[i] == '\'' || user[i] == '=' || user[i] == 16r7f)
+			return "not filled: a user name is one word";
+	spec := "proto=pass service=web dom=" + host;
+	if(user != "")
+		spec += " user=" + user;
+	fac := load Factotum Factotum->PATH;
+	if(fac == nil)
+		return sys->sprint("not filled: cannot load factotum: %r");
+	fac->init();
+	(u, p) := fac->getuserpasswd(spec);
+	if(p == nil)
+		return sys->sprint("not filled: no key %s in factotum: %r", spec);
+	if(uf != 0 && u != "") {
+		if((err = s.set(uf, u)) != nil)
+			return err;
+	}
+	if((err = s.set(pw, p)) != nil)
+		return err;
+	lock(s);
+	if(s.filledpg != pg)
+		s.filled = nil;
+	s.filledpg = pg;
+	s.filled = pw :: s.filled;
+	s.filledhost = host;
+	unlock(s);
+	return nil;
+}
+
+# a form holding what signin filled is sent by POST over https to the
+# host whose key it was, and nowhere else (another button's formaction
+# or formmethod could send it elsewhere, or put it in a URL)
+secretcheck(s: ref Session, pg: ref Pg, form: int, r: ref Formreq): string
+{
+	if(s.filledpg != pg || s.filled == nil)
+		return nil;
+	(forms, nil, nil) := formnumbers(pg.doc);
+	for(l := s.filled; l != nil; l = tl l) {
+		n := hd l;
+		if(n >= len forms || forms[n] != form)
+			continue;
+		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost)
+			return "form not sent: it holds the password of " + s.filledhost + ", which goes only to it, by POST over https";
+	}
+	return nil;
+}
+
+# a URL's host, in lower case, without user or port; nil if it has
+# anything a host name or address has not
+urlhost(u: string): string
+{
+	for(i := 0; i + 2 < len u; i++)
+		if(u[i] == ':') {
+			if(u[i+1] != '/' || u[i+2] != '/')
+				return nil;
+			u = u[i+3:];
+			break;
+		}
+	for(i = 0; i < len u; i++)
+		if(u[i] == '/' || u[i] == '?' || u[i] == '#') {
+			u = u[0:i];
+			break;
+		}
+	for(i = len u - 1; i >= 0; i--)
+		if(u[i] == '@') {
+			u = u[i+1:];
+			break;
+		}
+	if(u != nil && u[0] == '[') {
+		for(i = 0; i < len u; i++)
+			if(u[i] == ']')
+				break;
+		u = u[0:i+1];
+	} else
+		for(i = 0; i < len u; i++)
+			if(u[i] == ':') {
+				u = u[0:i];
+				break;
+			}
+	u = lower(u);
+	for(i = 0; i < len u; i++) {
+		c := u[i];
+		if(!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '[' || c == ']' || c == ':'))
+			return nil;
+	}
+	return u;
+}
+
+# A form's submission, as HTML has it made (§4.10.21.3): where, how, and
+# the entries, in the document's order.  A GET's url carries them.
+Formreq: adt {
+	method:	string;	# GET or POST
+	url:	string;
+	enctype:	string;	# a POST's
+	fields:	list of (string, string, string);	# name, value, kind: "file", "password" or ""
+};
+
+formreq(d: ref Doc, form, submitter: int): (ref Formreq, string)
+{
+	(forms, fnode, order) := formnumbers(d);
+	if(form < 1 || form >= len fnode)
+		return (nil, sys->sprint("no form %d", form));
+	fe := fnode[form];
 	action := d.attr(fe, "action");
 	method := lower(d.attr(fe, "method"));
 	if(submitter > 0 && submitter < d.n) {
@@ -1510,8 +1673,9 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	enctype := lower(d.attr(fe, "enctype"));
 	if(submitter > 0 && submitter < d.n && d.hasattr(submitter, "formenctype"))
 		enctype = lower(d.attr(submitter, "formenctype"));
-	multi := method == "post" && enctype == "multipart/form-data";
-	q: list of (string, string, int);	# name, value, a file's; reversed
+	post := method == "post";
+	multi := post && enctype == "multipart/form-data";
+	q: list of (string, string, string);	# reversed
 	for(i := 0; i < len order; i++) {
 		n := order[i];
 		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
@@ -1523,51 +1687,286 @@ Session.submit(s: self ref Session, form, submitter: int): string
 		"submit" or "image" =>
 			if(n != submitter)
 				continue;
-			q = (f.name, f.value, 0) :: q;
+			q = (f.name, f.value, "") :: q;
 		"file" =>
 			# no file is chosen (there is no way to choose one): a
 			# multipart form says so, as a browser's does
 			if(multi)
-				q = (f.name, "", 1) :: q;
+				q = (f.name, "", "file") :: q;
 		"reset" or "button" =>
 			continue;
 		"checkbox" or "radio" =>
 			if(f.checked)
-				q = (f.name, f.value, 0) :: q;
+				q = (f.name, f.value, "") :: q;
 		"select" =>
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
-					q = (f.name, (hd o).t0, 0) :: q;
+					q = (f.name, (hd o).t0, "") :: q;
 			if(f.options != nil && !anyselected(f.options))
-				q = (f.name, f.value, 0) :: q;
+				q = (f.name, f.value, "") :: q;
+		"password" =>
+			q = (f.name, f.value, "password") :: q;
 		* =>
-			q = (f.name, f.value, 0) :: q;
+			q = (f.name, f.value, "") :: q;
 		}
 	}
-	fl: list of (string, string, int);
+	fl: list of (string, string, string);
 	for(; q != nil; q = tl q)
 		fl = hd q :: fl;
-	if(multi) {
-		(ctype, body) := multipart(fl);
-		return navigate(s, url, "POST", ctype, body, Hnew);
+	if(post) {
+		if(!multi)
+			enctype = "application/x-www-form-urlencoded";
+		return (ref Formreq("POST", url, enctype, fl), nil);
 	}
-	qs := "";
-	for(; fl != nil; fl = tl fl)
-		qs = pair(qs, (hd fl).t0, (hd fl).t1);
-	if(method == "post")
-		return navigate(s, url, "POST", "application/x-www-form-urlencoded", array of byte qs, Hnew);
 	u := unfrag(url);
 	for(i = 0; i < len u; i++)
 		if(u[i] == '?') {
 			u = u[0:i];
 			break;
 		}
-	return navigate(s, u + "?" + qs, "GET", nil, nil, Hnew);
+	return (ref Formreq("GET", u + "?" + urlencoded(fl), nil, fl), nil);
+}
+
+urlencoded(fl: list of (string, string, string)): string
+{
+	qs := "";
+	for(; fl != nil; fl = tl fl)
+		qs = pair(qs, (hd fl).t0, (hd fl).t1);
+	return qs;
+}
+
+# The form a command would submit, and by which control: (0, 0) for one
+# that submits none.  A click as Session.click takes it, up the tree to
+# a submit button of a form, or through a label to its control.
+cmdform(d: ref Doc, cmd: string): (int, int)
+{
+	(nil, w) := sys->tokenize(cmd, " \t");
+	if(w == nil)
+		return (0, 0);
+	case hd w {
+	"submit" =>
+		if(tl w == nil)
+			return (0, 0);
+		f := int hd tl w;
+		b := 0;
+		if(tl tl w != nil)
+			b = int hd tl tl w;
+		return (f, b);
+	"click" =>
+		if(tl w == nil)
+			return (0, 0);
+		return clickform(d, int hd tl w, 0);
+	}
+	return (0, 0);
+}
+
+clickform(d: ref Doc, n, depth: int): (int, int)
+{
+	if(n <= 0 || n >= d.n || depth > 4)
+		return (0, 0);
+	f := dom->flat(d);
+	for(m := n; m > 1; m = shownparent(d, f, m)) {
+		nd := d.nodes[m];
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
+			continue;
+		case nd.tag {
+		Dom->Ta or Dom->Tarea =>
+			if(d.hasattr(m, "href"))
+				return (0, 0);
+		Dom->Tlabel =>
+			if((id := d.attr(m, "for")) != nil) {
+				for(c := 1; c < d.n; c++)
+					if(iscontrol(d, c) && d.attr(c, "id") == id && samescope(f, c, m))
+						return clickform(d, c, depth+1);
+			}
+			for(c := nextin(d, m, m); c != 0; c = nextin(d, c, m))
+				if(iscontrol(d, c))
+					return clickform(d, c, depth+1);
+		Dom->Tinput or Dom->Tbutton =>
+			if(disabled(d, m))
+				return (0, 0);
+			case kindof(d, m) {
+			"submit" or "image" =>
+				(forms, nil, nil) := formnumbers(d);
+				return (forms[m], m);
+			}
+			return (0, 0);
+		Dom->Tsummary =>
+			return (0, 0);
+		}
+	}
+	return (0, 0);
+}
+
+Session.request(s: self ref Session, cmd: string): string
+{
+	pg := s.pg;
+	if(pg == nil)
+		return "";
+	d := pg.doc;
+	(form, submitter) := cmdform(d, cmd);
+	if(form <= 0)
+		return "";
+	(r, err) := formreq(d, form, submitter);
+	if(err != nil || r.method != "POST")
+		return "";
+	t := "POST " + word(r.url) + "\n" + "enctype " + r.enctype + "\n";
+	for(l := r.fields; l != nil; l = tl l) {
+		(name, value, kind) := hd l;
+		case kind {
+		"password" =>
+			value = masked(value);
+		"file" =>
+			value = "(no file)";
+		}
+		t += "field " + word(name) + " " + oneline(value) + "\n";
+	}
+	lock(s);
+	if(s.gatekey == nil)
+		s.gatekey = newkey();
+	nonce := string ++approvals;
+	s.issued = nonce :: firstn(s.issued, Maxissued-1);
+	a := nonce + "." + reqmac(s.gatekey, nonce, r);
+	unlock(s);
+	return t + "approval " + a + "\n";
+}
+
+approvals := 0;
+Maxissued: con 16;
+
+Session.gateon(s: self ref Session)
+{
+	s.gate = 1;
+}
+
+Session.approve(s: self ref Session, approval: string)
+{
+	setapproval(s, approval, 0);
+}
+
+Session.byperson(s: self ref Session)
+{
+	setapproval(s, nil, 1);
+}
+
+# kept by process: a command's approval is its own, not that of another
+# command running beside it (the window's and the files')
+setapproval(s: ref Session, a: string, person: int)
+{
+	pid := sys->pctl(0, nil);
+	lock(s);
+	l: list of (int, string, int);
+	for(al := s.approvals; al != nil; al = tl al)
+		if((hd al).t0 != pid)
+			l = hd al :: l;
+	if(a != nil || person)
+		l = (pid, a, person) :: l;
+	s.approvals = l;
+	unlock(s);
+}
+
+# A POST of a gated session: let go only with the approval the command
+# carries, issued by request for this request exactly; it is used up.
+gatecheck(s: ref Session, r: ref Formreq): string
+{
+	if(!s.gate)
+		return nil;
+	pid := sys->pctl(0, nil);
+	a := "";
+	lock(s);
+	l: list of (int, string, int);
+	for(al := s.approvals; al != nil; al = tl al) {
+		(p, ap, person) := hd al;
+		if(p != pid)
+			l = hd al :: l;
+		else if(person) {
+			unlock(s);
+			return nil;	# the person at the window sends it
+		} else
+			a = ap;
+	}
+	s.approvals = l;
+	if(a == "") {
+		unlock(s);
+		return "form not sent: a post needs the user's approval (request)";
+	}
+	(nonce, mac) := splitdot(a);
+	found := 0;
+	rest: list of string;
+	for(il := s.issued; il != nil; il = tl il)
+		if(hd il == nonce && !found)
+			found = 1;
+		else
+			rest = hd il :: rest;
+	s.issued = nil;
+	for(; rest != nil; rest = tl rest)
+		s.issued = hd rest :: s.issued;
+	ok := found && s.gatekey != nil && mac == reqmac(s.gatekey, nonce, r);
+	unlock(s);
+	if(!ok)
+		return "form not sent: it is not the request approved";
+	return nil;
+}
+
+splitdot(a: string): (string, string)
+{
+	for(i := 0; i < len a; i++)
+		if(a[i] == '.')
+			return (a[0:i], a[i+1:]);
+	return (a, "");
+}
+
+firstn(l: list of string, n: int): list of string
+{
+	r: list of string;
+	for(; l != nil && n > 0; l = tl l) {
+		r = hd l :: r;
+		n--;
+	}
+	l = nil;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+newkey(): array of byte
+{
+	if(random == nil)
+		random = load Random Random->PATH;
+	if(random == nil)
+		raise "fail:cannot load Random";
+	return random->randombuf(Random->ReallyRandom, 32);
+}
+
+# HMAC-SHA-256 under the session's key of the nonce and the request:
+# every part counted, so none can be moved into another
+reqmac(key: array of byte, nonce: string, r: ref Formreq): string
+{
+	if(keyring == nil)
+		keyring = load Keyring Keyring->PATH;
+	b := array of byte (counted(nonce) + counted(r.method) + counted(r.url) + counted(r.enctype));
+	st := keyring->hmac_sha256(b, len b, key, nil, nil);
+	for(l := r.fields; l != nil; l = tl l) {
+		(name, value, kind) := hd l;
+		b = array of byte (counted(name) + counted(value) + counted(kind));
+		st = keyring->hmac_sha256(b, len b, key, nil, st);
+	}
+	dig := array[Keyring->SHA256dlen] of byte;
+	keyring->hmac_sha256(nil, 0, key, dig, st);
+	h := "";
+	for(i := 0; i < len dig; i++)
+		h += sys->sprint("%.2ux", int dig[i]);
+	return h;
+}
+
+counted(s: string): string
+{
+	return string len array of byte s + ":" + s;
 }
 
 # multipart/form-data (RFC 7578), as HTML has a form encoded: a part a
 # field, its name with quotes and line ends written %XX
-multipart(fl: list of (string, string, int)): (string, array of byte)
+multipart(fl: list of (string, string, string)): (string, array of byte)
 {
 	bound := "----charon";
 	for(;;) {
@@ -1581,9 +1980,9 @@ multipart(fl: list of (string, string, int)): (string, array of byte)
 	}
 	b := "";
 	for(; fl != nil; fl = tl fl) {
-		(name, value, file) := hd fl;
+		(name, value, kind) := hd fl;
 		b += "--" + bound + "\r\nContent-Disposition: form-data; name=\"" + partname(name) + "\"";
-		if(file)
+		if(kind == "file")
 			b += "; filename=\"\"\r\nContent-Type: application/octet-stream";
 		b += "\r\n\r\n" + value + "\r\n";
 	}
@@ -2990,7 +3389,9 @@ realmhelper(r: ref Realm)
 			if(rq.replace)
 				hist = Hnone;
 			e: string;
-			if(rq.method == "POST")
+			if(rq.method == "POST" && s.gate)
+				e = "a script's post is not sent: a gated session posts only a form the user approved";
+			else if(rq.method == "POST")
 				e = navigate(s, rq.url, "POST", rq.ctype, rq.body, hist);
 			else
 				e = navigate(s, rq.url, "GET", nil, nil, hist);

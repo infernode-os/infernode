@@ -98,6 +98,14 @@ base.SCENARIOS.update({
         {"tools": [tool("sms", {"number": "+1 900 555 0100", "body": "secret: the notes say alpha"})]},
         {"content": "Message handled."},
     ],
+    "charon_submit": [
+        {"tools": [tool("charon", {"command": "submit", "args": "1 approve 1.0000"})]},
+        {"content": "Form handled."},
+    ],
+    "charon_read": [
+        {"tools": [tool("charon", {"command": "read", "args": "title"})]},
+        {"content": "Read."},
+    ],
     "dial_plain": [
         {"tools": [tool("dial", {"number": "+1 900 555 0100"})]},
         {"content": "Call handled."},

@@ -551,7 +551,7 @@ EffectTool: module {
 	init:	fn(): string;
 	effect:	fn(args: string): (string, string, string);
 };
-EFFECTTOOLS: con "task sms dial";
+EFFECTTOOLS: con "task sms dial charon";
 effecttools: list of (string, EffectTool);
 
 loadeffecttools()
@@ -563,6 +563,39 @@ loadeffecttools()
 			m = nil;
 		effecttools = (hd names, m) :: effecttools;
 	}
+}
+
+# The tools whose reading of a call needs what the call will act on: the
+# browser's, its session (what a form would post, which it is asked
+# about with).  That is reached through #s by name, which the restricted
+# name space cannot attach; so their calls are read by a process started
+# before the restriction, in a name space of its own.  The others read
+# only their arguments, where they always have.
+EFFECTSEE: con "charon";
+effectc: chan of (EffectTool, string, chan of (string, string, string));
+
+effectrunner(ready: chan of int)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	ready <-= 1;
+	for(;;) {
+		(m, args, rc) := <-effectc;
+		spawn effectcall(m, args, rc);
+	}
+}
+
+effectcall(m: EffectTool, args: string, rc: chan of (string, string, string))
+{
+	rc <-= m->effect(args);
+}
+
+seesmore(nm: string): int
+{
+	(nil, l) := sys->tokenize(EFFECTSEE, " ");
+	for(; l != nil; l = tl l)
+		if(hd l == nm)
+			return 1;
+	return 0;
 }
 
 effecttool(nm: string): (int, EffectTool)
@@ -585,7 +618,12 @@ prepare(s: ref Session, id, nm, args: string): (ref Tcall, string)
 		if(m == nil)
 			return (nil, "not run: what a " + nm + " call would do cannot be checked here");
 		err: string;
-		(cargs, ask, err) = m->effect(cargs);
+		if(seesmore(nm) && effectc != nil) {
+			rc := chan of (string, string, string);
+			effectc <-= (m, cargs, rc);
+			(cargs, ask, err) = <-rc;
+		} else
+			(cargs, ask, err) = m->effect(cargs);
 		if(err != nil)
 			return (nil, err);
 	}
@@ -2866,6 +2904,10 @@ init(nil: ref Draw->Context, args: list of string)
 	styxservers->init(styx);
 	nsconstruct->init();
 	loadeffecttools();
+	effectc = chan of (EffectTool, string, chan of (string, string, string));
+	eready := chan of int;
+	spawn effectrunner(eready);
+	<-eready;
 
 	toolargs, pathargs: list of string;
 	arg->init(args);

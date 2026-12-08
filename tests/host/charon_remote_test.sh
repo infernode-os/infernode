@@ -83,7 +83,7 @@ mount -A '#scharon/fs' /mnt/charon
 /dis/tests/toolcall.dis $TOOL $CALLS > $T/a.out >[2=1]
 node=\`{grep ' text q' /mnt/charon/forms | sed 's/^[0-9]* ([0-9]*) .*/\1/'}
 btn=\`{grep ' submit go' /mnt/charon/forms | sed 's/^[0-9]* ([0-9]*) .*/\1/'}
-/dis/tests/toolcall.dis $TOOL 'set '^\$node^' opening hours' 'submit 1 '^\$btn 'read title' 'read body' >> $T/a.out >[2=1]
+/dis/tests/toolcall.dis -g $TOOL 'set '^\$node^' opening hours' 'submit 1 '^\$btn 'read title' 'read body' >> $T/a.out >[2=1]
 /dis/tests/toolcall.dis $TOOL 'navigate $U/' $TIMED > $T/a.timed >[2=1]
 touch $T/a-done
 while {! ftest -e $T/stop} {sleep 1}

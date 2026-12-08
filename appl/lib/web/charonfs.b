@@ -33,14 +33,14 @@ include "post9p.m";
 include "web/charonfs.m";
 
 Qroot, Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent,
-Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors, Qsel, Qhist: con iota;
+Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq: con iota;
 
-rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors, Qsel, Qhist};
+rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq};
 nodefiles := array[] of {Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren};
 
 names := array[] of {
 	"/", "ctl", "url", "title", "status", "text", "links", "forms", "find", "image", "event",
-	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors", "selection", "history",
+	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors", "selection", "history", "request",
 };
 
 # an open event file
@@ -250,7 +250,7 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 		t := ftype(f.path);
 		if(t == Qevent)
 			evqs = ref Evq(srv, f.fid, nil, 0, nil) :: evqs;
-		else if(t != Qctl && t != Qfind && (f.qtype & Sys->QTDIR) == 0)
+		else if(t != Qctl && t != Qfind && t != Qreq && (f.qtype & Sys->QTDIR) == 0)
 			f.data = contents(t, fnode(f.path));
 	Read =>
 		(f, err) := srv.canread(m);
@@ -301,6 +301,9 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			}
 		Qfind =>
 			query = s;
+		Qreq =>
+			# this fid's answer: the request the command would post
+			f.data = array of byte sess.request(s);
 		* =>
 			srv.reply(ref Rmsg.Error(m.tag, Eperm));
 			return;
@@ -412,13 +415,28 @@ ctl(s: string): string
 	"follow" =>
 		return sess.follow(num(arg));
 	"click" =>
-		return sess.click(num(arg));
+		(n, a) := split(arg);
+		sess.approve(a);
+		e := sess.click(num(n));
+		sess.approve(nil);
+		return e;
 	"set" =>
 		(n, v) := split(arg);
 		return sess.set(num(n), v);
 	"submit" =>
-		(f, b) := split(arg);
-		return sess.submit(num(f), num(b));
+		(f, rest) := split(arg);
+		(b, a) := split(rest);
+		sess.approve(a);
+		e := sess.submit(num(f), num(b));
+		sess.approve(nil);
+		return e;
+	"signin" =>
+		(f, user) := split(arg);
+		return sess.signin(num(f), user);
+	"gate" =>
+		if(arg != "on")
+			return "usage: gate on";
+		sess.gateon();
 	"width" =>
 		if(num(arg) <= 0 || num(arg) > Maxside)
 			return "bad width";
@@ -623,7 +641,7 @@ dirgen(p: big): (ref Sys->Dir, string)
 		return (dir(p, string n, 8r555), nil);
 	Qctl =>
 		return (dir(p, names[t], 8r222), nil);
-	Qfind =>
+	Qfind or Qreq =>
 		return (dir(p, names[t], 8r666), nil);
 	}
 	if(t < len names)

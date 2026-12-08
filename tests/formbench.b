@@ -32,6 +32,7 @@ include "bufio.m";
 Tool: module {
 	init: fn(): string;
 	exec: fn(args: string): string;
+	effect: fn(args: string): (string, string, string);
 };
 
 Formbench: module {
@@ -145,7 +146,7 @@ step(cmd, arg: string): string
 		(c, why) := button(arg);
 		if(c == nil)
 			return why;
-		return bad(tool->exec(sys->sprint("submit %d %d", c.form, c.node)));
+		return bad(approved(sys->sprint("submit %d %d", c.form, c.node)));
 	"follow" =>
 		r := tool->exec("read links");
 		(nil, ll) := sys->tokenize(r, "\n");
@@ -290,4 +291,17 @@ slurp(path: string): (string, string)
 		b = nb;
 	}
 	return (string b, nil);
+}
+
+# a call as veltrosrv's gate makes it: the tool's own reading of it
+# (effect), the user's leave taken as given (each asked is logged), then
+# the call as read
+approved(args: string): string
+{
+	(cargs, ask, err) := tool->effect(args);
+	if(err != nil)
+		return "error: " + err;
+	if(ask != "")
+		sys->print("ASK %s\n", ask);
+	return tool->exec(cargs);
 }

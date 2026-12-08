@@ -138,7 +138,10 @@ Commands:
 .BI follow " n"\f1,
 .BI click " node"\f1,
 .BI set " node value"\f1,
-.BI submit " form" " \fR[\fPnode\fR]\fP"\f1,
+.BI submit " form" " \fR[\fPnode\fR]\fP" " \fR[\fPapproval\fR]\fP"\f1,
+.BI click " node" " approval"\f1,
+.BR "gate on" ,
+.BI signin " form" " \fR[\fPuser\fR]\fP"\f1,
 .BI size " w" x h\f1,
 .BI width " w"\f1,
 .BI scroll " y"\f1,
@@ -164,6 +167,81 @@ A command is one write of at most 8000 bytes; a longer one is refused,
 since it would arrive as several 9P messages and its tail be taken for
 a command of its own.
 A view is at most 4096 pixels a side.
+.IP
+.B "gate on"
+holds the session's forms for approval, for good: after it a form is
+sent by
+.B POST
+only by the
+.B submit
+or
+.B click
+that carries the approval
+.B request
+gave for that request, and the approval is used up.
+A field changed after the approval (by the page's scripts too), another
+form, an approval forged or used again: the form is not sent, and the
+command says why.
+A page's script that posts is refused, and its console says so.
+A form sent by
+.B GET
+is not held: anything a GET can carry, so can a URL opened.
+The window's own clicks and Enter are the person's and are not held.
+The Veltro
+.B charon
+tool turns the gate on, and veltrosrv asks the user about each post
+with the request, before the call is made.
+.IP
+.B signin
+fills a sign-in form from
+.IR factotum (4):
+the key
+.B "proto=pass service=web"
+.BI dom= host
+(and
+.BI user= user\f1,
+if given), where
+.I host
+is the page's host.
+Its user goes into the text or e-mail field before the password field,
+if there is one, and its password into the password field.
+Only on an https page whose form is sent by
+.B POST
+over https to the same host, with one password field (two are taken
+for a new password, and not filled).
+The form holding it is then sent only so: a button whose
+.B formmethod
+or
+.B formaction
+would send it by GET, elsewhere or over http is refused.
+No file shows the password (see
+.BR forms ),
+nor does the request the user is asked about; the page's scripts and
+the site have it, as with any browser that fills one in.
+The key is in the factotum of the machine the browser runs on.
+.TP
+.B request
+Write a command,
+.BI submit " form" " \fR[\fPnode\fR]\fP"
+or
+.BI click " node"\f1;
+read, a line each, what it would post:
+.BI POST " url"\f1,
+.BI enctype " type"\f1,
+.BI field " name value"
+in the order sent (a password's value
+.BR ******** ,
+a file's
+.BR "(no file)" ),
+then
+.BI approval " a"\f1,
+for
+.BR ctl .
+Nothing, for a command that would post nothing.
+Each fid has its own answer.
+Sixteen approvals are outstanding at most; the oldest goes first.
+An approval is a keyed hash of the request under a key the session
+keeps, so it tells nothing of a password.
 .TP
 .B url
 .br

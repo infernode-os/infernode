@@ -1692,8 +1692,12 @@ must(what: string, op: int, params: array of byte): (array of byte, string)
 
 # pagescan's interval and window, in the 0.625 ms slots Write_Page_Scan_Activity
 # takes (7.3.20: 0x12 to 0x1000, the window no longer than the interval), and
-# its type (7.3.52: 0 standard, 1 interlaced); nil if they are none
-pagescan: array of int;
+# its type (7.3.52: 0 standard, 1 interlaced). 640 ms and 24 ms interlaced
+# unless ctl says otherwise: the Pis' radios share their antenna with
+# Wi-Fi, and in the controller's own (1280 and 11.25, standard) the Zero 2 W
+# answered 5 to 7 of 12 hosts' pages and the Pi 5 5 of 10, against all of
+# them with this (#1361); about 7% of the radio's time, against 1%
+pagescan := array[] of { 640*8/5, 24*8/5, 1 };
 pagetypes := array[] of {"standard", "interlaced"};
 
 pagescanargs(args: list of string): array of int

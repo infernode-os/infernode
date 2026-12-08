@@ -90,7 +90,12 @@ Browser: module
 		listen:	fn(s: self ref Session): chan of string;
 		unlisten:	fn(s: self ref Session, c: chan of string);
 
-		text:	fn(s: self ref Session): string;	# one block per line
+		text:	fn(s: self ref Session): string;	# one block per line: what a person sees
+		# the text on the page that is not seen, a block a line:
+		# why, a tab, the text.  Why is "visibility", "opacity 0",
+		# "clipped" (to a pixel), "off the page", "no size",
+		# "transparent" or "background colour"
+		hidden:	fn(s: self ref Session): string;
 		links:	fn(s: self ref Session): array of ref Link;
 		fields:	fn(s: self ref Session): array of ref Field;
 		find:	fn(s: self ref Session, what: string): string;	# lines of text() containing it

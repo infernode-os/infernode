@@ -899,37 +899,76 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
+	a := ref Acc(nil, nil);
+	blocktext(pg, pg.root, nil, a);
 	r := "";
-	for(l := rev(blocktext(pg, pg.root, nil)); l != nil; l = tl l)
+	for(l := rev(a.vis); l != nil; l = tl l)
 		r += hd l + "\n";
 	return r;
 }
 
-# The text of b and its descendants, one string per block, reversed.
-blocktext(pg: ref Pg, b: ref Box, acc: list of string): list of string
+# What text cannot show a person: so a page cannot put words before an
+# agent reading text that its reader would not see (a prompt in white
+# on white, behind opacity 0, off the page).  They are kept here, each
+# with why, for an agent that wants them.
+Session.hidden(s: self ref Session): string
 {
+	freshen(s);
+	pg := s.pg;
+	if(pg == nil)
+		return "";
+	a := ref Acc(nil, nil);
+	blocktext(pg, pg.root, nil, a);
+	r := "";
+	for(l := rev(a.hid); l != nil; l = tl l)
+		r += hd l + "\n";
+	return r;
+}
+
+# text a walk finds, reversed: what is seen, and what is not ("why\ttext")
+Acc: adt {
+	vis:	list of string;
+	hid:	list of string;
+};
+
+# The text of b and its descendants, one string per block.  why, if not
+# nil, is why b's content cannot be seen (an ancestor's).
+blocktext(pg: ref Pg, b: ref Box, why: string, a: ref Acc)
+{
+	if(why == nil)
+		why = boxhidden(pg, b);
 	if(b.st != nil && b.st.visibility != Style->Vvisible && b.kids == nil)
-		return acc;
+		return;
 	if(b.kind == Layout->Krow) {
 		row := "";
 		for(i := 0; i < len b.kids; i++) {
-			t := join(rev(blocktext(pg, b.kids[i], nil)), " ");
+			c := ref Acc(nil, nil);
+			blocktext(pg, b.kids[i], why, c);
+			t := join(rev(c.vis), " ");
 			if(row != "")
 				row += "\t";
 			row += t;
+			for(hl := rev(c.hid); hl != nil; hl = tl hl)
+				a.hid = hd hl :: a.hid;
 		}
 		if(trim(row) != "")
-			acc = row :: acc;
-		return acc;
+			a.vis = row :: a.vis;
+		return;
 	}
 	if(len b.lines > 0) {
 		pre := b.st != nil && (b.st.whitespace == Style->Wpre ||
 			b.st.whitespace == Style->Wprewrap || b.st.whitespace == Style->Wbreakspaces);
+		bx := absx(b);
+		by := absy(b);
 		t := "";
+		hid: list of (string, string);	# why, its text in this block
 		for(i := 0; i < len b.lines; i++) {
-			lt := linetext(pg, b.lines[i]);
+			(lt, lh) := linetext(pg, b.lines[i], why, bx, by);
+			for(; lh != nil; lh = tl lh)
+				hid = addhid(hid, hd lh);
 			if(pre) {
-				acc = lt :: acc;
+				if(lt != "")
+					a.vis = lt :: a.vis;
 				continue;
 			}
 			if(t != "" && lt != "" && t[len t - 1] != ' ' && lt[0] != ' ')
@@ -938,52 +977,232 @@ blocktext(pg: ref Pg, b: ref Box, acc: list of string): list of string
 		}
 		t = squash(t);
 		if(t != "")
-			acc = t :: acc;
+			a.vis = t :: a.vis;
+		for(hl := rev2(hid); hl != nil; hl = tl hl)
+			if((ht := squash((hd hl).t1)) != "")
+				a.hid = (hd hl).t0 + "\t" + ht :: a.hid;
 		# floats and positioned boxes among the inline content
 		for(i = 0; i < len b.kids; i++) {
 			k := b.kids[i];
-			if(!k.inl && k.kind != Layout->Ktext && k.kind != Layout->Kmarker)
-				acc = blocktext(pg, k, acc);
+			if(!k.inl && k.kind != Layout->Ktext && k.kind != Layout->Kmarker && k.parent == b)
+				blocktext(pg, k, why, a);
 		}
 	} else
 		for(i := 0; i < len b.kids; i++)
-			acc = blocktext(pg, b.kids[i], acc);
+			if(b.kids[i].parent == b)
+				blocktext(pg, b.kids[i], why, a);
+	# a positioned box is its containing block's (its parent), though
+	# kept among its own parent's kids: there it was read twice
 	for(l := b.pos; l != nil; l = tl l)
-		acc = blocktext(pg, hd l, acc);
-	return acc;
+		blocktext(pg, hd l, why, a);
 }
 
-linetext(pg: ref Pg, ln: ref Line): string
+addhid(l: list of (string, string), h: (string, string)): list of (string, string)
+{
+	return addhidat(l, h, 1);
+}
+
+# sep: whether a blank comes between this and the text before it of
+# the same reason, if neither has one
+addhidat(l: list of (string, string), h: (string, string), sep: int): list of (string, string)
+{
+	(why, t) := h;
+	r: list of (string, string);
+	found := 0;
+	for(; l != nil; l = tl l) {
+		(w, x) := hd l;
+		if(w == why && !found) {
+			if(sep && x != "" && t != "" && x[len x - 1] != ' ' && t[0] != ' ')
+				x += " ";
+			x += t;
+			found = 1;
+		}
+		r = (w, x) :: r;
+	}
+	if(!found)
+		r = h :: r;
+	return rev2(r);
+}
+
+rev2(l: list of (string, string)): list of (string, string)
+{
+	r: list of (string, string);
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+# a line's text that is seen, and what of it is not, by why
+linetext(pg: ref Pg, ln: ref Line, why: string, bx, by: int): (string, list of (string, string))
 {
 	t := "";
+	hid: list of (string, string);
 	end := -1;
+	hend := -1;
 	for(i := 0; i < len ln.frags; i++) {
 		f := ln.frags[i];
 		piece := "";
+		fw := why;
 		case f.kind {
 		Layout->Ftext =>
 			piece = f.text;
+			if(fw == nil)
+				fw = fraghidden(pg, f, bx, by);
 		Layout->Fatomic =>
-			piece = atomtext(pg, f.box);
+			if(fw == nil && f.box != nil)
+				fw = boxhidden(pg, f.box);
+			if(fw == nil) {
+				c := ref Acc(nil, nil);
+				piece = atomtext(pg, f.box, c);
+				for(hl := rev(c.hid); hl != nil; hl = tl hl) {
+					(w, x) := splittab(hd hl);
+					hid = addhid(hid, (w, x));
+				}
+			} else {
+				# all of it, seen there or not, is not seen here
+				c := ref Acc(nil, nil);
+				t0 := atomtext(pg, f.box, c);
+				for(hl := rev(c.hid); hl != nil; hl = tl hl) {
+					(nil, x) := splittab(hd hl);
+					if(t0 != "")
+						t0 += " ";
+					t0 += x;
+				}
+				hid = addhid(hid, (fw, t0));
+			}
+			fw = nil;
 		}
 		if(piece == "")
 			continue;
+		if(fw != nil) {
+			hid = addhidat(hid, (fw, piece), f.x > hend + 1);
+			hend = f.x + f.w;
+			continue;
+		}
 		if(t != "" && f.x > end + 1 && t[len t - 1] != ' ' && piece[0] != ' ')
 			t += " ";
 		t += piece;
 		end = f.x + f.w;
 	}
-	return t;
+	return (t, hid);
 }
 
-atomtext(pg: ref Pg, b: ref Box): string
+splittab(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\t')
+			return (s[0:i], s[i+1:]);
+	return ("", s);
+}
+
+atomtext(pg: ref Pg, b: ref Box, a: ref Acc): string
 {
 	if(b.kind == Layout->Kreplaced) {
 		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Timg)
 			return pg.doc.attr(b.node, "alt");
 		return b.text;
 	}
-	return join(rev(blocktext(pg, b, nil)), " ");
+	blocktext(pg, b, nil, a);
+	return join(rev(a.vis), " ");
+}
+
+# Why a box's content cannot be seen, whatever it holds: nil if it can.
+# Off the page by where it is only if it has an area (a box of none is
+# where its content is not), and only above or left of it: what is
+# past its right or bottom edge is scrolled to.
+boxhidden(pg: ref Pg, b: ref Box): string
+{
+	st := b.st;
+	if(st == nil)
+		return nil;
+	if(st.opacity <= 0.0)
+		return "opacity 0";
+	if(b.node != 0 && b.kind != Layout->Ktext && (b.w <= 1 || b.h <= 1) &&
+	   (st.overflowx != Style->Ovisible || st.overflowy != Style->Ovisible))
+		return "clipped";
+	if(b.w > 0 && b.h > 0 && b.parent != nil) {
+		x := absx(b);
+		y := absy(b);
+		if(x + b.w <= 0 || y + b.h <= 0)
+			return "off the page";
+	}
+	return nil;
+}
+
+# Why a run of text cannot be seen: nil if it can.  bx, by: where its
+# block is on the page.
+fraghidden(pg: ref Pg, f: ref Frag, bx, by: int): string
+{
+	b := f.box;
+	if(b == nil || b.st == nil)
+		return nil;
+	st := b.st;
+	if(st.visibility != Style->Vvisible)
+		return "visibility";
+	if(st.fontsize < 1.0)
+		return "no size";
+	x := bx + f.x;
+	y := by + f.y;
+	if(f.w > 0 && x + f.w <= 0 || f.h > 0 && y + f.h <= 0)
+		return "off the page";
+	if((st.color & 16rff) == 0)
+		return "transparent";
+	(known, bg) := behind(pg, b);
+	if(known && near(st.color, bg))
+		return "background colour";
+	return nil;
+}
+
+# The opaque colour behind a box: its own or an ancestor's background,
+# white at the root; not known where an image or a colour that lets through
+# what is behind it comes first (not known here: 0). Only its ancestors
+# are looked at, so a positioned box another of them holds, which may
+# be drawn under the text (Bootstrap's navigation
+# bar is a gradient in an ::after at z-index -1), makes it unknown.
+behind(nil: ref Pg, b: ref Box): (int, int)
+{
+	from: ref Box;
+	for(; b != nil; (from, b) = (b, b.parent)) {
+		for(pl := b.pos; pl != nil; pl = tl pl)
+			if(hd pl != from && paints(hd pl))
+				return (0, 0);
+		st := b.st;
+		if(st == nil)
+			continue;
+		if(st.bg != nil && len st.bg > 0 && hasimage(st))
+			return (0, 0);
+		a := st.bgcolor & 16rff;
+		if(a == 16rff)
+			return (1, st.bgcolor);
+		if(a != 0)
+			return (0, 0);
+	}
+	return (1, int 16rffffffff);
+}
+
+paints(b: ref Box): int
+{
+	st := b.st;
+	return st != nil && (st.bgcolor & 16rff) != 0 || st != nil && st.bg != nil && hasimage(st);
+}
+
+hasimage(st: ref Style->St): int
+{
+	for(i := 0; i < len st.bg; i++)
+		if(st.bg[i] != nil && st.bg[i].img != nil)
+			return 1;
+	return 0;
+}
+
+# two colours a reader cannot tell apart: every channel within 8 of 255
+near(c1, c2: int): int
+{
+	for(sh := 8; sh <= 24; sh += 8) {
+		d := ((c1 >> sh) & 16rff) - ((c2 >> sh) & 16rff);
+		if(d < -8 || d > 8)
+			return 0;
+	}
+	return 1;
 }
 
 Session.find(s: self ref Session, what: string): string

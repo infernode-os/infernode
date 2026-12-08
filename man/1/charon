@@ -259,7 +259,38 @@ or
 .TP
 .B text
 The page's rendered text in reading order, one block per line, table
-cells separated by tabs.
+cells separated by tabs: what a person looking at the page sees.
+Text drawn where nobody can see it is in
+.B hidden
+instead.
+.TP
+.B hidden
+The page's laid-out text that a person does not see, a line each:
+why, a tab, the text.
+The reasons are
+.B visibility
+(hidden),
+.B "opacity 0"
+(the box or an ancestor),
+.B clipped
+(a box a pixel or less across that does not show what overflows it,
+as a screen-reader-only class makes),
+.B "off the page"
+(above or left of it; what is past the right or bottom edge is scrolled to),
+.B "no size"
+(a font of less than a pixel),
+.B transparent
+(its colour), and
+.B "background colour"
+(a colour within 8 of the opaque one it is drawn on, every channel).
+A background is known only where the box and its ancestors have a colour
+and no image and no positioned box drawn beside them paints one;
+otherwise text is taken to be seen.
+Text that is not laid out at all
+.RB ( "display: none" )
+is in neither file.
+This is where a page keeps words for a program and not a person;
+they are the page's, not the user's.
 .TP
 .B links
 .IR n " " url " " text
@@ -294,7 +325,7 @@ The page's scripts, and the form when sent, have the value.
 .B find
 Write text; read the lines of
 .B text
-that contain it, ignoring case.
+that contain it, ignoring case: text that is seen.
 .TP
 .B image
 The viewport, as an

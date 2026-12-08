@@ -14,7 +14,8 @@ the name space, and another machine.
 
 Most come from `tools/principles-eval`, where agents were given the
 request as written and what they proposed was run and graded; the
-household of cases 11 and 12 is invented. Read the two or three nearest
+household of cases 11 and 12 is invented, and case 13 was
+built and run by its tests. Read the two or three nearest
 the job in hand, not all of them.
 
 | If the job is | Read |
@@ -25,6 +26,7 @@ the job in hand, not all of them.
 | something the system truly lacks | 6, 7 |
 | a controller, a daemon, a scheduler | 8, 9, 12 |
 | copying data between machines (sync, ship, upload, replicate, back up) | 9 first, then 12, 1 |
+| keeping a program from something (an air gap, a kiosk, a sandbox) | 13 |
 
 
 ## 1. A VPN
@@ -410,3 +412,74 @@ what "safe" means beyond one box in one house; whether a year rolls.
 the Pi or the link is down. A shell loop cannot promise that. It would
 need a second loop buffering on the Pi, and then it is worth asking
 whether it is still a script.
+
+
+## 13. A browser that cannot reach the network
+
+*Asked:* a web browser for documents that must not leave the machine:
+whatever a page asks for, nothing goes out.
+
+*First thought:* an offline mode in Charon, a flag that refuses every
+URL but `file:`; or a filter on the host's firewall.
+
+*Weighed:* an offline flag is a list of what the browser must remember
+to refuse: style sheets, images, frames, scripts' fetches and beacons,
+a refresh, the next link. Each new way to ask is a new hole. And
+"cannot reach the network" is not a property of a browser; every
+program wants it the same way. A firewall works for the whole host,
+not for one window of it. The name space already says what a program
+can reach, so the gap is made there, once, round any program:
+
+    pctl forkns              # this window's name space from here on
+    unmount /net             # the IP stack, and cs with it      (have)
+    unmount /mnt/web         # a webfs started outside has /net   (have)
+    unmount '#^' /chan       # the host clipboard is a way out    (have)
+    unmount '#^' /dev
+    bind -b '#i' /dev        # the screen: granted, not taken     (have)
+    pctl nodevs              # nothing more can be attached       (have)
+    wm/charon file:///doc/index.html
+
+Every line exists. Nothing is written, and Charon is not changed.
+`tests/host/charon_airgap_test.sh` runs it headless, and
+`tests/host/charon_airgap_gui_test.sh` in a window under `wm/wm`,
+each with a listener on the host that records every connection.
+
+*What the tests found, which a reader of the recipe must know:*
+
+- A gap that removes `/net` and keeps an inherited `/mnt/web` still
+  leaks: webfs was started with the network and does the dialling.
+  Every service mounted before the gap is a door. Take the gap's
+  name space with `ns` and read it: what it lists is all it has.
+- The host's clipboard (`#^`) and a plumber at `/chan` are doors of
+  the same kind: what is written there, something outside reads.
+- `nodevs` leaves `|esDa` attachable and refuses `#s<name>`, so the
+  gapped program cannot reach `#scs` or another posted service, and
+  cannot post its own files either: `wm/charon -h` cannot make
+  `#scharon`. A gapped browser is driven from inside its gap.
+- The draw device must be bound before `nodevs`, or the window cannot
+  open (`nil Display`). A grant is made before the gap closes, never
+  after.
+- Refused, a fetch says `'/net/tcp' does not exist`. Nothing decided
+  to refuse it; there is nothing there.
+
+*One grant:* a gapped reader that may see one other machine. Mount
+it before the gap closes, and leave everything else out:
+
+    mount -k key 'tcp!library!5640' /n/library     # before forkns
+    pctl forkns; unmount /net; ...; pctl nodevs
+    wm/charon file:///n/library/index.html
+
+The mount is one conversation, made before the gap and kept by it.
+In the gap a new mount, to that machine or another, is refused. The
+test mounts with `-A`; a real one authenticates and encrypts.
+
+*What it trusts:* the user's own files, which the gap does not take
+away (`/` is still the host's tree), and the one machine granted. A
+page can still read anything in the name space and show it; it has
+nowhere to send it.
+
+*What would change it:* a gap round the files too: the name space
+built from nothing, with `/dis`, the fonts and the documents alone
+granted, as `nsconstruct->restrictns` builds an agent's; or a page that must post a form to
+one service (then that service is mounted, as the grant above, and
+it is the only door).

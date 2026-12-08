@@ -319,6 +319,8 @@ Style: module
 		fskw:	real;	# the font size as a multiple of medium when a keyword (or em or % of one) gave it, 0 otherwise
 		wstrim:	int;	# white-space-trim: WTbefore, WTafter, WTinner
 		bgexpr:	array of ref Css->Tok;	# background-color: a function of currentcolor, resolved with each element's own color (inherited as it is)
+		flexlines:	int;	# flex-line-count: the least number of lines a balanced flex container makes
+		flexbalance:	int;	# flex-wrap: balance, with wrap or wrap-reverse (Flexbox 2 §9.7)
 
 		new:	fn(): ref St;		# initial values
 	};

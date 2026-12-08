@@ -2640,7 +2640,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -6040,6 +6040,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		return flex(x);
 	"flex-flow" =>
 		r: list of (string, array of ref Tok);
+		wl: list of ref Tok;	# flex-wrap's keywords, together
 		for(k := 0; k < len x; k++) {
 			if(x[k].kind != Kident)
 				return nil;
@@ -6047,8 +6048,18 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 			"row" or "row-reverse" or "column" or "column-reverse" =>
 				r = ("flex-direction", x[k:k+1]) :: r;
 			* =>
-				r = ("flex-wrap", x[k:k+1]) :: r;
+				wl = x[k] :: wl;
 			}
+		}
+		if(wl != nil) {
+			wa := array[2*len wl - 1] of ref Tok;
+			for(k = len wa - 1; k >= 0; k -= 2) {
+				wa[k] = hd wl;
+				wl = tl wl;
+				if(k > 0)
+					wa[k-1] = ref Tok(Kws, " ", 0.0, 0, nil);
+			}
+			r = ("flex-wrap", wa) :: r;
 		}
 		return r;
 	"gap" or "grid-gap" =>
@@ -8343,12 +8354,37 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		* => return 0;
 		}
 	"flex-wrap" =>
-		case id {
-		"nowrap" => st.flexwrap = 0;
-		"wrap" => st.flexwrap = 1;
-		"wrap-reverse" => st.flexwrap = 2;
-		* => return 0;
+		# nowrap | [wrap | wrap-reverse] || balance (Flexbox 2 §5.2)
+		(w, bal) := (-1, 0);
+		x := nows(v);
+		for(i := 0; i < len x; i++) {
+			if(x[i].kind != Kident)
+				return 0;
+			case lower(x[i].s) {
+			"nowrap" =>
+				if(len x != 1)
+					return 0;
+				w = 0;
+			"wrap" or "wrap-reverse" =>
+				if(w >= 0)
+					return 0;
+				w = 1;
+				if(lower(x[i].s) == "wrap-reverse")
+					w = 2;
+			"balance" =>
+				if(bal)
+					return 0;
+				bal = 1;
+			* =>
+				return 0;
+			}
 		}
+		if(len x == 0)
+			return 0;
+		if(w < 0)
+			w = 1;
+		st.flexwrap = w;
+		st.flexbalance = bal;
 	"flex-grow" or "flex-shrink" =>
 		(ok, n) := number(v, ctx);
 		if(!ok || n < 0.0)
@@ -8466,6 +8502,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if((f & 3) == 3)
 			return 0;
 		st.lanesdir = f;
+	"flex-line-count" =>
+		x := nows(v);
+		if(len x != 1 || x[0].kind != Knumber || x[0].n < 1.0 || x[0].n != real int x[0].n)
+			return 0;
+		st.flexlines = int x[0].n;
 	"grid-lanes-pack" =>
 		case id {
 		"normal" => st.lanespack = 0;
@@ -9339,7 +9380,7 @@ copyprop(d, s: ref St, nm: string)
 	"counter-increment" => d.counterincrement = s.counterincrement;
 	"counter-set" => d.counterset = s.counterset;
 	"flex-direction" => d.flexdir = s.flexdir;
-	"flex-wrap" => d.flexwrap = s.flexwrap;
+	"flex-wrap" => d.flexwrap = s.flexwrap; d.flexbalance = s.flexbalance;
 	"flex-grow" => d.grow = s.grow;
 	"flex-shrink" => d.shrink = s.shrink;
 	"flex-basis" => d.basis = s.basis;
@@ -9360,6 +9401,7 @@ copyprop(d, s: ref St, nm: string)
 	"grid-auto-flow" => d.autoflow = s.autoflow;
 	"grid-lanes-direction" => d.lanesdir = s.lanesdir;
 	"grid-lanes-pack" => d.lanespack = s.lanespack;
+	"flex-line-count" => d.flexlines = s.flexlines;
 	"fit-tolerance" or "flow-tolerance" => d.tolerance = s.tolerance;
 	"grid-row-start" => d.rowstart = s.rowstart;
 	"grid-row-end" => d.rowend = s.rowend;

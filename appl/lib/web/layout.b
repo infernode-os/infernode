@@ -3543,6 +3543,111 @@ flexbaseitem(b: ref Box): ref Box
 	return nil;
 }
 
+# flex-wrap: balance: the items in as many lines as wrapping makes,
+# the lines' lengths as alike as they can be: the sum of each line's
+# squared difference from the room is least, no line longer than the
+# room but one of a single item, and of equal sums the most items on
+# the first line, then the second (Flexbox 2 §9.7); by their outer
+# hypothetical main sizes. The lines are returned last first.
+Maxbalanceitems: con 300;
+flexbalance(fa: array of ref Fi, nl, gap, room: int): list of ref Fline
+{
+	n := len fa;
+	sz := array[n + 1] of {* => 0.0};	# prefix sums of the sizes
+	for(i := 0; i < n; i++) {
+		h := fa[i].hyp + real fa[i].mm;
+		if(h < 0.0)
+			h = 0.0;
+		sz[i+1] = sz[i] + h;
+	}
+	Inf: con 1e300;
+	# cost of items i..j-1 as one line
+	cost := array[n + 1] of array of real;
+	for(i = 0; i < n; i++) {
+		cost[i] = array[n + 1] of {* => Inf};
+		for(j := i + 1; j <= n; j++) {
+			ll := sz[j] - sz[i] + real (gap * (j - i - 1));
+			if(ll > real room + 0.5 && j > i + 1)
+				break;
+			d := ll - real room;
+			cost[i][j] = d * d;
+		}
+	}
+	# best[l][i]: items i.. in l lines
+	best := array[nl + 1] of array of real;
+	for(l := 0; l <= nl; l++)
+		best[l] = array[n + 1] of {* => Inf};
+	best[0][n] = 0.0;
+	for(l = 1; l <= nl; l++)
+		for(i = n - 1; i >= 0; i--)
+			for(j := i + 1; j <= n; j++) {
+				if(cost[i][j] >= Inf)
+					break;
+				if(best[l-1][j] < Inf && (c := cost[i][j] + best[l-1][j]) < best[l][i])
+					best[l][i] = c;
+			}
+	if(best[nl][0] >= Inf)
+		return nil;
+	# from the first line, the longest that still gives the least
+	lines: list of ref Fline;
+	i = 0;
+	for(l = nl; l > 0; l--) {
+		e := -1;
+		for(j := n - l + 1; j > i; j--)
+			if(cost[i][j] < Inf && best[l-1][j] < Inf &&
+			   cost[i][j] + best[l-1][j] <= best[l][i] * (1.0 + 1e-9) + 1e-6) {
+				e = j;
+				break;
+			}
+		if(e < 0)
+			return nil;
+		lines = ref Fline(fa[i:e], 0, 0, 0, 0, 0, 0) :: lines;
+		i = e;
+	}
+	return lines;
+}
+
+# sizes (last first) in nl contiguous lines at most, gap between: the
+# least the longest line can be
+narrowestlines(rl: list of int, gap, nl: int): int
+{
+	n := len rl;
+	a := array[n] of int;
+	for(i := n - 1; i >= 0; i--) {
+		a[i] = hd rl;
+		rl = tl rl;
+	}
+	if(nl > n)
+		nl = n;
+	if(n == 0)
+		return 0;
+	pre := array[n + 1] of {* => 0};
+	for(i = 0; i < n; i++)
+		pre[i+1] = pre[i] + a[i];
+	# w[l][i]: items i.. in l lines
+	Big: con 16r3fffffff;
+	w := array[nl + 1] of array of int;
+	for(l := 0; l <= nl; l++)
+		w[l] = array[n + 1] of {* => Big};
+	w[0][n] = 0;
+	for(l = 1; l <= nl; l++)
+		for(i = 0; i < n; i++)
+			for(j := i + 1; j <= n; j++) {
+				if(w[l-1][j] >= Big)
+					continue;
+				ln := pre[j] - pre[i] + gap * (j - i - 1);
+				if(ln < w[l-1][j])
+					ln = w[l-1][j];
+				if(ln < w[l][i])
+					w[l][i] = ln;
+			}
+	best := Big;
+	for(l = 1; l <= nl; l++)
+		if(w[l][0] < best)
+			best = w[l][0];
+	return best;
+}
+
 # an item's baseline from its margin box's top: its first line's, or,
 # with none, its border box's bottom (Align 3 §9.1)
 itembase(k: ref Box): int
@@ -3820,6 +3925,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 	}
 	if(n > 0 || lines == nil)
 		lines = ref Fline(fa[st0:n], 0, 0, 0, 0, 0, 0) :: lines;
+	# (as many as wrapping makes, or flex-line-count, as many as there
+	# are items at most: Flexbox 2 §6.1)
+	if(st.flexbalance && st.flexwrap != 0 && mainavail >= 0 && n <= Maxbalanceitems &&
+	   (nbl := max(len lines, min(st.flexlines, n))) > 1)
+		if((bl := flexbalance(fa[0:n], nbl, gapmain, mainavail)) != nil)
+			lines = bl;
 	la := array[len lines] of ref Fline;
 	for(i = len la - 1; i >= 0; i--) {
 		la[i] = hd lines;
@@ -6034,6 +6145,34 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		if(spans[i] > n)
 			spans[i] = n;
 	}
+	# an auto-fit repeat's lanes that no item is placed in collapse,
+	# before the auto-placed items are, which cannot go in them: those
+	# before the Nth, N the auto-placed items' spans added up, count as
+	# occupied (Grid 3 §3.3.1)
+	nauto := 0;
+	for(i = 0; i < len items; i++)
+		if(glines(items[i], down).t0 < 0)
+			nauto += spans[i];
+	shut := array[n] of {* => 0};
+	t: int;
+	for(t = 0; t < n; t++) {
+		if(tr[t].fit != 1)
+			continue;
+		used := 0;
+		for(i = 0; i < len items && !used; i++) {
+			(a0, a1) := glines(items[i], down);
+			if(a0 >= 0 && a0 <= t && t < a1)
+				used = 1;
+		}
+		if(t < nauto)
+			used = 1;
+		if(!used) {
+			tr[t].fit = 2;
+			tr[t].lo = Tsz(Tfixed, 0.0);
+			tr[t].hi = Tsz(Tfixed, 0.0);
+			shut[t] = 1;
+		}
+	}
 
 	# track sizing: an item not yet placed may land in any lane, so it
 	# contributes as if placed at every start it could have (Grid 3 §5)
@@ -6087,7 +6226,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	sizetracks(tr, sizing, down, avail, tgap, b);
 	for(i = 0; i < len lsh; i++)
 		sizing[i].extra -= lsh[i];
-	tsum := tgap * nz(n - 1);
+	tsum := tgap * ngaps(tr);
 	for(i = 0; i < n; i++)
 		tsum += ir(tr[i].base);
 	tsum0 := tsum;	# the container's size across, which percentage rows do not change
@@ -6156,6 +6295,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	tol := lanestol(b, avail);
 	dense := st.lanespack;
 	ls := newlanes(n, sgap, tol, dense);
+	ls.shut = shut;
 	ext := array[len items] of {* => -1};	# where an item's alignment container ends, if room follows it
 	y := array[len items] of int;
 	lf := array[n] of {* => 0.0};	# what each lane's items so far were rounded by
@@ -6206,37 +6346,6 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 	}
 	last := ls.last;
-	# lanes from an auto-fit repeat that nothing landed in collapse,
-	# and the rest are sized and placed again
-	nfit := 0;
-	for(ti := 0; ti < n; ti++)
-		if(tr[ti].fit == 1)
-			nfit++;
-	if(nfit > 0) {
-		collapsefit(tr, items, down);
-		sizetracks(tr, sizing, down, avail, tgap, b);
-		tsum = tgap * ngaps(tr);
-		for(ti = 0; ti < n; ti++)
-			tsum += ir(tr[ti].base);
-		tavail = avail;
-		if(tavail < 0)
-			tavail = tsum;
-		pos = trackpos(ptr, tgap, tavail, flowal(talign, trackrev));
-		if(down)
-			for(i = 0; i < len items; i++) {
-				g := items[i];
-				k := g.box;
-				(a0, a1) := glines(g, down);
-				(p0, p1) := phys(a0, a1, n, trackrev);
-				aw := areaw(ptr, pos, p0, p1, tgap);
-				if(aw != awat[i]) {
-					edges(k, aw);
-					k.w = gridw(k, aw, b);
-					layblock(l, k, aw, -1, nil, 0, 0);
-					awat[i] = aw;
-				}
-			}
-	}
 	range := 0;
 	for(i = 0; i < len items; i++)
 		if(y[i] + o[i] > range)
@@ -6266,7 +6375,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	last0 := range + off;
 	if(!fillrev)
 		last0 = size - off;
-	for(t := 0; t < n; t++)
+	for(t = 0; t < n; t++)
 		if(last[t] >= 0 && ext[last[t]] < 0)
 			ext[last[t]] = last0;
 	# an item with room after it (before a spanning item, or the last
@@ -6515,13 +6624,14 @@ Lanes: adt {
 	last:	array of int;		# the last item placed in each lane
 	gaps:	array of list of ref Gap;
 	cursor:	int;
+	shut:	array of int;	# collapsed: no item is placed in it
 	choose:	fn(s: self ref Lanes, span, o: int): int;
 	take:	fn(s: self ref Lanes, i, a0, a1, y, o: int, ext: array of int);
 };
 
 newlanes(n, sgap, tol, dense: int): ref Lanes
 {
-	return ref Lanes(n, sgap, tol, dense, array[n] of {* => 0}, array[n] of {* => -1}, array[n] of list of ref Gap, 0);
+	return ref Lanes(n, sgap, tol, dense, array[n] of {* => 0}, array[n] of {* => -1}, array[n] of list of ref Gap, 0, array[n] of {* => 0});
 }
 
 # the shortest lanes for an item of that span and size, or the first
@@ -6533,6 +6643,11 @@ Lanes.choose(s: self ref Lanes, span, o: int): int
 	cand := array[n] of {* => -1};
 	miny := -1;
 	for(t := 0; t + span <= n; t++) {
+		shut := 0;
+		for(u := t; u < t + span; u++)
+			shut |= s.shut[u];
+		if(shut)
+			continue;
 		cand[t] = fitsat(t, t + span, o, s.run, s.gaps, s.dense);
 		if(miny < 0 || cand[t] < miny)
 			miny = cand[t];
@@ -10473,6 +10588,7 @@ intrinsic1(b: ref Box): (int, int)
 	} else if(b.kind == Kflex && b.st.flexdir < 2 || b.kind == Krow) {
 		# a row: maxima add up, with the gaps between
 		rf := 0.0;	# what they were rounded by
+		kmxs: list of int;
 		if(b.kind == Kflex && b.st.colgap.kind != Style->Lnormal && len b.kids > 1) {
 			g := res(b.st.colgap, 0) * (len b.kids - 1);
 			mx += g;
@@ -10492,6 +10608,7 @@ intrinsic1(b: ref Box): (int, int)
 			}
 			(kmn, kmx) := contribution(k);
 			pcthbox = nil;
+			kmxs = kmx :: kmxs;
 			if(b.st.flexwrap != 0) {
 				if(kmn > mn)
 					mn = kmn;
@@ -10499,6 +10616,15 @@ intrinsic1(b: ref Box): (int, int)
 				mn += kmn;
 			mx += kmx;
 			rf += kidfrac(k, kmx);
+		}
+		# balanced into flex-line-count lines, at least: as wide as the
+		# longest line of the narrowest such balance (Flexbox 2 §6.1)
+		if(b.kind == Kflex && b.st.flexbalance && b.st.flexwrap != 0 && b.st.flexlines > 1 && len kmxs <= Maxbalanceitems) {
+			g := 0;
+			if(b.st.colgap.kind != Style->Lnormal)
+				g = res(b.st.colgap, 0);
+			mx = narrowestlines(kmxs, g, b.st.flexlines);
+			rf = 0.0;
 		}
 		# unrounded, as the items are placed along it (layflex's acc)
 		if(b.kind == Kflex && rf != 0.0 && ir(real mx + rf) == mx) {

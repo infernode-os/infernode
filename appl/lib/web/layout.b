@@ -5939,13 +5939,11 @@ copyints(a: array of int): array of int
 # either side of each give up half of it, so the lines stay put
 regap(a: array of int, d: int)
 {
+	# (a track may go negative: its lines are still its parent's, the
+	# gutters overlapping it; grid-gap-011)
 	for(i := 0; i + 1 < len a; i++) {
 		a[i] -= d - d/2;
 		a[i+1] -= d/2;
-		if(a[i] < 0)
-			a[i] = 0;
-		if(a[i+1] < 0)
-			a[i+1] = 0;
 	}
 }
 
@@ -11263,7 +11261,24 @@ inlineintrinsic(b: ref Box): (int, int)
 			if(hw > w)
 				hw = w;
 			word -= hw;	# (nor in the min-content size)
-			if(word - it.tls > mn)
+			if(it.box.st.anywhere == 2 && hw == 0.0 && !it.nowrap && len it.text > 1 && it.face != nil) {
+				# overflow-wrap: anywhere breaks between any two
+				# characters for the min-content size too (Text 3 §5.5;
+				# overflow-wrap-min-content-size-001): its widest
+				# character, the first with what came before it
+				pre := word - w;
+				for(k := 0; k < len it.text; k++) {
+					c := it.face.width(it.text[k:k+1]);
+					if(k == 0)
+						c += pre;
+					if(k == len it.text - 1) {
+						word = c;
+						c -= it.tls;
+					}
+					if(c > mn)
+						mn = c;
+				}
+			} else if(word - it.tls > mn)
 				mn = word - it.tls;
 			if(hw >= w && content) {
 				sp += w;

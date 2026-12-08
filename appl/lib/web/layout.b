@@ -11609,7 +11609,7 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	}
 	b.lines = a;
 	inlineend = f.frac;
-	if(len a > 0 && !b.st.dirrtl) {
+	if(len a > 0) {
 		n := clampof(b);
 		if(n < 0)
 			n = autoclamp(b, a);
@@ -11900,6 +11900,10 @@ blanked(s: string): string
 # (UI 4 §5.2)
 ellipsize(b: ref Box, ln: ref Line, right, force: int)
 {
+	if(b.st.dirrtl) {
+		ellipsizertl(b, ln, b.bl + b.pl, force);
+		return;
+	}
 	end := 0;
 	for(i := 0; i < len ln.frags; i++) {
 		f := ln.frags[i];
@@ -11988,6 +11992,97 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	kept = ef :: kept;
 	a := array[len kept] of ref Frag;
 	for(i = len a - 1; i >= 0; i--) {
+		a[i] = hd kept;
+		kept = tl kept;
+	}
+	ln.frags = a;
+}
+
+# ellipsize in a right-to-left block: the line's end is at its left
+# (left, the content edge), and what passes it is cut there, the
+# ellipsis before it (text-overflow-ellipsis-rtl-001)
+ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
+{
+	start := 16r7fffffff;
+	for(i := 0; i < len ln.frags; i++) {
+		f := ln.frags[i];
+		if(f.kind != Fspan && f.x < start)
+			start = f.x;
+	}
+	if(start == 16r7fffffff || !force && start >= left)
+		return;
+	fc := face(b.st);
+	e := "\u2026";
+	if(!force && (eb := ellipsisbox(b)).st.ellipsistext != nil)
+		e = blanked(eb.st.ellipsistext);
+	ew := ir(fc.width(e));
+	lim := left + ew;
+	kept: list of ref Frag;
+	start = 16r7fffffff;
+	first := 1;	# the line's first character, at its right, is clipped, never elided
+	for(i = len ln.frags - 1; i >= 0; i--) {
+		f := ln.frags[i];
+		case f.kind {
+		Ftext =>
+			if(f.text == "")
+				break;
+			if(f.x < lim) {
+				t := f.text;
+				r := f.x + f.w;
+				w := 0.0;
+				if(f.level % 2) {
+					# drawn reversed: its logical end is at the left
+					k := len t;
+					while(k > 0 && real r - (w = f.face.width(t[0:k])) < real lim)
+						k--;
+					if(k == 0 && first) {
+						k = 1;
+						w = f.face.width(t[0:1]);
+					}
+					if(k == 0)
+						continue;
+					t = t[0:k];
+				} else {
+					j := 0;
+					while(j < len t && real r - (w = f.face.width(t[j:])) < real lim)
+						j++;
+					if(j == len t && first) {
+						j = len t - 1;
+						w = f.face.width(t[j:]);
+					}
+					if(j == len t)
+						continue;
+					t = t[j:];
+				}
+				f.text = t;
+				f.w = ir(w);
+				f.fw = w;
+				f.x = r - f.w;
+				f.tls = 0;
+			}
+			first = 0;
+		Fatomic =>
+			if(f.x < lim && !first)
+				continue;
+			first = 0;
+		Fspan =>
+			if(f.x + f.w <= lim)
+				continue;
+			if(f.x < lim) {
+				f.w = f.x + f.w - lim;
+				f.x = lim;
+			}
+		}
+		if(f.kind != Fspan && f.x < start)
+			start = f.x;
+		kept = f :: kept;
+	}
+	if(start == 16r7fffffff)
+		start = lim;
+	ef := ref Frag(Ftext, start - ew, ir(real ln.base - fc.ascent), ew, ir(fc.ascent + fc.descent), ln.base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
+	a := array[len kept + 1] of ref Frag;
+	a[0] = ef;
+	for(i = 1; i < len a; i++) {
 		a[i] = hd kept;
 		kept = tl kept;
 	}

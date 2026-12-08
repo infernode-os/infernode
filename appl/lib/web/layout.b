@@ -3373,7 +3373,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		if(base < 0) {
 			# content size
 			if(row) {
+				# its percentage heights are of the container's
+				# while it is measured (intrinsic-percent-replaced-004)
+				opcth := pcth;
+				pcth = ch;
 				(nil, mx) := intrinsic(k);
+				pcth = opcth;
 				base = mx - mgs(k);
 			} else {
 				k.w = flexcrossw(k, b, cw);

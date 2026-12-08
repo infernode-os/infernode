@@ -58,3 +58,4 @@ FAIL css/css-text/white-space/hanging-whitespace-003.tentative.html	tentative: t
 FAIL css/css-text/white-space/tab-bidi-001.html	a combining dagesh drawn as a spacing glyph (GPOS mark positioning in a fallback font without anchors)
 FAIL css/css-text/white-space/textarea-always-preserves-spaces-001.tentative.html	tentative; a textarea is laid out as pre-wrap text now, which the test does not want
 FAIL css/css-text/word-break/auto-phrase/word-break-auto-phrase-001.html	unexamined
+FAIL css/css-overflow/line-clamp/block-ellipsis-043.tentative.html	tentative: wants characters cut from a line that overflows with no opportunity in it, where block-ellipsis-016 and -025 (not tentative) want the line's start, after a soft wrap, taken as the opportunity and the whole line displaced

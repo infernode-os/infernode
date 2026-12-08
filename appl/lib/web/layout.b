@@ -12830,8 +12830,12 @@ flswap(b: ref Box, est, fl: ref St, saved: list of (ref Box, ref St)): list of (
 	return saved;
 }
 
+# the lines of the block being laid out that a forced break ended
+brklines: list of ref Line;
+
 layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 {
+	brklines = nil;
 	st := b.st;
 	lines: list of ref Line;
 	f := ref Ifc(l, b, cw, fc, ox, oy, b.bt + b.pt, ir(lineheight(st, face(st))), ch, fitslack(b, cw), inlinestart);
@@ -13120,7 +13124,14 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			# ends with an ellipsis, and the lines after it are
 			# discarded (Overflow 4 §4), -webkit-line-clamp's too
 			# (webkit-line-clamp-040)
-			ellipsize(b, a[n-1], a[n-1].right, 1);
+			softstart := 0;
+			if(n > 1) {
+				softstart = 1;
+				for(bl := brklines; bl != nil; bl = tl bl)
+					if(hd bl == a[n-2])
+						softstart = 0;
+			}
+			ellipsize(b, a[n-1], a[n-1].right, 1 + softstart);
 			b.lines = a[0:n];
 			clampcut = 1;
 			clampfloats(b, a[n-1].y + a[n-1].h);
@@ -13194,7 +13205,7 @@ clampof(b: ref Box): int
 # where it may not wrap (Overflow 4 §4.2, block-ellipsis-001, -013,
 # -043; -044 and -045, tentative, would cut characters there too).
 # kept is the line's fragments last first; x0 the line's start
-wrapback(kept: list of ref Frag, x0: int): (list of ref Frag, int, ref Frag)
+wrapback(kept: list of ref Frag, x0, softstart: int): (list of ref Frag, int, ref Frag)
 {
 	# the fragments as they are on the line
 	a := array[len kept] of ref Frag;
@@ -13223,8 +13234,10 @@ wrapback(kept: list of ref Frag, x0: int): (list of ref Frag, int, ref Frag)
 				break;
 			}
 	}
-	if(cut < 0 && !nowrap)
-		cut = len a;	# no opportunity: the characters cut already (block-ellipsis-043)
+	if(cut < 0 && !nowrap && softstart)
+		(cut, at) = (0, 0);	# the line's start, after the previous line wrapped: the whole line goes (block-ellipsis-016, -025)
+	else if(cut < 0 && !nowrap)
+		cut = len a;	# no opportunity: the characters cut already
 	nk: list of ref Frag;
 	end := x0;
 	last: ref Frag;
@@ -13523,7 +13536,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		kept = f :: kept;
 	}
 	if(force && cutany)
-		(kept, end, lastf) = wrapback(kept, b.bl + b.pl);
+		(kept, end, lastf) = wrapback(kept, b.bl + b.pl, force == 2);
 	# after the end edges of the inline boxes the text ends (its
 	# padding, border and margin), as the next content would be
 	# (block-ellipsis-005)
@@ -13680,6 +13693,8 @@ endline(f: ref Ifc, ln: ref Ln, x0, first, forced: int): ref Line
 	if(balancecount != nil && balancegroup < len balancecount)
 		balancecount[balancegroup]++;
 	line := finish(f.l, f.b, ln, f.y, x0, first, forced);
+	if(ln.brk)
+		brklines = line :: brklines;
 	# a line's height in fractions of a pixel (16px text at 1.6 is
 	# 25.6): the next line goes where they add up to, rounded, as
 	# Chromium keeps the fraction to 1/64 px; rounded a line at a time,

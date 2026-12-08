@@ -114,6 +114,7 @@ Layout: module
 		y, h, base:	int;	# relative to the containing box's border box
 		frags:	cyclic array of ref Frag;
 		fl:	ref Style->St;	# the ::first-line style that applies to it, if any
+		right:	int;	# where it ends at right, the floats beside it taken off, in the border box
 	};
 
 	# fragment kinds

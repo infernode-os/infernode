@@ -11623,13 +11623,13 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 		eb := ellipsisbox(b);
 		if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
 			for(i = 0; i < len a && !(clamped && i >= n-1); i++)
-				ellipsize(b, a[i], b.bl + b.pl + cw, 0);
+				ellipsize(b, a[i], a[i].right, 0);	# at a float's edge (text-overflow-006)
 		if(clamped) {
 			# line-clamp: the content ends with the nth line, which
 			# ends with an ellipsis, and the lines after it are
 			# discarded (Overflow 4 §4), -webkit-line-clamp's too
 			# (webkit-line-clamp-040)
-			ellipsize(b, a[n-1], b.bl + b.pl + cw, 1);
+			ellipsize(b, a[n-1], a[n-1].right, 1);
 			b.lines = a[0:n];
 			clampcut = 1;
 			clampfloats(b, a[n-1].y + a[n-1].h);
@@ -11833,7 +11833,7 @@ clampkids(b: ref Box, n: int): (int, int)
 				continue;
 			}
 			ln := c.lines[n-1];
-			ellipsize(c, ln, c.w - c.br - c.pr, 1);
+			ellipsize(c, ln, ln.right, 1);
 			c.lines = c.lines[0:n];
 			y = ln.y + ln.h;
 		} else
@@ -12634,7 +12634,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		}
 	}
 	base := ir(above);
-	line := ref Line(y, h, y + base, frags, nil);
+	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail);
 	if(first)
 		line.fl = firstlinest(b);
 	for(i = 0; i < len frags; i++) {

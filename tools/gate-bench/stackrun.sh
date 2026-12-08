@@ -4,11 +4,13 @@
 # harness's read, list and write tools, llmsrv -b openai against
 # http://127.0.0.1:PORT/v1 (a gateway, or relay.py in front of one to log
 # what each request cost).  The emulator's output goes to OUT.
-# Needs a built tree (emu/Linux/o.emu and dis/).
+# Needs a built tree (emu/Linux/o.emu and dis/).  LLMSRV_ARGS adds flags
+# to llmsrv's (e.g. "-c 300" to compact the history mid-conversation).
 set -u
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 PORT=$1; MODEL=$2; OUT=$3
 EMU="${EMU:-$ROOT/emu/Linux/o.emu}"
+LLMSRV_ARGS="${LLMSRV_ARGS:-}"
 rm -rf "$ROOT/usr/stackrun"
 SCRIPT="$ROOT/tests/inferno/.stackrun.$$.sh"
 trap 'rm -f "$SCRIPT"' EXIT
@@ -21,7 +23,7 @@ echo 'Brindle station reports the copper wire was never delivered.' > /usr/stack
 echo 'Carver depot shipped forty crates of copper wire to Ashby on Monday.' > /usr/stackrun/carver.txt
 bind -a '#I' /net
 ndb/cs
-llmsrv -b openai -u http://127.0.0.1:$PORT/v1 -M $MODEL &
+llmsrv -b openai -u http://127.0.0.1:$PORT/v1 -M $MODEL $LLMSRV_ARGS &
 sleep 1
 /dis/veltro/tools9p.dis read list write &
 sleep 1

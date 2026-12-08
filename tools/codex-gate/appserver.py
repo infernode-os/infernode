@@ -146,6 +146,7 @@ class Conversation:
         self.thread = thread_id
         self.sig = sig
         self.prefix = None
+        self.answer = None
         self.busy = True
         self.turn = None
         self.last_used = time.monotonic()
@@ -157,6 +158,10 @@ class Conversation:
         if len(hashes) < n + 2 or hashes[:n] != self.prefix:
             return None
         if history[n].get("role") != "assistant" or history[n].get("tool_calls"):
+            return None
+        # The answer must be this thread's: two conversations that began
+        # alike have the same prefix, and only the answers tell them apart.
+        if textof(history[n].get("content")) != self.answer:
             return None
         rest = history[n + 1:]
         if not all(m.get("role") == "user" for m in rest):
@@ -390,10 +395,19 @@ class AppServer:
         return conv.turn
 
 
+def textof(content):
+    """A message's text, whitespace collapsed: what a continuation's
+    assistant message is compared with."""
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return " ".join(str(content or "").split())
+
+
 def settle(conv, event, answered):
     conv.last_used = time.monotonic()
     if event[0] == "final":
         conv.prefix = answered
+        conv.answer = textof(event[1])
         conv.busy = False
         conv.turn = None
     elif event[0] == "error":

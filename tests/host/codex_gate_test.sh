@@ -624,7 +624,11 @@ async def main():
     c, _, _ = await g.appserver_turn("default", "SYS", [U("hi!"), A("x"), U("three")], [], "")
     assert len(sent("thread/start")) == 2, "edited history continued"
     assert "three" in c and "hi!" in c, c
-    print("ok: app-server: an edited history starts a new thread")
+    c, _, _ = await g.appserver_turn("default", "SYS", [U("five")], [], "")
+    n = len(sent("thread/start"))
+    c, _, _ = await g.appserver_turn("default", "SYS", [U("five"), A("not " + c), U("six")], [], "")
+    assert len(sent("thread/start")) == n + 1, "another answer continued the thread"
+    print("ok: app-server: an edited history or another answer starts a new thread")
 
     h = [U('CALL geo {"q": "Rome"}')]
     c, calls, _ = await g.appserver_turn("gpt-x", "SYS", h, GEO, "")

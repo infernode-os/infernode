@@ -342,6 +342,7 @@ class Conversation:
         self.id = "conv-" + uuid.uuid4().hex[:12]
         self.sig = sig
         self.prefix = None          # hashes of the messages answered last
+        self.answer = None          # the answer given to them (textof)
         self.queue = asyncio.Queue()
         self.turn = None
         self.task = None
@@ -359,6 +360,10 @@ class Conversation:
         if len(hashes) < n + 2 or hashes[:n] != self.prefix:
             return None
         if history[n].get("role") != "assistant" or history[n].get("tool_calls"):
+            return None
+        # The answer must be this session's: two conversations that began
+        # alike have the same prefix, and only the answers tell them apart.
+        if textof(history[n].get("content")) != self.answer:
             return None
         rest = history[n + 1:]
         if not all(m.get("role") == "user" for m in rest):
@@ -860,6 +865,14 @@ async def chat_completions(request):
     return await respond_event(request, turn, event, stream)
 
 
+def textof(content):
+    """A message's text, whitespace collapsed: what a continuation's
+    assistant message is compared with."""
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return " ".join(str(content or "").split())
+
+
 def settle(turn, event, answered):
     """A kept conversation's turn has answered: the messages it answered
     are what the next request must begin with to continue it."""
@@ -869,6 +882,7 @@ def settle(turn, event, answered):
     conv.last_used = time.monotonic()
     if event[0] == "final":
         conv.prefix = answered
+        conv.answer = textof(event[1])
         conv.busy = False
     elif event[0] == "error":
         CONVS.discard(conv)

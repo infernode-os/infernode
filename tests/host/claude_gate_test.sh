@@ -172,7 +172,11 @@ r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role"
     {"role":"assistant","content":"MOCK_REPLY: beta"},{"role":"user","content":"delta"}],
     "tools":[{"type":"function","function":{"name":"geo","description":"d","parameters":{"type":"object"}}}]}' | content)"
 echo "$r" | grep -q 'conversation_history' || fail "session: other tools continued ($r)"
-pass "an edited history or other tools start a fresh session"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9b"},{"role":"user","content":"alpha"}]}' | content)"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9b"},{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"an answer this gate did not give"},{"role":"user","content":"epsilon"}]}' | content)"
+echo "$r" | grep -q 'conversation_history' || fail "session: another answer continued the session ($r)"
+pass "an edited history, another answer or other tools start a fresh session"
 out="$(curl -sf "$BASE/health")"
 echo "$out" | grep -q '"sessions": true' || fail "health: sessions not reported ($out)"
 echo "$out" | grep -q '"conversations": [1-9]' || fail "health: no conversation kept ($out)"

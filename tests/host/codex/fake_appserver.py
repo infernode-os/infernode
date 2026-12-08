@@ -18,6 +18,17 @@ import json
 import os
 import sys
 
+# Run as the gate's CODEX_GATE_BIN, it answers the gate's start-up checks
+# too: `--version` and `login status` (a ChatGPT login).
+if len(sys.argv) > 1 and sys.argv[1] == "--version":
+    print("codex-cli 0.0.0-fake")
+    sys.exit(0)
+if sys.argv[1:3] == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    sys.exit(0)
+if sys.argv[1:3] == ["features", "list"]:
+    sys.exit(0)
+
 LOG = os.environ.get("FAKE_APPSERVER_LOG")
 threads = 0
 turns = 0
@@ -76,7 +87,9 @@ def turn_start(p):
         waiting[next_id] = (thread, turn)
         send({"id": next_id, "method": "item/tool/call", "params": {
             "threadId": thread, "turnId": turn, "callId": "call_%d" % next_id,
-            "tool": name, "arguments": json.loads(args)}})
+            "tool": name,
+            # The call's JSON, and whatever a replayed transcript has after it.
+            "arguments": json.JSONDecoder().raw_decode(args.strip())[0]}})
         usage(thread, turn)
         return
     complete(thread, turn, "ECHO: %s effort=%s" % (text, effort))

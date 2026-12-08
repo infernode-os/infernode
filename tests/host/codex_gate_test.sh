@@ -672,10 +672,10 @@ async def main():
     print("ok: app-server: a turn past its time or whose caller hangs up is interrupted")
 
     _, calls, _ = await g.appserver_turn("default", "SYS", [U('CALL geo {"q": "x"}')], GEO, "")
-    appserver.IDLE = 0.2
+    appserver.IDLE = appserver.HOLD = 0.2
     await asyncio.sleep(0.4)
     await g.appserver_turn("default", "SYS", [U("after")], [], "")
-    appserver.IDLE = 900
+    appserver.IDLE = appserver.HOLD = 900
     await asyncio.sleep(0.3)
     assert len(sent("turn/interrupt")) == 3, "held turn never returned to not interrupted"
     replies = [json.loads(l) for l in open(logf)]
@@ -769,5 +769,12 @@ for h in ("0.0.0.0", "", "::", "192.168.1.5", "10.0.0.1", "example.com", "localh
     assert not g.is_loopback(h), h
 PY
 pass "non-loopback bind refused without CODEX_GATE_ALLOW_REMOTE=1, warned of with it"
+
+# Edge cases (tools/gate-bench/CAMPAIGN.md, T1), app-server mode on the
+# scripted app-server: malformed bodies, content parts, odd and large
+# content, streaming, tool round trips, repeated results, races, clients
+# hanging up mid-turn (exec mode's codex killed too), the limits.
+python3 "$ROOT/tests/host/gate/edge.py" codex "$ROOT/tools/codex-gate/codex_gate.py" \
+    "$ROOT/tests/host/codex/fake_appserver.py" || fail "edge cases"
 
 echo "=== codex-gate mock-mode tests: all green ==="

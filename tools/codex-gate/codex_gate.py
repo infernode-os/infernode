@@ -103,6 +103,12 @@ EXEC_TIMEOUT = max(0.05, float(os.environ.get("CODEX_GATE_TIMEOUT", "900")))
 IDLE_TIMEOUT = max(0.0, float(os.environ.get("CODEX_GATE_IDLE_TIMEOUT", "300")))
 HEARTBEAT = max(0.05, float(os.environ.get("CODEX_GATE_HEARTBEAT", "30")))
 CONCURRENCY = int(os.environ.get("CODEX_GATE_CONCURRENCY", "4"))
+# How often held turns and idle threads are looked for.
+REAP_EVERY = min(60.0, max(1.0, min(
+    float(os.environ.get("CODEX_GATE_HOLD_TIMEOUT",
+                         os.environ.get("CODEX_GATE_THREAD_IDLE", "900"))),
+    float(os.environ.get("CODEX_GATE_THREAD_IDLE", "900"))) / 2))
+MAX_BODY = int(os.environ.get("CODEX_GATE_MAX_BODY", str(64 << 20)))
 SANDBOX = os.environ.get("CODEX_GATE_SANDBOX", "read-only")
 QUOTA_RESET_GRACE = max(0.0, float(os.environ.get(
     "CODEX_GATE_QUOTA_RESET_GRACE", "30")))
@@ -167,7 +173,9 @@ EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
 
 
 def norm_effort(value):
-    value = (value or "").strip().lower()
+    if not isinstance(value, str):
+        return ""
+    value = value.strip().lower()
     if value == "max":
         value = "xhigh"
     return value if value in EFFORTS else ""
@@ -308,6 +316,7 @@ def codex_home_violations(home, allow):
 def codex_version():
     try:
         result = subprocess.run([CODEX_BIN, "--version"], env=child_env(),
+                                stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, timeout=10, check=False)
     except (OSError, subprocess.SubprocessError) as e:
@@ -344,7 +353,8 @@ def effective_features(disabled):
     for feature in disabled:
         argv += ["--disable", feature]
     try:
-        result = subprocess.run(argv, env=child_env(), stdout=subprocess.PIPE,
+        result = subprocess.run(argv, env=child_env(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True,
                                 timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as e:
@@ -390,6 +400,20 @@ _sem = None     # asyncio.Semaphore, created on startup
 
 # ── request parsing ────────────────────────────────────────────────
 
+def plain(content):
+    """A message's content as text.  llmsrv sends strings; OpenAI's content
+    parts ([{"type": "text", "text": ...}]) are taken as their text, and
+    anything else as its JSON."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") if isinstance(p, dict) else str(p)
+                       for p in content)
+    return json.dumps(content)
+
+
 def split_messages(messages):
     """(system_prompt, history).  System messages are hoisted out; the rest
     keeps its order, tool results included — this gate replays everything."""
@@ -397,7 +421,7 @@ def split_messages(messages):
     history = []
     for m in messages:
         if m.get("role") == "system":
-            system_parts.append(m.get("content") or "")
+            system_parts.append(plain(m.get("content")))
         else:
             history.append(m)
     return "\n\n".join(p for p in system_parts if p), history
@@ -412,7 +436,7 @@ def render_prompt(history):
     lines = []
     for m in history[:-1]:
         role = m.get("role", "user")
-        content = m.get("content") or ""
+        content = plain(m.get("content"))
         if role == "assistant" and m.get("tool_calls"):
             for tc in m["tool_calls"]:
                 fn = tc.get("function", {})
@@ -425,7 +449,7 @@ def render_prompt(history):
         else:
             lines.append("%s: %s" % (role, content))
     last = history[-1]
-    prompt = last.get("content") or ""
+    prompt = plain(last.get("content"))
     if last.get("role") == "tool":
         # The normal continuation path here: the agent ran the tools we
         # asked for and llmsrv replayed the results.  Nothing is held.
@@ -759,7 +783,7 @@ def check_codex_auth():
         return
     try:
         result = subprocess.run(
-            [CODEX_BIN, "login", "status"], env=child_env(),
+            [CODEX_BIN, "login", "status"], env=child_env(), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, timeout=10, check=False)
     except FileNotFoundError:
@@ -1079,7 +1103,7 @@ async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools,
     if delay > 0:
         await asyncio.sleep(delay)
     if trailing_tools:
-        content = trailing_tools[-1].get("content") or ""
+        content = plain(trailing_tools[-1].get("content"))
         suffix = " (is_error)" if is_error_result(content) else ""
         return "TOOL_RESULT_WAS: %s%s" % (content, suffix), [], 7
     if tooldefs and "MOCK_TOOL_CALL" in prompt:
@@ -1101,6 +1125,28 @@ def is_error_result(content):
 
 # ── HTTP handlers ──────────────────────────────────────────────────
 
+def malformed(body):
+    """Why a request body is not one this gate can answer, or None."""
+    if not isinstance(body, dict):
+        return "request body is not a JSON object"
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return "messages must be a non-empty list"
+    for m in messages:
+        if not isinstance(m, dict) or not isinstance(m.get("role"), str):
+            return "each message must be an object with a role"
+        for tc in m.get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                return "tool_calls must be objects"
+    if body.get("model") is not None and not isinstance(body.get("model"), str):
+        return "model must be a string"
+    tools = body.get("tools")
+    if tools is not None and (not isinstance(tools, list)
+                              or not all(isinstance(t, dict) for t in tools)):
+        return "tools must be a list of objects"
+    return None
+
+
 async def chat_completions(request):
     try:
         body = await request.json()
@@ -1108,6 +1154,9 @@ async def chat_completions(request):
         return web.json_response(
             {"error": {"message": "invalid JSON body"}}, status=400)
 
+    bad = malformed(body)
+    if bad:
+        return web.json_response({"error": {"message": bad}}, status=400)
     messages = body.get("messages") or []
     tooldefs = body.get("tools") or []
     stream = bool(body.get("stream"))
@@ -1216,6 +1265,7 @@ async def health(request):
         # out with the caller.
         "held_turns": sum(1 for c in convs if c.turn is not None and c.busy),
         "conversations": len(convs),
+        "busy": sum(1 for c in convs if c.busy),
         # exec turns are stateless. CODEX_HOME is deliberately isolated,
         # but the CLI may still write operational state there between turns.
         "stateless": not APPSERVER or MOCK,
@@ -1308,7 +1358,7 @@ def main():
             raise SystemExit("codex-gate: cannot create workdir %s: %s"
                              % (WORKDIR, e))
 
-    app = web.Application()
+    app = web.Application(client_max_size=MAX_BODY)
     app.router.add_post("/v1/chat/completions", chat_completions)
     app.router.add_get("/v1/models", models)
     app.router.add_get("/health", health)
@@ -1318,9 +1368,25 @@ def main():
         _sem = asyncio.Semaphore(CONCURRENCY)
     app.on_startup.append(make_sem)
 
+    # Held turns whose tool results never came, and idle threads, go
+    # without waiting for a new conversation to make room.
+    async def start_reaper(app):
+        async def reap():
+            while True:
+                await asyncio.sleep(REAP_EVERY)
+                if _appserver is not None:
+                    _appserver.make_room(reap=True)
+        app["reaper"] = asyncio.create_task(reap())
+    app.on_startup.append(start_reaper)
+
     log.info("listening on http://%s:%d/v1 (%s backend)",
              HOST, PORT, "mock" if MOCK else "codex-cli")
-    web.run_app(app, host=HOST, port=PORT, print=None)
+    # handler_cancellation: a request whose client has gone is cancelled
+    # (aiohttp's default is to run it to the end), so its codex exec is
+    # killed or its thread's turn interrupted, not run for nobody.
+    # client_max_size: a long agent session's history passes aiohttp's
+    # 1MB default.
+    web.run_app(app, host=HOST, port=PORT, print=None, handler_cancellation=True)
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ DEFAULT_MODEL = os.environ.get("CLAUDE_GATE_MODEL", "sonnet")
 SESSIONS = os.environ.get("CLAUDE_GATE_SESSIONS", "1") != "0"
 SESSION_IDLE = float(os.environ.get("CLAUDE_GATE_SESSION_IDLE", "900"))
 SESSION_MAX = int(os.environ.get("CLAUDE_GATE_SESSION_MAX", "8"))
+MAX_BODY = int(os.environ.get("CLAUDE_GATE_MAX_BODY", str(64 << 20)))
 # How hard the model thinks.  A request's reasoning_effort is what llmsrv
 # sends when the session asks for thinking (`thinking` or `reasoning` in
 # /mnt/llm/$id); with none, the session asked for none, which the CLI
@@ -294,7 +295,7 @@ class TurnTable:
 
     async def reap_stale(self):
         while True:
-            await asyncio.sleep(60)
+            await asyncio.sleep(min(60.0, max(1.0, HOLD_TIMEOUT / 2)))
             now = time.monotonic()
             for turn in list(self.turns):
                 if now - turn.last_activity > HOLD_TIMEOUT:
@@ -406,13 +407,27 @@ def split_messages(messages):
     history = []
     for m in messages:
         if m.get("role") == "system":
-            system_parts.append(m.get("content") or "")
+            system_parts.append(plain(m.get("content")))
         else:
             history.append(m)
     trailing_tools = []
     while history and history[-1].get("role") == "tool":
         trailing_tools.insert(0, history.pop())
     return "\n\n".join(p for p in system_parts if p), history, trailing_tools
+
+
+def plain(content):
+    """A message's content as text.  llmsrv sends strings; OpenAI's content
+    parts ([{"type": "text", "text": ...}]) are taken as their text, and
+    anything else as its JSON."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") if isinstance(p, dict) else str(p)
+                       for p in content)
+    return json.dumps(content)
 
 
 def render_transcript(history):
@@ -424,7 +439,7 @@ def render_transcript(history):
     lines = []
     for m in history[:-1]:
         role = m.get("role", "user")
-        content = m.get("content") or ""
+        content = plain(m.get("content"))
         if role == "assistant" and m.get("tool_calls"):
             for tc in m["tool_calls"]:
                 fn = tc.get("function", {})
@@ -437,7 +452,7 @@ def render_transcript(history):
         else:
             lines.append("%s: %s" % (role, content))
     last = history[-1]
-    prompt = last.get("content") or ""
+    prompt = plain(last.get("content"))
     if last.get("role") == "tool":
         # Recovery path: gate restarted mid-loop; replay results as text.
         lines.append("tool result [%s]: %s" % (last.get("tool_call_id", "?"), prompt))
@@ -764,17 +779,32 @@ if not MOCK:
 
 # ── mock backend (CLAUDE_GATE_MOCK=1) ──────────────────────────────
 
+MOCK_SLEEPING = set()   # mock turns asleep in MOCK_SLEEP, for /health
+
+
 async def mock_turn(turn, system_prompt, prompt, tooldefs):
     """Deterministic stand-in: `MOCK_TOOL_CALL <name> <json>` in the prompt
     triggers one tool round-trip; otherwise echoes."""
     try:
+        if "MOCK_SLEEP" in prompt:
+            # A turn that takes a while: for clients that hang up mid-turn.
+            secs = float(prompt.split("MOCK_SLEEP", 1)[1].split()[0])
+            MOCK_SLEEPING.add(turn.id)
+            try:
+                await asyncio.sleep(secs)
+            finally:
+                MOCK_SLEEPING.discard(turn.id)
+            await turn.events.put(("final", "MOCK_SLEPT: %g" % secs, 1))
+            return
         if "MOCK_EFFORT" in prompt:
             await turn.events.put(("final", "MOCK_EFFORT: %s" % (turn.effort or "cli"), 1))
             return
         if tooldefs and "MOCK_TOOL_CALL" in prompt:
             parts = prompt.split("MOCK_TOOL_CALL", 1)[1].strip().split(" ", 1)
             name = parts[0]
-            args = json.loads(parts[1]) if len(parts) > 1 else {}
+            # The call's JSON, and whatever a replayed transcript has after it.
+            args = (json.JSONDecoder().raw_decode(parts[1].strip())[0]
+                    if len(parts) > 1 else {})
             tid = "toolu_mock_" + uuid.uuid4().hex[:8]
             turn.register_tool_use(tid, name, args)
             rv = turn.pop_rendezvous(name, args)
@@ -811,6 +841,28 @@ async def mock_conversation_worker(conv, system_prompt, tooldefs):
 
 # ── HTTP handlers ──────────────────────────────────────────────────
 
+def malformed(body):
+    """Why a request body is not one this gate can answer, or None."""
+    if not isinstance(body, dict):
+        return "request body is not a JSON object"
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return "messages must be a non-empty list"
+    for m in messages:
+        if not isinstance(m, dict) or not isinstance(m.get("role"), str):
+            return "each message must be an object with a role"
+        for tc in m.get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                return "tool_calls must be objects"
+    if body.get("model") is not None and not isinstance(body.get("model"), str):
+        return "model must be a string"
+    tools = body.get("tools")
+    if tools is not None and (not isinstance(tools, list)
+                              or not all(isinstance(t, dict) for t in tools)):
+        return "tools must be a list of objects"
+    return None
+
+
 async def chat_completions(request):
     try:
         body = await request.json()
@@ -818,6 +870,9 @@ async def chat_completions(request):
         return web.json_response(
             {"error": {"message": "invalid JSON body"}}, status=400)
 
+    bad = malformed(body)
+    if bad:
+        return web.json_response({"error": {"message": bad}}, status=400)
     messages = body.get("messages") or []
     tooldefs = body.get("tools") or []
     stream = bool(body.get("stream"))
@@ -837,12 +892,10 @@ async def chat_completions(request):
         if turn is not None:
             turn.touch()
             for tm in trailing_tools:
-                content = tm.get("content") or ""
+                content = plain(tm.get("content"))
                 is_error = content.startswith("Error:") or content.startswith("error:")
                 turn.deliver_result(tm.get("tool_call_id", ""), content, is_error)
-            event = await turn.events.get()
-            settle(turn, event, answered)
-            return await respond_event(request, turn, event, stream)
+            return await answer_turn(request, turn, answered, stream)
         log.warning("tool results with no held turn — replaying as fresh query")
         history = history + trailing_tools
 
@@ -861,16 +914,44 @@ async def chat_completions(request):
 
     driver = mock_turn if MOCK else sdk_turn
     turn.task = asyncio.create_task(driver(turn, system_prompt, prompt, tooldefs))
-    event = await turn.events.get()
-    return await respond_event(request, turn, event, stream)
+    return await answer_turn(request, turn, None, stream)
+
+
+async def answer_turn(request, turn, answered, stream):
+    """Wait for the turn's next event and answer this request with it.
+    If the client goes away first (llmsrv's cancel, a timeout, the agent
+    killed), the handler is cancelled: the turn would otherwise run on at
+    the account's cost, and a kept conversation stay busy -- never
+    continued, never evicted -- until its held turn was reaped.  Its
+    session cannot be continued either: it holds a turn the client never
+    saw.  So both go."""
+    try:
+        event = await turn.events.get()
+        settle(turn, event, answered)
+        return await respond_event(request, turn, event, stream)
+    except asyncio.CancelledError:
+        abandon(turn)
+        raise
+
+
+def abandon(turn):
+    conv = turn.conv
+    log.info("%s abandoned by its client%s", turn.id,
+             (", %s closed" % conv.id) if conv is not None else "")
+    if conv is not None:
+        CONVS.discard(conv)
+        conv.closed = True
+        if conv.task is not None and not conv.task.done():
+            conv.task.cancel()
+    else:
+        turn.cancel()
+    TURNS.drop(turn)
 
 
 def textof(content):
     """A message's text, whitespace collapsed: what a continuation's
     assistant message is compared with."""
-    if isinstance(content, list):
-        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
-    return " ".join(str(content or "").split())
+    return " ".join(plain(content).split())
 
 
 def settle(turn, event, answered):
@@ -897,7 +978,7 @@ async def session_turn(request, model, system_prompt, history, tooldefs,
     turn = Turn(model, workdir=False)
     turn.effort = effort
     if conv is not None:
-        prompt = "\n\n".join((m.get("content") or "") for m in rest)
+        prompt = "\n\n".join(plain(m.get("content")) for m in rest)
         log.debug("%s continues %s (%d messages kept)", turn.id, conv.id,
                   len(conv.prefix))
     else:
@@ -922,9 +1003,7 @@ async def session_turn(request, model, system_prompt, history, tooldefs,
     turn.conv = conv
     turn.task = conv.task
     conv.queue.put_nowait((turn, prompt))
-    event = await turn.events.get()
-    settle(turn, event, answered)
-    return await respond_event(request, turn, event, stream)
+    return await answer_turn(request, turn, answered, stream)
 
 
 async def models(request):
@@ -940,7 +1019,9 @@ async def health(request):
         "held_turns": len(TURNS.turns),
         "sessions": SESSIONS,
         "conversations": len(CONVS),
+        "busy": sum(1 for c in CONVS if c.busy),
         "effort": DEFAULT_EFFORT or "cli",
+        **({"mock_running": len(MOCK_SLEEPING)} if MOCK else {}),
     })
 
 
@@ -983,7 +1064,9 @@ def main():
                     "(CLAUDE_GATE_ALLOW_REMOTE=1): anyone who can reach port %d "
                     "runs turns on this account", HOST or "*", PORT)
 
-    app = web.Application()
+    # client_max_size: a long agent session's history passes aiohttp's
+    # 1MB default.
+    app = web.Application(client_max_size=MAX_BODY)
     app.router.add_post("/v1/chat/completions", chat_completions)
     app.router.add_get("/v1/models", models)
     app.router.add_get("/health", health)
@@ -994,7 +1077,10 @@ def main():
 
     log.info("listening on http://%s:%d/v1 (%s backend)",
              HOST, PORT, "mock" if MOCK else "claude-agent-sdk")
-    web.run_app(app, host=HOST, port=PORT, print=None)
+    # handler_cancellation: a request whose client has gone is cancelled
+    # (aiohttp's default since 3.7 is to run it to the end), which is how
+    # answer_turn learns of it.
+    web.run_app(app, host=HOST, port=PORT, print=None, handler_cancellation=True)
 
 
 if __name__ == "__main__":

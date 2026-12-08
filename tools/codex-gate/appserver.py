@@ -28,6 +28,8 @@ import uuid
 log = logging.getLogger("codex-gate")
 
 IDLE = float(os.environ.get("CODEX_GATE_THREAD_IDLE", "900"))
+# A turn held for its tool results, which never came: the caller has gone.
+HOLD = float(os.environ.get("CODEX_GATE_HOLD_TIMEOUT", str(IDLE)))
 MAXCONVS = int(os.environ.get("CODEX_GATE_THREAD_MAX", "16"))
 FLUSH_WAIT = 0.5        # seconds a batch of calls waits for its usage note
 NEUTRAL_SYSTEM = "You are a helpful assistant."
@@ -148,6 +150,7 @@ class Conversation:
         self.prefix = None
         self.answer = None
         self.busy = True
+        self.held = False           # its turn's tool calls are with the caller
         self.turn = None
         self.last_used = time.monotonic()
 
@@ -308,18 +311,21 @@ class AppServer:
             "contentItems": [{"type": "inputText", "text": content}]}})
         return conv
 
-    def make_room(self):
+    def make_room(self, reap=False):
+        """Before a new thread, or (reap) on the gate's sweep: held turns
+        abandoned, threads idle past IDLE, and the least recently used past
+        MAXCONVS go."""
         now = time.monotonic()
         # A turn whose tool calls went out and never came back: the caller
         # has gone (killed, cancelled, compacted its history).
         for c in list(self.convs.values()):
-            if c.busy and c.turn is not None and now - c.last_used > IDLE:
+            if c.busy and c.turn is not None and c.held and now - c.last_used > HOLD:
                 log.info("thread %s: held turn abandoned", c.thread)
                 self.drop(c)
         idle = sorted((c for c in self.convs.values() if not c.busy),
                       key=lambda c: c.last_used)
         for c in idle:
-            if len(self.convs) >= MAXCONVS or now - c.last_used > IDLE:
+            if (not reap and len(self.convs) >= MAXCONVS) or now - c.last_used > IDLE:
                 self.drop(c)
 
     def drop(self, conv):
@@ -395,12 +401,24 @@ class AppServer:
         return conv.turn
 
 
+def plain(content):
+    """A message's content as text.  llmsrv sends strings; OpenAI's content
+    parts ([{"type": "text", "text": ...}]) are taken as their text, and
+    anything else as its JSON."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") if isinstance(p, dict) else str(p)
+                       for p in content)
+    return json.dumps(content)
+
+
 def textof(content):
     """A message's text, whitespace collapsed: what a continuation's
     assistant message is compared with."""
-    if isinstance(content, list):
-        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
-    return " ".join(str(content or "").split())
+    return " ".join(plain(content).split())
 
 
 def settle(conv, event, answered):
@@ -439,11 +457,12 @@ async def gate_turn(server, model, system_prompt, history, trailing,
     if trailing:
         conv = None
         for tm in trailing:
-            content = tm.get("content") or ""
+            content = plain(tm.get("content"))
             ok = not (content.startswith("Error:") or content.startswith("error:"))
             conv = server.answer(tm.get("tool_call_id", ""), content, ok) or conv
         if conv is not None and conv.turn is not None:
             conv.last_used = time.monotonic()
+            conv.held = False
             event = await next_event(conv, timeout)
             return finish(conv, event, answered)
         log.warning("tool results with no held call: replayed in a new thread")
@@ -458,7 +477,7 @@ async def gate_turn(server, model, system_prompt, history, trailing,
             conv = c
             break
     if conv is not None:
-        text = "\n\n".join((m.get("content") or "") for m in rest)
+        text = "\n\n".join(plain(m.get("content")) for m in rest)
         log.debug("thread %s continued (%d messages kept)", conv.thread, len(conv.prefix))
     else:
         text = render(history)
@@ -479,6 +498,7 @@ async def gate_turn(server, model, system_prompt, history, trailing,
 
 def finish(conv, event, answered):
     settle(conv, event, answered)
+    conv.held = event[0] == "tool_calls"
     if event[0] == "error":
         raise AppServerError(event[1])
     if event[0] == "tool_calls":

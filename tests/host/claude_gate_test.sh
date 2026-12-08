@@ -251,4 +251,9 @@ for h in ("0.0.0.0", "", "::", "192.168.1.5", "10.0.0.1", "example.com", "localh
 PY
 pass "non-loopback bind refused without CLAUDE_GATE_ALLOW_REMOTE=1, warned of with it"
 
+# 13. Edge cases (tools/gate-bench/CAMPAIGN.md, T1): malformed bodies,
+#     content parts, odd and large content, streaming, tool round trips,
+#     repeated results, races, clients hanging up mid-turn, the limits.
+python3 "$ROOT/tests/host/gate/edge.py" claude "$GATE" || fail "edge cases"
+
 echo "=== claude-gate mock-mode tests: all green ==="

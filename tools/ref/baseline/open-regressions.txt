@@ -12,12 +12,13 @@ FAIL css/CSS2/floats/floats-placement-vertical-003.xht	the test wants a float me
 FAIL css/CSS2/floats/floats-wrap-bfc-with-margin-007.tentative.html	tentative; a BFC root beside a float needs its start margin and border box to fit: this one wants something else of a negative margin; unexamined
 FAIL css/CSS2/positioning/position-relative-035.xht	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)
 FAIL css/css-backgrounds/animations/background-color-animation-in-body.html	was a blank pass; needs animations
-FAIL css/css-flexbox/balance/balance-percentage-size-002.html	flex-line-count is not implemented (flex-wrap: balance is wrap): three 60px items and two 20px gaps fit the 220px line exactly, so they stay on one line; it passed while an item's base size came out a fraction over 60
 FAIL css/css-flexbox/flexbox-justify-content-horiz-003.xhtml	items wider than the container: the free space shared in fractions rounds differently from the reference's integer margins (80 pixels)
 FAIL css/css-flexbox/flexbox-justify-content-horiz-004.xhtml	as -003 (128 pixels)
 FAIL css/css-fonts/downloadable-font-in-iframe-print.html	unexamined
 FAIL css/css-fonts/font-default-04.html	vertical text (writing-mode: vertical-rl, text-orientation: upright): the test needs the font's vert substitution, applied only to vertical text, and Charon has no vertical writing modes; the pass was luck (with the format 4 cmap, test and reference were both rows of crosses)
 FAIL css/css-fonts/font-kerning-03.html	vertical text (writing-mode: vertical-rl, text-orientation: upright): the test needs the font's vkrn substitution, applied only to vertical text, and Charon has no vertical writing modes; the pass was luck (with the format 4 cmap, test and reference were both rows of crosses)
+FAIL css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-003.html	vertical text (writing-mode: vertical-rl): an abspos grid child's last baseline falls back to end, as the horizontal -001 and -002 want; in a vertical-rl grid end is another side and Charon has no vertical writing modes, so the pass (as start) was luck
+FAIL css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-004.html	as -003
 FAIL css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-last-baseline-003.html	justify-self: last baseline on an absolutely positioned grid child in rtl; same
 FAIL css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-last-baseline-004.html	same
 FAIL css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)

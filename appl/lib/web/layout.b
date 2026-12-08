@@ -9173,7 +9173,8 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 	}
 	rtl := horiz && g.st.dirrtl;
 	case al {
-	Style->ALend or Style->ALflowend =>
+	Style->ALend or Style->ALflowend or Style->ALlastbaseline =>
+		# (last baseline's fallback is safe end)
 		if(rtl)
 			return Style->ALstart;
 		return Style->ALend;
@@ -9182,6 +9183,9 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 	Style->ALright =>
 		if(horiz)
 			return Style->ALend;
+	Style->ALleft =>
+		if(horiz)
+			return Style->ALstart;
 	}
 	if(rtl)
 		return Style->ALend;

@@ -2978,6 +2978,14 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		return (mval(b.mt), mval(b.mb), 0);
 	Ktable =>
 		laytable(l, b, cbw, cbh);
+		# a positioned row group or row holds what is absolutely
+		# positioned in its cells (position-relative-table-tbody-*)
+		for(i := 0; i < len b.kids; i++) {
+			g := b.kids[i];
+			for(j := 0; j < len g.kids; j++)
+				positioned(l, g.kids[j]);
+			positioned(l, g);
+		}
 		positioned(l, b);
 		return (mval(b.mt), mval(b.mb), 0);
 	}

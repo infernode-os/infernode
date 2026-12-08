@@ -33,6 +33,7 @@ echo '@@ turn3'
 /dis/veltro/veltro.dis -y -r last 'Read /usr/stackrun/summary.txt back and tell me exactly what it says.'
 echo DRIVER_DONE
 EOS
+: > "$OUT"     # a DRIVER_DONE left from an earlier run would end this one at once
 OPENAI_API_KEY=unused "$EMU" -c1 -r"$ROOT" /dis/sh.dis "/tests/inferno/$(basename "$SCRIPT")" > "$OUT" 2>&1 &
 EP=$!
 i=0

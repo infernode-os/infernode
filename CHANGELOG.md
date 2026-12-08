@@ -56,12 +56,18 @@ All notable changes to InferNode are documented in this file.
   Over ten agent turns the writes at turn start stayed at 5-8K tokens where
   they grew to 21.6K, and through the whole Veltro stack each request after
   the first wrote only what was new. `CLAUDE_GATE_SESSIONS=0` turns it off.
-  codex-gate gains an app-server mode (`CODEX_GATE_APPSERVER=1`, not yet the
-  default): a `codex app-server` thread per conversation with the caller's
-  tools as dynamic tools, where `codex exec` per request left 91% of input
-  uncached; measured, 94% is read from the cache. See `docs/CLAUDE-GATE.md`,
+  codex-gate gains an app-server mode, the default when an isolated
+  `CODEX_GATE_CODEX_HOME` is set: a `codex app-server` thread per
+  conversation with the caller's tools as dynamic tools, where `codex exec`
+  per request left 91% of input uncached; measured, 94% is read from the
+  cache, and a three-turn Veltro session cost a quarter as much. See `docs/CLAUDE-GATE.md`,
   `docs/CODEX-GATE.md` and `tools/gate-bench/`, which replays an agent
   conversation against a gateway and totals what it cost.
+- **codex-gate can be restarted on the Codex home it ran on.** Its start-up
+  check refused the state databases and system skills Codex writes into an
+  isolated home, so every restart failed until the home was emptied by
+  hand. Codex's own state is accepted; configuration, rules and other
+  skills are still refused.
 - **The gateways take the request's reasoning effort.** llmsrv's
   `reasoning_effort` reaches the CLI (claude-gate's effort, Codex's turn
   effort or `model_reasoning_effort`); with none, claude-gate uses `low`

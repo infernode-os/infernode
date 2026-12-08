@@ -482,6 +482,40 @@ with tempfile.TemporaryDirectory() as td:
             (name, violations)
         os.rmdir(path)
 
+    # What Codex writes there itself while serving (its state databases,
+    # caches, locks, the system skills it installs) is accepted, so the gate
+    # can be restarted on the home it ran on; a skill of anyone else's, a
+    # state name used for a directory, or a near miss is not.
+    state = ("state_5.sqlite", "state_5.sqlite-wal", "logs_2.sqlite-shm",
+             ".sqlite-maintenance.lock", "models_cache.json", ".sandbox_migration")
+    for name in state:
+        open(os.path.join(home, name), "w").write("x")
+    sysdir = os.path.join(home, "skills", ".system", "imagegen")
+    os.makedirs(sysdir)
+    open(os.path.join(home, "skills", ".system", ".codex-system-skills.marker"), "w").write("x")
+    assert m.codex_home_violations(home, m.home_allowlist()) == [], \
+        m.codex_home_violations(home, m.home_allowlist())
+    os.mkdir(os.path.join(home, "skills", "planted"))
+    violations = m.codex_home_violations(home, m.home_allowlist())
+    assert any("skills" in v for v in violations), violations
+    os.rmdir(os.path.join(home, "skills", "planted"))
+    os.unlink(os.path.join(home, "skills", ".system", ".codex-system-skills.marker"))
+    violations = m.codex_home_violations(home, m.home_allowlist())
+    assert any("skills" in v for v in violations), violations
+    for bad in ("state.sqlite.toml", "x_1.sqlite.md"):
+        open(os.path.join(home, bad), "w").write("x")
+        violations = m.codex_home_violations(home, m.home_allowlist())
+        assert any(bad in v for v in violations), (bad, violations)
+        os.unlink(os.path.join(home, bad))
+    os.mkdir(os.path.join(home, "queue_1.sqlite"))
+    violations = m.codex_home_violations(home, m.home_allowlist())
+    assert any("queue_1.sqlite" in v for v in violations), violations
+    os.rmdir(os.path.join(home, "queue_1.sqlite"))
+    import shutil
+    shutil.rmtree(os.path.join(home, "skills"))
+    for name in state:
+        os.unlink(os.path.join(home, name))
+
     # It also holds an OAuth credential, so a readable home is a violation.
     os.chmod(home, 0o755)
     violations = m.codex_home_violations(home, m.home_allowlist())
@@ -579,6 +613,7 @@ async def main():
     st = sent("thread/start")
     assert len(st) == 1 and st[0]["baseInstructions"] == "SYS" and "model" not in st[0], st
     assert st[0]["ephemeral"] is True and st[0]["approvalPolicy"] == "never", st
+    assert "not the caller's" in st[0]["developerInstructions"], st
     assert sent("turn/start")[-1]["effort"] == "low"
 
     c, _, _ = await g.appserver_turn("default", "SYS", [U("hi"), A(c), U("two")], [], "")
@@ -661,6 +696,25 @@ async def main():
 
 asyncio.run(main())
 PY
+
+# 14b. The mode: app-server by default only with an isolated Codex home
+#      (app-server cannot ignore the host's configuration); exec without one;
+#      CODEX_GATE_APPSERVER=0/1 decides either way.
+python3 - "$ROOT" <<'PY' || fail "mode choice"
+import importlib.util, os, sys
+def mode(env):
+    for k in ("CODEX_GATE_APPSERVER", "CODEX_GATE_CODEX_HOME"):
+        os.environ.pop(k, None)
+    os.environ.update(env)
+    spec = importlib.util.spec_from_file_location("g", sys.argv[1] + "/tools/codex-gate/codex_gate.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m.APPSERVER
+assert mode({}) is False
+assert mode({"CODEX_GATE_CODEX_HOME": "/x"}) is True
+assert mode({"CODEX_GATE_CODEX_HOME": "/x", "CODEX_GATE_APPSERVER": "0"}) is False
+assert mode({"CODEX_GATE_APPSERVER": "1"}) is True
+PY
+pass "app-server by default with an isolated Codex home, exec without"
 
 # 15. Reasoning effort: exec mode passes the request's (or CODEX_GATE_EFFORT)
 #     as model_reasoning_effort; claude-gate's "max" is Codex's xhigh.

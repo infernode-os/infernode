@@ -32,6 +32,21 @@ MAXCONVS = int(os.environ.get("CODEX_GATE_THREAD_MAX", "16"))
 FLUSH_WAIT = 0.5        # seconds a batch of calls waits for its usage note
 NEUTRAL_SYSTEM = "You are a helpful assistant."
 
+# The thread's own environment (a read-only sandbox in an empty directory)
+# is described to the model by Codex.  Without this, the model took that for
+# the caller's: asked to write a file, it said "the filesystem is read-only"
+# and never called the caller's write tool.  exec mode has the same contract
+# in ADAPTER_INSTRUCTIONS.
+ADAPTER_INSTRUCTIONS = (
+    "You serve a caller through a protocol adapter. The function tools you "
+    "are given are the caller's: they run on the caller's machine and act on "
+    "its files, not on this environment. This environment's sandbox, working "
+    "directory and filesystem are not the caller's: never conclude from them "
+    "that a caller path is missing, unwritable or read-only. When the user "
+    "asks for something a tool can do (read, list or write a file, run a "
+    "command), call the tool and report what it returns."
+)
+
 
 class AppServerError(Exception):
     pass
@@ -346,6 +361,7 @@ class AppServer:
             "sandbox": sandbox,
             "approvalPolicy": "never",
             "baseInstructions": system_prompt or NEUTRAL_SYSTEM,
+            "developerInstructions": ADAPTER_INSTRUCTIONS,
             "dynamicTools": [{
                 "type": "function",
                 "name": (td.get("function") or {}).get("name", "tool"),

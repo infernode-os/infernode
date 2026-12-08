@@ -81,14 +81,23 @@ prompt, which the run without sessions then found warm) the run cost 14.5K
 input-equivalent tokens with sessions and 24K without. A short conversation;
 the gap grows with its length.
 
+Codex, the same task (`runs/stack-codex-exec.jsonl`,
+`runs/stack-codex-appserver.jsonl`): exec mode 8 requests, 37 s, 135K
+uncached input and 14K read from the cache (139K input-equivalent);
+app-server mode 9 requests, 22 s, 26K uncached and 84K from the cache (36K),
+one thread across all three turns. The first app-server run found the model
+refusing to write ("the filesystem is read-only", Codex's own sandbox taken
+for the caller's); the thread now carries developer instructions saying
+whose the tools are, and the write is made.
+
 ## Open
 
 - llmclient: send `prompt_cache_key` (the llmsrv session and its compaction
   generation) so the gates find a conversation without fingerprinting it.
-- codex-gate's app-server mode is off by default: `app-server` has no
-  `--ignore-user-config` or `--ignore-rules` (the checked, isolated
-  `CODEX_GATE_CODEX_HOME` keeps configuration out) and dynamic tools are
-  experimental (`experimentalApi`): pin the CLI version.
+- codex-gate's app-server mode is the default only with an isolated
+  `CODEX_GATE_CODEX_HOME`: `app-server` has no `--ignore-user-config` or
+  `--ignore-rules`. Dynamic tools are experimental (`experimentalApi`): pin
+  the CLI version.
 - Both kept-session modes lose their sessions when the gate restarts (the
   next request replays, as before) and keep at most 8 (Claude) or 16 (Codex)
   conversations, closing idle ones after 15 minutes.

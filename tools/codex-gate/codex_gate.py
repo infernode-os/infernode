@@ -148,9 +148,16 @@ ADAPTER_INSTRUCTIONS = (
 # via `-`.  Transcripts outgrow argv, so stdin is the default.
 PROMPT_ARGV = os.environ.get("CODEX_GATE_PROMPT_ARGV", "") == "1"
 
-# Experimental: serve from one `codex app-server` with a thread per
-# conversation instead of a `codex exec` per request (appserver.py).
-APPSERVER = os.environ.get("CODEX_GATE_APPSERVER", "") == "1"
+# Serve from one `codex app-server` with a thread per conversation instead
+# of a `codex exec` per request (appserver.py): the conversation is read from
+# the prompt cache instead of sent again.  app-server cannot be told to
+# ignore the host's Codex configuration (exec's --ignore-user-config and
+# --ignore-rules), so it is the default only with an isolated, checked
+# CODEX_GATE_CODEX_HOME; without one the gate runs exec.
+# CODEX_GATE_APPSERVER=1 or 0 decides it either way.
+_appserver_env = os.environ.get("CODEX_GATE_APPSERVER", "")
+APPSERVER = _appserver_env == "1" or (
+    _appserver_env == "" and bool(os.environ.get("CODEX_GATE_CODEX_HOME")))
 
 # Reasoning effort.  llmsrv sends reasoning_effort when its thinking is on
 # (low, medium, high); Codex's own levels are minimal..xhigh, and claude-gate's
@@ -252,8 +259,31 @@ def profile_flags():
     return flags
 
 
+# What Codex itself writes into its home while it runs: its state databases,
+# caches and locks.  None of them is an instruction source.  The gate's own
+# runs leave them, so a home that refused them could not be restarted on.
+CODEX_STATE = re.compile(
+    r"^(?:[a-z]+_\d+\.sqlite(?:-shm|-wal)?|\.sqlite-maintenance\.lock|"
+    r"models_cache\.json|\.sandbox_migration|auth\.lock)$")
+SYSTEM_SKILLS_MARKER = ".codex-system-skills.marker"
+
+
+def codex_system_skills(path):
+    """True if a home's skills/ holds only the skills Codex installs itself
+    (skills/.system, with Codex's marker).  A skill of anyone else's is an
+    instruction source and is refused.  Writing inside .system takes write
+    access to the gate's private home, which holds the credentials anyway."""
+    try:
+        if os.listdir(path) != [".system"]:
+            return False
+        return os.path.isfile(os.path.join(path, ".system", SYSTEM_SKILLS_MARKER))
+    except OSError:
+        return False
+
+
 def codex_home_violations(home, allow):
-    """Entries in the isolated Codex home that were not put there on purpose."""
+    """Entries in the isolated Codex home that were not put there on purpose
+    and are not Codex's own state."""
     try:
         entries = sorted(os.listdir(home))
     except OSError as e:
@@ -263,9 +293,14 @@ def codex_home_violations(home, allow):
     if mode & 0o077:
         violations.append("CODEX_HOME is mode %s; it holds credentials" % oct(mode))
     for name in entries:
+        full = os.path.join(home, name)
         if name in allow:
             continue
-        kind = "directory" if os.path.isdir(os.path.join(home, name)) else "file"
+        if CODEX_STATE.match(name) and os.path.isfile(full):
+            continue
+        if name == "skills" and os.path.isdir(full) and codex_system_skills(full):
+            continue
+        kind = "directory" if os.path.isdir(full) else "file"
         violations.append("unexpected %s %r" % (kind, name))
     return violations
 
@@ -1246,6 +1281,13 @@ def main():
                 "gateway did not sanction:\n  %s\nRemove it, or widen "
                 "CODEX_GATE_HOME_ALLOW deliberately."
                 % (home, "\n  ".join(violations)))
+
+    if APPSERVER and not home and not MOCK:
+        log.warning("app-server mode without CODEX_GATE_CODEX_HOME: the host's "
+                    "Codex configuration (config.toml, rules) applies to turns")
+    elif not APPSERVER and not MOCK:
+        log.info("exec mode%s", "" if home else
+                 " (set CODEX_GATE_CODEX_HOME for app-server mode)")
 
     allow_api_key = os.environ.get("OPENAI_API_KEY") and \
         os.environ.get("CODEX_GATE_ALLOW_API_KEY") == "1"

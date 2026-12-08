@@ -69,15 +69,15 @@ durable across a gateway restart; the caller must retry it.
 A reply that isn't the agreed JSON object is treated as plain content rather
 than an error — degraded, never fatal.
 
-## App-server mode (`CODEX_GATE_APPSERVER=1`)
+## App-server mode (the default with an isolated Codex home)
 
 Replayed into a new `codex exec` each request, a conversation is almost never
 served from OpenAI's prompt cache: measured with `tools/gate-bench`, one
 request in ten had a cache hit and 91% of 262K input tokens were uncached,
 and each tool step started a CLI and sent the whole transcript again.
 
-With `CODEX_GATE_APPSERVER=1` the gate runs one `codex app-server` and speaks
-its JSON-RPC instead. Each conversation is an ephemeral thread (in memory, no
+In app-server mode the gate runs one `codex app-server` and speaks its
+JSON-RPC instead. Each conversation is an ephemeral thread (in memory, no
 session files) started with the caller's system prompt as its base
 instructions and the caller's tools as **dynamic tools**, which Codex calls
 by asking the gate (`item/tool/call`). That request is answered when llmsrv
@@ -101,10 +101,24 @@ their outstanding tool calls refused and their threads closed. At most
 fails the turns in flight and is started again by the next request; kept
 threads are lost with it.
 
-Not the default yet. `app-server` has no `--ignore-user-config` or
-`--ignore-rules`: the checked, isolated `CODEX_GATE_CODEX_HOME` is what keeps
-host configuration out, so set it. Dynamic tools are an experimental API
-(`experimentalApi`): pin the CLI version. Codex reports a model call's usage
+The thread is given developer instructions saying the tools are the
+caller's and act on the caller's machine. Without them, Codex's description
+of its own read-only sandbox was taken for the caller's: asked to write a
+file, the model answered "the filesystem is read-only" and never called the
+caller's write tool.
+
+Through the whole Veltro stack (`tools/gate-bench/stackrun.sh`: three turns,
+resumed, read, list and write) one thread carried the conversation and the
+same task cost 36K input-equivalent tokens and 22 s, against 139K and 37 s
+in exec mode.
+
+**When it is used.** `app-server` cannot be told to ignore the host's Codex
+configuration (exec's `--ignore-user-config`, `--ignore-rules`), so it is
+the default only when `CODEX_GATE_CODEX_HOME` names an isolated home, which
+the gate checks at start; without one the gate runs exec mode.
+`CODEX_GATE_APPSERVER=1` or `0` decides it either way (`1` without a home
+logs a warning). Dynamic tools are an experimental API (`experimentalApi`):
+pin the CLI version. Codex reports a model call's usage
 after its tool calls are answered, so a request's usage arrives with the
 next request's; totals are right.
 
@@ -213,8 +227,8 @@ Config (env, read at start):
 | `CODEX_GATE_PROMPT_ARGV` | *(unset)* | `1` = pass the prompt as argv instead of stdin |
 | `CODEX_GATE_HARDEN` | `1` | pin the CLI feature surface (see below); `0` disables the pinning but never the adapter's own `--disable shell_tool` |
 | `CODEX_GATE_DISABLE_FEATURES` | *(unset)* | comma list replacing the pinned disable set |
-| `CODEX_GATE_HOME_ALLOW` | `auth.json,auth.json.lock,version.json,installation_id` | what the isolated Codex home may contain at startup |
-| `CODEX_GATE_APPSERVER` | *(unset)* | `1` = serve through `codex app-server` (see above) |
+| `CODEX_GATE_HOME_ALLOW` | `auth.json,auth.json.lock,version.json,installation_id` | what the isolated Codex home may contain at startup, besides Codex's own state (below) |
+| `CODEX_GATE_APPSERVER` | *(unset)* | `1` = serve through `codex app-server`, `0` = `codex exec`; unset = app-server when `CODEX_GATE_CODEX_HOME` is set, exec otherwise |
 | `CODEX_GATE_THREAD_MAX` | `16` | app-server: conversations kept |
 | `CODEX_GATE_THREAD_IDLE` | `900` | app-server: seconds an idle thread, or a held turn nobody returns to, is kept |
 | `CODEX_GATE_EFFORT` | *(empty)* | effort when a request names none; empty = the CLI's |
@@ -329,7 +343,13 @@ deliberately).
   configuration-borne instruction sources out. `AGENTS.md` files are read from
   the working directory, which is a private empty one. Set
   `CODEX_GATE_CODEX_HOME` to a directory holding only `auth.json` as well, and
-  the gate will hold it to that.
+  the gate will hold it to that. What Codex writes there itself while serving
+  is accepted, so the gate can be restarted on the home it ran on: its state
+  databases (`name_N.sqlite` and their `-shm`/`-wal`), `models_cache.json`,
+  its locks and markers, and `skills/` holding only the `.system` skills
+  Codex installs, with its marker. Anything else (`config.toml`, `AGENTS.md`,
+  rules, another skill) is refused. Before this, any restart on a used home
+  was refused.
 - **Flag compatibility.** `--json`, `--skip-git-repo-check`, `--cd`,
   `--output-last-message` and `--output-schema` are dropped automatically if
   the installed CLI rejects them (the call is retried without). `--sandbox`

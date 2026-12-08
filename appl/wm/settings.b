@@ -1080,7 +1080,7 @@ speechfetch(i: int)
 	}
 	(name, nil, nil) := speechcat[i];
 	speechfetching = name;
-	setpanellbl("spfp", "Fetching " + name + "...");
+	setpanellbl("spfp", "Fetching " + name + "... (you may be asked to allow its server)");
 	spawn speechfetchproc(name);
 	spawn speechfetchtick(name);
 }
@@ -1129,7 +1129,7 @@ speechresult(r: string)
 		return;
 	buildpanel(CatSpeech);
 	if(err != "")
-		setpanellbl("spfp", "Not fetched: " + err);
+		setpanellbl("spfp", "Not fetched: " + err + ". If you were asked to allow its server, allow it and fetch again.");
 	else
 		setpanellbl("spfp", name + " fetched and checked.");
 }

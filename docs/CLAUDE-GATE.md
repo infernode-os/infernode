@@ -19,6 +19,15 @@ claude-gate (tools/claude-gate/claude_gate.py, aiohttp)
 claude CLI ── subscription login / CLAUDE_CODE_OAUTH_TOKEN ──▶ Anthropic
 ```
 
+> **The gate has no authentication.** Anything that can open a TCP connection
+> to `127.0.0.1:11435` on this host (every local user and every process,
+> a browser page's script included if it can reach loopback) can run turns
+> on the account the CLI is logged in to, at that account's cost, and read
+> what those turns return. Run it only on a machine whose local users you
+> trust, keep it on loopback (a non-loopback `CLAUDE_GATE_HOST` is refused unless
+> `CLAUDE_GATE_ALLOW_REMOTE=1`), and give other machines the model through
+> llmsrv's authenticated 9P export, not this port.
+
 **Daemon model in one paragraph:** one gate per host, listening on
 `127.0.0.1:11435`, no authentication of its own (the localhost boundary is
 the trust boundary; remote consumers go through llmsrv's authenticated 9P

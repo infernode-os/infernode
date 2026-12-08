@@ -47,6 +47,9 @@ FILE_MODE: con 8r600;              # rw------- file
 # Limbo has no atomic increment, but the ++ is on an int in a single goroutine
 # context — callers that may race should coordinate externally.
 shadowseq := 0;
+# The shadows this instance made, by name, for shadows(): whoever
+# reclaims a call's removes those and nothing else.
+madeshadows: list of string;
 
 # Thread-safe initialization
 inited := 0;
@@ -105,6 +108,7 @@ restrictdirx(target: string, allowed: list of string,
 	}
 	if(shadowdir == "")
 		return sys->sprint("cannot create a shadow directory in %s: %r", SHADOW_BASE);
+	madeshadows = shadowdir :: madeshadows;
 
 	for(a := allowed; a != nil; a = tl a) {
 		item := hd a;
@@ -416,6 +420,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	mkdirp("/tmp/veltro/memory");
 	mkdirp("/tmp/veltro/cow");
 	mkdirp("/tmp/veltro/plans");
+	mkdirp("/tmp/veltro/todo");
 	mkdirp("/tmp/veltro/tasks");
 	mkdirp("/tmp/.veltro-ns");
 	mkdirp(SHADOW_BASE);
@@ -1023,6 +1028,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			if(err != nil)
 				return sys->sprint("restrict agent memory: %s", err);
 		}
+		if(inlist("todo", caps.tools)) {
+			own := string storeid;
+			err = mkdirp("/tmp/veltro/todo/" + own);
+			if(err == nil)
+				err = restrictdir("/tmp/veltro/todo", own :: nil, 1);
+			if(err != nil)
+				return sys->sprint("restrict agent todo: %s", err);
+		}
 		if(inlist("plan", caps.tools)) {
 			own := "a" + string storeid;
 			err = mkdirp("/tmp/veltro/plans/" + own);
@@ -1121,7 +1134,7 @@ tmpveltroallow(caps: ref Capabilities): list of string
 	if(inlist("plan", caps.tools))
 		allow = "plans" :: allow;
 	if(inlist("todo", caps.tools))
-		allow = "todo.txt" :: allow;
+		allow = "todo" :: "todo.txt" :: allow;
 
 	return allow;
 }
@@ -1141,7 +1154,7 @@ restricttmpveltrogrants(caps: ref Capabilities): string
 		# a tool's own state, whole, when the tool is there to use it
 		if((first == "memory" && inlist("memory", caps.tools)) ||
 		   (first == "plans" && inlist("plan", caps.tools)) ||
-		   (first == "todo.txt" && inlist("todo", caps.tools)) ||
+		   ((first == "todo" || first == "todo.txt") && inlist("todo", caps.tools)) ||
 		   (first == "tasks" && inlist("task", caps.tools)))
 			continue;
 		tops = first :: tops;
@@ -2651,6 +2664,12 @@ readfd(fd: ref Sys->FD): string
 		result += string buf[0:n];
 	}
 	return result;
+}
+
+# The shadow directories this instance of the module has made.
+shadows(): list of string
+{
+	return madeshadows;
 }
 
 # Clean up shadow directories for the current process

@@ -93,6 +93,12 @@ SCENARIOS = {
     ] + [
         {"content": "Read them all."},
     ],
+    # A read of a file that answers after five seconds: status names the
+    # tool while it runs (veltrosrv_test), read-only as it is.
+    "slow_read": [
+        {"tools": [tool("read", FIX + "/slow")]},
+        {"content": "Read the slow one."},
+    ],
     "single_read": [
         {"tools": [tool("read", FIX + "/a.txt")]},
         {"content": "Read it."},

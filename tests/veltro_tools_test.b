@@ -460,6 +460,107 @@ hassubstr(s, sub: string): int
 	return 0;
 }
 
+# A file that cannot be read to its end is not "no matches": the line
+# looked for may be in the part not read (agentcampaign's huge case had
+# grep answer "no matches found" for a line that was there).
+testGrepReadFails(t: ref T)
+{
+	grep := loadtool("grep");
+	if(grep == nil) {
+		t.skip("grep tool not available");
+		return;
+	}
+	sys->bind("#s", "/chan", Sys->MBEFORE);
+	fio := sys->file2chan("/chan", "grepfail.txt");
+	if(fio == nil) {
+		t.skip(sys->sprint("file2chan: %r"));
+		return;
+	}
+	spawn failingfile(fio);
+	r := grep->exec("needle /chan/grepfail.txt");
+	t.log("grep: " + r);
+	t.assert(r != "no matches found", "a read that fails is not no matches");
+	t.assert(hasstr(r, "could not search"), "the failure said: " + r);
+	t.assert(hasstr(r, "grepfail.txt"), "the file named: " + r);
+}
+
+# Lines that are not text: NULs, bytes that are no UTF-8, terminal
+# escapes, a line of 20000 characters.  read showed a line with a NUL as
+# empty and joined the next to it (%s ends at a NUL); grep showed it
+# empty, and matched only the first 16384 characters of a line, so a
+# word further along was not found and nothing said so (agentcampaign's
+# hostile: three apples of four).
+testOddLines(t: ref T)
+{
+	grep := loadtool("grep");
+	read := loadtool("read");
+	if(grep == nil || read == nil) {
+		t.skip("grep or read tool not available");
+		return;
+	}
+	path := "/tmp/vtt_oddlines.txt";
+	fd := sys->create(path, Sys->OWRITE, 8r644);
+	if(fd == nil) {
+		t.skip(sys->sprint("create %s: %r", path));
+		return;
+	}
+	b := array of byte "apple one\n";
+	sys->write(fd, b, len b);
+	b = array[] of {byte 0, byte 0, byte 'b', byte 16rff, byte 16rfe, byte ' '};
+	sys->write(fd, b, len b);
+	b = array of byte "apple two\n\u001b[31mred\u001b[0m apple three\n";
+	sys->write(fd, b, len b);
+	long := array[20000] of {* => byte 'x'};
+	sys->write(fd, long, len long);
+	b = array of byte " apple four\npear\n";
+	sys->write(fd, b, len b);
+	fd = nil;
+
+	r := read->exec(path);
+	t.log("read: " + r);
+	t.assert(hasstr(r, "apple two"), "read shows a line after its NULs: " + r);
+	t.assert(hasstr(r, "\n    3\t"), "and the next line on a line of its own");
+	t.assert(hasstr(r, "\u2400"), "a NUL shown as U+2400");
+
+	r = grep->exec("apple " + path);
+	t.log("grep: " + r);
+	t.assert(hasstr(r, "4 matches"), "grep finds the four apples: " + r);
+	t.assert(hasstr(r, "apple two"), "a matched line shown past its NULs");
+	t.assert(hasstr(r, ":4: ...") && hasstr(r, "apple four"),
+		"a match 20000 characters along a line found and shown");
+	r = grep->exec("'^apple' " + path);
+	t.assert(hasstr(r, "1 match") && !hasstr(r, "apple four"),
+		"^ matches only a line's start, not a piece of a long line's: " + r);
+	r = grep->exec("'four$' " + path);
+	t.assert(hasstr(r, ":4:"), "$ matches at the end of a long line: " + r);
+	sys->remove(path);
+}
+
+failingfile(fio: ref Sys->FileIO)
+{
+	n := 0;
+	for(;;) alt {
+	(nil, nil, nil, rc) := <-fio.read =>
+		if(rc == nil)
+			continue;
+		if(n++ == 0)
+			rc <-= (array of byte "a first line\nand a second\n", nil);
+		else
+			rc <-= (nil, "the device went away");
+	(nil, nil, nil, wc) := <-fio.write =>
+		if(wc != nil)
+			wc <-= (0, "read only");
+	}
+}
+
+hasstr(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -496,6 +597,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("TodoDone", testTodoDone);
 	run("TodoDeleteClear", testTodoDeleteClear);
 	run("TodoStatus", testTodoStatus);
+	run("GrepReadFails", testGrepReadFails);
+	run("OddLines", testOddLines);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

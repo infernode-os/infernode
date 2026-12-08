@@ -5,7 +5,9 @@ implement ToolTodo;
 #
 # Provides a lightweight ordered task list for agent working memory.
 # Items are stored in the active session directory when VELTRO_SESSION is set,
-# otherwise in /tmp/veltro/todo.txt.  Format: n|status|text per line.
+# otherwise in the activity's own directory, /tmp/veltro/todo/<id>/todo.txt
+# (/tool/activity's id), or /tmp/veltro/todo.txt with no tool server.
+# Format: n|status|text per line.
 #
 # Usage:
 #   todo add <text>    # Add a pending item
@@ -35,9 +37,11 @@ ToolTodo: module {
 };
 
 TODO_DEFAULT: con "/tmp/veltro/todo.txt";
+TODO_DIR: con "/tmp/veltro/todo";
 
-# Resolved at init time from VELTRO_SESSION env, or TODO_DEFAULT
+# Resolved at each call from VELTRO_SESSION env, the activity, or TODO_DEFAULT
 todofile: string;
+fresh := 1;	# no call has been served by this tool server yet
 
 init(): string
 {
@@ -47,7 +51,6 @@ init(): string
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
-	todofile = gettodofile();
 	return nil;
 }
 
@@ -57,12 +60,12 @@ gettodofile(): string
 {
 	fd := sys->open("/env/VELTRO_SESSION", Sys->OREAD);
 	if(fd == nil)
-		return TODO_DEFAULT;
+		return activityfile();
 	buf := array[512] of byte;
 	n := sys->read(fd, buf, len buf);
 	fd = nil;
 	if(n <= 0)
-		return TODO_DEFAULT;
+		return activityfile();
 	sdir := string buf[0:n];
 	# Trim trailing whitespace
 	j := len sdir;
@@ -70,8 +73,47 @@ gettodofile(): string
 		j--;
 	sdir = sdir[0:j];
 	if(sdir == "")
-		return TODO_DEFAULT;
+		return activityfile();
 	return sdir + "/todo.txt";
+}
+
+# With no session directory: the activity's own list.  A call runs in a
+# name space made for it, in which /tmp/veltro holds only what was there
+# when it was made, so /tmp/veltro/todo.txt, made by the first "add",
+# was made in that call's view and gone at the next: "todo done 1" after
+# "todo add" was "item 1 not found", every time.  The activity's
+# directory is made before the view (nsconstruct), as memory's and
+# plans' are, and it is the activity's alone.  A task's list starts
+# empty: task numbers begin again at each boot.
+activityfile(): string
+{
+	id := activity();
+	if(id == "")
+		return TODO_DEFAULT;
+	f := TODO_DIR + "/" + id + "/todo.txt";
+	if(fresh && id != "0")
+		sys->remove(f);
+	fresh = 0;
+	return f;
+}
+
+# /tool/activity's number as text, or "" if there is none.
+activity(): string
+{
+	fd := sys->open("/tool/activity", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	buf := array[32] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	id := strip(string buf[0:n]);
+	if(id == "" || len id > 9)
+		return "";
+	for(i := 0; i < len id; i++)
+		if(id[i] < '0' || id[i] > '9')
+			return "";
+	return string int id;
 }
 
 # Return the directory containing todofile
@@ -127,8 +169,10 @@ exec(args: string): string
 {
 	if(sys == nil)
 		init();
-	if(todofile == "")
-		todofile = gettodofile();
+	# Resolved at each call, in the call's own name space (as plan's
+	# is): at init, in the tool server's, /tool/activity was not there
+	# to read, and every agent shared /tmp/veltro/todo.txt.
+	todofile = gettodofile();
 
 	args = strip(args);
 	if(args == "")

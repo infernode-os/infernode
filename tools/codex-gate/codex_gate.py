@@ -1297,6 +1297,33 @@ def is_loopback(host):
         return False
 
 
+@web.middleware
+async def browser_guard(request, handler):
+    """Requests from a web browser are refused.  The gate has no
+    authentication, and loopback is no wall against a page in a browser on
+    this host: a "simple" cross-site POST (text/plain, no preflight) reached
+    /v1/chat/completions and ran a turn on the account, and a page whose
+    name was rebound to 127.0.0.1 could read the answers.  So: a request
+    carrying Origin, or Sec-Fetch-Site naming another site, is refused; a
+    POST must be application/json (which a page cannot send cross-site
+    without a preflight the gate never answers); and while the gate is on
+    loopback, the Host the client named must be a loopback one."""
+    if request.headers.get("Origin") is not None or \
+            request.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
+        return web.json_response({"error": {"message": "requests from a web page are refused"}},
+                                 status=403)
+    if is_loopback(HOST):
+        h = request.host or ""
+        h = h[1:].split("]", 1)[0] if h.startswith("[") else h.rsplit(":", 1)[0]
+        if not is_loopback(h):
+            return web.json_response({"error": {"message": "Host %r is not this gate's" % h}},
+                                     status=403)
+    if request.method == "POST" and request.content_type != "application/json":
+        return web.json_response({"error": {"message": "Content-Type must be application/json"}},
+                                 status=415)
+    return await handler(request)
+
+
 def main():
     logging.basicConfig(
         level=logging.DEBUG if os.environ.get("CODEX_GATE_DEBUG") else logging.INFO,
@@ -1362,7 +1389,7 @@ def main():
             raise SystemExit("codex-gate: cannot create workdir %s: %s"
                              % (WORKDIR, e))
 
-    app = web.Application(client_max_size=MAX_BODY)
+    app = web.Application(client_max_size=MAX_BODY, middlewares=[browser_guard])
     app.router.add_post("/v1/chat/completions", chat_completions)
     app.router.add_get("/v1/models", models)
     app.router.add_get("/health", health)

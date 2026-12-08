@@ -51,20 +51,41 @@ def ok(msg):
     print("ok: " + msg, flush=True)
 
 
+def processes():
+    """Every process as {ppid: [(pid, cmdline)]}: from /proc where there is
+    one, else from ps (macOS, the BSDs), else from PowerShell (Windows)."""
+    kids = {}
+    if os.path.isdir("/proc/self"):
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                with open("/proc/%s/stat" % d) as f:
+                    ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+                with open("/proc/%s/cmdline" % d, "rb") as f:
+                    cmd = f.read().replace(b"\0", b" ").decode(errors="replace")
+            except (OSError, IndexError, ValueError):
+                continue
+            kids.setdefault(ppid, []).append((int(d), cmd))
+        return kids
+    if os.name == "nt":
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "Get-CimInstance Win32_Process | ForEach-Object "
+                              "{ \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"],
+                             capture_output=True, text=True).stdout
+    else:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,args="],
+                             capture_output=True, text=True).stdout
+    for l in out.splitlines():
+        f = l.split(None, 2)
+        if len(f) >= 2 and f[0].isdigit() and f[1].isdigit():
+            kids.setdefault(int(f[1]), []).append((int(f[0]), f[2] if len(f) > 2 else ""))
+    return kids
+
+
 def descendants(pid):
     """Every process below pid, as {pid: cmdline}."""
-    kids = {}
-    for d in os.listdir("/proc"):
-        if not d.isdigit():
-            continue
-        try:
-            with open("/proc/%s/stat" % d) as f:
-                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
-            with open("/proc/%s/cmdline" % d, "rb") as f:
-                cmd = f.read().replace(b"\0", b" ").decode(errors="replace")
-        except (OSError, IndexError, ValueError):
-            continue
-        kids.setdefault(ppid, []).append((int(d), cmd))
+    kids = processes()
     out, todo = {}, [pid]
     while todo:
         p = todo.pop()

@@ -25,6 +25,15 @@ no authentication of its own (the localhost boundary is the trust boundary;
 remote consumers go through llmsrv's authenticated 9P export, never by
 exposing this port).
 
+> **The gate has no authentication.** Anything that can open a TCP connection
+> to `127.0.0.1:11436` on this host (every local user and every process,
+> a browser page's script included if it can reach loopback) can run turns
+> on the account the CLI is logged in to, at that account's cost, and read
+> what those turns return. Run it only on a machine whose local users you
+> trust, keep it on loopback (a non-loopback `CODEX_GATE_HOST` is refused unless
+> `CODEX_GATE_ALLOW_REMOTE=1`), and give other machines the model through
+> llmsrv's authenticated 9P export, not this port.
+
 ## Why a gateway (and not a new llmclient backend)
 
 Same reason as claude-gate: the CLI is an agent harness, not a Messages

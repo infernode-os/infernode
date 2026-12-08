@@ -270,7 +270,7 @@ schema(): string
 {
 	return "{" +
 		"\"name\":\"spawn\"," +
-		"\"description\":\"Delegate work to one or more subagents that run concurrently, each in an isolated namespace. Use for genuinely independent multi-step subtasks; collect their results and synthesize. Max 5 per call. Example: {\\\"agents\\\":[{\\\"task\\\":\\\"research topic A\\\"},{\\\"task\\\":\\\"research topic B\\\"}]}\"," +
+		"\"description\":\"Delegate work to one or more subagents that run concurrently, each in an isolated namespace. Use for genuinely independent multi-step subtasks; collect their results and synthesize. Max 5 per call. A subagent sees only the tools and paths given it. Example: {\\\"agents\\\":[{\\\"task\\\":\\\"summarize /usr/me/a.txt\\\",\\\"tools\\\":[\\\"read\\\"],\\\"paths\\\":[\\\"/usr/me/a.txt\\\"]}]}\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
@@ -279,7 +279,7 @@ schema(): string
 						"\"properties\":{" +
 							"\"task\":{\"type\":\"string\",\"description\":\"What this subagent must do — a complete, self-contained instruction.\"}," +
 							"\"tools\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Tool names this subagent may use (optional; defaults to a reasoning-only grant).\"}," +
-							"\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"MCP server mounts to grant this subagent, e.g. [\\\"/mnt/mcp/osm\\\",\\\"/mnt/mcp/terramcp\\\"]. The child then runs its OWN tool loop against those servers. Grant only the servers the subtask needs.\"}" +
+							"\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Files and directories this subagent may see, from those you were granted, e.g. [\\\"/usr/me/src\\\"]: it sees none of yours otherwise, so a subagent asked to read a file must be given its path or a directory above it. MCP server mounts are granted the same way (e.g. \\\"/mnt/mcp/osm\\\"), and the child then runs its own tool loop against them. Grant only what the subtask needs.\"}" +
 						"}," +
 						"\"required\":[\"task\"]" +
 					"}" +
@@ -839,6 +839,19 @@ preloadmulti(specs: list of ref SubSpec): (list of ref PreloadedTool, string)
 	return (preloadedtools, "");
 }
 
+# A subagent given no tools (left out, or []) is one that reasons and
+# answers: it is given plan where the delegation budget holds plan, and
+# nothing where it does not.  (It was given plan whatever the budget,
+# and refused "tool plan may not be given to a child": a child that
+# needed no tool could not be started at all.)
+defaulttools(): list of string
+{
+	(ok, nil) := sys->stat("/dis/veltro/tools/plan.dis");
+	if(ok >= 0)
+		return "plan" :: nil;
+	return nil;
+}
+
 validatespecs(specs: list of ref SubSpec): string
 {
 	(held, known) := heldpaths();
@@ -1069,7 +1082,7 @@ buildagent(o: ref JValue): (ref SubSpec, string)
 
 	spec.tools = jvstrlist(o.get("tools"), 1);
 	if(spec.tools == nil)
-		spec.tools = "plan" :: nil;   # a reasoning child still needs a grant; plan is safe
+		spec.tools = defaulttools();
 	spec.paths = jvstrlist(o.get("paths"), 0);
 	spec.shellcmds = jvstrlist(o.get("shellcmds"), 1);
 

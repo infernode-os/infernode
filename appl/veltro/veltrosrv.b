@@ -32,7 +32,8 @@ implement VeltroSrv;
 #	        log        read: the trajectory, one line per event, in the
 #	                   form lucibridge -v has always written.  Ends as
 #	                   text does.
-#	        status     read: idle | working | blocked | <tool>
+#	        status     read: idle | working | blocked | <tool> (of
+#	                   calls running at once, the last started)
 #	        context    read: the model's history, as llmsrv's context
 #	                   file has it (JSON); write, between turns: the
 #	                   history, from a session saved that way, so it is
@@ -170,6 +171,7 @@ Session: adt {
 	unsent:		list of (string, string);	# a stopped turn's calls, answered "not run"
 	holder:		int;		# the fid that wrote hold to ctl, or -1
 	orphan:		int;		# its holder has gone: closed when the turn ends
+	stopc:		chan of int;	# the user's stop, to a turn waiting on a call
 };
 
 sessions: list of ref Session;
@@ -868,13 +870,14 @@ updatefailstreak(s: ref Session, tools: list of (string, string, string),
 # run concurrently inside the one call already.
 
 # args are the call's cargs: sent as they are (callraw), not read again.
-calltoolworker(s: ref Session, name, args: string, resultch: chan of string)
+calltoolworker(s: ref Session, name, args: string, resultch: chan of string, pidc: chan of ref Sys->FD)
 {
 	if(brokerc == nil) {
+		pidc <-= ownctl();
 		resultch <-= s.al->callraw(name, args);
 		return;
 	}
-	brokerc <-= (name, args, resultch);
+	brokerc <-= (name, args, resultch, pidc);
 }
 
 # The tool broker.  The agent's namespace is restricted once, at start, and
@@ -884,7 +887,7 @@ calltoolworker(s: ref Session, name, args: string, resultch: chan of string)
 # keeps the unrestricted view of the tool server, and does one thing: call
 # a tool the server lists as active now, by a plain name.  The tools still
 # run in the tool server's own confined workers.
-brokerc: chan of (string, string, chan of string);
+brokerc: chan of (string, string, chan of string, chan of ref Sys->FD);
 
 toolbroker(ready: chan of int)
 {
@@ -896,7 +899,7 @@ toolbroker(ready: chan of int)
 	}
 	ready <-= 1;
 	for(;;) {
-		(name, args, resultch) := <-brokerc;
+		(name, args, resultch, pidc) := <-brokerc;
 		if(resultch == nil)
 			return;		# the server is going
 		if(bal == nil) {
@@ -907,12 +910,17 @@ toolbroker(ready: chan of int)
 			resultch <-= sys->sprint("error: tool not found: %s", name);
 			continue;
 		}
-		spawn brokered(bal, name, args, resultch);
+		spawn brokered(bal, name, args, resultch, pidc);
 	}
 }
 
-brokered(bal: AgentLib, name, args: string, resultch: chan of string)
+# The proc that makes the call: killed, its write to the tool is flushed,
+# and tools9p ends the call.  Its ctl file is opened here, where /prog
+# is: the turn that stops it is in the agent's name space, which has none
+# (a kill by name went nowhere, and the call ran on).
+brokered(bal: AgentLib, name, args: string, resultch: chan of string, pidc: chan of ref Sys->FD)
 {
+	pidc <-= ownctl();
 	resultch <-= bal->callraw(name, args);
 }
 
@@ -941,19 +949,62 @@ Call: adt {
 	id, name, args: string;
 	resultch: chan of string;
 	timeoutch: chan of int;
+	pidc:	chan of ref Sys->FD;	# the ctl file of the proc making the call
+	s:	ref Session;
 };
 
 launch(s: ref Session, tc: ref Tcall): ref Call
 {
-	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int);
-	spawn calltoolworker(s, tc.name, tc.cargs, c.resultch);
+	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int, chan[1] of ref Sys->FD, s);
+	spawn calltoolworker(s, tc.name, tc.cargs, c.resultch, c.pidc);
 	spawn timer(c.timeoutch, tooltimeout(tc.name));
 	return c;
 }
 
-collect(c: ref Call): string
+ownctl(): ref Sys->FD
+{
+	return sys->open(sys->sprint("/prog/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+}
+
+# A read-only call (spawn among them) is stopped when the user stops the
+# turn: its proc is killed, which flushes its write to the tool server,
+# and tools9p ends the call (a spawn's subagents with it).  The user
+# waited for a cancelled spawn's subagents to finish, minutes; read-only,
+# a call stopped half way leaves nothing half done.  Others are waited
+# for, as before.
+stoppable(c: ref Call): int
+{
+	return c.s.al->readonlytool(c.name);
+}
+
+stopped(c: ref Call): string
 {
 	alt {
+	r := <-c.resultch =>
+		return r;
+	* =>
+		;
+	}
+	alt {
+	fd := <-c.pidc =>
+		if(fd != nil)
+			sys->fprint(fd, "kill");
+	* =>
+		;
+	}
+	return "error: stopped: the user stopped the turn";
+}
+
+collect(c: ref Call): string
+{
+	if(c.s.cancel && stoppable(c))
+		return stopped(c);
+	stopc := c.s.stopc;
+	if(!stoppable(c))
+		stopc = chan of int;	# never sent to
+	alt {
+	<-stopc =>
+		return stopped(c);
 	result := <-c.resultch =>
 		return result;
 	<-c.timeoutch =>
@@ -1206,6 +1257,7 @@ exectools(s: ref Session, calls: list of (string, string, string), step: int): l
 				r := collect(c);
 				ran = (c.id, finish(s, step, c.name, c.args, r)) :: ran;
 			}
+			setstatus(s, "working");
 			if(pc == nil)
 				break;
 			tc := hd pc;
@@ -1227,7 +1279,11 @@ exectools(s: ref Session, calls: list of (string, string, string), step: int): l
 			ran = (tc.id, "error: not run: the user stopped the turn") :: ran;
 			continue;
 		}
-		setstatus(s, "working");
+		# The name of the tool running, as status promises: of a group
+		# running at once, the last started.  (It said "working" for the
+		# whole of a group: a spawn of subagents at work for minutes
+		# could not be told from the model thinking.)
+		setstatus(s, tc.name);
 		log(s, "tool " + tc.name + ": args " + tc.args);
 		log(s, "tool " + tc.name + ": calling with " + string len tc.args + " bytes");
 		group = launch(s, tc) :: group;
@@ -1800,7 +1856,7 @@ newsession(): ref Session
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
-		-1, 0);
+		-1, 0, chan[1] of int);
 	sessions = s :: sessions;
 	vers++;
 	return s;
@@ -2003,6 +2059,13 @@ stopturn(s: ref Session)
 	if(s.approval != nil) {
 		s.approval.reply <-= 3;
 		s.approval = nil;
+	}
+	# A read-only call the turn waits on is stopped (see collect).
+	alt {
+	s.stopc <-= 1 =>
+		;
+	* =>
+		;
 	}
 }
 
@@ -2274,6 +2337,12 @@ startturn(s: ref Session, data: string)
 	s.busy = 1;
 	s.running = 1;
 	s.cancel = 0;
+	alt {	# an old stop, not this turn's
+	<-s.stopc =>
+		;
+	* =>
+		;
+	}
 	s.status = "working";
 	spawn turn(s, data);
 }
@@ -2432,7 +2501,7 @@ serverdown()
 
 brokerbye()
 {
-	brokerc <-= (nil, nil, nil);
+	brokerc <-= (nil, nil, nil, nil);
 }
 
 serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsConstruct->Capabilities)
@@ -2460,7 +2529,7 @@ serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsCo
 		toolmount = "/tool";
 	}
 	if(exists(toolmount + "/tools")) {
-		brokerc = chan of (string, string, chan of string);
+		brokerc = chan of (string, string, chan of string, chan of ref Sys->FD);
 		bready := chan of int;
 		spawn toolbroker(bready);
 		<-bready;

@@ -10,7 +10,7 @@
 
 set -eu
 
-ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+ROOT="$(cd "${ROOT:-$(dirname "$0")/../..}" && pwd)"	# absolute: the gate starts its helpers from elsewhere
 GATE="$ROOT/tools/codex-gate/codex_gate.py"
 PORT=21436
 

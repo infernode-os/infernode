@@ -135,6 +135,16 @@ Reclaim: adt {
 	ack:	chan of int;	# linger: sent to once the group is watched
 };
 cleanupchan: chan of ref Reclaim;
+# The shadows each call's restriction made, by the call's pid
+# (applynsrestriction records them, removepidshadows takes them).  A
+# shadow's name begins with its maker's pid, but another emulator
+# sharing /tmp (Lucifer and a standalone Xenith both use
+# ~/.infernode/tmp) has the same pids: removing every "PID-" name took
+# that emulator's live shadows, and the names its calls were bound
+# through went with them ("'/mnt' file does not exist" in the middle of
+# a call: subagents could not open a model session).
+callshadows: list of (int, list of string);
+shadowlock: chan of int;
 # `activity create` plus the following activity-list read is one allocation
 # transaction. The long-lived dispatcher owns its serialization (INFR-362).
 taskcreatelock: chan of int;
@@ -382,6 +392,8 @@ init(nil: ref Draw->Context, args: list of string)
 	# shadowcleanloop when it starts; the current session's are cleaned
 	# per invocation by the same proc.
 	cleanupchan = chan[32] of ref Reclaim;
+	shadowlock = chan[1] of int;
+	calllock = chan[1] of int;
 	taskcreatelock = chan[1] of int;
 	manifestgate = chan[1] of int;
 	evpostc = chan[4] of string;
@@ -1348,6 +1360,57 @@ replydone(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid)
 # The calls whose answers are awaited, by tag.
 inflight: list of int;
 
+# The proc running each call, by its tag, and whether it leads a process
+# group of its own (a spawn call: its subagents are in groups below it).
+# A call whose caller gave up (its write flushed: veltrosrv's cancel kills
+# the proc waiting on it) is ended: a cancelled spawn ran its subagents
+# to the end, minutes after the user had stopped the turn.
+callprocs: list of (int, int, int);	# tag, pid, own group
+calllock: chan of int;
+
+notecall(tag, pid, owngroup: int)
+{
+	calllock <-= 1;
+	callprocs = (tag, pid, owngroup) :: callprocs;
+	<-calllock;
+}
+
+# Take the call of tag off the list: its pid (0 if none) and whether it
+# leads its own group.
+takecall(tag: int): (int, int)
+{
+	calllock <-= 1;
+	pid := 0;
+	own := 0;
+	rest: list of (int, int, int);
+	for(l := callprocs; l != nil; l = tl l) {
+		(t, p, o) := hd l;
+		if(t == tag && pid == 0) {
+			pid = p;
+			own = o;
+		} else
+			rest = hd l :: rest;
+	}
+	callprocs = rest;
+	<-calllock;
+	return (pid, own);
+}
+
+# End a call whose answer is no longer wanted, and reclaim its shadows
+# (its own proc would have, at its end).
+stopcall(pid, owngroup: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil) {
+		if(owngroup)
+			sys->fprint(fd, "killtree");
+		else
+			sys->fprint(fd, "kill");
+	}
+	fd = nil;
+	cleanupchan <-= ref Reclaim(pid, 0, nil);
+}
+
 callstart(tag: int)
 {
 	inflight = tag :: inflight;
@@ -1531,7 +1594,14 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 		releasetaskcreate(locked);
 		return;
 	}
+	if(!cr.none)
+		notecall(cr.tag, mypid, linger);
 	result := exectool(ti.name, data);
+	if(!cr.none && takecall(cr.tag).t0 == 0) {
+		# given up and stopped meanwhile: stopcall reclaims
+		releasetaskcreate(locked);
+		return;
+	}
 	# Assign result before replying so it is visible for subsequent reads.
 	setresult(ti, c, result);
 	replydone(cr, ti, c);
@@ -1631,25 +1701,11 @@ removeshadowdir(dir: string)
 }
 
 # Remove all shadow dirs created by a specific PID.
-# Named SHADOW_BASE/PID-SEQ; we match by "PID-" prefix.
+# Those its restriction recorded, by name (see callshadows).
 removepidshadows(pid: int)
 {
-	fd := sys->open(SHADOW_BASE, Sys->OREAD);
-	if(fd == nil)
-		return;
-	prefix := sys->sprint("%d-", pid);
-	plen := len prefix;
-	for(;;) {
-		(n, dirs) := sys->dirread(fd);
-		if(n <= 0)
-			break;
-		for(i := 0; i < n; i++) {
-			name := dirs[i].name;
-			if(len name >= plen && name[0:plen] == prefix)
-				removeshadowdir(SHADOW_BASE + "/" + name);
-		}
-	}
-	fd = nil;
+	for(names := takeshadows(pid); names != nil; names = tl names)
+		removeshadowdir(hd names);
 }
 
 # Remove the shadow dirs left by processes that are gone — used at startup to
@@ -1958,12 +2014,14 @@ provisionstatus(id: int, status: string)
 	sys->write(fd, b, len b);
 }
 
-# A task's memory and plans (memory/<id>, plans/a<id>) go when the task
+# A task's memory, plans and todo list (memory/<id>, plans/a<id>,
+# todo/<id>) go when the task
 # is made and when it is closed: its number is given to a later task.
 removetaskstores(id: int)
 {
 	removeshadowdir(sys->sprint("/tmp/veltro/memory/%d", id));
 	removeshadowdir(sys->sprint("/tmp/veltro/plans/a%d", id));
+	removeshadowdir(sys->sprint("/tmp/veltro/todo/%d", id));
 }
 
 provisioncleanup(mpt: string)
@@ -2260,18 +2318,47 @@ applynsrestriction(invokedtool: string): string
 	caps := ref NsConstruct->Capabilities(
 		toolnames, allpaths, nil, nil, nil, nil, 0, hasxenith, activityid, writepaths
 	, nil);
+	err: string;
 	{
-		nserr := nsconstruct->restricttoolns(caps);
-		if(nserr != nil) {
-			sys->fprint(stderr, "tools9p: restrictns failed: %s\n", nserr);
-			return nserr;
-		}
+		err = nsconstruct->restricttoolns(caps);
+		if(err != nil)
+			sys->fprint(stderr, "tools9p: restrictns failed: %s\n", err);
 	} exception e {
 	"*" =>
 		sys->fprint(stderr, "tools9p: restrictns exception: %s\n", e);
-		return e;
+		err = e;
 	}
-	return nil;
+	# What it made, made or failed, for the call's reclaim.
+	noteshadows(sys->pctl(0, nil), nsconstruct->shadows());
+	return err;
+}
+
+noteshadows(pid: int, names: list of string)
+{
+	if(names == nil)
+		return;
+	shadowlock <-= 1;
+	callshadows = (pid, names) :: callshadows;
+	<-shadowlock;
+}
+
+# Take the shadows recorded for pid out of the table.
+takeshadows(pid: int): list of string
+{
+	shadowlock <-= 1;
+	names: list of string;
+	rest: list of (int, list of string);
+	for(l := callshadows; l != nil; l = tl l) {
+		(p, n) := hd l;
+		if(p == pid) {
+			for(; n != nil; n = tl n)
+				names = hd n :: names;
+		} else
+			rest = hd l :: rest;
+	}
+	callshadows = rest;
+	<-shadowlock;
+	return names;
 }
 
 addtoolpaths(paths: list of string, tool: string): list of string
@@ -2749,8 +2836,13 @@ Serve:
 			srv.remove(m);
 
 		Flush =>
-			# a flushed call's answer is not sent when it comes
-			callend(m.oldtag);
+			# a flushed call's answer is not sent when it comes, and the
+			# call is ended: nobody waits for it
+			if(callend(m.oldtag)) {
+				(cpid, own) := takecall(m.oldtag);
+				if(cpid > 0)
+					spawn stopcall(cpid, own);
+			}
 			evflush(m.oldtag);
 			for(vl := views; vl != nil; vl = tl vl)
 				alt {

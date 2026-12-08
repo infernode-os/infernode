@@ -133,7 +133,7 @@ class Gate:
         as a client that gave up does."""
         data = json.dumps(body).encode()
         s = socket.create_connection(("127.0.0.1", self.port))
-        s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+        s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\n"
                   b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n"
                   % len(data) + data)
         time.sleep(after)
@@ -577,9 +577,66 @@ def t_big_body(g):
     ok("a 2.4MB history is accepted")
 
 
+def t_browser(g):
+    """A page in a browser on this host reaches loopback: a cross-site
+    "simple" POST needs no preflight, and a name rebound to 127.0.0.1
+    makes the page same-origin with the gate.  Neither may run a turn."""
+    import http.client
+    body = json.dumps(req([user("from a page")])).encode()
+
+    def ask(method, path, headers, data=None):
+        c = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+        c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+        for k, v in headers.items():
+            c.putheader(k, v)
+        if data is not None:
+            c.putheader("Content-Length", str(len(data)))
+        c.endheaders(data)
+        r = c.getresponse()
+        out = r.status, r.read().decode(errors="replace")
+        c.close()
+        return out
+
+    here = "127.0.0.1:%d" % g.port
+    refused = [
+        ("POST", {"Host": here, "Content-Type": "text/plain"}, 415, "a text/plain POST"),
+        ("POST", {"Host": here}, 415, "a POST with no Content-Type"),
+        ("POST", {"Host": here, "Content-Type": "application/x-www-form-urlencoded"}, 415,
+         "a form POST"),
+        ("POST", {"Host": here, "Content-Type": "application/json",
+                  "Origin": "http://evil.example"}, 403, "a POST with an Origin"),
+        ("POST", {"Host": here, "Content-Type": "application/json", "Origin": "null"}, 403,
+         "a POST with Origin null"),
+        ("POST", {"Host": here, "Content-Type": "application/json",
+                  "Sec-Fetch-Site": "cross-site"}, 403, "Sec-Fetch-Site cross-site"),
+        ("POST", {"Host": "evil.example:%d" % g.port, "Content-Type": "application/json"},
+         403, "a rebound Host"),
+        ("POST", {"Host": "127.0.0.1.evil.example", "Content-Type": "application/json"},
+         403, "a Host that only begins like loopback"),
+        ("GET", {"Host": "evil.example"}, 403, "/health read under a rebound Host"),
+        ("GET", {"Host": here, "Origin": "http://evil.example"}, 403,
+         "/health read with an Origin"),
+    ]
+    for method, hdrs, want, what in refused:
+        path = "/health" if method == "GET" else "/v1/chat/completions"
+        st, text = ask(method, path, hdrs, body if method == "POST" else None)
+        if st != want:
+            fail("browser: %s answered %s (wanted %s): %s" % (what, st, want, text[:200]))
+        if "MOCK_REPLY" in text or "ECHO" in text:
+            fail("browser: %s ran a turn: %s" % (what, text[:200]))
+    for host in ("localhost:%d" % g.port, "127.0.0.1:%d" % g.port, "[::1]:%d" % g.port,
+                 "localhost"):
+        st, text = ask("POST", "/v1/chat/completions",
+                       {"Host": host, "Content-Type": "application/json; charset=utf-8",
+                        "Sec-Fetch-Site": "none"}, body)
+        if st != 200:
+            fail("browser: a loopback client naming Host %s refused: %s %s" % (host, st, text[:200]))
+    ok("%d requests a web page can make refused; loopback clients still answered" % len(refused))
+
+
 def main():
     g = Gate(**({"CLAUDE_GATE_HOLD_TIMEOUT": 600} if KIND == "claude" else {}))
-    for case in (t_malformed, t_content_parts, t_odd_content, t_big_body, t_stream,
+    for case in (t_browser, t_malformed, t_content_parts, t_odd_content, t_big_body, t_stream,
                  t_multi_tools,
                  t_calls_in_one,
                  t_duplicate_result, t_race, t_hangup,

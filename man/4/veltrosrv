@@ -210,7 +210,8 @@ read:
 .B blocked
 (a call waits on
 .BR approve ),
-or the name of the tool running.
+or the name of the tool running (of calls run at once, the
+read-only calls of one step, the last started).
 .TP
 .BI id /approve
 read: while a turn runs, waits until a call needs the operator's

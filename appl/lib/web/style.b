@@ -4584,6 +4584,11 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 	}
 	if(d != nil && isroot(d, n) && st.display == Dcontents)
 		st.display = Dblock;
+	# a -webkit-box not oriented vertically is the legacy flexible box,
+	# laid out as a row (line-clamp-029); a vertical one is a block
+	# container, for -webkit-line-clamp
+	if(st.wbox & WBbox && !(st.wbox & WBvert) && st.display == Dblock)
+		st.display = Dflex;
 	# aspect-ratio does not apply to the boxes inside a table (Sizing 4
 	# §5.1; aspect-ratio/table-element-001)
 	case st.display {

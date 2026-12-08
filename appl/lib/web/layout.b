@@ -3573,9 +3573,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	}
 	if(ncl > 0 && len b.lines == 0 && clampcount(b) > ncl) {
 		# line-clamp over the lines of the blocks within it, in order
-		(nil, cy) := clampkids(b, ncl);
+		(nil, cy, cm) := clampkids(b, ncl);
 		if(cy >= 0)
-			contenth = cy - b.bt - b.pt;
+			contenth = cy + cm - b.bt - b.pt;	# (a line-clamp container holds its content's margins)
 	}
 	clampblocks = 0;
 	h := sh;
@@ -13560,7 +13560,7 @@ clampfit(b: ref Box, lim, close: int): int
 # with how many are still to come.  What follows is discarded: the
 # lines after it, and each box it is in ends there, its padding and
 # border closing it (line-clamp-012)
-clampkids(b: ref Box, n: int): (int, int)
+clampkids(b: ref Box, n: int): (int, int, int)
 {
 	for(i := 0; i < len b.kids; i++) {
 		c := b.kids[i];
@@ -13571,11 +13571,12 @@ clampkids(b: ref Box, n: int): (int, int)
 			for(j := i+1; j < len b.kids; j++)
 				if(!isabs(b.kids[j]))
 					clamphide(b.kids[j]);
-			return (0, c.y + c.h + c.mb);
+			return (0, c.y + c.h, c.mb);
 		}
 		if(!clampable(c))
 			continue;
 		y := -1;
+		m := 0;
 		if(len c.lines > 0) {
 			if(len c.lines < n) {
 				n -= len c.lines;
@@ -13586,17 +13587,40 @@ clampkids(b: ref Box, n: int): (int, int)
 			c.lines = c.lines[0:n];
 			y = ln.y + ln.h;
 		} else
-			(n, y) = clampkids(c, n);
+			(n, y, m) = clampkids(c, n);
 		if(y >= 0) {
-			c.h = y + c.pb + c.bb;
+			# a box with a height of its own keeps it (line-clamp-013);
+			# with none, it ends at the clamp point, the last child's
+			# margin collapsing through its end where nothing parts
+			# them (line-clamp-023, -025)
+			if(c.st.height.kind == Style->Lauto) {
+				if(c.pb + c.bb == 0 && !isbfc(c) && c.st.minheight.kind == Style->Lauto) {
+					c.h = y;
+					m = mcollapse(m, c.mb);
+				} else {
+					c.h = y + m + c.pb + c.bb;
+					m = c.mb;
+				}
+			} else
+				m = c.mb;
 			# what follows in flow is not shown (line-clamp-with-abspos-004)
 			for(j := i+1; j < len b.kids; j++)
 				if(!isabs(b.kids[j]))
 					clamphide(b.kids[j]);
-			return (0, c.y + c.h + c.mb);
+			return (0, c.y + c.h, m);
 		}
 	}
-	return (n, -1);
+	return (n, -1, 0);
+}
+
+# two adjoining margins collapsed (CSS 2.2 §8.3.1)
+mcollapse(a, b: int): int
+{
+	if(a >= 0 && b >= 0)
+		return max(a, b);
+	if(a < 0 && b < 0)
+		return min(a, b);
+	return a + b;
 }
 
 # the floats in b's inline content placed below y, after line-clamp's

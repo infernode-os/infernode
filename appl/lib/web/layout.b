@@ -2239,7 +2239,7 @@ flexstretched(k: ref Box, st: ref Style->St): int
 # Percentage heights, and boxes positioned against it.
 heightmatters(b: ref Box): int
 {
-	if(b.kind == Kflex || b.kind == Kgrid)
+	if(b.kind == Kflex || b.kind == Kgrid || b.kind == Ktable)
 		return 1;	# its items stretch or grow into it, or its rows are sized by it
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
@@ -7770,12 +7770,14 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	y := b.bt + b.pt;
 	if(t.tb != nil)
 		y = 0;
+	capth := y;
 	for(cl := t.captions; cl != nil; cl = tl cl) {
 		k := hd cl;
 		if(k.st.captionbottom)
 			continue;
 		y = laycaption(l, k, b, cw, y);
 	}
+	capth = y - capth;
 	gridtop := y;
 	if(t.tb != nil)
 		gridtop += b.bt + b.pt;
@@ -7865,6 +7867,15 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	sh := specheight(b, cbh);
 	if(sh >= 0)
 		sh = clamph(b, sh, cbh);
+	if(sh >= 0 && b == imposed) {
+		# a flex container's size is the wrapper's, its captions
+		# with it (table-as-item-stretch-cross-size)
+		by := 0;
+		for(cl = t.captions; cl != nil; cl = tl cl)
+			if((hd cl).st.captionbottom)
+				by = laycaption(l, hd cl, b, cw, by);
+		sh -= capth + by;
+	}
 	if(sh >= 0) {
 		gh := sy * (nr + 1);
 		for(r = 0; r < nr; r++)

@@ -4584,6 +4584,8 @@ track(t: ref Tok): ref Track
 # the repetitions are counted: grid lanes set it to the smallest
 # contribution an item makes to a lane (Grid 3 §5.1)
 repsize := 0.0;
+repmin := 0.0;	# and a min-content one
+replanes := 0;	# while lanes count them
 
 # A track list, with repeat() expanded (auto-fill/auto-fit against
 # avail) and line names collected: names[i] are the names of line i.
@@ -4592,9 +4594,49 @@ tracks(v: array of ref Tok, avail, gap: int): (array of ref Track, array of list
 	outeravail := tavail;
 	if(avail >= 0)
 		tavail = avail;
+	if(!autorepok(v, gap)) {
+		tavail = outeravail;
+		return (array[0] of ref Track, array[1] of list of string);	# none
+	}
 	(a, n) := tracks1(v, avail, gap);
 	tavail = outeravail;
 	return (a, n);
+}
+
+# a track list with an auto-repeat has one, and every other track in it
+# fixed (<auto-track-list>, Grid 2 §7.2.2); else it is invalid
+autorepok(v: array of ref Tok, gap: int): int
+{
+	nauto := 0;
+	others: list of ref Track;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind == Css->Kws || t.kind == Css->Kblock)
+			continue;
+		if(t.kind == Css->Kfunction && t.s == "repeat") {
+			a := commas(t.kids);
+			if(len a >= 1 && len (cnt := nows(hd a)) == 1 && cnt[0].kind == Css->Kident) {
+				nauto++;
+				continue;
+			}
+			(rt, nil) := tracks1(array[1] of {t}, -1, gap);
+			for(j := 0; j < len rt; j++)
+				others = rt[j] :: others;
+			continue;
+		}
+		if((tr := track(t)) != nil)
+			others = tr :: others;
+	}
+	if(nauto == 0)
+		return 1;
+	if(nauto > 1)
+		return 0;
+	for(; others != nil; others = tl others) {
+		tr := hd others;
+		if(tr.lo.kind != Tfixed && tr.lo.kind != Tpct && tr.hi.kind != Tfixed && tr.hi.kind != Tpct)
+			return 0;
+	}
+	return 1;
 }
 
 tracks1(v: array of ref Tok, avail, gap: int): (array of ref Track, array of list of string)
@@ -4652,7 +4694,23 @@ tracks1(v: array of ref Tok, avail, gap: int): (array of ref Track, array of lis
 						if(sz.kind != Tfixed && sz.kind != Tpct && sz.kind != Tfit)
 							sz = rt[k].lo;
 						case sz.kind {
-						Tfixed or Tfit => per += sz.v;
+						Tfit =>
+							if(replanes) {	# max-content, no wider than v
+								f := repsize;
+								if(f > sz.v)
+									f = sz.v;
+								if(f < repmin)
+									f = repmin;
+								per += f;
+							}
+							else
+								per += sz.v;
+						Tmin =>
+							if(replanes)
+								per += repmin;
+							else
+								per += repsize;
+						Tfixed => per += sz.v;
 						Tpct => per += sz.v * real avail / 100.0;
 						* => per += repsize;
 						}
@@ -5874,36 +5932,49 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		savail = cw;
 		sgap = colgap;
 	}
-	# an auto-repeat of intrinsic lanes: as many as the items'
-	# smallest max-content contribution fills (across, only a height
-	# given counts)
+	# an auto-repeat of intrinsic lanes: as many as fill at the largest
+	# of the items' contributions, each as if auto-placed, a spanning
+	# one's shared among its lanes (Grid 3 §3.1.1); min-content lanes by
+	# their min-content contributions
 	first := 1;
+	replanes = 1;
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
 			continue;
 		edges(k, cw);
-		kmn: int;
+		kmn, kmin: int;
 		span: int;
 		if(down) {
-			(nil, kmn) = contribution(k);	# its max-content
+			(kmin, kmn) = contribution(k);
 			(ka0, ka1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
 			span = spanof(ka0, ka1, k.st.colstart, k.st.colend);
 		} else {
 			kmn = specheight(k, ch);
-			if(kmn < 0)
-				continue;
+			if(kmn < 0) {	# its height at its width
+				k.w = lanesw(k, cw);
+				layblock(l, k, cw, ch, nil, 0, 0);
+				kmn = k.h;
+			}
 			kmn += k.mt + k.mb;
+			kmin = kmn;
 			(ka0, ka1) := gridspan(k.st.rowstart, k.st.rowend, nil, 0, nil, 0);
 			span = spanof(ka0, ka1, k.st.rowstart, k.st.rowend);
 		}
 		per := real (kmn - tgap * (span - 1)) / real span;
-		if(first || per < repsize)
+		if(first || per > repsize)
 			repsize = per;
+		pmin := real (kmin - tgap * (span - 1)) / real span;
+		if(first || pmin > repmin)
+			repmin = pmin;
 		first = 0;
 	}
+	if(first)
+		replanes = 0;	# (none counted: as a grid's)
 	(tr, names) := tracks(tmpl, avail, tgap);
 	repsize = 0.0;
+	repmin = 0.0;
+	replanes = 0;
 	# lanes that are a subgrid's: its parent's tracks
 	if(down && b.subcw != nil)
 		(tr, names, tgap, nil) = subowntracks(b, 1);
@@ -5934,6 +6005,15 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		(a0, a1) := glines(g, down);
 		if(a1 > len tr)
 			tr = growtracks(tr, a1, auto, avail);
+		# an auto-placed item spanning more lanes than there are makes
+		# the rest, implicit (as a grid's)
+		if(a0 < 0) {
+			sp := spanof(g.r0, g.r1, ks.rowstart, ks.rowend);
+			if(down)
+				sp = spanof(g.c0, g.c1, ks.colstart, ks.colend);
+			if(sp > len tr && sp <= MAXTRACKS)
+				tr = growtracks(tr, sp, auto, avail);
+		}
 		gi = g :: gi;
 	}
 	n := len tr;

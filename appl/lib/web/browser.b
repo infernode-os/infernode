@@ -1459,10 +1459,11 @@ setfield(d: ref Doc, n: int, value: string): string
 			if(v == value && !found) {
 				d.setattr(o, "selected", "");
 				found = 1;
-			} else if(!d.hasattr(n, "multiple"))
+			} else if(!d.hasattr(n, "multiple") || value == "")
 				d.delattr(o, "selected");
 		}
-		if(!found)
+		# several may be chosen: no value is none of them
+		if(!found && !(value == "" && d.hasattr(n, "multiple")))
 			return "no option " + value;
 	"textarea" =>
 		while((c := d.nodes[n].first) != 0)
@@ -1506,7 +1507,11 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	url := d.url;
 	if(action != "")
 		url = resolve(d.url, action);
-	q := "";
+	enctype := lower(d.attr(fe, "enctype"));
+	if(submitter > 0 && submitter < d.n && d.hasattr(submitter, "formenctype"))
+		enctype = lower(d.attr(submitter, "formenctype"));
+	multi := method == "post" && enctype == "multipart/form-data";
+	q: list of (string, string, int);	# name, value, a file's; reversed
 	for(i := 0; i < len order; i++) {
 		n := order[i];
 		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
@@ -1518,31 +1523,85 @@ Session.submit(s: self ref Session, form, submitter: int): string
 		"submit" or "image" =>
 			if(n != submitter)
 				continue;
-			q = pair(q, f.name, f.value);
-		"reset" or "button" or "file" =>
+			q = (f.name, f.value, 0) :: q;
+		"file" =>
+			# no file is chosen (there is no way to choose one): a
+			# multipart form says so, as a browser's does
+			if(multi)
+				q = (f.name, "", 1) :: q;
+		"reset" or "button" =>
 			continue;
 		"checkbox" or "radio" =>
 			if(f.checked)
-				q = pair(q, f.name, f.value);
+				q = (f.name, f.value, 0) :: q;
 		"select" =>
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
-					q = pair(q, f.name, (hd o).t0);
+					q = (f.name, (hd o).t0, 0) :: q;
 			if(f.options != nil && !anyselected(f.options))
-				q = pair(q, f.name, f.value);
+				q = (f.name, f.value, 0) :: q;
 		* =>
-			q = pair(q, f.name, f.value);
+			q = (f.name, f.value, 0) :: q;
 		}
 	}
+	fl: list of (string, string, int);
+	for(; q != nil; q = tl q)
+		fl = hd q :: fl;
+	if(multi) {
+		(ctype, body) := multipart(fl);
+		return navigate(s, url, "POST", ctype, body, Hnew);
+	}
+	qs := "";
+	for(; fl != nil; fl = tl fl)
+		qs = pair(qs, (hd fl).t0, (hd fl).t1);
 	if(method == "post")
-		return navigate(s, url, "POST", "application/x-www-form-urlencoded", array of byte q, Hnew);
+		return navigate(s, url, "POST", "application/x-www-form-urlencoded", array of byte qs, Hnew);
 	u := unfrag(url);
 	for(i = 0; i < len u; i++)
 		if(u[i] == '?') {
 			u = u[0:i];
 			break;
 		}
-	return navigate(s, u + "?" + q, "GET", nil, nil, Hnew);
+	return navigate(s, u + "?" + qs, "GET", nil, nil, Hnew);
+}
+
+# multipart/form-data (RFC 7578), as HTML has a form encoded: a part a
+# field, its name with quotes and line ends written %XX
+multipart(fl: list of (string, string, int)): (string, array of byte)
+{
+	bound := "----charon";
+	for(;;) {
+		bound += sys->sprint("%.8ux", sys->millisec() * 40503 + len bound);
+		clash := 0;
+		for(l := fl; l != nil; l = tl l)
+			if(contains((hd l).t1, bound))
+				clash = 1;
+		if(!clash)
+			break;
+	}
+	b := "";
+	for(; fl != nil; fl = tl fl) {
+		(name, value, file) := hd fl;
+		b += "--" + bound + "\r\nContent-Disposition: form-data; name=\"" + partname(name) + "\"";
+		if(file)
+			b += "; filename=\"\"\r\nContent-Type: application/octet-stream";
+		b += "\r\n\r\n" + value + "\r\n";
+	}
+	b += "--" + bound + "--\r\n";
+	return ("multipart/form-data; boundary=" + bound, array of byte b);
+}
+
+partname(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'"' =>	r += "%22";
+		'\r' =>	r += "%0D";
+		'\n' =>	r += "%0A";
+		* =>	r[len r] = s[i];
+		}
+	return r;
 }
 
 anyselected(l: list of (string, string, int)): int

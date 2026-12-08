@@ -150,6 +150,16 @@ selects it),
 .BR "select none" ,
 .BI zoom " ratio"
 (pixels to the CSS px: 2 is 200%).
+.B set
+checks a box or radio button unless the value is empty,
+.BR 0 ,
+.BR off ,
+.BR false ,
+.B no
+or
+.BR unchecked ;
+chooses a select's option by its value; and with no value takes off
+every choice of a select that allows several.
 A command is one write of at most 8000 bytes; a longer one is refused,
 since it would arrive as several 9P messages and its tail be taken for
 a command of its own.

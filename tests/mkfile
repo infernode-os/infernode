@@ -29,6 +29,7 @@ TARG=\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
 	charonsite.dis\
+	formbench.dis\
 	feedrate.dis\
 	idlepoll.dis\
 	trtcheck.dis\

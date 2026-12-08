@@ -841,3 +841,108 @@ and many small allocations.
   8 clean; tests/jit_unload_test.b has a deterministic case.  It is not
   the GoDis gate's flake, which faults under `-c0` too.
 
+
+### Where the time goes (December 2026, amd64, `-c1`, compiled tier off)
+
+Measured on one x86-64 host with a sampler on the emulator, Limbo's
+`prof`, and Limbo microbenchmarks; workloads are the spike's loops, a
+page-shaped script written for the purpose (building and walking trees
+of objects, collections, text, JSON, classes and closures) and lodash
+and marked run from their distributed files.  QuickJS (2025-09-13)
+built on the same host is the comparison: it is an interpreter with no
+code generation, as this one is with the compiled tier off.
+
+| ms | before | after | QuickJS |
+|---|---|---|---|
+| spike: prop | 1805 | 1074 | 246 |
+| spike: call | 2223 | 1735 | 197 |
+| spike: closure | 1462 | 1072 | 156 |
+| spike: alloc | 958 | 728 | 366 |
+| spike: poly | 3864 | 2428 | 176 |
+| spike: string | 609 | 436 | 107 |
+| spike: float | 789 | 451 | 138 |
+| page-shaped script, total | 9014 | 6237 | 957 |
+
+"After" is four changes, none of them in the engine's design:
+
+- **amd64 JIT: `movm` of 8 to 64 bytes.**  It was REP MOVSB, whose
+  start-up cost is tens of cycles whatever the length, and a load of
+  what it has just stored waits for the store.  A `V` is 24 bytes and
+  the interpreter copies one in nearly every operation: 17 ns a copy,
+  1.1 ns as three loads and stores.  arm64 and riscv64 already copied
+  by words.
+- **amd64 JIT: a stale `R.t`.**  An `mcall` whose index is not a
+  constant (a call through a function reference: every native function
+  the engine calls) is left to the VM's C, which sets `R.t` to 1.  The
+  instructions amd64 leaves to C with `TCHECK` (string slices and
+  conversions among them) return to the scheduler if `R.t` is set
+  afterwards, and none of them clears it first.  So a Prog gave up its
+  time slice at the first such instruction after each such call: the
+  scheduler went round 3.5 million times a second under the tree
+  workload, against 29 thousand for a plain loop, each round with a
+  `gettimeofday` and a share of a collector pass.  `punt()` now clears
+  `R.t` before a call it will test it after.  arm64 and riscv64 test it
+  only after instructions that set it.
+- **`isnan`** was `math->isnan`, a call out of the module (12 ns); a
+  copy compared with its original is not folded by the compiler and is
+  one instruction.
+- **The loop's look for compiled code** at every operation is behind a
+  flag that is set when the first function is compiled.
+
+`tests/jit_movm_test.b` holds the first two.
+
+What is left, by samples of the emulator after those changes:
+
+| | compiled Limbo (the engine) | Limbo heap: allocate and free | other C |
+|---|---|---|---|
+| trees of objects | 62% | 35% | 3% |
+| collections | 79% | 14% | 7% |
+| text | 79% | 17% | 4% |
+| JSON | 36% | 34% | 30% |
+| classes, closures | 84% | 7% | 9% |
+| lodash | 84% | 8% | 8% |
+
+Within the engine the profile is flat: `loop` has 54% of the Limbo
+time and no line of it more than 5%; `setupframe` 5%, `callv` 2%, then
+property lookup and string hashing.  There is no hot spot left to fix.
+The cost is the number of Dis instructions an operation takes and what
+the template JIT makes of each: a register move
+(`vs[base+ops[pc+1]] = vs[base+ops[pc+2]]`) is 15 Dis instructions and
+7 more to get to it, 3.8 ns; QuickJS does the same in under 1.  Other
+costs measured (ns): an `array[4] of V` allocated and freed 40, a `ref`
+adt 62, a call through `ref fn` 11, a Limbo call 6, a store of an adt
+with pointers in it (the `Frame` pushed at each call: `movmp`, left to
+C) 23, a string slice 52.
+
+So the interpreter is within a factor of 5 to 10 of a C interpreter and
+by estimate (not measured) stays within a factor of about 4 whatever is
+done to it in Limbo.
+The ways past that, in the order they would be tried:
+
+1. **The Limbo heap's allocator.**  Every object's slots are an array
+   of the Limbo heap, and allocating and freeing one goes through the
+   pool's lock and tree.  A free list by size in front of the pool
+   would take most of a third off the tree workload and a tenth off the
+   others, on every architecture and for every Limbo program.  It is C
+   in the emulator and in each native kernel.
+2. **The Dis JITs.**  They keep nothing in a register from one
+   instruction to the next, check an array's bounds and nil at each
+   index, and leave `movmp`, `slicec` and the string operations to C.
+   Holding the loop's `vs`, `ops`, `base` and `pc` in registers is not
+   something a template JIT can do, but in-line `movmp` and cheaper
+   index sequences are; they help all Limbo.  Three JITs to change and
+   to fuzz (`tools/disfuzz`).
+3. **The engine's inner loop as a built-in module in C**, with the
+   contract `Jsjit->run(st, pc)` already has: it runs operations on the
+   engine's own arrays until one it does not have, and returns the pc.
+   The arithmetic, moves, branches, property reads through the inline
+   cache and calls of plain functions are a few hundred lines.  It is
+   fixed code, built with the emulator, with no code made at run time:
+   the same standing as `$Tensor` and `$Bayer`.  It is also C that
+   reads bytecode and indexes arrays, so its safety is its own checks
+   and what `jsfuzz` and `tools/sanemu` find, not the Dis VM's.  This is
+   the one that reaches a C interpreter's speed, and the one that is a
+   decision: see DESIGN-PRINCIPLES.md on new C in the emulator.
+4. **The compiled tier** (§5) is what goes past an interpreter, and it
+   is code generated at run time from a page's script, which is why it
+   is off.

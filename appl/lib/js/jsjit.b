@@ -819,6 +819,7 @@ jitcompile(c: ref Code): int
 		return 0;
 	c.jit = jc;
 	c.jitent = ent;
+	jitany = 1;
 	if(g.nsites > 0) {
 		js := ref Jitsites(array[g.nsites] of array of ref Shape, array[g.nsites] of array of int, array[g.nsites] of array of int);
 		i := g.nsites;

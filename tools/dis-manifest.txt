@@ -800,6 +800,7 @@ dis/tests/ipint_release_test.dis
 dis/tests/ipint_expmod_test.dis
 dis/tests/jit_big_test.dis
 dis/tests/jit_byte_test.dis
+dis/tests/jit_movm_test.dis
 dis/tests/jit_bounds_test.dis
 dis/tests/jit_real_test.dis
 dis/tests/jit_fault_test.dis

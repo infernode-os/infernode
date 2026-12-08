@@ -154,6 +154,7 @@ TARG=\
 	realconv_test.dis\
 	jit_big_test.dis\
 	jit_byte_test.dis\
+	jit_movm_test.dis\
 	sysfuzz.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\

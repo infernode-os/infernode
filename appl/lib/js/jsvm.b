@@ -358,6 +358,8 @@ pendingreturn(fbase, reg: int)
 }
 
 genreturning := 0;
+jitany := 0;	# some Code has compiled entries: the loop looks for them
+
 genretval: V;
 
 reg(i: int): V
@@ -369,7 +371,7 @@ loop(entry: int): V
 {
 	for(;;) {
 		op := ops[pc];
-		if(code.jitent != nil && code.jitent[pc] != byte 0) {
+		if(jitany && code.jitent != nil && code.jitent[pc] != byte 0) {
 			# compiled: it runs to an operation it leaves to this loop
 			pc = jitrun(code, pc, base);
 			op = ops[pc];

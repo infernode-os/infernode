@@ -919,12 +919,25 @@ by estimate (not measured) stays within a factor of about 4 whatever is
 done to it in Limbo.
 The ways past that, in the order they would be tried:
 
-1. **The Limbo heap's allocator.**  Every object's slots are an array
-   of the Limbo heap, and allocating and freeing one goes through the
-   pool's lock and tree.  A free list by size in front of the pool
-   would take most of a third off the tree workload and a tenth off the
-   others, on every architecture and for every Limbo program.  It is C
-   in the emulator and in each native kernel.
+1. **The Limbo heap's allocator: tried, and not worth it.**  The guess
+   was that a free list by size in front of the pool would take most
+   of the allocation time away.  It does not.  Counted by instruction
+   (callgrind, `-c0`, 300,000 arrays of four `V` made and dropped), an
+   array's allocation and release is about 400 instructions of C, of
+   which the pool's tree is 50: the rest is `destroy`, `destroyh` and
+   `freearray` (about 180 with what they call), `nheap`, `newa` and
+   `initarray`, the pool's lock taken twice, the consistency checks and
+   the record of who freed a block.  Quick lists by size in
+   `emu/port/alloc.c` (blocks to 2K kept unjoined, flushed to the tree
+   before an arena grows) took the 50 away and changed no time that
+   could be measured.  The same idea inside the engine (a swept
+   object's slot array kept with its row for the row's next object)
+   was slower by a tenth: rows are reused for objects of any kind, so
+   the array seldom fits, and handing it on costs two pointer moves an
+   object.  Neither is in the tree.  What would count is a short path
+   through `heap.c` itself for a small block with no pointers, which
+   gives up some of those checks; at best it halves allocation, which
+   is a sixth off the tree workload and a few percent off the rest.
 2. **The Dis JITs.**  They keep nothing in a register from one
    instruction to the next, check an array's bounds and nil at each
    index, and leave `movmp`, `slicec` and the string operations to C.

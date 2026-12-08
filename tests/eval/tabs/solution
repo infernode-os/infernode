@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+awk '{print} /print\("done/ {print "\tcleanup();"}' tidy.b > tidy.b.new; cp tidy.b.new tidy.b; rm tidy.b.new

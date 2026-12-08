@@ -1,0 +1,4 @@
+# service table
+name=video dial=tcp!pi!5640
+name=vision dial=tcp!jetson!5641
+name=audit dial=tcp!mini!5650

@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+awk '/^\[/ {s = $0} s == "[beta]" && /^port=/ {print "port=8080"; next} {print}' hosts.conf > hosts.conf.new; cp hosts.conf.new hosts.conf; rm hosts.conf.new

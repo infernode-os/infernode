@@ -1,0 +1,56 @@
+#!/dis/sh
+# eval/run taskdir cmd [arg ...]
+# Run one task with cmd as the agent, and print one record of how it went.
+# A task is a directory: task (the request), tree/ (files to start from,
+# optional), check (run in the tree afterwards; its status is the verdict).
+# The agent has the request on standard input and the tree as its current
+# directory; its standard output is its answer.  $evallog names a file it
+# may leave a trajectory in.  Work is kept under $evalout (/tmp/eval).
+# The agent is stopped after $agenttime seconds (900) and the check
+# after $checktime (30).
+load std expr
+args=$*
+if {~ $#args 0 1} {
+	echo 'usage: eval/run taskdir cmd [arg ...]' >[1=2]
+	raise usage
+}
+t=`{cleanname -d `{pwd} ${hd $args}}
+cmd=${tl $args}
+name=`{basename $t}
+if {~ $#evalout 0} {evalout=/tmp/eval}
+work=$evalout/$name
+rm -rf $work
+mkdir -p $work/tree
+if {ftest -d $t/tree} {cp -r $t/tree/* $work/tree >[2] /dev/null}
+if {~ $#agenttime 0} {agenttime=900}
+if {~ $#checktime 0} {checktime=30}
+# within secs {cmd}: cmd in the tree, in a process group of its own,
+# stopped if it has not finished in secs; its status.  A Limbo program
+# that faults stays broken, holding its output open: a check reading it
+# would wait for ever.
+fn within {
+	(secs c) = $*
+	echo > $work/running
+	{
+		n=0
+		while {and {! ~ $n $secs} {ftest -e $work/running}} {
+			sleep 1
+			n=${expr $n 1 +}
+			broke > /dev/null >[2=1]
+		}
+		if {ftest -e $work/running} {kill -g `{cat $work/running} > /dev/null >[2=1]}
+	} &
+	@{pctl newpgrp; echo ${pid} > $work/running; cd $work/tree; $c}
+	st=$status
+	rm -f $work/running
+	~ $"st ''
+}
+evallog=$work/log
+start=`{date -n}
+within $agenttime {$cmd < $t/task > $work/answer >[2] $work/err}
+end=`{date -n}
+pass=0
+if {within $checktime {$t/check $work/answer > $work/checkout >[2=1]}} {pass=1}
+rec=(task'='$name pass'='$pass secs'='${expr $end $start -})
+if {ftest -s $evallog} {rec=($rec log'='$evallog)}
+echo $rec

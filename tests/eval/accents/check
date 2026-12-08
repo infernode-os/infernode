@@ -1,0 +1,5 @@
+#!/dis/sh
+load std
+{echo 'A naïve approach was tried first.'; echo 'We met at the café; the plan was naïve.'} > /tmp/evalwant
+if {! cmp -s essay.txt /tmp/evalwant} {raise 'essay.txt is not as asked'}
+~ pass pass

@@ -1,0 +1,14 @@
+#!/dis/sh
+# eval/score [file ...]
+# Records from eval/run in; one line a task out: task=name runs=n pass=m,
+# sorted by name.  Several runs of a task are counted together.
+awk '{
+	t = ""; p = 0
+	for(i = 1; i <= NF; i++){
+		if(substr($i, 1, 5) == "task=") t = substr($i, 6)
+		if($i == "pass=1") p = 1
+	}
+	if(t == "") next
+	runs[t]++; pass[t] += p
+}
+END { for(t in runs) printf "task=%s runs=%d pass=%d\n", t, runs[t], pass[t] }' $* | sort

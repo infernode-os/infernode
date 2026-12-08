@@ -1,0 +1,7 @@
+#!/dis/sh
+load std
+if {! grep -s '(^|[^0-9])3([^0-9]|$)' $1} {raise 'answer is not 3'}
+{echo 'A small program.'; echo 'See the licence file for terms.'; echo 'The licence is short.'; echo 'No warranty.'; echo 'Read the licence.'} > /tmp/evalwant
+if {! cmp -s readme.txt /tmp/evalwant} {raise 'readme.txt is not as asked'}
+if {! ~ `{ls | wc -l} 1} {raise 'a file was added'}
+~ pass pass

@@ -1,0 +1,4 @@
+apples 4
+pears 5
+plums 7
+figs 9

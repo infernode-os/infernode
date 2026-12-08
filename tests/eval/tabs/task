@@ -1,0 +1,1 @@
+In tidy.b, make init call cleanup() as its last statement, indented as the rest of the function is.

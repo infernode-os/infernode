@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {! limbo -I/module -o /tmp/evalsum.dis sum.b} {raise 'does not compile'}
+out=`{/tmp/evalsum.dis 3 4 5}
+if {! ~ $"out 12} {raise 'wrong sum'}
+~ pass pass

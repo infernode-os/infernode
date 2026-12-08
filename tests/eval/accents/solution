@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+sed 's/naive/naïve/g; s/cafe/café/g' essay.txt > essay.txt.new; cp essay.txt.new essay.txt; rm essay.txt.new

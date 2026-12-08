@@ -406,6 +406,7 @@ jobs:
         # grind driver does; a subset here, the full set is
         # `tests/host/agentloop_characterization_test.sh`.
         chmod +x tests/host/veltrosrv_test.sh tests/host/veltro_cli_test.sh \
+          tests/host/eval_test.sh \
           tests/host/lucibridge_tool_timeout_test.sh \
           tests/host/agentloop_characterization_test.sh \
           tests/host/tools9p_result_test.sh tests/host/toolctl_view_test.sh \
@@ -421,6 +422,9 @@ jobs:
         ROOT=. bash tests/host/lucibridge_tool_timeout_test.sh
         ROOT=. bash tests/host/veltrosrv_test.sh
         ROOT=. bash tests/host/veltro_cli_test.sh
+        # eval(1): every task of tests/eval passes with its own solution
+        # as the agent and fails with an agent that does nothing; no model.
+        ROOT=. bash tests/host/eval_test.sh
         # Activity 0 delegating to a task agent through lucibridge: the
         # task's tools, activity 0's afterwards, the completion event.
         ROOT=. bash tests/host/agent_delegation_test.sh

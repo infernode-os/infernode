@@ -1,0 +1,30 @@
+#!/dis/sh
+# eval/veltro
+# Veltro as eval/run wants an agent: the request on standard input, the
+# current directory the tree to work in, the answer on standard output.
+# Needs /tool and /mnt/llm, as veltro does: which tools and which model
+# is whatever the caller has there.  Veltro stages what it writes; the
+# staged files are copied into the tree at the end, so that a check sees
+# what the agent did.  (A file the agent removed is not removed.)
+# Veltro cannot be granted a tree under /tmp: run with evalout elsewhere,
+# as evalout=/usr/inferno/eval.
+load std
+wd=`{pwd}
+task="{cat}
+/dis/veltro/veltro.dis -y -p $wd $task
+if {! ~ $#evallog 0} {
+	s=/usr/inferno/veltro/sessions
+	cp $s/`{cat $s/last}^/log $evallog >[2] /dev/null
+}
+v=/tmp/evalview.${pid}
+mkdir -p $v
+if {mount -A /mnt/toolctl/view $v >[2] /dev/null} {
+	# through a file: cp -r will not copy a directory onto one that
+	# exists, and the two ends of a pipe share one current directory
+	if {ftest -d $v$wd} {
+		@{cd $v$wd; puttar * > $v.tar >[2] /dev/null}
+		@{cd $wd; gettar < $v.tar >[2] /dev/null}
+	}
+	unmount $v
+}
+rm -rf $v $v.tar

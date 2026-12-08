@@ -41,6 +41,12 @@ du du
 echo echo
 emu emu
 env env
+eval eval
+eval/gate eval
+eval/run eval
+eval/score eval
+eval/veltro eval
+eval/veltrostat eval
 fc fc
 filename filename
 fmt fmt

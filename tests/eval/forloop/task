@@ -1,0 +1,1 @@
+loop.sh was written for a POSIX shell. Rewrite it for the Inferno shell so that it prints the same three lines.

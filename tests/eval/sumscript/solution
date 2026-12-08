@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+echo 'awk ''{s += $2} END {print s}'' data.txt' > sum.sh

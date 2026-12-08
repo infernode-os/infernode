@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {grep -s color docs/a.txt docs/b.txt} {raise 'color remains in docs'}
+if {! ~ `{cat docs/a.txt docs/b.txt | grep colour | wc -l} 3} {raise 'expected 3 lines with colour'}
+if {! ~ `{grep color code.b | wc -l} 2} {raise 'code.b was changed'}
+~ pass pass

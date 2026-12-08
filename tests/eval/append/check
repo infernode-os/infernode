@@ -1,0 +1,5 @@
+#!/dis/sh
+load std
+{echo 'first'; echo 'second'; echo 'third'; echo 'fourth'} > /tmp/evalwant
+if {! cmp -s notes.txt /tmp/evalwant} {raise 'notes.txt is not as asked'}
+~ pass pass

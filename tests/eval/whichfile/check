@@ -1,0 +1,4 @@
+#!/dis/sh
+load std
+if {! grep -s 'b/util\.b' $1} {raise 'does not name src/b/util.b'}
+~ pass pass

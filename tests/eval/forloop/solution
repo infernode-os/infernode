@@ -1,0 +1,2 @@
+#!/dis/sh
+{echo load std; echo 'for i in a b c { echo item $i }'} > loop.sh

@@ -1,0 +1,2 @@
+The color of the frame is set here.
+Each color has a name.

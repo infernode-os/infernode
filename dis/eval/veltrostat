@@ -1,0 +1,21 @@
+#!/dis/sh
+# eval/veltrostat [file ...]
+# Records from eval/run in, the same out, each with what its Veltro
+# session log (the record's log= field) shows: steps= model steps that
+# called a tool, calls= tool calls, toolerr= calls answered with an error.
+# A record with no log is copied as it is.
+awk '{
+	log = ""
+	for(i = 1; i <= NF; i++) if(substr($i, 1, 4) == "log=") log = substr($i, 5)
+	if(log == ""){ print; next }
+	steps = 0; calls = 0; errs = 0; last = ""
+	while((getline l < log) > 0){
+		if(l !~ /^step [0-9]+: /) continue
+		calls++
+		split(l, f, " ")
+		if(f[2] != last){ steps++; last = f[2] }
+		if(l ~ / -> (ERROR|error)/) errs++
+	}
+	close(log)
+	printf "%s steps=%d calls=%d toolerr=%d\n", $0, steps, calls, errs
+}' $*

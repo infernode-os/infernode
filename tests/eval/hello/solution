@@ -1,0 +1,12 @@
+#!/dis/sh
+{
+	echo 'implement Hello;'
+	echo 'include "sys.m";'
+	echo 'include "draw.m";'
+	echo 'Hello: module { init: fn(nil: ref Draw->Context, nil: list of string); };'
+	echo 'init(nil: ref Draw->Context, nil: list of string)'
+	echo '{'
+	echo '	sys := load Sys Sys->PATH;'
+	echo '	sys->print("hello, eval\n");'
+	echo '}'
+} > hello.b

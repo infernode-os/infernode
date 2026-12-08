@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {! limbo -I/module -o /tmp/evalhello.dis hello.b} {raise 'does not compile'}
+out=`{/tmp/evalhello.dis}
+if {! ~ $"out 'hello, eval'} {raise 'wrong output'}
+~ pass pass

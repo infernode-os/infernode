@@ -1,0 +1,4 @@
+#!/dis/sh
+sed 's/total := 0$/total := 0;/' sum.b > sum.new
+cp sum.new sum.b
+rm sum.new

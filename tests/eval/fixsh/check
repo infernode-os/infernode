@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {grep -s '&&' a.sh} {raise 'still has &&'}
+out=`{sh a.sh}
+if {! ~ $"out 'hello world'} {raise 'wrong output'}
+~ pass pass

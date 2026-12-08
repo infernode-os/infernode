@@ -1,0 +1,5 @@
+#!/dis/sh
+load std
+out=`{sh loop.sh}
+if {! ~ $"out 'item a item b item c'} {raise 'wrong output'}
+~ pass pass

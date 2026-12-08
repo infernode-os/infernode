@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {! limbo -I/module -o /tmp/evaltotal.dis total.b} {raise 'does not compile'}
+out=`{/tmp/evaltotal.dis}
+if {! ~ $"out 15} {raise 'does not print 15'}
+~ pass pass

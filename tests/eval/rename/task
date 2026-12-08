@@ -1,0 +1,1 @@
+Rename the function oldtotal to total everywhere in lib.b and use.b, comments included.

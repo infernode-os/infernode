@@ -1,0 +1,1 @@
+total.b compiles, but fails when it is run. Fix it so that it prints 15.

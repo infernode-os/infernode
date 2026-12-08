@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+for f in docs/a.txt docs/b.txt { sed 's/color/colour/g' $f > $f.new; cp $f.new $f; rm $f.new }

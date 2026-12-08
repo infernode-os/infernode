@@ -1,0 +1,3 @@
+plums 6
+apples 3
+pears 2

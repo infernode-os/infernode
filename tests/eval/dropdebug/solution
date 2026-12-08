@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+grep -v debug app.conf > app.conf.new; cp app.conf.new app.conf; rm app.conf.new

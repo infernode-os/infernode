@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+sed 's/i <= len a/i < len a/' total.b > total.b.new; cp total.b.new total.b; rm total.b.new

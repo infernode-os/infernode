@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {! grep -s '^dogwood$' trees} {raise 'no dogwood'}
+if {! cmp -s trees <{sort trees}} {raise 'not sorted'}
+if {! ~ `{wc -l < trees} 7} {raise 'not 7 lines'}
+~ pass pass

@@ -1,0 +1,5 @@
+#!/dis/sh
+load std
+{echo 'name=app'; echo 'port=8080'; echo 'user=inferno'; echo 'colour=blue'} > /tmp/evalwant
+if {! cmp -s app.conf /tmp/evalwant} {raise 'app.conf is not as asked'}
+~ pass pass

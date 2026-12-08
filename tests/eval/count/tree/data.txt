@@ -1,0 +1,20 @@
+line 1 ok
+line 2 ok
+line 3 ERROR disk
+line 4 ok
+line 5 warning error-prone
+line 6 ok
+line 7 ERROR disk
+line 8 ERROR disk
+line 9 warning error-prone
+line 10 ok
+line 11 ok
+line 12 ERROR disk
+line 13 ok
+line 14 ok
+line 15 ERROR disk
+line 16 ok
+line 17 ok
+line 18 ok
+line 19 ERROR disk
+line 20 ERROR disk

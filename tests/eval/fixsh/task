@@ -1,0 +1,1 @@
+a.sh is an Inferno shell script, but it uses the POSIX && operator, which the Inferno shell does not have. Fix it so that it runs and prints the same two lines.

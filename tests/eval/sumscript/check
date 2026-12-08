@@ -1,0 +1,5 @@
+#!/dis/sh
+load std
+out=`{sh sum.sh}
+if {! ~ $"out 60} {raise 'sum.sh does not print 60'}
+~ pass pass

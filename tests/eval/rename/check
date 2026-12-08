@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {grep -s oldtotal lib.b use.b} {raise 'oldtotal remains'}
+n=`{cat lib.b use.b | grep total | wc -l}
+if {! ~ $n 4} {raise 'expected 4 lines naming total'}
+~ pass pass

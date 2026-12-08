@@ -1,0 +1,3 @@
+#!/dis/sh
+load std
+sed 's/^key1234=.*/key1234=changed/' big.conf > big.conf.new; cp big.conf.new big.conf; rm big.conf.new

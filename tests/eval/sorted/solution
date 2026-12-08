@@ -1,0 +1,4 @@
+#!/dis/sh
+{cat trees; echo dogwood} | sort > trees.new
+cp trees.new trees
+rm trees.new

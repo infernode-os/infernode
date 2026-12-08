@@ -1,0 +1,6 @@
+#!/dis/sh
+load std
+if {! grep -s '^key1234=changed$' big.conf} {raise 'key1234 is not changed'}
+if {! ~ `{wc -l < big.conf} 1500} {raise 'not 1500 lines'}
+if {! ~ `{grep '^key[0-9]+=value[0-9]+$' big.conf | wc -l} 1499} {raise 'another line changed'}
+~ pass pass

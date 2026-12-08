@@ -1,0 +1,1 @@
+In hosts.conf, change the port of beta to 8080. Leave alpha and gamma alone.

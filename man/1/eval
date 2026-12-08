@@ -1,0 +1,173 @@
+.TH EVAL 1
+.SH NAME
+eval: run, score, gate, veltro, veltrostat \- give an agent tasks and check what it did
+.SH SYNOPSIS
+.B eval/run
+.I taskdir
+.I cmd
+[
+.I arg ...
+]
+.br
+.B eval/score
+[
+.I file ...
+]
+.br
+.B eval/gate
+.I baseline
+.I results
+.br
+.B eval/veltro
+.br
+.B eval/veltrostat
+[
+.I file ...
+]
+.SH DESCRIPTION
+These are shell scripts that measure an agent by giving it work and
+looking at the files afterwards.
+They know nothing of any one agent or model:
+the agent is a command, and the model is whatever that command uses.
+.PP
+A task is a directory holding
+.TP
+.B task
+the request, as text;
+.TP
+.B tree
+(optional) the files the agent starts from;
+.TP
+.B check
+a script run in the tree afterwards, with the name of the file holding the
+agent's answer as its argument; its exit status is the verdict;
+.TP
+.B solution
+(optional) an agent that does this one task, by which the check is itself checked.
+.PP
+.I Run
+copies the task's
+.B tree
+to a directory of its own,
+.BI $evalout/ name /tree
+.RB ( /tmp/eval
+unless
+.B $evalout
+is set),
+runs
+.I cmd
+there with the request on its standard input,
+keeps its standard output as the answer,
+runs
+.BR check ,
+and prints one record:
+.IP
+.EX
+task=rename pass=1 secs=15
+.EE
+.PP
+The agent is stopped if it has not finished in
+.B $agenttime
+seconds (900 unless set), and the check after
+.B $checktime
+(30); either then counts as a failure.
+.PP
+.I Cmd
+may leave a trajectory in the file
+.B $evallog
+names; if it does, the record has
+.BI log= file
+as well.
+.PP
+.I Score
+reads records and prints, for each task, the number of runs and the number passed:
+.BI task= "name " runs= "n " pass= m,
+sorted by name.
+.PP
+.I Gate
+prints each task that passes in
+.I baseline
+(at least half its runs) and not in
+.IR results ,
+and fails if there is one.
+A task
+.I results
+does not hold is not judged.
+.PP
+.I Veltro
+runs the
+.B veltro
+command
+.RI ( veltrosrv (4))
+as
+.I run
+wants an agent.
+It needs
+.B /tool
+and
+.B /mnt/llm
+as that command does; which tools and which model is whatever is there.
+Veltro stages what it writes, so the staged files are copied into the
+tree at the end for the check to see.
+.I Veltrostat
+adds to each record with a
+.B log=
+field what that session log shows:
+.B steps=
+(model steps that called a tool),
+.B calls=
+(tool calls) and
+.B toolerr=
+(calls answered with an error).
+.SH EXAMPLES
+Every task, three times, with whatever model is mounted:
+.IP
+.EX
+cd /tests/eval
+evalout=/usr/inferno/eval
+for n in 1 2 3 {
+	for t in * {eval/run $t eval/veltro}
+} | eval/veltrostat > /usr/inferno/results
+eval/score /usr/inferno/results
+eval/gate /usr/inferno/baseline /usr/inferno/results
+.EE
+.PP
+A variant is a name space: bind another prompt over the one the agent reads,
+or mount another model, and run the same loop.
+.IP
+.EX
+bind /usr/inferno/trial/system.txt /lib/veltro/system.txt
+.EE
+.PP
+A task checked against its own solution, and against an agent that does nothing:
+.IP
+.EX
+eval/run rename /tests/eval/rename/solution
+eval/run rename cat
+.EE
+.SH FILES
+.TF /tests/eval
+.TP
+.B /tests/eval
+tasks
+.SH SOURCE
+.B /dis/eval
+.SH SEE ALSO
+.IR veltrosrv (4),
+.IR tools9p (8),
+.IR comm (1)
+.SH BUGS
+.I Veltro
+cannot be given a tree under
+.BR /tmp ;
+set
+.B $evalout
+elsewhere.
+A file the agent removed is not removed from the tree the check sees.
+.br
+While it waits,
+.I run
+kills the user's broken processes, as
+.IR kill (1)'s
+.I broke
+does: a Limbo program that faults in a check would otherwise hold its output open.

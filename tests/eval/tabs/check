@@ -1,0 +1,7 @@
+#!/dis/sh
+load std
+if {! limbo -I/module -o /tmp/evaltidy.dis tidy.b} {raise 'does not compile'}
+out=`{/tmp/evaltidy.dis}
+if {! ~ $"out 'done clean'} {raise 'wrong output'}
+if {! grep -s '^	cleanup\(\);$' tidy.b} {raise 'not indented with a tab'}
+~ pass pass

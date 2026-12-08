@@ -1,0 +1,4 @@
+#!/dis/sh
+load std
+if {! grep -s '(^|[^0-9])64([^0-9]|$)' $1} {raise 'answer is not 64'}
+~ pass pass

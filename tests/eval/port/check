@@ -1,0 +1,5 @@
+#!/dis/sh
+load std
+if {! grep -s 5641 $1} {raise 'no 5641 in the answer'}
+if {grep -s '5640|5650' $1} {raise 'names another port'}
+~ pass pass

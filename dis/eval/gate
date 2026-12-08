@@ -1,0 +1,19 @@
+#!/dis/sh
+# eval/gate baseline results
+# Both are files of records from eval/run.  Print each task that passed
+# in the baseline (at least half its runs) and does not in the results,
+# and fail if there is one.  A task the results do not hold is not judged.
+load std
+args=$*
+if {! ~ $#args 2} {
+	echo 'usage: eval/gate baseline results' >[1=2]
+	raise usage
+}
+fn passing {eval/score $1 | awk '{split($2,r,"="); split($3,p,"="); if(2*p[2] >= r[2]) print $1}'}
+fn failing {eval/score $1 | awk '{split($2,r,"="); split($3,p,"="); if(2*p[2] < r[2]) print $1}'}
+(base new)=$args
+lost=`{comm -12 <{passing $base} <{failing $new}}
+if {~ $#lost 0} {~ ok ok} {
+	for t in $lost {echo $t}
+	raise regressed
+}

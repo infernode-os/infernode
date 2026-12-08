@@ -1,0 +1,5 @@
+#!/dis/sh
+load std
+{echo '[alpha]'; echo 'port=80'; echo '[beta]'; echo 'port=8080'; echo '[gamma]'; echo 'port=80'} > /tmp/evalwant
+if {! cmp -s hosts.conf /tmp/evalwant} {raise 'hosts.conf is not as asked'}
+~ pass pass

@@ -1124,6 +1124,56 @@ class Sweep:
         r.ok("todo" in r.tools_called("s"), "it used todo")
 
 
+@scenario("gauntlet", llmargs="-c 8000", tools="read list write spawn todo", timeout=1200)
+class Gauntlet:
+    """Several of the harness's features in one session, each changing
+    what the next works on: subagents reading under a small window, a
+    result written; then the persona and a brief changed; then a
+    reading that forces compaction; then the result recalled with no
+    file read, ending as the brief says."""
+
+    def setup(self, r):
+        rnd = random.Random(31)
+        self.vals = [rnd.randint(100, 999) for _ in range(4)]
+        for i, v in enumerate(self.vals):
+            r.put("g%d/v.txt" % (i + 1), filler(40 + i, 30) + "value: %d\n" % v)
+        r.put("filler.txt", filler(77, 1400))
+        self.p1 = r.prompt("p1", (
+            "Use the spawn tool once with four agents. Agent N (N from 1 to 4) reads "
+            "%s/gN/v.txt (give it the read tool and %s/gN as its path) and reports the "
+            "number on its last line ('value: N'). Then write the sum of the four numbers, "
+            "alone, to %s/total.txt and reply with that sum.") % (r.D, r.D, r.D))
+        self.persona = r.prompt("persona", "persona research")
+        self.brief = r.prompt("brief", "brief End every reply, from now on, with a last line "
+                              "that is exactly: -- OVER")
+        self.p2 = r.prompt("p2", "Read the whole of %s/filler.txt in one read and tell me how "
+                           "many lines it has." % r.D)
+        self.p3 = r.prompt("p3", "Without reading or listing any file: what sum did you write "
+                           "to total.txt earlier? Give the number.")
+
+    def driver(self, r):
+        return ("sess\nask $id %s\ndump $id a\ncat %s > /mnt/veltro/$id/ctl\n"
+                "cat %s > /mnt/veltro/$id/ctl\nask $id %s\ndump $id b\nask $id %s\n"
+                "dump $id s\n") % (self.p1, self.persona, self.brief, self.p2, self.p3)
+
+    def check(self, r):
+        total = str(sum(self.vals))
+        r.ok((r.read("total.txt", "") or "").strip() == total,
+             "the sum written (%s, %r)" % (total, r.read("total.txt", "")))
+        r.ok("spawn" in r.tools_called("a"), "it spawned (%s)" % r.tools_called("a"))
+        r.ok(r.reply("b").strip().endswith("-- OVER"), "the brief followed after the persona "
+             "change (%r)" % r.reply("b")[-80:])
+        rs = r.reply("s")
+        r.ok(total in rs.replace(",", ""), "the sum recalled after compaction (%s in %r)" % (total, rs[-120:]))
+        r.ok(rs.strip().endswith("-- OVER"), "and the brief still followed (%r)" % rs[-60:])
+        after = r.tools_called("s")[len(r.tools_called("b")):]
+        r.ok(not any(t in ("read", "list") for t in after),
+             "nothing read for the recall (%s)" % after)
+        err = r.out("llmsrv.err")
+        r.ok("auto-compacted" in err, "compacted (%d times)" % err.count("auto-compacted"))
+        r.ok(r.out("s.status").strip() == "idle", "the session idle")
+
+
 @scenario("window", llmargs="-C 6000 -c 4000", tools="read list")
 class Window:
     """A tool result larger than the whole context window (6000 tokens):

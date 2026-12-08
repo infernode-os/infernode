@@ -410,6 +410,7 @@ jobs:
           tests/host/lucibridge_tool_timeout_test.sh \
           tests/host/agentloop_characterization_test.sh \
           tests/host/tools9p_result_test.sh tests/host/toolctl_view_test.sh \
+          tests/host/overlay_concurrent_test.sh \
           tests/host/wiki9p_test.sh \
           tests/host/agent_delegation_test.sh tests/host/prompt_defaults_test.sh \
           tests/host/luciuisrv_closed_test.sh tests/host/luciuisrv_data_test.sh \
@@ -419,6 +420,9 @@ jobs:
         # /mnt/toolctl's ns, event and view: the agent's name space as it
         # is, read-only, and its lists' changes as events (#1020).
         ROOT=. bash tests/host/toolctl_view_test.sh
+        # Tool calls made at once leave the overlay's record whole: none
+        # takes the activity's staged files for an earlier session's.
+        ROOT=. bash tests/host/overlay_concurrent_test.sh
         ROOT=. bash tests/host/lucibridge_tool_timeout_test.sh
         ROOT=. bash tests/host/veltrosrv_test.sh
         ROOT=. bash tests/host/veltro_cli_test.sh

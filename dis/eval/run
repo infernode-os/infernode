@@ -7,8 +7,13 @@
 # directory; its standard output is its answer.  $evallog names a file it
 # may leave a trajectory in.  Work is kept under $evalout (/tmp/eval).
 # The agent is stopped after $agenttime seconds (900) and the check
-# after $checktime (30).
+# after $checktime (30).  A setting not in the environment is taken
+# from /lib/eval/config (name=value lines), if that is there.
 load std expr
+for(l in `{grep '^[a-z]+=' /lib/eval/config >[2] /dev/null}) {
+	(n v) = `{echo $l | sed 's/=/ /'}
+	if {~ $#$n 0} {$n=$v}
+}
 args=$*
 if {~ $#args 0 1} {
 	echo 'usage: eval/run taskdir cmd [arg ...]' >[1=2]

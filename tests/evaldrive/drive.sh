@@ -2,7 +2,8 @@
 # drive.sh [taskdir]
 # The eval scripts with no model: every task of /tests/eval passes with
 # its own solution as the agent and fails with an agent that does nothing;
-# eval/score, eval/gate and eval/veltrostat on the records.
+# eval/score, eval/gate and eval/veltrostat on the records; a setting
+# from the config file, and one made here over it.
 load std
 fail=0
 fn bad {echo FAIL: $*; fail=1}
@@ -30,6 +31,16 @@ if {! eval/gate $d/ok $d/ok > $d/g1} {bad gate same}
 if {! eval/gate $d/no $d/ok > $d/g2} {bad gate up}
 if {eval/gate $d/ok $d/no > $d/g3} {bad gate down passed}
 if {! ~ `{wc -l < $d/g3} $n} {bad gate did not name every task; cat $d/g3}
+
+# settings: from /lib/eval/config, unless set where run is called
+echo 'evalout=/tmp/evaltest.cfg' > $d/cfg
+t1=`{ls | sed 1q}
+@{pctl forkns; bind $d/cfg /lib/eval/config; evalout=(); eval/run $t1 cat > /dev/null}
+if {! ftest -d /tmp/evaltest.cfg/$t1} {bad a setting in the config file not taken}
+rm -rf /tmp/evaltest.cfg
+evalout=/tmp/evaltest
+@{pctl forkns; bind $d/cfg /lib/eval/config; eval/run $t1 cat > /dev/null}
+if {ftest -d /tmp/evaltest.cfg} {bad the config file taken over a setting made here}
 
 # veltrostat: counts from a trajectory, records with no log as they came
 {

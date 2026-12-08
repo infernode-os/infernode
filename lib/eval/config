@@ -1,0 +1,7 @@
+# eval(1)'s settings, one name=value a line; a variable already set
+# where eval/run is called wins.
+# seconds an agent has for a task, and a check for its verdict
+agenttime=900
+checktime=30
+# where each task's tree and answer are kept
+evalout=/tmp/eval

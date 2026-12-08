@@ -72,6 +72,18 @@ seconds (900 unless set), and the check after
 .B $checktime
 (30); either then counts as a failure.
 .PP
+A setting
+.RB ( evalout ,
+.BR agenttime ,
+.BR checktime )
+not made where
+.I run
+is called is taken from
+.BR /lib/eval/config ,
+lines of
+.IB name = value ,
+if that file is there.
+.PP
 .I Cmd
 may leave a trajectory in the file
 .B $evallog
@@ -152,6 +164,21 @@ eval/run rename cat
 tasks
 .SH SOURCE
 .B /dis/eval
+.SH FILES
+.TF /lib/eval/config
+.TP
+.B /dis/eval
+the scripts
+.TP
+.B /lib/eval/config
+settings
+.TP
+.B /tests/eval
+tasks
+.PP
+Nothing else in the system refers to these: a system without them has no
+.IR eval ,
+and is otherwise as it was.
 .SH SEE ALSO
 .IR veltrosrv (4),
 .IR tools9p (8),

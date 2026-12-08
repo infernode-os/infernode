@@ -394,7 +394,14 @@ writemeta(overlaydir, basepath: string): string
 			if(!(len hd lines >= 9 && (hd lines)[0:9] == "basepath="))
 				keep += hd lines + "\n";
 	}
-	return putfile(path, sys->sprint("basepath=%s\n%s", basepath, keep));
+	# Written only when it changes: every tool call comes through here,
+	# and one that read the file while another was rewriting it saw no
+	# boot=, and set the activity's staged files aside as an earlier
+	# session's.
+	text := sys->sprint("basepath=%s\n%s", basepath, keep);
+	if(old == text)
+		return nil;
+	return putfile(path, text);
 }
 
 # A record written whole, or the reason it was not.  The records' writes

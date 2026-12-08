@@ -2239,9 +2239,18 @@ markboot(overlaydir: string, boot: int)
 		return;
 	meta := "";
 	(nil, lines) := sys->tokenize(readfile(overlaydir + "/.cowmeta"), "\n");
-	for(; lines != nil; lines = tl lines)
-		if(!prefix(hd lines, "boot="))
+	for(; lines != nil; lines = tl lines) {
+		if(!prefix(hd lines, "boot=")) {
 			meta += hd lines + "\n";
+			continue;
+		}
+		# Already this start's: not rewritten.  Rewritten at every tool
+		# call, it was read half-written by a call made at the same time,
+		# which found no boot= and set the staged files aside.
+		was := int (hd lines)[len "boot=":];
+		if(was - boot <= BOOTSLACK && boot - was <= BOOTSLACK)
+			return;
+	}
 	fd := sys->create(overlaydir + "/.cowmeta", Sys->OWRITE, 8r644);
 	if(fd == nil)
 		return;

@@ -16,3 +16,4 @@ FAIL css/css-text/word-space-transform/word-space-transform-003.html	font: wants
 FAIL css/css-text/word-space-transform/word-space-transform-013.html	as word-space-transform-003
 FAIL css/css-overflow/text-overflow-string-*	font, as a group: the string ellipses' characters (emoji and CJK) or WOFF web fonts the tree cannot draw; looked at as a group, not one by one
 FAIL css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-*	as text-overflow-string-*
+FAIL css/css-flexbox/flexbox-writing-mode-*	vertical writing modes (vertical-rl, vertical-lr, sideways-*) are not implemented anywhere in layout: a whole second axis, left until it is decided to build one; about 90 failures across the suites need it

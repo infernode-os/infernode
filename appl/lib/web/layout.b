@@ -4070,8 +4070,20 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				k.y = b.bt + b.pt + ln.pos + cpos + k.mt;
 			} else {
 				if(al == Style->ALstretch && ks.width.kind == Style->Lauto &&
-				   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto)
-					k.w = clampw(k, lc - k.ml - k.mr, cw);
+				   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto) {
+					nw := clampw(k, lc - k.ml - k.mr, cw);
+					if(nw != k.w && wrap) {
+						# measured fit-content: laid out again at the line's size
+						k.w = nw;
+						h0 := k.h;
+						(oi, oih) := (imposed, imposedh);
+						(imposed, imposedh) = (k, h0);
+						layblock(l, k, cw, h0, nil, 0, 0);
+						(imposed, imposedh) = (oi, oih);
+						k.h = h0;
+					}
+					k.w = nw;
+				}
 				outer := k.w + k.ml + k.mr;
 				k.pfx = 0.0;
 				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
@@ -4143,7 +4155,10 @@ flexcrossw(k, b: ref Box, cw: int): int
 	al := ks.alignself;
 	if(al == Style->ALauto)
 		al = b.st.alignitems;
-	if(al == Style->ALnormal || al == Style->ALstretch)
+	# stretched, it is the line's cross size, which in a single line is
+	# the container's; across several lines it is measured fit-content
+	# first, the lines sized from that (§9.4 step 7; gap-007)
+	if((al == Style->ALnormal || al == Style->ALstretch) && b.st.flexwrap == 0)
 		return clampw(k, cw - k.ml - k.mr, cw);
 	(mn, mx) := intrinsic(k);
 	if(k.kind == Kreplaced && k.svg && k.iw == 0 && k.ih == 0)
@@ -10078,8 +10093,8 @@ intrinsic1(b: ref Box): (int, int)
 		}
 		for(i := 0; i < len b.kids; i++) {
 			k := b.kids[i];
-			if(isabs(k))
-				continue;	# out of flow: no part of its parent's size
+			if(isabs(k) || b.kind == Kflex && k.st.visibility == Style->Vcollapse)
+				continue;	# out of flow, or a strut: no part of its parent's width
 			edges(k, 0);
 			if(b.kind == Kflex && pcth >= 0 && b.st.flexwrap == 0 && stretched(b, k)) {
 				# a stretched item is as tall as the line: its

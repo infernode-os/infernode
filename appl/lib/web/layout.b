@@ -3169,11 +3169,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	h := sh;
 	if(h < 0) {
 		h = contenth + vextra(b);
-		if(b.st.contain & Style->CTsize) {
-			# size containment: its explicit intrinsic height, whatever is in it
-			h = vextra(b);
-			if(b.st.cish.kind == Style->Lpx)
-				h += ir(b.st.cish.px);
+		if((c := containh(b)) >= 0) {
+			h = c;
 			if(h > 0)
 				empty = 0;
 		}
@@ -3834,6 +3831,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			h = containercross + vextra(b);
 		else
 			h = usedmain + vextra(b);
+		if((c := containh(b)) >= 0)
+			h = c;
 		if((fill := quirkfill(l, b, cbh)) > h)
 			h = fill;
 	}
@@ -4557,6 +4556,8 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	h := sh;
 	if(h < 0) {
 		h = gh + vextra(b);
+		if((c := containh(b)) >= 0)
+			h = c;
 		if((fill := quirkfill(l, b, cbh)) > h)
 			h = fill;
 	}
@@ -5185,6 +5186,18 @@ gridlineend(t: array of ref Track, pos: array of int, i, gap: int): int
 	return trackend(t, pos, i - 1, gap);
 }
 
+# a box under size containment is as tall as its explicit intrinsic
+# height, whatever is in it (Contain 2 §4, Sizing 4 §5.1); -1 if not
+containh(b: ref Box): int
+{
+	if(!(b.st.contain & Style->CTsize))
+		return -1;
+	h := vextra(b);
+	if(b.st.cish.kind == Style->Lpx)
+		h += ir(b.st.cish.px);
+	return h;
+}
+
 # ---- grid lanes (Grid 3) ----
 #
 # Tracks in one axis, as a grid has; in the other, the items stack one
@@ -5715,6 +5728,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				as = st.alignitems;
 			as = flowal(as, trackrev);
 			lanessub(k, tr, names, a0, a1, tgap, down);
+			if(!issubgrid(k, 0) && (ks.height.pct != 0.0 || ks.height.kind == Style->Lcalc || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0))
+				layblock(l, k, cw, ah, nil, 0, 0);	# its percentages are of its lanes, now sized (Grid 3 §5)
 			if(issubgrid(k, 0))
 				imposeh(l, k, ah - k.mt - k.mb, k.w, ah);
 			else if((as == Style->ALnormal || as == Style->ALstretch) && ks.height.kind == Style->Lauto &&
@@ -5739,6 +5754,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		if(!down)
 			h = tsum0;
 		h += vextra(b);
+		if((c := containh(b)) >= 0)
+			h = c;
 		if((fill := quirkfill(l, b, cbh)) > h)
 			h = fill;
 	}

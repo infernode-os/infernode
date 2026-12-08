@@ -178,6 +178,16 @@ its `ctl` in stage 6.
    `vision_capability_test.b`) now serve no tool: stage 6. The side
    files belong to `task` and provision, which stage 4 replaces.
 4. lucibridge as presenter: one approver, promote as an operator write.
+   First part done, `tests/host/lucibridge_treegate_test.sh`: a call
+   waiting for approval anywhere in a tree is asked about in the root's
+   tab. Until now nothing read a child's `approve` (its sessions are
+   gated, as every session is), so its gated call, and its maker, waited
+   for ever. A `blocked` event is passed up the `tree` files to the
+   root's tools9p, which gives it on its `event` with the agent's posted
+   name; lucibridge mounts that agent's operator view in its own name
+   space, asks, and writes the answer. One dialogue at a time, the turn's
+   and the tree's alike; between the root's turns the user's next words
+   are the answer, as in a turn.
 5. Remote: export, mount, grant; nsaudit's rule for agent grants.
 6. Cleanup: nsconstruct's name lists and `restrictchildns`,
    schema-driven `toolargs`, the documents.

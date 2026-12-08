@@ -2324,8 +2324,18 @@ findaccount(fid: int): ref Account
 # A write to the tree file, in the serve loop: a request of the account
 # the fid is.  An account's reservations and releases are its, and are
 # passed up as the holder's own, so each account above counts them too.
-treewrite(fid: int, req: string): string
+treewrite(srv: ref Styxserver, fid: int, req: string): string
 {
+	if(len req > 6 && req[0:6] == "event ") {
+		w := req[6:];
+		if(!blockedline(w))
+			return "event: not an agent's blocked call: " + w;
+		if(up == nil)
+			postevent(srv, w);
+		else
+			spawn treeup(req);
+		return nil;
+	}
 	a := findaccount(fid);
 	if(a == nil) {
 		a = ref Account(fid, 0, nil);
@@ -2354,6 +2364,30 @@ treewrite(fid: int, req: string): string
 		a.n++;
 	a.ans = array of byte ans;
 	return nil;
+}
+
+# A call waiting for approval anywhere in the tree is told to the root,
+# whose presenter answers it through the agent's operator view (#s, which
+# no agent's name space has): "agent <id> <session> blocked #s<spec>",
+# passed up the tree files as "event <that>".  The other events go to the
+# agent's parent alone.
+blockedline(w: string): int
+{
+	(n, f) := sys->tokenize(w, " \t\n");
+	if(n != 5 || hd f != "agent" || hd tl tl tl f != "blocked")
+		return 0;
+	id := limitnum(hd tl f);
+	sess := limitnum(hd tl tl f);
+	return id > 0 && sess >= 0 && hd tl tl tl tl f == "#s" + agentspec(id);
+}
+
+# Not in the serve loop: the parent's serve loop may be passing a request
+# of its own up, and no tools9p waits on one below it.
+treeup(req: string)
+{
+	(nil, err) := treereq(req);
+	if(err != nil)
+		sys->fprint(stderr, "tools9p: %s: %s\n", req, err);
 }
 
 # The tree file's fid gone: what its account counted goes.
@@ -2637,7 +2671,7 @@ agentwatch(id: int)
 	while((n := sys->read(fd, buf, len buf)) > 0) {
 		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
 		for(; lines != nil; lines = tl lines)
-			evpostc <-= sys->sprint("agent %d %s", id, hd lines);
+			evpostc <-= sys->sprint("agent %d %s #s%s", id, hd lines, agentspec(id));
 	}
 }
 
@@ -2652,7 +2686,7 @@ notify: list of int;
 agentevent(w: string)
 {
 	(n, f) := sys->tokenize(w, " ");
-	if(n != 4 || hd tl tl tl f != "done")
+	if(n < 4 || hd tl tl tl f != "done")
 		return;
 	id := limitnum(hd tl f);
 	if(!intlist_contains(notify, id))
@@ -2944,6 +2978,8 @@ Serve:
 		w := <-evpostc =>
 			if(len w > 6 && w[0:6] == "agent ")
 				agentevent(w);
+			if(up != nil && blockedline(w))
+				spawn treeup("event " + w);
 			postevent(srv, w);
 			continue;
 		a := <-answerc =>
@@ -3302,7 +3338,7 @@ Serve:
 				agentnew(srv, m, c, data);
 
 			Qtree =>
-				if((e := treewrite(m.fid, data)) != nil)
+				if((e := treewrite(srv, m.fid, data)) != nil)
 					srv.reply(ref Rmsg.Error(m.tag, e));
 				else
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));

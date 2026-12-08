@@ -89,7 +89,30 @@ or
 after
 .B budget-add
 or
-.BR budget-remove .
+.BR budget-remove ;
+.B agents
+after an agent is made or closed; and for each change of an agent this
+server made,
+.IR "agent id session what " #s spec,
+.I what
+one of
+.BR working ,
+.B blocked
+(a call waits on its
+.BR approve ),
+.B done
+and
+.B closed
+.RI ( veltrosrv (4)'s
+.BR event ).
+A
+.B blocked
+line of an agent anywhere below is passed up the
+.B tree
+files to the root's server, which gives it here too: the root's presenter
+answers the call through the agent's operator view, at
+.IR spec ,
+which no agent's name space has.
 Each open has its own queue: nothing is missed between reads.
 .TP
 .B view
@@ -184,7 +207,12 @@ leave room),
 .BI release " n" ,
 .B limits
 and
-.BI "limit " "name n" .
+.BI "limit " "name n" ,
+and
+.BI event " line"
+for a
+.B blocked
+line from below (no answer).
 A server that is not the root passes each up its own account, so the
 count and the limits are the root's; what an account reserved is given
 back when its descriptor goes, closed or with its holder's processes.

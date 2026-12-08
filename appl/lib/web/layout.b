@@ -8398,6 +8398,8 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 				}
 			} else if(ks.width.kind == Style->Lpx && ks.width.pct == 0.0) {
 				w := ir(ks.width.px);
+				if(ks.maxwidth.kind == Style->Lpx && ks.maxwidth.pct == 0.0 && ks.maxwidth.px < ks.width.px)
+					w = ir(ks.maxwidth.px);	# a max-width under it limits it, as browsers have a cell's (max-width-applies-to-007)
 				if(!ks.borderbox)
 					w += hextra(k);
 				if(w > cmn)
@@ -10971,8 +10973,8 @@ definiteh(b: ref Box): int
 	if(b == pcthbox)
 		return pcthval;
 	st := b.st;
-	if(quirkpass(b))
-		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child)
+	if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && b.parent.kind == Kblock)
+		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child); an anonymous block is passed through, as layblock1 has it (intrinsic-size-with-anonymous-block)
 	if(st.height.kind == Style->Lauto && st.aspect > 0.0 && b.kind != Kreplaced &&
 	   st.width.kind == Style->Lpx && st.width.pct == 0.0) {
 		# from a definite width through its aspect ratio (Sizing 4 §5.3)
@@ -12968,10 +12970,12 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			}
 			gt := gluetail(il);	# a no-break space that ends the line hangs
 			if(it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it)) {
+				mv := takeopens(ln);
 				hyphenate(ln);
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
 				ln = newline(f, ln, opened);
+				putopens(ln, mv);
 			}
 			while(!ln.content && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
 				;
@@ -13008,9 +13012,11 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			ah := k.mt + k.h + k.mb;
 			tallband(f, ln, ah);
 			if(ln.content && ln.x + real w > cutavail(ln) + rmax(0.01, f.slack) && atomicbreak(ln, k))  {
+				mv := takeopens(ln);
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
 				ln = newline(f, ln, opened);
+				putopens(ln, mv);
 				tallband(f, ln, ah);
 			}
 			while(!ln.content && ln.x + real w > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
@@ -14174,6 +14180,68 @@ runstart(ln: ref Ln)
 	ln.wstart = ln.x;
 	if(!ln.content)
 		ln.wstart -= ln.phase;
+}
+
+# The inline boxes opened at the end of a line with nothing of theirs
+# on it yet, outermost first, each with the width of its start edge:
+# taken off the line, which ends where the first of them began.  The
+# line breaks before them, so their start edges go to the next line
+# with their content (inline-box-border-line-break).
+takeopens(ln: ref Ln): list of (ref Box, real, int)
+{
+	r: list of (ref Box, real, int);
+	x := ln.x;
+	l := ln.open;
+	for(; l != nil; l = tl l) {
+		(ob, ox, ofirst, olevel) := hd l;
+		if(!ofirst || hasfrag(ln, ob))
+			break;
+		r = (ob, x - ox, olevel) :: r;
+		x = ox;
+	}
+	edge := 0;
+	for(rl := r; rl != nil; rl = tl rl)
+		if((hd rl).t1 > 0.0)
+			edge = 1;
+	if(!edge)
+		return nil;	# no start edge to move: the line as it was
+	some := 0;
+	for(fl := ln.frags; fl != nil && !some; fl = tl fl)
+		some = (hd fl).kind == Fatomic || (hd fl).kind == Ftext && (hd fl).text != nil && !isblankrun((hd fl).text);
+	if(!some)
+		return nil;	# nothing else on the line: they stay, and their content overflows
+	ln.open = l;
+	ln.x = x;
+	return r;
+}
+
+hasfrag(ln: ref Ln, b: ref Box): int
+{
+	for(fl := ln.frags; fl != nil; fl = tl fl)
+		if(inbox((hd fl).box, b))
+			return 1;
+	return 0;
+}
+
+# their start edges at the start of the new line, as takeopens gave them
+putopens(ln: ref Ln, mv: list of (ref Box, real, int))
+{
+	for(; mv != nil; mv = tl mv) {
+		(mb, w, level) := hd mv;
+		r: list of (ref Box, real, int, int);
+		for(l := ln.open; l != nil; l = tl l) {
+			if((hd l).t0 == mb)
+				r = (mb, ln.x, 1, level) :: r;
+			else
+				r = hd l :: r;
+		}
+		ln.open = nil;
+		for(; r != nil; r = tl r)
+			ln.open = hd r :: ln.open;
+		ln.x += w;
+		if(w > 0.0 || mb.bl + mb.pl > 0)
+			ln.content = 1;
+	}
 }
 
 # close an inline box's fragment on this line

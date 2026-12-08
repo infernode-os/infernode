@@ -478,8 +478,21 @@ On the browser's machine:
 .B /appl/charon/charon.b
 .br
 .B /appl/lib/web
+.PP
+To keep an agent's browser to the sites it is meant for, start it in a
+name space whose connection server answers for those hosts alone:
+.IP
+.EX
+pctl forkns; ndb/csfilter example.org '*.example.org'
+wm/charon -h https://example.org/
+.EE
+.PP
+A link, redirect, picture or script elsewhere is then not dialled at all
+(see
+.IR csfilter (8)).
 .SH SEE ALSO
 .IR webfs (4),
+.IR csfilter (8),
 .IR wmexport (1),
 .B /docs/XEN.md
 (Xenith's browser windows),

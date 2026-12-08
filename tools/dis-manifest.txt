@@ -610,6 +610,7 @@ dis/mpeg/vidplay9p.dis
 dis/mprof.dis
 dis/mv.dis
 dis/ndb/cs.dis
+dis/ndb/csfilter.dis
 dis/ndb/csquery.dis
 dis/ndb/dns.dis
 dis/ndb/dnsquery.dis

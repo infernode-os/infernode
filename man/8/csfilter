@@ -1,0 +1,90 @@
+.TH CSFILTER 8
+.SH NAME
+csfilter \- a connection server that translates only the names it is given
+.SH SYNOPSIS
+.B ndb/csfilter
+[
+.B -p
+]
+.I pattern
+\&...
+.SH DESCRIPTION
+.I Csfilter
+serves
+.B /net/cs
+in the current name space, in front of the connection server that was
+there (see
+.IR cs (8)),
+and answers only for the hosts its
+.I patterns
+name.  Every
+.IR dial (2)
+asks
+.B /net/cs
+where to connect, so a program started in that name space reaches those
+hosts and no others: every connection it makes is judged, a redirect's
+and a page's script's as much as the first, and what is judged is the
+address dialled.
+.PP
+A
+.I pattern
+is a host name, as
+.BR example.com ;
+.B *.
+and a name, for any name below it (not the name itself);
+an address, as
+.BR 192.0.2.7 ;
+or
+.BR * ,
+any host.  Any of them may end in
+.BI ! port\f1,
+for that port alone.  Names are compared without regard to case.
+.PP
+A query for a host no pattern names is refused.  One a pattern names is
+passed to the connection server behind, and each translation it gives
+is kept only if its address is a public IPv4 address, as the agent's
+fetch tools take it (no loopback, private, link-local, multicast or reserved
+address, and none in another form); a query with none left is refused.
+.B -p
+keeps private addresses too, for a site on the machine or the local
+network.  An address
+.I csfilter
+has given for a name it allows may be asked for again, at that port: a
+dial that resolves first and then dials the address does.
+.PP
+Each refusal is one line on standard error:
+.IP
+.BI "csfilter: refused " query ": " why
+.PP
+Queries of the attribute form
+.RB ( ! \fIattr\fP = \fIvalue\fP)
+are refused.  Only IPv4 addresses are given.
+.SH EXAMPLE
+An agent's browser that may reach one site and the site its pictures
+come from, and nothing on the local network:
+.IP
+.EX
+pctl forkns
+ndb/csfilter example.org '*.example.org' cdn.example.net!443
+webfs
+wm/charon -h https://example.org/
+.EE
+.PP
+.IR Webfs (4)
+and
+.IR charon (1)
+dial through the filter; the agent driving the browser through
+.B #scharon/fs
+cannot change it, and a person's own browser, in another name space,
+is not confined by it.
+.SH SOURCE
+.B /appl/cmd/ndb/csfilter.b
+.SH SEE ALSO
+.IR cs (8),
+.IR dial (2),
+.IR charon (1),
+.IR webfs (4)
+.SH BUGS
+A name the patterns allow is trusted with whatever it resolves to; with
+.BR -p ,
+that may be the local network.

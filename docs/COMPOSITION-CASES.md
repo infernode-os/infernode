@@ -19,7 +19,7 @@ the job in hand, not all of them.
 
 | If the job is | Read |
 |---|---|
-| reaching, or using, another machine | 1, 4, 11, 12, 13 |
+| reaching, or using, another machine | 1, 4, 11, 12, 13, 14 |
 | a request that names its flags, or a feature for an existing program | 2, 5 |
 | "it is too slow" | 3, 10 |
 | something the system truly lacks | 6, 7 |
@@ -450,3 +450,37 @@ else of the viewer's is exported.
 web page, a machine that is not InferNode). Then a page of the
 session's `image` with the input sent to `ctl` is the missing piece,
 and it belongs to every session, not to Charon.
+
+## 14. Which sites an agent's browser may reach
+
+*Asked:* the agent's browser should reach the sites it is given and
+nothing else, the local network least of all (#1398, "webscope").
+
+*First proposed:* an allowlist of origins in webfs, set through its
+`ctl`, or a filter file server in front of webfs as originfs(4) is for
+a page's scripts.
+
+*Weighed:* a filter in front of webfs sees a request's URL, not where
+its redirects go: webfs follows them itself, so the request has reached
+the host before the filter could judge it. Which hosts a program may
+reach is what every program would want limited, not only the browser,
+and every connection is made through `/net/cs`, which says where to
+dial. So the missing piece is a connection server that answers only for
+the hosts it is given and passes the rest to the one behind it:
+
+    ndb/csfilter example.org '*.example.org'    # /net/cs, filtered    new
+    webfs                                        # dials through it     have
+    wm/charon -h https://example.org/            # the agent's browser  have
+
+Every dial is judged, a redirect's, a picture's and a script's as much
+as the first, and what is judged is the address the dial is given, so
+a name that changes what it resolves to between check and connect
+cannot slip past. Private addresses are refused unless `-p`. Nothing
+in webfs or Charon changed.
+
+*What it trusts:* the connection server behind it, and each allowed
+name with whatever it resolves to.
+
+*What would change it:* a need to tell `http` from `https` on one port,
+or to limit paths within a site: those are a URL's, not an address's,
+and would be a filter of webfs's requests, with redirects judged there.

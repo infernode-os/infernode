@@ -30,6 +30,14 @@ implement Calendar9p;
 #       alerts         (r)     blocking read: one reminder line per due
 #                              event, park-and-wake; feed this to
 #                              msg9p via ninepsrc for notifications
+#       draft          (w)     an agent's proposal: the fields of add,
+#                              then optional "location ..." and
+#                              "note ..." lines.  Nothing is written
+#                              to a calendar.
+#       pending        (r)     proposals awaiting the user (trusted)
+#       approve        (w)     approve <id>: the proposal is added,
+#                              once (trusted)
+#       deny           (w)     deny <id> (trusted)
 #       accounts/
 #           <name>/
 #               ctl            read: status; write: sync
@@ -40,9 +48,10 @@ implement Calendar9p;
 #                               summary dtstart dtend location
 #                               description status ics
 #
-# Agent-grantable surface: the root query files (today, upcoming) —
-# static names, so nsconstruct can shadow /mnt/cal down to exactly
-# them. Everything under accounts/ is read-only by construction except
+# Agent-grantable surface: the root query files (today, upcoming) and
+# draft — static names, so nsconstruct can shadow /mnt/cal down to
+# exactly them.  A draft is a proposal: what reaches a calendar from
+# it is decided by whoever holds approve, never by the agent. Everything under accounts/ is read-only by construction except
 # the per-account ctl (sync only). Event creation and account
 # management live on the root ctl, which stays with the trusted
 # controller.
@@ -119,6 +128,11 @@ Qevdesc:    con 16;
 Qevstatus:  con 17;
 Qevics:     con 18;
 
+Qdraft:     con 19;	# /draft    (w) an agent proposes an event
+Qpending:   con 20;	# /pending  (r) proposals awaiting the user
+Qapprove:   con 21;	# /approve  (w) approve <id>: the event is added
+Qdeny:      con 22;	# /deny     (w) deny <id>: the proposal is dropped
+
 # One calendar: a single backing .ics file. Event slots are
 # append-only within a process lifetime — sync matches slots by UID so
 # qid paths stay stable across reloads; vanished events nil their slot.
@@ -165,6 +179,29 @@ fired: list of (string, int);	# (uid, occurrence start) already alerted
 alertq: list of string;		# pending alert lines (oldest last)
 nalertq := 0;
 parked: list of ref Tmsg.Read;	# blocked /alerts readers
+
+# Proposals: an agent's drafts, awaiting the user's approve or deny.
+# Each is checked when it is written, kept as it was checked, and
+# consumed by the first approve or deny that names it.
+Proposal: adt {
+	id:      int;
+	acct:    string;
+	cal:     string;
+	startstr: string;
+	endstr:  string;
+	start:   int;
+	end:     int;
+	allday:  int;
+	summary: string;
+	location: string;
+	note:    string;
+};
+proposals: list of ref Proposal;	# newest first
+nextpropid := 1;
+MAXPROPOSALS: con 16;
+MAXSUMMARY: con 200;
+MAXLOCATION: con 200;
+MAXNOTE: con 2000;
 
 usage()
 {
@@ -295,6 +332,10 @@ PACCTS:    con big Qacctsdir;
 PTODAY:    con big Qtoday;
 PUPCOMING: con big Qupcoming;
 PALERTS:   con big Qalerts;
+PDRAFT:    con big Qdraft;
+PPENDING:  con big Qpending;
+PAPPROVE:  con big Qapprove;
+PDENY:     con big Qdeny;
 
 mkacctdir(idx: int): big  { return MKPATH(Qacctdir, idx, 0, big 0); }
 mkacctctl(idx: int): big  { return MKPATH(Qacctctl, idx, 0, big 0); }
@@ -825,6 +866,14 @@ navigator(navops: chan of ref Navop)
 					n.path = PUPCOMING;
 				"alerts" =>
 					n.path = PALERTS;
+				"draft" =>
+					n.path = PDRAFT;
+				"pending" =>
+					n.path = PPENDING;
+				"approve" =>
+					n.path = PAPPROVE;
+				"deny" =>
+					n.path = PDENY;
 				* =>
 					n.reply <-= (nil, Enotfound);
 					continue;
@@ -949,7 +998,8 @@ navigator(navops: chan of ref Navop)
 				case n.name {
 				".." =>
 					case ft {
-					Qrootctl or Qtoday or Qupcoming or Qalerts =>
+					Qrootctl or Qtoday or Qupcoming or Qalerts or
+					Qdraft or Qpending or Qapprove or Qdeny =>
 						n.path = PROOT;
 					Qacctctl =>
 						n.path = mkacctdir(ACCT(n.path));
@@ -971,7 +1021,8 @@ navigator(navops: chan of ref Navop)
 			entries: list of big;
 			case ft {
 			Qroot =>
-				entries = PROOTCTL :: PTODAY :: PUPCOMING :: PALERTS :: PACCTS :: nil;
+				entries = PROOTCTL :: PTODAY :: PUPCOMING :: PALERTS ::
+					PDRAFT :: PPENDING :: PAPPROVE :: PDENY :: PACCTS :: nil;
 
 			Qacctsdir =>
 				for(i := naccounts - 1; i >= 0; i--)
@@ -1079,6 +1130,14 @@ dirgen(path: big): (ref Sys->Dir, string)
 		return qfile(path, "upcoming", 8r444);
 	Qalerts =>
 		return qfile(path, "alerts", 8r444);
+	Qdraft =>
+		return qfile(path, "draft", 8r222);
+	Qpending =>
+		return qfile(path, "pending", 8r444);
+	Qapprove =>
+		return qfile(path, "approve", 8r222);
+	Qdeny =>
+		return qfile(path, "deny", 8r222);
 	Qacctsdir =>
 		return qdir(path, "accounts");
 	Qacctdir =>
@@ -1237,6 +1296,12 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 			Qupcoming =>
 				srv.reply(styxservers->readbytes(gm, array of byte genupcoming()));
 
+			Qpending =>
+				srv.reply(styxservers->readbytes(gm, array of byte genpending()));
+
+			Qdraft or Qapprove or Qdeny =>
+				srv.reply(styxservers->readbytes(gm, nil));
+
 			Qalerts =>
 				if(alertq != nil) {
 					line := hd alertq;
@@ -1286,6 +1351,25 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 			case ft {
 			Qrootctl =>
 				err = handlerootctl(string gm.data);
+				if(err != nil) {
+					srv.reply(ref Rmsg.Error(gm.tag, err));
+					continue;
+				}
+				srv.reply(ref Rmsg.Write(gm.tag, len gm.data));
+
+			Qdraft =>
+				err = dodraft(string gm.data);
+				if(err != nil) {
+					srv.reply(ref Rmsg.Error(gm.tag, err));
+					continue;
+				}
+				srv.reply(ref Rmsg.Write(gm.tag, len gm.data));
+
+			Qapprove or Qdeny =>
+				verb := "approve";
+				if(ft == Qdeny)
+					verb = "deny";
+				err = doverdict(verb, string gm.data);
 				if(err != nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, err));
 					continue;
@@ -1403,34 +1487,96 @@ handlerootctl(cmd: string): string
 # file in a directory-backed account's store.
 doadd(rest: string): string
 {
+	(p, err) := checkevent("add", rest);
+	if(err != nil)
+		return err;
+	return addevent(p);
+}
+
+# The fields of add, checked: the account is a directory store, the
+# calendar a name in it (it becomes <cal>.ics there: no path), the
+# times iCalendar times in order, the summary one line.
+checkevent(verb, rest: string): (ref Proposal, string)
+{
 	(name, r1) := splitfield(rest);
 	(calname, r2) := splitfield(r1);
 	(startstr, r3) := splitfield(r2);
 	(endstr, summary) := splitfield(r3);
 	summary = stripnl(summary);
 	if(name == "" || calname == "" || startstr == "" || endstr == "" || summary == "")
-		return "add: usage: add <name> <cal> <start> <end> <summary>";
+		return (nil, verb + ": usage: " + verb + " <account> <cal> <start> <end> <summary>");
 
 	(nil, a) := findaccountbyname(name);
 	if(a == nil)
-		return "add: no such account";
+		return (nil, verb + ": no such account: " + name);
 	if(!a.isdir)
-		return "add: account store is a single read-only file";
+		return (nil, verb + ": account store is a single read-only file");
+	if(!safecalname(calname))
+		return (nil, verb + ": bad calendar name (a name, not a path): " + calname);
+	if(hascontrol(summary))
+		return (nil, verb + ": summary has a control character");
+	if(len summary > MAXSUMMARY)
+		return (nil, sys->sprint("%s: summary longer than %d characters", verb, MAXSUMMARY));
 
 	(start, sallday, serr) := ics->parsedatetime(startstr);
 	if(serr != nil)
-		return "add: start: " + serr;
+		return (nil, verb + ": start: " + serr);
 	(end, nil, eerr) := ics->parsedatetime(endstr);
 	if(eerr != nil)
-		return "add: end: " + eerr;
+		return (nil, verb + ": end: " + eerr);
+	# Times are seconds in a 32-bit int: past 2038-01-19 they wrap
+	# (2099 came back as 1963), so they are refused, not misfiled.
+	if(!inrange(startstr) || !inrange(endstr) || start < 0 || end < 0)
+		return (nil, verb + ": time outside 1970 to 2037");
 	if(end < start)
-		return "add: end before start";
+		return (nil, verb + ": end before start");
+	return (ref Proposal(0, name, calname, startstr, endstr, start, end, sallday,
+		summary, nil, nil), nil);
+}
 
-	uid := sys->sprint("%d.%d@infernode", daytime->now(), start);
-	ve := ics->mkvevent(uid, summary, nil, nil, start, end, sallday);
+# An iCalendar time's year, from its first four digits, is one a
+# 32-bit time can hold.
+inrange(t: string): int
+{
+	if(len t < 4)
+		return 0;
+	(y, nil) := str->toint(t[0:4], 10);
+	return y >= 1970 && y <= 2037;
+}
+
+safecalname(s: string): int
+{
+	if(s == "" || s[0] == '.' || len s > 64)
+		return 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == '/' || c == '\\' || c < ' ' || c == 16r7f)
+			return 0;
+	}
+	return 1;
+}
+
+hascontrol(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			return 1;
+	return 0;
+}
+
+addevent(p: ref Proposal): string
+{
+	(nil, a) := findaccountbyname(p.acct);
+	if(a == nil)
+		return "add: no such account: " + p.acct;
+	if(!a.isdir)
+		return "add: account store is a single read-only file";
+
+	uid := sys->sprint("%d.%d@infernode", daytime->now(), p.start);
+	ve := ics->mkvevent(uid, p.summary, p.location, p.note, p.start, p.end, p.allday);
 	data := ics->mkvcalendar(ve);
 
-	file := a.path + "/" + calname + ".ics";
+	file := a.path + "/" + p.cal + ".ics";
 	(rc, nil) := sys->stat(file);
 	if(rc >= 0) {
 		# calendar file exists: append the event inside the envelope
@@ -1450,9 +1596,154 @@ doadd(rest: string): string
 		return sys->sprint("add: write %s: %r", file);
 	fd = nil;
 
-	loadcal(a, calname, file);
+	loadcal(a, p.cal, file);
 	scanreminders();
 	return nil;
+}
+
+#
+# Proposals.  /draft takes, in one write:
+#
+#	<account> <cal> <start> <end> <summary...>
+#	location <text>		(optional)
+#	note <text>		(optional)
+#
+# checked as add checks its fields, and queues it.  Nothing reaches a
+# calendar until approve names it.  The same proposal twice is queued
+# once.
+#
+DRAFTHOW: con " (a draft is one proposed event: <account> <cal> <start> <end> <summary> on its first line, as add takes them, then optional lines 'location <text>' and 'note <text>'; the account and calendar are those shown in brackets in today and upcoming)";
+
+dodraft(data: string): string
+{
+	(first, rest) := splitline(data);
+	(p, err) := checkevent("draft", first);
+	if(err != nil)
+		return err + DRAFTHOW;
+	while(rest != "") {
+		line: string;
+		(line, rest) = splitline(rest);
+		if(line == "")
+			continue;
+		(key, val) := splitfield(line);
+		if(hascontrol(val))
+			return "draft: " + key + " has a control character";
+		case key {
+		"location" =>
+			if(p.location != nil)
+				return "draft: location given twice";
+			if(len val > MAXLOCATION)
+				return sys->sprint("draft: location longer than %d characters", MAXLOCATION);
+			p.location = val;
+		"note" =>
+			if(p.note != nil)
+				return "draft: note given twice";
+			if(len val > MAXNOTE)
+				return sys->sprint("draft: note longer than %d characters", MAXNOTE);
+			p.note = val;
+		* =>
+			return "draft: unknown line '" + key + "'" + DRAFTHOW;
+		}
+	}
+	if(p.location == "")
+		p.location = nil;
+	if(p.note == "")
+		p.note = nil;
+
+	n := 0;
+	for(l := proposals; l != nil; l = tl l) {
+		n++;
+		if(sameproposal(hd l, p))
+			return nil;
+	}
+	if(n >= MAXPROPOSALS)
+		return sys->sprint("draft: %d proposals already await the user", n);
+	p.id = nextpropid++;
+	proposals = p :: proposals;
+	return nil;
+}
+
+sameproposal(a, b: ref Proposal): int
+{
+	return a.acct == b.acct && a.cal == b.cal && a.start == b.start &&
+		a.end == b.end && a.allday == b.allday && a.summary == b.summary &&
+		a.location == b.location && a.note == b.note;
+}
+
+# approve <id> or deny <id>: the proposal is taken off the queue
+# whatever happens next, so an id is acted on once.
+doverdict(verb, data: string): string
+{
+	(nil, toks) := sys->tokenize(data, " \t\r\n");
+	if(toks != nil && hd toks == verb)
+		toks = tl toks;
+	if(toks == nil || tl toks != nil)
+		return verb + ": want " + verb + " <id>";
+	(id, r) := str->toint(hd toks, 10);
+	if(id <= 0 || r != "")
+		return verb + ": bad id: " + hd toks;
+	p := takeproposal(id);
+	if(p == nil)
+		return sys->sprint("%s: no proposal %d", verb, id);
+	if(verb == "deny")
+		return nil;
+	err := addevent(p);
+	if(err != nil)
+		return "approve: not added: " + err;
+	return nil;
+}
+
+takeproposal(id: int): ref Proposal
+{
+	found: ref Proposal;
+	keep: list of ref Proposal;
+	for(l := proposals; l != nil; l = tl l)
+		if((hd l).id == id)
+			found = hd l;
+		else
+			keep = hd l :: keep;
+	# keep is reversed: put it back newest first
+	proposals = nil;
+	for(; keep != nil; keep = tl keep)
+		proposals = hd keep :: proposals;
+	return found;
+}
+
+# One proposal a line, oldest first: its id and the fields as draft
+# took them, then the time as the calendar will show it and, where
+# given, the location and note, each on a line begun with a tab.
+genpending(): string
+{
+	rev: list of ref Proposal;
+	for(l := proposals; l != nil; l = tl l)
+		rev = hd l :: rev;
+	s := "";
+	for(; rev != nil; rev = tl rev) {
+		p := hd rev;
+		s += sys->sprint("%d %s %s %s %s %s\n", p.id, p.acct, p.cal,
+			p.startstr, p.endstr, p.summary);
+		if(p.allday)
+			s += "\tWhen: " + fmtdate(p.start) + " (all day)\n";
+		else
+			s += "\tWhen: " + fmtdatetime(p.start) + " to " + fmtdatetime(p.end) + "\n";
+		if(p.location != nil)
+			s += "\tLocation: " + p.location + "\n";
+		if(p.note != nil)
+			s += "\tNote: " + p.note + "\n";
+	}
+	return s;
+}
+
+splitline(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\n') {
+			line := s[0:i];
+			if(len line > 0 && line[len line - 1] == '\r')
+				line = line[0:len line - 1];
+			return (line, s[i+1:]);
+		}
+	return (stripnl(s), "");
 }
 
 strfind(s, sub: string): int

@@ -764,11 +764,13 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			}
 			# /mnt/cal sub-restriction: the calendar tool (the only way to
 			# /mnt/cal; a path grant of it is refused) exposes only the read-only aggregated query
-			# files. Account management and event creation (ctl) and the
-			# reminder stream (alerts — msg9p's feed, not the agent's)
-			# stay with the trusted controller.
+			# files and draft, where it proposes an event. Account
+			# management and event creation (ctl), the proposals and
+			# their verdicts (pending, approve, deny) and the reminder
+			# stream (alerts — msg9p's feed, not the agent's) stay with
+			# the trusted controller.
 			if(inlist("cal", mntpaths)) {
-				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: nil, 0);
+				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: "draft" :: nil, 0);
 				if(cerr != nil)
 					return sys->sprint("restrict /mnt/cal: %s", cerr);
 			}
@@ -799,6 +801,19 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			err = restrictdir("/lib/veltro/keys", nil, 0);
 			if(err != nil)
 				return sys->sprint("restrict /lib/veltro/keys: %s", err);
+		}
+		# Read-only all the way down.  A bind's MREADONLY is its mount
+		# point's: a walk that crosses another mount point below takes
+		# that one's flags instead (chan.c's walk).  The login profile
+		# binds the user's directories into these trees with -c
+		# (/lib/veltro/agents, the prompts every later agent is given),
+		# and beneath such a point a confined program wrote, created
+		# and removed.  So every directory in them is bound onto itself
+		# read-only, parents first.
+		for(sl := "/lib/veltro" :: "/lib/certs" :: nil; sl != nil; sl = tl sl) {
+			err = sealdirs(hd sl);
+			if(err != nil)
+				return sys->sprint("seal %s: %s", hd sl, err);
 		}
 	}
 
@@ -1354,6 +1369,54 @@ hideusercredentials(root: string): string
 	return nil;
 }
 
+# Bind every directory beneath dir onto itself read-only, parents
+# before children, so that no mount point beneath a read-only bind is
+# left with flags of its own.  For small trees of the system's own: it
+# reads each directory.  One that is not a file of dir's device (a
+# file server mounted there) is bound and not read; and past SEALMAX
+# directories it is an error, so a name space is refused, not left
+# half sealed.
+SEALMAX: con 1024;
+
+sealdirs(dir: string): string
+{
+	(ok, d) := sys->stat(dir);
+	if(ok < 0)
+		return nil;
+	left := array[1] of {SEALMAX};
+	return sealdirs0(dir, d.dtype, left);
+}
+
+sealdirs0(dir: string, dtype: int, left: array of int): string
+{
+	fd := sys->open(dir, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	subs: list of (string, int);
+	for(;;) {
+		(n, dirs) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			if(dirs[i].mode & Sys->DMDIR)
+				subs = (dir + "/" + dirs[i].name, dirs[i].dtype) :: subs;
+	}
+	fd = nil;
+	for(; subs != nil; subs = tl subs) {
+		(p, t) := hd subs;
+		if(--left[0] < 0)
+			return sys->sprint("more than %d directories", SEALMAX);
+		if(sys->bind(p, p, Sys->MREPL|Sys->MREADONLY) < 0)
+			return sys->sprint("cannot bind %s read-only: %r", p);
+		if(t != dtype)
+			continue;
+		err := sealdirs0(p, dtype, left);
+		if(err != nil)
+			return err;
+	}
+	return nil;
+}
+
 filterpaths(paths: list of string, prefix: string): list of string
 {
 	result: list of string;
@@ -1848,6 +1911,9 @@ privilegedcontrolpath(path: string, tools: list of string): int
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",
@@ -2071,10 +2137,13 @@ calendarcontrolpath(path: string): int
 	if(prefix(path, "/mnt/cal/accounts/") && componentcount(path) <= 4)
 		return 1;
 	# Any ctl (root, account, calendar) configures the server or creates
-	# events; alerts is the reminder stream msg9p reads, not the agent's.
+	# events; alerts is the reminder stream msg9p reads, not the agent's;
+	# pending, approve and deny are the user's verdict on proposals.
 	if(prefix(path, "/mnt/cal/"))
 		return pathhascomponent(path, "ctl") ||
-			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/");
+			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/") ||
+			path == "/mnt/cal/pending" || path == "/mnt/cal/approve" ||
+			path == "/mnt/cal/deny";
 	return 0;
 }
 
@@ -2498,6 +2567,9 @@ verifyns(expected: list of string): string
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",

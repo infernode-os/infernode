@@ -132,6 +132,14 @@ echo EDINDEX `{cat /tmp/prestest-ed/index}
 unmount /tmp/prestest-ed
 echo EDITORS `{for a in `{ls /mnt/ui/activity/0/presentation} {cat $a/dispath >[2]/dev/null} | grep editor.dis | wc -l}
 echo R_ED_END
+echo R_SHARE_BEGIN
+echo HOSTOPENREADERS `{cat /prog/*/fd | grep /dev/hostopen | wc -l}
+echo SHAREDPATH | hostplumb -p
+sleep 3
+mount -A '"'"'#seditor/fs'"'"' /tmp/prestest-ed
+cat /tmp/prestest-ed/index
+unmount /tmp/prestest-ed
+echo R_SHARE_END
 echo R_ARTS2_BEGIN
 ls /mnt/ui/activity/0/presentation
 echo R_ARTS2_END
@@ -146,7 +154,21 @@ if command -v python3 >/dev/null 2>&1; then
     for i in $(seq 50); do grep -q port "$WEBLOG" && break; sleep 0.1; done
     WEBPORT=$(sed -n 's/.* port \([0-9][0-9]*\).*/\1/p' "$WEBLOG" | head -1)
 fi
+# 7. A file shared from another app on a phone: the app keeps it in the
+#    home's Shared folder and the host announces its host path on
+#    /dev/hostopen, which the boot gives `hostplumb -p` (lib/lucifer/
+#    boot.sh), as the Desktop does; it opens like any plumbed file.  The
+#    host side (Android's share activity, iOS's openURL) needs a phone;
+#    here the path goes to hostplumb as the device gives it, a name with
+#    blanks (WhatsApp's exports have them).
+SHAREDIR="$ROOT/tmp/prestest-shared/Shared"
+mkdir -p "$SHAREDIR"
+SHARED="$SHAREDIR/WhatsApp Chat with Dana.txt"
+printf 'Dana: Thursday 2pm at Kopi Tiam?\n' > "$SHARED"
+Q="'"
+DRIVER1="${DRIVER1//SHAREDPATH/$Q$SHARED$Q}"
 boot_probe normal "" "${DRIVER1//WEBPORT/$WEBPORT}"
+rm -rf "$ROOT/tmp/prestest-shared"
 [ -n "$WEBPID" ] && kill "$WEBPID" 2>/dev/null
 
 if ! grep -q 'PROBE_DONE' <<<"$OUTPUT"; then
@@ -197,6 +219,12 @@ else
     [ "$(section CHARONS R_WEB_END | grep -c 'presentation/charon')" = 1 ] \
         && pass "one Charon, not another started" \
         || fail "more than one Charon in the presentation view"
+    section R_SHARE_BEGIN R_SHARE_END | grep -qE '^HOSTOPENREADERS +[1-9]' \
+        && pass "the boot reads /dev/hostopen (files the host is given are plumbed)" \
+        || fail "nothing reads /dev/hostopen: $(section R_SHARE_BEGIN R_SHARE_END | grep HOSTOPENREADERS)"
+    section R_SHARE_BEGIN R_SHARE_END | grep -qF "/n/local$SHARED" \
+        && pass "a shared file's host path opens it, blanks and all" \
+        || fail "the shared file did not open: $(section R_SHARE_BEGIN R_SHARE_END | tr '\n' ' ')"
     section R_ARTS2_BEGIN R_ARTS2_END | grep -q 'presentation/tasks' \
         && pass "Tasks survives opening files" \
         || fail "Tasks vanished after opening files"

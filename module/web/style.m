@@ -292,7 +292,7 @@ Style: module
 		fontvars:	list of (string, real);	# font-variation-settings: (axis tag, value), in order; nil for normal (inherited)
 		stretch:	real;	# font-stretch (font-width), a percentage (inherited)
 		slant:	real;	# font-style: oblique's angle, degrees (inherited)
-		synth:	int;	# font-synthesis: 1 weight, 2 style (inherited)
+		synth:	int;	# font-synthesis: 1 weight, 2 style, 4 small-caps, 8 position (inherited)
 		filter:	array of Filt;	# filter: its functions, in order; nil for none
 		ctx:	int;	# SC bits: isolation, mix-blend-mode, clip-path, will-change making a stacking context
 		objx, objy:	Len;	# object-position: px, and pct of the room left over

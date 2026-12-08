@@ -12699,13 +12699,139 @@ cutavail(ln: ref Ln): real
 	return real ln.avail;
 }
 
-layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
+# The items of b's lines: its inline content flattened and passed
+# through white space, letter spacing, hanging and autospace
+lineitems(b: ref Box): list of ref Item
 {
 	items := flatten(b);
 	wstpass(items);
 	lspass(items);
 	items = hangpass(items);
 	autospacepass(items);
+	return items;
+}
+
+layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
+{
+	items := lineitems(b);
+	fl := firstlinest(b);
+	if(fl != nil && flfont(fl, b.st)) {
+		# ::first-line's font: the first line's items are measured in
+		# it (CSS 2.2 §5.12.1), so a trial lays out the items made
+		# in that font as far as the first line's end, and the lines
+		# are those items to there and the element's own after it
+		flitems := firstlineitems(b, fl);
+		if(len flitems == len items) {
+			s0 := inlinestart;
+			(fleft, fright) := (fc.left, fc.right);
+			pending := l.pending;
+			(ocount, ogroup, ocut) := (balancecount, balancegroup, clampcut);
+			if(ocount != nil)
+				balancecount = array[len ocount] of int;
+			flend = -1;
+			flprobe = 1;
+			{
+				layitems(l, b, flitems, cw, ch, fc, ox, oy);
+			} exception {
+			* =>
+				flend = -2;
+			}
+			flprobe = 0;
+			if(ocount != nil)
+				balancecount[0:] = ocount;
+			balancecount = ocount;
+			(balancegroup, clampcut) = (ogroup, ocut);
+			(fc.left, fc.right) = (fleft, fright);
+			l.pending = pending;
+			inlinestart = s0;
+			if(flend == -1)
+				items = flitems;	# the whole of it on one line
+			else if(flend >= 0) {
+				r: list of ref Item;
+				i := 0;
+				for(a := flitems; a != nil && i < flend; a = tl a) {
+					r = hd a :: r;
+					i++;
+				}
+				rest := items;
+				for(i = 0; i < flend && rest != nil; i++)
+					rest = tl rest;
+				for(; r != nil; r = tl r)
+					rest = hd r :: rest;
+				items = rest;
+			}
+		}
+	}
+	return layitems(l, b, items, cw, ch, fc, ox, oy);
+}
+
+# ::first-line's trial: the number of items on the first line, -1 when
+# all fit on it, -2 when it ended within one (an item split)
+flprobe := 0;
+flend := -1;
+
+# whether a ::first-line style sets a font other than the element's
+flfont(fl, st: ref St): int
+{
+	return fl.family != st.family || fl.fontsize != st.fontsize || fl.weight != st.weight ||
+		fl.fontstyle != st.fontstyle || fl.smallcaps != st.smallcaps ||
+		fl.letterspacing != st.letterspacing || fl.wordspacing != st.wordspacing || fl.transform != st.transform ||
+		fl.synth != st.synth;
+}
+
+# b's line items with the font of ::first-line: the inline boxes and
+# text in b take its font where they inherit the element's
+firstlineitems(b: ref Box, fl: ref St): list of ref Item
+{
+	saved: list of (ref Box, ref St);
+	saved = flswap(b, b.st, fl, saved);
+	items: list of ref Item;
+	{
+		items = lineitems(b);
+	} exception {
+	* =>
+		items = nil;
+	}
+	for(; saved != nil; saved = tl saved)
+		(hd saved).t0.st = (hd saved).t1;
+	return items;
+}
+
+flswap(b: ref Box, est, fl: ref St, saved: list of (ref Box, ref St)): list of (ref Box, ref St)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind != Kinline && k.kind != Ktext && k.kind != Kbr)
+			continue;
+		saved = (k, k.st) :: saved;
+		m := ref *k.st;
+		if(m.family == est.family)
+			m.family = fl.family;
+		if(m.fontsize == est.fontsize)
+			m.fontsize = fl.fontsize;
+		if(m.weight == est.weight)
+			m.weight = fl.weight;
+		if(m.fontstyle == est.fontstyle)
+			m.fontstyle = fl.fontstyle;
+		if(m.smallcaps == est.smallcaps)
+			m.smallcaps = fl.smallcaps;
+		if(m.letterspacing == est.letterspacing)
+			m.letterspacing = fl.letterspacing;
+		if(m.wordspacing == est.wordspacing)
+			m.wordspacing = fl.wordspacing;
+		if(m.transform == est.transform)
+			m.transform = fl.transform;
+		if(m.synth == est.synth)
+			m.synth = fl.synth;	# (font-synthesis-weight-first-line)
+		k.st = m;
+		if(k.kind == Kinline)
+			saved = flswap(k, est, fl, saved);
+	}
+	return saved;
+}
+
+layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fctx, ox, oy: int): int
+{
 	st := b.st;
 	lines: list of ref Line;
 	f := ref Ifc(l, b, cw, fc, ox, oy, b.bt + b.pt, ir(lineheight(st, face(st))), ch, fitslack(b, cw), inlinestart);
@@ -12718,8 +12844,21 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	linestart(f, ln);
 	first := 1;
 	opened: list of ref Box;	# inline boxes open, outermost last
+	iidx := -1;	# (::first-line's trial counts the items)
+	flbad := 0;
+	prevkind := -1;
 	for(il := items; il != nil; il = tl il) {
 		it := hd il;
+		iidx++;
+		if(flprobe && !first) {
+			flend = iidx - 1;
+			if(prevkind == Ibreak)
+				flend = iidx;
+			if(flbad)
+				flend = -2;
+			return 0;
+		}
+		prevkind = it.kind;
 		case it.kind {
 		Iopen =>
 			ln.open = (it.box, ln.x, 1, it.level) :: ln.open;
@@ -12764,6 +12903,8 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 						}
 				}
 				if(wrap) {
+					if(word != nil)
+						flbad = 1;
 					if(word != nil) {
 						ln.frags = removefrag(ln.frags, word);
 						ln.x -= real word.w;
@@ -12825,6 +12966,7 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 				# text wraps at all (Text 3 §5.5)
 				(head, tail) := splitword(it, real ln.avail + rmax(0.01, f.slack) - ln.x);
 				if(head != nil) {
+					flbad = 1;
 					ln.frags = textfrag(ln, head) :: ln.frags;
 					ln.x += head.w;
 					ln.content = 1;
@@ -12931,6 +13073,16 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 			if(tl il != nil)
 				ln.para = (hd tl il).para;	# the next paragraph's level
 		}
+	}
+	if(flprobe) {
+		if(!first) {
+			flend = iidx;	# (the last item ended it)
+			if(prevkind == Ibreak)
+				flend = iidx + 1;
+			if(flbad)
+				flend = -2;
+		}
+		return 0;
 	}
 	# a last line of nothing but white space and empty inline boxes is
 	# a phantom: no height (the inline boxes' edges were content above)
@@ -13385,6 +13537,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	end += shift;
 	base := ln.base;
 	ef := ref Frag(Ftext, end, ir(real base - fc.ascent), ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
+	if(force)
+		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	if(lastf != nil) {
 		# its glyphs go on from the text before it unrounded, as they
 		# would in the same run
@@ -13508,6 +13662,8 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	if(start == 16r7fffffff)
 		start = lim;
 	ef := ref Frag(Ftext, start - ew, ir(real ln.base - fc.ascent), ew, ir(fc.ascent + fc.descent), ln.base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
+	if(force)
+		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	a := array[len kept + 1] of ref Frag;
 	a[0] = ef;
 	for(i = 1; i < len a; i++) {
@@ -19327,6 +19483,8 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		for(k = 0; k < len ln.frags; k++) {
 			f := ln.frags[k];
 			linefl = ln.fl;
+			if(f.box == b && f.kind == Ftext && f.first == 2)
+				linefl = nil;	# the ellipsis line-clamp puts in, in the block's own colour (block-ellipsis-007); text-overflow's is the line's (text-overflow-ellipsis-multiline-001)
 			lineflbase = b.st.color;
 			case f.kind {
 			Ftext =>

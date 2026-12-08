@@ -2640,7 +2640,7 @@ St.new(): ref St
 		0, "auto", 1, 1, 0, Ccurrent,
 		nil, 0, 0, UBnormal, 0,
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
-		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 3, nil, 0,
+		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0);
 	s.fontsize = 16.0 * dpr;
@@ -2748,7 +2748,7 @@ anon(parent: ref St, display: int): ref St
 isinherited(nm: string): int
 {
 	case nm {
-	"color" or "font-family" or "font-size" or "font-weight" or "font-style" or "font-stretch" or "font-width" or "font-synthesis" or "font-synthesis-weight" or "font-synthesis-style" or
+	"color" or "font-family" or "font-size" or "font-weight" or "font-style" or "font-stretch" or "font-width" or "font-synthesis" or "font-synthesis-weight" or "font-synthesis-style" or "font-synthesis-small-caps" or "font-synthesis-position" or
 	"font-variant" or "font-variant-caps" or "font-variant-ligatures" or "font-variant-numeric" or
 	"font-variant-east-asian" or "font-variant-position" or "font-variant-alternates" or "line-height" or "text-align" or
 	"text-align-last" or "text-indent" or "text-transform" or "letter-spacing" or
@@ -8084,15 +8084,19 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 					return 0;
 			"weight" =>	b |= 1;
 			"style" =>	b |= 2;
-			"small-caps" or "position" =>	;
+			"small-caps" =>	b |= 4;
+			"position" =>	b |= 8;
 			* =>	return 0;
 			}
 		}
 		st.synth = b;
-	"font-synthesis-weight" or "font-synthesis-style" =>
+	"font-synthesis-weight" or "font-synthesis-style" or "font-synthesis-small-caps" or "font-synthesis-position" =>
 		bit := 1;
-		if(nm == "font-synthesis-style")
-			bit = 2;
+		case nm {
+		"font-synthesis-style" =>	bit = 2;
+		"font-synthesis-small-caps" =>	bit = 4;	# (kept, but small capitals are never made up)
+		"font-synthesis-position" =>	bit = 8;
+		}
 		case id {
 		"auto" =>	st.synth |= bit;
 		"none" =>	st.synth &= ~bit;
@@ -9552,7 +9556,7 @@ copyprop(d, s: ref St, nm: string)
 		d.fontstyle = s.fontstyle;
 		d.slant = s.slant;
 	"font-stretch" or "font-width" => d.stretch = s.stretch;
-	"font-synthesis" or "font-synthesis-weight" or "font-synthesis-style" => d.synth = s.synth;
+	"font-synthesis" or "font-synthesis-weight" or "font-synthesis-style" or "font-synthesis-small-caps" or "font-synthesis-position" => d.synth = s.synth;
 	"font-variant" =>
 		d.smallcaps = s.smallcaps;
 		d.fvlig = s.fvlig;

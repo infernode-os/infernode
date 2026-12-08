@@ -58,14 +58,28 @@ HOLD_TIMEOUT = float(os.environ.get("CLAUDE_GATE_HOLD_TIMEOUT", "1800"))
 DEFAULT_MODEL = os.environ.get("CLAUDE_GATE_MODEL", "sonnet")
 # Conversations kept live between requests (see Conversation).  0 = every
 # user turn is a fresh session with the history replayed as text.
-SESSIONS = os.environ.get("CLAUDE_GATE_SESSIONS", "0") == "1"
+SESSIONS = os.environ.get("CLAUDE_GATE_SESSIONS", "1") != "0"
 SESSION_IDLE = float(os.environ.get("CLAUDE_GATE_SESSION_IDLE", "900"))
 SESSION_MAX = int(os.environ.get("CLAUDE_GATE_SESSION_MAX", "8"))
-# The CLI thinks by default, and its thinking is most of a turn's output.
-# CLAUDE_GATE_EFFORT (low, medium, high) sets the SDK's effort; measured,
-# `thinking: disabled` changed nothing on the model tried.
-THINKING = ({"effort": os.environ["CLAUDE_GATE_EFFORT"]}
-            if os.environ.get("CLAUDE_GATE_EFFORT") else {})
+# How hard the model thinks.  A request's reasoning_effort is what llmsrv
+# sends when the session asks for thinking (`thinking` or `reasoning` in
+# /mnt/llm/$id); with none, the session asked for none, which the CLI
+# cannot do (it thinks by default, and `thinking: disabled` changed nothing
+# on the models tried), so it is given the least: CLAUDE_GATE_EFFORT,
+# default low.  Measured, a turn's answer took 4.5-5.7K output tokens at the
+# CLI's default and 0.6-2K at low.  CLAUDE_GATE_EFFORT=cli leaves it to the
+# CLI.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = os.environ.get("CLAUDE_GATE_EFFORT", "low")
+if DEFAULT_EFFORT not in EFFORTS:
+    DEFAULT_EFFORT = ""
+
+
+def effort_for(body):
+    e = body.get("reasoning_effort")
+    if isinstance(e, str) and e in EFFORTS:
+        return e
+    return DEFAULT_EFFORT
 
 # Models advertised on /v1/models — the CLI accepts these aliases directly,
 # and llmsrv/Settings surface them in the model picker via /mnt/llm/models.
@@ -182,7 +196,7 @@ class Turn:
     """One in-flight generation: an SDK query (or mock task) plus the queue
     of events the currently-waiting HTTP request consumes."""
 
-    def __init__(self, model: str):
+    def __init__(self, model: str, workdir: bool = True):
         self.id = "turn-" + uuid.uuid4().hex[:12]
         self.model = model
         self.events = asyncio.Queue()      # ("tool_calls", [...] ) | ("final", text, usage) | ("error", msg)
@@ -192,9 +206,12 @@ class Turn:
         self.id_to_argkey = {}             # tool_use id -> argkey
         self.task = None                   # backend driver task
         self.last_activity = time.monotonic()
-        self.workdir = tempfile.TemporaryDirectory(prefix="claude-gate-")
+        # A fresh session's own; a kept conversation's turns use its.
+        self.workdir = (tempfile.TemporaryDirectory(prefix="claude-gate-")
+                        if workdir else None)
         self.usage = Usage()               # API calls since the last emit
         self.conv = None                   # the kept conversation it runs in
+        self.effort = ""                   # the SDK's effort, "" the CLI's
 
     def touch(self):
         self.last_activity = time.monotonic()
@@ -315,8 +332,8 @@ def msghash(m):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def signature(model, system_prompt, tooldefs):
-    raw = json.dumps([model, system_prompt, tooldefs], sort_keys=True)
+def signature(model, system_prompt, tooldefs, effort=""):
+    raw = json.dumps([model, system_prompt, tooldefs, effort], sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -592,7 +609,7 @@ if not MOCK:
                 "user, use its plain name.</tool_names>")
         return (system_prompt or "") + note
 
-    def sdk_options(model, system_prompt, tooldefs, cwd, current):
+    def sdk_options(model, system_prompt, tooldefs, cwd, current, effort):
         mcp_servers = {}
         allowed = []
         if tooldefs:
@@ -619,7 +636,7 @@ if not MOCK:
             max_turns=100,
             include_partial_messages=COALESCE,
             cwd=cwd,
-            **THINKING,
+            **({"effort": effort} if effort else {}),
             env={**SESSION_ENV,
                  "MCP_TOOL_TIMEOUT": str(int(HOLD_TIMEOUT * 1000))},
         )
@@ -694,7 +711,7 @@ if not MOCK:
     async def sdk_turn(turn, system_prompt, prompt, tooldefs):
         try:
             options = sdk_options(turn.model, system_prompt, tooldefs,
-                                  turn.workdir.name, lambda: turn)
+                                  turn.workdir.name, lambda: turn, turn.effort)
             await pump(turn, query(prompt=prompt, options=options))
         except asyncio.CancelledError:
             raise
@@ -746,6 +763,9 @@ async def mock_turn(turn, system_prompt, prompt, tooldefs):
     """Deterministic stand-in: `MOCK_TOOL_CALL <name> <json>` in the prompt
     triggers one tool round-trip; otherwise echoes."""
     try:
+        if "MOCK_EFFORT" in prompt:
+            await turn.events.put(("final", "MOCK_EFFORT: %s" % (turn.effort or "cli"), 1))
+            return
         if tooldefs and "MOCK_TOOL_CALL" in prompt:
             parts = prompt.split("MOCK_TOOL_CALL", 1)[1].strip().split(" ", 1)
             name = parts[0]
@@ -765,6 +785,25 @@ async def mock_turn(turn, system_prompt, prompt, tooldefs):
         await turn.events.put(("error", "mock: %s" % e))
 
 
+async def mock_conversation_worker(conv, system_prompt, tooldefs):
+    """The mock's kept conversation: the turns given it run in order, each
+    seeing only the prompt sent (a continuation's new text alone)."""
+    try:
+        while True:
+            try:
+                turn, prompt = await asyncio.wait_for(conv.queue.get(), SESSION_IDLE)
+            except asyncio.TimeoutError:
+                return
+            if turn is None:
+                return
+            conv.turn = turn
+            await mock_turn(turn, system_prompt, prompt, tooldefs)
+    finally:
+        conv.closed = True
+        CONVS.discard(conv)
+        conv.workdir.cleanup()
+
+
 # ── HTTP handlers ──────────────────────────────────────────────────
 
 async def chat_completions(request):
@@ -778,6 +817,7 @@ async def chat_completions(request):
     tooldefs = body.get("tools") or []
     stream = bool(body.get("stream"))
     model = body.get("model") or DEFAULT_MODEL
+    effort = effort_for(body)
 
     system_prompt, history, trailing_tools = split_messages(messages)
     answered = [msghash(m) for m in history + trailing_tools]
@@ -801,12 +841,13 @@ async def chat_completions(request):
         log.warning("tool results with no held turn — replaying as fresh query")
         history = history + trailing_tools
 
-    if SESSIONS and not MOCK:
+    if SESSIONS:
         return await session_turn(request, model, system_prompt, history,
-                                  tooldefs, stream, answered)
+                                  tooldefs, stream, answered, effort)
 
     # Fresh turn.
     turn = Turn(model)
+    turn.effort = effort
     prompt = render_transcript(history)
     if not prompt:
         turn.close()
@@ -835,11 +876,12 @@ def settle(turn, event, answered):
 
 
 async def session_turn(request, model, system_prompt, history, tooldefs,
-                       stream, answered):
-    sig = signature(model, system_prompt, tooldefs)
+                       stream, answered, effort):
+    sig = signature(model, system_prompt, tooldefs, effort)
     hashes = [msghash(m) for m in history]
     conv, rest = find_conversation(sig, hashes, history)
-    turn = Turn(model)
+    turn = Turn(model, workdir=False)
+    turn.effort = effort
     if conv is not None:
         prompt = "\n\n".join((m.get("content") or "") for m in rest)
         log.debug("%s continues %s (%d messages kept)", turn.id, conv.id,
@@ -853,9 +895,13 @@ async def session_turn(request, model, system_prompt, history, tooldefs,
         make_room()
         conv = Conversation(sig)
         CONVS.add(conv)
-        options = sdk_options(model, system_prompt, tooldefs,
-                              conv.workdir.name, lambda: conv.turn)
-        conv.task = asyncio.create_task(conversation_worker(conv, options))
+        if MOCK:
+            worker = mock_conversation_worker(conv, system_prompt, tooldefs)
+        else:
+            options = sdk_options(model, system_prompt, tooldefs,
+                                  conv.workdir.name, lambda: conv.turn, effort)
+            worker = conversation_worker(conv, options)
+        conv.task = asyncio.create_task(worker)
         log.debug("%s starts %s (%d messages replayed)", turn.id, conv.id,
                   len(history))
     conv.busy = True
@@ -878,7 +924,9 @@ async def health(request):
         "status": "ok",
         "backend": "mock" if MOCK else "claude-agent-sdk",
         "held_turns": len(TURNS.turns),
+        "sessions": SESSIONS,
         "conversations": len(CONVS),
+        "effort": DEFAULT_EFFORT or "cli",
     })
 
 

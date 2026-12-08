@@ -153,6 +153,70 @@ asyncio.run(main())
 [ "$out" = "old new newer newest" ] || fail "repeated call: results crossed ($out)"
 pass "identical calls in a turn each get their own result"
 
+# 9. Kept sessions (the default): a request that continues a conversation
+#    the gate answered last sends the model only what is new; one whose
+#    history differs (edited, compacted, other tools) starts afresh.
+req() { curl -sf "$BASE/v1/chat/completions" -H 'Content-Type: application/json' -d "$1"; }
+content() { python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"])'; }
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha"}]}' | content)"
+[ "$r" = "MOCK_REPLY: alpha" ] || fail "session: first turn ($r)"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"}]}' | content)"
+[ "$r" = "MOCK_REPLY: beta" ] || fail "session: continuation sent more than the new text ($r)"
+pass "a continuation sends only the new message"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha (edited)"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"gamma"}]}' | content)"
+echo "$r" | grep -q 'conversation_history' || fail "session: edited history continued ($r)"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"},
+    {"role":"assistant","content":"MOCK_REPLY: beta"},{"role":"user","content":"delta"}],
+    "tools":[{"type":"function","function":{"name":"geo","description":"d","parameters":{"type":"object"}}}]}' | content)"
+echo "$r" | grep -q 'conversation_history' || fail "session: other tools continued ($r)"
+pass "an edited history or other tools start a fresh session"
+out="$(curl -sf "$BASE/health")"
+echo "$out" | grep -q '"sessions": true' || fail "health: sessions not reported ($out)"
+echo "$out" | grep -q '"conversations": [1-9]' || fail "health: no conversation kept ($out)"
+pass "health reports kept conversations"
+
+# 10. A tool round trip inside a kept session, then the conversation goes on.
+T='"tools":[{"type":"function","function":{"name":"geo","description":"d","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}]'
+U='{"role":"system","content":"S10"},{"role":"user","content":"MOCK_TOOL_CALL geo {\"q\":\"Rome\"}"}'
+r1="$(req '{"model":"sonnet","messages":['"$U"'],'"$T"'}')"
+tid="$(echo "$r1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["tool_calls"][0]["id"])')"
+A='{"role":"assistant","content":"","tool_calls":[{"id":"'"$tid"'","type":"function","function":{"name":"geo","arguments":"{\"q\":\"Rome\"}"}}]},{"role":"tool","content":"41.9N","tool_call_id":"'"$tid"'"}'
+r2="$(req '{"model":"sonnet","messages":['"$U,$A"'],'"$T"'}' | content)"
+echo "$r2" | grep -q 'TOOL_RESULT_WAS: 41.9N' || fail "session tool: result lost ($r2)"
+r3="$(req '{"model":"sonnet","messages":['"$U,$A"',{"role":"assistant","content":"'"$r2"'"},{"role":"user","content":"next"}],'"$T"'}' | content)"
+[ "$r3" = "MOCK_REPLY: next" ] || fail "session tool: conversation not kept after the round trip ($r3)"
+pass "a tool round trip inside a kept session"
+
+# 11. Reasoning effort: the gate's default (low) unless the request names one.
+r="$(req '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_EFFORT a"}]}' | content)"
+[ "$r" = "MOCK_EFFORT: low" ] || fail "effort: default not low ($r)"
+r="$(req '{"model":"sonnet","reasoning_effort":"high","messages":[{"role":"user","content":"MOCK_EFFORT b"}]}' | content)"
+[ "$r" = "MOCK_EFFORT: high" ] || fail "effort: request's reasoning_effort not taken ($r)"
+r="$(req '{"model":"sonnet","reasoning_effort":"bogus","messages":[{"role":"user","content":"MOCK_EFFORT c"}]}' | content)"
+[ "$r" = "MOCK_EFFORT: low" ] || fail "effort: unknown value not ignored ($r)"
+pass "reasoning_effort taken from the request, low by default"
+
+# 12. CLAUDE_GATE_SESSIONS=0 and CLAUDE_GATE_EFFORT=cli: every request
+#     replays the history, and no effort is passed.
+CLAUDE_GATE_MOCK=1 CLAUDE_GATE_SESSIONS=0 CLAUDE_GATE_EFFORT=cli CLAUDE_GATE_PORT=21498 python3 "$GATE" >/dev/null 2>&1 &
+P2=$!
+i=0
+while ! curl -sf -m 1 "http://127.0.0.1:21498/health" >/dev/null 2>&1; do
+    i=$((i+1)); [ $i -lt 30 ] || { kill $P2; fail "sessionless gate did not come up"; }; sleep 0.2
+done
+B2=http://127.0.0.1:21498
+curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"alpha"}]}' >/dev/null
+r="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"}]}' | content)"
+r2="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_EFFORT"}]}' | content)"
+kill $P2 2>/dev/null || true; wait $P2 2>/dev/null || true
+echo "$r" | grep -q 'conversation_history' || fail "SESSIONS=0: history not replayed ($r)"
+[ "$r2" = "MOCK_EFFORT: cli" ] || fail "EFFORT=cli: an effort was passed ($r2)"
+pass "CLAUDE_GATE_SESSIONS=0 replays; CLAUDE_GATE_EFFORT=cli passes none"
+
 # Bind guard: no authentication of its own, so a non-loopback host is
 # refused at start unless CLAUDE_GATE_ALLOW_REMOTE=1, and then warned of.
 out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_PORT=21499 timeout 10 python3 "$GATE" 2>&1 || true)"

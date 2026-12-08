@@ -2782,6 +2782,28 @@ transferw(b: ref Box, w, cbh: int): int
 	return w;
 }
 
+# w within the min- and max-height through b's ratio, as a width
+ratiobound(b: ref Box, w, cbh: int): int
+{
+	st := b.st;
+	if(st.maxheight.kind != Style->Lnone && (mh := spech(b, st.maxheight, cbh)) >= 0 && (mw := ratiow(b, mh)) >= 0 && w > mw)
+		w = mw;
+	if((nh := spech(b, st.minheight, cbh)) > 0 && (nw := ratiow(b, nh)) >= 0 && w < nw)
+		w = nw;
+	return w;
+}
+
+# h within the min- and max-width through b's ratio, as a height
+ratioboundh(b: ref Box, h, cbw: int): int
+{
+	st := b.st;
+	if(st.maxwidth.kind != Style->Lnone && (mw := specw(b, st.maxwidth, cbw)) >= 0 && (mh := ratioh(b, mw)) >= 0 && h > mh)
+		h = mh;
+	if(st.minwidth.kind != Style->Lauto && (nw := specw(b, st.minwidth, cbw)) > 0 && (nh := ratioh(b, nw)) >= 0 && h < nh)
+		h = nh;
+	return h;
+}
+
 clampw(b: ref Box, w, cbw: int): int
 {
 	if(b.st.maxwidth.kind != Style->Lnone) {
@@ -4039,9 +4061,13 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				(nil, mx) := intrinsic(k);
 				pcth = opcth;
 				base = mx - mgs(k);
+				if(ks.aspect > 0.0 && k.kind != Kreplaced)
+					base = ratiobound(k, base, ch);	# its min- and max-height through the ratio (flex-aspect-ratio-039)
 			} else {
 				k.w = flexcrossw(k, b, cw);
 				base = contenth = contentheightof(l, k, cw);
+				if(ks.aspect > 0.0 && k.kind != Kreplaced)
+					base = ratioboundh(k, base, cw);	# its min- and max-width through the ratio
 			}
 		}
 		fi.base = real base;
@@ -4066,6 +4092,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					minm = mn - mgs(k);
 					if(rath >= 0)
 						minm = transferred(k, rath);	# its min-content size through the ratio
+					else if(ks.aspect > 0.0 && k.kind != Kreplaced)
+						minm = ratiobound(k, minm, ch);	# clamped by the min- and max-height through it (§4.5)
 					# no larger than a definite specified size
 					if((sw := specw(k, ks.width, mainavail)) >= 0 && sw < minm)
 						minm = sw;
@@ -4077,6 +4105,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 						contenth = contentheightof(l, k, cw);
 					}
 					minm = contenth;
+					if(ks.aspect > 0.0 && k.kind != Kreplaced)
+						minm = ratioboundh(k, minm, cw);
 					if((sh := spech(k, ks.height, maindef)) >= 0 && sh < minm)
 						minm = sh;
 					if(zlen(mnv))
@@ -5539,7 +5569,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			# (normal is start for an item with a ratio, Grid 2 §6.2; grid-aspect-ratio-007;
 			# a checkbox or radio stretches, an image or a text field does not:
 			# stretch-grid-item-checkbox-input, -text-input-overflow)
-			imposeh(l, k, clamph(k, ah - k.mt - k.mb, ah), aw, ah);
+			sth := clamph(k, ah - k.mt - k.mb, ah);
+			if(as == Style->ALstretch && ks.aspect > 0.0 && k.kind != Kreplaced && js == Style->ALnormal && ks.width.kind == Style->Lauto &&
+			   (rw := ratiow(k, sth)) >= 0)
+				k.w = clampw(k, rw, aw);	# its width from the height it is stretched to (grid-aspect-ratio-028)
+			imposeh(l, k, sth, aw, ah);
 		} else if(ks.height.pct != 0.0 || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0 || heightmatters(k)) {
 			# the area's height is definite for it (Grid 2 §6.6); a
 			# replaced item of auto width takes its width from the
@@ -7839,8 +7873,8 @@ gridw(k: ref Box, aw: int, b: ref Box): int
 	js := ks.justifyself;
 	if(js == Style->ALauto)
 		js = b.st.justifyitems;
-	if((js == Style->ALstretch || js == Style->ALnormal && ks.aspect == 0.0) && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k)))
-		return clampw(k, aw - k.ml - k.mr, aw);	# normal is start for a box with a ratio (Grid 2 §6.2); a checkbox or radio stretches as a block does
+	if((js == Style->ALstretch || js == Style->ALnormal && (ks.aspect == 0.0 || k.kind != Kreplaced && ks.height.kind == Style->Lauto)) && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k)))
+		return clampw(k, aw - k.ml - k.mr, aw);	# normal is start for a replaced box with a ratio (Grid 2 §6.2), a non-replaced one's width stretching and its height following (grid-aspect-ratio-038); a checkbox or radio stretches as a block does
 	if(k.kind == Kreplaced) {
 		(rw, nil) := replacedsize(k, aw, -1);
 		return clampw(k, rw + hextra(k), aw);

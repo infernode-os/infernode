@@ -433,17 +433,41 @@ build(d: ref Doc, c: ref Computed): ref Box
 		r.doc = d;
 		return r;
 	}
-	setparents(hd l);
+	setparents(hd l, 0);
 	(hd l).doc = d;
 	return hd l;
 }
 
-setparents(b: ref Box)
+# fcb: an ancestor is the containing block of fixed boxes (a transform,
+# a filter, layout or paint containment: CSS Transforms 1 ง2, Filter
+# Effects 1 ง2, Containment 2 ง3), so a fixed box under it is an
+# absolutely positioned one, against that ancestor
+setparents(b: ref Box, fcb: int)
 {
+	if(isfixedcb(b.st) && b.kind != Ktext)
+		fcb = 1;
 	for(i := 0; i < len b.kids; i++) {
-		b.kids[i].parent = b;
-		setparents(b.kids[i]);
+		k := b.kids[i];
+		k.parent = b;
+		if(fcb && k.st.position == Style->Pfixed) {
+			st := ref *k.st;
+			st.position = Style->Pabsolute;
+			k.st = st;
+		}
+		setparents(k, fcb);
 	}
+}
+
+isfixedcb(st: ref St): int
+{
+	return st.translated || st.filter != nil || st.contain & (Style->CTpaint|Style->CTlayout);
+}
+
+# whether b is the containing block of the absolutely positioned boxes
+# in it: positioned, or one that holds fixed ones too
+isabscb(b: ref Box): int
+{
+	return ispositioned(b) || isfixedcb(b.st) && b.kind != Ktext;
 }
 
 # Out of flow: floats and absolutely positioned boxes.
@@ -8077,7 +8101,7 @@ cbof(l: ref L, k: ref Box): ref Box
 	# block (CSS 2.2 ยง10.1); its block container stands in for it,
 	# which places the box rather than never laying it out.
 	for(p := k.parent; p != nil; p = p.parent)
-		if(ispositioned(p) && p.kind != Kinline)
+		if(isabscb(p) && p.kind != Kinline)
 			return p;
 	return nil;
 }
@@ -8089,7 +8113,7 @@ icbof(k: ref Box): ref Box
 	if(k.st.position == Style->Pfixed)
 		return nil;
 	for(p := k.parent; p != nil; p = p.parent)
-		if(ispositioned(p)) {
+		if(isabscb(p)) {
 			if(p.kind == Kinline)
 				return p;
 			return nil;
@@ -8269,7 +8293,7 @@ relative(k: ref Box, cbw, cbh: int)
 # b is laid out: lay out the absolutely positioned boxes it contains
 positioned(l: ref L, b: ref Box)
 {
-	if(!ispositioned(b) || l.pending == nil)
+	if(!isabscb(b) || l.pending == nil)
 		return;
 	# (most positioned boxes contain none of those pending: found with
 	# no list made, as it is asked of every one, on every pass)

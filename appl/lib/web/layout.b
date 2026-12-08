@@ -2797,6 +2797,16 @@ clampw(b: ref Box, w, cbw: int): int
 	return w;
 }
 
+# whether b's max-height makes it shorter than the content height h:
+# the last child's margin then stays inside it (max-height-separates-margin)
+maxcuts(b: ref Box, h, cbh: int): int
+{
+	if(b.st.maxheight.kind == Style->Lnone)
+		return 0;
+	mx := spech(b, b.st.maxheight, cbh);
+	return mx >= 0 && h > mx - vextra(b);
+}
+
 clamph(b: ref Box, h, cbh: int): int
 {
 	if(b.parent != nil && !isabs(b) && quirkpass(b.parent) && !(b.st.height.pct != 0.0 || b.st.height.kind == Style->Lcalc))
@@ -2944,8 +2954,10 @@ automargins(b: ref Box, cbw: int)
 		if(b.ml < 0)
 			b.ml = 0;
 		b.mr = cbw - w - b.ml;
-	} else if(lauto)
+	} else if(lauto && (free >= 0 || b.parent != nil && b.parent.st.dirrtl))
 		b.ml += free;
+	else if(lauto)
+		b.mr += free;	# over-constrained: the auto margin is zero, and margin-right gives (§10.3.3; block-non-replaced-width-002)
 	else if(rauto)
 		b.mr += free;
 	else if(free > 0 && (ka := kidalign(b)) != 0) {
@@ -3217,7 +3229,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	sh := specheight(b, cbh);
 	ch := -1;		# content height for percentages inside
 	if(sh >= 0)
-		ch = sh - vextra(b);
+		ch = clamph(b, sh, cbh) - vextra(b);	# its height as used, within min-height and max-height (max-height-applies-to-017)
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
 	else if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && b.parent.kind == Kblock)
@@ -3486,7 +3498,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				empty = 1;
 				top = collapse(top, pending);
 			}
-		} else if(passbot && !pendingclear)
+		} else if(passbot && !pendingclear && !maxcuts(b, cury, cbh))
 			bot = collapse(bot, pending);
 		else if(mhhold && !pendingclear) {
 			# a min-height that raises the box above its content holds
@@ -8538,6 +8550,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		w := summx;
 		if(w > cw)
 			w = cw;
+		w = clampw(b, w + hextra(b), cbw) - hextra(b);	# within its min-width and max-width (min-width-applies-to-013)
 		if(w < summn)
 			w = summn;
 		cw = w;
@@ -8765,6 +8778,8 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	sh := specheight(b, cbh);
 	if(sh >= 0)
 		sh = clamph(b, sh, cbh);
+	else if((tmh := spech(b, b.st.minheight, cbh)) > 0 && b != imposed && b != asauto)
+		sh = tmh;	# an auto height's min-height grows them too (min-height-applies-to-013)
 	if(sh >= 0 && b == imposed) {
 		# a flex container's size is the wrapper's, its captions
 		# with it (table-as-item-stretch-cross-size)

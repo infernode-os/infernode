@@ -32,6 +32,10 @@ mount -A /mnt/toolctl/view /n/agent
 ls /n/agent/usr/inferno > /tmp/usr.after
 cat /mnt/toolctl/ns > /tmp/ns.after
 cat /n/agent/usr/inferno/README > /tmp/readme
+# one read of more than 8K: its reply reaches the view's proc in two
+# pieces, and the second was read over the first (the read never
+# answered).  In the background, so that the test goes on if it does not.
+read 12000 < /n/agent/lib/veltro/system.txt > /tmp/bigread &
 # each in a shell of its own: a redirection refused ends the shell it is in
 sh -c 'rm /n/agent/usr/inferno/README' >[2] /tmp/rm.err
 # a remove clunks its fid even when it fails (remove(5)): if the view

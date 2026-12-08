@@ -3091,8 +3091,14 @@ takeremove(l: list of (int, string), tag: int): (list of (int, string), string)
 viewpipe(fd: ref Sys->FD, inq: chan of array of byte)
 {
 	buf := array[Styx->DEFMSIZE] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		inq <-= buf[0:n];
+	while((n := sys->read(fd, buf, len buf)) > 0) {
+		# a copy: the receiver has only a reference when the send
+		# returns, and the next read is into the same buffer.  A reply
+		# longer than the buffer (a read of more than 8K) is two reads.
+		b := array[n] of byte;
+		b[0:] = buf[0:n];
+		inq <-= b;
+	}
 	inq <-= nil;
 }
 

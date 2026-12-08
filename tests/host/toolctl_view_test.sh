@@ -58,6 +58,13 @@ else
 	fail "after the grant: $(f usr.after | tr '\n' ' ')"
 fi
 
+head -c 12000 "$ROOT/lib/veltro/system.txt" > "$ROOT/$T/want.bigread" 2>/dev/null || true
+if cmp -s "$ROOT/$T/bigread" "$ROOT/$T/want.bigread"; then
+	pass "one read of 12000 bytes through view is the file's first 12000"
+else
+	fail "a read of 12000 bytes through view gave $(wc -c < "$ROOT/$T/bigread" 2>/dev/null) bytes"
+fi
+
 ro=1
 for e in rm.err write.err create.err; do
 	f $e | grep -q 'read-only' || { ro=0; fail "$e: $(f $e)"; }

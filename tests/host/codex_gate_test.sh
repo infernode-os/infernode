@@ -537,6 +537,151 @@ echo "$out" | grep -q '"adapter_instructions_sha256"' || fail "health: adapter c
 echo "$out" | grep -q '"session_stateless": true' || fail "health: session statelessness not explicit ($out)"
 pass "health reports the pinned CLI profile"
 
+# 14. App-server mode (CODEX_GATE_APPSERVER=1) against a scripted app-server
+#     (tests/host/codex/fake_appserver.py): the caller's system prompt and
+#     tools on the thread, a continuation sent only its new text, an edited
+#     history a new thread, a tool call held across two requests and its
+#     result (and an error result) returned to the thread, the request's
+#     effort on the turn, cached tokens reported; a turn past its time, a
+#     caller that hangs up and a held turn nobody returns to interrupted; a
+#     failed turn an error; an app-server that dies started again.
+python3 - "$ROOT" <<'PY' || fail "app-server mode"
+import asyncio, importlib.util, json, os, sys, tempfile
+root = sys.argv[1]
+td = tempfile.mkdtemp()
+logf = os.path.join(td, "log")
+os.environ.update(CODEX_GATE_BIN=root + "/tests/host/codex/fake_appserver.py",
+                  CODEX_GATE_APPSERVER="1", CODEX_GATE_WORKDIR=td,
+                  FAKE_APPSERVER_LOG=logf)
+sys.path.insert(0, root + "/tools/codex-gate")
+spec = importlib.util.spec_from_file_location("codex_gate_as", root + "/tools/codex-gate/codex_gate.py")
+g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+import appserver
+
+def sent(method):
+    out = []
+    for line in open(logf):
+        m = json.loads(line)
+        if m.get("method") == method:
+            out.append(m.get("params") or {})
+    return out
+
+def U(t): return {"role": "user", "content": t}
+def A(t): return {"role": "assistant", "content": t}
+GEO = [{"type": "function", "function": {"name": "geo", "description": "where",
+        "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}}]
+
+async def main():
+    g._sem = asyncio.Semaphore(4)
+    c, calls, u = await g.appserver_turn("default", "SYS", [U("hi")], [], "low")
+    assert c == "ECHO: hi effort=low" and calls == [], c
+    assert u["prompt_tokens_details"]["cached_tokens"] == 80, u
+    st = sent("thread/start")
+    assert len(st) == 1 and st[0]["baseInstructions"] == "SYS" and "model" not in st[0], st
+    assert st[0]["ephemeral"] is True and st[0]["approvalPolicy"] == "never", st
+    assert sent("turn/start")[-1]["effort"] == "low"
+
+    c, _, _ = await g.appserver_turn("default", "SYS", [U("hi"), A(c), U("two")], [], "")
+    assert c == "ECHO: two effort=none", c
+    assert len(sent("thread/start")) == 1, "continuation started a thread"
+    print("ok: app-server: a continuation is sent only its new text, the effort per turn")
+
+    c, _, _ = await g.appserver_turn("default", "SYS", [U("hi!"), A("x"), U("three")], [], "")
+    assert len(sent("thread/start")) == 2, "edited history continued"
+    assert "three" in c and "hi!" in c, c
+    print("ok: app-server: an edited history starts a new thread")
+
+    h = [U('CALL geo {"q": "Rome"}')]
+    c, calls, _ = await g.appserver_turn("gpt-x", "SYS", h, GEO, "")
+    st = sent("thread/start")[-1]
+    assert st["model"] == "gpt-x" and st["dynamicTools"][0]["name"] == "geo", st
+    assert len(calls) == 1 and calls[0][:2] == ("geo", {"q": "Rome"}), calls
+    cid = calls[0][2]
+    assert sum(1 for x in g._appserver.convs.values() if x.busy and x.turn) == 1
+    tc = {"role": "assistant", "content": "", "tool_calls": [{"id": cid, "type": "function",
+          "function": {"name": "geo", "arguments": '{"q": "Rome"}'}}]}
+    h += [tc, {"role": "tool", "tool_call_id": cid, "content": "41.9N"}]
+    c, calls, _ = await g.appserver_turn("gpt-x", "SYS", h, GEO, "")
+    assert c == "RESULT: 41.9N success=True", c
+    h2 = [U('CALL geo {"q": "Nowhere"}')]
+    _, calls, _ = await g.appserver_turn("gpt-x", "SYS", h2, GEO, "")
+    cid = calls[0][2]
+    h2 += [dict(tc, tool_calls=[dict(tc["tool_calls"][0], id=cid)]),
+           {"role": "tool", "tool_call_id": cid, "content": "Error: no such place"}]
+    c, _, _ = await g.appserver_turn("gpt-x", "SYS", h2, GEO, "")
+    assert c == "RESULT: Error: no such place success=False", c
+    print("ok: app-server: a tool call held across requests, results and errors returned")
+
+    g.EXEC_TIMEOUT = 1.0
+    try:
+        await g.appserver_turn("default", "SYS", [U("HANG 1")], [], "")
+        raise AssertionError("hung turn returned")
+    except g.CodexError as e:
+        assert "exceeded" in str(e), e
+    await asyncio.sleep(0.3)
+    assert len(sent("turn/interrupt")) == 1, "timed-out turn not interrupted"
+    g.EXEC_TIMEOUT = 30.0
+    t = asyncio.create_task(g.appserver_turn("default", "SYS", [U("HANG 2")], [], ""))
+    await asyncio.sleep(0.3)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        pass
+    await asyncio.sleep(0.3)
+    assert len(sent("turn/interrupt")) == 2, "abandoned request's turn not interrupted"
+    print("ok: app-server: a turn past its time or whose caller hangs up is interrupted")
+
+    _, calls, _ = await g.appserver_turn("default", "SYS", [U('CALL geo {"q": "x"}')], GEO, "")
+    appserver.IDLE = 0.2
+    await asyncio.sleep(0.4)
+    await g.appserver_turn("default", "SYS", [U("after")], [], "")
+    appserver.IDLE = 900
+    await asyncio.sleep(0.3)
+    assert len(sent("turn/interrupt")) == 3, "held turn never returned to not interrupted"
+    replies = [json.loads(l) for l in open(logf)]
+    assert any(m.get("method") is None and (m.get("result") or {}).get("success") is False
+               and "cancelled" in json.dumps(m) for m in replies), "held call not refused"
+    print("ok: app-server: a held turn nobody returns to is interrupted, its call refused")
+
+    try:
+        await g.appserver_turn("default", "SYS", [U("FAIL")], [], "")
+        raise AssertionError("failed turn returned")
+    except g.CodexError as e:
+        assert "boom" in str(e), e
+    try:
+        await g.appserver_turn("default", "SYS", [U("DIE")], [], "")
+        raise AssertionError("dead app-server returned")
+    except g.CodexError as e:
+        assert "exited" in str(e), e
+    c, _, _ = await g.appserver_turn("default", "SYS", [U("again")], [], "")
+    assert c == "ECHO: again effort=none", c
+    assert len(sent("initialize")) == 2, "app-server not restarted"
+    print("ok: app-server: a failed turn is an error, a dead app-server is started again")
+
+asyncio.run(main())
+PY
+
+# 15. Reasoning effort: exec mode passes the request's (or CODEX_GATE_EFFORT)
+#     as model_reasoning_effort; claude-gate's "max" is Codex's xhigh.
+python3 - "$ROOT" <<'PY' || fail "effort mapping"
+import sys, importlib.util
+spec = importlib.util.spec_from_file_location(
+    "codex_gate", sys.argv[1] + "/tools/codex-gate/codex_gate.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+argv = m.build_argv("default", None, "/tmp/l", "P", "high")
+assert argv[argv.index("model_reasoning_effort=\"high\"") - 1] == "-c", argv
+assert not any("model_reasoning_effort" in a for a in m.build_argv("default", None, "/tmp/l", "P")), argv
+assert m.effort_for({"reasoning_effort": "max"}) == "xhigh"
+assert m.effort_for({"reasoning_effort": "MEDIUM"}) == "medium"
+assert m.effort_for({"reasoning_effort": "bogus"}) == m.DEFAULT_EFFORT == ""
+PY
+r="$(curl -sf "$BASE/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"default","reasoning_effort":"low","messages":[{"role":"user","content":"MOCK_EFFORT"}]}')"
+echo "$r" | grep -q '"content": "MOCK_EFFORT: low"' || fail "effort not taken from the request ($r)"
+r="$(curl -sf "$BASE/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"default","messages":[{"role":"user","content":"MOCK_EFFORT"}]}')"
+echo "$r" | grep -q '"content": "MOCK_EFFORT: cli"' || fail "an effort passed with none asked ($r)"
+pass "reasoning_effort mapped to Codex's effort, none by default"
+
 # Bind guard: no authentication of its own, so a non-loopback host is
 # refused at start unless CODEX_GATE_ALLOW_REMOTE=1, and then warned of.
 out="$(CODEX_GATE_MOCK=1 CODEX_GATE_HOST=0.0.0.0 CODEX_GATE_PORT=21498 timeout 10 python3 "$GATE" 2>&1 || true)"

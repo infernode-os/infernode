@@ -151,6 +151,26 @@ PROMPT_ARGV = os.environ.get("CODEX_GATE_PROMPT_ARGV", "") == "1"
 # Experimental: serve from one `codex app-server` with a thread per
 # conversation instead of a `codex exec` per request (appserver.py).
 APPSERVER = os.environ.get("CODEX_GATE_APPSERVER", "") == "1"
+
+# Reasoning effort.  llmsrv sends reasoning_effort when its thinking is on
+# (low, medium, high); Codex's own levels are minimal..xhigh, and claude-gate's
+# "max" is Codex's xhigh.  With none in the request, CODEX_GATE_EFFORT; empty
+# (the default) leaves the CLI's configured effort.
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+
+
+def norm_effort(value):
+    value = (value or "").strip().lower()
+    if value == "max":
+        value = "xhigh"
+    return value if value in EFFORTS else ""
+
+
+DEFAULT_EFFORT = norm_effort(os.environ.get("CODEX_GATE_EFFORT", ""))
+
+
+def effort_for(body):
+    return norm_effort(body.get("reasoning_effort")) or DEFAULT_EFFORT
 _appserver = None
 
 
@@ -732,7 +752,7 @@ def unknown_flag(stderr):
     return None
 
 
-def build_argv(model, schema_path, last_message_path, prompt):
+def build_argv(model, schema_path, last_message_path, prompt, effort=""):
     # profile_flags() carries the sandbox, the pinned feature disables and the
     # "read no configuration of your own" flags. Native CLI shell access is
     # among them because it competes with the virtual caller-tool protocol:
@@ -758,6 +778,8 @@ def build_argv(model, schema_path, last_message_path, prompt):
     # omitting -m lets the installed CLI choose its configured current model.
     if model and model != "default":
         argv += ["-m", model]
+    if effort:
+        argv += ["-c", "model_reasoning_effort=" + json.dumps(effort)]
     argv += shlex.split(os.environ.get("CODEX_GATE_EXEC_ARGS", ""))
     argv.append(prompt if PROMPT_ARGV else "-")
     return argv
@@ -807,7 +829,7 @@ def parse_events(stdout):
     return "\n".join(text_parts), usage, error
 
 
-async def run_codex(model, prompt, schema):
+async def run_codex(model, prompt, schema, effort=""):
     """One `codex exec`.  Returns (final_text, usage_tokens)."""
     tmpdir = tempfile.mkdtemp(prefix="codex-gate-")
     schema_path = os.path.join(tmpdir, "schema.json")
@@ -822,7 +844,7 @@ async def run_codex(model, prompt, schema):
     # them needs two retries.  Bounded by the number of droppable flags —
     # the loop only continues when an attempt actually dropped something.
     for _ in range(len(OPTIONAL_FLAGS) + 1):
-        argv = build_argv(model, schema_path, last_path, prompt)
+        argv = build_argv(model, schema_path, last_path, prompt, effort)
         log.debug("exec: %s", " ".join(argv))
         try:
             process_group = {"start_new_session": True} if os.name == "posix" else {}
@@ -963,7 +985,7 @@ async def communicate_with_deadlines(proc, input_data):
         await asyncio.gather(input_task, *readers, return_exceptions=True)
 
 
-async def codex_turn(model, system_prompt, prompt, tooldefs):
+async def codex_turn(model, system_prompt, prompt, tooldefs, effort=""):
     """(content, [(name, args)], usage_tokens)."""
     full = prompt
     instructions = system_prompt
@@ -975,7 +997,8 @@ async def codex_turn(model, system_prompt, prompt, tooldefs):
                 "\n</system_instructions>\n\n" + prompt)
 
     async with _sem:
-        text, usage = await run_codex(model, full, TOOL_SCHEMA if tooldefs else None)
+        text, usage = await run_codex(model, full, TOOL_SCHEMA if tooldefs else None,
+                                      effort)
 
     if tooldefs:
         content, calls = parse_tool_reply(text)
@@ -983,7 +1006,7 @@ async def codex_turn(model, system_prompt, prompt, tooldefs):
     return text, [], usage
 
 
-async def appserver_turn(model, system_prompt, history, tooldefs):
+async def appserver_turn(model, system_prompt, history, tooldefs, effort=""):
     """(content, [(name, args, call id)], usage) through app-server."""
     global _appserver
     import appserver
@@ -1000,14 +1023,15 @@ async def appserver_turn(model, system_prompt, history, tooldefs):
         try:
             return await appserver.gate_turn(
                 _appserver, model, system_prompt, history, trailing, tooldefs,
-                render_prompt, SANDBOX, WORKDIR)
+                render_prompt, SANDBOX, WORKDIR, effort, EXEC_TIMEOUT)
         except appserver.AppServerError as e:
             raise CodexError(str(e))
 
 
 # ── mock backend (CODEX_GATE_MOCK=1) ───────────────────────────────
 
-async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools):
+async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools,
+                    effort=""):
     """Deterministic stand-in mirroring claude-gate's mock, adapted to this
     gate's stateless shape: tool results arrive in the request, not on a
     held turn.  `MOCK_TOOL_CALL <name> <json>` triggers one tool call."""
@@ -1031,6 +1055,8 @@ async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools):
         except Exception:
             args = {}
         return "", [(name, args)], 3
+    if "MOCK_EFFORT" in prompt:
+        return "MOCK_EFFORT: %s" % (effort or "cli"), [], 5
     return "MOCK_REPLY: " + prompt[-200:], [], 5
 
 
@@ -1059,12 +1085,13 @@ async def chat_completions(request):
             {"error": {"message": "no user content in messages"}}, status=400)
 
     trailing = [m for m in history if m.get("role") == "tool"]
+    effort = effort_for(body)
     if MOCK:
-        turn = mock_turn(model, system_prompt, prompt, tooldefs, trailing)
+        turn = mock_turn(model, system_prompt, prompt, tooldefs, trailing, effort)
     elif APPSERVER:
-        turn = appserver_turn(model, system_prompt, history, tooldefs)
+        turn = appserver_turn(model, system_prompt, history, tooldefs, effort)
     else:
-        turn = codex_turn(model, system_prompt, prompt, tooldefs)
+        turn = codex_turn(model, system_prompt, prompt, tooldefs, effort)
 
     stream_response = None
     task = None
@@ -1145,16 +1172,21 @@ async def models(request):
 
 
 async def health(request):
+    convs = list(_appserver.convs.values()) if _appserver is not None else []
     body = {
         "status": "ok",
         "backend": "mock" if MOCK else "codex-cli",
-        # No live CLI session spans a tool round-trip here (see the module
-        # comment); the key stays for parity with claude-gate's /health.
-        "held_turns": 0,
-        # Protocol turns are stateless. CODEX_HOME is deliberately isolated,
+        # exec mode holds nothing between requests; app-server mode keeps a
+        # thread per conversation and holds a turn while its tool calls are
+        # out with the caller.
+        "held_turns": sum(1 for c in convs if c.turn is not None and c.busy),
+        "conversations": len(convs),
+        # exec turns are stateless. CODEX_HOME is deliberately isolated,
         # but the CLI may still write operational state there between turns.
-        "stateless": True,
-        "session_stateless": True,
+        "stateless": not APPSERVER or MOCK,
+        "session_stateless": not APPSERVER or MOCK,
+        "mode": "mock" if MOCK else ("app-server" if APPSERVER else "exec"),
+        "effort": DEFAULT_EFFORT or "cli",
         "turn_timeout_seconds": EXEC_TIMEOUT,
         "idle_timeout_seconds": IDLE_TIMEOUT,
     }

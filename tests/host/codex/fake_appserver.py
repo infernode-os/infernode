@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# fake_appserver.py — a scripted stand-in for `codex app-server`, for
+# tests/host/codex_gate_test.sh.  It speaks the JSON-RPC the gate uses
+# (initialize, thread/start, turn/start, turn/interrupt, thread/unsubscribe;
+# item/tool/call back to the client) and logs every message it receives,
+# one JSON object a line, to $FAKE_APPSERVER_LOG.
+#
+# A turn's input text decides what it does:
+#   CALL <tool> <json>   ask the client to run the tool, then answer
+#                        "RESULT: <text> success=<bool>" with its result
+#   HANG                 nothing until turn/interrupt
+#   FAIL                 the turn fails with "boom"
+#   DIE                  the process exits
+#   anything else        "ECHO: <text> effort=<effort or none>"
+# Each model response reports 100 input tokens, 80 of them cached.
+
+import json
+import os
+import sys
+
+LOG = os.environ.get("FAKE_APPSERVER_LOG")
+threads = 0
+turns = 0
+waiting = {}        # our request id -> (thread, turn id)
+next_id = 1000
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def log(obj):
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(json.dumps(obj) + "\n")
+
+
+def usage(thread, turn):
+    send({"method": "thread/tokenUsage/updated", "params": {
+        "threadId": thread, "turnId": turn, "tokenUsage": {
+            "last": {"inputTokens": 100, "cachedInputTokens": 80,
+                     "outputTokens": 5, "reasoningOutputTokens": 1}}}})
+
+
+def complete(thread, turn, text=None, status="completed", error=None):
+    if text is not None:
+        send({"method": "item/completed", "params": {
+            "threadId": thread, "turnId": turn,
+            "item": {"type": "agentMessage", "id": "m" + turn, "text": text}}})
+        usage(thread, turn)
+    t = {"id": turn, "items": [], "status": status}
+    if error:
+        t["error"] = {"message": error}
+    send({"method": "turn/completed", "params": {"threadId": thread, "turn": t}})
+
+
+def turn_start(p):
+    global turns, next_id
+    turns += 1
+    thread = p["threadId"]
+    turn = "turn-%d" % turns
+    text = "".join(i.get("text", "") for i in p.get("input") or [])
+    effort = p.get("effort") or "none"
+    yield {"turn": {"id": turn, "items": [], "status": "inProgress"}}
+    if text.startswith("DIE"):
+        sys.exit(3)
+    if "HANG" in text:
+        return
+    if "FAIL" in text:
+        complete(thread, turn, status="failed", error="boom")
+        return
+    if "CALL " in text:
+        name, args = text.split("CALL ", 1)[1].split(" ", 1)
+        next_id += 1
+        waiting[next_id] = (thread, turn)
+        send({"id": next_id, "method": "item/tool/call", "params": {
+            "threadId": thread, "turnId": turn, "callId": "call_%d" % next_id,
+            "tool": name, "arguments": json.loads(args)}})
+        usage(thread, turn)
+        return
+    complete(thread, turn, "ECHO: %s effort=%s" % (text, effort))
+
+
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    log(msg)
+    method = msg.get("method")
+    if method is None:
+        hit = waiting.pop(msg.get("id"), None)
+        if hit is not None:
+            r = msg.get("result") or {}
+            text = "".join(i.get("text", "") for i in r.get("contentItems") or [])
+            complete(hit[0], hit[1], "RESULT: %s success=%s" % (text, r.get("success")))
+        continue
+    if "id" not in msg:
+        continue
+    p = msg.get("params") or {}
+    if method == "initialize":
+        send({"id": msg["id"], "result": {"userAgent": "fake"}})
+    elif method == "thread/start":
+        threads += 1
+        send({"id": msg["id"], "result": {"thread": {"id": "thread-%d" % threads}}})
+    elif method == "turn/start":
+        g = turn_start(p)
+        send({"id": msg["id"], "result": next(g)})
+        for _ in g:
+            pass
+    elif method == "turn/interrupt":
+        send({"id": msg["id"], "result": {}})
+        complete(p["threadId"], p["turnId"], status="interrupted")
+    else:
+        send({"id": msg["id"], "result": {}})

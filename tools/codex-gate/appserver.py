@@ -100,6 +100,7 @@ class Turn:
         self.text = ""
         self.usage = Usage()
         self.flusher = None
+        self.id = None
 
     def take(self):
         u, self.usage = self.usage, Usage()
@@ -288,13 +289,47 @@ class AppServer:
         return conv
 
     def make_room(self):
+        now = time.monotonic()
+        # A turn whose tool calls went out and never came back: the caller
+        # has gone (killed, cancelled, compacted its history).
+        for c in list(self.convs.values()):
+            if c.busy and c.turn is not None and now - c.last_used > IDLE:
+                log.info("thread %s: held turn abandoned", c.thread)
+                self.drop(c)
         idle = sorted((c for c in self.convs.values() if not c.busy),
                       key=lambda c: c.last_used)
-        now = time.monotonic()
         for c in idle:
             if len(self.convs) >= MAXCONVS or now - c.last_used > IDLE:
-                self.convs.pop(c.thread, None)
-                asyncio.create_task(self.unsubscribe(c.thread))
+                self.drop(c)
+
+    def drop(self, conv):
+        """Forget a conversation: refuse its outstanding tool calls,
+        interrupt its turn if one is running, unsubscribe its thread."""
+        if self.convs.pop(conv.thread, None) is None:
+            return
+        for cid, (c, rid) in list(self.calls.items()):
+            if c is conv:
+                del self.calls[cid]
+                self.send({"id": rid, "result": {
+                    "success": False,
+                    "contentItems": [{"type": "inputText",
+                                      "text": "cancelled by codex-gate"}]}})
+        turn, conv.turn = conv.turn, None
+        if turn is not None and turn.flusher is not None:
+            turn.flusher.cancel()
+        asyncio.create_task(self.close_thread(
+            conv.thread, turn.id if turn is not None and conv.busy else None))
+
+    async def close_thread(self, thread, turn_id):
+        if self.proc is None or self.proc.returncode is not None:
+            return
+        if turn_id:
+            try:
+                await self.request("turn/interrupt",
+                                   {"threadId": thread, "turnId": turn_id})
+            except Exception:                       # noqa: BLE001
+                pass
+        await self.unsubscribe(thread)
 
     async def unsubscribe(self, thread):
         try:
@@ -327,11 +362,15 @@ class AppServer:
         self.convs[tid] = conv
         return conv
 
-    async def start_turn(self, conv, text):
+    async def start_turn(self, conv, text, effort=""):
         conv.turn = Turn(conv)
         conv.busy = True
-        await self.request("turn/start", {
-            "threadId": conv.thread, "input": [{"type": "text", "text": text}]})
+        params = {"threadId": conv.thread,
+                  "input": [{"type": "text", "text": text}]}
+        if effort:
+            params["effort"] = effort
+        r = await self.request("turn/start", params)
+        conv.turn.id = (r.get("turn") or {}).get("id")
         return conv.turn
 
 
@@ -342,11 +381,27 @@ def settle(conv, event, answered):
         conv.busy = False
         conv.turn = None
     elif event[0] == "error":
-        conv.server.convs.pop(conv.thread, None)
+        conv.busy = False
+        conv.server.drop(conv)
+
+
+async def next_event(conv, timeout):
+    """The turn's next event, within timeout seconds.  A caller that hangs
+    up, or a turn that runs past its time, ends the turn: an abandoned
+    thread would otherwise keep the model working for nobody."""
+    turn = conv.turn
+    try:
+        return await asyncio.wait_for(turn.events.get(), timeout)
+    except asyncio.TimeoutError:
+        conv.server.drop(conv)
+        raise AppServerError("turn exceeded %gs" % timeout)
+    except asyncio.CancelledError:
+        conv.server.drop(conv)
+        raise
 
 
 async def gate_turn(server, model, system_prompt, history, trailing,
-                    tooldefs, render, sandbox, cwd):
+                    tooldefs, render, sandbox, cwd, effort="", timeout=900.0):
     """(content, [(name, args, id)], usage) for one HTTP request."""
     await server.ensure()
     answered = [msghash(m) for m in history + trailing]
@@ -358,7 +413,8 @@ async def gate_turn(server, model, system_prompt, history, trailing,
             ok = not (content.startswith("Error:") or content.startswith("error:"))
             conv = server.answer(tm.get("tool_call_id", ""), content, ok) or conv
         if conv is not None and conv.turn is not None:
-            event = await conv.turn.events.get()
+            conv.last_used = time.monotonic()
+            event = await next_event(conv, timeout)
             return finish(conv, event, answered)
         log.warning("tool results with no held call: replayed in a new thread")
         history = history + trailing
@@ -381,8 +437,13 @@ async def gate_turn(server, model, system_prompt, history, trailing,
         conv = await server.start_thread(sig, model, system_prompt, tooldefs,
                                          sandbox, cwd)
         log.debug("thread %s started (%d messages replayed)", conv.thread, len(history))
-    turn = await server.start_turn(conv, text)
-    event = await turn.events.get()
+    try:
+        await server.start_turn(conv, text, effort)
+    except AppServerError:
+        conv.busy = False
+        server.drop(conv)
+        raise
+    event = await next_event(conv, timeout)
     return finish(conv, event, answered)
 
 

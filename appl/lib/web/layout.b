@@ -2568,6 +2568,10 @@ isbfc(b: ref Box): int
 	# kept its button's margin (Charon let it through, 8px short)
 	if(st.contain & (Style->CTlayout | Style->CTpaint) || st.cqtype != 0)
 		return 1;
+	# a -webkit-box, and a line-clamp container, holds its content's
+	# margins (Overflow 4 §4.1; line-clamp-auto-027)
+	if(st.wbox & Style->WBbox || st.clamp != 0 && st.wbox & Style->WBclamp)
+		return 1;
 	case st.display {
 	Style->Dflowroot or Style->Dtablecell or Style->Dtablecaption or Style->Dinlineblock =>
 		return 1;
@@ -3161,8 +3165,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		contenth = cury;
 		ef = cfrac;
 	}
-	if(bfc) {
-		# a formatting context's height takes in its floats
+	if(bfc && clampof(b) == 0) {
+		# a formatting context's height takes in its floats, but
+		# not a line-clamp container's (line-clamp-with-floats-015, -016)
 		fb := floatbottom(fc) - b.bt - b.pt;
 		if(fb > contenth) {
 			contenth = fb;
@@ -3179,7 +3184,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	}
 	if(ncl > 0 && len b.lines == 0 && clampcount(b) > ncl) {
 		# line-clamp over the lines of the blocks within it, in order
-		(nil, cy) := clampkids(b, ncl, b.st.wbox & Style->WBclamp);
+		(nil, cy) := clampkids(b, ncl);
 		if(cy >= 0)
 			contenth = cy - b.bt - b.pt;
 	}
@@ -11305,8 +11310,9 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	balancecount = array[Maxgroups] of {* => 0};
 	balancegroup = 0;
 	inlinestart = s0;
+	clampcut = 0;
 	h0 := layinline1(l, b, cw, ch, fc, ox, oy);
-	if((ncl := clampof(b)) > 0 && len b.lines > ncl) {
+	if(clampcut) {
 		# not balanced when clamped: the lines kept are as they fall,
 		# the last ending in its ellipsis (text-wrap-balance-005)
 		balancing = 0;
@@ -11620,19 +11626,20 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 				ellipsize(b, a[i], b.bl + b.pl + cw, 0);
 		if(clamped) {
 			# line-clamp: the content ends with the nth line, which
-			# ends with an ellipsis (Overflow 4 §4); -webkit-line-clamp
-			# leaves the lines after it to overflow, the property
-			# discards them
+			# ends with an ellipsis, and the lines after it are
+			# discarded (Overflow 4 §4), -webkit-line-clamp's too
+			# (webkit-line-clamp-040)
 			ellipsize(b, a[n-1], b.bl + b.pl + cw, 1);
-			if(b.st.wbox & Style->WBclamp) {
-				b.lines = a[0:n];
-				clampfloats(b, a[n-1].y + a[n-1].h);
-			}
+			b.lines = a[0:n];
+			clampcut = 1;
+			clampfloats(b, a[n-1].y + a[n-1].h);
 			return a[n-1].y + a[n-1].h - b.bt - b.pt;
 		}
 	}
 	return f.y - b.bt - b.pt;
 }
+
+clampcut := 0;	# line-clamp has just cut a block's lines
 
 # line-clamp: auto's box and the content height its lines have,
 # set while its lines are laid out
@@ -11665,6 +11672,9 @@ autoclampavail(b: ref Box, sh, cbh: int): int
 	}
 	if(h < 0)
 		return -1;
+	mn := spech(b, b.st.minheight, cbh);
+	if(mn > h)
+		h = mn;	# a min-height over the max-height wins (line-clamp-auto-014)
 	h -= vextra(b);
 	if(h < 0)
 		h = 0;
@@ -11807,10 +11817,10 @@ clampfit(b: ref Box, lim, close: int): int
 
 # the nth line of b's formatting context ended with an ellipsis, and
 # where b's content ends with it, from b's top; -1 if there are fewer,
-# with how many are still to come.  The property (not the -webkit- one)
-# discards what follows: the lines after it, and each box it is in
-# ends there, its padding and border closing it (line-clamp-012)
-clampkids(b: ref Box, n: int, discard: int): (int, int)
+# with how many are still to come.  What follows is discarded: the
+# lines after it, and each box it is in ends there, its padding and
+# border closing it (line-clamp-012)
+clampkids(b: ref Box, n: int): (int, int)
 {
 	for(i := 0; i < len b.kids; i++) {
 		c := b.kids[i];
@@ -11824,21 +11834,17 @@ clampkids(b: ref Box, n: int, discard: int): (int, int)
 			}
 			ln := c.lines[n-1];
 			ellipsize(c, ln, c.w - c.br - c.pr, 1);
-			if(discard)
-				c.lines = c.lines[0:n];
+			c.lines = c.lines[0:n];
 			y = ln.y + ln.h;
 		} else
-			(n, y) = clampkids(c, n, discard);
+			(n, y) = clampkids(c, n);
 		if(y >= 0) {
-			if(discard) {
-				c.h = y + c.pb + c.bb;
-				# what follows in flow is not shown (line-clamp-with-abspos-004)
-				for(j := i+1; j < len b.kids; j++)
-					if(!isabs(b.kids[j]))
-						clamphide(b.kids[j]);
-				return (0, c.y + c.h + c.mb);
-			}
-			return (0, c.y + y);
+			c.h = y + c.pb + c.bb;
+			# what follows in flow is not shown (line-clamp-with-abspos-004)
+			for(j := i+1; j < len b.kids; j++)
+				if(!isabs(b.kids[j]))
+					clamphide(b.kids[j]);
+			return (0, c.y + c.h + c.mb);
 		}
 	}
 	return (n, -1);
@@ -11939,13 +11945,24 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	}
 	if(force && cutany)
 		(kept, end, lastf) = wrapback(kept, b.bl + b.pl);
+	# after the end edges of the inline boxes the text ends (its
+	# padding, border and margin), as the next content would be
+	# (block-ellipsis-005)
+	shift := 0;
+	for(kl := kept; kl != nil && lastf != nil; kl = tl kl) {
+		f := hd kl;
+		if(f.kind == Fspan && f.last && inbox(lastf.box, f.box) && (d := f.x + f.w - end) > shift &&
+		   d <= f.box.pr + f.box.br + f.box.mr && f.x + f.w <= lim)
+			shift = d;
+	}
+	end += shift;
 	base := ln.base;
 	ef := ref Frag(Ftext, end, ir(real base - fc.ascent), ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
 	if(lastf != nil) {
 		# its glyphs go on from the text before it unrounded, as they
 		# would in the same run
 		ef.wfx = lastf.wfx;
-		ef.fx = real (lastf.x - end) + lastf.fx + lastf.fw;
+		ef.fx = real (lastf.x + shift - end) + lastf.fx + lastf.fw;
 	}
 	kept = ef :: kept;
 	a := array[len kept] of ref Frag;

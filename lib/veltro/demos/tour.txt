@@ -170,7 +170,7 @@ SECTION 6: Your Namespace — Security and Control
     - No access control lists, no permission bits to get wrong
     - If a path is not in your namespace, it does not exist
     - Capabilities flow from you to me, never the reverse
-    - Subagents I spawn get even less — only what I explicitly grant
+    - Agents I make get even less — only what I explicitly grant
 
     You are always in control of what I can see and do.
   - in chat: everything on the right is what I can access — you control it
@@ -272,7 +272,7 @@ SECTION 11: More Capabilities
     |------|---------|
     | `todo` | Task tracking — I plan before I act |
     | `plan` | Multi-step planning with approval gates |
-    | `spawn` | Create isolated subagents for parallel work |
+    | `agent` | Make agents to work in parallel, and talk to them |
     | `webfetch` | Fetch web pages as clean readable text |
     | `websearch` | Search the web for current information |
     | `git` | Version control operations |

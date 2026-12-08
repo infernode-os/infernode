@@ -55,13 +55,13 @@ SRCFILE: con "/tests/tool_schema_test.b";
 # tools9p when launched with these names). Kept in alphabetical order
 # so failures are easy to localise.
 TOOLS := array[] of {
-	"browse",   "charon",  "diff",     "edit",     "editor",
+	"agent",    "browse",  "charon",   "diff",     "edit",     "editor",
 	"exec",     "find",    "fractal",  "gap",      "git",
 	"grep",     "hear",     "http",     "json",
 	"keyring",  "launch",  "limbo",    "list",     "man",
 	"memory",   "mount",   "payfetch", "plan",     "present",
 	"read",     "say",     "search",   "shell",
-	"spawn",    "task",    "todo",     "vision",   "wallet",
+	"task",     "todo",    "vision",   "wallet",
 	"webfetch", "websearch","wiki",    "write",    "xenith",
 };
 

@@ -240,8 +240,9 @@ spawns) dropped in **without reworking the spine**, exactly as designed:
 
 1. **Same chain, same files, same record format.** Agent events are just more `source=veltro`
    records: `agentstart`/`nscaps`/`sysprompt`/`task`/`plan`, per-step `prompt`/`llm`/
-   `toolcall`/`toolres`, `spawn`/`subcaps` plus the child-side `substart`/`subtask`/`subllm`/
-   `subtool`/`subtoolres`/`subdone`, `nsrestrict`, `agentdone`.
+   `toolcall`/`toolres`, `nsrestrict`, `agentdone`. An agent made by an agent
+   (docs/AGENT-TREE.md) is a harness of its own and writes the same records, each headed
+   `child=agent.<tree>.<id>`; the `spawn`/`subcaps`/`sub*` records went with the spawn tool.
 2. **Bulk content by reference.** A payload is stored in a local `ventisrv(8)` (salvaged from
    mjl's public-domain GSoC 2007 ventivac work — the server the in-tree vac stack always
    referenced) as a vac hash tree, and the record carries
@@ -256,8 +257,7 @@ spawns) dropped in **without reworking the spine**, exactly as designed:
    **The SHA-256 pin is deliberate:** venti scores are SHA-1, which is collision-broken, so
    the score is treated as a *locator* only; the record's SHA-256 — sealed under the chain —
    is what pins the payload. A chosen-prefix SHA-1 collision buys an attacker nothing.
-3. **Same namespace property.** Agents get write-only `log` bound (`spawn` auto-grants
-   `/mnt/audit/log`; `auditcontrolpath` keeps `chain`/`ctl`/the root ungrantable) → they
+3. **Same namespace property.** Agents get write-only `log` bound (`auditcontrolpath` keeps `chain`/`ctl`/the root ungrantable) → they
    record their own trajectory but can't read or rewrite it. Children carry a pre-dialed
    store connection across `pctl(NEWNS)` and complete the venti handshake inside the
    restricted namespace.
@@ -315,7 +315,7 @@ pre-existing SC-13 gap (`FIPS-140-3-readiness.md`), not introduced here.
 - `module/auditprov.m` + `appl/lib/auditprov.b` — store + seal (`content=<score>
   sha256=<hex> size=<n>`); `man/2/auditprov`.
 - `appl/cmd/auditget.b` — auditor-side fetch + SHA-256 verify; `man/1/auditget`.
-- Emitters wired in `appl/veltro/{veltro,subagent}.b` and `appl/veltro/tools/spawn.b`;
+- Emitters wired in `appl/veltro/veltrosrv.b` (every agent's harness);
   `nsconstruct.b`'s previously-uncalled `emitauditlog` now driven by `restrictns` and
   sealed into the chain (`nsrestrict`). Namespace construction pre-opens only the
   write-only append FD before `/mnt` is restricted and closes it before tool code

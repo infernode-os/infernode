@@ -901,7 +901,6 @@ dis/tests/devip_conv_test.dis
 dis/tests/devsrv_devprog_edge_test.dis
 dis/tests/dial_edge_test.dis
 dis/tests/nsunion_race_test.dis
-dis/tests/spawn_budget_test.dis
 dis/tests/sheetview_test.dis
 dis/tests/pqauth_test.dis
 dis/tests/pqc_fuzz_test.dis
@@ -937,7 +936,6 @@ dis/tests/sms_msgsrc_test.dis
 dis/tests/sms_tool_test.dis
 dis/tests/softkbd_test.dis
 dis/tests/sort_test.dis
-dis/tests/spawn_helpers_test.dis
 dis/tests/spawn_test.dis
 dis/tests/libsec_kat_test.dis
 dis/tests/ssl_transport_test.dis
@@ -1054,7 +1052,6 @@ dis/veltro/sources/email.dis
 dis/veltro/sources/mockmail.dis
 dis/veltro/sources/sms.dis
 dis/veltro/speech9p.dis
-dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
 dis/veltro/tools/agent.dis
 dis/veltro/tools/browse.dis
@@ -1090,7 +1087,6 @@ dis/veltro/tools/say.dis
 dis/veltro/tools/search.dis
 dis/veltro/tools/shell.dis
 dis/veltro/tools/sms.dis
-dis/veltro/tools/spawn.dis
 dis/veltro/tools/task.dis
 dis/veltro/tools/todo.dis
 dis/veltro/tools/vision.dis
@@ -1261,9 +1257,7 @@ dis/tests/print_edge_test.dis
 dis/tests/print_heapfull.dis
 dis/tests/rfc3339_test.dis
 dis/tests/slice_end_test.dis
-dis/tests/spawn_exec_test.dis
 dis/tests/syscall_edge_test.dis
-dis/tests/spawn_schedule_test.dis
 dis/tests/string_edge_test.dis
 dis/tests/tk_edge_test.dis
 dis/tests/tk_nomem.dis
@@ -1286,8 +1280,6 @@ dis/tests/newns_root_test.dis
 dis/tests/ninepsrc_watch_test.dis
 dis/tests/spawnfake.dis
 dis/tests/speech9p_say_test.dis
-dis/tests/subagent_edge_test.dis
-dis/tests/subagent_tool.dis
 dis/tests/taskboard9p_test.dis
 dis/tests/tls_closeread_test.dis
 dis/tests/tool9call.dis

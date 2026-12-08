@@ -13,7 +13,6 @@ MAIN=\
     tools9p.dis\
     nsconstruct.dis\
     cowfs.dis\
-    subagent.dis\
     mc9p.dis\
     speech9p.dis\
     msg9p.dis\
@@ -37,7 +36,6 @@ TOOLS=\
     tools/edit.dis\
     tools/exec.dis\
 	tools/launch.dis\
-    tools/spawn.dis\
     tools/xenith.dis\
     tools/editor.dis\
     tools/shell.dis\
@@ -91,9 +89,6 @@ nsconstruct.dis: nsconstruct.b $MODDIR/nsconstruct.m $MODDIR/audit.m $MODDIR/cow
 
 cowfs.dis: cowfs.b $MODDIR/cowfs.m $MODDIR/draw.m $MODDIR/readdir.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw cowfs.b
-
-subagent.dis: subagent.b subagent.m tool.m $MODDIR/agentlib.m $MODDIR/auditprov.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
-	limbo $LIMBOFLAGS -gw subagent.b
 
 veltrosrv.dis: veltrosrv.b veltrosrv.m $MODDIR/agentlib.m $MODDIR/arg.m $MODDIR/audit.m $MODDIR/auditprov.m $MODDIR/draw.m $MODDIR/nsconstruct.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw veltrosrv.b
@@ -149,9 +144,6 @@ tools/exec.dis: tools/exec.b tool.m $MODDIR/draw.m $MODDIR/sh.m $MODDIR/sys.m
 
 tools/launch.dis: tools/launch.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/publicnet.m
 	limbo $LIMBOFLAGS -gw -o tools/launch.dis tools/launch.b
-
-tools/spawn.dis: tools/spawn.b tool.m $MODDIR/nsconstruct.m subagent.m $MODDIR/agentlib.m $MODDIR/auditprov.m $MODDIR/bufio.m $MODDIR/daytime.m $MODDIR/draw.m $MODDIR/json.m $MODDIR/rfc3339.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/audit.m
-	limbo $LIMBOFLAGS -gw -o tools/spawn.dis tools/spawn.b
 
 tools/xenith.dis: tools/xenith.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/xenith.dis tools/xenith.b

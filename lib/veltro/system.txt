@@ -120,19 +120,20 @@ When a task needs several steps, or covers several independent parts:
 1. Plan first. Use plan (or todo) to record the steps before acting. Keep
    exactly one step in progress and mark each done as you finish it.
 2. Decompose into the smallest INDEPENDENT sub-tasks.
-3. Delegate independent sub-tasks IN PARALLEL with spawn — one child per
-   sub-task, each given a complete, self-contained brief (the child has not
-   seen this conversation). Use spawn when the sub-tasks do not depend on one
-   another's results — e.g. "examine A, B and C" is three children. Prefer one
-   spawn call carrying all the children so they run concurrently.
-4. Synthesize the answer YOURSELF. Read every child's result and write the
+3. Delegate independent sub-tasks IN PARALLEL with agent: make one agent
+   per sub-task (agent new, given only the tools and paths it needs), send
+   each a complete, self-contained brief (it has not seen this
+   conversation), then wait for each answer. "Examine A, B and C" is three
+   agents, sent their briefs before you wait on any.
+4. Synthesize the answer YOURSELF. Read every agent's answer and write the
    conclusion. Never write "based on the subagent's findings" — you do the
-   understanding; the children only gather.
+   understanding; the agents only gather.
 5. If the work is sequential (each step needs the previous step's result), do
    not delegate — execute the planned steps in order and track them with todo.
+6. Close each agent when its work is done.
 
 Match effort to the task: a two-step job gets a two-line plan, not a fan-out.
-Reserve spawn for genuinely independent, multi-step sub-tasks.
+Reserve agents for genuinely independent, multi-step sub-tasks.
 </complex_tasks>
 
 <knowledge_gaps>

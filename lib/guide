@@ -168,16 +168,16 @@ Veltro (AI Agent)
 
 # Interactive chat (opens in Xenith window or terminal)
 # tools9p MUST be started first -- it controls which tools the agent has
-/dis/veltro/tools9p read list find search spawn edit write xenith say; /dis/veltro/repl
+/dis/veltro/tools9p read list find search agent edit write xenith say; /dis/veltro/repl
 
 # Single-shot task (use ; so tools9p mounts /tool before veltro starts)
 /dis/veltro/tools9p read list; /dis/veltro/veltro 'list the files in /appl/cmd'
 
 # Verbose mode (shows LLM steps, namespace info)
-/dis/veltro/tools9p read list find search spawn edit write xenith say; /dis/veltro/repl -v
+/dis/veltro/tools9p read list find search agent edit write xenith say; /dis/veltro/repl -v
 
 # All tools including exec, speech, GUI, and more
-/dis/veltro/tools9p read list find search write edit exec spawn xenith say hear ask diff json http git memory todo websearch grep mail launch present fractal editor shell gap vision; /dis/veltro/repl -v
+/dis/veltro/tools9p read list find search write edit exec agent xenith say hear ask diff json http git memory todo websearch grep mail launch present fractal editor shell gap vision; /dis/veltro/repl -v
 
 # Security: tools9p chooses what's available.
 # Capability flows from caller to callee, never the reverse.
@@ -187,7 +187,7 @@ Veltro (AI Agent)
 #   - Only /dis/lib and /dis/veltro visible
 #   - Only /lib/veltro visible
 
-# Agent types (for subagents via spawn tool)
+# Agent roles (personas)
 /lib/veltro/agents/default.txt
 /lib/veltro/agents/plan.txt
 /lib/veltro/agents/task.txt
@@ -201,9 +201,10 @@ Veltro (AI Agent)
 /lib/veltro/welcome.md
 /lib/veltro/demos/tour.txt
 
-# Spawn a subagent from within a session:
-#   spawn tools=read,list -- list the contents of /tmp
-#   spawn tools=read,find agenttype=explore -- find error handlers
+# Make an agent from within a session, and talk to it:
+#   agent new tools=read,list
+#   agent ask 1 list the contents of /tmp
+#   agent close 1
 
 Veltro Tools
 ------------
@@ -219,7 +220,7 @@ diff file1 file2      show differences
 
 # Execution and agents
 exec command          run shell command (requires shellcmds grant)
-spawn options -- task create isolated subagent
+agent new|ask|send|wait|close   make agents and talk to them
 
 # Xenith integration
 xenith list           list open windows

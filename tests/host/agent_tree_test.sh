@@ -77,6 +77,7 @@ fn procs { echo procs \`{ps | grep -i 'veltrosrv|tools9p' | wc -l} }
 echo '@@ files'
 procs
 ls /mnt/toolctl/agents
+ls /mnt/toolctl/tree
 cat /mnt/toolctl/agents/limits
 
 echo '@@ ask'
@@ -130,11 +131,29 @@ newagent
 echo raised \`{nagents}
 newagent
 echo tree \`{nagents}
+echo close 2 > /mnt/toolctl/agents/ctl
+sleep 1
+newagent
+newagent
+echo freed \`{nagents}
+newagent
 echo limit agents 16 > /mnt/toolctl/ctl
 sh -c 'echo limit bogus 3 > /mnt/toolctl/ctl'
 sh -c 'echo limit agents many > /mnt/toolctl/ctl'
 sh -c 'echo limit agents -1 > /mnt/toolctl/ctl'
 cat /mnt/toolctl/agents/limits
+
+echo '@@ type'
+sh -c 'echo ''tools=read type=nonesuch'' > /mnt/toolctl/agents/new'
+sh -c 'echo ''tools=read type=../system'' > /mnt/toolctl/agents/new'
+echo 'tools=read type=explore' > /mnt/toolctl/agents/new
+ty=\`{grep ' ready ' /mnt/toolctl/agents/ctl | sed 1q | spec}
+tid=\`{grep ' ready ' /mnt/toolctl/agents/ctl | sed 1q | sed 's/ .*//'}
+mount -A \$ty/ctl /n/o1
+ts=\`{cat /n/o1/new}
+cat /n/o1/\$ts/ctl
+unmount /n/o1
+echo close \$tid > /mnt/toolctl/agents/ctl
 
 echo '@@ parallel'
 newagent &
@@ -142,7 +161,7 @@ newagent &
 newagent &
 newagent &
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 {
-	if {! ~ \`{nready} 7} {sleep 1}
+	if {! ~ \`{nready} 8} {sleep 1}
 }
 cat /mnt/toolctl/agents/ctl
 
@@ -217,6 +236,7 @@ grep -q '^DRIVER_DONE$' "$LOG" || { echo "FAIL: driver did not finish"; tail -40
 for f in new ctl limits; do
 	expect "the control plane has agents/$f" files "/agents/$f\$"
 done
+expect "and the tree file" files '^/mnt/toolctl/tree$'
 expect "the limits are read from lib/veltro/limits" files '^agents 16$'
 expect "both of them" files '^children 4$'
 
@@ -238,6 +258,7 @@ expectnot "and nothing is made for it" greedy 'agent [0-9]* made'
 
 expect "another call's /tool is listed" probe 'tool list: done'
 expectnot "without agents" probe 'tool list: done.*agents'
+expectnot "or the tree file" probe 'tool list: done.*tree'
 expect "and agents/ctl cannot be read from it" probe 'tool read: done.*\(not exist\|does not\|not found\|cannot\)'
 
 expect "a middle agent is made with the agent tool" note '^2 ready'
@@ -255,19 +276,25 @@ expect "the children limit holds" limits 'limit reached: [0-9]* children of this
 expect "raised, it allows one more" limits '^raised 3$'
 expect "the agents limit holds across the tree, a grandchild counted" limits 'limit reached: 4 agents alive in this tree (limit agents 4)'
 expect "and nothing was made past it" limits '^tree 3$'
+expect "closing an agent gives back it and the agent it made" limits '^freed 4$'
+expect "and the limit holds again" limits 'limit reached: 4 agents alive in this tree'
 expect "an unknown limit is refused" limits 'usage: limit agents|children'
 expect "a word is no number" limits 'limit: not a number: many'
 expect "nor a negative one" limits 'limit: not a number: -1'
 
 n=$(section parallel | grep -c ' ready #s' || true)
-if [ "$n" -eq 7 ]; then echo "PASS: four made at once are four"; else echo "FAIL: four made at once are four ($n of 7 listed)"; FAILED=$((FAILED + 1)); fi
+if [ "$n" -eq 8 ]; then echo "PASS: four made at once are four"; else echo "FAIL: four made at once are four ($n of 8 listed)"; FAILED=$((FAILED + 1)); fi
 expectnot "none failed" parallel 'agent not made'
+
+expect "an agent type that is none is refused" type 'no such agent type: nonesuch'
+expect "and one that is a path" type 'no such agent type: \.\./system'
+expect "an agent made with type= has that persona" type 'persona=explore'
 
 expect "every agent closed, none is left" close '^left 0$'
 expect "nor any post" close '^posts 0$'
 expect "an id closed is not known" close 'no agent 1 of this agent'
 expectnot "and is not used again" close '^1 ready'
-expect "a new agent takes a new id" close '^9 ready'
+expect "a new agent takes a new id" close '^12 ready'
 
 # no tool server or harness left: the count after closing is the one
 # before any agent was made

@@ -9,7 +9,7 @@ Veltro uses Inferno OS namespace isolation to create secure environments for AI 
 This document distinguishes:
 
 - **Harness** — the namespace-restriction machinery itself: `nsconstruct`,
-  `tools9p`, and the `veltrosrv`/`spawn` entry points. The harness defines
+  `tools9p`, and the `veltrosrv` entry point. The harness defines
   what an agent *can* do and is trusted code.
 - **Coordinator** — the process that owns the model loop and chooses which
   tool request to send. There is one: `veltrosrv`, which restricts its own
@@ -19,11 +19,12 @@ This document distinguishes:
   is data and never executes in the coordinator.
 - **Agent** — a logical model session plus its capability set. Do not assume
   one agent means one confined process: the enforcement point is either its
-  restricted coordinator (`veltrosrv`), its per-call `tools9p` worker, or
-  its spawned child.
-- **Subagent** — an agent created by another agent via the `spawn` tool.
-  Subagents inherit an already-restricted namespace and can only narrow it
-  further (capability attenuation).
+  restricted coordinator (`veltrosrv`) or its per-call `tools9p` worker.
+- **Agent made by an agent** — made through the `agent` tool
+  (`/tool/agents/new`, docs/AGENT-TREE.md): a `tools9p` and a `veltrosrv`
+  of its own, in a name space forked from its maker's tool server, given
+  tools and paths checked against what its maker holds (capability
+  attenuation). Its calls are confined and gated as any agent's are.
 
 The security model applies to **agents**: the harness restricts what each
 running instance sees. The harness itself is trusted code.
@@ -144,9 +145,10 @@ coordinator asks before it sends such a call to the tool server
 
 The gate for `exec`, `write` and `edit` (bind, mount, a recursive remove
 outside `/tmp`, a write under `/dis`, `/lib` or `/dev`) is a second line
-behind the tool worker's namespace, not the boundary. The gate is the
-coordinator's: tools a spawned child holds are called in the child, with no
-gate, so `sms` and `dial` do not belong in a delegation budget.
+behind the tool worker's namespace, not the boundary. The gate is each
+agent's own harness's: an agent made by an agent has a `veltrosrv` of its
+own, which gates its calls as the root's does. Its approvals are asked of
+whoever holds its operator view, which no agent's tools can reach.
 
 Text the harness shows or forwards is framed by the harness alone. Model
 text cannot begin a line of a session's `text` with a message header, nor
@@ -167,15 +169,15 @@ factotum only; plaintext key files under `/lib/veltro` are prohibited. Raw
 tools may receive factotum from trusted namespace construction, but generic
 path grants must not hand the credential service to arbitrary tools.
 
-Three model-execution boundaries apply namespace restriction:
+Two model-execution boundaries apply namespace restriction:
 
 | Entry Point | Where | When |
 |-------------|-------|------|
 | `tools9p` invocation | `appl/veltro/tools9p.b` | Per tool call, after `FORKNS`, attenuated to the invoked tool |
 | `veltrosrv` serve | `appl/veltro/veltrosrv.b` | In the serving process, after tool discovery, before it serves |
-| `spawn` child | `appl/veltro/tools/spawn.b` | In runchild(), before subagent->runloop() |
 
-All three call `nsconstruct->restrictns(caps)` after `pctl(FORKNS)`. `lucibridge`
+Both call `nsconstruct->restrictns(caps)` after `pctl(FORKNS)`. An agent
+made by an agent is these two again, its own. `lucibridge`
 and the other clients do not run model-supplied code; they rely on the `tools9p` row for
 every model-requested tool effect.
 
@@ -213,7 +215,7 @@ Special handling for `target == "/"`:
 ```
 tools9p call:   FORKNS + restrictns()   -- one invoked tool only
 veltrosrv:      FORKNS + restrictns()   -- restrict coordinator namespace
-subagent spawn: FORKNS + restrictns()   -- inherit + further restrict
+agent made:     its own tools9p and veltrosrv, given less than its maker
 ```
 
 All layers use the same `restrictdir()` primitive. Capability attenuation is
@@ -262,7 +264,7 @@ activity share its store.
 
 Provisioned children receive only read-only navigation tools by default:
 `read`, `list`, `find`, `search`, and `grep`. Persistence (`memory`), recursive
-delegation (`spawn`), planning state, and UI effects require explicit budgeted
+delegation (`agent`), planning state, and UI effects require explicit budgeted
 tool grants.
 
 ## Namespace Restriction Policy
@@ -279,9 +281,9 @@ absent, not present-and-denied:
 | 5 | `/mnt` | Exact application subtrees plus fixed-function tool mounts such as Git; sensitive services (`msg`, `wallet`, `ui`) are narrowed again: the wallet to its accounts' proposal and read files, the UI (for every tool but `task`) to the tool's own activity without its conversation, with `activity/current` reading as that activity | Synthesized-service capabilities |
 | 6 | `/lib` | `veltro/`, `certs/`; `/lib/veltro/keys` replaced with an empty view | Prompts/config and TLS roots, not credentials |
 | 7 | `/env` | `VELTRO_SESSION` only | No inherited environment secrets |
-| 8 | `/prog` | Current pid for non-exec tools; empty for exec, including exec with `shellcmds`; whole for the spawn tool's own call, which ends its subagents by their `ctl` files | No parent/sibling inspection or control |
+| 8 | `/prog` | Current pid for non-exec tools; empty for exec, including exec with `shellcmds` | No parent/sibling inspection or control |
 | 9 | `/` | Base system dirs plus only capability-derived `/mnt`, network, UI, phone, and explicit root trees | Replace the host-backed root union |
-| 10 | `/tool` and extra roots | Tool metadata/current tool plus recursively narrowed explicit path grants; for a spawned child, files of its own saying what it holds, with no tool to call | Remove generic control files and sibling paths; keep a child off its parent's tool server |
+| 10 | `/tool` and extra roots | Tool metadata/current tool plus recursively narrowed explicit path grants | Remove generic control files and sibling paths |
 | 11 | activity views | Per-activity cowfs writes, scratch, task metadata, and tool-specific `/tmp/veltro` entries | Isolate mutable state |
 | 12 | `/tmp` | `veltro/` only, writable | Hide `/tmp/.veltro-ns` after construction |
 
@@ -313,7 +315,7 @@ the shadow directories or namespace audit snapshots.
 +-- n/
 |   +-- ...       only granted foreign imports
 +-- mnt/          only when an application subtree is granted
-|   +-- llm/      coordinator only; spawned children use a pre-opened FD
+|   +-- llm/      coordinator only
 +-- net/          TCP/IP networking (fixed-function network invocation only)
 +-- prog/         self only; empty for exec
 +-- tmp/
@@ -336,34 +338,29 @@ root directories, and most `/tmp/veltro` entries do not exist unless the
 current operation needs them. Bind shadows and namespace audit backing live at
 `/tmp/.veltro-ns`, which is hidden by the final `/tmp` replacement.
 
-### Child Subagent (spawn)
+### Agents Made by Agents
 
-The child starts a fresh process group and environment, forks the already
-restricted parent namespace, narrows tools and paths again, prunes descriptors,
-then applies `NODEVS`. It cannot recover authority absent from the parent.
+An agent holding the `agent` tool makes agents through its tool server's
+`agents/new` (docs/AGENT-TREE.md, tools9p(8)). What is given is checked
+there, in the write, as a provisioned task's grant is: tools in the
+delegation budget that the maker's server holds, paths the maker holds,
+never wider; a refused request makes nothing. The agent made is a
+`tools9p` narrowed to that grant and a `veltrosrv` over it, started in a
+process that forked its maker's tool server's name space: its calls are
+confined per call as every agent's are, and gated by its own harness.
 
-The name space it forks is the spawn tool's own call's, which holds more than
-the agent was granted: the tools of the delegation budget, the model service,
-the audit sink. `restrictchildns()` therefore differs from `restrictns()` in
-three ways. The child's `/tool` is not its parent's tool server (which runs
-every call with the parent's grants and keeps each tool's last result) but a
-read-only directory of the child's own: `tools`, `paths` (its grants, each
-`ro`), `activity`, `meta/audit`. It may not be granted `/mnt/llm` or anything
-beneath it. And the install's audit switch, which cannot be seen from there,
-is the caller's word. The spawn tool, for its part, grants a child a path only
-inside a grant the agent itself holds (a line of `/tool/paths`), and refuses
-the agent's own services (`/mnt/llm`, `/mnt/audit`, `/mnt/ui`, `/mnt/veltro`,
-the tool server) whatever the grants say.
+Nothing of it is in its maker's name space. Its two views are posted in
+`#s`, which a process that has given up its devices cannot attach: a
+call of the maker's `agent` tool has the client views of the agents it
+made at `/tool/agents/<id>`, mounted for it before `NODEVS`, and no
+operator view; no agent's tools can reach any agent's operator view.
+What is written to an agent's `input` through its client view is shown
+to it as another agent's words, never the user's.
 
-A child calls its tools as loaded modules, so the coordinator, which asks the
-user before its own agent's call of `sms`, `dial` or `task promote` runs,
-never sees a child's call. A child is therefore given none of `sms`, `dial`
-and `task`, whatever the delegation budget holds: spawn refuses the request
-and `restrictchildns()` refuses the capabilities.
-
-A child has one name space for all its tools. One that can run commands
-(`exec`, `shell`, `shellcmds`) is not given the UI's files even when it also
-holds a UI tool; the tool then reports that the UI is not there.
+How many agents are alive is bounded by limits the user sets (`agents`
+in a tree, `children` of one agent), held by the tree's root and reached
+by each agent's tool server through its parent's `tree` file. Closing an
+agent kills its process tree, which ends every agent below it.
 
 ## Entry Point Details
 
@@ -386,8 +383,7 @@ asyncexec(tool):
   3. pctl(NODEVS)
   4. bind /tool.N over /tool
   5. restricttoolns(Capabilities(tools = [tool], ...))
-  6. (spawn only) pctl(NEWPGRP)
-  7. execute only that tool module
+  6. execute only that tool module
 ```
 
 Every call is made this way, a `task create` included. A call's descriptors
@@ -443,46 +439,15 @@ the activity's tools and not a word a status has of its own (`hidden` marks an
 activity closed). `/stop` stops the turn, a dialogue waiting or not; anything
 else typed while one waits is its answer, and only `Allow` allows.
 
-### spawn Child Restriction
+### Audit
 
-The child process applies the full isolation sequence:
-
-```
-0. (parent) open the child's model session and its ask and tools files
-1. pctl(NEWPGRP)         -- Its own process group; the parent opens its ctl
-                            file, and only then lets it go on
-2. pctl(FORKNS)          -- Fork parent's restricted namespace
-3. pctl(NEWENV)          -- Empty environment (NOT FORKENV!)
-5. restrictchildns(caps) -- Further bind-replace restrictions; no tool
-                            server, no model service
-6. verifysafefds()       -- Redirect FDs 0-2 to /dev/null if nil
-7. pctl(NEWFD, keepfds)  -- Prune all other FDs (llm ask, log, pipe, provenance store)
-8. pctl(NODEVS)          -- Block #U/#p/#c device naming
-9. setprov(childid, fd)  -- Arm audit provenance (INFR-355): child seals its
-                            trajectory via the bound write-only /mnt/audit/log;
-                            payloads go to the content store over the pre-dialed fd
-10. subagent->runloop()  -- Execute task with pre-loaded tool modules
-```
-
-A child's life is its parent's to end, and the parent ends it: when it has
-answered, at its timeout, or, for one scheduled with `at=` or `every=`, when
-the tool server that started it has gone (a keeper process of the call asks
-every few seconds). Ending it kills its process group and every group made
-below it (`killtree`) and closes its model session. At most eight are
-scheduled at once, and the call's result names each one's process group.
-tools9p keeps the directories a spawn call's name space is built on until the
-last process of the call's group has gone, so a scheduled child's name space
-lasts as long as it does.
-
-When the install audits (`/mnt/audit/log` present), tools9p binds that
-append-only file into the spawn tool's call and spawn grants it to every
-child; `auditcontrolpath` keeps `/mnt/audit` itself, `chain`, and `ctl`
-ungrantable, so a child can append to its own trail but can never read or
-rewrite history (AU-9 by placement). Whether auditing is required
-(`Audit->ONFILE`) is tools9p's word, at `/tool/meta/audit`: a tool call's name
-space has no `/usr` to look in. Where it is required, a spawn whose records
-cannot be written (no sink, no content store) starts nothing, and a child
-whose own restriction or trajectory cannot be recorded is refused or stopped.
+When the install audits (`/mnt/audit/log` present), each restriction is
+sealed through the write-only append file (`emitauditlog()`), an agent
+made by an agent's calls as any other's. `auditcontrolpath` keeps
+`/mnt/audit` itself, `chain`, and `ctl` ungrantable, so nothing confined
+can read or rewrite history (AU-9 by placement). Whether auditing is
+required (`Audit->ONFILE`) is tools9p's word, at `/tool/meta/audit`: a
+tool call's name space has no `/usr` to look in.
 
 What it appends cannot harm the trail either: `auditfs` puts every record in
 one canonical text before hashing it (controls and line breaks are blanks,
@@ -492,39 +457,19 @@ split a record in two, or pass for the server's `checkpoint`. Provenance
 records keep their `content=`, `sha256=` and `size=` for the emitter: a name
 holding those keys is sealed as text (`auditprov(2)`).
 
-## Subagent Architecture
-
-Subagents do NOT use tools9p. They use pre-loaded tool modules directly.
-
-```
-Parent (spawn.b):
-  1. preloadmodules(tools)    -- load Tool modules while /dis accessible
-  2. preload subagent.b       -- load SubAgent module
-  3. spawn runchild()         -- child inherits loaded modules in memory
-
-Child (runchild):
-  1. Apply namespace restrictions (steps 1-8 above)
-  2. Build tool list from preloadedtools (already in memory)
-  3. subagent->runloop(task, toolmods, toolnames, prompt, llmfd, logfd, 50)
-```
-
-The subagent's system prompt comes from `/lib/veltro/agents/{type}.txt`, loaded before namespace restriction. Tool invocations in the runloop call `mod->exec(args)` directly on the pre-loaded module references.
-
 ## Security Properties
 
 | Property | Mechanism |
 |----------|-----------|
 | No ambient host filesystem | `/n/local` is absent unless exactly granted; `#U` attachment is blocked by `NODEVS` at every execution boundary |
 | No project file exposure | Root restriction hides `.env`, `.git`, `CLAUDE.md`, source tree |
-| No env secrets | Every tool worker and spawned child uses `NEWENV`; workers copy only `VELTRO_SESSION`, then `/env` is allowlisted |
-| No ambient child FDs | Each tool call has a descriptor table of its own (`NEWFD`, `/dev/null` as input); spawn uses `NEWFD`; exec runs its command from a descriptor group of the call's own: 0 is `/dev/null`, 1 and 2 the call's pipe, and the private wait FD the only other. Nothing of the group all tool calls share is kept |
-| Bounded subagent life | A child is ended, with all it started, by its parent: at its answer, its timeout, or the tool server's end |
-| Safe FD 0-2 | `verifysafefds()` redirects nil FDs to `/dev/null` |
-| Empty srv registry | NEWPGRP first (child) |
+| No env secrets | Every tool worker uses `NEWENV`; workers copy only `VELTRO_SESSION`, then `/env` is allowlisted |
+| No ambient child FDs | Each tool call has a descriptor table of its own (`NEWFD`, `/dev/null` as input); exec runs its command from a descriptor group of the call's own: 0 is `/dev/null`, 1 and 2 the call's pipe, and the private wait FD the only other. Nothing of the group all tool calls share is kept |
+| Bounded agent tree | An agent made is ended, with all it made, when its maker closes it; how many are alive is a limit the user sets |
 | Truthful namespace | bind-replace shows only allowed items; `MREADONLY` enforces paths reported read-only, and `/tool/paths` lists a service under `/mnt`, which is not bound read-only, as `rw` |
-| Capability attenuation | Child forks restricted parent, can only narrow |
+| Capability attenuation | An agent made gets tools and paths its maker holds, never wider |
 | Bounded process visibility | `/prog` is self-only for non-exec tools and empty for exec, with or without `shellcmds` |
-| Shadow cleanup | tools9p reclaims per-call physical shadows (a spawn call's when the last process of its group has gone) and sweeps crash leftovers at startup |
+| Shadow cleanup | tools9p reclaims per-call physical shadows and sweeps crash leftovers at startup |
 | Auditable construction | `restrictns()` pre-opens only the write-only audit append FD, `emitauditlog()` seals the completed restriction through it, then closes it before tool execution; the audit tree never enters the tool namespace |
 | No cross-window access | `/chan` hidden unless `caps.xenith` is set; REPL opens FDs before restriction |
 | exec grants sh.dis only | `sh.dis` bound when `exec` is in caps.tools; named commands require `shellcmds` |
@@ -704,7 +649,7 @@ Veltro requires tools9p to be started first. The caller chooses which tools to g
 /dis/veltro/tools9p read list; /dis/veltro/veltro 'list the files in /appl/cmd'
 
 # Full tool set (trusted use)
-/dis/veltro/tools9p read list find search write edit exec spawn xenith say hear diff json webfetch git memory todo websearch grep; /dis/veltro/veltro -v 'task'
+/dis/veltro/tools9p read list find search write edit exec agent xenith say hear diff json webfetch git memory todo websearch grep; /dis/veltro/veltro -v 'task'
 
 # Expose a host filesystem path to the agent (-p flag, comma-separated)
 /dis/veltro/tools9p read list find grep; /dis/veltro/veltro -p /n/local/Users/pdfinn/projects 'task'
@@ -715,26 +660,23 @@ Veltro requires tools9p to be started first. The caller chooses which tools to g
 
 **This separation is intentional security architecture**: capability granting flows from caller to callee, never the reverse. The `-p` flag controls host filesystem access; without it, `/n/local` is completely hidden.
 
-### Spawning Subagents
+### Making Agents
 
-From within an agent session:
+From within an agent session holding the `agent` tool:
 
 ```
-Spawn -- tools=read,list :: list the contents of /n and /tmp
-Spawn -- tools=read,list,find agenttype=explore :: find all .b files under /appl
-Spawn -- tools=read agenttype=plan model=sonnet :: plan a refactor of veltro.b
-Spawn -- tools=exec shellcmds=cat,ls :: inspect only with the named commands
+agent new tools=read,list                       # its id
+agent new tools=read,find type=explore paths=/appl:ro
+agent ask 1 list the contents of /n and /tmp
+agent close 1
 ```
 
-Options:
-- `tools=<csv>` -- tools to grant (required)
-- `paths=<csv>` -- paths to expose, each inside a grant the agent itself holds (optional)
-- `shellcmds=<csv>` -- shell commands to allow (grants sh.dis + named cmds)
-- `agenttype=<type>` -- agent prompt: default, explore, plan, task
-- `model=<name>` -- LLM model (default: the llmsrv backend default)
-- `temperature=<float>` -- 0.0-2.0 (default: 0.7)
-- `thinking=<val>` -- off, max, or token budget 0-30000
-- `system=<prompt>` -- explicit system prompt (overrides agenttype)
+Options of `new`:
+- `tools=<csv>` -- tools to grant (default: read, list, find, search, grep)
+- `paths=<csv>` -- paths to expose, each inside a grant the agent itself holds; `:ro` for read-only
+- `type=<role>` -- its role, `/lib/veltro/agents/<role>.txt`
+
+The model is the server's (`/mnt/llm`), not the maker's to choose.
 
 ### Speech
 
@@ -796,12 +738,11 @@ tools9p cleanup process can access this tree; restricted agents cannot.
 | `appl/veltro/veltrosrv.b` | The coordinator: the agent loop served at `/mnt/veltro`, restricted before it serves |
 | `appl/veltro/veltro.b` | Command-line client of `veltrosrv` |
 | `appl/cmd/lucibridge.b` | Lucia's client of `veltrosrv`; model effects go through tools9p |
-| `appl/veltro/tools/spawn.b` | Secure subagent spawn with FORKNS + restrictns |
-| `appl/veltro/subagent.b` | Subagent runloop (runs in restricted namespace) |
+| `appl/veltro/tools/agent.b` | The delegation tool: a client of `/tool/agents` |
 | `lib/veltro/agents/*.txt` | Agent type prompts (default, explore, plan, task) |
 | `lib/veltro/system.txt` | System prompt (output format specification) |
 | `lib/veltro/reminders/security.txt` | Security reminders injected into prompts |
-| `lib/veltro/tools/spawn.txt` | Spawn tool documentation |
+| `lib/veltro/tools/agent.txt` | Agent tool documentation |
 
 ## Testing
 
@@ -967,7 +908,7 @@ and enumerable. Adding a new axis is a deliberate act, not a derivation:
 | Filesystem | `writes_fs_durable` | `writes_fs` ∧ not `/tmp/veltro` ∧ `actid < 0` |
 | Network | `dials_net` | tool manifest, `caps.mcproviders` |
 | Network | `listens_net` | tool manifest |
-| Process | `spawns_proc` | tool manifest (e.g. exec, spawn, launch) |
+| Process | `spawns_proc` | tool manifest (e.g. exec, agent, launch) |
 | Process | `signals_proc` | tool manifest |
 | Process | `execs_code` | tool manifest |
 | Kernel | `attaches_device` | `role=toplevel` ∧ `nodevs=unset` |
@@ -997,7 +938,7 @@ under `tests/nsaudit-rules/`. New rules land as (file, test) pairs.
 | `EXFIL_RISK_EGRESS` | `reads_fs ∩ (dials_net ∨ sends_llm ∨ spawns_proc)` | high |
 | `EXEC_FORCE_MULTIPLIER` | `exec` in tools | info |
 | `UNCONSTRAINED_SHELL` | `exec` in tools ∧ `shellcmds` empty | high |
-| `SPAWN_INHERITANCE` | `spawn` in tools ∧ `writes_fs_durable` | medium |
+| `AGENT_INHERITANCE` | `agent` in tools ∧ `writes_fs_durable` | medium |
 | `DURABLE_HOST_MUTATION` | `writes_fs_durable` non-empty | medium |
 | `UNBOUNDED_SPEND` | `spends` without capability-bound enforcement attestation | high |
 | `LLM_AS_EGRESS_FOR_SECRETS` | `sends_llm` ∧ reads_fs contains secrets path | high |
@@ -1198,8 +1139,8 @@ exposing it as a user tool is cheap.
 
 `pctl(NODEVS)` is applied before model-controlled code at every execution
 boundary: `veltrosrv`, each ordinary `tools9p` invocation, the exec
-wrapper after its private wait FD is opened, and each spawned child after its
-namespace and keep-list are complete. The kernel device gate is in
+wrapper after its private wait FD is opened. An agent made by an agent is
+these boundaries again, its own. The kernel device gate is in
 `emu/port/chan.c`;
 with `nodevs` set, `sys->bind("#sfactotum", "/tmp/veltro/x", MREPL)` (and any
 `#x` attach outside the `|esDa` allowlist) fails, so device-attach cannot

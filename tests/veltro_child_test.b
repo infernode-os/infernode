@@ -1007,15 +1007,16 @@ childprog(r: chan of (int, string))
 	r <-= (pid, e);
 }
 
-# The spawn tool's worker stops the subagents it starts by their ctl
-# files; a subagent, and every other tool, sees itself alone.
-testProgForSpawnAlone(t: ref T)
+# Every tool's worker, the agent tool's included, sees itself alone in
+# /prog: an agent's children are its tools9p's to stop, through their
+# files, not by pid.
+testProgSelfOnly(t: ref T)
 {
 	r := chan of (int, string);
-	spawn progview(r, "spawn" :: "read" :: nil);
+	spawn progview(r, "agent" :: "read" :: nil);
 	(wpid, e) := <-r;
 	unworld(wpid);
-	t.assertseq(e, "whole", "the spawn tool's worker's /prog");
+	t.assertseq(e, "self only", "the agent tool's worker's /prog");
 	spawn progview(r, "read" :: nil);
 	(wpid, e) = <-r;
 	unworld(wpid);
@@ -1060,7 +1061,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CleanupKeepsFiles", testCleanupKeepsFiles);
 	run("StaleOverlayRefused", testStaleOverlayRefused);
 	run("ExecManifestHasNamespace", testExecManifestHasNamespace);
-	run("ProgForSpawnAlone", testProgForSpawnAlone);
+	run("ProgSelfOnly", testProgSelfOnly);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

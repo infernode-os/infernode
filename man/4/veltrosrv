@@ -315,13 +315,11 @@ order.  What remains runs concurrently when every call is read-only
 .BR search ,
 .BR grep ,
 .BR websearch ,
-.BR webfetch ,
-.BR spawn ),
+.BR webfetch ),
 and one at a time, in order, when any call mutates, so a write precedes
 the read or compile that follows it.  A call is waited for 150 seconds,
 and a call of a tool that waits on a model or another agent
 .RB ( limbo ,
-.BR spawn ,
 .BR wiki ,
 .BR agent )
 ten minutes; the call is not stopped, only no longer waited for.  Output too large for the model is written to

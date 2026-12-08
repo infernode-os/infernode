@@ -1,0 +1,5 @@
+tool=agent
+	description='Make agents with part of what this agent holds, and talk to them'
+	authorities='spawns_proc execs_code reads_fs writes_fs'
+	irreversible='spawns_proc'
+	notes='An agent made (tools9p agents/new) gets the tools and paths named, checked against what the maker holds and its delegation budget; its calls run in its own tool server, confined as any call is, and gated by its own harness. The number alive is bounded by the user-set limits agents and children. agent itself is a process-creation force multiplier.'

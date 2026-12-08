@@ -11,7 +11,7 @@ Veltro is a Limbo-native agent harness:
 - Talks to an LLM via the **`/mnt/llm`** 9P filesystem (Anthropic Claude or any OpenAI-compatible backend through `llmsrv`).
 - Calls **44 tools** via the **`/tool`** 9P filesystem, each tool a separate `.dis` module.
 - Runs inside a **restricted namespace** (FORKNS + bind-replace) so an agent only sees the files and capabilities its caller granted.
-- Can **spawn subagents** with strictly narrower namespaces (capability attenuation).
+- Can **make agents** of its own with strictly less than it holds (capability attenuation), and talk to them through their files.
 
 Three things the agent sees as files: **the LLM, the tools, the host filesystem**. There is no SDK, no JSON-RPC, no HTTP — everything is read/write on a 9P tree.
 
@@ -27,7 +27,7 @@ front of a person is a client of those files:
 | `Agent`      | a Xenith window              | iterative work on a project, from the editor                          |
 | `lucibridge` | Lucia                        | the agent driving the [Lucia](LUCIA.md) UI                            |
 | `sh`         | anywhere                     | `echo` a message to `input`, `cat` the reply from `text`              |
-| `spawn`      | inside a tool call           | parallel subagents launched by a parent agent                         |
+| `agent`      | inside a tool call           | an agent talking to the agents it made                                |
 
 A session is a directory: `input` takes a message and starts a turn;
 `text` is the conversation and follows the agent's reply as it is
@@ -48,7 +48,7 @@ with before it serves, and the mount exists only in the client's
 namespace, so the agent cannot reach its own `ctl` or `approve`.
 
 The tool calls of one model response run concurrently when they are
-all read-only (reads, searches, `spawn`), and one at a time, in order,
+all read-only (reads, searches), and one at a time, in order,
 when any of them mutates, so a write always precedes the read or
 compile that follows it.
 
@@ -88,23 +88,27 @@ With no `-p`, the agent is granted the directory Xenith was started in.
 `Agent` starts `tools9p` and `veltrosrv` itself when they are not running;
 it needs `llmsrv` at `/mnt/llm`.
 
-### `spawn` (subagents)
+### `agent` (agents made by an agent)
 
-A parent agent calls the `spawn` tool to launch up to 5 subagents in parallel:
+An agent holding the `agent` tool makes agents with part of what it
+holds, and talks to them as any client of `/mnt/veltro` does:
 
 ```
-Spawn -- tools=read,list :: explore appl/veltro
-       -- tools=write,edit :: update the README
+agent new tools=read,grep paths=/appl/veltro:ro     # its id: 1
+agent send 1 find every place that opens /mnt/llm
+agent wait 1                                         # its answer
+agent close 1
 ```
 
-Each child gets:
-
-- A forked namespace with `bind-replace` restrictions narrower than the parent's.
-- Its own LLM session with optional model/temperature/thinking overrides.
-- A pre-loaded set of tool modules (no `tools9p` for subagents).
-- A 5-minute default timeout.
-
-A child can never exceed the parent's capabilities; it can only narrow them further. See [SECURITY.md §Capability attenuation](../appl/veltro/SECURITY.md).
+An agent made is a tool server and a harness of its own, in a name space
+of its own: its tools are those named (checked against what the maker
+holds and the delegation budget), its calls are confined and gated as
+any agent's, and it can make agents in turn if it was given `agent`.
+Closing it ends it and every agent below it. How many may be alive is
+set by the user, not the code: `limit agents|children <n>` written to
+`/mnt/toolctl/ctl`, read at `/mnt/toolctl/agents/limits`, starting from
+`lib/veltro/limits`. See `man 8 tools9p` and
+[AGENT-TREE.md](AGENT-TREE.md).
 
 ## Tools
 
@@ -113,7 +117,7 @@ Forty-four tools live in `appl/veltro/tools/`. Each is a `.dis` module implement
 | Category       | Tools |
 |----------------|-------|
 | **Files**      | `read`, `write`, `edit`, `list`, `find`, `search`, `grep`, `diff` |
-| **Execution**  | `exec`, `shell`, `launch`, `spawn` |
+| **Execution**  | `exec`, `shell`, `launch`, `agent` |
 | **Code**       | `git`, `json`, `vision`, `editor`, `limbo` |
 | **Web**        | `webfetch`, `websearch`, `browse`, `charon`, `http` |
 | **Comms**      | `say`, `hear`, `sms`, `dial`, `contacts` |
@@ -142,12 +146,12 @@ When `tools9p` is started, two flags shape what agents see:
 ```sh
 /dis/veltro/tools9p \
   -m /tool \
-  -b read,list,find,search,grep,write,edit,...   # delegation budget (max for spawn)
+  -b read,list,find,search,grep,write,edit,...   # delegation budget (max for a child)
   read list find present say hear ...            # tools loaded for THIS agent
 ```
 
 - The **positional tools** are loaded for the agent running this `tools9p` and listed by `/tool/tools`.
-- The `-b` budget is the **maximum a child can be granted**. Subagents can never exceed it.
+- The `-b` budget is the **maximum a child can be granted**. An agent made can never exceed it.
 - `/tool/grantable` lists that effective budget as `name - summary` records. Agent namespace discovery injects this live catalogue so a coordinator can delegate capabilities it does not hold directly without relying on a hand-maintained prompt list.
 
 Lucia's boot script (`lib/lucifer/boot.sh`) shows a typical configuration. Edit it to lock down a deployment.
@@ -162,10 +166,10 @@ steps or covers independent parts, the agent:
 1. **Plans first** — records steps with `plan`/`todo` (exactly one in progress).
 2. **Decomposes** into the smallest independent sub-tasks.
 3. **Delegates** genuinely independent, multi-step sub-tasks in parallel via
-   `spawn` (one child each) — fan-out is reserved for work that warrants it, not
-   cheap reads.
-4. **Synthesizes the result itself** — reads every child's output and writes the
-   conclusion; it never just relays "the subagent's findings."
+   `agent` (one agent each, every brief sent before any answer is waited
+   for) — fan-out is reserved for work that warrants it, not cheap reads.
+4. **Synthesizes the result itself** — reads every agent's answer and writes
+   the conclusion; it never just relays "the subagent's findings."
 
 ### Intent routing
 
@@ -271,7 +275,7 @@ System prompts and per-type prompts live in `lib/veltro/`:
 |-------------------------------|------|
 | `lib/veltro/system.txt`       | Default system prompt for `veltro` and `lucibridge`. |
 | `lib/veltro/meta.txt`         | "Chief of Staff" prompt used by Lucia: never executes, always delegates via `task`. |
-| `lib/veltro/agents/default.txt`  | Subagent baseline. Pre-loaded tools, machine-parseable output, terminate with `DONE`. |
+| `lib/veltro/agents/default.txt`  | Baseline for a delegated agent: machine-parseable output, terminate with `DONE`. |
 | `lib/veltro/agents/explore.txt`  | Read-only codebase analysis. No speculation; report file paths and dependencies. |
 | `lib/veltro/agents/plan.txt`     | Architecture/design only. Never implements. |
 | `lib/veltro/agents/task.txt`     | Autonomous task execution; uses `plan`/`todo` for multi-step work. |
@@ -285,7 +289,7 @@ one three ways:
 
 - `veltro -a <type>` — run the top-level agent as that persona.
 - `task create agenttype=<type> brief="…"` — delegate to a child agent of that type.
-- `spawn -- agenttype=<type> tools=… :: …` — a parallel subagent of that type.
+- `agent new type=<type> tools=…` — an agent made by an agent, of that type.
 
 Custom agents: drop a `.txt` file into `lib/veltro/agents/` and reference it by
 name via any of the three. `research` and `verify` are also registered in the
@@ -320,27 +324,31 @@ Two distinct stores:
 ### Iterative exploration
 
 ```sh
-; veltro "walk me through how spawn enforces capability attenuation"
+; veltro "walk me through how agent enforces capability attenuation"
 ; veltro -r last "show me where MREPL is used in nsconstruct.b"
 ; veltro -r last "are there tests for this?"
 ```
 
 ### Parallel delegation
 
-A parent agent issues a single tool call:
+A parent agent makes three agents and sends each its brief before waiting
+on any:
 
 ```
-Spawn -- tools=read,list,grep :: find every place that touches /mnt/llm
-       -- tools=read,list,grep :: find every place that touches /mnt/ui
-       -- tools=read,list,grep :: find every place that touches /tool
+agent new tools=read,list,grep        # 1, 2, 3
+agent send 1 find every place that touches /mnt/llm
+agent send 2 find every place that touches /mnt/ui
+agent send 3 find every place that touches /tool
+agent wait 1                          # then 2, then 3
 ```
 
-The three children run in parallel, each in its own restricted namespace. Results stream back to the parent's conversation.
+The three work at once, each in its own name space with its own tool
+server. The parent is told in a note as each answers.
 
 ### Research with citations
 
 ```sh
-; veltro -a research "compare how the find, spawn and task tools parse their arguments"
+; veltro -a research "compare how the find, agent and task tools parse their arguments"
 ```
 
 The research persona decomposes the question, reads each source, synthesizes the
@@ -349,7 +357,7 @@ answer, and ends with a `SOURCES` list of the `file:line`/URLs it actually read.
 ### Verify a claim (run it, don't read it)
 
 ```sh
-; veltro -a verify "confirm that find returns spawn.b when searching /appl/veltro/tools for spawn"
+; veltro -a verify "confirm that find returns agent.b when searching /appl/veltro/tools for agent"
 ```
 
 The verify persona *runs* the check, probes edge cases, and ends with a single
@@ -373,7 +381,7 @@ The verify persona *runs* the check, probes edge cases, and ends with a single
 
 For deployments where untrusted prompts may reach the agent:
 
-1. **Trim the tool budget** — remove `exec`, `shell`, `launch`, `spawn`, `keyring`, `wallet` from `-b` (`git` is not in it by default) and the positional tool list in `lib/lucifer/boot.sh`.
+1. **Trim the tool budget** — remove `exec`, `shell`, `launch`, `agent`, `keyring`, `wallet` from `-b` (`git` is not in it by default) and the positional tool list in `lib/lucifer/boot.sh`.
 2. **Restrict `-p` paths** — only mount what the agent legitimately needs.
 3. **Disable `xenith` and `memory`** in the `Capabilities` you construct.
 4. **Pin `llmconfig.model`** so prompt-injected attempts to switch to a more permissive model can't take effect.
@@ -386,9 +394,9 @@ For deployments where untrusted prompts may reach the agent:
 |---------|--------------|-----|
 | `cannot load module testing.dis` and friends | Stale `.dis` after `git pull` | `./hooks/install.sh` (once); `mk install` in `appl/cmd` and `appl/veltro` |
 | `/mnt/llm: file does not exist` | `llmsrv` not started | Run as `sh -l` so `lib/sh/profile` starts it; check `ANTHROPIC_API_KEY` |
-| Agent says it has tool X but `/tool` doesn't list it | Tool not in the positional list of `tools9p` | Add it to `lib/lucifer/boot.sh`, or rely on `spawn` (subject to `-b` budget) |
+| Agent says it has tool X but `/tool` doesn't list it | Tool not in the positional list of `tools9p` | Add it to `lib/lucifer/boot.sh`, or give it to an agent made with `agent new tools=…` (subject to `-b` budget) |
 | `tools9p` deadlock on the first tool call | Self-mount race during namespace restriction | Already mitigated; if it recurs, check `nsconstruct.b` hasn't been edited to add a `stat()` on the restricted root |
-| Subagent times out at 5 minutes | Default `spawn` timeout | Pass `timeout=N` (seconds) in the `spawn` call |
+| `agent new` refused, limit reached | Too many agents alive | Close agents whose work is done, or raise the limit: `echo limit agents 32 > /mnt/toolctl/ctl` |
 | Memory writes silently lost | Wrong agent id | The `memory` tool keys by sandbox id; confirm with `memory list` |
 
 ## See also

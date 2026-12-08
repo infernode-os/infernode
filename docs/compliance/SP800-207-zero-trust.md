@@ -22,11 +22,11 @@ user/host identity.
 |---|------------------------------|---------------------|----------|
 | 1 | All data sources & compute are resources | Everything is a file served over Styx/9P | `doc/styx.ms`; `docs/NAMESPACE.md` |
 | 2 | All communication secured regardless of network location | 9P-over-TLS + native STS transport, **hybrid PQ** (X25519+ML-KEM, DH+ML-KEM) | `docs/compliance/CNSA-2.0.md` §4; `docs/CRYPTO-MODERNIZATION.md` §10 |
-| 3 | Access granted **per-session** | Each agent/process forks its own namespace and is restricted at start of session | `appl/veltro/SECURITY.md` (3 entry points: tools9p/veltro/spawn) |
+| 3 | Access granted **per-session** | Each agent/process forks its own namespace and is restricted at start of session | `appl/veltro/SECURITY.md` (entry points: tools9p, veltrosrv) |
 | 4 | Access by **dynamic policy**, least privilege | Capability set → `restrictns(caps)` bind-replace allowlist; child caps ≤ parent caps | `appl/veltro/nsconstruct.b`; `docs/history/NAMESPACE_SECURITY_REVIEW.md` §11 |
 | 5 | Integrity/posture of assets monitored | `verifyns()` post-restriction audit (positive + negative assertions); formal verification of the kernel primitive | `appl/veltro/SECURITY.md` §Verification; `formal-verification/` |
 | 6 | **Authn/authz strictly enforced before access** | Resource simply **does not exist** in the namespace if not granted — enforcement is structural, not a checkpoint that can be skipped | `docs/history/NAMESPACE_SECURITY_REVIEW.md` §3.1–3.2 |
-| 7 | Collect state to improve posture | `emitauditlog()` records namespace operations; subagent trajectory logging | `appl/veltro/SECURITY.md` (Security Properties: "Auditable") |
+| 7 | Collect state to improve posture | `emitauditlog()` records namespace operations; each agent's trajectory logging, agents made by agents included | `appl/veltro/SECURITY.md` (Security Properties: "Auditable") |
 
 ---
 
@@ -43,16 +43,16 @@ space at all.
   not on the allowlist becomes *invisible*, not *forbidden*. (`appl/veltro/nsconstruct.b`;
   model in `docs/history/NAMESPACE_SECURITY_REVIEW.md` §11.1.)
 - **Capability attenuation.** A child forks an already-restricted namespace and can only
-  narrow it further. For a spawned child the grant is also checked: `spawn` gives a
-  child a path only inside a grant its parent holds (`appl/veltro/SECURITY.md`, "Layered
-  Restriction" and the spawn tool). An escape from a delegated subtree was found by an
+  narrow it further. For an agent made by an agent the grant is also checked: tools9p's
+  `agents/new` gives it only tools and paths its maker holds (`appl/veltro/SECURITY.md`,
+  "Agents Made by Agents"). An escape from a delegated subtree was found by an
   adversarial test and is recorded, with the design that closes it, in
   `docs/decisions/0001-rooted-agent-capabilities.md` (status: Proposed).
 - **Device-attach gate.** Even kernel `#x` device naming is closed off:
   `pctl(NODEVS)` blocks `sys->bind("#U", …)` / `#sfactotum` / `#p`. The kernel gate is
   in `namec` (`emu/port/chan.c`) and in `emu/port/devindir.c`: the `"|esDa"` exception
   allowlist (pipe, env, srv with an empty spec, ssl, tls). Applied unconditionally
-  in spawned children (`appl/veltro/tools/spawn.b`).
+  at every agent's harness and tool worker.
 - **Truthful environment.** Because denial is by absence, an agent never sees an "access
   denied" on a path it can name — eliminating the probing oracle. (`appl/veltro/SECURITY.md`
   Security Properties: "Truthful namespace".)
@@ -93,7 +93,7 @@ full`).
 ## 5. Residual notes (observability / future hardening)
 
 - **`NODEVS` device-attach gate — applied.** `pctl(NODEVS)` is set at every agent
-  FORKNS site: the spawned child (`appl/veltro/tools/spawn.b:1244`), the agent loop
+  FORKNS site: the agent loop
   (`appl/veltro/veltrosrv.b:1396`, right after `FORKNS`), and each tool worker in
   `tools9p.b` (`:1295`; `exec` applies its own in `tools/exec.b:315`). The kernel
   gate (`namec` in `emu/port/chan.c`, the `utfrune("|esDa", r)` test) then blocks any `#x` attach outside the `|esDa`

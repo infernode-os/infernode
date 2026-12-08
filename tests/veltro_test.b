@@ -224,22 +224,22 @@ testExecTool(t: ref T)
 	t.assert(hassubstr(doc, "command"), "doc mentions command");
 }
 
-# Test that Spawn tool loads and has correct name/doc
-testSpawnTool(t: ref T)
+# Test that the agent tool loads and has correct name/doc
+testAgentTool(t: ref T)
 {
-	tool := load Tool "/dis/veltro/tools/spawn.dis";
+	tool := load Tool "/dis/veltro/tools/agent.dis";
 	if(tool == nil) {
-		t.fatal(sys->sprint("cannot load spawn tool: %r"));
+		t.fatal(sys->sprint("cannot load agent tool: %r"));
 		return;
 	}
 
-	t.assertseq(tool->name(), "spawn", "spawn tool name");
+	t.assertseq(tool->name(), "agent", "agent tool name");
 
 	doc := tool->doc();
-	t.assert(len doc > 0, "spawn tool has documentation");
-	t.assert(hassubstr(doc, "Spawn"), "doc mentions Spawn");
-	t.assert(hassubstr(doc, "namespace"), "doc mentions namespace");
+	t.assert(len doc > 0, "agent tool has documentation");
+	t.assert(hassubstr(doc, "Agent"), "doc mentions Agent");
 	t.assert(hassubstr(doc, "tools"), "doc mentions tools");
+	t.assert(hassubstr(doc, "paths"), "doc mentions paths");
 }
 
 # Test Read tool execution with a real file
@@ -302,109 +302,6 @@ testListError(t: ref T)
 	t.assert(hassubstr(result, "error:"), "should return error for missing directory");
 }
 
-# Test spawn argument parsing
-testSpawnParseArgs(t: ref T)
-{
-	tool := load Tool "/dis/veltro/tools/spawn.dis";
-	if(tool == nil) {
-		t.skip("cannot load spawn tool");
-		return;
-	}
-
-	# Test with no tools - should return error
-	result := tool->exec("");
-	t.assert(hassubstr(result, "error:"), "empty args should error");
-
-	# Test with no task - should return error
-	result = tool->exec("tools=read");
-	t.assert(hassubstr(result, "error:"), "missing task should error");
-}
-
-# Test spawn with valid tools (requires tools9p to be running)
-testSpawnExecValid(t: ref T)
-{
-	tool := load Tool "/dis/veltro/tools/spawn.dis";
-	if(tool == nil) {
-		t.skip("cannot load spawn tool");
-		return;
-	}
-
-	# Check if /tool is mounted (spawn needs it for tool validation)
-	if(!toolsmounted()) {
-		t.skip("/tool not mounted - run with tools9p");
-		return;
-	}
-
-	# The child is an LLM agent: without an LLM server there is nothing
-	# to run it (CI has none).  A bare mount point is not one.
-	(lok, nil) := sys->stat("/mnt/llm/new");
-	if(lok < 0) {
-		t.skip("no LLM at /mnt/llm - spawn needs a live model");
-		return;
-	}
-
-	# Test spawning with list tool to list a known directory.
-	# Format: [globals] -- tools=<t> paths=<p> :: <task>
-	result := tool->exec("-- tools=list paths=/appl :: list /appl");
-
-	# If spawn worked, we should get directory content or entries count
-	# If it failed, we'll see "error:" prefix
-	if(hassubstr(result, "error:")) {
-		# Check if it's a valid error vs unexpected failure
-		if(hassubstr(result, "timed out")) {
-			t.skip("spawn timed out - may need more time");
-			return;
-		}
-		t.log(sys->sprint("spawn result: %s", result));
-		t.error("spawn with valid tools failed");
-	} else {
-		# Should have some content - either "entries" or actual listing
-		t.assert(len result > 0, "spawn should return non-empty result");
-		t.log(sys->sprint("spawn succeeded: %s", truncresult(result, 100)));
-	}
-}
-
-# Test spawn with invalid tool (tool not in parent's namespace)
-testSpawnExecInvalidTool(t: ref T)
-{
-	tool := load Tool "/dis/veltro/tools/spawn.dis";
-	if(tool == nil) {
-		t.skip("cannot load spawn tool");
-		return;
-	}
-
-	# Check if /tool is mounted
-	if(!toolsmounted()) {
-		t.skip("/tool not mounted - run with tools9p");
-		return;
-	}
-
-	# Try to grant a tool that doesn't exist
-	result := tool->exec("tools=nonexistenttool -- do something");
-
-	# Should return error about not having the tool
-	t.assert(hassubstr(result, "error:"), "should error for invalid tool");
-}
-
-# tools9p is mounted at /tool: its tools file lists at least one tool.
-# An empty /tool/tools is a leftover file on a bare mount point, not tools9p.
-toolsmounted(): int
-{
-	fd := sys->open("/tool/tools", Sys->OREAD);
-	if(fd == nil)
-		return 0;
-	buf := array[64] of byte;
-	return sys->read(fd, buf, len buf) > 0;
-}
-
-# Truncate result for logging
-truncresult(s: string, max: int): string
-{
-	if(len s <= max)
-		return s;
-	return s[0:max] + "...";
-}
-
 # Helper function to check if a string contains a substring
 hassubstr(s, sub: string): int
 {
@@ -446,7 +343,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("EditRejectsControlDelimiterPath", testEditRejectsControlDelimiterPath);
 	run("EditorRejectsControlDelimiterPath", testEditorRejectsControlDelimiterPath);
 	run("ExecTool", testExecTool);
-	run("SpawnTool", testSpawnTool);
+	run("AgentTool", testAgentTool);
 
 	# Test tool execution
 	run("ReadExec", testReadExec);
@@ -455,9 +352,6 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ListError", testListError);
 
 	# Test spawn tool functionality
-	run("SpawnParseArgs", testSpawnParseArgs);
-	run("SpawnExecValid", testSpawnExecValid);
-	run("SpawnExecInvalidTool", testSpawnExecInvalidTool);
 
 	# Print summary
 	if(testing->summary(passed, failed, skipped) > 0)

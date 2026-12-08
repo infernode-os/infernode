@@ -77,24 +77,22 @@ Tools9p: module {
 	provisioned: fn(args: list of string, ready: chan of string);
 
 	# An agent's tool service, started by its parent's tools9p in the
-	# agent's own name space (agentproc): tree is the parent's, id the
-	# agent's.  ready as for provisioned.
-	agent: fn(args: list of string, tree: ref Tree, id: int, ready: chan of string);
+	# agent's own name space (agentproc): up its account on its parent's
+	# tree file, tree the tree's name, id the agent's.  ready as for
+	# provisioned.
+	agent: fn(args: list of string, up: ref Sys->FD, tree: string, id: int, ready: chan of string);
 
-	# The agents a root tools9p and the tools9p it starts have made, and
-	# the limits on them that the user sets: one per root, shared.
-	Tree: adt {
-		l:	chan of int;		# held while it changes
-		name:	string;			# agent K is posted as #sagent.<name>.K
-		next:	int;			# the next agent's id: none is used twice
-		agents:	list of ref Agent;	# alive
-		limits:	list of ref Limit;
-	};
+	# A child this agent has made, alive.
 	Agent: adt {
 		id:	int;
-		parent:	int;			# 0: the root
 		pid:	int;			# its process: killtree ends it and all below
 		up:	int;			# its views are posted
+	};
+	# An account on the tree file: the agents alive below its holder.
+	Account: adt {
+		fid:	int;
+		n:	int;
+		ans:	array of byte;		# the answer to its last request
 	};
 	Limit: adt {
 		name:	string;
@@ -106,7 +104,7 @@ Tools9p: module {
 Qroot, Qtools, Qhelp, Qregistry, Qctl, Qpaths, Qbudget, Qactivity, Qprovision,
 	Qmeta, Qmetarole, Qmetaxenith, Qmetaactid, Qmetanodevs, Qgrantable,
 	Qns, Qevent, Qview, Qmetaaudit,
-	Qagent, Qagentnew, Qagentctl, Qagentlimits, Qagentk: con iota;
+	Qagent, Qagentnew, Qagentctl, Qagentlimits, Qagentk, Qtree: con iota;
 Qtoolbase: con 100;       # Tool qid blocks start at 100
 TOOL_STRIDE: con 5;       # Qids per tool: 0=dir, 1=ctl, 2=doc, 3=schema, 4=run
 Qtool_dir: con 0;         # Offset: tool directory
@@ -157,14 +155,7 @@ vers: int;
 SHADOW_BASE: con "/tmp/.veltro-ns/shadow";
 
 # Buffered channel for async shadow dir cleanup; asyncexec sends PID when done.
-# Reclaim, with linger set, waits until the call's process group is empty:
-# a spawn call's subagents live in name spaces built on its shadows.
-Reclaim: adt {
-	pid:	int;
-	linger:	int;
-	ack:	chan of int;	# linger: sent to once the group is watched
-};
-cleanupchan: chan of ref Reclaim;
+cleanupchan: chan of int;
 # `activity create` plus the following activity-list read is one allocation
 # transaction. The long-lived dispatcher owns its serialization (INFR-362).
 taskcreatelock: chan of int;
@@ -188,9 +179,16 @@ serving := 1;
 nextqid := 0;	# the next tool's block of qids; only grows
 
 # The agent tree this server is part of, and this agent's id in it (0:
-# the root, the tools9p started by hand).
-tree: ref Tree;
+# the root, the tools9p started by hand).  The rest is in files (treereq).
+treename: string;			# agent K is posted as #sagent.<treename>.K
 myid := 0;
+up: ref Sys->FD;			# not the root: its account on its parent's tree file
+agents: list of ref Agent;		# its children, alive; replaced, not changed in place
+agl: chan of int;			# held while agents changes
+accounts: list of ref Account;		# the tree file's fids (serve loop only)
+treel: chan of int;			# held while a request is on up
+limits: list of ref Limit;		# the root's
+nextid := 1;				# the root's: no id is used twice in a tree
 LIMITSFILE: con "/lib/veltro/limits";	# the limits a root starts with
 
 # Mapping from tool name to .dis path
@@ -206,7 +204,6 @@ TOOL_PATHS := array[] of {
 	# Execution
 	("exec",    "/dis/veltro/tools/exec.dis"),
 	("launch",  "/dis/veltro/tools/launch.dis"),
-	("spawn",   "/dis/veltro/tools/spawn.dis"),
 	# UI
 	("xenith",  "/dis/veltro/tools/xenith.dis"),
 	("present", "/dis/veltro/tools/present.dis"),
@@ -284,7 +281,7 @@ usage()
 	sys->fprint(stderr, "\n");
 	sys->fprint(stderr, "Available tools:\n");
 	sys->fprint(stderr, "  Core:    read, list, find, search, grep, write, edit\n");
-	sys->fprint(stderr, "  Execute: exec, launch, spawn\n");
+	sys->fprint(stderr, "  Execute: exec, launch, agent\n");
 	sys->fprint(stderr, "  UI:      xenith, ask, present, gap\n");
 	sys->fprint(stderr, "  Utils:   diff, json, webfetch, git, memory, todo, websearch\n");
 	sys->fprint(stderr, "  Vision:  vision, gpu\n");
@@ -399,8 +396,12 @@ init(nil: ref Draw->Context, args: list of string)
 	args = arg->argv();
 	arg = nil;
 	mountpt_g = mountpt;
-	if(tree == nil)
-		tree = newtree();
+	agl = chan[1] of int;
+	treel = chan[1] of int;
+	if(up == nil) {
+		treename = string sys->pctl(0, nil);
+		limits = readlimits(LIMITSFILE);
+	}
 	# Remaining args are tool names to register
 	if(args == nil)
 		usage();  # Need at least one tool
@@ -418,7 +419,7 @@ init(nil: ref Draw->Context, args: list of string)
 	# Shadow dirs left by a previous session (crash or kill) are swept by
 	# shadowcleanloop when it starts; the current session's are cleaned
 	# per invocation by the same proc.
-	cleanupchan = chan[32] of ref Reclaim;
+	cleanupchan = chan[32] of int;
 	taskcreatelock = chan[1] of int;
 	manifestgate = chan[1] of int;
 	evpostc = chan[4] of string;
@@ -490,9 +491,10 @@ provisioned(args: list of string, ready: chan of string)
 	init(nil, args);
 }
 
-agent(args: list of string, t: ref Tree, id: int, ready: chan of string)
+agent(args: list of string, u: ref Sys->FD, t: string, id: int, ready: chan of string)
 {
-	tree = t;
+	up = u;
+	treename = t;
 	myid = id;
 	provready = ready;
 	init(nil, args);
@@ -1166,7 +1168,6 @@ gentoollist(): string
 }
 
 # Generate registry list (space-separated for /_registry)
-# Used by spawn.b to validate tools without causing deadlock
 genregistrylist(): string
 {
 	result := "";
@@ -1462,8 +1463,8 @@ argstring(b: array of byte): string
 }
 
 # The call's proc holds nothing of the server's connection (its answer
-# goes by answerc): a call that outlives the server, as a spawn call
-# with a scheduled subagent does, would otherwise keep the server's end
+# goes by answerc): a call that outlives the server would otherwise
+# keep the server's end
 # of the mount open, and what was mounted on it would wait for ever
 # where it should be told the server has gone.
 asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
@@ -1512,7 +1513,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(enverr != nil) {
 		setresult(ti, c, "error: " + enverr);
 		replyerr(cr, "cannot isolate tool environment");
-		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		cleanupchan <-= mypid;
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1536,7 +1537,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(ti.name != "exec" && sys->pctl(Sys->NODEVS, nil) < 0) {
 		setresult(ti, c, "error: cannot disable device attachment");
 		replyerr(cr, "cannot disable device attachment");
-		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		cleanupchan <-= mypid;
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1550,7 +1551,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0) {
 		setresult(ti, c, "error: cannot bind activity tool service");
 		replyerr(cr, "cannot bind activity tool service");
-		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		cleanupchan <-= mypid;
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1563,19 +1564,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(nserr != nil) {
 		setresult(ti, c, "error: namespace restriction failed: " + nserr);
 		replyerr(cr, "namespace restriction failed");
-		cleanupchan <-= ref Reclaim(mypid, 0, nil);
-		releasetaskcreate(locked);
-		return;
-	}
-	# A spawn call is the parent of the subagents it starts: they, and
-	# all they start, are in process groups below this one, made here
-	# once the call's own servers (its scratch and overlays, which must
-	# outlive them) have been started in the server's.
-	linger := ti.name == "spawn";
-	if(linger && sys->pctl(Sys->NEWPGRP, nil) < 0) {
-		setresult(ti, c, "error: cannot create process group");
-		replyerr(cr, "cannot create process group");
-		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		cleanupchan <-= mypid;
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1592,17 +1581,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	# leak: nothing else knows those directories exist, and the startup
 	# sweep only runs on the next process.  The client has already been
 	# replied to above, so blocking here delays only this proc's exit.
-	#
-	# A spawn call's are kept while anything of the call is left: a
-	# subagent it scheduled runs in a name space built on them, and with
-	# them gone had no file it could name.  The cleanup proc watches the
-	# call's group and reclaims when its last process has gone.
-	if(linger) {
-		ack := chan of int;
-		cleanupchan <-= ref Reclaim(mypid, 1, ack);
-		<-ack;
-	} else
-		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+	cleanupchan <-= mypid;
 }
 
 rf(f: string): string
@@ -1758,33 +1737,11 @@ shadowcleanloop()
 	# late, and whoever started it and then used it found no /tool.
 	cleanshadows();
 	for(;;) {
-		r := <-cleanupchan;
-		if(r == nil)
-			break;
+		pid := <-cleanupchan;
 		# A fork that failed gave no pid: nothing was made to remove.
-		# (It was sent as it came, -1, which ended this loop: no
-		# shadow was reclaimed again.)
-		if(r.pid <= 0)
-			continue;
-		if(r.linger)
-			spawn reclaimwhengone(r);
-		else
-			removepidshadows(r.pid);
+		if(pid > 0)
+			removepidshadows(pid);
 	}
-}
-
-# Reclaim a call's shadows once its process group has no process left
-# (prog(3)'s grpwait).  The call waits for ack: the file must be open
-# before the group's leader has gone.
-reclaimwhengone(r: ref Reclaim)
-{
-	fd := sys->open(sys->sprint("/prog/%d/grpwait", r.pid), Sys->OREAD);
-	r.ack <-= 1;
-	if(fd != nil) {
-		buf := array[64] of byte;
-		sys->read(fd, buf, len buf);
-	}
-	removepidshadows(r.pid);
 }
 
 # Ensure a directory exists
@@ -2220,11 +2177,14 @@ killpid(pid: int)
 # most alive in one root's tree; children, the most alive under one
 # agent.  A root reads its first values from LIMITSFILE.
 #
-
-newtree(): ref Tree
-{
-	return ref Tree(chan[1] of int, string sys->pctl(0, nil), 1, nil, readlimits(LIMITSFILE));
-}
+# The count and the limits are the root's, and reach the rest of the tree
+# through files: each agent's tools9p holds a fid of its parent's tree
+# file (Qtree, at the root of the control plane and in no call's /tool)
+# for its life, its account, and sends what it is asked up it.  An
+# account counts the agents alive below its holder, so the root counts
+# them all, made here or anywhere else; when its fid goes, closed or
+# with its holder's processes killed, what it counted goes with it.
+#
 
 LIMITS := array[] of {"agents", "children"};
 
@@ -2266,19 +2226,9 @@ readlimits(f: string): list of ref Limit
 	return l;
 }
 
-treelock()
-{
-	tree.l <-= 1;
-}
-
-treeunlock()
-{
-	<-tree.l;
-}
-
 limitval(name: string): int
 {
-	for(l := tree.limits; l != nil; l = tl l)
+	for(l := limits; l != nil; l = tl l)
 		if((hd l).name == name)
 			return (hd l).val;
 	return -1;
@@ -2294,20 +2244,141 @@ setlimit(args: string): string
 	v := limitnum(hd tl w);
 	if(v < 0)
 		return "limit: not a number: " + hd tl w;
-	treelock();
-	for(l := tree.limits; l != nil; l = tl l)
+	if(up != nil)
+		return treereq("limit " + args).t1;
+	for(l := limits; l != nil; l = tl l)
 		if((hd l).name == hd w)
 			break;
 	if(l != nil)
 		(hd l).val = v;
 	else
-		tree.limits = ref Limit(hd w, v) :: tree.limits;
-	treeunlock();
+		limits = ref Limit(hd w, v) :: limits;
 	return nil;
+}
+
+# A request of the tree, answered by the root: here, or up the chain of
+# accounts.  (answer, error).
+treereq(req: string): (string, string)
+{
+	if(up == nil)
+		return treeanswer(req);
+	b := array of byte req;
+	buf := array[1024] of byte;
+	treel <-= 1;
+	err: string;
+	n := 0;
+	if(sys->write(up, b, len b) != len b)
+		err = sys->sprint("%r");
+	else if((n = sys->pread(up, buf, len buf, big 0)) < 0)
+		err = sys->sprint("%r");
+	<-treel;
+	if(err != nil)
+		return (nil, err);
+	return (string buf[0:n], nil);
+}
+
+# The root's answer: reserve <children>, the id of a new agent if the
+# limits leave room for one (children is how many its maker has);
+# limits; limit.
+treeanswer(req: string): (string, string)
+{
+	(n, w) := sys->tokenize(req, " \t");
+	if(n == 0)
+		return (nil, "empty request");
+	case hd w {
+	"reserve" =>
+		if(n != 2 || (nc := limitnum(hd tl w)) < 0)
+			return (nil, "usage: reserve <children>");
+		total := len agents;
+		for(l := accounts; l != nil; l = tl l)
+			total += (hd l).n;
+		ma := limitval("agents");
+		mc := limitval("children");
+		if(ma < 0 || mc < 0)
+			return (nil, "the limits on agents are not set (limit agents|children <n>, to /mnt/toolctl/ctl)");
+		if(total >= ma)
+			return (nil, sys->sprint("limit reached: %d agents alive in this tree (limit agents %d)", total, ma));
+		if(nc >= mc)
+			return (nil, sys->sprint("limit reached: %d children of this agent alive (limit children %d)", nc, mc));
+		return (string nextid++, nil);
+	"limits" =>
+		return (genlimits(), nil);
+	"limit" =>
+		if(n < 2)
+			return (nil, "usage: limit agents|children <n>");
+		return (nil, setlimit(req[len "limit ":]));
+	"release" =>
+		return ("", nil);
+	}
+	return (nil, "unknown request: " + hd w);
+}
+
+findaccount(fid: int): ref Account
+{
+	for(l := accounts; l != nil; l = tl l)
+		if((hd l).fid == fid)
+			return hd l;
+	return nil;
+}
+
+# A write to the tree file, in the serve loop: a request of the account
+# the fid is.  An account's reservations and releases are its, and are
+# passed up as the holder's own, so each account above counts them too.
+treewrite(fid: int, req: string): string
+{
+	a := findaccount(fid);
+	if(a == nil) {
+		a = ref Account(fid, 0, nil);
+		accounts = a :: accounts;
+	}
+	a.ans = nil;
+	(n, w) := sys->tokenize(req, " \t");
+	if(n == 2 && hd w == "release") {
+		k := limitnum(hd tl w);
+		if(k < 0 || k > a.n)
+			return "release: not that many: " + hd tl w;
+		a.n -= k;
+		if(up != nil && k > 0)
+			treereq(req);
+		return nil;
+	}
+	ans, err: string;
+	if(up == nil) {
+		# the account's own count is in the total already
+		(ans, err) = treeanswer(req);
+	} else
+		(ans, err) = treereq(req);
+	if(err != nil)
+		return err;
+	if(n > 0 && hd w == "reserve")
+		a.n++;
+	a.ans = array of byte ans;
+	return nil;
+}
+
+# The tree file's fid gone: what its account counted goes.
+treeclunk(fid: int)
+{
+	a := findaccount(fid);
+	if(a == nil)
+		return;
+	rest: list of ref Account;
+	for(l := accounts; l != nil; l = tl l)
+		if(hd l != a)
+			rest = hd l :: rest;
+	accounts = rest;
+	if(up != nil && a.n > 0)
+		treereq("release " + string a.n);
 }
 
 genlimits(): string
 {
+	if(up != nil) {
+		(ans, err) := treereq("limits");
+		if(err != nil)
+			return "error " + err + "\n";
+		return ans;
+	}
 	out := "";
 	for(i := 0; i < len LIMITS; i++) {
 		v := limitval(LIMITS[i]);
@@ -2323,17 +2394,13 @@ genlimits(): string
 # replaced, never changed in place.
 mychildren(): list of ref Agent
 {
-	l: list of ref Agent;
-	for(a := tree.agents; a != nil; a = tl a)
-		if((hd a).parent == myid)
-			l = hd a :: l;
-	return l;
+	return agents;
 }
 
 findchild(id: int): ref Agent
 {
-	for(a := tree.agents; a != nil; a = tl a)
-		if((hd a).id == id && (hd a).parent == myid)
+	for(a := agents; a != nil; a = tl a)
+		if((hd a).id == id)
 			return hd a;
 	return nil;
 }
@@ -2352,65 +2419,47 @@ genagents(): string
 
 agentspec(id: int): string
 {
-	return sys->sprint("agent.%s.%d", tree.name, id);
+	return sys->sprint("agent.%s.%d", treename, id);
 }
 
 # An id for a new child of this agent, if the limits leave room for one.
+# In the serve loop.
 agentreserve(): (int, string)
 {
-	treelock();
-	n := 0;
-	nc := 0;
-	for(a := tree.agents; a != nil; a = tl a) {
-		n++;
-		if((hd a).parent == myid)
-			nc++;
-	}
-	ma := limitval("agents");
-	mc := limitval("children");
-	err: string;
-	if(ma < 0 || mc < 0)
-		err = "the limits on agents are not set (limit agents|children <n>, to /mnt/toolctl/ctl)";
-	else if(n >= ma)
-		err = sys->sprint("limit reached: %d agents alive in this tree (limit agents %d)", n, ma);
-	else if(nc >= mc)
-		err = sys->sprint("limit reached: %d children of this agent alive (limit children %d)", nc, mc);
+	(ans, err) := treereq("reserve " + string len agents);
+	if(err != nil)
+		return (0, err);
+	(nil, w) := sys->tokenize(ans, " \t\n");
 	id := 0;
-	if(err == nil) {
-		id = tree.next++;
-		tree.agents = ref Agent(id, myid, 0, 0) :: tree.agents;
-	}
-	treeunlock();
-	return (id, err);
+	if(w != nil)
+		id = limitnum(hd w);
+	if(id <= 0)
+		return (0, "the tree's answer is no id: " + ans);
+	agl <-= 1;
+	agents = ref Agent(id, 0, 0) :: agents;
+	<-agl;
+	return (id, nil);
 }
 
-# Take id and every agent below it out of the tree: the pid that ends
-# them all (they are its processes), or 0.
+# Take a child out: the pid that ends it and all below it (they are its
+# processes), or 0.  What was below it goes from the count with its
+# account; the child itself from this agent's.
 agentdrop(id: int): int
 {
-	treelock();
+	agl <-= 1;
 	pid := 0;
-	gone := id :: nil;
-	for(;;) {
-		more := 0;
-		for(a := tree.agents; a != nil; a = tl a) {
-			ag := hd a;
-			if(ag.id == id)
-				pid = ag.pid;
-			else if(!intlist_contains(gone, ag.id) && intlist_contains(gone, ag.parent)) {
-				gone = ag.id :: gone;
-				more = 1;
-			}
-		}
-		if(!more)
-			break;
-	}
+	found := 0;
 	rest: list of ref Agent;
-	for(a := tree.agents; a != nil; a = tl a)
-		if(!intlist_contains(gone, (hd a).id))
+	for(a := agents; a != nil; a = tl a)
+		if((hd a).id == id) {
+			pid = (hd a).pid;
+			found = 1;
+		} else
 			rest = hd a :: rest;
-	tree.agents = rest;
-	treeunlock();
+	agents = rest;
+	<-agl;
+	if(found && up != nil)
+		treereq("release 1");
 	return pid;
 }
 
@@ -2450,7 +2499,24 @@ agentclose(args: string): string
 agentnew(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid, spec: string)
 {
 	(nil, toks) := sys->tokenize(spec, " \t");
-	(toollist, pathcaps, err) := delegation(toks);
+	# type=<persona>: its harness's sessions take that role
+	# (/lib/veltro/agents/<persona>.txt); the rest is the grant
+	persona := "";
+	err: string;
+	rest: list of string;
+	for(; toks != nil; toks = tl toks)
+		if(len hd toks > 5 && (hd toks)[0:5] == "type=") {
+			if(persona != "")
+				err = "duplicate type= attr";
+			persona = (hd toks)[5:];
+			if(!personaname(persona) || rf("/lib/veltro/agents/" + persona + ".txt") == nil)
+				err = "no such agent type: " + persona;
+		} else
+			rest = hd toks :: rest;
+	toollist: list of string;
+	pathcaps: list of ref BoundPath;
+	if(err == nil)
+		(toollist, pathcaps, err) = delegation(rest);
 	id := 0;
 	if(err == nil)
 		(id, err) = agentreserve();
@@ -2461,25 +2527,32 @@ agentnew(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid, spec: string)
 	c.data = nil;
 	rargs := childargs1("/tool", activityid, toollist, pathcaps, 1);
 	callstart(m.tag);
-	spawn agentstart(ref Callreply(m.tag, len m.data, nil, 0), c, id, rargs);
+	spawn agentstart(ref Callreply(m.tag, len m.data, nil, 0), c, id, rargs, persona);
 }
 
-agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string)
+personaname(s: string): int
+{
+	if(s == "" || len s > 64)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(!(s[i] >= 'a' && s[i] <= 'z' || s[i] >= '0' && s[i] <= '9' || s[i] == '-' || s[i] == '_'))
+			return 0;
+	return 1;
+}
+
+agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, persona: string)
 {
 	ready := chan[1] of string;
 	pidc := chan[1] of int;
-	spawn agentproc(id, rargs, pidc, ready);
+	spawn agentproc(id, rargs, persona, pidc, ready);
 	pid := <-pidc;
 	closed := 0;
-	treelock();
-	for(a := tree.agents; a != nil; a = tl a)
-		if((hd a).id == id)
-			break;
-	if(a != nil)
-		(hd a).pid = pid;
+	agl <-= 1;
+	if((ag := findchild(id)) != nil)
+		ag.pid = pid;
 	else
 		closed = 1;
-	treeunlock();
+	<-agl;
 	why: string;
 	if(closed)
 		why = "closed while it was made";
@@ -2502,11 +2575,10 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string)
 		replyerr(cr, "agent not made: " + why);
 		return;
 	}
-	treelock();
-	for(a = tree.agents; a != nil; a = tl a)
-		if((hd a).id == id)
-			(hd a).up = 1;
-	treeunlock();
+	agl <-= 1;
+	if((ag = findchild(id)) != nil)
+		ag.up = 1;
+	<-agl;
 	c.data = array of byte (string id + "\n");
 	answer(cr, ref Rmsg.Write(cr.tag, cr.count));
 	evpostc <-= "agents";
@@ -2514,10 +2586,16 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string)
 
 # The agent's process: its name space, its tool service and harness in
 # it, and its views posted, served by exporting them from here.
-agentproc(id: int, rargs: list of string, pidc: chan of int, ready: chan of string)
+agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, ready: chan of string)
 {
-	pidc <-= sys->pctl(Sys->FORKNS, nil);
-	why := agentup(id, rargs);
+	# descriptors of its own: its account's fid goes when it is gone
+	pidc <-= sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
+	why: string;
+	acct := sys->open(controlmount(mountpt_g) + "/tree", Sys->ORDWR);
+	if(acct == nil)
+		why = sys->sprint("no account on the tree: %r");
+	else
+		why = agentup(id, acct, rargs, persona);
 	post9p: Post9p;
 	if(why == nil) {
 		post9p = load Post9p Post9p->PATH;
@@ -2617,14 +2695,14 @@ writenote(f, text: string)
 	sys->write(fd, b, len b);
 }
 
-agentup(id: int, rargs: list of string): string
+agentup(id: int, acct: ref Sys->FD, rargs: list of string, persona: string): string
 {
 	t9p := load Tools9p "/dis/veltro/tools9p.dis";
 	if(t9p == nil)
 		return sys->sprint("cannot load tools9p: %r");
 	tready := chan[1] of string;
 	{
-		t9p->agent(rargs, tree, id, tready);
+		t9p->agent(rargs, acct, treename, id, tready);
 	} exception e {
 	"*" =>
 		return "its tool service did not start: " + e;
@@ -2636,7 +2714,9 @@ agentup(id: int, rargs: list of string): string
 		return sys->sprint("cannot load veltrosrv: %r");
 	vargs := "veltrosrv" :: "-m" :: "/tool" :: "-M" :: "/mnt/veltro" :: "-c" :: "/mnt/agent" ::
 		"-S" :: sys->sprint("/tmp/veltro/scratch/%d", activityid) ::
-		"-a" :: "agent=" + agentspec(id) :: nil;
+		"-a" :: "child=" + agentspec(id) :: nil;
+	if(persona != "")
+		vargs = "veltrosrv" :: "-P" :: persona :: tl vargs;
 	{
 		vs->init(nil, vargs);
 	} exception e {
@@ -2668,7 +2748,7 @@ manifestpath(mpt: string): string
 {
 	# an agent's tools9p is at /tool in its own name space
 	if(myid != 0)
-		return sys->sprint("/tmp/veltro/.ns/manifest.agent.%s.%d", tree.name, myid);
+		return sys->sprint("/tmp/veltro/.ns/manifest.agent.%s.%d", treename, myid);
 	if(mpt == "/tool")
 		return "/tmp/veltro/.ns/manifest";
 	# Extract suffix after "/tool."
@@ -2766,15 +2846,6 @@ applynsrestriction(invokedtool: string): string
 	#   - /dis/veltro/tools restricted to registered .dis files (step 2)
 	# sh.dis appears ONLY if exec was explicitly passed by the caller.
 	toolnames := invokedtool :: nil;
-	# spawn delegates. Its children load their tools from /dis/veltro/tools
-	# when it runs, in namespaces forked from this one and narrowed to each
-	# child's spec; so the spawn invocation holds the delegation budget's
-	# authority, and only that (INFR-486). A tool outside the budget is not
-	# in this namespace for a child to load.
-	if(invokedtool == "spawn")
-		for(cb := childbudget(); cb != nil; cb = tl cb)
-			if(!strlist_contains(toolnames, hd cb))
-				toolnames = hd cb :: toolnames;
 	# Merge extpaths (from -p flags) and boundpaths (from runtime bindpath ctl).
 	# Called per-invocation from asyncexec(), so boundpaths always reflects
 	# the current state — paths bound via the GUI after startup are captured.
@@ -2800,12 +2871,6 @@ applynsrestriction(invokedtool: string): string
 			allpaths = "/mnt/wallet" :: allpaths;
 	for(tn := toolnames; tn != nil; tn = tl tn)
 		allpaths = addtoolpaths(allpaths, hd tn);
-	# The install's audit sink, for the spawn tool to hand to each
-	# subagent: the append file alone.  Seen from here it can be found;
-	# from inside the call's name space it could not, so a subagent's
-	# work was never recorded, required or not.
-	if(invokedtool == "spawn" && sys->stat(Audit->LOGFILE).t0 >= 0)
-		allpaths = addpath(allpaths, Audit->LOGFILE);
 	writepaths := genwritepaths();
 	if(invokedtool == "exec")
 		writepaths = execwritepaths();
@@ -2841,12 +2906,6 @@ addtoolpaths(paths: list of string, tool: string): list of string
 		return addpath(paths, "/mnt/fractal");
 	"man" =>
 		return addpath(paths, "/mnt/man");
-	"spawn" =>
-		# Each child's own model session, opened (/mnt/llm/new) before
-		# the child's namespace is narrowed; the child keeps only its
-		# open files.  Without it no child had a model, and every spawn
-		# failed "LLM returned empty response".
-		return addpath(paths, "/mnt/llm");
 	"limbo" =>
 		# The model it asks, and the compiler and interfaces its compile
 		# gate needs (without them the gate could not run).
@@ -2869,7 +2928,10 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navop
 	# stderr keeps its number: it is used by every proc of the server,
 	# whichever descriptor table that proc has.  (Left out, its number
 	# named whatever a call later opened there.)
-	pidc <-= sys->pctl(Sys->NEWFD, 1::2::stderr.fd::srv.fd.fd::nil);
+	keep := 1::2::stderr.fd::srv.fd.fd::nil;
+	if(up != nil)
+		keep = up.fd :: keep;
+	pidc <-= sys->pctl(Sys->NEWFD, keep);
 
 	restricted := 0;
 
@@ -2970,7 +3032,6 @@ Serve:
 			Qregistry =>
 				# Return space-separated list of tool names
 				# This is a synchronous read that doesn't go through 9P message queue,
-				# avoiding deadlock when spawn.b validates tools
 				data := array of byte genregistrylist();
 				srv.reply(styxservers->readbytes(m, data));
 
@@ -3019,6 +3080,12 @@ Serve:
 			Qagentlimits =>
 				srv.reply(styxservers->readbytes(m, array of byte genlimits()));
 
+			Qtree =>
+				if((ta := findaccount(m.fid)) == nil || ta.ans == nil)
+					srv.reply(ref Rmsg.Error(m.tag, "no answer on this fid: write a request first"));
+				else
+					srv.reply(styxservers->readbytes(m, ta.ans));
+
 			Qmetarole =>
 				srv.reply(styxservers->readbytes(m, array of byte (agentrole + "\n")));
 
@@ -3036,8 +3103,8 @@ Serve:
 
 			Qmetaaudit =>
 				# Whether this install requires auditing (Audit->ONFILE,
-				# a file of the host's), for the spawn tool, whose name
-				# space has no /usr to look in.
+				# a file of the host's), for a call, whose name space
+				# has no /usr to look in.
 				av := "off";
 				if(sys->stat(Audit->ONFILE).t0 >= 0)
 					av = "required";
@@ -3234,6 +3301,12 @@ Serve:
 			Qagentnew =>
 				agentnew(srv, m, c, data);
 
+			Qtree =>
+				if((e := treewrite(m.fid, data)) != nil)
+					srv.reply(ref Rmsg.Error(m.tag, e));
+				else
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+
 			Qagentctl =>
 				(nw, w) := sys->tokenize(data, " \t");
 				if(nw == 2 && (hd w == "notify" || hd w == "quiet")) {
@@ -3291,7 +3364,7 @@ Serve:
 
 			* =>
 				# Tool ctl writes - execute asynchronously to avoid blocking serveloop.
-				# Long-running tools (e.g. spawn with multi-step LLM) can take
+				# Long-running tools (e.g. limbo asking a model) can take
 				# tens of seconds. Running them inline blocks ALL 9P traffic,
 				# which starves Xenith's row.qlock and freezes the UI.
 				# The Write reply is deferred until exec completes, so the
@@ -3333,6 +3406,7 @@ Serve:
 			}
 			evclunk(m.fid);
 			viewclunk(m.fid);
+			treeclunk(m.fid);
 			srv.clunk(m);
 
 		Remove =>
@@ -3342,6 +3416,7 @@ Serve:
 			takeargs(m.fid);
 			evclunk(m.fid);
 			viewclunk(m.fid);
+			treeclunk(m.fid);
 			srv.remove(m);
 
 		Flush =>
@@ -3488,7 +3563,7 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		c.data = array of byte ns;
 		srv.reply(styxservers->readbytes(m, c.data));
 	}
-	cleanupchan <-= ref Reclaim(mypid, 0, nil);
+	cleanupchan <-= mypid;
 }
 
 #
@@ -3662,7 +3737,7 @@ Loop:
 	}
 	if(mypid < 0)
 		return;
-	cleanupchan <-= ref Reclaim(mypid, 0, nil);
+	cleanupchan <-= mypid;
 	# the pipe's reader and this proc: the export hangs up when they go
 	fd := sys->open(sys->sprint("/prog/%d/ctl", mypid), Sys->OWRITE);
 	if(fd != nil)
@@ -3808,6 +3883,8 @@ dirgen(p: big): (ref Sys->Dir, string)
 		return (dir(Qid(p, vers, Sys->QTFILE), "ctl", big 0, 8r644), nil);
 	Qagentlimits =>
 		return (dir(Qid(p, vers, Sys->QTFILE), "limits", big 0, 8r444), nil);
+	Qtree =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "tree", big 0, 8r600), nil);
 	Qagentk =>
 		id := int (p >> 16);
 		if(findchild(id) == nil)
@@ -3878,6 +3955,8 @@ navigator(navops: chan of ref Navop)
 					n.path = big Qview;
 				"agents" =>
 					n.path = big Qagent;
+				"tree" =>
+					n.path = big Qtree;
 				"provision" =>
 					if(findtool("task") == nil) {
 						n.reply <-= (nil, Enotfound);
@@ -4063,16 +4142,21 @@ navigator(navops: chan of ref Navop)
 					count--;
 					i++;
 				}
-				if(findtool("task") != nil && i <= 13 && count > 0) {
+				if(i <= 13 && count > 0) {
+					n.reply <-= dirgen(big Qtree);
+					count--;
+					i++;
+				}
+				if(findtool("task") != nil && i <= 14 && count > 0) {
 					n.reply <-= dirgen(big Qprovision);
 					count--;
 					i++;
 				}
 
 				# Remaining entries: registered tool directories
-				baseoff := 13;
+				baseoff := 14;
 				if(findtool("task") != nil)
-					baseoff = 14;
+					baseoff = 15;
 				idx := 0;
 				for(t := tools; t != nil && count > 0; t = tl t) {
 					ti := hd t;

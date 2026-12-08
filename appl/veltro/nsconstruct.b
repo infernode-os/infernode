@@ -360,8 +360,6 @@ restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 {
 	hidemetadata := kind != Kcoord;
-	# The spawn tool's own worker: the parent of the subagents it starts.
-	spawnworker := kind == Ktool && inlist("spawn", caps.tools);
 
 	# Preserve only the append capability while constructing the namespace.
 	# /mnt is restricted below, so opening Audit->LOGFILE afterward cannot work;
@@ -778,13 +776,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# sibling namespaces, descriptors, status, stacks and writable control files.
 	# Exec receives its own pre-opened wait descriptor from the trusted wrapper,
 	# so it needs no /prog entries even when named shell commands are granted.
-	# The spawn tool's worker is the exception: it is the parent of the
-	# subagents it starts, and stops each (its whole group) by that one's
-	# ctl file, so /prog stays whole for it.  It runs no code of the
-	# model's; a subagent's own /prog is narrowed here like anyone's.
 	(progok, nil) := sys->stat("/prog");
-	if(spawnworker)
-		progok = -1;
 	# The name space file is opened while it can be: read when the record
 	# is made, it is the name space as it then is.  (Exec's /prog is
 	# emptied here, and its record had no name space in it.)
@@ -818,10 +810,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# fixed-function tools that dial directly receive them. In particular, an
 	# exec/shell invocation remains networkless even when the same agent also
 	# has a web tool available; tools9p passes only the invoked tool in caps.
-	# The spawn tool's worker, where the install audits, dials the
-	# provenance store for itself and for each subagent (which keeps the
-	# connection, not the network).
-	if(needsnet(caps.tools) || (spawnworker && auditfd != nil)) {
+	if(needsnet(caps.tools)) {
 		safe = "net" :: safe;
 		(netaltok, nil) := sys->stat("/net.alt");
 		if(netaltok >= 0)
@@ -898,10 +887,6 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			"budget" :: "activity" :: nil;
 		if(inlist("task", caps.tools))
 			toolallow = "provision" :: toolallow;
-		# The spawn tool asks the server whether the install audits
-		# (meta/audit): its children cannot see the install's switch.
-		if(spawnworker)
-			toolallow = "meta" :: toolallow;
 		# The delegation tool's call has the agents this agent made, each
 		# one's client view at agents/<id>, mounted for the call by the
 		# tool server.
@@ -1570,7 +1555,7 @@ needsnet(tools: list of string): int
 needsui(tools: list of string): int
 {
 	uitools := "gap" :: "keyring" :: "launch" :: "present" ::
-		"spawn" :: "task" :: nil;
+		"task" :: nil;
 	for(; tools != nil; tools = tl tools)
 		if(inlist(hd tools, uitools))
 			return 1;
@@ -1643,7 +1628,7 @@ validatecapnames(names: list of string, what: string): string
 # one named for a control file kept that file in the worker's view.
 validatetoolnames(names: list of string): string
 {
-	reserved := "ctl" :: "ns" :: "event" :: "view" :: "provision" :: "meta" ::
+	reserved := "ctl" :: "ns" :: "event" :: "view" :: "provision" :: "meta" :: "agents" :: "tree" ::
 		"tools" :: "grantable" :: "help" :: "_registry" :: "paths" ::
 		"budget" :: "activity" :: nil;
 	for(; names != nil; names = tl names)

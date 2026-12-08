@@ -158,8 +158,26 @@ its `ctl` in stage 6.
    minutes), which an agent waiting on children multiplies; a timer now
    ends within a second of its answer (the session cannot kill it: it
    runs where `/prog` is not).
-3. One delegation tool; `subagent.b` and the side files go.
+   Then the count and limits moved out of a Limbo object every tools9p
+   of the tree shared (which only one VM can share) into files: each
+   agent's tools9p holds its parent's `tree` file open for its life,
+   and its requests pass up to the root; what it reserved goes back
+   when the descriptor goes.
+3. One delegation tool: done. `spawn` and `subagent.b` are gone, with
+   their tests (the guarantees they pinned, a budget tool refused and a
+   child ended with its maker, are `agent_tree_test.sh`'s); `agent` is in
+   the boot budget and the prompts, with a documentation file, an nsaudit
+   manifest and rule (`AGENT_INHERITANCE`), and `type=<role>` for an
+   agent's persona (veltrosrv `-P`). Left behind, by decision: spawn's
+   `at=`/`every=` scheduling (a scheduler is something else that writes
+   to an agent's `input`, made when it is wanted), its `model=`,
+   `temperature=` and `thinking=` (the model is the server's), and
+   `shellcmds=`. Each agent's harness writes its provenance records
+   under `child=agent.<tree>.<id>`. `nsconstruct->restrictchildns` and
+   its tests (`veltro_child_test.b`, part of
+   `vision_capability_test.b`) now serve no tool: stage 6. The side
+   files belong to `task` and provision, which stage 4 replaces.
 4. lucibridge as presenter: one approver, promote as an operator write.
 5. Remote: export, mount, grant; nsaudit's rule for agent grants.
-6. Cleanup: nsconstruct's name lists, schema-driven `toolargs`, the
-   documents.
+6. Cleanup: nsconstruct's name lists and `restrictchildns`,
+   schema-driven `toolargs`, the documents.

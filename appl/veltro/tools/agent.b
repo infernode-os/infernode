@@ -11,7 +11,7 @@ implement ToolAgent;
 # own until it is closed; nothing of it is in this agent's name space but
 # that directory.
 #
-#	new [tools=<csv>] [paths=<csv>]	make one: its id
+#	new [tools=<csv>] [paths=<csv>] [type=<role>]	make one: its id
 #	ask <id> <text>			send, and wait for its answer
 #	send <id> <text>		send; its answer is read by wait
 #	wait <id>			its answer to the last message sent it
@@ -60,7 +60,7 @@ doc(): string
 {
 	return "Agent - make agents to work beside you, and talk to them\n\n" +
 		"Usage:\n" +
-		"  agent new [tools=<csv>] [paths=<csv>]  Make an agent: its id\n" +
+		"  agent new [tools=<csv>] [paths=<csv>] [type=<role>]  Make an agent: its id\n" +
 		"  agent ask <id> <text>     Send it a message and wait for its answer\n" +
 		"  agent send <id> <text>    Send it a message and return at once\n" +
 		"  agent wait <id>           Wait for its answer to the last message\n" +
@@ -71,6 +71,8 @@ doc(): string
 		"give one read-only.  Give it what its work needs and no more.  Its\n" +
 		"workspace is yours.  It reads your messages as another agent's, and\n" +
 		"answers when its turn ends; after send you are told when it has.\n" +
+		"type= gives it a role from /lib/veltro/agents (explore, plan, research,\n" +
+		"verify, task).\n" +
 		"It keeps what was said, so a second\n" +
 		"message continues the conversation.  Close it when its work is done.\n";
 }
@@ -84,7 +86,7 @@ schema(): string
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
 				"\"command\":{\"type\":\"string\",\"description\":\"One of: new, ask, send, wait, close, list.\"}," +
-				"\"args\":{\"type\":\"string\",\"description\":\"For new: [tools=<csv>] [paths=<csv>], paths as /path or /path:ro. For ask and send: <id> then the message. For wait and close: <id>. Omit for list.\"}" +
+				"\"args\":{\"type\":\"string\",\"description\":\"For new: [tools=<csv>] [paths=<csv>] [type=<role>], paths as /path or /path:ro, role one of /lib/veltro/agents (explore, plan, research, verify, task). For ask and send: <id> then the message. For wait and close: <id>. Omit for list.\"}" +
 			"}," +
 			"\"required\":[\"command\"]" +
 		"}" +

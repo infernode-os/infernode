@@ -1,0 +1,30 @@
+agent - make agents to work beside you, and talk to them
+
+  agent new [tools=<csv>] [paths=<csv>] [type=<role>]   make one: prints its id
+  agent ask <id> <text>    send it a message and wait for its answer
+  agent send <id> <text>   send it a message and return at once
+  agent wait <id>          wait for its answer to the last message sent
+  agent close <id>         close it, and every agent it made
+  agent list               the agents you made, and the limits
+
+An agent has only what you give it: tools of your own (read, list, find,
+search and grep if you name none) and paths you hold, ":ro" after a path
+to give it read-only.  Give it what its work needs and no more.  Its
+workspace is yours: what it writes is staged with your own writes.
+type= gives it a role, /lib/veltro/agents/<role>.txt: explore, plan,
+research, verify or task.
+
+It has not seen this conversation: its first message is its whole brief.
+It reads your messages as another agent's, and answers when its turn
+ends.  It keeps what was said, so a second message continues the
+conversation.
+
+Work in parallel: make one agent per independent part, send each its
+brief, then wait for each.  After send you are told, in a note, when it
+has answered.  Close each agent when its work is done; how many may be
+alive at once is a limit the user sets ("agent list" shows it).
+
+  agent new tools=read,grep paths=/appl/veltro:ro
+  agent send 1 Find every place in /appl/veltro that opens /mnt/llm, and list them with line numbers.
+  agent wait 1
+  agent close 1

@@ -1,9 +1,9 @@
 implement Spawnfake;
 
 #
-# spawnfake - what the spawn tool's host tests need beside the real
-# tools9p and spawn (tests/host/spawn_life_test.sh,
-# tests/host/spawn_provenance_test.sh, tests/host/tools9p_call_test.sh).
+# spawnfake - what tools9p's host tests need beside the real tools9p
+# (tests/host/tools9p_call_test.sh).  Written for the spawn tool's
+# tests, which went with the tool; the name stayed.
 #
 #	spawnfake llm dir log
 #		A model service at dir, in llmsrv's shape: new, and a

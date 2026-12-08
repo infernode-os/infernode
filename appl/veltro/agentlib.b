@@ -410,7 +410,7 @@ buildsystempromptmax(ns, persona: string, max: int): string
 
 	# Load modular tool docs for non-obvious tools.
 	# exec.txt: Inferno sh differs from POSIX (single quotes, no &&, for-loop syntax)
-	# spawn.txt: complex multi-section parallel subagent syntax
+	# agent.txt: what an agent made is given, and how to talk to it
 	tooldocs := loadtooldocs(toollist);
 
 	# Substitute the agent name so no prompt file hardcodes identity.
@@ -486,11 +486,11 @@ cututf(s: string, n: int): string
 # are silently skipped.
 #
 # Only the tools whose use a description cannot carry have their whole
-# documentation here: exec (the shell is not POSIX's) and spawn (its
+# documentation here: exec (the shell is not POSIX's) and agent (its
 # grants).  Every other tool's is a file the agent reads when it needs
 # it (TOOLDOCNOTE).  All of them inlined were some 48 KB with every tool
 # on: with the base prompt, past the 65000-byte cap, and cut.
-INLINEDOCS: con "exec spawn";
+INLINEDOCS: con "exec agent";
 TOOLDOCNOTE: con "== Tools ==\nEach tool's description says what it is for.  The full " +
 	"documentation of every tool, with its options and examples, is the file " +
 	"/lib/veltro/tools/<name>.txt: read it before using a tool in a way its " +
@@ -530,13 +530,13 @@ loadreminders(toollist: list of string): string
 	# Determine which reminders are applicable
 	has_git := 0;
 	has_xenith := 0;
-	has_spawn := 0;
+	has_agent := 0;
 
 	for(t := toollist; t != nil; t = tl t) {
 		case hd t {
 		"git" =>    has_git = 1;
 		"xenith" => has_xenith = 1;
-		"spawn" =>  has_spawn = 1;
+		"agent" =>  has_agent = 1;
 		}
 	}
 
@@ -546,7 +546,7 @@ loadreminders(toollist: list of string): string
 	paths := array[3] of string;
 	n := 0;
 	if(has_git)    { paths[n] = "/lib/veltro/reminders/git.txt"; n++; }
-	if(has_spawn)  { paths[n] = "/lib/veltro/reminders/security.txt"; n++; }
+	if(has_agent)  { paths[n] = "/lib/veltro/reminders/security.txt"; n++; }
 	if(has_xenith) { paths[n] = "/lib/veltro/reminders/xenith.txt"; n++; }
 
 	reminders := "";
@@ -2153,7 +2153,7 @@ readonlytool(name: string): int
 {
 	case name {
 	"read" or "list" or "find" or "search" or "grep" or
-	"websearch" or "webfetch" or "spawn" =>
+	"websearch" or "webfetch" =>
 		return 1;
 	}
 	return 0;

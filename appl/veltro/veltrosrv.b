@@ -126,6 +126,7 @@ maxsteps := DEFAULT_MAX_STEPS;
 toolmount := "/tool";
 scratchdir := "";		# -S: backing directory for scratch files
 provtag := "";			# -a: prefix for provenance messages ("activity=0")
+defpersona := "";		# -P: every session's persona at its start
 mountpt := "/mnt/veltro";
 clientpt := "";			# -c: where the client view is mounted too
 agentname := "Veltro";
@@ -465,37 +466,116 @@ llmreadworker(fd: ref Sys->FD, ch: chan of string)
 	ch <-= result;
 }
 
-# A timeout's timer, which ends within a second of what it timed
-# answering (stoptimer): a harness keeps no sleeper per call made.  It
-# cannot be killed: the session runs where /prog is not.
-Timer: adt {
-	stopped: int;
+# Timeouts.  One process keeps every deadline the server is waiting on
+# (after), each answered on its channel when it passes unless cancelled
+# first.  It sleeps until the earliest in a sleeper of its own, which it
+# kills when an earlier deadline comes or none is left: nothing sleeps
+# for a call that has answered.  It is started by init, in the name
+# space the server was given, so /prog is there to kill by; the sessions
+# run where it is not.
+Deadline: adt {
+	at:	int;			# sys->millisec()
+	ch:	chan of int;		# buffered: never waited on
 };
+timerc: chan of (ref Deadline, int);	# (d, 1) to add, (d, 0) to cancel, (nil, 0) to go
+timergone := 0;		# then nothing is kept: a turn still ending is not held
 
-timer(ch: chan of int, ms: int, t: ref Timer)
+after(ch: chan of int, ms: int): ref Deadline
 {
-	while(ms > 0 && !t.stopped) {
-		n := 1000;
-		if(n > ms)
-			n = ms;
-		sys->sleep(n);
-		ms -= n;
+	d := ref Deadline(sys->millisec() + ms, ch);
+	if(!timergone)
+		timerc <-= (d, 1);
+	return d;
+}
+
+cancel(d: ref Deadline)
+{
+	if(d != nil && !timergone)
+		timerc <-= (d, 0);
+}
+
+timerproc(started: chan of int)
+{
+	pending: list of ref Deadline;
+	wake := chan of int;
+	gen := 0;
+	spid := 0;
+	sat := 0;
+	started <-= 1;
+	for(;;) {
+		alt {
+		(d, add) := <-timerc =>
+			if(d == nil) {
+				timergone = 1;
+				if(spid != 0)
+					killpid(spid);
+				return;
+			}
+			if(add)
+				pending = d :: pending;
+			else {
+				rest: list of ref Deadline;
+				for(l := pending; l != nil; l = tl l)
+					if(hd l != d)
+						rest = hd l :: rest;
+				pending = rest;
+			}
+		g := <-wake =>
+			if(g == gen)
+				spid = 0;
+		}
+		now := sys->millisec();
+		rest: list of ref Deadline;
+		first := 0;
+		for(l := pending; l != nil; l = tl l) {
+			d := hd l;
+			if(d.at - now <= 0) {
+				alt {
+				d.ch <-= 1 =>	;
+				* =>		;
+				}
+			} else {
+				if(rest == nil || d.at - first < 0)
+					first = d.at;
+				rest = d :: rest;
+			}
+		}
+		pending = rest;
+		if(pending == nil) {
+			if(spid != 0)
+				killpid(spid);
+			spid = 0;
+			continue;
+		}
+		if(spid != 0 && sat == first)
+			continue;
+		if(spid != 0)
+			killpid(spid);
+		gen++;
+		sat = first;
+		pidc := chan of int;
+		spawn sleeper(first - now, gen, wake, pidc);
+		spid = <-pidc;
 	}
-	if(!t.stopped)
-		ch <-= 1;
 }
 
-starttimer(ch: chan of int, ms: int): ref Timer
+sleeper(ms, g: int, wake: chan of int, pidc: chan of int)
 {
-	t := ref Timer(0);
-	spawn timer(ch, ms, t);
-	return t;
+	pidc <-= sys->pctl(0, nil);
+	sys->sleep(ms);
+	wake <-= g;
 }
 
-stoptimer(t: ref Timer)
+killpid(pid: int)
 {
-	if(t != nil)
-		t.stopped = 1;
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+timerbye()
+{
+	timerc <-= (nil, 0);
 }
 
 # Read the complete response from the ask fd at offset 0.  Blocks until
@@ -506,10 +586,10 @@ readllmfd(s: ref Session): string
 	resultch := chan[1] of string;
 	spawn llmreadworker(s.llmfd, resultch);
 	timeoutch := chan[1] of int;
-	tp := starttimer(timeoutch, LLM_READ_TIMEOUT);
+	tp := after(timeoutch, LLM_READ_TIMEOUT);
 	alt {
 	result := <-resultch =>
-		stoptimer(tp);
+		cancel(tp);
 		return result;
 	<-timeoutch =>
 		log(s, sys->sprint("LLM read timed out after %d seconds", LLM_READ_TIMEOUT / 1000));
@@ -1081,14 +1161,14 @@ Call: adt {
 	id, name, args: string;
 	resultch: chan of string;
 	timeoutch: chan of int;
-	timer: ref Timer;
+	timer: ref Deadline;
 };
 
 launch(s: ref Session, tc: ref Tcall): ref Call
 {
 	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int, nil);
 	spawn calltoolworker(s, tc.name, tc.cargs, c.resultch);
-	c.timer = starttimer(c.timeoutch, tooltimeout(tc.name));
+	c.timer = after(c.timeoutch, tooltimeout(tc.name));
 	return c;
 }
 
@@ -1096,7 +1176,7 @@ collect(c: ref Call): string
 {
 	alt {
 	result := <-c.resultch =>
-		stoptimer(c.timer);
+		cancel(c.timer);
 		return result;
 	<-c.timeoutch =>
 		# Not stopped: the harness cannot stop a tool, only stop waiting.
@@ -1114,7 +1194,7 @@ collect(c: ref Call): string
 tooltimeout(name: string): int
 {
 	case str->tolower(name) {
-	"limbo" or "spawn" or "wiki" or "agent" =>
+	"limbo" or "wiki" or "agent" =>
 		return LLM_READ_TIMEOUT;
 	}
 	return TOOL_TIMEOUT;
@@ -1964,6 +2044,7 @@ newsession(): ref Session
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
 		-1, 0);
+	s.persona = defpersona;
 	sessions = s :: sessions;
 	vers++;
 	return s;
@@ -2724,6 +2805,8 @@ serverdown()
 	}
 	if(brokerc != nil)
 		spawn brokerbye();
+	if(timerc != nil)
+		spawn timerbye();
 }
 
 brokerbye()
@@ -3175,7 +3258,7 @@ Serve:
 
 usage()
 {
-	sys->fprint(stderr, "usage: veltrosrv [-v] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]\n");
+	sys->fprint(stderr, "usage: veltrosrv [-v] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]\n");
 	raise "fail:usage";
 }
 
@@ -3209,6 +3292,10 @@ init(nil: ref Draw->Context, args: list of string)
 		'm' =>	toolmount = arg->earg();
 		'S' =>	scratchdir = arg->earg();
 		'a' =>	provtag = arg->earg();
+		'P' =>
+			defpersona = arg->earg();
+			if(!safename(defpersona) || readfile("/lib/veltro/agents/" + defpersona + ".txt") == "")
+				fatal("no such persona: " + defpersona);
 		't' =>	(nil, toolargs) = sys->tokenize(arg->earg(), ",");
 		'p' =>	(nil, pathargs) = sys->tokenize(arg->earg(), ",");
 		'M' =>	mountpt = arg->earg();
@@ -3323,6 +3410,10 @@ init(nil: ref Draw->Context, args: list of string)
 		tchanc <-= nil;
 		fatal(sys->sprint("cannot create pipe: %r"));
 	}
+	timerc = chan[32] of (ref Deadline, int);
+	tstarted := chan of int;
+	spawn timerproc(tstarted);
+	<-tstarted;
 	navops := chan of ref Navop;
 	spawn navigator(navops);
 	tchan: chan of ref Tmsg;

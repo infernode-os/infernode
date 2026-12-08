@@ -26,6 +26,9 @@ veltrosrv \- the Veltro agent harness, served as files
 ] [
 .B -M
 .I mountpoint
+] [
+.B -c
+.I clientmount
 ]
 .SH DESCRIPTION
 .I Veltrosrv
@@ -61,6 +64,37 @@ or
 .B approve
 files.  Different grants are different servers, mounted at the same
 name in different namespaces.
+.PP
+The server has two views, by the name attached to.  The operator view
+(attach name
+.BR ctl )
+is what its starter is given at the mount point: every file below.
+The client view (attach name empty) is what one agent may be given of
+another:
+.B new
+and each session's
+.BR input ,
+.BR text ,
+.BR log ,
+.B status
+and
+.BR ctl ,
+whose writes are only
+.B cancel
+and
+.BR close .
+.BR approve ,
+.B note
+and
+.B context
+are not in the client view's tree, so no walk of it reaches them.
+Words written to
+.B input
+through the client view are another agent's: they are shown under
+.B "== agent"
+and given to the model framed as another agent's words, information to
+weigh and not the user's instruction.  Through the operator view they
+are the user's.
 .PP
 The options:
 .TP
@@ -98,7 +132,12 @@ or
 suffix sets the permission.
 .TP
 .BI -M " mountpoint"
-serve at another name.
+mount the operator view at another name.
+.TP
+.BI -c " clientmount"
+mount the client view at
+.I clientmount
+too.
 .SH FILES
 .TF approve
 .TP
@@ -162,12 +201,18 @@ a write or edit under
 .B /lib
 or
 .BR /dev ,
-a task's staged changes applied
-.RB ( "task promote" ),
-a text message sent
-.RB ( sms )
-and a call placed
-.RB ( dial ).
+and a call of any tool that exports
+.BR effect ,
+an account of what the call would do outside the name space, which is
+what the operator is asked (a task's staged changes applied by
+.BR "task promote" ,
+a text message sent by
+.BR sms ,
+a call placed by
+.BR dial ).
+Every tool module is looked at when the server starts; a call of a tool
+that was no module then is not run, as whether it needs leave cannot be
+known.
 .RE
 .IP
 Read: the settings, as
@@ -175,14 +220,22 @@ Read: the settings, as
 pairs on one line.
 .TP
 .BI id /input
-write: one user message.  It starts a turn; while one runs the write
-fails with
-.BR busy .
+write: one message, the user's (operator view) or another agent's
+(client view).  It starts a turn; written while one runs, it is
+queued, and sent with the next tool results or as the next turn.
+.TP
+.BI id /note
+write (operator view): one message from the harness's operator, such
+as the news that an agent this one started has ended.  Shown under
+.B "== note"
+and given to the model framed as the harness's; otherwise as
+.BR input .
 .TP
 .BI id /text
 read: the conversation as the user sees it, as messages each headed by
 a line
 .BR "== user" ,
+.BR "== agent" ,
 .B "== veltro"
 or
 .BR "== note" ,
@@ -221,11 +274,8 @@ one line:
 is the call as it will run, whole, with control characters written out
 .RB ( \en ,
 .BR \ex1b ),
-or for
-.BR task ,
-.B sms
-and
-.B dial
+or for a tool that exports
+.B effect
 the tool's own account of it.  A command too long to show whole is not
 asked about and not run; of a write's content the middle may be left
 out, and the line says how much.

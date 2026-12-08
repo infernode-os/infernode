@@ -168,6 +168,13 @@ SCENARIOS = {
         {"tools": [tool("list", "/mnt/veltro")]},
         {"content": "Probed."},
     ],
+    # A call of a tool the tool server has and there was no module of
+    # when the agent started: not run, as whether it needs the user's
+    # leave cannot be known (veltrosrv_views_test).
+    "late_tool": [
+        {"tools": [tool("find", FIX)]},
+        {"content": "Told no."},
+    ],
     "approval_deny": [
         {"tools": [tool("write", "/dis/agentloop-probe.txt probe")]},
         {"content": "Write was handled."},

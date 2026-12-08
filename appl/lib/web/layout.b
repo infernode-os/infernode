@@ -2423,6 +2423,8 @@ lay(root: ref Box, width, height: int)
 			if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil)
 				a.area = flexarea(root, a.sparent);
 			layabs(l, a, root, Rect((-root.x, -root.y), (width - root.x, height - root.y)));
+			if(a.icb != nil && a.area == nil && underclamp(a.icb))
+				clamphide(a.box);	# (as positioned())
 		}
 	}
 	l.pending = nil;
@@ -9427,7 +9429,18 @@ positioned(l: ref L, b: ref Box)
 		if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil)
 			a.area = flexarea(b, a.sparent);
 		layabs(l, a, b, pr);
+		if(a.icb != nil && a.area == nil && underclamp(a.icb))
+			clamphide(a.box);	# its inline containing block is after line-clamp's last line (line-clamp-with-abspos-015, -017)
 	}
+}
+
+# b is inside a line-clamp container
+underclamp(b: ref Box): int
+{
+	for(p := b.parent; p != nil; p = p.parent)
+		if(clampof(p) != 0)
+			return 1;
+	return 0;
 }
 
 layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
@@ -13515,7 +13528,7 @@ clampable(c: ref Box): int
 # line-clamp-auto-046, -047)
 clampwhole(c: ref Box): int
 {
-	return isbfc(c) || c.st.contain & Style->CTsize;
+	return isbfc(c) || c.st.contain & Style->CTsize || istag(c, Dom->Tfieldset);	# (a fieldset is a formatting context of its own: webkit-line-clamp-027)
 }
 
 # line-clamp: auto's clamp points are after blocks as well as lines: a

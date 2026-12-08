@@ -4589,6 +4589,14 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 	# container, for -webkit-line-clamp
 	if(st.wbox & WBbox && !(st.wbox & WBvert) && st.display == Dblock)
 		st.display = Dflex;
+	else if((st.wbox & (WBbox|WBvert)) == (WBbox|WBvert)) {
+		case st.display {
+		Dinlineflex =>
+			st.display = Dinlineblock;	# -webkit-inline-box (webkit-line-clamp-024)
+		Dflex =>
+			st.display = Dblock;
+		}
+	}
 	# aspect-ratio does not apply to the boxes inside a table (Sizing 4
 	# §5.1; aspect-ratio/table-element-001)
 	case st.display {
@@ -7121,7 +7129,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.runin = sawrunin;
 		st.inlineli = sawinlineli;
 		st.wbox &= ~WBbox;
-		if(id == "-webkit-box")
+		if(id == "-webkit-box" || id == "-webkit-inline-box")
 			st.wbox |= WBbox;
 	"-webkit-box-orient" =>
 		case id {

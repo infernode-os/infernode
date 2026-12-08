@@ -3904,6 +3904,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		if(!row)
 			(ms, me) = (k.mt, k.mb);
 		outer := fa[i].hyp + real fa[i].mm;
+		if(st.flexbalance && outer < 0.0)
+			outer = 0.0;	# (floored at zero to count a balance's lines)
 		need := outer;
 		if(trimend)
 			need -= real me;
@@ -3918,6 +3920,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			lines = ref Fline(fa[st0:i], 0, 0, 0, 0, 0, 0) :: lines;
 			st0 = i;
 			used = fa[i].hyp + real fa[i].mm;
+			if(st.flexbalance && used < 0.0)
+				used = 0.0;
 			if(trimstart)
 				used -= real ms;
 		} else
@@ -3927,10 +3931,20 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		lines = ref Fline(fa[st0:n], 0, 0, 0, 0, 0, 0) :: lines;
 	# (as many as wrapping makes, or flex-line-count, as many as there
 	# are items at most: Flexbox 2 §6.1)
-	if(st.flexbalance && st.flexwrap != 0 && mainavail >= 0 && n <= Maxbalanceitems &&
-	   (nbl := max(len lines, min(st.flexlines, n))) > 1)
-		if((bl := flexbalance(fa[0:n], nbl, gapmain, mainavail)) != nil)
+	if(st.flexbalance && st.flexwrap != 0 && n <= Maxbalanceitems &&
+	   (nbl := max(len lines, min(st.flexlines, n))) > 1) {
+		room := mainavail;
+		if(room < 0) {
+			# no room given: as long as the longest line of the
+			# narrowest balance
+			sl: list of int;
+			for(i = 0; i < n; i++)
+				sl = max(ir(fa[i].hyp) + fa[i].mm, 0) :: sl;
+			room = narrowestlines(sl, gapmain, nbl);
+		}
+		if((bl := flexbalance(fa[0:n], nbl, gapmain, room)) != nil)
 			lines = bl;
+	}
 	la := array[len lines] of ref Fline;
 	for(i = len la - 1; i >= 0; i--) {
 		la[i] = hd lines;

@@ -12,6 +12,13 @@ set -eu
 
 ROOT="$(cd "${ROOT:-$(dirname "$0")/../..}" && pwd)"	# absolute: the gate starts its helpers from elsewhere
 GATE="$ROOT/tools/claude-gate/claude_gate.py"
+# Ten seconds at most for a gate expected to refuse to start: macOS has
+# no timeout(1).
+LIMIT10='import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[1:], timeout=10).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)'
 PORT=21435
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -240,9 +247,9 @@ pass "CLAUDE_GATE_SESSIONS=0 replays; CLAUDE_GATE_EFFORT=cli passes none"
 
 # Bind guard: no authentication of its own, so a non-loopback host is
 # refused at start unless CLAUDE_GATE_ALLOW_REMOTE=1, and then warned of.
-out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_PORT=21499 timeout 10 python3 "$GATE" 2>&1 || true)"
+out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_PORT=21499 python3 -c "$LIMIT10" python3 "$GATE" 2>&1 || true)"
 echo "$out" | grep -q "is not a loopback address" || fail "gate started on 0.0.0.0 without the override ($out)"
-out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST= CLAUDE_GATE_PORT=21499 timeout 10 python3 "$GATE" 2>&1 || true)"
+out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST= CLAUDE_GATE_PORT=21499 python3 -c "$LIMIT10" python3 "$GATE" 2>&1 || true)"
 echo "$out" | grep -q "is not a loopback address" || fail "gate started on every interface (empty host) ($out)"
 CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_ALLOW_REMOTE=1 CLAUDE_GATE_PORT=21499 \
     python3 "$GATE" >"${TMPDIR:-/tmp}/gate_remote.$$" 2>&1 &

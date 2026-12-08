@@ -12,6 +12,13 @@ set -eu
 
 ROOT="$(cd "${ROOT:-$(dirname "$0")/../..}" && pwd)"	# absolute: the gate starts its helpers from elsewhere
 GATE="$ROOT/tools/codex-gate/codex_gate.py"
+# Ten seconds at most for a gate expected to refuse to start: macOS has
+# no timeout(1).
+LIMIT10='import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[1:], timeout=10).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)'
 PORT=21436
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -794,9 +801,9 @@ pass "reasoning_effort mapped to Codex's effort, none by default"
 
 # Bind guard: no authentication of its own, so a non-loopback host is
 # refused at start unless CODEX_GATE_ALLOW_REMOTE=1, and then warned of.
-out="$(CODEX_GATE_MOCK=1 CODEX_GATE_HOST=0.0.0.0 CODEX_GATE_PORT=21498 timeout 10 python3 "$GATE" 2>&1 || true)"
+out="$(CODEX_GATE_MOCK=1 CODEX_GATE_HOST=0.0.0.0 CODEX_GATE_PORT=21498 python3 -c "$LIMIT10" python3 "$GATE" 2>&1 || true)"
 echo "$out" | grep -q "is not a loopback address" || fail "gate started on 0.0.0.0 without the override ($out)"
-out="$(CODEX_GATE_MOCK=1 CODEX_GATE_HOST= CODEX_GATE_PORT=21498 timeout 10 python3 "$GATE" 2>&1 || true)"
+out="$(CODEX_GATE_MOCK=1 CODEX_GATE_HOST= CODEX_GATE_PORT=21498 python3 -c "$LIMIT10" python3 "$GATE" 2>&1 || true)"
 echo "$out" | grep -q "is not a loopback address" || fail "gate started on every interface (empty host) ($out)"
 CODEX_GATE_MOCK=1 CODEX_GATE_HOST=0.0.0.0 CODEX_GATE_ALLOW_REMOTE=1 CODEX_GATE_PORT=21498 \
     python3 "$GATE" >"${TMPDIR:-/tmp}/gate_remote.$$" 2>&1 &

@@ -415,6 +415,16 @@ advance(f: ref Typeface, c: int): real
 	return advanceg(f, o, g, c);
 }
 
+# East Asian Wide and Fullwidth characters (UAX #11), as far as the
+# bitmap fallback draws them: Hangul jamo, the CJK blocks, Hangul
+# syllables, compatibility ideographs and forms, fullwidth forms
+widechar(c: int): int
+{
+	return c >= 16r1100 && c <= 16r115F || c >= 16r2E80 && c <= 16rA4CF && c != 16r303F ||
+		c >= 16rAC00 && c <= 16rD7A3 || c >= 16rF900 && c <= 16rFAFF || c >= 16rFE30 && c <= 16rFE4F ||
+		c >= 16rFF00 && c <= 16rFF60 || c >= 16rFFE0 && c <= 16rFFE6;
+}
+
 # format characters (bidi controls, joiners, the byte-order mark, the
 # soft hyphen): no glyph, no advance
 zerowidth(c: int): int
@@ -430,7 +440,10 @@ advanceg(f: ref Typeface, o: ref OutlineFont->Face, g, c: int): real
 		if(f.fallback != nil) {
 			s := "";
 			s[0] = c;
-			return real f.fallback.width(s);
+			w := real f.fallback.width(s);
+			if(w > 0.0 && widechar(c))
+				return f.size;	# a wide character is an em, as CJK fonts have it, whatever size the bitmap was drawn at
+			return w;
 		}
 		if(f.outline == nil)
 			return f.size / 2.0;
@@ -889,7 +902,10 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 		if(o == nil && f.fallback != nil) {
 			t := "";
 			t[0] = c;
-			# bitmap fallback: align its baseline with ours
+			# bitmap fallback: align its baseline with ours, a wide
+			# character centred in its em
+			if(widechar(c) && (bw := real f.fallback.width(t)) > 0.0 && adv[i] > bw)
+				gx += (adv[i] - bw) / 2.0;
 			dst.text(Point(int gx, gy - f.fallback.ascent), src, Point(0, 0), f.fallback, t);
 			continue;
 		}

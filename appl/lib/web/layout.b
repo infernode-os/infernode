@@ -12799,7 +12799,7 @@ autospacepass(items: list of ref Item)
 				a := prev.text[pa];
 				c := it.text[pc];
 				if(isideograph(a) && isalnumeral(c) || isalnumeral(a) && isideograph(c)) {
-					sp := prev.box.st.fontsize/8.0;
+					sp := real ir(prev.box.st.fontsize/8.0);	# in whole pixels, as a margin of 0.125ic is laid out (text-autospace-elements-005)
 					prev.w += sp;
 					prev.tls += sp;
 				}
@@ -14668,6 +14668,10 @@ segwidth(il: list of ref Item): real
 		Iword =>
 			if(prev != nil && wordgap(prev.box, prev.text, x, 0))
 				return segend(w, pos, trail, tailneg);
+			if(x.hang == 2) {
+				prev = x;	# a closing mark that hangs at the end: not part of what must fit (hanging-punctuation-inline-001)
+				continue;
+			}
 			pos += x.w;
 			trail = x.tls;
 			tailneg = 0.0;

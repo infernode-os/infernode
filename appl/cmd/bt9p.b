@@ -1698,6 +1698,12 @@ must(what: string, op: int, params: array of byte): (array of byte, string)
 # answered 5 to 7 of 12 hosts' pages and the Pi 5 5 of 10, against all of
 # them with this (#1361); about 7% of the radio's time, against 1%
 pagescan := array[] of { 640*8/5, 24*8/5, 1 };
+# the name and class ctl gave, which a controller's reset forgets as it
+# forgets the page scan: put back at every up, so a board turned off and
+# on (Settings' Bluetooth view) is still the name its card gave it, not
+# the chip's own ("BCM43455 37.4MHz Raspberry Pi 3+-0190")
+ctlname: string;
+ctlclass := -1;
 pagetypes := array[] of {"standard", "interlaced"};
 
 pagescanargs(args: list of string): array of int
@@ -1876,6 +1882,18 @@ bringup(r: ref Ctlres): string
 	while(n < len ret && ret[n] != byte 0)
 		n++;
 	r.name = string ret[0:n];
+	if(ctlname != nil){
+		p := array[248] of { * => byte 0 };
+		b := array of byte ctlname;
+		if(len b > 247)
+			b = b[0:247];
+		p[0:] = b;
+		(nil, e) := must("name", Bthci->WriteLocalName, p);
+		if(e == nil)
+			r.name = ctlname;
+	}
+	if(ctlclass >= 0)
+		cmd(Bthci->WriteClassOfDevice, array[] of { byte ctlclass, byte (ctlclass >> 8), byte (ctlclass >> 16) });
 	# every event the host understands; reserved bits stay clear
 	mask := array[8] of { * => byte 16rff };
 	mask[5] = byte 16r1f;
@@ -2140,9 +2158,9 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 		if(r.addr != nil)
 			addr = r.addr;
 		if(r.name != nil)
-			name = r.name;
+			name = ctlname = r.name;
 		if(r.class >= 0)
-			class = r.class;
+			class = ctlclass = r.class;
 		if(r.disc >= 0)
 			discoverable = r.disc;
 		if(r.conn >= 0)

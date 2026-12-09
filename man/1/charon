@@ -248,6 +248,10 @@ The pages back and forward of this one, a line each:
 .I n
 and the URL, the furthest back first, this page 0.
 .TP
+.B source
+The document's bytes as they came from the server or the file, before
+any decoding: to see a page's source, open this in an editor.
+.TP
 .B selection
 The text the last
 .B select
@@ -327,6 +331,6 @@ Drive the window from a shell:
 (Xenith's browser windows),
 .B /docs/CHARON-ENGINE.md
 .SH BUGS
-No frames, text selection, bookmarks or HTTP cache yet.
+No frames, bookmarks or HTTP cache yet.
 Scripts' storage and cookies last as long as the page; shadow DOM is
 not shown; there is no canvas, media or workers.

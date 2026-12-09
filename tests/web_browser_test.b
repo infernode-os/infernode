@@ -630,6 +630,48 @@ testLazy(t: ref T)
 	wr("ctl", "scroll 0");
 }
 
+# The source file is the document's bytes as they came: a page from a
+# file is that file byte for byte (bytes that are no UTF-8 included,
+# which a string made of them would not give back), and the page
+# after it has its own.
+rdbytes(path: string): array of byte
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	a := array[0] of byte;
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0) {
+		b := array[len a + n] of byte;
+		b[0:] = a;
+		b[len a:] = buf[0:n];
+		a = b;
+	}
+	return a;
+}
+
+same(a, b: array of byte): int
+{
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
+}
+
+testSource(t: ref T)
+{
+	t.assertseq(nav(t, "open " + DIR + "source.html"), "done " + DIR + "source.html", "load");
+	want := rdbytes("/tests/charon/browser/source.html");
+	t.assert(len want > 0, "the fixture read");
+	got := rdbytes(MNT + "/source");
+	t.asserteq(len got, len want, "source: as long as the file");
+	t.assert(same(got, want), "source: the file's bytes");
+	t.assertseq(nav(t, "open " + DIR + "select.html"), "done " + DIR + "select.html", "the next page");
+	t.assert(same(rdbytes(MNT + "/source"), rdbytes("/tests/charon/browser/select.html")), "source: the next page's");
+}
+
 # Selecting text through ctl's select and reading it back: a drag
 # across two paragraphs is their text a line each, a word the word
 # under the point, a paragraph wrapped in a narrow box its words with a
@@ -871,6 +913,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveBusy", testLeaveBusy);
 	run("ImageBusy", testImageBusy);
 	run("Lazy", testLazy);
+	run("Source", testSource);
 	run("Select", testSelect);
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);

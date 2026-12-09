@@ -985,6 +985,17 @@ Face.xmetrics(f: self ref Face): (int, int)
 	return (avg, bbox);
 }
 
+Face.sxheight(f: self ref Face): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0;
+	d := fd.ttfdata;
+	if((o := sfnttable(d, "OS/2")) > 0 && o + 88 <= len d && getu16be(d, o) >= 2)
+		return geti16be(d, o + 86);
+	return 0;
+}
+
 # the offset of an sfnt table, 0 if the font has none
 sfnttable(d: array of byte, tag: string): int
 {
@@ -3873,6 +3884,7 @@ parseotf(data: array of byte): (ref FaceData, string)
 	(fd, err) := parsecff(data[cffoff:cffoff + cfflen]);
 	if(fd == nil)
 		return (nil, err);
+	fd.ttfdata = data;	# its tables, for OS/2 (isttf stays 0: the outlines are CFF's)
 	fd.gsub = parsegsub(data, gsuboff, 7);
 	fd.gpos = parsegsub(data, gposoff, 9);
 	if(cmaplen > 0)

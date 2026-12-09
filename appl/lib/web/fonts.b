@@ -473,6 +473,8 @@ Typeface.xheight(f: self ref Typeface): real
 	# the first available font's (Values 4 §6.1.1): the first whose
 	# unicode-range has the space (Fonts 4 §5.2), x or no x
 	o := firstface(f);
+	if(o != nil && (sx := o.sxheight()) > 0)	# the font's own, as browsers take it (ex-unit-002)
+		return real sx * f.size / real o.upem;
 	if(o != nil && (g := o.lookup('x')) >= 0 && (y := o.ymax(g)) > 0)
 		return real y * f.size / real o.upem;
 	if(o == nil) {

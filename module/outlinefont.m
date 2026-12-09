@@ -90,6 +90,10 @@ OutlineFont: module {
 		# (xMax - xMin), in font units; 0 where the font has none (CFF)
 		xmetrics:	fn(f: self ref Face): (int, int);
 
+		# OS/2 sxHeight, in font units; 0 where the font has none
+		# (a table before version 2, CFF)
+		sxheight:	fn(f: self ref Face): int;
+
 		# Get scaled metrics: (height, ascent, descent) in pixels
 		metrics:	fn(f: self ref Face, size: real): (int, int, int);
 

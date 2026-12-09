@@ -5554,9 +5554,16 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 				h = ah - k.mt - k.mb - vextra(k);
 			if(sh)
 				w = aw - k.ml - k.mr - hextra(k);
-			if(sv && !sh && rh > 0)
+			# (through its ratio: with none, the other size is its own;
+			# grid-item-no-aspect-ratio-stretch-1)
+			iw := k.iw;
+			ih := k.ih;
+			if(k.img != nil && iw == 0 && ih == 0 && !k.svg)
+				(iw, ih) = (dp(k.img.r.dx()), dp(k.img.r.dy()));
+			ratio := aspect(k, iw, ih);
+			if(sv && !sh && rh > 0 && ratio > 0.0)
 				w = ir(real h * real rw / real rh);
-			if(sh && !sv && rw > 0)
+			if(sh && !sv && rw > 0 && ratio > 0.0)
 				h = ir(real w * real rh / real rw);
 			# no smaller than its automatic minimum, its natural size (§6.6;
 			# column-item-minmax-img-002-ref, a track of minmax(auto, 0))
@@ -7800,32 +7807,32 @@ trackpos(t: array of ref Track, gap, avail, align: int): array of int
 	used := gap * ngaps(t);
 	for(i := 0; i < n; i++)
 		used += ir(t[i].base);
-	free := avail - used;
-	start := 0;
-	extra := 0;
+	free := real (avail - used);
+	start := 0.0;
+	extra := 0.0;	# (in fractions: rows spaced evenly land where they should, grid-self-baseline-changes-grid-area-size-002)
 	nv := 0;	# the tracks that are there: collapsed ones take no share (grid-content-distribution-with-collapsed-tracks-001)
 	for(i = 0; i < n; i++)
 		if(t[i].fit != 2)
 			nv++;
-	if(free > 0)
+	if(free > 0.0)
 		case align {
 		Style->ALend or Style->ALright or Style->ALflowend =>
 			start = free;
 		Style->ALcenter =>
-			start = free/2;
+			start = real (int free/2);
 		Style->ALbetween =>
 			if(nv > 1)
-				extra = free / (nv - 1);
+				extra = free / real (nv - 1);
 		Style->ALaround =>
-			extra = free / nz1(nv);
-			start = extra/2;
+			extra = free / real nz1(nv);
+			start = extra/2.0;
 		Style->ALevenly =>
-			extra = free / (nv + 1);
+			extra = free / real (nv + 1);
 			start = extra;
 		}
 	# accumulate in reals and round each edge, so fractional tracks
 	# tile without gaps
-	p := real start;
+	p := start;
 	any := 0;
 	for(i = 0; i < n; i++) {
 		pos[i] = ir(p);
@@ -7833,12 +7840,12 @@ trackpos(t: array of ref Track, gap, avail, align: int): array of int
 		if(t[i].fit == 2)
 			continue;	# collapsed: nothing, and no gutter
 		t[i].endp = ir(p + t[i].base);	# the track's own end: distributed space is not the track's (grid-content-distribution-with-collapsed-tracks-002)
-		p += t[i].base + real (gap + extra);
+		p += t[i].base + real gap + extra;
 		any = 1;
 	}
-	pos[n] = ir(p);
 	if(any)
-		pos[n] -= gap + extra;
+		p -= real gap + extra;
+	pos[n] = ir(p);
 	return pos;
 }
 

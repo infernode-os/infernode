@@ -2311,6 +2311,11 @@ netifcs()
 		else if(contains(st, "usb") || contains(st, "USB"))
 			kind = "USB Ethernet";
 		mac := trimnl(tread("/net/" + e + "/addr", Waitfile));
+		# a spare instance no adapter has bound (#l2, #l3 on a board
+		# whose own Ethernet is a kernel driver's) has no address:
+		# it is nothing yet, so not listed
+		if(mac == "" && kind == "wired")
+			continue;
 		stats := tread("/net/" + e + "/stats", Waitfile);
 		link := field(stats, "link:");
 		mbps := field(stats, "mbps:");
@@ -2428,6 +2433,8 @@ netbt()
 	}
 	(bst, up) := btstatusline();
 	shdr("h", "Bluetooth " + bst);
+	if(up && btwho() != "")
+		sdim("hw", btwho());
 	tk->cmd(top, "frame .content.sec.in.bb -background " + c_bg);
 	if(up)
 		tk->cmd(top, "button .content.sec.in.bb.pow -text {Turn off} -command {send act btoff}");
@@ -2445,13 +2452,13 @@ netbt()
 	tk->cmd(top, "pack .content.sec.in.bb -side top -anchor w -padx 4 -pady 3");
 	tk->cmd(top, "pack .content.sec.in.disc -side top -anchor w -padx 6");
 	sdim("bdl", "Nearby (Scan, pick one, Connect):");
-	slist("bl", 4);
+	slist("bl", 7);
 	for(i := 0; i < len bt_devs; i++){
 		(a, k) := bt_devs[i];
 		nm := bt_names[i];
-		if(nm == "")
+		if(nm == "" || nm == "-")
 			nm = "(no name)";
-		tk->cmd(top, ".content.sec.in.bl.lb insert end " + tk->quote(sys->sprint("%s  %s  %s", a, k, nm)));
+		tk->cmd(top, ".content.sec.in.bl.lb insert end " + tk->quote(sys->sprint("%s  %s  %s", nm, k, a)));
 	}
 	(nq, q) := sys->tokenize(pairq, " ");
 	if(nq >= 2){
@@ -2662,14 +2669,20 @@ btstatusline(): (string, int)
 	up := field(st, "up") == "yes" || field(st, "up") == "1";
 	if(!up)
 		return ("off", 0);
-	s := "on";
-	nm := field(st, "name");
-	ad := field(st, "addr");
-	if(nm != nil)
-		s += ": " + nm;
-	if(ad != nil)
-		s += " · " + ad;
-	return (s, 1);
+	return ("on", 1);
+}
+
+# the controller's name and address, for the line under the heading
+btwho(): string
+{
+	st := tread(BT + "/status", Waitfile);
+	s := field(st, "name");
+	if((ad := field(st, "addr")) != nil){
+		if(s != nil)
+			s += "  ";
+		s += ad;
+	}
+	return s;
 }
 
 btfield(path, key: string): string
@@ -2900,12 +2913,20 @@ netresult(r: string)
 	"btscan" =>
 		bt_devs = nil;
 		bt_names = nil;
+		# named devices first, in the order found; the unnamed
+		# (phones and beacons that send no name: nothing a person
+		# can pick by) after them
+		for(pass := 0; pass < 2; pass++)
 		for(l := lines(txt); l != nil; l = tl l){
 			(n, f) := sys->tokenize(hd l, " ");
-			if(n >= 2){
-				bt_devs = appendd(bt_devs, (hd f, hd tl f));
-				bt_names = append(bt_names, rest(f, 2));
-			}
+			if(n < 2)
+				continue;
+			nm := rest(f, 2);
+			named := nm != "" && nm != "-";
+			if(named != (pass == 0))
+				continue;
+			bt_devs = appendd(bt_devs, (hd f, hd tl f));
+			bt_names = append(bt_names, nm);
 		}
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);

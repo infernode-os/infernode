@@ -907,6 +907,24 @@ progheap(Heapqry *hq, char *va, int count, ulong offset)
 	return n;
 }
 
+/*
+ * A compiled module's pc as the Dis instruction it is in, as its stack
+ * gives it, where the module kept a pc table: an exception's text gave
+ * the machine address ("raised in Layout pc 94292915373304"), which
+ * names no line of the source.  A return address (after) is the call's.
+ */
+static WORD
+compiledpc(Inst *pc, Modlink *m, int after)
+{
+	Inst *d;
+
+	if(m->m->pctab == nil || (d = pc2dispc(pc, m->m)) == nil)
+		return (WORD)pc;
+	if(after && d > m->prog)
+		d--;
+	return d - m->prog;
+}
+
 WORD
 modstatus(REG *r, char *ptr, int len)
 {
@@ -917,12 +935,12 @@ modstatus(REG *r, char *ptr, int len)
 		f = (Frame*)r->FP;
 		snprint(ptr, len, "%s[%s]", f->mr->m->name, r->M->m->name);
 		if(f->mr->compiled)
-			return (WORD)f->lr;
+			return compiledpc(f->lr, f->mr, 1);
 		return f->lr - f->mr->prog;
 	}
 	snprint(ptr, len, "%s", r->M->m->name);	/* the name alone: it is shorter than len */
 	if(r->M->compiled)
-		return (WORD)r->PC;
+		return compiledpc(r->PC, r->M, 0);
 	PC = r->PC;
 	/* should really check for blocked states */
 	if(PC > r->M->prog)

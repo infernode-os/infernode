@@ -362,19 +362,40 @@ document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 	findobjects(p);
 	phase("objects");
 	plock();
-	{
+	if(breaking()) {	# (a fuzzer's: the raise keeps its frames, and the lock)
 		style->setcontainers(p.cqs);
 		p.computed = style->compute(d, p.styles, p.env);
-		phase("styles computed");
 		rebuild(p);
-		phase("laid out");
-	} exception e {
-	"*" =>
-		punlock();
-		raise e;
+	} else {
+		{
+			style->setcontainers(p.cqs);
+			p.computed = style->compute(d, p.styles, p.env);
+			phase("styles computed");
+			rebuild(p);
+			phase("laid out");
+		} exception e {
+		"*" =>
+			punlock();
+			raise e;
+		}
 	}
 	punlock();
 	return p;
+}
+
+# whether /env/charonbreak is set: a fuzzer's, for which a raise is
+# left to break the process where it was, its stack whole
+breakset := -1;
+breaking(): int
+{
+	if(breakset < 0) {
+		breakset = 0;
+		fd := sys->open("/env/charonbreak", Sys->OREAD);
+		b := array[8] of byte;
+		if(fd != nil && (n := sys->read(fd, b, len b)) > 0 && int string b[0:n] != 0)
+			breakset = 1;
+	}
+	return breakset;
 }
 
 # Build the boxes again from the computed styles, with the images the

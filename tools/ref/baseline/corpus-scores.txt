@@ -54,5 +54,5 @@
 0.0111 sqlite datatype3.html phone
 0.0113 sqlite wal.html laptop
 0.0105 sqlite wal.html phone
-0.0083 sqlite lang.html laptop
+0.0082 sqlite lang.html laptop
 0.0079 sqlite lang.html phone

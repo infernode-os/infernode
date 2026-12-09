@@ -11504,6 +11504,7 @@ sizekw(l: Style->Len): int
 	return l.kind == Style->Lmin || l.kind == Style->Lmax || l.kind == Style->Lfit && (l.px != 0.0 || l.pct != 0.0);
 }
 
+mcmeasure: ref Box;	# a multicol container whose content is being measured
 nowidth: ref Box;	# being measured for its content's width: its width property is ignored
 
 # a textarea's cols and rows (HTML §4.10.11: 20 and 2 by default)
@@ -11603,6 +11604,43 @@ intrinsic1(b: ref Box): (int, int)
 	if(b.kind == Ktable) {
 		(tmn, tmx) := tableintrinsic(b);
 		return (tmn + mgs(b), tmx + mgs(b));
+	}
+	if(b.kind == Kblock && ismc0(b) && b != mcmeasure) {
+		# a multicol container (Multicol 1 §3.4, as Chrome sizes it):
+		# its min-content size the smaller of its column-width and its
+		# content's, or with no column-width that many columns of its
+		# content's and the gaps; its max-content size that many columns,
+		# each the larger of the column-width and its content's, and the
+		# gaps: a multicol shrink-wrapped in a flex item was one column
+		# wide (column-grid-lanes-container-baseline-*'s references)
+		omm := mcmeasure;
+		mcmeasure = b;
+		(cmn, cmx) := intrinsic1(b);
+		mcmeasure = omm;
+		cmn -= ex;
+		cmx -= ex;
+		n := st.colcount;
+		if(n < 1)
+			n = 1;
+		g := ir(st.fontsize);
+		if(st.colgap.kind != Style->Lnormal)
+			g = res(st.colgap, 0);
+		if(g < 0)
+			g = 0;
+		if(st.colwidth.kind == Style->Lpx) {
+			cw := res(st.colwidth, 0);
+			if(cw < 1)
+				cw = 1;
+			if(cmn > cw)
+				cmn = cw;
+			if(cmx < cw)
+				cmx = cw;
+		} else
+			cmn = cmn * n + g * (n - 1);
+		cmx = cmx * n + g * (n - 1);
+		if(cmx < cmn)
+			cmx = cmn;
+		return (cmn + ex, cmx + ex);
 	}
 	if(islanes(b)) {
 		(lmn, lmx) := lanesintrinsic(b);
@@ -17049,8 +17087,12 @@ firstitem(b: ref Box): ref Box
 
 firstbaseline(b: ref Box): (int, int)
 {
+	if(mcon(b))
+		return mcbaseline(b, mcof(b), 0);
 	if(b.lines != nil && len b.lines > 0)
 		return (1, b.lines[0].base);
+	if(islanes(b) && lanesdown(b))
+		return lanesbase(b, 0);
 	if(b.kind == Kflex && b.st.flexdir < 2 && (k := flexbaseitem(b)) != nil) {
 		# a row flex container's is that of an item of its first line
 		# aligned by baselines, when there is one (Flexbox §8.5)
@@ -17072,8 +17114,12 @@ firstbaseline(b: ref Box): (int, int)
 
 lastbaseline(b: ref Box): (int, int)
 {
+	if(mcon(b))
+		return mcbaseline(b, mcof(b), 1);
 	if(b.lines != nil && len b.lines > 0)
 		return (1, b.lines[len b.lines - 1].base);
+	if(islanes(b) && lanesdown(b))
+		return lanesbase(b, 1);
 	for(i := len b.kids - 1; i >= 0; i--) {
 		k := b.kids[i];
 		if(k.inl || isoof(k))
@@ -22148,6 +22194,128 @@ mcoff(mc: ref Mc, c: int): Point
 	if(b.st.dirrtl)
 		cx = mc.n - 1 - c;
 	return Point(cx * (mc.w + mc.g), mc.starts[0] - mc.starts[c]);
+}
+
+# Lanes running down: their first baseline the highest of each lane's
+# first item's, the item with a baseline placed first in it (by its
+# margin box: wherever its margins draw it), or their last the lowest of
+# each lane's last item's, as a multicol's are its columns'
+# (column-grid-lanes-container-baseline-002a, -006a, -006c, -008). An
+# item is a lane's first (last) if it covers a part of the lanes no item
+# placed before (after) it with a baseline has.
+lanesbase(b: ref Box, last: int): (int, int)
+{
+	ks: list of ref Box;
+	for(i := 0; i < len b.kids; i++)
+		if(!b.kids[i].inl && !isoof(b.kids[i]))
+			ks = b.kids[i] :: ks;
+	ka := array[len ks] of ref Box;
+	for(i = len ka - 1; i >= 0; i--) {
+		ka[i] = hd ks;
+		ks = tl ks;
+	}
+	if(last)	# from the last placed: reversed, by margin-box bottom
+		for(i = 0; i < len ka / 2; i++)
+			(ka[i], ka[len ka - 1 - i]) = (ka[len ka - 1 - i], ka[i]);
+	for(i = 1; i < len ka; i++)	# stable, so in order (reversed) among equals
+		for(j := i; j > 0 && lanesbefore(ka[j], ka[j-1], last); j--)
+			(ka[j], ka[j-1]) = (ka[j-1], ka[j]);
+	ok := 0;
+	best := 0;
+	taken: list of (int, int);
+	for(i = 0; i < len ka; i++) {
+		k := ka[i];
+		ok1 := 0;
+		by := 0;
+		if(last)
+			(ok1, by) = lastbaseline(k);
+		else
+			(ok1, by) = firstbaseline(k);
+		if(!ok1)
+			continue;
+		x0 := k.x - k.ml;
+		x1 := k.x + k.w + k.mr;
+		if(!covered(taken, x0, x1) && (!ok || !last && k.y + by < best || last && k.y + by > best)) {
+			best = k.y + by;
+			ok = 1;
+		}
+		taken = (x0, x1) :: taken;
+	}
+	return (ok, best);
+}
+
+# is lanes item a placed before b (after it, for last)?
+lanesbefore(a, b: ref Box, last: int): int
+{
+	if(last)
+		return a.y + a.h + a.mb > b.y + b.h + b.mb;
+	return a.y - a.mt < b.y - b.mt;
+}
+
+# is [x0, x1) covered by the intervals, to within a pixel?
+covered(l: list of (int, int), x0, x1: int): int
+{
+	x0++;
+	x1--;
+	while(x0 < x1) {
+		m := l;
+		for(; m != nil; m = tl m)
+			if((hd m).t0 <= x0 && x0 < (hd m).t1)
+				break;
+		if(m == nil)
+			return 0;
+		x0 = (hd m).t1;
+	}
+	return 1;
+}
+
+# a multicol container's first baseline, the highest of its columns',
+# or its last, the lowest, as Chrome has them: each line's, or each
+# in-flow child's, taken where its column puts it (the
+# column-grid-lanes-container-baseline-* references)
+mcbaseline(b: ref Box, mc: ref Mc, last: int): (int, int)
+{
+	ok := 0;
+	best := 0;
+	ys: list of int;
+	if(b.lines != nil)
+		for(i := 0; i < len b.lines; i++)
+			ys = b.lines[i].base :: ys;
+	else
+		for(j := 0; j < len b.kids; j++) {
+			k := b.kids[j];
+			if(k.inl || isoof(k) || k.st.display == Style->Dtablecaption)
+				continue;
+			ok1 := 0;
+			by := 0;
+			if(last)
+				(ok1, by) = lastbaseline(k);
+			else
+				(ok1, by) = firstbaseline(k);
+			if(ok1)
+				ys = k.y + by :: ys;
+		}
+	# a column's first baseline is the first in it in flow order, and
+	# its last the last, wherever margins put them (-008's reference):
+	# ys was made backwards, so it is the order for the last
+	r := ys;
+	if(!last)
+		for(r = nil; ys != nil; ys = tl ys)
+			r = hd ys :: r;
+	seen := array[mc.n] of {* => 0};
+	for(; r != nil; r = tl r) {
+		y := hd r;
+		c := 0;
+		while(c + 1 < mc.n && y >= mc.starts[c+1])
+			c++;
+		if(seen[c]++)
+			continue;
+		y -= mc.starts[c] - mc.starts[0];
+		if(!ok || last && y > best || !last && y < best)
+			best = y;
+		ok = 1;
+	}
+	return (ok, best);
 }
 
 # a point in b's columns (b's border box at org) where the flow has it

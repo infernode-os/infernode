@@ -1740,7 +1740,7 @@ Session.nodeat(s: self ref Session, x, y: int): int
 	locked := trylock(s, 500);
 	n := 0;
 	{
-		(n, nil) = layout->boxat(pg.root, Point(x, y));
+		n = pg.boxat(Point(x, y));
 	} exception e {
 	"*" =>
 		if(locked)
@@ -1817,7 +1817,7 @@ Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)
 	pg := s.pg;
 	if(pg == nil)
 		return (0, ((0, 0), (0, 0)));
-	for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
+	for(l := pg.boxes(n); l != nil; l = tl l) {
 		b := hd l;
 		if(pseudo(pg, n, b))
 			continue;
@@ -2381,7 +2381,7 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 	"box" =>
 		freshen(s);
 		r := "";
-		for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
+		for(l := pg.boxes(n); l != nil; l = tl l) {
 			b := hd l;
 			if(pseudo(pg, n, b))
 				continue;
@@ -3265,7 +3265,7 @@ hbox(id, n: int): (int, int, int, int, int)
 	# measured an inline ::after, 0 high, and said there was none, so
 	# python.org hid its icons); an inline box by its fragments in the
 	# lines, as the box file has it (a span was 0 by 0)
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+	for(l := r.pg.boxes(n); l != nil; l = tl l) {
 		b := hd l;
 		if(pseudo(r.pg, n, b))
 			continue;

@@ -49,6 +49,11 @@ Page: module
 		paint:	fn(p: self ref Pg, dst: ref Draw->Image, scroll: Draw->Point);
 		pageheight:	fn(p: self ref Pg): int;
 		pinned:	fn(p: self ref Pg): int;	# a box in it stays put in the window as it scrolls
+		# what layout finds in the page, under the lock its layouts take
+		# (Layout keeps the document it reads in a global: asked of one
+		# page while another was laid out, it read the other's nodes)
+		boxat:	fn(p: self ref Pg, pt: Draw->Point): int;	# the node drawn at pt, or 0
+		boxes:	fn(p: self ref Pg, n: int): list of ref Layout->Box;	# node n's boxes
 		# progressively: the URLs of images it shows and has not got,
 		# then those that have come, laid out with them
 		wanted:	fn(p: self ref Pg): list of string;

@@ -792,6 +792,57 @@ testGrowing(t: ref T)
 	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
 }
 
+# Pages laid out while another page's boxes are asked for: Layout keeps
+# the document it reads in a global, and the session's readers (a box,
+# a click, the page's height) set it without the lock layouts take, so
+# a layout under way read its own node numbers in the other document:
+# "dereference of nil" in Dom's attr, raised in Layout (charon-fuzz)
+testLayoutWhileAsked(t: ref T)
+{
+	large := "<html><body>";
+	for(i := 0; i < 1500; i++)
+		large += sys->sprint("<div class=c%d><p>para <b>%d</b> <i>x</i></p></div>", i%7, i);
+	large += "</body></html>";
+	little := "<html><body><p>small</p></body></html>";
+	s := sess;
+	done := chan of int;
+	spawn askmany(s, done);
+	errs := 0;
+	err := "";
+	t0 := sys->millisec();
+	for(k := 0; sys->millisec() - t0 < 4000; k++) {
+		data := little;
+		if(k % 2 == 0)
+			data = large;
+		if((e := s.show(array of byte data, "text/html", DIR + "laid.html")) != nil) {
+			errs++;
+			err = e;
+		}
+	}
+	done <-= 1;
+	t.assert(errs == 0, sys->sprint("%d pages refused while another's boxes were asked for: %s", errs, err));
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
+}
+
+askmany(s: ref Session, done: chan of int)
+{
+	for(;;) alt {
+	<-done =>
+		return;
+	* =>
+		for(n := 1; n < 40; n++) {
+			{
+				s.boxof(n);
+			} exception {
+			"*" =>
+				;
+			}
+		}
+		s.pageheight();
+		sys->sleep(0);
+	}
+}
+
 readmany(c: chan of string, ms: int)
 {
 	t0 := sys->millisec();
@@ -917,6 +968,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);
 	run("Growing", testGrowing);
+	run("LayoutWhileAsked", testLayoutWhileAsked);
 	run("Posted", testPosted);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);

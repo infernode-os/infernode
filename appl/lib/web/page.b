@@ -1107,7 +1107,7 @@ Pg.target(p: self ref Pg, frag: string): int
 		p.env.target = n;
 		p.update();
 	}
-	for(l := layout->boxes(p.root, n); l != nil; l = tl l) {
+	for(l := p.boxes(n); l != nil; l = tl l) {
 		y := 0;
 		for(b := hd l; b != nil; b = b.parent)
 			y += b.y;
@@ -1198,7 +1198,57 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 
 Pg.pageheight(p: self ref Pg): int
 {
-	return layout->height(p.root);
+	plock();
+	h: int;
+	{
+		h = layout->height(p.root);
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return h;
+}
+
+# Layout's queries name the document they read (setdoc, a global of
+# Layout's): asked without the lock, as Browser's links, clicks and
+# boxes were, one set it to this page while the next page (or a frame)
+# was being laid out under the lock, and that layout read the nodes of
+# this page by its own numbers ("dereference of nil" in Dom's attr,
+# raised in Layout, from the session's loader).
+Pg.boxat(p: self ref Pg, pt: Point): int
+{
+	if(p.root == nil)
+		return 0;
+	plock();
+	n := 0;
+	{
+		(n, nil) = layout->boxat(p.root, pt);
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return n;
+}
+
+Pg.boxes(p: self ref Pg, n: int): list of ref Layout->Box
+{
+	if(p.root == nil)
+		return nil;
+	plock();
+	l: list of ref Layout->Box;
+	{
+		l = layout->boxes(p.root, n);
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return l;
 }
 
 Pg.pinned(p: self ref Pg): int

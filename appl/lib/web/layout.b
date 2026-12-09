@@ -1353,6 +1353,13 @@ isinternal(k: ref Box): int
 
 flushtable(parent: ref Box, run, r: list of ref Box): list of ref Box
 {
+	# white space after its last part is the parent's, not the table's
+	# (table-anonymous-objects-167)
+	trail: list of ref Box;
+	while(run != nil && (hd run).kind == Ktext) {
+		trail = hd run :: trail;
+		run = tl run;
+	}
 	if(run == nil)
 		return r;
 	# in an inline box the anonymous table is an inline table (§17.2.1)
@@ -1363,7 +1370,10 @@ flushtable(parent: ref Box, run, r: list of ref Box): list of ref Box
 	t := newbox(Ktable, inl, 0, style->anon(parent.st, d));
 	# cells straight in the table: tablekids wraps them in a row
 	t.kids = toarray(tablekids(t, rev(run)));
-	return t :: r;
+	r = t :: r;
+	for(; trail != nil; trail = tl trail)
+		r = hd trail :: r;
+	return r;
 }
 
 # end an inline run: wrapped in an anonymous block, unless it is only
@@ -16373,7 +16383,7 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		k.mr = 0;
 	layblock(l, k, cbw, cbh, nil, 0, 0);
 	# baseline: the last line box's, else the bottom margin edge
-	k.base = k.mt + k.h;
+	k.base = k.mt + k.h + k.mb;
 	if(k.kind == Ktable || k.kind == Kflex || k.kind == Kgrid) {
 		# an inline table's is its first row's (CSS 2.2 §10.8.1); a flex
 		# or grid container's its first item's (Flexbox §8.5, Grid §10.1)

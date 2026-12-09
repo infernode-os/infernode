@@ -982,6 +982,54 @@ declaration(v: array of ref Tok): ref Decl
 	return sharedecl(ref Decl(nm, own(val), imp));
 }
 
+# Is the blank-separated form of v an An+B (Syntax 3 §6.1)? Blanks
+# may stand only round the sign before B: "1 n", "+ 5", "even .x" and
+# "n + 1of" are not one (nth-of-invalid)
+anbspaced(v: array of ref Tok): int
+{
+	t := "";
+	for(i := 0; i < len v; i++) {
+		case v[i].kind {
+		Kws =>
+			if(t != "" && t[len t - 1] != ' ')
+				t += " ";
+		Kident or Knumber or Kdimension or Kdelim =>
+			t += tostring(v[i:i+1]);
+		* =>
+			return 0;
+		}
+	}
+	if(t != "" && t[len t - 1] == ' ')
+		t = t[0:len t - 1];
+	t = lower(t);
+	if(t == "even" || t == "odd")
+		return 1;
+	j := 0;
+	if(j < len t && (t[j] == '+' || t[j] == '-'))
+		j++;
+	d := j;
+	while(j < len t && t[j] >= '0' && t[j] <= '9')
+		j++;
+	if(j == len t)
+		return j > d;
+	if(t[j] != 'n')
+		return 0;
+	j++;
+	if(j == len t)
+		return 1;
+	if(t[j] == ' ')
+		j++;
+	if(j >= len t || t[j] != '+' && t[j] != '-')
+		return 0;
+	j++;
+	if(j < len t && t[j] == ' ')
+		j++;
+	d = j;
+	while(j < len t && t[j] >= '0' && t[j] <= '9')
+		j++;
+	return j == len t && j > d;
+}
+
 hasvarfn(v: array of ref Tok): int
 {
 	for(i := 0; i < len v; i++)
@@ -1471,6 +1519,8 @@ pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
 		k := 0;
 		while(k < len args && !(args[k].kind == Kident && lower(args[k].s) == "of"))
 			k++;
+		if(!anbspaced(args[0:k]))
+			return nil;
 		ok: int;
 		(ok, s.a, s.b) = anb(nows(tostring(args[0:k])));
 		if(!ok)

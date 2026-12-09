@@ -1568,9 +1568,54 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 			return 0;
 		return langmatch(l, x.val);
 	"dir" =>
-		return lower(x.val) == "ltr";
+		# the directionality the dir attributes give (HTML §3.2.6.4):
+		# the nearest valid one, auto by the first strong character
+		# of the text, else ltr (dir-style-01a)
+		rtl := 0;
+		for(e := n; e != 0; e = parentel(d, e)) {
+			case lower(d.attr(e, "dir")) {
+			"ltr" =>
+				;
+			"rtl" =>
+				rtl = 1;
+			"auto" =>
+				rtl = autortl(d, e) > 0;
+			* =>
+				continue;
+			}
+			break;
+		}
+		case lower(x.val) {
+		"ltr" =>	return !rtl;
+		"rtl" =>	return rtl;
+		}
+		return 0;
 	"host" or "host-context" or "state" =>
 		return 0;
+	}
+	return 0;
+}
+
+# The direction of an element's first strong character, skipping
+# elements with a dir of their own and scripts and styles: 1 rtl, -1
+# ltr, 0 none
+autortl(d: ref Doc, n: int): int
+{
+	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next) {
+		nd := d.nodes[c];
+		if(nd.kind == Dom->Text) {
+			t := nd.text;
+			for(i := 0; i < len t; i++) {
+				r := t[i];
+				if(r >= 16r590 && r <= 16r8FF || r >= 16rFB1D && r <= 16rFDFF || r >= 16rFE70 && r <= 16rFEFF)
+					return 1;
+				if(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= 16rC0 && r < 16r2B9 && r != 16rD7 && r != 16rF7 || r >= 16r370 && r < 16r590)
+					return -1;
+			}
+		} else if(nd.kind == Dom->Element && nd.tag != Dom->Tscript && nd.tag != Dom->Tstyle && !d.hasattr(c, "dir")) {
+			if((v := autortl(d, c)) != 0)
+				return v;
+		}
 	}
 	return 0;
 }
@@ -1648,7 +1693,7 @@ langmatch1(tag, ranges: string): int
 			r = r[1:len r - 1];
 		if(r == "")
 			continue;
-		if(r != "*" && !(r[0] >= 'a' && r[0] <= 'z'))
+		if(r[0] != '*' && !(r[0] >= 'a' && r[0] <= 'z'))
 			return 0;	# not a language range (BCP 47 starts with a letter): the selector is invalid
 		if(tag == "")
 			continue;	# lang="": no language, matched by nothing

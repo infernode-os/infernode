@@ -84,7 +84,24 @@ init()
 	jslex = load Jslex Jslex->PATH;
 	jslex->init();
 	mkprectab();
+	ring = array[Nring] of ref Tok;
+	for(i := 0; i < Nring; i++)
+		ring[i] = ref Tok(Tpunct, 0, 0, nil, 0.0, nil, 0, 0, 0, 0, 0, nil, Onone);
 }
+
+# The tokens next() and peek() read are not made anew: a name or a
+# punctuator is put in the next of these in turn (Lex.nextin), so the
+# token a function takes from p.t is good until Nring - 1 more have
+# been read, and no longer.  What is wanted of a token after more of
+# the source has been parsed is taken from it first (its pos, its s).
+# The parser needs a token for two more at most (a shorthand property's
+# name, made the current token again after the token past it was read):
+# with Nring 3 it makes the trees it makes with every token new, for
+# every script tried (jsp -H).  The tokens read ahead with the lexer's
+# own next() are new ones.
+Nring: con 8;
+ring: array of ref Tok;
+ringi := 0;
 
 parse(src: string, ismod, strict: int): (ref Node, string)
 {
@@ -214,9 +231,12 @@ lazyrecord(p: ref P, bodypos, end, expr: int)
 	head := hd p.lheads;
 	names: list of string;
 	for(l := p.lnames; l != head && l != nil; l = tl l) {
-		if(hd l == "eval")
+		s := hd l;
+		if(s == "eval")
 			return;	# (its body is kept, not let go: parsed again)
-		names = hd l :: names;
+		if(s[0] == '%')
+			continue;	# (%this...: the specials say so)
+		names = s :: names;
 	}
 	e := ref Lazyfn(bodypos, end, dedup(names), hd p.lspec, p.strict, p.sawstrict, expr);
 	h := bodypos % len p.tab.t;
@@ -271,7 +291,10 @@ skim(p: ref P, bodypos: int): ref Lazyfn
 	}
 	nskimmed++;
 	nskimchars += k.end - bodypos;
-	e := ref Lazyfn(bodypos, k.end, dedup(k.names), k.specials, p.strict || k.sawstrict, k.sawstrict, 0);
+	names := k.names;
+	if(!k.uniq)
+		names = dedup(names);
+	e := ref Lazyfn(bodypos, k.end, names, k.specials, p.strict || k.sawstrict, k.sawstrict, 0);
 	if(p.skimok == 2) {
 		p.chk = e;
 		return nil;
@@ -328,11 +351,15 @@ lazyfound(p: ref P, bodypos: int): ref Lazyfn
 # it are noted as if it had been parsed, and the lexer goes on after it
 lazyskip(p: ref P, e: ref Lazyfn)
 {
-	for(l := e.names; l != nil; l = tl l)
-		lazyname(p, hd l);
+	# (the root's own names are its record's: lazyfn; they are noted
+	# for the root when the body passed over is of a function inside it)
+	inroot := p.lroot != 0 && p.fdepth > p.lroot;
+	if(inroot)
+		for(l := e.names; l != nil; l = tl l)
+			lazyname(p, hd l);
 	if(e.specials != 0) {
 		lazyspecial(p, e.specials);
-		if(lazyouter(p)) {
+		if(inroot && lazyouter(p)) {
 			if(e.specials & Sthis)
 				lazyname(p, "%this");
 			if(e.specials & Sarguments)
@@ -358,7 +385,8 @@ lazyleave(p: ref P, f: ref Node.Func)
 		p.lspec = tl p.lspec;
 	if(p.lroot != 0 && p.lroot == p.fdepth) {
 		p.lroot = 0;
-		if(!p.leval) {
+		if(!p.leval && !(f.flags & Flazy)) {
+			# (not one whose body was passed over: lazyfn has made it lazy)
 			f.free = dedup(p.lnames);
 			f.body = nil;
 			f.flags |= Flazy;
@@ -528,7 +556,9 @@ next(p: ref P)
 		return;
 	}
 	p.pk = nil;
-	p.t = p.l.next(0);
+	if(++ringi == Nring)
+		ringi = 0;
+	p.t = p.l.nextin(0, ring[ringi]);
 	if(p.l.err != nil)
 		fail(p, p.l.errpos, p.l.err);
 }
@@ -541,7 +571,9 @@ peek(p: ref P): ref Tok
 	save := p.l.pos;
 	if(p.pk != nil && p.pkat == save)
 		return p.pk;
-	t := p.l.next(0);
+	if(++ringi == Nring)
+		ringi = 0;
+	t := p.l.nextin(0, ring[ringi]);
 	if(p.l.err != nil) {
 		p.l.pos = save;
 		p.l.err = nil;
@@ -920,6 +952,7 @@ stmt(p: ref P, labelled: int): ref Node
 {
 	t := p.t;
 	pos := t.pos;
+	tkind := t.kind;
 	if(t.kind == Tpunct) {
 		case t.s {
 		"{" =>
@@ -962,6 +995,7 @@ stmt(p: ref P, labelled: int): ref Node
 			eatop(p, Osemi);	# (always inserted after do-while, §12.10.1)
 			return ref Node.DoWhile(pos, p.prevend, body, test);
 		"continue" or "break" =>
+			isbreak := t.op == Wbreak;
 			next(p);
 			label: string;
 			if(p.t.kind == Tident && !p.t.nlb && !(p.t.op == Wyield && p.gen) && !(p.t.op == Wawait && (p.async || p.ismod))) {
@@ -969,7 +1003,7 @@ stmt(p: ref P, labelled: int): ref Node
 				ident(p, 0);
 			}
 			semi(p);
-			if(t.s == "break")
+			if(isbreak)
 				return ref Node.Break(pos, p.prevend, label);
 			return ref Node.Continue(pos, p.prevend, label);
 		"return" =>
@@ -1036,7 +1070,7 @@ stmt(p: ref P, labelled: int): ref Node
 	e := expr(p, 0);
 	pick id := e {
 	Ident =>
-		if(p.t.op == Ocolon && e.end == p.prevend && t.kind == Tident) {
+		if(p.t.op == Ocolon && e.end == p.prevend && tkind == Tident) {
 			next(p);
 			body := stmt(p, labelled);
 			return ref Node.Labeled(pos, p.prevend, id.name, body);
@@ -1385,24 +1419,30 @@ funcrest(p: ref P, at: int, id: ref Node, flags: int): ref Node
 	restore(p, saved);
 	f := ref Node.Func(at, end, id, params, body, flags, bodypos, nil);
 	if(skipped != nil)
-		lazyfn(f, skipped);
+		lazyfn(f, skipped, p.fdepth > p.lroot || p.fkinds != nil && hd p.fkinds);
 	lazyleave(p, f);
 	return f;
 }
 
-# a function whose body was passed over: lazy, as a lazy root is
-lazyfn(f: ref Node.Func, e: ref Lazyfn)
+# A function whose body was passed over: lazy, as a lazy root is.
+# outer: this, arguments, super and new.target in it may be those of
+# the functions around it (it is an arrow, or is not the root: the
+# root's are its own if it is no arrow).  The record's names are each
+# there once, and none begins with %.
+lazyfn(f: ref Node.Func, e: ref Lazyfn, outer: int)
 {
 	names := e.names;
-	if(e.specials & Sthis)
-		names = "%this" :: names;
-	if(e.specials & Sarguments)
-		names = "%arguments" :: names;
-	if(e.specials & Ssuper)
-		names = "%super" :: names;
-	if(e.specials & Snewtarget)
-		names = "%newtarget" :: names;
-	f.free = dedup(names);
+	if(outer) {
+		if(e.specials & Sthis)
+			names = "%this" :: names;
+		if(e.specials & Sarguments)
+			names = "%arguments" :: names;
+		if(e.specials & Ssuper)
+			names = "%super" :: names;
+		if(e.specials & Snewtarget)
+			names = "%newtarget" :: names;
+	}
+	f.free = names;
 	f.body = nil;
 	f.flags |= Flazy;
 }
@@ -1585,7 +1625,7 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 	restore(p, saved);
 	f := ref Node.Func(at, end, nil, params, body, flags, bodypos, nil);
 	if(skipped != nil)
-		lazyfn(f, skipped);
+		lazyfn(f, skipped, p.fdepth > p.lroot || p.fkinds != nil && hd p.fkinds);
 	lazyleave(p, f);
 	return f;
 }
@@ -2272,19 +2312,22 @@ unary(p: ref P): ref Node
 		return postfix(p);	# (no operator, no word)
 	case t.op {
 	Onot or Otilde or Oadd or Osub =>
+		ts := t.s;
 		next(p);
 		arg := unary(p);
-		return ref Node.Unary(pos, p.prevend, t.s, arg);
+		return ref Node.Unary(pos, p.prevend, ts, arg);
 	Oinc or Odec =>
+		ts := t.s;
 		next(p);
 		arg := unary(p);
 		if(!simpletarget(p, arg, 0))
 			fail(p, pos, "invalid update target");
-		return ref Node.Update(pos, p.prevend, t.s, 1, arg);
+		return ref Node.Update(pos, p.prevend, ts, 1, arg);
 	}
 	{
 		case t.op {
 		Wdelete or Wvoid or Wtypeof =>
+			ts := t.s;
 			next(p);
 			arg := unary(p);
 			darg := arg;
@@ -2296,12 +2339,12 @@ unary(p: ref P): ref Node
 				}
 				break;
 			}
-			if(t.s == "delete" && p.strict)
+			if(ts == "delete" && p.strict)
 				pick a := darg {
 				Ident =>
 					fail(p, pos, "delete of a name in strict code");
 				}
-			if(t.s == "delete")
+			if(ts == "delete")
 				pick a := darg {
 				Member =>
 					pick pr := a.prop {
@@ -2312,7 +2355,7 @@ unary(p: ref P): ref Node
 					if(chainendsprivate(a.e))
 						fail(p, pos, "delete of a private field");
 				}
-			return ref Node.Unary(pos, p.prevend, t.s, arg);
+			return ref Node.Unary(pos, p.prevend, ts, arg);
 		Wawait =>
 			if(p.async || p.toplevelawait) {
 				if(p.inparams)
@@ -2977,6 +3020,7 @@ property(p: ref P): ref Node
 		}
 	}
 	kt := p.t;
+	ktpos := kt.pos;
 	(key, computed) := propname(p, 0);
 	if(p.t.op == Olparen) {
 		flags := Fmethod;
@@ -2984,8 +3028,8 @@ property(p: ref P): ref Node
 			flags |= Fgen;
 		if(async)
 			flags |= Fasync;
-		f := funcrest(p, kt.pos, nil, flags);
-		accessorparams(p, kind, f, kt.pos);
+		f := funcrest(p, ktpos, nil, flags);
+		accessorparams(p, kind, f, ktpos);
 		k := kind;
 		if(k == Pinit)
 			k = Pmethod;
@@ -2998,8 +3042,8 @@ property(p: ref P): ref Node
 		return ref Node.Prop(pos, p.prevend, key, v, Pinit, computed, 0);
 	}
 	# shorthand: a, or a = 1 (a CoverInitializedName: only in a pattern)
-	if(kt.kind != Tident || computed)
-		fail(p, kt.pos, "expected ':' after a property name");
+	if(computed || kt.kind != Tident)
+		fail(p, ktpos, "expected ':' after a property name");
 	p.t = kt;	# the name, as a reference this time
 	p.l.pos = kt.end;
 	id := ident(p, 0);

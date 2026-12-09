@@ -1346,12 +1346,59 @@ tasks.  Parsing, compiling and the prelude were 63% of it and are 42%.
 What is left, in order.  The first
 call (on BBC News 2,135 first calls took 830 ms, 590 of it parsing,
 and two thirds of the characters in those bodies were inner functions
-passed over once more): a body that is passed over and later called has its inner
-functions passed over again, and those again when they are called;
-the pass could leave each inner function's extent and names behind.
+passed over once more).  Leaving each inner function's extent and
+names behind at the first pass, so that it is not passed over again,
+was built and measured: passing over is 15 million characters a
+second, the second passes were 20 to 50 of the 830 ms, and the records
+cost as much to make as they saved.  It was left out; the time of a
+first call's parse is the parser's own.
 Then the parser proper, where four tenths of the time is allocation
 (a token, a node and a list cell at a time).  A site's own scripts
 could have an image too, kept by their text's hash across the pages of
 a session that load the same bundle; that needs code whose atoms are
 found again by name, since a page's scripts are not compiled from the
 same start.
+
+### The parser's allocations
+
+Counted by the allocator, by the Limbo line that asked (an emulator
+built to count, `-c0`): the lexer is a tenth of a parse and the tree's
+building nine tenths, and the C allocator and its free are 40 to 50%
+of the parser's time.  Two things were most of what was allocated and
+at once dropped.
+
+**A token for every token.**  A `Tok` is 136 bytes and the lexer made
+one for each name and punctuator: a third of all the allocations of a
+parse with nothing passed over.  The parser now lends the lexer a
+token to fill (`Lex.nextin`), from a ring of eight it owns; tokens
+with a value of their own (numbers, strings, templates, regular
+expressions) and the ones read ahead with `Lex.next` are still new.  A
+token the parser takes is good until seven more have been read, and
+what a function wants of one after parsing more of the source (its
+position, its text) it now takes first.  How long the parser really
+keeps a token was measured, not argued: `jsp -H` prints a hash of each
+script's whole tree, and with a ring of three every one of 10,115
+scripts (the sites' mirror and test262) has the tree, or the error, it
+has with every token new, in each of the three modes; with two, a
+shorthand property's name is lost, which is the one place a token is
+made current again after the token past it was read.
+
+**A passed-over body's names, four times.**  The pass over a body
+collected the names in it, then removed the duplicates into a second
+list; the parser noted each for the functions around (a cell and a
+search each), and the function's own list was copied and de-duplicated
+twice more: of 2.1 million allocations parsing the twelve scripts, 0.6
+million were those copies.  The lexer's name table now stamps a name
+with the pass that last met it, so the pass makes the list with each
+name once and nothing copies it; names are noted for the functions
+around only where one of them is collecting its own.  The lists
+come out in another order and hold the same names (`jsp -H` hashes
+them as sets: the same 10,115 scripts, the same hashes).
+
+| the twelve scripts, 11.4M characters, ms | before | after |
+|---|---|---|
+| bodies passed over | 1,517 | 1,283 |
+| nothing passed over | 5,483 | 4,894 |
+
+(Least of four runs each, taken in turn in the same minutes; this
+machine was a third slower that day than for the table above.)

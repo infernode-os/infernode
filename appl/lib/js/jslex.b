@@ -221,6 +221,17 @@ atlinestart(s: string, pos: int): int
 }
 
 
+# the token the next name or punctuator is put in (Lex.nextin)
+tokin: ref Tok;
+
+Lex.nextin(l: self ref Lex, regexok: int, t: ref Tok): ref Tok
+{
+	tokin = t;
+	r := l.next(regexok);
+	tokin = nil;
+	return r;
+}
+
 Lex.next(l: self ref Lex, regexok: int): ref Tok
 {
 	nl := skip(l);
@@ -287,9 +298,11 @@ Gcdecl:	con 32;		# that class is a declaration
 # the token before
 Pother, Pdot, Pfnp, Parrow, Pctl, Pfor, Pstatic, Pparen: con iota;
 
-skseen: array of string;
-skstamp: array of int;
 skgen := 0;
+# (the brackets open around the place: kept from one body to the next)
+skkind: array of int;
+skflag: array of int;
+sktern: array of int;
 
 Lex.skim(l: self ref Lex, pos: int): ref Skim
 {
@@ -403,14 +416,21 @@ skim1(l: ref Lex, pos: int): ref Skim
 	n := len s;
 	if(pos >= n || s[pos] != '{')
 		return nil;
-	if(skseen == nil) {
-		skseen = array[256] of string;
-		skstamp = array[256] of {* => 0};
-	}
+	# a name is noted once: its entry in the table of names says
+	# whether this pass has met it.  uniq: no name is in names twice
+	# (one with an escape, or beyond ASCII, or private, is not looked
+	# for; and the table may be emptied on the way)
 	gen := ++skgen;
-	kind := array[32] of int;
-	flag := array[32] of int;
-	tern := array[32] of int;
+	tabgen := ntabgen;
+	uniq := 1;
+	if(skkind == nil) {
+		skkind = array[32] of int;
+		skflag = array[32] of int;
+		sktern = array[32] of int;
+	}
+	kind := skkind;
+	flag := skflag;
+	tern := sktern;
 	d := 0;
 	kind[0] = Lfn;
 	flag[0] = 0;
@@ -515,6 +535,7 @@ skim1(l: ref Lex, pos: int): ref Skim
 		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$' || c == '\\' || c >= 16r80) {
 			name: string;
 			esc := 0;
+			plain := 0;
 			j := i + 1;
 			if(c < 16r80 && c != '\\') {
 				while(j < n && isasciiidpart(s[j]))
@@ -523,6 +544,7 @@ skim1(l: ref Lex, pos: int): ref Skim
 			if(c < 16r80 && c != '\\' && (j == n || s[j] < 16r80 && s[j] != '\\')) {
 				l.pos = j;
 				name = name1(s, i, j);
+				plain = 1;
 			} else {
 				if(c >= 16r80 && !isidstart(cpat(s, i).t0))
 					return nil;
@@ -651,11 +673,15 @@ skim1(l: ref Lex, pos: int): ref Skim
 				opnd = 1;
 			else
 				opnd = 0;
-			h := (name[0] * 31 + name[len name - 1] * 7 + len name) & 255;
-			if(skstamp[h] != gen || skseen[h] != name) {
-				skstamp[h] = gen;
-				skseen[h] = name;
+			if(plain) {
+				ne := nameent;
+				if(ne.stamp != gen) {
+					ne.stamp = gen;
+					names = name :: names;
+				}
+			} else {
 				names = name :: names;
+				uniq = 0;
 			}
 			continue;
 		}
@@ -690,6 +716,9 @@ skim1(l: ref Lex, pos: int): ref Skim
 				nt := array[2 * d] of int;
 				nt[0:] = tern;
 				tern = nt;
+				skkind = kind;
+				skflag = flag;
+				sktern = tern;
 			}
 			kind[d] = k;
 			flag[d] = g;
@@ -703,7 +732,7 @@ skim1(l: ref Lex, pos: int): ref Skim
 			}
 		'}' =>
 			if(d == 0)
-				return ref Skim(i + 1, names, specials, sawstrict);
+				return ref Skim(i + 1, names, specials, sawstrict, uniq && tabgen == ntabgen);
 			k := kind[d];
 			g := flag[d];
 			d--;
@@ -763,6 +792,9 @@ skim1(l: ref Lex, pos: int): ref Skim
 				nt := array[2 * d] of int;
 				nt[0:] = tern;
 				tern = nt;
+				skkind = kind;
+				skflag = flag;
+				sktern = tern;
 			}
 			if(c == '(') {
 				kind[d] = Lparen;
@@ -892,6 +924,9 @@ skim1(l: ref Lex, pos: int): ref Skim
 					nt := array[2 * d] of int;
 					nt[0:] = tern;
 					tern = nt;
+					skkind = kind;
+					skflag = flag;
+					sktern = tern;
 				}
 				kind[d] = Ltempl;
 				flag[d] = 0;
@@ -913,6 +948,7 @@ skim1(l: ref Lex, pos: int): ref Skim
 			if(!ok || name == nil)
 				return nil;
 			names = ("#" + name) :: names;
+			uniq = 0;
 			opnd = 0;
 			stmt = 0;
 		'!' or '~' or '*' or '%' or '&' or '|' or '^' or '<' or '>' =>
@@ -1068,6 +1104,17 @@ punct(l: ref Lex): ref Tok
 	}
 	p := opname[o];
 	l.pos += len p;
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = Tpunct;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = p;
+		t.esc = 0;
+		t.op = o;
+		return t;
+	}
 	return ref Tok(Tpunct, st, l.pos, p, 0.0, nil, 0, 0, 0, 0, 0, nil, o);
 }
 
@@ -1152,8 +1199,18 @@ kwcode(s: string): int
 }
 
 Ntab: con 8192;
-ntab: array of list of (string, int);	# a name, and its kwcode
+# a name of the table: its kwcode, and the last pass over a body
+# (skim1) that met it
+Nm: adt {
+	s:	string;
+	kw:	int;
+	stamp:	int;
+	next:	cyclic ref Nm;
+};
+ntab: array of ref Nm;
 nntab := 0;
+ntabgen := 0;	# times the table has been emptied
+nameent: ref Nm;	# the entry of the name name1 last gave
 namekw := Onone;	# the kwcode of the name name1 last gave
 
 name1(s: string, st, e: int): string
@@ -1163,26 +1220,30 @@ name1(s: string, st, e: int): string
 		h = h * 31 + s[i];
 	h = (h & 16r7FFFFFFF) % Ntab;
 	if(ntab == nil || nntab > 4 * Ntab) {
-		ntab = array[Ntab] of list of (string, int);
+		ntab = array[Ntab] of ref Nm;
 		nntab = 0;
+		ntabgen++;
 	}
 	n := e - st;
 Next:
-	for(l := ntab[h]; l != nil; l = tl l) {
-		(c, kw) := hd l;
+	for(l := ntab[h]; l != nil; l = l.next) {
+		c := l.s;
 		if(len c != n)
 			continue;
 		for(k := 0; k < n; k++)
 			if(c[k] != s[st+k])
 				continue Next;
-		namekw = kw;
+		namekw = l.kw;
+		nameent = l;
 		return c;
 	}
 	c := s[st:e];
 	namekw = Onone;
 	if(n >= 2 && n <= 10 && c[0] >= 'a' && c[0] <= 'z')
 		namekw = kwcode(c);
-	ntab[h] = (c, namekw) :: ntab[h];
+	ne := ref Nm(c, namekw, 0, ntab[h]);
+	ntab[h] = ne;
+	nameent = ne;
 	nntab++;
 	return c;
 }
@@ -1255,6 +1316,17 @@ ident(l: ref Lex, kind: int): ref Tok
 	op := namekw;
 	if(esc || kind != Tident)
 		op = Onone;
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = kind;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = name;
+		t.esc = esc;
+		t.op = op;
+		return t;
+	}
 	return ref Tok(kind, st, l.pos, name, 0.0, nil, 0, esc, 0, 0, 0, nil, op);
 }
 

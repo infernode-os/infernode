@@ -62,6 +62,12 @@ Jslex: module
 		new:	fn(src: string, ismod: int): ref Lex;
 		# the next token; regexok: a / here begins a regular expression
 		next:	fn(l: self ref Lex, regexok: int): ref Tok;
+		# next(regexok), but a name (private names too) or a
+		# punctuator is put in t, which is returned: no token is
+		# made for it.  Any other token is a new one.  For a caller
+		# that is done with what t held; t is one this made before,
+		# or a new one.
+		nextin:	fn(l: self ref Lex, regexok: int, t: ref Tok): ref Tok;
 		# after the } that ends a template substitution: the rest of
 		# the template, up to the next ${ or the closing `
 		template:	fn(l: self ref Lex, at: int): ref Tok;
@@ -80,9 +86,10 @@ Jslex: module
 	# and whether its directive prologue has "use strict".
 	Skim: adt {
 		end:	int;
-		names:	list of string;	# with repeats; a private name as #name
+		names:	list of string;	# a private name as #name
 		specials:	int;
 		sawstrict:	int;
+		uniq:	int;	# no name is in names twice
 	};
 	SKthis, SKarguments, SKsuper, SKnewtarget: con 1 << iota;
 

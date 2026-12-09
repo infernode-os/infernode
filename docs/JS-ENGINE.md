@@ -1141,6 +1141,37 @@ C is 42 to 60%: the heap's allocator and releases 11 to 20%, its lock
 for the network, which costs no one time).  Layout is up to 19%.
 A page is every module's allocations, not the engine's.
 
-What this says to do, in order: keep the prelude from being parsed
-and compiled again for every page; make the parser faster, which the
-pages' own scripts gain from too; then the first-call compiles.
+**Script-heavy sites people read.**  Twenty-one live sites through a
+caching mirror (`tools/ref/mirror.py`, with the hosts that scripts
+name rewritten too, so their chunks load): BBC News, Wikipedia,
+react.dev, YouTube, the Guardian, MDN, CNN, Hacker News, NASA,
+weather.com, ESPN, LinkedIn, x.com, Instagram, Twitch, Walmart,
+Target, Apple, Microsoft, Ars Technica, the Verge.  They send 41
+million characters of script, up to 6 million a page.  Shown in 38 s
+in all with scripts off and 69 s with them on; the realms spent 75 s
+(the time is the clock's, shared with the page's loading and layout,
+so each figure is larger than it would be alone):
+
+| | ms | share |
+|---|---|---|
+| parsing the pages' scripts | 23,472 | 31% |
+| the pages' scripts run | 12,653 | 17% |
+| the prelude | 12,038 | 16% |
+| tasks after the scripts (handlers, timers, modules) | 11,673 | 15% |
+| compiling functions at their first call | 7,742 | 10% |
+| compiling scripts | 4,257 | 6% |
+| boxes and computed styles asked for by scripts | 3,162 | 4% |
+
+Parsing is the first cost on fourteen of the twenty-one, at 1.8
+million characters a second: x.com's 2.9 million characters took 2.7 s
+to parse and 0.03 s to run, Instagram's 6.2 million 3.1 s and 0.5 s.
+Parsing, compiling and the prelude are 63% of the engine's time on
+these sites; running, with the later tasks, 32%.  Some of these pages'
+scripts stop early for want of something (`Path2D`; a mirrored JSONP
+answer; React's hydration error 418 on react.dev), so what they would
+run if they went on is not counted; what they parse is.
+
+What this says to do, in order: make the parser faster, and have it
+pass over the body of a function that is not called (most of what a
+site sends never is) until it is; keep the prelude from being parsed
+and compiled again for every page; then the first-call compiles.

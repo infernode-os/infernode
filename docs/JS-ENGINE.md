@@ -1402,10 +1402,34 @@ fewer, which is most numbers in a script, is summed where it stands
 (it is below 2^53, so the sum is exact).  The tree's hash has every
 number to seventeen digits: the same for all the scripts.
 
-| the twelve scripts, 11.4M characters, ms | before | tokens and names | and numbers |
-|---|---|---|---|
-| bodies passed over | 1,517 | 1,283 | 1,170 |
-| nothing passed over | 5,483 | 4,894 | 4,880 |
+| the twelve scripts, 11.4M characters, ms | before | tokens and names |
+|---|---|---|
+| bodies passed over | 1,517 | 1,283 |
+| nothing passed over | 5,483 | 4,894 |
 
-(Least of four runs each, taken in turn in the same minutes; this
-machine was a third slower that day than for the table above.)
+| | tokens and names | and numbers |
+|---|---|---|
+| bodies passed over | 1,079 | 983 |
+| nothing passed over | 3,662 | 3,653 |
+
+(Each table is the least of four runs of each kind, taken in turn in
+the same minutes; the two tables were taken hours apart on a machine
+whose speed changes by a fifth between them, so only a row's two
+figures compare.)
+
+On pages, the old parser and the new in turn on five of the sites
+(least of three loads each, second in a session), ms:
+
+| | parsing, before | after | first calls, before | after |
+|---|---|---|---|---|
+| BBC News | 319 | 246 | 444 | 413 |
+| Instagram | 1,205 | 880 | 212 | 184 |
+| LinkedIn | 819 | 681 | 209 | 246 |
+| Target | 589 | 542 | 1,243 | 1,116 |
+| X | 1,201 | 1,030 | 76 | 59 |
+| in all | 4,133 | 3,379 | 2,184 | 2,018 |
+
+A fifth less parsing and a twelfth less in first calls.  (All
+twenty-one sites were loaded again, but in an hour when what had not
+changed ran 30% slower, the prelude from its image among it; their
+sums say nothing, and are not in the table above.)

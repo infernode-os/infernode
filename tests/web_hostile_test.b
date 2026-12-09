@@ -101,6 +101,39 @@ render(t: ref T, name: string, w, h: int)
 	}
 }
 
+# render, and fail if the paint left a box out for a fault of its own
+# (each box's paint has a handler, which says so on stderr)
+renderclean(t: ref T, name: string, w, h: int)
+{
+	errf := DIR + "/" + name + ".err";
+	fd := sys->create(errf, Sys->ORDWR, 8r600);
+	if(fd == nil)
+		t.fatal(sys->sprint("create %s: %r", errf));
+	old := sys->dup(2, -1);
+	sys->dup(fd.fd, 2);
+	{
+		render(t, name, w, h);
+	} exception e {
+	"*" =>
+		sys->dup(old, 2);
+		sys->fildes(old);
+		raise e;
+	}
+	sys->dup(old, 2);
+	sys->fildes(old);
+	sys->seek(fd, big 0, Sys->SEEKSTART);
+	buf := array[8192] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n > 0) {
+		s := string buf[0:n];
+		for(i := 0; i + 15 <= len s; i++)
+			if(s[i:i+15] == "charon: paintin") {
+				t.error(name + ": " + s);
+				break;
+			}
+	}
+}
+
 renderer(url: string, w, h: int, pidc: chan of int, r: chan of string)
 {
 	pidc <-= sys->pctl(Sys->NEWPGRP, nil);
@@ -216,6 +249,23 @@ testSubgridOverflow(t: ref T)
 	render(t, "subgrid.html", 400, 300);
 }
 
+# A repeating gradient whose stops are a million times its length
+# apart: its colour table's size was converted from a real past an
+# int's range, wrapped negative under the bound, and asked for 1.5GB
+# (or a negative size), and the box was painted with no background
+# ("charon: painting <div>: negative array size"; in the fuzzer, whose
+# paint has no handler, the paint's Prog broke with the layout lock held
+# and the page never finished)
+testGradientSpan(t: ref T)
+{
+	writefile(t, "gradient.html",
+		"<div style='height:100px;background:repeating-linear-gradient(-1turn, red 50%, blue 10px 20px, green 1e9px, #abc -10%)'></div>" +
+		"<div style='height:100px;background:repeating-radial-gradient(red 0, blue 3e9px)'></div>" +
+		"<div style='height:100px;background:repeating-conic-gradient(red 0, blue 1e12deg)'></div>" +
+		"<div style='height:100px;background:repeating-linear-gradient(red 1e30px, blue -1e30px)'></div>");
+	renderclean(t, "gradient.html", 400, 300);
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -308,6 +358,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("FontSizeHuge", testFontSizeHuge);
 	run("HugeRoundedBox", testHugeRoundedBox);
 	run("SubgridOverflow", testSubgridOverflow);
+	run("GradientSpan", testGradientSpan);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

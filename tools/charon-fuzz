@@ -716,7 +716,7 @@ def makecase(seed, d):
 # ---------------------------------------------------------------- running
 
 FAULT = re.compile(r'(SEGV:|BUS:|segmentation violation|bus error|bad address|panic|AddressSanitizer|runtime error:|stack smashing|'
-	r'illegal instruction|SIGILL|Floating point exception|Aborted|SUMMARY:|alloc:D2B|sys: |fault)', re.I)
+	r'illegal instruction|SIGILL|Floating point exception|Aborted|SUMMARY:|alloc:D2B|sys: |\bfaults?\b)', re.I)	# a word: a font named *default* is none
 
 class Result:
 	def __init__(self):
@@ -809,6 +809,18 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 			m = re.match(r'^\[(\S+)\] Broken: "(.*)"$', l)
 			if m:
 				brokentext = m.group(2)
+				# emu keeps no Prog that broke for want of memory
+				# (progexit): this line is all there is of it, and
+				# the pool's refusal before it says who asked, and
+				# where under the interpreter
+				if brokentext.startswith('out of memory') and res.kind != 'BROKEN':
+					res.kind = 'BROKEN'
+					res.exc = '%s: %s' % (m.group(1), brokentext)
+					for x in reversed(res.lines):
+						a = re.search(r'asked by (\S+) at pc (\d+)', x)
+						if a:
+							res.raised = (a.group(1), int(a.group(2)))
+							break
 				continue
 			m = re.match(r'^broken \S+ (\d+) (\S+) "(.*)"$', l)
 			if m:
@@ -1120,7 +1132,7 @@ def record(casedir, res, mode, args, stats, lock):
 	where = mode
 	if mode != 'c0' and res.kind in ('BROKEN', 'CRASH'):
 		r0 = runone(casedir, 'c0', args.a, args.N, args.t)
-		if r0 is not None and r0.kind is not None and r0.stack:
+		if r0 is not None and r0.kind is not None and (r0.stack or r0.raised):
 			mapped0 = fullstack(r0)
 			res.lines.append('--- again under -c0: %s %s' % (r0.kind, r0.exc))
 			res.lines += ['  ' + x for x in r0.lines]

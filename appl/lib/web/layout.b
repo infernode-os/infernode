@@ -16358,7 +16358,7 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 	}
 	span := thi - tlo;
 	buf := array[w*h*4] of byte;
-	if(span <= 0.0 || kind == Gradial && (ax <= 0.0 || ay <= 0.0) || kind == Glinear && l <= 0.0) {
+	if(!(span > 0.0) || kind == Gradial && (ax <= 0.0 || ay <= 0.0) || kind == Glinear && l <= 0.0) {
 		# nothing to spread over: the average colour, or the last
 		c := g.cols[np-1];
 		if(repeating)
@@ -16370,11 +16370,14 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 		dst.draw(cr, img, nil, cr.min);
 		return;
 	}
+	# held to 8192 as a real: a span past an int's range (stops millions
+	# of lengths apart) converted first wraps, and came out negative,
+	# under the bound, and 4*(N+1) a request for gigabytes
 	N := 1024;
-	if(span > 1.0)
-		N = int (1024.0 * span);
-	if(N > 8192)
+	if(span >= 8.0)
 		N = 8192;
+	else if(span > 1.0)
+		N = int (1024.0 * span);
 	lut := array[4*(N+1)] of byte;
 	for(i := 0; i <= N; i++)
 		lut[4*i:] = premul(gradcolor(g, tlo + span * real i / real N));

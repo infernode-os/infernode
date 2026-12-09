@@ -593,6 +593,11 @@ testLanes(t: ref T)
 	t.asserteq(c.display, Style->Dinlinegridlanes, "display: inline-grid-lanes");
 	t.asserteq(c.lanesdir, 0, "grid-lanes-direction: row column is invalid, so normal");
 	t.asserteq(c.tolerance.kind, Style->Lnormal, "flow-tolerance initial: normal");
+	# the text form names them (an element's style file raised: the
+	# display names stopped short of grid-lanes)
+	da := style->dump(a);
+	t.assert(contains(da, "display grid-lanes\n"), "the dump names grid-lanes: " + da[0:30]);
+	t.assert(contains(style->dump(b), "display inline-grid-lanes\n"), "the dump names inline-grid-lanes");
 }
 
 testPseudo(t: ref T)
@@ -694,4 +699,12 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
+}
+
+contains(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
 }

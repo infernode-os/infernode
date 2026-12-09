@@ -9269,9 +9269,9 @@ names7 := array[] of {"row", "row-reverse", "column", "column-reverse"};
 dump(st: ref St): string
 {
 	s := "";
-	s += "display " + displaynames[st.display] + "\n";
-	s += "position " + names1[st.position] + "\n";
-	s += "float " + names2[st.float] + "\n";
+	s += "display " + nameof(displaynames, st.display) + "\n";
+	s += "position " + nameof(names1, st.position) + "\n";
+	s += "float " + nameof(names2, st.float) + "\n";
 	s += "width " + lenstr(st.width) + "\n";
 	s += "height " + lenstr(st.height) + "\n";
 	s += "margin " + lenstr(st.mt) + " " + lenstr(st.mr) + " " + lenstr(st.mb) + " " + lenstr(st.ml) + "\n";
@@ -9290,18 +9290,18 @@ dump(st: ref St): string
 	s += "font-family " + fam + "\n";
 	s += "font-size " + realstr(st.fontsize) + "px\n";
 	s += sys->sprint("font-weight %d\n", st.weight);
-	s += "font-style " + names3[st.fontstyle] + "\n";
+	s += "font-style " + nameof(names3, st.fontstyle) + "\n";
 	s += "line-height " + lenstr(st.lineheight) + "\n";
-	s += "text-align " + names4[st.align] + "\n";
+	s += "text-align " + nameof(names4, st.align) + "\n";
 	if(st.kidalign != 0)
-		s += "-internal-align-children " + names4[st.kidalign] + "\n";
-	s += "white-space " + names5[st.whitespace] + "\n";
+		s += "-internal-align-children " + nameof(names4, st.kidalign) + "\n";
+	s += "white-space " + nameof(names5, st.whitespace) + "\n";
 	s += "opacity " + realstr(st.opacity) + "\n";
 	if(st.translated)
 		s += "transform translate(" + lenstr(st.tx) + ", " + lenstr(st.ty) + ")\n";
-	s += "visibility " + names6[st.visibility] + "\n";
+	s += "visibility " + nameof(names6, st.visibility) + "\n";
 	if(st.display == Dflex || st.display == Dinlineflex) {
-		s += "flex-direction " + names7[st.flexdir] + "\n";
+		s += "flex-direction " + nameof(names7, st.flexdir) + "\n";
 		s += "flex " + realstr(st.grow) + " " + realstr(st.shrink) + " " + lenstr(st.basis) + "\n";
 	}
 	if(st.content != nil)
@@ -9314,7 +9314,17 @@ displaynames := array[] of {
 	"flex", "inline-flex", "grid", "inline-grid", "table", "inline-table",
 	"table-row-group", "table-header-group", "table-footer-group", "table-row",
 	"table-cell", "table-column-group", "table-column", "table-caption",
+	"grid-lanes", "inline-grid-lanes",
 };
+
+# a value's name in a dump; one with none (a value added and not
+# named: grid-lanes, which raised from the session's style file) its number
+nameof(a: array of string, i: int): string
+{
+	if(i < 0 || i >= len a)
+		return string i;
+	return a[i];
+}
 
 lenstr(l: Len): string
 {

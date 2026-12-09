@@ -2370,7 +2370,7 @@ netwifi()
 	slbl("wst", wifistatusline());
 	(kout, nil) := runwait("wifi" :: "-i" :: wifi_ifc :: "known" :: nil, nil, 3000);
 	wifi_known = lines(kout);
-	slist("wl", 4);
+	slist("wl", 6);
 	for(i := 0; i < len wifi_rows; i++){
 		row := wifi_rows[i];
 		if(member(wifi_nets[i], wifi_known))
@@ -2899,13 +2899,18 @@ netresult(r: string)
 			if(n < 4)
 				continue;
 			sg := hd f;
+			ch := hd tl f;
 			sec := hd tl tl f;
 			es := hd tl tl tl f;
 			for(f = tl tl tl tl f; f != nil; f = tl f)
 				es += " " + hd f;
 			wifi_nets = append(wifi_nets, es);
 			wifi_sec = append(wifi_sec, sec);
-			wifi_rows = append(wifi_rows, es + "   " + sg + " dBm  " + sec);
+			# a driver that measures no signal says 0: say nothing
+			row := es + "   ch " + ch + "  " + sec;
+			if(sg != "0")
+				row += "  " + sg + " dBm";
+			wifi_rows = append(wifi_rows, row);
 		}
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);

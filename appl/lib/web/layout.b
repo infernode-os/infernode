@@ -5293,6 +5293,7 @@ track(t: ref Tok): ref Track
 repsize := 0.0;
 repmin := 0.0;	# and a min-content one
 replanes := 0;	# while lanes count them
+repforce := 0;	# an auto-repeat's count, set (lanesrep)
 repceil := 0;	# avail is a minimum: the fewest repetitions that reach it
 
 # The content-box minimum of an auto-repeat's axis when its size is not
@@ -5325,6 +5326,72 @@ repfloor(b: ref Box, col: int): int
 	if(m <= 0)
 		return -1;
 	return m;
+}
+
+# The size an auto-repeat of intrinsic lanes is counted at (repsize,
+# repmin): a hypothetical layout of the template, its repeat taken
+# 2 + (largest span - 2)/(its tracks) times, every item as if
+# auto-placed: an item's contribution in each place it could land, less
+# the fixed tracks and gaps there, shared among the intrinsic ones
+# (Grid 3 §3.1.1; column-auto-repeat-auto-029)
+lanesrep(tmpl: array of ref Tok, avail, gap: int, kmn, kmin, span: array of int)
+{
+	replanes = 0;
+	if(len kmn == 0)
+		return;
+	most := 1;
+	for(i := 0; i < len span; i++)
+		if(span[i] > most)
+			most = span[i];
+	repforce = 1;
+	(t1, nil) := tracks(tmpl, avail, gap);
+	repforce = 2;
+	(t2, nil) := tracks(tmpl, avail, gap);
+	nr := len t2 - len t1;
+	t := t1;
+	if(nr > 0) {
+		repforce = (2 * nr + most - 2) / nr;
+		(t, nil) = tracks(tmpl, avail, gap);
+	}
+	repforce = 0;
+	n := len t;
+	fx := array[n] of {* => -1.0};
+	for(i = 0; i < n; i++)
+		if(t[i].lo.kind == Tfixed && t[i].hi.kind == Tfixed)
+			fx[i] = t[i].hi.v;
+	got := 0;
+	for(i = 0; i < len kmn; i++) {
+		s := span[i];
+		if(s < 1)
+			s = 1;
+		if(s > n)
+			s = n;
+		for(j := 0; j + s <= n || j == 0; j++) {
+			f := 0.0;
+			ni := 0;
+			for(m := j; m < j + s && m < n; m++)
+				if(fx[m] >= 0.0)
+					f += fx[m];
+				else
+					ni++;
+			if(n == 0)
+				ni = s;
+			if(ni == 0)
+				continue;
+			per := (real (kmn[i] - gap * (s - 1)) - f) / real ni;
+			pmin := (real (kmin[i] - gap * (s - 1)) - f) / real ni;
+			if(!got || per > repsize)
+				repsize = per;
+			if(!got || pmin > repmin)
+				repmin = pmin;
+			got = 1;
+		}
+	}
+	if(repsize < 1.0)	# none narrower than a pixel (column-auto-repeat-auto-028)
+		repsize = 1.0;
+	if(repmin < 1.0)
+		repmin = 1.0;
+	replanes = got;
 }
 
 # tracks at a minimum size, or at avail when it has none
@@ -5505,6 +5572,8 @@ tracks1(v: array of ref Tok, avail, gap: int): (array of ref Track, array of lis
 						reps = int ((real left + real gap) / per - 0.4999);
 					if(reps < 1)
 						reps = 1;
+					if(repforce > 0)
+						reps = repforce;
 					if(reps * len rt > MAXTRACKS)
 						reps = MAXTRACKS / len rt;
 				}
@@ -6816,13 +6885,17 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		savail = cw;
 		sgap = colgap;
 	}
-	# an auto-repeat of intrinsic lanes: as many as fill at the largest
-	# of the items' contributions, each as if auto-placed, a spanning
-	# one's shared among its lanes (Grid 3 §3.1.1); min-content lanes by
-	# their min-content contributions
-	first := 1;
-	replanes = 1;
-	for(i := 0; i < len b.kids; i++) {
+	# an auto-repeat of intrinsic lanes: as many as fill at the size
+	# lanesrep finds; min-content lanes by min-content contributions
+	rk := 0;
+	for(i := 0; i < len b.kids; i++)
+		if(!isabs(b.kids[i]))
+			rk++;
+	rmx := array[rk] of int;
+	rmn := array[rk] of int;
+	rsp := array[rk] of int;
+	rk = 0;
+	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
 			continue;
@@ -6845,16 +6918,12 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			(ka0, ka1) := gridspan(k.st.rowstart, k.st.rowend, nil, 0, nil, 0);
 			span = spanof(ka0, ka1, k.st.rowstart, k.st.rowend);
 		}
-		per := real (kmn - tgap * (span - 1)) / real span;
-		if(first || per > repsize)
-			repsize = per;
-		pmin := real (kmin - tgap * (span - 1)) / real span;
-		if(first || pmin > repmin)
-			repmin = pmin;
-		first = 0;
+		rmx[rk] = kmn;
+		rmn[rk] = kmin;
+		rsp[rk] = span;
+		rk++;
 	}
-	if(first)
-		replanes = 0;	# (none counted: as a grid's)
+	lanesrep(tmpl, avail, tgap, rmx, rmn, rsp);
 	tfloor := -1;
 	if(avail < 0)
 		tfloor = repfloor(b, down);
@@ -7701,29 +7770,29 @@ lanesintrinsic(b: ref Box): (int, int)
 		}
 		return (rng[0], rng[1]);
 	}
-	# an auto-repeat of intrinsic lanes counted as layout counts them:
-	# at the largest of the items' contributions, a spanning one's shared
-	# among its lanes (column-auto-repeat-auto-006)
-	first := 1;
-	replanes = 1;
-	for(i := 0; i < len b.kids; i++) {
+	# an auto-repeat of intrinsic lanes counted as layout counts them
+	# (lanesrep; column-auto-repeat-auto-006)
+	rk := 0;
+	for(i := 0; i < len b.kids; i++)
+		if(!isabs(b.kids[i]))
+			rk++;
+	rmx := array[rk] of int;
+	rmn := array[rk] of int;
+	rsp := array[rk] of int;
+	rk = 0;
+	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
 			continue;
 		edges(k, 0);
 		(kmin, kmn) := contribution(k);
 		(ka0, ka1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
-		span := spanof(ka0, ka1, k.st.colstart, k.st.colend);
-		per := real (kmn - gap * (span - 1)) / real span;
-		if(first || per > repsize)
-			repsize = per;
-		pmin := real (kmin - gap * (span - 1)) / real span;
-		if(first || pmin > repmin)
-			repmin = pmin;
-		first = 0;
+		rsp[rk] = spanof(ka0, ka1, k.st.colstart, k.st.colend);
+		rmx[rk] = kmn;
+		rmn[rk] = kmin;
+		rk++;
 	}
-	if(first)
-		replanes = 0;
+	lanesrep(st.gridcols, 0, gap, rmx, rmn, rsp);
 	(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
 	repsize = 0.0;
 	repmin = 0.0;
@@ -8217,15 +8286,24 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			if(pass >= 2 && hasfr)
 				continue;	# spanning fr tracks: left to the fr step
 			need := real mn + mnf - have;
-			if(need > 0.0 && nintr > 0) {
-				per := need / real nintr;
-				for(j = a0; j < a1 && j < n; j++)
-					if(intrinsiclo(t[j])) {
-						if(pass == 1)
-							t[j].base += per;
-						else if(per > inc[j])
-							inc[j] = per;
-					}
+			if(need > 0.0 && nintr > 0)
+				growbases(t, a0, a1, need, 0, pass, inc);
+			# max-content minimums: the max-content contribution, shared
+			# among those alone (§12.5.1 step 3.3; column-auto-repeat-mixed-intrinsic-001)
+			nmax := 0;
+			for(j = a0; j < a1 && j < n; j++)
+				if(t[j].lo.kind == Tmax)
+					nmax++;
+			if(nmax > 0 && mx > mn) {
+				have = real (gap * (nspan - 1));
+				for(j = a0; j < a1 && j < n; j++) {
+					have += t[j].base;
+					if(pass > 1 && t[j].lo.kind != Tmax)
+						have += inc[j];
+				}
+				need = real mx + mnf - have;
+				if(need > 0.0)
+					growbases(t, a0, a1, need, 1, pass, inc);
 			}
 			# growth limits for auto and max-content tracks
 			if(nspan == 1 && a0 < n) {
@@ -8441,6 +8519,85 @@ maxr(a, b: real): real
 	if(a > b)
 		return a;
 	return b;
+}
+
+# An item's extra space given to the base sizes of the tracks it spans
+# with intrinsic minimums (max-content ones alone if maxonly): shared
+# equally, each no further than its growth limit, then what is left to
+# those with an intrinsic maximum, or else all of them (§12.5.1
+# "distribute extra space"; column-auto-repeat-minmax-004). Added to the
+# bases in the first pass, planned in inc (the largest kept) after it.
+growbases(t: array of ref Track, a0, a1: int, need: real, maxonly, pass: int, inc: array of real)
+{
+	n := len t;
+	if(a1 > n)
+		a1 = n;
+	if(a1 <= a0)
+		return;
+	sel := array[a1 - a0] of {* => 0};
+	add := array[a1 - a0] of {* => 0.0};
+	ns := 0;
+	for(j := a0; j < a1; j++) {
+		k := t[j].lo.kind;
+		if(maxonly && k == Tmax || !maxonly && intrinsiclo(t[j])) {
+			sel[j - a0] = 1;
+			ns++;
+		}
+	}
+	if(ns == 0)
+		return;
+	# up to the growth limits
+	for(;;) {
+		nu := 0;
+		step := need;
+		for(j = a0; j < a1; j++) {
+			if(!sel[j - a0])
+				continue;
+			r := t[j].limit;
+			if(r < 0.0) {
+				nu++;
+				continue;
+			}
+			r -= t[j].base + add[j - a0];
+			if(r > 0.001) {
+				nu++;
+				if(r < step)
+					step = r;
+			}
+		}
+		if(nu == 0 || need <= 0.001)
+			break;
+		if(step > need / real nu)
+			step = need / real nu;
+		for(j = a0; j < a1; j++)
+			if(sel[j - a0] && (t[j].limit < 0.0 || t[j].limit - t[j].base - add[j - a0] > 0.001)) {
+				add[j - a0] += step;
+				need -= step;
+			}
+	}
+	# beyond them
+	if(need > 0.001) {
+		nh := 0;
+		for(j = a0; j < a1; j++)
+			if(sel[j - a0] && intrinsichi(t[j]))
+				nh++;
+		for(j = a0; j < a1; j++)
+			if(sel[j - a0] && (nh == 0 || intrinsichi(t[j])))
+				add[j - a0] += need / real (nh + ns * (nh == 0));
+	}
+	for(j = a0; j < a1; j++) {
+		if(!sel[j - a0])
+			continue;
+		if(pass == 1)
+			t[j].base += add[j - a0];
+		else if(add[j - a0] > inc[j])
+			inc[j] = add[j - a0];
+	}
+}
+
+intrinsichi(t: ref Track): int
+{
+	return t.hi.kind == Tauto || t.hi.kind == Tmin || t.hi.kind == Tmax || t.hi.kind == Tfit;
 }
 
 intrinsiclo(t: ref Track): int
@@ -14800,6 +14957,36 @@ clamphide(k: ref Box)
 # s with its runs of white space and line separators as one blank, as
 # text's are where white space collapses (text-overflow-string-010, -016,
 # -018 to -023)
+# a string shown alone, isolated in a paragraph of direction dir (0
+# left to right, 1 right to left), in the order it is drawn: its
+# right-to-left runs reversed and mirrored (an ellipsis string;
+# line-clamp-with-text-overflow-string-004)
+visualstr(s: string, dir: int): string
+{
+	if(bidi == nil || s == nil)
+		return s;
+	a := array[len s] of int;
+	rtl := 0;
+	for(i := 0; i < len s; i++) {
+		a[i] = s[i];
+		c := bidi->class(s[i]);
+		if(c == Bidi->R || c == Bidi->AL || c == Bidi->AN)
+			rtl = 1;
+	}
+	if(!rtl && dir == 0)
+		return s;
+	lv := bidi->levels(a, dir);
+	o := bidi->reorder(lv);
+	r := "";
+	for(i = 0; i < len o; i++) {
+		c := s[o[i]];
+		if(lv[o[i]] % 2)
+			c = bidi->mirror(c);
+		r[len r] = c;
+	}
+	return r;
+}
+
 blanked(s: string): string
 {
 	r := "";
@@ -14824,7 +15011,19 @@ blanked(s: string): string
 # (UI 4 §5.2)
 ellipsize(b: ref Box, ln: ref Line, right, force: int)
 {
-	if(b.st.dirrtl) {
+	rtl := b.st.dirrtl;
+	if(b.st.unicodebidi == Style->UBplaintext) {
+		# the line's own paragraph's direction: its lowest level, as
+		# that paragraph's first strong character set it
+		# (line-clamp-with-text-overflow-string-006)
+		lo := -1;
+		for(i := 0; i < len ln.frags; i++)
+			if(ln.frags[i].kind == Ftext && ln.frags[i].text != nil && (lo < 0 || ln.frags[i].level < lo))
+				lo = ln.frags[i].level;
+		if(lo >= 0)
+			rtl = lo % 2;
+	}
+	if(rtl) {
 		ellipsizertl(b, ln, b.bl + b.pl, force);
 		return;
 	}
@@ -14870,6 +15069,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		e = blanked(eb.st.ellipsistext);	# (not text-overflow's string for line-clamp: line-clamp-with-text-overflow-string)
 	else if(force)
 		e = blanked(b.st.bellipsis);	# block-ellipsis
+	e = visualstr(e, 0);
 	ew := ir(fc.width(e));
 	lim := right - ew;
 	limr := real right - fc.width(e);	# (unrounded, and what passes it by less than half a pixel kept, as the box's width was rounded: "very long" and an ellipsis fill 10ch, line-clamp-text-overflow-001)
@@ -15000,6 +15200,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		e = blanked(eb.st.ellipsistext);
 	else if(force)
 		e = blanked(b.st.bellipsis);
+	e = visualstr(e, 1);
 	ew := ir(fc.width(e));
 	lim := left + ew;
 	kept: list of ref Frag;

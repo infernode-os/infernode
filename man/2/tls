@@ -145,8 +145,10 @@ for every name ending
 itself).
 A connection to a server so allowed is made as one outside the mode is.
 With no key for the server, the client offers the mode alone; if the
-server refuses it (an alert of handshake_failure, protocol_version or
-insufficient_security), or its chain or signature is not CNSA's, the
+server refuses it (any alert in answer to the hello: some servers send
+close_notify where handshake_failure is meant; or later an alert of
+handshake_failure, protocol_version or insufficient_security), or its
+chain or signature is not CNSA's, the
 client asks factotum for the key, and factotum asks the user through
 .B needkey
 when it has none.

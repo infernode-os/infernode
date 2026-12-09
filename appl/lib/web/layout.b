@@ -324,6 +324,8 @@ unchanged(b: ref B, n: int): int
 		if(c.st[n] != r.st[n] || c.before[n] != r.before[n] || c.after[n] != r.after[n] ||
 		   c.marker[n] != r.marker[n] || c.firstletter[n] != r.fletter[n] || c.firstline[n] != r.fline[n])
 			return 0;
+		if(c.st[n] != nil && c.st[n].listimage != nil)
+			return 0;	# its marker is its image once that has come
 	* =>
 		return 1;
 	}
@@ -1951,6 +1953,33 @@ marker(b: ref B, n: int, st: ref St): ref Box
 			ordered(b.d);	# its number shows
 		}
 		m.text = markertext(st.liststyle, v);
+		# list-style-image, once loaded, is the marker in place of
+		# its text, whatever list-style-type (CSS Lists 3 §3.1)
+		# One with no natural size (a gradient, an SVG with no width
+		# and height) is a square half the font's ascent (Blink's
+		# LayoutListMarkerImage::DefaultSize; list-style-image-gradients)
+		dsz := int (face(st).ascent / 2.0);
+		if((u := listurl(st)) != nil && (img := urlimage(u, st)) != nil) {
+			m.img = img;
+			m.iw = dp(img.r.dx());
+			m.ih = dp(img.r.dy());
+			for(sl := bgsvgs; sl != nil; sl = tl sl)
+				if((hd sl).t0 == u) {
+					(sw, sh, nil, nil, nil) := svgintrinsic((hd sl).t1);
+					if(sw < 0 && sh < 0)
+						(m.iw, m.ih) = (dsz, dsz);
+					break;
+				}
+			m.text = "";
+		} else if(st.listimage != nil && st.listimage.kind == Css->Kfunction && st.listimage.s != "url" && dsz > 0 && display != nil) {
+			gi := display.newimage(Rect((0, 0), (dsz, dsz)), Draw->RGBA32, 0, Draw->Transparent);
+			if(gi != nil) {
+				paintgradient(gi, m, gi.r, ref Style->Bg(st.listimage, 0, 0, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXborder, 0));
+				m.img = gi;
+				(m.iw, m.ih) = (dsz, dsz);
+				m.text = "";
+			}
+		}
 	}
 	if(ms != nil)
 		m.st = ms;
@@ -4519,6 +4548,18 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			avail = ca;
 		}
 		resolveflex(ln.items, real (avail - gapmain * nz(len ln.items - 1)));
+		if(row) {
+			# a row's items are as wide as their edges, each rounded
+			# where it falls, apart: 53.5 and 16.5 are 54 and 16, not
+			# 54 and 17 (Chromium snaps each edge; flexbox-overflow-horiz-002)
+			xs := 0.0;
+			for(j := 0; j < len ln.items; j++) {
+				fi := ln.items[j];
+				e := xs + fi.main;
+				fi.main = real (ir(e) - ir(xs));
+				xs = e + real (fi.mm + gapmain);
+			}
+		}
 		cross := 0;
 		for(j := 0; j < len ln.items; j++) {
 			fi := ln.items[j];
@@ -12509,6 +12550,12 @@ flat(f: ref Fl, b: ref Box)
 # no room on the line.
 markeritem(f: ref Fl, b: ref Box)
 {
+	if(b.img != nil) {
+		# an image marker: a word of its width, painted as the image
+		emit(f, ref Item(Iword, "", real b.iw, b, face(b.st), 1, 0, 0, 0, 0, 0.0, 0));
+		f.space = 1;
+		return;
+	}
 	if(b.text == "")
 		return;
 	fc := face(b.st);
@@ -14100,7 +14147,9 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			if(it.box.kind == Kmarker && !it.box.st.listinside) {
 				fr := textfrag(ln, it);
 				fr.x = ir(ln.x - it.w);
-				if(symbolmarker(it.box) && it.face != nil)
+				if(it.box.img != nil)
+					fr.x = ir(ln.x) - it.box.iw - 7;	# Blink's: the image's width and 7px before the content
+				else if(symbolmarker(it.box) && it.face != nil)
 					fr.x = ir(ln.x) - (int it.face.ascent*2/3 + 8);	# Blink's place for a bullet: two-thirds of the ascent and 8px before the content
 				ln.frags = fr :: ln.frags;
 				ln.content = 1;
@@ -15914,6 +15963,17 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		off = extra;
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
+		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside && ln.para % 2 == 0 && !b.st.dirrtl) {
+			# an outside marker is at the line's start however its text
+			# is aligned (list-style-position-018); alone on its line,
+			# with no line box of the item's own, at the content box's
+			# start, whatever floats there are (Blink's
+			# PositionListMarkerWithoutLineBoxes; display-flow-root-list-item-001)
+			f.x += x0;
+			if(len frags == 1 && isbfc(b))
+				f.x -= ln.left;	# (only its own floats: a sibling float before it still moves it, list-style-applies-to-017)
+			continue;
+		}
 		if(f.kind == Ftext) {
 			# its glyphs moved by the offset, unrounded
 			r := real f.x + f.fx + off;
@@ -16808,6 +16868,8 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 			fc = face(st);
 		lh := lineheight(st, fc);
 		(a, d) = leading(lh, fc.ascent, fc.descent);
+		if(f.kind == Ftext && f.box.kind == Kmarker && f.box.img != nil && real f.box.ih > a)
+			a = real f.box.ih;	# an image marker stands on the baseline
 	Fatomic =>
 		k := f.box;
 		a = real (k.base);
@@ -18666,10 +18728,25 @@ painttablepart(dst: ref Image, b: ref Box, r: Rect)
 	if(!visible(st.bgcolor) && len st.bg == 0)
 		return;
 	oclip := dst.clipr;
-	for(cl := partcells(b, r); cl != nil; cl = tl cl) {
+	cells := partcells(b, r);
+	# a row's or row group's box, as its background is placed on, runs
+	# from its first cell's edge to its last's: the spacing outside
+	# them is the table's (Chromium; background-position-applies-to-001a)
+	pr := r;
+	if((b.kind == Krow || isrowgroup(b)) && cells != nil) {
+		(x0, x1) := ((hd cells).min.x, (hd cells).max.x);
+		for(l := tl cells; l != nil; l = tl l) {
+			if((hd l).min.x < x0)
+				x0 = (hd l).min.x;
+			if((hd l).max.x > x1)
+				x1 = (hd l).max.x;
+		}
+		pr = Rect((x0, r.min.y), (x1, r.max.y));
+	}
+	for(cl := cells; cl != nil; cl = tl cl) {
 		dst.clipr = intersect(oclip, hd cl);
 		if(rectok(dst.clipr))
-			paintbackground(dst, b, r);
+			paintbackground(dst, b, pr);
 	}
 	dst.clipr = oclip;
 }
@@ -21370,6 +21447,17 @@ painttext(dst: ref Image, f: ref Frag, o: Point)
 		# the first line's colour (its other properties are not honoured yet)
 		st = ref *st;
 		st.color = linefl.color;
+	}
+	if(f.box.kind == Kmarker && f.box.img != nil) {
+		if(!textmask) {
+			p := Point(o.x + f.x, o.y + f.base - f.box.ih);
+			im := f.box.img;
+			if(im.r.dx() != f.box.iw || im.r.dy() != f.box.ih)
+				im = scale(im, f.box.iw, f.box.ih);
+			if(im != nil)
+				dst.draw(Rect(p, p.add(Point(f.box.iw, f.box.ih))), im, nil, im.r.min);
+		}
+		return;
 	}
 	if(f.text == "")
 		return;	# an absolutely positioned box's place

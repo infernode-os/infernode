@@ -1046,6 +1046,16 @@ poolcompact(Pool *pool)
 		if(ptr->magic == MAGIC_A || ptr->magic == MAGIC_I) {
 			if(ptr != end) {
 				memmove(end, ptr, ptr->size);
+				/*
+				 * The tail names its own header: poolfree
+				 * of the block after this one follows it to
+				 * join a free block before. Moved, it still
+				 * named the old place, inside another block
+				 * or the free block left at the arena's end,
+				 * and the free joined that: a free block over
+				 * live ones, and the pool corrupt.
+				 */
+				B2T(end)->hdr = end;
 				pool->move(B2D(ptr), B2D(end));
 				compacted = 1;
 			}

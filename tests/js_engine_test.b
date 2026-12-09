@@ -95,6 +95,21 @@ testControl(t: ref T)
 	js->shutdown();
 }
 
+# Math.pow and ** with an integer exponent are the nearest real (fdlibm's
+# pow is a unit in the last place off for some: 10**-5 was
+# 0.000009999999999999999), and decimals at the ends of the range are
+# read as the nearest real (those below 1e-300 were rounded twice).
+testPow(t: ref T)
+{
+	js := realm(t);
+	t.assertseq(ev(js, "{ let bad = []; for (let e = -308; e <= 308; e++) if (Math.pow(10, e) !== Number('1e' + e) || 10 ** e !== Math.pow(10, e)) bad.push(e); bad.join() }"),
+		"", "every power of ten is the decimal's value");
+	t.assertseq(ev(js, "{ [Math.pow(10, -5), 10 ** -17, 10 ** -20, 10 ** 23, 2 ** -1074, 2 ** 1023, 2 ** 1024, 2 ** -1075, 123456789 ** 2, (-10) ** -3, (-2) ** 63, 0.1 ** 3, 1.1 ** -7, 3 ** -3, 7 ** 0, (-0) ** 3, (-0) ** -3, 0 ** -2, Infinity ** -1, (-Infinity) ** 3, NaN ** 2, 1 ** Infinity, 4 ** 0.5, 2 ** 0.5 === Math.SQRT2, (-0) ** 0.5, 5e-324 ** 2, 1e200 ** 2, (-1e200) ** 3].join(' ') }"),
+		"0.00001 1e-17 1e-20 1e+23 5e-324 8.98846567431158e+307 Infinity 0 15241578750190520 -0.001 -9223372036854776000 0.0010000000000000002 0.5131581182307065 0.037037037037037035 1 0 -Infinity Infinity 0 -Infinity NaN NaN 2 true 0 0 Infinity -Infinity", "integer powers, the ends of the range and the special values");
+	t.assertseq(ev(js, "{ [1e-305, 1e-304, 1e-303, 1e-302, 2.2250738585072011e-308, 4.9e-324, 2e-320, Number('1e-304'), Number('9.9999999999999997e-305'), Number('1.7976931348623157e308'), Number('1.7976931348623159e308'), Number('2.4703282292062328e-324'), 1e-304 === Number('1e-304'), JSON.parse('1e-303')].join(' ') }"),
+		"1e-305 1e-304 1e-303 1e-302 2.225073858507201e-308 5e-324 2e-320 1e-304 1e-304 1.7976931348623157e+308 Infinity 5e-324 true 1e-303", "decimals at the ends of the range, as literals and as strings");
+}
+
 # the paths that answer without a descriptor, a list or an argument array
 # (own keys, for-in, JSON.stringify, a number's string, assignment to an
 # object that is not plain, an array built by map, arguments[i], a
@@ -342,6 +357,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Values", testValues);
 	run("Control", testControl);
 	run("FastPaths", testFastPaths);
+	run("Pow", testPow);
 	run("Lazy", testLazy);
 	run("Jit", testJit);
 	run("JitInline", testJitInline);

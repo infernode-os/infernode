@@ -1839,7 +1839,95 @@ jspow(x, y: real): real
 		return 1.0;
 	if((x == 1.0 || x == -1.0) && (y == inf || y == -inf))
 		return nan;
+	# An integer power by squaring in two reals a value (Dekker's
+	# products), so the result is the nearest real: fdlibm's pow is
+	# within one unit in the last place, and Math.pow(10, -5) was
+	# 0.000009999999999999999.
+	if(y == real int y && y <= 1024.0 && y >= -1024.0 && x == x && x != inf && x != -inf && x != 0.0) {
+		n := int y;
+		if(n < 0)
+			n = -n;
+		rh := 1.0;
+		rl := 0.0;
+		bh := x;
+		bl := 0.0;
+		ok := 1;
+		for(;;) {
+			if(n & 1)
+				(rh, rl, ok) = ddmul(rh, rl, bh, bl);
+			n >>= 1;
+			if(n == 0 || !ok)
+				break;
+			(bh, bl, ok) = ddmul(bh, bl, bh, bl);
+			if(!ok)
+				break;
+		}
+		if(ok) {
+			if(y > 0.0)
+				return rh + rl;
+			# 1/(rh+rl): a quotient and its remainder, exactly; a
+			# large divisor scaled down by 2^240 first, so that
+			# the correction is not lost below the least real
+			sc := 1.0;
+			if(rh > 1e100 || rh < -1e100) {
+				sc = 8.673617379884035e-19;
+				sc *= sc;
+				sc *= sc;
+				rh *= sc;
+				rl *= sc;
+			}
+			q := 1.0 / rh;
+			(ph, pl, ok2) := ddmul(q, 0.0, rh, rl);
+			if(ok2)
+				return (q + ((1.0 - ph) - pl) / rh) * sc;
+		}
+	}
+	if(y == 0.5 && x > 0.0 && x != inf)
+		return math->sqrt(x);
 	return math->pow(x, y);
+}
+
+# (ah+al)*(bh+bl) as a real and what it left out; ok is 0 where the
+# split would overflow or the product is too small to carry its tail.
+ddmul(ah, al, bh, bl: real): (real, real, int)
+{
+	p := ah * bh;
+	m := p;
+	if(m < 0.0)
+		m = -m;
+	ma := ah;
+	if(ma < 0.0)
+		ma = -ma;
+	mb := bh;
+	if(mb < 0.0)
+		mb = -mb;
+	if(!(m < 1e308 && m > 1e-250))
+		return (p, 0.0, 0);
+	# halves of 26 bits; a large operand is split scaled down by 2^60
+	# and its product scaled up after, the other being small
+	sa := 1.0;
+	sb := 1.0;
+	if(ma > 1e150) {
+		ah *= 8.673617379884035e-19;
+		al *= 8.673617379884035e-19;
+		sa = 1152921504606846976.0;
+	}
+	if(mb > 1e150) {
+		bh *= 8.673617379884035e-19;
+		bl *= 8.673617379884035e-19;
+		sb = 1152921504606846976.0;
+	}
+	ps := ah * bh;
+	t := 134217729.0 * ah;
+	a1 := t - (t - ah);
+	a2 := ah - a1;
+	t = 134217729.0 * bh;
+	b1 := t - (t - bh);
+	b2 := bh - b1;
+	e := ((a1 * b1 - ps) + a1 * b2 + a2 * b1) + a2 * b2;
+	e = (e + ah * bl + al * bh) * sa * sb;
+	h0 := p + e;
+	return (h0, e - (h0 - p), 1);
 }
 
 # ---- functions ----

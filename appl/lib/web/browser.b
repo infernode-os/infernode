@@ -2618,7 +2618,37 @@ watchdog(r: ref Realm)
 			endrealm(r.s);
 			return;
 		}
+		# The heap is the whole emulator's: a page's script that
+		# fills it (a node cloned into itself, doubling) left every
+		# process unable to allocate, the browser's and the window
+		# manager's with them, and emu answered nothing.  Its scripts
+		# are stopped with an eighth still free.
+		(cur, max) := heapuse();
+		if(max > big 0 && cur > max - max/big 8) {
+			toconsole(r.pg, sys->sprint("a script used %bd of %bd MB of memory and was stopped", cur>>20, max>>20));
+			endrealm(r.s);
+			return;
+		}
 	}
+}
+
+# the heap pool's size and limit, from /dev/memory
+heapuse(): (big, big)
+{
+	fd := sys->open("/dev/memory", Sys->OREAD);
+	if(fd == nil)
+		return (big 0, big 0);
+	buf := array[1024] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return (big 0, big 0);
+	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	for(; lines != nil; lines = tl lines) {
+		(nf, f) := sys->tokenize(hd lines, " \t");
+		if(nf >= 8 && hd tl tl tl tl tl tl tl f == "heap")
+			return (big hd f, big hd tl f);
+	}
+	return (big 0, big 0);
 }
 
 realmrun(r: ref Realm, pidc: chan of int)

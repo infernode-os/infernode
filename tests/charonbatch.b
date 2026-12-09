@@ -141,7 +141,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		ev := s.listen();
 		donec := chan[1] of string;
 		quit := chan of int;
-		last := array[1] of {sys->millisec()};
+		last := array[2] of {sys->millisec(), 0};	# the last event's time; loaded
 		spawn waitdone(ev, donec, quit, last);
 		s.open(url);
 		e: string;
@@ -157,8 +157,11 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 			finish(s, ev, quit);
 			return e;
 		}
+		# its scripts run after "done": "loaded" once they have and the
+		# window's load event has been dispatched (WPT's own wait)
+		for(t := 0; last[1] == 0 && t < 5000; t += 10)
+			sys->sleep(10);
 		# WPT's reftest-wait: the test says when it is ready
-		t := 0;
 		for(t = 0; t < 3000; t += 20) {
 			p := s.pg;
 			if(p == nil || p.doc == nil)
@@ -168,15 +171,11 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 				break;
 			sys->sleep(20);
 		}
-		# its scripts run after "done", and each change says "update":
-		# painted when they have been quiet a while (WPT's load)
+		# what its load event's handlers changed, laid out: painted when
+		# nothing has changed for a frame or two
 		t0 := sys->millisec();
-		while(sys->millisec() - t0 < 3000) {
-			now := sys->millisec();
-			if(now - t0 >= 250 && now - last[0] >= 200)
-				break;
-			sys->sleep(20);
-		}
+		while(sys->millisec() - t0 < 1000 && sys->millisec() - last[0] < 50)
+			sys->sleep(10);
 		# paint gives up while a script holds the page: again, as the
 		# window would at its next update
 		painted := 0;
@@ -215,6 +214,8 @@ waitdone(ev: chan of string, donec: chan of string, quit: chan of int, last: arr
 	for(;;) alt {
 	e := <-ev =>
 		last[0] = sys->millisec();
+		if(len e >= 6 && e[0:6] == "loaded")
+			last[1] = 1;
 		if(!said && (len e >= 4 && e[0:4] == "done" || len e >= 5 && e[0:5] == "error")) {
 			said = 1;
 			donec <-= e;

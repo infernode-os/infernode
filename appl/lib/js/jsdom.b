@@ -578,6 +578,7 @@ domnatives(): int
 	method(o, "jaradd", 1, dn_jaradd);
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
+	method(o, "loaded", 0, dn_loaded);
 	value(o, "url", strv(tojs(pgh.url)));
 	return o;
 }
@@ -1168,6 +1169,14 @@ dn_log(nil: V, a, n: int, nil: V, nil: int): V
 dn_drain(nil: V, nil, nil: int, nil: V, nil: int): V
 {
 	runjobs();
+	return undef;
+}
+
+# the window's load event dispatched: the host is told
+dn_loaded(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	if(pgh.loaded != nil)
+		pgh.loaded(pgh.id);
 	return undef;
 }
 

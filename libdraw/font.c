@@ -179,7 +179,7 @@ cf2subfont(Cachefont *cf, Font *f)
 int
 loadchar(Font *f, Rune r, Cacheinfo *c, int h, int noflush, char **subfontname)
 {
-	int i, oi, wid, top, bottom;
+	int i, oi, wid, top, bottom, srctop;
 	Rune pic;
 	Fontchar *fi;
 	Cachefont *cf;
@@ -246,27 +246,14 @@ loadchar(Font *f, Rune r, Cacheinfo *c, int h, int noflush, char **subfontname)
 	}
 
 	subf->cf = cf;
-	if(subf->f->ascent > f->ascent){
-		/* should print something? this is a mistake in the font file */
-		/* must prevent c->top from going negative when loading cache */
-		Image *b;
-		int d, t;
-		d = subf->f->ascent - f->ascent;
-		b = subf->f->bits;
-		draw(b, b->r, b, nil, addpt(b->r.min, Pt(0, d)));
-		draw(b, Rect(b->r.min.x, b->r.max.y-d, b->r.max.x, b->r.max.y), f->display->black, nil, b->r.min);
-		for(i=0; i<subf->f->n; i++){
-			t = subf->f->info[i].top-d;
-			if(t < 0)
-				t = 0;
-			subf->f->info[i].top = t;
-			t = subf->f->info[i].bottom-d;
-			if(t < 0)
-				t = 0;
-			subf->f->info[i].bottom = t;
-		}
-		subf->f->ascent = f->ascent;
-	}
+	/*
+	 * A subfont whose ascent is more than the font's (a mistake in
+	 * the font file, or a subfont several fonts share) has its tops
+	 * clipped as each glyph is loaded, below.  The subfont was shifted
+	 * in place, and every other font using it (lookupsubfont shares
+	 * them by name) then lost those rows too: what a font drew
+	 * depended on which font had loaded the subfont first.
+	 */
 
     Found2:
 	subf->age = f->age;
@@ -296,6 +283,13 @@ loadchar(Font *f, Rune r, Cacheinfo *c, int h, int noflush, char **subfontname)
 	c->value = r;
 	top = fi->top + (f->ascent-subf->f->ascent);
 	bottom = fi->bottom + (f->ascent-subf->f->ascent);
+	srctop = fi->top;
+	if(top < 0){		/* above the font's ascent: not in its cache */
+		srctop -= top;
+		top = 0;
+	}
+	if(bottom < top)
+		bottom = top;
 	c->width = fi->width;
 	c->x = h*f->width;
 	c->left = fi->left;
@@ -314,7 +308,7 @@ loadchar(Font *f, Rune r, Cacheinfo *c, int h, int noflush, char **subfontname)
 	BPLONG(b+19, c->x+((fi+1)->x-fi->x));
 	BPLONG(b+23, bottom);
 	BPLONG(b+27, fi->x);
-	BPLONG(b+31, fi->top);
+	BPLONG(b+31, srctop);
 	b[35] = fi->left;
 	b[36] = fi->width;
 	return 1;

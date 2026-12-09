@@ -11,7 +11,10 @@
 # the session announces "loading <url>", then "shown <url>" once the
 # document is laid out, "update <got> <of>" as its images arrive and
 # it is laid out again with them, and "done <url>" (or "error <msg>")
-# to its listeners.  A newer navigation supersedes one still loading.
+# to its listeners.  A page with scripts says "loaded" once they have
+# run and its window's load event has been dispatched; a change they
+# make after says "update".  A newer navigation supersedes one still
+# loading.
 #
 # Form state is the document: setting a field changes its value,
 # checked or selected attribute (or a textarea's text), and the page

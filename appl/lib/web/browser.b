@@ -3318,6 +3318,7 @@ Req: adt {
 		body:	array of byte;
 	Scroll =>
 		y:	int;
+	Loaded =>
 	Quit =>
 	}
 };
@@ -3430,7 +3431,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 		else {
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, hnavigate, hscroll, hconsole);
+				hviewport, hnavigate, hscroll, hconsole, hloaded);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -3741,6 +3742,8 @@ realmhelper(r: ref Realm)
 			return;
 		Changed =>
 			event(s, "update");
+		Loaded =>
+			event(s, "loaded " + r.pg.url);
 		Navigate =>
 			hist := Hnew;
 			if(rq.replace)
@@ -4164,6 +4167,23 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 	r := realmbyid(id);
 	if(r != nil)
 		r.reqs <-= ref Req.Navigate(url, replace, method, ctype, body);
+}
+
+hloaded(id: int)
+{
+	r := realmbyid(id);
+	if(r != nil)
+		alt {
+		r.reqs <-= ref Req.Loaded =>
+			;
+		* =>
+			spawn sendloaded(r);	# the helper is busy: told when it is not
+		}
+}
+
+sendloaded(r: ref Realm)
+{
+	r.reqs <-= ref Req.Loaded;
 }
 
 hscroll(id, nil, y: int)

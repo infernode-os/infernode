@@ -100,6 +100,7 @@ Js: module
 		navigate:	ref fn(id: int, url: string, replace: int, method, ctype: string, body: array of byte);	# method "GET" or "POST" (a form's, with its body)
 		scroll:	ref fn(id, x, y: int);
 		console:	ref fn(id: int, s: string);	# console output, a line at a time
+		loaded:	ref fn(id: int);	# the document's scripts run and the window's load event dispatched
 	};
 
 	Event: adt {

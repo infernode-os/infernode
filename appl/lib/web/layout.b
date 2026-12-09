@@ -814,11 +814,37 @@ firstletter(box: ref Box, st: ref St)
 	j := a;
 	while(j < n && bidi->punct(s[j]))
 		j++;
+	if(j >= n && j > a) {
+		# punctuation alone: the letter may follow in the next text, a
+		# ::before's quote and then the element's text (first-letter-quote-002)
+		(p2, i2) := textafter(box, t, array[1] of {* => 0});
+		if(p2 == nil)
+			return;
+		t2 := p2.kids[i2];
+		s2 := t2.text;
+		if(len s2 == 0 || iswhite(s2[0]) || isspacesep(s2[0]) || bidi->punct(s2[0]))
+			return;
+		k := clusterend(s2, 0);
+		while(k < len s2 && bidi->punct(s2[k]))
+			k++;
+		flsplit(p2, i2, 0, k, st);	# (the later one first: p and p2 may be one box)
+		flsplit(p, i, a, n, st);
+		return;
+	}
 	if(j >= n || isspacesep(s[j]))
 		return;	# punctuation alone, or a space where the letter would be: no first letter
 	j = clusterend(s, j);
 	while(j < n && bidi->punct(s[j]))
 		j++;
+	flsplit(p, i, a, j, st);
+}
+
+# the text box p.kids[i] split, s[a:j] of it put in a ::first-letter box
+flsplit(p: ref Box, i, a, j: int, st: ref St)
+{
+	t := p.kids[i];
+	s := t.text;
+	n := len s;
 	ft := newbox(Ktext, 1, t.node, st);
 	ft.text = s[a:j];
 	fk := Kinline;
@@ -850,6 +876,43 @@ firstletter(box: ref Box, st: ref St)
 		kids[m++] = hd l;
 	kids[m:] = p.kids[i+1:];
 	p.kids = kids;
+}
+
+# the first text after t in firsttext's order, within the same line
+textafter(box: ref Box, t: ref Box, seen: array of int): (ref Box, int)
+{
+	for(i := 0; i < len box.kids; i++) {
+		k := box.kids[i];
+		if(k.kind == Kmarker || isoof(k))
+			continue;
+		case k.kind {
+		Ktext =>
+			if(k == t) {
+				seen[0] = 1;
+				continue;
+			}
+			if(!seen[0])
+				continue;
+			all := 1;
+			for(c := 0; c < len k.text; c++)
+				if(!iswhite(k.text[c]))
+					all = 0;
+			if(all)
+				return (nil, 0);	# white space between: no letter follows the punctuation
+			return (box, i);
+		Kinline =>
+			(p, j) := textafter(k, t, seen);
+			if(p != nil)
+				return (p, j);
+			continue;
+		Kblock =>
+			if(k.inl)
+				return (nil, 0);
+			return textafter(k, t, seen);
+		}
+		return (nil, 0);
+	}
+	return (nil, 0);
 }
 
 # where the grapheme cluster that begins at s[j] ends (UAX #29, as far

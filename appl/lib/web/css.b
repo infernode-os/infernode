@@ -1213,6 +1213,8 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil)) :: r;
 				}
 				pseudo = lower(pt.s);
+				if(!knownpe(pseudo))
+					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
 				continue;
@@ -1272,6 +1274,24 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 		r = sharesimple(s) :: r;
 	}
 	return (rev(r), i, pseudo);
+}
+
+# the pseudo-elements a selector may name; Chromium takes any
+# -webkit- one as valid (and matches nothing with it)
+knownpe(nm: string): int
+{
+	case nm {
+	"before" or "after" or "first-line" or "first-letter" or "marker" or
+	"placeholder" or "selection" or "backdrop" or "file-selector-button" or
+	"details-content" or "target-text" or "spelling-error" or "grammar-error" or
+	"cue" or "cue-region" or "part" or "slotted" or "highlight" or "search-text" or
+	"scroll-marker" or "scroll-marker-group" or "scroll-button" or "column" or
+	"checkmark" or "picker-icon" or "picker" or "view-transition" or
+	"view-transition-group" or "view-transition-image-pair" or
+	"view-transition-old" or "view-transition-new" or "first-letter-text" =>
+		return 1;
+	}
+	return len nm > 8 && nm[0:8] == "-webkit-";
 }
 
 pseudoclasses := array[] of {

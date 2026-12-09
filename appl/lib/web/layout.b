@@ -11625,6 +11625,14 @@ inlineintrinsic(b: ref Box): (int, int)
 				word += it.w;
 				if(word > mn)
 					mn = word;
+			} else if(it.box.st.whitespace == Style->Wbreakspaces && !shy) {
+				# break-spaces: the opportunity is after the space, so it
+				# goes with what came before (white-space-intrinsic-size-001)
+				word += it.w;
+				if(word > mn)
+					mn = word;
+				word = 0.0;
+				edge = 0.0;
 			} else {
 				word = 0.0;
 				edge = 0.0;
@@ -13110,6 +13118,13 @@ shiftline(ln: ref Ln, d: int)
 		ln.open = hd r :: ln.open;
 }
 
+# text that may not wrap at all (white-space: pre): its line stays
+# beside the floats and overflows them, as Blink lays it (pre-float-001)
+preline(it: ref Item): int
+{
+	return it.kind == Iword && it.box.st.whitespace == Style->Wpre;
+}
+
 # Nothing fits beside the floats here: move the (empty) line down past one.
 movedown(f: ref Ifc, ln: ref Ln): int
 {
@@ -13545,7 +13560,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				ln = newline(f, ln, opened);
 				putopens(ln, mv);
 			}
-			while(!ln.content && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
+			while(!ln.content && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && !preline(it) && movedown(f, ln))
 				;
 			# (with the slack the breaking above has: a box shrunk to its
 			# text fits it; rustdoc's Option<T>, 86.4px in an inline-block
@@ -14924,12 +14939,20 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# white space at the end of a line (white-space: pre-wrap), which
 	# keeps its width but takes no part in alignment (Text 3 §4.1.3)
 	hanging: list of ref Frag;
+	passed: list of ref Frag;	# inline box edges after the spaces removed: they move back with them (line-edge-white-space-collapse-001)
 	for(fl := ln.frags; fl != nil; fl = tl fl) {
 		f := hd fl;
-		if(f.kind == Fspan)
+		if(f.kind == Fspan) {
+			passed = f :: passed;
 			continue;
+		}
 		if(f.kind == Ftext && f.text == " " && collapsible(f.box.st) && hanging == nil) {
-			ln.x -= fragw(f);
+			dw := fragw(f);
+			ln.x -= dw;
+			if(!f.box.st.dirrtl)
+				for(pl := passed; pl != nil; pl = tl pl)
+					if((hd pl).x > f.x)
+						(hd pl).x -= ir(dw);
 			f.w = 0;
 			f.fw = 0.0;
 			continue;

@@ -42,6 +42,9 @@ include "bufio.m";
 
 include "imagefile.m";
 
+include "math.m";
+	math: Math;
+
 include "xml.m";
 	xml: Xml;
 	Item, Attribute, Attributes, Parser: import xml;
@@ -181,6 +184,7 @@ init(iomod: Bufio)
 	xml = load Xml Xml->PATH;
 	if(xml != nil)
 		xml->init();
+	math = load Math Math->PATH;
 }
 
 read(fd: ref Iobuf): (ref Rawimage, string)
@@ -2835,6 +2839,14 @@ atan_approx(x: real): real
 {
 	# Approximation for atan(x)
 	pi := 3.14159265358979;
+	# a NaN (an arc of NaN radii) has no angle.  It is caught first:
+	# limbo branches past an if on the inverse comparison, so for a
+	# NaN both tests below were true and 1/NaN recursed until the
+	# stack had taken the main pool, then again for the next arc (the
+	# page hung, and everything else was refused memory).  x != x
+	# does not catch it: limbo takes a value for equal to itself.
+	if(math->isnan(x))
+		return 0.0;
 	if(x > 1.0)
 		return pi / 2.0 - atan_approx(1.0 / x);
 	if(x < -1.0)

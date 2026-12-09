@@ -294,6 +294,21 @@ testWarpNested(t: ref T)
 	renderclean(t, "warp2.html", 800, 600);
 }
 
+# an arc whose radii come out NaN: readsvg's atan, its if on a NaN
+# taken both ways, recursed until the stack had the main pool (1GB),
+# and the arc after it again (charon-fuzz 306555, 307116: 16 s a path,
+# and the page's script and the decoders refused memory meanwhile)
+testSvgArcNaN(t: ref T)
+{
+	p := "<path d=\"z10,10 h1e-9,-1e9 HNaN,.5 L-10,1e9 S1e-9,1e9 T1e9,1e-9 Q1e9,1e9 q0,0 a-1e9,182 s,1e9 l1e-9,-1e9 A1e308,1e-9 Z1e-9, A1e-9,1e-9 c1e308,-1e9 T10,50% T-10,1e-9 m0,1e308 L-1e9,-1e9 z,50% \" fill=\"red\"/>";
+	writefile(t, "arc.html", "<svg xmlns=\"http://www.w3.org/2000/svg\">" + p + p + p + "</svg>");
+	t0 := sys->millisec();
+	renderclean(t, "arc.html", 320, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("arc.html %d ms", ms));
+	t.assert(ms < 2000, sys->sprint("three paths took %d ms", ms));
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -389,6 +404,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("GradientSpan", testGradientSpan);
 	run("TileFarOff", testTileFarOff);
 	run("WarpNested", testWarpNested);
+	run("SvgArcNaN", testSvgArcNaN);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

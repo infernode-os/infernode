@@ -8876,6 +8876,10 @@ lanesintrinsic(b: ref Box): (int, int)
 	n := len cols;
 	cmn := array[n] of {* => 0};
 	cmx := array[n] of {* => 0};
+	anyfixed := 0;
+	for(i = 0; i < n; i++)
+		if(fixedtrack(cols[i]))
+			anyfixed = 1;
 	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
@@ -8888,9 +8892,51 @@ lanesintrinsic(b: ref Box): (int, int)
 			span = n;
 		# wherever it may land: a spanning item's contribution, less
 		# the fixed lanes it spans, is spread over the others
-		for(t := 0; t + span <= n; t++)
-			if(a0 < 0 || t == a0)
+		for(t := 0; t + span <= n; t++) {
+			if(a0 >= 0 && t != a0)
+				continue;
+			if(!issubgrid(k, 1) || subgap(k, 1, gap) <= gap || anyfixed || isscroller(k)) {	# (as a whole with no wider gutters, a fixed lane, or a scroller: column-subgrid-extra-margin-001, column-subgrid-grid-gap-004, column-subgrid-scroller-padding-001)
 				spreadspan(cols, cmn, cmx, t, t + span, kmn, kmx, gap);
+				continue;
+			}
+			# a subgrid stands aside for its items, and its gutters
+			# wider than the lanes' are margins on the items beside
+			# them, empty or not (Grid 2 §9.3, as a grid's; nested
+			# ones too: column-subgrid-grid-gap-012 to -015)
+			# auto-placed, its largest contribution to a lane goes to
+			# every lane, as it could land in any (Grid 3 §5;
+			# column-subgrid-grid-gap-015's note)
+			(smn, smx) := (cmn, cmx);
+			if(a0 < 0) {
+				smn = array[n] of {* => 0};
+				smx = array[n] of {* => 0};
+			}
+			sg := ref Gi(k, 0, 1, t, t + span, 0, 0, 0, 0);
+			for(sl := subitems(k, sg, 1, gap); sl != nil; sl = tl sl) {
+				v := hd sl;
+				if(isabs(v.box))
+					continue;
+				(vmn, vmx) := (0, 0);
+				if(!v.empty) {
+					edges(v.box, 0);
+					(vmn, vmx) = contribution(v.box);
+				}
+				spreadspan(cols, smn, smx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
+			}
+			if(a0 < 0) {
+				(bmn, bmx) := (0, 0);
+				for(j := 0; j < n; j++)
+					if(!fixedtrack(cols[j])) {	# (a fixed lane's size is its own: column-subgrid-grid-gap-004)
+						bmn = max(bmn, smn[j]);
+						bmx = max(bmx, smx[j]);
+					}
+				for(j = 0; j < n; j++) {
+					cmn[j] = max(cmn[j], bmn);
+					cmx[j] = max(cmx[j], bmx);
+				}
+				break;	# (every start gives the same)
+			}
+		}
 	}
 	wmn := gap * (n - 1);
 	wmx := wmn;
@@ -8903,6 +8949,11 @@ lanesintrinsic(b: ref Box): (int, int)
 			wmx += cmx[i];
 		}
 	return (wmn, wmx);
+}
+
+fixedtrack(t: ref Track): int
+{
+	return t.lo.kind == Tfixed && t.hi.kind == Tfixed;
 }
 
 Occ: adt {
@@ -15947,7 +15998,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				if(sw == k.w - 1 || sw == k.w + 1)
 					k.w = sw;
 			}
-			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, 0, 0, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0);
+			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, 0, 0, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0, 0);
 			ln.frags = fr :: ln.frags;
 			ln.x += wr;	# the fractions it was rounded by go on
 			ln.content = 1;
@@ -15998,7 +16049,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				# an inline-level box's static position is where it
 				# would have been on the line: a fragment of no width
 				# marks the place through alignment and reordering
-				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, it.level, 0, 0, 0.0, 0.0, 0.0);
+				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, it.level, 0, 0, 0.0, 0.0, 0.0, 0);
 				ln.frags = mark :: ln.frags;
 				pend(l, ref Abs(it.box, cbof(l, it.box), b, x0 + ir(ln.x), f.y, mark, b.st.dirrtl, nil, icbof(it.box), 0, 0));
 			} else {
@@ -16338,6 +16389,8 @@ wrapback(kept: list of ref Frag, x0, atsp, lim: int): (list of ref Frag, int, re
 			if(f.x + f.w > cutx)
 				f.w = cutx - f.x;
 		}
+		if(f.kind == Ftext && f.text == "" && f.w == 0 && i > cut)
+			continue;	# a <wbr> past the cut (block-ellipsis-015)
 		if(f.kind == Ftext && f.text != "") {
 			if(i > cut)
 				continue;
@@ -16750,25 +16803,31 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	realign := force && (b.st.align == Style->Aright || b.st.align == Style->Aend || b.st.align == Style->Acenter);
 	justify := force && b.st.align == Style->Ajustify && b.st.textjustify != 1;
 	if(justify) {
-		# the spaces justification widened back to their width (-053)
-		acc := 0;
+		# the spaces justification widened back to their width (-053),
+		# all of it moved back by as much as it moved it
 		for(i = 0; i < len ln.frags; i++) {
 			f := ln.frags[i];
-			f.x -= acc;
-			if(f.kind == Ftext && f.text == " " && (nat := ir(f.fw)) < f.w) {
-				acc += f.w - nat;
+			f.x -= f.jx;
+			f.jx = 0;
+			if(f.kind == Ftext && f.text == " " && (nat := ir(f.fw)) < f.w)
 				f.w = nat;
-			}
 		}
 	}
 	if(realign) {
-		st0 := right;
-		for(i = 0; i < len ln.frags; i++)
-			if(ln.frags[i].kind != Fspan && ln.frags[i].x < st0)
-				st0 = ln.frags[i].x;
-		if((a0 := st0 - (b.bl + b.pl)) > 0)
+		# back to the start, unrounded: the alignment's fraction goes
+		# with it (block-ellipsis-032)
+		st0 := real right;
+		for(i = 0; i < len ln.frags; i++) {
+			f := ln.frags[i];
+			fx := real f.x;
+			if(f.kind == Ftext)
+				fx += f.fx - f.wfx;
+			if(f.kind != Fspan && fx < st0)
+				st0 = fx;
+		}
+		if((a0 := st0 - real (b.bl + b.pl)) > 0.0)
 			for(i = 0; i < len ln.frags; i++)
-				ln.frags[i].x -= a0;
+				fragby(ln.frags[i], -a0);
 	}
 	fc := face(b.st);
 	e := "\u2026";
@@ -16836,7 +16895,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 			if(f.x + f.w > lim)
 				f.w = lim - f.x;
 		}
-		if(f.kind != Fspan && f.x + f.w > end) {
+		if(f.kind != Fspan && !(f.kind == Ftext && f.text == "" && f.w == 0) && f.x + f.w > end) {
 			end = f.x + f.w;
 			lastf = nil;
 			if(f.kind == Ftext && f.text != "")
@@ -16858,7 +16917,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	}
 	end += shift;
 	base := ln.base;
-	ef := ref Frag(Ftext, end, ir(real base - fc.ascent), ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
+	ef := ref Frag(Ftext, end, ir(real base - fc.ascent), ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, fc.width(e), 0);
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	if(lastf != nil) {
@@ -16880,26 +16939,41 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 			if(a[i].kind == Ftext && a[i].text == " " && a[i].w > 0 && a[i].x < ef.x)
 				nsp++;
 		if(nsp > 0) {
-			k := 0;
-			acc := 0;
+			# spread as justification spreads it, from the unrounded
+			# end of the ellipsis (block-ellipsis-032)
+			per := (real right - (real ef.x + ef.fx - ef.wfx + ef.fw)) / real nsp;
+			if(per < 0.0)
+				per = 0.0;
+			acc := 0.0;
 			for(i = 0; i < len a; i++) {
 				f := a[i];
-				f.x += acc;
-				if(f.kind == Ftext && f.text == " " && f.w > 0 && f.x - acc < ef.x - acc) {
-					k++;
-					d := free * k / nsp - acc;
-					f.w += d;
-					acc += d;
+				sp := f.kind == Ftext && f.text == " " && f.w > 0 && f.x < ef.x;
+				f.x += ir(acc);	# (whole pixels, as justification moves them)
+				if(sp) {
+					acc += per;
+					f.w += ir(per);
 				}
 			}
 		}
 	}
-	if(realign && (rfree := right - (ef.x + ew)) > 0) {
+	if(realign && (rfree := real right - (real ef.x + ef.fx - ef.wfx + ef.fw)) > 0.0) {
 		if(b.st.align == Style->Acenter)
-			rfree /= 2;
+			rfree /= 2.0;
 		for(i = 0; i < len a; i++)
-			a[i].x += rfree;
+			fragby(a[i], rfree);	# unrounded, as alignment moves glyphs (block-ellipsis-032)
 	}
+}
+
+# move a fragment along its line by d, its glyphs unrounded as
+# alignment moves them
+fragby(f: ref Frag, d: real)
+{
+	if(f.kind == Ftext) {
+		r := real f.x + f.fx - f.wfx + d;
+		f.x = ir(r);
+		f.fx = f.wfx + r - real ir(r);
+	} else
+		f.x += ir(d);
 }
 
 # ellipsize in a right-to-left block: the line's end is at its left
@@ -16924,6 +16998,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	e = visualstr(e, 1);
 	ew := ir(fc.width(e));
 	lim := left + ew;
+	liml := real left + fc.width(e) - 0.5;	# (unrounded, and what passes it by less than half a pixel kept, as ellipsize's limr)
 	kept: list of ref Frag;
 	start = 16r7fffffff;
 	first := !force;	# the line's first character, at its right, is clipped, never elided (a block ellipsis displaces it)
@@ -16940,7 +17015,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 				if(f.level % 2) {
 					# drawn reversed: its logical end is at the left
 					k := len t;
-					while(k > 0 && real r - (w = f.face.width(t[0:k])) < real lim)
+					while(k > 0 && real r - (w = f.face.width(t[0:k])) < liml)
 						k--;
 					if(k == 0 && first) {
 						k = 1;
@@ -16951,7 +17026,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 					t = t[0:k];
 				} else {
 					j := 0;
-					while(j < len t && real r - (w = f.face.width(t[j:])) < real lim)
+					while(j < len t && real r - (w = f.face.width(t[j:])) < liml)
 						j++;
 					if(j == len t && first) {
 						j = len t - 1;
@@ -16988,7 +17063,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		start = ln.right;	# nothing kept: from the start edge, the right (line-clamp-with-text-overflow-first-line-001)
 	else if(start == 16r7fffffff)
 		start = lim;
-	ef := ref Frag(Ftext, start - ew, ir(real ln.base - fc.ascent), ew, ir(fc.ascent + fc.descent), ln.base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew);
+	ef := ref Frag(Ftext, start - ew, ir(real ln.base - fc.ascent), ew, ir(fc.ascent + fc.descent), ln.base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew, 0);
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	a := array[len kept + 1] of ref Frag;
@@ -17560,7 +17635,7 @@ textfrag(ln: ref Ln, it: ref Item): ref Frag
 {
 	runstart(ln);
 	return ref Frag(Ftext, ir(ln.x), 0, ir(it.w), 0, 0, it.box, it.text, it.face, 0, 0, it.deco, it.decocolor, it.level, ir(it.tls), it.hang,
-		ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), it.w);
+		ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), it.w, 0);
 }
 
 # the line's run begins with what is placed first on it: from the
@@ -17653,7 +17728,7 @@ span(ln: ref Ln, b: ref Box, last: int): ref Frag
 	ln.open = nil;
 	for(; r != nil; r = tl r)
 		ln.open = hd r :: ln.open;
-	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, 0, 0, level, 0, 0, 0.0, 0.0, 0.0);	# ends where the next content starts
+	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, 0, 0, level, 0, 0, 0.0, 0.0, 0.0, 0);	# ends where the next content starts
 }
 
 lineheight(st: ref St, f: ref Typeface): real
@@ -17998,9 +18073,11 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 					}
 					f.w += ir(real ne * per) - ir(real ns * per);
 					f.x += ir(real ns * per);
+					f.jx += ir(real ns * per);
 					continue;
 				}
 				f.x += ir(acc);
+				f.jx += ir(acc);
 				if(jspace(f, hanging)) {
 					acc += per;
 					f.w += ir(per);

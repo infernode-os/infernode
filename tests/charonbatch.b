@@ -159,8 +159,13 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		}
 		# its scripts run after "done": "loaded" once they have and the
 		# window's load event has been dispatched (WPT's own wait)
-		for(t := 0; last[1] == 0 && t < 5000; t += 10)
+		# (15 s: a whole run's eight batches at once can hold a page's
+		# scripts for seconds; given 5 s, a page now and then was painted
+		# before its scripts had changed it)
+		for(t := 0; last[1] == 0 && t < 15000; t += 10)
 			sys->sleep(10);
+		if(last[1] == 0)
+			sys->fprint(sys->fildes(2), "charonbatch: %s: no load event in 15 s\n", url);
 		# WPT's reftest-wait: the test says when it is ready
 		for(t = 0; t < 3000; t += 20) {
 			p := s.pg;

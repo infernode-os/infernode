@@ -2797,7 +2797,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -2871,6 +2871,7 @@ inherit(p: ref St): ref St
 	s.textwrap = p.textwrap;
 	s.textshadows = p.textshadows;
 	s.dirrtl = p.dirrtl;
+	s.wmode = p.wmode;
 	s.tabsize = p.tabsize;
 	s.visibility = p.visibility;
 	s.liststyle = p.liststyle;
@@ -2916,7 +2917,7 @@ isinherited(nm: string): int
 	"word-spacing" or "white-space" or "white-space-collapse" or "text-wrap" or
 	"text-wrap-mode" or "word-break" or "line-break" or "overflow-wrap" or "word-wrap" or "word-space-transform" or
 	"hyphens" or "hyphenate-character" or "text-justify" or "hanging-punctuation" or "text-autospace" or "text-wrap-style" or
-	"text-shadow" or "direction" or "tab-size" or "visibility" or
+	"text-shadow" or "direction" or "writing-mode" or "tab-size" or "visibility" or
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
@@ -9227,6 +9228,16 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"rtl" => st.dirrtl = 1;
 		* => return 0;
 		}
+	"writing-mode" =>
+		# (and SVG 1.1's values, which CSS takes as these)
+		case id {
+		"horizontal-tb" or "lr" or "lr-tb" or "rl" or "rl-tb" => st.wmode = WMhtb;
+		"vertical-rl" or "tb" or "tb-rl" => st.wmode = WMvrl;
+		"vertical-lr" => st.wmode = WMvlr;
+		"sideways-rl" => st.wmode = WMsrl;
+		"sideways-lr" => st.wmode = WMslr;
+		* => return 0;
+		}
 	"unicode-bidi" =>
 		case id {
 		"normal" => st.unicodebidi = UBnormal;
@@ -10457,6 +10468,7 @@ copyprop(d, s: ref St, nm: string)
 		d.valign = s.valign;
 		d.valignlen = s.valignlen;
 	"direction" => d.dirrtl = s.dirrtl;
+	"writing-mode" => d.wmode = s.wmode;
 	"unicode-bidi" => d.unicodebidi = s.unicodebidi;
 	"tab-size" => d.tabsize = s.tabsize;
 	"list-style-type" => d.liststyle = s.liststyle;

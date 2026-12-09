@@ -158,6 +158,9 @@ Style: module
 		name:	string;
 	};
 
+	# writing-mode
+	WMhtb, WMvrl, WMvlr, WMsrl, WMslr: con iota;
+
 	St: adt {
 		display:	int;
 		position:	int;
@@ -336,6 +339,8 @@ Style: module
 		fsadj:	real;	# its value: the aspect wanted, or -1.0 for from-font
 		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees)
 		smgroup:	int;	# scroll-marker-group: 0 none, 1 before, 2 after
+		wmode:	int;	# writing-mode (inherited): WMhtb, WMvrl, WMvlr, WMsrl, WMslr
+		xposed:	int;	# a copy laid out across: an orthogonal box's style as its content's horizontal layout sees it
 
 		new:	fn(): ref St;		# initial values
 	};

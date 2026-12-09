@@ -1,0 +1,138 @@
+.TH TETRISSIM 2
+.SH NAME
+tetrissim \- the rules of wm/tetris with no window
+.SH SYNOPSIS
+.EX
+include "tetrissim.m";
+sim := load Tetrissim Tetrissim->PATH;
+Game, Move: import sim;
+
+W: con 10;
+H: con 22;
+Nshapes: con 7;
+
+init:    fn();
+nrots:   fn(shape: int): int;
+ninputs: fn(w, h: int): int;
+encode:  fn(rows: array of int, w, h: int, x: array of real);
+
+Move: adt {
+    rot:     int;
+    x:       int;
+    rows:    array of int;
+    cleared: int;
+};
+
+Game: adt {
+    w, h:    int;
+    rows:    array of int;
+    curr:    int;
+    next:    int;
+    nrows:   int;
+    npieces: int;
+    over:    int;
+
+    new:   fn(w, h, seed: int): ref Game;
+    moves: fn(g: self ref Game): array of ref Move;
+    play:  fn(g: self ref Game, m: ref Move);
+    text:  fn(g: self ref Game): string;
+};
+.EE
+.SH DESCRIPTION
+.B Tetrissim
+plays the game
+.B wm/tetris
+plays, its seven shapes and their rotations on its board of
+.B W
+by
+.B H
+cells, with no window and no clock: for a program that plays many
+games quickly, as one that learns the game does.
+.I Init
+must be called first.
+.PP
+A board is an array of rows, the top first, each an int with bit
+.I x
+set where column
+.I x
+is filled.
+.B Game.new
+gives a game on an empty board
+.I w
+by
+.I h
+(4 to 30 wide and 4 high at least); the pieces it deals follow from
+.IR seed ,
+the same on every machine.
+.B Curr
+is the shape to place, 0 to
+.BR Nshapes \-1,
+and
+.B next
+the one after it.
+.PP
+.B Moves
+returns every place the current piece can be dropped: for each
+rotation and column, the board it would leave,
+.BR rows ,
+with its full rows gone, and how many went,
+.BR cleared .
+A drop that would leave part of the piece above the top is not among
+them; when there is none the game is lost.
+.B Play
+takes one of them: the board becomes the move's,
+.B nrows
+and
+.B npieces
+are counted, and the next piece becomes the current one.
+.B Play
+of nil ends the game, setting
+.BR over .
+.B Moves
+does not change the game, so a program may look further ahead by
+making a
+.B Game
+of a move's
+.BR rows .
+.PP
+.B Text
+gives the board as lines of
+.B #
+and
+.BR . ,
+then a line
+.BI pieces " n " rows " n"\fR,
+with
+.B over
+after it when the game is.
+.PP
+.I Encode
+gives a board as a network's inputs,
+.IR nn (2):
+a grid
+.IR h +2
+by
+.IR w +2
+with a 1 for each filled cell, for the walls either side and for the
+floor, and an empty row on top, so that a network sees the edges as
+cells.
+.I Ninputs
+is the number of values.
+.I Nrots
+is the number of rotations a shape has, 0 for no such shape.
+.SH SOURCE
+.B /appl/lib/tetrissim.b
+.SH SEE ALSO
+.IR nn-tetris (1),
+.IR nn (2)
+.SH BUGS
+A piece is dropped straight down from above the board.
+The places
+.B wm/tetris
+lets a player reach by sliding a piece sideways under an overhang are
+not found, and near the top a player there cannot always reach a
+column this can.
+.br
+The shapes are a copy of those in
+.BR /appl/wm/tetris.b ,
+which does not yet take its rules from here.

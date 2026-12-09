@@ -108,6 +108,8 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Sound played; raw samples given a header | auplay(1) (`raw2iaf`), audio(6), audio(3) |
 | Speech out and in | speech(4) |
 | A radio's samples; as sound | sdrfs(4); sdr(1) (`sdr/fm`, `sdr/am`) |
+| A function fitted to examples, and applied | nn(1) (`nn/fit`, `nn/apply`); the network a file, nn(6) |
+| A task learned by doing it (an example: a game) | nn-tetris(1) (`nn/tetrislearn`, `nn/tetrisplay`) over nn(2) |
 
 
 ## Place, time, the network
@@ -163,6 +165,8 @@ pwm(3), eia(3) (serial), sd(3), camera(3), touch(3), ether(3).
 | Video frames to RGB | i420(2) |
 | Overlays | layers(2) |
 | A network's arithmetic, in C | tensor(2) |
+| A small network made and trained | nn(2) |
+| A game's rules with no window | tetrissim(2) |
 | GPS and traffic sentences | nmea(2), gdl90(2), garminav(2) |
 | Markdown to HTML | mdhtml(2) |
 | Compression | filter-deflate(2) |

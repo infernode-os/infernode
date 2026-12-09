@@ -1,0 +1,260 @@
+.TH NN 2
+.SH NAME
+nn \- small neural networks, run and trained
+.SH SYNOPSIS
+.EX
+include "nn.m";
+nn := load Nn Nn->PATH;
+Net: import nn;
+
+Linear, Tanh, Relu, Sigmoid, Softmax: con iota;
+Dense, Conv, Pool: con iota;
+
+init:    fn();
+seed:    fn(s: int);
+actname: fn(act: int): string;
+actnum:  fn(name: string): int;
+
+Layer: adt {
+    kind:      int;
+    act:       int;
+    nin, nout: int;
+    h, w, c:   int;
+    kh, kw:    int;
+    oc:        int;
+    wt:        array of real;
+    b:         array of real;
+};
+
+Net: adt {
+    inputs: int;
+    layers: array of ref Layer;
+
+    new:      fn(sizes: array of int, hidden, out: int): ref Net;
+    empty:    fn(inputs: int): ref Net;
+    dense:    fn(n: self ref Net, units, act: int);
+    conv:     fn(n: self ref Net, h, w, c, kh, kw, filters, act: int);
+    pool:     fn(n: self ref Net, h, w, c, kh, kw: int);
+
+    copy:     fn(n: self ref Net): ref Net;
+    nin:      fn(n: self ref Net): int;
+    nout:     fn(n: self ref Net): int;
+    nweights: fn(n: self ref Net): int;
+    run:      fn(n: self ref Net, x: array of real, m: int): array of real;
+    train:    fn(n: self ref Net, x, y: array of real, m: int,
+                  rate: real): real;
+    loss:     fn(n: self ref Net, x, y: array of real, m: int): real;
+    blend:    fn(n: self ref Net, o: ref Net, k: real);
+    write:    fn(n: self ref Net, file: string): string;
+    read:     fn(file: string): (ref Net, string);
+};
+.EE
+.SH DESCRIPTION
+.B Nn
+makes, runs and trains small neural networks: enough to fit a
+function of some hundreds of numbers from examples, or to learn a
+task by doing it, on any machine InferNode runs on.
+It is Limbo throughout but for the matrix products, which are
+.IR math-linalg (2)'s
+.BR gemm .
+.I Init
+must be called first.
+.PP
+A net is a number of inputs and a row of layers, each taking the
+values of the one before.
+.B Net.new
+makes a net of dense layers of the sizes given, the inputs' first,
+the hidden layers doing
+.I hidden
+to their sums and the last layer
+.IR out .
+Any other net is begun with
+.B Net.empty
+and has layers added to it:
+.TP
+.B dense
+.I Units
+units, each joined to every value before.
+.TP
+.B conv
+What comes before is taken as a grid of
+.I h
+rows and
+.I w
+columns with
+.I c
+values to a cell, and seen through a window
+.I kh
+by
+.I kw
+at each place the window fits, with the same weights at every place:
+.I filters
+values for each, a grid
+.IR h \- kh +1
+by
+.IR w \- kw +1.
+What is learned of a pattern in one place is known in all of them.
+Nothing is added round the grid: a program that wants its edges seen
+gives them as cells.
+.TP
+.B pool
+The grid is cut into tiles
+.I kh
+by
+.IR kw ,
+which must cover it exactly, and each tile gives the mean of its
+cells: a grid
+.IR h / kh
+by
+.IR w / kw
+of
+.I c
+values.
+It has no weights.
+.PP
+A grid is its rows one after another, a cell's values together: value
+.I k
+of the cell in row
+.IR y ,
+column
+.I x
+is at
+.BI ( y*w " + " x )* c " + " kR.
+A layer that does not fit what comes before, or whose sizes are none,
+raises an exception beginning
+.BR nn: .
+.PP
+New weights are small and random, drawn from a generator of the
+module's own, which
+.I seed
+sets: the same seed and layers give the same net on every machine.
+A program may read and set a layer's weights
+.B wt
+and biases
+.BR b :
+for a dense layer
+.BI wt[ i " + nout*" j ]
+is the weight to unit
+.I i
+from value
+.IR j ;
+for a convolution
+.BI wt[ f " + oc*((" dy "*kw + " dx ")*c + " k )]
+is filter
+.IR f 's
+weight for value
+.I k
+of the window's cell
+.I dy
+down and
+.I dx
+across.
+.PP
+Examples are given in batches.
+A batch of
+.I m
+examples is one array, example after example: example
+.I s
+of
+.I x
+is
+.IB x [ s*n.nin() : (s+1)*n.nin() ]\c
+, and outputs and targets are laid out the same way,
+.B n.nout()
+to an example.
+.B Run
+returns the outputs for
+.I m
+examples.
+.B Train
+takes one step of Adam, at
+.I rate
+(0.001 is usual), towards the targets
+.I y
+for the examples
+.IR x ,
+and returns the loss as it was before the step;
+.B loss
+returns it and changes nothing.
+The loss is the mean squared error, or with a
+.B Softmax
+last layer the cross entropy, the targets then being probabilities.
+Adam's averages are kept in the net, so a net is trained by one
+program at a time.
+.PP
+.B Blend
+moves a net's weights the fraction
+.I k
+of the way to those of another of the same shape.
+.B Copy
+gives a net with the same weights and no training history.
+.PP
+.B Write
+puts a net in
+.I file
+as text,
+.IR nn (6),
+and returns nil or the error;
+.B read
+returns the net or nil and the error.
+A file is checked as it is read: a layer that does not fit, a net of
+more than 2\u\s-224\s+2\d weights, a number that is not one or not
+finite is an error, not an exception.
+.PP
+.I Actname
+and
+.I actnum
+turn an activation to its name in the file
+.RB ( linear ,
+.BR tanh ,
+.BR relu ,
+.BR sigmoid ,
+.BR softmax )
+and back, \-1 for no such name.
+.PP
+.BR Run ,
+.B train
+and
+.B loss
+raise an exception beginning
+.B nn:
+if the arrays are shorter than
+.I m
+examples.
+.SH EXAMPLE
+Exclusive or:
+.IP
+.EX
+nn->init();
+n := Net.new(array[] of {2, 8, 1}, Nn->Tanh, Nn->Sigmoid);
+x := array[] of {0.0, 0.0,  0.0, 1.0,  1.0, 0.0,  1.0, 1.0};
+y := array[] of {0.0, 1.0, 1.0, 0.0};
+for(i := 0; i < 2000; i++)
+	n.train(x, y, 4, 0.01);
+out := n.run(x, 4);
+.EE
+.SH SOURCE
+.B /appl/lib/nn.b
+.SH SEE ALSO
+.IR nn (1),
+.IR nn-tetris (1),
+.IR math-linalg (2),
+.IR tensor (2),
+.IR nn (6)
+.PP
+A net that looks at a 6 by 6 grid through four 2 by 2 windows, takes
+how much each found anywhere, and gives one number:
+.IP
+.EX
+n := Net.empty(6*6);
+n.conv(6, 6, 1, 2, 2, 4, Nn->Relu);
+n.pool(5, 5, 4, 5, 5);
+n.dense(1, Nn->Sigmoid);
+.EE
+.SH BUGS
+For a large network read from a model file and run, not trained, see
+.IR tensor (2).
+.br
+Reals are 64 bits and the arithmetic the processor's own: a net of
+some tens of thousands of weights trains at a few hundred batches a
+second.

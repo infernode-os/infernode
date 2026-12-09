@@ -1,0 +1,142 @@
+.TH NN 1
+.SH NAME
+nn/fit, nn/apply \- fit a neural network to examples; apply one
+.SH SYNOPSIS
+.B nn/fit
+[
+.B -l
+.I layers
+] [
+.B -a
+.I act
+] [
+.B -o
+.I outact
+] [
+.B -n
+.I epochs
+] [
+.B -b
+.I batch
+] [
+.B -r
+.I rate
+] [
+.B -s
+.I seed
+]
+.I net
+[
+.I file ...
+]
+.PP
+.B nn/apply
+.I net
+[
+.I file ...
+]
+.SH DESCRIPTION
+.I Fit
+trains the network in the file
+.I net
+on examples and writes it back.
+An example is a line of numbers separated by blanks: the network's
+inputs, then the outputs wanted for them.
+Examples are read from the
+.IR files ,
+or from the standard input if none is named; empty lines and lines
+beginning
+.B #
+are skipped.
+With
+.B -l
+a new network is made, its layers the sizes in
+.I layers
+(one argument, the sizes separated by blanks or commas, the number of
+inputs first and of outputs last); without it
+.I net
+must exist, and its training goes on from where it is.
+.PP
+On its standard output
+.I fit
+prints a line for each pass through the examples: the pass's number
+and the mean loss over it.
+The loss is the mean squared error, or with a
+.B softmax
+output the cross entropy.
+The options are:
+.TP
+.BI -a " act"
+What a new network's hidden layers do:
+.B tanh
+(the default),
+.BR relu ,
+.B sigmoid
+or
+.BR linear .
+.TP
+.BI -o " outact"
+What its last layer does:
+.B linear
+(the default) for quantities,
+.B sigmoid
+for values between 0 and 1,
+.B softmax
+for one choice among the outputs.
+.TP
+.BI -n " epochs"
+Passes through the examples (100).
+.TP
+.BI -b " batch"
+Examples to a step (32, or all of them if there are fewer).
+.TP
+.BI -r " rate"
+The size of a step (0.001).
+.TP
+.BI -s " seed"
+For a new network's weights and the order of the examples (1).
+The same seed and examples give the same network.
+.PP
+.I Apply
+reads lines of a network's inputs and prints its outputs for each, a
+line for a line.
+A line may have the wanted outputs after the inputs, as
+.IR fit 's
+have; they are ignored, so one file serves both.
+.SH EXAMPLES
+Exclusive or, learned and asked for:
+.IP
+.EX
+; cat xor
+0 0 0
+0 1 1
+1 0 1
+1 1 0
+; nn/fit -l '2 8 1' -o sigmoid -n 2000 -r 0.01 xor.nn xor | tail -1
+2000 2.9412114294102458e-05
+; echo 1 0 | nn/apply xor.nn
+\&.9946411943018238
+.EE
+.PP
+A network is a file, so one trained on another machine is applied
+through a mount of it:
+.IP
+.EX
+; mount -k key 'tcp!jetson!styx' /n/jetson
+; nn/apply /n/jetson/usr/me/load.nn today
+.EE
+.SH SOURCE
+.B /appl/cmd/nn/fit.b
+.br
+.B /appl/cmd/nn/apply.b
+.SH SEE ALSO
+.IR nn-tetris (1),
+.IR nn (2),
+.IR nn (6)
+.SH BUGS
+.I Fit
+holds all its examples in memory.
+.br
+Inputs are used as given: scale them to a few units either way first,
+as with
+.IR awk (1).

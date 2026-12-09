@@ -258,3 +258,9 @@ bdf2subfont bdf2subfont
 ftrans ftrans
 getkey getkey
 cddb cddb
+fit nn
+apply nn
+nn nn
+tetrislearn nn-tetris
+tetrisplay nn-tetris
+nn-tetris nn-tetris

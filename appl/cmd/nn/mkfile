@@ -1,0 +1,22 @@
+<$ROOT/mkconfig
+
+TARG=\
+	apply.dis\
+	fit.dis\
+	tetrislearn.dis\
+	tetrisplay.dis\
+
+SYSMODULES=\
+	arg.m\
+	bufio.m\
+	draw.m\
+	math.m\
+	sys.m\
+
+MODULES=\
+	$ROOT/module/nn.m\
+	$ROOT/module/tetrissim.m\
+
+DISBIN=$ROOT/dis/nn
+
+<$ROOT/mkfiles/mkdis

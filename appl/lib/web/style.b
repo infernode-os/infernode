@@ -1355,7 +1355,10 @@ compound(m: ref M, c: array of ref Simple, n: int): int
 		x := c[i];
 		case x.kind {
 		Css->Stype =>
-			if(nd.ns == Dom->HTML) {
+			if(d.xml) {
+				if(x.val != nil && nd.name != x.val || x.val == nil && nd.name != x.name)
+					return 0;
+			} else if(nd.ns == Dom->HTML) {
 				if(nd.name != x.name)
 					return 0;
 			} else if(lower(nd.name) != x.name)

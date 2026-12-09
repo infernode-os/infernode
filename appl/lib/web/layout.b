@@ -11724,6 +11724,13 @@ inlineintrinsic(b: ref Box): (int, int)
 	shy := 0;		# a soft hyphen came between: still one word for the min-content size
 	trail := 0.0;	# the letter spacing after the line's last character so far: trimmed at a line's end
 	edge := 0.0;	# inline box edges since the last opportunity: part of the word that follows
+	# text-indent: the first line starts past it, and its first word
+	# with it (a percentage is cyclic here: none; text-indent-intrinsic-*)
+	ind := 0.0;
+	if(!anonafter(b))
+		ind = real res(b.st.indent, 0);
+	pre := ind;	# the indent before the line's first content
+	line = ind;
 	for(l := items; l != nil; l = tl l) {
 		it := hd l;
 		case it.kind {
@@ -11735,6 +11742,8 @@ inlineintrinsic(b: ref Box): (int, int)
 				word += w;	# no break between: one unit
 			else
 				word = edge + w;	# with the padding of a link it starts
+			word += pre;
+			pre = 0.0;
 			edge = 0.0;
 			shy = 0;
 			hw := gluetail(l);	# hangs at the line's end
@@ -11813,8 +11822,9 @@ inlineintrinsic(b: ref Box): (int, int)
 		Iatomic =>
 			edges(it.box, 0);	# its padding and borders count; % ones are 0 here
 			(kmn, kmx) := contribution(it.box);
-			if(real kmn > mn)
-				mn = real kmn;
+			if(real kmn + pre > mn)
+				mn = real kmn + pre;
+			pre = 0.0;
 			# as it advances the line (boxfrac), its margins' fractions too
 			k := it.box;
 			line += sp + real kmx + kidfrac(k, kmx) + mfrac(k.st.ml, k.ml, 0) + mfrac(k.st.mr, k.mr, 0);
@@ -11827,6 +11837,11 @@ inlineintrinsic(b: ref Box): (int, int)
 			if(line - trail > mx)
 				mx = line - trail;
 			line = 0.0;
+			pre = 0.0;
+			if(b.st.indenteach) {
+				line = ind;
+				pre = ind;
+			}
 			trail = 0.0;
 			word = 0.0;
 			edge = 0.0;

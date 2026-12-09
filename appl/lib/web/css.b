@@ -630,6 +630,7 @@ sharedecl(d: ref Decl): ref Decl
 rules(v: array of ref Tok, top: int): array of ref Rule
 {
 	r: list of ref Rule;
+	late := 0;
 	for(i := 0; i < len v; ) {
 		t := v[i];
 		case t.kind {
@@ -644,10 +645,40 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 				continue;
 			}
 		Katkeyword =>
+			# a block before the next ';': a statement at-rule
+			# (@media;) is invalid, and no rule
+			hb := 0;
+			for(j := i+1; j < len v && v[j].kind != Ksemicolon; j++)
+				if(isblock(v[j], "{")) {
+					hb = 1;
+					break;
+				}
 			ar: ref Rule;
 			(ar, i) = atrule(v, i, nil);
-			if(ar != nil)
-				r = ar :: r;
+			if(ar == nil)
+				continue;
+			pick a := ar {
+			Import =>
+				# @import only before every other rule but
+				# @charset and @layer statements, and only at
+				# the top of a sheet (CSS Cascade 5, 2.1)
+				if(!top || late)
+					continue;
+			Other =>
+				# an at-rule Charon does not know, or @charset,
+				# is no rule at all here
+				case a.name {
+				"namespace" =>
+					late = 1;
+				"keyframes" or "-webkit-keyframes" or "page" or "counter-style" or
+				"property" or "font-feature-values" or "font-palette-values" or
+				"view-transition" or "position-try" =>
+					late |= hb;
+				}
+			* =>
+				late |= hb;
+			}
+			r = ar :: r;
 			continue;
 		}
 		# qualified rule: prelude up to a {} block
@@ -660,6 +691,7 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 		blk := v[i++].kids;
 		if(sels == nil)
 			continue;	# invalid selector: the whole rule is dropped
+		late = 1;
 		for(l := blockrules(sels, blk); l != nil; l = tl l)
 			r = hd l :: r;
 	}
@@ -842,7 +874,7 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 			}
 			ar: ref Rule;
 			(ar, i) = atrule(v, i, parent);
-			if(ar != nil)
+			if(ar != nil && tagof ar != tagof Rule.Import)
 				nested = ar :: nested;
 			continue;
 		}
@@ -1184,7 +1216,12 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				i += 2;
 				t = v[i];
 			}
-			s = ref Simple(Stype, lower(t.s), 0, nil, 0, 0, 0, nil);
+			# val: the name as written, where it is not all lower
+			# case, for XML documents, whose names match by case
+			tv: string;
+			if(lower(t.s) != t.s)
+				tv = t.s;
+			s = ref Simple(Stype, lower(t.s), 0, tv, 0, 0, 0, nil);
 			i++;
 		Khash =>
 			if(!t.flag)

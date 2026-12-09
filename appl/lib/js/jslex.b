@@ -219,7 +219,7 @@ atlinestart(s: string, pos: int): int
 	}
 	return 1;
 }
-
+# the token the next name, punctuator or number is put in (Lex.nextin)
 
 # the token the next name or punctuator is put in (Lex.nextin)
 tokin: ref Tok;
@@ -1522,7 +1522,7 @@ number(l: ref Lex): ref Tok
 			l.pos++;
 			return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil, Onone));
 		}
-		return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 0, 0, 0, nil, Onone));
+		return endnum(l, numtok(l, st, v, 0));
 	}
 	if(s[st] == '0' && st + 1 < n && isdigit(s[st+1])) {
 		# legacy: 017 is octal, 08 and 019 decimal; neither in strict code
@@ -1542,7 +1542,7 @@ number(l: ref Lex): ref Tok
 			l.pos = e;
 			if(l.pos < n && s[l.pos] == 'n')
 				return error(l, st, "BigInt literal with a leading zero");
-			return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 1, 0, 0, nil, Onone));
+			return endnum(l, numtok(l, st, v, 1));
 		}
 		# a leading-zero decimal: may have a fraction and exponent
 	}
@@ -1584,13 +1584,38 @@ number(l: ref Lex): ref Tok
 	}
 	if(l.pos < n && s[l.pos] == 'n')
 		return error(l, st, "BigInt literal must be an integer");
-	text := "";
-	for(i := st; i < l.pos; i++)
-		if(s[i] != '_')
-			text[len text] = s[i];
-	v = decimal(text);
-	isint = 0;
-	return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, octal, 0, 0, nil, Onone));
+	if(isint && l.pos - st <= 15) {
+		# an integer below 2^53 is itself: no text, no strtod
+		for(i := st; i < l.pos; i++)
+			if(s[i] != '_')
+				v = v * 10.0 + real (s[i] - '0');
+	} else {
+		text := "";
+		for(i := st; i < l.pos; i++)
+			if(s[i] != '_')
+				text[len text] = s[i];
+		v = decimal(text);
+	}
+	return endnum(l, numtok(l, st, v, octal));
+}
+
+# a number's token: the caller's (nextin) if there is one
+numtok(l: ref Lex, st: int, v: real, octal: int): ref Tok
+{
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = Tnum;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = nil;
+		t.n = v;
+		t.esc = 0;
+		t.octal = octal;
+		t.op = Onone;
+		return t;
+	}
+	return ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, octal, 0, 0, nil, Onone);
 }
 
 # a decimal literal's value: strtod's (libmath/dtoa.c), which is the

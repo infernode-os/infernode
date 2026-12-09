@@ -1395,10 +1395,17 @@ around only where one of them is collecting its own.  The lists
 come out in another order and hold the same names (`jsp -H` hashes
 them as sets: the same 10,115 scripts, the same hashes).
 
-| the twelve scripts, 11.4M characters, ms | before | after |
-|---|---|---|
-| bodies passed over | 1,517 | 1,283 |
-| nothing passed over | 5,483 | 4,894 |
+**A number's digits.**  Each number made a token and a string of its
+digits, built a character at a time, for `strtod`.  A number's token
+is now the lent one too, and a decimal integer of fifteen digits or
+fewer, which is most numbers in a script, is summed where it stands
+(it is below 2^53, so the sum is exact).  The tree's hash has every
+number to seventeen digits: the same for all the scripts.
+
+| the twelve scripts, 11.4M characters, ms | before | tokens and names | and numbers |
+|---|---|---|---|
+| bodies passed over | 1,517 | 1,283 | 1,170 |
+| nothing passed over | 5,483 | 4,894 | 4,880 |
 
 (Least of four runs each, taken in turn in the same minutes; this
 machine was a third slower that day than for the table above.)

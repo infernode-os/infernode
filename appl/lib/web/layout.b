@@ -8924,6 +8924,7 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 	pct := array[n] of {* => -1.0};
 	pex := array[n] of {* => 0};
 	fixw := array[n] of {* => 0};	# has a specified width
+	fixv := array[n] of {* => 0};	# the widest specified
 	hascell := array[n] of {* => 0};
 	for(hl := t.cells; hl != nil; hl = tl hl)
 		for(hi := (hd hl).c; hi < (hd hl).c + (hd hl).cs && hi < n; hi++)
@@ -8932,6 +8933,7 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 		if(t.colw[i] > 0) {
 			mn[i] = mx[i] = t.colw[i];
 			fixw[i] = 1;
+			fixv[i] = t.colw[i];
 		}
 		if(t.colpct[i] >= 0.0 && hascell[i])
 			pct[i] = t.colpct[i];	# a percentage column with no cells takes nothing
@@ -8965,8 +8967,11 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 					cmx = cmn = w;
 				else
 					cmx = cmn;
-				if(c.cs == 1)
+				if(c.cs == 1) {
 					fixw[c.c] = 1;
+					if(w > fixv[c.c])
+						fixv[c.c] = w;
+				}
 			}
 			if(c.cs == 1) {
 				if(cmn > mn[c.c])
@@ -8987,9 +8992,15 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 			if(cmx > smx)
 				spread(mx, c.c, c.cs, cmx - smx, mx);
 		}
-	for(i = 0; i < n; i++)
+	# a column of a specified width is that wide, or its minimum: a
+	# cell of no width in it does not widen it to its content
+	# (vertical-align-baseline-003's reference, a <col> of 80px)
+	for(i = 0; i < n; i++) {
+		if(fixw[i] && fixv[i] > 0)
+			mx[i] = fixv[i];
 		if(mx[i] < mn[i])
 			mx[i] = mn[i];
+	}
 	return (mn, mx, pct, pex, fixw);
 }
 

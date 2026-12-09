@@ -4220,7 +4220,11 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		nm := mds[i].decl.name;
 		if(nm == "font")	# its line-height's em is this element's font size
 			applyonly(st, mds[i].decl, parent, ctx, "line-height");
-		else if(nm != "font-size" && nm != "font-family" && nm != "font-weight" &&
+		else if(nm == "line-height") {	# in cascade order with font's, its lh the parent's
+			ctx.lh = lineheightpx(pst);
+			applydecl(st, mds[i].decl, parent, ctx);
+			ctx.lh = lineheightpx(st);
+		} else if(nm != "font-size" && nm != "font-family" && nm != "font-weight" &&
 		   nm != "font-style" && !prefix(nm, "--"))
 			applydecl(st, mds[i].decl, parent, ctx);
 	}
@@ -4974,6 +4978,8 @@ calcexpr(t: ref Tok, ctx: ref Ctx): ref Expr
 		op := 'm';
 		if(t.s == "max")
 			op = 'M';
+		if(!sametype(kids))
+			return nil;	# a number beside a length (max-unitless-zero-invalid: min(0, 100%))
 		return ref Expr(op, 0.0, 0.0, kids);
 	"clamp" =>
 		if(len args != 3)
@@ -4984,9 +4990,57 @@ calcexpr(t: ref Tok, ctx: ref Ctx): ref Expr
 				return nil;
 			args = tl args;
 		}
+		if(!sametype(kids))
+			return nil;
 		return ref Expr('c', 0.0, 0.0, kids);
 	}
 	return nil;
+}
+
+# whether an expression is a number (1), a length or percentage (0), or
+# cannot be told (-1)
+exprtype(e: ref Expr): int
+{
+	case e.op {
+	'k' => return 1;
+	'n' => return 0;
+	'+' or '-' or 'm' or 'M' or 'c' =>
+		if(len e.kids == 0)
+			return -1;
+		t := exprtype(e.kids[0]);
+		for(i := 1; i < len e.kids; i++)
+			if(exprtype(e.kids[i]) != t)
+				return -1;
+		return t;
+	'*' =>
+		if(len e.kids != 2)
+			return -1;
+		(a, b) := (exprtype(e.kids[0]), exprtype(e.kids[1]));
+		if(a < 0 || b < 0)
+			return -1;
+		return a & b;
+	'/' =>
+		if(len e.kids != 2)
+			return -1;
+		return exprtype(e.kids[0]);
+	}
+	return -1;
+}
+
+# min(), max() and clamp() take arguments of one type
+sametype(kids: array of ref Expr): int
+{
+	t := -2;
+	for(i := 0; i < len kids; i++) {
+		k := exprtype(kids[i]);
+		if(k < 0)
+			return 1;	# (not told: let it be)
+		if(t == -2)
+			t = k;
+		else if(k != t)
+			return 0;
+	}
+	return 1;
 }
 
 sum(v: array of ref Tok, ctx: ref Ctx): ref Expr
@@ -5126,6 +5180,24 @@ isnum(e: ref Expr): int
 
 # a bare number, possibly computed with calc()
 # an angle, in radians
+# a linear gradient whose first argument is a dimension: an angle, or
+# the declaration is invalid (angle-units-001: 90degree, 100gradian)
+gradok(t: ref Tok): int
+{
+	nm := lower(t.s);
+	if(t.kind != Kfunction || (nm != "linear-gradient" && nm != "repeating-linear-gradient"))
+		return 1;
+	parts := splitcommas(t.kids);
+	if(parts == nil)
+		return 0;
+	a := nows(hd parts);
+	if(len a == 1 && a[0].kind == Kdimension) {
+		(ok, nil) := angle(a, nil);
+		return ok;
+	}
+	return 1;
+}
+
 angle(v: array of ref Tok, nil: ref Ctx): (int, real)
 {
 	v = trim(v);
@@ -9816,9 +9888,11 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 				b.img = nil;	# no choice it can show: none
 				if(im != nil)
 					b.img = lentoks(array[] of {im}, ctx)[0];
-			} else if(x[0].kind == Kurl || x[0].kind == Kfunction)
+			} else if(x[0].kind == Kurl || x[0].kind == Kfunction) {
+				if(!gradok(x[0]))
+					return 0;
 				b.img = lentoks(x[0:1], ctx)[0];
-			else
+			} else
 				return 0;
 		"background-repeat" =>
 			rx, ry: int;

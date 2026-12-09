@@ -24,6 +24,19 @@ include "sys.m";
 include "jslex.m";
 	jslex: Jslex;
 	Lex, Tok, Teof, Tident, Tprivate, Tpunct, Tnum, Tbigint, Tstr, Ttemplate, Tregex: import jslex;
+	Onone, Olbrace, Orbrace, Olparen, Orparen, Olbrack, Orbrack, Osemi, Ocomma,
+	Otilde, Ocolon, Oat, Odot, Oellipsis, Olt, Ogt, Ole, Oge, Oeq, One, Oseq,
+	Osne, Oadd, Osub, Omul, Odiv, Omod, Opow, Oinc, Odec, Oshl, Oshr, Oushr,
+	Oand, Oor, Oxor, Onot, Oandand, Ooror, Onullish, Oquest, Ooptchain, Oarrow,
+	Oassign, Oaddeq, Osubeq, Omuleq, Odiveq, Omodeq, Opoweq, Oshleq, Oshreq,
+	Oushreq, Oandeq, Ooreq, Oxoreq, Oandandeq, Oororeq, Onullisheq, Wawait,
+	Wbreak, Wcase, Wcatch, Wclass, Wconst, Wcontinue, Wdebugger, Wdefault,
+	Wdelete, Wdo, Welse, Wenum, Wexport, Wextends, Wfalse, Wfinally, Wfor,
+	Wfunction, Wif, Wimport, Win, Winstanceof, Wnew, Wnull, Wreturn, Wsuper,
+	Wswitch, Wthis, Wthrow, Wtrue, Wtry, Wtypeof, Wvar, Wvoid, Wwhile, Wwith,
+	Wyield, Was, Wasync, Wfrom, Wget, Wlet, Wmeta, Wof, Wset, Wstatic, Wtarget,
+	Wusing, Wimplements, Winterface, Wpackage, Wprivate, Wprotected, Wpublic,
+	Weval, Warguments, Omax: import jslex;
 
 include "jsparse.m";
 
@@ -61,6 +74,8 @@ P: adt {
 	skimok:	int;		# a lazy root's body is passed over unparsed (skim)
 	nskim:	int;		# how many were
 	chk:	ref Lazyfn;	# what passing over the root's body found, to compare with its parse (skimmode 2)
+	pk:	ref Tok;	# the token peek() read at pkat, which ends at pkend
+	pkat, pkend:	int;
 };
 
 init()
@@ -68,6 +83,7 @@ init()
 	sys = load Sys Sys->PATH;
 	jslex = load Jslex Jslex->PATH;
 	jslex->init();
+	mkprectab();
 }
 
 parse(src: string, ismod, strict: int): (ref Node, string)
@@ -90,7 +106,7 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 	if(sys == nil)
 		init();
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 0, 0, -1, -1, ismod, 0, 0, 0,
-		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil);
+		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil, nil, 0, 0);
 	if(p.lazy)
 		p.tab = ref Lazytab(src, array[1021] of list of ref Lazyfn);
 	lasttab = p.tab;
@@ -437,7 +453,7 @@ parsebody1(src: string, pos, flags, ismod: int, tab: ref Lazytab, skimok: int): 
 	if(tab != nil && tab.src != src)
 		tab = nil;	# (another source's: of no use here)
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 1, 0, -1, -1, 0, 0, 0, 0,
-		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil, skimok, 0, nil);
+		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil, skimok, 0, nil, nil, 0, 0);
 	p.gen = flags & Fgen;
 	p.async = flags & Fasync;
 	p.l.pos = pos;
@@ -450,9 +466,9 @@ parsebody1(src: string, pos, flags, ismod: int, tab: ref Lazytab, skimok: int): 
 			body = array[1] of ref Node;
 			body[0] = ref Node.Return(bpos, p.prevend, e);
 		} else {
-			expect(p, "{");
+			expectop(p, Olbrace);
 			body = stmtlist(p, 0, 1);
-			expect(p, "}");
+			expectop(p, Orbrace);
 		}
 		return (body, nil);
 	} exception e {
@@ -504,21 +520,38 @@ next(p: ref P)
 {
 	if(p.t != nil)
 		p.prevend = p.t.end;
+	if(p.pk != nil && p.pkat == p.l.pos) {
+		# the token peek() read from here
+		p.t = p.pk;
+		p.l.pos = p.pkend;
+		p.pk = nil;
+		return;
+	}
+	p.pk = nil;
 	p.t = p.l.next(0);
 	if(p.l.err != nil)
 		fail(p, p.l.errpos, p.l.err);
 }
 
-# the token after the current one, without moving
+# The token after the current one, without moving.  It is kept: the
+# next() from the same place takes it, and it is not read twice (an
+# expression that begins with a name peeks, to see an arrow function).
 peek(p: ref P): ref Tok
 {
 	save := p.l.pos;
+	if(p.pk != nil && p.pkat == save)
+		return p.pk;
 	t := p.l.next(0);
-	p.l.pos = save;
 	if(p.l.err != nil) {
+		p.l.pos = save;
 		p.l.err = nil;
-		return ref Tok(Teof, save, save, nil, 0.0, nil, 0, 0, 0, 0, 0, nil);
+		p.pk = nil;
+		return ref Tok(Teof, save, save, nil, 0.0, nil, 0, 0, 0, 0, 0, nil, Onone);
 	}
+	p.pk = t;
+	p.pkat = save;
+	p.pkend = p.l.pos;
+	p.l.pos = save;
 	return t;
 }
 
@@ -531,6 +564,23 @@ is(p: ref P, s: string): int
 iskw(p: ref P, w: string): int
 {
 	return p.t.kind == Tident && !p.t.esc && p.t.s == w;
+}
+
+# the current token is the punctuator or the unescaped word op (Olparen..., Wawait...)
+eatop(p: ref P, op: int): int
+{
+	if(p.t.op == op) {
+		next(p);
+		return 1;
+	}
+	return 0;
+}
+
+expectop(p: ref P, op: int)
+{
+	if(p.t.op != op)
+		fail(p, p.t.pos, "expected '" + jslex->opname[op] + "', found " + desc(p.t));
+	next(p);
 }
 
 eat(p: ref P, s: string): int
@@ -566,9 +616,9 @@ expectkw(p: ref P, w: string)
 # a statement's end: a ; or where one may be inserted (§12.10)
 semi(p: ref P)
 {
-	if(eat(p, ";"))
+	if(eatop(p, Osemi))
 		return;
-	if(is(p, "}") || p.t.kind == Teof || p.t.nlb)
+	if(p.t.op == Orbrace || p.t.kind == Teof || p.t.nlb)
 		return;
 	fail(p, p.t.pos, "expected ';', found " + desc(p.t));
 }
@@ -590,6 +640,8 @@ isidentok(p: ref P): int
 	t := p.t;
 	if(t.kind != Tident)
 		return 0;
+	if(t.op == Onone && !t.esc)
+		return 1;	# (no word that is reserved anywhere)
 	s := t.s;
 	case s {
 	"yield" =>
@@ -609,6 +661,13 @@ ident(p: ref P, binding: int): ref Node
 	if(t.kind != Tident)
 		fail(p, t.pos, "expected an identifier, found " + desc(t));
 	s := t.s;
+	if(t.op == Onone && !t.esc) {
+		# the usual name: no word that is reserved anywhere, eval or arguments
+		next(p);
+		if(p.lroot)
+			p.lnames = s :: p.lnames;
+		return ref Node.Ident(t.pos, t.end, s);
+	}
 	if(jslex->reserved(s) && s != "yield" && s != "await")
 		fail(p, t.pos, sys->sprint("'%s' is reserved", s));
 	if(s == "yield" && (p.gen || p.strict))
@@ -667,7 +726,7 @@ propname(p: ref P, privok: int): (ref Node, int)
 		if(t.s == "[") {
 			next(p);
 			e := assign(p, 0);
-			expect(p, "]");
+			expectop(p, Orbrack);
 			return (e, 1);
 		}
 	}
@@ -683,7 +742,7 @@ stmtlist(p: ref P, top: int, dirs: int): array of ref Node
 	l: list of ref Node;
 	prologue := dirs;
 	usestrict := 0;
-	while(p.t.kind != Teof && !is(p, "}")) {
+	while(p.t.kind != Teof && p.t.op != Orbrace) {
 		if(prologue) {
 			if(p.t.kind == Tstr) {
 				st := p.t;
@@ -876,36 +935,36 @@ stmt(p: ref P, labelled: int): ref Node
 			return vardecl(p, Kvar, 1);
 		"if" =>
 			next(p);
-			expect(p, "(");
+			expectop(p, Olparen);
 			test := expr(p, 0);
-			expect(p, ")");
+			expectop(p, Orparen);
 			cons := substmt(p);
 			els: ref Node;
-			if(eatkw(p, "else"))
+			if(eatop(p, Welse))
 				els = substmt(p);
 			return ref Node.If(pos, p.prevend, test, cons, els);
 		"for" =>
 			return forstmt(p);
 		"while" =>
 			next(p);
-			expect(p, "(");
+			expectop(p, Olparen);
 			test := expr(p, 0);
-			expect(p, ")");
+			expectop(p, Orparen);
 			body := stmt(p, 0);
 			return ref Node.While(pos, p.prevend, test, body);
 		"do" =>
 			next(p);
 			body := stmt(p, 0);
-			expectkw(p, "while");
-			expect(p, "(");
+			expectop(p, Wwhile);
+			expectop(p, Olparen);
 			test := expr(p, 0);
-			expect(p, ")");
-			eat(p, ";");	# (always inserted after do-while, §12.10.1)
+			expectop(p, Orparen);
+			eatop(p, Osemi);	# (always inserted after do-while, §12.10.1)
 			return ref Node.DoWhile(pos, p.prevend, body, test);
 		"continue" or "break" =>
 			next(p);
 			label: string;
-			if(p.t.kind == Tident && !p.t.nlb && !(iskw(p, "yield") && p.gen) && !(iskw(p, "await") && (p.async || p.ismod))) {
+			if(p.t.kind == Tident && !p.t.nlb && !(p.t.op == Wyield && p.gen) && !(p.t.op == Wawait && (p.async || p.ismod))) {
 				label = p.t.s;
 				ident(p, 0);
 			}
@@ -918,7 +977,7 @@ stmt(p: ref P, labelled: int): ref Node
 				fail(p, pos, "return outside a function");
 			next(p);
 			arg: ref Node;
-			if(!is(p, ";") && !is(p, "}") && p.t.kind != Teof && !p.t.nlb)
+			if(p.t.op != Osemi && p.t.op != Orbrace && p.t.kind != Teof && !p.t.nlb)
 				arg = expr(p, 0);
 			semi(p);
 			return ref Node.Return(pos, p.prevend, arg);
@@ -926,9 +985,9 @@ stmt(p: ref P, labelled: int): ref Node
 			if(p.strict)
 				fail(p, pos, "with in strict code");
 			next(p);
-			expect(p, "(");
+			expectop(p, Olparen);
 			obj := expr(p, 0);
-			expect(p, ")");
+			expectop(p, Orparen);
 			body := stmt(p, 0);
 			return ref Node.With(pos, p.prevend, obj, body);
 		"switch" =>
@@ -972,12 +1031,12 @@ stmt(p: ref P, labelled: int): ref Node
 		}
 	}
 	# an expression statement, or a labelled statement
-	if(is(p, "{") || iskw(p, "function") || iskw(p, "class"))
+	if(p.t.op == Olbrace || p.t.op == Wfunction || p.t.op == Wclass)
 		fail(p, pos, "unexpected " + desc(t));
 	e := expr(p, 0);
 	pick id := e {
 	Ident =>
-		if(is(p, ":") && e.end == p.prevend && t.kind == Tident) {
+		if(p.t.op == Ocolon && e.end == p.prevend && t.kind == Tident) {
 			next(p);
 			body := stmt(p, labelled);
 			return ref Node.Labeled(pos, p.prevend, id.name, body);
@@ -991,7 +1050,7 @@ stmt(p: ref P, labelled: int): ref Node
 # if may have a function declaration (Annex B.3.3)
 substmt(p: ref P): ref Node
 {
-	if(iskw(p, "function") && !p.strict) {
+	if(p.t.op == Wfunction && !p.strict) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && n.s == "*"))
 			return function(p, 1, 0, p.t.pos);
@@ -1002,9 +1061,9 @@ substmt(p: ref P): ref Node
 block(p: ref P): ref Node
 {
 	pos := p.t.pos;
-	expect(p, "{");
+	expectop(p, Olbrace);
 	body := stmtlist(p, 0, 0);
-	expect(p, "}");
+	expectop(p, Orbrace);
 	return ref Node.Block(pos, p.prevend, body);
 }
 
@@ -1034,7 +1093,7 @@ vardecls(p: ref P, kind: int, noin: int, needinit: int): array of ref Node
 				fail(p, pos, "a using declaration binds names, not patterns");
 		}
 		init: ref Node;
-		if(eat(p, "="))
+		if(eatop(p, Oassign))
 			init = assign(p, noin);
 		else if(needinit) {
 			if(kind != Kvar && kind != Klet)
@@ -1047,7 +1106,7 @@ vardecls(p: ref P, kind: int, noin: int, needinit: int): array of ref Node
 			}
 		}
 		l = ref Node.Decl(pos, p.prevend, id, init) :: l;
-		if(!eat(p, ","))
+		if(!eatop(p, Ocomma))
 			break;
 	}
 	return rev(l);
@@ -1056,7 +1115,7 @@ vardecls(p: ref P, kind: int, noin: int, needinit: int): array of ref Node
 # a binding name or pattern
 bindingtarget(p: ref P): ref Node
 {
-	if(is(p, "[") || is(p, "{")) {
+	if(p.t.op == Olbrack || p.t.op == Olbrace) {
 		pos := p.t.pos;
 		e := primary(p);
 		return topattern(p, e, 1, pos);
@@ -1069,31 +1128,31 @@ forstmt(p: ref P): ref Node
 	pos := p.t.pos;
 	next(p);
 	await := 0;
-	if(iskw(p, "await")) {
+	if(p.t.op == Wawait) {
 		if(!p.async && !p.toplevelawait)
 			fail(p, p.t.pos, "for await outside an async function");
 		next(p);
 		await = 1;
 	}
-	expect(p, "(");
+	expectop(p, Olparen);
 	init: ref Node;
-	if(is(p, ";")) {
+	if(p.t.op == Osemi) {
 		if(await)
 			fail(p, p.t.pos, "for await needs of");
 	} else {
 		ipos := p.t.pos;
 		kind := -1;
-		if(iskw(p, "var"))
+		if(p.t.op == Wvar)
 			kind = Kvar;
-		else if(iskw(p, "const"))
+		else if(p.t.op == Wconst)
 			kind = Kconst;
-		else if(iskw(p, "let")) {
+		else if(p.t.op == Wlet) {
 			n := peek(p);
 			if(n.kind == Tpunct && (n.s == "[" || n.s == "{") || n.kind == Tident && !(n.s == "in" && !n.esc) && !(n.s == "of" && !n.esc))
 				kind = Klet;
-		} else if(iskw(p, "using") && usingstart(p, 1))
+		} else if(p.t.op == Wusing && usingstart(p, 1))
 			kind = Kusing;
-		else if(iskw(p, "await") && awaitusingstart(p, 1)) {
+		else if(p.t.op == Wawait && awaitusingstart(p, 1)) {
 			kind = Kawaitusing;
 			next(p);
 		}
@@ -1101,8 +1160,8 @@ forstmt(p: ref P): ref Node
 			next(p);
 			decls := vardecls(p, kind, 1, 0);
 			init = ref Node.Var(ipos, p.prevend, kind, decls);
-			if(iskw(p, "of") || iskw(p, "in")) {
-				isof := iskw(p, "of");
+			if(p.t.op == Wof || p.t.op == Win) {
+				isof := p.t.op == Wof;
 				if(len decls != 1)
 					fail(p, ipos, "for-in/of with more than one binding");
 				if(!isof && (kind == Kusing || kind == Kawaitusing))
@@ -1131,11 +1190,11 @@ forstmt(p: ref P): ref Node
 					}
 				}
 		} else {
-			startsasync := iskw(p, "async");
-			startslet := iskw(p, "let");
+			startsasync := p.t.op == Wasync;
+			startslet := p.t.op == Wlet;
 			e := expr(p, 1);
-			if(iskw(p, "of") || iskw(p, "in")) {
-				isof := iskw(p, "of");
+			if(p.t.op == Wof || p.t.op == Win) {
+				isof := p.t.op == Wof;
 				if(isof && startslet)
 					fail(p, ipos, "for (let of ...)");
 				if(isof && startsasync && !await) {
@@ -1153,15 +1212,15 @@ forstmt(p: ref P): ref Node
 			init = e;
 		}
 	}
-	expect(p, ";");
+	expectop(p, Osemi);
 	test: ref Node;
-	if(!is(p, ";"))
+	if(p.t.op != Osemi)
 		test = expr(p, 0);
-	expect(p, ";");
+	expectop(p, Osemi);
 	update: ref Node;
-	if(!is(p, ")"))
+	if(p.t.op != Orparen)
 		update = expr(p, 0);
-	expect(p, ")");
+	expectop(p, Orparen);
 	body := stmt(p, 0);
 	return ref Node.For(pos, p.prevend, init, test, update, body);
 }
@@ -1195,7 +1254,7 @@ forinof(p: ref P, pos: int, left: ref Node, isof, await: int): ref Node
 		right = assign(p, 0);
 	else
 		right = expr(p, 0);
-	expect(p, ")");
+	expectop(p, Orparen);
 	body := stmt(p, 0);
 	if(isof)
 		return ref Node.ForOf(pos, p.prevend, left, right, body, await);
@@ -1206,26 +1265,26 @@ switchstmt(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	expect(p, "(");
+	expectop(p, Olparen);
 	disc := expr(p, 0);
-	expect(p, ")");
-	expect(p, "{");
+	expectop(p, Orparen);
+	expectop(p, Olbrace);
 	cases: list of ref Node;
 	seendefault := 0;
-	while(!eat(p, "}")) {
+	while(!eatop(p, Orbrace)) {
 		cpos := p.t.pos;
 		test: ref Node;
-		if(eatkw(p, "case"))
+		if(eatop(p, Wcase))
 			test = expr(p, 0);
-		else if(eatkw(p, "default")) {
+		else if(eatop(p, Wdefault)) {
 			if(seendefault)
 				fail(p, cpos, "two defaults in a switch");
 			seendefault = 1;
 		} else
 			fail(p, p.t.pos, "expected case or default, found " + desc(p.t));
-		expect(p, ":");
+		expectop(p, Ocolon);
 		body: list of ref Node;
-		while(!iskw(p, "case") && !iskw(p, "default") && !is(p, "}") && p.t.kind != Teof)
+		while(p.t.op != Wcase && p.t.op != Wdefault && p.t.op != Orbrace && p.t.kind != Teof)
 			body = stmtitem(p, 2) :: body;
 		cases = ref Node.Case(cpos, p.prevend, test, rev(body)) :: cases;
 	}
@@ -1238,14 +1297,14 @@ trystmt(p: ref P): ref Node
 	next(p);
 	blk := block(p);
 	param, handler, final: ref Node;
-	if(eatkw(p, "catch")) {
-		if(eat(p, "(")) {
+	if(eatop(p, Wcatch)) {
+		if(eatop(p, Olparen)) {
 			param = bindingtarget(p);
-			expect(p, ")");
+			expectop(p, Orparen);
 		}
 		handler = block(p);
 	}
-	if(eatkw(p, "finally"))
+	if(eatop(p, Wfinally))
 		final = block(p);
 	if(handler == nil && final == nil)
 		fail(p, p.t.pos, "try without catch or finally");
@@ -1258,9 +1317,9 @@ trystmt(p: ref P): ref Node
 function(p: ref P, decl, async, at: int): ref Node
 {
 	next(p);	# function
-	gen := eat(p, "*");
+	gen := eatop(p, Omul);
 	id: ref Node;
-	if(p.t.kind == Tident && !is(p, "(")) {
+	if(p.t.kind == Tident && p.t.op != Olparen) {
 		# a declaration's name is bound in the enclosing scope, under
 		# its rules; an expression's in its own, under the function's
 		og := p.gen;
@@ -1304,12 +1363,12 @@ funcrest(p: ref P, at: int, id: ref Node, flags: int): ref Node
 	lazyenter(p, 0, at);
 	body: array of ref Node;
 	skipped: ref Lazyfn;
-	if(is(p, "{") && ((skipped = lazyfound(p, bodypos)) != nil || (skipped = skim(p, bodypos)) != nil))
+	if(p.t.op == Olbrace && ((skipped = lazyfound(p, bodypos)) != nil || (skipped = skim(p, bodypos)) != nil))
 		lazyskip(p, skipped);
 	else {
-		expect(p, "{");
+		expectop(p, Olbrace);
 		body = stmtlist(p, 0, 1);
-		expect(p, "}");
+		expectop(p, Orbrace);
 		if(p.chk != nil)
 			skimcheck(p, bodypos, p.prevend);
 		lazyrecord(p, bodypos, p.prevend, 0);
@@ -1364,18 +1423,18 @@ restore(p: ref P, saved: P)
 # (a, b = 1, [c], ...d): (params, whether all are plain names)
 formals(p: ref P): (array of ref Node, int)
 {
-	expect(p, "(");
+	expectop(p, Olparen);
 	op := p.inparams;
 	p.inparams = 1;
 	l: list of ref Node;
 	simple := 1;
-	while(!is(p, ")")) {
+	while(p.t.op != Orparen) {
 		pos := p.t.pos;
-		if(eat(p, "...")) {
+		if(eatop(p, Oellipsis)) {
 			arg := bindingtarget(p);
 			l = ref Node.Rest(pos, p.prevend, arg) :: l;
 			simple = 0;
-			if(!is(p, ")"))
+			if(p.t.op != Orparen)
 				fail(p, p.t.pos, "a rest parameter must be last");
 			break;
 		}
@@ -1386,16 +1445,16 @@ formals(p: ref P): (array of ref Node, int)
 		* =>
 			simple = 0;
 		}
-		if(eat(p, "=")) {
+		if(eatop(p, Oassign)) {
 			d := assign(p, 0);
 			t = ref Node.AssignPat(pos, p.prevend, t, d);
 			simple = 0;
 		}
 		l = t :: l;
-		if(!eat(p, ","))
+		if(!eatop(p, Ocomma))
 			break;
 	}
-	expect(p, ")");
+	expectop(p, Orparen);
 	p.inparams = op;
 	return (rev(l), simple);
 }
@@ -1469,7 +1528,7 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 {
 	if(p.t.nlb)
 		fail(p, p.t.pos, "line break before =>");
-	expect(p, "=>");
+	expectop(p, Oarrow);
 	saved := *p;
 	p.async = async;
 	p.gen = 0;
@@ -1493,16 +1552,16 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 	bodypos := p.t.pos;
 	lazyenter(p, 1, at);
 	skipped := lazyfound(p, bodypos);
-	if(skipped == nil && is(p, "{"))
+	if(skipped == nil && p.t.op == Olbrace)
 		skipped = skim(p, bodypos);
 	if(skipped != nil) {
 		lazyskip(p, skipped);
 		if(skipped.expr)
 			flags |= Fexpr;
-	} else if(is(p, "{")) {
+	} else if(p.t.op == Olbrace) {
 		next(p);
 		body = stmtlist(p, 0, 1);
-		expect(p, "}");
+		expectop(p, Orbrace);
 		if(p.chk != nil)
 			skimcheck(p, bodypos, p.prevend);
 		lazyrecord(p, bodypos, p.prevend, 0);
@@ -1540,18 +1599,18 @@ class(p: ref P, decl: int): ref Node
 	outerstrict := p.strict;
 	p.strict = 1;	# all of a class is strict, its name too
 	id: ref Node;
-	if(p.t.kind == Tident && !iskw(p, "extends") && !is(p, "{"))
+	if(p.t.kind == Tident && p.t.op != Wextends && p.t.op != Olbrace)
 		id = ident(p, 1);
 	else if(decl)
 		fail(p, p.t.pos, "class declaration without a name");
 	super: ref Node;
-	if(eatkw(p, "extends"))
+	if(eatop(p, Wextends))
 		super = lhs(p);
-	expect(p, "{");
+	expectop(p, Olbrace);
 	members: list of ref Node;
 	seenctor := 0;
-	while(!eat(p, "}")) {
-		if(eat(p, ";"))
+	while(!eatop(p, Orbrace)) {
+		if(eatop(p, Osemi))
 			continue;
 		m := member(p);
 		pick x := m {
@@ -1572,12 +1631,12 @@ member(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	static := 0;
-	if(iskw(p, "static")) {
+	if(p.t.op == Wstatic) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && (n.s == "(" || n.s == "=" || n.s == ";" || n.s == "}")) && !(n.nlb && !(n.kind == Tpunct && (n.s == "[" || n.s == "{" || n.s == "*")) && n.kind != Tident && n.kind != Tstr && n.kind != Tnum && n.kind != Tprivate)) {
 			next(p);
 			static = 1;
-			if(is(p, "{")) {
+			if(p.t.op == Olbrace) {
 				# static { ... }: a block run when the class is made
 				saved := *p;
 				p.instaticblock = 1;
@@ -1594,16 +1653,16 @@ member(p: ref P): ref Node
 	kind := Pmethod;
 	async := 0;
 	gen := 0;
-	if(iskw(p, "async")) {
+	if(p.t.op == Wasync) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && (n.s == "(" || n.s == "=" || n.s == ";" || n.s == "}")) && !n.nlb) {
 			next(p);
 			async = 1;
 		}
 	}
-	if(eat(p, "*"))
+	if(eatop(p, Omul))
 		gen = 1;
-	if(!async && !gen && (iskw(p, "get") || iskw(p, "set"))) {
+	if(!async && !gen && (p.t.op == Wget || p.t.op == Wset)) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && (n.s == "(" || n.s == "=" || n.s == ";" || n.s == "}" || n.s == "*" && n.nlb))) {
 			if(p.t.s == "get")
@@ -1628,7 +1687,7 @@ member(p: ref P): ref Node
 		if(k.name == "constructor")
 			fail(p, kpos, "#constructor");
 	}
-	if(is(p, "(")) {
+	if(p.t.op == Olparen) {
 		if(!static && !computed && !isprivate && keyname == "constructor") {
 			if(kind != Pmethod || async || gen)
 				fail(p, kpos, "constructor that is a getter, setter, generator or async");
@@ -1651,7 +1710,7 @@ member(p: ref P): ref Node
 	if(!computed && !isprivate && (keyname == "constructor" || static && keyname == "prototype"))
 		fail(p, kpos, "field named " + keyname);
 	init: ref Node;
-	if(eat(p, "=")) {
+	if(eatop(p, Oassign)) {
 		saved := *p;
 		p.inclassfield = 1;
 		p.async = 0;
@@ -1711,7 +1770,7 @@ wellformed(s: string): int
 
 fromclause(p: ref P): string
 {
-	expectkw(p, "from");
+	expectop(p, Wfrom);
 	t := p.t;
 	if(t.kind != Tstr)
 		fail(p, t.pos, "expected a module specifier");
@@ -1723,12 +1782,12 @@ fromclause(p: ref P): string
 # with { type: "json" }: import attributes
 withclause(p: ref P)
 {
-	if(!iskw(p, "with") || p.t.nlb && 0)
+	if(p.t.op != Wwith || p.t.nlb && 0)
 		return;
 	next(p);
-	expect(p, "{");
+	expectop(p, Olbrace);
 	keys: list of string;
-	while(!eat(p, "}")) {
+	while(!eatop(p, Orbrace)) {
 		k: string;
 		if(p.t.kind == Tstr || p.t.kind == Tident) {
 			k = p.t.s;
@@ -1739,12 +1798,12 @@ withclause(p: ref P)
 			if(hd l == k)
 				fail(p, p.t.pos, "duplicate import attribute " + k);
 		keys = k :: keys;
-		expect(p, ":");
+		expectop(p, Ocolon);
 		if(p.t.kind != Tstr)
 			fail(p, p.t.pos, "an import attribute's value is a string");
 		next(p);
-		if(!eat(p, ",")) {
-			expect(p, "}");
+		if(!eatop(p, Ocomma)) {
+			expectop(p, Orbrace);
 			break;
 		}
 	}
@@ -1762,37 +1821,37 @@ importdecl(p: ref P): ref Node
 		semi(p);
 		return ref Node.Import(pos, p.prevend, nil, src);
 	}
-	if(p.t.kind == Tident && !is(p, "{") && !is(p, "*")) {
+	if(p.t.kind == Tident && p.t.op != Olbrace && p.t.op != Omul) {
 		spos := p.t.pos;
 		id := ident(p, 1);
 		pick x := id {
 		Ident =>
 			specs = ref Node.ImportSpec(spos, p.prevend, Idefault, "default", x.name) :: specs;
 		}
-		if(!eat(p, ",")) {
+		if(!eatop(p, Ocomma)) {
 			src := fromclause(p);
 			semi(p);
 			return ref Node.Import(pos, p.prevend, rev(specs), src);
 		}
 	}
-	if(is(p, "*")) {
+	if(p.t.op == Omul) {
 		spos := p.t.pos;
 		next(p);
-		expectkw(p, "as");
+		expectop(p, Was);
 		id := ident(p, 1);
 		pick x := id {
 		Ident =>
 			specs = ref Node.ImportSpec(spos, p.prevend, Inamespace, "*", x.name) :: specs;
 		}
-	} else if(eat(p, "{")) {
-		while(!eat(p, "}")) {
+	} else if(eatop(p, Olbrace)) {
+		while(!eatop(p, Orbrace)) {
 			spos := p.t.pos;
 			isstr := p.t.kind == Tstr;
 			wordpos := p.t.pos;
 			word := p.t;
 			imported := modname(p);
 			local := imported;
-			if(eatkw(p, "as")) {
+			if(eatop(p, Was)) {
 				id := ident(p, 1);
 				pick x := id {
 				Ident =>
@@ -1806,8 +1865,8 @@ importdecl(p: ref P): ref Node
 					fail(p, wordpos, sys->sprint("cannot import '%s' as a binding", word.s));
 			}
 			specs = ref Node.ImportSpec(spos, p.prevend, Inamed, imported, local) :: specs;
-			if(!eat(p, ",")) {
-				expect(p, "}");
+			if(!eatop(p, Ocomma)) {
+				expectop(p, Orbrace);
 				break;
 			}
 		}
@@ -1822,14 +1881,14 @@ exportdecl(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	if(eatkw(p, "default")) {
+	if(eatop(p, Wdefault)) {
 		d: ref Node;
 		t := p.t;
-		if(iskw(p, "function"))
+		if(p.t.op == Wfunction)
 			d = functionmaybeanon(p, 0, t.pos);
-		else if(iskw(p, "class"))
+		else if(p.t.op == Wclass)
 			d = classmaybeanon(p);
-		else if(iskw(p, "async") && (n := peek(p)).kind == Tident && !n.esc && n.s == "function" && !n.nlb) {
+		else if(p.t.op == Wasync && (n := peek(p)).kind == Tident && !n.esc && n.s == "function" && !n.nlb) {
 			next(p);
 			d = functionmaybeanon(p, 1, t.pos);
 		} else {
@@ -1838,34 +1897,34 @@ exportdecl(p: ref P): ref Node
 		}
 		return ref Node.Export(pos, p.prevend, d, nil, nil, 1, 0, nil);
 	}
-	if(eat(p, "*")) {
+	if(eatop(p, Omul)) {
 		as: string;
-		if(eatkw(p, "as"))
+		if(eatop(p, Was))
 			as = modname(p);
 		src := fromclause(p);
 		semi(p);
 		return ref Node.Export(pos, p.prevend, nil, nil, src, 0, 1, as);
 	}
-	if(eat(p, "{")) {
+	if(eatop(p, Olbrace)) {
 		specs: list of ref Node;
 		locals: list of (int, int, string);	# (where, is a string, local), to check if there is no from
-		while(!eat(p, "}")) {
+		while(!eatop(p, Orbrace)) {
 			spos := p.t.pos;
 			isstr := p.t.kind == Tstr;
 			word := p.t.s;
 			local := modname(p);
 			exported := local;
-			if(eatkw(p, "as"))
+			if(eatop(p, Was))
 				exported = modname(p);
 			locals = (spos, isstr, word) :: locals;
 			specs = ref Node.ExportSpec(spos, p.prevend, local, exported) :: specs;
-			if(!eat(p, ",")) {
-				expect(p, "}");
+			if(!eatop(p, Ocomma)) {
+				expectop(p, Orbrace);
 				break;
 			}
 		}
 		src: string;
-		if(iskw(p, "from"))
+		if(p.t.op == Wfrom)
 			src = fromclause(p);
 		else
 			for(l := locals; l != nil; l = tl l) {
@@ -1880,19 +1939,19 @@ exportdecl(p: ref P): ref Node
 	}
 	d: ref Node;
 	t := p.t;
-	if(iskw(p, "var"))
+	if(p.t.op == Wvar)
 		d = vardecl(p, Kvar, 1);
-	else if(iskw(p, "let"))
+	else if(p.t.op == Wlet)
 		d = vardecl(p, Klet, 1);
-	else if(iskw(p, "const"))
+	else if(p.t.op == Wconst)
 		d = vardecl(p, Kconst, 1);
-	else if(iskw(p, "function"))
+	else if(p.t.op == Wfunction)
 		d = function(p, 1, 0, t.pos);
-	else if(iskw(p, "class"))
+	else if(p.t.op == Wclass)
 		d = class(p, 1);
-	else if(iskw(p, "async")) {
+	else if(p.t.op == Wasync) {
 		next(p);
-		if(!iskw(p, "function") || p.t.nlb)
+		if(p.t.op != Wfunction || p.t.nlb)
 			fail(p, p.t.pos, "expected function after async");
 		d = function(p, 1, 1, t.pos);
 	} else
@@ -1944,10 +2003,10 @@ expr(p: ref P, noin: int): ref Node
 {
 	pos := p.t.pos;
 	e := assign(p, noin);
-	if(!is(p, ","))
+	if(p.t.op != Ocomma)
 		return e;
 	l := e :: nil;
-	while(eat(p, ","))
+	while(eatop(p, Ocomma))
 		l = assign(p, noin) :: l;
 	return ref Node.Seq(pos, p.prevend, rev(l));
 }
@@ -1965,26 +2024,26 @@ assign(p: ref P, noin: int): ref Node
 {
 	t := p.t;
 	pos := t.pos;
-	if(iskw(p, "yield") && p.gen) {
+	if(p.t.op == Wyield && p.gen) {
 		if(p.inparams)
 			fail(p, pos, "yield in parameters");
 		return yieldexpr(p, noin);
 	}
 	# x => ..., async x => ..., async (...) => ...
-	if(t.kind == Tident && !is(p, "(")) {
+	if(t.kind == Tident && p.t.op != Olparen) {
 		n := peek(p);
-		if(n.kind == Tpunct && n.s == "=>" && !t.esc || n.kind == Tpunct && n.s == "=>" && isidentok(p)) {
+		if(n.op == Oarrow && (!t.esc || isidentok(p))) {
 			if(isidentok(p) || t.s == "await" || t.s == "yield") {
 				id := ident(p, 1);
 				return arrow(p, pos, array[] of {id}, 0, noin);
 			}
 		}
-		if(!t.esc && t.s == "async" && !n.nlb && n.kind == Tident) {
+		if(t.op == Wasync && !n.nlb && n.kind == Tident) {
 			save := p.l.pos;
 			p.l.next(0);
 			n2 := p.l.next(0);
 			p.l.pos = save;
-			if(n2.kind == Tpunct && n2.s == "=>") {
+			if(n2.op == Oarrow) {
 				next(p);	# async
 				oa := p.async;
 				p.async = 1;
@@ -2001,7 +2060,7 @@ assign(p: ref P, noin: int): ref Node
 	p.yieldat = -1;
 	p.awaitat = -1;
 	e := cond(p, noin);
-	if(p.t.kind == Tpunct && p.t.s == "=>") {
+	if(p.t.op == Oarrow) {
 		# the parameters of an arrow function, from their cover
 		pick c := e {
 		Paren =>
@@ -2024,14 +2083,15 @@ assign(p: ref P, noin: int): ref Node
 		p.yieldat = oy;
 	if(p.awaitat < 0)
 		p.awaitat = oaw;
-	if(p.t.kind == Tpunct && isassignop(p.t.s)) {
+	o := p.t.op;
+	if(o >= Oassign && o <= Onullisheq) {	# (the assignment operators' codes are together)
 		op := p.t.s;
 		target: ref Node;
-		if(op == "=")
+		if(o == Oassign)
 			target = toassigntarget(p, e, pos);
 		else {
 			target = e;
-			if(!simpletarget(p, e, op == "&&=" || op == "||=" || op == "??="))
+			if(!simpletarget(p, e, o == Oandandeq || o == Oororeq || o == Onullisheq))
 				fail(p, pos, "invalid assignment target");
 		}
 		next(p);
@@ -2050,10 +2110,10 @@ yieldexpr(p: ref P, noin: int): ref Node
 	delegate := 0;
 	arg: ref Node;
 	if(!p.t.nlb) {
-		if(eat(p, "*")) {
+		if(eatop(p, Omul)) {
 			delegate = 1;
 			arg = assign(p, noin);
-		} else if(!(is(p, ")") || is(p, "]") || is(p, "}") || is(p, ",") || is(p, ";") || is(p, ":") || p.t.kind == Teof || iskw(p, "in") && noin) && startsexpr(p))
+		} else if(!(p.t.op == Orparen || p.t.op == Orbrack || p.t.op == Orbrace || p.t.op == Ocomma || p.t.op == Osemi || p.t.op == Ocolon || p.t.kind == Teof || p.t.op == Win && noin) && startsexpr(p))
 			arg = assign(p, noin);
 	}
 	return ref Node.Yield(pos, p.prevend, arg, delegate);
@@ -2080,10 +2140,10 @@ cond(p: ref P, noin: int): ref Node
 {
 	pos := p.t.pos;
 	e := binary(p, 0, noin);
-	if(!eat(p, "?"))
+	if(!eatop(p, Oquest))
 		return e;
 	cons := assign(p, 0);
-	expect(p, ":");
+	expectop(p, Ocolon);
 	els := assign(p, noin);
 	return ref Node.Cond(pos, p.prevend, e, cons, els);
 }
@@ -2111,6 +2171,21 @@ prec(s: string, noin: int): int
 	return 0;
 }
 
+# an operator's precedence, by its code (0: not a binary operator)
+prectab: array of int;
+
+mkprectab()
+{
+	prectab = array[Omax + 1] of {* => 0};
+	for(o := 0; o < Omax; o++)
+		if(jslex->opname[o] != nil)
+			prectab[o] = prec(jslex->opname[o], 0);
+	# only the operators: a word's code is in the table for in and instanceof alone
+	for(o = Wawait; o < Omax; o++)
+		if(o != Win && o != Winstanceof)
+			prectab[o] = 0;
+}
+
 binop(p: ref P): string
 {
 	t := p.t;
@@ -2129,18 +2204,19 @@ binary(p: ref P, minprec, noin: int): ref Node
 		# #x in obj: a private name only as in's left operand
 		t := p.t;
 		next(p);
-		if(!iskw(p, "in") || noin)
+		if(p.t.op != Win || noin)
 			fail(p, t.pos, "private name outside in");
 		lazyname(p, "#" + t.s);
 		left = ref Node.Private(t.pos, t.end, t.s);
 	} else
 		left = unary(p);
 	for(;;) {
-		op := binop(p);
-		pr := prec(op, noin);
-		if(pr == 0 || pr <= minprec && !(op == "**" && pr == minprec && 0))
+		o := p.t.op;
+		pr := prectab[o];
+		if(pr == 0 || pr <= minprec || o == Win && noin)
 			break;
-		if(op == "**") {
+		op := p.t.s;
+		if(o == Opow) {
 			# the left operand of ** may not be a unary expression (-a ** b)
 			pick u := left {
 			Unary =>
@@ -2151,11 +2227,11 @@ binary(p: ref P, minprec, noin: int): ref Node
 		}
 		next(p);
 		right: ref Node;
-		if(op == "**")
+		if(o == Opow)
 			right = binary(p, pr - 1, noin);	# right-associative
 		else
 			right = binary(p, pr, noin);
-		if(op == "??" || op == "||" || op == "&&") {
+		if(o == Onullish || o == Ooror || o == Oandand) {
 			# ?? does not mix with || or && without parentheses
 			if(op == "??" && (islogical(left, "||") || islogical(left, "&&") || islogical(right, "||") || islogical(right, "&&")) ||
 			   op != "??" && (islogical(left, "??") || islogical(right, "??")))
@@ -2163,14 +2239,14 @@ binary(p: ref P, minprec, noin: int): ref Node
 			left = ref Node.Logical(pos, p.prevend, op, left, right);
 		} else
 			left = ref Node.Binary(pos, p.prevend, op, left, right);
-		pick pv := left {
-		Binary =>
-			pick pl := pv.l {
-			Private =>
-				if(op != "in")
+		if(o != Win)
+			pick pv := left {
+			Binary =>
+				pick pl := pv.l {
+				Private =>
 					fail(p, pl.pos, "private name outside in");
+				}
 			}
-		}
 	}
 	pick pv := left {
 	Private =>
@@ -2192,23 +2268,23 @@ unary(p: ref P): ref Node
 {
 	t := p.t;
 	pos := t.pos;
-	if(t.kind == Tpunct) {
-		case t.s {
-		"!" or "~" or "+" or "-" =>
-			next(p);
-			arg := unary(p);
-			return ref Node.Unary(pos, p.prevend, t.s, arg);
-		"++" or "--" =>
-			next(p);
-			arg := unary(p);
-			if(!simpletarget(p, arg, 0))
-				fail(p, pos, "invalid update target");
-			return ref Node.Update(pos, p.prevend, t.s, 1, arg);
-		}
+	if(t.op == Onone)
+		return postfix(p);	# (no operator, no word)
+	case t.op {
+	Onot or Otilde or Oadd or Osub =>
+		next(p);
+		arg := unary(p);
+		return ref Node.Unary(pos, p.prevend, t.s, arg);
+	Oinc or Odec =>
+		next(p);
+		arg := unary(p);
+		if(!simpletarget(p, arg, 0))
+			fail(p, pos, "invalid update target");
+		return ref Node.Update(pos, p.prevend, t.s, 1, arg);
 	}
-	if(t.kind == Tident && !t.esc) {
-		case t.s {
-		"delete" or "void" or "typeof" =>
+	{
+		case t.op {
+		Wdelete or Wvoid or Wtypeof =>
 			next(p);
 			arg := unary(p);
 			darg := arg;
@@ -2237,7 +2313,7 @@ unary(p: ref P): ref Node
 						fail(p, pos, "delete of a private field");
 				}
 			return ref Node.Unary(pos, p.prevend, t.s, arg);
-		"await" =>
+		Wawait =>
 			if(p.async || p.toplevelawait) {
 				if(p.inparams)
 					fail(p, pos, "await in parameters");
@@ -2271,7 +2347,7 @@ postfix(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	e := lhs(p);
-	if(p.t.kind == Tpunct && (p.t.s == "++" || p.t.s == "--") && !p.t.nlb) {
+	if((p.t.op == Oinc || p.t.op == Odec) && !p.t.nlb) {
 		if(!simpletarget(p, e, 0))
 			fail(p, pos, "invalid update target");
 		op := p.t.s;
@@ -2520,11 +2596,11 @@ lhs(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	e: ref Node;
-	if(iskw(p, "new"))
+	if(p.t.op == Wnew)
 		e = newexpr(p);
-	else if(iskw(p, "super"))
+	else if(p.t.op == Wsuper)
 		e = superexpr(p);
-	else if(iskw(p, "import"))
+	else if(p.t.op == Wimport)
 		e = importexpr(p);
 	else
 		e = primary(p);
@@ -2538,24 +2614,24 @@ calltail(p: ref P, pos: int, e: ref Node, nonew: int): ref Node
 	chain := 0;
 	for(;;) {
 		t := p.t;
-		if(t.kind == Tpunct) {
-			case t.s {
-			"." =>
+		{
+			case t.op {
+			Odot =>
 				next(p);
 				e = ref Node.Member(pos, 0, e, dotname(p), 0, 0);
 				e.end = p.prevend;
 				continue;
-			"?." =>
+			Ooptchain =>
 				if(nonew)
 					fail(p, t.pos, "optional chain in new's callee");
 				next(p);
 				chain = 1;
-				if(is(p, "(")) {
+				if(p.t.op == Olparen) {
 					args := arguments(p);
 					e = ref Node.Call(pos, p.prevend, e, args, 1);
-				} else if(eat(p, "[")) {
+				} else if(eatop(p, Olbrack)) {
 					prop := expr(p, 0);
-					expect(p, "]");
+					expectop(p, Orbrack);
 					e = ref Node.Member(pos, p.prevend, e, prop, 1, 1);
 				} else if(p.t.kind == Ttemplate)
 					fail(p, p.t.pos, "template after ?.");
@@ -2563,13 +2639,13 @@ calltail(p: ref P, pos: int, e: ref Node, nonew: int): ref Node
 					e = ref Node.Member(pos, 0, e, dotname(p), 0, 1);
 				e.end = p.prevend;
 				continue;
-			"[" =>
+			Olbrack =>
 				next(p);
 				prop := expr(p, 0);
-				expect(p, "]");
+				expectop(p, Orbrack);
 				e = ref Node.Member(pos, p.prevend, e, prop, 1, 0);
 				continue;
-			"(" =>
+			Olparen =>
 				if(nonew)
 					break;
 				args := arguments(p);
@@ -2616,19 +2692,19 @@ dotname(p: ref P): ref Node
 
 arguments(p: ref P): array of ref Node
 {
-	expect(p, "(");
+	expectop(p, Olparen);
 	l: list of ref Node;
-	while(!is(p, ")")) {
+	while(p.t.op != Orparen) {
 		pos := p.t.pos;
-		if(eat(p, "...")) {
+		if(eatop(p, Oellipsis)) {
 			arg := assign(p, 0);
 			l = ref Node.Spread(pos, p.prevend, arg) :: l;
 		} else
 			l = assign(p, 0) :: l;
-		if(!eat(p, ","))
+		if(!eatop(p, Ocomma))
 			break;
 	}
-	expect(p, ")");
+	expectop(p, Orparen);
 	return rev(l);
 }
 
@@ -2636,8 +2712,8 @@ newexpr(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	if(eat(p, ".")) {
-		if(!iskw(p, "target"))
+	if(eatop(p, Odot)) {
+		if(p.t.op != Wtarget)
 			fail(p, p.t.pos, "expected new.target");
 		next(p);
 		lazyspecial(p, Snewtarget);
@@ -2647,11 +2723,11 @@ newexpr(p: ref P): ref Node
 	}
 	cpos := p.t.pos;
 	callee: ref Node;
-	if(iskw(p, "new"))
+	if(p.t.op == Wnew)
 		callee = newexpr(p);
-	else if(iskw(p, "super"))
+	else if(p.t.op == Wsuper)
 		callee = superexpr(p);
-	else if(iskw(p, "import")) {
+	else if(p.t.op == Wimport) {
 		n := peek(p);
 		if(n.kind == Tpunct && n.s == "(")
 			fail(p, cpos, "new import(...)");
@@ -2660,7 +2736,7 @@ newexpr(p: ref P): ref Node
 		callee = primary(p);
 	callee = calltail(p, cpos, callee, 1);
 	args: array of ref Node;
-	if(is(p, "("))
+	if(p.t.op == Olparen)
 		args = arguments(p);
 	return ref Node.New(pos, p.prevend, callee, args);
 }
@@ -2669,7 +2745,7 @@ superexpr(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	if(!is(p, "(") && !is(p, ".") && !is(p, "["))
+	if(p.t.op != Olparen && p.t.op != Odot && p.t.op != Olbrack)
 		fail(p, p.t.pos, "super must be called or have a property taken");
 	lazyspecial(p, Ssuper);
 	if(lazyouter(p))
@@ -2681,24 +2757,24 @@ importexpr(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	if(eat(p, ".")) {
-		if(!iskw(p, "meta"))
+	if(eatop(p, Odot)) {
+		if(p.t.op != Wmeta)
 			fail(p, p.t.pos, "expected import.meta");
 		if(!p.ismod)
 			fail(p, pos, "import.meta outside a module");
 		next(p);
 		return ref Node.Meta(pos, p.prevend, "import", "meta");
 	}
-	expect(p, "(");
-	if(is(p, ")"))
+	expectop(p, Olparen);
+	if(p.t.op == Orparen)
 		fail(p, p.t.pos, "import() needs a specifier");
 	src := assign(p, 0);
 	opts: ref Node;
-	if(eat(p, ",") && !is(p, ")")) {
+	if(eatop(p, Ocomma) && p.t.op != Orparen) {
 		opts = assign(p, 0);
-		eat(p, ",");
+		eatop(p, Ocomma);
 	}
-	expect(p, ")");
+	expectop(p, Orparen);
 	return ref Node.ImportCall(pos, p.prevend, src, opts);
 }
 
@@ -2727,14 +2803,14 @@ primary(p: ref P): ref Node
 	Tprivate =>
 		fail(p, pos, "unexpected private name");
 	Tpunct =>
-		case t.s {
-		"(" =>
+		case t.op {
+		Olparen =>
 			return paren(p);
-		"[" =>
+		Olbrack =>
 			return arrayliteral(p);
-		"{" =>
+		Olbrace =>
 			return objectliteral(p);
-		"/" or "/=" =>
+		Odiv or Odiveq =>
 			# an operand is due: this / begins a regular expression
 			p.l.pos = t.pos;
 			r := p.l.next(1);
@@ -2758,31 +2834,31 @@ primary(p: ref P): ref Node
 			return ref Node.Regex(pos, r.end, r.s, r.flags);
 		}
 	Tident =>
-		if(!t.esc)
-			case t.s {
-			"this" =>
+		if(t.op != Onone)
+			case t.op {
+			Wthis =>
 				next(p);
 				lazyspecial(p, Sthis);
 				if(lazyouter(p))
 					lazyname(p, "%this");
 				return ref Node.This(pos, t.end);
-			"null" =>
+			Wnull =>
 				next(p);
 				return ref Node.Null(pos, t.end);
-			"true" or "false" =>
+			Wtrue or Wfalse =>
 				next(p);
-				return ref Node.Bool(pos, t.end, t.s == "true");
-			"function" =>
+				return ref Node.Bool(pos, t.end, t.op == Wtrue);
+			Wfunction =>
 				return function(p, 0, 0, pos);
-			"class" =>
+			Wclass =>
 				return class(p, 0);
-			"async" =>
+			Wasync =>
 				n := peek(p);
-				if(n.kind == Tident && !n.esc && n.s == "function" && !n.nlb) {
+				if(n.op == Wfunction && !n.nlb) {
 					next(p);
 					return function(p, 0, 1, pos);
 				}
-			"new" =>
+			Wnew =>
 				return newexpr(p);
 			}
 		return ident(p, 0);
@@ -2797,8 +2873,8 @@ paren(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	if(eat(p, ")")) {
-		if(!is(p, "=>"))
+	if(eatop(p, Orparen)) {
+		if(p.t.op != Oarrow)
 			fail(p, p.t.pos, "empty parentheses");
 		return ref Node.Paren(pos, p.prevend, nil);
 	}
@@ -2807,22 +2883,22 @@ paren(p: ref P): ref Node
 	epos := p.t.pos;
 	for(;;) {
 		spos := p.t.pos;
-		if(eat(p, "...")) {
+		if(eatop(p, Oellipsis)) {
 			arg := bindingtarget(p);
 			l = ref Node.Spread(spos, p.prevend, arg) :: l;
 			needarrow = 1;
 			break;
 		}
 		l = assign(p, 0) :: l;
-		if(!eat(p, ","))
+		if(!eatop(p, Ocomma))
 			break;
-		if(is(p, ")")) {
+		if(p.t.op == Orparen) {
 			needarrow = 1;	# (a, ) only as parameters
 			break;
 		}
 	}
-	expect(p, ")");
-	if(needarrow && !is(p, "=>"))
+	expectop(p, Orparen);
+	if(needarrow && p.t.op != Oarrow)
 		fail(p, pos, "parameters without =>");
 	items := rev(l);
 	e: ref Node;
@@ -2838,22 +2914,22 @@ arrayliteral(p: ref P): ref Node
 	pos := p.t.pos;
 	next(p);
 	l: list of ref Node;
-	while(!is(p, "]")) {
-		if(is(p, ",")) {
+	while(p.t.op != Orbrack) {
+		if(p.t.op == Ocomma) {
 			next(p);
 			l = nil :: l;
 			continue;
 		}
 		spos := p.t.pos;
-		if(eat(p, "...")) {
+		if(eatop(p, Oellipsis)) {
 			arg := assign(p, 0);
 			l = ref Node.Spread(spos, p.prevend, arg) :: l;
 		} else
 			l = assign(p, 0) :: l;
-		if(!is(p, "]"))
-			expect(p, ",");
+		if(p.t.op != Orbrack)
+			expectop(p, Ocomma);
 	}
-	expect(p, "]");
+	expectop(p, Orbrack);
 	return ref Node.Array(pos, p.prevend, rev(l));
 }
 
@@ -2862,35 +2938,35 @@ objectliteral(p: ref P): ref Node
 	pos := p.t.pos;
 	next(p);
 	l: list of ref Node;
-	while(!is(p, "}")) {
+	while(p.t.op != Orbrace) {
 		l = property(p) :: l;
-		if(!is(p, "}"))
-			expect(p, ",");
+		if(p.t.op != Orbrace)
+			expectop(p, Ocomma);
 	}
-	expect(p, "}");
+	expectop(p, Orbrace);
 	return ref Node.Object(pos, p.prevend, rev(l));
 }
 
 property(p: ref P): ref Node
 {
 	pos := p.t.pos;
-	if(eat(p, "...")) {
+	if(eatop(p, Oellipsis)) {
 		arg := assign(p, 0);
 		return ref Node.Spread(pos, p.prevend, arg);
 	}
 	async := 0;
 	gen := 0;
 	kind := Pinit;
-	if(iskw(p, "async")) {
+	if(p.t.op == Wasync) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && (n.s == "," || n.s == ":" || n.s == "(" || n.s == "}" || n.s == "=")) && !n.nlb) {
 			next(p);
 			async = 1;
 		}
 	}
-	if(eat(p, "*"))
+	if(eatop(p, Omul))
 		gen = 1;
-	if(!async && !gen && (iskw(p, "get") || iskw(p, "set"))) {
+	if(!async && !gen && (p.t.op == Wget || p.t.op == Wset)) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && (n.s == "," || n.s == ":" || n.s == "(" || n.s == "}" || n.s == "="))) {
 			if(p.t.s == "get")
@@ -2902,7 +2978,7 @@ property(p: ref P): ref Node
 	}
 	kt := p.t;
 	(key, computed) := propname(p, 0);
-	if(is(p, "(")) {
+	if(p.t.op == Olparen) {
 		flags := Fmethod;
 		if(gen)
 			flags |= Fgen;
@@ -2917,7 +2993,7 @@ property(p: ref P): ref Node
 	}
 	if(async || gen || kind != Pinit)
 		fail(p, p.t.pos, "expected '(' in a method");
-	if(eat(p, ":")) {
+	if(eatop(p, Ocolon)) {
 		v := assign(p, 0);
 		return ref Node.Prop(pos, p.prevend, key, v, Pinit, computed, 0);
 	}
@@ -2927,7 +3003,7 @@ property(p: ref P): ref Node
 	p.t = kt;	# the name, as a reference this time
 	p.l.pos = kt.end;
 	id := ident(p, 0);
-	if(eat(p, "=")) {
+	if(eatop(p, Oassign)) {
 		d := assign(p, 0);
 		v := ref Node.AssignPat(id.pos, p.prevend, id, d);
 		return ref Node.Prop(pos, p.prevend, key, v, Pinit, 0, 1);
@@ -2961,7 +3037,7 @@ template(p: ref P, tagged: int): ref Node
 		}
 		next(p);
 		exprs = expr(p, 0) :: exprs;
-		if(!is(p, "}"))
+		if(p.t.op != Orbrace)
 			fail(p, p.t.pos, "expected } in a template");
 		# the } continues the template
 		r := p.l.template(p.t.pos);

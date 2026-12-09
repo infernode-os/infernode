@@ -18,10 +18,32 @@ include "jslex.m";
 init()
 {
 	sys = load Sys Sys->PATH;
+	if(opname == nil)
+		opnames();
+}
+
+opnames()
+{
+	opname = array[] of {
+		nil, "{", "}", "(", ")", "[", "]", ";", ",", "~", ":", "@", ".", "...",
+		"<", ">", "<=", ">=", "==", "!=", "===", "!==", "+", "-", "*", "/", "%",
+		"**", "++", "--", "<<", ">>", ">>>", "&", "|", "^", "!", "&&", "||", "??",
+		"?", "?.", "=>", "=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=",
+		">>>=", "&=", "|=", "^=", "&&=", "||=", "??=", "await", "break", "case",
+		"catch", "class", "const", "continue", "debugger", "default", "delete",
+		"do", "else", "enum", "export", "extends", "false", "finally", "for",
+		"function", "if", "import", "in", "instanceof", "new", "null", "return",
+		"super", "switch", "this", "throw", "true", "try", "typeof", "var", "void",
+		"while", "with", "yield", "as", "async", "from", "get", "let", "meta",
+		"of", "set", "static", "target", "using", "implements", "interface", "package", "private", "protected", "public", "eval", "arguments",
+		nil
+	};
 }
 
 Lex.new(src: string, ismod: int): ref Lex
 {
+	if(opname == nil)
+		opnames();
 	if(sys == nil)
 		init();
 	l := ref Lex(src, 0, ismod, nil, 0);
@@ -39,7 +61,7 @@ error(l: ref Lex, at: int, msg: string): ref Tok
 		l.errpos = at;
 	}
 	l.pos = len l.src;
-	return ref Tok(Teof, at, at, nil, 0.0, nil, 0, 0, 0, 0, 0, nil);
+	return ref Tok(Teof, at, at, nil, 0.0, nil, 0, 0, 0, 0, 0, nil, Onone);
 }
 
 islt(c: int): int
@@ -208,7 +230,7 @@ Lex.next(l: self ref Lex, regexok: int): ref Tok
 	n := len s;
 	st := l.pos;
 	if(st >= n) {
-		t := ref Tok(Teof, st, st, nil, 0.0, nil, nl, 0, 0, 0, 0, nil);
+		t := ref Tok(Teof, st, st, nil, 0.0, nil, nl, 0, 0, 0, 0, nil, Onone);
 		return t;
 	}
 	c := s[st];
@@ -920,132 +942,133 @@ punct(l: ref Lex): ref Tok
 		c3 = s[st+3];
 	# the longest punctuator that begins here, by its characters (the
 	# strings are constants: no slice of the source is made)
-	p: string;
+	o := Onone;
 	case c {
-	'{' => p = "{";
-	'}' => p = "}";
-	'(' => p = "(";
-	')' => p = ")";
-	'[' => p = "[";
-	']' => p = "]";
-	';' => p = ";";
-	',' => p = ",";
-	'~' => p = "~";
-	':' => p = ":";
-	'@' => p = "@";
+	'{' => o = Olbrace;
+	'}' => o = Orbrace;
+	'(' => o = Olparen;
+	')' => o = Orparen;
+	'[' => o = Olbrack;
+	']' => o = Orbrack;
+	';' => o = Osemi;
+	',' => o = Ocomma;
+	'~' => o = Otilde;
+	':' => o = Ocolon;
+	'@' => o = Oat;
 	'.' =>
 		if(c1 == '.' && c2 == '.')
-			p = "...";
+			o = Oellipsis;
 		else
-			p = ".";
+			o = Odot;
 	'<' =>
 		if(c1 == '<' && c2 == '=')
-			p = "<<=";
+			o = Oshleq;
 		else if(c1 == '<')
-			p = "<<";
+			o = Oshl;
 		else if(c1 == '=')
-			p = "<=";
+			o = Ole;
 		else
-			p = "<";
+			o = Olt;
 	'>' =>
 		if(c1 == '>' && c2 == '>' && c3 == '=')
-			p = ">>>=";
+			o = Oushreq;
 		else if(c1 == '>' && c2 == '>')
-			p = ">>>";
+			o = Oushr;
 		else if(c1 == '>' && c2 == '=')
-			p = ">>=";
+			o = Oshreq;
 		else if(c1 == '>')
-			p = ">>";
+			o = Oshr;
 		else if(c1 == '=')
-			p = ">=";
+			o = Oge;
 		else
-			p = ">";
+			o = Ogt;
 	'=' =>
 		if(c1 == '=' && c2 == '=')
-			p = "===";
+			o = Oseq;
 		else if(c1 == '=')
-			p = "==";
+			o = Oeq;
 		else if(c1 == '>')
-			p = "=>";
+			o = Oarrow;
 		else
-			p = "=";
+			o = Oassign;
 	'!' =>
 		if(c1 == '=' && c2 == '=')
-			p = "!==";
+			o = Osne;
 		else if(c1 == '=')
-			p = "!=";
+			o = One;
 		else
-			p = "!";
+			o = Onot;
 	'+' =>
 		if(c1 == '+')
-			p = "++";
+			o = Oinc;
 		else if(c1 == '=')
-			p = "+=";
+			o = Oaddeq;
 		else
-			p = "+";
+			o = Oadd;
 	'-' =>
 		if(c1 == '-')
-			p = "--";
+			o = Odec;
 		else if(c1 == '=')
-			p = "-=";
+			o = Osubeq;
 		else
-			p = "-";
+			o = Osub;
 	'*' =>
 		if(c1 == '*' && c2 == '=')
-			p = "**=";
+			o = Opoweq;
 		else if(c1 == '*')
-			p = "**";
+			o = Opow;
 		else if(c1 == '=')
-			p = "*=";
+			o = Omuleq;
 		else
-			p = "*";
+			o = Omul;
 	'/' =>
 		if(c1 == '=')
-			p = "/=";
+			o = Odiveq;
 		else
-			p = "/";
+			o = Odiv;
 	'%' =>
 		if(c1 == '=')
-			p = "%=";
+			o = Omodeq;
 		else
-			p = "%";
+			o = Omod;
 	'&' =>
 		if(c1 == '&' && c2 == '=')
-			p = "&&=";
+			o = Oandandeq;
 		else if(c1 == '&')
-			p = "&&";
+			o = Oandand;
 		else if(c1 == '=')
-			p = "&=";
+			o = Oandeq;
 		else
-			p = "&";
+			o = Oand;
 	'|' =>
 		if(c1 == '|' && c2 == '=')
-			p = "||=";
+			o = Oororeq;
 		else if(c1 == '|')
-			p = "||";
+			o = Ooror;
 		else if(c1 == '=')
-			p = "|=";
+			o = Ooreq;
 		else
-			p = "|";
+			o = Oor;
 	'^' =>
 		if(c1 == '=')
-			p = "^=";
+			o = Oxoreq;
 		else
-			p = "^";
+			o = Oxor;
 	'?' =>
 		if(c1 == '?' && c2 == '=')
-			p = "??=";
+			o = Onullisheq;
 		else if(c1 == '?')
-			p = "??";
+			o = Onullish;
 		else if(c1 == '.' && !isdigit(c2))
-			p = "?.";	# (a ? then a number is c?.5:d)
+			o = Ooptchain;	# (a ? then a number is c?.5:d)
 		else
-			p = "?";
+			o = Oquest;
 	* =>
 		return error(l, st, sys->sprint("unexpected character U+%04X", c));
 	}
+	p := opname[o];
 	l.pos += len p;
-	return ptok(st, l.pos, p);
+	return ref Tok(Tpunct, st, l.pos, p, 0.0, nil, 0, 0, 0, 0, 0, nil, o);
 }
 
 isasciiidstart(c: int): int
@@ -1058,19 +1081,80 @@ isasciiidpart(c: int): int
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$';
 }
 
-ptok(st, end: int, p: string): ref Tok
-{
-	return ref Tok(Tpunct, st, end, p, 0.0, nil, 0, 0, 0, 0, 0, nil);
-}
-
 # an identifier name from l.pos; \u escapes decoded (and noted)
 # Names met, by hash of their characters: a source's names are few and
 # met again and again, and each slice of the source would be a string of
 # its own (an allocation for every name: 9% of a bundle parse's
 # allocations).  The table is the module's; a name is never changed.
+# the code of a word that is one of Wawait...
+kwcode(s: string): int
+{
+	case s {
+	"await" => return Wawait;
+	"break" => return Wbreak;
+	"case" => return Wcase;
+	"catch" => return Wcatch;
+	"class" => return Wclass;
+	"const" => return Wconst;
+	"continue" => return Wcontinue;
+	"debugger" => return Wdebugger;
+	"default" => return Wdefault;
+	"delete" => return Wdelete;
+	"do" => return Wdo;
+	"else" => return Welse;
+	"enum" => return Wenum;
+	"export" => return Wexport;
+	"extends" => return Wextends;
+	"false" => return Wfalse;
+	"finally" => return Wfinally;
+	"for" => return Wfor;
+	"function" => return Wfunction;
+	"if" => return Wif;
+	"import" => return Wimport;
+	"in" => return Win;
+	"instanceof" => return Winstanceof;
+	"new" => return Wnew;
+	"null" => return Wnull;
+	"return" => return Wreturn;
+	"super" => return Wsuper;
+	"switch" => return Wswitch;
+	"this" => return Wthis;
+	"throw" => return Wthrow;
+	"true" => return Wtrue;
+	"try" => return Wtry;
+	"typeof" => return Wtypeof;
+	"var" => return Wvar;
+	"void" => return Wvoid;
+	"while" => return Wwhile;
+	"with" => return Wwith;
+	"yield" => return Wyield;
+	"as" => return Was;
+	"async" => return Wasync;
+	"from" => return Wfrom;
+	"get" => return Wget;
+	"let" => return Wlet;
+	"meta" => return Wmeta;
+	"of" => return Wof;
+	"set" => return Wset;
+	"static" => return Wstatic;
+	"target" => return Wtarget;
+	"using" => return Wusing;
+	"implements" => return Wimplements;
+	"interface" => return Winterface;
+	"package" => return Wpackage;
+	"private" => return Wprivate;
+	"protected" => return Wprotected;
+	"public" => return Wpublic;
+	"eval" => return Weval;
+	"arguments" => return Warguments;
+	}
+	return Onone;
+}
+
 Ntab: con 8192;
-ntab: array of list of string;
+ntab: array of list of (string, int);	# a name, and its kwcode
 nntab := 0;
+namekw := Onone;	# the kwcode of the name name1 last gave
 
 name1(s: string, st, e: int): string
 {
@@ -1079,22 +1163,26 @@ name1(s: string, st, e: int): string
 		h = h * 31 + s[i];
 	h = (h & 16r7FFFFFFF) % Ntab;
 	if(ntab == nil || nntab > 4 * Ntab) {
-		ntab = array[Ntab] of list of string;
+		ntab = array[Ntab] of list of (string, int);
 		nntab = 0;
 	}
 	n := e - st;
 Next:
 	for(l := ntab[h]; l != nil; l = tl l) {
-		c := hd l;
+		(c, kw) := hd l;
 		if(len c != n)
 			continue;
 		for(k := 0; k < n; k++)
 			if(c[k] != s[st+k])
 				continue Next;
+		namekw = kw;
 		return c;
 	}
 	c := s[st:e];
-	ntab[h] = c :: ntab[h];
+	namekw = Onone;
+	if(n >= 2 && n <= 10 && c[0] >= 'a' && c[0] <= 'z')
+		namekw = kwcode(c);
+	ntab[h] = (c, namekw) :: ntab[h];
 	nntab++;
 	return c;
 }
@@ -1118,6 +1206,7 @@ identname(l: ref Lex): (string, int, int)
 	name := "";
 	esc := 0;
 	first := 1;
+	namekw = Onone;	# (a name with an escape or beyond ASCII is no word)
 	while(l.pos < n) {
 		c := s[l.pos];
 		if(c == '\\') {
@@ -1163,7 +1252,10 @@ ident(l: ref Lex, kind: int): ref Tok
 	(name, esc, ok) := identname(l);
 	if(!ok)
 		return error(l, l.errpos, l.err);
-	return ref Tok(kind, st, l.pos, name, 0.0, nil, 0, esc, 0, 0, 0, nil);
+	op := namekw;
+	if(esc || kind != Tident)
+		op = Onone;
+	return ref Tok(kind, st, l.pos, name, 0.0, nil, 0, esc, 0, 0, 0, nil, op);
 }
 
 private(l: ref Lex): ref Tok
@@ -1356,9 +1448,9 @@ number(l: ref Lex): ref Tok
 		v = x;
 		if(l.pos < n && s[l.pos] == 'n') {
 			l.pos++;
-			return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil));
+			return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil, Onone));
 		}
-		return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 0, 0, 0, nil));
+		return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 0, 0, 0, nil, Onone));
 	}
 	if(s[st] == '0' && st + 1 < n && isdigit(s[st+1])) {
 		# legacy: 017 is octal, 08 and 019 decimal; neither in strict code
@@ -1378,7 +1470,7 @@ number(l: ref Lex): ref Tok
 			l.pos = e;
 			if(l.pos < n && s[l.pos] == 'n')
 				return error(l, st, "BigInt literal with a leading zero");
-			return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 1, 0, 0, nil));
+			return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 1, 0, 0, nil, Onone));
 		}
 		# a leading-zero decimal: may have a fraction and exponent
 	}
@@ -1394,7 +1486,7 @@ number(l: ref Lex): ref Tok
 		if(octal)
 			return error(l, st, "BigInt literal with a leading zero");
 		l.pos++;
-		return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil));
+		return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil, Onone));
 	}
 	if(l.pos < n && s[l.pos] == '.') {
 		isint = 0;
@@ -1426,7 +1518,7 @@ number(l: ref Lex): ref Tok
 			text[len text] = s[i];
 	v = decimal(text);
 	isint = 0;
-	return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, octal, 0, 0, nil));
+	return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, octal, 0, 0, nil, Onone));
 }
 
 # a decimal literal's value: strtod's (libmath/dtoa.c), which is the
@@ -1606,7 +1698,7 @@ str(l: ref Lex, q: int): ref Tok
 		}
 		v[len v] = c;
 	}
-	return ref Tok(Tstr, st, l.pos, v, 0.0, nil, 0, legacy, 0, 0, 0, nil);
+	return ref Tok(Tstr, st, l.pos, v, 0.0, nil, 0, legacy, 0, 0, 0, nil, Onone);
 }
 
 # a template part from l.pos (after ` or }), to ${ or `
@@ -1623,11 +1715,11 @@ templ(l: ref Lex, st: int): ref Tok
 		c := s[l.pos];
 		if(c == '`') {
 			l.pos++;
-			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 1, bad, raw);
+			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 1, bad, raw, Onone);
 		}
 		if(c == '$' && l.pos + 1 < n && s[l.pos+1] == '{') {
 			l.pos += 2;
-			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 0, bad, raw);
+			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 0, bad, raw, Onone);
 		}
 		l.pos++;
 		if(c == '\\') {
@@ -1715,7 +1807,7 @@ regex(l: ref Lex): ref Tok
 			for(j := 0; j < len seen; j++)
 				if(seen[j] == 'v')
 					return error(l, fst, "regular expression flags u and v together");
-	return ref Tok(Tregex, st, l.pos, body, 0.0, flags, 0, 0, 0, 0, 0, nil);
+	return ref Tok(Tregex, st, l.pos, body, 0.0, flags, 0, 0, 0, 0, 0, nil, Onone);
 }
 
 # ID_Start beyond ASCII, as first, last pairs (Unicode 17.0, DerivedCoreProperties.txt)

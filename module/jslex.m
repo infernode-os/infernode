@@ -13,6 +13,27 @@ Jslex: module
 	# token kinds
 	Teof, Tident, Tprivate, Tpunct, Tnum, Tbigint, Tstr, Ttemplate, Tregex: con iota;
 
+	# Tok.op: which punctuator a Tpunct is, or which word an unescaped
+	# Tident is (the reserved words, and those that mean something in
+	# places: Wasync..., and Weval, Warguments and the words reserved in
+	# strict code, so that a name with no code needs no checking);
+	# Onone for every other token.  opname[op] is
+	# its text.
+	Onone, Olbrace, Orbrace, Olparen, Orparen, Olbrack, Orbrack, Osemi, Ocomma,
+	Otilde, Ocolon, Oat, Odot, Oellipsis, Olt, Ogt, Ole, Oge, Oeq, One, Oseq,
+	Osne, Oadd, Osub, Omul, Odiv, Omod, Opow, Oinc, Odec, Oshl, Oshr, Oushr,
+	Oand, Oor, Oxor, Onot, Oandand, Ooror, Onullish, Oquest, Ooptchain, Oarrow,
+	Oassign, Oaddeq, Osubeq, Omuleq, Odiveq, Omodeq, Opoweq, Oshleq, Oshreq,
+	Oushreq, Oandeq, Ooreq, Oxoreq, Oandandeq, Oororeq, Onullisheq, Wawait,
+	Wbreak, Wcase, Wcatch, Wclass, Wconst, Wcontinue, Wdebugger, Wdefault,
+	Wdelete, Wdo, Welse, Wenum, Wexport, Wextends, Wfalse, Wfinally, Wfor,
+	Wfunction, Wif, Wimport, Win, Winstanceof, Wnew, Wnull, Wreturn, Wsuper,
+	Wswitch, Wthis, Wthrow, Wtrue, Wtry, Wtypeof, Wvar, Wvoid, Wwhile, Wwith,
+	Wyield, Was, Wasync, Wfrom, Wget, Wlet, Wmeta, Wof, Wset, Wstatic, Wtarget,
+	Wusing, Wimplements, Winterface, Wpackage, Wprivate, Wprotected, Wpublic,
+	Weval, Warguments, Omax: con iota;
+	opname:	array of string;
+
 	Tok: adt {
 		kind:	int;
 		pos, end:	int;	# [pos, end) in the source
@@ -28,6 +49,7 @@ Jslex: module
 		tail:	int;
 		bad:	int;
 		raw:	string;
+		op:	int;		# Olbrace..., Wawait...; Onone
 	};
 
 	Lex: adt {

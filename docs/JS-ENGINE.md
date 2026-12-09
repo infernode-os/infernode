@@ -1175,3 +1175,89 @@ What this says to do, in order: make the parser faster, and have it
 pass over the body of a function that is not called (most of what a
 site sends never is) until it is; keep the prelude from being parsed
 and compiled again for every page; then the first-call compiles.
+### Parsing: a function's body is passed over until it is called
+
+Done first, as the table said.  Three changes, measured on twelve
+scripts those sites send (11.4 million characters; `tests/js/jsp -t`)
+and on the sites again.
+
+**An escape in a string no longer copies it.**  A Limbo string passed
+to a function has two references, so appending to it there copies it:
+the lexer's helper that appended one character to a literal copied the
+literal at each escape, and a 300,000-character string of `\uXXXX`
+was quadratic.  The appends are written where the string is.
+
+**A body is passed over from its characters** (`Lex.skim`,
+`appl/lib/js/jslex.b`).  In a source of 16,000 characters or more, a
+function that is not called where it is written (the character before
+it is not `(` or `!`) is not parsed: its body is read once for its
+end, the names it mentions, whether it says `this`, `arguments`,
+`super` or `new.target`, and a `"use strict"`, with no tokens and no
+tree.  That is what the compiler needs of a function it has not been
+asked to compile (which variables of the scopes outside the body
+holds on to).  At the first call the body is parsed as it always was.
+The pass keeps a stack of what each open bracket is (a block, a
+function's body, an object, a class, a parenthesis, a template's hole)
+and whether a value or an operator is expected, which is enough to
+tell a regular expression from a division and a block from an object;
+where it cannot be sure it says so, and the body is parsed.  It
+refuses a body with a direct `eval` (`eval(` and nothing else: `(0,
+eval)(s)` and `x.eval(s)` see no local), and the parser's own rule is
+now the same, so one such call no longer makes a whole bundle eager.
+
+What changes for a script: a syntax error inside a body that is passed
+over is reported when the function is first called, as a SyntaxError
+thrown there, and not when the script loads (V8 and JavaScriptCore
+report it at load: they check the syntax as they pass over).  An error
+outside any such body is found as before, and a script that fails to
+parse is parsed again with nothing passed over, so the error reported
+for it is the full parser's.  Scripts under 16,000 characters, which
+is every test262 test, are parsed whole.  `js->skim(0)` turns it off;
+`js->skim(2)` parses each body anyway and compares what the pass found
+with what the parse found (`jsp -k`): over the twelve scripts and the
+mirror of the twenty-one sites, 1,200 files, they do not differ.
+
+**Tokens carry a code.**  The parser asked what a token was by
+comparing strings (`p.t.s == "=>"`), a dozen times a token on the way
+down through the expression grammar.  The lexer now gives each
+punctuator and each word the grammar knows an integer (`Tok.op`,
+`module/jslex.m`), found once when the name is interned; the parser
+switches on it, takes an operator's precedence from a table, and
+keeps the token `peek` read for the `next` that follows.
+
+| the twelve scripts, 11.4M characters | ms | characters/s |
+|---|---|---|
+| before | 4,500 | 2.5M |
+| token codes, nothing passed over | 3,703 | 3.1M |
+| bodies passed over | 1,167 | 9.8M |
+
+The pass itself reads 15 million characters a second; the parser about
+1.5 million tokens.  The twenty-one sites, before and after the first
+two changes (the codes came after this run), ms in all:
+
+| | before | after |
+|---|---|---|
+| characters of script reached | 41.4M | 48.8M |
+| parsing the pages' scripts | 23,472 | 9,886 |
+| the prelude | 12,038 | 9,425 |
+| compiling functions at their first call | 7,742 | 9,596 |
+| compiling scripts | 4,257 | 3,490 |
+| the pages' scripts run | 12,653 | 12,224 |
+| the realms busy | 63,368 | 53,832 |
+
+The sites get further in the same time (seven million characters more
+are fetched), and what was parsed and never run is now not parsed.
+The first-call compiles grew, since each now parses its body: seven
+tenths of a first call's cost is parsing, the rest making code.
+
+What is left, in order.  The prelude, 140 to 190 ms a realm on a quiet
+machine (58 parsing, 26 compiling, 55 running) and more beside a
+loading page, is the largest single item on most pages; a realm is a
+module instance of its own with code that is changed as it runs, so
+sharing the compiled prelude between realms means separating what a
+function's code is from what a realm has done to it.  Then the first
+call: a body that is passed over and later called has its inner
+functions passed over again, and those again when they are called;
+the pass could leave each inner function's extent and names behind.
+Then the parser proper, where four tenths of the time is allocation
+(a token, a node and a list cell at a time).

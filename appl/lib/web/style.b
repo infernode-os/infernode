@@ -2094,22 +2094,37 @@ supports(cond: array of ref Tok): int
 # parses for it.
 supportsdecl(v: array of ref Tok): int
 {
-	if(len v < 3 || v[0].kind != Kident || v[1].kind != Kcolon)
+	if(len v < 2 || v[0].kind != Kident || v[1].kind != Kcolon)
 		return 0;
 	nm := lower(v[0].s);
+	val := trim(v[2:]);
+	# one !important may end it; no other '!' or ';' at its top level
+	n := len val;
+	if(n >= 2 && val[n-1].kind == Kident && lower(val[n-1].s) == "important") {
+		j := n-2;
+		while(j >= 0 && val[j].kind == Kws)
+			j--;
+		if(j >= 0 && val[j].kind == Kdelim && val[j].s == "!")
+			val = trim(val[0:j]);
+	}
+	for(k := 0; k < len val; k++)
+		if(val[k].kind == Ksemicolon || val[k].kind == Kdelim && val[k].s == "!")
+			return 0;
 	if(prefix(nm, "--"))
-		return 1;
-	for(k := 2; k < len v; k++)
-		if(v[k].kind == Kfunction && v[k].s == "var")
-			return css->validvars(v[2:]);	# a var() makes any value valid at parse time, unless it is malformed itself (Variables 1 ยง3; variable-supports-09)
+		return nm != "--" && css->validvars(val);	# an empty value too (variable-supports-41, -56, -58)
+	if(len val == 0)
+		return 0;
+	for(k = 0; k < len val; k++)
+		if(val[k].kind == Kfunction && val[k].s == "var")
+			return css->validvars(val);	# a var() makes any value valid at parse time, unless it is malformed itself (Variables 1 ง3; variable-supports-09)
 	s := St.new();
 	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0);
-	lh := longhands(nm, trim(v[2:]));
+	lh := longhands(nm, val);
 	if(lh == nil)
 		return 0;
 	for(; lh != nil; lh = tl lh) {
-		(n, val) := hd lh;
-		if(!apply(s, n, val, St.new(), ctx))
+		(ln, lv) := hd lh;
+		if(!apply(s, ln, lv, St.new(), ctx))
 			return 0;
 	}
 	return 1;
@@ -4159,6 +4174,7 @@ setvars(parent: ref Vars, custom: list of (string, array of ref Tok)): ref Vars
 	v := ref Vars(array[Nvars] of list of (string, array of ref Tok));
 	if(parent != nil)
 		v.tab[0:] = parent.tab;
+	cycvars = nil;
 	for(r := names; r != nil; r = tl r) {
 		(nm, val) := hd r;
 		sv := val;
@@ -4176,7 +4192,7 @@ setvars(parent: ref Vars, custom: list of (string, array of ref Tok)): ref Vars
 		if(!set) {
 			ok: int;
 			(ok, sv) = subvars(val, raw, parent, nm :: nil);
-			if(!ok)
+			if(!ok || inlist(nm, cycvars))
 				sv = nil;
 		}
 		h := strhash(nm, Nvars);
@@ -4185,15 +4201,52 @@ setvars(parent: ref Vars, custom: list of (string, array of ref Tok)): ref Vars
 	return v;
 }
 
+# the custom properties in a cycle, found while an element's are settled
+cycvars: list of string;
+
+inlist(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
+}
+
 lookvar(nm: string, raw: ref Raw, parent: ref Vars, busy: list of string): (int, array of ref Tok)
 {
 	for(b := busy; b != nil; b = tl b)
-		if(hd b == nm)
-			return (0, nil);	# cycle
+		if(hd b == nm) {
+			# a cycle: every property in it is invalid, whatever
+			# fallback a var() among them has (Variables 1 ง2.3)
+			for(c := busy; c != nil; c = tl c) {
+				if(!inlist(hd c, cycvars))
+					cycvars = hd c :: cycvars;
+				if(hd c == nm)
+					break;
+			}
+			return (0, nil);
+		}
+	if(raw != nil && inlist(nm, cycvars))
+		return (0, nil);
 	if(raw != nil)
 		for(r := raw.tab[strhash(nm, Nvars)]; r != nil; r = tl r)
-			if((hd r).t0 == nm)
-				return subvars((hd r).t1, raw, parent, nm :: busy);
+			if((hd r).t0 == nm) {
+				rv := (hd r).t1;
+				if(len rv == 1 && rv[0].kind == Kident)
+					case lower(rv[0].s) {
+					"initial" =>
+						return (0, nil);
+					"inherit" or "unset" or "revert" or "revert-layer" =>
+						# a CSS-wide keyword is the parent's
+						# value, not the word (variable-declaration-47)
+						break;
+					* =>
+						return subvars(rv, raw, parent, nm :: busy);
+					}
+				else
+					return subvars(rv, raw, parent, nm :: busy);
+				break;
+			}
 	v := parent.get(nm);
 	return (v != nil, v);
 }
@@ -4416,6 +4469,7 @@ hasvar(v: array of ref Tok): int
 
 applydecl(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx)
 {
+	curdecl = d;
 	aliasrtl = st.dirrtl;
 	val := d.val;
 	if(hasvar(val)) {
@@ -4428,6 +4482,20 @@ applydecl(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx)
 			return;
 		}
 		val = trim(val);
+		# what var() made must parse for the property, else the
+		# declaration is invalid at computed-value time: unset
+		# (Variables 1 ง3.1; variable-declaration-14)
+		lh := longhands(d.name, val);
+		bad := lh == nil;
+		for(l := lh; l != nil; l = tl l) {
+			(nm, v) := hd l;
+			if(!apply(st, nm, v, parent, ctx))
+				bad = 1;
+		}
+		if(bad)
+			for(l = longhands(d.name, nil); l != nil; l = tl l)
+				wide(st, (hd l).t0, "unset", parent, ctx);
+		return;
 	}
 	for(l := longhands(d.name, val); l != nil; l = tl l) {
 		(nm, v) := hd l;
@@ -4438,6 +4506,7 @@ applydecl(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx)
 # One longhand of a shorthand declaration.
 applyonly(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx, only: string)
 {
+	curdecl = d;
 	aliasrtl = st.dirrtl;
 	val := d.val;
 	if(hasvar(val)) {
@@ -4475,7 +4544,36 @@ wide(st: ref St, nm, k: string, parent: ref St, ctx: ref Ctx)
 			src = parent;
 		else
 			src = initial;
-	"unset" or "revert-layer" =>
+	"revert-layer" =>
+		# the value of the cascade's layers below this declaration's
+		# (Cascade 5 ง7.3.2), else as unset
+		# (a declaration may be shared by several rules: within a
+		# revert the tier is the one reverted to, not looked up)
+		me := curdecl;
+		tier := revtier;
+		if(tier < 0)
+			for(j := len curmds - 1; j >= 0; j--)
+				if(curmds[j].decl == me) {
+					tier = curmds[j].tier;
+					break;
+				}
+		if(tier >= 0)
+			for(i := len curmds - 1; i >= 0; i--) {
+				md := curmds[i];
+				if(md.tier < tier && md.decl.name != "all" && setslonghand(md.decl, nm)) {
+					old := revtier;
+					revtier = md.tier;
+					applyonly(st, md.decl, parent, ctx, nm);
+					revtier = old;
+					curdecl = me;
+					return;
+				}
+			}
+		if(isinherited(nm))
+			src = parent;
+		else
+			src = initial;
+	"unset" =>
 		if(isinherited(nm))
 			src = parent;
 		else
@@ -4486,8 +4584,11 @@ wide(st: ref St, nm, k: string, parent: ref St, ctx: ref Ctx)
 	copyprop(st, src, nm);
 }
 
-# the declarations of the element being cascaded, for revert
+# the declarations of the element being cascaded, for revert, and the
+# one being applied, for revert-layer
 curmds: array of ref Md;
+curdecl: ref Decl;
+revtier := -1;
 
 # does the declaration set the longhand nm?
 setslonghand(d: ref Decl, nm: string): int

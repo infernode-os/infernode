@@ -971,7 +971,23 @@ declaration(v: array of ref Tok): ref Decl
 			val = trim(val[0:k]);
 		}
 	}
+	# a '!' left at the top level of a custom property or of a value
+	# with var() in it makes it invalid at parse time (Syntax 3's
+	# <declaration-value>; variable-reference-30); others fail to
+	# parse for their property
+	if(custom || hasvarfn(val))
+		for(k := 0; k < len val; k++)
+			if(val[k].kind == Kdelim && val[k].s == "!")
+				return nil;
 	return sharedecl(ref Decl(nm, own(val), imp));
+}
+
+hasvarfn(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && v[i].s == "var" || v[i].kids != nil && hasvarfn(v[i].kids))
+			return 1;
+	return 0;
 }
 
 # A var() whose arguments are malformed makes the declaration invalid

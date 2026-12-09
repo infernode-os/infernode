@@ -3144,7 +3144,10 @@ isbfc(b: ref Box): int
 		return 1;
 	if(st.float != Style->Fnone || st.position == Style->Pabsolute || st.position == Style->Pfixed)
 		return 1;
-	if(st.overflowx != Style->Ovisible || st.overflowy != Style->Ovisible)
+	# (overflow: clip is not a formatting context of its own, Overflow 3
+	# §3.1; line-clamp-with-floats-005's reference)
+	if(st.overflowx != Style->Ovisible && st.overflowx != Style->Oclip ||
+	   st.overflowy != Style->Ovisible && st.overflowy != Style->Oclip)
 		return 1;
 	# layout or paint containment makes an independent formatting
 	# context (Contain 2 §3.2, 3.4), and a query container has layout
@@ -3890,7 +3893,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		if(m > 0 && m < ncl)
 			ncl = m;
 	}
-	if(ncl > 0 && len b.lines == 0 && clampcount(b) > ncl) {
+	if(ncl > 0 && len b.lines == 0 && (clampcount(b) > ncl || clampcount(b) == ncl && hasafter(b))) {
 		# line-clamp over the lines of the blocks within it, in order
 		(nil, cy, cm) := clampkids(b, ncl);
 		if(cy >= 0)
@@ -13997,7 +14000,7 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 		(balancecuts, balancegroup, balancecount) = (ocuts, ogroup, ocount);
 		return h;
 	}
-	if(b.st.textwrap != 1 || cw <= 0 || inclamp(b)) {
+	if(b.st.textwrap != 1 || cw <= 0 || inclamp(b) && nestclamp(b, oy).t0 <= 0) {
 		inlinestart = s0;
 		return layinline1(l, b, cw, ch, fc, ox, oy);
 	}
@@ -14059,11 +14062,21 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 		balancing = 0;
 		return h0;
 	}
-	if((k := nestkept(b, oy)) > 0 && k < len b.lines) {
-		# in a line-clamp: auto container's blocks, of which the clamp
-		# keeps k lines: those balanced as they fall, the rest clamped
-		# away (line-clamp-balance-006)
-		sig := keptsigk(b, k);
+	(k, more) := nestclamp(b, oy);
+	if(k > 0 && k <= len b.lines && (k < len b.lines || more)) {
+		# in the blocks of a line-clamp container that keeps k of
+		# b's lines: those are balanced, the ellipsis counted in the
+		# last, and the rest clamped away (line-clamp-balance-002,
+		# -006; text-wrap-balance-line-clamp-010)
+		(nfb, nfk, nfm) := (nestforcebox, nestforcek, nestforcemore);
+		(nestforcebox, nestforcek, nestforcemore) = (b, k, more);
+		clampbal = 1;
+		(fc.left, fc.right) = (fleft, fright);
+		l.pending = pending;
+		inlinestart = s0;
+		clampcut = 0;
+		layinline1(l, b, cw, ch, fc, ox, oy);
+		sig := keptsig(b);
 		lo := 0;
 		hi := cw;
 		cuts := array[Maxgroups] of {* => 0};
@@ -14076,12 +14089,15 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 			(fc.left, fc.right) = (fleft, fright);
 			l.pending = pending;
 			inlinestart = s0;
+			clampcut = 0;
 			layinline1(l, b, cw, ch, fc, ox, oy);
-			if(len b.lines >= k && keptsigk(b, k) == sig)
+			if(clampcut && keptsig(b) == sig)
 				lo = mid;
 			else
 				hi = mid;
 		}
+		(nestforcebox, nestforcek, nestforcemore) = (nfb, nfk, nfm);
+		clampbal = 0;
 		for(g := 0; g < len cuts; g++)
 			cuts[g] = lo;
 		balancecuts = cuts;
@@ -14089,7 +14105,9 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 		(fc.left, fc.right) = (fleft, fright);
 		l.pending = pending;
 		inlinestart = s0;
+		clampcut = 0;
 		h0 = layinline1(l, b, cw, ch, fc, ox, oy);
+		clampcut = 0;
 		balancing = 0;
 		balancecuts = nil;
 		return h0;
@@ -14138,34 +14156,85 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 autonest: ref Box;
 autonestavail := -1;
 
-# how many of b's lines a line-clamp: auto container b is in keeps, b at
-# oy from its top; 0 where none clamps them
-nestkept(b: ref Box, oy: int): int
+# how many of b's lines the line-clamp container whose blocks b is
+# among keeps, b at oy from its top, and whether content follows them
+# (an ellipsis after the last); 0 where none clamps them
+nestclamp(b: ref Box, oy: int): (int, int)
 {
-	if(autonest == nil || autonestavail < 0 || isbfc(b))
-		return 0;	# (a formatting context of its own is clamped whole, line-clamp-balance-010)
-	for(p := b.parent; p != autonest; p = p.parent) {
-		if(p == nil || p.kind != Kinline && isbfc(p))
-			return 0;
+	if(isbfc(b))
+		return (0, 0);	# (a formatting context of its own is clamped whole, line-clamp-balance-010)
+	c: ref Box;
+	for(p := b.parent; p != nil; p = p.parent) {
+		if(p.kind == Kinline)
+			continue;
+		if(clampof(p) != 0) {
+			c = p;
+			break;
+		}
+		if(isbfc(p))
+			return (0, 0);
 	}
-	lim := autonest.bt + autonest.pt + autonestavail - oy - b.bt - b.pt;
+	if(c == nil)
+		return (0, 0);
+	if(clampof(c) > 0) {
+		(n, nil) := linesbefore(c, b);
+		return (clampof(c) - n, contentafter(c, b));
+	}
+	if(c != autonest || autonestavail < 0)
+		return (0, 0);
+	lim := c.bt + c.pt + autonestavail - oy - b.bt - b.pt;
 	n := 0;
 	while(n < len b.lines && b.lines[n].y + b.lines[n].h <= lim)
 		n++;
-	return n;
+	return (n, 0);
 }
 
-# keptsig of b's first k lines
-keptsigk(b: ref Box, k: int): int
+# the lines of c's formatting context before b, and whether b is in it
+linesbefore(c, b: ref Box): (int, int)
 {
-	if(k > len b.lines)
-		return -1;
-	a := b.lines;
-	b.lines = a[0:k];
-	n := keptsig(b);
-	b.lines = a;
-	return n;
+	n := 0;
+	for(i := 0; i < len c.kids; i++) {
+		k := c.kids[i];
+		if(k == b)
+			return (n, 1);
+		if(isabs(k) || k.st.float != Style->Fnone)
+			continue;
+		if(within(b, k)) {
+			(m, nil) := linesbefore(k, b);
+			return (n + m, 1);
+		}
+		if(clampable(k))
+			n += clampcount(k);
+		else if(!k.inl && clampwhole(k))
+			n++;
+	}
+	return (n, 0);
 }
+
+# something in flow with content follows b in c
+contentafter(c, b: ref Box): int
+{
+	for(q := b; q != nil && q != c; q = q.parent) {
+		p := q.parent;
+		if(p == nil)
+			break;
+		after := 0;
+		for(i := 0; i < len p.kids; i++) {
+			k := p.kids[i];
+			if(k == q) {
+				after = 1;
+				continue;
+			}
+			if(after && !isabs(k) && k.st.float == Style->Fnone && (k.kids != nil || k.kind == Ktext || k.kind == Kreplaced))
+				return 1;
+		}
+	}
+	return 0;
+}
+
+nestforcebox: ref Box;	# a block clamped by its container while it is balanced
+nestforcek := 0;	# at so many lines
+nestforcemore := 0;	# with an ellipsis after the last even if it is its last
 
 clampforce := 0;	# the lines line-clamp: auto keeps while they are balanced
 clampbal := 0;	# balancing a clamped block's lines: the ellipsis too goes within the cut
@@ -14687,7 +14756,9 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	inlineend = f.frac;
 	if(len a > 0) {
 		n := clampof(b);
-		if(n < 0 && clampforce > 0)
+		if(b == nestforcebox)
+			n = nestforcek;
+		else if(n < 0 && clampforce > 0)
 			n = clampforce;
 		else if(n < 0)
 			n = autoclamp(b, a);
@@ -14701,7 +14772,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			b.lines = nil;	# not a line fits (line-clamp-auto-011)
 			return 0;
 		}
-		clamped := n > 0 && len a > n;
+		clamped := n > 0 && (len a > n || b == nestforcebox && nestforcemore);
 		# text-overflow on the lines line-clamp does not end
 		# (line-clamp-with-text-overflow-string-003)
 		eb := ellipsisbox(b);
@@ -15147,6 +15218,28 @@ clampkids(b: ref Box, n: int): (int, int, int)
 		}
 	}
 	return (n, -1, 0);
+}
+
+# something in flow that is not an empty block follows the last line
+# of b's formatting context: line-clamp's count reached at that line
+# clamps there (line-clamp-036)
+hasafter(b: ref Box): int
+{
+	for(i := len b.kids - 1; i >= 0; i--) {
+		k := b.kids[i];
+		if(isabs(k) || k.st.float != Style->Fnone)
+			continue;
+		if(k.inl || !clampable(k))
+			return 1;
+		if(clampcount(k) > 0) {
+			if(len k.lines > 0)
+				return 0;
+			return hasafter(k);
+		}
+		if(k.h > 0)
+			return 1;
+	}
+	return 0;
 }
 
 # the next in flow after b's ith child is an empty block
@@ -16217,7 +16310,12 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			passed = f :: passed;
 			continue;
 		}
-		if(f.kind == Ftext && f.text == " " && collapsible(f.box.st) && hanging == nil) {
+		if(f.kind == Ftext && (f.text == " " || f.text == "\u1680") && collapsible(f.box.st) && hanging == nil) {
+			# (an ogham space mark, where white space collapses, is
+			# removed as a space is: it is the one that shows,
+			# trailing-ogham-001 to -003)
+			if(f.text != " ")
+				f.text = " ";
 			dw := fragw(f);
 			ln.x -= dw;
 			if(!f.box.st.dirrtl)

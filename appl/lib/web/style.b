@@ -2909,6 +2909,15 @@ setmetrics(f: ref fn(family: list of string, weight, italic: int, size: real): (
 	fontmetrics = f;
 }
 
+# line-height: normal in px for a font, from whoever lays the text out
+# (its lh unit is the line the text is set in: line-clamp-intrinsic-size-003)
+fontnormal: ref fn(family: list of string, weight, italic: int, size: real): real;
+
+setnormal(f: ref fn(family: list of string, weight, italic: int, size: real): real)
+{
+	fontnormal = f;
+}
+
 # a matched declaration with its cascade key
 Md: adt {
 	tier:	int;
@@ -7600,6 +7609,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 		if(!cset && !eset)
 			return 0;
+		if(!cset)
+			n = -1;	# an ellipsis alone: as many lines as fit (line-clamp-balance-009)
 		(st.clamp, st.bellipsis) = (n, be);
 		st.wbox = st.wbox & ~WBclampht | WBclamp;
 		if(ht && n > 0)
@@ -9445,6 +9456,11 @@ lineheightpx(st: ref St): real
 		return st.lineheight.px * st.fontsize;
 	Lpx =>
 		return st.lineheight.px;
+	}
+	if(fontnormal != nil && st.fontsize > 0.0) {
+		n := fontnormal(st.family, st.weight, st.fontstyle != FSnormal, st.fontsize);
+		if(n > 0.0)
+			return n;
 	}
 	return st.fontsize * 1.2;
 }

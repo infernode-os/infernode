@@ -153,6 +153,7 @@ init(d: ref Display): string
 	if((err := style->init()) != nil)
 		return err;
 	style->setmetrics(fontmetrics);
+	style->setnormal(fontnormal);
 	if((err = layout->init(d)) != nil)
 		return err;
 	if(imageremap != nil)
@@ -1509,6 +1510,16 @@ fontmetrics(family: list of string, weight, italic: int, size: real): (real, rea
 	if(f == nil)
 		return (size/2.0, size/2.0);
 	return (f.xheight(), f.width("0"));
+}
+
+fontnormal(family: list of string, weight, italic: int, size: real): real
+{
+	if(fontsm == nil)
+		fontsm = layout->fontmod();
+	f := fontsm->face(family, weight, italic, size);
+	if(f == nil)
+		return 0.0;
+	return f.normal;
 }
 
 # ---- @font-face ----

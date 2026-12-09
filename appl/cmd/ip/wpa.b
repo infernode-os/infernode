@@ -258,6 +258,19 @@ init(nil: ref Draw->Context, args: list of string)
 		#
 		if(rsne == nil)
 			rsne = wpakey->rsnie();
+		#
+		# The driver's auth joins the essid it already holds
+		# (ether4330: "if(ctl->essid[0]) wljoin(...)"). Holding
+		# another network's -- the one the boot joined, or failed
+		# to: a card naming a network out of range -- that join is
+		# to the wrong network, and fails "network not found" before
+		# the name below is ever written, so no other network could
+		# be joined until a reboot (Settings' Join, wifi(1) from a
+		# console, on a Pi 5). "essid default" forgets it and joins
+		# nothing; the essid write below then makes the one join.
+		#
+		if(ifstats("essid:") != essid)
+			sys->fprint(cfd, "essid default");
 		if(sys->fprint(cfd, "auth %s", wpakey->hex(rsne)) < 0)
 			fatal(sys->sprint("auth: %r"));
 		#

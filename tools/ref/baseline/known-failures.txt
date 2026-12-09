@@ -19,3 +19,6 @@ FAIL css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-*	as text-
 FAIL css/css-flexbox/flexbox-writing-mode-*	vertical writing modes (vertical-rl, vertical-lr, sideways-*) are not implemented anywhere in layout: a whole second axis, left until it is decided to build one; about 90 failures across the suites need it
 FAIL css/css-overflow/line-clamp/line-clamp-with-floats-005.html	its reference has a float before the clamp point make the container taller and go unclipped, against -015 (a float before the clamp point does not) and -006's own assertion (clipped at the content edge): left as the other tests have it
 FAIL css/css-overflow/line-clamp/line-clamp-with-floats-006.html	as line-clamp-with-floats-005
+FAIL css/CSS2/generated-content/content-counter-006.xht	CSS 2 §12.4.1 puts a sibling's counter-reset in scope for its following siblings; css-lists counter-001 (which passes) and Chromium keep it to the element and its descendants (Lists 3): left to Lists 3
+FAIL css/CSS2/generated-content/content-counter-007.xht	as content-counter-006
+FAIL css/CSS2/generated-content/content-counter-008.xht	as content-counter-006

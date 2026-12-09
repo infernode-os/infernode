@@ -1226,6 +1226,8 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				nm := lower(pt.s);
 				case nm {
 				"before" or "after" or "first-line" or "first-letter" =>
+					if(pseudo != nil)
+						return (nil, i, nil);	# a:before:after is no selector (before-after-001)
 					pseudo = nm;	# legacy single-colon pseudo-elements
 					continue;
 				}

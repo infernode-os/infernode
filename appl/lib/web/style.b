@@ -7162,6 +7162,35 @@ nolength(v: array of ref Tok): int
 	return 1;
 }
 
+# counter(name [, style]) and counters(name, string [, style]), the
+# style a name or symbols() (Lists 3 §4.5): another form drops the
+# declaration (content-counter-016)
+ctrfnok(t: ref Tok): int
+{
+	nm := lower(t.s);
+	if(nm != "counter" && nm != "counters")
+		return 1;
+	a := array[len t.kids] of ref Tok;
+	n := 0;
+	for(i := 0; i < len t.kids; i++)
+		if(t.kids[i].kind != Kws)
+			a[n++] = t.kids[i];
+	want := 1;	# where the style may be
+	if(nm == "counters")
+		want = 2;
+	if(n < 2*want - 1 || a[0].kind != Kident)
+		return 0;
+	if(nm == "counters" && (a[1].kind != Kcomma || a[2].kind != Kstring))
+		return 0;
+	i = 2*want - 1;
+	if(i == n)
+		return 1;
+	if(i + 2 != n || a[i].kind != Kcomma)
+		return 0;
+	sty := a[i+1];
+	return sty.kind == Kident || sty.kind == Kfunction && lower(sty.s) == "symbols";
+}
+
 # ---- applying a longhand ----
 
 apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx): int
@@ -8717,8 +8746,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		x := trim(v);
 		if(id == "normal" || id == "none")
 			st.content = nil;
-		else
+		else {
+			for(k := 0; k < len x; k++)
+				if(x[k].kind == Kfunction && !ctrfnok(x[k]))
+					return 0;
 			st.content = x;
+		}
 	"quotes" =>
 		if(id == "none")
 			st.quotes = array[0] of string;

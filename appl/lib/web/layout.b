@@ -1714,6 +1714,21 @@ contentof(b: ref B, n: int, st: ref St, v: array of ref Css->Tok): string
 		Css->Kstring =>
 			s += t.s;
 		Css->Kfunction =>
+			# (the arguments without the white space between them:
+			# counter( chapter ), counters-006)
+			nk := 0;
+			for(ka := 0; ka < len t.kids; ka++)
+				if(t.kids[ka].kind != Css->Kws)
+					nk++;
+			if(nk != len t.kids) {
+				t = ref *t;
+				kids := array[nk] of ref Css->Tok;
+				nk = 0;
+				for(ka = 0; ka < len t.kids; ka++)
+					if(t.kids[ka].kind != Css->Kws)
+						kids[nk++] = t.kids[ka];
+				t.kids = kids;
+			}
 			case t.s {
 			"attr" =>
 				if(len t.kids > 0 && t.kids[0].kind == Css->Kident) {
@@ -3581,6 +3596,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	}
 	clampblocks = 0;
 	h := sh;
+	if(b.kind == Kcell && h >= 0 && contenth + vextra(b) > h)
+		h = contenth + vextra(b);	# a cell's height is its least (CSS 2 ยง17.5.3; content-081)
 	if(h < 0) {
 		h = contenth + vextra(b);
 		if((c := containh(b)) >= 0) {
@@ -5479,7 +5496,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		sizerows = nil;
 		kp := pcth;
 		if(ra >= 0)
-			pcth = ra;	# the rows it spans, where definite (ง11.1 step 1; aspect-ratio-005)
+			pcth = ra;	# the rows it spans, where definite (ยง11.1 step 1; aspect-ratio-005)
 		k.w = gridw(k, aw, b);
 		pcth = kp;
 		layblock(l, k, aw, -1, nil, 0, 0);
@@ -5512,7 +5529,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	if(b.subcw == nil) {
 		# the items' min-content contributions with the rows sized:
 		# where one changes, the columns are sized again, once, and
-		# the rows after them (Grid 2 ง11.1 step 3;
+		# the rows after them (Grid 2 ยง11.1 step 3;
 		# grid-item-inline-contribution-002)
 		rp := trackpos(rows, rowgap, -1, Style->ALstart);
 		sec: list of (ref Box, int, int);
@@ -7583,7 +7600,7 @@ contentlo(t: array of ref Track, a0, a1: int): int
 
 # the rows while the columns are sized: an item's percentage heights
 # resolve against the rows it spans where each has a definite maximum
-# (Grid 2 ง11.1 step 1; aspect-ratio-001, grid-item-inline-contribution-001)
+# (Grid 2 ยง11.1 step 1; aspect-ratio-001, grid-item-inline-contribution-001)
 sizerows: array of ref Track;
 sizerowsh := -1;
 sizerowsgap := 0;
@@ -7637,7 +7654,7 @@ spanlimits(t: array of ref Track, a0, a1, gap, c, maxc: int, incl: array of real
 	}
 }
 
-# the second sizing of the columns (Grid 2 ง11.1 step 3): each item's
+# the second sizing of the columns (Grid 2 ยง11.1 step 3): each item's
 # area height once the rows are sized, and its own height where it is
 # stretched to it, which its percentages then resolve against
 seconds: list of (ref Box, int, int);
@@ -7890,7 +7907,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				# a spanning item raises the growth limits of the
 				# intrinsic maximums it spans: by its min-content
 				# contribution all of them, by its max-content the
-				# auto and max-content ones (ง12.5.1 steps 3.3, 3.5;
+				# auto and max-content ones (ยง12.5.1 steps 3.3, 3.5;
 				# grid-intrinsic-maximums)
 				spans = (a0, a1, mn, mx) :: spans;
 			}
@@ -8915,10 +8932,13 @@ tableintrinsic(b: ref Box): (int, int)
 		smx += mx[i];
 	}
 	for(cl := t.captions; cl != nil; cl = tl cl) {
+		edges(hd cl, 0);	# (its borders and padding, set before it is laid out)
 		(cmn, nil) := contribution(hd cl);
 		if(cmn > smn)
 			smn = cmn;
 	}
+	if(smx < smn)
+		smx = smn;	# (margin-right-applies-to-015)
 	# its max-content unrounded: each column's cell's text unrounded
 	# (laytable1's cfrac), so that what holds it measures it as laid out
 	cf := array[t.ncols] of {* => 0.0};
@@ -8982,6 +9002,19 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	for(i := 0; i < n; i++) {
 		summn += mn[i];
 		summx += mx[i];
+	}
+	# never narrower than a caption's minimum (ยง17.4; padding-right-applies-to-015)
+	# (one given a width of its own overflows the table instead,
+	# as Chromium has it: floats-wrap-bfc-006)
+	for(cpl := t.captions; cpl != nil; cpl = tl cpl) {
+		if((hd cpl).st.width.kind != Style->Lauto)
+			continue;
+		edges(hd cpl, 0);
+		(cmn, nil) := contribution(hd cpl);
+		if(cmn > summn)
+			summn = cmn;
+		if(summx < summn)
+			summx = summn;
 	}
 	autow := st.width.kind == Style->Lauto;
 	if(autow && b.parent != nil && (b.parent.kind == Kflex || b.parent.kind == Kgrid && !islanes(b.parent))) {
@@ -20605,7 +20638,7 @@ drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref
 	# spaced out: a typographic character unit (a base and its
 	# combining marks, shaped together) at a time, the last one
 	# leftmost if rtl, kerned against the next as tw measures it
-	# (Text 3 ง8.2; letter-spacing-combining-mark-001)
+	# (Text 3 ยง8.2; letter-spacing-combining-mark-001)
 	x := real p.x + dx;
 	cl := clusters(s);
 	n := len cl;

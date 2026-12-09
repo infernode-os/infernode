@@ -5432,6 +5432,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		k := items[i].box;
 		k.subcw = nil;
 		k.subrh = nil;
+		edges(k, 0);	# its margins are part of what it contributes, negative ones too (grid-items-contribution-negative-margins); percentages of an area not yet sized are 0
 	}
 	colsizing := subgridded(items, 1, colgap);
 	(orows, orowsh, orowsgap) := (sizerows, sizerowsh, sizerowsgap);
@@ -6816,6 +6817,16 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		Style->ALnormal or Style->ALstretch =>
 			if(fillrev)
 				off = free;
+		}
+	} else if(free < 0 && fillrev && savail >= 0 && !isscroller(b)) {
+		# filled from the end, what overflows does so at the start
+		# (row-fill-reverse-definite-size-002); a scroll container shows them from its end as they are (grid-lanes-overflow-reverse-001)
+		al := st.aligncontent;
+		if(!down)
+			al = st.justifycontent;
+		case flowal(al, fillrev) {
+		Style->ALnormal or Style->ALstretch =>
+			off = free;
 		}
 	}
 	# the last item in a lane has the room to the container's end

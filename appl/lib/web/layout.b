@@ -5461,7 +5461,14 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		g := items[i];
 		k := g.box;
 		aw := areaw(cols, cpos, g.c0, g.c1, colgap);
+		(sizerows, sizerowsh, sizerowsgap) = (rows, ch, rowgap);
+		ra := rowarea(g.r0, g.r1);
+		sizerows = nil;
+		kp := pcth;
+		if(ra >= 0)
+			pcth = ra;	# the rows it spans, where definite (ง11.1 step 1; aspect-ratio-005)
 		k.w = gridw(k, aw, b);
+		pcth = kp;
 		layblock(l, k, aw, -1, nil, 0, 0);
 	}
 	# items aligned by baselines in a row share one: each is moved down
@@ -5489,6 +5496,75 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	}
 	for(i = 0; i < len rowsizing; i++)
 		rowsizing[i].extra -= shim[i];
+	if(b.subcw == nil) {
+		# the items' min-content contributions with the rows sized:
+		# where one changes, the columns are sized again, once, and
+		# the rows after them (Grid 2 ง11.1 step 3;
+		# grid-item-inline-contribution-002)
+		rp := trackpos(rows, rowgap, -1, Style->ALstart);
+		sec: list of (ref Box, int, int);
+		changed := 0;
+		for(i = 0; i < len items; i++) {
+			g := items[i];
+			k := g.box;
+			if(g.empty || issubgrid(k, 0) || issubgrid(k, 1) || !intrinsiccol(cols, g.c0, g.c1) || g.r0 < 0 || g.r1 > len rows)
+				continue;
+			ah := trackend(rows, rp, g.r1 - 1, rowgap) - rp[g.r0];
+			(h, v) := secondh(b, k, ah);
+			(sizerows, sizerowsh, sizerowsgap) = (rows, ch, rowgap);
+			ra := rowarea(g.r0, g.r1);
+			sizerows = nil;
+			kp := pcth;
+			pcth = ra;
+			(omn, nil) := contribution(k);
+			pcth = h;
+			if(v >= 0) {
+				pcthbox = k;
+				pcthval = v;
+			}
+			(nmn, nil) := contribution(k);
+			pcthbox = nil;
+			pcth = kp;
+			if(nmn != omn)
+				changed = 1;
+			sec = (k, h, v) :: sec;
+		}
+		if(changed) {
+			oseconds := seconds;
+			seconds = sec;
+			(sizerows, sizerowsh, sizerowsgap) = (rows, ch, rowgap);
+			sizetracks(cols, colsizing, 1, cw, colgap, b);
+			sizerows = nil;
+			seconds = oseconds;
+			cpos = trackpos(cols, colgap, cw, st.justifycontent);
+			for(i = 0; i < len items; i++) {
+				g := items[i];
+				k := g.box;
+				if(issubgrid(k, 1))
+					continue;
+				aw := areaw(cols, cpos, g.c0, g.c1, colgap);
+				sec2 := seconds;
+				seconds = sec;
+				(h, nil) := secondfor(k);
+				seconds = sec2;
+				kp := pcth;
+				if(h >= 0)
+					pcth = h;
+				k.w = gridw(k, aw, b);
+				pcth = kp;
+				layblock(l, k, aw, -1, nil, 0, 0);
+			}
+			for(i = 0; i < len rowsizing; i++)
+				rowsizing[i].extra += shim[i];
+			sizetracks(rows, rowsizing, 0, ch, rowgap, b);
+			for(i = 0; i < len rowsizing; i++)
+				rowsizing[i].extra -= shim[i];
+			gh = 0;
+			for(i = 0; i < len rows; i++)
+				gh += ir(rows[i].base);
+			gh += rowgap * ngaps(rows);
+		}
+	}
 	if(ch < 0 && b.subrh == nil && st.rowgap.kind != Style->Lnormal && res(st.rowgap, 0) != res(st.rowgap, 1000)) {
 		# a percentage row gap in a height its content decides: none
 		# while that is found, then resolved against it, the height
@@ -7489,6 +7565,60 @@ sizerows: array of ref Track;
 sizerowsh := -1;
 sizerowsgap := 0;
 
+# a replaced grid item stretched to its row area (align-self: stretch
+# written out; normal is start for one with a ratio) has its height
+# from the area while the columns are measured, and its width from that
+# through its ratio (aspect-ratio-004)
+stretchbox: ref Box;
+stretchbh := -1;
+
+gridstretchy(b, k: ref Box): int
+{
+	al := k.st.alignself;
+	if(al == Style->ALauto)
+		al = b.st.alignitems;
+	return k.kind == Kreplaced && al == Style->ALstretch && k.st.height.kind == Style->Lauto &&
+		k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto;
+}
+
+# the second sizing of the columns (Grid 2 ง11.1 step 3): each item's
+# area height once the rows are sized, and its own height where it is
+# stretched to it, which its percentages then resolve against
+seconds: list of (ref Box, int, int);
+
+secondfor(k: ref Box): (int, int)
+{
+	for(l := seconds; l != nil; l = tl l) {
+		(b, h, v) := hd l;
+		if(b == k)
+			return (h, v);
+	}
+	return (-1, -1);
+}
+
+# an item's area height and its stretched content height (-1 if not stretched)
+secondh(b, k: ref Box, ah: int): (int, int)
+{
+	if(k.kind != Kreplaced && k.st.height.kind == Style->Lauto && selfalign(k, b) == Style->ALstretch &&
+	   k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto && k.st.aspect <= 0.0) {
+		v := ah - k.mt - k.mb - vextra(k);
+		if(v < 0)
+			v = 0;
+		return (ah, v);
+	}
+	return (ah, -1);
+}
+
+# do the columns change with the rows sized?  Only an item in an
+# intrinsically sized column, measured as the columns were and again
+intrinsiccol(t: array of ref Track, c0, c1: int): int
+{
+	for(j := c0; j < c1 && j < len t; j++)
+		if(t[j].lo.kind != Tfixed || t[j].hi.kind != Tfixed && t[j].hi.kind != Tfr)
+			return 1;
+	return 0;
+}
+
 rowarea(r0, r1: int): int
 {
 	if(sizerows == nil || r0 < 0 || r1 > len sizerows || r1 <= r0)
@@ -7596,10 +7726,26 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				mn = mx = 0;
 			else if(cols) {
 				opcth := pcth;
-				if((ra := rowarea(g.r0, g.r1)) >= 0)
+				(osb, osh) := (stretchbox, stretchbh);
+				opb := pcthbox;
+				opv := pcthval;
+				(sh, sv) := secondfor(k);
+				if(sh >= 0) {
+					pcth = sh;
+					if(sv >= 0) {
+						pcthbox = k;
+						pcthval = sv;
+					}
+				} else if((ra := rowarea(g.r0, g.r1)) >= 0) {
 					pcth = ra;
+					if(gridstretchy(b, k))
+						(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
+				}
 				(mn, mx) = contribution(k);
 				pcth = opcth;
+				pcthbox = opb;
+				pcthval = opv;
+				(stretchbox, stretchbh) = (osb, osh);
 				if(k.st.minwidth.kind == Style->Lauto && isscroller(k) && !contentlo(t, a0, a1))
 					mn = mgs(k) + hextra(k);	# auto minimums: a scroll container's is zero, whatever else it spans (ยง6.6; MDN's homepage mandala held the hero's column to its 560px; JSTOR's hero, spanning its margins, its 35000px slides)
 				else if((k.st.minwidth.kind == Style->Lpx || k.st.minwidth.kind == Style->Lcalc) &&
@@ -10081,6 +10227,8 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		if(st.borderbox)
 			h -= vextra(b);
 	}
+	else if(b == stretchbox && stretchbh >= 0)
+		h = stretchbh - vextra(b);
 	# a specified dimension is used as its min and max constrain it,
 	# and the other follows the ratio from that (CSS 2.2 ยง10.4)
 	if(h >= 0) {
@@ -10736,7 +10884,7 @@ replacedheight(b: ref Box, cbw, cbh: int): int
 intrinsic(b: ref Box): (int, int)
 {
 	ex := hextra(b) + mgs(b) + (pcth + 1) * 131072;	# the height its percentages see is part of the answer
-	if(b.igen == laygen && b.iex == ex)
+	if(b.igen == laygen && b.iex == ex && b != pcthbox)
 		return (b.imn, b.imx);
 	(mn, mx) := intrinsic1(b);
 	# a keyword width is that size, whatever is inside
@@ -10759,6 +10907,8 @@ intrinsic(b: ref Box): (int, int)
 			mn = mx = a;
 		}
 	}
+	if(b == pcthbox)
+		return (mn, mx);	# its height imposed: not what the cache holds
 	b.imn = mn;
 	b.imx = mx;
 	b.iex = ex;
@@ -11006,9 +11156,14 @@ intrinsic1(b: ref Box): (int, int)
 				edges(k, 0);
 				kp := pcth;
 				if((ra := kidrowarea(b, k, -1)) >= 0)
-					pcth = ra;
+					{
+				pcth = ra;
+				if(gridstretchy(b, k))
+					(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
+			}
 				(kmn, kmx) := contribution(k);
 				pcth = kp;
+			stretchbox = nil;
 				(a0, a1) := gridspan(k.st.colstart, k.st.colend, names, len cols, nil, 1);
 				span := spanof(a0, a1, k.st.colstart, k.st.colend);
 				if(span > len cols)
@@ -11197,10 +11352,15 @@ intrinsic1(b: ref Box): (int, int)
 			edges(k, 0);
 			kp := pcth;
 			if(b.kind == Kgrid && (ra := kidrowarea(b, k, nrow)) >= 0)
+				{
 				pcth = ra;
+				if(gridstretchy(b, k))
+					(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
+			}
 			nrow++;
 			(kmn, kmx) := contribution(k);
 			pcth = kp;
+			stretchbox = nil;
 			if(kmn > mn)
 				mn = kmn;
 			if(kmx > mx)

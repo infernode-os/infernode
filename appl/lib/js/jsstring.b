@@ -107,7 +107,15 @@ string_fromcodepoint(nil: V, a, n: int, nil: V, nil: int): V
 		x := tonumber(vs[a+i]);
 		if(x != trunc(x) || x < 0.0 || x > 1114111.0 || isnan(x))
 			throwerr(RangeError, "invalid code point " + numstr(x));
-		s = jslexputcp(s, int x);
+		{
+			pc := int x;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				s[len s] = 16rD800 + (pc >> 10);
+				s[len s] = 16rDC00 + (pc & 16r3FF);
+			} else
+				s[len s] = pc;
+		}
 	}
 	return strv(s);
 }

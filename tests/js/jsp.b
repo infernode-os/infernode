@@ -64,7 +64,14 @@ report(name, src: string, ismod, strict, lexonly: int)
 		n := 0;
 		re := 1;
 		for(;;) {
+			at := l.pos;
 			t := l.next(re);
+			if(l.err != nil) {
+				# the guess was wrong: the other reading
+				l.err = nil;
+				l.pos = at;
+				t = l.next(!re);
+			}
 			# a regular expression may follow punctuation but ) ] }, and a keyword
 			re = t.kind == Jslex->Tpunct && t.s != ")" && t.s != "]" && t.s != "}" ||
 				t.kind == Jslex->Tident && jslex->reserved(t.s);

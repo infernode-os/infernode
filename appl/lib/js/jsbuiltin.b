@@ -1738,20 +1738,17 @@ uridecode(s: string, reserved: string): string
 		}
 		if(cp < min || cp > 16r10FFFF || cp >= 16rD800 && cp <= 16rDFFF)
 			throwerr(URIError, "URI malformed");
-		r = jslexputcp(r, cp);
+		{
+			pc := cp;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				r[len r] = 16rD800 + (pc >> 10);
+				r[len r] = 16rDC00 + (pc & 16r3FF);
+			} else
+				r[len r] = pc;
+		}
 	}
 	return r;
-}
-
-jslexputcp(s: string, c: int): string
-{
-	if(c > 16rFFFF) {
-		c -= 16r10000;
-		s[len s] = 16rD800 + (c >> 10);
-		s[len s] = 16rDC00 + (c & 16r3FF);
-	} else
-		s[len s] = c;
-	return s;
 }
 
 hexv(c: int): int

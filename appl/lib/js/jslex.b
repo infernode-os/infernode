@@ -478,7 +478,15 @@ identname(l: ref Lex): (string, int, int)
 			else
 				break;
 		}
-		name = putcp(name, c);
+		{
+			pc := c;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				name[len name] = 16rD800 + (pc >> 10);
+				name[len name] = 16rDC00 + (pc & 16r3FF);
+			} else
+				name[len name] = pc;
+		}
 		first = 0;
 	}
 	return (name, esc, 1);
@@ -514,17 +522,10 @@ cpat(s: string, i: int): (int, int)
 	return (c, 1);
 }
 
-# s with code point c appended, as UTF-16
-putcp(s: string, c: int): string
-{
-	if(c > 16rFFFF) {
-		c -= 16r10000;
-		s[len s] = 16rD800 + (c >> 10);
-		s[len s] = 16rDC00 + (c & 16r3FF);
-	} else
-		s[len s] = c;
-	return s;
-}
+# A code point is appended to a string, as UTF-16, where it is done and
+# not in a function: there the caller's string and the function's are
+# two references, so the append copies the string (a string literal of
+# 600,000 characters with an escape every few took a second to read).
 
 # UTF-8 to UTF-16; what is not well-formed becomes U+FFFD
 utf16(b: array of byte): string
@@ -584,7 +585,15 @@ utf16(b: array of byte): string
 			i = j;
 			continue;
 		}
-		s = putcp(s, c);
+		{
+			pc := c;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				s[len s] = 16rD800 + (pc >> 10);
+				s[len s] = 16rDC00 + (pc & 16r3FF);
+			} else
+				s[len s] = pc;
+		}
 		i = j;
 	}
 	return s;
@@ -919,7 +928,15 @@ str(l: ref Lex, q: int): ref Tok
 			if(leg)
 				legacy = 1;
 			if(e >= 0)
-				v = putcp(v, e);
+				{
+					pc := e;
+					if(pc > 16rFFFF) {
+						pc -= 16r10000;
+						v[len v] = 16rD800 + (pc >> 10);
+						v[len v] = 16rDC00 + (pc & 16r3FF);
+					} else
+						v[len v] = pc;
+				}
 			continue;
 		}
 		v[len v] = c;
@@ -956,7 +973,15 @@ templ(l: ref Lex, st: int): ref Tok
 				# what follows \ and its letter is read again as template text
 				l.pos = rs + 2;
 			} else if(e >= 0)
-				v = putcp(v, e);
+				{
+					pc := e;
+					if(pc > 16rFFFF) {
+						pc -= 16r10000;
+						v[len v] = 16rD800 + (pc >> 10);
+						v[len v] = 16rDC00 + (pc & 16r3FF);
+					} else
+						v[len v] = pc;
+				}
 			for(i := rs; i < l.pos && i < n; i++)
 				raw[len raw] = s[i];
 			continue;

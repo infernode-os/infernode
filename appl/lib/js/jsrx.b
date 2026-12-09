@@ -1120,7 +1120,15 @@ uniline(ln: string)
 			(nil, cps) := sys->tokenize(hd f, ".");
 			t := "";
 			for(; cps != nil; cps = tl cps)
-				t = putcp(t, hexval1(hd cps));
+				{
+					pc := hexval1(hd cps);
+					if(pc > 16rFFFF) {
+						pc -= 16r10000;
+						t[len t] = 16rD800 + (pc >> 10);
+						t[len t] = 16rDC00 + (pc & 16r3FF);
+					} else
+						t[len t] = pc;
+				}
 			a[k++] = t;
 		}
 		strprops = (name, a) :: strprops;
@@ -1271,12 +1279,28 @@ casemap(s: string, up: int): string
 				if((hd l).t0 == c) {
 					t := (hd l).t1;
 					for(k := 0; k < len t; k++)
-						r = putcp(r, t[k]);
+						{
+							pc := t[k];
+							if(pc > 16rFFFF) {
+								pc -= 16r10000;
+								r[len r] = 16rD800 + (pc >> 10);
+								r[len r] = 16rDC00 + (pc & 16r3FF);
+							} else
+								r[len r] = pc;
+						}
 					mapped = 1;
 					break;
 				}
 		if(!mapped)
-			r = putcp(r, c);
+			{
+				pc := c;
+				if(pc > 16rFFFF) {
+					pc -= 16r10000;
+					r[len r] = 16rD800 + (pc >> 10);
+					r[len r] = 16rDC00 + (pc & 16r3FF);
+				} else
+					r[len r] = pc;
+			}
 		i += w;
 	}
 	return r;

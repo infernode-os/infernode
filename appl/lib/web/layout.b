@@ -122,7 +122,7 @@ placeholder(b: ref B, n: int): int
 newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0,
+		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
 		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0);
 }
 
@@ -2389,27 +2389,55 @@ Fctx: adt {
 
 Margin: adt {
 	pos, neg:	int;	# largest positive, most negative
+	fpos, fneg:	real;	# the fractions they were rounded by (true = pos + fpos)
 };
 
 collapse(a, b: Margin): Margin
 {
-	if(b.pos > a.pos)
+	if(b.pos > a.pos || b.pos == a.pos && b.fpos > a.fpos) {
 		a.pos = b.pos;
-	if(b.neg < a.neg)
+		a.fpos = b.fpos;
+	}
+	if(b.neg < a.neg || b.neg == a.neg && b.fneg < a.fneg) {
 		a.neg = b.neg;
+		a.fneg = b.fneg;
+	}
 	return a;
 }
 
 mval(m: int): Margin
 {
-	if(m < 0)
-		return Margin(0, m);
-	return Margin(m, 0);
+	return mvalf(m, 0.0);
+}
+
+# a margin of m px rounded from m+f
+mvalf(m: int, f: real): Margin
+{
+	if(m < 0 || m == 0 && f < 0.0)
+		return Margin(0, m, 0.0, f);
+	return Margin(m, 0, f, 0.0);
 }
 
 msum(m: Margin): int
 {
 	return m.pos + m.neg;
+}
+
+# the fraction a collapsed set of margins was rounded by
+msumf(m: Margin): real
+{
+	return m.fpos + m.fneg;
+}
+
+# b's top and bottom margins, with their fractions
+mtop(b: ref Box, cbw: int): Margin
+{
+	return mvalf(b.mt, mfrac(b.st.mt, b.mt, cbw));
+}
+
+mbot(b: ref Box, cbw: int): Margin
+{
+	return mvalf(b.mb, mfrac(b.st.mb, b.mb, cbw));
 }
 
 laygen := 0;	# which lay() this is: stamps the intrinsic-width cache
@@ -3314,6 +3342,7 @@ layblock(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margi
 		quirktop = quirkbot = 0;
 		endfrac = m.ef;
 		b.h = m.h;
+		b.hf = m.ef - tf;
 		for(a := m.abs; a != nil; a = tl a) {
 			x := ref *hd a;
 			if(x.icb != nil || x.flexsp >= 1 && x.flexsp <= 3)
@@ -3330,6 +3359,7 @@ layblock(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margi
 				topfrac = 0.0;
 				endfrac = e.ef;
 				b.h = e.h;
+				b.hf = e.ef - tf;
 				return (e.r1, e.r2, e.r3);
 			}
 		}
@@ -3407,11 +3437,15 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	tf := topfrac;
 	topfrac = 0.0;
 	endfrac = tf;	# a box whose height is not its content's passes the fraction through
+	b.hf = 0.0;
 	case b.kind {
 	Kreplaced =>
 		h := specheight(b, cbh);
-		if(h < 0)
+		hf := 0.0;
+		if(h < 0) {
 			h = replacedheight(b, cbw, cbh) + vextra(b);
+			hf = replfrac;
+		}
 		if(kwsize(b.st.minheight) || kwsize(b.st.maxheight)) {
 			# a keyword min or max height: the height the used width
 			# gives through the ratio (replaced-min-height-min-content)
@@ -3428,15 +3462,20 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			}
 		}
 		b.h = clamph(b, h, cbh);
-		return (mval(b.mt), mval(b.mb), 0);
+		if(b.h == h)
+			b.hf = hf;	# an image scaled to its width: its height in fractions, as Chromium's
+		endfrac = tf + b.hf;
+		return (mtop(b, cbw), mbot(b, cbw), 0);
 	Kflex =>
 		layflex(l, b, cbw, cbh);
 		positioned(l, b);
-		return (mval(b.mt), mval(b.mb), 0);
+		endfrac = tf;	# (its items laid out since set it)
+		return (mtop(b, cbw), mbot(b, cbw), 0);
 	Kgrid =>
 		laygrid(l, b, cbw, cbh);
 		positioned(l, b);
-		return (mval(b.mt), mval(b.mb), 0);
+		endfrac = tf;	# (its items laid out since set it)
+		return (mtop(b, cbw), mbot(b, cbw), 0);
 	Ktable =>
 		laytable(l, b, cbw, cbh);
 		# a positioned row group or row holds what is absolutely
@@ -3448,7 +3487,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			positioned(l, g);
 		}
 		positioned(l, b);
-		return (mval(b.mt), mval(b.mb), 0);
+		endfrac = tf;	# (its items laid out since set it)
+		return (mtop(b, cbw), mbot(b, cbw), 0);
 	}
 	cw := b.w - hextra(b);
 	if(cw < 0)
@@ -3477,8 +3517,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		passbot = 0;	# a min-height stops the last child's margin collapsing through (§8.3.1)
 	if(passbot && istag(b, Dom->Tdetails) && !curdoc.hasattr(b.node, "open"))
 		passbot = 0;	# a closed details' content is a hidden box after its summary, contained (HTML §15.3.12): the summary's margin stays inside
-	top := mval(b.mt);
-	bot := mval(b.mb);
+	top := mtop(b, cbw);
+	bot := mbot(b, cbw);
 	contenth := 0;
 	empty := 0;
 	ef := tf;	# where the content's true bottom is below its rounded height
@@ -3502,7 +3542,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				empty = 1;
 		}
 	} else {
-		pending := Margin(0, 0);
+		pending := Margin(0, 0, 0.0, 0.0);
 		pendingclear := 0;	# the pending margins are an empty cleared box's: they end in this box (§8.3.1)
 		cury := 0;
 		cfrac := tf;	# how far below cury the content's true bottom so far is
@@ -3663,23 +3703,34 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			}
 			if(cleared)
 				cfrac = 0.0;	# at the clearance, a whole pixel
+			# the fraction the margins above it were rounded by moves
+			# its true top too: 18.72px margins about a 22px heading
+			# put the text after it at 85.44, not 86 (a whole pixel
+			# when the fractions pass a half)
+			mshift := 0;
 			topfrac = cfrac;
+			if(!adjoining && !cleared) {
+				t := cfrac + msumf(collapse(pending, mtop(k, cw)));
+				mshift = ir(t);
+				topfrac = t - real mshift;
+			}
+			if(dbgline) sys->fprint(sys->fildes(2), "KID node=%d adj=%d cl=%d cfrac=%g pend=%d/%g mt=%d/%g topfrac=%g\n", k.node, adjoining, cleared, cfrac, msum(pending), msumf(pending), k.mt, mfrac(k.st.mt, k.mt, cw), topfrac);
 			quirktop = qtop;
 			quirkbot = qbot;
 			(kt, kb, kempty) := layblock(l, k, cw, ch, fc, ox + k.x, oy + b.bt + b.pt + ky);
 			topfrac = 0.0;
 			kef := endfrac;
 			if(trimtop) {
-				kt = Margin(0, 0);
+				kt = Margin(0, 0, 0.0, 0.0);
 				if(kempty) {
-					kb = Margin(0, 0);	# one collapsed set at the container's start
+					kb = Margin(0, 0, 0.0, 0.0);	# one collapsed set at the container's start
 					firstflow = 1;	# and the next box's top margin collapses with it: trimmed too (block-container-block-in-inline-*)
 				}
 			}
 			if(trimbot) {
-				kb = Margin(0, 0);
+				kb = Margin(0, 0, 0.0, 0.0);
 				if(kempty)
-					kt = Margin(0, 0);
+					kt = Margin(0, 0, 0.0, 0.0);
 			}
 			if(kempty) {
 				if(emptyk != nil)
@@ -3712,7 +3763,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				adjoining = 0;
 			} else {
 				m := collapse(pending, kt);
-				k.y = b.bt + b.pt + cury + msum(m);
+				k.y = b.bt + b.pt + cury + msum(m) + mshift;
 			}
 			if(cleared)
 				k.y = b.bt + b.pt + ky;	# at the clearance, whatever its margins collapsed to (nested-clearance-new-formatting-context)
@@ -3723,7 +3774,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			relative(k, cw, ch);
 		}
 		if(b.st.margintrim & 2) {
-			pending = Margin(0, 0);	# the collapsed set at the end, trimmed whole
+			pending = Margin(0, 0, 0.0, 0.0);	# the collapsed set at the end, trimmed whole
 			# and the empty boxes in it sit where the content ends, their
 			# margins gone (block-container-block-end-self-collapsing-and-border)
 			for(j = len b.kids - 1; j >= 0 && !adjoining; j--) {
@@ -3753,8 +3804,11 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			mn := spech(b, b.st.minheight, cbh);
 			if(mn >= 0 && cury >= mn - vextra(b))
 				bot = collapse(bot, pending);
-		} else
-			cury += msum(pending);
+		} else {
+			t := cfrac + msumf(pending);
+			cury += msum(pending) + ir(t);
+			cfrac = t - real ir(t);
+		}
 		contenth = cury;
 		ef = cfrac;
 	}
@@ -3825,6 +3879,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		endfrac = ef;
 	else
 		endfrac = tf;
+	b.hf = endfrac - tf;
 	positioned(l, b);
 	return (top, bot, empty);
 }
@@ -5714,10 +5769,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		if((bk := gridbaseline(rowsizing[i], st)) != 0 && rowsizing[i].r0 >= 0 && rowsizing[i].r0 < len rows)
 			pshims = (rowsizing[i].box, bk, shim[i]) :: pshims;
 	sizetracks(rows, rowsizing, 0, ch, rowgap, b);
-	gh := 0;
+	ghr := 0.0;	# summed unrounded, as trackpos places them
 	for(i = 0; i < len rows; i++)
-		gh += ir(rows[i].base);
-	gh += rowgap * ngaps(rows);
+		ghr += rows[i].base;
+	gh := ir(ghr) + rowgap * ngaps(rows);
 	if(ch < 0 && rowpct) {
 		# percentage rows in a container whose height they decide:
 		# auto for that height, then resolved against it (§7.2.1)
@@ -5792,10 +5847,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			sizetracks(rows, rowsizing, 0, ch, rowgap, b);
 			for(i = 0; i < len rowsizing; i++)
 				rowsizing[i].extra -= shim[i];
-			gh = 0;
+			ghr = 0.0;
 			for(i = 0; i < len rows; i++)
-				gh += ir(rows[i].base);
-			gh += rowgap * ngaps(rows);
+				ghr += rows[i].base;
+			gh = ir(ghr) + rowgap * ngaps(rows);
 		}
 	}
 	if(ch < 0 && b.subrh == nil && st.rowgap.kind != Style->Lnormal && res(st.rowgap, 0) != res(st.rowgap, 1000)) {
@@ -6906,9 +6961,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	sizetracks(tr, sizing, down, avail, tgap, b);
 	for(i = 0; i < len lsh; i++)
 		sizing[i].extra -= lsh[i];
-	tsum := tgap * ngaps(tr);
+	tsumr := 0.0;	# the tracks' sizes summed whole, as a grid's
 	for(i = 0; i < n; i++)
-		tsum += ir(tr[i].base);
+		tsumr += tr[i].base;
+	tsum := tgap * ngaps(tr) + ir(tsumr);
 	tsum0 := tsum;	# the container's size across, which percentage rows do not change
 	if(!down && ch < 0 && tpct) {
 		# percentage rows in a container whose height they decide:
@@ -7999,6 +8055,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				continue;
 			k := g.box;
 			mn, mx: int;
+			mnf := 0.0;	# rows: the fraction the contribution was rounded by
 			if(g.empty)
 				mn = mx = 0;
 			else if(cols) {
@@ -8042,7 +8099,12 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 						mn = m + mgs(k);
 				}
 			} else {
-				mn = k.h + k.mt + k.mb;
+				# its margins' fractions kept: an 18.72px h1 margin
+				# either side of 43px is a row of 86, not 85, and what
+				# follows it sits where Chromium has it (Rust's reference)
+				mnf = real (k.h + k.mt + k.mb) + k.hf + mfrac(k.st.mt, k.mt, k.w) + mfrac(k.st.mb, k.mb, k.w);
+				mn = ir(mnf);
+				mnf -= real mn;
 				mx = mn;
 				if(k.kind == Kreplaced && truereplaced(k) && (k.st.height.pct != 0.0 || k.st.maxheight.pct != 0.0) &&
 				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
@@ -8083,7 +8145,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			have += real (gap * (nspan - 1));
 			if(pass >= 2 && hasfr)
 				continue;	# spanning fr tracks: left to the fr step
-			need := real mn - have;
+			need := real mn + mnf - have;
 			if(need > 0.0 && nintr > 0) {
 				per := need / real nintr;
 				for(j = a0; j < a1 && j < n; j++)
@@ -8098,14 +8160,14 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			if(nspan == 1 && a0 < n) {
 				tr := t[a0];
 				if(tr.hi.kind == Tauto || tr.hi.kind == Tmax || tr.hi.kind == Tfit) {
-					lim := real mx;
+					lim := real mx + mnf;
 					if(tr.hi.kind == Tfit && lim > tr.hi.v)
 						lim = tr.hi.v;	# fit-content: no wider than its argument
 					if(tr.limit < lim)
 						tr.limit = lim;
 				}
-				if(tr.hi.kind == Tmin && tr.limit < real mn)
-					tr.limit = real mn;
+				if(tr.hi.kind == Tmin && tr.limit < real mn + mnf)
+					tr.limit = real mn + mnf;
 			} else if(nspan > 1 && !g.empty) {
 				# a spanning item raises the growth limits of the
 				# intrinsic maximums it spans: by its min-content
@@ -11238,11 +11300,13 @@ hasratio(b: ref Box): int
 # width is used: if min/max-width (or a flex or grid container) made
 # the width other than what replacedsize chose, the height follows the
 # ratio (CSS 2.2 §10.4), so an img { max-width: 100% } keeps its shape.
+replfrac := 0.0;	# what replacedheight's rounding took off: its height in Chromium's fractions
 replacedheight(b: ref Box, cbw, cbh: int): int
 {
+	replfrac = 0.0;
 	(w, h) := replacedsize(b, cbw, cbh);
 	cw := b.w - hextra(b);
-	if(cw != w && cw > 0) {
+	if(cw > 0) {
 		iw := b.iw;
 		ih := b.ih;
 		if(b.img != nil && iw == 0 && ih == 0) {
@@ -11250,8 +11314,13 @@ replacedheight(b: ref Box, cbw, cbh: int): int
 			ih = dp(b.img.r.dy());
 		}
 		ratio := aspect(b, iw, ih);
-		if(ratio > 0.0)
-			return ir(real cw / ratio);
+		if(ratio > 0.0) {
+			e := real cw / ratio;
+			if(cw != w || ir(e) == h) {
+				replfrac = real ir(e * 64.0) / 64.0 - real ir(e);
+				return ir(e);
+			}
+		}
 	}
 	return h;
 }
@@ -14192,6 +14261,14 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			ln.brk = 1;
 			lines = endline(f, ln, x0, first, 1) :: lines;
 			first = 0;
+			if(it.box != nil && it.box.st.clear != Style->Cnone) {
+				# <br clear>: the next line below the floats it clears
+				c := clearance(f.fc, it.box.st.clear) - f.oy;
+				if(c > f.y) {
+					f.y = c;
+					f.frac = 0.0;
+				}
+			}
 			ln = newline(f, ln, opened);
 			ln.content = 0;
 			balancegroup++;
@@ -14882,13 +14959,17 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	ln.frags = a;
 }
 
+dbgline := 0;
+linefrac := 0.0;	# how far below the line's y its true top is: its baseline is the true one, rounded
 finishh := -1.0;	# the height finish gave its line, unrounded; -1 where it is no sum of text's
 
 endline(f: ref Ifc, ln: ref Ln, x0, first, forced: int): ref Line
 {
 	if(balancecount != nil && balancegroup < len balancecount)
 		balancecount[balancegroup]++;
+	linefrac = f.frac;
 	line := finish(f.l, f.b, ln, f.y, x0, first, forced);
+	linefrac = 0.0;
 	if(ln.brk)
 		brklines = line :: brklines;
 	# a line's height in fractions of a pixel (16px text at 1.6 is
@@ -14904,8 +14985,7 @@ endline(f: ref Ifc, ln: ref Ln, x0, first, forced: int): ref Line
 			f.frac = end - real ny;
 		} else
 			f.frac = 0.0;
-	} else
-		f.frac = 0.0;
+	}	# (a line of no text's fractions is whole pixels: the fraction it came in with stays)
 	f.y += line.h;
 	for(bl := ln.below; bl != nil; bl = tl bl)
 		(hd bl).sy = f.y;
@@ -15608,9 +15688,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# vertical: each fragment's extent above and below the baseline
 	sf := face(b.st);
 	slh := lineheight(b.st, sf);
-	shl := (slh - sf.ascent - sf.descent)/2.0;
-	above := sf.ascent + shl;
-	below := sf.descent + shl;
+	(above, below) := leading(slh, sf.ascent, sf.descent);
 	if(!ln.content && !forced) {
 		above = 0.0;
 		below = 0.0;
@@ -15668,8 +15746,14 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			# a box on it (an inline-block): its edges are whole pixels,
 			# and the fraction its baseline makes of the line is none
 			# of Chromium's (ECMA-262's contents, 27px lines with a
-			# toggle in each, were 28px each)
+			# toggle in each, were 28px each); an image scaled to the
+			# width that makes the line's top is its own height,
+			# fraction and all (ECMA-262's logo on a phone)
 			finishh = -1.0;
+			k := frags[i].box;
+			(a, nil, shift, nil, nil) := fms[i];
+			if(k != nil && k.kind == Kreplaced && k.hf != 0.0 && a - shift >= above)
+				finishh = real h + k.hf;
 			break;
 		}
 	if(markerline(b, frags)) {
@@ -15680,7 +15764,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# top- and bottom-aligned things may make the line taller: a
 	# top-aligned one below the baseline, a bottom-aligned one above
 	# it, each in turn, as Chromium does (vertical-align-121)
-	base := ir(above);
+	base := ir(linefrac + above);
 	if(subtrees != nil) {
 		ta := real base;
 		td := real (h - base);
@@ -15703,6 +15787,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		h = int (ta + td);
 	}
 	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail);
+	if(dbgline) sys->fprint(sys->fildes(2), "LINE y=%d h=%d base=%d lf=%g above=%g below=%g finishh=%g\n", y, h, base, linefrac, above, below, finishh);
 	if(clampbal)
 		line.right = b.bl + b.pl + int cutavail(ln);
 	if(first)
@@ -16722,9 +16807,7 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 		if(fc == nil)
 			fc = face(st);
 		lh := lineheight(st, fc);
-		hl := (lh - fc.ascent - fc.descent)/2.0;
-		a = fc.ascent + hl;
-		d = fc.descent + hl;
+		(a, d) = leading(lh, fc.ascent, fc.descent);
 	Fatomic =>
 		k := f.box;
 		a = real (k.base);
@@ -16762,8 +16845,22 @@ boxmetrics(k: ref Box): (real, real)
 {
 	fc := face(k.st);
 	lh := lineheight(k.st, fc);
-	hl := (lh - fc.ascent - fc.descent)/2.0;
-	return (fc.ascent + hl, fc.descent + hl);
+	return leading(lh, fc.ascent, fc.descent);
+}
+
+# the extent above and below the baseline of a line height lh for a
+# font of ascent a and descent d: the leading split between them, the
+# half above in whole pixels, floored, the rest below, as Blink's
+# CalculateLeadingSpace (a 16px Times line of 18px has its baseline
+# 14px down, not 14.5: Bash's manual's text a pixel low against Chromium)
+leading(lh, a, d: real): (real, real)
+{
+	# the font's ascent and descent in whole pixels, as Blink's
+	# SimpleFontData rounds them
+	(a, d) = (real ir(a), real ir(d));
+	l := real ir((lh - a - d) * 64.0) / 64.0;	# in Blink's LayoutUnits: 1.5875cm's -0.00001 is none
+	la := math->floor(l / 2.0);
+	return (a + la, d + l - la);
 }
 
 # how far a box with ascent a and descent d is shifted down from its
@@ -19668,7 +19765,7 @@ svgintrinsic(data: array of byte): (int, int, real, real, real)
 	ih := svglen(hs);
 	ratio := 0.0;
 	if(iw > 0 && ih > 0)
-		ratio = real iw / real ih;
+		ratio = svglenr(ws) / svglenr(hs);	# as written: 496.128 by 132.667 is not 496 by 133
 	else if((vb := viewbox(vs)) != nil && vb[2] > 0.0 && vb[3] > 0.0)
 		ratio = vb[2] / vb[3];
 	return (iw, ih, ratio, svgpct(ws), svgpct(hs));
@@ -19690,8 +19787,17 @@ svgpct(s: string): real
 # an SVG length in CSS pixels, -1 for none or a percentage
 svglen(s: string): int
 {
-	if(s == nil)
+	v := svglenr(s);
+	if(v < 0.0)
 		return -1;
+	return int v;	# to the nearest
+}
+
+# the same, as it is written: -1.0 none
+svglenr(s: string): real
+{
+	if(s == nil)
+		return -1.0;
 	i := 0;
 	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
 		i++;
@@ -19699,7 +19805,7 @@ svglen(s: string): int
 	while(i < len s && (s[i] >= '0' && s[i] <= '9' || s[i] == '.' || s[i] == '-' || s[i] == '+' || s[i] == 'e' || s[i] == 'E'))
 		i++;
 	if(i == st)
-		return -1;
+		return -1.0;
 	v := real s[st:i];
 	u := s[i:];
 	while(len u > 0 && (u[len u-1] == ' ' || u[len u-1] == '\t' || u[len u-1] == '\n' || u[len u-1] == '\r'))
@@ -19712,11 +19818,11 @@ svglen(s: string): int
 	"cm" =>	v = v * 96.0 / 2.54;
 	"mm" =>	v = v * 96.0 / 25.4;
 	"em" or "rem" =>	v = v * 16.0;
-	* =>	return -1;
+	* =>	return -1.0;
 	}
 	if(v < 0.0)
-		return -1;
-	return int v;	# to the nearest
+		return -1.0;
+	return v;
 }
 
 # remove attribute nm="..." from a tag's text; its value
@@ -21419,7 +21525,9 @@ paintdeco(dst: ref Image, f: ref Frag, o: Point)
 	if(textmask)
 		img = display.white;
 	if(d & Style->TDunder) {
-		y := o.y + f.base + int (fc.descent * 0.35) + 1;
+		# below the baseline by half the thickness, at least a pixel
+		# (Blink's ComputeUnderlineOffsetAuto)
+		y := o.y + f.base + max(1, (t + 1) / 2);
 		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
 	}
 	if(d & Style->TDover) {

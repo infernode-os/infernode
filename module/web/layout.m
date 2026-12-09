@@ -79,6 +79,7 @@ Layout: module
 		fmx:	real;		# its inline content's max-content width unrounded, when measured in layout fgen: a box as wide as it rounded fits it on one line (layout.b's own)
 		fgen:	int;
 		pfx:	real;		# the fraction of a pixel its text's glyphs go past where it is: a cell's after rounded columns, a float's beside one, a box at its container's end (layout.b's own)
+		hf:	real;		# its true height less h: what its content's fractions of a pixel came to (layout.b's own)
 		seq:	int;		# position in tree order once laid out, for painting
 		# a subgrid: the tracks, line names and gap of its parent's axis it spans, set by the parent each layout
 		subcw, subrh:	array of int;

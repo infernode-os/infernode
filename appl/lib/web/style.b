@@ -10412,6 +10412,13 @@ hints(d: ref Doc, n: int): list of ref Decl
 			"bottom" or "baseline" => s += "vertical-align:baseline;";
 			}
 		}
+	Dom->Tbr =>
+		# clear (HTML §15.3.2): left, right, all or both
+		case lower(d.attr(n, "clear")) {
+		"left" => s += "clear:left;";
+		"right" => s += "clear:right;";
+		"all" or "both" => s += "clear:both;";
+		}
 	Dom->Tfont =>
 		s += colorhint(d, n, "color", "color");
 		if((f := d.attr(n, "face")) != nil)

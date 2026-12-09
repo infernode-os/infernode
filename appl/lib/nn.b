@@ -99,6 +99,8 @@ append(n: ref Net, l: ref Layer)
 		raise sys->sprint("nn: a layer of %d inputs after %d values", l.nin, n.nout());
 	if(l.nout < 1)
 		raise "nn: a layer of no units";
+	if(len n.layers > 0 && n.layers[len n.layers - 1].act == Softmax)
+		raise "nn: a layer after softmax";
 	nl := array[len n.layers + 1] of ref Layer;
 	nl[0:] = n.layers;
 	nl[len n.layers] = l;

@@ -455,6 +455,16 @@ testRefuse(t: ref T)
 		ok = 1;
 	}
 	t.assert(ok, "tiles that do not cover the grid refused");
+	ok = 0;
+	{
+		e := Net.empty(4);
+		e.dense(3, Nn->Softmax);
+		e.dense(1, Nn->Linear);
+	} exception {
+	"nn:*" =>
+		ok = 1;
+	}
+	t.assert(ok, "a layer after softmax refused");
 }
 
 init(nil: ref Draw->Context, args: list of string)

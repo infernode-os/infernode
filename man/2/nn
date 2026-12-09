@@ -120,6 +120,8 @@ column
 .I x
 is at
 .BI ( y*w " + " x )* c " + " kR.
+.B Softmax
+is for the last layer only, and a dense one.
 A layer that does not fit what comes before, or whose sizes are none,
 raises an exception beginning
 .BR nn: .

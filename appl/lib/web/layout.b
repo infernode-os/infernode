@@ -4751,7 +4751,8 @@ flexcrossw(k, b: ref Box, cw: int): int
 	# stretched, it is the line's cross size, which in a single line is
 	# the container's; across several lines it is measured fit-content
 	# first, the lines sized from that (§9.4 step 7; gap-007)
-	if((al == Style->ALnormal || al == Style->ALstretch) && b.st.flexwrap == 0)
+	if((al == Style->ALnormal || al == Style->ALstretch) && b.st.flexwrap == 0 &&
+	   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto)	# (an auto margin takes the room: not stretched, auto-margins-003)
 		return clampw(k, cw - k.ml - k.mr, cw);
 	(mn, mx) := intrinsic(k);
 	if(k.kind == Kreplaced && k.svg && k.iw == 0 && k.ih == 0)
@@ -4780,6 +4781,7 @@ resolveflex(items: array of ref Fi, avail: real)
 		} else
 			fi.main = fi.base;
 	}
+	initfree := 0.0;
 	for(iter := 0; iter < n + 2; iter++) {
 		free := avail;
 		factor := 0.0;
@@ -4799,15 +4801,21 @@ resolveflex(items: array of ref Fi, avail: real)
 		}
 		if(unfrozen == 0)
 			break;
-		if(grow && factor < 1.0 && factor > 0.0) {
-			# flex factors summing to less than 1 take only that share
-			f := 0.0;
-			for(i = 0; i < n; i++)
-				if(!items[i].frozen)
+		if(iter == 0)
+			initfree = free;
+		# flex factors summing to less than 1 take only that share of
+		# the initial free space, where that is less (§9.7 4b;
+		# flex-shrink-008)
+		f := 0.0;
+		for(i = 0; i < n; i++)
+			if(!items[i].frozen) {
+				if(grow)
 					f += items[i].box.st.grow;
-			if(free * f < free)
-				free = free * f;
-		}
+				else
+					f += items[i].box.st.shrink;
+			}
+		if(f < 1.0 && f > 0.0 && math->fabs(initfree * f) < math->fabs(free))
+			free = initfree * f;
 		viol := 0.0;
 		for(i = 0; i < n; i++) {
 			fi := items[i];
@@ -11342,8 +11350,12 @@ intrinsic1(b: ref Box): (int, int)
 		# a row: maxima add up, with the gaps between
 		rf := 0.0;	# what they were rounded by
 		kmxs: list of int;
-		if(b.kind == Kflex && b.st.colgap.kind != Style->Lnormal && len b.kids > 1) {
-			g := res(b.st.colgap, 0) * (len b.kids - 1);
+		nin := 0;	# the items: an absolute has no gap beside it (flexbox-gap-position-absolute)
+		for(ni := 0; ni < len b.kids; ni++)
+			if(!isabs(b.kids[ni]))
+				nin++;
+		if(b.kind == Kflex && b.st.colgap.kind != Style->Lnormal && nin > 1) {
+			g := res(b.st.colgap, 0) * (nin - 1);
 			mx += g;
 			if(b.st.flexwrap == 0)
 				mn += g;

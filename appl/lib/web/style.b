@@ -7107,9 +7107,9 @@ flex(x: array of ref Tok): list of (string, array of ref Tok)
 	}
 	grow, shrink, basis: array of ref Tok;
 	for(k := 0; k < len x; k++) {
-		if(x[k].kind == Knumber && grow == nil)
+		if(numtok(x[k]) && grow == nil)
 			grow = x[k:k+1];
-		else if(x[k].kind == Knumber && shrink == nil && grow != nil && basis == nil)
+		else if(numtok(x[k]) && shrink == nil && grow != nil && basis == nil)
 			shrink = x[k:k+1];
 		else if(basis == nil)
 			basis = x[k:k+1];
@@ -7123,6 +7123,43 @@ flex(x: array of ref Tok): list of (string, array of ref Tok)
 	if(basis == nil)
 		basis = array[] of {ref Tok(Kpercent, nil, 0.0, 0, nil)};
 	return ("flex-grow", grow) :: ("flex-shrink", shrink) :: ("flex-basis", basis) :: nil;
+}
+
+# a number, or a calculation of one: no length or percentage in it
+# (flex: calc(infinity) 0 0px, flex-grow-009)
+numtok(t: ref Tok): int
+{
+	if(t.kind == Knumber)
+		return 1;
+	if(t.kind != Kfunction)
+		return 0;
+	case lower(t.s) {
+	"calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem" or "abs" or "sign" or "pow" or "sqrt" =>
+		return nolength(t.kids);
+	}
+	return 0;
+}
+
+nolength(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		case t.kind {
+		Kdimension or Kpercent =>
+			return 0;
+		Kfunction =>
+			if(lower(t.s) == "var" || !nolength(t.kids))
+				return 0;
+		Kident =>
+			case lower(t.s) {
+			"infinity" or "-infinity" or "nan" or "pi" or "e" =>
+				;
+			* =>
+				return 0;
+			}
+		}
+	}
+	return 1;
 }
 
 # ---- applying a longhand ----

@@ -141,7 +141,8 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		ev := s.listen();
 		donec := chan[1] of string;
 		quit := chan of int;
-		spawn waitdone(ev, donec, quit);
+		last := array[1] of {sys->millisec()};
+		spawn waitdone(ev, donec, quit, last);
 		s.open(url);
 		e: string;
 		tc := chan of int;
@@ -167,7 +168,15 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 				break;
 			sys->sleep(20);
 		}
-		sys->sleep(50);	# a frame's worth for what it started
+		# its scripts run after "done", and each change says "update":
+		# painted when they have been quiet a while (WPT's load)
+		t0 := sys->millisec();
+		while(sys->millisec() - t0 < 3000) {
+			now := sys->millisec();
+			if(now - t0 >= 250 && now - last[0] >= 200)
+				break;
+			sys->sleep(20);
+		}
 		# paint gives up while a script holds the page: again, as the
 		# window would at its next update
 		painted := 0;
@@ -200,11 +209,12 @@ finish(s: ref Session, ev: chan of string, quit: chan of int)
 }
 
 # the first "done" or "error" a session says; the rest are let go
-waitdone(ev: chan of string, donec: chan of string, quit: chan of int)
+waitdone(ev: chan of string, donec: chan of string, quit: chan of int, last: array of int)
 {
 	said := 0;
 	for(;;) alt {
 	e := <-ev =>
+		last[0] = sys->millisec();
 		if(!said && (len e >= 4 && e[0:4] == "done" || len e >= 5 && e[0:5] == "error")) {
 			said = 1;
 			donec <-= e;

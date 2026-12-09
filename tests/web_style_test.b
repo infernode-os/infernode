@@ -566,7 +566,8 @@ testHints(t: ref T)
 	p = page("<style>p { margin: 0; color: red } #r { margin-top: revert; color: revert } .f { align-content: safe center; justify-content: unsafe end }</style><p id=r>x<div class=f id=f></div>");
 	t.assert(px(st(p, "r").mt) == 16.0, sys->sprint("margin: revert restores the UA margin: %g", px(st(p, "r").mt)));
 	t.assertseq(col(st(p, "r").color), "000000ff", "color: revert with no UA value is unset (inherited)");
-	t.asserteq(st(p, "f").safe, 1, "safe recorded for align-content only");
+	t.asserteq(st(p, "f").safe & 16rf, 1, "safe recorded for align-content only");
+	t.asserteq(st(p, "f").safe & 16rf0, 2 << 4, "justify-content: end is the writing mode's");
 	t.asserteq(st(p, "f").aligncontent, Style->ALcenter, "safe center is center");
 	p = page("<div id=a style='transform: translateX(100%)'></div><div id=b style='transform: translate(10px, 2em) rotate(45deg)'></div><div id=c style='transform: none'></div>");
 	t.assert(st(p, "a").translated && st(p, "a").tx.pct == 100.0 && st(p, "a").ty.px == 0.0, "translateX(100%): a percentage of the box's width");

@@ -261,7 +261,7 @@ Style: module
 		sid:	int;		# serial number, for style sharing
 		nokern:	int;		# font-kerning: none (or "kern" off)
 		unicodebidi:	int;	# UBnormal ...
-		safe:	int;		# "safe" alignment: bit 1 align-content, 2 justify-content, 4 align-items/self, 8 justify-items/self
+		safe:	int;		# "safe" alignment: bit 1 align-content, 2 justify-content, 4 align-items/self, 8 justify-items/self; those bits << 4: start or end is the writing mode's; << 8: self-start or self-end
 		translated:	int;	# a transform applies (a stacking context)
 		tx, ty:	Len;		# when it is a translation only: by how much (percentages of the box's own size)
 		tfs:	array of ref Tf;	# otherwise the functions, in order (nil when a translation only)

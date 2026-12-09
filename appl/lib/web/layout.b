@@ -11682,6 +11682,40 @@ intrinsic1(b: ref Box): (int, int)
 			}
 			(kmn, kmx) := contribution(k);
 			pcthbox = nil;
+			if(b.kind == Kflex && k.st.basis.kind == Style->Lpx && k.st.basis.pct == 0.0) {
+				# a definite flex base size holds an item that cannot
+				# grow to at most it, one that cannot shrink to at
+				# least it (Flexbox §9.9.1; gap-019)
+				fb := ir(k.st.basis.px);
+				if(k.st.borderbox)
+					fb = max(fb, hextra(k));
+				else
+					fb += hextra(k);
+				fb += k.ml + k.mr;
+				# its minimum: an automatic one its min-content (row-006)
+				lb := 0;
+				if(k.st.minwidth.kind == Style->Lauto && !isscroller(k))
+					lb = kmn;
+				else if((nw := specw(k, k.st.minwidth, -1)) >= 0)
+					lb = nw + k.ml + k.mr;
+				cap := max(fb, lb);
+				if(k.st.grow == 0.0 && kmx > cap)
+					kmx = cap;
+				if(k.st.shrink == 0.0 && kmx < fb)
+					kmx = fb;
+				if(k.st.grow == 0.0 && kmn > cap)
+					kmn = cap;
+				if(k.st.shrink == 0.0 && kmn < fb)
+					kmn = fb;
+				# and its min and max sizes hold that (row-007)
+				if(k.st.maxwidth.kind != Style->Lnone && (mw := specw(k, k.st.maxwidth, -1)) >= 0) {
+					mw += k.ml + k.mr;
+					if(kmx > mw)
+						kmx = mw;
+					if(kmn > mw)
+						kmn = mw;
+				}
+			}
 			kmxs = kmx :: kmxs;
 			if(b.st.flexwrap != 0) {
 				if(kmn > mn)

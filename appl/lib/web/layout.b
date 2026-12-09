@@ -1575,9 +1575,9 @@ ctrprops(b: ref B, n: int, st: ref St, li: int)
 	if(li && !ctrnamed(v, "list-item")) {
 		c := ctrfind(b, n, "list-item");
 		if(c.rev)
-			c.val--;
+			c.val = ctradd(c.val, -1);
 		else
-			c.val++;
+			c.val = ctradd(c.val, 1);
 	}
 	for(i = 0; i < len v; i++)
 		if(v[i].kind == Css->Kident) {
@@ -1786,7 +1786,17 @@ resetsctr(v: array of ref Tok, nm: string): int
 ctrincr(b: ref B, n: int, nm: string, d: int)
 {
 	c := ctrfind(b, n, nm);
-	c.val += d;
+	c.val = ctradd(c.val, d);
+}
+
+# an increment that would take a counter past an int's ends is not
+# made, as Chromium has it (counter-reset-increment-overflow-underflow)
+ctradd(a, d: int): int
+{
+	r := big a + big d;
+	if(r > big 16r7FFFFFFF || r < -big 16r7FFFFFFF - big 1)
+		return a;
+	return int r;
 }
 
 ctrset(b: ref B, n: int, nm: string, x: int)
@@ -13821,6 +13831,15 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 					}
 					w = tabw(ln, it);
 				}
+			}
+			if(it.box.st.whitespace == Style->Wpre && it.text == "\t" && ln.content && ln.x + w > cutavail(ln) + 0.5 && spacebefore(ln, it)) {
+				# a preserved tab neither hangs nor wraps in pre text,
+				# but the space of wrapping text before it may end the
+				# line, and it moves to the next (pre-tab-001)
+				lines = endline(f, ln, x0, first, 0) :: lines;
+				first = 0;
+				ln = newline(f, ln, opened);
+				w = tabw(ln, it);
 			}
 			if(it.text == "" && ln.content && !it.nowrap && ln.x > cutavail(ln) + 0.5) {
 				# a zero width space after preserved spaces that

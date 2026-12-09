@@ -37,6 +37,7 @@ Style: module
 	};
 
 	# length kinds
+	FAex, FAcap, FAch, FAicw, FAich: con iota;	# font-size-adjust's metrics
 	Lpx, Lauto, Lnone, Lnormal, Lnum, Lmin, Lmax, Lfit, Lcontent, Lcalc, Lstretch: con iota;
 
 	WTbefore, WTafter, WTinner: con 1<<iota;	# white-space-trim's discard-before, -after, -inner
@@ -328,6 +329,8 @@ Style: module
 		wrapavoid:	int;	# wrap-inside: avoid (not inherited)
 		indenteach:	int;	# text-indent: each-line (inherited with it)
 		bkeep:	array of int;	# the border widths and colours as computed (bt br bb bl bct bcr bcb bcl), where style none zeroed a width or currentcolor was resolved: what inherit takes; nil when they are the used ones
+		fsadjkind:	int;	# font-size-adjust's metric: FAex, FAcap, FAch, FAicw, FAich; -1 for none (inherited)
+		fsadj:	real;	# its value: the aspect wanted, or -1.0 for from-font
 
 		new:	fn(): ref St;		# initial values
 	};

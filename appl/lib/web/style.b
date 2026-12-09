@@ -2082,7 +2082,7 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 		have := real env.width;
 		if(nm == "height" || nm == "device-height")
 			have = real env.height;
-		(ok, l) := length(val, ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0));
+		(ok, l) := length(val, ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0, 1.0));
 		if(!ok || l.kind != Lpx)
 			return 0;
 		return cmp(have, op, l.px);
@@ -2217,7 +2217,7 @@ supportsdecl(v: array of ref Tok): int
 		if(val[k].kind == Kfunction && val[k].s == "var")
 			return css->validvars(val);	# a var() makes any value valid at parse time, unless it is malformed itself (Variables 1 ง3; variable-supports-09)
 	s := St.new();
-	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0);
+	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0);
 	lh := longhands(nm, val);
 	if(lh == nil)
 		return 0;
@@ -2759,7 +2759,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -2791,6 +2791,8 @@ inherit(p: ref St): ref St
 	s.weight = p.weight;
 	s.fontstyle = p.fontstyle;
 	s.stretch = p.stretch;
+	s.fsadjkind = p.fsadjkind;
+	s.fsadj = p.fsadj;
 	s.slant = p.slant;
 	s.synth = p.synth;
 	s.bellipsis = p.bellipsis;
@@ -2878,7 +2880,8 @@ isinherited(nm: string): int
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
-	"font-kerning" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "image-orientation" or "block-ellipsis" =>
+	"font-kerning" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "image-orientation" or "block-ellipsis" or
+	"font-size-adjust" =>
 		return 1;
 	}
 	return 0;
@@ -2894,6 +2897,7 @@ Ctx: adt {
 	pct:	int;		# percentages allowed (unused)
 	fam:	list of string;	# the font, for ex and ch units
 	weight, italic:	int;
+	mscale:	real;	# what font-size-adjust scales the font by, for ex and ch units
 };
 
 # (x-height, width of "0") in px for a font, from whoever lays the text
@@ -2942,7 +2946,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	root := d.root();
 	if(root == 0)
 		return c;
-	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0);
+	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;	# filter for each element's children
 	# with shadow roots, the flat tree: a node inherits from its parent
@@ -3086,7 +3090,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		}
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
 			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
-		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0);
+		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 		seen: list of int;
 		starts: list of int;
 		for(l := d.changed; l != nil; l = tl l)
@@ -3141,7 +3145,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n));
 	cqcomp = c;
-	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0);
+	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
 	for(; outs != nil; outs = tl outs)
@@ -3322,7 +3326,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n));
 	cqcomp = c;
-	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0);
+	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
 	for(; outs != nil; outs = tl outs)
@@ -3603,7 +3607,7 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
 	cqcomp = c;
 	m := matcher(d, env);
-	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0);
+	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 	share := array[Nshare] of list of (string, ref Shared);
 	ps: ref St;
 	pf: array of int;
@@ -4201,7 +4205,7 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	for(i = 0; i < len mds; i++) {
 		nm := mds[i].decl.name;
 		if(nm == "font-size" || nm == "font" || nm == "all" ||
-		   nm == "font-family" || nm == "font-weight" || nm == "font-style")
+		   nm == "font-family" || nm == "font-weight" || nm == "font-style" || nm == "font-size-adjust")
 			applydecl(st, mds[i].decl, parent, ctx);
 	}
 	if(st.fskw > 0.0)
@@ -4210,6 +4214,18 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	ctx.fam = st.family;
 	ctx.weight = st.weight;
 	ctx.italic = st.fontstyle != FSnormal;
+	# ex and ch are the adjusted font's (font-size-adjust-units-001)
+	ctx.mscale = 1.0;
+	if(st.fsadjkind >= 0 && st.fsadj >= 0.0 && fontmetrics != nil && st.fontsize > 0.0) {
+		(xh, zw) := fontmetrics(st.family, st.weight, st.fontstyle != FSnormal, st.fontsize);
+		a := 0.0;
+		case st.fsadjkind {
+		FAex => a = xh;
+		FAch => a = zw;
+		}
+		if(a > 0.0)
+			ctx.mscale = st.fsadj * st.fontsize / a;
+	}
 	# then the line height, for lh units (its own lh is the parent's)
 	ctx.lh = lineheightpx(pst);
 	for(i = 0; i < len mds; i++)
@@ -4917,8 +4933,8 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 		if(fontmetrics != nil) {
 			(xh, zw) := fontmetrics(ctx.fam, ctx.weight, ctx.italic, ctx.fs);
 			if(u == "ch")
-				return (1, n*zw);
-			return (1, n*xh);
+				return (1, n*zw*ctx.mscale);
+			return (1, n*xh*ctx.mscale);
 		}
 		return (1, n*ctx.fs*0.5);
 	"ic" => return (1, n*ctx.fs);
@@ -5787,7 +5803,7 @@ channels(t: ref Tok): (int, array of (int, real), (int, real))
 		Kfunction =>
 			# (an angle in it as its degrees: a hue)
 			x = ref Tok(x.kind, x.s, x.n, x.flag, anglenums(x.kids));
-			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0));
+			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0));
 			if(e == nil)
 				return (0, nil, alpha);
 			(nil, p, pc) := fold(e);
@@ -8765,6 +8781,34 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		for(; r != nil; r = tl r)
 			fv = hd r :: fv;
 		st.fontvars = fv;
+	"font-size-adjust" =>
+		# none, or a metric (ex-height when none is named) and its
+		# aspect, a number or from-font (Fonts 5 ยง3.2)
+		x := nows(v);
+		if(len x == 1 && x[0].kind == Kident && lower(x[0].s) == "none") {
+			st.fsadjkind = -1;
+			return 1;
+		}
+		k := FAex;
+		i := 0;
+		if(len x >= 1 && x[0].kind == Kident)
+			case lower(x[0].s) {
+			"ex-height" => (k, i) = (FAex, 1);
+			"cap-height" => (k, i) = (FAcap, 1);
+			"ch-width" => (k, i) = (FAch, 1);
+			"ic-width" => (k, i) = (FAicw, 1);
+			"ic-height" => (k, i) = (FAich, 1);
+			}
+		if(i != len x - 1)
+			return 0;
+		(nok, nv) := number(x[i:i+1], ctx);
+		if(nok && nv >= 0.0)
+			st.fsadj = nv;	# (calc() too: font-size-adjust-009)
+		else if(x[i].kind == Kident && lower(x[i].s) == "from-font")
+			st.fsadj = -1.0;
+		else
+			return 0;
+		st.fsadjkind = k;
 	"font-kerning" =>
 		case id {
 		"none" => st.nokern = 1;
@@ -9570,7 +9614,7 @@ tracklen(t: ref Tok): (int, Len)
 	env := lastenv;
 	if(env == nil)
 		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
-	e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, env, 1, nil, 400, 0));
+	e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, env, 1, nil, 400, 0, 1.0));
 	if(e == nil)
 		return (0, px(0.0));
 	(lin, p, pc) := fold(e);
@@ -10175,6 +10219,9 @@ copyprop(d, s: ref St, nm: string)
 		d.fontstyle = s.fontstyle;
 		d.slant = s.slant;
 	"font-stretch" or "font-width" => d.stretch = s.stretch;
+	"font-size-adjust" =>
+		d.fsadjkind = s.fsadjkind;
+		d.fsadj = s.fsadj;
 	"font-synthesis" or "font-synthesis-weight" or "font-synthesis-style" or "font-synthesis-small-caps" or "font-synthesis-position" => d.synth = s.synth;
 	"font-variant" =>
 		d.smallcaps = s.smallcaps;

@@ -17387,6 +17387,8 @@ face(st: ref St): ref Typeface
 	Style->FSoblique =>	fstyle = 2;
 	}
 	f := fonts->facevar(st.family, st.weight, fstyle, st.slant, st.stretch, st.fontsize, st.fontvars, st.synth);
+	if(f != nil && st.fsadjkind >= 0)
+		f = fonts->sizeadjust(f, st.fsadjkind, st.fsadj);	# (em units keep the computed size)
 	if(f != nil && (st.nokern || st.fvlig != nil || st.fvcaps != nil || st.fvnum != nil ||
 	   st.fvea != nil || st.fvpos != nil || st.fvalt != nil || st.ffs != nil || st.langover != nil || spaced(st)))
 		f = fonts->features(f, fontfeats(st), st.nokern, st.langover);

@@ -15868,12 +15868,16 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	# background-position: a percentage of the room left over
 	px := area.min.x + int (bg.posx.px + bg.posx.pct * real (aw - tw) / 100.0);
 	py := area.min.y + int (bg.posy.px + bg.posy.pct * real (ah - th) / 100.0);
-	xs := tileplaces(bg.rx, px, tw, area.min.x, aw, clip.min.x, clip.max.x);
-	ys := tileplaces(bg.ry, py, th, area.min.y, ah, clip.min.y, clip.max.y);
+	# the tiles where they are drawn, the destination's clip and the
+	# background's: a box a billion pixels across (margin: -1e9px) had
+	# all its places listed, a gradient's tile one pixel wide, and the
+	# list filled the heap
 	oclip := dst.clipr;
 	(cr, ok) := oclip.clip(clip);
 	if(!ok)
 		return;
+	xs := tileplaces(bg.rx, px, tw, area.min.x, aw, cr.min.x, cr.max.x);
+	ys := tileplaces(bg.ry, py, th, area.min.y, ah, cr.min.y, cr.max.y);
 	dst.clipr = cr;
 	if(grad)
 		img = gradtile(b, bg, tw, th);	# nil: painted where it falls, a tile at a time
@@ -15972,9 +15976,18 @@ tileplaces(rep, p, t, a0, aw, c0, c1: int): list of int
 		# the same spacing goes on past the positioning area, into
 		# the rest of the painting area (gradient-repeat-spaced-with-borders)
 		step := real (aw - t) / real (n - 1);
-		i := 0;
+		# the first place at or before c0, found by arithmetic: a step
+		# at a time was a billion steps from a box that far off
+		fi := math->floor(real c0 - real a0) / step;
+		if(fi > 2.0e9)
+			fi = 2.0e9;
+		else if(fi < -2.0e9)
+			fi = -2.0e9;
+		i := int math->floor(fi);
 		while(a0 + ir(real i * step) > c0)
 			i--;
+		while(a0 + ir(real (i+1) * step) <= c0)
+			i++;
 		for(; a0 + ir(real i * step) < c1; i++)
 			l = a0 + ir(real i * step) :: l;
 		r: list of int;
@@ -15982,9 +15995,13 @@ tileplaces(rep, p, t, a0, aw, c0, c1: int): list of int
 			r = hd l :: r;
 		return r;
 	}
-	x0 := p;
-	while(x0 > c0)
-		x0 -= t;
+	# the last place at or before c0 that is p by whole tiles, taken in
+	# big: p and c0 can be two billion apart
+	d := big p - big c0;
+	k := d / big t;
+	if(d > big 0 && d % big t != big 0)
+		k++;
+	x0 := int (big p - k * big t);
 	for(x := x0; x < c1; x += t)
 		l = x :: l;
 	r: list of int;

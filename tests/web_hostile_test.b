@@ -266,6 +266,18 @@ testGradientSpan(t: ref T)
 	renderclean(t, "gradient.html", 400, 300);
 }
 
+# A repeated background on boxes a billion pixels across (margin:
+# -1e9px), its gradient's tile one pixel: every tile's place along the
+# box was listed, from the first, not only those where it is drawn, and
+# the list filled the heap ("out of memory: heap")
+testTileFarOff(t: ref T)
+{
+	writefile(t, "tiles.html", "<style>:nth-child(2n+1) { margin: -1e9px; background: linear-gradient(ellipse 0 0, transparent 50%) }</style>");
+	renderclean(t, "tiles.html", 1280, 768);
+	writefile(t, "space.html", "<div style='margin-left:-2000000000px;width:4000000000px;height:50px;background:repeating-linear-gradient(red 0 1px, blue 1px 2px) 0 0/1px 1px space'>d</div>");
+	renderclean(t, "space.html", 800, 100);
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -359,6 +371,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("HugeRoundedBox", testHugeRoundedBox);
 	run("SubgridOverflow", testSubgridOverflow);
 	run("GradientSpan", testGradientSpan);
+	run("TileFarOff", testTileFarOff);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

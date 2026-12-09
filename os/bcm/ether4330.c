@@ -344,6 +344,8 @@ enum
 	CMjoin,
 	CMkey1,
 	CMleave,
+	CMpm,
+	CMbtcmode,
 	CMkey2,
 	CMkey3,
 	CMkey4,
@@ -369,6 +371,8 @@ static Cmdtab cmds[] =
 	{CMkey3,	"key3",		2},
 	{CMkey4,	"key4",		2},
 	{CMleave,	"leave",	1},
+	{CMpm,		"pm",		2},	/* power save: 0 off, 1 most, 2 fast */
+	{CMbtcmode,	"btcmode",	2},	/* Bluetooth coexistence mode (btc_mode) */
 	{CMrxkey,	"rxkey",	3},
 	{CMrxkey0,	"rxkey0",	3},
 	{CMrxkey1,	"rxkey1",	3},
@@ -3414,6 +3418,16 @@ etherbcmctl(Ether *edev, void *a, long n)
 		break;
 	case CMdebug:
 		iodebug = atoi(cb->f[1]);
+		break;
+	case CMpm:
+		if((i = atoi(cb->f[1])) < 0 || i > 2)
+			cmderror(cb, "pm is 0, 1 or 2");
+		wlrunning(ctl);
+		wlcmdint(ctl, 0x56, i);		/* WLC_SET_PM */
+		break;
+	case CMbtcmode:
+		wlrunning(ctl);
+		wlsetint(ctl, "btc_mode", atoi(cb->f[1]));
 		break;
 	case CMleave:
 		/*

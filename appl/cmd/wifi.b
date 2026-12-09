@@ -569,6 +569,7 @@ dhcprun(d: Command, ifcdir: string, c: ref Sys->FD)
 	detach(Dhcplog, n :: nil);
 	ctl := sys->fildes(n);
 	d->init(nil, "dhcp" :: "-m" :: ifcdir :: nil);
+	ctl = nil;	# held until the client ends
 }
 
 leave(): string

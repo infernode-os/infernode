@@ -4891,12 +4891,25 @@ length(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 			if(e == nil)
 				return (0, kw(Lauto));
 			(lin, p, pc) := fold(e);
-			if(lin)
+			if(lin && (pc != 0.0 || !exprpct(e)))
 				return (1, Len(Lpx, p, pc, nil));
-			return (1, Len(Lcalc, 0.0, 0.0, e));
+			return (1, Len(Lcalc, 0.0, 0.0, e));	# (a percentage that cancels still needs its basis: calc-height-block-1)
 		}
 	}
 	return (0, kw(Lauto));
+}
+
+# whether an expression has a percentage in it
+exprpct(e: ref Expr): int
+{
+	if(e == nil)
+		return 0;
+	if(e.op == 'n')
+		return e.pct != 0.0;
+	for(i := 0; i < len e.kids; i++)
+		if(exprpct(e.kids[i]))
+			return 1;
+	return 0;
 }
 
 unit(n: real, u: string, ctx: ref Ctx): (int, real)

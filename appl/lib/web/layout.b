@@ -3003,12 +3003,21 @@ clamph(b: ref Box, h, cbh: int): int
 		if(mx >= 0 && h > mx)
 			h = mx;
 	}
-	mn := spech(b, b.st.minheight, cbh);
+	mn := spech(b, b.st.minheight, minbasis(b.st.minheight, cbh));
 	if(mn >= 0 && h < mn)
 		h = mn;
 	if(h < vextra(b))
 		h = vextra(b);
 	return h;
+}
+
+# a min-height's percentages of an indefinite height are 0, its lengths
+# kept (calc-min-height-block-1)
+minbasis(v: Len, cbh: int): int
+{
+	if(cbh < 0 && (v.kind == Style->Lpx && v.pct != 0.0 || v.kind == Style->Lcalc))
+		return 0;
+	return cbh;
 }
 
 # a scroll container (overflow other than visible or clip): its
@@ -9953,9 +9962,9 @@ relative(k: ref Box, cbw, cbh: int)
 		k.x -= res(st.right, cbw);
 	if(k.parent != nil && quirkpass(k.parent))
 		cbh = -1;	# the quirk's height is for sizing only (whatwg/quirks#94)
-	if(st.top.kind != Style->Lauto && (cbh >= 0 || st.top.pct == 0.0))
+	if(st.top.kind != Style->Lauto && (cbh >= 0 || st.top.pct == 0.0 && st.top.kind != Style->Lcalc))
 		k.y += res(st.top, cbh);
-	else if(st.bottom.kind != Style->Lauto && (cbh >= 0 || st.bottom.pct == 0.0))
+	else if(st.bottom.kind != Style->Lauto && (cbh >= 0 || st.bottom.pct == 0.0 && st.bottom.kind != Style->Lcalc))
 		k.y -= res(st.bottom, cbh);
 }
 

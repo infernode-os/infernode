@@ -26,7 +26,7 @@ the job in hand, not all of them.
 | something the system truly lacks | 6, 7 |
 | a controller, a daemon, a scheduler | 8, 9, 12 |
 | copying data between machines (sync, ship, upload, replicate, back up) | 9 first, then 12, 1 |
-| keeping a program from something (the network, a kiosk, a sandbox) | 13 |
+| isolating a program, or filtering what it reaches (the network, a kiosk, a sandbox) | 13 |
 
 
 ## 1. A VPN
@@ -414,10 +414,11 @@ need a second loop buffering on the Pi, and then it is worth asking
 whether it is still a script.
 
 
-## 13. A browser with no network
+## 13. Browser isolation by name space
 
 *Asked:* a web browser for documents that must not leave the machine:
-whatever a page asks for, nothing goes out.
+whatever a page asks for, nothing goes out; or one that may reach a
+chosen site and nothing else.
 
 *First thought:* an offline mode in Charon, a flag that refuses every
 URL but `file:`; or a filter on the host's firewall.
@@ -444,13 +445,6 @@ Every line exists. Nothing is written, and Charon is not changed.
 `tests/host/charon_isolated_gui_test.sh` in a window under `wm/wm`,
 each with a listener on the host that records every connection.
 
-*What to call it:* not an air gap. An air gap is physical: the
-machine has no connection to the network. Here the host keeps its
-network, and so does every other name space on it; one window's name
-space has none. Say "isolated from the network by its name space", and
-say what it trusts (below). A security reader who is told "air gap"
-and finds a cable will trust nothing else the document says.
-
 *What the tests found, which a reader of the recipe must know:*
 
 - An isolation that removes `/net` and keeps an inherited `/mnt/web` still
@@ -469,8 +463,9 @@ and finds a cable will trust nothing else the document says.
 - Refused, a fetch says `'/net/tcp' does not exist`. Nothing decided
   to refuse it; there is nothing there.
 
-*One grant:* an isolated reader that may see one other machine. Mount
-it before the isolation closes, and leave everything else out:
+*Filtering, by grants:* isolation is the recipe with no grants;
+filtering is the same recipe with some. What is mounted before the
+isolation closes is all the window reaches. One site:
 
     mount -k key 'tcp!library!5640' /n/library     # before forkns
     pctl forkns; unmount /net; ...; pctl nodevs
@@ -479,6 +474,10 @@ it before the isolation closes, and leave everything else out:
 The mount is one conversation, made before the isolation and kept by it.
 Inside it a new mount, to that machine or another, is refused. The
 test mounts with `-A`; a real one authenticates and encrypts.
+
+One machine's network: a gateway's `/net` mounted and bound over the
+window's own (case 1) before `nodevs`. Every connection leaves from the
+gateway, so its policy is the filter, for every program in the window.
 
 *What it trusts:* the user's own files, which the isolation does not take
 away (`/` is still the host's tree), and the one machine granted. A

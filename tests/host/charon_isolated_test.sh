@@ -12,8 +12,8 @@
 #	bind -b '#i' /dev	# the draw device: granted, not taken
 #	pctl nodevs
 #
-# Not an air gap: the host keeps its network, and so does every other
-# name space on it.  The isolation is logical, one name space's.
+# The host keeps its network, and so does every other name space on
+# it: the isolation is one name space's.
 #
 # The outside world is tests/host/charon_isolated/listener.py, an HTTP
 # server on the host's loopback that records every connection.  One

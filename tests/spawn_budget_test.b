@@ -123,6 +123,17 @@ testOutsideBudgetRefused(t: ref T)
 		"a child asking for exec, outside the budget, is refused, and told why: " + r);
 }
 
+# Run with a budget that has no plan (-noplan): a child given no tools,
+# left out or [], starts with none.  It was given plan whatever the
+# budget held, and refused: a child that needed no tool could not start.
+testNoToolsNoPlan(t: ref T)
+{
+	r := spawn9p(t, "{\"agents\": [{\"task\": \"say hello\", \"tools\": [], \"timeout\": 8}, {\"task\": \"say hi\", \"timeout\": 8}]}");
+	t.log("spawn said: " + r);
+	t.assert(!contains(r, "may not be given") && !contains(r, "cannot load tool"),
+		"children given no tools, where plan is not in the budget, start with none: " + r);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -133,17 +144,24 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:cannot load testing";
 	}
 	testing->init();
+	noplan := 0;
 	for(a := args; a != nil; a = tl a)
 		if(hd a == "-v")
 			testing->verbose(1);
+		else if(hd a == "-noplan")
+			noplan = 1;
 
 	(ok, nil) := sys->stat(CTL);
 	if(ok < 0)
 		raise "skip:no tools9p serving spawn at /tool";
 
-	run("BudgetToolLoads", testBudgetToolLoads);
-	run("DefaultToolLoads", testDefaultToolLoads);
-	run("OutsideBudgetRefused", testOutsideBudgetRefused);
+	if(noplan)
+		run("NoToolsNoPlan", testNoToolsNoPlan);
+	else {
+		run("BudgetToolLoads", testBudgetToolLoads);
+		run("DefaultToolLoads", testDefaultToolLoads);
+		run("OutsideBudgetRefused", testOutsideBudgetRefused);
+	}
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

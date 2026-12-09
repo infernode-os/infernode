@@ -360,17 +360,29 @@ jobs:
         # files' sizes and hashes, the reviewed wording, mismatches refused
         ROOT=. bash tests/host/imagerjson_test.sh
 
-    - name: Run codex-gate preflight checks
+    - name: Run the CLI gate tests (claude-gate, codex-gate)
       run: |
-        # INFR-413: the gateway pins the Codex CLI's plugin, app, MCP, skill,
-        # memory and shell-snapshot surface, refuses an isolated Codex home
-        # that holds unsanctioned configuration, and reports what it pinned.
-        # Mock backend — no CLI, no billing; the pinned feature names are
-        # validated against the installed CLI only when one is present.
-        chmod +x tests/host/codex_gate_test.sh
-        # 77 is the suite's skip status (no aiohttp on the runner).
+        # The gates' own dependencies, at the versions their requirements
+        # files pin, in a venv of their own: without aiohttp each of these
+        # tests skips (exit 77), and for a long time CI ran none of them.
+        python3 -m venv "$RUNNER_TEMP/gatevenv"
+        "$RUNNER_TEMP/gatevenv/bin/pip" install --quiet \
+          -r tools/claude-gate/requirements.txt -r tools/codex-gate/requirements.txt
+        export PATH="$RUNNER_TEMP/gatevenv/bin:$PATH"
+        # Mock backends and a scripted Codex app-server: no CLI, no login,
+        # no billing.  Each gate's protocol cases (tests/host/gate/edge.py:
+        # malformed bodies, hang-ups, held tool turns, limits, requests a
+        # web page can make), INFR-413's pinned Codex surface, the gates
+        # under llmsrv, tools9p and veltrosrv (both gates: a tool call held
+        # across requests, effort, two sessions, cancel, the gate going away
+        # and coming back), and llmsrv's retry against a kept connection.
+        # Lucifer's case needs the SDL emulator: it skips here (77).
+        ROOT=. bash tests/host/claude_gate_test.sh
+        ROOT=. bash tests/host/codex_gate_test.sh
+        ROOT=. bash tests/host/gate_stack_test.sh
+        ROOT=. bash tests/host/llmsrv_retry_fd_test.sh
         rc=0
-        ROOT=. bash tests/host/codex_gate_test.sh || rc=$?
+        ROOT=. bash tests/host/gate_lucifer_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
     - name: Run llmsrv session capability checks
@@ -2188,6 +2200,20 @@ jobs:
         # GHASH constant time under valgrind. Host C, no emulator.
         ROOT=. bash tests/host/armcrypto_test.sh
 
+    - name: Run the CLI gate tests (claude-gate, codex-gate)
+      if: matrix.gui != 'osk'
+      run: |
+        # As the Linux job runs them (see there), on macOS's own Python:
+        # the gates run on the user's Mac as often as anywhere.
+        python3 -m venv "$RUNNER_TEMP/gatevenv"
+        "$RUNNER_TEMP/gatevenv/bin/pip" install --quiet \
+          -r tools/claude-gate/requirements.txt -r tools/codex-gate/requirements.txt
+        export PATH="$RUNNER_TEMP/gatevenv/bin:$PATH"
+        ROOT=. bash tests/host/claude_gate_test.sh
+        ROOT=. bash tests/host/codex_gate_test.sh
+        ROOT=. bash tests/host/gate_stack_test.sh
+        ROOT=. bash tests/host/llmsrv_retry_fd_test.sh
+
     - name: Run wallet and secstore integration tests
       if: matrix.gui != 'osk'
       run: |
@@ -2580,6 +2606,19 @@ jobs:
         # v0.12.0's emu did not start under C:\Users\<a name with an accent>
         # (its arguments were read in the ANSI code page).
         & .\tests\host\nt_root_path_test.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
+    - name: Run the claude-gate protocol cases
+      shell: powershell
+      # Not yet seen to pass on Windows: the gates were written and tested
+      # on Linux and macOS.  Reported here, not yet gating.
+      continue-on-error: true
+      run: |
+        python -m venv "$env:RUNNER_TEMP\gatevenv"
+        & "$env:RUNNER_TEMP\gatevenv\Scripts\pip.exe" install --quiet -r tools\claude-gate\requirements.txt
+        # Mock backend: malformed bodies, hang-ups, held tool turns,
+        # limits, requests a web page can make.
+        & "$env:RUNNER_TEMP\gatevenv\Scripts\python.exe" tests\host\gate\edge.py claude tools\claude-gate\claude_gate.py
         if ($LASTEXITCODE -ne 0) { exit 1 }
 
     - name: Run system call fuzzing (fixed seeds)

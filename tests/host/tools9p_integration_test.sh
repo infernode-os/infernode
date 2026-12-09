@@ -57,7 +57,10 @@ emu_c() {
         "path=(/dis/veltro /dis/cmd /dis .); $cmd" \
         </dev/null >"$log" 2>&1
     local rc=$?
-    OUTPUT=$(cat "$log")
+    # What an emulator built with SDL says of a host with no display
+    # is not the command's output: "error: XDG_RUNTIME_DIR ..." was
+    # taken for a tool's error.
+    OUTPUT=$(grep -v -e '^error: XDG_RUNTIME_DIR' -e '^sdl3_preinit:' -e '^fs: fsqid: top-bit dev' "$log")
     if emu_timeout_ok "$rc"; then
         info "[$name] ok: $OUTPUT"
         return 0
@@ -716,6 +719,71 @@ if emu_c "provision_covered_descendant" 14 \
 else
     fail "covered descendant child path provisioning probe failed"
 fi
+
+# ── todo across calls ────────────────────────────────────────────────────────
+
+echo ""
+echo "── todo ──"
+
+# Each call runs in a name space made for it: a list kept in a file that
+# was not there when the view was made was lost with the view, so "done 1"
+# after "add" was "item 1 not found", every time (agentcampaign's edit).
+# And one activity's list is not another's.
+if emu_c "todo_calls" 25 \
+    "tools9p -b todo todo read task & sleep 3; echo clear > /tool/todo/ctl; cat /tool/todo/ctl; echo; echo 'add alpha' > /tool/todo/ctl; cat /tool/todo/ctl; echo; echo 'add beta' > /tool/todo/ctl; cat /tool/todo/ctl; echo; echo 'done 1' > /tool/todo/ctl; cat /tool/todo/ctl; echo; echo list > /tool/todo/ctl; cat /tool/todo/ctl; echo; echo '13 tools=todo' > /tool/provision; sleep 5; echo list > /tool.13/todo/ctl; cat /tool.13/todo/ctl; echo; echo 'add gamma' > /tool.13/todo/ctl; cat /tool.13/todo/ctl; echo; echo list > /tool/todo/ctl; cat /tool/todo/ctl"; then
+    if echo "$OUTPUT" | grep -q 'item 1 not found'; then
+        fail "todo: an item added was not found by the next call (output: $OUTPUT)"
+    elif ! echo "$OUTPUT" | grep -q 'item 1 done: alpha'; then
+        fail "todo: done 1 after add did not mark it (output: $OUTPUT)"
+    elif ! echo "$OUTPUT" | grep -q '(no items)'; then
+        fail "todo: a task saw activity 0's list (output: $OUTPUT)"
+    elif echo "$OUTPUT" | sed -n '/added item 1: gamma/,$p' | tail -n +2 | grep -q gamma; then
+        fail "todo: activity 0 saw the task's item (output: $OUTPUT)"
+    else
+        pass "todo keeps its list across calls, one list an activity"
+    fi
+else
+    fail "todo probe failed"
+fi
+
+echo ""
+echo "── another emulator's shadows ──"
+
+# A call's restricted view is made of placeholders in a shadow directory
+# named PID-SEQ-MS under /tmp/.veltro-ns/shadow, and the call's shadows
+# were reclaimed by removing every name beginning "PID-".  Another
+# emulator sharing /tmp (Lucifer and a standalone Xenith both use
+# ~/.infernode/tmp; agentcampaign runs three on one root) has the same
+# pids, and its live shadows went: its calls lost /tmp, /mnt and /usr
+# ("subagents could not open a model session").  Here a neighbour's
+# shadow stands for every pid a call could have.
+NB="$ROOT/tmp/.veltro-ns/shadow"
+mkdir -p "$NB"
+p=1
+while [ $p -le 3000 ]; do
+    mkdir -p "$NB/$p-999999-1"
+    : > "$NB/$p-999999-1/keep"
+    p=$((p + 1))
+done
+if emu_c "neighbour_shadows" 25 \
+    "tools9p read list & sleep 3; echo /dis > /tool/list/ctl; cat /tool/list/ctl > /dev/null; echo /dis > /tool/list/ctl; cat /tool/list/ctl > /dev/null; echo /dis > /tool/list/ctl; cat /tool/list/ctl > /dev/null; echo /lib/sh/profile > /tool/read/ctl; cat /tool/read/ctl > /dev/null; sleep 2; echo CALLS_DONE"; then
+    gone=0
+    p=1
+    while [ $p -le 3000 ]; do
+        [ -f "$NB/$p-999999-1/keep" ] || gone=$((gone + 1))
+        p=$((p + 1))
+    done
+    if ! echo "$OUTPUT" | grep -q CALLS_DONE; then
+        fail "neighbour shadows: the calls did not finish (output: $OUTPUT)"
+    elif [ "$gone" -ne 0 ]; then
+        fail "neighbour shadows: a call's reclaim removed $gone of another emulator's live shadows"
+    else
+        pass "a call's reclaim removes its own shadows, not another emulator's"
+    fi
+else
+    fail "neighbour shadows probe failed"
+fi
+rm -rf "${NB:?}"/*-999999-1
 
 # ── summary ──────────────────────────────────────────────────────────────────
 

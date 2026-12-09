@@ -1500,6 +1500,10 @@ startharness()
 	args = "-S" :: sys->sprint("%s/%d", AgentLib->SCRATCH_PATH, actid) :: args;
 	args = "-m" :: toolmount :: args;
 	args = "-n" :: string maxsteps :: args;
+	# The activity is the agent: its todo list, plans and memory are the
+	# activity's (a task's go with it, activity 0's are kept), not a
+	# session's of the harness (veltrosrv(4) -A).
+	args = "-A" :: args;
 	if(verbose)
 		args = "-v" :: args;
 	if(toolargs != nil)

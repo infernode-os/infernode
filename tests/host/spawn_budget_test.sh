@@ -42,4 +42,23 @@ if grep -q '^--- FAIL' "$OUT" || ! grep -q '^3 passed' "$OUT"; then
 	exit 1
 fi
 echo "PASS: a spawned child loads budget tools and cannot load others"
+
+# A budget without plan: children given no tools start with none.
+kill "$EMUPID" 2>/dev/null; wait "$EMUPID" 2>/dev/null || true
+: >"$OUT"
+"$EMU" -r"$ROOT" /dis/sh.dis -c \
+	"path=(/dis/veltro /dis/cmd /dis .); tools9p -b read spawn read & sleep 3; /dis/tests/spawn_budget_test.dis -v -noplan; echo '=== SPAWN BUDGET DONE'" \
+	</dev/null >"$OUT" 2>&1 &
+EMUPID=$!
+i=0
+while [ $i -lt 90 ] && ! grep -q '=== SPAWN BUDGET DONE' "$OUT"; do
+	sleep 1
+	i=$((i + 1))
+done
+if grep -q '^--- FAIL' "$OUT" || ! grep -q '^1 passed' "$OUT"; then
+	grep -E -A6 -- '^--- (FAIL|SKIP)|^=== RUN' "$OUT" || tail -20 "$OUT"
+	echo "FAIL: a child given no tools, plan not in the budget, was refused"
+	exit 1
+fi
+echo "PASS: children given no tools start where plan is not in the budget"
 echo "spawn_budget_test: PASS"

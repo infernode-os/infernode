@@ -37,13 +37,19 @@ include "encoding.m";
 
 include "llmclient.m";
 
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: a copy taken at
+# load is a descriptor number of its own, which a caller making a new
+# descriptor group (llmsrv's serve loop) frees, and the next connection
+# dialled then takes; messages went into the model service's connection.
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 debugseq := 0;
 
 init()
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 
 	str = load String String->PATH;
 	if(str == nil)
@@ -217,7 +223,7 @@ askanthropic(apikey, apiurl: string, req: ref AskRequest): (ref AskResponse, str
 		ms := retrydelay(err, attempt);
 		if(ms < 0)
 			return (resp, err);
-		sys->fprint(stderr, "llmclient: %s; trying again in %d ms\n", err, ms);
+		sys->fprint(stderr(), "llmclient: %s; trying again in %d ms\n", err, ms);
 		sys->sleep(ms);
 	}
 }
@@ -358,7 +364,7 @@ buildanthropicrequest(req: ref AskRequest): string
 			s += ",";
 		first = 0;
 		msg := buildanthropicmessage(m);
-		sys->fprint(stderr, "llmclient: msg[%d] role=%s sc=%d content=%d\n",
+		sys->fprint(stderr(), "llmclient: msg[%d] role=%s sc=%d content=%d\n",
 			mi, m.role, len m.sc, len m.content);
 		s += msg;
 		mi++;
@@ -372,13 +378,13 @@ buildanthropicrequest(req: ref AskRequest): string
 		if(!first)
 			s += ",";
 		s += buildtoolresultsmessage(req.toolresults, 1);
-		sys->fprint(stderr, "llmclient: msg[%d] appended tool_results\n", mi);
+		sys->fprint(stderr(), "llmclient: msg[%d] appended tool_results\n", mi);
 	} else if(req.prompt != "") {
 		if(!first)
 			s += ",";
 		s += "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + jquote(req.prompt) +
 			",\"cache_control\":{\"type\":\"ephemeral\"}}]}";
-		sys->fprint(stderr, "llmclient: msg[%d] appended prompt (%d bytes)\n", mi, len req.prompt);
+		sys->fprint(stderr(), "llmclient: msg[%d] appended prompt (%d bytes)\n", mi, len req.prompt);
 	}
 
 	# Prefill, where the model takes one (legacy, and no tools)
@@ -857,7 +863,7 @@ ERRBODYMAX: con 4096;
 
 _sseconsume(r: ref HResp, req: ref AskRequest, ant: ref AntState): (ref AskResponse, string, int)
 {
-	st := ref _SseState("", 0, "", nil, nil, nil, 0);
+	st := ref _SseState("", 0, "", nil, nil, nil, 0, "");
 	bodybuf := array[0] of byte;
 	status := r.status;
 	httperr := "";
@@ -984,7 +990,7 @@ askopenai(baseurl, apikey: string, req: ref AskRequest): (ref AskResponse, strin
 		ms := retrydelay(err, attempt);
 		if(ms < 0)
 			return (resp, err);
-		sys->fprint(stderr, "llmclient: %s; trying again in %d ms\n", err, ms);
+		sys->fprint(stderr(), "llmclient: %s; trying again in %d ms\n", err, ms);
 		sys->sleep(ms);
 	}
 }
@@ -1470,6 +1476,7 @@ _SseState: adt {
 	tcnames:  list of string;
 	tcargs:   list of string;
 	shown:    int;	# some of the answer reached the stream
+	err:      string;	# an error event in the stream: the answer is that
 };
 
 # Process one parsed SSE event JSON value into the running state.
@@ -1477,6 +1484,15 @@ _SseState: adt {
 # because the adt itself is shared).
 _ssehandle_event(jv: ref JValue, st: ref _SseState, req: ref AskRequest)
 {
+	# An error in the stream ({"error": {...}} in place of a chunk), as
+	# OpenAI sends one that comes after the 200 and as the CLI gates send
+	# a refused login or a spent quota: the answer is the error.  Taken
+	# for a chunk with no choices, it was an empty reply, which the agent
+	# was nudged to answer twice, and the user never told why.
+	if((errv := jv.get("error")) != nil) {
+		st.err = errtext(errv);
+		return;
+	}
 	# Usage
 	usagev := jv.get("usage");
 	if(usagev != nil) {
@@ -1563,8 +1579,25 @@ _ssehandle_event(jv: ref JValue, st: ref _SseState, req: ref AskRequest)
 # Build the final AskResponse from the accumulated SSE state.
 # Shared between the streaming driver (askopenaistream) and the
 # buffered fallback (parseopenaisseresponse).
+# An error value's words: its message, else its type, else its JSON.
+errtext(errv: ref JValue): string
+{
+	pick es := errv { String => return es.s; }
+	m := jstr(errv, "message");
+	t := jstr(errv, "type");
+	if(m != "" && t != "")
+		return t + ": " + m;
+	if(m != "")
+		return m;
+	if(t != "")
+		return t;
+	return "API error: " + errv.text();
+}
+
 _ssebuild_response(st: ref _SseState, req: ref AskRequest): (ref AskResponse, string)
 {
+	if(st.err != "")
+		return (nil, st.err);
 	if(st.tokens == 0)
 		st.tokens = estimatetokens(st.fulltext);
 
@@ -1664,6 +1697,10 @@ _ssedrain_lines(buf: array of byte, st: ref _SseState, req: ref AskRequest, ant:
 			continue;
 		}
 		_ssehandle_event(jv, st, req);
+		if(st.err != "") {
+			done = 1;
+			break;
+		}
 	}
 	# Anything from `start` onwards is the trailing partial line —
 	# return it so the caller carries it forward to the next read.
@@ -1694,7 +1731,7 @@ parseopenaisseresponse(body: string, req: ref AskRequest): (ref AskResponse, str
 	# in one go (askopenaistream's non-streaming peer, error fallback,
 	# or the existing fallback tests). For true incremental streaming,
 	# askopenaistream uses _ssehandle_event + _ssebuild_response directly.
-	st := ref _SseState("", 0, "", nil, nil, nil, 0);
+	st := ref _SseState("", 0, "", nil, nil, nil, 0, "");
 	lines := splitlines(body);
 	for(; lines != nil; lines = tl lines) {
 		line := hd lines;
@@ -1710,6 +1747,8 @@ parseopenaisseresponse(body: string, req: ref AskRequest): (ref AskResponse, str
 		if(jerr != nil)
 			continue;
 		_ssehandle_event(jv, st, req);
+		if(st.err != "")
+			break;
 	}
 	return _ssebuild_response(st, req);
 }
@@ -1790,7 +1829,7 @@ extracttexttoolcalls(content: string, tooldefs: list of ref ToolDef): (string, l
 	count := 0;
 	for(cl := calls; cl != nil; cl = tl cl)
 		count++;
-	sys->fprint(stderr, "llmclient: fallback tool parser: extracted %d tool calls from text\n", count);
+	sys->fprint(stderr(), "llmclient: fallback tool parser: extracted %d tool calls from text\n", count);
 
 	# Reverse calls to preserve original order
 	rev: list of (string, string, string);

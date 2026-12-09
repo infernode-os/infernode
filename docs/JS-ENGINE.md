@@ -1095,8 +1095,11 @@ test262 subset passes one more, 8,671.  What allocates now is what
 the program asked for: strings joined, objects and their slots, the
 arrays of keys, numbers made text.
 
-What is left of the heap's share is the pool itself: the lock is a
-fifth of a microsecond for each allocation and release, and it is
-there because a kernel process may free into the Dis heap while the VM
-runs.  Taking it away means proving nothing does, which is a change to
-the emulator and not to the engine.
+What is left of the heap's share is the pool itself, and its lock is
+not worth taking away.  The lock is there because a kernel process may
+free into the Dis heap while the VM runs; an emulator built with no
+lock at all on the heap pool (unsound, for the measurement only) ran
+the page workload 1 to 4% faster by medians and 1 to 2% by the best
+of seven runs each, now that the workload allocates a quarter of what
+it did.  Proving that nothing frees from outside the VM, in every
+device and on every host, is not a trade for that.

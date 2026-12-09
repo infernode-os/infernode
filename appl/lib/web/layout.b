@@ -16794,9 +16794,9 @@ colorimg(c: int): ref Image
 	a := c & 255;
 	pc := c;
 	if(a != 255) {
-		r := ((c >> 24) & 255) * a / 255;
-		g := ((c >> 16) & 255) * a / 255;
-		b := ((c >> 8) & 255) * a / 255;
+		r := (((c >> 24) & 255) * a + 127) / 255;	# rounded, as Chromium's (hsla-clamp-negative-saturation)
+		g := (((c >> 16) & 255) * a + 127) / 255;
+		b := (((c >> 8) & 255) * a + 127) / 255;
 		pc = (r << 24) | (g << 16) | (b << 8) | a;
 	}
 	img := display.newimage(Rect((0, 0), (1, 1)), Draw->RGBA32, 1, pc);
@@ -20126,7 +20126,7 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 premul(c: int): array of byte
 {
 	a := c & 255;
-	return array[] of {byte a, byte (((c >> 8) & 255) * a / 255), byte (((c >> 16) & 255) * a / 255), byte (((c >> 24) & 255) * a / 255)};
+	return array[] of {byte a, byte ((((c >> 8) & 255) * a + 127) / 255), byte ((((c >> 16) & 255) * a + 127) / 255), byte ((((c >> 24) & 255) * a + 127) / 255)};
 }
 
 # A radial gradient's ending shape over r, from its first argument a

@@ -1959,6 +1959,7 @@ btsetup()
 	(txt, found) := slurp(Btfile);
 	if(!found)
 		return;
+	btradiopm();
 	# the radio's own device where the board has one (#H, #1330), its
 	# UART as a serial port where it has not yet
 	transport := "/dev/eia0";
@@ -1986,6 +1987,22 @@ btsetup()
 		return;
 	}
 	spawn btjoin(txt);
+}
+
+#
+# A board using Bluetooth has its Wi-Fi's power save on. The two share
+# one antenna, and with power save off the Wi-Fi half never yields it:
+# every LE connection failed to be established while Wi-Fi was
+# associated (a Pi 5, 0 of 4; on, 4 of 4). Off is the driver's default
+# for its latency, so only a board whose card configures Bluetooth pays
+# it. The driver keeps the setting for the radio's bring-up, whenever
+# that comes; no radio, nothing done.
+#
+btradiopm()
+{
+	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "pm 2");
 }
 
 btjoin(txt: string)

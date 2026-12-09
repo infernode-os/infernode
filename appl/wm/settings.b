@@ -2765,6 +2765,12 @@ netaction(verb: string)
 		if(verb == "btoff")
 			v = "down";
 		flashstatus("Bluetooth " + v + "...");
+		# Bluetooth on wants the Wi-Fi radio's power save on: they
+		# share an antenna, and with it off no LE connection is made
+		# while Wi-Fi is associated (init does the same at boot)
+		if(verb == "bton" && wifi_ifc != nil &&
+		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil)
+			sys->fprint(pfd, "pm 2");
 		spawn ctlworker(v, v);
 	"btdisc" =>
 		v := "off";

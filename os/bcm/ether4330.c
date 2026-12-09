@@ -279,6 +279,7 @@ struct Ctlr
 	int	reader;		/* rproc has been started */
 	int	timer;		/* lproc has been started */
 	int	fwbytes;	/* size of the firmware uploaded */
+	int	pm;		/* power save ctl asked for, plus one; 0 for the chip's default */
 	char	ver[128];	/* what the firmware says it is */
 
 	int	chipid;
@@ -2912,7 +2913,20 @@ wlinit(Ether *edev, Ctlr *ctlr)
 	memset(edev->nif.bcast, 0xFF, Eaddrlen);
 	print("ether4330: addr %E\n", edev->ea);
 	wlsetint(ctlr, "assoc_listen", 10);
-	if(ctlr->chipid == 43430 || ctlr->chipid == 0x4345)
+	/*
+	 * Power save. Off on these two by default, for Wi-Fi's latency:
+	 * on, a quiet link's first packets wait for the next beacon (pings
+	 * of 140 ms on average and 700 at worst, against 8). But with it
+	 * off the radio never yields the antenna it shares with Bluetooth,
+	 * and every LE connection to a mouse failed to be established
+	 * (0x3E) while Wi-Fi was associated (0 of 4; with pm 2, 4 of 4).
+	 * So it is init's to choose by what the board uses: "pm" on ctl,
+	 * kept here for each bring-up, and init asks for 2 when the card
+	 * configures Bluetooth (#1401).
+	 */
+	if(ctlr->pm)
+		wlcmdint(ctlr, 0x56, ctlr->pm - 1);
+	else if(ctlr->chipid == 43430 || ctlr->chipid == 0x4345)
 		wlcmdint(ctlr, 0x56, 0);	/* powersave off */
 	else
 		wlcmdint(ctlr, 0x56, 2);	/* powersave FAST */
@@ -3420,10 +3434,14 @@ etherbcmctl(Ether *edev, void *a, long n)
 		iodebug = atoi(cb->f[1]);
 		break;
 	case CMpm:
+		/* kept for every bring-up; applied now if the firmware runs */
 		if((i = atoi(cb->f[1])) < 0 || i > 2)
 			cmderror(cb, "pm is 0, 1 or 2");
-		wlrunning(ctl);
-		wlcmdint(ctl, 0x56, i);		/* WLC_SET_PM */
+		if(!ctl->present)
+			error("ether4330: no radio");
+		ctl->pm = i + 1;
+		if(ctl->running)
+			wlcmdint(ctl, 0x56, i);		/* WLC_SET_PM */
 		break;
 	case CMbtcmode:
 		wlrunning(ctl);
@@ -3527,6 +3545,8 @@ etherbcmifstat(Ether *edev, void *a, long n, ulong offset)
 	if(ctl->present)
 		l += snprint(p+l, 512-l, "chip: %#ux rev %d\n", ctl->chipid, ctl->chiprev);
 	l += snprint(p+l, 512-l, "firmware: %s\n", ctl->running? ctl->ver : "not loaded");
+	if(ctl->pm)
+		l += snprint(p+l, 512-l, "powersave: %d\n", ctl->pm - 1);
 	if(ctl->running)
 		l += snprint(p+l, 512-l, "firmware bytes: %d\n", ctl->fwbytes);
 	/*

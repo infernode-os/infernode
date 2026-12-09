@@ -1234,6 +1234,16 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 					k.st.decorationcolor = box.st.decorationcolor;
 				k.st.decoration |= box.st.decoration;
 			}
+			if(box.st.position == Style->Prelative && !isoof(k) && moves(box.st)) {
+				# the inline's offset moves the block in it too (CSS 2.2
+				# §9.4.3; position-relative-001): an anonymous block
+				# between them, offset as the inline is
+				a := anonblock(box, k :: nil);
+				a.st = ref *a.st;
+				a.st.position = Style->Prelative;
+				(a.st.top, a.st.right, a.st.bottom, a.st.left) = (box.st.top, box.st.right, box.st.bottom, box.st.left);
+				k = a;
+			}
 			r = k :: r;
 		} else
 			run = k :: run;
@@ -1468,6 +1478,13 @@ flushrun(box: ref Box, run, r: list of ref Box): list of ref Box
 		if(isoof(hd l))
 			r = hd l :: r;
 	return r;
+}
+
+# a relative position's insets that move the box
+moves(st: ref St): int
+{
+	return st.top.kind != Style->Lauto || st.right.kind != Style->Lauto ||
+		st.bottom.kind != Style->Lauto || st.left.kind != Style->Lauto;
 }
 
 anonblock(parent: ref Box, kids: list of ref Box): ref Box
@@ -4294,6 +4311,13 @@ selfalign(k, b: ref Box): int
 }
 
 # a box's border-box main size from a length, or -1
+# min-content, max-content or fit-content: in the block axis, the
+# content's height
+contentkw(v: Len): int
+{
+	return (v.kind == Style->Lmin || v.kind == Style->Lmax || v.kind == Style->Lfit) && !zlen(v);
+}
+
 mainsize(k: ref Box, v: Len, row, avail: int): int
 {
 	if(row)
@@ -4454,7 +4478,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					pcthbox = k;
 					pcthval = ch - k.mt - k.mb - vextra(k);
 				}
-				(nil, mx) := intrinsic(k);
+				mx: int;
+				if(ks.basis.kind == Style->Lcontent) {
+					# its content's size, not its width's, measured
+					# afresh (flexbox-flex-basis-content-001a)
+					onw := nowidth;
+					nowidth = k;
+					(nil, mx) = intrinsic1(k);
+					nowidth = onw;
+				} else
+					(nil, mx) = intrinsic(k);
 				pcthbox = nil;
 				pcth = opcth;
 				base = mx - mgs(k);
@@ -4476,6 +4509,15 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			mxv = ks.maxheight;
 		}
 		minm := mainsize(k, mnv, row, maindef);
+		if(!row && minm < 0 && contentkw(mnv)) {
+			# min-height: min-content and kin: a column item's
+			# content height (flex-item-min-height-min-content)
+			if(contenth < 0) {
+				k.w = flexcrossw(k, b, cw);
+				contenth = contentheightof(l, k, cw);
+			}
+			minm = contenth;
+		}
 		if(minm < 0) {
 			minm = 0;
 			# (overflow: clip does not take the minimum away, Overflow 3 §3.1)
@@ -4497,6 +4539,14 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					minm = mn - mgs(k);
 					if(rath >= 0)
 						minm = transferred(k, rath);	# its min-content size through the ratio
+					else if(k.kind == Kreplaced && ks.height.kind == Style->Lauto && ch >= 0 && !wrap &&
+					   flexstretched(k, st) && (ar := aspect(k, k.iw, k.ih)) > 0.0) {
+						# an image stretched to the line: its width at
+						# that height (flex-minimum-width-flex-items-013)
+						sh := clamph(k, ch - k.mt - k.mb, ch) - vextra(k);
+						if(sh >= 0)
+							minm = ir(real sh * ar) + hextra(k);
+					}
 					else if(ks.aspect > 0.0 && k.kind != Kreplaced)
 						minm = ratiobound(k, minm, ch);	# clamped by the min- and max-height through it (§4.5)
 					# no larger than a definite specified size
@@ -4524,8 +4574,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		if(!row && minm < vextra(k))
 			minm = vextra(k);
 		fi.minm = real minm;
-		if(mxv.kind != Style->Lnone)
+		if(mxv.kind != Style->Lnone) {
 			fi.maxm = real mainsize(k, mxv, row, maindef);
+			if(!row && fi.maxm < 0.0 && contentkw(mxv)) {
+				if(contenth < 0) {
+					k.w = flexcrossw(k, b, cw);
+					contenth = contentheightof(l, k, cw);
+				}
+				fi.maxm = real contenth;	# (flex-item-max-height-min-content)
+			}
+		}
 		if(mnv.kind == Style->Lauto && fi.maxm >= 0.0 && fi.minm > fi.maxm)
 			fi.minm = fi.maxm;	# the automatic minimum is clamped by a definite maximum (§4.5; auto-margins-002)
 		fi.hyp = clampr(fi.base, fi.minm, fi.maxm);
@@ -4690,13 +4748,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				# tall as they flex to, for their own content too, as Chrome has
 				# it; Vercel's hero, flex-1 columns in a column of min-height:
 				# min(100svh - ..., 1100px), kept their content's height)
+				oa := asauto;
 				if(ch >= 0 || fixedmain || clamped) {
 					imposed = k;
 					imposedh = m;
-				}
+				} else if(ks.basis.kind != Style->Lauto && !(ks.basis.kind == Style->Lpx && ks.basis.pct == 0.0))
+					asauto = k;	# its basis, not its height, sized it: an indefinite height (percentage-heights-016)
 				layblock(l, k, cw, m, nil, 0, 0);
 				imposed = outer;
 				imposedh = outerh;
+				asauto = oa;
 				k.h = m;
 				fi.cross = k.w + k.ml + k.mr;
 			}
@@ -9523,12 +9584,49 @@ tspacing(b: ref Box): (int, int)
 }
 
 # the table's intrinsic (min, max) border-box widths
+# Columns a cell's width in pixels sizes, with a fraction: their sum
+# is rounded once, not each rounded and summed (3.6px and 3.6px are
+# 7, 4 and 3; 3.3px and 3.3px 3 and 4: subpixel-table-cell-width-001),
+# the last such column taking the difference, as Chromium snaps them.
+tpxfrac(t: ref Tgrid, mn, mx: array of int)
+{
+	n := len mn;
+	fu := array[n] of {* => 0.0};
+	for(sl := t.cells; sl != nil; sl = tl sl) {
+		c := hd sl;
+		wv := c.box.st.width;
+		if(c.cs != 1 || wv.kind != Style->Lpx || wv.pct != 0.0 || mn[c.c] != mx[c.c])
+			continue;
+		u := wv.px;
+		if(!c.box.st.borderbox)
+			u += real hextra(c.box);
+		if(ir(u) == mx[c.c] && u != real ir(u) && fu[c.c] == 0.0)
+			fu[c.c] = u - real ir(u);
+	}
+	sum := 0.0;
+	last := -1;
+	tot := 0;
+	for(i := 0; i < n; i++)
+		if(fu[i] != 0.0) {
+			sum += real mx[i] + fu[i];
+			tot += mx[i];
+			last = i;
+		}
+	if(last < 0)
+		return;
+	if((d := ir(sum) - tot) != 0 && mx[last] + d >= 0) {
+		mn[last] += d;
+		mx[last] += d;
+	}
+}
+
 tableintrinsic(b: ref Box): (int, int)
 {
 	t := tgrid(curdoc, b);
 	if(t.tb != nil)
 		tablehalves(t, b);
 	(mn, mx, nil, nil, nil) := tcolumns(t, 0);
+	tpxfrac(t, mn, mx);
 	(sx, nil) := tspacing(b);
 	if(t.ncols == 0)
 		sx = 0;
@@ -9610,6 +9708,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		sx = 0;
 	cw := b.w - hextra(b);	# the width the table's grid gets
 	(mn, mx, pct, pex, fixw) := tcolumns(t, cw);
+	tpxfrac(t, mn, mx);
 	summn := sx * (n + 1);
 	summx := summn;
 	for(i := 0; i < n; i++) {
@@ -9687,10 +9786,18 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			if(colw[i] < 0)
 				colw[i] = nz(avail - fixedw) / nz1(nfree);
 	} else {
-		# percentages first, then between min and max
+		# percentages first, then between min and max; of a width
+		# given with a fraction, their edges snapped, not each
+		# width rounded (subpixel-table-cell-width-002)
+		availf := real avail;
+		if(st.width.kind == Style->Lpx && st.width.pct == 0.0 && !st.borderbox && ir(st.width.px) == cw)
+			availf = st.width.px - real (sx * (n + 1));
+		ppos := 0.0;
 		for(i = 0; i < n; i++)
 			if(pct[i] >= 0.0) {
-				w := ir(pct[i] * real avail / 100.0) + pex[i];
+				pw := pct[i] * availf / 100.0;
+				w := ir(ppos + pw) - ir(ppos) + pex[i];
+				ppos += pw;
 				if(w > mn[i])
 					mn[i] = mx[i] = w;
 			}
@@ -9927,18 +10034,20 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			ox = g.x;
 			oy = g.y;
 		}
-		row.x = b.bl + b.pl - ox;
+		# rows and row groups span the columns, inside the spacing at
+		# the table's edges (visibility-collapse-border-spacing-001)
+		row.x = b.bl + b.pl + sx - ox;
 		row.y = rowy[r] - oy;
-		row.w = cw;
+		row.w = max(0, cw - 2*sx);
 		row.h = rowh[r];
 		if(g != nil && (r == 0 || t.groups[r-1] != g)) {
 			# the group spans its rows
 			last := r;
 			while(last + 1 < nr && t.groups[last + 1] == g)
 				last++;
-			g.x = b.bl + b.pl;
+			g.x = b.bl + b.pl + sx;
 			g.y = rowy[r];
-			g.w = cw;
+			g.w = max(0, cw - 2*sx);
 			g.h = rowy[last] + rowh[last] - rowy[r];
 			row.x = 0;
 			row.y = 0;
@@ -12639,6 +12748,23 @@ boxfracw(b: ref Box, w: int): real
 	return boxfrac(k);
 }
 
+# The fraction of a pixel an atomic inline's border box was rounded by:
+# boxfrac's, or a width of its own in pixels (width: 56.5px)
+atomfrac(k: ref Box): real
+{
+	if((d := boxfrac(k)) != 0.0)
+		return d;
+	wv := k.st.width;
+	if(wv.kind != Style->Lpx || wv.pct != 0.0)
+		return 0.0;
+	u := wv.px;
+	if(k.st.borderbox)
+		u -= real hextra(k);
+	if(ir(u) != k.w - hextra(k))
+		return 0.0;	# min-width or max-width took it
+	return u - real ir(u);
+}
+
 rmax(a, b: real): real
 {
 	if(a > b)
@@ -14712,8 +14838,15 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			layatomic(l, k, cw, f.ch);
 			w := k.ml + k.w + k.mr;
 			ah := k.mt + k.h + k.mb;
+			# its margins' fractions too, as an inline-block's are kept
+			# (flexbox-justify-content-horiz-001-ref: calc(140px / 3));
+			# what it takes on the line unrounded, which is what must fit
+			# (56.5px and 137.5px boxes fill 200px: flexbox-mbp-horiz-001-ref)
+			mlf := mfrac(k.st.ml, k.ml, cw);
+			mrf := mfrac(k.st.mr, k.mr, cw);
+			wr := real w + atomfrac(k) + mlf + mrf;
 			tallband(f, ln, ah);
-			if(ln.content && ln.x + real w > cutavail(ln) + rmax(0.01, f.slack) && atomicbreak(ln, k))  {
+			if(ln.content && ln.x + wr > cutavail(ln) + rmax(0.01, f.slack) && atomicbreak(ln, k))  {
 				mv := takeopens(ln);
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
@@ -14721,17 +14854,20 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				putopens(ln, mv);
 				tallband(f, ln, ah);
 			}
-			while(!ln.content && ln.x + real w > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
+			while(!ln.content && ln.x + wr > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
 				tallband(f, ln, ah);
 			runstart(ln);
-			# its margins' fractions too, as an inline-block's are kept
-			# (flexbox-justify-content-horiz-001-ref: calc(140px / 3))
-			mlf := mfrac(k.st.ml, k.ml, cw);
-			mrf := mfrac(k.st.mr, k.mr, cw);
 			px := ln.x + real k.ml + mlf;	# its border box's left edge, unrounded, rounded once
+			# a width of its own with a fraction: both edges rounded, as
+			# browsers snap a box to pixels (flexbox-mbp-horiz-001-ref)
+			if((af := atomfrac(k)) != 0.0 && boxfrac(k) == 0.0) {
+				sw := ir(px + real k.w + af) - ir(px);
+				if(sw == k.w - 1 || sw == k.w + 1)
+					k.w = sw;
+			}
 			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, 0, 0, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0);
 			ln.frags = fr :: ln.frags;
-			ln.x += real w + boxfrac(k) + mlf + mrf;	# the fractions it was rounded by go on
+			ln.x += wr;	# the fractions it was rounded by go on
 			ln.content = 1;
 		Ifloat =>
 			tx := ln.x;
@@ -18365,7 +18501,10 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 {
 	if(!rectok(inner))
 		return;
-	if(!inner.eq(clip) && hasradius(b) && !textmask) {
+	# (clipped in one axis alone, the clip is not rounded:
+	# rounded-overflow-clip-visible)
+	if(!inner.eq(clip) && hasradius(b) && !textmask &&
+	   (b.st.overflowx == Style->Ovisible) == (b.st.overflowy == Style->Ovisible)) {
 		layer := display.newimage(inner, Draw->RGBA32, 0, Draw->Transparent);
 		if(layer != nil) {
 			layer.clipr = inner;

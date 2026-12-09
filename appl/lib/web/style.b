@@ -147,8 +147,46 @@ evalexpr1(e: ref Expr, basis: real): real
 		if(v < lo)
 			v = lo;
 		return v;
+	'r' or 'o' or 'e' =>
+		a := evalexpr(e.kids[0], basis);
+		b := evalexpr(e.kids[1], basis);
+		if(b == 0.0)
+			return 0.0;	# (NaN: nothing)
+		q := a / b;
+		case e.op {
+		'o' =>
+			return a - b * math->floor(q);
+		'e' =>
+			return a - b * trunc(q);
+		}
+		case int e.px {
+		1 =>	q = math->ceil(q);
+		2 =>	q = math->floor(q);
+		3 =>	q = trunc(q);
+		* =>	q = math->floor(q + 0.5);	# nearest, a half up
+		}
+		return q * b;
+	'a' =>
+		v := evalexpr(e.kids[0], basis);
+		if(v < 0.0)
+			v = -v;
+		return v;
+	's' =>
+		v := evalexpr(e.kids[0], basis);
+		if(v > 0.0)
+			return 1.0;
+		if(v < 0.0)
+			return -1.0;
+		return 0.0;
 	}
 	return 0.0;
+}
+
+trunc(v: real): real
+{
+	if(v < 0.0)
+		return math->ceil(v);
+	return math->floor(v);
 }
 
 # ---- custom properties ----
@@ -4909,7 +4947,7 @@ length(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		return (1, Len(Lpx, 0.0, t.n, nil));
 	Kfunction =>
 		case t.s {
-		"calc" or "min" or "max" or "clamp" or "-webkit-calc" =>
+		"calc" or "min" or "max" or "clamp" or "-webkit-calc" or "round" or "mod" or "rem" or "abs" =>
 			e := calcexpr(t, ctx);
 			if(e == nil)
 				return (0, kw(Lauto));
@@ -5026,6 +5064,49 @@ calcexpr(t: ref Tok, ctx: ref Ctx): ref Expr
 		if(!sametype(kids))
 			return nil;
 		return ref Expr('c', 0.0, 0.0, kids);
+	"round" =>
+		# round([nearest | up | down | to-zero]?, A, B?) (Values 4 §10.6)
+		strat := 0.0;
+		if(args != nil && len (a0 := nows(hd args)) == 1 && a0[0].kind == Kident) {
+			case lower(a0[0].s) {
+			"nearest" =>	strat = 0.0;
+			"up" =>	strat = 1.0;
+			"down" =>	strat = 2.0;
+			"to-zero" =>	strat = 3.0;
+			* =>	strat = -1.0;
+			}
+			if(strat >= 0.0)
+				args = tl args;
+			else
+				strat = 0.0;
+		}
+		if(args == nil || len args > 2)
+			return nil;
+		a := sum(nows(hd args), ctx);
+		b := ref Expr('k', 1.0, 0.0, nil);
+		if(tl args != nil)
+			b = sum(nows(hd tl args), ctx);
+		if(a == nil || b == nil || !sametype(array[] of {a, b}))
+			return nil;
+		return ref Expr('r', strat, 0.0, array[] of {a, b});
+	"mod" or "rem" =>
+		if(len args != 2)
+			return nil;
+		a := sum(nows(hd args), ctx);
+		b := sum(nows(hd tl args), ctx);
+		if(a == nil || b == nil || !sametype(array[] of {a, b}))
+			return nil;
+		op := 'o';
+		if(t.s == "rem")
+			op = 'e';
+		return ref Expr(op, 0.0, 0.0, array[] of {a, b});
+	"abs" or "sign" =>
+		if(len args != 1 || (a := sum(nows(hd args), ctx)) == nil)
+			return nil;
+		op := 'a';
+		if(t.s == "sign")
+			op = 's';
+		return ref Expr(op, 0.0, 0.0, array[] of {a});
 	}
 	return nil;
 }
@@ -5055,7 +5136,18 @@ exprtype(e: ref Expr): int
 	'/' =>
 		if(len e.kids != 2)
 			return -1;
+		(a, b) := (exprtype(e.kids[0]), exprtype(e.kids[1]));
+		if(a < 0 || b < 0)
+			return -1;
+		if(b == 1)
+			return a;
+		if(a == 0)
+			return 1;	# a length over a length is a number (Values 4 §10.9)
+		return -1;
+	'r' or 'o' or 'e' or 'a' =>
 		return exprtype(e.kids[0]);
+	's' =>
+		return 1;
 	}
 	return -1;
 }
@@ -5184,7 +5276,7 @@ fold(e: ref Expr): (int, real, real)
 			return (1, CALCMAX, 0.0);
 		}
 		return (1, ap/bp, apc/bp);
-	'm' or 'M' or 'c' =>
+	'm' or 'M' or 'c' or 'r' or 'o' or 'e' or 'a' or 's' =>
 		# without percentages, evaluate now
 		for(i := 0; i < len e.kids; i++) {
 			(ok, nil, pc) := fold(e.kids[i]);
@@ -5205,8 +5297,10 @@ isnum(e: ref Expr): int
 		return 0;
 	'*' or '/' =>
 		return isnum(e.kids[0]) && isnum(e.kids[1]);
-	'+' or '-' =>
+	'+' or '-' or 'r' or 'o' or 'e' or 'a' =>
 		return isnum(e.kids[0]);
+	's' =>
+		return 1;
 	}
 	return 0;
 }
@@ -5897,6 +5991,15 @@ schemeof(v: array of ref Tok, parent: ref St, env: ref Env): int
 
 schemedark := -1;	# the element being cascaded's, or -1 outside the cascade
 
+# an sRGB channel of 0 to 255, linear
+lumch(v: int): real
+{
+	c := real v / 255.0;
+	if(c <= 0.04045)
+		return c / 12.92;
+	return math->pow((c + 0.055) / 1.055, 2.4);
+}
+
 colorfn(t: ref Tok): (int, int)
 {
 	if((k := nows(t.kids)) != nil && k[0].kind == Kident && lower(k[0].s) == "from")
@@ -5916,6 +6019,16 @@ colorfn(t: ref Tok): (int, int)
 		return colormix(t);
 	"color" =>
 		return colorspace(t);
+	"contrast-color" =>
+		# white or black, whichever contrasts more with the colour
+		# (Color 5 §8; WCAG 2's relative luminance, white on a tie)
+		(ok, c) := color(t.kids);
+		if(!ok || c == Ccurrent)
+			return (0, 0);
+		l := 0.2126*lumch((c >> 24) & 255) + 0.7152*lumch((c >> 16) & 255) + 0.0722*lumch((c >> 8) & 255);
+		if(1.05 / (l + 0.05) >= (l + 0.05) / 0.05)
+			return (1, int 16rFFFFFFFF);
+		return (1, int 16r000000FF);
 	}
 	(ok, ch, a) := channels(t);
 	if(!ok || !legacyok(t, ch))
@@ -7185,7 +7298,7 @@ borderparts(sub: list of string, x: array of ref Tok): list of (string, array of
 			s = t;
 		} else if(x[k].kind == Kdimension || (x[k].kind == Knumber && x[k].n == 0.0) ||
 			  (x[k].kind == Kident && (lower(x[k].s) == "thin" || lower(x[k].s) == "medium" || lower(x[k].s) == "thick")) ||
-			  (x[k].kind == Kfunction && (x[k].s == "calc" || x[k].s == "min" || x[k].s == "max" || x[k].s == "clamp"))) {
+			  (x[k].kind == Kfunction && (x[k].s == "calc" || x[k].s == "min" || x[k].s == "max" || x[k].s == "clamp" || x[k].s == "round" || x[k].s == "mod" || x[k].s == "rem" || x[k].s == "abs"))) {
 			if(w != nil || x[k].kind == Kdimension && x[k].n < 0.0)
 				return nil;	# a negative width makes the whole shorthand invalid (border-width-010)
 			w = t;
@@ -7688,8 +7801,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(lin)
 				l = Len(Lpx, p, pc, nil);
 		}
-		if(ok && (nm == "height" || nm == "min-height"))
-			l = zeropct(v, l);
+		if(ok && (nm == "height" || nm == "min-height" || nm == "flex-basis"))
+			l = zeropct(v, l);	# (a basis of 0% is a percentage, not 0px: percentage-heights-018)
 		if(!ok || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
 			return 0;	# a negative length or percentage is invalid (height-089)
 		case nm {
@@ -9671,7 +9784,7 @@ lentoks(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 			# the element's, now: the image is drawn without it
 			if((e := calcexpr(t, ctx)) != nil)
 				t = ref Tok(Knumber, nil, e.px, 1, nil);
-		} else if(t.kind == Kfunction && (t.s == "calc" || t.s == "min" || t.s == "max" || t.s == "clamp")) {
+		} else if(t.kind == Kfunction && (t.s == "calc" || t.s == "min" || t.s == "max" || t.s == "clamp" || t.s == "round" || t.s == "mod" || t.s == "rem" || t.s == "abs")) {
 			e := calcexpr(t, ctx);
 			if(e != nil) {
 				(lin, p, pc) := fold(e);

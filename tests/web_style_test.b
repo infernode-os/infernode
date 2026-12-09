@@ -411,7 +411,7 @@ testShorthands(t: ref T)
 	t.assert(e.grow == 0.0, "flex item default grow");
 	p = page("<style>#x { flex: 2 } #y { flex: none } #z { flex: 1 1 100px }</style><div style=display:flex><i id=x>x</i><i id=y>y</i><i id=z>z</i></div>");
 	x := st(p, "x");
-	t.assert(x.grow == 2.0 && x.shrink == 1.0 && x.basis.kind == Style->Lpx && x.basis.pct == 0.0, "flex: 2");
+	t.assert(x.grow == 2.0 && x.shrink == 1.0 && x.basis.kind == Style->Lcalc && x.basis.e != nil, "flex: 2 (a basis of 0%, which stays a percentage)");
 	t.asserteq(x.display, Style->Dblock, "flex items are blockified");
 	y := st(p, "y");
 	t.assert(y.grow == 0.0 && y.shrink == 0.0 && y.basis.kind == Style->Lauto, "flex: none");

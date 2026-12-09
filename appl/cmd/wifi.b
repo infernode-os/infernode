@@ -49,12 +49,10 @@ Wififile: con "/n/dos/wifi";
 Factotum: con "/mnt/factotum/ctl";
 Joinsecs: con 90;	# init's: one in-loop recovery by the supplicant, with margin
 
-stderr: ref Sys->FD;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 	str = load String String->PATH;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
@@ -77,7 +75,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		err = havefactotum();
 	}
 	if(err != nil){
-		sys->fprint(stderr, "wifi: %s\n", err);
+		sys->fprint(sys->fildes(2), "wifi: %s\n", err);
 		raise "fail:" + err;
 	}
 	case hd argv {
@@ -116,7 +114,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		arg->usage();
 	}
 	if(err != nil){
-		sys->fprint(stderr, "wifi: %s\n", err);
+		sys->fprint(sys->fildes(2), "wifi: %s\n", err);
 		raise "fail:" + err;
 	}
 }
@@ -391,7 +389,7 @@ join(essid: string, remember: int): string
 	if(remember){
 		err := keep(essid, pass);
 		if(err != nil)
-			sys->fprint(stderr, "wifi: not remembered: %s\n", err);
+			sys->fprint(sys->fildes(2), "wifi: not remembered: %s\n", err);
 	}
 	pass = nil;
 
@@ -484,6 +482,10 @@ wparun(wpa: Command, essid: string, pidc: chan of int)
 # had copies of this command's, so a caller reading this command's
 # output to its end (Settings' Join) never saw the end, said "no answer
 # from wifi" and left the panel waiting, though the join had worked.
+# Nor does this module keep an FD of its own (it had stderr): an FD holds
+# the descriptor group it came from, and the supplicant runs on in this
+# module, so a global FD kept this command's group, and the pipe in it,
+# alive as long as the supplicant ran.
 #
 detach(log: string)
 {

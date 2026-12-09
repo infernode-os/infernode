@@ -14,6 +14,12 @@
 
 #define RESERVED	256*1024
 
+/*
+ * What a restricted Prog (prog(3)) may not take of a pool: an eighth
+ * of it, and at least RESERVED (see emu/port/alloc.c)
+ */
+#define	RESSIZE(max)	((max)/8 > RESERVED? (max) - (max)/8: (max) - RESERVED)
+
 struct Pool
 {
 	char*	name;
@@ -1094,7 +1100,7 @@ poolsize(Pool *p, ulong max, int contig)
 	else if(max < RESERVED)
 		p->ressize = max;
 	else
-		p->ressize = max-RESERVED;
+		p->ressize = RESSIZE(max);
 	if (contig && max > 0) {
 		p->chunk = max-1024;		/* who asks for this has under 2GB */
 		x = poolalloc(p, p->chunk);

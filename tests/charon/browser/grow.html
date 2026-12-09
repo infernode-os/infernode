@@ -1,0 +1,31 @@
+<!doctype html>
+<title>Growing</title>
+<p>A page whose script keeps making forms, controls and links, and moving them.</p>
+<form id=f0><input name=a value=1><a href="a.html">a</a></form>
+<script>
+var n = 0;
+function grow() {
+	var b = document.body;
+	for (var i = 0; i < 300; i++) {
+		var f = document.createElement("form");
+		var d = document.createElement("div");
+		var x = document.createElement("input");
+		x.name = "x" + n; x.value = "" + n;
+		var a = document.createElement("a");
+		a.href = "b.html#" + n; a.textContent = "link " + n;
+		d.appendChild(x); d.appendChild(a); f.appendChild(d);
+		// a parent made after its children, and a node taken out again
+		var p = document.createElement("section");
+		p.appendChild(f);
+		// ahead of a walk of the document, and in the middle of it
+		if (n % 3 == 0 || !b.children.length)
+			b.appendChild(p);
+		else
+			b.children[(n * 7919) % b.children.length].appendChild(p);
+		if (n % 7 == 0 && b.firstElementChild) b.removeChild(b.firstElementChild);
+		n++;
+	}
+	if (n < 60000) setTimeout(grow, 0);
+}
+grow();
+</script>

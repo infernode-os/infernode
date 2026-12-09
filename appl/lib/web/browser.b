@@ -1030,6 +1030,21 @@ Session.links(s: self ref Session): array of ref Link
 		return nil;
 	d := pg.doc;
 	r: list of ref Link;
+	lock(s);	# the page's scripts change the document holding it
+	{
+		r = linksof(d);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	return toarray(r);
+}
+
+linksof(d: ref Doc): list of ref Link
+{
+	r: list of ref Link;
 	for(n := 1; n < d.n; n++) {
 		nd := d.nodes[n];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Ta && nd.tag != Dom->Tarea)
@@ -1050,7 +1065,7 @@ Session.links(s: self ref Session): array of ref Link
 		}
 		r = ref Link(n, u, squash(t)) :: r;
 	}
-	return toarray(r);
+	return r;
 }
 
 toarray(l: list of ref Link): array of ref Link
@@ -1133,24 +1148,32 @@ formnumbers(d: ref Doc): (array of int, array of int, array of int)
 # number the forms under root, and the nodes in them
 formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes, order: list of int): (int, list of int, list of int)
 {
+	# Within forms, which is as long as the document was when the
+	# walk began: a node made after (by a page's script, if the caller
+	# does not hold the lock) is left out with what follows it, and
+	# the walk takes no more steps than there are nodes.  It indexed
+	# forms with every node there was ("array bounds error").
+	nn := len forms;
 	forms[root] = 0;
 	n := d.nodes[root].first;
-	while(n > 0 && n < d.n) {
+	for(k := 0; n > 0 && n < nn && k < 2*nn; k++) {
 		nd := d.nodes[n];
 		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Tform) {
 			nf++;
 			nodes = n :: nodes;
 			forms[n] = nf;
-		} else
+		} else if(nd.parent > 0 && nd.parent < nn)
 			forms[n] = forms[nd.parent];
+		else
+			forms[n] = 0;
 		order = n :: order;
-		if(nd.first != 0 && !(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Ttemplate)) {
+		if(nd.first > 0 && nd.first < nn && !(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Ttemplate)) {
 			n = nd.first;
 			continue;
 		}
-		while(n != root && d.nodes[n].next == 0)
+		while(n != root && n > 0 && n < nn && (d.nodes[n].next <= 0 || d.nodes[n].next >= nn))
 			n = d.nodes[n].parent;
-		if(n == root)
+		if(n == root || n <= 0 || n >= nn)
 			break;
 		n = d.nodes[n].next;
 	}
@@ -1322,18 +1345,26 @@ Session.fields(s: self ref Session): array of ref Field
 	if(pg == nil)
 		return nil;
 	d := pg.doc;
-	(forms, nil, order) := formnumbers(d);
-	fl := dom->flat(d);
 	r: list of ref Field;
-	for(k := 0; k < len order; k++)
-		if(iscontrol(d, n := order[k])) {
-			f := field(d, forms[n], n);
-			# a button's label, as shown: a component's is often what
-			# the page put in its slot
-			if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
-				f.value = squash(shown(d, fl, n));
-			r = f :: r;
-		}
+	lock(s);	# the page's scripts change the document holding it
+	{
+		(forms, nil, order) := formnumbers(d);
+		fl := dom->flat(d);
+		for(k := 0; k < len order; k++)
+			if(iscontrol(d, n := order[k])) {
+				f := field(d, forms[n], n);
+				# a button's label, as shown: a component's is often what
+				# the page put in its slot
+				if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
+					f.value = squash(shown(d, fl, n));
+				r = f :: r;
+			}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
 	a := array[len r] of ref Field;
 	for(i := len a - 1; i >= 0; i--) {
 		a[i] = hd r;
@@ -1410,15 +1441,26 @@ Session.set(s: self ref Session, n: int, value: string): string
 	if(pg == nil)
 		return "no page";
 	d := pg.doc;
-	if(n <= 0 || n >= d.n || !iscontrol(d, n))
-		return sys->sprint("node %d is not a form control", n);
-	if(disabled(d, n))
-		return sys->sprint("node %d is disabled", n);
-	lock(s);
-	err := setfield(d, n, value);
-	if(err == nil)
-		update(s, pg);
+	lock(s);	# the page's scripts change the document holding it
+	err: string;
+	{
+		if(n <= 0 || n >= d.n || !iscontrol(d, n))
+			err = sys->sprint("node %d is not a form control", n);
+		else if(disabled(d, n))
+			err = sys->sprint("node %d is disabled", n);
+		else {
+			err = setfield(d, n, value);
+			if(err == nil)
+				update(s, pg);
+		}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
 	unlock(s);
+	if(err != nil)
+		return err;
 	if(err == nil) {
 		event(s, "update");
 		if(realmof(s) != nil) {
@@ -1447,7 +1489,7 @@ setfield(d: ref Doc, n: int, value: string): string
 			# one of a group: the others in its form with its name go off
 			(forms, nil, nil) := formnumbers(d);
 			name := d.attr(n, "name");
-			for(m := 1; m < d.n; m++)
+			for(m := 1; m < len forms; m++)
 				if(m != n && iscontrol(d, m) && kindof(d, m) == "radio" &&
 				   forms[m] == forms[n] && name != "" && d.attr(m, "name") == name)
 					d.delattr(m, "checked");
@@ -1489,15 +1531,57 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	if(pg == nil)
 		return "no page";
 	d := pg.doc;
-	(forms, fnode, order) := formnumbers(d);
-	if(form < 1 || form >= len fnode)
+	# the form, then what it sends, read holding the lock (the page's
+	# scripts change the document holding it), and not while a script
+	# is asked whether to send it, which takes the lock to answer
+	lock(s);
+	fe := 0;
+	{
+		(nil, fnode, nil) := formnumbers(d);
+		if(form >= 1 && form < len fnode)
+			fe = fnode[form];
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	if(fe <= 0)
 		return sys->sprint("no form %d", form);
-	fe := fnode[form];
 	if(realmof(s) != nil) {
 		reply := chan[1] of int;
 		if(ask(s, ref Event.Submit(fe, submitter, reply), reply) || s.pg != pg)
 			return nil;
 	}
+	lock(s);
+	err, method, url, q: string;
+	{
+		(err, method, url, q) = formquery(d, form, fe, submitter);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	if(err != nil)
+		return err;
+	if(method == "post")
+		return navigate(s, url, "POST", "application/x-www-form-urlencoded", array of byte q, Hnew);
+	u := unfrag(url);
+	for(i := 0; i < len u; i++)
+		if(u[i] == '?') {
+			u = u[0:i];
+			break;
+		}
+	return navigate(s, u + "?" + q, "GET", nil, nil, Hnew);
+}
+
+# what form sends, submitter its button: (error, method, url, query)
+formquery(d: ref Doc, form, fe, submitter: int): (string, string, string, string)
+{
+	(forms, fnode, order) := formnumbers(d);
+	if(form < 1 || form >= len fnode || fnode[form] != fe)
+		return (sys->sprint("form %d is gone", form), nil, nil, nil);
 	action := d.attr(fe, "action");
 	method := lower(d.attr(fe, "method"));
 	if(submitter > 0 && submitter < d.n) {
@@ -1539,15 +1623,7 @@ Session.submit(s: self ref Session, form, submitter: int): string
 			q = pair(q, f.name, f.value);
 		}
 	}
-	if(method == "post")
-		return navigate(s, url, "POST", "application/x-www-form-urlencoded", array of byte q, Hnew);
-	u := unfrag(url);
-	for(i = 0; i < len u; i++)
-		if(u[i] == '?') {
-			u = u[0:i];
-			break;
-		}
-	return navigate(s, u + "?" + q, "GET", nil, nil, Hnew);
+	return (nil, method, url, q);
 }
 
 anyselected(l: list of (string, string, int)): int
@@ -2597,9 +2673,23 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	unlockrealms();
 	pidc := chan of int;
 	spawn realmhelper(r);
-	spawn realmrun(r, pidc);
+	spawn restricted(r, pidc);
 	r.pid = <-pidc;
 	spawn watchdog(r);
+}
+
+# The realm runs restricted (prog(3)): its allocations are refused past
+# seven eighths of a pool, and the browser's, a window manager's and a
+# shell's are not.  A script that doubled an array filled the heap
+# between two looks of the watchdog, and every process's allocation was
+# refused.  A process marks only what it spawns after, so the realm is
+# spawned by one that has marked itself, and goes.
+restricted(r: ref Realm, pidc: chan of int)
+{
+	fd := sys->open(sys->sprint("#p/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "restricted");
+	spawn realmrun(r, pidc);
 }
 
 # A task that runs too long (a script in an endless loop) holds the

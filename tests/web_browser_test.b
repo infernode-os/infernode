@@ -768,6 +768,47 @@ ticker(c: chan of int, ms: int)
 	}
 }
 
+# A page whose script keeps making and moving forms, controls and links
+# while forms and links are read: each answers (the readers walked the
+# document without the session's lock, with nodes made under them:
+# "array bounds error" in formnumbers, which took the file's server
+# with it)
+testGrowing(t: ref T)
+{
+	scripts(t, "on");
+	navto(t, "open " + DIR + "grow.html", DIR + "grow.html");
+	c := chan of string;
+	spawn readmany(c, 4000);
+	tick := chan of int;
+	spawn ticker(tick, 60000);
+	alt {
+	e := <-c =>
+		t.assertseq(e, "", "forms and links read while the page grows");
+	<-tick =>
+		t.fatal("forms and links not read in 60 s");
+	}
+	t.assertseq(chomp(rd("url")), DIR + "grow.html", "the session still answers");
+	scripts(t, "off");
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
+}
+
+readmany(c: chan of string, ms: int)
+{
+	t0 := sys->millisec();
+	n := 0;
+	while(sys->millisec() - t0 < ms) {
+		for(l := "forms" :: "links" :: nil; l != nil; l = tl l) {
+			s := rd(hd l);
+			if(len s >= 6 && s[0:6] == "error:") {
+				c <-= sys->sprint("%s after %d reads: %s", hd l, n, s);
+				return;
+			}
+			n++;
+		}
+	}
+	c <-= "";
+}
+
 # A page left as soon as it is shown, while its script engine is still
 # loading: the realm is killed, and only the realm (it killed every
 # other process of the browser's, these files' server among them)
@@ -875,6 +916,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);
+	run("Growing", testGrowing);
 	run("Posted", testPosted);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);

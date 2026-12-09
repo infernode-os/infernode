@@ -19,6 +19,14 @@ enum
 
 #define RESERVED	512*1024
 
+/*
+ * What a restricted Prog (prog(3)) may not take of a pool: an eighth
+ * of it, and at least RESERVED.  It was RESERVED alone, half a
+ * megabyte of a gigabyte heap, which a browser, a window manager and a
+ * shell could not live on while a page's script held the rest.
+ */
+#define	RESSIZE(max)	((max)/8 > RESERVED? (max) - (max)/8: (max) - RESERVED)
+
 struct Pool
 {
 	char*	name;
@@ -53,9 +61,9 @@ struct
 	3,
 	{
 		/* quanta must be 127 for 64-bit (5 pointers + allocpc/reallocpc = 64 bytes min) */
-		{ "main",  0, 	512*1024*1024, 127,  512*1024, 0, 511*1024*1024 },
-		{ "heap",  1, 	512*1024*1024, 127,  512*1024, 0, 511*1024*1024 },
-		{ "image", 2,   256*1024*1024+256, 127, 4*1024*1024, 1, 255*1024*1024 },
+		{ "main",  0, 	512*1024*1024, 127,  512*1024, 0, RESSIZE(512*1024*1024) },
+		{ "heap",  1, 	512*1024*1024, 127,  512*1024, 0, RESSIZE(512*1024*1024) },
+		{ "image", 2,   256*1024*1024+256, 127, 4*1024*1024, 1, RESSIZE(256*1024*1024+256) },
 	}
 };
 
@@ -172,7 +180,7 @@ poolsetsize(char *s, ulong size)
 				panic("pool %s: -p%s=%lud is less than its reserve of %d bytes; give it more",
 					s, s, size, RESERVED);
 			table.pool[i].maxsize = size;
-			table.pool[i].ressize = size-RESERVED;
+			table.pool[i].ressize = RESSIZE(size);
 			return 1;
 		}
 	}

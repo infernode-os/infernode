@@ -172,7 +172,10 @@ leader takes sole responsibilty for recovery.
 .B restricted
 Mark all processes that the process spawns in future as restricted. A restricted
 process is one which can run out of memory when a configured limit has been
-reached and before total memory is exhausted. An unrestricted process can
+reached and before total memory is exhausted: it is refused memory past seven
+eighths of a pool (and never nearer its end than half a megabyte), the last
+eighth kept for the rest.  Charon runs a page's scripts restricted.
+An unrestricted process can
 allocate memory until memory is truly exhausted. Typically a window manager
 or server might be unrestricted as they are processes fundamental to the
 running of a system.

@@ -1,15 +1,26 @@
 #!/bin/sh
 #
-# charon_heap_test.sh — a page's script that fills the heap is stopped
-# with room left.  The heap is the whole emulator's: a node cloned into
-# itself forty times (a page tools/charon-fuzz made) took it to its
-# limit, and every process's allocation was refused after, the
-# browser's, a window manager's and the shell's ("emu stopped
-# answering").  The realm's watchdog (browser.b) stops the page's
-# scripts at seven eighths, as it stops one past its 30 seconds.
+# charon_heap_test.sh — a page's script that fills the heap is stopped,
+# and only the script is refused memory.  The heap is the whole
+# emulator's: a node cloned into itself forty times (a page
+# tools/charon-fuzz made) took it to its limit, and every process's
+# allocation was refused after, the browser's, a window manager's and
+# the shell's ("emu stopped answering").  The realm runs restricted
+# (prog(3)): its allocations stop at seven eighths of the heap, and the
+# watchdog (browser.b) ends it.  The pages: the forty clones; an array
+# of small objects grown for ever, its refusals caught by the script,
+# which the watchdog's once a second did not stop in time; an array
+# doubled until one allocation is larger than the heap; and a page that
+# copies its own <html>, script and all, into its body: the copy of a
+# script that has run does not run again (dom.js: a clone keeps
+# "already started"), where it copied the document again from each
+# copy until the heap was gone.
 #
-# Runs tests/charon_fuzz.dis on the page (the engine directly, then a
-# session with scripts) in an emulator with a 256M heap.
+# Runs tests/charon_fuzz.dis on the pages (the engine directly, then a
+# session with scripts) in an emulator with a 256M heap; any refusal
+# but the script's own fails: to a restricted Prog (the realm, in which
+# the browser's callbacks run too), or one request of the script's
+# larger than the heap.
 #
 . "$(dirname "$0")/common.sh"
 
@@ -22,28 +33,44 @@ T=tmp/charon_heap_test.$$
 W="$ROOT/$T"
 mkdir -p "$W"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$W"' EXIT
-cat > "$W/index.html" <<'EOF'
-<div id=a>x <b>y</b></div><a href="z">link</a>
+
+page() {
+	mkdir -p "$W/$1"
+	printf '%s\n' "$2" > "$W/$1/index.html"
+	echo "$1 file:///$T/$1/index.html 800 600 3" >> "$W/list"
+}
+page clone '<div id=a>x <b>y</b></div><a href="z">link</a>
 <script>
-var a = document.getElementById('a');
+var a = document.getElementById("a");
 for (var i = 0; i < 40; i++) { try { a.appendChild(a.cloneNode(true)); } catch (e) {} }
-</script>
-EOF
-echo "heap file:///$T/index.html 800 600 3" > "$W/list"
+</script>'
+page small '<p>x</p><script>var a = []; for(;;) { try { a.push({x: "y".repeat(200) + a.length}); } catch (e) {} }</script>'
+page double '<p>x</p><script>var a = ["x"]; for(;;) a = a.concat(a);</script>'
+page selfcopy '<p>a <b>b</b></p><script>document.body.appendChild(document.documentElement.cloneNode(true));</script>'
 
 fail=0
 for mode in c1 c0; do
-	with_timeout 300 "$EMU" -$mode -pheap=256m -pmain=512m -pimage=512m -r"$ROOT" \
+	with_timeout 600 "$EMU" -$mode -pheap=256m -pmain=512m -pimage=512m -r"$ROOT" \
 		/dis/tests/charon_fuzz.dis -t 120000 "/$T/list" > "$W/log.$mode" 2>&1 < /dev/null
+	f=0
 	if ! grep -q '^end' "$W/log.$mode"; then
-		echo "FAIL: -$mode: the page did not finish"; tail -5 "$W/log.$mode"; fail=1
-	elif grep -q 'cannot allocate' "$W/log.$mode"; then
-		echo "FAIL: -$mode: the heap was filled"; grep 'cannot allocate' "$W/log.$mode" | head -2; fail=1
+		echo "FAIL: -$mode: the pages did not finish"; tail -5 "$W/log.$mode"; f=1
+	elif grep 'cannot allocate' "$W/log.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by Js '; then
+		echo "FAIL: -$mode: memory refused to more than the script"
+		grep 'cannot allocate' "$W/log.$mode" | grep -v 'restricted Prog' | grep -v 'asked by Js ' | head -2; f=1
 	elif grep -qE '^(broken|hung|internal) ' "$W/log.$mode"; then
-		echo "FAIL: -$mode: $(grep -E '^(broken|hung|internal) ' "$W/log.$mode" | head -1)"; fail=1
-	else
-		echo "PASS: -$mode: the script was stopped with the heap not full"
+		echo "FAIL: -$mode: $(grep -E '^(broken|hung|internal) ' "$W/log.$mode" | head -1)"; f=1
 	fi
+	for p in clone small double selfcopy; do
+		grep -q "^ok $p " "$W/log.$mode" || { echo "FAIL: -$mode: $p: not ok"; f=1; }
+	done
+	# the copy of a script that has run does not run: the page is done at once
+	t=$(sed -n 's/^ok selfcopy \([0-9]*\)$/\1/p' "$W/log.$mode")
+	if [ -n "$t" ] && [ "$t" -gt 20000 ]; then
+		echo "FAIL: -$mode: selfcopy took $t ms: the copied script ran again"; f=1
+	fi
+	[ $f = 0 ] && echo "PASS: -$mode: each script stopped, nothing but it refused memory"
+	[ $f = 0 ] || fail=1
 done
 [ $fail = 0 ] && echo "ALL PASS"
 exit $fail

@@ -173,6 +173,31 @@ one(id, url: string, w, h, seed: int)
 	killbroken(reported);
 	if(nr == 0 && len reported == 0)
 		sys->fprint(stderr, "ok %s %d\n", id, sys->millisec() - t0);
+	sys->fprint(stderr, "mem %s%s\n", id, pools());
+}
+
+# each pool's bytes in use, from /dev/memory: what a page left behind
+pools(): string
+{
+	fd := sys->open("/dev/memory", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	buf := array[1024] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	s := "";
+	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	for(; lines != nil; lines = tl lines) {
+		(nf, f) := sys->tokenize(hd lines, " ");
+		if(nf < 8)
+			continue;
+		cur := big hd f;
+		for(i := 1; i < 7; i++)
+			f = tl f;
+		s += sys->sprint(" %s=%bd", hd f, cur);
+	}
+	return s;
 }
 
 # the Progs that are Broken and not yet said
@@ -328,6 +353,12 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	shown := chan of string;
 	spawn events(ev, shown);
 	img := disp.newimage(Rect((0, 0), (w, h)), Draw->XRGB32, 0, Draw->White);
+	if(img == nil) {
+		sys->fprint(sys->fildes(2), "noimage %dx%d: %r\n", w, h);
+		s.close();
+		done <-= 1;
+		return;
+	}
 	s.open(url);
 	<-shown;
 	sys->sleep(rand(settle + 1));
@@ -467,6 +498,11 @@ direct(url: string, w, h: int)
 	if(p == nil)
 		return;
 	img := disp.newimage(Rect((0, 0), (w, h)), Draw->XRGB32, 0, Draw->White);
+	if(img == nil) {
+		# the image pool full: what filled it is the finding, not this
+		sys->fprint(sys->fildes(2), "noimage %dx%d: %r\n", w, h);
+		return;
+	}
 	p.paint(img, Point(0, 0));
 	ph := p.pageheight();
 	if(ph > h)

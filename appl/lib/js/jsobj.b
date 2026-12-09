@@ -1277,6 +1277,17 @@ newarray(n: int): int
 }
 
 # an array of the given values
+# an array of a's values, with a itself as its elements: a is the caller's
+# to give away
+arrayown(a: array of V): int
+{
+	h := newobj(Karray, iarrproto);
+	oelems[h] = a;
+	onelem[h] = len a;
+	oalen[h] = real len a;
+	return h;
+}
+
 arrayof(a: array of V): int
 {
 	h := newobj(Karray, iarrproto);

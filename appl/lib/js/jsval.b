@@ -1467,8 +1467,43 @@ splitexp(s: string): (string, int)
 # a decimal's value; the emulator's strtod (libmath/dtoa.c) is wrong or
 # does not return for some subnormal values, so those are scaled into
 # the normal range first, at the cost of a second rounding
+pow10tab := array[] of {1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
+
 decimal(text: string): real
 {
+	# digits, perhaps a point among them, fifteen at most (what JSON and
+	# most scripts hold): the digits as an integer and the power of ten
+	# are both exact, so their quotient is the nearest real, with no
+	# string made on the way
+	{
+		n := len text;
+		i := 0;
+		if(n > 0 && text[0] == '-')
+			i = 1;
+		mant := 0.0;
+		nd := 0;
+		frac := 0;
+		pt := 0;
+		for(; i < n; i++) {
+			c := text[i];
+			if(c == '.' && !pt) {
+				pt = 1;
+				continue;
+			}
+			if(c < '0' || c > '9')
+				break;
+			mant = mant * 10.0 + real (c - '0');
+			nd++;
+			frac += pt;
+		}
+		if(i == n && nd > 0 && nd <= 15) {
+			if(frac > 0)
+				mant /= pow10tab[frac];
+			if(text[0] == '-')
+				return -mant;
+			return mant;
+		}
+	}
 	(m, e) := sci(text);
 	if(m == nil)
 		return 0.0;

@@ -2022,15 +2022,21 @@ serializeobject(st: ref Jstate, v: V): string
 		keys = st.proplist;
 	else {
 		ks := ownkeys(v.x);
-		keys = array[len ks] of int;
+		# kept in the array they came in, which is this call's own
+		# unless a proxy or a module's name space gave it
+		keys = ks;
+		if(okind[v.x] == Kproxy || okind[v.x] == Kmodns)
+			keys = array[len ks] of int;
 		nk := 0;
 		for(i := 0; i < len ks; i++) {
-			if(issymkey(ks[i]) || isprivkey(ks[i]))
+			k := ks[i];
+			if(issymkey(k) || isprivkey(k))
 				continue;
-			if(ownenum(v.x, ks[i]))
-				keys[nk++] = ks[i];
+			if(ownenum(v.x, k))
+				keys[nk++] = k;
 		}
-		keys = keys[0:nk];
+		if(nk < len keys)
+			keys = keys[0:nk];
 	}
 	# the text is added to as each member is made: no list of the parts
 	r := "{";

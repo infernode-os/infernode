@@ -987,21 +987,18 @@ mergesort(a: array of V, f: V)
 # the values of o's indices below l that it has, for sorting
 sortvalues(o: V, l: real, skipholes: int): array of V
 {
-	vals: list of V;
+	sp0 := sp;
 	n := 0;
 	for(k := 0.0; k < l; k += 1.0) {
 		if(skipholes && !hasidx(o, k))
 			continue;
-		v := getidx(o, k);
-		push(v);	# a root while later getters run (the caller resets the stack)
-		vals = v :: vals;
+		push(getidx(o, k));	# a root while later getters run (the caller resets the stack)
 		n++;
 	}
+	# the values are on the stack in order: copied from there
 	a := array[n] of V;
-	for(i := n - 1; i >= 0; i--) {
-		a[i] = hd vals;
-		vals = tl vals;
-	}
+	for(i := 0; i < n; i++)
+		a[i] = vs[sp0+i];
 	return a;
 }
 

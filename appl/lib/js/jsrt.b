@@ -1015,27 +1015,40 @@ forinkeys(o: int): array of int
 {
 	a: array of int;
 	n := 0;
+	own := 0;	# a is an array of this call's, which may be written
 	prev: list of array of int;	# the keys of the objects before p, which hide its own
-	for(p := o; p >= 0; p = getproto(p)) {
+	np: int;
+	for(p := o; p >= 0; p = np) {
 		ks := ownkeys(p);
-		if(prev == nil)
-			a = array[len ks] of int;
+		first := p == o;
+		if(first)
+			a = ks;	# as they are, until one is left out
 		for(i := 0; i < len ks; i++) {
 			k := ks[i];
-			if(issymkey(k) || isprivkey(k))
-				continue;
-			if(prev != nil && inkeys(prev, k))
-				continue;
-			if(ownenum(p, k)) {
-				if(n == len a) {
-					na := array[2 * n + 4] of int;
-					na[0:] = a;
-					a = na;
+			keep := !issymkey(k) && !isprivkey(k) && (first || !inkeys(prev, k)) && ownenum(p, k);
+			if(first && !own) {
+				if(keep) {
+					n++;
+					continue;
 				}
-				a[n++] = k;
+				a = array[len ks] of int;
+				a[0:] = ks[0:i];
+				own = 1;
+				continue;
 			}
+			if(!keep)
+				continue;
+			if(!own || n == len a) {
+				na := array[2 * n + 4] of int;
+				na[0:] = a[0:n];
+				a = na;
+				own = 1;
+			}
+			a[n++] = k;
 		}
-		prev = ks :: prev;
+		np = getproto(p);
+		if(np >= 0)
+			prev = ks :: prev;
 	}
 	if(a == nil)
 		return array[0] of int;
@@ -1086,7 +1099,9 @@ argsobject(mapped: int): int
 	n := onelem[all];
 	h := newobj(Kargs, iobjproto);
 	e := array[n + 4] of V;
-	e[0:] = oelems[all][0:n];
+	ae := oelems[all];
+	for(ei := 0; ei < n; ei++)
+		e[ei] = ae[ei];
 	oelems[h] = e;
 	onelem[h] = n;
 	addprop(h, alength, Awrite|Aconf, num(real n));

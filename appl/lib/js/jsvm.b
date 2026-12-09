@@ -374,7 +374,7 @@ setupframe(h: int, d: ref Data.Func, c: ref Code, nb: int, this: V, a, n: int, n
 			vs[nb+Rarg0+i] = all[i];
 		for(i = n; i < np; i++)
 			vs[nb+Rarg0+i] = undef;
-		vs[nb+c.allreg] = objv(arrayof(all));
+		vs[nb+c.allreg] = objv(arrayown(all));
 	} else {
 		i: int;
 		if(a != nb + Rarg0)

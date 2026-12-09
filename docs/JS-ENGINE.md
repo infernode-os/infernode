@@ -1074,6 +1074,27 @@ loads of the array's type and its element size that only the compiler
 of the Limbo could remove.  The template JIT is not where a page's
 time is.
 
+**A second pass over what still allocated.**  Counted again by line
+after the changes above, the page workload made under five million
+allocations, and a fifth of those were still the runtime's own.
+A number's text is read without `strtod` when it is a sign, digits
+and a point with at most fifteen digits in all: the digits make an
+integer a real holds exactly, and one divide by a power of ten that
+is exact too gives the nearest real (`decimal`, jsval.b).  That path
+keeps the sign of zero, so `JSON.parse("-0")` is -0, as the standard
+has it; it was 0.  `JSON.stringify` and `for`-`in` use the array of
+keys `ownkeys` made, in place, and copy it only when a key is left
+out or a prototype adds one.  A call's `arguments` adopts the array
+of values the frame already made (`arrayown`), `sort` gathers its
+values on the VM's stack and not in a list, and `exec` keeps the
+reference to itself that it compared against at every call, which
+Limbo made anew each time.  The workload makes three to four million
+allocations and is 3 to 8% faster by part than after the first pass
+(JSON and text most), within what the host's clock can show; the
+test262 subset passes one more, 8,671.  What allocates now is what
+the program asked for: strings joined, objects and their slots, the
+arrays of keys, numbers made text.
+
 What is left of the heap's share is the pool itself: the lock is a
 fifth of a microsecond for each allocation and release, and it is
 there because a kernel process may free into the Dis heap while the VM

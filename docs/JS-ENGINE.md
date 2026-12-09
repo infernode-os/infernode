@@ -1314,8 +1314,39 @@ when every realm compiled for itself.
 `tests/host/js_dom_test.sh` loads its page twice in one session and
 requires both: the realm that made the image and one run from it.
 
+**localStorage read when first used.**  The mirror serves every site
+from one origin, and after two sites each page's start was 250 to 470
+ms again: `dom.js` read and unescaped the origin's whole localStorage
+as the realm started (Wikipedia keeps 900 KB of its modules there),
+and wrote all of it, escaped again, after any change.  It is now read
+at a page's first use of it, unescaped with `split` and `join` and no
+regular expression, and each key's stored line is kept until the key
+changes.  With that store present a page that does not use it starts
+in 30 ms, not 290; Wikipedia, which does, spends 45 ms reading it, not
+260.  `js_dom_test` writes a value with every character the store
+escapes and requires it back on its second load.
+
+The twenty-one sites again, each loaded second in a session with a
+store of its own, ms in all (the first column is the table above's):
+
+| | before | bodies passed over | and the image |
+|---|---|---|---|
+| characters of script reached | 41.4M | 48.8M | 50.8M |
+| the prelude | 12,038 | 9,425 | 678 |
+| parsing the pages' scripts | 23,472 | 9,886 | 8,519 |
+| compiling scripts | 4,257 | 3,490 | 2,408 |
+| compiling functions at their first call | 7,742 | 9,596 | 8,946 |
+| the pages' scripts run | 12,653 | 12,224 | 13,786 |
+| tasks run | 1,954 | 2,103 | 2,428 |
+| the realms busy | 63,368 | 53,832 | 48,514 |
+
+A quarter less time for a quarter more script and a quarter more
+tasks.  Parsing, compiling and the prelude were 63% of it and are 42%.
+
 What is left, in order.  The first
-call: a body that is passed over and later called has its inner
+call (on BBC News 2,135 first calls took 830 ms, 590 of it parsing,
+and two thirds of the characters in those bodies were inner functions
+passed over once more): a body that is passed over and later called has its inner
 functions passed over again, and those again when they are called;
 the pass could leave each inner function's extent and names behind.
 Then the parser proper, where four tenths of the time is allocation

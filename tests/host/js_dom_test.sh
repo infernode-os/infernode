@@ -18,6 +18,13 @@ cd "$ROOT"
 [ -x "$EMU" ] || { echo "js_dom_test: SKIP (no emu)"; exit 77; }
 [ -f dis/tests/js/jspage.dis ] || { echo "js_dom_test: SKIP (tests not built)"; exit 77; }
 
+# localStorage: the page counts its loads there and writes a value with
+# every character the store escapes; the second load must read both back
+# (the store is read when a page first uses it, and a changed key's line
+# alone is escaped again when it is written)
+store() { find usr/*/lib/charon/store -name local -path '*file*' 2>/dev/null; }
+for f in $(store); do rm -f "$f"; done
+
 out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
 	"jstime=0; /dis/tests/js/jspage.dis -w 2000 file:///tests/js/pages/dom.html file:///tests/js/pages/dom.html; echo halt > '#c/sysctl'" 2>&1)
 title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)
@@ -34,6 +41,13 @@ case "$title/$title2" in
 	if [ "$made" -lt 1 ] || [ "$used" -lt 1 ]; then
 		echo "FAIL: dom.html: image made by $made realms and used by $used, not by the first and then the second"
 		echo "$out" | grep 'time: prelude' | sed 's/^/    /'
+		exit 1
+	fi
+	kept=$(cat $(store) /dev/null 2>/dev/null)
+	if ! printf '%s\n' "$kept" | grep -q '^dom-test-loads	2$' ||
+	   ! printf '%s\n' "$kept" | grep -qF 'dom-test-kept	a\tb\nc\\d\\te\\\\n \\'; then
+		echo "FAIL: dom.html: localStorage not kept from the first load to the second"
+		printf '%s\n' "$kept" | sed 's/^/    /'
 		exit 1
 	fi
 	echo "PASS: dom.html, $title, in a session's first realm and from its image"

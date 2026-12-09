@@ -478,6 +478,15 @@ test('window', () => {
 	check('localStorage prop', localStorage.k, 'v');
 	localStorage.removeItem('k');
 	check('localStorage removed', localStorage.getItem('k'), null);
+	// a value with what the store escapes, kept from one load of this
+	// page to the next (the host test loads it twice in a session)
+	const awkward = 'a\tb\nc\\d\\te\\\\n \\';
+	const kept = localStorage.getItem('dom-test-kept');
+	check('localStorage kept as written', kept === null || kept === awkward, true);
+	localStorage.setItem('dom-test-loads', String(Number(localStorage.getItem('dom-test-loads') || 0) + 1));
+	localStorage.setItem('dom-test-kept', awkward);
+	check('localStorage length', localStorage.length >= 2, true);
+	check('localStorage keys', Object.keys(localStorage).includes('dom-test-kept'), true);
 	document.cookie = 'a=1';
 	document.cookie = 'b=2; path=/';
 	check('cookie', document.cookie, 'a=1; b=2');

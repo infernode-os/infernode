@@ -9354,8 +9354,11 @@ display(x: array of ref Tok): int
 			return Dinlineblock;
 		return Dinline;
 	}
-	if(li)
+	if(li) {
+		if(inner == "flow-root")
+			sawinlineli = 2;	# a block flow-root list-item: a formatting context root
 		return Dlistitem;
+	}
 	if(outer == "run-in" && (inner == "" || inner == "flow"))
 		sawrunin = 1;
 	if(outer == "inline") {

@@ -514,6 +514,16 @@ isblocklevel(x: ref Box): int
 	return !x.inl && !isoof(x);
 }
 
+# an element laid out as an inline-block when it is display: inline
+inlinedblock(tag: int): int
+{
+	case tag {
+	Dom->Tbutton or Dom->Ttextarea or Dom->Tfieldset or Dom->Tselect or Dom->Tinput =>
+		return 1;
+	}
+	return 0;
+}
+
 # The box kind a display value makes, and whether it is inline-level.
 boxkind(st: ref St): (int, int)
 {
@@ -576,6 +586,8 @@ element1(b: ref B, n: int): list of ref Box
 	if((r := replaced(b, n, st)) != nil)
 		return r :: nil;
 	(kind, inl) := boxkind(st);
+	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag))
+		kind = Kblock;	# a form control or fieldset is never an inline box: inline-block (display-inline-on-block-container)
 	if(nd.tag == Dom->Tbr && nd.ns == Dom->HTML)
 		return newbox(Kbr, 1, n, st) :: nil;
 	if(nd.tag == Dom->Twbr && nd.ns == Dom->HTML) {
@@ -3080,6 +3092,8 @@ isbfc(b: ref Box): int
 	case st.display {
 	Style->Dflowroot or Style->Dtablecell or Style->Dtablecaption or Style->Dinlineblock =>
 		return 1;
+	Style->Dlistitem =>
+		return st.inlineli == 2;	# flow-root list-item (display-flow-root-list-item-001)
 	}
 	return 0;
 }

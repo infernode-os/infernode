@@ -299,6 +299,11 @@ lazy(minlen: int)
 	jsparse->setlazy(minlen);
 }
 
+skim(mode: int)
+{
+	jsparse->setskim(mode);
+}
+
 stress(n: int)
 {
 	gcstress = n;

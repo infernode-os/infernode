@@ -44,6 +44,16 @@ init(nil: ref Draw->Context, args: list of string)
 			lexonly = 1;
 		"-t" =>
 			timing = 1;
+		"-k" =>
+			# compare passing over each lazy body with parsing it
+			jsparse->setskim(2);
+			skimstats = 1;
+		"-c" =>
+			skimstats = 1;	# count the bodies passed over
+		"-z" =>
+			jsparse->setlazy(0);	# every source is lazy
+		"-K" =>
+			jsparse->setskim(0);
 		"-e" =>
 			args = tl args;
 			report("-e", hd args, ismod, strict, lexonly);
@@ -51,9 +61,14 @@ init(nil: ref Draw->Context, args: list of string)
 			report(hd args, readfile(hd args), ismod, strict, lexonly);
 		}
 	}
+	if(skimstats) {
+		(nok, nref, nbad, nch) := jsparse->skimstats();
+		sys->print("skim: %d bodies passed over, %d refused, %d differ; %d characters\n", nok, nref, nbad, nch);
+	}
 }
 
 timing := 0;
+skimstats := 0;
 
 report(name, src: string, ismod, strict, lexonly: int)
 {

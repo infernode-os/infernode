@@ -144,6 +144,97 @@ testFastPaths(t: ref T)
 	js->shutdown();
 }
 
+# A lazy function's body is passed over by the lexer, unparsed, until
+# the function is called (Jslex's Lex.skim): what the lexer finds of a
+# body must be what its parse finds
+skimsrc := array[] of {
+	"function a(x) { 'use strict'; return x / 2 / this.y + arguments[0]; }",
+	"var b = (q) => { if (q) /re}/.test(q) && this.z; return {if(x) { return this }, c: q ? {d: 1} : /}/g, e: `a${ {f: `}${q}`} }b`}; };",
+	"class C extends a { static { z = 1 } m() { return super.m() / 2 } #p = 1; get q() { return this.#p } static r = () => this }",
+	"function g() { label: { for (const k of /x}/g[Symbol.matchAll]('y')) { new.target; k++ / 2; } } try {} catch { w } finally { v } }",
+	"function h() { 'use strict'\n var x = function () { return this } / 2, y = () => arguments;\n return x }",
+	"function i() { 'not strict' + 1; return () => { 'use strict'; return this } }",
+	"function j(a) { return a ? {b: /}/} : a++ / 2 > 1 ? [/[/}]/, a] : (a) / 2 / a }",
+	"function k() { var of = 1, let_ = 2; for (of of [of]) for (var x in {}) ; return {of, in: 1, new: 2, function() { return this }, get default() { return 1 }, async *[of]() { yield /}/ }} }",
+	"function l() { x = y => { return 1 }\n/}/.test(z); w = function () {}\n/2/1; return a\n++b }",
+	"function m() { switch (a) { case /}/: { break } default: { return b ? {c} : d } } do { e } while (f) /}/.exec(g) }",
+	"function n() { return `${a}}${`${b}}`}{` + '}\\'' + \"}\\\"\" + 1.5e+3 + .5 + 0x1f + 1..toString() + 1_0n /* } */ // }\n }",
+	"function o() { if (a) /}/.test(b); else if (c) { d } while (e) /}/.test(f); with (g) /}/; return typeof /}/ + void /}/ in h instanceof /}/ }",
+	"var p = { q() { return () => this.x + arguments[0] }, r: function () { return () => new.target }, s: () => { return this }, t: async () => { await /}/ } };",
+	"function u() { return class { [a]() { return this } static #b = () => this; static c() { return #b in this } d = () => { return super.e } } }",
+	"function v() { a?.b?.[c]?.(d) ?? e ?. f; g = h ? i ?. j : k ?.5 : l; return a ? b ? {c} : {d} : {e} }",
+	"function w() { return function* () { yield /}/; yield\n/}/g; yield* a / 2 } }",
+	"function x() { ({ a = 1, b: { c } = {} } = d); let { e, f: [g] } = h; const [{ i }] = j; return (k, { l }) => ({ m } = n) }",
+	"function y() { a = b\n{ c }\nd = e => {}\n{ f }\nreturn\n{ g } }",
+	"function z() { return a < b > c >> d >>> e >= f <= g == h === i != j !== k && l || m | o & p ^ q % r ** s, !t, ~u, -v, +w, --x, ++y }",
+	"function aa() { return () => function () { return () => arguments.length + this.x } }",
+	"async function ab() { for (;;) { /}/ } for (var a = /}/; a; a) ; for (const b of c) { } for await (const d of e) /}/; }",
+	"function ac() { return a.if(b) / c.class / d.function / e.this.in.of.new.return / 1 }",
+	"function ad() { return /[/]}/.source + /\\/}/.source + /=}/.source + (a /= 2) }",
+	"function ae() { return \\u0061bc + d\\u{65}f + été + 中文 }",
+	"function af() { 'use strict'\n in a; return 1 }",
+	"function ag() { 'a'; 'b'\n 'use strict'; return 1 }",
+	"function ah() { return <!-- a }\n 1 }",
+	"function ai() { return a\n--> b }\n }",
+	"function aj() { return async function () { for await (const a of b) await /}/; }, async (c) => await c, async d => { await d } }",
+};
+
+testSkim(t: ref T)
+{
+	jsparse->setlazy(0);
+	jsparse->setskim(2);
+	src := "";
+	for(i := 0; i < len skimsrc; i++) {
+		(nil, err) := jsparse->parse(skimsrc[i], 0, 0);
+		if(err != nil)
+			t.error(sys->sprint("%s: %s", skimsrc[i], err));
+		src += skimsrc[i] + "\n";
+	}
+	(nok, nref, nbad, nil) := jsparse->skimstats();
+	t.asserteq(nbad, 0, "bodies the lexer passed over differently from their parse");
+	t.asserteq(nref, 0, "bodies the lexer would not pass over");
+	t.assert(nok >= len skimsrc, sys->sprint("each body passed over (%d of %d)", nok, len skimsrc));
+	# the engine's own start-up scripts, which every page runs
+	for(l := "/lib/js/dom.js" :: "/lib/js/intl.js" :: nil; l != nil; l = tl l) {
+		fd := sys->open(hd l, Sys->OREAD);
+		if(fd == nil) {
+			t.error(sys->sprint("cannot open %s: %r", hd l));
+			continue;
+		}
+		(nil, d) := sys->fstat(fd);
+		buf := array[int d.length] of byte;
+		n := 0;
+		while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
+			n += m;
+		(nil, err) := jsparse->parse(jslex->utf16(buf[:n]), 0, 0);
+		t.assertnil(err, hd l);
+	}
+	(nok2, nil, nbad2, nil) := jsparse->skimstats();
+	t.asserteq(nbad2, 0, "bodies of the start-up scripts passed over differently");
+	t.assert(nok2 > nok + 500, sys->sprint("the start-up scripts' bodies passed over (%d)", nok2 - nok));
+	# a body with a direct eval is parsed where it is
+	jsparse->parse("function f() { return eval('1') }", 0, 0);
+	(nil, nref3, nil, nil) := jsparse->skimstats();
+	t.asserteq(nref3, nref + 1, "a body with eval refused");
+	jsparse->setskim(1);
+	jsparse->setlazy(16 * 1024);
+
+	# and the engine runs what it passed over
+	js := realm(t);
+	js->lazy(0);
+	t.assertseq(ev(js, "function d(a) { return a / 2 / 1 + /}/.source.length; } var o = {v: 3, m() { return (() => this.v / 3)(); }, n: function () { return /[/}]/g.test('}') ? `${this.v}}` : '' }}; [d(8), o.m(), o.n()].join()"),
+		"5,1,3}", "division, regular expressions and templates in bodies passed over");
+	t.assertseq(ev(js, "function s() { 'use strict'; return this === undefined; } function ns() { return this === undefined; } function outer() { return (() => { return (() => arguments[0] + this.k)(); })(); } [s(), ns(), outer.call({k: 2}, 5)].join()"),
+		"true,false,7", "use strict, this and arguments in bodies passed over");
+	t.assertseq(ev(js, "class K { #p = 4; static q(o) { return #p in o; } r() { return (() => this.#p)(); } } const kk = new K(); [K.q(kk), kk.r()].join()"),
+		"true,4", "private names in bodies passed over");
+	# a body's errors are found when its function is called, and not before
+	t.assertseq(ev(js, "function bad() { return 1 +; } var ran = 1; var caught = ''; try { bad(); } catch (e) { caught = e instanceof SyntaxError; } ran + ',' + caught"),
+		"1,true", "an error in a body passed over, when the function is called");
+	t.assert(len ev(js, "function bad2() { return 1 +; } }") > 6 && ev(js, "function bad2() { return 1 +; } }")[0:6] == "error:", "an error outside the body is the source's");
+	js->shutdown();
+}
+
 # every function compiled when first called, as a large script's are
 testLazy(t: ref T)
 {
@@ -359,6 +450,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("FastPaths", testFastPaths);
 	run("Pow", testPow);
 	run("Lazy", testLazy);
+	run("Skim", testSkim);
 	run("Jit", testJit);
 	run("JitInline", testJitInline);
 	run("JitVerify", testJitVerify);

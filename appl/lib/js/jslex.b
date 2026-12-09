@@ -238,6 +238,662 @@ Lex.template(l: self ref Lex, at: int): ref Tok
 	return templ(l, at);
 }
 
+# ---- passing over a function's body ----
+#
+# The parser lets go of the tree of a function nested in another in a
+# large source, and parses the body again when the function is first
+# called.  Lex.skim finds what the parser keeps of such a body (its
+# end, the names in it) from its characters, with no tokens and no
+# tree.  What it must get right is where each token ends, and so
+# whether a / divides or begins a regular expression and what a }
+# closes: it keeps the brackets open around its place, and for each
+# what kind it is.  Where it is not sure it gives up (nil), and the
+# body is parsed.  Its names and its this, arguments, super and
+# new.target may be more than the body's own (a property's key is
+# taken for a name), never fewer: the parser takes them to be what the
+# body captures.
+
+# kinds of open bracket
+Lblock, Lfn, Lobj, Lclass, Lparen, Lbrack, Ltempl: con iota;
+# an open bracket's flags
+Gctl:	con 1;		# ( after if, while, for, with, switch, catch: a statement follows its )
+Gfnp:	con 2;		# ( of a function's parameters: its body follows its )
+Gdecl:	con 4;		# a function's or class's { or ( : it is a declaration, and a statement follows its }
+Garrow:	con 8;		# { of an arrow function's body
+Gclass:	con 16;		# class seen here: the next { at this depth is its body
+Gcdecl:	con 32;		# that class is a declaration
+# the token before
+Pother, Pdot, Pfnp, Parrow, Pctl, Pfor, Pstatic: con iota;
+
+skseen: array of string;
+skstamp: array of int;
+skgen := 0;
+
+Lex.skim(l: self ref Lex, pos: int): ref Skim
+{
+	saved := l.pos;
+	r := skim1(l, pos);
+	l.pos = saved;
+	l.err = nil;
+	return r;
+}
+
+# a string from its quote at l.pos: 0 if it does not end on its line
+skstr(l: ref Lex): int
+{
+	s := l.src;
+	n := len s;
+	q := s[l.pos];
+	i := l.pos + 1;
+	for(;;) {
+		if(i >= n)
+			return 0;
+		c := s[i];
+		if(c == q)
+			break;
+		if(c == '\\') {
+			if(i + 2 < n && s[i+1] == '\r' && s[i+2] == '\n')
+				i++;
+			i += 2;
+			continue;
+		}
+		if(c == '\n' || c == '\r')
+			return 0;
+		i++;
+	}
+	l.pos = i + 1;
+	return 1;
+}
+
+# a template's characters from l.pos: 1 at its closing `, 2 at a ${, 0 at the source's end
+sktempl(l: ref Lex): int
+{
+	s := l.src;
+	n := len s;
+	i := l.pos;
+	for(;;) {
+		if(i >= n)
+			return 0;
+		c := s[i];
+		if(c == '`') {
+			l.pos = i + 1;
+			return 1;
+		}
+		if(c == '\\') {
+			i += 2;
+			continue;
+		}
+		if(c == '$' && i + 1 < n && s[i+1] == '{') {
+			l.pos = i + 2;
+			return 2;
+		}
+		i++;
+	}
+}
+
+# a regular expression from its / at l.pos
+skregex(l: ref Lex): int
+{
+	s := l.src;
+	n := len s;
+	i := l.pos + 1;
+	inclass := 0;
+	for(;;) {
+		if(i >= n || islt(s[i]))
+			return 0;
+		c := s[i++];
+		if(c == '\\') {
+			if(i >= n || islt(s[i]))
+				return 0;
+			i++;
+			continue;
+		}
+		if(c == '[')
+			inclass = 1;
+		else if(c == ']')
+			inclass = 0;
+		else if(c == '/' && !inclass)
+			break;
+	}
+	while(i < n && isasciiidpart(s[i]))
+		i++;
+	if(i < n && (s[i] >= 16r80 || s[i] == '\\'))
+		return 0;
+	l.pos = i;
+	return 1;
+}
+
+# the next character that is not white space or a comment (0 at the end); the lexer's place is kept
+skpeek(l: ref Lex): int
+{
+	at := l.pos;
+	skip(l);
+	c := 0;
+	if(l.pos < len l.src)
+		c = l.src[l.pos];
+	l.pos = at;
+	return c;
+}
+
+skim1(l: ref Lex, pos: int): ref Skim
+{
+	s := l.src;
+	n := len s;
+	if(pos >= n || s[pos] != '{')
+		return nil;
+	if(skseen == nil) {
+		skseen = array[256] of string;
+		skstamp = array[256] of {* => 0};
+	}
+	gen := ++skgen;
+	kind := array[32] of int;
+	flag := array[32] of int;
+	tern := array[32] of int;
+	d := 0;
+	kind[0] = Lfn;
+	flag[0] = 0;
+	tern[0] = 0;
+	names: list of string;
+	specials := 0;
+	sawstrict := 0;
+	nonarrow := 0;	# functions with a this of their own around the place
+	opnd := 1;	# an operand is expected: a / begins a regular expression
+	stmt := 1;	# a statement may begin: a { is a block's
+	prev := Pother;
+	pendfn := 0;	# function seen: the next ( is its parameters'
+	fndecl := 0;
+	fnflag := 0;	# the flags of the ( the last ) closed
+	l.pos = pos + 1;
+
+	# the directive prologue
+	for(;;) {
+		skip(l);
+		if(l.err != nil || l.pos >= n)
+			return nil;
+		i := l.pos;
+		c := s[i];
+		if(c != '"' && c != '\'')
+			break;
+		if(!skstr(l))
+			return nil;
+		e := l.pos;
+		isuse := e - i == 12 && s[i+1] == 'u' && s[i+2] == 's' && s[i+3] == 'e' && s[i+4] == ' ' &&
+			s[i+5] == 's' && s[i+6] == 't' && s[i+7] == 'r' && s[i+8] == 'i' && s[i+9] == 'c' && s[i+10] == 't';
+		nl := skip(l);
+		if(l.err != nil || l.pos >= n)
+			return nil;
+		c = s[l.pos];
+		if(c == ';') {
+			l.pos++;
+			sawstrict |= isuse;
+			continue;
+		}
+		if(c == '}') {
+			sawstrict |= isuse;
+			break;
+		}
+		if(nl) {
+			# a directive unless the next line goes on with the expression
+			case c {
+			'.' or '(' or '[' or '*' or '/' or ',' or '?' or ':' or '=' or '<' or '>' or '&' or '|' or '^' or '%' or '`' =>
+				opnd = 0;
+				stmt = 0;
+			'+' or '-' =>
+				# (++x begins a statement; + x goes on)
+				if(l.pos + 1 < n && s[l.pos+1] == c) {
+					sawstrict |= isuse;
+					continue;
+				}
+				opnd = 0;
+				stmt = 0;
+			'!' =>
+				if(!(l.pos + 1 < n && s[l.pos+1] == '=')) {
+					sawstrict |= isuse;
+					continue;
+				}
+				opnd = 0;
+				stmt = 0;
+			'i' =>
+				# in and instanceof go on
+				e = l.pos + 1;
+				while(e < n && isasciiidpart(s[e]))
+					e++;
+				if(e < n && (s[e] >= 16r80 || s[e] == '\\'))
+					return nil;
+				w := s[l.pos:e];
+				if(w != "in" && w != "instanceof") {
+					sawstrict |= isuse;
+					continue;
+				}
+				opnd = 0;
+				stmt = 0;
+			* =>
+				sawstrict |= isuse;
+				continue;
+			}
+			break;
+		}
+		opnd = 0;
+		stmt = 0;
+		break;
+	}
+
+	for(;;) {
+		skip(l);
+		if(l.err != nil)
+			return nil;
+		i := l.pos;
+		if(i >= n)
+			return nil;
+		c := s[i];
+		pv := prev;
+		prev = Pother;
+
+		# a name or a word
+		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$' || c == '\\' || c >= 16r80) {
+			name: string;
+			esc := 0;
+			j := i + 1;
+			if(c < 16r80 && c != '\\') {
+				while(j < n && isasciiidpart(s[j]))
+					j++;
+			}
+			if(c < 16r80 && c != '\\' && (j == n || s[j] < 16r80 && s[j] != '\\')) {
+				l.pos = j;
+				name = name1(s, i, j);
+			} else {
+				if(c >= 16r80 && !isidstart(cpat(s, i).t0))
+					return nil;
+				ok: int;
+				(name, esc, ok) = identname(l);
+				if(!ok || name == nil)
+					return nil;
+			}
+			if(pv == Pdot) {
+				opnd = 0;
+				stmt = 0;
+				continue;
+			}
+			wasstmt := stmt;
+			stmt = 0;
+			if(!esc && c >= 'a' && c <= 'z' && len name >= 2 && len name <= 10) {
+				k := kind[d];
+				iskey := 0;
+				if((k == Lobj || k == Lclass) && name != "this" && name != "super") {
+					# a word may be a property's key: one is, before these
+					case skpeek(l) {
+					'(' or ':' or ',' or '}' or '=' or ';' =>
+						iskey = 1;
+					}
+				}
+				if(!iskey)
+				case name {
+				"function" =>
+					pendfn = 1;
+					fndecl = wasstmt;
+					opnd = 1;
+					continue;
+				"class" =>
+					flag[d] |= Gclass;
+					if(wasstmt)
+						flag[d] |= Gcdecl;
+					else
+						flag[d] &= ~Gcdecl;
+					opnd = 0;
+					continue;
+				"if" or "while" or "with" or "switch" =>
+					prev = Pctl;
+					opnd = 1;
+					continue;
+				"catch" =>
+					prev = Pctl;
+					opnd = 1;
+					stmt = 1;	# (catch { with no parameter)
+					continue;
+				"for" =>
+					prev = Pfor;
+					opnd = 1;
+					continue;
+				"await" =>
+					if(pv == Pfor)
+						prev = Pctl;
+					opnd = 1;
+					continue;
+				"else" or "do" or "try" or "finally" =>
+					opnd = 1;
+					stmt = 1;
+					continue;
+				"this" =>
+					if(nonarrow == 0)
+						specials |= SKthis;
+					opnd = 0;
+					continue;
+				"super" =>
+					if(nonarrow == 0)
+						specials |= SKsuper;
+					opnd = 0;
+					continue;
+				"null" or "true" or "false" =>
+					opnd = 0;
+					continue;
+				"new" =>
+					# new.target
+					at := l.pos;
+					skip(l);
+					if(l.pos < n && s[l.pos] == '.' && !(l.pos + 1 < n && s[l.pos+1] == '.')) {
+						l.pos++;
+						skip(l);
+						if(l.pos + 6 <= n && s[l.pos:l.pos+6] == "target" && (l.pos + 6 == n || !isidpart(s[l.pos+6]))) {
+							l.pos += 6;
+							if(nonarrow == 0)
+								specials |= SKnewtarget;
+							opnd = 0;
+							continue;
+						}
+					}
+					l.pos = at;
+					opnd = 1;
+					continue;
+				"break" or "case" or "const" or "continue" or
+				"debugger" or "default" or "delete" or "enum" or "export" or
+				"extends" or "import" or
+				"in" or "instanceof" or "return" or
+				"throw" or "typeof" or "var" or "void" or "yield" =>
+					opnd = 1;
+					continue;
+				}
+				case name {
+				"eval" =>
+					return nil;
+				"arguments" =>
+					if(nonarrow == 0)
+						specials |= SKarguments;
+				"static" =>
+					if(k == Lclass)
+						prev = Pstatic;
+				}
+			}
+			# for(x of /re/...): after an operand in a for's ( it is the
+			# word, and what follows an operand; let {a} = b: a pattern,
+			# as an object is
+			if(c == 'o' && name == "of" && !opnd && kind[d] == Lparen && flag[d] & Gctl ||
+			   c == 'l' && name == "let" && wasstmt && skpeek(l) == '{')
+				opnd = 1;
+			else
+				opnd = 0;
+			h := (name[0] * 31 + name[len name - 1] * 7 + len name) & 255;
+			if(skstamp[h] != gen || skseen[h] != name) {
+				skstamp[h] = gen;
+				skseen[h] = name;
+				names = name :: names;
+			}
+			continue;
+		}
+
+		case c {
+		'{' =>
+			l.pos++;
+			k := Lblock;
+			g := 0;
+			if(pv == Pfnp) {
+				k = Lfn;
+				g = fnflag & Gdecl;
+				nonarrow++;
+			} else if(pv == Parrow)
+				g = Garrow;
+			else if(flag[d] & Gclass) {
+				k = Lclass;
+				if(flag[d] & Gcdecl)
+					g = Gdecl;
+				flag[d] &= ~(Gclass | Gcdecl);
+			} else if(kind[d] == Lclass && pv == Pstatic)
+				;
+			else if(opnd && !stmt)
+				k = Lobj;
+			if(++d == len kind) {
+				nk := array[2 * d] of int;
+				nk[0:] = kind;
+				kind = nk;
+				nf := array[2 * d] of int;
+				nf[0:] = flag;
+				flag = nf;
+				nt := array[2 * d] of int;
+				nt[0:] = tern;
+				tern = nt;
+			}
+			kind[d] = k;
+			flag[d] = g;
+			tern[d] = 0;
+			if(k == Lobj || k == Lclass) {
+				opnd = 0;
+				stmt = 0;
+			} else {
+				opnd = 1;
+				stmt = 1;
+			}
+		'}' =>
+			if(d == 0)
+				return ref Skim(i + 1, names, specials, sawstrict);
+			k := kind[d];
+			g := flag[d];
+			d--;
+			l.pos++;
+			case k {
+			Lblock =>
+				# (after an arrow function's body too: a / there
+				# cannot divide, and a { is taken for a block, which
+				# takes no method's this for its own)
+				opnd = 1;
+				stmt = 1;
+			Lfn =>
+				nonarrow--;
+				opnd = stmt = (g & Gdecl) != 0;
+			Lclass =>
+				opnd = stmt = (g & Gdecl) != 0;
+			Lobj =>
+				opnd = 0;
+				stmt = 0;
+			Ltempl =>
+				case sktempl(l) {
+				0 =>
+					return nil;
+				1 =>
+					opnd = 0;
+					stmt = 0;
+				2 =>
+					d++;
+					tern[d] = 0;
+					opnd = 1;
+					stmt = 0;
+				}
+			* =>
+				return nil;
+			}
+		'(' or '[' =>
+			l.pos++;
+			g := 0;
+			if(c == '(') {
+				if(kind[d] == Lobj || kind[d] == Lclass)
+					g = Gfnp;
+				else if(pendfn) {
+					g = Gfnp;
+					if(fndecl)
+						g |= Gdecl;
+				} else if(pv == Pctl || pv == Pfor)
+					g = Gctl;
+				pendfn = 0;
+			}
+			if(++d == len kind) {
+				nk := array[2 * d] of int;
+				nk[0:] = kind;
+				kind = nk;
+				nf := array[2 * d] of int;
+				nf[0:] = flag;
+				flag = nf;
+				nt := array[2 * d] of int;
+				nt[0:] = tern;
+				tern = nt;
+			}
+			if(c == '(')
+				kind[d] = Lparen;
+			else
+				kind[d] = Lbrack;
+			flag[d] = g;
+			tern[d] = 0;
+			opnd = 1;
+			stmt = 0;
+		')' =>
+			if(d == 0 || kind[d] != Lparen)
+				return nil;
+			g := flag[d];
+			d--;
+			l.pos++;
+			if(g & Gctl) {
+				opnd = 1;
+				stmt = 1;
+			} else {
+				opnd = 0;
+				stmt = 0;
+				if(g & Gfnp) {
+					prev = Pfnp;
+					fnflag = g;
+				}
+			}
+		']' =>
+			if(d == 0 || kind[d] != Lbrack)
+				return nil;
+			d--;
+			l.pos++;
+			opnd = 0;
+			stmt = 0;
+		';' =>
+			l.pos++;
+			opnd = 1;
+			stmt = kind[d] != Lparen;
+			tern[d] = 0;
+		',' =>
+			l.pos++;
+			opnd = 1;
+			stmt = 0;
+		'.' =>
+			if(i + 1 < n && s[i+1] >= '0' && s[i+1] <= '9') {
+				number(l);
+				if(l.err != nil)
+					return nil;
+				opnd = 0;
+				stmt = 0;
+			} else if(i + 2 < n && s[i+1] == '.' && s[i+2] == '.') {
+				l.pos += 3;
+				opnd = 1;
+				stmt = 0;
+			} else {
+				l.pos++;
+				prev = Pdot;
+			}
+		'?' =>
+			stmt = 0;
+			if(i + 1 < n && s[i+1] == '.' && !(i + 2 < n && s[i+2] >= '0' && s[i+2] <= '9')) {
+				l.pos += 2;
+				prev = Pdot;
+				opnd = 1;	# (a?.[b], a?.(b))
+			} else if(i + 1 < n && s[i+1] == '?') {
+				l.pos += 2;
+				opnd = 1;
+			} else {
+				l.pos++;
+				tern[d]++;
+				opnd = 1;
+			}
+		':' =>
+			l.pos++;
+			opnd = 1;
+			if(tern[d] > 0) {
+				tern[d]--;
+				stmt = 0;
+			} else
+				stmt = kind[d] == Lblock || kind[d] == Lfn;
+		'=' =>
+			stmt = 0;
+			opnd = 1;
+			if(i + 1 < n && s[i+1] == '>') {
+				l.pos += 2;
+				prev = Parrow;
+			} else
+				l.pos++;
+		'+' or '-' =>
+			if(i + 1 < n && s[i+1] == c)
+				l.pos += 2;	# (before or after its operand: what is expected next is as it was)
+			else {
+				l.pos++;
+				opnd = 1;
+			}
+			stmt = 0;
+		'/' =>
+			if(opnd) {
+				if(!skregex(l))
+					return nil;
+				opnd = 0;
+			} else {
+				l.pos++;
+				opnd = 1;
+			}
+			stmt = 0;
+		'"' or '\'' =>
+			if(!skstr(l))
+				return nil;
+			opnd = 0;
+			stmt = 0;
+		'`' =>
+			l.pos++;
+			case sktempl(l) {
+			0 =>
+				return nil;
+			1 =>
+				opnd = 0;
+			2 =>
+				if(++d == len kind) {
+					nk := array[2 * d] of int;
+					nk[0:] = kind;
+					kind = nk;
+					nf := array[2 * d] of int;
+					nf[0:] = flag;
+					flag = nf;
+					nt := array[2 * d] of int;
+					nt[0:] = tern;
+					tern = nt;
+				}
+				kind[d] = Ltempl;
+				flag[d] = 0;
+				tern[d] = 0;
+				opnd = 1;
+			}
+			stmt = 0;
+		'0' to '9' =>
+			number(l);
+			if(l.err != nil)
+				return nil;
+			opnd = 0;
+			stmt = 0;
+		'#' =>
+			l.pos++;
+			if(l.pos >= n || !(isidstart(cpat(s, l.pos).t0) || s[l.pos] == '\\'))
+				return nil;
+			(name, nil, ok) := identname(l);
+			if(!ok || name == nil)
+				return nil;
+			names = ("#" + name) :: names;
+			opnd = 0;
+			stmt = 0;
+		'!' or '~' or '*' or '%' or '&' or '|' or '^' or '<' or '>' =>
+			l.pos++;
+			opnd = 1;
+			stmt = 0;
+		* =>
+			return nil;
+		}
+	}
+}
+
 punct(l: ref Lex): ref Tok
 {
 	s := l.src;

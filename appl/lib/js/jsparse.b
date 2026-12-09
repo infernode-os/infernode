@@ -58,6 +58,9 @@ P: adt {
 	tab:	ref Lazytab;	# the functions let go in this source (Lazytab)
 	lheads:	list of list of string;	# lnames as each function inside the root began
 	lspec:	list of int;	# what of Sthis... escapes each function, innermost first
+	skimok:	int;		# a lazy root's body is passed over unparsed (skim)
+	nskim:	int;		# how many were
+	chk:	ref Lazyfn;	# what passing over the root's body found, to compare with its parse (skimmode 2)
 };
 
 init()
@@ -79,10 +82,15 @@ parseeval(src: string, strict, ctx: int, privnames: list of string): (ref Node, 
 
 parseeval0(src: string, ismod, strict, ctx: int, privnames: list of string, iseval: int): (ref Node, string)
 {
+	return parse1(src, ismod, strict, ctx, privnames, iseval, skimmode);
+}
+
+parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, skimok: int): (ref Node, string)
+{
 	if(sys == nil)
 		init();
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 0, 0, -1, -1, ismod, 0, 0, 0,
-		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil);
+		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil);
 	if(p.lazy)
 		p.tab = ref Lazytab(src, array[1021] of list of ref Lazyfn);
 	lasttab = p.tab;
@@ -106,6 +114,11 @@ parseeval0(src: string, ismod, strict, ctx: int, privnames: list of string, isev
 		return (prog, nil);
 	} exception e {
 	"parse:*" =>
+		# with bodies passed over, the error may be of the passing
+		# over (a body's end mistaken): the parse that passes over
+		# none says
+		if(p.nskim > 0)
+			return parse1(src, ismod, strict, ctx, privnames, iseval, 0);
 		return (nil, e[6:]);
 	}
 }
@@ -125,13 +138,30 @@ setlazy(n: int)
 	lazymin = n;
 }
 
-# a function's body begins
-lazyenter(p: ref P, arrow: int)
+# A function at the top of a source written (function () {...})() or
+# !function () {...}() is called as soon as it is made (most bundles
+# are one such): to pass over its body and then parse it would be to
+# read it twice.  It is parsed where it is, and the functions in it are
+# the lazy ones.  A guess: where it is wrong the cost is that second
+# reading, or a body parsed that is not called.
+calledatonce(src: string, at: int): int
+{
+	for(i := at - 1; i >= 0; i--) {
+		c := src[i];
+		if(c == ' ' || c == '\t' || c == '\n' || c == '\r')
+			continue;
+		return c == '(' || c == '!';
+	}
+	return 0;
+}
+
+# a function's body begins (the function, at)
+lazyenter(p: ref P, arrow, at: int)
 {
 	p.fdepth++;
 	p.fkinds = arrow :: p.fkinds;
 	p.lspec = 0 :: p.lspec;
-	if(p.lazy && p.lroot == 0 && p.fdepth >= 2) {
+	if(p.lazy && p.lroot == 0 && (p.fdepth >= 2 || !calledatonce(p.l.src, at))) {
 		p.lroot = p.fdepth;
 		p.lnames = nil;
 		p.leval = 0;
@@ -175,6 +205,86 @@ lazyrecord(p: ref P, bodypos, end, expr: int)
 	e := ref Lazyfn(bodypos, end, dedup(names), hd p.lspec, p.strict, p.sawstrict, expr);
 	h := bodypos % len p.tab.t;
 	p.tab.t[h] = e :: p.tab.t[h];
+}
+
+# Passing over a body unparsed.  The body of a lazy root is let go as
+# soon as it is parsed, and parsed again when the function is called:
+# its first parse was for its end, the names in it, and its errors.
+# The lexer finds the first two from the characters (Lex.skim); the
+# errors are then found when the function is called (as the checker's
+# always were, for a lazy body), or never.  Where the lexer is not
+# sure, and where the body has a direct eval, the body is parsed.
+# 0: none passed over; 1: passed over; 2: parsed all the same, and
+# what the lexer found compared with what the parse did (skimbad
+# counts those that differ, and each is printed).
+skimmode := 1;
+nskimmed := 0;
+nskimrefused := 0;
+nskimbad := 0;
+nskimchars := 0;
+
+setskim(mode: int)
+{
+	skimmode = mode;
+}
+
+skimstats(): (int, int, int, int)
+{
+	return (nskimmed, nskimrefused, nskimbad, nskimchars);
+}
+
+skim(p: ref P, bodypos: int): ref Lazyfn
+{
+	if(!p.skimok || p.lroot == 0 || p.lroot != p.fdepth)
+		return nil;
+	k := p.l.skim(bodypos);
+	if(k == nil) {
+		nskimrefused++;
+		return nil;
+	}
+	nskimmed++;
+	nskimchars += k.end - bodypos;
+	e := ref Lazyfn(bodypos, k.end, dedup(k.names), k.specials, p.strict || k.sawstrict, k.sawstrict, 0);
+	if(p.skimok == 2) {
+		p.chk = e;
+		return nil;
+	}
+	p.nskim++;
+	return e;
+}
+
+# the root's body has been parsed, to end: is that what passing over it found?
+skimcheck(p: ref P, bodypos, end: int)
+{
+	e := p.chk;
+	if(e == nil || e.bodypos != bodypos || p.lroot != p.fdepth)
+		return;
+	p.chk = nil;
+	bad: string;
+	if(e.end != end)
+		bad = sys->sprint("ends at %d, not %d", e.end, end);
+	else if(e.sawstrict != p.sawstrict)
+		bad = sys->sprint("use strict %d, not %d", e.sawstrict, p.sawstrict);
+	else if(p.leval)
+		bad = "eval not seen";
+	else if(p.lspec != nil && (hd p.lspec & ~e.specials) != 0)
+		bad = sys->sprint("specials %d, not %d", e.specials, hd p.lspec);
+	else {
+		for(l := p.lnames; l != nil && bad == nil; l = tl l) {
+			s := hd l;
+			if(len s > 0 && s[0] == '%' || jslex->reserved(s))
+				continue;	# (this..., which the specials say; a key that is no name, as in let {default: a} = b)
+			for(m := e.names; m != nil; m = tl m)
+				if(hd m == s)
+					break;
+			if(m == nil)
+				bad = "name " + s + " not seen";
+		}
+	}
+	if(bad != nil) {
+		nskimbad++;
+		sys->print("skim: %s: body at %d: %s\n", where(p.l.src, bodypos), bodypos, bad);
+	}
 }
 
 lazyfound(p: ref P, bodypos: int): ref Lazyfn
@@ -307,13 +417,18 @@ lazytab(): ref Lazytab
 
 parsebody(src: string, pos, flags, ismod: int, tab: ref Lazytab): (array of ref Node, string)
 {
+	return parsebody1(src, pos, flags, ismod, tab, skimmode);
+}
+
+parsebody1(src: string, pos, flags, ismod: int, tab: ref Lazytab, skimok: int): (array of ref Node, string)
+{
 	if(sys == nil)
 		init();
 	strict := (flags & Fstrict) != 0;
 	if(tab != nil && tab.src != src)
 		tab = nil;	# (another source's: of no use here)
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 1, 0, -1, -1, 0, 0, 0, 0,
-		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil);
+		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil, skimok, 0, nil);
 	p.gen = flags & Fgen;
 	p.async = flags & Fasync;
 	p.l.pos = pos;
@@ -333,6 +448,8 @@ parsebody(src: string, pos, flags, ismod: int, tab: ref Lazytab): (array of ref 
 		return (body, nil);
 	} exception e {
 	"parse:*" =>
+		if(p.nskim > 0)
+			return parsebody1(src, pos, flags, ismod, tab, 0);
 		return (nil, e[6:]);
 	}
 }
@@ -1175,15 +1292,17 @@ funcrest(p: ref P, at: int, id: ref Node, flags: int): ref Node
 	if(simple)
 		flags |= Fsimple;
 	bodypos := p.t.pos;
-	lazyenter(p, 0);
+	lazyenter(p, 0, at);
 	body: array of ref Node;
 	skipped: ref Lazyfn;
-	if(is(p, "{") && (skipped = lazyfound(p, bodypos)) != nil)
+	if(is(p, "{") && ((skipped = lazyfound(p, bodypos)) != nil || (skipped = skim(p, bodypos)) != nil))
 		lazyskip(p, skipped);
 	else {
 		expect(p, "{");
 		body = stmtlist(p, 0, 1);
 		expect(p, "}");
+		if(p.chk != nil)
+			skimcheck(p, bodypos, p.prevend);
 		lazyrecord(p, bodypos, p.prevend, 0);
 	}
 	if(p.strict) {
@@ -1363,8 +1482,10 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 		flags |= Fsimple;
 	body: array of ref Node;
 	bodypos := p.t.pos;
-	lazyenter(p, 1);
+	lazyenter(p, 1, at);
 	skipped := lazyfound(p, bodypos);
+	if(skipped == nil && is(p, "{"))
+		skipped = skim(p, bodypos);
 	if(skipped != nil) {
 		lazyskip(p, skipped);
 		if(skipped.expr)
@@ -1373,6 +1494,8 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 		next(p);
 		body = stmtlist(p, 0, 1);
 		expect(p, "}");
+		if(p.chk != nil)
+			skimcheck(p, bodypos, p.prevend);
 		lazyrecord(p, bodypos, p.prevend, 0);
 	} else {
 		bpos := p.t.pos;

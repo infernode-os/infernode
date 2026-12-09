@@ -62,6 +62,9 @@ Js: module
 	# a source this long or longer has its nested functions compiled when
 	# first called (and their trees let go once parsed); 0: every source
 	lazy:	fn(minlen: int);
+	# whether a lazy function's body is passed over unparsed until it is
+	# called (Jsparse->setskim): 0 no, 1 yes (the default)
+	skim:	fn(mode: int);
 	jit:	fn(n: int);	# compile a function after n calls and loop iterations; -1 never
 	jitstats:	fn(): (int, int);	# functions compiled, and made but refused by the verifier
 

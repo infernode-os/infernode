@@ -50,6 +50,7 @@ showpaths := 0;	# each test's path before it runs: which one took the emulator d
 runmode := 0;
 timeout := 10000;
 gcevery := 0;	# -g n: collect after every n objects made
+noskim := 0;	# -K: lazy functions' bodies are parsed when met, not passed over
 lazymin := -1;	# -L n: compile functions lazily in sources this long
 jitn := -2;	# -J n: compile functions to Dis after n calls and loop iterations
 npass := 0;
@@ -103,6 +104,8 @@ init(nil: ref Draw->Context, args: list of string)
 		"-L" =>
 			args = tl args;
 			lazymin = int hd args;
+		"-K" =>
+			noskim = 1;
 		"-J" =>
 			args = tl args;
 			jitn = int hd args;
@@ -523,6 +526,8 @@ runrealm1(src: string, m: ref Meta): (int, string)
 		js->stress(gcevery);
 	if(lazymin >= 0)
 		js->lazy(lazymin);
+	if(noskim)
+		js->skim(0);
 	if(jitn != -2)
 		js->jit(jitn);
 	e: string;

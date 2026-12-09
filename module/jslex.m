@@ -43,7 +43,26 @@ Jslex: module
 		# after the } that ends a template substitution: the rest of
 		# the template, up to the next ${ or the closing `
 		template:	fn(l: self ref Lex, at: int): ref Tok;
+		# Pass over the function body whose { is at pos, making no
+		# tokens: nil if it cannot be sure of it (the body is then to
+		# be parsed), or if the body mentions eval.  The lexer's place
+		# is unchanged.  Nothing in the body is checked: its errors
+		# are found when it is parsed.
+		skim:	fn(l: self ref Lex, pos: int): ref Skim;
 	};
+
+	# What passing over a function's body found (Lex.skim): where it
+	# ends (after its }), the names it mentions, what of this,
+	# arguments, super and new.target could be the surrounding
+	# function's (SKthis...: those not inside a function with its own),
+	# and whether its directive prologue has "use strict".
+	Skim: adt {
+		end:	int;
+		names:	list of string;	# with repeats; a private name as #name
+		specials:	int;
+		sawstrict:	int;
+	};
+	SKthis, SKarguments, SKsuper, SKnewtarget: con 1 << iota;
 
 	init:	fn();
 	isidstart:	fn(c: int): int;

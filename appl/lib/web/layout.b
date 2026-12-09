@@ -20457,23 +20457,53 @@ drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref
 		fc.drawat(dst, p, dx, s, c, rtl);
 		return;
 	}
-	# spaced out: one character at a time, the last one leftmost if
-	# rtl, kerned against the next as tw measures it
+	# spaced out: a typographic character unit (a base and its
+	# combining marks, shaped together) at a time, the last one
+	# leftmost if rtl, kerned against the next as tw measures it
+	# (Text 3 §8.2; letter-spacing-combining-mark-001)
 	x := real p.x + dx;
-	for(i := 0; i < len s; i++) {
+	cl := clusters(s);
+	n := len cl;
+	for(i := 0; i < n; i++) {
 		k := i;
 		if(rtl)
-			k = len s - 1 - i;
-		x += fc.drawat(dst, Point(p.x, p.y), x - real p.x, s[k:k+1], c, rtl);
-		if(!ignorable(s[k]))
+			k = n - 1 - i;
+		(a, e) := cl[k];
+		x += fc.drawat(dst, Point(p.x, p.y), x - real p.x, s[a:e], c, rtl);
+		if(!ignorable(s[a]))
 			x += ls;
-		if(i + 1 < len s && !fc.nokern) {
-			if(rtl)
-				x += fc.kernpair(s[k-1], s[k]);
-			else
-				x += fc.kernpair(s[k], s[k+1]);
+		if(i + 1 < n && !fc.nokern) {
+			if(rtl) {
+				(pa, nil) := cl[k-1];
+				x += fc.kernpair(s[pa], s[a]);
+			} else {
+				(na, nil) := cl[k+1];
+				x += fc.kernpair(s[e-1], s[na]);
+			}
 		}
 	}
+}
+
+# s's typographic character units: each base with the combining marks
+# after it, as (start, end)
+clusters(s: string): array of (int, int)
+{
+	r := array[len s] of (int, int);
+	n := 0;
+	for(i := 0; i < len s; ) {
+		j := i + 1;
+		while(j < len s && combining(s[j]))
+			j++;
+		r[n++] = (i, j);
+		i = j;
+	}
+	return r[0:n];
+}
+
+combining(c: int): int
+{
+	return c >= 16r300 && c <= 16r36F || c >= 16r1AB0 && c <= 16r1AFF || c >= 16r1DC0 && c <= 16r1DFF ||
+		c >= 16r20D0 && c <= 16r20FF || c >= 16rFE20 && c <= 16rFE2F;
 }
 
 # The width of s as drawn: shaped, or, with letter-spacing ls, a
@@ -20489,8 +20519,8 @@ spacedn(s: string): int
 {
 	n := 0;
 	for(i := 0; i < len s; i++)
-		if(!ignorable(s[i]))
-			n++;
+		if(!ignorable(s[i]) && !(i > 0 && combining(s[i])))
+			n++;	# (a combining mark is one unit with its base)
 	return n;
 }
 
@@ -20499,10 +20529,14 @@ tw(fc: ref Typeface, s: string, ls: real): real
 	if(ls == 0.0 || len s <= 1)
 		return fc.width(s);
 	w := 0.0;
-	for(i := 0; i < len s; i++) {
-		w += fc.width(s[i:i+1]);
-		if(i + 1 < len s && !fc.nokern)
-			w += fc.kernpair(s[i], s[i+1]);
+	cl := clusters(s);
+	for(i := 0; i < len cl; i++) {
+		(a, e) := cl[i];
+		w += fc.width(s[a:e]);
+		if(i + 1 < len cl && !fc.nokern) {
+			(na, nil) := cl[i+1];
+			w += fc.kernpair(s[e-1], s[na]);
+		}
 	}
 	return w;
 }

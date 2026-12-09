@@ -12201,13 +12201,20 @@ Fl: adt {
 	decocolor:	int;
 };
 
+# the block container whose inline content is being flattened: a
+# tab's size is its space's (Text 3 §4.2)
+flatblock: ref Box;
+
 # The inline content of b as a list of items, white space processed.
 flatten(b: ref Box): list of ref Item
 {
 	(deco, decocolor) := flowdeco(b);
 	f := ref Fl(nil, 1, deco, decocolor);
+	oflat := flatblock;
+	flatblock = b;
 	for(i := 0; i < len b.kids; i++)
 		flat(f, b.kids[i]);
+	flatblock = oflat;
 	r: list of ref Item;
 	for(l := f.items; l != nil; l = tl l)
 		r = hd l :: r;
@@ -12981,6 +12988,13 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			t := " ";
 			if(c == '\t') {
 				w = fc.space * st.tabsize;
+				if(flatblock != nil && flatblock.st != st) {
+					# the block container's space, with its letter and
+					# word spacing (tab-size-integer-004, tab-size-spacing-001)
+					bs := flatblock.st;
+					w = (face(bs).space + bs.letterspacing + bs.wordspacing) * st.tabsize;
+				} else
+					w = (fc.space + st.letterspacing + st.wordspacing) * st.tabsize;
 				if(st.tabsize < 0.0)
 					w = -st.tabsize;	# a length
 				t = "\t";
@@ -15370,10 +15384,13 @@ tabw(ln: ref Ln, it: ref Item): real
 	w := it.w;
 	if(it.text == "\t" && w > 0.0) {
 		w -= math->fmod(ln.x, w);
-		# too close to the next stop for a tab to show: the one after
-		# (as browsers have it; tab-stop-threshold-002)
-		if(it.face != nil && w < it.face.space/2.0)
-			w += it.w;
+		# closer to the next stop than 0.5ch: the one after (CSS Text 3
+		# §4.2; tab-stop-threshold-002, -007)
+		if(it.face != nil) {
+			th := it.face.width("0")/2.0;
+			if(w < th)
+				w += it.w * math->ceil((th - w) / it.w);
+		}
 	}
 	return w;
 }

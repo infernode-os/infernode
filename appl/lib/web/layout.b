@@ -18925,9 +18925,9 @@ paintborders(dst: ref Image, b: ref Box, r: Rect)
 	(ix0, iy0, ix1, iy1) := (x0 + b.bl, y0 + b.bt, x1 - b.br, y1 - b.bb);
 	if(!trapside(dst, array[] of {Point(x0, y0), Point(x1, y0), Point(ix1, iy0), Point(ix0, iy0)}, b.bt, st.bct, st.bst, 1))
 		side(dst, Rect(r.min, (r.max.x, r.min.y + b.bt)), b.bt, st.bct, st.bst, 0, 1);
-	if(!trapside(dst, array[] of {Point(x0, y1), Point(ix0, iy1), Point(ix1, iy1), Point(x1, y1)}, b.bb, st.bcb, st.bsb, 0))
+	if(!trapside(dst, array[] of {Point(x0, y1), Point(x1, y1), Point(ix1, iy1), Point(ix0, iy1)}, b.bb, st.bcb, st.bsb, 0))
 		side(dst, Rect((r.min.x, r.max.y - b.bb), r.max), b.bb, st.bcb, st.bsb, 0, 0);
-	if(!trapside(dst, array[] of {Point(x0, y0), Point(ix0, iy0), Point(ix0, iy1), Point(x0, y1)}, b.bl, st.bcl, st.bsl, 1))
+	if(!trapside(dst, array[] of {Point(x0, y0), Point(x0, y1), Point(ix0, iy1), Point(ix0, iy0)}, b.bl, st.bcl, st.bsl, 1))
 		side(dst, Rect((r.min.x, r.min.y + b.bt), (r.min.x + b.bl, r.max.y - b.bb)), b.bl, st.bcl, st.bsl, 1, 1);
 	if(!trapside(dst, array[] of {Point(x1, y0), Point(x1, y1), Point(ix1, iy1), Point(ix1, iy0)}, b.br, st.bcr, st.bsr, 0))
 		side(dst, Rect((r.max.x - b.br, r.min.y + b.bt), (r.max.x, r.max.y - b.bb)), b.br, st.bcr, st.bsr, 1, 0);
@@ -18954,7 +18954,10 @@ onesolid(b: ref Box): int
 }
 
 # A side in a style drawn as one colour, as a polygon; 0 for the
-# patterned styles, which side draws.
+# patterned styles, which side draws.  pts: the outer edge's two
+# corners, then the inner edge's, the second's first.  A groove is
+# an inset outer half and an outset inner one; a ridge the reverse
+# (as Chromium draws them: groove-default)
 trapside(dst: ref Image, pts: array of Point, w, c, sty, topleft: int): int
 {
 	case sty {
@@ -18962,17 +18965,89 @@ trapside(dst: ref Image, pts: array of Point, w, c, sty, topleft: int): int
 		return 0;
 	Style->Bnone or Style->Bhidden =>
 		return 1;
-	Style->Binset or Style->Bgroove =>
-		if(topleft)
-			c = shade(c, 0.6);
-	Style->Boutset or Style->Bridge =>
-		if(!topleft)
-			c = shade(c, 0.6);
+	Style->Bgroove or Style->Bridge =>
+		if(w <= 0)
+			return 1;
+		(s1, s2) := (Style->Binset, Style->Boutset);
+		if(sty == Style->Bridge)
+			(s1, s2) = (s2, s1);
+		m1 := pts[0].add(pts[3]).div(2);
+		m2 := pts[1].add(pts[2]).div(2);
+		trapside(dst, array[] of {pts[0], pts[1], m2, m1}, w, c, s1, topleft);
+		trapside(dst, array[] of {m1, m2, pts[2], pts[3]}, w, c, s2, topleft);
+		return 1;
+	Style->Binset or Style->Boutset =>
+		c = bevel(c, sty, topleft);
 	}
 	if(w <= 0 || !visible(c))
 		return 1;
 	dst.fillpoly(pts, ~0, colorimg(c), (0, 0));
 	return 1;
+}
+
+# an inset or outset side's colour: the top and left of an inset
+# darker, the bottom and right lighter, an outset the reverse, as
+# Chromium has them (CalculateBorderStyleColor; Color::Dark, Light)
+bevel(c, sty, topleft: int): int
+{
+	if(topleft == (sty == Style->Binset)) {
+		if(cdiff2(c, 0) > cdiff2(c, 16r20))
+			return cdark(c);
+	} else if(cdiff2(c, 255) > cdiff2(c, 16rEB))
+		return clight(c);
+	return c;
+}
+
+# the squared distance of c from the grey g
+cdiff2(c, g: int): int
+{
+	dr := ((c >> 24) & 255) - g;
+	dg := ((c >> 16) & 255) - g;
+	db := ((c >> 8) & 255) - g;
+	return dr*dr + dg*dg + db*db;
+}
+
+cscale(c: int, m: real): int
+{
+	m *= 255.99 / 255.0;	# as Chromium's float channels scale back
+	r := int (real ((c >> 24) & 255) * m - 0.5);
+	g := int (real ((c >> 16) & 255) * m - 0.5);
+	b := int (real ((c >> 8) & 255) * m - 0.5);
+	if(r < 0) r = 0;
+	if(g < 0) g = 0;
+	if(b < 0) b = 0;
+	if(r > 255) r = 255;
+	if(g > 255) g = 255;
+	if(b > 255) b = 255;
+	return (r << 24) | (g << 16) | (b << 8) | (c & 255);
+}
+
+cmaxv(c: int): real
+{
+	v := (c >> 24) & 255;
+	if((c >> 16) & 255 > v)
+		v = (c >> 16) & 255;
+	if((c >> 8) & 255 > v)
+		v = (c >> 8) & 255;
+	return real v / 255.0;
+}
+
+cdark(c: int): int
+{
+	if(cdiff2(c, 255) == 0)
+		return (16rABABAB << 8) | (c & 255);
+	v := cmaxv(c);
+	if(v == 0.0)
+		return c;
+	return cscale(c, rmax(0.0, (v - 0.33) / v));
+}
+
+clight(c: int): int
+{
+	v := cmaxv(c);
+	if(v == 0.0)
+		return (16r545454 << 8) | (c & 255);
+	return cscale(c, minf(1.0, v + 0.33) / v);
 }
 
 # One border side as a rectangle, in its style.
@@ -19010,22 +19085,33 @@ side(dst: ref Image, r: Rect, w, c, sty, vert, topleft: int)
 			}
 			return;
 		}
-	Style->Binset or Style->Bgroove =>
-		if(topleft)
-			c = shade(c, 0.6);
-	Style->Boutset or Style->Bridge =>
-		if(!topleft)
-			c = shade(c, 0.6);
+	Style->Bgroove or Style->Bridge =>
+		(s1, s2) := (Style->Binset, Style->Boutset);
+		if(sty == Style->Bridge)
+			(s1, s2) = (s2, s1);
+		# the outer half, then the inner
+		o := r;
+		i := r;
+		if(vert && topleft) {
+			o.max.x = r.min.x + (w+1)/2;
+			i.min.x = o.max.x;
+		} else if(vert) {
+			o.min.x = r.max.x - (w+1)/2;
+			i.max.x = o.min.x;
+		} else if(topleft) {
+			o.max.y = r.min.y + (w+1)/2;
+			i.min.y = o.max.y;
+		} else {
+			o.min.y = r.max.y - (w+1)/2;
+			i.max.y = o.min.y;
+		}
+		side(dst, o, w, c, s1, vert, topleft);
+		side(dst, i, w, c, s2, vert, topleft);
+		return;
+	Style->Binset or Style->Boutset =>
+		c = bevel(c, sty, topleft);
 	}
 	dst.draw(r, colorimg(c), nil, (0, 0));
-}
-
-shade(c: int, f: real): int
-{
-	r := int (real ((c >> 24) & 255) * f);
-	g := int (real ((c >> 16) & 255) * f);
-	b := int (real ((c >> 8) & 255) * f);
-	return (r << 24) | (g << 16) | (b << 8) | (c & 255);
 }
 
 min(a, b: int): int

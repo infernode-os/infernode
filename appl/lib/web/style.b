@@ -8503,7 +8503,15 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.align = st.kidalign = Aleft;
 		"-webkit-right" or "-moz-right" or "-internal-right" =>
 			st.align = st.kidalign = Aright;
-		"-webkit-center" or "-moz-center" or "-internal-center" =>
+		"-internal-center" =>
+			# a th's: centred, unless it inherits an alignment other
+			# than start, which it keeps (th-text-align)
+			if(parent != nil && parent.align != Astart) {
+				st.align = parent.align;
+				st.kidalign = parent.kidalign;
+			} else
+				st.align = st.kidalign = Acenter;
+		"-webkit-center" or "-moz-center" =>
 			st.align = st.kidalign = Acenter;
 		"justify" => st.align = Ajustify;
 		"justify-all" =>
@@ -10394,7 +10402,7 @@ alignhint(d: ref Doc, n: int): string
 	case lower(d.attr(n, "align")) {
 	"left" => return "text-align:-internal-left;";
 	"right" => return "text-align:-internal-right;";
-	"center" or "middle" => return "text-align:-internal-center;";
+	"center" or "middle" => return "text-align:-webkit-center;";
 	"justify" => return "text-align:justify;";
 	}
 	return "";

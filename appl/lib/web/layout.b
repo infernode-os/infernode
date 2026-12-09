@@ -9095,6 +9095,8 @@ tableintrinsic(b: ref Box): (int, int)
 		tablehalves(t, b);
 	(mn, mx, nil, nil, nil) := tcolumns(t, 0);
 	(sx, nil) := tspacing(b);
+	if(t.ncols == 0)
+		sx = 0;
 	smn := sx * (t.ncols + 1);
 	smx := smn;
 	for(i := 0; i < t.ncols; i++) {
@@ -9165,6 +9167,12 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		tablehalves(t, b);
 	n := t.ncols;
 	(sx, sy) := tspacing(b);
+	# no rows or no columns: no spacing round them either
+	# (caption-relative-positioning: an empty table is no height)
+	if(len t.rows == 0)
+		sy = 0;
+	if(n == 0)
+		sx = 0;
 	cw := b.w - hextra(b);	# the width the table's grid gets
 	(mn, mx, pct, pex, fixw) := tcolumns(t, cw);
 	summn := sx * (n + 1);
@@ -11358,6 +11366,12 @@ intrinsic1(b: ref Box): (int, int)
 			w += hextra(b);
 		if(compressible(b))
 			return (ex, w + mgs(b));	# <img width=1024> under max-width: 95% (debian.org's carousel)
+		if(b.kind == Ktable) {
+			# never narrower than its minimum (CSS 2.2 §17.5.2; table-intrinsic-size-001)
+			(tmn, nil) := tableintrinsic(b);
+			if(tmn > w)
+				w = tmn;
+		}
 		return (w + mgs(b), w + mgs(b));
 	}
 	if(st.width.kind == Style->Lstretch && st.width.e != nil && !exprpct(st.width.e) && b != nowidth) {

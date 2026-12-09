@@ -145,6 +145,15 @@ init()
 	sys->bind("#l3", "/net", Sys->MAFTER);
 
 	#
+	# And the Wi-Fi radio, #l1, for the same reason: everything that
+	# forks from here -- the console, the desktop, Settings, wifi(1) --
+	# finds the radio as /net/ether1. Bound only in the boot join's own
+	# namespace, it was in none of theirs: Settings said there was no
+	# Wi-Fi radio and wifi(1) could not join. No radio, no bind.
+	#
+	sys->bind("#l1", "/net", Sys->MAFTER);
+
+	#
 	# And the process device on /prog. sh reaches it as #p directly
 	# for its wait file, so nothing has needed the conventional path
 	# until now -- but a system you cannot list the processes of is
@@ -2190,7 +2199,8 @@ wifijoin(essid, pass: string)
 	}
 	fd = nil;
 	pass = nil;
-	if(sys->bind("#l1", "/net", Sys->MAFTER) < 0){
+	# bound on /net before the namespace was forked; once is enough
+	if(sys->stat(Wifidev + "/clone").t0 < 0 && sys->bind("#l1", "/net", Sys->MAFTER) < 0){
 		sys->print("init: wifi: no radio: %r\n");
 		return;
 	}

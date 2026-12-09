@@ -2721,13 +2721,14 @@ specw(b: ref Box, v: Len, cbw: int): int
 		}
 		avail := cbw;
 		if(v.px != 0.0 || v.pct != 0.0) {
-			# fit-content(<length-percentage>): the argument, a content
-			# box size, stands in for the available space (Sizing 3 §4.1)
+			# fit-content(<length-percentage>): the argument stands in
+			# for the available space (Sizing 3 §4.1), the margin
+			# box's, so the margins, borders and padding come out of
+			# it whatever the box-sizing
+			# (fit-content-length-percentage-margins-001, -box-sizing-001)
 			if(cbw < 0 && v.pct != 0.0)
 				return -1;
-			avail = ir(v.px + v.pct * real cbw / 100.0) + mg;
-			if(!b.st.borderbox)
-				avail += hextra(b);
+			avail = ir(v.px + v.pct * real cbw / 100.0);
 		}
 		return fit(mn, mx, avail) - mg;
 	Style->Lstretch =>
@@ -11132,9 +11133,8 @@ intrinsic(b: ref Box): (int, int)
 			# fit-content(<length>): min(max-content, max(min-content,
 			# the length)) is its contribution either way
 			# (Sizing 3 §4.1; fit-content-length-percentage-011)
-			a := ir(wv.px) + mgs(b);
-			if(!b.st.borderbox)
-				a += hextra(b);
+			# the length the margin box's available space, as in specw
+			a := ir(wv.px);
 			if(a < mn)
 				a = mn;
 			if(a > mx)

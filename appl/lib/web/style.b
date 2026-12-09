@@ -5222,6 +5222,12 @@ lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		(ok, l) := length(nows(v[0].kids), ctx);
 		if(ok && l.kind == Lpx)
 			return (1, Len(Lfit, l.px, l.pct, nil));
+		if(ok && l.kind == Lcalc && l.e != nil) {
+			# a calc() that is px plus a percentage
+			(lin, px, pct) := fold(l.e);
+			if(lin)
+				return (1, Len(Lfit, px, pct, nil));
+		}
 		return (1, kw(Lfit));
 	}
 	return length(v, ctx);

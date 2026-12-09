@@ -271,7 +271,10 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 		i += 1;
 	if(italic)
 		i += 2;
-	h := (i*131 + int (size*4.0)) % Nfaces;
+	# masked, as face's is: a size past 2^29 px (font-size: 1e9px) is
+	# no int, and the conversion gave a negative one on amd64, which
+	# indexed the cache before its start (array bounds error)
+	h := ((i*131 + int (size*4.0)) & 16r7FFFFFFF) % Nfaces;
 	for(cl := cache[h]; cl != nil; cl = tl cl) {
 		c := hd cl;
 		if(c.size == size && c.parts == nil && c.outline == loaded[i])

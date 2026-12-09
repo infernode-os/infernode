@@ -1425,8 +1425,16 @@ parse_path_data(d: string): list of ref Segment
 		cmd := d[i];
 		if((cmd >= 'A' && cmd <= 'Z') || (cmd >= 'a' && cmd <= 'z'))
 			i++;
-		else
+		else {
+			# Neither a command nor a number ("50%"): the path is
+			# drawn up to here and no further (SVG 2's error
+			# handling).  Taken as an implicit lineto it consumed
+			# nothing, and this loop came back to it for ever.
+			(nil, ni) := parse_path_number(d, i, n);
+			if(ni == i)
+				break;
 			cmd = 'L';	# implicit lineto
+		}
 
 		case cmd {
 		'M' or 'm' =>
@@ -2780,7 +2788,15 @@ sqrt(x: real): real
 sin(x: real): real
 {
 	pi := 3.14159265358979;
+	# An angle past 1e9 radians has no phase left in a real, and
+	# an infinite one (rotate(1e308) in degrees) or NaN none at
+	# all.  Subtracting 2pi a turn at a time from either never
+	# ended (x - 2pi == x): the page hung.
+	if(!(x > -1e9 && x < 1e9))
+		return 0.0;
 	# Normalize to [-pi, pi]
+	if(x > pi || x < -pi)
+		x -= 2.0 * pi * floor((x + pi) / (2.0 * pi));
 	while(x > pi) x -= 2.0 * pi;
 	while(x < -pi) x += 2.0 * pi;
 	x2 := x * x;

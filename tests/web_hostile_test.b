@@ -1,0 +1,287 @@
+implement WebHostileTest;
+
+#
+# Pages Charon's engine fell over on, each found by tools/charon-fuzz:
+# opened, laid out and painted (page(2)) within a deadline, raising
+# nothing.  Each says what it did before.  And the multi-byte decoders
+# a page's charset chooses (convcs(2)), given bytes no text has.
+#
+
+include "sys.m";
+	sys: Sys;
+include "draw.m";
+	draw: Draw;
+	Display, Rect, Point, Image: import draw;
+include "testing.m";
+	testing: Testing;
+	T: import testing;
+include "convcs.m";
+	convcs: Convcs;
+include "web/dom.m";
+include "web/css.m";
+include "web/style.m";
+include "outlinefont.m";
+include "web/fonts.m";
+include "web/layout.m";
+include "web/page.m";
+	page: Page;
+	Pg: import page;
+
+WebHostileTest: module
+{
+	init:	fn(nil: ref Draw->Context, args: list of string);
+};
+
+SRCFILE: con "/tests/web_hostile_test.b";
+DIR: con "/tmp/web_hostile_test";
+Deadline: con 20000;	# ms a page has (each took none before: it hung or raised at once)
+
+passed := 0;
+failed := 0;
+skipped := 0;
+display: ref Display;
+
+run(name: string, testfn: ref fn(t: ref T))
+{
+	t := testing->newTsrc(name, SRCFILE);
+	{
+		testfn(t);
+	} exception {
+	"fail:fatal" =>
+		;
+	"fail:skip" =>
+		;
+	* =>
+		t.failed = 1;
+	}
+	if(testing->done(t))
+		passed++;
+	else if(t.skipped)
+		skipped++;
+	else
+		failed++;
+}
+
+writefile(t: ref T, name, s: string)
+{
+	f := DIR + "/" + name;
+	fd := sys->create(f, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		t.fatal(sys->sprint("create %s: %r", f));
+	b := array of byte s;
+	if(sys->write(fd, b, len b) != len b)
+		t.fatal(sys->sprint("write %s: %r", f));
+}
+
+writebytes(t: ref T, name: string, b: array of byte)
+{
+	f := DIR + "/" + name;
+	fd := sys->create(f, Sys->OWRITE, 8r644);
+	if(fd == nil || sys->write(fd, b, len b) != len b)
+		t.fatal(sys->sprint("write %s: %r", f));
+}
+
+# the page opened, painted, laid out at another width and painted again,
+# in a process of its own, within the deadline and raising nothing
+render(t: ref T, name: string, w, h: int)
+{
+	r := chan of string;
+	pidc := chan of int;
+	spawn renderer("file://" + DIR + "/" + name, w, h, pidc, r);
+	pid := <-pidc;
+	tc := chan of int;
+	spawn timer(tc, Deadline);
+	alt {
+	e := <-r =>
+		if(e != nil)
+			t.error(sys->sprint("%s: %s", name, e));
+	<-tc =>
+		kill(pid);
+		t.error(sys->sprint("%s: not done in %d ms", name, Deadline));
+	}
+}
+
+renderer(url: string, w, h: int, pidc: chan of int, r: chan of string)
+{
+	pidc <-= sys->pctl(Sys->NEWPGRP, nil);
+	e: string;
+	{
+		page->set("scripts off");
+		(p, err) := page->open(url, w, h);
+		if(p == nil) {
+			r <-= "open: " + err;
+			return;
+		}
+		img := display.newimage(Rect((0, 0), (w, h)), Draw->XRGB32, 0, Draw->White);
+		p.paint(img, Point(0, 0));
+		p.relayout(w/2 + 1, h);
+		p.paint(img, Point(0, 0));
+		p.wantall();
+		p.close();
+	} exception x {
+	"*" =>
+		e = "raised " + x;
+	}
+	r <-= e;
+}
+
+timer(c: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	alt {
+	c <-= 1 =>
+		;
+	* =>
+		;
+	}
+}
+
+kill(pid: int)
+{
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "killgrp");
+}
+
+# An SVG path whose coordinate is a percentage: neither a command nor a
+# number, taken as an implicit lineto that consumed nothing, and the
+# parser came back to it for ever (readsvg's parse_path_data)
+testSvgPathPercent(t: ref T)
+{
+	writefile(t, "path.html", "<svg height=\"50%\"><path d=\"c,1e-9 m50%,50% 0\"/></svg>");
+	render(t, "path.html", 360, 300);
+}
+
+# rotate(1e308): the angle in radians is infinite, and readsvg's sin
+# took 2pi off it a turn at a time, for ever (inline and as an image)
+testSvgRotateHuge(t: ref T)
+{
+	svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">" +
+		"<rect transform=\"rotate(1e308)\" width=\"5\" height=\"5\"/>" +
+		"<rect transform=\"rotate(1e17)\" width=\"5\" height=\"5\"/>" +
+		"<rect transform=\"skewX(1e308)\" width=\"5\" height=\"5\"/></svg>";
+	writefile(t, "rot.svg", svg);
+	writefile(t, "rot.html", svg + "<img src=rot.svg>");
+	render(t, "rot.html", 360, 300);
+}
+
+# A style sheet that imports itself, and two that import each other:
+# style's layer pass followed the imports with no limit, and its rule
+# index to a depth of 16, each level twice (2^16 sheets)
+testImportCycle(t: ref T)
+{
+	writefile(t, "self.css", "@import url(self.css); p { color: red }");
+	writefile(t, "a.css", "@import url(b.css); @import url(b.css); p { color: blue }");
+	writefile(t, "b.css", "@import url(a.css); @import url(a.css); @layer x { p { margin: 1px } }");
+	writefile(t, "imp.html", "<link rel=stylesheet href=self.css><link rel=stylesheet href=a.css><p>x");
+	render(t, "imp.html", 400, 300);
+}
+
+# Font sizes past 2^29 px: the shipped-face hash was a negative int
+# (fonts.b's shipped1: "array bounds error"), and a glyph's outline at
+# 3.4e38em raised "path coordinate out of range" from the painting
+testFontSizeHuge(t: ref T)
+{
+	writefile(t, "font.html", "<p style=\"font-size:1e9px\">x</p><p style=\"font-size:3.4e38em\">y</p>" +
+		"<p style=\"font-size:1e300px;font-family:serif\">z</p>");
+	render(t, "font.html", 400, 300);
+}
+
+# Pages in GB 2312 and EUC-JP with byte pairs no text in them has: the
+# decoders indexed past their tables and the parse raised
+testCharsetPages(t: ref T)
+{
+	junk := array[] of {
+		byte 16rF0, byte 16rFF, byte 16rF2, byte 16r88, byte 16rFD, byte 16rC3, byte 16rFD, byte 16rFB,
+		byte 16rD5, byte 16rFD, byte 16r9B, byte 16rF4, byte 16rFE, byte 16rFE, byte 16rA1, byte 16r41,
+	};
+	for(l := "gb2312" :: "euc-jp" :: nil; l != nil; l = tl l) {
+		head := array of byte ("<meta charset=" + hd l + "><p>");
+		b := array[len head + len junk] of byte;
+		b[0:] = head;
+		b[len head:] = junk;
+		writebytes(t, hd l + ".html", b);
+		render(t, hd l + ".html", 400, 300);
+	}
+}
+
+decode(t: ref T, cs: string, b: array of byte): string
+{
+	(btos, err) := convcs->getbtos(cs);
+	if(err != nil)
+		t.fatal(cs + ": " + err);
+	(nil, s, nil) := btos->btos(Convcs->Startstate, b, -1);
+	return s;
+}
+
+# The decoders themselves: text decodes as before, and every lead byte
+# with every trail byte, and three-byte runs, give a string and raise
+# nothing (GB 2312 raised for lead or trail bytes past F7 and FE;
+# EUC-JP for a trail byte below A1, or a lead byte of F5)
+testDecoders(t: ref T)
+{
+	if(convcs == nil)
+		t.skip("no convcs");
+	t.assertseq(decode(t, "gb2312", array[] of {byte 16rD6, byte 16rD0, byte 16rCE, byte 16rC4}), "中文", "GB 2312 text");
+	t.assertseq(decode(t, "euc-jp", array[] of {byte 16rC6, byte 16rFC, byte 16rCB, byte 16rDC}), "日本", "EUC-JP text");
+	t.assertseq(decode(t, "euc-jp", array[] of {byte 16rC6, byte 'a', byte 'b'}), "�ab", "EUC-JP: a trail byte that cannot be one read again");
+	for(l := "gb2312" :: "euc-jp" :: "big5" :: "cp932" :: nil; l != nil; l = tl l) {
+		(btos, err) := convcs->getbtos(hd l);
+		if(err != nil) {
+			t.log(hd l + ": " + err);
+			continue;
+		}
+		raised := 0;
+		b := array[3] of byte;
+		for(i := 16r80; i < 16r100; i++)
+			for(j := 0; j < 16r100; j++) {
+				b[0] = byte i;
+				b[1] = byte j;
+				b[2] = byte (i ^ j);
+				{
+					btos->btos(Convcs->Startstate, b[0:2], -1);
+					btos->btos(Convcs->Startstate, b, -1);
+				} exception e {
+				"*" =>
+					if(raised++ == 0)
+						t.error(sys->sprint("%s: %.2ux %.2ux: %s", hd l, i, j, e));
+				}
+			}
+		t.asserteq(raised, 0, hd l + ": byte pairs that raised");
+	}
+}
+
+init(nil: ref Draw->Context, args: list of string)
+{
+	sys = load Sys Sys->PATH;
+	draw = load Draw Draw->PATH;
+	testing = load Testing Testing->PATH;
+	testing->init();
+	testing->own();	# page's helpers are killed at the end (reap)
+	for(a := args; a != nil; a = tl a)
+		if(hd a == "-v")
+			testing->verbose(1);
+	page = load Page Page->PATH;
+	if(page == nil) {
+		sys->fprint(sys->fildes(2), "cannot load %s: %r\n", Page->PATH);
+		raise "fail:load";
+	}
+	display = Display.allocate(nil);
+	if((err := page->init(display)) != nil) {
+		sys->fprint(sys->fildes(2), "page: %s\n", err);
+		raise "fail:init";
+	}
+	convcs = load Convcs Convcs->PATH;
+	if(convcs != nil && convcs->init(nil) != nil)
+		convcs = nil;
+	sys->create(DIR, Sys->OREAD, Sys->DMDIR|8r755);
+	run("SvgPathPercent", testSvgPathPercent);
+	run("SvgRotateHuge", testSvgRotateHuge);
+	run("ImportCycle", testImportCycle);
+	run("FontSizeHuge", testFontSizeHuge);
+	run("CharsetPages", testCharsetPages);
+	run("Decoders", testDecoders);
+	testing->reap();
+	if(testing->summary(passed, failed, skipped) > 0)
+		raise "fail:tests failed";
+}

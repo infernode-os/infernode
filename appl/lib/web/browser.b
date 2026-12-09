@@ -85,14 +85,41 @@ Session.new(width, height: int): ref Session
 # polling for it lost to a realm taking it task after task: a page's
 # Back waited out its 45 s); a tick now and then has one of them look
 # whether the holder has gone.
+#
+# The taker's pid is had before the lock: taken and then asked for
+# (pctl, a call), a process killed between the two held the lock with
+# no holder recorded, which takeback could not tell from none, and the
+# session was stuck for good (a page left as its script took the lock).
+# A waiter that blocked is ready, holding the lock, before it records
+# itself; killed then, the lock is held by nobody known, and a waiter
+# that sees that for unheld ticks takes it back: a live holder records
+# itself as soon as it runs.
+Unheld: con 8;	# ticks, two seconds
+
 lock(s: ref Session)
 {
+	me := sys->pctl(0, nil);
+	zero := 0;
 	for(;;) alt {
 	s.lk <-= 1 =>
-		s.lkpid = sys->pctl(0, nil);
+		s.lkpid = me;
 		return;
 	<-locktick =>
-		takeback(s);
+		if(s.lkpid != 0) {
+			zero = 0;
+			takeback(s);
+		} else if(++zero >= Unheld) {
+			zero = 0;
+			stlk <-= 1;
+			if(s.lkpid == 0)
+				alt {
+				<-s.lk =>
+					;
+				* =>
+					;
+				}
+			<-stlk;
+		}
 	}
 }
 
@@ -1688,10 +1715,11 @@ freshen(s: ref Session)
 # the lock, if it can be had within ms milliseconds
 trylock(s: ref Session, ms: int): int
 {
+	me := sys->pctl(0, nil);	# (before the lock: see lock)
 	for(t := 0; ; t += 10) {
 		alt {
 		s.lk <-= 1 =>
-			s.lkpid = sys->pctl(0, nil);
+			s.lkpid = me;
 			return 1;
 		* =>
 			;
@@ -2496,15 +2524,32 @@ realmids := 0;
 
 lockrealms()
 {
+	me := sys->pctl(0, nil);	# (before the lock, as lock's)
+	zero := 0;
 	for(;;) {
 		alt {
 		realmlk <-= 1 =>
-			realmlkpid = sys->pctl(0, nil);
+			realmlkpid = me;
 			return;
 		<-locktick =>
 			;
 		}
 		h := realmlkpid;
+		if(h == 0 && ++zero >= Unheld) {
+			zero = 0;
+			stlk <-= 1;
+			if(realmlkpid == 0)
+				alt {
+				<-realmlk =>
+					;
+				* =>
+					;
+				}
+			<-stlk;
+			continue;
+		}
+		if(h != 0)
+			zero = 0;
 		if(h > 0 && !alive(h)) {
 			stlk <-= 1;
 			if(realmlkpid == h && !alive(h)) {

@@ -2287,6 +2287,10 @@ fabs(x: real): real
 
 # ---- Rasterizer ----
 
+# glyph bounds, in pixels, beyond which nothing is drawn (draw(2)'s
+# paths take 2^28 / Pathunit and less; ints hold 2^31)
+Maxcoord: con 1.0e6;
+
 # A glyph's outline as a GREY8 coverage mask, filled non-zero (the
 # convention both CFF and TrueType outlines follow) by the draw device
 # (Image.fillpath), and where the mask sits relative to the glyph's
@@ -2321,6 +2325,13 @@ rasterize(path: list of ref PathSeg, m: array of real, fx, fy: real, hint: int):
 		}
 	}
 	if(n == 0)
+		return (nil, 0, 0);
+	# a glyph past what a mask holds, or nowhere (a NaN), is not drawn:
+	# asked as reals, since at a size like 3.4e38em the ints below
+	# overflowed, passed the test of w and h, and the path was refused
+	# ("path coordinate out of range") with the whole page's painting
+	if(!(minx > -Maxcoord && maxx < Maxcoord && miny > -Maxcoord && maxy < Maxcoord)
+	|| maxx - minx > 8192.0 || maxy - miny > 8192.0)
 		return (nil, 0, 0);
 	# Light hinting, for upright text: the glyph's top and bottom edges
 	# land on pixel rows (the baseline, at 0, already does), the outline

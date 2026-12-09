@@ -212,6 +212,14 @@ importsof(rs: array of ref Rule, base: string, env: ref Env, acc: list of string
 	return acc;
 }
 
+inchain(u: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == u)
+			return 1;
+	return 0;
+}
+
 lookimport(u: string): ref Sheet
 {
 	for(l := imported; l != nil; l = tl l)
@@ -234,24 +242,32 @@ Ix: adt {
 	layerpos:	list of (string, int);
 	nlayers:	int;
 	env:	ref Env;
+	# the sheets an @import is being followed through, by URL: one
+	# already among them is a cycle and is skipped, as browsers do (a
+	# sheet importing itself recursed in findlayers until the heap ran
+	# out, and indexrules took 2^16 copies of one importing itself twice)
+	chain:	list of string;
 };
 
 buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0), 0, nil, 0, env);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0), 0, nil, 0, env, nil);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string);
 	for(l := s.sheets; l != nil; l = tl l)
 		sheets = hd l :: sheets;
 	sheets = (uasheet, UA, "") :: sheets;
 	for(sl := sheets; sl != nil; sl = tl sl)
-		if((hd sl).t1 == Author)
+		if((hd sl).t1 == Author) {
+			ix.chain = (hd sl).t2 :: nil;
 			findlayers(ix, (hd sl).t0.rules, (hd sl).t2, "");
+		}
 	for(sl = sheets; sl != nil; sl = tl sl) {
 		(sh, origin, base) := hd sl;
 		if(againlater(tl sl, sh, origin, base))
 			continue;
+		ix.chain = base :: nil;
 		indexrules(ix, sh.rules, origin, nil, base, 0);
 	}
 	ix.idx.n = ix.order;
@@ -303,8 +319,13 @@ findlayers(ix: ref Ix, rs: array of ref Rule, base, pfx: string)
 				if(layerpos(ix, nm) < 0)
 					ix.layerpos = (nm, ix.nlayers++) :: ix.layerpos;
 			}
-			if((sh := lookimport(resolveurl(base, r.url))) != nil)
-				findlayers(ix, sh.rules, resolveurl(base, r.url), pfx);
+			u := resolveurl(base, r.url);
+			if((sh := lookimport(u)) != nil && !inchain(u, ix.chain)) {
+				was := ix.chain;
+				ix.chain = u :: was;
+				findlayers(ix, sh.rules, u, pfx);
+				ix.chain = was;
+			}
 		}
 }
 
@@ -367,7 +388,7 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			u := resolveurl(base, r.url);
 			if(!mediamatch(r.cond, ix.env))
 				continue;
-			if((sh := lookimport(u)) == nil)
+			if((sh := lookimport(u)) == nil || inchain(u, ix.chain))
 				continue;
 			l := layer;
 			if(r.layer != nil) {
@@ -377,7 +398,10 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 				if(layer != nil)
 					l = layer + "." + l;
 			}
+			was := ix.chain;
+			ix.chain = u :: was;
 			indexrules(ix, sh.rules, origin, l, u, depth+1);
+			ix.chain = was;
 		}
 }
 
@@ -1096,10 +1120,13 @@ intern(s: string): int
 
 lockitab()
 {
+	# the pid had first: taken and then asked for (a call), a process
+	# killed between them held the lock with none recorded, for good
+	me := sys->pctl(0, nil);
 	for(;;) {
 		alt {
 		ilock <-= 1 =>
-			ilockpid = sys->pctl(0, nil);
+			ilockpid = me;
 			return;
 		* =>
 			;

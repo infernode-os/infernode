@@ -111,7 +111,7 @@ btos(nil : Convcs->State, b : array of byte, n : int) : (Convcs->State, string, 
 			case bytes[0] {
 			0 to 16r7f =>
 				str[len str] = bytes[0];
-			G1PAGE0 to G1PAGE0+G1NPAGES =>
+			G1PAGE0 to G1PAGE0+G1NPAGES-1 =>
 				state = G1;
 				codelen = 2;
 				continue;
@@ -128,9 +128,19 @@ btos(nil : Convcs->State, b : array of byte, n : int) : (Convcs->State, string, 
 			}
 		G1 =>
 			# double byte encoding
+			# The second byte is any byte: one outside the page, or a
+			# first byte one page past the table (the case above was
+			# inclusive), indexed outside g1map and raised an array
+			# bounds error in the reader (a page declared euc-jp, in
+			# Charon).  As G3, a second byte that cannot follow is
+			# read again on its own.
 			page := bytes[0] - G1PAGE0;
 			char := bytes[1] - G1CHAR0;
-			str[len str] = g1map[(page * G1PAGESZ) + char];
+			if (char < 0 || char >= G1PAGESZ) {
+				i--;
+				str[len str] = BADCHAR;
+			} else
+				str[len str] = g1map[(page * G1PAGESZ) + char];
 		G2 =>
 			# single byte encoding (byte 0 == SS2)
 			char := bytes[1] - G2CHAR0;
@@ -147,7 +157,7 @@ btos(nil : Convcs->State, b : array of byte, n : int) : (Convcs->State, string, 
 				# first byte is wrong - backup
 				i--;
 				str[len str] = BADCHAR;
-			} else if (char >= G3PAGESZ)
+			} else if (char < 0 || char >= G3PAGESZ)
 				str[len str] = BADCHAR;
 			else
 				str[len str] = g3map[(page * G3PAGESZ)+char];

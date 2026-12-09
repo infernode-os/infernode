@@ -1,0 +1,1320 @@
+#!/usr/bin/env python3
+#
+# charon-fuzz - grind Charon's engine with pages made to break it.
+#
+#	charon-fuzz [-n pages] [-s seed] [-j jobs] [-b batch] [-i | -m modes]
+#		[-a] [-N] [-t ms] [-T secs] [-k]
+#	charon-fuzz -x CASEDIR [-i | -m modes] [-a] [-N]	# run one page again
+#	charon-fuzz -r CASEDIR [-i | -m modes] [-a] [-N]	# cut it down
+#
+# Each page is made from its seed (generated, or a page of the tree's
+# tests mutated) with its style sheets, scripts, images and frames
+# beside it, in $ROOT/tmp/charon-fuzz/cases, and loaded by
+# tests/charon_fuzz.b in a browsing session with its scripts on, as
+# Charon's window loads one: shown, painted, scrolled, resized, zoomed,
+# clicked, searched, selected, its forms filled and submitted, left.
+#
+# What is a failure, kept in $ROOT/tmp/charon-fuzz/findings/<signature>:
+#	BROKEN	a Prog raised and nobody caught it (array bounds error,
+#		dereference of nil, ...): its stack, as source lines
+#	CRASH	emu stopped: a fault in C or in compiled code (bus error,
+#		segmentation violation), a panic, a sanitizer's report (-a)
+#	CAUGHT	the session caught an exception of the engine's and showed
+#		an error page saying "internal error: ..." (its stack, when
+#		the engine run directly raised it too, is the BROKEN finding)
+#	HUNG	the page did not finish in -t ms, or emu stopped answering
+# Each finding is run again under the interpreter (-c0), whose stacks
+# say where, and its signature is the exception and the first source
+# line of the engine's in its stack; a signature is kept once, with the
+# first page that showed it and a count.
+#
+#	-n	pages (200); their seeds are seed, seed+1, ...
+#	-s	the first seed (the time)
+#	-j	emulators at once (the CPUs)
+#	-b	pages an emulator loads before it is started again (25)
+#	-i	the interpreter alone (-c0); -m c0,c1 for each in turn (c1)
+#	-a	tools/sanemu's emulator (AddressSanitizer, UBSan; build it
+#		first: tools/sanemu build)
+#	-N	scripts off
+#	-t	ms a page may take (45000: past Charon's 30 s for a script)
+#	-T	seconds to run, pages or not (no limit)
+#	-k	keep every page made, not only those that failed
+#	-H	the share of pages loaded over HTTP (0.5), from a server of
+#		its own on the loopback whose answers are made strange: chunked,
+#		compressed (and broken), redirected, mislabelled, cut short
+#
+# Exit status 1 if anything was found.  Needs the tests built
+# (cd tests; mk install).
+#
+
+import argparse, os, random, re, shutil, signal, subprocess, sys, threading, time
+
+ROOT = os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORK = os.path.join(ROOT, 'tmp', 'charon-fuzz')
+CASES = os.path.join(WORK, 'cases')
+FINDINGS = os.path.join(WORK, 'findings')
+
+def emupath(asan):
+	if asan:
+		return os.path.join(ROOT, 'tmp', 'sanemu', 'o.emu')
+	host = 'MacOSX' if sys.platform == 'darwin' else 'Linux'
+	return os.path.join(ROOT, 'emu', host, 'o.emu')
+
+# ---------------------------------------------------------------- generator
+
+TAGS = ('div span p a b i u s em strong small big sub sup code pre kbd tt q blockquote cite abbr '
+	'h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table caption thead tbody tfoot tr td th col colgroup '
+	'form input button select option optgroup textarea label fieldset legend img picture source '
+	'iframe object embed video audio canvas svg math details summary dialog menu nav section '
+	'article aside header footer main figure figcaption hr br wbr center font marquee ruby rt rp '
+	'bdi bdo mark del ins template slot noscript address time meter progress output data var samp '
+	'dfn x-foo my-el frameset frame map area head title style script link meta base body html').split()
+VOID = set('br hr img input wbr col area base link meta source embed frame'.split())
+INPUTTYPES = 'text password checkbox radio submit reset button hidden file image number range date color email search tel url week month time datetime-local'.split()
+ATTRS = ('id class style title lang dir hidden tabindex colspan rowspan span width height align valign '
+	'border cellpadding cellspacing bgcolor color face size start reversed type value name checked '
+	'selected disabled readonly multiple maxlength placeholder href src srcset sizes alt usemap '
+	'shape coords target rel media loading open cols rows wrap max min low high optimum frameborder '
+	'scrolling srcdoc sandbox contenteditable draggable nowrap background text link vlink clear '
+	'shadowrootmode is for form slot part translate inert popover datetime').split()
+NUMS = ['0', '1', '-1', '2', '3', '7', '100', '1000', '65535', '65536', '2147483647', '2147483648',
+	'-2147483648', '4294967296', '99999999999999999999', '1e308', '-1e308', '1e-320', 'NaN', 'Infinity',
+	'0.5', '-0.0', '', ' ', '0x10', '50%', '-50%', '1000%', '3em', '1e9px', '+5', '٣', '１２']
+UNI = ['\u0000', '­', '​', '‌', '‍', '‎', '‏', '‪', '‫', '‬',
+	'‭', '‮', '⁦', '⁧', '⁨', '⁩', '́', '̈̈̈', 'אב',
+	'ال', '中文', '한', '\U0001f600', '\U0001f468‍\U0001f469‍\U0001f467',
+	'﻿', '�', '￿', '\U0010ffff', '\t', '\r', '\n', '\r\n', '\f', '\x0b', '&nbsp;', '&amp;',
+	'&#0;', '&#x110000;', '&#xd800;', '&#55296;', '&#9999999999;', '&lt;', '&notit;', '&', '&#', '&#x;',
+	'é', 'กิ', '가', 'ﬁ', 'ß', 'İ', 'क्ष']
+CSSPROPS = {
+	'display': 'block inline inline-block flex inline-flex grid inline-grid table table-row table-cell table-row-group table-header-group table-footer-group table-column table-column-group table-caption inline-table list-item none contents flow-root run-in ruby ruby-text'.split(),
+	'position': 'static relative absolute fixed sticky'.split(),
+	'float': 'left right none inline-start'.split(),
+	'clear': 'both left right none'.split(),
+	'overflow': 'visible hidden scroll auto clip'.split(),
+	'overflow-x': 'hidden scroll auto'.split(),
+	'visibility': 'hidden collapse visible'.split(),
+	'white-space': 'normal pre nowrap pre-wrap pre-line break-spaces'.split(),
+	'word-break': 'break-all keep-all normal break-word'.split(),
+	'overflow-wrap': 'anywhere break-word normal'.split(),
+	'hyphens': 'auto manual none'.split(),
+	'text-align': 'left right center justify start end match-parent'.split(),
+	'text-align-last': 'justify center'.split(),
+	'direction': 'rtl ltr'.split(),
+	'unicode-bidi': 'bidi-override embed isolate plaintext isolate-override'.split(),
+	'writing-mode': 'vertical-rl vertical-lr horizontal-tb sideways-rl'.split(),
+	'text-orientation': 'upright mixed sideways'.split(),
+	'text-transform': 'uppercase lowercase capitalize full-width'.split(),
+	'text-decoration': 'underline overline line-through wavy underline red'.split(),
+	'list-style': 'decimal disc square none inside lower-roman upper-alpha armenian georgian hebrew cjk-ideographic'.split(),
+	'list-style-type': 'decimal lower-greek upper-roman "x" none disclosure-open'.split(),
+	'box-sizing': 'border-box content-box'.split(),
+	'table-layout': 'fixed auto'.split(),
+	'border-collapse': 'collapse separate'.split(),
+	'vertical-align': 'top middle bottom baseline sub super text-top -5px 200% 1e9px'.split(),
+	'flex-direction': 'row column row-reverse column-reverse'.split(),
+	'flex-wrap': 'wrap nowrap wrap-reverse'.split(),
+	'justify-content': 'center space-between space-around space-evenly flex-end stretch'.split(),
+	'align-items': 'center baseline stretch flex-end start'.split(),
+	'align-content': 'center space-between stretch'.split(),
+	'grid-auto-flow': 'row column dense row dense'.split(),
+	'content': ['""', '"x"', 'attr(title)', 'counter(c)', 'counters(c, ".")', 'open-quote', 'close-quote', 'url(i0.png)', 'none', '"\\a"', '"\\10FFFF"'],
+	'counter-reset': ['c', 'c 2147483647', 'c -5 d', 'none', 'list-item 9'],
+	'counter-increment': ['c', 'c 2147483647', 'c -2147483648', 'list-item 0'],
+	'quotes': ['none', '"a" "b"', 'auto'],
+	'object-fit': 'contain cover fill none scale-down'.split(),
+	'image-rendering': 'pixelated auto'.split(),
+	'mix-blend-mode': 'multiply screen difference'.split(),
+	'isolation': ['isolate'],
+	'contain': 'layout paint size strict content'.split(),
+	'container-type': 'inline-size size normal'.split(),
+	'resize': ['both'],
+	'columns': ['2', '3 100px', '1000', '0', 'auto'],
+	'column-span': ['all'],
+	'page-break-before': ['always'],
+	'caption-side': ['bottom', 'top'],
+	'empty-cells': ['hide'],
+	'font-variant': ['small-caps'],
+	'font-style': ['italic', 'oblique 40deg'],
+	'font-weight': ['bold', '100', '900', '1', '1000', 'bolder'],
+	'font-family': ['serif', 'monospace', 'f0', 'nosuch', 'f0, sans-serif', '"a b"'],
+	'text-overflow': ['ellipsis', 'clip', '"--"'],
+	'line-clamp': ['1', '3', '0'],
+	'-webkit-line-clamp': ['2'],
+	'all': ['unset', 'initial', 'revert'],
+	'appearance': ['none', 'auto'],
+	'pointer-events': ['none'],
+	'tab-size': ['0', '8', '99999'],
+	'aspect-ratio': ['1', '16/9', '0/0', '1e9/1', 'auto 1/0'],
+	'scroll-snap-type': ['x mandatory'],
+	'shape-outside': ['circle(50%)'],
+	'float-defer': ['last'],
+}
+LENPROPS = ('width height min-width min-height max-width max-height margin margin-left margin-top '
+	'margin-right margin-bottom padding padding-left padding-top border-width border-left-width '
+	'top left right bottom inset text-indent letter-spacing word-spacing line-height font-size '
+	'flex-basis gap row-gap column-gap column-width column-gap outline-width outline-offset '
+	'border-spacing border-radius inline-size block-size margin-inline-start padding-block '
+	'border-top-left-radius translate perspective inset-inline-start').split()
+COLORPROPS = 'color background-color border-color outline-color text-decoration-color caret-color accent-color'.split()
+
+class Gen:
+	def __init__(self, seed, assets):
+		self.r = random.Random(seed)
+		self.assets = assets	# names of the images and fonts made beside the page
+		self.depth = 0
+		self.ids = []
+		self.budget = self.r.choice([40, 120, 300, 800])	# elements a page may have
+
+	def pick(self, l):
+		return self.r.choice(l)
+
+	def num(self):
+		if self.r.random() < 0.5:
+			return self.pick(NUMS)
+		return str(self.r.randint(-100, 3000))
+
+	def length(self):
+		c = self.r.random()
+		if c < 0.35:
+			return '%d%s' % (self.r.randint(-50, 800), self.pick(['px', 'em', '%', 'vw', 'vh', 'rem', 'ch', 'ex', 'pt', 'cm', 'fr', 'vmin', 'lh', 'cqw', '']))
+		if c < 0.5:
+			return self.pick(['0', 'auto', 'min-content', 'max-content', 'fit-content', 'fit-content(100px)', 'inherit', 'initial', 'thin', 'medium', 'normal', 'none', '-0', 'stretch'])
+		if c < 0.75:
+			return self.pick(['1e9px', '-1e9px', '99999999999999px', '2147483647px', '-2147483648px', '1e308px', '1e-308px', '0.0001px', '3.4e38em', '100000%', '-100%', '0px', '1e999px', 'NaNpx', '.px', 'calc(1px/0)'])
+		k = self.r.random()
+		a, b = self.length0(), self.length0()
+		if k < 0.3:
+			return 'calc(%s %s %s)' % (a, self.pick('+-'), b)
+		if k < 0.45:
+			return 'calc(%s * %s)' % (a, self.pick(['0', '-1', '1e30', '2', 'NaN', 'infinity', '1/0']))
+		if k < 0.6:
+			return 'calc(%s / %s)' % (a, self.pick(['0', '3', '0.0', '-0', '1e-300', 'infinity']))
+		if k < 0.75:
+			return '%s(%s, %s)' % (self.pick(['min', 'max']), a, b)
+		if k < 0.85:
+			return 'clamp(%s, %s, %s)' % (a, b, self.length0())
+		return 'var(--%s, %s)' % (self.pick('abc'), a)
+
+	def length0(self):
+		return '%d%s' % (self.r.randint(-100, 1000), self.pick(['px', '%', 'em', 'vw']))
+
+	def color(self):
+		return self.pick(['red', 'transparent', 'currentcolor', '#abc', '#aabbcc', '#aabbccdd', '#1', '#zzz',
+			'rgb(300,-5,1e9)', 'rgba(0,0,0,.5)', 'rgb(0 0 0 / 50%)', 'hsl(400, 200%, -5%)', 'hwb(90 10% 10%)',
+			'lab(50% 40 59)', 'oklch(70% 0.1 200)', 'color-mix(in srgb, red, blue 300%)', 'inherit',
+			'rgb(%d,%d,%d)' % (self.r.randint(0, 255), self.r.randint(0, 255), self.r.randint(0, 255)), 'var(--c)',
+			'light-dark(red, blue)', 'Canvas', 'nosuchcolour'])
+
+	def image(self):
+		k = self.r.random()
+		if k < 0.4 and self.assets:
+			return 'url(%s)' % self.pick(self.assets)
+		if k < 0.7:
+			stops = ', '.join('%s %s' % (self.color(), self.pick(['', '0', '50%', '-10%', '200%', '1e9px', '10px 20px'])) for _ in range(self.r.randint(1, 6)))
+			return '%s(%s%s)' % (self.pick(['linear-gradient', 'radial-gradient', 'repeating-linear-gradient', 'conic-gradient', 'repeating-radial-gradient']),
+				self.pick(['', '45deg, ', 'to right, ', 'circle at 0 0, ', 'from 1e9deg, ', '-1turn, ', 'ellipse 0 0, ', '0 0, ']), stops)
+		return self.pick(['none', 'url()', 'url(nosuch.png)', 'url(data:image/png;base64,iVBORw0KGgo=)', 'url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'1e9\' height=\'0\'/>")', 'image-set("i0.png" 1x, "i1.gif" 2x)', 'cross-fade(red, blue)', 'element(#x)'])
+
+	def gridtemplate(self):
+		k = self.r.random()
+		if k < 0.3:
+			return 'repeat(%s, %s)' % (self.pick(['3', 'auto-fill', 'auto-fit', '1000', '0', '-1', '100000']), self.pick(['1fr', 'minmax(10px, 1fr)', '100px', 'auto', 'minmax(0, 0)', 'minmax(1e9px, 0)', 'max-content', 'fit-content(10%)']))
+		if k < 0.6:
+			return ' '.join(self.pick(['1fr', '100px', 'auto', '[a] 10%', 'min-content', 'minmax(auto, 2fr)', '0fr', '1e9fr', 'subgrid', '[b]']) for _ in range(self.r.randint(1, 7)))
+		return self.pick(['none', 'masonry', '"a b" "c d"', '"a a" "a ."', '"a b" "b a"', 'subgrid'])
+
+	def decl(self):
+		k = self.r.random()
+		if k < 0.32:
+			p = self.pick(list(CSSPROPS))
+			v = self.pick(CSSPROPS[p])
+		elif k < 0.55:
+			p = self.pick(LENPROPS)
+			v = ' '.join(self.length() for _ in range(self.r.choice([1, 1, 1, 2, 4])))
+		elif k < 0.63:
+			p = self.pick(COLORPROPS)
+			v = self.color()
+		elif k < 0.7:
+			p = self.pick(['background', 'background-image', 'list-style-image', 'border-image', 'mask-image', 'content', 'cursor'])
+			v = self.image()
+			if p == 'border-image':
+				v += ' %s %s' % (self.r.randint(-5, 100), self.pick(['round', 'repeat', 'stretch', 'space']))
+		elif k < 0.78:
+			p = self.pick(['grid-template-columns', 'grid-template-rows', 'grid-auto-columns', 'grid-auto-rows', 'grid-template-areas'])
+			v = self.gridtemplate()
+		elif k < 0.83:
+			p = self.pick(['grid-column', 'grid-row', 'grid-area', 'grid-column-start', 'grid-row-end'])
+			v = self.pick(['1 / -1', 'span 1000', 'span 0', '-1000 / 1000', 'a', '2147483647', '-2147483648 / span 3', 'auto / auto', '3 / 1', 'span 2 / span 3'])
+		elif k < 0.88:
+			p = self.pick(['transform', 'filter', 'backdrop-filter', 'clip-path', 'box-shadow', 'text-shadow'])
+			v = self.pick(['rotate(45deg)', 'scale(0)', 'scale(1e9)', 'scale(-1, 1)', 'matrix(0,0,0,0,0,0)', 'matrix(1e30,1,1,1e30,0,0)', 'skew(90deg)', 'translate(1e9px)', 'perspective(0) rotateY(89deg)',
+				'blur(100px)', 'blur(1e9px)', 'drop-shadow(1px 1px 1e5px red)', 'grayscale(2) invert(-1) hue-rotate(1e9deg)', 'opacity(1e9)', 'brightness(0)',
+				'circle(50%)', 'polygon(0 0, 100% 0, 50% 100%)', 'polygon()', 'inset(-10px round 1e9px)', 'ellipse(0 0)', 'url(#c)',
+				'0 0 10px red', '1e9px 1e9px 1e9px 1e9px red', '0 0 0 1000px blue inset', '-5px -5px 0 0 red, 0 0 30px 10px blue', 'none', '1px 1px 0'])
+		elif k < 0.92:
+			p = self.pick(['flex', 'order', 'z-index', 'opacity', 'flex-grow', 'flex-shrink', 'orphans', 'column-count', 'font-size-adjust', 'zoom', 'initial-letter'])
+			v = self.num()
+		elif k < 0.96:
+			p = '--' + self.pick('abc')
+			v = self.pick(['var(--a)', 'var(--b)', 'var(--c)', '10px', 'red', '}', '{a:b}', 'var(--a) var(--a) var(--a) var(--a)'])
+		else:
+			p = self.pick(['font', 'border', 'margin', 'animation', 'transition', 'font-feature-settings', 'border-style', 'outline', 'text-emphasis', 'counter-set', 'anchor-name', 'position-anchor'])
+			v = self.pick(['10px serif', 'bold 1e9px/0 monospace', '1px solid red', '1e9px dashed', 'double', 'groove 3px', 'auto auto auto auto auto', 'a 1s infinite', 'all 0s', '"liga" 0', 'circle red', '--x', 'c 5'])
+		imp = ' !important' if self.r.random() < 0.05 else ''
+		return '%s: %s%s' % (p, v, imp)
+
+	def selector(self):
+		simple = ['*', 'div', 'p', 'span', 'td', 'li', 'a', 'body', 'html', 'table', 'img', 'svg', 'x-foo',
+			':root', '.c%d' % self.r.randint(0, 5), '#i%d' % self.r.randint(0, 9), '[title]', '[class~="c1"]', '[lang|=en]', '[href^="#"]',
+			':first-child', ':last-child', ':nth-child(2n+1)', ':nth-child(-n+3)', ':nth-of-type(2147483647n)', ':nth-last-child(0n-5)',
+			':not(p)', ':is(div, span)', ':where(*)', ':has(> img)', ':has(+ p)', ':empty', ':hover', ':focus', ':checked', ':target',
+			'::before', '::after', '::first-line', '::first-letter', '::marker', '::selection', '::placeholder', ':host', '::slotted(*)', '::part(x)',
+			':nth-child(2 of .c1)', ':lang(ar)', ':dir(rtl)', ':not()', ':is()']
+		s = self.pick(simple)
+		for _ in range(self.r.randint(0, 3)):
+			s += self.pick([' ', ' > ', ' + ', ' ~ ', '', '']) + self.pick(simple)
+		return s
+
+	def rule(self):
+		body = '; '.join(self.decl() for _ in range(self.r.randint(1, 8)))
+		k = self.r.random()
+		if k < 0.08:
+			return '@media (%s) { %s { %s } }' % (self.pick(['min-width: 100px', 'max-width: 1e9px', 'orientation: portrait', 'prefers-color-scheme: dark', 'width > 500px', '400px <= width <= 700px', 'resolution: 2dppx', 'hover']), self.selector(), body)
+		if k < 0.13:
+			return '@container %s(%s) { %s { %s } }' % (self.pick(['', 'c ']), self.pick(['min-width: 200px', 'width > 1px', 'inline-size < 1e9px', 'aspect-ratio > 1']), self.selector(), body)
+		if k < 0.16 and self.assets:
+			fonts = [a for a in self.assets if a.startswith('f')]
+			if fonts:
+				return '@font-face { font-family: f0; src: url(%s)%s; %s }' % (self.pick(fonts), self.pick(['', ' format("woff2")', ' format("truetype")', ' format("woff")']), self.pick(['', 'unicode-range: U+0-10FFFF', 'font-weight: 100 900', 'font-display: swap']))
+		if k < 0.18:
+			return '@import url(%s) %s;' % (self.pick(['s.css', 'index.html', 'nosuch.css', 'data:text/css,*{color:red}', 's.css']), self.pick(['', 'screen', 'layer(x)', 'supports(display:grid)']))
+		if k < 0.21:
+			return '@supports (%s) { %s { %s } }' % (self.decl(), self.selector(), body)
+		if k < 0.23:
+			return '@layer a, b; @layer b { %s { %s } }' % (self.selector(), body)
+		if k < 0.25:
+			return '@keyframes k { from { %s } 50%% { %s } to { %s } }' % (self.decl(), self.decl(), self.decl())
+		if k < 0.27:
+			return '@page { size: %s; margin: %s }' % (self.length(), self.length())
+		if k < 0.30:
+			return '%s { %s { %s } & > p { %s } }' % (self.selector(), self.selector(), body, self.decl())
+		return '%s { %s }' % (self.selector(), body)
+
+	def sheet(self):
+		rules = [self.rule() for _ in range(self.r.randint(1, 25))]
+		s = '\n'.join(rules)
+		if self.r.random() < 0.15:
+			s = self.mangle(s)
+		return s
+
+	def text(self):
+		k = self.r.random()
+		if k < 0.4:
+			words = ['lorem', 'ipsum', 'dolor', 'a', 'antidisestablishmentarianism', 'hy­phen', 'x', 'WWWWWW', 'il1', 'the', 'quick']
+			return ' '.join(self.pick(words) for _ in range(self.r.randint(1, 30)))
+		if k < 0.7:
+			return ''.join(self.pick(UNI) + self.pick(['', 'a', ' ', 'b c', '1']) for _ in range(self.r.randint(1, 20)))
+		if k < 0.85:
+			return self.pick(['x' * self.r.randint(100, 5000), ' ' * self.r.randint(1, 500), '\n' * 50, '\t' * 30, '-' * 300, ' ' * 100, '一' * 2000, '\U0001f600' * 300])
+		return self.pick(['', ' ', '<', '>', '<<', '</', '<!--', '-->', '<!', '<?x?>', ']]>', '"', "'", '`'])
+
+	def attr(self, tag):
+		a = self.pick(ATTRS)
+		if a in ('id',):
+			v = 'i%d' % self.r.randint(0, 9)
+		elif a == 'class':
+			v = ' '.join('c%d' % self.r.randint(0, 5) for _ in range(self.r.randint(1, 3)))
+		elif a == 'style':
+			v = '; '.join(self.decl() for _ in range(self.r.randint(1, 5))).replace('"', "'")
+		elif a in ('src', 'href', 'background', 'srcset', 'poster', 'data'):
+			v = self.url()
+			if a == 'srcset':
+				v = ', '.join('%s %s' % (self.url(), self.pick(['1x', '2x', '0x', '-1w', '100w', '1e9w', '', 'x'])) for _ in range(self.r.randint(1, 3)))
+		elif a == 'type':
+			v = self.pick(INPUTTYPES + ['text/css', 'image/svg+xml', 'module', 'a', '1', 'I', 'i', 'circle', 'square'])
+		elif a in ('dir',):
+			v = self.pick(['rtl', 'ltr', 'auto', 'x'])
+		elif a == 'srcdoc':
+			v = self.small().replace('"', '&quot;')
+		elif a == 'shadowrootmode':
+			v = self.pick(['open', 'closed', 'x'])
+		elif a in ('coords',):
+			v = ','.join(self.num() for _ in range(self.r.randint(0, 9)))
+		elif a in ('lang',):
+			v = self.pick(['en', 'ar', 'he', 'ja', 'zh', 'de', 'x-nope', ''])
+		elif a in ('sizes',):
+			v = self.pick(['100vw', '(min-width: 1px) 1e9px, 50vw', 'calc(1px/0)', ''])
+		else:
+			v = self.num() if self.r.random() < 0.6 else self.text()[:40]
+		v = v.replace('"', '&quot;')
+		q = self.r.random()
+		if q < 0.85:
+			return ' %s="%s"' % (a, v)
+		if q < 0.95:
+			return ' %s' % a
+		return ' %s=%s' % (a, v.replace(' ', '').replace('>', '') or 'x')
+
+	def url(self):
+		k = self.r.random()
+		if k < 0.45 and self.assets:
+			return self.pick(self.assets)
+		return self.pick(['#', '#i1', '#i9', '', ' ', 'nosuch.png', 'index.html', 'index.html#i2', 'frame.html', 's.css',
+			'javascript:void(0)', 'javascript:document.body.innerHTML=""', 'data:text/html,<b>x</b>', 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+			'data:,', 'about:blank', '?', '?a=b#c', '..', '../../../../', '//', 'file:///nosuch', 'mailto:x', 'x:y', '%', '%zz', '中.png',
+			'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"><rect width="1e9" height="1e9"/></svg>', 'blob:x'])
+
+	def element(self):
+		self.budget -= 1
+		if self.budget < 0:
+			return self.text()[:40]
+		self.depth += 1
+		tag = self.pick(TAGS)
+		attrs = ''.join(self.attr(tag) for _ in range(self.r.randint(0, 5)))
+		if tag == 'input' and self.r.random() < 0.7:
+			attrs += ' type="%s"' % self.pick(INPUTTYPES)
+		if tag in ('img', 'iframe', 'video', 'embed', 'audio') and self.r.random() < 0.7:
+			attrs += ' src="%s"' % self.url()
+		if tag == 'a':
+			attrs += ' href="%s"' % self.url()
+		if tag == 'td' or tag == 'th':
+			if self.r.random() < 0.4:
+				attrs += ' colspan="%s" rowspan="%s"' % (self.num(), self.num())
+		if tag in VOID:
+			s = '<%s%s>' % (tag, attrs)
+		elif tag == 'svg':
+			s = self.svg(inline=True)
+		elif tag == 'math':
+			s = '<math><mfrac><mi>%s</mi><msqrt><mn>2</mn></msqrt></mfrac><mtable><mtr><mtd>x</mtd></mtr></mtable></math>' % self.text()[:10]
+		elif tag == 'style':
+			s = '<style>%s</style>' % self.sheet()
+		elif tag == 'script':
+			s = '<script>%s</script>' % self.script()
+		elif tag == 'template' and self.r.random() < 0.5:
+			s = '<template shadowrootmode="%s">%s<slot></slot></template>' % (self.pick(['open', 'closed']), self.body(3))
+		else:
+			inner = self.body(self.r.randint(0, 4)) if self.depth < 14 and self.budget > 0 else self.text()
+			close = '</%s>' % tag if self.r.random() < 0.9 else self.pick(['', '</%s' % tag, '</x>', '</p>', '</table>'])
+			s = '<%s%s>%s%s' % (tag, attrs, inner, close)
+		self.depth -= 1
+		return s
+
+	def body(self, n):
+		out = []
+		for _ in range(n):
+			if self.r.random() < 0.35:
+				out.append(self.text())
+			else:
+				out.append(self.element())
+		return ''.join(out)
+
+	def small(self):
+		d, b = self.depth, self.budget
+		self.depth = 12
+		self.budget = min(b, 8)
+		s = self.body(self.r.randint(1, 4))
+		self.depth = d
+		self.budget = b - 2
+		return s
+
+	def table(self):
+		rows = []
+		for _ in range(self.r.randint(1, 8)):
+			cells = ''.join('<%s%s>%s' % (self.pick(['td', 'th']), (' colspan="%s"' % self.num() if self.r.random() < 0.3 else '') + (' rowspan="%s"' % self.num() if self.r.random() < 0.3 else '') + (' style="%s"' % self.decl().replace('"', "'") if self.r.random() < 0.3 else ''), self.small() if self.r.random() < 0.3 else self.text()[:30])
+				for _ in range(self.r.randint(0, 8)))
+			rows.append('<tr>' + cells)
+		return '<table%s>%s%s</table>' % (''.join(self.attr('table') for _ in range(self.r.randint(0, 3))), self.pick(['', '<caption>c</caption>', '<colgroup><col span="1000"><col span="0"></colgroup>', '<col width="-1">']), ''.join(rows))
+
+	def svg(self, inline=False):
+		shapes = []
+		for _ in range(self.r.randint(1, 12)):
+			k = self.r.randint(0, 9)
+			n = lambda: self.pick(['0', '10', '-10', '1e9', '-1e9', '1e308', 'NaN', '50%', '.5', '1e-9', str(self.r.randint(-200, 400)), ''])
+			if k == 0:
+				shapes.append('<rect x="%s" y="%s" width="%s" height="%s" rx="%s" fill="%s"/>' % (n(), n(), n(), n(), n(), self.color()))
+			elif k == 1:
+				shapes.append('<circle cx="%s" cy="%s" r="%s" stroke="%s" stroke-width="%s"/>' % (n(), n(), n(), self.color(), n()))
+			elif k == 2:
+				cmds = ''.join('%s%s,%s ' % (self.pick('MmLlHhVvCcSsQqTtAaZz'), n(), n()) for _ in range(self.r.randint(1, 20)))
+				shapes.append('<path d="%s" fill="%s" stroke-dasharray="%s"/>' % (cmds, self.pick(['none', 'red', 'url(#g)', 'url(#nosuch)']), self.pick(['', '0', '1 0', '-1', '1e9 1e-9', '0 0 0'])))
+			elif k == 3:
+				shapes.append('<polygon points="%s"/>' % ' '.join('%s,%s' % (n(), n()) for _ in range(self.r.randint(0, 10))))
+			elif k == 4:
+				shapes.append('<text x="%s" y="%s" font-size="%s" transform="rotate(%s)">%s</text>' % (n(), n(), n(), n(), self.text()[:30].replace('<', '')))
+			elif k == 5:
+				shapes.append('<linearGradient id="g" gradientTransform="scale(%s)"><stop offset="%s" stop-color="red"/><stop offset="%s"/></linearGradient>' % (n(), n(), n()))
+			elif k == 6:
+				shapes.append('<g transform="matrix(%s,%s,%s,%s,%s,%s)">%s</g>' % (n(), n(), n(), n(), n(), n(), '<use href="#u"/>' if self.r.random() < 0.5 else '<rect id="u" width="5" height="5"/>'))
+			elif k == 7:
+				shapes.append('<image href="%s" width="%s" height="%s" preserveAspectRatio="%s"/>' % (self.url(), n(), n(), self.pick(['none', 'xMidYMid slice', 'x'])))
+			elif k == 8:
+				shapes.append('<ellipse rx="%s" ry="%s"/><line x1="%s" x2="%s" y1="0" y2="%s" stroke="black"/>' % (n(), n(), n(), n(), n()))
+			else:
+				shapes.append('<clipPath id="c"><rect width="%s" height="%s"/></clipPath><rect clip-path="url(#c)" width="100" height="100"/><filter id="f"><feGaussianBlur stdDeviation="%s"/></filter>' % (n(), n(), n()))
+		vb = self.pick(['', ' viewBox="0 0 100 100"', ' viewBox="0 0 0 0"', ' viewBox="-1e9 -1e9 1e-9 1e-9"', ' viewBox="0 0 -1 5"', ' viewBox="x"'])
+		wh = self.pick(['', ' width="100" height="100"', ' width="0"', ' width="1e9" height="1e9"', ' width="-5" height="50%"', ' width="100%"'])
+		return '<svg xmlns="http://www.w3.org/2000/svg"%s%s>%s</svg>' % (vb, wh, ''.join(shapes))
+
+	def jsval(self):
+		return self.pick(['0', '-0', '1', '-1', 'NaN', 'Infinity', '-Infinity', '1e308', '2**53', '2**31', '-(2**31)', '2**32', '0.5', 'null', 'undefined',
+			'""', '"x"', '"x".repeat(1e5)', '[]', '{}', '[1,2,3]', 'new Array(1e4)', 'document.body', 'document', 'window', 'Symbol()', '10n', 'true',
+			'function(){}', '() => 1', 'new Date(NaN)', '/x/g', 'new Uint8Array(16)', 'new Proxy({}, {})', '"<b>" + "x".repeat(100)', 'el()'])
+
+	def jshtml(self):
+		return repr(self.small())[1:-1].replace('`', '\\`')
+
+	def stmt(self):
+		k = self.r.randint(0, 46)
+		v = self.jsval
+		S = [
+			'document.body.appendChild(document.createElement("%s"))' % self.pick(TAGS),
+			'el().innerHTML = `%s`' % self.jshtml(),
+			'el().outerHTML = `%s`' % self.jshtml(),
+			'el().insertAdjacentHTML("%s", `%s`)' % (self.pick(['beforebegin', 'afterbegin', 'beforeend', 'afterend', 'x']), self.jshtml()),
+			'el().remove()',
+			'el().appendChild(el())',
+			'el().insertBefore(el(), el())',
+			'el().replaceWith(el())',
+			'el().parentNode.removeChild(el())',
+			'el().textContent = %s' % v(),
+			'el().style.%s = "%s"' % (self.pick(['width', 'display', 'cssText', 'position', 'gridTemplateColumns', 'fontSize', 'transform', 'float', 'columnCount', 'content', 'counterReset']), self.decl().split(': ', 1)[1].replace('"', "'")),
+			'el().style.setProperty("%s", "%s")' % tuple(x.replace('"', "'") for x in self.decl().split(': ', 1)),
+			'el().setAttribute("%s", %s)' % (self.pick(ATTRS), v()),
+			'el().className = "c%d"' % self.r.randint(0, 5),
+			'el().classList.toggle("c%d")' % self.r.randint(0, 5),
+			'el().cloneNode(true)',
+			'document.body.appendChild(el().cloneNode(true))',
+			'el().attachShadow({mode: "open"}).innerHTML = `%s`' % self.jshtml(),
+			'el().focus(); el().click()',
+			'el().dispatchEvent(new Event("%s", {bubbles: true}))' % self.pick(['click', 'load', 'input', 'change', 'submit', 'x']),
+			'el().addEventListener("click", () => { %s })' % self.stmt0(),
+			'setTimeout(() => { %s }, %d)' % (self.stmt0(), self.r.randint(0, 300)),
+			'requestAnimationFrame(() => { %s })' % self.stmt0(),
+			'Promise.resolve().then(() => { %s })' % self.stmt0(),
+			'queueMicrotask(() => { %s })' % self.stmt0(),
+			'el().getBoundingClientRect(); el().offsetWidth; el().scrollHeight; getComputedStyle(el()).width',
+			'document.write(`%s`)' % self.jshtml(),
+			'document.open(); document.write(`%s`); document.close()' % self.jshtml(),
+			'el().firstChild && el().firstChild.splitText && el().firstChild.splitText(%s)' % v(),
+			'document.createTextNode(%s).data' % v(),
+			'el().scrollTo(0, %s); window.scrollTo(%s, %s)' % (v(), v(), v()),
+			'var a = [%s]; a.length = %s; a.sort((x, y) => %s); a.splice(%s, %s)' % (', '.join(self.jsval() for _ in range(5)), self.pick(['0', '1e4', '-1', '2**32-1', 'NaN']), self.pick(['x - y', '1', '-1', 'NaN', 'Math.random()-0.5']), v(), v()),
+			'new Uint8Array(%s).fill(%s, %s, %s)' % (self.pick(['8', '0', '1e6', '-1']), v(), v(), v()),
+			'new DataView(new ArrayBuffer(8)).getFloat64(%s)' % v(),
+			'"abc".padStart(%s); "x".repeat(%s); String.fromCharCode(%s); String.fromCodePoint(%s)' % (v(), self.pick(['0', '3', '-1', '1e9', 'Infinity']), v(), self.pick(['0x10FFFF', '0x110000', '-1', '65', 'NaN'])),
+			'JSON.parse(%s); JSON.stringify(el())' % self.pick(['"[1,2"', '"{}"', '"1e999"', '"\\"\\\\ud800\\""', '"[".repeat(5000)']),
+			'new RegExp(%s).exec("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!")' % self.pick(['"(a+)b"', '"[\\\\u{10FFFF}]"', '"(?<n>x)\\\\k<n>"', '"\\\\p{L}+"', '"[z-a]"', '"("', '"a{2147483648}"']),
+			'(function f(n) { return n <= 0 ? 0 : 1 + f(n - 1) })(%s)' % self.pick(['10', '1000', '5000', '1e5']),
+			'Object.defineProperty(el(), "%s", {get() { %s }})' % (self.pick(['innerHTML', 'id', 'style', 'x']), self.stmt0()),
+			'new Date(%s).toISOString(); Date.UTC(%s); new Intl.NumberFormat().format(%s)' % (v(), v(), v()),
+			'Math.%s(%s); (%s).toFixed(%s); (%s).toString(%s)' % (self.pick(['pow', 'imul', 'clz32', 'fround', 'max', 'hypot']), v(), v(), self.pick(['0', '20', '100', '101', '-1']), v(), self.pick(['2', '36', '37', '1', '0'])),
+			'let o = {}; for (let i = 0; i < %s; i++) o["k" + i] = i; delete o.k1; Object.keys(o).length' % self.pick(['10', '1000', '20000']),
+			'location.hash = "%s"' % self.pick(['i1', 'x', '', '#']),
+			'history.pushState(null, "", "%s")' % self.pick(['?a', '#b', 'x.html']),
+			'document.title = %s' % v(),
+			'el().animate && el().animate([{opacity: 0}, {opacity: 1}], %s)' % v(),
+			'var c = document.createElement("canvas"); var x = c.getContext && c.getContext("2d"); x && (x.fillRect(%s, %s, %s, %s), x.getImageData(0, 0, %s, %s))' % (v(), v(), v(), v(), self.pick(['1', '0', '-1', '1e5']), self.pick(['1', '0', '1e5'])),
+		]
+		return S[k]
+
+	def stmt0(self):
+		d = getattr(self, 'jsdepth', 0)
+		if d > 2:
+			return 'el().id'
+		self.jsdepth = d + 1
+		s = 'try { %s } catch (e) {}' % self.stmt()
+		self.jsdepth = d
+		return s
+
+	def script(self):
+		lines = ['function el() { var a = document.querySelectorAll("*"); return a[Math.floor(Math.random() * a.length)] || document.body; }']
+		for _ in range(self.r.randint(1, 30)):
+			lines.append(self.stmt0())
+		return '\n'.join(lines)
+
+	def mangle(self, s):
+		# a few byte-level changes to text
+		b = list(s)
+		for _ in range(self.r.randint(1, 8)):
+			if not b:
+				break
+			i = self.r.randrange(len(b))
+			k = self.r.random()
+			if k < 0.3:
+				del b[i:i + self.r.randint(1, 20)]
+			elif k < 0.6:
+				b.insert(i, self.pick(['{', '}', '(', ')', ';', ':', '"', "'", '\\', '/*', '<', '>', '&', '\x00', '@', '!', '[', ']', ',', '\n']))
+			elif k < 0.8 and b:
+				j = self.r.randrange(len(b))
+				b[i:i] = b[j:j + self.r.randint(1, 60)]
+			else:
+				b[i] = chr(self.r.randint(0, 0x2000))
+		return ''.join(b)
+
+	def page(self):
+		parts = []
+		if self.r.random() < 0.9:
+			parts.append(self.pick(['<!DOCTYPE html>', '<!doctype html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">', '<?xml version="1.0"?>', '', '<!DOCTYPE>']))
+		parts.append('<html%s><head><meta charset="%s">' % (self.pick(['', ' dir="rtl"', ' lang="ar"', ' style="writing-mode: vertical-rl"']), self.pick(['utf-8', 'utf-8', 'iso-8859-1', 'shift_jis', 'utf-16', 'x-nope', 'windows-1252'])))
+		if self.r.random() < 0.8:
+			parts.append('<style>%s</style>' % self.sheet())
+		if self.r.random() < 0.5:
+			parts.append('<link rel="stylesheet" href="s.css">')
+		if self.r.random() < 0.1:
+			parts.append('<base href="%s">' % self.pick(['/', 'x/', 'file:///', 'http://example.invalid/']))
+		parts.append('<title>%s</title></head><body%s>' % (self.text()[:30], ''.join(self.attr('body') for _ in range(self.r.randint(0, 3)))))
+		n = self.r.randint(1, 12)
+		for _ in range(n):
+			k = self.r.random()
+			if k < 0.15:
+				parts.append(self.table())
+			elif k < 0.22:
+				parts.append(self.svg(inline=True))
+			elif k < 0.3:
+				parts.append('<iframe src="frame.html" width="%s" height="%s"></iframe>' % (self.num(), self.num()))
+			elif k < 0.38:
+				parts.append('<ol start="%s"%s>%s</ol>' % (self.num(), self.pick(['', ' reversed', ' type="i"']), ''.join('<li value="%s">%s' % (self.num(), self.text()[:20]) for _ in range(self.r.randint(0, 12)))))
+			elif k < 0.44:
+				parts.append('<form action="%s" method="%s">%s<input name="q" value="%s"><select name="s">%s</select><textarea>%s</textarea><button>go</button></form>' % (self.pick(['index.html', '', '#', 'javascript:1']), self.pick(['get', 'post', 'dialog']), self.small(), self.text()[:20].replace('"', ''), ''.join('<option>%s' % self.text()[:10] for _ in range(self.r.randint(0, 6))), self.text()[:50]))
+			else:
+				parts.append(self.element())
+		if self.r.random() < 0.7:
+			parts.append('<script>%s</script>' % self.script())
+		if self.r.random() < 0.3:
+			parts.append('<script src="s.js"></script>')
+		parts.append(self.pick(['</body></html>', '', '</body>', '</html><p>after']))
+		return ''.join(parts)
+
+# images: the tree's fixtures, changed
+def mutbytes(r, data):
+	b = bytearray(data)
+	if not b:
+		return bytes(b)
+	k = r.random()
+	if k < 0.15:
+		return bytes(b[:r.randrange(len(b))])
+	for _ in range(r.randint(1, 12)):
+		if not b:
+			break
+		i = r.randrange(len(b))
+		c = r.random()
+		if c < 0.5:
+			b[i] = r.randrange(256)
+		elif c < 0.65:
+			b[i] = r.choice([0, 0xff, 0x7f, 0x80, 1])
+		elif c < 0.8 and i + 4 <= len(b):
+			b[i:i+4] = r.choice([b'\xff\xff\xff\xff', b'\x00\x00\x00\x00', b'\x7f\xff\xff\xff', b'\x80\x00\x00\x00', b'\x00\x00\xff\xff'])
+		elif c < 0.9:
+			j = r.randrange(len(b))
+			b[i:i] = b[j:j + r.randint(1, 64)]
+		else:
+			del b[i:i + r.randint(1, 32)]
+	return bytes(b)
+
+def seedfiles():
+	imgs = []
+	d = os.path.join(ROOT, 'tests', 'imgload')
+	for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+		if not f.endswith('.py'):
+			imgs.append(os.path.join(d, f))
+	fonts = []
+	fd = os.path.join(ROOT, 'fonts')
+	for dp, dn, fn in os.walk(fd):
+		for f in fn:
+			if f.lower().endswith(('.ttf', '.otf', '.woff', '.woff2')) and os.path.getsize(f'{dp}/{f}') < 400000:
+				fonts.append(os.path.join(dp, f))
+	pages = []
+	for sub in ('tests/charon', 'tests/js/pages', 'tests/xenith'):
+		for dp, dn, fn in os.walk(os.path.join(ROOT, sub)):
+			for f in fn:
+				if f.endswith(('.html', '.htm', '.svg', '.xhtml')):
+					pages.append(os.path.join(dp, f))
+	return sorted(imgs), sorted(fonts)[:40], sorted(pages)
+
+SEEDS = None
+
+def makecase(seed, d):
+	global SEEDS
+	if SEEDS is None:
+		SEEDS = seedfiles()
+	imgs, fonts, pages = SEEDS
+	r = random.Random(seed * 7919 + 1)
+	os.makedirs(d, exist_ok=True)
+	assets = []
+	for i in range(r.randint(0, 6)):
+		if not imgs:
+			break
+		src = r.choice(imgs)
+		ext = os.path.splitext(src)[1]
+		name = 'i%d%s' % (i, ext if r.random() < 0.85 else r.choice(['.png', '.gif', '.jpg', '.webp', '.svg', '.avif', '']))
+		data = open(src, 'rb').read()
+		if r.random() < 0.8:
+			data = mutbytes(r, data)
+		open(os.path.join(d, name), 'wb').write(data)
+		assets.append(name)
+	if fonts and r.random() < 0.3:
+		src = r.choice(fonts)
+		name = 'f0' + os.path.splitext(src)[1]
+		data = open(src, 'rb').read()
+		if r.random() < 0.8:
+			data = mutbytes(r, data)
+		open(os.path.join(d, name), 'wb').write(data)
+		assets.append(name)
+	g = Gen(seed, assets)
+	if r.random() < 0.08:
+		# an SVG of its own as an image too
+		open(os.path.join(d, 'g.svg'), 'w').write(g.svg())
+		assets.append('g.svg')
+		g.assets = assets
+	open(os.path.join(d, 's.css'), 'w').write(g.sheet() + ('\n@import "s.css";' if r.random() < 0.1 else ''))
+	open(os.path.join(d, 's.js'), 'w').write(g.script())
+	open(os.path.join(d, 'frame.html'), 'w').write(Gen(seed + 1, assets).page() if r.random() < 0.7 else '<iframe src="frame.html"></iframe><iframe src="index.html"></iframe>')
+	k = r.random()
+	if k < 0.25 and pages:
+		# a test page of the tree's, changed
+		src = r.choice(pages)
+		text = open(src, encoding='utf-8', errors='replace').read()
+		for _ in range(r.randint(1, 6)):
+			j = r.random()
+			if j < 0.4 and text:
+				i = r.randrange(len(text) + 1)
+				text = text[:i] + g.element() + text[i:]
+			elif j < 0.55:
+				text = text.replace('</head>', '<style>%s</style></head>' % g.sheet(), 1)
+			elif j < 0.7:
+				text = text + '<script>%s</script>' % g.script()
+			else:
+				text = g.mangle(text)
+		html = text
+		# its own assets beside it
+		sd = os.path.dirname(src)
+		for f in os.listdir(sd):
+			p = os.path.join(sd, f)
+			if os.path.isfile(p) and not os.path.exists(os.path.join(d, f)) and os.path.getsize(p) < 2000000:
+				shutil.copy(p, os.path.join(d, f))
+	else:
+		html = g.page()
+		if r.random() < 0.15:
+			html = g.mangle(html)
+	ext = '.html'
+	if r.random() < 0.03:
+		ext = r.choice(['.xhtml', '.svg', '.txt', '.xml'])
+	name = 'index' + ext
+	enc = 'utf-8'
+	data = html.encode(enc, errors='surrogatepass')
+	if r.random() < 0.05:
+		data = mutbytes(r, data)
+	open(os.path.join(d, name), 'wb').write(data)
+	frag = ''
+	if r.random() < 0.2:
+		frag = '#i%d' % r.randint(0, 9)
+	w = r.choice([800, 800, 1024, 1280, 320, 360, 1920, 100, 37, 2000])
+	h = r.choice([600, 600, 768, 800, 640, 100, 30, 1200])
+	return name + frag, w, h
+
+# ---------------------------------------------------------------- running
+
+FAULT = re.compile(r'(SEGV:|BUS:|segmentation violation|bus error|bad address|panic|AddressSanitizer|runtime error:|stack smashing|'
+	r'illegal instruction|SIGILL|Floating point exception|Aborted|SUMMARY:|alloc:D2B|sys: |fault)', re.I)
+
+class Result:
+	def __init__(self):
+		self.kind = None	# BROKEN CRASH HUNG
+		self.exc = ''
+		self.lines = []
+		self.stack = []
+		self.raised = None	# (module, pc) where a Broken Prog's exception was raised
+
+def runlist(listfile, mode, asan, noscripts, limit, total):
+	"""run emu on a list; yield (event, id, result) as pages finish"""
+	emu = emupath(asan)
+	args = [emu, '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit)]
+	if noscripts:
+		args.append('-n')
+	args.append('/' + os.path.relpath(listfile, ROOT))
+	env = dict(os.environ)
+	if asan:
+		try:
+			out = subprocess.run([os.path.join(ROOT, 'tools', 'sanemu'), 'env'], capture_output=True, text=True).stdout
+			for kv in out.split():
+				if '=' in kv:
+					k, v = kv.split('=', 1)
+					env[k] = v
+		except OSError:
+			pass
+	env.setdefault('SDL_VIDEODRIVER', 'dummy')
+	p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+	lines = []
+	lock = threading.Lock()
+	def reader():
+		for raw in p.stdout:
+			with lock:
+				lines.append(raw.decode('utf-8', 'replace').rstrip('\n'))
+		with lock:
+			lines.append(None)
+	t = threading.Thread(target=reader, daemon=True)
+	t.start()
+	cur = None
+	brokentext = ""
+	res = None
+	last = time.time()
+	start = time.time()
+	idle = limit / 1000.0 + 20
+	i = 0
+	while True:
+		with lock:
+			batch = lines[i:]
+			i = len(lines)
+		if not batch:
+			if time.time() - last > idle or time.time() - start > total:
+				# emu stopped answering: its VM held, or the harness stuck
+				os.killpg(p.pid, signal.SIGKILL)
+				p.wait()
+				if cur is not None:
+					res.kind = res.kind or 'HUNG'
+					res.exc = res.exc or 'emu stopped answering'
+					yield ('done', cur, res)
+				return
+			time.sleep(0.05)
+			continue
+		last = time.time()
+		for l in batch:
+			if l is None:
+				p.wait()
+				if cur is not None:
+					res.kind = 'CRASH'
+					if not res.exc:
+						faults = [x for x in res.lines if FAULT.search(x)]
+						res.exc = faults[0] if faults else 'emu exited %s' % p.returncode
+					yield ('done', cur, res)
+				return
+			m = re.match(r'^begin (\S+)$', l)
+			if m:
+				if cur is not None:
+					yield ('done', cur, res)
+				cur = m.group(1)
+				res = Result()
+				continue
+			if l == 'end':
+				if cur is not None:
+					yield ('done', cur, res)
+				cur = None
+				continue
+			if cur is None:
+				continue
+			res.lines.append(l)
+			# emu's own line for a Prog that broke: the text, which
+			# /prog/n/exception does not have for a fault in compiled code
+			m = re.match(r'^\[(\S+)\] Broken: "(.*)"$', l)
+			if m:
+				brokentext = m.group(2)
+				continue
+			m = re.match(r'^broken \S+ (\d+) (\S+) "(.*)"$', l)
+			if m:
+				if res.kind != 'BROKEN':
+					res.kind = 'BROKEN'
+					exc = m.group(3)
+					# /prog/n/exception: "pc Module text", where it was raised
+					r = re.match(r'^(\d+) (\S+?)(\[\S*\])? (.*)$', exc)
+					if r:
+						res.raised = (r.group(2), int(r.group(1)))
+						exc = r.group(4)
+					res.exc = '%s: %s' % (m.group(2), exc or brokentext)
+				continue
+			m = re.match(r'^internal \S+ (.*)$', l)
+			if m:
+				if res.kind is None:
+					res.kind = 'CAUGHT'
+					res.exc = re.sub(r'^.*?internal error: ', '', m.group(1))
+				continue
+			if l.startswith('stack '):
+				res.stack.append(l[6:])
+				continue
+			if l.startswith('proc ') and res.kind == 'HUNG':
+				res.stack.append(l)
+				continue
+			m = re.match(r'^hung (\S+) (\d+)', l)
+			if m:
+				res.kind = res.kind or 'HUNG'
+				res.exc = res.exc or 'not finished in %s ms' % m.group(2)
+				continue
+			m = re.match(r'^ok (\S+) (\d+)', l)
+			if m:
+				yield ('done', cur, res)
+				cur = None
+				continue
+			if FAULT.search(l) and res.kind is None and not l.startswith('proc '):
+				res.kind = 'CRASH'
+				res.exc = l.strip()
+		# a page that broke: its result once the next begins (above, by ok
+		# or begin); one that broke never prints ok
+		pass
+
+
+# ---------------------------------------------------------------- http
+
+# Pages over HTTP reach Charon through webfs and webclient: framing,
+# encodings, redirects and content types are theirs.  Each response is
+# made strange in a way chosen by its path and the page's seed.
+import http.server, socketserver, zlib, gzip, hashlib
+
+def quirk(path):
+	return random.Random(int(hashlib.sha1(path.encode()).hexdigest()[:12], 16))
+
+CTYPES = {'.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.png': 'image/png', '.gif': 'image/gif',
+	'.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.xhtml': 'application/xhtml+xml',
+	'.xml': 'text/xml', '.txt': 'text/plain', '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2'}
+
+class Handler(http.server.BaseHTTPRequestHandler):
+	protocol_version = 'HTTP/1.1'
+	def log_message(self, *a):
+		pass
+	def do_POST(self):
+		n = int(self.headers.get('Content-Length') or 0)
+		if n:
+			self.rfile.read(min(n, 1 << 24))
+		self.do_GET()
+	def do_HEAD(self):
+		self.do_GET()
+	def do_GET(self):
+		try:
+			self.serve()
+		except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+			pass
+	def serve(self):
+		raw = self.path.split('#')[0]
+		path = raw.split('?')[0]
+		q = quirk(raw)
+		fs = os.path.normpath(os.path.join(WORK, path.lstrip('/')))
+		if not fs.startswith(WORK) or not os.path.isfile(fs):
+			body = b'<h1>not found</h1>' if q.random() < 0.7 else b''
+			return self.reply(404, 'text/html', body, q)
+		body = open(fs, 'rb').read()
+		ct = CTYPES.get(os.path.splitext(fs)[1], 'application/octet-stream')
+		k = q.random()
+		if k < 0.04 and '?r' not in raw:
+			self.send_response(q.choice([301, 302, 303, 307, 308]))
+			self.send_header('Location', q.choice([raw + ('&' if '?' in raw else '?') + 'r=1', path + '?r=2', '//127.0.0.1:%d%s?r=3' % (self.server.server_address[1], path), 'nosuch?r', '', raw]))
+			self.send_header('Content-Length', '0')
+			self.end_headers()
+			return
+		if k < 0.06:
+			return self.reply(q.choice([500, 503, 403, 204, 418]), 'text/html', b'<p>error page</p>' if q.random() < 0.5 else b'', q)
+		c = q.random()
+		if c < 0.1:
+			ct = q.choice(['', 'text/plain', 'application/octet-stream', 'text/html', 'image/png', 'text/html; charset=utf-16', 'text/html; charset=nosuch', 'text/html;charset="shift_jis"', 'multipart/x-mixed-replace', 'text/css', '*/*'])
+		elif c < 0.2 and ct.startswith('text/'):
+			ct += '; charset=%s' % q.choice(['utf-8', 'iso-8859-1', 'windows-1251', 'euc-jp', 'gbk', 'utf-16le', 'x', ''])
+		self.reply(200, ct, body, q)
+	def reply(self, code, ct, body, q):
+		enc = None
+		e = q.random()
+		if e < 0.15:
+			enc, body = 'gzip', gzip.compress(body)
+		elif e < 0.22:
+			enc, body = 'deflate', zlib.compress(body) if q.random() < 0.5 else zlib.compress(body)[2:-4]
+		elif e < 0.25:
+			enc = q.choice(['br', 'gzip', 'deflate', 'x-gzip', 'gzip, gzip', 'identity', 'compress'])
+			body = mutbytes(q, body)
+		if enc and q.random() < 0.1:
+			body = body[:q.randrange(len(body) + 1)]
+		self.send_response(code)
+		if ct:
+			self.send_header('Content-Type', ct)
+		if enc:
+			self.send_header('Content-Encoding', enc)
+		for _ in range(q.choice([0, 0, 0, 1, 3])):
+			self.send_header(q.choice(['Set-Cookie', 'X-Junk', 'Link', 'Refresh', 'Content-Disposition', 'Cache-Control', 'Vary']),
+				q.choice(['a=b; Path=/', 'x' * q.randint(0, 6000), '<s.css>; rel=stylesheet', '0; url=index.html', 'attachment; filename="../../x"', 'max-age=-1', 'é'.encode('utf-8').decode('latin-1'), 'a=b; Domain=..; Expires=Thu, 01 Jan 1970 00:00:00 GMT']))
+		t = q.random()
+		if self.command == 'HEAD':
+			self.send_header('Content-Length', str(len(body)))
+			self.end_headers()
+			return
+		if t < 0.25:
+			self.send_header('Transfer-Encoding', 'chunked')
+			self.end_headers()
+			i = 0
+			while i < len(body):
+				n = q.choice([1, 7, 100, 4096, 65536, len(body)])
+				self.wfile.write(b'%x%s\r\n' % (len(body[i:i+n]), q.choice([b'', b'', b';ext=1'])) + body[i:i+n] + b'\r\n')
+				i += n
+				if q.random() < 0.02:
+					return self.close()
+			self.wfile.write(b'0\r\n\r\n')
+		elif t < 0.33:
+			# no length: to the end of the connection
+			self.send_header('Connection', 'close')
+			self.end_headers()
+			self.wfile.write(body)
+			self.close_connection = True
+		elif t < 0.37:
+			# a length that lies
+			self.send_header('Content-Length', str(max(0, len(body) + q.choice([-10, -1, 1, 1000]))))
+			self.send_header('Connection', 'close')
+			self.end_headers()
+			self.wfile.write(body)
+			self.close_connection = True
+		elif t < 0.40:
+			# trickled
+			self.send_header('Content-Length', str(len(body)))
+			self.end_headers()
+			for i in range(0, len(body), 512):
+				self.wfile.write(body[i:i+512])
+				self.wfile.flush()
+				time.sleep(0.005)
+		else:
+			self.send_header('Content-Length', str(len(body)))
+			self.end_headers()
+			self.wfile.write(body)
+	def close(self):
+		self.close_connection = True
+		try:
+			self.connection.shutdown(2)
+		except OSError:
+			pass
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+	daemon_threads = True
+	allow_reuse_address = True
+	def handle_error(self, request, client_address):
+		pass	# a client gone mid-answer: webfs hangs up as it likes
+
+HTTPPORT = None
+def starthttp():
+	global HTTPPORT
+	srv = Server(('127.0.0.1', 0), Handler)
+	HTTPPORT = srv.server_address[1]
+	threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+def caseurl(rel, url, http):
+	if http and HTTPPORT:
+		return 'http://127.0.0.1:%d/%s/%s' % (HTTPPORT, os.path.relpath(rel, WORK), url)
+	return 'file:///%s/%s' % (os.path.relpath(rel, ROOT), url)
+
+# .sbl files: a Dis pc to a source line
+SBL = {}
+SBLINDEX = None
+def sblfor(dis):
+	global SBLINDEX
+	if dis in SBL:
+		return SBL[dis]
+	if SBLINDEX is None:
+		SBLINDEX = {}
+		for dp, dn, fn in os.walk(os.path.join(ROOT, 'appl')):
+			for f in fn:
+				if f.endswith('.sbl'):
+					SBLINDEX.setdefault(f[:-4], []).append(os.path.join(dp, f))
+		for dp, dn, fn in os.walk(os.path.join(ROOT, 'tests')):
+			for f in fn:
+				if f.endswith('.sbl'):
+					SBLINDEX.setdefault(f[:-4], []).append(os.path.join(dp, f))
+	base = os.path.basename(dis)[:-4]
+	cands = SBLINDEX.get(base, [])
+	rel = os.path.dirname(dis.replace('/dis/', '', 1))	# lib/web
+	best = None
+	for c in cands:
+		if os.path.dirname(c).endswith(rel):
+			best = c
+	if best is None and cands:
+		best = cands[0]
+	pcs = None
+	if best:
+		try:
+			L = open(best).read().split('\n')
+			n = int(L[2]); files = L[3:3+n]; i = 3+n; npc = int(L[i]); i += 1
+			lf = ll = 0; pcs = []
+			for k in range(npc):
+				a, b = L[i+k].rsplit(' ', 1)[0].split(',')
+				def part(x, f, l):
+					if ':' in x:
+						f, x = x.split(':'); f = int(f)
+					if '.' in x:
+						l, x = x.split('.'); l = int(l)
+					return f, l
+				sf, sl = part(a, lf, ll); ef, el = part(b, sf, sl)
+				pcs.append('%s:%d' % (os.path.join(os.path.relpath(os.path.dirname(best), ROOT), files[sf]) if not files[sf].startswith('/') else files[sf], sl))
+				lf, ll = ef, el
+		except (OSError, ValueError, IndexError):
+			pcs = None
+	SBL[dis] = pcs
+	return pcs
+
+def mapstack(stack):
+	out = []
+	for s in stack:
+		f = s.split()
+		if len(f) >= 6 and f[-1].endswith('.dis'):
+			try:
+				pc = int(f[1], 16)
+			except ValueError:
+				out.append(s); continue
+			pcs = sblfor(f[-1])
+			out.append(pcs[pc] if pcs and 0 <= pc < len(pcs) else '%s pc %d' % (f[-1], pc))
+		else:
+			out.append(s)
+	return out
+
+ENGINE = re.compile(r'appl/lib/(web|js)/|appl/charon|appl/lib/(read|img|png|svg)|appl/lib/\w+\.b|appl/cmd/webfs')
+
+def signature(res, mapped):
+	exc = re.sub(r'0x[0-9a-f]+|\b\d{4,}\b', 'N', res.exc)
+	exc = re.sub(r'pc=\S+', '', exc)
+	where = ''
+	if res.kind == 'BROKEN' and mapped and mapped[0].startswith('raised '):
+		where = mapped[0][len('raised at '):]
+	if res.kind == 'HUNG':
+		busy = False
+		for l in mapped:
+			if l.startswith('proc '):
+				busy = ' ready ' in l or ' running ' in l
+			elif busy and ENGINE.search(l):
+				where = l
+				break
+		exc = 'busy' if where else exc
+	for l in mapped:
+		if where:
+			break
+		if ENGINE.search(l) and 'charon_fuzz' not in l:
+			where = l
+			break
+	if not where and mapped:
+		where = mapped[0]
+	return '%s %s %s' % (res.kind, exc.strip()[:80], where)
+
+def slug(sig):
+	return re.sub(r'[^A-Za-z0-9._-]+', '_', sig)[:120]
+
+def runone(casedir, mode, asan, noscripts, limit):
+	"""a case again, alone: its result"""
+	lst = os.path.join(casedir, 'list')
+	id = os.path.basename(casedir.rstrip('/'))
+	f = open(os.path.join(casedir, 'page')).read().split()
+	url, w, h, seed = f[:4]
+	viahttp = len(f) > 4 and f[4] == '1'
+	if viahttp and HTTPPORT is None:
+		starthttp()
+	open(lst, 'w').write('%s %s %s %s %s\n' % (id, caseurl(casedir, url, viahttp), w, h, seed))
+	for ev, cid, res in runlist(lst, mode, asan, noscripts, limit, limit / 1000.0 + 60):
+		return res
+	return None
+
+def raisedat(res):
+	if not res.raised:
+		return []
+	mod, pc = res.raised
+	sblfor('/dis/x.dis')	# (the index)
+	for cand in SBLINDEX.get(mod.lower(), []):
+		pcs = sblfor('/dis/' + os.path.relpath(cand, os.path.join(ROOT, 'appl'))[:-4] + '.dis')
+		if pcs and 0 <= pc < len(pcs):
+			return ['raised at ' + pcs[pc]]
+	return ['raised in %s pc %d' % (mod, pc)]
+
+def fullstack(res):
+	return raisedat(res) + mapstack(res.stack)
+
+def record(casedir, res, mode, args, stats, lock):
+	# where it was, under the interpreter if it was not already
+	mapped = fullstack(res)
+	where = mode
+	if mode != 'c0' and res.kind in ('BROKEN', 'CRASH'):
+		r0 = runone(casedir, 'c0', args.a, args.N, args.t)
+		if r0 is not None and r0.kind is not None and r0.stack:
+			mapped0 = fullstack(r0)
+			res.lines.append('--- again under -c0: %s %s' % (r0.kind, r0.exc))
+			res.lines += ['  ' + x for x in r0.lines]
+			if r0.kind == res.kind:
+				mapped = mapped0
+				where = 'c0'
+	sig = signature(res, mapped)
+	with lock:
+		d = os.path.join(FINDINGS, slug(sig))
+		first = not os.path.isdir(d)
+		os.makedirs(d, exist_ok=True)
+		cnt = os.path.join(d, 'count')
+		n = int(open(cnt).read()) + 1 if os.path.exists(cnt) else 1
+		open(cnt, 'w').write('%d\n' % n)
+		cd = os.path.join(d, os.path.basename(casedir))
+		if not os.path.exists(cd) and n <= 5:
+			shutil.copytree(casedir, cd)
+			with open(os.path.join(cd, 'log'), 'w') as f:
+				f.write('%s %s (%s)\n' % (res.kind, res.exc, mode))
+				f.write('signature: %s\n' % sig)
+				f.write('stack (%s):\n' % where)
+				for l in mapped:
+					f.write('\t%s\n' % l)
+				f.write('output:\n')
+				for l in res.lines:
+					f.write('\t%s\n' % l)
+		stats['found'] += 1
+		if first:
+			stats['sigs'].append(sig)
+			print('NEW %s\n    %s' % (sig, os.path.relpath(cd, ROOT)), flush=True)
+			for l in mapped[:8]:
+				print('\t' + l, flush=True)
+
+def worker(j, seeds, args, modes, stats, lock, deadline):
+	k = 0
+	while True:
+		with lock:
+			if not seeds or time.time() > deadline:
+				return
+			batch = seeds[:args.b]
+			del seeds[:args.b]
+		mode = modes[k % len(modes)]
+		k += 1
+		bd = os.path.join(CASES, 'w%d' % j)
+		shutil.rmtree(bd, ignore_errors=True)
+		os.makedirs(bd)
+		pending = []
+		for s in batch:
+			cd = os.path.join(bd, str(s))
+			try:
+				url, w, h = makecase(s, cd)
+			except Exception as e:
+				print('charon-fuzz: making %d: %s' % (s, e), file=sys.stderr)
+				continue
+			viahttp = int(random.Random(s * 31 + 7).random() < args.H)
+			open(os.path.join(cd, 'page'), 'w').write('%s %d %d %d %d\n' % (url, w, h, s, viahttp))
+			pending.append((s, url, w, h, viahttp))
+		while pending:
+			lst = os.path.join(bd, 'list')
+			with open(lst, 'w') as f:
+				for s, url, w, h, viahttp in pending:
+					f.write('%d %s %d %d %d\n' % (s, caseurl(os.path.join(bd, str(s)), url, viahttp), w, h, s))
+			seen = set()
+			crashed = None
+			for ev, cid, res in runlist(lst, mode, args.a, args.N, args.t, len(pending) * (args.t / 1000.0 + 5) + 60):
+				seen.add(cid)
+				with lock:
+					stats['pages'] += 1
+				if res.kind:
+					record(os.path.join(bd, cid), res, mode, args, stats, lock)
+					if res.kind in ('CRASH', 'HUNG') and res.exc in ('emu stopped answering',) or res.kind == 'CRASH':
+						crashed = cid
+			# what is left after emu stopped, in a new one
+			rest = []
+			past = False
+			for pe in pending:
+				if str(pe[0]) in seen:
+					continue
+				rest.append(pe)
+			if len(rest) == len(pending):
+				# nothing ran at all: the first is the culprit, or emu cannot start
+				if crashed is None:
+					print('charon-fuzz: emu ran none of %d pages' % len(pending), file=sys.stderr)
+				rest = rest[1:]
+			pending = rest
+		if not args.k:
+			shutil.rmtree(bd, ignore_errors=True)
+
+def reduce(casedir, args, modes):
+	"""cut a page down, keeping its signature: lines, then tags"""
+	r0 = runone(casedir, modes[0], args.a, args.N, args.t)
+	if r0 is None or r0.kind is None:
+		print('charon-fuzz: %s does not fail' % casedir)
+		return 1
+	want = signature(r0, fullstack(r0))
+	print('reducing for: %s' % want)
+	url = open(os.path.join(casedir, 'page')).read().split()[0].split('#')[0]
+	path = os.path.join(casedir, url)
+	data = open(path, 'rb').read()
+	def ok(cand):
+		open(path, 'wb').write(cand)
+		r = runone(casedir, modes[0], args.a, args.N, args.t)
+		return r is not None and r.kind is not None and signature(r, fullstack(r)) == want
+	shutil.copy(path, path + '.orig')
+	for split in (lambda d: re.split(rb'(?<=\n)', d), lambda d: re.split(rb'(?=<)', d), lambda d: re.split(rb'(?<=[;{}])', d)):
+		parts = [x for x in split(data) if x]
+		n = 2
+		while len(parts) >= 2:
+			chunk = max(1, len(parts) // n)
+			cut = False
+			for i in range(0, len(parts), chunk):
+				cand = parts[:i] + parts[i + chunk:]
+				if ok(b''.join(cand)):
+					parts = cand
+					n = max(n - 1, 2)
+					cut = True
+					print('  %d bytes' % len(b''.join(parts)), flush=True)
+					break
+			if not cut:
+				if chunk == 1:
+					break
+				n = min(n * 2, len(parts))
+		data = b''.join(parts)
+	open(path, 'wb').write(data)
+	print('cut to %d bytes: %s' % (len(data), path))
+	return 0
+
+def main():
+	ap = argparse.ArgumentParser(description='grind Charon with pages made to break it')
+	ap.add_argument('-n', type=int, default=200)
+	ap.add_argument('-s', type=int, default=int(time.time()) % 100000000)
+	ap.add_argument('-j', type=int, default=os.cpu_count() or 2)
+	ap.add_argument('-b', type=int, default=25)
+	ap.add_argument('-i', action='store_true')
+	ap.add_argument('-m', default=None)
+	ap.add_argument('-a', action='store_true')
+	ap.add_argument('-N', action='store_true')
+	ap.add_argument('-t', type=int, default=45000)
+	ap.add_argument('-T', type=float, default=0)
+	ap.add_argument('-k', action='store_true')
+	ap.add_argument('-H', type=float, default=0.5, help='share of pages loaded over HTTP')
+	ap.add_argument('-x', default=None)
+	ap.add_argument('-r', default=None)
+	ap.add_argument('-g', type=int, default=None, help='make the page of this seed in tmp/charon-fuzz/cases/g<seed> and stop')
+	args = ap.parse_args()
+	modes = ['c0'] if args.i else (args.m.split(',') if args.m else ['c1'])
+	if not os.path.exists(os.path.join(ROOT, 'dis', 'tests', 'charon_fuzz.dis')):
+		print('charon-fuzz: build the tests first: (cd tests; mk install)', file=sys.stderr)
+		return 2
+	if not os.path.exists(emupath(args.a)):
+		print('charon-fuzz: no emulator at %s' % emupath(args.a), file=sys.stderr)
+		return 2
+	if args.g is not None:
+		cd = os.path.join(CASES, 'g%d' % args.g)
+		shutil.rmtree(cd, ignore_errors=True)
+		url, w, h = makecase(args.g, cd)
+		open(os.path.join(cd, 'page'), 'w').write('%s %d %d %d\n' % (url, w, h, args.g))
+		print(os.path.relpath(cd, ROOT))
+		return 0
+	if args.x:
+		res = runone(os.path.abspath(args.x), modes[0], args.a, args.N, args.t)
+		if res is None or res.kind is None:
+			print('ok')
+			return 0
+		print('%s %s' % (res.kind, res.exc))
+		for l in fullstack(res):
+			print('\t' + l)
+		for l in res.lines:
+			print('  ' + l)
+		return 1
+	if args.r:
+		return reduce(os.path.abspath(args.r), args, modes)
+	os.makedirs(FINDINGS, exist_ok=True)
+	if args.H > 0:
+		starthttp()
+	seeds = list(range(args.s, args.s + args.n))
+	stats = {'pages': 0, 'found': 0, 'sigs': []}
+	lock = threading.Lock()
+	deadline = time.time() + args.T if args.T > 0 else float('inf')
+	print('charon-fuzz: %d pages from seed %d, %d at once, %s%s%s' % (args.n, args.s, args.j, '/'.join(modes), ' asan' if args.a else '', ' no scripts' if args.N else ''), flush=True)
+	t0 = time.time()
+	ws = [threading.Thread(target=worker, args=(j, seeds, args, modes, stats, lock, deadline)) for j in range(args.j)]
+	for w in ws:
+		w.start()
+	try:
+		while any(w.is_alive() for w in ws):
+			for w in ws:
+				w.join(30)
+			print('charon-fuzz: %d pages, %d failures, %d kinds, %.0f s' % (stats['pages'], stats['found'], len(stats['sigs']), time.time() - t0), flush=True)
+	except KeyboardInterrupt:
+		seeds.clear()
+	print('charon-fuzz: done: %d pages, %d failures, %d kinds' % (stats['pages'], stats['found'], len(stats['sigs'])))
+	for s in stats['sigs']:
+		print('  ' + s)
+	return 1 if stats['found'] else 0
+
+if __name__ == '__main__':
+	sys.exit(main())

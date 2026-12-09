@@ -730,6 +730,7 @@ dis/tests/bthci_test.dis
 dis/tests/bufio_test.dis
 dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
+dis/tests/charon_fuzz.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charonsite.dis
@@ -1021,6 +1022,7 @@ dis/tests/web_fonts_test.dis
 dis/tests/web_wordbreak_test.dis
 dis/tests/web_hyphen_test.dis
 dis/tests/web_html_test.dis
+dis/tests/web_hostile_test.dis
 dis/tests/web_page_test.dis
 dis/tests/web_style_test.dis
 dis/tests/webclient_test.dis

@@ -62,12 +62,22 @@ stlk: chan of int;	# (taking it back from one that is gone)
 # endrealm), and may be holding plk as they are: a script asking where
 # something is lays the page out.  Taken back from a holder that is
 # gone, or the next page waits for it forever.
+#
+# The taker's pid is had first: taken, then asked for (pctl, a call), a
+# script killed between the two held plk with no holder recorded, which
+# was never taken back.  One that blocked is ready holding it before it
+# records itself, and killed then is taken back after Unheld ticks of
+# no holder (a live one records itself as soon as it runs).
+Unheld: con 8;
+
 plock()
 {
+	me := sys->pctl(0, nil);
+	zero := 0;
 	for(;;) {
 		alt {
 		plk <-= 1 =>
-			plkpid = sys->pctl(0, nil);
+			plkpid = me;
 			return;
 		<-ptick =>
 			;
@@ -75,6 +85,21 @@ plock()
 		# blocked on it, so waiters are served in turn; a tick has one
 		# look whether the holder has gone
 		h := plkpid;
+		if(h != 0)
+			zero = 0;
+		else if(++zero >= Unheld) {
+			zero = 0;
+			stlk <-= 1;
+			if(plkpid == 0)
+				alt {
+				<-plk =>
+					;
+				* =>
+					;
+				}
+			<-stlk;
+			continue;
+		}
 		if(h > 0 && !alive(h)) {
 			stlk <-= 1;
 			if(plkpid == h && !alive(h)) {

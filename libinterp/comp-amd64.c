@@ -3690,6 +3690,15 @@ compile(Module *m, int size, Modlink *ml)
 #endif
 
 	text = nil;	/* the module's now */
+	/*
+	 * patch[] is each instruction's offset in bytes, as pc2dispc reads
+	 * a pctab (a Prog's stack, the profiler): kept, as the arm64 and
+	 * riscv64 JITs keep theirs.  Freed, every compiled frame's pc in
+	 * /prog/n/stack was its code address less the module's Inst array,
+	 * a number that named no instruction.
+	 */
+	m->pctab = (ulong*)patch;
+	patch = nil;
 	compclean();
 	return 1;
 bad:

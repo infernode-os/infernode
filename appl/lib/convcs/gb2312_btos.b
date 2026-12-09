@@ -56,10 +56,13 @@ btos(nil : Convcs->State, b : array of byte, n : int) : (Convcs->State, string, 
 			ch = c;
 		} else {
 			# seen a font spec
-			if (c >= 16rA1) {
-				ix := (font - 16rA0)*100 + (c-16rA0);
+			# a lead byte up to FF and a trail byte up to FF index
+			# past the table (9595 of 8795): a byte pair no GB 2312
+			# text has raised an array bounds error in the reader
+			# (any page declared gb2312, in Charon)
+			ix := (font - 16rA0)*100 + (c-16rA0);
+			if (c >= 16rA1 && ix < len gbmap)
 				ch = gbmap[ix];
-			}
 			font = -1;
 		}
 		str[len str] = ch;

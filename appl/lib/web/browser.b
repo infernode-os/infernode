@@ -471,12 +471,16 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 {
 	pg: ref Pg;
 	err: string;
-	{
+	if(envint("/env/charonbreak"))	# (a fuzzer's: the raise breaks here, its stack whole)
 		(pg, err) = page->go(url, method, ctype, body, s.width, s.height);
-	} exception e {
-	"*" =>
-		pg = nil;
-		err = "internal error: " + e;
+	else {
+		{
+			(pg, err) = page->go(url, method, ctype, body, s.width, s.height);
+		} exception e {
+		"*" =>
+			pg = nil;
+			err = "internal error: " + e;
+		}
 	}
 	ep: ref Pg;
 	if(pg == nil) {
@@ -2751,23 +2755,32 @@ realmrun(r: ref Realm, pidc: chan of int)
 	sys->pctl(Sys->NEWPGRP, nil);
 	pidc <-= sys->pctl(0, nil);
 	err: string;
-	{
-		pjs := load Js Js->PATH;
-		if(pjs == nil)
-			err = sys->sprint("cannot load %s: %r", Js->PATH);
-		else {
-			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
-				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, hnavigate, hscroll, hconsole);
-			err = pjs->page(h);
+	# for finding what raises (tools/charon-fuzz): no handler, so that
+	# the process breaks where it raised, its stack whole
+	if(envint("/env/charonbreak"))
+		err = runjs(r);
+	else {
+		{
+			err = runjs(r);
+		} exception e {
+		"*" =>
+			err = "internal error: " + e;
 		}
-	} exception e {
-	"*" =>
-		err = "internal error: " + e;
 	}
 	if(err != nil)
 		sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
 	dropealm(r);
+}
+
+runjs(r: ref Realm): string
+{
+	pjs := load Js Js->PATH;
+	if(pjs == nil)
+		return sys->sprint("cannot load %s: %r", Js->PATH);
+	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
+		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
+		hviewport, hnavigate, hscroll, hconsole);
+	return pjs->page(h);
 }
 
 # for testing the engine: /env/jsstress, its collector runs every n

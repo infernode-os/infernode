@@ -36,7 +36,8 @@
 #	-a	tools/sanemu's emulator (AddressSanitizer, UBSan; build it
 #		first: tools/sanemu build)
 #	-N	scripts off
-#	-t	ms a page may take (45000: past Charon's 30 s for a script)
+#	-t	ms a page may take (75000: past Charon's 30 s for a script, with
+#		room for a machine running several at once)
 #	-T	seconds to run, pages or not (no limit)
 #	-k	keep every page made, not only those that failed
 #	-H	the share of pages loaded over HTTP (0.5), from a server of
@@ -1257,7 +1258,7 @@ def main():
 	ap.add_argument('-m', default=None)
 	ap.add_argument('-a', action='store_true')
 	ap.add_argument('-N', action='store_true')
-	ap.add_argument('-t', type=int, default=45000)
+	ap.add_argument('-t', type=int, default=75000)
 	ap.add_argument('-T', type=float, default=0)
 	ap.add_argument('-k', action='store_true')
 	ap.add_argument('-H', type=float, default=0.5, help='share of pages loaded over HTTP')

@@ -108,6 +108,10 @@ init(nil: ref Draw->Context, args: list of string)
 		halt();
 	}
 	startwebfs();
+	# a page's script engine without its handler: what raises in it
+	# breaks there, its stack whole (browser.b's realmrun)
+	if((efd := sys->create("/env/charonbreak", Sys->OWRITE, 8r666)) != nil)
+		sys->fprint(efd, "1");
 	mygrp = sys->pctl(Sys->NEWPGRP, nil);
 	f := bufio->open(hd args, Bufio->OREAD);
 	if(f == nil) {
@@ -135,11 +139,14 @@ usage()
 	halt();
 }
 
+cursession: ref Session;	# the page's, for what a hang is waiting on
+
 # one page, in a group of its own; its broken processes reported, the
 # group killed after
 one(id, url: string, w, h, seed: int)
 {
 	sys->fprint(stderr, "begin %s\n", id);
+	cursession = nil;
 	t0 := sys->millisec();
 	done := chan of int;
 	pidc := chan of int;
@@ -159,6 +166,8 @@ one(id, url: string, w, h, seed: int)
 			break;	# done, or the worker itself broke
 		if(sys->millisec() - t0 > limit) {
 			sys->fprint(stderr, "hung %s %d\n", id, sys->millisec() - t0);
+			if(cursession != nil)
+				sys->fprint(stderr, "lock held by %d\n", cursession.lkpid);
 			stacks(pid);
 			break;
 		}
@@ -335,6 +344,7 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	rnd = seed;
 	direct(url, w, h);
 	s := Session.new(w, h);
+	cursession = s;
 	if(scripts)
 		s.configure("scripts on");
 	else

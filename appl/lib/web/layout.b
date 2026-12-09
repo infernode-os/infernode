@@ -13461,6 +13461,12 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	linestart(f, ln);
 	first := 1;
 	relaxed := 0;	# keep-all relaxed to normal breaking, where the text had no other break
+	avoidon := 0;	# a box of wrap-inside: avoid is among them
+	for(al := items; al != nil; al = tl al)
+		if((hd al).kind == Iopen && (hd al).box.st.wrapavoid) {
+			avoidon = 1;
+			break;
+		}
 	opened: list of ref Box;	# inline boxes open, outermost last
 	iidx := -1;	# (::first-line's trial counts the items)
 	flbad := 0;
@@ -13566,7 +13572,11 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				continue;
 			}
 			gt := gluetail(il);	# a no-break space that ends the line hangs
-			if(it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it)) {
+			if(avoidon && ln.content)
+				segavoid = brkdepth(ln, it);
+			brk := it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it);
+			segavoid = -1;
+			if(brk) {
 				mv := takeopens(ln);
 				hyphenate(ln);
 				lines = endline(f, ln, x0, first, 0) :: lines;
@@ -14716,6 +14726,37 @@ gluedafter(il: list of ref Item): real
 	return 0.0;
 }
 
+# wrap-inside: avoid (Text 4): a break inside more such boxes than
+# another is taken only where the other is not; segwidth, measuring
+# what follows a break of segavoid's depth, runs on past those deeper
+segavoid := -1;
+
+# the inline boxes of wrap-inside: avoid around b, up to its block
+avoiddepth(b: ref Box): int
+{
+	n := 0;
+	if(b != nil && b.kind == Ktext)
+		b = b.parent;
+	for(; b != nil && b.kind == Kinline; b = b.parent)
+		n += b.st.wrapavoid;
+	return n;
+}
+
+# the depth of the break before it, after what is on the line
+brkdepth(ln: ref Ln, it: ref Item): int
+{
+	d := avoiddepth(it.box);
+	for(fl := ln.frags; fl != nil; fl = tl fl) {
+		f := hd fl;
+		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
+			continue;
+		if(f.box != nil)
+			d = min(d, avoiddepth(f.box));
+		break;
+	}
+	return d;
+}
+
 segwidth(il: list of ref Item): real
 {
 	w := 0.0;
@@ -14727,7 +14768,7 @@ segwidth(il: list of ref Item): real
 		x := hd il;
 		case x.kind {
 		Iword =>
-			if(prev != nil && wordgap(prev.box, prev.text, x, 0))
+			if(prev != nil && wordgap(prev.box, prev.text, x, 0) && (segavoid < 0 || min(avoiddepth(prev.box), avoiddepth(x.box)) <= segavoid))
 				return segend(w, pos, trail, tailneg);
 			if(x.hang == 2) {
 				prev = x;	# a closing mark that hangs at the end: not part of what must fit (hanging-punctuation-inline-001)
@@ -14746,9 +14787,11 @@ segwidth(il: list of ref Item): real
 		Ifloat or Iabs =>
 			;
 		Ispace =>
-			if(!x.nowrap)
+			if(!x.nowrap && (segavoid < 0 || avoiddepth(x.box) <= segavoid))
 				return segend(w, pos, trail, tailneg);
-			# a space in nowrap text is no opportunity: the segment
+			# a space in nowrap text is no opportunity, nor one inside
+			# more boxes of wrap-inside: avoid than the break before
+			# the segment is: the segment
 			# runs on to the next one ("Eva Marie Saint" whole)
 			pos += x.w;
 			trail = 0.0;

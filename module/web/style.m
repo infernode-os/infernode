@@ -324,6 +324,7 @@ Style: module
 		runin:	int;	# display: run-in (a block unless a block follows it: CSS 2.1 §9.2.3)
 		inlineli:	int;	# display: inline list-item (or inline flow-root list-item): an inline box with a marker inside it
 		bellipsis:	string;	# block-ellipsis: the string drawn, the ellipsis for auto, nil for no-ellipsis (inherited)
+		wrapavoid:	int;	# wrap-inside: avoid (not inherited)
 
 		new:	fn(): ref St;		# initial values
 	};

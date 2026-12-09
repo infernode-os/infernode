@@ -2642,7 +2642,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026");
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -8457,6 +8457,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			* => return 0;
 			}
 		}
+	"wrap-inside" =>
+		# breaks inside the box only where there is no other (Text 4)
+		case id {
+		"auto" => st.wrapavoid = 0;
+		"avoid" => st.wrapavoid = 1;
+		* => return 0;
+		}
 	"word-break" =>
 		case id {
 		"normal" =>
@@ -9720,6 +9727,7 @@ copyprop(d, s: ref St, nm: string)
 		d.keepall = s.keepall;
 		d.lbmode = s.lbmode;
 	"overflow-wrap" => d.anywhere = s.anywhere;
+	"wrap-inside" => d.wrapavoid = s.wrapavoid;
 	"text-overflow" => d.ellipsis = s.ellipsis; d.ellipsistext = s.ellipsistext;
 	"overflow-clip-margin" => d.clipmargin = s.clipmargin; d.clipbox = s.clipbox;
 	"text-decoration-line" => d.decoration = s.decoration;

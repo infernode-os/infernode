@@ -11160,6 +11160,30 @@ contribution(b: ref Box): (int, int)
 	(mn, mx) := intrinsic(b);
 	st := b.st;
 	mg := mgs(b);
+	if(plainfit(st.minwidth) || plainfit(st.maxwidth)) {
+		# min-width or max-width fit-content: under a min-content
+		# constraint the content's min-content size, under a
+		# max-content one its max-content size, whatever the width
+		# (fit-content-min-inline-size, -max-inline-size)
+		onw := nowidth;
+		nowidth = b;
+		(cn, cx) := intrinsic1(b);
+		nowidth = onw;
+		if(plainfit(st.minwidth)) {
+			if(mn < cn)
+				mn = cn;
+			if(mx < cx)
+				mx = cx;
+		}
+		if(plainfit(st.maxwidth)) {
+			if(mn > cn)
+				mn = cn;
+			if(mx > cx)
+				mx = cx;
+		}
+		if(mx < mn)
+			mx = mn;
+	}
 	if(st.minwidth.kind == Style->Lpx && st.minwidth.pct == 0.0 || sizekw(st.minwidth) || stretchlen(st.minwidth)) {
 		w := ir(st.minwidth.px) + mg;
 		if(!st.borderbox)
@@ -11203,6 +11227,12 @@ contribution(b: ref Box): (int, int)
 			mx = mn;
 	}
 	return (mn, mx);
+}
+
+# fit-content with no argument
+plainfit(l: Style->Len): int
+{
+	return l.kind == Style->Lfit && l.px == 0.0 && l.pct == 0.0;
 }
 
 kwsize(l: Style->Len): int

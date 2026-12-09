@@ -792,10 +792,16 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 			layer = tostring(prelude[k].kids);
 			k++;
 		}
-		# supports() conditions on imports are ignored
-		if(k < len prelude && prelude[k].kind == Kfunction && prelude[k].s == "supports")
+		while(k < len prelude && prelude[k].kind == Kws)
 			k++;
-		return (ref Rule.Import(u, trim(prelude[k:]), layer), i);
+		sup: array of ref Tok;
+		if(k < len prelude && prelude[k].kind == Kfunction && prelude[k].s == "supports") {
+			sup = trim(prelude[k].kids);
+			if(sup == nil)
+				sup = array[0] of ref Tok;
+			k++;
+		}
+		return (ref Rule.Import(u, trim(prelude[k:]), layer, sup), i);
 	"font-face" =>
 		if(!hasblk)
 			return (nil, i);

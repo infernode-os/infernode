@@ -206,7 +206,7 @@ importsof(rs: array of ref Rule, base: string, env: ref Env, acc: list of string
 		pick r := rs[i] {
 		Import =>
 			u := resolveurl(base, r.url);
-			if(mediamatch(r.cond, env) && lookimport(u) == nil)
+			if(mediamatch(r.cond, env) && importsup(r.sup) && lookimport(u) == nil)
 				acc = u :: acc;
 		}
 	return acc;
@@ -245,15 +245,23 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 	for(l := s.sheets; l != nil; l = tl l)
 		sheets = hd l :: sheets;
 	sheets = (uasheet, UA, "") :: sheets;
-	for(sl := sheets; sl != nil; sl = tl sl)
+	# each sheet's anonymous layers are its own, a second copy of a
+	# sheet's too (layer-stylesheet-sharing)
+	j := 0;
+	for(sl := sheets; sl != nil; sl = tl sl) {
+		anonocc = sys->sprint("%d.", j++);
 		if((hd sl).t1 == Author)
 			findlayers(ix, (hd sl).t0.rules, (hd sl).t2, "");
+	}
+	j = 0;
 	for(sl = sheets; sl != nil; sl = tl sl) {
 		(sh, origin, base) := hd sl;
-		if(againlater(tl sl, sh, origin, base))
-			continue;
+		anonocc = sys->sprint("%d.", j++);
+		if(againlater(tl sl, sh, origin, base) && !haslayers(sh.rules))
+			continue;	# (a copy's anonymous layers are its own: indexed, as an important one in the first wins, layer-stylesheet-sharing-important)
 		indexrules(ix, sh.rules, origin, nil, base, 0);
 	}
+	anonocc = "";
 	ix.idx.n = ix.order;
 	for(ll := ix.layerpos; ll != nil; ll = tl ll)
 		ix.idx.layers = (hd ll).t0 :: ix.idx.layers;
@@ -276,6 +284,28 @@ againlater(l: list of (ref Sheet, int, string), sh: ref Sheet, origin: int, base
 	return 0;
 }
 
+# a sheet with @layer rules, or imports into layers, in it
+haslayers(rs: array of ref Rule): int
+{
+	for(i := 0; i < len rs; i++)
+		pick r := rs[i] {
+		Layer =>
+			return 1;
+		Import =>
+			if(r.layer != nil)
+				return 1;
+		Media =>
+			if(haslayers(r.rules))
+				return 1;
+		Supports =>
+			if(haslayers(r.rules))
+				return 1;
+		}
+	return 0;
+}
+
+anonocc := "";	# the sheet whose layers are being named, in the cascade's list
+
 findlayers(ix: ref Ix, rs: array of ref Rule, base, pfx: string)
 {
 	for(i := 0; i < len rs; i++)
@@ -284,7 +314,7 @@ findlayers(ix: ref Ix, rs: array of ref Rule, base, pfx: string)
 			for(n := r.names; n != nil; n = tl n) {
 				nm := hd n;
 				if(nm == "")
-					nm = sys->sprint("#anon%d", i);
+					nm = sys->sprint("#anon%s%d", anonocc, i);
 				nm = pfx + nm;
 				if(layerpos(ix, nm) < 0)
 					ix.layerpos = (nm, ix.nlayers++) :: ix.layerpos;
@@ -361,13 +391,13 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 				continue;
 			nm := hd r.names;
 			if(nm == "")
-				nm = sys->sprint("#anon%d", i);
+				nm = sys->sprint("#anon%s%d", anonocc, i);
 			if(layer != nil)
 				nm = layer + "." + nm;
 			indexrules(ix, r.rules, origin, nm, base, depth+1);
 		Import =>
 			u := resolveurl(base, r.url);
-			if(!mediamatch(r.cond, ix.env))
+			if(!mediamatch(r.cond, ix.env) || !importsup(r.sup))
 				continue;
 			if((sh := lookimport(u)) == nil)
 				continue;
@@ -2129,6 +2159,30 @@ cmp(have: real, op: string, want: real): int
 }
 
 # ---- @supports ----
+
+# an @import's supports(): a declaration or a condition (Cascade 5 §2.1)
+importsup(v: array of ref Tok): int
+{
+	if(v == nil)
+		return 1;
+	v = trim(v);
+	if(len v >= 2 && v[0].kind == Kident && trim(v[1:])[0].kind == Kcolon)
+		return supportsdecl(nows1(v));
+	return supports(v);
+}
+
+# with the blanks before a declaration's colon taken out
+nows1(v: array of ref Tok): array of ref Tok
+{
+	for(i := 1; i < len v && v[i].kind == Kws; i++)
+		;
+	if(i == 1)
+		return v;
+	r := array[len v - (i - 1)] of ref Tok;
+	r[0] = v[0];
+	r[1:] = v[i:];
+	return r;
+}
 
 supports(cond: array of ref Tok): int
 {

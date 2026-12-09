@@ -13674,8 +13674,26 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	det := m[0]*m[3] - m[1]*m[2];
 	if(math->fabs(det) < 1e-9)
 		return;	# flattened to nothing
-	# the box's picture, untransformed
+	# the inverse, for each destination pixel's source
+	ia := m[3]/det;
+	ib := -m[1]/det;
+	ic := -m[2]/det;
+	id := m[0]/det;
+	ie := -(ia*m[4] + ic*m[5]);
+	iff := -(ib*m[4] + id*m[5]);
+	# what of the destination can be drawn on
+	(vis, vok) := clip.clip(dst.clipr);
+	if(vok)
+		(vis, vok) = vis.clip(dst.r);
+	if(!vok || !rectok(vis))
+		return;
+	# the box's picture, untransformed: only the part of it that lands
+	# there (a nested transform was painted whole at every level, its
+	# ink at scale(1e9) millions of pixels, each mapped in Limbo)
 	src := inkbounds(b, r);
+	(src, vok) = src.clip(mapbounds(array[] of {ia, ib, ic, id, ie, iff}, vis.inset(-1)));
+	if(!vok || !rectok(src) || big src.dx() * big src.dy() > big Maxwarp)
+		return;
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
@@ -13686,21 +13704,7 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	intransform--;
 	warped = outer;
 	# where it lands: the bounds of the mapped corners
-	lo := Point(1 << 29, 1 << 29);
-	hi := Point(-(1 << 29), -(1 << 29));
-	for(k := 0; k < 4; k++) {
-		px := real src.min.x;
-		py := real src.min.y;
-		if(k & 1)
-			px = real src.max.x;
-		if(k & 2)
-			py = real src.max.y;
-		qx := m[0]*px + m[2]*py + m[4];
-		qy := m[1]*px + m[3]*py + m[5];
-		lo = Point(min(lo.x, int math->floor(qx)), min(lo.y, int math->floor(qy)));
-		hi = Point(max(hi.x, int math->ceil(qx)), max(hi.y, int math->ceil(qy)));
-	}
-	(dr, ok) := Rect(lo, hi).clip(clip);
+	(dr, ok) := mapbounds(m, src).clip(vis);
 	if(!ok || !rectok(dr))
 		return;
 	sw := src.dx();
@@ -13710,13 +13714,6 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	dw := dr.dx();
 	dh := dr.dy();
 	dp := array[dw*dh*4] of { * => byte 0 };
-	# the inverse, for each destination pixel's source
-	ia := m[3]/det;
-	ib := -m[1]/det;
-	ic := -m[2]/det;
-	id := m[0]/det;
-	ie := -(ia*m[4] + ic*m[5]);
-	iff := -(ib*m[4] + id*m[5]);
 	for(y := 0; y < dh; y++) {
 		dy := real (dr.min.y + y) + 0.5;
 		for(x := 0; x < dw; x++) {
@@ -13735,6 +13732,38 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	out.writepixels(dr, dp);
 	dst.draw(dr, out, nil, dr.min);
+}
+
+Maxwarp: con 16*1024*1024;	# the most pixels a transformed box's picture is painted in
+
+# the bounds of r's corners through m, held to what an int and a
+# Rect can say (a scale of 1e9 maps them past 2^31)
+mapbounds(m: array of real, r: Rect): Rect
+{
+	lim := real (1 << 29);
+	lo := Point(1 << 29, 1 << 29);
+	hi := Point(-(1 << 29), -(1 << 29));
+	for(k := 0; k < 4; k++) {
+		px := real r.min.x;
+		py := real r.min.y;
+		if(k & 1)
+			px = real r.max.x;
+		if(k & 2)
+			py = real r.max.y;
+		qx := m[0]*px + m[2]*py + m[4];
+		qy := m[1]*px + m[3]*py + m[5];
+		if(!(qx > -lim))	# a NaN too
+			qx = -lim;
+		if(!(qx < lim))
+			qx = lim;
+		if(!(qy > -lim))
+			qy = -lim;
+		if(!(qy < lim))
+			qy = lim;
+		lo = Point(min(lo.x, int math->floor(qx)), min(lo.y, int math->floor(qy)));
+		hi = Point(max(hi.x, int math->ceil(qx)), max(hi.y, int math->ceil(qy)));
+	}
+	return Rect(lo, hi);
 }
 
 mmul(p, q: array of real): array of real

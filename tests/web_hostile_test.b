@@ -278,6 +278,22 @@ testTileFarOff(t: ref T)
 	renderclean(t, "space.html", 800, 100);
 }
 
+# boxes transformed inside transformed boxes, scaled up: each level
+# was painted whole into an image of its own and mapped into the one
+# around it a pixel at a time, nine million pixels a level here (a
+# page that took 15 million and timed out under charon-fuzz)
+testWarpNested(t: ref T)
+{
+	d := "<div style='transform: scale(1e9); width: 3000px; height: 3000px; background: radial-gradient(circle at 0 0, rgb(0 0 0 / 50%))'>";
+	writefile(t, "warp.html", d + d + d + d + "x</div></div></div></div>");
+	t0 := sys->millisec();
+	renderclean(t, "warp.html", 1024, 768);
+	t.log(sys->sprint("warp.html %d ms", sys->millisec() - t0));
+	d = "<div style='transform: scale(1e9) rotate(1deg); width: 200px; height: 100px; background: red'>";
+	writefile(t, "warp2.html", "<div style='transform: rotate(10deg) scale(1e-9); width: 300px; height: 300px; background: linear-gradient(red, blue)'>" + d + d + d + "y</div></div></div></div>");
+	renderclean(t, "warp2.html", 800, 600);
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -372,6 +388,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SubgridOverflow", testSubgridOverflow);
 	run("GradientSpan", testGradientSpan);
 	run("TileFarOff", testTileFarOff);
+	run("WarpNested", testWarpNested);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

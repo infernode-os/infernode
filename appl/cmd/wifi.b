@@ -393,7 +393,15 @@ join(essid: string, remember: int): string
 	}
 	pass = nil;
 
+	# from nothing: the supplicant stopped AND the radio off the
+	# network. Stopping the supplicant alone (boot's, joined) left
+	# the radio associated, and the new one's join over that live
+	# association was refused for its group cipher and then failed
+	# "join error". After a leave, joins went through every time.
 	stopwpa();
+	if((lfd := sys->open(ifc + "/clone", Sys->OWRITE)) != nil)
+		sys->fprint(lfd, "leave");
+	lfd = nil;
 	wpa := load Command "/dis/ip/wpa.dis";
 	if(wpa == nil)
 		return sys->sprint("cannot load ip/wpa: %r");

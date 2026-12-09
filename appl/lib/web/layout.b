@@ -6969,6 +6969,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			continue;
 		}
 		for(t := 0; t + spans[i] <= n; t++) {
+			if(anyshut(shut, t, t + spans[i]))
+				continue;	# not in a collapsed lane, where it cannot go (column-auto-repeat-auto-017)
 			v := ref Gi(g.box, -1, -1, -1, -1, 0, 0, 0, 0);
 			setlines(v, down, t, t + spans[i]);
 			if(issubgrid(g.box, down)) {
@@ -7050,6 +7052,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			} else {
 				aw = -1;
 				for(t := 0; t + spans[i] <= n; t++) {
+					if(anyshut(shut, t, t + spans[i]))
+						continue;
 					(p0, p1) := phys(t, t + spans[i], n, trackrev);
 					w := areaw(ptr, pos, p0, p1, tgap);
 					if(aw < 0 || w < aw)
@@ -7697,13 +7701,39 @@ lanesintrinsic(b: ref Box): (int, int)
 		}
 		return (rng[0], rng[1]);
 	}
+	# an auto-repeat of intrinsic lanes counted as layout counts them:
+	# at the largest of the items' contributions, a spanning one's shared
+	# among its lanes (column-auto-repeat-auto-006)
+	first := 1;
+	replanes = 1;
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k))
+			continue;
+		edges(k, 0);
+		(kmin, kmn) := contribution(k);
+		(ka0, ka1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
+		span := spanof(ka0, ka1, k.st.colstart, k.st.colend);
+		per := real (kmn - gap * (span - 1)) / real span;
+		if(first || per > repsize)
+			repsize = per;
+		pmin := real (kmin - gap * (span - 1)) / real span;
+		if(first || pmin > repmin)
+			repmin = pmin;
+		first = 0;
+	}
+	if(first)
+		replanes = 0;
 	(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
+	repsize = 0.0;
+	repmin = 0.0;
+	replanes = 0;
 	if(len cols == 0)
 		cols = growtracks(cols, 1, st.autocols, 0);
 	n := len cols;
 	cmn := array[n] of {* => 0};
 	cmx := array[n] of {* => 0};
-	for(i := 0; i < len b.kids; i++) {
+	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
 			continue;
@@ -22250,6 +22280,15 @@ lanesbefore(a, b: ref Box, last: int): int
 	if(last)
 		return a.y + a.h + a.mb > b.y + b.h + b.mb;
 	return a.y - a.mt < b.y - b.mt;
+}
+
+# is a lane in [t0, t1) collapsed?
+anyshut(shut: array of int, t0, t1: int): int
+{
+	for(t := t0; t < t1 && t < len shut; t++)
+		if(shut[t])
+			return 1;
+	return 0;
 }
 
 # is [x0, x1) covered by the intervals, to within a pixel?

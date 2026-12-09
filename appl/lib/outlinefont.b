@@ -795,6 +795,9 @@ glyph(fidx: int, fd: ref FaceData, gid: int, m: array of real, px, py: int): ref
 	outline := getoutline(fd, gid);
 	if(outline == nil)
 		return nil;
+	# rasterised through the key's matrix, not m: a glyph found in the
+	# cache is then the one a miss would make, whatever drew it first
+	m = keymat(k, fd.upem);
 	advpx := int (real outline.width * m[0] + 0.5);
 	gimg: ref Image;
 	ox, oy: int;
@@ -1696,6 +1699,15 @@ matkey(m: array of real, upem: int): array of int
 	for(i := 0; i < 4; i++)
 		k[i] = int (m[i] * real upem * 64.0);	# int of a real rounds
 	return k;
+}
+
+# The matrix a key stands for
+keymat(k: array of int, upem: int): array of real
+{
+	m := array[4] of real;
+	for(i := 0; i < 4; i++)
+		m[i] = real k[i] / (real upem * 64.0);
+	return m;
 }
 
 cachehash(faceidx, gid: int, k: array of int, phase: int): int

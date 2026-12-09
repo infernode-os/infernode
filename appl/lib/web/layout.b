@@ -19177,6 +19177,18 @@ svgresize(data: array of byte, w, h: int): array of byte
 			(tag, nil) = dropattr(tag, "preserveAspectRatio");
 			vb = sys->sprint(" viewBox=\"0 0 %d %d\" preserveAspectRatio=\"none\"", svglen(ow), svglen(oh));
 		}
+	} else if(strindex(tag, "preserveAspectRatio", 0) < 0) {
+		# drawn at its ratio's size rounded to whole pixels: filled,
+		# as the rounded box is, not left a sliver short of an edge
+		# (background-intrinsic-004)
+		(nil, vs) := dropattr(tag, "viewBox");
+		if(vs == nil)
+			(nil, vs) = dropattr(tag, "viewbox");
+		if((vbx := viewbox(vs)) != nil && vbx[2] > 0.0 && vbx[3] > 0.0) {
+			d := real w - real h * vbx[2] / vbx[3];
+			if(d != 0.0 && d > -1.0 && d < 1.0)
+				vb = " preserveAspectRatio=\"none\"";
+		}
 	}
 	n := s[0:i] + sys->sprint("<svg width=\"%d\" height=\"%d\"%s", w, h, vb) + tag + s[e:];
 	return array of byte n;
@@ -19529,7 +19541,7 @@ gradtile(b: ref Box, bg: ref Style->Bg, w, h: int): ref Image
 		gradtiles = found :: revgt(keep);
 		return found.img;
 	}
-	img := display.newimage(Rect((0, 0), (w, h)), Draw->RGBA32, 0, Draw->Transparent);
+	img := display.newimage(Rect(Point(0, 0), Point(w, h)), Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return nil;
 	paintgradient(img, b, img.r, bg);

@@ -3658,8 +3658,13 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				# its hypothetical position: a top margin collapsing
 				# through this box still moves it down
 				hyp := ky + msum(collapse(pending, topmargin(k, cw))) - msum(collapse(pending, mval(k.mt)));
-				if(adjoining)
+				if(adjoining) {
 					hyp = ky + msum(collapse(top, topmargin(k, cw))) - msum(top);
+					# this box moves down by the margins collapsed
+					# through its top so far, which clearance ends
+					# (negative-clearance-after-bottom-margin)
+					cl -= msum(top) - msum(mtop(b, cbw));
+				}
 				if(cl > hyp) {
 					cleared = 1;
 					# clearance: the margins above no longer collapse with
@@ -3780,9 +3785,10 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				} else if(cleared) {
 					# the clearance has taken the place of its margins
 					k.y = b.bt + b.pt + ky;
-					# its collapsed margins end where the clearance put it;
-					# a following margin joins them rather than adding
-					cury = k.y - b.bt - b.pt - msum(m);
+					# its collapsed margins begin where its top margin
+					# does, above the clearance; a following margin joins
+					# them rather than adding (margin-collapse-clear-012)
+					cury = k.y - b.bt - b.pt - msum(kt);
 					pending = m;
 					pendingclear = 1;
 				} else {
@@ -7319,7 +7325,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		Style->ALend or Style->ALright =>
 			y[i] += room;
 		Style->ALcenter =>
-			y[i] += room/2;
+			y[i] += (room+1)/2;	# half a pixel rounds up, as Chrome snaps it
 		}
 	}
 
@@ -7569,11 +7575,10 @@ Lanes.take(s: self ref Lanes, i, a0, a1, y, o: int, ext: array of int)
 	end := y + o;
 	for(t := a0; t < a1; t++) {
 		if(y >= s.run[t]) {
-			if(y - sgap > s.run[t]) {
+			if(y - sgap > s.run[t])
 				s.gaps[t] = ref Gap(s.run[t], y - sgap, s.last[t]) :: s.gaps[t];
-				if(s.last[t] >= 0)
-					ext[s.last[t]] = minext(ext[s.last[t]], y - sgap);
-			}
+			if(s.last[t] >= 0)
+				ext[s.last[t]] = minext(ext[s.last[t]], y - sgap);	# the room before what follows it in any of its lanes
 			if(end + sgap > s.run[t])
 				s.run[t] = end + sgap;
 			s.last[t] = i;
@@ -17626,6 +17631,8 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		# an inline table's is its first row's (CSS 2.2 §10.8.1); a flex
 		# or grid container's its first item's (Flexbox §8.5, Grid §10.1)
 		(ok, by) := firstbaseline(k);
+		if(!ok && k.kind == Ktable)
+			(ok, by) = emptyrowbase(k);
 		if(ok)
 			k.base = k.mt + by;
 		else if(k.kind != Ktable && (fi := firstitem(k)) != nil)
@@ -17705,6 +17712,29 @@ firstbaseline(b: ref Box): (int, int)
 		(ok, by) := firstbaseline(k);
 		if(ok)
 			return (1, k.y + by);
+	}
+	return (0, 0);
+}
+
+# a table whose first row has no line box: the bottom of that row's
+# first cell's content box (CSS 2.2 §17.5.3)
+emptyrowbase(b: ref Box): (int, int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind == Krow) {
+			for(j := 0; j < len k.kids; j++) {
+				c := k.kids[j];
+				if(c.kind == Kcell)
+					return (1, k.y + c.y + c.h - c.pb - c.bb);
+			}
+			return (0, 0);
+		}
+		if(isrowgroup(k) && len k.kids > 0) {
+			(ok, by) := emptyrowbase(k);
+			if(ok)
+				return (1, k.y + by);
+		}
 	}
 	return (0, 0);
 }

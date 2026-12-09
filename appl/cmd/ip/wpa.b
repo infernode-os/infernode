@@ -266,11 +266,15 @@ init(nil: ref Draw->Context, args: list of string)
 		# to the wrong network, and fails "network not found" before
 		# the name below is ever written, so no other network could
 		# be joined until a reboot (Settings' Join, wifi(1) from a
-		# console, on a Pi 5). "essid default" forgets it and joins
-		# nothing; the essid write below then makes the one join.
+		# console, on a Pi 5). Holding this network's own name -- a
+		# join again after wifi(1)'s leave, which stops the supplicant
+		# and leaves the name -- the join it fires fails "join error"
+		# and wpa gave up the same way. "essid default" forgets the
+		# name and joins nothing, whichever it was, as the re-join
+		# below does after a drop; the essid write then makes the one
+		# join.
 		#
-		if(ifstats("essid:") != essid)
-			sys->fprint(cfd, "essid default");
+		sys->fprint(cfd, "essid default");
 		if(sys->fprint(cfd, "auth %s", wpakey->hex(rsne)) < 0)
 			fatal(sys->sprint("auth: %r"));
 		#

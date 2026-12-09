@@ -4889,7 +4889,7 @@ length(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 			if(e == nil)
 				return (0, kw(Lauto));
 			(lin, p, pc) := fold(e);
-			if(lin && (pc != 0.0 || !exprpct(e)))
+			if(lin && (pc != 0.0 || !tokpct(t.kids)))
 				return (1, Len(Lpx, p, pc, nil));
 			return (1, Len(Lcalc, 0.0, 0.0, e));	# (a percentage that cancels still needs its basis: calc-height-block-1)
 		}
@@ -4897,15 +4897,12 @@ length(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	return (0, kw(Lauto));
 }
 
-# whether an expression has a percentage in it
-exprpct(e: ref Expr): int
+# whether a function's tokens have a percentage in them (0% too:
+# intrinsic-percent-non-replaced-002)
+tokpct(v: array of ref Tok): int
 {
-	if(e == nil)
-		return 0;
-	if(e.op == 'n')
-		return e.pct != 0.0;
-	for(i := 0; i < len e.kids; i++)
-		if(exprpct(e.kids[i]))
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kpercent || v[i].kids != nil && tokpct(v[i].kids))
 			return 1;
 	return 0;
 }
@@ -7652,6 +7649,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			(ok, l) = (1, kw(Lfit));	# a block's content height, as auto's, but not auto (no quirk fills it)
 		if(!ok && (nm == "width" || nm == "min-width" || nm == "min-height"))
 			(ok, l) = calcsize(v, ctx);
+		if(ok && (nm == "min-width" || nm == "min-height") && l.kind == Lcalc && l.e != nil) {
+			# a minimum's percentages of an indefinite size are 0: its
+			# cancelling ones need no basis (calc-min-width-block-intrinsic-1)
+			(lin, p, pc) := fold(l.e);
+			if(lin)
+				l = Len(Lpx, p, pc, nil);
+		}
 		if(ok && (nm == "height" || nm == "min-height"))
 			l = zeropct(v, l);
 		if(!ok || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))

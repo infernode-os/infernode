@@ -10635,7 +10635,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		if(h < 0 && b.iph > 0.0 && cbh >= 0)
 			h = ir(real (cbh - vextra(b)) * b.iph / 100.0);
 		if(w < 0 && h < 0 && ratio > 0.0 && cbw >= 0)
-			w = cbw - hextra(b);
+			w = max(cbw - hextra(b) - b.ml - b.mr, 0);	# its margins too (intrinsic-ratio-replaced-box-sizing)
 		if(w < 0) {
 			if(h >= 0 && ratio > 0.0)
 				w = ir(real h * ratio);

@@ -339,7 +339,11 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 					if (toget > remaining)
 						toget = remaining;
 					if (!get_bytes(fd, chunk.crc_state, m.buf, toget)) {
+						# told -1, inflate ends saying nothing: waited
+						# for after, it never answered (a cut PNG hung
+						# whoever opened it)
 						m.reply <-= -1;
+						inflateFinished = 1;
 						png.error = "eof during IDAT";
 						break;
 					}

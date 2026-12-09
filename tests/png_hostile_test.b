@@ -212,7 +212,7 @@ refused(t: ref T, which: int, file: array of byte, want, what: string)
 		return;
 	}
 	if(r.im != nil || r.raw != nil){
-		t.error(what + ": decoded");
+		t.error(what + ": decoded (error: " + r.err + ")");
 		return;
 	}
 	t.assert(contains(r.err, want), what + " is refused: " + r.err);
@@ -276,6 +276,32 @@ testChunks(t: ref T)
 		# a chunk that says it is longer than the file
 		refused(t, which, cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunkhdr("tEXt", 1 << 30) :: array[100] of {* => byte 'x'} :: nil), "EOF", "a chunk longer than its file");
 	}
+}
+
+# a file that ends inside an IDAT: inflate, told -1 for its input,
+# ends saying nothing, and the decoders waited for its next message
+# for ever (charon-fuzz: a page never finished loading).  A short
+# image may come back as far as it got, as a browser shows one; a
+# large one, which pngload streams, is refused
+testCutIDAT(t: ref T)
+{
+	# a zlib header and a stored block of 65535 bytes, 1000 of them here
+	z := array[2 + 5 + 1000] of {* => byte 0};
+	z[0] = byte 16r78;
+	z[1] = byte 16r01;
+	z[2] = byte 1;
+	(z[3], z[4], z[5], z[6]) = (byte 16rff, byte 16rff, byte 0, byte 0);
+	small := cat(SIG :: ihdr(64, 64, 8, 0, 0) :: chunkhdr("IDAT", 70000) :: z :: nil);
+	r := decode(Small, small);
+	if(r == nil)
+		t.fatal("an IDAT cut short (readpng): the decoder never answered");
+	t.assert(r.exc == nil, "an IDAT cut short (readpng) raises nothing: " + r.exc);
+	t.assert(contains(r.err, "eof"), "an IDAT cut short (readpng) says so: " + r.err);
+	if(display == nil)
+		return;
+	large := cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunkhdr("IDAT", 70000) :: z :: nil);
+	refused(t, Large, large, "EOF", "an IDAT cut short (pngload)");
+	refused(t, Progressive, large, "EOF", "an IDAT cut short (pngload, progressive)");
 }
 
 # raw as a zlib stream of stored blocks
@@ -390,6 +416,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Sizes", testSizes);
 	run("SmallSizes", testSmallSizes);
 	run("Chunks", testChunks);
+	run("CutIDAT", testCutIDAT);
 	run("LargeDecodes", testLargeDecodes);
 
 	if(testing->summary(passed, failed, skipped) > 0)

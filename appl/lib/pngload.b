@@ -434,7 +434,8 @@ loadpngsubsample(fd: ref Iobuf, width, height, subsample: int): (ref Image, stri
 						toread = remaining;
 					got := fd.read(m.buf, toread);
 					if(got <= 0){
-						m.reply <-= -1;
+						m.reply <-= -1;	# (inflate ends, saying nothing)
+						inflateFinished = 1;
 						png.error = "EOF in IDAT";
 						break;
 					}
@@ -1039,7 +1040,8 @@ loadpngsubsampleprogressive(fd: ref Iobuf, width, height, subsample: int,
 						toread = remaining;
 					got := fd.read(m.buf, toread);
 					if(got <= 0){
-						m.reply <-= -1;
+						m.reply <-= -1;	# (inflate ends, saying nothing)
+						inflateFinished = 1;
 						png.error = "EOF in IDAT";
 						break;
 					}

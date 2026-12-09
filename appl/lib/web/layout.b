@@ -5434,7 +5434,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		k.subrh = nil;
 	}
 	colsizing := subgridded(items, 1, colgap);
+	(orows, orowsh, orowsgap) := (sizerows, sizerowsh, sizerowsgap);
+	(sizerows, sizerowsh, sizerowsgap) = (rows, ch, rowgap);
 	sizetracks(cols, colsizing, 1, cw, colgap, b);
+	(sizerows, sizerowsh, sizerowsgap) = (orows, orowsh, orowsgap);
 	cpos := trackpos(cols, colgap, cw, st.justifycontent);
 	for(i = 0; i < len items; i++) {
 		g := items[i];
@@ -7479,6 +7482,60 @@ contentlo(t: array of ref Track, a0, a1: int): int
 	return 0;
 }
 
+# the rows while the columns are sized: an item's percentage heights
+# resolve against the rows it spans where each has a definite maximum
+# (Grid 2 ง11.1 step 1; aspect-ratio-001, grid-item-inline-contribution-001)
+sizerows: array of ref Track;
+sizerowsh := -1;
+sizerowsgap := 0;
+
+rowarea(r0, r1: int): int
+{
+	if(sizerows == nil || r0 < 0 || r1 > len sizerows || r1 <= r0)
+		return -1;
+	h := 0.0;
+	for(j := r0; j < r1; j++) {
+		tr := sizerows[j];
+		case tr.hi.kind {
+		Tfixed =>
+			h += tr.hi.v;
+		Tpct =>
+			if(sizerowsh < 0)
+				return -1;
+			h += tr.hi.v * real sizerowsh / 100.0;
+		* =>
+			return -1;
+		}
+	}
+	return int h + sizerowsgap * (r1 - r0 - 1);
+}
+
+# measuring a grid: the height of the rows an item k is placed in, by
+# its own row lines or, auto-placed, the row auto (counting from 0)
+# names, where they are definite; -1 otherwise
+kidrowarea(b, k: ref Box, auto: int): int
+{
+	if(b.kind != Kgrid || b.st.gridrows == nil || issubgrid(b, 0))
+		return -1;
+	gap := 0;
+	if(b.st.rowgap.kind != Style->Lnormal)
+		gap = res(b.st.rowgap, 0);
+	h := definiteh(b);
+	(rows, names) := tracks(b.st.gridrows, h, gap);
+	(r0, r1) := gridspan(k.st.rowstart, k.st.rowend, names, len rows, nil, 0);
+	if(r0 < 0) {
+		if(auto < 0)
+			return -1;
+		r0 = auto;
+		r1 = r0 + spanof(-1, -1, k.st.rowstart, k.st.rowend);
+	}
+	(orows, orowsh, orowsgap) := (sizerows, sizerowsh, sizerowsgap);
+	(sizerows, sizerowsh, sizerowsgap) = (rows, h, gap);
+	a := rowarea(r0, r1);
+	(sizerows, sizerowsh, sizerowsgap) = (orows, orowsh, orowsgap);
+	return a;
+}
+
 sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap: int, b: ref Box)
 {
 	n := len t;
@@ -7538,7 +7595,11 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			if(g.empty)
 				mn = mx = 0;
 			else if(cols) {
+				opcth := pcth;
+				if((ra := rowarea(g.r0, g.r1)) >= 0)
+					pcth = ra;
 				(mn, mx) = contribution(k);
+				pcth = opcth;
 				if(k.st.minwidth.kind == Style->Lauto && isscroller(k) && !contentlo(t, a0, a1))
 					mn = mgs(k) + hextra(k);	# auto minimums: a scroll container's is zero, whatever else it spans (ยง6.6; MDN's homepage mandala held the hero's column to its 560px; JSTOR's hero, spanning its margins, its 35000px slides)
 				else if((k.st.minwidth.kind == Style->Lpx || k.st.minwidth.kind == Style->Lcalc) &&
@@ -10943,7 +11004,11 @@ intrinsic1(b: ref Box): (int, int)
 				if(isabs(k))
 					continue;
 				edges(k, 0);
+				kp := pcth;
+				if((ra := kidrowarea(b, k, -1)) >= 0)
+					pcth = ra;
 				(kmn, kmx) := contribution(k);
+				pcth = kp;
 				(a0, a1) := gridspan(k.st.colstart, k.st.colend, names, len cols, nil, 1);
 				span := spanof(a0, a1, k.st.colstart, k.st.colend);
 				if(span > len cols)
@@ -11124,12 +11189,18 @@ intrinsic1(b: ref Box): (int, int)
 		mx += colw;
 	} else {
 		fm := 0.0;	# mx unrounded: the widest child's, as its text has it (fmx)
+		nrow := 0;	# a grid's items, one to a row
 		for(i := 0; i < len b.kids; i++) {
 			k := b.kids[i];
 			if(isabs(k))
 				continue;	# out of flow: github.com's nav dropdown made each item as wide as itself
 			edges(k, 0);
+			kp := pcth;
+			if(b.kind == Kgrid && (ra := kidrowarea(b, k, nrow)) >= 0)
+				pcth = ra;
+			nrow++;
 			(kmn, kmx) := contribution(k);
+			pcth = kp;
 			if(kmn > mn)
 				mn = kmn;
 			if(kmx > mx)

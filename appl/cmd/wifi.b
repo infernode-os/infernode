@@ -472,7 +472,7 @@ wparun(wpa: Command, essid: string, pidc: chan of int)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
 	pidc <-= sys->pctl(0, nil);
-	detach(Wpalog);
+	detach(Wpalog, nil);
 	wpa->init(nil, "wpa" :: "-s" :: essid :: ifc :: nil);
 }
 
@@ -487,7 +487,7 @@ wparun(wpa: Command, essid: string, pidc: chan of int)
 # module, so a global FD kept this command's group, and the pipe in it,
 # alive as long as the supplicant ran.
 #
-detach(log: string)
+detach(log: string, keep: list of int)
 {
 	null := sys->open("/dev/null", Sys->ORDWR);
 	if(null != nil){
@@ -499,7 +499,7 @@ detach(log: string)
 	if(fd != nil)
 		sys->dup(fd.fd, 2);
 	null = fd = nil;
-	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: keep);
 }
 
 keyed(): int
@@ -557,10 +557,17 @@ dhcp(): string
 	return nil;
 }
 
-dhcprun(d: Command, ifcdir: string, nil: ref Sys->FD)
+# The IP interface's ctl stays open while the lease is kept: closing it
+# takes the interface away. It is held here by its number in this
+# process's own group, not as the caller's FD, which would keep the
+# caller's whole group -- its output among it -- for as long as this runs.
+dhcprun(d: Command, ifcdir: string, c: ref Sys->FD)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
-	detach(Dhcplog);
+	n := c.fd;
+	c = nil;
+	detach(Dhcplog, n :: nil);
+	ctl := sys->fildes(n);
 	d->init(nil, "dhcp" :: "-m" :: ifcdir :: nil);
 }
 

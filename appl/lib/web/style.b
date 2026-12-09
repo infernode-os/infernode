@@ -8303,7 +8303,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" =>
 		return masklonghand(st, nm, v, ctx);
 	"box-shadow" or "text-shadow" =>
-		if(id == "none") {
+		if(id == "none" && len nows(v) == 1) {
 			if(nm == "box-shadow")
 				st.shadows = nil;
 			else
@@ -9483,6 +9483,11 @@ families(v: array of ref Tok): list of string
 	return o;
 }
 
+negsize(l: Len): int
+{
+	return l.kind == Lpx && l.e == nil && (l.px < 0.0 || l.pct < 0.0);
+}
+
 shadows(v: array of ref Tok, ctx: ref Ctx): array of ref Shadow
 {
 	parts := splitcommas(v);
@@ -9492,24 +9497,32 @@ shadows(v: array of ref Tok, ctx: ref Ctx): array of ref Shadow
 		x := nows(hd parts);
 		s := ref Shadow(0.0, 0.0, 0.0, 0.0, Ccurrent, 0);
 		nl := 0;
+		ncol := 0;
 		for(k := 0; k < len x; k++) {
 			if(x[k].kind == Kident && lower(x[k].s) == "inset") {
+				if(s.inset)
+					return nil;
 				s.inset = 1;
 				continue;
 			}
+			if(x[k].kind == Kident && lower(x[k].s) == "none")
+				return nil;	# none alone, not in a list (box-shadow-invalid-001)
 			(ok, l) := length(x[k:k+1], ctx);
 			if(ok && l.kind == Lpx) {
 				case nl++ {
 				0 => s.x = l.px;
 				1 => s.y = l.px;
-				2 => s.blur = l.px;
+				2 =>
+					if(l.px < 0.0)
+						return nil;	# a blur is never negative
+					s.blur = l.px;
 				3 => s.spread = l.px;
 				* => return nil;
 				}
 				continue;
 			}
 			(okc, c) := color(x[k:k+1]);
-			if(!okc)
+			if(!okc || ncol++ > 0)
 				return nil;
 			s.color = c;
 		}
@@ -9776,13 +9789,13 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 				b.sizey = kw(Lauto);
 			} else {
 				(ok, l) := lenauto(x[0:1], ctx);
-				if(!ok)
-					return 0;
+				if(!ok || negsize(l) && x[0].kind != Kfunction || len x > 2)
+					return 0;	# a negative size is invalid (background-size-with-negative-value)
 				b.sizex = l;
 				b.sizey = kw(Lauto);
 				if(len x > 1) {
 					(ok, l) = lenauto(x[1:2], ctx);
-					if(!ok)
+					if(!ok || negsize(l) && x[1].kind != Kfunction)
 						return 0;
 					b.sizey = l;
 				}

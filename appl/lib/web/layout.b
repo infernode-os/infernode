@@ -18457,6 +18457,78 @@ paintbackground(dst: ref Image, b: ref Box, r: Rect)
 		maskedbackground(dst, b, r, ck);
 	else
 		plainbackground(dst, b, r);
+	paintinsetshadows(dst, b, r);
+}
+
+# Inset shadows, over the background and under the border (Backgrounds
+# 3 §7.1.1): the padding box, less itself moved by the offset and
+# shrunk by the spread, clipped to the padding box
+paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
+{
+	if(noeffects)
+		return;
+	st := b.st;
+	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+	if(!rectok(pr))
+		return;
+	(rtl, rtr, rbr, rbl) := radii(b);
+	(itl, itr, ibr, ibl) := (inner(rtl, b.bl, b.bt), inner(rtr, b.br, b.bt), inner(rbr, b.br, b.bb), inner(rbl, b.bl, b.bb));
+	for(i := len st.shadows - 1; i >= 0; i--) {
+		s := st.shadows[i];
+		if(!s.inset || !visible(s.color))
+			continue;
+		sp := int s.spread;
+		hr := Rect((pr.min.x + int s.x + sp, pr.min.y + int s.y + sp),
+			(pr.max.x + int s.x - sp, pr.max.y + int s.y - sp));
+		blur := int s.blur;
+		if(blur <= 0)
+			insetfill(dst, pr, hr, (itl, itr, ibr, ibl), sp, s.color);
+		else {
+			steps := 4;
+			c := s.color;
+			a := (c & 255) / (steps + 1);
+			for(k := steps; k >= 1; k--)
+				insetfill(dst, pr, hr.inset(blur*k/steps), (itl, itr, ibr, ibl), sp + blur*k/steps, (c & int 16rFFFFFF00) | a);
+			insetfill(dst, pr, hr.inset(-blur/2), (itl, itr, ibr, ibl), sp - blur/2, (c & int 16rFFFFFF00) | a);
+		}
+	}
+}
+
+# a corner's radius inside a border of those widths
+inner(rad, w1, w2: int): int
+{
+	w := w1;
+	if(w2 > w)
+		w = w2;
+	rad -= w;
+	if(rad < 0)
+		rad = 0;
+	return rad;
+}
+
+insetfill(dst: ref Image, pr, hr: Rect, rad: (int, int, int, int), sp, c: int)
+{
+	(mr, ok) := dst.clipr.clip(pr);
+	if(!ok || !rectok(mr))
+		return;
+	m := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
+	if(m == nil)
+		return;
+	(r0, r1, r2, r3) := rad;
+	m.fillpath(rrect(pr, r0, r1, r2, r3), 1, display.white, (0, 0));
+	if(rectok(hr))
+		m.fillpath(rrect(hr, shrinkrad(r0, sp), shrinkrad(r1, sp), shrinkrad(r2, sp), shrinkrad(r3, sp)), 1, display.black, (0, 0));
+	dst.draw(mr, colorimg(c), m, mr.min);
+}
+
+shrinkrad(rad, sp: int): int
+{
+	if(rad <= 0)
+		return 0;
+	rad -= sp;
+	if(rad < 0)
+		rad = 0;
+	return rad;
 }
 
 # background-clip: text or border-area (Backgrounds 4 §2.8): the
@@ -20939,6 +21011,8 @@ paintspan(dst: ref Image, f: ref Frag, o: Point, ln: ref Line)
 		maskedspan(dst, f, o, ln, r, ck);
 	else
 		spanbackground(dst, b, r);
+	if(len st.shadows > 0)
+		paintinsetshadows(dst, b, r);
 	side(dst, Rect(r.min, (r.max.x, r.min.y + b.bt)), b.bt, st.bct, st.bst, 0, 1);
 	side(dst, Rect((r.min.x, r.max.y - b.bb), r.max), b.bb, st.bcb, st.bsb, 0, 0);
 	if(leftedge(f))

@@ -2877,6 +2877,28 @@ wlinit(Ether *edev, Ctlr *ctlr)
 	char *p;
 	static uchar keepalive[12] = {1, 0, 11, 0, 0x30, 0x75, 0, 0, 0, 0, 0, 0};	/* version 1, length 11, every 30000ms */
 
+	/*
+	 * The radio's own address. The chip has none of its own: what
+	 * cur_etheraddr reports is the NVRAM file's macaddr, and the
+	 * file every Pi with a 43455 loads (3B+, 4, 5) says
+	 * b8:27:eb:74:f2:6c, so every such board joined Wi-Fi as the
+	 * same station. On one access point they knocked each other off
+	 * -- a Pi 5 associated, keyed, and lost the link, again and
+	 * again, while a Pi 4 was on the same network ("the link will
+	 * not hold"). Linux takes the board's address from the device
+	 * tree instead. Here it is the board's own MAC, which the
+	 * VideoCore gives every Pi, Ethernet or not, with the locally
+	 * administered bit set: one per board, and no other device's
+	 * assigned address. Set before UP, as the firmware requires.
+	 */
+	if(getmacaddr(ea) == 0){
+		ea[0] |= 0x02;
+		ea[0] &= ~0x01;
+		if(!waserror()){
+			wlsetvar(ctlr, "cur_etheraddr", ea, Eaddrlen);
+			poperror();
+		}
+	}
 	wlgetvar(ctlr, "cur_etheraddr", ea, Eaddrlen);
 	memmove(edev->ea, ea, Eaddrlen);
 	memmove(edev->nif.addr, ea, Eaddrlen);

@@ -15,6 +15,12 @@
 #   - nn/tetrisplay with the net it wrote clears rows, a game for a
 #     seed the same twice; the net refused for a board of another size;
 #     tetrislearn goes on from the net
+#   - nn/avg: the mean of two nets weight by weight, nets of two shapes
+#     and a file that is none refused; nothing left beside a net written
+#   - a grid in one emulator: tetrislearn -g 0 makes its net, two nodes
+#     (-j) begin from it, write theirs to nodes/, take up the mean that
+#     a loop of nn/avg makes, and learn; a grid whose net is of another
+#     shape refused, -j without -n refused
 #
 # Run from project root: ./tests/host/nn_test.sh
 #
@@ -23,7 +29,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$(dirname "$0")/common.sh"
 
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
-for f in nn/fit.dis nn/apply.dis nn/tetrislearn.dis nn/tetrisplay.dis lib/nn.dis lib/tetrissim.dis tests/nn_test.dis tests/tetrissim_test.dis; do
+for f in nn/fit.dis nn/apply.dis nn/avg.dis nn/tetrislearn.dis nn/tetrisplay.dis lib/nn.dis lib/tetrissim.dis tests/nn_test.dis tests/tetrissim_test.dis; do
 	[ -f "$ROOT/dis/$f" ] || { echo "SKIP: dis/$f not built"; exit 77; }
 done
 
@@ -109,6 +115,59 @@ check "a net for another board refused by play" "$(echo "$out" | grep -c '^SIZE-
 check "and by learn" "$(echo "$out" | grep -c '^LSIZE-.')" 1
 check "learning goes on from the net" "$(echo "$out" | grep -c '^MORE-$')" 1
 check "and from what it knew" "$(awk '$1 == 20 { print ($2 >= 3) }' "$W/learn2")" 1
+
+# averaging, on nets small enough to say what the mean is
+printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$W/a.nn"
+printf 'nn 1\ninputs 1\ndense 1 linear\nw\n4\nb\n2\n' > "$W/b.nn"
+printf 'nn 1\ninputs 2\ndense 1 linear\nw\n4 4\nb\n2\n' > "$W/c.nn"
+cat > "$W/avg.sh" <<RUN
+load std
+nn/avg $E/m.nn $E/a.nn $E/b.nn; echo AVG-\$status
+echo 1 | nn/apply $E/m.nn
+nn/avg $E/m2.nn $E/a.nn $E/c.nn >[2] /dev/null; echo SHAPE-\$status
+nn/avg $E/m3.nn $E/a.nn $E/junk.nn >[2] /dev/null; echo JUNKAVG-\$status
+nn/avg $E/a.nn $E/a.nn $E/b.nn; echo SELF-\$status
+echo 1 | nn/apply $E/a.nn
+RUN
+out=$(emu -c1 -r"$ROOT" sh $E/avg.sh)
+check "avg exits clean" "$(echo "$out" | grep -c '^AVG-$')" 1
+check "the mean of 2x and 4x+2, at 1" "$(echo "$out" | sed -n 2p)" 4
+check "nets of two shapes refused" "$(echo "$out" | grep -c '^SHAPE-.')" 1
+check "a file that is no net refused by avg" "$(echo "$out" | grep -c '^JUNKAVG-.')" 1
+check "a net averaged into itself" "$(echo "$out" | tail -1)" 4
+check "nothing left beside a net written" "$(ls "$W" | grep -c '\.new$')" 0
+
+# a grid in one emulator: two nodes and a loop of averages
+mkdir -p "$W/grid"
+printf 'nn 1\ninputs %d\ndense 1 linear\nw\n' 96 > "$W/other.nn"
+awk 'BEGIN { for(i = 0; i < 96; i++) printf "0 "; print ""; print "b"; print "0" }' >> "$W/other.nn"
+mkdir -p "$W/badgrid"; cp "$W/other.nn" "$W/badgrid/net.nn"
+cat > "$W/grid.sh" <<RUN
+load std
+nn/tetrislearn -W 6 -H 10 -g 0 $E/grid/net.nn; echo NEW-\$status
+cp $E/grid/net.nn $E/net0.nn
+nn/tetrislearn -W 6 -H 10 -s 2 -j $E/grid -n one -g 150 $E/one.nn > $E/one.log &
+nn/tetrislearn -W 6 -H 10 -s 3 -j $E/grid -n two -g 150 $E/two.nn > $E/two.log &
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 {
+	sleep 2
+	nn/avg $E/grid/net.nn $E/grid/nodes/*.nn >[2] /dev/null
+}
+nn/tetrislearn -W 6 -H 10 -j $E/badgrid -n x -g 1 $E/x.nn >[2] /dev/null; echo BADGRID-\$status
+nn/tetrislearn -W 6 -H 10 -j $E/grid -g 1 $E/x.nn >[2] /dev/null; echo NONAME-\$status
+nn/tetrislearn -W 6 -H 10 -j $E/grid -n a/b -g 1 $E/x.nn >[2] /dev/null; echo SLASH-\$status
+RUN
+out=$(emu -c1 -r"$ROOT" sh $E/grid.sh)
+check "-g 0 makes a net" "$(echo "$out" | grep -c '^NEW-$')" 1
+check "each node writes its net to the grid" "$(ls "$W/grid/nodes" | tr '\n' ' ')" "one.nn two.nn "
+if cmp -s "$W/net0.nn" "$W/grid/net.nn"; then bad "the grid's net never averaged"; else ok "the grid's net is the nodes' mean"; fi
+for n in one two; do
+	last=$(awk '$1+0 > 0 { r = $2 } END { print r }' "$W/$n.log")
+	echo "     node $n: $last rows a game at the end"
+	check "node $n learned in the grid" "$(awk -v l="$last" 'BEGIN { print (l >= 3) }')" 1
+done
+check "a grid's net of another shape refused" "$(echo "$out" | grep -c '^BADGRID-.')" 1
+check "-j without -n refused" "$(echo "$out" | grep -c '^NONAME-.')" 1
+check "a name with a slash refused" "$(echo "$out" | grep -c '^SLASH-.')" 1
 
 if [ $fails -eq 0 ]; then
 	echo "PASS"

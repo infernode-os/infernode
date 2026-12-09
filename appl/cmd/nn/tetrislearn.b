@@ -62,7 +62,7 @@ H := Tetrissim->H;
 
 usage()
 {
-	sys->fprint(stderr, "usage: nn/tetrislearn [-g games] [-s seed] [-f filters] [-W width] [-H height] net\n");
+	sys->fprint(stderr, "usage: nn/tetrislearn [-g games] [-s seed] [-f filters] [-W width] [-H height] [-j grid -n name] net\n");
 	raise "fail:usage";
 }
 
@@ -121,9 +121,10 @@ init(nil: ref Draw->Context, argv: list of string)
 	nn->init();
 	sim->init();
 
-	games := 0;
+	games := -1;
 	seed := 1;
 	filters := 8;
+	grid, name: string;
 	arg->init(argv);
 	while((o := arg->opt()) != 0)
 		case o {
@@ -132,10 +133,14 @@ init(nil: ref Draw->Context, argv: list of string)
 		'f' =>	filters = int arg->earg();
 		'W' =>	W = int arg->earg();
 		'H' =>	H = int arg->earg();
+		'j' =>	grid = arg->earg();
+		'n' =>	name = arg->earg();
 		* =>	usage();
 		}
 	argv = arg->argv();
 	if(len argv != 1 || filters < 1 || W < 4 || W > 30 || H < 4)
+		usage();
+	if((grid == nil) != (name == nil) || name != nil && !goodname(name))
 		usage();
 	file := hd argv;
 
@@ -165,6 +170,26 @@ init(nil: ref Draw->Context, argv: list of string)
 		net.dense(1, Nn->Linear);
 	}
 	rstate ^= big seed << 24;
+	if(grid != nil){
+		# a grid's nodes begin from its net, so that their weights
+		# can be averaged; it waits for one to be there
+		sys->create(grid + "/nodes", Sys->OREAD, Sys->DMDIR|8r775);
+		while(adopt(net, grid) == nil){
+			if(lasterr != nil){
+				sys->fprint(stderr, "tetrislearn: %s\n", lasterr);
+				raise "fail:grid";
+			}
+			sys->sleep(1000);
+		}
+	}
+	if(games == 0){
+		e := net.write(file);
+		if(e != nil){
+			sys->fprint(stderr, "tetrislearn: %s\n", e);
+			raise "fail:write";
+		}
+		return;
+	}
 
 	mem = array[Memsize] of ref Sample;
 	bx := array[Batch*nin] of real;
@@ -182,7 +207,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	t0 := sys->millisec();
 	tlast := t0;
 	sys->print("# games rows/game pieces/game most-rows loss seconds\n");
-	for(game := 1; games == 0 || game <= games; game++){
+	for(game := 1; games < 0 || game <= games; game++){
 		g := Game.new(W, H, seed*1000003 + game);
 		nt := 0;
 		for(;;){
@@ -266,6 +291,61 @@ init(nil: ref Draw->Context, argv: list of string)
 				sys->fprint(stderr, "tetrislearn: %s\n", e);
 				raise "fail:write";
 			}
+			if(grid != nil){
+				# what this node has learned, for the grid's mean;
+				# then the mean, when there is a new one
+				e = net.write(grid + "/nodes/" + name + ".nn");
+				if(e != nil)
+					sys->fprint(stderr, "tetrislearn: %s\n", e);
+				adopt(net, grid);
+				if(lasterr != nil)
+					sys->fprint(stderr, "tetrislearn: %s\n", lasterr);
+			}
 		}
 	}
+}
+
+# the grid's net as last adopted
+seen: Sys->Dir;
+lasterr: string;
+
+# take the grid's net if it is new since the last: nil if there is
+# none, or none new; lasterr set if it is not a net for this one
+adopt(net: ref Net, grid: string): ref Net
+{
+	lasterr = nil;
+	f := grid + "/net.nn";
+	(ok, d) := sys->stat(f);
+	if(ok < 0)
+		return nil;
+	if(d.qid.path == seen.qid.path && d.qid.vers == seen.qid.vers && d.mtime == seen.mtime && d.length == seen.length)
+		return nil;
+	(g, e) := Net.read(f);
+	if(g == nil){
+		# being replaced as it was read: the next time
+		if(sys->stat(f).t0 < 0)
+			return nil;
+		lasterr = e;
+		return nil;
+	}
+	{
+		net.blend(g, 1.0);
+	} exception {
+	"nn:*" =>
+		lasterr = f + ": not a net of this shape";
+		return nil;
+	}
+	seen = d;
+	return g;
+}
+
+# a node's name is a file's
+goodname(s: string): int
+{
+	if(s == "" || s == "." || s == ".." || len s > 64)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/' || s[i] <= ' ')
+			return 0;
+	return 1;
 }

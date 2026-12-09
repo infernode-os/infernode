@@ -18,6 +18,11 @@ nn/tetrislearn, nn/tetrisplay \- a neural network that learns Tetris by playing 
 ] [
 .B -H
 .I height
+) [
+.B -j
+.I grid
+.B -n
+.I name
 ]
 .I net
 .PP
@@ -94,6 +99,9 @@ The options are:
 .TP
 .BI -g " games"
 Stop after this many games; otherwise it goes on until killed.
+With
+.B "-g 0"
+it writes the network, a new one or the grid's, and stops.
 .TP
 .BI -s " seed"
 For a new network's weights, the pieces dealt and the boards drawn
@@ -103,6 +111,30 @@ and with or without the JIT.
 .TP
 .BI -f " filters"
 For a new network.
+.TP
+.BI "-j " grid " -n " name
+Learn as a node of a grid,
+.I grid
+being a directory, usually another machine's mounted.
+The node begins from the network
+.IB grid /net.nn\c
+, waiting for there to be one, and not from
+.IR net .
+Each time it writes
+.I net
+it writes the same to
+.IB grid /nodes/ name .nn\c
+, and if
+.IB grid /net.nn
+has changed since it last looked it takes its weights in place of
+its own.
+Something else makes
+.B net.nn
+of the nodes' networks, usually
+.IR nn (1)'s
+.IR avg .
+Only weights pass through the grid: each node keeps its own games
+and its own memory of them.
 .TP
 .BI "-W " width " -H " height
 The board, 10 by 22 as
@@ -149,6 +181,24 @@ How well it plays, as a mean over twenty games:
 .EX
 ; nn/tetrisplay -q -n 20 $home/lib/tetris.nn |
 	awk '{ s += $1 } END { print s/NR }'
+.EE
+.PP
+A grid of machines learning together.
+On the machine that keeps the grid, a new network and the mean of the
+nodes' every ten seconds, the directory exported:
+.IP
+.EX
+; mkdir -p /usr/me/grid/nodes
+; nn/tetrislearn -g 0 /usr/me/grid/net.nn
+; listen 'tcp!*!5700' {export /usr/me/grid}
+; while {} { sleep 10; nn/avg /usr/me/grid/net.nn /usr/me/grid/nodes/*.nn }
+.EE
+.PP
+and on each other machine, a seed of its own:
+.IP
+.EX
+; mount 'tcp!gridhost!5700' /n/grid
+; nn/tetrislearn -j /n/grid -n pi4 -s 4 $home/lib/tetris.nn
 .EE
 .PP
 A small board is learned in seconds:

@@ -260,6 +260,7 @@ getkey getkey
 cddb cddb
 fit nn
 apply nn
+avg nn
 nn nn
 tetrislearn nn-tetris
 tetrisplay nn-tetris

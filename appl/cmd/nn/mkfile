@@ -2,6 +2,7 @@
 
 TARG=\
 	apply.dis\
+	avg.dis\
 	fit.dis\
 	tetrislearn.dis\
 	tetrisplay.dis\

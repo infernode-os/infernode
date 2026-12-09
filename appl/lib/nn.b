@@ -567,7 +567,40 @@ adam(w, g, m, v: array of real, step: real)
 #	w
 #	...
 #
+# written beside it and renamed: a reader, here or on another machine
+# through a mount, has the old net or the new, never part of one
 Net.write(n: self ref Net, file: string): string
+{
+	tmp := file + ".new";
+	e := writenet(n, tmp);
+	if(e != nil){
+		sys->remove(tmp);
+		return e;
+	}
+	(nil, base) := basename(file);
+	d := sys->nulldir;
+	d.name = base;
+	if(sys->wstat(tmp, d) < 0){
+		# a server that will not rename over a file
+		sys->remove(file);
+		if(sys->wstat(tmp, d) < 0){
+			e = sys->sprint("%s: %r", file);
+			sys->remove(tmp);
+			return e;
+		}
+	}
+	return nil;
+}
+
+basename(file: string): (string, string)
+{
+	for(i := len file - 1; i >= 0; i--)
+		if(file[i] == '/')
+			return (file[0:i+1], file[i+1:]);
+	return ("", file);
+}
+
+writenet(n: ref Net, file: string): string
 {
 	f := bufio->create(file, Sys->OWRITE, 8r664);
 	if(f == nil)

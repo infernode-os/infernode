@@ -655,6 +655,7 @@ dis/scenedemo.dis
 dis/scenefs.dis
 dis/scenereplay.dis
 dis/nn/apply.dis
+dis/nn/avg.dis
 dis/nn/fit.dis
 dis/nn/tetrislearn.dis
 dis/nn/tetrisplay.dis

@@ -109,6 +109,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Speech out and in | speech(4) |
 | A radio's samples; as sound | sdrfs(4); sdr(1) (`sdr/fm`, `sdr/am`) |
 | A function fitted to examples, and applied | nn(1) (`nn/fit`, `nn/apply`); the network a file, nn(6) |
+| Networks trained apart made one (federated averaging) | nn(1) (`nn/avg`) |
 | A task learned by doing it (an example: a game) | nn-tetris(1) (`nn/tetrislearn`, `nn/tetrisplay`) over nn(2) |
 
 

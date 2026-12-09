@@ -1,6 +1,6 @@
 .TH NN 1
 .SH NAME
-nn/fit, nn/apply \- fit a neural network to examples; apply one
+nn/fit, nn/apply, nn/avg \- fit a neural network to examples; apply one; average several
 .SH SYNOPSIS
 .B nn/fit
 [
@@ -35,6 +35,10 @@ nn/fit, nn/apply \- fit a neural network to examples; apply one
 [
 .I file ...
 ]
+.PP
+.B nn/avg
+.I out
+.I net ...
 .SH DESCRIPTION
 .I Fit
 trains the network in the file
@@ -103,6 +107,23 @@ line for a line.
 A line may have the wanted outputs after the inputs, as
 .IR fit 's
 have; they are ignored, so one file serves both.
+.PP
+.I Avg
+writes to
+.I out
+the mean of the networks named, weight by weight: they must be of one
+shape, and should have begun from the same weights.
+It is federated averaging: networks trained apart, each on its own
+machine and its own data, are made one, and nothing but the weights
+leaves a machine.
+.I Out
+may be one of the networks.
+.PP
+Every network these commands write, and that
+.IR nn (2)
+writes, is written beside its file and renamed over it, so a reader,
+on this machine or another through a mount, has the old network or
+the new and never part of one.
 .SH EXAMPLES
 Exclusive or, learned and asked for:
 .IP
@@ -125,10 +146,26 @@ through a mount of it:
 ; mount -k key 'tcp!jetson!styx' /n/jetson
 ; nn/apply /n/jetson/usr/me/load.nn today
 .EE
+.PP
+A grid: each node trains the network in its own way on its own
+data, writing what it has to
+.BI /n/grid/nodes/ node .nn
+and taking up
+.B /n/grid/net.nn
+when it changes, and one machine makes the mean every ten seconds:
+.IP
+.EX
+; while {} { sleep 10; nn/avg /n/grid/net.nn /n/grid/nodes/*.nn }
+.EE
+.PP
+.IR nn-tetris (1)
+has a learner that takes part in one.
 .SH SOURCE
 .B /appl/cmd/nn/fit.b
 .br
 .B /appl/cmd/nn/apply.b
+.br
+.B /appl/cmd/nn/avg.b
 .SH SEE ALSO
 .IR nn-tetris (1),
 .IR nn (2),
@@ -136,6 +173,13 @@ through a mount of it:
 .SH BUGS
 .I Fit
 holds all its examples in memory.
+.br
+.I Avg
+weighs every network alike, however much each has learned, and does
+not know a node that has gone from one that is still learning: a
+network left in
+.B nodes
+is averaged in until it is removed.
 .br
 Inputs are used as given: scale them to a few units either way first,
 as with

@@ -74,7 +74,7 @@ Style: module
 	Ovisible, Ohidden, Oclip, Oscroll, Oauto: con iota;	# overflow
 	# contain
 	CTpaint, CTlayout, CTsize, CTstyle, CTinlinesize: con 1 << iota;
-	WBbox, WBvert, WBclamp: con 1 << iota;
+	WBbox, WBvert, WBclamp, WBclampht: con 1 << iota;
 	CBpadding, CBcontent, CBborder: con iota;	# St.clipbox
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
@@ -314,7 +314,7 @@ Style: module
 		langover:	string;	# font-language-override: an OpenType language system tag, four characters ("TRK "); nil for normal
 		uamargin:	int;	# 1: margin-top, 2: margin-bottom is the UA style sheet's (quirks mode drops them at a body's or cell's edge)
 		clamp:	int;	# line-clamp, -webkit-line-clamp: the lines kept, 0 none
-		wbox:	int;	# WBbox display: -webkit-box, WBvert -webkit-box-orient: vertical, WBclamp clamp is line-clamp's
+		wbox:	int;	# WBbox display: -webkit-box, WBvert -webkit-box-orient: vertical, WBclamp clamp is line-clamp's, WBclampht its count is with auto (a height clamps too)
 		ellipsistext:	string;	# text-overflow: <string>, the ellipsis's text in its place
 		clipmargin:	int;	# overflow-clip-margin: how far past its box overflow: clip clips, px
 		clipbox:	int;	# overflow-clip-margin: the box that is from, CBpadding, CBcontent or CBborder

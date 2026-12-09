@@ -3554,7 +3554,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	if(haslines(b)) {
 		inlinestart = tf;
 		(sacb, sach) := (autoclampbox, autoclamph);
-		if(b.st.clamp < 0)
+		if(b.st.clamp < 0 || b.st.clamp > 0 && b.st.wbox & Style->WBclampht)
 			(autoclampbox, autoclamph) = (b, autoclampavail(b, sh, cbh));
 		contenth = layinline(l, b, cw, ch, fc, ox, oy);
 		(autoclampbox, autoclamph) = (sacb, sach);
@@ -3571,6 +3571,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				empty = 1;
 		}
 	} else {
+		(sanb, sana) := (autonest, autonestavail);
+		if(clampof(b) < 0)
+			(autonest, autonestavail) = (b, autoclampavail(b, sh, cbh));
 		pending := Margin(0, 0, 0.0, 0.0);
 		pendingclear := 0;	# the pending margins are an empty cleared box's: they end in this box (§8.3.1)
 		cury := 0;
@@ -3840,6 +3843,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		}
 		contenth = cury;
 		ef = cfrac;
+		(autonest, autonestavail) = (sanb, sana);
 	}
 	if(bfc && clampof(b) == 0) {
 		# a formatting context's height takes in its floats, but
@@ -3856,8 +3860,35 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		# line-clamp: auto, as many lines as fit
 		ncl = 0;
 		clampblocks = 1;
-		if((avail := autoclampavail(b, sh, cbh)) >= 0)
+		if((avail := autoclampavail(b, sh, cbh)) >= 0) {
 			ncl = clampfit(b, b.bt + b.pt + avail, 0, 0);
+			if(ncl == 0 && contenth > avail) {
+				# not a line fits: the clamp point is after the last
+				# block that ends within it, lines or none
+				# (line-clamp-auto-069)
+				last := 0;
+				for(j := 0; j < len b.kids; j++) {
+					c := b.kids[j];
+					if(isabs(c) || isfloat(c))
+						continue;
+					if(c.y + c.h - b.bt - b.pt > avail) {
+						for(k := j; k < len b.kids; k++)
+							if(!isabs(b.kids[k]) && !isfloat(b.kids[k]))
+								clamphide(b.kids[k]);
+						contenth = last;
+						break;
+					}
+					last = c.y + c.h + c.mb - b.bt - b.pt;
+				}
+			}
+		}
+	}
+	if(ncl > 0 && b.st.wbox & Style->WBclampht && len b.lines == 0
+	&& (avail := autoclampavail(b, sh, cbh)) >= 0) {
+		# line-clamp's count, and its height too (line-clamp-041)
+		m := clampfit(b, b.bt + b.pt + avail, 0, 0);
+		if(m > 0 && m < ncl)
+			ncl = m;
 	}
 	if(ncl > 0 && len b.lines == 0 && clampcount(b) > ncl) {
 		# line-clamp over the lines of the blocks within it, in order
@@ -13985,7 +14016,12 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 		# same text (text-wrap-balance-line-clamp-002, -003); where
 		# none is narrower they are as they fall (text-wrap-balance-005)
 		balancecount = nil;
-		if(clampof(b) > 0) {
+		# clamped by height: the lines it keeps balanced as though
+		# counted, then clamped by height again, which a line made
+		# taller may not pass (line-clamp-balance-004)
+		if(clampof(b) < 0 && len b.lines >= 2 && len b.lines <= Maxbalance)
+			clampforce = len b.lines;
+		if(clampof(b) > 0 || clampforce > 0) {
 			sig := keptsig(b);
 			lo := 0;
 			hi := cw;
@@ -14011,6 +14047,7 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 				cuts[g] = lo;
 			balancecuts = cuts;
 			balancegroup = 0;
+			clampforce = 0;
 			(fc.left, fc.right) = (fleft, fright);
 			l.pending = pending;
 			inlinestart = s0;
@@ -14020,6 +14057,41 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 			balancecuts = nil;
 		}
 		balancing = 0;
+		return h0;
+	}
+	if((k := nestkept(b, oy)) > 0 && k < len b.lines) {
+		# in a line-clamp: auto container's blocks, of which the clamp
+		# keeps k lines: those balanced as they fall, the rest clamped
+		# away (line-clamp-balance-006)
+		sig := keptsigk(b, k);
+		lo := 0;
+		hi := cw;
+		cuts := array[Maxgroups] of {* => 0};
+		while(hi - lo > 1) {
+			mid := (lo + hi)/2;
+			for(g := 0; g < len cuts; g++)
+				cuts[g] = mid;
+			balancecuts = cuts;
+			balancegroup = 0;
+			(fc.left, fc.right) = (fleft, fright);
+			l.pending = pending;
+			inlinestart = s0;
+			layinline1(l, b, cw, ch, fc, ox, oy);
+			if(len b.lines >= k && keptsigk(b, k) == sig)
+				lo = mid;
+			else
+				hi = mid;
+		}
+		for(g := 0; g < len cuts; g++)
+			cuts[g] = lo;
+		balancecuts = cuts;
+		balancegroup = 0;
+		(fc.left, fc.right) = (fleft, fright);
+		l.pending = pending;
+		inlinestart = s0;
+		h0 = layinline1(l, b, cw, ch, fc, ox, oy);
+		balancing = 0;
+		balancecuts = nil;
 		return h0;
 	}
 	want := balancecount;
@@ -14061,6 +14133,41 @@ layinline(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 	return h;
 }
 
+# the line-clamp: auto container whose blocks are being laid out, and
+# the content height it keeps
+autonest: ref Box;
+autonestavail := -1;
+
+# how many of b's lines a line-clamp: auto container b is in keeps, b at
+# oy from its top; 0 where none clamps them
+nestkept(b: ref Box, oy: int): int
+{
+	if(autonest == nil || autonestavail < 0 || isbfc(b))
+		return 0;	# (a formatting context of its own is clamped whole, line-clamp-balance-010)
+	for(p := b.parent; p != autonest; p = p.parent) {
+		if(p == nil || p.kind != Kinline && isbfc(p))
+			return 0;
+	}
+	lim := autonest.bt + autonest.pt + autonestavail - oy - b.bt - b.pt;
+	n := 0;
+	while(n < len b.lines && b.lines[n].y + b.lines[n].h <= lim)
+		n++;
+	return n;
+}
+
+# keptsig of b's first k lines
+keptsigk(b: ref Box, k: int): int
+{
+	if(k > len b.lines)
+		return -1;
+	a := b.lines;
+	b.lines = a[0:k];
+	n := keptsig(b);
+	b.lines = a;
+	return n;
+}
+
+clampforce := 0;	# the lines line-clamp: auto keeps while they are balanced
 clampbal := 0;	# balancing a clamped block's lines: the ellipsis too goes within the cut
 
 # how much text b's lines hold, ellipses aside: whether two layouts of
@@ -14383,7 +14490,9 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			gt := gluetail(il);	# a no-break space that ends the line hangs
 			if(avoidon && ln.content)
 				segavoid = brkdepth(ln, it);
+			segx0 = ln.x - gt;
 			brk := it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it);
+			segx0 = -1.0;
 			segavoid = -1;
 			if(brk) {
 				mv := takeopens(ln);
@@ -14578,8 +14687,16 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	inlineend = f.frac;
 	if(len a > 0) {
 		n := clampof(b);
-		if(n < 0)
+		if(n < 0 && clampforce > 0)
+			n = clampforce;
+		else if(n < 0)
 			n = autoclamp(b, a);
+		else if(n > 0 && b.st.wbox & Style->WBclampht) {
+			# line-clamp's count, and its height too (line-clamp-041)
+			m := autoclamp(b, a);
+			if(m > 0 && m < n)
+				n = m;
+		}
 		if(n == 0 && len a > 0 && b == autoclampbox) {
 			b.lines = nil;	# not a line fits (line-clamp-auto-011)
 			return 0;
@@ -14606,6 +14723,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			ellipsize(b, a[n-1], a[n-1].right, 1 + softstart);
 			if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
 				ellipsize(b, a[n-1], a[n-1].right, 0);	# the block ellipsis is content text-overflow may cut (line-clamp-with-text-overflow-first-character-001)
+			bareellipsis(b, a[n-1]);
 			b.lines = a[0:n];
 			clampcut = 1;
 			clampfloats(b, a[n-1].y + a[n-1].h);
@@ -14616,6 +14734,86 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 }
 
 clampcut := 0;	# line-clamp has just cut a block's lines
+
+allspaces(t: string): int
+{
+	for(i := 0; i < len t; i++)
+		if(t[i] != ' ' && t[i] != '\t' && !hangsp(t[i]))
+			return 0;
+	return 1;
+}
+
+# a clamped line the block ellipsis has cut: the inline boxes whose
+# content went go with it, and when what stays sits on the baseline the
+# line is as tall as that and the block's strut (block-ellipsis-018,
+# line-clamp-auto-041); it never grows
+bareellipsis(b: ref Box, ln: ref Line)
+{
+	ef: ref Frag;
+	for(i := 0; i < len ln.frags; i++)
+		if(ln.frags[i].kind == Ftext && ln.frags[i].first == 2)
+			ef = ln.frags[i];
+	if(ef == nil)
+		return;
+	fc := face(b.st);
+	lh := lineheight(b.st, fc);
+	asc := fc.ascent + (lh - (fc.ascent + fc.descent)) / 2.0;
+	desc := lh - asc;
+	kept: list of ref Frag;
+	for(i = 0; i < len ln.frags; i++) {
+		f := ln.frags[i];
+		if(f.kind == Ftext && f.first != 2 && allspaces(f.text))
+			continue;	# blanks left beside it
+		case f.kind {
+		Fatomic =>
+			return;
+		Ftext or Fspan =>
+			if(f.first != 2) {
+				if(!onbaseline(f.box, b) || f.face == nil && f.kind == Ftext)
+					return;
+				st := f.box.st;
+				ff := f.face;
+				if(f.kind == Fspan)
+					ff = face(st);
+				if(f.kind == Ftext && f.box.kind == Ktext && f.box.parent != nil)
+					st = f.box.parent.st;
+				l := lineheight(st, ff);
+				a := ff.ascent + (l - (ff.ascent + ff.descent)) / 2.0;
+				if(a > asc)
+					asc = a;
+				if(l - a > desc)
+					desc = l - a;
+			}
+		}
+		kept = f :: kept;
+	}
+	h := ir(asc + desc);
+	if(h >= ln.h - 1)
+		return;	# (not for a rounding: only where something tall went)
+	nb := ln.y + ir(asc);
+	d := nb - ln.base;
+	a := array[len kept] of ref Frag;
+	for(i = len a - 1; i >= 0; i--) {
+		a[i] = hd kept;
+		kept = tl kept;
+		a[i].y += d;
+		if(a[i].kind == Ftext)
+			a[i].base += d;
+	}
+	ln.base = nb;
+	ln.h = h;
+	ln.frags = a;
+}
+
+# whether b and the inline boxes it is in, up to the block c, are on
+# the baseline
+onbaseline(b, c: ref Box): int
+{
+	for(; b != nil && b != c; b = b.parent)
+		if(b.kind != Ktext && b.st.valign != Style->VAbaseline)
+			return 0;
+	return 1;
+}
 
 # b is in the formatting context of a container that line-clamp cuts
 # by count, below it: its lines are not balanced, as the container's
@@ -14698,7 +14896,7 @@ clampof(b: ref Box): int
 # where it may not wrap (Overflow 4 §4.2, block-ellipsis-001, -013,
 # -043; -044 and -045, tentative, would cut characters there too).
 # kept is the line's fragments last first; x0 the line's start
-wrapback(kept: list of ref Frag, x0, softstart: int): (list of ref Frag, int, ref Frag)
+wrapback(kept: list of ref Frag, x0, atsp: int): (list of ref Frag, int, ref Frag)
 {
 	# the fragments as they are on the line
 	a := array[len kept] of ref Frag;
@@ -14719,23 +14917,47 @@ wrapback(kept: list of ref Frag, x0, softstart: int): (list of ref Frag, int, re
 		}
 		t := f.text;
 		for(k := len t - 1; k >= 0; k--)
-			if(t[k] == ' ' || t[k] == '\t') {
+			if(t[k] == ' ' || t[k] == '\t' || hangsp(t[k])) {
 				# the spaces before the opportunity go with it
-				while(k > 0 && (t[k-1] == ' ' || t[k-1] == '\t'))
+				while(k > 0 && (t[k-1] == ' ' || t[k-1] == '\t' || hangsp(t[k-1])))
 					k--;
 				(cut, at) = (i, k);
 				break;
 			}
 	}
-	if(cut < 0 && !nowrap && softstart)
-		(cut, at) = (0, 0);	# the line's start, after the previous line wrapped: the whole line goes (block-ellipsis-016, -025)
+	if(cut >= 0 && at == 0) {
+		# the spaces in the fragments before it go with it too
+		# (preserved spaces, a fragment each: block-ellipsis-032)
+		for(j := cut - 1; j >= 0; j--) {
+			f := a[j];
+			if(f.kind == Fspan)
+				continue;
+			if(f.kind != Ftext || f.text == "" || !allspaces(f.text))
+				break;
+			cut = j;
+		}
+	}
+	if(cut < 0 && !nowrap && atsp)
+		cut = len a;	# it was cut at a space: all of it stays (block-ellipsis-030)
 	else if(cut < 0 && !nowrap)
-		cut = len a;	# no opportunity: the characters cut already
+		(cut, at) = (0, 0);	# no opportunity: the whole line goes, whether the previous line wrapped or broke (block-ellipsis-016, -019, -021, -025)
 	nk: list of ref Frag;
 	end := x0;
 	last: ref Frag;
+	cutx := 1 << 30;	# where the line now ends: the inline boxes past it go, those across it end there (block-ellipsis-033)
+	if(cut >= 0 && cut < len a) {
+		cutx = a[cut].x;
+		if(at > 0)
+			cutx += ir(a[cut].face.width(a[cut].text[0:at]));
+	}
 	for(i = 0; i < len a; i++) {
 		f := a[i];
+		if(f.kind == Fspan && cutx < (1 << 30) && i > cut) {
+			if(f.x >= cutx && f.w > 0)
+				continue;
+			if(f.x + f.w > cutx)
+				f.w = cutx - f.x;
+		}
 		if(f.kind == Ftext && f.text != "") {
 			if(i > cut)
 				continue;
@@ -14890,7 +15112,13 @@ clampkids(b: ref Box, n: int): (int, int, int)
 				continue;
 			}
 			ln := c.lines[n-1];
-			ellipsize(c, ln, ln.right, 1);
+			# (the clamp point at the block's end, an empty block
+			# after it: no ellipsis, line-clamp-auto-032, -039; a
+			# block that does not fit: one, line-clamp-balance-010)
+			if(n < len c.lines || !emptynext(b, i)) {
+				ellipsize(c, ln, ln.right, 1);
+				bareellipsis(c, ln);
+			}
 			c.lines = c.lines[0:n];
 			y = ln.y + ln.h;
 		} else
@@ -14919,6 +15147,21 @@ clampkids(b: ref Box, n: int): (int, int, int)
 		}
 	}
 	return (n, -1, 0);
+}
+
+# the next in flow after b's ith child is an empty block
+emptynext(b: ref Box, i: int): int
+{
+	for(j := i+1; j < len b.kids; j++) {
+		k := b.kids[j];
+		if(isabs(k) || k.st.float != Style->Fnone)
+			continue;
+		# (one that is tall, or whose margins pass those before it,
+		# does not fit: line-clamp-auto-048, -031)
+		return !k.inl && !clampunit(k) && len k.lines == 0 && clampcount(k) == 0 && k.h == 0 &&
+			mcollapse(k.mt, k.mb) <= b.kids[i].mb;
+	}
+	return 0;
 }
 
 # two adjoining margins collapsed (CSS 2.2 §8.3.1)
@@ -15071,13 +15314,25 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		e = blanked(b.st.bellipsis);	# block-ellipsis
 	e = visualstr(e, 0);
 	ew := ir(fc.width(e));
-	lim := right - ew;
-	limr := real right - fc.width(e);	# (unrounded, and what passes it by less than half a pixel kept, as the box's width was rounded: "very long" and an ellipsis fill 10ch, line-clamp-text-overflow-001)
+	hw := 0.0;	# a closing mark ending it hangs past the end with hanging-punctuation: last (block-ellipsis-035)
+	if(force && b.st.hangpunct & 2 && len e > 0 && hangclose(e[len e - 1]))
+		hw = fc.width(e[len e - 1:]);
+	lim := right - ir(fc.width(e) - hw);
+	limr := real right - fc.width(e) + hw;	# (unrounded, and what passes it by less than half a pixel kept, as the box's width was rounded: "very long" and an ellipsis fill 10ch, line-clamp-text-overflow-001)
 	kept: list of ref Frag;
 	end = b.bl + b.pl;
+	lx0 := end;	# where the line starts: past a float beside it (block-ellipsis-041)
+	for(i = 0; i < len ln.frags; i++)
+		if(i == 0 || ln.frags[i].x < lx0)
+			lx0 = ln.frags[i].x;
+	if(lx0 > end)
+		end = lx0;
+	else
+		lx0 = end;
 	first := !force;	# the line's first character or atomic is clipped, never elided (UI 4 §5.2); a block ellipsis displaces it (line-clamp-with-text-overflow-first-character-001)
 	lastf: ref Frag;	# the text the ellipsis follows
 	cutany := 0;	# made room for it
+	cutsp := 0;	# the first character cut a space: what is kept ends where it could wrap
 	for(i = 0; i < len ln.frags; i++) {
 		f := ln.frags[i];
 		case f.kind {
@@ -15094,6 +15349,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 					k = 1;
 					w = f.face.width(t[0:1]);
 				}
+				if(!cutany && (k < len t && (t[k] == ' ' || t[k] == '\t' || hangsp(t[k])) || k == 0 && f.x > end && kept != nil))
+					cutsp = 1;	# cut where it could have wrapped: at a space, or the space before it (block-ellipsis-030)
 				cutany = 1;
 				if(k == 0)
 					continue;
@@ -15124,7 +15381,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		kept = f :: kept;
 	}
 	if(force && cutany)
-		(kept, end, lastf) = wrapback(kept, b.bl + b.pl, force == 2);
+		(kept, end, lastf) = wrapback(kept, lx0, cutsp);
 	# after the end edges of the inline boxes the text ends (its
 	# padding, border and margin), as the next content would be
 	# (block-ellipsis-005)
@@ -15668,6 +15925,8 @@ brkdepth(ln: ref Ln, it: ref Item): int
 	return d;
 }
 
+segx0 := -1.0;	# where the segment segwidth measures starts on its line, if known
+
 segwidth(il: list of ref Item): real
 {
 	w := 0.0;
@@ -15704,7 +15963,13 @@ segwidth(il: list of ref Item): real
 			# more boxes of wrap-inside: avoid than the break before
 			# the segment is: the segment
 			# runs on to the next one ("Eva Marie Saint" whole)
-			pos += x.w;
+			tw := x.w;
+			if(x.text == "\t" && segx0 >= 0.0 && tw > 0.0) {
+				# a preserved tab goes to the next stop from where it is
+				# (block-ellipsis-033)
+				tw = tabwat(segx0 + pos, x);
+			}
+			pos += tw;
 			trail = 0.0;
 			prev = nil;
 		* =>
@@ -15798,9 +16063,14 @@ removefrag(l: list of ref Frag, f: ref Frag): list of ref Frag
 # tab at a stop is a whole one
 tabw(ln: ref Ln, it: ref Item): real
 {
+	return tabwat(ln.x, it);
+}
+
+tabwat(lx: real, it: ref Item): real
+{
 	w := it.w;
 	if(it.text == "\t" && w > 0.0) {
-		w -= math->fmod(ln.x, w);
+		w -= math->fmod(lx, w);
 		# closer to the next stop than 0.5ch: the one after (CSS Text 3
 		# §4.2; tab-stop-threshold-002, -007)
 		if(it.face != nil) {
@@ -15855,12 +16125,10 @@ takeopens(ln: ref Ln): list of (ref Box, real, int)
 		r = (ob, x - ox, olevel) :: r;
 		x = ox;
 	}
-	edge := 0;
-	for(rl := r; rl != nil; rl = tl rl)
-		if((hd rl).t1 > 0.0)
-			edge = 1;
-	if(!edge)
-		return nil;	# no start edge to move: the line as it was
+	if(r == nil)
+		return nil;
+	# (a box with no start edge goes too: it begins after the break, and
+	# its line height is the next line's, not this one's; block-ellipsis-036)
 	some := 0;
 	for(fl := ln.frags; fl != nil && !some; fl = tl fl)
 		some = (hd fl).kind == Fatomic || (hd fl).kind == Ftext && (hd fl).text != nil && !isblankrun((hd fl).text);

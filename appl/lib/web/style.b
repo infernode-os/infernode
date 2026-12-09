@@ -7542,7 +7542,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		x := nows(v);
 		if(len x == 1 && x[0].kind == Kident && lower(x[0].s) == "none") {
 			(st.clamp, st.bellipsis) = (0, "\u2026");
-			st.wbox |= WBclamp;
+			st.wbox = st.wbox & ~WBclampht | WBclamp;
 			return 1;
 		}
 		(nok, nr) := number(v, ctx);
@@ -7551,13 +7551,14 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(nr < 1.0 || nr != real int nr)
 				return 0;
 			(st.clamp, st.bellipsis) = (int nr, "\u2026");
-			st.wbox |= WBclamp;
+			st.wbox = st.wbox & ~WBclampht | WBclamp;
 			return 1;
 		}
 		n := 0;
 		cset := 0;
 		eset := 0;
 		be := "\u2026";
+		ht := 0;
 		for(i := 0; i < len x; i++) {
 			t := x[i];
 			case t.kind {
@@ -7580,6 +7581,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 							hasnum = 1;
 					if(!hasnum && !cset)
 						(n, cset) = (-1, 1);
+					else if(!ht)
+						ht = 1;	# a count and auto: its height too (line-clamp-041)
 					else if(!eset)
 						(be, eset) = ("\u2026", 1);
 					else
@@ -7598,7 +7601,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!cset && !eset)
 			return 0;
 		(st.clamp, st.bellipsis) = (n, be);
-		st.wbox |= WBclamp;
+		st.wbox = st.wbox & ~WBclampht | WBclamp;
+		if(ht && n > 0)
+			st.wbox |= WBclampht;
 	"block-ellipsis" =>
 		x := nows(v);
 		if(len x != 1)
@@ -7624,7 +7629,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			n = int r;
 		}
 		st.clamp = n;
-		st.wbox &= ~WBclamp;
+		st.wbox &= ~(WBclamp|WBclampht);
 		if(nm == "line-clamp")
 			st.wbox |= WBclamp;
 	"position" =>

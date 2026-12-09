@@ -1348,8 +1348,14 @@ lescanwork(secs: int)
 		p[5] = byte 0;
 		p[6] = byte 0;
 		(nil, r.err) = must("le set scan parameters", Bthci->LeSetScanParameters, p);
+		# Duplicates are not filtered by the controller: a Broadcom
+		# controller filtering them drops a device's scan response --
+		# the report that carries its name -- as a duplicate of its
+		# advertisement, so a mouse in pairing mode was listed with no
+		# name in every scan (0 of 3 on a Pi 5) and nobody could pick
+		# it. This file already lists each device once.
 		if(r.err == nil)
-			(nil, r.err) = must("le set scan enable", Bthci->LeSetScanEnable, array[] of { byte 1, byte 1 });
+			(nil, r.err) = must("le set scan enable", Bthci->LeSetScanEnable, array[] of { byte 1, byte 0 });
 	}
 	err := r.err;
 	ctldone <-= r;

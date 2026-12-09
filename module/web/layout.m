@@ -24,7 +24,10 @@ Layout: module
 	# What each <object>'s data turned out to be, told to build before
 	# it runs: (node, Oimage or Odoc, url).  An <object> not listed shows
 	# its contents instead (its fallback).
-	Oimage, Odoc: con 1+iota;
+	# (node, Osized, height) is an <iframe> with frame-sizing whose
+	# document asked to be sized by its content: its natural height in
+	# pixels, as decimal text.
+	Oimage, Odoc, Osized: con 1+iota;
 	setobjects:	fn(objs: list of (int, int, string));
 	setenv:	fn(env: ref Style->Env);	# the viewport <picture>'s sources' media queries are matched against
 	# background and list-style images: what a style asks for, and the

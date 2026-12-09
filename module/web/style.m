@@ -332,6 +332,7 @@ Style: module
 		bkeep:	array of int;	# the border widths and colours as computed (bt br bb bl bct bcr bcb bcl), where style none zeroed a width or currentcolor was resolved: what inherit takes; nil when they are the used ones
 		fsadjkind:	int;	# font-size-adjust's metric: FAex, FAcap, FAch, FAicw, FAich; -1 for none (inherited)
 		fsadj:	real;	# its value: the aspect wanted, or -1.0 for from-font
+		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees)
 
 		new:	fn(): ref St;		# initial values
 	};

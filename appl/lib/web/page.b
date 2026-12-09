@@ -925,8 +925,28 @@ framing: list of string;	# the URLs of the pages being framed, innermost first
 
 loadframes(p: ref Pg)
 {
+	for(pass := 0; pass < 3 && loadframes1(p); pass++) {
+		# a frame sized by its document changed size: lay the page
+		# out again, and show the frames at their new sizes
+		plock();
+		{
+			rebuild(p);
+		} exception e {
+		"*" =>
+			punlock();
+			raise e;
+		}
+		punlock();
+	}
+}
+
+# Load the frames the page shows; whether a frame sized by its document
+# (frame-sizing) has to change size.
+loadframes1(p: ref Pg): int
+{
 	if(framedepth >= FRAMEDEPTH)
-		return;
+		return 0;
+	resize := 0;
 	for(l := frameboxes(p, p.root, nil); l != nil; l = tl l) {
 		b := hd l;
 		w := b.w - b.bl - b.br - b.pl - b.pr;
@@ -963,7 +983,54 @@ loadframes(p: ref Pg)
 		b.iw = w;
 		b.ih = h;
 		b.text = nil;
+		if(b.st != nil && b.st.framesizing == 2 && sizedframe(p, b.node, sub))
+			resize = 1;
 	}
+	return resize;
+}
+
+# frame-sizing: content-height (Sizing 4 §5.3): the frame's natural
+# height is its document's, if the document agrees with a
+# <meta name=responsive-embedded-sizing> in its head.  Kept among the
+# page's objects (Layout->Osized), which the next build reads.  Whether
+# the height recorded for the frame changed.
+sizedframe(p: ref Pg, node: int, sub: ref Pg): int
+{
+	h := -1;
+	if(sub != nil && embedsizing(sub.doc))
+		h = sub.pageheight();
+	old := -1;
+	rest: list of (int, int, string);
+	for(l := p.objects; l != nil; l = tl l) {
+		(n, kind, v) := hd l;
+		if(n == node && kind == Layout->Osized)
+			old = int v;
+		else
+			rest = hd l :: rest;
+	}
+	if(h == old)
+		return 0;
+	objs: list of (int, int, string);
+	if(h >= 0)
+		objs = (node, Layout->Osized, string h) :: nil;
+	for(; rest != nil; rest = tl rest)
+		objs = hd rest :: objs;
+	p.objects = objs;
+	return 1;
+}
+
+# a <meta name="responsive-embedded-sizing"> among the head's children
+embedsizing(d: ref Dom->Doc): int
+{
+	if((head := d.find(1, Dom->Thead)) == 0)
+		return 0;
+	for(c := d.nodes[head].first; c != 0; c = d.nodes[c].next) {
+		nd := d.nodes[c];
+		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Tmeta &&
+		   lower(d.attr(c, "name")) == "responsive-embedded-sizing")
+			return 1;
+	}
+	return 0;
 }
 
 framed(url: string): int
@@ -2741,8 +2808,10 @@ carryimages(old, new: ref Box)
 			if((hd i).url == (hd l).url) {
 				b := hd l;
 				b.img = (hd i).img;
-				b.iw = (hd i).iw;	# its natural size, which its pixels need not be
-				b.ih = (hd i).ih;
+				if(b.st == nil || b.st.framesizing == 0) {
+					b.iw = (hd i).iw;	# its natural size, which its pixels need not be
+					b.ih = (hd i).ih;
+				}	# else a frame sized by its document: the build's
 				b.text = nil;
 				break;
 			}

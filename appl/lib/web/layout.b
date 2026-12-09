@@ -2204,6 +2204,14 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 				r.url = style->resolveurl(b.d.url, src);
 			else if(b.d.hasattr(n, "srcdoc"))
 				r.url = "about:srcdoc";
+			# frame-sizing: content-height, and its document agreed:
+			# the document's height is the frame's natural height
+			if(st.framesizing == 2)
+				for(ol := objects; ol != nil; ol = tl ol) {
+					(on, kind, h) := hd ol;
+					if(on == n && kind == Osized)
+						r.ih = int h;
+				}
 		}
 		return r;
 	Dom->Tinput =>
@@ -3582,6 +3590,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		cury := 0;
 		cfrac := tf;	# how far below cury the content's true bottom so far is
 		adjoining := passtop;	# still at the top, margins adjoin ours
+		adjfloat := 0;	# a float placed here while they did: it moves with this box
 		# margin-trim: the first in-flow child's start margin and the
 		# last's end margin, what collapses with them included, are
 		# trimmed away (Box 4 §4)
@@ -3633,6 +3642,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			}
 			if(isfloat(k)) {
 				placefloat(l, k, fc, cx, cy + cury + msum(pending), cw, ch, ox, oy);
+				if(adjoining)
+					adjfloat = 1;
 				continue;
 			}
 			edges(k, cw);
@@ -3658,7 +3669,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				# its hypothetical position: a top margin collapsing
 				# through this box still moves it down
 				hyp := ky + msum(collapse(pending, topmargin(k, cw))) - msum(collapse(pending, mval(k.mt)));
-				if(adjoining) {
+				if(adjoining && adjfloat)
+					hyp = ky;	# it and the floats beside it move down together (margin-collapse-142)
+				else if(adjoining) {
 					hyp = ky + msum(collapse(top, topmargin(k, cw))) - msum(top);
 					# this box moves down by the margins collapsed
 					# through its top so far, which clearance ends
@@ -3711,19 +3724,56 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					# (aspect-ratio/floats-aspect-ratio-001)
 					ratio := sh0 < 0 && k.st.height.kind == Style->Lauto && k.st.aspect > 0.0 && !truereplaced(k) &&
 						(k.st.width.kind == Style->Lauto || stretchkw(k.st.width));
+					# one of a fixed width with fixed margins: the floats
+					# take up its margins where they reach into them, and
+					# its border box goes where its margin would put it,
+					# or past the float (float-avoids-float-with-margin-012)
+					absorb := k.st.width.kind != Style->Lauto && !stretchkw(k.st.width) && k.kind != Ktable &&
+						k.st.ml.kind != Style->Lauto && k.st.mr.kind != Style->Lauto && k.ml >= 0 && k.mr >= 0;
 					for(tries := 0; tries < 1000 && (lx > cx || rx < cx + cw); tries++) {
-						if(rx - lx >= need) {
-							if(!ratio)
+						if(absorb && absorbfits(k, lx, rx, cx, cw, b.st.dirrtl) ||
+						   !absorb && rx - lx >= need) {
+							if(!ratio && sh0 < 0) {
+								# of auto height: as tall as it comes out at
+								# that width, which must not reach a float
+								# further down (floats-bfc-003,
+								# table-among-floats-001)
+								# where it is too tall for the room, the room
+								# the whole of it leaves at the same place,
+								# narrower, is tried before going further down
+								# (floats-bfc-003)
+								fits := 0;
+								for(tw := 0; tw < 20; tw++) {
+									w0 := k.w;
+									if(k.w > rx - lx - k.ml - k.mr && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
+										k.w = clampw(k, rx - lx - k.ml - k.mr, cw);
+									layblock(l, k, cw, ch, nil, 0, 0);
+									th := k.h;
+									k.w = w0;
+									(l2, r2) := band(fc, cy + ky, cy + ky + nz1(th), cx, cx + cw);
+									if(l2 == lx && r2 == rx) {
+										fits = 1;
+										break;
+									}
+									(lx, rx) = (l2, r2);
+									if(rx - lx < need)
+										break;
+								}
+								if(fits)
+									break;
+							} else if(!ratio)
 								break;
-							rw := rx - lx - k.ml - k.mr;
-							if(rw > k.w)
-								rw = k.w;
-							rh := ratioh(k, clampw(k, rw, cw));
-							if(rh < 0)
-								break;
-							(l2, r2) := band(fc, cy + ky, cy + ky + nz1(clamph(k, rh, ch)), cx, cx + cw);
-							if(l2 == lx && r2 == rx)
-								break;
+							else {
+								rw := rx - lx - k.ml - k.mr;
+								if(rw > k.w)
+									rw = k.w;
+								rh := ratioh(k, clampw(k, rw, cw));
+								if(rh < 0)
+									break;
+								(l2, r2) := band(fc, cy + ky, cy + ky + nz1(clamph(k, rh, ch)), cx, cx + cw);
+								if(l2 == lx && r2 == rx)
+									break;
+							}
 						}
 						n := nextfloat(fc, cy + ky);
 						if(n < 0)
@@ -3739,6 +3789,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 						k.w = clampw(k, avail, cw);
 					automargins(k, rx - lx);
 					k.x = lx - ox + k.ml;
+					if(absorb && absorbfits(k, lx, rx, cx, cw, b.st.dirrtl)) {
+						if(b.st.dirrtl)
+							k.x = min(rx, cx + cw - k.mr) - k.w - ox;
+						else
+							k.x = max(lx, cx + k.ml) - ox;
+					}
 				}
 			}
 			if(cleared)
@@ -3757,7 +3813,10 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			if(dbgline) sys->fprint(sys->fildes(2), "KID node=%d adj=%d cl=%d cfrac=%g pend=%d/%g mt=%d/%g topfrac=%g\n", k.node, adjoining, cleared, cfrac, msum(pending), msumf(pending), k.mt, mfrac(k.st.mt, k.mt, cw), topfrac);
 			quirktop = qtop;
 			quirkbot = qbot;
+			nfl0 := len fc.left + len fc.right;
 			(kt, kb, kempty) := layblock(l, k, cw, ch, fc, ox + k.x, oy + b.bt + b.pt + ky);
+			if(adjoining && kempty && len fc.left + len fc.right > nfl0)
+				adjfloat = 1;	# floats in an empty box at the top move with this one too (adjoining-float-before-clearance)
 			topfrac = 0.0;
 			kef := endfrac;
 			if(trimtop) {
@@ -9311,6 +9370,9 @@ paintcollapsed(dst: ref Image, b: ref Box, r: Rect)
 				(lw, rw) = (rw, lw);	# the line at its right end is logical c, physically on the left
 			x0 := r.min.x + tb.cols[pcol(tb, c)] - bhalf(lw);
 			x1 := r.min.x + tb.cols[pcol(tb, c) + 1] + rw - bhalf(rw);
+			if(!tb.rtl && c > 0 && (p := tb.h[rr*n + c - 1]).w > 0 &&
+			   (e.w < p.w || e.w == p.w && stylerank(e.style) <= stylerank(p.style)))
+				x0 += lw;	# the joint is the one before's, which wins it or came first (border-conflict-element-001d)
 			side(dst, Rect((x0, y - bhalf(e.w)), (x1, y - bhalf(e.w) + e.w)), e.w, e.color, e.style, 0, rr < nr);
 		}
 }
@@ -10721,6 +10783,20 @@ nextfloat(fc: ref Fctx, y: int): int
 	return n;
 }
 
+# a float of a side beside x0..x1 (left of x0, right of x1) in y0..y1
+floatbeside(fc: ref Fctx, left, y0, y1, x0, x1: int): int
+{
+	if(left) {
+		for(l := fc.left; l != nil; l = tl l)
+			if((hd l).min.y < y1 && (hd l).max.y > y0 && (hd l).max.x <= x0)
+				return 1;
+	} else
+		for(l := fc.right; l != nil; l = tl l)
+			if((hd l).min.y < y1 && (hd l).max.y > y0 && (hd l).min.x >= x1)
+				return 1;
+	return 0;
+}
+
 clearance(fc: ref Fctx, side: int): int
 {
 	y := -1000000;
@@ -10838,8 +10914,8 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 	}
 	for(tries := 0; tries < 1000; tries++) {
 		(lx, rx) := band(fc, y, y + nz1(mh), bx0, bx1);
-		if(rx - lx >= mw || (lx == bx0 && rx == bx1))
-			break;
+		if((rx - lx >= mw || (lx == bx0 && rx == bx1)) && (mw <= cw || !floatbeside(fc, k.st.float == Style->Fleft, y, y + nz1(mh), lx, rx)))
+			break;	# one wider than its block sticks out only where no float of its side is beside it, outside the block too (§9.5.1 rule 7)
 		n := nextfloat(fc, y);
 		if(n < 0)
 			break;
@@ -14661,9 +14737,11 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			tx := ln.x;
 			if(ln.frags != nil && (hd ln.frags).kind == Ftext && (hd ln.frags).text == " " && collapsible((hd ln.frags).box.st))
 				tx = real (hd ln.frags).x;	# a trailing space goes at the line's end: the float may have its room
-			if(!ln.content || real floatwidth(it.box, cw, f.ch) + gluedafter(tl il) <= real ln.avail - tx + 0.01) {
+			if(ln.floats == nil && (!ln.content || real floatwidth(it.box, cw, f.ch) + gluedafter(tl il) <= real ln.avail - tx + 0.01)) {
 				# on this line: at its top, beside what is on it already
-				# (CSS 2.2 §9.5.1 rules 4 and 7)
+				# (CSS 2.2 §9.5.1 rules 4 and 7); not when an earlier one
+				# went below the line, which it may not be above (rule 5;
+				# floats-placement-vertical-003)
 				oldleft := ln.left;
 				oldx := ln.x;
 				oldphase := ln.phase;
@@ -17718,6 +17796,19 @@ firstbaseline(b: ref Box): (int, int)
 
 # a table whose first row has no line box: the bottom of that row's
 # first cell's content box (CSS 2.2 §17.5.3)
+
+# A box of fixed width and margins beside floats: whether its border box
+# fits between them where its margins put it, the floats taking up the
+# margins they reach into.  The end margin is over-constrained (CSS 2.2
+# §10.3.3), so the container's edge does not take it
+# (new-fc-beside-float-with-margin).
+absorbfits(k: ref Box, lx, rx, cx, cw: int, rtl: int): int
+{
+	if(rtl)
+		return lx + k.w <= min(rx, cx + cw - k.mr);
+	return max(lx, cx + k.ml) + k.w <= rx;
+}
+
 emptyrowbase(b: ref Box): (int, int)
 {
 	for(i := 0; i < len b.kids; i++) {
@@ -18690,6 +18781,8 @@ paintself0(dst: ref Image, b: ref Box, r: Rect, canvasbg: ref Box)
 		return;	# only text goes into the mask
 	if(b.tb != nil)
 		r = tablerect(b, r);	# the table box: its captions lie outside its background and borders
+	if(b.kind == Kcell && b.st.hideempty && !b.st.collapse && emptycell(b))
+		return;	# empty-cells: hide, in the separated model: neither background nor borders (CSS 2.2 §17.6.1.1)
 	if(b == canvasbg)
 		paintshadows(dst, b, r);	# the background went to the canvas; the shadow is still its own
 	else if(b.kind == Krow || isrowgroup(b) || iscolumn(b))
@@ -18699,6 +18792,29 @@ paintself0(dst: ref Image, b: ref Box, r: Rect, canvasbg: ref Box)
 	if(b.tb != nil && b.tb.v != nil || b.st.collapse && b.kind == Kcell || b.kind == Krow || isrowgroup(b) || iscolumn(b))
 		return;	# collapsed borders: the table paints them over its content; rows, row groups and columns have none in the separated model (§17.6.1)
 	paintborders(dst, b, r);
+}
+
+# a cell with nothing in it but white space collapsed away: no element,
+# no float, no text that is not a space
+emptycell(b: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++)
+		if(!b.kids[i].inl && !isabs(b.kids[i]))
+			return 0;
+	for(i = 0; i < len b.lines; i++) {
+		fr := b.lines[i].frags;
+		for(j := 0; j < len fr; j++) {
+			f := fr[j];
+			if(f.kind != Ftext)
+				return 0;
+			for(c := 0; c < len f.text; c++)
+				case f.text[c] {
+				' ' or '\t' or '\n' or '\r' or '\f' => ;
+				* => return 0;
+				}
+		}
+	}
+	return 1;
 }
 
 paintcontent(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
@@ -18773,8 +18889,8 @@ flowbgs(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
 	if(b.lines != nil)
 		return;
-	if(b.tb != nil)
-		paintcolumns(dst, b, o);
+	if(b.tb != nil && b.tb.v != nil)
+		paintcolumns(dst, b, o);	# (separated, each cell has them under it: table-backgrounds-bs-column-001)
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(!inflowblock(k))
@@ -18810,7 +18926,7 @@ paintcolumns(dst: ref Image, b: ref Box, o: Point)
 		for(j := 0; j < len k.kids; j++) {
 			col := k.kids[j];
 			if(iscolumn(col) && col.st.visibility == Style->Vvisible && col.w > 0)
-				paintbackground(dst, col, kidrect(col, o));
+				paintbackground(dst, col, kidrect(col, Point(o.x + k.x, o.y + k.y)));	# a column's box is in its group's
 		}
 	}
 }
@@ -19481,11 +19597,92 @@ paintbackground(dst: ref Image, b: ref Box, r: Rect)
 {
 	paintshadows(dst, b, r);
 	ck := bgclip(b.st);
-	if(ck == Style->BOXtext || ck == Style->BOXborderarea)
+	if(mixedclips(b.st))
+		mixedbackground(dst, b, r);
+	else if(ck == Style->BOXtext || ck == Style->BOXborderarea)
 		maskedbackground(dst, b, r, ck);
 	else
 		plainbackground(dst, b, r);
 	paintinsetshadows(dst, b, r);
+}
+
+masked(ck: int): int
+{
+	return ck == Style->BOXtext || ck == Style->BOXborderarea;
+}
+
+# layers clipped to text or the border area beside others clipped to a box
+mixedclips(st: ref St): int
+{
+	if(st.bg == nil || len st.bg < 2)
+		return 0;
+	m := masked(st.bg[len st.bg - 1].clip);
+	for(i := 0; i < len st.bg - 1; i++)
+		if(st.bg[i].img != nil && masked(st.bg[i].clip) != m)
+			return 1;
+	return 0;
+}
+
+# each layer through its own clip, the colour's the last layer's
+# (clip-border-area-multiple-backgrounds)
+mixedbackground(dst: ref Image, b: ref Box, r: Rect)
+{
+	st := b.st;
+	ck := bgclip(st);
+	if(visible(bcolor(st, st.bgcolor))) {
+		if(masked(ck)) {
+			layer := maskedlayer(dst, r);
+			if(layer != nil) {
+				fillbox(layer, b, r, bcolor(st, st.bgcolor));
+				throughmask(dst, layer, b, r, ck);
+			}
+		} else {
+			br := r;
+			case ck {
+			Style->BOXpadding =>
+				br = Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+			Style->BOXcontent =>
+				br = Rect((r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt), (r.max.x - b.br - b.pr, r.max.y - b.bb - b.pb));
+			}
+			fillbox(dst, b, br, bcolor(st, st.bgcolor));
+		}
+	}
+	for(i := len st.bg - 1; i >= 0; i--) {
+		if(st.bg[i].img == nil)
+			continue;
+		if(masked(st.bg[i].clip)) {
+			layer := maskedlayer(dst, r);
+			if(layer != nil) {
+				paintbg(layer, b, r, st.bg[i]);
+				throughmask(dst, layer, b, r, st.bg[i].clip);
+			}
+		} else
+			paintbg(dst, b, r, st.bg[i]);
+	}
+}
+
+maskedlayer(dst: ref Image, r: Rect): ref Image
+{
+	(lr, ok) := dst.clipr.clip(r);
+	if(!ok || !rectok(lr))
+		return nil;
+	return display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+}
+
+throughmask(dst, layer: ref Image, b: ref Box, r: Rect, ck: int)
+{
+	lr := layer.r;
+	m := display.newimage(lr, Draw->GREY8, 0, Draw->Black);
+	if(m == nil)
+		return;
+	if(ck == Style->BOXborderarea)
+		borderareamask(m, b, r, 1, 1);
+	else {
+		textmask++;
+		paintcontent(m, b, r, lr, nil);
+		textmask--;
+	}
+	dst.draw(lr, layer, m, lr.min);
 }
 
 # Inset shadows, over the background and under the border (Backgrounds
@@ -19599,6 +19796,27 @@ maskedbackground(dst: ref Image, b: ref Box, r: Rect, ck: int)
 # or not (a fragment of an inline box in the middle has neither)
 borderareamask(m: ref Image, b: ref Box, r: Rect, left, right: int)
 {
+	if(left && right && (b.st.bimage == nil || b.st.bimage.src == nil)) {
+		# the area the borders paint, by their styles (a double
+		# border's two lines, dashes), their colours opaque
+		# (Backgrounds 4 §2.3; clip-border-area-double)
+		st0 := b.st;
+		s2 := ref *st0;
+		s2.bct = s2.bcr = s2.bcb = s2.bcl = int 16rFFFFFFFF;
+		s2.bst = areastyle(s2.bst);	# (the 3D styles' shading is colour: all of their area)
+		s2.bsr = areastyle(s2.bsr);
+		s2.bsb = areastyle(s2.bsb);
+		s2.bsl = areastyle(s2.bsl);
+		b.st = s2;
+		{
+			paintborders(m, b, r);
+		} exception {
+		"*" =>
+			;
+		}
+		b.st = st0;
+		return;
+	}
 	(rtl, rtr, rbr, rbl) := radii(b);
 	m.fillpath(rrect(r, rtl, rtr, rbr, rbl), 1, display.white, (0, 0));
 	bl := b.bl;
@@ -19609,6 +19827,15 @@ borderareamask(m: ref Image, b: ref Box, r: Rect, left, right: int)
 		br = 0;
 	pr := Rect((r.min.x + bl, r.min.y + b.bt), (r.max.x - br, r.max.y - b.bb));
 	m.fillpath(rrect(pr, innerradius(rtl, bl, b.bt), innerradius(rtr, br, b.bt), innerradius(rbr, br, b.bb), innerradius(rbl, bl, b.bb)), 1, display.black, (0, 0));
+}
+
+areastyle(sty: int): int
+{
+	case sty {
+	Style->Binset or Style->Boutset or Style->Bgroove or Style->Bridge =>
+		return Style->Bsolid;
+	}
+	return sty;
 }
 
 # a corner's inner radius: the outer less the wider border beside it

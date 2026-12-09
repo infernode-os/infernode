@@ -2759,7 +2759,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -7981,6 +7981,18 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.z = n;
 			st.zauto = 0;
 		}
+	"frame-sizing" =>
+		# auto | content-width | content-height (Sizing 4 §5.3, responsive
+		# iframes; the logical names as the physical in horizontal text)
+		x := nows(v);
+		if(len x != 1 || x[0].kind != Kident)
+			return 0;
+		case lower(x[0].s) {
+		"auto" => st.framesizing = 0;
+		"content-width" or "content-inline-size" => st.framesizing = 1;
+		"content-height" or "content-block-size" => st.framesizing = 2;
+		* => return 0;
+		}
 	"margin-trim" =>
 		# none | block | inline | [ block-start || inline-start || block-end || inline-end ] (Box 4 §4)
 		x := nows(v);
@@ -10188,6 +10200,7 @@ copyprop(d, s: ref St, nm: string)
 	"text-wrap-style" => d.textwrap = s.textwrap;
 	"clip" => d.cliprect = s.cliprect;
 	"margin-trim" => d.margintrim = s.margintrim;
+	"frame-sizing" => d.framesizing = s.framesizing;
 	"contain-intrinsic-size" or "contain-intrinsic-width" or "contain-intrinsic-inline-size" or
 	"contain-intrinsic-height" or "contain-intrinsic-block-size" =>
 		d.cisw = s.cisw;

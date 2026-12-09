@@ -2642,7 +2642,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -2684,6 +2684,7 @@ inherit(p: ref St): ref St
 	s.kidalign = p.kidalign;
 	s.alignlast = p.alignlast;
 	s.indent = p.indent;
+	s.indenteach = p.indenteach;
 	s.transform = p.transform;
 	s.letterspacing = p.letterspacing;
 	s.nokern = p.nokern;
@@ -8364,13 +8365,26 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		* => return 0;
 		}
 	"text-indent" =>
+		# <length-percentage> && hanging? && each-line? (Text 3 §8.1)
 		x := nows(v);
-		if(len x < 1)
+		(got, each, hang) := (0, 0, 0);
+		for(k := 0; k < len x; k++) {
+			if(x[k].kind == Kident && lower(x[k].s) == "each-line" && !each)
+				each = 1;
+			else if(x[k].kind == Kident && lower(x[k].s) == "hanging" && !hang)
+				hang = 1;
+			else if(!got) {
+				(ok, l) := length(x[k:k+1], ctx);
+				if(!ok)
+					return 0;
+				st.indent = l;
+				got = 1;
+			} else
+				return 0;
+		}
+		if(!got)
 			return 0;
-		(ok, l) := length(x[0:1], ctx);
-		if(!ok)
-			return 0;
-		st.indent = l;
+		st.indenteach = each;
 	"text-transform" =>
 		# none, or a case, full-width and full-size-kana, each at most once
 		x := nows(v);
@@ -9798,7 +9812,9 @@ copyprop(d, s: ref St, nm: string)
 		d.align = s.align;
 		d.kidalign = s.kidalign;
 	"text-align-last" => d.alignlast = s.alignlast;
-	"text-indent" => d.indent = s.indent;
+	"text-indent" =>
+		d.indent = s.indent;
+		d.indenteach = s.indenteach;
 	"text-transform" => d.transform = s.transform;
 	"letter-spacing" => d.letterspacing = s.letterspacing;
 	"font-kerning" => d.nokern = s.nokern;

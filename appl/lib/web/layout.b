@@ -2698,16 +2698,43 @@ spech(b: ref Box, v: Len, cbh: int): int
 		if(v.e != nil) {
 			if(cbh < 0 && exprpct(v.e))
 				return -1;
-			h := res(Len(Style->Lcalc, 0.0, 0.0, v.e), cbh) - b.mt - b.mb;
+			h := res(Len(Style->Lcalc, 0.0, 0.0, v.e), cbh) - b.mt - b.mb;	# (the function's basis less the margins whatever they adjoin: stretch-function-flex-container-001)
 			if(h < vextra(b))
 				h = vextra(b);
 			return h;
 		}
 		if(cbh < 0)
 			return -1;
-		return cbh - b.mt - b.mb;
+		(smt, smb) := stretchmargins(b);
+		return cbh - smt - smb;
 	}
 	return -1;
+}
+
+# the margins a stretched block height leaves room for: one that would
+# collapse with its parent's edge (no border or padding between, the
+# parent no formatting context root) counts as none, whatever the
+# parent's height (csswg-drafts#11044; stretch/block-height-006)
+stretchmargins(b: ref Box): (int, int)
+{
+	(mt, mb) := (b.mt, b.mb);
+	p := b.parent;
+	if(p == nil || p.kind != Kblock || p.inl || isbfc(p) || isoof(b) || !isblocklevel(b))
+		return (mt, mb);
+	first, last: ref Box;
+	for(i := 0; i < len p.kids; i++) {
+		k := p.kids[i];
+		if(isoof(k) || k.kind == Ktext)
+			continue;
+		if(first == nil)
+			first = k;
+		last = k;
+	}
+	if(first == b && p.bt + p.pt == 0)
+		mt = 0;
+	if(last == b && p.bb + p.pb == 0)
+		mb = 0;
+	return (mt, mb);
 }
 
 # whether a calculation needs its basis
@@ -11616,6 +11643,7 @@ nz(m: int): int
 
 inlineintrinsic(b: ref Box): (int, int)
 {
+	flatcw = 0;	# (a percentage is cyclic here: none)
 	items := flatten(b);
 	wstpass(items);
 	lspass(items);
@@ -12047,6 +12075,10 @@ emit(f: ref Fl, it: ref Item)
 	f.items = it :: f.items;
 }
 
+# the width an inline box's percentage margins and padding resolve
+# against: its containing block's, as it is laid out (text-indent-percentage-001)
+flatcw := 0;
+
 flat(f: ref Fl, b: ref Box)
 {
 	case b.kind {
@@ -12058,7 +12090,7 @@ flat(f: ref Fl, b: ref Box)
 		emit(f, ref Item(Ibreak, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
 		f.space = 1;
 	Kinline =>
-		edges(b, 0);
+		edges(b, flatcw);
 		odeco := f.deco;
 		ocol := f.decocolor;
 		if(quirktable(b))
@@ -13388,6 +13420,7 @@ lineitems(b: ref Box): list of ref Item
 
 layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 {
+	flatcw = cw;
 	items := lineitems(b);
 	fl := firstlinest(b);
 	if(fl != nil && flfont(fl, b.st)) {
@@ -13505,6 +13538,23 @@ flswap(b: ref Box, est, fl: ref St, saved: list of (ref Box, ref St)): list of (
 	return saved;
 }
 
+# an anonymous block after its parent's first child: its first line is
+# not the element's first formatted line, and is not indented (CSS 2.2
+# §16.1; text-indent-length-002)
+anonafter(b: ref Box): int
+{
+	p := b.parent;
+	if(b.node != 0 || b.kind != Kblock || p == nil || p.kind != Kblock && p.kind != Kcell || b.st.indenteach)
+		return 0;
+	for(i := 0; i < len p.kids; i++) {
+		k := p.kids[i];
+		if(isoof(k))
+			continue;
+		return k != b;
+	}
+	return 0;
+}
+
 # the lines of the block being laid out that a forced break ended
 brklines: list of ref Line;
 
@@ -13520,6 +13570,8 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	joinruns(items);
 	(items, para) = bidiitems(b, items);
 	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0);
+	if(anonafter(b))
+		ln.indent = 0.0;
 	linestart(f, ln);
 	first := 1;
 	relaxed := 0;	# keep-all relaxed to normal breaking, where the text had no other break

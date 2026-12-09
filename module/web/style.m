@@ -325,6 +325,7 @@ Style: module
 		inlineli:	int;	# display: inline list-item (or inline flow-root list-item): an inline box with a marker inside it
 		bellipsis:	string;	# block-ellipsis: the string drawn, the ellipsis for auto, nil for no-ellipsis (inherited)
 		wrapavoid:	int;	# wrap-inside: avoid (not inherited)
+		indenteach:	int;	# text-indent: each-line (inherited with it)
 
 		new:	fn(): ref St;		# initial values
 	};

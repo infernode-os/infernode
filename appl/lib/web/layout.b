@@ -13583,6 +13583,31 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				first = 0;
 				ln = newline(f, ln, opened);
 				putopens(ln, mv);
+			} else if(ln.content && !it.nowrap && it.face != nil && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && !canbreak(ln, it)) {
+				# a word that runs on from what is on the line, with no
+				# break between them, overflows: overflow-wrap breaks it
+				# where it must, filling the line, or, ending a run that
+				# may break anywhere, before it (Text 3 §5.5;
+				# overflow-wrap-anywhere-010, -span-001, -inline-004)
+				room := real ln.avail + rmax(0.01, f.slack) - ln.x;
+				if(it.box.st.anywhere && len it.text > 1 && it.face.width(it.text[0:1]) <= room) {
+					(head, tail) := splitword(it, room);
+					flbad = 1;
+					ln.frags = textfrag(ln, head) :: ln.frags;
+					ln.x += head.w;
+					lines = endline(f, ln, x0, first, 0) :: lines;
+					first = 0;
+					ln = newline(f, ln, opened);
+					il = it :: tail :: tl il;
+					continue;
+				}
+				if(it.box.st.anywhere || anywherebefore(ln)) {
+					mv := takeopens(ln);
+					lines = endline(f, ln, x0, first, 0) :: lines;
+					first = 0;
+					ln = newline(f, ln, opened);
+					putopens(ln, mv);
+				}
 			}
 			while(!ln.content && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && !preline(it) && movedown(f, ln))
 				;
@@ -14633,8 +14658,8 @@ wordgap(pbox: ref Box, ptext: string, it: ref Item, min: int): int
 		return 0;
 	if(it.box.st.breakall == 2 || pbox.st.breakall == 2)
 		return 1;	# line-break: anywhere
-	if(it.box.st.anywhere == 2 || pbox.st.anywhere == 2 || !min && (it.box.st.anywhere || pbox.st.anywhere))
-		return 1;
+	if(min && (it.box.st.anywhere == 2 || pbox.st.anywhere == 2))
+		return 1;	# (in a line, overflow-wrap breaks only where the line has no other: layitems)
 	lbmode = it.box.st.lbmode;
 	lbcjk = cjklang(langof(it.box.node));
 	lbbreakall = it.box.st.breakall == 1 || pbox.st.breakall == 1;
@@ -14740,6 +14765,18 @@ avoiddepth(b: ref Box): int
 	for(; b != nil && b.kind == Kinline; b = b.parent)
 		n += b.st.wrapavoid;
 	return n;
+}
+
+# whether the text the line ends with may break anywhere
+anywherebefore(ln: ref Ln): int
+{
+	for(fl := ln.frags; fl != nil; fl = tl fl) {
+		f := hd fl;
+		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
+			continue;
+		return f.kind == Ftext && f.box != nil && f.box.st.anywhere != 0;
+	}
+	return 0;
 }
 
 # the depth of the break before it, after what is on the line

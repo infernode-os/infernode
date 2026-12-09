@@ -12,6 +12,10 @@ implement Hcistress;
 #				answer on its way every 7th
 #	hcistress churnopen N	the same commands and resets on one open
 #	hcistress killonly N	one open; each round's reader killed in its read
+#	hcistress hangup N	N rounds: an open answering, ctl hangup while its
+#				reader waits; the reader ends, a write on the old
+#				descriptor fails as hung up, a new open answers,
+#				and the old descriptor's close leaves it answering
 #	hcistress loss		the host reads at the wrong rate a moment while
 #				an inquiry streams events: lost, ctl reset recovers
 #	hcistress fuzz SECS	random writes (never a command outside a read-only
@@ -65,6 +69,9 @@ init(nil: ref Draw->Context, args: list of string)
 	"killonly" =>
 		if(args == nil) usage();
 		killonly(int hd args);
+	"hangup" =>
+		if(args == nil) usage();
+		hangup(int hd args);
 	"churnopen" =>
 		if(args == nil) usage();
 		churnopen(int hd args);
@@ -754,4 +761,89 @@ killonly(n: int)
 	say("pool after:  " + mainpool());
 	if(fails)
 		raise "fail:killonly";
+}
+
+hangup(n: int)
+{
+	m0 := mainpool();
+	fails := 0;
+	for(i := 0; i < n; i++){
+		if(i % 20 == 0)
+			say(sys->sprint("hangup round %d", i));
+		e := hangup1();
+		if(e != nil){
+			say(sys->sprint("hangup %d: %s", i, e));
+			fails++;
+			ctl("hangup");
+		}
+	}
+	say(sys->sprint("hangup: %d rounds, %d failed", n, fails));
+	say("pool before: " + m0);
+	say("pool after:  " + mainpool());
+	say(summary(hcistatus()));
+	if(fails)
+		raise "fail:hangup";
+}
+
+hangup1(): string
+{
+	(a, e) := openc();
+	if(a == nil)
+		return e;
+	(nil, e) = call(a, Reset, nil, 3000);
+	if(e != nil){
+		closec(a);
+		return "first open: " + e;
+	}
+	if((e = ctl("hangup")) != nil){
+		closec(a);
+		return "ctl hangup: " + e;
+	}
+	# the reader, waiting in its read, ends
+	t := chan of int;
+	spawn timer(2000, t);
+	ended := 0;
+	while(!ended){
+		alt {
+		p := <-a.c =>
+			if(p == nil)
+				ended = 1;
+		<-t =>
+			kill(a.pid);
+			return "the reader did not end after hangup";
+		}
+	}
+	# the old descriptor's writes fail
+	cmd := command(Reset, nil);
+	if(sys->write(a.fd, cmd, len cmd) >= 0)
+		return "a write on the hung-up descriptor was taken";
+	werr := sys->sprint("%r");
+	if(!contains(werr, "hung"))
+		return "the hung-up write said: " + werr;
+	# a new open while the old descriptor is still held
+	(b, e2) := openc();
+	if(b == nil)
+		return "open after hangup: " + e2;
+	(nil, e) = call(b, Reset, nil, 3000);
+	if(e != nil){
+		closec(b);
+		return "the new open: " + e;
+	}
+	# the old one's close does nothing to the new
+	a.fd = nil;
+	a = nil;
+	sys->sleep(20);
+	(nil, e) = call(b, Reset, nil, 3000);
+	closec(b);
+	if(e != nil)
+		return "after the old descriptor closed: " + e;
+	return nil;
+}
+
+contains(s, t: string): int
+{
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i+len t] == t)
+			return 1;
+	return 0;
 }

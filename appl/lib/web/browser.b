@@ -3431,7 +3431,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 		else {
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, hnavigate, hscroll, hconsole, hloaded);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -3970,6 +3970,17 @@ hcomputed(id, n: int, prop: string): string
 		return "";
 	if(prefix(prop, "--"))
 		return css->tostring(st.vars.get(prop));
+	# a grid's track listing is its used one (Grid 2 §7.2.6)
+	if(prop == "grid-template-columns" || prop == "grid-template-rows") {
+		laidout(r);
+		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+			if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
+				v := layout->gridlisting(hd l, prop == "grid-template-columns", page->dpr());
+				if(v != nil)
+					return v;
+				break;
+			}
+	}
 	# a side's margin, padding or border width: one of the dump's four
 	# (top, right, bottom, left)
 	short := prop;
@@ -4160,6 +4171,48 @@ hviewport(id: int): (int, int, int, int)
 	if(r == nil)
 		return (0, 0, 0, 0);
 	return (cssn(r.s.width), cssn(r.s.height), 0, cssn(r.s.scroll));
+}
+
+# element n's scroll container (CSSOM View's scrollTop and the like):
+# its box scrolled now, and the offset kept for the next layout
+helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n)
+		return (-1, -1, -1, -1, -1, -1);
+	laidout(r);
+	b: ref Layout->Box;
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+		if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
+			b = hd l;
+			break;
+		}
+	if(b == nil)
+		return (-1, -1, -1, -1, -1, -1);
+	if(set) {
+		d := page->dpr();
+		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));
+		if(ax < 0)
+			return (-1, -1, -1, -1, -1, -1);
+		sl: list of (int, int, int);
+		for(o := r.pg.scrolls; o != nil; o = tl o)
+			if((hd o).t0 != n)
+				sl = hd o :: sl;
+		if(ax != 0 || ay != 0)
+			sl = (n, ax, ay) :: sl;
+		r.pg.scrolls = sl;
+		hchanged(id);
+	}
+	(sx, sy, cw, ch, sw, sh) := layout->scrollof(b);
+	if(cw == 0 && sw == 0 && !set && !isscrollbox(b))
+		return (-1, -1, -1, -1, -1, -1);
+	return (cssn(sx), cssn(sy), cssn(cw), cssn(ch), cssn(sw), cssn(sh));
+}
+
+isscrollbox(b: ref Layout->Box): int
+{
+	return b.st.overflowx != Style->Ovisible && b.st.overflowx != Style->Oclip ||
+		b.st.overflowy != Style->Ovisible && b.st.overflowy != Style->Oclip;
 }
 
 hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array of byte)

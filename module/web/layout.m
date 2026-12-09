@@ -151,6 +151,16 @@ Layout: module
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
 	forgetdoc:	fn(d: ref Dom->Doc);	# a document shown no more: what was kept of it (its boxes for reuse, its words) let go
 	dump:	fn(root: ref Box): string;
+	# scroll containers' offsets: (node, x, y) for the next lay(), kept
+	# by the page; scrollto moves one now, clamped (-1s: not a scroll
+	# container); scrollof says where one is (x, y), its client size and
+	# its scroll size (CSSOM View's scrollWidth and scrollHeight)
+	setscrolls:	fn(l: list of (int, int, int));
+	scrollto:	fn(b: ref Box, x, y: int): (int, int);
+	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
+	# a grid's grid-template-columns (cols) or -rows as getComputedStyle
+	# gives it, in CSS px at dpr device px each; nil for no grid laid out
+	gridlisting:	fn(b: ref Box, cols: int, dpr: real): string;
 	# whether build gives back boxes kept from the last build of the same
 	# document where nothing under them changed (on unless set off)
 	setreuse:	fn(on: int);	# "kind node x y w h" per box, indented

@@ -39,6 +39,7 @@ Page: module
 		view:	int;
 		sent:	list of string;
 		cqs:	array of (int, int);	# its query containers' sizes, by node, as last laid out (Style->setcontainers)
+		scrolls:	list of (int, int, int);	# its scroll containers' offsets, by node, in pixels (Layout->setscrolls)
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go

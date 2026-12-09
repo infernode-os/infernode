@@ -8,8 +8,10 @@ pages with <link rel=match href=...> (or rel=mismatch).  The test and its
 reference are both rendered by Charon's engine at 800x600, as WPT does,
 and compared pixel for pixel, within the test's <meta name=fuzzy>
 allowance.  A test that needs script to reach its final state (class
-reftest-wait, or any <script> but testharness) is reported as needs-js:
-Charon has none, so those are counted apart.
+reftest-wait, or any <script> but testharness) is loaded as a browser
+session with its scripts run, and painted once its root has no class
+reftest-wait (or after 3 s).  WPTJS=0 renders them without scripts and
+reports them as needs-js, counted apart: a pass then would be luck.
 
 The pages are served over HTTP from wptroot by a server this script
 starts, so absolute paths in tests (/fonts/ahem.css, /css/support/...)
@@ -111,10 +113,10 @@ def compare(a, b, fuzzy):
     return mdlo <= mx <= mdhi and tplo <= n <= tphi, mx, n
 
 
-# WPTJS=1: a page with a script is loaded with its scripts run (a
-# browser session, as Charon shows it), and its test judged by its
-# pixels like any other
-SCRIPTS = bool(os.environ.get('WPTJS'))
+# A page with a script is loaded with its scripts run (a browser
+# session, as Charon shows it), and its test judged by its pixels like
+# any other; WPTJS=0 leaves them out as needs-js
+SCRIPTS = os.environ.get('WPTJS', '1') != '0'
 SCRIPTED = set()
 
 

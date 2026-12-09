@@ -562,6 +562,7 @@ domnatives(): int
 	method(o, "computed", 2, dn_computed);
 	method(o, "media", 1, dn_media);
 	method(o, "viewport", 0, dn_viewport);
+	method(o, "elscroll", 4, dn_elscroll);
 	method(o, "now", 0, dn_now);
 	method(o, "timer", 2, dn_timer);
 	method(o, "fetch", 6, dn_fetch);
@@ -1118,6 +1119,20 @@ dn_viewport(nil: V, nil, nil: int, nil: V, nil: int): V
 {
 	(w, h, sx, sy) := pgh.viewport(pgh.id);
 	return objv(arrayof(array[] of {inum(w), inum(h), inum(sx), inum(sy)}));
+}
+
+# elscroll(n, x, y, set): element n's scroll container, scrolled to x, y
+# with set: [x, y, clientWidth, clientHeight, scrollWidth, scrollHeight],
+# or null when it is not one
+dn_elscroll(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	if(pgh.elscroll == nil)
+		return null;
+	(sx, sy, cw, ch, sw, sh) := pgh.elscroll(pgh.id, x, toint32(arg(a, n, 1)), toint32(arg(a, n, 2)), truthy(arg(a, n, 3)));
+	if(sx < 0)
+		return null;
+	return objv(arrayof(array[] of {inum(sx), inum(sy), inum(cw), inum(ch), inum(sw), inum(sh)}));
 }
 
 dn_now(nil: V, nil, nil: int, nil: V, nil: int): V

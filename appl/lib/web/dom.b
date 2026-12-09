@@ -342,6 +342,11 @@ changedfrom(d: ref Doc, n: int)
 		}
 	for(s = n; s != 0; s = d.nodes[s].next)
 		changed(d, s);
+	# and those before it, which :nth-last-child(... of S) counts it
+	# among: as for a child gained there, as far as the rules depend on
+	# earlier siblings (style->restyle's sibchanges)
+	if(d.nodes[n].prev != 0 && d.nodes[n].parent != 0)
+		kidschanged(d, d.nodes[n].parent, n);
 }
 
 Doc.attachshadow(d: self ref Doc, host, root: int)

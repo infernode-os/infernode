@@ -2704,6 +2704,10 @@ lay(root: ref Box, width, height: int)
 		tsegs = nil;
 		tsegdoc = curdoc;
 	}
+	if(lastroot != nil && lastroot.doc == curdoc)
+		inflow();	# (kept boxes back in the flow; another document's left as they are)
+	unscroll(curdoc);
+	gridrecs = nil;
 	laygen++;
 	mcs = nil;
 	memos = nil;
@@ -2746,74 +2750,429 @@ lay(root: ref Box, width, height: int)
 	l.pending = nil;
 	shiftmarkers(root);
 	stuck = nil;
-	stickies(root, 0, height);
+	applyscrolls(root);
+	(lastroot, lastvw, lastvh) = (root, width, height);
+	stickies(root, 0, 0, nil, width, height);
 	number(root, 1);
 }
 
-# A sticky box keeps its place in the flow unless that place is above
-# its top inset in the scrollport (Position 3 §3.4); the page is laid
-# out unscrolled, so only a box nearer the top of the page than its
-# inset moves, down, and no further than its containing block's
-# content allows.  A header with top: 0, and a bar with top: 80px under
-# an 80px header, stay where they are (bbc.com/news had its bar 80px
-# low when sticky was taken for relative).
-stickies(b: ref Box, oy, vh: int)
+# Scroll containers' offsets (CSSOM View's scrollTop and scrollLeft, a
+# user scrolling a panel): the page says where each scroller of a node
+# is scrolled to before it lays out (setscrolls), and after layout its
+# content -- its children, the positioned boxes it contains, its line
+# boxes -- is moved up and left by that much, clamped to its scrollable
+# overflow, so painting, hit-testing and boxes' places see it scrolled.
+# A positioned box whose containing block is outside the scroller, and
+# a fixed one, stay put (Overflow 3 §2.1).  Undone before the next
+# layout of the same document, as boxes may be kept for it.
+Scrolled: adt {
+	box:	ref Box;
+	doc:	ref Dom->Doc;
+	x, y:	int;
+};
+scrolledl: list of ref Scrolled;
+scrollset: list of (int, int, int);	# node, x, y: for the next lay()
+
+setscrolls(l: list of (int, int, int))
 {
+	scrollset = l;
+}
+
+scrollshift(b: ref Box, dx, dy: int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k))
+			continue;	# moved by its containing block's pos list, if that is b
+		k.x += dx;
+		k.y += dy;
+	}
+	for(pl := b.pos; pl != nil; pl = tl pl) {
+		(hd pl).x += dx;
+		(hd pl).y += dy;
+	}
+	for(i = 0; i < len b.lines; i++) {
+		ln := b.lines[i];
+		ln.y += dy;
+		for(j := 0; j < len ln.frags; j++) {
+			f := ln.frags[j];
+			f.x += dx;
+			f.y += dy;
+			if(f.kind == Fatomic && f.box != nil && !iskid(b, f.box)) {
+				f.box.x += dx;
+				f.box.y += dy;
+			}
+		}
+	}
+}
+
+iskid(b, k: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++)
+		if(b.kids[i] == k)
+			return 1;
+	return 0;
+}
+
+unscroll(d: ref Dom->Doc)
+{
+	keep: list of ref Scrolled;
+	for(l := scrolledl; l != nil; l = tl l) {
+		s := hd l;
+		if(s.doc == d)
+			scrollshift(s.box, s.x, s.y);
+		else
+			keep = s :: keep;
+	}
+	scrolledl = keep;
+}
+
+scrolledof(b: ref Box): ref Scrolled
+{
+	for(l := scrolledl; l != nil; l = tl l)
+		if((hd l).box == b)
+			return hd l;
+	return nil;
+}
+
+# the right and bottom of b's border box, or of its descendants' if
+# they reach further and b does not clip them; (ox, oy) is b's parent's
+# border box
+overflowmax(b: ref Box, ox, oy: int): (int, int)
+{
+	x := ox + b.x;
+	y := oy + b.y;
+	(mx, my) := (x + b.w, y + b.h);
+	if(b.st.position == Style->Pfixed)
+		return (0, 0);
+	if(isscroller(b) || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
+		return (mx, my);
+	return descmax(b, x, y, mx, my);
+}
+
+# what b's content reaches, from its border box at x, y, at least mx, my
+descmax(b: ref Box, x, y, mx, my: int): (int, int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k) || k.kind == Ktext || k.inl)
+			continue;
+		(ex, ey) := overflowmax(k, x, y);
+		if(ex > mx)
+			mx = ex;
+		if(ey > my)
+			my = ey;
+	}
+	for(pl := b.pos; pl != nil; pl = tl pl) {
+		(ex, ey) := overflowmax(hd pl, x, y);
+		if(ex > mx)
+			mx = ex;
+		if(ey > my)
+			my = ey;
+	}
+	for(i = 0; i < len b.lines; i++) {
+		ln := b.lines[i];
+		if(y + ln.y + ln.h > my)
+			my = y + ln.y + ln.h;
+		for(j := 0; j < len ln.frags; j++) {
+			f := ln.frags[j];
+			if(x + f.x + f.w > mx)
+				mx = x + f.x + f.w;
+			if(f.kind == Fatomic && f.box != nil) {
+				(ex, ey) := overflowmax(f.box, x, y);
+				if(ex > mx)
+					mx = ex;
+				if(ey > my)
+					my = ey;
+			}
+		}
+	}
+	return (mx, my);
+}
+
+# a scroller's client size (its padding box) and scroll size (its
+# scrollable overflow from its padding box's corner, its end padding
+# with it), whatever it is scrolled to
+scrollsize(b: ref Box): (int, int, int, int)
+{
+	cw := b.w - b.bl - b.br;
+	ch := b.h - b.bt - b.bb;
+	(sx, sy) := (0, 0);
+	if((s := scrolledof(b)) != nil)
+		(sx, sy) = (s.x, s.y);
+	(mx, my) := descmax(b, sx, sy, 0, 0);
+	# a grid's scrollable overflow takes in its tracks (Grid 2 §5.3)
+	for(gl := gridrecs; gl != nil; gl = tl gl)
+		if((hd gl).box == b) {
+			g := hd gl;
+			if(len g.cw > 0 && b.bl + b.pl + g.cend > mx)
+				mx = b.bl + b.pl + g.cend;
+			if(len g.rh > 0 && b.bt + b.pt + g.rend > my)
+				my = b.bt + b.pt + g.rend;
+			break;
+		}
+	sw := mx - b.bl + b.pr;
+	sh := my - b.bt + b.pb;
+	if(sw < cw)
+		sw = cw;
+	if(sh < ch)
+		sh = ch;
+	return (cw, ch, sw, sh);
+}
+
+# scroll b to x, y (clamped); where it is now, or -1s if it is not a
+# scroll container
+scrollto(b: ref Box, x, y: int): (int, int)
+{
+	if(b == nil || !isscroller(b) || b.kind == Kinline || b.kind == Ktext)
+		return (-1, -1);
+	stuckwas := stuck != nil;
+	inflow();
+	(cw, ch, sw, sh) := scrollsize(b);
+	if(x > sw - cw)
+		x = sw - cw;
+	if(y > sh - ch)
+		y = sh - ch;
+	if(x < 0)
+		x = 0;
+	if(y < 0)
+		y = 0;
+	s := scrolledof(b);
+	if(s == nil && (x != 0 || y != 0)) {
+		s = ref Scrolled(b, curdoc, 0, 0);
+		scrolledl = s :: scrolledl;
+	}
+	if(s != nil) {
+		scrollshift(b, s.x - x, s.y - y);
+		(s.x, s.y) = (x, y);
+	}
+	if(stuckwas && lastroot != nil && laying == 0)
+		restick();
+	return (x, y);
+}
+
+# where b is scrolled to, its client size and its scroll size
+scrollof(b: ref Box): (int, int, int, int, int, int)
+{
+	if(b == nil || !isscroller(b))
+		return (0, 0, 0, 0, 0, 0);
+	(sx, sy) := (0, 0);
+	if((s := scrolledof(b)) != nil)
+		(sx, sy) = (s.x, s.y);
+	for(l := stuck; l != nil; l = tl l)
+		((hd l).box.x, (hd l).box.y) = ((hd l).flowx, (hd l).flowy);
+	(cw, ch, sw, sh) := scrollsize(b);
+	for(l = stuck; l != nil; l = tl l)
+		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
+	return (sx, sy, cw, ch, sw, sh);
+}
+
+laying := 0;	# in lay(): it sticks them once all are scrolled
+
+applyscrolls(root: ref Box)
+{
+	laying = 1;
+	for(l := scrollset; l != nil; l = tl l) {
+		(n, x, y) := hd l;
+		for(bl := boxes(root, n); bl != nil; bl = tl bl)
+			if(isscroller(hd bl) && (hd bl).kind != Kinline) {
+				scrollto(hd bl, x, y);
+				break;
+			}
+	}
+	scrollset = nil;
+	laying = 0;
+}
+
+# A sticky box keeps its place in the flow unless that place is outside
+# its scrollport inset by its insets (Position 3 §3.4): the viewport's,
+# or its nearest scroll container's padding box as it is scrolled.  The
+# page is laid out unscrolled, so in the viewport only a box nearer the
+# top than its top inset, or further down than its bottom inset allows,
+# moves, and no further than its containing block's content allows.  A
+# header with top: 0, and a bar with top: 80px under an 80px header,
+# stay where they are (bbc.com/news had its bar 80px low when sticky was
+# taken for relative).
+stickies(b: ref Box, ox, oy: int, port: ref Rect, vw, vh: int)
+{
+	x := ox + b.x;
 	y := oy + b.y;
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		st := k.st;
-		if(st.position == Style->Psticky && !k.inl && st.top.kind != Style->Lauto) {
-			t := res(st.top, vh);
-			fy := k.y;
-			room := b.h - b.bb - b.pb - (k.y + k.h + k.mb);
-			ky := y + k.y;
-			if(ky < t) {
-				d := t - ky;
-				if(d > room)
-					d = room;
-				if(d > 0)
-					k.y += d;
-			}
-			stuck = ref Stuck(k, fy, k.y, y, room, t) :: stuck;
-		}
-		stickies(k, y, vh);
+		if(st.position == Style->Psticky && (!k.inl || k.kind != Kinline && k.kind != Ktext))
+			stick(b, k, x, y, port, vw, vh);	# (an atomic inline by its box, which painting places it by)
+		kp := port;
+		if(isscroller(k) && k.kind != Kinline)
+			kp = ref Rect((x + k.x + k.bl, y + k.y + k.bt), (x + k.x + k.w - k.br, y + k.y + k.h - k.bb));
+		stickies(k, x, y, kp, vw, vh);
 	}
 }
 
-# Sticky boxes, for painting: as the page scrolls each keeps its top
-# inset in the viewport, within its containing block (Position 3
-# §3.4).  BBC's header (sticky, top 0) scrolled away, but for its
-# menu button.  Painting moves them for its scroll position and puts
-# them back after, so layout and hit-testing see the unscrolled page.
+# k, sticky in b (whose border box is at x, y on the page), kept in its
+# scrollport inset by its insets, within b's content box (the scrollable
+# overflow, when b is the scroll container).  In the viewport (port nil)
+# as the page scrolls, by top and bottom (stickscroll); in a scroll
+# container, as it is now scrolled, by any.
+stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
+{
+	st := k.st;
+	if(st.top.kind == Style->Lauto && st.bottom.kind == Style->Lauto &&
+	   st.left.kind == Style->Lauto && st.right.kind == Style->Lauto)
+		return;
+	cb := Rect((x + b.bl + b.pl, y + b.bt + b.pt), (x + b.w - b.br - b.pr, y + b.h - b.bb - b.pb));
+	if(isscroller(b) && b.kind != Kinline) {
+		(sx, sy) := (0, 0);
+		if((sc := scrolledof(b)) != nil)
+			(sx, sy) = (sc.x, sc.y);
+		(nil, nil, sw, sh) := scrollsize(b);
+		cb = Rect((x + b.bl + b.pl - sx, y + b.bt + b.pt - sy), (x + b.bl - sx + sw - b.pr, y + b.bt - sy + sh - b.pb));
+	}
+	ky := y + k.y;
+	kx := x + k.x;
+	# how far it may move each way and stay in its containing block, its
+	# margins with it but for auto ones, which only placed it
+	# (position-sticky-margins-002)
+	(mt, mr, mb, ml) := (k.mt, k.mr, k.mb, k.ml);
+	if(st.mt.kind == Style->Lauto)
+		mt = 0;
+	if(st.mr.kind == Style->Lauto)
+		mr = 0;
+	if(st.mb.kind == Style->Lauto)
+		mb = 0;
+	if(st.ml.kind == Style->Lauto)
+		ml = 0;
+	down := cb.max.y - (ky + k.h + mb);
+	up := (ky - mt) - cb.min.y;
+	right := cb.max.x - (kx + k.w + mr);
+	left := (kx - ml) - cb.min.x;
+	s := ref Stuck(k, k.x, k.y, k.x, k.y, y, down, -1, -1, up, k.h, vh, port != nil);
+	stuck = s :: stuck;
+	if(port == nil) {
+		if(st.top.kind != Style->Lauto)
+			s.top = res(st.top, vh);
+		if(st.bottom.kind != Style->Lauto)
+			s.bottom = res(st.bottom, vh);
+		stickone(s, 0);
+		pr := Rect((0, 0), (vw, vh));
+		port = ref pr;
+	} else {
+		pw := port.max.y - port.min.y;
+		d := 0;
+		if(st.top.kind != Style->Lauto) {
+			t := port.min.y + res(st.top, pw);
+			if(ky < t)
+				d = t - ky;
+		}
+		if(st.bottom.kind != Style->Lauto) {
+			lim := port.max.y - res(st.bottom, pw);
+			if(ky + d + k.h > lim)
+				d = lim - (ky + k.h);
+		}
+		# the containing block bounds the offset, in the direction it
+		# moves: a box already out of it stays (position-sticky-bottom-004)
+		if(d > 0 && d > down)
+			d = max(down, 0);
+		if(d < 0 && d < -up)
+			d = -max(up, 0);
+		k.y += d;
+	}
+	pw := port.max.x - port.min.x;
+	d := 0;
+	if(st.left.kind != Style->Lauto) {
+		l := port.min.x + res(st.left, pw);
+		if(kx < l)
+			d = l - kx;
+	}
+	if(st.right.kind != Style->Lauto) {
+		lim := port.max.x - res(st.right, pw);
+		if(kx + d + k.w > lim)
+			d = lim - (kx + k.w);
+	}
+	if(d > 0 && d > right)
+		d = max(right, 0);
+	if(d < 0 && d < -left)
+		d = -max(left, 0);
+	k.x += d;
+	(s.laidx, s.laidy) = (k.x, k.y);
+}
+
+# Sticky boxes, as laid out.  Those in the viewport, for painting: as
+# the page scrolls each keeps its top or bottom inset in the viewport,
+# within its containing block (Position 3 §3.4).  BBC's header (sticky,
+# top 0) scrolled away, but for its menu button.  Painting moves them
+# for its scroll position and puts them back after, so layout and
+# hit-testing see the page as it is unscrolled.  Those in a scroll
+# container are stuck again when it scrolls (restick).
 Stuck: adt {
 	box:	ref Box;
-	flowy:	int;	# its y in the flow
-	laidy:	int;	# its y as laid out (unscrolled)
+	flowx, flowy:	int;	# its place in the flow
+	laidx, laidy:	int;	# its place as laid out (the page unscrolled)
 	py:	int;	# its parent's border box's y on the page
 	room:	int;	# how far down its containing block lets it go
-	top:	int;	# its top inset
+	top:	int;	# its top inset (-1: auto), in the viewport
+	bottom:	int;	# its bottom inset (-1: auto), in the viewport
+	up:	int;	# how far up its containing block lets it go
+	h:	int;
+	vh:	int;	# the viewport's height
+	inner:	int;	# in a scroll container: not moved as the page scrolls
 };
 
 stuck: list of ref Stuck;
+lastroot: ref Box;	# the tree last laid out, and its viewport
+lastvw, lastvh: int;
+
+stickone(s: ref Stuck, sy: int)
+{
+	if(s.inner || s.top < 0 && s.bottom < 0)
+		return;
+	d := 0;
+	if(s.top >= 0) {
+		d = sy + s.top - (s.py + s.flowy);
+		if(d < 0)
+			d = 0;
+	}
+	if(s.bottom >= 0) {
+		lim := sy + s.vh - s.bottom;
+		if(s.py + s.flowy + d + s.h > lim)
+			d = lim - (s.py + s.flowy + s.h);
+	}
+	if(d > s.room)
+		d = s.room;
+	if(d < -s.up)
+		d = -s.up;
+	if(d > 0 && s.room < 0 || d < 0 && s.up < 0)
+		d = 0;
+	s.box.y = s.flowy + d;
+}
 
 stickscroll(sy: int)
 {
-	for(l := stuck; l != nil; l = tl l) {
-		s := hd l;
-		d := sy + s.top - (s.py + s.flowy);
-		if(d > s.room)
-			d = s.room;
-		if(d < 0)
-			d = 0;
-		s.box.y = s.flowy + d;
-	}
+	for(l := stuck; l != nil; l = tl l)
+		stickone(hd l, sy);
+}
+
+# the sticky boxes put back in the flow, as scrollable overflow and
+# scrolling see them
+inflow()
+{
+	for(l := stuck; l != nil; l = tl l)
+		((hd l).box.x, (hd l).box.y) = ((hd l).flowx, (hd l).flowy);
+	stuck = nil;
+}
+
+# a scroll container scrolled: the sticky boxes stuck again
+restick()
+{
+	inflow();
+	if(lastroot != nil)
+		stickies(lastroot, 0, 0, nil, lastvw, lastvh);
 }
 
 unstick()
 {
 	for(l := stuck; l != nil; l = tl l)
-		(hd l).box.y = (hd l).laidy;
+		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
 }
 
 # Give every box its place in tree order (flex items in order-modified
@@ -6123,6 +6482,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	if(ch < 0)
 		rowfloor = repfloor(b, 0);
 	(rows, rownames) := tracksmin(grows, ch, rowgap, rowfloor);
+	(ocnames, ornames) := (colnames, rownames);	# its own, for getComputedStyle
 	# a subgrid's tracks in an axis are its parent's, as the parent
 	# sized them (Grid 2 §9)
 	if(b.subcw != nil)
@@ -6147,9 +6507,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		if(r1 > len rows && b.subrh == nil)
 			rows = growtracks(rows, r1, st.autorows, ch);
 	}
-	if(ars != nil && b.subcw == nil)
-		colnames = areanames(colnames, ars, 1);	# a subgrid inherits them (§9.5)
-	if(ars != nil && b.subrh == nil)
+	# a subgrid has its parent's and adds its own areas' (§9.5)
+	if(ars != nil)
+		colnames = areanames(colnames, ars, 1);
+	if(ars != nil)
 		rownames = areanames(rownames, ars, 0);
 	(items, ncols, nrows) := gridplace(b, len cols, len rows, colnames, rownames, ars);
 	cols = growtracks(cols, ncols, st.autocols, cw);
@@ -6485,6 +6846,211 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	if(kwsize(b.st.minheight) && b.h < hauto)
 		b.h = hauto;
 	gridabs(l, b, cols, cpos, colgap, colnames, ncexp, rows, rpos, rowgap, rownames, nrexp, ars);
+	gridrecord(b, cols, ocnames, rows, ornames, lastend(cols, cpos, colgap), lastend(rows, rpos, rowgap));
+}
+
+# A grid's tracks as last laid out, for the resolved value of
+# grid-template-columns and -rows (Grid 2 §7.2.6): each track's used
+# size and its lines' names, the grid's own
+Gridrec: adt {
+	box:	ref Box;
+	cw, rh:	array of real;
+	cn, rn:	array of list of string;
+	cend, rend:	int;	# where its last column and row end, in its content box
+};
+gridrecs: list of ref Gridrec;
+
+gridrecord(b: ref Box, cols: array of ref Track, cn: array of list of string, rows: array of ref Track, rn: array of list of string, cend, rend: int)
+{
+	cw := array[len cols] of real;
+	for(i := 0; i < len cols; i++)
+		cw[i] = cols[i].base;
+	rh := array[len rows] of real;
+	for(i = 0; i < len rows; i++)
+		rh[i] = rows[i].base;
+	for(l := gridrecs; l != nil; l = tl l)
+		if((hd l).box == b) {
+			(hd l).cw = cw;
+			(hd l).rh = rh;
+			(hd l).cn = cn;
+			(hd l).rn = rn;
+			(hd l).cend = cend;
+			(hd l).rend = rend;
+			return;
+		}
+	gridrecs = ref Gridrec(b, cw, rh, cn, rn, cend, rend) :: gridrecs;
+}
+
+# the resolved value of b's grid-template-columns (cols) or -rows, in
+# CSS pixels at dpr device pixels each: nil when b is no grid laid out
+gridlisting(b: ref Box, cols: int, dpr: real): string
+{
+	if(b == nil)
+		return nil;
+	# a subgrid lists the names of the lines it spans, its own (§9.1)
+	sub := b.st.subrows;
+	tr := b.subrh;
+	v := b.st.gridrows;
+	if(cols) {
+		(sub, tr, v) = (b.st.subcols, b.subcw, b.st.gridcols);
+	}
+	if(sub && tr != nil) {
+		names := sublisting(v, len tr + 1);
+		r := "subgrid";
+		for(i := 0; i < len names; i++)
+			r += " " + namelist(names[i]);
+		return r;
+	}
+	g: ref Gridrec;
+	for(l := gridrecs; l != nil; l = tl l)
+		if((hd l).box == b) {
+			g = hd l;
+			break;
+		}
+	if(g == nil)
+		return nil;
+	(sz, nm) := (g.rh, g.rn);
+	if(cols)
+		(sz, nm) = (g.cw, g.cn);
+	if(len sz == 0)
+		return "none";
+	r := "";
+	for(i := 0; i <= len sz; i++) {
+		if(i < len nm && nm[i] != nil)
+			r += namelist(nm[i]) + " ";
+		if(i < len sz)
+			r += pxstr(sz[i] / dpr) + " ";
+	}
+	return r[0:len r - 1];
+}
+
+namelist(l: list of string): string
+{
+	r := "[";
+	for(; l != nil; l = tl l) {
+		r += hd l;
+		if(tl l != nil)
+			r += " ";
+	}
+	return r + "]";
+}
+
+pxstr(v: real): string
+{
+	# to a thousandth, trailing zeros dropped
+	neg := v < 0.0;
+	if(neg)
+		v = -v;
+	m := big (v * 1000.0);	# a conversion rounds
+	r := string (m / big 1000);
+	f := int (m % big 1000);
+	if(f != 0) {
+		d := sys->sprint("%03d", f);
+		while(d[len d - 1] == '0')
+			d = d[0:len d - 1];
+		r += "." + d;
+	}
+	if(neg && m != big 0)
+		r = "-" + r;
+	return r + "px";
+}
+
+# a subgrid's own line-name lists for n lines: those given after the
+# keyword, a repeat(auto-fill, ...) taking the lines the others leave
+# (as many whole repeats as fit), the whole cut to n (Grid 2 §9.1)
+sublisting(v: array of ref Tok, n: int): array of list of string
+{
+	before, after, rep: list of list of string;
+	(nbefore, nafter, nrep) := (0, 0, 0);
+	seen := 0;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind == Css->Kblock && t.s == "[") {
+			if(seen) {
+				after = blocknames(t) :: after;
+				nafter++;
+			} else {
+				before = blocknames(t) :: before;
+				nbefore++;
+			}
+		} else if(t.kind == Css->Kfunction && t.s == "repeat") {
+			(cnt, auto, lists, nl) := repnames(t);
+			if(auto && !seen) {
+				seen = 1;
+				rep = lists;
+				nrep = nl;
+			} else if(cnt > 0) {
+				for(c := 0; c < cnt; c++)
+					for(ll := lists; ll != nil; ll = tl ll) {
+						if(seen) {
+							after = hd ll :: after;
+							nafter++;
+						} else {
+							before = hd ll :: before;
+							nbefore++;
+						}
+					}
+			}
+		}
+	}
+	nr := 0;
+	if(nrep > 0 && n - nbefore - nafter > 0)
+		nr = (n - nbefore - nafter) / nrep;
+	# the lists were gathered reversed: put them in order
+	ord: list of list of string;
+	l: list of list of string;
+	for(l = revl(before); l != nil; l = tl l)
+		ord = hd l :: ord;
+	for(c := 0; c < nr; c++)
+		for(l = revl(rep); l != nil; l = tl l)
+			ord = hd l :: ord;
+	for(l = revl(after); l != nil; l = tl l)
+		ord = hd l :: ord;
+	ord = revl(ord);
+	a := array[n] of list of string;
+	k := 0;
+	for(l = ord; l != nil && k < n; l = tl l)
+		a[k++] = hd l;
+	return a;	# lines with no names left: []
+}
+
+revl(l: list of list of string): list of list of string
+{
+	r: list of list of string;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+blocknames(t: ref Tok): list of string
+{
+	names: list of string;
+	for(k := len t.kids - 1; k >= 0; k--)
+		if(t.kids[k].kind == Css->Kident)
+			names = t.kids[k].s :: names;
+	return names;
+}
+
+# repeat(count, [a] [b] ...) in a subgrid's listing: its count (0 for
+# auto-fill), whether it is auto-fill, and its name lists in order
+repnames(t: ref Tok): (int, int, list of list of string, int)
+{
+	cnt := 0;
+	auto := 0;
+	lists: list of list of string;
+	n := 0;
+	for(k := 0; k < len t.kids; k++) {
+		x := t.kids[k];
+		if(x.kind == Css->Kident && x.s == "auto-fill")
+			auto = 1;
+		else if(x.kind == Css->Knumber && cnt == 0)
+			cnt = int x.n;
+		else if(x.kind == Css->Kblock && x.s == "[") {
+			lists = blocknames(x) :: lists;
+			n++;
+		}
+	}
+	return (cnt, auto, revl(lists), n);
 }
 
 # Place a grid container's items (Grid 2 §8.5): definite in both
@@ -6856,7 +7422,51 @@ mergenames(parent: array of list of string, a0, a1: int, own: array of list of s
 			for(l := own[i]; l != nil; l = tl l)
 				a[i] = hd l :: a[i];
 	}
+	# an area the subgrid is partly in: its -start and -end names
+	# outside are clipped to the subgrid's edges (Grid 2 §9.5)
+	for(p := 0; p < len parent; p++)
+		for(l := parent[p]; l != nil; l = tl l) {
+			nm := hd l;
+			if(p < a0 && endswith(nm, "-start")) {
+				e := nm[0:len nm - 6] + "-end";
+				if(namedafter(parent, e, a0 + 1) && !haslinename(a[0], nm))
+					a[0] = nm :: a[0];
+			} else if(p > a1 && endswith(nm, "-end")) {
+				st := nm[0:len nm - 4] + "-start";
+				if(namedbefore(parent, st, a1) && !haslinename(a[n-1], nm))
+					a[n-1] = nm :: a[n-1];
+			}
+		}
 	return a;
+}
+
+namedafter(names: array of list of string, nm: string, from: int): int
+{
+	for(i := from; i < len names; i++)
+		if(haslinename(names[i], nm))
+			return 1;
+	return 0;
+}
+
+namedbefore(names: array of list of string, nm: string, upto: int): int
+{
+	for(i := 0; i < upto && i < len names; i++)
+		if(haslinename(names[i], nm))
+			return 1;
+	return 0;
+}
+
+haslinename(l: list of string, nm: string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == nm)
+			return 1;
+	return 0;
+}
+
+endswith(s, t: string): int
+{
+	return len s > len t && s[len s - len t:] == t;
 }
 
 # the items that size an axis: a subgrid in it stands aside for its
@@ -7501,6 +8111,26 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	if(!down)
 		talign = st.aligncontent;
 	pos := trackpos(ptr, tgap, tavail, flowal(talign, trackrev));
+	tclip := st.overflowy == Style->Oclip;
+	if(down)
+		tclip = st.overflowx == Style->Oclip;
+	if(trackrev && avail >= 0 && (talign == Style->ALnormal || talign == Style->ALstretch) && isscroller(b) && !tclip) {
+		# in a scroll container, tracks from the end that overflow do so
+		# at the start, its scroll origin at the end
+		# (grid-lanes-overflow-reverse-001), but for an axis it clips
+		# (-004); elsewhere they overflow at the end
+		# (column-reverse-dense-packing-multi-span-004)
+		fused := real (tgap * ngaps(ptr));
+		for(i = 0; i < n; i++)
+			fused += ptr[i].base;
+		used := ir(fused);	# not the rounded tracks': they can pass it by a pixel (column-reverse-002)
+		if(used > tavail) {
+			for(i = 0; i <= n; i++)
+				pos[i] -= used - tavail;
+			for(i = 0; i < n; i++)
+				ptr[i].endp -= used - tavail;
+		}
+	}
 
 	# the stacking axis: each item's size along it
 	o := array[len items] of int;
@@ -7630,6 +8260,9 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		size = range;
 	free := size - range;
 	off := 0;
+	sclip := st.overflowx == Style->Oclip;	# the stacking axis clipped
+	if(down)
+		sclip = st.overflowy == Style->Oclip;
 	if(free > 0) {
 		al := st.aligncontent;
 		if(!down)
@@ -7643,9 +8276,11 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			if(fillrev)
 				off = free;
 		}
-	} else if(free < 0 && fillrev && savail >= 0 && !isscroller(b)) {
+	} else if(free < 0 && fillrev && savail >= 0 && !(sclip && isscroller(b))) {
 		# filled from the end, what overflows does so at the start
-		# (row-fill-reverse-definite-size-002); a scroll container shows them from its end as they are (grid-lanes-overflow-reverse-001)
+		# (row-fill-reverse-definite-size-002), where a scroll
+		# container cannot scroll to it (grid-lanes-overflow-reverse-001),
+		# but for an axis clipped in a scroll container (-005)
 		al := st.aligncontent;
 		if(!down)
 			al = st.justifycontent;
@@ -9105,6 +9740,13 @@ areaw(t: array of ref Track, pos: array of int, a0, a1, gap: int): int
 
 # where track i ends: the next track's start less the gap, so rounded
 # tracks meet exactly
+lastend(t: array of ref Track, pos: array of int, gap: int): int
+{
+	if(len t == 0)
+		return 0;
+	return trackend(t, pos, len t - 1, gap);
+}
+
 trackend(t: array of ref Track, pos: array of int, i, gap: int): int
 {
 	if(t[i].fit == 2)
@@ -12477,7 +13119,26 @@ intrinsic1(b: ref Box): (int, int)
 					} else if(k.st.minwidth.kind == Style->Lauto && isscroller(k))
 						kmn = mgs(k) + hextra(k);
 				}
-				spreadspan(cols, cmn, cmx, a0, a0 + span, kmn, kmx, gap);
+				if(issubgrid(k, 1) && k.st.width.kind != Style->Lauto) {
+					# a subgrid stands aside for its items, in the
+					# columns they take (Grid 2 §9.5; its width is
+					# not its contribution: contribution-size-flex-tracks-001)
+					(r0, r1) := gridspan(k.st.rowstart, k.st.rowend, nil, 0, nil, 0);
+					rs := spanof(r0, r1, k.st.rowstart, k.st.rowend);
+					sg := ref Gi(k, 0, rs, a0, a0 + span, 0, 0, 0, 0);
+					for(sl := subitems(k, sg, 1, gap); sl != nil; sl = tl sl) {
+						v := hd sl;
+						if(isabs(v.box))
+							continue;
+						(vmn, vmx) := (0, 0);
+						if(!v.empty) {
+							edges(v.box, 0);
+							(vmn, vmx) = contribution(v.box);
+						}
+						spreadspan(cols, cmn, cmx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
+					}
+				} else
+					spreadspan(cols, cmn, cmx, a0, a0 + span, kmn, kmx, gap);
 				c = (a0 + span) % len cols;
 			}
 			# under a min-content constraint a track is its base size:

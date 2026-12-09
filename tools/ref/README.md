@@ -34,9 +34,12 @@ request that touches the engine, and nightly; a failure keeps the run's
 its own: a new commit's results, compared with the old by `wptcmp.py`,
 committed with the new hash.
 
-Tests with any script are counted as `needs-js`, apart from the pass
-rate, even when their pixels happen to match: Charon has no script
-engine, and a pass without the script would be luck.  A pass whose
+Tests with any script (and `reftest-wait`) are loaded as a browser
+session with their scripts run, as Charon shows a page, and painted
+once the root's `reftest-wait` class is gone or after 3 s.  `WPTJS=0`
+renders them without scripts and counts them as `needs-js`, apart from
+the pass rate, as the gate did before Charon ran scripts: a pass
+without the script would be luck.  A pass whose
 rendering is one flat colour is marked `blank` in `results.txt`: test
 and reference showing nothing proves little, and when a fix makes such a
 page draw something, the "regression" is a false pass coming to light.

@@ -18436,7 +18436,7 @@ paintshadows(dst: ref Image, b: ref Box, r: Rect)
 		return;
 	st := b.st;
 	for(i := len st.shadows - 1; i >= 0; i--) {
-		s := st.shadows[i];
+		s := shcol(st.shadows[i], st);
 		if(s.inset || !visible(s.color))
 			continue;
 		sr := Rect((r.min.x + int s.x - int s.spread, r.min.y + int s.y - int s.spread),
@@ -18540,6 +18540,14 @@ paintbackground(dst: ref Image, b: ref Box, r: Rect)
 # Inset shadows, over the background and under the border (Backgrounds
 # 3 §7.1.1): the padding box, less itself moved by the offset and
 # shrunk by the spread, clipped to the padding box
+# a shadow with its currentcolor the box's colour
+shcol(s: ref Style->Shadow, st: ref Style->St): ref Style->Shadow
+{
+	if(s.color != Style->Ccurrent)
+		return s;
+	return ref Style->Shadow(s.x, s.y, s.blur, s.spread, st.color, s.inset);
+}
+
 paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
 {
 	if(noeffects)
@@ -18551,7 +18559,7 @@ paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
 	(rtl, rtr, rbr, rbl) := radii(b);
 	(itl, itr, ibr, ibl) := (inner(rtl, b.bl, b.bt), inner(rtr, b.br, b.bt), inner(rbr, b.br, b.bb), inner(rbl, b.bl, b.bb));
 	for(i := len st.shadows - 1; i >= 0; i--) {
-		s := st.shadows[i];
+		s := shcol(st.shadows[i], st);
 		if(!s.inset || !visible(s.color))
 			continue;
 		sp := int s.spread;
@@ -19826,8 +19834,8 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 			return;
 	}
 	# background-position: a percentage of the room left over
-	px := area.min.x + int (bg.posx.px + bg.posx.pct * real (aw - tw) / 100.0);
-	py := area.min.y + int (bg.posy.px + bg.posy.pct * real (ah - th) / 100.0);
+	px := area.min.x + int bg.posx.resolve(real (aw - tw));	# (min() of percentages of a negative room: background-position-calc-minmax-001)
+	py := area.min.y + int bg.posy.resolve(real (ah - th));
 	xs := tileplaces(bg.rx, px, tw, area.min.x, aw, clip.min.x, clip.max.x);
 	ys := tileplaces(bg.ry, py, th, area.min.y, ah, clip.min.y, clip.max.y);
 	oclip := dst.clipr;
@@ -20798,8 +20806,8 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		# object-fit: the image's size in the content box, centred
 		# there and cut off at its edges (Images 3 §5.5)
 		(dw, dh) := objectbox(b);
-		dr := Rect((cr.min.x + int (b.st.objx.px + b.st.objx.pct * real (cr.dx() - dw) / 100.0),
-			cr.min.y + int (b.st.objy.px + b.st.objy.pct * real (cr.dy() - dh) / 100.0)), (0, 0));
+		dr := Rect((cr.min.x + int b.st.objx.resolve(real (cr.dx() - dw)),
+			cr.min.y + int b.st.objy.resolve(real (cr.dy() - dh))), (0, 0));
 		dr.max = dr.min.add(Point(dw, dh));
 		if(img.r.dx() != dw || img.r.dy() != dh)
 			img = scale(img, dw, dh);

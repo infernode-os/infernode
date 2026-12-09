@@ -4759,10 +4759,8 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		st.outlinew = 0;
 	if(st.colrules == Bnone)
 		st.colrulew = 0;
-	for(i := 0; i < len st.shadows; i++)
-		if(st.shadows[i].color == Ccurrent)
-			st.shadows[i] = ref Shadow(st.shadows[i].x, st.shadows[i].y, st.shadows[i].blur,
-				st.shadows[i].spread, st.color, st.shadows[i].inset);
+	# (a shadow's currentcolor stays the keyword, inherited as one, and is
+	# the box's colour when painted: box-shadow-currentcolor)
 	# blockification (CSS Display 3 §2.7)
 	blockify := 0;
 	if(st.position == Pabsolute || st.position == Pfixed) {

@@ -199,6 +199,8 @@ Style: module
 		indent:	Len;
 		transform:	int;
 		letterspacing:	real;
+		lsabs:	real;	# letter-spacing's length, and its part per px of font size
+		lspct:	real;	# (a percentage inherits as one)
 		wordspacing:	real;
 		whitespace:	int;
 		breakall:	int;	# word-break: break-all
@@ -333,6 +335,7 @@ Style: module
 		fsadjkind:	int;	# font-size-adjust's metric: FAex, FAcap, FAch, FAicw, FAich; -1 for none (inherited)
 		fsadj:	real;	# its value: the aspect wanted, or -1.0 for from-font
 		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees)
+		smgroup:	int;	# scroll-marker-group: 0 none, 1 before, 2 after
 
 		new:	fn(): ref St;		# initial values
 	};
@@ -385,6 +388,8 @@ Style: module
 		firstletter:	array of ref St;
 		firstline:	array of ref St;	# ::first-line's, where rules give it one
 		placeholder:	array of ref St;	# ::placeholder's, where rules give it one
+		scrollmarker:	array of ref St;	# ::scroll-marker's, where it has content
+		smgroup:	array of ref St;	# ::scroll-marker-group's, where rules give it one
 	};
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;

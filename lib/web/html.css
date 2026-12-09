@@ -164,3 +164,8 @@ bdo, bdo[dir] { unicode-bidi: isolate-override; }
 
 /* presentational SVG defaults */
 svg:not(:root) { overflow: hidden; }
+
+/* Overflow 5's scroll markers are links to what they mark, drawn as
+   links are (scroll-marker-011's reference: <a href>) */
+::scroll-marker { color: #0000EE; text-decoration: underline; cursor: pointer; }
+::scroll-marker-group { display: block; }

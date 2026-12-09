@@ -2773,7 +2773,7 @@ St.new(): ref St
 		Astart, Aauto,
 		z,
 		TTnone,
-		0.0, 0.0,
+		0.0, 0.0, 0.0, 0.0,
 		Wnormal, 0, 0, 0, 0,
 		0, Ccurrent, 0,
 		VAbaseline, z,
@@ -2797,7 +2797,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -2844,6 +2844,8 @@ inherit(p: ref St): ref St
 	s.indenteach = p.indenteach;
 	s.transform = p.transform;
 	s.letterspacing = p.letterspacing;
+	s.lsabs = p.lsabs;
+	s.lspct = p.lspct;
 	s.nokern = p.nokern;
 	s.fvlig = p.fvlig;
 	s.fvcaps = p.fvcaps;
@@ -2987,7 +2989,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	}
 	lastenv = ref *env;	# for light-dark() in colours parsed without a context
 	setdpr(env);
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
+	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
 	cqcomp = c;
 	m := matcher(d, env);
 	root := d.root();
@@ -3136,7 +3138,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				scopes = scopeindexes(d, f, s, env);
 		}
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
-			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
+			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
 		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 		seen: list of int;
 		starts: list of int;
@@ -3190,7 +3192,8 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	lastenv = ref *env;
 	setdpr(env);
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
-		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n));
+		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
+		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n));
 	cqcomp = c;
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 	share := array[Nshare] of list of (string, ref Shared);
@@ -3221,7 +3224,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 			if(nd.kind == Dom->Element) {
 				pp := parentel(d, n);
 				ps := c.st[pp];
-				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n]) = (nil, nil, nil, nil, nil, nil);
+				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				if(ps == nil) {
 					unstyle(d, c, n, n);
 					skip = 1;
@@ -3371,7 +3374,8 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 	lastenv = ref *env;
 	setdpr(env);
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
-		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n));
+		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
+		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n));
 	cqcomp = c;
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
 	share := array[Nshare] of list of (string, ref Shared);
@@ -3416,7 +3420,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 				extra := hostrules(m, f, scopes, n);
 				for(sl2 := slottedrules(m, f, scopes, n); sl2 != nil; sl2 = tl sl2)
 					extra = hd sl2 :: extra;
-				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n]) = (nil, nil, nil, nil, nil, nil);
+				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				ps: ref St;
 				if(pp != 0)
 					ps = c.st[pp];
@@ -3491,7 +3495,7 @@ styleagain(d: ref Doc, s: ref Styles, f: ref Dom->Flat, scopes: list of (int, re
 	st := styleof(m, idx, a, ps, ctx, c, array[Nshare] of list of (string, ref Shared), pf, extra);
 	(sibdoc, sibnode) = (nil, 0);
 	return differ(st, prev.st[a]) || differ(c.before[a], prev.before[a]) || differ(c.after[a], prev.after[a]) ||
-		differ(c.marker[a], prev.marker[a]);
+		differ(c.marker[a], prev.marker[a]) || differ(c.scrollmarker[a], prev.scrollmarker[a]) || differ(c.smgroup[a], prev.smgroup[a]);
 }
 
 differ(a, b: ref St): int
@@ -3555,7 +3559,7 @@ clearall(d: ref Doc, f: ref Dom->Flat, c: ref Computed, r: int)
 {
 	for(k := r; k != 0; k = next(d, k, r)) {
 		if(k < len c.st)
-			(c.st[k], c.before[k], c.after[k], c.marker[k], c.firstletter[k], c.firstline[k], c.placeholder[k]) = (nil, nil, nil, nil, nil, nil, nil);
+			(c.st[k], c.before[k], c.after[k], c.marker[k], c.firstletter[k], c.firstline[k], c.placeholder[k], c.scrollmarker[k], c.smgroup[k]) = (nil, nil, nil, nil, nil, nil, nil, nil, nil);
 		for(l := f.roots; l != nil; l = tl l)
 			if((hd l).t0 == k && (hd l).t1 != r)
 				clearall(d, f, c, (hd l).t1);
@@ -3614,7 +3618,7 @@ unstyle(d: ref Doc, c: ref Computed, n, top: int)
 {
 	while(n != 0) {
 		if(n < len c.st)
-			(c.st[n], c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n]) = (nil, nil, nil, nil, nil, nil, nil);
+			(c.st[n], c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil, nil);
 		n = next(d, n, top);
 	}
 }
@@ -3651,7 +3655,7 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 		chain = p :: chain;
 	if(chain == nil || hd chain != root)
 		return nil;	# not in the document's tree
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
+	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St);
 	cqcomp = c;
 	m := matcher(d, env);
 	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
@@ -3863,6 +3867,7 @@ Shared: adt {
 	firstletter:	ref St;
 	firstline:	ref St;
 	placeholder:	ref St;
+	scrollmarker, smgroup:	ref St;
 };
 
 # Elements whose style is computed from the same inputs -- parent style,
@@ -3891,6 +3896,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 				c.firstletter[n] = x.firstletter;
 				c.firstline[n] = x.firstline;
 				c.placeholder[n] = x.placeholder;
+				c.scrollmarker[n] = x.scrollmarker;
+				c.smgroup[n] = x.smgroup;
 				return x.st;
 			}
 	}
@@ -3945,10 +3952,13 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		c.firstletter[n] = pseudostyle(pse, "first-letter", fparent, ctx);
 		c.firstline[n] = pseudostyle(pse, "first-line", st, ctx);
 		c.placeholder[n] = pseudostyle(pse, "placeholder", st, ctx);
+		c.scrollmarker[n] = pseudostyle(pse, "scroll-marker", st, ctx);
+		if(st.smgroup)
+			c.smgroup[n] = pseudostyle(pse, "scroll-marker-group", st, ctx);
 	}
 	(attrdoc, attrnode) = (oad, oan);
 	if(key != nil)
-		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n])) :: share[slot];
+		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n])) :: share[slot];
 	return st;
 }
 
@@ -4072,19 +4082,25 @@ pseudostyle(pse: list of (string, ref Md), name: string, parent: ref St, ctx: re
 {
 	mds: list of ref Md;
 	n := 0;
+	content := 0;
 	for(; pse != nil; pse = tl pse)
 		if((hd pse).t0 == name) {
 			mds = (hd pse).t1 :: mds;
 			n++;
+			if((hd pse).t1.decl.name == "content")
+				content = 1;
 		}
-	if(n == 0)
-		return nil;
+	if(n == 0 || !content && name == "scroll-marker")
+		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	st := cascade(sortmd(mds, n), parent, ctx);
-	if(name != "marker" && name != "first-letter" && name != "first-line" && name != "placeholder" && st.content == nil)
+	if(name != "marker" && name != "first-letter" && name != "first-line" && name != "placeholder" && name != "scroll-marker-group" && st.content == nil)
 		return nil;	# content: normal/none generates no box
 	if(st.display == Dnone && name != "marker")
 		return nil;	# not generated: its counters do not count either
-	fixup(st, parent, parent, nil, 0);
+	bp := parent;
+	if(name == "scroll-marker")
+		bp = nil;	# its box is in the scroll-marker-group's, which blockifies it if it must (scroll-marker-012)
+	fixup(st, parent, bp, nil, 0);
 	return st;
 }
 
@@ -4257,6 +4273,8 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	}
 	if(st.fskw > 0.0)
 		st.fontsize = st.fskw * mediumsize(st.family);
+	if(st.lspct != 0.0)
+		st.letterspacing = st.lsabs + st.lspct * st.fontsize;
 	ctx.fs = st.fontsize;
 	ctx.fam = st.family;
 	ctx.weight = st.weight;
@@ -7792,7 +7810,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			(ok, l) = (1, kw(Lcontent));
 		if(!ok && nm == "height" && calcsizeauto(v))
 			(ok, l) = (1, kw(Lfit));	# a block's content height, as auto's, but not auto (no quirk fills it)
-		if(!ok && (nm == "width" || nm == "min-width" || nm == "min-height"))
+		if(!ok && (nm == "width" || nm == "min-width" || nm == "min-height" || nm == "height"))
 			(ok, l) = calcsize(v, ctx);
 		if(ok && (nm == "min-width" || nm == "min-height") && l.kind == Lcalc && l.e != nil) {
 			# a minimum's percentages of an indefinite size are 0: its
@@ -8888,14 +8906,20 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.transform = t;
 	"letter-spacing" or "word-spacing" =>
 		sp := 0.0;
+		(a, pc) := (0.0, 0.0);
 		if(id != "normal") {
 			(ok, l) := length(v, ctx);
 			if(!ok)
 				return 0;
 			sp = l.resolve(st.fontsize);
+			a = l.resolve(0.0);
+			pc = (l.resolve(100.0) - a) / 100.0;
 		}
-		if(nm == "letter-spacing")
+		if(nm == "letter-spacing") {
 			st.letterspacing = sp;
+			st.lsabs = a;
+			st.lspct = pc;
+		}
 		else
 			st.wordspacing = sp;
 	"font-variation-settings" =>
@@ -9566,6 +9590,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.pointer = id != "none";
 	"appearance" =>
 		st.appearance = id != "none";
+	"scroll-marker-group" =>
+		case id {
+		"none" => st.smgroup = 0;
+		"before" => st.smgroup = 1;
+		"after" => st.smgroup = 2;
+		* => return 0;
+		}
 	"-x-ignored" =>
 		;
 	* =>
@@ -10395,7 +10426,12 @@ copyprop(d, s: ref St, nm: string)
 		d.indent = s.indent;
 		d.indenteach = s.indenteach;
 	"text-transform" => d.transform = s.transform;
-	"letter-spacing" => d.letterspacing = s.letterspacing;
+	"letter-spacing" =>
+		d.lsabs = s.lsabs;
+		d.lspct = s.lspct;
+		d.letterspacing = s.letterspacing;
+		if(s.lspct != 0.0)
+			d.letterspacing = s.lsabs + s.lspct * d.fontsize;
 	"font-kerning" => d.nokern = s.nokern;
 	"font-feature-settings" => d.ffs = s.ffs;
 	"font-language-override" => d.langover = s.langover;
@@ -10480,6 +10516,7 @@ copyprop(d, s: ref St, nm: string)
 	"cursor" => d.cursor = s.cursor;
 	"pointer-events" => d.pointer = s.pointer;
 	"appearance" => d.appearance = s.appearance;
+	"scroll-marker-group" => d.smgroup = s.smgroup;
 	"accent-color" => d.accent = s.accent;
 	"caret-color" => d.caret = s.caret;
 	"-webkit-text-fill-color" => d.textfill = s.textfill;

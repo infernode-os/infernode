@@ -326,6 +326,7 @@ Style: module
 		bellipsis:	string;	# block-ellipsis: the string drawn, the ellipsis for auto, nil for no-ellipsis (inherited)
 		wrapavoid:	int;	# wrap-inside: avoid (not inherited)
 		indenteach:	int;	# text-indent: each-line (inherited with it)
+		bkeep:	array of int;	# the border widths and colours as computed (bt br bb bl bct bcr bcb bcl), where style none zeroed a width or currentcolor was resolved: what inherit takes; nil when they are the used ones
 
 		new:	fn(): ref St;		# initial values
 	};

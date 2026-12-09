@@ -2645,7 +2645,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4532,6 +4532,14 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		if(ok)
 			st.bgcolor = c;
 	}
+	# what inherit takes: the widths before style none zeroes them
+	# (Backgrounds 3: the used width is 0, not the computed;
+	# border-width-011) and currentcolor as itself (border-color-011)
+	st.bkeep = nil;
+	if(st.bct == Ccurrent || st.bcr == Ccurrent || st.bcb == Ccurrent || st.bcl == Ccurrent ||
+	   st.bt != 0 && (st.bst == Bnone || st.bst == Bhidden) || st.br != 0 && (st.bsr == Bnone || st.bsr == Bhidden) ||
+	   st.bb != 0 && (st.bsb == Bnone || st.bsb == Bhidden) || st.bl != 0 && (st.bsl == Bnone || st.bsl == Bhidden))
+		st.bkeep = array[] of {st.bt, st.br, st.bb, st.bl, st.bct, st.bcr, st.bcb, st.bcl};
 	if(st.bct == Ccurrent) st.bct = st.color;
 	if(st.bcr == Ccurrent) st.bcr = st.color;
 	if(st.bcb == Ccurrent) st.bcb = st.color;
@@ -9708,18 +9716,18 @@ copyprop(d, s: ref St, nm: string)
 	"padding-right" => d.pr = s.pr;
 	"padding-bottom" => d.pb = s.pb;
 	"padding-left" => d.pl = s.pl;
-	"border-top-width" => d.bt = s.bt;
-	"border-right-width" => d.br = s.br;
-	"border-bottom-width" => d.bb = s.bb;
-	"border-left-width" => d.bl = s.bl;
+	"border-top-width" => d.bt = s.bt; if(s.bkeep != nil) d.bt = s.bkeep[0];
+	"border-right-width" => d.br = s.br; if(s.bkeep != nil) d.br = s.bkeep[1];
+	"border-bottom-width" => d.bb = s.bb; if(s.bkeep != nil) d.bb = s.bkeep[2];
+	"border-left-width" => d.bl = s.bl; if(s.bkeep != nil) d.bl = s.bkeep[3];
 	"border-top-style" => d.bst = s.bst;
 	"border-right-style" => d.bsr = s.bsr;
 	"border-bottom-style" => d.bsb = s.bsb;
 	"border-left-style" => d.bsl = s.bsl;
-	"border-top-color" => d.bct = s.bct;
-	"border-right-color" => d.bcr = s.bcr;
-	"border-bottom-color" => d.bcb = s.bcb;
-	"border-left-color" => d.bcl = s.bcl;
+	"border-top-color" => d.bct = s.bct; if(s.bkeep != nil) d.bct = s.bkeep[4];
+	"border-right-color" => d.bcr = s.bcr; if(s.bkeep != nil) d.bcr = s.bkeep[5];
+	"border-bottom-color" => d.bcb = s.bcb; if(s.bkeep != nil) d.bcb = s.bkeep[6];
+	"border-left-color" => d.bcl = s.bcl; if(s.bkeep != nil) d.bcl = s.bkeep[7];
 	"border-top-left-radius" => d.rtl = s.rtl;
 	"border-top-right-radius" => d.rtr = s.rtr;
 	"border-bottom-right-radius" => d.rbr = s.rbr;

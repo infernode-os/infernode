@@ -45,7 +45,7 @@ Jslex: module
 		template:	fn(l: self ref Lex, at: int): ref Tok;
 		# Pass over the function body whose { is at pos, making no
 		# tokens: nil if it cannot be sure of it (the body is then to
-		# be parsed), or if the body mentions eval.  The lexer's place
+		# be parsed), or if the body calls eval.  The lexer's place
 		# is unchanged.  Nothing in the body is checked: its errors
 		# are found when it is parsed.
 		skim:	fn(l: self ref Lex, pos: int): ref Skim;

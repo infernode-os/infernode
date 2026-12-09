@@ -213,7 +213,8 @@ lazyrecord(p: ref P, bodypos, end, expr: int)
 # The lexer finds the first two from the characters (Lex.skim); the
 # errors are then found when the function is called (as the checker's
 # always were, for a lazy body), or never.  Where the lexer is not
-# sure, and where the body has a direct eval, the body is parsed.
+# sure, and where the body has a direct eval, the body is parsed and
+# kept, and it is the functions in it that are lazy.
 # 0: none passed over; 1: passed over; 2: parsed all the same, and
 # what the lexer found compared with what the parse did (skimbad
 # counts those that differ, and each is printed).
@@ -240,6 +241,16 @@ skim(p: ref P, bodypos: int): ref Lazyfn
 	k := p.l.skim(bodypos);
 	if(k == nil) {
 		nskimrefused++;
+		if(p.skimok == 1) {
+			# parsed where it is, and kept: it is no root, and
+			# the functions in it are lazy in their turn (one
+			# eval in a bundle's outer function is not every
+			# function in it parsed)
+			p.lroot = 0;
+			p.lnames = nil;
+			if(p.lheads != nil)
+				p.lheads = tl p.lheads;
+		}
 		return nil;
 	}
 	nskimmed++;
@@ -348,8 +359,6 @@ lazyname(p: ref P, s: string)
 	if(p.lroot == 0)
 		return;
 	p.lnames = s :: p.lnames;
-	if(s == "eval")
-		p.leval = 1;
 }
 
 # this, super, new.target or arguments here belong to the functions
@@ -2564,6 +2573,12 @@ calltail(p: ref P, pos: int, e: ref Node, nonew: int): ref Node
 				if(nonew)
 					break;
 				args := arguments(p);
+				if(p.lroot != 0)
+					pick id := e {
+					Ident =>
+						if(id.name == "eval")
+							p.leval = 1;	# a direct eval: the function is kept
+					}
 				e = ref Node.Call(pos, p.prevend, e, args, 0);
 				continue;
 			}

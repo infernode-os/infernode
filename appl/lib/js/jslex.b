@@ -263,7 +263,7 @@ Garrow:	con 8;		# { of an arrow function's body
 Gclass:	con 16;		# class seen here: the next { at this depth is its body
 Gcdecl:	con 32;		# that class is a declaration
 # the token before
-Pother, Pdot, Pfnp, Parrow, Pctl, Pfor, Pstatic: con iota;
+Pother, Pdot, Pfnp, Parrow, Pctl, Pfor, Pstatic, Pparen: con iota;
 
 skseen: array of string;
 skstamp: array of int;
@@ -604,7 +604,15 @@ skim1(l: ref Lex, pos: int): ref Skim
 				}
 				case name {
 				"eval" =>
-					return nil;
+					# a direct eval is eval(...), or (eval)(...);
+					# (0, eval)(...) and a.b = eval are not
+					case skpeek(l) {
+					'(' =>
+						return nil;
+					')' =>
+						if(pv == Pparen)
+							return nil;
+					}
 				"arguments" =>
 					if(nonarrow == 0)
 						specials |= SKarguments;
@@ -734,9 +742,10 @@ skim1(l: ref Lex, pos: int): ref Skim
 				nt[0:] = tern;
 				tern = nt;
 			}
-			if(c == '(')
+			if(c == '(') {
 				kind[d] = Lparen;
-			else
+				prev = Pparen;
+			} else
 				kind[d] = Lbrack;
 			flag[d] = g;
 			tern[d] = 0;

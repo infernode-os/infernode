@@ -2102,13 +2102,22 @@ selhit(a: array of ref Sel, p: Point): (int, int)
 		return (best, 0);
 	if(p.x >= it.x + it.f.w)
 		return (best, len t);
-	# the character whose middle is past the point
-	for(k := 0; k < len t; k++) {
+	# the first character whose middle is past the point.  Its middle
+	# grows with its offset, so it is found by halving: measuring each
+	# character's in turn measured the text before it each time, the
+	# square of the fragment's length (a word of 6000 characters held
+	# the session for over a minute)
+	lo := 0;
+	hi := len t;
+	while(lo < hi) {
+		k := (lo + hi) / 2;
 		mid := (fragx(it.f, k) + fragx(it.f, k + 1)) / 2;
 		if(it.x + mid > p.x)
-			return (best, k);
+			hi = k;
+		else
+			lo = k + 1;
 	}
-	return (best, len t);
+	return (best, lo);
 }
 
 wordchar(c: int): int

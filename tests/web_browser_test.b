@@ -666,6 +666,27 @@ testSelect(t: ref T)
 			(hd rects).min.x, (hd rects).min.y, (hd rects).max.x, (hd rects).max.y, r.min.x, r.min.y, r.max.x, r.max.y));
 }
 
+# A point selected inside a word of 8000 letters, a fragment of its
+# own: the character there is found in time and the selection is that
+# many letters.  Each character's place was measured in turn, each by
+# the text before it: the square of the word's length, and a long word
+# held the session (and its lock) for minutes
+testSelectLongWord(t: ref T)
+{
+	t.assertseq(nav(t, "open " + DIR + "longword.html"), "done " + DIR + "longword.html", "load");
+	t0 := sys->millisec();
+	(w, nil) := sess.selection(Point(0, 2), Point(30000, 2), 0, 0);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("selected %d letters in %d ms", len w, ms));
+	t.assert(ms < 3000, sys->sprint("selected in %d ms", ms));
+	t.assert(len w > 100 && len w < 8000, sys->sprint("part of the word: %d letters", len w));
+	for(i := 0; i < len w; i++)
+		if(w[i] != 'm') {
+			t.error(sys->sprint("letter %d is %c", i, w[i]));
+			break;
+		}
+}
+
 # ctl's zoom: the page laid out again at twice the pixels to the CSS
 # px, its text drawn twice the size and the same text; a bad ratio
 # refused; back at 1, as it was
@@ -964,6 +985,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ImageBusy", testImageBusy);
 	run("Lazy", testLazy);
 	run("Select", testSelect);
+	run("SelectLongWord", testSelectLongWord);
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);

@@ -13261,6 +13261,7 @@ Ln: adt {
 	brk:	int;		# ended by a break: a <br>, or a preserved newline (a textarea's, a pre's)
 	wstart:	real;		# where the line's run of glyphs began, Nostart before anything is placed (textfrag)
 	phase:	real;		# the fraction of a pixel the line's left edge is past ln.left: a float's (bandfrac)
+	spwrap:	int;		# the last space placed may break: its own white-space, or one collapsed into it, allows it
 };
 
 Nostart: con -1.0e9;
@@ -13678,7 +13679,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	para := 0;
 	joinruns(items);
 	(items, para) = bidiitems(b, items);
-	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0);
+	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0, 0);
 	if(anonafter(b))
 		ln.indent = 0.0;
 	linestart(f, ln);
@@ -13779,6 +13780,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			fr := textfrag(ln, it);
 			fr.w = ir(w);
 			ln.frags = fr :: ln.frags;
+			ln.spwrap = !it.nowrap;
 			ln.x += w;
 			if(it.hang == 1)
 				ln.x -= w;	# a hanging mark takes no room (finish moves it before the start edge)
@@ -14818,7 +14820,17 @@ spacebefore(ln: ref Ln, it: ref Item): int
 		f := hd fl;
 		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
 			continue;
-		return f.kind == Ftext && (f.text == " " || hangsep(f.text)) && !nowrapbetween(f.box, it.box);
+		if(f.kind != Ftext || f.text != " " && !hangsep(f.text))
+			return 0;
+		# an opportunity outside nowrap text, as one collapsed into
+		# the space may be (white-space-007); or the space's own,
+		# by its own white-space (Text 3 §5.1: a space's
+		# opportunity is its box's, not the common ancestor's;
+		# white-space-wrap-after-nowrap-001)
+		if(!nowrapbetween(f.box, it.box) || ln.spwrap)
+			return 1;
+		ws := f.box.st.whitespace;
+		return ws != Style->Wnowrap && ws != Style->Wpre;
 	}
 	return 0;
 }
@@ -15090,7 +15102,7 @@ removebox(l: list of ref Box, b: ref Box): list of ref Box
 
 newline(f: ref Ifc, old: ref Ln, opened: list of ref Box): ref Ln
 {
-	ln := ref Ln(old.para, nil, 0.0, f.cw, 0, 0, nil, 0.0, nil, nil, 0, Nostart, 0.0);
+	ln := ref Ln(old.para, nil, 0.0, f.cw, 0, 0, nil, 0.0, nil, nil, 0, Nostart, 0.0, 0);
 	linestart(f, ln);
 	# inline boxes still open continue on the new line
 	r: list of ref Box;

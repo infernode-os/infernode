@@ -2541,6 +2541,8 @@ lay(root: ref Box, width, height: int)
 			a := hd vp;
 			if(a.icb != nil && a.area == nil)
 				a.area = inlinearea(root, a.icb);
+			if(a.icb != nil && a.area == nil && !underclamp(a.icb))
+				a.area = emptyicb(a, root);
 			if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil)
 				a.area = flexarea(root, a.sparent);
 			layabs(l, a, root, Rect((-root.x, -root.y), (width - root.x, height - root.y)));
@@ -9586,15 +9588,20 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		if(st.dirrtl)
 			k.x = cx[c.c + c.cs - 1] - rx;
 		k.y = rowy[c.r] - ry;
-		relative(k, cw, -1);
+		relative(k, cw, fixedh(row));
 	}
 	# relatively positioned rows and row groups move once their cells
-	# are placed within them (position-relative-table-tr-top, -tbody-top)
+	# are placed within them (position-relative-table-tr-top, -tbody-top);
+	# a percentage inset is of the part holding it, as specified
+	# (position-relative-011, -012, -013)
 	for(r = 0; r < nr; r++) {
-		relative(t.rows[r], cw, -1);
 		g := t.groups[r];
+		if(g != nil)
+			relative(t.rows[r], cw, fixedh(g));
+		else
+			relative(t.rows[r], cw, fixedh(b));
 		if(g != nil && (r == 0 || t.groups[r-1] != g))
-			relative(g, cw, -1);
+			relative(g, cw, fixedh(b));
 	}
 	capsh := gridtop - b.bt - b.pt;	# the captions, above and below, outside the table box
 	if(t.tb != nil)
@@ -9736,6 +9743,22 @@ inlinearea(cb, p: ref Box): ref Rect
 	if(!ok)
 		return nil;
 	return ref r;
+}
+
+# A positioned inline box with no fragment (nothing in flow in it):
+# an empty rectangle where it is, which is where the box would have
+# been (nested-inline-abspos-child)
+emptyicb(a: ref Abs, cb: ref Box): ref Rect
+{
+	sx := a.sx;
+	sy := a.sy;
+	if(a.frag != nil)
+		sx = a.frag.x;
+	for(p := a.sparent; p != nil && p != cb; p = p.parent) {
+		sx += p.x;
+		sy += p.y;
+	}
+	return ref Rect((sx, sy), (sx, sy));
 }
 
 spanextent(b, p: ref Box, ox, oy, ok: int, r: Rect): (int, Rect)
@@ -9892,6 +9915,15 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 }
 
 # relative and sticky positioning: shift the box after it is placed
+# a table part's height when it is a length, else -1
+fixedh(b: ref Box): int
+{
+	h := b.st.height;
+	if(h.kind != Style->Lpx || h.pct != 0.0 || h.e != nil)
+		return -1;
+	return ir(h.px);
+}
+
 relative(k: ref Box, cbw, cbh: int)
 {
 	st := k.st;
@@ -9942,6 +9974,8 @@ positioned(l: ref L, b: ref Box)
 		a := hd mine;
 		if(a.icb != nil && a.area == nil)
 			a.area = inlinearea(b, a.icb);
+		if(a.icb != nil && a.area == nil && !underclamp(a.icb))
+			a.area = emptyicb(a, b);
 		if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil)
 			a.area = flexarea(b, a.sparent);
 		layabs(l, a, b, pr);
@@ -10155,6 +10189,12 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		# content care (a flex container's items stretch to it:
 		# web.dev's tabs, a nav at inset: 0, were their text's height)
 		h = clamph(k, cbh - top - bottom - k.mt - k.mb, cbh);
+		# a keyword max- or min-height is the content's height, as laid
+		# out at auto (position-absolute-fit-content)
+		if(kwsize(st.maxheight) && h > k.h)
+			h = k.h;
+		if(kwsize(st.minheight) && h < k.h)
+			h = k.h;
 		imposeh(l, k, h, cbw, cbh);
 	} else if(stretchkw(st.height)) {
 		avail := cbh;

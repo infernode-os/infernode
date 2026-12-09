@@ -7,7 +7,9 @@ implement CharonBatch;
 #
 # list has a line "url outimg" per page, or "url outimg -d" to print
 # the page's box tree on stderr too (to compare a page laid out after
-# others with the same page alone).  Each page is laid out for a
+# others with the same page alone), or "url outimg -s" to load it in a
+# browser session with its scripts run: painted once it has loaded and
+# its root has no class reftest-wait (WPT's signal), or after 3 s.  Each page is laid out for a
 # width x height viewport and that viewport is written to outimg as an
 # image(6).  One line goes to stdout per page, "ok outimg <ms>" or
 # "fail outimg <reason>", so a driver can resume after a crash or a
@@ -23,6 +25,8 @@ include "bufio.m";
 	bufio: Bufio;
 	Iobuf: import bufio;
 include "web/dom.m";
+	dom: Dom;
+	Doc: import dom;
 include "web/css.m";
 include "web/style.m";
 include "outlinefont.m";
@@ -32,6 +36,9 @@ include "web/layout.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;
+include "web/browser.m";
+	browser: Browser;
+	Session: import browser;
 
 CharonBatch: module
 {
@@ -77,12 +84,16 @@ init(nil: ref Draw->Context, args: list of string)
 	img := disp.newimage(Rect((0, 0), (w, h)), Draw->XRGB32, 0, Draw->White);
 	while((l := f.gets('\n')) != nil) {
 		(n, fl) := sys->tokenize(l, " \t\n");
-		if(n != 2 && !(n == 3 && hd tl tl fl == "-d"))
+		if(n != 2 && !(n == 3 && (hd tl tl fl == "-d" || hd tl tl fl == "-s")))
 			continue;
 		url := hd fl;
 		out := hd tl fl;
 		t0 := sys->millisec();
-		e := render(disp, img, url, out, w, h, n == 3);
+		e: string;
+		if(n == 3 && hd tl tl fl == "-s")
+			e = scripted(disp, img, url, out, w, h);
+		else
+			e = render(disp, img, url, out, w, h, n == 3);
 		if(e != nil)
 			sys->fprint(stdout, "fail %s %s\n", out, e);
 		else
@@ -106,6 +117,126 @@ render(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, dump: in
 			}
 			sys->fprint(sys->fildes(2), "%s", layout->dump(p.root));
 		}
+		return writeimg(img, out);
+	} exception e {
+	"*" =>
+		return "exception: " + e;
+	}
+}
+
+# a page with its scripts, in a session of its own
+scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): string
+{
+	if(browser == nil) {
+		browser = load Browser Browser->PATH;
+		dom = load Dom Dom->PATH;
+		if(browser == nil || dom == nil)
+			return sys->sprint("load browser: %r");
+		if((err := browser->init(disp)) != nil)
+			return err;
+	}
+	s := Session.new(w, h);
+	{
+		s.configure("scripts on");
+		ev := s.listen();
+		donec := chan[1] of string;
+		quit := chan of int;
+		spawn waitdone(ev, donec, quit);
+		s.open(url);
+		e: string;
+		tc := chan of int;
+		spawn timer(tc, 10000);
+		alt {
+		e = <-donec =>
+			;
+		<-tc =>
+			e = "error: not loaded in 10 s";
+		}
+		if(e[0] == 'e') {
+			finish(s, ev, quit);
+			return e;
+		}
+		# WPT's reftest-wait: the test says when it is ready
+		t := 0;
+		for(t = 0; t < 3000; t += 20) {
+			p := s.pg;
+			if(p == nil || p.doc == nil)
+				break;
+			r := p.doc.root();
+			if(r == 0 || !hasword(p.doc.attr(r, "class"), "reftest-wait"))
+				break;
+			sys->sleep(20);
+		}
+		sys->sleep(50);	# a frame's worth for what it started
+		# paint gives up while a script holds the page: again, as the
+		# window would at its next update
+		painted := 0;
+		for(t = 0; !painted && t < 5000; t += 20) {
+			img.draw(img.r, disp.white, nil, (0, 0));
+			painted = s.paint(img, Point(0, 0));
+			if(!painted)
+				sys->sleep(20);
+		}
+		finish(s, ev, quit);
+		if(!painted)
+			return "not painted: its scripts held the page";
+		return writeimg(img, out);
+	} exception x {
+	"*" =>
+		s.close();
+		page->set("scripts off");
+		return "exception: " + x;
+	}
+}
+
+# the session let go, its listener stopped, and the pages after
+# rendered without scripts again (the setting is the engine's)
+finish(s: ref Session, ev: chan of string, quit: chan of int)
+{
+	s.unlisten(ev);
+	s.close();
+	quit <-= 1;
+	page->set("scripts off");
+}
+
+# the first "done" or "error" a session says; the rest are let go
+waitdone(ev: chan of string, donec: chan of string, quit: chan of int)
+{
+	said := 0;
+	for(;;) alt {
+	e := <-ev =>
+		if(!said && (len e >= 4 && e[0:4] == "done" || len e >= 5 && e[0:5] == "error")) {
+			said = 1;
+			donec <-= e;
+		}
+	<-quit =>
+		return;
+	}
+}
+
+timer(c: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	alt {
+	c <-= 1 =>
+		;
+	* =>
+		;
+	}
+}
+
+hasword(s, w: string): int
+{
+	(nil, l) := sys->tokenize(s, " \t\n\r\f");
+	for(; l != nil; l = tl l)
+		if(hd l == w)
+			return 1;
+	return 0;
+}
+
+writeimg(img: ref Draw->Image, out: string): string
+{
+	{
 		fd := sys->create(out, Sys->OWRITE, 8r644);
 		if(fd == nil)
 			return sys->sprint("create: %r");

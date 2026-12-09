@@ -111,6 +111,13 @@ def compare(a, b, fuzzy):
     return mdlo <= mx <= mdhi and tplo <= n <= tphi, mx, n
 
 
+# WPTJS=1: a page with a script is loaded with its scripts run (a
+# browser session, as Charon shows it), and its test judged by its
+# pixels like any other
+SCRIPTS = bool(os.environ.get('WPTJS'))
+SCRIPTED = set()
+
+
 def findtests(root, paths):
     tests = []
     for p in paths:
@@ -190,7 +197,7 @@ def renderbatch(jobs, workdir, shard):
         lst = os.path.join(workdir, 'list.%d' % shard)
         with open(lst, 'w') as f:
             for u, o in todo:
-                f.write('%s %s\n' % (u, o))
+                f.write('%s %s%s\n' % (u, o, ' -s' if (u, o) in SCRIPTED else ''))
         log = os.path.join(workdir, 'log.%d' % shard)
         cmd = ['setsid', '-w', emu(), '-c1', '-pheap=512m', '-pmain=512m', '-pimage=512m',
                '-r' + ROOT, '/dis/tests/charonbatch.dis', str(W), str(H), '/' + os.path.relpath(lst, ROOT)]
@@ -277,6 +284,10 @@ def main():
                 if f not in pages and os.path.exists(f):
                     pages[f] = '/' + os.path.relpath(os.path.join(out, 'img', '%05d.img' % len(pages)), ROOT)
         jobs = [(url(f), o) for f, o in pages.items()]
+        if SCRIPTS:	# pages with scripts loaded with them run
+            for f, o in pages.items():
+                if parse(f)[2]:
+                    SCRIPTED.add((url(f), o))
         results = {}
         threads = []
         for i in range(a.j):
@@ -337,7 +348,7 @@ def main():
                 status, detail = 'FAIL', miss
             if status == 'PASS' and ti is not None and (ti == ti[0, 0]).all():
                 detail = 'blank'	# a pass that shows nothing proves little
-            if js:
+            if js and not SCRIPTS:
                 status = 'NEEDSJS'	# a pass without the script would be luck'
             rel = os.path.relpath(t, root)
             rows.append((status, rel, detail))

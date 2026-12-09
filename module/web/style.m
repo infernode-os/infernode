@@ -244,6 +244,7 @@ Style: module
 
 		# multi-column
 		colcount:	int;	# 0 auto
+		colspan:	int;	# column-span: all
 		colwidth:	Len;
 		colrulew:	int;
 		colrules:	int;

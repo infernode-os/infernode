@@ -2525,6 +2525,7 @@ lay(root: ref Box, width, height: int)
 		tsegdoc = curdoc;
 	}
 	laygen++;
+	mcs = nil;
 	memos = nil;
 	nmemo = 0;
 	l := ref L(width, height, root, nil);
@@ -3094,6 +3095,8 @@ isbfc(b: ref Box): int
 	# kept its button's margin (Charon let it through, 8px short)
 	if(st.contain & (Style->CTlayout | Style->CTpaint) || st.cqtype != 0)
 		return 1;
+	if(st.colcount > 0 || st.colwidth.kind != Style->Lauto)
+		return 1;	# a multicol container (Multicol 1 §2)
 	# a -webkit-box, and a line-clamp container, holds its content's
 	# margins (Overflow 4 §4.1; line-clamp-auto-027)
 	if(st.wbox & Style->WBbox || st.clamp != 0 && st.wbox & Style->WBclamp)
@@ -3382,6 +3385,22 @@ layblock(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margi
 
 layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margin, Margin, int)
 {
+	if(b.kind == Kblock && b != mcbusy && ismc(b)) {
+		(n, w, g) := mccols(b, b.w - hextra(b));
+		if(n > 1) {
+			# laid out as one column as wide as a column, then cut
+			full := b.w;
+			ob := mcbusy;
+			mcbusy = b;
+			b.w = w + hextra(b);
+			(r1, r2, r3) := layblock1(l, b, cbw, cbh, fc, ox, oy);
+			mcbusy = ob;
+			b.w = full;
+			mcbalance(b, n, w, g, cbh);
+			return (r1, r2, r3);
+		}
+		mcdrop(b);
+	}
 	qt := quirktop;	# this box's own top margin is dropped by the quirk: so may its first child's
 	qb := quirkbot;
 	quirktop = quirkbot = 0;
@@ -17674,6 +17693,29 @@ translucent: ref Box;	# the box whose opacity layer is being painted (into its o
 # without descending into layers or nested stacking contexts
 collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 {
+	if(mcon(b)) {
+		# in a multicol container: each layer moved into the column
+		# its place in the flow falls in
+		mc := mcof(b);
+		rev: list of ref Lyr;
+		for(mine := collectlayers0(b, o, clip, nil); mine != nil; mine = tl mine)
+			rev = hd mine :: rev;
+		for(mine = rev; mine != nil; mine = tl mine) {
+			ly := hd mine;
+			y := ly.o.y + ly.box.y - o.y;
+			c := 0;
+			while(c + 1 < mc.n && mc.starts[c+1] >= 0 && mc.starts[c+1] <= y)
+				c++;
+			ly.o = ly.o.add(mcoff(mc, c));
+			acc = ly :: acc;
+		}
+		return acc;
+	}
+	return collectlayers0(b, o, clip, acc);
+}
+
+collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
+{
 	for(pl := revboxes(b.pos); pl != nil; pl = tl pl)
 		if(!isclaimed(hd pl))
 			acc = addlayer(hd pl, o, clip, acc);
@@ -17827,6 +17869,13 @@ paintself0(dst: ref Image, b: ref Box, r: Rect, canvasbg: ref Box)
 
 paintcontent(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 {
+	if(mcs != nil && (mc := mcof(b)) != nil && mc.n > 1)
+		return paintcolumnsmc(dst, b, mc, r, clip, canvasbg);
+	paintcontent1(dst, b, r, clip, canvasbg);
+}
+
+paintcontent1(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
+{
 	if(b.kind == Kreplaced) {
 		if(b.st.visibility == Style->Vvisible)
 			paintreplaced(dst, b, r);
@@ -17901,8 +17950,8 @@ flowbgs(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			continue;
 		if(k.st.visibility == Style->Vvisible)
 			paintself(dst, k, r, canvasbg);
-		if(k.kind == Kreplaced || hasitems(k))
-			continue;
+		if(k.kind == Kreplaced || hasitems(k) || mcon(k))
+			continue;	# (a multicol container's content painted whole in the inline pass, column by column)
 		inner := innerclip(k, r, clip);
 		if(rectok(inner)) {
 			oc := withclip(dst, inner);
@@ -17950,7 +17999,7 @@ flowfloats(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				flowfloats(dst, k, o, clip, canvasbg);
 			continue;
 		}
-		if(!inflowblock(k) || k.kind == Kreplaced || hasitems(k))
+		if(!inflowblock(k) || k.kind == Kreplaced || hasitems(k) || mcon(k))
 			continue;
 		r := kidrect(k, o);
 		inner := innerclip(k, r, clip);
@@ -17999,6 +18048,8 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				oc := withclip(dst, inner);
 				if(hasitems(k))
 					paintitems(dst, k, r.min, inner, canvasbg);
+				else if(mcon(k))
+					paintcolumnsmc(dst, k, mcof(k), r, inner, canvasbg);
 				else
 					flowinline(dst, k, r.min, inner, canvasbg);
 				dst.clipr = oc;
@@ -21493,6 +21544,8 @@ findin(b: ref Box, p, o: Point): (int, ref Box, int)
 	org := r.min;
 	if(clipshit(b) && !p.in(r))
 		return (0, nil, 0);	# what overflows a clipping box is not there to click (an sr-only heading's text)
+	if(mcs != nil && (mc := mcof(b)) != nil && mc.n > 1)
+		p = mcmap(mc, org, p);	# where the flow has what its column shows
 	weak: ref Box;
 	wn := 0;
 	if(b.lines != nil) {
@@ -21686,4 +21739,263 @@ dumpbox(b: ref Box, ind: string, o: Point): string
 	for(pl := revboxes(b.pos); pl != nil; pl = tl pl)
 		s += dumpbox(hd pl, ind + "  ", Point(x, y));
 	return s;
+}
+
+# ---- multi-column layout (CSS Multicol 1) ----
+# A multicol container's content is laid out once in a column as wide
+# as one of its columns, then balanced: the flow is cut, between its
+# lines and unbreakable boxes, into as many pieces as columns, and each
+# piece is painted (and found by a click) in its column.
+
+Mc: adt {
+	box:	ref Box;
+	n:	int;		# columns
+	w, g:	int;		# column width, gap
+	starts:	array of int;	# where in the flow (b's border box) each column begins
+	colh:	int;		# the columns' height
+};
+mcs: list of ref Mc;
+mcbusy: ref Box;
+
+ismc(b: ref Box): int
+{
+	st := b.st;
+	return b.kind == Kblock && (st.colcount > 0 || st.colwidth.kind != Style->Lauto) && !hasspanner(b);
+}
+
+# a spanner in b's flow (column-span: all): not cut into columns
+hasspanner(b: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.inl || isabs(k) || isfloat(k))
+			continue;
+		if(k.st.colspan || k.kind == Kblock && !ismc0(k) && k.st.overflowy == Style->Ovisible && hasspanner(k))
+			return 1;
+	}
+	return 0;
+}
+
+ismc0(b: ref Box): int
+{
+	return b.st.colcount > 0 || b.st.colwidth.kind != Style->Lauto;
+}
+
+# is b a multicol container cut into columns?
+mcon(b: ref Box): int
+{
+	return mcs != nil && (mc := mcof(b)) != nil && mc.n > 1;
+}
+
+mcof(b: ref Box): ref Mc
+{
+	if(mcs == nil)
+		return nil;
+	for(l := mcs; l != nil; l = tl l)
+		if((hd l).box == b)
+			return hd l;
+	return nil;
+}
+
+mcdrop(b: ref Box)
+{
+	r: list of ref Mc;
+	for(l := mcs; l != nil; l = tl l)
+		if((hd l).box != b)
+			r = hd l :: r;
+	mcs = r;
+}
+
+# the number of columns and their width in u (Multicol 1 §3.4)
+mccols(b: ref Box, u: int): (int, int, int)
+{
+	st := b.st;
+	g := 0;
+	if(st.colgap.kind != Style->Lnormal)
+		g = res(st.colgap, u);
+	else
+		g = ir(st.fontsize);	# normal: 1em
+	if(g < 0)
+		g = 0;
+	n := st.colcount;
+	cw := -1;
+	if(st.colwidth.kind == Style->Lpx)
+		cw = res(st.colwidth, u);
+	if(cw >= 0) {
+		if(cw < 1)
+			cw = 1;
+		m := (u + g) / (cw + g);
+		if(m < 1)
+			m = 1;
+		if(n == 0 || m < n)
+			n = m;
+	}
+	if(n < 1)
+		n = 1;
+	w := (u - (n - 1) * g) / n;
+	if(w < 0)
+		w = 0;
+	return (n, w, g);
+}
+
+# does k draw anything of its own (and so goes to a column whole)?
+mcdecorated(k: ref Box): int
+{
+	if(k.bt + k.bb + k.bl + k.br > 0)
+		return 1;
+	if(visible(k.st.bgcolor))
+		return 1;
+	for(i := 0; i < len k.st.bg; i++)
+		if(k.st.bg[i] != nil && k.st.bg[i].img != nil)
+			return 1;
+	return 0;
+}
+
+# the pieces the flow may be cut between, each (top, bottom) in b's
+# border box, in order
+mcatoms(p: ref Box, oy: int, acc: list of (int, int)): list of (int, int)
+{
+	if(p.lines != nil) {
+		for(i := 0; i < len p.lines; i++) {
+			ln := p.lines[i];
+			acc = (oy + ln.y, oy + ln.y + ln.h) :: acc;
+		}
+		return acc;
+	}
+	for(i := 0; i < len p.kids; i++) {
+		k := p.kids[i];
+		if(k.inl || isabs(k))
+			continue;
+		y0 := oy + k.y;
+		if(k.kind == Kblock && !isfloat(k) && !mcdecorated(k) && !ismc(k) &&
+		   (k.lines == nil && len k.kids > 0 || k.lines != nil && len k.lines > 1) &&
+		   k.st.overflowy == Style->Ovisible && k.st.overflowx == Style->Ovisible)
+			acc = mcatoms(k, y0, acc);
+		else
+			acc = (y0, y0 + k.h) :: acc;
+	}
+	return acc;
+}
+
+# cut the flow into at most n columns of the least height that holds
+# them: each column starts at the top of the piece that did not fit
+mcbalance(b: ref Box, n, w, g, cbh: int)
+{
+	top := b.bt + b.pt;
+	rl := mcatoms(b, 0, nil);
+	na := 0;
+	for(l := rl; l != nil; l = tl l)
+		na++;
+	a0 := array[na] of int;
+	a1 := array[na] of int;
+	for(i := na - 1; i >= 0; i--) {
+		(a0[i], a1[i]) = hd rl;
+		rl = tl rl;
+	}
+	bot := top;
+	tall := 0;
+	for(i = 0; i < na; i++) {
+		if(a1[i] > bot)
+			bot = a1[i];
+		if(a1[i] - a0[i] > tall)
+			tall = a1[i] - a0[i];
+	}
+	t := bot - top;
+	h := (t + n - 1) / n;
+	if(h < tall)
+		h = tall;
+	if(h < 1)
+		h = 1;
+	for(iter := 0; iter < 2000; iter++) {
+		cols := 1;
+		s := top;
+		need := -1;
+		for(i = 0; i < na; i++) {
+			if(a1[i] - s > h && a0[i] > s) {
+				d := a1[i] - s - h;
+				if(need < 0 || d < need)
+					need = d;
+				cols++;
+				s = a0[i];
+			}
+		}
+		if(cols <= n || need <= 0)
+			break;
+		h += need;
+	}
+	starts := array[n] of {* => -1};
+	starts[0] = top;
+	c := 0;
+	s := top;
+	colh := 0;
+	for(i = 0; i < na; i++) {
+		if(a1[i] - s > h && a0[i] > s && c + 1 < n) {
+			c++;
+			s = a0[i];
+			starts[c] = s;
+		}
+		if(a1[i] - s > colh)
+			colh = a1[i] - s;
+	}
+	nc := c + 1;
+	mcdrop(b);
+	mcs = ref Mc(b, nc, w, g, starts[0:nc], colh) :: mcs;
+	if(specheight(b, cbh) < 0)
+		b.h = clamph(b, colh + vextra(b), cbh);
+}
+
+# column c's offset from where the flow put its content
+mcoff(mc: ref Mc, c: int): Point
+{
+	b := mc.box;
+	cx := c;
+	if(b.st.dirrtl)
+		cx = mc.n - 1 - c;
+	return Point(cx * (mc.w + mc.g), mc.starts[0] - mc.starts[c]);
+}
+
+# a point in b's columns (b's border box at org) where the flow has it
+mcmap(mc: ref Mc, org, p: Point): Point
+{
+	b := mc.box;
+	x := p.x - (org.x + b.bl + b.pl);
+	c := 0;
+	if(mc.w + mc.g > 0)
+		c = x / (mc.w + mc.g);
+	if(x < 0)
+		c = 0;
+	if(c >= mc.n)
+		c = mc.n - 1;
+	if(b.st.dirrtl)
+		c = mc.n - 1 - c;
+	return p.sub(mcoff(mc, c));
+}
+
+# b's content painted column by column, each its piece of the flow
+paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: ref Box)
+{
+	oc := dst.clipr;
+	for(c := 0; c < mc.n; c++) {
+		cc := clip;
+		if(c > 0)
+			cc.min.y = max(cc.min.y, r.min.y + mc.starts[0]);
+		if(c + 1 < mc.n)
+			cc.max.y = min(cc.max.y, r.min.y + mc.starts[0] + mc.starts[c+1] - mc.starts[c]);
+		if(!rectok(cc))
+			continue;
+		dst.clipr = intersect(oc, cc);
+		paintcontent1(dst, b, r.addpt(mcoff(mc, c)), cc, canvasbg);
+	}
+	dst.clipr = oc;
+	# the rules between them (Multicol 1 §4)
+	st := b.st;
+	if(textmask || st.colrulew <= 0 || st.colrules == Style->Bnone || st.colrules == Style->Bhidden || !visible(st.colrulec))
+		return;
+	x0 := r.min.x + b.bl + b.pl;
+	y0 := r.min.y + mc.starts[0];
+	for(c = 1; c < mc.n; c++) {
+		x := x0 + c * (mc.w + mc.g) - mc.g / 2 - st.colrulew / 2;
+		rr := Rect((x, y0), (x + st.colrulew, y0 + mc.colh));
+		dst.draw(rr, colorimg(st.colrulec), nil, (0, 0));
+	}
 }

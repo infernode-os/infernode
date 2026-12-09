@@ -2753,7 +2753,7 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, 0,
 		nogrid, nogrid, nogrid, nogrid, nil,
 		0, 0, 0.0, 0.0, 0, 0,	# border-spacing: 0 (the UA sheet gives <table> 2px)
-		0, a, 3, Bnone, Ccurrent,
+		0, 0, a, 3, Bnone, Ccurrent,
 		0, "auto", 1, 1, 0, Ccurrent,
 		nil, 0, 0, UBnormal, 0,
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
@@ -9335,6 +9335,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				return 0;
 			st.colcount = int n;
 		}
+	"column-span" =>
+		case id {
+		"all" => st.colspan = 1;
+		"none" => st.colspan = 0;
+		* => return 0;
+		}
 	"column-width" =>
 		(ok, l) := lenauto(v, ctx);
 		if(!ok)
@@ -10267,6 +10273,7 @@ copyprop(d, s: ref St, nm: string)
 	"caption-side" => d.captionbottom = s.captionbottom;
 	"empty-cells" => d.hideempty = s.hideempty;
 	"column-count" => d.colcount = s.colcount;
+	"column-span" => d.colspan = s.colspan;
 	"column-width" => d.colwidth = s.colwidth;
 	"column-rule-width" => d.colrulew = s.colrulew;
 	"column-rule-style" => d.colrules = s.colrules;

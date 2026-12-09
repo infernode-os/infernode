@@ -2250,6 +2250,8 @@ wifijoin(essid, pass: string)
 		pid := <-pids;
 		for(w := 0; w < 90; w++){
 			sys->sleep(1000);
+			if(stooddown(essid))
+				return;
 			if(keyed())
 				break;
 		}
@@ -2276,8 +2278,11 @@ wifijoin(essid, pass: string)
 	#
 	if(!keyed()){
 		sys->print("init: wifi: %s did not authenticate yet; still trying (see %s)\n", essid, Wpalog);
-		while(!keyed())
+		while(!keyed()){
 			sys->sleep(10*1000);
+			if(stooddown(essid))
+				return;
+		}
 	}
 	sys->print("init: wifi: authenticated to %s\n", essid);
 	sys->sleep(1000);
@@ -2312,6 +2317,8 @@ wifiwatch(ifcno, essid: string)
 	for(;;){
 		sys->sleep(Livepoll);
 		sincejoin += Livepoll;
+		if(stooddown(essid))
+			return;
 
 		#
 		# A radio can be associated and hear nothing. An access point
@@ -2391,6 +2398,36 @@ wifistatus(): string
 			return hd tl f;
 	}
 	return nil;
+}
+
+#
+# Whether another join has the radio: its essid is set and is not the
+# one the card names. Settings' Join and wifi(1) take the radio by
+# leaving and joining their own network; the boot's join then stands
+# down. It went on restarting its supplicant for the card's network,
+# and re-joined it whenever the link went quiet, so a network chosen
+# after boot lost the radio to one that, often, was not even in range.
+#
+taken(essid: string): int
+{
+	(st, nil) := slurp(Wifidev + "/ifstats");
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		l := hd lines;
+		if(len l > 7 && l[0:7] == "essid: "){
+			e := l[7:];
+			return e != "" && e != essid;
+		}
+	}
+	return 0;
+}
+
+stooddown(essid: string): int
+{
+	if(!taken(essid))
+		return 0;
+	sys->print("init: wifi: another join has the radio; leaving %s to it\n", essid);
+	return 1;
 }
 
 # frames the radio has delivered: "in: n" in its stats; -1 if unreadable

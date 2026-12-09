@@ -4984,7 +4984,7 @@ repfloor(b: ref Box, col: int): int
 	if(b.st.minwidth.kind == Style->Lpx || b.st.minwidth.kind == Style->Lcalc)
 		mw = specw(b, b.st.minwidth, -1);
 	if(b.st.minheight.kind == Style->Lpx || b.st.minheight.kind == Style->Lcalc)
-		mh = spech(b, b.st.minheight, -1);
+		mh = spech(b, b.st.minheight, pcth);	# (a percentage of a definite height: grid-auto-repeat-aspect-ratio-002)
 	if(col) {
 		m = mw;
 		if(mh > 0 && (w := ratiow(b, mh)) > m)
@@ -5044,6 +5044,8 @@ autorepleft(v: array of ref Tok, ri, avail, gap: int): int
 	for(k := 0; k < len rt; k++) {
 		sz := rt[k].hi;
 		if(sz.kind != Tfixed && sz.kind != Tpct)
+			sz = rt[k].lo;
+		else if(sz.kind == Tfixed && rt[k].lo.kind == Tfixed && rt[k].lo.v > sz.v)
 			sz = rt[k].lo;
 		case sz.kind {
 		Tfixed => avail -= int sz.v;
@@ -5144,6 +5146,8 @@ tracks1(v: array of ref Tok, avail, gap: int): (array of ref Track, array of lis
 						sz := rt[k].hi;
 						if(sz.kind != Tfixed && sz.kind != Tpct && sz.kind != Tfit)
 							sz = rt[k].lo;
+						else if(sz.kind == Tfixed && rt[k].lo.kind == Tfixed && rt[k].lo.v > sz.v)
+							sz = rt[k].lo;	# a maximum under the minimum is the minimum (grid-auto-repeat-minmax)
 						case sz.kind {
 						Tfit =>
 							if(replanes) {	# max-content, no wider than v
@@ -7815,6 +7819,9 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				if(k.kind == Kreplaced && truereplaced(k) && (k.st.height.pct != 0.0 || k.st.maxheight.pct != 0.0) &&
 				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
 					mn = k.mt + k.mb;	# a replaced box with a percentage height: its automatic minimum, which an auto track's base size takes, is zero (compressible, Sizing 3 §5.2.2); a min-content track still takes its height (replaced-element-016)
+				else if(!seethrough(k.st.overflowy) && k.st.minheight.kind == Style->Lauto && k.st.height.kind == Style->Lauto &&
+				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
+					mn = k.mt + k.mb + vextra(k);	# a scroll container's automatic minimum is zero (§6.6; grid-item-min-size-auto-overflow-001)
 			}
 			mn += g.extra;
 			mx += g.extra;

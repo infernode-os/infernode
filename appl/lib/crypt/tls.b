@@ -1054,8 +1054,18 @@ handshake0(cs: ref ConnState, config: ref Config): string
 
 	# Read ServerHello
 	(shtype, shdata, sherr) := readhsmsg(cs);
-	if(sherr != nil)
+	if(sherr != nil) {
+		# In the mode, an alert in answer to the hello is the server's
+		# refusal of it whatever description it gave: some (a large
+		# CDN's front end, 2026-12) send close_notify, not
+		# handshake_failure, to a hello with no group they know.  The
+		# user is asked (cnsaconsent), as for the alerts serverrefused
+		# names; nothing is reached without that answer.  A connection
+		# that only ends is still the network's fault, and asks nobody.
+		if(cnsa && contains(sherr, "alert"))
+			cs.cnsarefused = 1;
 		return sherr;
+	}
 	if(shtype != HT_SERVER_HELLO)
 		return "tls: expected ServerHello";
 

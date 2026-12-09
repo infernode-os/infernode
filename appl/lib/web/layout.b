@@ -4025,6 +4025,21 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	else
 		endfrac = tf;
 	b.hf = endfrac - tf;
+	# align-content in a block container taller than its content
+	# (Align 3 §5.1; outside-marker-with-align-content): a table
+	# cell's is its vertical-align
+	if(b.kind == Kblock && (ac := b.st.aligncontent) != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch)
+	if((free := b.h - vextra(b) - contenth) > 0) {
+		dy := 0;
+		case ac {
+		Style->ALcenter or Style->ALaround or Style->ALevenly =>
+			dy = free/2;
+		Style->ALend or Style->ALflowend =>
+			dy = free;
+		}
+		if(dy > 0)
+			shiftcontent(b, dy);
+	}
 	positioned(l, b);
 	return (top, bot, empty);
 }
@@ -7138,6 +7153,22 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		items[i] = hd gi;
 		gi = tl gi;
 	}
+	# reversed tracks: the template and the lines an item names are
+	# physical, the lanes filled from the end (column-reverse-001);
+	# below the tracks are in the order they fill
+	if(trackrev) {
+		rtr := array[n] of ref Track;
+		for(i = 0; i < n; i++)
+			rtr[i] = tr[n - 1 - i];
+		tr = rtr;
+		for(i = 0; i < len items; i++) {
+			(a0, a1) := glines(items[i], down);
+			if(a0 >= 0) {
+				(a0, a1) = phys(a0, a1, n, 1);
+				setlines(items[i], down, a0, a1);
+			}
+		}
+	}
 	spans := array[len items] of int;
 	for(i = 0; i < len items; i++) {
 		g := items[i];
@@ -7291,7 +7322,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			}
 			edges(k, aw);
 			if(a0 >= 0)
-				lanessub(k, tr, names, a0, a1, tgap, down);
+				lanessubp(k, ptr, names, a0, a1, n, trackrev, tgap, down);
 			k.w = gridw(k, aw, b);
 			layblock(l, k, aw, -1, nil, 0, 0);
 			o[i] = k.h + k.mt + k.mb;
@@ -7327,7 +7358,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			if(aw != awat[i] || issubgrid(g.box, 1) && g.box.subcw == nil) {
 				k := g.box;
 				edges(k, aw);
-				lanessub(k, tr, names, a0, a1, tgap, down);
+				lanessubp(k, ptr, names, a0, a1, n, trackrev, tgap, down);
 				k.w = gridw(k, aw, b);
 				layblock(l, k, aw, -1, nil, 0, 0);
 				o[i] = k.h + k.mt + k.mb;
@@ -7555,7 +7586,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			if(as == Style->ALauto)
 				as = st.alignitems;
 			as = flowal(as, trackrev);
-			lanessub(k, tr, names, a0, a1, tgap, down);
+			lanessubp(k, ptr, names, a0, a1, n, trackrev, tgap, down);
 			if(!issubgrid(k, 0) && (ks.height.pct != 0.0 || ks.height.kind == Style->Lcalc || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0))
 				layblock(l, k, cw, ah, nil, 0, 0);	# its percentages are of its lanes, now sized (Grid 3 §5)
 			if(issubgrid(k, 0))
@@ -7761,6 +7792,13 @@ lanessub(k: ref Box, tr: array of ref Track, names: array of list of string, a0,
 }
 
 # lines a0..a1 in the tracks' physical order
+# a subgrid's lines, the tracks and names in their physical order
+lanessubp(k: ref Box, ptr: array of ref Track, names: array of list of string, a0, a1, n, rev, tgap, down: int)
+{
+	(p0, p1) := phys(a0, a1, n, rev);
+	lanessub(k, ptr, names, p0, p1, tgap, down);
+}
+
 phys(a0, a1, n, rev: int): (int, int)
 {
 	if(rev)
@@ -10450,6 +10488,16 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 	Style->ALleft =>
 		if(horiz)
 			return Style->ALstart;
+	}
+	# in grid lanes, a reversed axis starts at its end, where the
+	# items pile from (row-grid-lanes-oof-fill-reverse-001)
+	if(islanes(g)) {
+		down := lanesdown(g);
+		rev := g.st.lanesdir & 4;	# fill-reverse: the stacking axis
+		if(horiz == down)
+			rev = g.st.lanesdir & 8;	# track-reverse: the tracks' axis
+		if(rev)
+			rtl = !rtl;
 	}
 	if(rtl)
 		return Style->ALend;

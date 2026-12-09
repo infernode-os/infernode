@@ -7592,6 +7592,39 @@ gridstretchy(b, k: ref Box): int
 		k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto;
 }
 
+# raise the growth limits of the tracks a0..a1-1 with an intrinsic
+# maximum (an auto or max-content one, if maxc) until they hold
+# c: what they lack shared equally, an infinite limit counted as its
+# base size
+spanlimits(t: array of ref Track, a0, a1, gap, c, maxc: int, incl: array of real)
+{
+	sum := real (gap * (a1 - a0 - 1));
+	m := 0;
+	for(j := a0; j < a1 && j < len t; j++) {
+		tr := t[j];
+		if(tr.limit > tr.base)
+			sum += tr.limit;
+		else
+			sum += tr.base;	# an infinite limit, or one under the base, counts as the base
+		case tr.hi.kind {
+		Tauto or Tmax or Tfit =>
+			m++;
+		Tmin =>
+			if(!maxc)
+				m++;
+		}
+	}
+	need := real c - sum;
+	if(need <= 0.0 || m == 0)
+		return;
+	per := need / real m;
+	for(j = a0; j < a1 && j < len t; j++) {
+		k := t[j].hi.kind;
+		if((k == Tauto || k == Tmax || k == Tfit || k == Tmin && !maxc) && per > incl[j])
+			incl[j] = per;
+	}
+}
+
 # the second sizing of the columns (Grid 2 §11.1 step 3): each item's
 # area height once the rows are sized, and its own height where it is
 # stretched to it, which its percentages then resolve against
@@ -7717,6 +7750,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 	if(maxspan > n)
 		maxspan = n;
 	inc := array[n] of real;
+	spans: list of (int, int, int, int);
 	for(pass := 1; pass <= maxspan; pass++) {
 		for(q := 0; q < n; q++)
 			inc[q] = 0.0;
@@ -7837,10 +7871,39 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				}
 				if(tr.hi.kind == Tmin && tr.limit < real mn)
 					tr.limit = real mn;
+			} else if(nspan > 1 && !g.empty) {
+				# a spanning item raises the growth limits of the
+				# intrinsic maximums it spans: by its min-content
+				# contribution all of them, by its max-content the
+				# auto and max-content ones (§12.5.1 steps 3.3, 3.5;
+				# grid-intrinsic-maximums)
+				spans = (a0, a1, mn, mx) :: spans;
 			}
 		}
 		for(q = 0; q < n; q++)
 			t[q].base += inc[q];
+		# the spanning items' planned increases to the growth limits,
+		# the largest any item asks of a track, for the min-content
+		# contributions and then the max-content ones
+		for(phase := 0; phase < 2 && spans != nil; phase++) {
+			incl := array[n] of {* => 0.0};
+			for(sl := spans; sl != nil; sl = tl sl) {
+				(s0, s1, smn, smx) := hd sl;
+				c := smn;
+				if(phase)
+					c = smx;
+				spanlimits(t, s0, s1, gap, c, phase, incl);
+			}
+			for(q = 0; q < n; q++)
+				if(incl[q] > 0.0) {
+					if(t[q].limit < t[q].base)
+						t[q].limit = t[q].base;
+					t[q].limit += incl[q];
+					if(t[q].hi.kind == Tfit && t[q].limit > t[q].hi.v)
+						t[q].limit = t[q].hi.v;
+				}
+		}
+		spans = nil;
 	}
 	for(i = 0; i < n; i++)
 		if(t[i].limit >= 0.0 && t[i].limit < t[i].base)
@@ -8906,9 +8969,11 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		summx += mx[i];
 	}
 	autow := st.width.kind == Style->Lauto;
-	if(autow && b.parent != nil && b.parent.kind == Kflex) {
+	if(autow && b.parent != nil && (b.parent.kind == Kflex || b.parent.kind == Kgrid && !islanes(b.parent))) {
 		# a flex item: the width flexing gave it, but never narrower
-		# than its columns (table-as-item-narrow-content)
+		# than its columns (table-as-item-narrow-content); a grid
+		# item the width its alignment gave it, stretched by default
+		# (explicitly-sized-grid-item-as-table)
 		if(cw < summn)
 			cw = summn;
 	} else if(autow) {

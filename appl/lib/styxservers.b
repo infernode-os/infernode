@@ -137,7 +137,14 @@ Styxserver.replydirect(srv: self ref Styxserver, m: ref Rmsg): int
 	}
 	if(d == nil)
 		return -1;
-	return sys->write(srv.fd, d, len d);
+	# a client that has gone (its end of the pipe closed) is an error
+	# for the server's loop to see, not an exception that breaks it
+	{
+		return sys->write(srv.fd, d, len d);
+	} exception {
+	"write on closed pipe" =>
+		return -1;
+	}
 }
 
 Styxserver.attach(srv: self ref Styxserver, m: ref Tmsg.Attach): ref Fid

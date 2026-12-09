@@ -56,6 +56,8 @@ run(name: string)
 			testOversizeStatBecomesError(t);
 		"WstatLength" =>
 			testWstatLength(t);
+		"ReplyClientGone" =>
+			testReplyClientGone(t);
 		"FarOffsetRefused" =>
 			testFarOffsetRefused(t);
 		"LongWstatServed" =>
@@ -812,6 +814,27 @@ lengths(fd: ref Sys->FD, res: chan of string)
 	res <-= "";
 }
 
+# A reply to a client that has gone (its end of the pipe closed) is an
+# error the server's loop sees, not an exception: a page's memfs (its
+# /tmp) replying as the page closed broke and was kept (charon-fuzz)
+testReplyClientGone(t: ref T)
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		t.fatal(sys->sprint("pipe: %r"));
+	srv := ref Styxserver(p[1], nil, "none", MSIZE);
+	p[0] = nil;
+	n := 0;
+	{
+		n = srv.reply(ref Rmsg.Flush(1));
+	} exception e {
+	"*" =>
+		t.fatal("reply raised " + e);
+	}
+	t.assert(n < 0, sys->sprint("reply to a closed pipe returned %d", n));
+	srv.fd = nil;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -844,6 +867,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("WalkAndNames");
 	run("DirectoriesCharged");
 	run("WstatLength");
+	run("ReplyClientGone");
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

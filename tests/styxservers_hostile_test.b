@@ -420,6 +420,30 @@ testFidLimit(t: ref T)
 	refused(t, rpc(t, fd, ref Tmsg.Walk(3, 1, 5, nil)), "too many fids", "and no more");
 }
 
+# a reply to a client that has gone (its end of the pipe closed) is an
+# error the server's loop sees, not an exception that breaks it
+testReplyClientGone(t: ref T)
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		t.fatal(sys->sprint("pipe: %r"));
+	navc := chan of ref Navop;
+	spawn navigator(navc);
+	(tc, srv) := Styxserver.new(p[1], Navigator.new(navc), Qroot);
+	p = nil;
+	<-tc;	# the reader's end of file
+	n := 0;
+	{
+		n = srv.replydirect(ref Rmsg.Error(1, "x"));
+	} exception e {
+	"*" =>
+		navc <-= nil;
+		t.fatal("reply raised " + e);
+	}
+	navc <-= nil;
+	t.assert(n < 0, sys->sprint("reply to a closed pipe returned %d", n));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -445,6 +469,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Names", testNames);
 	run("Unpackable", testUnpackable);
 	run("FidLimit", testFidLimit);
+	run("ReplyClientGone", testReplyClientGone);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

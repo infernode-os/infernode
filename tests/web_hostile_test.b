@@ -187,6 +187,18 @@ testFontSizeHuge(t: ref T)
 	render(t, "font.html", 400, 300);
 }
 
+# A table cell 2124 rows of an infinite min-height tall, with rounded
+# corners: its path was past the draw device's range ("path coordinate
+# out of range"), drawn outside the box's own handler, and the whole
+# page's paint raised; and a clip-path polygon as far off
+testHugeRoundedBox(t: ref T)
+{
+	writefile(t, "huge.html", "<style>@supports (font-family: serif) {\n:nth-child(2n+1) { background-color: lab(50% 40 59); border-radius: min-content var(--b, 517px) 59vh -21ex;</style><table nowrap=                                        ><th rowspan=\"2124\" style=\"min-height: calc(1px/0)\">\u2066 \u0000aİ1\u2069a&notit;b c\u200e&#<col width=\"-1\">");
+	writefile(t, "clip.html", "<div style=\"height:1e9px;clip-path:polygon(0 0, 100% 0, 50% calc(0px/0));background:blue\">d</div>");
+	render(t, "clip.html", 1024, 300);
+	render(t, "huge.html", 1024, 100);
+}
+
 # Pages in GB 2312 and EUC-JP with byte pairs no text in them has: the
 # decoders indexed past their tables and the parse raised
 testCharsetPages(t: ref T)
@@ -279,6 +291,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SvgRotateHuge", testSvgRotateHuge);
 	run("ImportCycle", testImportCycle);
 	run("FontSizeHuge", testFontSizeHuge);
+	run("HugeRoundedBox", testHugeRoundedBox);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

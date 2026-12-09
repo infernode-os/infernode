@@ -208,9 +208,17 @@ Doc.create(d: self ref Doc, kind: int, name: string, ns: int): int
 	tag := Tnone;
 	if(kind == Element && ns == HTML)
 		tag = atom(name);
-	n := d.n++;
+	# The node is made, then stored, then counted: counted first, a
+	# node that could not be made (the heap full, a page's script
+	# cloning without end) left d.nodes[n] nil below d.n for good, and
+	# every walk of the document after it faulted ("dereference of nil"
+	# in Browser's links, fields, click).  And a reader with no lock
+	# never sees a count past what is stored.
+	nd := ref Node(kind, tag, ns, name, 0, 0, 0, 0, 0, nil, nil, d.gen+1);
+	n := d.n;
+	d.nodes[n] = nd;
 	d.gen++;
-	d.nodes[n] = ref Node(kind, tag, ns, name, 0, 0, 0, 0, 0, nil, nil, d.gen);
+	d.n++;
 	return n;
 }
 
@@ -396,7 +404,8 @@ flat(d: ref Doc): ref Flat
 		if(root <= 0 || root >= d.n)
 			continue;
 		f.scope[root] = root;
-		for(c := d.nodes[root].first; c != 0; c = within(d, c, root))
+		k := 0;	# (bounded, and in the arrays: see flatkids)
+		for(c := d.nodes[root].first; c > 0 && c < len f.scope && k++ < len f.scope; c = within(d, c, root))
 			f.scope[c] = root;
 	}
 	flatkids(d, f, 1);
@@ -436,6 +445,16 @@ flatkids(d: ref Doc, f: ref Flat, top: int)
 		prev := 0;
 		for(k := kids; k != nil; k = tl k) {
 			c := hd k;
+			# A reader with no lock on the document (Browser's
+			# click, after its unlock) meets one a page's script is
+			# changing: a node made since the arrays were (it
+			# raised "array bounds error"), or one met twice in a
+			# tree caught half way through a move, which went round
+			# for ever.  Neither is linked.
+			if(c <= 1 || c >= len f.parent || f.parent[c] != 0 || c == top) {
+				kids = rmint(kids, c);
+				continue;
+			}
 			f.parent[c] = n;
 			if(prev == 0)
 				f.first[n] = c;
@@ -447,6 +466,15 @@ flatkids(d: ref Doc, f: ref Flat, top: int)
 			if(d.nodes[hd k].kind == Element)
 				stack = hd k :: stack;
 	}
+}
+
+rmint(l: list of int, x: int): list of int
+{
+	r: list of int;
+	for(; l != nil; l = tl l)
+		if(hd l != x)
+			r = hd l :: r;
+	return rev(r);
 }
 
 # n's children in the flat tree
@@ -463,7 +491,9 @@ flatchildren(d: ref Doc, f: ref Flat, n: int): list of int
 			return a;
 	}
 	r: list of int;
-	for(c := d.nodes[src].first; c != 0; c = d.nodes[c].next)
+	# (bounded: a list a script is changing may come round on itself)
+	k := 0;
+	for(c := d.nodes[src].first; c > 0 && c < d.n && k++ < d.n; c = d.nodes[c].next)
 		r = c :: r;
 	return rev(r);
 }

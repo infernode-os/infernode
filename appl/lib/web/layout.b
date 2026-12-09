@@ -14266,8 +14266,9 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		pts := b.st.clippoly;
 		path := Path.new();
 		for(k := 0; k + 1 < len pts; k += 2) {
-			x := real br.min.x + pts[k].resolve(real b.w);
-			y := real br.min.y + pts[k+1].resolve(real b.h);
+			# (held to the draw device's range, as addrrect's)
+			x := pathc(real br.min.x + pts[k].resolve(real b.w));
+			y := pathc(real br.min.y + pts[k+1].resolve(real b.h));
 			if(k == 0)
 				path.moveto(x, y);
 			else
@@ -15207,8 +15208,38 @@ rrect(r: Rect, rtl, rtr, rbr, rbl: int): ref Path
 	return addrrect(Path.new(), r, rtl, rtr, rbr, rbl);
 }
 
+# A path's coordinates are held to the draw device's range (2^20
+# pixels: it raised "path coordinate out of range", and a box drawn
+# outside paintself's handler, a table cell 2124 rows of an infinite
+# min-height tall, took the whole page's paint with it).  What is cut
+# off is that far off the screen.
+Pathmax: con 1 << 19;
+
+# a path coordinate in range; NaN (calc(0px/0)) is the near edge
+pathc(v: real): real
+{
+	if(!(v > real -Pathmax))
+		return real -Pathmax;
+	if(v > real Pathmax)
+		return real Pathmax;
+	return v;
+}
+
+clampi(v, mn, mx: int): int
+{
+	if(v < mn)
+		return mn;
+	if(v > mx)
+		return mx;
+	return v;
+}
+
 addrrect(p: ref Path, r: Rect, rtl, rtr, rbr, rbl: int): ref Path
 {
+	r.min.x = clampi(r.min.x, -Pathmax, Pathmax);
+	r.min.y = clampi(r.min.y, -Pathmax, Pathmax);
+	r.max.x = clampi(r.max.x, -Pathmax, Pathmax);
+	r.max.y = clampi(r.max.y, -Pathmax, Pathmax);
 	w := r.dx();
 	h := r.dy();
 	# scale radii down if they overlap (CSS Backgrounds 3 §5.5)

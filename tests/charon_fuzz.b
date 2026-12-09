@@ -484,6 +484,13 @@ direct(url: string, w, h: int)
 	pg.wantall();
 	pg.frames();
 	p.close();
+	# and as the session's loader has a page (go: a refresh followed,
+	# what is not a page saved), which it runs inside a handler
+	(p, nil) = page->go(url, "GET", nil, nil, w, h);
+	if(p != nil) {
+		p.paint(img, Point(0, 0));
+		p.close();
+	}
 }
 
 contains(s, t: string): int

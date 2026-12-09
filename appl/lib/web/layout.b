@@ -4959,18 +4959,19 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 		last := 0;
 		if(cols) {
 			if(ks.subcols) {
-				v.c0 = g.c0 + ig.c0;
-				v.c1 = g.c0 + ig.c1;
-				if(v.c1 > g.c1)
-					v.c1 = g.c1;
+				# a subgrid has no implicit tracks: an item placed past
+				# its last is in it (Grid 2 §9).  Its end was held to the
+				# subgrid's and its start was not: rows 2 to 1, and the
+				# next level's tracks a negative count ("negative array
+				# size", charon-fuzz)
+				(v.c0, v.c1) = clamplines(ig.c0, ig.c1, g.c1 - g.c0);
+				(v.c0, v.c1) = (g.c0 + v.c0, g.c0 + v.c1);
 				first = ig.c0 == 0;
 				last = ig.c1 >= span;
 			}
 		} else if(ks.subrows) {
-			v.r0 = g.r0 + ig.r0;
-			v.r1 = g.r0 + ig.r1;
-			if(v.r1 > g.r1)
-				v.r1 = g.r1;
+			(v.r0, v.r1) = clamplines(ig.r0, ig.r1, g.r1 - g.r0);
+			(v.r0, v.r1) = (g.r0 + v.r0, g.r0 + v.r1);
 			first = ig.r0 == 0;
 			last = ig.r1 >= span;
 		}

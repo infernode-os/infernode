@@ -201,6 +201,21 @@ testHugeRoundedBox(t: ref T)
 
 # Pages in GB 2312 and EUC-JP with byte pairs no text in them has: the
 # decoders indexed past their tables and the parse raised
+# a subgrid holding more items than it has tracks, the last a subgrid
+# too: the items past its tracks were placed with their ends held to
+# its last line and their starts not (rows 2 to 1), and the inner
+# subgrid's track count was negative ("negative array size")
+testSubgridOverflow(t: ref T)
+{
+	writefile(t, "subgrid.html", "<div style='display:grid;grid-template-rows:50px'>" +
+		"<div style='display:grid;grid-template-rows:subgrid;grid-row:1'><p>a</p><p>b</p>" +
+		"<div style='display:grid;grid-template-rows:subgrid'><p>c</p></div></div></div>" +
+		"<div style='display:grid;grid-template-columns:50px'>" +
+		"<div style='display:grid;grid-template-columns:subgrid;grid-column:1;grid-auto-flow:column'><p>a</p><p>b</p>" +
+		"<div style='display:grid;grid-template-columns:subgrid'><p>c</p></div></div></div>");
+	render(t, "subgrid.html", 400, 300);
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -292,6 +307,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ImportCycle", testImportCycle);
 	run("FontSizeHuge", testFontSizeHuge);
 	run("HugeRoundedBox", testHugeRoundedBox);
+	run("SubgridOverflow", testSubgridOverflow);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

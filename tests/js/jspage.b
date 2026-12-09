@@ -116,13 +116,7 @@ init(nil: ref Draw->Context, args: list of string)
 			sys->fprint(stderr, "jspage: click: %s\n", err);
 		sys->sleep(wait);
 	}
-	if(s.pg != nil) {
-		cl: list of string;
-		for(l := s.pg.console; l != nil; l = tl l)
-			cl = hd l :: cl;
-		for(; cl != nil; cl = tl cl)
-			sys->fprint(stderr, "js: %s: %s\n", s.pg.url, hd cl);
-	}
+	pg := s.pg;
 	if(quiet)
 		;
 	else if(dump)
@@ -130,10 +124,19 @@ init(nil: ref Draw->Context, args: list of string)
 	else
 		sys->print("%s\n", s.text());
 	if(!quiet)
-		sys->print("title: %s\n", s.pg.title);
+		sys->print("title: %s\n", pg.title);
 	s.stop();
 	s.open("about:blank");
 	sys->sleep(1500);	# (the page's realm says where its time went as it ends)
+	# the console once the realm has ended, so that its report
+	# (/env/jstime) is in it
+	if(pg != nil) {
+		cl: list of string;
+		for(l := pg.console; l != nil; l = tl l)
+			cl = hd l :: cl;
+		for(; cl != nil; cl = tl cl)
+			sys->fprint(stderr, "js: %s: %s\n", pg.url, hd cl);
+	}
 	if(!keep)
 		halt();
 }

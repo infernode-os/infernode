@@ -22,6 +22,7 @@ pgt0 := 0;		# when the page started, for performance.now()
 # where a page's time went (/env/jstime): the preludes, its scripts
 # (parsed, compiled, run), every task, and when the last one ended
 jstime := 0;
+jsevery := 2000;
 tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
 pgpending: list of ref Pending;	# what a task asked of the host, done when it ends
 timerc: chan of int;
@@ -103,6 +104,15 @@ page1(h: ref Js->Host): string
 	jitinit();	# its template is read from /dis, which the realm will not have
 	(jt, nil) := sys->stat("/env/jstime");
 	jstime = jt >= 0;
+	# its value, if a number, is how many ms of the page's time pass
+	# between reports (2000); 0 is a report after every task
+	jsevery = 2000;
+	if(jstime && (jfd := sys->open("/env/jstime", Sys->OREAD)) != nil) {
+		jb := array[16] of byte;
+		jn := sys->read(jfd, jb, len jb);
+		if(jn > 0 && int jb[0] >= '0' && int jb[0] <= '9')
+			jsevery = int string jb[0:jn];
+	}
 	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
 	tlazy = nlazy = 0;
 	if(originfs == nil)
@@ -295,7 +305,7 @@ hook(name: string, args: array of V): int
 	tlastbusy = sys->millisec() - pgt0;
 	tasksince = 0;
 	h.unlock(h.id);
-	if(jstime && tlastbusy - treported >= 2000) {
+	if(jstime && tlastbusy - treported >= jsevery) {
 		# (as it goes: the last said is where the time went, though
 		# the page be closed in the middle of a task)
 		treported = tlastbusy;

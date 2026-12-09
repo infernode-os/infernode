@@ -1103,3 +1103,44 @@ the page workload 1 to 4% faster by medians and 1 to 2% by the best
 of seven runs each, now that the workload allocates a quarter of what
 it did.  Proving that nothing frees from outside the VM, in every
 device and on every host, is not a trade for that.
+
+
+### Where real pages' time is: starting, not running
+
+Seventeen pages of the corpus (`tools/ref/corpus/pages`: Python's
+docs, Rust's book and standard library, ECMA-262, Bootstrap's site)
+loaded in a browsing session (`tests/js/jspage`) with scripts on and
+off, the realm's own account taken after every task (`/env/jstime`
+set to 0: its value is the interval between reports, in ms).  The
+pages were shown in 14.4 s in all with scripts off and 19.0 s with
+them on.  What the realms spent, 11.4 s in all:
+
+| | ms | share |
+|---|---|---|
+| the prelude (`lib/js/dom.js`, `intl.js`), every page | 3,742 | 33% |
+| the pages' scripts run | 2,364 | 21% |
+| boxes and computed styles asked for by scripts (layout) | 1,512 | 13% |
+| tasks after the scripts (handlers, timers) | 1,363 | 12% |
+| parsing the pages' scripts | 1,074 | 9% |
+| compiling functions at their first call | 1,056 | 9% |
+| compiling scripts | 215 | 2% |
+
+The prelude is about 200 ms on every page that has a script, whatever
+the script: 115 ms parsing its 247,000 characters (two megabytes a
+second), 25 compiling, 60 running it.  On eleven of the seventeen it
+is more than everything the page's own scripts did.  Parsing and
+compiling, the prelude's and the pages', are half the engine's time
+on these pages; running scripts, with their later tasks, is a third,
+and the layout they ask for an eighth.  The loop that the work above
+made faster is not where a documentation page waits.
+
+Sampled by program counter over the whole load (the emulator's CPU
+time, by Dis module), the engine's modules are 2 to 13% of a page and
+C is 42 to 60%: the heap's allocator and releases 11 to 20%, its lock
+3 to 8%, the collector 8 to 30% (much of it run while the VM waits
+for the network, which costs no one time).  Layout is up to 19%.
+A page is every module's allocations, not the engine's.
+
+What this says to do, in order: keep the prelude from being parsed
+and compiled again for every page; make the parser faster, which the
+pages' own scripts gain from too; then the first-call compiles.

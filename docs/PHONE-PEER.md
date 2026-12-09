@@ -830,6 +830,45 @@ under `/usr/inferno/keyring//usr/inferno/...` and failed: a keyname
 starting with `/`, which getauthinfo(8) says is the file, never was.
 Fixed in #1387; `twonode_auth_test.sh` enrols to a path.
 
+### 2026-12-09, a board on the iPhone's hotspot
+
+The hotspot is only a link: what the board uses is still the phone's
+`#I1`, mounted over it. Joining it failed on the Pi 4 and the Pi 5 (2.4
+GHz, channel 6). The board associated and installed every key, and then
+no IP traffic arrived.
+
+An over-the-air capture (a Mac's Wireless Diagnostics sniffer, on the
+board's channel) of one re-association of the Pi 4:
+
+| Time (s) | Frame | Result |
+|---|---|---|
+| 0 | message 1, replay counter 1 | message 2 back in 4 ms |
+| 0.011 | message 3, counter 3 | ACKed by the radio; no message 4 |
+| 1.04, 2.02 | message 3, counters 5 and 7 | ACKed; no message 4 |
+| 3.03 | message 3, counter 9 | message 4 in 5 ms; the iPhone accepts it |
+
+After message 4 the board sent only Null frames. It sent no DHCP and
+no data, though the iPhone was waiting for it.
+
+The supplicant's log said why: `stale replay counter 3`, 622 times. It
+kept the last counter it had seen across associations. The iPhone
+restarts its counter at each new association, so every new
+association's message 3 was refused until the iPhone's counter passed
+the old value. The counter belongs to one pairwise key (802.11-2016
+12.7.2), and wpakey(2) now restarts it when a new association's message
+3 verifies. Fixed in #1402, with `wpa_test`'s RejoinCounterRestarts.
+
+With #1402's `wpakey.dis` and `wpa.dis` on its card, the Pi 4 rebooted.
+Init joined the hotspot on its own, in one handshake. The iPhone's
+DHCP offer and ACK, broadcast under the group key, arrived and the
+lease was granted. Ping to the hotspot: 4/5 at boot (the first lost to
+ARP) and 10/10 six minutes later.
+
+To capture a board's frames, a Mac's sniffer must take its Wi-Fi off
+the network. That also drops anything reaching the bench over it (an
+overlay network, ssh): start the board's join from the board side
+first.
+
 ### 2026-12-06, dragging a window
 
 On the iPhone a window could not be moved by its frame: a finger is

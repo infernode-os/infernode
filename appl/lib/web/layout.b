@@ -15410,15 +15410,31 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		above = 0.0;
 		finishh = -1.0;
 	}
-	# top- and bottom-aligned things may make the line taller
-	for(sl := subtrees; sl != nil; sl = tl sl) {
-		(nil, sa, sd) := hd sl;
-		if(ir(sa + sd) > h) {
-			h = ir(sa + sd);
-			finishh = -1.0;
-		}
-	}
+	# top- and bottom-aligned things may make the line taller: a
+	# top-aligned one below the baseline, a bottom-aligned one above
+	# it, each in turn, as Chromium does (vertical-align-121)
 	base := ir(above);
+	if(subtrees != nil) {
+		ta := real base;
+		td := real (h - base);
+		seen: list of ref Box;
+		for(i = 0; i < len frags; i++) {
+			(nil, nil, nil, va, anchor) := fms[i];
+			if(anchor == nil || isin(anchor, seen))
+				continue;
+			seen = anchor :: seen;
+			(sa, sd) := extent(subtrees, anchor);
+			if(real ir(sa + sd) > ta + td) {
+				if(va == Style->VAbottom)
+					ta = real ir(sa + sd) - td;
+				else
+					td = real ir(sa + sd) - ta;
+				finishh = -1.0;
+			}
+		}
+		base = int ta;
+		h = int (ta + td);
+	}
 	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail);
 	if(clampbal)
 		line.right = b.bl + b.pl + int cutavail(ln);
@@ -16407,6 +16423,14 @@ extend(l: list of (ref Box, real, real), k: ref Box, a, d: real): list of (ref B
 	return r;
 }
 
+isin(k: ref Box, l: list of ref Box): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == k)
+			return 1;
+	return 0;
+}
+
 extent(l: list of (ref Box, real, real), k: ref Box): (real, real)
 {
 	for(; l != nil; l = tl l) {
@@ -16486,7 +16510,7 @@ vshift(st: ref St, va: int, a, d: real, parent: ref Typeface): real
 		return -parent.size * 0.35;
 	Style->VAmiddle =>
 		# the middle of the box at half the parent's x-height
-		return (a - d)/2.0 - parent.size * 0.27;
+		return (a - d)/2.0 - parent.xheight()/2.0;
 	Style->VAtexttop =>
 		return a - parent.ascent;
 	Style->VAtextbottom =>

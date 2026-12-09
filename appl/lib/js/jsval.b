@@ -1396,8 +1396,6 @@ decimal(text: string): real
 		v = inf;
 	else if(e < -330)
 		v = 0.0;
-	else if(e < -300)
-		v = real (m + "e" + string (e + 300 - len m + 1)) * 1e-300;
 	else
 		return real text;
 	if(neg)

@@ -100,7 +100,8 @@ PY
 python3 "$WORK/server.py" "$WORK/lines" > "$WORK/port" 2> "$WORK/server.log" &
 SERVER_PID=$!
 i=0
-while [ ! -s "$WORK/port" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+# a cold Python on a loaded macOS runner took more than five seconds
+while [ ! -s "$WORK/port" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 [ -s "$WORK/port" ] || { echo "FAIL: server did not start"; cat "$WORK/server.log"; exit 1; }
 PORT=$(cat "$WORK/port")
 

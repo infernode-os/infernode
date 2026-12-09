@@ -343,6 +343,7 @@ enum
 	CMfirmware,
 	CMjoin,
 	CMkey1,
+	CMleave,
 	CMkey2,
 	CMkey3,
 	CMkey4,
@@ -367,6 +368,7 @@ static Cmdtab cmds[] =
 	{CMkey2,	"key2",		2},
 	{CMkey3,	"key3",		2},
 	{CMkey4,	"key4",		2},
+	{CMleave,	"leave",	1},
 	{CMrxkey,	"rxkey",	3},
 	{CMrxkey0,	"rxkey0",	3},
 	{CMrxkey1,	"rxkey1",	3},
@@ -3412,6 +3414,24 @@ etherbcmctl(Ether *edev, void *a, long n)
 		break;
 	case CMdebug:
 		iodebug = atoi(cb->f[1]);
+		break;
+	case CMleave:
+		/*
+		 * Off the network: disassociate, and forget the name so
+		 * the next auth joins nothing. There was no way to leave:
+		 * wifi(1)'s leave killed the supplicant and the radio
+		 * stayed associated, holding the name, so the next join
+		 * was made over a live association the access point still
+		 * had, and on a Pi 5 the firmware then never reported one
+		 * ("did not authenticate in 90 s", every time after the
+		 * first). WLC_DISASSOC; a radio not associated takes it
+		 * and does nothing.
+		 */
+		wlrunning(ctl);
+		memset(ctl->essid, 0, sizeof ctl->essid);
+		wlcmd(ctl, 1, 52, nil, 0, nil, 0);
+		linkdown(ctl);
+		ctl->status = Disconnected;
 		break;
 	}
 	poperror();

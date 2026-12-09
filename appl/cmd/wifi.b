@@ -543,6 +543,13 @@ dhcprun(d: Command, ifcdir: string, nil: ref Sys->FD)
 leave(): string
 {
 	stopwpa();
+	# and off the network: the supplicant gone, the radio stayed
+	# associated and holding the name, and the next join failed
+	fd := sys->open(ifc + "/clone", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/clone: %r", ifc);
+	if(sys->fprint(fd, "leave") < 0)
+		return sys->sprint("leave: %r");
 	sys->print("left\n");
 	return nil;
 }

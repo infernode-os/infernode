@@ -12831,6 +12831,26 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 					k0 = k;
 				}
 			lbbreakall = 0;
+		} else if(st.wordspacing != 0.0 && hassep(word)) {
+			# word-spacing goes after each word-separator character,
+			# a no-break space too (Text 3 §7.1; word-spacing-remove-space-002):
+			# each its own word, glued to the one before (no break)
+			k0 := 0;
+			glue := nowrap;
+			for(k = 0; k <= len word; k++)
+				if(k == len word || wordsep(word[k])) {
+					if(k > k0) {
+						ch := word[k0:k];
+						r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls * real spacedn(ch), nil, nil, glue, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+						glue = 1;
+					}
+					if(k < len word) {
+						ch := word[k:k+1];
+						r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls + st.wordspacing, nil, nil, glue, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+						glue = 1;
+					}
+					k0 = k+1;
+				}
 		} else
 			r = ref Seg(ref Item(Iword, word, w, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 		if(s[i-1] == 16rAD && st.hyphens != 0)	# the soft hyphen it ended with: a break opportunity whose hyphen shows only at a line's end
@@ -20833,6 +20853,20 @@ combining(c: int): int
 # how many of s's characters take letter spacing: not the default
 # ignorable ones, drawn as nothing (the bidi controls, the joiners:
 # Text 3 §8.2; bidi-005b)
+# word-separator characters other than the space (Text 3 §7.1)
+wordsep(c: int): int
+{
+	return c == 16rA0 || c == 16r1361 || c == 16r10100 || c == 16r10101 || c == 16r1039F || c == 16r1091F;
+}
+
+hassep(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(wordsep(s[i]))
+			return 1;
+	return 0;
+}
+
 spacedn(s: string): int
 {
 	n := 0;

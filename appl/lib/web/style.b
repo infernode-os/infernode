@@ -9508,6 +9508,46 @@ mask(v: array of ref Tok): list of (string, array of ref Tok)
 	return out;
 }
 
+# d's background layers with one longhand taken from s's (inherit,
+# initial): that one alone, the others d's own (background-position-150);
+# the image list says how many layers there are
+bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
+{
+	if(d == s)
+		return d;
+	if(nm == "background-image" && d == nil || s == nil && d == nil)
+		return s;
+	nl := 1;
+	if(nm == "background-image") {
+		if(s != nil)
+			nl = len s;
+	} else if(d != nil)
+		nl = len d;
+	r := array[nl] of ref Bg;
+	for(k := 0; k < nl; k++) {
+		if(d != nil)
+			r[k] = ref *d[k % len d];
+		else
+			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0);
+		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0);
+		if(s != nil)
+			f = s[k % len s];
+		b := r[k];
+		case nm {
+		"background-image" => b.img = f.img;
+		"background-repeat" => b.rx = f.rx; b.ry = f.ry;
+		"background-position" => b.posx = f.posx; b.posy = f.posy;
+		"background-position-x" => b.posx = f.posx;
+		"background-position-y" => b.posy = f.posy;
+		"background-size" => b.sizex = f.sizex; b.sizey = f.sizey;
+		"background-attachment" => b.attfixed = f.attfixed;
+		"background-origin" => b.origin = f.origin;
+		"background-clip" => b.clip = f.clip;
+		}
+	}
+	return r;
+}
+
 bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 {
 	vals := splitcommas(v);
@@ -9667,7 +9707,15 @@ position(x: array of ref Tok, ctx: ref Ctx): (int, Len, Len)
 				v = Len(Lpx, -off.px, 100.0 - off.pct, nil);
 				vset = 1;
 			"center" =>
-				;
+				# horizontal unless that is set or comes next:
+				# "center 100%" is x then y (background-position-132)
+				nx := "";
+				if(k+1 < len x && x[k+1].kind == Kident)
+					nx = lower(x[k+1].s);
+				if(!hset && nx != "left" && nx != "right")
+					hset = 1;
+				else
+					vset = 1;
 			* =>
 				return (0, h, v);
 			}
@@ -9781,8 +9829,9 @@ copyprop(d, s: ref St, nm: string)
 		d.bgcolor = s.bgcolor;
 		d.bgexpr = s.bgexpr;
 	"background-image" or "background-repeat" or "background-position" or "background-size" or
-	"background-attachment" or "background-origin" or "background-clip" =>
-		d.bg = s.bg;
+	"background-attachment" or "background-origin" or "background-clip" or
+	"background-position-x" or "background-position-y" =>
+		d.bg = bgcopy(d.bg, s.bg, nm);
 	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" =>
 		d.mask = s.mask;
 	"box-shadow" => d.shadows = s.shadows;

@@ -1567,7 +1567,7 @@ ctrprops(b: ref B, n: int, st: ref St, li: int)
 				el := n;
 				if(el < 0)
 					el = (-el) / 2;	# a pseudo-element: its element's subtree
-				x = reversedinit(b, el, nm);
+				x = reversedinit(b, el, nm, ctrnests(b, n, nm));
 			}
 			instantiate(b, n, nm, x, 1);
 		}
@@ -1614,6 +1614,18 @@ ctrfind(b: ref B, n: int, nm: string): ref Ctr
 	c := ref Ctr(nm, 0, 0, n, 0);
 	b.counters = c :: b.counters;
 	return c;
+}
+
+# Would a counter nm that n instantiates nest inside an ancestor's, its
+# scope the subtree alone?
+ctrnests(b: ref B, n: int, nm: string): int
+{
+	for(l := b.counters; l != nil; l = tl l)
+		if((hd l).name == nm) {
+			o := (hd l).origin;
+			return !(o == n || o != 0 && parentof(b, o) == parentof(b, n));
+		}
+	return 0;
 }
 
 # A new counter replaces one of its name that the element itself or a
@@ -1676,12 +1688,23 @@ Rv: adt {
 	found:	int;	# a set ended the scan
 };
 
-reversedinit(b: ref B, n: int, nm: string): int
+reversedinit(b: ref B, n: int, nm: string, subtree: int): int
 {
 	rv := ref Rv(0, 0, 0);
+	# the element itself is in the scope: its own increment counts
+	# (counter-reset-reversed-list-item, -not-list-item)
+	if((st := b.c.st[n]) != nil)
+		revprops(b, n, st, nm, rv, 1);
+	if(!rv.found && (bs := b.c.before[n]) != nil)
+		revprops(b, n, bs, nm, rv, 0);
 	for(k := b.d.nodes[n].first; k != 0 && !rv.found; k = b.d.nodes[k].next)
 		revscan(b, k, nm, rv);
-	# the following siblings, until one instantiates the counter afresh
+	if(!rv.found && (as := b.c.after[n]) != nil)
+		revprops(b, n, as, nm, rv, 0);
+	# the following siblings, until one instantiates the counter afresh;
+	# none when the counter nests in an ancestor's (instantiate)
+	if(subtree)
+		return rv.sum + rv.last;
 	for(k = b.d.nodes[n].next; k != 0 && !rv.found; k = b.d.nodes[k].next) {
 		if(b.d.nodes[k].kind == Dom->Element && b.c.st[k] != nil && resetsctr(b.c.st[k].counterreset, nm))
 			break;

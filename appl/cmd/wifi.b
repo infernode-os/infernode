@@ -72,6 +72,14 @@ init(nil: ref Draw->Context, argv: list of string)
 		arg->usage();
 	err: string;
 	case hd argv {
+	"join" or "known" or "forget" =>
+		err = havefactotum();
+	}
+	if(err != nil){
+		sys->fprint(stderr, "wifi: %s\n", err);
+		raise "fail:" + err;
+	}
+	case hd argv {
 	"status" =>
 		err = status();
 	"scan" =>
@@ -110,6 +118,32 @@ init(nil: ref Draw->Context, argv: list of string)
 		sys->fprint(stderr, "wifi: %s\n", err);
 		raise "fail:" + err;
 	}
+}
+
+#
+# A factotum at /mnt/factotum, where ip/wpa looks for the key. A desktop
+# session has its own there; one that skipped the login, and a board's
+# console, have none, though init posted the one Bluetooth and the boot
+# join use as #sfactotum: that one, bound here in a namespace of our own
+# (the supplicant started below keeps it), or failing that one started
+# here. Settings' Join said "/mnt/factotum/ctl does not exist" and did
+# nothing.
+#
+havefactotum(): string
+{
+	if(sys->stat(Factotum).t0 >= 0)
+		return nil;
+	sys->pctl(Sys->FORKNS, nil);
+	if(sys->stat("#sfactotum/ctl").t0 >= 0 && sys->bind("#sfactotum", "/mnt/factotum", Sys->MREPL) >= 0 &&
+	   sys->stat(Factotum).t0 >= 0)
+		return nil;
+	fact := load Command "/dis/auth/factotum.dis";
+	if(fact == nil)
+		return sys->sprint("no factotum, and cannot load one: %r");
+	fact->init(nil, "factotum" :: nil);
+	if(sys->stat(Factotum).t0 < 0)
+		return sys->sprint("no factotum at %s, and none would start: %r", Factotum);
+	return nil;
 }
 
 #

@@ -5009,6 +5009,25 @@ number(v: array of ref Tok, ctx: ref Ctx): (int, real)
 	return (0, 0.0);
 }
 
+# an <integer>: a number written as one, or a calculation, rounded
+# (Values 4 §10.9); 1.5 is no integer (flexbox_order-noninteger-invalid)
+integer(v: array of ref Tok, ctx: ref Ctx): (int, int)
+{
+	v = trim(v);
+	if(len v != 1)
+		return (0, 0);
+	t := v[0];
+	if(t.kind == Knumber) {
+		if((t.flag & 1) == 0 || t.n > 2147483647.0 || t.n < -2147483648.0)
+			return (0, 0);
+		return (1, int t.n);
+	}
+	(ok, n) := number(v, ctx);
+	if(!ok || n > 2147483647.0 || n < -2147483648.0)
+		return (0, 0);
+	return (1, int math->floor(n + 0.5));
+}
+
 # lengths that may also be auto (or the sizing keywords)
 lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 {
@@ -7553,10 +7572,10 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.zauto = 1;
 			st.z = 0;
 		} else {
-			(ok, n) := number(v, ctx);
+			(ok, n) := integer(v, ctx);
 			if(!ok)
 				return 0;
-			st.z = int n;
+			st.z = n;
 			st.zauto = 0;
 		}
 	"margin-trim" =>
@@ -8735,10 +8754,10 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		else
 			st.shrink = n;
 	"order" =>
-		(ok, n) := number(v, ctx);
+		(ok, n) := integer(v, ctx);
 		if(!ok)
 			return 0;
-		st.order = int n;
+		st.order = n;
 	"justify-content" or "align-items" or "align-self" or "align-content" or "justify-items" or "justify-self" =>
 		a := alignment(nows(v));
 		if(a < 0)

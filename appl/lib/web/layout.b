@@ -12088,8 +12088,21 @@ lbbreak(a, b: int): int
 		return isideo(a) || isideo(b);
 	ca := bidi->lbclass(a);
 	cb := bidi->lbclass(b);
-	if(lbkeepall && cjkletter(ca) && cjkletter(cb))
-		return 0;	# keep-all (Text 4 §5.2; word-break-keep-all-005: the ideographic space is not a letter)
+	if(lbkeepall) {
+		# keep-all: the letters of Chinese, Japanese and Korean break as
+		# other letters do, not beside each other, Latin letters, digits
+		# or brackets (Text 4 §5.2; word-break-keep-all-005: the
+		# ideographic space is not a letter; -011), but after a comma or
+		# full stop (-001)
+		if(cjkletter(ca) && cjkletter(cb))
+			return 0;
+		if(cjkletter(ca))
+			ca = Bidi->LBAL;
+		if(cjkletter(cb))
+			cb = Bidi->LBAL;
+		if(ca == Bidi->LBCL && cjkstop(a) && !lbnever(cb))
+			return 1;
+	}
 	if(lbbreakall) {
 		if(ca == Bidi->LBAL || ca == Bidi->LBNU)
 			ca = Bidi->LBID;
@@ -12533,7 +12546,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 {
 	lbmode = st.lbmode;
 	lbcjk = cjklang(lang);
-	lbkeepall = st.keepall == 1;
+	lbkeepall = (st.keepall & 1) != 0;
 	r: list of ref Seg;	# reversed
 	s := b.text;
 	if(st.transform != Style->TTnone)
@@ -12559,7 +12572,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		s = hyphen->hyphenate(s, lang);
 	# Thai: between the words a dictionary finds (UAX #14 SA)
 	thai: array of byte;
-	if(wordbreak != nil && st.keepall != 2)
+	if(wordbreak != nil && st.keepall != 1 && st.keepall != 2)	# (keep-all: none either, word-break-keep-all-003)
 		thai = wordbreak->breaks(s);
 	i := 0;
 	while(i < len s) {
@@ -13447,6 +13460,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0);
 	linestart(f, ln);
 	first := 1;
+	relaxed := 0;	# keep-all relaxed to normal breaking, where the text had no other break
 	opened: list of ref Box;	# inline boxes open, outermost last
 	iidx := -1;	# (::first-line's trial counts the items)
 	flbad := 0;
@@ -13565,14 +13579,16 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			# (with the slack the breaking above has: a box shrunk to its
 			# text fits it; rustdoc's Option<T>, 86.4px in an inline-block
 			# of 86 under overflow-wrap: anywhere, was split before >)
-			if(!ln.content && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && (it.box.st.anywhere || keptall(it)) && len it.text > 1 && !it.nowrap) {
-				# (keep-all is relaxed to normal breaking when the line
-				# has no other opportunity, as browsers do: overflow-wrap-normal-keep-all-001)
+			if(!ln.content && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && (it.box.st.anywhere || keptall(it) && (relaxed || first && !laterbreak(tl il))) && len it.text > 1 && !it.nowrap) {
+				# (keep-all is relaxed to normal breaking when the text has no
+				# other opportunity, as browsers do: overflow-wrap-normal-keep-all-001;
+				# not for the last phrase of text that had: word-break-keep-all-001)
 				# overflow-wrap: break the word where it must, if the
 				# text wraps at all (Text 3 §5.5)
 				(head, tail) := splitword(it, real ln.avail + rmax(0.01, f.slack) - ln.x);
 				if(head != nil) {
 					flbad = 1;
+					relaxed = keptall(it);
 					ln.frags = textfrag(ln, head) :: ln.frags;
 					ln.x += head.w;
 					ln.content = 1;
@@ -14612,7 +14628,7 @@ wordgap(pbox: ref Box, ptext: string, it: ref Item, min: int): int
 	lbmode = it.box.st.lbmode;
 	lbcjk = cjklang(langof(it.box.node));
 	lbbreakall = it.box.st.breakall == 1 || pbox.st.breakall == 1;
-	lbkeepall = it.box.st.keepall == 1 || pbox.st.keepall == 1;
+	lbkeepall = ((it.box.st.keepall | pbox.st.keepall) & 1) != 0;
 	r := lbbreak(ptext[len ptext - 1], it.text[0]);
 	lbbreakall = 0;
 	lbkeepall = 0;
@@ -14622,11 +14638,41 @@ wordgap(pbox: ref Box, ptext: string, it: ref Item, min: int): int
 # a word kept whole by keep-all that normal breaking would split
 keptall(it: ref Item): int
 {
-	if(it.box.st.keepall != 1 || bidi == nil)
+	if((it.box.st.keepall & 1) == 0 || bidi == nil)
 		return 0;
 	for(i := 1; i < len it.text; i++)
 		if(cjkletter(bidi->lbclass(it.text[i-1])) && cjkletter(bidi->lbclass(it.text[i])))
 			return 1;
+	return 0;
+}
+
+# an ideographic or full-width comma or full stop
+cjkstop(c: int): int
+{
+	return c == 16r3001 || c == 16r3002 || c == 16rFF0C || c == 16rFF0E || c == 16rFF61 || c == 16rFF64;
+}
+
+# the classes no break comes before
+lbnever(c: int): int
+{
+	case c {
+	Bidi->LBCL or Bidi->LBCP or Bidi->LBIS or Bidi->LBSY or Bidi->LBEX or Bidi->LBNS or
+	Bidi->LBHY or Bidi->LBCM or Bidi->LBZWJ or Bidi->LBIN or Bidi->LBWJ or Bidi->LBGL or Bidi->LBQU =>
+		return 1;
+	}
+	return 0;
+}
+
+# whether the text after a word offers a break of its own: keep-all
+# is relaxed only where it leaves none (overflow-wrap-normal-keep-all-001),
+# not for a phrase too wide that ends in one (word-break-keep-all-001)
+laterbreak(il: list of ref Item): int
+{
+	for(; il != nil; il = tl il)
+		case (hd il).kind {
+		Iword or Ispace or Ibreak or Iatomic =>
+			return 1;
+		}
 	return 0;
 }
 

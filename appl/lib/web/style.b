@@ -8464,11 +8464,28 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(st.breakall == 1)
 				st.breakall = 0;	# (line-break: anywhere, 2, is another property's)
 		"break-all" =>
+			st.keepall = 0;
 			if(st.breakall != 2)
 				st.breakall = 1;	# anywhere already breaks everywhere break-all does
-		"manual" => st.keepall = 2;	# no word boundaries found in Thai and the like (Text 4 §5.2; word-break-manual-001)
-		"keep-all" or "auto-phrase" => st.keepall = 1;	# auto-phrase: as keep-all, there being no phrase segmenter (word-break-auto-phrase-001)
-		"break-word" => st.anywhere = 2;	# as overflow-wrap: anywhere (Text 4 §5.2)
+		# (one property: each value replaces an inherited break-all;
+		# word-break-keep-all-063)
+		"manual" =>
+			st.keepall = 2;	# no word boundaries found in Thai and the like (Text 4 §5.2; word-break-manual-001)
+			if(st.breakall == 1)
+				st.breakall = 0;
+		"keep-all" =>
+			st.keepall = 1;
+			if(st.breakall == 1)
+				st.breakall = 0;
+		"auto-phrase" =>
+			if(st.breakall == 1)
+				st.breakall = 0;
+			st.keepall = 3;	# as keep-all, there being no phrase segmenter, but with the dictionary's words (word-break-auto-phrase-001, -002)
+		"break-word" =>
+			st.anywhere = 2;	# as overflow-wrap: anywhere (Text 4 §5.2)
+			st.keepall = 0;
+			if(st.breakall == 1)
+				st.breakall = 0;
 		* => return 0;
 		}
 	"line-break" =>

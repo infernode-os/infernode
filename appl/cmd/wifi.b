@@ -44,6 +44,7 @@ Wifi: module
 
 ifc := "/net/ether1";
 Wpalog: con "/tmp/wpa.log";
+Dhcplog: con "/tmp/wifidhcp.log";
 Wififile: con "/n/dos/wifi";
 Factotum: con "/mnt/factotum/ctl";
 Joinsecs: con 90;	# init's: one in-loop recovery by the supplicant, with margin
@@ -473,10 +474,30 @@ wparun(wpa: Command, essid: string, pidc: chan of int)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
 	pidc <-= sys->pctl(0, nil);
-	fd := sys->create(Wpalog, Sys->OWRITE, 8r600);
+	detach(Wpalog);
+	wpa->init(nil, "wpa" :: "-s" :: essid :: ifc :: nil);
+}
+
+#
+# What outlives this command -- the supplicant, the DHCP client -- gets
+# descriptors of its own: /dev/null in and out, its errors to a log. It
+# had copies of this command's, so a caller reading this command's
+# output to its end (Settings' Join) never saw the end, said "no answer
+# from wifi" and left the panel waiting, though the join had worked.
+#
+detach(log: string)
+{
+	null := sys->open("/dev/null", Sys->ORDWR);
+	if(null != nil){
+		sys->dup(null.fd, 0);
+		sys->dup(null.fd, 1);
+		sys->dup(null.fd, 2);
+	}
+	fd := sys->create(log, Sys->OWRITE, 8r600);
 	if(fd != nil)
 		sys->dup(fd.fd, 2);
-	wpa->init(nil, "wpa" :: "-s" :: essid :: ifc :: nil);
+	null = fd = nil;
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 }
 
 keyed(): int
@@ -537,6 +558,7 @@ dhcp(): string
 dhcprun(d: Command, ifcdir: string, nil: ref Sys->FD)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	detach(Dhcplog);
 	d->init(nil, "dhcp" :: "-m" :: ifcdir :: nil);
 }
 

@@ -1250,14 +1250,77 @@ are fetched), and what was parsed and never run is now not parsed.
 The first-call compiles grew, since each now parses its body: seven
 tenths of a first call's cost is parsing, the rest making code.
 
-What is left, in order.  The prelude, 140 to 190 ms a realm on a quiet
-machine (58 parsing, 26 compiling, 55 running) and more beside a
-loading page, is the largest single item on most pages; a realm is a
-module instance of its own with code that is changed as it runs, so
-sharing the compiled prelude between realms means separating what a
-function's code is from what a realm has done to it.  Then the first
+### The prelude: compiled once for a session
+
+A page's realm started by parsing and compiling `lib/js/intl.js` and
+`lib/js/dom.js` (247,000 characters) and running them: 120 to 170 ms
+on a quiet machine before the page's first script, 35 of it parsing
+(most bodies passed over), 20 compiling, 20 more parsing and compiling
+the hundred functions the start calls, and the rest running.  A realm
+is a module instance of its own, so nothing one realm made was
+another's.
+
+**The image** (`appl/lib/js/jsimage.b`).  The first realm a host
+starts compiles the two scripts whole, with no function left for
+later, and writes the code out as three arrays (integers, strings,
+reals: `Js->Image`), which hold nothing of the realm that made them.
+The host keeps them (`Js->Shared`, a field of `Js->Host`; the browser
+has one for its session) and gives them to every page's realm.  A
+realm that has the image makes a script's code from it, with each
+function in it a stub, as a lazy function is; a stub's code is read
+from the image when it is first called.  Nothing is parsed and nothing
+compiled, at the start or at a first call of any of the 1,426
+functions.
+
+What makes it safe to share between pages of different origins is that
+it is not written: the image is made whole before any other realm can
+see it (one reference, assigned once), no realm writes it after, and
+what a realm takes from it is a copy (the operations too, which a
+generator's resumption patches in place).  It is made before any
+script of the first page runs, from the engine's own files.  A realm
+compares the image's sources with the files it read, so a changed
+`dom.js` is compiled afresh, and the maker reads its image back and
+compares it with the code it came from before giving it to anyone.
+
+Compiled code names strings by atom, a realm's own number for a
+string.  The maker notes how many atoms it had before compiling (914,
+the built-ins') and the 2,140 strings compiling interned, in order; a
+user interns the same strings in the same order first, and has the
+same numbers.  It checks: the count before, a sum over the atoms
+before, and the number each string gets.  A realm for which any of
+them differs compiles for itself, as before.
+
+**Two things the start ran.**  With compiling gone, a sampled profile
+of what was left had `toLowerCase` at half of it: case mapping loaded
+the Unicode tables (20 ms, in every realm) to lower the ASCII names of
+reflected attributes.  ASCII is now mapped with no tables.  And
+`dom.js`'s own `lower`, called for every tag, attribute and event
+name, made a regular expression and a closure at each call; it keeps
+its answers.
+
+| a page's realm, to its first script | ms |
+|---|---|
+| before | 120 to 170 |
+| the session's first realm (it makes the image) | 170 to 210 |
+| every realm after | 19 to 30 |
+
+The first page of a session pays 40 ms for the rest.  Beside a page
+that is loading the clock is shared, and the figures are larger: eight
+of the sites above loaded one after another in one session
+(`tests/js/jspage url ...`) spent 284 ms on the first (Wikipedia) and
+32 to 43 ms on each of the others (BBC News, react.dev, MDN, NASA,
+Hacker News, Microsoft, Ars Technica), which took 236 to 605 ms each
+when every realm compiled for itself.
+`tests/host/js_dom_test.sh` loads its page twice in one session and
+requires both: the realm that made the image and one run from it.
+
+What is left, in order.  The first
 call: a body that is passed over and later called has its inner
 functions passed over again, and those again when they are called;
 the pass could leave each inner function's extent and names behind.
 Then the parser proper, where four tenths of the time is allocation
-(a token, a node and a list cell at a time).
+(a token, a node and a list cell at a time).  A site's own scripts
+could have an image too, kept by their text's hash across the pages of
+a session that load the same bundle; that needs code whose atoms are
+found again by name, since a page's scripts are not compiled from the
+same start.

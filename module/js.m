@@ -103,6 +103,25 @@ Js: module
 		navigate:	ref fn(id: int, url: string, replace: int, method, ctype: string, body: array of byte);	# method "GET" or "POST" (a form's, with its body)
 		scroll:	ref fn(id, x, y: int);
 		console:	ref fn(id: int, s: string);	# console output, a line at a time
+		# The scripts every page's realm starts with, compiled: made
+		# by the first realm given it (the host makes it empty, once,
+		# and gives the same one to every page's realm), and used by
+		# the rest in place of parsing and compiling them again.  nil:
+		# each realm compiles its own.
+		shared:	ref Shared;
+	};
+
+	Shared: adt {
+		code:	ref Image;	# nil until a realm has made it
+	};
+
+	# Compiled code as plain values, which hold nothing of the realm
+	# that made them.  A realm makes one whole before any other sees
+	# it, and none changes it after.
+	Image: adt {
+		ints:	array of int;
+		strs:	array of string;
+		reals:	array of real;
 	};
 
 	Event: adt {

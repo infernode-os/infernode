@@ -1262,6 +1262,30 @@ propmatch(name, value: string, c: int): int
 # full case mapping of s (§22.1.3.28-29), with the final sigma rule
 casemap(s: string, up: int): string
 {
+	# ASCII needs no tables: reading them is 20 ms, which every page's
+	# realm spent at its start for the names the DOM's script lowers
+	for(a := 0; a < len s; a++)
+		if(s[a] >= 16r80)
+			break;
+	if(a == len s) {
+		for(a = 0; a < len s; a++) {
+			c := s[a];
+			if(up && c >= 'a' && c <= 'z' || !up && c >= 'A' && c <= 'Z')
+				break;
+		}
+		if(a == len s)
+			return s;
+		r := s[0:a];
+		for(; a < len s; a++) {
+			c := s[a];
+			if(up && c >= 'a' && c <= 'z')
+				c -= 'a' - 'A';
+			else if(!up && c >= 'A' && c <= 'Z')
+				c += 'a' - 'A';
+			r[len r] = c;
+		}
+		return r;
+	}
 	loaduni();
 	m := lowermap;
 	if(up)

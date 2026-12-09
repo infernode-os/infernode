@@ -22,6 +22,7 @@ Lazy: adt {
 	extra:	int;
 	ismod:	int;
 	tab:	ref Jsparse->Lazytab;	# its source's functions let go, to pass over (Jsparse->parsebody)
+	img:	int;	# not 0: the function's number in the realm's image (jsimage.b), plus one; nothing else is set
 };
 
 # an object literal whose keys are all known: its objects share a shape

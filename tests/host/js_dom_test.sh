@@ -6,6 +6,12 @@
 # writes each failure to its console.  Among its checks: a page asking
 # whether CSS animates is told no, since nothing does; Microsoft's sign-in
 # waited forever for an animationend when it was told yes.
+#
+# The page is loaded twice in the one session: the first page's realm
+# compiles the engine's start-up scripts and leaves them as an image
+# (Js->Shared), and the second runs from that image, as every page after
+# a session's first does.  Both must pass, the first having made the
+# image and the second having used it.
 
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
@@ -13,14 +19,27 @@ cd "$ROOT"
 [ -f dis/tests/js/jspage.dis ] || { echo "js_dom_test: SKIP (tests not built)"; exit 77; }
 
 out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
-	"/dis/tests/js/jspage.dis -w 2000 file:///tests/js/pages/dom.html; echo halt > '#c/sysctl'" 2>&1)
-title=$(echo "$out" | sed -n 's/^title: //p' | tail -1)
-case "$title" in
-"PASS "*)
-	echo "PASS: dom.html, $title"
+	"jstime=0; /dis/tests/js/jspage.dis -w 2000 file:///tests/js/pages/dom.html file:///tests/js/pages/dom.html; echo halt > '#c/sysctl'" 2>&1)
+title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)
+title2=$(echo "$out" | sed -n 's/^title: //p' | sed -n 2p)
+made=$(echo "$out" | grep -c "and making the session's image")
+used=$(echo "$out" | grep -c "from the session's image")
+case "$title/$title2" in
+"PASS "*/"$title")
+	if echo "$out" | grep -q 'no image of the prelude'; then
+		echo "FAIL: dom.html: the start-up scripts' image was not made"
+		echo "$out" | grep 'no image' | sed 's/^/    /'
+		exit 1
+	fi
+	if [ "$made" -lt 1 ] || [ "$used" -lt 1 ]; then
+		echo "FAIL: dom.html: image made by $made realms and used by $used, not by the first and then the second"
+		echo "$out" | grep 'time: prelude' | sed 's/^/    /'
+		exit 1
+	fi
+	echo "PASS: dom.html, $title, in a session's first realm and from its image"
 	exit 0 ;;
 esac
-echo "FAIL: dom.html, title '${title:-none}'"
+echo "FAIL: dom.html, titles '${title:-none}' and '${title2:-none}'"
 echo "$out" | grep 'FAIL' | sed 's/^/    /'
 [ -n "$title" ] || echo "$out" | tail -20 | sed 's/^/    /'
 exit 1

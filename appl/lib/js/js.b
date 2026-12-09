@@ -78,6 +78,7 @@ include "jsiter.b";
 include "jsdispose.b";
 include "jsmod.b";
 include "jsdom.b";
+include "jsimage.b";
 include "jsjit.b";
 
 output: ref fn(s: string);
@@ -294,8 +295,11 @@ firstpc(c: ref Code, l: list of ref Sample): int
 	return 0;
 }
 
+lazymin := 16 * 1024;	# (Jsparse's, which has no way to ask)
+
 lazy(minlen: int)
 {
+	lazymin = minlen;
 	jsparse->setlazy(minlen);
 }
 

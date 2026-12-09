@@ -1839,7 +1839,7 @@ lazystub(f: ref Node.Func, extra: int): ref Code
 	for(p := cs; p != nil; p = p.parent)
 		if(p.flags & Cmodule)
 			ismod = 1;
-	c.lazy = ref Lazy(f, fs, fnscope, cs, extra, ismod, curtab);
+	c.lazy = ref Lazy(f, fs, fnscope, cs, extra, ismod, curtab, 0);
 	return c;
 }
 
@@ -1875,6 +1875,12 @@ sourcetab(src: string)
 lazycompile1(c: ref Code)
 {
 	l := c.lazy;
+	if(l.img) {
+		# compiled already, by the realm that made the image
+		imgfill(c, l.img - 1);
+		c.lazy = nil;
+		return;
+	}
 	f := l.node;
 	savedtab := curtab;
 	curtab = l.tab;

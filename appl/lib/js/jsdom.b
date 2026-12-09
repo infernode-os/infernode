@@ -146,8 +146,38 @@ page1(h: ref Js->Host): string
 	h.lock(h.id);
 	tp0 := sys->millisec();
 	{
-		call(selfhost(isrc), undef, nil);
-		f := selfhost(src);
+		# from the host's image of them, made here if this is its first realm
+		sh := h.shared;
+		if(sh != nil) {
+			srcs := array[] of {isrc, src};
+			preludefrom = 1;
+			if(sh.code == nil) {
+				preludefrom = 2;
+				(nimg, berr) := buildimage(srcs);
+				if(nimg == nil)
+					sys->fprint(sys->fildes(2), "js: no image of the prelude: %s\n", berr);
+				else
+					sh.code = nimg;	# (whole: another realm sees all of it or none)
+			}
+			if(!useimage(sh.code) || !imgof(srcs)) {
+				img = nil;
+				preludefrom = 0;
+			}
+		}
+		f: V;
+		if(img != nil) {
+			# (its copies of the sources: this realm's are let go)
+			(isrc, src) = (nil, nil);
+			c0 := imgroot(0);
+			keepcode(c0);
+			call(runcode(c0), undef, nil);
+			c1 := imgroot(1);
+			keepcode(c1);
+			f = runcode(c1);
+		} else {
+			call(selfhost(isrc), undef, nil);
+			f = selfhost(src);
+		}
 		hk := call1(f, undef, objv(domnatives()));
 		if(hk.t != Tobj)
 			typeerr("the DOM prelude returned no hooks");
@@ -246,10 +276,17 @@ codesize(c: ref Code, n: int, ops, consts: big): (int, big, big)
 	return (n, ops, consts);
 }
 
+preludefrom := 0;	# 1: the host's image; 2: and this realm made it
+
 timereport(): string
 {
-	return sys->sprint("time: prelude %d ms; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
-		tprelude, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
+	how := "";
+	case preludefrom {
+	1 =>	how = ", from the session's image";
+	2 =>	how = ", and making the session's image";
+	}
+	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
+		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
 }
 
 longreport(s: string)

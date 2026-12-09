@@ -2549,6 +2549,12 @@ ipifclist(): list of (string, string)
 		if(nf < 2 || hd f != "device")
 			continue;
 		dev := hd tl f;
+		# an IP interface bound to no device says "device  maxtu
+		# ...", which tokenizes to a device named maxtu: there is
+		# nothing to show for it
+		first := hd ls;
+		if(len first < 8 || first[0:7] != "device " || first[7] == ' ')
+			continue;
 		as := "";
 		for(ls = tl ls; ls != nil; ls = tl ls){
 			(na, a) := sys->tokenize(hd ls, " \t");

@@ -3027,7 +3027,17 @@ transferred(b: ref Box, h: int): int
 	w := ratiow(b, h);
 	if(w >= 0 && b.st.minwidth.kind == Style->Lauto && !isscroller(b)) {
 		noratio = b;
+		(opb, opv) := (pcthbox, pcthval);
+		if(pcthbox != b) {
+			# its content measured at the height it is given: what
+			# their percentage heights see (intrinsic-percent-replaced-027)
+			pcthbox = b;
+			pcthval = h - vextra(b);
+			if(pcthval < 0)
+				pcthval = 0;
+		}
 		(mn, nil) := intrinsic1(b);
+		(pcthbox, pcthval) = (opb, opv);
 		noratio = nil;
 		mn -= mgs(b);
 		if(mn > w)
@@ -4211,7 +4221,14 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				# while it is measured (intrinsic-percent-replaced-004)
 				opcth := pcth;
 				pcth = ch;
+				if(ch >= 0 && !wrap && flexstretched(k, st) && heightmatters(k)) {
+					# stretched to the line: as tall as it, which its
+					# percentage heights see (intrinsic-percent-replaced-026)
+					pcthbox = k;
+					pcthval = ch - k.mt - k.mb - vextra(k);
+				}
 				(nil, mx) := intrinsic(k);
+				pcthbox = nil;
 				pcth = opcth;
 				base = mx - mgs(k);
 				if(ks.aspect > 0.0 && k.kind != Kreplaced)
@@ -4240,7 +4257,15 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					# the content size suggestion: its content's, not
 					# its width's (Flexbox §4.5)
 					nowidth = k;
+					opcth := pcth;
+					pcth = ch;	# as for its base size (intrinsic-percent-replaced-024)
+					if(ch >= 0 && !wrap && flexstretched(k, st) && heightmatters(k)) {
+						pcthbox = k;
+						pcthval = ch - k.mt - k.mb - vextra(k);
+					}
 					(mn, nil) := intrinsic1(k);
+					pcthbox = nil;
+					pcth = opcth;
 					nowidth = nil;
 					minm = mn - mgs(k);
 					if(rath >= 0)
@@ -16641,7 +16666,10 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 			(rw, nil) := replacedsize(k, cbw, cbh);	# a percentage height transfers to the width
 			w = rw + hextra(k);
 		} else {
+			opcth := pcth;
+			pcth = cbh;	# what its percentage height sees (intrinsic-percent-replaced-010)
 			(mn, mx) := intrinsic(k);
+			pcth = opcth;
 			w = fit(mn, mx, cbw) - mgs(k);
 		}
 	}

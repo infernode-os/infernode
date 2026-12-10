@@ -58,8 +58,18 @@ init(nil: ref Draw->Context, argv: list of string)
 			raise "fail:open";
 		}
 		for(lno := 1; (s := f.gets('\n')) != nil; lno++){
+			# a # and what follows it name the line: copied to the output
+			label := "";
+			for(c := 0; c < len s; c++)
+				if(s[c] == '#'){
+					label = s[c:];
+					if(label[len label-1] == '\n')
+						label = label[0:len label-1];
+					s = s[0:c];
+					break;
+				}
 			(n, l) := sys->tokenize(s, " \t\r\n");
-			if(n == 0 || (hd l)[0] == '#')
+			if(n == 0)
 				continue;
 			# the outputs wanted may follow, as fit takes them
 			if(n != nin && n != nin + nout){
@@ -76,6 +86,8 @@ init(nil: ref Draw->Context, argv: list of string)
 					out.puts(" ");
 				out.puts(sys->sprint("%g", y[i]));
 			}
+			if(label != nil)
+				out.puts(" " + label);
 			out.puts("\n");
 		}
 		f.close();

@@ -261,4 +261,5 @@ cddb cddb
 fit nn
 apply nn
 avg nn
+loss nn
 nn nn

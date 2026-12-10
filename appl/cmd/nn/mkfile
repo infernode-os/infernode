@@ -4,6 +4,7 @@ TARG=\
 	apply.dis\
 	avg.dis\
 	fit.dis\
+	loss.dis\
 
 SYSMODULES=\
 	arg.m\

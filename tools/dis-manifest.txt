@@ -656,6 +656,7 @@ dis/scenereplay.dis
 dis/nn/apply.dis
 dis/nn/avg.dis
 dis/nn/fit.dis
+dis/nn/loss.dis
 dis/sdr/am.dis
 dis/sdr/fm.dis
 dis/sdr/iqhdr.dis

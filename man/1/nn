@@ -1,6 +1,6 @@
 .TH NN 1
 .SH NAME
-nn/fit, nn/apply, nn/avg \- fit a neural network to examples; apply one; average several
+nn/fit, nn/apply, nn/loss, nn/avg \- fit a neural network to examples; apply one; measure one; average several
 .SH SYNOPSIS
 .B nn/fit
 [
@@ -36,6 +36,15 @@ nn/fit, nn/apply, nn/avg \- fit a neural network to examples; apply one; average
 .I file ...
 ]
 .PP
+.B nn/loss
+[
+.B -e
+]
+.I net
+[
+.I file ...
+]
+.PP
 .B nn/avg
 .I out
 .I net ...
@@ -48,10 +57,18 @@ An example is a line of numbers separated by blanks: the network's
 inputs, then the outputs wanted for them.
 Examples are read from the
 .IR files ,
-or from the standard input if none is named; empty lines and lines
-beginning
+or from the standard input if none is named; empty lines are skipped.
+A
 .B #
-are skipped.
+and what follows it on a line is the example's name:
+.I fit
+ignores it, and
+.I apply
+and
+.I loss
+copy it to the end of the line they print for the example, so what an
+example came from (a session, a minute, a file) stays with its answer
+through a pipeline.
 With
 .B -l
 a new network is made, its layers the sizes in
@@ -108,6 +125,21 @@ A line may have the wanted outputs after the inputs, as
 .IR fit 's
 have; they are ignored, so one file serves both.
 .PP
+.I Loss
+prints for each example a line of the network's loss on it, as
+.I fit
+reckons it: how far the network is from that example.
+With
+.B -e
+it prints each output's own error, squared, in the outputs' order.
+Its mean over examples the network was not fitted to says how good the
+network is, and is the number to set beside another's: a network with
+no hidden layer
+.RB ( "-l 'in out'" ,
+a linear fit) or a rule already in use.
+An example whose loss is far above the others' is unlike what the
+network was fitted to.
+.PP
 .I Avg
 writes to
 .I out
@@ -139,6 +171,16 @@ Exclusive or, learned and asked for:
 \&.9946411943018238
 .EE
 .PP
+Every fifth example held back, and the network against a linear fit
+on them:
+.IP
+.EX
+; awk 'NR%5 != 0' all > fit; awk 'NR%5 == 0' all > held
+; nn/fit -l '8 16 1' net.nn fit > /dev/null
+; nn/fit -l '8 1' lin.nn fit > /dev/null
+; for n in net lin { nn/loss $n.nn held | awk '{s += $1} END {print s/NR}' }
+.EE
+.PP
 A network is a file, so one trained on another machine is applied
 through a mount of it:
 .IP
@@ -161,6 +203,8 @@ when it changes, and one machine makes the mean every ten seconds:
 .B /appl/cmd/nn/fit.b
 .br
 .B /appl/cmd/nn/apply.b
+.br
+.B /appl/cmd/nn/loss.b
 .br
 .B /appl/cmd/nn/avg.b
 .SH SEE ALSO

@@ -132,8 +132,14 @@ init(nil: ref Draw->Context, argv: list of string)
 			raise "fail:open";
 		}
 		for(lno := 1; (s := f.gets('\n')) != nil; lno++){
+			# a # and what follows it name the example, for apply and loss
+			for(c := 0; c < len s; c++)
+				if(s[c] == '#'){
+					s = s[0:c];
+					break;
+				}
 			(n, l) := sys->tokenize(s, " \t\r\n");
-			if(n == 0 || (hd l)[0] == '#')
+			if(n == 0)
 				continue;
 			if(n != nin + nout){
 				sys->fprint(stderr, "fit: %s:%d: %d numbers, not %d\n", hd argv, lno, n, nin+nout);

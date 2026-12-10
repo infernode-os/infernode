@@ -9,6 +9,9 @@
 #   - nn/fit learns exclusive or from four lines and nn/apply answers
 #     them; fit goes on from a net that exists; a line of the wrong
 #     length and a net that is none are refused
+#   - nn/loss: a line of the loss for each example, each output's own
+#     with -e; a # and what follows names an example, ignored by fit
+#     and copied to their output by apply and loss
 #   - nn/avg: the mean of two nets weight by weight, nets of two shapes
 #     and a file that is none refused; nothing left beside a net written
 #
@@ -22,7 +25,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$(dirname "$0")/common.sh"
 
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
-for f in nn/fit.dis nn/apply.dis nn/avg.dis lib/nn.dis tests/nn_test.dis; do
+for f in nn/fit.dis nn/apply.dis nn/avg.dis nn/loss.dis lib/nn.dis tests/nn_test.dis; do
 	[ -f "$ROOT/dis/$f" ] || { echo "SKIP: dis/$f not built"; exit 77; }
 done
 
@@ -72,6 +75,32 @@ check "a short line refused" "$(echo "$out" | grep -c '^SHORT-.')" 1
 check "no net and no layers refused" "$(echo "$out" | grep -c '^NONET-.')" 1
 check "a file that is no net refused" "$(echo "$out" | grep -c '^JUNK-.')" 1
 check "an unknown activation refused" "$(echo "$out" | grep -c '^ACT-.')" 1
+
+# loss, and examples with names
+printf '0 0 0 # a\n0 1 1 # b c\n1 0 1\n# note\n1 1 0 #d\n' > "$W/named"
+printf '1 3 # one\n' > "$W/lin"
+printf 'nn 1\ninputs 1\ndense 2 linear\nw\n2 4\nb\n0 2\n' > "$W/two.nn"
+printf '1 2 5 # p\n' > "$W/lin2"
+cat > "$W/loss.sh" <<RUN
+load std
+nn/fit -l '2 8 1' -o sigmoid -n 2000 -r 0.01 $E/n.nn $E/named > $E/nfit.out; echo NFIT-\$status
+nn/apply $E/n.nn $E/named > $E/napply.out
+nn/loss $E/n.nn $E/named > $E/nloss.out; echo LOSS-\$status
+nn/loss $E/a.nn $E/lin
+nn/loss -e $E/two.nn $E/lin2
+nn/loss $E/n.nn $E/ask >[2] /dev/null; echo LSHORT-\$status
+RUN
+printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$W/a.nn"
+out=$(emu -c1 -r"$ROOT" sh $E/loss.sh)
+check "fit takes named examples" "$(echo "$out" | grep -c '^NFIT-$')" 1
+if cmp -s "$W/nfit.out" "$W/fit.out"; then ok "and learns as from the same unnamed"; else bad "names changed the learning"; fi
+check "apply copies the names" "$(sed 's/^[^#]*//' "$W/napply.out" | tr '\n' '|')" "# a|# b c||#d|"
+check "loss exits clean" "$(echo "$out" | grep -c '^LOSS-$')" 1
+check "a loss a line, small, named" "$(awk '$1 < 0.001 { n++ } END { print n }' "$W/nloss.out")" 4
+check "loss copies the names" "$(sed 's/^[^#]*//' "$W/nloss.out" | tr '\n' '|')" "# a|# b c||#d|"
+check "2x at 1 against 3: loss 1" "$(echo "$out" | grep -c '^1 # one$')" 1
+check "each output's error with -e" "$(echo "$out" | grep -c '^0 1 # p$')" 1
+check "a line with no outputs refused by loss" "$(echo "$out" | grep -c '^LSHORT-.')" 1
 
 # averaging, on nets small enough to say what the mean is
 printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$W/a.nn"

@@ -965,7 +965,7 @@ Face.ymax(f: self ref Face, gid: int): int
 	   fd.locaoffs == nil || gid + 1 >= len fd.locaoffs)
 		return 0;
 	off := fd.glyfoff + fd.locaoffs[gid];
-	if(off >= fd.glyfoff + fd.locaoffs[gid+1] || off + 10 > len fd.ttfdata)
+	if(off < 0 || off >= fd.glyfoff + fd.locaoffs[gid+1] || off + 10 > len fd.ttfdata)
 		return 0;
 	return geti16be(fd.ttfdata, off + 8);
 }
@@ -3766,6 +3766,13 @@ parsettf(data: array of byte): (ref FaceData, string)
 		for(i = 0; i <= nglyphs && locaoff + i*4 + 3 < len data; i++)
 			locaoffs[i] = getu32be(data, locaoff + i*4);
 	}
+	# an offset past the font's data is its end: a glyph there is
+	# empty.  (A long one with its top bit set was negative, and the
+	# glyph read before the data: "array bounds error"; added to the
+	# table's place a large one wraps an int.)
+	for(i = 0; i <= nglyphs; i++)
+		if(locaoffs[i] < 0 || locaoffs[i] > len data - glyfoff)
+			locaoffs[i] = len data - glyfoff;
 
 	# Parse hmtx table (advance widths)
 	ttfwidths := array[nglyphs] of { * => 0 };
@@ -4185,7 +4192,7 @@ getttfglyphrecur(fd: ref FaceData, gid: int, depth: int): ref GlyphOutline
 		w = fd.ttfwidths[gid];
 
 	# Empty glyph (space, etc.)
-	if(off >= nextoff || off + 10 > len fd.ttfdata)
+	if(off < 0 || off >= nextoff || off + 10 > len fd.ttfdata)
 		return ref GlyphOutline(nil, w);
 
 	data := fd.ttfdata;

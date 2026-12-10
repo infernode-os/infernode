@@ -329,6 +329,66 @@ testBadEndpoints(t: ref T)
 	}
 }
 
+# A long loca whose offsets have the top bit set, or are large enough to
+# wrap an int added to the glyf table's place (a fuzzed web font's):
+# the glyph was read before the font's data, and ymax (CSS's ex unit,
+# x's height) raised "array bounds error" in the style pass.  Such a
+# glyph is empty; its neighbours as they were.
+testBadLoca(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/ttf/dejavu/DejaVuSans.ttf");
+	if(data == nil)
+		t.skip("no /fonts/ttf/dejavu/DejaVuSans.ttf");
+	(head, nil) := table(data, "head");
+	(loca, nil) := table(data, "loca");
+	if(head < 0 || loca < 0)
+		t.fatal("no head or loca");
+	if(u16(data, head + 50) != 1)
+		t.skip("DejaVu Sans's loca is not long");
+	disp := Display.allocate(nil);
+	if(disp == nil)
+		t.skip("no display");
+	outlinefont->init(disp);
+	(f, nil) := outlinefont->open(data, "ttf");
+	if(f == nil)
+		t.fatal("open DejaVu Sans");
+	gx := f.chartogid('x');
+	go := f.chartogid('o');
+	t.assert(gx > 0 && go > 0, "glyphs for x and o");
+	yx := f.ymax(go);
+	bad := array[len data] of byte;
+	bad[0:] = data;
+	# x's offset negative as an int, o's past 2^31 less the table's place
+	put32(bad, loca + 4*gx, int 16r80000010);
+	put32(bad, loca + 4*go, 16r7FFFFFF0);
+	(bf, berr) := outlinefont->open(bad, "ttf");
+	if(bf == nil)
+		t.fatal("open the altered font: " + berr);
+	img := disp.newimage(((0, 0), (64, 64)), Draw->GREY8, 0, Draw->White);
+	for(l := gx :: go :: nil; l != nil; l = tl l) {
+		{
+			t.asserteq(bf.ymax(hd l), 0, sys->sprint("glyph %d's ymax", hd l));
+			bf.drawglyph(hd l, 32.0, img, (8, 48), disp.black);
+		} exception e {
+		"*" =>
+			t.fatal(sys->sprint("glyph %d: %s", hd l, e));
+		}
+	}
+	gl := bf.chartogid('l');
+	t.assert(bf.ymax(gl) > 0, "l's ymax");
+	t.assert(yx > 0, "o's ymax in the font as it was");
+}
+
+put32(d: array of byte, o: int, v: int)
+{
+	d[o] = byte (v >> 24);
+	d[o+1] = byte (v >> 16);
+	d[o+2] = byte (v >> 8);
+	d[o+3] = byte v;
+}
+
 # a table's offset and length in a TrueType font, -1 if it has none
 table(d: array of byte, tag: string): (int, int)
 {
@@ -513,6 +573,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CacheIsolation", testCacheIsolation);
 	run("MultiContourGlyphs", testMultiContourGlyphs);
 	run("BadEndpoints", testBadEndpoints);
+	run("BadLoca", testBadLoca);
 	run("Substitute", testSubstitute);
 
 	if(testing->summary(passed, failed, skipped) > 0)

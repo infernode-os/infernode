@@ -443,6 +443,50 @@ testWOFF2face(t: ref T)
 	t.assertnotnil(err, "a broken WOFF2 is an error");
 }
 
+# A face added with its description while another page's fonts are
+# cleared (a frame's, loading beside its parent): addfacedesc took the
+# face it had added as the head of the module's list, which the clear
+# had emptied ("dereference of nil", charon-fuzz).  Two Progs, two
+# seconds: the adds raise nothing.
+testAddWhileCleared(t: ref T)
+{
+	data := readfile(DIR + "Ahem.ttf");
+	if(data == nil)
+		t.skip("no Ahem.ttf");
+	stopclear = 0;
+	done := chan of string;
+	spawn clearer(done);
+	err := "";
+	n := 0;
+	t0 := sys->millisec();
+	{
+		while(sys->millisec() - t0 < 2000) {
+			d := ref Fonts->Desc(400, 400, 100.0, 100.0, 0, 0.0, 0.0, nil, ("liga", 0) :: nil);
+			if((e := fonts->addfacedesc("ahem", d, nil, data)) != nil)
+				err = e;
+			n++;
+		}
+	} exception e {
+	"*" =>
+		err = "raised " + e;
+	}
+	stopclear = 1;
+	<-done;
+	fonts->clearfaces();
+	t.assertnil(err, sys->sprint("adds (%d of them) while another clears", n));
+}
+
+stopclear: int;
+
+clearer(done: chan of string)
+{
+	while(!stopclear) {
+		fonts->clearfaces();
+		sys->sleep(0);
+	}
+	done <-= nil;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -479,6 +523,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Standins", testStandins);
 	run("LazyFace", testLazyFace);
 	run("Woff2Size", testWoff2Size);
+	run("AddWhileCleared", testAddWhileCleared);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

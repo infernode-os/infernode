@@ -235,6 +235,49 @@ testSkim(t: ref T)
 	js->shutdown();
 }
 
+# A script's code kept and read back (Js->pagecode): what runs is the
+# kept code, a function at a time, and each is what the realm compiles.
+testPageCode(t: ref T)
+{
+	js := realm(t);
+	js->lazy(0);
+	js->pagecode(3);
+	src := "(function () { " +
+		"function f(a, b = () => a * 2) { return a + b(); } " +
+		"function g(o) { let n = 0; for (const k in o) if (typeof o[k] == 'number') n += o[k]; return `${n}:${/a+b/.test('xaab')}`; } " +
+		"function h(x) { try { null.y; } catch (e) { return [x, e instanceof TypeError, typeof arguments].join(); } } " +
+		"class A { #p = 3; constructor(v) { this.v = v; } get q() { return this.#p + this.v; } static s() { return 's'; } } " +
+		"class B extends A { m() { return super.q + 1; } } class C extends B {} class D { z = 9; } " +
+		"function* gen(n) { for (let i = 0; i < n; i++) yield i * i; } " +
+		"const o = {a: 1, b: 2, ['c' + 1]: 3, m() { return this.a; }, get w() { return 7n + 1n; }}; " +
+		"const r = [f(2), g(o), new C(4).m(), new D().z, [...gen(4)].join('-'), A.s(), o.m(), o.w, C.name, String(D).length]; " +
+		"if (globalThis.more) r.push(h(5), (function () { return eval('f(1) + 1'); })(), (x => y => x + y)(1)(2)); " +
+		"return r.join(' '); })()";
+	first := "6 6:true 8 9 0-1-4-9 s 1 8 C 18";
+	t.assertseq(ev(js, src), first, "a script run from its kept code, read back");
+	t.assertseq(ev(js, src), first, "the script again, its code taken");
+	(ns, nf, nm, nd) := js->pagecodestats();
+	t.assert(ns >= 2, sys->sprint("scripts taken from what was kept: %d", ns));
+	t.assert(nf > 8, sys->sprint("functions taken from what was kept: %d", nf));
+	t.asserteq(nd, 0, "kept code that is not what the realm compiles");
+	ev(js, "var more = 1");
+	t.assertseq(ev(js, src), first + " 5,true,object 4 3", "functions no realm had called, compiled now and kept");
+	(nil, nil, nm2, nd2) := js->pagecodestats();
+	t.assert(nm2 > nm, sys->sprint("functions compiled for want of kept code: %d, then %d", nm, nm2));
+	t.asserteq(nd2, 0, "kept code that is not what the realm compiles");
+	t.assertseq(ev(js, src), first + " 5,true,object 4 3", "and taken the next time");
+	(nil, nil, nm3, nil) := js->pagecodestats();
+	t.asserteq(nm3, nm2, "none compiled again");
+	# a module's: its imports and exports with its code, and import.meta
+	# in a function compiled when first called
+	msrc := "export const k = 5; export default function d() { return import.meta.url; } " +
+		"function late() { return (() => import.meta.url.length)(); } globalThis.mres = [k, d(), late()].join();";
+	(nil, e1) := js->evalmodule(msrc, "/m1.js");
+	t.assertseq(e1, nil, "a module kept");
+	t.assertseq(ev(js, "mres"), "5,/m1.js,6", "a module's functions know their module");
+	js->shutdown();
+}
+
 # every function compiled when first called, as a large script's are
 testLazy(t: ref T)
 {
@@ -450,6 +493,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("FastPaths", testFastPaths);
 	run("Pow", testPow);
 	run("Lazy", testLazy);
+	run("PageCode", testPageCode);
 	run("Skim", testSkim);
 	run("Jit", testJit);
 	run("JitInline", testJitInline);

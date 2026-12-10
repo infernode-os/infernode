@@ -2582,7 +2582,7 @@ jsshared: ref Js->Shared;
 realmrun(r: ref Realm, pidc: chan of int)
 {
 	if(jsshared == nil)
-		jsshared = ref Js->Shared(nil);
+		jsshared = ref Js->Shared(nil, nil);
 	# a group of its own before it is known: endrealm kills r.pid's
 	# group, and until the engine confined the realm (its own new
 	# group, in confine) that was the browser's.  A page left while its

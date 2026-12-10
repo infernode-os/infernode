@@ -105,6 +105,16 @@ page1(h: ref Js->Host): string
 	}
 	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
 	tlazy = nlazy = 0;
+	# scripts' code is kept for the session's later pages (jspagecode.b)
+	# unless /env/jspagecode says 0; 2: and compared with this realm's own
+	pgmode = 1;
+	npgscripts = npgfns = npgmiss = npgfail = tpgshadow = pgdiffs = 0;
+	pgtab = nil;
+	if((pfd := sys->open("/env/jspagecode", Sys->OREAD)) != nil) {
+		pb := array[4] of byte;
+		if(sys->read(pfd, pb, len pb) > 0 && int pb[0] >= '0' && int pb[0] <= '2')
+			pgmode = int pb[0] - '0';
+	}
 	if(originfs == nil)
 		return sys->sprint("cannot load %s: %r", Originfs->PATH);
 	jsparse->parse("/(?:)/u; class C { #x; m() { return this.#x; } }", 0, 0);	# its checker and the regular expressions
@@ -157,6 +167,10 @@ page1(h: ref Js->Host): string
 				img = nil;
 				preludefrom = 0;
 			}
+			# the pages' own scripts' code is kept there too, for
+			# realms that start with these atoms
+			if(img != nil && pgmode != 0)
+				pgsetup(sh, originfs->origin(h.url));
 		}
 		f: V;
 		if(img != nil) {
@@ -279,8 +293,13 @@ timereport(): string
 	1 =>	how = ", from the session's image";
 	2 =>	how = ", and making the session's image";
 	}
-	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
-		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
+	kept := "";
+	if(pgtab != nil)
+		kept = sys->sprint(" (kept code: %d scripts and %d functions taken, %d functions compiled here in %d ms, %d not kept; the session keeps %d characters of scripts and %d words of code)", npgscripts, npgfns, npgmiss, tpgshadow, npgfail, pgtab.chars, pgtab.words);
+	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms",
+		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy) + kept +
+		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
+		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
 }
 
 longreport(s: string)
@@ -1541,30 +1560,24 @@ dn_eval(nil: V, a, n: int, nil: V, nil: int): V
 	src := tostring(arg(a, n, 0));
 	name := tostring(arg(a, n, 1));
 	t0 := sys->millisec();
-	(prog, err) := jsparse->parse(src, 0, 0);
-	t1 := sys->millisec();
-	if(err != nil)
-		return objv(arrayof(array[] of {inum(1), objv(newerror(SyntaxError, name + ":" + err + near(src, err)))}));
 	sp0 := sp;
 	nf := nframe;
 	{
-		pick p := prog {
-		Program =>
-			c := compilescript(p, src, 0, 0);
-			setfile(c, fromjs(name));
-			keepcode(c);
-			t2 := sys->millisec();
-			v := runcode(c);
-			t3 := sys->millisec();
-			nscripts++;
-			scriptchars += len src;
-			tparse += t1 - t0;
-			tcompile += t2 - t1;
-			trun += t3 - t2;
-			slow(name, len src, t0, t1, t2);
-			sp = sp0;
-			return objv(arrayof(array[] of {inum(0), v}));
-		}
+		(c, err, tp, tc) := scriptcode(src, fromjs(name));
+		if(err != nil)
+			return objv(arrayof(array[] of {inum(1), objv(newerror(SyntaxError, name + ":" + err + near(src, err)))}));
+		keepcode(c);
+		t2 := sys->millisec();
+		v := runcode(c);
+		t3 := sys->millisec();
+		nscripts++;
+		scriptchars += len src;
+		tparse += tp;
+		tcompile += tc;
+		trun += t3 - t2;
+		slow(name, len src, t0, t0 + tp, t2);
+		sp = sp0;
+		return objv(arrayof(array[] of {inum(0), v}));
 	} exception {
 	"js:throw" =>
 		sp = sp0;

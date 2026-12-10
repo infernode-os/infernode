@@ -23,6 +23,21 @@ Lazy: adt {
 	ismod:	int;
 	tab:	ref Jsparse->Lazytab;	# its source's functions let go, to pass over (Jsparse->parsebody)
 	img:	int;	# not 0: the function's number in the realm's image (jsimage.b), plus one; nothing else is set
+	# (node nil and img 0: a function of a kept script, Code.pg says which)
+};
+
+# a function of a script whose code is kept for the session (jspagecode.b)
+Pgscr: adt {
+	src:	string;
+	file:	string;
+	shadow:	ref Code;	# this realm's own compile of the script, once it has needed one
+	modid:	int;	# a module's code: its module here, else 0
+};
+
+Pgfn: adt {
+	scr:	ref Pgscr;
+	slot:	ref Js->Fnslot;	# where its code is kept, or will be
+	path:	list of int;	# which function of which, from itself up to the script's
 };
 
 # an object literal whose keys are all known: its objects share a shape
@@ -99,6 +114,7 @@ Code: adt {
 	spos, send:	int;
 	lits:	array of ref Lit;	# object literals' keys, and the shape made from them
 	lazy:	ref Lazy;	# not yet compiled: how to, when first called
+	pg:	ref Pgfn;	# of a script whose code is kept for the session
 	pos:	array of int;	# source positions (for messages) as runs: pc, position, ...; or nil
 	whole:	string;	# the source those positions are in
 	file:	string;

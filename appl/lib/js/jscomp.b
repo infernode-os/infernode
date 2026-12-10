@@ -1881,6 +1881,11 @@ lazycompile1(c: ref Code)
 		c.lazy = nil;
 		return;
 	}
+	if(l.node == nil) {
+		# of a script whose code is kept (jspagecode.b)
+		pgfill(c);
+		return;
+	}
 	f := l.node;
 	savedtab := curtab;
 	curtab = l.tab;
@@ -1910,16 +1915,22 @@ lazycompile1(c: ref Code)
 		file := c.file;
 		spos := c.spos;
 		send := c.send;
+		pg := c.pg;
+		modid := c.modid;
 		nc := compilebody(nf, fs, l.parent, c.whole, nf.flags, l.extra);
 		*c = *nc;
 		c.src = nil;
 		c.file = file;
+		if(modid != 0)
+			setmodid(c, modid);	# (import.meta and import() in it are its module's)
 		c.spos = spos;
 		c.send = send;
 		if(file != nil)
 			for(i := 0; i < len c.funcs; i++)
 				setfile(c.funcs[i], file);
 		c.lazy = nil;
+		if(pg != nil)
+			pgattach(c, pg);	# kept, for the session's later realms
 	} exception e {
 	"*" =>
 		scopemap = savedmap;

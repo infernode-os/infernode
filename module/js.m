@@ -71,6 +71,16 @@ Js: module
 	# has none of.  An engine with a DOM ignores it: a page's scripts are
 	# only ever interpreted.
 	jit:	fn(n: int);
+	# Keeping scripts' code for later realms (Pagecode): 0 not kept,
+	# 1 kept (as a page's realm starts, when its host has a Shared),
+	# 2 kept, and each function taken from it compiled here too and
+	# compared, 3 as 2 for every script of this realm whatever its
+	# length, kept by the realm itself (to test with one realm)
+	pagecode:	fn(mode: int);
+	# scripts and functions taken from what was kept, functions the
+	# realm compiled for want of one kept, and (modes 2 and 3)
+	# functions whose kept code was not what the realm compiles
+	pagecodestats:	fn(): (int, int, int, int);
 	jitstats:	fn(): (int, int);	# functions compiled, and made but refused by the verifier
 
 	# give the realm test262's host object, $262
@@ -118,6 +128,41 @@ Js: module
 
 	Shared: adt {
 		code:	ref Image;	# nil until a realm has made it
+		pages:	ref Pagecode;	# the pages' own scripts, compiled: nil until a realm has one to keep
+	};
+
+	# The code of scripts the session's pages ran, kept for its later
+	# pages of the same origin that are sent the same text (a site's
+	# bundles, on each of its pages): they are not parsed and not
+	# compiled again.  A script's functions are added as realms first
+	# call them.  A function's code is made whole before it is put
+	# where another realm finds it, never changed after, and copied by
+	# the realm that takes it.
+	Fncode: adt {
+		ints:	array of int;
+		strs:	array of string;
+		reals:	array of real;
+		kids:	array of ref Fnslot;	# the functions written in it
+	};
+	Fnslot: adt {
+		code:	ref Fncode;	# nil until a realm has compiled it
+	};
+	Pagescript: adt {
+		origin:	string;	# of the pages it is kept for
+		src:	string;
+		hash:	int;
+		root:	ref Fnslot;
+		# a module's imports and exports as its loader keeps them
+		# (set before root's code is); nil: a script
+		mod:	array of string;
+	};
+	Pagecode: adt {
+		base:	int;	# the atoms a page's realm starts with, and their sum
+		sum:	int;
+		cur:	array of list of ref Pagescript;	# the scripts met lately
+		old:	array of list of ref Pagescript;	# and those before, dropped when cur is full
+		chars:	int;	# characters of source in cur
+		words:	int;	# integers, strings and reals of code kept since the session began (for reports)
 	};
 
 	# Compiled code as plain values, which hold nothing of the realm

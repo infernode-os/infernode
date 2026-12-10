@@ -1163,7 +1163,7 @@ for the network, which costs no one time).  Layout is up to 19%.
 A page is every module's allocations, not the engine's.
 
 **Script-heavy sites people read.**  Twenty-one live sites through a
-caching mirror (`tools/ref/mirror.py`, with the hosts that scripts
+caching mirror (`tools/ref/mirror.py --scripts`, with the hosts that scripts
 name rewritten too, so their chunks load): BBC News, Wikipedia,
 react.dev, YouTube, the Guardian, MDN, CNN, Hacker News, NASA,
 weather.com, ESPN, LinkedIn, x.com, Instagram, Twitch, Walmart,
@@ -1530,21 +1530,386 @@ the hash they gave before.  Both gave the same before the change,
 except that a cookie a script set with `max-age=0` was read back for
 the rest of that second, which is fixed.
 
-**A round trip to a file server, while others work.**  Open: not
-fixed here.  A `fstat` of a file served by a Limbo file server (memfs)
-takes 0.16 ms on an idle emulator.  Beside two processes that only
-build and drop lists it takes 5 ms; beside two that allocate 4 MB
-arrays, more than 60 ms.  Two causes, both in `emu/port/dis.c` and the
-interpreter rather than in anything a page does.  A process coming
-back from a system call waits for the VM until the one running has had
-three more time slices (`++cycles > 2` in `vmachine`); with one, the
-5 ms is 3 ms, and a page load measured no different, so it is left as
-it was.  And a time slice is 2,048 instructions (or backward branches,
-compiled), whatever they cost: an instruction that allocates and
-clears megabytes, or drops the last reference to a list of 300,000,
-counts as one.  A page load is full of both (sources, images, trees),
-which is why a script's every question to a file server costs
-milliseconds then, and why the fix above was to ask less.  Charging
-the slice for what an instruction allocates or frees would bound it;
-that changes how often the collector's busy pass runs (once in 256
-slices) and wants its own measurement.
+**A round trip to a file server, while others work.**  A `fstat` of
+a file served by a Limbo file server (memfs) takes 0.16 ms on an idle
+emulator.  Beside two processes that only build and drop lists it
+took 5 ms; beside two that allocate 4 MB arrays, more than 60 ms.
+That was the scheduler's doing and not the servers', and is the
+subject of "The scheduler: a time slice bounded in time" below.
+
+### Script evaluation: a site's code kept for the session
+
+With the cookie reads gone, what the realm does while a page loads is
+mostly not running the page's scripts but getting them ready to run.
+BBC News, one load (ms; `/env/jstime`): parse 151, compile 32, and
+2,074 functions compiled at their first call in 501 more; 1,450 ms of
+tasks in all.  The same bundles, to the byte, come with every page of
+the site, and each page's realm did all of it again.
+
+Two things are done about it.
+
+**A script's code is kept for the session, by origin**
+(`appl/lib/js/jspagecode.b`, `Js->Pagecode` in the host's
+`Js->Shared`, beside the prelude's image).
+
+- *What is kept.*  For each script or module of 1,024 characters or
+  more: its text, the page's origin, and a tree of slots shaped as the
+  script's functions are, one `Js->Fncode` a function (its
+  instructions, constants, scopes, declarations, templates, regular
+  expressions and literals as arrays of ints, strings and reals, and a
+  stub for each function inside it).  A module's import and export
+  entries are kept with it.
+- *How it is found.*  By a hash that samples the text (some 125
+  characters of it, so megabytes are not read to look), and then the
+  whole text compared, with the origin and the kind (script or
+  module).  Nothing is taken on the hash alone.
+- *Functions are compiled when first called* (see "Parsing" above), so
+  the code arrives a function at a time.  The realm that first calls a
+  function compiles it as it always did and stores the record in the
+  function's slot (`lazycompile1` → `pgattach`).  A later realm given
+  the same text takes the root's record with no parse, and each
+  function's record at its first call with no compile (`pgfill`).
+- *A function no realm has called yet* is the cache's weak place.  The
+  realm that took the script has no syntax tree to compile it from.
+  It parses and compiles the script once for itself (its "shadow":
+  `pgshadow`), compiles each function on the way down to the one
+  wanted, records it and fills from the record.  The parse is paid
+  once a realm and script, whatever number of functions follow; the
+  cost is in `/env/jstime` as "functions compiled here in N ms".
+- *Atoms.*  Instructions name properties by atom, a number of the
+  realm's.  Atoms the realm had before any page script ran (below
+  `pgbase`: the image's, the same in every realm of the session,
+  checked by count and a sum of their strings) are written as they
+  are; any other is written as `pgbase` plus an index into the
+  record's own strings, and the realm taking the record interns them.
+  `atomarg` (jspagecode.b) is the table of which operand of which
+  instruction is an atom; **an instruction added with an atom operand
+  is added there**, and `/env/jspagecode=2` finds one that was not.
+- *Bounded.*  Two generations of 24 M characters of source each: a
+  script met again in the old one moves to the new, and when the new
+  one is full the old is dropped.  After BBC News and Instagram a
+  session held 9.7 M characters of scripts and 1.0 M words of code.
+
+*Why this and not compiled functions.*  What is kept is the engine's
+own bytecode, the same the realm would make, and data only: arrays of
+numbers and strings the interpreter reads.  No Dis code is made, the
+page's name space gains nothing (the table is the host's memory, not a
+file), and `js_notier_test.sh` still holds.  The points a review
+should look at:
+
+- *By origin.*  A page takes only code another page of its own origin
+  (scheme, host, port: `originfs->origin`) put there.  A script from a
+  CDN is kept once for each origin that loads it.  Kept by text alone,
+  how long a script took to start would tell a page whether another
+  site's page had loaded the same library.
+- *Immutable, and no lock.*  A record is made whole and then published
+  with one assignment; nothing writes it after, and a realm copies out
+  of it into arrays of its own (instructions are patched in place when
+  they run, so they cannot be shared).  Two realms filling one slot
+  store the same thing.  A realm cannot change what another will run:
+  it has no reference to the table (scripts have none to anything of
+  the engine's), and a record depends only on the text.
+- *The text is compared whole*, so a script that differs by a byte is
+  another script.
+- *Realms that do not start from the session's image* (count or sum of
+  atoms different) keep and take nothing.
+
+`js->pagecode(mode)`, or `/env/jspagecode` for a page: 0 keeps
+nothing; 1 is a page's default when the host gave it a `Shared`; 2
+also interns some atoms of its own first (so that the realm's numbers
+are not the keeping realm's) and compares every function taken with
+the realm's own compile of it, printing any that differ; 3 gives the
+realm a table of its own, keeps every script of any length and runs
+each from the record read back (`t262 -P`: the whole of test262
+through the writer and the reader).
+
+**A function passed as an argument is not "called at once".**  The
+parser passes over a function's body until it is called, except one
+it takes to be called where it stands: `(function(){…})()`,
+`!function(){…}()`.  The test was the `(` before `function`.
+Instagram's and Facebook's bundles are thousands of
+`__d("name",[deps],(function(a,b,c){…}),98)`, the function in
+brackets to say "compile me now" to engines that pre-parse; nearly all
+of 6.9 M characters were parsed and compiled in full for modules most
+of which the page never asks for.  A `(` that follows `,` `:` or `[`
+(blanks and `/* */` passed over) opens an argument, an element or a
+property's value, and its function is now passed over like any other
+(`calledatonce`, jsparse.b).
+
+A module's function compiled at its first call also lost the module it
+belongs to (`import.meta`, dynamic `import()` relative to it): the
+freshly compiled `Code` replaced the stub and its `modid` with it.
+`lazycompile1` now keeps it.
+
+**Measured** (amd64, `-c1`, the mirror; each configuration loaded in
+turn in the same minutes, three rounds, the least; ms).  "Before" is
+the parser as it was with nothing kept; "first" is a site's first page
+in a session, which pays for the recording; "again" is the same page
+loaded again in that session.  Evaluation is parse + compile + the
+compiles at first calls; tasks is all the realm did.
+
+| | parse | compile | first calls | evaluation | tasks |
+|---|---|---|---|---|---|
+| BBC News, before | 149 | 26 | 301 | 476 | 876 |
+| first | 160 | 33 | 271 | 470 | 893 |
+| again | 3 | 5 | 20 | 29 | 387 |
+| Target, before | 450 | 102 | 133 | 717 | 1,338 |
+| first | 453 | 101 | 114 | 668 | 1,193 |
+| again | 42 | 15 | 121 | 204 | 734 |
+| the Guardian, before | 34 | 9 | 133 | 189 | 1,242 |
+| first | 37 | 8 | 122 | 171 | 1,690 |
+| again | 1 | 1 | 16 | 20 | 992 |
+| Instagram, before | 620 | 411 | 142 | 1,173 | 2,587 |
+| first | 444 | 106 | 269 | 819 | 2,543 |
+| again | 1 | 16 | 31 | 58 | 1,882 |
+| X, before | 666 | 95 | 43 | 804 | 1,197 |
+| first | 692 | 92 | 50 | 834 | 1,343 |
+| again | 13 | 0 | 7 | 24 | 360 |
+| LinkedIn, before | 533 | 259 | 326 | 1,082 | 4,397 |
+| first | 536 | 253 | 349 | 1,138 | 4,547 |
+| again | 54 | 12 | 174 | 240 | 3,865 |
+
+Reading it:
+
+- Kept, evaluation is 3% to 30% of what it was; the page's tasks are
+  a third (X) to nine tenths (LinkedIn) of what they were, by what
+  else the page does.
+- Recording costs a first visit some 5% of its evaluation (the new
+  parser with nothing kept: X 810, LinkedIn 1,082, Instagram 772
+  against 834, 1,138 and 819).
+- Instagram's first visit is the `calledatonce` change: parse 620 to
+  444, compile 411 to 106, and 400 more functions compiled at first
+  calls for 120 ms.
+- The remainder on a kept page is Target's and LinkedIn's: 42 to 74 ms
+  of "parse" is their inline scripts, which differ from page to page
+  (state, tokens) and are parsed each time, and one or two functions
+  nobody had called cost 105 to 168 ms each visit, because finding one
+  means parsing its whole bundle again (the shadow).
+- **These loads are not steady.**  BBC News is one of two pages by its
+  own timing (tasks about 650 or about 900 ms, cache on or off, turn
+  about); the Guardian 1,200 or 1,850; Target sometimes goes on to
+  compile 3,600 functions instead of 540 (tasks 2,500; taken from the
+  table instead, 1,400).  Compare evaluation, which is the same work
+  each time, and take the least of several for tasks.
+
+A page of the same site that is not the same page shares the bundles
+and not the functions called: `tests/host/js_pagecode_test.sh`'s
+second page takes 22 functions and compiles 72 itself, and its third
+(the first again) takes 67 and compiles none.
+
+**Checked.**  `/env/jspagecode=2` over the 23 sites of the mirror,
+each loaded twice: no function taken differed from the realm's own
+compile of it (it found default class constructors, whose text is
+not their place in the script, refused as "a function of another
+source": they are now recorded with their class).  test262 through
+mode 3 (`t262 -P`, and `-P -L 0` with every function compiled at
+once): 8,671 pass and 45 fail, the same 45 as with nothing kept.
+`js_engine_test`'s PageCode, `js_pagecode_test.sh` (three pages in a
+session under mode 2, then with `jspagecode=0`), jsfuzz's 1,000
+programs and the skim check (95,945 bodies passed over, none
+different) pass.
+
+**Open, in the order they would pay:**
+
+1. *A function nobody has called costs a parse of its bundle.*
+   Instagram's second load once spent 905 ms on 38 such functions,
+   Target and LinkedIn 105 to 226 ms on one to fifty-five.  Keeping
+   with each function what its compile needs from outside it (the
+   scope chain with its bindings, the enclosing functions' flags, and
+   where its text is) would let the realm parse that function alone,
+   as the first realm did.  It is the compiler's `CScope` and `CFunc`
+   written out and read back: some 300 lines, and every flag that
+   compiling a function reads from its parents must be in it, which
+   mode 2 would check.
+2. *The table dies with the session.*  Written to a file, a site's
+   first page next day would start as its second does now.  It would
+   be the first thing in the engine read back from disk and run, so
+   it wants what the session's table does not: a check that the file
+   is the one this build wrote (the engine's version, the image's
+   atoms), a place only the browser's host can write (not the page's
+   name space, and not anything `Shared`), by origin, and a bound.
+   Until someone asks for it, a session is the unit.
+3. *Inline scripts that differ by a token* are parsed whole.  They
+   are small; their sum on Target is 40 ms.
+4. *First visits* are untouched but for Instagram's kind: parse is
+   still 150 to 700 ms a site.  See "The parser's allocations".
+
+### The scheduler: a time slice bounded in time
+
+A page's scripts ask file servers things (cookies, storage, fetches),
+and while the page loaded each asking cost milliseconds that were
+nobody's work.  The cause is not in the engine.
+
+**What was wrong.**  A Prog's time slice is a count: `PQUANTA`, 2,048
+instructions interpreted, 2,048 backward branches and calls compiled.
+A kproc that comes back from a system call must get the VM back, and
+`vmachine` (`emu/port/dis.c`) gives it only after the Progs running
+have had three more slices (`++cycles > 2`).  The count takes no
+account of what an instruction costs.  `array[4<<20] of byte` is one
+instruction that finds and clears 4 MB (70 to 450 µs); the last
+reference to a list of 300,000 dropped is one (some 20 ms).  2,048 of
+the first are a slice of a quarter of a second.
+
+`tests/slice_time_test.b` times 200 `fstat`s of `/dev/null` (each
+leaves the VM and comes back for it) beside two Progs that do nothing
+but one of these.  Before (ms a call; amd64):
+
+| beside two Progs that | `-c0` | `-c1` |
+|---|---|---|
+| only count | 0.07 | 0.05 |
+| append to strings | 0.08 | 0.08 |
+| build and drop lists of 300,000 | 0.27 | 1.6 |
+| make 4 MB arrays | 244 (worst 314) | more than 500 |
+
+**What is done**, two mechanisms, each covering what the other
+cannot:
+
+- *A large block is charged to the slice that asks for it*
+  (`libinterp/heap.c:/^nheapok`).  A block of 32 KB or more takes an
+  instruction from the count for each 2,048 bytes, so a slice is at
+  most some 4 MB of new large blocks.  It is exact and immediate, and
+  holds for a Prog's first slice.  The count is left at 2 at least:
+  to the interpreter that is "run on to where a slice may end" (1
+  would stop it between an `indx` and its use, see
+  `tests/host/slice_end_test.sh`), to compiled code its next backward
+  branch or call.
+- *A slice is timed, and the count follows the time*
+  (`vmachine`).  A Prog that ran its last slice out has its next one
+  timed, from when the VM was last given to it (so time blocked in a
+  call is not counted).  Past 500 µs (`Slicelong`) its count
+  (`Prog.quanta`, which was always `PQUANTA`) is cut to what would
+  have taken 250 µs at that rate; under 125 µs it is doubled, up to
+  `PQUANTA`.  This covers what no charge sees: copies, conversions,
+  builtins that do not let the VM go, long frees.  It cannot act
+  before a Prog's first long slice, and a single instruction is not
+  divided by either.
+- The busy collector's turn (once in 256 passes) comes round by the
+  instructions allowed, as before, so shorter slices do not bring it
+  sooner.
+
+After (the same table; ms a call, and the worst single call):
+
+| beside two Progs that | `-c0` | `-c1` |
+|---|---|---|
+| only count | 0.07 | 0.05 |
+| build and drop lists of 300,000 | 0.27 | 1.6 (worst 27) |
+| make 4 MB arrays | 1.2 to 1.5 (worst 3) | 1.2 to 1.5 (worst 3 to 6) |
+
+What was tried on the way, so that it is not tried again:
+
+- *Timing alone* (no charge): 1.5 ms interpreted and 3 to 6 compiled
+  on average, but the worst call was still 340 ms, a new Prog's first
+  2,048 allocations.  Hence the charge.
+- *Halving the count* at each long slice: eleven slices to come down
+  from 2,048, their times summing to twice the first.  Cut in
+  proportion, it is one.
+- *Reading the clock at every pass*: a pass of `vmachine` for Progs
+  that hand values over a channel is 28 ns, and two clock readings
+  doubled it (three Progs passing 300,000 values each to a partner:
+  103 ms to 210).  Only a Prog that ran its last slice out is timed;
+  the same test is then 110.
+- *`Slicelong` of 200 µs*: no different from 500 for any of the
+  loads above.
+- *`++cycles > 0`* (a returning kproc waits one slice, not three):
+  20% to 40% off every figure in the table (lists compiled 1.6 to
+  0.9 ms), and a page load measured no different.  Left at three:
+  it decides how the VM is shared between Progs that compute and
+  Progs that make calls, and nothing measured asks for the change.
+
+**What it costs.**  Three Progs each doing a fixed amount of work, the
+time for all (ms; before and after in turn, three rounds, the range):
+
+| three Progs each | `-c1` before | after | `-c0` before | after |
+|---|---|---|---|---|
+| 100 M additions | 639–749 | 655–750 | | |
+| 300,000 values to a partner and back | 99–108 | 102–107 | 125–163 | 121–127 |
+| 3 M arrays of 64 bytes | 447–497 | 446–496 | 587–631 | 618–644 |
+| 3,000 arrays of 4 MB | 1,349–1,826 | 1,367–1,863 | 1,509–1,971 | 1,630–1,832 |
+| 12 lists of 300,000 | 1,421–1,491 | 1,471–1,757 | 1,820–2,064 | 1,819–2,055 |
+| 20 strings of 200,000 | 60–101 | 59–90 | 265–354 | 279–322 |
+
+Nothing outside the spread of either.  One Prog alone adding: 226–236
+before, 227–231 after.
+
+**What it did for a page.**  Nothing that can be measured: BBC News,
+Target, Instagram and the Guardian loaded in turn on the emulator
+before and this one, three rounds, are inside each other's spread
+(tasks 880–1,070 against 820–1,050 on BBC News, and so on).  The
+cookie work had already taken away the asking; what is fixed here is
+the bound.  A `fstat` through memfs beside the same Progs (ms):
+counting 0.27 and 0.29, strings 0.44 and 0.40, lists 6.3 and 6.2,
+4 MB arrays more than 60 and 4.4.
+
+**Open:**
+
+1. *An instruction that frees a great deal* (the last reference to a
+   long list, a large tree of objects, a realm's heap) still holds the
+   VM for as long as the freeing takes: 20 ms for 300,000 cells, and
+   the 6 ms above is that.  Nothing counted can divide it.  It needs
+   the freeing itself put off: the block handed to the collector's
+   sweep, or `destroy` given a budget and a list of what is left.
+   That is `libinterp/heap.c` and `gc.c`, shared with the native
+   kernel, and wants the collector's tests and the sanitizer runs
+   (`tools/sanemu suite`) behind it.
+2. *The native kernel* (`os/port/dis.c`) has the charge (it is
+   libinterp's) and not the timing: its `vmachine` has its own
+   per-VM scheduling (`Vmcycles`, `Idlequanta`) and its changes are
+   measured on boards (docs/NATIVE-FUZZING.md).  The change is the
+   same 20 lines with `slicet0` in the `Vm`.
+3. *Windows*: `osusectime` there is the system time in milliseconds,
+   so a slice is found long only when it passes a millisecond
+   boundary, and the count settles where slices are a few
+   milliseconds.  A `QueryPerformanceCounter` clock would make it
+   what it is elsewhere.  Not built or run here.
+4. *Three slices, or one* (`++cycles > 2`): see above.  If a
+   measurement ever shows calls waiting behind compute, that is the
+   knob, and the fairness between the two kinds of Prog is what to
+   measure with it.
+
+### Flagged: where the time still is
+
+One list, most promising first, of what the measurements in the
+sections above leave.  Each says where its numbers are.
+
+1. **A function nobody has called costs a parse of its bundle**
+   ("Script evaluation", open 1): up to 900 ms on a second visit to
+   Instagram.  Keep the compile context with the code.
+2. **First visits parse everything**: 150 to 700 ms a site, the
+   largest single cost left on a first page ("The parser's
+   allocations" has where the parser's time goes; "Parsing" what is
+   already passed over).
+3. **First calls**: 0.25 ms a function compiled, 1,100 to 3,600
+   functions a page (BBC News 270 to 430 ms, Target 900 to 1,180 when
+   it goes on).  The compiler has not had the attention the parser
+   and the interpreter have.
+4. **Kept code across sessions** ("Script evaluation", open 2), with
+   the integrity questions written there.
+5. **Frees that hold the VM** (above, open 1): bounded only by the
+   size of what a page drops at once.
+6. **What a page does besides scripts.**  On LinkedIn evaluation is
+   240 ms of 3,865 once kept, on the Guardian 20 of 992: the rest is
+   the realm's tasks outside script (DOM work in `lib/js/dom.js`,
+   layout asked for by scripts, fetches).  `/env/jsprofile` says
+   which JavaScript function; nothing yet says which host call.  A
+   per-host-call tally in `/env/jstime` would be the next
+   measurement to build before optimising anything there.
+7. **Inline scripts that differ by a token** are parsed whole each
+   page (40 to 75 ms on Target and LinkedIn).
+
+Ruled out, with the measurement, so that they are not tried again:
+compiling hot functions to Dis ("Tiering": the gain was small and it
+is code made from a page's input); a scheduler change as a page-load
+speed-up (above); `Slicelong` below 500 µs; halving in place of the
+proportional cut; a clock reading at every scheduler pass.
+
+How to measure again (with the mirror, `tools/ref/mirror.py --scripts --offline`, so no network):
+`/env/jstime=0` prints a realm's times when it ends; `jspagecode`
+0, 1 or 2 turns keeping off, on, or on and checked;
+`tests/js/jspage.dis -q -w ms url...` loads pages in turn in one
+session; load each configuration in turn in the same minutes, three
+rounds at least, and compare evaluation rather than tasks.
+`tests/slice_time_test.dis -v` prints the scheduler's table.  The
+mirror's cache (`tmp/mirror`, the sites as they were when fetched) is
+not in the tree: fetched again the pages are other pages, so a figure
+here is compared with one taken from the same cache in the same
+sitting, never with a figure in this document.

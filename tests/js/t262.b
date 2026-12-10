@@ -52,6 +52,7 @@ timeout := 10000;
 gcevery := 0;	# -g n: collect after every n objects made
 noskim := 0;	# -K: lazy functions' bodies are parsed when met, not passed over
 lazymin := -1;	# -L n: compile functions lazily in sources this long
+pagecode := 0;	# -P: every script run from its kept code, read back (Js->pagecode)
 jitn := -2;	# -J n: compile functions to Dis after n calls and loop iterations
 npass := 0;
 nfail := 0;
@@ -106,6 +107,8 @@ init(nil: ref Draw->Context, args: list of string)
 			lazymin = int hd args;
 		"-K" =>
 			noskim = 1;
+		"-P" =>
+			pagecode = 1;
 		"-J" =>
 			args = tl args;
 			jitn = int hd args;
@@ -530,6 +533,8 @@ runrealm1(src: string, m: ref Meta): (int, string)
 		js->skim(0);
 	if(jitn != -2)
 		js->jit(jitn);
+	if(pagecode)
+		js->pagecode(3);
 	e: string;
 	if(has(m.flags, "module"))
 		(nil, e) = js->evalmodule(src, curpath);

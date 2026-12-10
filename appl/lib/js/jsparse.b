@@ -176,16 +176,46 @@ setlazy(n: int)
 # are one such): to pass over its body and then parse it would be to
 # read it twice.  It is parsed where it is, and the functions in it are
 # the lazy ones.  A guess: where it is wrong the cost is that second
-# reading, or a body parsed that is not called.
+# reading, or a body parsed that is not called.  A parenthesis that
+# follows a comma, a colon or an open bracket is an argument, a
+# property's value or an element, and is not taken for a call:
+# __d("name", [...], (function (a, b) {...}), 98), a loader's module,
+# is called when something requires it, and most never are (a site
+# that sends 6.9 million characters of them had them all parsed and
+# compiled).
 calledatonce(src: string, at: int): int
 {
-	for(i := at - 1; i >= 0; i--) {
+	i := prevchar(src, at - 1);
+	if(i < 0)
+		return 0;
+	if(src[i] == '!')
+		return 1;
+	if(src[i] != '(')
+		return 0;
+	i = prevchar(src, i - 1);
+	return i < 0 || (c := src[i]) != ',' && c != ':' && c != '[';
+}
+
+# the last character at or before i that is not blank or in a /* */
+# comment that ends there (-1: none)
+prevchar(src: string, i: int): int
+{
+	for(; i >= 0; i--) {
 		c := src[i];
 		if(c == ' ' || c == '\t' || c == '\n' || c == '\r')
 			continue;
-		return c == '(' || c == '!';
+		if(c == '/' && i >= 3 && src[i-1] == '*') {
+			for(j := i - 2; j >= 1; j--)
+				if(src[j] == '*' && src[j-1] == '/')
+					break;
+			if(j >= 1) {
+				i = j - 1;
+				continue;
+			}
+		}
+		return i;
 	}
-	return 0;
+	return -1;
 }
 
 # a function's body begins (the function, at)

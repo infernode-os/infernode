@@ -262,6 +262,3 @@ fit nn
 apply nn
 avg nn
 nn nn
-tetrislearn nn-tetris
-tetrisplay nn-tetris
-nn-tetris nn-tetris

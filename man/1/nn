@@ -157,9 +157,6 @@ when it changes, and one machine makes the mean every ten seconds:
 .EX
 ; while {} { sleep 10; nn/avg /n/grid/net.nn /n/grid/nodes/*.nn }
 .EE
-.PP
-.IR nn-tetris (1)
-has a learner that takes part in one.
 .SH SOURCE
 .B /appl/cmd/nn/fit.b
 .br
@@ -167,7 +164,6 @@ has a learner that takes part in one.
 .br
 .B /appl/cmd/nn/avg.b
 .SH SEE ALSO
-.IR nn-tetris (1),
 .IR nn (2),
 .IR nn (6)
 .SH BUGS

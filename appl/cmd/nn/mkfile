@@ -4,8 +4,6 @@ TARG=\
 	apply.dis\
 	avg.dis\
 	fit.dis\
-	tetrislearn.dis\
-	tetrisplay.dis\
 
 SYSMODULES=\
 	arg.m\
@@ -16,7 +14,6 @@ SYSMODULES=\
 
 MODULES=\
 	$ROOT/module/nn.m\
-	$ROOT/module/tetrissim.m\
 
 DISBIN=$ROOT/dis/nn
 

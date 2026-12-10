@@ -453,7 +453,6 @@ dis/lib/scoretable.dis
 dis/lib/sdp.dis
 dis/lib/sdrdsp.dis
 dis/lib/nn.dis
-dis/lib/tetrissim.dis
 dis/lib/secstore.dis
 dis/lib/selectfile.dis
 dis/lib/sets.dis
@@ -657,8 +656,6 @@ dis/scenereplay.dis
 dis/nn/apply.dis
 dis/nn/avg.dis
 dis/nn/fit.dis
-dis/nn/tetrislearn.dis
-dis/nn/tetrisplay.dis
 dis/sdr/am.dis
 dis/sdr/fm.dis
 dis/sdr/iqhdr.dis
@@ -946,7 +943,6 @@ dis/tests/scene_test.dis
 dis/tests/sdl3_test.dis
 dis/tests/sdrdsp_test.dis
 dis/tests/nn_test.dis
-dis/tests/tetrissim_test.dis
 dis/tests/sdp_test.dis
 dis/tests/sdg_test.dis
 dis/tests/sdgsrv_test.dis

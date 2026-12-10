@@ -443,7 +443,6 @@ TARG=\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\
 	nn_test.dis\
-	tetrissim_test.dis\
 	secp256k1_test.dis\
 	sdg_test.dis\
 	sdgsrv_test.dis\
@@ -644,7 +643,6 @@ SYSMODULES=\
 	sdg.m\
 	sdrdsp.m\
 	nn.m\
-	tetrissim.m\
 	mermaid.m\
 	filter.m\
 	mdhtml.m\

@@ -239,7 +239,6 @@ out := n.run(x, 4);
 .B /appl/lib/nn.b
 .SH SEE ALSO
 .IR nn (1),
-.IR nn-tetris (1),
 .IR math-linalg (2),
 .IR tensor (2),
 .IR nn (6)

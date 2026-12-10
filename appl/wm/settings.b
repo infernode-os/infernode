@@ -1137,7 +1137,7 @@ panelspeech()
 		speechmodels = modelfiles();
 		cur := speechval(st, "model");
 		hdr("spmh", "Recognition model");
-		if(speechmodels == nil)
+		if(len speechmodels == 0)
 			lbl("spm", "None yet: nothing is heard until one is fetched.");
 		# what can be fetched (speechmodel(1), /lib/speech/catalog), none
 		# of it shipped: each with what it is and what can be done with it
@@ -1527,6 +1527,16 @@ speechresult(r: string)
 	speechfetching = nil;
 	if(category != CatSpeech)
 		return;
+	# a model fetched when the one set is not here is the one to use: a
+	# new machine's first is used without another press
+	if(err == "" && len name > 4 && name[len name - 4:] == ".bin" && len name > 5 && name[0:5] == "ggml-"){
+		cur := speechval(speechget(), "model");
+		if(cur == "")
+			cur = "ggml-base.en.bin";
+		(mok, nil) := sys->stat("/lib/speech/models/" + cur);
+		if(mok < 0)
+			twrite("/mnt/speech/ctl", "model " + name, Waitfile);
+	}
 	buildpanel(CatSpeech);
 	short := fetchtitle(name);
 	if(err != "")

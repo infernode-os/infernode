@@ -1346,7 +1346,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				pe := lower(pt.s);
 				if(!knownpe(pe))
 					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
-				if(pseudo == "details-content" && (pe == "before" || pe == "after"))
+				if(pseudo == "details-content" && (pe == "before" || pe == "after" || pe == "first-line" || pe == "first-letter"))
 					pe = "details-content::" + pe;	# generated inside the content's box, not the element's
 				pseudo = pe;
 				if(pt.kind == Kfunction)

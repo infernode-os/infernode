@@ -32,7 +32,7 @@ article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section,
 dir, dd, dl, dt, menu, ol, ul, details, summary, fieldset, optgroup { display: block; }
 li { display: list-item; text-align: match-parent; }
 center { text-align: -webkit-center; }
-summary { display: list-item; list-style: disclosure-closed inside; }
+summary { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 
 blockquote, figure, listing, p, plaintext, pre, xmp { margin-block: 1em; }

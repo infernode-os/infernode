@@ -970,6 +970,10 @@ detailscontent(b: ref B, n: int, ds: ref St, kids: list of ref Box): list of ref
 	if(b.c.dbefore != nil && (gs = b.c.dbefore[n]) != nil && (g = generated(b, n, gs)) != nil)
 		in = g :: in;
 	c.kids = fixkids(c, in);
+	if(c.kind == Kblock && b.c.dfletter != nil && (fs := b.c.dfletter[n]) != nil)
+		firstletter(c, fs);
+	if(c.kind == Kblock && b.c.dfline != nil)
+		c.fl = b.c.dfline[n];
 	r := rev(post);
 	r = c :: r;
 	for(; pre != nil; pre = tl pre)
@@ -23710,10 +23714,26 @@ painttablepart(dst: ref Image, b: ref Box, r: Rect)
 		}
 		pr = Rect((x0, r.min.y), (x1, r.max.y));
 	}
+	# the colour fills each cell it shows through, the whole cell,
+	# one that spans out of the part too; the images are placed on the
+	# part's box (Chromium; background-image-column, -row)
+	st0 := b.st;
+	ist := st0;
+	if(visible(st0.bgcolor)) {
+		ist = ref *st0;
+		ist.bgcolor = 0;
+	}
 	for(cl := cells; cl != nil; cl = tl cl) {
 		dst.clipr = intersect(oclip, hd cl);
-		if(rectok(dst.clipr))
+		if(!rectok(dst.clipr))
+			continue;
+		if(visible(st0.bgcolor))
+			dst.draw(hd cl, colorimg(st0.bgcolor), nil, (0, 0));
+		if(len st0.bg > 0) {
+			b.st = ist;
 			paintbackground(dst, b, pr);
+			b.st = st0;
+		}
 	}
 	dst.clipr = oclip;
 }
@@ -25299,6 +25319,8 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 		if(bg.rx != Style->Rround && bg.sizex.isauto() && ratio > 0.0)
 			w = h * ratio;
 	}
+	if(svg != nil && bg.rx == Style->Rnorepeat && bg.ry == Style->Rnorepeat && (w > real Bigtile || h > real Bigtile))
+		return paintbigsvg(dst, u, svg, bg, w, h, area, clip);
 	tw := int w;	# int rounds
 	th := int h;
 	if(w > 0.0 && tw < 1 && bg.rx != Style->Rnorepeat)	# a sliver still shows when it is repeated into a fill; alone it is nothing (tall--contain--height)
@@ -25341,6 +25363,69 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 				dst.draw(t, img, nil, img.r.min.add(t.min.sub(Point(x, y))));
 		}
 	dst.clipr = oclip;
+}
+
+# An SVG background far larger than any box shows (cover, of a
+# viewBox of 2147483647 by 1: its width past an int): drawn at most
+# Bigtile a side (both sides scaled alike), and of that the part the
+# clip shows, scaled up to where it falls (tall--cover--height)
+Bigtile: con 16384;
+
+paintbigsvg(dst: ref Image, u: string, svg: array of byte, bg: ref Style->Bg, w, h: real, area, clip: Rect)
+{
+	px := real area.min.x + bg.posx.resolve(real area.dx() - w);
+	py := real area.min.y + bg.posy.resolve(real area.dy() - h);
+	(v, ok) := clip.clip(dst.clipr);
+	if(!ok)
+		return;
+	if(real v.min.x < px)
+		v.min.x = int px;
+	if(real v.min.y < py)
+		v.min.y = int py;
+	if(real v.max.x > px + w)
+		v.max.x = int (px + w);
+	if(real v.max.y > py + h)
+		v.max.y = int (py + h);
+	if(v.dx() <= 0 || v.dy() <= 0)
+		return;
+	# scaled down evenly, so that a ratio the SVG keeps is kept
+	f := real Bigtile / w;
+	if(real Bigtile / h < f)
+		f = real Bigtile / h;
+	cw := int (w * f);
+	ch := int (h * f);
+	if(cw < 64 || ch < 64) {
+		# a ratio past any picture's (a viewBox of 2147483647 by 1,
+		# preserveAspectRatio none): each side held to Bigtile alone
+		cw = Bigtile;
+		if(w < real cw)
+			cw = int w;
+		ch = Bigtile;
+		if(h < real ch)
+			ch = int h;
+	}
+	if(cw < 1)
+		cw = 1;
+	if(ch < 1)
+		ch = 1;
+	small := svgraster(u, svg, cw, ch);
+	if(small == nil)
+		return;
+	sx0 := int ((real v.min.x - px) * real cw / w);
+	sx1 := int ((real v.max.x - px) * real cw / w + 0.999);
+	sy0 := int ((real v.min.y - py) * real ch / h);
+	sy1 := int ((real v.max.y - py) * real ch / h + 0.999);
+	if(sx1 <= sx0)
+		sx1 = sx0 + 1;
+	if(sy1 <= sy0)
+		sy1 = sy0 + 1;
+	crop := display.newimage(Rect((0, 0), (sx1 - sx0, sy1 - sy0)), small.chans, 0, Draw->Transparent);
+	if(crop == nil)
+		return;
+	crop.draw(crop.r, small, nil, small.r.min.add(Point(sx0, sy0)));
+	img := scale(crop, v.dx(), v.dy());
+	if(img != nil)
+		dst.draw(v, img, nil, img.r.min);
 }
 
 # A gradient's tile, drawn once: a gradient is worked out a pixel at a

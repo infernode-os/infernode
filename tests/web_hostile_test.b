@@ -342,6 +342,17 @@ testBidiLongLine(t: ref T)
 	ms := sys->millisec() - t0;
 	t.log(sys->sprint("bidi.html %d ms", ms));
 	t.assert(ms < 5000, sys->sprint("a line of 4000 boxes took %d ms", ms));
+	# boxes with padding: each one's edges put in moved everything after
+	# them (the square of the line's boxes again)
+	s = "<div dir=rtl style='white-space: nowrap'>";
+	for(i = 0; i < 10000; i++)
+		s += "<span style='padding: 0 1px'>a</span>";
+	writefile(t, "bidipad.html", s + "</div>");
+	t0 = sys->millisec();
+	renderclean(t, "bidipad.html", 800, 600);
+	ms = sys->millisec() - t0;
+	t.log(sys->sprint("bidipad.html %d ms", ms));
+	t.assert(ms < 8000, sys->sprint("a line of 10000 padded boxes took %d ms", ms));
 }
 
 testCharsetPages(t: ref T)

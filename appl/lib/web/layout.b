@@ -12732,7 +12732,20 @@ reorderline(frags: array of ref Frag, para: int)
 	# is in logical order, so a box's is a run of it; the edges are
 	# added in closing order, so those of the boxes inside it are the
 	# last added.
+	# The edges are put in with a shift of everything at or past their
+	# place, which does not change the visual order of what is there:
+	# each one's place is its x as reordered plus a sum of shifts, kept
+	# by its rank in that order (Shifts), not added to each in turn (the
+	# square of a line's boxes).
 	n0 := n;
+	nspan := 0;
+	for(i = 0; i < len frags; i++)
+		if(frags[i].kind == Fspan)
+			nspan++;
+	v1 := array[n0 + 2*nspan] of ref Vis;
+	v1[0:] = v[0:n0];
+	v = v1;
+	sh := Shifts.new(v[0:n0]);
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
 		if(f.kind != Fspan)
@@ -12742,18 +12755,19 @@ reorderline(frags: array of ref Frag, para: int)
 		for(k = vislogat(v[0:n0], f.x); k < n0 && v[k].logx <= f.x + f.w; k++) {
 			e := v[k];
 			if(oldin(e, f)) {
-				if(e.x < lo)
-					lo = e.x;
-				if(e.x + e.w > hi)
-					hi = e.x + e.w;
+				ex := sh.at(k);
+				if(ex < lo)
+					lo = ex;
+				if(ex + e.w > hi)
+					hi = ex + e.w;
 			}
 		}
 		for(k = n - 1; k >= n0 && oldin(v[k], f); k--) {
-			e := v[k];
-			if(e.x < lo)
-				lo = e.x;
-			if(e.x + e.w > hi)
-				hi = e.x + e.w;
+			ex := sh.at(k);
+			if(ex < lo)
+				lo = ex;
+			if(ex + v[k].w > hi)
+				hi = ex + v[k].w;
 		}
 		if(hi < lo)
 			continue;
@@ -12765,23 +12779,21 @@ reorderline(frags: array of ref Frag, para: int)
 		if(rightedge(f))
 			er = b.mr + b.br + b.pr;
 		if(el > 0) {
-			for(k = 0; k < n; k++)
-				if(v[k].x >= lo)
-					v[k].x += el;
-			v = append(v, ref Vis(f, 1, f.x, lo, el, 0, real f.x, 0.0));
+			v[n] = ref Vis(f, 1, f.x, lo, el, 0, real f.x, 0.0);
+			sh.insert(n, lo, el);
 			n++;
 			hi += el;
 		}
 		if(er > 0) {
-			for(k = 0; k < n; k++)
-				if(v[k].x >= hi)
-					v[k].x += er;
-			v = append(v, ref Vis(f, 2, f.x + f.w - er, hi, er, 0, real (f.x + f.w - er), 0.0));
+			v[n] = ref Vis(f, 2, f.x + f.w - er, hi, er, 0, real (f.x + f.w - er), 0.0);
+			sh.insert(n, hi, er);
 			n++;
 		}
 		f.x = lo;
 		f.w = hi + er - lo;
 	}
+	for(k = 0; k < n0; k++)
+		v[k].x = sh.at(k);
 	for(k = 0; k < n; k++)
 		if(v[k].edge == 0) {
 			f := v[k].frag;
@@ -12818,6 +12830,124 @@ vislogat(v: array of ref Vis, x: int): int
 			hi = m;
 	}
 	return lo;
+}
+
+# The places of a line's content and edges as edges are put in
+# (reorderline): content k is at its x as reordered plus the shifts at
+# or before its rank in visual order, a Fenwick tree's prefix sum; an
+# edge is in the gap before a rank, at its own place there plus the
+# shifts at or before that rank.
+Shifts: adt {
+	v:	array of ref Vis;	# content, then edges as they are put in
+	n0:	int;			# how many are content
+	rank:	array of int;		# content k's place in visual order
+	byrank:	array of int;
+	fen:	array of int;		# the shifts, by rank, as a Fenwick tree
+	gap:	array of array of int;	# the edges before each rank (n0: after the last), in order
+	egap:	array of int;		# edge j's gap (indexed by j - n0)
+	erel:	array of int;		# and its place, less the shifts at its gap
+
+	new:	fn(v: array of ref Vis): ref Shifts;
+	sum:	fn(s: self ref Shifts, r: int): int;
+	add:	fn(s: self ref Shifts, r, d: int);
+	at:	fn(s: self ref Shifts, k: int): int;
+	insert:	fn(s: self ref Shifts, j, x, d: int);
+};
+
+Shifts.new(v: array of ref Vis): ref Shifts
+{
+	n := len v;
+	by := array[n] of int;
+	for(k := 0; k < n; k++)
+		by[k] = k;
+	xsort(v, by, array[n] of int);
+	rank := array[n] of int;
+	for(r := 0; r < n; r++)
+		rank[by[r]] = r;
+	return ref Shifts(v, n, rank, by, array[n+2] of {* => 0}, array[n+1] of array of int, nil, nil);
+}
+
+Shifts.sum(s: self ref Shifts, r: int): int
+{
+	t := 0;
+	for(i := r + 1; i > 0; i -= i & -i)
+		t += s.fen[i];
+	return t;
+}
+
+Shifts.add(s: self ref Shifts, r, d: int)
+{
+	for(i := r + 1; i < len s.fen; i += i & -i)
+		s.fen[i] += d;
+}
+
+Shifts.at(s: self ref Shifts, k: int): int
+{
+	if(k < s.n0)
+		return s.v[k].x + s.sum(s.rank[k]);
+	j := k - s.n0;
+	return s.erel[j] + s.sum(s.egap[j]);
+}
+
+# edge k goes at x, width d: everything at x or past it is moved d on,
+# and the edge put before the first of them
+Shifts.insert(s: self ref Shifts, k, x, d: int)
+{
+	# the first content at x or past it
+	lo := 0;
+	hi := s.n0;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(s.at(s.byrank[m]) < x)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	r := lo;
+	# the edges before it: those at x or past it move too
+	g := s.gap[r];
+	for(p := 0; p < len g; p++)
+		if(s.at(s.n0 + g[p]) >= x)
+			break;
+	s.add(r, d);
+	for(q := 0; q < p; q++)
+		s.erel[g[q]] -= d;
+	j := k - s.n0;
+	if(j >= len s.egap) {
+		m := 2*len s.egap + 8;
+		ne := array[m] of int;
+		ne[0:] = s.egap;
+		s.egap = ne;
+		ne = array[m] of int;
+		ne[0:] = s.erel;
+		s.erel = ne;
+	}
+	s.egap[j] = r;
+	s.erel[j] = x - s.sum(r);
+	ng := array[len g + 1] of int;
+	ng[0:] = g[0:p];
+	ng[p] = j;
+	ng[p+1:] = g[p:];
+	s.gap[r] = ng;
+}
+
+# by into the order of v's places, stably
+xsort(v: array of ref Vis, by, t: array of int)
+{
+	n := len by;
+	if(n < 2)
+		return;
+	h := n / 2;
+	xsort(v, by[0:h], t[0:h]);
+	xsort(v, by[h:], t[h:]);
+	t[0:] = by;
+	i := 0;
+	j := h;
+	for(k := 0; k < n; k++)
+		if(j >= n || i < h && v[t[i]].x <= v[t[j]].x)
+			by[k] = t[i++];
+		else
+			by[k] = t[j++];
 }
 
 isolating(ub: int): int
@@ -12963,14 +13093,6 @@ rightedge(f: ref Frag): int
 	if(f.box.st.dirrtl)
 		return f.first;
 	return f.last;
-}
-
-append(v: array of ref Vis, e: ref Vis): array of ref Vis
-{
-	a := array[len v + 1] of ref Vis;
-	a[0:] = v;
-	a[len v] = e;
-	return a;
 }
 
 # was content e within the inline box fragment f, before anything moved?

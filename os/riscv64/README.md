@@ -116,7 +116,7 @@ InferNode sits in the Linux Image's place:
    `tools/mkcard.py` builds a whole card, the userspace trees included:
 
        tools/mkcard.py card.img 192 /infernode.img=mpfs-kernel.img /boot.scr=boot.scr \
-           /dis=dis /lib=lib /fonts=fonts /icons=icons /usr=
+           /dis=dis /acme=acme /xenith=xenith /lib=lib /fonts=fonts /icons=icons /usr=
 
 2. Boot. U-Boot's standard boot finds `boot.scr` and runs it with nobody
    at the prompt: `load` at `0x80200000`, copy U-Boot's device tree out

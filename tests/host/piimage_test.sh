@@ -245,6 +245,14 @@ for board in rpi3bplus rpizero2w rpi4b rpi5; do
 	ndis=$(find dis -type f | wc -l | tr -d ' ')
 	ncard=$(grep -c '^/dis/.* [0-9]* ' "$L")
 	[ "$ndis" = "$ncard" ] && pass "$board: every file of dis/ ($ndis)" || failed "$board: dis/ has $ndis files and the card $ncard"
+	ok=1
+	for t in acme xenith; do
+		has "$L" "/$t/dis/win.dis" "$t/dis/win.dis" || ok=0
+		nt=$(find $t -type f | wc -l | tr -d ' ')
+		nc=$(grep -c "^/$t/.* [0-9]* " "$L")
+		[ "$nt" = "$nc" ] || { echo "    $t/ has $nt files and the card $nc"; ok=0; }
+	done
+	[ $ok = 1 ] && pass "$board: every file of acme/ and xenith/ (win, adiff, ...)" || failed "$board: acme/ or xenith/"
 	ngit=$(git ls-files -- lib fonts icons | wc -l | tr -d ' ')
 	ncard=$(grep -c '^/\(lib\|fonts\|icons\)/.* [0-9]* ' "$L")
 	[ "$ngit" = "$ncard" ] && pass "$board: lib/, fonts/ and icons/ are git's $ngit files, no more" \

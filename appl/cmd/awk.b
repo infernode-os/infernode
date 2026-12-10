@@ -253,13 +253,9 @@ numval(v: ref Val): real
 	if(v.flags & VNUM)
 		return v.num;
 	if(v.flags & VSTR) {
-		(n, nil) := str->toint(v.s, 10);
-		# try as real if int conversion gets 0 and string isn't "0"
-		if(n == 0 && v.s != "0" && v.s != "") {
-			# simple real parse
-			return real v.s;
-		}
-		return real n;
+		# the number the string begins with: 1.5, .5, 2e3 (it was
+		# taken as an int first, so 1.5 was 1)
+		return real v.s;
 	}
 	return 0.0;
 }

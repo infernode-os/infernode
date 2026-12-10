@@ -20,4 +20,7 @@ Mickey: module
 	down:	fn(held: int, sendpath: string);
 	up:	fn();
 	state:	fn(): int;
+	# why the key last could not open the microphone, for showing;
+	# nil when it could, and from the next press
+	why:	fn(): string;
 };

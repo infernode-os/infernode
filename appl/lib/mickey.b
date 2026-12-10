@@ -44,10 +44,18 @@ tell()
 		alt { notify <-= 1 => ; * => ; }
 }
 
+lastwhy: string;
+
+why(): string
+{
+	return lastwhy;
+}
+
 down(held: int, sendpath: string)
 {
 	if(sys == nil)
 		return;
+	lastwhy = nil;
 	if(open || starting) {
 		# on already: this press ends it
 		hold = 0;
@@ -110,6 +118,18 @@ start(asked: int, sendpath: string)
 		rpid = <-ready;
 	}
 	if(!asked && rpid < 0 || write("talk", "start") < 0) {
+		lastwhy = sys->sprint("%r");
+		if(lastwhy == nil || rpid < 0 && !asked)
+			lastwhy = "speech is not answering";
+		# short enough for a phone's input row
+		if(contains(lastwhy, "no recognition model"))
+			lastwhy = "No model: Settings, Speech";
+		else {
+			if(prefix("speech: ", lastwhy))
+				lastwhy = lastwhy[len "speech: ":];
+			if(prefix("engine: ", lastwhy))
+				lastwhy = lastwhy[len "engine: ":];
+		}
 		kill(rpid);
 		want = nil;
 		hold = 0;

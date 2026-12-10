@@ -684,6 +684,15 @@ drawconversation(zone: Rect)
 
 	itext := inputbuf[vstart:vend];
 	mainwin.text((itx, ity), textcol, (0, 0), mainfont, itext);
+	# why the microphone did not open, where what was said would have
+	# been, until something is typed or it is pressed again
+	if(len inputbuf == 0 && mickey != nil && (mwhy := mickey->why()) != nil) {
+		if(len mwhy > 1 && mwhy[0] >= 'a' && mwhy[0] <= 'z')
+			mwhy[0] += 'A' - 'a';
+		while(len mwhy > 4 && mainfont.width(mwhy) + cw + pad > maxitw)
+			mwhy = mwhy[0:len mwhy - 4] + "...";
+		mainwin.text((itx + cw + pad, ity), dimcol, (0, 0), mainfont, mwhy);
+	}
 
 	# Block cursor at cursor position within visible text
 	pre := inputbuf[vstart:inputpos];

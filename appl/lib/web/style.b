@@ -8744,11 +8744,24 @@ font(x: array of ref Tok): list of (string, array of ref Tok)
 	# size [/ line-height] family
 	if(k >= len x)
 		return nil;
+	if(x[k].kind == Kident) {
+		# a word that is no size: the whole declaration is invalid
+		# (font: bold highlighted 100% serif; c71-fwd-parsing-003)
+		case lower(x[k].s) {
+		"xx-small" or "x-small" or "small" or "medium" or "large" or "x-large" or
+		"xx-large" or "xxx-large" or "larger" or "smaller" or "math" =>
+			;
+		* =>
+			return nil;
+		}
+	}
 	r = ("font-size", x[k:k+1]) :: r;
 	k++;
 	if(k < len x && x[k].kind == Kdelim && x[k].s == "/") {
 		if(k+1 >= len x)
 			return nil;
+		if(x[k+1].kind != Kident && x[k+1].kind != Kfunction && x[k+1].n < 0.0)
+			return nil;	# a negative line-height: the whole declaration is invalid (font-146)
 		r = ("line-height", x[k+1:k+2]) :: r;
 		k += 2;
 	}
@@ -10054,8 +10067,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			return 1;
 		}
 		(okl, l) := length(v, ctx);
-		if(!okl)
-			return 0;
+		if(!okl || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
+			return 0;	# a negative length or percentage is invalid (c548-ln-ht-002)
 		st.lineheight = px(l.resolve(st.fontsize));	# % is of the font size
 	"text-align" =>
 		# the -webkit-, -moz- and -internal- values align the block

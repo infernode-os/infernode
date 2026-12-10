@@ -11747,6 +11747,7 @@ Tgrid: adt {
 	colpct:	array of real;	# percentage widths from them, -1 if none
 	colhid:	array of int;	# the column is visibility: collapse
 	tb:	ref Tb;		# the collapsed borders, if border-collapse: collapse
+	sx:	int;		# the horizontal border-spacing
 };
 
 # (a text box carries its parent's style, display included: it is never a table part)
@@ -11815,7 +11816,8 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 	for(fl := rev2(foot); fl != nil; fl = tl fl)
 		all = hd fl :: all;
 	all = rev2(all);
-	t := ref Tgrid(array[len all] of ref Box, array[len all] of ref Box, nil, 0, rev(caps), nil, nil, nil, nil);
+	t := ref Tgrid(array[len all] of ref Box, array[len all] of ref Box, nil, 0, rev(caps), nil, nil, nil, nil, 0);
+	(t.sx, nil) = tspacing(b);
 	i = 0;
 	for(; all != nil; all = tl all) {
 		(t.rows[i], t.groups[i]) = hd all;
@@ -12388,9 +12390,11 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 					mx[c.c] = cmx;
 				continue;
 			}
-			# spanning: grow the spanned columns in proportion to their max
-			smn := 0;
-			smx := 0;
+			# spanning: grow the spanned columns in proportion to their
+			# max; the spacing between them is the cell's too
+			# (border-spacing-095)
+			smn := t.sx * (c.cs - 1);
+			smx := smn;
 			for(j := c.c; j < c.c + c.cs; j++) {
 				smn += mn[j];
 				smx += mx[j];
@@ -12572,8 +12576,8 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	# (one given a width of its own overflows the table instead,
 	# as Chromium has it: floats-wrap-bfc-006)
 	for(cpl := t.captions; cpl != nil; cpl = tl cpl) {
-		if((hd cpl).st.width.kind != Style->Lauto)
-			continue;
+		if((hd cpl).st.width.kind != Style->Lauto && summx > sx * (n + 1))
+			continue;	# (an empty grid takes even a sized caption's: anonymous-table-box-width-001)
 		edges(hd cpl, 0);
 		(cmn, nil) := contribution(hd cpl);
 		if(cmn > summn)
@@ -13653,7 +13657,10 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	k.pfx = 0.0;
 	if(lauto && (!rauto || a.rightedge))
 		k.pfx = -boxfrac(k);
-	if(!lauto)
+	# over-constrained, the inset at the containing block's end is
+	# ignored: left in an rtl one (CSS 2.1 §10.3.7, §10.3.8;
+	# absolute-replaced-width-071)
+	if(!lauto && !(!rauto && cb != nil && cb.st.dirrtl))
 		x = pr.min.x + left + k.ml;
 	else if(!rauto)
 		x = pr.max.x - right - k.mr - k.w;
@@ -13712,6 +13719,21 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		if(kwsize(st.minheight) && h < k.h)
 			h = k.h;
 		imposeh(l, k, h, cbw, cbh);
+		# a min- or max-height moved it from what the insets leave:
+		# the equation is solved again with that height, auto
+		# margins taking the rest (§10.6.4; absolute-non-replaced-width-027)
+		mta := st.mt.kind == Style->Lauto;
+		mba := st.mb.kind == Style->Lauto;
+		vfree := cbh - top - bottom - h - k.mt - k.mb;
+		if(vfree != 0 && (mta || mba)) {
+			if(mta && mba) {
+				k.mt += vfree/2;
+				k.mb += vfree - vfree/2;
+			} else if(mta)
+				k.mt += vfree;
+			else
+				k.mb += vfree;
+		}
 	} else if(stretchkw(st.height)) {
 		avail := cbh;
 		if(!tauto)
@@ -16607,7 +16629,7 @@ casemap(s: string, t: int, first: int, lang: string): string
 				r[len r] = c - 32;
 			else
 				r[len r] = c;
-			at = isspace(c) || bidi != nil && bidi->punct(c) || c == '-';
+			at = isspace(c) || c == 16ra0 || bidi != nil && bidi->punct(c) || c == '-';	# (a no-break space separates words too: c545-txttrans-000)
 		}
 		return r;
 	}
@@ -26476,6 +26498,8 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			break;
 		if(o.y + ln.y + ln.h < clip.min.y && !hasatomic(ln))
 			continue;
+		if(ln.fl != nil && !textmask && visible(ln.fl.bgcolor))
+			paintflbg(dst, ln, o);
 		# inline box backgrounds and borders first, outermost first:
 		# the fragments come in closing order, inner boxes first, so
 		# they are taken by depth (an inner box's background covers
@@ -26531,6 +26555,32 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		linefl = ofl;
 		lineflbase = obase;
 	}
+}
+
+# the ::first-line's background: an inline box round the line's
+# content, the font's ascent and descent about the baseline, under
+# the inline boxes in it (CSS 2.2 §5.12.1; c25-pseudo-elmnt-000)
+paintflbg(dst: ref Image, ln: ref Line, o: Point)
+{
+	x0 := 1 << 30;
+	x1 := -(1 << 30);
+	fc: ref Fonts->Typeface;
+	for(k := 0; k < len ln.frags; k++) {
+		f := ln.frags[k];
+		if(f.kind == Ftext && f.text == "")
+			continue;	# an absolutely positioned box's place
+		if(f.x < x0)
+			x0 = f.x;
+		if(f.x + f.w > x1)
+			x1 = f.x + f.w;
+		if(fc == nil && f.kind == Ftext)
+			fc = f.face;
+	}
+	if(x1 <= x0 || fc == nil)
+		return;
+	y0 := o.y + ln.base - ir(fc.ascent);
+	r := Rect((o.x + x0, y0), (o.x + x1, y0 + ir(fc.ascent + fc.descent)));	# (its height rounded once, as an inline box's)
+	dst.draw(r, colorimg(ln.fl.bgcolor), nil, (0, 0));
 }
 
 hasatomic(ln: ref Line): int

@@ -20,3 +20,6 @@ css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-size-dynamic-block
 css/css-display/run-in/run-in-inline-block-between-003.xht
 # (failed in a whole run, passed three times alone on the same build:
 # its onload script removes an element after a forced layout)
+css/css-text/text-autospace/text-autospace-dynamic-text-002.html
+# (failed in a whole run, passed four times alone on the same build:
+# its script changes the text after the first layout)

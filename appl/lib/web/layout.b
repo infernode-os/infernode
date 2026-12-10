@@ -5365,6 +5365,11 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			else
 				basis = ks.height;
 		}
+		# an orthogonal item stretched to the line: its lines as long
+		# as the line is tall (row-explicit-placement-008-ref)
+		(osb, osh) := (stretchbox, stretchbh);
+		if(row && k.orth != nil && ch >= 0 && !wrap && flexstretched(k, st) && ks.height.kind == Style->Lauto)
+			(stretchbox, stretchbh) = (k, ch - k.mt - k.mb);
 		if(basis.kind != Style->Lauto && basis.kind != Style->Lcontent) {
 			base = mainsize(k, basis, row, maindef);
 			if(base >= 0 && k.orth != nil && ownbasis && !k.orth.st.borderbox) {
@@ -5426,6 +5431,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					base = ratioboundh(k, base, cw);	# its min- and max-width through the ratio
 			}
 		}
+		(stretchbox, stretchbh) = (osb, osh);
 		fi.base = real base;
 		# automatic minimum size: the min-content size
 		mnv := ks.minwidth;
@@ -7209,9 +7215,18 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			if(as == Style->ALstretch && ks.aspect > 0.0 && k.kind != Kreplaced && js == Style->ALnormal && ks.width.kind == Style->Lauto &&
 			   (rw := ratiow(k, sth)) >= 0)
 				k.w = clampw(k, rw, aw);	# its width from the height it is stretched to (grid-aspect-ratio-028)
-			if(k.orth != nil)
+			if(k.orth != nil) {
+				# its width what its lines take across that height,
+				# where the columns were sized without it (fixed
+				# ones: row-explicit-placement-007-ref)
+				if(ks.width.kind == Style->Lauto || sizekw(ks.width) || ks.width.kind == Style->Lfit) {
+					kp := pcth;
+					pcth = ah;
+					k.w = gridw(k, aw, b);
+					pcth = kp;
+				}
 				k.h = sth;	# (its content laid out across at that size once all is placed: orthfinal)
-			else
+			} else
 				imposeh(l, k, sth, aw, ah);
 		} else if(ks.height.pct != 0.0 || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0 || heightmatters(k)) {
 			# the area's height is definite for it (Grid 2 ยง6.6); a
@@ -8276,6 +8291,26 @@ lanesw(k: ref Box, cw: int): int
 	return clampw(k, fit(mn, mx, cw) - mgs(k), cw);
 }
 
+# an orthogonal lanes item laid out across a lane ah high: its inline
+# size the lane's; its width, as measured before (its lines there
+# overflow it: row-explicit-placement-008), or what its lines take at
+# that height where that is more
+lanesorth(l: ref L, k: ref Box, cw, ah: int)
+{
+	(osb, osh) := (stretchbox, stretchbh);
+	(stretchbox, stretchbh) = (k, ah - k.mt - k.mb);
+	w := k.w;
+	if(k.st.width.kind == Style->Lauto) {
+		# wrapped to a lane shorter than it is: wider
+		# (grid-lanes rows-003-mix2)
+		(rw, nil) := replacedsize(k, cw, ah - k.mt - k.mb);
+		w = max(w, clampw(k, rw + hextra(k), cw));
+	}
+	layblock(l, k, cw, ah, nil, 0, 0);
+	k.w = w;
+	(stretchbox, stretchbh) = (osb, osh);
+}
+
 laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 {
 	st := b.st;
@@ -8360,7 +8395,9 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	if(avail < 0)
 		tfloor = repfloor(b, down);
 	(tr, names) := tracksmin(tmpl, avail, tgap, tfloor);
-	repsize = 0.0;
+	if(avail < 0 && tfloor < 0 && !down && (st.maxheight.kind == Style->Lpx && st.maxheight.pct == 0.0) &&
+	   (mh := spech(b, st.maxheight, cbh) - vextra(b)) >= 0)
+		(tr, names) = tracks(tmpl, mh, tgap);	# a definite maximum: as many repetitions as fit it (Grid ง7.2.3.2; grid-lanes rows-006)
 	repmin = 0.0;
 	replanes = 0;
 	# lanes that are a subgrid's: its parent's tracks
@@ -8485,17 +8522,42 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				sz = g :: sz;
 			continue;
 		}
+		# an auto-placed subgrid's items at its edges, each with the
+		# most edge it was given in any one lane
+		ex: list of ref Gi;
 		for(t := 0; t + spans[i] <= n; t++) {
 			if(anyshut(shut, t, t + spans[i]))
 				continue;	# not in a collapsed lane, where it cannot go (column-auto-repeat-auto-017)
 			v := ref Gi(g.box, -1, -1, -1, -1, 0, 0, 0, 0);
 			setlines(v, down, t, t + spans[i]);
 			if(issubgrid(g.box, down)) {
-				for(sl := subitems(g.box, v, down, tgap); sl != nil; sl = tl sl)
-					sz = hd sl :: sz;
+				for(sl := subitems(g.box, v, down, tgap); sl != nil; sl = tl sl) {
+					u := hd sl;
+					sz = u :: sz;
+					(u0, u1) := glines(u, down);
+					if(u.extra <= 0 || u1 - u0 != 1)
+						continue;
+					for(el := ex; el != nil; el = tl el)
+						if((hd el).box == u.box && (hd el).empty == u.empty)
+							break;
+					if(el == nil)
+						ex = ref *u :: ex;
+					else if(u.extra > (hd el).extra)
+						(hd el).extra = u.extra;
+				}
 			} else
 				sz = v :: sz;
 		}
+		# which they could bring to any lane they may land in (Grid 3
+		# ง5, as the lanes' intrinsic size has it: column- and
+		# row-subgrid-extra-margin-002, -004)
+		for(; ex != nil; ex = tl ex)
+			for(t = 0; t < n; t++)
+				if(!shut[t]) {
+					v := ref *hd ex;
+					setlines(v, down, t, t + 1);
+					sz = v :: sz;
+				}
 	}
 	sizing := array[len sz] of ref Gi;
 	for(i = len sizing - 1; i >= 0; i--) {
@@ -8574,6 +8636,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	# the stacking axis: each item's size along it
 	o := array[len items] of int;
 	awat := array[len items] of {* => -1};	# the lane width an item was laid out at
+	ahat := array[len items] of {* => -1};	# an orthogonal item's: the lane height
+	orw := array[len items] of {* => 0};	# and its width before
 	for(i = 0; i < len items; i++) {
 		g := items[i];
 		k := g.box;
@@ -8631,7 +8695,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				# an orthogonal item's inline size is its lane's
 				# height, sized now; its width, its contribution, as
 				# measured before (its lines there overflow it:
-				# row-explicit-placement-008)
+				# row-explicit-placement-008), or what its lines take
+				# at that height where that is more
 				(a0, a1) := glines(g, down);
 				ah := -1;
 				if(a0 >= 0) {
@@ -8647,12 +8712,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 							ah = h;
 					}
 				if(ah >= 0) {
-					(osb, osh) := (stretchbox, stretchbh);
-					(stretchbox, stretchbh) = (k, ah - k.mt - k.mb);
-					w := k.w;
-					layblock(l, k, cw, ah, nil, 0, 0);
-					k.w = w;
-					(stretchbox, stretchbh) = (osb, osh);
+					(ahat[i], orw[i]) = (ah, k.w);
+					lanesorth(l, k, cw, ah);
 				}
 			}
 			o[i] = k.w + k.ml + k.mr;
@@ -8691,6 +8752,18 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				layblock(l, k, aw, -1, nil, 0, 0);
 				o[i] = k.h + k.mt + k.mb;
 				awat[i] = aw;
+			}
+		} else if(ahat[i] >= 0) {
+			# an orthogonal item measured in the shortest lane it
+			# might take: laid out again in the one it took
+			# (grid-lanes rows-003-mix1)
+			(p0, p1) := phys(a0, a1, n, trackrev);
+			ah := areaw(ptr, pos, p0, p1, tgap);
+			if(ah != ahat[i]) {
+				k := g.box;
+				k.w = orw[i];
+				lanesorth(l, k, cw, ah);
+				o[i] = k.w + k.ml + k.mr;
 			}
 		}
 		y[i] = fitsat(a0, a1, o[i], ls.run, ls.gaps, dense);
@@ -8925,8 +8998,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			if(issubgrid(k, 0))
 				imposeh(l, k, ah - k.mt - k.mb, k.w, ah);
 			else if((as == Style->ALnormal || as == Style->ALstretch) && ks.height.kind == Style->Lauto &&
-			   ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto && k.kind != Kreplaced)
-				imposeh(l, k, clamph(k, ah - k.mt - k.mb, ah), k.w, ah);
+			   ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto && (k.kind != Kreplaced || k.orth != nil))
+				imposeh(l, k, clamph(k, ah - k.mt - k.mb, ah), k.w, ah);	# (an orthogonal item's shell too: its inner box follows)
 			yy := ay + k.mt + crossoff(as, ah, k.h + k.mt + k.mb);
 			if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
 				yy = ay + (ah - k.h)/2;
@@ -9199,6 +9272,57 @@ lanesfit(y, a0, a1, o: int, run: array of int, gaps: array of list of ref Gap, d
 # running across stack the items along the inline axis
 # an item's contribution to the columns c0..c1-1 it spans: less the
 # fixed ones, spread over the others
+subgridkids(b: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++)
+		if(issubgrid(b.kids[i], 1) || issubgrid(b.kids[i], 0))
+			return 1;
+	return 0;
+}
+
+anyfr(cols: array of ref Track, c0, c1: int): int
+{
+	for(c := c0; c < c1; c++)
+		if(cols[c].hi.kind == Tfr)
+			return 1;
+	return 0;
+}
+
+# fr tracks under a max-content constraint: each as many of the fr that
+# the tracks and the items spanning them need (Grid ง12.7.1, the free
+# space indefinite): a track's own size over its factor (no less than
+# one), an item's contribution less the other tracks it spans over the
+# factors (cols-001-fr: 6ch over four lanes is 9.6px an fr, not 12)
+lanesfr(cols: array of ref Track, cmx: array of int, spans: list of (int, int, int), gap: int)
+{
+	fr := 0.0;
+	for(c := 0; c < len cols; c++)
+		if(cols[c].hi.kind == Tfr) {
+			f := cols[c].hi.v;
+			if(f < 1.0)
+				f = 1.0;
+			fr = rmax(fr, real cmx[c] / f);
+		}
+	for(; spans != nil; spans = tl spans) {
+		(c0, c1, kmx) := hd spans;
+		rmx := kmx - gap * (c1 - c0 - 1);
+		f := 0.0;
+		for(c = c0; c < c1; c++)
+			if(cols[c].hi.kind == Tfr)
+				f += cols[c].hi.v;
+			else if(cols[c].lo.kind == Tfixed && cols[c].hi.kind == Tfixed)
+				rmx -= int cols[c].hi.v;
+			else
+				rmx -= cmx[c];
+		if(f < 1.0)
+			f = 1.0;
+		fr = rmax(fr, real rmx / f);
+	}
+	for(c = 0; c < len cols; c++)
+		if(cols[c].hi.kind == Tfr)
+			cmx[c] = max(cmx[c], int math->ceil(fr * cols[c].hi.v - 0.01));
+}
+
 spreadspan(cols: array of ref Track, cmn, cmx: array of int, c0, c1, kmn, kmx, gap: int)
 {
 	taken := gap * (c1 - c0 - 1);
@@ -9235,6 +9359,97 @@ spreadspan(cols: array of ref Track, cmn, cmx: array of int, c0, c1, kmn, kmx, g
 	}
 }
 
+# items spanning several intrinsic tracks, after the single ones, the
+# fewest spanned first (Grid 11.5.3-4): each item's extra space goes
+# first to the tracks still free to grow (no item has given them a
+# size: an infinite growth limit), and only when there are none to all.
+# grid-lanes rows-006-ref: 3ch across a 1ch column and an empty one
+# is 9 and 16, not 13 and 12
+growspans(cols: array of ref Track, cmn, cmx: array of int, spans: list of (int, int, int, int), gap: int)
+{
+	if(spans == nil)
+		return;
+	set := array[len cols] of {* => 0};
+	for(c := 0; c < len cols; c++)
+		if(cmn[c] > 0 || cmx[c] > 0)
+			set[c] = 1;
+	a := array[len spans] of (int, int, int, int);
+	n := 0;
+	for(; spans != nil; spans = tl spans)
+		a[n++] = hd spans;
+	# back to document order, then a stable sort by span
+	for(i := 0; i < n / 2; i++)
+		(a[i], a[n - 1 - i]) = (a[n - 1 - i], a[i]);
+	for(i = 1; i < n; i++)
+		for(j := i; j > 0; j--) {
+			(p0, p1, nil, nil) := a[j - 1];
+			(q0, q1, nil, nil) := a[j];
+			if(p1 - p0 <= q1 - q0)
+				break;
+			(a[j - 1], a[j]) = (a[j], a[j - 1]);
+		}
+	for(i = 0; i < n; i++) {
+		(c0, c1, kmn, kmx) := a[i];
+		taken := gap * (c1 - c0 - 1);
+		vt: list of int;
+		for(c = c1 - 1; c >= c0; c--)
+			if(cols[c].lo.kind == Tfixed && cols[c].hi.kind == Tfixed)
+				taken += int cols[c].hi.v;
+			else
+				vt = c :: vt;
+		if(vt == nil)
+			continue;
+		growfill(cmn, set, vt, kmn - taken);
+		# growth limits: an unset one starts at its base size
+		cur := array[len cols] of {* => 0};
+		for(l := vt; l != nil; l = tl l) {
+			c = hd l;
+			cur[c] = cmx[c];
+			if(!set[c] || cur[c] < cmn[c])
+				cur[c] = cmn[c];
+		}
+		growfill(cur, set, vt, kmx - taken);
+		for(l = vt; l != nil; l = tl l) {
+			c = hd l;
+			cmx[c] = cur[c];
+			set[c] = 1;
+		}
+	}
+}
+
+# raise sz over the tracks vt until they sum to need: equally among the
+# unset ones, or among all when none is unset
+growfill(sz, set: array of int, vt: list of int, need: int)
+{
+	sum := 0;
+	nfree := 0;
+	nall := 0;
+	for(l := vt; l != nil; l = tl l) {
+		sum += sz[hd l];
+		nall++;
+		if(!set[hd l])
+			nfree++;
+	}
+	extra := need - sum;
+	if(extra <= 0)
+		return;
+	k := nfree;
+	if(k == 0)
+		k = nall;
+	sh := extra / k;
+	r := extra % k;
+	for(l = vt; l != nil; l = tl l) {
+		c := hd l;
+		if(nfree > 0 && set[c])
+			continue;
+		sz[c] += sh;
+		if(r > 0) {
+			sz[c]++;
+			r--;
+		}
+	}
+}
+
 lanesintrinsic(b: ref Box): (int, int)
 {
 	st := b.st;
@@ -9250,6 +9465,12 @@ lanesintrinsic(b: ref Box): (int, int)
 		if(st.rowgap.kind != Style->Lnormal)
 			rgap = res(st.rowgap, 0);
 		(rows, names) := tracksmin(st.gridrows, 0, rgap, repfloor(b, 0));
+		# a definite height, or a definite maximum with no minimum: as
+		# many repetitions as fit it (grid-lanes rows-006)
+		if((hv := spech(b, st.height, -1)) >= 0 && st.height.pct == 0.0)
+			(rows, names) = tracks(st.gridrows, max(0, hv - vextra(b)), rgap);
+		else if(repfloor(b, 0) < 0 && st.maxheight.kind == Style->Lpx && st.maxheight.pct == 0.0 && (mh := spech(b, st.maxheight, -1)) >= 0)
+			(rows, names) = tracks(st.gridrows, max(0, mh - vextra(b)), rgap);
 		if(issubgrid(b, 0)) {
 			# a subgrid's lanes are the rows it spans in its parent
 			if(b.subrh != nil)
@@ -9334,6 +9555,8 @@ lanesintrinsic(b: ref Box): (int, int)
 	}
 	lanesrep(st.gridcols, 0, gap, rmx, rmn, rsp);
 	(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
+	if(repfloor(b, 1) < 0 && (st.maxwidth.kind == Style->Lpx || st.maxwidth.kind == Style->Lcalc) && (mc := specw(b, st.maxwidth, -1) - hextra(b)) >= 0)
+		(cols, names) = tracks(st.gridcols, mc, gap);	# a definite maximum: as many repetitions as fit it (Grid ง7.2.3.2; grid-lanes cols-006)
 	repsize = 0.0;
 	repmin = 0.0;
 	replanes = 0;
@@ -9343,6 +9566,8 @@ lanesintrinsic(b: ref Box): (int, int)
 	cmn := array[n] of {* => 0};
 	cmx := array[n] of {* => 0};
 	anyfixed := 0;
+	frspans: list of (int, int, int);
+	fmn := array[n] of {* => 0};	# spans over fr lanes: min-content alone
 	for(i = 0; i < n; i++)
 		if(fixedtrack(cols[i]))
 			anyfixed = 1;
@@ -9361,7 +9586,12 @@ lanesintrinsic(b: ref Box): (int, int)
 		for(t := 0; t + span <= n; t++) {
 			if(a0 >= 0 && t != a0)
 				continue;
-			if(!issubgrid(k, 1) || subgap(k, 1, gap) <= gap || anyfixed || isscroller(k)) {	# (as a whole with no wider gutters, a fixed lane, or a scroller: column-subgrid-extra-margin-001, column-subgrid-grid-gap-004, column-subgrid-scroller-padding-001)
+			if(!issubgrid(k, 1) || (subgap(k, 1, gap) <= gap || anyfixed) && (a0 >= 0 || span >= n) || isscroller(k)) {	# (as a whole with no wider gutters, a fixed lane, or a scroller: column-subgrid-extra-margin-001, column-subgrid-grid-gap-004, column-subgrid-scroller-padding-001)
+				if(span > 1 && anyfr(cols, t, t + span)) {	# sized by the fr it needs (Grid ง12.7.1)
+					spreadspan(cols, fmn, cmx, t, t + span, kmn, 0, gap);
+					frspans = (t, t + span, kmx) :: frspans;
+					continue;
+				}
 				spreadspan(cols, cmn, cmx, t, t + span, kmn, kmx, gap);
 				continue;
 			}
@@ -9400,10 +9630,14 @@ lanesintrinsic(b: ref Box): (int, int)
 					cmn[j] = max(cmn[j], bmn);
 					cmx[j] = max(cmx[j], bmx);
 				}
-				break;	# (every start gives the same)
+				# (and the next start: its edges may fall in lanes
+				# that are not fixed where these were:
+				# column-subgrid-extra-margin-004)
 			}
 		}
 	}
+	if(anyfr(cols, 0, n))
+		lanesfr(cols, cmx, frspans, gap);
 	wmn := gap * (n - 1);
 	wmx := wmn;
 	for(i = 0; i < n; i++)
@@ -9411,8 +9645,13 @@ lanesintrinsic(b: ref Box): (int, int)
 			wmn += int cols[i].hi.v;
 			wmx += int cols[i].hi.v;
 		} else {
-			wmn += cmn[i];
-			wmx += cmx[i];
+			# a max-content minimum is its items' max-content
+			# under a min-content constraint too (cols-003-mix1)
+			mn := cmn[i];
+			if(cols[i].lo.kind == Tmax)
+				mn = max(mn, cmx[i]);
+			wmn += max(mn, fmn[i]);
+			wmx += max(cmx[i], mn);
 		}
 	return (wmn, wmx);
 }
@@ -9772,6 +10011,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 		maxspan = n;
 	inc := array[n] of real;
 	spans: list of (int, int, int, int);
+	frsp: list of (int, int, real);	# items spanning flexible tracks: their minimums
 	for(pass := 1; pass <= maxspan; pass++) {
 		for(q := 0; q < n; q++)
 			inc[q] = 0.0;
@@ -9839,6 +10079,15 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				mn = ir(mnf);
 				mnf -= real mn;
 				mx = mn;
+				if(k.orth != nil && k.st.height.kind == Style->Lauto && nspan == 1) {
+					# an orthogonal item: its min-content contribution
+					# across the rows is its min-content inline size,
+					# not its height laid out (grid-lanes rows-003-mix1)
+					(imn, nil) := intrinsic(k.orth);
+					m := clampw(k.orth, imn, -1) + k.mt + k.mb;
+					if(m < mn)
+						mn = m;
+				}
 				if(k.kind == Kreplaced && truereplaced(k) && (k.st.height.pct != 0.0 || k.st.maxheight.pct != 0.0) &&
 				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
 					mn = k.mt + k.mb;	# a replaced box with a percentage height: its automatic minimum, which an auto track's base size takes, is zero (compressible, Sizing 3 ยง5.2.2); a min-content track still takes its height (replaced-element-016)
@@ -9876,8 +10125,16 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 					nintr++;
 			}
 			have += real (gap * (nspan - 1));
-			if(pass >= 2 && hasfr)
+			if(pass >= 2 && hasfr) {
+				# an automatic minimum is zero across flexible tracks
+				# (ง6.6), unless the grid is sized under a min-content
+				# constraint, where its limited min-content
+				# contribution takes its place (Chromium: cols-003-mix1
+				# against cols-001-fr)
+				if(cols && b.st.width.kind == Style->Lmin || !cols && b.st.height.kind == Style->Lmin)
+					frsp = (a0, a1, real mn + mnf - real (gap * (nspan - 1))) :: frsp;
 				continue;	# spanning fr tracks: left to the fr step
+			}
 			need := real mn + mnf - have;
 			if(need > 0.0 && nintr > 0)
 				growbases(t, a0, a1, need, 0, pass, inc);
@@ -9943,6 +10200,39 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				}
 		}
 		spans = nil;
+	}
+	# items spanning flexible tracks: their minimum contributions grow
+	# the flexible tracks with intrinsic minimums, in proportion to
+	# their factors, the largest increase any item asks of a track
+	# taken (ง12.5.1 step 4; grid-lanes cols-003-mix1)
+	if(frsp != nil) {
+		finc := array[n] of {* => 0.0};
+		for(; frsp != nil; frsp = tl frsp) {
+			(f0, f1, fmn) := hd frsp;
+			have := 0.0;
+			fs := 0.0;
+			nf := 0;
+			for(j := f0; j < f1 && j < n; j++) {
+				have += t[j].base;
+				if(t[j].hi.kind == Tfr && intrinsiclo(t[j])) {
+					fs += t[j].hi.v;
+					nf++;
+				}
+			}
+			need := fmn - have;
+			if(need <= 0.0 || nf != 1)
+				continue;	# (Chromium grows a single flexible track alone: an item over 1fr 2fr leaves the fr step to share it)
+			for(j = f0; j < f1 && j < n; j++)
+				if(t[j].hi.kind == Tfr && intrinsiclo(t[j])) {
+					d := need / real nf;
+					if(fs > 0.0)
+						d = need * t[j].hi.v / fs;
+					if(d > finc[j])
+						finc[j] = d;
+				}
+		}
+		for(i = 0; i < n; i++)
+			t[i].base += finc[i];
 	}
 	for(i = 0; i < n; i++)
 		if(t[i].limit >= 0.0 && t[i].limit < t[i].base)
@@ -10280,6 +10570,27 @@ gridw(k: ref Box, aw: int, b: ref Box): int
 	ks := k.st;
 	if(issubgrid(k, 1))	# a subgrid's width is its tracks' (ยง9.3)
 		return aw - k.ml - k.mr;
+	# stretched to rows of a definite height: that height is its own
+	# while a keyword width is measured (row-explicit-placement-008-ref),
+	# or an orthogonal item's auto one (-007-ref)
+	(osb, osh) := (stretchbox, stretchbh);
+	if(pcth >= 0 && (sizekw(ks.width) || ks.width.kind == Style->Lfit || k.orth != nil && ks.width.kind == Style->Lauto && !isabs(k)) &&
+	   ks.height.kind == Style->Lauto && (k.kind != Kreplaced || k.orth != nil) &&
+	   ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto) {
+		as := ks.alignself;
+		if(as == Style->ALauto)
+			as = b.st.alignitems;
+		if(as == Style->ALstretch || as == Style->ALnormal && !(ks.aspect > 0.0))
+			(stretchbox, stretchbh) = (k, pcth - k.mt - k.mb);
+	}
+	w := gridw0(k, aw, b);
+	(stretchbox, stretchbh) = (osb, osh);
+	return w;
+}
+
+gridw0(k: ref Box, aw: int, b: ref Box): int
+{
+	ks := k.st;
 	w := specw(k, ks.width, aw);
 	if(w >= 0)
 		return clampw(k, w, aw);
@@ -12073,7 +12384,11 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				pcthbox = k;
 				pcthval = cbh - top - bottom - k.mt - k.mb - vextra(k);
 			}
+			(osb, osh) := (stretchbox, stretchbh);
+			if(k.orth != nil && st.height.kind == Style->Lauto && !tauto && !bauto)
+				(stretchbox, stretchbh) = (k, cbh - top - bottom - k.mt - k.mb);	# its lines across that height (orthogonal-positioned-grid-items-016)
 			(mn, mx) := intrinsic(k);
+			(stretchbox, stretchbh) = (osb, osh);
 			pcthbox = nil;
 			avail := cbw - k.ml - k.mr;
 			if(!lauto)
@@ -13261,7 +13576,7 @@ replacedheight(b: ref Box, cbw, cbh: int): int
 intrinsic(b: ref Box): (int, int)
 {
 	ex := hextra(b) + mgs(b) + (pcth + 1) * 131072;	# the height its percentages see is part of the answer
-	if(b.igen == laygen && b.iex == ex && b != pcthbox)
+	if(b.igen == laygen && b.iex == ex && b != pcthbox && b != stretchbox)
 		return (b.imn, b.imx);
 	(mn, mx) := intrinsic1(b);
 	# a keyword width is that size, whatever is inside
@@ -13283,7 +13598,7 @@ intrinsic(b: ref Box): (int, int)
 			mn = mx = a;
 		}
 	}
-	if(b == pcthbox)
+	if(b == pcthbox || b == stretchbox)
 		return (mn, mx);	# its height imposed: not what the cache holds
 	b.imn = mn;
 	b.imx = mx;
@@ -13542,11 +13857,20 @@ intrinsic1(b: ref Box): (int, int)
 			gap = res(st.colgap, 0);
 		(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
 		kcol := array[len b.kids] of {* => -1};	# the column each item starts in
+		gfrspans: list of (int, int, int);	# items spanning fr columns
+		gspans: list of (int, int, int, int);	# items spanning other columns
 		if(len cols == 0 && st.autoflow & 1) {
 			# flowing by column with no template: as many implicit
 			# columns as placing the items down the rows takes (an
-			# item given a row takes the first free cell in it)
+			# item given a row takes the first free cell in it); as
+			# many rows as the template has, at least (the items
+			# fill each column's explicit rows before the next)
 			nrows := 1;
+			if(st.gridrows != nil) {
+				(rt, nil) := tracksmin(st.gridrows, 0, 0, repfloor(b, 0));
+				if(len rt > nrows)
+					nrows = len rt;
+			}
 			for(i := 0; i < len b.kids; i++) {
 				k := b.kids[i];
 				if(isabs(k))
@@ -13568,9 +13892,22 @@ intrinsic1(b: ref Box): (int, int)
 					continue;
 				(r0, r1) := gridspan(k.st.rowstart, k.st.rowend, nil, 0, nil, 0);
 				rs := spanof(r0, r1, k.st.rowstart, k.st.rowend);
-				cs := spanof(-1, -1, k.st.colstart, k.st.colend);
+				(c0, c1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
+				cs := spanof(c0, c1, k.st.colstart, k.st.colend);
 				c := 0;
-				if(r0 >= 0) {
+				if(c0 >= 0 && r0 >= 0) {
+					# placed in both: its own cell (an implicit column
+					# of a grid with no column template)
+					c = c0;
+					occ.mark(r0, r1, c, c + cs);
+				} else if(c0 >= 0) {
+					# its column given: the first free rows in it
+					c = c0;
+					r := 0;
+					while(r + rs <= nrows && !occ.free(r, r + rs, c, c + cs))
+						r++;
+					occ.mark(r, r + rs, c, c + cs);
+				} else if(r0 >= 0) {
 					while(!occ.free(r0, r1, c, c + cs))
 						c++;
 					occ.mark(r0, r1, c, c + cs);
@@ -13596,10 +13933,31 @@ intrinsic1(b: ref Box): (int, int)
 					ncols = c + cs;
 			}
 			cols = growtracks(cols, ncols, st.autocols, 0);
+		} else if(len cols > 0 && (!(st.autoflow & 1) || st.gridrows != nil) && !issubgrid(b, 0) && !issubgrid(b, 1) && !subgridkids(b)) {
+			# each item where auto-placement puts it, past the cells
+			# that items spanning rows hold (grid-lanes cols-003-mix1-ref),
+			# down the rows when flowing by column (rows-003-mix1-ref)
+			(rws, rnames) := tracksmin(st.gridrows, 0, 0, repfloor(b, 0));
+			ars := areas(st.gridareas);
+			(cn, rn) := (names, rnames);
+			if(ars != nil) {
+				cn = areanames(names, ars, 1);
+				rn = areanames(rnames, ars, 0);
+			}
+			(gis, ncols, nil) := gridplace(b, len cols, len rws, cn, rn, ars);
+			if(ncols > len cols)
+				cols = growtracks(cols, ncols, st.autocols, 0);
+			for(j := 0; j < len gis; j++)
+				for(i := 0; i < len b.kids; i++)
+					if(b.kids[i] == gis[j].box) {
+						kcol[i] = gis[j].c0;
+						break;
+					}
 		}
 		if(len cols > 0) {
 			cmn := array[len cols] of {* => 0};
 			cmx := array[len cols] of {* => 0};
+			fmn := array[len cols] of {* => 0};	# spans over fr columns: min-content alone
 			c := 0;
 			for(i := 0; i < len b.kids; i++) {
 				k := b.kids[i];
@@ -13672,7 +14030,12 @@ intrinsic1(b: ref Box): (int, int)
 						}
 						spreadspan(cols, cmn, cmx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
 					}
-				} else
+				} else if(span > 1 && anyfr(cols, a0, a0 + span)) {
+					spreadspan(cols, fmn, cmx, a0, a0 + span, kmn, 0, gap);
+					gfrspans = (a0, a0 + span, kmx) :: gfrspans;	# (lanesfr)
+				} else if(span > 1)
+					gspans = (a0, a0 + span, kmn, kmx) :: gspans;	# after the single ones (Grid 11.5)
+				else
 					spreadspan(cols, cmn, cmx, a0, a0 + span, kmn, kmx, gap);
 				c = (a0 + span) % len cols;
 			}
@@ -13689,21 +14052,15 @@ intrinsic1(b: ref Box): (int, int)
 			# size, the largest of their items' contributions per flex
 			# factor (ยง12.7.1): Notion's two buttons in 1fr 1fr at
 			# max-content were split their sum, and the wider wrapped
-			fr := 0.0;
-			for(i = 0; i < len cols; i++)
-				if(cols[i].hi.kind == Tfr && cols[i].hi.v > 0.0) {
-					f := cols[i].hi.v;
-					if(f < 1.0)
-						f = 1.0;
-					fr = maxr(fr, real cmx[i] / f);
-				}
+			growspans(cols, cmn, cmx, gspans, gap);
+			lanesfr(cols, cmx, gfrspans, gap);
 			for(i = 0; i < len cols; i++) {
 				tr := cols[i];
-				if(tr.hi.kind == Tfr && fr * tr.hi.v > real cmx[i])
-					cmx[i] = int math->ceil(fr * tr.hi.v);
 				mn := cmn[i];
 				if(tr.lo.kind == Tfixed)
 					mn = int tr.lo.v;
+				else if(tr.lo.kind == Tmax && cmx[i] > mn)
+					mn = cmx[i];	# a max-content minimum, under a min-content constraint too (grid-lanes cols-003-mix1-ref)
 				x := cmx[i];
 				case tr.hi.kind {
 				Tfixed =>
@@ -13714,7 +14071,7 @@ intrinsic1(b: ref Box): (int, int)
 				}
 				if(x < mn)
 					x = mn;
-				wmn += mn;
+				wmn += max(mn, fmn[i]);
 				wmx += x;
 			}
 			return (wmn, wmx);
@@ -13751,7 +14108,11 @@ intrinsic1(b: ref Box): (int, int)
 				pcthbox = k;
 				pcthval = pcth - k.mt - k.mb - vextra(k);
 			}
+			(osb, osh) := (stretchbox, stretchbh);
+			if(b.kind == Kflex && pcth >= 0 && b.st.flexwrap == 0 && k.orth != nil && stretched(b, k) && k.st.height.kind == Style->Lauto)
+				(stretchbox, stretchbh) = (k, pcth - k.mt - k.mb);	# an orthogonal item's lines as long as the line is tall (row-explicit-placement-008-ref)
 			(kmn, kmx) := contribution(k);
+			(stretchbox, stretchbh) = (osb, osh);
 			pcthbox = nil;
 			if(b.kind == Kflex && k.st.basis.kind == Style->Lpx && k.st.basis.pct == 0.0) {
 				# a definite flex base size holds an item that cannot
@@ -13900,6 +14261,8 @@ definiteh(b: ref Box): int
 {
 	if(b == pcthbox)
 		return pcthval;
+	if(b == stretchbox && stretchbh >= 0 && b.st.height.kind == Style->Lauto)
+		return max(0, stretchbh - vextra(b));	# stretched to a definite line or area (row-explicit-placement-008-ref)
 	st := b.st;
 	if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && b.parent.kind == Kblock)
 		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child); an anonymous block is passed through, as layblock1 has it (intrinsic-size-with-anonymous-block)

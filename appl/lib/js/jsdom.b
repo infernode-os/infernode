@@ -117,6 +117,10 @@ page1(h: ref Js->Host): string
 	pgh = h;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
+	cookfd = nil;
+	cookvers = -1;
+	ckok = 0;
+	jarq = nil;
 	pgpending = nil;
 	timerc = chan of int;
 	fetchc = chan of ref Fetched;
@@ -327,6 +331,7 @@ hook(name: string, args: array of V): int
 		nframe = nf;
 		pageconsole("internal error: " + e + where);
 	}
+	jarflush();
 	ntasks++;
 	tbusy += sys->millisec() - tasksince;
 	tlastbusy = sys->millisec() - pgt0;
@@ -603,9 +608,9 @@ domnatives(): int
 	method(o, "random", 1, dn_random);
 	method(o, "gen", 0, dn_gen);
 	method(o, "storeload", 1, dn_storeload);
-	method(o, "jar", 0, dn_jar);
 	method(o, "jaradd", 1, dn_jaradd);
 	method(o, "cookies", 4, dn_cookies);
+	method(o, "pct", 2, dn_pct);
 	method(o, "hasjar", 0, dn_hasjar);
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
@@ -1202,40 +1207,121 @@ dn_drain(nil: V, nil, nil: int, nil: V, nil: int): V
 	return undef;
 }
 
-# webfs's cookie jar, for document.cookie: its lines, or null if there
-# is no webfs (the page's own cookies are chosen from them by the prelude)
-dn_jar(nil: V, nil, nil: int, nil: V, nil: int): V
+# s with what a URL's part may not hold as it stands percent-encoded
+# (the URL standard's encode sets): controls, blanks, DEL, the
+# characters of set, and everything past ASCII as its UTF-8.  Most
+# strings need nothing and come back as they are; the prelude built
+# every one a character at a time, at each URL a script resolved.
+dn_pct(nil: V, a, n: int, nil: V, nil: int): V
 {
-	fd := sys->open(Webfs + "/cookies", Sys->OREAD);
-	if(fd == nil)
-		return null;
-	return strv(jslex->utf16(readfd(fd)));
+	v := arg(a, n, 0);
+	s := tostring(v);
+	set := tostring(arg(a, n, 1));
+	ns := len s;
+	for(k := 0; k < ns; k++) {
+		c := s[k];
+		if(c <= 16r20 || c >= 16r7f || inset(set, c))
+			break;
+	}
+	if(k == ns)
+		return strv(s);
+	hex := "0123456789ABCDEF";
+	r := s[0:k];
+	for(; k < ns; k++) {
+		c := s[k];
+		if(c > 16r20 && c < 16r7f && !inset(set, c)) {
+			r[len r] = c;
+			continue;
+		}
+		e := k + 1;
+		if(c >= 16rD800 && c <= 16rDBFF && e < ns)
+			e++;
+		b := utf8bytes(s[k:e]);
+		for(j := 0; j < len b; j++) {
+			r[len r] = '%';
+			r[len r] = hex[int b[j] >> 4];
+			r[len r] = hex[int b[j] & 15];
+		}
+		k = e - 1;
+	}
+	return strv(r);
+}
+
+inset(set: string, c: int): int
+{
+	for(i := 0; i < len set; i++)
+		if(set[i] == c)
+			return 1;
+	return 0;
+}
+
+# The page's cookie file (webfs's jar as its origin may see it), kept
+# open: its version says whether the text read from it is still so.
+cookfd: ref Sys->FD;
+cookvers := -1;
+cookjar: string;
+# the last answer, for whom, and from when until when it holds
+ckhost, ckpath: string;
+cksecure := 0;
+ckfrom, ckuntil: real;
+ckval: string;
+ckok := 0;
+cktask := -1;	# the task and the time the jar was last asked
+cktime := 0;
+jarq: string;	# cookies set and not yet written
+
+jarfd(): ref Sys->FD
+{
+	if(cookfd == nil)
+		cookfd = sys->open(Webfs + "/cookies", Sys->ORDWR);
+	return cookfd;
 }
 
 # whether there is a jar (a webfs): asked once by the prelude
 dn_hasjar(nil: V, nil, nil: int, nil: V, nil: int): V
 {
-	(ok, nil) := sys->stat(Webfs + "/cookies");
-	return bool(ok >= 0);
+	return bool(jarfd() != nil);
 }
 
 # document.cookie's value for a page at host and path (secure: it came
 # by https) at now, in ms: the jar's cookies a script may see, by RFC
 # 6265's rules, the longest paths first; null if there is no jar.  The
-# prelude did this itself, line by line, at every read, and pages read
-# document.cookie hundreds of times: it was a third of the time a news
-# page's scripts ran.
+# prelude did this itself, line by line from the whole jar, at every
+# read, and pages read document.cookie hundreds of times: it was a
+# third of the time a news page's scripts ran.  The jar is read again
+# only when its file's version has changed, and the answer made again
+# only then or when a cookie of it has run out, or a script has set one.
 dn_cookies(nil: V, a, n: int, nil: V, nil: int): V
 {
 	host := tostring(arg(a, n, 0));
 	path := tostring(arg(a, n, 1));
 	secure := truthy(arg(a, n, 2));
 	now := tonumber(arg(a, n, 3));
-	fd := sys->open(Webfs + "/cookies", Sys->OREAD);
+	fd := jarfd();
 	if(fd == nil)
 		return null;
-	jar := jslex->utf16(readfd(fd));
-	fd = nil;
+	# Asked of the jar once a task (and again if the task is a long
+	# one): the cookies are a task's to see unchanged, and each asking
+	# is a round trip through two file servers.
+	ms := sys->millisec();
+	if(cookvers < 0 || cktask != ntasks || ms - cktime > 100) {
+		jarflush();
+		(ok, st) := sys->fstat(fd);
+		if(ok < 0 || st.qid.vers != cookvers) {
+			sys->seek(fd, big 0, Sys->SEEKSTART);
+			cookjar = jslex->utf16(readfd(fd));
+			cookvers = -1;
+			if(ok >= 0)
+				cookvers = st.qid.vers;
+			ckok = 0;
+		}
+		cktask = ntasks;
+		cktime = ms;
+	}
+	if(ckok && now >= ckfrom && now < ckuntil && secure == cksecure && host == ckhost && path == ckpath)
+		return strv(ckval);
+	jar := cookjar;
+	until := inf;
 	# (path length, name=value), in the jar's order
 	sel: list of (int, string);
 	nsel := 0;
@@ -1263,9 +1349,11 @@ dn_cookies(nil: V, a, n: int, nil: V, nil: int): V
 		(dom, cpath, nv, exp, sec, http, hostonly) := (f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
 		if(http == "1" || sec == "1" && !secure)
 			continue;
-		x := real exp;
-		if(x != 0.0 && x * 1000.0 <= now)
+		x := real exp * 1000.0;
+		if(x != 0.0 && x <= now)
 			continue;
+		if(x != 0.0 && x < until)
+			until = x;
 		if(host != dom && (hostonly == "1" || !endswith(host, "." + dom)))
 			continue;
 		lp := len cpath;
@@ -1274,23 +1362,27 @@ dn_cookies(nil: V, a, n: int, nil: V, nil: int): V
 		sel = (lp, nv) :: sel;
 		nsel++;
 	}
-	if(nsel == 0)
-		return strv("");
-	# longest path first, and as the jar has them among equals
-	c := array[nsel] of (int, string);
-	for(k := nsel - 1; k >= 0; k--) {
-		c[k] = hd sel;
-		sel = tl sel;
+	out := "";
+	if(nsel > 0) {
+		# longest path first, and as the jar has them among equals
+		c := array[nsel] of (int, string);
+		for(k := nsel - 1; k >= 0; k--) {
+			c[k] = hd sel;
+			sel = tl sel;
+		}
+		for(k = 1; k < nsel; k++) {
+			t := c[k];
+			for(j := k; j > 0 && c[j-1].t0 < t.t0; j--)
+				c[j] = c[j-1];
+			c[j] = t;
+		}
+		out = c[0].t1;
+		for(k = 1; k < nsel; k++)
+			out += "; " + c[k].t1;
 	}
-	for(k = 1; k < nsel; k++) {
-		t := c[k];
-		for(j := k; j > 0 && c[j-1].t0 < t.t0; j--)
-			c[j] = c[j-1];
-		c[j] = t;
-	}
-	out := c[0].t1;
-	for(k = 1; k < nsel; k++)
-		out += "; " + c[k].t1;
+	(ckhost, ckpath, cksecure, ckfrom, ckuntil) = (host, path, secure, now, until);
+	ckval = out;
+	ckok = cookvers >= 0;
 	return strv(out);
 }
 
@@ -1305,11 +1397,85 @@ dn_jaradd(nil: V, a, n: int, nil: V, nil: int): V
 	for(i := 0; i < len line; i++)
 		if(line[i] == '\n')
 			return bool(0);
-	fd := sys->open(Webfs + "/cookies", Sys->OWRITE);
-	if(fd == nil)
+	if(jarfd() == nil)
 		return bool(0);
-	b := utf8bytes(line);
-	return bool(sys->write(fd, b, len b) == len b);
+	# written when the task is done, or before the jar is read again or
+	# anything is fetched (jarflush); the text in hand has it at once
+	jarq += line + "\n";
+	if(cookvers >= 0) {
+		cookjar = jarapply(cookjar, tostring(arg(a, n, 0)));
+		ckok = 0;
+	}
+	return bool(1);
+}
+
+# The cookies a page's scripts set since the last flush, to the jar in
+# one write.  A round trip to the jar is through two file servers, and
+# took milliseconds while a page loads: one for each cookie set, and one
+# for each read of document.cookie, were a quarter of a news page's
+# script time.  If the jar refuses one (the write fails), each is
+# written on its own.
+jarflush()
+{
+	if(jarq == nil)
+		return;
+	q := jarq;
+	jarq = nil;
+	fd := jarfd();
+	if(fd == nil)
+		return;
+	b := utf8bytes(q);
+	if(sys->write(fd, b, len b) == len b)
+		return;
+	(nil, lines) := sys->tokenize(q, "\n");
+	for(; lines != nil; lines = tl lines) {
+		b = utf8bytes(hd lines);
+		sys->write(fd, b, len b);
+	}
+}
+
+# the jar's text with line added as the jar will add it: in place of a
+# cookie of its domain, path, name and kind, and last
+jarapply(jar, line: string): string
+{
+	(d, p, nm, ho) := jarkey(line, 0, len line);
+	out := "";
+	nj := len jar;
+	for(i := 0; i < nj; ) {
+		for(e := i; e < nj && jar[e] != '\n'; e++)
+			;
+		(d1, p1, nm1, ho1) := jarkey(jar, i, e);
+		if(!(d1 == d && p1 == p && nm1 == nm && ho1 == ho))
+			out += jar[i:e] + "\n";
+		i = e + 1;
+	}
+	return out + line + "\n";
+}
+
+# of a jar line s[i:e]: its domain, path, cookie's name and seventh field
+jarkey(s: string, i, e: int): (string, string, string, string)
+{
+	f := array[7] of string;
+	nf := 0;
+	st := i;
+	for(k := i; k <= e; k++)
+		if(k == e || s[k] == ' ') {
+			if(nf < len f)
+				f[nf] = s[st:k];
+			nf++;
+			st = k + 1;
+		}
+	if(nf < 3)
+		return (nil, nil, nil, nil);
+	nm := f[2];
+	for(k = 0; k < len nm; k++)
+		if(nm[k] == '=') {
+			nm = nm[0:k];
+			break;
+		}
+	if(nf < 7)
+		f[6] = "0";
+	return (f[0], f[1], nm, f[6]);
 }
 
 jarg(a, n, i: int): string
@@ -1505,6 +1671,7 @@ modstart(url: string)
 	mf := ref Modfetch(chan[1] of int, nil, 0);
 	modfetches = (url, mf) :: modfetches;
 	<-modlk;
+	jarflush();
 	spawn modfetcher(mf, url);
 }
 
@@ -1655,8 +1822,10 @@ pageloader(referrer, spec: string): (string, string, string)
 			mf.got = 1;
 		}
 		f = mf.f;
-	} else
+	} else {
+		jarflush();
 		f = webget(0, "GET", url, nil, nil);
+	}
 	if(f.err != nil)
 		return (nil, nil, "cannot load module " + spec + ": " + f.err);
 	if(f.status != 200 && f.status != 0)
@@ -1699,6 +1868,7 @@ dn_fetch(nil: V, a, n: int, nil: V, nil: int): V
 		else
 			body = utf8bytes(jsarg(a, n, 4));
 	}
+	jarflush();
 	spawn fetcher(fetchc, id, method, url, hdr, body);
 	return undef;
 }
@@ -1718,6 +1888,7 @@ fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array o
 # fetchsync(url): [status, content type, body, url] or [0, error]
 dn_fetchsync(nil: V, a, n: int, nil: V, nil: int): V
 {
+	jarflush();
 	f := webget(0, "GET", jsarg(a, n, 0), nil, nil);
 	if(f.err != nil)
 		return objv(arrayof(array[] of {inum(0), strv(f.err)}));

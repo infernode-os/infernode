@@ -1469,29 +1469,82 @@ BBC News, the samples that fall in script (773 of 4,083; the rest the
 page is waiting): 240 in `document.cookie`'s getter and setter, 106
 more in `parseurl`, `pct` and `baseurl` under them and under every URL
 a script resolves; nearly half.  Target: 217 of 1,043.  None of that
-is the page's code.  It is `lib/js/dom.js`, which on every read of
-`document.cookie` parsed the page's URL again in JavaScript, read all
-of webfs's cookie file over 9P and split, tested and sorted every line
-of it; the setter read the whole file to learn whether there was one;
-and `baseurl()` searched the document for a `<base>` at each URL.
-Consent and analytics scripts read `document.cookie` hundreds of times
-a load.
+is the page's code.  It is `lib/js/dom.js` and the files behind it:
 
-Now the page's URL is parsed once for each URL it has, `baseurl()` is
-kept until the document changes, and the choosing of cookies is the
-host's (`N.cookies`, in `jsdom.b`: the same rules, RFC 6265's, over
-the file's lines without making an object for each).  The old and the
-new `dom.js` in turn, least of three loads, scripts' run time in ms:
+- Every read of `document.cookie` parsed the page's URL again in
+  JavaScript, read all of the cookie file and split, tested and sorted
+  every line of it; the setter read the whole file to learn whether
+  there was one.
+- The file is two file servers away (originfs, which gives a page its
+  own origin's cookies, then webfs, which has the jar), and each read
+  was an open, two reads and a clunk through both.  Moving the
+  choosing into the host took the JavaScript away and left the
+  samples where they were: counted, BBC News reads the cookies fewer
+  than a hundred times a load, and each asking of the file took 3 to
+  6 ms of the script's time while the page loaded (see below: not the
+  servers' work, the scheduler's).
+- `baseurl()` searched the document for a `<base>` at each URL, the
+  base was parsed again for each URL resolved against it, and `pct`
+  built every part of every URL a character at a time.
 
-| | before | after |
-|---|---|---|
-| BBC News | 746 | 619 |
-| Target | 1,100 | 932 |
+What is done:
 
-Instagram, LinkedIn, X and the Guardian read few cookies and are as
-they were (Instagram 218 to 439 before and 248 to 349 after over four
-pairs: its spread, not a change).  `tests/host/js_cookie_test.sh`
-holds what `document.cookie` gives, against a server that sets nine
-cookies; it gave the same before the change, except that a cookie a
-script set with `max-age=0` was read back for the rest of that second,
-which is fixed.
+- **The jar counts its changes.**  `Jar.vers` (webclient) is the
+  version of webfs's `cookies` file; originfs keeps its origin's text
+  while that is unchanged, and gives its own file a version that
+  counts the changes to *that* text (webfs's would tell a page when
+  another site's cookies changed).  The realm keeps the file open, the
+  text, and its last answer.
+- **Asked once a task.**  The realm asks the version at a task's first
+  read of `document.cookie` (and again if the task runs past 100 ms),
+  not at each: within a task a script sees the cookies it saw, and
+  its own changes to them.  The choosing (RFC 6265's
+  rules, as the prelude had them) is the host's, `N.cookies`, and is
+  done again only when the text has changed or a cookie in it has run
+  out.
+- **Cookies a script sets are written when its task ends**, all in
+  one write (and before the jar is read again, or anything fetched);
+  until then they are in the text in hand, as the jar will have them.
+- The page's URL is parsed once for each URL it has, the base kept
+  until the document or the address changes, a string base parsed once
+  for the addresses resolved against it, and percent-encoding is the
+  host's (`N.pct`), which gives back a string that needs none as it
+  is.
+
+A tree built from before these changes and this one, loaded in turn
+(four loads each, the least; ms):
+
+| | scripts run, before | after | all the tasks, before | after |
+|---|---|---|---|---|
+| BBC News | 752 | 424 | 1,408 | 840 |
+| Target | 887 | 480 | 2,444 | 1,056 |
+| the Guardian | 23 | 24 | 1,302 | 1,023 |
+| Instagram | 243 | 306 | 2,537 | 2,429 |
+
+(Instagram's four were 243 to 446 before and 306 to 369 after: its
+spread.  Its profile lost `pct` and `parseurl`, 80 of 1,704 samples in
+script.)  `tests/host/js_cookie_test.sh` holds what `document.cookie`
+gives, against a server that sets cookies before and after the page
+reads them; `dom.html` has 145 awkward URLs parsed and resolved, with
+the hash they gave before.  Both gave the same before the change,
+except that a cookie a script set with `max-age=0` was read back for
+the rest of that second, which is fixed.
+
+**A round trip to a file server, while others work.**  Open: not
+fixed here.  A `fstat` of a file served by a Limbo file server (memfs)
+takes 0.16 ms on an idle emulator.  Beside two processes that only
+build and drop lists it takes 5 ms; beside two that allocate 4 MB
+arrays, more than 60 ms.  Two causes, both in `emu/port/dis.c` and the
+interpreter rather than in anything a page does.  A process coming
+back from a system call waits for the VM until the one running has had
+three more time slices (`++cycles > 2` in `vmachine`); with one, the
+5 ms is 3 ms, and a page load measured no different, so it is left as
+it was.  And a time slice is 2,048 instructions (or backward branches,
+compiled), whatever they cost: an instruction that allocates and
+clears megabytes, or drops the last reference to a list of 300,000,
+counts as one.  A page load is full of both (sources, images, trees),
+which is why a script's every question to a file server costs
+milliseconds then, and why the fix above was to ask less.  Charging
+the slice for what an instruction allocates or frees would bound it;
+that changes how often the collector's busy pass runs (once in 256
+slices) and wants its own measurement.

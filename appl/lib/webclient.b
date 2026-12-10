@@ -1695,7 +1695,7 @@ MAXAGE: con 400*24*60*60;	# the longest a cookie is kept (6265bis)
 
 Jar.new(): ref Jar
 {
-	return ref Jar(nil, chan[1] of int);
+	return ref Jar(nil, chan[1] of int, 0);
 }
 
 now(): int
@@ -1866,8 +1866,10 @@ jarheader(j: ref Jar, u: string): string
 	keep: list of ref Cookie;
 	for(l := j.cookies; l != nil; l = tl l) {
 		c := hd l;
-		if(c.expires != 0 && c.expires <= t)
+		if(c.expires != 0 && c.expires <= t) {
+			j.vers++;
 			continue;	# expired: dropped
+		}
 		keep = c :: keep;
 		if(c.hostonly && host != c.domain || !c.hostonly && !domainmatch(host, c.domain))
 			continue;
@@ -2012,6 +2014,7 @@ jarset(j: ref Jar, u, sc: string)
 	}
 	if(c.expires == 0 || c.expires > t)
 		keep = c :: keep;
+	j.vers++;
 	j.cookies = nil;
 	for(; keep != nil; keep = tl keep)
 		j.cookies = hd keep :: j.cookies;
@@ -2053,6 +2056,7 @@ jarlimit(j: ref Jar, domain: string)
 	}
 	if(nd <= MAXPERDOMAIN && n <= MAXCOOKIES)
 		return;
+	j.vers++;
 	keep: list of ref Cookie;
 	for(l = j.cookies; l != nil; l = tl l) {
 		o := hd l;
@@ -2153,6 +2157,7 @@ jaradd(j: ref Jar, line: string): string
 		if(!(o.name == c.name && o.domain == c.domain && o.hostonly == c.hostonly && o.path == c.path))
 			keep = o :: keep;
 	}
+	j.vers++;
 	j.cookies = c :: nil;
 	for(; keep != nil; keep = tl keep)
 		j.cookies = hd keep :: j.cookies;
@@ -2169,6 +2174,7 @@ Jar.clear(j: self ref Jar)
 
 jarclear(j: ref Jar)
 {
+	j.vers++;
 	j.cookies = nil;
 }
 

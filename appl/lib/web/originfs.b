@@ -181,6 +181,18 @@ tmsg(srv: ref Styxserver, tree: ref Tree, m: ref Tmsg, donec: chan of ref Req)
 			}
 		}
 		srv.clunk(tm);
+	Stat =>
+		f := srv.getfid(tm.fid);
+		if(f != nil && int f.path == Qcookies) {
+			# the version counts the changes to this origin's cookies:
+			# a reader that kept them asks only this
+			cookiesread();
+			d := dir("cookies", 8r666, Qcookies);
+			d.qid.vers = cookvers;
+			srv.reply(ref Rmsg.Stat(tm.tag, d));
+			return;
+		}
+		srv.default(m);
 	Read =>
 		(f, err) := srv.canread(tm);
 		if(f == nil) {
@@ -712,16 +724,32 @@ domainmatch(host, domain: string, hostonly: int): int
 	return !hostonly && len host > len domain + 1 && suffix(host, "." + domain);
 }
 
+# The origin's cookies as text, kept while webfs's jar says it has not
+# changed (its file's version), and a version of our own that counts
+# the changes to this text: a page reads document.cookie hundreds of
+# times, and each read was the whole jar from webfs, filtered again.
+# Our version, not webfs's, is what the realm sees: webfs's would tell
+# a page when another site's cookies changed.
+cookfd: ref Sys->FD;
+cookwvers := -1;
+cooktext: string;
+cookvers := 0;
+
 cookiesread(): string
 {
 	if(pageorigin == "null")
 		return "";
-	fd := sys->open(webfs + "/cookies", Sys->OREAD);
-	if(fd == nil)
+	if(cookfd == nil)
+		cookfd = sys->open(webfs + "/cookies", Sys->ORDWR);
+	if(cookfd == nil)
 		return "";
+	(ok, st) := sys->fstat(cookfd);
+	if(ok >= 0 && st.qid.vers == cookwvers)
+		return cooktext;
+	sys->seek(cookfd, big 0, Sys->SEEKSTART);
 	host := pagehost();
 	s := "";
-	(nil, lines) := sys->tokenize(string readall(fd), "\n");
+	(nil, lines) := sys->tokenize(string readall(cookfd), "\n");
 	for(; lines != nil; lines = tl lines) {
 		(n, f) := sys->tokenize(hd lines, " ");
 		if(n < 7)
@@ -733,6 +761,14 @@ cookiesread(): string
 			continue;
 		s += hd lines + "\n";
 	}
+	if(s != cooktext || cookwvers < 0) {
+		cooktext = s;
+		cookvers++;
+	}
+	if(ok >= 0)
+		cookwvers = st.qid.vers;
+	else
+		cookwvers = -1;
 	return s;
 }
 
@@ -767,11 +803,12 @@ cookieswrite(s: string): string
 			ln += " " + a[i];
 		out += ln + "\n";
 	}
-	fd := sys->open(webfs + "/cookies", Sys->OWRITE);
-	if(fd == nil)
+	if(cookfd == nil)
+		cookfd = sys->open(webfs + "/cookies", Sys->ORDWR);
+	if(cookfd == nil)
 		return sys->sprint("originfs: cookies: %r");
 	b := array of byte out;
-	if(sys->write(fd, b, len b) != len b)
+	if(sys->write(cookfd, b, len b) != len b)
 		return sys->sprint("originfs: cookies: %r");
 	return nil;
 }

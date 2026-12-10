@@ -878,7 +878,9 @@ dirgen(p: big): (ref Sys->Dir, string)
 		return (dir(Qid(p, vers, Sys->QTFILE), "ctl", big 0, 8r644), nil);
 
 	Qcookies =>
-		return (dir(Qid(p, vers, Sys->QTFILE), "cookies", big 0, 8r600), nil);
+		# the jar's own count of its changes: a reader that kept the
+		# text asks only whether it is still the jar's
+		return (dir(Qid(p, jar.vers, Sys->QTFILE), "cookies", big 0, 8r600), nil);
 
 	Qconndir =>
 		return (dir(Qid(p, vers, Sys->QTDIR), string connid, big 0, 8r755), nil);

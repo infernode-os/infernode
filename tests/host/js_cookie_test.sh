@@ -9,7 +9,13 @@
 # request; one it sets with max-age=0 is gone at once (it was read back
 # for the rest of that second).  The choosing is the host's: every read of document.cookie
 # had parsed the page's URL and filtered the whole jar in JavaScript,
-# which was a quarter to a half of a news page's script time.  A
+# which was a quarter to a half of a news page's script time; now the
+# jar is read again only when its file's version changes, so the test
+# has a response set a cookie after the page has read its own, and a
+# cookie run out between two reads.  Cookies a script sets are written
+# to the jar when its task is done, and read back before that from the
+# text in hand: one set twice is there once, a Secure one set on an http
+# page not at all.  A
 # loopback server sets the cookies.  Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
@@ -39,7 +45,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply("""<!doctype html><title>start</title>
 <script>
 var before = document.cookie;
+document.cookie = 'js=8';
 document.cookie = 'js=9';
+document.cookie = 's2=1; secure';
 document.cookie = 'gone=1; max-age=0';
 document.cookie = 'far=2; path=/elsewhere';
 document.title = before + ' | ' + document.cookie + ' | ' + document.domain;
@@ -54,6 +62,18 @@ document.title = before + ' | ' + document.cookie + ' | ' + document.domain;
                 "past=8; Expires=Thu, 01 Jan 1970 00:00:01 GMT",
                 "top=10; Path=/a",
             ])
+        if self.path == "/a/b/later":
+            return self.reply("""<!doctype html><title>start</title>
+<script>
+document.cookie = 'short=1; max-age=1';
+var a = document.cookie;
+fetch('/a/b/set').then(function () {
+	var b = document.cookie;
+	setTimeout(function () { document.title = a + ' | ' + b + ' | ' + document.cookie; }, 2600);
+});
+</script>""")
+        if self.path == "/a/b/set":
+            return self.reply("ok", ["late=1; Path=/", "ho2=1; HttpOnly"])
         if self.path == "/a/b/next":
             return self.reply("<!doctype html><title>sent %s</title>" % self.headers.get("Cookie", ""))
         self.send_error(404)
@@ -79,6 +99,8 @@ echo R_PAGE
 /dis/tests/js/jspage.dis -k -w 1500 $u/a/b/page
 echo R_NEXT
 /dis/tests/js/jspage.dis -k -w 1500 $u/a/b/next
+echo R_LATER
+/dis/tests/js/jspage.dis -k -w 4500 $u/a/b/later
 echo R_END
 SH
 out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
@@ -96,6 +118,7 @@ check() {
 }
 check PAGE 'deep=3; plain=1; top=10; root=2 | deep=3; plain=1; js=9; top=10; root=2 | 127.0.0.1' "document.cookie has the page's cookies, longest path first, and a script's own"
 check NEXT 'sent top=10; ho=5; deep=3; root=2; plain=1; js=9' "a cookie a script set is sent with the next request"
+check LATER 'deep=3; plain=1; js=9; short=1; top=10; root=2 | deep=3; plain=1; js=9; short=1; top=10; root=2; late=1 | deep=3; plain=1; js=9; top=10; root=2; late=1' "a cookie a later response set is seen at the next read, and one that has run out is gone"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | tail -20 | sed 's/^/    /'
 exit 1

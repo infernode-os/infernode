@@ -1,0 +1,30 @@
+awk conformance tests (tests/host/awk_conformance_test.sh)
+
+InferNode's awk (appl/cmd/awk.b) is held to onetrue-awk, the awk of
+Aho, Weinberger and Kernighan that it descends from: run.py runs each
+case in the emulator and compares its standard output and exit status
+(0 or not) with what onetrue-awk gave.
+
+bwk/        onetrue-awk's testdir programs and their data, version
+            20231127 (Ubuntu's original-awk_2023-11-27.orig.tar.gz,
+            sha256 f47081a2117813ea58f00252950df62c7fdbdac3e927db42033fd93af547c5ba),
+            under its LICENSE.  p.* run on test.countries twice, t.* on
+            test.data, tt.* on td.1 (its timing tests; Compare.tt used a
+            larger file made with pr(1), whose header has the date).
+cases/      our own: NAME.awk, with NAME.pre (arguments before -f, one a
+            line), NAME.post (arguments after the program) and NAME.in
+            (standard input) where needed; *.txt are files they read.
+expected/   onetrue-awk's output (.out) and status (.status) for each.
+known-failures
+            the cases awk fails, each with its reason; run.py fails on a
+            case that fails and is not listed and on one that is listed
+            and passes.
+
+Run:        python3 tests/host/awk/run.py [-v] [--only REGEX] [--jit 0]
+Against another awk, no expected/:
+            python3 tests/host/awk/run.py --ref /usr/bin/original-awk
+After adding a case, write its answer with onetrue-awk (Debian and
+Ubuntu's original-awk; macOS's /usr/bin/awk is the same awk):
+            python3 tests/host/awk/run.py --ref /usr/bin/original-awk --update
+and check it against another awk (gawk, mawk) before trusting it: a case
+should test awk, not a quirk of one awk.

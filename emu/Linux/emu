@@ -55,7 +55,6 @@ mod
 	keyring
 	i420
 	tensor
-	jskern
 	bayer
 #	loader
 #	freetype

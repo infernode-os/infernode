@@ -65,7 +65,12 @@ Js: module
 	# whether a lazy function's body is passed over unparsed until it is
 	# called (Jsparse->setskim): 0 no, 1 yes (the default)
 	skim:	fn(mode: int);
-	jit:	fn(n: int);	# compile a function after n calls and loop iterations; -1 never
+	# Compile a function to Dis after n calls and loop iterations; -1
+	# (as it starts) never.  For scripts trusted as a Limbo program is:
+	# it loads the code generator (jsjit.dis), which the engine otherwise
+	# has none of.  An engine with a DOM ignores it: a page's scripts are
+	# only ever interpreted.
+	jit:	fn(n: int);
 	jitstats:	fn(): (int, int);	# functions compiled, and made but refused by the verifier
 
 	# give the realm test262's host object, $262

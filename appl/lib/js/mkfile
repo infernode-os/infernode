@@ -7,6 +7,7 @@ TARG=\
 	jsre.dis\
 	js.dis\
 	jsjitt.dis\
+	jsjit.dis\
 
 SYSMODULES=\
 	sys.m\
@@ -27,12 +28,12 @@ DISBIN=$ROOT/dis/lib/js
 
 MODULES=\
 	jsjit.m\
-	jskern.m\
 
 <$ROOT/mkfiles/mkdis
 
 jsre.dis:	jsrx.b
 
 # js.dis is one module from several fragments
-js.dis:	jsval.b jsobj.b jsops.b jscomp.b jsvm.b jsrt.b jsbuiltin.b jsarray.b jsstring.b jscoll.b jsregexp.b jsdate.b jsproxy.b jsbigint.b jstyped.b jsiter.b jsdispose.b jsmod.b jsdom.b jsimage.b jsjit.b jsjit.m jskern.m
+js.dis:	jsval.b jsobj.b jsops.b jscomp.b jsvm.b jsrt.b jsbuiltin.b jsarray.b jsstring.b jscoll.b jsregexp.b jsdate.b jsproxy.b jsbigint.b jstyped.b jsiter.b jsdispose.b jsmod.b jsdom.b jsimage.b jsopc.b jstier.b jsjit.m
 jsjitt.dis:	jsjit.m
+jsjit.dis:	jsjit.m jsopc.b

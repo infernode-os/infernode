@@ -53,14 +53,11 @@ include "web/originfs.m";
 	originfs: Originfs;
 
 
-include "draw.m";
-include "dis.m";
-	dis: Dis;
 include "jsjit.m";
-include "jskern.m";
 
 include "jsval.b";
 include "jsobj.b";
+include "jsopc.b";
 include "jsops.b";
 include "jscomp.b";
 include "jsvm.b";
@@ -79,7 +76,7 @@ include "jsdispose.b";
 include "jsmod.b";
 include "jsdom.b";
 include "jsimage.b";
-include "jsjit.b";
+include "jstier.b";
 
 output: ref fn(s: string);
 
@@ -600,14 +597,13 @@ shutdown()
 	# for the collector to find (a busy emulator seldom runs it)
 	jitst = nil;
 	jitlast = nil;
-	kst = nil;
 	# a host's functions: a realm's own (a page's loader) would make it
 	# a cycle only the collector frees
 	loader = nil;
 	prefetcher = nil;
 	longtask = nil;
 	hostfns = nil;
-	dis = nil;
+	jsjit = nil;
 	jitok = -1;
 }
 

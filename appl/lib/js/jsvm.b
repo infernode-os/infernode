@@ -41,125 +41,6 @@ vminit()
 {
 	vs = array[65536] of V;
 	frames = array[256] of Frame;
-	kerninit();
-}
-
-# ---- the interpreter's kernel ($Jskern, jskern.m) ----
-
-kern: Jskern;
-kst: ref Kst;
-kok: array of byte;	# by opcode: the kernel has a case for it; nil: no kernel
-Kbudget: con 1000;	# backward jumps a run may take before it comes back
-
-# EXPERIMENT: on only where /env/jskern is.  The emulator may have no
-# kernel, or one built for other opcodes: then the loop runs as it did.
-kerninit()
-{
-	kok = nil;
-	if(sys->open("/env/jskern", Sys->OREAD) == nil)
-		return;
-	if(kern == nil)
-		kern = load Jskern Jskern->PATH;
-	if(kern == nil || kern->abi() != (Onop | Kmodns<<16 | Timport<<24))
-		return;
-	kok = array[Onop+1] of {* => byte 0};
-	l := array[] of {
-		Oundef, Onull, Otrue, Ofalse, Oempty, Oint, Oconst, Omove, Ochktdz, Ochkthis,
-		Ogetenv, Ogetenvc, Osetenv, Osetenvc, Ogetprop, Osetprop, Ogetelem, Osetelem,
-		Oadd, Osub, Omul, Odiv, Omod, Oband, Obor, Obxor, Oshl, Oshr,
-		Oeq, One, Oseq, Osne, Olt, Ole, Ogt, Oge,
-		Oneg, Otonumeric, Oinc, Odec, Onot,
-		Ojmp, Ojt, Ojf, Ojnullish, Ojnnullish, Ojundef, Ojnundef,
-	};
-	for(i := 0; i < len l; i++)
-		kok[l[i]] = byte 1;
-}
-
-# Where the kernel is worth entering: a call of it costs as much as a
-# dozen operations interpreted, so only where at least Kmin of its
-# operations follow one another, or a loop closes.
-Kmin: con 4;
-Ktries: con 8;	# short runs from a pc before it is given up
-
-kentbuild(c: ref Code)
-{
-	o := c.ops;
-	n := len o;
-	ent := array[n] of {* => byte 0};
-	pcs := array[n] of int;
-	np := 0;
-	for(p := 0; p < n; p += oplen(o[p]))
-		pcs[np++] = p;
-	rl := 0;
-	for(i := np - 1; i >= 0; i--) {
-		p = pcs[i];
-		op := o[p];
-		if(op < 0 || op > Onop || kok[op] == byte 0) {
-			rl = 0;
-			continue;
-		}
-		case op {
-		Ojmp =>
-			rl = 1;
-			if(o[p+1] <= p)
-				rl = Kmin;
-		Ojt or Ojf or Ojnullish or Ojnnullish or Ojundef or Ojnundef =>
-			rl++;
-			if(o[p+2] <= p)
-				rl = Kmin;
-		* =>
-			rl++;
-		}
-		if(rl >= Kmin)
-			ent[p] = byte Ktries;
-	}
-	c.kent = ent;
-}
-
-# The loop is where a run of the kernel's operations most likely begins:
-# at a jump back (a loop's next round), in a function just called, and in
-# its caller when it returns.  Asked only there, an operation interpreted
-# pays nothing for the kernel.
-kenter()
-{
-	c := code;
-	if(c.kent == nil)
-		kentbuild(c);
-	if(c.kent[pc] != byte 0) {
-		p0 := pc;
-		pc = kernrun(pc);
-		if(kst.last < Kmin)
-			c.kent[p0]--;	# it met something it leaves: not worth it here for long
-	}
-}
-
-# run the kernel from pc; the pc of the operation it left
-kernrun(pc: int): int
-{
-	# (each assigned only when it has changed: an assignment counts a
-	# reference, a comparison does not)
-	st := kst;
-	if(st == nil)
-		st = kst = ref Kst(nil, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0);
-	st.base = base;
-	if(st.ops != ops) {
-		st.ops = ops;
-		st.consts = code.consts;
-		st.ics = code.ics;
-		st.icslot = code.icslot;
-		st.icgen = code.icgen;
-	}
-	if(st.vs != vs)
-		st.vs = vs;
-	if(st.oshape != oshape) {
-		st.oshape = oshape;
-		st.oslots = oslots;
-		st.okind = okind;
-		st.onelem = onelem;
-		st.oelems = oelems;
-		st.oproto = oproto;
-	}
-	return kern->run(st, pc, Kbudget);
 }
 
 push(v: V)
@@ -843,25 +724,17 @@ loop(entry: int): V
 			if(t <= pc) {
 				if(gcwanted)
 					safepoint(t);
-				if(code.jitstate == 0)
+				if(jiton && code.jitstate == 0)
 					jithot(code);
-				pc = t;
-				if(kok != nil)
-					kenter();
-			} else
-				pc = t;
+			}
+			pc = t;
 		Ojt =>
 			cv := vs[base+ops[pc+1]];
 			if(cv.t == Tbool && cv.x || cv.t != Tbool && truthy(cv)) {
 				t := ops[pc+2];
-				if(t <= pc) {
-					if(gcwanted)
-						safepoint(t);
-					pc = t;
-					if(kok != nil)
-						kenter();
-				} else
-					pc = t;
+				if(t <= pc && gcwanted)
+					safepoint(t);
+				pc = t;
 			} else
 				pc += 3;
 		Ojf =>
@@ -918,8 +791,6 @@ loop(entry: int): V
 						setupframe(f.x, d, c, nb, this, a, n, undef);
 						pushframe(Frame(c, nb, 0, dst, 0, nil, 0));
 						resume();
-						if(kok != nil)
-							kenter();
 						continue;
 					}
 				}
@@ -1058,8 +929,6 @@ loop(entry: int): V
 			resume();
 			if(fdst >= 0)
 				vs[fdst] = v;
-			if(kok != nil)
-				kenter();
 		Othrow =>
 			throwv(vs[base+ops[pc+1]]);
 		Othrowerr =>

@@ -285,7 +285,6 @@ then `NODEVS`. What a web page's realm sees:
 /mnt/store/             this origin's storage: cookies, localStorage, IndexedDB
 /mnt/perm/              only what the user granted this origin: clipboard,
                         geolocation, camera, notifications. Absent by default.
-/tmp/                   a private, empty, size-capped tree
 ```
 
 That is all. There is no `/n/local`, `/mnt/llm`, `/mnt/wallet`, `/prog`,
@@ -330,7 +329,7 @@ cookies are scoped, not partitioned. SameSite and CSP are not applied.
 | Script reads local files or secrets | fork + restrict + `NODEVS` | structural |
 | Script uses a device it wasn't granted | `/mnt/perm` holds only grants; revoking means unmounting | structural |
 | Engine bug (parser, runtime, built-ins) | Limbo memory safety: a bug is an exception that kills the realm | structural |
-| Engine bug in the Dis code generator | template codegen, verifier before `load`, differential fuzzing | engineered: this is the trusted base |
+| Engine bug in the Dis code generator | a page's engine has no code generator: it is a separate module, loaded only for trusted scripts (`Js->jit`), and not in the page's name space | structural for pages; for trusted scripts, verifier before `load` and differential fuzzing |
 | Bug in a host object (Charon's DOM binding) | it runs inside the realm's restricted process group, so it holds only the realm's authority | contained |
 | Runaway CPU | preemption (§5.5); `/mnt/js/N/ctl limit cpu`; kill the group | structural |
 | Runaway memory | per-realm heap accounting in the engine. **emu has none per process today;** `-pheap` is global | needs work (§10) |
@@ -568,7 +567,9 @@ small separate fix should profiles of Limbo programs justify it.
 | `jsobj.b` | The object internal methods, conversions, comparisons |
 | `jsops.b`, `jscomp.b` | Register bytecode and the compiler that makes it |
 | `jsvm.b` | The interpreter |
-| `jsjit.b`, `jsjit.m`, `jsjitt.b` | The compiled tier: a hot function made into a Dis module (`Dis->writeobj`) the JIT compiles |
+| `jsopc.b` | The opcodes, shared with the compiled tier |
+| `jstier.b` | The engine's half of the compiled tier: counting, and running what it made |
+| `jsjit.b` (`jsjit.dis`), `jsjit.m`, `jsjitt.b` | The compiled tier, a module of its own, loaded only when an embedder asks (`Js->jit`): a hot function made into a Dis module (`Dis->writeobj`) the JIT compiles.  Never loaded for a page |
 | `jsrt.b` | Generators, async functions, promises and jobs, iteration, eval |
 | `jsbuiltin.b` and the rest | The built-ins: Object to Date, typed arrays, Proxy, BigInt, iterator helpers, modules, explicit resource management |
 | `tests/js/t262.b` | test262, for parsing or (`-r`) running, each test in a fresh realm |
@@ -671,8 +672,7 @@ The interpreter is 10-50x slower than QuickJS on the spike's benchmarks
 
 **The compiled tier (phase 6, begun 2026-10-10).**  A function that has
 looped a thousand times is translated to a Dis module of its own
-(`Dis->writeobj`, written to `/tmp` and loaded; a page's realm has a
-`/tmp` of its own in memory), which the JIT compiles like any Limbo
+(`Dis->writeobj`, written to `/tmp` and loaded), which the JIT compiles like any Limbo
 module.  Its `run(st, pc)` enters at any operation through a case on
 pc and runs in line: constants and moves, number arithmetic and
 comparisons (NaN tested before an ordered branch), `%` and the bitwise
@@ -684,12 +684,32 @@ so never throws, allocates, calls or changes frames, and nothing else in
 the engine knows of it.  test262 run with every function compiled at
 once (`-J 0`) passes exactly what the interpreter passes.
 
-It is off unless `/env/jsjit` exists (its value is the threshold; empty
-means 1000): until it has been proven on pages, scripts run interpreted.
-`js -J n` and `Js->jit` choose for themselves.  Known issue: with it on,
-reddit.com's scripts corrupt the heap in about one run in five (amd64,
-2026-10-12), after the compiler fix for `a[i] = f()` (#856) that cured
-the interpreter's; to be found before it is turned on.
+**It is for trusted scripts only, and is not in the engine a page gets
+(December 2026).**  Making Dis code from a script puts the code
+generator in the trusted base: a mistake in it is not an exception in a
+Limbo program but an instruction the VM runs, and the verifier is the
+engine checking itself.  That is a fair trade for a script the user
+runs as they would run a Limbo program (`js -J n`, an application's
+own scripts through `Js->jit`), and not for a page's.  It also gave
+pages nothing: their time is in starting, not in hot arithmetic.  So:
+
+- The generator and verifier are a module of their own, `Jsjit`
+  (`jsjit.dis`).  `js.dis` has none of that code and does not load
+  `Dis`; it has `jstier.b`, which counts, gives the tier a function's
+  operations and constants (`Jitfn`: nothing else of the engine is the
+  tier's to read), and runs what comes back.
+- It is loaded only after the embedder calls `Js->jit(n)` with n >= 0.
+  Nothing in the environment turns it on (`/env/jsjit` is gone), and no
+  script can.
+- An engine with a DOM (`jsdom.b`) calls `jitnever()` first: `Js->jit`
+  then does nothing.  The page's name space has no `/dis` to load the
+  tier from, and no longer has the in-memory `/tmp` that was there only
+  for the modules it wrote.
+- `tests/host/js_notier_test.sh` holds each of those.
+
+Known issue, from when it could be turned on for pages: reddit.com's
+scripts corrupted the heap in about one run in five (amd64,
+2026-10-12).  Not found; it is one more reason pages do not have it.
 
 | Loop (Apple M-series, arm64 JIT) | interpreted | compiled |
 |---|---|---|
@@ -947,19 +967,19 @@ The ways past that, in the order they would be tried:
    something a template JIT can do, but in-line `movmp` and cheaper
    index sequences are; they help all Limbo.  Three JITs to change and
    to fuzz (`tools/disfuzz`).
-3. **The engine's inner loop as a built-in module in C: tried; it
-   answers loops, not pages.**  `$Jskern` (`libinterp/jskern.c`,
-   `appl/lib/js/jskern.m`, 500 lines) runs the operations that touch
-   only values, registers, environments' slots and inline caches that
-   hit (moves, constants, number arithmetic and comparisons, branches,
-   property and element reads and writes) on the engine's own arrays,
-   every index checked, and returns the pc of the first operation it
-   has no case for; the Limbo loop runs that one as before.  It is
-   entered at a jump back, in a function just called and in its caller
-   on return, where `Code.kent` says at least four of its operations
-   follow, and a pc whose runs keep ending short is given up.  It is
-   fixed code and allocates nothing.  It is **off unless `/env/jskern`
-   exists**, and wired into the Linux emulator only.
+3. **The engine's inner loop as a built-in module in C: tried, and
+   taken out.**  `$Jskern` (500 lines of C in `libinterp`, commit
+   `c7cc8cca`) ran the operations that touch only values, registers,
+   environments' slots and inline caches that hit (moves, constants,
+   number arithmetic and comparisons, branches, property and element
+   reads and writes) on the engine's own arrays, every index checked,
+   and returned the pc of the first operation it had no case for.  It
+   was an experiment on one branch: off unless `/env/jskern` existed,
+   in the Linux emulator only, never in a release, and used only for
+   the table below.  It is gone from the tree because it answers loops
+   and not pages, and because it was C in the emulator reading bytecode
+   made from a page's script: its safety was its own checks, not the
+   Dis VM's.  What it measured stays.
 
    | ms (best of 2 to 4, same host and hour) | off | on | QuickJS |
    |---|---|---|---|
@@ -972,7 +992,7 @@ The ways past that, in the order they would be tried:
    | spike: string | 569 | 586 | 104 |
    | page-shaped script, total | 8606 | 8626 | 985 |
 
-   A loop that stays in the kernel runs at QuickJS's speed (5 to 6
+   A loop that stays in the kernel ran at QuickJS's speed (5 to 6
    times faster than interpreted in Limbo).  The page-shaped script
    does not move, and the reason corrects what is said above about the
    loop: that script executes only about 45 million operations in 8.5
@@ -984,14 +1004,15 @@ The ways past that, in the order they would be tried:
    operations (`callv`, `setupframe`, `getownprop`, `slotof`,
    `ownkeys`, `addprop`, `argsobject`, the built-ins, the heap), not in
    dispatch, and it is spread flat across it.  Moving calls and returns
-   into the kernel (the second stage that was planned) would take the
+   into the kernel (the second stage that was planned) would have taken the
    `call` and `closure` rows down and perhaps a tenth off a page; the
    rest is the 30,000 lines of runtime, and moving that to C is
    writing QuickJS.  Checked with the kernel on: `js_engine_test`, and
    1,500 of `jsfuzz -p`'s programs giving the same output off and on.
 4. **The compiled tier** (§5) is what goes past an interpreter, and it
-   is code generated at run time from a page's script, which is why it
-   is off.
+   is code generated at run time from a script, which is why a page
+   cannot have it: it is a module the engine loads for trusted scripts
+   only (above, "It is for trusted scripts only").
 
 ### Where a page's time was: the heap, by way of the runtime
 

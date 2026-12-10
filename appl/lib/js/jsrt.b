@@ -1532,53 +1532,6 @@ evalvarinit(g: ref Gdecl, c: ref Code)
 }
 
 
-# ---- instruction lengths (for scans of code) ----
-
-oplen(op: int): int
-{
-	case op {
-	Opopenv or Ocopyenv or Ogenstart or Odebugger or Onop or Oinitfields =>
-		return 1;
-	Oundef or Onull or Otrue or Ofalse or Oempty or Ochkthis or Opushenv or Oglobalinit or
-	Ojmp or Oret or Othrow or Onewobj or Onewarr or Oarrhole or Oiterclose or Oreqobj or
-	Opushwith or Oimportmeta or Oiterdone or Olineno or Ohome or Ofinish or Oasynciter or Ochkobj =>
-		return 2;
-	Oint or Oconst or Omove or Ochktdz or Otypeofglobal or Osetglobal or Oinitglobal or
-	Odelglobal or Ogetname or Otypeofname or Osetname or Oinitname or Odelname or
-	Ojt or Ojf or Ojnullish or Ojnnullish or Ojundef or Ojnundef or Othrowerr or Oclosure or
-	Oarrpush or Oarrspread or Osetproto or Osethome or Otemplate or Oregexp or Oforin or
-	Oargs or Orest or Otokey or Otostr or Oyield or Oawait or Ospreadobj or Onewprivate or
-	Oneg or Opos or Otonumeric or Onot or Obnot or Otypeof or Oinc or Odec or
-	Oitercall or Oitreturn or Ojempty =>
-		return 3;
-	Ogetenv or Osetenv or Ogetglobal or Ocallname or Ogetelem or Osetelem or Odelprop or
-	Odelelem or Oin or Odefdata or Odefdataa or Ocopyprops or Osetfnname or Ogetiter or
-	Oiternext or Oforinnext or Oconcat or Oyieldraw or Ogetpriv or Osetpriv or Odefpriv or
-	Ohaspriv or Oimport or Onewspread or
-	Oadd or Osub or Omul or Odiv or Omod or Oexp or Oshl or Oshr or Oushr or Oband or Obor or Obxor or
-	Oeq or One or Oseq or Osne or Olt or Ole or Ogt or Oge or Oinstof =>
-		return 4;
-	Ogetenvc or Osetenvc or Ogetprop or Osetprop or Ocallspread or Onew or Odefacc or
-	Oclass or Odefmethod or Oprivmethod or Ogetsuper or Osetsuper or Osupercallspread or Oiterres =>
-		return 5;
-	Ocall or Oeval or Osupercall or Oystep =>
-		return 6;
-	Onewdisp or Othisdyn or Ogenret =>
-		return 2;
-	Onewlit =>
-		return 3;
-	Oslot =>
-		return 4;
-	Omodinit =>
-		return 1;
-	Odiscall or Oaccum =>
-		return 3;
-	Oaddres or Odisnext =>
-		return 4;
-	}
-	return 1;
-}
-
 # ---- stubs for what comes later: proxies, typed arrays, BigInt, modules, regexps ----
 
 Reprog: adt {

@@ -12,7 +12,7 @@
 # held where the collector looks (the value stack, or an object).
 #
 
-Tundef, Tnull, Tbool, Tnum, Tstr, Tsym, Tobj, Tbig, Tempty, Tacc, Timport: con iota;
+# (the tags, Tundef..., are in jsjit.m with V)
 
 # V, a value, is in jsjit.m, shared with compiled code
 
@@ -380,9 +380,7 @@ keyindex(k: int): real
 # ---- objects ----
 
 # kinds
-Kord, Karray, Kfunc, Knative, Kbound, Kerror, Kprim, Kdate, Kregexp,
-Kmap, Kset, Kweakmap, Kweakset, Kpromise, Kproxy, Kargs, Kenv, Kgen,
-Kiter, Kforin, Kabuf, Ktyped, Kdview, Kweakref, Kfinreg, Kmodns: con iota;
+# (Kord..., in jsjit.m: compiled code tests an object's kind)
 Kfree: con -1;
 
 # object flags

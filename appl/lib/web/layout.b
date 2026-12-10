@@ -11335,7 +11335,11 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 				ln.content = 1;
 				continue;
 			}
-			if(it.hang != 2 && ln.content && ln.x + segwidth(il) > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it)) {
+			# (whether it may break here is asked first: segwidth measures
+			# the run to the next opportunity, and asked at each word of a
+			# run with none, all the rest of a nowrap line, it was the
+			# square of the run's words)
+			if(it.hang != 2 && ln.content && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it) && ln.x + segwidth(il) > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il)) {
 				hyphenate(ln);
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
@@ -12691,9 +12695,7 @@ reorderline(frags: array of ref Frag, para: int)
 	v := array[n] of ref Vis;
 	for(k := n - 1; vl != nil; vl = tl vl)
 		v[k--] = hd vl;
-	for(i = 1; i < n; i++)
-		for(j := i; j > 0 && visbefore(v[j], v[j-1]); j--)
-			(v[j], v[j-1]) = (v[j-1], v[j]);
+	vissort(v, array[n] of ref Vis);
 	lev := array[n] of int;
 	for(i = 0; i < n; i++)
 		lev[i] = v[i].level;
@@ -12705,10 +12707,11 @@ reorderline(frags: array of ref Frag, para: int)
 	# edges between, unrounded: each is placed where its run's glyphs
 	# would be, rounded once (Frag.fx), as one run of them drawn whole
 	room := array[n] of real;
+	edges := lineedges(frags);
 	for(k = 0; k < n; k++) {
 		room[k] = fragrw(v[k]);
 		if(k + 1 < n)
-			room[k] = v[k+1].logr - v[k].logr - real edgesin(frags, v[k].logx + v[k].w, v[k+1].logx);
+			room[k] = v[k+1].logr - v[k].logr - real edgesin(edges, v[k].logx + v[k].w, v[k+1].logx);
 	}
 	x := real x0;
 	if(v[0].logx == x0)
@@ -12724,13 +12727,19 @@ reorderline(frags: array of ref Frag, para: int)
 	# at the line-right end if not; the end edge at the other.  Inner
 	# boxes first (the fragments come in closing order), so that an
 	# outer box covers their edges too.
+	# What is inside a box is found without a walk of the whole line
+	# for each box (the square of a line's boxes): the content, v[0:n0],
+	# is in logical order, so a box's is a run of it; the edges are
+	# added in closing order, so those of the boxes inside it are the
+	# last added.
+	n0 := n;
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
 		if(f.kind != Fspan)
 			continue;
 		lo := 1 << 30;
 		hi := -(1 << 30);
-		for(k = 0; k < n; k++) {
+		for(k = vislogat(v[0:n0], f.x); k < n0 && v[k].logx <= f.x + f.w; k++) {
 			e := v[k];
 			if(oldin(e, f)) {
 				if(e.x < lo)
@@ -12738,6 +12747,13 @@ reorderline(frags: array of ref Frag, para: int)
 				if(e.x + e.w > hi)
 					hi = e.x + e.w;
 			}
+		}
+		for(k = n - 1; k >= n0 && oldin(v[k], f); k--) {
+			e := v[k];
+			if(e.x < lo)
+				lo = e.x;
+			if(e.x + e.w > hi)
+				hi = e.x + e.w;
 		}
 		if(hi < lo)
 			continue;
@@ -12789,6 +12805,21 @@ fragw(f: ref Frag): real
 	return real f.w;
 }
 
+# the first of v (in logical order) whose logical place is x or past it
+vislogat(v: array of ref Vis, x: int): int
+{
+	lo := 0;
+	hi := len v;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(v[m].logx < x)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	return lo;
+}
+
 isolating(ub: int): int
 {
 	return ub == Style->UBisolate || ub == Style->UBisolateoverride || ub == Style->UBplaintext;
@@ -12811,21 +12842,109 @@ visrank(e: ref Vis): int
 	return 2;
 }
 
-# the inline box edges whose logical place lies within [a, b]
-edgesin(frags: array of ref Frag, a, b: int): int
+# A stable merge sort into logical order (visbefore).  It was an
+# insertion sort, the square of a line's fragments when they are not
+# in order already.
+vissort(v, t: array of ref Vis)
 {
-	w := 0;
+	n := len v;
+	if(n < 2)
+		return;
+	m := n / 2;
+	vissort(v[0:m], t[0:m]);
+	vissort(v[m:], t[m:]);
+	if(!visbefore(v[m], v[m-1]))
+		return;
+	t[0:] = v;
+	i := 0;
+	j := m;
+	for(k := 0; k < n; k++)
+		if(j >= n || i < m && !visbefore(t[j], t[i]))
+			v[k] = t[i++];
+		else
+			v[k] = t[j++];
+}
+
+# The inline box edges of a line, each as the doubled middle of the
+# edge (its logical place) and its width, in order of place, with the
+# widths summed up to each: edgesin asks of it for each pair of runs,
+# which, a walk of the line's fragments each, was the square of them
+# (a line of the whole of a page in an iframe 2^31 px wide never ended).
+Edges: adt {
+	at:	array of int;	# 2 * the place of each edge's middle, ascending
+	sum:	array of int;	# sum[i]: the widths of the edges before i
+};
+
+lineedges(frags: array of ref Frag): ref Edges
+{
+	l: list of (int, int);
+	n := 0;
 	for(i := 0; i < len frags; i++) {
 		f := frags[i];
 		if(f.kind != Fspan)
 			continue;
 		k := f.box;
-		if(leftedge(f) && (e := k.ml + k.bl + k.pl) > 0 && 2*f.x + e >= 2*a && 2*f.x + e <= 2*b)
-			w += e;
-		if(rightedge(f) && (e = k.mr + k.br + k.pr) > 0 && 2*(f.x + f.w) - e >= 2*a && 2*(f.x + f.w) - e <= 2*b)
-			w += e;
+		if(leftedge(f) && (e := k.ml + k.bl + k.pl) > 0) {
+			l = (2*f.x + e, e) :: l;
+			n++;
+		}
+		if(rightedge(f) && (e = k.mr + k.br + k.pr) > 0) {
+			l = (2*(f.x + f.w) - e, e) :: l;
+			n++;
+		}
 	}
-	return w;
+	a := array[n] of (int, int);
+	for(i = 0; l != nil; l = tl l)
+		a[i++] = hd l;
+	pairsort(a, array[n] of (int, int));
+	ed := ref Edges(array[n] of int, array[n+1] of int);
+	ed.sum[0] = 0;
+	for(i = 0; i < n; i++) {
+		(ed.at[i], nil) = a[i];
+		ed.sum[i+1] = ed.sum[i] + a[i].t1;
+	}
+	return ed;
+}
+
+pairsort(a, t: array of (int, int))
+{
+	n := len a;
+	if(n < 2)
+		return;
+	m := n / 2;
+	pairsort(a[0:m], t[0:m]);
+	pairsort(a[m:], t[m:]);
+	t[0:] = a;
+	i := 0;
+	j := m;
+	for(k := 0; k < n; k++)
+		if(j >= n || i < m && t[i].t0 <= t[j].t0)
+			a[k] = t[i++];
+		else
+			a[k] = t[j++];
+}
+
+# the first edge of ed at or past p (a doubled place)
+edgeat(ed: ref Edges, p: int): int
+{
+	lo := 0;
+	hi := len ed.at;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(ed.at[m] < p)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	return lo;
+}
+
+# the widths of the inline box edges whose logical place lies within [a, b]
+edgesin(ed: ref Edges, a, b: int): int
+{
+	if(b < a)
+		return 0;
+	return ed.sum[edgeat(ed, 2*b + 1)] - ed.sum[edgeat(ed, 2*a)];
 }
 
 # Which physical edges an inline box's fragment carries: the box's

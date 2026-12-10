@@ -729,7 +729,7 @@ class Result:
 def runlist(listfile, mode, asan, noscripts, limit, total):
 	"""run emu on a list; yield (event, id, result) as pages finish"""
 	emu = emupath(asan)
-	args = [emu, '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit)]
+	args = [emu, '-D', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit)]
 	if noscripts:
 		args.append('-n')
 	args.append('/' + os.path.relpath(listfile, ROOT))

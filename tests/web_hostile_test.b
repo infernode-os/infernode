@@ -326,6 +326,24 @@ testLongWordBreak(t: ref T)
 	t.assert(ms < 3000, sys->sprint("a long word took %d ms", ms));
 }
 
+# One line of 4000 inline boxes, right to left: bidi's
+# reordering asked, for each pair of runs, which box edges lie between
+# them by walking every fragment of the line, the square of them (a
+# fuzzed page's whole text on one line in an iframe 2^31 px wide never
+# finished)
+testBidiLongLine(t: ref T)
+{
+	s := "<div dir=rtl style='white-space: nowrap'>";
+	for(i := 0; i < 4000; i++)
+		s += "<span>a</span>";
+	writefile(t, "bidi.html", s + "</div>");
+	t0 := sys->millisec();
+	renderclean(t, "bidi.html", 800, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("bidi.html %d ms", ms));
+	t.assert(ms < 5000, sys->sprint("a line of 4000 boxes took %d ms", ms));
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -423,6 +441,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("WarpNested", testWarpNested);
 	run("SvgArcNaN", testSvgArcNaN);
 	run("LongWordBreak", testLongWordBreak);
+	run("BidiLongLine", testBidiLongLine);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

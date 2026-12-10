@@ -291,6 +291,14 @@ excof(pid: int): string
 stack(pid: int)
 {
 	s := readfile(sys->sprint("/prog/%d/stack", pid));
+	if(s == nil) {
+		# a ready Prog's stack is refused (it is computing, not where it
+		# stopped): taken under the debugger, one instruction stepped,
+		# where it is.  (emu runs with -D for this.)
+		dfd := sys->open(sys->sprint("/prog/%d/dbgctl", pid), Sys->ORDWR);
+		if(dfd != nil && sys->fprint(dfd, "step1") > 0)
+			s = readfile(sys->sprint("/prog/%d/stack", pid));
+	}
 	(nil, ls) := sys->tokenize(s, "\n");
 	for(; ls != nil; ls = tl ls)
 		sys->fprint(stderr, "stack %s\n", hd ls);

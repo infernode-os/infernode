@@ -1710,6 +1710,10 @@ pagescan := array[] of { 640*8/5, 24*8/5, 1 };
 # the chip's own ("BCM43455 37.4MHz Raspberry Pi 3+-0190")
 ctlname: string;
 ctlclass := -1;
+# and the address ctl's bdaddr gave (btboardaddr's, the board's own):
+# the patch a reset loads puts back the chip's default, which every
+# board with this radio shares
+ctlbdaddr: string;
 pagetypes := array[] of {"standard", "interlaced"};
 
 pagescanargs(args: list of string): array of int
@@ -1758,6 +1762,7 @@ ctlwork(tm: ref Tmsg.Write, verb: string, args: list of string)
 		# address the controller then reports is what we record
 		(nil, r.err) = must("write bd_addr", Bthci->BcmWriteBdaddr, bthci->parsebdaddr(hd args));
 		if(r.err == nil){
+			ctlbdaddr = hd args;
 			ret: array of byte;
 			(ret, r.err) = must("read bd_addr", Bthci->ReadBdaddr, nil);
 			if(r.err == nil)
@@ -1877,6 +1882,8 @@ bringup(r: ref Ctlres): string
 			return err;
 		r.version = Version.parse(ret);
 	}
+	if(ctlbdaddr != nil)
+		must("write bd_addr", Bthci->BcmWriteBdaddr, bthci->parsebdaddr(ctlbdaddr));
 	(ret, err) = must("read bd_addr", Bthci->ReadBdaddr, nil);
 	if(err != nil)
 		return err;

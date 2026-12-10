@@ -206,6 +206,7 @@ Style: module
 		lsabs:	real;	# letter-spacing's length, and its part per px of font size
 		lspct:	real;	# (a percentage inherits as one)
 		wordspacing:	real;
+		wsabs, wspct:	real;	# word-spacing's length and its part per px of font size, as letter-spacing's
 		whitespace:	int;
 		breakall:	int;	# word-break: break-all
 		keepall:	int;	# word-break: keep-all 1, manual 2
@@ -375,6 +376,7 @@ Style: module
 		hasanchors:	list of array of ref Css->Simple;	# what an element must match for a :has() of a rule's to be on it (its compound, less the :has)
 		hasup:	int;	# a rule's subject is a :has() alone that looks down: any ancestor of a change may be its element
 		sibs:	int;	# how rules depend on siblings: Sibafter, Sibnext, Sibbefore bits (restyle)
+		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
 	};
 	Entry: adt {
 		sel:	ref Css->Sel;

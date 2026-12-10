@@ -116,6 +116,20 @@ of simple-selector tests and matched right to left; rules are bucketed by
 their rightmost id, class and tag so most elements test a handful of
 rules, not all of them.
 
+Animations are sampled, not run: a page is drawn at one moment, and an
+element's animations (CSS Animations, and a script's `Element.animate`,
+which `dom.js` hands to style as CSS in two of the browser's own
+attributes) give their values there, as declarations above every
+normal one and below the important ones. The moment is long after the
+document began unless `/env/animtime` names another, in seconds: the
+page settled, every finite animation over. WPT's batch (`charonbatch`)
+writes `0.1`, the few frames after load at which a reftest's screenshot
+is taken. A paused animation is held at its start.
+
+A canvas's 2D context records what it fills (rectangles and paths, in
+colours and gradients, under a transform) as an SVG document, which
+layout draws as the canvas's image.
+
 ### Boxes
 
 ```limbo

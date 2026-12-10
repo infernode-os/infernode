@@ -43,6 +43,11 @@ init(): string
 	sys = load Sys Sys->PATH;
 	(sck, nil) := sys->stat("/env/stylecheck");
 	stylecheck = sck >= 0;
+	if((af := sys->open("/env/animtime", Sys->OREAD)) != nil) {
+		buf := array[32] of byte;
+		if((n := sys->read(af, buf, len buf)) > 0)
+			animnow = real string buf[0:n];
+	}
 	bufio = load Bufio Bufio->PATH;
 	math = load Math Math->PATH;
 	dom = load Dom Dom->PATH;
@@ -277,7 +282,7 @@ Ix: adt {
 buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0), 0, nil, 0, env);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil), 0, nil, 0, env);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -448,7 +453,897 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 					l = layer + "." + l;
 			}
 			indexrules(ix, sh.rules, origin, l, u, depth+1);
+		Other =>
+			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
+				if((kf := keyframes(r.prelude, r.block)).t0 != nil)
+					ix.idx.keyframes = kf :: ix.idx.keyframes;
 		}
+}
+
+# ---- animations (CSS Animations 1, Web Animations 1 §4) ----
+#
+# Charon draws a document at one moment, so an animation is sampled
+# there: the document's time is animnow, in seconds since it began.
+# By default that is long after, every finite animation ended (as the
+# page settles: an entrance animation shown done); /env/animtime names
+# another (WPT's batch gives 0.1, the few frames after load a
+# reftest's screenshot is taken at).  A paused animation is held at its
+# start, and shows the frame its delay names.
+
+animnow := 1.0e12;
+
+Anim: adt {
+	name:	string;
+	dur:	real;
+	delay:	real;
+	tf:	array of ref Tok;	# its keyframes' timing function, nil for ease
+	count:	real;	# iterations, -1.0 for infinite
+	dir:	int;	# 0 normal, 1 reverse, 2 alternate, 3 alternate-reverse
+	fill:	int;	# 1 backwards, 2 forwards
+	paused:	int;	# held at its start
+	script:	int;	# a script's (its keyframes the element's own)
+};
+
+# @keyframes name { selector { declarations } ... }
+keyframes(prelude, blk: array of ref Tok): (string, list of (real, array of ref Decl))
+{
+	p := trim(prelude);
+	if(len p != 1 || p[0].kind != Kident && p[0].kind != Kstring || blk == nil)
+		return (nil, nil);
+	nm := p[0].s;
+	if(p[0].kind == Kident) {
+		case lower(nm) {
+		"none" or "initial" or "inherit" or "unset" or "default" or "revert" or "revert-layer" =>
+			return (nil, nil);
+		}
+	}
+	frames: list of (real, array of ref Decl);
+	st := 0;
+	for(i := 0; i < len blk; i++) {
+		if(blk[i].kind != Kblock || blk[i].s != "{")
+			continue;
+		sel := trim(blk[st:i]);
+		st = i+1;
+		decls := css->parsedecls(css->tostring(blk[i].kids));
+		# !important in a keyframe is ignored (CSS Animations 1 §3)
+		n := 0;
+		for(k := 0; k < len decls; k++)
+			if(!decls[k].important)
+				n++;
+		kd := array[n] of ref Decl;
+		n = 0;
+		for(k = 0; k < len decls; k++)
+			if(!decls[k].important)
+				kd[n++] = decls[k];
+		offs: list of real;
+		ok := 1;
+		for(cl := commas(sel); cl != nil; cl = tl cl) {
+			c := trim(hd cl);
+			if(len c != 1) {
+				ok = 0;
+				break;
+			}
+			case c[0].kind {
+			Kident =>
+				case lower(c[0].s) {
+				"from" =>	offs = 0.0 :: offs;
+				"to" =>	offs = 1.0 :: offs;
+				* =>	ok = 0;
+				}
+			Kpercent =>
+				if(c[0].n < 0.0 || c[0].n > 100.0)
+					ok = 0;
+				else
+					offs = c[0].n / 100.0 :: offs;
+			* =>
+				ok = 0;
+			}
+		}
+		if(!ok)
+			continue;	# an invalid keyframe selector drops the keyframe
+		for(; offs != nil; offs = tl offs)
+			frames = (hd offs, kd) :: frames;
+	}
+	# in source order
+	r: list of (real, array of ref Decl);
+	for(; frames != nil; frames = tl frames)
+		r = hd frames :: r;
+	if(r == nil)
+		return (nil, nil);
+	return (nm, r);
+}
+
+# The declarations an element's animations give it now, each a Md
+# above the normal declarations.
+animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf: string): list of ref Md
+{
+	anims := animations(mds, st);
+	# a script's animations (Element.animate, dom.js), after the
+	# style sheets' (Web Animations 1 �5.4.2): the browser's own
+	# attributes, an animation list and its @keyframes
+	xk: list of (string, list of (real, array of ref Decl));
+	if(xanim != nil) {
+		(n0, d0, t0, e0, c0, r0, f0, p0) := animshort(css->tokenize(xanim));
+		x := mkanims(n0, d0, t0, e0, c0, r0, f0, p0);
+		for(; x != nil; x = tl x)
+			anims = appanim(anims, hd x);
+		sh := css->parse(xkf);
+		for(i := 0; sh != nil && i < len sh.rules; i++)
+			pick r := sh.rules[i] {
+			Other =>
+				if(r.name == "keyframes" && (kf := keyframes(r.prelude, r.block)).t0 != nil)
+					xk = kf :: xk;
+			}
+	}
+	if(anims == nil)
+		return nil;
+	out: list of ref Md;
+	order := 0;
+	for(; anims != nil; anims = tl anims) {
+		a := hd anims;
+		frames: list of (real, array of ref Decl);
+		for(kl := xk; kl != nil && a.script; kl = tl kl)
+			if((hd kl).t0 == a.name) {
+				frames = (hd kl).t1;
+				break;
+			}
+		for(kl = idx.keyframes; kl != nil && frames == nil && !a.script; kl = tl kl)
+			if((hd kl).t0 == a.name) {
+				frames = (hd kl).t1;
+				break;
+			}
+		if(frames == nil)
+			continue;
+		now := animnow;
+		if(a.paused)
+			now = 0.0;	# paused from the start: its current time stays 0
+		(on, p, before) := animsample(a, now);
+		if(!on)
+			continue;
+		# each property the keyframes name, as longhands, in order
+		props: list of string;
+		for(fl := frames; fl != nil; fl = tl fl) {
+			kd := (hd fl).t1;
+			for(k := 0; k < len kd; k++) {
+				if(kd[k].name == "animation-timing-function" || kd[k].name == "animation-composition" || prefix(kd[k].name, "animation"))
+					continue;
+				for(ll := longhands(kd[k].name, kfval(kd[k].val, st)); ll != nil; ll = tl ll)
+					if(!strmember((hd ll).t0, props))
+						props = (hd ll).t0 :: props;
+			}
+		}
+		for(; props != nil; props = tl props) {
+			pn := hd props;
+			v := animvalue(a, frames, pn, p, before, mds, st);
+			if(v != nil)
+				out = ref Md(399, 0, order++, ref Decl(pn, v, 0)) :: out;
+		}
+	}
+	return out;
+}
+
+appanim(l: list of ref Anim, a: ref Anim): list of ref Anim
+{
+	a.script = 1;	# a script's keyframes, not a style sheet's
+	if(l == nil)
+		return a :: nil;
+	return hd l :: appanim(tl l, a);
+}
+
+kfval(v: array of ref Tok, st: ref St): array of ref Tok
+{
+	if(hasvar(v)) {
+		(ok, sv) := subvars(v, nil, st.vars, nil);
+		if(!ok)
+			return nil;
+		v = trim(sv);
+	}
+	return v;
+}
+
+# the value of longhand pn in keyframe declarations kd, or nil
+kfprop(kd: array of ref Decl, pn: string, st: ref St): array of ref Tok
+{
+	r: array of ref Tok;
+	for(k := 0; k < len kd; k++) {
+		if(prefix(kd[k].name, "animation"))
+			continue;
+		for(ll := longhands(kd[k].name, kfval(kd[k].val, st)); ll != nil; ll = tl ll)
+			if((hd ll).t0 == pn && (hd ll).t1 != nil)
+				r = (hd ll).t1;
+	}
+	return r;
+}
+
+# a keyframe's own timing function
+kftf(kd: array of ref Decl): array of ref Tok
+{
+	r: array of ref Tok;
+	for(k := 0; k < len kd; k++)
+		if(kd[k].name == "animation-timing-function")
+			r = trim(kd[k].val);
+	return r;
+}
+
+# The value of property pn at progress p through the keyframes.
+animvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p: real, before: int, mds: array of ref Md, st: ref St): array of ref Tok
+{
+	n := 0;
+	for(fl := frames; fl != nil; fl = tl fl)
+		if(kfprop((hd fl).t1, pn, st) != nil)
+			n++;
+	if(n == 0)
+		return nil;
+	offs := array[n+2] of real;
+	vals := array[n+2] of array of ref Tok;
+	tfs := array[n+2] of array of ref Tok;
+	n = 0;
+	# by offset, in source order among equal ones (the later wins)
+	for(fl = frames; fl != nil; fl = tl fl) {
+		(o, kd) := hd fl;
+		v := kfprop(kd, pn, st);
+		if(v == nil)
+			continue;
+		case iswide(v) {
+		"revert" or "revert-layer" =>
+			v = underlying(mds, pn, st);	# the cascade below the animations (revert-layer-010)
+		}
+		j := n;
+		while(j > 0 && offs[j-1] > o) {
+			(offs[j], vals[j], tfs[j]) = (offs[j-1], vals[j-1], tfs[j-1]);
+			j--;
+		}
+		if(j > 0 && offs[j-1] == o) {	# the same offset: the later's value
+			vals[j-1] = v;
+			if((t := kftf(kd)) != nil)
+				tfs[j-1] = t;
+			for(m := j; m < n; m++)
+				(offs[m], vals[m], tfs[m]) = (offs[m+1], vals[m+1], tfs[m+1]);
+			continue;
+		}
+		(offs[j], vals[j], tfs[j]) = (o, v, kftf(kd));
+		n++;
+	}
+	# a missing 0% or 100% is the value underneath (CSS Animations 1 §3)
+	if(offs[0] != 0.0) {
+		for(j := n; j > 0; j--)
+			(offs[j], vals[j], tfs[j]) = (offs[j-1], vals[j-1], tfs[j-1]);
+		(offs[0], vals[0], tfs[0]) = (0.0, underlying(mds, pn, st), nil);
+		n++;
+	}
+	if(offs[n-1] != 1.0) {
+		(offs[n], vals[n], tfs[n]) = (1.0, underlying(mds, pn, st), nil);
+		n++;
+	}
+	if(n == 1)
+		return vals[0];
+	# the interval p is in: past either end, the first or last
+	i := 0;
+	while(i < n-2 && p >= offs[i+1])
+		i++;
+	if(p >= 1.0) {
+		i = n-2;
+		while(i > 0 && offs[i] == 1.0)
+			i--;
+	}
+	o0 := offs[i];
+	o1 := offs[i+1];
+	q := 0.0;
+	if(o1 > o0)
+		q = (p - o0) / (o1 - o0);
+	else if(p >= o1)
+		q = 1.0;
+	tf := tfs[i];
+	if(tf == nil)
+		tf = a.tf;
+	q = easing(tf, q, before);
+	if(vals[i] == nil || vals[i+1] == nil)
+		return nil;
+	return interpolate(vals[i], vals[i+1], q);
+}
+
+# what the cascade gives longhand pn without animations, or its
+# initial value
+underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
+{
+	r: array of ref Tok;
+	for(i := 0; i < len mds; i++) {
+		d := mds[i].decl;
+		if(prefix(d.name, "--"))
+			continue;
+		for(ll := longhands(d.name, kfval(d.val, st)); ll != nil; ll = tl ll)
+			if((hd ll).t0 == pn && (hd ll).t1 != nil)
+				r = (hd ll).t1;
+	}
+	if(r == nil) {
+		case pn {
+		"background-color" or "border-top-color" or "border-right-color" or "border-bottom-color" or
+		"border-left-color" or "outline-color" or "text-decoration-color" or "column-rule-color" =>
+			if(pn == "background-color")
+				r = css->tokenize("transparent");
+			else
+				r = css->tokenize("currentcolor");
+		* =>
+			r = css->tokenize("initial");
+		}
+	}
+	return r;
+}
+
+# The element's animations, from the longhands as the cascade has them
+# (its shorthand and longhands in cascade order).
+animations(mds: array of ref Md, st: ref St): list of ref Anim
+{
+	names, durs, tfs, delays, counts, dirs, fills, plays: list of array of ref Tok;
+	seen := 0;
+	for(i := 0; i < len mds; i++) {
+		d := mds[i].decl;
+		if(!prefix(d.name, "animation") && !prefix(d.name, "-webkit-animation"))
+			continue;
+		nm := d.name;
+		if(prefix(nm, "-webkit-"))
+			nm = nm[8:];
+		v := kfval(d.val, st);
+		if(v == nil)
+			continue;
+		case nm {
+		"animation" =>
+			(names, durs, tfs, delays, counts, dirs, fills, plays) = animshort(v);
+			seen = 1;
+		"animation-name" =>	names = commas(v); seen = 1;
+		"animation-duration" =>	durs = commas(v);
+		"animation-timing-function" =>	tfs = commas(v);
+		"animation-delay" =>	delays = commas(v);
+		"animation-iteration-count" =>	counts = commas(v);
+		"animation-direction" =>	dirs = commas(v);
+		"animation-fill-mode" =>	fills = commas(v);
+		"animation-play-state" =>	plays = commas(v);
+		}
+	}
+	if(!seen || names == nil)
+		return nil;
+	return mkanims(names, durs, tfs, delays, counts, dirs, fills, plays);
+}
+
+mkanims(names, durs, tfs, delays, counts, dirs, fills, plays: list of array of ref Tok): list of ref Anim
+{
+	r: list of ref Anim;
+	j := 0;
+	for(nl := names; nl != nil; nl = tl nl) {
+		nv := trim(hd nl);
+		if(len nv != 1 || nv[0].kind != Kident && nv[0].kind != Kstring || nv[0].kind == Kident && lower(nv[0].s) == "none") {
+			j++;
+			continue;
+		}
+		a := ref Anim(nv[0].s, 0.0, 0.0, nil, 1.0, 0, 0, 0, 0);
+		if((t := trim(nth1(durs, j))) != nil)
+			a.dur = seconds(t);
+		if((t = trim(nth1(delays, j))) != nil)
+			a.delay = seconds(t);
+		if((t = trim(nth1(tfs, j))) != nil)
+			a.tf = t;
+		if((t = trim(nth1(counts, j))) != nil && len t == 1) {
+			if(t[0].kind == Knumber && t[0].n >= 0.0)
+				a.count = t[0].n;
+			else if(t[0].kind == Kident && lower(t[0].s) == "infinite")
+				a.count = -1.0;
+		}
+		if((t = trim(nth1(dirs, j))) != nil && len t == 1 && t[0].kind == Kident)
+			a.dir = animdir(lower(t[0].s));
+		if((t = trim(nth1(fills, j))) != nil && len t == 1 && t[0].kind == Kident)
+			a.fill = animfill(lower(t[0].s));
+		if((t = trim(nth1(plays, j))) != nil && len t == 1 && t[0].kind == Kident)
+			a.paused = lower(t[0].s) == "paused";
+		if(a.dur < 0.0)
+			a.dur = 0.0;
+		r = a :: r;
+		j++;
+	}
+	o: list of ref Anim;	# in order: the later overrides
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
+}
+
+# the jth of a comma list, repeated as it is short (CSS Animations 1 §4.2)
+nth1(l: list of array of ref Tok, j: int): array of ref Tok
+{
+	n := len l;
+	if(n == 0)
+		return nil;
+	j %= n;
+	for(; j > 0; j--)
+		l = tl l;
+	return hd l;
+}
+
+seconds(t: array of ref Tok): real
+{
+	if(len t != 1)
+		return 0.0;
+	if(t[0].kind == Kdimension) {
+		case lower(t[0].s) {
+		"s" =>	return t[0].n;
+		"ms" =>	return t[0].n / 1000.0;
+		}
+	}
+	if(t[0].kind == Kfunction && t[0].s == "calc") {
+		(ok, v) := calctime(t[0].kids);
+		if(ok)
+			return v;
+	}
+	return 0.0;
+}
+
+calctime(v: array of ref Tok): (int, real)
+{
+	v = nows(v);
+	if(len v == 1 && v[0].kind == Kdimension)
+		return (1, seconds(v));
+	return (0, 0.0);
+}
+
+animdir(s: string): int
+{
+	case s {
+	"reverse" =>	return 1;
+	"alternate" =>	return 2;
+	"alternate-reverse" =>	return 3;
+	}
+	return 0;
+}
+
+animfill(s: string): int
+{
+	case s {
+	"backwards" =>	return 1;
+	"forwards" =>	return 2;
+	"both" =>	return 3;
+	}
+	return 0;
+}
+
+# the animation shorthand, item by item, as lists of its longhands
+animshort(v: array of ref Tok): (list of array of ref Tok, list of array of ref Tok, list of array of ref Tok, list of array of ref Tok, list of array of ref Tok, list of array of ref Tok, list of array of ref Tok, list of array of ref Tok)
+{
+	names, durs, tfs, delays, counts, dirs, fills, plays: list of array of ref Tok;
+	for(cl := commas(v); cl != nil; cl = tl cl) {
+		it := nows(hd cl);
+		nm, du, tf, de, co, di, fi, pl: array of ref Tok;
+		for(k := 0; k < len it; k++) {
+			t := it[k:k+1];
+			case it[k].kind {
+			Kdimension =>
+				if(du == nil)
+					du = t;
+				else
+					de = t;
+			Knumber =>
+				co = t;
+			Kfunction =>
+				case it[k].s {
+				"cubic-bezier" or "steps" or "linear" =>
+					tf = t;
+				"calc" =>
+					if(du == nil)
+						du = t;
+					else
+						de = t;
+				}
+			Kstring =>
+				nm = t;
+			Kident =>
+				s := lower(it[k].s);
+				case s {
+				"linear" or "ease" or "ease-in" or "ease-out" or "ease-in-out" or "step-start" or "step-end" =>
+					if(tf == nil)
+						tf = t;
+					else
+						nm = t;
+				"infinite" =>
+					co = t;
+				"normal" or "reverse" or "alternate" or "alternate-reverse" =>
+					if(di == nil)
+						di = t;
+					else
+						nm = t;
+				"none" or "forwards" or "backwards" or "both" =>
+					if(fi == nil)
+						fi = t;
+					else
+						nm = t;
+				"running" or "paused" =>
+					pl = t;
+				* =>
+					nm = t;
+				}
+			}
+		}
+		if(nm == nil)
+			nm = css->tokenize("none");
+		names = nm :: names;
+		durs = du :: durs;
+		tfs = tf :: tfs;
+		delays = de :: delays;
+		counts = co :: counts;
+		dirs = di :: dirs;
+		fills = fi :: fills;
+		plays = pl :: plays;
+	}
+	return (revt(names), revt(durs), revt(tfs), revt(delays), revt(counts), revt(dirs), revt(fills), revt(plays));
+}
+
+revt(l: list of array of ref Tok): list of array of ref Tok
+{
+	r: list of array of ref Tok;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+# Where the animation is at document time t: whether it has an effect,
+# its directed progress, and the before flag for steps (Web Animations
+# 1 §4.8, §4.9).
+animsample(a: ref Anim, t: real): (int, real, int)
+{
+	iters := a.count;
+	inf := iters < 0.0;
+	adur := 0.0;
+	if(!inf)
+		adur = a.dur * iters;
+	else if(a.dur > 0.0)
+		adur = 1.0e30;
+	lt := t;
+	phase := 0;	# 0 before, 1 active, 2 after
+	if(lt < a.delay)
+		phase = 0;
+	else if(lt >= a.delay + adur)
+		phase = 2;
+	else
+		phase = 1;
+	overall := 0.0;
+	case phase {
+	0 =>
+		if(!(a.fill & 1))
+			return (0, 0.0, 0);
+		overall = 0.0;
+	2 =>
+		if(!(a.fill & 2))
+			return (0, 0.0, 0);
+		if(inf)
+			overall = 1.0e9;
+		else
+			overall = iters;
+	1 =>
+		if(a.dur == 0.0)
+			overall = iters;
+		else
+			overall = (lt - a.delay) / a.dur;
+	}
+	simple := overall - math->floor(overall);
+	if(simple == 0.0 && overall > 0.0 && (phase == 2 || phase == 1 && lt - a.delay >= adur))
+		simple = 1.0;
+	cur := int math->floor(overall);
+	if(simple == 1.0)
+		cur--;
+	fwd := 1;
+	case a.dir {
+	1 =>	fwd = 0;
+	2 =>	fwd = cur % 2 == 0;
+	3 =>	fwd = cur % 2 != 0;
+	}
+	p := simple;
+	if(!fwd)
+		p = 1.0 - simple;
+	before := phase == 0 && fwd || phase == 2 && !fwd;
+	return (1, p, before);
+}
+
+# a timing function (Easing 1) at input progress x
+easing(tf: array of ref Tok, x: real, before: int): real
+{
+	if(tf == nil)
+		return bezier(0.25, 0.1, 0.25, 1.0, x);
+	tf = trim(tf);
+	if(len tf != 1)
+		return x;
+	t := tf[0];
+	case t.kind {
+	Kident =>
+		case lower(t.s) {
+		"linear" =>	return x;
+		"ease" =>	return bezier(0.25, 0.1, 0.25, 1.0, x);
+		"ease-in" =>	return bezier(0.42, 0.0, 1.0, 1.0, x);
+		"ease-out" =>	return bezier(0.0, 0.0, 0.58, 1.0, x);
+		"ease-in-out" =>	return bezier(0.42, 0.0, 0.58, 1.0, x);
+		"step-start" =>	return steps(1, "start", x, before);
+		"step-end" =>	return steps(1, "end", x, before);
+		}
+	Kfunction =>
+		args := commas(t.kids);
+		case t.s {
+		"cubic-bezier" =>
+			if(len args != 4)
+				return x;
+			c := array[4] of real;
+			i := 0;
+			for(; args != nil; args = tl args) {
+				v := trim(hd args);
+				if(len v != 1 || v[0].kind != Knumber)
+					return x;
+				c[i++] = v[0].n;
+			}
+			if(c[0] < 0.0 || c[0] > 1.0 || c[2] < 0.0 || c[2] > 1.0)
+				return x;
+			return bezier(c[0], c[1], c[2], c[3], x);
+		"steps" =>
+			if(args == nil)
+				return x;
+			v := trim(hd args);
+			if(len v != 1 || v[0].kind != Knumber || v[0].n < 1.0)
+				return x;
+			pos := "end";
+			if(tl args != nil && len (w := trim(hd tl args)) == 1 && w[0].kind == Kident)
+				pos = lower(w[0].s);
+			return steps(int v[0].n, pos, x, before);
+		"linear" =>
+			return linearfn(args, x);
+		}
+	}
+	return x;
+}
+
+# steps(n, position) (Easing 1 §3.3)
+steps(n: int, pos: string, x: real, before: int): real
+{
+	jumps := n;
+	case pos {
+	"jump-none" =>	jumps = n - 1;
+	"jump-both" =>	jumps = n + 1;
+	}
+	if(jumps <= 0)
+		return x;
+	cur := int math->floor(x * real n);
+	if(pos == "start" || pos == "jump-start" || pos == "jump-both")
+		cur++;
+	if(before && x * real n - math->floor(x * real n) == 0.0)
+		cur--;
+	if(x >= 0.0 && cur < 0)
+		cur = 0;
+	if(x <= 1.0 && cur > jumps)
+		cur = jumps;
+	return real cur / real jumps;
+}
+
+# cubic-bezier(x1, y1, x2, y2) at x: t found by bisection
+bezier(x1, y1, x2, y2, x: real): real
+{
+	if(x <= 0.0) {
+		# extended past its ends along the tangent (Easing 1 §3.2)
+		if(x1 > 0.0)
+			return y1 / x1 * x;
+		if(y1 == 0.0 && x2 > 0.0)
+			return y2 / x2 * x;
+		return 0.0;
+	}
+	if(x >= 1.0) {
+		if(x2 < 1.0)
+			return 1.0 + (y2 - 1.0) / (x2 - 1.0) * (x - 1.0);
+		if(y2 == 1.0 && x1 < 1.0)
+			return 1.0 + (y1 - 1.0) / (x1 - 1.0) * (x - 1.0);
+		return 1.0;
+	}
+	lo := 0.0;
+	hi := 1.0;
+	t := x;
+	for(i := 0; i < 60; i++) {
+		t = (lo + hi) / 2.0;
+		bx := bez1(x1, x2, t);
+		if(bx < x)
+			lo = t;
+		else
+			hi = t;
+	}
+	return bez1(y1, y2, t);
+}
+
+bez1(a, b, t: real): real
+{
+	u := 1.0 - t;
+	return 3.0*u*u*t*a + 3.0*u*t*t*b + t*t*t;
+}
+
+# linear(...) (Easing 2 §2): points with optional percentages
+linearfn(args: list of array of ref Tok, x: real): real
+{
+	ys, xs: list of real;
+	n := 0;
+	for(; args != nil; args = tl args) {
+		v := nows(hd args);
+		if(len v < 1 || v[0].kind != Knumber)
+			return x;
+		if(len v == 1) {
+			ys = v[0].n :: ys;
+			xs = -1.0 :: xs;
+			n++;
+		} else
+			for(k := 1; k < len v; k++) {
+				if(v[k].kind != Kpercent)
+					return x;
+				ys = v[0].n :: ys;
+				xs = v[k].n / 100.0 :: xs;
+				n++;
+			}
+	}
+	if(n < 2)
+		return x;
+	py := array[n] of real;
+	px := array[n] of real;
+	for(i := n-1; i >= 0; i--) {
+		py[i] = hd ys;
+		px[i] = hd xs;
+		ys = tl ys;
+		xs = tl xs;
+	}
+	if(px[0] < 0.0)
+		px[0] = 0.0;
+	if(px[n-1] < 0.0)
+		px[n-1] = 1.0;
+	for(i = 1; i < n; i++)
+		if(px[i] >= 0.0 && px[i] < px[i-1])
+			px[i] = px[i-1];
+	for(i = 1; i < n-1; i++)
+		if(px[i] < 0.0) {
+			j := i;
+			while(px[j] < 0.0)
+				j++;
+			for(k := i; k < j; k++)
+				px[k] = px[i-1] + (px[j] - px[i-1]) * real (k - i + 1) / real (j - i + 1);
+		}
+	i = 0;
+	while(i < n-2 && x >= px[i+1])
+		i++;
+	if(px[i+1] == px[i])
+		return py[i+1];
+	return py[i] + (py[i+1] - py[i]) * (x - px[i]) / (px[i+1] - px[i]);
+}
+
+# Values a and b at q between them (CSS Values 4 §3; Color 4 §12):
+# numbers and like dimensions as numbers, lengths of different units
+# by calc(), colours by color-mix(), functions of a name argument by
+# argument; anything else changes at the half-way point.
+interpolate(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	a = trim(a);
+	b = trim(b);
+	if(css->tostring(a) == css->tostring(b))
+		return a;
+	if(iscolorv(a) && iscolorv(b))
+		return colormixv(a, b, q);
+	if((r := interplist(a, b, q)) != nil)
+		return r;
+	if(q < 0.5)
+		return a;
+	return b;
+}
+
+# a and b token by token, their whitespace a's
+interplist(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	na := nows(a);
+	nb := nows(b);
+	if(len na != len nb || len na == 0)
+		return nil;
+	r := array[len a] of ref Tok;
+	j := 0;
+	for(i := 0; i < len a; i++) {
+		if(a[i].kind == Kws) {
+			r[i] = a[i];
+			continue;
+		}
+		t := interp1(na[j], nb[j], q);
+		if(t == nil)
+			return nil;
+		r[i] = t;
+		j++;
+	}
+	return r;
+}
+
+interp1(x, y: ref Tok, q: real): ref Tok
+{
+	if(x.kind == y.kind && x.kind != Kfunction && x.kind != Kblock && x.s == y.s && x.n == y.n)
+		return x;
+	xa := array[1] of {x};
+	ya := array[1] of {y};
+	if(iscolorv(xa) && iscolorv(ya))
+		return colormixv(xa, ya, q)[0];
+	case x.kind {
+	Knumber =>
+		if(y.kind == Knumber)
+			return ref Tok(Knumber, nil, x.n + (y.n - x.n) * q, 0, nil);
+	Kpercent =>
+		if(y.kind == Kpercent)
+			return ref Tok(Kpercent, nil, x.n + (y.n - x.n) * q, 0, nil);
+	Kdimension =>
+		if(y.kind == Kdimension && lower(x.s) == lower(y.s))
+			return ref Tok(Kdimension, x.s, x.n + (y.n - x.n) * q, 0, nil);
+	Kfunction =>
+		if(y.kind == Kfunction && x.s == y.s && x.s != "var" && x.s != "url") {
+			k := interplist(x.kids, y.kids, q);
+			if(k == nil)
+				break;
+			return ref Tok(Kfunction, x.s, 0.0, 0, k);
+		}
+	Kident or Kcomma or Kdelim =>
+		;
+	}
+	if(lengthish(x) && lengthish(y)) {
+		v := css->tokenize(sys->sprint("calc(%s * %g + %s * %g)", css->tostring(xa), 1.0 - q, css->tostring(ya), q));
+		v = trim(v);
+		if(len v == 1)
+			return v[0];
+	}
+	return nil;
+}
+
+lengthish(t: ref Tok): int
+{
+	case t.kind {
+	Kpercent =>
+		return 1;
+	Kdimension =>
+		case lower(t.s) {
+		"s" or "ms" or "deg" or "rad" or "grad" or "turn" or "hz" or "khz" or "dpi" or "dpcm" or "dppx" or "x" or "fr" =>
+			return 0;
+		}
+		return 1;
+	Knumber =>
+		return t.n == 0.0;
+	Kfunction =>
+		return t.s == "calc" || t.s == "min" || t.s == "max" || t.s == "clamp";
+	}
+	return 0;
+}
+
+iscolorv(v: array of ref Tok): int
+{
+	v = trim(v);
+	if(len v != 1)
+		return 0;
+	if(v[0].kind == Kident) {
+		case lower(v[0].s) {
+		"initial" or "inherit" or "unset" or "revert" or "revert-layer" or "none" or "auto" =>
+			return 0;
+		}
+	}
+	(ok, nil) := color(v);
+	return ok;
+}
+
+# colours by color-mix(), in sRGB for colours of the legacy syntax and
+# Oklab for others (Color 4 §12.1)
+colormixv(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	sp := "srgb";
+	if(!legacycolor(a) || !legacycolor(b))
+		sp = "oklab";
+	return trim(css->tokenize(sys->sprint("color-mix(in %s, %s %g%%, %s %g%%)", sp,
+		css->tostring(trim(a)), (1.0 - q) * 100.0, css->tostring(trim(b)), q * 100.0)));
+}
+
+legacycolor(v: array of ref Tok): int
+{
+	v = trim(v);
+	if(len v != 1)
+		return 1;
+	if(v[0].kind != Kfunction)
+		return 1;
+	case v[0].s {
+	"rgb" or "rgba" or "hsl" or "hsla" or "hwb" =>
+		return 1;
+	}
+	return 0;
 }
 
 # ---- container queries (Conditional 5 §5) ----
@@ -2798,7 +3693,7 @@ St.new(): ref St
 		Astart, Aauto,
 		z,
 		TTnone,
-		0.0, 0.0, 0.0, 0.0,
+		0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
 		Wnormal, 0, 0, 0, 0,
 		0, Ccurrent, 0,
 		VAbaseline, z,
@@ -2882,6 +3777,8 @@ inherit(p: ref St): ref St
 	s.langover = p.langover;
 	s.fontvars = p.fontvars;
 	s.wordspacing = p.wordspacing;
+	s.wsabs = p.wsabs;
+	s.wspct = p.wspct;
 	s.whitespace = p.whitespace;
 	s.breakall = p.breakall;
 	s.keepall = p.keepall;
@@ -3963,7 +4860,18 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	}
 	(oad, oan) := (attrdoc, attrnode);
 	(attrdoc, attrnode) = (d, n);
-	st := cascade(sortmd(mds, nmd), parent, ctx);
+	smd := sortmd(mds, nmd);
+	st := cascade(smd, parent, ctx);
+	xanim := d.attr(n, "\u0000animation");
+	if((idx.keyframes != nil || xanim != nil) && (am := animdecls(smd, st, idx, xanim, d.attr(n, "\u0000keyframes"))) != nil) {
+		# animations: their values above every normal declaration
+		# and below the important ones (Cascade 5 �6.1)
+		for(; am != nil; am = tl am) {
+			mds = hd am :: mds;
+			nmd++;
+		}
+		st = cascade(sortmd(mds, nmd), parent, ctx);
+	}
 	# the box it is in: past display: contents ancestors, whose boxes
 	# are their children's (BBC's grid items under two of them)
 	bp := parent;
@@ -4330,6 +5238,8 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		st.fontsize = st.fskw * mediumsize(st.family);
 	if(st.lspct != 0.0)
 		st.letterspacing = st.lsabs + st.lspct * st.fontsize;
+	if(st.wspct != 0.0)
+		st.wordspacing = st.wsabs + st.wspct * st.fontsize;	# (a percentage inherits as one: word-spacing-percent-001)
 	ctx.fs = st.fontsize;
 	ctx.fam = st.family;
 	ctx.weight = st.weight;
@@ -9039,8 +9949,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.lsabs = a;
 			st.lspct = pc;
 		}
-		else
+		else {
 			st.wordspacing = sp;
+			st.wsabs = a;
+			st.wspct = pc;
+		}
 	"font-variation-settings" =>
 		# normal, or "tag" number, ... (Fonts 4 §7.3); a tag given twice,
 		# the last
@@ -10580,7 +11493,12 @@ copyprop(d, s: ref St, nm: string)
 	"font-feature-settings" => d.ffs = s.ffs;
 	"font-language-override" => d.langover = s.langover;
 	"font-variation-settings" => d.fontvars = s.fontvars;
-	"word-spacing" => d.wordspacing = s.wordspacing;
+	"word-spacing" =>
+		d.wsabs = s.wsabs;
+		d.wspct = s.wspct;
+		d.wordspacing = s.wordspacing;
+		if(s.wspct != 0.0)
+			d.wordspacing = s.wsabs + s.wspct * d.fontsize;
 	"white-space" or "white-space-collapse" or "text-wrap-mode" => d.whitespace = s.whitespace;
 	"white-space-trim" => d.wstrim = s.wstrim;
 	"text-wrap" =>

@@ -54,3 +54,5 @@ css/css-text/word-break/word-break-normal-ko-000.html
 css/CSS2/floats/floats-wrap-bfc-with-margin-001.html
 css/CSS2/floats/floats-wrap-bfc-with-margin-001a.tentative.html
 css/CSS2/text/text-transform-bicameral-017.xht
+css/CSS2/tables/table-anonymous-objects-132.xht
+css/css-position/sticky/position-sticky-escape-scroller-002.html

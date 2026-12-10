@@ -64,6 +64,11 @@ init(nil: ref Draw->Context, args: list of string)
 	w := int hd tl args;
 	h := int hd tl tl args;
 	lfile := hd tl tl tl args;
+	# animations as a reftest's screenshot has them: a few frames
+	# after the page loads (style(2)'s /env/animtime)
+	if((af := sys->create("/env/animtime", Sys->OWRITE, 8r666)) != nil)
+		sys->fprint(af, "0.1");
+	af = nil;
 	disp := Display.allocate(nil);
 	page = load Page Page->PATH;
 	err := "no display or page module";

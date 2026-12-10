@@ -2649,6 +2649,9 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			# its bitmap's size (HTML §4.12.5: 300 by 150 by default)
 			r.iw = dp(dimattr(b.d.attr(n, "width"), 300));
 			r.ih = dp(dimattr(b.d.attr(n, "height"), 150));
+			# what its 2D context has drawn, as an image (dom.js)
+			if((bm := b.d.attr(n, "\u0000bitmap")) != nil)
+				r.url = bm;
 		}
 		if(nd.tag == Dom->Tvideo && (p := b.d.attr(n, "poster")) != nil)
 			r.url = style->resolveurl(b.d.url, p);
@@ -19332,7 +19335,7 @@ atomicbreak(ln: ref Ln, k: ref Box): int
 		}
 		return 1;
 	}
-	return 1;
+	return 0;	# nothing but inline box edges before it: no opportunity, as for text (text-indent-overflow's reference)
 }
 
 # Is the boundary between the boxes a and b inside nowrap or pre text?
@@ -20055,12 +20058,20 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	off := 0.0;
 	if(ln.para % 2 == 1 && align == Style->Aend)
 		align = Style->Aleft;	# the end of a right-to-left line is its left
+	# a line too long for its box is start-aligned: what does not fit
+	# overflows its end (Text 3 §7.1; text-indent-overflow)
+	ltrover := extra < 0.0 && !b.st.dirrtl && ln.para % 2 == 0;
 	case align {
 	Style->Aright or Style->Aend =>
 		off = extra;
 		if(b.st.dirrtl)
 			off -= ln.indent;	# the indent is at the start, the right
+		if(ltrover)
+			off = 0.0;
 	Style->Acenter =>
+		if(ltrover)
+			;
+		else
 		# a half pixel left over goes after, as an auto margin's and a
 		# flex item's centring has it (free/2): a box of odd width
 		# centred either way is on the same pixel

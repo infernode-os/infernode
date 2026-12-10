@@ -8756,7 +8756,13 @@ lanesw(k: ref Box, cw: int): int
 lanesorth(l: ref L, k: ref Box, cw, ah: int)
 {
 	(osb, osh) := (stretchbox, stretchbh);
-	(stretchbox, stretchbh) = (k, ah - k.mt - k.mb);
+	# stretched to the lane where it is aligned so; otherwise it fits
+	# its content in it (place-items: start; row-item-percentage-sizes-003)
+	al := k.st.alignself;
+	if(al == Style->ALauto && k.parent != nil)
+		al = k.parent.st.alignitems;
+	if(al == Style->ALnormal || al == Style->ALstretch)
+		(stretchbox, stretchbh) = (k, ah - k.mt - k.mb);
 	w := k.w;
 	if(k.st.width.kind == Style->Lauto) {
 		# wrapped to a lane shorter than it is: wider
@@ -10394,7 +10400,7 @@ gridstretchy(b, k: ref Box): int
 # maximum (an auto or max-content one, if maxc) until they hold
 # c: what they lack shared equally, an infinite limit counted as its
 # base size
-spanlimits(t: array of ref Track, a0, a1, gap, c, maxc: int, incl: array of real)
+spanlimits(t: array of ref Track, a0, a1, gap, c, maxc: int, incl: array of real, ig: array of int)
 {
 	sum := real (gap * (a1 - a0 - 1));
 	m := 0;
@@ -10415,12 +10421,69 @@ spanlimits(t: array of ref Track, a0, a1, gap, c, maxc: int, incl: array of real
 	need := real c - sum;
 	if(need <= 0.0 || m == 0)
 		return;
-	per := need / real m;
-	for(j = a0; j < a1 && j < len t; j++) {
+	# shared equally, a track frozen as it reaches its limit (its
+	# fit-content() argument, or none), then what is left among those
+	# with no such limit, or all of them (§12.5.1 "distribute extra
+	# space"; grid-template-columns-fit-content-001)
+	na := a1;
+	if(na > len t)
+		na = len t;
+	inc := array[na] of {* => 0.0};
+	room := array[na] of {* => -1.0};
+	aff := array[na] of {* => 0};
+	for(j = a0; j < na; j++) {
 		k := t[j].hi.kind;
-		if((k == Tauto || k == Tmax || k == Tfit || k == Tmin && !maxc) && per > incl[j])
-			incl[j] = per;
+		if(k == Tauto || k == Tmax || k == Tfit || k == Tmin && !maxc) {
+			aff[j] = 1;
+			# a finite growth limit is its own limit, unless it was
+			# infinite before the min-content step (infinitely growable)
+			inf := t[j].limit < 0.0 || ig != nil && ig[j];
+			if(!inf)
+				room[j] = 0.0;
+			else if(k == Tfit) {
+				cur := t[j].base;
+				if(t[j].limit > cur)
+					cur = t[j].limit;
+				room[j] = t[j].hi.v - cur;
+				if(room[j] < 0.0)
+					room[j] = 0.0;
+			}
+		}
 	}
+	left := need;
+	for(iter := 0; left > 0.001 && iter < 64; iter++) {
+		nu := 0;
+		for(j = a0; j < na; j++)
+			if(aff[j] && (room[j] < 0.0 || inc[j] < room[j] - 0.0001))
+				nu++;
+		if(nu == 0)
+			break;
+		step := left / real nu;
+		for(j = a0; j < na; j++)
+			if(aff[j] && room[j] >= 0.0 && inc[j] < room[j] - 0.0001 && room[j] - inc[j] < step)
+				step = room[j] - inc[j];
+		for(j = a0; j < na; j++)
+			if(aff[j] && (room[j] < 0.0 || inc[j] < room[j] - 0.0001)) {
+				inc[j] += step;
+				left -= step;
+			}
+	}
+	if(left > 0.001) {
+		nb := 0;
+		for(j = a0; j < na; j++)
+			if(aff[j] && t[j].hi.kind != Tfit)
+				nb++;
+		for(j = a0; j < na; j++)
+			if(aff[j] && (nb == 0 || t[j].hi.kind != Tfit)) {
+				if(nb == 0)
+					inc[j] += left / real m;
+				else
+					inc[j] += left / real nb;
+			}
+	}
+	for(j = a0; j < na; j++)
+		if(aff[j] && inc[j] > incl[j])
+			incl[j] = inc[j];
 }
 
 # the second sizing of the columns (Grid 2 §11.1 step 3): each item's
@@ -10524,6 +10587,8 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			tr.hi = Tsz(Tmax, 0.0);	# fit-content(): minmax(auto, max-content) (grid-fit-content-indefinite-percentage-not-stretched-001)
 		else if(avail < 0 && tr.hi.kind == Tpct)
 			tr.hi = Tsz(Tauto, 0.0);
+		else if(tr.hi.kind == Tpct && tr.fc)
+			tr.hi = Tsz(Tfit, tr.hi.v * real avail / 100.0);	# max-content no wider than the percentage (grid-template-columns-fit-content-001)
 		case tr.lo.kind {
 		Tfixed => tr.base = tr.lo.v;
 		Tpct => tr.base = tr.lo.v * real avail / 100.0;
@@ -10552,6 +10617,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 	inc := array[n] of real;
 	spans: list of (int, int, int, int);
 	frsp: list of (int, int, real);	# items spanning flexible tracks: their minimums
+	maxdef: list of (int, int, real);	# spanning items' max-content contributions to max-content minimums
 	for(pass := 1; pass <= maxspan; pass++) {
 		for(q := 0; q < n; q++)
 			inc[q] = 0.0;
@@ -10596,7 +10662,11 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				if(k.st.minwidth.kind == Style->Lauto && isscroller(k) && !contentlo(t, a0, a1))
 					mn = mgs(k) + hextra(k);	# auto minimums: a scroll container's is zero, whatever else it spans (§6.6; MDN's homepage mandala held the hero's column to its 560px; JSTOR's hero, spanning its margins, its 35000px slides)
 				else if((k.st.minwidth.kind == Style->Lpx || k.st.minwidth.kind == Style->Lcalc) &&
-				   k.st.width.kind == Style->Lauto && a1 - a0 == 1 && autolo(t, a0, a1) && !issubgrid(k, cols)) {
+				   (k.st.width.kind == Style->Lauto || k.st.width.kind == Style->Lpx && k.st.width.pct != 0.0) &&
+				   (a1 - a0 == 1 && autolo(t, a0, a1) || k.st.minwidth.pct != 0.0 && !contentlo(t, a0, a1)) && !issubgrid(k, cols)) {
+					# (a width that is a percentage of the area depends
+					# on it: the minimum is the item's min-width there
+					# too, a percentage of it zero; grid-item-percentage-sizes-001)
 					# an auto minimum track takes the item's minimum
 					# contribution: its min-width, where it has one;
 					# only min-width: auto is content-based (§6.6).
@@ -10619,14 +10689,21 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				mn = ir(mnf);
 				mnf -= real mn;
 				mx = mn;
-				if(k.orth != nil && k.st.height.kind == Style->Lauto && nspan == 1) {
+				if(k.orth != nil && (k.st.height.kind == Style->Lauto || k.st.height.pct != 0.0)) {
 					# an orthogonal item: its min-content contribution
 					# across the rows is its min-content inline size,
-					# not its height laid out (grid-lanes rows-003-mix1)
-					(imn, nil) := intrinsic(k.orth);
+					# not its height laid out (grid-lanes rows-003-mix1);
+					# spanning rows, its max-content one too
+					# (grid-template-rows-fit-content-001)
+					(imn, imx) := intrinsic(k.orth);
 					m := clampw(k.orth, imn, -1) + k.mt + k.mb;
 					if(m < mn)
 						mn = m;
+					if(nspan > 1) {
+						m = clampw(k.orth, imx, -1) + k.mt + k.mb;
+						if(m >= mn && m < mx)
+							mx = m;
+					}
 				}
 				if(k.kind == Kreplaced && truereplaced(k) && (k.st.height.pct != 0.0 || k.st.maxheight.pct != 0.0) &&
 				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
@@ -10634,6 +10711,18 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				else if(!seethrough(k.st.overflowy) && k.st.minheight.kind == Style->Lauto && k.st.height.kind == Style->Lauto &&
 				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
 					mn = k.mt + k.mb + vextra(k);	# a scroll container's automatic minimum is zero (§6.6; grid-item-min-size-auto-overflow-001)
+				else if(k.st.minheight.kind == Style->Lpx && k.st.minheight.pct != 0.0 &&
+				   (k.st.height.kind == Style->Lauto || k.st.height.kind == Style->Lpx && k.st.height.pct != 0.0) &&
+				   a0 < n && !contentlo(t, a0, a1) && !issubgrid(k, cols)) {
+					# a percentage min-height of the area being sized:
+					# the minimum contribution is it resolved against
+					# zero (grid-item-percentage-sizes-001)
+					m := int k.st.minheight.px;
+					if(m < vextra(k))
+						m = vextra(k);
+					if(m + k.mt + k.mb < mn)
+						mn = m + k.mt + k.mb;
+				}
 			}
 			mn += g.extra;
 			mx += g.extra;
@@ -10684,7 +10773,9 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			for(j = a0; j < a1 && j < n; j++)
 				if(t[j].lo.kind == Tmax)
 					nmax++;
-			if(nmax > 0 && mx > mn) {
+			if(nmax > 0 && mx > mn && pass > 1)
+				maxdef = (a0, a1, real mx + mnf) :: maxdef;	# after every item's minimum step (§12.5.1: each step for all the items, then the next)
+			else if(nmax > 0 && mx > mn) {
 				have = real (gap * (nspan - 1));
 				for(j = a0; j < a1 && j < n; j++) {
 					have += t[j].base;
@@ -10718,9 +10809,24 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 		}
 		for(q = 0; q < n; q++)
 			t[q].base += inc[q];
+		if(maxdef != nil) {
+			for(q = 0; q < n; q++)
+				inc[q] = 0.0;
+			for(; maxdef != nil; maxdef = tl maxdef) {
+				(d0, d1, dmx) := hd maxdef;
+				have := real (gap * (d1 - d0 - 1));
+				for(j := d0; j < d1 && j < n; j++)
+					have += t[j].base;
+				if(dmx - have > 0.0)
+					growbases(t, d0, d1, dmx - have, 1, pass, inc);
+			}
+			for(q = 0; q < n; q++)
+				t[q].base += inc[q];
+		}
 		# the spanning items' planned increases to the growth limits,
 		# the largest any item asks of a track, for the min-content
 		# contributions and then the max-content ones
+		ig := array[n] of {* => 0};
 		for(phase := 0; phase < 2 && spans != nil; phase++) {
 			incl := array[n] of {* => 0.0};
 			for(sl := spans; sl != nil; sl = tl sl) {
@@ -10728,10 +10834,12 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				c := smn;
 				if(phase)
 					c = smx;
-				spanlimits(t, s0, s1, gap, c, phase, incl);
+				spanlimits(t, s0, s1, gap, c, phase, incl, ig);
 			}
 			for(q = 0; q < n; q++)
 				if(incl[q] > 0.0) {
+					if(phase == 0 && t[q].limit < 0.0)
+						ig[q] = 1;
 					if(t[q].limit < t[q].base)
 						t[q].limit = t[q].base;
 					t[q].limit += incl[q];
@@ -14528,8 +14636,17 @@ intrinsic1(b: ref Box): (int, int)
 		gap := 0;
 		if(st.colgap.kind != Style->Lnormal)
 			gap = res(st.colgap, 0);
-		(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
+		cols: array of ref Track;
+		names: array of list of string;
+		rcap := -1;
+		if(st.maxwidth.kind == Style->Lpx || st.maxwidth.kind == Style->Lcalc)
+			rcap = specw(b, st.maxwidth, -1) - hextra(b);
+		if(repfloor(b, 1) <= 0 && rcap > 0)
+			(cols, names) = tracks(st.gridcols, rcap, gap);	# an auto repeat as many times as the max size holds (§7.2.3.2; grid-auto-fit-intrinsic-collapsed-001)
+		else
+			(cols, names) = tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
 		kcol := array[len b.kids] of {* => -1};	# the column each item starts in
+		cused := array[len cols] of {* => 0};	# the columns an item takes: an auto-fit one no item takes collapses
 		gfrspans: list of (int, int, int);	# items spanning fr columns
 		gspans: list of (int, int, int, int);	# items spanning other columns
 		gbase: list of (int, int, int, int, int, int);	# items aligned by baselines in a column: its column, group, offset, contributions
@@ -14661,6 +14778,9 @@ intrinsic1(b: ref Box): (int, int)
 				}
 				if(a0 + span > len cols)
 					a0 = len cols - span;
+				for(cu := a0; cu < a0 + span; cu++)
+					if(cu >= 0 && cu < len cused)
+						cused[cu] = 1;
 				if(st.margintrim != 0) {
 					# margin-trim: the margins at the grid's edges are not part of the contribution (grid-inline)
 					tr := 0;
@@ -14749,8 +14869,17 @@ intrinsic1(b: ref Box): (int, int)
 			# max-content were split their sum, and the wider wrapped
 			growspans(cols, cmn, cmx, gspans, gap);
 			lanesfr(cols, cmx, gfrspans, gap);
+			ncol := len cols;
 			for(i = 0; i < len cols; i++) {
 				tr := cols[i];
+				if(tr.fit == 1 && i < len cused && !cused[i] && ncol > 1) {
+					# an auto-fit track no item takes: no size, and its
+					# gutters join (grid-auto-fit-intrinsic-collapsed-001)
+					ncol--;
+					wmn -= gap;
+					wmx -= gap;
+					continue;
+				}
 				mn := cmn[i];
 				if(tr.lo.kind == Tfixed)
 					mn = int tr.lo.v;

@@ -17,5 +17,14 @@ WHISPER_LIBS=`if test -f $WHISPER_PREFIX/lib/libwhisper.a; then echo -L$WHISPER_
 FLITE_CFLAGS=`if test -f $FLITE_PREFIX/lib/libflite.a; then echo -DHAVE_FLITE -I$FLITE_PREFIX/include; fi`
 FLITE_LIBS=`if test -f $FLITE_PREFIX/lib/libflite.a; then echo -L$FLITE_PREFIX/lib -lflite_cmu_us_slt -lflite_cmu_us_rms -lflite_cmu_us_awb -lflite_cmu_us_kal16 -lflite_usenglish -lflite_cmulex -lflite -lm; fi`
 
-SPEECHFLAGS=$WHISPER_CFLAGS $FLITE_CFLAGS
+# ONNX Runtime (MIT): Kokoro's voices (speechkokoro.c), optional.  Its C
+# header is all the build needs ($ONNX_PREFIX/include, from the
+# onnxruntime-android AAR's headers/); the library is opened when a
+# voice is first wanted, and build-android-apk.sh puts
+# $ONNX_PREFIX/lib/libonnxruntime.so beside libemu.so in the APK if it
+# is there.  Without it the app speaks with flite and says why.
+ONNX_PREFIX=$HOME/sdks/onnxruntime-android
+ONNX_CFLAGS=`if test -f $ONNX_PREFIX/include/onnxruntime_c_api.h && test -f $FLITE_PREFIX/lib/libflite.a; then echo -DHAVE_ONNX -I$ONNX_PREFIX/include; fi`
+
+SPEECHFLAGS=$WHISPER_CFLAGS $FLITE_CFLAGS $ONNX_CFLAGS
 SPEECHLIBS=$WHISPER_LIBS $FLITE_LIBS

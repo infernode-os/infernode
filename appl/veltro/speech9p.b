@@ -1371,26 +1371,91 @@ speaker(pidc: chan of int)
 	}
 }
 
+# What is to be said is said a sentence at a time: the engine makes the
+# next while this one sounds, so that a long answer in a voice that
+# takes a while to make (a neural one, on a phone) begins after its
+# first sentence and not after its last.
 speak(text: string): string
 {
 	syncengine();
-	t := sys->open(engine + "/tts", Sys->ORDWR);
-	if(t == nil)
-		return sys->sprint("no engine at %s: %r", engine);
-	b := array of byte text;
-	if(sys->write(t, b, len b) != len b)
-		return sys->sprint("engine tts: %r");
-	rate := enginerate();
-	if((e := speechstream(rate)) != nil)
-		return e;
-	buf := array[8192] of byte;
-	off := big 0;
-	while((n := sys->pread(t, buf, len buf, off)) > 0){
-		off += big n;
-		if(sys->write(spkdata, buf, n) != n)
-			return sys->sprint("speaking: %r");
+	parts := sentences(text);
+	made := chan[1] of (ref Sys->FD, string);
+	pidc := chan of int;
+	spawn maker(parts, made, pidc);
+	makerpid = <-pidc;
+	for(; parts != nil; parts = tl parts){
+		(t, err) := <-made;
+		if(err != nil){
+			kill(makerpid);
+			makerpid = 0;
+			return err;
+		}
+		rate := enginerate();
+		if((e := speechstream(rate)) != nil){
+			kill(makerpid);
+			makerpid = 0;
+			return e;
+		}
+		buf := array[8192] of byte;
+		off := big 0;
+		while((n := sys->pread(t, buf, len buf, off)) > 0){
+			off += big n;
+			if(sys->write(spkdata, buf, n) != n){
+				kill(makerpid);
+				makerpid = 0;
+				return sys->sprint("speaking: %r");
+			}
+		}
 	}
+	makerpid = 0;
 	return nil;
+}
+
+makerpid := 0;	# the process making the sentences to come, while something is said
+
+maker(parts: list of string, made: chan of (ref Sys->FD, string), pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	for(; parts != nil; parts = tl parts){
+		t := sys->open(engine + "/tts", Sys->ORDWR);
+		if(t == nil){
+			made <-= (nil, sys->sprint("no engine at %s: %r", engine));
+			return;
+		}
+		b := array of byte hd parts;
+		if(sys->write(t, b, len b) != len b){
+			made <-= (nil, sys->sprint("engine tts: %r"));
+			return;
+		}
+		made <-= (t, nil);
+	}
+}
+
+# text cut after each sentence's end (. ! ? followed by a space), a
+# sentence at least a few words long so that "Dr. Patel" and "e.g. this"
+# are not said in pieces; never empty
+sentences(text: string): list of string
+{
+	l: list of string;
+	start := 0;
+	for(i := 0; i < len text - 1; i++){
+		c := text[i];
+		if((c == '.' || c == '!' || c == '?') && (text[i+1] == ' ' || text[i+1] == '\n') && i - start >= 24){
+			l = text[start:i+1] :: l;
+			start = i + 2;
+		}
+	}
+	for(j := start; j < len text; j++)
+		if(text[j] != ' ' && text[j] != '\n' && text[j] != '\t'){
+			l = text[start:] :: l;
+			break;
+		}
+	if(l == nil)
+		l = text :: nil;
+	r: list of string;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
 }
 
 # the engine's sound's rate, from its ctl
@@ -1398,12 +1463,15 @@ enginerate(): int
 {
 	(s, nil) := readfile(engine + "/ctl");
 	(nil, l) := sys->tokenize(s, "\n");
+	rate := 16000;
 	for(; l != nil; l = tl l){
 		(n, f) := sys->tokenize(hd l, " ");
-		if(n == 2 && hd f == "rate")
+		if(n == 2 && hd f == "ttsrate")	# a voice's own, where it differs
 			return int hd tl f;
+		if(n == 2 && hd f == "rate")
+			rate = int hd tl f;
 	}
-	return 16000;
+	return rate;
 }
 
 # the speech stream, in the engine's format; kept open between utterances
@@ -1455,6 +1523,10 @@ docancel()
 		;
 	* =>
 		kill(speakerpid);
+		if(makerpid != 0){
+			kill(makerpid);
+			makerpid = 0;
+		}
 		if(spkctl != nil)
 			sys->fprint(spkctl, "out flush");
 		speaking = 0;

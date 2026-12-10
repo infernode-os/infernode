@@ -3364,6 +3364,15 @@ rootbind(base: string)
 	#
 	if(rootunion(base + "/icons", "/icons"))
 		sys->print("init: /icons grown from %s/icons\n", base);
+	#
+	# Acme's and Xenith's own commands (win, adiff, Mail, Agent, ...):
+	# each binds /acme/dis or /xenith/dis before /dis at start, as on
+	# the hosted emulator. Without these, win was "not found" in both.
+	#
+	if(rootunion(base + "/acme", "/acme"))
+		sys->print("init: /acme grown from %s/acme\n", base);
+	if(rootunion(base + "/xenith", "/xenith"))
+		sys->print("init: /xenith grown from %s/xenith\n", base);
 
 	#
 	# /usr is not a union and not read-only: it is the machine's

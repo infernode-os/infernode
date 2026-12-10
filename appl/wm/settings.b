@@ -2505,8 +2505,9 @@ netbt()
 		tk->cmd(top, ".content.sec.in.pl.lb insert end " + tk->quote(row));
 	}
 	# the price of the radio's coexistence mode (init and bton set it;
-	# ether(3), docs/BLUETOOTH.md), said where it can be acted on
-	if(up && wifi_ifc != nil){
+	# ether(3), docs/BLUETOOTH.md), said where it can be acted on; not
+	# while a pairing question is up, which takes its room in the panel
+	if(up && wifi_ifc != nil && nq < 2){
 		sdim("wn1", "Wi-Fi shares the antenna: about half speed while");
 		sdim("wn2", "a device is connected. Ethernet is not affected;");
 		sdim("wn3", "turn Bluetooth off for full Wi-Fi speed.");

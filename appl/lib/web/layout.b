@@ -12553,6 +12553,26 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 
 # relative and sticky positioning: shift the box after it is placed
 # a table part's height when it is a length, else -1
+# b's content height where it is definite: a length, or a percentage
+# of its parent's definite height; -1 otherwise
+defch(b: ref Box): int
+{
+	h := b.st.height;
+	if(h.kind != Style->Lpx || h.e != nil)
+		return -1;
+	v := ir(h.px);
+	if(h.pct != 0.0) {
+		if(h.px != 0.0 || b.parent == nil || (ph := defch(b.parent)) < 0)
+			return -1;
+		v = ir(h.pct * real ph / 100.0);
+	}
+	if(b.st.borderbox)
+		v -= vextra(b);
+	if(v < 0)
+		v = 0;
+	return v;
+}
+
 fixedh(b: ref Box): int
 {
 	h := b.st.height;
@@ -12630,9 +12650,42 @@ underclamp(b: ref Box): int
 	return 0;
 }
 
+# An open popover is in the top layer, and its static position is the
+# initial containing block's start in its own writing mode and
+# direction (Position 3 §4.1, top-layer-box-uses-icb-*): with no inset
+# set, the two at that corner are 0
+toplayer(k: ref Box)
+{
+	st := k.st;
+	if(k.node <= 0 || curdoc == nil || !curdoc.hasattr(k.node, Dom->POPOPEN) || !curdoc.hasattr(k.node, "popover") ||
+	   !st.left.isauto() || !st.right.isauto() || !st.top.isauto() || !st.bottom.isauto())
+		return;
+	z := Style->Len(Style->Lpx, 0.0, 0.0, nil);
+	(right, bottom) := (st.dirrtl, 0);
+	case st.wmode {
+	Style->WMvrl or Style->WMsrl =>
+		(right, bottom) = (1, st.dirrtl);
+	Style->WMvlr =>
+		(right, bottom) = (0, st.dirrtl);
+	Style->WMslr =>
+		(right, bottom) = (0, !st.dirrtl);
+	}
+	st = ref *st;
+	if(right)
+		st.right = z;
+	else
+		st.left = z;
+	if(bottom)
+		st.bottom = z;
+	else
+		st.top = z;
+	k.st = st;
+}
+
 layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 {
 	k := a.box;
+	toplayer(k);
 	st := k.st;
 	sr := pr;	# the static position rectangle: the containing block's padding box, a grid area, or a flex or grid container's content box
 	if(a.area != nil) {
@@ -14115,6 +14168,36 @@ intrinsic1(b: ref Box): (int, int)
 		if(st.cisw.kind == Style->Lpx)
 			w = ir(st.cisw.px);
 		return (w + ex, w + ex);
+	}
+	if((st.aspect > 0.0 || truereplaced(b) && hasratio(b)) && st.height.kind == Style->Lauto && st.width.kind == Style->Lauto && b != noratio &&
+	   (fp := b.parent) != nil && fp.kind == Kflex && fp.st.flexdir < 2 && !vert(fp.st.wmode) && !fp.st.flexwrap &&
+	   flexstretched(b, fp.st) && (fh := defch(fp)) >= 0) {
+		# a stretched item of a row flex container of a definite
+		# height: that height, less its margins, is its own, and
+		# transfers through the ratio (aspect-ratio-intrinsic-size-003,
+		# -005: a percentage of a definite height; -006: an image's own)
+		h := fh - b.mt - b.mb;
+		if(h < 0)
+			h = 0;
+		h = clamph(b, h, pcth);
+		w := -1;
+		al := st.alignself;
+		if(al == Style->ALauto)
+			al = fp.st.alignitems;
+		if(b.kind == Kreplaced && truereplaced(b) && al == Style->ALstretch) {
+			# (stretch said, not normal: flexbox-flex-basis-content-001-ref's
+			# canvas keeps its own width)
+			(nw, nh) := replacedsize(b, -1, -1);
+			if(nh - vextra(b) > 0)
+				w = (h - vextra(b)) * (nw - hextra(b)) / (nh - vextra(b)) + hextra(b);
+		} else if(b.kind != Kreplaced)
+			w = transferred(b, h);
+		if(w >= 0) {
+			w += mgs(b);
+			if(isscroller(b))
+				return (mgs(b), w);
+			return (w, w);
+		}
 	}
 	if(b.kind == Kreplaced) {
 		# a percentage height resolves against a definite containing

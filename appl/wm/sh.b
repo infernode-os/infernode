@@ -284,11 +284,10 @@ main(ctxt: ref Draw->Context, argv: list of string)
 		# a key that is not a character (an arrow, a function key)
 		# goes to a program reading raw, and otherwise types nothing
 		spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
-		# typed with the caret in the output (a tap put it there): it goes
-		# on the command line, as a terminal's does, not into the output,
-		# where it was never sent (a phone has no End key to get back)
-		if(char != ESC && !spec)
-			toinput(t);
+		# typed where the caret is, in old output too: a line there is
+		# edited in place and sent by selecting it and the menu's send.
+		# Do not move the caret to the command line here (c92b5c73 did,
+		# for a phone with no End key, and took that editing away).
 		if(char != ESC && !spec)
 			cut(t, 1);
 		if(rawon){
@@ -609,16 +608,6 @@ append(r: RPCread)
 		rdreq = tl rdreq;
 	}
 	rdreq = t;
-}
-
-# The caret before the output point: to the end, the selection dropped
-# (typing replaces a selection, and one in the output was the output)
-toinput(t: ref Tk->Toplevel)
-{
-	if(cmd(t, ".ft.t compare insert < outpoint") == "1"){
-		cmd(t, ".ft.t tag remove sel 1.0 end");
-		cmd(t, ".ft.t mark set insert end");
-	}
 }
 
 # Delete, delete-line and delete-word take back what was typed, not

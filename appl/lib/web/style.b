@@ -8085,6 +8085,8 @@ alias(nm: string): string
 	"min-block-size" => return "min-height";
 	"max-inline-size" => return "max-width";
 	"max-block-size" => return "max-height";
+	"contain-intrinsic-inline-size" => return "contain-intrinsic-width";
+	"contain-intrinsic-block-size" => return "contain-intrinsic-height";
 	"border-block-start" => return "border-top";
 	"border-block-end" => return "border-bottom";
 	"border-inline-start" => return "border-left";
@@ -8138,6 +8140,8 @@ valias(nm: string): string
 	"min-block-size" =>	return "min-width";
 	"max-inline-size" =>	return "max-height";
 	"max-block-size" =>	return "max-width";
+	"contain-intrinsic-inline-size" =>	return "contain-intrinsic-height";	# (contain-intrinsic-size-logical-002)
+	"contain-intrinsic-block-size" =>	return "contain-intrinsic-width";
 	}
 	(bs, be) := ("right", "left");
 	if(aliaswm == WMvlr || aliaswm == WMslr)
@@ -10287,34 +10291,34 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 	"word-break" =>
 		case id {
 		"normal" =>
-			st.keepall = 0;
+			st.keepall = st.keepall & ~7;
 			if(st.breakall == 1)
 				st.breakall = 0;	# (line-break: anywhere, 2, is another property's)
 		"break-all" =>
-			st.keepall = 0;
+			st.keepall = st.keepall & ~7;
 			if(st.breakall != 2)
 				st.breakall = 1;	# anywhere already breaks everywhere break-all does
 		# (one property: each value replaces an inherited break-all;
 		# word-break-keep-all-063)
 		"manual" =>
-			st.keepall = 2;	# no word boundaries found in Thai and the like (Text 4 §5.2; word-break-manual-001)
+			st.keepall = st.keepall & ~7 | 2;	# no word boundaries found in Thai and the like (Text 4 §5.2; word-break-manual-001)
 			if(st.breakall == 1)
 				st.breakall = 0;
 		"keep-all" =>
-			st.keepall = 1;
+			st.keepall = st.keepall & ~7 | 1;
 			if(st.breakall == 1)
 				st.breakall = 0;
 		"auto-phrase" =>
 			if(st.breakall == 1)
 				st.breakall = 0;
-			st.keepall = 3;	# as keep-all, there being no phrase segmenter, but with the dictionary's words (word-break-auto-phrase-001, -002)
+			st.keepall = st.keepall & ~7 | 3;	# as keep-all, there being no phrase segmenter, but with the dictionary's words (word-break-auto-phrase-001, -002)
 		"break-word" =>
-			st.anywhere = 2;	# as overflow-wrap: anywhere (Text 4 §5.2)
-			st.keepall = 0;
+			st.keepall = st.keepall & ~7 | 4;	# as overflow-wrap: anywhere (Text 4 §5.2), whatever overflow-wrap says (word-break-break-word-overflow-wrap-interactions)
 			if(st.breakall == 1)
 				st.breakall = 0;
 		* => return 0;
 		}
+		wrapany(st);
 	"line-break" =>
 		case id {
 		"auto" or "loose" or "normal" or "strict" =>
@@ -10332,11 +10336,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 	"overflow-wrap" =>
 		case id {
-		"normal" => st.anywhere = 0;
-		"break-word" => st.anywhere = 1;	# only where a word fails to fit; not counted for min-content
-		"anywhere" => st.anywhere = 2;	# counted for min-content too (Text 4 §5.5)
+		"normal" => st.keepall = st.keepall & 7;
+		"break-word" => st.keepall = st.keepall & 7 | 1<<3;	# only where a word fails to fit; not counted for min-content
+		"anywhere" => st.keepall = st.keepall & 7 | 2<<3;	# counted for min-content too (Text 4 §5.5)
 		* => return 0;
 		}
+		wrapany(st);
 	"overflow-clip-margin" =>
 		# a visual box, a length, or both (Overflow 4 §3.4; a negative
 		# one clips inside the box, overflow-clip-margin-016)
@@ -11681,9 +11686,12 @@ copyprop(d, s: ref St, nm: string)
 		d.textwrap = s.textwrap;
 	"word-break" or "line-break" =>
 		d.breakall = s.breakall;
-		d.keepall = s.keepall;
+		d.keepall = d.keepall & ~7 | s.keepall & 7;
 		d.lbmode = s.lbmode;
-	"overflow-wrap" => d.anywhere = s.anywhere;
+		wrapany(d);
+	"overflow-wrap" =>
+		d.keepall = d.keepall & 7 | s.keepall & ~7;
+		wrapany(d);
 	"wrap-inside" => d.wrapavoid = s.wrapavoid;
 	"text-overflow" => d.ellipsis = s.ellipsis; d.ellipsistext = s.ellipsistext;
 	"overflow-clip-margin" => d.clipmargin = s.clipmargin; d.clipbox = s.clipbox;
@@ -12477,4 +12485,16 @@ fmin(a, b: real): real
 	if(a < b)
 		return a;
 	return b;
+}
+
+# overflow-wrap's own value is kept in keepall's bits 3 and 4, beside
+# word-break's (keep-all 1, manual 2, auto-phrase 3, break-word 4);
+# anywhere is what they make together: word-break: break-word is
+# overflow-wrap: anywhere whatever overflow-wrap is (Text 4 §5.2)
+wrapany(st: ref St)
+{
+	if((st.keepall & 7) == 4)
+		st.anywhere = 2;
+	else
+		st.anywhere = (st.keepall >> 3) & 3;
 }

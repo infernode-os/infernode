@@ -7514,6 +7514,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		sh = clamph(b, rh, cbh);
 		ch = sh - vextra(b);
 		ratfloor = st.minheight.kind == Style->Lauto && !isscroller(b);
+	} else if(st.height.kind == Style->Lauto && b.subrh == nil && (c := containh(b)) >= 0) {
+		# size containment: its explicit intrinsic height is its height,
+		# definite, the fr rows sharing it (contain-intrinsic-size-023)
+		sh = clamph(b, c, cbh);
+		ch = sh - vextra(b);
 	}
 	colgap := 0;
 	rowgap := 0;
@@ -8845,7 +8850,7 @@ gridabs(l: ref L, b: ref Box, cols: array of ref Track, cpos: array of int, colg
 		if(!isabs(k))
 			continue;
 		cb := cbof(l, k);
-		if(cb == b)
+		if(cb == b && !b.orthcb)	# (an orthogonal shell's inner grid is positioned by the shell: its child's static position is the content box's, grid-abspos-staticpos-justify-self-vertWM-003)
 			pend(l, ref Abs(k, cb, b, b.bl, b.bt, nil, 0, ref gridabsarea(b, k, cols, cpos, colgap, colnames, ncexp, rows, rpos, rowgap, rownames, nrexp, ars), nil, 0, 0));
 		else
 			pend(l, ref Abs(k, cb, b, b.bl, b.bt, nil, 0, nil, nil, 3, 0));	# the static position is in the grid's content box, the containing block elsewhere (grid-abspos-staticpos-align-items-center)
@@ -9112,6 +9117,9 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	else if(st.height.kind == Style->Lauto && b.subrh == nil && (rh := ratioh(b, b.w)) >= 0)
 	{
 		sh = clamph(b, rh, cbh);	# from its width through its ratio, as a grid's (column-auto-repeat-003)
+		ch = sh - vextra(b);
+	} else if(st.height.kind == Style->Lauto && b.subrh == nil && (c := containh(b)) >= 0) {
+		sh = clamph(b, c, cbh);	# size containment's, definite, as a grid's (grid-lanes-contain-intrinsic-size-row-002)
 		ch = sh - vextra(b);
 	}
 	colgap := 0;
@@ -13235,6 +13243,12 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 	rtl := horiz && g.st.dirrtl;
 	if(horiz && from.safe & (bit << 8) && k.st.dirrtl != g.st.dirrtl)
 		rtl = !rtl;	# self-start and self-end: the item's direction (grid-abspos-staticpos-justify-self-rtl-002)
+	ki := k;
+	if(k.orth != nil)
+		ki = k.orth;
+	if(!horiz && g.st.xposed && from.safe & (bit << 8) && !vert(ki.st.wmode) &&
+	   (g.st.wmode == Style->WMvrl || g.st.wmode == Style->WMsrl) != ki.st.dirrtl)
+		rtl = !rtl;	# a horizontal item's own start across a vertical grid: its left, the block end of vertical-rl (grid-abspos-staticpos-align-self-vertWM-002)
 	case al {
 	Style->ALend or Style->ALflowend or Style->ALlastbaseline =>
 		# (last baseline's fallback is safe end)
@@ -13401,6 +13415,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	k := a.box;
 	toplayer(k);
 	st := k.st;
+	cbr := pr;	# the containing block's padding box, a grid area's grid's
 	sr := pr;	# the static position rectangle: the containing block's padding box, a grid area, or a flex or grid container's content box
 	if(a.area != nil) {
 		sr = *a.area;
@@ -13584,19 +13599,28 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				jsafe = flexspsafe(a, k, 1);
 			} else if(a.sparent.kind == Kgrid)
 				ja = gridspalign(a, k, 1);
-			if(jsafe && k.w + k.ml + k.mr > cbw && !(a.cb != nil && a.cb.orthcb))	# against the containing block, not the static rectangle (flex-abspos-align-self-safe-outer-cb-003)
+			jover := jsafe && k.w + k.ml + k.mr > cbw && !(a.cb != nil && a.cb.orthcb);	# against the containing block, not the static rectangle (flex-abspos-align-self-safe-outer-cb-003)
+			if(jover && a.flexsp != 3 && a.sparent.kind != Kgrid)
 				ja = Style->ALstart;
+			garea := a.flexsp == 0 && a.area != nil && a.sparent.kind == Kgrid;	# safe against the grid's padding box, not the area (grid-abspos-staticpos-align-self-safe-001)
+			jsr := sr;
+			if(garea && jsafe && k.w + k.ml + k.mr > cbr.dx()) {
+				jsr = cbr;
+				ja = Style->ALstart;
+				if(a.sparent.st.dirrtl)
+					ja = Style->ALend;
+			}
 			case ja {
 			Style->ALstart or Style->ALleft =>
-				x = sr.min.x + k.ml;
+				x = jsr.min.x + k.ml;
 			Style->ALend or Style->ALright =>
-				x = sr.max.x - k.mr - k.w;
+				x = jsr.max.x - k.mr - k.w;
 			Style->ALcenter =>
-				x = sr.min.x + (sr.dx() - k.w - k.ml - k.mr)/2 + k.ml;
+				x = jsr.min.x + (jsr.dx() - k.w - k.ml - k.mr)/2 + k.ml;
 			}
 			# safe: not past the containing block's start either
 			# (grid-abspos-staticpos-align-self-safe-outer-cb-001)
-			if(jsafe && x - k.ml < pr.min.x && !(a.cb != nil && a.cb.orthcb))
+			if(jsafe && !garea && x - k.ml < pr.min.x && !(a.cb != nil && a.cb.orthcb))
 				x = pr.min.x + k.ml;
 		}
 	}
@@ -13652,17 +13676,24 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				asafe = flexspsafe(a, k, 0);
 			} else if(a.sparent.kind == Kgrid)
 				aa = gridspalign(a, k, 0);
-			if(asafe && h + k.mt + k.mb > cbh && !(a.cb != nil && a.cb.orthcb))
+			aover := asafe && h + k.mt + k.mb > cbh && !(a.cb != nil && a.cb.orthcb);
+			if(aover && a.flexsp != 3 && a.sparent.kind != Kgrid)
 				aa = Style->ALstart;
+			garea := a.flexsp == 0 && a.area != nil && a.sparent.kind == Kgrid;
+			asr := sr;
+			if(garea && asafe && h + k.mt + k.mb > cbr.dy()) {
+				asr = cbr;
+				aa = Style->ALstart;
+			}
 			case aa {
 			Style->ALstart =>
-				y = sr.min.y + k.mt;
+				y = asr.min.y + k.mt;
 			Style->ALend =>
-				y = sr.max.y - k.mb - h;
+				y = asr.max.y - k.mb - h;
 			Style->ALcenter =>
-				y = sr.min.y + (sr.dy() - h - k.mt - k.mb)/2 + k.mt;
+				y = asr.min.y + (asr.dy() - h - k.mt - k.mb)/2 + k.mt;
 			}
-			if(asafe && y - k.mt < pr.min.y && !(a.cb != nil && a.cb.orthcb))
+			if(asafe && !garea && y - k.mt < pr.min.y && !(a.cb != nil && a.cb.orthcb))
 				y = pr.min.y + k.mt;
 		}
 	}
@@ -14011,6 +14042,16 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 	st := b.st;
 	if(st.xposed)
 		(iw, ih) = (ih, iw);	# laid out across: its natural size turned
+	cont := st.contain & Style->CTsize && !b.svg;
+	if(cont) {
+		# size containment: no natural size but contain-intrinsic-size's,
+		# no natural ratio (Contain 2 §3.2; contain-intrinsic-size-020)
+		(iw, ih) = (0, 0);
+		if(st.cisw.kind == Style->Lpx)
+			iw = ir(st.cisw.px);
+		if(st.cish.kind == Style->Lpx)
+			ih = ir(st.cish.px);
+	}
 	w := -1;
 	h := -1;
 	if((st.width.kind == Style->Lpx || st.width.kind == Style->Lcalc) && b != nowidth) {	# (measured for a keyword min or max: its width aside, replaced-min-width-min-content)
@@ -14042,6 +14083,11 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			w = nw - hextra(b);
 	}
 	ratio := aspect(b, iw, ih);
+	if(cont) {
+		ratio = st.aspect;
+		if((ratio <= 0.0 || st.aspectauto) && (ar := attrratio(b)) > 0.0)
+			ratio = ar;	# width and height attributes are aspect-ratio: auto w / h, whose fallback stands (canvas-contain-size)
+	}
 	if(b.svg) {
 		# an SVG's dimensions (SVG 2 §8.6, CSS 2.2 §10.3.2, §10.6.2): its
 		# own, a percentage of the containing block, a ratio alone
@@ -14643,6 +14689,22 @@ truereplaced(b: ref Box): int
 # the default 300x150 of an iframe, embed or object, or of an svg with
 # neither its dimensions nor a viewBox, is a size, not a ratio (CSS 2.2
 # §10.3.2 gives them none); a canvas's bitmap has one
+# an img's, canvas's or video's width and height attributes as the
+# ratio they map to (HTML �15.4.3), 0 for none
+attrratio(b: ref Box): real
+{
+	if(b.node == 0 || curdoc == nil)
+		return 0.0;
+	case curdoc.nodes[b.node].tag {
+	Dom->Timg or Dom->Tcanvas or Dom->Tvideo =>
+		w := real curdoc.attr(b.node, "width");
+		h := real curdoc.attr(b.node, "height");
+		if(w > 0.0 && h > 0.0)
+			return w / h;
+	}
+	return 0.0;
+}
+
 hasratio(b: ref Box): int
 {
 	if(b.node == 0 || curdoc == nil)
@@ -16788,7 +16850,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		s = hyphenin(b, s, lang);
 	# Thai: between the words a dictionary finds (UAX #14 SA)
 	thai: array of byte;
-	if(wordbreak != nil && st.keepall != 1 && st.keepall != 2)	# (keep-all: none either, word-break-keep-all-003)
+	if(wordbreak != nil && (st.keepall & 7) != 1 && (st.keepall & 7) != 2)	# (keep-all: none either, word-break-keep-all-003)
 		thai = wordbreak->breaks(s);
 	i := 0;
 	while(i < len s) {
@@ -18005,7 +18067,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			if(avoidon && ln.content)
 				segavoid = brkdepth(ln, it);
 			segx0 = ln.x - gt;
-			brk := it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it)) && canbreak(ln, it);
+			brk := it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it) || wordbefore(ln, it)) && canbreak(ln, it);
 			segx0 = -1.0;
 			segavoid = -1;
 			if(brk) {
@@ -19398,6 +19460,24 @@ spacebefore(ln: ref Ln, it: ref Item): int
 			return 1;
 		ws := f.box.st.whitespace;
 		return ws != Style->Wnowrap && ws != Style->Wpre;
+	}
+	return 0;
+}
+
+# Is the item a nowrap word that follows a word of wrapping text on
+# the line, the boundary between them outside nowrap text?  Then the
+# characters at the join decide, as between any two texts: word-break:
+# break-all breaks there (break-boundary-2-chars-001).
+wordbefore(ln: ref Ln, it: ref Item): int
+{
+	for(fl := ln.frags; fl != nil; fl = tl fl) {
+		f := hd fl;
+		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
+			continue;
+		if(f.kind != Ftext || f.box == nil || f.box == it.box || f.text == "" || f.text == "\u00AD" || isblankrun(f.text) || hangsep(f.text))
+			return 0;
+		ws := f.box.st.whitespace;
+		return ws != Style->Wnowrap && ws != Style->Wpre && !nowrapbetween(f.box, it.box);
 	}
 	return 0;
 }
@@ -23559,7 +23639,7 @@ mixedbackground(dst: ref Image, b: ref Box, r: Rect)
 			}
 		} else {
 			br := bgcliprect(b, r, ck, bglocal(st));
-			fillbox(dst, b, br, bcolor(st, st.bgcolor));
+			fillboxin(dst, b, br, r, bcolor(st, st.bgcolor));
 		}
 	}
 	for(i := len st.bg - 1; i >= 0; i--) {
@@ -23793,7 +23873,7 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 	st := b.st;
 	if(visible(bcolor(st, st.bgcolor))) {
 		br := bgcliprect(b, r, bgclip(st), bglocal(st));
-		fillbox(dst, b, br, bcolor(st, st.bgcolor));	# currentcolor is the box's own colour (currentcolor-001)
+		fillboxin(dst, b, br, r, bcolor(st, st.bgcolor));	# currentcolor is the box's own colour (currentcolor-001)
 	}
 	if(hasradius(b) && hasimage(st)) {
 		# rounded corners clip the images too (Backgrounds 3 §5.3): drawn
@@ -24249,6 +24329,68 @@ fillbox(dst: ref Image, b: ref Box, r: Rect, c: int)
 		dst.fillpath(rrect(r, rtl, rtr, rbr, rbl), ~0, colorimg(c), (0, 0));
 	} else
 		dst.draw(r, colorimg(c), nil, (0, 0));
+}
+
+# fill r, inside the border box bb: its corners are the border box's
+# radii less how far r is inset there, each side's own (Backgrounds 3
+# §5.2: the padding and content edges' curves; clip-rounded-corner)
+fillboxin(dst: ref Image, b: ref Box, r, bb: Rect, c: int)
+{
+	if(!rectok(r) || !hasradius(b) || r.eq(bb)) {
+		fillbox(dst, b, r, c);
+		return;
+	}
+	(rtl, rtr, rbr, rbl) := radii(b);
+	(l, t, rr, bo) := (r.min.x - bb.min.x, r.min.y - bb.min.y, bb.max.x - r.max.x, bb.max.y - r.max.y);
+	# overlapping radii are scaled on the border box first
+	(w, h) := (bb.dx(), bb.dy());
+	f := 1.0;
+	f = minf(f, real w / real nz1(rtl + rtr));
+	f = minf(f, real w / real nz1(rbl + rbr));
+	f = minf(f, real h / real nz1(rtl + rbl));
+	f = minf(f, real h / real nz1(rtr + rbr));
+	x := array[] of {maxf(0.0, real rtl*f - real l), maxf(0.0, real rtr*f - real rr), maxf(0.0, real rbr*f - real rr), maxf(0.0, real rbl*f - real l)};
+	y := array[] of {maxf(0.0, real rtl*f - real t), maxf(0.0, real rtr*f - real t), maxf(0.0, real rbr*f - real bo), maxf(0.0, real rbl*f - real bo)};
+	(iw, ih) := (real r.dx() + 0.5, real r.dy() + 0.5);
+	if(x[0] + x[1] > iw || x[3] + x[2] > iw || y[0] + y[3] > ih || y[1] + y[2] > ih) {
+		fillbox(dst, b, r, c);	# corners that overlap in it: as before (background-clip-content-box-with-border-radius-002)
+		return;
+	}
+	dst.fillpath(erect(r, x, y), ~0, colorimg(c), (0, 0));
+}
+
+# a rectangle whose corners (top left, top right, bottom right,
+# bottom left) are quarter ellipses of radii x[i], y[i]
+erect(r: Rect, x, y: array of real): ref Path
+{
+	p := Path.new();
+	x0 := real r.min.x;
+	y0 := real r.min.y;
+	x1 := real r.max.x;
+	y1 := real r.max.y;
+	p.moveto(x0 + x[0], y0);
+	p.lineto(x1 - x[1], y0);
+	if(x[1] > 0.0 && y[1] > 0.0)
+		p.curveto(x1 - x[1] + x[1]*K, y0, x1, y0 + y[1] - y[1]*K, x1, y0 + y[1]);
+	else
+		p.lineto(x1, y0);
+	p.lineto(x1, y1 - y[2]);
+	if(x[2] > 0.0 && y[2] > 0.0)
+		p.curveto(x1, y1 - y[2] + y[2]*K, x1 - x[2] + x[2]*K, y1, x1 - x[2], y1);
+	else
+		p.lineto(x1, y1);
+	p.lineto(x0 + x[3], y1);
+	if(x[3] > 0.0 && y[3] > 0.0)
+		p.curveto(x0 + x[3] - x[3]*K, y1, x0, y1 - y[3] + y[3]*K, x0, y1 - y[3]);
+	else
+		p.lineto(x0, y1);
+	p.lineto(x0, y0 + y[0]);
+	if(x[0] > 0.0 && y[0] > 0.0)
+		p.curveto(x0, y0 + y[0] - y[0]*K, x0 + x[0] - x[0]*K, y0, x0 + x[0], y0);
+	else
+		p.lineto(x0, y0);
+	p.close();
+	return p;
 }
 
 K: con 0.5522847498;	# cubic approximation of a quarter circle

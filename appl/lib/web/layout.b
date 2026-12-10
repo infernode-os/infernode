@@ -11872,7 +11872,12 @@ splitword(it: ref Item, avail: real): (ref Item, ref Item)
 	h.w = it.face.width(h.text);
 	t := ref *it;
 	t.text = s[k:];
-	t.w = it.face.width(t.text);
+	# the rest is measured only when it may fit a line: a word far wider
+	# is cut again, and was measured whole for every line it was cut
+	# into (6000 letters under word-break: break-word took a minute)
+	t.w = it.w - h.w;
+	if(t.w < 4.0*avail + 64.0)
+		t.w = it.face.width(t.text);
 	return (h, t);
 }
 

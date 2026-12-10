@@ -309,6 +309,23 @@ testSvgArcNaN(t: ref T)
 	t.assert(ms < 2000, sys->sprint("three paths took %d ms", ms));
 }
 
+# A word of 20000 letters under word-break: break-word, cut into lines:
+# each cut measured the whole rest of the word again, so the time went
+# as the square of its length (6000 letters held a fuzzed page past its
+# deadline)
+testLongWordBreak(t: ref T)
+{
+	w := "";
+	for(i := 0; i < 20000; i++)
+		w[len w] = 'x';
+	writefile(t, "word.html", "<div style='word-break: break-word'>" + w + "</div>");
+	t0 := sys->millisec();
+	renderclean(t, "word.html", 320, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("word.html %d ms", ms));
+	t.assert(ms < 3000, sys->sprint("a long word took %d ms", ms));
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -405,6 +422,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("TileFarOff", testTileFarOff);
 	run("WarpNested", testWarpNested);
 	run("SvgArcNaN", testSvgArcNaN);
+	run("LongWordBreak", testLongWordBreak);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

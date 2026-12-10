@@ -8,6 +8,8 @@ llm-recorder (service) - enumerate numeric subdirectories of a mount, sample a u
 llm-sessions (display) - render a multi-track timeline of vertical bars positioned by sample timestamp and scaled by token count
 mem-gauge (display) - render per-pool used/max horizontal bars parsed from a /dev/memory-format snapshot file
 net-gauge (display) - render tcp/udp connection-count headlines from a two-line census file and a sparkline of the tcp column from a history file
+nn-fit (service) - fit a neural network to a file of examples, again whenever the file changes, and write the network, each pass's loss and a status line
+nn-loss (service) - write a neural network's loss on each example of a file, again whenever the network or the file changes, and a status line with the mean and the greatest
 position-table (display) - read every file in a positions directory as a one-line record and render a scrollable four-column table
 proc-list (display) - render a scrollable process table joined from a status-snapshot file and a per-pid rate file, with row selection and a key-triggered kill
 risk-gauge (display) - render a fixed label/value metric column from a five-field file at the mount path plus two files at sibling paths of the mount
@@ -15,6 +17,7 @@ scene-fixture (service) - mount a scenefs at its mount point and drive it with s
 signal-feed (display) - parse one whitespace-separated record per line from the file at the mount path and render a scrollable colour-coded list
 sparkline (display) - render the last column of a history-style file as one anti-aliased trend line with a headline value
 sysmon-svc (service) - poll /dev/memory, /prog/*/status, and /net conversation status at 1 Hz and rewrite current-snapshot and ring-buffer history files
+take (service) - copy the files named after its mount from the mount into its output directory, again whenever one changes
 tk-notes (tk-display) - build entry/button/listbox Tk widgets, append entry text as lines to a notes file, and mirror that file into the listbox
 video-ctl (tk-display) - build play/pause/stop/seek Tk buttons that write transport commands to a vid9p ctl file, with a label mirroring stream status
 video-pane (display) - render a decoded video feed from a vid9p stream directory, compositing I420 frames through the mpeg remap24 path into the pane, with the layers bound into the feed's layer/ directory drawn over them

@@ -549,6 +549,24 @@ nwatches(c: ref Composition): int
 	return n;
 }
 
+# the shipped composition over nn(2): three services with their
+# parameters and two watches, no layout
+testNnJudgeComposition(t: ref T)
+{
+	(c, err) := matrixlib->parsecomposition(readfile("/lib/matrix/compositions/nn-judge"));
+	t.assertnil(err, "nn-judge parses");
+	if(c == nil)
+		t.fatal("nil composition");
+	t.assert(c.layout == nil, "headless");
+	t.asserteq(nservices(c), 3, "three services");
+	t.asserteq(nwatches(c), 2, "two watches");
+	t.assertseq(servicebyname(c, "take").params, "fit.ex new.ex", "take's files");
+	t.assertseq(servicebyname(c, "nn-loss").mount, "/tmp/matrix", "nn-loss reads Matrix's data");
+	t.assertseq(servicebyname(c, "nn-loss").params, "net=nn-fit/net.nn in=take/new.ex", "nn-loss's parameters");
+	for(sl := c.services; sl != nil; sl = tl sl)
+		t.assert(readfile("/lib/matrix/man/" + (hd sl).name) != "", (hd sl).name + " has a contract");
+}
+
 testWatchGrammar(t: ref T)
 {
 	# The architecture doc's example, verbatim shape.
@@ -1316,6 +1334,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("UnrecognizedLine", testUnrecognizedLine);
 	run("CommentsAndBlanks", testCommentsAndBlanks);
 	run("TextRoundTrip", testTextRoundTrip);
+	run("NnJudgeComposition", testNnJudgeComposition);
 	run("WatchGrammar", testWatchGrammar);
 	run("WatchTerminator", testWatchTerminator);
 	run("WatchErrors", testWatchErrors);

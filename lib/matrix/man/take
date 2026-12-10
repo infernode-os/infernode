@@ -1,0 +1,32 @@
+NAME
+	take (service) - copy the files named after its mount from the mount into its output directory, again whenever one changes
+
+INTERFACE
+	service (MatrixService)
+
+PARAMETERS
+	file ...		names of files of the mount itself (no
+				paths, none beginning with a dot); one at
+				least
+
+READS
+	<file>			each file named, whole
+
+WRITES
+	<file>			a copy of each, replaced whole when the
+				original's version, time or length changes
+
+DESCRIPTION
+	A service sees its one mount and its own output directory, so
+	services that work on one another's output mount /tmp/matrix.
+	Take is the line of a composition that says what from outside
+	Matrix's data they may have: mount it on the directory that
+	holds the data and name the files.  It looks every two seconds.
+	A file not yet there is taken when it appears; a file that goes
+	away leaves its last copy.
+
+EXAMPLE
+	service take /usr/me/cam fit.ex new.ex
+
+SEE ALSO
+	nn-fit, nn-loss

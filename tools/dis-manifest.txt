@@ -579,6 +579,8 @@ dis/matrix/llm-recorder.dis
 dis/matrix/llm-sessions.dis
 dis/matrix/mem-gauge.dis
 dis/matrix/net-gauge.dis
+dis/matrix/nn-fit.dis
+dis/matrix/nn-loss.dis
 dis/matrix/position-table.dis
 dis/matrix/proc-list.dis
 dis/matrix/risk-gauge.dis
@@ -586,6 +588,7 @@ dis/matrix/scene-fixture.dis
 dis/matrix/signal-feed.dis
 dis/matrix/sparkline.dis
 dis/matrix/sysmon-svc.dis
+dis/matrix/take.dis
 dis/matrix/tk-notes.dis
 dis/matrix/video-ctl.dis
 dis/matrix/video-pane.dis

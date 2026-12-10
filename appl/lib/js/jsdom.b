@@ -605,6 +605,8 @@ domnatives(): int
 	method(o, "storeload", 1, dn_storeload);
 	method(o, "jar", 0, dn_jar);
 	method(o, "jaradd", 1, dn_jaradd);
+	method(o, "cookies", 4, dn_cookies);
+	method(o, "hasjar", 0, dn_hasjar);
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
 	value(o, "url", strv(tojs(pgh.url)));
@@ -1208,6 +1210,93 @@ dn_jar(nil: V, nil, nil: int, nil: V, nil: int): V
 	if(fd == nil)
 		return null;
 	return strv(jslex->utf16(readfd(fd)));
+}
+
+# whether there is a jar (a webfs): asked once by the prelude
+dn_hasjar(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	(ok, nil) := sys->stat(Webfs + "/cookies");
+	return bool(ok >= 0);
+}
+
+# document.cookie's value for a page at host and path (secure: it came
+# by https) at now, in ms: the jar's cookies a script may see, by RFC
+# 6265's rules, the longest paths first; null if there is no jar.  The
+# prelude did this itself, line by line, at every read, and pages read
+# document.cookie hundreds of times: it was a third of the time a news
+# page's scripts ran.
+dn_cookies(nil: V, a, n: int, nil: V, nil: int): V
+{
+	host := tostring(arg(a, n, 0));
+	path := tostring(arg(a, n, 1));
+	secure := truthy(arg(a, n, 2));
+	now := tonumber(arg(a, n, 3));
+	fd := sys->open(Webfs + "/cookies", Sys->OREAD);
+	if(fd == nil)
+		return null;
+	jar := jslex->utf16(readfd(fd));
+	fd = nil;
+	# (path length, name=value), in the jar's order
+	sel: list of (int, string);
+	nsel := 0;
+	f := array[7] of string;
+	i := 0;
+	nj := len jar;
+	while(i <= nj) {
+		for(e := i; e < nj && jar[e] != '\n'; e++)
+			;
+		# the line's fields, at single blanks; those missing are "0"
+		nf := 0;
+		st := i;
+		for(k := i; k <= e; k++)
+			if(k == e || jar[k] == ' ') {
+				if(nf < len f)
+					f[nf] = jar[st:k];
+				nf++;
+				st = k + 1;
+			}
+		i = e + 1;
+		if(nf < 3)
+			continue;
+		for(k = nf; k < len f; k++)
+			f[k] = "0";
+		(dom, cpath, nv, exp, sec, http, hostonly) := (f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
+		if(http == "1" || sec == "1" && !secure)
+			continue;
+		x := real exp;
+		if(x != 0.0 && x * 1000.0 <= now)
+			continue;
+		if(host != dom && (hostonly == "1" || !endswith(host, "." + dom)))
+			continue;
+		lp := len cpath;
+		if(!(path == cpath || len path > lp && path[0:lp] == cpath && (lp > 0 && cpath[lp-1] == '/' || path[lp] == '/')))
+			continue;
+		sel = (lp, nv) :: sel;
+		nsel++;
+	}
+	if(nsel == 0)
+		return strv("");
+	# longest path first, and as the jar has them among equals
+	c := array[nsel] of (int, string);
+	for(k := nsel - 1; k >= 0; k--) {
+		c[k] = hd sel;
+		sel = tl sel;
+	}
+	for(k = 1; k < nsel; k++) {
+		t := c[k];
+		for(j := k; j > 0 && c[j-1].t0 < t.t0; j--)
+			c[j] = c[j-1];
+		c[j] = t;
+	}
+	out := c[0].t1;
+	for(k = 1; k < nsel; k++)
+		out += "; " + c[k].t1;
+	return strv(out);
+}
+
+endswith(s, suffix: string): int
+{
+	return len s >= len suffix && s[len s - len suffix:] == suffix;
 }
 
 dn_jaradd(nil: V, a, n: int, nil: V, nil: int): V

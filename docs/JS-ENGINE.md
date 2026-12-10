@@ -1454,3 +1454,44 @@ A fifth less parsing and a twelfth less in first calls.  (All
 twenty-one sites were loaded again, but in an hour when what had not
 changed ran 30% slower, the prelude from its image among it; their
 sums say nothing, and are not in the table above.)
+
+### Scripts run: the time was in our own `document.cookie`
+
+With parsing and the first calls measured, what is left of a page is
+its scripts running.  The engine's own sampler (`/env/jsprofile`: the
+JavaScript function in hand every millisecond) says where, and it is
+the one to believe: a SIGPROF sampler over the whole emulator, with
+Limbo lines taken from the program counter, named `for in`'s key list
+as 7% of a news page, and counting its calls showed 74 of them and
+6 ms.
+
+BBC News, the samples that fall in script (773 of 4,083; the rest the
+page is waiting): 240 in `document.cookie`'s getter and setter, 106
+more in `parseurl`, `pct` and `baseurl` under them and under every URL
+a script resolves; nearly half.  Target: 217 of 1,043.  None of that
+is the page's code.  It is `lib/js/dom.js`, which on every read of
+`document.cookie` parsed the page's URL again in JavaScript, read all
+of webfs's cookie file over 9P and split, tested and sorted every line
+of it; the setter read the whole file to learn whether there was one;
+and `baseurl()` searched the document for a `<base>` at each URL.
+Consent and analytics scripts read `document.cookie` hundreds of times
+a load.
+
+Now the page's URL is parsed once for each URL it has, `baseurl()` is
+kept until the document changes, and the choosing of cookies is the
+host's (`N.cookies`, in `jsdom.b`: the same rules, RFC 6265's, over
+the file's lines without making an object for each).  The old and the
+new `dom.js` in turn, least of three loads, scripts' run time in ms:
+
+| | before | after |
+|---|---|---|
+| BBC News | 746 | 619 |
+| Target | 1,100 | 932 |
+
+Instagram, LinkedIn, X and the Guardian read few cookies and are as
+they were (Instagram 218 to 439 before and 248 to 349 after over four
+pairs: its spread, not a change).  `tests/host/js_cookie_test.sh`
+holds what `document.cookie` gives, against a server that sets nine
+cookies; it gave the same before the change, except that a cookie a
+script set with `max-age=0` was read back for the rest of that second,
+which is fixed.

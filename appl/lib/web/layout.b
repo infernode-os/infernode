@@ -330,6 +330,8 @@ unchanged(b: ref B, n: int): int
 			return 0;	# its marker is its image once that has come
 		if(c.st[n] != nil && c.st[n].smgroup)
 			return 0;	# its scroll markers are its descendants'
+		if(c.dcontent != nil && c.dcontent[n] != nil)
+			return 0;	# a details element: its content's box is its ::details-content's, which reuse does not keep
 	* =>
 		return 1;
 	}
@@ -868,6 +870,8 @@ element1a(b: ref B, n: int): list of ref Box
 	b.noreuse -= nr;
 	b.counters = ctrleave(own, n);
 	kids = rev(kids);
+	if(b.c.dcontent != nil && (ds := b.c.dcontent[n]) != nil && ds.display != Style->Dcontents)
+		kids = detailscontent(b, n, ds, kids);
 	if(kind == Kinline) {
 		# cells in it go in an anonymous inline table first (§17.2.1);
 		# then an inline box around blocks is split into inline pieces
@@ -894,6 +898,57 @@ element1a(b: ref B, n: int): list of ref Box
 		return box :: g :: nil;
 	}
 	return box :: nil;
+}
+
+# A details element's children but its summary, in the box of its
+# ::details-content (HTML §15.3.12), after the summary; its own
+# ::before and ::after stay outside (details-pseudo-elements-001, -003)
+detailscontent(b: ref B, n: int, ds: ref St, kids: list of ref Box): list of ref Box
+{
+	sum := 0;
+	for(m := b.d.nodes[n].first; m != 0; m = b.d.nodes[m].next)
+		if(b.d.nodes[m].kind == Dom->Element && b.d.nodes[m].tag == Dom->Tsummary && b.d.nodes[m].ns == Dom->HTML) {
+			sum = m;
+			break;
+		}
+	pre, in, post: list of ref Box;
+	seen := 0;	# a child of n's box come: generated boxes after it are ::after's
+	for(l := kids; l != nil; l = tl l) {
+		k := hd l;
+		if(k.node == n && k.kind != Ktext) {
+			if(seen)
+				post = k :: post;
+			else
+				pre = k :: pre;
+		} else if(sum != 0 && k.node == sum)
+			pre = k :: pre;
+		else {
+			in = k :: in;
+			seen = 1;
+		}
+	}
+	if(ds.display == Style->Dnone) {
+		# closed: only the summary and the element's own ::before and
+		# ::after are shown (details-after, details-pseudo-elements-002)
+		r := rev(post);
+		for(; pre != nil; pre = tl pre)
+			r = hd pre :: r;
+		return r;
+	}
+	(kind, inl) := boxkind(ds);
+	c := newbox(kind, inl, n, ds);
+	# ::details-content::before and ::after, first and last in it
+	if(b.c.dafter != nil && (gs := b.c.dafter[n]) != nil && (g := generated(b, n, gs)) != nil)
+		in = g :: in;
+	in = rev(in);
+	if(b.c.dbefore != nil && (gs = b.c.dbefore[n]) != nil && (g = generated(b, n, gs)) != nil)
+		in = g :: in;
+	c.kids = fixkids(c, in);
+	r := rev(post);
+	r = c :: r;
+	for(; pre != nil; pre = tl pre)
+		r = hd pre :: r;
+	return r;
 }
 
 # a scroll container's ::scroll-marker-group (Overflow 5 §3.2): a box

@@ -36,3 +36,4 @@ css/CSS2/text/text-transform-bicameral-016.xht
 css/CSS2/text/text-transform-bicameral-022.xht
 css/css-display/run-in/run-in-contains-run-in-003.xht
 css/css-tables/collapsed-border-remove-cell.html
+css/css-position/sticky/position-sticky-table-tr-bottom.html

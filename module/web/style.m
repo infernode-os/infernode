@@ -396,6 +396,9 @@ Style: module
 		placeholder:	array of ref St;	# ::placeholder's, where rules give it one
 		scrollmarker:	array of ref St;	# ::scroll-marker's, where it has content
 		smgroup:	array of ref St;	# ::scroll-marker-group's, where rules give it one
+		dcontent:	array of ref St;	# a details element's ::details-content
+		dbefore:	array of ref St;	# its ::details-content::before
+		dafter:	array of ref St;	# and ::after
 	};
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;

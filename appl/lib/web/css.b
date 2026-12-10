@@ -1319,9 +1319,12 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					# element's content, before or after it there
 					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil)) :: r;
 				}
-				pseudo = lower(pt.s);
-				if(!knownpe(pseudo))
+				pe := lower(pt.s);
+				if(!knownpe(pe))
 					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
+				if(pseudo == "details-content" && (pe == "before" || pe == "after"))
+					pe = "details-content::" + pe;	# generated inside the content's box, not the element's
+				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
 				continue;

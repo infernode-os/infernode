@@ -333,8 +333,15 @@ Session.resize(s: self ref Session, width, height: int)
 	lock(s);
 	s.width = width;
 	s.height = height;
-	if(s.pg != nil)
-		s.pg.relayout(width, height);
+	if(s.pg != nil) {
+		{
+			dolay(s, s.pg, Lrelayout, width, height);
+		} exception e {
+		"*" =>
+			unlock(s);
+			raise e;
+		}
+	}
 	unlock(s);
 }
 
@@ -352,7 +359,7 @@ Session.zoom(s: self ref Session, r: real): real
 		s.pg.env.dpr = r;
 		s.pg.computed = nil;	# every length: restyled whole, not what changed
 		{
-			s.pg.update();
+			dolay(s, s.pg, Lupdate, 0, 0);
 		} exception e {
 		"*" =>
 			unlock(s);
@@ -1742,7 +1749,7 @@ target1(s: ref Session, pg: ref Pg, frag: string): int
 update(s: ref Session, pg: ref Pg)
 {
 	{
-		pg.update();
+		dolay(s, pg, Lupdate, 0, 0);
 	} exception e {
 	"*" =>
 		fault(s, "laying out", e);
@@ -2608,7 +2615,17 @@ Realm: adt {
 	sels:	list of (string, array of ref Css->Sel);	# selectors parsed, most recent first
 	imaging:	int;	# the page's images are being fetched
 	pics:	list of string;	# the images fetched or being fetched for it
+	lay:	chan of ref Lay;	# to its layouter (layouter)
+	laygone:	int;	# the layouter told to go (the session's lock held)
 };
+
+# What the realm's layouter is asked to do to its page
+Lay: adt {
+	op:	int;
+	w, h:	int;
+	reply:	chan of string;	# nil, or the exception it raised
+};
+Lupdate, Lrestyle, Lrelayout: con iota;
 
 Req: adt {
 	pick {
@@ -2704,7 +2721,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, chan of ref Lay, 0);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
@@ -2726,6 +2743,85 @@ restricted(r: ref Realm, pidc: chan of int)
 	if(fd != nil)
 		sys->fprint(fd, "restricted");
 	spawn realmrun(r, pidc);
+	spawn layouter(r);
+}
+
+# The page's scripts make its document, and what they make is laid out
+# by whoever asks next: a paint, a resize, a zoom, the realm itself.
+# Those are the browser's processes and a window's, not restricted, so
+# a document the scripts made too large to lay out was laid out in the
+# eighth of the heap left to everything else, and took it (a table
+# cloned into itself, zoomed: Style refused 18MB; then Dom 56 bytes,
+# the heap full: charon-fuzz 355145, 362021).  So a page with a realm
+# is styled and laid out here, restricted as the realm is, by the
+# caller's request: the caller holds the session's lock and waits, and
+# a refusal is an exception here, answered as one.
+layouter(r: ref Realm)
+{
+	for(;;) {
+		q := <-r.lay;
+		if(q == nil)
+			return;
+		err: string;
+		{
+			case q.op {
+			Lupdate =>
+				r.pg.update();
+			Lrestyle =>
+				r.pg.restyle();
+			Lrelayout =>
+				r.pg.relayout(q.w, q.h);
+			}
+		} exception e {
+		"*" =>
+			err = e;
+			if(err == nil)
+				err = "exception";
+		}
+		q.reply <-= err;
+	}
+}
+
+# pg's op done by its realm's layouter if it has one (the lock held),
+# else here; raises what it raised, but for a refusal of memory to the
+# layouter, which leaves the page as it was
+dolay(s: ref Session, pg: ref Pg, op, w, h: int)
+{
+	r := realmof(s);
+	if(r != nil && r.pg == pg && !r.laygone) {
+		q := ref Lay(op, w, h, chan of string);
+		r.lay <-= q;
+		if((err := <-q.reply) == nil)
+			return;
+		if(len err >= 13 && err[0:13] == "out of memory") {
+			# the realm's share is the page's: past it the page
+			# stays as it was laid out, and says why
+			toconsole(r.pg, "the page could not be laid out again: " + err);
+			fault(s, "laying out", err);
+			return;
+		}
+		raise err;
+	}
+	case op {
+	Lupdate =>
+		pg.update();
+	Lrestyle =>
+		pg.restyle();
+	Lrelayout =>
+		pg.relayout(w, h);
+	}
+}
+
+# the layouter told to go once the realm has: under the session's lock,
+# so no one is asking it then or after
+layoutergo(r: ref Realm)
+{
+	lock(r.s);
+	if(!r.laygone) {
+		r.laygone = 1;
+		r.lay <-= nil;
+	}
+	unlock(r.s);
 }
 
 # A task that runs too long (a script in an endless loop) holds the
@@ -2954,6 +3050,7 @@ dropealm(r: ref Realm)
 		;
 	}
 	sys->remove(sys->sprint("/tmp/.js/%d", r.pid));
+	spawn layoutergo(r);
 }
 
 realmof(s: ref Session): ref Realm
@@ -3151,7 +3248,7 @@ laidout(r: ref Realm)
 	if(d.gen == r.laidout)
 		return;
 	{
-		r.pg.update();
+		dolay(r.s, r.pg, Lupdate, 0, 0);
 	} exception e {
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: laying out after a script: %s\n", e);
@@ -3180,7 +3277,7 @@ styled(r: ref Realm)
 	if(d.gen == r.styled || d.gen == r.laidout)
 		return;
 	{
-		r.pg.restyle();
+		dolay(r.s, r.pg, Lrestyle, 0, 0);
 	} exception e {
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: styling after a script: %s\n", e);

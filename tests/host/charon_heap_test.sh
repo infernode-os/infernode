@@ -16,6 +16,14 @@
 # "already started"), where it copied the document again from each
 # copy until the heap was gone.
 #
+# Then tests/charon_memstop.dis: a node cloned into itself until its
+# realm is refused, the page then zoomed, resized and painted.  What
+# the scripts made was laid out by whoever asked next, a zoom in the
+# browser's process and not restricted, in the eighth of the heap left
+# to everything: Style was refused there and the session broke
+# (charon-fuzz 355145).  It is laid out by the realm's layouter,
+# restricted as the realm is; a refusal is its, and the page stays.
+#
 # Runs tests/charon_fuzz.dis on the pages (the engine directly, then a
 # session with scripts) in an emulator with a 256M heap; any refusal
 # but the script's own fails: to a restricted Prog (the realm, in which
@@ -25,7 +33,7 @@
 . "$(dirname "$0")/common.sh"
 
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
-for f in dis/tests/charon_fuzz.dis dis/lib/web/browser.dis; do
+for f in dis/tests/charon_fuzz.dis dis/tests/charon_memstop.dis dis/lib/web/browser.dis; do
 	[ -f "$ROOT/$f" ] || { echo "SKIP: $f not built"; exit 77; }
 done
 
@@ -48,6 +56,10 @@ page small '<p>x</p><script>var a = []; for(;;) { try { a.push({x: "y".repeat(20
 page double '<p>x</p><script>var a = ["x"]; for(;;) a = a.concat(a);</script>'
 page selfcopy '<p>a <b>b</b></p><script>document.body.appendChild(document.documentElement.cloneNode(true));</script>'
 
+# a document cloned into itself until the realm is refused
+mkdir -p "$W/full"
+printf '%s\n' '<div id=a>x <b>y</b></div><script>var a = document.getElementById("a"); for (var i = 0; i < 40; i++) { try { a.appendChild(a.cloneNode(true)); } catch (e) {} }</script>' > "$W/full/index.html"
+
 fail=0
 for mode in c1 c0; do
 	with_timeout 600 "$EMU" -$mode -pheap=256m -pmain=512m -pimage=512m -r"$ROOT" \
@@ -69,7 +81,15 @@ for mode in c1 c0; do
 	if [ -n "$t" ] && [ "$t" -gt 20000 ]; then
 		echo "FAIL: -$mode: selfcopy took $t ms: the copied script ran again"; f=1
 	fi
-	[ $f = 0 ] && echo "PASS: -$mode: each script stopped, nothing but it refused memory"
+	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis "file:///$T/full/index.html" > "$W/stop.$mode" 2>&1 < /dev/null
+	if ! grep -q '^ok ' "$W/stop.$mode"; then
+		echo "FAIL: -$mode: zoomed at the realm's limit: $(grep -E '^fail' "$W/stop.$mode" | head -1)"; f=1
+	elif grep 'cannot allocate' "$W/stop.$mode" | grep -qv 'restricted Prog'; then
+		echo "FAIL: -$mode: zoomed at the realm's limit, memory refused to more than the realm"
+		grep 'cannot allocate' "$W/stop.$mode" | grep -v 'restricted Prog' | head -2; f=1
+	fi
+	[ $f = 0 ] && echo "PASS: -$mode: each script stopped, nothing but it refused memory, its page laid out within its share"
 	[ $f = 0 ] || fail=1
 done
 [ $fail = 0 ] && echo "ALL PASS"

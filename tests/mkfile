@@ -255,6 +255,7 @@ TARG=\
 	xenith_race_helper.dis\
 	xenith_fuzz.dis\
 	charon_fuzz.dis\
+	charon_memstop.dis\
 	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\

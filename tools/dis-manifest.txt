@@ -731,6 +731,7 @@ dis/tests/bufio_test.dis
 dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
 dis/tests/charon_fuzz.dis
+dis/tests/charon_memstop.dis
 dis/tests/imgpool_compact.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis

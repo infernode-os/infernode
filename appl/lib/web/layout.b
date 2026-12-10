@@ -891,13 +891,24 @@ element1a(b: ref B, n: int): list of ref Box
 		firstletter(box, fs);
 	if(kind == Kblock || kind == Kcell)
 		box.fl = b.c.firstline[n];
+	# its ::scroll-button()s, boxes beside it after it (Overflow 5 §3.3;
+	# scroll-buttons-layout-parent)
+	after: list of ref Box;
+	if(b.c.sbutton != nil && (sb := b.c.sbutton[n]) != nil)
+		for(i := len sb - 1; i >= 0; i--)
+			if(sb[i] != nil && (g := generated(b, n, sb[i])) != nil)
+				after = g :: after;
 	if(st.smgroup && b.c.smgroup != nil && isscroller(box)) {
 		g := smgroupbox(b, n);
 		if(st.smgroup == 1)
-			return g :: box :: nil;
-		return box :: g :: nil;
+			return g :: box :: after;
+		# the buttons before the group after it (scroll-buttons-enabled)
+		r := g :: nil;
+		for(l := rev(after); l != nil; l = tl l)
+			r = hd l :: r;
+		return box :: r;
 	}
-	return box :: nil;
+	return box :: after;
 }
 
 # A details element's children but its summary, in the box of its

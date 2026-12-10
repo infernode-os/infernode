@@ -1179,6 +1179,27 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		for(k := 0; k < len cp; k++)
 			if(cp[k].kind == Spseudo && cp[k].name == "&")
 				hasnest = 1;
+		if(pseudo == "scroll-button") {
+			# ::scroll-button(<direction> | *) (Overflow 5 ง3.3): named
+			# by its logical direction, the physical ones as a
+			# horizontal-tb, left-to-right box has them
+			args := trim(pseudoargs);
+			if(len args != 1)
+				return nil;
+			dir := "";
+			if(args[0].kind == Kdelim && args[0].s == "*")
+				dir = "*";
+			else if(args[0].kind == Kident)
+				case lower(args[0].s) {
+				"block-start" or "up" =>	dir = "block-start";
+				"block-end" or "down" =>	dir = "block-end";
+				"inline-start" or "left" =>	dir = "inline-start";
+				"inline-end" or "right" =>	dir = "inline-end";
+				}
+			if(dir == "")
+				return nil;
+			pseudo = "scroll-button(" + dir + ")";
+		}
 		if(pseudo == "slotted") {
 			# A::slotted(B) (CSS Scoping ยง3.2.2): B a light node, A the
 			# slot it is assigned to, joined by an 'S' combinator

@@ -403,6 +403,7 @@ Style: module
 		dcontent:	array of ref St;	# a details element's ::details-content
 		dbefore:	array of ref St;	# its ::details-content::before
 		dafter:	array of ref St;	# and ::after
+		sbutton:	array of array of ref St;	# its ::scroll-button()s with content: block-start, inline-start, inline-end, block-end
 	};
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;

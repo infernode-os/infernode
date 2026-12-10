@@ -2452,7 +2452,7 @@ netbt()
 	tk->cmd(top, "pack .content.sec.in.bb -side top -anchor w -padx 4 -pady 3");
 	tk->cmd(top, "pack .content.sec.in.disc -side top -anchor w -padx 6");
 	sdim("bdl", "Nearby (Scan, pick one, Connect):");
-	slist("bl", 7);
+	slist("bl", 5);
 	for(i := 0; i < len bt_devs; i++){
 		(a, k) := bt_devs[i];
 		nm := bt_names[i];
@@ -2503,6 +2503,13 @@ netbt()
 		if(hidpid(hd f) > 0)
 			row += "  · in use as a mouse";
 		tk->cmd(top, ".content.sec.in.pl.lb insert end " + tk->quote(row));
+	}
+	# the price of the radio's coexistence mode (init and bton set it;
+	# ether(3), docs/BLUETOOTH.md), said where it can be acted on
+	if(up && wifi_ifc != nil){
+		sdim("wn1", "Wi-Fi shares the antenna: about half speed while");
+		sdim("wn2", "a device is connected. Ethernet is not affected;");
+		sdim("wn3", "turn Bluetooth off for full Wi-Fi speed.");
 	}
 }
 
@@ -2765,12 +2772,15 @@ netaction(verb: string)
 		if(verb == "btoff")
 			v = "down";
 		flashstatus("Bluetooth " + v + "...");
-		# Bluetooth on wants the Wi-Fi radio's power save on: they
-		# share an antenna, and with it off no LE connection is made
-		# while Wi-Fi is associated (init does the same at boot)
+		# Bluetooth on wants the Wi-Fi radio's power save on and its
+		# coexistence mode 4: they share an antenna, and without them
+		# LE connections fail while Wi-Fi is associated or busy (init
+		# does the same at boot)
 		if(verb == "bton" && wifi_ifc != nil &&
-		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil)
+		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil){
 			sys->fprint(pfd, "pm 2");
+			sys->fprint(pfd, "btcmode 4");
+		}
 		spawn ctlworker(v, v);
 	"btdisc" =>
 		v := "off";

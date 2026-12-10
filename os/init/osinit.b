@@ -1998,11 +1998,19 @@ btsetup()
 # it. The driver keeps the setting for the radio's bring-up, whenever
 # that comes; no radio, nothing done.
 #
+# Its coexistence mode is 4 as well: with the firmware's own, under
+# heavy Wi-Fi traffic an LE connection was made 1 time in 11; with 4,
+# 6 in 7. It costs about half the Wi-Fi's receive rate while a
+# Bluetooth link is up (31 Mbit/s to 16 on a Pi 5), nothing while none
+# is (#1401).
+#
 btradiopm()
 {
 	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
-	if(fd != nil)
+	if(fd != nil){
 		sys->fprint(fd, "pm 2");
+		sys->fprint(fd, "btcmode 4");
+	}
 }
 
 btjoin(txt: string)

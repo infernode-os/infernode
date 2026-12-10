@@ -280,6 +280,7 @@ struct Ctlr
 	int	timer;		/* lproc has been started */
 	int	fwbytes;	/* size of the firmware uploaded */
 	int	pm;		/* power save ctl asked for, plus one; 0 for the chip's default */
+	int	btcmode;	/* btc_mode ctl asked for, plus one; 0 for the firmware's */
 	char	ver[128];	/* what the firmware says it is */
 
 	int	chipid;
@@ -2937,6 +2938,8 @@ wlinit(Ether *edev, Ctlr *ctlr)
 		wlsetint(ctlr, "btc_wire", 4);
 		wlsetint(ctlr, "btc_mode", 1);
 	}
+	if(ctlr->btcmode)
+		wlsetint(ctlr, "btc_mode", ctlr->btcmode - 1);
 	/*
 	 * The firmware's keepalive -- a null frame to the access point when
 	 * the link has been quiet for the period -- for every chip, not the
@@ -3444,8 +3447,14 @@ etherbcmctl(Ether *edev, void *a, long n)
 			wlcmdint(ctl, 0x56, i);		/* WLC_SET_PM */
 		break;
 	case CMbtcmode:
-		wlrunning(ctl);
-		wlsetint(ctl, "btc_mode", atoi(cb->f[1]));
+		/* kept for every bring-up, as pm is; applied now if it runs */
+		if((i = atoi(cb->f[1])) < 0 || i > 255)
+			cmderror(cb, "bad btcmode");
+		if(!ctl->present)
+			error("ether4330: no radio");
+		ctl->btcmode = i + 1;
+		if(ctl->running)
+			wlsetint(ctl, "btc_mode", i);
 		break;
 	case CMleave:
 		/*
@@ -3547,6 +3556,8 @@ etherbcmifstat(Ether *edev, void *a, long n, ulong offset)
 	l += snprint(p+l, 512-l, "firmware: %s\n", ctl->running? ctl->ver : "not loaded");
 	if(ctl->pm)
 		l += snprint(p+l, 512-l, "powersave: %d\n", ctl->pm - 1);
+	if(ctl->btcmode)
+		l += snprint(p+l, 512-l, "btcmode: %d\n", ctl->btcmode - 1);
 	if(ctl->running)
 		l += snprint(p+l, 512-l, "firmware bytes: %d\n", ctl->fwbytes);
 	/*

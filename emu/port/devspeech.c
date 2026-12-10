@@ -741,6 +741,15 @@ ctlwrite(char *a, long n)
 		nexterror();
 	}
 	if(strcmp(cb->f[0], "start") == 0){
+#ifdef HAVE_WHISPER
+		/* nothing can be made of what is heard: said now, not after the user has spoken */
+		if(sp.wctx == nil || strcmp(sp.loaded, sp.model) != 0){
+			char path[MAXROOT+128];
+			snprint(path, sizeof path, "%s/lib/speech/models/%s", rootdir, sp.model);
+			if(access(path, R_OK) < 0)
+				error("no recognition model: fetch one in Settings, Speech");
+		}
+#endif
 		if(sp.pcm == nil){
 			sp.pcm = malloc(Maxutter * sizeof(short));
 			if(sp.pcm == nil)

@@ -992,6 +992,7 @@ drawchrome(r: Rect)
 		}
 		tiley := headerr.min.y + (headerh - tileh) / 2;
 		tilestripx := textx;	# start of tile strip (after logo)
+		logox1 = textx;
 		# the microphone, at the right, while there is speech
 		stripend := r.max.x;
 		if(micstate != nil) {
@@ -1237,6 +1238,21 @@ commandwatcher()
 # or the agent's answer if one asked.
 mickey: Mickey;
 micpressed := 0;	# the press on the microphone has not been let go
+
+logox1 := 0;	# the header's logo ends here
+
+# Settings as an app in the current activity's workspace, and the
+# workspace shown (a phone shows one zone at a time)
+opensettings()
+{
+	if(actid < 0)
+		return;
+	ctl := sys->sprint("%s/activity/%d/presentation/ctl", mountpt, actid);
+	writetofile(ctl, "create id=settings type=app dis=/dis/wm/settings.dis label=Settings");
+	writetofile(ctl, "center id=settings");
+	if(mobile)
+		setexpandedzone(1);
+}
 
 micdown(held: int)
 {
@@ -3194,6 +3210,13 @@ mouseproc()
 					setexpandedzone(2);
 					continue;
 				}
+			}
+			# The logo: a press on it opens Settings in the workspace
+			# (on a phone there is no other way to it that needs no agent)
+			if(touch && (p.buttons & 1) && (wasdown & 1) == 0 &&
+			   p.xy.y < mainwin.r.min.y + headerh && p.xy.x < logox1) {
+				opensettings();
+				continue;
 			}
 			# The microphone: a press on it switches talk
 			if(micx0 >= 0 && (p.buttons & 1) && (wasdown & 1) == 0 &&

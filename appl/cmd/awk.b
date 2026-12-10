@@ -474,6 +474,11 @@ Smap.add(m: self ref Smap, s: string, v: int)
 
 FMINUS, FPLUS, FSPACE, FHASH, FZERO: con 1 << iota;
 
+# The Dis heap is every program's: a format or a field number that would
+# fill it is refused, as onetrue-awk's would be by malloc on Unix.
+MAXWIDTH: con 1 << 22;
+MAXFIELD: con 1 << 20;
+
 notenough(fmt: string)
 {
 	fatal(sys->sprint("not enough args in printf(%s)", fmt));
@@ -517,7 +522,7 @@ format(fmt: string, args: list of Val): string
 		if(i < n && fmt[i] == '*') {
 			if(args == nil)
 				notenough(fmt);
-			width = int trunc(tonum(hd args));
+			width = toint(tonum(hd args));
 			args = tl args;
 			if(width < 0) {
 				flags |= FMINUS;
@@ -536,7 +541,7 @@ format(fmt: string, args: list of Val): string
 			if(i < n && fmt[i] == '*') {
 				if(args == nil)
 					notenough(fmt);
-				prec = int trunc(tonum(hd args));
+				prec = toint(tonum(hd args));
 				args = tl args;
 				if(prec < 0)
 					prec = -1;
@@ -553,6 +558,13 @@ format(fmt: string, args: list of Val): string
 			break;
 		}
 		conv := fmt[i++];
+		if(conv == '%') {
+			# as onetrue-awk: a % with flags or a width is a %
+			out[len out] = '%';
+			continue;
+		}
+		if(width > MAXWIDTH || prec > MAXWIDTH)
+			fatal(sys->sprint("format item %s is too wide", fmt[start:i]));
 		case conv {
 		'd' or 'i' or 'o' or 'x' or 'X' or 'u' or 'c' or 's' or
 		'e' or 'E' or 'f' or 'F' or 'g' or 'G' or 'a' or 'A' =>
@@ -571,6 +583,19 @@ format(fmt: string, args: list of Val): string
 		out += fmtone(flags, width, prec, conv, v);
 	}
 	return out;
+}
+
+# x truncated to an int, held within one's range (int of a real
+# beyond it is not defined)
+toint(x: real): int
+{
+	if(math->isnan(x))
+		return 0;
+	if(x >= 2147483647.0)
+		return 2147483647;
+	if(x <= -2147483647.0)
+		return -2147483647;
+	return int trunc(x);
 }
 
 trunc(x: real): real
@@ -3011,6 +3036,8 @@ setfield(i: int, v: Val)
 	}
 	if(i < 0)
 		fatal(sys->sprint("trying to access out of range field %d", i));
+	if(i > MAXFIELD)
+		fatal(sys->sprint("trying to access out of range field %d", i));
 	if(!fieldsok)
 		splitrecord();
 	while(nf < i)
@@ -3030,6 +3057,8 @@ setnf(n: int)
 {
 	if(n < 0)
 		fatal(sys->sprint("cannot set NF to a negative value %d", n));
+	if(n > MAXFIELD)
+		fatal(sys->sprint("cannot set NF to %d: more than %d fields", n, MAXFIELD));
 	if(!fieldsok)
 		splitrecord();
 	while(nf < n)
@@ -3069,7 +3098,7 @@ setg(slot: int, v: Val)
 		case slot {
 		VNR => nr = tonum(v); return;
 		VFNR => fnr = tonum(v); return;
-		VNF => setnf(int trunc(tonum(v))); return;
+		VNF => setnf(toint(tonum(v))); return;
 		VFS => fs = tostr(v);
 		VOFS => ofs = tostr(v);
 		VORS => ors = tostr(v);
@@ -3161,7 +3190,7 @@ assign(lv: ref Node, v: Val)
 	Lvar =>
 		setlvar(x.slot, v);
 	Field =>
-		setfield(int trunc(tonum(eval(x.e))), v);
+		setfield(toint(tonum(eval(x.e))), v);
 	Index =>
 		a := arrayof(x.arr);
 		a.get(subscript(x.subs)).v = v;
@@ -3280,7 +3309,7 @@ eval(n: ref Node): Val
 			fatal(sys->sprint("can't use array %s in scalar context", x.name));
 		return v.v;
 	Field =>
-		return getfield(int trunc(tonum(eval(x.e))));
+		return getfield(toint(tonum(eval(x.e))));
 	Index =>
 		a := arrayof(x.arr);
 		return a.get(subscript(x.subs)).v;
@@ -3359,7 +3388,7 @@ opassign(op: int, lv, e: ref Node): Val
 		el.v = v;
 		return v;
 	Field =>
-		i := int trunc(tonum(eval(x.e)));
+		i := toint(tonum(eval(x.e)));
 		r := tonum(eval(e));
 		v := mknum(arith(op, tonum(getfield(i)), r));
 		setfield(i, v);
@@ -3385,7 +3414,7 @@ incdec(inc, post: int, lv: ref Node): Val
 			return mknum(old);
 		return el.v;
 	Field =>
-		i := int trunc(tonum(eval(x.e)));
+		i := toint(tonum(eval(x.e)));
 		old := tonum(getfield(i));
 		setfield(i, mknum(old + d));
 		if(post)
@@ -3528,7 +3557,7 @@ exec(n: ref Node): int
 		return CCONTINUE;
 	Exit =>
 		if(x.e != nil)
-			exitcode = int trunc(tonum(eval(x.e)));
+			exitcode = toint(tonum(eval(x.e)));
 		return CEXIT;
 	Return =>
 		v := uninit();
@@ -4664,6 +4693,10 @@ Opts:
 	"fail:*" =>
 		closequiet();
 		raise e;
+	"out of memory*" =>
+		closequiet();
+		sys->fprint(stderr, "awk: %s\n", e);
+		raise "fail:error";
 	}
 	closeall();
 	if(exitcode != 0)

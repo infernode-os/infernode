@@ -58,3 +58,8 @@ css/CSS2/tables/table-anonymous-objects-132.xht
 css/css-position/sticky/position-sticky-escape-scroller-002.html
 css/css-flexbox/dynamic-isize-change-002.html
 css/css-text/word-break/word-break-normal-ja-001.html
+css/selectors/focus-within-shadow-003.html
+css/selectors/focus-within-shadow-005.html
+# (-005 failed in a whole run and passed three times alone on the same
+# build; -003 failed in CI at 977d4a9a and passed in the whole run here:
+# each was drawn before its script, which builds the shadow trees, ran)

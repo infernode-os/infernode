@@ -3790,7 +3790,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -5356,6 +5356,7 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	ctx.fam = pst.family;
 	ctx.weight = pst.weight;
 	ctx.italic = pst.fontstyle != FSnormal;
+	ctx.lh = lineheightpx(pst);	# and in lh the parent's line's (it was the last element cascaded's)
 	for(i = 0; i < len mds; i++) {
 		nm := mds[i].decl.name;
 		if(nm == "font-size" || nm == "font" || nm == "all" ||
@@ -9338,6 +9339,45 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"auto" => st.hyphens = 2;
 		* => return 0;
 		}
+	"text-fit" =>
+		# none | [ grow | shrink ] [ consistent | per-line | per-line-all ]? <percentage>? (Text 4 §9.4)
+		fx := nows(v);
+		(mode, method, lim) := (-1, -1, 0.0);
+		for(k := 0; k < len fx; k++) {
+			if(fx[k].kind == Kpercent && k == len fx - 1 && mode > 0 && fx[k].n > 0.0) {
+				lim = fx[k].n / 100.0;
+				continue;
+			}
+			if(fx[k].kind != Kident)
+				return 0;
+			case lower(fx[k].s) {
+			"none" =>
+				if(len fx != 1)
+					return 0;
+				mode = 0;
+			"grow" or "shrink" =>
+				if(mode >= 0 || k != 0)
+					return 0;
+				mode = 1;
+				if(lower(fx[k].s) == "shrink")
+					mode = 2;
+			"consistent" or "per-line" or "per-line-all" =>
+				if(mode <= 0 || method >= 0)
+					return 0;
+				case lower(fx[k].s) {
+				"consistent" => method = 0;
+				"per-line" => method = 1;
+				* => method = 2;
+				}
+			* =>
+				return 0;
+			}
+		}
+		if(mode < 0)
+			return 0;
+		if(method < 0)
+			method = 0;
+		(st.fitmode, st.fitmethod, st.fitlimit) = (mode, method, lim);
 	"text-wrap-style" =>
 		# auto | balance | stable | pretty (Text 4 §6.3)
 		wx := nows(v);
@@ -11533,6 +11573,7 @@ copyprop(d, s: ref St, nm: string)
 	"hanging-punctuation" => d.hangpunct = s.hangpunct;
 	"text-autospace" => d.textautospace = s.textautospace;
 	"text-wrap-style" => d.textwrap = s.textwrap;
+	"text-fit" => (d.fitmode, d.fitmethod, d.fitlimit) = (s.fitmode, s.fitmethod, s.fitlimit);
 	"clip" => d.cliprect = s.cliprect;
 	"margin-trim" => d.margintrim = s.margintrim;
 	"frame-sizing" => d.framesizing = s.framesizing;

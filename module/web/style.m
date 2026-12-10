@@ -346,6 +346,9 @@ Style: module
 		xposed:	int;	# a copy laid out across: an orthogonal box's style as its content's horizontal layout sees it
 		colfill:	int;	# column-fill: 0 balance, 1 auto (not inherited)
 		stgroup:	int;	# scroll-target-group: 1 auto, its links to fragments scroll markers (not inherited)
+		fitmode:	int;	# text-fit: 0 none, 1 grow, 2 shrink (not inherited)
+		fitmethod:	int;	# and 0 consistent, 1 per-line, 2 per-line-all
+		fitlimit:	real;	# and its percentage, as a fraction; 0.0 none
 
 		new:	fn(): ref St;		# initial values
 	};

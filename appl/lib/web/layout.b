@@ -17697,7 +17697,7 @@ layinline1(l: ref L, b: ref Box, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 			}
 		}
 	}
-	return layitems(l, b, items, cw, ch, fc, ox, oy);
+	return textfit(b, layitems(l, b, items, cw, ch, fc, ox, oy));
 }
 
 # ::first-line's trial: the number of items on the first line, -1 when
@@ -27483,4 +27483,264 @@ stpick(a: array of ref Sttarget, pos: array of int, at, size, range: int): array
 		if(pos[i] == sel)
 			b[n++] = a[i];
 	return b;
+}
+
+# ---- text-fit (Text 4 §9.4) ----
+# After its lines are laid, a block with text-fit scales the font of
+# each line's text so that the line fills the width it has: grow only
+# up, shrink only down, by at most the percentage; consistent by the
+# one factor that suits every line with text, per-line each by its own
+# but the last, per-line-all every line. The breaks stay where they
+# were; along a line the fragments move apart or together as their
+# text grows or shrinks (atomic inlines keep their size), a line of
+# line-height normal grows with its text and one of a fixed height
+# keeps it, the glyphs centred in it; the lines after it move down.
+textfit(b: ref Box, h: int): int
+{
+	st := b.st;
+	if(st.fitmode == 0 || len b.lines == 0)
+		return h;
+	n := len b.lines;
+	sc := array[n] of {* => 1.0};
+	has := array[n] of {* => 0};
+	x0 := b.bl + b.pl;
+	for(i := 0; i < n; i++) {
+		ln := b.lines[i];
+		(tw, ow) := (0.0, 0.0);
+		lo := 16r3fffffff;
+		hi := -16r3fffffff;
+		for(k := 0; k < len ln.frags; k++) {
+			f := ln.frags[k];
+			if(f.x < lo) lo = f.x;
+			if(f.x + f.w > hi) hi = f.x + f.w;
+			if(f.kind == Ftext) {
+				tw += real f.w - fitfixed(f);	# (a blank between words scales too)
+				if(trimws(f.text) != "")
+					has[i] = 1;
+			}
+		}
+		if(!has[i])
+			continue;
+		ow = real (hi - lo) - tw;	# what does not scale
+		s := (real (ln.right - x0) - ow) / tw;
+		if(st.fitmode == 1 && s < 1.0 || st.fitmode == 2 && s > 1.0)
+			s = 1.0;
+		if(st.fitlimit > 0.0) {
+			if(st.fitmode == 1 && s > st.fitlimit)
+				s = st.fitlimit;
+			if(st.fitmode == 2 && s < st.fitlimit)
+				s = st.fitlimit;
+		}
+		sc[i] = s;
+	}
+	case st.fitmethod {
+	0 =>
+		# consistent: the least, so that no line overflows
+		m := -1.0;
+		for(i = 0; i < n; i++)
+			if(has[i] && (m < 0.0 || sc[i] < m))
+				m = sc[i];
+		if(m < 0.0)
+			return h;
+		for(i = 0; i < n; i++)
+			sc[i] = m;
+	1 =>
+		if(n > 1)
+			sc[n-1] = 1.0;
+	}
+	dy := 0;
+	for(i = 0; i < n; i++) {
+		ln := b.lines[i];
+		ln.y += dy;
+		for(k := 0; k < len ln.frags; k++) {
+			f := ln.frags[k];
+			f.y += dy;
+			f.base += dy;
+			if(f.kind == Fatomic && f.box != nil)
+				movebox(f.box, 0, dy);
+		}
+		ln.base += dy;
+		if(sc[i] != 1.0)
+			dy += fitline(b, ln, sc[i]);
+	}
+	return h + dy;
+}
+
+# what of a fragment of text's width does not scale with its font:
+# letter- and word-spacing given as lengths
+fitfixed(f: ref Frag): real
+{
+	st := f.box.st;
+	x := st.lsabs * real len f.text;
+	if(st.wsabs != 0.0)
+		for(i := 0; i < len f.text; i++)
+			if(f.text[i] == ' ')
+				x += st.wsabs;
+	return x;
+}
+
+trimws(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(!iswhite(s[i]))
+			return s;
+	return nil;
+}
+
+# the box and its content moved by (dx, dy)
+movebox(b: ref Box, dx, dy: int)
+{
+	b.x += dx;
+	b.y += dy;
+}
+
+# line ln scaled by s: what its height grew by
+fitline(b: ref Box, ln: ref Line, s: real): int
+{
+	st := b.st;
+	# along it: each fragment's start and end moved by the growth of
+	# the text before them
+	n := len ln.frags;
+	ox := array[n] of int;
+	ow := array[n] of int;
+	g := array[n] of real;
+	for(k := 0; k < n; k++) {
+		f := ln.frags[k];
+		(ox[k], ow[k]) = (f.x, f.w);
+		g[k] = 0.0;
+		if(f.kind == Ftext)
+			g[k] = (real f.w - fitfixed(f)) * (s - 1.0);
+	}
+	for(k = 0; k < n; k++) {
+		f := ln.frags[k];
+		a := fitmap(ox, ow, g, ox[k], k, 0);
+		e := fitmap(ox, ow, g, ox[k] + ow[k], k, 1);
+		if(f.kind == Ftext) {
+			f.face = face(fitst(f.box.st, s));
+			f.fw += g[k];
+			f.x = a;
+			f.w = e - a;
+		} else if(f.kind == Fatomic) {
+			f.x = a;
+			if(f.box != nil)
+				movebox(f.box, a - ox[k], 0);
+		} else {
+			f.x = a;
+			f.w = e - a;
+		}
+	}
+	# re-align: start, centre or end of what is left over
+	lo := 16r3fffffff;
+	hi := -16r3fffffff;
+	for(k = 0; k < n; k++) {
+		f := ln.frags[k];
+		if(f.x < lo) lo = f.x;
+		if(f.x + f.w > hi) hi = f.x + f.w;
+	}
+	olo := 16r3fffffff;
+	ohi := -16r3fffffff;
+	for(k = 0; k < n; k++) {
+		if(ox[k] < olo) olo = ox[k];
+		if(ox[k] + ow[k] > ohi) ohi = ox[k] + ow[k];
+	}
+	# in the width the line has (one that overflowed was at its start)
+	x0 := b.bl + b.pl;
+	free := ln.right - x0 - (hi - lo);
+	al := 0;	# 0 where it began, 1 centred, 2 at the end
+	case st.align {
+	Style->Acenter =>	al = 1;
+	Style->Aright =>	al = 2;
+	Style->Aend =>
+		if(!st.dirrtl)
+			al = 2;
+	Style->Astart or Style->Ajustify =>
+		if(st.dirrtl)
+			al = 2;
+	}
+	if(st.dirrtl && st.align == Style->Aleft)
+		al = 0;
+	shift := olo - lo;
+	if(free < 0 && al != 0)
+		shift = x0 - lo;
+	else if(al == 1)
+		shift = x0 + free/2 - lo;
+	else if(al == 2)
+		shift = ln.right - hi;
+	if(shift != 0)
+		for(k = 0; k < n; k++) {
+			f := ln.frags[k];
+			f.x += shift;
+			if(f.kind == Fatomic && f.box != nil)
+				movebox(f.box, shift, 0);
+		}
+	# across it
+	fc := face(st);
+	(oa, od) := (fc.ascent, fc.descent);
+	(na, nd) := (oa * s, od * s);
+	oh := ln.h;
+	nh := oh;
+	if(st.lineheight.kind == Style->Lnormal || st.lineheight.kind == Style->Lnum)
+		nh = ir(real oh * s);
+	# the baseline: half the leading above the scaled glyphs
+	up := na;
+	if(turnedlines(b))
+		up = nd;	# (vertical-lr's lines are turned over: the descent above)
+	nbase := ln.y + ir((real nh - (na + nd)) / 2.0 + up);
+	obase := ln.base;
+	for(k = 0; k < n; k++) {
+		f := ln.frags[k];
+		case f.kind {
+		Ftext or Fspan =>
+			# its box about the baseline, scaled, an inline box's
+			# borders and padding not
+			(et, eb) := (0, 0);
+			if(f.kind == Fspan && f.box != nil)
+				(et, eb) = (f.box.bt + f.box.pt, f.box.bb + f.box.pb);
+			above := real (obase - f.y - et) * s + real et;
+			f.y = nbase - ir(above);
+			f.h = ir(real (f.h - et - eb) * s) + et + eb;
+			f.base = nbase;
+		Fatomic =>
+			d := nbase - obase;
+			f.y += d;
+			f.base += d;
+			if(f.box != nil)
+				movebox(f.box, 0, d);
+		}
+	}
+	ln.base = nbase;
+	ln.h = nh;
+	return nh - oh;
+}
+
+# where position x of the line moves to: past every fragment of text
+# that ends before it by what it grew, into one it is in by a share
+fitmap(ox, ow: array of int, g: array of real, x, me, isend: int): int
+{
+	d := 0.0;
+	for(k := 0; k < len ox; k++) {
+		if(g[k] == 0.0 || k == me && !isend)
+			continue;
+		if(k == me || ox[k] + ow[k] <= x)
+			d += g[k];
+		else if(ox[k] < x && x < ox[k] + ow[k] && ow[k] > 0)
+			d += g[k] * real (x - ox[k]) / real ow[k];
+	}
+	return x + ir(d);
+}
+
+fitcache: list of (ref St, real, ref St);
+
+# st with its font scaled by s
+fitst(st: ref St, s: real): ref St
+{
+	for(l := fitcache; l != nil; l = tl l)
+		if((hd l).t0 == st && (hd l).t1 == s)
+			return (hd l).t2;
+	ns := ref *st;
+	ns.fontsize *= s;
+	ns.letterspacing = ns.lsabs + ns.lspct * ns.fontsize;
+	ns.wordspacing = ns.wsabs + ns.wspct * ns.fontsize;
+	fitcache = (st, s, ns) :: fitcache;
+	return ns;
 }

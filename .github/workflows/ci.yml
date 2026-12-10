@@ -805,6 +805,9 @@ jobs:
         # A recursion gives up the VM: the arm64 and riscv64 JITs checked
         # the time slice only at backward jumps, so fib kept it.
         ROOT=. sh tests/host/jit_callresched_test.sh
+        # A time slice is bounded in time: Progs whose instructions clear
+        # megabytes or free long lists do not hold every system call.
+        ROOT=. sh tests/host/slice_time_test.sh
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
@@ -1531,6 +1534,9 @@ jobs:
         # A recursion gives up the VM: the arm64 and riscv64 JITs checked
         # the time slice only at backward jumps, so fib kept it.
         ROOT=. sh tests/host/jit_callresched_test.sh
+        # A time slice is bounded in time: Progs whose instructions clear
+        # megabytes or free long lists do not hold every system call.
+        ROOT=. sh tests/host/slice_time_test.sh
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
@@ -2179,6 +2185,9 @@ jobs:
         # A recursion gives up the VM: the arm64 and riscv64 JITs checked
         # the time slice only at backward jumps, so fib kept it.
         ROOT=. sh tests/host/jit_callresched_test.sh
+        # A time slice is bounded in time: Progs whose instructions clear
+        # megabytes or free long lists do not hold every system call.
+        ROOT=. sh tests/host/slice_time_test.sh
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh

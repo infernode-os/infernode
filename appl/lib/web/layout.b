@@ -1343,6 +1343,31 @@ wordafter(il: list of ref Item): int
 # whether the line ends in collapsible spaces after its content, with
 # no other space separator among them: those already hang where they
 # are (trailing-ideographic-space-005)
+# after a zero-width space, what the line must hold to keep the
+# preserved spaces and word that follow on it: a break at the zero
+# width space puts them on the next line, where Chrome puts them
+# (letter-spacing-201); 0 when no word follows
+zwahead(il: list of ref Item): real
+{
+	w := 0.0;
+	for(; il != nil; il = tl il) {
+		it := hd il;
+		case it.kind {
+		Ispace =>
+			if(it.text != " " && it.text != "\t" || collapsible(it.box.st))
+				return 0.0;
+			w += it.w;
+		Iword =>
+			return w + it.w;
+		Iopen or Iclose =>
+			w += it.w;	# an inline's edges between them
+		* =>
+			return 0.0;
+		}
+	}
+	return 0.0;
+}
+
 afterspace(ln: ref Ln): int
 {
 	sp := 0;
@@ -7363,7 +7388,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 		if(issubgrid(k, 1)) {
 			k.subcw = subtracks(tracksizes(cols, g.c0, g.c1), k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
-			k.subcnames = mergenames(colnames, g.c0, g.c1, subnames(k.st.gridcols));
+			k.subcnames = mergenames(colnames, g.c0, g.c1, sublisting(k.st.gridcols, g.c1 - g.c0 + 1));
 			k.subcgap = colgap;
 			(k.subbase, k.subbown) = subbaselines(k, g.c0, g.c1, smx, sown);
 		}
@@ -7515,7 +7540,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		k := g.box;
 		if(issubgrid(k, 0)) {
 			k.subrh = subtracks(tracksizes(rows, g.r0, g.r1), k.mt + k.bt + k.pt, k.mb + k.bb + k.pb);
-			k.subrnames = mergenames(rownames, g.r0, g.r1, subnames(k.st.gridrows));
+			k.subrnames = mergenames(rownames, g.r0, g.r1, sublisting(k.st.gridrows, g.r1 - g.r0 + 1));
 			k.subrgap = rowgap;
 		}
 	}
@@ -7840,7 +7865,7 @@ sublisting(v: array of ref Tok, n: int): array of list of string
 	for(l = revl(before); l != nil; l = tl l)
 		ord = hd l :: ord;
 	for(c := 0; c < nr; c++)
-		for(l = revl(rep); l != nil; l = tl l)
+		for(l = rep; l != nil; l = tl l)	# repnames gives them in order
 			ord = hd l :: ord;
 	for(l = revl(after); l != nil; l = tl l)
 		ord = hd l :: ord;
@@ -8246,33 +8271,14 @@ tracksizes(t: array of ref Track, a0, a1: int): array of int
 		a1 = len t;
 	if(a0 > a1)
 		a0 = a1;
+	# the positions rounded, not each size: three tracks of 50/3
+	# are 17 16 17, ending at 50 (subgrid auto-track-sizing-004)
 	a := array[a1 - a0] of int;
-	for(i := a0; i < a1; i++)
-		a[i - a0] = ir(t[i].base);
-	return a;
-}
-
-# a subgrid's line names: its parent's for the lines it spans, and its
-# own, given in order ([a] [b] ...) after the subgrid keyword
-subnames(v: array of ref Tok): array of list of string
-{
-	l: list of list of string;
-	n := 0;
-	for(i := 0; i < len v; i++) {
-		t := v[i];
-		if(t.kind != Css->Kblock || t.s != "[")
-			continue;
-		names: list of string;
-		for(k := 0; k < len t.kids; k++)
-			if(t.kids[k].kind == Css->Kident)
-				names = t.kids[k].s :: names;
-		l = names :: l;
-		n++;
-	}
-	a := array[n] of list of string;
-	for(i = n - 1; i >= 0; i--) {
-		a[i] = hd l;
-		l = tl l;
+	cum := 0.0;
+	for(i := a0; i < a1; i++) {
+		p := ir(cum);
+		cum += t[i].base;
+		a[i - a0] = ir(cum) - p;
 	}
 	return a;
 }
@@ -8380,11 +8386,15 @@ subgap(k: ref Box, cols, pgap: int): int
 	return res(ks.rowgap, 0);
 }
 
+subinh := -1;	# the gap of the subgrid subitems is inside, for one whose gap is normal
 subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 {
 	ks := k.st;
 	gd := 0;	# the gap difference items beside a gutter carry, half each
-	if((gs := subgap(k, cols, pgap)) >= 0)
+	gs := subgap(k, cols, pgap);
+	if(gs < 0)
+		gs = subinh;	# normal: the enclosing subgrid's
+	if(gs >= 0)
 		gd = gs - pgap;
 	(kcols, kcn) := tracks(ks.gridcols, -1, 0);
 	(krows, krn) := tracks(ks.gridrows, -1, 0);
@@ -8420,20 +8430,27 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 		v := ref Gi(ig.box, g.r0, g.r1, g.c0, g.c1, 0, 0, 0, 0);
 		first := 0;
 		last := 0;
-		if(cols) {
-			if(ks.subcols) {
-				v.c0 = g.c0 + ig.c0;
-				v.c1 = g.c0 + ig.c1;
-				if(v.c1 > g.c1)
-					v.c1 = g.c1;
-				first = ig.c0 == 0;
-				last = ig.c1 >= span;
-			}
-		} else if(ks.subrows) {
+		# its lines in both axes where it is subgridded in them,
+		# so a nested subgrid places its own items in its own
+		# tracks (subgrid-no-items-on-edges-002)
+		if(ks.subcols && g.c0 >= 0) {
+			v.c0 = g.c0 + ig.c0;
+			v.c1 = g.c0 + ig.c1;
+			if(v.c1 > g.c1)
+				v.c1 = g.c1;
+		}
+		if(ks.subrows && g.r0 >= 0) {
 			v.r0 = g.r0 + ig.r0;
 			v.r1 = g.r0 + ig.r1;
 			if(v.r1 > g.r1)
 				v.r1 = g.r1;
+		}
+		if(cols) {
+			if(ks.subcols) {
+				first = ig.c0 == 0;
+				last = ig.c1 >= span;
+			}
+		} else if(ks.subrows) {
 			first = ig.r0 == 0;
 			last = ig.r1 >= span;
 		}
@@ -8458,15 +8475,23 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 				v.trail = gd/2;
 		}
 		if(issubgrid(ig.box, cols)) {
-			for(sl := subitems(ig.box, v, cols, pgap); sl != nil; sl = tl sl) {
+			# its items beside its edges carry what this subgrid
+			# puts there: its own edge, or half its gutter
+			# (subgrid-no-items-on-edges-002); a gap of normal
+			# is this subgrid's gap, not the outer grid's
+			oinh := subinh;
+			subinh = gs;
+			sl := subitems(ig.box, v, cols, pgap);
+			subinh = oinh;
+			for(; sl != nil; sl = tl sl) {
 				w := hd sl;
 				if(cols && w.c0 == v.c0 || !cols && w.r0 == v.r0) {
-					w.extra += lead;
-					w.lead += lead;
+					w.extra += v.lead;
+					w.lead += v.lead;
 				}
 				if(cols && w.c1 == v.c1 || !cols && w.r1 == v.r1) {
-					w.extra += trail;
-					w.trail += trail;
+					w.extra += v.trail;
+					w.trail += v.trail;
 				}
 				r = w :: r;
 			}
@@ -8482,6 +8507,12 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			seenfirst = 1;
 		if(cols && w.c1 == g.c1 || !cols && w.r1 == g.r1)
 			seenlast = 1;
+	}
+	if(!seenfirst && !seenlast && span == 1 && lead + trail > 0) {
+		# one track, both edges in it: one empty item, both its edges
+		e := ref Gi(k, g.r0, g.r1, g.c0, g.c1, lead + trail, 1, lead, trail);
+		r = e :: r;
+		(seenfirst, seenlast) = (1, 1);
 	}
 	if(!seenfirst && lead > 0) {
 		e := ref Gi(k, g.r0, g.r0 + 1, g.c0, g.c0 + 1, lead, 1, 0, 0);
@@ -9713,11 +9744,11 @@ lanessub(k: ref Box, tr: array of ref Track, names: array of list of string, a0,
 		names = array[len names] of list of string;
 	if(down && issubgrid(k, 1)) {
 		k.subcw = subtracks(tracksizes(tr, a0, a1), k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
-		k.subcnames = mergenames(names, a0, a1, subnames(k.st.gridcols));
+		k.subcnames = mergenames(names, a0, a1, sublisting(k.st.gridcols, a1 - a0 + 1));
 		k.subcgap = gap;
 	} else if(!down && issubgrid(k, 0)) {
 		k.subrh = subtracks(tracksizes(tr, a0, a1), k.mt + k.bt + k.pt, k.mb + k.bb + k.pb);
-		k.subrnames = mergenames(names, a0, a1, subnames(k.st.gridrows));
+		k.subrnames = mergenames(names, a0, a1, sublisting(k.st.gridrows, a1 - a0 + 1));
 		k.subrgap = gap;
 	}
 }
@@ -10086,12 +10117,8 @@ lanesintrinsic(b: ref Box): (int, int)
 	n := len cols;
 	cmn := array[n] of {* => 0};
 	cmx := array[n] of {* => 0};
-	anyfixed := 0;
 	frspans: list of (int, int, int);
 	fmn := array[n] of {* => 0};	# spans over fr lanes: min-content alone
-	for(i = 0; i < n; i++)
-		if(fixedtrack(cols[i]))
-			anyfixed = 1;
 	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
@@ -10107,7 +10134,7 @@ lanesintrinsic(b: ref Box): (int, int)
 		for(t := 0; t + span <= n; t++) {
 			if(a0 >= 0 && t != a0)
 				continue;
-			if(!issubgrid(k, 1) || (subgap(k, 1, gap) <= gap || anyfixed) && (a0 >= 0 || span >= n) || isscroller(k)) {	# (as a whole with no wider gutters, a fixed lane, or a scroller: column-subgrid-extra-margin-001, column-subgrid-grid-gap-004, column-subgrid-scroller-padding-001)
+			if(!issubgrid(k, 1)) {
 				if(span > 1 && anyfr(cols, t, t + span)) {	# sized by the fr it needs (Grid §12.7.1)
 					spreadspan(cols, fmn, cmx, t, t + span, kmn, 0, gap);
 					frspans = (t, t + span, kmx) :: frspans;
@@ -10281,6 +10308,24 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 	if(gridraw)
 		return (AUTO, AUTO);
 	return (-1, -1);
+}
+
+# a grid with no column template whose columns are still not one
+# auto column: grid-auto-columns sizes them, or an item is placed
+# past the first line (subgrid repeat-auto-fill-001)
+implicitcols(b: ref Box): int
+{
+	if(b.st.autocols != nil)
+		return 1;
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k))
+			continue;
+		(c0, c1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
+		if(c0 > 0 || c1 > 1 || spanof(c0, c1, k.st.colstart, k.st.colend) > 1)
+			return 1;
+	}
+	return 0;
 }
 
 spanof(a0, a1: int, s, e: Style->Gline): int
@@ -14627,7 +14672,7 @@ intrinsic1(b: ref Box): (int, int)
 		(lmn, lmx) := lanesintrinsic(b);
 		return (lmn + ex, lmx + ex);
 	}
-	if(b.kind == Kgrid && (st.gridcols != nil || st.autoflow & 1)) {
+	if(b.kind == Kgrid && (st.gridcols != nil || st.autoflow & 1 || !issubgrid(b, 1) && implicitcols(b))) {
 		# the columns add up: a fixed one is its size, any other is
 		# the largest contribution of the items placed in it (the
 		# items taken in order, one per column, as auto-placement
@@ -14657,7 +14702,12 @@ intrinsic1(b: ref Box): (int, int)
 			# many rows as the template has, at least (the items
 			# fill each column's explicit rows before the next)
 			nrows := 1;
-			if(st.gridrows != nil) {
+			if(issubgrid(b, 0)) {
+				# its rows are the ones it spans in its parent
+				# (standalone-axis-size-007)
+				(r0, r1) := gridspan(st.rowstart, st.rowend, nil, 0, nil, 0);
+				nrows = spanof(r0, r1, st.rowstart, st.rowend);
+			} else if(st.gridrows != nil) {
 				(rt, nil) := tracksmin(st.gridrows, 0, 0, repfloor(b, 0));
 				if(len rt > nrows)
 					nrows = len rt;
@@ -14724,6 +14774,26 @@ intrinsic1(b: ref Box): (int, int)
 					ncols = c + cs;
 			}
 			cols = growtracks(cols, ncols, st.autocols, 0);
+		} else if(len cols == 0 && !issubgrid(b, 1)) {
+			# no column template, flowing by row: the implicit
+			# columns the items' lines name, or as many as the
+			# widest span (an item at 3 / span 4 makes six;
+			# subgrid repeat-auto-fill-001)
+			ncols := 0;
+			for(i := 0; i < len b.kids; i++) {
+				k := b.kids[i];
+				if(isabs(k))
+					continue;
+				(c0, c1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
+				cs := spanof(c0, c1, k.st.colstart, k.st.colend);
+				e := cs;
+				if(c0 >= 0)
+					e = c0 + cs;
+				if(e > ncols)
+					ncols = e;
+			}
+			if(ncols > 0)
+				cols = growtracks(cols, ncols, st.autocols, 0);
 		} else if(len cols > 0 && (!(st.autoflow & 1) || st.gridrows != nil) && !issubgrid(b, 0) && !issubgrid(b, 1) && !subgridkids(b)) {
 			# each item where auto-placement puts it, past the cells
 			# that items spanning rows hold (grid-lanes cols-003-mix1-ref),
@@ -14806,7 +14876,7 @@ intrinsic1(b: ref Box): (int, int)
 					} else if(k.st.minwidth.kind == Style->Lauto && isscroller(k))
 						kmn = mgs(k) + hextra(k);
 				}
-				if(issubgrid(k, 1) && k.st.width.kind != Style->Lauto) {
+				if(issubgrid(k, 1) && (k.st.width.kind != Style->Lauto || !issubgrid(b, 1))) {
 					# a subgrid stands aside for its items, in the
 					# columns they take (Grid 2 §9.5; its width is
 					# not its contribution: contribution-size-flex-tracks-001)
@@ -14822,7 +14892,10 @@ intrinsic1(b: ref Box): (int, int)
 							edges(v.box, 0);
 							(vmn, vmx) = contribution(v.box);
 						}
-						spreadspan(cols, cmn, cmx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
+						if(v.c1 - v.c0 > 1 && !anyfr(cols, v.c0, v.c1))
+							gspans = (v.c0, v.c1, vmn + v.extra, vmx + v.extra) :: gspans;	# by span, after the single ones (auto-track-sizing-004)
+						else
+							spreadspan(cols, cmn, cmx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
 					}
 				} else if(span > 1 && anyfr(cols, a0, a0 + span)) {
 					spreadspan(cols, fmn, cmx, a0, a0 + span, kmn, 0, gap);
@@ -17557,7 +17630,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				ln = newline(f, ln, opened);
 				w = tabw(ln, it);
 			}
-			if(it.text == "" && ln.content && !it.nowrap && ln.x > cutavail(ln) + 0.5) {
+			if(it.text == "" && ln.content && !it.nowrap && (ln.x > cutavail(ln) + 0.5 || ln.x + zwahead(tl il) > cutavail(ln) + 0.5)) {
 				# a zero width space after preserved spaces that
 				# overflow: the line breaks here, and they hang at
 				# its end (letter-spacing-201)

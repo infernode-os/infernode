@@ -77,7 +77,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -580,6 +580,18 @@ fetchpics(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 	n := len urls;
 	if(n == 0)
 		return;
+	s.fetching++;
+	{
+		fetchpics0(s, g, pg, urls, n);
+	} exception {
+	"*" =>
+		;
+	}
+	s.fetching--;
+}
+
+fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
+{
 	(ok, nil) := sys->stat("/env/pagetime");
 	imgtime = ok >= 0;
 	# the sizes the layout shows them at, where it knows them: each is
@@ -3746,6 +3758,13 @@ realmhelper(r: ref Realm)
 		Quit =>
 			return;
 		Changed =>
+			# laid out now rather than at the next paint, so images
+			# its scripts asked for (an img's src set) are sent for
+			if(r.imaging && trylock(s, 100)) {
+				if(r.pg == s.pg)
+					laidout(r);
+				unlock(s);
+			}
 			event(s, "update");
 		Loaded =>
 			event(s, "loaded " + r.pg.url);
@@ -4253,9 +4272,10 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		return (-1, -1, -1, -1, -1, -1);
 	if(set) {
 		d := page->dpr();
-		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));
-		if(ax < 0)
+		if(!isscrollbox(b))
 			return (-1, -1, -1, -1, -1, -1);
+		# (negative where its origin is at its right or bottom: rtl)
+		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));
 		sl: list of (int, int, int);
 		for(o := r.pg.scrolls; o != nil; o = tl o)
 			if((hd o).t0 != n)

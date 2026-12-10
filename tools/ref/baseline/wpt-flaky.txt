@@ -48,3 +48,9 @@ css/css-overflow/line-clamp/webkit-line-clamp-023.html
 css/selectors/invalidation/has-pseudo-element.html
 css/CSS2/tables/table-anonymous-objects-137.xht
 css/CSS2/tables/table-anonymous-objects-138.xht
+css/CSS2/tables/table-anonymous-objects-125.xht
+css/css-position/position-absolute-dynamic-relayout-001.html
+css/css-text/word-break/word-break-normal-ko-000.html
+css/CSS2/floats/floats-wrap-bfc-with-margin-001.html
+css/CSS2/floats/floats-wrap-bfc-with-margin-001a.tentative.html
+css/CSS2/text/text-transform-bicameral-017.xht

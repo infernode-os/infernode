@@ -2371,10 +2371,15 @@ svgdims(b: ref Box, data: array of byte, obj: int)
 	b.svg = 1;
 	b.iw = 0;
 	b.ih = 0;
+	# a dimension of 0 is one: -1 (0 is none)
 	if(iw > 0)
 		b.iw = dpx(iw);
+	else if(iw == 0)
+		b.iw = -1;
 	if(ih > 0)
 		b.ih = dpx(ih);
+	else if(ih == 0)
+		b.ih = -1;
 	b.iratio = ratio;
 	if(obj) {
 		if(iw < 0 && pw == 0.0)

@@ -1131,8 +1131,8 @@ dn_elscroll(nil: V, a, n: int, nil: V, nil: int): V
 	if(pgh.elscroll == nil)
 		return null;
 	(sx, sy, cw, ch, sw, sh) := pgh.elscroll(pgh.id, x, toint32(arg(a, n, 1)), toint32(arg(a, n, 2)), truthy(arg(a, n, 3)));
-	if(sx < 0)
-		return null;
+	if(cw < 0)
+		return null;	# (sx is negative scrolled from a right-hand origin: rtl)
 	return objv(arrayof(array[] of {inum(sx), inum(sy), inum(cw), inum(ch), inum(sw), inum(sh)}));
 }
 

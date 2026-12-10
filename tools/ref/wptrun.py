@@ -139,6 +139,23 @@ def findtests(root, paths):
     return tests
 
 
+# WPT's runner tells a reftest-wait page it has been drawn with a
+# TestRendered event at its root, once loaded and painted (the test may
+# then change it and take the class off); pages that wait for it are
+# given it the same way
+RENDERED = (b'<script>/*<![CDATA[*/addEventListener("load", function () {'
+            b' setTimeout(function () { var r = document.documentElement;'
+            b' if (r.classList.contains("reftest-wait")) r.dispatchEvent(new Event("TestRendered")); }, 0); });'
+            b'/*]]>*/</script>')
+
+
+def testrendered(body):
+    i = body.rfind(b'</html>')
+    if i < 0:
+        return body + RENDERED
+    return body[:i] + RENDERED + body[i:]
+
+
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -157,12 +174,16 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         if os.path.isfile(path + '.headers'):
             with open(path + '.headers') as f:
                 hdrs = [l.split(':', 1) for l in f.read().splitlines() if ':' in l]
-        if not m and not hdrs:
+        rendered = path.endswith(('.html', '.htm', '.xht', '.xhtml')) and os.path.isfile(path) and \
+            b'TestRendered' in open(path, 'rb').read()
+        if not m and not hdrs and not rendered:
             return super().do_GET()
         try:
             body = open(path, 'rb').read()
         except OSError:
             return self.send_error(404)
+        if rendered:
+            body = testrendered(body)
         self.send_response(int(m.group(1)) if m else 200)
         ctype = self.guess_type(path)
         for k, v in hdrs:

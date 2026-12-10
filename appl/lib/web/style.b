@@ -1642,7 +1642,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 			return 0;
 		return langmatch(l, x.val);
 	"dir" =>
-		# the directionality the dir attributes give (HTML ง3.2.6.4):
+		# the directionality the dir attributes give (HTML ยง3.2.6.4):
 		# the nearest valid one, auto by the first strong character
 		# of the text, else ltr (dir-style-01a)
 		rtl := 0;
@@ -2223,7 +2223,7 @@ cmp(have: real, op: string, want: real): int
 
 # ---- @supports ----
 
-# an @import's supports(): a declaration or a condition (Cascade 5 ง2.1)
+# an @import's supports(): a declaration or a condition (Cascade 5 ยง2.1)
 importsup(v: array of ref Tok): int
 {
 	if(v == nil)
@@ -2278,7 +2278,7 @@ supportsdecl(v: array of ref Tok): int
 		return 0;
 	for(k = 0; k < len val; k++)
 		if(val[k].kind == Kfunction && val[k].s == "var")
-			return css->validvars(val);	# a var() makes any value valid at parse time, unless it is malformed itself (Variables 1 ง3; variable-supports-09)
+			return css->validvars(val);	# a var() makes any value valid at parse time, unless it is malformed itself (Variables 1 ยง3; variable-supports-09)
 	s := St.new();
 	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0);
 	lh := longhands(nm, val);
@@ -4456,7 +4456,7 @@ lookvar(nm: string, raw: ref Raw, parent: ref Vars, busy: list of string): (int,
 	for(b := busy; b != nil; b = tl b)
 		if(hd b == nm) {
 			# a cycle: every property in it is invalid, whatever
-			# fallback a var() among them has (Variables 1 ง2.3)
+			# fallback a var() among them has (Variables 1 ยง2.3)
 			for(c := busy; c != nil; c = tl c) {
 				if(!inlist(hd c, cycvars))
 					cycvars = hd c :: cycvars;
@@ -4724,7 +4724,7 @@ applydecl(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx)
 		val = trim(val);
 		# what var() made must parse for the property, else the
 		# declaration is invalid at computed-value time: unset
-		# (Variables 1 ง3.1; variable-declaration-14)
+		# (Variables 1 ยง3.1; variable-declaration-14)
 		lh := longhands(d.name, val);
 		bad := lh == nil;
 		for(l := lh; l != nil; l = tl l) {
@@ -4787,7 +4787,7 @@ wide(st: ref St, nm, k: string, parent: ref St, ctx: ref Ctx)
 			src = initial;
 	"revert-layer" =>
 		# the value of the cascade's layers below this declaration's
-		# (Cascade 5 ง7.3.2), else as unset
+		# (Cascade 5 ยง7.3.2), else as unset
 		# (a declaration may be shared by several rules: within a
 		# revert the tier is the one reverted to, not looked up)
 		me := curdecl;
@@ -10214,8 +10214,8 @@ bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
 		if(d != nil)
 			r[k] = ref *d[k % len d];
 		else
-			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0);
-		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0);
+			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0);
+		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0);
 		if(s != nil)
 			f = s[k % len s];
 		b := r[k];
@@ -10226,7 +10226,7 @@ bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
 		"background-position-x" => b.posx = f.posx;
 		"background-position-y" => b.posy = f.posy;
 		"background-size" => b.sizex = f.sizex; b.sizey = f.sizey;
-		"background-attachment" => b.attfixed = f.attfixed;
+		"background-attachment" => b.attfixed = f.attfixed; b.attlocal = f.attlocal;
 		"background-origin" => b.origin = f.origin;
 		"background-clip" => b.clip = f.clip;
 		}
@@ -10250,7 +10250,7 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 		if(st.bg != nil)
 			nb[k] = ref *st.bg[k % len st.bg];	# the lists set so far repeat
 		else
-			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0);
+			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0);
 	}
 	st.bg = nb;
 	layers := array[n] of array of ref Tok;
@@ -10325,6 +10325,7 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 			}
 		"background-attachment" =>
 			b.attfixed = lower(x[0].s) == "fixed";
+			b.attlocal = lower(x[0].s) == "local";
 		"background-origin" or "background-clip" =>
 			bx: int;
 			case lower(x[0].s) {

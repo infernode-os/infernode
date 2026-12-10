@@ -176,6 +176,10 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 				break;
 			sys->sleep(20);
 		}
+		# images its scripts asked for, come (a browser's load event
+		# waits for them)
+		for(t = 0; s.fetching > 0 && t < 5000; t += 20)
+			sys->sleep(20);
 		# what its load event's handlers changed, laid out: painted when
 		# nothing has changed for a frame or two
 		t0 := sys->millisec();
@@ -186,7 +190,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		painted := 0;
 		for(t = 0; !painted && t < 5000; t += 20) {
 			img.draw(img.r, disp.white, nil, (0, 0));
-			painted = s.paint(img, Point(0, 0));
+			painted = s.paint(img, Point(0, viewy(s, img.r.dy())));
 			if(!painted)
 				sys->sleep(20);
 		}
@@ -297,6 +301,18 @@ webfsup(): int
 {
 	(ok, d) := sys->stat("/mnt/web/clone");
 	return ok >= 0 && d.dtype == 'M';
+}
+
+# where the window shows the page from: where its scripts (or its
+# #fragment) scrolled it, as far as the page goes
+viewy(s: ref Session, h: int): int
+{
+	y := s.scroll;
+	if(s.pg != nil && y > (m := s.pg.pageheight() - h))
+		y = m;
+	if(y < 0)
+		y = 0;
+	return y;
 }
 
 # a URL's #fragment scrolls to its target, as in the window

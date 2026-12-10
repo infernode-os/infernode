@@ -68,7 +68,7 @@ Layout: module
 		text:	string;		# Ktext, Kmarker
 		lines:	cyclic array of ref Line;	# a block container with inline content
 		iw, ih:	int;		# replaced: intrinsic size (0 if unknown)
-		svg:	int;		# replaced: the intrinsic size is an SVG root's (SVG 2 §8.6): iw, ih 0 where it has none, iratio its ratio (0 none), ipw, iph percentage dimensions (0 none)
+		svg:	int;		# replaced: the intrinsic size is an SVG root's (SVG 2 §8.6): iw, ih 0 where it has none and -1 where it is 0, iratio its ratio (0 none), ipw, iph percentage dimensions (0 none)
 		iratio:	real;
 		ipw, iph:	real;
 		img:	ref Draw->Image;	# replaced: content, set by whoever loads url

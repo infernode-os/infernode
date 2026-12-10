@@ -136,6 +136,7 @@ Style: module
 		sizex, sizey:	Len;	# Lauto; Lcontent with px -1 = cover, -2 = contain
 		clip, origin:	int;	# BOXborder etc.
 		attfixed:	int;	# background-attachment: fixed
+		attlocal:	int;	# background-attachment: local
 	};
 	Rrepeat, Rnorepeat, Rspace, Rround: con iota;
 

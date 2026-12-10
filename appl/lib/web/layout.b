@@ -2428,7 +2428,7 @@ marker(b: ref B, n: int, st: ref St): ref Box
 		} else if(st.listimage != nil && st.listimage.kind == Css->Kfunction && st.listimage.s != "url" && dsz > 0 && display != nil) {
 			gi := display.newimage(Rect((0, 0), (dsz, dsz)), Draw->RGBA32, 0, Draw->Transparent);
 			if(gi != nil) {
-				paintgradient(gi, m, gi.r, ref Style->Bg(st.listimage, 0, 0, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXborder, 0));
+				paintgradient(gi, m, gi.r, ref Style->Bg(st.listimage, 0, 0, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXborder, 0, 0));
 				m.img = gi;
 				(m.iw, m.ih) = (dsz, dsz);
 				m.text = "";
@@ -3471,6 +3471,101 @@ overflowmax(b: ref Box, ox, oy: int): (int, int)
 	return descmax(b, x, y, mx, my);
 }
 
+# the least x, y b's content reaches from its border box at ox, oy
+overflowmin(b: ref Box, ox, oy: int): (int, int)
+{
+	x := ox + b.x;
+	y := oy + b.y;
+	if(b.st.position == Style->Pfixed)
+		return (16r3fffffff, 16r3fffffff);	# the viewport's, not its container's
+	if(isscroller(b) || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
+		return (x, y);
+	return descmin(b, x, y, x, y);
+}
+
+descmin(b: ref Box, x, y, mx, my: int): (int, int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k) || k.kind == Ktext || k.inl)
+			continue;
+		(ex, ey) := overflowmin(k, x, y);
+		if(ex < mx)
+			mx = ex;
+		if(ey < my)
+			my = ey;
+	}
+	for(i = 0; i < len b.lines; i++) {
+		ln := b.lines[i];
+		if(y + ln.y < my)
+			my = y + ln.y;
+		for(j := 0; j < len ln.frags; j++) {
+			f := ln.frags[j];
+			if(x + f.x < mx)
+				mx = x + f.x;
+			if(f.kind == Fatomic && f.box != nil) {
+				(ex, ey) := overflowmin(f.box, x, y);
+				if(ex < mx)
+					mx = ex;
+				if(ey < my)
+					my = ey;
+			}
+		}
+	}
+	return (mx, my);
+}
+
+# does b's scroll origin lie at its right, its bottom (an rtl box, a
+# reversed flex container: its overflow goes left or up, and it
+# scrolls there through negative offsets)
+scrollrev(b: ref Box): (int, int)
+{
+	st := b.st;
+	rx := st.dirrtl;
+	ry := 0;
+	if(b.kind == Kflex) {
+		if(st.flexdir == 1)
+			rx = !rx;
+		else if(st.flexdir == 3)
+			ry = 1;
+	}
+	return (rx, ry);
+}
+
+# how far a scroll container with a reversed origin scrolls back from
+# it: (x, y), each 0 or less
+scrollback(b: ref Box): (int, int)
+{
+	(rx, ry) := scrollrev(b);
+	if(!rx && !ry)
+		return (0, 0);
+	(sx, sy) := (0, 0);
+	if((s := scrolledof(b)) != nil)
+		(sx, sy) = (s.x, s.y);
+	(mx, my) := descmin(b, sx, sy, b.bl + b.pl, b.bt + b.pt);
+	for(pl := b.pos; pl != nil; pl = tl pl) {
+		(ex, ey) := overflowmin(hd pl, sx, sy);
+		if(ex < mx)
+			mx = ex;
+		if(ey < my)
+			my = ey;
+	}
+	# a grid's tracks, from its start at the right (Grid 2 §5.3)
+	for(gl := gridrecs; gl != nil; gl = tl gl)
+		if((hd gl).box == b) {
+			g := hd gl;
+			if(rx && len g.cw > 0 && (ex := b.w - b.br - b.pr - g.cend) < mx)
+				mx = ex;
+			break;
+		}
+	(lx, ly) := (0, 0);
+	if(rx && mx < b.bl + b.pl)
+		lx = mx - b.bl - b.pl;
+	if(ry && my < b.bt + b.pt)
+		ly = my - b.bt - b.pt;
+	return (lx, ly);
+}
+
 # what b's content reaches, from its border box at x, y, at least mx, my
 descmax(b: ref Box, x, y, mx, my: int): (int, int)
 {
@@ -3562,14 +3657,31 @@ scrollto(b: ref Box, x, y: int): (int, int)
 	stuckwas := stuck != nil;
 	inflow();
 	(cw, ch, sw, sh) := scrollsize(b);
-	if(x > sw - cw)
-		x = sw - cw;
-	if(y > sh - ch)
-		y = sh - ch;
-	if(x < 0)
-		x = 0;
-	if(y < 0)
-		y = 0;
+	(rx, ry) := scrollrev(b);
+	(lx, ly) := scrollback(b);
+	if(rx) {
+		# from the right: back to the content's left edge, no further on
+		if(x > 0)
+			x = 0;
+		if(x < lx)
+			x = lx;
+	} else {
+		if(x > sw - cw)
+			x = sw - cw;
+		if(x < 0)
+			x = 0;
+	}
+	if(ry) {
+		if(y > 0)
+			y = 0;
+		if(y < ly)
+			y = ly;
+	} else {
+		if(y > sh - ch)
+			y = sh - ch;
+		if(y < 0)
+			y = 0;
+	}
 	s := scrolledof(b);
 	if(s == nil && (x != 0 || y != 0)) {
 		s = ref Scrolled(b, curdoc, 0, 0);
@@ -3595,6 +3707,12 @@ scrollof(b: ref Box): (int, int, int, int, int, int)
 	for(l := stuck; l != nil; l = tl l)
 		((hd l).box.x, (hd l).box.y) = ((hd l).flowx, (hd l).flowy);
 	(cw, ch, sw, sh) := scrollsize(b);
+	(rx, ry) := scrollrev(b);
+	(lx, ly) := scrollback(b);
+	if(rx)
+		sw = cw - lx;	# what lies to its left (a reversed origin's overflow)
+	if(ry)
+		sh = ch - ly;
 	for(l = stuck; l != nil; l = tl l)
 		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
 	return (sx, sy, cw, ch, sw, sh);
@@ -3670,8 +3788,15 @@ stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
 		(sx, sy) := (0, 0);
 		if((sc := scrolledof(b)) != nil)
 			(sx, sy) = (sc.x, sc.y);
-		(nil, nil, sw, sh) := scrollsize(b);
-		cb = Rect((x + b.bl + b.pl - sx, y + b.bt + b.pt - sy), (x + b.bl - sx + sw - b.pr, y + b.bt - sy + sh - b.pb));
+		(cw, ch, sw, sh) := scrollsize(b);
+		# (a reversed origin's overflow is to its left or above)
+		(rx, ry) := scrollrev(b);
+		(lx, ly) := scrollback(b);
+		if(rx)
+			sw = cw - lx;
+		if(ry)
+			sh = ch - ly;
+		cb = Rect((x + b.bl + lx + b.pl - sx, y + b.bt + ly + b.pt - sy), (x + b.bl + lx - sx + sw - b.pr, y + b.bt + ly - sy + sh - b.pb));
 	}
 	ky := y + k.y;
 	kx := x + k.x;
@@ -7496,7 +7621,20 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	for(i = 0; i < len rows; i++)
 		ghr += rows[i].base;
 	gh := ir(ghr) + rowgap * ngaps(rows);
-	if(ch < 0 && rowpct) {
+	sfr := 0.0;
+	for(i = 0; i < len rows; i++)
+		if(rows[i].hi.kind == Tfr)
+			sfr += rows[i].hi.v;
+	if(ch < 0 && !rowpct && sfr > 0.0 && sfr < 1.0 && b.subrh == nil) {
+		# flexible rows whose factors sum below 1: sized again in the
+		# height the first sizing gave, as a definite one, where they
+		# take their share of it (flex-sizing-rows-indefinite-height)
+		(again, nil) := tracks(st.gridrows, gh, rowgap);
+		again = growtracks(again, len rows, st.autorows, gh);
+		collapsefit(again, items, 0);
+		sizetracks(again, rowsizing, 0, gh, rowgap, b);
+		rows = again;
+	} else if(ch < 0 && rowpct) {
 		# percentage rows in a container whose height they decide:
 		# auto for that height, then resolved against it (§7.2.1)
 		(again, nil) := tracks(st.gridrows, gh, rowgap);
@@ -7671,10 +7809,18 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			# grid-item-no-aspect-ratio-stretch-1)
 			(iw, ih) := natsize(k);
 			ratio := aspect(k, iw, ih);
-			if(sv && !sh && rh > 0 && ratio > 0.0)
-				w = ir(real h * real rw / real rh);
-			if(sh && !sv && rw > 0 && ratio > 0.0)
-				h = ir(real w * real rh / real rw);
+			if(sv && !sh && ratio > 0.0) {
+				if(rh > 0 && rw > 0)
+					w = ir(real h * real rw / real rh);
+				else
+					w = ir(real h * ratio);	# a natural size of 0 by 20 (grid-item-aspect-ratio-stretch-3)
+			}
+			if(sh && !sv && ratio > 0.0) {
+				if(rh > 0 && rw > 0)
+					h = ir(real w * real rh / real rw);
+				else
+					h = ir(real w / ratio);
+			}
 			# no smaller than its automatic minimum, its natural size (§6.6;
 			# column-item-minmax-img-002-ref, a track of minmax(auto, 0))
 			if(ks.minwidth.kind == Style->Lauto && w < rw)
@@ -9945,8 +10091,13 @@ lanesfr(cols: array of ref Track, cmx: array of int, spans: list of (int, int, i
 		fr = rmax(fr, real rmx / f);
 	}
 	for(c = 0; c < len cols; c++)
-		if(cols[c].hi.kind == Tfr)
-			cmx[c] = max(cmx[c], int math->ceil(fr * cols[c].hi.v - 0.01));
+		if(cols[c].hi.kind == Tfr) {
+			x := int math->ceil(fr * cols[c].hi.v - 0.01);
+			if(cols[c].hi.v < 1.0)
+				cmx[c] = x;	# a fraction of an fr, less than what is in it (flex-sizing-rows-indefinite-height)
+			else
+				cmx[c] = max(cmx[c], x);
+		}
 }
 
 spreadspan(cols: array of ref Track, cmn, cmx: array of int, c0, c1, kmn, kmx, gap: int)
@@ -10481,6 +10632,17 @@ autolo(t: array of ref Track, a0, a1: int): int
 	return 1;
 }
 
+# whether every track spanned has an auto minimum and a fixed maximum:
+# an item's max-content then raises no growth limit, and its minimum
+# contribution alone sizes them (grid-intrinsic-track-sizes-min-size-001)
+autofixed(t: array of ref Track, a0, a1: int): int
+{
+	for(j := a0; j < a1 && j < len t; j++)
+		if(t[j].lo.kind != Tauto || t[j].hi.kind != Tfixed && t[j].hi.kind != Tpct)
+			return 0;
+	return 1;
+}
+
 # whether a track spanned has a min-content or max-content minimum,
 # which an item's min-content contribution sizes, not its automatic
 # minimum
@@ -10782,7 +10944,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 					mn = mgs(k) + hextra(k);	# auto minimums: a scroll container's is zero, whatever else it spans (§6.6; MDN's homepage mandala held the hero's column to its 560px; JSTOR's hero, spanning its margins, its 35000px slides)
 				else if((k.st.minwidth.kind == Style->Lpx || k.st.minwidth.kind == Style->Lcalc) &&
 				   (k.st.width.kind == Style->Lauto || k.st.width.kind == Style->Lpx && k.st.width.pct != 0.0) &&
-				   (a1 - a0 == 1 && autolo(t, a0, a1) || k.st.minwidth.pct != 0.0 && !contentlo(t, a0, a1)) && !issubgrid(k, cols)) {
+				   (a1 - a0 == 1 && autolo(t, a0, a1) || autofixed(t, a0, a1) || k.st.minwidth.pct != 0.0 && !contentlo(t, a0, a1)) && !issubgrid(k, cols)) {
 					# (a width that is a percentage of the area depends
 					# on it: the minimum is the item's min-width there
 					# too, a percentage of it zero; grid-item-percentage-sizes-001)
@@ -13714,7 +13876,7 @@ haslines(b: ref Box): int
 # a replaced element's natural size, turned if it is laid out across
 natsize(b: ref Box): (int, int)
 {
-	(iw, ih) := (b.iw, b.ih);
+	(iw, ih) := (max(b.iw, 0), max(b.ih, 0));
 	if(b.img != nil && iw == 0 && ih == 0 && !b.svg)
 		(iw, ih) = (dp(b.img.r.dx()), dp(b.img.r.dy()));
 	if(b.st != nil && b.st.xposed)
@@ -13811,6 +13973,10 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			w = iw;
 		if(h < 0 && ih > 0)
 			h = ih;
+		if(w < 0 && iw < 0)
+			w = 0;	# a width of 0 (grid-item-no-aspect-ratio-stretch-4)
+		if(h < 0 && ih < 0)
+			h = 0;
 		# a percentage width, and a ratio alone, fill the width the
 		# containing block leaves after the box's padding and borders,
 		# as browsers have it (replaced-intrinsic-003)
@@ -14946,7 +15112,7 @@ intrinsic1(b: ref Box): (int, int)
 				# beside the page's contents in a 4fr 1fr grid, itself in
 				# 1fr 5fr; a 1399px line of code took the grid's
 				# min-content past the row and the sidebar was 4px wide
-				if(span == 1 && cols[a0].lo.kind == Tauto && k.st.width.kind == Style->Lauto && !issubgrid(k, 1)) {
+				if((span == 1 && cols[a0].lo.kind == Tauto || autofixed(cols, a0, a0 + span)) && k.st.width.kind == Style->Lauto && !issubgrid(k, 1)) {
 					if(k.st.minwidth.kind == Style->Lpx || k.st.minwidth.kind == Style->Lcalc) {
 						m := specw(k, k.st.minwidth, -1);
 						if(m < hextra(k))
@@ -23124,13 +23290,31 @@ paintshadows(dst: ref Image, b: ref Box, r: Rect)
 		if(blur <= 0)
 			shadowfill(dst, b, sr, r, s.color);
 		else {
-			# approximate the blur with a few widening translucent layers
-			steps := 4;
+			# approximate the blur with a few widening translucent
+			# layers, each band's coverage a Gaussian's of sigma blur/2
+			# (Backgrounds 3 §7.1.1) and the inside as solid as the
+			# colour: z-index -1 content under it does not show
+			# through (overflow-clip-margin-003)
 			c := s.color;
-			a := (c & 255) / (steps + 1);
-			for(k := steps; k >= 1; k--)
-				shadowfill(dst, b, sr.inset(-blur*k/steps), r, (c & int 16rFFFFFF00) | a);
-			shadowfill(dst, b, sr.inset(blur/2), r, (c & int 16rFFFFFF00) | a);
+			ca := real (c & 255) / 255.0;
+			cov := array[] of {0.04, 0.11, 0.23, 0.6, 1.0};	# what has been laid down by each band, out to in
+			was := 0.0;
+			for(k := 4; k >= 0; k--) {
+				want := cov[4-k] * ca;
+				la := 1.0;
+				if(was < 1.0)
+					la = 1.0 - (1.0 - want) / (1.0 - was);
+				was = want;
+				a := int (la * 255.0 + 0.5);
+				if(a <= 0)
+					continue;
+				if(a > 255)
+					a = 255;
+				rr := sr.inset(-blur*k/4);
+				if(k == 0)
+					rr = sr.inset(blur/2);
+				shadowfill(dst, b, rr, r, (c & int 16rFFFFFF00) | a);
+			}
 		}
 	}
 }
@@ -23264,13 +23448,7 @@ mixedbackground(dst: ref Image, b: ref Box, r: Rect)
 				throughmask(dst, layer, b, r, ck);
 			}
 		} else {
-			br := r;
-			case ck {
-			Style->BOXpadding =>
-				br = Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
-			Style->BOXcontent =>
-				br = Rect((r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt), (r.max.x - b.br - b.pr, r.max.y - b.bb - b.pb));
-			}
+			br := bgcliprect(b, r, ck, bglocal(st));
 			fillbox(dst, b, br, bcolor(st, st.bgcolor));
 		}
 	}
@@ -23344,12 +23522,27 @@ paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
 		if(blur <= 0)
 			insetfill(dst, pr, hr, (itl, itr, ibr, ibl), sp, s.color);
 		else {
-			steps := 4;
+			# the outer shadows' bands (paintshadows), turned inside out
 			c := s.color;
-			a := (c & 255) / (steps + 1);
-			for(k := steps; k >= 1; k--)
-				insetfill(dst, pr, hr.inset(blur*k/steps), (itl, itr, ibr, ibl), sp + blur*k/steps, (c & int 16rFFFFFF00) | a);
-			insetfill(dst, pr, hr.inset(-blur/2), (itl, itr, ibr, ibl), sp - blur/2, (c & int 16rFFFFFF00) | a);
+			ca := real (c & 255) / 255.0;
+			cov := array[] of {0.04, 0.11, 0.23, 0.6, 1.0};
+			was := 0.0;
+			for(k := 4; k >= 0; k--) {
+				want := cov[4-k] * ca;
+				la := 1.0;
+				if(was < 1.0)
+					la = 1.0 - (1.0 - want) / (1.0 - was);
+				was = want;
+				a := int (la * 255.0 + 0.5);
+				if(a <= 0)
+					continue;
+				if(a > 255)
+					a = 255;
+				if(k == 0)
+					insetfill(dst, pr, hr.inset(-blur/2), (itl, itr, ibr, ibl), sp - blur/2, (c & int 16rFFFFFF00) | a);
+				else
+					insetfill(dst, pr, hr.inset(blur*k/4), (itl, itr, ibr, ibl), sp + blur*k/4, (c & int 16rFFFFFF00) | a);
+			}
 		}
 	}
 }
@@ -23489,13 +23682,7 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 {
 	st := b.st;
 	if(visible(bcolor(st, st.bgcolor))) {
-		br := r;
-		case bgclip(st) {
-		Style->BOXpadding =>
-			br = Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
-		Style->BOXcontent =>
-			br = Rect((r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt), (r.max.x - b.br - b.pr, r.max.y - b.bb - b.pb));
-		}
+		br := bgcliprect(b, r, bgclip(st), bglocal(st));
 		fillbox(dst, b, br, bcolor(st, st.bgcolor));	# currentcolor is the box's own colour (currentcolor-001)
 	}
 	if(hasradius(b) && hasimage(st)) {
@@ -23560,7 +23747,7 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 		if(img == nil)
 			return 0;
 		paintgradient(img, b, img.r, ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
-			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0));
+			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0));
 	} else if((svg := bgsvgof(u)) != nil) {
 		# an SVG at its own size, or the area's where it has none
 		# (border-image-image-type-001)
@@ -23817,6 +24004,52 @@ shadowfill(dst: ref Image, b: ref Box, sr, r: Rect, c: int)
 	m.fillpath(rrect(sr, rtl, rtr, rbr, rbl), 1, display.white, (0, 0));
 	m.fillpath(rrect(r, rtl, rtr, rbr, rbl), 1, display.black, (0, 0));
 	dst.draw(mr, colorimg(c), m, mr.min);
+}
+
+# a scroll container's background attached to its contents
+# (background-attachment: local): its padding box as the contents
+# scroll it, the scrollable overflow's size at least
+localpad(b: ref Box, r: Rect): (Rect, int)
+{
+	if(!isscroller(b) || b.kind == Kinline)
+		return (r, 0);
+	(sx, sy, cw, ch, sw, sh) := scrollof(b);
+	if(sw < cw)
+		sw = cw;
+	if(sh < ch)
+		sh = ch;
+	(lx, ly) := scrollback(b);
+	o := Point(r.min.x + b.bl + lx - sx, r.min.y + b.bt + ly - sy);
+	return (Rect(o, o.add((sw, sh))), 1);
+}
+
+# the rectangle a layer of b's background with clip ck shows in
+# (r b's border box)
+bgcliprect(b: ref Box, r: Rect, ck, local: int): Rect
+{
+	pad := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+	if(local && ck == Style->BOXborder && isscroller(b) && b.kind != Kinline)
+		return pad;	# the background is the contents', inside the borders (attachment-local-clipping-color-1)
+	if(local && ck == Style->BOXcontent) {
+		(sp, ok) := localpad(b, r);
+		if(ok) {
+			c := Rect((sp.min.x + b.pl, sp.min.y + b.pt), (sp.max.x - b.pr, sp.max.y - b.pb));
+			(c, nil) = c.clip(pad);
+			return c;
+		}
+	}
+	case ck {
+	Style->BOXpadding =>
+		return pad;
+	Style->BOXcontent =>
+		return Rect((pad.min.x + b.pl, pad.min.y + b.pt), (pad.max.x - b.pr, pad.max.y - b.pb));
+	}
+	return r;
+}
+
+bglocal(st: ref St): int
+{
+	return st.bg != nil && len st.bg > 0 && st.bg[len st.bg - 1].attlocal;
 }
 
 bgclip(st: ref St): int
@@ -24589,11 +24822,17 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	}
 	if(bg.attfixed && intransform == 0)
 		area = viewport;	# placed against the viewport, still shown only in the box
-	clip := r;	# background-clip
-	case bg.clip {
-	Style->BOXpadding =>	clip = pad;
-	Style->BOXcontent =>	clip = cbox;
+	else if(bg.attlocal) {
+		# placed in the contents as they scroll
+		(sp, ok) := localpad(b, r);
+		if(ok)
+			case bg.origin {
+			Style->BOXborder =>	area = Rect((sp.min.x - b.bl, sp.min.y - b.bt), (sp.max.x + b.br, sp.max.y + b.bb));
+			Style->BOXcontent =>	area = Rect((sp.min.x + b.pl, sp.min.y + b.pt), (sp.max.x - b.pr, sp.max.y - b.pb));
+			* =>	area = sp;
+			}
 	}
+	clip := bgcliprect(b, r, bg.clip, bg.attlocal);	# background-clip
 	if(oncanvas)
 		clip = viewport;	# the root's background covers the canvas
 	aw := area.dx();

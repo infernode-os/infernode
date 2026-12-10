@@ -67,6 +67,7 @@ Browser: module
 		filledhost:	string;	# the host whose key it was
 		chosen:	list of (int, string);	# file inputs set to a file of Uploads (node, name), on chosenpg
 		chosenpg:	ref Page->Pg;
+		fetching:	int;	# image fetches under way (a load waits for them)
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;

@@ -63,3 +63,8 @@ css/selectors/focus-within-shadow-005.html
 # (-005 failed in a whole run and passed three times alone on the same
 # build; -003 failed in CI at 977d4a9a and passed in the whole run here:
 # each was drawn before its script, which builds the shadow trees, ran)
+css/CSS2/normal-flow/block-in-inline-insert-004.xht
+css/CSS2/text/text-transform-bicameral-013.xht
+# (each failed in a whole run and passed twice alone on the same build:
+# -004's onload script inserts a block, -013's script at its end shows
+# a paragraph)

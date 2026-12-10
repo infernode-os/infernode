@@ -934,6 +934,19 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 			dw = sw;
 	}
 	(img, raw, nw, nh) := decodeimage3(data, ctype, url, dw, dh);
+	if(img == nil && issvg(data, ctype, url)) {
+		# a width or height of 0 is a size to lay out by, but no
+		# picture: drawn at a pixel in place of the 0 (its box's size
+		# is the SVG's own: svgdims)
+		(iw, ih, nil, nil, nil) := layout->svgintrinsic(data);
+		if(iw == 0 || ih == 0) {
+			if(iw <= 0)
+				iw = 1;
+			if(ih <= 0)
+				ih = 1;
+			img = decodeimage(layout->svgresize(data, iw, ih), "image/svg+xml", nil);
+		}
+	}
 	if(img == nil)
 		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil);
 	if(issvg(data, ctype, url))
@@ -2438,8 +2451,10 @@ svgdims(b: ref Box, data: array of byte, obj: int)
 		b.iw = -1;
 	if(ih > 0)
 		b.ih = dpx(ih);
-	else if(ih == 0)
+	else if(ih == 0 && !(iw > 0 && ratio > 0.0))
 		b.ih = -1;
+	# (a height of 0 beside a width and a ratio gives way to them, as
+	# a width of 0 does not: grid-item-aspect-ratio-stretch-3 and -4)
 	b.iratio = ratio;
 	if(obj) {
 		if(iw < 0 && pw == 0.0)

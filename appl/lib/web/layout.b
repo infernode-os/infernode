@@ -125,7 +125,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil);
+		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -5400,6 +5400,8 @@ colbaseside(g: ref Gi, st: ref Style->St): int
 		return 0;
 	if(ks.width.pct != 0.0 || ks.minwidth.pct != 0.0 || ks.maxwidth.pct != 0.0)
 		return 0;
+	if(st.dirrtl && !st.xposed && k.orth == nil)
+		return 0;	# (right to left: only a vertical item's groups are known; they are physical, grid-justify-baseline-001)
 	if(k.orth == nil || st.xposed && !vert(k.orth.st.wmode))
 		return 1;	# (a horizontal one in a vertical grid by its own baseline)
 	if(st.xposed || !vert(k.orth.st.wmode))
@@ -5472,8 +5474,6 @@ colbaseshims(items: array of ref Gi, nc: int, st: ref Style->St, sizing: int, fm
 	side := array[len items] of {* => 0};
 	shim := array[len items] of {* => 0};
 	cbmx = cbown = nil;
-	if(st.dirrtl)
-		return (side, shim);
 	off := array[len items] of int;
 	mx := array[2*nc] of {* => -1};
 	own := array[2*nc] of {* => 0};
@@ -7630,8 +7630,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		ra := rowarea(g.r0, g.r1);
 		sizerows = nil;
 		kp := pcth;
-		if(ra >= 0)
-			pcth = ra;	# the rows it spans, where definite (§11.1 step 1; aspect-ratio-005)
+		pcth = ra;	# the rows it spans, where definite (§11.1 step 1; aspect-ratio-005); else none, not the grid's own container's (grid-aspect-ratio-043)
 		k.w = gridw(k, aw, b);
 		pcth = kp;
 		layblock(l, k, aw, -1, nil, 0, 0);
@@ -7801,6 +7800,30 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			gcf[i] += gcf[i-1];
 	}
 	(bside, bshim) := colbaseshims(items, len cols, st, 0, smx, sown);
+	# the grid's own first baseline: an item of its first row aligned
+	# by baselines, else the first of that row in row-major order
+	# (Grid 2 §10.1; grid-baseline-001)
+	b.gbase = nil;
+	if(!st.xposed) {
+		r0 := -1;
+		for(i = 0; i < len items; i++)
+			if(!items[i].empty && (r0 < 0 || items[i].r0 < r0))
+				r0 = items[i].r0;
+		bi, fi: ref Gi;
+		for(i = 0; i < len items; i++) {
+			g := items[i];
+			if(g.empty || g.r0 != r0)
+				continue;
+			if(gridbaseline(g, st) == 1 && (bi == nil || g.c0 < bi.c0))
+				bi = g;
+			if(fi == nil || g.c0 < fi.c0)
+				fi = g;
+		}
+		if(bi == nil)
+			bi = fi;
+		if(bi != nil)
+			b.gbase = bi.box;
+	}
 	# place each item in its area, aligned
 	for(i = 0; i < len items; i++) {
 		g := items[i];
@@ -7816,6 +7839,14 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		as := ks.alignself;
 		if(as == Style->ALauto)
 			as = st.alignitems;
+		if(isrange(k)) {
+			# a slider has no ratio: normal stretches it, as it does
+			# what is not replaced (grid-self-alignment-stretch-input-range)
+			if(as == Style->ALnormal)
+				as = Style->ALstretch;
+			if(js == Style->ALnormal)
+				js = Style->ALstretch;
+		}
 		if(issubgrid(k, 0)) {
 			# its height is its tracks', whatever its properties say (§9.3)
 			imposeh(l, k, ah - k.mt - k.mb, aw, ah);
@@ -7852,9 +7883,12 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			}
 			# no smaller than its automatic minimum, its natural size (§6.6;
 			# column-item-minmax-img-002-ref, a track of minmax(auto, 0))
-			if(ks.minwidth.kind == Style->Lauto && w < rw)
+			# (only where it spans a track of auto minimum: in fixed
+			# ones, a range input stretched to rows of 0 is 0 tall;
+			# grid-self-alignment-stretch-input-range)
+			if(ks.minwidth.kind == Style->Lauto && w < rw && anyautolo(cols, g.c0, g.c1))
 				w = rw;
-			if(ks.minheight.kind == Style->Lauto && h < rh)
+			if(ks.minheight.kind == Style->Lauto && h < rh && anyautolo(rows, g.r0, g.r1))
 				h = rh;
 			k.w = clampw(k, w + hextra(k), aw);
 			k.h = clamph(k, h + vextra(k), ah);
@@ -7908,6 +7942,12 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 				x = cw - ax - aw + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
 			if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 				x = cw - ax - aw + (aw - k.w) - max(0, (aw - k.w)/2);
+			# a baseline group's side is physical: the mirrored area's
+			# left or right edge (grid-justify-baseline-001)
+			if(bside[i] == 1)
+				x = cw - ax - aw + k.ml + bshim[i];
+			else if(bside[i] == 2)
+				x = cw - ax - k.mr - k.w - bshim[i];
 		}
 		# at its area's end: its text from its unrounded width there, as
 		# a right float's
@@ -7922,6 +7962,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		y := ay + k.mt + crossoff(as, ah, k.h + k.mt + k.mb);
 		if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
 			y = ay + max(0, (ah - k.h)/2);
+		else if(ks.mt.kind == Style->Lauto)
+			y = ay + max(0, ah - k.mb - k.h);	# the auto margin takes the space, before any alignment (Grid 2 §11.2; grid-baseline-001)
+		else if(ks.mb.kind == Style->Lauto)
+			y = ay + k.mt;
 		else if(((pbk, psh) := pshimof(opshims, k)).t0 != 0) {
 			# a subgrid's item in its parent's group
 			if(pbk == 1)
@@ -9774,6 +9818,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 					x = cw - ax - aw + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
 				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 					x = cw - ax - aw + (aw - k.w)/2;
+				if(lbside != nil && lbside[i] == 1)
+					x = cw - ax - aw + k.ml + lbshim[i];	# (physical, as a grid's)
+				else if(lbside != nil && lbside[i] == 2)
+					x = cw - ax - k.mr - k.w - lbshim[i];
 			}
 			pf := 0.0;
 			if(p0 < len tcf)
@@ -10659,6 +10707,16 @@ autolo(t: array of ref Track, a0, a1: int): int
 		if(t[j].lo.kind != Tauto)
 			return 0;
 	return 1;
+}
+
+# whether a track spanned has an auto minimum: an item's automatic
+# minimum size counts only then (Grid 2 §6.6)
+anyautolo(t: array of ref Track, a0, a1: int): int
+{
+	for(j := a0; j < a1 && j < len t; j++)
+		if(t[j].lo.kind == Tauto)
+			return 1;
+	return 0;
 }
 
 # whether every track spanned has an auto minimum and a fixed maximum:
@@ -11561,8 +11619,8 @@ gridw0(k: ref Box, aw: int, b: ref Box): int
 	js := ks.justifyself;
 	if(js == Style->ALauto)
 		js = b.st.justifyitems;
-	if((js == Style->ALstretch || js == Style->ALnormal && (ks.aspect == 0.0 || k.kind != Kreplaced && ks.height.kind == Style->Lauto)) && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k) || k.orth != nil))
-		return clampw(k, aw - k.ml - k.mr, aw);	# normal is start for a replaced box with a ratio (Grid 2 §6.2), a non-replaced one's width stretching and its height following (grid-aspect-ratio-038); a checkbox or radio stretches as a block does
+	if((js == Style->ALstretch || js == Style->ALnormal && (ks.aspect == 0.0 || k.kind != Kreplaced && (ks.height.kind == Style->Lauto || ks.height.pct != 0.0 && pcth < 0))) && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k) || k.orth != nil))
+		return clampw(k, aw - k.ml - k.mr, aw);	# normal is start for a replaced box with a ratio (Grid 2 §6.2), a non-replaced one's width stretching and its height following (grid-aspect-ratio-038; a percentage of rows of no definite height is auto, grid-aspect-ratio-043); a checkbox or radio stretches as a block does
 	if(k.kind == Kreplaced) {
 		(rw, nil) := replacedsize(k, aw, -1);
 		return clampw(k, rw + hextra(k), aw);
@@ -14032,6 +14090,15 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 	} else if(w < 0 && h < 0) {
 		w = iw;
 		h = ih;
+		if(ratio > 0.0 && st.aspect > 0.0 && iw > 0 && ih > 0) {
+			# the natural size coerced to aspect-ratio's: its width,
+			# and the height the ratio gives (Sizing 4 §5.1;
+			# replaced-element-045, -046)
+			if(bbratio(b, ratio, iw, ih))
+				h = ir(real (w + hextra(b)) / ratio) - vextra(b);
+			else
+				h = ir(real w / ratio);
+		}
 	} else if(w < 0) {
 		if(ratio > 0.0 && bbratio(b, ratio, iw, ih))
 			w = ir(real (h + vextra(b)) * ratio) - hextra(b);
@@ -21505,6 +21572,12 @@ firstbaseline(b: ref Box): (int, int)
 			by = synthbase(k);
 		return (1, k.y + by);
 	}
+	if(b.kind == Kgrid && (gk := b.gbase) != nil) {
+		(ok, by) := firstbaseline(gk);
+		if(!ok)
+			by = synthbase(gk);
+		return (1, gk.y + by);
+	}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(k.inl || k.st.display == Style->Dtablecaption || isoof(k))
@@ -25829,6 +25902,12 @@ nows(v: array of ref Tok): array of ref Tok
 }
 
 # an input of type checkbox or radio
+isrange(b: ref Box): int
+{
+	return b.kind == Kreplaced && b.node != 0 && curdoc != nil && curdoc.nodes[b.node].tag == Dom->Tinput &&
+		lower(curdoc.attr(b.node, "type")) == "range";
+}
+
 checkable(b: ref Box): int
 {
 	if(b.node == 0 || curdoc == nil || curdoc.nodes[b.node].tag != Dom->Tinput)

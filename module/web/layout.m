@@ -97,6 +97,7 @@ Layout: module
 		orthcb:	int;	# an orthogonal shell's inner box made positioned by the shell, not by its element: the containing block its absolutely positioned descendants have is really outside it
 		subbase:	array of int;	# a subgrid: its parent's column baselines, from each of its own columns' start (2*c) and end (2*c+1), -1 none (layout.b's own)
 		subbown:	array of int;	# and whether an item with a baseline of its own is among them
+		gbase:	cyclic ref Box;	# a grid: the item its first baseline is its, nil for none (layout.b's own)
 	};
 
 	# one border of a table's collapsed model: what won at a grid

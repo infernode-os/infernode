@@ -7112,19 +7112,41 @@ lineof(g: Style->Gline, names: array of list of string, ntracks: int, end: int):
 		for(i := len names - 1; i >= 0; i--)
 			if(hasname(names[i], g.name, suffix) && ++seen == -want)
 				return i;
+		if(gridraw)
+			return -(-want - seen);	# the implicit lines before the grid have it too
 		return 0;
 	}
-	if(g.span || g.n == 0)
+	if(g.span || g.n == 0) {
+		if(gridraw)
+			return AUTO;
 		return -1;
+	}
 	if(g.n > 0) {
 		if(g.n > MAXTRACKS)
 			return MAXTRACKS - 1;
 		return g.n - 1;
 	}
 	n := ntracks + 1 + g.n;	# -1 is the last line
-	if(n < 0)
+	if(n < 0 && !gridraw)
 		n = 0;
+	if(n < -MAXTRACKS)
+		n = -MAXTRACKS;
 	return n;
+}
+
+# lines before the explicit grid (Grid 2 ยง8.3): while gridraw is set,
+# lineof, namedspan and gridspan give them as negative numbers, and an
+# automatic line as AUTO; gridplace then puts the implicit tracks they
+# need first, and says how many in gridleadc and gridleadr
+AUTO: con -(1<<30);
+gridraw := 0;
+wantlead := 0;
+gridleadc, gridleadr: int;
+isauto(x: int): int
+{
+	if(gridraw)
+		return x == AUTO;
+	return x < 0;
 }
 
 # names with the lines an area's edges name added
@@ -7171,8 +7193,11 @@ namedspan(names: array of list of string, from: int, name: string, n, dir, ntrac
 	for(; i >= 0 && i < len names; i += dir)
 		if(hasname(names[i], name, "") && ++seen == n)
 			return i;
-	if(dir < 0)
+	if(dir < 0) {
+		if(gridraw)
+			return -(n - seen);
 		return 0;
+	}
 	r := ntracks + n - seen;
 	if(from + 1 > r)
 		r = from + 1;
@@ -7285,7 +7310,20 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		colnames = areanames(colnames, ars, 1);
 	if(ars != nil)
 		rownames = areanames(rownames, ars, 0);
+	# (a subgrid has no implicit grid)
+	wantlead = b.subcw == nil && b.subrh == nil && !st.subcols && !st.subrows;
 	(items, ncols, nrows) := gridplace(b, len cols, len rows, colnames, rownames, ars);
+	wantlead = 0;
+	(leadc, leadr) := (gridleadc, gridleadr);
+	(xcnames, xrnames) := (colnames, rownames);	# the explicit grid's, which absolutely positioned children name
+	if(leadc > 0) {
+		cols = leadtracks(cols, leadc, st.autocols, cw);
+		colnames = leadnames(colnames, leadc);
+	}
+	if(leadr > 0) {
+		rows = leadtracks(rows, leadr, st.autorows, ch);
+		rownames = leadnames(rownames, leadr);
+	}
 	cols = growtracks(cols, ncols, st.autocols, cw);
 	rows = growtracks(rows, nrows, st.autorows, ch);
 	collapsefit(cols, items, 1);
@@ -7643,7 +7681,9 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	b.h = clamph(b, h, cbh);
 	if(kwsize(b.st.minheight) && b.h < hauto)
 		b.h = hauto;
-	gridabs(l, b, cols, cpos, colgap, colnames, ncexp, rows, rpos, rowgap, rownames, nrexp, ars);
+	(gridleadc, gridleadr) = (leadc, leadr);
+	gridabs(l, b, cols, cpos, colgap, xcnames, ncexp, rows, rpos, rowgap, xrnames, nrexp, ars);
+	(gridleadc, gridleadr) = (0, 0);
 	gridrecord(b, cols, ocnames, rows, ornames, lastend(cols, cpos, colgap), lastend(rows, rpos, rowgap));
 }
 
@@ -7897,6 +7937,7 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 
 	# placement
 	gi: list of ref Gi;
+	(leadc, leadr) := (0, 0);
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
@@ -7913,8 +7954,15 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 			}
 		}
 		if(g.r0 < 0) {
+			gridraw = wantlead && !clampc;
 			(g.c0, g.c1) = gridspan(ks.colstart, ks.colend, colnames, lencols, ars, 1);
+			gridraw = wantlead && !clampr;
 			(g.r0, g.r1) = gridspan(ks.rowstart, ks.rowend, rownames, lenrows, ars, 0);
+			gridraw = 0;
+			if(wantlead && !clampc && g.c0 != AUTO && g.c0 < leadc)
+				leadc = g.c0;
+			if(wantlead && !clampr && g.r0 != AUTO && g.r0 < leadr)
+				leadr = g.r0;
 		}
 		if(clampc && g.c0 >= 0)
 			(g.c0, g.c1) = clamplines(g.c0, g.c1, lencols);
@@ -7922,6 +7970,28 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 			(g.r0, g.r1) = clamplines(g.r0, g.r1, lenrows);
 		gi = g :: gi;
 	}
+	# implicit tracks before the explicit grid for lines before it:
+	# every definite line moves past them (ยง8.3, ยง7.5;
+	# grid-auto-fit-implicit-and-spanning-001)
+	(leadc, leadr) = (-leadc, -leadr);
+	if(leadc > MAXTRACKS)
+		leadc = MAXTRACKS;
+	if(leadr > MAXTRACKS)
+		leadr = MAXTRACKS;
+	for(gl := gi; gl != nil; gl = tl gl) {
+		g := hd gl;
+		if(g.c0 == AUTO)
+			(g.c0, g.c1) = (-1, -1);
+		else if(g.c0 != -1 || g.c1 != -1)
+			(g.c0, g.c1) = (g.c0 + leadc, g.c1 + leadc);
+		if(g.r0 == AUTO)
+			(g.r0, g.r1) = (-1, -1);
+		else if(g.r0 != -1 || g.r1 != -1)
+			(g.r0, g.r1) = (g.r0 + leadr, g.r1 + leadr);
+	}
+	ncols += leadc;
+	nrows += leadr;
+	(gridleadc, gridleadr) = (leadc, leadr);
 	items := array[len gi] of ref Gi;
 	for(i = len items - 1; i >= 0; i--) {
 		items[i] = hd gi;
@@ -8474,7 +8544,7 @@ gridabsarea(b, k: ref Box, cols: array of ref Track, cpos: array of int, colgap:
 	rows: array of ref Track, rpos: array of int, rowgap: int, rownames: array of list of string, nrexp: int, ars: list of (string, int, int, int, int)): Rect
 {
 	r := Rect((b.bl, b.bt), (b.w - b.br, b.h - b.bb));
-	(c0, c1) := abslines(k.st.colstart, k.st.colend, colnames, ncexp, ars, 1);
+	(c0, c1) := abslines(k.st.colstart, k.st.colend, colnames, ncexp, ars, 1, gridleadc, len cols);
 	if(b.st.dirrtl) {
 		# the columns run from the right: the start line is the area's right edge
 		cw := b.w - hextra(b);
@@ -8488,7 +8558,7 @@ gridabsarea(b, k: ref Box, cols: array of ref Track, cpos: array of int, colgap:
 		if(c1 >= 0)
 			r.max.x = b.bl + b.pl + gridlineend(cols, cpos, c1, colgap);
 	}
-	(r0, r1) := abslines(k.st.rowstart, k.st.rowend, rownames, nrexp, ars, 0);
+	(r0, r1) := abslines(k.st.rowstart, k.st.rowend, rownames, nrexp, ars, 0, gridleadr, len rows);
 	if(r0 >= 0)
 		r.min.y = b.bt + b.pt + gridlinestart(rows, rpos, r0, rowgap);
 	if(r1 >= 0)
@@ -8496,13 +8566,45 @@ gridabsarea(b, k: ref Box, cols: array of ref Track, cpos: array of int, colgap:
 	return r;
 }
 
-# the lines an absolutely positioned child names in one axis: -1 for
-# auto, a span, or a line outside the explicit grid, each of which is
-# the padding edge; the two swapped if backwards, and one alone if equal
-abslines(sg, eg: Style->Gline, names: array of list of string, nexp: int, ars: list of (string, int, int, int, int), cols: int): (int, int)
+# the lines an absolutely positioned child names in one axis, in the
+# tracks as laid out (lead of them before the explicit grid's nexp, ntot
+# in all): -1 for auto, and for a line outside the implicit grid, each of
+# which is the padding edge (Grid 2 ยง9.1); a span counted from the line
+# given on the other side; the two swapped if backwards, and one alone if
+# equal (positioned-grid-items-negative-indices-003)
+abslines(sg, eg: Style->Gline, names: array of list of string, nexp: int, ars: list of (string, int, int, int, int), cols, lead, ntot: int): (int, int)
 {
 	a := absline(sg, names, nexp, 0, ars, cols);
 	e := absline(eg, names, nexp, 1, ars, cols);
+	if(a != AUTO && e == AUTO && eg.span) {
+		n := clampspan(eg.span);
+		if(eg.name != nil) {
+			gridraw = 1;
+			e = namedspan(names, a, eg.name, n, 1, nexp);
+			gridraw = 0;
+		} else
+			e = a + n;
+	} else if(e != AUTO && a == AUTO && sg.span) {
+		n := clampspan(sg.span);
+		if(sg.name != nil) {
+			gridraw = 1;
+			a = namedspan(names, e, sg.name, n, -1, nexp);
+			gridraw = 0;
+		} else
+			a = e - n;
+	}
+	if(a != AUTO) {
+		a += lead;
+		if(a < 0 || a > ntot)
+			a = -1;
+	} else
+		a = -1;
+	if(e != AUTO) {
+		e += lead;
+		if(e < 0 || e > ntot)
+			e = -1;
+	} else
+		e = -1;
 	if(a >= 0 && e >= 0 && e < a)
 		(a, e) = (e, a);
 	if(a >= 0 && a == e)
@@ -8510,14 +8612,18 @@ abslines(sg, eg: Style->Gline, names: array of list of string, nexp: int, ars: l
 	return (a, e);
 }
 
+# the line g names, in the explicit grid's numbering (negative before
+# it), or AUTO
 absline(g: Style->Gline, names: array of list of string, nexp, end: int, ars: list of (string, int, int, int, int), cols: int): int
 {
 	if(g.span || g.n == 0 && g.name == nil)
-		return -1;
-	if(g.n < 0 && nexp + 1 + g.n < 0)
-		return -1;
+		return AUTO;
+	gridraw = 1;
 	i := lineof(g, names, nexp, end);
-	if(i < 0 && g.name != nil)
+	gridraw = 0;
+	if(i == AUTO)
+		return AUTO;
+	if(g.name != nil && g.n == 0 && !namedline(names, g.name, end))
 		for(l := ars; l != nil; l = tl l) {
 			(an, r0, r1, c0, c1) := hd l;
 			if(an != g.name)
@@ -8532,9 +8638,19 @@ absline(g: Style->Gline, names: array of list of string, nexp, end: int, ars: li
 					i = c1;
 			}
 		}
-	if(i < 0 || i > nexp)
-		return -1;
 	return i;
+}
+
+# whether a line is named name, or name-start (name-end at an end)
+namedline(names: array of list of string, name: string, end: int): int
+{
+	suffix := "-start";
+	if(end)
+		suffix = "-end";
+	for(i := 0; i < len names; i++)
+		if(hasname(names[i], name, suffix))
+			return 1;
+	return 0;
 }
 
 # where line i is: the start of track i, or the end of the last track
@@ -8739,7 +8855,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	(tr, names) := tracksmin(tmpl, avail, tgap, tfloor);
 	if(avail < 0 && tfloor < 0 && !down && (st.maxheight.kind == Style->Lpx && st.maxheight.pct == 0.0) &&
 	   (mh := spech(b, st.maxheight, cbh) - vextra(b)) >= 0)
-		(tr, names) = tracks(tmpl, mh, tgap);	# a definite maximum: as many repetitions as fit it (Grid ง7.2.3.2; grid-lanes rows-006)
+		(tr, names) = tracks(tmpl, mh, tgap);	# a definite maximum: as many repetitions as fit it (Grid ยง7.2.3.2; grid-lanes rows-006)
 	repmin = 0.0;
 	replanes = 0;
 	# lanes that are a subgrid's: its parent's tracks
@@ -8757,19 +8873,40 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	for(oi := 1; oi < len b.kids; oi++)
 		for(om := oi; om > 0 && orderof(b.kids[om]) < orderof(b.kids[om-1]); om--)
 			(b.kids[om], b.kids[om-1]) = (b.kids[om-1], b.kids[om]);
-	# the items, with their lines where those are definite
+	# the items, with their lines where those are definite; lines
+	# before the first make implicit lanes before it, as a grid's do
+	# (column-auto-repeat-015)
 	gi: list of ref Gi;
+	raw := 0;
+	if(down)
+		raw = b.subcw == nil && !st.subcols;
+	else
+		raw = b.subrh == nil && !st.subrows;
+	lead := 0;
 	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
 			continue;	# placed once the tracks are: gridabs
 		ks := k.st;
 		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0);
+		gridraw = raw;
 		if(down)
 			(g.c0, g.c1) = gridspan(ks.colstart, ks.colend, names, len tr, nil, 1);
 		else
 			(g.r0, g.r1) = gridspan(ks.rowstart, ks.rowend, names, len tr, nil, 0);
+		gridraw = 0;
 		(a0, a1) := glines(g, down);
+		if(a0 == AUTO) {
+			setlines(g, down, -1, -1);
+			(a0, a1) = (-1, -1);
+		} else if(raw) {
+			if(a0 < lead)
+				lead = a0;
+			gi = g :: gi;
+			if(a1 > len tr)
+				tr = growtracks(tr, a1, auto, avail);
+			continue;
+		}
 		if(a1 > len tr)
 			tr = growtracks(tr, a1, auto, avail);
 		# an auto-placed item spanning more lanes than there are makes
@@ -8782,6 +8919,18 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				tr = growtracks(tr, sp, auto, avail);
 		}
 		gi = g :: gi;
+	}
+	if(lead < 0) {
+		lead = -lead;
+		if(lead > MAXTRACKS)
+			lead = MAXTRACKS;
+		tr = leadtracks(tr, lead, auto, avail);
+		names = leadnames(names, lead);
+		for(gl := gi; gl != nil; gl = tl gl) {
+			(a0, a1) := glines(hd gl, down);
+			if(a0 != -1 || a1 != -1)
+				setlines(hd gl, down, a0 + lead, a1 + lead);
+		}
 	}
 	n := len tr;
 	items := array[len gi] of ref Gi;
@@ -8891,7 +9040,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				sz = v :: sz;
 		}
 		# which they could bring to any lane they may land in (Grid 3
-		# ง5, as the lanes' intrinsic size has it: column- and
+		# ยง5, as the lanes' intrinsic size has it: column- and
 		# row-subgrid-extra-margin-002, -004)
 		for(; ex != nil; ex = tl ex)
 			for(t = 0; t < n; t++)
@@ -9655,7 +9804,7 @@ anyfr(cols: array of ref Track, c0, c1: int): int
 }
 
 # fr tracks under a max-content constraint: each as many of the fr that
-# the tracks and the items spanning them need (Grid ง12.7.1, the free
+# the tracks and the items spanning them need (Grid ยง12.7.1, the free
 # space indefinite): a track's own size over its factor (no less than
 # one), an item's contribution less the other tracks it spans over the
 # factors (cols-001-fr: 6ch over four lanes is 9.6px an fr, not 12)
@@ -9922,7 +10071,7 @@ lanesintrinsic(b: ref Box): (int, int)
 	lanesrep(st.gridcols, 0, gap, rmx, rmn, rsp);
 	(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1));
 	if(repfloor(b, 1) < 0 && (st.maxwidth.kind == Style->Lpx || st.maxwidth.kind == Style->Lcalc) && (mc := specw(b, st.maxwidth, -1) - hextra(b)) >= 0)
-		(cols, names) = tracks(st.gridcols, mc, gap);	# a definite maximum: as many repetitions as fit it (Grid ง7.2.3.2; grid-lanes cols-006)
+		(cols, names) = tracks(st.gridcols, mc, gap);	# a definite maximum: as many repetitions as fit it (Grid ยง7.2.3.2; grid-lanes cols-006)
 	repsize = 0.0;
 	repmin = 0.0;
 	replanes = 0;
@@ -9953,7 +10102,7 @@ lanesintrinsic(b: ref Box): (int, int)
 			if(a0 >= 0 && t != a0)
 				continue;
 			if(!issubgrid(k, 1) || (subgap(k, 1, gap) <= gap || anyfixed) && (a0 >= 0 || span >= n) || isscroller(k)) {	# (as a whole with no wider gutters, a fixed lane, or a scroller: column-subgrid-extra-margin-001, column-subgrid-grid-gap-004, column-subgrid-scroller-padding-001)
-				if(span > 1 && anyfr(cols, t, t + span)) {	# sized by the fr it needs (Grid ง12.7.1)
+				if(span > 1 && anyfr(cols, t, t + span)) {	# sized by the fr it needs (Grid ยง12.7.1)
 					spreadspan(cols, fmn, cmx, t, t + span, kmn, 0, gap);
 					frspans = (t, t + span, kmx) :: frspans;
 					continue;
@@ -10069,7 +10218,7 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 	a := lineof(s, names, ntracks, 0);
 	b := lineof(e, names, ntracks, 1);
 	# a name that is an area names its edge lines
-	if(s.name != nil && a < 0)
+	if(s.name != nil && isauto(a))
 		for(l := ars; l != nil; l = tl l) {
 			(an, r0, nil, c0, nil) := hd l;
 			if(an == s.name) {
@@ -10078,7 +10227,7 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 					a = c0;
 			}
 		}
-	if(e.name != nil && b < 0)
+	if(e.name != nil && isauto(b))
 		for(m := ars; m != nil; m = tl m) {
 			(an, nil, r1, nil, c1) := hd m;
 			if(an == e.name) {
@@ -10087,14 +10236,14 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 					b = c1;
 			}
 		}
-	if(a >= 0 && b >= 0) {
+	if(!isauto(a) && !isauto(b)) {
 		if(b < a)
 			(a, b) = (b, a);
 		if(b == a)
 			b = a + 1;
 		return (a, b);
 	}
-	if(a >= 0) {
+	if(!isauto(a)) {
 		n := 1;
 		if(e.span)
 			n = clampspan(e.span);
@@ -10106,7 +10255,7 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 		}
 		return (a, a + n);
 	}
-	if(b >= 0) {
+	if(!isauto(b)) {
 		n := 1;
 		if(s.span)
 			n = clampspan(s.span);
@@ -10114,15 +10263,17 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 			x := namedspan(names, b, s.name, n, -1, ntracks);
 			if(x >= b) {
 				x = b - 1;
-				if(x < 0)
+				if(x < 0 && !gridraw)
 					return (0, 1);
 			}
 			return (x, b);
 		}
-		if(b - n < 0)
+		if(b - n < 0 && !gridraw)
 			return (0, n);
 		return (b - n, b);
 	}
+	if(gridraw)
+		return (AUTO, AUTO);
 	return (-1, -1);
 }
 
@@ -10153,6 +10304,29 @@ clampspan(n: int): int
 }
 
 # make tracks n long, the new ones from the implicit track sizes
+# n implicit tracks before t: grid-auto-columns (or -rows) taken
+# backwards from its last (Grid 2 ยง7.6)
+leadtracks(t: array of ref Track, n: int, auto: array of ref Tok, avail: int): array of ref Track
+{
+	(at, nil) := tracks(auto, avail, 0);
+	r := array[n + len t] of ref Track;
+	r[n:] = t;
+	for(i := 0; i < n; i++) {
+		if(len at > 0)
+			r[n-1-i] = ref *at[len at - 1 - i % len at];
+		else
+			r[n-1-i] = ref Track(Tsz(Tauto, 0.0), Tsz(Tauto, 0.0), 0.0, 0.0, 0, 0, 0);
+	}
+	return r;
+}
+
+leadnames(a: array of list of string, n: int): array of list of string
+{
+	r := array[n + len a] of list of string;
+	r[n:] = a;
+	return r;
+}
+
 growtracks(t: array of ref Track, n: int, auto: array of ref Tok, avail: int): array of ref Track
 {
 	if(n <= len t)
@@ -10493,7 +10667,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			have += real (gap * (nspan - 1));
 			if(pass >= 2 && hasfr) {
 				# an automatic minimum is zero across flexible tracks
-				# (ง6.6), unless the grid is sized under a min-content
+				# (ยง6.6), unless the grid is sized under a min-content
 				# constraint, where its limited min-content
 				# contribution takes its place (Chromium: cols-003-mix1
 				# against cols-001-fr)
@@ -10570,7 +10744,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 	# items spanning flexible tracks: their minimum contributions grow
 	# the flexible tracks with intrinsic minimums, in proportion to
 	# their factors, the largest increase any item asks of a track
-	# taken (ง12.5.1 step 4; grid-lanes cols-003-mix1)
+	# taken (ยง12.5.1 step 4; grid-lanes cols-003-mix1)
 	if(frsp != nil) {
 		finc := array[n] of {* => 0.0};
 		for(; frsp != nil; frsp = tl frsp) {
@@ -10922,8 +11096,14 @@ lastend(t: array of ref Track, pos: array of int, gap: int): int
 
 trackend(t: array of ref Track, pos: array of int, i, gap: int): int
 {
-	if(t[i].fit == 2)
+	if(t[i].fit == 2) {
+		# collapsed: its gutters with it, so it ends where the track
+		# before it that is not does (grid-auto-fit-collapsed-out-of-flow-002)
+		for(j := i - 1; j >= 0; j--)
+			if(t[j].fit != 2)
+				return trackend(t, pos, j, gap);
 		return pos[i];
+	}
 	if(t[i].endp > pos[i])
 		return t[i].endp;
 	if(i + 1 < len t)
@@ -12710,7 +12890,7 @@ underclamp(b: ref Box): int
 
 # An open popover is in the top layer, and its static position is the
 # initial containing block's start in its own writing mode and
-# direction (Position 3 ง4.1, top-layer-box-uses-icb-*): with no inset
+# direction (Position 3 ยง4.1, top-layer-box-uses-icb-*): with no inset
 # set, the two at that corner are 0
 toplayer(k: ref Box)
 {
@@ -14281,7 +14461,7 @@ intrinsic1(b: ref Box): (int, int)
 	   st.minheight.kind == Style->Lpx && (st.minheight.pct == 0.0 || pcth >= 0) && (nh := spech(b, st.minheight, pcth)) > 0) {
 		# an auto height's min-height, transferred through the ratio,
 		# is a minimum of its width: its contributions are no less
-		# (Sizing 4 ง5.2.1; block-aspect-ratio-028)
+		# (Sizing 4 ยง5.2.1; block-aspect-ratio-028)
 		noratio = b;
 		(mn, mx) := intrinsic1(b);
 		noratio = nil;

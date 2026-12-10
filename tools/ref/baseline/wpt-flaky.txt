@@ -39,3 +39,6 @@ css/css-tables/collapsed-border-remove-cell.html
 css/css-position/sticky/position-sticky-table-tr-bottom.html
 css/css-flexbox/scrollbars-auto.html
 css/css-tables/paint/row-background-paint-remove-last-cell.html
+css/CSS2/tables/table-anonymous-objects-133.xht
+css/CSS2/tables/table-anonymous-objects-157.xht
+css/CSS2/tables/table-anonymous-objects-175.xht

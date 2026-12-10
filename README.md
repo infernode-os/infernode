@@ -1,14 +1,14 @@
 # InferNode analytics
 
-Snapshot captured `2026-12-09T16:56:39+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
+Snapshot captured `2026-12-10T18:28:21+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
 
 ## Engagement
 
 | Metric | Current | Δ 7d | Δ 30d |
 |---|---:|---:|---:|
-| Stars | 55 | 0 | +23 |
+| Stars | 56 | +1 | +23 |
 | Forks | 7 | 0 | +2 |
-| Watchers | 55 | 0 | +23 |
+| Watchers | 56 | +1 | +23 |
 | Subscribers | 4 | 0 | +2 |
 
 ## Issues & pull requests
@@ -16,16 +16,16 @@ Snapshot captured `2026-12-09T16:56:39+00:00`. Updated daily by [`.github/workfl
 | State | Issues | PRs |
 |---|---:|---:|
 | Open | 59 | 19 |
-| Merged | — | 1226 |
+| Merged | — | 1228 |
 | Closed (unmerged) | 47 | 57 |
 
 ## Release downloads
 
-Lifetime downloads across published releases: **1929** (Δ 7d +133, Δ 30d +872).
+Lifetime downloads across published releases: **1944** (Δ 7d +132, Δ 30d +839).
 
 | Release | Published | Downloads |
 |---|---|---:|
-| `v0.12.1` | 2026-11-25 | 316 |
+| `v0.12.1` | 2026-11-25 | 331 |
 | `v0.12.0` | 2026-11-24 | 144 |
 | `v0.11.0` | 2026-11-19 | 146 |
 | `v0.10.1` | 2026-11-12 | 157 |
@@ -58,10 +58,10 @@ Lifetime downloads across published releases: **1929** (Δ 7d +133, Δ 30d +872)
 
 | Release | Asset | Downloads |
 |---|---|---:|
-| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 39 |
-| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 32 |
-| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 31 |
-| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 29 |
+| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 41 |
+| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 34 |
+| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 33 |
+| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 33 |
 | `v0.1.3` | `infernode-0.1.3-linux-amd64-gui.tar.gz` | 28 |
 | `v0.12.0` | `infernode-0.12.0-macos-arm64.dmg` | 20 |
 | `v0.12.0` | `infernode-0.12.0-linux-amd64-gui.tar.gz` | 19 |

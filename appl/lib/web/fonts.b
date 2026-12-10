@@ -425,6 +425,16 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 	return f;
 }
 
+# c's glyph in o; a non-breaking hyphen a face lacks is its hyphen,
+# as HarfBuzz draws it (line-break-anywhere-overrides-uax-behavior-013)
+lookup(o: ref OutlineFont->Face, c: int): int
+{
+	g := o.lookup(c);
+	if(g < 0 && c == 16r2011 && (g = o.lookup(16r2010)) < 0)
+		g = o.lookup('-');
+	return g;
+}
+
 # The face and glyph that draw c: this family's faces whose range
 # covers it, the next family's, else (nil, -1) for the bitmap fallback.
 glyph(f: ref Typeface, c: int): (ref OutlineFont->Face, int)
@@ -437,10 +447,10 @@ glyph(f: ref Typeface, c: int): (ref OutlineFont->Face, int)
 				p := f.parts[i];
 				if(!inranges(p.ranges, c))
 					continue;
-				if((g := p.outline.lookup(c)) >= 0)
+				if((g := lookup(p.outline, c)) >= 0)
 					return (p.outline, g);
 			}
-		} else if(f.outline != nil && (g := f.outline.lookup(c)) >= 0)
+		} else if(f.outline != nil && (g := lookup(f.outline, c)) >= 0)
 			return (f.outline, g);
 		if(f.next == nil)
 			return scriptglyph(f, c);
@@ -547,9 +557,25 @@ zerowidth(c: int): int
 }
 
 # the advance of c, its glyph (o, g) already looked up
+# Unicode's default ignorable code points: drawn as nothing, with no
+# advance, where no face has a glyph for one (Text 3; UAX #44's
+# Default_Ignorable_Code_Point; line-break-anywhere-overrides-uax-behavior-009)
+defignorable(c: int): int
+{
+	return c == 16rAD || c == 16r34F || c == 16r61C || c >= 16r115F && c <= 16r1160 ||
+		c >= 16r17B4 && c <= 16r17B5 || c >= 16r180B && c <= 16r180F ||
+		c >= 16r200B && c <= 16r200F || c >= 16r202A && c <= 16r202E ||
+		c >= 16r2060 && c <= 16r206F || c == 16r3164 || c >= 16rFE00 && c <= 16rFE0F ||
+		c == 16rFEFF || c == 16rFFA0 || c >= 16rFFF0 && c <= 16rFFF8 ||
+		c >= 16r1BCA0 && c <= 16r1BCA3 || c >= 16r1D173 && c <= 16r1D17A ||
+		c >= 16rE0000 && c <= 16rE0FFF;
+}
+
 advanceg(f: ref Typeface, o: ref OutlineFont->Face, g, c: int): real
 {
 	if(o == nil) {
+		if(defignorable(c))
+			return 0.0;
 		if(f.fallback != nil) {
 			s := "";
 			s[0] = c;
@@ -1024,6 +1050,8 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 				gx = x0 + w - xs[on[i]] - adv[on[i]] + xs[i] - xs[on[i]];
 		}
 		gy := p.y - int ys[i];
+		if(o == nil && defignorable(c))
+			continue;
 		if(o == nil && f.fallback != nil) {
 			t := "";
 			t[0] = c;

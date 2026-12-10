@@ -3009,6 +3009,17 @@ flexstretched(k: ref Box, st: ref Style->St): int
 		ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto;
 }
 
+# A column item stretched across the line: its width is the line's.
+flexstretchedw(k: ref Box, st: ref Style->St): int
+{
+	ks := k.st;
+	al := ks.alignself;
+	if(al == Style->ALauto)
+		al = st.alignitems;
+	return (al == Style->ALnormal || al == Style->ALstretch) &&
+		ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto;
+}
+
 # Would b's content come out differently if its height were known?
 # Percentage heights, and boxes positioned against it.
 heightmatters(b: ref Box): int
@@ -6041,6 +6052,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				fi.cross = k.h + k.mt + k.mb;
 			} else {
 				k.w = flexcrossw(k, b, cw);
+				ks0 := k.st;
+				if(ks0.width.kind == Style->Lauto && (wrap || !flexstretchedw(k, st))) {
+					# its cross size from the main size it flexed to,
+					# through its ratio (§9.4 step 7; flex-aspect-ratio-013, -024)
+					if(ks0.aspect > 0.0 && k.kind != Kreplaced) {
+						if((rw := transferred(k, m)) >= 0)
+							k.w = clampw(k, rw, cw);
+					} else if(k.kind == Kreplaced && k.orth == nil && (ar := aspectn(k)) > 0.0)
+						k.w = clampw(k, ir(real (m - vextra(k)) * ar) + hextra(k), cw);
+				}
 				# a column item's main size is definite for its content
 				# only when the container's is (§9.8)
 				# ... or when the item cannot flex from a definite basis,
@@ -13295,6 +13316,10 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			Style->ALcenter =>
 				x = sr.min.x + (sr.dx() - k.w - k.ml - k.mr)/2 + k.ml;
 			}
+			# safe: not past the containing block's start either
+			# (grid-abspos-staticpos-align-self-safe-outer-cb-001)
+			if(jsafe && x - k.ml < pr.min.x && !(a.cb != nil && a.cb.orthcb))
+				x = pr.min.x + k.ml;
 		}
 	}
 	layblock(l, k, cbw, cbh, nil, 0, 0);
@@ -13359,6 +13384,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			Style->ALcenter =>
 				y = sr.min.y + (sr.dy() - h - k.mt - k.mb)/2 + k.mt;
 			}
+			if(asafe && y - k.mt < pr.min.y && !(a.cb != nil && a.cb.orthcb))
+				y = pr.min.y + k.mt;
 		}
 	}
 	k.x = x;

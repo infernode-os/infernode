@@ -14,7 +14,7 @@ include "testing.m";
 
 include "nn.m";
 	nn: Nn;
-	Net, Layer: import nn;
+	Net, Layer, Examples: import nn;
 
 NnTest: module
 {
@@ -398,6 +398,65 @@ samenet(a, b: ref Net): int
 	return 1;
 }
 
+# Examples from files as nn(1) has them, and a pass through them
+testExamples(t: ref T)
+{
+	file := "/tmp/nn_test.ex." + string sys->pctl(0, nil);
+	fd := sys->create(file, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		t.fatal(sys->sprint("cannot create %s: %r", file));
+	sys->fprint(fd, "# a comment\n0 0 0 # first one\n\n0 1 1\n1 0 1 #third\n1 1 0\n");
+	fd = nil;
+	(ex, e) := Examples.read(file :: nil, 2, 1);
+	if(ex == nil)
+		t.fatal("examples not read: " + e);
+	t.asserteq(ex.n, 4, "four examples; comments and empty lines none");
+	t.assert(ex.x[2] == 0.0 && ex.x[3] == 1.0 && ex.y[1] == 1.0, "the second's inputs and output");
+	t.assertseq(ex.names[0], "first one", "a name, its blanks kept");
+	t.assertseq(ex.names[1], "", "no name");
+	t.assertseq(ex.names[2], "third", "a name close to its #");
+	(two, nil) := Examples.read(file :: file :: nil, 2, 1);
+	t.assert(two != nil && two.n == 8, "two files, one after the other");
+
+	(nil, e) = Examples.read(file :: nil, 3, 1);
+	t.assert(e != nil && len e > len file && e[0:len file] == file, "a line of the wrong length refused, the file named: " + e);
+	(nil, e) = Examples.read("/tmp/nonesuch.nn_test" :: nil, 2, 1);
+	t.assert(e != nil, "a file that is not there refused");
+	fd = sys->create(file, Sys->OWRITE, 8r644);
+	sys->fprint(fd, "0 x 0\n");
+	fd = nil;
+	(nil, e) = Examples.read(file :: nil, 2, 1);
+	t.assert(e != nil, "a word that is no number refused: " + e);
+	fd = sys->create(file, Sys->OWRITE, 8r644);
+	sys->fprint(fd, "# nothing\n");
+	fd = nil;
+	(nil, e) = Examples.read(file :: nil, 2, 1);
+	t.assertseq(e, "no examples", "a file of none refused");
+	sys->remove(file);
+
+	# passes learn exclusive or; the same seed, the same losses
+	nn->seed(3);
+	a := Net.new(array[] of {2, 8, 1}, Nn->Tanh, Nn->Sigmoid);
+	first := a.pass(ex, 4, 0.05);
+	last := first;
+	for(i := 0; i < 600; i++)
+		last = a.pass(ex, 4, 0.05);
+	t.assert(last < first/10.0, sys->sprint("passes learn: %g to %g", first, last));
+	nn->seed(3);
+	b := Net.new(array[] of {2, 8, 1}, Nn->Tanh, Nn->Sigmoid);
+	for(i = 0; i < 4; i++)
+		ex.order[i] = i;
+	t.assert(b.pass(ex, 4, 0.05) == first, "the same seed, the same first pass");
+	{
+		wide := Net.new(array[] of {3, 1}, Nn->Tanh, Nn->Linear);
+		wide.pass(ex, 4, 0.05);
+		t.error("examples of another shape taken");
+	} exception x {
+	"nn:*" =>
+		t.log("refused: " + x);
+	}
+}
+
 testBlend(t: ref T)
 {
 	nn->seed(1);
@@ -502,6 +561,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Xor", testXor);
 	run("Classify", testClassify);
 	run("File", testFile);
+	run("Examples", testExamples);
 	run("Blend", testBlend);
 	run("Refuse", testRefuse);
 

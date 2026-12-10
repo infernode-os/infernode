@@ -26,6 +26,16 @@ Layer: adt {
     b:         array of real;
 };
 
+Examples: adt {
+    n:         int;
+    nin, nout: int;
+    x, y:      array of real;
+    names:     array of string;
+    order:     array of int;
+    read:      fn(files: list of string, nin, nout: int):
+                   (ref Examples, string);
+};
+
 Net: adt {
     inputs: int;
     layers: array of ref Layer;
@@ -44,6 +54,8 @@ Net: adt {
     train:    fn(n: self ref Net, x, y: array of real, m: int,
                   rate: real): real;
     loss:     fn(n: self ref Net, x, y: array of real, m: int): real;
+    pass:     fn(n: self ref Net, ex: ref Examples, batch: int,
+                  rate: real): real;
     blend:    fn(n: self ref Net, o: ref Net, k: real);
     write:    fn(n: self ref Net, file: string): string;
     read:     fn(file: string): (ref Net, string);
@@ -183,6 +195,37 @@ The loss is the mean squared error, or with a
 last layer the cross entropy, the targets then being probabilities.
 Adam's averages are kept in the net, so a net is trained by one
 program at a time.
+.PP
+.B Examples.read
+reads the examples of the
+.I files
+as
+.IR nn (1)
+has them: a line of
+.I nin
+numbers then
+.IR nout ,
+and after a
+.B #
+the example's name
+.RB ( names[i] ,
+empty where a line has none).
+It returns nil and the reason, the file and line named, if a line is
+not that many numbers, a file cannot be read, or there are no
+examples.
+.B Pass
+goes once through examples in a new order,
+.I batch
+of them to a step of
+.BR train ,
+and returns the mean of the steps' losses;
+.B seed
+sets the generator the orders come from, so the same seed, examples
+and passes give the same net.
+It is what
+.IR nn (1)'s
+.I fit
+does for each pass.
 .PP
 .B Blend
 moves a net's weights the fraction

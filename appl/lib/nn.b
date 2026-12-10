@@ -26,6 +26,7 @@ Maxunits: con 1<<16;		# in a layer read from a file
 Maxweights: con 1<<24;	# in a net read from a file
 
 rstate := big 88172645463325252;
+ostate := big 16r9e3779b97f4a7c15 ^ (big 1 << 24);	# the order of a pass
 
 names := array[] of {"linear", "tanh", "relu", "sigmoid", "softmax"};
 
@@ -41,6 +42,115 @@ seed(s: int)
 	rstate = (big s << 20) ^ big 88172645463325252;
 	if(rstate == big 0)
 		rstate = big 1;
+	ostate = big 16r9e3779b97f4a7c15 ^ (big s << 24);
+	if(ostate == big 0)
+		ostate = big 1;
+}
+
+rnd(n: int): int
+{
+	x := ostate;
+	x ^= x << 13;
+	x ^= (x >> 7) & big 16r01ffffffffffffff;
+	x ^= x << 17;
+	ostate = x;
+	return int ((x >> 16) & big 16r7fffffff) % n;
+}
+
+isnum(s: string): int
+{
+	c := s[0];
+	return c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.';
+}
+
+Examples.read(files: list of string, nin, nout: int): (ref Examples, string)
+{
+	if(nin < 1 || nout < 0)
+		return (nil, "examples of no inputs");
+	rows: list of array of real;
+	names: list of string;
+	nex := 0;
+	for(; files != nil; files = tl files){
+		f := bufio->open(hd files, Sys->OREAD);
+		if(f == nil)
+			return (nil, sys->sprint("%s: %r", hd files));
+		for(lno := 1; (s := f.gets('\n')) != nil; lno++){
+			name := "";
+			for(c := 0; c < len s; c++)
+				if(s[c] == '#'){
+					(nil, w) := sys->tokenize(s[c+1:], "\r\n");
+					if(w != nil){
+						name = hd w;
+						while(name != nil && (name[0] == ' ' || name[0] == '\t'))
+							name = name[1:];
+					}
+					s = s[0:c];
+					break;
+				}
+			(n, l) := sys->tokenize(s, " \t\r\n");
+			if(n == 0)
+				continue;
+			if(n != nin + nout)
+				return (nil, sys->sprint("%s:%d: %d numbers, not %d", hd files, lno, n, nin+nout));
+			a := array[n] of real;
+			for(i := 0; l != nil; l = tl l){
+				if(!isnum(hd l))
+					return (nil, sys->sprint("%s:%d: %s is no number", hd files, lno, hd l));
+				a[i++] = real hd l;
+			}
+			rows = a :: rows;
+			names = name :: names;
+			nex++;
+		}
+		f.close();
+	}
+	if(nex == 0)
+		return (nil, "no examples");
+	ex := ref Examples(nex, nin, nout, array[nex*nin] of real, array[nex*nout] of real,
+		array[nex] of string, array[nex] of int);
+	for(i := nex-1; i >= 0; i--){
+		a := hd rows;
+		ex.x[i*nin:] = a[0:nin];
+		ex.y[i*nout:] = a[nin:];
+		ex.names[i] = hd names;
+		ex.order[i] = i;
+		rows = tl rows;
+		names = tl names;
+	}
+	return (ex, nil);
+}
+
+Net.pass(n: self ref Net, ex: ref Examples, batch: int, rate: real): real
+{
+	nin := ex.nin;
+	nout := ex.nout;
+	if(nin != n.nin() || nout != n.nout())
+		raise "nn: examples not of the net's shape";
+	if(batch > ex.n)
+		batch = ex.n;
+	if(batch < 1)
+		raise "nn: no examples to a step";
+	o := ex.order;
+	for(i := ex.n-1; i > 0; i--){
+		j := rnd(i+1);
+		t := o[i];
+		o[i] = o[j];
+		o[j] = t;
+	}
+	bx := array[batch*nin] of real;
+	by := array[batch*nout] of real;
+	sum := 0.0;
+	nb := 0;
+	for(i = 0; i + batch <= ex.n; i += batch){
+		for(k := 0; k < batch; k++){
+			e := o[i+k];
+			bx[k*nin:] = ex.x[e*nin:(e+1)*nin];
+			by[k*nout:] = ex.y[e*nout:(e+1)*nout];
+		}
+		sum += n.train(bx, by, batch, rate);
+		nb++;
+	}
+	return sum / real nb;
 }
 
 # xorshift64: the same numbers on every machine

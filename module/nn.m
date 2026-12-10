@@ -46,6 +46,23 @@ Nn: module
 		mw, vw, mb, vb:	array of real;
 	};
 
+	# Examples as nn(1) has them in a file: lines of numbers, a net's
+	# inputs then the outputs wanted, and after a # the example's
+	# name.  Example i's inputs are x[i*nin:(i+1)*nin], its outputs
+	# y[i*nout:(i+1)*nout].
+	Examples: adt {
+		n:	int;
+		nin, nout:	int;
+		x, y:	array of real;
+		names:	array of string;	# "" for one with none
+		order:	array of int;		# the order of the last pass
+
+		# all the examples of the files; nil and why ("file:line: ...")
+		# if a line is not nin+nout numbers, a file cannot be read, or
+		# there are none
+		read:	fn(files: list of string, nin, nout: int): (ref Examples, string);
+	};
+
 	Net: adt {
 		inputs:	int;
 		layers:	array of ref Layer;
@@ -85,6 +102,11 @@ Nn: module
 		train:	fn(n: self ref Net, x, y: array of real, m: int, rate: real): real;
 		# the loss alone
 		loss:	fn(n: self ref Net, x, y: array of real, m: int): real;
+		# once through the examples in a new order (seed's generator
+		# gives it), batch of them to a step of train; the mean of
+		# the steps' losses.  Examples left over from the last whole
+		# batch wait for another pass's order.
+		pass:	fn(n: self ref Net, ex: ref Examples, batch: int, rate: real): real;
 
 		# towards another net of the same shape: w = (1-k)*w + k*o.w
 		blend:	fn(n: self ref Net, o: ref Net, k: real);

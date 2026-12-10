@@ -12,13 +12,9 @@ include "draw.m";
 
 include "arg.m";
 
-include "bufio.m";
-	bufio: Bufio;
-	Iobuf: import bufio;
-
 include "nn.m";
 	nn: Nn;
-	Net: import nn;
+	Net, Examples: import nn;
 
 Fit: module
 {
@@ -26,7 +22,6 @@ Fit: module
 };
 
 stderr: ref Sys->FD;
-rstate := big 16r9e3779b97f4a7c15;
 
 usage()
 {
@@ -34,30 +29,13 @@ usage()
 	raise "fail:usage";
 }
 
-rnd(n: int): int
-{
-	x := rstate;
-	x ^= x << 13;
-	x ^= (x >> 7) & big 16r01ffffffffffffff;
-	x ^= x << 17;
-	rstate = x;
-	return int ((x >> 16) & big 16r7fffffff) % n;
-}
-
-isnum(s: string): int
-{
-	c := s[0];
-	return c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.';
-}
-
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
-	bufio = load Bufio Bufio->PATH;
 	nn = load Nn Nn->PATH;
 	arg := load Arg Arg->PATH;
-	if(nn == nil || bufio == nil || arg == nil){
+	if(nn == nil || arg == nil){
 		sys->fprint(stderr, "fit: cannot load modules: %r\n");
 		raise "fail:load";
 	}
@@ -109,6 +87,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		nn->seed(seed);
 		net = Net.new(sizes, hidden, out);
 	}else{
+		nn->seed(seed);
 		e: string;
 		(net, e) = Net.read(file);
 		if(net == nil){
@@ -116,82 +95,15 @@ init(nil: ref Draw->Context, argv: list of string)
 			raise "fail:net";
 		}
 	}
-	rstate ^= big seed << 24;
-	nin := net.nin();
-	nout := net.nout();
-
-	# the examples, in pieces
-	xs: list of array of real;
-	nex := 0;
 	if(argv == nil)
 		argv = "/fd/0" :: nil;
-	for(; argv != nil; argv = tl argv){
-		f := bufio->open(hd argv, Sys->OREAD);
-		if(f == nil){
-			sys->fprint(stderr, "fit: %s: %r\n", hd argv);
-			raise "fail:open";
-		}
-		for(lno := 1; (s := f.gets('\n')) != nil; lno++){
-			# a # and what follows it name the example, for apply and loss
-			for(c := 0; c < len s; c++)
-				if(s[c] == '#'){
-					s = s[0:c];
-					break;
-				}
-			(n, l) := sys->tokenize(s, " \t\r\n");
-			if(n == 0)
-				continue;
-			if(n != nin + nout){
-				sys->fprint(stderr, "fit: %s:%d: %d numbers, not %d\n", hd argv, lno, n, nin+nout);
-				raise "fail:examples";
-			}
-			a := array[n] of real;
-			for(i := 0; l != nil; l = tl l){
-				if(!isnum(hd l)){
-					sys->fprint(stderr, "fit: %s:%d: %s is no number\n", hd argv, lno, hd l);
-					raise "fail:examples";
-				}
-				a[i++] = real hd l;
-			}
-			xs = a :: xs;
-			nex++;
-		}
-		f.close();
-	}
-	if(nex == 0){
-		sys->fprint(stderr, "fit: no examples\n");
+	(ex, xerr) := Examples.read(argv, net.nin(), net.nout());
+	if(ex == nil){
+		sys->fprint(stderr, "fit: %s\n", xerr);
 		raise "fail:examples";
 	}
-	ex := array[nex] of array of real;
-	for(i := nex-1; i >= 0; i--){
-		ex[i] = hd xs;
-		xs = tl xs;
-	}
-	if(batch > nex)
-		batch = nex;
-
-	bx := array[batch*nin] of real;
-	by := array[batch*nout] of real;
-	for(e := 1; e <= epochs; e++){
-		# a new order each time through
-		for(i = nex-1; i > 0; i--){
-			j := rnd(i+1);
-			t := ex[i];
-			ex[i] = ex[j];
-			ex[j] = t;
-		}
-		sum := 0.0;
-		nb := 0;
-		for(i = 0; i + batch <= nex; i += batch){
-			for(k := 0; k < batch; k++){
-				bx[k*nin:] = ex[i+k][0:nin];
-				by[k*nout:] = ex[i+k][nin:];
-			}
-			sum += net.train(bx, by, batch, rate);
-			nb++;
-		}
-		sys->print("%d %g\n", e, sum / real nb);
-	}
+	for(e := 1; e <= epochs; e++)
+		sys->print("%d %g\n", e, net.pass(ex, batch, rate));
 	err := net.write(file);
 	if(err != nil){
 		sys->fprint(stderr, "fit: %s\n", err);

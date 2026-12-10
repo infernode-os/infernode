@@ -874,6 +874,8 @@ csadd(cs: ref CSet, a, b: int)
 
 csmember(cs: ref CSet, c: int): int
 {
+	if(c == '\n' && cs.neg && LINES)
+		return 0;
 	if(c < 128 && c >= 0)
 		return ((cs.bits[c>>5] >> (c & 31)) & 1) ^ cs.neg;
 	for(l := cs.ranges; l != nil; l = tl l) {
@@ -882,6 +884,17 @@ csmember(cs: ref CSet, c: int): int
 			return !cs.neg;
 	}
 	return cs.neg;
+}
+
+# As Plan 9's regexp(6), and Inferno's regex(2), sed and grep: a regular
+# expression sees lines.  . and [^...] do not match a newline, ^ matches
+# after one and $ before one.
+LINES: con 1;
+
+# at s[i], may a $ match?
+dolok(s: string, i: int): int
+{
+	return i >= len s || (LINES && s[i] == '\n');
 }
 
 # parse tree
@@ -1451,13 +1464,13 @@ step(r: ref Rex, st: ref DState, c, fam: int): ref DState
 		ok := 0;
 		case r.op[s] {
 		NCHAR => ok = r.arg[s] == c;
-		NANY => ok = 1;
+		NANY => ok = c != '\n' || !LINES;
 		NSET => ok = csmember(r.sets[r.arg[s]], c);
 		}
 		if(ok)
 			seeds = r.out1[s] :: seeds;
 	}
-	t := closure(r, seeds, 0, fam);
+	t := closure(r, seeds, LINES && c == '\n', fam);
 	if(c < 128 && c >= 0) {
 		if(st.next == nil)
 			st.next = array[128] of ref DState;
@@ -1480,6 +1493,8 @@ rematch(r: ref Rex, s: string): int
 		return 1;
 	n := len s;
 	for(i := 0; i < n; i++) {
+		if(st.accend && dolok(s, i))
+			return 1;
 		st = step(r, st, s[i], 'u');
 		if(st.acc)
 			return 1;
@@ -1495,14 +1510,14 @@ research(r: ref Rex, s: string, from: int): (int, int)
 		return (-1, -1);
 	for(i := from; i <= n; i++) {
 		st := r.anohat;
-		if(i == 0)
+		if(i == 0 || (LINES && s[i-1] == '\n'))
 			st = r.ahat;
 		last := -1;
-		if(st.acc || (i == n && st.accend))
+		if(st.acc || (st.accend && dolok(s, i)))
 			last = i;
 		for(j := i; j < n && !dead(st); j++) {
 			st = step(r, st, s[j], 'a');
-			if(st.acc || (j+1 == n && st.accend))
+			if(st.acc || (st.accend && dolok(s, j+1)))
 				last = j+1;
 		}
 		if(last >= 0)
@@ -1548,12 +1563,13 @@ TNEXT, TNEXTFILE, TEXIT, TRETURN, TDELETE, TGETLINE, TPRINT, TPRINTF, TIN: con i
 # builtins
 BLENGTH, BSUBSTR, BINDEX, BSPLIT, BSUB, BGSUB, BMATCH, BSPRINTF,
 BSIN, BCOS, BATAN2, BEXP, BLOG, BSQRT, BINT, BRAND, BSRAND,
-BTOLOWER, BTOUPPER, BSYSTEM, BCLOSE, BFFLUSH: con iota;
+BTOLOWER, BTOUPPER, BSYSTEM, BCLOSE, BFFLUSH, BUTF: con iota;
 
 builtins := array[] of {
 	"length", "substr", "index", "split", "sub", "gsub", "match", "sprintf",
 	"sin", "cos", "atan2", "exp", "log", "sqrt", "int", "rand", "srand",
 	"tolower", "toupper", "system", "close", "fflush",
+	"utf",	# Plan 9's: the character whose code is its argument
 };
 
 Lex: adt {
@@ -3745,6 +3761,14 @@ builtin(id: int, args: list of ref Node): Val
 		return mkstr(tolower(tostr(eval(hd args))));
 	BTOUPPER =>
 		return mkstr(toupper(tostr(eval(hd args))));
+	BUTF =>
+		c := int trunc(tonum(eval(hd args)));
+		if(c < 0 || c > 16r10FFFF)
+			c = 16rFFFD;
+		u := "";
+		if(c != 0)
+			u[0] = c;
+		return mkstr(u);
 	BSYSTEM =>
 		if(safe)
 			fatal("system is not allowed with -safe");
@@ -4579,6 +4603,14 @@ Opts:
 			safe = 1;
 		'd' or 'V' =>
 			;
+		'm' =>
+			# Plan 9's -mr n and -mf n, room for records and fields:
+			# there is no limit to raise
+			if(len a == 3) {
+				argv = tl argv;
+				if(argv == nil)
+					usage();
+			}
 		'-' =>
 			if(a == "--version") {
 				sys->print("awk version 20231127 (InferNode)\n");

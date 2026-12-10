@@ -14,7 +14,15 @@ bwk/        onetrue-awk's testdir programs and their data, version
 cases/      our own: NAME.awk, with NAME.pre (arguments before -f, one a
             line), NAME.post (arguments after the program) and NAME.in
             (standard input) where needed; *.txt are files they read.
-expected/   onetrue-awk's output (.out) and status (.status) for each.
+plan9/      as cases/, where InferNode's awk does as Plan 9's awk does and
+            onetrue-awk does not: regular expressions that see lines
+            (. and [^...] not matching newline, ^ and $ at newlines),
+            utf(n), -mr and -mf.  Their expected output is written by
+            hand, from the Plan 9 source (sources/plan9/sys/src/cmd/awk)
+            and checked with plan9port's awk (Debian's 9base) where that
+            is not one of its bugs or byte-counting; --update skips them.
+expected/   onetrue-awk's output (.out) and status (.status) for each,
+            and the hand-written answers for plan9/.
 known-failures
             the cases awk fails, each with its reason; run.py fails on a
             case that fails and is not listed and on one that is listed
@@ -27,4 +35,6 @@ After adding a case, write its answer with onetrue-awk (Debian and
 Ubuntu's original-awk; macOS's /usr/bin/awk is the same awk):
             python3 tests/host/awk/run.py --ref /usr/bin/original-awk --update
 and check it against another awk (gawk, mawk) before trusting it: a case
-should test awk, not a quirk of one awk.
+should test awk, not a quirk of one awk.  Where onetrue-awk and Plan 9's
+awk differ, Plan 9's way goes in plan9/ if it is a choice and is
+dropped if it is a bug onetrue-awk has fixed.

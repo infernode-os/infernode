@@ -14,6 +14,9 @@ Suites:
          NAME.pre (arguments before -f, one a line), NAME.post (arguments
          after the program, one a line) and NAME.in (standard input;
          /dev/null without it).
+  plan9  the same, where InferNode's awk does as Plan 9's awk does and
+         onetrue-awk does not.  Their expected output is written by hand
+         and --update leaves it alone.
 
 A case that fails and is listed in known-failures is XFAIL; one that fails
 and is not listed is FAIL; one that is listed and passes is XPASS, which
@@ -67,6 +70,14 @@ class Case:
         return self.suite + "/" + self.name
 
 
+# Suites whose expected output is written by hand, not by onetrue-awk:
+# plan9/ is where InferNode's awk does as Plan 9's does and onetrue-awk
+# does not (Plan 9's line-wise regular expressions, utf()), checked
+# against the Plan 9 source and, where it is not one of its bugs,
+# plan9port's awk.
+HANDWRITTEN = ("plan9",)
+
+
 def load_cases():
     cases = []
     bwk = os.path.join(HERE, "bwk")
@@ -78,19 +89,20 @@ def load_cases():
                 "t": ["test.data"], "tt": ["td.1"]}[m.group(1)]
         files = [os.path.join(bwk, f)] + [os.path.join(bwk, d) for d in set(data)]
         cases.append(Case("bwk", f, f, [], data, None, files))
-    cd = os.path.join(HERE, "cases")
-    txt = [os.path.join(cd, f) for f in os.listdir(cd) if f.endswith(".txt")]
-    for f in sorted(os.listdir(cd)):
-        if not f.endswith(".awk"):
-            continue
-        n = f[:-4]
-        b = os.path.join(cd, n)
-        stdin = n + ".in" if os.path.exists(b + ".in") else None
-        files = [os.path.join(cd, f)] + txt
-        if stdin:
-            files.append(b + ".in")
-        cases.append(Case("cases", n, f, readlines(b + ".pre"),
-                          readlines(b + ".post"), stdin, files))
+    for suite in ("cases", "plan9"):
+        cd = os.path.join(HERE, suite)
+        txt = [os.path.join(cd, f) for f in os.listdir(cd) if f.endswith(".txt")]
+        for f in sorted(os.listdir(cd)):
+            if not f.endswith(".awk"):
+                continue
+            n = f[:-4]
+            b = os.path.join(cd, n)
+            stdin = n + ".in" if os.path.exists(b + ".in") else None
+            files = [os.path.join(cd, f)] + txt
+            if stdin:
+                files.append(b + ".in")
+            cases.append(Case(suite, n, f, readlines(b + ".pre"),
+                              readlines(b + ".post"), stdin, files))
     return cases
 
 
@@ -215,6 +227,8 @@ def main():
         if not a.ref:
             sys.exit("--update needs --ref (the onetrue-awk binary)")
         for c in cases:
+            if c.suite in HANDWRITTEN:
+                continue
             out, st, _ = run_ref(c, a.ref, workroot, a.timeout)
             o, s = expected_paths(c)
             os.makedirs(os.path.dirname(o), exist_ok=True)
@@ -236,7 +250,7 @@ def main():
     todo = [c for c in cases if c.id not in skip]
 
     def one(c):
-        if a.ref:
+        if a.ref and c.suite not in HANDWRITTEN:
             want = run_ref(c, a.ref, workroot, a.timeout)[:2]
         else:
             want = load_expected(c)

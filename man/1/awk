@@ -156,7 +156,22 @@ and the classes
 .B [:alpha:]
 and the rest within brackets (ASCII alone).
 .B .
-matches any character, newline included.
+matches any character but newline.
+As in Plan 9's awk (and
+.IR regex (2),
+.IR sed (1)
+and
+.IR grep (1)),
+an expression sees lines:
+.B [^...]
+does not match a newline either,
+.B ^
+matches at the start of the string and after a newline, and
+.B $
+at its end and before a newline.
+This matters only for strings that hold newlines, as records do when
+.B RS
+is empty.
 A match is the leftmost and, of those, the longest.
 The special patterns
 .B BEGIN
@@ -336,6 +351,11 @@ with all upper-case characters converted to lower-case.
 returns a copy of
 .I str
 with all lower-case characters converted to upper-case.
+.TP
+.BI utf( n )
+the character whose code is
+.IR n ,
+as in Plan 9's awk.
 .PP
 The input/output function
 .B getline
@@ -459,6 +479,9 @@ Read the awk program from
 .I progfile
 instead of the command line.
 .TP
+.BI -mr " n\fR, " -mf " n"
+Plan 9's options to make room for longer records and more fields; accepted and ignored, as there is no limit.
+.TP
 .B -safe
 Disable
 .BR system ,
@@ -505,8 +528,18 @@ to force it to be treated as a string concatenate
 .B ""
 to it.
 .PP
-It is held to onetrue-awk by
+It is held to onetrue-awk, and to Plan 9's awk where the two differ in
+the ways above, by
 .BR tests/host/awk_conformance_test.sh .
+Where Plan 9's awk has bugs onetrue-awk has since fixed (assigning
+.B NF
+not rebuilding
+.BR $0 ,
+.B -0
+printed), it does as onetrue-awk.
+Plan 9's regular expressions take braces literally and have no
+.B [:class:]
+names; these follow POSIX here.
 A command's status in Inferno is text, not a number:
 .B system
 and

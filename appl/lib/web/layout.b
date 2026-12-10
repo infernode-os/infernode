@@ -125,7 +125,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0, nil, 0);
+		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -3048,9 +3048,46 @@ orthsize(b: ref Box, cbw, cbh: int): (int, int)
 	return (in.h, in.w);
 }
 
+# whether the subtree being laid out is to be turned over (mirror)
+turning := 0;
+# whether it is laid out across, its lines vertical (orthlay): a vertical
+# root, with no shell, is laid out as it stands
+vlines := 0;
+
+# a box's baseline from its top where it has none of its own: its
+# bottom, or in a vertical line's central baseline its middle
+# (baseline-synthesis-004, synthesize-vrl-baseline)
+synthbase(k: ref Box): int
+{
+	if(vlines && vert(k.st.wmode) && k.st.torient != 2 && k.st.wmode != Style->WMsrl && k.st.wmode != Style->WMslr)
+		return k.h / 2;
+	return k.h;
+}
+
+# how far a vertical line's baseline is above a font's alphabetic one:
+# its central baseline, but for sideways text (Writing Modes 4 4.2,
+# dominant-baseline: auto; grid-self-baseline-changes-grid-area-size-007)
+central(b: ref Box, f: ref Typeface): real
+{
+	if(b == nil || !vlines || !vert(b.st.wmode) || b.st.torient == 2 || b.st.wmode == Style->WMsrl || b.st.wmode == Style->WMslr)
+		return 0.0;
+	return real ((ir(f.ascent) - ir(f.descent)) / 2);	# (whole pixels: stretch-obeys-min-max-002)
+}
+
+# b's lines, laid out in a subtree to be turned over, have their glyphs
+# turned cw (vertical-lr's, or vertical-rl's inside it): their over side
+# is where their under side will be (fragmetrics)
+turnedlines(b: ref Box): int
+{
+	return turning && b != nil && vert(b.st.wmode) && b.st.wmode != Style->WMslr;
+}
+
 orthlay(in: ref Box, a, cbh, forced, bs: int)
 {
 	unmirror(in);
+	(oturn, ovl) := (turning, vlines);
+	turning = in.st.wmode == Style->WMvlr || in.st.wmode == Style->WMslr;
+	vlines = vert(in.st.wmode);
 	(osb, osh, onw, oas, opc) := (stretchbox, stretchbh, nowidth, asauto, pcth);
 	(stretchbox, stretchbh, nowidth, asauto) = (nil, -1, nil, nil);
 	(otf, oef, oqt, oqb) := (topfrac, endfrac, quirktop, quirkbot);
@@ -3087,6 +3124,7 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 		in.h = bs;	# stretched across (a grid's or flex line's); a table not below its columns
 	(stretchbox, stretchbh, nowidth, asauto, pcth) = (osb, osh, onw, oas, opc);
 	(topfrac, endfrac, quirktop, quirkbot) = (otf, oef, oqt, oqb);
+	(turning, vlines) = (oturn, ovl);
 	if(in.st.wmode == Style->WMvlr || in.st.wmode == Style->WMslr) {
 		mirror(in);
 		mirrored = in :: mirrored;
@@ -4988,6 +5026,144 @@ gridbaseline(g: ref Gi, st: ref Style->St): int
 	return 0;
 }
 
+# justify-self: baseline in a column (Align 3 9.3), as Chromium shares
+# it: an item written vertical-lr, and a horizontal one by its border
+# box's left edge, in the column's start group; one written vertical-rl
+# in its end group, measured from the right.  Each is moved by what it
+# lacks of its group's, which its column is given (horizontal grids
+# laid out left to right only; grid-self-baseline-horiz-*)
+colbaseside(g: ref Gi, st: ref Style->St): int
+{
+	k := g.box;
+	ks := k.st;
+	js := ks.justifyself;
+	if(js == Style->ALauto)
+		js = st.justifyitems;
+	if(js != Style->ALbaseline || g.empty || g.c1 != g.c0 + 1 || ks.ml.kind == Style->Lauto || ks.mr.kind == Style->Lauto || issubgrid(k, 1))
+		return 0;
+	if(ks.width.pct != 0.0 || ks.minwidth.pct != 0.0 || ks.maxwidth.pct != 0.0)
+		return 0;
+	if(k.orth == nil || st.xposed && !vert(k.orth.st.wmode))
+		return 1;	# (a horizontal one in a vertical grid by its own baseline)
+	if(st.xposed || !vert(k.orth.st.wmode))
+		return 0;
+	if(k.orth.st.wmode == Style->WMvlr || k.orth.st.wmode == Style->WMslr)
+		return 1;
+	return 2;
+}
+
+# its baseline from its margin box's left edge, or -1; w its border
+# box's width, if not yet k.w.  In a vertical grid (laid out across),
+# an item written as the grid is: its bottom edge, its under side
+# (grid-self-baseline-vertical-rl-004)
+colbaseoff(k: ref Box, xposed, w: int): int
+{
+	if(k.orth == nil && xposed)
+		return k.ml + w;
+	if(k.orth == nil)
+		return k.ml;
+	if(xposed) {
+		(ok, by) := firstbaseline(k.orth);
+		if(!ok)
+			return -1;
+		return k.ml + by;
+	}
+	in := k.orth;
+	if(in.lines == nil || len in.lines == 0)
+		return k.ml;	# (none: its line-under edge, the left; grid-self-baseline-changes-grid-area-size-009)
+	ln := in.lines[0];
+	if(in.st.wmode == Style->WMvlr || in.st.wmode == Style->WMslr)
+		return k.ml + ln.base;	# (turned over, its baseline from the right where it was from the left: fragmetrics)
+	return k.ml + in.h - ln.base;
+}
+
+# a subgrid's share of its parent's column baselines mx, own, over
+# the columns c0..c1 it spans: from its own columns' edges
+subbaselines(k: ref Box, c0, c1: int, mx, own: array of int): (array of int, array of int)
+{
+	if(mx == nil || c1 <= c0 || 2*c1 > len mx)
+		return (nil, nil);
+	n := c1 - c0;
+	sb := array[2*n] of {* => -1};
+	so := array[2*n] of {* => 0};
+	for(j := 0; j < n; j++) {
+		if((m := mx[2*(c0+j)]) >= 0) {
+			if(j == 0)
+				m -= k.ml + k.bl + k.pl;
+			sb[2*j] = m;
+		}
+		if((m = mx[2*(c0+j)+1]) >= 0) {
+			if(j == n-1)
+				m -= k.mr + k.br + k.pr;
+			sb[2*j+1] = m;
+		}
+		so[2*j] = own[2*(c0+j)];
+		so[2*j+1] = own[2*(c0+j)+1];
+	}
+	return (sb, so);
+}
+
+# the last colbaseshims' groups: each column's start (2*c) and end
+# (2*c+1) baseline, -1 none, and whether one has an item with a
+# baseline of its own
+cbmx, cbown: array of int;
+
+# fmx, fown: baselines its groups share with others (a subgrid's
+# parent's, or what sizing found, a subgrid's items among them)
+colbaseshims(items: array of ref Gi, nc: int, st: ref Style->St, sizing: int, fmx, fown: array of int): (array of int, array of int)
+{
+	side := array[len items] of {* => 0};
+	shim := array[len items] of {* => 0};
+	cbmx = cbown = nil;
+	if(st.dirrtl)
+		return (side, shim);
+	off := array[len items] of int;
+	mx := array[2*nc] of {* => -1};
+	own := array[2*nc] of {* => 0};
+	for(i := 0; i < len fmx && i < 2*nc; i++) {
+		mx[i] = fmx[i];
+		if(i < len fown)
+			own[i] = fown[i];
+	}
+	for(i = 0; i < len items; i++) {
+		g := items[i];
+		if((s := colbaseside(g, st)) == 0 || g.c0 < 0 || g.c0 >= nc)
+			continue;
+		if(s == 2 && g.c1 - 1 != g.c0)
+			continue;
+		k := g.box;
+		w := k.w;
+		if(sizing) {
+			(nil, mx) := contribution(k);	# (laid out as its column is sized)
+			w = mx - k.ml - k.mr;
+		}
+		o := colbaseoff(k, st.xposed, w);
+		if(o < 0)
+			continue;
+		if(s == 2)
+			o = k.ml + k.orth.h + hextra(k) + k.mr - o + g.trail;
+		else
+			o += g.lead;	# (a subgrid's item: its edges between: column-grid-lanes-item-baseline-subgrid-001)
+		side[i] = s;
+		off[i] = o;
+		r := 2*g.c0 + s - 1;
+		if(o > mx[r])
+			mx[r] = o;
+		if(k.orth != nil)
+			own[r] = 1;
+	}
+	for(i = 0; i < len items; i++)
+		if(side[i] != 0) {
+			r := 2*items[i].c0 + side[i] - 1;
+			if(!own[r])
+				side[i] = 0;	# none with a baseline of its own: each at its start, as Chromium has it (column-grid-lanes-item-baseline-003-ref)
+			else
+				shim[i] = mx[r] - off[i];
+		}
+	(cbmx, cbown) = (mx, own);
+	return (side, shim);
+}
+
 # the items of each row that share its first or last baseline: where
 # the row's baseline is from its start (rbase, 2*row) or end (2*row+1),
 # how many share it, how tall a last-baseline group is above it; and
@@ -5208,8 +5384,15 @@ narrowestlines(rl: list of int, gap, nl: int): int
 itembase(k: ref Box): int
 {
 	(ok, by) := firstbaseline(k);
-	if(!ok)
+	if(!ok) {
 		by = k.h;
+		if(turning && k.orth != nil && !vert(k.orth.st.wmode))
+			by = 0;	# a horizontal box's, at its left (line-under) edge: its top until turned over
+		else if(turning && k.orth == nil && k.st.wmode == Style->WMvlr && k.st.torient == 2)
+			by = 0;	# and sideways vertical-lr's, as its lines'
+		else if(k.orth == nil)
+			by = synthbase(k);
+	}
 	return k.mt + by;
 }
 
@@ -6975,7 +7158,13 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	colsizing := subgridded(items, 1, colgap);
 	(orows, orowsh, orowsgap) := (sizerows, sizerowsh, sizerowsgap);
 	(sizerows, sizerowsh, sizerowsgap) = (rows, ch, rowgap);
+	(nil, cshim) := colbaseshims(colsizing, len cols, st, 1, b.subbase, b.subbown);
+	(smx, sown) := (cbmx, cbown);
+	for(i = 0; i < len colsizing; i++)
+		colsizing[i].extra += cshim[i];
 	sizetracks(cols, colsizing, 1, cw, colgap, b);
+	for(i = 0; i < len colsizing; i++)
+		colsizing[i].extra -= cshim[i];
 	(sizerows, sizerowsh, sizerowsgap) = (orows, orowsh, orowsgap);
 	cpos := trackpos(cols, colgap, cw, st.justifycontent);
 	for(i = 0; i < len items; i++) {
@@ -6993,6 +7182,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			k.subcw = subtracks(tracksizes(cols, g.c0, g.c1), k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
 			k.subcnames = mergenames(colnames, g.c0, g.c1, subnames(k.st.gridcols));
 			k.subcgap = colgap;
+			(k.subbase, k.subbown) = subbaselines(k, g.c0, g.c1, smx, sown);
 		}
 	}
 	# items' heights at their widths
@@ -7090,7 +7280,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			oseconds := seconds;
 			seconds = sec;
 			(sizerows, sizerowsh, sizerowsgap) = (rows, ch, rowgap);
+			for(i = 0; i < len items; i++)
+				items[i].extra += cshim[i];
 			sizetracks(cols, colsizing, 1, cw, colgap, b);
+			for(i = 0; i < len items; i++)
+				items[i].extra -= cshim[i];
 			sizerows = nil;
 			seconds = oseconds;
 			cpos = trackpos(cols, colgap, cw, st.justifycontent);
@@ -7157,6 +7351,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		for(i = 1; i <= len cols; i++)
 			gcf[i] += gcf[i-1];
 	}
+	(bside, bshim) := colbaseshims(items, len cols, st, 0, smx, sown);
 	# place each item in its area, aligned
 	for(i = 0; i < len items; i++) {
 		g := items[i];
@@ -7240,6 +7435,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			layblock(l, k, aw, ah, nil, 0, 0);
 		}
 		x := ax + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
+		if(bside[i] == 1)
+			x = ax + k.ml + bshim[i];
+		else if(bside[i] == 2)
+			x = ax + aw - k.mr - k.w - bshim[i];
 		if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 			x = ax + max(0, (aw - k.w)/2);	# (auto margins are never negative: an item larger than its area is at its start, grid-item-auto-margins-001)
 		if(st.dirrtl && !issubgrid(b, 1) && !islanes(b)) {
@@ -8031,7 +8230,7 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			v.extra += trail;
 		else
 			v.extra += gd/2;
-		if(!cols) {
+		{	# (columns' too, for their baselines: colbaseshims)
 			v.lead = v.extra - gd/2;
 			v.trail = v.extra - (gd - gd/2);
 			if(first)
@@ -8048,13 +8247,11 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 				w := hd sl;
 				if(cols && w.c0 == v.c0 || !cols && w.r0 == v.r0) {
 					w.extra += lead;
-					if(!cols)
-						w.lead += lead;
+					w.lead += lead;
 				}
 				if(cols && w.c1 == v.c1 || !cols && w.r1 == v.r1) {
 					w.extra += trail;
-					if(!cols)
-						w.trail += trail;
+					w.trail += trail;
 				}
 				r = w :: r;
 			}
@@ -8580,6 +8777,13 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	lsh: array of int;
 	if(!down)	# a lane's items aligned by baselines are that much taller
 		(nil, nil, nil, lsh) = baseshims(sizing, n, st);
+	else if(!trackrev)	# and a lane's aligned across (grid-lanes-grid-item-self-baseline-002a)
+		(nil, lsh) = colbaseshims(sizing, n, st, 1, b.subbase, b.subbown);
+	(lmx, lown) := (cbmx, cbown);
+	if(!down || trackrev)
+		(lmx, lown) = (nil, nil);
+	for(i = 0; i < len lsh && down; i++)
+		sizing[i].extra += lsh[i];
 	sizetracks(tr, sizing, down, avail, tgap, b);
 	for(i = 0; i < len lsh; i++)
 		sizing[i].extra -= lsh[i];
@@ -8748,6 +8952,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				k := g.box;
 				edges(k, aw);
 				lanessubp(k, ptr, names, a0, a1, n, trackrev, tgap, down);
+				if(issubgrid(k, 1))
+					(k.subbase, k.subbown) = subbaselines(k, a0, a1, lmx, lown);
 				k.w = gridw(k, aw, b);
 				layblock(l, k, aw, -1, nil, 0, 0);
 				o[i] = k.h + k.mt + k.mb;
@@ -8943,6 +9149,17 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		for(l2 := opshims; l2 != nil; l2 = tl l2)
 			pshims = hd l2 :: pshims;
 	}
+	# down the lanes, the items of a lane sharing a baseline across it
+	# as a grid's column's do (colbaseshims)
+	lbside, lbshim: array of int;
+	if(down && !trackrev) {
+		tg := array[len items] of ref Gi;
+		for(i = 0; i < len items; i++) {
+			(a0, a1) := glines(items[i], down);
+			tg[i] = ref Gi(items[i].box, 0, 1, a0, a1, 0, items[i].empty, 0, 0);
+		}
+		(lbside, lbshim) = colbaseshims(tg, n, st, 0, lmx, lown);
+	}
 	# place each item: its lane, and its position along the stack
 	for(i = 0; i < len items; i++) {
 		g := items[i];
@@ -8963,6 +9180,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				js = st.justifyitems;
 			js = flowal(js, trackrev);
 			x := ax + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
+			if(lbside != nil && lbside[i] == 1)
+				x = ax + k.ml + lbshim[i];
+			else if(lbside != nil && lbside[i] == 2)
+				x = ax + aw - k.mr - k.w - lbshim[i];
 			if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 				x = ax + (aw - k.w)/2;
 			if(st.dirrtl) {
@@ -13859,6 +14080,7 @@ intrinsic1(b: ref Box): (int, int)
 		kcol := array[len b.kids] of {* => -1};	# the column each item starts in
 		gfrspans: list of (int, int, int);	# items spanning fr columns
 		gspans: list of (int, int, int, int);	# items spanning other columns
+		gbase: list of (int, int, int, int, int, int);	# items aligned by baselines in a column: its column, group, offset, contributions
 		if(len cols == 0 && st.autoflow & 1) {
 			# flowing by column with no template: as many implicit
 			# columns as placing the items down the rows takes (an
@@ -14035,9 +14257,30 @@ intrinsic1(b: ref Box): (int, int)
 					gfrspans = (a0, a0 + span, kmx) :: gfrspans;	# (lanesfr)
 				} else if(span > 1)
 					gspans = (a0, a0 + span, kmn, kmx) :: gspans;	# after the single ones (Grid 11.5)
-				else
+				else if(!st.dirrtl && (bs := colbaseside(ref Gi(k, 0, 1, a0, a0 + 1, 0, 0, 0, 0), st)) != 0 &&
+				   (bo := colbaseoff(k, st.xposed, kmx - k.ml - k.mr)) >= 0) {
+					# its column given what it lacks of its baseline group's
+					if(bs == 2)
+						bo = k.ml + k.orth.h + hextra(k) + k.mr - bo;
+					gbase = (a0, bs, bo, kmn, kmx, k.orth != nil) :: gbase;
+				} else
 					spreadspan(cols, cmn, cmx, a0, a0 + span, kmn, kmx, gap);
 				c = (a0 + span) % len cols;
+			}
+			bmx := array[2 * len cols] of {* => -1};
+			breal := array[2 * len cols] of {* => 0};
+			for(bl := gbase; bl != nil; bl = tl bl) {
+				(a0, bs, bo, nil, nil, re) := hd bl;
+				if(bo > bmx[2*a0 + bs - 1])
+					bmx[2*a0 + bs - 1] = bo;
+				breal[2*a0 + bs - 1] |= re;
+			}
+			for(bl = gbase; bl != nil; bl = tl bl) {
+				(a0, bs, bo, kmn, kmx, nil) := hd bl;
+				sh := bmx[2*a0 + bs - 1] - bo;
+				if(!breal[2*a0 + bs - 1])
+					sh = 0;
+				spreadspan(cols, cmn, cmx, a0, a0 + 1, kmn + sh, kmx + sh, gap);
 			}
 			# under a min-content constraint a track is its base size:
 			# its minimum sizing function when that is a length,
@@ -14215,6 +14458,9 @@ intrinsic1(b: ref Box): (int, int)
 	} else {
 		fm := 0.0;	# mx unrounded: the widest child's, as its text has it (fmx)
 		nrow := 0;	# a grid's items, one to a row
+		gb: list of (int, int, int, int);	# a grid's items aligned by baselines in its column (colbaseshims)
+		gbm := array[2] of {* => -1};
+		gbr := array[2] of {* => 0};
 		for(i := 0; i < len b.kids; i++) {
 			k := b.kids[i];
 			if(isabs(k))
@@ -14231,12 +14477,36 @@ intrinsic1(b: ref Box): (int, int)
 			(kmn, kmx) := contribution(k);
 			pcth = kp;
 			stretchbox = nil;
+			if(b.kind == Kgrid && !b.st.dirrtl && (bs := colbaseside(ref Gi(k, 0, 1, 0, 1, 0, 0, 0, 0), b.st)) != 0 &&
+			   (bo := colbaseoff(k, b.st.xposed, kmx - k.ml - k.mr)) >= 0) {
+				# given what it lacks of its baseline group's, below
+				if(bs == 2)
+					bo = k.ml + k.orth.h + hextra(k) + k.mr - bo;
+				gb = (bs, bo, kmn, kmx) :: gb;
+				if(bo > gbm[bs-1])
+					gbm[bs-1] = bo;
+				if(k.orth != nil)
+					gbr[bs-1] = 1;
+				continue;
+			}
 			if(kmn > mn)
 				mn = kmn;
 			if(kmx > mx)
 				mx = kmx;
 			if((f := real kmx + kidfrac(k, kmx)) > fm)
 				fm = f;
+		}
+		for(; gb != nil; gb = tl gb) {
+			(bs, bo, kmn, kmx) := hd gb;
+			sh := gbm[bs-1] - bo;
+			if(!gbr[bs-1])
+				sh = 0;
+			if(kmn + sh > mn)
+				mn = kmn + sh;
+			if(kmx + sh > mx) {
+				mx = kmx + sh;
+				fm = real mx;
+			}
 		}
 		if(ir(fm) == mx) {
 			b.fmx = fm;
@@ -17018,6 +17288,20 @@ allspaces(t: string): int
 # content went go with it, and when what stays sits on the baseline the
 # line is as tall as that and the block's strut (block-ellipsis-018,
 # line-clamp-auto-041); it never grows
+# where an ellipsis's glyphs go on line ln: as its text's do (the
+# placement loop), about a vertical line's central baseline, turned
+# over in vertical-lr (text-overflow-ellipsis-vertical-001, -rtl-001)
+ellipsisy(b: ref Box, ln: ref Line, fc: ref Typeface): (int, int)
+{
+	c := central(b, fc);
+	if(c == 0.0 && !turnedlines(b))
+		return (ir(real ln.base - fc.ascent), ln.base);
+	y := ir(real ln.base + c - fc.ascent);
+	if(turnedlines(b))
+		y = ir(real ln.base - c - fc.descent);
+	return (y, y + ir(fc.ascent));
+}
+
 bareellipsis(b: ref Box, ln: ref Line)
 {
 	ef: ref Frag;
@@ -17764,8 +18048,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 			shift = d;
 	}
 	end += shift;
-	base := ln.base;
-	ef := ref Frag(Ftext, end, ir(real base - fc.ascent), ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, fc.width(e), 0);
+	(ey, base) := ellipsisy(b, ln, fc);
+	ef := ref Frag(Ftext, end, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, fc.width(e), 0);
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	if(lastf != nil) {
@@ -17911,7 +18195,8 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		start = ln.right;	# nothing kept: from the start edge, the right (line-clamp-with-text-overflow-first-line-001)
 	else if(start == 16r7fffffff)
 		start = lim;
-	ef := ref Frag(Ftext, start - ew, ir(real ln.base - fc.ascent), ew, ir(fc.ascent + fc.descent), ln.base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew, 0);
+	(ey, base) := ellipsisy(b, ln, fc);
+	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew, 0);
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	a := array[len kept + 1] of ref Frag;
@@ -18669,6 +18954,10 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	sf := face(b.st);
 	slh := lineheight(b.st, sf);
 	(above, below) := leading(slh, sf.ascent, sf.descent);
+	sc := central(b, sf);
+	(above, below) = (above - sc, below + sc);
+	if(turnedlines(b))
+		(above, below) = (below, above);	# (turned over: fragmetrics)
 	if(!ln.content && !forced) {
 		above = 0.0;
 		below = 0.0;
@@ -18774,8 +19063,9 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		line.fl = firstlinest(b);
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
-		(nil, nil, shift, va, anchor) := fms[i];
+		(fa, nil, shift, va, anchor) := fms[i];
 		fb := real line.base + shift;
+		turned := turnedlines(b);
 		if(anchor != nil) {
 			(sa, sd) := extent(subtrees, anchor);
 			case va {
@@ -18787,18 +19077,28 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		}
 		case f.kind {
 		Ftext =>
-			f.base = ir(fb);
-			f.y = ir(fb - f.face.ascent);
+			c := central(b, f.face);
+			f.base = ir(fb + c);
+			f.y = ir(fb + c - f.face.ascent);
+			if(turned) {
+				f.y = ir(fb - c - f.face.descent);	# (its glyphs' ascent below, until turned over: fragmetrics)
+				f.base = f.y + ir(f.face.ascent);
+			}
 			f.h = ir(f.face.ascent + f.face.descent);
 		Fatomic =>
 			k := f.box;
-			f.y = ir(fb) - k.base + k.mt;
+			f.y = ir(fb) - ir(fa) + k.mt;	# (its baseline as fragmetrics has it: turned over, or a vertical line's middle)
 			k.y = f.y;
 		Fspan =>
 			k := f.box;
 			fc := face(k.st);
-			f.base = ir(fb);
-			f.y = ir(fb - fc.ascent) - k.pt - k.bt;
+			c := central(b, fc);
+			f.base = ir(fb + c);
+			f.y = ir(fb + c - fc.ascent) - k.pt - k.bt;
+			if(turned) {
+				f.y = ir(fb - c - fc.descent) - k.pt - k.bt;
+				f.base = f.y + k.pt + k.bt + ir(fc.ascent);
+			}
 			f.h = ir(fc.ascent + fc.descent) + k.pt + k.bt + k.pb + k.bb;
 		}
 	}
@@ -19405,6 +19705,17 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 	x0 := 1 << 30;
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
+		if(f.kind == Fatomic) {
+			# an atomic inline by its margin box: its margins go
+			# with it, each on its own side, when the line turns
+			# (an inline-block's in a right-to-left line)
+			k := f.box;
+			if(f.x - k.ml < x0)
+				x0 = f.x - k.ml;
+			vl = ref Vis(f, 0, f.x - k.ml, f.x - k.ml, f.w + k.ml + k.mr, f.level, real (f.x - k.ml) + f.fx, 0.0) :: vl;
+			n++;
+			continue;
+		}
 		if(f.x < x0)
 			x0 = f.x;
 		if(f.kind == Fspan) {
@@ -19507,6 +19818,8 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 		if(v[k].edge == 0) {
 			f := v[k].frag;
 			f.x = v[k].x;
+			if(f.kind == Fatomic)
+				f.x += f.box.ml;
 			f.fx = v[k].fx;	# its glyphs where it now is, unrounded
 		}
 	return splitspans(frags, logs, v);
@@ -19612,8 +19925,8 @@ setedges(f: ref Frag, l, r: int)
 # a fragment's width unrounded: a text run's as it was measured
 fragrw(e: ref Vis): real
 {
-	if(e.edge != 0)
-		return real e.w;	# a control: as wide as it is, not its box
+	if(e.edge != 0 || e.frag.kind == Fatomic)
+		return real e.w;	# a control: as wide as it is, not its box; an atomic inline with its margins
 	return fragw(e.frag);
 }
 
@@ -19913,6 +20226,7 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 {
 	st := f.box.st;
 	a, d: real;
+	centred := 0;
 	case f.kind {
 	Ftext or Fspan =>
 		fc := f.face;
@@ -19920,12 +20234,20 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 			fc = face(st);
 		lh := lineheight(st, fc);
 		(a, d) = leading(lh, fc.ascent, fc.descent);
+		c := central(b, fc);
+		(a, d) = (a - c, d + c);
 		if(f.kind == Ftext && f.box.kind == Kmarker && f.box.img != nil && real f.box.ih > a)
 			a = real f.box.ih;	# an image marker stands on the baseline
 	Fatomic =>
 		k := f.box;
 		a = real (k.base);
 		d = real (k.mt + k.h + k.mb - k.base);
+		if(k.base == k.mt + k.h + k.mb && k.orth == nil && central(b, sf) != 0.0) {
+			# none of its own: its central baseline is its middle, on
+			# the line's (intrinsic-percent-replaced-011-ref)
+			a = d = real (k.mt + k.h + k.mb) / 2.0;
+			centred = 1;
+		}
 	}
 	k := f.box;
 	if(f.kind == Ftext && k.kind == Ktext)
@@ -19941,6 +20263,8 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 		kva := k.st.valign;
 		if(kva == Style->VAtop || kva == Style->VAbottom) {
 			va = kva;
+			if(turnedlines(b))
+				va = Style->VAtop + Style->VAbottom - kva;	# (laid out as vertical-rl and turned over: line-over stays on the right)
 			anchor = k;
 			break;
 		}
@@ -19950,6 +20274,27 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 		shift += vshift(k.st, kva, ka, kd, pf);
 		if(k.parent != nil && k.parent != b && k.parent.kind == Kinline)
 			(ka, kd) = boxmetrics(k.parent);
+	}
+	if(turnedlines(b)) {
+		# vertical-lr's lines are laid out as vertical-rl's and turned
+		# over, the glyphs moved, not turned: their ascent is where
+		# their descent was, and a shift goes the other way, so that
+		# turned over the baselines meet (grid-self-baseline-horiz-006-ref)
+		if(f.kind != Fatomic)
+			(a, d) = (d, a);
+		else if(f.box.orth != nil && !vert(f.box.orth.st.wmode)) {
+			# a horizontal box's baseline is synthesized at its
+			# line-under edge, its left (from the top here, the
+			# left until turned over)
+			a = real f.box.mt;
+			d = real (f.box.h + f.box.mb);
+		} else if(f.box.base == f.box.mt + f.box.h + f.box.mb && !centred) {
+			# one with no line box: its under margin edge, the
+			# left (stretch-obeys-min-max-002)
+			a = 0.0;
+			d = real f.box.base;
+		}
+		shift = -shift;
 	}
 	return (a, d, shift, va, anchor);
 }
@@ -20119,7 +20464,7 @@ firstbaseline(b: ref Box): (int, int)
 		# aligned by baselines, when there is one (Flexbox §8.5)
 		(ok, by) := firstbaseline(k);
 		if(!ok)
-			by = k.h;
+			by = synthbase(k);
 		return (1, k.y + by);
 	}
 	for(i := 0; i < len b.kids; i++) {

@@ -203,6 +203,10 @@ log(s: ref Session, msg: string)
 fatal(msg: string)
 {
 	sys->fprint(stderr, "veltrosrv: %s\n", msg);
+	# the effect runner, started first, goes with it: a caller whose
+	# init this fails would otherwise never end (veltro_namespace_failclosed_test)
+	if(effectpid > 0 && (fd := sys->open("/prog/" + string effectpid + "/ctl", Sys->OWRITE)) != nil)
+		sys->fprint(fd, "kill");
 	raise "fail:" + msg;
 }
 
@@ -573,10 +577,11 @@ loadeffecttools()
 # only their arguments, where they always have.
 EFFECTSEE: con "charon";
 effectc: chan of (EffectTool, string, chan of (string, string, string));
+effectpid := 0;
 
 effectrunner(ready: chan of int)
 {
-	sys->pctl(Sys->FORKNS, nil);
+	effectpid = sys->pctl(Sys->FORKNS, nil);
 	ready <-= 1;
 	for(;;) {
 		(m, args, rc) := <-effectc;

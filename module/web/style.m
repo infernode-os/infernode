@@ -340,6 +340,7 @@ Style: module
 		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees)
 		smgroup:	int;	# scroll-marker-group: 0 none, 1 before, 2 after
 		wmode:	int;	# writing-mode (inherited): WMhtb, WMvrl, WMvlr, WMsrl, WMslr
+		torient:	int;	# text-orientation (inherited): 0 mixed, 1 upright, 2 sideways
 		xposed:	int;	# a copy laid out across: an orthogonal box's style as its content's horizontal layout sees it
 
 		new:	fn(): ref St;		# initial values

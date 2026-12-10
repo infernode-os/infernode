@@ -12,6 +12,9 @@ css/CSS2/text/word-spacing-characters-002.xht
 css/CSS2/text/text-transform-bicameral-006.xht
 css/css-position/sticky/position-sticky-table-thead-top.html
 # (each passed here and failed in CI at the same commit, 1e783bd9)
+css/CSS2/text/text-transform-bicameral-005.xht
+# (passed here and failed in CI at the same commit, 50b272b0, as -006
+# did: a script at its end shows a paragraph of the page after load)
 css/CSS2/text/text-transform-bicameral-019.xht
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-size-dynamic-block-size-column.html
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-size-dynamic-block-size-row.html
@@ -23,3 +26,7 @@ css/css-display/run-in/run-in-inline-block-between-003.xht
 css/css-text/text-autospace/text-autospace-dynamic-text-002.html
 # (failed in a whole run, passed four times alone on the same build:
 # its script changes the text after the first layout)
+css/css-tables/paint/col-change-span-bg-invalidation-001.html
+css/css-tables/paint/col-change-span-bg-invalidation-002.html
+# (each failed in a whole run and passed alone on the same build, -002
+# three times in three: a script changes a column's span after load)

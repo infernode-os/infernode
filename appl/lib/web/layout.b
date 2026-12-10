@@ -1532,15 +1532,35 @@ nextkid(b: ref B, c: int): int
 	return b.d.nodes[c].next;
 }
 
+# whether an inline box has a margin, border or padding on its left
+# (or right) side
+inlineedge(st: ref St, right: int): int
+{
+	if(right)
+		return st.br != 0 || nonzero(st.pr) || nonzero(st.mr);
+	return st.bl != 0 || nonzero(st.pl) || nonzero(st.ml);
+}
+
+nonzero(l: Style->Len): int
+{
+	return l.kind != Style->Lauto && (l.px != 0.0 || l.pct != 0.0 || l.e != nil);
+}
+
 splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 {
 	r: list of ref Box;
 	run: list of ref Box;
 	pieces: list of ref Box;
+	# the first piece takes the box's start edges and the last its end
+	# edges, and is made where they have any though nothing is in it: a
+	# line of their own (block-in-inline-insert-002a: the end border
+	# after the last block, alone on its line).  An empty piece with no
+	# edges is no line (outside-marker-alignment-with-block-content).
+	(sedge, eedge) := (inlineedge(box.st, box.st.dirrtl), inlineedge(box.st, !box.st.dirrtl));
 	for(; kids != nil; kids = tl kids) {
 		k := hd kids;
 		if(isblocklevel(k)) {
-			if(run != nil) {
+			if(run != nil || pieces == nil && sedge) {
 				p := ref *box;
 				p.kids = toarray(rev(run));
 				r = p :: r;
@@ -1583,7 +1603,7 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 		} else
 			run = k :: run;
 	}
-	if(run != nil) {
+	if(run != nil || eedge) {
 		p := ref *box;
 		p.kids = toarray(rev(run));
 		r = p :: r;
@@ -1597,11 +1617,13 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 		for(pl := pieces; pl != nil; pl = tl pl) {
 			p := hd pl;
 			p.st = ref *p.st;
-			if(p != last) {
+			# (start and end are right and left in right-to-left text:
+			# block-in-inline-empty-002)
+			if(p != last && !p.st.dirrtl || tl pl != nil && p.st.dirrtl) {
 				p.st.mr = p.st.pr = Style->Len(Style->Lpx, 0.0, 0.0, nil);
 				p.st.br = 0;
 			}
-			if(tl pl != nil) {
+			if(tl pl != nil && !p.st.dirrtl || p != last && p.st.dirrtl) {
 				p.st.ml = p.st.pl = Style->Len(Style->Lpx, 0.0, 0.0, nil);
 				p.st.bl = 0;
 			}
@@ -2957,6 +2979,7 @@ lay(root: ref Box, width, height: int)
 	layblock(l, root, width, height, ref Fctx(nil, nil, nil), root.ml, root.mt);
 	root.x = root.ml;
 	root.y = root.mt;
+	rootinsets(root, width, height);
 	# boxes whose containing block is the viewport, in document order
 	# (pending is newest first; pos lists are kept newest first too),
 	# and then those that laying them out found: a fixed box inside a
@@ -2997,6 +3020,55 @@ lay(root: ref Box, width, height: int)
 }
 
 layvw, layvh: int;	# the viewport of the layout under way
+
+# the root element's own insets: positioned absolutely or fixed, it is
+# placed in the initial containing block; relatively, moved by them
+# (abspos-containing-block-initial-004a..d)
+# an auto-width box beside floats: its margins as they count there, a
+# positive one only where it reaches past the float on its side (Blink
+# lays its margin over the float: floats-wrap-bfc-with-margin-001)
+sidem(k: ref Box, autow, lx, rx, cx, cw: int): (int, int)
+{
+	(ml, mr) := (k.ml, k.mr);
+	if(!autow)
+		return (ml, mr);
+	if(ml > 0)
+		ml = max(0, ml - (lx - cx));
+	if(mr > 0)
+		mr = max(0, mr - (cx + cw - rx));
+	return (ml, mr);
+}
+
+# the room beside the floats an auto-width box needs: its margins, or
+# as much as negative ones widen it by, on either side, as Blink has it
+# (floats-wrap-bfc-with-margin-001; -006.tentative, which wants a
+# negative margin away from the float not counted, Blink fails too)
+sideneed(eml, emr, nil, nil, nil, nil: int): int
+{
+	need := eml + emr;
+	if(need < 0)
+		need = -need;
+	return need;
+}
+
+rootinsets(root: ref Box, width, height: int)
+{
+	st := root.st;
+	if(st.position == Style->Prelative) {
+		relative(root, width, height);
+		return;
+	}
+	if(!isoof(root))
+		return;
+	if(st.left.kind != Style->Lauto)
+		root.x = res(st.left, width) + root.ml;
+	else if(st.right.kind != Style->Lauto)
+		root.x = width - res(st.right, width) - root.mr - root.w;
+	if(st.top.kind != Style->Lauto)
+		root.y = res(st.top, height) + root.mt;
+	else if(st.bottom.kind != Style->Lauto)
+		root.y = height - res(st.bottom, height) - root.mb - root.h;
+}
 
 # An orthogonal flow root's size: its content laid out across in an
 # inline size of its own (Writing Modes 3 §7.3.1): its specified one,
@@ -4657,7 +4729,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 						k.ml = 0;
 					if(k.st.mr.kind == Style->Lauto)
 						k.mr = 0;
-					need := k.ml + k.mr;	# of auto width: its margins at least (floats-wrap-bfc-with-margin-005)
+					# of auto width: its margins at least (floats-wrap-bfc-with-margin-005),
+					# and as much room as negative ones would widen it by,
+					# as Blink measures it (floats-wrap-bfc-with-margin-001)
+					autow := (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)) && k.kind != Ktable;
+					(eml, emr) := sidem(k, autow, lx, rx, cx, cw);
+					need := sideneed(eml, emr, lx, rx, cx, cw);
 					if(k.st.width.kind != Style->Lauto && !stretchkw(k.st.width))
 						need = k.ml + k.w;
 					else if(k.kind == Ktable) {
@@ -4690,8 +4767,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 								fits := 0;
 								for(tw := 0; tw < 20; tw++) {
 									w0 := k.w;
-									if(k.w > rx - lx - k.ml - k.mr && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
-										k.w = clampw(k, rx - lx - k.ml - k.mr, cw);
+									if(k.w > rx - lx - eml - emr && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
+										k.w = clampw(k, rx - lx - eml - emr, cw);
 									layblock(l, k, cw, ch, nil, 0, 0);
 									th := k.h;
 									k.w = w0;
@@ -4701,6 +4778,10 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 										break;
 									}
 									(lx, rx) = (l2, r2);
+									if(autow) {	# (a table's need, or a box's of a width, stays: floats-wrap-bfc-006)
+										(eml, emr) = sidem(k, autow, lx, rx, cx, cw);
+										need = sideneed(eml, emr, lx, rx, cx, cw);
+									}
 									if(rx - lx < need)
 										break;
 								}
@@ -4728,12 +4809,18 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 						cleared = 1;
 						adjoining = 0;
 						(lx, rx) = band(fc, cy + ky, cy + ky + bh, cx, cx + cw);
+						if(autow) {	# (a table's need, or a box's of a width, stays: floats-wrap-bfc-006)
+							(eml, emr) = sidem(k, autow, lx, rx, cx, cw);
+							need = sideneed(eml, emr, lx, rx, cx, cw);
+						}
 					}
-					avail := rx - lx - k.ml - k.mr;
+					avail := rx - lx - eml - emr;
 					if(k.w > avail && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
 						k.w = clampw(k, avail, cw);
 					automargins(k, rx - lx);
 					k.x = lx - ox + k.ml;
+					if(autow && eml != k.ml)
+						k.x = lx - ox + eml;
 					if(absorb && absorbfits(k, lx, rx, cx, cw, b.st.dirrtl)) {
 						if(b.st.dirrtl)
 							k.x = min(rx, cx + cw - k.mr) - k.w - ox;
@@ -12273,7 +12360,32 @@ emptyicb(a: ref Abs, cb: ref Box): ref Rect
 		sx += p.x;
 		sy += p.y;
 	}
+	# moved by its own offset and its positioned inline ancestors', as
+	# its fragments would have been (abspos-inline-008)
+	for(p = a.icb; p != nil && p != cb && p.kind == Kinline; p = p.parent)
+		if(p.st.position == Style->Prelative) {
+			# (a percentage top against the height of the block holding
+			# the line, where that is definite: position-relative-004)
+			for(q := p.parent; q != nil && q.kind == Kinline; q = q.parent)
+				;
+			qh := -1;
+			if(q != nil)
+				qh = fixedh(q);
+			(dx, dy) := reloffset(p, cb.w - hextra(cb), qh);
+			sx += dx;
+			sy += dy;
+		}
 	return ref Rect((sx, sy), (sx, sy));
+}
+
+# what relative() would move an inline box by
+reloffset(k: ref Box, cbw, cbh: int): (int, int)
+{
+	(ox, oy) := (k.x, k.y);
+	relative(k, cbw, cbh);
+	(dx, dy) := (k.x - ox, k.y - oy);
+	(k.x, k.y) = (ox, oy);
+	return (dx, dy);
 }
 
 spanextent(b, p: ref Box, ox, oy, ok: int, r: Rect): (int, Rect)
@@ -12549,6 +12661,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		sx += p.x;
 		sy += p.y;
 	}
+	if(a.icb != nil && a.area != nil && (*a.area).dx() == 0 && (*a.area).dy() == 0)
+		(sx, sy) = (a.area.min.x, a.area.min.y);	# an empty inline's: where it is, moved as it is (emptyicb)
 	edges(k, cbw);
 	lauto := st.left.kind == Style->Lauto;
 	rauto := st.right.kind == Style->Lauto;
@@ -14627,6 +14741,7 @@ inlineintrinsic(b: ref Box): (int, int)
 	items = hangpass(items);
 	autospacepass(items);
 	joinruns(items);	# measured joined, as the lines are laid out (shaping-023)
+	bidiitems(b, items);	# (words' widths as drawn: revwidth; unicode-bidi-applies-to-007)
 	mn := 0.0;
 	mx := 0.0;
 	line := 0.0;
@@ -18875,6 +18990,23 @@ lineheight(st: ref St, f: ref Typeface): real
 	return f.normal;
 }
 
+# an inline box closed over what the line's end drops (spaces, letter
+# spacing: w wide at x) ends with the content, its own end edge kept
+# (block-in-inline-insert-009's reference: the outer span's border after
+# the inner's, a space between them); those after it (move) come back
+shrinkspans(spans: list of ref Frag, x, w, move: int)
+{
+	for(; spans != nil; spans = tl spans) {
+		s := hd spans;
+		if(s.x <= x && s.x + s.w >= x + w) {
+			s.w -= w;
+			if(s.x >= x && s.w <= 1)
+				s.w = 0;	# the space alone, its width rounded (eol-spaces-bidi-001)
+		} else if(move && s.x > x)
+			s.x -= w;
+	}
+}
+
 # Finish a line: drop trailing spaces, close open inline boxes, then
 # align vertically (baselines, line-height) and horizontally.
 finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
@@ -18899,10 +19031,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 				f.text = " ";
 			dw := fragw(f);
 			ln.x -= dw;
-			if(!f.box.st.dirrtl)
-				for(pl := passed; pl != nil; pl = tl pl)
-					if((hd pl).x > f.x)
-						(hd pl).x -= ir(dw);
+			shrinkspans(passed, f.x, ir(dw), !f.box.st.dirrtl);
 			f.w = 0;
 			f.fw = 0.0;
 			continue;
@@ -18920,28 +19049,22 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		break;
 	}
 	# the letter spacing after the line's last character is trimmed (Text 4 §8.2)
+	passed = nil;
 	for(fl = ln.frags; fl != nil; fl = tl fl) {
 		f := hd fl;
-		if(f.kind == Fspan || ishanging(f, hanging) || f.kind == Ftext && f.text == " " && f.w == 0)
+		if(f.kind == Fspan) {
+			passed = f :: passed;
+			continue;
+		}
+		if(ishanging(f, hanging) || f.kind == Ftext && f.text == " " && f.w == 0)
 			continue;
 		if(f.kind == Ftext && f.tls > 0) {
 			f.w -= f.tls;
 			ln.x -= real f.tls;
+			shrinkspans(passed, f.x + f.w, f.tls, 0);
 			f.tls = 0;
 		}
 		break;
-	}
-	# an inline box closed over the dropped spaces ends with the content
-	ex := ir(ln.x);
-	for(fl = ln.frags; fl != nil; fl = tl fl) {
-		f := hd fl;
-		if(f.kind == Fspan && f.x + f.w > ex) {
-			f.w = ex - f.x;
-			if(f.w < 0) {
-				f.x = ex;
-				f.w = 0;
-			}
-		}
 	}
 	for(; ln.open != nil; )
 		ln.frags = span(ln, (hd ln.open).t0, 0) :: ln.frags;
@@ -19399,6 +19522,7 @@ joinruns(items: list of ref Item)
 	if(bidi == nil)
 		return;
 	prev: ref Item;	# the word before, unless something with width intervened
+	shy := 0;	# a soft hyphen came between: a line may end there, so no kerning across it (shy-styling-001)
 	for(l := items; l != nil; l = tl l) {
 		it := hd l;
 		case it.kind {
@@ -19422,17 +19546,71 @@ joinruns(items: list of ref Item)
 				it.text = z + it.text;
 				rewidth(it);
 			}
+			if(prev != nil && !shy && len prev.text > 0 && len it.text > 0 && prev.face == it.face &&
+			   prev.box.st.letterspacing == 0.0 && it.box.st.letterspacing == 0.0 &&
+			   unboxed(prev.box, it.box))
+				prev.w += kernpair(it.face, prev.text[len prev.text - 1], it.text[0]);
 			prev = it;
+			shy = 0;
 		Iopen or Iclose =>
 			if(it.w > 0.0)
 				prev = nil;
 		Ispace =>
 			if(it.text != "\u00AD")
 				prev = nil;	# a soft hyphen is transparent to joining (hyphens-shaping-001)
+			else
+				shy = 1;
 		* =>
 			prev = nil;
 		}
 	}
+}
+
+# do the inline boxes a run crosses from a to b draw nothing round
+# their text? it is shaped across their edges then (bidi-005a's
+# reference: sibling spans with borders above and below are not kerned
+# together, as the test's, which bidi puts side by side, are not)
+unboxed(a, b: ref Box): int
+{
+	for(x := a; x != nil; x = x.parent)
+		if(isanc(x, b))
+			break;
+	if(x == nil)
+		return 0;
+	return drawsnone(a, x) && drawsnone(b, x);
+}
+
+# do the inline boxes from y up to x have no border?  (a box of text
+# carries its element's style, and draws none: block-in-inline-insert-013)
+drawsnone(y, x: ref Box): int
+{
+	for(; y != x; y = y.parent)
+		if(y.kind == Kinline && (y.st.bt != 0 || y.st.bb != 0 || y.st.bl != 0 || y.st.br != 0))
+			return 0;
+	return 1;
+}
+
+# is a b or an ancestor of it?
+isanc(a, b: ref Box): int
+{
+	for(; b != nil; b = b.parent)
+		if(b == a)
+			return 1;
+	return 0;
+}
+
+# the kerning between a and b, which one run shapes across an inline
+# box's edge as it does within a word (block-in-inline-insert-013:
+# "Two" and ::after's "Three", kerned "oT" as one text node is)
+kernpair(f: ref Typeface, a, b: int): real
+{
+	if(a >= 16r2E80 || b >= 16r2E80 || a <= ' ' || b <= ' ' || a == 16r200D || b == 16r200D)
+		return 0.0;
+	s := "";
+	s[0] = a;
+	t := "";
+	t[0] = b;
+	return f.width(s + t) - f.width(s) - f.width(t);
 }
 
 # does a letter a, followed by b, join with it?
@@ -19568,6 +19746,7 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 				}
 				piece.level = lev[s + a];
 				piece.para = plev[s + a];
+				revwidth(piece);
 				r = piece :: r;
 				a = e;
 			}
@@ -19576,6 +19755,8 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 		if(s < n) {
 			it.level = lev[s];
 			it.para = plev[s];
+			if(it.kind == Iword)
+				revwidth(it);
 		} else {
 			it.level = para;
 			it.para = para;
@@ -19607,6 +19788,38 @@ rtlish(c: int): int
 }
 
 # the width of a word's characters [a:e), letter-spacing included
+# Text a right-to-left run holds that is written left to right (Latin
+# under an override) is shaped reversed, left to right, as HarfBuzz
+# shapes a script against its native direction: its kerning is that of
+# the pairs as they are seen (unicode-bidi-003: "Te", not "eT")
+revltr(s: string): int
+{
+	if(len s < 2)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] >= 16r300)
+			return 0;
+	return 1;
+}
+
+reversed(s: string): string
+{
+	r := "";
+	for(i := len s - 1; i >= 0; i--)
+		r[len r] = bidi->mirror(s[i]);
+	return r;
+}
+
+# an item's width as it is drawn, once its level is known
+revwidth(it: ref Item)
+{
+	if(it.level % 2 == 0 || !revltr(it.text) || it.face == nil)
+		return;
+	fw := it.face.width(it.text);
+	rw := it.face.width(reversed(it.text));
+	it.w += rw - fw;
+}
+
 partwidth(it: ref Item, a, e: int): real
 {
 	if(a == 0 && e == len it.text)
@@ -20104,6 +20317,8 @@ visual(f: ref Frag): string
 {
 	if(f.level % 2 == 0 || bidi == nil)
 		return f.text;
+	if(revltr(f.text))
+		return reversed(f.text);	# drawn left to right (revltr)
 	s := f.text;
 	r := "";
 	for(i := 0; i < len s; i++)
@@ -25178,16 +25393,17 @@ painttext(dst: ref Image, f: ref Frag, o: Point)
 	p := Point(o.x + f.x, o.y + f.base);
 	fx := f.fx - f.wfx + paintfx;
 	text := visual(f);
+	frtl := f.level % 2 && !revltr(f.text);
 	if(textmask) {
 		# into a mask: the glyphs and decorations, whatever the colour
-		drawtext(dst, fc, p, fx, text, display.white, st.letterspacing, f.level % 2);
+		drawtext(dst, fc, p, fx, text, display.white, st.letterspacing, frtl);
 		paintdeco(dst, f, o);
 		return;
 	}
 	for(i := 0; i < len st.textshadows; i++) {
 		s := st.textshadows[i];
 		if(visible(s.color))
-			drawtext(dst, fc, p.add(Point(int s.x, int s.y)), fx, text, colorimg(s.color), st.letterspacing, f.level % 2);
+			drawtext(dst, fc, p.add(Point(int s.x, int s.y)), fx, text, colorimg(s.color), st.letterspacing, frtl);
 	}
 	# the glyphs in -webkit-text-fill-color, which is color unless set
 	# (Vue's gradient heading: transparent, its background clipped to
@@ -25196,7 +25412,7 @@ painttext(dst: ref Image, f: ref Frag, o: Point)
 	if(st.textfill != Style->Ccurrent)
 		fill = st.textfill;
 	if(visible(fill))
-		drawtext(dst, fc, p, fx, text, colorimg(fill), st.letterspacing, f.level % 2);
+		drawtext(dst, fc, p, fx, text, colorimg(fill), st.letterspacing, frtl);
 	paintdeco(dst, f, o);
 }
 

@@ -281,6 +281,7 @@ Ix: adt {
 
 buildindex(s: ref Styles, env: ref Env): ref Index
 {
+	csalias = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
 		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil), 0, nil, 0, env);
 	# layer names first, in order of first appearance, so tiers are known
@@ -457,7 +458,50 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
 				if((kf := keyframes(r.prelude, r.block)).t0 != nil)
 					ix.idx.keyframes = kf :: ix.idx.keyframes;
+			if(r.name == "counter-style")
+				counterstyle(r.prelude, r.block);
 		}
+}
+
+# @counter-style name { system: extends other; ... }: of its
+# descriptors only the style it extends, which it is drawn as
+# (content-property/marker-text-matches-disc)
+csalias: list of (string, string);
+
+counterstyle(prelude, blk: array of ref Tok)
+{
+	p := trim(prelude);
+	if(len p != 1 || p[0].kind != Kident)
+		return;
+	for(i := 0; i < len blk; i++) {
+		if(blk[i].kind != Kident || lower(blk[i].s) != "system")
+			continue;
+		j := i + 1;
+		while(j < len blk && blk[j].kind == Kws)
+			j++;
+		if(j >= len blk || blk[j].kind != Kcolon)
+			continue;
+		x: list of string;
+		for(j++; j < len blk && blk[j].kind != Ksemicolon; j++)
+			if(blk[j].kind == Kident)
+				x = lower(blk[j].s) :: x;
+		if(len x == 2 && hd tl x == "extends")
+			csalias = (lower(p[0].s), hd x) :: csalias;
+	}
+}
+
+csresolve(nm: string): string
+{
+	for(n := 0; n < 8; n++) {
+		l := csalias;
+		for(; l != nil; l = tl l)
+			if((hd l).t0 == nm)
+				break;
+		if(l == nil)
+			break;
+		nm = (hd l).t1;
+	}
+	return nm;
 }
 
 # ---- animations (CSS Animations 1, Web Animations 1 §4) ----
@@ -5978,8 +6022,12 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 	# a -webkit-box not oriented vertically is the legacy flexible box,
 	# laid out as a row (line-clamp-029); a vertical one is a block
 	# container, for -webkit-line-clamp
-	if(st.wbox & WBbox && !(st.wbox & WBvert) && st.display == Dblock)
+	if(st.wbox & WBbox && !(st.wbox & WBvert) && st.display == Dblock) {
 		st.display = Dflex;
+		# which never wraps (webkit-box-no-balance)
+		st.flexwrap = 0;
+		st.flexbalance = 0;
+	}
 	else if((st.wbox & (WBbox|WBvert)) == (WBbox|WBvert)) {
 		case st.display {
 		Dinlineflex =>
@@ -8796,6 +8844,10 @@ ctrfnok(t: ref Tok): int
 		want = 2;
 	if(n < 2*want - 1 || a[0].kind != Kident)
 		return 0;
+	case lower(a[0].s) {
+	"inherit" or "initial" or "unset" or "default" or "revert" or "revert-layer" or "none" =>
+		return 0;	# not a counter's name (counter-invalid)
+	}
 	if(nm == "counters" && (a[1].kind != Kcomma || a[2].kind != Kstring))
 		return 0;
 	i = 2*want - 1;
@@ -10479,7 +10531,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(x[0].kind == Kstring)
 			st.liststyle = "\"" + x[0].s;
 		else if(x[0].kind == Kident)
-			st.liststyle = lower(x[0].s);
+			st.liststyle = csresolve(lower(x[0].s));
 		else if(x[0].kind == Kfunction && x[0].s == "symbols")
 			st.liststyle = "disc";
 		else

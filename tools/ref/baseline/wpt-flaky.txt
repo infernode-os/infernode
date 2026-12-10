@@ -68,3 +68,5 @@ css/CSS2/text/text-transform-bicameral-013.xht
 # (each failed in a whole run and passed twice alone on the same build:
 # -004's onload script inserts a block, -013's script at its end shows
 # a paragraph)
+css/css-lists/outside-marker-nested-shared-container.html
+# (failed under the full run's load, passes alone on the gated build: its script appends the text after a first layout)

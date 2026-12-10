@@ -868,10 +868,10 @@ element1a(b: ref B, n: int): list of ref Box
 	b.noreuse += nr;
 	kids: list of ref Box;
 	if(st.display == Style->Dlistitem || st.inlineli && kind == Kblock)
-		kids = marker(b, n, st) :: nil;	# (inline flow-root list-item: outside, as a block's)
+		kids = marker(b, n, st, 0) :: nil;	# (inline flow-root list-item: outside, as a block's)
 	else if(st.inlineli) {
 		# an inline list item's marker is inside it
-		m := marker(b, n, st);
+		m := marker(b, n, st, 0);
 		m.st = ref *m.st;
 		m.st.listinside = 1;
 		kids = m :: nil;
@@ -2004,7 +2004,7 @@ generated(b: ref B, n: int, st: ref St): ref Box
 	ctrprops(b, pid, st, islistitem(st));
 	kids: list of ref Box;
 	if(li)
-		kids = marker(b, n, st) :: kids;
+		kids = marker(b, n, st, 1) :: kids;
 	# its text, with each url() an image: a replaced inline box
 	v := st.content;
 	s0 := 0;
@@ -2418,11 +2418,13 @@ counters(b: ref B, nm, sep, sty: string): string
 	return s;
 }
 
-marker(b: ref B, n: int, st: ref St): ref Box
+marker(b: ref B, n: int, st: ref St, pseudo: int): ref Box
 {
 	v := counter(b, "list-item");
 	m := newbox(Kmarker, 1, n, st);
 	ms := b.c.marker[n];
+	if(pseudo)
+		ms = nil;	# ::before::marker: not the element's ::marker (nested-marker)
 	if(ms != nil && ms.content != nil)
 		m.text = content(b, n, ms);
 	else {
@@ -3061,6 +3063,8 @@ heightmatters(b: ref Box): int
 			continue;
 		st := k.st;
 		if(st.height.pct != 0.0 || st.minheight.pct != 0.0 || st.maxheight.pct != 0.0 || isabs(k) ||
+		   st.height.kind == Style->Lstretch || st.minheight.kind == Style->Lstretch ||	# stretched to it (stretch/cache-miss-002)
+		   st.maxheight.kind == Style->Lstretch ||
 		   st.basis.pct != 0.0 && b.kind == Kflex && b.st.flexdir >= 2 ||	# a column item's percentage basis
 		   st.position == Style->Prelative && (st.top.pct != 0.0 || st.bottom.pct != 0.0))	# offset by a percentage of it (position-relative-percentage-top-002)
 			return 1;
@@ -3097,9 +3101,18 @@ lay(root: ref Box, width, height: int)
 	l := ref L(width, height, root, nil);
 	edges(root, width);
 	sizew(root, width, height);
+	rfloat := root.st.float != Style->Fnone && root.st.width.kind == Style->Lauto && root.kind != Ktable && !isabs(root);
+	if(rfloat) {
+		# a floating root is as wide as its content, within the
+		# viewport (floats/float-root)
+		(mn, mx) := intrinsic(root);
+		root.w = clampw(root, fit(mn, mx, width) - mgs(root), width);
+	}
 	layblock(l, root, width, height, ref Fctx(nil, nil, nil), root.ml, root.mt);
 	root.x = root.ml;
 	root.y = root.mt;
+	if(rfloat && root.st.float == Style->Fright)
+		root.x = width - root.mr - root.w;
 	rootinsets(root, width, height);
 	# boxes whose containing block is the viewport, in document order
 	# (pending is newest first; pos lists are kept newest first too),
@@ -5005,9 +5018,17 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					autow := (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)) && k.kind != Ktable;
 					(eml, emr) := sidem(k, autow, lx, rx, cx, cw);
 					need := sideneed(eml, emr, lx, rx, cx, cw);
-					if(k.st.width.kind != Style->Lauto && !stretchkw(k.st.width))
+					# a min-width or max-width of stretch is the room's
+					# (stretch/bfc-next-to-float-2)
+					smin := stretchkw(k.st.minwidth);
+					smax := k.st.maxwidth.kind != Style->Lnone && stretchkw(k.st.maxwidth);
+					if(k.st.width.kind != Style->Lauto && !stretchkw(k.st.width)) {
 						need = k.ml + k.w;
-					else if(k.kind == Ktable) {
+						if(smax)
+							need = eml + emr + hextra(k);
+						else if(smin && (sw := specw(k, k.st.width, cw)) >= 0)
+							need = k.ml + max(sw, hextra(k));
+					} else if(k.kind == Ktable) {
 						(tmn, nil) := contribution(k);
 						need = tmn - k.mr;
 					}
@@ -5020,7 +5041,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					# take up its margins where they reach into them, and
 					# its border box goes where its margin would put it,
 					# or past the float (float-avoids-float-with-margin-012)
-					absorb := k.st.width.kind != Style->Lauto && !stretchkw(k.st.width) && k.kind != Ktable &&
+					absorb := k.st.width.kind != Style->Lauto && !stretchkw(k.st.width) && k.kind != Ktable && !smin && !smax &&
 						k.st.ml.kind != Style->Lauto && k.st.mr.kind != Style->Lauto && k.ml >= 0 && k.mr >= 0;
 					for(tries := 0; tries < 1000 && (lx > cx || rx < cx + cw); tries++) {
 						if(absorb && absorbfits(k, lx, rx, cx, cw, b.st.dirrtl) ||
@@ -5087,6 +5108,20 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					avail := rx - lx - eml - emr;
 					if(k.w > avail && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
 						k.w = clampw(k, avail, cw);
+					if(smin || smax) {
+						sw := specw(k, k.st.width, cw);
+						if(sw < 0)
+							sw = k.w;
+						if(!smax && k.st.maxwidth.kind != Style->Lnone && (mx := specw(k, k.st.maxwidth, cw)) >= 0 && sw > mx)
+							sw = mx;
+						if(!smin && (mn := specw(k, k.st.minwidth, cw)) >= 0 && sw < mn)
+							sw = mn;
+						if(smax && sw > avail)
+							sw = avail;
+						if(smin && sw < avail)
+							sw = avail;
+						k.w = max(sw, hextra(k));
+					}
 					automargins(k, rx - lx);
 					k.x = lx - ox + k.ml;
 					if(autow && eml != k.ml)
@@ -5943,6 +5978,13 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			if((sh := clamph(k, ch - k.mt - k.mb, ch) - vextra(k)) >= 0)
 				base = ir(real sh * ar) + hextra(k);
 		}
+		if(base < 0 && row && k.kind == Kreplaced && k.orth == nil && ks.height.kind == Style->Lstretch &&
+		   ch >= 0 && (sh0 := spech(k, ks.height, ch)) >= 0 && (sar := aspectn(k)) > 0.0) {
+			# a stretch height is definite: the width through the
+			# ratio (stretch/flexbox-flex-base-size-002)
+			if((ssh := clamph(k, sh0, ch) - vextra(k)) >= 0)
+				base = ir(real ssh * sar) + hextra(k);
+		}
 		if(base < 0) {
 			# content size
 			if(row) {
@@ -6025,6 +6067,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 						sh := clamph(k, ch - k.mt - k.mb, ch) - vextra(k);
 						if(sh >= 0)
 							minm = ir(real sh * ar) + hextra(k);
+					} else if(k.kind == Kreplaced && ks.height.kind == Style->Lstretch && ch >= 0 &&
+					   (sh0 := spech(k, ks.height, ch)) >= 0 && (sar := aspectn(k)) > 0.0) {
+						# a stretch height is definite: the transferred
+						# size suggestion (stretch/flexbox-auto-minimum-002)
+						if((ssh := clamph(k, sh0, ch) - vextra(k)) >= 0)
+							minm = ir(real ssh * sar) + hextra(k);
 					}
 					else if(ks.aspect > 0.0 && k.kind != Kreplaced)
 						minm = ratiobound(k, minm, ch);	# clamped by the min- and max-height through it (§4.5)
@@ -6743,7 +6791,17 @@ flexcrossw(k, b: ref Box, cw: int): int
 	(mn, mx) := intrinsic(k);
 	if(k.kind == Kreplaced && k.svg && k.iw == 0 && k.ih == 0)
 		mn = mgs(k);	# no natural width: the default size is contained in the room there is (Images 3 §4.3; align-items-007)
-	return clampw(k, fit(mn, mx, cw) - mgs(k), cw);
+	room := cw;
+	bs := b.st;
+	if(bs.flexdir >= 2 && bs.flexbalance && bs.flexwrap != 0 && bs.flexlines > 1 && cw > 0) {
+		# balanced into columns: measured in a column's share of the
+		# width (balance-available-size-001)
+		g := 0;
+		if(bs.colgap.kind != Style->Lnormal)
+			g = res(bs.colgap, cw);
+		room = max((cw - g * (bs.flexlines - 1)) / bs.flexlines, 0);
+	}
+	return clampw(k, fit(mn, mx, room) - mgs(k), cw);
 }
 
 # §9.7: grow or shrink items to fill avail, freezing those that hit a limit
@@ -13549,6 +13607,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				}
 			}
 			w = fit(mn, mx, avail + mgs(k)) - mgs(k);
+			if(st.aspect > 0.0 && !truereplaced(k) && st.height.kind == Style->Lauto)
+				w = ratiobound(k, w, cbh);	# its min- and max-height through the ratio (aspect-ratio/abspos-014)
 		}
 	}
 	if(!truereplaced(k))
@@ -15472,6 +15532,56 @@ intrinsic1(b: ref Box): (int, int)
 			b.fmx = real mx + rf;
 			b.fgen = laygen;
 		}
+	} else if(b.kind == Kflex && b.st.flexbalance && b.st.flexwrap != 0 && b.st.flexlines > 1 &&
+	   len b.kids <= Maxbalanceitems) {
+		# a balanced column flex container: its items in flex-line-count
+		# columns as short as they can be, the columns' widths added
+		# (Flexbox 2 §6.1)
+		rg := 0;
+		if(b.st.rowgap.kind != Style->Lnormal)
+			rg = res(b.st.rowgap, 0);
+		cg := 0;
+		if(b.st.colgap.kind != Style->Lnormal)
+			cg = res(b.st.colgap, 0);
+		hl: list of int;
+		ha := array[len b.kids] of int;
+		wa := array[len b.kids] of int;
+		na := 0;
+		for(i := 0; i < len b.kids; i++) {
+			k := b.kids[i];
+			if(isabs(k))
+				continue;
+			edges(k, 0);
+			(kmn, kmx) := contribution(k);
+			hb := spech(k, k.st.basis, -1);
+			if(hb < 0)
+				hb = spech(k, k.st.height, -1);
+			if(hb < 0)
+				hb = 0;
+			hb += k.mt + k.mb;
+			hl = hb :: hl;
+			(ha[na], wa[na]) = (hb, kmx);
+			na++;
+			if(kmn > mn)
+				mn = kmn;
+		}
+		best := narrowestlines(hl, rg, b.st.flexlines);
+		y := 0;
+		colw := 0;
+		for(i = 0; i < na; i++) {
+			(hb, kmx) := (ha[i], wa[i]);
+			if(y > 0 && y + rg + hb > best) {
+				mx += colw + cg;
+				colw = 0;
+				y = 0;
+			}
+			if(y > 0)
+				y += rg;
+			y += hb;
+			if(kmx > colw)
+				colw = kmx;
+		}
+		mx += colw;
 	} else if(b.kind == Kflex && b.st.flexwrap != 0 && (ph := packh(b)) >= 0) {
 		# a wrapping column flex container of definite height (or a
 		# max-height): the items fill columns by their flex base sizes,
@@ -20343,6 +20453,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			# start, whatever floats there are (Blink's
 			# PositionListMarkerWithoutLineBoxes; display-flow-root-list-item-001)
 			f.x += x0;
+			if(f.box.node != b.node && ln.indent != 0.0)
+				f.x -= ir(ln.indent);	# an ancestor item's, in a block's first line: that block's text-indent moves the line, not it (outside-marker-with-text-indent)
 			if(len frags == 1 && isbfc(b))
 				f.x -= ln.left;	# (only its own floats: a sibling float before it still moves it, list-style-applies-to-017)
 			continue;

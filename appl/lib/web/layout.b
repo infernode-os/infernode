@@ -441,6 +441,21 @@ build(d: ref Doc, c: ref Computed): ref Box
 		r.doc = d;
 		return r;
 	}
+	if(tl l != nil) {
+		# the root's ::scroll-button()s: in the initial containing
+		# block, which has no box of its own: after its content
+		# (root-scroll-button)
+		r := hd l;
+		n := 0;
+		for(k := tl l; k != nil; k = tl k)
+			n++;
+		nk := array[len r.kids + n] of ref Box;
+		nk[0:] = r.kids;
+		n = len r.kids;
+		for(k = tl l; k != nil; k = tl k)
+			nk[n++] = hd k;
+		r.kids = nk;
+	}
 	setparents(hd l, 0);
 	(hd l).doc = d;
 	bodyoverflow(hd l);
@@ -24124,6 +24139,8 @@ nativelook(b: ref Box): int
 	if(st.bct != grey || st.bcr != grey || st.bcb != grey || st.bcl != grey ||
 	   st.bst != Style->Bsolid || st.bsr != Style->Bsolid || st.bsb != Style->Bsolid || st.bsl != Style->Bsolid)
 		return 0;
+	if(st.appearance == 2)
+		return 3;	# a ::scroll-button()
 	nd := curdoc.nodes[b.node];
 	if(nd.ns != Dom->HTML)
 		return 0;
@@ -27199,4 +27216,271 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		rr := Rect((x, y0), (x + st.colrulew, y0 + mc.colh));
 		dst.draw(rr, colorimg(st.colrulec), nil, (0, 0));
 	}
+}
+
+# ---- state only a layout knows (Overflow 5 ÂÂ§3; Style->setstate) ----
+# By node: Style->Stcurrent for a scroll target that is current in its
+# scroll container (its ::scroll-marker and the links of a
+# scroll-target-group to it then match :target-current), and for each
+# link to one; for a scroller with ::scroll-button()s, the ways it can
+# be scrolled (a button its way is :enabled, else :disabled).
+Sttarget: adt {
+	node:	int;
+	x, y, w, h:	int;	# its border box in its scroller's, as if not scrolled
+	scroller:	ref Box;
+};
+sttargets: list of ref Sttarget;
+stlinks: list of (int, int);	# a group's link and its scroll-target-group element
+stids: list of (string, int);
+stseen: array of int;	# by node: a target recorded
+
+scrollstate(root: ref Box, c: ref Style->Computed): array of int
+{
+	d := curdoc;
+	if(root == nil || c == nil || d == nil)
+		return nil;
+	r := array[d.n] of {* => 0};
+	(sttargets, stlinks, stids) = (nil, nil, nil);
+	stseen = array[d.n] of {* => 0};
+	stwalk(root, nil, 0, 0, 0, c, d, r);
+	# the scroll markers' targets: an element with one, current
+	# among those of its scroller
+	ml: list of ref Sttarget;
+	for(l := sttargets; l != nil; l = tl l) {
+		t := hd l;
+		if(t.node < len c.scrollmarker && c.scrollmarker[t.node] != nil)
+			ml = t :: ml;
+	}
+	stcurrent(ml, r);
+	# a scroll-target-group's links: the elements they name, by group
+	groups: list of int;
+	for(ll := stlinks; ll != nil; ll = tl ll)
+		if(!intmember((hd ll).t1, groups))
+			groups = (hd ll).t1 :: groups;
+	for(; groups != nil; groups = tl groups) {
+		g := hd groups;
+		gl: list of (int, int);	# link, target
+		tl0: list of ref Sttarget;
+		for(ll = stlinks; ll != nil; ll = tl ll) {
+			(a, ag) := hd ll;
+			if(ag != g)
+				continue;
+			h := d.attr(a, "href");
+			id := h[1:];
+			tn := 0;
+			for(il := stids; il != nil; il = tl il)
+				if((hd il).t0 == id) {
+					tn = (hd il).t1;
+					break;
+				}
+			if(tn == 0)
+				continue;
+			gl = (a, tn) :: gl;
+			for(l = sttargets; l != nil; l = tl l)
+				if((hd l).node == tn) {
+					if(!tmember(hd l, tl0))
+						tl0 = hd l :: tl0;
+					break;
+				}
+		}
+		cur := array[d.n] of {* => 0};
+		stcurrent(tl0, cur);
+		for(; gl != nil; gl = tl gl)
+			if(cur[(hd gl).t1])
+				r[(hd gl).t0] |= Style->Stcurrent;
+	}
+	(sttargets, stlinks, stids, stseen) = (nil, nil, nil, nil);
+	return r;
+}
+
+intmember(x: int, l: list of int): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == x)
+			return 1;
+	return 0;
+}
+
+tmember(x: ref Sttarget, l: list of ref Sttarget): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == x)
+			return 1;
+	return 0;
+}
+
+# b's parent's border box is at (ox, oy) in scroller's, as scrolled;
+# group: the scroll-target-group element b is in
+stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref Dom->Doc, r: array of int)
+{
+	x := ox + b.x;
+	y := oy + b.y;
+	n := b.node;
+	if(n > 0 && n < d.n && b.st != nil) {
+		if(b.st.stgroup)
+			group = n;
+		nd := d.nodes[n];
+		if(group != 0 && nd.tag == Dom->Ta && nd.ns == Dom->HTML) {
+			h := d.attr(n, "href");
+			if(len h > 1 && h[0] == '#')
+				stlinks = (n, group) :: stlinks;
+		}
+		if(!(stseen[n] & 4)) {
+			stseen[n] |= 4;
+			if((id := d.attr(n, "id")) != nil)
+				stids = (id, n) :: stids;
+		}
+		if(!(stseen[n] & 1) && b.kind != Kinline && scroller != nil) {
+			stseen[n] |= 1;
+			(sx, sy) := scrollxy(scroller);
+			sttargets = ref Sttarget(n, x - scroller.bl + sx, y - scroller.bt + sy, b.w, b.h, scroller) :: sttargets;
+		}	# (an inline box: where its first fragment is, below)
+	}
+	if(isscroller(b) && b.kind != Kinline) {
+		if(n > 0 && n < len c.sbutton && c.sbutton[n] != nil) {
+			(sx, sy, cw, ch, sw, sh) := scrollof(b);
+			(rx, nil) := scrollrev(b);
+			if(sy > 0)
+				r[n] |= Style->Stbs;
+			if(sy < sh - ch)
+				r[n] |= Style->Stbe;
+			(lo, hi) := (sx > 0, sx < sw - cw);
+			if(rx)
+				(lo, hi) = (sx < 0, sx > -(sw - cw));
+			if(lo)
+				r[n] |= Style->Stis;
+			if(hi)
+				r[n] |= Style->Stie;
+		}
+		scroller = b;
+		(x, y) = (0, 0);
+	}
+	# an inline box: where its first fragment is
+	if(scroller != nil && b.lines != nil) {
+		(sx, sy) := scrollxy(scroller);
+		for(i := 0; i < len b.lines; i++) {
+			fr := b.lines[i].frags;
+			for(j := 0; j < len fr; j++)
+				for(k := fr[j].box; k != nil && k != b; k = k.parent)
+					if(k.kind == Kinline && k.node > 0 && k.node < len stseen && !(stseen[k.node] & 1)) {
+						stseen[k.node] |= 1;
+						f := fr[j];
+						sttargets = ref Sttarget(k.node, x - scroller.bl + sx + f.x, y - scroller.bt + sy + f.y, f.w, f.h, scroller) :: sttargets;
+					}
+		}
+	}
+	for(i := 0; i < len b.kids; i++)
+		stwalk(b.kids[i], scroller, x, y, group, c, d, r);
+}
+
+scrollxy(b: ref Box): (int, int)
+{
+	if((s := scrolledof(b)) != nil)
+		return (s.x, s.y);
+	return (0, 0);
+}
+
+# Of each scroller's targets in l, the current one (Overflow 5 ÂÂ§3.1.8's
+# example): along the block axis, then among those tied the inline,
+# each target where scrolling it into view would scroll to (its start,
+# block; nearest, inline), those near either end spread over the first
+# and last eighth of the scrollport; the last at or before where it is
+# scrolled to, else the first; of several, the first in tree order
+stcurrent(l: list of ref Sttarget, r: array of int)
+{
+	while(l != nil) {
+		sc := (hd l).scroller;
+		mine, rest: list of ref Sttarget;
+		for(; l != nil; l = tl l)
+			if((hd l).scroller == sc)
+				mine = hd l :: mine;
+			else
+				rest = hd l :: rest;
+		l = rest;
+		(sx, sy, cw, ch, sw, sh) := scrollof(sc);
+		a := array[len mine] of ref Sttarget;
+		i := 0;
+		for(; mine != nil; mine = tl mine)
+			a[i++] = hd mine;
+		# tree order
+		for(i = 1; i < len a; i++)
+			for(j := i; j > 0 && a[j].node < a[j-1].node; j--)
+				(a[j], a[j-1]) = (a[j-1], a[j]);
+		pos := array[len a] of int;
+		for(i = 0; i < len a; i++)
+			pos[i] = a[i].y;
+		a = stpick(a, pos, sy, ch, sh - ch);
+		pos = array[len a] of int;
+		for(i = 0; i < len a; i++) {
+			t := a[i];
+			p := sx;	# nearest: where it is, if it is in view
+			if(t.x < sx || t.w > cw)
+				p = t.x;
+			else if(t.x + t.w > sx + cw)
+				p = t.x + t.w - cw;
+			pos[i] = p;
+		}
+		a = stpick(a, pos, sx, cw, sw - cw);
+		if(len a > 0 && a[0].node < len r)
+			r[a[0].node] |= Style->Stcurrent;
+	}
+}
+
+stpick(a: array of ref Sttarget, pos: array of int, at, size, range: int): array of ref Sttarget
+{
+	if(len a == 0)
+		return a;
+	for(i := 0; i < len a; i++) {
+		if(pos[i] > range)
+			pos[i] = range;
+		if(pos[i] < 0)
+			pos[i] = 0;
+	}
+	if(range > 0) {
+		dr := size / 8;
+		if(dr > range / 2)
+			dr = range / 2;
+		(lo, hi) := (pos[0], pos[0]);
+		for(i = 1; i < len a; i++) {
+			if(pos[i] < lo) lo = pos[i];
+			if(pos[i] > hi) hi = pos[i];
+		}
+		for(i = 0; i < len a; i++) {
+			if(pos[i] < dr && lo < dr)
+				pos[i] = (pos[i] - lo) * dr / (dr - lo);
+			else if(pos[i] > range - dr && hi > range - dr)
+				pos[i] = range - dr + (pos[i] - (range - dr)) * dr / (hi - (range - dr));
+		}
+	}
+	sel := -1;
+	for(i = 0; i < len a; i++)
+		if(pos[i] <= at && (sel < 0 || pos[i] > sel))
+			sel = pos[i];
+	# or one ahead within half a scrollport whose predecessor is more
+	# than half a scrollport behind: in view, where the one before is not
+	for(i = 0; i < len a; i++)
+		if(pos[i] > at && pos[i] < at + size/2) {
+			prev := -1;
+			for(j := 0; j < len a; j++)
+				if(pos[j] < pos[i] && pos[j] > prev)
+					prev = pos[j];
+			if(prev < at - size/2 && (sel < 0 || sel < at || pos[i] < sel))
+				sel = pos[i];
+		}
+	if(sel < 0) {
+		sel = pos[0];
+		for(i = 1; i < len a; i++)
+			if(pos[i] < sel)
+				sel = pos[i];
+	}
+	n := 0;
+	for(i = 0; i < len a; i++)
+		if(pos[i] == sel)
+			n++;
+	b := array[n] of ref Sttarget;
+	n = 0;
+	for(i = 0; i < len a; i++)
+		if(pos[i] == sel)
+			b[n++] = a[i];
+	return b;
 }

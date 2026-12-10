@@ -136,6 +136,12 @@ input, button { display: inline-block; }
 input, textarea, select, button { margin: 0; color: FieldText; background-color: Field; border: 1px solid #767676; padding: 2px 3px; }
 input:is([type=reset i], [type=button i], [type=submit i]), button { border: 1px solid #767676; background-color: #efefef; color: ButtonText; padding: 2px 7px; box-sizing: border-box; }
 select { background-color: #ffffff; }
+/* a scroll container's buttons (Overflow 5 §3.2) are styled as buttons are */
+*::scroll-button(*) { letter-spacing: initial; word-spacing: initial;
+	line-height: initial; text-transform: initial; text-indent: initial;
+	text-shadow: initial; appearance: auto; font: 13.333px sans-serif;
+	display: inline-block; text-align: center; margin: 0; border: 1px solid #767676;
+	background-color: #efefef; color: ButtonText; padding: 2px 7px; box-sizing: border-box; }
 textarea { font-family: monospace; }
 select { box-sizing: border-box; }
 input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: 0; box-sizing: border-box; background-color: transparent; }

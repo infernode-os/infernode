@@ -309,7 +309,7 @@ document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -340,6 +340,7 @@ document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 	plock();
 	{
 		style->setcontainers(p.cqs);
+		style->setstate(p.state);
 		p.computed = style->compute(d, p.styles, p.env);
 		phase("styles computed");
 		rebuild(p);
@@ -403,7 +404,27 @@ incq := 0;
 cqpass(p: ref Pg)
 {
 	for(pass := 0; pass < 2; pass++) {
-		if(!style->containersasked())
+		cq := style->containersasked();
+		if((style->stateasked() || p.state != nil) && (ns := layout->scrollstate(p.root, p.computed)) != nil &&
+		   !samestate(ns, p.state)) {
+			# :target-current, a scroll button's :enabled (Overflow 5 §3):
+			# where the targets are and how far it is scrolled
+			p.state = ns;
+			style->setstate(ns);
+			p.computed = style->compute(p.doc, p.styles, p.env);
+			incq = 1;
+			{
+				rebuild(p);
+			} exception e {
+			"*" =>
+				incq = 0;
+				raise e;
+			}
+			incq = 0;
+			phase("rebuild: scroll state");
+			continue;
+		}
+		if(!cq)
 			return;
 		sizes := array[p.doc.n] of {* => (-1, -1)};
 		if(!cqsizes(p.root, sizes))
@@ -418,6 +439,7 @@ cqpass(p: ref Pg)
 		}
 		p.cqs = sizes;
 		style->setcontainers(p.cqs);
+		style->setstate(p.state);
 		p.computed = style->compute(p.doc, p.styles, p.env);
 		incq = 1;
 		{
@@ -430,6 +452,16 @@ cqpass(p: ref Pg)
 		incq = 0;
 		phase("rebuild: containers");
 	}
+}
+
+samestate(a, b: array of int): int
+{
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
 }
 
 # each query container's content box, by node; whether there is one
@@ -1172,6 +1204,31 @@ Pg.update(p: self ref Pg)
 	loadframes(p);
 }
 
+# a scroller was scrolled (a script's scrollTop): if that changes which
+# scroll target is current or which of its buttons are enabled, the
+# page is styled and laid out again
+Pg.scrolled(p: self ref Pg)
+{
+	if(p.state == nil || p.root == nil)
+		return;
+	plock();
+	{
+		ns := layout->scrollstate(p.root, p.computed);
+		if(ns != nil && !samestate(ns, p.state)) {
+			p.state = ns;
+			style->setcontainers(p.cqs);
+			style->setstate(ns);
+			p.computed = style->compute(p.doc, p.styles, p.env);
+			rebuild(p);
+		}
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+}
+
 Pg.restyle(p: self ref Pg)
 {
 	plock();
@@ -1201,6 +1258,7 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 			if(resheet(p))
 				p.computed = nil;	# (the next styling is of the whole, with these sheets)
 			style->setcontainers(p.cqs);
+			style->setstate(p.state);
 			st = style->element(p.doc, p.styles, p.env, n);
 		}
 	} exception e {
@@ -1308,6 +1366,7 @@ pseudoname(k: int): string
 styleagain(p: ref Pg)
 {
 	style->setcontainers(p.cqs);
+	style->setstate(p.state);
 	if(resheet(p) || p.computed == nil)
 		p.computed = style->compute(p.doc, p.styles, p.env);
 	else {
@@ -1315,6 +1374,7 @@ styleagain(p: ref Pg)
 		if(stylecheck) {
 			# a test's: the whole computed again, element by element
 			style->setcontainers(p.cqs);
+			style->setstate(p.state);
 			c := style->compute(p.doc, p.styles, p.env);
 			bad := 0;
 			first := 0;

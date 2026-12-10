@@ -130,6 +130,18 @@ A canvas's 2D context records what it fills (rectangles and paths, in
 colours and gradients, under a transform) as an SVG document, which
 layout draws as the canvas's image.
 
+Some styles depend on a layout. A container query asks a container's
+size, `:target-current` asks which scroll target is current in its
+scroller, and a `::scroll-button()`'s `:enabled` or `:disabled` asks
+whether its scroller can be scrolled that way. The page is styled with
+what the last layout gave (container sizes in `Style->setcontainers`,
+the scroll states in `Style->setstate`, from `Layout->scrollstate`),
+and styled and laid out again when one of these was asked and it
+changed. A script's `scrollTop` checks the scroll states again
+(`Pg.scrolled`). Pseudo-classes written after a scroll button or
+marker (`::scroll-button(up):enabled`) are kept with the pseudo-element,
+in its name after a bar, not given to its element.
+
 ### Boxes
 
 ```limbo

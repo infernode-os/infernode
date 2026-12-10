@@ -1346,6 +1346,77 @@ legacycolor(v: array of ref Tok): int
 	return 0;
 }
 
+# ---- state only a layout knows (Overflow 5 §3) ----
+# Which scroll target is current, so its scroll marker and the links to
+# it match :target-current, and which ways a scroller's buttons can
+# scroll it (:enabled, :disabled), are where its targets are and how far
+# it is scrolled: styles computed with the last layout's (none at
+# first), the page is styled and laid out again while one was asked
+# and changed, as for container queries.
+
+pstate: array of int;	# by node, the last layout's
+pstateasked := 0;
+psnode := 0;	# being computed: the element whose pseudo-elements these are
+
+setstate(a: array of int)
+{
+	pstate = a;
+}
+
+stateasked(): int
+{
+	a := pstateasked;
+	pstateasked = 0;
+	return a;
+}
+
+stateof(n: int): int
+{
+	pstateasked = 1;
+	if(n <= 0 || n >= len pstate)
+		return 0;
+	return pstate[n];
+}
+
+# t names one of the pseudo-elements name or every and states each of
+# which it is in: scroll-marker|target-current, scroll-button(up)|enabled
+pestatesmatch(t, name, every: string): int
+{
+	for(i := 0; i < len t; i++)
+		if(t[i] == '|')
+			break;
+	if(i >= len t || t[0:i] != name && t[0:i] != every)
+		return 0;
+	st := stateof(psnode);
+	bit := 0;
+	if(prefix(name, "scroll-button("))
+		case name {
+		"scroll-button(block-start)" =>	bit = Stbs;
+		"scroll-button(inline-start)" =>	bit = Stis;
+		"scroll-button(inline-end)" =>	bit = Stie;
+		"scroll-button(block-end)" =>	bit = Stbe;
+		}
+	while(i < len t) {
+		for(j := i+1; j < len t && t[j] != '|'; j++)
+			;
+		case t[i+1:j] {
+		"target-current" =>
+			if(name != "scroll-marker" || !(st & Stcurrent))
+				return 0;
+		"enabled" =>
+			if(bit == 0 || !(st & bit))
+				return 0;
+		"disabled" =>
+			if(bit == 0 || st & bit)
+				return 0;
+		* =>
+			return 0;	# hovered, focused, ...: none is
+		}
+		i = j;
+	}
+	return 1;
+}
+
 # ---- container queries (Conditional 5 §5) ----
 
 curcq: list of (string, array of ref Tok);	# while indexing: the @container blocks a rule is in
@@ -2499,6 +2570,8 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		return n == m.env.target;
 	"target-within" =>
 		return contains(d, n, m.env.target);
+	"target-current" =>
+		return stateof(n) & Stcurrent;
 	"checked" =>
 		case nd.tag {
 		Dom->Tinput =>
@@ -3717,7 +3790,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4892,6 +4965,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	   (b := bodyel(d)) != 0 && c.st[b] != nil)
 		st.color = c.st[b].color;	# quirks mode: a table's colour is the body's, not its parent's (Quirks §3.10)
 	if(pse != nil) {
+		psnode = n;
 		c.before[n] = pseudostyle(pse, "before", st, ctx);
 		c.after[n] = pseudostyle(pse, "after", st, ctx);
 		c.marker[n] = pseudostyle(pse, "marker", st, ctx);
@@ -4970,6 +5044,8 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 	if(parent == nil || sibfns)
 		return nil;
 	k := string parent.sid;
+	if(n > 0 && n < len pstate && pstate[n] != 0)
+		k += "!" + string pstate[n];	# its scroll states, which its pseudo-elements' rules may ask
 	for(; matched != nil; matched = tl matched)
 		k += " " + string (hd matched).order + "." + string (hd matched).sel.spec + (hd matched).sel.pseudo;
 	nd := d.nodes[n];
@@ -5053,6 +5129,8 @@ scrollbuttons(pse: list of (string, ref Md), st, bp: ref St, ctx: ref Ctx): arra
 		if((bs := pseudostylein(pse, "scroll-button(" + dirs[i] + ")", st, bp, ctx)) != nil) {
 			if(r == nil)
 				r = array[len dirs] of ref St;
+			if(bs.appearance)
+				bs.appearance = 2;	# drawn as a button is (layout's nativelook)
 			r[i] = bs;
 		}
 	return r;
@@ -5095,13 +5173,13 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 	if(prefix(name, "scroll-button("))
 		every = "scroll-button(*)";
 	for(; pse != nil; pse = tl pse)
-		if((hd pse).t0 == name || (hd pse).t0 == every) {
+		if((hd pse).t0 == name || (hd pse).t0 == every || pestatesmatch((hd pse).t0, name, every)) {
 			mds = (hd pse).t1 :: mds;
 			n++;
 			if((hd pse).t1.decl.name == "content")
 				content = 1;
 		}
-	if(n == 0 || !content && name == "scroll-marker")
+	if(n == 0 || !content && (name == "scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	st := cascade(sortmd(mds, n), parent, ctx);
 	if(name != "marker" && name != "first-letter" && name != "first-line" && name != "placeholder" && name != "scroll-marker-group" && name != "details-content" && st.content == nil)
@@ -10702,6 +10780,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"after" => st.smgroup = 2;
 		* => return 0;
 		}
+	"scroll-target-group" =>
+		case id {
+		"none" => st.stgroup = 0;
+		"auto" => st.stgroup = 1;
+		* => return 0;
+		}
 	"-x-ignored" =>
 		;
 	* =>
@@ -11632,6 +11716,7 @@ copyprop(d, s: ref St, nm: string)
 	"pointer-events" => d.pointer = s.pointer;
 	"appearance" => d.appearance = s.appearance;
 	"scroll-marker-group" => d.smgroup = s.smgroup;
+	"scroll-target-group" => d.stgroup = s.stgroup;
 	"accent-color" => d.accent = s.accent;
 	"caret-color" => d.caret = s.caret;
 	"-webkit-text-fill-color" => d.textfill = s.textfill;

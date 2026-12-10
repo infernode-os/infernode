@@ -2587,7 +2587,10 @@ pseudo(pg: ref Pg, n: int, b: ref Box): int
 		return 0;
 	return c.before != nil && b.st == c.before[n] ||
 		c.after != nil && b.st == c.after[n] ||
-		c.marker != nil && b.st == c.marker[n];
+		c.marker != nil && b.st == c.marker[n] ||
+		c.scrollmarker != nil && b.st == c.scrollmarker[n] ||
+		c.smgroup != nil && b.st == c.smgroup[n] ||
+		c.sbutton != nil && (sb := c.sbutton[n]) != nil && (b.st == sb[0] || b.st == sb[1] || b.st == sb[2] || b.st == sb[3]);
 }
 
 # An inline box's area, in page coordinates: a box has no extent of its
@@ -4283,6 +4286,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		if(ax != 0 || ay != 0)
 			sl = (n, ax, ay) :: sl;
 		r.pg.scrolls = sl;
+		r.pg.scrolled();
 		hchanged(id);
 	}
 	(sx, sy, cw, ch, sw, sh) := layout->scrollof(b);

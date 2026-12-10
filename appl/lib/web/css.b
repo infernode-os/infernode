@@ -1173,6 +1173,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			return nil;	# nothing may follow a pseudo-element
 		cp: array of ref Simple;
 		pseudoargs = nil;
+		pestates = nil;
 		(cp, i, pseudo) = compound(v, i, parent);
 		if(cp == nil && pseudo == nil)
 			return nil;
@@ -1198,8 +1199,9 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 				}
 			if(dir == "")
 				return nil;
-			pseudo = "scroll-button(" + dir + ")";
-		}
+			pseudo = "scroll-button(" + dir + ")" + pestates;
+		} else if(pseudo == "scroll-marker")
+			pseudo += pestates;
 		if(pseudo == "slotted") {
 			# A::slotted(B) (CSS Scoping §3.2.2): B a light node, A the
 			# slot it is assigned to, joined by an 'S' combinator
@@ -1288,6 +1290,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 }
 
 pseudoargs: array of ref Tok;	# a functional pseudo-element's (::slotted(...)), from compound
+pestates: string;	# from compound: the pseudo-classes after a scroll button or marker, each after a bar
 
 # A compound selector at v[i]: (simples, next index, pseudo-element).
 compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref Simple, int, string)
@@ -1366,6 +1369,14 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				}
 				if(!knownpseudo(nm))
 					return (nil, i, nil);	# an unknown pseudo-class invalidates the rule
+				if(pseudo == "scroll-button" || pseudo == "scroll-marker") {
+					# a state of the pseudo-element, not of its
+					# element (::scroll-button(up):enabled,
+					# ::scroll-marker:target-current): kept with its
+					# name, after a bar
+					pestates += "|" + nm;
+					continue;
+				}
 				s = ref Simple(Spseudo, nm, 0, nil, 0, 0, 0, nil);
 			Kfunction =>
 				s = pseudofn(pt, parent);
@@ -1434,7 +1445,7 @@ pseudoclasses := array[] of {
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
 	"popover-open", "read-only", "read-write", "required", "root", "scope",
-	"target", "target-within", "user-invalid", "user-valid", "valid", "visited",
+	"target", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited",
 };
 
 knownpseudo(nm: string): int
@@ -1716,8 +1727,12 @@ specificity(s: ref Sel): int
 				}
 			}
 		}
-	if(s.pseudo != nil)
+	if(s.pseudo != nil) {
 		c++;
+		for(i := 0; i < len s.pseudo; i++)
+			if(s.pseudo[i] == '|')
+				b++;	# its states (::scroll-button(*):enabled)
+	}
 	if(a > Cmax) a = Cmax;
 	if(b > Cmax) b = Cmax;
 	if(c > Cmax) c = Cmax;

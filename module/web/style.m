@@ -345,6 +345,7 @@ Style: module
 		torient:	int;	# text-orientation (inherited): 0 mixed, 1 upright, 2 sideways
 		xposed:	int;	# a copy laid out across: an orthogonal box's style as its content's horizontal layout sees it
 		colfill:	int;	# column-fill: 0 balance, 1 auto (not inherited)
+		stgroup:	int;	# scroll-target-group: 1 auto, its links to fragments scroll markers (not inherited)
 
 		new:	fn(): ref St;		# initial values
 	};
@@ -429,5 +430,10 @@ Style: module
 	# @container conditions are of these (the viewport's until known)
 	setcontainers:	fn(sizes: array of (int, int));
 	containersasked:	fn(): int;	# whether a condition was evaluated since the last call
+	# state only a layout knows, by node (Layout->scrollstate): a scroll
+	# target that is current, the ways a scroller can be scrolled
+	Stcurrent, Stbs, Stis, Stie, Stbe:	con 1 << iota;
+	setstate:	fn(a: array of int);
+	stateasked:	fn(): int;	# whether a style asked for one since the last call
 	tracklen:	fn(t: ref Css->Tok): (int, Len);	# a calc(), min(), max() or clamp() kept in a track list, as a Len against the grid's width
 };

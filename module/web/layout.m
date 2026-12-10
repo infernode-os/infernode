@@ -163,6 +163,9 @@ Layout: module
 	setscrolls:	fn(l: list of (int, int, int));
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
 	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
+	# state only a layout knows, by node, for Style->setstate: current
+	# scroll targets, the ways a scroller with buttons can be scrolled
+	scrollstate:	fn(root: ref Box, c: ref Style->Computed): array of int;
 	# a grid's grid-template-columns (cols) or -rows as getComputedStyle
 	# gives it, in CSS px at dpr device px each; nil for no grid laid out
 	gridlisting:	fn(b: ref Box, cols: int, dpr: real): string;

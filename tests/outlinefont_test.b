@@ -137,7 +137,7 @@ testOpenInvalidFormat(t: ref T)
 testOpenTooSmall(t: ref T)
 {
 	data := array[2] of { * => byte 0 };
-	(face, err) := outlinefont->open(data, "cff");
+	(face, err) := outlinefont->open(data, "ttf");
 	t.assert(face == nil, "tiny data rejected");
 	t.assert(err != nil, "error message for too small");
 	t.log("error: " + err);
@@ -148,7 +148,7 @@ testOpenBadVersion(t: ref T)
 	data := array[10] of { * => byte 0 };
 	data[0] = byte 2;	# major version 2 (unsupported)
 	data[2] = byte 4;	# hdrsize
-	(face, err) := outlinefont->open(data, "cff");
+	(face, err) := outlinefont->open(data, "ttf");
 	t.assert(face == nil, "CFF version 2 rejected");
 	t.log("error: " + err);
 }
@@ -327,6 +327,63 @@ testBadEndpoints(t: ref T)
 	"*" =>
 		t.fatal("drawing l: " + e);
 	}
+}
+
+# A GPOS feature list naming lookups past the lookup list (a fuzzed web
+# font's kern and mark features): Face.kern and Face.markanchor indexed
+# the list with them, "array bounds error" in the line breaker.  Such an
+# index names no lookup.
+testBadLookupIndex(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/texgyre/texgyretermes-regular.otf");
+	if(data == nil)
+		t.skip("no /fonts/texgyre/texgyretermes-regular.otf");
+	(gpos, nil) := table(data, "GPOS");
+	if(gpos < 0)
+		t.skip("the font has no GPOS");
+	(kern, nil) := table(data, "kern");
+	if(kern >= 0)
+		t.skip("the font has a kern table");
+	bad := array[len data] of byte;
+	bad[0:] = data;
+	flist := gpos + u16(data, gpos + 6);
+	nl := u16(data, gpos + u16(data, gpos + 8));
+	nf := u16(data, flist);
+	changed := 0;
+	for(i := 0; i < nf; i++) {
+		e := flist + 2 + i*6;
+		tag := string data[e:e+4];
+		if(tag != "kern" && tag != "mark")
+			continue;
+		fo := flist + u16(data, e + 4);
+		cnt := u16(data, fo + 2);
+		for(j := 0; j < cnt; j++) {
+			v := nl + 7*j + 1;
+			bad[fo + 4 + 2*j] = byte (v >> 8);
+			bad[fo + 4 + 2*j + 1] = byte v;
+			changed++;
+		}
+	}
+	if(changed == 0)
+		t.skip("the font has no kern or mark feature");
+	(f, err) := outlinefont->open(bad, "ttf");
+	if(f == nil)
+		t.fatal("open the altered font: " + err);
+	a := f.chartogid('A');
+	v := f.chartogid('V');
+	{
+		t.asserteq(f.kern(a, v), 0, "kern of A V by lookups that are none");
+		f.markanchor(a, v);
+	} exception e {
+	"*" =>
+		t.fatal("kerning it: " + e);
+	}
+	# the font as it was still kerns A V
+	(g, nil) := outlinefont->open(data, "ttf");
+	if(g != nil)
+		t.assertne(g.kern(a, v), 0, "the unchanged font kerns A V");
 }
 
 # A long loca whose offsets have the top bit set, or are large enough to
@@ -574,6 +631,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("MultiContourGlyphs", testMultiContourGlyphs);
 	run("BadEndpoints", testBadEndpoints);
 	run("BadLoca", testBadLoca);
+	run("BadLookupIndex", testBadLookupIndex);
 	run("Substitute", testSubstitute);
 
 	if(testing->summary(passed, failed, skipped) > 0)

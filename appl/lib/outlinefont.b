@@ -1387,7 +1387,8 @@ coverage(data: array of byte, off, gid: int): int
 	return -1;
 }
 
-# the lookups a feature names, in index order, without repeats
+# the lookups a feature names, in index order, without repeats; an
+# index the font gives past its lookup list names none
 featurelookups(g: ref Gsub, feat: string): list of int
 {
 	r: list of int;
@@ -1396,6 +1397,8 @@ featurelookups(g: ref Gsub, feat: string): list of int
 		if(tag != feat)
 			continue;
 		for(i := 0; i < len li; i++) {
+			if(li[i] < 0 || li[i] >= len g.lookups)
+				continue;
 			for(m := r; m != nil; m = tl m)
 				if(hd m == li[i])
 					break;

@@ -40,7 +40,7 @@ TIMEOUT_STATUS = "timeout"
 
 def rcquote(s):
     """Quote s for the Inferno shell (rc rules: '' inside quotes)."""
-    if s != "" and re.fullmatch(r"[A-Za-z0-9_./=:+-]+", s):
+    if s != "" and re.fullmatch(r"[A-Za-z0-9_./:+-]+", s):
         return s
     return "'" + s.replace("'", "''") + "'"
 

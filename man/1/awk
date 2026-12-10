@@ -122,9 +122,13 @@ Statements include:
 .br
 .BI next
 .br
+.BI nextfile
+.br
 .BI exit " [expr]"
 .br
 .BI delete " array[expr]"
+.br
+.BI delete " array"
 .PP
 Statements are terminated by semicolons, newlines, or right braces.
 .PP
@@ -133,8 +137,27 @@ Patterns are arbitrary Boolean combinations
 .BR "! || &&" )
 of regular expressions and relational expressions.
 Regular expressions are delimited by slashes
-and are as defined in
-.IR regex (2).
+and are POSIX extended regular expressions, as
+onetrue-awk takes them:
+.BR . ,
+.BR [...] ,
+.BR [^...] ,
+.BR ^ ,
+.BR $ ,
+.BR * ,
+.BR + ,
+.BR ? ,
+.BR | ,
+grouping with
+.BR () ,
+repetition
+.BI { n , m }\fR,
+and the classes
+.B [:alpha:]
+and the rest within brackets (ASCII alone).
+.B .
+matches any character, newline included.
+A match is the leftmost and, of those, the longest.
 The special patterns
 .B BEGIN
 and
@@ -149,11 +172,6 @@ A pattern may consist of two patterns
 separated by a comma; in this case, the action is
 performed for all lines from an occurrence of the
 first pattern to an occurrence of the second.
-.PP
-Regular expressions may contain the character classes
-.BR [...] ,
-complemented by
-.BR [^...] .
 .PP
 A relational expression is one of the following:
 .IP
@@ -186,7 +204,8 @@ Other built-in functions:
 the length of its argument taken as a string,
 or of
 .B $0
-if no argument.
+if no argument;
+of an array, its number of elements.
 .TP
 .BI rand()
 random number on [0,1)
@@ -276,15 +295,34 @@ Returns the number of substitutions.
 .TP
 .BI sprintf( fmt ", " expr ", " ... )
 the string resulting from formatting the expressions
-according to the
-.IR sys-print (2)
-format string
-.IR fmt .
+according to the format string
+.IR fmt ,
+as C's
+.I printf
+formats them:
+.BR %d ,
+.BR %i ,
+.BR %o ,
+.BR %x ,
+.BR %X ,
+.BR %u ,
+.BR %c ,
+.BR %s ,
+.BR %e ,
+.BR %f ,
+.BR %g ,
+.B %%
+with flags, width and precision
+.RB ( *
+too).
 .TP
 .BI system( cmd )
-executes
+runs
 .I cmd
-and returns its exit status.
+with
+.IR sh (1)
+and returns 0 if it succeeds,
+otherwise the number its status ends with, or 1.
 Not available in
 .B -safe
 mode.
@@ -310,7 +348,20 @@ sets variable
 instead.
 .B "getline < file"
 reads from
-.IR file .
+.IR file ,
+and
+.B "cmd | getline"
+from the output of
+.I cmd
+run by
+.IR sh (1).
+Each returns 1 for a record, 0 at the end and \-1 if the input cannot be opened.
+.B close(
+.I name
+.B )
+closes a file or command, returning a command's status;
+.B fflush
+flushes output.
 .PP
 The
 .B print
@@ -319,14 +370,25 @@ file if
 .BI > file
 or
 .BI >> file
-is present, or on a pipe if
+is present, or on a pipe to
+.I cmd
+run by
+.IR sh (1)
+if
 .BI | cmd
 is present).
+The names
+.BR /dev/stdout ,
+.B -
+and
+.B /dev/stderr
+are the standard output and error.
 .PP
 The
 .B printf
-statement formats its expression list according to the format (see
-.IR sys-print (2)).
+statement formats its expression list as
+.B sprintf
+does.
 .PP
 User-defined functions may be declared with the syntax:
 .IP
@@ -335,6 +397,48 @@ User-defined functions may be declared with the syntax:
 .PP
 Function arguments are passed by value if scalar and by
 reference if array name.
+.PP
+A value is a number, a string, or both.
+A string that comes from input (a field,
+.BR $0 ,
+a variable set by
+.BR getline ,
+an element made by
+.BR split ,
+.BR ARGV ,
+.B ENVIRON
+or a
+.I var=value
+assignment) is also a number if it looks like one, and is then compared as one.
+Numbers print as integers when they are integral and otherwise by
+.B CONVFMT
+(by
+.B OFMT
+in
+.BR print ).
+.PP
+The variables
+.BR NR ,
+.BR FNR ,
+.BR NF ,
+.BR FS ,
+.BR OFS ,
+.BR ORS ,
+.B RS
+(a single character, empty for paragraphs, or a regular expression),
+.BR FILENAME ,
+.BR SUBSEP ,
+.BR RSTART ,
+.BR RLENGTH ,
+.BR CONVFMT ,
+.BR OFMT ,
+.B ARGC
+and
+.B ARGV
+are as in POSIX.
+An argument
+.I var=value
+is an assignment made when it is reached among the input files.
 .PP
 The options are:
 .TP
@@ -357,14 +461,16 @@ instead of the command line.
 .TP
 .B -safe
 Disable
-.B system
-and I/O redirection to prevent access to the
+.BR system ,
+pipes, output to files and
+.B ENVIRON
+to prevent access to the
 underlying operating system.
 .PP
 The special variable
 .B ENVIRON
 is an array of environment variables; the subscripts are names.
-It is not available in
+It is empty in
 .B -safe
 mode.
 .SH EXAMPLES
@@ -390,7 +496,7 @@ Print lines longer than 72 characters:
 .IR cut (1),
 .IR sed (1),
 .IR grep (1),
-.IR regex (2)
+.IR sh (1)
 .SH BUGS
 Input is limited to the available memory.
 There are no explicit conversions between numbers and strings.
@@ -398,3 +504,11 @@ To force an expression to be treated as a number add 0 to it;
 to force it to be treated as a string concatenate
 .B ""
 to it.
+.PP
+It is held to onetrue-awk by
+.BR tests/host/awk_conformance_test.sh .
+A command's status in Inferno is text, not a number:
+.B system
+and
+.B close
+give the number that text ends with, or 1.

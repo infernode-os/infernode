@@ -43,15 +43,34 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 { code 8 }
 line echo afterdel
 snap backspace
 
-# a click on old output (a tap on a phone) puts the caret there; what is
-# typed next goes on the command line and runs (it went into the output,
-# where it was never sent)
+# a line of old output edited in place and run again by the menu's send,
+# as in rio and Inferno's wm/sh: a click at the end of the first line
+# ("; echo hello") puts the caret there, x is typed there (it went to
+# the command line instead, and the old line could not be changed), a
+# double-click at its end selects the line, and button 2's menu, moved
+# down to its fifth entry, sends it
+x1=${expr ${index 4 $w} 30 -}
+# the menu is posted with its first entry under the pointer; its
+# entries are about 19 pixels apart, so 75 down is the middle of send
+menustep=75
 y0=${expr ${index 3 $w} 12 +}
-ptr $x $y0 1
-ptr $x $y0 0
+ptr $x1 $y0 1
+ptr $x1 $y0 0
 sleep 1
-line echo afterclick
-snap clickout
+key x
+sleep 1
+ptr $x1 $y0 1
+ptr $x1 $y0 0
+ptr $x1 $y0 1
+ptr $x1 $y0 0
+sleep 1
+ptr $x1 $y0 2
+sleep 1
+ptr $x1 ${expr $y0 $menustep +} 2
+sleep 1
+ptr $x1 ${expr $y0 $menustep +} 0
+sleep 1
+snap editsend
 
 # ^D ends what is typed without a newline, and on its own is end of file
 line cat

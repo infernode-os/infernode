@@ -2945,6 +2945,8 @@ exiforient(d: array of byte): int
 				e := i + 2 + l;
 				if(e > n)
 					e = n;
+				if(e < i + 10)
+					return 1;	# a segment shorter than its own header
 				return tifforient(d[i+10:e]);
 			}
 			i += 2 + l;
@@ -2956,9 +2958,9 @@ exiforient(d: array of byte): int
 		while(i + 8 <= n) {
 			l := (int d[i] << 24) | (int d[i+1] << 16) | (int d[i+2] << 8) | int d[i+3];
 			ty := string d[i+4:i+8];
-			if(ty == "IDAT" || l < 0)
-				break;	# after the image data, EXIF is ignored (exif-png)
-			if(ty == "eXIf" && i + 8 + l <= n)
+			if(ty == "IDAT" || l < 0 || l > n - i - 12)
+				break;	# after the image data, EXIF is ignored (exif-png); and a length past the file (i+8+l wrapped, and was a slice before the array)
+			if(ty == "eXIf")
 				return tifforient(d[i+8:i+8+l]);
 			i += 12 + l;
 		}
@@ -2973,7 +2975,7 @@ tifforient(t: array of byte): int
 		return 1;
 	le := t[0] == byte 'I';
 	ifd := tiffu32(t, 4, le);
-	if(ifd < 0 || ifd + 2 > len t)
+	if(ifd < 0 || ifd > len t - 2)	# (ifd + 2 wraps past an int)
 		return 1;
 	cnt := tiffu16(t, ifd, le);
 	for(k := 0; k < cnt; k++) {

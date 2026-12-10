@@ -371,6 +371,39 @@ testBorderGradient(t: ref T)
 	t.assert(ms < 8000, sys->sprint("ten paints of large boxes with a gradient border image took %d ms", ms));
 }
 
+# lengths in an image's EXIF that are not lengths: a PNG eXIf chunk of
+# nearly 2^31 bytes (i+8+l wrapped and passed the bound), a JPEG APP1
+# Exif segment shorter than its own header, an IFD at nearly 2^31; each
+# picture made, with no exception (the image Prog died of "array bounds
+# error", charon-fuzz 353338)
+testExifLengths(t: ref T)
+{
+	png := array[] of {
+		byte 16r89, byte 'P', byte 'N', byte 'G', byte 16r0D, byte 16r0A, byte 16r1A, byte 16r0A,
+		byte 16r7F, byte 16rFF, byte 16rFF, byte 16rF8, byte 'e', byte 'X', byte 'I', byte 'f',
+		byte 0, byte 0, byte 0, byte 0, byte 0, byte 0, byte 0, byte 0,
+	};
+	jpg := array[] of {
+		byte 16rFF, byte 16rD8, byte 16rFF, byte 16rE1, byte 0, byte 2, byte 'E', byte 'x',
+		byte 'i', byte 'f', byte 0, byte 0, byte 'M', byte 'M', byte 0, byte 42,
+		byte 0, byte 0, byte 0, byte 8, byte 16rFF, byte 16rD9,
+	};
+	ifd := array[] of {
+		byte 16rFF, byte 16rD8, byte 16rFF, byte 16rE1, byte 0, byte 16, byte 'E', byte 'x',
+		byte 'i', byte 'f', byte 0, byte 0, byte 'I', byte 'I', byte 42, byte 0,
+		byte 16rFF, byte 16rFF, byte 16rFF, byte 16r7F, byte 0, byte 0, byte 16rFF, byte 16rD9,
+	};
+	for(l := ("png", png, "image/png") :: ("jpg", jpg, "image/jpeg") :: ("ifd", ifd, "image/jpeg") :: nil; l != nil; l = tl l) {
+		(name, b, ct) := hd l;
+		{
+			page->picture("file:///" + name, b, ct, nil);
+		} exception e {
+		"*" =>
+			t.error(name + ": raised " + e);
+		}
+	}
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -470,6 +503,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LongWordBreak", testLongWordBreak);
 	run("BidiLongLine", testBidiLongLine);
 	run("BorderGradient", testBorderGradient);
+	run("ExifLengths", testExifLengths);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

@@ -1,6 +1,6 @@
 ---
 name: compose-first
-description: Before writing any new program, service, tool, driver, daemon, module or kernel/emulator code in InferNode, adding a feature, option or mode to an existing one, or adding a dependency — sketch the name space the job needs (which machines, which mounts and binds, what exists and what is missing), compose what exists, and write only the missing primitive, where everything else can use it. Use whenever asked to build, add, make, implement, extend or port something, before any code is written.
+description: Before writing any new program, service, tool, driver, daemon, module or kernel/emulator code in InferNode, adding a feature, option or mode to an existing one, or adding a dependency — sketch the composition the job needs at the levels it has (name space lines, a pipeline of commands, modules behind an interface; what exists and what is missing), compose what exists, and write only the missing primitive, at the lowest level that does the job. Use whenever asked to build, add, make, implement, extend or port something, before any code is written.
 ---
 
 # Compose first
@@ -15,28 +15,63 @@ else can use it.
 Do this before writing anything new, and before adding a feature, an
 option or a mode to something that exists.
 
-## 1. Sketch the name space first
+## 1. Sketch the composition first
 
-Before deciding what to build, write the name space the user will have
-when the job is done, as ns(1) prints one: `mount` and `bind` lines.
-For each line say which machine it comes from and whether it exists
-now. Then the two or three commands the user will type in it.
+There are three levels of composition here, and a job may use one,
+two or all of them. The name space is not one more level beside the
+others: it chooses the parts at each.
 
+| Level | What is composed | Written as | What chooses the parts |
+|---|---|---|---|
+| Name space | machines, devices, services | `mount` and `bind` lines | mount and bind |
+| Commands | processes on a stream | the pipeline | the shell |
+| Modules | functions in one process | a `.m` interface and the modules that implement it | the path given to `load`, so a bind |
+
+Before deciding what to build, write what the user will have when the
+job is done, at each level the job has, every part marked have or
+missing:
+
+    # name space (the machine each line comes from)
     mount -k key 'tcp!pi!5640' /mnt/video       # the Pi's camera     have
     mount -k key 'tcp!jetson!5641' /mnt/vision  # the Jetson's GPU    have
     bind -a /mnt/vision/1/layer /mnt/video/0/layer   # boxes over it  have
-    ; mpeg/vidplay9p /mnt/video/0
+    # commands
+    ; mpeg/vidplay9p /mnt/video/0                                   # have
+
+A job with no name space to speak of says so in a line and is
+sketched as its pipeline, or as an interface and its modules:
+
+    # name space: nothing new
+    ; grep 'class=dog' found | vision/rank | vision/detjson -p > out.json
+    #                          missing       missing
+
+    # name space: nothing new
+    # modules: RImagefile (module/imagefile.m); readqoi.b missing;
+    #          one row in imgload's table; view, Xenith, Charon unchanged
+
+Do not draw mounts a job does not need. A filter, an option, a codec
+or an agent's tool is not a service, and a sketch that makes it look
+like one has chosen the answer before the question was asked.
+
+The name space part carries the weight when the job touches another
+machine, a device, an outside service, state several programs share,
+control, or what an agent may reach. Then write it in full.
 
 Read the sketch back:
 
-- Every line exists: the job is a composition. Run it and show it.
-- A line needs something nobody serves: that is the missing piece,
-  and the only thing to consider writing (step 2).
-- One machine in the sketch: is that the requirement, or habit? See
-  "Other machines", below.
+- Everything exists: the job is a composition. Run it and show it.
+- Something is marked missing: that is the only thing to consider
+  writing (steps 2 and 3).
+- One machine in it: is that the requirement, or habit? See "Other
+  machines", below. This is asked of every job, the ones with
+  "nothing new" too.
 - Something you were about to make a flag (a host, a key, a place to
-  save, a way to page or select): if it can be a line of the sketch or
-  a stage of a pipeline, it is not a flag.
+  save, a way to page or select): if it can be a line of the name
+  space or a stage of the pipeline, it is not a flag.
+- Something you were about to make a mode or a table of variants
+  (which codecs, which protocols, which tools): if the variants are
+  modules behind one interface, the set is a directory, and a bind
+  chooses it.
 
 ### Other machines
 
@@ -67,6 +102,27 @@ These are proposals. Using a machine the user did not name is theirs
 to approve, and when everything the job needs is here, a second
 machine adds only a way to fail.
 
+### Modules compose too
+
+Limbo links at run time. A `.m` file is an interface, `load` takes a
+path, and any module at that path that implements the interface will
+do. So one interface can have many modules behind it, and since the
+path is a name in the name space, a bind chooses which. The tree is
+built this way already:
+
+- factotum's protocols, by name from `/dis/auth/proto`;
+- TLS's key-exchange groups, whatever is in `/dis/lib/crypt/group`
+  (a machine that must speak one group has one file bound there);
+- the image readers behind `RImagefile`, the document engines behind
+  `Docengine`, the character sets behind convcs(2), the compressors
+  behind filter(2), the shell's loadable builtins, an agent's tools.
+
+Before writing a program, a table of variants or a mode, look for the
+interface the job is one more implementation of: `ls module`,
+`docs/PIECES.md`. One more reader, protocol, engine or tool is a
+module and perhaps a row, and every program that loads the interface
+has it without being changed.
+
 ### Finding the pieces
 
 Find pieces by the job, not by a name you would have to guess:
@@ -78,7 +134,8 @@ names and are not the Unix commands: `docs/UNIX-HABITS.md`.
 1. Existing tools do it. Compose them. If it will be used again, keep
    it under a name, as a command like any other.
 2. It is a variation on a job some program already has. It is an
-   option of that program.
+   option of that program, or one more module behind an interface the
+   program already loads.
 3. It is a new function. Write it, as general as it can be, doing the
    common thing by default, and cooperating with the rest.
 
@@ -102,24 +159,51 @@ weighed: read the two or three nearest your job before deciding.
 
 ## 3. What a new piece looks like
 
+Take the lowest of these that does the job. Each one down the list
+is more to own, to start, to secure and to keep running.
+
+1. A function in a program that exists, or a module behind an
+   interface that exists.
+2. A module of its own: the part a second program would call, with
+   its own test.
+3. A command: one job; the files named, or standard input; the data
+   alone on standard output; text the next program reads.
+4. A file server (`ninep-server` skill), only for what a command
+   cannot hold: state between calls, control, several readers at
+   once, a late joiner, another machine. Its tree is sketched as
+   step 1 sketched the whole.
+5. A process that stays running when nobody has asked it for
+   anything. This is the one to doubt. See below.
+
+A daemon is a smell, a 9P server included. Ask of anything that would
+be started at boot, or left running: what state, control, clients or
+deadline does it hold that a command run when wanted, a file, or a
+server started by the mount that uses it (`mount {cmd} dir`) would
+not? If the answer is "it watches" or "it keeps things in step", look
+for the file that already says what it would watch, the one copy that
+could be mounted in place of two, or the machine that is always on.
+Name the answer in a sentence or do not write it.
+
+Whatever the level, the piece respects the name space:
+
+- it takes the files it is given, or standard input, and has no
+  host, key, device or mount point written into it;
+- what it may reach is what is bound, and it adds no check of its
+  own on a path its caller can name;
+- it loads its variants by a path, so the set can be bound.
+
 Write its manual page first. If the NAME line needs "and", or the
 EXAMPLES cannot show it beside programs it was not written for, the
 cut is wrong.
 
-- A command: one job; the files named, or standard input; the data
-  alone on standard output; text the next program reads.
-- The part a second program would want: a module, with its own test.
-- State, control, several readers, or another machine: a file server
-  (`ninep-server` skill), its tree sketched as step 1 sketched the
-  whole.
-- In Limbo. A host service, C in the VM, or the kernel only for a
-  stated reason (docs/DESIGN-PRINCIPLES.md, "Where the code runs"). A
-  third-party dependency is the user's decision.
+In Limbo. A host service, C in the VM, or the kernel only for a
+stated reason (docs/DESIGN-PRINCIPLES.md, "Where the code runs"). A
+third-party dependency is the user's decision.
 
 Crossing a process costs ten to thirty microseconds however it is done
 (docs/BENCHMARKS.md), so a pipe, a file and a server are chosen by
 shape, not speed. What runs for every frame or sample stays in one
-process, as calls or channels, behind the same files.
+process, as module calls or channels, behind the same files.
 
 ## 4. Answer in stages
 
@@ -134,4 +218,4 @@ whom, anything run on the host. What it does not cover.
 
 Decide what is cheap to undo and say what you assumed. Ask first only
 for what costs: new software, a dependency, the kernel, a bind in boot,
-an export, another machine put to use.
+something started at boot, an export, another machine put to use.

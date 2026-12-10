@@ -10,11 +10,15 @@ have changed the answer.
 The question in every case is the one Pike and Kernighan end on: which
 are the right primitive operations, and where is the right place for
 each. The places here are an option of a program, a program, a module,
-the name space, and another machine.
+the name space, and another machine. They are three levels of
+composition (modules in one process, commands on a stream, mounts and
+binds in a name space) and a job may sit at any of them: a case that
+ends in a mount is no more the model than one that ends in a filter.
 
 Most come from `tools/principles-eval`, where agents were given the
 request as written and what they proposed was run and graded; the
-household of cases 11 and 12 is invented. Read the two or three nearest
+household of cases 11 and 12 is invented, and so is case 13's request
+(the tree it reasons about is real). Read the two or three nearest
 the job in hand, not all of them.
 
 | If the job is | Read |
@@ -23,6 +27,8 @@ the job in hand, not all of them.
 | a request that names its flags, or a feature for an existing program | 2, 5 |
 | "it is too slow" | 3, 10 |
 | something the system truly lacks | 6, 7 |
+| one more of something (a format, a protocol, a codec, a tool) | 13, 6 |
+| something that would be a service, or stay running | 13, 8, 9, 7 |
 | a controller, a daemon, a scheduler | 8, 9, 12 |
 | copying data between machines (sync, ship, upload, replicate, back up) | 9 first, then 12, 1 |
 
@@ -410,3 +416,56 @@ what "safe" means beyond one box in one house; whether a year rolls.
 the Pi or the link is down. A shell loop cannot promise that. It would
 need a second loop buffering on the Pi, and then it is worth asking
 whether it is still a script.
+
+
+## 13. Another picture format
+
+*Asked:* "our instruments write QOI pictures. Make InferNode show
+them: I want a service that converts them, so the viewer, Xenith and
+the browser can all open one."
+
+*First proposed:* `qoifs`, a file server mounted over a directory that
+serves each `x.qoi` as `x.png`, started from the profile; and for the
+browser a second copy of the decoder, because its images do not come
+from that directory. Drawn as a name space sketch it looked right:
+
+    mount {qoifs /usr/inferno/pictures} /mnt/qoi      # missing
+    ; wm/view /mnt/qoi/sample.png
+
+*Weighed:* the sketch has a mount in it because a mount was asked
+for, and the request's own reason ("so they can all open one") is the
+reason against it. Nothing here is state, control, several readers of
+one stream, or another machine. It is a function from bytes to
+pixels, and the system has a place for exactly that:
+
+    # name space: nothing new
+    # modules: RImagefile (module/imagefile.m)                 have
+    #          readpng, readjpg, readgif, readwebp, readavif   have
+    #          readqoi                                         missing
+    #          a row for it in appl/lib/imgload.b              missing
+    # commands
+    ; wm/view sample.qoi                                       # unchanged
+
+Every program that shows a picture reaches its decoder through
+`imgload`, which loads a module of `RImagefile` by path for the
+format it finds. So one module and one row, and the viewer, Xenith's
+image windows, the document view and Charon have the format without
+being touched. The server would have given it to programs that read
+that one directory, as PNG, at the cost of an encode nobody wanted, a
+process started at every boot, and a second decoder for the browser.
+
+*The rule under it:* before a program or a server for one more of
+something, look for the interface it is one more implementation of.
+Limbo loads modules by path when the program runs, so "the set of
+formats" (or protocols, or codecs, or tools) is a set of files, and
+adding to it changes no caller. And the sketch is drawn at the level
+the job has: with no name space to speak of, drawing one invents a
+service.
+
+*What would change it:* a consumer that is not a Limbo program and
+cannot load the module (a host program, another machine with no
+decoder): then a filter, `qoi2png`, twenty lines round the same
+module, in a pipeline. Still not a server. A server is earned only by
+pictures that must be converted where they are kept and read from
+several machines, and then it is a general one over `imgload`, for
+every format, not `qoifs`.

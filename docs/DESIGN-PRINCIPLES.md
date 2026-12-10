@@ -217,7 +217,7 @@ Design that adds a second enforcement path dilutes it.
 
 The procedure for what this section and the next argue is the
 `compose-first` skill, and [COMPOSITION-CASES.md](COMPOSITION-CASES.md)
-has a dozen of these decisions as they were made, with what was weighed
+has these decisions as they were made, with what was weighed
 and what would have changed each. Where a rule here and a case there
 seem to pull apart, the case is the better guide: it has a problem
 attached.
@@ -272,11 +272,25 @@ The requirement comes first: which traffic, which machines, what
 peer, what guarantees. Everything below is how to read it, and no
 example here is the answer to every request that shares its name.
 
-**Sketch the name space first.** Before deciding what to build,
-write the name space the user will have when the job is done, as
-ns(1) prints one: `mount` and `bind` lines, each with the machine
-it comes from and whether it exists now, then the two or three
-commands typed in it.
+**Sketch the composition first.** There are three levels of
+composition here, and a job may use one, two or all of them:
+
+| Level | What is composed | Written as | What chooses the parts |
+|---|---|---|---|
+| Name space | machines, devices, services | `mount` and `bind` lines | mount and bind |
+| Commands | processes on a stream | the pipeline | the shell |
+| Modules | functions in one process | a `.m` interface and the modules that implement it | the path given to `load`, so a bind |
+
+The name space is not one more level beside the others. It chooses
+the parts at each: which machine a file comes from, which program
+a name runs, which module a path loads. That is what respecting it
+means, and it does not mean that every job is a mount.
+
+Before deciding what to build, write what the user will have when
+the job is done, at each level the job has, every part marked have
+or missing. For the name space that is what ns(1) prints: `mount`
+and `bind` lines, each with the machine it comes from. Then the
+two or three commands typed in it.
 
 ```
 mount -k key 'tcp!pi!5640' /mnt/video        # the Pi's camera     have
@@ -285,18 +299,37 @@ bind -a /mnt/vision/1/layer /mnt/video/0/layer   # boxes over it   have
 ; mpeg/vidplay9p /mnt/video/0
 ```
 
-The sketch does the deciding. If every line exists, the job is a
-composition: run it and show it. A line that needs something
-nobody serves is the missing piece, and the only thing to consider
-writing. It also turns what an agent misses into something it can
-see. Most missed compositions were never weighed and rejected; the
-pieces were not known to be there. So look by the job, not by a
-name you would have to guess: [PIECES.md](PIECES.md) lists the
-pieces by what they do, `tools/whatis | grep -i <word>` searches a
-line for every page of the manual, and "What the system already
-gives you", below, has the rest.
+A job with no name space to speak of says so in a line, and is
+sketched as its pipeline, or as an interface and its modules:
 
-**Other machines are a question, and it is asked.** A sketch with
+```
+# name space: nothing new
+; grep 'class=dog' found | vision/rank | vision/detjson -p > out.json
+#                          missing       missing
+```
+
+Do not draw mounts a job does not need. The first form of this
+rule asked for a name space sketch before anything at all, and an
+agent told to draw mounts for a filter, an option or one more
+codec concludes that the missing piece is something served. Most
+missing pieces are not. The name space part carries the weight
+when the job touches another machine, a device, an outside
+service, state several programs share, control, or what an agent
+may reach; then it is written in full.
+
+The sketch does the deciding. If everything in it exists, the job
+is a composition: run it and show it. What is marked missing is
+the only thing to consider writing. It also turns what an agent
+misses into something it can see. Most missed compositions were
+never weighed and rejected; the pieces were not known to be there.
+So look by the job, not by a name you would have to guess:
+[PIECES.md](PIECES.md) lists the pieces by what they do,
+`tools/whatis | grep -i <word>` searches a line for every page of
+the manual, and "What the system already gives you", below, has
+the rest.
+
+**Other machines are a question, and it is asked.** Of every job,
+the ones whose name space is "nothing new" too. A sketch with
 one machine in it may be the requirement, or it may be habit: the
 network's form of the monolith is everything built on the host the
 request arrived at, while the camera, the GPU, the disks and the
@@ -338,13 +371,14 @@ theirs to approve. Nor is spreading a job across machines a
 virtue: when everything it needs is here, a second machine adds
 only a way to fail.
 
-**Sort what is missing.** For each line nothing serves, the
+**Sort what is missing.** For each part marked missing, the
 paper's three cases:
 
 1. *Existing tools do it.* Compose them. If it will be used
    again, keep it under a name, as a command like any other.
 2. *It is a variation on a job some program already has.* It is
-   an option of that program.
+   an option of that program, or one more module behind an
+   interface the program already loads ("Modules compose too").
 3. *It is a new function.* Write it: as general as it can be,
    doing the common thing by default, and cooperating with the
    rest ("Write programs that compose").
@@ -518,7 +552,7 @@ The section above decides whether to write. This one is about
 what is written when the answer is yes, and about every change
 made to a program that already exists. A new program is not only
 a consumer of the system's composability; it owes some back. The
-next person, or agent, sketching a name space should find it
+next person, or agent, sketching a composition should find it
 there as a piece.
 
 The paper's warning is that programs "should not attempt special
@@ -609,6 +643,57 @@ test of its own, and let the command be a few lines round it:
 overlays in wm/camera, vidplay9p and Matrix's video pane alike.
 The test: could a second program want it without wanting this
 command's arguments, files or output?
+
+**Modules compose too.** Limbo links at run time. A `.m` file is
+an interface, `load` takes a path, and any module at that path
+that implements the interface will do. A programmer from C or Go
+reads `load` as an import and misses what follows: one interface
+can have many modules behind it, a program can choose among them
+while it runs, and because the path is a name in the name space,
+a bind chooses the set without the program knowing. The tree is
+built this way already. factotum(4) loads its protocols by name
+from `/dis/auth/proto`. tls(2) offers whatever key-exchange
+groups are in `/dis/lib/crypt/group`, each a module of one small
+interface (`module/tlsgroup.m`), and a machine that must speak
+one group has one file bound there. The image readers are
+modules of `RImagefile` (imagefile(2)), the document engines of
+docengine(2), the character sets of convcs(2), the compressors of
+filter(2); the shell's builtins are loaded (sh(1)), and so are an
+agent's tools.
+
+So before a new program, a table of variants or a mode, look for
+the interface the job is one more implementation of. One more
+reader, protocol, engine or tool is a module and perhaps a row,
+and every program that loads the interface has it unchanged
+(case 13 of [COMPOSITION-CASES.md](COMPOSITION-CASES.md)). And
+when writing something with variants, give them one interface and
+a directory. This is the level for what runs for every frame or
+sample ("When speed decides"): a call, not a pipe, and still
+composed.
+
+**Take the lowest level that does the job.** In order: a function
+in a program that exists, or a module behind an interface that
+exists; a module of its own; a command; a file server; a process
+that stays running. Each step is more to own, to start, to secure
+and to keep running. A file server is for what a command cannot
+hold: state between calls, control, several readers at once, a
+late joiner, another machine. A filter served as files, with one
+client, no state and nothing to steer, is a command with ceremony
+round it.
+
+**A daemon is a smell, a 9P server included.** Something started
+at boot, or left running when nobody has asked it for anything,
+costs a process, a start order, a failure nobody is watching and
+a place in every name space it is bound into. Ask what state,
+control, clients or deadline it holds that a command run when
+wanted, a file, or a server started by the mount that uses it
+(`mount {cmd} dir`) would not. "It watches" and "it keeps things
+in step" are not answers: look for the file that already says
+what it would watch, the one copy that could be mounted in place
+of two (case 9), or the machine that is always on (case 12). Those
+that pass have the answer in a sentence: a mixer has several
+writers and a deadline (case 7), a camera several readers and a
+late joiner (camsrv(4)).
 
 **A server does one thing to a tree.** A feed too large for the
 network is not given a `-compress` option; `videnc` is
@@ -1050,6 +1135,9 @@ feature.
 **Compose in space, in time, and in both.** The aim is radical
 composability, and there is more than one kind; each fits a
 different shape of problem, and they compose with each other.
+(A third kind is inside one process: modules behind an interface,
+"Modules compose too", above. Each stage below may be made of
+them.)
 
 *In time* is the pipeline: a stream flowing one way through
 stages, each with one reader.
@@ -1255,7 +1343,10 @@ any code is written:
 | A client library other programs must link | Why isn't `open`/`read`/`write` enough? |
 | A daemon with a bespoke socket protocol | Why not a 9P server? |
 | A central registry/manager/bus | What existing mechanism composes instead? |
-| A new program with no name-space sketch before it | Which lines of the sketch exist, and which one line is missing? ("Compose before you write") |
+| New code with no sketch of the composition before it | At the levels the job has (name space, pipeline, modules): which parts exist, and which one is missing? ("Compose before you write") |
+| Mounts drawn for a job that has none; a file server with one client, no state and no control | Is it a filter, an option, or one more module behind an interface? ("Take the lowest level that does the job") |
+| A new process that stays running: a daemon, a watcher, a service started at boot | What state, control, clients or deadline does it hold that a command run when wanted, a file, or a server started by its mount would not? ("A daemon is a smell") |
+| A table of variants, a `case` on a format or protocol name, or a new program for one more of something | Is there an interface it is one more module of, loaded by path, the set chosen by a bind? ("Modules compose too") |
 | A design with one machine in it, and nobody asked what others there are | Is that the requirement, or habit? Look, ask, and propose what another machine would do better. |
 | Data copied to where the program is; a second copy kept in step | Can the program go to the data, or the one copy be mounted? |
 | A new program that fetches, transforms, formats and displays | Which of those jobs is useful alone, and which already exists? ("Write programs that compose") |
@@ -1296,11 +1387,20 @@ job the namespace does better.
 
 First work through "Compose before you write". If the job is
 done by mounts, binds, commands and existing modules, there is
-nothing to propose: do it, or show the commands. Otherwise, open
-an issue before you build, containing:
+nothing to propose: do it, or show the commands.
 
-1. The name space the job needs, as `mount` and `bind` lines:
-   the machine each comes from, which exist now, and the one that
+What is left decides how much is proposed. A command, or a module
+behind an interface that exists, is not a service: write its
+manual page first and show it with the sketch, and open an issue
+only for what costs the user ("What goes to the user"). A file
+server, a new interface other programs will load, anything left
+running, and anything an agent will reach is proposed in an issue
+before it is built, containing:
+
+1. The composition the job needs, at the levels it has: the name
+   space as `mount` and `bind` lines with the machine each comes
+   from, the pipeline, the interfaces and their modules; which
+   parts exist now, and the one that
    is missing, named in a sentence with where you looked. If a
    composition was built first, what it was measured against and
    where it fell short. Which other machines were considered, and
@@ -1308,9 +1408,11 @@ an issue before you build, containing:
 2. The pieces: the jobs the new software was cut into, which
    already exist, which are commands, modules or a server, and
    what stands between them ("Write programs that compose").
-   The namespace sketch: the tree, each file's read/write
+   For a server, the tree: each file's read/write
    behavior, one example shell session, and where the new piece
-   sits in the composition it completes.
+   sits in the composition it completes; and why it is a server
+   and not a command or a module. For anything left running, the
+   answer to the daemon question.
 3. Placement and why (`/mnt/<app>` or `/n/<source>`).
 4. What existing services it composes with (audit? factotum?
    venti? the wallet?), and what it deliberately does not do.

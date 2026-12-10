@@ -177,6 +177,22 @@ pwm(3), eia(3) (serial), sd(3), camera(3), touch(3), ether(3).
 `visrec.m`, `mermaid.m` and others); `ls module` and each header's
 comments are the rest of this table.
 
+Some of these are interfaces with several modules behind them, loaded
+by path when the program runs. One more of the thing is one more
+module, and no caller changes ("Modules compose too" in
+DESIGN-PRINCIPLES.md):
+
+| One more | Is a module of | Loaded from |
+|---|---|---|
+| Authentication protocol | `Authproto`, factotum(4) | `/dis/auth/proto` |
+| TLS key-exchange group | `Tlsgroup`, tls(2) | `/dis/lib/crypt/group` |
+| Picture format | `RImagefile`, imagefile(2) | `appl/lib/imgload.b`'s table |
+| Kind of document | docengine(2) | the document registry |
+| Compressor or framing | filter(2) | its caller |
+| Character set | convcs(2) | `/lib/convcs/charsets` |
+| Shell builtin | sh(1) | `load` in the script |
+| Tool an agent can call | `module/tool.m`, tools9p(8) | `/dis/veltro/tools` |
+
 
 ## Formats that are already agreed
 

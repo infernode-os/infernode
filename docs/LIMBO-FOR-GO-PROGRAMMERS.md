@@ -80,6 +80,90 @@ init(...)
 ```
 
 
+## Modules are composed, not only imported
+
+Go's nearest idea is an interface, satisfied when the program is
+compiled. Limbo's is satisfied when the program runs, by whatever
+`.dis` file is at the path given to `load`. This is the part of
+the language a Go programmer does not go looking for, and the
+tree is built on it.
+
+**A `.m` file is an interface, and `load` takes any path.** The
+`PATH` constant is a convention for a module with one
+implementation. The type named in `load` is what is checked: any
+module whose functions match it loads, whatever file it came
+from.
+
+```limbo
+include "tlsgroup.m";
+
+groups: list of Tlsgroup;
+
+# every group this name space holds
+(dirs, nil) := readdir->init(Tlsgroup->DIR, Readdir->NAME);
+for(i := 0; i < len dirs; i++){
+	g := load Tlsgroup Tlsgroup->DIR + "/" + dirs[i].name;
+	if(g != nil && g->init() == nil)
+		groups = g :: groups;
+}
+```
+
+`g` is a value. It goes in a list, a table or an adt, and is
+called as `g->keygen()`. Five modules implement `Tlsgroup` in
+`appl/lib/crypt/group/`, and `tls.b` names none of them.
+
+**The path is a name in the name space, so a bind chooses the
+module.** A machine that must speak one key-exchange group has
+one file bound over `/dis/lib/crypt/group`. `tls.b` has no mode
+for it and nothing checks: what is not there is not loaded. The
+same holds for any path a program loads from, which is why
+"module access is a capability", above, and why a variant is
+better as a file than as a `case`.
+
+**Where this is used already.** Look here before writing one
+more of something:
+
+| Interface | The modules behind it | Chosen by |
+|---|---|---|
+| `Authproto` | factotum's protocols, `/dis/auth/proto/*.dis` | the protocol's name |
+| `Tlsgroup` (`module/tlsgroup.m`) | key-exchange groups, `/dis/lib/crypt/group` | what the directory holds |
+| `RImagefile` (`module/imagefile.m`) | PNG, JPEG, GIF, WebP, AVIF, SVG readers | a table in `appl/lib/imgload.b` |
+| `Docengine` (`module/docengine.m`) | PDF, image, Markdown, Mermaid, HTML | the document registry |
+| `Filter` (`module/filter.m`) | deflate, inflate, slip | the caller |
+| `Btos`, `Stob` (`module/convcs.m`) | character sets | `/lib/convcs/charsets` |
+| `Command` | every command in `/dis` | the name typed |
+| `Shellbuiltin` | the shell's `load std`, `load expr`, ... | the script |
+| `Tool` (`module/tool.m`) | an agent's tools, `/dis/veltro/tools` | the agent's grants |
+
+One more reader, protocol, engine or tool is a module that
+implements the interface, and every program that loads the
+interface has it unchanged. It is not a new program and it is not
+a service.
+
+**What it costs and what to mind.**
+
+- A call through a module is a call: no process, no copy. This is
+  the level to compose at for work done on every frame or sample.
+- Each `load` gives a fresh instance with its own globals. Two
+  users of a decoder that keeps state in globals each load their
+  own (`appl/lib/imgload.b` does this for every picture).
+- `load` returns `nil` when the file is absent or its functions
+  do not match the type. Both are ordinary: check, and treat an
+  absent variant as "not offered", not as an error to report.
+- The type named in `load` may ask for fewer functions than the
+  module has. The shell runs every command this way, through
+  `Command`, an interface of one function, `init` (sh(1)): each
+  command is a module of it, which is why a command can be loaded
+  and called by another program as well as run.
+- Name the header in the mkfile too (CLAUDE.md, "The stale
+  bytecode problem"), or a changed interface leaves stale `.dis`
+  files that fail to link.
+
+"Modules compose too" in
+[DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md) has the design side
+of this.
+
+
 ## The gotchas that actually bite
 
 **`>>` is a logical shift.** On Go you sign-extend with

@@ -7,16 +7,30 @@ This guide ensures Claude Code works correctly with the InferNode (Inferno® OS)
 The design philosophy — namespace-as-capability, file interfaces not APIs,
 text not JSON, mechanism not policy — is in
 [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md), with wrong/right examples
-from this tree. Before building, adding to or extending anything, sketch
-the name space the job needs: the mounts and binds the user will have when
-it is done, the machine each comes from, and which exist already. If they
-all exist, the job is a composition: run it and show it. If the sketch
-has one machine in it and you do not know what others there are, ask
+from this tree. There are three levels of composition, and the name space
+chooses the parts at each: the name space itself (machines, devices and
+services, by mount and bind), commands (a pipeline), and Limbo modules (a
+`.m` is an interface, `load` takes a path, so many modules can stand
+behind one interface and a bind chooses among them). Before building,
+adding to or extending anything, sketch the composition the job needs at
+the levels it has, each part marked as existing or missing: the mounts and
+binds with the machine each comes from, the pipeline, the interface and
+its modules. A job with no name space to speak of says "nothing new"
+there and is sketched as its pipeline or its modules: do not draw mounts
+for a filter, an option, a codec or an agent's tool, and do not make a
+service of one. If everything exists, the job is a composition: run it
+and show it. If there is
+one machine in it and you do not know what others there are, ask
 the user, and propose what another machine would do better (a GPU, an
 always-on watch, the disks the data is on). Write only the
-piece that is missing, where everything else can use it (a filter, a
-module, a file server), and put what every program would want (another
-machine, a key, selecting, sorting, saving) in the name space or the
+piece that is missing, at the lowest level that does the job: a module
+behind an interface that exists, a module, a command (a filter), and a
+file server only for state, control, several readers or another machine.
+A process left running is a smell, a 9P server included: say what it
+holds that a command run when wanted would not. Whatever the level, a
+piece has no host, key or mount point written into it, and what every
+program would want (another
+machine, a key, selecting, sorting, saving) goes in the name space or the
 pipeline, not in a flag. The `compose-first` skill is the procedure, and
 [docs/COMPOSITION-CASES.md](docs/COMPOSITION-CASES.md) has such decisions
 as they were made;
@@ -24,7 +38,8 @@ as they were made;
 `tools/whatis | grep -i word` searches the manual. New code runs in Limbo
 or a host service over 9P before the kernel or emulator; a new dependency,
 and anything that costs the user, is put to them, never decided. A new
-service starts with that sketch in an issue, not with code. Limbo is close
+service starts with that sketch in an issue, not with code; a command or
+a module starts with its manual page. Limbo is close
 to Go:
 [docs/LIMBO-FOR-GO-PROGRAMMERS.md](docs/LIMBO-FOR-GO-PROGRAMMERS.md).
 Task playbooks (compile loop, tests, headless GUI harness, authoring 9P

@@ -42,7 +42,8 @@ Design principles (see [docs/DESIGN-PRINCIPLES.md](https://github.com/infernode-
 - [ ] New capabilities are exposed as file interfaces (9P), not libraries/RPC/bespoke protocols
 - [ ] Data crossing 9P interfaces is plain text (no JSON inside the namespace)
 - [ ] Access restriction is namespace shape (bind/mount), not policy checks on nameable paths
-- [ ] New service/tool followed a namespace-sketch proposal issue (for non-trivial interfaces)
+- [ ] New code sits at the lowest level that does the job: a module behind an existing interface, a module, a command, a file server; nothing left running without saying what it holds that a command run when wanted would not
+- [ ] A new file server, a new interface others load, or anything an agent reaches followed a proposal issue with its tree sketched (a command or a module needs its manual page, not an issue)
 - [ ] Scripts that run inside Inferno are rc-style sh (no `&&`/`||`) and committed executable
 - [ ] Irreversible/credentialed actions emit audit records; agent-facing effects have provenance emitters
 - [ ] Anything this PR downloads or executes from outside the tree is pinned (commit SHA / revision URL) and checksum-verified

@@ -7,7 +7,17 @@ description: Author a 9P file server or Veltro tool module the canonical InferNo
 
 First run the `compose-first` skill: most services should not be written,
 because mounts, binds, commands and existing modules already do the job.
-This skill is for the piece that is left once that has been shown.
+This skill is for the piece that is left once that has been shown,
+and only when that piece is a server: it holds state between calls,
+control, several readers at once, a late joiner, or another machine. A
+filter, a codec or one more module behind an existing interface is not
+made a server by being new. If the server would be started at boot or
+left running, say what it holds that a command run when wanted, or a
+server started by the mount that uses it (`mount {cmd} dir`), would not.
+
+A Veltro tool is a module of `module/tool.m`, not a service. Its name
+space question is the other way round: not what it serves, but what its
+call must be granted to reach, and nothing more.
 
 Read [docs/DESIGN-PRINCIPLES.md](../../../docs/DESIGN-PRINCIPLES.md) first if you
 haven't. The non-negotiables: the file tree IS the API (design it first,

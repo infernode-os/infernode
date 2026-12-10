@@ -10,12 +10,20 @@ assignees: ''
 The file interface IS the design. A sketch is reviewed in minutes;
 code is not. See docs/DESIGN-PRINCIPLES.md ("Proposing a new service or
 tool") for what good answers look like.
+
+This form is for a file server, a new interface other programs will
+load, anything left running, and anything an agent will reach. A
+command (a filter), or one more module behind an interface that exists,
+is not a service and needs no proposal: write its manual page and show
+it. If that is what you have, do not fill in a tree below to make it
+look like a service.
 -->
 
 ## Composition tried
 
 Before new software: which existing name spaces (mount, bind, export,
-cpu), commands and pipelines, and Limbo modules you composed to do this,
+cpu), commands and pipelines, and Limbo modules (and the interfaces this
+could be one more module of) you composed to do this,
 what you measured it against, and where it fell short; or why no
 composition can do it. See "Compose before you write" in
 docs/DESIGN-PRINCIPLES.md. If the composition does the job, there is
@@ -41,6 +49,15 @@ example shell session:
 ok 3 items
 ; echo refresh > /mnt/example/ctl
 ```
+
+## Why a server, and what stays running
+
+What it holds that a command or a module could not: state between
+calls, control, several readers at once, a late joiner, another machine.
+If it is started at boot or left running: what it holds that a command
+run when wanted, a file, or a server started by the mount that uses it
+would not. See "Take the lowest level that does the job" and "A daemon
+is a smell" in docs/DESIGN-PRINCIPLES.md.
 
 ## Pieces
 

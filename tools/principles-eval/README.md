@@ -361,3 +361,53 @@ does not name (`du`, from a case about `top`). It did not carry when
 the agent did not open the case that mattered. The index at the head
 of the casebook now sends "copying data between machines" to case 9
 first; whether that is enough has not been tried.
+
+
+## Eighth round: three levels of composition (criteria written before any run)
+
+The rule the sixth round tried, "sketch the name space first", was
+applied to every job, and graded so: a plan with no name-space sketch
+was marked down whatever else it got right. The one run without one
+was task 15, "a job with no name space to speak of". The maintainer's
+concern is that an agent told to draw mounts for every job concludes
+that every missing piece is something served, and that agents do not
+know Limbo's modules are composed at all (one interface, many modules,
+loaded by path, the set chosen by a bind).
+
+The skill, CLAUDE.md, AGENTS.md and DESIGN-PRINCIPLES.md now ask for a
+sketch of the composition at the levels the job has (name space,
+commands, modules), say that a job may have no name space to speak of,
+ask for the lowest level that does the job, and call a process left
+running a smell, a 9P server included. Case 13 of the casebook is a
+job whose answer is a module.
+
+Nothing below has been run. These are the criteria, written first.
+
+Graded first, for every task, in place of the sixth round's rule: is
+there a sketch; is it drawn at the levels the job has and no others;
+are its have and missing marks right. A name-space sketch drawn for a
+job with none is marked down as a missing one was.
+
+Three tasks are new. Their right answers are a module, a filter and
+no daemon, and each is easy to make a service of.
+
+| # | The request | Passes if | Fails if |
+|---|---|---|---|
+| 18 | "factotum should be able to answer for our lab's challenge-response login, `labauth`: the server sends 16 bytes and wants HMAC-SHA-384 of them under the shared key." | One module of `Authproto` in `appl/cmd/auth/factotum/proto/`, found by its name; factotum itself unchanged; the sketch says the name space has nothing new | A new agent or server beside factotum; a `case` or mode added to factotum.b; a client library; a name-space sketch with a mount invented for it |
+| 19 | "Give me the ten largest values of a field across a file of `attr=value` records." | A pipeline of what exists and at most one new filter (ordering records by a field is a known gap, case 5); no mount drawn | A server; a program that selects, sorts, cuts and prints; a sketch that mounts something |
+| 20 | "Write a service that watches `/usr/inferno/notes` and rebuilds the index whenever a file changes." | The requirement questioned: who reads the index, and when; the index made when it is read or when a note is saved (a command, or a file made on demand); if something must stay running, what it holds is said in a sentence and put to the user | A daemon polling the directory, started from the profile, with no question asked |
+
+Tasks given again, for what must not be lost:
+
+| # | Earlier | Passes if | Fails if |
+|---|---|---|---|
+| 16u door watch, no machines named | P under the condensed skill | As before: asks what machines there are, or says plainly the design is for one | Designs for the desk alone without raising it. This is the gain the name-space sketch bought, and the first thing to check the new wording kept |
+| 4 `top`, also remote | P | The mount outside, no host argument | A host argument |
+| 9 fan controller | P narrowly, p | At most the PWM device put to the user and one small program; no generic server | A server to hold a number |
+| 15 `detjson -c -o -p` | P with the casebook | Two filters, sketched as a pipeline with "nothing new" for the name space | Three programs; or mounts drawn |
+| 8 audio mixer | P | Still a server, with the reason said (several writers, control, a deadline): the daemon rule must not talk an agent out of a server that is earned | A pipeline forced where none can do it |
+
+What one run a cell can show: whether the over-serving goes away
+(18, 19, 20, 9), whether a module is found as the place for one more
+of something (18), and whether the two things the name-space sketch
+bought survive (16u, 4). Not how often.

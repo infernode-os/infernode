@@ -4936,6 +4936,19 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					Style->Acenter =>	sx += (rx - lx)/2;
 					Style->Aright =>	sx += rx - lx;
 					}
+					# on the first line: past its text-indent, at the
+					# start (text-indent-with-absolute-pos-child)
+					firstln := 1;
+					for(j := 0; j < i; j++)
+						if(!isoof(b.kids[j]))
+							firstln = 0;
+					if(firstln && !(b.st.indenteach & 2) && b.st.indent.kind != Style->Lauto && (al == Style->Aright) == b.st.dirrtl && al != Style->Acenter) {
+						ind := res(b.st.indent, cw);
+						if(b.st.dirrtl)
+							sx -= ind;
+						else
+							sx += ind;
+					}
 				}
 				pend(l, ref Abs(k, cbof(l, k), b, sx, b.bt + b.pt + cury + msum(pending), nil, b.st.dirrtl, nil, icbof(k), 0, 0));
 				continue;
@@ -15815,6 +15828,8 @@ inlineintrinsic(b: ref Box): (int, int)
 		ind = real res(b.st.indent, 0);
 	pre := ind;	# the indent before the line's first content
 	line = ind;
+	if(b.st.indenteach & 2)
+		(pre, line) = (0.0, 0.0);	# hanging: every line but the first (text-indent-abspos-hanging-001)
 	for(l := items; l != nil; l = tl l) {
 		it := hd l;
 		case it.kind {
@@ -15928,7 +15943,7 @@ inlineintrinsic(b: ref Box): (int, int)
 				mx = line - trail;
 			line = 0.0;
 			pre = 0.0;
-			if(b.st.indenteach) {
+			if((b.st.indenteach & 1) != ((b.st.indenteach & 2) >> 1)) {	# each-line, or hanging alone; not both
 				line = ind;
 				pre = ind;
 			}
@@ -18010,7 +18025,7 @@ flswap(b: ref Box, est, fl: ref St, saved: list of (ref Box, ref St)): list of (
 anonafter(b: ref Box): int
 {
 	p := b.parent;
-	if(b.node != 0 || b.kind != Kblock || p == nil || p.kind != Kblock && p.kind != Kcell || b.st.indenteach)
+	if(b.node != 0 || b.kind != Kblock || p == nil || p.kind != Kblock && p.kind != Kcell || b.st.indenteach & 1)
 		return 0;
 	for(i := 0; i < len p.kids; i++) {
 		k := p.kids[i];
@@ -18036,8 +18051,8 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	joinruns(items);
 	(items, para) = bidiitems(b, items);
 	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0, 0);
-	if(anonafter(b))
-		ln.indent = 0.0;
+	if(anonafter(b) || st.indenteach & 2)
+		ln.indent = 0.0;	# (hanging: the first line is not indented, the rest are)
 	linestart(f, ln);
 	first := 1;
 	relaxed := 0;	# keep-all relaxed to normal breaking, where the text had no other break
@@ -18336,7 +18351,10 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				# an inline-level box's static position is where it
 				# would have been on the line: a fragment of no width
 				# marks the place through alignment and reordering
-				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, it.level, 0, 0, 0.0, 0.0, 0.0, 0);
+				mlev := it.level;
+				if(!ln.content && mlev > ln.para)
+					mlev = ln.para;	# a neutral at the line's start: the paragraph's direction (UAX #9 N1, sos; text-indent-with-absolute-pos-child)
+				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, mlev, 0, 0, 0.0, 0.0, 0.0, 0);
 				ln.frags = mark :: ln.frags;
 				pend(l, ref Abs(it.box, cbof(l, it.box), b, x0 + ir(ln.x), f.y, mark, b.st.dirrtl, nil, icbof(it.box), 0, 0));
 			} else {
@@ -18360,7 +18378,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 					f.frac = 0.0;
 				}
 			}
-			ln = newline(f, ln, opened);
+			ln = newline1(f, ln, opened, 1);
 			ln.content = 0;
 			balancegroup++;
 			if(tl il != nil)
@@ -18383,8 +18401,18 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 		lines = endline(f, ln, x0, first, 1) :: lines;
 	else {
 		placepending(f, ln);
-		for(fl := ln.frags; fl != nil; fl = tl fl)
-			(hd fl).x += x0;	# the marks of absolutes on a phantom line, which is never aligned
+		# the marks of absolutes on a phantom line, which is never
+		# aligned: at its start, the right of a right-to-left one
+		# (text-indent-with-absolute-pos-child)
+		al := st.align;
+		if(st.alignlast != Style->Aauto)
+			al = st.alignlast;
+		rstart := ln.para % 2 == 1 && (al == Style->Astart || al == Style->Ajustify || al == Style->Aright);
+		for(fl := ln.frags; fl != nil; fl = tl fl) {
+			if(rstart)
+				(hd fl).x = ln.avail + ln.left - (hd fl).x;
+			(hd fl).x += x0;
+		}
 	}
 	a := array[len lines] of ref Line;
 	for(i := len a - 1; i >= 0; i--) {
@@ -19867,7 +19895,20 @@ removebox(l: list of ref Box, b: ref Box): list of ref Box
 
 newline(f: ref Ifc, old: ref Ln, opened: list of ref Box): ref Ln
 {
+	return newline1(f, old, opened, 0);
+}
+
+# forced: the line follows a forced break, which each-line indents as
+# a first line (and each-line hanging leaves as one)
+newline1(f: ref Ifc, old: ref Ln, opened: list of ref Box, forced: int): ref Ln
+{
 	ln := ref Ln(old.para, nil, 0.0, f.cw, 0, 0, nil, 0.0, nil, nil, 0, Nostart, 0.0, 0);
+	ie := f.b.st.indenteach;
+	if(forced && ie & 1) {
+		if(!(ie & 2))
+			ln.indent = real res(f.b.st.indent, f.cw);
+	} else if(ie & 2)
+		ln.indent = real res(f.b.st.indent, f.cw);	# hanging: every line after the first
 	linestart(f, ln);
 	# inline boxes still open continue on the new line
 	r: list of ref Box;

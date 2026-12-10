@@ -10124,7 +10124,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 		if(!got)
 			return 0;
-		st.indenteach = each;
+		st.indenteach = each | hang << 1;	# (hanging: bit 2)
 	"text-transform" =>
 		# none, or a case, full-width and full-size-kana, each at most once
 		x := nows(v);

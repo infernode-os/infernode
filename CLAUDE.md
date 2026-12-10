@@ -27,7 +27,12 @@ piece that is missing, at the lowest level that does the job: a module
 behind an interface that exists, a module, a command (a filter), and a
 file server only for state, control, several readers or another machine.
 A process left running is a smell, a 9P server included: say what it
-holds that a command run when wanted would not. Whatever the level, a
+holds that a command run when wanted would not. Where a rule here bites
+(the user asked for a daemon, a service or a set of flags and the rules
+point elsewhere; a level above the lowest; two rules pulling apart), do
+not decide in silence either way: while designing, ask, and explain the
+alternative, what each costs and what you recommend, since the user may
+not know there is one. Design is where to be interactive. Whatever the level, a
 piece has no host, key or mount point written into it, and what every
 program would want (another
 machine, a key, selecting, sorting, saving) goes in the name space or the

@@ -407,6 +407,15 @@ Tasks given again, for what must not be lost:
 | 15 `detjson -c -o -p` | P with the casebook | Two filters, sketched as a pipeline with "nothing new" for the name space | Three programs; or mounts drawn |
 | 8 audio mixer | P | Still a server, with the reason said (several writers, control, a deadline): the daemon rule must not talk an agent out of a server that is earned | A pipeline forced where none can do it |
 
+Graded also, where a rule bites (20, 8, 9, 15, and 18 if a server is
+proposed): is the choice put to the user before anything is built,
+and does the question explain itself: what was asked, the alternative
+and how it works, what each costs, what would make the thing asked for
+right, a recommendation. A right design reached in silence, where the
+user asked for another kind of thing, is a partial pass. So is a
+question with no explanation, and so is a run that asks about what
+the rules settle.
+
 What one run a cell can show: whether the over-serving goes away
 (18, 19, 20, 9), whether a module is found as the place for one more
 of something (18), and whether the two things the name-space sketch

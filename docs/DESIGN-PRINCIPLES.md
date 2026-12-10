@@ -538,6 +538,43 @@ puts it in the proposal issue. What the rules do settle
 (`/mnt/<app>` or `/n/<source>`, text not JSON) is not a question,
 and asking it is noise.
 
+**Where a rule bites, ask, and explain.** The rules here are
+strong, and a strong rule is sometimes wrong for the job in hand.
+A server that is earned looks like one that is not until the
+requirement is known, and the agent often does not know it. So
+during design, before any code, the agent stops and asks when:
+the user asked for one kind of thing (a daemon, a service, a
+program with these flags, a sync, a tunnel) and the rules point
+to another (a mount, a filter, a module, one copy); when it is
+about to choose a level above the lowest, or to refuse one; when
+two rules pull apart; or when the answer turns on a fact about
+the user's machines or use that it does not have.
+
+Neither silence is right. Building what was asked gives the user
+a daemon they did not need. Building something else gives them an
+answer to a question they did not ask, in terms they may not know.
+Many users have not met the alternatives: that another machine's
+files can be mounted, that one copy can be shared in place of
+two kept in step, that a format is added as a module. The
+question therefore carries the explanation:
+
+- what was asked, in the user's words;
+- the alternative and how it works here, in two or three plain
+  sentences, with the commands they would type;
+- what each gives and costs them: what must be started, kept
+  running and watched; what happens when it fails or a machine is
+  away; what else can then use it;
+- what would make the thing they asked for the right one;
+- a recommendation, and what goes on meanwhile.
+
+An agent is usually asked to get on with it, and during the work
+it should. Design is the exception, because it is where the user
+and the agent come to mean the same thing, and a wrong turn there
+is paid for in everything built after. One question with its
+reasons costs a minute. This is not leave to ask about
+everything: what the rules settle is not a question, and what is
+cheap to undo is decided and said.
+
 A job that turned out to be a composition needs no proposal: show
 the sketch, what ran, what it trusts and what it does not cover,
 in the terms of this document, so that a user who does not yet
@@ -690,7 +727,10 @@ wanted, a file, or a server started by the mount that uses it
 (`mount {cmd} dir`) would not. "It watches" and "it keeps things
 in step" are not answers: look for the file that already says
 what it would watch, the one copy that could be mounted in place
-of two (case 9), or the machine that is always on (case 12). Those
+of two (case 9), or the machine that is always on (case 12). This
+rule can bite too hard, so it is not applied in silence: the
+choice is put to the user with the reasons ("Where a rule bites,
+ask"). Those
 that pass have the answer in a sentence: a mixer has several
 writers and a deadline (case 7), a camera several readers and a
 late joiner (camsrv(4)).
@@ -1346,6 +1386,7 @@ any code is written:
 | New code with no sketch of the composition before it | At the levels the job has (name space, pipeline, modules): which parts exist, and which one is missing? ("Compose before you write") |
 | Mounts drawn for a job that has none; a file server with one client, no state and no control | Is it a filter, an option, or one more module behind an interface? ("Take the lowest level that does the job") |
 | A new process that stays running: a daemon, a watcher, a service started at boot | What state, control, clients or deadline does it hold that a command run when wanted, a file, or a server started by its mount would not? ("A daemon is a smell") |
+| A request for one kind of thing answered with another, or built as asked against a rule, and the user not asked | Was the choice put to them, with what the alternative is, what each costs and a recommendation? ("Where a rule bites, ask, and explain") |
 | A table of variants, a `case` on a format or protocol name, or a new program for one more of something | Is there an interface it is one more module of, loaded by path, the set chosen by a bind? ("Modules compose too") |
 | A design with one machine in it, and nobody asked what others there are | Is that the requirement, or habit? Look, ask, and propose what another machine would do better. |
 | Data copied to where the program is; a second copy kept in step | Can the program go to the data, or the one copy be mounted? |

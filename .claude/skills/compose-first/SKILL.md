@@ -182,7 +182,41 @@ server started by the mount that uses it (`mount {cmd} dir`) would
 not? If the answer is "it watches" or "it keeps things in step", look
 for the file that already says what it would watch, the one copy that
 could be mounted in place of two, or the machine that is always on.
-Name the answer in a sentence or do not write it.
+Name the answer in a sentence, and put the choice to the user
+("Where a rule bites, ask", below).
+
+### Where a rule bites, ask
+
+These rules are strong, and some of them can be wrong for the job in
+hand: a server that is earned looks like one that is not until the
+requirement is known. So while designing, before any code, stop and
+ask when:
+
+- the user asked for a kind of thing (a daemon, a service, a
+  program with these flags, a sync, a tunnel) and the rules point to
+  another kind (a mount, a filter, a module, one copy);
+- you are about to choose a level above the lowest (a server, a
+  process left running) or to refuse one;
+- two rules pull apart, or the answer turns on a fact about the
+  user's machines or use that you do not have.
+
+Do not quietly build what was asked, and do not quietly build
+something else. The user may not know the alternative exists, or why
+it would be wanted, so the question carries the explanation:
+
+- what they asked for, in their words;
+- the alternative, and how it works here, in two or three plain
+  sentences with the commands they would type;
+- what each gives and costs them: what must be started, kept
+  running and watched; what happens when it fails or a machine is
+  away; what else can then use it;
+- what would make the thing they asked for the right one;
+- your recommendation, and what you will carry on with meanwhile.
+
+This is the phase to be interactive in. A question here costs a
+minute; the wrong kind of thing built costs the work and leaves
+something to own. It is not a licence to ask about everything: what
+the rules settle, and what is cheap to undo, is decided and said.
 
 Whatever the level, the piece respects the name space:
 
@@ -216,6 +250,8 @@ The sketch. What you ran, with its output, or the words "not run".
 What it trusts: what is imported and from whom, what is exported and to
 whom, anything run on the host. What it does not cover.
 
-Decide what is cheap to undo and say what you assumed. Ask first only
-for what costs: new software, a dependency, the kernel, a bind in boot,
-something started at boot, an export, another machine put to use.
+Decide what is cheap to undo and say what you assumed. Ask first for
+what costs (new software, a dependency, the kernel, a bind in boot,
+something started at boot, an export, another machine put to use) and
+where a rule bites (step 3), with the explanation that lets the user
+choose.

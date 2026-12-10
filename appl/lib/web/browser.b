@@ -3436,7 +3436,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 		else {
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -3921,6 +3921,22 @@ csspx(v: string): string
 isalnum(c: int): int
 {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '-';
+}
+
+# a script focused element n (0: none): :focus and :focus-within match
+# otherwise, which the journal of changes does not say; the whole
+# document is restyled (focus moves seldom)
+hfocus(id, n: int)
+{
+	r := realmbyid(id);
+	if(r == nil || n < 0 || n >= r.pg.doc.n || r.pg.env.focus == n)
+		return;
+	r.pg.env.focus = n;
+	d := r.pg.doc;
+	d.changed = nil;
+	d.kids = nil;
+	d.nchanged = -1;
+	d.gen++;
 }
 
 hbox(id, n: int): (int, int, int, int, int)

@@ -3032,7 +3032,8 @@ heightmatters(b: ref Box): int
 			continue;
 		st := k.st;
 		if(st.height.pct != 0.0 || st.minheight.pct != 0.0 || st.maxheight.pct != 0.0 || isabs(k) ||
-		   st.basis.pct != 0.0 && b.kind == Kflex && b.st.flexdir >= 2)	# a column item's percentage basis
+		   st.basis.pct != 0.0 && b.kind == Kflex && b.st.flexdir >= 2 ||	# a column item's percentage basis
+		   st.position == Style->Prelative && (st.top.pct != 0.0 || st.bottom.pct != 0.0))	# offset by a percentage of it (position-relative-percentage-top-002)
 			return 1;
 		if(heightmatters(k))
 			return 1;
@@ -5680,7 +5681,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 	}
 	gapmain := res(st.colgap, cw);
-	gapcross := res(st.rowgap, cw);
+	gapcross := res(st.rowgap, nz(ch));	# a row gap's percentage is of the height, none while it is not known (gap-percentage-wrap)
 	if(!row) {
 		(gapmain, gapcross) = (gapcross, gapmain);
 		if(st.rowgap.kind == Style->Lnormal)
@@ -5781,6 +5782,13 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 		if(base < 0 && rath >= 0)
 			base = transferred(k, rath);
+		if(base < 0 && row && k.kind == Kreplaced && k.orth == nil && ks.height.kind == Style->Lauto &&
+		   ch >= 0 && !wrap && flexstretched(k, st) && (ar := aspectn(k)) > 0.0) {
+			# an image stretched to a definite line: its width at that
+			# height (§9.2.3 B; relayout-intrinsic-block-size)
+			if((sh := clamph(k, ch - k.mt - k.mb, ch) - vextra(k)) >= 0)
+				base = ir(real sh * ar) + hextra(k);
+		}
 		if(base < 0) {
 			# content size
 			if(row) {
@@ -5885,6 +5893,13 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 						minm = zapplyv(k, mnv, minm);
 				}
 			}
+		}
+		if(row && k.kind == Ktable && ks.width.kind == Style->Lauto) {
+			# a table shrinks no narrower than its content, whatever
+			# its min-width (table-as-item-fixed-min-width-3)
+			(tmn, nil) := intrinsic(k);
+			if(tmn - mgs(k) > minm)
+				minm = tmn - mgs(k);
 		}
 		if(row && minm < hextra(k))
 			minm = hextra(k);
@@ -6076,7 +6091,10 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				# it; Vercel's hero, flex-1 columns in a column of min-height:
 				# min(100svh - ..., 1100px), kept their content's height)
 				oa := asauto;
-				if(ch >= 0 || fixedmain || clamped) {
+				if(ch >= 0 || fixedmain || clamped ||
+				   ks.height.kind != Style->Lauto && specheight(k, -1) >= 0 && specheight(k, -1) != m) {
+					# (a height of its own flexed to another: the flexed one,
+					# flex-minimum-height-flex-items-029)
 					imposed = k;
 					imposedh = m;
 				} else if(ks.basis.kind != Style->Lauto && !(ks.basis.kind == Style->Lpx && ks.basis.pct == 0.0))
@@ -6466,6 +6484,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				if(al == Style->ALstretch && ks.width.kind == Style->Lauto &&
 				   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto) {
 					nw := clampw(k, lc - k.ml - k.mr, cw);
+					if(k.kind == Ktable && nw < k.w)
+						nw = k.w;	# no narrower than its columns (table-as-item-stretch-cross-size-4)
 					if(nw != k.w && wrap) {
 						# measured fit-content: laid out again at the line's size
 						k.w = nw;
@@ -6555,8 +6575,17 @@ flexcrossw(k, b: ref Box, cw: int): int
 	# the container's; across several lines it is measured fit-content
 	# first, the lines sized from that (§9.4 step 7; gap-007)
 	if((al == Style->ALnormal || al == Style->ALstretch) && b.st.flexwrap == 0 &&
-	   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto)	# (an auto margin takes the room: not stretched, auto-margins-003)
-		return clampw(k, cw - k.ml - k.mr, cw);
+	   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto) {	# (an auto margin takes the room: not stretched, auto-margins-003)
+		w = clampw(k, cw - k.ml - k.mr, cw);
+		if(k.kind == Ktable) {
+			# a table is never narrower than its content
+			# (table-as-item-stretch-cross-size-4)
+			(mn, nil) := intrinsic(k);
+			if(mn - mgs(k) > w)
+				w = mn - mgs(k);
+		}
+		return w;
+	}
 	(mn, mx) := intrinsic(k);
 	if(k.kind == Kreplaced && k.svg && k.iw == 0 && k.ih == 0)
 		mn = mgs(k);	# no natural width: the default size is contained in the room there is (Images 3 §4.3; align-items-007)

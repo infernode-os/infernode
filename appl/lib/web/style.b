@@ -1593,7 +1593,13 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"focus" or "focus-visible" =>
 		return n == m.env.focus;
 	"focus-within" =>
-		return contains(d, n, m.env.focus);
+		if(m.flat != nil && m.env.focus > 0 && m.env.focus < len m.flat.parent) {
+			# the flat tree: through the slot it is assigned to (focus-within-shadow-006)
+			for(t := m.env.focus; t > 0 && t < len m.flat.parent; t = m.flat.parent[t])
+				if(t == n)
+					return 1;
+		}
+		return composedcontains(d, n, m.env.focus);
 	"target" =>
 		return n == m.env.target;
 	"target-within" =>
@@ -1863,6 +1869,25 @@ contains(d: ref Doc, n, t: int): int
 	for(; t != 0; t = d.nodes[t].parent)
 		if(t == n)
 			return 1;
+	return 0;
+}
+
+# n is t or an ancestor of it, across shadow roots to their hosts
+# (Selectors 4 :focus-within, in the flat tree's terms: focus-within-shadow-*)
+composedcontains(d: ref Doc, n, t: int): int
+{
+	while(t != 0) {
+		if(t == n)
+			return 1;
+		p := d.nodes[t].parent;
+		if(p == 0)
+			for(l := d.shadows; l != nil; l = tl l)
+				if((hd l).t1 == t) {
+					p = (hd l).t0;
+					break;
+				}
+		t = p;
+	}
 	return 0;
 }
 
@@ -3927,7 +3952,12 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	if((sa := d.attr(n, "style")) != nil) {
 		decls := styleattr(sa, d.url);
 		for(k := 0; k < len decls; k++) {
-			mds = ref Md(tierof(unlayered, decls[k].important, unlayered), Tstyleattr, k, decls[k]) :: mds;
+			# a layer of its own above the unlayered rules, so that
+			# revert-layer there falls back to them (revert-layer-009)
+			t := unlayered + 1;
+			if(decls[k].important)
+				t = 500 + (unlayered - Tauthor) + 1;	# above every author !important
+			mds = ref Md(t, Tstyleattr, k, decls[k]) :: mds;
 			nmd++;
 		}
 	}
@@ -7186,6 +7216,7 @@ allprops := array[] of {
 	"mask-image", "object-fit", "object-position", "filter", "isolation", "mix-blend-mode", "clip-path", "will-change", "container-type", "container-name",
 	"font-family", "font-size", "font-weight", "font-style", "line-height", "text-align",
 	"text-indent", "text-transform", "white-space", "text-decoration-line", "vertical-align",
+	"outline-width", "outline-style", "outline-color", "outline-offset",	# (all: initial takes a focus ring away: text-overflow-ellipsis-editing-input)
 };
 
 # a copy of the box's border-image to change, the initial values

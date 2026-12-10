@@ -46,3 +46,5 @@ css/CSS2/tables/table-anonymous-objects-100.xht
 css/css-display/run-in/run-in-restyle-003.xht
 css/css-overflow/line-clamp/webkit-line-clamp-023.html
 css/selectors/invalidation/has-pseudo-element.html
+css/CSS2/tables/table-anonymous-objects-137.xht
+css/CSS2/tables/table-anonymous-objects-138.xht

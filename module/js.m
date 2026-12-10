@@ -105,6 +105,8 @@ Js: module
 		scroll:	ref fn(id, x, y: int);
 		console:	ref fn(id: int, s: string);	# console output, a line at a time
 		loaded:	ref fn(id: int);	# the document's scripts run and the window's load event dispatched
+		# called with the lock held: element n has the focus (0: none), for :focus and :focus-within
+		focus:	ref fn(id, n: int);
 	};
 
 	Event: adt {

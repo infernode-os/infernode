@@ -580,6 +580,7 @@ domnatives(): int
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
 	method(o, "loaded", 0, dn_loaded);
+	method(o, "focus", 1, dn_focus);
 	value(o, "url", strv(tojs(pgh.url)));
 	return o;
 }
@@ -1184,6 +1185,15 @@ dn_log(nil: V, a, n: int, nil: V, nil: int): V
 dn_drain(nil: V, nil, nil: int, nil: V, nil: int): V
 {
 	runjobs();
+	return undef;
+}
+
+# the element with the focus (0: none): the host restyles
+dn_focus(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg0(a, n, 0);
+	if(pgh.focus != nil)
+		pgh.focus(pgh.id, x);
 	return undef;
 }
 

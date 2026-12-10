@@ -3560,10 +3560,10 @@ exec(n: ref Node): int
 			exitcode = toint(tonum(eval(x.e)));
 		return CEXIT;
 	Return =>
-		v := uninit();
 		if(x.e != nil)
-			v = eval(x.e);
-		retval = v;
+			retval = eval(x.e);
+		else
+			retval = uninit();
 		return CRETURN;
 	Delete =>
 		a := arrayof(x.arr);

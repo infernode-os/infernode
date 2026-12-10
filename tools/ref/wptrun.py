@@ -40,6 +40,8 @@ ATTR = lambda name: re.compile(r'\b' + name + r'\s*=\s*("([^"]*)"|\'([^\']*)\'|(
 RELRE, HREFRE, NAMERE, CONTENTRE = ATTR('rel'), ATTR('href'), ATTR('name'), ATTR('content')
 METARE = re.compile(r'<meta\b[^>]*>', re.I)
 SCRIPTRE = re.compile(r'<script\b([^>]*)>', re.I)
+# an event handler in an attribute (<body onload=...>) is a script too
+HANDLERRE = re.compile(r'<[a-zA-Z][^>]*\son[a-z]+\s*=', re.I)
 
 
 def attr(rx, tag):
@@ -70,7 +72,7 @@ def parse(path):
     for tag in METARE.findall(src):
         if (attr(NAMERE, tag) or '').lower() == 'fuzzy':
             fuzzy = attr(CONTENTRE, tag)
-    needsjs = 'reftest-wait' in src
+    needsjs = 'reftest-wait' in src or HANDLERRE.search(src) is not None
     for a in SCRIPTRE.findall(src):
         if 'testharness' not in a and 'reftest-wait' not in a:
             needsjs = True

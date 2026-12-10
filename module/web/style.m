@@ -342,6 +342,7 @@ Style: module
 		wmode:	int;	# writing-mode (inherited): WMhtb, WMvrl, WMvlr, WMsrl, WMslr
 		torient:	int;	# text-orientation (inherited): 0 mixed, 1 upright, 2 sideways
 		xposed:	int;	# a copy laid out across: an orthogonal box's style as its content's horizontal layout sees it
+		colfill:	int;	# column-fill: 0 balance, 1 auto (not inherited)
 
 		new:	fn(): ref St;		# initial values
 	};

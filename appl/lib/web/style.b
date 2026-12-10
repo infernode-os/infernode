@@ -2797,7 +2797,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -9649,6 +9649,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				return 0;
 			st.colcount = int n;
 		}
+	"column-fill" =>
+		case id {
+		"auto" => st.colfill = 1;
+		"balance" or "balance-all" => st.colfill = 0;
+		* => return 0;
+		}
 	"column-span" =>
 		case id {
 		"all" => st.colspan = 1;
@@ -10611,6 +10617,7 @@ copyprop(d, s: ref St, nm: string)
 	"caption-side" => d.captionbottom = s.captionbottom;
 	"empty-cells" => d.hideempty = s.hideempty;
 	"column-count" => d.colcount = s.colcount;
+	"column-fill" => d.colfill = s.colfill;
 	"column-span" => d.colspan = s.colspan;
 	"column-width" => d.colwidth = s.colwidth;
 	"column-rule-width" => d.colrulew = s.colrulew;

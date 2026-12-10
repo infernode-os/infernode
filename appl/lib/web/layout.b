@@ -3509,7 +3509,10 @@ scrollsize(b: ref Box): (int, int, int, int)
 	(sx, sy) := (0, 0);
 	if((s := scrolledof(b)) != nil)
 		(sx, sy) = (s.x, s.y);
+	opos := b.pos;
+	b.pos = nil;
 	(mx, my) := descmax(b, sx, sy, 0, 0);
+	b.pos = opos;
 	# a grid's scrollable overflow takes in its tracks (Grid 2 §5.3)
 	for(gl := gridrecs; gl != nil; gl = tl gl)
 		if((hd gl).box == b) {
@@ -3522,6 +3525,15 @@ scrollsize(b: ref Box): (int, int, int, int)
 		}
 	sw := mx - b.bl + b.pr;
 	sh := my - b.bt + b.pb;
+	# boxes positioned in it take in their margin boxes, not its end
+	# padding, which is the in-flow content's (position-sticky-padding-001)
+	for(pl := opos; pl != nil; pl = tl pl) {
+		(ex, ey) := overflowmax(hd pl, sx, sy);
+		if(ex - b.bl > sw)
+			sw = ex - b.bl;
+		if(ey - b.bt > sh)
+			sh = ey - b.bt;
+	}
 	if(sw < cw)
 		sw = cw;
 	if(sh < ch)
@@ -3630,7 +3642,19 @@ stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
 	   st.left.kind == Style->Lauto && st.right.kind == Style->Lauto)
 		return;
 	cb := Rect((x + b.bl + b.pl, y + b.bt + b.pt), (x + b.w - b.br - b.pr, y + b.h - b.bb - b.pb));
-	if(isscroller(b) && b.kind != Kinline) {
+	if(k.kind == Kcell || k.kind == Krow) {
+		# a cell's or row's containing block is its table
+		# (position-sticky-table-td-top)
+		(tx, ty) := (x, y);
+		t := b;
+		while(t != nil && t.kind != Ktable) {
+			tx -= t.x;
+			ty -= t.y;
+			t = t.parent;
+		}
+		if(t != nil)
+			cb = Rect((tx + t.bl + t.pl, ty + t.bt + t.pt), (tx + t.w - t.br - t.pr, ty + t.h - t.bb - t.pb));
+	} else if(isscroller(b) && b.kind != Kinline) {
 		(sx, sy) := (0, 0);
 		if((sc := scrolledof(b)) != nil)
 			(sx, sy) = (sc.x, sc.y);
@@ -26520,14 +26544,16 @@ mcdecorated(k: ref Box): int
 	return 0;
 }
 
-# the pieces the flow may be cut between, each (top, bottom) in b's
-# border box, in order
-mcatoms(p: ref Box, oy: int, acc: list of (int, int)): list of (int, int)
+# the pieces the flow may be cut between, each (top, bottom, cut) in
+# b's border box, in order; cut is 1 for a block that may itself be cut
+# where a column ends (a block box with nothing in it to keep whole:
+# CSS Fragmentation 3 §4.4), 0 for a line or a monolithic box
+mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, int)
 {
 	if(p.lines != nil) {
 		for(i := 0; i < len p.lines; i++) {
 			ln := p.lines[i];
-			acc = (oy + ln.y, oy + ln.y + ln.h) :: acc;
+			acc = (oy + ln.y, oy + ln.y + ln.h, 0) :: acc;
 		}
 		return acc;
 	}
@@ -26536,18 +26562,46 @@ mcatoms(p: ref Box, oy: int, acc: list of (int, int)): list of (int, int)
 		if(k.inl || isabs(k))
 			continue;
 		y0 := oy + k.y;
+		vis := k.st.overflowy == Style->Ovisible && k.st.overflowx == Style->Ovisible;
 		if(k.kind == Kblock && !isfloat(k) && !mcdecorated(k) && !ismc(k) &&
-		   (k.lines == nil && len k.kids > 0 || k.lines != nil && len k.lines > 1) &&
-		   k.st.overflowy == Style->Ovisible && k.st.overflowx == Style->Ovisible)
+		   (k.lines == nil && len k.kids > 0 || k.lines != nil && len k.lines > 1) && vis)
 			acc = mcatoms(k, y0, acc);
 		else
-			acc = (y0, y0 + k.h) :: acc;
+			acc = (y0, y0 + k.h, k.kind == Kblock && !isfloat(k) && !ismc(k) && vis && k.lines == nil && len k.kids == 0) :: acc;
 	}
 	return acc;
 }
 
+# where each column starts if they are h high, at most n of them (any
+# number if n < 0), and the height the tallest needs
+mcfill(top, h, n: int, a0, a1, cut: array of int): (list of int, int)
+{
+	s := top;
+	sl := top :: nil;
+	c := 1;
+	colh := 0;
+	for(i := 0; i < len a0; i++) {
+		while(a1[i] - s > h && (n < 0 || c < n)) {
+			if(a0[i] > s)
+				s = a0[i];
+			else if(cut[i])
+				s += h;
+			else
+				break;
+			sl = s :: sl;
+			c++;
+		}
+		if(a1[i] - s > colh)
+			colh = a1[i] - s;
+	}
+	return (sl, colh);
+}
+
 # cut the flow into at most n columns of the least height that holds
-# them: each column starts at the top of the piece that did not fit
+# them: each column starts at the top of the piece that did not fit.
+# A height of its own (or a max-height) caps the columns, and with
+# column-fill: auto fills them in turn to it; what does not fit then
+# goes to columns past the last (Multicol 1 §7, §8.2)
 mcbalance(b: ref Box, n, w, g, cbh: int)
 {
 	top := b.bt + b.pt;
@@ -26557,8 +26611,9 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 		na++;
 	a0 := array[na] of int;
 	a1 := array[na] of int;
+	cut := array[na] of int;
 	for(i := na - 1; i >= 0; i--) {
-		(a0[i], a1[i]) = hd rl;
+		(a0[i], a1[i], cut[i]) = hd rl;
 		rl = tl rl;
 	}
 	bot := top;
@@ -26566,49 +26621,78 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 	for(i = 0; i < na; i++) {
 		if(a1[i] > bot)
 			bot = a1[i];
-		if(a1[i] - a0[i] > tall)
+		if(!cut[i] && a1[i] - a0[i] > tall)
 			tall = a1[i] - a0[i];
 	}
+	if(b.st.wmode != Style->WMhtb || b.st.xposed) {
+		# a vertical multicol is not laid out across: its blocks
+		# stay whole and its height does not cap it
+		# (vrl-ltr-ltr-in-multicols)
+		for(i = 0; i < na; i++)
+			cut[i] = 0;
+	}
+	lim := -1;
+	sh := specheight(b, cbh);
+	if(sh < 0 && b.st.maxheight.kind != Style->Lnone)
+		sh = spech(b, b.st.maxheight, cbh);
+	if(sh >= 0 && b.st.wmode == Style->WMhtb && !b.st.xposed)
+		lim = clamph(b, sh, cbh) - vextra(b);
+	if(lim == 0)
+		lim = 1;
 	t := bot - top;
 	h := (t + n - 1) / n;
 	if(h < tall)
 		h = tall;
 	if(h < 1)
 		h = 1;
-	for(iter := 0; iter < 2000; iter++) {
-		cols := 1;
-		s := top;
-		need := -1;
-		for(i = 0; i < na; i++) {
-			if(a1[i] - s > h && a0[i] > s) {
-				d := a1[i] - s - h;
-				if(need < 0 || d < need)
-					need = d;
-				cols++;
-				s = a0[i];
+	if(lim > 0 && (b.st.colfill || h > lim))
+		h = lim;
+	else {
+		for(iter := 0; iter < 2000; iter++) {
+			(cl, nil) := mcfill(top, h, -1, a0, a1, cut);
+			if(len cl <= n)
+				break;
+			# grow to the least height that moves a column's start
+			need := -1;
+			s := top;
+			for(i = 0; i < na; i++) {
+				while(a1[i] - s > h) {
+					d := a1[i] - s - h;
+					if(need < 0 || d < need)
+						need = d;
+					if(a0[i] > s)
+						s = a0[i];
+					else if(cut[i])
+						s += h;
+					else
+						break;
+				}
+			}
+			if(need <= 0)
+				break;
+			h += need;
+			if(lim > 0 && h >= lim) {
+				h = lim;
+				break;
 			}
 		}
-		if(cols <= n || need <= 0)
-			break;
-		h += need;
 	}
-	starts := array[n] of {* => -1};
-	starts[0] = top;
-	c := 0;
-	s := top;
-	colh := 0;
-	for(i = 0; i < na; i++) {
-		if(a1[i] - s > h && a0[i] > s && c + 1 < n) {
-			c++;
-			s = a0[i];
-			starts[c] = s;
-		}
-		if(a1[i] - s > colh)
-			colh = a1[i] - s;
+	maxn := n;
+	if(lim > 0)
+		maxn = -1;	# a height caps them: the rest overflows into more columns
+	(sl, colh) := mcfill(top, h, maxn, a0, a1, cut);
+	nc := 0;
+	for(ll := sl; ll != nil; ll = tl ll)
+		nc++;
+	starts := array[nc] of int;
+	for(i = nc - 1; i >= 0; i--) {
+		starts[i] = hd sl;
+		sl = tl sl;
 	}
-	nc := c + 1;
+	if(lim > 0 && colh > h)
+		colh = h;
 	mcdrop(b);
-	mcs = ref Mc(b, nc, w, g, starts[0:nc], colh) :: mcs;
+	mcs = ref Mc(b, nc, w, g, starts, colh) :: mcs;
 	if(specheight(b, cbh) < 0)
 		b.h = clamph(b, colh + vextra(b), cbh);
 }

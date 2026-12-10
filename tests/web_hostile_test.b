@@ -355,6 +355,22 @@ testBidiLongLine(t: ref T)
 	t.assert(ms < 8000, sys->sprint("a line of 10000 padded boxes took %d ms", ms));
 }
 
+testBorderGradient(t: ref T)
+{
+	s := "<style>li { padding: 1000px; border: 10px solid; border-image: linear-gradient(red, blue) 100 stretch }</style><ol>";
+	for(i := 0; i < 12; i++)
+		s += "<li>x";
+	writefile(t, "bordergrad.html", s + "</ol>");
+	# painted as a session does, again and again (each paint made the
+	# whole of each box's gradient, 6 million pixels a box)
+	t0 := sys->millisec();
+	for(i = 0; i < 10; i++)
+		renderclean(t, "bordergrad.html", 800, 8000);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("bordergrad.html %d ms", ms));
+	t.assert(ms < 8000, sys->sprint("ten paints of large boxes with a gradient border image took %d ms", ms));
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -453,6 +469,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SvgArcNaN", testSvgArcNaN);
 	run("LongWordBreak", testLongWordBreak);
 	run("BidiLongLine", testBidiLongLine);
+	run("BorderGradient", testBorderGradient);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

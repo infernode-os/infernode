@@ -15108,6 +15108,8 @@ roundeddraw(dst: ref Image, r: Rect, src: ref Image, sp: Point, path: ref Path)
 # the slices; the corners go into the corners of the border image
 # area, the edges along its sides, stretched or tiled, the middle into
 # the rest when fill is asked; it takes the place of the border styles
+Maxgradimg: con 1 << 19;	# pixels of a gradient made for a border image
+
 paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 {
 	bi := b.st.bimage;
@@ -15120,17 +15122,30 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	ol := bimoutset(bi.outset[3], b.bl);
 	area := Rect((r.min.x - ol, r.min.y - ot), (r.max.x + oright, r.max.y + ob));
 	img: ref Image;
+	gs := 1.0;	# the image's pixels to one of the area's (a gradient's)
+	gbg: ref Style->Bg;	# the gradient, made once the slices are known
 	u := bgurl(bi.src);
 	if(u == nil) {
 		# a gradient: it has no size of its own, so it is the area's
 		# (border-image-outset-003)
 		if(bi.src.kind != Css->Kfunction || !rectok(area))
 			return 0;
-		img = display.newimage(Rect((0, 0), (area.dx(), area.dy())), Draw->RGBA32, 0, Draw->Transparent);
+		# made a pixel at a time (below, only where it is drawn from): a
+		# large box's at no more than Maxgradimg pixels, its slices
+		# given in the area's pixels scaled with it (a box 583pt padded
+		# made millions of pixels for each paint, of each of a list's
+		# items, and a page never finished)
+		(gw, gh) := (area.dx(), area.dy());
+		if(real gw * real gh > real Maxgradimg) {
+			gs = math->sqrt(real Maxgradimg / (real gw * real gh));
+			gw = max(1, ir(real gw * gs));
+			gh = max(1, ir(real gh * gs));
+		}
+		img = display.newimage(Rect((0, 0), (gw, gh)), Draw->RGBA32, 0, Draw->Transparent);
 		if(img == nil)
 			return 0;
-		paintgradient(img, b, img.r, ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
-			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0));
+		gbg = ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
+			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0);
 	} else if((svg := bgsvgof(u)) != nil) {
 		# an SVG at its own size, or the area's where it has none
 		# (border-image-image-type-001)
@@ -15163,10 +15178,10 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	# that overlap are scaled down together, to whole pixels rounded
 	# up, so that a 1 by 1 image sliced at 100% still has its corners
 	# (§6.2; border-image-006)
-	st := slicev(bi.slice[0], ih);
-	sr := slicev(bi.slice[1], iw);
-	sb := slicev(bi.slice[2], ih);
-	sl := slicev(bi.slice[3], iw);
+	st := slicev(bi.slice[0], ih, gs);
+	sr := slicev(bi.slice[1], iw, gs);
+	sb := slicev(bi.slice[2], ih, gs);
+	sl := slicev(bi.slice[3], iw, gs);
 	if(st + sb > ih) {
 		f := real ih / real (st + sb);
 		st = ceil(real st * f);
@@ -15177,13 +15192,28 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 		sl = ceil(real sl * f);
 		sr = ceil(real sr * f);
 	}
+	# a gradient is made only where it is drawn from: the edges, and
+	# the middle if it is filled
+	if(gbg != nil) {
+		parts := Rect((0, 0), (iw, st)) :: Rect((0, ih - sb), (iw, ih)) ::
+			Rect((0, st), (sl, ih - sb)) :: Rect((iw - sr, st), (iw, ih - sb)) :: nil;
+		if(bi.fill)
+			parts = Rect((sl, st), (iw - sr, ih - sb)) :: parts;
+		for(; parts != nil; parts = tl parts) {
+			if(!rectok(hd parts))
+				continue;
+			img.clipr = hd parts;
+			paintgradient(img, b, img.r, gbg);
+		}
+		img.clipr = img.r;
+	}
 	# widths: a number is that many border widths, auto the slice, else
 	# a length or a percentage of the border box; too wide, they are
 	# scaled down together (§6.3)
-	wt := bimwidth(bi.width[0], b.bt, st, r.dy());
-	wr := bimwidth(bi.width[1], b.br, sr, r.dx());
-	wb := bimwidth(bi.width[2], b.bb, sb, r.dy());
-	wl := bimwidth(bi.width[3], b.bl, sl, r.dx());
+	wt := bimwidth(bi.width[0], b.bt, ir(real st / gs), r.dy());
+	wr := bimwidth(bi.width[1], b.br, ir(real sr / gs), r.dx());
+	wb := bimwidth(bi.width[2], b.bb, ir(real sb / gs), r.dy());
+	wl := bimwidth(bi.width[3], b.bl, ir(real sl / gs), r.dx());
 	f := 1.0;
 	if(wl + wr > area.dx() && wl + wr > 0)
 		f = real area.dx() / real (wl + wr);
@@ -15236,9 +15266,9 @@ ceil(x: real): int
 	return n;
 }
 
-slicev(l: Style->Len, size: int): int
+slicev(l: Style->Len, size: int, scale: real): int
 {
-	v := ir(l.px + l.pct * real size / 100.0);
+	v := ir(l.px * scale + l.pct * real size / 100.0);
 	if(v < 0)
 		v = 0;
 	if(v > size)

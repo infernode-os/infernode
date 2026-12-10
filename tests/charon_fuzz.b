@@ -153,6 +153,7 @@ one(id, url: string, w, h, seed: int)
 	spawn worker(url, w, h, seed, pidc, done);
 	pid := <-pidc;
 	reported: list of int;
+	hung := 0;
 	for(;;) {
 		finished := 0;
 		alt {
@@ -169,6 +170,7 @@ one(id, url: string, w, h, seed: int)
 			if(cursession != nil)
 				sys->fprint(stderr, "lock held by %d\n", cursession.lkpid);
 			stacks(pid);
+			hung = 1;
 			break;
 		}
 		sys->sleep(25);
@@ -180,7 +182,7 @@ one(id, url: string, w, h, seed: int)
 	reported = broken(id, reported);
 	killgrp(pid);
 	killbroken(reported);
-	if(nr == 0 && len reported == 0)
+	if(!hung && nr == 0 && len reported == 0)
 		sys->fprint(stderr, "ok %s %d\n", id, sys->millisec() - t0);
 	sys->fprint(stderr, "mem %s%s\n", id, pools());
 }

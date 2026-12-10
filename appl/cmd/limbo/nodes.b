@@ -398,6 +398,10 @@ folds(n: ref Node): ref Node
 {
 	if(hasside(n, 1))
 		return n;
+	# a real need not equal itself: x != x for a NaN, and x - x is
+	# a NaN for a NaN or an infinity.  nothing is folded for reals.
+	if(n.left != nil && n.left.ty == treal)
+		return n;
 	case(n.op){
 	Oeq or
 	Oleq or

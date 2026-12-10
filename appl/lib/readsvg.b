@@ -2843,8 +2843,7 @@ atan_approx(x: real): real
 	# limbo branches past an if on the inverse comparison, so for a
 	# NaN both tests below were true and 1/NaN recursed until the
 	# stack had taken the main pool, then again for the next arc (the
-	# page hung, and everything else was refused memory).  x != x
-	# does not catch it: limbo takes a value for equal to itself.
+	# page hung, and everything else was refused memory).
 	if(math->isnan(x))
 		return 0.0;
 	if(x > 1.0)

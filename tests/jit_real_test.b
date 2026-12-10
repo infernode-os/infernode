@@ -100,7 +100,7 @@ testArith(t: ref T)
 	sameb(t, y, math->realbits64(2.5), "1 + .5 + .5 + .5, accumulated");
 }
 
-# by its bits: limbo folds x != x, so that cannot tell
+# by its bits, as Math->isnan does
 isnan(x: real): int
 {
 	b := bits(x);
@@ -139,6 +139,39 @@ testCompare(t: ref T)
 	for(x := v[PZERO]; x < v[THREE]; x += v[HALF])
 		n++;
 	t.asserteq(n, 6, "0 to 3 by .5");
+}
+
+# A real compared with itself, or taken from itself, is not folded by
+# the compiler: x != x is true and x == x false for a NaN, and x - x is
+# a NaN for a NaN and an infinity (limbo folded each of them as for an
+# int: x != x was false, so a NaN guard written so never fired).
+testSelf(t: ref T)
+{
+	x := v[NAN];
+	s := "";
+	if(x < x) s += "<"; else s += ".";
+	if(x <= x) s += "l"; else s += ".";
+	if(x > x) s += ">"; else s += ".";
+	if(x >= x) s += "g"; else s += ".";
+	if(x == x) s += "="; else s += ".";
+	if(x != x) s += "!"; else s += ".";
+	t.assertseq(s, cmp(x, v[NAN]), "NaN ? itself as NaN ? another NaN");
+	t.assert(x != x, "NaN != itself");
+	t.assert(!(x == x), "NaN == itself is false");
+	ne := x != x;
+	t.asserteq(ne, 1, "NaN != itself as a value");
+	eq := x == x;
+	t.asserteq(eq, 0, "NaN == itself as a value");
+	t.assert(isnan(x - x), "NaN - itself is a NaN");
+	y := v[INF];
+	t.assert(isnan(y - y), "Inf - itself is a NaN");
+	t.assert(y == y, "Inf == itself");
+	z := v[TWO];
+	t.assert(z == z && !(z != z), "2 == itself");
+	sameb(t, z - z, big 0, "2 - itself is +0");
+	i := 7;
+	t.assert(i == i && !(i != i), "an int == itself");
+	t.asserteq(i - i, 0, "an int - itself");
 }
 
 testConvert(t: ref T)
@@ -202,6 +235,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	run("Arith", testArith);
 	run("Compare", testCompare);
+	run("Self", testSelf);
 	run("Convert", testConvert);
 	run("Negate", testNegate);
 	run("Move", testMove);

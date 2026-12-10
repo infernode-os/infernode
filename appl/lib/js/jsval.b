@@ -41,9 +41,9 @@ isobj(v: V): int
 	return v.t == Tobj;
 }
 
-# (not x != x: the Limbo compiler folds that to 0, and turns ordered
-# comparisons into their inverse for branches, which is wrong for a NaN;
-# so a NaN is tested for before any ordered comparison that may meet one)
+# (the Limbo compiler turns ordered comparisons into their inverse for
+# branches, which is wrong for a NaN; so a NaN is tested for before any
+# ordered comparison that may meet one)
 isnan(x: real): int
 {
 	return math->isnan(x);

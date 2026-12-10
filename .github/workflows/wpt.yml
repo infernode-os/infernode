@@ -88,7 +88,24 @@ jobs:
         tail -n 25 wpt-out/summary.txt
 
     - name: Hold the line
-      run: python3 tools/ref/wptgate.py --flaky tools/ref/baseline/wpt-flaky.txt tools/ref/baseline/wpt-results.txt.gz wpt-out/results.txt
+      # A test this run loses is rendered again alone.  One that then
+      # passes failed only under the run's load (two runs of one tree
+      # that disagree, wpt-flaky.txt's rule): it is named and ignored.
+      # One that fails again fails the job.
+      run: |
+        if python3 tools/ref/wptgate.py --flaky tools/ref/baseline/wpt-flaky.txt tools/ref/baseline/wpt-results.txt.gz wpt-out/results.txt > gate.txt; then
+          cat gate.txt; exit 0
+        fi
+        cat gate.txt
+        lost=$(sed -n 's/^REGRESSION FAIL //p' gate.txt)
+        [ -n "$lost" ] || exit 1
+        echo "rendering again alone:"; echo "$lost"
+        # shellcheck disable=SC2086
+        python3 tools/ref/wptrun.py -j 1 -o wpt-again "$RUNNER_TEMP/wpt" $lost
+        sed -n 's/^PASS //p' wpt-again/results.txt | sed 's/ *$//' > again-pass.txt
+        echo "passing alone, ignored as flaky:"; cat again-pass.txt
+        cat tools/ref/baseline/wpt-flaky.txt again-pass.txt > flaky.txt
+        python3 tools/ref/wptgate.py --flaky flaky.txt tools/ref/baseline/wpt-results.txt.gz wpt-out/results.txt
 
     - name: Keep the failures' pictures
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

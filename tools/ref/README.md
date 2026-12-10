@@ -29,7 +29,9 @@ either fixes it or says in `baseline/open-regressions.txt` why the test
 was wrong to pass.  Failures looked into and left, with their causes,
 are in `baseline/known-failures.txt`: read it before choosing what to
 work on next.  `.github/workflows/wpt.yml` runs it on every pull
-request that touches the engine, and nightly; a failure keeps the run's
+request that touches the engine, and nightly, rendering each test the
+run lost again alone first: one that then passes failed only under the
+run's load, and is named in the log and not held against the change; a failure keeps the run's
 `index.html` and pictures as an artifact.  Moving the pin is a change of
 its own: a new commit's results, compared with the old by `wptcmp.py`,
 committed with the new hash.

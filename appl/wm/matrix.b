@@ -2358,6 +2358,18 @@ loadservicemodules()
 		}
 		se.outdir = "/tmp/matrix/" + se.name;
 		ensuredir(se.outdir);
+		# the line's words after the mount, for the module to read
+		pf := se.outdir + "/params";
+		if(se.params == "")
+			sys->remove(pf);
+		else {
+			fd := sys->create(pf, Sys->OWRITE, 8r644);
+			if(fd == nil || sys->fprint(fd, "%s\n", se.params) < 0) {
+				sys->fprint(stderr, "matrix: %s: cannot write %s: %r\n", se.name, pf);
+				continue;
+			}
+			fd = nil;
+		}
 		err := mod->init(se.mount, se.outdir);
 		if(err != nil) {
 			sys->fprint(stderr, "matrix: init %s: %s\n", se.name, err);

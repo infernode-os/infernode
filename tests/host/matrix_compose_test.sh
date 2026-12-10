@@ -75,12 +75,19 @@ DRV
 	echo "sleep 2; echo '== LIVE1'; grep '^left' /mnt/matrix/composition; echo"
 	echo "echo '== LONG-DIRECT'; x = \"{cat /tmp/long.direct}; echo -n \$x > /mnt/matrix/composition; sleep 3"
 	echo "echo '== LIVE2'; grep '^left' /mnt/matrix/composition; cat /mnt/matrix/composition | wc -c"
+	run PARAMS 'compose service sysmon-svc /tmp/matrix every=5 cpu,mem'
+	echo "sleep 2; echo '== PARAMFILE'; cat /tmp/matrix/sysmon-svc/params; echo"
+	run BADPARAM 'compose service sysmon-svc /tmp/matrix a{b}'
+	run UPPARAM 'compose service sysmon-svc /tmp/matrix in=../../x'
+	echo "echo '== PARAMFILE2'; cat /tmp/matrix/sysmon-svc/params; echo"
+	run NOPARAMS 'compose service sysmon-svc /tmp/matrix'
+	echo "sleep 2; echo '== PARAMFILE3'; ls /tmp/matrix/sysmon-svc/params >[2=1]; echo"
 	echo "echo '== DONE'"
 	echo "echo halt > /dev/sysctl"
 } > "$H/tmp/drv.sh"
 
 LOG=$H/log
-with_timeout 150 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "bind -c '#U*$H/tmp' /tmp; run /tmp/drv.sh" </dev/null >"$LOG" 2>&1 || true
+with_timeout 200 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "bind -c '#U*$H/tmp' /tmp; run /tmp/drv.sh" </dev/null >"$LOG" 2>&1 || true
 grep -q '^== DONE' "$LOG" || { echo "FAIL: the driver did not finish"; tail -30 "$LOG"; exit 1; }
 
 sec() {
@@ -110,6 +117,13 @@ hasnot "and its end is not loaded as one" LIVE1 '^left app'
 hasnot "written to the runtime, it is one composition" LIVE2 '^left app'
 n=$(sec LIVE2 | tail -1 | tr -d ' \n')
 [ "${n:-0}" -gt 8192 ] 2>/dev/null && pass "all of it ($n bytes)" || fail "the long composition was not loaded whole (${n:-none} bytes)"
+has "a service line's words after the mount are taken" PARAMS 'reload applied'
+has "and are the one line of the service's params file" PARAMFILE '^every=5 cpu,mem$'
+has "a word with a brace in it is refused" BADPARAM '^error: unsafe service parameter'
+has "so is a step up a path" UPPARAM '^error: unsafe service parameter'
+has "the params file is as it was after the refusals" PARAMFILE2 '^every=5 cpu,mem$'
+has "the line without words is taken" NOPARAMS 'reload applied'
+has "and the params file is gone" PARAMFILE3 'does not exist'
 [ ! -e "$H/tmp/app-ran" ] && pass "no app was started" || fail "the app of the long composition's end ran"
 
 if [ "$FAILED" -ne 0 ]; then

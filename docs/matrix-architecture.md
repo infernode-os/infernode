@@ -172,6 +172,13 @@ kinds sit in different trust domains:
   IS the capability grant; `service foo /` is an explicit
   whole-namespace grant. If the grant cannot be constructed (e.g. the
   mount does not exist), the service fails closed and never runs.
+  Words after the mount on a service's line (`service fit /tmp/matrix
+  layers=4,16,1 epochs=30`) are its parameters: Matrix writes them,
+  joined by single blanks, as the one line of `params` in the
+  service's output directory before its `init`, and removes that file
+  when there are none. They are data to the module, which reads them
+  from the one place it may write; they widen nothing. A service whose
+  parameters change on a reload is shut down and started again.
 - **Display modules are trusted.** They draw into a shared image and
   handle events synchronously inside the Matrix process, so per-process
   namespace confinement cannot apply. Matrix loads them from the local

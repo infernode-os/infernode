@@ -46,7 +46,9 @@ Runtime:
 Composition grammar (one entry per line):
   layout <hsplit|vsplit> <n> <m>     split the pane
   <region> <module> <mount>          display module in a region
-  service <name> <mount>             headless service module
+  service <name> <mount> [word ...]  headless service module; the words
+                                     are its parameters (its man page
+                                     says which it takes)
   watch <path>                       then arms: <pattern> -> <action>
                                      (load <name>, unload, pin <name>,
                                      notify <message>)
@@ -56,7 +58,8 @@ service line (and a watch) you compose must mount Matrix's own data,
 /tmp/matrix/..., or be a line the live composition already has. To
 use a service with a wider mount, load the library composition that
 has it (ctl load <name>, then 'composition' shows its lines) and keep
-that service line as it is in what you compose. Hosting an app
+that service line as it is in what you compose. A parameter is a word of letters,
+digits and ._=,:/+-@% with no ".." in it. Hosting an app
 ("<region> app ...") is not yours to compose.
 
 Matrix must be running: 'launch matrix' (GUI) or wm/matrix -h

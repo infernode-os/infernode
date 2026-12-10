@@ -327,8 +327,11 @@ agentcomposepolicy(text: string): string
 			if(n != 4 || !orient(hd rest) || !ratio(hd tl rest) || !ratio(hd tl tl rest))
 				return "layout needs: hsplit|vsplit ratio ratio";
 		"service" =>
-			if(n != 3)
+			if(n < 3)
 				return "service needs: name mount";
+			for(pl := tl tl rest; pl != nil; pl = tl pl)
+				if(!safeparam(hd pl))
+					return "unsafe service parameter: " + hd pl;
 			if(!safeleaf(hd rest))
 				return "unsafe service module name";
 			mount := hd tl rest;
@@ -607,6 +610,29 @@ safeleaf(s: string): int
 		   (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')
 			continue;
 		return 0;
+	}
+	return 1;
+}
+
+# A word after a service's mount, as an agent may write one: data to
+# the module, of letters, digits and a little punctuation, with no
+# step up a path in it.
+safeparam(s: string): int
+{
+	if(s == "" || len s > 255)
+		return 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == '.' && i+1 < len s && s[i+1] == '.')
+			return 0;
+		if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+			continue;
+		case c {
+		'.' or '_' or '=' or ',' or ':' or '/' or '+' or '-' or '@' or '%' =>
+			;
+		* =>
+			return 0;
+		}
 	}
 	return 1;
 }

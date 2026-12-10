@@ -82,7 +82,11 @@ ModuleAssign: adt
 	args: string;
 };
 
-# "service name mount" line.  outdir/mod/pid are runtime state.
+# "service name mount [word ...]" line.  outdir/mod/pid are runtime
+# state.  The words after the mount are the service's parameters,
+# joined by single blanks: Matrix writes them as the one line of
+# outdir/params before the module's init, and removes that file when
+# there are none.
 ServiceEntry: adt
 {
 	name: string;
@@ -90,6 +94,7 @@ ServiceEntry: adt
 	outdir: string;
 	mod: MatrixService;
 	pid: int;
+	params: string;
 };
 
 # "watch <path>" block: arms are (pattern, action) pairs in file order.

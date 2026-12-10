@@ -74,11 +74,17 @@ There are no partials.
 .TP
 .B tts
 Write text, at most 4096 bytes; then read its sound on the same open
-file to end of file: 16 kHz, mono, 16-bit little-endian.
+file to end of file: mono, 16-bit little-endian, at the rate
+.B ctl
+gives as
+.B ttsrate
+(16 kHz for flite's voices, 48 kHz for the onnx backend's).
 The reads follow on from the write, whatever their offset.
 .TP
 .B voices
-The voices built in, a line each.
+The voices that can be set, a line each: those built in, then those
+whose files are in
+.BR /lib/speech/voices .
 .PP
 Recognition is whisper.cpp's, on the utterance once it has ended, in a
 process of its own, so
@@ -110,6 +116,46 @@ Synthesis is flite's, with its voices
 .B awb
 and
 .BR kal16 .
+.PP
+Where the emulator was built with ONNX Runtime's header
+.RB ( "tts onnx"
+in
+.BR ctl ),
+a voice may also be one of Kokoro's, each a file
+.IB name .bin
+in
+.B /lib/speech/voices
+beside the model they share,
+.BR kokoro-v1.0.onnx ,
+and a pronouncing dictionary
+.RB ( gb_gold.json
+and
+.B gb_silver.json
+for a voice whose name begins
+.BR b ,
+.B us_
+for the others);
+.IR speechmodel (1)
+fetches them.
+ONNX Runtime itself is not part of the emulator: its library is opened
+when such a voice first speaks
+.RB ( libonnxruntime.so
+in that directory, or the system's).
+If the voice set cannot speak (no library, no model, a damaged file),
+the first voice built in speaks instead and
+.B ctl
+has a line
+.RI \(lq voice
+.IR "name" :
+.IR why ;
+.B using
+.IR other \(rq
+until a voice is set again.
+Words are pronounced from the dictionary, by rules after misaki's; a
+word it lacks is sounded out by flite's rules, and a word that is said
+differently as noun and verb is taken by flite's tagger's opinion, a
+sentence's first word as a verb.
+A tense is not told: read is always the present.
 .PP
 Each half is built in only where its library is when the emulator is
 built (whisper.cpp's pkg-config file; flite's headers).

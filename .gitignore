@@ -394,3 +394,6 @@ lib/speech/models/.*.part
 # starts.  It was tracked, empty, and every fetch through web(2) left
 # the tree changed.
 /services/webget/webget.log
+
+lib/speech/voices/
+android-app/app/src/main/jniLibs/arm64-v8a/libonnxruntime.so

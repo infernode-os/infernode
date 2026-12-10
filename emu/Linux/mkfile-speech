@@ -16,5 +16,14 @@ FLITE_LIBS=`if test -f /usr/include/flite/flite.h; then echo -Wl,-Bstatic -lflit
 WHISPER_CFLAGS=`if pkg-config --exists whisper 2>/dev/null; then echo -DHAVE_WHISPER; pkg-config --cflags whisper; fi`
 WHISPER_LIBS=`if pkg-config --exists whisper 2>/dev/null; then echo -L$(pkg-config --variable=libdir whisper) -Wl,--start-group -lwhisper -lggml -lggml-cpu -lggml-base -Wl,--end-group -lstdc++ -lm -lpthread; fi`
 
-SPEECHFLAGS=$FLITE_CFLAGS $WHISPER_CFLAGS
-SPEECHLIBS=$WHISPER_LIBS $FLITE_LIBS
+# ONNX Runtime (MIT): Kokoro's voices (speechkokoro.c), optional.  Only
+# its C header is needed to build (~/sdks/onnxruntime, a release of it
+# unpacked or a link to one: include/onnxruntime_c_api.h); the library is not linked but
+# opened when a voice is first wanted, so the emulator runs without it
+# and says so.  It needs flite too (its text analysis).
+ONNX_DIR=$HOME/sdks/onnxruntime
+ONNX_CFLAGS=`if test -f $ONNX_DIR/include/onnxruntime_c_api.h && test -f /usr/include/flite/flite.h; then echo -DHAVE_ONNX -I$ONNX_DIR/include; fi`
+ONNX_LIBS=`if test -f $ONNX_DIR/include/onnxruntime_c_api.h && test -f /usr/include/flite/flite.h; then echo -ldl; fi`
+
+SPEECHFLAGS=$FLITE_CFLAGS $WHISPER_CFLAGS $ONNX_CFLAGS
+SPEECHLIBS=$WHISPER_LIBS $FLITE_LIBS $ONNX_LIBS

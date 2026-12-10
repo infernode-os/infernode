@@ -50,7 +50,16 @@ this way.
 removes a model.
 .PP
 The catalogue is lines of
-.IR "name bytes sha256 url description" ;
+.IR "name bytes sha256 url description" ,
+a recognition model each, kept in
+.BR /lib/speech/models ;
+a line that begins
+.B voice
+or
+.B part
+before those is a voice, or a file every voice needs, kept in
+.BR /lib/speech/voices .
+Fetching a voice fetches the parts that are not there first.
 only names of letters, digits, dot, dash and underscore and
 .B https
 URLs are taken from it.

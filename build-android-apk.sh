@@ -184,6 +184,15 @@ for abi in $ABIS; do
     cp "$ROOT/emu/Android/libemu.so" "$JNILIBS/libemu.so"
     echo "    -> $JNILIBS/libemu.so"
 
+    # ONNX Runtime, for the speech engine's onnx voices (speechkokoro.c
+    # opens it by name when one is first wanted): beside libemu.so if
+    # the builder has it, and not there if not (flite speaks then).
+    rm -f "$JNILIBS/libonnxruntime.so"
+    if [ "$abi" = arm64-v8a ] && [ -f "$HOME/sdks/onnxruntime-android/lib/libonnxruntime.so" ]; then
+        cp "$HOME/sdks/onnxruntime-android/lib/libonnxruntime.so" "$JNILIBS/libonnxruntime.so"
+        echo "    -> $JNILIBS/libonnxruntime.so"
+    fi
+
     # Stale libSDL3.so from a previous --gui sdl3 build would still be
     # packaged into a headless APK. Clear it out when not using SDL3.
     if [ "$GUIBACK" != "sdl3" ]; then
@@ -224,6 +233,7 @@ cp -a "$ROOT/dis"    "$ASSETS/dis"
 # (tools/speech-models.sh) stays here.  The phone's user fetches theirs
 # from Settings > Speech (speechmodel(1), lib/speech/catalog).
 rm -f "$ASSETS"/lib/speech/models/*.bin "$ASSETS"/lib/speech/models/.*.part
+rm -rf "$ASSETS"/lib/speech/voices	# fetched voices and their library: none is shipped
 [ -d "$ROOT/module" ] && cp -a "$ROOT/module" "$ASSETS/module" || true
 [ -d "$ROOT/fonts" ]  && cp -a "$ROOT/fonts"  "$ASSETS/fonts"  || true
 [ -d "$ROOT/icons" ]  && cp -a "$ROOT/icons"  "$ASSETS/icons"  || true

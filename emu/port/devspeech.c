@@ -56,6 +56,15 @@ extern cst_voice *register_cmu_us_rms(const char *voxdir);
 extern cst_voice *register_cmu_us_awb(const char *voxdir);
 extern cst_voice *register_cmu_us_kal16(const char *voxdir);
 #endif
+#if defined(HAVE_ONNX) && defined(HAVE_FLITE)
+/*
+ * the onnx backend: Kokoro's voices, where ONNX Runtime's header was
+ * found at build time; whether the library and a voice are there is
+ * found out when one is asked for (speechkokoro.c)
+ */
+#define KOKORO
+#include "speechkokoro.c"
+#endif
 
 enum {
 	Qdir = 0,
@@ -97,6 +106,7 @@ typedef struct Said Said;
 struct Said {
 	short	*pcm;
 	long	n;		/* samples */
+	int	rate;
 	long	pos;		/* bytes read: reads follow on from the write, whatever its offset */
 };
 
@@ -123,6 +133,7 @@ static struct {
 	int	working;	/* the kproc runs */
 
 	QLock	tl;		/* synthesis, one at a time */
+	char	ttswhy[256];	/* why the voice set was not used the last time, if it was not */
 #ifdef HAVE_WHISPER
 	struct whisper_context	*wctx;
 	char	loaded[Namelen];
@@ -163,7 +174,23 @@ isvoice(char *v)
 	for(i = 0; voicenames[i] != nil; i++)
 		if(strcmp(voicenames[i], v) == 0)
 			return 1;
+#ifdef KOKORO
+	if(safename(v, Namelen) && kk_isvoice(rootdir, v))
+		return 1;
+#endif
 	return 0;
+}
+
+/* the rate of the sound the voice set will make */
+static int
+voicerate(char *v)
+{
+#ifdef KOKORO
+	if(sp.ttswhy[0] == 0 && kk_isvoice(rootdir, v))
+		return 2 * KKrate;
+#endif
+	USED(v);
+	return Rate;
 }
 
 /* a record to every reader of text */
@@ -499,11 +526,32 @@ ended(short *pcm, long n)
  * Synthesis
  */
 
+#ifdef HAVE_FLITE
+static cst_voice *flitevoices[nelem(voicenames)];
+
+/* called with sp.tl held */
+static void
+fliteup(void)
+{
+	if(sp.fliteup)
+		return;
+	/* in voicenames' order */
+	flite_init();
+	flitevoices[0] = register_cmu_us_slt(nil);
+	flitevoices[1] = register_cmu_us_rms(nil);
+	flitevoices[2] = register_cmu_us_awb(nil);
+	flitevoices[3] = register_cmu_us_kal16(nil);
+	sp.fliteup = 1;
+#ifdef KOKORO
+	kk_flite = flitevoices[0];	/* its text analysis is the onnx backend's too */
+#endif
+}
+#endif
+
 static void
 say(Said *s, char *text)
 {
 #ifdef HAVE_FLITE
-	static cst_voice *voices[nelem(voicenames)];
 	cst_voice *v;
 	cst_wave *w;
 	char voice[Namelen];
@@ -517,19 +565,52 @@ say(Said *s, char *text)
 		qunlock(&sp.tl);
 		nexterror();
 	}
-	if(!sp.fliteup){
-		/* in voicenames' order */
-		flite_init();
-		voices[0] = register_cmu_us_slt(nil);
-		voices[1] = register_cmu_us_rms(nil);
-		voices[2] = register_cmu_us_awb(nil);
-		voices[3] = register_cmu_us_kal16(nil);
-		sp.fliteup = 1;
+	fliteup();
+#ifdef KOKORO
+	if(kk_isvoice(rootdir, voice)){
+		short *pcm;
+		long n;
+
+		if(kk_say(rootdir, voice, text, &pcm, &n) == 0){
+			long j;
+
+			/*
+			 * its sound is at 24 kHz, which audio(3) does not play:
+			 * given out at twice that, each sample and the mean of
+			 * it and the next
+			 */
+			free(s->pcm);
+			s->pcm = malloc(2 * n * sizeof(short) + 1);
+			if(s->pcm == nil){
+				(free)(pcm);
+				s->n = 0;
+				error(Enomem);
+			}
+			for(j = 0; j < n; j++){
+				s->pcm[2*j] = pcm[j];
+				s->pcm[2*j+1] = j+1 < n ? (pcm[j] + pcm[j+1]) / 2 : pcm[j];
+			}
+			(free)(pcm);
+			s->n = 2 * n;
+			s->rate = 2 * KKrate;
+			s->pos = 0;
+			sp.ttswhy[0] = 0;
+			poperror();
+			qunlock(&sp.tl);
+			return;
+		}
+		/*
+		 * the voice set cannot speak: the first built in does, and
+		 * ctl says so and why (never silently, never another machine)
+		 */
+		snprint(sp.ttswhy, sizeof sp.ttswhy, "voice %s: %s; using %s", voice, kk_why(), voicenames[0]);
+		strcpy(voice, voicenames[0]);
 	}
+#endif
 	v = nil;
 	for(i = 0; voicenames[i] != nil; i++)
 		if(strcmp(voicenames[i], voice) == 0)
-			v = voices[i];
+			v = flitevoices[i];
 	if(v == nil)
 		error("no such voice");
 	w = flite_text_to_wave(text, v);
@@ -546,6 +627,7 @@ say(Said *s, char *text)
 		error(Enomem);
 	}
 	memmove(s->pcm, cst_wave_samples(w), s->n * sizeof(short));
+	s->rate = Rate;
 	s->pos = 0;
 	delete_wave(w);
 	poperror();
@@ -582,6 +664,12 @@ speechread(Chan *c, void *va, long n, vlong off)
 #endif
 #ifdef HAVE_FLITE
 		k += snprint(buf+k, sizeof buf-k, "tts flite\nvoice %s\n", sp.voice);
+#ifdef KOKORO
+		k += snprint(buf+k, sizeof buf-k, "tts onnx\n");
+#endif
+		k += snprint(buf+k, sizeof buf-k, "ttsrate %d\n", voicerate(sp.voice));
+		if(sp.ttswhy[0] != 0)
+			k += snprint(buf+k, sizeof buf-k, "%s\n", sp.ttswhy);
 #else
 		k += snprint(buf+k, sizeof buf-k, "tts none\n");
 #endif
@@ -597,6 +685,9 @@ speechread(Chan *c, void *va, long n, vlong off)
 		buf[0] = 0;
 		for(i = 0; voicenames[i] != nil; i++)
 			k += snprint(buf+k, sizeof buf-k, "%s\n", voicenames[i]);
+#ifdef KOKORO
+		kk_voices(rootdir, buf+k, sizeof buf-k);
+#endif
 		return readstr(off, va, n, buf);
 	case Qtext:
 		return qread(((Reader*)c->aux)->q, va, n);
@@ -674,6 +765,7 @@ ctlwrite(char *a, long n)
 		if(!isvoice(cb->f[1]))
 			error("no such voice");
 		strcpy(sp.voice, cb->f[1]);
+		sp.ttswhy[0] = 0;
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "lang") == 0){
 		if(!safename(cb->f[1], sizeof sp.lang))
 			error("a language is a name");

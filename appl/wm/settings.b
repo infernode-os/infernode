@@ -1079,7 +1079,54 @@ panelspeech()
 		voice = ctlval(ectl, "voice");
 	if((lang := speechval(st, "lang")) == "")
 		lang = ctlval(ectl, "lang");
-	speechrow("spv", "Voice", voice, "Set", "spvoice");
+	hdr("spvh", "Voice");
+	# the engine's own, then the catalogue's (fetched, or to fetch)
+	(nil, evl) := sys->tokenize(tread(eng + "/voices", Waitfile), "\n");
+	vmissing: big;
+	(speechvcat, vmissing) = speechvoicecat();
+	speechvoices = array[len evl + len speechvcat] of string;
+	nv := 0;
+	for(; evl != nil; evl = tl evl){
+		incat := 0;
+		for(i := 0; i < len speechvcat; i++)
+			if(voicename(speechvcat[i].t0) == hd evl)
+				incat = 1;
+		if(incat)
+			continue;
+		speechvoices[nv] = hd evl;
+		if(hd evl == voice)
+			modelrow("spv" + string nv, hd evl + " (in use)", builtinvoice(hd evl), nil);
+		else
+			modelrow("spv" + string nv, hd evl, builtinvoice(hd evl), ("Use", "spvoice " + string nv) :: nil);
+		nv++;
+	}
+	if(eng == "#W" && hasline(ectl, "tts onnx")){
+		for(i := 0; i < len speechvcat; i++){
+			(vfile, vtitle, vwhat) := speechvcat[i];
+			(vok, nil) := sys->stat("/lib/speech/voices/" + vfile);
+			speechvoices[nv] = voicename(vfile);
+			if(vok < 0){
+				ftext := "Fetch";
+				if(vmissing > big (1024*1024))
+					ftext = sys->sprint("Fetch (%bd MB)", vmissing / big (1024*1024));
+				modelrow("spc" + string nv, vtitle, vwhat, (ftext, "spvfetch " + string i) :: nil);
+			}else if(voicename(vfile) == voice)
+				modelrow("spc" + string nv, vtitle + " (in use)", vwhat, ("Remove", "spvremove " + string i) :: nil);
+			else
+				modelrow("spc" + string nv, vtitle, vwhat,
+					("Use", "spvoice " + string nv) :: ("Remove", "spvremove " + string i) :: nil);
+			nv++;
+		}
+	}
+	# a voice that could not speak, and what spoke for it
+	(nil, el) := sys->tokenize(ectl, "\n");
+	vwhy := "";
+	for(; el != nil; el = tl el)
+		if(len hd el > 6 && (hd el)[0:6] == "voice " && len hd el > 20)
+			for(j := 0; j < len hd el - 7; j++)
+				if((hd el)[j:j+7] == "; using")
+					vwhy = hd el;
+	lbl("spvp", vwhy);
 	speechrow("spl", "Language", lang, "Set", "splang");
 	# the engine's own models, where it has them (#W built with whisper.cpp)
 	if(eng != "#W" && hasline(tread(eng + "/ctl", Waitfile), "stt whisper")){
@@ -1274,6 +1321,12 @@ speechcatalog(): array of (string, string, string)
 		(k, f) := sys->tokenize(hd lines, " \t");
 		if(k < 4 || (hd f)[0] == '#')
 			continue;
+		if(hd f == "voice" || hd f == "part")
+			continue;	# speechvoicecat's
+		if(hd f == "model"){
+			f = tl f;
+			k--;
+		}
 		what := "";
 		for(w := tl tl tl tl f; w != nil; w = tl w){
 			if(what != "")
@@ -1289,6 +1342,132 @@ speechcatalog(): array of (string, string, string)
 	return a;
 }
 
+# the catalogue's voices (name, title, what it is), and the bytes of
+# the parts they share that are not here yet
+speechvoicecat(): (array of (string, string, string), big)
+{
+	(nil, lines) := sys->tokenize(tread("/lib/speech/catalog", Waitfile), "\n");
+	l: list of (string, string, string);
+	n := 0;
+	missing := big 0;
+	for(; lines != nil; lines = tl lines){
+		(k, f) := sys->tokenize(hd lines, " \t");
+		if(k < 5 || (hd f != "voice" && hd f != "part"))
+			continue;
+		kind := hd f;
+		name := hd tl f;
+		size := big hd tl tl f;
+		if(kind == "part"){
+			(ok, d) := sys->stat("/lib/speech/voices/" + name);
+			if(ok < 0 || d.length != size)
+				missing += size;
+			continue;
+		}
+		what := "";
+		for(w := tl tl tl tl tl f; w != nil; w = tl w){
+			if(what != "")
+				what += " ";
+			what += hd w;
+		}
+		# "Isabella: British, ..."
+		title := name;
+		for(i := 0; i < len what; i++)
+			if(what[i] == ':'){
+				title = what[0:i];
+				what = strip(what[i+1:]);
+				break;
+			}
+		l = (name, title, what) :: l;
+		n++;
+	}
+	a := array[n] of (string, string, string);
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return (a, missing);
+}
+
+# what a person calls a file of the catalogue
+fetchtitle(file: string): string
+{
+	for(i := 0; i < len speechvcat; i++)
+		if(speechvcat[i].t0 == file)
+			return speechvcat[i].t1;
+	if(file == "kokoro-v1.0.onnx")
+		return "the voice model";
+	if(len file > 5 && file[len file - 5:] == ".json")
+		return "the pronouncing dictionary";
+	return modelshort(file);
+}
+
+# the voices flite has built in
+builtinvoice(v: string): string
+{
+	case v {
+	"slt" =>	return "American, a woman's voice (built in)";
+	"rms" =>	return "American, a man's voice (built in)";
+	"awb" =>	return "Scottish, a man's voice (built in)";
+	"kal16" =>	return "American, a man's voice, plain (built in)";
+	}
+	return "";
+}
+
+# foo.bin is the voice foo
+voicename(file: string): string
+{
+	if(len file > 4 && file[len file - 4:] == ".bin")
+		return file[0:len file - 4];
+	return file;
+}
+
+speechvoices: array of string;	# what the Use buttons set, by their number
+speechvcat: array of (string, string, string);
+speechlbl := "spfp";		# where a fetch says how it goes
+
+speechvoiceuse(i: int)
+{
+	if(i < 0 || i >= len speechvoices)
+		return;
+	if((e := twrite("/mnt/speech/ctl", "voice " + speechvoices[i], Waitfile)) != nil){
+		setpanellbl("spvp", "voice: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechvoicefetch(i: int)
+{
+	if(i < 0 || i >= len speechvcat)
+		return;
+	if(speechfetching != nil){
+		setpanellbl("spvp", "Still fetching " + modelshort(speechfetching) + ".");
+		return;
+	}
+	(name, title, nil) := speechvcat[i];
+	speechfetching = name;
+	speechlbl = "spvp";
+	setpanellbl("spvp", "Fetching " + title + "... (you may be asked to allow its servers)");
+	spawn speechfetchproc(name);
+	spawn speechfetchtick(name);
+}
+
+speechvoiceremove(i: int)
+{
+	if(i < 0 || i >= len speechvcat)
+		return;
+	(name, title, nil) := speechvcat[i];
+	if(sys->remove("/lib/speech/voices/" + name) < 0){
+		setpanellbl("spvp", sys->sprint("%s: %r", title));
+		return;
+	}
+	# the voice in use gone, the engine's first speaks
+	if(speechval(speechget(), "voice") == voicename(name)){
+		(nil, vl) := sys->tokenize(tread(speechengine(speechget()).t0 + "/voices", Waitfile), "\n");
+		if(vl != nil)
+			twrite("/mnt/speech/ctl", "voice " + hd vl, Waitfile);
+	}
+	buildpanel(CatSpeech);
+}
+
 speechfetch(i: int)
 {
 	if(i < 0 || i >= len speechcat)
@@ -1299,6 +1478,7 @@ speechfetch(i: int)
 	}
 	(name, nil, nil) := speechcat[i];
 	speechfetching = name;
+	speechlbl = "spfp";
 	setpanellbl("spfp", "Fetching " + modelshort(name) + "... (you may be asked to allow its server)");
 	spawn speechfetchproc(name);
 	spawn speechfetchtick(name);
@@ -1324,8 +1504,9 @@ speechfetchtick(name: string)
 	while(speechfetching == name){
 		sys->sleep(1000);
 		(k, f) := sys->tokenize(tread(Speechprog, Waitfile), " \n");
-		if(k >= 3 && hd f == name && speechfetching == name)
-			speechch <-= sys->sprint("progress Fetching %s: %bd of %bd MB", modelshort(name),
+		# a voice's fetch names each file it brings
+		if(k >= 3 && speechfetching == name)
+			speechch <-= sys->sprint("progress Fetching %s: %bd of %bd MB", fetchtitle(hd f),
 				big hd tl f / big (1024*1024), big hd tl tl f / big (1024*1024));
 	}
 }
@@ -1335,7 +1516,7 @@ speechresult(r: string)
 {
 	if(len r > 9 && r[0:9] == "progress "){
 		if(category == CatSpeech && speechfetching != nil)
-			setpanellbl("spfp", r[9:]);
+			setpanellbl(speechlbl, r[9:]);
 		return;
 	}
 	(nil, l) := sys->tokenize(r, "\n");
@@ -1347,10 +1528,11 @@ speechresult(r: string)
 	if(category != CatSpeech)
 		return;
 	buildpanel(CatSpeech);
+	short := fetchtitle(name);
 	if(err != "")
-		setpanellbl("spfp", modelshort(name) + " was not fetched: " + err + ". If you were asked to allow its server, allow it and fetch again.");
+		setpanellbl(speechlbl, short + " was not fetched: " + err + ". If you were asked to allow a server, allow it and fetch again.");
 	else
-		setpanellbl("spfp", modelshort(name) + " fetched and checked.");
+		setpanellbl(speechlbl, short + " fetched and checked.");
 }
 
 speechremove(i: int)
@@ -1869,7 +2051,9 @@ handleaction(a: string)
 	"webfonts" =>	webtoggle("fonts");
 	"webeffects" =>	webtoggle("effects");
 	"weblight" =>	weblight();
-	"spvoice" =>	speechset("voice", eget(".content.spvf.e"));
+	"spvoice" =>	speechvoiceuse(arg);
+	"spvfetch" =>	speechvoicefetch(arg);
+	"spvremove" =>	speechvoiceremove(arg);
 	"splang" =>	speechset("lang", eget(".content.splf.e"));
 	"spduplex" =>	speechduplex();
 	"spagentmic" =>	speechagentmic();

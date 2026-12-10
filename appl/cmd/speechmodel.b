@@ -31,9 +31,12 @@ Speechmodel: module
 
 Catalog: con "/lib/speech/catalog";
 Dir: con "/lib/speech/models";
+Voicedir: con "/lib/speech/voices";
 piece := 4*1024*1024;
 
 Model: adt {
+	kind:	string;		# model, voice, or part (a file every voice needs)
+	dir:	string;
 	name:	string;
 	size:	big;
 	sha:	string;
@@ -71,10 +74,10 @@ init(nil: ref Draw->Context, args: list of string)
 		for(l := models; l != nil; l = tl l){
 			m := hd l;
 			here := "not fetched";
-			(ok, d) := sys->stat(Dir + "/" + m.name);
+			(ok, d) := sys->stat(m.dir + "/" + m.name);
 			if(ok >= 0 && d.length == m.size)
 				here = "here";
-			sys->print("%s\t%bd MB\t%s\t%s\n", m.name, m.size / big (1024*1024), here, m.what);
+			sys->print("%s\t%s\t%bd MB\t%s\t%s\n", m.kind, m.name, (m.size + big (512*1024)) / big (1024*1024), here, m.what);
 		}
 		return;
 	}
@@ -87,10 +90,15 @@ init(nil: ref Draw->Context, args: list of string)
 	if(m == nil)
 		fail("no model " + hd args + " in " + Catalog);
 	if(del){
-		if(sys->remove(Dir + "/" + m.name) < 0)
+		if(sys->remove(m.dir + "/" + m.name) < 0)
 			fail(sys->sprint("%s: %r", m.name));
 		return;
 	}
+	# a voice is no use without the parts its kind shares: they come first
+	if(m.kind == "voice")
+		for(l = models; l != nil; l = tl l)
+			if((hd l).kind == "part")
+				fetch(hd l);
 	fetch(m);
 }
 
@@ -99,7 +107,7 @@ catalog(): list of ref Model
 	fd := sys->open(Catalog, Sys->OREAD);
 	if(fd == nil)
 		fail(sys->sprint("%s: %r", Catalog));
-	buf := array[16384] of byte;
+	buf := array[64*1024] of byte;
 	n := sys->readn(fd, buf, len buf);
 	if(n < 0)
 		fail(sys->sprint("%s: %r", Catalog));
@@ -110,9 +118,18 @@ catalog(): list of ref Model
 		if(len s == 0 || s[0] == '#')
 			continue;
 		(k, f) := sys->tokenize(s, " \t");
+		kind := "model";
+		if(k > 4 && (hd f == "model" || hd f == "voice" || hd f == "part")){
+			kind = hd f;
+			f = tl f;
+			k--;
+		}
 		if(k < 4)
 			continue;
-		m := ref Model(hd f, big hd tl f, hd tl tl f, hd tl tl tl f, "");
+		dir := Dir;
+		if(kind != "model")
+			dir = Voicedir;
+		m := ref Model(kind, dir, hd f, big hd tl f, hd tl tl f, hd tl tl tl f, "");
 		for(f = tl tl tl tl f; f != nil; f = tl f){
 			if(m.what != "")
 				m.what += " ";
@@ -130,21 +147,23 @@ catalog(): list of ref Model
 
 fetch(m: ref Model)
 {
-	kr = load Keyring Keyring->PATH;
-	web = load Webclient Webclient->PATH;
-	if(kr == nil || web == nil)
-		fail(sys->sprint("cannot load: %r"));
-	if((e := web->init()) != nil)
-		fail(e);
-	path := Dir + "/" + m.name;
+	if(web == nil){
+		kr = load Keyring Keyring->PATH;
+		web = load Webclient Webclient->PATH;
+		if(kr == nil || web == nil)
+			fail(sys->sprint("cannot load: %r"));
+		if((e := web->init()) != nil)
+			fail(e);
+	}
+	path := m.dir + "/" + m.name;
 	(ok, d) := sys->stat(path);
 	if(ok >= 0 && d.length == m.size && filesha(path) == m.sha){
 		told(m, m.size);
 		sys->print("%s: already here\n", m.name);
 		return;
 	}
-	mkdirs(Dir);
-	part := Dir + "/." + m.name + ".part";
+	mkdirs(m.dir);
+	part := m.dir + "/." + m.name + ".part";
 	fd := sys->create(part, Sys->OWRITE, 8r644);
 	if(fd == nil)
 		fail(sys->sprint("%s: %r", part));

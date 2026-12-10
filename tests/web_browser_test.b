@@ -687,6 +687,50 @@ testSelectLongWord(t: ref T)
 		}
 }
 
+# A label (a link's text, an option's, a button's) is the start of
+# what it holds, up to 4096 characters: a link a page's script had put a
+# document into had all of it as its text, made for every such link,
+# and the heap was refused to the session's reader (charon-fuzz)
+testBigLabel(t: ref T)
+{
+	scripts(t, "on");
+	{
+		biglabel(t);
+	} exception e {
+	"*" =>
+		scripts(t, "off");
+		raise e;
+	}
+	scripts(t, "off");
+}
+
+biglabel(t: ref T)
+{
+	t.assertseq(navto(t, "open " + DIR + "biglink.html", DIR + "biglink.html"), "done " + DIR + "biglink.html", "load");
+	links: string;
+	for(i := 0; i < 100; i++) {	# its script made the text
+		links = rd("links");
+		if(contains(links, "startmmmm"))
+			break;
+		sys->sleep(100);
+	}
+	t0 := sys->millisec();
+	links = rd("links");
+	l := lines(links);
+	t.asserteq(len l, 2, "two links");
+	if(l != nil) {
+		t.assert(prefix(hd l, "1 " + DIR + "b.html startmmmm"), "the link's text begins as it does");
+		t.assert(len hd l < 4096 + 100, sys->sprint("the link's line is %d long", len hd l));
+	}
+	if(len l == 2)
+		t.assertseq(hd tl l, "2 " + DIR + "a.html small", "the small link");
+	forms := rd("forms");
+	t.assert(len forms < 6*4096, sys->sprint("forms is %d long", len forms));
+	t.assert(contains(forms, "firstmmmm"), "the option's label begins as it does");
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("links %d, forms %d, in %d ms", len links, len forms, ms));
+}
+
 # ctl's zoom: the page laid out again at twice the pixels to the CSS
 # px, its text drawn twice the size and the same text; a bad ratio
 # refused; back at 1, as it was
@@ -986,6 +1030,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Lazy", testLazy);
 	run("Select", testSelect);
 	run("SelectLongWord", testSelectLongWord);
+	run("BigLabel", testBigLabel);
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);

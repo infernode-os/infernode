@@ -1058,7 +1058,7 @@ linksof(d: ref Doc): list of ref Link
 		u := resolve(d.url, d.attr(n, "href"));
 		if(lower(scheme(u)) == "javascript")
 			continue;
-		t := squash(d.textof(n));
+		t := squash(labeltext(d, n));
 		if(t == "") {
 			if((img := d.find(n, Dom->Timg)) != 0)
 				t = d.attr(img, "alt");
@@ -1238,13 +1238,16 @@ remove(s: string, l: list of string): list of string
 # n's text as shown, through the flat tree f (a slot's text is what the
 # page put in it, a host's its shadow tree's), leaving out style sheets
 # and scripts; the document's own tree if f is nil or n is not shown
-shown(d: ref Doc, f: ref Dom->Flat, n: int): string
+shown(d: ref Doc, f: ref Dom->Flat, n, max: int): string
 {
-	if(f == nil || n >= len f.first || f.first[n] == 0 && f.parent[n] == 0)
+	if(f == nil || n >= len f.first || f.first[n] == 0 && f.parent[n] == 0) {
+		if(max > 0)
+			return labeltext(d, n);
 		return d.textof(n);
+	}
 	s := "";
 	m := f.first[n];
-	while(m > 0 && m < d.n) {
+	while(m > 0 && m < d.n && (max <= 0 || len s < max)) {
 		nd := d.nodes[m];
 		if(nd.kind == Dom->Text)
 			s += nd.text;
@@ -1297,7 +1300,7 @@ field(d: ref Doc, form, n: int): ref Field
 		for(o := d.nodes[n].first; o != 0; o = nextin(d, o, n)) {
 			if(d.nodes[o].tag != Dom->Toption)
 				continue;
-			label := squash(d.textof(o));
+			label := squash(labeltext(d, o));
 			v := label;
 			if(d.hasattr(o, "value"))
 				v = d.attr(o, "value");
@@ -1319,7 +1322,7 @@ field(d: ref Doc, form, n: int): ref Field
 	"button" or "submit" or "reset" =>
 		f.value = d.attr(n, "value");
 		if(d.nodes[n].tag == Dom->Tbutton && f.value == "")
-			f.value = squash(d.textof(n));
+			f.value = squash(labeltext(d, n));
 	"checkbox" or "radio" =>
 		f.value = d.attr(n, "value");
 		if(!d.hasattr(n, "value"))
@@ -1329,6 +1332,26 @@ field(d: ref Doc, form, n: int): ref Field
 		f.value = d.attr(n, "value");
 	}
 	return f;
+}
+
+# A label's text: a link's, an option's, a button's, the title's.  It
+# is read off the start of what is in n, up to Maxlabel characters: a
+# document a page's script has cloned into itself has links holding
+# all of it, and their text, made whole for each, took the heap (the
+# session's reader was refused it and died).
+Maxlabel: con 4096;
+
+labeltext(d: ref Doc, n: int): string
+{
+	s := "";
+	for(m := d.nodes[n].first; m != 0 && len s < Maxlabel; m = nextin(d, m, n))
+		if(d.nodes[m].kind == Dom->Text) {
+			t := d.nodes[m].text;
+			if(len s + len t > Maxlabel)
+				t = t[0:Maxlabel - len s];
+			s += t;
+		}
+	return s;
 }
 
 nextin(d: ref Doc, n, top: int): int
@@ -1360,7 +1383,7 @@ Session.fields(s: self ref Session): array of ref Field
 				# a button's label, as shown: a component's is often what
 				# the page put in its slot
 				if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
-					f.value = squash(shown(d, fl, n));
+					f.value = squash(shown(d, fl, n, Maxlabel));
 				r = f :: r;
 			}
 	} exception e {
@@ -1504,7 +1527,7 @@ setfield(d: ref Doc, n: int, value: string): string
 		for(o := d.nodes[n].first; o != 0; o = nextin(d, o, n)) {
 			if(d.nodes[o].tag != Dom->Toption)
 				continue;
-			v := squash(d.textof(o));
+			v := squash(labeltext(d, o));
 			if(d.hasattr(o, "value"))
 				v = d.attr(o, "value");
 			if(v == value && !found) {
@@ -2382,7 +2405,7 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 	"text" =>
 		if(nd.kind == Dom->Text || nd.kind == Dom->Comment)
 			return (nd.text, nil);
-		return (shown(d, dom->flat(d), n), nil);
+		return (shown(d, dom->flat(d), n, 0), nil);
 	"style" =>
 		if(pg.computed == nil || n >= len pg.computed.st || pg.computed.st[n] == nil)
 			return ("", nil);
@@ -3118,7 +3141,7 @@ doctitle(d: ref Doc): string
 	t := d.find(1, Dom->Ttitle);
 	if(t == 0)
 		return "";
-	return squash(d.textof(t));
+	return squash(labeltext(d, t));
 }
 
 # the page laid out again if its document has changed (the lock held)

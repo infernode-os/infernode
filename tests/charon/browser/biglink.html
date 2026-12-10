@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><title>big link</title></head><body>
+<p><a href="b.html" id="big">start</a> <a href="a.html">small</a>
+<select id="opts"><option id="o1">first</option></select>
+<button id="btn"></button>
+<script>
+// a link, an option and a button each holding a megabyte of text, in
+// 2000 pieces, as a document a script has cloned into itself has
+var piece = "m".repeat(500);
+for (var id of ["big", "o1", "btn"]) {
+	var e = document.getElementById(id);
+	for (var i = 0; i < 2000; i++) {
+		var s = document.createElement("span");
+		s.textContent = piece;
+		e.appendChild(s);
+	}
+}
+</script>
+</body></html>

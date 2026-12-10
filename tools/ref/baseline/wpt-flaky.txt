@@ -9,3 +9,14 @@ css/css-text/line-breaking/segment-break-transformation-punctuation-001.html
 css/CSS2/text/word-spacing-characters-002.xht
 # (passes alone, three runs in three; failed once in a whole run, with
 # no change to text layout between)
+css/CSS2/text/text-transform-bicameral-006.xht
+css/css-position/sticky/position-sticky-table-thead-top.html
+# (each passed here and failed in CI at the same commit, 1e783bd9)
+css/CSS2/text/text-transform-bicameral-019.xht
+css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-size-dynamic-block-size-column.html
+css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-size-dynamic-block-size-row.html
+# (each failed in a whole run and passed alone, the same build; the
+# dynamic-block-size pair change the document from a script after load)
+css/css-display/run-in/run-in-inline-block-between-003.xht
+# (failed in a whole run, passed three times alone on the same build:
+# its onload script removes an element after a forced layout)

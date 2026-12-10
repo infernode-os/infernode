@@ -4257,6 +4257,11 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		if(mds[i].decl.name == "color-scheme")
 			st.dark = schemeof(mds[i].decl.val, parent, ctx.env);
 	schemedark = st.dark;
+	# the writing mode and direction first: they say which sides the
+	# logical properties are
+	for(i = 0; i < len mds; i++)
+		if(mds[i].decl.name == "writing-mode" || mds[i].decl.name == "direction")
+			applydecl(st, mds[i].decl, parent, ctx);
 	# the font first, for em, ex and ch units; a font-size in those
 	# units is the parent's
 	ctx.fs = pfs;
@@ -4656,6 +4661,7 @@ applydecl(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx)
 {
 	curdecl = d;
 	aliasrtl = st.dirrtl;
+	aliaswm = st.wmode;
 	val := d.val;
 	if(hasvar(val)) {
 		ok: int;
@@ -4693,6 +4699,7 @@ applyonly(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx, only: string)
 {
 	curdecl = d;
 	aliasrtl = st.dirrtl;
+	aliaswm = st.wmode;
 	val := d.val;
 	if(hasvar(val)) {
 		ok: int;
@@ -6709,6 +6716,12 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 	sub := shorthand(nm);
 	if(sub == nil)
 		return (nm, v) :: nil;
+	# logical longhands to the physical sides of this writing mode
+	rs: list of string;
+	for(; sub != nil; sub = tl sub)
+		rs = alias(hd sub) :: rs;
+	for(; rs != nil; rs = tl rs)
+		sub = hd rs :: sub;
 	if(v == nil || iswide(v) != nil) {
 		r: list of (string, array of ref Tok);
 		for(; sub != nil; sub = tl sub)
@@ -6942,9 +6955,12 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 # horizontal-tb: the inline ones depend on the direction of the element
 # being styled (aliasrtl, set by whoever applies declarations).
 aliasrtl := 0;
+aliaswm := WMhtb;
 
 alias(nm: string): string
 {
+	if(aliaswm != WMhtb && (pn := valias(nm)) != nil)
+		return pn;
 	if(aliasrtl)
 		case nm {
 		"margin-inline-start" => return "margin-right";
@@ -7022,27 +7038,79 @@ alias(nm: string): string
 	return nm;
 }
 
+# a logical property's physical name in a vertical writing mode
+# (Logical 1 §4): the block axis across, the inline axis down (up in
+# sideways-lr), each reversed as the mode and direction say
+valias(nm: string): string
+{
+	case nm {
+	"inline-size" =>	return "height";
+	"block-size" =>	return "width";
+	"min-inline-size" =>	return "min-height";
+	"min-block-size" =>	return "min-width";
+	"max-inline-size" =>	return "max-height";
+	"max-block-size" =>	return "max-width";
+	}
+	(bs, be) := ("right", "left");
+	if(aliaswm == WMvlr || aliaswm == WMslr)
+		(bs, be) = ("left", "right");
+	(is, ie) := ("top", "bottom");
+	if((aliaswm == WMslr) != aliasrtl)
+		(is, ie) = ("bottom", "top");
+	if(prefix(nm, "border-") && suffix(nm, "-radius")) {
+		c := nm[7:len nm - 7];
+		b, i: string;
+		case c {
+		"start-start" =>	(b, i) = (bs, is);
+		"start-end" =>	(b, i) = (bs, ie);
+		"end-start" =>	(b, i) = (be, is);
+		"end-end" =>	(b, i) = (be, ie);
+		* =>	return nil;
+		}
+		return "border-" + i + "-" + b + "-radius";
+	}
+	bases := array[] of {"margin", "padding", "border", "inset"};
+	poss := array[] of {"block-start", "block-end", "inline-start", "inline-end"};
+	sides := array[] of {bs, be, is, ie};
+	for(k := 0; k < len bases; k++) {
+		if(!prefix(nm, bases[k] + "-"))
+			continue;
+		rest := nm[len bases[k] + 1:];
+		for(j := 0; j < len poss; j++) {
+			if(!prefix(rest, poss[j]))
+				continue;
+			tail := rest[len poss[j]:];
+			if(tail != nil && tail[0] != '-')
+				continue;
+			if(bases[k] == "inset")
+				return sides[j] + tail;
+			return bases[k] + "-" + sides[j] + tail;
+		}
+	}
+	return nil;
+}
+
 shorthand(nm: string): list of string
 {
 	case nm {
 	"margin" => return list of {"margin-top", "margin-right", "margin-bottom", "margin-left"};
 	"padding" => return list of {"padding-top", "padding-right", "padding-bottom", "padding-left"};
 	"inset" => return list of {"top", "right", "bottom", "left"};
-	"margin-block" => return list of {"margin-top", "margin-bottom"};
-	"margin-inline" => return list of {"margin-left", "margin-right"};
-	"padding-block" => return list of {"padding-top", "padding-bottom"};
-	"padding-inline" => return list of {"padding-left", "padding-right"};
-	"inset-block" => return list of {"top", "bottom"};
-	"inset-inline" => return list of {"left", "right"};
+	"margin-block" => return list of {"margin-block-start", "margin-block-end"};
+	"margin-inline" => return list of {"margin-inline-start", "margin-inline-end"};
+	"padding-block" => return list of {"padding-block-start", "padding-block-end"};
+	"padding-inline" => return list of {"padding-inline-start", "padding-inline-end"};
+	"inset-block" => return list of {"inset-block-start", "inset-block-end"};
+	"inset-inline" => return list of {"inset-inline-start", "inset-inline-end"};
 	"border-width" => return list of {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"};
 	"border-style" => return list of {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"};
 	"border-color" => return list of {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color"};
-	"border-block-width" => return list of {"border-top-width", "border-bottom-width"};
-	"border-inline-width" => return list of {"border-left-width", "border-right-width"};
-	"border-block-style" => return list of {"border-top-style", "border-bottom-style"};
-	"border-inline-style" => return list of {"border-left-style", "border-right-style"};
-	"border-block-color" => return list of {"border-top-color", "border-bottom-color"};
-	"border-inline-color" => return list of {"border-left-color", "border-right-color"};
+	"border-block-width" => return list of {"border-block-start-width", "border-block-end-width"};
+	"border-inline-width" => return list of {"border-inline-start-width", "border-inline-end-width"};
+	"border-block-style" => return list of {"border-block-start-style", "border-block-end-style"};
+	"border-inline-style" => return list of {"border-inline-start-style", "border-inline-end-style"};
+	"border-block-color" => return list of {"border-block-start-color", "border-block-end-color"};
+	"border-inline-color" => return list of {"border-inline-start-color", "border-inline-end-color"};
 	"border-radius" => return list of {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"};
 	"border" => return list of {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
 		"border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
@@ -7051,8 +7119,8 @@ shorthand(nm: string): list of string
 	"border-right" => return list of {"border-right-width", "border-right-style", "border-right-color"};
 	"border-bottom" => return list of {"border-bottom-width", "border-bottom-style", "border-bottom-color"};
 	"border-left" => return list of {"border-left-width", "border-left-style", "border-left-color"};
-	"border-block" => return list of {"border-top-width", "border-bottom-width", "border-top-style", "border-bottom-style", "border-top-color", "border-bottom-color"};
-	"border-inline" => return list of {"border-left-width", "border-right-width", "border-left-style", "border-right-style", "border-left-color", "border-right-color"};
+	"border-block" => return list of {"border-block-start-width", "border-block-end-width", "border-block-start-style", "border-block-end-style", "border-block-start-color", "border-block-end-color"};
+	"border-inline" => return list of {"border-inline-start-width", "border-inline-end-width", "border-inline-start-style", "border-inline-end-style", "border-inline-start-color", "border-inline-end-color"};
 	"outline" => return list of {"outline-width", "outline-style", "outline-color"};
 	"column-rule" => return list of {"column-rule-width", "column-rule-style", "column-rule-color"};
 	"background" => return list of {"background-color", "background-image", "background-repeat",
@@ -10296,6 +10364,7 @@ position(x: array of ref Tok, ctx: ref Ctx): (int, Len, Len)
 copyprop(d, s: ref St, nm: string)
 {
 	aliasrtl = d.dirrtl;
+	aliaswm = d.wmode;
 	case alias(nm) {
 	"display" => d.display = s.display; d.runin = s.runin; d.inlineli = s.inlineli; d.wbox = d.wbox & ~WBbox | s.wbox & WBbox;
 	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;

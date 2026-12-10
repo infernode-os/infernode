@@ -937,6 +937,11 @@ blocktext(pg: ref Pg, b: ref Box, why: string, a: ref Acc)
 {
 	if(why == nil)
 		why = boxhidden(pg, b);
+	if(b.orth != nil) {
+		# laid out across its parent: its text is its inner box's
+		blocktext(pg, b.orth, why, a);
+		return;
+	}
 	if(b.st != nil && b.st.visibility != Style->Vvisible && b.kids == nil)
 		return;
 	if(b.kind == Layout->Krow) {
@@ -3939,9 +3944,50 @@ hbox(id, n: int): (int, int, int, int, int)
 				u = u.combine(hd fr);
 			return (1, cssn(u.min.x), cssn(u.min.y), cssn(u.dx()), cssn(u.dy()));
 		}
-		return (1, cssn(absx(b)), cssn(absy(b)), cssn(b.w), cssn(b.h));
+		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
+		return (1, cssn(x), cssn(y), cssn(w), cssn(h));
 	}
 	return (0, 0, 0, 0, 0);
+}
+
+# a rectangle of a box's tree in the page's coordinates: a box inside an
+# orthogonal shell's content is laid out turned, in a tree of its own
+# (the content's root has no parent), so it is turned back as the shell
+# paints it, out through each shell it is in
+physrect(root, b: ref Layout->Box, x, y, w, h: int): (int, int, int, int)
+{
+	for(;;) {
+		t := b;
+		while(t.parent != nil)
+			t = t.parent;
+		if(t == root)
+			break;
+		s := shellof(root, t);
+		if(s == nil)
+			break;
+		ox := absx(s) + s.bl + s.pl;
+		oy := absy(s) + s.bt + s.pt;
+		if(t.st.wmode != Style->WMhtb)
+			(x, y, w, h) = (ox + t.h - (y + h), oy + x, h, w);
+		else
+			(x, y, w, h) = (ox + y, oy + t.w - (x + w), h, w);
+		b = s;
+	}
+	return (x, y, w, h);
+}
+
+# the shell whose content is the tree t
+shellof(b, t: ref Layout->Box): ref Layout->Box
+{
+	if(b.orth == t)
+		return b;
+	s: ref Layout->Box;
+	if(b.orth != nil && (s = shellof(b.orth, t)) != nil)
+		return s;
+	for(i := 0; i < len b.kids; i++)
+		if((s = shellof(b.kids[i], t)) != nil)
+			return s;
+	return nil;
 }
 
 hcomputed(id, n: int, prop: string): string

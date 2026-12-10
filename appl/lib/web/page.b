@@ -442,6 +442,8 @@ cqsizes(b: ref Box, sizes: array of (int, int)): int
 	}
 	for(i := 0; i < len b.kids; i++)
 		any |= cqsizes(b.kids[i], sizes);
+	if(b.orth != nil)
+		any |= cqsizes(b.orth, sizes);
 	for(l := b.pos; l != nil; l = tl l)
 		any |= cqsizes(hd l, sizes);
 	for(i = 0; i < len b.lines; i++) {
@@ -645,6 +647,8 @@ nodetops(b: ref Box, ny: array of int)
 	}
 	for(i := 0; i < len b.kids; i++)
 		nodetops(b.kids[i], ny);
+	if(b.orth != nil)
+		nodetops(b.orth, ny);
 }
 
 Pg.want(p: self ref Pg, n: int): list of string
@@ -1059,6 +1063,8 @@ frameboxes(p: ref Pg, b: ref Box, acc: list of ref Box): list of ref Box
 		acc = b :: acc;
 	for(i := 0; i < len b.kids; i++)
 		acc = frameboxes(p, b.kids[i], acc);
+	if(b.orth != nil)
+		acc = frameboxes(p, b.orth, acc);
 	for(l := b.pos; l != nil; l = tl l)
 		acc = frameboxes(p, hd l, acc);
 	for(i = 0; i < len b.lines; i++) {
@@ -2432,6 +2438,8 @@ inlinesvg(p: ref Pg, b: ref Box)
 	}
 	for(i := 0; i < len b.kids; i++)
 		inlinesvg(p, b.kids[i]);
+	if(b.orth != nil)
+		inlinesvg(p, b.orth);
 	for(l := b.pos; l != nil; l = tl l)
 		inlinesvg(p, hd l);
 	for(i = 0; i < len b.lines; i++) {
@@ -2487,6 +2495,8 @@ inlinesvgs(p: ref Pg, b: ref Box, imgs: array of ref Image): int
 	}
 	for(i := 0; i < len b.kids; i++)
 		any |= inlinesvgs(p, b.kids[i], imgs);
+	if(b.orth != nil)
+		any |= inlinesvgs(p, b.orth, imgs);
 	for(l := b.pos; l != nil; l = tl l)
 		any |= inlinesvgs(p, hd l, imgs);
 	for(i = 0; i < len b.lines; i++) {
@@ -2504,6 +2514,8 @@ carrysvgs(p: ref Pg, imgs: array of ref Image, b: ref Box)
 		b.img = imgs[b.node];
 	for(i := 0; i < len b.kids; i++)
 		carrysvgs(p, imgs, b.kids[i]);
+	if(b.orth != nil)
+		carrysvgs(p, imgs, b.orth);
 	for(pl := b.pos; pl != nil; pl = tl pl)
 		carrysvgs(p, imgs, hd pl);
 	for(i = 0; i < len b.lines; i++) {
@@ -2795,6 +2807,8 @@ replacedboxes(b: ref Box, acc: list of ref Box): list of ref Box
 		acc = b :: acc;
 	for(i := 0; i < len b.kids; i++)
 		acc = replacedboxes(b.kids[i], acc);
+	if(b.orth != nil)
+		acc = replacedboxes(b.orth, acc);
 	return acc;
 }
 

@@ -90,6 +90,8 @@ B: adt {
 	qdepth:	int;		# quotes open (CSS 2.2 §12.3.2)
 	f:	ref Dom->Flat;	# with shadow roots, the flat tree, whose children are boxed
 	noreuse:	int;	# building inside what changes its descendants' boxes (reuse)
+	wm:	int;		# the writing mode of the box being built's parent, then its own
+	orthing:	int;	# building an element whose block flow direction is not its parent's
 };
 
 # A counter instance (CSS Lists 3 §4).  Its scope is the element that
@@ -123,7 +125,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0);
+		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0, nil, 0);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -426,7 +428,7 @@ build(d: ref Doc, c: ref Computed): ref Box
 	root := d.root();
 	if(root == 0 || c.st[root] == nil)
 		return newbox(Kblock, 0, 0, style->anon(nil, Style->Dblock));
-	b := ref B(d, c, nil, 0, dom->flat(d), 0);
+	b := ref B(d, c, nil, 0, dom->flat(d), 0, c.st[root].wmode, 0);	# (a vertical root is laid out as a horizontal one yet)
 	reusefor(d, c);
 	l := element(b, root);
 	reusedone(d);
@@ -472,6 +474,11 @@ setparents(b: ref Box, fcb: int)
 {
 	if(isfixedcb(b.st) && b.kind != Ktext)
 		fcb = 1;
+	if(b.orth != nil) {
+		# its content: a tree of its own, laid out by itself
+		b.orth.parent = nil;
+		setparents(b.orth, fcb);
+	}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		k.parent = b;
@@ -579,7 +586,235 @@ element(b: ref B, n: int): list of ref Box
 	return l;
 }
 
+# An element whose block flow direction is not its parent's is an
+# orthogonal flow root (Writing Modes 3 §7): a shell, sized and placed
+# as a replaced box in its parent's flow, holds the element's own box,
+# which is laid out across, in a frame where its lines run left to
+# right (xpose), and painted turned a quarter
 element1(b: ref B, n: int): list of ref Box
+{
+	st := b.c.st[n];
+	if(st == nil || st.display == Style->Dnone || st.display == Style->Dcontents)
+		return element1a(b, n);
+	pwm := b.wm;
+	orth := vert(st.wmode) != vert(pwm) && orthok(st);
+	(b.wm, b.orthing) = (st.wmode, orth);
+	nr := vert(st.wmode);
+	b.noreuse += nr;
+	l := element1a(b, n);
+	b.noreuse -= nr;
+	b.wm = pwm;
+	b.orthing = 0;
+	if(!orth)
+		return l;
+	r: list of ref Box;
+	for(; l != nil; l = tl l) {
+		k := hd l;
+		if(k.node == n && (k.kind == Kblock || k.kind == Kflex || k.kind == Kgrid || k.kind == Ktable))
+			k = orthshell(k, pwm);
+		r = k :: r;
+	}
+	return rev(r);
+}
+
+vert(wm: int): int
+{
+	return wm != Style->WMhtb;
+}
+
+# what can be an orthogonal flow root here: not a table's parts, nor a
+# ruby's
+orthok(st: ref St): int
+{
+	case st.display {
+	Style->Dtablerow or Style->Dtablecell or Style->Dtablerowgroup or Style->Dtableheadergroup or
+	Style->Dtablefootergroup or Style->Dtablecolumn or Style->Dtablecolumngroup or Style->Dtablecaption =>
+		return 0;
+	}
+	return 1;
+}
+
+# a padding in pixels, or -1.0
+pxlen(l: Len): real
+{
+	if(l.kind == Style->Lpx && l.pct == 0.0)
+		return l.px;
+	return -1e9;
+}
+
+# a padding's length where it is one (a percentage, of what the
+# shell's parent does not say here, none)
+padres(l: Len): real
+{
+	if(l.kind == Style->Lpx)
+		return l.px;
+	return 0.0;
+}
+
+# a content-box size as a border-box one, with px of padding and b of
+# border; auto where that cannot be said
+bblen(l: Len, px: real, b: int): Len
+{
+	case l.kind {
+	Style->Lpx =>
+		if(px < 0.0)
+			return St.new().width;
+		l.px += px + real b;
+		return l;
+	Style->Lcalc =>
+		if(px < 0.0)
+			return St.new().width;
+		if(px + real b != 0.0 && l.e != nil)
+			l.e = ref Style->Expr('+', 0.0, 0.0, array[] of {l.e, ref Style->Expr('n', px + real b, 0.0, nil)});
+	}
+	return l;
+}
+
+orthshell(k: ref Box, pwm: int): ref Box
+{
+	st := k.st;
+	init := St.new();
+	# the shell: the element's place in its parent's flow, its margins,
+	# position and float; nothing drawn
+	ss := ref *st;
+	(ss.bt, ss.br, ss.bb, ss.bl) = (0, 0, 0, 0);
+	(ss.bst, ss.bsr, ss.bsb, ss.bsl) = (init.bst, init.bst, init.bst, init.bst);
+	(ss.pt, ss.pr, ss.pb, ss.pl) = (init.pt, init.pt, init.pt, init.pt);
+	(ss.rtl, ss.rtr, ss.rbr, ss.rbl) = (init.rtl, init.rtl, init.rtl, init.rtl);
+	# the element's sizes are its border box's, as its parent's flex or
+	# grid sees them, when that is what they say
+	if(!st.borderbox) {
+		ss.borderbox = 1;
+		hx := pxlen(st.pl) + pxlen(st.pr);
+		vx := pxlen(st.pt) + pxlen(st.pb);
+		ss.width = bblen(st.width, hx, st.bl + st.br);
+		ss.minwidth = bblen(st.minwidth, hx, st.bl + st.br);
+		ss.maxwidth = bblen(st.maxwidth, hx, st.bl + st.br);
+		ss.height = bblen(st.height, vx, st.bt + st.bb);
+		ss.minheight = bblen(st.minheight, vx, st.bt + st.bb);
+		ss.maxheight = bblen(st.maxheight, vx, st.bt + st.bb);
+	}
+	if(k.kind == Ktable) {
+		# a table is as large as its columns need
+		(ss.width, ss.height) = (init.width, init.height);
+		(ss.maxwidth, ss.maxheight) = (init.maxwidth, init.maxheight);
+	}
+	# (its overflow kept: a scroll container to its parent too, its own
+	# clip its inner box's)
+	ss.bgcolor = init.bgcolor;
+	ss.bg = nil;
+	ss.bgexpr = nil;
+	ss.shadows = nil;
+	ss.outlinew = 0;
+	ss.outlines = init.outlines;
+	# (its aspect-ratio kept: whether its parent stretches it)
+	ss.bkeep = nil;
+	ss.bimage = nil;
+	ss.wmode = pwm;
+	# size containment is its inner box's, which has the padding and
+	# border (contain-intrinsic-size-008)
+	ss.contain &= ~(Style->CTsize|Style->CTinlinesize);
+	(ss.cisw, ss.cish) = (init.cisw, init.cish);
+	# the element's own box: what the shell does not
+	is := ref *st;
+	(is.mt, is.mr, is.mb, is.ml) = (init.mt, init.mt, init.mt, init.mt);
+	# (relative and a stacking context: what is positioned in it is
+	# laid out and painted with it, in its frame)
+	is.position = Style->Prelative;
+	(is.top, is.right, is.bottom, is.left) = (init.top, init.top, init.top, init.top);
+	is.float = Style->Fnone;
+	is.clear = init.clear;
+	is.translated = 0;
+	is.tfs = nil;
+	is.opacity = 1.0;
+	is.filter = nil;
+	is.zauto = 0;
+	is.z = 0;
+	is.ctx = 0;
+	is.clipinset = nil;
+	is.clippoly = nil;
+	is.cliprect = nil;
+	is.mask = nil;
+	if(is.display == Style->Dinlineblock)
+		is.display = Style->Dblock;
+	else if(is.display == Style->Dinlineflex)
+		is.display = Style->Dflex;
+	else if(is.display == Style->Dinlinegrid)
+		is.display = Style->Dgrid;
+	else if(is.display == Style->Dinlinegridlanes)
+		is.display = Style->Dgridlanes;
+	else if(is.display == Style->Dinlinetable)
+		is.display = Style->Dtable;
+	sh := newbox(Kreplaced, k.inl, k.node, ss);
+	sh.orth = k;
+	k.orthcb = st.position == Style->Pstatic;
+	k.st = is;
+	k.inl = 0;
+	if(vert(st.wmode))
+		xposetree(k);
+	return sh;
+}
+
+# the boxes of a vertical subtree given the styles their layout across
+# sees; a shell is its parent's, its content in its own frame
+xposetree(b: ref Box)
+{
+	if(b.st != nil && !b.st.xposed)
+		b.st = xpose(b.st);
+	if(b.fl != nil && !b.fl.xposed)
+		b.fl = xpose(b.fl);
+	if(b.orth != nil)
+		return;
+	for(i := 0; i < len b.kids; i++)
+		xposetree(b.kids[i]);
+}
+
+# a style as a box of a vertical writing mode laid out across sees it:
+# its inline axis is x, its block axis y; vertical-rl's block start
+# (right) is the top, vertical-lr's (left) too, mirrored once laid out
+xpose(s: ref St): ref St
+{
+	t := ref *s;
+	t.xposed = 1;
+	(t.width, t.height) = (s.height, s.width);
+	(t.minwidth, t.minheight) = (s.minheight, s.minwidth);
+	(t.maxwidth, t.maxheight) = (s.maxheight, s.maxwidth);
+	if(s.aspect > 0.0)
+		t.aspect = 1.0 / s.aspect;
+	(t.cisw, t.cish) = (s.cish, s.cisw);
+	(t.overflowx, t.overflowy) = (s.overflowy, s.overflowx);
+	(t.objx, t.objy) = (s.objy, s.objx);
+	if(s.wmode == Style->WMvlr || s.wmode == Style->WMslr) {
+		# top, right, bottom, left from left, bottom, right, top
+		(t.mt, t.mr, t.mb, t.ml) = (s.ml, s.mb, s.mr, s.mt);
+		(t.pt, t.pr, t.pb, t.pl) = (s.pl, s.pb, s.pr, s.pt);
+		(t.bt, t.br, t.bb, t.bl) = (s.bl, s.bb, s.br, s.bt);
+		(t.bst, t.bsr, t.bsb, t.bsl) = (s.bsl, s.bsb, s.bsr, s.bst);
+		(t.bct, t.bcr, t.bcb, t.bcl) = (s.bcl, s.bcb, s.bcr, s.bct);
+		(t.top, t.right, t.bottom, t.left) = (s.left, s.bottom, s.right, s.top);
+		(t.rtl, t.rtr, t.rbr, t.rbl) = (s.rtl, s.rbl, s.rbr, s.rtr);
+		if(s.bkeep != nil) {
+			k := s.bkeep;
+			t.bkeep = array[] of {k[3], k[2], k[1], k[0], k[7], k[6], k[5], k[4]};
+		}
+	} else {
+		# from right, bottom, left, top
+		(t.mt, t.mr, t.mb, t.ml) = (s.mr, s.mb, s.ml, s.mt);
+		(t.pt, t.pr, t.pb, t.pl) = (s.pr, s.pb, s.pl, s.pt);
+		(t.bt, t.br, t.bb, t.bl) = (s.br, s.bb, s.bl, s.bt);
+		(t.bst, t.bsr, t.bsb, t.bsl) = (s.bsr, s.bsb, s.bsl, s.bst);
+		(t.bct, t.bcr, t.bcb, t.bcl) = (s.bcr, s.bcb, s.bcl, s.bct);
+		(t.top, t.right, t.bottom, t.left) = (s.right, s.bottom, s.left, s.top);
+		(t.rtl, t.rtr, t.rbr, t.rbl) = (s.rtr, s.rbr, s.rbl, s.rtl);
+		if(s.bkeep != nil) {
+			k := s.bkeep;
+			t.bkeep = array[] of {k[1], k[2], k[3], k[0], k[5], k[6], k[7], k[4]};
+		}
+	}
+	return t;
+}
+
+element1a(b: ref B, n: int): list of ref Box
 {
 	st := b.c.st[n];
 	if(st == nil || st.display == Style->Dnone)
@@ -592,6 +827,8 @@ element1(b: ref B, n: int): list of ref Box
 	(kind, inl) := boxkind(st);
 	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag))
 		kind = Kblock;	# a form control or fieldset is never an inline box: inline-block (display-inline-on-block-container)
+	if(kind == Kinline && b.orthing)
+		kind = Kblock;	# an inline across its parent's lines is an inline-block (Writing Modes 3 §3.1)
 	if(nd.tag == Dom->Tbr && nd.ns == Dom->HTML)
 		return newbox(Kbr, 1, n, st) :: nil;
 	if(nd.tag == Dom->Twbr && nd.ns == Dom->HTML) {
@@ -2712,6 +2949,8 @@ lay(root: ref Box, width, height: int)
 	mcs = nil;
 	memos = nil;
 	nmemo = 0;
+	(layvw, layvh) = (width, height);
+	orthc = nil;
 	l := ref L(width, height, root, nil);
 	edges(root, width);
 	sizew(root, width, height);
@@ -2748,12 +2987,192 @@ lay(root: ref Box, width, height: int)
 		}
 	}
 	l.pending = nil;
+	orthfinal(root);
 	shiftmarkers(root);
 	stuck = nil;
 	applyscrolls(root);
 	(lastroot, lastvw, lastvh) = (root, width, height);
 	stickies(root, 0, 0, nil, width, height);
 	number(root, 1);
+}
+
+layvw, layvh: int;	# the viewport of the layout under way
+
+# An orthogonal flow root's size: its content laid out across in an
+# inline size of its own (Writing Modes 3 §7.3.1): its specified one,
+# else fit-content in the containing block's height if that is
+# definite, else in the initial containing block's.  Its shell is as
+# wide as the content is tall, as tall as it is wide.
+orthc: list of (ref Box, int, int, int, int, int);	# (shell, inline size available, cbh, forced, w, h) this layout
+
+orthsize(b: ref Box, cbw, cbh: int): (int, int)
+{
+	in := b.orth;
+	a := cbh;
+	forced := 0;
+	if(b == stretchbox && stretchbh >= 0) {
+		a = stretchbh;
+		forced = 1;
+	} else if((p := b.parent) != nil && p.kind == Kflex && p.st.flexdir < 2 && p.st.flexbalance &&
+	   p.st.flexwrap != 0 && p.st.flexlines > 1 && (a >= 0 || p.st.height.kind == Style->Lpx && p.st.height.pct == 0.0)) {
+		if(a < 0)
+			a = ir(p.st.height.px) - p.st.borderbox * vextra(p);
+		# a balance's lines share the container's height: each its
+		# items' room across (balance-available-size-002)
+		g := 0;
+		if(p.st.rowgap.kind == Style->Lpx)
+			g = res(p.st.rowgap, a);
+		a = (a - g * (p.st.flexlines - 1)) / p.st.flexlines;
+	}
+	if(a < 0)
+		a = layvh;
+	# measured for its content's width: its own width (its inner box's
+	# height) aside
+	if(b == nowidth)
+		forced |= 2;
+	for(l := orthc; l != nil; l = tl l) {
+		(sb, sa, sc, sf, w, h) := hd l;
+		if(sb == b && sa == a && sc == cbw && sf == forced)
+			return (w, h);
+	}
+	if(forced & 2) {
+		oh := in.st.height;
+		in.st = ref *in.st;
+		in.st.height = St.new().height;
+		orthlay(in, a, cbw, forced & 1, -1);
+		in.st = ref *in.st;	# (turned over by now, perhaps)
+		in.st.height = oh;
+	} else
+		orthlay(in, a, cbw, forced & 1, -1);
+	orthc = (b, a, cbw, forced, in.h, in.w) :: orthc;
+	return (in.h, in.w);
+}
+
+orthlay(in: ref Box, a, cbh, forced, bs: int)
+{
+	unmirror(in);
+	(osb, osh, onw, oas, opc) := (stretchbox, stretchbh, nowidth, asauto, pcth);
+	(stretchbox, stretchbh, nowidth, asauto) = (nil, -1, nil, nil);
+	(otf, oef, oqt, oqb) := (topfrac, endfrac, quirktop, quirkbot);
+	edges(in, a);
+	if(forced)
+		in.w = a;
+	else if(specw(in, in.st.width, a) >= 0)
+		sizew(in, a, cbh);
+	else {
+		pcth = cbh;
+		(mn, mx) := intrinsic(in);
+		pcth = opc;
+		# shrink to fit, its min and max of the space there is
+		in.w = clampw(in, fit(mn, mx, a), a);
+	}
+	w := in.w;
+	l := ref L(layvw, layvh, in, nil);
+	(oim, oimh) := (imposed, imposedh);
+	if(bs >= 0) {
+		# its height (its parent's width) is the stretched one, for
+		# what is inside too
+		imposed = in;
+		imposedh = bs;
+	}
+	layblock(l, in, a, cbh, ref Fctx(nil, nil, nil), 0, 0);
+	(imposed, imposedh) = (oim, oimh);
+	if(in.kind != Ktable || in.w < w)
+		in.w = w;	# (a table is never narrower than its columns)
+	(in.x, in.y) = (0, 0);
+	positioned(l, in);
+	for(p := l.pending; p != nil; p = tl p)
+		layabs(l, hd p, in, Rect((0, 0), (in.w, in.h)));
+	if(bs >= 0 && (in.kind != Ktable || bs > in.h))
+		in.h = bs;	# stretched across (a grid's or flex line's); a table not below its columns
+	(stretchbox, stretchbh, nowidth, asauto, pcth) = (osb, osh, onw, oas, opc);
+	(topfrac, endfrac, quirktop, quirkbot) = (otf, oef, oqt, oqb);
+	if(in.st.wmode == Style->WMvlr || in.st.wmode == Style->WMslr) {
+		mirror(in);
+		mirrored = in :: mirrored;
+	}
+}
+
+# vertical-lr's blocks and lines go left to right: laid out from the
+# top as vertical-rl's, then turned over in the block axis, each box
+# within its parent, its top and bottom edges changing places, its
+# glyphs left as they are
+mirrored: list of ref Box;	# laid out and turned over
+
+unmirror(in: ref Box)
+{
+	r: list of ref Box;
+	found := 0;
+	for(l := mirrored; l != nil; l = tl l)
+		if(hd l == in)
+			found = 1;
+		else
+			r = hd l :: r;
+	if(found) {
+		mirrored = r;
+		mirror(in);
+	}
+}
+
+mirror(b: ref Box)
+{
+	st := ref *b.st;
+	(st.bst, st.bsb) = (b.st.bsb, b.st.bst);
+	(st.bct, st.bcb) = (b.st.bcb, b.st.bct);
+	(st.bt, st.bb) = (b.st.bb, b.st.bt);
+	(st.rtl, st.rtr, st.rbr, st.rbl) = (b.st.rbl, b.st.rbr, b.st.rtr, b.st.rtl);
+	if(b.st.bkeep != nil) {
+		k := b.st.bkeep;
+		st.bkeep = array[] of {k[2], k[1], k[0], k[3], k[6], k[5], k[4], k[7]};
+	}
+	b.st = st;
+	(b.bt, b.bb) = (b.bb, b.bt);
+	(b.pt, b.pb) = (b.pb, b.pt);
+	(b.mt, b.mb) = (b.mb, b.mt);
+	if(b.orth != nil)
+		return;
+	for(i := 0; i < len b.kids; i++) {
+		# (atomic inlines are turned over with their lines' fragments)
+		k := b.kids[i];
+		if(k.inl && k.kind != Kinline && k.kind != Ktext && !isabs(k))
+			continue;
+		if(!isabs(k) && !k.inl)
+			k.y = b.h - k.y - k.h;
+		mirror(k);
+	}
+	for(pl := b.pos; pl != nil; pl = tl pl)
+		(hd pl).y = b.h - (hd pl).y - (hd pl).h;
+	for(i = 0; i < len b.lines; i++) {
+		ln := b.lines[i];
+		ln.y = b.h - ln.y - ln.h;
+		for(j := 0; j < len ln.frags; j++) {
+			f := ln.frags[j];
+			ny := b.h - f.y - f.h;
+			f.base += ny - f.y;
+			f.y = ny;
+			if(f.kind == Fatomic && f.box != nil) {
+				f.box.y = b.h - f.box.y - f.box.h;
+				mirror(f.box);
+			}
+		}
+	}
+}
+
+# once laid out: each shell's content laid out again at the size the
+# shell came to, if its last layout was another
+orthfinal(b: ref Box)
+{
+	if(b.orth != nil) {
+		in := b.orth;
+		ch := b.h - vextra(b);
+		if(in.w != ch || in.h != b.w - hextra(b))
+			orthlay(in, ch, b.w - hextra(b), 1, b.w - hextra(b));
+		number(in, 1);
+		orthfinal(in);
+		return;
+	}
+	for(i := 0; i < len b.kids; i++)
+		orthfinal(b.kids[i]);
 }
 
 # Scroll containers' offsets (CSSOM View's scrollTop and scrollLeft, a
@@ -3467,7 +3886,7 @@ fit(mn, mx, avail: int): int
 transferw(b: ref Box, w, cbh: int): int
 {
 	st := b.st;
-	if(st.aspect <= 0.0 || b.kind == Kreplaced)
+	if(st.aspect <= 0.0 || b.kind == Kreplaced && b.orth == nil)
 		return w;
 	if(st.maxheight.kind != Style->Lnone && (mh := spech(b, st.maxheight, cbh)) >= 0 && (mw := ratiow(b, mh)) >= 0 && w > mw) {
 		if(st.minwidth.kind == Style->Lauto && st.width.kind == Style->Lauto && !isscroller(b)) {
@@ -3573,8 +3992,8 @@ isscroller(b: ref Box): int
 # box box-sizing names.  Border-box sizes in and out; -1 without a ratio.
 ratiow(b: ref Box, h: int): int
 {
-	if(b.st.aspect <= 0.0 || b.kind == Kreplaced)
-		return -1;
+	if(b.st.aspect <= 0.0 || b.kind == Kreplaced && b.orth == nil)
+		return -1;	# (a replaced element's ratio is its own; an orthogonal box's shell has the element's)
 	if(b.st.borderbox && !b.st.aspectauto)
 		return ir(real h * b.st.aspect);
 	return ir(real (h - vextra(b)) * b.st.aspect) + hextra(b);
@@ -3611,8 +4030,8 @@ transferred(b: ref Box, h: int): int
 
 ratioh(b: ref Box, w: int): int
 {
-	if(b.st.aspect <= 0.0 || b.kind == Kreplaced)
-		return -1;
+	if(b.st.aspect <= 0.0 || b.kind == Kreplaced && b.orth == nil)
+		return -1;	# (a replaced element's ratio is its own; an orthogonal box's shell has the element's)
 	h: int;
 	if(b.st.borderbox && !b.st.aspectauto)
 		h = ir(real w / b.st.aspect);
@@ -3962,6 +4381,15 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	Kreplaced =>
 		h := specheight(b, cbh);
 		hf := 0.0;
+		if(h < 0 && b.orth != nil && b.st.aspect > 0.0 && b.w > 0) {
+			h = ratioh(b, b.w);	# an orthogonal box's height through its ratio
+			# no less than its content, unless a min-height or a scroller says otherwise
+			if(b.st.minheight.kind == Style->Lauto && !isscroller(b)) {
+				ch := replacedheight(b, cbw, cbh) + vextra(b);
+				if(ch > h)
+					h = ch;
+			}
+		}
 		if(h < 0) {
 			h = replacedheight(b, cbw, cbh) + vextra(b);
 			hf = replfrac;
@@ -3970,9 +4398,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			# a keyword min or max height: the height the used width
 			# gives through the ratio (replaced-min-height-min-content)
 			cw := b.w - hextra(b);
-			ratio := aspect(b, b.iw, b.ih);
-			if(ratio <= 0.0 && b.img != nil)
-				ratio = aspect(b, b.img.r.dx(), b.img.r.dy());
+			(niw, nih) := natsize(b);
+			ratio := aspect(b, niw, nih);
 			if(ratio > 0.0 && cw > 0) {
 				kh := ir(real cw / ratio) + vextra(b);
 				if(kwsize(b.st.maxheight) && h > kh)
@@ -4931,14 +5358,26 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		ks := k.st;
 		base := -1;
 		basis := ks.basis;
+		ownbasis := basis.kind != Style->Lauto;
 		if(basis.kind == Style->Lauto) {
 			if(row)
 				basis = ks.width;
 			else
 				basis = ks.height;
 		}
-		if(basis.kind != Style->Lauto && basis.kind != Style->Lcontent)
+		if(basis.kind != Style->Lauto && basis.kind != Style->Lcontent) {
 			base = mainsize(k, basis, row, maindef);
+			if(base >= 0 && k.orth != nil && ownbasis && !k.orth.st.borderbox) {
+				# an orthogonal shell is its element's border box: a
+				# content-box basis is its content's (flexbox-mbp-horiz-003v)
+				is := k.orth.st;
+				# (its block axis, y in its own frame, is the parent's inline axis)
+				if(row)
+					base += ir(padres(is.pt) + padres(is.pb)) + is.bt + is.bb;
+				else
+					base += ir(padres(is.pl) + padres(is.pr)) + is.bl + is.br;
+			}
+		}
 		contenth := -1;	# a column item's content height, once known
 		# a row item with an aspect ratio and a definite height, its
 		# own or the line's it stretches to, has its content size
@@ -5027,7 +5466,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					if(rath >= 0)
 						minm = transferred(k, rath);	# its min-content size through the ratio
 					else if(k.kind == Kreplaced && ks.height.kind == Style->Lauto && ch >= 0 && !wrap &&
-					   flexstretched(k, st) && (ar := aspect(k, k.iw, k.ih)) > 0.0) {
+					   flexstretched(k, st) && (ar := aspectn(k)) > 0.0) {
 						# an image stretched to the line: its width at
 						# that height (flex-minimum-width-flex-items-013)
 						sh := clamph(k, ch - k.mt - k.mb, ch) - vextra(k);
@@ -6730,7 +7169,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		if(issubgrid(k, 0)) {
 			# its height is its tracks', whatever its properties say (§9.3)
 			imposeh(l, k, ah - k.mt - k.mb, aw, ah);
-		} else if(k.kind == Kreplaced && !checkable(k) && ks.width.kind == Style->Lauto && ks.height.kind == Style->Lauto &&
+		} else if(k.kind == Kreplaced && !checkable(k) && k.orth == nil && ks.width.kind == Style->Lauto && ks.height.kind == Style->Lauto &&
 		   (as == Style->ALstretch && ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto ||
 		    js == Style->ALstretch && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto)) {
 			# a replaced item stretched in one axis keeps its ratio in
@@ -6747,10 +7186,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 				w = aw - k.ml - k.mr - hextra(k);
 			# (through its ratio: with none, the other size is its own;
 			# grid-item-no-aspect-ratio-stretch-1)
-			iw := k.iw;
-			ih := k.ih;
-			if(k.img != nil && iw == 0 && ih == 0 && !k.svg)
-				(iw, ih) = (dp(k.img.r.dx()), dp(k.img.r.dy()));
+			(iw, ih) := natsize(k);
 			ratio := aspect(k, iw, ih);
 			if(sv && !sh && rh > 0 && ratio > 0.0)
 				w = ir(real h * real rw / real rh);
@@ -6765,7 +7201,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			k.w = clampw(k, w + hextra(k), aw);
 			k.h = clamph(k, h + vextra(k), ah);
 		} else if((as == Style->ALnormal && !(ks.aspect > 0.0) || as == Style->ALstretch) && ks.height.kind == Style->Lauto &&
-		   ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k))) {
+		   ks.mt.kind != Style->Lauto && ks.mb.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k) || k.orth != nil)) {
 			# (normal is start for an item with a ratio, Grid 2 §6.2; grid-aspect-ratio-007;
 			# a checkbox or radio stretches, an image or a text field does not:
 			# stretch-grid-item-checkbox-input, -text-input-overflow)
@@ -6773,7 +7209,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			if(as == Style->ALstretch && ks.aspect > 0.0 && k.kind != Kreplaced && js == Style->ALnormal && ks.width.kind == Style->Lauto &&
 			   (rw := ratiow(k, sth)) >= 0)
 				k.w = clampw(k, rw, aw);	# its width from the height it is stretched to (grid-aspect-ratio-028)
-			imposeh(l, k, sth, aw, ah);
+			if(k.orth != nil)
+				k.h = sth;	# (its content laid out across at that size once all is placed: orthfinal)
+			else
+				imposeh(l, k, sth, aw, ah);
 		} else if(ks.height.pct != 0.0 || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0 || heightmatters(k)) {
 			# the area's height is definite for it (Grid 2 §6.6); a
 			# replaced item of auto width takes its width from the
@@ -8188,6 +8627,33 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 					(rw, nil) := replacedsize(k, cw, ah - k.mt - k.mb);
 					k.w = clampw(k, rw + hextra(k), cw);
 				}
+			} else if(k.orth != nil && ks.height.kind == Style->Lauto) {
+				# an orthogonal item's inline size is its lane's
+				# height, sized now; its width, its contribution, as
+				# measured before (its lines there overflow it:
+				# row-explicit-placement-008)
+				(a0, a1) := glines(g, down);
+				ah := -1;
+				if(a0 >= 0) {
+					(p0, p1) := phys(a0, a1, n, trackrev);
+					ah = areaw(ptr, pos, p0, p1, tgap);
+				} else
+					for(t := 0; t + spans[i] <= n; t++) {
+						if(anyshut(shut, t, t + spans[i]))
+							continue;
+						(p0, p1) := phys(t, t + spans[i], n, trackrev);
+						h := areaw(ptr, pos, p0, p1, tgap);
+						if(ah < 0 || h < ah)
+							ah = h;
+					}
+				if(ah >= 0) {
+					(osb, osh) := (stretchbox, stretchbh);
+					(stretchbox, stretchbh) = (k, ah - k.mt - k.mb);
+					w := k.w;
+					layblock(l, k, cw, ah, nil, 0, 0);
+					k.w = w;
+					(stretchbox, stretchbh) = (osb, osh);
+				}
 			}
 			o[i] = k.w + k.ml + k.mr;
 		}
@@ -9141,7 +9607,7 @@ gridstretchy(b, k: ref Box): int
 	al := k.st.alignself;
 	if(al == Style->ALauto)
 		al = b.st.alignitems;
-	return k.kind == Kreplaced && al == Style->ALstretch && k.st.height.kind == Style->Lauto &&
+	return k.kind == Kreplaced && (al == Style->ALstretch || al == Style->ALnormal && k.orth != nil) && k.st.height.kind == Style->Lauto &&
 		k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto;
 }
 
@@ -9820,7 +10286,7 @@ gridw(k: ref Box, aw: int, b: ref Box): int
 	js := ks.justifyself;
 	if(js == Style->ALauto)
 		js = b.st.justifyitems;
-	if((js == Style->ALstretch || js == Style->ALnormal && (ks.aspect == 0.0 || k.kind != Kreplaced && ks.height.kind == Style->Lauto)) && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k)))
+	if((js == Style->ALstretch || js == Style->ALnormal && (ks.aspect == 0.0 || k.kind != Kreplaced && ks.height.kind == Style->Lauto)) && ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto && (k.kind != Kreplaced || checkable(k) || k.orth != nil))
 		return clampw(k, aw - k.ml - k.mr, aw);	# normal is start for a replaced box with a ratio (Grid 2 §6.2), a non-replaced one's width stretching and its height following (grid-aspect-ratio-038); a checkbox or radio stretches as a block does
 	if(k.kind == Kreplaced) {
 		(rw, nil) := replacedsize(k, aw, -1);
@@ -11701,7 +12167,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				jsafe = flexspsafe(a, k, 1);
 			} else if(a.sparent.kind == Kgrid)
 				ja = gridspalign(a, k, 1);
-			if(jsafe && k.w + k.ml + k.mr > cbw)	# against the containing block, not the static rectangle (flex-abspos-align-self-safe-outer-cb-003)
+			if(jsafe && k.w + k.ml + k.mr > cbw && !(a.cb != nil && a.cb.orthcb))	# against the containing block, not the static rectangle (flex-abspos-align-self-safe-outer-cb-003)
 				ja = Style->ALstart;
 			case ja {
 			Style->ALstart or Style->ALleft =>
@@ -11765,7 +12231,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				asafe = flexspsafe(a, k, 0);
 			} else if(a.sparent.kind == Kgrid)
 				aa = gridspalign(a, k, 0);
-			if(asafe && h + k.mt + k.mb > cbh)
+			if(asafe && h + k.mt + k.mb > cbh && !(a.cb != nil && a.cb.orthcb))
 				aa = Style->ALstart;
 			case aa {
 			Style->ALstart =>
@@ -12071,9 +12537,28 @@ haslines(b: ref Box): int
 	return 0;
 }
 
+# a replaced element's natural size, turned if it is laid out across
+natsize(b: ref Box): (int, int)
+{
+	(iw, ih) := (b.iw, b.ih);
+	if(b.img != nil && iw == 0 && ih == 0 && !b.svg)
+		(iw, ih) = (dp(b.img.r.dx()), dp(b.img.r.dy()));
+	if(b.st != nil && b.st.xposed)
+		return (ih, iw);
+	return (iw, ih);
+}
+
+aspectn(b: ref Box): real
+{
+	(iw, ih) := natsize(b);
+	return aspect(b, iw, ih);
+}
+
 # A replaced element's content size: (width, height).
 replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 {
+	if(b.orth != nil)
+		return orthsize(b, cbw, cbh);
 	iw := b.iw;
 	ih := b.ih;
 	if(b.img != nil && iw == 0 && ih == 0 && !b.svg) {
@@ -12101,6 +12586,8 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		ih = ir(lineheight(b.st, f));
 	}
 	st := b.st;
+	if(st.xposed)
+		(iw, ih) = (ih, iw);	# laid out across: its natural size turned
 	w := -1;
 	h := -1;
 	if((st.width.kind == Style->Lpx || st.width.kind == Style->Lcalc) && b != nowidth) {	# (measured for a keyword min or max: its width aside, replaced-min-width-min-content)
@@ -12749,12 +13236,7 @@ replacedheight(b: ref Box, cbw, cbh: int): int
 	(w, h) := replacedsize(b, cbw, cbh);
 	cw := b.w - hextra(b);
 	if(cw > 0) {
-		iw := b.iw;
-		ih := b.ih;
-		if(b.img != nil && iw == 0 && ih == 0) {
-			iw = dp(b.img.r.dx());
-			ih = dp(b.img.r.dy());
-		}
+		(iw, ih) := natsize(b);
 		ratio := aspect(b, iw, ih);
 		if(ratio > 0.0) {
 			e := real cw / ratio;
@@ -12928,7 +13410,9 @@ textarea(b: ref Box): (int, int)
 compressible(b: ref Box): int
 {
 	st := b.st;
-	return b.kind == Kreplaced && truereplaced(b) && b != nowidth &&
+	# (its inline size only: vertical, its width is its block size,
+	# which is not; intrinsic-percent-replaced-029)
+	return b.kind == Kreplaced && truereplaced(b) && b != nowidth && !vert(st.wmode) &&
 		(st.width.kind == Style->Lpx && st.width.pct != 0.0 || st.maxwidth.kind == Style->Lpx && st.maxwidth.pct != 0.0);
 }
 
@@ -13509,6 +13993,7 @@ inlineintrinsic(b: ref Box): (int, int)
 	lspass(items);
 	items = hangpass(items);
 	autospacepass(items);
+	joinruns(items);	# measured joined, as the lines are laid out (shaping-023)
 	mn := 0.0;
 	mx := 0.0;
 	line := 0.0;
@@ -19690,6 +20175,8 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 			if(istag(root.kids[i], Dom->Tbody)) {
 				if(!(root.kids[i].st.contain & Style->CTpaint)) {
 					bgbox = root.kids[i];
+					if(bgbox.orth != nil)
+						bgbox = bgbox.orth;	# (a vertical body's own box)
 					bg = bgbox.st.bgcolor;
 				}
 				break;
@@ -19977,6 +20464,107 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	out.writepixels(dr, dp);
 	dst.draw(dr, out, nil, dr.min);
+}
+
+# a shell's content, painted in its own frame into an image of its
+# own and turned onto dst: a quarter clockwise from a vertical frame
+# into a horizontal one, a quarter back from a horizontal into a
+# vertical
+# quarter turns clockwise what is being painted will be given, by the
+# orthogonal boxes it is in: an image in them is drawn turned back, to
+# stand upright
+turn := 0;
+
+# an image turned k quarter turns clockwise, at the origin
+rotimg(img: ref Image, k: int): ref Image
+{
+	k = (k % 4 + 4) % 4;
+	if(k == 0 || img == nil)
+		return img;
+	sw := img.r.dx();
+	sh := img.r.dy();
+	if(sw <= 0 || sh <= 0)
+		return img;
+	sp := array[sw*sh*4] of byte;
+	src := display.newimage(Rect((0, 0), (sw, sh)), Draw->RGBA32, 0, Draw->Transparent);
+	if(src == nil)
+		return img;
+	src.draw(src.r, img, nil, img.r.min);
+	src.readpixels(src.r, sp);
+	(dw, dh) := (sh, sw);
+	if(k == 2)
+		(dw, dh) = (sw, sh);
+	dp := array[sw*sh*4] of byte;
+	for(sy := 0; sy < sh; sy++)
+		for(sx := 0; sx < sw; sx++) {
+			dx, dy: int;
+			case k {
+			1 => (dx, dy) = (sh - 1 - sy, sx);
+			2 => (dx, dy) = (sw - 1 - sx, sh - 1 - sy);
+			* => (dx, dy) = (sy, sw - 1 - sx);
+			}
+			si := (sy*sw + sx)*4;
+			di := (dy*dw + dx)*4;
+			dp[di:] = sp[si:si+4];
+		}
+	out := display.newimage(Rect((0, 0), (dw, dh)), Draw->RGBA32, 0, Draw->Transparent);
+	if(out == nil)
+		return img;
+	out.writepixels(out.r, dp);
+	return out;
+}
+
+orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
+{
+	in := b.orth;
+	src := inkbounds(in, Rect((in.x, in.y), (in.x + in.w, in.y + in.h)));
+	if(!rectok(src))
+		return;
+	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
+	if(img == nil)
+		return;
+	cw := vert(in.st.wmode);
+	ot := turn;
+	if(cw)
+		turn = (turn + 1) % 4;
+	else
+		turn = (turn + 3) % 4;
+	paintctx(img, in, Point(0, 0), src, canvasbg);
+	turn = ot;
+	W := in.w;
+	H := in.h;
+	o := Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt);
+	dr: Rect;
+	if(cw)
+		dr = Rect((o.x + H - src.max.y, o.y + src.min.x), (o.x + H - src.min.y, o.y + src.max.x));
+	else
+		dr = Rect((o.x + src.min.y, o.y + W - src.max.x), (o.x + src.max.y, o.y + W - src.min.x));
+	sw := src.dx();
+	sh := src.dy();
+	sp := array[sw*sh*4] of byte;
+	img.readpixels(src, sp);
+	dw := dr.dx();
+	dp := array[sw*sh*4] of byte;
+	for(sy := 0; sy < sh; sy++)
+		for(sx := 0; sx < sw; sx++) {
+			# the destination pixel, from dr.min
+			dx, dy: int;
+			if(cw)
+				(dx, dy) = (sh - 1 - sy, sx);
+			else
+				(dx, dy) = (sy, sw - 1 - sx);
+			si := (sy*sw + sx)*4;
+			di := (dy*dw + dx)*4;
+			dp[di:] = sp[si:si+4];
+		}
+	out := display.newimage(dr, Draw->RGBA32, 0, Draw->Transparent);
+	if(out == nil)
+		return;
+	out.writepixels(dr, dp);
+	oclip := dst.clipr;
+	dst.clipr = intersect(oclip, clip);
+	dst.draw(dr, out, nil, dr.min);
+	dst.clipr = oclip;
 }
 
 mmul(p, q: array of real): array of real
@@ -20321,7 +20909,9 @@ paintcontent(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 paintcontent1(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 {
 	if(b.kind == Kreplaced) {
-		if(b.st.visibility == Style->Vvisible)
+		if(b.orth != nil)
+			orthpaint(dst, b, r, clip, canvasbg);
+		else if(b.st.visibility == Style->Vvisible)
 			paintreplaced(dst, b, r);
 		return;
 	}
@@ -23479,6 +24069,10 @@ paintcheck(dst: ref Image, b: ref Box, r: Rect)
 
 paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 {
+	if(b.orth != nil) {
+		orthpaint(dst, b, r, dst.clipr, nil);
+		return;
+	}
 	if(textmask)
 		return;
 	cr := Rect((r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt), (r.max.x - b.br - b.pr, r.max.y - b.bb - b.pb));
@@ -23490,7 +24084,15 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		dr := Rect((cr.min.x + int b.st.objx.resolve(real (cr.dx() - dw)),
 			cr.min.y + int b.st.objy.resolve(real (cr.dy() - dh))), (0, 0));
 		dr.max = dr.min.add(Point(dw, dh));
-		if(img.r.dx() != dw || img.r.dy() != dh)
+		if(turn != 0) {
+			# upright once the boxes it is in are turned
+			(pw, ph) := (dw, dh);
+			if(turn & 1)
+				(pw, ph) = (dh, dw);
+			if(img.r.dx() != pw || img.r.dy() != ph)
+				img = scale(img, pw, ph);
+			img = rotimg(img, 4 - turn);
+		} else if(img.r.dx() != dw || img.r.dy() != dh)
 			img = scale(img, dw, dh);
 		if(img == nil)
 			return;
@@ -23567,6 +24169,11 @@ objectbox(b: ref Box): (int, int)
 			iw = cw;
 		if(ih <= 0)
 			ih = ch;
+	}
+	if(turn & 1) {
+		# drawn turned: fitted as it will stand
+		(w, h) := objectsize(b.st.objectfit, iw, ih, ch, cw);
+		return (h, w);
 	}
 	return objectsize(b.st.objectfit, iw, ih, cw, ch);
 }
@@ -24278,6 +24885,8 @@ maxnode(b: ref Box, m: int): int
 {
 	if(b.node > m)
 		m = b.node;
+	if(b.orth != nil)
+		m = maxnode(b.orth, m);
 	for(i := 0; i < len b.kids; i++)
 		m = maxnode(b.kids[i], m);
 	return m;
@@ -24286,6 +24895,10 @@ maxnode(b: ref Box, m: int): int
 # each node's boxes as collect gives them
 indexed(b: ref Box, a: array of list of ref Box)
 {
+	# an orthogonal shell's content first: the shell, in its parent's
+	# frame, is then the element's first box
+	if(b.orth != nil)
+		indexed(b.orth, a);
 	if(b.node >= 0 && b.kind != Ktext)
 		a[b.node] = b :: a[b.node];
 	for(i := 0; i < len b.kids; i++)

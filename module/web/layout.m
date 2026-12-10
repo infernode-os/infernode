@@ -93,6 +93,8 @@ Layout: module
 		clip:	int;		# content clipped to the border box (a cell crossing a collapsed column)
 		fl:	ref Style->St;	# ::first-line's style, if rules give the element one
 		memo:	int;		# its last layout's record, for laying it out again the same way (layout.b's own)
+		orth:	cyclic ref Box;	# a shell (Kreplaced) for an element in another block flow direction than its parent: the element's own box, laid out in its writing mode, painted turned
+		orthcb:	int;	# an orthogonal shell's inner box made positioned by the shell, not by its element: the containing block its absolutely positioned descendants have is really outside it
 	};
 
 	# one border of a table's collapsed model: what won at a grid

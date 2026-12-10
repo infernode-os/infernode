@@ -7007,10 +7007,13 @@ tracks1(v: array of ref Tok, avail, gap: int): (array of ref Track, array of lis
 						tlist = c :: tlist;
 						nt++;
 					}
+					# the names after its last track end each
+					# repetition, on the line the next one's first
+					# names share (grid-auto-repeat-multiple-values-004)
+					if(len rn > len rt)
+						for(nl := rn[len rt]; nl != nil; nl = tl nl)
+							names = (nt, hd nl) :: names;
 				}
-				if(len rn > len rt)
-					for(nl := rn[len rt]; nl != nil; nl = tl nl)
-						names = (nt, hd nl) :: names;
 				continue;
 			}
 		}
@@ -14273,6 +14276,23 @@ intrinsic1(b: ref Box): (int, int)
 		if(isscroller(b))
 			return (mgs(b), w);
 		return (w, w);
+	}
+	if(st.aspect > 0.0 && st.height.kind == Style->Lauto && st.width.kind == Style->Lauto && b != noratio && b.kind != Kreplaced &&
+	   st.minheight.kind == Style->Lpx && (st.minheight.pct == 0.0 || pcth >= 0) && (nh := spech(b, st.minheight, pcth)) > 0) {
+		# an auto height's min-height, transferred through the ratio,
+		# is a minimum of its width: its contributions are no less
+		# (Sizing 4 §5.2.1; block-aspect-ratio-028)
+		noratio = b;
+		(mn, mx) := intrinsic1(b);
+		noratio = nil;
+		if((nw := ratiow(b, nh)) >= 0) {
+			nw += mgs(b);
+			if(mn < nw)
+				mn = nw;
+			if(mx < nw)
+				mx = nw;
+		}
+		return (mn, mx);
 	}
 	if(b.kind == Ktable) {
 		(tmn, tmx) := tableintrinsic(b);

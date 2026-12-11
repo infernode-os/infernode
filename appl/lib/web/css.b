@@ -1298,12 +1298,26 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		isp := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, parent);
 		if(hasnest || deepamp(v)) {	# one in :is(&) is one too (implicit-nesting)
 			s.combs[0] = 0;	# '&' says where the parent goes; no implied descendant
+			hostp := hostcompound(parent);
 			for(k = 0; k < n; k++)
 				for(j := 0; j < len s.parts[k]; j++)
-					if(s.parts[k][j].kind == Spseudo && s.parts[k][j].name == "&")
-						s.parts[k][j] = isp;
-		} else {
-			# relative: "& <comb> sel"
+					if(s.parts[k][j].kind == Spseudo && s.parts[k][j].name == "&") {
+						if(hostp != nil) {
+							# :host's compound itself, not :is(:host),
+							# which matches no host from inside
+							# (host-nesting-005: :host { &::before })
+							a := array[len s.parts[k] - 1 + len hostp] of ref Simple;
+							a[0:] = s.parts[k][0:j];
+							a[j:] = hostp;
+							a[j + len hostp:] = s.parts[k][j+1:];
+							s.parts[k] = a;
+							j += len hostp - 1;
+						} else
+							s.parts[k][j] = isp;
+					}
+		} else if(nsdepth == 0) {
+			# relative: "& <comb> sel" (not in :is() and the like,
+			# whose selectors are whole: nest-containing-forgiving)
 			c := s.combs[0];
 			if(c == 0)
 				c = ' ';
@@ -1698,6 +1712,19 @@ parsesellistp(v: array of ref Tok, parent: array of ref Sel): array of ref Sel
 	if(parent == nil || !hasamp(v))
 		return parsesellist(v, nil);
 	return parsesellist(v, parent);
+}
+
+# a parent selector that is one compound with :host in it: its simple
+# selectors; nil otherwise
+hostcompound(parent: array of ref Sel): array of ref Simple
+{
+	if(len parent != 1 || len parent[0].parts != 1 || parent[0].pseudo != nil)
+		return nil;
+	c := parent[0].parts[0];
+	for(i := 0; i < len c; i++)
+		if(c[i].kind == Spseudo && (c[i].name == "host" || c[i].name == "host-context"))
+			return c;
+	return nil;
 }
 
 # a '&' anywhere in v, inside functions' arguments too

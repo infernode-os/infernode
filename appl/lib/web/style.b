@@ -2612,20 +2612,20 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		return prevel(d, n) == 0 && nextel(d, n) == 0;
 	"first-of-type" =>
 		for(p := prevel(d, n); p != 0; p = prevel(d, p))
-			if(d.nodes[p].name == nd.name)
+			if(sametag(d, p, n))
 				return 0;
 		return 1;
 	"last-of-type" =>
 		for(p := nextel(d, n); p != 0; p = nextel(d, p))
-			if(d.nodes[p].name == nd.name)
+			if(sametag(d, p, n))
 				return 0;
 		return 1;
 	"only-of-type" =>
 		for(p := prevel(d, n); p != 0; p = prevel(d, p))
-			if(d.nodes[p].name == nd.name)
+			if(sametag(d, p, n))
 				return 0;
 		for(p = nextel(d, n); p != 0; p = nextel(d, p))
-			if(d.nodes[p].name == nd.name)
+			if(sametag(d, p, n))
 				return 0;
 		return 1;
 	"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" =>
@@ -2647,7 +2647,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 			p = prevel(d, n);
 		while(p != 0) {
 			if(oftype) {
-				if(d.nodes[p].name == nd.name)
+				if(sametag(d, p, n))
 					idx++;
 			} else if(x.sub == nil || anymatch(m, x.sub, p))
 				idx++;
@@ -3187,8 +3187,9 @@ inparens(v: array of ref Tok, env: ref Env, media: int): int
 	if(len v == 0)
 		return 0;
 	# a nested condition?
-	if(v[0].kind == Kblock || (v[0].kind == Kident && lower(v[0].s) == "not"))
-		return condition(v, env, media);
+	if(v[0].kind == Kblock || (v[0].kind == Kident && lower(v[0].s) == "not") ||
+	   !media && v[0].kind == Kfunction && v[0].s == "selector")
+		return condition(v, env, media);	# ((selector(&)): supports-rule)
 	if(!media)
 		return supportsdecl(v);
 	return feature(v, env);
@@ -7320,7 +7321,20 @@ channels(t: ref Tok): (int, array of (int, real), (int, real))
 	n := 0;
 	alpha := (Knumber, 1.0);
 	slash := 0;
-	for(i := 0; i < len v; i++) {
+	# with commas, one between each two values and none elsewhere
+	# (hsla(0, 100%, 25%, 1.0,) is no colour: t425-hsla-parsing-f)
+	commas := 0;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kcomma)
+			commas++;
+	if(commas > 0) {
+		if(len v != 2*commas + 1)
+			return (0, nil, alpha);
+		for(i = 0; i < len v; i++)
+			if((v[i].kind == Kcomma) != (i % 2 == 1) || v[i].kind == Kdelim)
+				return (0, nil, alpha);
+	}
+	for(i = 0; i < len v; i++) {
 		x := v[i];
 		case x.kind {
 		Kcomma =>
@@ -7523,6 +7537,15 @@ colorfn(t: ref Tok): (int, int)
 		return (1, oklab2rgb(l, c*math->cos(h), c*math->sin(h), al));
 	}
 	return (0, 0);
+}
+
+# elements of one type, as :first-of-type and the like count them: one
+# name in one namespace (an XML element's, where it is none the parser
+# knows: of-type-selectors.xhtml)
+sametag(d: ref Doc, a, b: int): int
+{
+	return d.nodes[a].name == d.nodes[b].name && d.nodes[a].ns == d.nodes[b].ns &&
+		d.attr(a, Dom->XMLNS) == d.attr(b, Dom->XMLNS);
 }
 
 # The kinds rgb() and hsl() take (Color 4 §5.1, §7.1): a hue is never a

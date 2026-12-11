@@ -28,6 +28,8 @@ Dom: module
 	# a NUL begins it, which no attribute from markup can (the parser
 	# makes NUL U+FFFD)
 	POPOPEN: con "\u0000popover-open";
+	# an XML element's namespace where it is none the parser knows
+	XMLNS: con "\u0000xmlns";
 
 	# tags known to the parser; the order matches tagnames in dom.b
 	Tnone, Ta, Tabbr, Taddress, Tapplet, Tarea, Tarticle, Taside, Taudio,

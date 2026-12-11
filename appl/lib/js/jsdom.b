@@ -680,11 +680,14 @@ dn_attrs(nil: V, a, n: int, nil: V, nil: int): V
 	x := nodearg(a, n, 0);
 	l := pgd.nodes[x].attrs;
 	r := array[2 * len l] of V;
-	for(i := 0; l != nil; l = tl l) {
+	i := 0;
+	for(; l != nil; l = tl l) {
+		if((hd l).t0 != nil && (hd l).t0[0] == 0)
+			continue;	# the engine's own (popover-open, a namespace): no attribute of the page's
 		r[i++] = strv(tojs((hd l).t0));
 		r[i++] = strv(tojs((hd l).t1));
 	}
-	return objv(arrayof(r));
+	return objv(arrayof(r[0:i]));
 }
 
 dn_data(nil: V, a, n: int, nil: V, nil: int): V

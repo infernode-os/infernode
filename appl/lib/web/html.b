@@ -295,6 +295,7 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			if(ns == OTHERNS) {
 				el = d.create(Dom->Element, name, Dom->HTML);
 				d.nodes[el].tag = Dom->Tnone;	# not an HTML element, whatever its name
+				d.setattr(el, Dom->XMLNS, "ns " + uri);	# its namespace (none too), which :first-of-type compares (of-type-selectors.xhtml)
 			} else
 				el = d.create(Dom->Element, local, ns);
 			for(r := rev(attrs); r != nil; r = tl r) {

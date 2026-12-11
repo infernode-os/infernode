@@ -1485,7 +1485,9 @@ sheetsof(p: ref Pg): array of (string, string, string)
 {
 	d := p.doc;
 	sheets: list of (string, string, string);
-	for(n := 1; n < d.n; n++) {
+	# in tree order, not the order the nodes were made in: a sheet a
+	# script put before another comes before it (cascade-import-dynamic-001)
+	for(n := 1; n != 0; n = preorder(d, n)) {
 		nd := d.nodes[n];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
@@ -1582,6 +1584,17 @@ cached(c: list of (string, ref Css->Sheet), key: string): int
 	for(; c != nil; c = tl c)
 		if((hd c).t0 == key)
 			return 1;
+	return 0;
+}
+
+# the node after n in the document's tree order; 0 after the last
+preorder(d: ref Dom->Doc, n: int): int
+{
+	if(d.nodes[n].first != 0)
+		return d.nodes[n].first;
+	for(; n != 0 && n != 1; n = d.nodes[n].parent)
+		if(d.nodes[n].next != 0)
+			return d.nodes[n].next;
 	return 0;
 }
 

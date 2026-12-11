@@ -1415,8 +1415,7 @@ clusterend(s: string, j: int): int
 		j++;
 	while(j < n) {
 		c := s[j];
-		if(bidi->joining(c) == Bidi->JT || spacingmark(c) || c >= 16rFE00 && c <= 16rFE0F || c >= 16rE0100 && c <= 16rE01EF ||
-		   c >= 16r1F3FB && c <= 16r1F3FF || c >= 16rE0020 && c <= 16rE007F)
+		if(clusterext(c))
 			j++;	# a mark, a variation selector, a skin tone, a tag
 		else if(c == 16r200D && j + 1 < n)
 			j += 2;	# joined to what follows
@@ -1424,6 +1423,15 @@ clusterend(s: string, j: int): int
 			break;
 	}
 	return j;
+}
+
+# a character that goes on the grapheme cluster before it (UAX #29's
+# Extend and SpacingMark, Thai and Lao's SARA AM among them:
+# text-overflow-012)
+clusterext(c: int): int
+{
+	return bidi->joining(c) == Bidi->JT || spacingmark(c) || c >= 16rFE00 && c <= 16rFE0F || c >= 16rE0100 && c <= 16rE01EF ||
+		   c >= 16r1F3FB && c <= 16r1F3FF || c >= 16rE0020 && c <= 16rE007F || c == 16r0E33 || c == 16r0EB3 || combining(c);
 }
 
 # a spacing combining mark (general category Mc, Unicode 15.1): part
@@ -4758,6 +4766,8 @@ sizew1(b: ref Box, cbw, cbh: int)
 			w = iw + hextra(b);
 		} else if(b.kind == Ktable && st.width.kind == Style->Lauto) {
 			(mn, mx) := intrinsic(b);
+			if((tx := tablepctmax(b) + mgs(b)) > mx)
+				mx = tx;	# its percentage columns widen it (table-cell-width-0-excess-width-distribution)
 			w = fit(mn, mx, cbw - b.ml - b.mr);
 		} else {
 			# auto: fill, but if min/max-width step in, auto
@@ -5040,6 +5050,8 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	Kreplaced =>
 		h := specheight(b, cbh);
 		hf := 0.0;
+		if(h >= 0 && b.st.height.kind == Style->Lpx && b.st.height.pct == 0.0 && b.st.display == Style->Dblock)
+			hf = b.st.height.px - real ir(b.st.height.px);	# a height of 12.5px: the half carried on (image-fractional-height-with-wide-aspect-ratio)
 		if(h < 0 && b.orth != nil && b.st.aspect > 0.0 && b.w > 0) {
 			h = ratioh(b, b.w);	# an orthogonal box's height through its ratio
 			# no less than its content, unless a min-height or a scroller says otherwise
@@ -5070,6 +5082,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		b.h = clamph(b, h, cbh);
 		if(b.h == h)
 			b.hf = hf;	# an image scaled to its width: its height in fractions, as Chromium's
+		if(b.hf != 0.0 && (sh := ir(tf + real b.h + b.hf)) != b.h && sh > 0) {
+			# its edges snapped where they fall, the fraction kept:
+			# 12.5px images from 62.5 are 12 high (image-fractional-height-with-wide-aspect-ratio)
+			b.hf += real (b.h - sh);
+			b.h = sh;
+		}
 		endfrac = tf + b.hf;
 		return (mtop(b, cbw), mbot(b, cbw), 0);
 	Kflex =>
@@ -5384,6 +5402,13 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 							need = sideneed(eml, emr, lx, rx, cx, cw);
 						}
 					}
+					# where it fits, a negative margin on a side a float
+					# is beside, even one of no width, does not take it
+					# over the float (zero-width-floats-positioning)
+					if(autow && eml < 0 && floatat(fc, 1, cy + ky, cy + ky + bh, lx))
+						eml = 0;
+					if(autow && emr < 0 && floatat(fc, 0, cy + ky, cy + ky + bh, rx))
+						emr = 0;
 					avail := rx - lx - eml - emr;
 					if(k.w > avail && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
 						k.w = clampw(k, avail, cw);
@@ -6960,6 +6985,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				al = st.alignitems;
 			if(al == Style->ALnormal)
 				al = Style->ALstretch;
+			# no baseline across a column: the baseline items as a group,
+			# their starts together, at the line's cross start, which
+			# wrap-reverse moves (align-baseline)
+			# (an item written across the column has a baseline in it)
+			colb := !row && k.orth == nil && vert(ks.wmode) == vert(st.wmode);
+			basefb := colb && wrapr && al == Style->ALbaseline;
+			if(colb && al == Style->ALbaseline)
+				al = Style->ALstart;
+			else if(colb && al == Style->ALlastbaseline)
+				al = Style->ALend;
 			if(wrapr) {	# cross-start and cross-end change places too
 				if(al == Style->ALstart)
 					al = Style->ALend;
@@ -7022,7 +7057,18 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				k.pfx = lfr[i];	# (where its line's true place puts it)
 				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 					cpos = (lc - outer)/2;
-				else {
+				else if(basefb) {
+					bmax := 0;
+					for(jj := 0; jj < nit; jj++) {
+						kk := ln.items[jj].box;
+						ka := kk.st.alignself;
+						if(ka == Style->ALauto)
+							ka = st.alignitems;
+						if(ka == Style->ALbaseline && kk.st.ml.kind != Style->Lauto && kk.st.mr.kind != Style->Lauto)
+							bmax = max(bmax, kk.w + kk.ml + kk.mr);
+					}
+					cpos = lc - bmax;
+				} else {
 					cpos = crossoff(al, lc, outer);
 					if(outer > lc && itemsafe(b, k))
 						cpos = 0;
@@ -11517,6 +11563,14 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			}
 			mn += g.extra;
 			mx += g.extra;
+			if(!cols && !g.empty && g.trail < 0) {
+				# a subgrid's narrower gutter after its item: it takes
+				# back no more than the item's own size (item-percentage-height-001)
+				if(mn < g.extra - g.trail)
+					mn = g.extra - g.trail;
+				if(mx < g.extra - g.trail)
+					mx = g.extra - g.trail;
+			}
 			if(b.st.margintrim != 0 && !g.empty) {
 				# margin-trim: the margins at the grid's edges are not part of the contribution (grid-inline)
 				tr := 0;
@@ -12760,10 +12814,51 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 				smn += mn[j];
 				smx += mx[j];
 			}
+			# to the columns of no width of their own first, by their
+			# max, equally when they have none (colspan-004)
+			wt := mx;
+			nauto := 0;
+			for(j = c.c; j < c.c + c.cs; j++)
+				if(!fixw[j] && pct[j] < 0.0)
+					nauto++;
+			if(nauto > 0 && nauto < c.cs) {
+				wt = array[n] of {* => 0};
+				amx := 0;
+				for(j = c.c; j < c.c + c.cs; j++)
+					if(!fixw[j] && pct[j] < 0.0)
+						amx += mx[j];
+				for(j = c.c; j < c.c + c.cs; j++)
+					if(!fixw[j] && pct[j] < 0.0) {
+						wt[j] = mx[j];
+						if(amx == 0)
+							wt[j] = 1;
+					}
+			}
+			# a minimum goes to percentage columns too, though
+			# not to those of a fixed width (table-colspan-percent-auto)
+			wtn := wt;
+			nfree := 0;
+			for(j = c.c; j < c.c + c.cs; j++)
+				if(!fixw[j])
+					nfree++;
+			if(nauto < nfree && nfree < c.cs) {
+				wtn = array[n] of {* => 0};
+				fmx := 0;
+				for(j = c.c; j < c.c + c.cs; j++)
+					if(!fixw[j])
+						fmx += mx[j];
+				for(j = c.c; j < c.c + c.cs; j++)
+					if(!fixw[j]) {
+						wtn[j] = mx[j];
+						if(fmx == 0)
+							wtn[j] = 1;
+					}
+			} else if(nauto < nfree)
+				wtn = mx;
 			if(cmn > smn)
-				spread(mn, c.c, c.cs, cmn - smn, mx);
+				spread(mn, c.c, c.cs, cmn - smn, wtn);
 			if(cmx > smx)
-				spread(mx, c.c, c.cs, cmx - smx, mx);
+				spread(mx, c.c, c.cs, cmx - smx, wt);
 		}
 	# a column of a specified width is that wide, or its minimum: a
 	# cell of no width in it does not widen it to its content
@@ -12838,13 +12933,58 @@ tpxfrac(t: ref Tgrid, mn, mx: array of int)
 	}
 }
 
+# A table's maximum width, sum (its columns' and spacing's), widened
+# for its percentage columns: each to its maximum over its share, the
+# rest to theirs over what the percentages leave, and as wide as can
+# be when they take it all and something else wants room
+# (percent-width-cell-dynamic)
+Tablemax: con 1000000;
+pctwiden(mx: array of int, pct: array of real, nil: array of int, sum: int): int
+{
+	sp := sum;	# the spacing: what the sum has besides the columns
+	for(i := 0; i < len mx; i++)
+		sp -= mx[i];
+	w := sum;
+	(psum, rest) := (0.0, 0);
+	for(i = 0; i < len mx; i++)
+		if(pct[i] > 0.0) {
+			psum += pct[i];
+			if((pw := ir(real mx[i] * 100.0 / pct[i]) + sp) > w)
+				w = pw;
+		} else if(pct[i] < 0.0)
+			rest += mx[i];
+	if(psum > 0.0 && rest > 0) {
+		if(psum >= 100.0)
+			w = Tablemax;
+		else if((pw := ir(real rest * 100.0 / (100.0 - psum)) + sp) > w)
+			w = pw;
+	}
+	if(w > Tablemax)
+		w = Tablemax;
+	return w;
+}
+
 tableintrinsic(b: ref Box): (int, int)
+{
+	return tableintrinsic1(b, 0);
+}
+
+# a table's maximum width as its own auto width is fitted to the room:
+# widened for its percentage columns (pctwiden), which its contribution
+# to its container is not (table-with-infinite-max-intrinsic-width)
+tablepctmax(b: ref Box): int
+{
+	(nil, mx) := tableintrinsic1(b, 1);
+	return mx;
+}
+
+tableintrinsic1(b: ref Box, widen: int): (int, int)
 {
 	t := tgrid(curdoc, b);
 	if(t.tb != nil)
 		tablehalves(t, b);
 	tcfixed = b.st.tablefixed;
-	(mn, mx, nil, nil, nil) := tcolumns(t, 0);
+	(mn, mx, pct, pex, nil) := tcolumns(t, 0);
 	tcfixed = 0;
 	tpxfrac(t, mn, mx);
 	(sx, nil) := tspacing(b);
@@ -12861,6 +13001,11 @@ tableintrinsic(b: ref Box): (int, int)
 		(cmn, nil) := contribution(hd cl);
 		if(cmn > smn)
 			smn = cmn;
+	}
+	if(widen) {
+		if(!b.st.tablefixed && (w := pctwiden(mx, pct, pex, smx)) > smx)
+			smx = w;
+		return (smn + hextra(b), max(smx, smn) + hextra(b));
 	}
 	if(smx < smn)
 		smx = smn;	# (margin-right-applies-to-015)
@@ -12959,8 +13104,11 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		if(cw < summn)
 			cw = summn;
 	} else if(autow) {
-		# shrink to fit, between min and the available width
-		w := summx;
+		# shrink to fit, between min and the available width;
+		# percentage columns widen it: each to its maximum over its
+		# share, the rest to theirs over what the percentages leave,
+		# any width at all when they take it all (percent-width-cell-dynamic)
+		w := pctwiden(mx, pct, pex, summx);
 		if(w > cw)
 			w = cw;
 		w = clampw(b, w + hextra(b), cbw) - hextra(b);	# within its min-width and max-width (min-width-applies-to-013)
@@ -13015,6 +13163,8 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		if(st.width.kind == Style->Lpx && st.width.pct == 0.0 && !st.borderbox && ir(st.width.px) == cw)
 			availf = st.width.px - real (sx * (n + 1));
 		ppos := 0.0;
+		omn := array[n] of int;
+		omn[0:] = mn;
 		for(i = 0; i < n; i++)
 			if(pct[i] >= 0.0) {
 				pw := pct[i] * availf / 100.0;
@@ -13022,6 +13172,18 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 				ppos += pw;
 				if(w > mn[i])
 					mn[i] = mx[i] = w;
+			}
+		# the percentages take no more than the other columns' minimums
+		# leave, the last given up first (percent-width-cell-dynamic)
+		over := -avail;
+		for(i = 0; i < n; i++)
+			over += mn[i];
+		for(i = n - 1; i >= 0 && over > 0; i--)
+			if(pct[i] >= 0.0 && mn[i] > omn[i]) {
+				d := min(over, mn[i] - omn[i]);
+				mn[i] -= d;
+				mx[i] = mn[i];
+				over -= d;
 			}
 		tmn := 0;
 		tmx := 0;
@@ -13948,9 +14110,12 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			(stretchbox, stretchbh) = (osb, osh);
 			pcthbox = nil;
 			avail := cbw - k.ml - k.mr;
-			if(!lauto)
+			# a table's room is no more than the containing block's:
+			# a negative inset does not widen it, as Blink has it
+			# (absolute-tables-008, -009, -011)
+			if(!lauto && (left > 0 || k.kind != Ktable))
 				avail -= left;
-			if(!rauto)
+			if(!rauto && (right > 0 || k.kind != Ktable))
 				avail -= right;
 			if(lauto && rauto && !spa) {
 				# the static position is the left (or right) inset
@@ -14265,6 +14430,22 @@ nextfloat(fc: ref Fctx, y: int): int
 }
 
 # a float of a side beside x0..x1 (left of x0, right of x1) in y0..y1
+# a float of the side in [y0, y1) reaching to x (one of no width included)
+floatat(fc: ref Fctx, left, y0, y1, x: int): int
+{
+	if(fc == nil)
+		return 0;
+	if(left) {
+		for(l := fc.left; l != nil; l = tl l)
+			if((hd l).min.y < y1 && (hd l).max.y > y0 && (hd l).max.x >= x && (hd l).min.x <= x)
+				return 1;
+	} else
+		for(l := fc.right; l != nil; l = tl l)
+			if((hd l).min.y < y1 && (hd l).max.y > y0 && (hd l).min.x <= x && (hd l).max.x >= x)
+				return 1;
+	return 0;
+}
+
 floatbeside(fc: ref Fctx, left, y0, y1, x0, x1: int): int
 {
 	if(left) {
@@ -14409,9 +14590,17 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 		else
 			bx0 = cx + cw - mw;
 	}
+	# a left float's width and its block's, unrounded, where they are
+	# given in pixels: ten of 0.87em fit 8.7em (units-005)
+	(tw, rfrac) := (real mw, 0.0);
+	if(k.st.float == Style->Fleft && (wv := k.st.width).kind == Style->Lpx && wv.pct == 0.0 && specw(k, wv, cw) == k.w) {
+		tw += lu(wv.px) + real (hextra(k) * !k.st.borderbox - k.w);
+		if((p := k.parent) != nil && p.kind == Kblock && (pv := p.st.width).kind == Style->Lpx && pv.pct == 0.0 && !p.st.borderbox && p.w - hextra(p) == cw)
+			rfrac = lu(pv.px) - real cw;
+	}
 	for(tries := 0; tries < 1000; tries++) {
 		(lx, rx) := band(fc, y, y + nz1(mh), bx0, bx1);
-		if((rx - lx >= mw || (lx == bx0 && rx == bx1)) && (mw <= cw || !floatbeside(fc, k.st.float == Style->Fleft, y, y + nz1(mh), lx, rx)))
+		if((rx - lx >= mw || tw != real mw && rx == bx1 && real lx + bandfrac(fc, y, y + nz1(mh), bx0) + tw <= real rx + rfrac + 0.001 || (lx == bx0 && rx == bx1)) && (mw <= cw || !floatbeside(fc, k.st.float == Style->Fleft, y, y + nz1(mh), lx, rx)))
 			break;	# one wider than its block sticks out only where no float of its side is beside it, outside the block too (§9.5.1 rule 7)
 		n := nextfloat(fc, y);
 		if(n < 0)
@@ -14430,7 +14619,7 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 		# fraction before it and its left margin's, rounded (floats-141)
 		mlf := mfrac(k.st.ml, k.ml, cw);
 		wf := pctwfrac(k, cw);
-		if((d := k.pfx + boxfrac(k) + wf + mlf + mfrac(k.st.mr, k.mr, cw)) != 0.0)
+		if((d := k.pfx + boxfrac(k) + wf + mlf + mfrac(k.st.mr, k.mr, cw) + (tw - real mw)) != 0.0)
 			fc.fr = (r, d) :: fc.fr;
 		fc.left = r :: fc.left;
 		dx = ir(k.pfx + mlf);
@@ -14503,6 +14692,14 @@ aspectn(b: ref Box): real
 }
 
 # A replaced element's content size: (width, height).
+# h, or the fraction it was rounded from while it is still that
+hreal(h: int, hr: real): real
+{
+	if(ir(hr) == h)
+		return hr;
+	return real h;
+}
+
 replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 {
 	if(b.orth != nil)
@@ -14562,6 +14759,9 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 	}
 	else if(b == stretchbox && stretchbh >= 0)
 		h = stretchbh - vextra(b);
+	hr := real h;	# the height the ratio gives the width from: a fraction of a pixel as specified (image-fractional-height-with-wide-aspect-ratio)
+	if(h >= 0 && st.height.kind == Style->Lpx && st.height.pct == 0.0 && !st.borderbox && b != asauto && ir(st.height.px) == h)
+		hr = st.height.px;
 	# a specified dimension is used as its min and max constrain it,
 	# and the other follows the ratio from that (CSS 2.2 §10.4)
 	if(h >= 0) {
@@ -14590,7 +14790,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		# a specified dimension and the ratio give the other first
 		# (CSS 2.2 §10.3.2; replaced-elements-height-20)
 		if(w < 0 && h >= 0 && ratio > 0.0)
-			w = ir(real h * ratio);
+			w = ir(hreal(h, hr) * ratio);
 		if(h < 0 && w >= 0 && ratio > 0.0) {
 			h = ir(real w / ratio);
 			if(bbratio(b, ratio, iw, ih))
@@ -14615,7 +14815,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			w = max(cbw - hextra(b) - b.ml - b.mr, 0);	# its margins too (intrinsic-ratio-replaced-box-sizing)
 		if(w < 0) {
 			if(h >= 0 && ratio > 0.0)
-				w = ir(real h * ratio);
+				w = ir(hreal(h, hr) * ratio);
 			else
 				w = 300;
 		}
@@ -14643,7 +14843,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		if(ratio > 0.0 && bbratio(b, ratio, iw, ih))
 			w = ir(real (h + vextra(b)) * ratio) - hextra(b);
 		else if(ratio > 0.0)
-			w = ir(real h * ratio);
+			w = ir(hreal(h, hr) * ratio);
 		else
 			w = iw;
 	} else if(h < 0) {
@@ -14709,7 +14909,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 					h = nh;
 			} else {
 				h = mh;
-				w = ir(real h * ratio);
+				w = ir(hreal(h, hr) * ratio);
 				if(w < nw)
 					w = nw;
 			}
@@ -14720,13 +14920,13 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 				h = nh;
 		} else if(mh >= 0 && h > mh) {
 			h = mh;
-			w = ir(real h * ratio);
+			w = ir(hreal(h, hr) * ratio);
 			if(w < nw)
 				w = nw;
 		} else if(w < nw && h < nh) {
 			if(real nw * real nz1(h) <= real nh * real nz1(w)) {
 				h = nh;
-				w = ir(real h * ratio);
+				w = ir(hreal(h, hr) * ratio);
 				if(mw >= 0 && w > mw)
 					w = mw;
 			} else {
@@ -14742,7 +14942,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 				h = mh;
 		} else if(h < nh) {
 			h = nh;
-			w = ir(real h * ratio);
+			w = ir(hreal(h, hr) * ratio);
 			if(mw >= 0 && w > mw)
 				w = mw;
 		}
@@ -16736,13 +16936,18 @@ flat(f: ref Fl, b: ref Box)
 			f.deco |= b.st.decoration;
 			f.decocolor = b.st.decorationcolor;
 		}
-		emit(f, ref Item(Iopen, nil, real (b.ml + b.bl + b.pl), b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		# its start edge, then its end: a right-to-left box starts at its
+		# right (rtl-basic)
+		(sw, ew) := (b.ml + b.bl + b.pl, b.mr + b.br + b.pr);
+		if(b.st.dirrtl)
+			(sw, ew) = (ew, sw);
+		emit(f, ref Item(Iopen, nil, real sw, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
 		inner := b.st.wstrim & Style->WTinner;	# its edges' white space is its own to discard (trimitems): none collapses across them
 		if(inner)
 			f.space = 0;
 		for(i := 0; i < len b.kids; i++)
 			flat(f, b.kids[i]);
-		emit(f, ref Item(Iclose, nil, real (b.mr + b.br + b.pr), b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iclose, nil, real ew, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
 		if(inner)
 			f.space = 0;
 		f.deco = odeco;
@@ -19660,9 +19865,17 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 				w := 0.0;
 				while(k > 0 && real f.x + (w = f.face.width(t[0:k])) > limr + 0.5)
 					k--;
+				if(k > 0 && k < len t && clusterext(t[k])) {
+					# a grapheme cluster goes whole (text-overflow-012, -022)
+					while(k > 0 && k < len t && clusterext(t[k]))
+						k--;
+					w = f.face.width(t[0:k]);
+				}
 				if(k == 0 && first) {
 					k = 1;
-					w = f.face.width(t[0:1]);
+					while(k < len t && clusterext(t[k]))
+						k++;
+					w = f.face.width(t[0:k]);
 				}
 				if(!cutany && (k < len t && (t[k] == ' ' || t[k] == '\t' || hangsp(t[k])) || k == 0 && f.x > end && kept != nil))
 					cutsp = 1;	# cut where it could have wrapped: at a space, or the space before it (block-ellipsis-030)
@@ -19794,8 +20007,17 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	kept: list of ref Frag;
 	start = 16r7fffffff;
 	first := !force;	# the line's first character, at its right, is clipped, never elided (a block ellipsis displaces it)
-	for(i = len ln.frags - 1; i >= 0; i--) {
-		f := ln.frags[i];
+	# from the right, by where each is (the fragments are in logical
+	# order where an embedded run is: text-overflow-011)
+	ord := array[len ln.frags] of int;
+	for(i = 0; i < len ord; i++) {
+		j := i;
+		for(; j > 0 && ln.frags[ord[j-1]].x > ln.frags[i].x; j--)
+			ord[j] = ord[j-1];
+		ord[j] = i;
+	}
+	for(oi := len ord - 1; oi >= 0; oi--) {
+		f := ln.frags[ord[oi]];
 		case f.kind {
 		Ftext =>
 			if(f.text == "")
@@ -20973,6 +21195,13 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 				f.x -= ln.left - ln.mshift;	# (less what was taken off it already; only its own floats: a sibling float before it still moves it, list-style-applies-to-017)
 			continue;
 		}
+		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside && ln.para % 2 == 1 && b.st.dirrtl) {
+			# in a right-to-left item, past the line's right edge as
+			# far as it was before its start (list-style-type-string-003)
+			f.x = x0 + ln.avail - (f.x + f.w);
+			f.fx = f.wfx;	# (its glyphs from there, whole)
+			continue;
+		}
 		if(f.kind == Ftext) {
 			# its glyphs moved by the offset, unrounded
 			r := real f.x + f.fx + off;
@@ -21497,8 +21726,9 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 {
 	any := para % 2;
 	for(i := 0; i < len frags; i++)
-		if(frags[i].kind != Fspan && frags[i].level % 2 == 1)
-			any = 1;
+		if(frags[i].kind != Fspan && frags[i].level % 2 == 1 ||
+		   frags[i].kind == Fspan && frags[i].box.st.dirrtl != para % 2 && (frags[i].first || frags[i].last))
+			any = 1;	# (a right-to-left box's start edge is its right, whatever the line's order: rtl-span-only)
 	if(!any)
 		return frags;
 	# each inline box fragment's logical place, before anything moves
@@ -21525,6 +21755,8 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 			n++;
 			continue;
 		}
+		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside)
+			continue;	# an outside marker is beside the line, not in its order (finish places it)
 		if(f.x < x0)
 			x0 = f.x;
 		if(f.kind == Fspan) {
@@ -21779,9 +22011,14 @@ edgesin(frags: array of ref Frag, a, b: int): int
 		if(f.kind != Fspan)
 			continue;
 		k := f.box;
-		if(leftedge(f) && (e := k.ml + k.bl + k.pl) > 0 && 2*f.x + e >= 2*a && 2*f.x + e <= 2*b)
+		# its start edge at its logical start, its end edge at its end:
+		# a right-to-left box's start is its right side (flat)
+		(sw, ew) := (k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
+		if(k.st.dirrtl)
+			(sw, ew) = (ew, sw);
+		if(f.first && (e := sw) > 0 && 2*f.x + e >= 2*a && 2*f.x + e <= 2*b)
 			w += e;
-		if(rightedge(f) && (e = k.mr + k.br + k.pr) > 0 && 2*(f.x + f.w) - e >= 2*a && 2*(f.x + f.w) - e <= 2*b)
+		if(f.last && (e = ew) > 0 && 2*(f.x + f.w) - e >= 2*a && 2*(f.x + f.w) - e <= 2*b)
 			w += e;
 	}
 	return w;
@@ -22227,6 +22464,8 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 			pcth = cbh;	# what its percentage height sees (intrinsic-percent-replaced-010)
 			(mn, mx) := intrinsic(k);
 			pcth = opcth;
+			if(k.kind == Ktable && k.st.width.kind == Style->Lauto && (tx := tablepctmax(k) + mgs(k)) > mx)
+				mx = tx;	# an inline table's percentage columns (percent-width-cell-dynamic)
 			w = fit(mn, mx, cbw) - mgs(k);
 		}
 	}
@@ -22251,7 +22490,10 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		else if(k.kind != Ktable && (fi := firstitem(k)) != nil)
 			k.base = k.mt + fi.y + fi.h;	# none: its first item's border-box bottom (Flexbox §8.5): Wikipedia's ⋮ button, an icon in an inline-flex label, made its line 3px too tall when taken from the label's own bottom
 	} else if(k.kind != Kreplaced && k.st.overflowy == Style->Ovisible) {
+		oib := ibase;
+		ibase = 1;
 		(ok, by) := lastbaseline(k);
+		ibase = oib;
 		if(ok)
 			k.base = k.mt + by;
 	} else if(textcontrol(k)) {
@@ -22371,6 +22613,8 @@ emptyrowbase(b: ref Box): (int, int)
 	return (0, 0);
 }
 
+ibase: int;	# lastbaseline finding an inline-block's
+
 lastbaseline(b: ref Box): (int, int)
 {
 	if(mcon(b))
@@ -22383,6 +22627,11 @@ lastbaseline(b: ref Box): (int, int)
 		k := b.kids[i];
 		if(k.inl || isoof(k))
 			continue;
+		# an inline-block's from a scroll container in it is that
+		# container's bottom margin edge, whatever lines it has
+		# (baseline-block-with-overflow-001)
+		if(ibase && k.kind == Kblock && k.st.overflowy != Style->Ovisible)
+			return (1, k.y + k.h + k.mb);
 		(ok, by) := lastbaseline(k);
 		if(ok)
 			return (1, k.y + by);
@@ -25688,7 +25937,8 @@ svgresize(data: array of byte, w, h: int): array of byte
 			(nil, vs) = dropattr(tag, "viewbox");
 		if((vbx := viewbox(vs)) != nil && vbx[2] > 0.0 && vbx[3] > 0.0) {
 			d := real w - real h * vbx[2] / vbx[3];
-			if(d != 0.0 && d > -1.0 && d < 1.0)
+			dh := real h - real w * vbx[3] / vbx[2];	# (or its height rounded: image-fractional-height-with-wide-aspect-ratio)
+			if(d != 0.0 && (d > -1.0 && d < 1.0 || dh > -1.0 && dh < 1.0))
 				vb = " preserveAspectRatio=\"none\"";
 		}
 	}
@@ -27650,9 +27900,12 @@ painttext(dst: ref Image, f: ref Frag, o: Point)
 	fill := st.color;
 	if(st.textfill != Style->Ccurrent)
 		fill = st.textfill;
+	# underlines and overlines under the glyphs, line-through over them
+	# (CSS 2.2 Appendix E; painting-order-underline-001)
+	paintdeco1(dst, f, o, Style->TDunder|Style->TDover);
 	if(visible(fill))
 		drawtext(dst, fc, p, fx, text, colorimg(fill), st.letterspacing, frtl);
-	paintdeco(dst, f, o);
+	paintdeco1(dst, f, o, Style->TDthrough);
 }
 
 drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref Image, ls: real, rtl: int)
@@ -27761,9 +28014,15 @@ tw(fc: ref Typeface, s: string, ls: real): real
 
 paintdeco(dst: ref Image, f: ref Frag, o: Point)
 {
+	paintdeco1(dst, f, o, ~0);
+}
+
+paintdeco1(dst: ref Image, f: ref Frag, o: Point, which: int)
+{
 	d := f.deco | f.box.st.decoration;
 	if(f.box.kind == Ktext)
 		d = f.deco;
+	d &= which;
 	if(d == 0 || f.w <= 0)
 		return;
 	fc := f.face;

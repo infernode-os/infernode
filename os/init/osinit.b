@@ -2253,9 +2253,10 @@ wifijoin(essid, pass: string)
 	# one in-loop recovery, with margin.
 	#
 	pids := chan of int;
+	pid := 0;
 	for(try := 0; try < 3; try++){
 		spawn wparun(wpa, essid, pids);
-		pid := <-pids;
+		pid = <-pids;
 		for(w := 0; w < 90; w++){
 			sys->sleep(1000);
 			if(stooddown(essid))
@@ -2284,12 +2285,25 @@ wifijoin(essid, pass: string)
 	# keeps re-joining by itself, at a widening interval -- and the
 	# address is asked for whenever it gets there.
 	#
+	#
+	# And if that one exits (it does when a join is refused outright,
+	# or the network is not there), another is started: waiting on
+	# keyed() alone waited for good on a supplicant that had gone,
+	# and a Pi 5 whose three had each exited, and a Pi 4 whose card
+	# named a network that had gone, had no Wi-Fi until rebooted.
+	#
 	if(!keyed()){
 		sys->print("init: wifi: %s did not authenticate yet; still trying (see %s)\n", essid, Wpalog);
+		gone := 0;
 		while(!keyed()){
 			sys->sleep(10*1000);
 			if(stooddown(essid))
 				return;
+			if(!running(pid) && ++gone >= 3){
+				spawn wparun(wpa, essid, pids);
+				pid = <-pids;
+				gone = 0;
+			}
 		}
 	}
 	sys->print("init: wifi: authenticated to %s\n", essid);
@@ -2595,6 +2609,13 @@ keyed(): int
 		if(log[i:i+9] == "group key")
 			return 1;
 	return 0;
+}
+
+# whether a process is still there
+running(pid: int): int
+{
+	(ok, nil) := sys->stat("/prog/" + string pid + "/status");
+	return ok >= 0;
 }
 
 killproc(pid: int)

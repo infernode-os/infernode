@@ -284,12 +284,14 @@ init(nil: ref Draw->Context, args: list of string)
 		# takes rc-style single quotes, which is what %q emits.
 		#
 		if(sys->fprint(cfd, "essid %q", essid) < 0){
+			# the refusal's own text, before ifstats' reads replace it
+			err := sys->sprint("%r");
 			#
 			# Refused for its group cipher: a network in WPA/WPA2
 			# mixed mode. The same join once more, offering the other.
 			#
 			if(ifstats("assocfail:") != Invalidgroup)
-				fatal(sys->sprint("essid %q: %r", essid));
+				fatal(sys->sprint("essid %q: %s", essid, err));
 			othergroup();
 			sys->fprint(cfd, "essid default");
 			if(sys->fprint(cfd, "auth %s", wpakey->hex(rsne)) < 0)

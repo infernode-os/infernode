@@ -930,13 +930,32 @@ Face.glyphwidth(f: self ref Face, gid: int, size: real): int
 	if(fidx < 0)
 		return 0;
 
-	# Extract outline for width
+	(ok, w) := unitswidth(fd, gid);
+	if(!ok)
+		return 0;
+	scale := size / real fd.upem;
+	return int (real w * scale + 0.5);
+}
+
+# A glyph's advance in font units, (0, 0) for one with no outline.
+# TrueType's come from hmtx; the rest from the glyph's outline, worked
+# out once a glyph and kept (fd.varwidths, made at the first): a CFF
+# face's was its charstring run again each time it was asked, a million
+# times for a line of a million letters painted, which held a page for
+# good (charon-fuzz 802932).
+unitswidth(fd: ref FaceData, gid: int): (int, int)
+{
+	if(fd.isttf && fd.ttfwidths != nil && fd.coords == nil)
+		return (1, fd.ttfwidths[gid]);
+	if(fd.varwidths == nil)
+		fd.varwidths = array[fd.nglyphs] of { * => -1 };
+	if((w := fd.varwidths[gid]) >= 0)
+		return (1, w);
 	outline := getoutline(fd, gid);
 	if(outline == nil)
-		return 0;
-
-	scale := size / real fd.upem;
-	return int (real outline.width * scale + 0.5);
+		return (0, 0);
+	fd.varwidths[gid] = outline.width;
+	return (1, outline.width);
 }
 
 # Advance width in pixels, unrounded, for laying out text.  TrueType
@@ -946,16 +965,10 @@ Face.advance(f: self ref Face, gid: int, size: real): real
 	fd := getfacedata(f);
 	if(fd == nil || gid < 0 || gid >= fd.nglyphs)
 		return 0.0;
-	if(fd.isttf && fd.ttfwidths != nil && fd.coords == nil)
-		return real fd.ttfwidths[gid] * size / real fd.upem;
-	if(fd.varwidths != nil && fd.varwidths[gid] >= 0)
-		return real fd.varwidths[gid] * size / real fd.upem;
-	outline := getoutline(fd, gid);
-	if(outline == nil)
+	(ok, w) := unitswidth(fd, gid);
+	if(!ok)
 		return 0.0;
-	if(fd.varwidths != nil)
-		fd.varwidths[gid] = outline.width;
-	return real outline.width * size / real fd.upem;
+	return real w * size / real fd.upem;
 }
 
 Face.ymax(f: self ref Face, gid: int): int

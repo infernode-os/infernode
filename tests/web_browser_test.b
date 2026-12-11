@@ -731,6 +731,62 @@ biglabel(t: ref T)
 	t.log(sys->sprint("links %d, forms %d, in %d ms", len links, len forms, ms));
 }
 
+# The same page painted: one line of a megabyte of letters with no break
+# in it (2000 fragments millions of pixels long), and an option and a
+# button labelled with a megabyte each.  Only what is in the window is
+# drawn: every fragment was measured and drawn, each label whole, and
+# each glyph's advance in a CFF face was its charstring run again; a
+# paint never finished (charon-fuzz 802932).
+testBigPaint(t: ref T)
+{
+	if(disp == nil)
+		t.skip("no display: nothing is rendered");
+	scripts(t, "on");
+	navto(t, "open " + DIR + "biglink.html", DIR + "biglink.html");
+	for(i := 0; i < 100; i++) {	# its script made the text
+		if(contains(rd("links"), "startmmmm"))
+			break;
+		sys->sleep(100);
+	}
+	# the first paint lays the page out (a megabyte of text, long under
+	# -c0), and is not timed; the ones after paint only
+	for(i = 0; i < 4; i++) {
+		c := chan of string;
+		spawn readimage(c);
+		tick := chan of int;
+		limit := 20000;
+		if(i == 0)
+			limit = 120000;
+		spawn ticker(tick, limit);
+		t0 := sys->millisec();
+		alt {
+		e := <-c =>
+			t.assertseq(e, nil, sys->sprint("painted, %d", i));
+			ms := sys->millisec() - t0;
+			t.log(sys->sprint("paint %d: %d ms", i, ms));
+			if(i > 0)
+				t.assert(ms < 10000, sys->sprint("paint %d took %d ms", i, ms));
+		<-tick =>
+			t.fatal(sys->sprint("paint %d did not finish in %d s", i, limit/1000));
+		}
+	}
+	scripts(t, "off");
+}
+
+readimage(c: chan of string)
+{
+	fd := sys->open(MNT + "/image", Sys->OREAD);
+	if(fd == nil) {
+		c <-= sys->sprint("open image: %r");
+		return;
+	}
+	if(disp.readimage(fd) == nil) {
+		c <-= sys->sprint("read image: %r");
+		return;
+	}
+	c <-= nil;
+}
+
 # ctl's zoom: the page laid out again at twice the pixels to the CSS
 # px, its text drawn twice the size and the same text; a bad ratio
 # refused; back at 1, as it was
@@ -1119,6 +1175,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Select", testSelect);
 	run("SelectLongWord", testSelectLongWord);
 	run("BigLabel", testBigLabel);
+	run("BigPaint", testBigPaint);
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);

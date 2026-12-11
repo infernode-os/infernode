@@ -17211,7 +17211,15 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 			x := cr.min.x + 1;
 			if(b.url != nil && b.hint == 1)
 				x += 4;	# inside its frame
-			f.draw(dst, Point(x, y), b.text, colorimg(c), 0);
+			# only what reaches the clip's right edge is seen: the
+			# text drawn is cut to as many characters as a quarter of
+			# a pixel each would take there (a button or option holding
+			# a megabyte was measured and drawn whole at every paint,
+			# and the page never finished, charon-fuzz 802932)
+			t := b.text;
+			if((n := (cl.max.x - x) * 4 + 256) < len t)
+				t = t[0:max(n, 256)];
+			f.draw(dst, Point(x, y), t, colorimg(c), 0);
 			dst.clipr = oc;
 		}
 	}
@@ -17389,7 +17397,7 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			lineflbase = b.st.color;
 			case f.kind {
 			Ftext =>
-				if(f.box.st.visibility == Style->Vvisible)
+				if(f.box.st.visibility == Style->Vvisible && !textoff(f, o, clip))
 					painttext(dst, f, o);
 			Fatomic =>
 				if(!islayer(f.box)) {
@@ -17507,6 +17515,28 @@ linefl: ref St;	# the ::first-line style of the line being painted, if any
 pfxbox: ref Box;	# the box whose pfx paintfx has last taken in
 paintfx: real;	# how far past where the boxes being painted are their glyphs go, a fraction of a pixel: an inline-block's on its line, a cell's after rounded columns (Box.pfx)
 lineflbase: int;	# and the block's own colour: text of another colour has its own (display-contents-first-line-002)
+
+# whether a text fragment is wholly left or right of the clip, with room
+# for its glyphs' overhang and its shadows: one line of a megabyte of
+# letters with no break in it is 2000 fragments millions of pixels long,
+# and each was measured and drawn at every paint (charon-fuzz 802932)
+textoff(f: ref Frag, o: Point, clip: Rect): int
+{
+	pad := 2*f.h + 32;
+	sh := f.box.st.textshadows;
+	for(i := 0; i < len sh; i++) {
+		s := sh[i];
+		e := s.x;
+		if(e < 0.0)
+			e = -e;
+		e += s.blur + s.spread;
+		if(e > 1e6 || e != e)
+			return 0;	# too far to reckon with: drawn
+		pad += int e + 1;
+	}
+	x0 := o.x + f.x;
+	return x0 + f.w + pad < clip.min.x || x0 - pad > clip.max.x;
+}
 
 painttext(dst: ref Image, f: ref Frag, o: Point)
 {

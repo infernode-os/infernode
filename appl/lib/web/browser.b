@@ -3124,24 +3124,28 @@ realmrun(r: ref Realm, pidc: chan of int)
 	# for finding what raises (tools/charon-fuzz): no handler, so that
 	# the process breaks where it raised, its stack whole; but for want
 	# of memory, which a restricted realm is refused by design
+	# (the handlers allocate nothing: a refusal in one broke the realm)
+	raised := "";
 	if(charonbreak) {
 		{
 			err = runjs(r);
 		} exception e {
 		"out of memory*" =>
-			err = "internal error: " + e;
+			err = e;
+			raised = "internal error: ";
 		}
 	} else {
 		{
 			err = runjs(r);
 		} exception e {
 		"*" =>
-			err = "internal error: " + e;
+			err = e;
+			raised = "internal error: ";
 		}
 	}
 	if(err != nil) {
 		{
-			sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
+			sys->fprint(sys->fildes(2), "charon: scripts: %s: %s%s\n", r.pg.url, raised, err);
 		} exception {
 		"*" =>
 			;	# refused too; the watchdog says so

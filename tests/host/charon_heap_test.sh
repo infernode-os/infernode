@@ -38,6 +38,11 @@
 # every node) in the clicker's process to find the node's parent as
 # shown, refused there (the second half of 880985); it walks up from
 # the node, and the shown text is read restricted.
+# Then the heap taken past the realm's share as the page opens and let
+# go before the watchdog looks: the realm, restricted, was refused at
+# its end before it let the session go, and every click waited two
+# seconds on it (charon-fuzz 902248).  The watchdog lets go of a realm
+# whose process has gone.
 #
 # Runs tests/charon_fuzz.dis on the pages (the engine directly, then a
 # session with scripts) in an emulator with a 256M heap; any refusal
@@ -136,9 +141,20 @@ for mode in c1 c0; do
 		echo "FAIL: -$mode: clicked with the heap all but full, memory refused to more than the page"
 		grep 'cannot allocate' "$W/click.$mode" | grep -v 'restricted Prog' | grep -v 'asked by CharonMemstop' | head -2; f=1
 	fi
+	# the heap past the realm's share as the page opens, let go before
+	# the watchdog looks: the realm, refused, is let go, and the load
+	# and a click after it do not wait on it
+	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis -s "file:///$T/full/index.html" > "$W/start.$mode" 2>&1 < /dev/null
+	if ! grep -q '^ok ' "$W/start.$mode"; then
+		echo "FAIL: -$mode: opened with the heap past the realm's share: $(grep -E '^fail' "$W/start.$mode" | head -1)"; f=1
+	elif grep 'cannot allocate' "$W/start.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by CharonMemstop'; then
+		echo "FAIL: -$mode: opened with the heap past the realm's share, memory refused to more than the page"
+		grep 'cannot allocate' "$W/start.$mode" | grep -v 'restricted Prog' | grep -v 'asked by CharonMemstop' | head -2; f=1
+	fi
 	# a refused layout leaves the page as it was, and nothing after it
 	# trips over that (Pg.wanted read the styles a zoom had dropped)
-	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode"; do
+	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode" "$W/start.$mode"; do
 		if grep -E '^charon: .*(dereference of nil|array bounds)' "$l"; then
 			echo "FAIL: -$mode: $(basename "$l"): an exception after the refusal"; f=1
 		fi

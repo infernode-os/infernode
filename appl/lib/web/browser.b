@@ -2879,6 +2879,11 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	spawn realmhelper(r);
 	spawn restricted(r, pidc);
 	r.pid = <-pidc;
+	if(r.pid <= 0) {
+		toconsole(pg, "the page's scripts were not started: no memory for them");
+		dropealm(r);
+		return;
+	}
 	spawn watchdog(r);
 }
 
@@ -2893,8 +2898,22 @@ restricted(r: ref Realm, pidc: chan of int)
 	fd := sys->open(sys->sprint("#p/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
 	if(fd != nil)
 		sys->fprint(fd, "restricted");
-	spawn realmrun(r, pidc);
-	spawn layouter(r);
+	# what it spawns is restricted, and can be refused: a realm that
+	# did not start, or a layouter that is not there, is said so here,
+	# or the browser waited for the one's pid, or the other's answer,
+	# for ever (charon-fuzz 902248)
+	{
+		spawn layouter(r);
+	} exception {
+	"*" =>
+		r.laygone = 1;	# no one to tell
+	}
+	{
+		spawn realmrun(r, pidc);
+	} exception {
+	"*" =>
+		pidc <-= 0;
+	}
 }
 
 # The page's scripts make its document, and what they make is laid out
@@ -3027,6 +3046,16 @@ watchdog(r: ref Realm)
 		sys->sleep(1000);
 		if(realmbyid(r.id) == nil)
 			return;
+		# The realm runs restricted, and a refusal where no handler
+		# is round it (its first allocations, its last) broke it
+		# before it let the session go: the session asked it of each
+		# click and event, two seconds a time, and the page's timers
+		# waited on it in their thousands (charon-fuzz 902248).
+		if(realmgone(r.pid)) {
+			toconsole(r.pg, "the page's scripts stopped: no memory for them");
+			dropealm(r);
+			return;
+		}
 		if(r.locked && sys->millisec() - r.since > Maxtask) {
 			toconsole(r.pg, sys->sprint("a script ran for %d seconds and was stopped", Maxtask / 1000));
 			endrealm(r.s);
@@ -3044,6 +3073,17 @@ watchdog(r: ref Realm)
 			return;
 		}
 	}
+}
+
+# whether a realm's process has gone, or broken
+realmgone(pid: int): int
+{
+	fd := sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		return sys->open(sys->sprint("#p/%d/status", sys->pctl(0, nil)), Sys->OREAD) != nil;
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	return n > 0 && contains(string buf[0:n], "broken");
 }
 
 # the heap pool's size and limit, from /dev/memory
@@ -3074,6 +3114,9 @@ realmrun(r: ref Realm, pidc: chan of int)
 	# a window's among them, every one but the one leaving.
 	sys->pctl(Sys->NEWPGRP, nil);
 	pidc <-= sys->pctl(0, nil);
+	# nothing allocated before the pid is told and the handler is
+	# round it: the realm is restricted, and a refusal there broke it
+	# with its starter waiting for the pid (charon-fuzz 902248)
 	err: string;
 	# for finding what raises (tools/charon-fuzz): no handler, so that
 	# the process breaks where it raised, its stack whole
@@ -3087,8 +3130,14 @@ realmrun(r: ref Realm, pidc: chan of int)
 			err = "internal error: " + e;
 		}
 	}
-	if(err != nil)
-		sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
+	if(err != nil) {
+		{
+			sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
+		} exception {
+		"*" =>
+			;	# refused too; the watchdog says so
+		}
+	}
 	dropealm(r);
 }
 

@@ -27,6 +27,11 @@ implement CharonMemstop;
 # the realm had left, and the reader broke (a page's forms, 16MB of the
 # flat tree for its buttons' labels: charon-fuzz 880985).
 #
+# With -s it holds the heap past the realm's share before the page is
+# opened, and lets go once it is: spawning the realm, which is
+# restricted, was refused, and the browser waited for its pid for ever
+# (charon-fuzz 902248).
+#
 # With -c it then clicks a node and reads a node's text with the heap
 # all but full: a click walked up from its node through the flat tree
 # made for every node, in the clicker's process (charon-fuzz 880985).
@@ -65,6 +70,8 @@ init(nil: ref Draw->Context, args: list of string)
 		case hd args {
 		"-v" =>
 			verbose = 1;
+		"-s" =>
+			startfull = 1;
 		"-c" =>
 			clickfull = 1;
 		"-w" =>
@@ -78,7 +85,7 @@ init(nil: ref Draw->Context, args: list of string)
 			args = nil;
 		}
 	if(len args != 1) {
-		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-w secs] url\n");
+		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-s] [-w secs] url\n");
 		raise "fail:usage";
 	}
 	args = "x" :: args;
@@ -97,11 +104,52 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	s := Session.new(800, 600);
 	s.configure("scripts on");
-	s.open(url);
-	# until the realm has taken its share, or a minute
 	t0 := sys->millisec();
+	start: list of array of byte;
+	if(startfull) {
+		# past the realm's share before it starts: what it is
+		# spawned with is refused, and the session must go on
+		spawn deadline(60);
+		(c, x) := heap();
+		for(k := 0; c < x - x/big 8 + big (1<<20) && k < 1<<20; k++) {
+			a := grab(32<<10);
+			if(a == nil)
+				break;
+			start = a :: start;
+			(c, x) = heap();
+		}
+		if(verbose)
+			sys->print("held %dKB at the start, %s", 32*len start, heapline());
+	}
+	s.open(url);
+	if(startfull) {
+		# let go before the watchdog looks (each second): what ends
+		# the realm then is the realm's own refusal
+		sys->sleep(400);
+		start = nil;
+		# the load finishes, its scripts started or not
+		for(w := 0; s.status != "done" && w < 100; w++)
+			sys->sleep(200);
+		if(s.status != "done") {
+			sys->print("fail: the load did not finish: %s\n", s.status);
+			halt();
+			return;
+		}
+		# a realm that broke is let go: a click does not wait on it
+		sys->sleep(3000);
+		for(k := 0; k < 3; k++) {
+			t1 := sys->millisec();
+			s.click(2);
+			if((dt := sys->millisec() - t1) > 1000) {
+				sys->print("fail: a click took %d ms: it waited on a realm that is not there\n", dt);
+				halt();
+				return;
+			}
+		}
+	}
+	# until the realm has taken its share, or a minute
 	(cur, max) := heap();
-	while(cur < max - max/big 6 && sys->millisec() - t0 < 60000) {
+	while(!startfull && cur < max - max/big 6 && sys->millisec() - t0 < 60000) {
 		sys->sleep(200);
 		(cur, max) = heap();
 	}
@@ -118,8 +166,10 @@ init(nil: ref Draw->Context, args: list of string)
 		hold = nil;
 	}
 	sys->sleep(1000);
-	if(verbose)
+	if(verbose) {
 		sys->print("%s%d Js processes\n", heapline(), nprogs("Js"));
+		brokenstacks();
+	}
 	img := disp.newimage(Rect((0, 0), (800, 600)), Draw->XRGB32, 0, Draw->White);
 	{
 		s.zoom(2.0);
@@ -173,6 +223,15 @@ halt()
 
 verbose := 0;
 clickfull := 0;
+startfull := 0;
+
+# a session that waits for ever fails, and does not hold the test up
+deadline(secs: int)
+{
+	sys->sleep(1000*secs);
+	sys->print("fail: not done in %d s\n", secs);
+	halt();
+}
 
 # n bytes, or nil when the heap refuses them
 grab(n: int): array of byte
@@ -247,4 +306,35 @@ contains(s, t: string): int
 		if(s[i:i+len t] == t)
 			return 1;
 	return 0;
+}
+
+# the stacks of the Progs that broke (an emu that keeps them)
+brokenstacks()
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	if(fd == nil)
+		return;
+	for(;;) {
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			return;
+		for(i := 0; i < n; i++) {
+			st := readall("/prog/" + d[i].name + "/status");
+			if(!contains(st, "broken"))
+				continue;
+			sys->print("broken %s: %s%s", d[i].name, st, readall("/prog/" + d[i].name + "/stack"));
+		}
+	}
+}
+
+readall(f: string): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return "";
+	r := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		r += string buf[0:n];
+	return r;
 }

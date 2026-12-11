@@ -2876,6 +2876,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
+	charonbreak = envint("/env/charonbreak");	# here: the realm allocates nothing outside its handler
 	spawn realmhelper(r);
 	spawn restricted(r, pidc);
 	r.pid = <-pidc;
@@ -3105,6 +3106,8 @@ heapuse(): (big, big)
 	return (big 0, big 0);
 }
 
+charonbreak := 0;	# /env/charonbreak, as the last realm started
+
 realmrun(r: ref Realm, pidc: chan of int)
 {
 	# a group of its own before it is known: endrealm kills r.pid's
@@ -3120,7 +3123,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 	err: string;
 	# for finding what raises (tools/charon-fuzz): no handler, so that
 	# the process breaks where it raised, its stack whole
-	if(envint("/env/charonbreak"))
+	if(charonbreak)
 		err = runjs(r);
 	else {
 		{

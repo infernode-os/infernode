@@ -92,3 +92,5 @@ css/selectors/dir-selector-change-002.html
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
 css/css-color/canvas-change-opacity.html
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes opacity after load)
+css/css-lists/details-open.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)

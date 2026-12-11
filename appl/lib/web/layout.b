@@ -20694,7 +20694,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		# centred either way is on the same pixel
 		off = extra/2.0 - 1.0/128.0;
 	Style->Ajustify =>
-		if(b.st.textjustify == 3) {
+		if(b.st.textjustify == 3 || b.st.textjustify == 0 && cjkline(frags, hanging)) {
 			# inter-character: every gap between characters (and
 			# atomic inlines) on the line takes an equal share
 			# (text-justify-inter-character-001); a word is cut into
@@ -21642,6 +21642,36 @@ oldin(e: ref Vis, f: ref Frag): int
 # a line's frags with each word cut into its characters, and where each
 # character or atomic inline began, in order: the places inter-character
 # justification spreads (a hanging space or one of no width is none)
+zwchar(c: int): int
+{
+	return c >= 16r200b && c <= 16r200f || c >= 16r202a && c <= 16r202e || c >= 16r2060 && c <= 16r2069 || c == 16rfeff;
+}
+
+# a line of ideographs and kana alone, no space in it: text-justify:
+# auto spreads it between its characters, as Blink does
+# (text-align-last-justify-br)
+cjkline(frags: array of ref Frag, hanging: list of ref Frag): int
+{
+	n := 0;
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		if(f.kind == Fatomic)
+			return 0;
+		if(f.kind != Ftext || ishanging(f, hanging))
+			continue;
+		t := f.text;
+		for(k := 0; k < len t; k++) {
+			c := t[k];
+			if(zwchar(c))
+				continue;
+			if(!(c >= 16r3040 && c <= 16r30ff || c >= 16r3400 && c <= 16r4dbf || c >= 16r4e00 && c <= 16r9fff || c >= 16rf900 && c <= 16rfaff || c >= 16r20000 && c <= 16r3ffff))
+				return 0;
+			n++;
+		}
+	}
+	return n > 1;
+}
+
 charsplit(frags: array of ref Frag, hanging: list of ref Frag): (array of ref Frag, array of int)
 {
 	l: list of ref Frag;
@@ -21665,15 +21695,23 @@ charsplit(frags: array of ref Frag, hanging: list of ref Frag): (array of ref Fr
 		prevatomic = 0;
 		t := f.text;
 		px := 0;
-		for(k := 0; k < len t; k++) {
+		s0 := 0;
+		te := len t;
+		while(te > 1 && zwchar(t[te-1]))
+			te--;	# (those at the end go with the last)
+		for(k := 0; k < te; k++) {
+			if(k < te - 1 && zwchar(t[k]))
+				continue;	# a bidi control or zero-width character goes with the one after it: no gap of its own (text-align-justify-bidi-control)
 			nx := ir(f.face.width(t[0:k+1]));
-			if(k == len t - 1)
-				nx = f.w;
+			e := k + 1;
+			if(k == te - 1)
+				(nx, e) = (f.w, len t);
 			g := ref *f;
-			g.text = t[k:k+1];
+			g.text = t[s0:e];
 			g.x = f.x + px;
-			if(k > 0)
-				g.fx = f.fx + f.face.width(t[0:k]) - real px;
+			if(s0 > 0)
+				g.fx = f.fx + f.face.width(t[0:s0]) - real px;
+			s0 = k + 1;
 			g.w = nx - px;
 			g.fw = real g.w;
 			l = g :: l;
@@ -23031,7 +23069,7 @@ innerclip(b: ref Box, r, clip: Rect): Rect
 # a box that is a layer of its stacking context rather than flow content
 islayer(k: ref Box): int
 {
-	return (ispositioned(k) || k.st.translated || zitem(k)) && k.kind != Ktext && k.kind != Kinline;
+	return (ispositioned(k) || k.st.translated || zitem(k) || ownlayer(k.st)) && k.kind != Ktext && k.kind != Kinline;	# (opacity and its kin: painted as if positioned, at z-index 0; t32-opacity-zorder-c)
 }
 
 # a flex or grid item with a z-index: painted as if positioned, a
@@ -23144,7 +23182,7 @@ floatlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref
 addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 {
 	z := 0;
-	if(!k.st.zauto)
+	if(!k.st.zauto && (ispositioned(k) || zitem(k)))	# (z-index applies to nothing else)
 		z = k.st.z;
 	acc = ref Lyr(k, o, z, clip) :: acc;
 	if(!isctx(k))	# its own layers belong to this context

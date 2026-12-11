@@ -420,6 +420,7 @@ Style: module
 	mediamatch:	fn(q: array of ref Css->Tok, env: ref Env): int;
 	supports:	fn(cond: array of ref Css->Tok): int;
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)
+	colorin:	fn(v: array of ref Css->Tok, cur: int): (int, int);	# the same, currentcolor in a function of it cur
 	# two colours mixed f of the way in a colour space, a hue going round
 	# as asked; a space's and a hue method's names (-1 unknown); whether
 	# a space has a hue

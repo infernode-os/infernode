@@ -25866,6 +25866,7 @@ paintgradient(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	linelen := math->fabs(real r.dx()*dx) + math->fabs(real r.dy()*dy);
 	if(kind == Gradial)
 		linelen = grx;
+	gradcur = b.st.color;
 	if(!stops(g, args, kind, linelen, fs, ispace))
 		return;
 	oclip := dst.clipr;
@@ -25945,6 +25946,8 @@ angleof(t: ref Css->Tok): (int, real)
 # A gradient's colour stops and hints, into g, their places made
 # definite (Images 3 §3.5.3); 0 if they are not right.  A conic
 # gradient's are angles; the others' lengths along the line l long.
+gradcur := 0;	# what currentcolor is in the gradient being worked out: its box's colour
+
 stops(g: ref Grad, args: list of array of ref Css->Tok, kind: int, l, fs: real, ispace: int): int
 {
 	n := len args;
@@ -25959,7 +25962,9 @@ stops(g: ref Grad, args: list of array of ref Css->Tok, kind: int, l, fs: real, 
 		a := nows(hd args);
 		if(len a == 0)
 			return 0;
-		(ok, c) := style->color(a[0:1]);
+		(ok, c) := style->colorin(a[0:1], gradcur);
+		if(ok && c == Style->Ccurrent)
+			c = gradcur;	# (background-image-gradient-currentcolor-linear-repaint, -self-repaint)
 		if(!ok) {
 			# a hint: a place alone, between two stops
 			if(len a != 1 || k == 0 || tl args == nil || hints[k] != UNSET)

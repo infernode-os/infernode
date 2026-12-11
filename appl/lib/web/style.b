@@ -6962,6 +6962,15 @@ featuretag(s: string): int
 
 # ---- colours (CSS Color 4) ----
 
+colorin(v: array of ref Tok, cur: int): (int, int)
+{
+	m := mixcur;
+	mixcur = cur;
+	r := color(v);
+	mixcur = m;
+	return r;
+}
+
 color(v: array of ref Tok): (int, int)
 {
 	if(sys == nil)

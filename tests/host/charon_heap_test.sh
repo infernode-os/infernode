@@ -23,6 +23,12 @@
 # to everything: Style was refused there and the session broke
 # (charon-fuzz 355145).  It is laid out by the realm's layouter,
 # restricted as the realm is; a refusal is its, and the page stays.
+# Then the same page with the heap taken past seven eighths, by the test as the
+# browser's own allocations take it, until the watchdog ends its realm,
+# zoomed after: with no realm the layout ran in the browser's
+# process, not restricted, took the last eighth of the heap and the
+# browser was refused (charon-fuzz 851346).  It is laid out restricted
+# whether or not the page has a realm.
 #
 # Runs tests/charon_fuzz.dis on the pages (the engine directly, then a
 # session with scripts) in an emulator with a 256M heap; any refusal
@@ -88,6 +94,14 @@ for mode in c1 c0; do
 	elif grep 'cannot allocate' "$W/stop.$mode" | grep -qv 'restricted Prog'; then
 		echo "FAIL: -$mode: zoomed at the realm's limit, memory refused to more than the realm"
 		grep 'cannot allocate' "$W/stop.$mode" | grep -v 'restricted Prog' | head -2; f=1
+	fi
+	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis -w 3 "file:///$T/full/index.html" > "$W/spin.$mode" 2>&1 < /dev/null
+	if ! grep -q '^ok ' "$W/spin.$mode"; then
+		echo "FAIL: -$mode: zoomed after its realm was ended: $(grep -E '^fail' "$W/spin.$mode" | head -1)"; f=1
+	elif grep 'cannot allocate' "$W/spin.$mode" | grep -qv 'restricted Prog'; then
+		echo "FAIL: -$mode: zoomed after its realm was ended, memory refused to more than the page"
+		grep 'cannot allocate' "$W/spin.$mode" | grep -v 'restricted Prog' | head -2; f=1
 	fi
 	[ $f = 0 ] && echo "PASS: -$mode: each script stopped, nothing but it refused memory, its page laid out within its share"
 	[ $f = 0 ] || fail=1

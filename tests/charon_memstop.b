@@ -15,6 +15,13 @@ implement CharonMemstop;
 # realm's layouter, restricted as the realm is: a refusal there is the
 # layouter's, and the session goes on.
 #
+# With -w secs it holds enough of its own (not restricted, as the browser's
+# allocations are not) for that long before zooming: the heap is past
+# the browser's watchdog's mark, which ends the realm, and the document
+# its scripts made stays the page's.  With no realm, the layout ran in
+# the asker's process, not restricted, and took the last eighth: the
+# browser was refused (charon-fuzz 851346).
+#
 # prints "ok", or "fail: why", then "end", and halts emu
 #
 
@@ -44,14 +51,26 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
 	stderr := sys->fildes(2);
-	if(len args != 2 && len args != 3) {
-		sys->fprint(stderr, "usage: charon_memstop url\n");
+	wait := 0;
+	for(args = tl args; args != nil && len hd args > 1 && (hd args)[0] == '-'; args = tl args)
+		case hd args {
+		"-v" =>
+			verbose = 1;
+		"-w" =>
+			if(tl args == nil)
+				args = nil;
+			else {
+				args = tl args;
+				wait = int hd args;
+			}
+		* =>
+			args = nil;
+		}
+	if(len args != 1) {
+		sys->fprint(stderr, "usage: charon_memstop [-v] [-w secs] url\n");
 		raise "fail:usage";
 	}
-	if(len args == 3 && hd tl args == "-v") {
-		verbose = 1;
-		args = tl args;
-	}
+	args = "x" :: args;
 	url := hd tl args;
 	disp := Display.allocate(nil);
 	browser = load Browser Browser->PATH;
@@ -75,9 +94,21 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->sleep(200);
 		(cur, max) = heap();
 	}
+	if(wait > 0) {
+		# past the watchdog's mark, as the browser's own allocations
+		# take it (a paint, a click): it ends the realm
+		(c, x) := heap();
+		need := int (x - x/big 8 - c) + (1<<20);
+		if(need < 1<<20)
+			need = 1<<20;
+		hold := array[need] of byte;
+		hold[len hold - 1] = byte 1;
+		sys->sleep(1000*wait);
+		hold = nil;
+	}
 	sys->sleep(1000);
 	if(verbose)
-		sys->print("%s", heapline());
+		sys->print("%s%d Js processes\n", heapline(), nprogs("Js"));
 	img := disp.newimage(Rect((0, 0), (800, 600)), Draw->XRGB32, 0, Draw->White);
 	{
 		s.zoom(2.0);
@@ -132,6 +163,34 @@ heap(): (big, big)
 	if(len l < 2)
 		return (big 0, big 1);
 	return (big hd l, big hd tl l);
+}
+
+# the processes running module m
+nprogs(m: string): int
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	if(fd == nil)
+		return -1;
+	n := 0;
+	for(;;) {
+		(k, d) := sys->dirread(fd);
+		if(k <= 0)
+			break;
+		for(i := 0; i < k; i++) {
+			sfd := sys->open("/prog/" + d[i].name + "/status", Sys->OREAD);
+			if(sfd == nil)
+				continue;
+			buf := array[256] of byte;
+			c := sys->read(sfd, buf, len buf);
+			if(c > 0) {
+				(nil, f) := sys->tokenize(string buf[0:c], " \t\n");
+				for(; f != nil; f = tl f)
+					if(hd f == m)
+						n++;
+			}
+		}
+	}
+	return n;
 }
 
 contains(s, t: string): int

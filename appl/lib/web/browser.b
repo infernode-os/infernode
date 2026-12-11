@@ -2828,25 +2828,62 @@ dolay(s: ref Session, pg: ref Pg, op, w, h: int)
 		# waited for it holding the session's lock)
 		q := ref Lay(op, w, h, chan[1] of string);
 		r.lay <-= q;
-		if((err := <-q.reply) == nil)
-			return;
-		if(len err >= 13 && err[0:13] == "out of memory") {
-			# the realm's share is the page's: past it the page
-			# stays as it was laid out, and says why
-			toconsole(r.pg, "the page could not be laid out again: " + err);
-			fault(s, "laying out", err);
-			return;
+		layerr(s, pg, <-q.reply);
+		return;
+	}
+	# No realm, or its layouter gone with it: still restricted.  The
+	# watchdog ends a realm whose scripts filled seven eighths of the
+	# heap, and the document they made stays the page's: laid out next
+	# by the caller, the browser's own process, it took the last eighth
+	# and the browser was refused (charon-fuzz 851346)
+	reply := chan[1] of string;
+	spawn laymarked(pg, op, w, h, reply);
+	layerr(s, pg, <-reply);
+}
+
+# a layout's error: none, a refusal of memory (the page stays as it
+# was laid out, and says why), or raised again
+layerr(s: ref Session, pg: ref Pg, err: string)
+{
+	if(err == nil)
+		return;
+	if(len err >= 13 && err[0:13] == "out of memory") {
+		toconsole(pg, "the page could not be laid out again: " + err);
+		fault(s, "laying out", err);
+		return;
+	}
+	raise err;
+}
+
+# pg's op in a process restricted as a realm is (restricted, above)
+laymarked(pg: ref Pg, op, w, h: int, reply: chan of string)
+{
+	fd := sys->open(sys->sprint("#p/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "restricted");
+	fd = nil;
+	spawn layone(pg, op, w, h, reply);
+}
+
+layone(pg: ref Pg, op, w, h: int, reply: chan of string)
+{
+	err: string;
+	{
+		case op {
+		Lupdate =>
+			pg.update();
+		Lrestyle =>
+			pg.restyle();
+		Lrelayout =>
+			pg.relayout(w, h);
 		}
-		raise err;
+	} exception e {
+	"*" =>
+		err = e;
+		if(err == nil)
+			err = "exception";
 	}
-	case op {
-	Lupdate =>
-		pg.update();
-	Lrestyle =>
-		pg.restyle();
-	Lrelayout =>
-		pg.relayout(w, h);
-	}
+	reply <-= err;
 }
 
 # the layouter told to go once the realm has: under the session's lock,

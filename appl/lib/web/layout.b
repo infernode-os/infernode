@@ -17336,8 +17336,8 @@ lbbreak(a, b: int): int
 			return 1;
 	}
 	if(lbbreakall) {
-		if(ca == Bidi->LBAL || ca == Bidi->LBNU)
-			ca = Bidi->LBID;
+		if(ca == Bidi->LBAL || ca == Bidi->LBNU || ca == Bidi->LBCM && cb != Bidi->LBCM && cb != Bidi->LBZWJ)
+			ca = Bidi->LBID;	# (a mark goes with its letter, LB9, and breaks after as it would: word-break-break-all-007)
 		if(cb == Bidi->LBAL || cb == Bidi->LBNU)
 			cb = Bidi->LBID;
 	}
@@ -21584,8 +21584,11 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			r := real f.x + f.fx + off;
 			f.x = x0 + ir(r);
 			f.fx = r - real ir(r);
-		} else
+		} else {
 			f.x += x0 + ir(off);
+			if(f.kind == Fatomic && ln.para % 2 == 1)
+				f.fx += off - real ir(off);	# where it falls, unrounded, for the reordering to place the runs beside it from (list-style-type-string-003)
+		}
 	}
 	relativeinlines(frags, ln.avail);
 	hw := 0;

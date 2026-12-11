@@ -22,6 +22,11 @@ implement CharonMemstop;
 # the asker's process, not restricted, and took the last eighth: the
 # browser was refused (charon-fuzz 851346).
 #
+# Then its text, links and forms are read whole, as its window's files
+# read them: in the reader's process, not restricted, they took what
+# the realm had left, and the reader broke (a page's forms, 16MB of the
+# flat tree for its buttons' labels: charon-fuzz 880985).
+#
 # prints "ok", or "fail: why", then "end", and halts emu
 #
 
@@ -118,6 +123,10 @@ init(nil: ref Draw->Context, args: list of string)
 		s.zoom(0.5);
 		s.resize(1200, 900);
 		s.paint(img, Point(0, 0));
+		# and read whole, as its window's files are (charon-fuzz 880985)
+		s.text();
+		s.links();
+		s.fields();
 		sys->print("ok %d ms, the heap at %bd of %bd\n", sys->millisec() - t0, cur, max);
 	} exception e {
 	"*" =>

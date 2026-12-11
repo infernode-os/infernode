@@ -933,10 +933,86 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
+	rd := ref Rd(Rtext, pg, nil, nil, nil);
+	readerr(s, pg, "the text of", readmarked(rd));
+	return rd.text;
+}
+
+textof(pg: ref Pg): string
+{
 	r := "";
 	for(l := rev(blocktext(pg, pg.root, nil)); l != nil; l = tl l)
 		r += hd l + "\n";
 	return r;
+}
+
+# What a reader of the whole page makes (Session.text, links, fields).
+# A document the page's scripts made is as large as the realm's share
+# of the heap, and a reader of all of it, in the asker's process (the
+# window's, the file server's, an agent's), took what was left: the
+# forms of a page cloned into itself were refused 16MB, and the reader
+# broke (charon-fuzz 880985).  So it reads in a process restricted as
+# the realm is, and a refusal is an empty answer, said on the page's
+# console.
+Rd: adt {
+	op:	int;
+	pg:	ref Pg;
+	text:	string;
+	links:	list of ref Link;
+	fields:	array of ref Field;
+};
+
+Rtext, Rlinks, Rfields: con iota;
+
+readmarked(rd: ref Rd): string
+{
+	reply := chan[1] of string;
+	spawn readmark(rd, reply);
+	return <-reply;
+}
+
+readmark(rd: ref Rd, reply: chan of string)
+{
+	fd := sys->open(sys->sprint("#p/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "restricted");
+	fd = nil;
+	spawn readone(rd, reply);
+}
+
+readone(rd: ref Rd, reply: chan of string)
+{
+	err: string;
+	{
+		case rd.op {
+		Rtext =>
+			rd.text = textof(rd.pg);
+		Rlinks =>
+			rd.links = linksof(rd.pg.doc);
+		Rfields =>
+			rd.fields = fieldsof(rd.pg.doc);
+		}
+	} exception e {
+	"*" =>
+		err = e;
+		if(err == nil)
+			err = "exception";
+	}
+	reply <-= err;
+}
+
+# a reader's error: none, a refusal of memory (said, and nothing read),
+# or raised again
+readerr(s: ref Session, pg: ref Pg, what, err: string)
+{
+	if(err == nil)
+		return;
+	if(len err >= 13 && err[0:13] == "out of memory") {
+		toconsole(pg, what + " the page could not be read: " + err);
+		fault(s, "reading " + what, err);
+		return;
+	}
+	raise err;
 }
 
 # The text of b and its descendants, one string per block, reversed.
@@ -1041,18 +1117,12 @@ Session.links(s: self ref Session): array of ref Link
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	d := pg.doc;
-	r: list of ref Link;
+	rd := ref Rd(Rlinks, pg, nil, nil, nil);
 	lock(s);	# the page's scripts change the document holding it
-	{
-		r = linksof(d);
-	} exception e {
-	"*" =>
-		unlock(s);
-		raise e;
-	}
+	err := readmarked(rd);
 	unlock(s);
-	return toarray(r);
+	readerr(s, pg, "the links of", err);
+	return toarray(rd.links);
 }
 
 linksof(d: ref Doc): list of ref Link
@@ -1386,27 +1456,32 @@ Session.fields(s: self ref Session): array of ref Field
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	d := pg.doc;
-	r: list of ref Field;
+	rd := ref Rd(Rfields, pg, nil, nil, nil);
 	lock(s);	# the page's scripts change the document holding it
-	{
-		(forms, nil, order) := formnumbers(d);
-		fl := dom->flat(d);
-		for(k := 0; k < len order; k++)
-			if(iscontrol(d, n := order[k])) {
-				f := field(d, forms[n], n);
-				# a button's label, as shown: a component's is often what
-				# the page put in its slot
-				if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
-					f.value = squash(shown(d, fl, n, Maxlabel));
-				r = f :: r;
-			}
-	} exception e {
-	"*" =>
-		unlock(s);
-		raise e;
-	}
+	err := readmarked(rd);
 	unlock(s);
+	readerr(s, pg, "the forms of", err);
+	return rd.fields;
+}
+
+fieldsof(d: ref Doc): array of ref Field
+{
+	r: list of ref Field;
+	(forms, nil, order) := formnumbers(d);
+	fl: ref Dom->Flat;	# made when a button needs it
+	for(k := 0; k < len order; k++)
+		if(iscontrol(d, n := order[k])) {
+			f := field(d, forms[n], n);
+			# a button's label, as shown: a component's is often what
+			# the page put in its slot
+			if(d.shadows != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value")) {
+				if(fl == nil)
+					fl = dom->flat(d);
+				if(fl != nil)
+					f.value = squash(shown(d, fl, n, Maxlabel));
+			}
+			r = f :: r;
+		}
 	a := array[len r] of ref Field;
 	for(i := len a - 1; i >= 0; i--) {
 		a[i] = hd r;

@@ -28,7 +28,11 @@
 # zoomed after: with no realm the layout ran in the browser's
 # process, not restricted, took the last eighth of the heap and the
 # browser was refused (charon-fuzz 851346).  It is laid out restricted
-# whether or not the page has a realm.
+# whether or not the page has a realm.  Each is then read whole (text,
+# links, forms) as its window's files are; a page of shadow hosts and
+# buttons makes its forms reader build the flat tree.  Read in the
+# reader's process, not restricted, it was refused there and the reader
+# broke (charon-fuzz 880985); it reads restricted as the realm is.
 #
 # Runs tests/charon_fuzz.dis on the pages (the engine directly, then a
 # session with scripts) in an emulator with a 256M heap; any refusal
@@ -65,6 +69,11 @@ page selfcopy '<p>a <b>b</b></p><script>document.body.appendChild(document.docum
 # a document cloned into itself until the realm is refused
 mkdir -p "$W/full"
 printf '%s\n' '<div id=a>x <b>y</b></div><script>var a = document.getElementById("a"); for (var i = 0; i < 40; i++) { try { a.appendChild(a.cloneNode(true)); } catch (e) {} }</script>' > "$W/full/index.html"
+
+# and one whose clones are shadow hosts and buttons: its forms read whole
+# make the flat tree for the buttons' labels
+mkdir -p "$W/shadow"
+printf '%s\n' '<div id=a><span id=h>x</span> <button>b</button> <a href="z">l</a></div><script>document.getElementById("h").attachShadow({mode: "open"}).innerHTML = "<slot></slot>"; var a = document.getElementById("a"); for (var i = 0; i < 40; i++) { try { a.appendChild(a.cloneNode(true)); } catch (e) {} }</script>' > "$W/shadow/index.html"
 
 fail=0
 for mode in c1 c0; do
@@ -103,9 +112,17 @@ for mode in c1 c0; do
 		echo "FAIL: -$mode: zoomed after its realm was ended, memory refused to more than the page"
 		grep 'cannot allocate' "$W/spin.$mode" | grep -v 'restricted Prog' | head -2; f=1
 	fi
+	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis "file:///$T/shadow/index.html" > "$W/shadow.$mode" 2>&1 < /dev/null
+	if ! grep -q '^ok ' "$W/shadow.$mode"; then
+		echo "FAIL: -$mode: read whole at the realm's limit: $(grep -E '^fail' "$W/shadow.$mode" | head -1)"; f=1
+	elif grep 'cannot allocate' "$W/shadow.$mode" | grep -qv 'restricted Prog'; then
+		echo "FAIL: -$mode: read whole at the realm's limit, memory refused to more than the page"
+		grep 'cannot allocate' "$W/shadow.$mode" | grep -v 'restricted Prog' | head -2; f=1
+	fi
 	# a refused layout leaves the page as it was, and nothing after it
 	# trips over that (Pg.wanted read the styles a zoom had dropped)
-	for l in "$W/stop.$mode" "$W/spin.$mode"; do
+	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode"; do
 		if grep -E '^charon: .*(dereference of nil|array bounds)' "$l"; then
 			echo "FAIL: -$mode: $(basename "$l"): an exception after the refusal"; f=1
 		fi

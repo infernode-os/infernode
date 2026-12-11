@@ -4806,7 +4806,8 @@ sizew1(b: ref Box, cbw, cbh: int)
 			(mn, mx) := intrinsic(b);
 			if((tx := tablepctmax(b) + mgs(b)) > mx)
 				mx = tx;	# its percentage columns widen it (table-cell-width-0-excess-width-distribution)
-			w = fit(mn, mx, cbw - b.ml - b.mr);
+			g := mgs(b);	# (the intrinsic sizes are margin boxes: border-spacing-095's negative margins)
+			w = fit(mn - g, mx - g, cbw - b.ml - b.mr);
 		} else {
 			# auto: fill, but if min/max-width step in, auto
 			# margins take up the difference
@@ -12910,6 +12911,7 @@ spanattr(s: string, max: int): int
 # which have a specified width.
 tcfixed := 0;	# the table's layout is fixed: its cells' contents do not size its columns
 
+tminwidth := 1;
 tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, array of int, array of int)
 {
 	n := t.ncols;
@@ -12965,12 +12967,14 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 					nowidth = k;
 					(cn, nil) := intrinsic1(k);
 					nowidth = onw;
-					if(cn > cmn)
+					if(cn > cmn || tminwidth)
 						cmn = cn;
 				}
-				if(w > cmn)
-					cmx = cmn = w;
-				else
+				if(w > cmn) {
+					cmx = w;
+					if(tcfixed || !tminwidth)
+						cmn = w;
+				} else
 					cmx = cmn;
 				if(c.cs == 1) {
 					fixw[c.c] = 1;
@@ -13035,6 +13039,26 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 					}
 			} else if(nauto < nfree)
 				wtn = mx;
+			if(cmn > smn && tminwidth) {
+				# first to columns short of their maximum, up to it,
+				# by how far short (CSS Tables 3 §3.10.1; column-visibility-004)
+				room := array[n] of {* => 0};
+				troom := 0;
+				for(j = c.c; j < c.c + c.cs; j++)
+					if(mx[j] > mn[j]) {
+						room[j] = mx[j] - mn[j];
+						troom += room[j];
+					}
+				if(troom > 0) {
+					d := min(cmn - smn, troom);
+					if(d == troom) {
+						for(j = c.c; j < c.c + c.cs; j++)
+							mn[j] += room[j];
+					} else
+						spread(mn, c.c, c.cs, d, room);
+					smn += d;
+				}
+			}
 			if(cmn > smn)
 				spread(mn, c.c, c.cs, cmn - smn, wtn);
 			if(cmx > smx)
@@ -13088,7 +13112,7 @@ tpxfrac(t: ref Tgrid, mn, mx: array of int)
 	for(sl := t.cells; sl != nil; sl = tl sl) {
 		c := hd sl;
 		wv := c.box.st.width;
-		if(c.cs != 1 || wv.kind != Style->Lpx || wv.pct != 0.0 || mn[c.c] != mx[c.c])
+		if(c.cs != 1 || wv.kind != Style->Lpx || wv.pct != 0.0 || mn[c.c] > mx[c.c])
 			continue;
 		u := wv.px;
 		if(!c.box.st.borderbox)
@@ -13108,7 +13132,8 @@ tpxfrac(t: ref Tgrid, mn, mx: array of int)
 	if(last < 0)
 		return;
 	if((d := ir(sum) - tot) != 0 && mx[last] + d >= 0) {
-		mn[last] += d;
+		if(mn[last] == mx[last] || mn[last] > mx[last] + d)
+			mn[last] += d;
 		mx[last] += d;
 	}
 }
@@ -13375,9 +13400,35 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			for(i = 0; i < n; i++)
 				colw[i] = mn[i];
 		} else if(avail <= tmx && tmx > tmn) {
-			f := real (avail - tmn) / real (tmx - tmn);
+			# the columns of a specified width grow to it first, then
+			# the others to their maximum (CSS Tables 3 §3.9.3, the
+			# min-content-specified guess; inline-formatting-context-015)
+			tsp := 0;
 			for(i = 0; i < n; i++)
-				colw[i] = mn[i] + ir(f * real (mx[i] - mn[i]));
+				if(fixw[i] && pct[i] < 0.0)
+					tsp += mx[i];
+				else
+					tsp += mn[i];
+			if(avail <= tsp && tsp > tmn) {
+				f := real (avail - tmn) / real (tsp - tmn);
+				for(i = 0; i < n; i++) {
+					colw[i] = mn[i];
+					if(fixw[i] && pct[i] < 0.0)
+						colw[i] += ir(f * real (mx[i] - mn[i]));
+				}
+			} else if(tmx > tsp) {
+				f := real (avail - tsp) / real (tmx - tsp);
+				for(i = 0; i < n; i++) {
+					if(fixw[i] && pct[i] < 0.0)
+						colw[i] = mx[i];
+					else
+						colw[i] = mn[i] + ir(f * real (mx[i] - mn[i]));
+				}
+			} else {
+				f := real (avail - tmn) / real (tmx - tmn);
+				for(i = 0; i < n; i++)
+					colw[i] = mn[i] + ir(f * real (mx[i] - mn[i]));
+			}
 		} else {
 			# wider than the content wants: the rest goes to the auto
 			# columns by their max width, and to the others only if there

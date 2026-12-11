@@ -109,3 +109,17 @@ css/css-position/sticky/position-sticky-right-002.html
 # whole run with nothing that touches it changed: its onload scrolls)
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script removes a block from an inline after the first layout)
 css/CSS2/box-display/delete-block-in-inlines-beginning-001.xht
+# (these five failed together in one whole run on 2026-12-11, a change
+# to table column widths in it; each passes alone three runs in three
+# on that gated build)
+css/CSS2/tables/table-anonymous-objects-134.xht
+css/css-display/run-in/run-in-basic-017.xht
+css/css-display/run-in/run-in-listitem-between-002.xht
+css/css-grid/grid-items/grid-item-border-overflow-paint-001.html
+css/css-position/sticky/position-sticky-top-and-bottom-003.html
+# (failed in one whole run on 2026-12-11; each passes alone three runs
+# in three on that gated build: each changes the page from its onload
+# or after a frame, and the shot is taken under the run's load)
+css/CSS2/tables/table-anonymous-objects-102.xht
+css/css-overflow/scroll-markers/scroll-target-group-002.html
+css/css-position/position-absolute-dynamic-static-position-margin-002.html

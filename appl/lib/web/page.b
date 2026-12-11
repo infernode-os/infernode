@@ -2091,6 +2091,8 @@ fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 				case v[j].kind {
 				Css->Kstring =>
 					f.family = v[j].s;
+					if(f.family == "")
+						f.family = "\u0001";	# the empty name (style.b's families())
 				Css->Kident =>
 					if(f.family != "")
 						f.family += " ";

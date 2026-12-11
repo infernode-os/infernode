@@ -441,8 +441,8 @@ lookup(o: ref OutlineFont->Face, c: int): int
 # covers it, the next family's, else (nil, -1) for the bitmap fallback.
 glyph(f: ref Typeface, c: int): (ref OutlineFont->Face, int)
 {
-	if(c == 16rA0)
-		c = ' ';	# a no-break space is as wide as a space (float-nowrap-5)
+	if(c == 16rA0 || c == 16r2028 || c == 16r2029)
+		c = ' ';	# a no-break space is as wide as a space (float-nowrap-5); the line and paragraph separators are drawn as one, whatever glyph a font has for them (separators)
 	for(; f != nil; f = f.next) {
 		if(f.parts != nil) {
 			for(i := 0; i < len f.parts; i++) {

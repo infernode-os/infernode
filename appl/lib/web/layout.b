@@ -17284,15 +17284,25 @@ lbbreak(a, b: int): int
 		if(loosecjk)
 			break;
 		return 0;
+	Bidi->LBQU =>
+		# an opening quotation mark after an East Asian letter (UAX
+		# #14 15.1, LB19 and LB19a: quotes hold only where what is
+		# beside them is not East Asian)
+		if(!(eawide(a) && quoteinitial(b)))
+			return 0;
 	Bidi->LBCL or Bidi->LBCP or Bidi->LBIS or Bidi->LBSY or
-	Bidi->LBHY or Bidi->LBCM or Bidi->LBZWJ or Bidi->LBIN or Bidi->LBWJ or Bidi->LBGL or Bidi->LBQU =>
+	Bidi->LBHY or Bidi->LBCM or Bidi->LBZWJ or Bidi->LBIN or Bidi->LBWJ or Bidi->LBGL =>
 		return 0;
 	}
 	case ca {
 	Bidi->LBPR =>
 		if(!loosecjk)
 			return 0;
-	Bidi->LBOP or Bidi->LBBB or Bidi->LBZWJ or Bidi->LBWJ or Bidi->LBGL or Bidi->LBQU or Bidi->LBCM =>
+	Bidi->LBQU =>
+		# a closing one before an East Asian letter (line-break-quotation-double-cjk-001)
+		if(!(eawide(b) && quotefinal(a)))
+			return 0;
+	Bidi->LBOP or Bidi->LBBB or Bidi->LBZWJ or Bidi->LBWJ or Bidi->LBGL or Bidi->LBCM =>
 		return 0;
 	Bidi->LBBA =>
 		return 1;	# break after (LB31), a soft hyphen's included (text() keeps it as an item)
@@ -17312,6 +17322,26 @@ lbbreak(a, b: int): int
 	if(isb2(a) || isb2(b))
 		return !(isb2(a) && isb2(b));
 	return lbideo(ca) || lbideo(cb);
+}
+
+# East Asian Wide and Fullwidth (UAX #11), as UAX #14's $EastAsian
+# has them, near enough
+eawide(c: int): int
+{
+	return c >= 16r1100 && c <= 16r115F || c >= 16r2E80 && c <= 16rA4CF && c != 16r303F ||
+		c >= 16rAC00 && c <= 16rD7A3 || c >= 16rF900 && c <= 16rFAFF || c >= 16rFE30 && c <= 16rFE4F ||
+		c >= 16rFF00 && c <= 16rFF60 || c >= 16rFFE0 && c <= 16rFFE6 || c >= 16r20000 && c <= 16r3FFFD;
+}
+
+# quotation marks of general category Pi and Pf
+quoteinitial(c: int): int
+{
+	return c == 16rAB || c == 16r2018 || c == 16r201B || c == 16r201C || c == 16r201F || c == 16r2039 || c == 16r2E02 || c == 16r2E04 || c == 16r2E09 || c == 16r2E0C || c == 16r2E1C || c == 16r2E20;
+}
+
+quotefinal(c: int): int
+{
+	return c == 16rBB || c == 16r2019 || c == 16r201D || c == 16r203A || c == 16r2E03 || c == 16r2E05 || c == 16r2E0A || c == 16r2E0D || c == 16r2E1D || c == 16r2E21;
 }
 
 isb2(c: int): int
@@ -17639,10 +17669,23 @@ text(f: ref Fl, b: ref Box)
 			}
 		}
 		# and its words, though they show nothing, are content: a line
-		# box with a baseline (inline-block-baseline-016)
+		# box with a baseline (inline-block-baseline-016); and the
+		# first of them with a direction keeps it, as a mark, for the
+		# bidi algorithm (a Hebrew letter of no size still makes its
+		# run right to left)
 		for(k1 := 0; k1 < len b.text; k1++)
 			if(!isspace(b.text[k1])) {
-				emit(f, ref Item(Iword, "", 0.0, b, fc0, 1, f.deco, f.decocolor, 0, 0, 0.0, 0));
+				mk := "";
+				for(k2 := k1; k2 < len b.text; k2++)
+					case bidi->class(b.text[k2]) {
+					Bidi->L =>
+						mk = "\u200E";
+						k2 = len b.text;
+					Bidi->R or Bidi->AL =>
+						mk = "\u200F";
+						k2 = len b.text;
+					}
+				emit(f, ref Item(Iword, mk, 0.0, b, fc0, 1, f.deco, f.decocolor, 0, 0, 0.0, 0));
 				f.space = 0;
 				break;
 			}

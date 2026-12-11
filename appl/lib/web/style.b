@@ -11577,6 +11577,8 @@ families(v: array of ref Tok): list of string
 				if(len x != 1)
 					return nil;	# a string is a name alone, not with identifiers (font-family-invalid-characters-006)
 				nm = x[k].s;
+				if(nm == "")
+					nm = "\u0001";	# the empty name, a name as any other (font-palette-empty-font-family); "" is nil
 			Kident =>
 				if(nm != "")
 					nm += " ";

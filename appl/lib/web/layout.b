@@ -6357,6 +6357,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			if((ssh := clamph(k, sh0, ch) - vextra(k)) >= 0)
 				base = ir(real ssh * sar) + hextra(k);
 		}
+		if(base < 0 && row && k.kind == Kreplaced && k.svg && k.orth == nil && k.iw <= 0 && k.ih <= 0 && k.iratio > 0.0 && cw >= 0 && ks.height.kind == Style->Lauto)
+		{
+			base = cw - fi.mm;	# a ratio and no size: as wide as there is room, less its margins (Sizing 3 §5.1; svg-root-as-flex-item-003)
+			if(ks.maxheight.kind != Style->Lnone && (mh := spech(k, ks.maxheight, ch)) >= 0 && (mw := ir(real (mh - vextra(k)) * k.iratio) + hextra(k)) < base)
+				base = mw;	# a max-height transferred through the ratio (flex-aspect-ratio-img-row-015)
+		}
 		if(base < 0) {
 			# content size
 			if(row) {
@@ -7110,6 +7116,22 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 						k.h = h0;
 					}
 					k.w = nw;
+				} else if(wrap && ks.width.kind == Style->Lauto && k.kind != Kreplaced && k.kind != Ktable && lc > k.w + k.ml + k.mr) {
+					# fit-content, measured in the container first, is
+					# fit again into its line once the line is known, its
+					# main size kept (align-self-016; csswg-drafts#11784)
+					(mn, mx) := intrinsic(k);
+					nw := clampw(k, fit(mn, mx, lc) - mgs(k), cw);
+					if(nw > k.w) {
+						k.w = nw;
+						h0 := k.h;
+						(oi, oih) := (imposed, imposedh);
+						(imposed, imposedh) = (k, h0);
+						layblock(l, k, cw, h0, nil, 0, 0);
+						(imposed, imposedh) = (oi, oih);
+						k.h = h0;
+						k.w = nw;
+					}
 				}
 				outer := k.w + k.ml + k.mr;
 				k.pfx = lfr[i];	# (where its line's true place puts it)

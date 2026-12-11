@@ -1092,6 +1092,10 @@ Pg.relayout(p: self ref Pg, width, height: int)
 Pg.target(p: self ref Pg, frag: string): int
 {
 	frag = pctdecode(frag);
+	# the empty fragment is the top of the page: an attribute that is
+	# not there is nil too, and the first element with no id matched it
+	if(frag == nil)
+		return 0;
 	d := p.doc;
 	n := 0;
 	for(i := 1; i < d.n && n == 0; i++) {

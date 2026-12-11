@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><title>Empty hash</title></head>
+<body>
+<p id="top">An empty fragment moves the view, and does not load the page again.</p>
+<div style="height: 3000px">tall</div>
+<script>
+history.pushState(null, "", "#b");
+location.hash = "#";
+</script>
+</body></html>

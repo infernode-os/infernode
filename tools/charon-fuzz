@@ -747,8 +747,12 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 	p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
 	lines = []
 	lock = threading.Lock()
+	tee = os.environ.get('CHARONFUZZ_TEE')	# emu's output, all of it, appended there
 	def reader():
+		tf = open(tee, 'ab') if tee else None
 		for raw in p.stdout:
+			if tf:
+				tf.write(raw); tf.flush()
 			with lock:
 				lines.append(raw.decode('utf-8', 'replace').rstrip('\n'))
 		with lock:

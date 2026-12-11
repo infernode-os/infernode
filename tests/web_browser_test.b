@@ -959,6 +959,68 @@ testLeaveEarly(t: ref T)
 # layouter, answering no one, held on to the answer for good; the
 # realm's end then waited on it holding the session's lock, and nothing
 # loaded again (charon-fuzz 705314, 707706)
+# location.hash = "" or "#" is an empty fragment: the view moves to the
+# top and the page stays (HTML's Location hash setter).  As a URL's hash,
+# it dropped the fragment and the page loaded again; a page that set it
+# as it loaded loaded for ever, a realm each time, until the heap was
+# full (charon-fuzz 800158)
+testEmptyHash(t: ref T)
+{
+	scripts(t, "on");
+	ev := sys->open(MNT + "/event", Sys->OREAD);
+	if(ev == nil)
+		t.fatal(sys->sprint("open event: %r"));
+	evc := chan of string;
+	pidc := chan of int;
+	spawn evreader(ev, evc, pidc);
+	rpid := <-pidc;
+	if((err := wr("ctl", "open " + DIR + "hashempty.html")) != nil)
+		t.fatal("ctl: " + err);
+	tick := chan of int;
+	spawn ticker(tick, 3000);
+	loads := 0;
+	shown := 0;
+	for(going := 1; going; ) alt {
+	e := <-evc =>
+		if(e == nil)
+			going = 0;
+		else if(e == "done " + DIR + "hashempty.html")
+			loads++;
+		else if(e == "shown " + DIR + "hashempty.html#")
+			shown++;
+	<-tick =>
+		going = 0;
+	}
+	kill(rpid);
+	ev = nil;
+	t.asserteq(loads, 1, "the page loaded once in 3 s");
+	t.assert(shown >= 1, "the empty fragment moved the view");
+	t.assertseq(rd("url"), DIR + "hashempty.html#\n", "the URL has the empty fragment");
+	t.assertseq(rd("title"), "Empty hash\n", "the page is still there");
+	scripts(t, "off");
+}
+
+kill(pid: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+evreader(fd: ref Sys->FD, c: chan of string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	buf := array[1024] of byte;
+	for(;;) {
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0) {
+			c <-= nil;
+			return;
+		}
+		c <-= chomp(string buf[0:n]);
+	}
+}
+
 testLeaveLaying(t: ref T)
 {
 	scripts(t, "on");
@@ -1061,6 +1123,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);
 	run("LeaveLaying", testLeaveLaying);
+	run("EmptyHash", testEmptyHash);
 	run("Growing", testGrowing);
 	run("LayoutWhileAsked", testLayoutWhileAsked);
 	run("Posted", testPosted);

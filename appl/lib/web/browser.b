@@ -397,7 +397,7 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 	# (the page's realm may be stuck holding the lock: it goes first,
 	# unless only the view moves within the page, which keeps it)
 	if(!(s.pg != nil && method == "GET" && hist != Hreload &&
-	   fragment(url) != nil && unfrag(url) == unfrag(s.url)))
+	   hasfrag(url) && unfrag(url) == unfrag(s.url)))
 		endrealm(s);
 	lock(s);
 	s.gen++;
@@ -406,7 +406,8 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 		r.g = g;	# a fragment keeps the page and its scripts
 	# a link to elsewhere in this page moves the view, not the page
 	if(s.pg != nil && method == "GET" && hist != Hreload &&
-	   (frag := fragment(url)) != nil && unfrag(url) == unfrag(s.url)) {
+	   hasfrag(url) && unfrag(url) == unfrag(s.url)) {
+		frag := fragment(url);
 		prev := s.url;
 		y := wasat(s, hist);
 		history(s, prev, hist);
@@ -2467,6 +2468,18 @@ scheme(u: string): string
 			break;
 	}
 	return nil;
+}
+
+# whether u has a fragment: one that is empty ("page#", which
+# location.hash = "" makes) is one, and moves the view within the page,
+# though fragment() gives nil for it as for none (a string that is empty
+# is nil): it was a navigation, and loaded the page again
+hasfrag(u: string): int
+{
+	for(i := 0; i < len u; i++)
+		if(u[i] == '#')
+			return 1;
+	return 0;
 }
 
 fragment(u: string): string

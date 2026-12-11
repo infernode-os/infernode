@@ -589,9 +589,11 @@ class Run:
         self.rates = {}
         self.kernel = None
         self.gpiopairs = None
-        # One TLS server for every run, on 8443: the Jetson's firewall lets the LAN
-        # reach 8443 and refused 8444 and 8460 (2026-11-07), so per-board ports fail.
-        self.tlsport = 8443
+        # One TLS server for every run, on 8444, which the Jetson's firewall
+        # opens to the LAN for it (2026-12-11). It was 8443, the only port open
+        # then; but 8443 is the TAK web API's (nerva3), and from 2026-12-04 a
+        # hosted emulator held it, so every run skipped the tls load.
+        self.tlsport = 8444
         self.lat = []
         self.churnres = []
         # intensity: the profile, raised to 'stress' in the areas named
@@ -782,6 +784,26 @@ class Run:
             o('req', '-new', '-key', 'srv.key', '-subj', '/CN=%s' % self.jetson, '-out', 'srv.csr')
             o('x509', '-req', '-in', 'srv.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '3650', '-extfile', 'san.ext', '-out', 'srv.pem')
             o('x509', '-in', 'ca.pem', '-outform', 'der', '-out', 'ca.der')
+        #
+        # The server's certificate names the Jetson's address, and that
+        # moves with its DHCP lease: made at .151, it was still .151 after
+        # the Jetson became .116 (2026-12-04), and the board's client
+        # refuses it by name. So a certificate naming another address is
+        # made again under the same CA, and a server of ours still serving
+        # the old one is stopped, by pid, to be started again below.
+        #
+        san = subprocess.run(['openssl', 'x509', '-in', os.path.join(d, 'srv.pem'), '-noout', '-ext', 'subjectAltName'],
+                             capture_output=True, text=True).stdout
+        if 'IP Address:%s' % self.jetson not in san:
+            open(os.path.join(d, 'san.ext'), 'w').write('subjectAltName=IP:%s\n' % self.jetson)
+            o('req', '-new', '-key', 'srv.key', '-subj', '/CN=%s' % self.jetson, '-out', 'srv.csr')
+            o('x509', '-req', '-in', 'srv.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '3650', '-extfile', 'san.ext', '-out', 'srv.pem')
+            for l in subprocess.run(['ss', '-ltnpH'], capture_output=True, text=True).stdout.splitlines():
+                m = re.search(r'\("openssl",pid=(\d+)', l)
+                if ':%d ' % self.tlsport in l and m:
+                    os.kill(int(m.group(1)), signal.SIGTERM)
+                    time.sleep(1)
+            self.log('TLS certificate made again for %s (it named another address)' % self.jetson)
         listening = ':%d ' % self.tlsport in subprocess.run(['ss', '-ltn'], capture_output=True, text=True).stdout
         if not listening:
             subprocess.Popen(['setsid', 'openssl', 's_server', '-accept', str(self.tlsport), '-cert', 'srv.pem', '-key', 'srv.key', '-www', '-quiet'],
@@ -798,7 +820,7 @@ class Run:
         # says whether it is.
         #
         chk = subprocess.run(['openssl', 's_client', '-connect', '%s:%d' % (self.jetson, self.tlsport),
-                              '-CAfile', os.path.join(d, 'ca.pem'), '-verify_return_error', '-brief'],
+                              '-CAfile', os.path.join(d, 'ca.pem'), '-verify_ip', self.jetson, '-verify_return_error', '-brief'],
                              input='', capture_output=True, text=True, timeout=15)
         if chk.returncode != 0:
             who = subprocess.run(['ss', '-ltnp'], capture_output=True, text=True).stdout

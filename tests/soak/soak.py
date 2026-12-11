@@ -252,6 +252,16 @@ def live(name):
     return "{and {ftest -e /tmp/soak/run} {~ `{cat /tmp/soak/held/%s >[2] /dev/null} $g}}" % name
 
 
+def endlisten():
+    """the end of a held session that started listeners in the background:
+    its own listen(1) processes (process group $g, the session's own,
+    never init's) killed by pid. Nothing else stopped them, so the
+    sinks' and bt-echo's listeners outlived the run, and the next run's
+    were refused "address in use" or "channel already announced"."""
+    return ("for(p in `{ps | awk '$2 == '^$g^' && $NF ~ /^Listen/ {print $1}'}) "
+            "{kill $p >[2] /dev/null}")
+
+
 def ownsh(name, body):
     """a shell of its own (another VM's): it takes the instance's token as it starts"""
     return "load std; g = `{cat /tmp/soak/held/%s}; %s" % (name, body)
@@ -1430,7 +1440,7 @@ class Run:
         # inbound rate from ~920 to ~150 Mbit/s (infernode-e5's bisection,
         # 2026-11-08), so a push measured beside them measures the loops.
         sinks = ("listen -A 'tcp!*!8702' {cat > /dev/null} &; listen -A 'tcp!*!8703' {zeros 65536 1024} &; "
-                 "while %s {sleep 30}" % live('sinks'))
+                 "while %s {sleep 30}; %s" % (live('sinks'), endlisten()))
         if self.loopsvm:
             loops = 'vm %d sh /tmp/soak/soakd.sh soakd $old; while %s {sleep 30}' % (self.loopsvm, live('soakd'))
         else:
@@ -1441,14 +1451,14 @@ class Run:
                 # bt9p answers connections only while connectable; the echo
                 # is cat, as the network sink's is
                 self.holdhost('bt-echo', "echo connectable on > /net/bt/ctl; echo pairable on > /net/bt/ctl; "
-                              "listen -A 'bt!*!rfcomm%d' {cat} &; while %s {sleep 30}" % (BTDATA_CH, live('bt-echo')))
+                              "listen -A 'bt!*!rfcomm%d' {cat} &; while %s {sleep 30}; %s" % (BTDATA_CH, live('bt-echo'), endlisten()))
             self.holdhost('soakd', loops)
             if getattr(self, 'vm0loads', False):
                 self.holdhost('soakd0', 'sh /tmp/soak/soakd0.sh soakd0 $old')
         else:
             # over serial: no held sessions, so no instances to tell apart
             plain = "{ftest -e /tmp/soak/run}"
-            self.drv.hold(sinks.replace(live('sinks'), plain))
+            self.drv.hold(sinks.replace(live('sinks'), plain).replace('; ' + endlisten(), ''))
             if self.loopsvm:
                 self.drv.hold('vm %d sh /tmp/soak/soakd.sh; while %s {sleep 30}' % (self.loopsvm, plain))
             else:

@@ -102,3 +102,5 @@ css/css-overflow/line-clamp/line-clamp-auto-051.html
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes a class two animation frames in)
 css/CSS2/tables/table-anonymous-objects-161.xht
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its onload script changes a text node after the first layout)
+css/css-position/position-absolute-dynamic-static-position-floats-003.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes the box's inset after the first layout)

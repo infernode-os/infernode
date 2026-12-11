@@ -430,7 +430,7 @@ build(d: ref Doc, c: ref Computed): ref Box
 	root := d.root();
 	if(root == 0 || c.st[root] == nil)
 		return newbox(Kblock, 0, 0, style->anon(nil, Style->Dblock));
-	b := ref B(d, c, nil, 0, dom->flat(d), 0, c.st[root].wmode, 0);	# (a vertical root is laid out as a horizontal one yet)
+	b := ref B(d, c, nil, 0, dom->flat(d), 0, Style->WMhtb, 0);	# (a vertical root: a shell in the horizontal initial containing block)
 	reusefor(d, c);
 	l := element(b, root);
 	reusedone(d);
@@ -3276,7 +3276,12 @@ lay(root: ref Box, width, height: int)
 	(layvw, layvh) = (width, height);
 	orthc = nil;
 	l := ref L(width, height, root, nil);
+	# a vertical root fills the viewport's height, its inline size
+	rootshell = root;
 	edges(root, width);
+	(osb0, osh0) := (stretchbox, stretchbh);
+	if(root.orth != nil && root.st.height.kind == Style->Lauto)
+		(stretchbox, stretchbh) = (root, height - root.mt - root.mb);
 	sizew(root, width, height);
 	rfloat := root.st.float != Style->Fnone && root.st.width.kind == Style->Lauto && root.kind != Ktable && !isabs(root);
 	if(rfloat) {
@@ -3286,10 +3291,13 @@ lay(root: ref Box, width, height: int)
 		root.w = clampw(root, fit(mn, mx, width) - mgs(root), width);
 	}
 	layblock(l, root, width, height, ref Fctx(nil, nil, nil), root.ml, root.mt);
+	(stretchbox, stretchbh) = (osb0, osh0);
 	root.x = root.ml;
 	root.y = root.mt;
 	if(rfloat && root.st.float == Style->Fright)
 		root.x = width - root.mr - root.w;
+	else if(root.orth != nil && (root.orth.st.wmode == Style->WMvrl || root.orth.st.wmode == Style->WMsrl))
+		root.x = width - root.mr - root.w;	# the initial containing block's block start is the root's: its right (top-layer-box-uses-icb-vrl-ltr)
 	rootinsets(root, width, height);
 	# boxes whose containing block is the viewport, in document order
 	# (pending is newest first; pos lists are kept newest first too),
@@ -3475,7 +3483,12 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 	(osb, osh, onw, oas, opc) := (stretchbox, stretchbh, nowidth, asauto, pcth);
 	(stretchbox, stretchbh, nowidth, asauto) = (nil, -1, nil, nil);
 	(otf, oef, oqt, oqb) := (topfrac, endfrac, quirktop, quirkbot);
-	edges(in, a);
+	# its margins' and padding's percentages of its containing block's
+	# inline size, in that block's writing mode (percentage-padding-003)
+	if(cbh >= 0)
+		edges(in, cbh);
+	else
+		edges(in, a);
 	if(forced)
 		in.w = a;
 	else if(specw(in, in.st.width, a) >= 0)
@@ -6433,6 +6446,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		if(!row && minm < vextra(k))
 			minm = vextra(k);
 		fi.minm = real minm;
+		if(!row && k.kind == Ktable) {
+			# a table is no shorter than its rows, whatever its
+			# min-height (table-as-item-min-content-height-1)
+			if(contenth < 0) {
+				k.w = flexcrossw(k, b, cw);
+				contenth = contentheightof(l, k, cw);
+			}
+			if(real contenth > fi.minm)
+				fi.minm = real contenth;
+		}
 		if(mxv.kind != Style->Lnone) {
 			fi.maxm = real mainsize(k, mxv, row, maindef);
 			if(!row && fi.maxm < 0.0 && contentkw(mxv)) {
@@ -14001,14 +14024,28 @@ toplayer(k: ref Box)
 		(right, bottom) = (0, !st.dirrtl);
 	}
 	st = ref *st;
-	if(right)
-		st.right = z;
-	else
-		st.left = z;
-	if(bottom)
-		st.bottom = z;
-	else
-		st.top = z;
+	if(st.xposed) {
+		# laid out across (xpose): the physical sides as the
+		# transposed style has them
+		lr := st.wmode == Style->WMvlr || st.wmode == Style->WMslr;
+		if(right != lr)
+			st.top = z;
+		else
+			st.bottom = z;
+		if(bottom)
+			st.right = z;
+		else
+			st.left = z;
+	} else {
+		if(right)
+			st.right = z;
+		else
+			st.left = z;
+		if(bottom)
+			st.bottom = z;
+		else
+			st.top = z;
+	}
 	k.st = st;
 }
 
@@ -22202,20 +22239,30 @@ visual(f: ref Frag): string
 # quirks mode: the html element fills the viewport, and the body the
 # html element's content box, each less its margins (Quirks §3.6,
 # §3.7); the border-box height it is at least, or -1
+rootshell: ref Box;	# the root being laid out (a vertical root's shell)
+
 quirkfill(l: ref L, b: ref Box, cbh: int): int
 {
 	if(curdoc == nil || curdoc.quirks != 1 || b.kind != Kblock && b.kind != Kflex && b.kind != Kgrid || b.inl ||
 	   b.st.height.kind != Style->Lauto)
 		return -1;
-	if(istag(b, Dom->Thtml))
-		return l.vh - b.mt - b.mb;
+	vh := l.vh;
+	if(b.st.xposed)
+		vh = l.vw;	# a vertical root's block size is the viewport's width (html-fills-viewport-quirk-vertical)
+	if(istag(b, Dom->Thtml)) {
+		if(rootshell != nil && rootshell.orth == b)
+			return vh - rootshell.ml - rootshell.mr;	# (its margins its shell's)
+		return vh - b.mt - b.mb;
+	}
 	p := b.parent;
 	if(!istag(b, Dom->Tbody) || p == nil || !istag(p, Dom->Thtml) || isabs(b) || isfloat(b) || b.inl)
 		return -1;
 	ph: int;
-	if(p.st.height.kind == Style->Lauto)
-		ph = l.vh - p.mt - p.mb;
-	else if((ph = spech(p, p.st.height, l.vh)) < 0)
+	if(p.st.height.kind == Style->Lauto && rootshell != nil && rootshell.orth == p)
+		ph = vh - rootshell.ml - rootshell.mr;
+	else if(p.st.height.kind == Style->Lauto)
+		ph = vh - p.mt - p.mb;
+	else if((ph = spech(p, p.st.height, vh)) < 0)
 		return -1;
 	return ph - vextra(p) - b.mt - b.mb;
 }

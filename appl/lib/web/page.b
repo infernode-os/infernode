@@ -878,6 +878,11 @@ placed(p: ref Pg, fresh: list of ref Pic): int
 			if(st.minwidth.kind != Style->Lauto && !fixedlen(st.minwidth) ||
 			   st.minheight.kind != Style->Lauto && !fixedlen(st.minheight))
 				return 0;
+			# (a max-width: min-content is the picture's
+			# (image-min-max-content-intrinsic-size-change-003))
+			if(st.maxwidth.kind != Style->Lnone && !fixedlen(st.maxwidth) ||
+			   st.maxheight.kind != Style->Lnone && !fixedlen(st.maxheight))
+				return 0;
 		}
 		# no replaced box shows it and it is no background: an <img>
 		# laid out before its picture came (as its alt text, or

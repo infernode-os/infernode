@@ -190,6 +190,16 @@ windows-1252=
 	stob=/dis/lib/convcs/cp_stob.dis	arg=/lib/convcs/windows-1252.cp
 	btos=/dis/lib/convcs/cp_btos.dis	arg=/lib/convcs/windows-1252.cp
 
+windows-874=
+	desc='MS Windows CP 874 (Thai)'
+	stob=/dis/lib/convcs/cp_stob.dis	arg=/lib/convcs/windows-874.cp
+	btos=/dis/lib/convcs/cp_btos.dis	arg=/lib/convcs/windows-874.cp
+
+iso-8859-11=windows-874
+iso8859-11=windows-874
+tis-620=windows-874
+dos-874=windows-874
+
 koi8-r=
 	desc='KOI8-R (RFC1489)'
 	stob=/dis/lib/convcs/cp_stob.dis	arg=/lib/convcs/koi8-r.cp

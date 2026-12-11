@@ -26,6 +26,7 @@ GENERATORS=(
 	windows-1250
 	windows-1251
 	windows-1252
+	windows-874
 )
 
 for i in $GENERATORS {

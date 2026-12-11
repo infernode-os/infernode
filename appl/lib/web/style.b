@@ -6875,15 +6875,25 @@ integer(v: array of ref Tok, ctx: ref Ctx): (int, int)
 	if(len v != 1)
 		return (0, 0);
 	t := v[0];
+	# out of the range an int holds: clamped to it (Values 4 §5.1; z-index-001)
 	if(t.kind == Knumber) {
-		if((t.flag & 1) == 0 || t.n > 2147483647.0 || t.n < -2147483648.0)
+		if((t.flag & 1) == 0)
 			return (0, 0);
-		return (1, int t.n);
+		return (1, clampint(t.n));
 	}
 	(ok, n) := number(v, ctx);
-	if(!ok || n > 2147483647.0 || n < -2147483648.0)
+	if(!ok)
 		return (0, 0);
-	return (1, int math->floor(n + 0.5));
+	return (1, clampint(math->floor(n + 0.5)));
+}
+
+clampint(n: real): int
+{
+	if(n >= 2147483647.0)
+		return 2147483647;
+	if(n <= -2147483648.0)
+		return -2147483647 - 1;
+	return int n;
 }
 
 # lengths that may also be auto (or the sizing keywords)

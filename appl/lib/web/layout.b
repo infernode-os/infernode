@@ -1860,7 +1860,7 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 					k.st.decorationcolor = box.st.decorationcolor;
 				k.st.decoration |= box.st.decoration;
 			}
-			if(box.st.position == Style->Prelative && !isoof(k) && moves(box.st)) {
+			if(box.st.position == Style->Prelative && !isoof(k) && (moves(box.st) || !box.st.zauto)) {
 				# the inline's offset moves the block in it too (CSS 2.2
 				# §9.4.3; position-relative-001): an anonymous block
 				# between them, offset as the inline is
@@ -1868,6 +1868,7 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 				a.st = ref *a.st;
 				a.st.position = Style->Prelative;
 				(a.st.top, a.st.right, a.st.bottom, a.st.left) = (box.st.top, box.st.right, box.st.bottom, box.st.left);
+				(a.st.z, a.st.zauto) = (box.st.z, box.st.zauto);	# and stacked as it is (zindex-affects-block-in-inline)
 				k = a;
 			}
 			r = k :: r;

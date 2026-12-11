@@ -575,6 +575,8 @@ canoncs(cs: string): string
 		return "gb2312";	# the superset's common characters; its own tables are not here
 	"shift_jis" or "shift-jis" or "sjis" or "x-sjis" or "ms_kanji" or "windows-31j" or "cp932" =>
 		return "cp932";
+	"iso-8859-11" or "iso8859-11" or "iso885911" or "tis-620" or "dos-874" =>
+		return "windows-874";	# as the Encoding standard maps them
 	"utf-16" or "unicodefffe" or "unicodefeff" or "ucs-2" =>
 		return "utf-16";	# the byte-order mark or a guess decides the order
 	}

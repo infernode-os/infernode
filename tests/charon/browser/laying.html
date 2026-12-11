@@ -1,0 +1,17 @@
+<!doctype html>
+<title>Laying</title>
+<p>A page whose script changes the document and asks where it is, again and again.</p>
+<div id=d></div>
+<script>
+var d = document.getElementById("d");
+function step() {
+	for (var i = 0; i < 20; i++) {
+		var p = document.createElement("p");
+		p.textContent = "line " + i;
+		d.appendChild(p);
+	}
+	d.offsetHeight;
+	setTimeout(step, 0);
+}
+step();
+</script>

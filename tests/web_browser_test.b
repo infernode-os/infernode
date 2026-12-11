@@ -954,6 +954,32 @@ testLeaveEarly(t: ref T)
 	scripts(t, "off");
 }
 
+# A page left while its script waits for a layout it asked for: the
+# realm is killed between asking and being answered, and the realm's
+# layouter, answering no one, held on to the answer for good; the
+# realm's end then waited on it holding the session's lock, and nothing
+# loaded again (charon-fuzz 705314, 707706)
+testLeaveLaying(t: ref T)
+{
+	scripts(t, "on");
+	for(i := 0; i < 20; i++) {
+		navto(t, "open " + DIR + "laying.html", DIR + "laying.html");
+		sys->sleep(i * 37 % 400);
+		c := chan of string;
+		spawn navasync(c, "open " + DIR + "b.html", DIR + "b.html");
+		tick := chan of int;
+		spawn ticker(tick, 20000);
+		alt {
+		e := <-c =>
+			t.assertseq(e, "done " + DIR + "b.html", sys->sprint("left while laying out, %d: the next page loads", i));
+		<-tick =>
+			t.fatal(sys->sprint("left while laying out, %d: the next page did not load in 20 s", i));
+		}
+	}
+	t.assertseq(rd("title"), "Page B\n", "the files still answer");
+	scripts(t, "off");
+}
+
 testPosted(t: ref T)
 {
 	t.assertseq(postname, "fs", "posted as fs");
@@ -1034,6 +1060,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);
+	run("LeaveLaying", testLeaveLaying);
 	run("Growing", testGrowing);
 	run("LayoutWhileAsked", testLayoutWhileAsked);
 	run("Posted", testPosted);

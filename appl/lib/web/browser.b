@@ -2789,7 +2789,11 @@ dolay(s: ref Session, pg: ref Pg, op, w, h: int)
 {
 	r := realmof(s);
 	if(r != nil && r.pg == pg && !r.laygone) {
-		q := ref Lay(op, w, h, chan of string);
+		# the answer is kept for its asker: one killed asking (its
+		# realm ended) is answered all the same, and the layouter goes
+		# on (it waited for good to answer no one, and the realm's end
+		# waited for it holding the session's lock)
+		q := ref Lay(op, w, h, chan[1] of string);
 		r.lay <-= q;
 		if((err := <-q.reply) == nil)
 			return;

@@ -3151,7 +3151,16 @@ realmrun(r: ref Realm, pidc: chan of int)
 			;	# refused too; the watchdog says so
 		}
 	}
-	dropealm(r);
+	# let go by its helper, which is not restricted: dropealm here,
+	# refused holding the realms' lock, would leave it held for good,
+	# and did break the realm (charon-fuzz 902248).  A nil allocates
+	# nothing; if the helper's queue is full the watchdog lets it go.
+	alt {
+	r.reqs <-= nil =>
+		;
+	* =>
+		;
+	}
 }
 
 runjs(r: ref Realm): string
@@ -3460,6 +3469,10 @@ realmhelper(r: ref Realm)
 	s := r.s;
 	for(;;) {
 		q := <-r.reqs;
+		if(q == nil) {	# the realm has ended (realmrun)
+			dropealm(r);
+			return;
+		}
 		pick rq := q {
 		Quit =>
 			return;

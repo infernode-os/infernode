@@ -6,6 +6,7 @@ Wmsrv: module{
 		chan of (ref Client, array of byte, Sys->Rwrite));
 
 	find:	fn(p: Draw->Point): ref Client;
+	offscreen:	fn(i: ref Draw->Image);	# a window let go of, off the screen now
 	top:	fn(): ref Client;
 
 	# Serve this window manager's windows as a read-only file tree,

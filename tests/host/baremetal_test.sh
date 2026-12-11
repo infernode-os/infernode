@@ -398,11 +398,15 @@ build_kernel() {
             "/usb="
             "/chan="
             "/env="
-            # Empty, like /usr: a mount point for the card's artwork.
+            # Empty, like /usr: mount points for the card's artwork and
+            # for Acme's and Xenith's commands (win, adiff, Mail, ...,
+            # each binds /acme/dis or /xenith/dis before /dis).
             # /dis, /lib and /fonts exist because files are compiled
-            # into them; /icons has none, so it has to be declared or
-            # init has nothing to bind the card's icons over.
+            # into them; these have none, so they have to be declared or
+            # init has nothing to bind the card's over.
             "/icons="
+            "/acme="
+            "/xenith="
             "/dis/sh.dis=$ROOT/dis/sh.dis"
             "/dis/lib/filepat.dis=$ROOT/dis/lib/filepat.dis"
             "/dis/lib/string.dis=$ROOT/dis/lib/string.dis"
@@ -6310,7 +6314,7 @@ printf 'local\n' > "$BUILD/rootpath"
 # any machine (it wants a key), here or hosted.
 printf 'backend=openai\nurl=http://10.0.2.2:9/v1\nmodel=test\n' > "$BUILD/llm"
 if python3 "$ROOT/tools/mkcard.py" "$VCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /lib/ndb/llm="$BUILD/llm" > "$BUILD/mkcard.txt" 2>&1; then
     pass "virt: mkcard builds a populated FAT32 card ($(sed 's/^mkcard: [^:]*: //' "$BUILD/mkcard.txt"))"
     FSCK="$(command -v fsck.fat 2>/dev/null || ls /usr/sbin/fsck.fat /sbin/fsck.fat 2>/dev/null | head -1)"
@@ -6428,6 +6432,8 @@ PYEOF
     vcheck "the card's FAT32 partition mounts"         "init: /dev/sd0: type 0x0c"
     vcheck "userspace comes off the card (rootpath local)" "init: /dis grown from /n/dos/dis"
     vcheck "/usr is the card's, writable"              "init: /usr from /n/dos/usr (writable)"
+    vcheck "Acme's commands come off the card"        "init: /acme grown from /n/dos/acme"
+    vcheck "Xenith's commands come off the card"      "init: /xenith grown from /n/dos/xenith"
     vcheck "boot-baremetal.sh narrows the namespace and starts the desktop" "boot: skiplogon"
     vcheck "Lucifer starts"                            "lucifer: INIT"
     #
@@ -6518,7 +6524,7 @@ PYEOF
     rm -rf "$LUSR"; mkdir -p "$LUSR/inferno/secstore" "$LUSR/inferno/keyring" "$LUSR/inferno/lib" "$LUSR/inferno/tmp"
     LCARD="$BUILD/$PLAT-card-login.img"
     if python3 "$ROOT/tools/mkcard.py" "$LCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-            /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr="$LUSR" \
+            /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr="$LUSR" \
             /rootpath="$BUILD/rootpath" > "$BUILD/mkcard-login.txt" 2>&1; then
         rm -f "$VQMP"
         python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$LCARD" "$VQMP" "$BUILD/$PLAT-login.ppm" <<'PYEOF' > "$BUILD/$PLAT-login.txt" 2>&1
@@ -6741,7 +6747,7 @@ PYEOF
     # at boot and naming one that is not there
     printf '# boot placement (#944)\n1 sleep 600\n3 nosuchprogram\n' > "$BUILD/vms"
     python3 "$ROOT/tools/mkcard.py" "$BUILD/$PLAT-card-vm.img" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /vms="$BUILD/vms" > "$BUILD/mkcard-vm.txt" 2>&1
     python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-card-vm.img" <<'PYEOF' > "$BUILD/$PLAT-vm.txt" 2>&1
 import re, subprocess, sys, threading, time
@@ -7097,7 +7103,7 @@ PCARD="$BUILD/$PLAT-card.img"
 printf 'local\n' > "$BUILD/rootpath"
 : > "$BUILD/skiplogon"
 if python3 "$ROOT/tools/mkcard.py" "$PCARD" 256 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" > "$BUILD/$PLAT-mkcard.txt" 2>&1; then
     PQMP="$BUILD/$PLAT-qmp.sock"
     rm -f "$PQMP"
@@ -7230,9 +7236,9 @@ run_bcm2712() {
 PLAT=bcm2712
 SRC="$ROOT/os/$PLAT"
 SHARED="$ROOT/os/bcm"
-SHAREDSKIP="audiohdmi.c audiopwm.c devcam.c devi2c.c devtouch.c dma.c emmc.c gpio.c sdhost.c timers.c uart.c.none uartmini.c uartpl011.c usbdwc.c"
+SHAREDSKIP="audiopwm.c devcam.c devi2c.c devtouch.c dma.c emmc.c gpio.c sdhost.c timers.c uart.c.none uartmini.c uartpl011.c usbdwc.c"
 ARCHSKIP=""
-PORTSKIP="devaudio.c ethermii.c pci.c usbxhcipci.c"
+PORTSKIP="ethermii.c pci.c usbxhcipci.c"
 platform_flags
 echo -e "${BOLD}--- $PLAT (build only) ---${NC}"
 rm -f "$BUILD/serialboot.img"

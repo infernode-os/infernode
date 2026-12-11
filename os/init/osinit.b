@@ -1723,6 +1723,18 @@ netshell(fd: ref Sys->FD, tok, remote: string)
 	sys->dup(fd.fd, 1);
 	sys->dup(fd.fd, 2);
 
+	#
+	# The connection server and DNS, which the boot's shell starts
+	# (lib/sh/profile's ndb/cs) and which post themselves in #s, bound
+	# in /net as that shell has them. The session's namespace is a copy
+	# of init's, made before them: without /net/cs a dial of a name
+	# (getauthinfo's net!signer!inflogin) went to /net/net/clone, and
+	# enrolment from the console failed. Neither is there yet early in
+	# a boot: then the session is as it was.
+	#
+	sys->bind("#scs", "/net", Sys->MBEFORE);
+	sys->bind("#sdns", "/net", Sys->MBEFORE);
+
 	sh := load Command "/dis/sh.dis";
 	if(sh == nil){
 		sys->fprint(fd, "cannot load /dis/sh.dis: %r\n");
@@ -3036,8 +3048,8 @@ dosmount(dos: string)
 # emulator sets it, for the programs that read it there
 # (createsignerkey, signer). No file, no change: ML-KEM-768.
 #
-# The servers the board may reach with TLS that is not the mode's are
-# factotum's keys (proto=cnsaexempt, tls(2)), as on any machine.
+# In the mode the board reaches no TLS server that does not speak
+# CNSA's TLS (tls(2)), as on any machine.
 #
 Cnsafile: con "/n/dos/cnsamode";
 
@@ -3352,6 +3364,15 @@ rootbind(base: string)
 	#
 	if(rootunion(base + "/icons", "/icons"))
 		sys->print("init: /icons grown from %s/icons\n", base);
+	#
+	# Acme's and Xenith's own commands (win, adiff, Mail, Agent, ...):
+	# each binds /acme/dis or /xenith/dis before /dis at start, as on
+	# the hosted emulator. Without these, win was "not found" in both.
+	#
+	if(rootunion(base + "/acme", "/acme"))
+		sys->print("init: /acme grown from %s/acme\n", base);
+	if(rootunion(base + "/xenith", "/xenith"))
+		sys->print("init: /xenith grown from %s/xenith\n", base);
 
 	#
 	# /usr is not a union and not read-only: it is the machine's

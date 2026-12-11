@@ -70,7 +70,34 @@
 	<array>
 		<string>audio</string>
 		<string>voip</string>
+		<string>location</string>
 	</array>
+	<!-- Sharing to InferNode (INFR-548): the share sheet offers it for
+	     text, PDFs, images and zip files (a WhatsApp chat exported is a
+	     .txt, or a .zip with its media). iOS copies what is shared into
+	     Documents/Inbox, never opening it in place; main_ios_gui.m keeps
+	     it in the home's Shared folder and the boot plumbs it. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Shared file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.text</string>
+				<string>public.plain-text</string>
+				<string>com.adobe.pdf</string>
+				<string>public.image</string>
+				<string>public.zip-archive</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

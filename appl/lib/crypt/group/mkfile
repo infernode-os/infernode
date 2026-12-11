@@ -1,0 +1,19 @@
+<$ROOT/mkconfig
+
+TARG=\
+	secp256r1.dis\
+	secp384r1.dis\
+	secp384r1mlkem1024.dis\
+	x25519.dis\
+	x25519mlkem768.dis\
+
+MODULES=
+
+SYSMODULES= \
+	keyring.m\
+	sys.m\
+	tlsgroup.m\
+
+DISBIN=$ROOT/dis/lib/crypt/group
+
+<$ROOT/mkfiles/mkdis

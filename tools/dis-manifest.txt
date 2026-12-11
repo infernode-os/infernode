@@ -78,7 +78,6 @@ dis/auth/passwd.dis
 dis/auth/proto/btlink.dis
 dis/auth/proto/btltk.dis
 dis/auth/proto/dp9ik.dis
-dis/auth/proto/cnsaexempt.dis
 dis/auth/proto/p9any.dis
 dis/auth/proto/btpin.dis
 dis/auth/proto/oauth.dis
@@ -89,7 +88,6 @@ dis/auth/rpc.dis
 dis/auth/rsagen.dis
 dis/auth/secstore-setup.dis
 dis/auth/secstore.dis
-dis/auth/needkeyui.dis
 dis/auth/secstored.dis
 dis/auth/signer.dis
 dis/auth/verify.dis
@@ -320,6 +318,11 @@ dis/lib/convcs/utf16_stob.dis
 dis/lib/convcs/utf8_btos.dis
 dis/lib/convcs/utf8_stob.dis
 dis/lib/crc.dis
+dis/lib/crypt/group/secp256r1.dis
+dis/lib/crypt/group/secp384r1.dis
+dis/lib/crypt/group/secp384r1mlkem1024.dis
+dis/lib/crypt/group/x25519.dis
+dis/lib/crypt/group/x25519mlkem768.dis
 dis/lib/crypt/pkcs.dis
 dis/lib/crypt/tls.dis
 dis/lib/crypt/x509.dis
@@ -731,6 +734,7 @@ dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
+dis/tests/codec_test.dis
 dis/tests/concurrency_test.dis
 dis/tests/concurrent_auth_test.dis
 dis/tests/contacts_tool_test.dis
@@ -880,6 +884,7 @@ dis/tests/msg_triage_test.dis
 dis/tests/parread_test.dis
 dis/tests/ninepsrc_config_test.dis
 dis/tests/nmea_test.dis
+dis/tests/nsreadonly_test.dis
 dis/tests/opus_test.dis
 dis/tests/originfs_test.dis
 dis/tests/ninep_bench.dis
@@ -920,6 +925,7 @@ dis/tests/publicnet_host_test.dis
 dis/tests/publicnet_test.dis
 dis/tests/readjpg_test.dis
 dis/tests/jpeg_test.dis
+dis/tests/vidcodec_test.dis
 dis/tests/vidjpeg_test.dis
 dis/tests/readwebp_test.dis
 dis/tests/realconv_test.dis
@@ -975,11 +981,11 @@ dis/tests/tkrender.dis
 dis/tests/tls_crypto_test.dis
 dis/tests/tls_hrr_test.dis
 dis/tests/tls_server_test.dis
+dis/tests/tlsgroup_test.dis
 dis/tests/tls_live_test.dis
 dis/tests/tls_pq_test.dis
 dis/tests/tls_protocol_test.dis
 dis/tests/tlsclient.dis
-dis/tests/needkeyanswer.dis
 dis/tests/fakebio.dis
 dis/tests/tlspinclient.dis
 dis/tests/tool_schema_test.dis
@@ -1123,6 +1129,7 @@ dis/veltro/wallet9p.dis
 dis/veltro/wiki9p.dis
 dis/ventisrv.dis
 dis/vid9p.dis
+dis/vidcodec.dis
 dis/videnc.dis
 dis/vidjpeg.dis
 dis/vision/crop.dis
@@ -1154,7 +1161,6 @@ dis/wm/editor.dis
 dis/wm/fractals.dis
 dis/wm/ftree.dis
 dis/wm/keyring.dis
-dis/wm/needkey.dis
 dis/wm/lens.dis
 dis/wm/logon.dis
 dis/wm/man.dis

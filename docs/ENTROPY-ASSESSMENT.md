@@ -156,7 +156,7 @@ fail with their reason.
 | Board | Serial | Date | Credited (bits/byte) | IID | Restart | Verdict | Report |
 |-------|--------|------|---------------------|-----|---------|---------|--------|
 | Pi 4B (rev 1.5 by earlier notes, not read this run) | not read | 2026-11-23 | 6.638 (three runs: 7.215, 7.243, 6.638) | passed, all three | passed, 1000 boots (watchdog resets, one power cycle among them) | PASS | Kept privately with the raw files; built from `5f0f4fee` |
-| Pi 5 | | | | | | not yet run | |
+| Pi 5 (8GB, rev d04170) | not read (the firmware gives the kernel none) | 2026-12-01 | 6.480 (three runs: 6.480, 7.314, 7.145) | passed, all three | passed, 1000 boots (warm resets) | PASS | Kept privately with the raw files; kernel built from master `2b357901e` with #1336 and #1342 |
 | Pi 3B+ | | | | | | not yet run | |
 | Pi Zero 2 W | | | | | | not yet run | |
 | BeagleV-Fire | | | | | | not yet run (DRBG output: restart only) | |

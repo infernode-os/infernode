@@ -307,9 +307,12 @@ if {~ $loggedin 0} {
 
 # The interface to start: $interface if it was set, else the one chosen
 # at the login screen, else the first; and one of $interfaces
-# whichever it is.
+# whichever it is.  With no login screen it is Assistant, as said
+# above: the first offered is the Desktop on a phone with a keyboard
+# attached (the iOS Simulator has the Mac's), and CI's simulator boot,
+# waiting for Lucifer, waited for ever.
 if {~ $#interface 0} {
-	if {~ $skip 0} {interface=`{cat $interfacefile >[2] /dev/null}}
+	if {~ $skip 0} {interface=`{cat $interfacefile >[2] /dev/null}} {interface=Assistant}
 }
 if {~ $interface Lucia} {interface=Assistant}
 known=0
@@ -321,11 +324,6 @@ echo 'boot: interface' $interface
 # into the null over its /dev/sysctl, so the board is still running,
 # with a dead panel.
 boardup='boot: the desktop has exited. The machine is still up: a Quit from the panel cannot halt the board (its /dev/sysctl is null). Halt or reboot from the serial console.'
-
-# The user's answers to factotum's questions (needkey): whether to allow
-# a TLS server that is not CNSA's (tls(2)).  Before llmsrv, whose backend
-# may be one.  With no factotum it says so and goes.
-auth/needkeyui >[2] /dev/null &
 
 # (Re-)start LLM service in the background: lib/lucifer/llmsrv.sh,
 # which a standalone Xenith runs too.  Backgrounded so the desktop
@@ -478,6 +476,12 @@ if {grep -s '^watch=on' /lib/veltro/messaging.conf} {
 if {! ~ $noplumber 1} {
 	bind -bc '#splumber' /chan
 	sh /lib/sh/plumbrules start /lib/lucifer/plumbing
+	# Files the host hands InferNode arrive on /dev/hostopen and are
+	# plumbed, as the Desktop has them (lib/wm/desktop.sh): one shared to
+	# it from another app on a phone (kept in $home/Shared by the app),
+	# opened with it, or dropped on its window.  A group of its own, so
+	# that nothing ending here takes it with it.
+	if {ftest -e /dev/hostopen} {{pctl newpgrp; hostplumb -p < /dev/hostopen} &}
 }{
 	echo 'boot: noplumber=1 — plumber not started (pickers use the /mnt/ui fallback)'
 }

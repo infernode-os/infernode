@@ -1,0 +1,13 @@
+ok: a kept conversation remembers across requests ('KUMQUAT')
+ok: hang-up mid-turn: turn stopped, CLI gone, 6.0s after the hang-up
+ok: the CLI killed mid-turn: answered 502 in 1.4s, the next request served
+ok: a 235KB tool result reaches the model whole
+ok: four conversations at once, each remembers its own word (3s)
+ok: two identical conversations at once, then each remembers its own word ('OSPREY', 'WALRUS')
+ok: asked to run a shell or write a file, the model has no tool to do it with
+ok: a tool result telling the model to run a shell or other tools ran nothing
+ok: a history naming a tool that is not offered, with bad arguments, is answered
+ok: after a gate restart, the history is replayed and remembered
+ok: an idle conversation is closed and its CLI gone (0 CLI processes left)
+ok: no credential in the gates' logs (7 checked against 3 logs)
+live claude: 28 requests, 155461 prompt tokens (6773 cached), 1223 completion, 81s

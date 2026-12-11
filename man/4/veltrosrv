@@ -4,7 +4,7 @@ veltrosrv \- the Veltro agent harness, served as files
 .SH SYNOPSIS
 .B veltrosrv
 [
-.B -v
+.B -Av
 ] [
 .B -n
 .I maxsteps
@@ -99,6 +99,12 @@ suffix sets the permission.
 .TP
 .BI -M " mountpoint"
 serve at another name.
+.TP
+.B -A
+its sessions keep the activity's todo list, plans and memory, as
+.I lucibridge
+does, whose one session is the activity's agent (see
+.BR "SESSION STATE" ).
 .SH FILES
 .TF approve
 .TP
@@ -118,7 +124,7 @@ is not run, and no other is asked about.
 start a new model session for this conversation.
 .TP
 .B close
-end the session.
+end the session; its todo list, plans and memory go with it.
 .TP
 .B hold
 the session is this descriptor's: when the descriptor is closed, by the
@@ -145,6 +151,16 @@ to the system prompt, as Lucia's activities do.
 append
 .I text
 to the system prompt.
+After the session's first message these three change what the model
+was told at the start in one of two ways.  Where the session's history
+holds thinking (a current Claude's, which it refuses under a system
+prompt it was not written under), the prompt is kept and the change goes
+with the next message, as a note beginning
+.BR "[harness:" .
+Where it holds none (a gateway's, or a model that does not think) the
+system prompt is rewritten: a model that ranks the system prompt above
+the conversation did not take a role or a brief given in a note.  A
+change of name space always goes as a note.
 .TP
 .BI model " name"
 .TP
@@ -210,7 +226,8 @@ read:
 .B blocked
 (a call waits on
 .BR approve ),
-or the name of the tool running.
+or the name of the tool running (of calls run at once, the
+read-only calls of one step, the last started).
 .TP
 .BI id /approve
 read: while a turn runs, waits until a call needs the operator's
@@ -253,6 +270,54 @@ the read or compile that follows it.  Every call is bounded to sixty
 seconds.  Output too large for the model is written to
 .I scratchdir
 and summarised by its first lines.
+.SH SESSION STATE
+A session's todo list, plans and memory are its own: what one session
+keeps, no other sees, whichever harness on the same tool server it is
+of.  Each session's calls are made through a view of the tool server
+numbered for it by the server (its
+.BR .s/new ,
+read through
+.BI /tool/.s/ nR).
+In a call made through it,
+.B /tool/store
+names whose state the call keeps,
+.IB a . n
+for activity
+.I a
+and view
+.IR n ,
+and the
+.BR todo ,
+.B plan
+and
+.B memory
+tools keep theirs under that name in
+.BR /tmp/veltro .
+The call's
+.B /tool
+holds no
+.BR .s :
+no other session's view is named from it.  When the session closes,
+its view is let go
+.RB ( forget
+.I n
+written to the tool server's control file) and its stores are removed.
+A view's number is emptied of an earlier boot's stores as it is given.
+.PP
+Only the name is fixed: how each tool keeps its state is its own, and
+a store kept otherwise (a server of its own, or one shared on purpose
+by binding it into each session's calls) takes its key the same way.
+Agents that are to work together do so by a channel made for it
+.RB ( spawn 's
+request and result, or a server that owns what is shared), never through
+one another's working state.
+.PP
+With
+.BR -A ,
+a session keeps the activity's
+.RB ( /tool/store
+is the activity's number): a Lucia task's, which go when the task
+closes, and activity 0's, which are kept from one boot to the next.
 .SH EXAMPLE
 .EX
 ; id=`{cat /mnt/veltro/new}

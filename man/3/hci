@@ -34,7 +34,11 @@ A write must be one whole packet of type 1, 2, 3 or 5, its length
 what its header says, or it is refused and nothing is sent.
 .B data
 is open to one process at a time; a second open is refused with
-.BR "device or object already in use" .
+.BR "device or object already in use"
+until it is closed or
+.B ctl
+is sent
+.BR hangup .
 .PP
 H4 cannot find the start of a packet again once a byte is lost.
 A type byte that is none, or a byte the line says it lost (an overrun,
@@ -68,6 +72,16 @@ switch it off and on, which puts the controller and the line back to
 its rate out of reset, 115200.
 .B data
 is read again from the next packet.
+.TP
+.B hangup
+Let go of
+.BR data 's
+opener, whether or not it has: its reads and writes fail from then on,
+its close does nothing, and
+.B data
+can be opened again.
+For a program that died holding it, whose descriptor stays open until
+the collector frees what refers to it.
 .TP
 .BR power " on|off"
 Switch the radio.
@@ -140,14 +154,11 @@ echo up > /net/bt/ctl
 .IR eia (3),
 .IR bt9p (4)
 .SH BUGS
-No board can switch its radio yet:
+On the Pi Zero 2 W, 3B+ and 4 the radio cannot be switched yet:
 .B power
 reads
 .B fixed
-and
+there and
 .B reset
-only empties the line, everywhere. On the Pi Zero 2 W, 3B+ and 4 the
-radio is left on, as the firmware leaves it, until a power switch has
-been tested on each. On the Pi 5, cycling its enable line while
-the kernel runs leaves a controller that answers HCI_Reset and nothing
-after.
+only empties the line. The radio is left on, as the firmware leaves it,
+until a power switch has been tested on each.

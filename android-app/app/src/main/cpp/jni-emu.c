@@ -55,6 +55,8 @@ extern void biobridge_jni_init(JNIEnv *env);
 extern void sensorbridge_jni_init(JNIEnv *env);
 extern void videobridge_jni_init(JNIEnv *env);
 extern void locationbridge_jni_init(JNIEnv *env);
+/* emu/Android/netbridge.c: the cellular network for #I1 (InfernodeNetBridge). */
+extern void netbridge_jni_init(JNIEnv *env);
 static jobject g_listener;          /* global ref */
 static jmethodID g_onLine_mid;
 static pthread_mutex_t g_listener_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -335,6 +337,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 		sensorbridge_jni_init(env);
 		videobridge_jni_init(env);
 		locationbridge_jni_init(env);
+		netbridge_jni_init(env);
 	}
 	return JNI_VERSION_1_6;
 }
@@ -364,8 +367,8 @@ SDL_main(int argc, char *argv[])
 	__android_log_print(ANDROID_LOG_INFO, TAG,
 		"SDL_main starting (argc=%d)", argc);
 	/* CNSA 2.0, strict: the phone talks to InferNode machines only
-	 * in the mode (keyring.c, tls(2)); a public server only once the
-	 * user allows it (factotum's needkey, auth/needkeyui). */
+	 * in the mode (keyring.c, tls(2)), and to no TLS server that
+	 * does not speak CNSA's TLS. */
 	setenv("CNSAMODE", "1", 1);
 	return emu_run(argc, argv);
 }

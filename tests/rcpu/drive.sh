@@ -63,6 +63,20 @@ echo R fonts `{nwin}
 scap /tmp/fonts.img
 sleep 5
 
+# DEL in the window, no program there taking keys raw: an interrupt, as rio
+# sends one, which rc's sigint takes
+rcpu -h $cpu -c 'cat /dev/winname >/dev/null; fn sigint { echo GOT-INTERRUPT; exit interrupted }; sleep 30; echo NO-INTERRUPT' > /tmp/del.out >[2=1] &
+sleep 8
+w=`{lastwin}
+x=${expr ${index 2 $w} ${index 4 $w} + 2 /}
+y=${expr ${index 3 $w} ${index 5 $w} + 2 /}
+ptr $x $y 1
+ptr $x $y 0
+sleep 1
+unicode -t 7f > /dev/keyboard
+sleep 4
+echo R del `{cat /tmp/del.out}
+
 # rio inside the window, running colors in a window of its own
 rcpu -h $cpu -c 'rio -i ''window -r 20 20 400 300 colors'' & sleep 15; kill rio | rc' > /tmp/rio.out >[2=1] &
 sleep 13

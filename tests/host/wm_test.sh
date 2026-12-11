@@ -58,6 +58,8 @@ expect background	1 450 350 800 650  0 100 100 400 300
 expect focus		0 100 100 400 300  1 450 350 800 650
 expect frame-move	0 150 150 450 350  1 450 350 800 650
 expect frame-reshape	0 150 150 500 350  1 450 350 800 650
+expect frame-held	0 100 100 450 300  1 450 350 800 650
+expect frame-held-back	0 150 150 500 350  1 450 350 800 650
 expect menu-move	1 500 300 850 600  0 150 150 500 350
 expect menu-resize	0 100 450 400 700  1 500 300 850 600
 expect menu-hide	0 100 450 400 700

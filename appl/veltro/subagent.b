@@ -50,7 +50,13 @@ LOG_PREVIEW: con 200;
 # the agent's MCP_CALL_TIMEOUT_MS.
 MCP_CALL_TIMEOUT_MS: con 30000;
 
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: spawn's new
+# descriptor group frees a copy taken at load, and the next file the
+# child opens (its model's) takes its number.
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 
 # Pre-loaded tool storage (set by runloop)
 loadedtools: list of Tool;
@@ -85,7 +91,6 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
-	stderr = sys->fildes(2);
 
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil)
@@ -343,7 +348,7 @@ runloop(task: string, tools: list of Tool, toolnames: list of string,
 	}
 
 	totaltime := sys->millisec() - loopstart;
-	sys->fprint(stderr, "subagent: max steps reached after %dms\n", totaltime);
+	sys->fprint(stderr(), "subagent: max steps reached after %dms\n", totaltime);
 	logfooter("max-steps", maxsteps, totaltime);
 	prov("subdone", sys->sprint("agent=%s steps=%d status=max-steps", provid, maxsteps), nil);
 	# What it had found is the parent's to use, with the reason it stopped.
@@ -602,7 +607,7 @@ queryllm(prompt: string): string
 {
 	# Use the ask fd passed from parent (survives NEWNS)
 	if(llmaskfd == nil) {
-		sys->fprint(stderr, "subagent: llmaskfd is nil\n");
+		sys->fprint(stderr(), "subagent: llmaskfd is nil\n");
 		return "";
 	}
 
@@ -610,7 +615,7 @@ queryllm(prompt: string): string
 	data := array of byte prompt;
 	n := sys->write(llmaskfd, data, len data);
 	if(n != len data) {
-		sys->fprint(stderr, "subagent: LLM write failed: wrote %d of %d: %r\n", n, len data);
+		sys->fprint(stderr(), "subagent: LLM write failed: wrote %d of %d: %r\n", n, len data);
 		return "";
 	}
 

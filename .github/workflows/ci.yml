@@ -325,8 +325,8 @@ jobs:
       run: |
         # httpd(8) and the TLS client in two emulators, in and out of CNSA
         # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
-        # default ones on it with no setting, a P-256 server refused and
-        # taken once the user allows it (factotum's needkey), the machine's switch held
+        # default ones on it with no setting, a P-256 server refused
+        # with an error naming the mode, the machine's switch held
         # after NEWENV.  CNSAMODE once left TLS classical.
         chmod +x tests/host/tls_cnsa_policy_test.sh
         ROOT=. bash tests/host/tls_cnsa_policy_test.sh
@@ -360,17 +360,29 @@ jobs:
         # files' sizes and hashes, the reviewed wording, mismatches refused
         ROOT=. bash tests/host/imagerjson_test.sh
 
-    - name: Run codex-gate preflight checks
+    - name: Run the CLI gate tests (claude-gate, codex-gate)
       run: |
-        # INFR-413: the gateway pins the Codex CLI's plugin, app, MCP, skill,
-        # memory and shell-snapshot surface, refuses an isolated Codex home
-        # that holds unsanctioned configuration, and reports what it pinned.
-        # Mock backend — no CLI, no billing; the pinned feature names are
-        # validated against the installed CLI only when one is present.
-        chmod +x tests/host/codex_gate_test.sh
-        # 77 is the suite's skip status (no aiohttp on the runner).
+        # The gates' own dependencies, at the versions their requirements
+        # files pin, in a venv of their own: without aiohttp each of these
+        # tests skips (exit 77), and for a long time CI ran none of them.
+        python3 -m venv "$RUNNER_TEMP/gatevenv"
+        "$RUNNER_TEMP/gatevenv/bin/pip" install --quiet \
+          -r tools/claude-gate/requirements.txt -r tools/codex-gate/requirements.txt
+        export PATH="$RUNNER_TEMP/gatevenv/bin:$PATH"
+        # Mock backends and a scripted Codex app-server: no CLI, no login,
+        # no billing.  Each gate's protocol cases (tests/host/gate/edge.py:
+        # malformed bodies, hang-ups, held tool turns, limits, requests a
+        # web page can make), INFR-413's pinned Codex surface, the gates
+        # under llmsrv, tools9p and veltrosrv (both gates: a tool call held
+        # across requests, effort, two sessions, cancel, the gate going away
+        # and coming back), and llmsrv's retry against a kept connection.
+        # Lucifer's case needs the SDL emulator: it skips here (77).
+        ROOT=. bash tests/host/claude_gate_test.sh
+        ROOT=. bash tests/host/codex_gate_test.sh
+        ROOT=. bash tests/host/gate_stack_test.sh
+        ROOT=. bash tests/host/llmsrv_retry_fd_test.sh
         rc=0
-        ROOT=. bash tests/host/codex_gate_test.sh || rc=$?
+        ROOT=. bash tests/host/gate_lucifer_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
     - name: Run llmsrv session capability checks
@@ -853,7 +865,7 @@ jobs:
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
-              llmsrv_flush_test llmsrv_models_stall_test llmsrv_cnsa_consent_test location_test sensor_test video_test sdrfs_test
+              llmsrv_flush_test llmsrv_models_stall_test location_test sensor_test video_test sdrfs_test
               sdr_demod_test
               timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
@@ -879,7 +891,7 @@ jobs:
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test devhci_frame_test
-              export_limits_test devip_conv_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              export_limits_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
@@ -1264,7 +1276,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test needkeyui_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -2188,6 +2200,20 @@ jobs:
         # GHASH constant time under valgrind. Host C, no emulator.
         ROOT=. bash tests/host/armcrypto_test.sh
 
+    - name: Run the CLI gate tests (claude-gate, codex-gate)
+      if: matrix.gui != 'osk'
+      run: |
+        # As the Linux job runs them (see there), on macOS's own Python:
+        # the gates run on the user's Mac as often as anywhere.
+        python3 -m venv "$RUNNER_TEMP/gatevenv"
+        "$RUNNER_TEMP/gatevenv/bin/pip" install --quiet \
+          -r tools/claude-gate/requirements.txt -r tools/codex-gate/requirements.txt
+        export PATH="$RUNNER_TEMP/gatevenv/bin:$PATH"
+        ROOT=. bash tests/host/claude_gate_test.sh
+        ROOT=. bash tests/host/codex_gate_test.sh
+        ROOT=. bash tests/host/gate_stack_test.sh
+        ROOT=. bash tests/host/llmsrv_retry_fd_test.sh
+
     - name: Run wallet and secstore integration tests
       if: matrix.gui != 'osk'
       run: |
@@ -2265,7 +2291,7 @@ jobs:
         # As the Linux GUI job's wm and osk parts; wm_cursor_test and
         # lucifer_cursor_test need LD_PRELOAD and skip here (77).
         case $GUI in
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test needkeyui_test logon_bio_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test" ;;
         esac
         failed=
@@ -2348,6 +2374,11 @@ jobs:
         grep -vE '^$' /tmp/ios-gui.log | tail -40
         grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log || {
           echo "::error::Lucifer did not finish booting in the iOS Simulator"; exit 1; }
+
+    # The bridges (emu/iOS/*.m) built with ARC, as they are written: under
+    # manual counting a cancelled Face ID faulted the emulator.
+    - name: iOS Objective-C bridges compile under ARC
+      run: SDL3_IOS_INCLUDE=$HOME/sdks/SDL3-ios-sim-arm64/include ./tests/host/ios_objc_arc_test.sh
 
     # iPadOS: the same universal app (UIDeviceFamily 1 and 2) on an iPad
     # simulator. The iPhone is shut down first: build-ios-app.sh installs
@@ -2575,6 +2606,19 @@ jobs:
         # v0.12.0's emu did not start under C:\Users\<a name with an accent>
         # (its arguments were read in the ANSI code page).
         & .\tests\host\nt_root_path_test.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
+    - name: Run the claude-gate protocol cases
+      shell: powershell
+      # Not yet seen to pass on Windows: the gates were written and tested
+      # on Linux and macOS.  Reported here, not yet gating.
+      continue-on-error: true
+      run: |
+        python -m venv "$env:RUNNER_TEMP\gatevenv"
+        & "$env:RUNNER_TEMP\gatevenv\Scripts\pip.exe" install --quiet -r tools\claude-gate\requirements.txt
+        # Mock backend: malformed bodies, hang-ups, held tool turns,
+        # limits, requests a web page can make.
+        & "$env:RUNNER_TEMP\gatevenv\Scripts\python.exe" tests\host\gate\edge.py claude tools\claude-gate\claude_gate.py
         if ($LASTEXITCODE -ne 0) { exit 1 }
 
     - name: Run system call fuzzing (fixed seeds)

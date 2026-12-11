@@ -62,7 +62,7 @@ same `rootpath`. `tools/mkcard.py` builds one from this tree, with no
 root and no mtools:
 
     printf 'local\n' > /tmp/rootpath; : > /tmp/skiplogon
-    tools/mkcard.py card.img 192 /dis=dis /lib=lib /fonts=fonts /icons=icons /usr= \
+    tools/mkcard.py card.img 192 /dis=dis /acme=acme /xenith=xenith /lib=lib /fonts=fonts /icons=icons /usr= \
         /rootpath=/tmp/rootpath /skiplogon=/tmp/skiplogon
 
 Booted with a screen, that card comes up in the Lucia desktop, by the

@@ -6,17 +6,26 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
-- **CNSA mode's TLS exceptions are the user's consent.** A CNSA node
-  reached a public TLS server when the server was named in
-  `CNSATLSEXEMPT` (a board's `cnsatlsexempt` card file); each program's
-  environment carried its own list. Now an exception is a key of
-  factotum's (`proto=cnsaexempt server=host`, factotum(4)): with none the
-  client offers the mode alone, and when a server refuses it factotum
-  asks the user through `needkey`; the allowed server is reached on the
-  next connection. `CNSATLSEXEMPT` and the card file are gone: put the
-  servers a node must reach in its factotum. In the mode an `insecure`
-  client config now holds the server's CertificateVerify to the mode's
-  key and scheme, as the documentation said it did. See `tls(2)`.
+- **An agent's prompts are read-only to agents.** `/lib/veltro` is
+  given to every agent and tool call read-only, but the login profile
+  binds the user's `lib/veltro-agents` inside it, at
+  `/lib/veltro/agents`, and a read-only bind does not cover a mount
+  point beneath it: there a confined program could write, create and
+  remove the prompts later task agents and subagents are started with.
+  Every directory in `/lib/veltro` and `/lib/certs` is now read-only in
+  a confined name space. A bind of the user's own inside a directory
+  granted read-only is not yet covered (#1392).
+- **CNSA mode's TLS takes no exceptions.** A machine in CNSA mode
+  offers and accepts CNSA's TLS (SecP384r1MLKEM1024, TLS 1.3,
+  `TLS_AES_256_GCM_SHA384`, CNSA's certificate algorithms) and nothing
+  else, for every server. One that does not speak it is refused, and
+  the error ends `(CNSA mode: only CNSA's TLS is offered and accepted)`.
+  There is no list of servers to reach outside the mode and no question
+  to the user. A machine that must reach a public API (a model's, a mail
+  server's) is not run in the mode, or reaches it through an InferNode
+  machine that is not. In the mode an `insecure` client config holds
+  the server's CertificateVerify to the mode's key and scheme, as the
+  documentation said it did. See `tls(2)`.
 - **CNSA mode is one policy, TLS included.** `CNSAMODE` (a board's
   `cnsamode` card file) made the native authentication CNSA 2.0's and
   left TLS classical: a CNSA node spoke X25519 to any server, other
@@ -27,10 +36,9 @@ All notable changes to InferNode are documented in this file.
   `/env/cnsamode` and `/env/cnsatls`. In the mode client and server
   speak SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone,
   and certificates are held to CNSA's algorithms (P-384 or RSA-3072+,
-  SHA-384/512; `X509->Usage_CNSA`). **A CNSA node now reaches a public
-  TLS server only if it is named** in `CNSATLSEXEMPT` (a board's
-  `cnsatlsexempt` card file): set it for the model's API and anything
-  else the node must reach, or the agent stops working in CNSA mode.
+  SHA-384/512; `X509->Usage_CNSA`). **A CNSA node no longer reaches a public
+  TLS server**: the model's API and anything else that is not CNSA's is
+  refused, so an agent whose backend is one stops working in CNSA mode.
   See `tls(2)` and CNSA-2.0.md §3.9 (G10–G12).
 - **The TLS server has the CNSA hybrid and P-384.** `tls->server` (and
   httpd(8)'s `-c -k`) offers SecP384r1MLKEM1024 first, takes ECDSA
@@ -44,6 +52,141 @@ All notable changes to InferNode are documented in this file.
   ClientHello is 1665 bytes larger). TLS 1.2's RSA key exchange, which
   has no forward secrecy, is no longer offered by `defaultconfig`: a
   program that must reach a server with nothing else names the suite.
+
+### Added
+
+- **The CLI gateways keep conversations, so the prompt cache serves them.**
+  claude-gate replayed each conversation into a new CLI session as one
+  block of text, so the history was written to Anthropic's prompt cache
+  again at every user turn, at twice the input price, and never read back.
+  It now keeps the CLI session of each conversation it has answered and
+  sends a request that continues one only its new messages; anything else
+  (an edited or compacted history, other tools) starts afresh as before.
+  Over twenty agent turns a conversation cost 77% less and ran 3.4 times
+  as fast, and through the whole Veltro stack each request after the first
+  wrote only what was new. `CLAUDE_GATE_SESSIONS=0` turns it off.
+  codex-gate gains an app-server mode, the default when an isolated
+  `CODEX_GATE_CODEX_HOME` is set: a `codex app-server` thread per
+  conversation with the caller's tools as dynamic tools, where `codex exec`
+  per request left 91% of input uncached; over twenty turns it cost 89% less
+  and ran 2.7 times as fast. See `docs/CLAUDE-GATE.md`,
+  `docs/CODEX-GATE.md` and `tools/gate-bench/`, which replays an agent
+  conversation against a gateway and totals what it cost.
+- **codex-gate can be restarted on the Codex home it ran on.** Its start-up
+  check refused the state databases and system skills Codex writes into an
+  isolated home, so every restart failed until the home was emptied by
+  hand. Codex's own state is accepted; configuration, rules and other
+  skills are still refused.
+- **The gateways take the request's reasoning effort.** llmsrv's
+  `reasoning_effort` reaches the CLI (claude-gate's effort, Codex's turn
+  effort or `model_reasoning_effort`); with none, claude-gate uses `low`
+  (`CLAUDE_GATE_EFFORT`), which cut four agent turns from 89 s to 28 s,
+  and codex-gate the CLI's own (`CODEX_GATE_EFFORT`). Both gates now report
+  cached tokens and a per-request breakdown in `usage`.
+- **9front's graphical programs through `rcpu`.** Run one and it draws in
+  a window here, as from a rio window on 9front; there is no flag, and a
+  command that draws nothing gets no window. `rcpu -h host -c rio` gives a
+  9front desktop in the window. The window has 9front's `winname`,
+  `mouse`, `cursor`, `consctl`, `kbd`, `label` and `snarf`; DEL in it is an
+  interrupt for the far end, as rio sends one. This machine's fonts are
+  served read-only at `/mnt/term/fonts` for a 9front program to choose
+  (`acme -f /mnt/term/fonts/combined/go.16.font`); 9front's stay the
+  default. See `docs/9FRONT.md`.
+- **The draw device speaks 9front's affine warp** (`w`, which 9front's
+  `page` and image tools send), checked against 37 answers 9front 11952's
+  own libmemdraw gave and ground under ASan and UBSan
+  (`tests/host/drawwarp_fuzz_test.sh`, in CI). The fuzzing found, in the
+  code as 9front has it, a clip that misses its image drawn outside the
+  image's pixels and inverted rectangles reaching `memmove`; fixed before
+  any release.
+- **Draw scopes** (draw(3), `#i<scope>`): a client attached that way
+  reaches its own images and the window it is given, not the screen,
+  other programs' images or names, the colour map or other clients'
+  connections. `rcpu` gives 9front's programs the draw device this way.
+- **`rcpu` and `rimport` ask for a password** when factotum has no dp9ik
+  key for the domain, as 9front's factotum does at the terminal; a
+  password that does not work is not kept.
+- **`docs/REMOTE-SESSIONS-THREAT-MODEL.md`**: what `cpu`, `rcpu` and
+  `rimport` lend another machine, and what each restriction is for. Its
+  tested findings about InferNode's own `cpu` are #1356.
+
+### Fixed
+
+- **Each agent session's todo list, plans and memory are its own.**
+  They were one an activity, and every session of the headless harness
+  (and every `veltro` command and Xenith Agent window on the same tool
+  server) was activity 0: one session's list, plans and notes were
+  another's, read as its own commitments, written over, and never
+  cleared. A session's calls now go through a view of the tool server
+  numbered for it (`/tool/.s/n`), whose `/tool/store` names its state;
+  the `todo`, `plan` and `memory` tools keep theirs under that name, and
+  it goes when the session closes. Lucifer's bridge keeps the
+  activity's (`veltrosrv -A`): a task's go with the task, activity 0's
+  are kept. How each store keeps its state is its own; only the name
+  is fixed (#1403, veltrosrv(4)).
+
+- **A CLI gateway stops a turn its client hangs up on.** claude-gate and
+  codex-gate ran a turn to its end after llmsrv cancelled it or Lucifer's
+  `/stop`, the CLI still working and billing. The turn is now interrupted
+  and its conversation dropped, and the next request replays. Found by a
+  test campaign (`tools/gate-bench/CAMPAIGN.md`: the protocol, the real
+  CLIs, the headless stack, Lucifer and a soak), which also fixed:
+  requests over 1 MB refused (`*_MAX_BODY`), malformed requests failing
+  inside the gate (now a 400 saying why), content given as parts, tool
+  results over 100K characters saved by the Claude CLI to a file the model
+  could not read (`CLAUDE_GATE_MAX_TOOL_CHARS`), codex-gate never reaping
+  a turn held for tool results (`CODEX_GATE_HOLD_TIMEOUT`), and its
+  start-up probes waiting on standard input. `/health` gains `busy`.
+- **A model request retried after a refusal was sent corrupted.**
+  llmclient's "trying again in N ms" note, and other notes of llmsrv,
+  luciuisrv, the agent library and subagents, went to the descriptor
+  number `fildes(2)` had given at start; a later `pctl(NEWFD)` freed it
+  and a dial took it, so the note was written into the next request on the
+  kept connection, which the server refused (400). Each note now goes to
+  standard error as it is when the note is made
+  (`tests/host/llmsrv_retry_fd_test.sh`).
+- **A gateway given some of a response's tool results waited for ever.**
+  A request answering two calls of one response with only one result left
+  the turn waiting for the other. claude-gate and codex-gate now give
+  the missing call an error result ("no result was given for this call")
+  and the turn goes on.
+- **A refused login reached the agent as the model's words.** With its
+  login expired or revoked, claude-gate answered 200 with the CLI's
+  "Authentication error" text, after two minutes of the CLI's retries.
+  codex-gate answered 502. Both now answer 401 `authentication_error`,
+  saying which login to renew; claude-gate does so at the first refusal.
+  The next turn replays. codex-gate also starts its app-server again,
+  where one killed between requests failed the next. claude-gate no
+  longer passes on tool calls the CLI's own model makes to tools other
+  than the caller's.
+- **An error in an OpenAI-style stream was taken for an empty reply.**
+  llmclient left out a stream's `error` event, and the agent was nudged
+  to go on. The error is now the request's error.
+- **The agent asked to confirm an edit the user had asked for.** The
+  read-before-modify rule in `lib/veltro/system.txt` now takes the
+  user's own request as the confirmation.
+- **A persona, role or brief changed mid-session was ignored under a
+  gateway.** veltrosrv gave the change as a note with the next message,
+  which GPT, ranking the system prompt above the conversation, did not
+  follow. Where the session's history holds no thinking, the change now
+  rewrites the system prompt (veltrosrv(4)). The agent campaign
+  (`tools/gate-bench/agentcampaign.py`, CAMPAIGN.md T7) found this
+  finding and the three above, and also: cancel not stopping a running
+  tool, a call's views removed by another emulator, spawn with no tools
+  refused, read and grep on NULs and long lines, and todo losing its
+  list.
+- **codex-gate refused to start on a busy machine.** Its check of the
+  Codex login was given 10 s, which a CLI read cold from disk beside two
+  emulators starting did not meet. It is given 60
+  (`CODEX_GATE_AUTH_TIMEOUT`).
+
+- **`rcpu`'s output could not be read to its end.** The processes serving
+  its files went on after the session, holding its output open, so a
+  pipeline or `` `{} `` reading `rcpu` never finished, and every session
+  left them running. They end with the session, and so do the window and
+  the scratch tree when `rcpu` is killed alone.
+- **memdraw**: filling an image of under 8 bits a pixel, a row ending on a
+  byte rewrote the byte after it, past the image on its last row.
 
 ## [0.12.1] - 2026-11-24
 

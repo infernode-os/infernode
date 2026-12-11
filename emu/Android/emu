@@ -19,7 +19,7 @@ dev
 	snarf
 	wmsz
 
-	ip	ipif6-posix ipaux
+	ip	ipif6-posix ipaux netbridge
 	eia
 	audio	audio-sdl3
 	mem
@@ -27,6 +27,7 @@ dev
 	location	locationbridge
 	sensor	sensorbridge
 	video	videobridge
+	codec	codecbridge-mc
 
 lib
 	interp

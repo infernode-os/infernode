@@ -1,6 +1,7 @@
 package io.infernode
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -109,6 +110,29 @@ class InfernodeSDLActivity : SDLActivity() {
         return args.toTypedArray()
     }
 
+    /**
+     * Brought back with a file (one shared to InferNode, through the
+     * splash): SDL's onCreate hands a launch's file to emu, but this
+     * activity is single-instance, so a running one is given it here.
+     * Its path reaches /dev/hostopen as a dropped file's does.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val path = intent.data?.path ?: return
+        try {
+            SDLActivity.onNativeDropFile(path)
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w("InfernodeSDL", "no emu yet for $path", e)
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing)
+            InfernodeService.stop(this)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The asset tree must exist before SDLActivity.onCreate calls
         // SDL_main (emu's argv references it). InfernodeSplashActivity
@@ -125,10 +149,13 @@ class InfernodeSDLActivity : SDLActivity() {
         android.system.Os.setenv("EMUHOME", home.absolutePath, true)
         InfernodePhoneBridge.attach(this)
         InfernodeLocationBridge.attach(this)
+        InfernodeNetBridge.attach(this)
         InfernodeBiometric.attach(this)
         InfernodeSensorBridge.attach(this)
         InfernodeVideoBridge.attach(this)
         super.onCreate(savedInstanceState)
+        // Serving on while the phone is locked: InfernodeService.
+        InfernodeService.start(this)
 
         // Runtime permissions (mic, call, SMS) must be requested *after*
         // super.onCreate() and in a single batched call. Two faults bit
@@ -243,7 +270,9 @@ class InfernodeSDLActivity : SDLActivity() {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.CAMERA,
-        )
+        ) + (if (Build.VERSION.SDK_INT >= 33)
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS)    // InfernodeService's notice
+            else emptyArray())
         val missing = wanted.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }

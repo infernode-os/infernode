@@ -123,15 +123,17 @@ for every board. A board gives `#H` its radio through
 switch it, or nil where the firmware keeps it on. The `PhysUart` is the
 same driver `#t` would use, and leaves `#t`'s table.
 
-The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`), with no power
-switch yet: cycling its BT_ON (GPIO 29) while the kernel runs leaves a
-controller that answers HCI_Reset and nothing after, so `power` reads
-`fixed` there until that is understood. The Zero 2 W, 3B+ and 4 have
+The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`). It switches
+the radio with BT_ON (GPIO 29), holding the controller's CTS (the host's
+RTS) deasserted across the rising edge: a Broadcom controller that sees
+CTS asserted as it leaves reset comes up in autobaud mode, and this one
+then answered HCI_Reset and nothing after. The Zero 2 W, 3B+ and 4 have
 moved too (`os/bcm/uart.c`): their PL011 is `#H`'s `hci0` and has left
-`#t`, whose `eia0` is now the mini-UART, the console. None of them has
-a power switch in `#H` yet. osinit gives bt9p `/dev/hci0/data` where
-`#H` has it and `/dev/eia0` where it does not. The rest of this
-document describes the `#t` arrangement as it was before.
+`#t`, whose `eia0` is now the mini-UART, the console. They have no
+power switch in `#H` yet: the radio is left on, as the firmware leaves
+it. osinit gives bt9p `/dev/hci0/data` where `#H` has it and
+`/dev/eia0` where it does not. The rest of this document describes the
+`#t` arrangement as it was before.
 
 ## Hardware facts (verified against the Raspberry Pi device tree)
 

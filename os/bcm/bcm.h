@@ -149,6 +149,7 @@ int	mboxfbgetvoff(void);
 /* fb.c */
 int	fbinit(Fbinfo*);
 int	fbinitdisp(u32int, Fbinfo*);
+ulong	fbpixelkhz(int);	/* FWRTC: the clock fb.c set a display to, kHz; 0 if none */
 void	fbfill(Fbinfo*, u32int);
 int	fbdisplay(u32int);		/* fb.c: fbcons's two questions, over the mailbox */
 int	fbvoffset(u32int, u32int);

@@ -78,7 +78,8 @@ implement Bt9p;
 # it wants a transport that has one: /dev/eia0 does.
 #
 # Usage:
-#   bt9p -t /dev/eia0                    the board
+#   bt9p -t /dev/eia0                    the board, its radio as a serial port
+#   bt9p -t /dev/hci0/data               the board, its radio's own device (#1330)
 #   bt9p -t tcp!host!port                a bridge to a real controller, or a mock
 #   bt9p -t /chan/btmock -m /net         btmock(4)'s file
 #   bt9p -D                              trace every command and event to stderr
@@ -511,12 +512,47 @@ opentransport(spec: string): ref Sys->FD
 	fd := sys->open(spec, Sys->ORDWR);
 	if(fd == nil)
 		return nil;
+	#
+	# An HCI device keeps its line's rate across opens: a bt9p before
+	# this one may have left it at 3 Mbaud, and the controller, reset
+	# by "up", answers at the ROM's rate. So the host's side goes back
+	# to that rate before the first command.
+	#
+	if((dir := hcidir(spec)) != nil){
+		ctl := sys->open(dir + "ctl", Sys->OWRITE);
+		if(ctl == nil || sys->fprint(ctl, "baud %d", Rombaud) < 0)
+			sys->fprint(stderr, "bt9p: %sctl: baud %d: %r\n", dir, Rombaud);
+		return fd;
+	}
 	if(iseia(spec)){
 		ctl := sys->open(spec + "ctl", Sys->OWRITE);
 		if(ctl == nil || sys->fprint(ctl, "m1") < 0)
 			sys->fprint(stderr, "bt9p: %sctl: m1: %r\n", spec);
 	}
 	return fd;
+}
+
+#
+# An HCI device (#1330): spec names its data file, one packet per read
+# and write, beside a ctl and a status that begins "transport ". The
+# directory, with its trailing slash, or nil. Its framing is the
+# device's and its flow control the driver's, so opentransport touches
+# nothing; Transport.h4's deframer takes whole packets as they come.
+#
+hcidir(spec: string): string
+{
+	n := len spec;
+	if(n < 5 || spec[n-5:] != "/data")
+		return nil;
+	dir := spec[0:n-4];
+	fd := sys->open(dir + "status", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[32] of byte;
+	m := sys->read(fd, buf, len buf);
+	if(m < 10 || string buf[0:10] != "transport ")
+		return nil;
+	return dir;
 }
 
 iseia(spec: string): int
@@ -1386,6 +1422,8 @@ status(): string
 			s += version.text() + "\n";
 		s += sys->sprint("class 0x%6.6ux\n", class);
 		s += sys->sprint("discoverable %d\nconnectable %d\n", discoverable, connectable);
+		if(pagescan != nil)
+			s += sys->sprint("pagescan %d %d %s\n", (pagescan[0]*5+4)/8, (pagescan[1]*5+4)/8, pagetypes[pagescan[2]]);
 	}
 	s += sys->sprint("transport %s\n", transportname);
 	s += sys->sprint("iocap %s\npairable %d\n", iocapname(iocap), pairable);
@@ -1539,7 +1577,7 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
 		}
 		return;
-	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" =>
+	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" or "pagescan" =>
 		;
 	* =>
 		srv.reply(ref Rmsg.Error(tm.tag, "unknown ctl verb: " + verb));
@@ -1574,6 +1612,11 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: " + verb + " on|off"));
 			return;
 		}
+	"pagescan" =>
+		if(pagescanargs(args) == nil){
+			srv.reply(ref Rmsg.Error(tm.tag, "usage: pagescan interval-ms window-ms [standard|interlaced]: 12 <= window <= interval <= 2560"));
+			return;
+		}
 	"bdaddr" =>
 		if(nf != 2 || bthci->parsebdaddr(hd args) == nil){
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: bdaddr <xx:xx:xx:xx:xx:xx>"));
@@ -1595,7 +1638,8 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: baud <9600..4000000>"));
 			return;
 		}
-		if(sys->open(transportname + "ctl", Sys->OWRITE) == nil){
+		# an HCI device's ctl is beside its data file, not after it (transportbaud)
+		if(hcidir(transportname) == nil && sys->open(transportname + "ctl", Sys->OWRITE) == nil){
 			srv.reply(ref Rmsg.Error(tm.tag, sys->sprint("transport has no ctl file: %sctl: %r", transportname)));
 			return;
 		}
@@ -1644,6 +1688,39 @@ must(what: string, op: int, params: array of byte): (array of byte, string)
 	if(st != Bthci->Sok)
 		return (nil, what + ": " + bthci->statusname(st));
 	return (ret, nil);
+}
+
+# pagescan's interval and window, in the 0.625 ms slots Write_Page_Scan_Activity
+# takes (7.3.20: 0x12 to 0x1000, the window no longer than the interval), and
+# its type (7.3.52: 0 standard, 1 interlaced). 640 ms and 24 ms interlaced
+# unless ctl says otherwise: the Pis' radios share their antenna with
+# Wi-Fi, and in the controller's own (1280 and 11.25, standard) the Zero 2 W
+# answered 5 to 7 of 12 hosts' pages and the Pi 5 5 of 10, against all of
+# them with this (#1361); about 7% of the radio's time, against 1%
+pagescan := array[] of { 640*8/5, 24*8/5, 1 };
+pagetypes := array[] of {"standard", "interlaced"};
+
+pagescanargs(args: list of string): array of int
+{
+	if(len args != 2 && len args != 3)
+		return nil;
+	(iv, ir) := str->toint(hd args, 10);
+	(wv, wr) := str->toint(hd tl args, 10);
+	if(ir != nil || wr != nil)
+		return nil;
+	iv = iv * 8 / 5;
+	wv = wv * 8 / 5;
+	if(iv > 16r1000 || wv < 16r12 || wv > iv)
+		return nil;
+	t := 0;
+	if(len args == 3){
+		case hd tl tl args {
+		"standard" =>	t = 0;
+		"interlaced" =>	t = 1;
+		* =>	return nil;
+		}
+	}
+	return array[] of { iv, wv, t };
 }
 
 scanenable(): array of byte
@@ -1704,6 +1781,16 @@ ctlwork(tm: ref Tmsg.Write, verb: string, args: list of string)
 		(nil, r.err) = must("class", Bthci->WriteClassOfDevice, p);
 		if(r.err == nil)
 			r.class = v;
+	"pagescan" =>
+		a := pagescanargs(args);
+		p := array[4] of byte;
+		bthci->put2(p, 0, a[0]);
+		bthci->put2(p, 2, a[1]);
+		(nil, r.err) = must("page scan activity", Bthci->WritePageScanActivity, p);
+		if(r.err == nil)
+			(nil, r.err) = must("page scan type", Bthci->WritePageScanType, array[] of { byte a[2] });
+		if(r.err == nil)
+			pagescan = a;
 	"discoverable" or "connectable" =>
 		on := hd args == "on";
 		v := 0;
@@ -1826,6 +1913,14 @@ bringup(r: ref Ctlres): string
 	cmd(Bthci->WriteInquiryMode, array[] of { byte 1 });
 	# Secure Simple Pairing, if the controller has it; a 2.0 part refuses and pairs with PINs
 	cmd(Bthci->WriteSimplePairingMode, array[] of { byte 1 });
+	# a page scan set by ctl, which the reset above forgot
+	if(pagescan != nil){
+		p := array[4] of byte;
+		bthci->put2(p, 0, pagescan[0]);
+		bthci->put2(p, 2, pagescan[1]);
+		cmd(Bthci->WritePageScanActivity, p);
+		cmd(Bthci->WritePageScanType, array[] of { byte pagescan[2] });
+	}
 	(nil, err) = must("scan enable", Bthci->WriteScanEnable, scanenable());
 	if(err != nil)
 		return err;
@@ -1901,9 +1996,19 @@ setbaud(r: ref Ctlres, n: int): string
 	return nil;
 }
 
-# the host's side of a rate change: the serial port's own
+# the host's side of a rate change: the serial port's own, or an
+# HCI device's (#1330: /dev/hci0/data beside its ctl, "baud <n>")
 transportbaud(n: int): string
 {
+	dir := hcidir(transportname);
+	if(dir != nil){
+		fd := sys->open(dir + "ctl", Sys->OWRITE);
+		if(fd == nil)
+			return sys->sprint("%sctl: %r", dir);
+		if(sys->fprint(fd, "baud %d", n) < 0)
+			return sys->sprint("%sctl: baud %d: %r", dir, n);
+		return nil;
+	}
 	fd := sys->open(transportname + "ctl", Sys->OWRITE);
 	if(fd == nil)
 		return sys->sprint("%sctl: %r", transportname);

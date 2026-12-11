@@ -52,9 +52,10 @@ PhysUart* physuart[] = {
  * The radio's UART for #H. No power switch yet: the radio is left on,
  * as the firmware leaves it. On the 3B+ its BT_ON is the firmware
  * expander's pin 0 (docs/BLUETOOTH.md), reachable through the mailbox
- * as WL_ON is; but a cycle of BT_ON while the kernel runs left the Pi
- * 5's controller answering only HCI_Reset, so a board gets a power
- * function only once a reset and then "up" have been tested on it.
+ * as WL_ON is. The Pi 5's (os/bcm2712/uartbt.c) holds the controller's
+ * CTS deasserted across BT_ON's rising edge, or it comes up in autobaud
+ * mode and answers only HCI_Reset; a board here gets a power function
+ * once that, a reset and then "up" have been tested on it.
  */
 Hcitransport hcitransports[] = {
 	{ "hci0", &pl011physuart, nil },

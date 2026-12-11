@@ -313,7 +313,7 @@ numtostr(x: real, fmt: string): string
 		return infnan(x);
 	if(x == math->floor(x)) {
 		if(x < 1e18 && x > -1e18)
-			return sys->sprint("%bd", big x);
+			return sys->sprint("%bd", intbig(x));
 		return format("%.30g", Val(NUM, x, nil) :: nil);
 	}
 	return format(fmt, Val(NUM, x, nil) :: nil);
@@ -613,14 +613,25 @@ tobig(x: real): big
 {
 	if(math->isnan(x) || x >= TWO63 || x < -TWO63)
 		return MINBIG;
-	return big trunc(x);
+	return intbig(trunc(x));
+}
+
+# x, a whole number below 2^63, as a big.  The Dis VM's conversion adds
+# .5 in double precision, which from 2^52 to 2^53 rounds an odd x up to
+# the even number past it; in two halves each is exact.
+intbig(x: real): big
+{
+	if(x > -4503599627370496.0 && x < 4503599627370496.0)
+		return big x;
+	hi := math->floor(x / 4294967296.0);
+	return (big hi << 32) + big (x - hi*4294967296.0);
 }
 
 # (uintmax_t) x as the x86-64 compilers make it
 toubig(x: real): big
 {
 	if(x >= TWO63 && x < 2.0*TWO63)
-		return big trunc(x - TWO63) | MINBIG;
+		return intbig(trunc(x - TWO63)) | MINBIG;
 	return tobig(x);
 }
 
@@ -687,7 +698,7 @@ fmtone(flags, width, prec, conv: int, v: Val): string
 		s: string;
 		if(numeric(v)) {
 			s = "";
-			s[0] = int tonum(v);
+			s[0] = int tobig(tonum(v));	# C's conversion truncates
 		} else {
 			s = tostr(v);
 			if(len s > 1)
@@ -767,9 +778,169 @@ str_upper(s: string): string
 	return r;
 }
 
+# Limbo's print gives 17 significant digits and zeros after; C's gives
+# the exact value.  Past 17, take them from the exact decimal expansion.
+EXACT: con 17;
+
+# x (finite, > 0) exactly as 0.D * 10^E: (D, E), D with no leading zero
+exactdec(x: real): (array of byte, int)
+{
+	b := math->realbits64(x);
+	e2 := int ((b >> 52) & big 16r7FF);
+	m := b & big 16rFFFFFFFFFFFFF;
+	if(e2 == 0)
+		e2 = 1;
+	else
+		m |= big 1 << 52;
+	e2 -= 1075;			# x = m * 2^e2
+	# little-endian decimal digits of m
+	d := array[800] of {* => byte 0};
+	n := 0;
+	for(; m != big 0; m /= big 10)
+		d[n++] = byte int (m % big 10);
+	scale := 0;			# x = d * 10^scale
+	if(e2 > 0) {
+		for(i := 0; i < e2; i++) {
+			c := 0;
+			for(j := 0; j < n; j++) {
+				v := 2*int d[j] + c;
+				d[j] = byte (v % 10);
+				c = v / 10;
+			}
+			if(c)
+				d[n++] = byte c;
+		}
+	} else if(e2 < 0) {
+		# m / 2^k = m * 5^k / 10^k
+		for(i := 0; i < -e2; i++) {
+			c := 0;
+			for(j := 0; j < n; j++) {
+				v := 5*int d[j] + c;
+				d[j] = byte (v % 10);
+				c = v / 10;
+			}
+			while(c) {
+				d[n++] = byte (c % 10);
+				c /= 10;
+			}
+		}
+		scale = e2;
+	}
+	while(n > 0 && d[n-1] == byte 0)
+		n--;
+	r := array[n] of byte;
+	for(i := 0; i < n; i++)
+		r[i] = byte '0' + d[n-1-i];
+	return (r, n + scale);
+}
+
+# D rounded to n digits, half to even on the exact value: (digits, carried)
+rounddec(d: array of byte, n: int): (string, int)
+{
+	s := "";
+	for(i := 0; i < n; i++) {
+		if(i < len d)
+			s[i] = int d[i];
+		else
+			s[i] = '0';
+	}
+	up := 0;
+	if(n < len d) {
+		c := int d[n];
+		if(c > '5')
+			up = 1;
+		else if(c == '5') {
+			for(j := n+1; j < len d; j++)
+				if(d[j] != byte '0')
+					break;
+			if(j < len d)
+				up = 1;
+			else if(n > 0 && (s[n-1] - '0') & 1)
+				up = 1;
+			else if(n == 0)
+				up = 0;
+		}
+	}
+	if(!up)
+		return (s, 0);
+	for(i = n-1; i >= 0; i--) {
+		if(s[i] != '9') {
+			s[i]++;
+			return (s, 0);
+		}
+		s[i] = '0';
+	}
+	return ("1" + s, 1);
+}
+
+# %.*e of x >= 0 exactly: (mantissa, exponent)
+exacte(x: real, p: int): (string, int)
+{
+	if(x == 0.0) {
+		s := "0";
+		if(p > 0) {
+			s += ".";
+			for(i := 0; i < p; i++)
+				s += "0";
+		}
+		return (s, 0);
+	}
+	(d, e) := exactdec(x);
+	(r, carry) := rounddec(d, p+1);
+	if(carry) {
+		e++;
+		r = r[0:p+1];
+	}
+	s := r[0:1];
+	if(p > 0)
+		s += "." + r[1:];
+	return (s, e-1);
+}
+
+# %.*f of x >= 0 exactly
+exactf(x: real, p: int): string
+{
+	frac := "";
+	for(i := 0; i < p; i++)
+		frac += "0";
+	if(x == 0.0) {
+		if(p > 0)
+			return "0." + frac;
+		return "0";
+	}
+	(d, e) := exactdec(x);
+	keep := e + p;
+	if(keep < 0)
+		return exactf(0.0, p);
+	r: string;
+	carry: int;
+	if(keep == 0) {
+		# below the last place kept: 1 there or nothing
+		pre := array[len d + 1] of byte;
+		pre[0] = byte '0';
+		pre[1:] = d;
+		(r, carry) = rounddec(pre, 1);
+		e++;
+	} else
+		(r, carry) = rounddec(d, keep);
+	if(carry)
+		e++;
+	ip := "0";
+	if(e > 0)
+		ip = r[0:e];
+	else
+		r = frac[0:-e] + r;
+	f := r[len r - p:];
+	if(p > 0)
+		return ip + "." + f;
+	return ip;
+}
+
 # x's digits as %e with p places: (mantissa, exponent)
 edigits(x: real, p: int): (string, int)
 {
+	if(p + 1 > EXACT)
+		return exacte(x, p);
 	s := sys->sprint("%.*e", p, x);
 	for(k := len s - 1; k >= 0; k--)
 		if(s[k] == 'e' || s[k] == 'E')
@@ -806,6 +977,17 @@ stripzeros(s: string): string
 	return s[0:j];
 }
 
+# %.*f of x >= 0
+fdigits(x: real, p: int): string
+{
+	n := 0;
+	if(x >= 1.0)
+		n = int (real math->ilogb(x) * 0.30103) + 2;
+	if(n + p > EXACT)
+		return exactf(x, p);
+	return sys->sprint("%.*f", p, x);
+}
+
 fmtreal(flags, width, prec, conv: int, x: real): string
 {
 	neg := 0;
@@ -837,7 +1019,7 @@ fmtreal(flags, width, prec, conv: int, x: real): string
 	digits: string;
 	case conv {
 	'f' or 'F' =>
-		digits = sys->sprint("%.*f", prec, x);
+		digits = fdigits(x, prec);
 		if(prec == 0 && (flags & FHASH))
 			digits += ".";
 	'e' or 'E' or 'a' or 'A' =>
@@ -853,13 +1035,17 @@ fmtreal(flags, width, prec, conv: int, x: real): string
 			p = 1;
 		(nil, ex) := edigits(x, p-1);
 		if(ex < p && ex >= -4) {
-			digits = sys->sprint("%.*f", p-1-ex, x);
+			digits = fdigits(x, p-1-ex);
 			if(!(flags & FHASH))
 				digits = stripzeros(digits);
+			else if(p-1-ex == 0)
+				digits += ".";
 		} else {
 			(m, nil) := edigits(x, p-1);
 			if(!(flags & FHASH))
 				m = stripzeros(m);
+			else if(p == 1)
+				m += ".";
 			digits = m;
 			if(upper)
 				digits[len digits] = 'E';
@@ -2927,9 +3113,16 @@ splitrecord()
 	nf = 0;
 	s := record;
 	if(rs == "" ) {
-		# paragraph mode: newline separates fields too
+		# paragraph mode: newline separates fields too, when FS is
+		# a blank or one character; FS="" makes it a field of its
+		# own, and a regular expression leaves it be (onetrue-awk's
+		# and Plan 9's fldbld and refldbld)
 		if(recfs == " ") {
 			splitspace(s);
+			return;
+		}
+		if(len recfs != 1) {
+			splitfs(s);
 			return;
 		}
 		start := 0;
@@ -3861,10 +4054,12 @@ split(s: string, a: ref Arr, sep: string, re: ref Rex): int
 			return n;
 		}
 		if(len sep == 1) {
+			# newline separates too, as in onetrue-awk's and
+			# Plan 9's split
 			c := sep[0];
 			start := 0;
 			for(i := 0; i < len s; i++)
-				if(s[i] == c) {
+				if(s[i] == c || s[i] == '\n') {
 					a.get(string ++n).v = mkinput(s[start:i]);
 					start = i + 1;
 				}

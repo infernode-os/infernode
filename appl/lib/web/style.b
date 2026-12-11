@@ -2012,7 +2012,7 @@ elang(m: ref M, n: int): string
 		l = d.attr(n, "xml:lang");	# XHTML
 	if(l != nil)
 		l = lower(l);
-	else if((p := parentel(d, n)) != 0)
+	else if((p := langparent(m, n)) != 0)
 		l = elang(m, p);
 	else if(d.lang != nil)
 		l = lower(d.lang);	# the document's, from <meta http-equiv> (lang-selector-006)
@@ -2020,6 +2020,21 @@ elang(m: ref M, n: int): string
 		l = Nolang;
 	m.langs[n] = l;
 	return l;
+}
+
+# the element n takes its language from: its parent element, or at the
+# top of a shadow tree its host (Selectors 4 §7.2: the language is
+# inherited through the flat tree's hosts)
+langparent(m: ref M, n: int): int
+{
+	d := m.d;
+	if((p := parentel(d, n)) != 0 || m.flat == nil)
+		return p;
+	r := d.nodes[n].parent;
+	for(rl := m.flat.roots; rl != nil; rl = tl rl)
+		if(r != 0 && (hd rl).t1 == r)
+			return (hd rl).t0;
+	return 0;
 }
 
 # n's parent element for a selector of a shadow tree: past the tree's
@@ -2041,25 +2056,63 @@ parentelm(m: ref M, n: int): int
 # :host(<compound>) can match it (CSS Scoping §3.1.1)
 hostcompound(m: ref M, c: array of ref Simple, n: int): int
 {
+	return hostcomp3(m, c, n) == 1;
+}
+
+# 1 the compound matches the featureless host, 0 it does not, -1 it
+# cannot (it asks what a featureless element has none of): :host, and
+# :is, :where and :not of compounds that can, alone (Selectors 4 §4,
+# featureless-004: :not(:not(:host)) matches, :not(aside) does not)
+hostcomp3(m: ref M, c: array of ref Simple, n: int): int
+{
 	if(len c == 0)
-		return 0;
+		return -1;
+	res := 1;
 	for(i := 0; i < len c; i++) {
 		x := c[i];
-		if(x.kind != Css->Spseudo || x.name != "host")
-			return 0;
-		if(x.sub != nil) {
-			# matched in the host's own tree
-			(h, r) := (m.host, m.sroot);
-			(m.host, m.sroot) = (0, 0);
-			ok := 0;
-			for(k := 0; k < len x.sub && !ok; k++)
-				ok = matchsel(m, x.sub[k], n);
-			(m.host, m.sroot) = (h, r);
-			if(!ok)
-				return 0;
+		r := -1;
+		if(x.kind == Css->Spseudo)
+		case x.name {
+		"host" =>
+			r = 1;
+			if(x.sub != nil) {
+				# matched in the host's own tree
+				(h, sr) := (m.host, m.sroot);
+				(m.host, m.sroot) = (0, 0);
+				ok := 0;
+				for(k := 0; k < len x.sub && !ok; k++)
+					ok = matchsel(m, x.sub[k], n);
+				(m.host, m.sroot) = (h, sr);
+				r = ok;
+			}
+		"is" or "where" or "not" or "matches" or "any" =>
+			r = -1;
+			for(k := 0; k < len x.sub; k++) {
+				q := x.sub[k];
+				if(len q.parts != 1 || q.pseudo != nil)
+					continue;
+				v := hostcomp3(m, q.parts[0], n);
+				if(v > r)
+					r = v;
+			}
+			if(x.name == "not" && r >= 0)
+				r = !r;
+		"has" =>
+			# beside :host, of the shadow tree's elements (featureless-005)
+			for(j := 0; j < len c; j++)
+				if(c[j].kind == Css->Spseudo && c[j].name == "host")
+					r = 0;
+			if(r == 0 && m.sroot != 0)
+				for(k := 0; k < len x.sub && !r; k++)
+					if(x.sub[k].combs[0] != '+' && x.sub[k].combs[0] != '~')
+						r = hassub(m, x.sub[k], m.sroot, 0, n);
 		}
+		if(r < 0)
+			return -1;
+		if(r == 0)
+			res = 0;
 	}
-	return 1;
+	return res;
 }
 
 # n's position among its element siblings, from the previous sibling's
@@ -2368,11 +2421,12 @@ matchfrom(m: ref M, s: ref Sel, k, n, anchor: int): int
 		# relative selector: relate n to the anchor
 		case c {
 		' ' =>
-			for(p := parentel(d, n); p != 0; p = parentel(d, p))
+			# (to the host from its shadow tree, featureless-005)
+			for(p := parentelm(m, n); p != 0; p = parentelm(m, p))
 				if(p == anchor)
 					return 1;
 		'>' =>
-			return parentel(d, n) == anchor;
+			return parentelm(m, n) == anchor;
 		'+' =>
 			return prevel(d, n) == anchor;
 		'~' =>
@@ -9432,6 +9486,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(!ok || l.kind != Lpx || l.pct != 0.0 || l.px < 0.0)
 				return 0;
 			w = int l.px;
+			if(real w > l.px + 0.001)
+				w--;	# whole pixels, down, as Chromium snaps a border (subpixel-collapsed-borders-001; int rounds; 25.4mm is 96, border-bottom-width-050)
 			if(l.px > 0.0 && w == 0)
 				w = 1;	# hairlines are at least a pixel
 		}

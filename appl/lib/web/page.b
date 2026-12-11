@@ -1491,7 +1491,8 @@ sheetsof(p: ref Pg): array of (string, string, string)
 			continue;
 		case nd.tag {
 		Dom->Tstyle =>
-			if(!indoc(d, n) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
+			# (disabled as its script sets it, the attribute dom.js keeps: table-anonymous-objects-015)
+			if(d.hasattr(n, "disabled") || !indoc(d, n) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
 				continue;
 			sheets = (d.textof(n), nil, nil) :: sheets;
 		Dom->Tlink =>
@@ -2557,8 +2558,10 @@ inlinesvg(p: ref Pg, b: ref Box)
 		if(nd.ns == Dom->SVG && nd.name == "svg") {
 			w := b.w - b.bl - b.br - b.pl - b.pr;
 			h := b.h - b.bt - b.bb - b.pt - b.pb;
-			if(w > 0 && h > 0 && (b.img == nil || b.img.r.dx() != w || b.img.r.dy() != h))
-				b.img = svgdrawn(svgmarkup(p.doc, p.computed, b.node, w, h, b.st));
+			# (drawn past its box where what overflows it shows)
+			(ex, ey) := layout->svgext(b);
+			if(w > 0 && h > 0 && (b.img == nil || b.img.r.dx() != w + 2*ex || b.img.r.dy() != h + 2*ey))
+				b.img = svgdrawn(svgmarkup(p.doc, p.computed, b.node, w, h, ex, ey, b.st));
 		}
 	} else if(b.kind == Layout->Kreplaced && b.url != nil && b.img != nil) {
 		# an SVG image: drawn at the size it is shown (by object-fit), not scaled
@@ -2658,10 +2661,12 @@ carrysvgs(p: ref Pg, imgs: array of ref Image, b: ref Box)
 	}
 }
 
-svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h: int, st: ref Style->St): string
+svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Style->St): string
 {
 	s := "<svg xmlns=\"http://www.w3.org/2000/svg\"";
-	s += sys->sprint(" width=\"%d\" height=\"%d\"", w, h);
+	s += sys->sprint(" width=\"%d\" height=\"%d\"", w + 2*ex, h + 2*ey);
+	if(ex != 0 || ey != 0)
+		s += sys->sprint(" viewBox=\"%d %d %d %d\"", -ex, -ey, w + 2*ex, h + 2*ey);	# its edges moved out, in pixels (svgext)
 	# what CSS gives the svg element: its color (currentColor) and a
 	# fill or stroke a stylesheet set, which wins over its attributes
 	# and passes down to what it holds (an icon's svg { fill:
@@ -2857,11 +2862,29 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			return "";
 		}
 		s := "<" + nd.name;
+		# width and height a stylesheet gives a rect, image or
+		# foreignObject (SVG 2's geometry properties) over its
+		# attributes (rounded-overflow-clip-visible)
+		(gw, gh) := ("", "");
+		if(st != nil && pst != nil)
+		case nd.name {
+		"rect" or "image" or "foreignObject" =>
+			if(st.width.kind == Style->Lpx && st.width.pct == 0.0 && st.width.px >= 0.0)
+				gw = sys->sprint("%g", st.width.px);
+			if(st.height.kind == Style->Lpx && st.height.pct == 0.0 && st.height.px >= 0.0)
+				gh = sys->sprint("%g", st.height.px);
+		}
+		if(gw != nil)
+			s += " width=\"" + gw + "\"";
+		if(gh != nil)
+			s += " height=\"" + gh + "\"";
 		for(a := nd.attrs; a != nil; a = tl a) {
 			if((hd a).t0 == "style" && css != nil) {
 				css += ";" + (hd a).t1;
 				continue;
 			}
+			if((hd a).t0 == "width" && gw != nil || (hd a).t0 == "height" && gh != nil)
+				continue;
 			s += " " + (hd a).t0 + "=\"" + xmlesc(attrvars((hd a).t1, st)) + "\"";
 		}
 		if(css != nil)

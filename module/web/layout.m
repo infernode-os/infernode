@@ -43,6 +43,8 @@ Layout: module
 	svgintrinsic:	fn(data: array of byte): (int, int, real, real, real);	# width, height, ratio, percentage width, percentage height
 	# a replaced box's image's size in its content box, by object-fit
 	objectbox:	fn(b: ref Box): (int, int);
+	# how far past its content box, each side, an inline svg is drawn
+	svgext:	fn(b: ref Box): (int, int);
 	# src drawn at w by h, as a replaced element's image is (nearest
 	# neighbour); not kept
 	scaleimage:	fn(src: ref Draw->Image, w, h: int): ref Draw->Image;

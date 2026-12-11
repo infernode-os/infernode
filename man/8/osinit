@@ -82,7 +82,10 @@ exists, joins that network; if
 .B /n/dos/bt
 exists, starts
 .IR bt9p (4)
-and writes it that file's lines.
+and writes it that file's lines, and sets the Wi-Fi radio's power save and
+Bluetooth coexistence mode for the antenna they share, at a cost in Wi-Fi
+speed while a Bluetooth device is connected (see
+.IR ether (3)).
 .IP 9.
 Starts
 .B touch.dis

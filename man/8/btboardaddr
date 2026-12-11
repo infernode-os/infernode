@@ -1,6 +1,6 @@
 .TH BTBOARDADDR 8
 .SH NAME
-btboardaddr \- give a Raspberry Pi 3's Bluetooth controller an address of its own, made from the board's serial number
+btboardaddr \- give a Raspberry Pi's Bluetooth controller an address of its own, made from the board's serial number or MAC
 .SH SYNOPSIS
 .B btboardaddr
 [
@@ -9,6 +9,9 @@ btboardaddr \- give a Raspberry Pi 3's Bluetooth controller an address of its ow
 ] [
 .B -b
 .I bootargs
+] [
+.B -e
+.I macfile
 ]
 .SH DESCRIPTION
 The Bluetooth controller of a Raspberry Pi 3B+ (a CYW43455) has no
@@ -36,7 +39,14 @@ in the kernel's command line
 .RI ( bootargs ,
 by default
 .BR /dev/bootargs ),
-writes
+or, when it has none (a Pi 5's firmware puts no serial there, and its
+controller too reports the patch's default), takes the board's own MAC
+from
+.I macfile
+(by default
+.BR /env/ethermac ,
+which the native kernel sets on every Pi from the firmware's mailbox)
+as the address; then it writes
 .BI bdaddr " address"
 to
 .IB mnt /ctl\fR,

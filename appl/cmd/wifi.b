@@ -44,16 +44,15 @@ Wifi: module
 
 ifc := "/net/ether1";
 Wpalog: con "/tmp/wpa.log";
+Dhcplog: con "/tmp/wifidhcp.log";
 Wififile: con "/n/dos/wifi";
 Factotum: con "/mnt/factotum/ctl";
 Joinsecs: con 90;	# init's: one in-loop recovery by the supplicant, with margin
 
-stderr: ref Sys->FD;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 	str = load String String->PATH;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
@@ -71,6 +70,14 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(argv == nil)
 		arg->usage();
 	err: string;
+	case hd argv {
+	"join" or "known" or "forget" =>
+		err = havefactotum();
+	}
+	if(err != nil){
+		sys->fprint(sys->fildes(2), "wifi: %s\n", err);
+		raise "fail:" + err;
+	}
 	case hd argv {
 	"status" =>
 		err = status();
@@ -107,9 +114,35 @@ init(nil: ref Draw->Context, argv: list of string)
 		arg->usage();
 	}
 	if(err != nil){
-		sys->fprint(stderr, "wifi: %s\n", err);
+		sys->fprint(sys->fildes(2), "wifi: %s\n", err);
 		raise "fail:" + err;
 	}
+}
+
+#
+# A factotum at /mnt/factotum, where ip/wpa looks for the key. A desktop
+# session has its own there; one that skipped the login, and a board's
+# console, have none, though init posted the one Bluetooth and the boot
+# join use as #sfactotum: that one, bound here in a namespace of our own
+# (the supplicant started below keeps it), or failing that one started
+# here. Settings' Join said "/mnt/factotum/ctl does not exist" and did
+# nothing.
+#
+havefactotum(): string
+{
+	if(sys->stat(Factotum).t0 >= 0)
+		return nil;
+	sys->pctl(Sys->FORKNS, nil);
+	if(sys->stat("#sfactotum/ctl").t0 >= 0 && sys->bind("#sfactotum", "/mnt/factotum", Sys->MREPL) >= 0 &&
+	   sys->stat(Factotum).t0 >= 0)
+		return nil;
+	fact := load Command "/dis/auth/factotum.dis";
+	if(fact == nil)
+		return sys->sprint("no factotum, and cannot load one: %r");
+	fact->init(nil, "factotum" :: nil);
+	if(sys->stat(Factotum).t0 < 0)
+		return sys->sprint("no factotum at %s, and none would start: %r", Factotum);
+	return nil;
 }
 
 #
@@ -356,11 +389,19 @@ join(essid: string, remember: int): string
 	if(remember){
 		err := keep(essid, pass);
 		if(err != nil)
-			sys->fprint(stderr, "wifi: not remembered: %s\n", err);
+			sys->fprint(sys->fildes(2), "wifi: not remembered: %s\n", err);
 	}
 	pass = nil;
 
+	# from nothing: the supplicant stopped AND the radio off the
+	# network. Stopping the supplicant alone (boot's, joined) left
+	# the radio associated, and the new one's join over that live
+	# association was refused for its group cipher and then failed
+	# "join error". After a leave, joins went through every time.
 	stopwpa();
+	if((lfd := sys->open(ifc + "/clone", Sys->OWRITE)) != nil)
+		sys->fprint(lfd, "leave");
+	lfd = nil;
 	wpa := load Command "/dis/ip/wpa.dis";
 	if(wpa == nil)
 		return sys->sprint("cannot load ip/wpa: %r");
@@ -439,10 +480,34 @@ wparun(wpa: Command, essid: string, pidc: chan of int)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
 	pidc <-= sys->pctl(0, nil);
-	fd := sys->create(Wpalog, Sys->OWRITE, 8r600);
+	detach(Wpalog, nil);
+	wpa->init(nil, "wpa" :: "-s" :: essid :: ifc :: nil);
+}
+
+#
+# What outlives this command -- the supplicant, the DHCP client -- gets
+# descriptors of its own: /dev/null in and out, its errors to a log. It
+# had copies of this command's, so a caller reading this command's
+# output to its end (Settings' Join) never saw the end, said "no answer
+# from wifi" and left the panel waiting, though the join had worked.
+# Nor does this module keep an FD of its own (it had stderr): an FD holds
+# the descriptor group it came from, and the supplicant runs on in this
+# module, so a global FD kept this command's group, and the pipe in it,
+# alive as long as the supplicant ran.
+#
+detach(log: string, keep: list of int)
+{
+	null := sys->open("/dev/null", Sys->ORDWR);
+	if(null != nil){
+		sys->dup(null.fd, 0);
+		sys->dup(null.fd, 1);
+		sys->dup(null.fd, 2);
+	}
+	fd := sys->create(log, Sys->OWRITE, 8r600);
 	if(fd != nil)
 		sys->dup(fd.fd, 2);
-	wpa->init(nil, "wpa" :: "-s" :: essid :: ifc :: nil);
+	null = fd = nil;
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: keep);
 }
 
 keyed(): int
@@ -500,15 +565,31 @@ dhcp(): string
 	return nil;
 }
 
-dhcprun(d: Command, ifcdir: string, nil: ref Sys->FD)
+# The IP interface's ctl stays open while the lease is kept: closing it
+# takes the interface away. It is held here by its number in this
+# process's own group, not as the caller's FD, which would keep the
+# caller's whole group -- its output among it -- for as long as this runs.
+dhcprun(d: Command, ifcdir: string, c: ref Sys->FD)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	n := c.fd;
+	c = nil;
+	detach(Dhcplog, n :: nil);
+	ctl := sys->fildes(n);
 	d->init(nil, "dhcp" :: "-m" :: ifcdir :: nil);
+	ctl = nil;	# held until the client ends
 }
 
 leave(): string
 {
 	stopwpa();
+	# and off the network: the supplicant gone, the radio stayed
+	# associated and holding the name, and the next join failed
+	fd := sys->open(ifc + "/clone", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/clone: %r", ifc);
+	if(sys->fprint(fd, "leave") < 0)
+		return sys->sprint("leave: %r");
 	sys->print("left\n");
 	return nil;
 }

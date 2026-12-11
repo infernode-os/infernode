@@ -82,3 +82,5 @@ css/CSS2/tables/table-anonymous-objects-104.xht
 # (failed once under the full run's load, 13535 pixels; passes alone, three times, on the same build)
 css/CSS2/tables/table-anonymous-objects-105.xht
 # (failed once under the full run's load, 14360 pixels; passes alone, three times, on the same build)
+css/CSS2/normal-flow/block-in-inline-remove-004.xht
+# (failed once under the full run's load, 1457 pixels; passes alone, three times, on the same build: its script removes a block after load)

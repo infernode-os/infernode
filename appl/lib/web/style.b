@@ -2531,7 +2531,11 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 				return 0;
 		return 1;
 	"has" =>
-		return has(m, x.sub, n);
+		vm := visitmode;
+		visitmode = 0;	# :has() does not see which links are visited (has-visited)
+		r := has(m, x.sub, n);
+		visitmode = vm;
+		return r;
 	"empty" =>
 		for(c := nd.first; c != 0; c = d.nodes[c].next) {
 			k := d.nodes[c].kind;
@@ -2592,10 +2596,12 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 				p = prevel(d, p);
 		}
 		return nth(x.a, x.b, idx);
-	"link" or "any-link" =>
+	"link" =>
+		return islink(nd) && !(visitmode && selflink(d, n));
+	"any-link" =>
 		return islink(nd);
 	"visited" =>
-		return 0;
+		return visitmode && islink(nd) && selflink(d, n);
 	"hover" =>
 		return contains(d, n, m.env.hover);
 	"active" =>
@@ -2901,6 +2907,25 @@ composedcontains(d: ref Doc, n, t: int): int
 		t = p;
 	}
 	return 0;
+}
+
+# matching the visited state's rules: :visited matches a visited link
+# and :link does not.  The only link known to be visited is one to the
+# page itself (href="", as the web-platform-tests have theirs): a page
+# learns nothing from it of where its reader has been
+visitmode := 0;
+
+selflink(d: ref Doc, n: int): int
+{
+	h := d.attr(n, "href");	# (nil is "": its callers know it has one)
+	i := 0;
+	while(i < len h && (h[i] == ' ' || h[i] == '\t' || h[i] == '\n' || h[i] == '\r' || h[i] == 16r0C))
+		i++;
+	j := len h;
+	while(j > i && (h[j-1] == ' ' || h[j-1] == '\t' || h[j-1] == '\n' || h[j-1] == '\r' || h[j-1] == 16r0C))
+		j--;
+	h = h[i:j];
+	return h == "" || h == d.url;
 }
 
 islink(nd: ref Node): int
@@ -3834,7 +3859,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4932,9 +4957,13 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	nmd := 0;
 	unlayered := Tauthor + idxlayers(idx);
 	matched := matchedof(m, idx, n, filter);
+	xtra := extra;
 	for(; extra != nil; extra = tl extra)
 		matched = hd extra :: matched;
-	key := sharekey(d, n, parent, matched);
+	vislink := islink(d.nodes[n]) && selflink(d, n);
+	key: string;
+	if(!vislink)
+		key = sharekey(d, n, parent, matched);
 	slot := 0;
 	if(key != nil) {
 		slot = strhash(key, Nshare);
@@ -5008,6 +5037,38 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			bp = c.st[p];
 	}
 	fixup(st, parent, bp, d, n);
+	if(vislink || parent != nil && parent.vis != nil) {
+		# its visited state: its rules matched again with the link
+		# visited, cascaded from the parent's visited state; it has
+		# that state's colours, and nothing else of it
+		visitmode = 1;
+		vm := matchedof(m, idx, n, filter);
+		visitmode = 0;
+		for(; xtra != nil; xtra = tl xtra)
+			vm = hd xtra :: vm;
+		vpar := parent;
+		if(parent != nil && parent.vis != nil)
+			vpar = parent.vis;
+		vmds: list of ref Md;
+		nv := 0;
+		for(vl := vm; vl != nil; vl = tl vl) {
+			e := hd vl;
+			if(e.sel.pseudo == nil)
+				for(k := 0; k < len e.decls; k++) {
+					vmds = ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k]) :: vmds;
+					nv++;
+				}
+		}
+		for(ml := mds; ml != nil; ml = tl ml)
+			if((hd ml).tier == Thints || (hd ml).spec == Tstyleattr) {
+				vmds = hd ml :: vmds;
+				nv++;
+			}
+		vst := cascade(sortmd(vmds, nv), vpar, ctx);
+		fixup(vst, vpar, bp, d, n);
+		st.vis = vst;
+		viscolours(st, vst);
+	}
 	if(d.quirks == 1 && d.nodes[n].tag == Dom->Ttable && d.nodes[n].ns == Dom->HTML && !setscolor(mds) &&
 	   (b := bodyel(d)) != 0 && c.st[b] != nil)
 		st.color = c.st[b].color;	# quirks mode: a table's colour is the body's, not its parent's (Quirks §3.10)
@@ -8966,6 +9027,33 @@ colxget(l: list of (string, array of ref Tok), nm: string): array of ref Tok
 		if((hd l).t0 == nm)
 			return (hd l).t1;
 	return nil;
+}
+
+# st takes v's colours, the visited state's, each with its own alpha
+# (Chromium's: a visited link's colours can show nothing an unvisited
+# one's do not)
+viscolours(st, v: ref St)
+{
+	st.color = visalpha(v.color, st.color);
+	st.bgcolor = visalpha(v.bgcolor, st.bgcolor);
+	st.bct = visalpha(v.bct, st.bct);
+	st.bcr = visalpha(v.bcr, st.bcr);
+	st.bcb = visalpha(v.bcb, st.bcb);
+	st.bcl = visalpha(v.bcl, st.bcl);
+	st.outlinec = visalpha(v.outlinec, st.outlinec);
+	st.decorationcolor = visalpha(v.decorationcolor, st.decorationcolor);
+	st.colrulec = visalpha(v.colrulec, st.colrulec);
+	st.caret = visalpha(v.caret, st.caret);
+	st.textfill = visalpha(v.textfill, st.textfill);
+	st.svgfill = v.svgfill;
+	st.svgstroke = v.svgstroke;
+}
+
+visalpha(vc, uc: int): int
+{
+	if(vc == Ccurrent || uc == Ccurrent)
+		return vc;
+	return vc & ~16rFF | uc & 16rFF;
 }
 
 # ---- applying a longhand ----

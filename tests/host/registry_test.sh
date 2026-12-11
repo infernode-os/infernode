@@ -30,7 +30,7 @@ done
 
 P="$ROOT/.registry_test"
 trap 'rm -f "$P".sh "$P".out; rm -rf "$ROOT/tmp/regh"' EXIT
-PORT=$((20000 + $$ % 10000))
+PORT=$(freeport 2)
 
 cat > "$P.sh" <<ISH
 load std expr

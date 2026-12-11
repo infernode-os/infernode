@@ -60,7 +60,7 @@ printf 'Docs\n====\n\nthe docs\n' > "$S/docs/index.md"
 printf 'Set up with `wercfs`.\n' > "$S/docs/setup-guide.md"
 cp -r "$ROOT/services/wiki" "$W/store"
 
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 U="http://127.0.0.1:$PORT"
 cat > "$W/cmds" <<EOF
 go open $U/

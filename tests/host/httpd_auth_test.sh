@@ -203,7 +203,7 @@ refuse() {
 		echo "FAIL: started, or not saying why: $why (want '$want')"; tail -3 refuse.log; fails=$((fails+1))
 	fi
 }
-P0=$((21000 + $$ % 15000))
+P0=$(freeport 6)
 refuse "-P without TLS" "need TLS" -P $T/pw -a tcp!127.0.0.1!$P0
 refuse "-A without TLS" "need TLS" -A $T/trust.pem -a tcp!127.0.0.1!$P0
 refuse "a rule taking a certificate with no -A" "there is no -A" -c $T/server.pem -k $T/server.key -x $T/certrules -a tcp!127.0.0.1!$P0

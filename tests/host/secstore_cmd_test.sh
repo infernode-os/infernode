@@ -38,10 +38,7 @@ trap '[ -n "${KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT INT TERM
 cd "$ROOT"
 
 # a port nothing is using, as far as can be told
-PORT=$((20000 + $$ % 20000))
-if command -v python3 >/dev/null 2>&1; then
-	PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-fi
+PORT=$(freeport)
 A="tcp!127.0.0.1!$PORT"
 
 # A file in the oldest format (Plan 9's aescbc under a SHA-1 of the

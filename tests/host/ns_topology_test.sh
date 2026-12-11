@@ -28,7 +28,7 @@ done
 
 P="$ROOT/.ns_topology_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport 2)
 FF=$(printf '\f')
 
 cat > "$P.sh" <<ISH

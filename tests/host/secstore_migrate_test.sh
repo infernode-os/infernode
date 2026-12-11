@@ -24,7 +24,7 @@ G="/tmp/secstore_migrate.$$"
 rm -rf "$D"
 mkdir -p "$D"
 trap 'rm -rf "$D"' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 rc=0
 ok() { echo "PASS: $1"; }
 bad() { echo "FAIL: $1"; rc=1; }

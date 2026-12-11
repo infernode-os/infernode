@@ -72,14 +72,13 @@ for f in rsa wrongname untrusted ec256 ec384 forged; do
 	[ -s "$f.pem" ] || { echo "FAIL: could not make $f.pem"; exit 1; }
 done
 
-PORT=$((20000 + $$ % 20000))
 fails=0
 
 # run NAME CERT KEY WANT(OK|FAIL) HRR(group length expected after an HRR, or -) s_server args...
 run() {
 	local name=$1 cert=$2 key=$3 want=$4 hrr=$5
 	shift 5
-	PORT=$((PORT+1))
+	PORT=$(freeport)
 	openssl s_server -accept "$PORT" -cert "$cert.pem" -key "$key.key" -www -trace "$@" >ss.log 2>&1 &
 	sp=$!
 	for _ in $(seq 1 50); do

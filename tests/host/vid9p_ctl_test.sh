@@ -46,7 +46,7 @@ mkdir -p "$W"
 EMUPID=
 trap '[ -n "$EMUPID" ] && kill $EMUPID 2>/dev/null; [ -n "${KEEP:-}" ] || rm -rf "$W"' EXIT
 E=/tmp/$N
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport 2)
 PORT2=$((PORT + 1))
 
 # a clip of 8 grey frames, 64x48, and two files whose headers lie

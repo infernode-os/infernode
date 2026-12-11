@@ -64,7 +64,7 @@ outs=""
 if [ $# = 0 ]; then
 	mkdir -p "$BENCH_ROOT/tmp/ninep_bench_src"
 	head -c 16777216 /dev/urandom > "$BENCH_ROOT/tmp/ninep_bench_src/f"
-	PORT=$((20000 + $$ % 20000))
+	PORT=$(freeport)
 	cat > "$script" <<ISH
 load std
 ndb/cs

@@ -35,7 +35,8 @@ EMU=${EMU:-$ROOT/emu/$H/o.emu}
 D=$ROOT/tmp/boundary-bench
 rm -rf "$D"; mkdir -p "$D"
 head -c $((MB * 1048576)) /dev/urandom > "$D/f"
-P=$((21000 + $$ % 20000))
+. "$ROOT/tests/host/freeport.sh"
+P=$(freeport 2)
 I=/tmp/boundary-bench
 
 cat > "$D/run.sh" <<ISH

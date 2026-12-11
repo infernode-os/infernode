@@ -126,7 +126,7 @@ ln -s "$W/outside.md" "$S/_werc/lib/headers.inc"
 mkdir "$S/_WERC"
 : > "$S/ABOUT.md"
 
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 T=/tmp/$NAME
 cat > "$W/run.sh" <<INFERNO
 mkdir -p $T/www

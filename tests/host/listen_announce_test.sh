@@ -21,7 +21,7 @@ done
 
 P="$ROOT/.listen_announce_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 ADDR="tcp!127.0.0.1!$PORT"
 
 cat > "$P.sh" <<ISH

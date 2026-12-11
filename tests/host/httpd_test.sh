@@ -89,7 +89,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$W
 	-days 2 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" 2>/dev/null ||
 	{ echo "FAIL: could not make a certificate"; exit 1; }
 
-BASE=$((20000 + $$ % 20000))
+BASE=$(freeport 4)
 P1=$BASE; P2=$((BASE+1)); P3=$((BASE+2)); P4=$((BASE+3))
 T=/tmp/$NAME
 cat > "$W/run.sh" <<INFERNO

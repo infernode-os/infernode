@@ -56,7 +56,8 @@ for m in -c1 -c0; do
 	fi
 done
 
-BASE=$((20000 + $$ % 20000))
+. "$ROOT/tests/host/freeport.sh"
+BASE=$(freeport 10)
 # serve <port> <env...>: an httpd on 127.0.0.1!port, with these host variables
 serve(){
 	local port=$1 cert=$2 key=$3; shift 3

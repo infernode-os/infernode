@@ -22,7 +22,7 @@ W="$ROOT/tmp/devip_net1_test.$$"
 rm -rf "$W"
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 
 fail=0
 pass() { echo "PASS: $*"; }

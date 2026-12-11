@@ -36,7 +36,7 @@ rm -rf "$W"
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 E=/tmp/remote_window_test.$$
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 
 cat > "$W/run.sh" <<RUN
 load std

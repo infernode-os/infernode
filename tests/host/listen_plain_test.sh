@@ -22,7 +22,7 @@ done
 
 P="$ROOT/.listen_plain_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport 2)
 ADDR="tcp!127.0.0.1!$PORT"
 ADDR2="tcp!127.0.0.1!$((PORT + 1))"
 

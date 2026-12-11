@@ -21,7 +21,7 @@ command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 77; }
 
 P="$ROOT/.vid9p_hangup_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 mkdir -p "$P.d"
 # a clip of 8 grey frames, 64x48
 python3 - "$P.d/c.y4m" <<'PY'

@@ -112,7 +112,8 @@ QEMU="$(command -v qemu-system-aarch64 2>/dev/null)"
 # port from a per-run base, so two harness runs on one host (a verifier
 # beside a build, say) cannot bind the same socket -- or worse, connect
 # to each other's QEMU and take the other kernel's answer for their own.
-export QMPBASE=$((10000 + $$ % 40000))
+. "$ROOT/tests/host/freeport.sh"
+export QMPBASE=$(freeport 17)
 
 CC="$(command -v clang 2>/dev/null)"
 LLD="$(find_lld)"

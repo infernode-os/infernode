@@ -15,7 +15,6 @@ command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 77; }
 
 REL=tmp/tls-clientauth.$$
 STATE="$ROOT/$REL"
-PORT=$((20000 + $$ % 20000))
 fails=0
 sp=
 
@@ -148,7 +147,7 @@ case_run() {
     cert=$4
     pin=$5
     shift 5
-    PORT=$((PORT + 1))
+    PORT=$(freeport)
     openssl s_server -accept "$PORT" -naccept 1 -cert "$STATE/sc.pem" \
         -key "$STATE/sk.pem" -tls1_3 -www -quiet "$@" \
         >"$STATE/server.out" 2>&1 &

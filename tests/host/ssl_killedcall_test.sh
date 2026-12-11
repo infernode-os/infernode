@@ -32,7 +32,7 @@ done
 
 P="$ROOT/.ssl_killedcall_test"
 trap 'rm -f "$P".sh "$P".out' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 
 cat > "$P.sh" <<ISH
 load std

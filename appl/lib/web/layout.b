@@ -11652,6 +11652,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				continue;
 			k := g.box;
 			mn, mx: int;
+			mcd := 0;	# a spanning item's min-content contribution over its minimum one, for the growth limits
 			mnf := 0.0;	# rows: the fraction the contribution was rounded by
 			if(g.empty)
 				mn = mx = 0;
@@ -11681,7 +11682,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 					mn = mgs(k) + hextra(k);	# auto minimums: a scroll container's is zero, whatever else it spans (§6.6; MDN's homepage mandala held the hero's column to its 560px; JSTOR's hero, spanning its margins, its 35000px slides)
 				else if((k.st.minwidth.kind == Style->Lpx || k.st.minwidth.kind == Style->Lcalc) &&
 				   (k.st.width.kind == Style->Lauto || k.st.width.kind == Style->Lpx && k.st.width.pct != 0.0) &&
-				   (a1 - a0 == 1 && autolo(t, a0, a1) || autofixed(t, a0, a1) || k.st.minwidth.pct != 0.0 && !contentlo(t, a0, a1)) && !issubgrid(k, cols)) {
+				   (a1 - a0 == 1 && autolo(t, a0, a1) || autofixed(t, a0, a1) || a1 - a0 > 1 && anyautolo(t, a0, a1) && !contentlo(t, a0, a1) || k.st.minwidth.pct != 0.0 && !contentlo(t, a0, a1)) && !issubgrid(k, cols)) {
 					# (a width that is a percentage of the area depends
 					# on it: the minimum is the item's min-width there
 					# too, a percentage of it zero; grid-item-percentage-sizes-001)
@@ -11696,8 +11697,11 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 					m := specw(k, k.st.minwidth, -1);
 					if(m < hextra(k))
 						m = hextra(k);
-					if(m + mgs(k) < mn)
+					if(m + mgs(k) < mn) {
+						if(a1 - a0 > 1)
+							mcd = mn - (m + mgs(k));	# (spanning: its min-content still raises the growth limits, grid-intrinsic-maximums)
 						mn = m + mgs(k);
+					}
 				}
 			} else {
 				# its margins' fractions kept: an 18.72px h1 margin
@@ -11830,7 +11834,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				# contribution all of them, by its max-content the
 				# auto and max-content ones (§12.5.1 steps 3.3, 3.5;
 				# grid-intrinsic-maximums)
-				spans = (a0, a1, mn, mx) :: spans;
+				spans = (a0, a1, mn + mcd, mx) :: spans;
 			}
 		}
 		for(q = 0; q < n; q++)

@@ -123,3 +123,7 @@ css/css-position/sticky/position-sticky-top-and-bottom-003.html
 css/CSS2/tables/table-anonymous-objects-102.xht
 css/css-overflow/scroll-markers/scroll-target-group-002.html
 css/css-position/position-absolute-dynamic-static-position-margin-002.html
+# (as table-anonymous-objects-102: failed in one whole run on
+# 2026-12-11, passes alone three times in three on that gated build;
+# its onload removes a part of the table)
+css/CSS2/tables/table-anonymous-objects-145.xht

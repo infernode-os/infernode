@@ -103,6 +103,13 @@ for mode in c1 c0; do
 		echo "FAIL: -$mode: zoomed after its realm was ended, memory refused to more than the page"
 		grep 'cannot allocate' "$W/spin.$mode" | grep -v 'restricted Prog' | head -2; f=1
 	fi
+	# a refused layout leaves the page as it was, and nothing after it
+	# trips over that (Pg.wanted read the styles a zoom had dropped)
+	for l in "$W/stop.$mode" "$W/spin.$mode"; do
+		if grep -E '^charon: .*(dereference of nil|array bounds)' "$l"; then
+			echo "FAIL: -$mode: $(basename "$l"): an exception after the refusal"; f=1
+		fi
+	done
 	[ $f = 0 ] && echo "PASS: -$mode: each script stopped, nothing but it refused memory, its page laid out within its share"
 	[ $f = 0 ] || fail=1
 done

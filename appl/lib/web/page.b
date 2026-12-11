@@ -589,8 +589,10 @@ Pg.wanted(p: self ref Pg): list of string
 				continue;	# later, should the view come near it
 			urls = (b.url, y) :: urls;
 		}
+		# none if styling was refused (a zoom drops what it had, and the
+		# realm's share was spent): the images of the boxes there are
 		c := p.computed;
-		for(i := 0; i < len c.st; i++) {
+		for(i := 0; c != nil && i < len c.st; i++) {
 			y := Unplaced;
 			if(i < len ny && ny[i] >= 0)
 				y = ny[i];

@@ -1452,17 +1452,21 @@ movmem(Inst *i)
 }
 
 /*
- * double 0.5, for the rounding conversions
+ * The double just below .5 (0.49999999999999994, 0x3FDFFFFFFFFFFFFF), for
+ * the rounding conversions: f + it truncated rounds half away from zero
+ * exactly, as xec.c's cvtfw and cvtfl do; with .5 an odd integer from
+ * 2^52 to 2^53 came out one too high
  */
 static void
 fhalf(int fr)
 {
 	LUI(RCON, 0x3FE00);
 	SLLI(RCON, RCON, 32);
+	ADDI(RCON, RCON, -1);		/* 0x3FE0000000000000 - 1 */
 	FMVDX(fr, RCON);
 }
 
-/* FA0 = FA0 < 0 ? FA0 - 0.5 : FA0 + 0.5, as OP(cvtfw) and OP(cvtfl) round */
+/* FA0 = FA0 < 0 ? FA0 - RHALF : FA0 + RHALF, as OP(cvtfw) and OP(cvtfl) round */
 static void
 fround(void)
 {

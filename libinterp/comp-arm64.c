@@ -255,7 +255,7 @@ enum
 /* FP <-> Int Conversion */
 #define SCVTF_DX(Fd, Rn)	*code++ = (0x9E620000 | ((Rn)<<5) | (Fd))  /* int64->double */
 #define FCVTZS_XD(Rd, Fn)	*code++ = (0x9E780000 | ((Fn)<<5) | (Rd))  /* double->int64 */
-#define FMOV_D_HALF(Fd)	*code++ = (0x1E6C1000 | (Fd))              /* FMOV Dd, #0.5 */
+#define FMOV_D_X(Fd, Rn)	*code++ = (0x9E670000 | ((Rn)<<5) | (Fd)) /* FMOV Dd, Xn */
 #define FCMP_D_ZERO(Fn)	*code++ = (0x1E602008 | ((Fn)<<5))          /* FCMP Dn, #0.0 */
 
 /* Branch */
@@ -638,6 +638,14 @@ nilref(void)
  * con — load a 64-bit constant into register rd.
  * Always emits exactly 4 instructions for phase consistency.
  */
+/*
+ * The double just below .5 (0.49999999999999994): f + RHALF truncated
+ * rounds half away from zero exactly, as xec.c's cvtfw and cvtfl do; with
+ * .5 an odd integer from 2^52 to 2^53 came out one too high. Not an FMOV
+ * immediate, so it goes through a general register.
+ */
+#define RHALFBITS	0x3FDFFFFFFFFFFFFFULL
+
 static void
 con(uvlong val, int rd)
 {
@@ -2086,19 +2094,20 @@ comp(Inst *i)
 		opflst(i, Stw, FA0);
 		break;
 	case ICVTFW: {
-		/* Match interpreter: W(d) = f < 0 ? f - 0.5 : f + 0.5 */
+		/* Match interpreter: W(d) = f < 0 ? f - RHALF : f + RHALF */
 		u32int *brpatch;
 		opflld(i, Ldw, FA0);
-		FMOV_D_HALF(FA1);           /* FA1 = 0.5 */
+		con(RHALFBITS, RA0);
+		FMOV_D_X(FA1, RA0);         /* FA1 = RHALF */
 		FCMP_D_ZERO(FA0);           /* compare FA0 with 0.0 */
 		brpatch = code;
 		BCOND(GE, 0);               /* if FA0 >= 0.0, skip to add */
-		FSUB_D(FA0, FA0, FA1);      /* FA0 = FA0 - 0.5 (negative) */
+		FSUB_D(FA0, FA0, FA1);      /* FA0 = FA0 - RHALF (negative) */
 		{
 			u32int *brskip = code;
 			B_IMM(0);
 			PATCH_BCOND(brpatch);   /* patch: GE lands here */
-			FADD_D(FA0, FA0, FA1);  /* FA0 = FA0 + 0.5 (positive) */
+			FADD_D(FA0, FA0, FA1);  /* FA0 = FA0 + RHALF (positive) */
 			PATCH_B(brskip);
 		}
 		FCVTZS_XD(RA0, FA0);
@@ -2112,19 +2121,20 @@ comp(Inst *i)
 		opflst(i, Stw, FA0);
 		break;
 	case ICVTFL: {
-		/* Match interpreter: V(d) = f < 0 ? f - 0.5 : f + 0.5 */
+		/* Match interpreter: V(d) = f < 0 ? f - RHALF : f + RHALF */
 		u32int *brpatch;
 		opflld(i, Ldw, FA0);
-		FMOV_D_HALF(FA1);           /* FA1 = 0.5 */
+		con(RHALFBITS, RA0);
+		FMOV_D_X(FA1, RA0);         /* FA1 = RHALF */
 		FCMP_D_ZERO(FA0);           /* compare FA0 with 0.0 */
 		brpatch = code;
 		BCOND(GE, 0);               /* if FA0 >= 0.0, skip to add */
-		FSUB_D(FA0, FA0, FA1);      /* FA0 = FA0 - 0.5 (negative) */
+		FSUB_D(FA0, FA0, FA1);      /* FA0 = FA0 - RHALF (negative) */
 		{
 			u32int *brskip = code;
 			B_IMM(0);
 			PATCH_BCOND(brpatch);   /* patch: GE lands here */
-			FADD_D(FA0, FA0, FA1);  /* FA0 = FA0 + 0.5 (positive) */
+			FADD_D(FA0, FA0, FA1);  /* FA0 = FA0 + RHALF (positive) */
 			PATCH_B(brskip);
 		}
 		FCVTZS_XD(RA0, FA0);

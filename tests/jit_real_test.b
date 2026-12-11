@@ -9,8 +9,10 @@ implement JitRealTest;
 # they are compiled to SSE2 now.  These are the cases that differ if a
 # JIT gets them wrong: the operand order of - and / (F(d) = F(m) op
 # F(s)); a NaN, which no comparison but != is true of; the signed zeros;
-# the conversions' rounding (half away from zero, f < 0 ? f - .5 : f +
-# .5, then truncated, and an int's low 32 bits); the sign negation flips
+# the conversions' rounding (half away from zero, exactly, and an int's
+# low 32 bits: f + .5 truncated gave an odd integer from 2^52 to 2^53
+# one too high and 0.49999999999999994 1, so the VM adds the double
+# just below .5); the sign negation flips
 # on a NaN and a zero; and a signalling NaN's payload, which a move
 # through the x87 quietened.
 #
@@ -144,8 +146,8 @@ testCompare(t: ref T)
 testConvert(t: ref T)
 {
 	h := array[] of {0.5, -0.5, 1.5, 2.5, -2.5, 0.49999999999999994, -0.25, 2147483647.6, -7.75, 1e10};
-	wi := array[] of {1, -1, 2, 3, -3, 1, 0, -2147483647-1, -8, 1410065408};
-	wb := array[] of {big 1, big -1, big 2, big 3, big -3, big 1, big 0, big 2147483648, big -8, big 10000000000};
+	wi := array[] of {1, -1, 2, 3, -3, 0, 0, -2147483647-1, -8, 1410065408};
+	wb := array[] of {big 1, big -1, big 2, big 3, big -3, big 0, big 0, big 2147483648, big -8, big 10000000000};
 	for(i := 0; i < len h; i++) {
 		t.asserteq(int h[i], wi[i], sys->sprint("int %g", h[i]));
 		if(big h[i] != wb[i])
@@ -160,6 +162,62 @@ testConvert(t: ref T)
 	b := (big 1 << 53) + big 1;
 	sameb(t, real b, big 16r4340000000000000, "real 2^53+1 (rounded to even)");
 	t.assert(real (big -3) == -3.0, "real big -3");
+}
+
+# Rounding is exact: integers from 2^52 to 2^53 (every real there is one)
+# convert to themselves, a half rounds away from zero, and the real just
+# below a half toward it; random cases against what the bits say, and the
+# forms the compiler folds against the same at run time.
+testRoundExact(t: ref T)
+{
+	p52 := big 1 << 52;
+	k := array[] of {p52+big 1, p52+big 3, -(p52+big 1), (big 1<<53)-big 1, -((big 1<<53)-big 1), p52-big 1};
+	for(i := 0; i < len k; i++) {
+		r := real k[i];
+		if(big r != k[i])
+			t.error(sys->sprint("big %bd.0: %bd", k[i], big r));
+	}
+	# 2^52-0.5 is a half: away from zero
+	h := real (p52-big 1) + 0.5;
+	if(big h != p52)
+		t.error(sys->sprint("big 2^52-0.5: %bd, want %bd", big h, p52));
+	if(big -h != -p52)
+		t.error(sys->sprint("big -(2^52-0.5): %bd, want %bd", big -h, -p52));
+	x := array[] of {3.4999999999999996, -3.4999999999999996, 0.49999999999999994, -0.49999999999999994};
+	w := array[] of {3, -3, 0, 0};
+	for(i = 0; i < len x; i++) {
+		t.asserteq(int x[i], w[i], sys->sprint("int %.17g", x[i]));
+		if(big x[i] != big w[i])
+			t.error(sys->sprint("big %.17g: %bd", x[i], big x[i]));
+	}
+
+	# folded by the compiler: the same answers
+	if(big 4503599627370497.0 != p52+big 1)
+		t.error("folded big 2^52+1: " + string big 4503599627370497.0);
+	t.asserteq(int 0.49999999999999994, 0, "folded int 0.49999999999999994");
+	t.asserteq(int -2.5, -3, "folded int -2.5");
+
+	# random: n + .5 rounds to n+1 (away), the real below it to n
+	seed := big 16r9E3779B97F4A7C15;
+	bad := 0;
+	for(i = 0; i < 20000 && bad < 5; i++) {
+		seed = seed * big 6364136223846793005 + big 1442695040888963407;
+		n := (seed >> 12) & ((big 1 << 51) - big 1);	# |n| < 2^51: n + .5 exact
+		if(i & 1)
+			n = -n;
+		f := real n + 0.5;
+		away := n + big 1;
+		if(i & 1) {
+			f = real n - 0.5;
+			away = n - big 1;
+		}
+		below := math->bits64real(math->realbits64(f) - big 1);	# toward zero
+		if(big f != away || big below != n) {
+			t.error(sys->sprint("%.17g: %bd (want %bd); %.17g: %bd (want %bd)",
+				f, big f, away, below, big below, n));
+			bad++;
+		}
+	}
 }
 
 testNegate(t: ref T)
@@ -203,6 +261,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Arith", testArith);
 	run("Compare", testCompare);
 	run("Convert", testConvert);
+	run("RoundExact", testRoundExact);
 	run("Negate", testNegate);
 	run("Move", testMove);
 

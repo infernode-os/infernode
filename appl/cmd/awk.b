@@ -313,7 +313,7 @@ numtostr(x: real, fmt: string): string
 		return infnan(x);
 	if(x == math->floor(x)) {
 		if(x < 1e18 && x > -1e18)
-			return sys->sprint("%bd", intbig(x));
+			return sys->sprint("%bd", big x);
 		return format("%.30g", Val(NUM, x, nil) :: nil);
 	}
 	return format(fmt, Val(NUM, x, nil) :: nil);
@@ -613,25 +613,14 @@ tobig(x: real): big
 {
 	if(math->isnan(x) || x >= TWO63 || x < -TWO63)
 		return MINBIG;
-	return intbig(trunc(x));
-}
-
-# x, a whole number below 2^63, as a big.  The Dis VM's conversion adds
-# .5 in double precision, which from 2^52 to 2^53 rounds an odd x up to
-# the even number past it; in two halves each is exact.
-intbig(x: real): big
-{
-	if(x > -4503599627370496.0 && x < 4503599627370496.0)
-		return big x;
-	hi := math->floor(x / 4294967296.0);
-	return (big hi << 32) + big (x - hi*4294967296.0);
+	return big trunc(x);
 }
 
 # (uintmax_t) x as the x86-64 compilers make it
 toubig(x: real): big
 {
 	if(x >= TWO63 && x < 2.0*TWO63)
-		return intbig(trunc(x - TWO63)) | MINBIG;
+		return big trunc(x - TWO63) | MINBIG;
 	return tobig(x);
 }
 

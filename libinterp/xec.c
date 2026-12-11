@@ -159,19 +159,28 @@ OP(iexit){ error(""); }
 OP(cvtwl){ V(d) = W(s); }
 OP(cvtlw){ W(d) = CW(V(s)); }
 OP(cvtlf){ F(d) = V(s); }
+/*
+ * A real to an integer rounds half away from zero. Adding .5 and
+ * truncating is not that: f + .5 is rounded to a double first, so an odd
+ * integer from 2^52 to 2^53 came out one too high, and
+ * 0.49999999999999994 came out 1. Adding the double just below .5 and
+ * truncating is exact for every f (the JITs use the same constant).
+ */
+#define RHALF	0.49999999999999994	/* 0x3FDFFFFFFFFFFFFF */
+
 OP(cvtfl)
 {
 	REAL f;
 
 	f = F(s);
-	V(d) = f < 0 ? f - .5 : f + .5;
+	V(d) = f < 0 ? f - RHALF : f + RHALF;
 }
 OP(cvtfw)
 {
 	REAL f;
 
 	f = F(s);
-	W(d) = CW((vlong)(f < 0 ? f - .5 : f + .5));
+	W(d) = CW((vlong)(f < 0 ? f - RHALF : f + RHALF));
 }
 OP(cvtcl)
 {
@@ -1959,7 +1968,7 @@ OP(cvtfx)
 	REAL v;
 
 	v = F(s)*F(m);
-	v = v < 0 ? v-0.5: v+0.5;
+	v = v < 0 ? v-RHALF: v+RHALF;
 	W(d) = CW((vlong)v);
 }
 OP(cvtxf)

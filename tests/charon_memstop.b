@@ -27,6 +27,10 @@ implement CharonMemstop;
 # the realm had left, and the reader broke (a page's forms, 16MB of the
 # flat tree for its buttons' labels: charon-fuzz 880985).
 #
+# With -c it then clicks a node and reads a node's text with the heap
+# all but full: a click walked up from its node through the flat tree
+# made for every node, in the clicker's process (charon-fuzz 880985).
+#
 # prints "ok", or "fail: why", then "end", and halts emu
 #
 
@@ -61,6 +65,8 @@ init(nil: ref Draw->Context, args: list of string)
 		case hd args {
 		"-v" =>
 			verbose = 1;
+		"-c" =>
+			clickfull = 1;
 		"-w" =>
 			if(tl args == nil)
 				args = nil;
@@ -72,7 +78,7 @@ init(nil: ref Draw->Context, args: list of string)
 			args = nil;
 		}
 	if(len args != 1) {
-		sys->fprint(stderr, "usage: charon_memstop [-v] [-w secs] url\n");
+		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-w secs] url\n");
 		raise "fail:usage";
 	}
 	args = "x" :: args;
@@ -127,6 +133,25 @@ init(nil: ref Draw->Context, args: list of string)
 		s.text();
 		s.links();
 		s.fields();
+		# a click on a node, which walks up from it as shown, and a
+		# node's text (the root's: all of it), with the heap all but
+		# full if -c, as other processes leave it
+		held: list of array of byte;
+		if(clickfull) {
+			(c, x) := heap();
+			for(k := 0; c < x - big (512<<10) && k < 65536; k++) {
+				a := grab(256<<10);
+				if(a == nil)
+					break;
+				held = a :: held;
+				(c, x) = heap();
+			}
+		}
+		if(verbose)
+			sys->print("held %dKB, %s", 256*len held, heapline());
+		s.click(2 + (len held % 5));
+		s.dom(1, "text");
+		held = nil;
 		sys->print("ok %d ms, the heap at %bd of %bd\n", sys->millisec() - t0, cur, max);
 	} exception e {
 	"*" =>
@@ -147,6 +172,20 @@ halt()
 }
 
 verbose := 0;
+clickfull := 0;
+
+# n bytes, or nil when the heap refuses them
+grab(n: int): array of byte
+{
+	{
+		a := array[n] of byte;
+		a[n-1] = byte 1;
+		return a;
+	} exception {
+	"out of memory*" =>
+		return nil;
+	}
+}
 
 # the heap pool's line of /dev/memory
 heapline(): string

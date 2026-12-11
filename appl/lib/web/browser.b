@@ -933,7 +933,7 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
-	rd := ref Rd(Rtext, pg, nil, nil, nil);
+	rd := ref Rd(Rtext, pg, nil, nil, nil, 0);
 	readerr(s, pg, "the text of", readmarked(rd));
 	return rd.text;
 }
@@ -960,9 +960,10 @@ Rd: adt {
 	text:	string;
 	links:	list of ref Link;
 	fields:	array of ref Field;
+	n:	int;	# Rshown's node
 };
 
-Rtext, Rlinks, Rfields: con iota;
+Rtext, Rlinks, Rfields, Rshown: con iota;
 
 readmarked(rd: ref Rd): string
 {
@@ -991,6 +992,8 @@ readone(rd: ref Rd, reply: chan of string)
 			rd.links = linksof(rd.pg.doc);
 		Rfields =>
 			rd.fields = fieldsof(rd.pg.doc);
+		Rshown =>
+			rd.text = shown(rd.pg.doc, dom->flat(rd.pg.doc), rd.n, 0);
 		}
 	} exception e {
 	"*" =>
@@ -1117,7 +1120,7 @@ Session.links(s: self ref Session): array of ref Link
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rlinks, pg, nil, nil, nil);
+	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -1456,7 +1459,7 @@ Session.fields(s: self ref Session): array of ref Field
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rfields, pg, nil, nil, nil);
+	rd := ref Rd(Rfields, pg, nil, nil, nil, 0);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -2316,8 +2319,7 @@ Session.click(s: self ref Session, n: int): string
 	}
 	# up the tree as shown: a component's text given to a slot in its
 	# shadow tree is in what holds the slot (a label, a link)
-	f := dom->flat(d);
-	for(m := n; m > 1; m = shownparent(d, f, m)) {
+	for(m := n; m > 1; m = flatparent(d, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
@@ -2335,7 +2337,7 @@ Session.click(s: self ref Session, n: int): string
 			# checkboxes each hold a "checkbox-element")
 			if((id := d.attr(m, "for")) != nil) {
 				for(c := 1; c < d.n; c++)
-					if(iscontrol(d, c) && d.attr(c, "id") == id && samescope(f, c, m))
+					if(iscontrol(d, c) && d.attr(c, "id") == id && scopeof(d, c) == scopeof(d, m))
 						return s.click(c);
 			}
 			for(c := nextin(d, m, m); c != 0; c = nextin(d, c, m))
@@ -2434,21 +2436,51 @@ popovers(s: ref Session, pg: ref Pg, n: int): int
 	return invoked != 0;
 }
 
-# n's parent in the flat tree, or in the document's if n is not in it
-shownparent(d: ref Doc, f: ref Dom->Flat, n: int): int
+# n's parent as shown, worked out for n alone: what Dom->flat gives,
+# without its arrays of every node (a click made them for the one node
+# it walks up from, in the clicker's process: 16MB of a page a script
+# had cloned into itself, refused, and the clicker broke, charon-fuzz
+# 880985).  A light child of a shadow host is in the first slot of the
+# host's tree with the name it asks for, a shadow root's child is in its
+# host, and anything else in its parent.
+flatparent(d: ref Doc, n: int): int
 {
-	if(f != nil && n < len f.parent && f.parent[n] != 0)
-		return f.parent[n];
-	return d.nodes[n].parent;
+	p := d.nodes[n].parent;
+	if(d.shadows == nil || p <= 0 || p >= d.n)
+		return p;
+	root := 0;
+	for(l := d.shadows; l != nil; l = tl l) {
+		(h, r) := hd l;
+		if(r == p)
+			return h;
+		if(h == p)
+			root = r;
+	}
+	if(root <= 0 || root >= d.n)
+		return p;
+	k := d.nodes[n].kind;
+	want := "";
+	if(k == Dom->Element)
+		want = d.attr(n, "slot");
+	else if(k != Dom->Text)
+		return p;
+	j := 0;	# (bounded: a tree a script is changing)
+	for(c := d.nodes[root].first; c > 0 && c < d.n && j++ < d.n; c = dom->within(d, c, root))
+		if(d.nodes[c].kind == Dom->Element && d.nodes[c].name == "slot" && d.attr(c, "name") == want)
+			return c;
+	return p;	# assigned to no slot: not shown
 }
 
-# whether nodes a and b are in the same tree (the document's, or one
-# shadow root's)
-samescope(f: ref Dom->Flat, a, b: int): int
+# the tree n is in: the document's (1), or a shadow root's
+scopeof(d: ref Doc, n: int): int
 {
-	if(f == nil)
-		return 1;
-	return a < len f.scope && b < len f.scope && f.scope[a] == f.scope[b];
+	j := 0;
+	while(n > 0 && n < d.n && d.nodes[n].parent > 0 && j++ < d.n)
+		n = d.nodes[n].parent;
+	for(l := d.shadows; l != nil; l = tl l)
+		if((hd l).t1 == n)
+			return n;
+	return 1;
 }
 
 byid(d: ref Doc, id: string): int
@@ -2508,7 +2540,9 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 	"text" =>
 		if(nd.kind == Dom->Text || nd.kind == Dom->Comment)
 			return (nd.text, nil);
-		return (shown(d, dom->flat(d), n, 0), nil);
+		rd := ref Rd(Rshown, pg, nil, nil, nil, n);
+		readerr(s, pg, "the text of a node of", readmarked(rd));
+		return (rd.text, nil);
 	"style" =>
 		if(pg.computed == nil || n >= len pg.computed.st || pg.computed.st[n] == nil)
 			return ("", nil);

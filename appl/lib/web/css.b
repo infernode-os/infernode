@@ -523,7 +523,9 @@ parse(s: string): ref Sheet
 	t := ref Shared(array[Nshared] of list of (string, ref Tok), array[Nshared] of list of (string, ref Decl),
 		array[Nshared] of list of (string, ref Simple));
 	shared = t;
+	(defns, nsprefixes) = (NSany, nil);
 	sh := ref Sheet(rules(tokenize(s), 1));
+	(defns, nsprefixes) = (NSany, nil);
 	if(shared == t)
 		shared = nil;
 	return sh;
@@ -669,6 +671,9 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 				# is no rule at all here
 				case a.name {
 				"namespace" =>
+					# only before every rule but @charset and @import
+					if(top && onlyimports(r))
+						atnamespace(a.prelude);
 					late = 1;
 				"keyframes" or "-webkit-keyframes" or "page" or "counter-style" or
 				"property" or "font-feature-values" or "font-palette-values" or
@@ -961,10 +966,10 @@ declaration(v: array of ref Tok): ref Decl
 	if(!custom) {
 		nm = lower(nm);
 		for(k := 0; k < len val; k++)
-			if(isblock(val[k], "{"))
-				return nil;	# a nested rule, as in a:hover {...}
+			if(isblock(val[k], "{") && !(len val == 1 && hasvarfn(val)))
+				return nil;	# a nested rule, as in a:hover {...}; a {} block that is the whole value is one, and with var() in it is invalid only at computed-value time (Syntax 3 §5.4.6; variable-reference-18)
 	}
-	if(!validvars(val))
+	if(!validvars(val) || !declvalue(val, 1))
 		return nil;
 	imp := 0;
 	n := len val;
@@ -1034,6 +1039,25 @@ anbspaced(v: array of ref Tok): int
 	while(j < len t && t[j] >= '0' && t[j] <= '9')
 		j++;
 	return j == len t && j > d;
+}
+
+# Syntax 3's <declaration-value>: no bad string or bad url anywhere, no
+# ')', ']' or '}' left unmatched at the top (variable-declaration-59,
+# variable-reference-32)
+declvalue(v: array of ref Tok, top: int): int
+{
+	for(i := 0; i < len v; i++) {
+		case v[i].kind {
+		Kbadstring or Kbadurl =>
+			return 0;
+		Krparen or Krbracket or Krbrace =>
+			if(top)
+				return 0;
+		}
+		if(v[i].kids != nil && !declvalue(v[i].kids, 0))
+			return 0;
+	}
+	return 1;
 }
 
 hasvarfn(v: array of ref Tok): int
@@ -1164,6 +1188,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	comb := lead;
 	pseudo: string;
 	hasnest := 0;
+	untyped: list of int;
 	for(;;) {
 		while(i < len v && v[i].kind == Kws)
 			i++;
@@ -1174,7 +1199,9 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		cp: array of ref Simple;
 		pseudoargs = nil;
 		pestates = nil;
+		cptyped = 0;
 		(cp, i, pseudo) = compound(v, i, parent);
+		typed := cptyped;
 		if(cp == nil && pseudo == nil)
 			return nil;
 		for(k := 0; k < len cp; k++)
@@ -1215,6 +1242,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
 			cps = b :: cp :: cps;
 			cbs = 'S' :: comb :: cbs;
+			untyped = 0 :: 0 :: untyped;
 			pseudo = nil;
 			while(i < len v && v[i].kind == Kws)
 				i++;
@@ -1224,6 +1252,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		}
 		cps = cp :: cps;
 		cbs = comb :: cbs;
+		untyped = !typed :: untyped;
 		# combinator
 		sawws := 0;
 		while(i < len v && v[i].kind == Kws) {
@@ -1251,13 +1280,23 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	for(k := n-1; k >= 0; k--) {
 		s.parts[k] = hd cps;
 		s.combs[k] = hd cbs;
+		# the default namespace, for a compound with no type selector,
+		# but not for the subject of a selector in :is(), :where() or
+		# :not() (Selectors 4 §4.2, §4.4; is-default-ns-003)
+		if(hd untyped && defns != NSany && (nsdepth == 0 || k != n-1)) {
+			a := array[len s.parts[k] + 1] of ref Simple;
+			a[0:] = s.parts[k];
+			a[len a - 1] = ref Simple(Spseudo, "-ns", 0, nil, 0, defns, 0, nil);
+			s.parts[k] = a;
+		}
 		cps = tl cps;
 		cbs = tl cbs;
+		untyped = tl untyped;
 	}
 	if(parent != nil) {
 		# resolve '&'
 		isp := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, parent);
-		if(hasnest) {
+		if(hasnest || deepamp(v)) {	# one in :is(&) is one too (implicit-nesting)
 			s.combs[0] = 0;	# '&' says where the parent goes; no implied descendant
 			for(k = 0; k < n; k++)
 				for(j := 0; j < len s.parts[k]; j++)
@@ -1305,11 +1344,25 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 		Kident =>
 			if(!first)
 				return (nil, i, nil);
-			# a namespace prefix ("ns|tag") is accepted and ignored
+			# a namespace prefix ("ns|tag", "ns|*")
+			nsv := defns;
 			if(i+2 < len v && v[i+1].kind == Kdelim && v[i+1].s == "|") {
+				nsv = nsprefix(t.s);
+				if(nsv == NSbad)
+					return (nil, i, nil);
 				i += 2;
 				t = v[i];
+				if(t.kind == Kdelim && t.s == "*") {
+					r = nssimple(nsv, ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil) :: r);
+					cptyped = 1;
+					i++;
+					continue;
+				}
+				if(t.kind != Kident)
+					return (nil, i, nil);
 			}
+			r = nssimple(nsv, r);
+			cptyped = 1;
 			# val: the name as written, where it is not all lower
 			# case, for XML documents, whose names match by case
 			tv: string;
@@ -1390,9 +1443,20 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 			"*" =>
 				if(!first)
 					return (nil, i, nil);
-				if(i+2 < len v && v[i+1].kind == Kdelim && v[i+1].s == "|")
+				cptyped = 1;
+				nsv := defns;
+				if(i+2 < len v && v[i+1].kind == Kdelim && v[i+1].s == "|") {
+					nsv = NSany;	# "*|tag", "*|*": any namespace
 					i += 2;
-				s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
+				}
+				r = nssimple(nsv, r);
+				if(nsv == NSany && v[i].kind == Kident) {
+					tv: string;
+					if(lower(v[i].s) != v[i].s)
+						tv = v[i].s;
+					s = ref Simple(Stype, lower(v[i].s), 0, tv, 0, 0, 0, nil);
+				} else
+					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
 				i++;
 			"." =>
 				if(i+1 >= len v || v[i+1].kind != Kident)
@@ -1403,8 +1467,19 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				s = ref Simple(Spseudo, "&", 0, nil, 0, 0, 0, nil);
 				i++;
 			"|" =>
-				i++;	# "|tag": no namespace
-				continue;
+				# "|tag", "|*": no namespace, which no element here has
+				if(!first || i+1 >= len v)
+					return (nil, i, nil);
+				cptyped = 1;
+				r = nssimple(NSnone, r);
+				i++;
+				if(v[i].kind == Kdelim && v[i].s == "*")
+					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
+				else if(v[i].kind == Kident)
+					s = ref Simple(Stype, lower(v[i].s), 0, nil, 0, 0, 0, nil);
+				else
+					return (nil, i, nil);
+				i++;
 			* =>
 				return (rev(r), i, pseudo);
 			}
@@ -1536,7 +1611,17 @@ attrsel(v: array of ref Tok): ref Simple
 	return s;
 }
 
+# (the selectors inside are parsed with compound too: what it has
+# said of the compound around them is kept)
 pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
+{
+	ct := cptyped;
+	x := pseudofn1(t, parent);
+	cptyped = ct;
+	return x;
+}
+
+pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 {
 	nm := t.s;
 	args := trim(t.kids);
@@ -1546,9 +1631,13 @@ pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
 		s.name = nm;
 		if(nm != "where")
 			s.name = "is";
+		nsdepth++;
 		s.sub = forgivingp(args, parent);
+		nsdepth--;
 	"not" =>
+		nsdepth++;
 		s.sub = parsesellistp(args, parent);
+		nsdepth--;
 		if(s.sub == nil)
 			return nil;
 	"has" =>
@@ -1609,6 +1698,99 @@ parsesellistp(v: array of ref Tok, parent: array of ref Sel): array of ref Sel
 	if(parent == nil || !hasamp(v))
 		return parsesellist(v, nil);
 	return parsesellist(v, parent);
+}
+
+# a '&' anywhere in v, inside functions' arguments too
+deepamp(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kdelim && v[i].s == "&" || v[i].kids != nil && deepamp(v[i].kids))
+			return 1;
+	return 0;
+}
+
+# Namespaces (CSS Namespaces 3): the sheet's default, while its rules
+# are parsed, and its prefixes; as the namespace of a node (Dom->HTML
+# and so on), NSany for any, NSnone for none
+NSany: con -2;
+NSnone: con -1;
+NSbad: con -3;		# a prefix not declared: the selector is invalid
+NSother: con 99;	# a namespace no element here is in
+defns := NSany;
+nsprefixes: list of (string, int);
+nsdepth := 0;		# within :is(), :where(), :not()
+cptyped := 0;		# compound saw a type or universal selector
+
+nsof(u: string): int
+{
+	case u {
+	"http://www.w3.org/1999/xhtml" =>	return 0;	# Dom->HTML
+	"http://www.w3.org/2000/svg" =>	return 1;	# Dom->SVG
+	"http://www.w3.org/1998/Math/MathML" =>	return 2;	# Dom->MathML
+	"" =>	return NSnone;
+	}
+	return NSother;
+}
+
+nsprefix(p: string): int
+{
+	for(l := nsprefixes; l != nil; l = tl l)
+		if((hd l).t0 == p)
+			return (hd l).t1;
+	return NSbad;
+}
+
+onlyimports(r: list of ref Rule): int
+{
+	for(; r != nil; r = tl r)
+		pick x := hd r {
+		Import =>
+			;
+		Other =>
+			if(x.name != "namespace")
+				return 0;
+		* =>
+			return 0;
+		}
+	return 1;
+}
+
+# @namespace [prefix] <string> | <url>
+atnamespace(v: array of ref Tok)
+{
+	v = trim(v);
+	p := "";
+	i := 0;
+	if(i < len v && v[i].kind == Kident) {
+		p = v[i++].s;
+		while(i < len v && v[i].kind == Kws)
+			i++;
+	}
+	if(i != len v - 1)
+		return;
+	t := v[i];
+	u: string;
+	case t.kind {
+	Kstring or Kurl =>
+		u = t.s;
+	Kfunction =>
+		if(lower(t.s) != "url" || len trim(t.kids) != 1 || trim(t.kids)[0].kind != Kstring)
+			return;
+		u = trim(t.kids)[0].s;
+	* =>
+		return;
+	}
+	if(p == "")
+		defns = nsof(u);
+	else
+		nsprefixes = (p, nsof(u)) :: nsprefixes;
+}
+
+nssimple(nsv: int, r: list of ref Simple): list of ref Simple
+{
+	if(nsv == NSany)
+		return r;
+	return ref Simple(Spseudo, "-ns", 0, nil, 0, nsv, 0, nil) :: r;
 }
 
 hasamp(v: array of ref Tok): int
@@ -1709,7 +1891,7 @@ specificity(s: ref Sel): int
 				c++;
 			Spseudo =>
 				case x.name {
-				"where" =>
+				"where" or "-ns" =>
 					;
 				"is" or "not" or "has" =>
 					m := maxspec(x.sub);

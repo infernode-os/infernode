@@ -260,17 +260,29 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	layout->setreuse(layoutreuse);
 	pt0 = sys->millisec();
 	data: array of byte;
-	ctype, err, final: string;
+	ctype, err, final, header: string;
 	(scheme, nil) := splitscheme(url);
 	if(method == "POST" || scheme == "http" || scheme == "https")
-		(data, ctype, err, final, nil) = webfsp(url, method, reqctype, body, nil, page);
+		(data, ctype, err, final, header) = webfsp(url, method, reqctype, body, nil, page);
 	else
 		(data, ctype, err, final) = fetchfinal(from, url, nil);
 	phase(sys->sprint("fetched (%d bytes)", len data));
 	if(err != nil && len data == 0)
 		return (nil, err);	# (webfs gives a failed dial an empty body, not none)
 	# a redirected page's links are relative to where it is
-	return (document(data, ctype, final, width, height), nil);
+	return (document1(data, ctype, final, width, height, hdrfield(header, "content-language")), nil);
+}
+
+# a header's value, or nil
+hdrfield(header, name: string): string
+{
+	(nil, lines) := sys->tokenize(header, "\r\n");
+	for(; lines != nil; lines = tl lines) {
+		l := hd lines;
+		if(prefix(lower(l), name + ":"))
+			return squash(l[len name + 1:]);
+	}
+	return nil;
 }
 
 # a document already in hand, as if fetched from url: laid out with
@@ -305,6 +317,13 @@ images(p: ref Pg)
 # the document and its style sheets, laid out with no images yet
 document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 {
+	return document1(data, ctype, url, width, height, nil);
+}
+
+# lang: the Content-Language the server gave, the document's language
+# where no <meta> gives one (lang-selector-005)
+document1(data: array of byte, ctype, url: string, width, height: int, lang: string): ref Pg
+{
 	charset := param(ctype, "charset");
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
@@ -320,6 +339,14 @@ document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 	else
 		p.doc = html->parse(data, charset, url);
 	d := p.doc;
+	if(d.lang == nil && lang != nil) {
+		for(k := 0; k < len lang; k++)
+			if(lang[k] == ',') {
+				lang = squash(lang[0:k]);	# the first of a list
+				break;
+			}
+		d.lang = lang;
+	}
 	phase(sys->sprint("parsed (%d nodes)", d.n));
 	# <base href>: what the document's relative URLs are resolved
 	# against (d.url), not where it is.  It was made the page's address
@@ -2792,6 +2819,8 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		st: ref Style->St;
 		if(cs != nil && n < len cs.st)
 			st = cs.st[n];
+		if(st != nil && pst != nil && st.display == Style->Dnone && nd.name != "style")
+			return "";	# not drawn (is-default-ns-003); its sheet is the drawing's
 		css := "";
 		if(st != nil && pst != nil) {
 			if(st.color != pst.color)
@@ -2800,6 +2829,32 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 				css += ";fill:" + st.svgfill;
 			if(st.svgstroke != nil && st.svgstroke != pst.svgstroke)
 				css += ";stroke:" + st.svgstroke;
+		}
+		if(st != nil && pst != nil && st.display == Style->Dcontents) {
+			# (CSS Display 3 §2.8, display-contents-svg-elements): an svg,
+			# g or tspan is its contents, what it passes down kept
+			# (display-contents-svg-tspan-text-fill); a use what it uses
+			# with nothing of its own style; anything else is not drawn
+			case nd.name {
+			"svg" or "g" or "tspan" or "a" or "switch" or "textPath" =>
+				w := "g";
+				if(nd.name == "tspan" || nd.name == "textPath")
+					w = "tspan";
+				c := "<" + w;
+				if(css != nil)
+					c += " style=\"" + xmlesc(css[1:]) + "\"";
+				c += ">";
+				for(k := nd.first; k != 0; k = d.nodes[k].next)
+					c += xmlnode(d, cs, k, st);
+				return c + "</" + w + ">";
+			"use" =>
+				u := "<use";
+				for(a := nd.attrs; a != nil; a = tl a)
+					if((hd a).t0 != "style")
+						u += " " + (hd a).t0 + "=\"" + xmlesc((hd a).t1) + "\"";
+				return u + "/>";
+			}
+			return "";
 		}
 		s := "<" + nd.name;
 		for(a := nd.attrs; a != nil; a = tl a) {

@@ -2520,8 +2520,15 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		return isroot(d, n);
 	"root" =>
 		return isroot(d, n);
+	"-ns" =>
+		return nd.ns == x.a;	# a namespace (css.b's nssimple)
 	"is" or "where" =>
+		# a pseudo-element among them, as a nested rule's '&' under
+		# ::before has, and they match nothing (contextually-invalid-selectors)
 		for(i := 0; i < len x.sub; i++)
+			if(x.sub[i].pseudo != nil)
+				return 0;
+		for(i = 0; i < len x.sub; i++)
 			if(matchsel(m, x.sub[i], n))
 				return 1;
 		return 0;
@@ -2636,15 +2643,15 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"enabled" =>
 		return formcontrol(nd) && !d.hasattr(n, "disabled");
 	"required" =>
-		return formcontrol(nd) && d.hasattr(n, "required");
+		return canrequire(d, n) && d.hasattr(n, "required");
 	"optional" =>
-		return formcontrol(nd) && !d.hasattr(n, "required");
+		return canrequire(d, n) && !d.hasattr(n, "required");
 	"read-only" =>
 		return !editable(d, n);
 	"read-write" =>
 		return editable(d, n);
 	"placeholder-shown" =>
-		return (nd.tag == Dom->Tinput || nd.tag == Dom->Ttextarea) &&
+		return (nd.tag == Dom->Tinput && inputhas(d, n, "placeholder") || nd.tag == Dom->Ttextarea) &&
 			d.hasattr(n, "placeholder") && d.attr(n, "value") == "";
 	"popover-open" =>
 		# opened by its invoker (browser.b): a mark markup cannot make
@@ -2948,11 +2955,45 @@ formcontrol(nd: ref Node): int
 	return 0;
 }
 
+# the element is one the required attribute applies to (HTML ง4.10.5)
+canrequire(d: ref Doc, n: int): int
+{
+	nd := d.nodes[n];
+	if(nd.ns != Dom->HTML)
+		return 0;
+	case nd.tag {
+	Dom->Tselect or Dom->Ttextarea =>
+		return 1;
+	Dom->Tinput =>
+		return inputhas(d, n, "required");
+	}
+	return 0;
+}
+
+# an input of its type has the attribute (HTML ง4.10.5's table): those
+# of required, readonly and placeholder (selector-required-type-change-001)
+inputhas(d: ref Doc, n: int, attr: string): int
+{
+	# (one string each: style.b's data is near Limbo's 64K)
+	t := " " + lower(d.attr(n, "type")) + " ";
+	if(t == "  " || index(" text search url tel email password number ", t, 0) >= 0)
+		return 1;
+	if(index(" date month week time datetime-local ", t, 0) >= 0)
+		return attr != "placeholder";
+	if(index(" checkbox radio file ", t, 0) >= 0)
+		return attr == "required";
+	if(index(" hidden range color submit image reset button ", t, 0) >= 0)
+		return 0;
+	return 1;	# (an unknown type is text)
+}
+
 editable(d: ref Doc, n: int): int
 {
 	nd := d.nodes[n];
-	if(nd.tag == Dom->Ttextarea || nd.tag == Dom->Tinput)
+	if(nd.tag == Dom->Ttextarea || nd.tag == Dom->Tinput && inputhas(d, n, "readonly"))
 		return !d.hasattr(n, "readonly") && !d.hasattr(n, "disabled");
+	if(nd.tag == Dom->Tinput)
+		return 0;
 	ce := d.attr(n, "contenteditable");
 	return ce != nil && lower(ce) != "false";
 }
@@ -3289,6 +3330,14 @@ supports(cond: array of ref Tok): int
 	return condition(cond, nil, 0);
 }
 
+anyvar(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && v[i].s == "var" || v[i].kids != nil && anyvar(v[i].kids))
+			return 1;
+	return 0;
+}
+
 # (property: value): supported if the property is known and the value
 # parses for it.
 supportsdecl(v: array of ref Tok): int
@@ -3313,9 +3362,8 @@ supportsdecl(v: array of ref Tok): int
 		return nm != "--" && css->validvars(val);	# an empty value too (variable-supports-41, -56, -58)
 	if(len val == 0)
 		return 0;
-	for(k = 0; k < len val; k++)
-		if(val[k].kind == Kfunction && val[k].s == "var")
-			return css->validvars(val);	# a var() makes any value valid at parse time, unless it is malformed itself (Variables 1 ยง3; variable-supports-09)
+	if(anyvar(val))
+		return css->validvars(val);	# a var() anywhere in it makes any value valid at parse time, unless it is malformed itself (Variables 1; variable-supports-09, -13)
 	s := St.new();
 	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0);
 	lh := longhands(nm, val);
@@ -4175,6 +4223,23 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	touched := d.changed;
 	for(pl := parents; pl != nil; pl = tl pl)
 		touched = hd pl :: touched;
+	# an element of dir=auto takes its direction from its text: a change
+	# in it restyles it, with the :dir() of what it holds
+	# (dir-selector-change-004)
+	for(tl0 := touched; tl0 != nil; tl0 = tl tl0)
+		for(a := hd tl0; a != 0 && a < d.n && d.nodes[a].kind != Dom->Document; a = d.nodes[a].parent)
+			if(d.nodes[a].kind == Dom->Element && d.hasattr(a, "dir")) {
+				if(lower(d.attr(a, "dir")) == "auto") {
+					if(a == root)
+						return whole(d, s, env, "the root changed");
+					changes = a :: changes;
+					if(s.idx.sibs != 0)	# and what follows it (dir-selector-auto-direction-change-001)
+						for(k := d.nodes[a].next; k != 0; k = d.nodes[k].next)
+							if(d.nodes[k].kind == Dom->Element)
+								changes = k :: changes;
+				}
+				break;	# (a dir set here decides what is under it)
+			}
 	if(s.idx.hashas) {
 		# a :has() a change could turn is on one of its ancestors or
 		# their earlier siblings: those that can be one's element are
@@ -4778,6 +4843,15 @@ flatnextskip(f: ref Dom->Flat, n, top: int): int
 # specificity, as an inner tree's are (CSS Cascade 5 ยง6.1, context)
 Thost: con Thints - 1;
 
+# its layers kept in order below Thost, for revert-layer (revert-layer-013)
+hosttier(t: int): int
+{
+	t = Thost - 40 + (t - Tauthor);
+	if(t > Thost)
+		t = Thost;
+	return t;
+}
+
 hostrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of list of (string, ref Shared)), n: int): list of ref Entry
 {
 	root := 0;
@@ -4805,7 +4879,7 @@ hostrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of 
 		if(ishost && matchsel(m, e.sel, n)) {
 			ne := ref *e;
 			if(ne.tier >= Tauthor)
-				ne.tier = Thost;
+				ne.tier = hosttier(ne.tier);
 			l = ne :: l;
 		}
 	}
@@ -4843,7 +4917,7 @@ slottedrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array 
 		if(matchsel(m, e.sel, n)) {
 			ne := ref *e;
 			if(ne.tier >= Tauthor)
-				ne.tier = Thost;
+				ne.tier = hosttier(ne.tier);
 			l = ne :: l;
 		}
 	}
@@ -4956,6 +5030,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	pse: list of (string, ref Md);
 	nmd := 0;
 	unlayered := Tauthor + idxlayers(idx);
+	curunlayered = unlayered;
 	matched := matchedof(m, idx, n, filter);
 	xtra := extra;
 	for(; extra != nil; extra = tl extra)
@@ -5229,6 +5304,8 @@ tierof(tier, important, unlayered: int): int
 		return 900;
 	if(tier >= Tauthor)
 		return 500 + (unlayered - tier);	# unlayered lowest
+	if(tier >= Thost - 40 && tier <= Thost)
+		return 800 + (Thost - tier);	# a shadow tree's: above the document's (layer-slotted-rule)
 	return 400;
 }
 
@@ -5585,6 +5662,16 @@ setvars(parent: ref Vars, custom: list of (string, array of ref Tok)): ref Vars
 			(ok, sv) = subvars(val, raw, parent, nm :: nil);
 			if(!ok || inlist(nm, cycvars))
 				sv = nil;
+			# a CSS-wide keyword that var() gave is that keyword
+			# (Variables 1 ง3; wide-keyword-fallback-002)
+			tv := trim(sv);
+			if(len tv == 1 && tv[0].kind == Kident)
+				case lower(tv[0].s) {
+				"initial" =>
+					sv = nil;
+				"inherit" or "unset" or "revert" or "revert-layer" =>
+					sv = parent.get(nm);
+				}
 		}
 		h := strhash(nm, Nvars);
 		v.tab[h] = (nm, sv) :: v.tab[h];
@@ -5950,10 +6037,23 @@ wide(st: ref St, nm, k: string, parent: ref St, ctx: ref Ctx)
 					tier = curmds[j].tier;
 					break;
 				}
+		# an important revert-layer goes back to the layers before
+		# its own, normal and important, as they were (revert-layer-005,
+		# revert-layer-012)
+		itier := -1;
+		if(tier >= 800 && tier < 900)
+			tier = Thost - (tier - 800);
+		else if(tier >= 500 && tier < 800) {
+			itier = tier;
+			tier = implayer(tier);
+		}
 		if(tier >= 0)
 			for(i := len curmds - 1; i >= 0; i--) {
 				md := curmds[i];
-				if(md.tier < tier && md.decl.name != "all" && setslonghand(md.decl, nm)) {
+				ok := md.tier < tier;
+				if(!ok && itier >= 0 && md.tier >= 500 && md.tier < itier)
+					ok = implayer(md.tier) < tier;
+				if(ok && md.decl.name != "all" && setslonghand(md.decl, nm)) {
 					old := revtier;
 					revtier = md.tier;
 					applyonly(st, md.decl, parent, ctx, nm);
@@ -5982,6 +6082,16 @@ wide(st: ref St, nm, k: string, parent: ref St, ctx: ref Ctx)
 curmds: array of ref Md;
 curdecl: ref Decl;
 revtier := -1;
+curunlayered := Tauthor;
+
+# the layer of an author !important tier
+implayer(t: int): int
+{
+	t = curunlayered - (t - 500);
+	if(t < Tauthor)
+		t = curunlayered + 1;	# the style attribute
+	return t;
+}
 
 # does the declaration set the longhand nm?
 setslonghand(d: ref Decl, nm: string): int
@@ -8427,6 +8537,9 @@ allprops := array[] of {
 	"mask-image", "object-fit", "object-position", "filter", "isolation", "mix-blend-mode", "clip-path", "will-change", "container-type", "container-name",
 	"font-family", "font-size", "font-weight", "font-style", "line-height", "text-align",
 	"text-indent", "text-transform", "white-space", "text-decoration-line", "vertical-align",
+	"letter-spacing", "word-spacing", "font-variant", "text-decoration-style", "text-decoration-color",
+	"list-style-type", "list-style-position", "list-style-image", "background-repeat", "background-position",
+	"background-size", "background-attachment", "background-origin", "background-clip",
 	"outline-width", "outline-style", "outline-color", "outline-offset",	# (all: initial takes a focus ring away: text-overflow-ellipsis-editing-input)
 };
 

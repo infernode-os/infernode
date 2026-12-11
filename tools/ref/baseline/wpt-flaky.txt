@@ -94,3 +94,7 @@ css/css-color/canvas-change-opacity.html
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes opacity after load)
 css/css-lists/details-open.html
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
+css/css-display/display-contents-fieldset-002.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script adds children after the first layout)
+css/selectors/invalidation/nth-last-child-of-in-ancestor.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script toggles a class after the first layout)

@@ -26945,7 +26945,92 @@ scale1(src: ref Image, w, h: int): ref Image
 	return dst;
 }
 
+# An inline box with opacity is a group: what is in it is painted into
+# a layer of its own, and that is drawn at its opacity (Color 4 §3.2;
+# t32-opacity-offscreen-multiple-boxes-2-c): its background under its
+# text is not seen through.  The rest of the lines are painted first.
 paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
+{
+	groups: list of ref Box;
+	for(i := 0; i < len b.lines; i++) {
+		ln := b.lines[i];
+		for(k := 0; k < len ln.frags; k++)
+			if((g := fadeof(ln.frags[k], b)) != nil && !inlist(g, groups))
+				groups = g :: groups;
+	}
+	if(groups == nil) {
+		paintlines1(dst, b, o, clip, canvasbg);
+		return;
+	}
+	ofade := fadeonly;
+	fadeonly = b;	# (b: those in no group)
+	paintlines1(dst, b, o, clip, canvasbg);
+	for(gl := rev(groups); gl != nil; gl = tl gl) {
+		g := hd gl;
+		if(g.st.opacity <= 0.0)
+			continue;
+		r := Rect((NOCLIP, NOCLIP), (-NOCLIP, -NOCLIP));
+		for(i = 0; i < len b.lines; i++) {
+			ln := b.lines[i];
+			for(k := 0; k < len ln.frags; k++) {
+				f := ln.frags[k];
+				if(fadeof(f, b) != g)
+					continue;
+				m := max(ln.h, 64);	# (the ink and an inline's background stand out of a line, of no height with line-height: 0)
+				fr := Rect((o.x + f.x - m, o.y + ln.y - m), (o.x + f.x + f.w + m, o.y + ln.y + ln.h + m));
+				if(f.kind == Fatomic)
+					fr = Rect((o.x + f.box.x - m, o.y + f.box.y - m), (o.x + f.box.x + f.box.w + m, o.y + f.box.y + f.box.h + m));
+				r = Rect((min(r.min.x, fr.min.x), min(r.min.y, fr.min.y)), (max(r.max.x, fr.max.x), max(r.max.y, fr.max.y)));
+			}
+		}
+		(lr, ok) := r.clip(intersect(clip, dst.clipr));
+		if(!ok || !rectok(lr))
+			continue;
+		img := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+		if(img == nil)
+			continue;
+		fadeonly = g;
+		paintlines1(img, b, o, lr, canvasbg);
+		a := int (g.st.opacity * 255.0);
+		mask := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, (a << 24) | (a << 16) | (a << 8) | 255);
+		if(mask != nil)
+			dst.draw(lr, img, mask, lr.min);
+	}
+	fadeonly = ofade;
+}
+
+fadeonly: ref Box;	# painting lines: only what is in this group (the block itself: what is in none); nil, all
+
+# the outermost inline with opacity that f is in, below b
+fadeof(f: ref Frag, b: ref Box): ref Box
+{
+	r: ref Box;
+	for(p := f.box; p != nil && p != b; p = p.parent)
+		if(p.kind == Kinline && p.st.opacity < 1.0)
+			r = p;
+	return r;
+}
+
+inlist(x: ref Box, l: list of ref Box): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == x)
+			return 1;
+	return 0;
+}
+
+# whether a frag of b's lines is painted in this pass
+fadeok(f: ref Frag, b: ref Box): int
+{
+	if(fadeonly == nil)
+		return 1;
+	g := fadeof(f, b);
+	if(fadeonly == b)
+		return g == nil;
+	return g == fadeonly;
+}
+
+paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
 	for(i := 0; i < len b.lines; i++) {
 		ln := b.lines[i];
@@ -26969,7 +27054,7 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			ns = 0;
 			for(k = 0; k < len ln.frags; k++) {
 				f := ln.frags[k];
-				if(f.kind != Fspan)
+				if(f.kind != Fspan || !fadeok(f, b))
 					continue;
 				d := 0;
 				for(p := f.box; p != nil; p = p.parent)
@@ -26993,6 +27078,8 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		obase := lineflbase;
 		for(k = 0; k < len ln.frags; k++) {
 			f := ln.frags[k];
+			if(!fadeok(f, b))
+				continue;
 			linefl = ln.fl;
 			if(f.box == b && f.kind == Ftext && f.first == 2)
 				linefl = nil;	# the ellipsis line-clamp puts in, in the block's own colour (block-ellipsis-007); text-overflow's is the line's (text-overflow-ellipsis-multiline-001)
@@ -27005,7 +27092,10 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				if(!islayer(f.box)) {
 					opfx := paintfx;
 					paintfx += f.fx - f.wfx;	# its text where the line's glyphs would have it
+					ofo := fadeonly;
+					fadeonly = nil;	# (its own lines are all its own)
 					paintflow(dst, f.box, o, clip, canvasbg);
+					fadeonly = ofo;
 					paintfx = opfx;
 				}
 			}

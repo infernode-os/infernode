@@ -332,6 +332,17 @@ kidschanged(d: ref Doc, parent, at: int)
 }
 
 # n and the siblings after it, which can match by it (+, ~)
+# "auto", in any case
+isauto(v: string): int
+{
+	if(len v != 4)
+		return 0;
+	for(i := 0; i < 4; i++)
+		if((v[i] | 16r20) != "auto"[i])
+			return 0;
+	return 1;
+}
+
 changedfrom(d: ref Doc, n: int)
 {
 	k := 0;
@@ -647,6 +658,14 @@ Doc.settext(d: self ref Doc, n: int, s: string)
 		d.nodes[p].mgen = d.gen;
 	if(p != 0 && (old == "") != (s == ""))
 		changedfrom(d, p);	# (:empty)
+	# the element of dir=auto whose direction it may give: its :dir()
+	# and that of what it holds (dir-selector-auto-direction-change-001)
+	for(a := p; a != 0 && d.nodes[a].kind == Element; a = d.nodes[a].parent)
+		if(d.hasattr(a, "dir")) {
+			if(isauto(d.attr(a, "dir")))
+				changedfrom(d, a);
+			break;
+		}
 }
 
 Doc.attr(d: self ref Doc, n: int, name: string): string

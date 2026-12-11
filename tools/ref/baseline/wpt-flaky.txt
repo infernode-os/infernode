@@ -78,3 +78,7 @@ css/css-display/run-in/run-in-inline-table-between-002.xht
 # (failed under the full run's load, passes alone on the gated build three times: a static page, as its run-in siblings above)
 css/selectors/focus-within-003.html
 # (failed under the full run's load, passes alone on the gated build three times: its script focuses an element after load)
+css/CSS2/tables/table-anonymous-objects-104.xht
+# (failed once under the full run's load, 13535 pixels; passes alone, three times, on the same build)
+css/CSS2/tables/table-anonymous-objects-105.xht
+# (failed once under the full run's load, 14360 pixels; passes alone, three times, on the same build)

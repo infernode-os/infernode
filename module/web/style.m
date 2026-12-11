@@ -349,6 +349,7 @@ Style: module
 		fitmode:	int;	# text-fit: 0 none, 1 grow, 2 shrink (not inherited)
 		fitmethod:	int;	# and 0 consistent, 1 per-line, 2 per-line-all
 		fitlimit:	real;	# and its percentage, as a fraction; 0.0 none
+		colexprs:	list of (string, array of ref Css->Tok);	# the other colour longhands that are functions of currentcolor, resolved with its own color (not inherited)
 
 		new:	fn(): ref St;		# initial values
 	};

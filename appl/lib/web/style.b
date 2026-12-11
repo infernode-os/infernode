@@ -3834,7 +3834,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -5959,6 +5959,12 @@ hascurrent(v: array of ref Tok): int
 # parent, unless parent is display: contents.
 fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 {
+	for(cl := st.colexprs; cl != nil; cl = tl cl) {
+		mixcur = st.color;
+		(ok, c) := color((hd cl).t1);
+		if(ok)
+			setcolour(st, (hd cl).t0, c);
+	}
 	if(st.bgexpr != nil) {
 		mixcur = st.color;
 		(ok, c) := color(st.bgexpr);
@@ -8916,6 +8922,43 @@ ctrfnok(t: ref Tok): int
 	return sty.kind == Kident || sty.kind == Kfunction && lower(sty.s) == "symbols";
 }
 
+# a colour longhand's value
+setcolour(st: ref St, nm: string, c: int)
+{
+	case nm {
+	"border-top-color" => st.bct = c;
+	"border-right-color" => st.bcr = c;
+	"border-bottom-color" => st.bcb = c;
+	"border-left-color" => st.bcl = c;
+	"outline-color" => st.outlinec = c;
+	"text-decoration-color" => st.decorationcolor = c;
+	"column-rule-color" => st.colrulec = c;
+	"accent-color" => st.accent = c;
+	"caret-color" => st.caret = c;
+	"-webkit-text-fill-color" => st.textfill = c;	# (gradient text: transparent, the background clipped to it)
+	}
+}
+
+# l with nm's expression v (none if nil)
+colxset(l: list of (string, array of ref Tok), nm: string, v: array of ref Tok): list of (string, array of ref Tok)
+{
+	r: list of (string, array of ref Tok);
+	for(; l != nil; l = tl l)
+		if((hd l).t0 != nm)
+			r = hd l :: r;
+	if(v != nil)
+		r = (nm, v) :: r;
+	return r;
+}
+
+colxget(l: list of (string, array of ref Tok), nm: string): array of ref Tok
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == nm)
+			return (hd l).t1;
+	return nil;
+}
+
 # ---- applying a longhand ----
 
 apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx): int
@@ -9215,18 +9258,10 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			else
 				return 0;
 		}
-		case nm {
-		"border-top-color" => st.bct = c;
-		"border-right-color" => st.bcr = c;
-		"border-bottom-color" => st.bcb = c;
-		"border-left-color" => st.bcl = c;
-		"outline-color" => st.outlinec = c;
-		"text-decoration-color" => st.decorationcolor = c;
-		"column-rule-color" => st.colrulec = c;
-		"accent-color" => st.accent = c;
-		"caret-color" => st.caret = c;
-		"-webkit-text-fill-color" => st.textfill = c;	# (gradient text: transparent, the background clipped to it)
-		}
+		setcolour(st, nm, c);
+		st.colexprs = colxset(st.colexprs, nm, nil);
+		if(c != Ccurrent && hascurrent(v))
+			st.colexprs = colxset(st.colexprs, nm, v);	# currentcolor in a function: resolved with the element's own color, once it is known (currentcolor-005)
 	"fill" or "stroke" =>
 		# for inline svg, which readsvg draws: kept as it can read it
 		x := nows(v);
@@ -10636,11 +10671,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.quotes = q;
 		}
 	"counter-reset" =>
-		st.counterreset = counters(v);
+		st.counterreset = counters(v, ctx);
 	"counter-increment" =>
-		st.counterincrement = counters(v);
+		st.counterincrement = counters(v, ctx);
 	"counter-set" =>
-		st.counterset = counters(v);
+		st.counterset = counters(v, ctx);
 	"flex-direction" =>
 		case id {
 		"row" => st.flexdir = 0;
@@ -11116,11 +11151,28 @@ gridline(x: array of ref Tok): (int, Gline)
 	return (1, g);
 }
 
-counters(v: array of ref Tok): array of ref Tok
+counters(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 {
 	if(ident(v) == "none")
 		return nil;
-	return nows(v);
+	v = nows(v);
+	# a calc() for a value: its integer (calc-in-counter-001), in a
+	# copy (the declaration's own tokens are every element's)
+	c: array of ref Tok;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction) {
+			(ok, n) := integer(v[i:i+1], ctx);
+			if(!ok)
+				continue;
+			if(c == nil) {
+				c = array[len v] of ref Tok;
+				c[0:] = v;
+			}
+			c[i] = ref Tok(Knumber, "", real n, 1, nil);
+		}
+	if(c != nil)
+		return c;
+	return v;
 }
 
 # A calc(), min(), max() or clamp() lentoks left in a track list, its
@@ -11630,6 +11682,8 @@ copyprop(d, s: ref St, nm: string)
 {
 	aliasrtl = d.dirrtl;
 	aliaswm = d.wmode;
+	if(s.colexprs != nil || d.colexprs != nil)
+		d.colexprs = colxset(d.colexprs, alias(nm), colxget(s.colexprs, alias(nm)));
 	case alias(nm) {
 	"display" => d.display = s.display; d.runin = s.runin; d.inlineli = s.inlineli; d.wbox = d.wbox & ~WBbox | s.wbox & WBbox;
 	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;

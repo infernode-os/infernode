@@ -30,11 +30,10 @@ done
 
 P="$ROOT/.registry_test"
 trap 'rm -f "$P".sh "$P".out; rm -rf "$ROOT/tmp/regh"' EXIT
-PORT=$((20000 + $$ % 20000))
-PORT2=$((PORT + 1))
+PORT=$((20000 + $$ % 10000))
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
 ndb/cs
 user=\`{cat /dev/user}
 out=/.registry_test.out
@@ -43,10 +42,28 @@ auth/createsignerkey -f /tmp/regh/keys/signer regh-signer
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' \$user /tmp/regh/keys/default
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' regalice /tmp/regh/keys/alice
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' regbob /tmp/regh/keys/bob
-styxlisten -k /tmp/regh/keys/default tcp!127.0.0.1!$PORT ndb/registry
-sleep 1
-mount -c -k /tmp/regh/keys/alice tcp!127.0.0.1!$PORT /tmp/regh/a
-mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!$PORT /tmp/regh/b
+# A port is the test's only once announced there: one taken already (by
+# any connection on the host: the range meets the ephemeral ports) was
+# refused, the test went on, and its mount reached nothing or another
+# test's listener.  listen and styxlisten announce before they return,
+# and fail if they cannot; each tries the next port until one is its own.
+fn announce {
+	port=\$1
+	cmd=\$2
+	tries=1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+	while {! \$cmd tcp!127.0.0.1!\$port >[2] /dev/null} {
+		if {~ \$#tries 0} {
+			echo R cannot announce >> \$out
+			echo halt > /dev/sysctl
+		}
+		tries=\${tl \$tries}
+		port=\${expr \$port 1 +}
+	}
+}
+fn regsrv { styxlisten -k /tmp/regh/keys/default \$1 ndb/registry }
+announce $PORT regsrv
+mount -c -k /tmp/regh/keys/alice tcp!127.0.0.1!\$port /tmp/regh/a
+mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!\$port /tmp/regh/b
 echo R mounted \`{ls /tmp/regh/a >[2=1]} > \$out
 echo -n 'tcp!alice!1 persist 1 addr 10.0.0.1' > /tmp/regh/a/new
 echo R seen \`{cat /tmp/regh/b/index >[2=1]} >> \$out
@@ -64,9 +81,9 @@ echo R aliceremove \`{cat /tmp/regh/a/index >[2=1]} >> \$out
 # the registry mounted once and that mount exported
 mount -A -c {ndb/registry} /tmp/regh/m
 echo -n 'tcp!mounter!1 persist 1 addr 10.0.0.1' > /tmp/regh/m/new
-listen -k /tmp/regh/keys/default tcp!127.0.0.1!$PORT2 {export /tmp/regh/m&}
-sleep 1
-mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!$PORT2 /tmp/regh/x
+fn exportsrv { listen -k /tmp/regh/keys/default \$1 {export /tmp/regh/m&} }
+announce \${expr \$port 1 +} exportsrv
+mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!\$port /tmp/regh/x
 sh -c 'echo -n ''addr 6.6.6.6'' > ''/tmp/regh/x/tcp!mounter!1''' >[2] /dev/null
 echo R exported \`{cat /tmp/regh/m/index >[2=1]} >> \$out
 echo R done >> \$out
@@ -84,6 +101,9 @@ want() {
 }
 
 out=$(cat "$P.out" 2>/dev/null || true)
+if printf '%s\n' "$out" | grep -q '^R cannot announce'; then
+	echo "FAIL: no port of 20 could be announced"; exit 1
+fi
 printf '%s\n' "$out" | grep -q '^R done$' || { echo "FAIL: the script did not finish"; printf '%s\n' "$out"; exit 1; }
 case "$(line mounted)" in
 *index*new*|*new*index*) echo "PASS: ndb/registry behind styxlisten, mounted with two callers' certificates" ;;

@@ -2319,10 +2319,19 @@ Session.click(s: self ref Session, n: int): string
 	}
 	# up the tree as shown: a component's text given to a slot in its
 	# shadow tree is in what holds the slot (a label, a link)
+	# A label does nothing for a click from a control in it, its own
+	# or another (HTML 4.10.4): a select in a label naming it went up
+	# to the label, which clicked the select, which went up to the
+	# label, for ever (charon-fuzz 883708)
+	incontrol := 0;
 	for(m := n; m > 1; m = flatparent(d, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
+		if(nd.tag == Dom->Tlabel && incontrol)
+			continue;
+		if(iscontrol(d, m))
+			incontrol = 1;
 		case nd.tag {
 		Dom->Ta or Dom->Tarea =>
 			if(d.hasattr(m, "href")) {

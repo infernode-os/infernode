@@ -1009,6 +1009,51 @@ testLeaveEarly(t: ref T)
 	t.assertseq(rd("title"), "Page B\n", "the files still answer");
 	scripts(t, "off");
 }
+# A select or a textarea in a label that names it, and labels inside
+# labels: a click on the control went up to the label, which clicked
+# its control, which went up to the label again, for ever: the
+# session's process recursed until the heap was full (charon-fuzz
+# 883708).  A label does nothing for a click from a control in it
+# (HTML 4.10.4: its labelled control or other interactive content).
+testLabelSelf(t: ref T)
+{
+	t.assertseq(nav(t, "open " + DIR + "labelself.html"), "done " + DIR + "labelself.html", "load");
+	f := rd("forms");
+	nodes: list of (string, int);
+	for(l := lines(f); l != nil; l = tl l) {
+		(n, w) := sys->tokenize(hd l, " ");
+		if(n >= 4 && (hd l)[0] != '\t')
+			nodes = (hd tl tl tl w, int hd tl w) :: nodes;
+	}
+	t.asserteq(len nodes, 4, "four controls");
+	for(; nodes != nil; nodes = tl nodes) {
+		(name, node) := hd nodes;
+		r := chan of string;
+		spawn clicker(node, r);
+		tick := chan of int;
+		spawn ticker(tick, 5000);
+		alt {
+		e := <-r =>
+			t.assertnil(e, "click " + name);
+		<-tick =>
+			t.fatal("a click on " + name + " did not return in 5 s");
+		}
+	}
+	t.assertseq(rd("title"), "Labels round their controls\n", "still the page");
+}
+
+clicker(node: int, r: chan of string)
+{
+	e: string;
+	{
+		e = wr("ctl", sys->sprint("click %d", node));
+	} exception x {
+	"*" =>
+		e = "raised " + x;
+	}
+	r <-= e;
+}
+
 
 # A page left while its script waits for a layout it asked for: the
 # realm is killed between asking and being answered, and the realm's
@@ -1179,6 +1224,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);
+	run("LabelSelf", testLabelSelf);
 	run("LeaveLaying", testLeaveLaying);
 	run("EmptyHash", testEmptyHash);
 	run("Growing", testGrowing);

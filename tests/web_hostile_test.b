@@ -488,6 +488,26 @@ testNestedPositioned(t: ref T)
 	}
 }
 
+# :has() whose argument is a sibling or a child: a later sibling's whole
+# subtree was searched for each, and the relation walked back from each
+# candidate, for every element the cascade asked about, the square of
+# the siblings at least: a fuzzed page of a few thousand never finished
+# styling (charon-fuzz 825012).  The subject of `+ p`, `~ p` and `> img`
+# is now looked for among the siblings or children alone.
+testHasSiblings(t: ref T)
+{
+	s := "<style>p:has(+ p) { color: red } p:has(~ i) { color: blue } div:has(> img) { color: green } div:has(+ div p) { color: gray }</style>";
+	for(i := 0; i < 3000; i++)
+		s += "<p>x</p><div><b>y</b></div>";
+	s += "<i>z</i>";
+	writefile(t, "hassib.html", s);
+	t0 := sys->millisec();
+	renderclean(t, "hassib.html", 800, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("hassib.html %d ms", ms));
+	t.assert(ms < 5000, sys->sprint("hassib.html took %d ms", ms));
+}
+
 # Local files that are not pages: a TrueType font in a frame, and opened
 # itself.  A file: URL of a name Charon did not know was typed text/html,
 # so the font's 380K were parsed and laid out as text (15 s and 170MB in
@@ -644,6 +664,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ExifLengths", testExifLengths);
 	run("BigGradient", testBigGradient);
 	run("NestedPositioned", testNestedPositioned);
+	run("HasSiblings", testHasSiblings);
 	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);

@@ -927,13 +927,14 @@ M: adt {
 	sroot:	int;	# its root
 	flat:	ref Dom->Flat;	# the flat tree, if there are shadow roots (for ::slotted)
 	langs:	array of string;	# per node, lazily: its language for :lang(), lower case (Nolang none)
+	later:	list of (ref Sel, int, int, array of byte);	# :has(~ x): per selector, host and scope, per node: 1 no, 2 yes
 };
 
 Nolang: con "\u0000";
 
 matcher(d: ref Doc, env: ref Env): ref M
 {
-	return ref M(d, env, array[d.n] of list of string, array[d.n] of array of int, array[d.n] of big, array[d.n] of {* => 0}, array[d.n] of {* => 0}, 0, 0, 0, nil, nil);
+	return ref M(d, env, array[d.n] of list of string, array[d.n] of array of int, array[d.n] of big, array[d.n] of {* => 0}, array[d.n] of {* => 0}, 0, 0, 0, nil, nil, nil);
 }
 
 # n's language: its lang (or xml:lang) or its parent's, else the
@@ -1804,26 +1805,108 @@ editable(d: ref Doc, n: int): int
 	return ce != nil && lower(ce) != "false";
 }
 
-# :has(): some element relative to n matches one of the selectors
+# :has(): some element relative to n matches one of the selectors.
+# The subject is in a sibling's or child's subtree only if a descendant
+# or child combinator follows the first part: otherwise it is one of
+# the later siblings (+ ~) or children (>), and with one part it is the
+# first, whose relation to n is known.  After + with no sibling
+# combinator later, it is the next sibling or in its subtree; :has(~ x)
+# is kept for each node, as it is x at the next sibling or the same
+# answer there.  Each later sibling's whole subtree was searched, the
+# relation walked back for each, for each element the cascade asked
+# about: a fuzzed document of a few thousand siblings never finished
+# styling (charon-fuzz 825012)
 has(m: ref M, l: array of ref Sel, n: int): int
 {
 	d := m.d;
 	for(i := 0; i < len l; i++) {
 		s := l[i];
 		c := s.combs[0];
-		# candidates: descendants for ' ' and '>', later siblings and
-		# their descendants for '+' and '~'
-		if(c == '+' || c == '~') {
-			for(sib := nextel(d, n); sib != 0; sib = nextel(d, sib))
-				if(hassub(m, s, sib, sib, n))
+		last := len s.parts - 1;
+		deep := 0;
+		sibs := 0;
+		for(j := 1; j <= last; j++)
+			case s.combs[j] {
+			' ' or '>' =>
+				deep = 1;
+			'+' or '~' =>
+				sibs = 1;
+			}
+		anchor := n;
+		if(last == 0)
+			anchor = 0;	# a candidate is related to n already
+		case c {
+		'~' =>
+			if(last == 0) {
+				if(laterhas(m, s, n))
 					return 1;
-		} else if(hassub(m, s, n, 0, n))
-			return 1;
+				continue;
+			}
+			for(sib := nextel(d, n); sib != 0; sib = nextel(d, sib))
+				if(deep) {
+					if(hassub(m, s, sib, sib, n))
+						return 1;
+				} else if(matchfrom(m, s, last, sib, anchor))
+					return 1;
+		'+' =>
+			for(sib := nextel(d, n); sib != 0; sib = nextel(d, sib)) {
+				if(deep) {
+					if(hassub(m, s, sib, sib, n))
+						return 1;
+				} else if(matchfrom(m, s, last, sib, anchor))
+					return 1;
+				if(!sibs)
+					break;
+			}
+		'>' =>
+			if(deep) {
+				if(hassub(m, s, n, 0, n))
+					return 1;
+			} else
+				for(k := d.nodes[n].first; k != 0; k = d.nodes[k].next)
+					if(d.nodes[k].kind == Dom->Element && matchfrom(m, s, last, k, anchor))
+						return 1;
+		* =>
+			if(hassub(m, s, n, 0, n))
+				return 1;
+		}
 	}
 	return 0;
 }
 
-# check the subtree of top (and top itself if incl != 0)
+# Does a later element sibling of n match s, a selector of one compound?
+laterhas(m: ref M, s: ref Sel, n: int): int
+{
+	d := m.d;
+	memo: array of byte;
+	for(l := m.later; l != nil; l = tl l) {
+		(ls, h, sc, a) := hd l;
+		if(ls == s && h == m.host && sc == m.scope) {
+			memo = a;
+			break;
+		}
+	}
+	if(memo == nil || len memo < d.n) {
+		memo = array[d.n] of {* => byte 0};
+		m.later = (s, m.host, m.scope, memo) :: m.later;
+	}
+	if(memo[n] != byte 0)
+		return memo[n] == byte 2;
+	# the siblings after n whose answers are not known, nearest first
+	chain: list of int;
+	for(x := n; x != 0 && memo[x] == byte 0; x = nextel(d, x))
+		chain = x :: chain;
+	# from the furthest: x's answer is s at its next sibling, or that one's
+	for(; chain != nil; chain = tl chain) {
+		x = hd chain;
+		r := byte 1;
+		if((nx := nextel(d, x)) != 0 && (matchfrom(m, s, 0, nx, 0) || memo[nx] == byte 2))
+			r = byte 2;
+		memo[x] = r;
+	}
+	return memo[n] == byte 2;
+}
+
 hassub(m: ref M, s: ref Sel, top, incl, anchor: int): int
 {
 	d := m.d;

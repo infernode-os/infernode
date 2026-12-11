@@ -84,3 +84,9 @@ css/CSS2/tables/table-anonymous-objects-105.xht
 # (failed once under the full run's load, 14360 pixels; passes alone, three times, on the same build)
 css/CSS2/normal-flow/block-in-inline-remove-004.xht
 # (failed once under the full run's load, 1457 pixels; passes alone, three times, on the same build: its script removes a block after load)
+css/css-overflow/line-clamp/line-clamp-auto-052.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
+css/css-text/white-space/pre-line-with-space-and-newline.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
+css/selectors/dir-selector-change-002.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)

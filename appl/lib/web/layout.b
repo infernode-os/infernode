@@ -1096,10 +1096,16 @@ markerline(b: ref Box, frags: array of ref Frag): int
 {
 	if(b.node != 0 || b.parent == nil || !islistitem(b.parent.st) || len frags == 0)
 		return 0;
-	for(i := 0; i < len frags; i++)
-		if(frags[i].box == nil || frags[i].box.kind != Kmarker || frags[i].box.st.listinside)
+	nm := 0;
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		if(f.kind == Ftext && f.box != nil && f.box.kind == Ktext && isblankrun(f.text) && collapsible(f.box.st))
+			continue;	# the item's blanks before its block (padding-left-applies-to-010)
+		if(f.box == nil || f.box.kind != Kmarker || f.box.st.listinside)
 			return 0;
-	return nextblock(b) != nil;
+		nm++;
+	}
+	return nm > 0 && nextblock(b) != nil;
 }
 
 # the in-flow block after b among its parent's children
@@ -1132,8 +1138,12 @@ shiftmarkers(b: ref Box)
 			f := ln.frags[i];
 			asc := f.base - f.y;
 			(ok, by) := firstbaseline(nb);
-			if(!ok)
+			if(!ok) {
 				by = asc;
+				if(i == 0 && !b.st.dirrtl)
+					for(j := 0; j < len ln.frags; j++)
+						ln.frags[j].x -= a.x;	# no line to stand beside: outside the item's border, as Blink has it, whatever blanks went before (padding-left-applies-to-010)
+			}
 			dy := nb.y - a.y + by - f.base;
 			f.y += dy;
 			f.base += dy;
@@ -1232,8 +1242,8 @@ firstletter(box: ref Box, st: ref St)
 		k := clusterend(s2, 0);
 		while(k < len s2 && bidi->punct(s2[k]))
 			k++;
-		flsplit(p2, i2, 0, k, st);	# (the later one first: p and p2 may be one box)
-		flsplit(p, i, a, n, st);
+		flsplit(p2, i2, 0, k, flst(st, box.st, t2.st));	# (the later one first: p and p2 may be one box)
+		flsplit(p, i, a, n, flst(st, box.st, t.st));
 		return;
 	}
 	if(j >= n || isspacesep(s[j]))
@@ -1241,7 +1251,20 @@ firstletter(box: ref Box, st: ref St)
 	j = clusterend(s, j);
 	while(j < n && bidi->punct(s[j]))
 		j++;
-	flsplit(p, i, a, j, st);
+	flsplit(p, i, a, j, flst(st, box.st, t.st));
+}
+
+# the ::first-letter style st of the block whose style is bst, for a
+# letter in text styled ts: the pseudo-element is inside the element
+# the text is in, so what it does not set itself is that one's
+# (its colour: display-contents-first-letter-002)
+flst(st, bst, ts: ref St): ref St
+{
+	if(ts == nil || ts == bst || st.color != bst.color || ts.color == bst.color)
+		return st;
+	s := ref *st;
+	s.color = ts.color;
+	return s;
 }
 
 # the text box p.kids[i] split, s[a:j] of it put in a ::first-letter box
@@ -16025,6 +16048,8 @@ inlineintrinsic(b: ref Box): (int, int)
 		it := hd l;
 		case it.kind {
 		Iword =>
+			if(it.box.kind == Kmarker && !it.box.st.listinside)
+				continue;	# an outside marker is beside the content, not in it (list-style-position-applies-to-005)
 			w := it.w;
 			if(it.hang)
 				w = 0.0;	# a hanging mark takes no room

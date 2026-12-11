@@ -32,6 +32,16 @@ implement CharonMemstop;
 # restricted, was refused, and the browser waited for its pid for ever
 # (charon-fuzz 902248).
 #
+# The page itself is loaded restricted (below, -e): the heap held past
+# the realm's share as it opens, its load may be refused before a realm
+# is started, and that too must end, and leave clicks prompt.
+#
+# With -e the page has no scripts and is too large for the heap: its
+# load is waited for, and must be refused.  It was parsed in the
+# browser's loader, not restricted, and took the whole heap: what was
+# refused was whatever asked next.  Pages, their frames and their
+# pictures are made restricted, as the realm is.
+#
 # With -c it then clicks a node and reads a node's text with the heap
 # all but full: a click walked up from its node through the flat tree
 # made for every node, in the clicker's process (charon-fuzz 880985).
@@ -74,6 +84,8 @@ init(nil: ref Draw->Context, args: list of string)
 			startfull = 1;
 		"-c" =>
 			clickfull = 1;
+		"-e" =>
+			loaderr = 1;
 		"-w" =>
 			if(tl args == nil)
 				args = nil;
@@ -85,7 +97,7 @@ init(nil: ref Draw->Context, args: list of string)
 			args = nil;
 		}
 	if(len args != 1) {
-		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-s] [-w secs] url\n");
+		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-e] [-s] [-w secs] url\n");
 		raise "fail:usage";
 	}
 	args = "x" :: args;
@@ -128,9 +140,9 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->sleep(400);
 		start = nil;
 		# the load finishes, its scripts started or not
-		for(w := 0; s.status != "done" && w < 100; w++)
+		for(w := 0; s.status != "done" && !refused(s.status) && w < 100; w++)
 			sys->sleep(200);
-		if(s.status != "done") {
+		if(s.status != "done" && !refused(s.status)) {
 			sys->print("fail: the load did not finish: %s\n", s.status);
 			halt();
 			return;
@@ -147,9 +159,22 @@ init(nil: ref Draw->Context, args: list of string)
 			}
 		}
 	}
+	if(loaderr) {
+		# a page too large for the heap, with no scripts: its load is
+		# refused, and refused to it alone
+		for(w := 0; !refused(s.status) && w < 300; w++)
+			sys->sleep(200);
+		if(!refused(s.status)) {
+			sys->print("fail: the load was not refused: %s\n", s.status);
+			halt();
+			return;
+		}
+		if(verbose)
+			sys->print("%s\n", s.status);
+	}
 	# until the realm has taken its share, or a minute
 	(cur, max) := heap();
-	while(!startfull && cur < max - max/big 6 && sys->millisec() - t0 < 60000) {
+	while(!startfull && !loaderr && cur < max - max/big 6 && sys->millisec() - t0 < 60000) {
 		sys->sleep(200);
 		(cur, max) = heap();
 	}
@@ -224,6 +249,13 @@ halt()
 verbose := 0;
 clickfull := 0;
 startfull := 0;
+loaderr := 0;
+
+# a load refused for want of memory, as the session's status says it
+refused(st: string): int
+{
+	return len st >= 19 && st[0:19] == "error out of memory";
+}
 
 # a session that waits for ever fails, and does not hold the test up
 deadline(secs: int)

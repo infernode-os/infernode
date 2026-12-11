@@ -477,29 +477,10 @@ wasat(s: ref Session, hist: int): int
 
 loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, hist: int)
 {
-	pg: ref Pg;
-	err: string;
-	if(envint("/env/charonbreak"))	# (a fuzzer's: the raise breaks here, its stack whole)
-		(pg, err) = page->go(url, method, ctype, body, s.width, s.height);
-	else {
-		{
-			(pg, err) = page->go(url, method, ctype, body, s.width, s.height);
-		} exception e {
-		"*" =>
-			pg = nil;
-			err = "internal error: " + e;
-		}
-	}
+	(pg, err) := gorestricted(url, method, ctype, body, s.width, s.height, 0);
 	ep: ref Pg;
-	if(pg == nil) {
-		# a page saying so, where the page would have been
-		{
-			(ep, nil) = page->request(errorpage(url, err), "GET", nil, nil, s.width, s.height);
-		} exception {
-		"*" =>
-			ep = nil;
-		}
-	}
+	if(pg == nil)	# a page saying so, where the page would have been
+		(ep, nil) = gorestricted(errorpage(url, err), "GET", nil, nil, s.width, s.height, 1);
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
@@ -544,7 +525,14 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 	# the page is up; what it shows comes in behind it
 	{
 		images(s, g, pg);
-		pg.frames();
+		reply := chan[1] of string;
+		spawn laymarked(pg, Lframes, 0, 0, reply);
+		if((e := <-reply) != nil) {
+			if(len e >= 13 && e[0:13] == "out of memory")
+				toconsole(pg, "the page's frames were not loaded: " + e);
+			else
+				raise e;
+		}
 	} exception e {
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: %s: %s\n", u, e);
@@ -634,8 +622,7 @@ fetchpics(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 	nw := NFETCH;
 	if(nw > n)
 		nw = n;
-	for(i := 0; i < nw; i++)
-		spawn picfetcher(s, g, work, res, sizes);
+	spawn picmarked(s, g, work, res, sizes, nw);
 	tick := chan of int;
 	stop := chan[1] of int;
 	spawn ticker(tick, stop);
@@ -751,6 +738,7 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 			continue;
 		}
 		pic: ref Page->Pic;
+		perr: string;
 		{
 			t0 := sys->millisec();
 			(data, ctype, err) := page->fetchimage(u);
@@ -767,12 +755,119 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 					u, t1-t0, sys->millisec()-t1, len data, ctype);
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil);
+			pic = nil;
+			perr = e;
+		}
+		if(perr != nil) {
+			# made outside the handler: the fetcher is restricted, and a
+			# refusal there broke it, and its picture was waited for
+			# for ever
+			{
+				pic = ref Page->Pic(u, nil, nil, "internal error: " + perr, nil, 0, 0, nil, nil);
+			} exception {
+			"*" =>
+				pic = nil;
+			}
+			perr = nil;
 		}
 		res <-= pic;
 	* =>
 		return;
 	}
+}
+
+# The image fetchers, restricted (prog(3)) as the realm is: a page's
+# pictures decoded at once take what they take of the heap, and a
+# refusal is the picture's error, not the browser's or a window's.  If
+# none can be spawned, each picture is counted as not had.
+picmarked(s: ref Session, g: int, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int), nw: int)
+{
+	fd := sys->open(sys->sprint("#p/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "restricted");
+	fd = nil;
+	n := 0;
+	for(i := 0; i < nw; i++) {
+		{
+			spawn picfetcher(s, g, work, res, sizes);
+			n++;
+		} exception {
+		"*" =>
+			;
+		}
+	}
+	if(n == 0)
+		for(;;) alt {
+		<-work =>
+			res <-= nil;
+		* =>
+			return;
+		}
+}
+
+# A page fetched, parsed, styled and laid out in a process restricted as
+# the realm is.  A page with no scripts is as large as its source makes
+# it: 200000 divs took the whole of a 128MB heap in the loader, which
+# is the browser's, and what refused it was whatever asked next.
+gorestricted(url, method, ctype: string, body: array of byte, w, h, req: int): (ref Pg, string)
+{
+	reply := chan[1] of (ref Pg, string, int);
+	spawn gomarked(url, method, ctype, body, w, h, req, reply);
+	(pg, err, raised) := <-reply;
+	# the error made here, not restricted: in the restricted process a
+	# handler that made a string was refused again and broke, and the
+	# loader waited for its answer for ever
+	if(raised && (len err < 13 || err[0:13] != "out of memory"))
+		err = "internal error: " + err;
+	return (pg, err);
+}
+
+gomarked(url, method, ctype: string, body: array of byte, w, h, req: int, reply: chan of (ref Pg, string, int))
+{
+	fd := sys->open(sys->sprint("#p/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "restricted");
+	fd = nil;
+	{
+		spawn goone(url, method, ctype, body, w, h, req, reply);
+	} exception {
+	"*" =>
+		reply <-= (nil, "out of memory: the page's loader could not be started", 1);
+	}
+}
+
+# its handlers allocate nothing: it is restricted, and refused
+goone(url, method, ctype: string, body: array of byte, w, h, req: int, reply: chan of (ref Pg, string, int))
+{
+	pg: ref Pg;
+	err: string;
+	raised := 0;
+	if(!req && envint("/env/charonbreak")) {
+		# (a fuzzer's: the raise breaks here, its stack whole; a
+		# refusal of memory is the page's, as below)
+		{
+			(pg, err) = page->go(url, method, ctype, body, w, h);
+		} exception e {
+		"out of memory*" =>
+			pg = nil;
+			err = e;
+			raised = 1;
+		}
+		reply <-= (pg, err, raised);
+		return;
+	}
+	{
+		if(req)
+			(pg, err) = page->request(url, method, ctype, body, w, h);
+		else
+			(pg, err) = page->go(url, method, ctype, body, w, h);
+	} exception e {
+	"*" =>
+		pg = nil;
+		err = e;
+		raised = 1;
+	}
+	reply <-= (pg, err, raised);
 }
 
 ticker(tick, stop: chan of int)
@@ -2776,7 +2871,7 @@ Lay: adt {
 	w, h:	int;
 	reply:	chan of string;	# nil, or the exception it raised
 };
-Lupdate, Lrestyle, Lrelayout: con iota;
+Lupdate, Lrestyle, Lrelayout, Lframes: con iota;
 
 Req: adt {
 	pick {
@@ -3000,7 +3095,12 @@ laymarked(pg: ref Pg, op, w, h: int, reply: chan of string)
 	if(fd != nil)
 		sys->fprint(fd, "restricted");
 	fd = nil;
-	spawn layone(pg, op, w, h, reply);
+	{
+		spawn layone(pg, op, w, h, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory: no process to lay the page out";
+	}
 }
 
 layone(pg: ref Pg, op, w, h: int, reply: chan of string)
@@ -3014,6 +3114,8 @@ layone(pg: ref Pg, op, w, h: int, reply: chan of string)
 			pg.restyle();
 		Lrelayout =>
 			pg.relayout(w, h);
+		Lframes =>
+			pg.frames();
 		}
 	} exception e {
 	"*" =>

@@ -43,6 +43,10 @@
 # its end before it let the session go, and every click waited two
 # seconds on it (charon-fuzz 902248).  The watchdog lets go of a realm
 # whose process has gone.
+# Then a page with no scripts too large for the heap (200000 divs): it
+# was parsed and laid out in the browser's loader, not restricted, and
+# took the whole heap; its load is made restricted, as are its frames
+# and its pictures, and is refused, to it alone.
 #
 # Runs tests/charon_fuzz.dis on the pages (the engine directly, then a
 # session with scripts) in an emulator with a 256M heap; any refusal
@@ -84,6 +88,10 @@ printf '%s\n' '<div id=a>x <b>y</b></div><script>var a = document.getElementById
 # make the flat tree for the buttons' labels
 mkdir -p "$W/shadow"
 printf '%s\n' '<div id=a><span id=h>x</span> <button>b</button> <a href="z">l</a></div><script>document.getElementById("h").attachShadow({mode: "open"}).innerHTML = "<slot></slot>"; var a = document.getElementById("a"); for (var i = 0; i < 40; i++) { try { a.appendChild(a.cloneNode(true)); } catch (e) {} }</script>' > "$W/shadow/index.html"
+
+# a page with no scripts too large for the heap: 200000 divs
+mkdir -p "$W/static"
+awk 'BEGIN { printf "<html><body>"; for(i = 0; i < 200000; i++) printf "<div class=c%d><span>x %d</span> <b>y</b></div>\n", i%7, i; print "</body></html>" }' > "$W/static/index.html"
 
 fail=0
 for mode in c1 c0; do
@@ -152,9 +160,20 @@ for mode in c1 c0; do
 		echo "FAIL: -$mode: opened with the heap past the realm's share, memory refused to more than the page"
 		grep 'cannot allocate' "$W/start.$mode" | grep -v 'restricted Prog' | grep -v 'asked by CharonMemstop' | head -2; f=1
 	fi
+	# a page with no scripts too large for the heap: its load is
+	# refused, and to the restricted process that parses it alone (it
+	# was parsed in the browser's loader, and took the whole heap)
+	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis -e "file:///$T/static/index.html" > "$W/static.$mode" 2>&1 < /dev/null
+	if ! grep -q '^ok ' "$W/static.$mode"; then
+		echo "FAIL: -$mode: a page too large for the heap: $(grep -E '^fail' "$W/static.$mode" | head -1)"; f=1
+	elif grep 'cannot allocate' "$W/static.$mode" | grep -qv 'restricted Prog'; then
+		echo "FAIL: -$mode: a page too large for the heap, memory refused to more than its loader"
+		grep 'cannot allocate' "$W/static.$mode" | grep -v 'restricted Prog' | head -2; f=1
+	fi
 	# a refused layout leaves the page as it was, and nothing after it
 	# trips over that (Pg.wanted read the styles a zoom had dropped)
-	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode" "$W/start.$mode"; do
+	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode" "$W/start.$mode" "$W/static.$mode"; do
 		if grep -E '^charon: .*(dereference of nil|array bounds)' "$l"; then
 			echo "FAIL: -$mode: $(basename "$l"): an exception after the refusal"; f=1
 		fi

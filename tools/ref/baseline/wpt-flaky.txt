@@ -72,3 +72,5 @@ css/css-lists/outside-marker-nested-shared-container.html
 # (failed under the full run's load, passes alone on the gated build: its script appends the text after a first layout)
 css/css-display/run-in/run-in-table-row-between-002.xht
 # (failed under the full run's load, passes alone on the gated build three times: a static page, as its run-in siblings above)
+css/css-position/z-index-blend-will-change-overlapping-layers.html
+# (failed under the full run's load, passes alone on the gated build three times: layers composited with a blend mode)

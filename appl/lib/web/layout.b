@@ -854,6 +854,18 @@ element1a(b: ref B, n: int): list of ref Box
 		t.text = "\u200B";
 		return t :: nil;
 	}
+	if(nd.tag == Dom->Ttextarea && nd.ns == Dom->HTML)
+		case st.whitespace {
+		Style->Wnormal or Style->Wpreline =>
+			# a textarea keeps its spaces and newlines whatever
+			# white-space says; only wrapping is the property's
+			# (textarea-always-preserves-spaces-001)
+			st = ref *st;
+			st.whitespace = Style->Wprewrap;
+		Style->Wnowrap =>
+			st = ref *st;
+			st.whitespace = Style->Wpre;
+		}
 	box := newbox(kind, inl, n, st);
 	# (ol, ul and menu reset list-item by the UA sheet; start= and reversed are hints)
 	ctrprops(b, n, st, islistitem(st));
@@ -1324,7 +1336,7 @@ clusterend(s: string, j: int): int
 		j++;
 	while(j < n) {
 		c := s[j];
-		if(bidi->joining(c) == Bidi->JT || c >= 16rFE00 && c <= 16rFE0F || c >= 16rE0100 && c <= 16rE01EF ||
+		if(bidi->joining(c) == Bidi->JT || spacingmark(c) || c >= 16rFE00 && c <= 16rFE0F || c >= 16rE0100 && c <= 16rE01EF ||
 		   c >= 16r1F3FB && c <= 16r1F3FF || c >= 16rE0020 && c <= 16rE007F)
 			j++;	# a mark, a variation selector, a skin tone, a tag
 		else if(c == 16r200D && j + 1 < n)
@@ -1333,6 +1345,68 @@ clusterend(s: string, j: int): int
 			break;
 	}
 	return j;
+}
+
+# a spacing combining mark (general category Mc, Unicode 15.1): part
+# of the cluster it follows, as Tamil's vowel signs are (UAX #29's
+# SpacingMark; word-break-min-content-006)
+mctab := array[] of {
+	16r903, 16r903, 16r93B, 16r93B, 16r93E, 16r940, 16r949, 16r94C, 16r94E, 16r94F, 16r982,
+	16r983, 16r9BE, 16r9C0, 16r9C7, 16r9C8, 16r9CB, 16r9CC, 16r9D7, 16r9D7, 16rA03, 16rA03,
+	16rA3E, 16rA40, 16rA83, 16rA83, 16rABE, 16rAC0, 16rAC9, 16rAC9, 16rACB, 16rACC, 16rB02,
+	16rB03, 16rB3E, 16rB3E, 16rB40, 16rB40, 16rB47, 16rB48, 16rB4B, 16rB4C, 16rB57, 16rB57,
+	16rBBE, 16rBBF, 16rBC1, 16rBC2, 16rBC6, 16rBC8, 16rBCA, 16rBCC, 16rBD7, 16rBD7, 16rC01,
+	16rC03, 16rC41, 16rC44, 16rC82, 16rC83, 16rCBE, 16rCBE, 16rCC0, 16rCC4, 16rCC7, 16rCC8,
+	16rCCA, 16rCCB, 16rCD5, 16rCD6, 16rCF3, 16rCF3, 16rD02, 16rD03, 16rD3E, 16rD40, 16rD46,
+	16rD48, 16rD4A, 16rD4C, 16rD57, 16rD57, 16rD82, 16rD83, 16rDCF, 16rDD1, 16rDD8, 16rDDF,
+	16rDF2, 16rDF3, 16rF3E, 16rF3F, 16rF7F, 16rF7F, 16r102B, 16r102C, 16r1031, 16r1031,
+	16r1038, 16r1038, 16r103B, 16r103C, 16r1056, 16r1057, 16r1062, 16r1064, 16r1067, 16r106D,
+	16r1083, 16r1084, 16r1087, 16r108C, 16r108F, 16r108F, 16r109A, 16r109C, 16r1715, 16r1715,
+	16r1734, 16r1734, 16r17B6, 16r17B6, 16r17BE, 16r17C5, 16r17C7, 16r17C8, 16r1923, 16r1926,
+	16r1929, 16r192B, 16r1930, 16r1931, 16r1933, 16r1938, 16r1A19, 16r1A1A, 16r1A55, 16r1A55,
+	16r1A57, 16r1A57, 16r1A61, 16r1A61, 16r1A63, 16r1A64, 16r1A6D, 16r1A72, 16r1B04, 16r1B04,
+	16r1B35, 16r1B35, 16r1B3B, 16r1B3B, 16r1B3D, 16r1B41, 16r1B43, 16r1B44, 16r1B82, 16r1B82,
+	16r1BA1, 16r1BA1, 16r1BA6, 16r1BA7, 16r1BAA, 16r1BAA, 16r1BE7, 16r1BE7, 16r1BEA, 16r1BEC,
+	16r1BEE, 16r1BEE, 16r1BF2, 16r1BF3, 16r1C24, 16r1C2B, 16r1C34, 16r1C35, 16r1CE1, 16r1CE1,
+	16r1CF7, 16r1CF7, 16r302E, 16r302F, 16rA823, 16rA824, 16rA827, 16rA827, 16rA880, 16rA881,
+	16rA8B4, 16rA8C3, 16rA952, 16rA953, 16rA983, 16rA983, 16rA9B4, 16rA9B5, 16rA9BA, 16rA9BB,
+	16rA9BE, 16rA9C0, 16rAA2F, 16rAA30, 16rAA33, 16rAA34, 16rAA4D, 16rAA4D, 16rAA7B, 16rAA7B,
+	16rAA7D, 16rAA7D, 16rAAEB, 16rAAEB, 16rAAEE, 16rAAEF, 16rAAF5, 16rAAF5, 16rABE3, 16rABE4,
+	16rABE6, 16rABE7, 16rABE9, 16rABEA, 16rABEC, 16rABEC, 16r11000, 16r11000, 16r11002,
+	16r11002, 16r11082, 16r11082, 16r110B0, 16r110B2, 16r110B7, 16r110B8, 16r1112C, 16r1112C,
+	16r11145, 16r11146, 16r11182, 16r11182, 16r111B3, 16r111B5, 16r111BF, 16r111C0, 16r111CE,
+	16r111CE, 16r1122C, 16r1122E, 16r11232, 16r11233, 16r11235, 16r11235, 16r112E0, 16r112E2,
+	16r11302, 16r11303, 16r1133E, 16r1133F, 16r11341, 16r11344, 16r11347, 16r11348, 16r1134B,
+	16r1134D, 16r11357, 16r11357, 16r11362, 16r11363, 16r11435, 16r11437, 16r11440, 16r11441,
+	16r11445, 16r11445, 16r114B0, 16r114B2, 16r114B9, 16r114B9, 16r114BB, 16r114BE, 16r114C1,
+	16r114C1, 16r115AF, 16r115B1, 16r115B8, 16r115BB, 16r115BE, 16r115BE, 16r11630, 16r11632,
+	16r1163B, 16r1163C, 16r1163E, 16r1163E, 16r116AC, 16r116AC, 16r116AE, 16r116AF, 16r116B6,
+	16r116B6, 16r11720, 16r11721, 16r11726, 16r11726, 16r1182C, 16r1182E, 16r11838, 16r11838,
+	16r11930, 16r11935, 16r11937, 16r11938, 16r1193D, 16r1193D, 16r11940, 16r11940, 16r11942,
+	16r11942, 16r119D1, 16r119D3, 16r119DC, 16r119DF, 16r119E4, 16r119E4, 16r11A39, 16r11A39,
+	16r11A57, 16r11A58, 16r11A97, 16r11A97, 16r11C2F, 16r11C2F, 16r11C3E, 16r11C3E, 16r11CA9,
+	16r11CA9, 16r11CB1, 16r11CB1, 16r11CB4, 16r11CB4, 16r11D8A, 16r11D8E, 16r11D93, 16r11D94,
+	16r11D96, 16r11D96, 16r11EF5, 16r11EF6, 16r11F03, 16r11F03, 16r11F34, 16r11F35, 16r11F3E,
+	16r11F3F, 16r11F41, 16r11F41, 16r16F51, 16r16F87, 16r16FF0, 16r16FF1, 16r1D165, 16r1D166,
+	16r1D16D, 16r1D172
+};
+
+spacingmark(c: int): int
+{
+	if(c < 16r900)
+		return 0;
+	lo := 0;
+	hi := len mctab / 2;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(c < mctab[2*m])
+			hi = m;
+		else if(c > mctab[2*m+1])
+			lo = m + 1;
+		else
+			return 1;
+	}
+	return 0;
 }
 
 isregional(c: int): int
@@ -3151,6 +3225,7 @@ lay(root: ref Box, width, height: int)
 	orthfinal(root);
 	shiftmarkers(root);
 	stuck = nil;
+	stuckf = nil;
 	applyscrolls(root);
 	(lastroot, lastvw, lastvh) = (root, width, height);
 	stickies(root, 0, 0, nil, width, height);
@@ -3700,7 +3775,7 @@ scrollto(b: ref Box, x, y: int): (int, int)
 {
 	if(b == nil || !isscroller(b) || b.kind == Kinline || b.kind == Ktext)
 		return (-1, -1);
-	stuckwas := stuck != nil;
+	stuckwas := stuck != nil || stuckf != nil;
 	inflow();
 	(cw, ch, sw, sh) := scrollsize(b);
 	(rx, ry) := scrollrev(b);
@@ -3794,6 +3869,13 @@ stickies(b: ref Box, ox, oy: int, port: ref Rect, vw, vh: int)
 {
 	x := ox + b.x;
 	y := oy + b.y;
+	if(port != nil && !isscroller(b))
+		for(li := 0; li < len b.lines; li++) {
+			fr := b.lines[li].frags;
+			for(fi := 0; fi < len fr; fi++)
+				if(fr[fi].kind == Fspan && fr[fi].box.st.position == Style->Psticky)
+					stickfrag(b, fr, fi, x, y, port);
+		}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		st := k.st;
@@ -3913,6 +3995,59 @@ stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
 	(s.laidx, s.laidy) = (k.x, k.y);
 }
 
+# An inline box sticky in a scroll container: its fragment fr[i] in a
+# line of b (whose border box is at x, y) kept in the scrollport inset
+# by its insets, within b's content box, and what is in it moved with
+# it, as relativeinlines moves them (position-sticky-inline)
+stickfrag(b: ref Box, fr: array of ref Frag, i, x, y: int, port: ref Rect)
+{
+	f := fr[i];
+	st := f.box.st;
+	cb := Rect((x + b.bl + b.pl, y + b.bt + b.pt), (x + b.w - b.br - b.pr, y + b.h - b.bb - b.pb));
+	fx := x + f.x;
+	fy := y + f.y;
+	ph := port.max.y - port.min.y;
+	dy := 0;
+	if(st.top.kind != Style->Lauto && fy < (t := port.min.y + res(st.top, ph)))
+		dy = t - fy;
+	if(st.bottom.kind != Style->Lauto && fy + dy + f.h > (lim := port.max.y - res(st.bottom, ph)))
+		dy = lim - (fy + f.h);
+	down := cb.max.y - (fy + f.h);
+	up := fy - cb.min.y;
+	if(dy > 0 && dy > down)
+		dy = max(down, 0);
+	if(dy < 0 && dy < -up)
+		dy = -max(up, 0);
+	pw := port.max.x - port.min.x;
+	dx := 0;
+	if(st.left.kind != Style->Lauto && fx < (l := port.min.x + res(st.left, pw)))
+		dx = l - fx;
+	if(st.right.kind != Style->Lauto && fx + dx + f.w > (rl := port.max.x - res(st.right, pw)))
+		dx = rl - (fx + f.w);
+	right := cb.max.x - (fx + f.w);
+	left := fx - cb.min.x;
+	if(dx > 0 && dx > right)
+		dx = max(right, 0);
+	if(dx < 0 && dx < -left)
+		dx = -max(left, 0);
+	if(dx == 0 && dy == 0) {
+		stuckf = (f, 0, 0) :: stuckf;	# (scrolling sticks it again)
+		return;
+	}
+	(x0, x1) := (f.x, f.x + f.w);
+	for(k := 0; k < len fr; k++) {
+		g := fr[k];
+		if(g != f && (g.box == nil || !inbox(g.box, f.box)) && !(g.kind != Fspan && g.x >= x0 && g.x + g.w <= x1))
+			continue;
+		if(g != f && g.kind == Fspan && !inbox(g.box, f.box))
+			continue;
+		shiftfrag(g, dx, dy);
+		stuckf = (g, dx, dy) :: stuckf;
+	}
+}
+
+stuckf: list of (ref Frag, int, int);	# inline fragments stickfrag moved, and by how much
+
 # Sticky boxes, as laid out.  Those in the viewport, for painting: as
 # the page scrolls each keeps its top or bottom inset in the viewport,
 # within its containing block (Position 3 §3.4).  BBC's header (sticky,
@@ -3975,6 +4110,10 @@ inflow()
 	for(l := stuck; l != nil; l = tl l)
 		((hd l).box.x, (hd l).box.y) = ((hd l).flowx, (hd l).flowy);
 	stuck = nil;
+	for(; stuckf != nil; stuckf = tl stuckf) {
+		(g, dx, dy) := hd stuckf;
+		shiftfrag(g, -dx, -dy);
+	}
 }
 
 # a scroll container scrolled: the sticky boxes stuck again
@@ -15881,11 +16020,13 @@ inlineintrinsic(b: ref Box): (int, int)
 				# overflow-wrap-min-content-size-001): its widest
 				# character, the first with what came before it
 				pre := word - w;
-				for(k := 0; k < len it.text; k++) {
-					c := it.face.width(it.text[k:k+1]);
+				ke := 0;
+				for(k := 0; k < len it.text; k = ke) {
+					ke = clusterend(it.text, k);	# (a cluster is not broken: word-break-min-content-006)
+					c := it.face.width(it.text[k:ke]);
 					if(k == 0)
 						c += pre;
-					if(k == len it.text - 1) {
+					if(ke >= len it.text) {
 						word = c;
 						c -= it.tls;
 					}
@@ -18235,7 +18376,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				# may break anywhere, before it (Text 3 §5.5;
 				# overflow-wrap-anywhere-010, -span-001, -inline-004)
 				room := real ln.avail + rmax(0.01, f.slack) - ln.x;
-				if(it.box.st.anywhere && len it.text > 1 && it.face.width(it.text[0:1]) <= room) {
+				if(it.box.st.anywhere && (c1 := clusterend(it.text, 0)) < len it.text && it.face.width(it.text[0:c1]) <= room) {
 					(head, tail) := splitword(it, room);
 					flbad = 1;
 					ln.frags = textfrag(ln, head) :: ln.frags;
@@ -19949,14 +20090,21 @@ splitword(it: ref Item, avail: real): (ref Item, ref Item)
 {
 	s := it.text;
 	w := 0.0;
-	for(k := 0; k < len s - 1; k++) {
-		cw := it.face.width(s[k:k+1]);
+	k := 0;
+	while(k < len s) {
+		ke := clusterend(s, k);	# (whole grapheme clusters)
+		if(ke >= len s)
+			break;
+		cw := it.face.width(s[k:ke]);
 		if(w + cw > avail && k > 0)
 			break;
 		w += cw;
+		k = ke;
 	}
 	if(k == 0)
-		k = 1;
+		k = clusterend(s, 0);
+	if(k >= len s)
+		return (nil, nil);
 	h := ref *it;
 	h.text = s[0:k];
 	h.w = it.face.width(h.text);
@@ -21117,7 +21265,9 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 	room := array[n] of real;
 	for(k = 0; k < n; k++) {
 		room[k] = fragrw(v[k]);
-		if(k + 1 < n)
+		if(v[k].edge == 0 && v[k].w == 0 && v[k].frag.kind == Ftext && len v[k].frag.text > 0 && isblankrun(v[k].frag.text))
+			room[k] = 0.0;	# hanging (set to no width) or removed: no room, wherever it was (trailing-space-and-text-alignment-rtl-001)
+		else if(k + 1 < n)
 			room[k] = v[k+1].logr - v[k].logr - real edgesin(frags, v[k].logx + v[k].w, v[k+1].logx);
 	}
 	x := real x0;

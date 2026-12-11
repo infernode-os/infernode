@@ -3418,6 +3418,7 @@ orthsize(b: ref Box, cbw, cbh: int): (int, int)
 	}
 	if(a < 0)
 		a = layvh;
+	sys->fprint(sys->fildes(2), "ORTH a=%d cbw=%d cbh=%d pcth=%d\n", a, cbw, cbh, pcth);
 	# measured for its content's width: its own width (its inner box's
 	# height) aside
 	if(b == nowidth)
@@ -4021,7 +4022,7 @@ stickies(b: ref Box, ox, oy: int, port: ref Rect, vw, vh: int)
 			stick(b, k, x, y, port, vw, vh);	# (an atomic inline by its box, which painting places it by)
 		kp := port;
 		if(isscroller(k) && k.kind != Kinline)
-			kp = ref Rect((x + k.x + k.bl, y + k.y + k.bt), (x + k.x + k.w - k.br, y + k.y + k.h - k.bb));
+			kp = ref Rect((x + k.x + k.bl + k.pl, y + k.y + k.bt + k.pt), (x + k.x + k.w - k.br - k.pr, y + k.y + k.h - k.bb - k.pb));	# the scrollport less its padding, as Chromium has it (position-sticky-large-top-2)
 		stickies(k, x, y, kp, vw, vh);
 	}
 }
@@ -9410,7 +9411,33 @@ gridabsarea(b, k: ref Box, cols: array of ref Track, cpos: array of int, colgap:
 		r.min.y = b.bt + b.pt + gridlinestart(rows, rpos, r0, rowgap);
 	if(r1 >= 0)
 		r.max.y = b.bt + b.pt + gridlineend(rows, rpos, r1, rowgap);
+	# a subgrid's lines lie within its content box: an edge track
+	# its padding more than fills is no wider than nothing
+	# (abs-pos-002: 30px less 36 of padding and border)
+	if(issubgrid(b, 1)) {
+		(lo, hi) := (b.bl + b.pl, b.w - b.br - b.pr);
+		if(c1 >= 0)
+			r.max.x = clampi(r.max.x, lo, hi);
+		if(c0 >= 0)
+			r.min.x = clampi(r.min.x, lo, hi);
+	}
+	if(issubgrid(b, 0)) {
+		(lo, hi) := (b.bt + b.pt, b.h - b.bb - b.pb);
+		if(r0 >= 0)
+			r.min.y = clampi(r.min.y, lo, hi);
+		if(r1 >= 0)
+			r.max.y = clampi(r.max.y, lo, hi);
+	}
 	return r;
+}
+
+clampi(v, lo, hi: int): int
+{
+	if(v > hi)
+		v = hi;
+	if(v < lo)
+		v = lo;
+	return v;
 }
 
 # the lines an absolutely positioned child names in one axis, in the
@@ -11281,6 +11308,18 @@ sizerowsgap := 0;
 stretchbox: ref Box;
 stretchbh := -1;
 
+# a grid item that is a grid, stretched in its rows: definite there,
+# so its own rows of flexible size are (standalone-axis-size-011)
+gridstretchgrid(b, k: ref Box): int
+{
+	if(k.kind != Kgrid || k.st.height.kind != Style->Lauto || k.st.aspect > 0.0 || k.st.mt.kind == Style->Lauto || k.st.mb.kind == Style->Lauto)
+		return 0;
+	al := k.st.alignself;
+	if(al == Style->ALauto)
+		al = b.st.alignitems;
+	return al == Style->ALstretch || al == Style->ALnormal;
+}
+
 gridstretchy(b, k: ref Box): int
 {
 	al := k.st.alignself;
@@ -11444,17 +11483,32 @@ rowarea(r0, r1: int): int
 # names, where they are definite; -1 otherwise
 kidrowarea(b, k: ref Box, auto: int): int
 {
+	return kidrowareah(b, k, auto, definiteh(b));
+}
+
+kidrowareah(b, k: ref Box, auto, h: int): int
+{
 	if(b.kind != Kgrid || b.st.gridrows == nil || issubgrid(b, 0))
 		return -1;
 	gap := 0;
 	if(b.st.rowgap.kind != Style->Lnormal)
 		gap = res(b.st.rowgap, 0);
-	h := definiteh(b);
 	(rows, names) := tracks(b.st.gridrows, h, gap);
 	(r0, r1) := gridspan(k.st.rowstart, k.st.rowend, names, len rows, nil, 0);
+	fr := frrows(rows, h, gap);
 	if(r0 < 0) {
-		if(auto < 0)
-			return -1;
+		if(auto < 0) {
+			# auto-placed, its row not known: rows all alike, any
+			# (standalone-axis-size-011: repeat(4, 1fr))
+			sp := spanof(-1, -1, k.st.rowstart, k.st.rowend);
+			if(fr == nil || sp > len rows)
+				return -1;
+			a := frarea(fr, 0, sp, gap);
+			for(j := 1; j + sp <= len rows; j++)
+				if(frarea(fr, j, j + sp, gap) != a)
+					return -1;
+			return a;
+		}
 		r0 = auto;
 		r1 = r0 + spanof(-1, -1, k.st.rowstart, k.st.rowend);
 	}
@@ -11462,7 +11516,54 @@ kidrowarea(b, k: ref Box, auto: int): int
 	(sizerows, sizerowsh, sizerowsgap) = (rows, h, gap);
 	a := rowarea(r0, r1);
 	(sizerows, sizerowsh, sizerowsgap) = (orows, orowsh, orowsgap);
+	if(a < 0 && fr != nil && r0 >= 0 && r1 <= len rows && r1 > r0)
+		a = frarea(fr, r0, r1, gap);
 	return a;
+}
+
+# rows of fixed and flexible sizes alone in a definite height h: the
+# size of each, the flexible ones sharing what the fixed leave (§12.7,
+# no content to hold one open); nil if any is otherwise
+frrows(rows: array of ref Track, h, gap: int): array of real
+{
+	if(h < 0 || len rows == 0)
+		return nil;
+	left := real (h - gap * (len rows - 1));
+	sfr := 0.0;
+	for(j := 0; j < len rows; j++) {
+		tr := rows[j];
+		case tr.hi.kind {
+		Tfixed =>
+			if(tr.lo.kind != Tfixed)
+				return nil;
+			left -= tr.hi.v;
+		Tfr =>
+			if(tr.lo.kind != Tauto && !(tr.lo.kind == Tfixed && tr.lo.v == 0.0))
+				return nil;
+			sfr += tr.hi.v;
+		* =>
+			return nil;
+		}
+	}
+	if(sfr > 0.0 && sfr < 1.0)
+		sfr = 1.0;	# (factors below 1 take their share of the space alone)
+	a := array[len rows] of real;
+	for(j = 0; j < len rows; j++)
+		if(rows[j].hi.kind == Tfixed)
+			a[j] = rows[j].hi.v;
+		else if(left > 0.0)
+			a[j] = left * rows[j].hi.v / sfr;
+		else
+			a[j] = 0.0;
+	return a;
+}
+
+frarea(fr: array of real, r0, r1, gap: int): int
+{
+	h := 0.0;
+	for(j := r0; j < r1; j++)
+		h += fr[j];
+	return int h + gap * (r1 - r0 - 1);
 }
 
 sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap: int, b: ref Box)
@@ -16006,16 +16107,17 @@ intrinsic1(b: ref Box): (int, int)
 			cmx := array[len cols] of {* => 0};
 			fmn := array[len cols] of {* => 0};	# spans over fr columns: min-content alone
 			c := 0;
+			gbh := definiteh(b);	# (before its items set stretchbox)
 			for(i := 0; i < len b.kids; i++) {
 				k := b.kids[i];
 				if(isabs(k))
 					continue;
 				edges(k, 0);
 				kp := pcth;
-				if((ra := kidrowarea(b, k, -1)) >= 0)
+				if((ra := kidrowareah(b, k, -1, gbh)) >= 0)
 					{
 				pcth = ra;
-				if(gridstretchy(b, k))
+				if(gridstretchy(b, k) || gridstretchgrid(b, k))
 					(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
 			}
 				(kmn, kmx) := contribution(k);
@@ -16353,16 +16455,19 @@ intrinsic1(b: ref Box): (int, int)
 		gb: list of (int, int, int, int);	# a grid's items aligned by baselines in its column (colbaseshims)
 		gbm := array[2] of {* => -1};
 		gbr := array[2] of {* => 0};
+		gbh := -1;	# a grid's height, before its items are measured (a stretched one's, as stretchbox has it)
+		if(b.kind == Kgrid)
+			gbh = definiteh(b);
 		for(i := 0; i < len b.kids; i++) {
 			k := b.kids[i];
 			if(isabs(k))
 				continue;	# out of flow: github.com's nav dropdown made each item as wide as itself
 			edges(k, 0);
 			kp := pcth;
-			if(b.kind == Kgrid && (ra := kidrowarea(b, k, nrow)) >= 0)
+			if(b.kind == Kgrid && (ra := kidrowareah(b, k, nrow, gbh)) >= 0)
 				{
 				pcth = ra;
-				if(gridstretchy(b, k))
+				if(gridstretchy(b, k) || gridstretchgrid(b, k))
 					(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
 			}
 			nrow++;
@@ -17399,7 +17504,7 @@ eaw(c: int): int
 # space collapsed about them, so that the text either side is one run
 # to the word splitter (it rounds per word: segment-break-
 # transformation-punctuation-001).  The rest become spaces later.
-segbreaks(s: string, keepnl, cj: int): string
+segbreaks(s: string, keepnl, cj: int, b: ref Box): string
 {
 	for(i := 0; i < len s; i++)
 		if(s[i] == '\n' && !keepnl)
@@ -17433,10 +17538,27 @@ segbreaks(s: string, keepnl, cj: int): string
 				q++;
 			if(removable(s[p], s[q], cj))
 				continue;
+		} else if(nl && b != nil && (i0 == 0 && i < len s && edgechar(b, -1) == 16r200B || i == len s && i0 > 0 && edgechar(b, 1) == 16r200B)) {
+			# at the text's edge, beside a zero width space in the
+			# text before or after it, through inline boxes and past
+			# out-of-flow ones (segment-break-transformation-018, -019)
+			continue;
 		}
 		r += s[i0:i];
 	}
 	return r;
+}
+
+# the character nearest b in the text before it (dir -1) or after it
+# (1), through inline boxes and past out-of-flow ones, or -1
+edgechar(b: ref Box, dir: int): int
+{
+	(t, f) := besidetext(b, dir);
+	if(f <= 0 || len t == 0)
+		return -1;
+	if(dir < 0)
+		return t[len t - 1];
+	return t[0];
 }
 
 # Is the segment break between a and b removed?  Beside a zero width
@@ -17689,7 +17811,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 	nowrap := ws == Style->Wnowrap || ws == Style->Wpre;
 	ls := st.letterspacing;
 	if(collapsesp)
-		s = segbreaks(s, keepnl, cjklang(lang));
+		s = segbreaks(s, keepnl, cjklang(lang), b);
 	# hyphens: auto: a soft hyphen where the language's patterns allow
 	# a break in a word, as a browser does with a known language
 	# (not under line-break: anywhere, which applies none: Text 3 §5.3,
@@ -17794,7 +17916,9 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 					k0 = k;
 				}
 			lbbreakall = 0;
-		} else if(st.wordspacing != 0.0 && hassep(word)) {
+		} else if((st.wordspacing != 0.0 || st.align == Style->Ajustify || st.alignlast == Style->Ajustify) && hassep(word)) {
+			# (justified, each separator takes a share as a space does:
+			# white-space-pre-wrap-justify-002's no-break spaces)
 			# word-spacing goes after each word-separator character,
 			# a no-break space too (Text 3 §7.1; word-spacing-remove-space-002):
 			# each its own word, glued to the one before (no break)
@@ -18915,6 +19039,8 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			if(it.box.kind == Kmarker && !it.box.st.listinside) {
 				fr := textfrag(ln, it);
 				fr.x = ir(ln.x - it.w);
+				fr.fx = ln.x - it.w - real fr.x;	# its glyphs end where the content starts, unrounded (list-style-type-string-002)
+				fr.wfx = 0.0;
 				if(it.box.img != nil)
 					fr.x = ir(ln.x) - it.box.iw - 7;	# Blink's: the image's width and 7px before the content
 				else if(symbolmarker(it.box) && it.face != nil)
@@ -20939,9 +21065,12 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			f.fw = 0.0;
 			continue;
 		}
-		if(f.kind == Ftext && isblankrun(f.text) && f.box.st.whitespace == Style->Wprewrap && !forced ||
+		if(f.kind == Ftext && isblankrun(f.text) && f.box.st.whitespace == Style->Wprewrap && (!forced || hanging != nil) ||
 		   f.kind == Ftext && hangsep(f.text) && hangable(f.box.st) ||
 		   f.kind == Ftext && f.text == " " && collapsible(f.box.st)) {
+			# (before a forced break, preserved spaces hang only when
+			# something hanging unconditionally comes between them:
+			# hanging-whitespace-002)
 			# so does an ideographic space (Text 3 §4.1.3, other space
 			# separators), and a space among them, which is not at
 			# the line's end and so is not removed (trailing-ideographic-space-002)
@@ -21297,6 +21426,13 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside && ln.para % 2 == 1 && b.st.dirrtl) {
 			# in a right-to-left item, past the line's right edge as
 			# far as it was before its start (list-style-type-string-003)
+			if(f.box.img == nil && !symbolmarker(f.box)) {
+				# a string's glyphs from where its end mirrored falls, unrounded
+				r := real (x0 + ln.avail) - (real f.x + f.fx - f.wfx + f.fw);
+				f.x = ir(r);
+				f.fx = f.wfx + r - real f.x;
+				continue;
+			}
 			f.x = x0 + ln.avail - (f.x + f.w);
 			f.fx = f.wfx;	# (its glyphs from there, whole)
 			continue;
@@ -21807,6 +21943,11 @@ controls(text: array of int, n: int, st: ref St, open: int): int
 	return n;
 }
 
+breakspaces(f: ref Frag): int
+{
+	return f.box != nil && f.box.st != nil && f.box.st.whitespace == Style->Wbreakspaces;
+}
+
 # L1 and L2 for a line: its text and atomic fragments, in logical
 # order with their levels, take their visual order; trailing white
 # space takes the paragraph level.  Inline boxes' fragments then
@@ -21888,7 +22029,9 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 	for(i = 0; i < n; i++)
 		lev[i] = v[i].level;
 	# L1: trailing white space at the paragraph level
-	for(k = n - 1; k >= 0 && (v[k].edge != 0 || v[k].frag.kind == Ftext && isblankrun(v[k].frag.text)); k--)
+	# (not spaces under break-spaces: they do not hang, and stay where
+	# the run put them: trailing-space-and-text-alignment-rtl-004)
+	for(k = n - 1; k >= 0 && (v[k].edge != 0 || v[k].frag.kind == Ftext && isblankrun(v[k].frag.text) && !breakspaces(v[k].frag)); k--)
 		lev[k] = para;
 	order := bidi->reorder(lev);
 	# each one's room is up to the next one's logical place, less any

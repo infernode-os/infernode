@@ -72,6 +72,8 @@ behind(fam: int): int
 		return Sans;
 	Times =>
 		return Serif;
+	Mono or Serif =>
+		return Sans;	# what DejaVu Sans Mono and Serif lack (Hebrew), DejaVu Sans's, as fontconfig has it, before the bitmap font (tab-bidi-001: a dagesh on its letter)
 	}
 	return -1;
 }

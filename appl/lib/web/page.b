@@ -1705,6 +1705,19 @@ fontmetrics(family: list of string, weight, italic: int, size: real): (real, rea
 	f := fontsm->face(family, weight, italic, size);
 	if(f == nil)
 		return (size/2.0, size/2.0);
+	# ch where no font named has a "0": half an em, an em upright (Values 4 §6.1.1;
+	# ch-unit-019's icon font).  A downloaded family without one in its
+	# ranges passes it to the next named (ch-unit-018)
+	nweb := 0;
+	for(t := f; t != nil && t.parts != nil; t = t.next) {
+		nweb++;
+		one := ref *t;
+		one.next = nil;
+		if(one.has('0'))
+			return (f.xheight(), f.width("0"));
+	}
+	if(nweb > 0 && nweb >= len family)
+		return (f.xheight(), -1.0);	# (none: the ch unit takes its fallback)
 	return (f.xheight(), f.width("0"));
 }
 

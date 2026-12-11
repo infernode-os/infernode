@@ -3278,7 +3278,7 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 		have := real env.width;
 		if(nm == "height" || nm == "device-height")
 			have = real env.height;
-		(ok, l) := length(val, ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0, 1.0));
+		(ok, l) := length(val, ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0, 1.0, 0));
 		if(!ok || l.kind != Lpx)
 			return 0;
 		return cmp(have, op, l.px);
@@ -3420,7 +3420,7 @@ supportsdecl(v: array of ref Tok): int
 	if(anyvar(val))
 		return css->validvars(val);	# a var() anywhere in it makes any value valid at parse time, unless it is malformed itself (Variables 1; variable-supports-09, -13)
 	s := St.new();
-	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0);
+	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0);
 	lh := longhands(nm, val);
 	if(lh == nil)
 		return 0;
@@ -4107,6 +4107,7 @@ Ctx: adt {
 	fam:	list of string;	# the font, for ex and ch units
 	weight, italic:	int;
 	mscale:	real;	# what font-size-adjust scales the font by, for ex and ch units
+	upright:	int;	# vertical with text-orientation upright: ch is the vertical advance, an em (Values 4 §6.1.1)
 };
 
 # (x-height, width of "0") in px for a font, from whoever lays the text
@@ -4164,7 +4165,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	root := d.root();
 	if(root == 0)
 		return c;
-	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
+	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;	# filter for each element's children
 	# with shadow roots, the flat tree: a node inherits from its parent
@@ -4325,7 +4326,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		}
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
 			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St);
-		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
+		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
 		seen: list of int;
 		starts: list of int;
 		for(l := d.changed; l != nil; l = tl l)
@@ -4381,7 +4382,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
 		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n));
 	cqcomp = c;
-	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
+	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
 	for(; outs != nil; outs = tl outs)
@@ -4564,7 +4565,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
 		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n));
 	cqcomp = c;
-	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
+	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
 	for(; outs != nil; outs = tl outs)
@@ -4850,7 +4851,7 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St);
 	cqcomp = c;
 	m := matcher(d, env);
-	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0);
+	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
 	share := array[Nshare] of list of (string, ref Shared);
 	ps: ref St;
 	pf: array of int;
@@ -5590,8 +5591,9 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	# the writing mode and direction first: they say which sides the
 	# logical properties are
 	for(i = 0; i < len mds; i++)
-		if(mds[i].decl.name == "writing-mode" || mds[i].decl.name == "direction")
+		if(mds[i].decl.name == "writing-mode" || mds[i].decl.name == "direction" || mds[i].decl.name == "text-orientation")
 			applydecl(st, mds[i].decl, parent, ctx);
+	ctx.upright = st.wmode != WMhtb && st.torient == 1;
 	# the font first, for em, ex and ch units; a font-size in those
 	# units is the parent's
 	ctx.fs = pfs;
@@ -5625,7 +5627,10 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		a := 0.0;
 		case st.fsadjkind {
 		FAex => a = xh;
-		FAch => a = zw;
+		FAch =>
+			a = zw;
+			if(a < 0.0)
+				a = 0.5 * st.fontsize;
 		}
 		if(a > 0.0)
 			ctx.mscale = st.fsadj * st.fontsize / a;
@@ -6381,6 +6386,13 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 	"ex" or "cap" or "ch" =>
 		if(fontmetrics != nil) {
 			(xh, zw) := fontmetrics(ctx.fam, ctx.weight, ctx.italic, ctx.fs);
+			if(u == "ch" && zw < 0.0) {
+				# no "0" in the fonts named: half an em, an em
+				# upright (Values 4 §6.1.1; ch-unit-019)
+				if(ctx.upright)
+					return (1, n*ctx.fs*ctx.mscale);
+				return (1, n*ctx.fs*0.5*ctx.mscale);
+			}
 			if(u == "ch")
 				return (1, n*zw*ctx.mscale);
 			return (1, n*xh*ctx.mscale);
@@ -7366,7 +7378,7 @@ channels(t: ref Tok): (int, array of (int, real), (int, real))
 		Kfunction =>
 			# (an angle in it as its degrees: a hue)
 			x = ref Tok(x.kind, x.s, x.n, x.flag, anglenums(x.kids));
-			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0));
+			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0));
 			if(e == nil)
 				return (0, nil, alpha);
 			(nil, p, pc) := fold(e);
@@ -11475,7 +11487,7 @@ tracklen(t: ref Tok): (int, Len)
 	env := lastenv;
 	if(env == nil)
 		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
-	e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, env, 1, nil, 400, 0, 1.0));
+	e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, env, 1, nil, 400, 0, 1.0, 0));
 	if(e == nil)
 		return (0, px(0.0));
 	(lin, p, pc) := fold(e);
@@ -11529,6 +11541,8 @@ families(v: array of ref Tok): list of string
 		for(k := 0; k < len x; k++) {
 			case x[k].kind {
 			Kstring =>
+				if(len x != 1)
+					return nil;	# a string is a name alone, not with identifiers (font-family-invalid-characters-006)
 				nm = x[k].s;
 			Kident =>
 				if(nm != "")

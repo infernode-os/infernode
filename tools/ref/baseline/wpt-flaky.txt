@@ -104,3 +104,6 @@ css/CSS2/tables/table-anonymous-objects-161.xht
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its onload script changes a text node after the first layout)
 css/css-position/position-absolute-dynamic-static-position-floats-003.html
 # (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes the box's inset after the first layout)
+css/css-position/sticky/position-sticky-right-002.html
+# (passes alone three runs in three on the gated build; failed in a
+# whole run with nothing that touches it changed: its onload scrolls)

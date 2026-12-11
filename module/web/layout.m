@@ -148,7 +148,7 @@ Layout: module
 		fx:	real;		# Ftext, Fatomic: where on the line it starts less x, a fraction of a pixel
 		wfx:	real;		# Ftext, Fatomic: the same of where the line's run of glyphs begins: its glyphs (an atomic's text) go fx-wfx past x, rounded once (fonts' drawat)
 		fw:	real;		# Ftext: its width unrounded, as w was when set
-		jx:	int;		# how far justification moved it (a block ellipsis takes it back)
+		jx:	int;		# how far justification moved it, in 1/1024 px (a block ellipsis takes it back)
 	};
 
 	build:	fn(d: ref Dom->Doc, c: ref Style->Computed): ref Box;

@@ -756,7 +756,8 @@ dumpnode(d: ref Doc, n, depth: int, s: string): string
 		}
 		s += ind + "<" + pfx + nd.name + ">\n";
 		for(a := sortattrs(nd.attrs); a != nil; a = tl a)
-			s += ind + "  " + (hd a).t0 + "=\"" + (hd a).t1 + "\"\n";
+			if((hd a).t0 == nil || (hd a).t0[0] != 0)	# (not an internal one: XMLNS)
+				s += ind + "  " + (hd a).t0 + "=\"" + (hd a).t1 + "\"\n";
 		if(nd.tag == Ttemplate && nd.ns == HTML) {
 			s += ind + "  content\n";
 			depth++;

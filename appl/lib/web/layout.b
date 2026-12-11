@@ -4428,6 +4428,30 @@ specw(b: ref Box, v: Len, cbw: int): int
 	return -1;
 }
 
+# a table row with a height of its own
+rowspec2(row: ref Box): int
+{
+	return row.st.height.kind != Style->Lauto;
+}
+
+Jxunit: con 1024;	# a Frag's jx is in 1/1024 px
+
+# what a box's given height, sh pixels, was rounded by: 62.5px, or 75%
+# of 70, is a half (flexbox-overflow-vert-001-ref)
+spechfrac(b: ref Box, cbh, sh: int): real
+{
+	v := b.st.height;
+	if(v.kind != Style->Lpx && v.kind != Style->Lcalc || cbh < 0 && (v.kind == Style->Lcalc || v.pct != 0.0))
+		return 0.0;
+	r := v.resolve(real cbh);
+	if(!b.st.borderbox)
+		r += real vextra(b);
+	f := r - real sh;
+	if(f <= -1.0 || f >= 1.0)
+		return 0.0;
+	return f;
+}
+
 spech(b: ref Box, v: Len, cbh: int): int
 {
 	case v.kind {
@@ -5668,7 +5692,16 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	# its height its content's: its bottom where the content's true one is
 	if(sh < 0 && b.h == contenth + vextra(b) && ef > -0.5 && ef < 0.5)
 		endfrac = ef;
-	else
+	else if(sh >= 0 && b.h == sh && b.kind == Kblock && b.orth == nil && b != imposed
+	&& (hf := spechfrac(b, cbh, sh)) != 0.0) {
+		# a height of 62.5px: its edges snapped where they fall and the
+		# fraction carried on, as a replaced box's (flexbox-basic-block-vert-001-ref)
+		if((s2 := ir(tf + real b.h + hf)) != b.h && s2 > 0) {
+			hf += real (b.h - s2);
+			b.h = s2;
+		}
+		endfrac = tf + hf;
+	} else
 		endfrac = tf;
 	b.hf = endfrac - tf;
 	# align-content in a block container taller than its content
@@ -6589,7 +6622,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			avail = ca;
 		}
 		resolveflex(ln.items, real (avail - gapmain * nz(len ln.items - 1)));
-		if(row) {
+		{
 			# a row's items are as wide as their edges, each rounded
 			# where it falls, apart: 53.5 and 16.5 are 54 and 16, not
 			# 54 and 17 (Chromium snaps each edge; flexbox-overflow-horiz-002);
@@ -6605,6 +6638,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				fi.main = real (ir(e) - ir(xs));
 				xs = e + real (fi.mm + gapmain);
 			}
+			# (a column's the same, down it: flexbox-basic-block-vert-001)
 		}
 		cross := 0;
 		for(j := 0; j < len ln.items; j++) {
@@ -13417,11 +13451,28 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			spread(rowh, 0, nr, extra, wt);
 		}
 	}
+	# a row as tall as a cell of a height given in fractions (37.4px)
+	# is that tall, its edges snapped where they fall, as blocks of that
+	# height are (subpixel-table-cell-height-001)
+	rowf := array[nr] of {* => 0.0};
+	if(sh < 0)
+		for(cl2 = t.cells; cl2 != nil; cl2 = tl cl2) {
+			c := hd cl2;
+			if(c.rs == 1 && c.box.h == rowh[c.r] && !rowspec2(t.rows[c.r]) && (f := spechfrac(c.box, -1, c.box.h)) > rowf[c.r])
+				rowf[c.r] = f;
+		}
 	rowy := array[nr + 1] of int;
 	y = gridtop + sy;
+	yr := real y;
 	for(r = 0; r < nr; r++) {
 		rowy[r] = y;
-		y += rowh[r] + sy;
+		if(rowf[r] != 0.0) {
+			e := yr + real rowh[r] + rowf[r];
+			rowh[r] = ir(e) - y;
+			yr = e + real sy;
+		} else
+			yr += real (rowh[r] + sy);
+		y = ir(yr);
 	}
 	rowy[nr] = y;
 	b.tb = t.tb;
@@ -19841,7 +19892,12 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		# all of it moved back by as much as it moved it
 		for(i = 0; i < len ln.frags; i++) {
 			f := ln.frags[i];
-			f.x -= f.jx;
+			if(f.jx != 0) {
+				a := real f.jx / real Jxunit;
+				f.x -= ir(a);
+				if(f.kind == Ftext)
+					f.fx -= a - real ir(a);	# and the fraction (webkit-line-clamp-053)
+			}
 			f.jx = 0;
 			if(f.kind == Ftext && f.text == " " && (nat := ir(f.fw)) < f.w)
 				f.w = nat;
@@ -19990,7 +20046,9 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 			for(i = 0; i < len a; i++) {
 				f := a[i];
 				sp := f.kind == Ftext && f.text == " " && f.w > 0 && f.x < ef.x;
-				f.x += ir(acc);	# (whole pixels, as justification moves them)
+				f.x += ir(acc);	# (as justification moves them: the glyphs to the fraction)
+				if(f.kind == Ftext)
+					f.fx += acc - real ir(acc);
 				if(sp) {
 					acc += per;
 					f.w += ir(per);
@@ -21197,11 +21255,15 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 					}
 					f.w += ir(real ne * per) - ir(real ns * per);
 					f.x += ir(real ns * per);
-					f.jx += ir(real ns * per);
+					f.jx += Jxunit * ir(real ns * per);
 					continue;
 				}
 				f.x += ir(acc);
-				f.jx += ir(acc);
+				if(f.kind == Ftext) {
+					f.fx += acc - real ir(acc);	# glyphs where they fall, unrounded, as inter-character has them (text-align-last-justify)
+					f.jx += int (acc * real Jxunit);	# (rounded)
+				} else
+					f.jx += Jxunit * ir(acc);
 				if(jspace(f, hanging)) {
 					acc += per;
 					f.w += ir(per);
@@ -21686,11 +21748,13 @@ partwidth(it: ref Item, a, e: int): real
 {
 	if(a == 0 && e == len it.text)
 		return it.w;
-	fw := it.face.width(it.text);
-	pw := it.face.width(it.text[a:e]);
+	# bidi controls have no glyph and take no letter-spacing (bidi-005)
+	fw := it.face.width(noignorable(it.text));
+	pt := it.text[a:e];
+	pw := it.face.width(noignorable(pt));
 	extra := it.w - fw;	# letter-spacing over the word
-	if(extra != 0.0 && len it.text > 0)
-		pw += extra * real (e - a) / real len it.text;
+	if(extra != 0.0 && (n := spacedn(it.text)) > 0)
+		pw += extra * real spacedn(pt) / real n;
 	return pw;
 }
 
@@ -28033,6 +28097,19 @@ hassep(s: string): int
 	return 0;
 }
 
+noignorable(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(ignorable(s[i])) {
+			r := s[0:i];
+			for(; i < len s; i++)
+				if(!ignorable(s[i]))
+					r[len r] = s[i];
+			return r;
+		}
+	return s;
+}
+
 spacedn(s: string): int
 {
 	n := 0;
@@ -28044,6 +28121,8 @@ spacedn(s: string): int
 
 tw(fc: ref Typeface, s: string, ls: real): real
 {
+	if(len s == 1 && ignorable(s[0]))
+		return 0.0;	# a bidi control alone, say: no glyph, not a missing one's (bidi-005)
 	if(ls == 0.0 || len s <= 1)
 		return fc.width(s);
 	w := 0.0;

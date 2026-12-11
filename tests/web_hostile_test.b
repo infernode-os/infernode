@@ -371,6 +371,40 @@ testBorderGradient(t: ref T)
 	t.assert(ms < 8000, sys->sprint("ten paints of large boxes with a gradient border image took %d ms", ms));
 }
 
+# Border images on edges millions of pixels long, stretched, repeated,
+# rounded and spaced, the middle filled: each part's tiles were listed
+# from the first and each scaled whole, column by column, so one paint
+# of the stretched edge drew millions of columns and a repeated one
+# listed a tile for every 80 pixels of it (charon-fuzz 808833); only
+# what meets the window is made now; and a gradient's image for a box
+# 30 million pixels wide was a million pixels made in Limbo, for each
+# box at each paint (now no more than 8192 along a side, kept)
+testBorderImageHuge(t: ref T)
+{
+	fd := sys->open("/tests/imgload/rb.png", Sys->OREAD);
+	if(fd == nil)
+		t.skip(sys->sprint("no picture: %r"));
+	b := array[65536] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		t.skip(sys->sprint("no picture: %r"));
+	writebytes(t, "bi.png", b[0:n]);
+	s := "<style>div { width: 150000px; height: 150000px; border: 40px solid; margin: 4px }</style>";
+	for(i := 0; i < 8; i++)
+		s += "<p style='width: 30000000px; height: 0; border: 10px solid; border-image: repeating-radial-gradient(red 10px, blue 20px) 95 stretch'></p>";
+	for(l := "stretch" :: "repeat" :: "round" :: "space" :: "repeat stretch" :: nil; l != nil; l = tl l)
+		s += "<div style='border-image: url(bi.png) 30% fill " + hd l + "'></div>";
+	s += "<div style='width: 10px; height: 10px; border: 10px solid; border-left-width: 99999999999999px; border-image: linear-gradient(red, blue) 30% stretch'></div>";
+	s += "<div style='width: 10px; height: 10px; border: 10px solid; border-top-width: 20000000px; border-image: url(bi.png) 1 fill round'></div>";
+	writefile(t, "borderimg.html", s);
+	t0 := sys->millisec();
+	for(i = 0; i < 3; i++)
+		renderclean(t, "borderimg.html", 800, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("borderimg.html %d ms", ms));
+	t.assert(ms < 6000, sys->sprint("three paints of huge boxes with a border image took %d ms", ms));
+}
+
 # lengths in an image's EXIF that are not lengths: a PNG eXIf chunk of
 # nearly 2^31 bytes (i+8+l wrapped and passed the bound), a JPEG APP1
 # Exif segment shorter than its own header, an IFD at nearly 2^31; each
@@ -556,6 +590,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LongWordBreak", testLongWordBreak);
 	run("BidiLongLine", testBidiLongLine);
 	run("BorderGradient", testBorderGradient);
+	run("BorderImageHuge", testBorderImageHuge);
 	run("ExifLengths", testExifLengths);
 	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);

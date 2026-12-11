@@ -15109,6 +15109,9 @@ roundeddraw(dst: ref Image, r: Rect, src: ref Image, sp: Point, path: ref Path)
 # area, the edges along its sides, stretched or tiled, the middle into
 # the rest when fill is asked; it takes the place of the border styles
 Maxgradimg: con 1 << 19;	# pixels of a gradient made for a border image
+Maxgradside: con 8192;	# and along either side
+
+bimgrads: list of (ref St, int, int, ref Image);	# gradients made for border images
 
 paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 {
@@ -15122,7 +15125,7 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	ol := bimoutset(bi.outset[3], b.bl);
 	area := Rect((r.min.x - ol, r.min.y - ot), (r.max.x + oright, r.max.y + ob));
 	img: ref Image;
-	gs := 1.0;	# the image's pixels to one of the area's (a gradient's)
+	(gsx, gsy) := (1.0, 1.0);	# the image's pixels to one of the area's, across and down (a gradient's)
 	gbg: ref Style->Bg;	# the gradient, made once the slices are known
 	u := bgurl(bi.src);
 	if(u == nil) {
@@ -15135,17 +15138,37 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 		# given in the area's pixels scaled with it (a box 583pt padded
 		# made millions of pixels for each paint, of each of a list's
 		# items, and a page never finished)
+		# (and no more than Maxgradside along either: a box 33 million
+		# pixels wide and 20 high was made 937877 by 1, every paint,
+		# charon-fuzz 808833)
 		(gw, gh) := (area.dx(), area.dy());
 		if(real gw * real gh > real Maxgradimg) {
-			gs = math->sqrt(real Maxgradimg / (real gw * real gh));
-			gw = max(1, ir(real gw * gs));
-			gh = max(1, ir(real gh * gs));
+			gs := math->sqrt(real Maxgradimg / (real gw * real gh));
+			(gsx, gsy) = (gs, gs);
 		}
-		img = display.newimage(Rect((0, 0), (gw, gh)), Draw->RGBA32, 0, Draw->Transparent);
-		if(img == nil)
-			return 0;
-		gbg = ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
-			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0);
+		if(real gw * gsx > real Maxgradside)
+			gsx = real Maxgradside / real gw;
+		if(real gh * gsy > real Maxgradside)
+			gsy = real Maxgradside / real gh;
+		gw = max(1, ir(real gw * gsx));
+		gh = max(1, ir(real gh * gsy));
+		# made once for a style and an area (a page's paints made it
+		# again each time, half a million pixels in Limbo, for every
+		# box with it: charon-fuzz 808833)
+		for(gl := bimgrads; gl != nil; gl = tl gl) {
+			(gst, gaw, gah, gimg) := hd gl;
+			if(gst == b.st && gaw == area.dx() && gah == area.dy()) {
+				img = gimg;
+				break;
+			}
+		}
+		if(img == nil) {
+			img = display.newimage(Rect((0, 0), (gw, gh)), Draw->RGBA32, 0, Draw->Transparent);
+			if(img == nil)
+				return 0;
+			gbg = ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
+				Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0);
+		}
 	} else if((svg := bgsvgof(u)) != nil) {
 		# an SVG at its own size, or the area's where it has none
 		# (border-image-image-type-001)
@@ -15178,10 +15201,10 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	# that overlap are scaled down together, to whole pixels rounded
 	# up, so that a 1 by 1 image sliced at 100% still has its corners
 	# (§6.2; border-image-006)
-	st := slicev(bi.slice[0], ih, gs);
-	sr := slicev(bi.slice[1], iw, gs);
-	sb := slicev(bi.slice[2], ih, gs);
-	sl := slicev(bi.slice[3], iw, gs);
+	st := slicev(bi.slice[0], ih, gsy);
+	sr := slicev(bi.slice[1], iw, gsx);
+	sb := slicev(bi.slice[2], ih, gsy);
+	sl := slicev(bi.slice[3], iw, gsx);
 	if(st + sb > ih) {
 		f := real ih / real (st + sb);
 		st = ceil(real st * f);
@@ -15206,14 +15229,17 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 			paintgradient(img, b, img.r, gbg);
 		}
 		img.clipr = img.r;
+		if(len bimgrads >= 16)
+			bimgrads = nil;
+		bimgrads = (b.st, area.dx(), area.dy(), img) :: bimgrads;
 	}
 	# widths: a number is that many border widths, auto the slice, else
 	# a length or a percentage of the border box; too wide, they are
 	# scaled down together (§6.3)
-	wt := bimwidth(bi.width[0], b.bt, ir(real st / gs), r.dy());
-	wr := bimwidth(bi.width[1], b.br, ir(real sr / gs), r.dx());
-	wb := bimwidth(bi.width[2], b.bb, ir(real sb / gs), r.dy());
-	wl := bimwidth(bi.width[3], b.bl, ir(real sl / gs), r.dx());
+	wt := bimwidth(bi.width[0], b.bt, ir(real st / gsy), r.dy());
+	wr := bimwidth(bi.width[1], b.br, ir(real sr / gsx), r.dx());
+	wb := bimwidth(bi.width[2], b.bb, ir(real sb / gsy), r.dy());
+	wl := bimwidth(bi.width[3], b.bl, ir(real sl / gsx), r.dx());
 	f := 1.0;
 	if(wl + wr > area.dx() && wl + wr > 0)
 		f = real area.dx() / real (wl + wr);
@@ -15326,56 +15352,142 @@ bimpart(dst, img: ref Image, src, dr: Rect, repx, repy: int, fx, fy: real)
 	(cr, ok) := oclip.clip(dr);
 	if(!ok)
 		return;
+	# Only the tiles that meet what is drawn, found by arithmetic: a
+	# part's tiles were each scaled whole and listed from the first,
+	# so an edge 10^6 pixels long took millions of column draws, or
+	# a tile of a pixel millions of tiles (charon-fuzz 808833)
+	(xs, xn) := bimplaces(repx, dr.min.x, dw, tw, cr.min.x, cr.max.x, Bimfew);
+	(ys, yn) := bimplaces(repy, dr.min.y, dh, th, cr.min.y, cr.max.y, Bimfew);
+	if(xs == nil || ys == nil)
+		return;
 	dst.clipr = cr;
-	for(yl := bimplaces(repy, dr.min.y, dh, th); yl != nil; yl = tl yl) {
-		(y, h) := hd yl;
-		for(xl := bimplaces(repx, dr.min.x, dw, tw); xl != nil; xl = tl xl) {
-			(x, w) := hd xl;
-			t := scale(sub, w, h);
-			if(t != nil)
-				dst.draw(Rect((x, y), (x + w, y + h)), t, nil, t.r.min);
+	if(xn <= Bimfew && yn <= Bimfew && bimsmall(xs, 2*cr.dx()) && bimsmall(ys, 2*cr.dy())) {
+		# a few tiles, none much larger than what is shown: each
+		# scaled (and kept) and drawn
+		for(yl := ys; yl != nil; yl = tl yl) {
+			(y, h) := hd yl;
+			for(xl := xs; xl != nil; xl = tl xl) {
+				(x, w) := hd xl;
+				t := scale(sub, w, h);
+				if(t != nil)
+					dst.draw(Rect((x, y), (x + w, y + h)), t, nil, t.r.min);
+			}
+		}
+	} else {
+		# what is shown made at once, a column and a row at a time
+		(xs, nil) = bimplaces(repx, dr.min.x, dw, tw, cr.min.x, cr.max.x, cr.dx() + 2);
+		(ys, nil) = bimplaces(repy, dr.min.y, dh, th, cr.min.y, cr.max.y, cr.dy() + 2);
+		mx := bimmap(xs, sw, cr.min.x, cr.max.x);
+		my := bimmap(ys, sh, cr.min.y, cr.max.y);
+		strip := display.newimage(Rect((0, 0), (len mx, sh)), sub.chans, 0, Draw->Transparent);
+		if(strip != nil) {
+			for(x := 0; x < len mx; x++)
+				if(mx[x] >= 0)
+					strip.draw(Rect((x, 0), (x+1, sh)), sub, nil, (sub.r.min.x + mx[x], sub.r.min.y));
+			for(y := 0; y < len my; y++)
+				if(my[y] >= 0)
+					dst.draw(Rect((cr.min.x, cr.min.y + y), (cr.max.x, cr.min.y + y + 1)), strip, nil, (0, my[y]));
 		}
 	}
 	dst.clipr = oclip;
 }
 
-# the tiles along one axis of a part: (start, size) each
-bimplaces(rep, x0, dw, tw: int): list of (int, int)
+Bimfew: con 64;	# tiles a part may be drawn as, along an axis
+
+bimsmall(l: list of (int, int), most: int): int
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t1 > most)
+			return 0;
+	return 1;
+}
+
+# for each place from c0 to c1, the source pixel (of sw) the tile there
+# shows, -1 where none does
+bimmap(l: list of (int, int), sw, c0, c1: int): array of int
+{
+	m := array[c1 - c0] of {* => -1};
+	for(; l != nil; l = tl l) {
+		(a, w) := hd l;
+		if(w <= 0)
+			continue;
+		p0 := max(a, c0);
+		p1 := min(a + w, c1);
+		for(p := p0; p < p1; p++)
+			m[p - c0] = int (big (p - a) * big sw / big w);
+	}
+	return m;
+}
+
+# the tiles along one axis of a part (start, size) that meet [c0, c1),
+# at most most of them, and how many there are (more than most: most+1)
+bimplaces(rep, x0, dw, tw, c0, c1, most: int): (list of (int, int), int)
 {
 	l: list of (int, int);
+	n := 0;
 	case rep {
 	Style->BIrepeat =>
 		if(tw <= 0)
-			return nil;
+			return (nil, 0);
 		start := x0 + (dw - tw)/2;
-		while(start > x0)
-			start -= tw;
-		for(x := start; x < x0 + dw; x += tw)
+		if(start > x0)
+			start -= ((start - x0 + tw - 1) / tw) * tw;
+		i := 0;
+		if(c0 > start)
+			i = (c0 - start) / tw;
+		for(x := start + i*tw; x < x0 + dw && x < c1; x += tw) {
+			if(x + tw <= c0)
+				continue;
+			if(++n > most)
+				break;
 			l = (x, tw) :: l;
+		}
 	Style->BIround =>
 		if(tw <= 0)
-			return nil;
-		n := nearest(real dw / real tw);
-		if(n < 1)
-			n = 1;
-		for(i := n - 1; i >= 0; i--) {
-			a := x0 + ir(real i * real dw / real n);
-			e := x0 + ir(real (i + 1) * real dw / real n);
+			return (nil, 0);
+		k := nearest(real dw / real tw);
+		if(k < 1)
+			k = 1;
+		i := int (real (c0 - x0) * real k / real dw) - 1;
+		if(i < 0)
+			i = 0;
+		for(; i < k; i++) {
+			a := x0 + ir(real i * real dw / real k);
+			e := x0 + ir(real (i + 1) * real dw / real k);
+			if(a >= c1)
+				break;
+			if(e <= c0)
+				continue;
+			if(++n > most)
+				break;
 			l = (a, e - a) :: l;
 		}
 	Style->BIspace =>
 		if(tw <= 0)
-			return nil;
-		n := dw / tw;
-		if(n == 0)
-			return nil;
-		gap := real (dw - n*tw) / real (n + 1);
-		for(i := n - 1; i >= 0; i--)
-			l = (x0 + ir(real (i + 1) * gap + real (i * tw)), tw) :: l;
+			return (nil, 0);
+		k := dw / tw;
+		if(k == 0)
+			return (nil, 0);
+		gap := real (dw - k*tw) / real (k + 1);
+		i := int (real (c0 - x0) / (gap + real tw)) - 1;
+		if(i < 0)
+			i = 0;
+		for(; i < k; i++) {
+			a := x0 + ir(real (i + 1) * gap + real (i * tw));
+			if(a >= c1)
+				break;
+			if(a + tw <= c0)
+				continue;
+			if(++n > most)
+				break;
+			l = (a, tw) :: l;
+		}
 	* =>
-		return (x0, dw) :: nil;
+		if(x0 >= c1 || x0 + dw <= c0)
+			return (nil, 0);
+		return ((x0, dw) :: nil, 1);
 	}
-	return l;
+	return (l, n);
 }
 
 # the part of an image within sr, as an image of its own (kept, as

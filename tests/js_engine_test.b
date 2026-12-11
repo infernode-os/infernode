@@ -83,6 +83,28 @@ testValues(t: ref T)
 	js->shutdown();
 }
 
+# A sort of a long array with few elements: [3, 1, 2] given a length of
+# 2^32-1 was asked after each of four billion indices, before and after
+# sorting, and ran until the browser's watchdog ended the page's scripts
+# (charon-fuzz 864609).  The indices there are found from its keys and
+# its prototypes', and what the specification says comes out.
+testSparseSort(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	t.assertseq(ev(js, "{ let a = [3, 1, 2]; a.length = 2**32-1; a.sort(); [a[0], a[1], a[2], a.length, 3 in a].join() }"),
+		"1,2,3,4294967295,false", "a long array of three sorted");
+	t.assertseq(ev(js, "{ let a = []; a[4294967290] = 'z'; a[5] = 'b'; a[0] = 'c'; a.sort(); [a[0], a[1], a[2], 5 in a, 4294967290 in a, a.length].join() }"),
+		"b,c,z,false,false,4294967291", "holes and an index past an int's keys");
+	t.assertseq(ev(js, "{ let o = {length: 2**32-1, 0: 'b', 9: 'a'}; Object.setPrototypeOf(o, {3: 'c'}); Array.prototype.sort.call(o); [o[0], o[1], o[2], o.hasOwnProperty(3), o[3], 9 in o].join() }"),
+		"a,b,c,false,c,false", "an array-like with an index on its prototype");
+	t.assertseq(ev(js, "{ let a = [5, , 1, undefined, 3]; a.length = 70000; a.sort((x, y) => y - x); [a.slice(0, 6).join('|'), 3 in a, 4 in a].join() }"),
+		"5|3|1|||,true,false", "a comparator, undefined last, holes after");
+	ms := sys->millisec() - t0;
+	t.assert(ms < 3000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
 testControl(t: ref T)
 {
 	js := realm(t);
@@ -322,6 +344,7 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 	run("Values", testValues);
 	run("Control", testControl);
+	run("SparseSort", testSparseSort);
 	run("Pow", testPow);
 	run("Lazy", testLazy);
 	run("Jit", testJit);

@@ -1100,6 +1100,10 @@ panelspeech()
 			modelrow("spv" + string nv, hd evl, builtinvoice(hd evl), ("Use", "spvoice " + string nv) :: nil);
 		nv++;
 	}
+	# a voice this machine makes more slowly than it is spoken says so, in its row
+	slow := "";
+	if((pace := int ctlval(ectl, "ttspace")) > 100)
+		slow = sys->sprint("This machine takes %d.%d times as long to make this voice as to say it: answers will come late. A built-in voice keeps up.", pace/100, pace%100/10);
 	if(eng == "#W" && hasline(ectl, "tts onnx")){
 		for(i := 0; i < len speechvcat; i++){
 			(vfile, vtitle, vwhat) := speechvcat[i];
@@ -1110,8 +1114,11 @@ panelspeech()
 				if(vmissing > big (1024*1024))
 					ftext = sys->sprint("Fetch (%bd MB)", vmissing / big (1024*1024));
 				modelrow("spc" + string nv, vtitle, vwhat, (ftext, "spvfetch " + string i) :: nil);
-			}else if(voicename(vfile) == voice)
+			}else if(voicename(vfile) == voice){
+				if(slow != "")
+					vwhat = slow;
 				modelrow("spc" + string nv, vtitle + " (in use)", vwhat, ("Remove", "spvremove " + string i) :: nil);
+			}
 			else
 				modelrow("spc" + string nv, vtitle, vwhat,
 					("Use", "spvoice " + string nv) :: ("Remove", "spvremove " + string i) :: nil);

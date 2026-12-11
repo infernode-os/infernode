@@ -79,6 +79,14 @@ file to end of file: mono, 16-bit little-endian, at the rate
 gives as
 .B ttsrate
 (16 kHz for flite's voices, 48 kHz for the onnx backend's).
+.B ctl
+also gives
+.B ttspace
+.IR n ,
+once a fetched voice has made a second of sound after its first utterance
+(which loads the model):
+the time it took to make what it has said, as a percentage of the
+time that takes to say (over 100, the machine does not keep up).
 The reads follow on from the write, whatever their offset.
 .TP
 .B voices

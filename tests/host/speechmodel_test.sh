@@ -23,7 +23,7 @@ net=""
 [ "${SPEECHMODEL_NET:-0}" = 1 ] && net="bind -a '#I' /net; ndb/cs; speechmodel -p /tmp/prog ggml-tiny.en.bin > /tmp/fetch >[2=1]; speechmodel > /tmp/list2;"
 SDL_VIDEODRIVER=dummy timeout 300 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -c '#U*$T' /tmp; bind -c '#U*$T/m' /lib/speech/models; speechmodel > /tmp/list; speechmodel nosuch.bin > /tmp/bad >[2=1]; $net echo R done > /tmp/done; echo halt > /dev/sysctl" </dev/null >"$T/log" 2>&1
 [ -f "$T/done" ] || { fail "the driver did not finish"; tail -5 "$T/log"; exit 1; }
-grep -q '^ggml-base.en.bin	141 MB	not fetched' "$T/list" && grep -q '^ggml-tiny.en.bin	74 MB	not fetched' "$T/list" &&
+grep -q '^model	ggml-base.en.bin	141 MB	not fetched' "$T/list" && grep -q '^model	ggml-tiny.en.bin	74 MB	not fetched' "$T/list" &&
 	pass "the catalogue listed, nothing fetched in an empty directory" || fail "list: $(cat "$T/list")"
 grep -q 'no model nosuch.bin' "$T/bad" && pass "a name not in the catalogue refused" || fail "nosuch: $(cat "$T/bad")"
 if [ -n "$net" ]; then
@@ -31,7 +31,7 @@ if [ -n "$net" ]; then
 	got=$(sha256sum "$T/m/ggml-tiny.en.bin" 2>/dev/null | cut -d' ' -f1)
 	[ -n "$want" ] && [ "$got" = "$want" ] && pass "ggml-tiny.en.bin fetched in pieces, its SHA-256 the catalogue's" || fail "fetch: $(cat "$T/fetch") sha '$got'"
 	grep -q '^ggml-tiny.en.bin 77704715 77704715' "$T/prog" && pass "progress written to the end" || fail "progress: $(cat "$T/prog")"
-	grep -q '^ggml-tiny.en.bin	74 MB	here' "$T/list2" && pass "and listed as here" || fail "list after: $(cat "$T/list2")"
+	grep -q '^model	ggml-tiny.en.bin	74 MB	here' "$T/list2" && pass "and listed as here" || fail "list after: $(cat "$T/list2")"
 	ls -a "$T/m" | grep -q part && fail "a part file left" || pass "no part file left"
 else
 	echo "SKIP: the fetch itself (SPEECHMODEL_NET=1: 74 MB from the network)"

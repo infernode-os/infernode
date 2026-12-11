@@ -288,7 +288,20 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	(scheme, nil) := splitscheme(url);
 	if(method == "POST" || scheme == "http" || scheme == "https")
 		(data, ctype, err, final, nil) = webfsp(url, method, reqctype, body, nil, page);
-	else
+	else if((scheme == "file" || scheme == "") && !showable(t := filectype(path := filepath(scheme, url)))) {
+		# a local file Charon does not show is not read as a page, as
+		# webfs does not fetch one (a font in a frame was laid out as
+		# HTML: 340K of it took 30 s and 270MB); navigated to, it is
+		# opened by whatever opens it
+		if(page != 2)
+			return (nil, sys->sprint("%s is %s, which Charon does not show", url, t));
+		plumbfile(path);
+		(ok, dir) := sys->stat(path);
+		size := big 0;
+		if(ok >= 0)
+			size = dir.length;
+		(data, ctype, final) = (openedpage(url, t, path, size), "text/html", url);
+	} else
 		(data, ctype, err, final) = fetchfinal(from, url, nil);
 	phase(sys->sprint("fetched (%d bytes)", len data));
 	if(err != nil && len data == 0)
@@ -3234,16 +3247,7 @@ fetchfinal(from, url, accept: string): (array of byte, string, string, string)
 	(scheme, rest) := splitscheme(url);
 	case scheme {
 	"file" =>
-		path := rest;
-		if(prefix(path, "//")) {
-			path = path[2:];
-			i := 0;
-			while(i < len path && path[i] != '/')
-				i++;
-			path = path[i:];	# file://host/path: the host is ignored
-		}
-		path = pctdecode(cutquery(cutfrag(path)));
-		(d, c, e) := readfile(path);
+		(d, c, e) := readfile(filepath(scheme, url));
 		return (d, c, e, url);
 	"data" =>
 		(d, c, e) := dataurl(rest);
@@ -3255,6 +3259,35 @@ fetchfinal(from, url, accept: string): (array of byte, string, string, string)
 		return (d, c, e, url);
 	}
 	return (nil, nil, "unsupported scheme: " + scheme, url);
+}
+
+# the file a file: URL (or a bare path) names
+filepath(scheme, url: string): string
+{
+	if(scheme != "file")
+		return url;
+	(nil, path) := splitscheme(url);
+	if(prefix(path, "//")) {
+		path = path[2:];
+		i := 0;
+		while(i < len path && path[i] != '/')
+			i++;
+		path = path[i:];	# file://host/path: the host is ignored
+	}
+	return pctdecode(cutquery(cutfrag(path)));
+}
+
+# a file's type, from its name and its first bytes
+filectype(path: string): string
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return "text/html";	# (its error is the fetch's)
+	buf := array[512] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n < 0)
+		n = 0;
+	return mimetype(path, buf[0:n]);
 }
 
 splitscheme(u: string): (string, string)
@@ -3341,7 +3374,44 @@ mimetype(path: string, data: array of byte): string
 		return "image/svg+xml";
 	if(suffix(p, ".png") || suffix(p, ".jpg") || suffix(p, ".jpeg") || suffix(p, ".gif") || suffix(p, ".webp"))
 		return "image/" + p[len p - 3:];
+	if(suffix(p, ".js") || suffix(p, ".mjs"))
+		return "text/javascript";
+	if(suffix(p, ".json"))
+		return "application/json";
+	for(i := 0; i < len FILETYPES; i += 2)
+		if(suffix(p, FILETYPES[i]))
+			return FILETYPES[i+1];
+	# anything else is HTML unless its first bytes are no text
+	if(binary(data))
+		return "application/octet-stream";
 	return "text/html";
+}
+
+FILETYPES := array[] of {
+	".ttf", "font/ttf", ".otf", "font/otf", ".woff", "font/woff", ".woff2", "font/woff2",
+	".pdf", "application/pdf", ".zip", "application/zip", ".gz", "application/gzip",
+	".mp3", "audio/mpeg", ".ogg", "audio/ogg", ".wav", "audio/wav", ".flac", "audio/flac",
+	".mp4", "video/mp4", ".webm", "video/webm", ".y4m", "video/x-yuv4mpeg",
+	".dis", "application/x-dis",
+};
+
+# a NUL or another control character that no text has among the
+# first 512 bytes (as the WHATWG's sniffing has it)
+binary(data: array of byte): int
+{
+	n := len data;
+	if(n > 512)
+		n = 512;
+	if(n >= 3 && data[0] == byte 16rEF && data[1] == byte 16rBB && data[2] == byte 16rBF)
+		return 0;
+	if(n >= 2 && (data[0] == byte 16rFE && data[1] == byte 16rFF || data[0] == byte 16rFF && data[1] == byte 16rFE))
+		return 0;
+	for(i := 0; i < n; i++) {
+		c := int data[i];
+		if(c <= 16r08 || c == 16r0B || c >= 16r0E && c <= 16r1A || c >= 16r1C && c <= 16r1F)
+			return 1;
+	}
+	return 0;
 }
 
 # data:[<mediatype>][;base64],<data>
@@ -3637,6 +3707,16 @@ plumbfile(path: string)
 		}
 	m := ref Msg("charon", nil, dir, "text", nil, array of byte path);
 	m.send();
+}
+
+openedpage(url, ctype, path: string, size: big): array of byte
+{
+	return array of byte ("<!doctype html><title>" + escape(basename(path)) + "</title>" +
+		"<body style='font-family: sans-serif; margin: 2em 3em; color: #333'>" +
+		"<h1 style='font-size: 1.4em; font-weight: normal'>Not shown here</h1>" +
+		"<p style='overflow-wrap: anywhere'>" + escape(path) + "</p>" +
+		"<p style='color: #555'>" + escape(ctype) + ", " + string size + " bytes: sent to the plumber</p>" +
+		"<p style='overflow-wrap: anywhere; color: #555'>" + escape(url) + "</p>");
 }
 
 savedpage(url, ctype, path: string, size: big): array of byte

@@ -404,6 +404,59 @@ testExifLengths(t: ref T)
 	}
 }
 
+# Local files that are not pages: a TrueType font in a frame, and opened
+# itself.  A file: URL of a name Charon did not know was typed text/html,
+# so the font's 380K were parsed and laid out as text (15 s and 170MB in
+# a frame, 29 s and 270MB opened; charon-fuzz 800766).  Now the frame
+# shows nothing and opening the font is refused as webfs refuses a type
+# Charon does not show; a binary file of no known name is refused too,
+# and text of no known name is still a page.
+testFileNotPage(t: ref T)
+{
+	fd := sys->open("/fonts/ttf/dejavu/DejaVuSerif.ttf", Sys->OREAD);
+	if(fd == nil)
+		t.skip(sys->sprint("no font to load: %r"));
+	font := array[0] of byte;
+	buf := array[65536] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0) {
+		nb := array[len font + n] of byte;
+		nb[0:] = font;
+		nb[len font:] = buf[0:n];
+		font = nb;
+	}
+	writebytes(t, "f0.ttf", font);
+	writebytes(t, "blob", font);
+	writefile(t, "notes", "<p>text with no known name</p>");
+	writefile(t, "ttfframe.html", "<iframe width=600 height=400 src='f0.ttf'></iframe><iframe src='blob'></iframe>");
+	t0 := sys->millisec();
+	renderclean(t, "ttfframe.html", 800, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("ttfframe.html %d ms", ms));
+	t.assert(ms < 3000, sys->sprint("a page framing a font took %d ms", ms));
+	for(l := ("f0.ttf", "font/ttf") :: ("blob", "application/octet-stream") :: nil; l != nil; l = tl l) {
+		(name, ct) := hd l;
+		(p, err) := page->open("file://" + DIR + "/" + name, 800, 600);
+		if(p != nil) {
+			t.error(name + " opened as a page");
+			p.close();
+		} else
+			t.assert(contains(err, ct + ", which Charon does not show"), name + ": " + err);
+	}
+	(p, err) := page->open("file://" + DIR + "/notes", 800, 600);
+	if(p == nil)
+		t.error("text of no known name refused: " + err);
+	else
+		p.close();
+}
+
+contains(s, w: string): int
+{
+	for(i := 0; i + len w <= len s; i++)
+		if(s[i:i+len w] == w)
+			return 1;
+	return 0;
+}
+
 testCharsetPages(t: ref T)
 {
 	junk := array[] of {
@@ -504,6 +557,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BidiLongLine", testBidiLongLine);
 	run("BorderGradient", testBorderGradient);
 	run("ExifLengths", testExifLengths);
+	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);
 	testing->reap();

@@ -154,6 +154,7 @@ init(d: ref Display): string
 		return err;
 	style->setmetrics(fontmetrics);
 	style->setnormal(fontnormal);
+	style->setic(fontic);
 	if((err = layout->init(d)) != nil)
 		return err;
 	if(imageremap != nil)
@@ -1719,6 +1720,18 @@ fontmetrics(family: list of string, weight, italic: int, size: real): (real, rea
 	if(nweb > 0 && nweb >= len family)
 		return (f.xheight(), -1.0);	# (none: the ch unit takes its fallback)
 	return (f.xheight(), f.width("0"));
+}
+
+# the ic unit: the advance of 水 in the first font named that has it,
+# an em where none has (Values 4 §6.1.1)
+fontic(family: list of string, weight, italic: int, size: real): real
+{
+	if(fontsm == nil)
+		fontsm = layout->fontmod();
+	f := fontsm->face(family, weight, italic, size);
+	if(f == nil || !f.has(16r6C34))
+		return size;
+	return f.width("\u6c34");
 }
 
 fontnormal(family: list of string, weight, italic: int, size: real): real

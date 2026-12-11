@@ -3278,7 +3278,7 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 		have := real env.width;
 		if(nm == "height" || nm == "device-height")
 			have = real env.height;
-		(ok, l) := length(val, ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0, 1.0, 0));
+		(ok, l) := length(val, ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0, 1.0, 0, nil));
 		if(!ok || l.kind != Lpx)
 			return 0;
 		return cmp(have, op, l.px);
@@ -3420,7 +3420,7 @@ supportsdecl(v: array of ref Tok): int
 	if(anyvar(val))
 		return css->validvars(val);	# a var() anywhere in it makes any value valid at parse time, unless it is malformed itself (Variables 1; variable-supports-09, -13)
 	s := St.new();
-	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0);
+	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil);
 	lh := longhands(nm, val);
 	if(lh == nil)
 		return 0;
@@ -4108,6 +4108,7 @@ Ctx: adt {
 	weight, italic:	int;
 	mscale:	real;	# what font-size-adjust scales the font by, for ex and ch units
 	upright:	int;	# vertical with text-orientation upright: ch is the vertical advance, an em (Values 4 §6.1.1)
+	root:	ref St;	# the root's, for rex, rch, ric and rcap
 };
 
 # (x-height, width of "0") in px for a font, from whoever lays the text
@@ -4122,6 +4123,15 @@ setmetrics(f: ref fn(family: list of string, weight, italic: int, size: real): (
 # line-height: normal in px for a font, from whoever lays the text out
 # (its lh unit is the line the text is set in: line-clamp-intrinsic-size-003)
 fontnormal: ref fn(family: list of string, weight, italic: int, size: real): real;
+
+# the advance of U+6C34 in px for a font, for the ic unit, from whoever
+# lays the text out; without it, an em
+fontic: ref fn(family: list of string, weight, italic: int, size: real): real;
+
+setic(f: ref fn(family: list of string, weight, italic: int, size: real): real)
+{
+	fontic = f;
+}
 
 setnormal(f: ref fn(family: list of string, weight, italic: int, size: real): real)
 {
@@ -4165,7 +4175,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	root := d.root();
 	if(root == 0)
 		return c;
-	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
+	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;	# filter for each element's children
 	# with shadow roots, the flat tree: a node inherits from its parent
@@ -4221,8 +4231,10 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 				if(nd.first != 0)
 					filters[n] = childfilter(m, n, pf);
 				c.st[n] = st;
-				if(n == root)
+				if(n == root) {
 					ctx.rootfs = st.fontsize;
+					ctx.root = st;
+				}
 				if(st.display == Dnone)
 					skip = 1;
 			}
@@ -4326,7 +4338,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		}
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
 			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St);
-		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
+		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, prev.st[root]);
 		seen: list of int;
 		starts: list of int;
 		for(l := d.changed; l != nil; l = tl l)
@@ -4382,7 +4394,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
 		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n));
 	cqcomp = c;
-	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
+	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
 	for(; outs != nil; outs = tl outs)
@@ -4565,7 +4577,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
 		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n));
 	cqcomp = c;
-	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
+	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
 	for(; outs != nil; outs = tl outs)
@@ -4851,7 +4863,7 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St);
 	cqcomp = c;
 	m := matcher(d, env);
-	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0);
+	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
 	share := array[Nshare] of list of (string, ref Shared);
 	ps: ref St;
 	pf: array of int;
@@ -4861,8 +4873,10 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 		(sibdoc, sibnode) = (d, k);
 		st = styleof(m, s.idx, k, ps, ctx, c, share, pf, nil);
 		c.st[k] = st;
-		if(k == root)
+		if(k == root) {
 			ctx.rootfs = st.fontsize;
+			ctx.root = st;
+		}
 		if(st.display == Dnone && k != n) {
 			st = nil;
 			break;
@@ -6398,7 +6412,26 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 			return (1, n*xh*ctx.mscale);
 		}
 		return (1, n*ctx.fs*0.5);
-	"ic" => return (1, n*ctx.fs);
+	"rex" or "rcap" or "rch" =>
+		r := ctx.root;
+		if(fontmetrics != nil && r != nil) {
+			(xh, zw) := fontmetrics(r.family, r.weight, r.fontstyle != FSnormal, r.fontsize);
+			if(u != "rch")
+				return (1, n*xh);
+			if(zw < 0.0)
+				zw = 0.5 * r.fontsize;
+			return (1, n*zw);
+		}
+		return (1, n*ctx.rootfs*0.5);
+	"ric" =>
+		r := ctx.root;
+		if(fontic != nil && r != nil)
+			return (1, n*fontic(r.family, r.weight, r.fontstyle != FSnormal, r.fontsize));
+		return (1, n*ctx.rootfs);
+	"ic" =>
+		if(fontic != nil)
+			return (1, n*fontic(ctx.fam, ctx.weight, ctx.italic, ctx.fs));	# (ic-unit-013 to -015)
+		return (1, n*ctx.fs);
 	"lh" => return (1, n*ctx.lh);
 	"rlh" => return (1, n*ctx.rootfs*1.2);
 	"vw" or "svw" or "lvw" or "dvw" or "vi" or "svi" or "lvi" or "dvi" or "cqw" or "cqi" => return (1, n*real ctx.env.width/100.0);	# vi: the inline axis, horizontal here
@@ -7378,7 +7411,7 @@ channels(t: ref Tok): (int, array of (int, real), (int, real))
 		Kfunction =>
 			# (an angle in it as its degrees: a hue)
 			x = ref Tok(x.kind, x.s, x.n, x.flag, anglenums(x.kids));
-			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0));
+			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil));
 			if(e == nil)
 				return (0, nil, alpha);
 			(nil, p, pc) := fold(e);
@@ -11487,7 +11520,7 @@ tracklen(t: ref Tok): (int, Len)
 	env := lastenv;
 	if(env == nil)
 		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
-	e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, env, 1, nil, 400, 0, 1.0, 0));
+	e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, env, 1, nil, 400, 0, 1.0, 0, nil));
 	if(e == nil)
 		return (0, px(0.0));
 	(lin, p, pc) := fold(e);

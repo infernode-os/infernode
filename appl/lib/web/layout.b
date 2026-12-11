@@ -4346,8 +4346,8 @@ stretchmargins(b: ref Box): (int, int)
 # whether a calculation needs its basis
 exprpct(e: ref Style->Expr): int
 {
-	if(e == nil)
-		return 0;
+	if(e == nil || e.op == 'z')
+		return 0;	# (calc-size's: size is its own basis)
 	if(e.op == 'n')
 		return e.pct != 0.0;
 	for(i := 0; i < len e.kids; i++)
@@ -4381,7 +4381,11 @@ zapply1(l: Style->Len, w, extra, borderbox: int): int
 	ex := 0;
 	if(!borderbox)
 		ex = extra;
-	r := ir(l.e.pct * real (w - ex) + l.e.px) + ex;
+	r: int;
+	if(l.e.kids != nil)
+		r = ir(Len(Style->Lcalc, 0.0, 0.0, l.e.kids[0]).resolve(real (w - ex))) + ex;	# not linear in size: the calculation, size its percentage basis
+	else
+		r = ir(l.e.pct * real (w - ex) + l.e.px) + ex;
 	if(r < extra)
 		r = extra;
 	return r;
@@ -4558,6 +4562,8 @@ transferred(b: ref Box, h: int): int
 		(pcthbox, pcthval) = (opb, opv);
 		noratio = nil;
 		mn -= mgs(b);
+		if(zlen(b.st.minwidth))
+			mn = zapply(b, b.st.minwidth, mn);	# min-width: calc-size(auto, ...): of the automatic minimum (calc-size-aspect-ratio-004)
 		if(mn > w)
 			w = mn;
 	}
@@ -6391,6 +6397,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			avail += gapmain * nz(len ln.items - 1);
 			# then the container's min-height and max-height (§9.2 step 4)
 			ca := clamph(b, avail + vextra(b), cbh) - vextra(b);
+			if(!row && len la == 1 && zlen(st.height) && st.height.kind == Style->Lauto)
+				ca = clamph(b, zapplyv(b, st.height, ca + vextra(b)), cbh) - vextra(b);	# height: calc-size(auto, ...) of that: the items flex into it, in one line (calc-size-flex-008)
 			clamped = !row && !wrap && ca != avail;
 			avail = ca;
 		}
@@ -22382,6 +22390,20 @@ inlinefloatsbottom(b: ref Box, y: int): int
 }
 
 viewport: Rect;	# being painted: what background-attachment: fixed is relative to
+# the body's box among the root's, inside anonymous blocks when it is
+# inline (background-color-body-propagation-003)
+canvasbody(b: ref Box): ref Box
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(istag(k, Dom->Tbody))
+			return k;
+		if(k.node == 0 && (r := canvasbody(k)) != nil)
+			return r;
+	}
+	return nil;
+}
+
 oncanvas := 0;	# painting the root's background over the canvas: clipped to the viewport, not the box
 scrolled: Point;	# how far the document is scrolled in it; fixed boxes do not move
 
@@ -22399,16 +22421,12 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	bg := root.st.bgcolor;
 	bgbox := root;
 	if(!visible(bg) && !hasimage(root.st) && !(root.st.contain & Style->CTpaint) && istag(root, Dom->Thtml)) {
-		for(i := 0; i < len root.kids; i++)
-			if(istag(root.kids[i], Dom->Tbody)) {
-				if(!(root.kids[i].st.contain & Style->CTpaint)) {
-					bgbox = root.kids[i];
-					if(bgbox.orth != nil)
-						bgbox = bgbox.orth;	# (a vertical body's own box)
-					bg = bgbox.st.bgcolor;
-				}
-				break;
-			}
+		if((bd := canvasbody(root)) != nil && !(bd.st.contain & Style->CTpaint)) {
+			bgbox = bd;
+			if(bgbox.orth != nil)
+				bgbox = bgbox.orth;	# (a vertical body's own box)
+			bg = bgbox.st.bgcolor;
+		}
 	}
 	dst.draw(clip, display.white, nil, (0, 0));
 	if(visible(bg))
@@ -26733,8 +26751,8 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			break;
 		if(o.y + ln.y + ln.h < clip.min.y && !hasatomic(ln))
 			continue;
-		if(ln.fl != nil && !textmask && visible(ln.fl.bgcolor))
-			paintflbg(dst, ln, o);
+		if(ln.fl != nil && !textmask && (visible(ln.fl.bgcolor) || ln.fl.bg != nil))
+			paintflbg(dst, b, ln, o);
 		# inline box backgrounds and borders first, outermost first:
 		# the fragments come in closing order, inner boxes first, so
 		# they are taken by depth (an inner box's background covers
@@ -26762,9 +26780,12 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				sp[j] = f;
 				dp[j] = d;
 			}
+			(sfl, sbase) := (linefl, lineflbase);
+			(linefl, lineflbase) = (ln.fl, b.st.color);
 			for(k = 0; k < ns; k++)
 				if(sp[k].box.st.visibility == Style->Vvisible)
 					paintspan(dst, sp[k], o, ln);
+			(linefl, lineflbase) = (sfl, sbase);
 		}
 		ofl := linefl;
 		obase := lineflbase;
@@ -26795,7 +26816,7 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 # the ::first-line's background: an inline box round the line's
 # content, the font's ascent and descent about the baseline, under
 # the inline boxes in it (CSS 2.2 §5.12.1; c25-pseudo-elmnt-000)
-paintflbg(dst: ref Image, ln: ref Line, o: Point)
+paintflbg(dst: ref Image, b: ref Box, ln: ref Line, o: Point)
 {
 	x0 := 1 << 30;
 	x1 := -(1 << 30);
@@ -26815,7 +26836,22 @@ paintflbg(dst: ref Image, ln: ref Line, o: Point)
 		return;
 	y0 := o.y + ln.base - ir(fc.ascent);
 	r := Rect((o.x + x0, y0), (o.x + x1, y0 + ir(fc.ascent + fc.descent)));	# (its height rounded once, as an inline box's)
-	dst.draw(r, colorimg(ln.fl.bgcolor), nil, (0, 0));
+	if(visible(ln.fl.bgcolor))
+		dst.draw(r, colorimg(ln.fl.bgcolor), nil, (0, 0));
+	if(ln.fl.bg != nil) {
+		# its images, on the line's box: one with the line's style and
+		# no edges of its own (background-image-first-line)
+		tb := ref *b;
+		tb.st = ln.fl;
+		(tb.bt, tb.br, tb.bb, tb.bl) = (0, 0, 0, 0);
+		(tb.pt, tb.pr, tb.pb, tb.pl) = (0, 0, 0, 0);
+		oc := dst.clipr;
+		dst.clipr = intersect(oc, r);
+		for(i := len ln.fl.bg - 1; i >= 0; i--)
+			if(ln.fl.bg[i].img != nil)
+				paintbg(dst, tb, r, ln.fl.bg[i]);
+		dst.clipr = oc;
+	}
 }
 
 hasatomic(ln: ref Line): int
@@ -26832,6 +26868,14 @@ paintspan(dst: ref Image, f: ref Frag, o: Point, ln: ref Line)
 		return;
 	b := f.box;
 	st := b.st;
+	if(linefl != nil && linefl.color != st.color && st.color == lineflbase) {
+		# in the first line, its colour the line's: currentcolor in its
+		# background and borders is that (linear-gradient-currentcolor-first-line)
+		b = ref *b;
+		st = ref *st;
+		st.color = linefl.color;
+		b.st = st;
+	}
 	x0 := o.x + f.x;
 	if(leftedge(f))
 		x0 += b.ml;

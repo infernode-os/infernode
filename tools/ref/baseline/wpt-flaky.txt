@@ -74,3 +74,7 @@ css/css-display/run-in/run-in-table-row-between-002.xht
 # (failed under the full run's load, passes alone on the gated build three times: a static page, as its run-in siblings above)
 css/css-position/z-index-blend-will-change-overlapping-layers.html
 # (failed under the full run's load, passes alone on the gated build three times: layers composited with a blend mode)
+css/css-display/run-in/run-in-inline-table-between-002.xht
+# (failed under the full run's load, passes alone on the gated build three times: a static page, as its run-in siblings above)
+css/selectors/focus-within-003.html
+# (failed under the full run's load, passes alone on the gated build three times: its script focuses an element after load)

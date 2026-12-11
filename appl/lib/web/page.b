@@ -589,6 +589,8 @@ Pg.wanted(p: self ref Pg): list of string
 			if(c.after != nil && c.after[i] != nil)
 				for(lc := layout->bgurls(c.after[i]); lc != nil; lc = tl lc)
 					urls = (hd lc, y) :: urls;
+			for(lp := pseudobgurls(c, i); lp != nil; lp = tl lp)
+				urls = (hd lp, y) :: urls;
 		}
 	} exception e {
 	"*" =>
@@ -2421,8 +2423,31 @@ bgurls(p: ref Pg): list of string
 		if(c.after != nil && c.after[i] != nil)
 			for(lc := layout->bgurls(c.after[i]); lc != nil; lc = tl lc)
 				urls = hd lc :: urls;
+		for(lp := pseudobgurls(c, i); lp != nil; lp = tl lp)
+			urls = hd lp :: urls;
 	}
 	return urls;
+}
+
+# the background images of node i's ::first-letter, ::first-line and
+# ::details-content (background-image-007)
+pseudobgurls(c: ref Style->Computed, i: int): list of string
+{
+	r: list of string;
+	if(c.firstletter != nil && i < len c.firstletter && c.firstletter[i] != nil)
+		r = cat(layout->bgurls(c.firstletter[i]), r);
+	if(c.firstline != nil && i < len c.firstline && c.firstline[i] != nil)
+		r = cat(layout->bgurls(c.firstline[i]), r);
+	if(c.dcontent != nil && i < len c.dcontent && c.dcontent[i] != nil)
+		r = cat(layout->bgurls(c.dcontent[i]), r);
+	return r;
+}
+
+cat(a, b: list of string): list of string
+{
+	for(; a != nil; a = tl a)
+		b = hd a :: b;
+	return b;
 }
 
 member(s: string, l: list of string): int

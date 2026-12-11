@@ -6701,9 +6701,45 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	}
 	a := (vals[1] - vals[0]) / 100.0;
 	d := vals[2] - vals[0] - 3.0 * (vals[1] - vals[0]);
-	if(d > 0.01 || d < -0.01)
-		return (0, kw(Lauto));	# not linear in size (min(size, ...)): not taken
+	if(d > 0.01 || d < -0.01) {
+		# not linear in size (min(size, 100px)): the calculation kept,
+		# size in it a percentage of what the basis comes to, which the
+		# layout gives it (calc-size-flex-008); one with percentages of
+		# its own is not taken
+		if(haspct(e))
+			return (0, kw(Lauto));
+		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizepct(e))}, ctx);
+		if(!ok || l.kind != Lpx && l.kind != Lcalc)
+			return (0, kw(Lauto));
+		ce := l.e;
+		if(l.kind == Lpx || ce == nil)
+			ce = ref Expr('n', l.px, l.pct, nil);
+		return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, array[] of {ce})));
+	}
 	return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, nil)));
+}
+
+# v with size as 100%
+sizepct(v: array of ref Tok): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind == Kident && lower(t.s) == "size")
+			t = ref Tok(Kpercent, "", 100.0, 0, nil);
+		else if(t.kids != nil)
+			t = ref Tok(t.kind, t.s, t.n, t.flag, sizepct(t.kids));
+		r[i] = t;
+	}
+	return r;
+}
+
+haspct(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kpercent || v[i].kids != nil && haspct(v[i].kids))
+			return 1;
+	return 0;
 }
 
 # v with size as so many px

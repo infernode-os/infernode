@@ -3122,10 +3122,16 @@ realmrun(r: ref Realm, pidc: chan of int)
 	# with its starter waiting for the pid (charon-fuzz 902248)
 	err: string;
 	# for finding what raises (tools/charon-fuzz): no handler, so that
-	# the process breaks where it raised, its stack whole
-	if(charonbreak)
-		err = runjs(r);
-	else {
+	# the process breaks where it raised, its stack whole; but for want
+	# of memory, which a restricted realm is refused by design
+	if(charonbreak) {
+		{
+			err = runjs(r);
+		} exception e {
+		"out of memory*" =>
+			err = "internal error: " + e;
+		}
+	} else {
 		{
 			err = runjs(r);
 		} exception e {

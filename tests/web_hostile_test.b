@@ -438,6 +438,35 @@ testExifLengths(t: ref T)
 	}
 }
 
+# Positioned boxes nested 40 deep, each with a sibling, and inline-blocks
+# in spans 40 deep: an absolutely positioned box is in its parent's kids
+# and its containing block's pos list, and page(2)'s walks of the boxes
+# (inline SVG, frames, container sizes) took both, twice the boxes at
+# each level, 2^40 visits (charon-fuzz 822900); opened, painted, its
+# text and links read, in time
+testNestedPositioned(t: ref T)
+{
+	s := "";
+	for(i := 0; i < 40; i++)
+		s += "<div style='position: absolute; left: 1px'><b>x</b>";
+	for(i = 0; i < 40; i++)
+		s += "</div>";
+	writefile(t, "nestabs.html", s);
+	s = "";
+	for(i = 0; i < 40; i++)
+		s += "<span>a <span style='display: inline-block'>b ";
+	for(i = 0; i < 40; i++)
+		s += "</span></span>";
+	writefile(t, "nestinl.html", s);
+	for(l := "nestabs.html" :: "nestinl.html" :: nil; l != nil; l = tl l) {
+		t0 := sys->millisec();
+		renderclean(t, hd l, 800, 600);
+		ms := sys->millisec() - t0;
+		t.log(sys->sprint("%s %d ms", hd l, ms));
+		t.assert(ms < 3000, sys->sprint("%s took %d ms", hd l, ms));
+	}
+}
+
 # Local files that are not pages: a TrueType font in a frame, and opened
 # itself.  A file: URL of a name Charon did not know was typed text/html,
 # so the font's 380K were parsed and laid out as text (15 s and 170MB in
@@ -592,6 +621,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BorderGradient", testBorderGradient);
 	run("BorderImageHuge", testBorderImageHuge);
 	run("ExifLengths", testExifLengths);
+	run("NestedPositioned", testNestedPositioned);
 	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);

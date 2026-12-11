@@ -497,16 +497,8 @@ cqsizes(b: ref Box, sizes: array of (int, int)): int
 		sizes[b.node] = (b.w - b.bl - b.br - b.pl - b.pr, b.h - b.bt - b.bb - b.pt - b.pb);
 		any = 1;
 	}
-	for(i := 0; i < len b.kids; i++)
-		any |= cqsizes(b.kids[i], sizes);
-	for(l := b.pos; l != nil; l = tl l)
+	for(l := layout->inner(b); l != nil; l = tl l)
 		any |= cqsizes(hd l, sizes);
-	for(i = 0; i < len b.lines; i++) {
-		ln := b.lines[i];
-		for(j := 0; j < len ln.frags; j++)
-			if(ln.frags[j].kind == Layout->Fatomic && ln.frags[j].box != nil)
-				any |= cqsizes(ln.frags[j].box, sizes);
-	}
 	return any;
 }
 
@@ -1046,16 +1038,8 @@ frameboxes(p: ref Pg, b: ref Box, acc: list of ref Box): list of ref Box
 {
 	if(b.kind == Layout->Kreplaced && b.node != 0 && isframe(p, b))
 		acc = b :: acc;
-	for(i := 0; i < len b.kids; i++)
-		acc = frameboxes(p, b.kids[i], acc);
-	for(l := b.pos; l != nil; l = tl l)
+	for(l := layout->inner(b); l != nil; l = tl l)
 		acc = frameboxes(p, hd l, acc);
-	for(i = 0; i < len b.lines; i++) {
-		ln := b.lines[i];
-		for(j := 0; j < len ln.frags; j++)
-			if(ln.frags[j].kind == Layout->Fatomic)
-				acc = frameboxes(p, ln.frags[j].box, acc);
-	}
 	return acc;
 }
 
@@ -2463,16 +2447,8 @@ inlinesvg(p: ref Pg, b: ref Box)
 				if((img := svgsized(pic, w, h)) != nil)
 					b.img = img;
 	}
-	for(i := 0; i < len b.kids; i++)
-		inlinesvg(p, b.kids[i]);
-	for(l := b.pos; l != nil; l = tl l)
+	for(l := layout->inner(b); l != nil; l = tl l)
 		inlinesvg(p, hd l);
-	for(i = 0; i < len b.lines; i++) {
-		ln := b.lines[i];
-		for(j := 0; j < len ln.frags; j++)
-			if(ln.frags[j].kind == Layout->Fatomic)
-				inlinesvg(p, ln.frags[j].box);
-	}
 }
 
 # An SVG image drawn at w by h: each size drawn kept, as each rebuild
@@ -2518,16 +2494,8 @@ inlinesvgs(p: ref Pg, b: ref Box, imgs: array of ref Image): int
 		imgs[b.node] = b.img;
 		any = 1;
 	}
-	for(i := 0; i < len b.kids; i++)
-		any |= inlinesvgs(p, b.kids[i], imgs);
-	for(l := b.pos; l != nil; l = tl l)
+	for(l := layout->inner(b); l != nil; l = tl l)
 		any |= inlinesvgs(p, hd l, imgs);
-	for(i = 0; i < len b.lines; i++) {
-		ln := b.lines[i];
-		for(j := 0; j < len ln.frags; j++)
-			if(ln.frags[j].kind == Layout->Fatomic)
-				any |= inlinesvgs(p, ln.frags[j].box, imgs);
-	}
 	return any;
 }
 
@@ -2535,16 +2503,8 @@ carrysvgs(p: ref Pg, imgs: array of ref Image, b: ref Box)
 {
 	if(b.kind == Layout->Kreplaced && b.url == nil && b.node != 0 && b.node < len imgs && b.img == nil)
 		b.img = imgs[b.node];
-	for(i := 0; i < len b.kids; i++)
-		carrysvgs(p, imgs, b.kids[i]);
-	for(pl := b.pos; pl != nil; pl = tl pl)
-		carrysvgs(p, imgs, hd pl);
-	for(i = 0; i < len b.lines; i++) {
-		ln := b.lines[i];
-		for(j := 0; j < len ln.frags; j++)
-			if(ln.frags[j].kind == Layout->Fatomic)
-				carrysvgs(p, imgs, ln.frags[j].box);
-	}
+	for(l := layout->inner(b); l != nil; l = tl l)
+		carrysvgs(p, imgs, hd l);
 }
 
 svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h: int, st: ref Style->St): string

@@ -976,12 +976,13 @@ blocktext(pg: ref Pg, b: ref Box, acc: list of string): list of string
 		# floats and positioned boxes among the inline content
 		for(i = 0; i < len b.kids; i++) {
 			k := b.kids[i];
-			if(!k.inl && k.kind != Layout->Ktext && k.kind != Layout->Kmarker)
+			if(!k.inl && k.kind != Layout->Ktext && k.kind != Layout->Kmarker && !inpos(k))
 				acc = blocktext(pg, k, acc);
 		}
 	} else
 		for(i := 0; i < len b.kids; i++)
-			acc = blocktext(pg, b.kids[i], acc);
+			if(!inpos(b.kids[i]))
+				acc = blocktext(pg, b.kids[i], acc);
 	for(l := b.pos; l != nil; l = tl l)
 		acc = blocktext(pg, hd l, acc);
 	return acc;
@@ -1945,6 +1946,8 @@ findin(b: ref Box, what: string, after, ox, oy: int): (int, Draw->Rect)
 		}
 	}
 	for(i = 0; i < len b.kids; i++) {
+		if(inpos(b.kids[i]))
+			continue;
 		(ok, r) := findin(b.kids[i], what, after, x, y);
 		if(ok)
 			return (ok, r);
@@ -2084,10 +2087,21 @@ selfrags(b: ref Box, ox, oy: int, acc: list of ref Sel): list of ref Sel
 		}
 	}
 	for(i = 0; i < len b.kids; i++)
-		acc = selfrags(b.kids[i], x, y, acc);
+		if(!inpos(b.kids[i]))
+			acc = selfrags(b.kids[i], x, y, acc);
 	for(l := b.pos; l != nil; l = tl l)
 		acc = selfrags(hd l, x, y, acc);
 	return acc;
+}
+
+# an absolutely positioned box: walked from its containing block's pos
+# list, where its place is (it is among its parent's kids too: a walk
+# taking both took each twice, twice as many at each level nested,
+# charon-fuzz 822900)
+inpos(k: ref Box): int
+{
+	return k.kind != Layout->Ktext && k.kind != Layout->Kmarker && k.st != nil &&
+		(k.st.position == Style->Pabsolute || k.st.position == Style->Pfixed);
 }
 
 # where in its fragment's text a character offset is drawn, from its left

@@ -13615,7 +13615,7 @@ haspinned(b: ref Box): int
 	}
 	for(i = 0; i < len b.lines; i++)
 		for(j := 0; j < len b.lines[i].frags; j++)
-			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil && haspinned(f.box))
+			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil && !kidof(b, f.box) && haspinned(f.box))
 				return 1;
 	return 0;
 }
@@ -13758,12 +13758,24 @@ claimfixed(b: ref Box, ctx: ref Box)
 	}
 	for(i = 0; i < len b.lines; i++)
 		for(j := 0; j < len b.lines[i].frags; j++)
-			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil) {
+			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil && !kidof(b, f.box)) {
 				c := ctx;
 				if(isctx(f.box))
 					c = f.box;
 				claimfixed(f.box, c);
 			}
+}
+
+# whether k is among b's kids or its inline kids', which a walk of the
+# kids reaches: an inline-block in a span is also in its block's lines,
+# and a walk taking both took it twice, and so on down, 2^40 times for 40
+# levels nested (charon-fuzz 822900)
+kidof(b, k: ref Box): int
+{
+	p := k.parent;
+	while(p != nil && p != b && p.kind == Kinline)
+		p = p.parent;
+	return p == b;
 }
 
 isclaimed(k: ref Box): int
@@ -14182,6 +14194,42 @@ addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Ly
 	if(!isctx(k))	# its own layers belong to this context
 		acc = collectlayers(k, o.add(Point(k.x, k.y)), clipby(k, o, clip), acc);
 	return acc;
+}
+
+inner(b: ref Box): list of ref Box
+{
+	l: list of ref Box;
+	if(b.lines != nil) {
+		for(i := 0; i < len b.lines; i++) {
+			ln := b.lines[i];
+			for(j := 0; j < len ln.frags; j++)
+				if(ln.frags[j].kind == Fatomic && ln.frags[j].box != nil)
+					l = ln.frags[j].box :: l;
+		}
+		l = outofline(b, l);
+	} else
+		for(i := 0; i < len b.kids; i++) {
+			k := b.kids[i];
+			if(k.kind == Ktext || k.kind == Kmarker || k.st == nil || !isabs(k))
+				l = k :: l;
+		}
+	for(pl := b.pos; pl != nil; pl = tl pl)
+		l = hd pl :: l;
+	return revboxes(l);
+}
+
+# the boxes among b's kids, and inside its inline kids, that are not in
+# its lines: floats (positioned ones are in pos lists)
+outofline(b: ref Box, l: list of ref Box): list of ref Box
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind == Kinline)
+			l = outofline(k, l);
+		else if(!k.inl && k.kind != Ktext && k.kind != Kmarker && (k.st == nil || !isabs(k)))
+			l = k :: l;
+	}
+	return l;
 }
 
 revboxes(l: list of ref Box): list of ref Box

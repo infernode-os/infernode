@@ -134,6 +134,9 @@ static struct {
 
 	QLock	tl;		/* synthesis, one at a time */
 	char	ttswhy[256];	/* why the voice set was not used the last time, if it was not */
+	vlong	ttsmade;	/* ms spent making the voice set's speech (a fetched voice) */
+	vlong	ttsspoke;	/* ms of sound that gave */
+	int	ttswarm;	/* a fetched voice has spoken once */
 #ifdef HAVE_WHISPER
 	struct whisper_context	*wctx;
 	char	loaded[Namelen];
@@ -570,9 +573,18 @@ say(Said *s, char *text)
 	if(kk_isvoice(rootdir, voice)){
 		short *pcm;
 		long n;
+		vlong t0;
 
+		t0 = osusectime();
 		if(kk_say(rootdir, voice, text, &pcm, &n) == 0){
 			long j;
+
+			/* not the first: that one loads the model as well */
+			if(sp.ttswarm){
+				sp.ttsmade += (osusectime() - t0) / 1000;
+				sp.ttsspoke += (vlong)n * 1000 / KKrate;
+			}
+			sp.ttswarm = 1;
 
 			/*
 			 * its sound is at 24 kHz, which audio(3) does not play:
@@ -668,6 +680,8 @@ speechread(Chan *c, void *va, long n, vlong off)
 		k += snprint(buf+k, sizeof buf-k, "tts onnx\n");
 #endif
 		k += snprint(buf+k, sizeof buf-k, "ttsrate %d\n", voicerate(sp.voice));
+		if(sp.ttsspoke >= 1000)
+			k += snprint(buf+k, sizeof buf-k, "ttspace %lld\n", sp.ttsmade * 100 / sp.ttsspoke);
 		if(sp.ttswhy[0] != 0)
 			k += snprint(buf+k, sizeof buf-k, "%s\n", sp.ttswhy);
 #else
@@ -773,6 +787,8 @@ ctlwrite(char *a, long n)
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "voice") == 0){
 		if(!isvoice(cb->f[1]))
 			error("no such voice");
+		if(strcmp(sp.voice, cb->f[1]) != 0)
+			sp.ttsmade = sp.ttsspoke = 0;
 		strcpy(sp.voice, cb->f[1]);
 		sp.ttswhy[0] = 0;
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "lang") == 0){

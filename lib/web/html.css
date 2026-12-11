@@ -145,7 +145,7 @@ select { background-color: #ffffff; }
 textarea { font-family: monospace; }
 select { box-sizing: border-box; }
 input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: 0; box-sizing: border-box; background-color: transparent; }
-textarea { white-space: pre-wrap; display: inline-block; }
+textarea { white-space: pre-wrap; display: inline-block; overflow: auto; }
 select { display: inline-block; }
 /* §15.5.13 the marquee element (its text does not scroll here) */
 marquee { display: inline-block; text-align: initial; overflow: hidden !important; }

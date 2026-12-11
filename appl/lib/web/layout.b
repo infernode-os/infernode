@@ -3515,6 +3515,20 @@ Scrolled: adt {
 scrolledl: list of ref Scrolled;
 scrollset: list of (int, int, int);	# node, x, y: for the next lay()
 
+# how far a script has scrolled b across, for the next lay(): where
+# text-overflow measures its end from
+scrollsetx(b: ref Box): int
+{
+	if(b.node == 0 || b.st.overflowx == Style->Ovisible)
+		return 0;
+	for(l := scrollset; l != nil; l = tl l) {
+		(nd, x, nil) := hd l;
+		if(nd == b.node)
+			return x;
+	}
+	return 0;
+}
+
 setscrolls(l: list of (int, int, int))
 {
 	scrollset = l;
@@ -3536,6 +3550,8 @@ scrollshift(b: ref Box, dx, dy: int)
 	for(i = 0; i < len b.lines; i++) {
 		ln := b.lines[i];
 		ln.y += dy;
+		if(ln.cutend != 0)
+			ln.cutend += dx;
 		for(j := 0; j < len ln.frags; j++) {
 			f := ln.frags[j];
 			f.x += dx;
@@ -3711,6 +3727,8 @@ descmax(b: ref Box, x, y, mx, my: int): (int, int)
 		ln := b.lines[i];
 		if(y + ln.y + ln.h > my)
 			my = y + ln.y + ln.h;
+		if(ln.cutend != 0 && x + ln.cutend > mx)
+			mx = x + ln.cutend;
 		for(j := 0; j < len ln.frags; j++) {
 			f := ln.frags[j];
 			if(x + f.x + f.w > mx)
@@ -18618,9 +18636,9 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 		# text-overflow on the lines line-clamp does not end
 		# (line-clamp-with-text-overflow-string-003)
 		eb := ellipsisbox(b);
-		if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
+		if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible && !editing(eb))
 			for(i = 0; i < len a && !(clamped && i >= n-1); i++)
-				ellipsize(b, a[i], a[i].right, 0);	# at a float's edge (text-overflow-006)
+				ellipsize(b, a[i], a[i].right + scrollsetx(eb), 0);	# at a float's edge (text-overflow-006), the box's scrolled edge (text-overflow-string-in-textarea-scrolled)
 		if(clamped) {
 			# line-clamp: the content ends with the nth line, which
 			# ends with an ellipsis, and the lines after it are
@@ -18923,6 +18941,14 @@ wrapback(kept: list of ref Frag, x0, atsp, lim: int): (list of ref Frag, int, re
 
 # whose text-overflow b's lines take: an anonymous block's are its
 # element's (text-overflow-in-anonymous-block)
+# b is a textarea being edited: its text-overflow is clip, so that all
+# of its value can be (Overflow 4 ง3.2's "may", as Chromium and Gecko
+# do; text-overflow-string-in-textarea-focused)
+editing(b: ref Box): int
+{
+	return layenv != nil && b.node != 0 && b.node == layenv.focus && istag(b, Dom->Ttextarea);
+}
+
 ellipsisbox(b: ref Box): ref Box
 {
 	while(b.node == 0 && b.parent != nil && !b.inl)
@@ -19301,6 +19327,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 		return;
 	if(force && b.st.bellipsis == nil)
 		return;	# block-ellipsis: no-ellipsis (or ""): the line as it is (block-ellipsis-023, -024)
+	if(!force && end > ln.cutend)
+		ln.cutend = end;	# what it cuts can still be scrolled to (text-overflow-string-in-textarea-scrolled)
 	# a block ellipsis goes after the text where it would be at the
 	# line's start, and the line is aligned after (Overflow 4 ยง4.2;
 	# webkit-line-clamp-051, -052)
@@ -20473,7 +20501,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		base = int ta;
 		h = int (ta + td);
 	}
-	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail);
+	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail, 0);
 	if(dbgline) sys->fprint(sys->fildes(2), "LINE y=%d h=%d base=%d lf=%g above=%g below=%g finishh=%g\n", y, h, base, linefrac, above, below, finishh);
 	if(clampbal)
 		line.right = b.bl + b.pl + int cutavail(ln);

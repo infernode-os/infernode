@@ -4286,6 +4286,8 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		if(ax != 0 || ay != 0)
 			sl = (n, ax, ay) :: sl;
 		r.pg.scrolls = sl;
+		if(b.st.ellipsis)
+			r.pg.doc.gen++;	# its text-overflow is where its lines end as scrolled: laid out again (text-overflow-string-in-textarea-scrolled)
 		r.pg.scrolled();
 		hchanged(id);
 	}

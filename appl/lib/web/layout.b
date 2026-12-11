@@ -16829,6 +16829,25 @@ fitfrac(b: ref Box, cw: int): real
 	return b.fmx - real cw;
 }
 
+# where b's width is a length of its own that cw is rounded from, the
+# fraction it was rounded by: a line aligned to the end or centre is
+# placed in the width given (width: 7ch of a 7.83px monospace is 54.78,
+# not 55: white-space-pre-wrap-trailing-spaces-001)
+ownfrac(b: ref Box, cw: int): real
+{
+	if(b.fgen == laygen && cw == ir(b.fmx))
+		return 0.0;	# fitfrac's
+	wv := b.st.width;
+	if(wv.kind != Style->Lpx || wv.pct != 0.0)
+		return 0.0;
+	u := wv.px;
+	if(b.st.borderbox)
+		u -= real hextra(b);
+	if(ir(u) != cw)
+		return 0.0;
+	return u - real cw;
+}
+
 fitslack(b: ref Box, cw: int): real
 {
 	d := fitfrac(b, cw);
@@ -20182,7 +20201,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 			}
 		}
 	}
-	if(realign && (rfree := real right - (real ef.x + ef.fx - ef.wfx + ef.fw)) > 0.0) {
+	if(realign && (rfree := real right + ownfrac(b, b.w - hextra(b)) - (real ef.x + ef.fx - ef.wfx + ef.fw)) > 0.0) {	# (in the width given: finish's ownfrac)
 		if(b.st.align == Style->Acenter)
 			rfree /= 2.0;
 		for(i = 0; i < len a; i++)
@@ -21299,6 +21318,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	if(align == Style->Ajustify && b.st.textjustify == 1)
 		align = Style->Astart;	# text-justify: none (text-justify-none-001)
 	off := 0.0;
+	if(extra != 0.0 && align != Style->Ajustify)
+		extra += ownfrac(b, ln.avail);
 	if(ln.para % 2 == 1 && align == Style->Aend)
 		align = Style->Aleft;	# the end of a right-to-left line is its left
 	# a line too long for its box is start-aligned: what does not fit
@@ -25245,6 +25266,20 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 				if(st.bg[i].img != nil)
 					paintbg(layer, b, r, st.bg[i]);
 			(rtl, rtr, rbr, rbl) := radii(b);
+			if(obscured(b) && rtl <= min(b.bt, b.bl) && rtr <= min(b.bt, b.br) && rbr <= min(b.bb, b.br) && rbl <= min(b.bb, b.bl)) {
+				# an opaque border of one colour covers the background's
+				# edge: under it the layer is the border's colour, so the
+				# corners' blended pixels are the border's and the box's,
+				# none of the images' (Chromium paints the box and its
+				# border through one clip; background-image-centered-with-border-radius).
+				# Only where the padding box's corners are square: the
+				# border then covers all of the ring
+				c := colorimg(bcolor(st, st.bct));
+				layer.draw(Rect(r.min, (r.max.x, r.min.y + b.bt)), c, nil, (0, 0));
+				layer.draw(Rect((r.min.x, r.max.y - b.bb), r.max), c, nil, (0, 0));
+				layer.draw(Rect(r.min, (r.min.x + b.bl, r.max.y)), c, nil, (0, 0));
+				layer.draw(Rect((r.max.x - b.br, r.min.y), r.max), c, nil, (0, 0));
+			}
 			roundeddraw(dst, lr, layer, lr.min, rrect(r, rtl, rtr, rbr, rbl));
 			return;
 		}
@@ -25252,6 +25287,22 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 	for(i := len st.bg - 1; i >= 0; i--)
 		if(st.bg[i].img != nil)
 			paintbg(dst, b, r, st.bg[i]);
+}
+
+# every side of b's border opaque, solid, at least 2px and of one
+# colour: it hides the edge of what is under it
+obscured(b: ref Box): int
+{
+	st := b.st;
+	c := bcolor(st, st.bct);
+	return obscures(b.bt, st.bst, c) && obscures(b.br, st.bsr, bcolor(st, st.bcr)) &&
+		obscures(b.bb, st.bsb, bcolor(st, st.bcb)) && obscures(b.bl, st.bsl, bcolor(st, st.bcl)) &&
+		bcolor(st, st.bcr) == c && bcolor(st, st.bcb) == c && bcolor(st, st.bcl) == c;
+}
+
+obscures(w, style, c: int): int
+{
+	return w >= 2 && style == Style->Bsolid && (c & 255) == 255;
 }
 
 # src drawn into r of dst (sp at r.min) through the path's inside
@@ -27615,7 +27666,7 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		(cl, ok) := cr.clip(oc);
 		if(ok) {
 			dst.clipr = cl;
-			x := cr.min.x + 1;
+			x := cr.min.x;
 			if(b.url != nil && b.hint == 1)
 				x += 4;	# inside its frame
 			f.draw(dst, Point(x, y), b.text, colorimg(c), 0);

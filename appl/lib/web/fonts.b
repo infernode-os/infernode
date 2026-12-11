@@ -1054,13 +1054,42 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 		gy := p.y - int ys[i];
 		if(o == nil && defignorable(c))
 			continue;
+		if(o == nil && c >= 16rFF01 && c <= 16rFF5E) {
+			# a fullwidth form the face lacks: its ASCII letter's glyph
+			# in an em, placed as a fullwidth font places it (the
+			# bitmaps' are not these letters)
+			(ao, ag) := glyph(f, c - 16rFEE0);
+			if(ao != nil) {
+				aw := ao.advance(ag, gsize(f, ao));
+				case c {
+				16rFF09 or 16rFF0C or 16rFF0E or 16rFF3D or 16rFF5D =>
+					;
+				16rFF08 or 16rFF3B or 16rFF5B =>
+					gx += adv[i] - aw;
+				* =>
+					gx += (adv[i] - aw) / 2.0;
+				}
+				ao.drawglyph(ag, gsize(f, ao), dst, Point(int gx, gy), src);
+				continue;
+			}
+		}
 		if(o == nil && f.fallback != nil) {
 			t := "";
 			t[0] = c;
 			# bitmap fallback: align its baseline with ours, a wide
 			# character centred in its em
+			# (a closing bracket, comma or full stop at its start, an
+			# opening bracket at its end, as CJK fonts draw them:
+			# line-break-anywhere-001)
 			if(widechar(c) && (bw := real f.fallback.width(t)) > 0.0 && adv[i] > bw)
-				gx += (adv[i] - bw) / 2.0;
+				case c {
+				16rFF09 or 16rFF0C or 16rFF0E or 16rFF3D or 16rFF5D or 16rFF60 =>
+					;
+				16rFF08 or 16rFF3B or 16rFF5B or 16rFF5F =>
+					gx += adv[i] - bw;
+				* =>
+					gx += (adv[i] - bw) / 2.0;
+				}
 			dst.text(Point(int gx, gy - f.fallback.ascent), src, Point(0, 0), f.fallback, t);
 			continue;
 		}

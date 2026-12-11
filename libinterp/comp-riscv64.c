@@ -1826,7 +1826,10 @@ comp(Inst *i)
 	case ICVTFW:
 		opflld(i, Ldw, FA0);
 		fround();
-		FCVTLD(RA0, FA0);
+		FEQD(RA1, FA0, FA0);	/* 0 for a NaN */
+		FCVTLD(RA0, FA0);	/* a NaN gives 2^63-1: low word -1 */
+		NEG(RA1, RA1);
+		AND(RA0, RA0, RA1);	/* NaN: 0, as OP(cvtfw) */
 		SEXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;

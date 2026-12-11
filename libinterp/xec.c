@@ -180,6 +180,10 @@ OP(cvtfw)
 	REAL f;
 
 	f = F(s);
+	if(f != f){	/* NaN: 0, as amd64 and arm64 give it; C leaves it to the host (riscv64 -1) */
+		W(d) = 0;
+		return;
+	}
 	W(d) = CW((vlong)(f < 0 ? f - RHALF : f + RHALF));
 }
 OP(cvtcl)

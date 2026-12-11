@@ -154,7 +154,7 @@ testConvert(t: ref T)
 			t.error(sys->sprint("big %g: %bd, want %bd", h[i], big h[i], wb[i]));
 	}
 	t.asserteq(int v[NZERO], 0, "int -0");
-	t.asserteq(int v[NAN], 0, "int NaN (what the interpreter gives)");
+	t.asserteq(int v[NAN], 0, "int NaN (0 on every host: C leaves it undefined, riscv64 gave -1)");
 	ints := array[] of {-7, 0, 2147483647, -2147483647-1};
 	for(i = 0; i < len ints; i++)
 		sameb(t, real ints[i], math->realbits64(real ints[i]), sys->sprint("real %d", ints[i]));

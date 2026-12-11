@@ -166,4 +166,21 @@ if echo "$ns" | grep -q 'sys->bind("#scs", "/net", Sys->MBEFORE)' &&
 then ok "a network console session binds the connection server and DNS (#scs, #sdns) after forking its namespace"
 else no "a network console session has no /net/cs: a dial of a name fails from the board's console"; fi
 
+# The frame buffer's software cursor is moved and reshaped only with the
+# draw device's lock held.  Moved under its own spin lock, a pointer move
+# painted it in the middle of a draw: a window dragged (the screen copied
+# onto itself, the pointer inside) took the cursor's picture along and
+# left it where the window landed (wm/wm's Move on a Pi, once drawing let
+# the VM go).  No emulator draws a cursor into its screen, so it is held
+# by reading.
+at=$(sed -n '/^swcursorat(int/,/^}/p' os/fb/screen.c)
+pr=$(sed -n '/^swcursorproc(void/,/^}/p' os/fb/screen.c)
+dc=$(sed -n '/^drawcursor(Drawcursor/,/^}/p' os/fb/screen.c | grep -v '^[[:space:]]*\*\|/\*')
+if ! echo "$at" | grep -q 'swcurson\|swcursoff' &&
+   echo "$at" | grep -q 'wakeup(&swcr)' &&
+   [ "$(echo "$pr" | grep -n 'drawqlock()' | cut -d: -f1)" -lt "$(echo "$pr" | grep -n 'swcurson()' | cut -d: -f1)" ] &&
+   [ "$(echo "$dc" | grep -n 'drawqlock()' | head -1 | cut -d: -f1)" -lt "$(echo "$dc" | grep -n 'swcursoff()' | head -1 | cut -d: -f1)" ]
+then ok "the software cursor is moved and reshaped under the draw device's lock (os/fb/screen.c)"
+else no "the software cursor is painted while devdraw may be drawing: a dragged window keeps a copy of it"; fi
+
 exit $fail

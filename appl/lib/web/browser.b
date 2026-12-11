@@ -4092,12 +4092,28 @@ hcomputed(id, n: int, prop: string): string
 			for(k := 0; k < side; k++)
 				vl = tl vl;
 			x := hd vl;
+			if(short == "margin" && (len x < 2 || x[len x - 2:] != "px") && (u := usedmargin(r, n, side)) != nil)
+				return u;	# auto or a percentage: the used value (CSSOM §9's resolved value; auto-margins-001)
 			if(short == "border-width")
 				x += "px";
 			return csspx(x);
 		}
 	}
 	return "";
+}
+
+# element n's used margin on a side, nil when it has no box
+usedmargin(r: ref Realm, n, side: int): string
+{
+	laidout(r);
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+		b := hd l;
+		if(pseudo(r.pg, n, b))
+			continue;
+		m := array[] of {b.mt, b.mr, b.mb, b.ml};
+		return csspx(sys->sprint("%dpx", m[side]));
+	}
+	return nil;
 }
 
 sidenames := array[] of {"top", "right", "bottom", "left"};

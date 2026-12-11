@@ -837,8 +837,22 @@ element1a(b: ref B, n: int): list of ref Box
 	if(st == nil || st.display == Style->Dnone)
 		return nil;
 	nd := b.d.nodes[n];
-	if(st.display == Style->Dcontents)
-		return children(b, n, st);
+	if(st.display == Style->Dcontents && unboxable(b.d, nd))
+		return nil;	# a replaced element or form control has no contents to show: none (Display 3 Appendix B; display-contents-suppression-dynamic-001)
+	if(st.display == Style->Dcontents) {
+		# no box, but its ::before and ::after are there (Display 3
+		# ง2.8; display-contents-dynamic-before-after-001)
+		cl := children(b, n, st);
+		if((cbs := b.c.before[n]) != nil && (cgb := generated(b, n, cbs)) != nil)
+			cl = cgb :: cl;
+		if((cas := b.c.after[n]) != nil && (cga := generated(b, n, cas)) != nil) {
+			r: list of ref Box;
+			for(; cl != nil; cl = tl cl)
+				r = hd cl :: r;
+			cl = rev(cga :: r);
+		}
+		return cl;
+	}
 	if((r := replaced(b, n, st)) != nil)
 		return r :: nil;
 	(kind, inl) := boxkind(st);
@@ -936,6 +950,21 @@ element1a(b: ref B, n: int): list of ref Box
 		return box :: r;
 	}
 	return box :: after;
+}
+
+unboxable(d: ref Dom->Doc, nd: ref Dom->Node): int
+{
+	if(nd.ns == Dom->SVG)
+		return nd.name == "svg" && (nd.parent == 0 || d.nodes[nd.parent].ns != Dom->SVG);	# an outer svg (display-contents-svg-elements)
+	if(nd.ns != Dom->HTML)
+		return 0;
+	case nd.tag {
+	Dom->Tbr or Dom->Twbr or Dom->Tmeter or Dom->Tprogress or Dom->Tcanvas or Dom->Tembed or Dom->Tobject or
+	Dom->Taudio or Dom->Tiframe or Dom->Timg or Dom->Tvideo or Dom->Tframe or Dom->Tframeset or
+	Dom->Tinput or Dom->Ttextarea or Dom->Tselect =>
+		return 1;
+	}
+	return 0;
 }
 
 # A details element's children but its summary, in the box of its
@@ -2093,7 +2122,11 @@ generated(b: ref B, n: int, st: ref St): ref Box
 	if(st.display == Style->Dtablecolumn || st.display == Style->Dtablecolumngroup)
 		return nil;	# a column shows no content (before-content-display-012)
 	(kind, inl) := boxkind(st);
-	g := newbox(kind, inl, n, st);
+	g: ref Box;
+	if(st.display == Style->Dcontents)
+		g = newbox(Kinline, 1, n, style->anon(st, Style->Dinline));	# no box of its own: its content in the line, its borders none (display-contents-dynamic-before-after-001)
+	else
+		g = newbox(kind, inl, n, st);
 	# A pseudo-element is the element's first (or last) child for
 	# counters: one it creates afresh is in scope for the children that
 	# follow it (content-021), one it nests inside an ancestor's is its
@@ -6887,6 +6920,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				}
 				k.x = b.bl + b.pl + fi.pos + k.ml;
 				k.y = b.bt + b.pt + ln.pos + cpos + k.mt;
+				crossautos(k, ks.mt.kind == Style->Lauto, ks.mb.kind == Style->Lauto, cpos, lc - outer, 1);
 			} else {
 				if(al == Style->ALstretch && ks.width.kind == Style->Lauto &&
 				   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto) {
@@ -6918,6 +6952,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				}
 				k.x = b.bl + b.pl + ln.pos + cpos + k.ml;
 				k.y = b.bt + b.pt + fi.pos + k.mt;
+				crossautos(k, ks.ml.kind == Style->Lauto, ks.mr.kind == Style->Lauto, cpos, lc - outer, 0);
 			}
 			relative(k, cw, ch);
 		}
@@ -6965,6 +7000,29 @@ clampr(v, mn, mx: real): real
 	if(v < mn)
 		v = mn;
 	return v;
+}
+
+# a flex item's auto margins across, once it is placed: the used
+# values, which getComputedStyle reports (auto-margins-001); free is
+# what its line had over its outer size, cpos where it was put
+crossautos(k: ref Box, sauto, eauto, cpos, free, row: int)
+{
+	if(free <= 0 || !sauto && !eauto)
+		return;
+	(s, e) := (0, 0);
+	if(sauto && eauto)
+		(s, e) = (cpos, free - cpos);
+	else if(sauto)
+		s = free;
+	else
+		e = free;
+	if(row) {
+		if(sauto) k.mt = s;
+		if(eauto) k.mb = e;
+	} else {
+		if(sauto) k.ml = s;
+		if(eauto) k.mr = e;
+	}
 }
 
 # the width of an item in a column flex container: stretched to the
@@ -13834,7 +13892,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				# and the other takes the overflow (ยง10.3.7)
 				k.ml = 0;
 				k.mr = free;
-				if(st.dirrtl) {
+				if(cb != nil && cb.st.dirrtl) {	# the containing block's (abspos-non-replaced-width-margin-000)
 					k.mr = 0;
 					k.ml = free;
 				}
@@ -23363,6 +23421,8 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
+		if(islayer(k) && !k.inl && !isabs(k) && !isfloat(k))
+			layermarkers(dst, k, k, o.add(Point(k.x, k.y)));
 		if(k.inl || isabs(k) || islayer(k) || isfloat(k))
 			continue;
 		if(ownctx(k.st)) {
@@ -23389,6 +23449,52 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			}
 		}
 		paintoutline(dst, k, r, clip);
+	}
+}
+
+# An outside marker its item has put on the first line of a positioned
+# block in it is the item's, painted with the item's inline content,
+# under the block (outside-marker-covered-by-relpos-block-link): the
+# outermost layer between the line's box b and the item, or nil
+markerlayer(b: ref Box, f: ref Frag): ref Box
+{
+	l: ref Box;
+	for(p := b; p != nil; p = p.parent) {
+		if(p.node == f.box.node && p.kind != Kinline && p.kind != Kmarker)
+			return l;
+		if(islayer(p))
+			l = p;
+	}
+	return nil;
+}
+
+# the markers on the first line of the layer k (at o) that are its
+# items' outside it, in the flow k is skipped from
+layermarkers(dst: ref Image, k, t: ref Box, o: Point)
+{
+	while(t.lines == nil) {
+		nt: ref Box;
+		for(i := 0; i < len t.kids; i++)
+			if(!isoof(t.kids[i]) && isblocklevel(t.kids[i])) {
+				nt = t.kids[i];
+				break;
+			}
+		if(nt == nil)
+			return;
+		t = nt;
+		o = o.add(Point(t.x, t.y));
+	}
+	if(len t.lines == 0)
+		return;
+	ln := t.lines[0];
+	for(i := 0; i < len ln.frags; i++) {
+		f := ln.frags[i];
+		if(f.kind == Ftext && f.box != nil && f.box.kind == Kmarker && f.box.st.visibility == Style->Vvisible && markerlayer(t, f) == k) {
+			(ofl, obase) := (linefl, lineflbase);
+			(linefl, lineflbase) = (ln.fl, t.st.color);
+			painttext(dst, f, o);
+			(linefl, lineflbase) = (ofl, obase);
+		}
 	}
 }
 
@@ -26855,7 +26961,7 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			lineflbase = b.st.color;
 			case f.kind {
 			Ftext =>
-				if(f.box.st.visibility == Style->Vvisible)
+				if(f.box.st.visibility == Style->Vvisible && (f.box.kind != Kmarker || markerlayer(b, f) == nil))
 					painttext(dst, f, o);
 			Fatomic =>
 				if(!islayer(f.box)) {

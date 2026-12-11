@@ -16415,6 +16415,14 @@ gradtile(b: ref Box, bg: ref Style->Bg, w, h: int): ref Image
 	return img;
 }
 
+revgi(l: list of ref GradImg): list of ref GradImg
+{
+	r: list of ref GradImg;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
 revgt(l: list of ref GradTile): list of ref GradTile
 {
 	r: list of ref GradTile;
@@ -16813,15 +16821,75 @@ stoppos(t: ref Css->Tok, kind: int, l, fs: real): (int, real)
 # and ay the radii.  Conic: (cx, cy) the centre, ax the start angle in
 # radians.  t is where a pixel's centre falls: 0 at the first stop's
 # place, 1 at the line's end, on the ending shape, or a turn round.
+# A gradient's pixels, kept by what they are made of: the gradient as
+# resolved (kind, centre and axes from the rectangle's corner, stops
+# and colours) and the rectangle's size.  Tiles are kept by style
+# (gradtile), but a page whose script changes the document restyles at
+# every frame, new styles each time, and every gradient on it was made
+# again a pixel at a time at every paint: 23 million pixels in 40 s
+# for one fuzzed page (charon-fuzz 824384).  Up to GRADKEEP bytes, the
+# least recently used going first.
+GradImg: adt {
+	key:	string;
+	img:	ref Image;
+};
+gradimgs: list of ref GradImg;
+
+gradkey(cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: real, g: ref Grad): string
+{
+	k := sys->sprint("%d %d %d %d %.17g %.17g %.17g %.17g %.17g %d %d", kind, repeating, cr.dx(), cr.dy(),
+		cx - real cr.min.x, cy - real cr.min.y, ax, ay, l, g.space, g.hue);
+	for(i := 0; i < len g.pos; i++)
+		k += sys->sprint(" %ux@%.17g", g.cols[i], g.pos[i]);
+	for(i = 0; i < len g.hints; i++)
+		k += sys->sprint(" h%.17g", g.hints[i]);
+	return k;
+}
+
 gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: real, g: ref Grad)
 {
 	w := cr.dx();
 	h := cr.dy();
 	if(w <= 0 || h <= 0)
 		return;
-	img := display.newimage(cr, Draw->RGBA32, 0, Draw->Transparent);
+	key := gradkey(cr, kind, repeating, cx, cy, ax, ay, l, g);
+	keep: list of ref GradImg;
+	found: ref GradImg;
+	for(gl := gradimgs; gl != nil; gl = tl gl)
+		if(found == nil && (hd gl).key == key)
+			found = hd gl;
+		else
+			keep = hd gl :: keep;
+	if(found != nil) {
+		gradimgs = found :: revgi(keep);
+		stretchdraw(dst, cr, found.img);
+		return;
+	}
+	# A region past Gradfull pixels made at a resolution with no more
+	# than that, and stretched: each pixel is worked out in Limbo, and
+	# a frame 8106 by 5961 had a radial gradient of 14 million pixels,
+	# 25 s, at every paint (charon-fuzz 824384).  A gradient is smooth;
+	# a hard stop is drawn in blocks of a few pixels, on an area past
+	# a 1280 by 800 window
+	(sw, sh) := (w, h);
+	if(real w * real h > real Gradfull) {
+		sc := math->sqrt(real Gradfull / (real w * real h));
+		sw = max(1, int math->ceil(real w * sc));
+		sh = max(1, int math->ceil(real h * sc));
+	}
+	img := display.newimage(Rect((0, 0), (sw, sh)), Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
+	n := 4 * sw * sh;
+	keep = nil;
+	for(gl = gradimgs; gl != nil; gl = tl gl) {
+		r := (hd gl).img.r;
+		if(n + 4 * r.dx() * r.dy() > GRADKEEP)
+			break;
+		n += 4 * r.dx() * r.dy();
+		keep = hd gl :: keep;
+	}
+	gradimgs = ref GradImg(key, img) :: revgi(keep);
 	pos := g.pos;
 	np := len pos;
 	# the table spans the stops, and the whole line, ray or turn
@@ -16839,7 +16907,7 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 			thi = 5.0;
 	}
 	span := thi - tlo;
-	buf := array[w*h*4] of byte;
+	buf := array[sw*sh*4] of byte;
 	if(!(span > 0.0) || kind == Gradial && (ax <= 0.0 || ay <= 0.0) || kind == Glinear && l <= 0.0) {
 		# nothing to spread over: the average colour, or the last
 		c := g.cols[np-1];
@@ -16848,8 +16916,8 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 		px := premul(c);
 		for(q := 0; q < len buf; q += 4)
 			buf[q:] = px;
-		img.writepixels(cr, buf);
-		dst.draw(cr, img, nil, cr.min);
+		img.writepixels(img.r, buf);
+		stretchdraw(dst, cr, img);
 		return;
 	}
 	# held to 8192 as a real: a span past an int's range (stops millions
@@ -16866,10 +16934,11 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 	f := real N / span;	# table entries per unit of t
 	k := 0;
 	TWOPI := 2.0 * Math->Pi;
-	for(y := 0; y < h; y++) {
-		py := real (cr.min.y + y) + 0.5 - cy;
-		for(x := 0; x < w; x++) {
-			px := real (cr.min.x + x) + 0.5 - cx;
+	(xs, ys) := (real w / real sw, real h / real sh);	# a pixel made, in pixels shown
+	for(y := 0; y < sh; y++) {
+		py := real cr.min.y + (real y + 0.5) * ys - cy;
+		for(x := 0; x < sw; x++) {
+			px := real cr.min.x + (real x + 0.5) * xs - cx;
 			t: real;
 			case kind {
 			Glinear =>
@@ -16904,8 +16973,36 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 			k += 4;
 		}
 	}
-	img.writepixels(cr, buf);
-	dst.draw(cr, img, nil, cr.min);
+	img.writepixels(img.r, buf);
+	stretchdraw(dst, cr, img);
+}
+
+Gradfull: con 1 << 20;	# pixels of a gradient worked out for one region
+
+# img drawn over r, stretched nearest neighbour where it is smaller,
+# only where dst's clip lets it show: a column then a row at a time
+stretchdraw(dst: ref Image, r: Rect, img: ref Image)
+{
+	(w, h) := (r.dx(), r.dy());
+	(sw, sh) := (img.r.dx(), img.r.dy());
+	if(sw == w && sh == h) {
+		dst.draw(r, img, nil, img.r.min);
+		return;
+	}
+	(cr, ok) := dst.clipr.clip(r);
+	if(!ok)
+		return;
+	strip := display.newimage(Rect((0, 0), (cr.dx(), sh)), img.chans, 0, Draw->Transparent);
+	if(strip == nil)
+		return;
+	for(x := cr.min.x; x < cr.max.x; x++) {
+		sx := int (big (x - r.min.x) * big sw / big w);
+		strip.draw(Rect((x - cr.min.x, 0), (x - cr.min.x + 1, sh)), img, nil, (img.r.min.x + sx, img.r.min.y));
+	}
+	for(y := cr.min.y; y < cr.max.y; y++) {
+		sy := int (big (y - r.min.y) * big sh / big h);
+		dst.draw(Rect((cr.min.x, y), (cr.max.x, y + 1)), strip, nil, (0, sy));
+	}
 }
 
 # a colour as a premultiplied RGBA32 pixel's bytes: alpha, blue, green, red

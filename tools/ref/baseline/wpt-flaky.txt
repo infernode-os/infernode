@@ -2,3 +2,7 @@
 # path a line: tools/ref/wptgate.py does not fail on them.  A test goes
 # here only when two runs of the same tree at tools/ref/wpt-commit
 # disagree on it, with what is known of why.
+# Failed in two full runs of -j 2 and -j 3 with emus beside it (a
+# fuzzer), each time passing alone on the same tree, twice; why is not
+# known
+css/css-text/line-breaking/segment-break-transformation-punctuation-001.html

@@ -438,6 +438,27 @@ testExifLengths(t: ref T)
 	}
 }
 
+# Frames 4000 by 3000 whose roots have radial gradients: each of their
+# 12 million pixels was worked out in Limbo at every paint of the frame
+# (an 8106 by 5961 one took 25 s a paint, charon-fuzz 824384); made now
+# at no more than a million pixels and stretched, and kept by what they
+# are made of
+testBigGradient(t: ref T)
+{
+	s := "";
+	cols := array[] of {"orange", "red", "blue", "green"};
+	for(i := 0; i < len cols; i++) {
+		writefile(t, "gradframe" + string i + ".html", "<style>html { height: 100%; background: radial-gradient(circle at 0 0, black 0, " + cols[i] + " 200%) }</style>x");
+		s += "<iframe style='width: 4000px; height: 3000px; border: 0' src='gradframe" + string i + ".html'></iframe>";
+	}
+	writefile(t, "biggrad.html", s);
+	t0 := sys->millisec();
+	renderclean(t, "biggrad.html", 800, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("biggrad.html %d ms", ms));
+	t.assert(ms < 6000, sys->sprint("frames with large gradients took %d ms", ms));
+}
+
 # Positioned boxes nested 40 deep, each with a sibling, and inline-blocks
 # in spans 40 deep: an absolutely positioned box is in its parent's kids
 # and its containing block's pos list, and page(2)'s walks of the boxes
@@ -621,6 +642,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BorderGradient", testBorderGradient);
 	run("BorderImageHuge", testBorderImageHuge);
 	run("ExifLengths", testExifLengths);
+	run("BigGradient", testBigGradient);
 	run("NestedPositioned", testNestedPositioned);
 	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);

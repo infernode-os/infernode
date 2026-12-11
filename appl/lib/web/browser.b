@@ -1131,17 +1131,24 @@ iscontrol(d: ref Doc, n: int): int
 # none (§4.10.17.3).  order is the nodes in the document, in its order.
 formnumbers(d: ref Doc): (array of int, array of int, array of int)
 {
+	# the nodes in order in an array, not a list: four bytes a node
+	# and not a list cell's 56, as this runs in whoever asks (the
+	# session's reader of forms, not restricted) on a document the
+	# realm's scripts made as large as its share allows (a page that
+	# cloned itself into itself: the list filled the rest of the heap,
+	# and the browser was refused memory)
 	forms := array[d.n] of {* => -1};
+	order := array[d.n] of int;
 	nodes: list of int;	# the form elements, reversed
-	order: list of int;	# the nodes, reversed
 	nf := 0;
-	(nf, nodes, order) = formwalk(d, 1, forms, nf, nodes, order);
+	no := 0;
+	(nf, nodes, no) = formwalk(d, 1, forms, nf, nodes, order, no);
 	for(more := 1; more; ) {
 		more = 0;
 		for(l := d.shadows; l != nil; l = tl l) {
 			(host, root) := hd l;
 			if(host > 0 && host < d.n && forms[host] >= 0 && root > 0 && root < d.n && forms[root] < 0) {
-				(nf, nodes, order) = formwalk(d, root, forms, nf, nodes, order);
+				(nf, nodes, no) = formwalk(d, root, forms, nf, nodes, order, no);
 				more = 1;
 			}
 		}
@@ -1149,15 +1156,13 @@ formnumbers(d: ref Doc): (array of int, array of int, array of int)
 	fnode := array[nf+1] of {* => 0};
 	for(i := nf; nodes != nil; nodes = tl nodes)
 		fnode[i--] = hd nodes;
-	a := array[len order] of int;
-	for(i = len a - 1; order != nil; order = tl order)
-		a[i--] = hd order;
+	a := order[0:no];
 	owners(d, forms, a);
 	return (forms, fnode, a);
 }
 
 # number the forms under root, and the nodes in them
-formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes, order: list of int): (int, list of int, list of int)
+formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes: list of int, order: array of int, no: int): (int, list of int, int)
 {
 	# Within forms, which is as long as the document was when the
 	# walk began: a node made after (by a page's script, if the caller
@@ -1177,7 +1182,8 @@ formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes, order: list
 			forms[n] = forms[nd.parent];
 		else
 			forms[n] = 0;
-		order = n :: order;
+		if(no < len order)
+			order[no++] = n;
 		if(nd.first > 0 && nd.first < nn && !(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Ttemplate)) {
 			n = nd.first;
 			continue;
@@ -1188,7 +1194,7 @@ formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes, order: list
 			break;
 		n = d.nodes[n].next;
 	}
-	return (nf, nodes, order);
+	return (nf, nodes, no);
 }
 
 # controls whose form attribute names their form: the first element in

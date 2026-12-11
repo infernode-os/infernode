@@ -593,18 +593,23 @@ pallocpc(Pool *p, ulong asize, ulong pc)
 	void *v;
 	char *why;
 
-	if(p->cursize > p->ressize && (prog = currun()) != nil && prog->flags&Prestricted){
+	int restr;
+
+	restr = (prog = currun()) != nil && prog->flags&Prestricted;
+	if(p->cursize > p->ressize && restr){
 		poolnomem(p, asize, pc, "restricted Prog, pool past its reserve");
 		return nil;
 	}
 	v = dopoolalloc(p, asize, pc);
 	if(v == nil){
+		/* a restricted Prog's refusal says so, whatever the reason:
+		 * it is the Prog's, not the system's */
 		if(asize >= 1024*1024*1024)
-			why = "over the 1GB limit on one block";
+			why = restr? "over the 1GB limit on one block, restricted Prog": "over the 1GB limit on one block";
 		else if(p->arenasize + asize > p->maxsize)
-			why = "beyond the pool's maxsize";
+			why = restr? "beyond the pool's maxsize, restricted Prog": "beyond the pool's maxsize";
 		else
-			why = "host refused memory";
+			why = restr? "host refused memory, restricted Prog": "host refused memory";
 		poolnomem(p, asize, pc, why);
 	}
 	return v;

@@ -1938,12 +1938,15 @@ jobs:
             # finished.  The account secret's PBKDF2-HMAC-SHA-384 (200000
             # iterations, CNSA 2.0 G9) made login 254 s and passwd 59 s
             # (49 s and 5 s before); the derivation now hashes HMAC's pads
-            # once, half the time interpreted.  The backstop bounds a hang.
-            # 90 minutes: the suite takes about 51 of them, and the first
-            # run on a new runner image builds Homebrew's formulae from
-            # source before the cache has them (.github/actions/brew-install).
-            backstop: 3300
-            timeout: 90
+            # once, half the time interpreted.  At 3300 it was cut off
+            # again on 2026-12-12 in its last 20 modules, nothing hung: the
+            # same modules took 3084 s on one runner and 7% more on another
+            # (bt_ns 310 s and 412 s).  The backstop bounds a hang.  100
+            # minutes: the suite takes 52 to 56 of them, and the first run
+            # with no cache builds Homebrew's formulae from source, 37
+            # (.github/actions/brew-install).
+            backstop: 4200
+            timeout: 100
     env:
       ROOT: ${{ github.workspace }}
       OBJTYPE: ${{ matrix.arch }}

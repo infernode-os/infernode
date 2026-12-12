@@ -17874,8 +17874,8 @@ crtospace(s: string): string
 text(f: ref Fl, b: ref Box)
 {
 	st := b.st;
-	if(st.fontsize <= 0.0) {
-		# font-size: 0 shows nothing, but a preserved newline still ends
+	if(st.fontsize <= 0.0 || st.fsadjkind >= 0 && st.fsadj == 0.0) {
+		# font-size: 0 (or font-size-adjust: 0, font-size-adjust-zero-1) shows nothing, but a preserved newline still ends
 		# the line, and a preserved tab is as wide as a tab-size length
 		ws0 := st.whitespace;
 		fc0 := face(st);
@@ -25904,9 +25904,19 @@ shadowfill(dst: ref Image, b: ref Box, sr, r: Rect, c: int)
 	# the shadow's corners are the box's grown by the spread, a radius
 	# smaller than the spread by less (Backgrounds 3 §7.2; css-box-shadow-001)
 	d := (sr.dx() - r.dx()) / 2;
-	m.fillpath(rrect(sr, spreadrad(rtl, d), spreadrad(rtr, d), spreadrad(rbr, d), spreadrad(rbl, d)), 1, display.white, (0, 0));
+	# a radius that rounds the whole of a side (50%) keeps the shape
+	# whatever the spread (csswg-drafts#7103; box-shadow-border-radius-001)
+	half := min(r.dx(), r.dy()) / 2;
+	m.fillpath(rrect(sr, spreadrad1(rtl, d, half), spreadrad1(rtr, d, half), spreadrad1(rbr, d, half), spreadrad1(rbl, d, half)), 1, display.white, (0, 0));
 	m.fillpath(rrect(r, rtl, rtr, rbr, rbl), 1, display.black, (0, 0));
 	dst.draw(mr, colorimg(c), m, mr.min);
+}
+
+spreadrad1(r, d, half: int): int
+{
+	if(r > 0 && d > 0 && half > 0 && r >= half)
+		return r + d;
+	return spreadrad(r, d);
 }
 
 spreadrad(r, d: int): int
@@ -28263,51 +28273,42 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			continue;
 		if(ln.fl != nil && !textmask && (visible(ln.fl.bgcolor) || ln.fl.bg != nil))
 			paintflbg(dst, b, ln, o);
-		# inline box backgrounds and borders first, outermost first:
-		# the fragments come in closing order, inner boxes first, so
-		# they are taken by depth (an inner box's background covers
-		# its outer box's: inline-formatting-context-002)
-		ns := 0;
-		for(k := 0; k < len ln.frags; k++)
-			if(ln.frags[k].kind == Fspan)
-				ns++;
-		if(ns > 0) {
-			sp := array[ns] of ref Frag;
-			dp := array[ns] of int;
-			ns = 0;
-			for(k = 0; k < len ln.frags; k++) {
-				f := ln.frags[k];
-				if(f.kind != Fspan || !fadeok(f, b))
-					continue;
-				d := 0;
-				for(p := f.box; p != nil; p = p.parent)
-					d++;
-				j := ns++;
-				for(; j > 0 && dp[j-1] > d; j--) {
-					sp[j] = sp[j-1];
-					dp[j] = dp[j-1];
-				}
-				sp[j] = f;
-				dp[j] = d;
-			}
-			(sfl, sbase) := (linefl, lineflbase);
-			(linefl, lineflbase) = (ln.fl, b.st.color);
-			for(k = 0; k < ns; k++)
-				if(sp[k].box.st.visibility == Style->Vvisible)
-					paintspan(dst, sp[k], o, ln);
-			(linefl, lineflbase) = (sfl, sbase);
-		}
-		ofl := linefl;
-		obase := lineflbase;
-		for(k = 0; k < len ln.frags; k++) {
+		# in tree order (CSS 2.2 Appendix E 7.2.1.4): an inline box's
+		# background and borders, then what is in it, so text before a
+		# box is under its background and shadow (box-shadow-overlapping-001);
+		# its nodes are in tree order, an outer box's first (an inner
+		# box's background covers its outer box's: inline-formatting-context-002)
+		n := len ln.frags;
+		ord := array[n] of ref Frag;
+		key := array[n] of int;
+		m := 0;
+		for(k := 0; k < n; k++) {
 			f := ln.frags[k];
 			if(!fadeok(f, b))
 				continue;
+			c := 2 * f.box.node + 1;
+			if(f.kind == Fspan)
+				c--;	# before its own content
+			j := m++;
+			for(; j > 0 && key[j-1] > c; j--) {
+				ord[j] = ord[j-1];
+				key[j] = key[j-1];
+			}
+			ord[j] = f;
+			key[j] = c;
+		}
+		ofl := linefl;
+		obase := lineflbase;
+		for(k = 0; k < m; k++) {
+			f := ord[k];
 			linefl = ln.fl;
 			if(f.box == b && f.kind == Ftext && f.first == 2)
 				linefl = nil;	# the ellipsis line-clamp puts in, in the block's own colour (block-ellipsis-007); text-overflow's is the line's (text-overflow-ellipsis-multiline-001)
 			lineflbase = b.st.color;
 			case f.kind {
+			Fspan =>
+				if(f.box.st.visibility == Style->Vvisible)
+					paintspan(dst, f, o, ln);
 			Ftext =>
 				if(f.box.st.visibility == Style->Vvisible && (f.box.kind != Kmarker || markerlayer(b, f) == nil))
 					painttext(dst, f, o);

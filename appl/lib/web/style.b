@@ -5617,6 +5617,11 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		if(mds[i].decl.name == "writing-mode" || mds[i].decl.name == "direction" || mds[i].decl.name == "text-orientation")
 			applydecl(st, mds[i].decl, parent, ctx);
 	ctx.upright = st.wmode != WMhtb && st.torient == 1;
+	# vi and vb are the element's own axes (viewport-units-writing-mode-font-size)
+	if(st.wmode != WMhtb)
+		ctx.pct |= 2;
+	else
+		ctx.pct &= ~2;
 	# the font first, for em, ex and ch units; a font-size in those
 	# units is the parent's
 	ctx.fs = pfs;
@@ -6443,8 +6448,13 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 		return (1, n*ctx.fs);
 	"lh" => return (1, n*ctx.lh);
 	"rlh" => return (1, n*ctx.rootfs*1.2);
-	"vw" or "svw" or "lvw" or "dvw" or "vi" or "svi" or "lvi" or "dvi" or "cqw" or "cqi" => return (1, n*real ctx.env.width/100.0);	# vi: the inline axis, horizontal here
-	"vh" or "svh" or "lvh" or "dvh" or "vb" or "svb" or "lvb" or "dvb" or "cqh" or "cqb" => return (1, n*real ctx.env.height/100.0);
+	"vi" or "svi" or "lvi" or "dvi" or "vb" or "svb" or "lvb" or "dvb" =>
+		# the inline axis or the block axis, vertical or not
+		if((u[len u - 1] == 'i') == ((ctx.pct & 2) == 0))
+			return (1, n*real ctx.env.width/100.0);
+		return (1, n*real ctx.env.height/100.0);
+	"vw" or "svw" or "lvw" or "dvw" or "cqw" or "cqi" => return (1, n*real ctx.env.width/100.0);
+	"vh" or "svh" or "lvh" or "dvh" or "cqh" or "cqb" => return (1, n*real ctx.env.height/100.0);
 	"vmin" or "svmin" or "lvmin" or "dvmin" or "cqmin" =>
 		m := ctx.env.width;
 		if(ctx.env.height < m)

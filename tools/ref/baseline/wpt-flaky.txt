@@ -150,3 +150,6 @@ css/css-tables/collapsed-border-remove-row-group.html
 # 2026-12-12: failed under the full run's load (its scripted height change
 # not yet drawn), passed alone 3x on the gated build
 css/css-tables/dynamic-table-cell-block-size-vertical-rl.html
+# 2026-12-12: failed under the full run's load (a scripted change not yet
+# drawn), passed alone 3x on the gated build
+css/css-position/position-absolute-dynamic-static-position-floats-001.html

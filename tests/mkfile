@@ -78,6 +78,7 @@ TARG=\
 	dial_test.dis\
 	dialnorm_test.dis\
 	dialspeech_test.dis\
+	spoken_test.dis\
 	edit_test.dis\
 	editor_test.dis\
 	example_test.dis\
@@ -593,6 +594,7 @@ SYSMODULES=\
 	dhcp.m\
 	dialnorm.m\
 	dialspeech.m\
+	spoken.m\
 	dis.m\
 	encoding.m\
 	ethcrypto.m\

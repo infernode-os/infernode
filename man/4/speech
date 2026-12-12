@@ -120,6 +120,13 @@ command reader and the dial pad can listen at once.
 .TP
 .B say
 Text written is queued and spoken, a write an utterance.
+It is said as a person would say it, not as it was written to be read:
+Markdown's marks are dropped and each line of several ends as a
+sentence, a date such as 2026-12-11 is said as the 11th of December
+2026, £5.50 as 5 pounds 50, 21°C as 21 degrees Celsius, and a web
+address by its site's name
+.RI ( spoken (2)'s
+rules, the same for every engine and voice).
 A read gives
 .BI "speaking " text
 or

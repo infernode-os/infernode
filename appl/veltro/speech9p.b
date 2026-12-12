@@ -57,6 +57,8 @@ include "draw.m";
 include "arg.m";
 include "math.m";
 	math: Math;
+include "spoken.m";
+	spokenmod: Spoken;
 
 Speech9p: module
 {
@@ -167,6 +169,7 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	math = load Math Math->PATH;
+	spokenmod = load Spoken Spoken->PATH;	# without it, text is said as written
 	stderr = sys->fildes(2);
 	arg := load Arg Arg->PATH;
 	if(arg != nil){
@@ -1378,6 +1381,9 @@ speaker(pidc: chan of int)
 speak(text: string): string
 {
 	syncengine();
+	# as a person would say it, not as it was written to be read
+	if(spokenmod != nil)
+		text = spokenmod->spoken(text);
 	parts := sentences(text);
 	made := chan[1] of (ref Sys->FD, string);
 	pidc := chan of int;

@@ -287,6 +287,7 @@ valid spki
 spki-verifier spki-verifier
 verifier spki-verifier
 verify spki-verifier
+spoken spoken
 srv srv
 append string
 drop string

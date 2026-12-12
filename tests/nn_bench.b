@@ -96,14 +96,17 @@ bench(name: string, sizes: array of int, act, out, batch: int)
 		name, net.nweights(), batch, us(t0, t1, n), us(t1, t2, n), us(t2, t3, rounds*8), us(t3, t4, n));
 }
 
-text(nin, nout, lines: int)
+text(nin, nout, lines, onehot: int)
 {
-	file := "/tmp/nn_bench." + string sys->pctl(0, nil);
+	file := "/tmp/nn_bench." + string sys->pctl(0, nil) + "." + string sys->millisec();
 	fd := sys->create(file, Sys->OWRITE, 8r644);
 	v := fill(nin+nout);
 	s := "";
 	for(i := 0; i < nin+nout; i++)
-		s += sys->sprint("%g ", v[i]);
+		if(onehot)
+			s += string (i % 41 == 7) + " ";
+		else
+			s += sys->sprint("%g ", v[i]);
 	s += "# name\n";
 	b := array of byte s;
 	for(i = 0; i < lines; i++)
@@ -116,11 +119,20 @@ text(nin, nout, lines: int)
 		sys->print("examples: %s\n", e);
 		return;
 	}
-	sys->print("%d examples of %d numbers read: %.1f us an example, %.2f us a number (%d MB of text a second)\n",
-		lines, nin+nout, us(t0, t1, lines), us(t0, t1, lines*(nin+nout)),
+	kind := "17 digits each";
+	if(onehot)
+		kind = "0s and 1s";
+	sys->print("%d examples of %d numbers (%s) read: %.1f us an example, %.2f us a number (%d MB of text a second)\n",
+		lines, nin+nout, kind, us(t0, t1, lines), us(t0, t1, lines*(nin+nout)),
 		int (real (len b * lines) / 1048576.0 / (real (t1-t0) / 1000.0)));
 	sys->remove(file);
 
+}
+
+netfile()
+{
+	file := "/tmp/nn_bench." + string sys->pctl(0, nil) + "." + string sys->millisec();
+	t0, t1, i: int;
 	nn->seed(1);
 	net := Net.new(array[] of {256, 256, 64}, Nn->Relu, Nn->Linear);
 	t0 = sys->millisec();
@@ -147,6 +159,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	bench("2-8-1 sigmoid", array[] of {2, 8, 1}, Nn->Tanh, Nn->Sigmoid, 4);
 	bench("256-256-64 relu", array[] of {256, 256, 64}, Nn->Relu, Nn->Linear, 32);
 	bench("784-128-10 softmax", array[] of {784, 128, 10}, Nn->Relu, Nn->Softmax, 32);
-	text(40, 0, 20000);
-	text(92, 0, 5000);
+	text(40, 0, 20000, 0);
+	text(164, 0, 5000, 1);
+	netfile();
 }

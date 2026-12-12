@@ -596,7 +596,9 @@ pallocpc(Pool *p, ulong asize, ulong pc)
 	int restr;
 
 	restr = (prog = currun()) != nil && prog->flags&Prestricted;
-	if(p->cursize > p->ressize && restr){
+	/* the request counts: a Prog under the mark by a byte took as much
+	 * as it asked for, the reserve with it (charon-fuzz 962448) */
+	if(restr && (asize > p->ressize || p->cursize > p->ressize - asize)){
 		poolnomem(p, asize, pc, "restricted Prog, pool past its reserve");
 		return nil;
 	}

@@ -233,6 +233,7 @@ TARG=\
 	string_edge_test.dis\
 	geom_edge_test.dis\
 	pool_nomem_helper.dis\
+	restrict_reserve.dis\
 	mail9p_hold.dis\
 	pop3cli.dis\
 	webgetcli.dis\

@@ -376,7 +376,9 @@ poolalloc(Pool *p, ulong asize)
 
 	if(asize >= 1024*1024*1024)	/* for sanity and to avoid overflow */
 		return nil;
-	if(p->cursize > p->ressize && (prog = currun()) != nil && prog->flags&Prestricted)
+	/* the request counts, or one allocation under the mark takes the reserve */
+	if((asize > p->ressize || p->cursize > p->ressize - asize) &&
+	   (prog = currun()) != nil && prog->flags&Prestricted)
 		return nil;
 	size = asize;
 	osize = size;

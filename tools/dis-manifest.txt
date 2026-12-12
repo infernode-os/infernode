@@ -826,6 +826,7 @@ dis/tests/mermaid_flow_test.dis
 dis/tests/mnt_smallmsize_test.dis
 dis/tests/nan_test.dis
 dis/tests/pool_nomem_helper.dis
+dis/tests/restrict_reserve.dis
 dis/tests/jit_unload_test.dis
 dis/tests/js-spike/gctest.dis
 dis/tests/js-spike/loadtest.dis

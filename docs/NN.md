@@ -5,6 +5,11 @@ filters.  This is the guide: what the pieces are, how they go
 together, what they cost, and what they are not.  The manual pages
 are the reference: nn(1), nn-watch(1), nn(2), nn(6).
 
+New to it?  [Getting started](#getting-started) takes ten minutes and
+needs nothing but the tree as built.  Then
+[Choosing the settings](#choosing-the-settings) and
+[When it goes wrong](#when-it-goes-wrong).
+
 ## What there is
 
 | Piece | What it is | Where |
@@ -29,6 +34,194 @@ has a flag for what those do.
 There is no service and no daemon.  A network trained on one machine
 is applied on another through a mount of its file.
 
+## Getting started
+
+Everything below is typed at the Inferno shell (`emu -c1 -r$ROOT sh -l`,
+or a shell window), in a directory you can write.  The commands are
+part of the ordinary build (`appl/cmd/nn`); there is nothing to
+install or start.
+
+**1. Some data.**  An example is a line: the inputs, then the answer
+wanted.  Here a thousand points in a square, and whether each is
+inside a circle, which no straight line separates:
+
+```
+; awk 'BEGIN { srand(1); for(i = 0; i < 1000; i++) {
+	x = 2*rand()-1; y = 2*rand()-1; print x, y, (x*x + y*y < 0.5) } }' > all
+; sed 3q all
+-0.844674 -0.759528 0
+0.694194 -0.53106 0
+0.928686 -0.604038 0
+```
+
+Your own data is the same: one line a record, numbers separated by
+blanks (`awk -F, '{print $2, $5, $7}'` for a file with commas), what
+you want predicted last.
+
+**2. Keep some back.**  A network is judged on examples it was not
+fitted to, so every fifth line is set aside:
+
+```
+; awk 'NR%5 != 0' all > fit; awk 'NR%5 == 0' all > held
+```
+
+**3. Fit.**  `-l '2 8 1'` is the shape: 2 inputs, a hidden layer of 8,
+1 output.  `-o sigmoid` because the answer is 0 or 1.  `-t held`
+prints the loss on the examples kept back beside the loss on those
+fitted to:
+
+```
+; nn/fit -l '2 8 1' -o sigmoid -n 200 -r 0.01 -t held ring.nn fit |
+	awk 'NR == 1 || NR%50 == 0'
+1 .25077709237979695 .24825346364453701
+50 .03881789223018519 .04463490763333226
+100 .024313440594843493 .03202389467438457
+150 .018920240696711086 .024108943003378368
+200 .016177762059257614 .021165552876055614
+```
+
+Each line is a pass through the examples: its number, the loss on
+`fit`, the loss on `held`.  Both falling is what is wanted.  The
+network is now the file `ring.nn`, 702 bytes of text.
+
+**4. Ask it.**  `nn/apply` reads inputs and prints the outputs:
+
+```
+; echo 0.1 0.2 | nn/apply ring.nn
+.9995775523081135
+; echo 0.9 0.9 | nn/apply ring.nn
+9.820955355772796e-06
+```
+
+Near the middle, inside; in the corner, outside.
+
+**5. Count how often it is right.**  Whatever follows a `#` on a line
+is the example's name, and `nn/apply` copies it to its output.  Put
+the right answer there and it arrives beside the network's:
+
+```
+; awk '{print $1, $2, "#", $3}' held | nn/apply ring.nn | sed 2q
+.9881063764374267 # 1
+.9914803814810302 # 1
+; awk '{print $1, $2, "#", $3}' held | nn/apply ring.nn |
+	awk '{ if(($1+0 > 0.5) == $3+0) r++ } END { print r, "right of", NR }'
+196 right of 200
+```
+
+(The `+0` makes awk compare numbers, not text: `9.8e-06` as text is
+greater than `0.5`.)
+
+**6. Was the hidden layer needed?**  The same with no hidden layer is a
+straight-line fit.  Always try it: when it does as well, use it.
+
+```
+; nn/fit -l '2 1' -o sigmoid -n 200 -r 0.01 line.nn fit > /dev/null
+; for n in ring line { echo $n `{nn/loss $n.nn held | awk '{s += $1} END {print s/NR}'} }
+ring 0.0211656
+line 0.245192
+```
+
+Here it was: the straight line is no better than guessing a half.
+
+**7. More than two answers.**  For one choice among several, give an
+output to each choice, 1 for the right one and 0 for the others, and
+say `-o softmax`.  The outputs are then the network's probability for
+each choice, and the largest is its answer.  Three rings:
+
+```
+; awk '{ r = $1*$1 + $2*$2; k = 2; if(r < 0.25) k = 0; else if(r < 0.8) k = 1;
+	print $1, $2, (k==0), (k==1), (k==2) }' all > all3
+; awk 'NR%5 != 0' all3 > fit3; awk 'NR%5 == 0' all3 > held3
+; nn/fit -l '2 16 3' -o softmax -n 200 -r 0.01 three.nn fit3 | tail -1
+200 .13525519623743817
+; echo 0 0.1 | nn/apply three.nn
+.9990432446489396 .0009567553509344996 1.2602492541333804e-13
+; awk '{ for(i = 3; i <= 5; i++) if($i == 1) print $1, $2, "#", i-2 }' held3 |
+	nn/apply three.nn |
+	awk '{ b = 1; for(i = 2; i <= 3; i++) if($i+0 > $b+0) b = i;
+		if(b == $5) r++ } END { print r, "right of", NR }'
+194 right of 200
+```
+
+That is all of it: lines of numbers in, a file out, lines of numbers
+back.  Fitting again without `-l` goes on from the network in the
+file; the same seed (`-s`) and the same examples give the same
+network every time.
+
+## Choosing the settings
+
+| Setting | Start with | Change it when |
+|---|---|---|
+| Inputs | Each about -1 to 1, or 0 to 1 | Always scale: divide a temperature by 100, take the log of a count.  Inputs in the thousands stall the fit.  A category (a day, a tool) is one input for each value, 1 for the one it is |
+| Layers (`-l`) | No hidden layer, then one of 8 to 32 | The loss on `held` stops improving as it grows.  A second hidden layer seldom pays on data like this |
+| Hidden (`-a`) | `tanh` (the default) | `relu` for wide layers and many inputs of 0 and 1 |
+| Output (`-o`) | `linear` for a quantity, `sigmoid` for yes or no, `softmax` for one of several | It follows from the question, not from tuning |
+| Rate (`-r`) | 0.001 (the default); 0.01 for small nets | Down by 3 if the loss jumps about or rises; up by 3 if it creeps |
+| Passes (`-n`) | 100 | Until the loss on `held` stops falling; stop there |
+| Batch (`-b`) | 32 | Larger is quicker for many examples and a little less exact |
+| Examples | Ten for each weight is comfortable | With fewer, a smaller net; `nn/fit` prints nothing about this, the loss on `held` does |
+
+## When it goes wrong
+
+| What you see | What it is | What to do |
+|---|---|---|
+| The loss on `fit` falls and on `held` turns and rises | The network is learning the examples, not the rule | Fewer passes (stop at the turn), a smaller hidden layer, or more examples |
+| The loss barely moves from the first pass | Inputs not scaled (the circle above with its inputs times 5,000 ends at 0.244, not 0.016), or the rate too small | Scale the inputs; `-r` up by 3 |
+| The loss jumps about from pass to pass | The rate too large | `-r` down by 3 |
+| The linear fit is as good | There is nothing for a hidden layer to find | Keep the linear fit |
+| Neither beats guessing the mean | The inputs do not hold the answer | Different inputs; no setting fixes it |
+| `fit: file:12: 4 numbers, not 3` | A line with the wrong count | That line; or `-l`'s first and last sizes do not add up to the columns |
+| `out of memory` | More examples than the heap holds | Fewer, or `emu -pheap=1024m` (see [What it costs](#what-it-costs)) |
+| A different network each time | A different `-s`, or examples in another order | The same seed and file give the same network, bit for bit |
+
+## From a Limbo program
+
+The commands are thin: the library does the work, and a program may
+use it directly.  This is steps 3 and 4 above, and prints the same
+number:
+
+```limbo
+implement Ring;
+
+include "sys.m";
+	sys: Sys;
+include "draw.m";
+include "nn.m";
+	nn: Nn;
+	Net, Examples: import nn;
+
+Ring: module
+{
+	init: fn(nil: ref Draw->Context, nil: list of string);
+};
+
+init(nil: ref Draw->Context, nil: list of string)
+{
+	sys = load Sys Sys->PATH;
+	nn = load Nn Nn->PATH;
+	nn->init();
+	nn->seed(1);
+
+	(ex, err) := Examples.read("fit" :: nil, 2, 1);
+	if(ex == nil){
+		sys->fprint(sys->fildes(2), "ring: %s\n", err);
+		raise "fail:examples";
+	}
+	net := Net.new(array[] of {2, 8, 1}, Nn->Tanh, Nn->Sigmoid);
+	for(i := 0; i < 200; i++)
+		net.pass(ex, 32, 0.01);
+
+	out := net.run(array[] of {0.1, 0.2}, 1);
+	sys->print("%g\n", out[0]);		# .9995775523081135
+	if((err = net.write("ring.nn")) != nil)
+		sys->fprint(sys->fildes(2), "ring: %s\n", err);
+}
+```
+
+nn(2) has the rest: convolutions and pooled tiles for grids
+(`Net.empty`, `conv`, `pool`, `dense`), a single step (`train`), and
+`blend` for averaging.
+
 ## The procedure
 
 A network is the last thing to reach for.  Whoever uses these, a
@@ -51,7 +244,7 @@ figure was 76 to 86.  And step 4 is real: for the cameras in
 `infernode-ml-demos`' scene-watch, a table of hourly means does as
 well as the network, and the table is the one to use.
 
-## Fitting and applying
+## Fitting and applying, in short
 
 Exclusive or, learned and asked for:
 

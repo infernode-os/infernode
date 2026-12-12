@@ -4178,7 +4178,28 @@ stickfrag(b: ref Box, fr: array of ref Frag, i, x, y: int, port: ref Rect)
 {
 	f := fr[i];
 	st := f.box.st;
-	cb := Rect((x + b.bl + b.pl, y + b.bt + b.pt), (x + b.w - b.br - b.pr, y + b.h - b.bb - b.pb));
+	# the containing block is the nearest block container's: through the
+	# anonymous block its lines are in (position-sticky-inline)
+	(cx, cy, c) := (x, y, b);
+	while(c.node == 0 && c.kind == Kblock && c.parent != nil) {
+		(cx, cy) = (cx - c.x, cy - c.y);
+		c = c.parent;
+	}
+	cb := Rect((cx + c.bl + c.pl, cy + c.bt + c.pt), (cx + c.w - c.br - c.pr, cy + c.h - c.bb - c.pb));
+	if(isscroller(c) && c.kind != Kinline) {
+		# its scrollable overflow, as scrolled (stick; position-sticky-hyperlink)
+		(sx, sy) := (0, 0);
+		if((sc := scrolledof(c)) != nil)
+			(sx, sy) = (sc.x, sc.y);
+		(ccw, cch, sw, sh) := scrollsize(c);
+		(rx, ry) := scrollrev(c);
+		(lx, ly) := scrollback(c);
+		if(rx)
+			sw = ccw - lx;
+		if(ry)
+			sh = cch - ly;
+		cb = Rect((cx + c.bl + lx + c.pl - sx, cy + c.bt + ly + c.pt - sy), (cx + c.bl + lx - sx + sw - c.pr, cy + c.bt + ly - sy + sh - c.pb));
+	}
 	fx := x + f.x;
 	fy := y + f.y;
 	ph := port.max.y - port.min.y;
@@ -23668,6 +23689,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	rootorg = origin.add(Point(root.x, root.y));
 	claimed = nil;
 	claimedabs = nil;
+	inlayers = nil;
 	ctxclip = noclip;
 	claimfixed(root, root);
 	stickscroll(scrolled.y);
@@ -23805,6 +23827,7 @@ Lyr: adt {
 	o:	Point;		# its parent's border-box origin
 	z:	int;
 	clip:	Rect;		# what the overflow of the boxes between it and the context allows
+	lb:	ref Box;	# a positioned inline box's: the block whose lines it is in (o is that block's origin)
 };
 
 NOCLIP: con 1 << 29;
@@ -23867,13 +23890,13 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	inner := innerclip(b, r, clip);
 	for(l := layers; l != nil; l = tl l)
 		if((hd l).z < 0)
-			paintctx(dst, (hd l).box, (hd l).o, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
+			paintlayer(dst, hd l, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
 	clippedcontent(dst, b, r, inner, clip, canvasbg);
 	if((b.kind == Kcell || b.kind == Krow) && rectok(clip))
 		layercollapsed(dst, b, r, clip);
 	for(l = layers; l != nil; l = tl l)
 		if((hd l).z >= 0)
-			paintctx(dst, (hd l).box, (hd l).o, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
+			paintlayer(dst, hd l, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
 	paintoutline(dst, b, r, clip);
 	ctxclip = octx;
 	if(st.translated)
@@ -23881,6 +23904,56 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 }
 
 ctxclip := Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP));	# what the clip-paths of the boxes being painted allow
+
+paintlayer(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
+{
+	if(ly.lb == nil) {
+		paintctx(dst, ly.box, ly.o, clip, canvasbg);
+		return;
+	}
+	# a positioned inline box: its fragments of its block's lines
+	g := ly.box;
+	if(g.st.opacity == 0.0 || !rectok(clip))
+		return;
+	(oposonly, ofade) := (posonly, fadeonly);
+	(posonly, fadeonly) = (g, nil);
+	oclip := dst.clipr;
+	dst.clipr = intersect(oclip, clip);
+	{
+		paintlines1(dst, ly.lb, ly.o, clip, canvasbg);
+	} exception e {
+	"*" =>
+		dst.clipr = oclip;
+		(posonly, fadeonly) = (oposonly, ofade);
+		raise e;
+	}
+	dst.clipr = oclip;
+	(posonly, fadeonly) = (oposonly, ofade);
+}
+
+inlayers: list of ref Box;	# positioned inline boxes painted as layers of their own (this paint)
+posonly: ref Box;	# painting lines: only that positioned inline box's
+
+# the nearest relatively positioned or sticky inline box f is in, below b
+posof(f: ref Frag, b: ref Box): ref Box
+{
+	for(p := f.box; p != nil && p != b; p = p.parent)
+		if(p.kind == Kinline && (p.st.position == Style->Prelative || p.st.position == Style->Psticky))
+			return p;
+	return nil;
+}
+
+# whether a frag of b's lines is painted in this pass: one in a
+# positioned inline box collected as a layer, only in that layer's
+posok(f: ref Frag, b: ref Box): int
+{
+	if(posonly == nil && (inlayers == nil || textmask))
+		return 1;	# (a background clipped to the text is clipped to all of it: clip-text-relative-child)
+	g := posof(f, b);
+	if(posonly != nil)
+		return g == posonly;
+	return g == nil || !inlist(g, inlayers);
+}
 
 # b's content within inner, what clips it.  An overflow clip with
 # rounded corners clips to the padding box's curve (Backgrounds 3
@@ -24282,10 +24355,22 @@ collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of 
 					acc = addlayer(fk, rootorg, noclip, acc);
 				else
 					acc = claimabs(b, fk, o, noclip, acc);
+		seen: list of ref Box;
 		for(i := 0; i < len b.lines; i++) {
 			ln := b.lines[i];
 			for(k := 0; k < len ln.frags; k++) {
 				f := ln.frags[k];
+				if((g := posof(f, b)) != nil && !inlist(g, seen)) {
+					# a relatively positioned or sticky inline box: a layer
+					# in tree order, over the absolutely positioned boxes
+					# before it (Appendix E; position-sticky-inline)
+					seen = g :: seen;
+					z := 0;
+					if(!g.st.zauto)
+						z = g.st.z;
+					acc = ref Lyr(g, o, z, clip, b) :: acc;
+					inlayers = g :: inlayers;
+				}
 				if(f.kind != Fatomic)
 					continue;
 				if(islayer(f.box))
@@ -24345,7 +24430,7 @@ addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Ly
 	z := 0;
 	if(!k.st.zauto && (ispositioned(k) || zitem(k)))	# (z-index applies to nothing else)
 		z = k.st.z;
-	acc = ref Lyr(k, o, z, clip) :: acc;
+	acc = ref Lyr(k, o, z, clip, nil) :: acc;
 	if(!isctx(k))	# its own layers belong to this context
 		acc = collectlayers(k, o.add(Point(k.x, k.y)), clipby(k, o, clip), acc);
 	return acc;
@@ -28334,11 +28419,11 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
 	for(i := 0; i < len b.lines; i++) {
 		ln := b.lines[i];
-		if(o.y + ln.y > clip.max.y)
+		if(o.y + ln.y > clip.max.y && posonly == nil)
 			break;
-		if(o.y + ln.y + ln.h < clip.min.y && !hasatomic(ln))
-			continue;
-		if(ln.fl != nil && !textmask && (visible(ln.fl.bgcolor) || ln.fl.bg != nil))
+		if(o.y + ln.y + ln.h < clip.min.y && !hasatomic(ln) && posonly == nil)
+			continue;	# (a positioned inline box's fragments may be moved off their line: a sticky one)
+		if(ln.fl != nil && !textmask && posonly == nil && (visible(ln.fl.bgcolor) || ln.fl.bg != nil))
 			paintflbg(dst, b, ln, o);
 		# in tree order (CSS 2.2 Appendix E 7.2.1.4): an inline box's
 		# background and borders, then what is in it, so text before a
@@ -28351,7 +28436,7 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		m := 0;
 		for(k := 0; k < n; k++) {
 			f := ln.frags[k];
-			if(!fadeok(f, b))
+			if(!fadeok(f, b) || !posok(f, b))
 				continue;
 			c := 2 * f.box.node + 1;
 			if(f.kind == Fspan)
@@ -28383,10 +28468,10 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				if(!islayer(f.box)) {
 					opfx := paintfx;
 					paintfx += f.fx - f.wfx;	# its text where the line's glyphs would have it
-					ofo := fadeonly;
-					fadeonly = nil;	# (its own lines are all its own)
+					(ofo, opo) := (fadeonly, posonly);
+					(fadeonly, posonly) = (nil, nil);	# (its own lines are all its own)
 					paintflow(dst, f.box, o, clip, canvasbg);
-					fadeonly = ofo;
+					(fadeonly, posonly) = (ofo, opo);
 					paintfx = opfx;
 				}
 			}
@@ -28837,7 +28922,7 @@ hitctx(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
 		layers = revlayers(sortlayers(collectlayers(b, r.min, noclip, nil)));
 	inner := innerclip(b, r, clip);
 	for(l := layers; l != nil; l = tl l)
-		if((hd l).z >= 0) {
+		if((hd l).z >= 0 && (hd l).lb == nil) {	# (a positioned inline box's content is found in its block's lines)
 			(n, x) := hitctx((hd l).box, (hd l).o, layerclip(inner, hd l), p);
 			if(x != nil)
 				return (n, x);
@@ -28846,7 +28931,7 @@ hitctx(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
 	if(hx != nil && hx != b)
 		return (hn, hx);
 	for(l = layers; l != nil; l = tl l)
-		if((hd l).z < 0) {
+		if((hd l).z < 0 && (hd l).lb == nil) {
 			(n, x) := hitctx((hd l).box, (hd l).o, layerclip(inner, hd l), p);
 			if(x != nil)
 				return (n, x);

@@ -156,3 +156,5 @@ css/css-position/position-absolute-dynamic-static-position-floats-001.html
 # 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
 css/CSS2/text/text-transform-bicameral-014.xht
 css/css-position/sticky/position-sticky-large-top.tentative.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/text/text-transform-bicameral-021.xht

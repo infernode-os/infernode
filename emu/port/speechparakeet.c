@@ -607,6 +607,14 @@ pk_hear(const char *root, const char *model, const float *x, long n, char *text,
 	return j.r;
 }
 
+/* the model let go, if one is held */
+static void
+pk_drop(void)
+{
+	if(pk.api != NULL && pk.enc != NULL)
+		pk_unload();
+}
+
 /* whether the model named is the one loaded */
 static int
 pk_isloaded(const char *model)

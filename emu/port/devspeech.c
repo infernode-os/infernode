@@ -155,6 +155,7 @@ static struct {
 	int	fliteup;
 #endif
 	int	pkroom;		/* the main pool has been given room for a Parakeet model */
+	int	warm;		/* the model is to be loaded before there is anything to recognise */
 } sp;
 
 static char *voicenames[] = {
@@ -348,6 +349,9 @@ loadmodel(void)
 	if(sp.wctx != nil && strcmp(sp.loaded, model) == 0)
 		return nil;
 	snprint(path, sizeof path, "%s/lib/speech/models/%s", rootdir, model);
+#ifdef PARAKEET
+	pk_drop();	/* one recogniser's model at a time */
+#endif
 	whisper_log_set(quiet, nil);
 	cp = whisper_context_default_params();
 	ctx = whisper_init_from_file_with_params(path, cp);
@@ -476,6 +480,34 @@ recognise(short *pcm, long n)
 #endif
 
 #ifdef PARAKEET
+/*
+ * Room for a Parakeet model, and for one recogniser's model only.
+ *
+ * Where the C library's malloc is the emulator's (Linux, macOS), ONNX
+ * Runtime takes the model's memory from the main pool, and this model
+ * is larger than that pool's 512 MB: "bad_alloc" at its load.  The
+ * pool's limit is only a count (its arenas are mapped as they are
+ * needed), so it is raised once, when such a model is first wanted.
+ *
+ * Whisper's model is let go: with both loaded a phone's app held
+ * 2.3 GB (Galaxy A55, base.en and Parakeet).
+ */
+static void
+pkroom(void)
+{
+	if(!sp.pkroom){
+		poolsetsize("main", Pkpool);
+		sp.pkroom = 1;
+	}
+#ifdef HAVE_WHISPER
+	if(sp.wctx != nil){
+		whisper_free(sp.wctx);
+		sp.wctx = nil;
+		sp.loaded[0] = 0;
+	}
+#endif
+}
+
 static void
 recognisepk(short *pcm, long n)
 {
@@ -500,18 +532,8 @@ recognisepk(short *pcm, long n)
 	}
 	for(i = 0; i < n; i++)
 		f[i] = pcm[i] / 32768.0f;
-	/*
-	 * Where the C library's malloc is the emulator's (Linux, macOS),
-	 * ONNX Runtime takes the model's memory from the main pool, and
-	 * this model is larger than that pool's 512 MB: "bad_alloc" at its
-	 * load.  The pool's limit is only a count (its arenas are mapped
-	 * as they are needed), so it is raised once, when such a model is
-	 * first wanted, by what the model needs and no more is asked of it.
-	 */
-	if(!pk_isloaded(model) && !sp.pkroom){
-		poolsetsize("main", Pkpool);
-		sp.pkroom = 1;
-	}
+	if(!pk_isloaded(model))
+		pkroom();
 	if(pk_hear(rootdir, model, f, n, text, Pktext, &conf) < 0){
 		snprint(rec, Pktext + 64, "error %s: %s (lib/speech/models)", pk_why(), model);
 		post(rec);
@@ -548,7 +570,36 @@ static int
 haswork(void *a)
 {
 	USED(a);
-	return sp.job != nil;
+	return sp.job != nil || sp.warm;
+}
+
+/*
+ * The model set, loaded while the user is still speaking: the first
+ * utterance after a start does not then wait for it (4.4 s for
+ * Parakeet's and 0.8 s for whisper's base.en on a Galaxy A55).  What
+ * goes wrong is said when there is an utterance to say it about.
+ */
+static void
+warm(void)
+{
+#ifdef PARAKEET
+	if(onnxmodel()){
+		char model[Namelen], text[8];
+		double conf;
+
+		qlock(&sp.l);
+		strcpy(model, sp.model);
+		qunlock(&sp.l);
+		if(!pk_isloaded(model)){
+			pkroom();
+			pk_hear(rootdir, model, nil, 0, text, sizeof text, &conf);
+		}
+		return;
+	}
+#endif
+#ifdef HAVE_WHISPER
+	loadmodel();
+#endif
 }
 
 static void
@@ -559,12 +610,18 @@ worker(void *a)
 
 	USED(a);
 	for(;;){
+		int w;
+
 		Sleep(&sp.wr, haswork, nil);
 		lock(&sp.wl);
 		pcm = sp.job;
 		n = sp.njob;
 		sp.job = nil;
+		w = sp.warm;
+		sp.warm = 0;
 		unlock(&sp.wl);
+		if(w)
+			warm();
 		if(pcm == nil)
 			continue;
 #ifdef PARAKEET
@@ -611,6 +668,26 @@ ended(short *pcm, long n)
 	if(start)
 		kproc("speechrec", worker, nil, 0);
 	Wakeup(&sp.wr);
+}
+
+/* the microphone opened: the model made ready meanwhile */
+static void
+warmstart(void)
+{
+	int start;
+
+#if defined(HAVE_WHISPER) || defined(PARAKEET)
+	lock(&sp.wl);
+	sp.warm = 1;
+	start = !sp.working;
+	sp.working = 1;
+	unlock(&sp.wl);
+	if(start)
+		kproc("speechrec", worker, nil, 0);
+	Wakeup(&sp.wr);
+#else
+	USED(start);
+#endif
 }
 
 /*
@@ -838,6 +915,7 @@ ctlwrite(char *a, long n)
 	Cmdbuf *cb;
 	short *pcm;
 	long np;
+	int warmup;
 
 	cb = parsecmd(a, n);
 	if(waserror()){
@@ -848,6 +926,7 @@ ctlwrite(char *a, long n)
 		error(Ebadctl);
 	pcm = nil;
 	np = 0;
+	warmup = 0;
 	qlock(&sp.l);
 	if(waserror()){
 		qunlock(&sp.l);
@@ -871,6 +950,7 @@ ctlwrite(char *a, long n)
 		sp.npcm = 0;
 		sp.active = 1;
 		sp.utterances++;
+		warmup = 1;
 	}else if(strcmp(cb->f[0], "end") == 0){
 		if(sp.active){
 			sp.active = 0;
@@ -921,6 +1001,8 @@ ctlwrite(char *a, long n)
 	qunlock(&sp.l);
 	poperror();
 	free(cb);
+	if(warmup)
+		warmstart();
 	if(pcm != nil)
 		ended(pcm, np);
 	return n;

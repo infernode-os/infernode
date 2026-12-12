@@ -110,6 +110,18 @@ for r in 1 2; do
 			fail "reader $r: $(f text.$r | tr '\n' '|')"
 	fi
 done
+if has ctl '^stt onnx'; then
+	if [ -e "$ROOT/lib/speech/models/parakeet-tdt-0.6b-v2.onnx" ]; then
+		grep -qi 'final confidence=[0-9.]* .*quick brown fox' "$T/n.text.pk" &&
+			pass "the onnx recogniser (Parakeet): the engine's own sentence heard back: $(grep final "$T/n.text.pk" | head -1)" ||
+			fail "the onnx recogniser: $(f text.pk | tr '\n' '|')"
+		has ctl.pk '^model parakeet-tdt-0.6b-v2.onnx loaded$' && pass "ctl: the Parakeet model loaded" || fail "ctl after Parakeet: $(f ctl.pk | grep model)"
+	else
+		echo "SKIP: the onnx recogniser (no model: speechmodel parakeet-tdt-0.6b-v2.onnx)"
+	fi
+	has nopk.start 'no recognition model' && pass "a Parakeet model that is not there: the microphone says so and does not open" ||
+		fail "start with no such model: $(f nopk.start)"
+fi
 has ctl.after '^utterances 1$' && pass "the utterance counted" || fail "ctl after: $(f ctl.after | tr '\n' '|')"
 
 exit $failed

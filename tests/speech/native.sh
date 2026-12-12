@@ -40,6 +40,27 @@ echo end > '#W/ctl'
 if {grep -s '^stt whisper' '#W/ctl'} {sleep 30} {sleep 2}
 cat '#W/ctl' > /tmp/n.ctl.after
 
+# the same sentence to the onnx backend's recogniser (Parakeet), where
+# it is built in and its model has been fetched
+if {grep -s '^stt onnx' '#W/ctl'} {
+	if {ftest -e /lib/speech/models/parakeet-tdt-0.6b-v2.onnx} {
+		cat '#W/text' > /tmp/n.text.pk &
+		sleep 1
+		echo model parakeet-tdt-0.6b-v2.onnx > '#W/ctl'
+		echo start > '#W/ctl'
+		cat /tmp/n.said.raw > '#W/audio'
+		echo end > '#W/ctl'
+		sleep 20
+		cat '#W/ctl' > /tmp/n.ctl.pk
+	}
+	# a model of its kind that is not there: said, not crashed on
+	cat '#W/text' > /tmp/n.text.nopk &
+	sleep 1
+	echo model nosuch-model.onnx > '#W/ctl'
+	{echo start > '#W/ctl'} >[2] /tmp/n.nopk.start
+	echo model ggml-base.en.bin > '#W/ctl'
+}
+
 # speech(4) over it: say played through the shared device as speech
 mkdir -p /mnt/speech
 /dis/veltro/speech9p.dis -E '#W' -s /tmp/settings

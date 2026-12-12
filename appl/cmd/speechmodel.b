@@ -35,7 +35,8 @@ Voicedir: con "/lib/speech/voices";
 piece := 4*1024*1024;
 
 Model: adt {
-	kind:	string;		# model, voice, or part (a file every voice needs)
+	kind:	string;		# model, voice, part (a file every voice needs), or with (a file one model needs)
+	owner:	string;		# with: the model it is fetched with
 	dir:	string;
 	name:	string;
 	size:	big;
@@ -92,6 +93,10 @@ init(nil: ref Draw->Context, args: list of string)
 	if(del){
 		if(sys->remove(m.dir + "/" + m.name) < 0)
 			fail(sys->sprint("%s: %r", m.name));
+		# and the files that are of use only with it
+		for(l = models; l != nil; l = tl l)
+			if((hd l).kind == "with" && (hd l).owner == m.name)
+				sys->remove((hd l).dir + "/" + (hd l).name);
 		return;
 	}
 	# a voice is no use without the parts its kind shares: they come first
@@ -99,6 +104,10 @@ init(nil: ref Draw->Context, args: list of string)
 		for(l = models; l != nil; l = tl l)
 			if((hd l).kind == "part")
 				fetch(hd l);
+	# and a model in several files without the others: the small ones first
+	for(l = models; l != nil; l = tl l)
+		if((hd l).kind == "with" && (hd l).owner == m.name)
+			fetch(hd l);
 	fetch(m);
 }
 
@@ -119,17 +128,24 @@ catalog(): list of ref Model
 			continue;
 		(k, f) := sys->tokenize(s, " \t");
 		kind := "model";
+		owner := "";
 		if(k > 4 && (hd f == "model" || hd f == "voice" || hd f == "part")){
 			kind = hd f;
 			f = tl f;
 			k--;
+		}else if(k > 5 && hd f == "with"){
+			# with model name bytes sha256 url what
+			kind = hd f;
+			owner = hd tl f;
+			f = tl tl f;
+			k -= 2;
 		}
 		if(k < 4)
 			continue;
 		dir := Dir;
-		if(kind != "model")
+		if(kind != "model" && kind != "with")
 			dir = Voicedir;
-		m := ref Model(kind, dir, hd f, big hd tl f, hd tl tl f, hd tl tl tl f, "");
+		m := ref Model(kind, owner, dir, hd f, big hd tl f, hd tl tl f, hd tl tl tl f, "");
 		for(f = tl tl tl tl f; f != nil; f = tl f){
 			if(m.what != "")
 				m.what += " ";

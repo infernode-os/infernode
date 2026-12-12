@@ -65,6 +65,14 @@ extern cst_voice *register_cmu_us_kal16(const char *voxdir);
 #define KOKORO
 #include "speechkokoro.c"
 #endif
+#ifdef HAVE_ONNX
+/*
+ * and its recogniser: Parakeet, for a model whose name ends .onnx
+ * (speechparakeet.c); any other model is whisper's
+ */
+#define PARAKEET
+#include "speechparakeet.c"
+#endif
 
 enum {
 	Qdir = 0,
@@ -81,6 +89,8 @@ enum {
 	Textq	= 64*1024,		/* a reader's records not yet read */
 	Namelen	= 64,
 	Hintlen		= 128,
+	Pktext		= 4096,	/* the words of one utterance, at most */
+	Pkpool		= 3072UL*1024*1024,	/* the main pool's limit once a Parakeet model is wanted */
 	Minctx		= 512,	/* the encoder's frames (20 ms each), at least */
 	Ctxmargin	= 64,	/* and beyond the utterance's own */
 };
@@ -144,6 +154,7 @@ static struct {
 #ifdef HAVE_FLITE
 	int	fliteup;
 #endif
+	int	pkroom;		/* the main pool has been given room for a Parakeet model */
 } sp;
 
 static char *voicenames[] = {
@@ -464,6 +475,75 @@ recognise(short *pcm, long n)
 }
 #endif
 
+#ifdef PARAKEET
+static void
+recognisepk(short *pcm, long n)
+{
+	char model[Namelen], *text, *rec;
+	float *f;
+	double conf;
+	long i;
+
+	qlock(&sp.l);
+	strcpy(model, sp.model);
+	sp.modelset = 0;
+	qunlock(&sp.l);
+	f = malloc(n * sizeof(float));
+	text = malloc(Pktext);
+	rec = malloc(Pktext + 64);
+	if(f == nil || text == nil || rec == nil){
+		free(f);
+		free(text);
+		free(rec);
+		post("error out of memory");
+		return;
+	}
+	for(i = 0; i < n; i++)
+		f[i] = pcm[i] / 32768.0f;
+	/*
+	 * Where the C library's malloc is the emulator's (Linux, macOS),
+	 * ONNX Runtime takes the model's memory from the main pool, and
+	 * this model is larger than that pool's 512 MB: "bad_alloc" at its
+	 * load.  The pool's limit is only a count (its arenas are mapped
+	 * as they are needed), so it is raised once, when such a model is
+	 * first wanted, by what the model needs and no more is asked of it.
+	 */
+	if(!pk_isloaded(model) && !sp.pkroom){
+		poolsetsize("main", Pkpool);
+		sp.pkroom = 1;
+	}
+	if(pk_hear(rootdir, model, f, n, text, Pktext, &conf) < 0){
+		snprint(rec, Pktext + 64, "error %s: %s (lib/speech/models)", pk_why(), model);
+		post(rec);
+	}else{
+		snprint(rec, Pktext + 64, "final confidence=%.2f %s", conf, text);
+		post(rec);
+		qlock(&sp.l);
+		sp.finals++;
+		qunlock(&sp.l);
+	}
+	free(f);
+	free(text);
+	free(rec);
+}
+#endif
+
+/* whether the model set is the onnx backend's */
+static int
+onnxmodel(void)
+{
+#ifdef PARAKEET
+	int r;
+
+	qlock(&sp.l);
+	r = pk_ismodel(sp.model);
+	qunlock(&sp.l);
+	return r;
+#else
+	return 0;
+#endif
+}
+
 static int
 haswork(void *a)
 {
@@ -487,10 +567,18 @@ worker(void *a)
 		unlock(&sp.wl);
 		if(pcm == nil)
 			continue;
+#ifdef PARAKEET
+		if(onnxmodel()){
+			recognisepk(pcm, n);
+			free(pcm);
+			continue;
+		}
+#endif
 #ifdef HAVE_WHISPER
 		recognise(pcm, n);
 #else
 		USED(n);
+		post("error no recogniser for this model (the emulator was built without whisper.cpp)");
 #endif
 		free(pcm);
 	}
@@ -502,7 +590,7 @@ ended(short *pcm, long n)
 {
 	int start;
 
-#ifndef HAVE_WHISPER
+#if !defined(HAVE_WHISPER) && !defined(PARAKEET)
 	free(pcm);
 	USED(n);
 	post("error no recogniser built in (the emulator was built without whisper.cpp)");
@@ -668,9 +756,20 @@ speechread(Chan *c, void *va, long n, vlong off)
 	case Qctl:
 		qlock(&sp.l);
 		k = snprint(buf, sizeof buf, "name native\nrate %d\n", Rate);
+#if defined(HAVE_WHISPER) || defined(PARAKEET)
+		{
+			int loaded = 0;
 #ifdef HAVE_WHISPER
-		k += snprint(buf+k, sizeof buf-k, "stt whisper\nmodel %s %s\n", sp.model,
-			sp.wctx != nil && strcmp(sp.loaded, sp.model) == 0 ? "loaded" : "not loaded");
+			k += snprint(buf+k, sizeof buf-k, "stt whisper\n");
+			loaded = sp.wctx != nil && strcmp(sp.loaded, sp.model) == 0;
+#endif
+#ifdef PARAKEET
+			k += snprint(buf+k, sizeof buf-k, "stt onnx\n");
+			if(pk_ismodel(sp.model))
+				loaded = pk_isloaded(sp.model);
+#endif
+			k += snprint(buf+k, sizeof buf-k, "model %s %s\n", sp.model, loaded ? "loaded" : "not loaded");
+		}
 #else
 		k += snprint(buf+k, sizeof buf-k, "stt none\n");
 #endif
@@ -755,9 +854,9 @@ ctlwrite(char *a, long n)
 		nexterror();
 	}
 	if(strcmp(cb->f[0], "start") == 0){
-#ifdef HAVE_WHISPER
+#if defined(HAVE_WHISPER) || defined(PARAKEET)
 		/* nothing can be made of what is heard: said now, not after the user has spoken */
-		if(sp.wctx == nil || strcmp(sp.loaded, sp.model) != 0){
+		{
 			char path[MAXROOT+128];
 			snprint(path, sizeof path, "%s/lib/speech/models/%s", rootdir, sp.model);
 			if(access(path, R_OK) < 0)

@@ -83,7 +83,27 @@ else
 	STAGE_DIRS="dis tests lib"
 fi
 
-echo "=== InferNode iOS app build (Phase 2b) — $MODE ==="
+# The speech engine's two halves (#W, emu/iOS/mkfile-speech): linked
+# where build-whisper-ios.sh and build-flite-ios.sh have put them, by
+# the same test the mkfile makes for the compile flags.
+WHISPER_PREFIX=${WHISPER_PREFIX:-$HOME/sdks/whisper-ios-$SDL3_SLICE-arm64}
+FLITE_PREFIX=${FLITE_PREFIX:-$HOME/sdks/flite-ios-$SDL3_SLICE-arm64}
+SPEECH_LINK=""
+SPEECH_SAYS="stt none, tts none"
+if [ -f "$WHISPER_PREFIX/lib/libwhisper.a" ]; then
+	SPEECH_LINK="$SPEECH_LINK -L$WHISPER_PREFIX/lib -lwhisper -lggml -lggml-cpu -lggml-base -lc++"
+	SPEECH_SAYS="stt whisper"
+else
+	SPEECH_SAYS="stt none"
+fi
+if [ -f "$FLITE_PREFIX/lib/libflite.a" ]; then
+	SPEECH_LINK="$SPEECH_LINK -L$FLITE_PREFIX/lib -lflite_cmu_us_slt -lflite_cmu_us_rms -lflite_cmu_us_awb -lflite_cmu_us_kal16 -lflite_usenglish -lflite_cmulex -lflite"
+	SPEECH_SAYS="$SPEECH_SAYS, tts flite"
+else
+	SPEECH_SAYS="$SPEECH_SAYS, tts none"
+fi
+
+echo "=== InferNode iOS app build (Phase 2b) — $MODE; speech: $SPEECH_SAYS ==="
 
 # --- host / SDK checks --------------------------------------------------
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -112,7 +132,8 @@ cd "$ROOT/emu/iOS"
 find . -maxdepth 1 \( -name '*.o' -o -name 'o.emu' -o -name 'emu.root.*' -o -name 'emu.c' \) -delete 2>/dev/null || true
 # shellcheck disable=SC2086
 mk -f mkfile-g IOSSDK="$IOSSDK" IOSTRIPLE="$IOSTRIPLE" IOSMIN="$IOSMIN" \
-	$MK_GUI EMUOPTIONS=-DEMU_NO_MAIN libemu >/dev/null || {
+	$MK_GUI SPEECH_SLICE="$SDL3_SLICE" WHISPER_PREFIX="$WHISPER_PREFIX" FLITE_PREFIX="$FLITE_PREFIX" \
+	EMUOPTIONS=-DEMU_NO_MAIN libemu >/dev/null || {
 		echo "ERROR: libemu.a build failed" >&2; exit 1; }
 
 # --- 2. compile the app entry point ------------------------------------
@@ -142,7 +163,7 @@ mkdir -p "$APPDIR"
 	-framework MessageUI -framework CallKit -framework Contacts -framework CoreLocation -framework CoreMotion \
 	-framework AVFoundation -framework CoreMedia -framework CoreVideo \
 	-framework LocalAuthentication -framework Security \
-	$GUI_LINK -lpthread -lm || {
+	$GUI_LINK $SPEECH_LINK -lpthread -lm || {
 		echo "ERROR: app link failed" >&2; exit 1; }
 
 # --- 4. assemble the bundle --------------------------------------------
@@ -178,6 +199,11 @@ mkdir -p "$APPDIR/root"
 for d in $STAGE_DIRS; do
 	[ -d "$ROOT/$d" ] && cp -R "$ROOT/$d" "$APPDIR/root/$d"
 done
+# No model and no voice is shipped: what the builder fetched for itself
+# (tools/speech-models.sh, speechmodel(1)) stays here.  The iPhone's user
+# fetches theirs from Settings > Speech, as on Android.
+rm -f "$APPDIR"/root/lib/speech/models/*.bin "$APPDIR"/root/lib/speech/models/.*.part 2>/dev/null || true
+rm -rf "$APPDIR"/root/lib/speech/voices
 # Mountpoint dirs the boot mounts/binds onto (/n via mntgen, /tmp, /usr,
 # /mnt). macOS gets these from the full repo it boots from; the bundle
 # must supply them or `mount {mntgen} /n` (and the /usr,/tmp binds) fail

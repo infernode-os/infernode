@@ -1,0 +1,27 @@
+# The speech engine built in (#W, devspeech.c) on iOS.
+#
+# whisper.cpp (MIT): recognition, where build-whisper-ios.sh has put its
+# static libraries.  flite (BSD-style): synthesis, where
+# build-flite-ios.sh has put its.  Without either, #W says "stt none" or
+# "tts none" and the build is as it was.  SPEECH_SLICE is sim or dev
+# (build-ios-app.sh passes it; the default is the simulator's, as for
+# SDL3 in mkfile-gui-sdl3).
+#
+# Only the compile flags are used here: the iOS app is linked by
+# build-ios-app.sh, which adds the same libraries by the same test.
+# The headless o.emu (build-ios-arm64.sh) is not given them.
+#
+# Kokoro's voices (speechkokoro.c, ONNX Runtime) are not built on iOS
+# yet: the engine opens the library by name at first use, and an iOS
+# app must link it or embed it as a signed framework.  Such a voice is
+# "no such voice" here and flite speaks.
+#
+# NOT YET BUILT: written on 2026-12-12 on a machine with no Xcode.
+SPEECH_SLICE=sim
+WHISPER_PREFIX=$HOME/sdks/whisper-ios-$SPEECH_SLICE-arm64
+FLITE_PREFIX=$HOME/sdks/flite-ios-$SPEECH_SLICE-arm64
+
+WHISPER_CFLAGS=`if test -f $WHISPER_PREFIX/lib/libwhisper.a; then echo -DHAVE_WHISPER -I$WHISPER_PREFIX/include; fi`
+FLITE_CFLAGS=`if test -f $FLITE_PREFIX/lib/libflite.a; then echo -DHAVE_FLITE -I$FLITE_PREFIX/include; fi`
+
+SPEECHFLAGS=$WHISPER_CFLAGS $FLITE_CFLAGS

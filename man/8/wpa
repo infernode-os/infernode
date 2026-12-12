@@ -47,6 +47,15 @@ kernel's ctl parser.
 The order is load-bearing: writing the name is what starts the
 association, and a radio told to associate before it has been told
 what protection to ask for offers none, so the access point refuses it.
+Before either,
+.I wpa
+writes
+.BR "essid default" ,
+which forgets any name the radio holds and joins nothing: the driver's
+.B auth
+joins the name it already has, so a name left from an earlier join
+(another network, one out of range, or this one after a leave) made
+that join fail before this one's name was written.
 .I Wpa
 then waits for the interface's
 .B ifstats
@@ -193,6 +202,14 @@ so a handshake that begins and never completes should be read as a
 wrong passphrase before anything else.
 .B link lost; re-associating
 means the driver deassociated; it is printed once, when the link goes.
+.B "essid \fIname\fP: \fIreason\fP"
+means the driver refused the join itself, with its own reason
+.RB ( "network not found"
+when the network is not in range), and
+.I wpa
+exits; started by
+.IR osinit (8),
+another is started in its place.
 .B "the link will not hold: \fIn\fP attempts over \fIt\fP, still trying every \fId\fP"
 replaces it when the association keeps being granted and keeps carrying
 nothing.

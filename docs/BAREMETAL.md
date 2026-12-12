@@ -925,7 +925,9 @@ unless `BAREMETAL_QEMU_PATCHED=1` says otherwise.
   mounts without authentication.
 - **No DHCP lease renewal** (`os/init/etherusb.b`). The link is polled:
   when it drops the address goes, and when it returns DHCP runs again;
-  the Wi-Fi supplicant stays running and re-joins.
+  the Wi-Fi supplicant stays running and re-joins, and if it exits (a
+  join refused outright, a network not there) init starts another
+  (osinit(8)).
 - **Logon and secstore are exercised only on the board** — the QEMU
   desktop check uses `skiplogon`.
 - **The tryboot firmware handshake and the watchdog's countdown** are

@@ -521,6 +521,11 @@ initmem(Type *t, void *vw)
 	}
 }
 
+enum {
+	Slicecharge	= 32*1024,	/* blocks from this size are charged to the time slice */
+	Slicebytes	= 2048,		/* an instruction's worth of one */
+};
+
 /*
  * nheap, or nil if there is no memory: for a caller that holds something
  * a raise would lose (libinterp has no error labels to give it back
@@ -534,6 +539,24 @@ nheapok(int n)
 	h = poolalloc(heapmem, sizeof(Heap)+n);
 	if(h == nil)
 		return nil;
+
+	/*
+	 * A time slice is a count of instructions, and one that makes
+	 * megabytes (found, and cleared by whoever asked) is one: 2048 of
+	 * them were a slice of a second. A large block is charged to the
+	 * slice in hand, an instruction for each Slicebytes of it. The
+	 * count is left at 2 at least, which is "run on to where a slice
+	 * may end" to the interpreter, the compiled code's next backward
+	 * branch or call, and a debugger's step cut short; 1 would stop
+	 * the interpreter where it stands (xec.c:/^xec). Outside a slice
+	 * the count is nobody's, and xec sets it afresh.
+	 */
+	if(n >= Slicecharge && R.IC > 2) {
+		if(R.IC - 2 > n/Slicebytes)
+			R.IC -= n/Slicebytes;
+		else
+			R.IC = 2;
+	}
 
 	h->t = nil;
 	h->ref = 1;

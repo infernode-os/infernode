@@ -45,19 +45,23 @@ trap '[ -n "${KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT INT TERM
 cd "$ROOT"
 
 PORT=$(freeport)
-A="tcp!127.0.0.1!$PORT"
+# the address secstored announced (the port chosen or one after it:
+# tests/inferno/serveon.rc), each run's own variable
+A='$a'
 
 # boot NAME: an emulator with secstored and a new factotum, running the
 # commands on standard input; its output to $T/NAME.out
 boot() {
 	{
 		cat <<SCRIPT
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 bind -c /$T/tmp /tmp
 auth/factotum
-auth/secstored -s '#U/$T/store' -a $A >[2=1] &
-sleep 2
+fn secsrv { auth/secstored -s '#U/$T/store' -a \$1 >[2=1] }
+serveon $PORT secsrv
+a=tcp!127.0.0.1!\$port
 user=\`{cat /dev/user}
 fn unlock { /tests/logon_unlock.dis \$* >[2] /dev/null }
 fn mark { if {ftest -e /tmp/.secstore-unlocked} {echo MARK-THERE \$1} {echo MARK-ABSENT \$1} }

@@ -29,11 +29,12 @@ for f in dis/styxlisten.dis dis/listen.dis dis/mount.dis dis/ndb/registry.dis di
 done
 
 P="$ROOT/.registry_test"
-trap 'rm -f "$P".sh "$P".out; rm -rf "$ROOT/tmp/regh"' EXIT
+trap 'rm -f "$P".sh "$P".out "$P".log; rm -rf "$ROOT/tmp/regh"' EXIT
 PORT=$(freeport 2)
 
 cat > "$P.sh" <<ISH
 load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 user=\`{cat /dev/user}
 out=/.registry_test.out
@@ -42,24 +43,9 @@ auth/createsignerkey -f /tmp/regh/keys/signer regh-signer
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' \$user /tmp/regh/keys/default
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' regalice /tmp/regh/keys/alice
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' regbob /tmp/regh/keys/bob
-# A port is the test's only once announced there: one taken already (by
-# any connection on the host: the range meets the ephemeral ports) was
-# refused, the test went on, and its mount reached nothing or another
-# test's listener.  listen and styxlisten announce before they return,
-# and fail if they cannot; each tries the next port until one is its own.
-fn announce {
-	port=\$1
-	cmd=\$2
-	tries=1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
-	while {! \$cmd tcp!127.0.0.1!\$port >[2] /dev/null} {
-		if {~ \$#tries 0} {
-			echo R cannot announce >> \$out
-			echo halt > /dev/sysctl
-		}
-		tries=\${tl \$tries}
-		port=\${expr \$port 1 +}
-	}
-}
+# Each server announced on a port that is its own (a port taken by the
+# time the server binds it was refused, and the mount reached nothing or
+# another test's listener): tests/inferno/serveon.rc
 fn regsrv { styxlisten -k /tmp/regh/keys/default \$1 ndb/registry }
 announce $PORT regsrv
 mount -c -k /tmp/regh/keys/alice tcp!127.0.0.1!\$port /tmp/regh/a
@@ -90,7 +76,7 @@ echo R done >> \$out
 echo halt > /dev/sysctl
 ISH
 
-with_timeout 90 "$EMU" -c1 -r"$ROOT" /dis/sh.dis /.registry_test.sh </dev/null >/dev/null 2>&1 || true
+with_timeout 90 "$EMU" -c1 -r"$ROOT" /dis/sh.dis /.registry_test.sh </dev/null >"$P.log" 2>&1 || true
 
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
@@ -101,8 +87,8 @@ want() {
 }
 
 out=$(cat "$P.out" 2>/dev/null || true)
-if printf '%s\n' "$out" | grep -q '^R cannot announce'; then
-	echo "FAIL: no port of 20 could be announced"; exit 1
+if grep -q '^serveon:' "$P.log" 2>/dev/null; then
+	echo "FAIL: $(grep '^serveon:' "$P.log")"; exit 1
 fi
 printf '%s\n' "$out" | grep -q '^R done$' || { echo "FAIL: the script did not finish"; printf '%s\n' "$out"; exit 1; }
 case "$(line mounted)" in

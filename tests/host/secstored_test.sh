@@ -5,6 +5,9 @@ set -e
 
 ROOT="${ROOT:-.}"
 . "$(dirname "$0")/common.sh"
+# secstored's port, a free one of this test's own (it used a fixed one:
+# tests/inferno/serveon.rc moves it on if something has taken it since)
+PORT=$(freeport)
 
 if [ ! -x "$EMU" ]; then
     echo "SKIP: emu not found at $EMU"
@@ -18,7 +21,9 @@ rm -rf "$ROOT/tmp/secstore_test"
 
 # Phase 1: Setup account and start server, then PUT a file via client
 cat > /tmp/secstored_test.sh << 'INFERNO'
-load std
+load std expr
+secport=$1
+run /tests/inferno/serveon.rc
 
 # Create secstore data directory and account manually
 # (secstore-setup needs interactive password input, so we do it by hand)
@@ -29,8 +34,8 @@ mkdir -p /tmp/secstore_test/testuser
 
 # Start secstored on a test port
 echo '--- starting secstored ---'
-auth/secstored -d -s /tmp/secstore_test -a 'tcp!127.0.0.1!15356' &
-sleep 2
+fn secsrv { auth/secstored -d -s /tmp/secstore_test -a $1 }
+serveon $secport secsrv
 
 # For now, just verify it's listening and exits cleanly
 echo '--- secstored started ---'
@@ -46,11 +51,11 @@ mkdir -p "$ROOT/tmp" 2>/dev/null || true
 cp /tmp/secstored_test.sh "$ROOT/tmp/secstored_test.sh"
 
 echo "--- Starting secstored test ---"
-timeout 15 "$EMU" -r"$ROOT" -c0 sh /tmp/secstored_test.sh 2>&1 || true
+timeout 15 "$EMU" -r"$ROOT" -c0 sh /tmp/secstored_test.sh $PORT 2>&1 || true
 
 # Check output
 echo "--- Checking results ---"
-OUTPUT=$(timeout 15 "$EMU" -r"$ROOT" -c0 sh /tmp/secstored_test.sh 2>&1 || true)
+OUTPUT=$(timeout 15 "$EMU" -r"$ROOT" -c0 sh /tmp/secstored_test.sh $PORT 2>&1 || true)
 echo "$OUTPUT"
 
 if echo "$OUTPUT" | grep -q "=== PASS ==="; then

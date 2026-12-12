@@ -36,15 +36,18 @@ addr="tcp!127.0.0.1!$port"
 
 looppid="$ROOT/tmp/debug_remote.$port"
 mkdir -p "$ROOT/tmp"
-"$EMU" -D -c0 -r"$ROOT" /dis/sh.dis -c "load std; sleep 600 & echo \$apid > /tmp/debug_remote.$port.sleep; {while {} {sleep 1}} & echo \$apid > /tmp/debug_remote.$port; svc/debug -A '$addr'; sleep 600" </dev/null >/dev/null 2>&1 &
+"$EMU" -D -c0 -r"$ROOT" /dis/sh.dis -c "load std expr; sleep 600 & echo \$apid > /tmp/debug_remote.$port.sleep; {while {} {sleep 1}} & echo \$apid > /tmp/debug_remote.$port; run /tests/inferno/serveon.rc; fn dbg { svc/debug -A \$1 }; announce $port dbg; echo \$port > /tmp/debug_remote.$port.port; sleep 600" </dev/null >/dev/null 2>&1 &
 board=$!
-trap 'kill $board 2>/dev/null; rm -f "$looppid" "$looppid.sleep"' EXIT
-# wait for the listener
+trap 'kill $board 2>/dev/null; rm -f "$looppid" "$looppid.sleep" "$looppid.port"' EXIT
+# where the board announced: the port chosen or one after it
+# (tests/inferno/serveon.rc), written once it has
 i=0
-while ! python3 -c "import socket,sys; socket.create_connection(('127.0.0.1', $port), 1)" 2>/dev/null; do
-	i=$((i+1)); [ $i -gt 100 ] && { echo "FAIL: the board never listened on $addr"; exit 1; }
+while [ ! -s "$ROOT/tmp/debug_remote.$port.port" ]; do
+	i=$((i+1)); [ $i -gt 600 ] && { echo "FAIL: the board never listened"; exit 1; }
+	kill -0 $board 2>/dev/null || { echo "FAIL: the board never listened"; exit 1; }
 	sleep 0.1
 done
+addr="tcp!127.0.0.1!$(cat "$ROOT/tmp/debug_remote.$port.port")"
 
 out=$(with_timeout "$TIMEOUT" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "addr='$addr'; looppid=/tmp/debug_remote.$port; run /tests/debugfs/remote.sh; echo halt > /dev/sysctl" 2>&1 < /dev/null)
 rc=0

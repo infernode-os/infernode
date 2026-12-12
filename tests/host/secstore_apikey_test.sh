@@ -73,13 +73,14 @@ echo "=== secstore API key persistence tests ==="
 echo ""
 echo "--- test 1: secstore account + API key ---"
 cat > "$ROOT/tmp/test_apikey_setup.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u $USER -k $PASS
-auth/factotum -S tcp!127.0.0.1!$PORT -u $USER -P $PASS
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 1
 
 # Add API key (same format as keyring app uses)
@@ -109,12 +110,13 @@ sleep 1
 echo ""
 echo "--- test 2: API key survives restart ---"
 cat > "$ROOT/tmp/test_apikey_reload.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u $USER -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 2
 
 echo '--- keys after reload ---'
@@ -131,12 +133,13 @@ sleep 1
 echo ""
 echo "--- test 3: wrong password rejects ---"
 cat > "$ROOT/tmp/test_apikey_wrongpass.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u $USER -P wrongpassword
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P wrongpassword
 sleep 2
 
 echo '--- keys with wrong password ---'
@@ -152,12 +155,13 @@ sleep 1
 echo ""
 echo "--- test 4: multiple API keys ---"
 cat > "$ROOT/tmp/test_apikey_multi.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u $USER -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 2
 
 # Add brave key alongside existing anthropic key
@@ -179,12 +183,13 @@ sleep 1
 echo ""
 echo "--- test 5: both API keys survive restart ---"
 cat > "$ROOT/tmp/test_apikey_multi_reload.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u $USER -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 2
 
 echo '--- keys after reload ---'

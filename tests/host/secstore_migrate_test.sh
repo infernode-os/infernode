@@ -54,14 +54,16 @@ head -c 5 "$D/store/mover/factotum" | grep -q SGCM2 && ok "its key file in SGCM2
 
 run() {
 	cat > "$D/run.sh" <<INFERNO
-load std
+load std expr
+run /tests/inferno/serveon.rc
 $1
-auth/secstored -s $G/store -a 'tcp!127.0.0.1!$PORT' &
-sleep 2
-auth/factotum -S 'tcp!127.0.0.1!$PORT' -P oldpassword1 -u mover
+fn secsrv { auth/secstored -s $G/store -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -P oldpassword1 -u mover
 sleep 2
 echo KEYS \`{cat /mnt/factotum/ctl}
 echo '--- done ---'
+echo halt > /dev/sysctl
 INFERNO
 	with_timeout 180 "$EMU" -r"$ROOT" -c1 sh "$G/run.sh" < /dev/null 2>&1
 }

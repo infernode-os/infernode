@@ -74,17 +74,17 @@ done
 
 fails=0
 
+sserver() { exec openssl s_server -accept "$1" -cert "$ss_cert.pem" -key "$ss_key.key" -www -trace $ss_args; }
 # run NAME CERT KEY WANT(OK|FAIL) HRR(group length expected after an HRR, or -) s_server args...
 run() {
 	local name=$1 cert=$2 key=$3 want=$4 hrr=$5
 	shift 5
-	PORT=$(freeport)
-	openssl s_server -accept "$PORT" -cert "$cert.pem" -key "$key.key" -www -trace "$@" >ss.log 2>&1 &
-	sp=$!
-	for _ in $(seq 1 50); do
-		grep -q ACCEPT ss.log 2>/dev/null && break
-		sleep 0.1
-	done
+	# on a port that is its own (hostserve, freeport.sh)
+	ss_cert=$cert ss_key=$key ss_args="$*"
+	if ! hostserve sserver '^ACCEPT' 'Address already in use|unable to bind' ss.log; then
+		echo "FAIL: $name: s_server could not bind a port"; fails=$((fails+1)); return
+	fi
+	PORT=$SERVE_PORT sp=$SERVE_PID
 	with_timeout 120 "$EMU" -c1 -r"$ROOT" sh -c "bind '#U*'$TMP/certs /lib/certs; /dis/tlsperf.dis -n $N https://127.0.0.1:$PORT/" </dev/null >out.log 2>&1
 	kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; sp=
 	local ok med got=FAIL

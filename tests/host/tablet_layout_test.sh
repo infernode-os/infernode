@@ -112,10 +112,14 @@ if [ -z "$TOUCH_EMU" ] || [ ! -x "$TOUCH_EMU" ] || ! command -v Xvfb >/dev/null 
 fi
 R="$T/rot"
 mkdir -p "$R"
-dpy=:$(( ($$ % 50) + 40 ))
-Xvfb $dpy -screen 0 3000x3000x24 >/dev/null 2>&1 &
+# a display Xvfb chooses itself and says (-displayfd), once it is
+# serving it: one numbered from the pid could be another server's
+Xvfb -displayfd 3 -screen 0 3000x3000x24 3>"$R/display" >/dev/null 2>&1 &
 xvfb=$!
-sleep 2
+i=0
+while [ $i -lt 100 ] && [ ! -s "$R/display" ]; do sleep 0.1; i=$((i + 1)); done
+dpy=:$(tr -dc 0-9 < "$R/display")
+[ "$dpy" != : ] || { echo "FAIL: turned: Xvfb gave no display"; kill $xvfb 2>/dev/null; exit 1; }
 DISPLAY=$dpy SDL_VIDEODRIVER=x11 with_timeout 150 "$TOUCH_EMU" -c1 $POOLS -g2064x2664 -r"$ROOT" \
 	/dis/sh.dis -l -c "run /lib/lucifer/boot-mobile.sh --no-logon --tablet & sleep 45; bind -c /$R /tmp; echo R up; sleep 20; scap /tmp/after.img; echo R turned; echo halt > /dev/sysctl" \
 	</dev/null >"$R/log" 2>&1 &

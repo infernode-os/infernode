@@ -5,6 +5,9 @@ set -e
 
 ROOT="${ROOT:-.}"
 . "$(dirname "$0")/common.sh"
+# secstored's port, a free one of this test's own (it used a fixed one:
+# tests/inferno/serveon.rc moves it on if something has taken it since)
+PORT=$(freeport)
 
 if [ ! -x "$EMU" ]; then
     echo "SKIP: emu not found at $EMU"
@@ -18,7 +21,9 @@ rm -rf "$ROOT/tmp/secstore_e2e"
 
 # Phase 1: Setup account, start server, add key via factotum -S, sync
 cat > "$ROOT/tmp/secstore_e2e_p1.sh" << 'INFERNO'
-load std
+load std expr
+secport=$1
+run /tests/inferno/serveon.rc
 
 # Create secstore account
 echo '--- setup account ---'
@@ -27,12 +32,12 @@ echo 'setup status: '$status
 
 # Start secstored
 echo '--- starting secstored ---'
-auth/secstored -d -s /tmp/secstore_e2e -a 'tcp!127.0.0.1!15357' &
-sleep 2
+fn secsrv { auth/secstored -d -s /tmp/secstore_e2e -a $1 }
+serveon $secport secsrv
 
 # Start factotum with -S pointing to local secstored
 echo '--- starting factotum with -S ---'
-auth/factotum -d -S 'tcp!127.0.0.1!15357' -P testpass123 -u testuser
+auth/factotum -d -S tcp!127.0.0.1!$port -P testpass123 -u testuser
 sleep 1
 
 # Add a key
@@ -53,7 +58,7 @@ echo '--- phase 1 done ---'
 INFERNO
 
 echo "--- Phase 1: Setup + Store ---"
-P1_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_e2e_p1.sh 2>&1 || true)
+P1_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_e2e_p1.sh $PORT 2>&1 || true)
 echo "$P1_OUT"
 
 # Check that the secstore file was created
@@ -72,16 +77,18 @@ fi
 
 # Phase 2: Start fresh server + factotum, verify key persisted
 cat > "$ROOT/tmp/secstore_e2e_p2.sh" << 'INFERNO'
-load std
+load std expr
+secport=$1
+run /tests/inferno/serveon.rc
 
 # Start secstored (account already exists from phase 1)
 echo '--- starting secstored ---'
-auth/secstored -d -s /tmp/secstore_e2e -a 'tcp!127.0.0.1!15357' &
-sleep 2
+fn secsrv { auth/secstored -d -s /tmp/secstore_e2e -a $1 }
+serveon $secport secsrv
 
 # Start factotum with -S — should load keys from secstore
 echo '--- starting factotum with -S ---'
-auth/factotum -d -S 'tcp!127.0.0.1!15357' -P testpass123 -u testuser
+auth/factotum -d -S tcp!127.0.0.1!$port -P testpass123 -u testuser
 sleep 1
 
 # Check if the key survived
@@ -93,7 +100,7 @@ INFERNO
 
 echo ""
 echo "--- Phase 2: Reload + Verify ---"
-P2_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_e2e_p2.sh 2>&1 || true)
+P2_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_e2e_p2.sh $PORT 2>&1 || true)
 echo "$P2_OUT"
 
 # Check results

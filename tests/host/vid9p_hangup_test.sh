@@ -34,16 +34,17 @@ with open(sys.argv[1], 'wb') as f:
 PY
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 mkdir -p /n/v1 /n/v2
-listen -A tcp!127.0.0.1!$PORT {/dis/vid9p.dis /.vid9p_hangup_test.d/c.y4m}
-sleep 1
-mount -A tcp!127.0.0.1!$PORT /n/v1
+fn srv { listen -A \$1 {/dis/vid9p.dis /.vid9p_hangup_test.d/c.y4m} }
+announce $PORT srv
+mount -A tcp!127.0.0.1!\$port /n/v1
 cat /n/v1/0/fmt > /.vid9p_hangup_test.first
 unmount /n/v1
 sleep 1
-mount -A tcp!127.0.0.1!$PORT /n/v2
+mount -A tcp!127.0.0.1!\$port /n/v2
 cat /n/v2/0/fmt > /.vid9p_hangup_test.second
 unmount /n/v2
 sleep 1

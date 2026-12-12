@@ -156,6 +156,7 @@ static struct {
 #endif
 	int	pkroom;		/* the main pool has been given room for a Parakeet model */
 	int	warm;		/* the model is to be loaded before there is anything to recognise */
+	int	voicewarming;	/* the voice's model has been set loading */
 } sp;
 
 static char *voicenames[] = {
@@ -670,11 +671,49 @@ ended(short *pcm, long n)
 	Wakeup(&sp.wr);
 }
 
+#ifdef KOKORO
+/*
+ * The voice made ready as well: a question spoken is answered aloud,
+ * and the first answer after the app starts waited 4.2 s for a neural
+ * voice's model where a later one waited 1.8 (Galaxy A55).  A word is
+ * made and thrown away, which loads the model, the voice and the
+ * dictionary.  Its own process: the recogniser's is not kept from the
+ * utterance by it.
+ */
+static void
+voicewarm(void *a)
+{
+	char voice[Namelen];
+	short *pcm;
+	long n;
+
+	USED(a);
+	qlock(&sp.l);
+	strcpy(voice, sp.voice);
+	qunlock(&sp.l);
+	qlock(&sp.tl);
+	fliteup();
+	if(!sp.ttswarm && kk_isvoice(rootdir, voice) && kk_say(rootdir, voice, "Ready.", &pcm, &n) == 0){
+		(free)(pcm);
+		sp.ttswarm = 1;
+	}
+	sp.voicewarming = 0;
+	qunlock(&sp.tl);
+}
+#endif
+
 /* the microphone opened: the model made ready meanwhile */
 static void
 warmstart(void)
 {
 	int start;
+
+#ifdef KOKORO
+	if(!sp.ttswarm && !sp.voicewarming){
+		sp.voicewarming = 1;
+		kproc("speechvoice", voicewarm, nil, 0);
+	}
+#endif
 
 #if defined(HAVE_WHISPER) || defined(PARAKEET)
 	lock(&sp.wl);

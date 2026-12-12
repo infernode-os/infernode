@@ -5208,7 +5208,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		ch = clamph(b, sh, cbh) - vextra(b);	# its height as used, within min-height and max-height (max-height-applies-to-017)
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
-	else if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && b.parent.kind == Kblock)
+	else if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && (b.parent.kind == Kblock || b.parent.kind == Kcell))
 		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
@@ -16749,7 +16749,7 @@ definiteh(b: ref Box): int
 	if(b == stretchbox && stretchbh >= 0 && b.st.height.kind == Style->Lauto)
 		return max(0, stretchbh - vextra(b));	# stretched to a definite line or area (row-explicit-placement-008-ref)
 	st := b.st;
-	if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && b.parent.kind == Kblock)
+	if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && (b.parent.kind == Kblock || b.parent.kind == Kcell))
 		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child); an anonymous block is passed through, as layblock1 has it (intrinsic-size-with-anonymous-block)
 	if(st.height.kind == Style->Lauto && st.aspect > 0.0 && b.kind != Kreplaced &&
 	   st.width.kind == Style->Lpx && st.width.pct == 0.0) {
@@ -17718,7 +17718,7 @@ casemap(s: string, t: int, first: int, lang: string): string
 				r[len r] = c - 32;
 			else
 				r[len r] = c;
-			at = isspace(c) || c == 16ra0 || bidi != nil && bidi->punct(c) || c == '-';	# (a no-break space separates words too: c545-txttrans-000)
+			at = isspace(c) || c == 16ra0 || bidi != nil && bidi->punct(c) && c != 16rb7 && c != 16r387 && c != 16r2027 || c == '-';	# (a middle dot is inside a word, UAX 29's MidLetter: cancel·lar, text-transform-capitalize-035)	# (a no-break space separates words too: c545-txttrans-000)
 		}
 		return r;
 	}

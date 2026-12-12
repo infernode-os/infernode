@@ -8177,10 +8177,15 @@ colormixr(t: ref Tok): (int, array of real)
 		return (0, nil);
 	w := p1/tot;
 	ch := array[4] of real;
-	if(sp == CSsrgb)
-		for(i := 0; i < 4; i++)
-			ch[i] = c1[i]*w + c2[i]*(1.0-w);
-	else {
+	if(sp == CSsrgb) {
+		# premultiplied by alpha (Color 4 §12.3; background-color-animation-half-opaque)
+		ch[3] = c1[3]*w + c2[3]*(1.0-w);
+		for(i := 0; i < 3; i++)
+			if(ch[3] > 0.0)
+				ch[i] = (c1[i]*c1[3]*w + c2[i]*c2[3]*(1.0-w)) / ch[3];
+			else
+				ch[i] = c1[i]*w + c2[i]*(1.0-w);
+	} else {
 		(i1, i2) := (0, 0);
 		for(i := 0; i < 4; i++) {
 			i1 |= clamp(round(c1[i])) << (24 - 8*i);

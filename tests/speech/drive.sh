@@ -168,6 +168,8 @@ mic
 sleep 2
 mic
 sleep 2
+mic
+sleep 2
 # push to talk while it waits: as ever, and standby again after
 echo start > /mnt/speech/talk
 mic

@@ -869,7 +869,24 @@ near(a, b: string): int
 		d = 1;
 	if(len b < 4)
 		d = 0;
-	return editdist(a, b) <= d;
+	# and its consonants the same: what a recogniser gets wrong in a
+	# name is a vowel (Voltro, Veltra, Veltru), and a word a consonant
+	# off is another word ("Hey Velcro, call me later" was a command,
+	# 2026-12-12)
+	return editdist(a, b) <= d && consonants(a) == consonants(b);
+}
+
+consonants(w: string): string
+{
+	r := "";
+	for(i := 0; i < len w; i++)
+		case w[i] {
+		'a' or 'e' or 'i' or 'o' or 'u' or 'y' =>
+			;
+		* =>
+			r[len r] = w[i];
+		}
+	return r;
 }
 
 editdist(a, b: string): int

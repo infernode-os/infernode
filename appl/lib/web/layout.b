@@ -3440,7 +3440,6 @@ orthsize(b: ref Box, cbw, cbh: int): (int, int)
 	}
 	if(a < 0)
 		a = layvh;
-	sys->fprint(sys->fildes(2), "ORTH a=%d cbw=%d cbh=%d pcth=%d\n", a, cbw, cbh, pcth);
 	# measured for its content's width: its own width (its inner box's
 	# height) aside
 	if(b == nowidth)
@@ -3450,6 +3449,12 @@ orthsize(b: ref Box, cbw, cbh: int): (int, int)
 		if(sb == b && sa == a && sc == cbw && sf == forced)
 			return (w, h);
 	}
+	# an absolute whose left and right are given: its width, the
+	# block size its content's percentages see (intrinsic-percent-replaced-008)
+	bs := -1;
+	if(cbw >= 0 && isoof(b) && b.st.width.kind == Style->Lauto &&
+	   b.st.left.kind != Style->Lauto && b.st.right.kind != Style->Lauto)
+		bs = max(0, cbw - res(b.st.left, cbw) - res(b.st.right, cbw) - b.ml - b.mr);
 	if(forced & 2) {
 		oh := in.st.height;
 		in.st = ref *in.st;
@@ -3458,7 +3463,7 @@ orthsize(b: ref Box, cbw, cbh: int): (int, int)
 		in.st = ref *in.st;	# (turned over by now, perhaps)
 		in.st.height = oh;
 	} else
-		orthlay(in, a, cbw, forced & 1, -1);
+		orthlay(in, a, cbw, forced & 1, bs);
 	orthc = (b, a, cbw, forced, in.h, in.w) :: orthc;
 	return (in.h, in.w);
 }
@@ -3518,7 +3523,14 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 		sizew(in, a, cbh);
 	else {
 		pcth = cbh;
+		opb := pcthbox;
+		opv := pcthval;
+		if(bs >= 0) {
+			pcthbox = in;
+			pcthval = max(0, bs - vextra(in));
+		}
 		(mn, mx) := intrinsic(in);
+		(pcthbox, pcthval) = (opb, opv);
 		pcth = opc;
 		# shrink to fit, its min and max of the space there is
 		in.w = clampw(in, fit(mn, mx, a), a);
@@ -6968,17 +6980,20 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		# shares of the free space do not pile their remainders up
 		rstart := real start;
 		rgap := real gap;
+		lrcol := !row && (st.wmode == Style->WMvlr || st.wmode == Style->WMslr);
 		case jc {
 		Style->ALend or Style->ALflowend =>
 			rstart = real freem;
 		Style->ALright =>
 			# physical: the end of a row, the start of a reversed one
 			# (the line is mirrored after placing); in a column, left and
-			# right are start (Align 3 §5.1)
-			if(row && !rev || !row && rev)
+			# right are start (Align 3 §5.1), but for a vertical column,
+			# whose main axis is across: its left-to-right block's end,
+			# its right-to-left block's start (justify-content-sideways-001)
+			if(row && !rev || !row && rev != lrcol)
 				rstart = real freem;	# (a column's start is its top, the end of a reversed one)
 		Style->ALleft =>
-			if(rev)
+			if(rev != (!row && vert(st.wmode) && !lrcol))
 				rstart = real freem;
 		Style->ALcenter =>
 			rstart = real freem / 2.0;
@@ -15120,6 +15135,19 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			w = nw - hextra(b);
 	}
 	ratio := aspect(b, iw, ih);
+	if(h >= 0 && ratio > 0.0 && !cont && !b.svg &&
+	   (st.maxheight.kind == Style->Lmax || st.maxheight.kind == Style->Lmin || st.maxheight.kind == Style->Lfit)) {
+		# a max-height of a content keyword: the height its width, or
+		# its natural width, gives through its ratio
+		# (replaced-element-048; csswg-drafts#12333)
+		bw := w;
+		if(bw < 0)
+			bw = iw;
+		if((mh := ir(real bw / ratio)) < h) {
+			h = mh;
+			hr = real h;
+		}
+	}
 	if(cont) {
 		ratio = st.aspect;
 		if((ratio <= 0.0 || st.aspectauto) && (ar := attrratio(b)) > 0.0)
@@ -19069,7 +19097,12 @@ flfont(fl, st: ref St): int
 	return fl.family != st.family || fl.fontsize != st.fontsize || fl.weight != st.weight ||
 		fl.fontstyle != st.fontstyle || fl.smallcaps != st.smallcaps ||
 		fl.letterspacing != st.letterspacing || fl.wordspacing != st.wordspacing || fl.transform != st.transform ||
-		fl.synth != st.synth;
+		fl.synth != st.synth || !lhsame(fl.lineheight, st.lineheight);	# (its line's height: grid-item-first-line-001)
+}
+
+lhsame(a, b: Len): int
+{
+	return a.kind == b.kind && a.px == b.px && a.pct == b.pct && a.e == b.e;
 }
 
 # b's line items with the font of ::first-line: the inline boxes and
@@ -19116,6 +19149,8 @@ flswap(b: ref Box, est, fl: ref St, saved: list of (ref Box, ref St)): list of (
 			m.transform = fl.transform;
 		if(m.synth == est.synth)
 			m.synth = fl.synth;	# (font-synthesis-weight-first-line)
+		if(lhsame(m.lineheight, est.lineheight))
+			m.lineheight = fl.lineheight;	# (grid-item-first-line-001)
 		k.st = m;
 		if(k.kind == Kinline)
 			saved = flswap(k, est, fl, saved);
@@ -21357,6 +21392,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# vertical: each fragment's extent above and below the baseline
 	sf := face(b.st);
 	slh := lineheight(b.st, sf);
+	if(first && (fls := firstlinest(b)) != nil && !lhsame(fls.lineheight, b.st.lineheight))
+		slh = lineheight(fls, sf);	# ::first-line's line-height is the first line's strut's (grid-item-first-line-001)
 	(above, below) := leading(slh, sf.ascent, sf.descent);
 	sc := central(b, sf);
 	(above, below) = (above - sc, below + sc);

@@ -178,6 +178,7 @@ fetch(m: ref Model)
 		hdrs := Header("Range", sys->sprint("bytes=%bd-%bd", got, last)) :: nil;
 		r: ref Webclient->Response;
 		err: string;
+		nallowed := 0;
 		for(try := 0; try < 4; try++){
 			(r, err) = web->request("GET", url, hdrs, nil);
 			if(err == nil && r != nil && r.statuscode == 206 && big len r.body == last - got + big 1)
@@ -187,6 +188,17 @@ fetch(m: ref Model)
 			if(verbose)
 				sys->fprint(stderr, "speechmodel: %s bytes %bd-%bd try %d: %s\n", url, got, last, try, err);
 			r = nil;
+			# the user said no to its server (tls(2), CNSA): that is the
+			# answer, and trying again would only ask them again
+			if(has(err, "is not allowed")){
+				sys->remove(part);
+				fail(sys->sprint("%s (%s) comes from %s, which was not allowed. Fetch again to be asked again", m.what, m.name, hostof(url)));
+			}
+			# just allowed: the next connection is the one that works
+			if(has(err, "allowed now") && nallowed++ < 3){
+				try--;
+				continue;
+			}
 			sys->sleep(2000);
 		}
 		if(r == nil){
@@ -222,6 +234,25 @@ fetch(m: ref Model)
 		fail(sys->sprint("%s: %s", path, e));
 	}
 	sys->print("%s: fetched and checked\n", m.name);
+}
+
+has(s, t: string): int
+{
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i+len t] == t)
+			return 1;
+	return 0;
+}
+
+# The host of an https URL, for a message.
+hostof(url: string): string
+{
+	if(len url > 8 && url[0:8] == "https://")
+		url = url[8:];
+	for(i := 0; i < len url; i++)
+		if(url[i] == '/' || url[i] == ':')
+			return url[0:i];
+	return url;
 }
 
 told(m: ref Model, got: big)

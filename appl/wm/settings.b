@@ -1546,7 +1546,11 @@ speechresult(r: string)
 	}
 	buildpanel(CatSpeech);
 	short := fetchtitle(name);
-	if(err != "")
+	if(err != "" && len err > 5 && err[0:5] == "fail:")
+		err = err[5:];
+	if(contains(err, "was not allowed"))
+		setpanellbl(speechlbl, short + " was not fetched: " + err + ".");
+	else if(err != "")
 		setpanellbl(speechlbl, short + " was not fetched: " + err + ". If you were asked to allow a server, allow it and fetch again.");
 	else
 		setpanellbl(speechlbl, short + " fetched and checked.");

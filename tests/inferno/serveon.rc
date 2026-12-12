@@ -1,0 +1,107 @@
+# serveon.rc: a test's server started on a port that is its own.
+#
+#	run /tests/inferno/serveon.rc
+#	fn exportsrv { listen -A $1 {export /tmp/x} }
+#	announce 23456 exportsrv	# a command that returns once announced
+#	fn websrv { svc/httpd/httpd -a $1 /tmp/www }
+#	serveon 23458 websrv		# one that serves until it is killed
+#	echo $port			# where the server announced
+#
+# The port a test chose (tests/host/freeport.sh) was free when it was
+# chosen, and anything can bind it before the server does.  The server
+# then cannot announce, and the test's clients reach nothing or another
+# program's listener.  The server's own bind is the only check nothing
+# can overtake, so each server is started on its port and, if it could
+# not announce there, on the next, up to 20 ports.
+#
+# announce runs the command with tcp!127.0.0.1!PORT and takes its status:
+# listen(1) and styxlisten announce before they return and fail if they
+# cannot.  serveon runs the command in the background and waits until
+# this emulator has a conversation announced on PORT (/net/tcp/N/status
+# Announced, local *!PORT; nothing else in the test's emulator announces
+# there), and takes the command leaving with none as its failure, as
+# httpd(8) exits saying it cannot announce.  A command still running
+# with nothing announced after 30 seconds is killed and the next port
+# tried.
+#
+# Both set port.  With no port of the 20, both say so on standard error
+# and fail; the test reports it.
+
+fn announced {
+	serveon_a=()
+	for serveon_c in /net/tcp/[0-9]* {
+		if {~ `{cat $serveon_c/local >[2] /dev/null} *!^$1} {
+			if {~ `{cat $serveon_c/status >[2] /dev/null} Announced} {
+				serveon_a=yes
+			}
+		}
+	}
+	~ $serveon_a yes
+}
+
+fn announce {
+	port=$1
+	serveon_cmd=$2
+	serveon_left=1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19
+	serveon_ok=()
+	while {~ $#serveon_ok 0} {
+		if {$serveon_cmd tcp!127.0.0.1!^$port >[2] /dev/null} {
+			serveon_ok=yes
+		} {
+			if {~ $#serveon_left 0} {
+				serveon_ok=no
+			} {
+				serveon_left=${tl $serveon_left}
+				port=${expr $port 1 +}
+			}
+		}
+	}
+	if {~ $serveon_ok no} {
+		echo serveon: no port of 20 from $1 could be announced >[1=2]
+		raise 'fail:cannot announce'
+	}
+}
+
+fn serveon {
+	port=$1
+	serveon_cmd=$2
+	serveon_left=1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19
+	serveon_ok=()
+	while {~ $#serveon_ok 0} {
+		$serveon_cmd tcp!127.0.0.1!^$port &
+		serveon_pid=$apid
+		serveon_wait=1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30
+		serveon_up=()
+		while {~ $#serveon_up 0} {
+			if {announced $port} {
+				serveon_up=yes
+			} {
+				if {! ftest -e /prog/$serveon_pid} {
+					if {announced $port} {serveon_up=yes} {serveon_up=no}
+				} {
+					if {~ $#serveon_wait 0} {
+						kill $serveon_pid >[2] /dev/null
+						serveon_up=no
+					} {
+						serveon_wait=${tl $serveon_wait}
+						sleep 1
+					}
+				}
+			}
+		}
+		if {~ $serveon_up yes} {
+			serveon_ok=yes
+		} {
+			if {~ $#serveon_left 0} {
+				serveon_ok=no
+			} {
+				serveon_left=${tl $serveon_left}
+				port=${expr $port 1 +}
+			}
+		}
+	}
+	if {~ $serveon_ok no} {
+		echo serveon: no port of 20 from $1 could be announced >[1=2]
+		raise 'fail:cannot announce'
+	}
+}

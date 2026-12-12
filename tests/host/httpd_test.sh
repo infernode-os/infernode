@@ -89,12 +89,14 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$W
 	-days 2 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" 2>/dev/null ||
 	{ echo "FAIL: could not make a certificate"; exit 1; }
 
-BASE=$((20000 + $$ % 20000))
-P1=$BASE; P2=$((BASE+1)); P3=$((BASE+2)); P4=$((BASE+3))
+# each server announces from its own port of these, or the next free
+# one (tests/inferno/serveon.rc), and the four are written to ports
+BASE=$(freeport 4)
 T=/tmp/$NAME
 cat > "$W/run.sh" <<INFERNO
-load std
+load std expr
 load file2chan
+run /tests/inferno/serveon.rc
 mount {wikifs -d $T/store} $T/site/wiki
 bind /dev/sysname $T/site/sysname
 # a file whose reads are never answered ({} answered each at once,
@@ -108,10 +110,19 @@ line two'} {}
 bind /chan/httpdfast $T/site/events/fast
 file2chan /chan/httpdslow {sleep 17; rread ping} {}
 bind /chan/httpdslow $T/site/events/slow
-svc/httpd/httpd -v -L -p /post/ctl -w /wiki -l $T/access.log -m 16k -M 2 -a tcp!127.0.0.1!$P1 $T/site &
-svc/httpd/httpd -v -c $T/cert.pem -k $T/key.pem -S 600 -C 600 -a tcp!127.0.0.1!$P2 $T/site &
-svc/httpd/httpd -r $P2 -a tcp!127.0.0.1!$P3 $T/site &
-svc/httpd/httpd -v -n 6 -s 3 -a tcp!127.0.0.1!$P4 $T/site &
+fn web1 { svc/httpd/httpd -v -L -p /post/ctl -w /wiki -l $T/access.log -m 16k -M 2 -a \$1 $T/site }
+serveon $BASE web1
+p1=\$port
+fn web2 { svc/httpd/httpd -v -c $T/cert.pem -k $T/key.pem -S 600 -C 600 -a \$1 $T/site }
+serveon \${expr \$port 1 +} web2
+p2=\$port
+fn web3 { svc/httpd/httpd -r \$p2 -a \$1 $T/site }
+serveon \${expr \$port 1 +} web3
+p3=\$port
+fn web4 { svc/httpd/httpd -v -n 6 -s 3 -a \$1 $T/site }
+serveon \${expr \$port 1 +} web4
+echo \$p1 \$p2 \$p3 \$port > $T/ports.new
+mv $T/ports.new $T/ports
 sleep 3
 ps > $T/procs0
 # (ps.now: the Progs as they are, each second, for attack.py)
@@ -124,10 +135,13 @@ INFERNO
 emupid=$!
 
 up() { python3 -c "import socket,sys; socket.create_connection(('127.0.0.1', $1), timeout=1)" 2>/dev/null; }
-for _ in $(seq 1 100); do
-	up $P1 && up $P2 && up $P3 && up $P4 && break
+# the ports are written once all four have announced on them
+for _ in $(seq 1 600); do
+	[ -s "$W/ports" ] && break
+	kill -0 $emupid 2>/dev/null || break
 	sleep 0.1
 done
+read P1 P2 P3 P4 < "$W/ports" 2>/dev/null
 up $P1 && up $P2 && up $P3 && up $P4 || { echo "FAIL: the servers did not start"; cat "$W/emu.log"; exit 1; }
 
 # the kernel's side of the confinement, on this site (its host symlinks)

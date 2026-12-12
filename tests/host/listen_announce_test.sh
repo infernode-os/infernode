@@ -21,28 +21,29 @@ done
 
 P="$ROOT/.listen_announce_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
-ADDR="tcp!127.0.0.1!$PORT"
+PORT=$(freeport)
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 user=\`{cat /dev/user}
 mkdir -p /tmp/lat/keys /tmp/lat/d /n/a /n/b
 echo served > /tmp/lat/d/f
 auth/createsignerkey -f /tmp/lat/keys/signer lat-signer > /dev/null
 auth/mkauthinfo -k 'key=/tmp/lat/keys/signer' \$user /tmp/lat/keys/default
-listen -k /tmp/lat/keys/default -a aes_256_gcm '$ADDR' {export /tmp/lat/d}
-sleep 1
-mount -k /tmp/lat/keys/default -C aes_256_gcm '$ADDR' /n/a
+fn srv { listen -k /tmp/lat/keys/default -a aes_256_gcm \$1 {export /tmp/lat/d} }
+announce $PORT srv
+addr=tcp!127.0.0.1!\$port
+mount -k /tmp/lat/keys/default -C aes_256_gcm \$addr /n/a
 cat /n/a/f > /.listen_announce_test.first
 # the listener's own processes; the connection's is in Sh and Export
 for p in \`{ps | grep ' Listen' | sed 's/^ *([0-9]+) .*/\1/'} { echo kill > /prog/\$p/ctl }
 sleep 1
 ps | grep ' Listen' > /.listen_announce_test.left
-listen -k /tmp/lat/keys/default -a aes_256_gcm '$ADDR' {export /tmp/lat/d} >[2] /.listen_announce_test.again
+listen -k /tmp/lat/keys/default -a aes_256_gcm \$addr {export /tmp/lat/d} >[2] /.listen_announce_test.again
 sleep 1
-mount -k /tmp/lat/keys/default -C aes_256_gcm '$ADDR' /n/b
+mount -k /tmp/lat/keys/default -C aes_256_gcm \$addr /n/b
 cat /n/b/f > /.listen_announce_test.second
 cat /n/a/f > /.listen_announce_test.still
 echo done > /.listen_announce_test.done

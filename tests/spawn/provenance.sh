@@ -7,8 +7,11 @@
 # call's result is /tmp/r.<name> (what its write was refused with,
 # /tmp/err.<name>), what the tool server says of the switch
 # /tmp/meta.<name>, and the model's log after it /tmp/log.<name>.
+# The store announces from $port, or the next port free if something
+# has taken it since it was chosen (tests/inferno/serveon.rc).
 #
-load std
+load std expr
+run /tests/inferno/serveon.rc
 
 path=(/dis/veltro /dis/cmd /dis .)
 mkdir -p /tmp/usr/inferno/audit /tmp/llm /tmp/venti /tmp/empty
@@ -17,7 +20,8 @@ bind -c /tmp/usr /usr
 bind -a '#I' /net >[2] /dev/null
 echo -n > /tmp/venti/data
 echo -n > /tmp/venti/index
-ventisrv -d /tmp/venti/data -i /tmp/venti/index -w tcp!127.0.0.1!$port 33554432 8192 &
+fn store { ventisrv -d /tmp/venti/data -i /tmp/venti/index -w $1 33554432 8192 }
+serveon $port store
 /dis/tests/spawnfake.dis llm /tmp/llm /tmp/llm.log &
 sleep 1
 bind /tmp/llm /mnt/llm

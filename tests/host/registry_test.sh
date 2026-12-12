@@ -29,12 +29,12 @@ for f in dis/styxlisten.dis dis/listen.dis dis/mount.dis dis/ndb/registry.dis di
 done
 
 P="$ROOT/.registry_test"
-trap 'rm -f "$P".sh "$P".out; rm -rf "$ROOT/tmp/regh"' EXIT
-PORT=$((20000 + $$ % 20000))
-PORT2=$((PORT + 1))
+trap 'rm -f "$P".sh "$P".out "$P".log; rm -rf "$ROOT/tmp/regh"' EXIT
+PORT=$(freeport 2)
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 user=\`{cat /dev/user}
 out=/.registry_test.out
@@ -43,10 +43,13 @@ auth/createsignerkey -f /tmp/regh/keys/signer regh-signer
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' \$user /tmp/regh/keys/default
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' regalice /tmp/regh/keys/alice
 auth/mkauthinfo -k 'key=/tmp/regh/keys/signer' regbob /tmp/regh/keys/bob
-styxlisten -k /tmp/regh/keys/default tcp!127.0.0.1!$PORT ndb/registry
-sleep 1
-mount -c -k /tmp/regh/keys/alice tcp!127.0.0.1!$PORT /tmp/regh/a
-mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!$PORT /tmp/regh/b
+# Each server announced on a port that is its own (a port taken by the
+# time the server binds it was refused, and the mount reached nothing or
+# another test's listener): tests/inferno/serveon.rc
+fn regsrv { styxlisten -k /tmp/regh/keys/default \$1 ndb/registry }
+announce $PORT regsrv
+mount -c -k /tmp/regh/keys/alice tcp!127.0.0.1!\$port /tmp/regh/a
+mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!\$port /tmp/regh/b
 echo R mounted \`{ls /tmp/regh/a >[2=1]} > \$out
 echo -n 'tcp!alice!1 persist 1 addr 10.0.0.1' > /tmp/regh/a/new
 echo R seen \`{cat /tmp/regh/b/index >[2=1]} >> \$out
@@ -64,16 +67,16 @@ echo R aliceremove \`{cat /tmp/regh/a/index >[2=1]} >> \$out
 # the registry mounted once and that mount exported
 mount -A -c {ndb/registry} /tmp/regh/m
 echo -n 'tcp!mounter!1 persist 1 addr 10.0.0.1' > /tmp/regh/m/new
-listen -k /tmp/regh/keys/default tcp!127.0.0.1!$PORT2 {export /tmp/regh/m&}
-sleep 1
-mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!$PORT2 /tmp/regh/x
+fn exportsrv { listen -k /tmp/regh/keys/default \$1 {export /tmp/regh/m&} }
+announce \${expr \$port 1 +} exportsrv
+mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!\$port /tmp/regh/x
 sh -c 'echo -n ''addr 6.6.6.6'' > ''/tmp/regh/x/tcp!mounter!1''' >[2] /dev/null
 echo R exported \`{cat /tmp/regh/m/index >[2=1]} >> \$out
 echo R done >> \$out
 echo halt > /dev/sysctl
 ISH
 
-with_timeout 90 "$EMU" -c1 -r"$ROOT" /dis/sh.dis /.registry_test.sh </dev/null >/dev/null 2>&1 || true
+with_timeout 90 "$EMU" -c1 -r"$ROOT" /dis/sh.dis /.registry_test.sh </dev/null >"$P.log" 2>&1 || true
 
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
@@ -84,6 +87,9 @@ want() {
 }
 
 out=$(cat "$P.out" 2>/dev/null || true)
+if grep -q '^serveon:' "$P.log" 2>/dev/null; then
+	echo "FAIL: $(grep '^serveon:' "$P.log")"; exit 1
+fi
 printf '%s\n' "$out" | grep -q '^R done$' || { echo "FAIL: the script did not finish"; printf '%s\n' "$out"; exit 1; }
 case "$(line mounted)" in
 *index*new*|*new*index*) echo "PASS: ndb/registry behind styxlisten, mounted with two callers' certificates" ;;

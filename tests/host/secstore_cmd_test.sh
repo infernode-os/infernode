@@ -38,11 +38,10 @@ trap '[ -n "${KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT INT TERM
 cd "$ROOT"
 
 # a port nothing is using, as far as can be told
-PORT=$((20000 + $$ % 20000))
-if command -v python3 >/dev/null 2>&1; then
-	PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-fi
-A="tcp!127.0.0.1!$PORT"
+PORT=$(freeport)
+# the address secstored announced (the port chosen or one after it:
+# tests/inferno/serveon.rc), the script's own variable
+A='$a'
 
 # A file in the oldest format (Plan 9's aescbc under a SHA-1 of the
 # password), which nothing in the tree writes any more: made here, in
@@ -57,10 +56,12 @@ open(sys.argv[2], "wb").write(kf.oldenc(kf.oldkey(b"pass word"), os.urandom(16),
 PY
 
 cat > "$ROOT/$T/run.sh" <<SCRIPT
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
-auth/secstored -d -s /$T/store -a $A >[2=1] &
-sleep 2
+fn secsrv { auth/secstored -d -s /$T/store -a \$1 >[2=1] }
+serveon $PORT secsrv
+a=tcp!127.0.0.1!\$port
 auth/secstore-setup -s /$T/store -u cmduser -k 'pass word' >[2] /dev/null
 auth/secstore-setup -s /$T/store -u olduser -V secstore -k oldpassword >[2] /dev/null
 cd /$T/work

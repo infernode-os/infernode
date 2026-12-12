@@ -5,6 +5,9 @@ set -e
 
 ROOT="${ROOT:-.}"
 . "$(dirname "$0")/common.sh"
+# secstored's port, a free one of this test's own (it used a fixed one:
+# tests/inferno/serveon.rc moves it on if something has taken it since)
+PORT=$(freeport)
 
 if [ ! -x "$EMU" ]; then
     echo "SKIP: emu not found at $EMU"
@@ -16,17 +19,19 @@ echo "=== secstore legacy auth compatibility test ==="
 rm -rf "$ROOT/tmp/secstore_legacy"
 
 cat > "$ROOT/tmp/secstore_legacy_p1.sh" << 'INFERNO'
-load std
+load std expr
+secport=$1
+run /tests/inferno/serveon.rc
 
 echo '--- setup legacy account ---'
 auth/secstore-setup -V secstore -k legacypass123 -u legacyuser -s /tmp/secstore_legacy
 
 echo '--- starting secstored ---'
-auth/secstored -d -s /tmp/secstore_legacy -a 'tcp!127.0.0.1!15358' &
-sleep 2
+fn secsrv { auth/secstored -d -s /tmp/secstore_legacy -a $1 }
+serveon $secport secsrv
 
 echo '--- starting factotum with current client ---'
-auth/factotum -d -S 'tcp!127.0.0.1!15358' -P legacypass123 -u legacyuser
+auth/factotum -d -S tcp!127.0.0.1!$port -P legacypass123 -u legacyuser
 sleep 1
 
 echo '--- adding legacy test key ---'
@@ -36,7 +41,7 @@ sleep 2
 INFERNO
 
 echo "--- Phase 1: Legacy account + save ---"
-P1_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_legacy_p1.sh 2>&1 || true)
+P1_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_legacy_p1.sh $PORT 2>&1 || true)
 echo "$P1_OUT"
 
 if [ ! -f "$ROOT/tmp/secstore_legacy/legacyuser/PAK" ]; then
@@ -57,14 +62,16 @@ fi
 echo "PASS: the legacy account is at version 6 alone after its first login"
 
 cat > "$ROOT/tmp/secstore_legacy_p2.sh" << 'INFERNO'
-load std
+load std expr
+secport=$1
+run /tests/inferno/serveon.rc
 
 echo '--- starting secstored ---'
-auth/secstored -d -s /tmp/secstore_legacy -a 'tcp!127.0.0.1!15358' &
-sleep 2
+fn secsrv { auth/secstored -d -s /tmp/secstore_legacy -a $1 }
+serveon $secport secsrv
 
 echo '--- starting factotum with current client ---'
-auth/factotum -d -S 'tcp!127.0.0.1!15358' -P legacypass123 -u legacyuser
+auth/factotum -d -S tcp!127.0.0.1!$port -P legacypass123 -u legacyuser
 sleep 1
 
 echo '--- factotum keys after reload ---'
@@ -73,7 +80,7 @@ INFERNO
 
 echo ""
 echo "--- Phase 2: Reload legacy account ---"
-P2_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_legacy_p2.sh 2>&1 || true)
+P2_OUT=$(timeout 25 "$EMU" -r"$ROOT" -c0 sh /tmp/secstore_legacy_p2.sh $PORT 2>&1 || true)
 echo "$P2_OUT"
 
 if echo "$P2_OUT" | grep -q "legacy-auth-test"; then

@@ -60,9 +60,11 @@ printf 'Docs\n====\n\nthe docs\n' > "$S/docs/index.md"
 printf 'Set up with `wercfs`.\n' > "$S/docs/setup-guide.md"
 cp -r "$ROOT/services/wiki" "$W/store"
 
-PORT=$((20000 + $$ % 20000))
-U="http://127.0.0.1:$PORT"
-cat > "$W/cmds" <<EOF
+PORT=$(freeport)
+# @PORT@: where httpd announced, the port chosen or one after it
+# (tests/inferno/serveon.rc), put in once it has
+U="http://127.0.0.1:@PORT@"
+cat > "$W/cmds.in" <<EOF
 go open $U/
 cat title
 cat text
@@ -88,14 +90,19 @@ go open $U/wiki/made_in_charon/
 cat text
 EOF
 cat > "$W/run.sh" <<INFERNO
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
 mkdir -p $T/www /n/cw
 mount {wercfs -w $T/werc $T/werc/sites/example.test >[2] $T/wercfs.err} $T/www
 mount {wikifs -d $T/store} $T/www/wiki
 bind -b $T/store/web $T/www/wiki
-svc/httpd/httpd -v -T text/html -w /wiki -l $T/access.log -a tcp!127.0.0.1!$PORT $T/www >[2] $T/httpd.err &
+fn web { svc/httpd/httpd -v -T text/html -w /wiki -l $T/access.log -a \$1 $T/www >[2] $T/httpd.err }
+serveon $PORT web
+sed 's/@PORT@/'^\$port^'/g' < $T/cmds.in > $T/cmds
+echo \$port > $T/port.new
+mv $T/port.new $T/port
 wm/charon -h about:blank &
 for i in 1 2 3 4 5 6 7 8 9 10 { if {! ftest -e '#scharon/fs'} { sleep 1 } }
 mount -A '#scharon/fs' /n/cw
@@ -106,6 +113,14 @@ INFERNO
 SDL_VIDEODRIVER=dummy "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -r"$ROOT" sh "$T/run.sh" </dev/null >"$W/emu.log" 2>&1 &
 emupid=$!
 
+for _ in $(seq 1 600); do
+	[ -s "$W/port" ] && break
+	kill -0 $emupid 2>/dev/null || break
+	sleep 0.1
+done
+PORT=$(cat "$W/port" 2>/dev/null)
+[ -n "$PORT" ] || { echo "FAIL: httpd did not start"; cat "$W/emu.log"; kill $emupid 2>/dev/null; exit 1; }
+U="http://127.0.0.1:$PORT"
 with_timeout 400 python3 -I "$ROOT/tests/host/werc/wiki_check.py" $PORT "$W"
 fails=$?
 touch "$W/stop"

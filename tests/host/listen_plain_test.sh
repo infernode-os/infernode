@@ -22,25 +22,27 @@ done
 
 P="$ROOT/.listen_plain_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
-ADDR="tcp!127.0.0.1!$PORT"
-ADDR2="tcp!127.0.0.1!$((PORT + 1))"
+PORT=$(freeport 2)
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 mkdir -p /tmp/lpt/d /n/a /n/b
 echo served > /tmp/lpt/d/f
-listen -A '$ADDR' {export /tmp/lpt/d}
-listen -A '$ADDR2' {echo \$net}
-sleep 1
-mount -A '$ADDR' /n/a
+fn srv { listen -A \$1 {export /tmp/lpt/d} }
+announce $PORT srv
+addr=tcp!127.0.0.1!\$port
+fn netsrv { listen -A \$1 {echo \$net} }
+announce \${expr \$port 1 +} netsrv
+addr2=tcp!127.0.0.1!\$port
+mount -A \$addr /n/a
 cat /n/a/f > /.listen_plain_test.first
 # /n/a's export is still running: the second client must not wait for it
-mount -A '$ADDR' /n/b
+mount -A \$addr /n/b
 cat /n/b/f > /.listen_plain_test.second
 cat /n/a/f > /.listen_plain_test.still
-dial -A '$ADDR2' {cat > /.listen_plain_test.net}
+dial -A \$addr2 {cat > /.listen_plain_test.net}
 unmount /n/a
 unmount /n/b
 sleep 2

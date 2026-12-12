@@ -22,7 +22,7 @@ W="$ROOT/tmp/devip_net1_test.$$"
 rm -rf "$W"
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 
 fail=0
 pass() { echo "PASS: $*"; }
@@ -42,15 +42,17 @@ case "$out" in
 esac
 
 cat > "$W/run.sh" <<RUN
-load std
+load std expr
+run /tests/inferno/serveon.rc
 echo I1 \`{ls '#I1'}
 # a listener on #I0, the loopback
-listen -A 'tcp!127.0.0.1!$PORT' {cat > /dev/null} &
-sleep 1
+fn sink { listen -A \$1 {cat > /dev/null} }
+announce $PORT sink
+echo PORT \$port
 # a dial from #I1
 <> '#I1/tcp/clone' {
 	n=\`{read}
-	echo connect 127.0.0.1!$PORT > '#I1/tcp/'^\$n^'/ctl'
+	echo connect 127.0.0.1!\$port > '#I1/tcp/'^\$n^'/ctl'
 	sleep 1
 	echo DIAL \$n \`{cat '#I1/tcp/'^\$n^'/status'}
 	echo REMOTE \`{cat '#I1/tcp/'^\$n^'/remote'}
@@ -60,6 +62,9 @@ sleep 1
 RUN
 out=$(INFERNODE_NET1_FAKE=1 with_timeout 40 "$EMU" -r"$ROOT" /dis/sh.dis -c "run /tmp/devip_net1_test.$$/run.sh" 2>&1 < /dev/null || true)
 [ -n "${VERBOSE:-}" ] && echo "$out"
+# where the listener announced (the port chosen, or one after it)
+PORT=$(echo "$out" | sed -n 's/^PORT //p')
+[ -n "$PORT" ] || { bad "the listener on #I0 announced on no port: $out"; exit 1; }
 case "$(echo "$out" | sed -n 's/^I1 //p')" in
 *"#I1/tcp"*"#I1/udp"*) pass "#I1 has its own tcp and udp" ;;
 *) bad "#I1's files: $out" ;;

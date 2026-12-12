@@ -28916,6 +28916,34 @@ painttext(dst: ref Image, f: ref Frag, o: Point)
 		return;	# an absolutely positioned box's place
 	if(f.text == " " || f.text == "\t")
 		return paintdeco(dst, f, o);
+	if(f.box.kind == Kmarker && f.face != nil && !st.listglyph && (st.liststyle == "disc" || st.liststyle == "circle" || st.liststyle == "square") && symbolmarker(f.box)) {
+		# a bullet is a shape, not the font's glyph: Blink's, a side of
+		# half two-thirds of the ascent, down half again the rest of it
+		# (outside-marker-with-float-in-content)
+		a := int f.face.ascent;
+		sz := (a*2/3 + 1)/2;
+		if(sz < 1)
+			sz = 1;
+		x0 := o.x + f.x;
+		if(!st.listinside)
+			x0++;
+		y0 := o.y + f.base - a + 3*(a - a*2/3)/2;
+		col := display.white;
+		if(!textmask && st.textfill != Style->Ccurrent)
+			col = colorimg(st.textfill);	# -webkit-text-fill-color (marker-webkit-text-fill-color)
+		else if(!textmask)
+			col = colorimg(st.color);
+		r := Rect((x0, y0), (x0 + sz, y0 + sz));
+		case st.liststyle {
+		"square" =>
+			dst.draw(r, col, nil, (0, 0));
+		"disc" =>
+			dst.fillellipse(Point(x0 + sz/2, y0 + sz/2), (sz-1)/2, (sz-1)/2, col, (0, 0));
+		* =>
+			dst.ellipse(Point(x0 + sz/2, y0 + sz/2), (sz+1)/2, (sz+1)/2, 0, col, (0, 0));	# its stroke outside the disc's edge
+		}
+		return;
+	}
 	fc := f.face;
 	p := Point(o.x + f.x, o.y + f.base);
 	fx := f.fx - f.wfx + paintfx;

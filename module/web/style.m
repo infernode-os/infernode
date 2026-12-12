@@ -225,6 +225,7 @@ Style: module
 		# lists and generated content
 		liststyle:	string;	# disc, decimal, ..., "none"; or a <string> marker as "\"x\""
 		listinside:	int;
+		listglyph:	int;	# liststyle came from an @counter-style or symbols(): a symbol is drawn as its glyph, not Blink's shape
 		listimage:	ref Css->Tok;
 		content:	array of ref Css->Tok;	# nil = normal/none
 		quotes:	array of string;

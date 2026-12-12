@@ -3948,7 +3948,7 @@ St.new(): ref St
 		nil,
 		0,
 		8.0,
-		"disc", 0, nil,
+		"disc", 0, 0, nil,
 		nil, nil, nil, nil, nil,
 		0, 0,
 		ALnormal, ALnormal, ALauto, ALnormal, ALnormal, ALauto,
@@ -4047,6 +4047,7 @@ inherit(p: ref St): ref St
 	s.visibility = p.visibility;
 	s.liststyle = p.liststyle;
 	s.listinside = p.listinside;
+	s.listglyph = p.listglyph;
 	s.listimage = p.listimage;
 	s.quotes = p.quotes;
 	s.cursor = p.cursor;
@@ -10994,12 +10995,15 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		x := trim(v);
 		if(len x != 1)
 			return 0;
+		st.listglyph = 0;
 		if(x[0].kind == Kstring)
 			st.liststyle = "\"" + x[0].s;
-		else if(x[0].kind == Kident)
-			st.liststyle = csresolve(lower(x[0].s));
-		else if(x[0].kind == Kfunction && x[0].s == "symbols")
-			st.liststyle = "disc";
+		else if(x[0].kind == Kident) {
+			nm := lower(x[0].s);
+			st.liststyle = csresolve(nm);
+			st.listglyph = st.liststyle != nm;
+		} else if(x[0].kind == Kfunction && x[0].s == "symbols")
+			(st.liststyle, st.listglyph) = ("disc", 1);
 		else
 			return 0;
 	"list-style-position" =>
@@ -12266,7 +12270,7 @@ copyprop(d, s: ref St, nm: string)
 	"text-orientation" => d.torient = s.torient;
 	"unicode-bidi" => d.unicodebidi = s.unicodebidi;
 	"tab-size" => d.tabsize = s.tabsize;
-	"list-style-type" => d.liststyle = s.liststyle;
+	"list-style-type" => (d.liststyle, d.listglyph) = (s.liststyle, s.listglyph);
 	"list-style-position" => d.listinside = s.listinside;
 	"list-style-image" => d.listimage = s.listimage;
 	"content" => d.content = s.content;

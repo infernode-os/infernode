@@ -13987,10 +13987,20 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	sw := src.dx();
 	sh := src.dy();
-	sp := array[sw*sh*4] of byte;
-	img.readpixels(src, sp);
 	dw := dr.dx();
 	dh := dr.dy();
+	if(big sw*big sh <= big Maxwarppolys && big sw*big sh*big 16 < big dw*big dh) {
+		# a small picture made large: each of its pixels a polygon the
+		# draw device fills (each of the destination's pixels mapped
+		# in Limbo was 144 million of them for a 2x2 box scaled to a
+		# strip 65536 high, and its bytes 578 MB, at every paint)
+		warppolys(dst, img, src, m, dr);
+		return;
+	}
+	if(big dw*big dh > big Maxwarp)
+		return;
+	sp := array[sw*sh*4] of byte;
+	img.readpixels(src, sp);
 	dp := array[dw*dh*4] of { * => byte 0 };
 	for(y := 0; y < dh; y++) {
 		dy := real (dr.min.y + y) + 0.5;
@@ -14013,6 +14023,89 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 }
 
 Maxwarp: con 16*1024*1024;	# the most pixels a transformed box's picture is painted in
+Maxwarppolys: con 64*1024;	# the most of its pixels a picture made large is drawn as polygons
+
+# src's pixels of img through m, each the parallelogram it maps to cut
+# to dr, filled with that pixel (a replicated image of one, so its
+# alpha is kept); the corners are shared, so the pieces meet
+warppolys(dst, img: ref Image, src: Rect, m: array of real, dr: Rect)
+{
+	one := display.newimage(Rect((0, 0), (1, 1)), Draw->RGBA32, 1, Draw->Transparent);
+	if(one == nil)
+		return;
+	oclip := dst.clipr;
+	dst.clipr = intersect(oclip, dr);
+	lim := Rect(dr.min.sub((2, 2)), dr.max.add((2, 2)));
+	for(y := src.min.y; y < src.max.y; y++)
+		for(x := src.min.x; x < src.max.x; x++) {
+			q := array[4] of (real, real);
+			for(k := 0; k < 4; k++) {
+				px := real (x + (k == 1 || k == 2));
+				py := real (y + (k >= 2));
+				q[k] = (m[0]*px + m[2]*py + m[4], m[1]*px + m[3]*py + m[5]);
+			}
+			pts := cutpoly(q, lim);
+			if(len pts < 3)
+				continue;
+			one.drawop(one.r, img, nil, Point(x, y), Draw->S);
+			dst.fillpoly(pts, ~0, one, Point(0, 0));
+		}
+	dst.clipr = oclip;
+}
+
+# a convex polygon cut to r (Sutherland and Hodgman), its corners
+# rounded: the points the draw device is given stay near r
+cutpoly(q: array of (real, real), r: Rect): array of Point
+{
+	for(e := 0; e < 4 && len q > 0; e++) {
+		o: list of (real, real);
+		n := 0;
+		for(i := 0; i < len q; i++) {
+			(ax, ay) := q[i];
+			(bx, by) := q[(i+1) % len q];
+			ina := inside(e, ax, ay, r);
+			inb := inside(e, bx, by, r);
+			if(ina) {
+				o = (ax, ay) :: o;
+				n++;
+			}
+			if(ina != inb) {
+				lim := real r.min.x;
+				case e {
+				1 => lim = real r.max.x;
+				2 => lim = real r.min.y;
+				3 => lim = real r.max.y;
+				}
+				t: real;
+				if(e < 2)
+					t = (lim - ax) / (bx - ax);
+				else
+					t = (lim - ay) / (by - ay);
+				o = (ax + t*(bx - ax), ay + t*(by - ay)) :: o;
+				n++;
+			}
+		}
+		q = array[n] of (real, real);
+		for(; o != nil; o = tl o)
+			q[--n] = hd o;
+	}
+	p := array[len q] of Point;
+	for(i := 0; i < len q; i++) {
+		(fx, fy) := q[i];
+		p[i] = Point(int math->floor(fx + 0.5), int math->floor(fy + 0.5));
+	}
+	return p;
+}
+
+inside(e: int, x, y: real, r: Rect): int
+{
+	case e {
+	0 => return x >= real r.min.x;
+	1 => return x <= real r.max.x;
+	2 => return y >= real r.min.y;
+	* => return y <= real r.max.y;
+	}
+}
 
 # the bounds of r's corners through m, held to what an int and a
 # Rect can say (a scale of 1e9 maps them past 2^31)

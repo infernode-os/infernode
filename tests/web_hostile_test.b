@@ -294,6 +294,65 @@ testWarpNested(t: ref T)
 	renderclean(t, "warp2.html", 800, 600);
 }
 
+# A small box made large: each of the destination's pixels was mapped
+# back to the picture in Limbo, and its bytes held in one array, so a
+# box of 2 pixels at scale(5000) was the whole window's pixels a box,
+# and a strip 65536 high 144 million of them and 578 MB (charon-fuzz
+# 941179; 200 such boxes took 35 s).  Its pixels are now polygons the
+# draw device fills: the 200 painted within the deadline, and a box of
+# two colours at scale(25) drawn where each half of it lands, turned a
+# quarter too.
+testWarpUpscale(t: ref T)
+{
+	d := "";
+	for(i := 0; i < 200; i++)
+		d += sys->sprint("<div style='width: 2px; height: 2px; background: rgb(%d 0 0 / 50%%); transform: scale(5000)'></div>", i);
+	writefile(t, "upscale.html", "<body style='margin: 0'>" + d);
+	t0 := sys->millisec();
+	renderclean(t, "upscale.html", 1024, 768);
+	t.log(sys->sprint("upscale.html %d ms", sys->millisec() - t0));
+	writefile(t, "halves.html", halves("scale(25)"));
+	writefile(t, "halves2.html", halves("translate(100px, 0) rotate(90deg) scale(25)"));
+	page->set("scripts off");
+	for(k := 0; k < 2; k++) {
+		name := "halves.html";
+		# (x, y) red, (x, y) blue
+		cases := array[] of {(30, 60), (90, 60), (10, 10), (110, 110)};
+		if(k == 1) {
+			# turned a quarter about (10, 10), then 100 right: the
+			# left half along the top, x 10..110, y 10..60
+			name = "halves2.html";
+			cases = array[] of {(60, 30), (60, 90), (10, 10), (110, 110)};
+		}
+		(p, err) := page->open("file://" + DIR + "/" + name, 200, 200);
+		if(p == nil)
+			t.fatal(name + ": " + err);
+		img := display.newimage(Rect((0, 0), (200, 200)), Draw->XRGB32, 0, Draw->White);
+		p.paint(img, Point(0, 0));
+		p.close();
+		t.assertseq(pixel(img, cases[0]), "ff0000", name + ": the left half red where it lands");
+		t.assertseq(pixel(img, cases[1]), "0000ff", name + ": the right half blue where it lands");
+		(x, y) := cases[0];
+		(x2, y2) := cases[1];
+		t.assertseq(pixel(img, (x + 15, y + 15)), "ff0000", name + ": inside the red half");
+		t.assertseq(pixel(img, (x2 - 15, y2 - 15)), "0000ff", name + ": inside the blue half");
+		t.assertseq(pixel(img, (150, 150)), "ffffff", name + ": nothing past it");
+	}
+}
+
+halves(tf: string): string
+{
+	return "<body style='margin: 0'><div style='position: absolute; left: 10px; top: 10px; width: 4px; height: 4px; transform-origin: 0 0; transform: " + tf + "'><div style='float: left; width: 2px; height: 4px; background: rgb(255 0 0)'></div><div style='float: left; width: 2px; height: 4px; background: rgb(0 0 255)'></div></div>";
+}
+
+pixel(img: ref Image, p: (int, int)): string
+{
+	(x, y) := p;
+	b := array[4] of byte;
+	img.readpixels(Rect((x, y), (x+1, y+1)), b);
+	return sys->sprint("%02x%02x%02x", int b[2], int b[1], int b[0]);
+}
+
 # an arc whose radii come out NaN: readsvg's atan, its if on a NaN
 # taken both ways, recursed until the stack had the main pool (1GB),
 # and the arc after it again (charon-fuzz 306555, 307116: 16 s a path,
@@ -656,6 +715,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("GradientSpan", testGradientSpan);
 	run("TileFarOff", testTileFarOff);
 	run("WarpNested", testWarpNested);
+	run("WarpUpscale", testWarpUpscale);
 	run("SvgArcNaN", testSvgArcNaN);
 	run("LongWordBreak", testLongWordBreak);
 	run("BidiLongLine", testBidiLongLine);

@@ -296,6 +296,10 @@ menuhit(but: int, mc: ref Mousectl, menu: ref Menu, scr: ref Screen):int
 	if(backup!=nil){
 		screen.draw(menur, backup, nil, menur.min);
 	}
+	# a window of the menu's own goes now, uncovering what was under
+	# it before the flush below shows the screen
+	if(b != screen)
+		b = nil;
 #	replclipr(screen, 0, sc);
 	screen.repl = 0;
 	screen.clipr = sc;

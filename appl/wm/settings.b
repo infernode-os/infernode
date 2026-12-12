@@ -2783,16 +2783,15 @@ netaction(verb: string)
 		if(verb == "btoff")
 			v = "down";
 		flashstatus("Bluetooth " + v + "...");
-		# Bluetooth on wants the Wi-Fi radio's coexistence mode 4, and
-		# on a CYW43455 (3B+, Pi 4, Pi 5) its power save on: they share
-		# an antenna, and without them LE connections fail while Wi-Fi
-		# is associated or busy. The Zero 2 W's CYW43436 keeps power
-		# save off: with it on it loses its association under load
-		# (init does the same at boot)
-		if(verb == "bton" && wifi_ifc != nil &&
+		# Bluetooth on wants a CYW43455's (3B+, Pi 4, Pi 5) Wi-Fi power
+		# save on and coexistence mode 4: they share an antenna, and
+		# without them LE connections fail while Wi-Fi is associated or
+		# busy. The Zero 2 W's CYW43436 keeps the firmware's own: with
+		# them its Wi-Fi loses its link and stalls under load (init
+		# does the same at boot)
+		if(verb == "bton" && wifi_ifc != nil && wifichip(wifi_ifc) == "0x4345" &&
 		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil){
-			if(wifichip(wifi_ifc) == "0x4345")
-				sys->fprint(pfd, "pm 2");
+			sys->fprint(pfd, "pm 2");
 			sys->fprint(pfd, "btcmode 4");
 		}
 		spawn ctlworker(v, v);

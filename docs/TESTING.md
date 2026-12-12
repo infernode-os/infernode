@@ -202,6 +202,17 @@ Shell scripts run inside Inferno. Invoked by `tests/runner.b` or manually.
 `tests/runner.b` (compiled to `dis/tests/runner.dis`) runs all `*_test.dis` files in
 `/tests` plus all `*.sh` scripts in `/tests/inferno`. It reports total counts.
 
+Each test runs in a process of its own, with a copy of the name space and
+environment and a process group of its own. When it returns, or runs out of
+time (`-t`, 900 seconds), that group and every group made from it are killed
+(`killtree`, prog(3)). A server, ticker or loop a test started and did not stop
+does not outlive it, and nothing a test starts is there for the next one. With
+`-v` the runner says how many processes a test left (`(left 12 processes
+running: killed)`). Before, only a test that ran out of time was killed: the
+processes passing tests left ran for the rest of the suite and took the VM's
+time from every test after them (bt_ns, the first sh test, 61 s alone and 110
+s in the suite on Linux, 412 s on an Intel Mac).
+
 ```sh
 # Run all tests
 ./emu/MacOSX/o.emu -r. /tests/runner.dis

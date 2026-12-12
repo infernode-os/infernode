@@ -447,6 +447,87 @@ put32(d: array of byte, o: int, v: int)
 }
 
 # a table's offset and length in a TrueType font, -1 if it has none
+# A GSUB whose features all name one list of lookups, and whose lookups
+# all name one list of subtables: each was read as a copy of its own,
+# so a 139K font of a fuzzed page (charon-fuzz 977997) took 440MB, the
+# heap was full, and the page broke.  Here 4000 features naming one
+# list of 3000 lookups and 4000 lookups naming one list of 3000
+# subtables, put in TeX Gyre Termes in place of its own: the font opens,
+# and holds a few megabytes, not the 300 the copies would be.
+testAliasedLists(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/texgyre/texgyretermes-regular.otf");
+	if(data == nil)
+		t.skip("no /fonts/texgyre/texgyretermes-regular.otf");
+	rec := -1;
+	for(i := 0; i < u16(data, 4); i++)
+		if(string data[12+16*i:12+16*i+4] == "GSUB")
+			rec = 12 + 16*i;
+	if(rec < 0)
+		t.skip("the font has no GSUB");
+	(nf, nl, n) := (4000, 4000, 3000);
+	ftab := 10 + 2 + nf*6;		# the one feature table
+	llist := ftab + 4 + 2*n;	# the lookup list
+	lk := llist + 2 + 2*nl;	# the one lookup
+	g := array[lk + 6 + 2*n] of {* => byte 0};
+	put16(g, 0, 1);
+	put16(g, 6, 10);		# feature list; no scripts
+	put16(g, 8, llist);
+	put16(g, 10, nf);
+	for(i = 0; i < nf; i++) {
+		g[12+6*i:] = array of byte "liga";
+		put16(g, 12+6*i+4, ftab - 10);
+	}
+	put16(g, ftab + 2, n);	# lookup indices, all 0
+	put16(g, llist, nl);
+	for(i = 0; i < nl; i++)
+		put16(g, llist + 2 + 2*i, lk - llist);
+	put16(g, lk, 1);
+	put16(g, lk + 4, n);
+	for(i = 0; i < n; i++)
+		put16(g, lk + 6 + 2*i, 6);
+	bad := array[len data + len g] of byte;
+	bad[0:] = data;
+	bad[len data:] = g;
+	put16(bad, rec + 8, len data >> 16);
+	put16(bad, rec + 10, len data);
+	put16(bad, rec + 12, len g >> 16);
+	put16(bad, rec + 14, len g);
+	h0 := heapnow();
+	(f, err) := outlinefont->open(bad, "ttf");
+	h1 := heapnow();
+	if(f == nil)
+		t.fatal("open the altered font: " + err);
+	t.assert(f.chartogid('A') > 0, "the font still maps A");
+	t.assert(h1 - h0 < big (8*1024*1024), sys->sprint("opening it took %bd bytes", h1 - h0));
+}
+
+put16(d: array of byte, o, v: int)
+{
+	d[o] = byte (v >> 8);
+	d[o+1] = byte v;
+}
+
+heapnow(): big
+{
+	fd := sys->open("/dev/memory", Sys->OREAD);
+	if(fd == nil)
+		return big 0;
+	buf := array[1024] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return big 0;
+	(nil, l) := sys->tokenize(string buf[0:n], "\n");
+	for(; l != nil; l = tl l) {
+		(nf, f) := sys->tokenize(hd l, " ");
+		if(nf == 8 && hd tl tl tl tl tl tl tl f == "heap")
+			return big hd f;
+	}
+	return big 0;
+}
+
 table(d: array of byte, tag: string): (int, int)
 {
 	n := u16(d, 4);
@@ -632,6 +713,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BadEndpoints", testBadEndpoints);
 	run("BadLoca", testBadLoca);
 	run("BadLookupIndex", testBadLookupIndex);
+	run("AliasedLists", testAliasedLists);
 	run("Substitute", testSubstitute);
 
 	if(testing->summary(passed, failed, skipped) > 0)

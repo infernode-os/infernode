@@ -1223,6 +1223,74 @@ Lookup: adt {
 
 # GSUB and GPOS share a layout: a feature list naming lookups, each
 # of subtables; ext is the lookup type that wraps another (7, 9)
+#
+# What the table says is read once: up to 65535 features or lookups,
+# each naming a list of up to 65535 entries, may all name the same
+# list, and each was a copy of its own (a 139K font named one list of
+# 1550 lookups 35000 times: 440MB, and the heap was full, charon-fuzz
+# 977997).  A list at an offset already read is that list (fonts do
+# share feature tables between scripts), and the lists at other offsets
+# hold no more entries together than the table has room for, one in
+# two bytes; past that a list is read as none.
+Lists: adt {
+	at:	array of list of (int, ref Lookup, array of int);
+	left:	int;	# entries the lists may still hold
+};
+
+newlists(data: array of byte): ref Lists
+{
+	return ref Lists(array[256] of list of (int, ref Lookup, array of int), len data / 2 + 1024);
+}
+
+# the list of n 16-bit numbers at o, read once
+u16list(c: ref Lists, data: array of byte, o, n: int): array of int
+{
+	for(l := c.at[o & 255]; l != nil; l = tl l) {
+		(lo, nil, a) := hd l;
+		if(lo == o && a != nil)
+			return a;
+	}
+	if(n > c.left)
+		n = 0;
+	c.left -= n;
+	a := array[n] of int;
+	for(j := 0; j < n; j++)
+		a[j] = getu16be(data, o + j*2);
+	c.at[o & 255] = (o, nil, a) :: c.at[o & 255];
+	return a;
+}
+
+# the lookup at lo, read once
+lookupat(c: ref Lists, data: array of byte, lo, ext: int): ref Lookup
+{
+	for(l := c.at[lo & 255]; l != nil; l = tl l) {
+		(o, lk, nil) := hd l;
+		if(o == lo && lk != nil)
+			return lk;
+	}
+	kind := getu16be(data, lo);
+	ns := getu16be(data, lo + 4);
+	if(lo + 6 + ns*2 > len data || ns > c.left)
+		ns = 0;
+	c.left -= ns;
+	subs := array[ns] of int;
+	for(j := 0; j < ns; j++) {
+		so := lo + getu16be(data, lo + 6 + j*2);
+		if(kind == ext && so + 8 <= len data)
+			subs[j] = so + getu32be(data, so + 4);	# an extension: the subtable is elsewhere
+		else
+			subs[j] = so;
+	}
+	if(kind == ext && ns > 0) {
+		so := lo + getu16be(data, lo + 6);
+		if(so + 4 <= len data)
+			kind = getu16be(data, so + 2);
+	}
+	lk := ref Lookup(kind, subs);
+	c.at[lo & 255] = (lo, lk, nil) :: c.at[lo & 255];
+	return lk;
+}
+
 parsegsub(data: array of byte, off, ext: int): ref Gsub
 {
 	if(off <= 0 || off + 10 > len data)
@@ -1234,48 +1302,18 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 	nl := getu16be(data, llist);
 	if(llist + 2 + nl*2 > len data)
 		return nil;
+	c := newlists(data);
+	none := ref Lookup(0, nil);
 	lookups := array[nl] of ref Lookup;
 	for(i := 0; i < nl; i++) {
 		lo := llist + getu16be(data, llist + 2 + i*2);
-		if(lo + 6 > len data) {
-			lookups[i] = ref Lookup(0, nil);
-			continue;
-		}
-		kind := getu16be(data, lo);
-		ns := getu16be(data, lo + 4);
-		if(lo + 6 + ns*2 > len data)
-			ns = 0;
-		subs := array[ns] of int;
-		for(j := 0; j < ns; j++) {
-			so := lo + getu16be(data, lo + 6 + j*2);
-			if(kind == ext && so + 8 <= len data)
-				subs[j] = so + getu32be(data, so + 4);	# an extension: the subtable is elsewhere
-			else
-				subs[j] = so;
-		}
-		if(kind == ext && ns > 0) {
-			so := lo + getu16be(data, lo + 6);
-			if(so + 4 <= len data)
-				kind = getu16be(data, so + 2);
-		}
-		lookups[i] = ref Lookup(kind, subs);
+		if(lo + 6 > len data)
+			lookups[i] = none;
+		else
+			lookups[i] = lookupat(c, data, lo, ext);
 	}
 	nf := getu16be(data, flist);
 	feats: list of (string, array of int);
-	for(i = 0; i < nf && flist + 2 + i*6 + 6 <= len data; i++) {
-		e := flist + 2 + i*6;
-		tag := string data[e:e+4];
-		fo := flist + getu16be(data, e + 4);
-		if(fo + 4 > len data)
-			continue;
-		cnt := getu16be(data, fo + 2);
-		if(fo + 4 + cnt*2 > len data)
-			continue;
-		li := array[cnt] of int;
-		for(j := 0; j < cnt; j++)
-			li[j] = getu16be(data, fo + 4 + j*2);
-		feats = (tag, li) :: feats;
-	}
 	ftags := array[nf] of string;
 	flk := array[nf] of array of int;
 	for(i = 0; i < nf && flist + 2 + i*6 + 6 <= len data; i++) {
@@ -1287,9 +1325,8 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 		cnt := getu16be(data, fo + 2);
 		if(fo + 4 + cnt*2 > len data)
 			continue;
-		li := array[cnt] of int;
-		for(j := 0; j < cnt; j++)
-			li[j] = getu16be(data, fo + 4 + j*2);
+		li := u16list(c, data, fo + 4, cnt);
+		feats = (ftags[i], li) :: feats;
 		flk[i] = li;
 	}
 	return ref Gsub(data, lookups, feats, ftags, flk, langfeats(data, off, nf, nil, nil), nil, off, nil);

@@ -60,6 +60,10 @@ or
 before those is a voice, or a file every voice needs, kept in
 .BR /lib/speech/voices .
 Fetching a voice fetches the parts that are not there first.
+A line that begins
+.B with
+and a model's name is a file fetched with that model and removed with
+it (a model in several files, such as Parakeet's).
 only names of letters, digits, dot, dash and underscore and
 .B https
 URLs are taken from it.

@@ -108,6 +108,36 @@ unless set).
 None is in the tree:
 .B tools/speech-models.sh
 fetches them, each checked against a SHA-256 it pins.
+.PP
+A model whose name ends
+.B .onnx
+is the onnx backend's
+.RB ( "stt onnx"
+in
+.BR ctl ,
+where the emulator was built with ONNX Runtime's header): NVIDIA's
+Parakeet, English only, on ONNX Runtime, which is opened when such a
+model is first used.
+It is four files of
+.BR /lib/speech/models :
+.IB name .onnx
+(the one named to
+.BR model ),
+.IB name .decoder ,
+.IB name .joiner
+and
+.IB name .tokens .
+It takes no
+.B hint
+and no
+.BR lang ,
+gives its final in a fraction of the time whisper takes, and holds
+about a gigabyte of memory while loaded: on Linux and macOS, where the
+library's memory is the emulator's main pool's, that pool's limit is
+raised to 3 GB when such a model is first wanted.
+Without the library an utterance gives
+.B "error no ONNX Runtime on this machine"
+and whisper's models work as before.
 A model is a name of letters, digits,
 .BR . ,
 .B -

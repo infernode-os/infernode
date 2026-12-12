@@ -1140,7 +1140,8 @@ panelspeech()
 		# the models here are this machine's: an engine elsewhere has its own
 		hdr("spmh", "Recognition model");
 		lbl("spm", "The engine is not this machine's: its models are kept where it is.");
-	}else if(hasline(tread(eng + "/ctl", Waitfile), "stt whisper")){
+	}else if(hasline(ectl, "stt whisper") || hasline(ectl, "stt onnx")){
+		onnxstt := hasline(ectl, "stt onnx");
 		speechmodels = modelfiles();
 		cur := speechval(st, "model");
 		hdr("spmh", "Recognition model");
@@ -1152,6 +1153,9 @@ panelspeech()
 		listed := array[len speechmodels] of {* => 0};
 		for(i := 0; i < len speechcat; i++){
 			(name, mb, what) := speechcat[i];
+			# a model for a recogniser this engine was built without is not offered
+			if(onnxmodel(name) && !onnxstt)
+				continue;
 			mi := -1;
 			for(j := 0; j < len speechmodels; j++)
 				if(speechmodels[j] == name){
@@ -1244,6 +1248,12 @@ ctlval(text, key: string): string
 	return "";
 }
 
+# a model of the onnx backend's recogniser (Parakeet), by its name
+onnxmodel(name: string): int
+{
+	return len name > 5 && name[len name - 5:] == ".onnx";
+}
+
 modelinuse(name, cur: string): int
 {
 	return name == cur || cur == "" && name == "ggml-base.en.bin";
@@ -1256,6 +1266,8 @@ modelshort(name: string): string
 		name = name[5:];
 	if(len name > 4 && name[len name - 4:] == ".bin")
 		name = name[0:len name - 4];
+	if(onnxmodel(name))
+		name = name[0:len name - 5];
 	return name;
 }
 
@@ -1330,6 +1342,8 @@ speechcatalog(): array of (string, string, string)
 			continue;
 		if(hd f == "voice" || hd f == "part")
 			continue;	# speechvoicecat's
+		if(hd f == "with")
+			continue;	# a file fetched with its model
 		if(hd f == "model"){
 			f = tl f;
 			k--;
@@ -1401,6 +1415,15 @@ fetchtitle(file: string): string
 			return speechvcat[i].t1;
 	if(file == "kokoro-v1.0.onnx")
 		return "the voice model";
+	# a model's smaller files (name.decoder, name.joiner, name.tokens)
+	for(i = len file - 1; i > 0; i--)
+		if(file[i] == '.'){
+			case file[i:] {
+			".decoder" or ".joiner" or ".tokens" =>
+				return file[0:i] + "'s other files";
+			}
+			break;
+		}
 	if(len file > 5 && file[len file - 5:] == ".json")
 		return "the pronouncing dictionary";
 	return modelshort(file);
@@ -1538,7 +1561,7 @@ speechresult(r: string)
 		return;
 	# a model fetched when the one set is not here is the one to use: a
 	# new machine's first is used without another press
-	if(err == "" && len name > 4 && name[len name - 4:] == ".bin" && len name > 5 && name[0:5] == "ggml-"){
+	if(err == "" && (onnxmodel(name) && name != "kokoro-v1.0.onnx" || len name > 4 && name[len name - 4:] == ".bin" && len name > 5 && name[0:5] == "ggml-")){
 		cur := speechval(speechget(), "model");
 		if(cur == "")
 			cur = "ggml-base.en.bin";
@@ -1567,6 +1590,13 @@ speechremove(i: int)
 		setpanellbl("spfp", sys->sprint("%s: %r", name));
 		return;
 	}
+	# and the files that are of use only with it
+	if(onnxmodel(name)){
+		base := "/lib/speech/models/" + name[0:len name - 5];
+		sys->remove(base + ".decoder");
+		sys->remove(base + ".joiner");
+		sys->remove(base + ".tokens");
+	}
 	# the one in use gone, another that is here is used: a machine with
 	# a model is not left hearing nothing
 	left := modelfiles();
@@ -1590,7 +1620,7 @@ modelfiles(): array of string
 		if(k <= 0)
 			break;
 		for(i := 0; i < k; i++)
-			if(len d[i].name > 4 && d[i].name[len d[i].name-4:] == ".bin"){
+			if(len d[i].name > 4 && d[i].name[len d[i].name-4:] == ".bin" || onnxmodel(d[i].name)){
 				l = d[i].name :: l;
 				n++;
 			}

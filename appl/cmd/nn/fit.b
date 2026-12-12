@@ -25,7 +25,7 @@ stderr: ref Sys->FD;
 
 usage()
 {
-	sys->fprint(stderr, "usage: nn/fit [-l 'in hidden ... out'] [-a act] [-o outact] [-n epochs] [-b batch] [-r rate] [-s seed] net [file ...]\n");
+	sys->fprint(stderr, "usage: nn/fit [-l 'in hidden ... out'] [-a act] [-o outact] [-n epochs] [-b batch] [-r rate] [-s seed] [-t held] net [file ...]\n");
 	raise "fail:usage";
 }
 
@@ -48,6 +48,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	batch := 32;
 	rate := 0.001;
 	seed := 1;
+	held: string;
 	arg->init(argv);
 	while((o := arg->opt()) != 0)
 		case o {
@@ -64,6 +65,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		'b' =>	batch = int arg->earg();
 		'r' =>	rate = real arg->earg();
 		's' =>	seed = int arg->earg();
+		't' =>	held = arg->earg();
 		* =>	usage();
 		}
 	argv = arg->argv();
@@ -102,8 +104,22 @@ init(nil: ref Draw->Context, argv: list of string)
 		sys->fprint(stderr, "fit: %s\n", xerr);
 		raise "fail:examples";
 	}
-	for(e := 1; e <= epochs; e++)
-		sys->print("%d %g\n", e, net.pass(ex, batch, rate));
+	hx: ref Examples;
+	if(held != nil){
+		# examples it is not fitted to: its loss on them after each pass
+		(hx, xerr) = Examples.read(held :: nil, net.nin(), net.nout());
+		if(hx == nil){
+			sys->fprint(stderr, "fit: %s\n", xerr);
+			raise "fail:examples";
+		}
+	}
+	for(e := 1; e <= epochs; e++){
+		l := net.pass(ex, batch, rate);
+		if(hx != nil)
+			sys->print("%d %g %g\n", e, l, net.loss(hx.x, hx.y, hx.n));
+		else
+			sys->print("%d %g\n", e, l);
+	}
 	err := net.write(file);
 	if(err != nil){
 		sys->fprint(stderr, "fit: %s\n", err);

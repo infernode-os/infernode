@@ -24,6 +24,9 @@ nn/fit, nn/apply, nn/loss, nn/avg \- fit a neural network to examples; apply one
 ] [
 .B -s
 .I seed
+] [
+.B -t
+.I held
 ]
 .I net
 [
@@ -117,6 +120,15 @@ The size of a step (0.001).
 .BI -s " seed"
 For a new network's weights and the order of the examples (1).
 The same seed and examples give the same network.
+.TP
+.BI -t " held"
+A file of examples the network is not fitted to.
+Each pass's line then has a third number, the network's mean loss on
+them after the pass.
+While it falls the network is learning what the examples have in
+common; when it turns and rises as the first goes on falling, the
+network has begun to learn the examples themselves, and the passes
+before the turn were enough.
 .PP
 .I Apply
 reads lines of a network's inputs and prints its outputs for each, a

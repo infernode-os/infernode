@@ -9,6 +9,7 @@
 #   - nn/fit learns exclusive or from four lines and nn/apply answers
 #     them; fit goes on from a net that exists; a line of the wrong
 #     length and a net that is none are refused
+#   - nn/fit -t held: the loss on examples not fitted to, a pass a line
 #   - nn/loss: a line of the loss for each example, each output's own
 #     with -e; a # and what follows names an example, ignored by fit
 #     and copied to their output by apply and loss
@@ -101,6 +102,25 @@ check "loss copies the names" "$(sed 's/^[^#]*//' "$W/nloss.out" | tr '\n' '|')"
 check "2x at 1 against 3: loss 1" "$(echo "$out" | grep -c '^1 # one$')" 1
 check "each output's error with -e" "$(echo "$out" | grep -c '^0 1 # p$')" 1
 check "a line with no outputs refused by loss" "$(echo "$out" | grep -c '^LSHORT-.')" 1
+
+# a held file: a third number a pass, the loss on it
+printf '0 0 0\n0 1 1\n1 0 1\n' > "$W/three"
+printf '1 1 0\n' > "$W/fourth"
+cat > "$W/held.sh" <<RUN
+load std
+nn/fit -l '2 8 1' -o sigmoid -n 300 -r 0.01 -t $E/fourth $E/h.nn $E/three > $E/held.out; echo HELD-\$status
+nn/loss $E/h.nn $E/fourth > $E/held.loss
+nn/fit -l '2 8 1' -o sigmoid -n 300 -r 0.01 $E/h2.nn $E/three > $E/plain.out
+nn/fit -n 1 -t $E/short $E/h.nn $E/three >[2] /dev/null; echo HSHORT-\$status
+nn/fit -n 1 -t /nonesuch $E/h.nn $E/three >[2] /dev/null; echo HNONE-\$status
+RUN
+out=$(emu -c1 -r"$ROOT" sh $E/held.sh)
+check "fit -t exits clean" "$(echo "$out" | grep -c '^HELD-$')" 1
+check "three numbers a pass" "$(awk '{ print NF }' "$W/held.out" | sort -u)" 3
+check "the third is nn/loss's on the held file after the last pass" "$(tail -1 "$W/held.out" | awk '{ print $3 }')" "$(awk '{ print $1 }' "$W/held.loss")"
+if cmp -s "$W/h.nn" "$W/h2.nn"; then ok "the held file changes nothing fitted"; else bad "the held file changed the net"; fi
+check "three of four taught: the fourth not learned" "$(tail -1 "$W/held.out" | awk '{ print ($2 < 0.05 && $3 > 0.2) }')" 1
+check "a held file of the wrong shape, and none, refused" "$(echo "$out" | grep -c '^H[A-Z]*-.')" 2
 
 # averaging, on nets small enough to say what the mean is
 printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$W/a.nn"

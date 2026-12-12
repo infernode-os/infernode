@@ -19,9 +19,6 @@ redistribution. Specifically:
     License V3 (see lib/web/thaidict.LICENSE).
   - The Noto Sans Thai fonts carry the SIL Open Font Licence (see
     fonts/ttf/noto/OFL.txt).
-  - The British pronouncing dictionary lib/speech/dict/gb_gold.json and
-    gb_silver.json is from misaki (github.com/hexgrad/misaki), unchanged,
-    under the Apache License 2.0 (see lib/speech/dict/LICENSE).
 
 Parts of the native (bare-metal) kernel under os/ derive from other
 MIT-licensed Plan 9 systems, and each such file names its upstream and that

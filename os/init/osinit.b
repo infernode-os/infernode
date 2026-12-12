@@ -1990,7 +1990,8 @@ btsetup()
 }
 
 #
-# A board using Bluetooth has its Wi-Fi's power save on. The two share
+# A board using Bluetooth has its Wi-Fi's power save on, if its radio
+# needs it (below). The two share
 # one antenna, and with power save off the Wi-Fi half never yields it:
 # every LE connection failed to be established while Wi-Fi was
 # associated (a Pi 5, 0 of 4; on, 4 of 4). Off is the driver's default
@@ -2004,13 +2005,32 @@ btsetup()
 # Bluetooth link is up (31 Mbit/s to 16 on a Pi 5), nothing while none
 # is (#1401).
 #
+# Power save is the CYW43455's alone (the 3B+, Pi 4 and Pi 5), where
+# LE needs it. The Zero 2 W's CYW43436 makes its LE connections with it
+# off, and with it on lost its association again and again under load
+# (8 re-joins and 17 failed reassociations in two hours of a soak,
+# TCP stalled for up to three minutes; with it off, none, 2026-12-12),
+# so there it stays off. Coexistence mode 4 is for both.
+#
 btradiopm()
 {
 	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
 	if(fd != nil){
-		sys->fprint(fd, "pm 2");
+		if(radiochip() == "0x4345")
+			sys->fprint(fd, "pm 2");
 		sys->fprint(fd, "btcmode 4");
 	}
+}
+
+# the radio's chip id as ifstats gives it ("0x4345", "0xa9a6"), or nil
+radiochip(): string
+{
+	(st, nil) := slurp("#l1/ether1/ifstats");
+	(nil, ws) := sys->tokenize(st, " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws)
+		if(hd ws == "chip:")
+			return hd tl ws;
+	return nil;
 }
 
 btjoin(txt: string)

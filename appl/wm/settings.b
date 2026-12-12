@@ -2158,6 +2158,16 @@ writectl(path, cmd: string): int
 	return len cmd;
 }
 
+# the radio's chip id as ifc's ifstats gives it ("0x4345", "0xa9a6"), or nil
+wifichip(ifc: string): string
+{
+	(nil, ws) := sys->tokenize(readfile(ifc + "/ifstats"), " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws)
+		if(hd ws == "chip:")
+			return hd tl ws;
+	return nil;
+}
+
 readfile(path: string): string
 {
 	return tread(path, Waitfile);
@@ -2773,13 +2783,16 @@ netaction(verb: string)
 		if(verb == "btoff")
 			v = "down";
 		flashstatus("Bluetooth " + v + "...");
-		# Bluetooth on wants the Wi-Fi radio's power save on and its
-		# coexistence mode 4: they share an antenna, and without them
-		# LE connections fail while Wi-Fi is associated or busy (init
-		# does the same at boot)
+		# Bluetooth on wants the Wi-Fi radio's coexistence mode 4, and
+		# on a CYW43455 (3B+, Pi 4, Pi 5) its power save on: they share
+		# an antenna, and without them LE connections fail while Wi-Fi
+		# is associated or busy. The Zero 2 W's CYW43436 keeps power
+		# save off: with it on it loses its association under load
+		# (init does the same at boot)
 		if(verb == "bton" && wifi_ifc != nil &&
 		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil){
-			sys->fprint(pfd, "pm 2");
+			if(wifichip(wifi_ifc) == "0x4345")
+				sys->fprint(pfd, "pm 2");
 			sys->fprint(pfd, "btcmode 4");
 		}
 		spawn ctlworker(v, v);

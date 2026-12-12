@@ -17394,6 +17394,9 @@ lbbreak(a, b: int): int
 	Bidi->LBJT or Bidi->LBH3 =>
 		if(cb == Bidi->LBJT)
 			return 0;
+	Bidi->LBEB =>
+		if(cb == Bidi->LBEM)
+			return 0;	# an emoji and its skin tone (LB30b; line-breaking-013)
 	}
 	# an em dash (B2, which lbclass takes for AL): a break before it and
 	# after it (LB31), none between two (LB17); "anyone—human" was one
@@ -20674,8 +20677,7 @@ wordbefore(ln: ref Ln, it: ref Item): int
 			continue;
 		if(f.kind != Ftext || f.box == nil || f.box == it.box || f.text == "" || f.text == "\u00AD" || isblankrun(f.text) || hangsep(f.text))
 			return 0;
-		ws := f.box.st.whitespace;
-		return ws != Style->Wnowrap && ws != Style->Wpre && !nowrapbetween(f.box, it.box);
+		return !nowrapbetween(f.box, it.box);	# the nearest common ancestor's white-space decides (Text 3 §5; line-breaking-ic-003)
 	}
 	return 0;
 }

@@ -138,3 +138,6 @@ css/css-overflow/scroll-markers/scroll-target-group-008.html
 # three on the gated build (each changes the page after it loads)
 css/css-backgrounds/background-image-gradient-currentcolor-self-repaint.html
 css/css-text/text-fit/grow-dynamic.html
+# 2026-12-12, failed under the full run's load, passes alone three times
+# in three on the gated build (its script changes dir after load)
+css/selectors/invalidation/dir-pseudo-class-in-has.html

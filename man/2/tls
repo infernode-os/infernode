@@ -83,6 +83,39 @@ directory.
 The orders of preference above are
 .BR tls 's;
 they are read through what is loaded.
+.PP
+Each signature scheme is a module too
+.RB ( module/tlssig.m ),
+a file in
+.BR /dis/lib/crypt/sig ,
+and a scheme is an algorithm with its rule for the key:
+.B ecdsa-p384-sha384
+takes a P-384 key and no other,
+.B rsa-pss-sha384
+an RSA key of 2048 bits or more and
+.B rsa-pss-sha384-3072
+one of 3072 or more, under the same id.
+.B Init
+loads the ones it finds there, and
+.BR module/x509.m 's
+does the same for the signatures in a chain.
+A server's CertificateVerify or ServerKeyExchange, a client's
+CertificateVerify and each certificate's signature is good if a
+scheme that is there, with the id or the algorithm it was made under,
+says so; our own CertificateVerify is made by the first that signs
+with the key.
+The signature_algorithms a client offers and a server's
+CertificateRequest are the ids of the schemes that are there, ECDSA
+first, then RSA-PSS, then RSA PKCS #1 v1.5.
+A name space with
+.B ecdsa-p384-sha384.dis
+alone bound there offers and takes that scheme and no other.
+With none there
+.B client
+and
+.B server
+fail, and with none for a signature it is refused, each saying that no
+signature scheme is available and naming the directory.
 The client verifies the server's chain against
 .B /lib/certs
 (and its CRLs in
@@ -93,6 +126,42 @@ by
 its name, and its CertificateVerify, unless
 .B Config.pinspki
 names the key instead.
+.PP
+Each cipher suite is a module as well
+.RB ( module/tlssuite.m ),
+a file in
+.B /dis/lib/crypt/suite
+named for what it is:
+.B aes-256-gcm-sha384
+is TLS 1.3's TLS_AES_256_GCM_SHA384,
+.B ecdhe-rsa-aes-128-gcm-sha256
+TLS 1.2's TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256.
+A suite says which version of TLS it belongs to, its key exchange if
+that is TLS 1.2, its hash and the lengths its AEAD takes, and seals
+and opens a record;
+.B init
+loads the ones it finds there.
+.B Config.suites
+and the list
+.B defaultconfig
+gives are read through what is loaded, in their order, and a server
+takes any suite of TLS 1.3's that is there.
+The version follows the suites: TLS 1.3 is offered, and accepted from
+a server, only if a TLS 1.3 suite is loaded and in the list, and TLS
+1.2 only if one of its own is;
+.B Config.minver
+and
+.B Config.maxver
+narrow that further.
+A name space with
+.B aes-256-gcm-sha384.dis
+alone bound there offers that suite and TLS 1.3, and nothing else.
+With none of its suites there, or none for the versions it allows,
+.B client
+fails; with none of TLS 1.3's,
+.B server
+does: each saying that no cipher suite is available and naming the
+directory.
 .PP
 The server speaks TLS 1.3 alone, with an ECDSA P-256 or P-384
 certificate:
@@ -142,6 +211,12 @@ alone, and takes only CNSA's certificate algorithms (RFC 9151): every
 signature on the server's chain, and its CertificateVerify, ECDSA or
 RSA with SHA-384 or SHA-512, every key P-384 or RSA of 3072 bits or more
 .RB ( X509->Usage_CNSA ).
+Those are five of the signature schemes, the ones
+.B Tlssig->CNSA
+names, and in the mode no other is asked.
+The suite is the one
+.B Tlssuite->CNSA
+names.
 A client certificate it sends is P-384.
 A server in the mode serves the same alone, with a P-384 key, and holds
 client certificates to the same rule; a server configured with a
@@ -174,6 +249,12 @@ the roots a server's chain must end at
 .B /dis/lib/crypt/group
 the key-exchange groups, a module each
 .TP
+.B /dis/lib/crypt/sig
+the signature schemes, a module each
+.TP
+.B /dis/lib/crypt/suite
+the cipher suites, a module each
+.TP
 .B /mnt/factotum/rpc
 asked whether the user allows a server that is not CNSA's
 .SH SOURCE
@@ -184,6 +265,18 @@ asked whether the user allows a server that is not CNSA's
 .B /appl/lib/crypt/group
 .br
 .B /module/tlsgroup.m
+.br
+.B /appl/lib/crypt/sig
+.br
+.B /appl/lib/crypt/sigalg.b
+.br
+.B /module/tlssig.m
+.br
+.B /appl/lib/crypt/suite
+.br
+.B /appl/lib/crypt/tlsgcm.b
+.br
+.B /module/tlssuite.m
 .SH SEE ALSO
 .IR factotum (4),
 .IR httpd (8),

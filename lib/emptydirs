@@ -57,6 +57,8 @@ dis/lib
 dis/lib/convcs
 dis/lib/crypt
 dis/lib/crypt/group
+dis/lib/crypt/sig
+dis/lib/crypt/suite
 dis/lib/encoding
 dis/lib/ida
 dis/lib/spki

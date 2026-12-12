@@ -20,7 +20,21 @@ implement TLSHRRTest;
 #
 # And the groups themselves (tlsgroup.m): a TLS loaded where
 # /dis/lib/crypt/group holds one group offers that one, and where it
-# holds none has no handshake to offer.
+# holds none has no handshake to offer.  The signature schemes
+# (tlssig.m) the same: where /dis/lib/crypt/sig holds one, the
+# ClientHello's signature_algorithms is that one and X509 checks a
+# chain's signatures with it or not at all; where it holds none, no
+# ClientHello is sent, no server starts and no chain verifies, each
+# saying that no signature scheme is available and where they are
+# looked for.  And the cipher suites (tlssuite.m): where
+# /dis/lib/crypt/suite holds TLS 1.3's AES-256-GCM alone, cipher_suites
+# is that one and supported_versions TLS 1.3 alone, and a TLS 1.2
+# ServerHello is refused; where it holds suites of TLS 1.2 alone, TLS
+# 1.3 is not offered, a TLS 1.3 ServerHello is refused and no server
+# starts; where it holds none, no ClientHello is sent and no server
+# starts, each saying that no cipher suite is available and where
+# they are looked for; and a client whose versions leave it no suite
+# of those that are there sends nothing, and says that.
 #
 
 include "sys.m";
@@ -36,6 +50,16 @@ include "tls.m";
 	Conn, Config: import tls;
 
 include "tlsgroup.m";
+
+include "tlssig.m";
+
+include "tlssuite.m";
+
+include "asn1.m";
+
+include "pkcs.m";
+
+include "x509.m";
 
 include "testing.m";
 	testing: Testing;
@@ -117,6 +141,7 @@ Hello: adt {
 	shares:	list of (int, array of byte);
 	cookie:	array of byte;
 	sigalgs:	list of int;
+	versions:	list of int;	# supported_versions; nil: no such extension
 };
 
 # ================================================================
@@ -401,6 +426,10 @@ readhello(fd: ref Sys->FD): (ref Hello, string)
 			h.shares = revshares(h.shares);
 		44 =>
 			h.cookie = d[2:];
+		43 =>
+			for(i := 1; i + 1 < len d; i += 2)
+				h.versions = get16(d, i) :: h.versions;
+			h.versions = rev(h.versions);
 		13 =>
 			for(i := 2; i < len d; i += 2)
 				h.sigalgs = get16(d, i) :: h.sigalgs;
@@ -691,6 +720,8 @@ server12(fd: ref Sys->FD, sc: ref Scenario, ch: ref Hello): string
 {
 	random := array [32] of {* => byte 16r5A};
 	suite := 16rC02F;	# TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	if(sc.shsuite != 0)
+		suite = sc.shsuite;
 	if(sc.v12 == V12suite13)
 		suite = AES128;
 	if(sc.v12 == V12downgrade)
@@ -1115,16 +1146,31 @@ testPolicyMachine(t: ref T)
 }
 
 # ================================================================
-# The groups that are there: a TLS loaded in a name space offers the
-# groups its /dis/lib/crypt/group holds, and no others
+# The pieces that are there: a TLS loaded in a name space offers the
+# groups its /dis/lib/crypt/group holds and the signature schemes its
+# /dis/lib/crypt/sig holds, and no others
 # ================================================================
 
-# What a TLS loaded with only these groups in its directory did
+# What a TLS and an X509 loaded with only these pieces in a directory did
 Absent: adt {
 	err:	string;		# why it could not be tried
 	h:	ref Hello;	# the ClientHello its client sent, if it sent one
 	cerr:	string;		# its client's error
 	serr:	string;		# its server's
+	rsa:	string;		# why a chain signed with RSA did not verify; nil if it did
+	ec:	string;		# and one signed by P-256 with SHA-256
+	# with the suites' directory (trysuites): its client's error
+	# (the first two only of a client that offers no TLS 1.2)
+	v12:	string;		# to a TLS 1.2 server choosing a TLS 1.2 suite
+	v12own:	string;		# to one choosing, under TLS 1.2, the suite the client put first
+	v13:	string;		# to a TLS 1.3 server choosing TLS_AES_128_GCM_SHA256
+	cnsa:	string;		# and in CNSA mode
+	# and of a client whose versions are narrowed: whether it sent a
+	# ClientHello, and its error
+	sent13:	int;		# one that takes nothing below TLS 1.3
+	only13:	string;
+	sent12:	int;		# one that takes nothing above TLS 1.2
+	only12:	string;
 };
 
 copyfile(src, dst: string): string
@@ -1151,13 +1197,14 @@ hellodialm(m: TLS, fd: ref Sys->FD, config: ref TLS->Config, done: chan of strin
 }
 
 # In a name space of its own, a scratch directory holding names alone
-# bound over the groups' and a TLS loaded there: its ClientHello, and
-# what its client and server say.
-withgroups(names: list of string, r: chan of ref Absent)
+# bound over piecedir (the groups', the signature schemes') and a TLS
+# and an X509 loaded there: its ClientHello, what its client and
+# server say, and what becomes of two chains.
+within(piecedir: string, names: list of string, r: chan of ref Absent)
 {
 	a := ref Absent;
 	{
-		withgroups0(names, a);
+		within0(piecedir, names, a);
 	} exception e {
 	"*" =>
 		a.err = "exception: " + e;
@@ -1165,21 +1212,23 @@ withgroups(names: list of string, r: chan of ref Absent)
 	r <-= a;
 }
 
-withgroups0(names: list of string, a: ref Absent)
+within0(piecedir: string, names: list of string, a: ref Absent)
 {
 	if(sys->pctl(Sys->FORKNS, nil) < 0) {
 		a.err = sys->sprint("pctl FORKNS: %r");
 		return;
 	}
-	dir := sys->sprint("/tmp/tlsgroup.%d", sys->pctl(0, nil));
+	dir := sys->sprint("/tmp/tlspiece.%d", sys->pctl(0, nil));
 	if(sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755) == nil) {
 		a.err = sys->sprint("mkdir %s: %r", dir);
 		return;
 	}
 	for(l := names; l != nil && a.err == nil; l = tl l)
-		a.err = copyfile(Tlsgroup->DIR + "/" + hd l + ".dis", dir + "/" + hd l + ".dis");
-	if(a.err == nil && sys->bind(dir, Tlsgroup->DIR, Sys->MREPL) < 0)
-		a.err = sys->sprint("bind %s %s: %r", dir, Tlsgroup->DIR);
+		a.err = copyfile(piecedir + "/" + hd l + ".dis", dir + "/" + hd l + ".dis");
+	if(a.err == nil && sys->bind(dir, piecedir, Sys->MREPL) < 0)
+		a.err = sys->sprint("bind %s %s: %r", dir, piecedir);
+	if(a.err == nil)
+		(a.rsa, a.ec, a.err) = chains();
 	if(a.err == nil) {
 		m := load TLS TLS->PATH;
 		if(m == nil)
@@ -1188,6 +1237,8 @@ withgroups0(names: list of string, a: ref Absent)
 			a.err = m->init();
 		if(a.err == nil)
 			tryclient(m, a);
+		if(a.err == nil && piecedir == Tlssuite->DIR)
+			trysuites(m, a);
 		if(a.err == nil) {
 			# a server reaches its groups after its certificate and
 			# key are seen to be there: any will do
@@ -1197,8 +1248,12 @@ withgroups0(names: list of string, a: ref Absent)
 			p := array [2] of ref Sys->FD;
 			if(sys->pipe(p) < 0)
 				a.err = sys->sprint("pipe: %r");
-			else if(names == nil)
+			else if(names == nil || piecedir == Tlssuite->DIR) {
+				# with nobody at the other end: a server that has
+				# its pieces gets as far as finding that out
+				p[1] = nil;
 				(nil, a.serr) = m->server(p[0], sc);
+			}
 		}
 	}
 	for(l = names; l != nil; l = tl l)
@@ -1226,10 +1281,77 @@ tryclient(m: TLS, a: ref Absent)
 	a.cerr = <-done;
 }
 
-absent(t: ref T, names: list of string): ref Absent
+# What a client of m says to the scripted server doing sc
+scripted(m: TLS, sc: ref Scenario): string
+{
+	p := array [2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return sys->sprint("pipe: %r");
+	result := chan[1] of string;
+	spawn server(p[1], sc, result);
+	p[1] = nil;
+	config := m->defaultconfig();
+	config.servername = "test.example.com";
+	config.insecure = 1;
+	(conn, err) := m->client(p[0], config);
+	p[0] = nil;
+	conn = nil;
+	waitserver(result);
+	if(err == nil)
+		return "the handshake went on";
+	return err;
+}
+
+trysuites(m: TLS, a: ref Absent)
+{
+	# The scripted TLS 1.2 server sends its ServerHello and no more
+	# (server12): it is put only to a client that offers no TLS 1.2,
+	# which must refuse it there.  One that speaks TLS 1.2 takes the
+	# ServerHello, rightly, and waits for the rest of a handshake the
+	# script does not have.
+	if(a.h != nil && a.h.versions != nil && !member(a.h.versions, TLS->TLS12)) {
+		a.v12 = scripted(m, v12(V12plain));
+		sc := v12(V12plain);
+		if(len a.h.suites >= 2)
+			sc.shsuite = get16(a.h.suites, 0);
+		a.v12own = scripted(m, sc);
+	}
+	a.v13 = scripted(m, ref Scenario(0, AES128, 0, nil, 0, 0, 0, 0, X25519, 0, 0));
+	b := ref Absent;
+	setenv("cnsatls", "1");
+	tryclient(m, b);
+	setenv("cnsatls", nil);
+	a.cnsa = b.cerr;
+	(a.sent13, a.only13) = narrowed(m, TLS->TLS13, TLS->TLS13);
+	(a.sent12, a.only12) = narrowed(m, TLS->TLS12, TLS->TLS12);
+}
+
+# What a client of m held to these versions does, on a line that
+# reads a ClientHello and hangs up: (whether it sent one, its error)
+narrowed(m: TLS, minver, maxver: int): (int, string)
+{
+	p := array [2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return (0, sys->sprint("pipe: %r"));
+	r := chan[1] of ref Hello;
+	spawn hellotaker(p[1], r);
+	p[1] = nil;
+	config := m->defaultconfig();
+	config.servername = "test.example.com";
+	config.insecure = 1;
+	config.minver = minver;
+	config.maxver = maxver;
+	done := chan[1] of string;
+	spawn hellodialm(m, p[0], config, done);
+	p[0] = nil;
+	h := <-r;
+	return (h != nil, <-done);
+}
+
+absent(t: ref T, piecedir: string, names: list of string): ref Absent
 {
 	r := chan of ref Absent;
-	spawn withgroups(names, r);
+	spawn within(piecedir, names, r);
 	a := <-r;
 	if(a.err != nil)
 		t.fatal("could not try it: " + a.err);
@@ -1239,7 +1361,7 @@ absent(t: ref T, names: list of string): ref Absent
 # One group there: that one offered, with its share, and nothing else
 testGroupAlone(t: ref T)
 {
-	a := absent(t, "secp384r1mlkem1024" :: nil);
+	a := absent(t, Tlsgroup->DIR, "secp384r1mlkem1024" :: nil);
 	if(a.h == nil)
 		t.fatal("no ClientHello: " + a.cerr);
 	t.assert(listeq(a.h.groups, CNSAHYB :: nil), "supported_groups the one group there:" + groupstr(a.h.groups));
@@ -1251,7 +1373,7 @@ testGroupAlone(t: ref T)
 # offered, in the order of preference, a share for the one
 testGroupPair(t: ref T)
 {
-	a := absent(t, "secp256r1" :: "x25519" :: nil);
+	a := absent(t, Tlsgroup->DIR, "secp256r1" :: "x25519" :: nil);
 	if(a.h == nil)
 		t.fatal("no ClientHello: " + a.cerr);
 	t.assert(listeq(a.h.groups, X25519 :: P256 :: nil), "supported_groups 001d 0017:" + groupstr(a.h.groups));
@@ -1261,7 +1383,7 @@ testGroupPair(t: ref T)
 # None there: nothing is sent, and client and server say why
 testGroupNone(t: ref T)
 {
-	a := absent(t, nil);
+	a := absent(t, Tlsgroup->DIR, nil);
 	t.assert(a.h == nil, "no ClientHello sent");
 	t.assert(contains(a.cerr, "no key-exchange group is available") && contains(a.cerr, Tlsgroup->DIR),
 		"the client says no group is available, and where they are looked for: " + a.cerr);
@@ -1269,6 +1391,182 @@ testGroupNone(t: ref T)
 		"the server says the same: " + a.serr);
 	# and this name space's groups are as they were
 	relaxed(t, hellofor(t, "test.example.com"), "outside it");
+}
+
+# Two chains of tests/certs/pki as an X509 loaded now sees them, at a
+# time they are valid: a leaf an RSA root signed, with SHA-512, and
+# one under an intermediate and a root, all P-256 with SHA-256.  Why
+# each did not verify, nil if it did; and why they could not be tried.
+PKI: con "/tests/certs/pki/";
+
+chains(): (string, string, string)
+{
+	x := load X509 X509->PATH;
+	if(x == nil)
+		return (nil, nil, sys->sprint("load X509: %r"));
+	e := x->init();
+	if(e != nil)
+		return (nil, nil, "X509: " + e);
+	rleaf := readfile(PKI + "rleaf.der");
+	rroot := readfile(PKI + "rroot.der");
+	leaf := readfile(PKI + "leaf.der");
+	inter := readfile(PKI + "inter.der");
+	root := readfile(PKI + "root.der");
+	if(rleaf == nil || rroot == nil || leaf == nil || inter == nil || root == nil)
+		return (nil, nil, sys->sprint("cannot read the certificates of %s: %r", PKI));
+	now := 1800000000;
+	(ok, rsa) := x->verify_certchain_roots(rleaf :: nil, rroot :: nil, nil, now, X509->Usage_Any);
+	if(ok)
+		rsa = nil;
+	else if(rsa == nil)
+		rsa = "refused, with no reason";
+	ec: string;
+	(ok, ec) = x->verify_certchain_roots(leaf :: inter :: nil, root :: nil, nil, now, X509->Usage_Any);
+	if(ok)
+		ec = nil;
+	else if(ec == nil)
+		ec = "refused, with no reason";
+	return (rsa, ec, nil);
+}
+
+readfile(path: string): array of byte
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	(ok, d) := sys->fstat(fd);
+	if(ok < 0)
+		return nil;
+	buf := array [int d.length] of byte;
+	n := sys->readn(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return buf[0:n];
+}
+
+nosig(s: string): int
+{
+	return contains(s, "no signature scheme") && contains(s, Tlssig->DIR);
+}
+
+# One scheme there, ECDSA by P-384 with SHA-384: signature_algorithms
+# lists it alone, and a chain signed with anything else has no scheme
+# to be checked by
+testSigAlone(t: ref T)
+{
+	a := absent(t, Tlssig->DIR, "ecdsa-p384-sha384" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(a.h.sigalgs, 16r0503 :: nil), "signature_algorithms the one scheme there:" + groupstr(a.h.sigalgs));
+	t.assert(listeq(sharegroups(a.h), CNSAHYB :: MLKEM768 :: X25519 :: nil), "its groups as they were:" + groupstr(sharegroups(a.h)));
+	t.assert(nosig(a.rsa) && contains(a.rsa, "1.2.840.113549.1.1.13"),
+		"a chain signed with RSA is refused, there being no scheme for it, saying where they are looked for: " + a.rsa);
+	t.assert(nosig(a.ec) && contains(a.ec, "1.2.840.10045.4.3.2"),
+		"and one signed by P-256 with SHA-256: " + a.ec);
+}
+
+# Several there: offered in the order of preference, whatever their
+# names', each id once though two schemes have it; the chains checked
+# by the schemes that are there
+testSigSome(t: ref T)
+{
+	a := absent(t, Tlssig->DIR, "rsa-pkcs1-sha512" :: "rsa-pss-sha384-3072" :: "rsa-pss-sha384" ::
+		"ecdsa-p256-sha256" :: "ecdsa-p384-sha256" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(a.h.sigalgs, 16r0403 :: 16r0805 :: 16r0601 :: nil), "signature_algorithms 0403 0805 0601:" + groupstr(a.h.sigalgs));
+	t.assertnil(a.rsa, "a chain signed with RSA and SHA-512 verifies");
+	t.assertnil(a.ec, "and one signed by P-256 with SHA-256");
+	# the same with RSA's larger keys alone: the root's 2048 bits are
+	# under what the one scheme for its algorithm takes
+	a = absent(t, Tlssig->DIR, "rsa-pkcs1-sha512-3072" :: "ecdsa-p384-sha384" :: nil);
+	t.assert(a.rsa != nil && !nosig(a.rsa) && contains(a.rsa, "under 3072 bits"),
+		"with the scheme for 3072 bits alone, a root of 2048 is refused for its key: " + a.rsa);
+}
+
+nosuite(s: string): int
+{
+	return contains(s, "no cipher suite is available") && contains(s, Tlssuite->DIR);
+}
+
+# One suite there, TLS 1.3's AES-256-GCM with SHA-384: cipher_suites
+# is that one and supported_versions TLS 1.3 alone; a server that
+# answers in TLS 1.2, with a suite of TLS 1.2's or with ours, is
+# refused, as is one that chooses a TLS 1.3 suite that is not there;
+# a client held to TLS 1.2 has no suite for it, sends nothing and
+# says so, with the versions it was given
+testSuiteAlone(t: ref T)
+{
+	a := absent(t, Tlssuite->DIR, "aes-256-gcm-sha384" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(suitelist(a.h), AES256 :: nil), "cipher_suites the one suite there:" + groupstr(suitelist(a.h)));
+	t.assert(listeq(a.h.versions, TLS->TLS13 :: nil), "supported_versions TLS 1.3 alone:" + groupstr(a.h.versions));
+	t.assert(listeq(sharegroups(a.h), CNSAHYB :: MLKEM768 :: X25519 :: nil), "its groups as they were:" + groupstr(sharegroups(a.h)));
+	t.assert(contains(a.v12, "unsupported suite 0xc02f"), "a TLS 1.2 ServerHello with a TLS 1.2 suite is refused for the suite: " + a.v12);
+	t.assert(contains(a.v12own, "version 0x0303, outside what is configured"),
+		"a TLS 1.2 ServerHello with the suite offered is refused for the version: " + a.v12own);
+	t.assert(contains(a.v13, "unsupported suite 0x1301"), "TLS_AES_128_GCM_SHA256, not there, is not taken from a TLS 1.3 server: " + a.v13);
+	t.assert(!nosuite(a.serr), "a server has a suite, and gets as far as reading: " + a.serr);
+	# it is CNSA mode's suite: the mode's ClientHello is sent
+	t.assert(!nosuite(a.cnsa), "CNSA mode has its suite: " + a.cnsa);
+	t.assert(a.sent13, "a client held to TLS 1.3 sends its ClientHello: " + a.only13);
+	t.assert(!a.sent12 && nosuite(a.only12) && contains(a.only12, "for the TLS versions the configuration allows (0x0303 to 0x0303)"),
+		"a client held to TLS 1.2 sends nothing, and says no suite is available for its versions: " + a.only12);
+}
+
+# Suites of TLS 1.2 alone: offered in the order of preference
+# (TLS_RSA_* is there and not offered), with no TLS 1.3; a TLS 1.3
+# ServerHello is refused; a server, TLS 1.3's alone, has no suite,
+# nor has CNSA mode, nor a client held to TLS 1.3
+testSuite12(t: ref T)
+{
+	a := absent(t, Tlssuite->DIR, "rsa-aes-128-gcm-sha256" :: "ecdhe-ecdsa-aes-256-gcm-sha384" ::
+		"ecdhe-rsa-aes-128-gcm-sha256" :: nil);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	t.assert(listeq(suitelist(a.h), 16rC02F :: 16rC02C :: nil), "cipher_suites c02f c02c:" + groupstr(suitelist(a.h)));
+	t.assert(!member(a.h.versions, TLS->TLS13), "TLS 1.3 is not offered:" + groupstr(a.h.versions));
+	t.assert(contains(a.v13, "unsupported suite 0x1301"), "a TLS 1.3 ServerHello is refused: " + a.v13);
+	t.assert(nosuite(a.serr), "a server says no cipher suite is available, and where they are looked for: " + a.serr);
+	# the mode's words, as its want of a signature scheme has them
+	t.assert(contains(a.cnsa, "CNSA mode: no cipher suite of the mode's (" + Tlssuite->CNSAWHAT + ") is available") &&
+		contains(a.cnsa, Tlssuite->DIR), "CNSA mode says its suite is not there, and where it is looked for: " + a.cnsa);
+	t.assert(a.sent12, "a client held to TLS 1.2 sends its ClientHello: " + a.only12);
+	t.assert(!a.sent13 && nosuite(a.only13) && contains(a.only13, "for the TLS versions the configuration allows (0x0304 to 0x0304)"),
+		"a client held to TLS 1.3 sends nothing, and says no suite is available for its versions: " + a.only13);
+}
+
+# None there: nothing is sent, and client and server say why
+testSuiteNone(t: ref T)
+{
+	a := absent(t, Tlssuite->DIR, nil);
+	t.assert(a.h == nil, "no ClientHello sent");
+	t.assert(nosuite(a.cerr), "the client says no cipher suite is available, and where they are looked for: " + a.cerr);
+	t.assert(nosuite(a.serr), "the server says the same: " + a.serr);
+	# and this name space's suites are as they were
+	h := hellofor(t, "test.example.com");
+	t.assert(listeq(suitelist(h), 16rC02B :: 16rC02F :: AES128 :: AES256 :: 16r1303 :: 16rC02C :: 16rC030 :: nil),
+		"outside it, the seven suites in their order:" + groupstr(suitelist(h)));
+	t.assert(listeq(h.versions, TLS->TLS12 :: TLS->TLS13 :: nil), "and both versions:" + groupstr(h.versions));
+}
+
+# None there: nothing is sent, client and server say why, and no
+# chain verifies
+testSigNone(t: ref T)
+{
+	a := absent(t, Tlssig->DIR, nil);
+	t.assert(a.h == nil, "no ClientHello sent");
+	t.assert(nosig(a.cerr), "the client says no signature scheme is available, and where they are looked for: " + a.cerr);
+	t.assert(nosig(a.serr), "the server says none signs with its key: " + a.serr);
+	t.assert(nosig(a.rsa), "a chain signed with RSA is refused for the want of one: " + a.rsa);
+	t.assert(nosig(a.ec), "and one signed with ECDSA: " + a.ec);
+	# and this name space's schemes are as they were
+	h := hellofor(t, "test.example.com");
+	t.assert(listeq(h.sigalgs, 16r0403 :: 16r0503 :: 16r0804 :: 16r0805 :: 16r0401 :: 16r0501 :: 16r0601 :: nil),
+		"outside it, the seven ids in their order:" + groupstr(h.sigalgs));
+	(rsa, ec, e) := chains();
+	t.assert(e == nil && rsa == nil && ec == nil, sys->sprint("and both chains verify: %s %s %s", e, rsa, ec));
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -1338,6 +1636,12 @@ init(nil: ref Draw->Context, args: list of string)
 	run("GroupAlone", testGroupAlone);
 	run("GroupPair", testGroupPair);
 	run("GroupNone", testGroupNone);
+	run("SigAlone", testSigAlone);
+	run("SigSome", testSigSome);
+	run("SigNone", testSigNone);
+	run("SuiteAlone", testSuiteAlone);
+	run("Suite12", testSuite12);
+	run("SuiteNone", testSuiteNone);
 	# last: it leaves the test in an environment of its own
 	run("PolicyMachine", testPolicyMachine);
 

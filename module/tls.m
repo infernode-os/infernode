@@ -40,7 +40,11 @@ TLS: module {
 
 	# Configuration
 	Config: adt {
-		suites:		list of int;	# cipher suite IDs (preference order)
+		# Cipher suite ids, in preference.  Those of them init found
+		# in Tlssuite->DIR are offered and taken.  TLS 1.3 is spoken
+		# only with a TLS 1.3 suite among those, TLS 1.2 only with one
+		# of its own; minver and maxver narrow that.
+		suites:		list of int;
 		minver:		int;		# minimum TLS version
 		maxver:		int;		# maximum TLS version
 		servername:	string;		# SNI hostname
@@ -166,7 +170,8 @@ TLS: module {
 	# Answer a client on fd: TLS 1.3 alone, SecP384r1MLKEM1024,
 	# X25519MLKEM768, X25519 or P-256 (by HelloRetryRequest), those
 	# of them init found in Tlsgroup->DIR, the suites the client
-	# puts first, an ECDSA P-256 or P-384 certificate.  In CNSA mode
+	# puts first of TLS 1.3's that it found in Tlssuite->DIR, an
+	# ECDSA P-256 or P-384 certificate.  In CNSA mode
 	# SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384 and a P-384
 	# certificate alone.  No resumption, no early data.
 	server:		fn(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string);
@@ -181,7 +186,7 @@ TLS: module {
 	p256key:	fn(der: array of byte): (array of byte, string);
 	# The same for P-256 or P-384: the 32- or 48-byte scalar
 	eckey:		fn(der: array of byte): (array of byte, string);
-	# The TLS 1.3 suites, fastest first on this machine: each times a
+	# The TLS 1.3 suites that are loaded, fastest first on this machine: each times a
 	# few records of its AEAD (AES-GCM is several times slower where the
 	# processor has no AES instructions; ChaCha20-Poly1305 is not), for
 	# ServerConfig.suites

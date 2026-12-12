@@ -2570,6 +2570,23 @@ jobs:
         if ($output -match '(?m)^Total:\s+\d+ passed, 0 failed' -and $output -match '(?m)^PASS\s*\z') {
           Write-Host "Tests passed."
         } else {
+          # each failing test's own lines, from its === RUN (or the
+          # module's === TEST) to its --- FAIL, at most 200 of them: the
+          # tail of the transcript is whatever ran last, not what failed,
+          # and an assertion's message was nowhere in the log
+          $lines = @(Get-Content 'test-output.txt')
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^--- FAIL: (\S+)') {
+              $name = $Matches[1]
+              $pat = "^=== (RUN|TEST)\s+$([regex]::Escape($name))\s*$"
+              $j = $i
+              while ($j -gt 0 -and $lines[$j] -notmatch $pat) { $j-- }
+              if ($i - $j -gt 200) { $j = $i - 200 }
+              Write-Host "::group::$name"
+              $lines[$j..$i] | ForEach-Object { Write-Host $_ }
+              Write-Host "::endgroup::"
+            }
+          }
           Get-Content 'test-output.txt' -Tail 60
           Write-Error "Test suite failed"
           exit 1

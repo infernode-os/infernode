@@ -1990,7 +1990,8 @@ btsetup()
 }
 
 #
-# A board using Bluetooth has its Wi-Fi's power save on. The two share
+# A board using Bluetooth has its Wi-Fi's power save on, if its radio
+# needs it (below). The two share
 # one antenna, and with power save off the Wi-Fi half never yields it:
 # every LE connection failed to be established while Wi-Fi was
 # associated (a Pi 5, 0 of 4; on, 4 of 4). Off is the driver's default
@@ -2004,13 +2005,35 @@ btsetup()
 # Bluetooth link is up (31 Mbit/s to 16 on a Pi 5), nothing while none
 # is (#1401).
 #
+# Both are the CYW43455's alone (the 3B+, Pi 4 and Pi 5), where LE
+# needs them. The Zero 2 W's CYW43436 makes its LE connections with the
+# firmware's own settings, and each of these costs it its Wi-Fi under
+# load (2026-12-12): with power save 2 it lost its association 8 times
+# in two hours (17 failed reassociations, TCP stalled up to three
+# minutes); with coexistence mode 4, while Bluetooth scanned, TCP fell
+# to 2-3.6 Mbit/s with gaps up to 84 s (mode 1: 5.5-7.5, none). So there
+# the firmware's are left alone.
+#
 btradiopm()
 {
+	if(radiochip() != "0x4345")
+		return;
 	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
 	if(fd != nil){
 		sys->fprint(fd, "pm 2");
 		sys->fprint(fd, "btcmode 4");
 	}
+}
+
+# the radio's chip id as ifstats gives it ("0x4345", "0xa9a6"), or nil
+radiochip(): string
+{
+	(st, nil) := slurp("#l1/ether1/ifstats");
+	(nil, ws) := sys->tokenize(st, " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws)
+		if(hd ws == "chip:")
+			return hd tl ws;
+	return nil;
 }
 
 btjoin(txt: string)

@@ -372,9 +372,17 @@ mode (`btcmode`). Measured on a Pi 5 with a Bluetooth LE mouse (#1401):
 | receiving 20 Mbit/s | power save 2, `btcmode 4` | 6 of 7 |
 | associated, idle | power save 2, `btcmode 4` | 4 of 4 |
 
-So a board whose card sets up Bluetooth (`/n/dos/bt`) gets `pm 2` and
-`btcmode 4` from `osinit`, and Settings writes them when Bluetooth is
-turned on. A connected mouse stays connected through Wi-Fi traffic.
+So a board whose card sets up Bluetooth (`/n/dos/bt`) with a CYW43455
+radio (the 3B+, Pi 4 and Pi 5) gets `pm 2` and `btcmode 4` from
+`osinit`, and Settings writes them when Bluetooth is turned on.
+
+The Zero 2 W's CYW43436 keeps the firmware's own settings. It makes its
+LE connections with them (its mouse throughout the soaks of 2026-12-03
+to 12-07), and each of the two cost it its Wi-Fi under load
+(2026-12-12): with power save 2 it lost its association 8 times in two
+hours (17 failed reassociations, TCP stalled up to three minutes); with
+mode 4, while Bluetooth scanned, TCP fell to 2-3.6 Mbit/s with gaps up
+to 84 s, against 5.5-7.5 Mbit/s and none in mode 1.
 
 **The cost: while a Bluetooth device is connected, Wi-Fi receives at
 about half its rate** (TCP to a Pi 5: 31 Mbit/s with the firmware's

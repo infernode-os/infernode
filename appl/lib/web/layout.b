@@ -5966,8 +5966,8 @@ colbaseshims(items: array of ref Gi, nc: int, st: ref Style->St, sizing: int, fm
 		r := 2*g.c0 + s - 1;
 		if(o > mx[r])
 			mx[r] = o;
-		if(k.orth != nil)
-			own[r] = 1;
+		if(k.orth != nil || st.xposed)
+			own[r] = 1;	# (in a vertical grid an item written as it is by its under side: grid-self-baseline-006)
 	}
 	for(i = 0; i < len items; i++)
 		if(side[i] != 0) {
@@ -16454,7 +16454,7 @@ intrinsic1(b: ref Box): (int, int)
 					# its column given what it lacks of its baseline group's
 					if(bs == 2)
 						bo = k.ml + k.orth.h + hextra(k) + k.mr - bo;
-					gbase = (a0, bs, bo, kmn, kmx, k.orth != nil) :: gbase;
+					gbase = (a0, bs, bo, kmn, kmx, k.orth != nil || st.xposed) :: gbase;
 				} else
 					spreadspan(cols, cmn, cmx, a0, a0 + span, kmn, kmx, gap);
 				c = (a0 + span) % len cols;
@@ -16715,6 +16715,7 @@ intrinsic1(b: ref Box): (int, int)
 		gbm := array[2] of {* => -1};
 		gbr := array[2] of {* => 0};
 		gbh := -1;	# a grid's height, before its items are measured (a stretched one's, as stretchbox has it)
+		(fll, flr) := (0, 0);	# the floats side by side so far, left and right
 		if(b.kind == Kgrid)
 			gbh = definiteh(b);
 		for(i := 0; i < len b.kids; i++) {
@@ -16741,12 +16742,27 @@ intrinsic1(b: ref Box): (int, int)
 				gb = (bs, bo, kmn, kmx) :: gb;
 				if(bo > gbm[bs-1])
 					gbm[bs-1] = bo;
-				if(k.orth != nil)
+				if(k.orth != nil || b.st.xposed)
 					gbr[bs-1] = 1;
 				continue;
 			}
 			if(kmn > mn)
 				mn = kmn;
+			if(b.kind != Kgrid && k.st.float != 0) {
+				# floats one after another are side by side: a run of
+				# them on each side, until one clears it or a block
+				# comes between (CSS 2.2 §10.3.5, as Blink sums them)
+				if(k.st.clear == Style->Cleft || k.st.clear == Style->Cboth)
+					fll = 0;
+				if(k.st.clear == Style->Cright || k.st.clear == Style->Cboth)
+					flr = 0;
+				if(k.st.float == Style->Fleft)
+					fll += kmx;
+				else
+					flr += kmx;
+				kmx = fll + flr;
+			} else
+				(fll, flr) = (0, 0);
 			if(kmx > mx)
 				mx = kmx;
 			if((f := real kmx + kidfrac(k, kmx)) > fm)

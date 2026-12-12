@@ -10,6 +10,7 @@ implement DNS;
 # TO DO:
 #	server side:
 #		database; inmyzone; ptr generation; separate zone transfer
+#		(-a answers address questions by lookup, and no more)
 #	currently doesn't implement loony rules on case
 #	limit work
 #	check data
@@ -94,10 +95,13 @@ init(nil: ref Draw->Context, args: list of string)
 	if(dial == nil)
 		cantload(Dial->PATH);
 	arg->init(args);
-	arg->setusage("dns [-Drh] [-f dnsfile] [-p port] [-x mntpt]");
+	arg->setusage("dns [-aDrh] [-f dnsfile] [-p port] [-x mntpt]");
 	svcname := "#sdns";
+	answering := 0;
 	while((c := arg->opt()) != 0)
 		case c {
+		'a' =>
+			answering = 1;
 		'D' =>
 			debug = 1;
 		'f' =>	
@@ -120,6 +124,11 @@ init(nil: ref Draw->Context, args: list of string)
 	if(args != nil)
 		arg->usage();
 	arg = nil;
+
+	if(answering){
+		answer(sys->fildes(0), sys->fildes(1), mntpt+"/dns");
+		return;
+	}
 
 	if(usehost){
 		srv = load Srv Srv->PATH;	# hosted Inferno only
@@ -1966,4 +1975,246 @@ parseip(s: string): array of byte
 	if(ok < 0 || !a.isv4())
 		return nil;
 	return a.v4();
+}
+
+
+#
+# -a: answer the DNS questions that arrive on one file (a read a
+# message) by asking a dns file, as any client of one does, and write
+# each answer to another. listen(1) on udp!*!53 gives each asker such a
+# pair. This resolves nothing itself and serves no file.
+#
+# What is read is a stranger's: it is parsed here, strictly, and no
+# byte of it goes to the dns file but a name of letters, digits, - and _.
+#
+
+Taaaa: con 28;
+Answerttl: con 60;	# the dns file gives no time to live; keep it short
+Answeridle: con 5;	# seconds without a question before it ends
+Hdrlen: con 12;
+
+answer(in, out: ref Sys->FD, file: string)
+{
+	c := chan of array of byte;
+	pidc := chan of int;
+	spawn areader(in, c, pidc);
+	rpid := <-pidc;
+	tick := chan of int;
+	spawn aticker(tick, pidc);
+	tpid := <-pidc;
+	idle := 0;
+	for(;;) alt {
+	q := <-c =>
+		if(q == nil){
+			kill(tpid);
+			return;
+		}
+		idle = 0;
+		a: array of byte;
+		{
+			a = answer1(q, file);
+		} exception {
+		* =>
+			a = nil;
+		}
+		if(a != nil && sys->write(out, a, len a) != len a){
+			kill(rpid);
+			kill(tpid);
+			return;
+		}
+	<-tick =>
+		if(++idle >= Answeridle){
+			kill(rpid);
+			kill(tpid);
+			return;
+		}
+	}
+}
+
+areader(fd: ref Sys->FD, c: chan of array of byte, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	for(;;){
+		buf := array[4096] of byte;
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0){
+			c <-= nil;
+			return;
+		}
+		c <-= buf[0:n];
+	}
+}
+
+aticker(c: chan of int, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	for(;;){
+		sys->sleep(1000);
+		c <-= 1;
+	}
+}
+
+# the answer to one message, or nil for none
+answer1(q: array of byte, file: string): array of byte
+{
+	if(len q < Hdrlen)
+		return nil;	# no id to answer
+	flags := (int q[2] << 8) | int q[3];
+	if(flags & Fresp)
+		return nil;	# never answer an answer
+	if((flags & Omask) != Oquery)
+		return areply(q, Hdrlen, Runimplemented, nil);
+	if(((int q[4] << 8) | int q[5]) != 1)
+		return areply(q, Hdrlen, Rformat, nil);
+	(name, o) := aname(q, Hdrlen);
+	if(o < 0 || o + 4 > len q)
+		return areply(q, Hdrlen, Rformat, nil);
+	qtype := (int q[o] << 8) | int q[o+1];
+	class := (int q[o+2] << 8) | int q[o+3];
+	o += 4;
+	if(class != Cin || qtype != Ta && qtype != Taaaa)
+		return areply(q, o, Runimplemented, nil);
+	if(name == nil)
+		return areply(q, o, Rname, nil);
+	(addrs, err) := aask(file, name);
+	if(err != nil){
+		if(ahas(err, "name does not exist"))
+			return areply(q, o, Rname, nil);
+		if(ahas(err, "resource does not exist") || ahas(err, "not found"))
+			return areply(q, o, Rok, nil);
+		return areply(q, o, Rserver, nil);
+	}
+	if(qtype == Taaaa)
+		addrs = nil;	# the file gives none
+	return areply(q, o, Rok, addrs);
+}
+
+#
+# the question's name, lower case, and the offset after it; -1 if it
+# is not labels (compression has no place in a question), nil if it is
+# labels but no name to look up.
+#
+aname(q: array of byte, o: int): (string, int)
+{
+	name := "";
+	ok := 1;
+	n := 0;
+	for(;;){
+		if(o >= len q)
+			return (nil, -1);
+		l := int q[o++];
+		if(l == 0)
+			break;
+		if(l > 63 || o + l > len q)
+			return (nil, -1);
+		n += l + 1;
+		if(n > 254)
+			return (nil, -1);
+		if(name != nil)
+			name[len name] = '.';
+		for(i := 0; i < l; i++){
+			ch := int q[o+i];
+			if(ch >= 'A' && ch <= 'Z')
+				ch += 'a' - 'A';
+			if(!(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_'))
+				ok = 0;
+			name[len name] = ch;
+		}
+		o += l;
+	}
+	if(!ok)
+		return (nil, o);
+	return (name, o);
+}
+
+# header, the question as it came, and an A record for each address
+areply(q: array of byte, qend: int, rcode: int, addrs: list of array of byte): array of byte
+{
+	flags := (int q[2] << 8) | int q[3];
+	n := len addrs;
+	if(n > (Udpdnslim - qend) / 16)
+		n = (Udpdnslim - qend) / 16;
+	a := array[qend + 16*n] of {* => byte 0};
+	a[0:] = q[0:qend];
+	put2(a, 2, Fresp | (flags & (Omask|Frecurse)) | Fcanrecurse | rcode);
+	put2(a, 4, qend > Hdrlen);
+	put2(a, 8, 0);
+	put2(a, 10, 0);
+	o := qend;
+	for(i := 0; i < n; i++){
+		o = put2(a, o, 16rC000 | Hdrlen);
+		o = put2(a, o, Ta);
+		o = put2(a, o, Cin);
+		o = put4(a, o, Answerttl);
+		o = put2(a, o, 4);
+		a[o:] = hd addrs;
+		addrs = tl addrs;
+		o += 4;
+	}
+	put2(a, 6, n);
+	return a;
+}
+
+# name's IPv4 addresses by the dns file, or its error
+aask(file: string, name: string): (list of array of byte, string)
+{
+	fd := sys->open(file, Sys->ORDWR);
+	if(fd == nil)
+		return (nil, sys->sprint("%r"));
+	if(sys->fprint(fd, "%s ip", name) < 0)
+		return (nil, sys->sprint("%r"));
+	sys->seek(fd, big 0, Sys->SEEKSTART);
+	rl: list of array of byte;
+	buf := array[512] of byte;
+	for(i := 0; i < 256 && (n := sys->read(fd, buf, len buf)) > 0; i++){
+		(nf, f) := sys->tokenize(string buf[0:n], " \t\n");
+		if(nf != 3 || hd f != name || hd tl f != "ip")
+			continue;
+		ip4 := av4(hd tl tl f);
+		if(ip4 != nil)
+			rl = ip4 :: rl;
+	}
+	l: list of array of byte;
+	for(; rl != nil; rl = tl rl)
+		l = hd rl :: l;
+	return (l, nil);
+}
+
+# four decimal numbers with dots, and nothing else
+av4(s: string): array of byte
+{
+	a := array[4] of byte;
+	k := 0;
+	v := -1;
+	nd := 0;
+	for(i := 0; i <= len s; i++){
+		if(i == len s || s[i] == '.'){
+			if(v < 0 || k >= 4)
+				return nil;
+			a[k++] = byte v;
+			v = -1;
+			nd = 0;
+			continue;
+		}
+		c := s[i];
+		if(c < '0' || c > '9' || nd > 0 && v == 0 || ++nd > 3)
+			return nil;
+		if(v < 0)
+			v = 0;
+		v = v*10 + c - '0';
+		if(v > 255)
+			return nil;
+	}
+	if(k != 4)
+		return nil;
+	return a;
+}
+
+ahas(s, sub: string): int
+{
+	n := len sub;
+	for(i := 0; i + n <= len s; i++)
+		if(s[i:i+n] == sub)
+			return 1;
+	return 0;
 }

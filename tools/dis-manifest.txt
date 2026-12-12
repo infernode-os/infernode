@@ -348,6 +348,7 @@ dis/lib/js/jscheck.dis
 dis/lib/js/jsparse.dis
 dis/lib/js/jsre.dis
 dis/lib/js/js.dis
+dis/lib/js/jsjit.dis
 dis/lib/js/jsjitt.dis
 dis/lib/encoding/base16.dis
 dis/lib/encoding/base32.dis
@@ -800,6 +801,7 @@ dis/tests/ipint_release_test.dis
 dis/tests/ipint_expmod_test.dis
 dis/tests/jit_big_test.dis
 dis/tests/jit_byte_test.dis
+dis/tests/jit_movm_test.dis
 dis/tests/jit_bounds_test.dis
 dis/tests/jit_real_test.dis
 dis/tests/jit_fault_test.dis
@@ -1284,6 +1286,7 @@ dis/tests/print_edge_test.dis
 dis/tests/print_heapfull.dis
 dis/tests/rfc3339_test.dis
 dis/tests/slice_end_test.dis
+dis/tests/slice_time_test.dis
 dis/tests/spawn_exec_test.dis
 dis/tests/syscall_edge_test.dis
 dis/tests/spawn_schedule_test.dis

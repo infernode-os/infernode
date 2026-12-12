@@ -154,6 +154,7 @@ TARG=\
 	realconv_test.dis\
 	jit_big_test.dis\
 	jit_byte_test.dis\
+	jit_movm_test.dis\
 	sysfuzz.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\
@@ -262,6 +263,7 @@ TARG=\
 	kill_escape_test.dis\
 	jit_small_test.dis\
 	jit_callresched_test.dis\
+	slice_time_test.dis\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\

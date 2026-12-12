@@ -18,10 +18,34 @@ include "jslex.m";
 init()
 {
 	sys = load Sys Sys->PATH;
+	if(opname == nil)
+		opnames();
+	if(sknum == nil)
+		sknum = ref Tok(Tnum, 0, 0, nil, 0.0, nil, 0, 0, 0, 0, 0, nil, Onone);
+}
+
+opnames()
+{
+	opname = array[] of {
+		nil, "{", "}", "(", ")", "[", "]", ";", ",", "~", ":", "@", ".", "...",
+		"<", ">", "<=", ">=", "==", "!=", "===", "!==", "+", "-", "*", "/", "%",
+		"**", "++", "--", "<<", ">>", ">>>", "&", "|", "^", "!", "&&", "||", "??",
+		"?", "?.", "=>", "=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=",
+		">>>=", "&=", "|=", "^=", "&&=", "||=", "??=", "await", "break", "case",
+		"catch", "class", "const", "continue", "debugger", "default", "delete",
+		"do", "else", "enum", "export", "extends", "false", "finally", "for",
+		"function", "if", "import", "in", "instanceof", "new", "null", "return",
+		"super", "switch", "this", "throw", "true", "try", "typeof", "var", "void",
+		"while", "with", "yield", "as", "async", "from", "get", "let", "meta",
+		"of", "set", "static", "target", "using", "implements", "interface", "package", "private", "protected", "public", "eval", "arguments",
+		nil
+	};
 }
 
 Lex.new(src: string, ismod: int): ref Lex
 {
+	if(opname == nil)
+		opnames();
 	if(sys == nil)
 		init();
 	l := ref Lex(src, 0, ismod, nil, 0);
@@ -39,7 +63,7 @@ error(l: ref Lex, at: int, msg: string): ref Tok
 		l.errpos = at;
 	}
 	l.pos = len l.src;
-	return ref Tok(Teof, at, at, nil, 0.0, nil, 0, 0, 0, 0, 0, nil);
+	return ref Tok(Teof, at, at, nil, 0.0, nil, 0, 0, 0, 0, 0, nil, Onone);
 }
 
 islt(c: int): int
@@ -130,6 +154,12 @@ skip(l: ref Lex): int
 	# it on its line: whether they did before entry is found when one is
 	# seen, not for every token
 	entry := l.pos;
+	if(entry < n) {
+		# the usual token of a minified source has nothing before it
+		c := s[entry];
+		if(c > ' ' && c < 16r80 && c != '/' && c != '<' && c != '-')
+			return 0;
+	}
 	while(l.pos < n) {
 		c := s[l.pos];
 		if(isws(c)) {
@@ -197,7 +227,18 @@ atlinestart(s: string, pos: int): int
 	}
 	return 1;
 }
+# the token the next name, punctuator or number is put in (Lex.nextin)
 
+# the token the next name or punctuator is put in (Lex.nextin)
+tokin: ref Tok;
+
+Lex.nextin(l: self ref Lex, regexok: int, t: ref Tok): ref Tok
+{
+	tokin = t;
+	r := l.next(regexok);
+	tokin = nil;
+	return r;
+}
 
 Lex.next(l: self ref Lex, regexok: int): ref Tok
 {
@@ -208,7 +249,7 @@ Lex.next(l: self ref Lex, regexok: int): ref Tok
 	n := len s;
 	st := l.pos;
 	if(st >= n) {
-		t := ref Tok(Teof, st, st, nil, 0.0, nil, nl, 0, 0, 0, 0, nil);
+		t := ref Tok(Teof, st, st, nil, 0.0, nil, nl, 0, 0, 0, 0, nil, Onone);
 		return t;
 	}
 	c := s[st];
@@ -238,6 +279,731 @@ Lex.template(l: self ref Lex, at: int): ref Tok
 	return templ(l, at);
 }
 
+# ---- passing over a function's body ----
+#
+# The parser lets go of the tree of a function nested in another in a
+# large source, and parses the body again when the function is first
+# called.  Lex.skim finds what the parser keeps of such a body (its
+# end, the names in it) from its characters, with no tokens and no
+# tree.  What it must get right is where each token ends, and so
+# whether a / divides or begins a regular expression and what a }
+# closes: it keeps the brackets open around its place, and for each
+# what kind it is.  Where it is not sure it gives up (nil), and the
+# body is parsed.  Its names and its this, arguments, super and
+# new.target may be more than the body's own (a property's key is
+# taken for a name), never fewer: the parser takes them to be what the
+# body captures.
+
+# kinds of open bracket
+Lblock, Lfn, Lobj, Lclass, Lparen, Lbrack, Ltempl: con iota;
+# an open bracket's flags
+Gctl:	con 1;		# ( after if, while, for, with, switch, catch: a statement follows its )
+Gfnp:	con 2;		# ( of a function's parameters: its body follows its )
+Gdecl:	con 4;		# a function's or class's { or ( : it is a declaration, and a statement follows its }
+Garrow:	con 8;		# { of an arrow function's body
+Gclass:	con 16;		# class seen here: the next { at this depth is its body
+Gcdecl:	con 32;		# that class is a declaration
+# the token before
+Pother, Pdot, Pfnp, Parrow, Pctl, Pfor, Pstatic, Pparen: con iota;
+
+skgen := 0;
+# the token a number passed over is put in
+sknum: ref Tok;
+# (the brackets open around the place: kept from one body to the next)
+skkind: array of int;
+skflag: array of int;
+sktern: array of int;
+
+Lex.skim(l: self ref Lex, pos: int): ref Skim
+{
+	saved := l.pos;
+	r := skim1(l, pos);
+	l.pos = saved;
+	l.err = nil;
+	return r;
+}
+
+# a string from its quote at l.pos: 0 if it does not end on its line
+skstr(l: ref Lex): int
+{
+	s := l.src;
+	n := len s;
+	q := s[l.pos];
+	i := l.pos + 1;
+	for(;;) {
+		if(i >= n)
+			return 0;
+		c := s[i];
+		if(c == q)
+			break;
+		if(c == '\\') {
+			if(i + 2 < n && s[i+1] == '\r' && s[i+2] == '\n')
+				i++;
+			i += 2;
+			continue;
+		}
+		if(c == '\n' || c == '\r')
+			return 0;
+		i++;
+	}
+	l.pos = i + 1;
+	return 1;
+}
+
+# a template's characters from l.pos: 1 at its closing `, 2 at a ${, 0 at the source's end
+sktempl(l: ref Lex): int
+{
+	s := l.src;
+	n := len s;
+	i := l.pos;
+	for(;;) {
+		if(i >= n)
+			return 0;
+		c := s[i];
+		if(c == '`') {
+			l.pos = i + 1;
+			return 1;
+		}
+		if(c == '\\') {
+			i += 2;
+			continue;
+		}
+		if(c == '$' && i + 1 < n && s[i+1] == '{') {
+			l.pos = i + 2;
+			return 2;
+		}
+		i++;
+	}
+}
+
+# a regular expression from its / at l.pos
+skregex(l: ref Lex): int
+{
+	s := l.src;
+	n := len s;
+	i := l.pos + 1;
+	inclass := 0;
+	for(;;) {
+		if(i >= n || islt(s[i]))
+			return 0;
+		c := s[i++];
+		if(c == '\\') {
+			if(i >= n || islt(s[i]))
+				return 0;
+			i++;
+			continue;
+		}
+		if(c == '[')
+			inclass = 1;
+		else if(c == ']')
+			inclass = 0;
+		else if(c == '/' && !inclass)
+			break;
+	}
+	while(i < n && isasciiidpart(s[i]))
+		i++;
+	if(i < n && (s[i] >= 16r80 || s[i] == '\\'))
+		return 0;
+	l.pos = i;
+	return 1;
+}
+
+# the next character that is not white space or a comment (0 at the end); the lexer's place is kept
+skpeek(l: ref Lex): int
+{
+	at := l.pos;
+	skip(l);
+	c := 0;
+	if(l.pos < len l.src)
+		c = l.src[l.pos];
+	l.pos = at;
+	return c;
+}
+
+skim1(l: ref Lex, pos: int): ref Skim
+{
+	s := l.src;
+	n := len s;
+	if(pos >= n || s[pos] != '{')
+		return nil;
+	# a name is noted once: its entry in the table of names says
+	# whether this pass has met it.  uniq: no name is in names twice
+	# (one with an escape, or beyond ASCII, or private, is not looked
+	# for; and the table may be emptied on the way)
+	gen := ++skgen;
+	tabgen := ntabgen;
+	uniq := 1;
+	if(skkind == nil) {
+		skkind = array[32] of int;
+		skflag = array[32] of int;
+		sktern = array[32] of int;
+	}
+	kind := skkind;
+	flag := skflag;
+	tern := sktern;
+	d := 0;
+	kind[0] = Lfn;
+	flag[0] = 0;
+	tern[0] = 0;
+	names: list of string;
+	specials := 0;
+	sawstrict := 0;
+	nonarrow := 0;	# functions with a this of their own around the place
+	opnd := 1;	# an operand is expected: a / begins a regular expression
+	stmt := 1;	# a statement may begin: a { is a block's
+	prev := Pother;
+	pendfn := 0;	# function seen: the next ( is its parameters'
+	fndecl := 0;
+	fnflag := 0;	# the flags of the ( the last ) closed
+	l.pos = pos + 1;
+
+	# the directive prologue
+	for(;;) {
+		skip(l);
+		if(l.err != nil || l.pos >= n)
+			return nil;
+		i := l.pos;
+		c := s[i];
+		if(c != '"' && c != '\'')
+			break;
+		if(!skstr(l))
+			return nil;
+		e := l.pos;
+		isuse := e - i == 12 && s[i+1] == 'u' && s[i+2] == 's' && s[i+3] == 'e' && s[i+4] == ' ' &&
+			s[i+5] == 's' && s[i+6] == 't' && s[i+7] == 'r' && s[i+8] == 'i' && s[i+9] == 'c' && s[i+10] == 't';
+		nl := skip(l);
+		if(l.err != nil || l.pos >= n)
+			return nil;
+		c = s[l.pos];
+		if(c == ';') {
+			l.pos++;
+			sawstrict |= isuse;
+			continue;
+		}
+		if(c == '}') {
+			sawstrict |= isuse;
+			break;
+		}
+		if(nl) {
+			# a directive unless the next line goes on with the expression
+			case c {
+			'.' or '(' or '[' or '*' or '/' or ',' or '?' or ':' or '=' or '<' or '>' or '&' or '|' or '^' or '%' or '`' =>
+				opnd = 0;
+				stmt = 0;
+			'+' or '-' =>
+				# (++x begins a statement; + x goes on)
+				if(l.pos + 1 < n && s[l.pos+1] == c) {
+					sawstrict |= isuse;
+					continue;
+				}
+				opnd = 0;
+				stmt = 0;
+			'!' =>
+				if(!(l.pos + 1 < n && s[l.pos+1] == '=')) {
+					sawstrict |= isuse;
+					continue;
+				}
+				opnd = 0;
+				stmt = 0;
+			'i' =>
+				# in and instanceof go on
+				e = l.pos + 1;
+				while(e < n && isasciiidpart(s[e]))
+					e++;
+				if(e < n && (s[e] >= 16r80 || s[e] == '\\'))
+					return nil;
+				w := s[l.pos:e];
+				if(w != "in" && w != "instanceof") {
+					sawstrict |= isuse;
+					continue;
+				}
+				opnd = 0;
+				stmt = 0;
+			* =>
+				sawstrict |= isuse;
+				continue;
+			}
+			break;
+		}
+		opnd = 0;
+		stmt = 0;
+		break;
+	}
+
+	for(;;) {
+		skip(l);
+		if(l.err != nil)
+			return nil;
+		i := l.pos;
+		if(i >= n)
+			return nil;
+		c := s[i];
+		pv := prev;
+		prev = Pother;
+
+		# a name or a word
+		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$' || c == '\\' || c >= 16r80) {
+			name: string;
+			esc := 0;
+			plain := 0;
+			j := i + 1;
+			h := c;
+			if(c < 16r80 && c != '\\') {
+				if(pv == Pdot)
+					while(j < n && isasciiidpart(s[j]))
+						j++;
+				else
+					for(; j < n; j++) {
+						cc := s[j];
+						if(!isasciiidpart(cc))
+							break;
+						h = h * 31 + cc;
+					}
+			}
+			if(c < 16r80 && c != '\\' && (j == n || s[j] < 16r80 && s[j] != '\\')) {
+				l.pos = j;
+				if(pv == Pdot) {
+					# a property's name: no word, and no name of the body's
+					opnd = 0;
+					stmt = 0;
+					continue;
+				}
+				name = nameh(s, i, j, h);
+				plain = 1;
+			} else {
+				if(c >= 16r80 && !isidstart(cpat(s, i).t0))
+					return nil;
+				ok: int;
+				(name, esc, ok) = identname(l);
+				if(!ok || name == nil)
+					return nil;
+			}
+			if(pv == Pdot) {
+				opnd = 0;
+				stmt = 0;
+				continue;
+			}
+			wasstmt := stmt;
+			stmt = 0;
+			# (namekw: nameh's, or none from identname's long way; every
+			# word below has a kwcode)
+			if(!esc && namekw != Onone) {
+				k := kind[d];
+				iskey := 0;
+				if((k == Lobj || k == Lclass) && name != "this" && name != "super") {
+					# a word may be a property's key: one is, before these
+					case skpeek(l) {
+					'(' or ':' or ',' or '}' or '=' or ';' =>
+						iskey = 1;
+					}
+				}
+				if(!iskey)
+				case name {
+				"function" =>
+					pendfn = 1;
+					fndecl = wasstmt;
+					opnd = 1;
+					continue;
+				"class" =>
+					flag[d] |= Gclass;
+					if(wasstmt)
+						flag[d] |= Gcdecl;
+					else
+						flag[d] &= ~Gcdecl;
+					opnd = 0;
+					continue;
+				"if" or "while" or "with" or "switch" =>
+					prev = Pctl;
+					opnd = 1;
+					continue;
+				"catch" =>
+					prev = Pctl;
+					opnd = 1;
+					stmt = 1;	# (catch { with no parameter)
+					continue;
+				"for" =>
+					prev = Pfor;
+					opnd = 1;
+					continue;
+				"await" =>
+					if(pv == Pfor)
+						prev = Pctl;
+					opnd = 1;
+					continue;
+				"else" or "do" or "try" or "finally" =>
+					opnd = 1;
+					stmt = 1;
+					continue;
+				"this" =>
+					if(nonarrow == 0)
+						specials |= SKthis;
+					opnd = 0;
+					continue;
+				"super" =>
+					if(nonarrow == 0)
+						specials |= SKsuper;
+					opnd = 0;
+					continue;
+				"null" or "true" or "false" =>
+					opnd = 0;
+					continue;
+				"new" =>
+					# new.target
+					at := l.pos;
+					skip(l);
+					if(l.pos < n && s[l.pos] == '.' && !(l.pos + 1 < n && s[l.pos+1] == '.')) {
+						l.pos++;
+						skip(l);
+						if(l.pos + 6 <= n && s[l.pos:l.pos+6] == "target" && (l.pos + 6 == n || !isidpart(s[l.pos+6]))) {
+							l.pos += 6;
+							if(nonarrow == 0)
+								specials |= SKnewtarget;
+							opnd = 0;
+							continue;
+						}
+					}
+					l.pos = at;
+					opnd = 1;
+					continue;
+				"break" or "case" or "const" or "continue" or
+				"debugger" or "default" or "delete" or "enum" or "export" or
+				"extends" or "import" or
+				"in" or "instanceof" or "return" or
+				"throw" or "typeof" or "var" or "void" or "yield" =>
+					opnd = 1;
+					continue;
+				}
+				case name {
+				"eval" =>
+					# a direct eval is eval(...), or (eval)(...);
+					# (0, eval)(...) and a.b = eval are not
+					case skpeek(l) {
+					'(' =>
+						return nil;
+					')' =>
+						if(pv == Pparen)
+							return nil;
+					}
+				"arguments" =>
+					if(nonarrow == 0)
+						specials |= SKarguments;
+				"static" =>
+					if(k == Lclass)
+						prev = Pstatic;
+				}
+			}
+			# for(x of /re/...): after an operand in a for's ( it is the
+			# word, and what follows an operand; let {a} = b: a pattern,
+			# as an object is
+			if(c == 'o' && name == "of" && !opnd && kind[d] == Lparen && flag[d] & Gctl ||
+			   c == 'l' && name == "let" && wasstmt && skpeek(l) == '{')
+				opnd = 1;
+			else
+				opnd = 0;
+			if(plain) {
+				ne := nameent;
+				if(ne.stamp != gen) {
+					ne.stamp = gen;
+					names = name :: names;
+				}
+			} else {
+				names = name :: names;
+				uniq = 0;
+			}
+			continue;
+		}
+
+		case c {
+		'{' =>
+			l.pos++;
+			k := Lblock;
+			g := 0;
+			if(pv == Pfnp) {
+				k = Lfn;
+				g = fnflag & Gdecl;
+				nonarrow++;
+			} else if(pv == Parrow)
+				g = Garrow;
+			else if(flag[d] & Gclass) {
+				k = Lclass;
+				if(flag[d] & Gcdecl)
+					g = Gdecl;
+				flag[d] &= ~(Gclass | Gcdecl);
+			} else if(kind[d] == Lclass && pv == Pstatic)
+				;
+			else if(opnd && !stmt)
+				k = Lobj;
+			if(++d == len kind) {
+				nk := array[2 * d] of int;
+				nk[0:] = kind;
+				kind = nk;
+				nf := array[2 * d] of int;
+				nf[0:] = flag;
+				flag = nf;
+				nt := array[2 * d] of int;
+				nt[0:] = tern;
+				tern = nt;
+				skkind = kind;
+				skflag = flag;
+				sktern = tern;
+			}
+			kind[d] = k;
+			flag[d] = g;
+			tern[d] = 0;
+			if(k == Lobj || k == Lclass) {
+				opnd = 0;
+				stmt = 0;
+			} else {
+				opnd = 1;
+				stmt = 1;
+			}
+		'}' =>
+			if(d == 0)
+				return ref Skim(i + 1, names, specials, sawstrict, uniq && tabgen == ntabgen);
+			k := kind[d];
+			g := flag[d];
+			d--;
+			l.pos++;
+			case k {
+			Lblock =>
+				# (after an arrow function's body too: a / there
+				# cannot divide, and a { is taken for a block, which
+				# takes no method's this for its own)
+				opnd = 1;
+				stmt = 1;
+			Lfn =>
+				nonarrow--;
+				opnd = stmt = (g & Gdecl) != 0;
+			Lclass =>
+				opnd = stmt = (g & Gdecl) != 0;
+			Lobj =>
+				opnd = 0;
+				stmt = 0;
+			Ltempl =>
+				case sktempl(l) {
+				0 =>
+					return nil;
+				1 =>
+					opnd = 0;
+					stmt = 0;
+				2 =>
+					d++;
+					tern[d] = 0;
+					opnd = 1;
+					stmt = 0;
+				}
+			* =>
+				return nil;
+			}
+		'(' or '[' =>
+			l.pos++;
+			g := 0;
+			if(c == '(') {
+				if(kind[d] == Lobj || kind[d] == Lclass)
+					g = Gfnp;
+				else if(pendfn) {
+					g = Gfnp;
+					if(fndecl)
+						g |= Gdecl;
+				} else if(pv == Pctl || pv == Pfor)
+					g = Gctl;
+				pendfn = 0;
+			}
+			if(++d == len kind) {
+				nk := array[2 * d] of int;
+				nk[0:] = kind;
+				kind = nk;
+				nf := array[2 * d] of int;
+				nf[0:] = flag;
+				flag = nf;
+				nt := array[2 * d] of int;
+				nt[0:] = tern;
+				tern = nt;
+				skkind = kind;
+				skflag = flag;
+				sktern = tern;
+			}
+			if(c == '(') {
+				kind[d] = Lparen;
+				prev = Pparen;
+			} else
+				kind[d] = Lbrack;
+			flag[d] = g;
+			tern[d] = 0;
+			opnd = 1;
+			stmt = 0;
+		')' =>
+			if(d == 0 || kind[d] != Lparen)
+				return nil;
+			g := flag[d];
+			d--;
+			l.pos++;
+			if(g & Gctl) {
+				opnd = 1;
+				stmt = 1;
+			} else {
+				opnd = 0;
+				stmt = 0;
+				if(g & Gfnp) {
+					prev = Pfnp;
+					fnflag = g;
+				}
+			}
+		']' =>
+			if(d == 0 || kind[d] != Lbrack)
+				return nil;
+			d--;
+			l.pos++;
+			opnd = 0;
+			stmt = 0;
+		';' =>
+			l.pos++;
+			opnd = 1;
+			stmt = kind[d] != Lparen;
+			tern[d] = 0;
+		',' =>
+			l.pos++;
+			opnd = 1;
+			stmt = 0;
+		'.' =>
+			if(i + 1 < n && s[i+1] >= '0' && s[i+1] <= '9') {
+				tokin = sknum;
+				number(l);
+				tokin = nil;
+				if(l.err != nil)
+					return nil;
+				opnd = 0;
+				stmt = 0;
+			} else if(i + 2 < n && s[i+1] == '.' && s[i+2] == '.') {
+				l.pos += 3;
+				opnd = 1;
+				stmt = 0;
+			} else {
+				l.pos++;
+				prev = Pdot;
+			}
+		'?' =>
+			stmt = 0;
+			if(i + 1 < n && s[i+1] == '.' && !(i + 2 < n && s[i+2] >= '0' && s[i+2] <= '9')) {
+				l.pos += 2;
+				prev = Pdot;
+				opnd = 1;	# (a?.[b], a?.(b))
+			} else if(i + 1 < n && s[i+1] == '?') {
+				l.pos += 2;
+				opnd = 1;
+			} else {
+				l.pos++;
+				tern[d]++;
+				opnd = 1;
+			}
+		':' =>
+			l.pos++;
+			opnd = 1;
+			if(tern[d] > 0) {
+				tern[d]--;
+				stmt = 0;
+			} else
+				stmt = kind[d] == Lblock || kind[d] == Lfn;
+		'=' =>
+			stmt = 0;
+			opnd = 1;
+			if(i + 1 < n && s[i+1] == '>') {
+				l.pos += 2;
+				prev = Parrow;
+			} else
+				l.pos++;
+		'+' or '-' =>
+			if(i + 1 < n && s[i+1] == c)
+				l.pos += 2;	# (before or after its operand: what is expected next is as it was)
+			else {
+				l.pos++;
+				opnd = 1;
+			}
+			stmt = 0;
+		'/' =>
+			if(opnd) {
+				if(!skregex(l))
+					return nil;
+				opnd = 0;
+			} else {
+				l.pos++;
+				opnd = 1;
+			}
+			stmt = 0;
+		'"' or '\'' =>
+			if(!skstr(l))
+				return nil;
+			opnd = 0;
+			stmt = 0;
+		'`' =>
+			l.pos++;
+			case sktempl(l) {
+			0 =>
+				return nil;
+			1 =>
+				opnd = 0;
+			2 =>
+				if(++d == len kind) {
+					nk := array[2 * d] of int;
+					nk[0:] = kind;
+					kind = nk;
+					nf := array[2 * d] of int;
+					nf[0:] = flag;
+					flag = nf;
+					nt := array[2 * d] of int;
+					nt[0:] = tern;
+					tern = nt;
+					skkind = kind;
+					skflag = flag;
+					sktern = tern;
+				}
+				kind[d] = Ltempl;
+				flag[d] = 0;
+				tern[d] = 0;
+				opnd = 1;
+			}
+			stmt = 0;
+		'0' to '9' =>
+			# digits and no more (not 017, 1.5, 1e3, 0x1f, 1n, 1_000,
+			# and no name hard against them) need no value found
+			j := i + 1;
+			while(j < n && s[j] >= '0' && s[j] <= '9')
+				j++;
+			e := 0;
+			if(j < n)
+				e = s[j];
+			if((c != '0' || j == i + 1) && e != '.' && e != '_' && e != '\\' && e < 16r80 && !isasciiidstart(e))
+				l.pos = j;
+			else {
+				tokin = sknum;
+				number(l);
+				tokin = nil;
+				if(l.err != nil)
+					return nil;
+			}
+			opnd = 0;
+			stmt = 0;
+		'#' =>
+			l.pos++;
+			if(l.pos >= n || !(isidstart(cpat(s, l.pos).t0) || s[l.pos] == '\\'))
+				return nil;
+			(name, nil, ok) := identname(l);
+			if(!ok || name == nil)
+				return nil;
+			names = ("#" + name) :: names;
+			uniq = 0;
+			opnd = 0;
+			stmt = 0;
+		'!' or '~' or '*' or '%' or '&' or '|' or '^' or '<' or '>' =>
+			l.pos++;
+			opnd = 1;
+			stmt = 0;
+		* =>
+			return nil;
+		}
+	}
+}
+
 punct(l: ref Lex): ref Tok
 {
 	s := l.src;
@@ -255,132 +1021,144 @@ punct(l: ref Lex): ref Tok
 		c3 = s[st+3];
 	# the longest punctuator that begins here, by its characters (the
 	# strings are constants: no slice of the source is made)
-	p: string;
+	o := Onone;
 	case c {
-	'{' => p = "{";
-	'}' => p = "}";
-	'(' => p = "(";
-	')' => p = ")";
-	'[' => p = "[";
-	']' => p = "]";
-	';' => p = ";";
-	',' => p = ",";
-	'~' => p = "~";
-	':' => p = ":";
-	'@' => p = "@";
+	'{' => o = Olbrace;
+	'}' => o = Orbrace;
+	'(' => o = Olparen;
+	')' => o = Orparen;
+	'[' => o = Olbrack;
+	']' => o = Orbrack;
+	';' => o = Osemi;
+	',' => o = Ocomma;
+	'~' => o = Otilde;
+	':' => o = Ocolon;
+	'@' => o = Oat;
 	'.' =>
 		if(c1 == '.' && c2 == '.')
-			p = "...";
+			o = Oellipsis;
 		else
-			p = ".";
+			o = Odot;
 	'<' =>
 		if(c1 == '<' && c2 == '=')
-			p = "<<=";
+			o = Oshleq;
 		else if(c1 == '<')
-			p = "<<";
+			o = Oshl;
 		else if(c1 == '=')
-			p = "<=";
+			o = Ole;
 		else
-			p = "<";
+			o = Olt;
 	'>' =>
 		if(c1 == '>' && c2 == '>' && c3 == '=')
-			p = ">>>=";
+			o = Oushreq;
 		else if(c1 == '>' && c2 == '>')
-			p = ">>>";
+			o = Oushr;
 		else if(c1 == '>' && c2 == '=')
-			p = ">>=";
+			o = Oshreq;
 		else if(c1 == '>')
-			p = ">>";
+			o = Oshr;
 		else if(c1 == '=')
-			p = ">=";
+			o = Oge;
 		else
-			p = ">";
+			o = Ogt;
 	'=' =>
 		if(c1 == '=' && c2 == '=')
-			p = "===";
+			o = Oseq;
 		else if(c1 == '=')
-			p = "==";
+			o = Oeq;
 		else if(c1 == '>')
-			p = "=>";
+			o = Oarrow;
 		else
-			p = "=";
+			o = Oassign;
 	'!' =>
 		if(c1 == '=' && c2 == '=')
-			p = "!==";
+			o = Osne;
 		else if(c1 == '=')
-			p = "!=";
+			o = One;
 		else
-			p = "!";
+			o = Onot;
 	'+' =>
 		if(c1 == '+')
-			p = "++";
+			o = Oinc;
 		else if(c1 == '=')
-			p = "+=";
+			o = Oaddeq;
 		else
-			p = "+";
+			o = Oadd;
 	'-' =>
 		if(c1 == '-')
-			p = "--";
+			o = Odec;
 		else if(c1 == '=')
-			p = "-=";
+			o = Osubeq;
 		else
-			p = "-";
+			o = Osub;
 	'*' =>
 		if(c1 == '*' && c2 == '=')
-			p = "**=";
+			o = Opoweq;
 		else if(c1 == '*')
-			p = "**";
+			o = Opow;
 		else if(c1 == '=')
-			p = "*=";
+			o = Omuleq;
 		else
-			p = "*";
+			o = Omul;
 	'/' =>
 		if(c1 == '=')
-			p = "/=";
+			o = Odiveq;
 		else
-			p = "/";
+			o = Odiv;
 	'%' =>
 		if(c1 == '=')
-			p = "%=";
+			o = Omodeq;
 		else
-			p = "%";
+			o = Omod;
 	'&' =>
 		if(c1 == '&' && c2 == '=')
-			p = "&&=";
+			o = Oandandeq;
 		else if(c1 == '&')
-			p = "&&";
+			o = Oandand;
 		else if(c1 == '=')
-			p = "&=";
+			o = Oandeq;
 		else
-			p = "&";
+			o = Oand;
 	'|' =>
 		if(c1 == '|' && c2 == '=')
-			p = "||=";
+			o = Oororeq;
 		else if(c1 == '|')
-			p = "||";
+			o = Ooror;
 		else if(c1 == '=')
-			p = "|=";
+			o = Ooreq;
 		else
-			p = "|";
+			o = Oor;
 	'^' =>
 		if(c1 == '=')
-			p = "^=";
+			o = Oxoreq;
 		else
-			p = "^";
+			o = Oxor;
 	'?' =>
 		if(c1 == '?' && c2 == '=')
-			p = "??=";
+			o = Onullisheq;
 		else if(c1 == '?')
-			p = "??";
+			o = Onullish;
 		else if(c1 == '.' && !isdigit(c2))
-			p = "?.";	# (a ? then a number is c?.5:d)
+			o = Ooptchain;	# (a ? then a number is c?.5:d)
 		else
-			p = "?";
+			o = Oquest;
 	* =>
 		return error(l, st, sys->sprint("unexpected character U+%04X", c));
 	}
+	p := opname[o];
 	l.pos += len p;
-	return ptok(st, l.pos, p);
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = Tpunct;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = p;
+		t.esc = 0;
+		t.op = o;
+		return t;
+	}
+	return ref Tok(Tpunct, st, l.pos, p, 0.0, nil, 0, 0, 0, 0, 0, nil, o);
 }
 
 isasciiidstart(c: int): int
@@ -393,43 +1171,124 @@ isasciiidpart(c: int): int
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$';
 }
 
-ptok(st, end: int, p: string): ref Tok
-{
-	return ref Tok(Tpunct, st, end, p, 0.0, nil, 0, 0, 0, 0, 0, nil);
-}
-
 # an identifier name from l.pos; \u escapes decoded (and noted)
 # Names met, by hash of their characters: a source's names are few and
 # met again and again, and each slice of the source would be a string of
 # its own (an allocation for every name: 9% of a bundle parse's
 # allocations).  The table is the module's; a name is never changed.
-Ntab: con 8192;
-ntab: array of list of string;
-nntab := 0;
-
-name1(s: string, st, e: int): string
+# the code of a word that is one of Wawait...
+kwcode(s: string): int
 {
-	h := 0;
-	for(i := st; i < e; i++)
-		h = h * 31 + s[i];
-	h = (h & 16r7FFFFFFF) % Ntab;
+	case s {
+	"await" => return Wawait;
+	"break" => return Wbreak;
+	"case" => return Wcase;
+	"catch" => return Wcatch;
+	"class" => return Wclass;
+	"const" => return Wconst;
+	"continue" => return Wcontinue;
+	"debugger" => return Wdebugger;
+	"default" => return Wdefault;
+	"delete" => return Wdelete;
+	"do" => return Wdo;
+	"else" => return Welse;
+	"enum" => return Wenum;
+	"export" => return Wexport;
+	"extends" => return Wextends;
+	"false" => return Wfalse;
+	"finally" => return Wfinally;
+	"for" => return Wfor;
+	"function" => return Wfunction;
+	"if" => return Wif;
+	"import" => return Wimport;
+	"in" => return Win;
+	"instanceof" => return Winstanceof;
+	"new" => return Wnew;
+	"null" => return Wnull;
+	"return" => return Wreturn;
+	"super" => return Wsuper;
+	"switch" => return Wswitch;
+	"this" => return Wthis;
+	"throw" => return Wthrow;
+	"true" => return Wtrue;
+	"try" => return Wtry;
+	"typeof" => return Wtypeof;
+	"var" => return Wvar;
+	"void" => return Wvoid;
+	"while" => return Wwhile;
+	"with" => return Wwith;
+	"yield" => return Wyield;
+	"as" => return Was;
+	"async" => return Wasync;
+	"from" => return Wfrom;
+	"get" => return Wget;
+	"let" => return Wlet;
+	"meta" => return Wmeta;
+	"of" => return Wof;
+	"set" => return Wset;
+	"static" => return Wstatic;
+	"target" => return Wtarget;
+	"using" => return Wusing;
+	"implements" => return Wimplements;
+	"interface" => return Winterface;
+	"package" => return Wpackage;
+	"private" => return Wprivate;
+	"protected" => return Wprotected;
+	"public" => return Wpublic;
+	"eval" => return Weval;
+	"arguments" => return Warguments;
+	}
+	return Onone;
+}
+
+Ntab: con 8192;
+# a name of the table: its kwcode, and the last pass over a body
+# (skim1) that met it
+Nm: adt {
+	s:	string;
+	kw:	int;
+	stamp:	int;
+	h:	int;	# the sum of its characters it is found by
+	next:	cyclic ref Nm;
+};
+ntab: array of ref Nm;
+nntab := 0;
+ntabgen := 0;	# times the table has been emptied
+nameent: ref Nm;	# the entry of the name nameh last gave
+namekw := Onone;	# the kwcode of the name nameh last gave
+
+# the name s[st:e], whose characters the caller summed (h*31 + c from 0)
+# as it found the name's end
+nameh(s: string, st, e, hash: int): string
+{
+	h := hash & (Ntab - 1);
 	if(ntab == nil || nntab > 4 * Ntab) {
-		ntab = array[Ntab] of list of string;
+		ntab = array[Ntab] of ref Nm;
 		nntab = 0;
+		ntabgen++;
 	}
 	n := e - st;
 Next:
-	for(l := ntab[h]; l != nil; l = tl l) {
-		c := hd l;
+	for(l := ntab[h]; l != nil; l = l.next) {
+		if(l.h != hash)
+			continue;
+		c := l.s;
 		if(len c != n)
 			continue;
 		for(k := 0; k < n; k++)
 			if(c[k] != s[st+k])
 				continue Next;
+		namekw = l.kw;
+		nameent = l;
 		return c;
 	}
 	c := s[st:e];
-	ntab[h] = c :: ntab[h];
+	namekw = Onone;
+	if(n >= 2 && n <= 10 && c[0] >= 'a' && c[0] <= 'z')
+		namekw = kwcode(c);
+	ne := ref Nm(c, namekw, 0, hash, ntab[h]);
+	ntab[h] = ne;
+	nameent = ne;
 	nntab++;
 	return c;
 }
@@ -442,17 +1301,22 @@ identname(l: ref Lex): (string, int, int)
 	st := l.pos;
 	i := st;
 	if(i < n && isasciiidstart(s[i])) {
-		i++;
-		while(i < n && isasciiidpart(s[i]))
-			i++;
+		h := s[i];
+		for(i++; i < n; i++) {
+			c := s[i];
+			if(!isasciiidpart(c))
+				break;
+			h = h * 31 + c;
+		}
 		if(i == n || s[i] < 16r80 && s[i] != '\\') {
 			l.pos = i;
-			return (name1(s, st, i), 0, 1);
+			return (nameh(s, st, i, h), 0, 1);
 		}
 	}
 	name := "";
 	esc := 0;
 	first := 1;
+	namekw = Onone;	# (a name with an escape or beyond ASCII is no word)
 	while(l.pos < n) {
 		c := s[l.pos];
 		if(c == '\\') {
@@ -478,7 +1342,15 @@ identname(l: ref Lex): (string, int, int)
 			else
 				break;
 		}
-		name = putcp(name, c);
+		{
+			pc := c;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				name[len name] = 16rD800 + (pc >> 10);
+				name[len name] = 16rDC00 + (pc & 16r3FF);
+			} else
+				name[len name] = pc;
+		}
 		first = 0;
 	}
 	return (name, esc, 1);
@@ -490,7 +1362,21 @@ ident(l: ref Lex, kind: int): ref Tok
 	(name, esc, ok) := identname(l);
 	if(!ok)
 		return error(l, l.errpos, l.err);
-	return ref Tok(kind, st, l.pos, name, 0.0, nil, 0, esc, 0, 0, 0, nil);
+	op := namekw;
+	if(esc || kind != Tident)
+		op = Onone;
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = kind;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = name;
+		t.esc = esc;
+		t.op = op;
+		return t;
+	}
+	return ref Tok(kind, st, l.pos, name, 0.0, nil, 0, esc, 0, 0, 0, nil, op);
 }
 
 private(l: ref Lex): ref Tok
@@ -514,17 +1400,10 @@ cpat(s: string, i: int): (int, int)
 	return (c, 1);
 }
 
-# s with code point c appended, as UTF-16
-putcp(s: string, c: int): string
-{
-	if(c > 16rFFFF) {
-		c -= 16r10000;
-		s[len s] = 16rD800 + (c >> 10);
-		s[len s] = 16rDC00 + (c & 16r3FF);
-	} else
-		s[len s] = c;
-	return s;
-}
+# A code point is appended to a string, as UTF-16, where it is done and
+# not in a function: there the caller's string and the function's are
+# two references, so the append copies the string (a string literal of
+# 600,000 characters with an escape every few took a second to read).
 
 # UTF-8 to UTF-16; what is not well-formed becomes U+FFFD
 utf16(b: array of byte): string
@@ -584,7 +1463,15 @@ utf16(b: array of byte): string
 			i = j;
 			continue;
 		}
-		s = putcp(s, c);
+		{
+			pc := c;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				s[len s] = 16rD800 + (pc >> 10);
+				s[len s] = 16rDC00 + (pc & 16r3FF);
+			} else
+				s[len s] = pc;
+		}
 		i = j;
 	}
 	return s;
@@ -682,9 +1569,9 @@ number(l: ref Lex): ref Tok
 		v = x;
 		if(l.pos < n && s[l.pos] == 'n') {
 			l.pos++;
-			return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil));
+			return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil, Onone));
 		}
-		return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 0, 0, 0, nil));
+		return endnum(l, numtok(l, st, v, 0));
 	}
 	if(s[st] == '0' && st + 1 < n && isdigit(s[st+1])) {
 		# legacy: 017 is octal, 08 and 019 decimal; neither in strict code
@@ -704,7 +1591,7 @@ number(l: ref Lex): ref Tok
 			l.pos = e;
 			if(l.pos < n && s[l.pos] == 'n')
 				return error(l, st, "BigInt literal with a leading zero");
-			return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, 1, 0, 0, nil));
+			return endnum(l, numtok(l, st, v, 1));
 		}
 		# a leading-zero decimal: may have a fraction and exponent
 	}
@@ -720,7 +1607,7 @@ number(l: ref Lex): ref Tok
 		if(octal)
 			return error(l, st, "BigInt literal with a leading zero");
 		l.pos++;
-		return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil));
+		return endnum(l, ref Tok(Tbigint, st, l.pos, bigdigits(s[st:l.pos-1]), 0.0, nil, 0, 0, 0, 0, 0, nil, Onone));
 	}
 	if(l.pos < n && s[l.pos] == '.') {
 		isint = 0;
@@ -746,13 +1633,38 @@ number(l: ref Lex): ref Tok
 	}
 	if(l.pos < n && s[l.pos] == 'n')
 		return error(l, st, "BigInt literal must be an integer");
-	text := "";
-	for(i := st; i < l.pos; i++)
-		if(s[i] != '_')
-			text[len text] = s[i];
-	v = decimal(text);
-	isint = 0;
-	return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, octal, 0, 0, nil));
+	if(isint && l.pos - st <= 15) {
+		# an integer below 2^53 is itself: no text, no strtod
+		for(i := st; i < l.pos; i++)
+			if(s[i] != '_')
+				v = v * 10.0 + real (s[i] - '0');
+	} else {
+		text := "";
+		for(i := st; i < l.pos; i++)
+			if(s[i] != '_')
+				text[len text] = s[i];
+		v = decimal(text);
+	}
+	return endnum(l, numtok(l, st, v, octal));
+}
+
+# a number's token: the caller's (nextin) if there is one
+numtok(l: ref Lex, st: int, v: real, octal: int): ref Tok
+{
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = Tnum;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = nil;
+		t.n = v;
+		t.esc = 0;
+		t.octal = octal;
+		t.op = Onone;
+		return t;
+	}
+	return ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, octal, 0, 0, nil, Onone);
 }
 
 # a decimal literal's value: strtod's (libmath/dtoa.c), which is the
@@ -919,12 +1831,31 @@ str(l: ref Lex, q: int): ref Tok
 			if(leg)
 				legacy = 1;
 			if(e >= 0)
-				v = putcp(v, e);
+				{
+					pc := e;
+					if(pc > 16rFFFF) {
+						pc -= 16r10000;
+						v[len v] = 16rD800 + (pc >> 10);
+						v[len v] = 16rDC00 + (pc & 16r3FF);
+					} else
+						v[len v] = pc;
+				}
 			continue;
 		}
 		v[len v] = c;
 	}
-	return ref Tok(Tstr, st, l.pos, v, 0.0, nil, 0, legacy, 0, 0, 0, nil);
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = Tstr;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = v;
+		t.esc = legacy;
+		t.op = Onone;
+		return t;
+	}
+	return ref Tok(Tstr, st, l.pos, v, 0.0, nil, 0, legacy, 0, 0, 0, nil, Onone);
 }
 
 # a template part from l.pos (after ` or }), to ${ or `
@@ -941,11 +1872,11 @@ templ(l: ref Lex, st: int): ref Tok
 		c := s[l.pos];
 		if(c == '`') {
 			l.pos++;
-			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 1, bad, raw);
+			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 1, bad, raw, Onone);
 		}
 		if(c == '$' && l.pos + 1 < n && s[l.pos+1] == '{') {
 			l.pos += 2;
-			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 0, bad, raw);
+			return ref Tok(Ttemplate, st, l.pos, v, 0.0, nil, 0, 0, 0, 0, bad, raw, Onone);
 		}
 		l.pos++;
 		if(c == '\\') {
@@ -956,7 +1887,15 @@ templ(l: ref Lex, st: int): ref Tok
 				# what follows \ and its letter is read again as template text
 				l.pos = rs + 2;
 			} else if(e >= 0)
-				v = putcp(v, e);
+				{
+					pc := e;
+					if(pc > 16rFFFF) {
+						pc -= 16r10000;
+						v[len v] = 16rD800 + (pc >> 10);
+						v[len v] = 16rDC00 + (pc & 16r3FF);
+					} else
+						v[len v] = pc;
+				}
 			for(i := rs; i < l.pos && i < n; i++)
 				raw[len raw] = s[i];
 			continue;
@@ -1025,7 +1964,7 @@ regex(l: ref Lex): ref Tok
 			for(j := 0; j < len seen; j++)
 				if(seen[j] == 'v')
 					return error(l, fst, "regular expression flags u and v together");
-	return ref Tok(Tregex, st, l.pos, body, 0.0, flags, 0, 0, 0, 0, 0, nil);
+	return ref Tok(Tregex, st, l.pos, body, 0.0, flags, 0, 0, 0, 0, 0, nil, Onone);
 }
 
 # ID_Start beyond ASCII, as first, last pairs (Unicode 17.0, DerivedCoreProperties.txt)

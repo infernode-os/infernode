@@ -1120,7 +1120,15 @@ uniline(ln: string)
 			(nil, cps) := sys->tokenize(hd f, ".");
 			t := "";
 			for(; cps != nil; cps = tl cps)
-				t = putcp(t, hexval1(hd cps));
+				{
+					pc := hexval1(hd cps);
+					if(pc > 16rFFFF) {
+						pc -= 16r10000;
+						t[len t] = 16rD800 + (pc >> 10);
+						t[len t] = 16rDC00 + (pc & 16r3FF);
+					} else
+						t[len t] = pc;
+				}
 			a[k++] = t;
 		}
 		strprops = (name, a) :: strprops;
@@ -1254,6 +1262,30 @@ propmatch(name, value: string, c: int): int
 # full case mapping of s (§22.1.3.28-29), with the final sigma rule
 casemap(s: string, up: int): string
 {
+	# ASCII needs no tables: reading them is 20 ms, which every page's
+	# realm spent at its start for the names the DOM's script lowers
+	for(a := 0; a < len s; a++)
+		if(s[a] >= 16r80)
+			break;
+	if(a == len s) {
+		for(a = 0; a < len s; a++) {
+			c := s[a];
+			if(up && c >= 'a' && c <= 'z' || !up && c >= 'A' && c <= 'Z')
+				break;
+		}
+		if(a == len s)
+			return s;
+		r := s[0:a];
+		for(; a < len s; a++) {
+			c := s[a];
+			if(up && c >= 'a' && c <= 'z')
+				c -= 'a' - 'A';
+			else if(!up && c >= 'A' && c <= 'Z')
+				c += 'a' - 'A';
+			r[len r] = c;
+		}
+		return r;
+	}
 	loaduni();
 	m := lowermap;
 	if(up)
@@ -1271,12 +1303,28 @@ casemap(s: string, up: int): string
 				if((hd l).t0 == c) {
 					t := (hd l).t1;
 					for(k := 0; k < len t; k++)
-						r = putcp(r, t[k]);
+						{
+							pc := t[k];
+							if(pc > 16rFFFF) {
+								pc -= 16r10000;
+								r[len r] = 16rD800 + (pc >> 10);
+								r[len r] = 16rDC00 + (pc & 16r3FF);
+							} else
+								r[len r] = pc;
+						}
 					mapped = 1;
 					break;
 				}
 		if(!mapped)
-			r = putcp(r, c);
+			{
+				pc := c;
+				if(pc > 16rFFFF) {
+					pc -= 16r10000;
+					r[len r] = 16rD800 + (pc >> 10);
+					r[len r] = 16rDC00 + (pc & 16r3FF);
+				} else
+					r[len r] = pc;
+			}
 		i += w;
 	}
 	return r;

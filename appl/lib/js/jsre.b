@@ -532,23 +532,20 @@ groupname(r: ref R): string
 		}
 		if(first && !jslex->isidstart(c) || !first && !jslex->isidpart(c))
 			fail(r, "invalid group name");
-		name = putcp(name, c);
+		{
+			pc := c;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				name[len name] = 16rD800 + (pc >> 10);
+				name[len name] = 16rDC00 + (pc & 16r3FF);
+			} else
+				name[len name] = pc;
+		}
 		first = 0;
 	}
 	if(name == nil)
 		fail(r, "empty group name");
 	return name;
-}
-
-putcp(s: string, c: int): string
-{
-	if(c > 16rFFFF) {
-		c -= 16r10000;
-		s[len s] = 16rD800 + (c >> 10);
-		s[len s] = 16rDC00 + (c & 16r3FF);
-	} else
-		s[len s] = c;
-	return s;
 }
 
 # after \u: XXXX, a pair of \uXXXX surrogates, or (in u mode) {X...};
@@ -1019,7 +1016,15 @@ qstrings(r: ref R): (ref Item, int, int)
 			r.pos++;
 			continue;
 		}
-		s = putcp(s, setchar(r));
+		{
+			pc := setchar(r);
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				s[len s] = 16rD800 + (pc >> 10);
+				s[len s] = 16rDC00 + (pc & 16r3FF);
+			} else
+				s[len s] = pc;
+		}
 		n++;
 	}
 	a := array[len l] of string;

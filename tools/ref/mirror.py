@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mirror.py - a caching mirror of live sites, for reference comparisons.
 
-    tools/ref/mirror.py [-p port] [-d cachedir] [--offline]
+    tools/ref/mirror.py [-p port] [-d cachedir] [--offline] [--scripts]
 
 http://127.0.0.1:PORT/<host>/<path> is https://<host>/<path>, fetched on
 the host (through whatever proxy the host uses) the first time and from
@@ -12,6 +12,13 @@ browser reaches the network itself: Charon fetches from here through
 webfs like from any http server.
 
 --offline serves only what is cached.
+
+--scripts also rewrites the absolute URLs inside JavaScript and JSON (a
+bundle's own name for its CDN, with the slashes plain or escaped), so
+that the chunks a site's scripts load come from here too, and answers
+any POST with 204.  It is for measuring script-heavy sites with no
+network (docs/JS-ENGINE.md): the page is then not byte for byte the
+site's, so reference comparisons run without it.
 """
 import argparse, gzip, hashlib, http.server, os, re, socketserver, sys, urllib.request, zlib
 
@@ -28,6 +35,7 @@ class Mirror(http.server.BaseHTTPRequestHandler):
     cache = None
     offline = False
     port = 0
+    scripts = False
 
     def log_message(self, fmt, *a):
         sys.stderr.write('mirror: ' + (fmt % a) + '\n')
@@ -44,8 +52,11 @@ class Mirror(http.server.BaseHTTPRequestHandler):
             path += '/'
         url = 'https://' + path
         status, ctype, body = self.fetch(url)
-        if ctype.split(';')[0].strip() in TEXTY:
+        ct = ctype.split(';')[0].strip()
+        if ct in TEXTY:
             body = self.rewrite(body, path.split('/')[0])
+        elif self.scripts and ('javascript' in ct or ct == 'application/json'):
+            body = self.rewritejs(body)
         self.send_response(status)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -93,15 +104,34 @@ class Mirror(http.server.BaseHTTPRequestHandler):
         s = re.sub(r'(["\'(=\s])//([A-Za-z0-9.-]+\.[A-Za-z]{2,})/', lambda m: m.group(1) + here + m.group(2) + '/', s)
         return s.encode('utf-8', errors='surrogateescape')
 
+    def rewritejs(self, body):
+        here = 'http://127.0.0.1:%d/' % self.port
+        s = body.decode('utf-8', errors='surrogateescape')
+        s = re.sub(r'https?://(?!www\.w3\.org)([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=[/"\'`\s)?#\\]|$)', lambda m: here + m.group(1), s)
+        s = re.sub(r'https?:\\/\\/(?!www\.w3\.org)([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=\\/|")', lambda m: here.replace('/', '\\/') + m.group(1), s)
+        return s.encode('utf-8', errors='surrogateescape')
+
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length', '0') or 0)
+        self.rfile.read(n)
+        if not self.scripts:
+            self.send_error(501)
+            return
+        self.send_response(204)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-p', type=int, default=8780)
     ap.add_argument('-d', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tmp', 'mirror'))
     ap.add_argument('--offline', action='store_true')
+    ap.add_argument('--scripts', action='store_true')
     a = ap.parse_args()
     Mirror.cache = os.path.abspath(a.d)
     Mirror.offline = a.offline
+    Mirror.scripts = a.scripts
     Mirror.port = a.p
     os.makedirs(Mirror.cache, exist_ok=True)
     socketserver.ThreadingTCPServer.allow_reuse_address = True

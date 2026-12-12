@@ -208,13 +208,25 @@ Jsparse: module
 		names:	list of string;
 		specials:	int;	# Sthis... it takes from around it
 		strict, sawstrict, expr:	int;
+		skimmed:	int;	# passed over by the lexer, not parsed
 	};
 	Lazytab: adt {
 		src:	string;	# the source it is of
 		t:	array of list of ref Lazyfn;
 	};
 	Sthis, Sarguments, Ssuper, Snewtarget: con 1 << iota;
+	# Whether a lazy function's body is passed over unparsed (by the
+	# lexer's Lex.skim) when its function is met: 0 no, 1 yes (the
+	# default), 2 no, but what passing over it would have found is
+	# compared with its parse, and each difference printed.  skimstats:
+	# bodies passed over, bodies the lexer would not, differences, and
+	# the characters of the bodies passed over.
+	setskim:	fn(mode: int);
+	skimstats:	fn(): (int, int, int, int);
 	lazytab:	fn(): ref Lazytab;	# the last parse's (nil if it let none go)
+	# the next parse, if it is of tab's source, starts with tab (what
+	# an earlier parse of that source passed over) and not with none
+	usetab:	fn(tab: ref Lazytab);
 	# a lazy function's body (Func.bodypos in src; flags, its Func.flags),
 	# with the source's table (nil, none)
 	parsebody:	fn(src: string, pos, flags, ismod: int, tab: ref Lazytab): (array of ref Node, string);

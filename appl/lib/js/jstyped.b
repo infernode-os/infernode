@@ -839,7 +839,7 @@ typedarray_from(this: V, a, n: int, nil: V, nil: int): V
 	for(i := 0; i < len vals; i++) {
 		v := vals[i];
 		if(mapping)
-			v = call(mapfn, t, array[] of {v, num(real i)});
+			v = call2(mapfn, t, v, num(real i));
 		setv(r, idxkey(i), v, 1);
 	}
 	sp = sp0;
@@ -980,7 +980,7 @@ taiterate(this: V, a, n: int, kind: int, name: string): V
 	Afind or Afindindex =>
 		for(k := 0; k < l; k++) {
 			v := typedget(this.x, idxkey(k));
-			if(truthy(call(f, t, array[] of {v, num(real k), this}))) {
+			if(truthy(call3(f, t, v, num(real k), this))) {
 				if(kind == Afind)
 					return v;
 				return num(real k);
@@ -992,7 +992,7 @@ taiterate(this: V, a, n: int, kind: int, name: string): V
 	Afindlast or Afindlastindex =>
 		for(k := l - 1; k >= 0; k--) {
 			v := typedget(this.x, idxkey(k));
-			if(truthy(call(f, t, array[] of {v, num(real k), this}))) {
+			if(truthy(call3(f, t, v, num(real k), this))) {
 				if(kind == Afindlast)
 					return v;
 				return num(real k);
@@ -1004,7 +1004,7 @@ taiterate(this: V, a, n: int, kind: int, name: string): V
 	}
 	for(k := 0; k < l; k++) {
 		v := typedget(this.x, idxkey(k));
-		r := truthy(call(f, t, array[] of {v, num(real k), this}));
+		r := truthy(call3(f, t, v, num(real k), this));
 		case kind {
 		Aevery =>
 			if(!r)
@@ -1057,7 +1057,7 @@ taproto_filter(this: V, a, n: int, nil: V, nil: int): V
 	sp0 := sp;
 	for(k := 0; k < l; k++) {
 		v := typedget(this.x, idxkey(k));
-		if(truthy(call(f, th, array[] of {v, num(real k), this}))) {
+		if(truthy(call3(f, th, v, num(real k), this))) {
 			push(v);
 			kept = v :: kept;
 			cnt++;
@@ -1163,7 +1163,7 @@ taproto_map(this: V, a, n: int, nil: V, nil: int): V
 	sp0 := sp;
 	push(r);
 	for(k := 0; k < l; k++) {
-		v := call(f, th, array[] of {typedget(this.x, idxkey(k)), num(real k), this});
+		v := call3(f, th, typedget(this.x, idxkey(k)), num(real k), this);
 		setv(r, idxkey(k), v, 1);
 	}
 	sp = sp0;
@@ -1191,7 +1191,7 @@ tareduce(this: V, a, n: int, right: int): V
 		k += step;
 	}
 	for(; k >= 0 && k < l; k += step)
-		acc = call(f, undef, array[] of {acc, typedget(this.x, idxkey(k)), num(real k), this});
+		acc = call4(f, undef, acc, typedget(this.x, idxkey(k)), num(real k), this);
 	return acc;
 }
 
@@ -1323,7 +1323,7 @@ tasortvals(vals: array of V, f: V)
 tacompare(x, y: V, f: V): int
 {
 	if(f.t != Tundef) {
-		v := tonumber(call(f, undef, array[] of {x, y}));
+		v := tonumber(call2(f, undef, x, y));
 		if(isnan(v))
 			return 0;
 		if(v < 0.0)

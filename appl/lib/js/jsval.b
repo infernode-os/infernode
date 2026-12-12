@@ -12,7 +12,7 @@
 # held where the collector looks (the value stack, or an object).
 #
 
-Tundef, Tnull, Tbool, Tnum, Tstr, Tsym, Tobj, Tbig, Tempty, Tacc, Timport: con iota;
+# (the tags, Tundef..., are in jsjit.m with V)
 
 # V, a value, is in jsjit.m, shared with compiled code
 
@@ -43,10 +43,13 @@ isobj(v: V): int
 
 # (not x != x: the Limbo compiler folds that to 0, and turns ordered
 # comparisons into their inverse for branches, which is wrong for a NaN;
-# so a NaN is tested for before any ordered comparison that may meet one)
+# so a NaN is tested for before any ordered comparison that may meet one.
+# A copy compared with its original is not folded, and is one instruction
+# where math->isnan is a call out of the module: 1 ns against 12)
 isnan(x: real): int
 {
-	return math->isnan(x);
+	y := x;
+	return x != y;
 }
 
 valinit()
@@ -377,9 +380,7 @@ keyindex(k: int): real
 # ---- objects ----
 
 # kinds
-Kord, Karray, Kfunc, Knative, Kbound, Kerror, Kprim, Kdate, Kregexp,
-Kmap, Kset, Kweakmap, Kweakset, Kpromise, Kproxy, Kargs, Kenv, Kgen,
-Kiter, Kforin, Kabuf, Ktyped, Kdview, Kweakref, Kfinreg, Kmodns: con iota;
+# (Kord..., in jsjit.m: compiled code tests an object's kind)
 Kfree: con -1;
 
 # object flags
@@ -401,6 +402,15 @@ Adefault: con Awrite | Aenum | Aconf;
 okind: array of int;
 oflags: array of int;
 oshape: array of ref Shape;
+ostamp: array of int;	# oshape[h].id: what an inline cache compares, with no reference taken
+nshid := 0;
+
+newshid(): int
+{
+	if(nshid == 16r7fffffff)
+		return 0;	# out of numbers: such shapes are found the long way
+	return ++nshid;
+}
 oproto: array of int;		# a handle, or -1 for null
 oslots: array of array of V;
 oelems: array of array of V;	# indexed properties with the default attributes; Tempty: a hole
@@ -430,6 +440,7 @@ objinit()
 	okind = array[n] of int;
 	oflags = array[n] of int;
 	oshape = array[n] of ref Shape;
+	ostamp = array[n] of int;
 	oproto = array[n] of int;
 	oslots = array[n] of array of V;
 	oelems = array[n] of array of V;
@@ -451,6 +462,7 @@ objgrow()
 	a := array[n] of int; a[0:] = okind; okind = a;
 	a = array[n] of int; a[0:] = oflags; oflags = a;
 	s := array[n] of ref Shape; s[0:] = oshape; oshape = s;
+	st := array[n] of int; st[0:] = ostamp; ostamp = st;
 	a = array[n] of int; a[0:] = oproto; oproto = a;
 	v := array[n] of array of V; v[0:] = oslots; oslots = v;
 	v = array[n] of array of V; v[0:] = oelems; oelems = v;
@@ -474,6 +486,7 @@ newobj(kind, proto: int): int
 	okind[h] = kind;
 	oflags[h] = Oext;
 	oshape[h] = rootshape;
+	ostamp[h] = rootshape.id;
 	oproto[h] = proto;
 	oslots[h] = nil;
 	oelems[h] = nil;
@@ -585,7 +598,7 @@ Nokey: con 16r7FFFFFFF;	# a slot in a shape's arrays no shape has taken
 
 shapeinit()
 {
-	rootshape = ref Shape(array[0] of int, array[0] of int, 0, nil, nil, 0, 0, 0, nil);
+	rootshape = ref Shape(array[0] of int, array[0] of int, 0, nil, nil, 0, 0, 0, nil, newshid());
 }
 
 keyhash(k: int, n: int): int
@@ -663,7 +676,7 @@ addkey(sh: ref Shape, k, attrs: int): ref Shape
 		# a chain of n keys costs n words, not n*n/2 and an index each
 		sh.keys[sh.n] = k;
 		sh.attrs[sh.n] = attrs;
-		ns := ref Shape(sh.keys, sh.attrs, n, sh.index, nil, 0, 0, 0, nil);
+		ns := ref Shape(sh.keys, sh.attrs, n, sh.index, nil, 0, 0, 0, nil, newshid());
 		if(ns.index != nil && n <= len ns.index) {
 			b := keyhash(k, len ns.index);
 			ns.index[b] = (k, sh.n) :: ns.index[b];
@@ -685,7 +698,9 @@ addkey(sh: ref Shape, k, attrs: int): ref Shape
 	na := array[m] of int;
 	na[0:] = sh.attrs[0:sh.n];
 	na[sh.n] = attrs;
-	ns := ref Shape(nk, na, n, nil, nil, n >= Dictmin, 0, 0, nil);
+	ns := ref Shape(nk, na, n, nil, nil, n >= Dictmin, 0, 0, nil, 0);
+	if(!ns.owned)
+		ns.id = newshid();
 	reindex(ns);
 	if(!ns.owned)
 		addtrans(sh, k, attrs, ns);
@@ -722,13 +737,14 @@ ownshape(h: int): ref Shape
 	sh := oshape[h];
 	if(sh.owned)
 		return sh;
-	ns := ref Shape(sh.keys[0:sh.n], sh.attrs[0:sh.n], sh.n, nil, nil, 1, 0, 0, nil);
+	ns := ref Shape(sh.keys[0:sh.n], sh.attrs[0:sh.n], sh.n, nil, nil, 1, 0, 0, nil, 0);
 	ns.keys = array[sh.n + 4] of int;
 	ns.keys[0:] = sh.keys[0:sh.n];
 	ns.attrs = array[sh.n + 4] of int;
 	ns.attrs[0:] = sh.attrs[0:sh.n];
 	reindex(ns);
 	oshape[h] = ns;
+	ostamp[h] = 0;
 	return ns;
 }
 
@@ -744,6 +760,7 @@ addprop(h, k, attrs: int, v: V)
 	}
 	sh := addkey(oshape[h], k, attrs);
 	oshape[h] = sh;
+	ostamp[h] = sh.id;
 	slot := sh.n - 1;
 	s := oslots[h];
 	if(s == nil || slot >= len s) {
@@ -799,6 +816,7 @@ spill(h: int)
 		if(e[i].t != Tempty) {
 			sh := addkey(oshape[h], idxkey(i), Adefault);
 			oshape[h] = sh;
+			ostamp[h] = sh.id;
 			slot := sh.n - 1;
 			s := oslots[h];
 			if(s == nil || slot >= len s) {
@@ -968,10 +986,60 @@ ownkeys(h: int): array of int
 		}
 	if(okind[h] == Ktyped)
 		extra = typedlen(h);
+	e := oelems[h];
+	sh := oshape[h];
+	# the usual object: no index key among its named properties.  Its
+	# keys are counted and written once, with no list made of them
+	{
+		ne := extra;
+		for(i := extra; i < onelem[h]; i++)
+			if(e[i].t != Tempty)
+				ne++;
+		nstr := 0;
+		nsym := 0;
+		lenkey := okind[h] == Karray || extra > 0 && okind[h] == Kprim;
+		if(lenkey)
+			nstr++;
+		plain := 1;
+		for(i = 0; i < sh.n; i++) {
+			k := sh.keys[i];
+			if(k >= 0 && atomsym[k] == byte 2)
+				continue;
+			if(keyindex(k) >= 0.0) {
+				plain = 0;
+				break;
+			}
+			if(issymkey(k))
+				nsym++;
+			else
+				nstr++;
+		}
+		if(plain) {
+			r := array[ne + nstr + nsym] of int;
+			j := 0;
+			for(i = 0; i < extra; i++)
+				r[j++] = idxkey(i);
+			for(i = extra; i < onelem[h]; i++)
+				if(e[i].t != Tempty)
+					r[j++] = idxkey(i);
+			if(lenkey)
+				r[j++] = alength;
+			js := j + nstr - lenkey;	# where the symbols begin
+			for(i = 0; i < sh.n; i++) {
+				k := sh.keys[i];
+				if(k >= 0 && atomsym[k] == byte 2)
+					continue;
+				if(issymkey(k))
+					r[js++] = k;
+				else
+					r[j++] = k;
+			}
+			return r;
+		}
+	}
 	ek: list of int;
 	for(i := 0; i < extra; i++)
 		ek = idxkey(i) :: ek;
-	e := oelems[h];
 	for(i = 0; i < onelem[h]; i++)
 		if(e[i].t != Tempty && i >= extra)
 			ek = idxkey(i) :: ek;
@@ -980,7 +1048,6 @@ ownkeys(h: int): array of int
 		elemkeys[i] = hd ek;
 		ek = tl ek;
 	}
-	sh := oshape[h];
 	idx: list of (real, int);
 	strs: list of int;
 	syms: list of int;
@@ -1166,6 +1233,7 @@ collect()
 		if(omark[h] == byte 0 && okind[h] != Kfree) {
 			okind[h] = Kfree;
 			oshape[h] = nil;
+			ostamp[h] = 0;
 			oslots[h] = nil;
 			oelems[h] = nil;
 			odata[h] = nil;
@@ -1332,7 +1400,19 @@ numstr(x: real): string
 	# the fewest significant digits that round-trip
 	digits := "";
 	e := 0;
-	for(p := 1; p <= 17; p++) {
+	# fifteen digits first: a decimal of fifteen digits or fewer comes back
+	# from its nearest real as itself, so if these fifteen give x again,
+	# they are the fewest with their trailing zeros off, and the sixteen
+	# tries before them need not be made (a fraction's string cost eight)
+	p := 1;
+	if(x >= 2.2250738585072014e-308) {	# not for a denormal, which has fewer digits than fifteen
+		s := sys->sprint("%.14e", x);
+		if(decimal(s) == x)
+			(digits, e) = splitexp(s);
+		else
+			p = 16;
+	}
+	for(; digits == nil && p <= 17; p++) {
 		s := sys->sprint("%.*e", p - 1, x);
 		(d, ex) := splitexp(s);
 		if(decimal(s) == x || p == 17) {
@@ -1385,8 +1465,43 @@ splitexp(s: string): (string, int)
 # a decimal's value; the emulator's strtod (libmath/dtoa.c) is wrong or
 # does not return for some subnormal values, so those are scaled into
 # the normal range first, at the cost of a second rounding
+pow10tab := array[] of {1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
+
 decimal(text: string): real
 {
+	# digits, perhaps a point among them, fifteen at most (what JSON and
+	# most scripts hold): the digits as an integer and the power of ten
+	# are both exact, so their quotient is the nearest real, with no
+	# string made on the way
+	{
+		n := len text;
+		i := 0;
+		if(n > 0 && text[0] == '-')
+			i = 1;
+		mant := 0.0;
+		nd := 0;
+		frac := 0;
+		pt := 0;
+		for(; i < n; i++) {
+			c := text[i];
+			if(c == '.' && !pt) {
+				pt = 1;
+				continue;
+			}
+			if(c < '0' || c > '9')
+				break;
+			mant = mant * 10.0 + real (c - '0');
+			nd++;
+			frac += pt;
+		}
+		if(i == n && nd > 0 && nd <= 15) {
+			if(frac > 0)
+				mant /= pow10tab[frac];
+			if(text[0] == '-')
+				return -mant;
+			return mant;
+		}
+	}
 	(m, e) := sci(text);
 	if(m == nil)
 		return 0.0;

@@ -641,7 +641,7 @@ runjob(j: ref Job)
 			threw = !x.fulfilled;
 		} else {
 			{
-				res = call(handler, undef, array[] of {x.v});
+				res = call1(handler, undef, x.v);
 			} exception e {
 			"js:throw" =>
 				res = thrown;
@@ -651,16 +651,16 @@ runjob(j: ref Job)
 		if(r.promise < 0 && r.resolve.t == Tundef)
 			return;
 		if(threw)
-			call(r.reject, undef, array[] of {res});
+			call1(r.reject, undef, res);
 		else
-			call(r.resolve, undef, array[] of {res});
+			call1(r.resolve, undef, res);
 	Thenable =>
 		(res, rej) := resolvingfns(x.promise);
 		{
-			call(x.then, x.thenable, array[] of {objv(res), objv(rej)});
+			call2(x.then, x.thenable, objv(res), objv(rej));
 		} exception e {
 		"js:throw" =>
-			call(objv(rej), undef, array[] of {thrown});
+			call1(objv(rej), undef, thrown);
 		}
 	Call =>
 		call(x.f, undef, x.args);
@@ -948,7 +948,7 @@ ystep(resr, doner, itr: int, mode, v: V, async: int)
 	r: V;
 	case m {
 	Rnext =>
-		r = call(vs[base+itr+1], it, array[] of {v});
+		r = call1(vs[base+itr+1], it, v);
 	Rthrow =>
 		th := getmethod(it, athrow);
 		if(th.t == Tundef) {
@@ -961,7 +961,7 @@ ystep(resr, doner, itr: int, mode, v: V, async: int)
 				iterclose(it);
 			typeerr("the iterator does not have a 'throw' method");
 		}
-		r = call(th, it, array[] of {v});
+		r = call1(th, it, v);
 	* =>
 		ret := getmethod(it, areturn);
 		if(ret.t == Tundef) {
@@ -969,7 +969,7 @@ ystep(resr, doner, itr: int, mode, v: V, async: int)
 			vs[base+doner] = vtrue;
 			return;
 		}
-		r = call(ret, it, array[] of {v});
+		r = call1(ret, it, v);
 	}
 	if(async) {
 		# the result is awaited by the code that follows
@@ -1013,28 +1013,59 @@ forinstart(v: V): int
 # the enumerable string keys of o, then of its prototypes, not repeating
 forinkeys(o: int): array of int
 {
-	seen: list of int;
-	keys: list of int;
-	for(p := o; p >= 0; p = getproto(p)) {
+	a: array of int;
+	n := 0;
+	own := 0;	# a is an array of this call's, which may be written
+	prev: list of array of int;	# the keys of the objects before p, which hide its own
+	np: int;
+	for(p := o; p >= 0; p = np) {
 		ks := ownkeys(p);
+		first := p == o;
+		if(first)
+			a = ks;	# as they are, until one is left out
 		for(i := 0; i < len ks; i++) {
 			k := ks[i];
-			if(issymkey(k) || isprivkey(k))
+			keep := !issymkey(k) && !isprivkey(k) && (first || !inkeys(prev, k)) && ownenum(p, k);
+			if(first && !own) {
+				if(keep) {
+					n++;
+					continue;
+				}
+				a = array[len ks] of int;
+				a[0:] = ks[0:i];
+				own = 1;
 				continue;
-			if(hasint(seen, k))
+			}
+			if(!keep)
 				continue;
-			seen = k :: seen;
-			(found, d) := getown(p, k);
-			if(found && (d.attrs & Aenum))
-				keys = k :: keys;
+			if(!own || n == len a) {
+				na := array[2 * n + 4] of int;
+				na[0:] = a[0:n];
+				a = na;
+				own = 1;
+			}
+			a[n++] = k;
 		}
+		np = getproto(p);
+		if(np >= 0)
+			prev = ks :: prev;
 	}
-	a := array[len keys] of int;
-	for(i := len a - 1; i >= 0; i--) {
-		a[i] = hd keys;
-		keys = tl keys;
+	if(a == nil)
+		return array[0] of int;
+	if(n == len a)
+		return a;
+	return a[0:n];
+}
+
+inkeys(l: list of array of int, k: int): int
+{
+	for(; l != nil; l = tl l) {
+		ks := hd l;
+		for(i := 0; i < len ks; i++)
+			if(ks[i] == k)
+				return 1;
 	}
-	return a;
+	return 0;
 }
 
 hasint(l: list of int, k: int): int
@@ -1068,7 +1099,9 @@ argsobject(mapped: int): int
 	n := onelem[all];
 	h := newobj(Kargs, iobjproto);
 	e := array[n + 4] of V;
-	e[0:] = oelems[all][0:n];
+	ae := oelems[all];
+	for(ei := 0; ei < n; ei++)
+		e[ei] = ae[ei];
 	oelems[h] = e;
 	onelem[h] = n;
 	addprop(h, alength, Awrite|Aconf, num(real n));
@@ -1294,8 +1327,7 @@ copyprops(target: int, src: V, excl: V)
 			continue;
 		if(excl.t == Tobj && excluded(excl.x, k))
 			continue;
-		(found, d) := getown(s, k);
-		if(found && (d.attrs & Aenum)) {
+		if(ownenum(s, k)) {
 			v := get(s, k, objv(s));
 			createdataorthrow(target, k, v);
 		}
@@ -1499,53 +1531,6 @@ evalvarinit(g: ref Gdecl, c: ref Code)
 	}
 }
 
-
-# ---- instruction lengths (for scans of code) ----
-
-oplen(op: int): int
-{
-	case op {
-	Opopenv or Ocopyenv or Ogenstart or Odebugger or Onop or Oinitfields =>
-		return 1;
-	Oundef or Onull or Otrue or Ofalse or Oempty or Ochkthis or Opushenv or Oglobalinit or
-	Ojmp or Oret or Othrow or Onewobj or Onewarr or Oarrhole or Oiterclose or Oreqobj or
-	Opushwith or Oimportmeta or Oiterdone or Olineno or Ohome or Ofinish or Oasynciter or Ochkobj =>
-		return 2;
-	Oint or Oconst or Omove or Ochktdz or Otypeofglobal or Osetglobal or Oinitglobal or
-	Odelglobal or Ogetname or Otypeofname or Osetname or Oinitname or Odelname or
-	Ojt or Ojf or Ojnullish or Ojnnullish or Ojundef or Ojnundef or Othrowerr or Oclosure or
-	Oarrpush or Oarrspread or Osetproto or Osethome or Otemplate or Oregexp or Oforin or
-	Oargs or Orest or Otokey or Otostr or Oyield or Oawait or Ospreadobj or Onewprivate or
-	Oneg or Opos or Otonumeric or Onot or Obnot or Otypeof or Oinc or Odec or
-	Oitercall or Oitreturn or Ojempty =>
-		return 3;
-	Ogetenv or Osetenv or Ogetglobal or Ocallname or Ogetelem or Osetelem or Odelprop or
-	Odelelem or Oin or Odefdata or Odefdataa or Ocopyprops or Osetfnname or Ogetiter or
-	Oiternext or Oforinnext or Oconcat or Oyieldraw or Ogetpriv or Osetpriv or Odefpriv or
-	Ohaspriv or Oimport or Onewspread or
-	Oadd or Osub or Omul or Odiv or Omod or Oexp or Oshl or Oshr or Oushr or Oband or Obor or Obxor or
-	Oeq or One or Oseq or Osne or Olt or Ole or Ogt or Oge or Oinstof =>
-		return 4;
-	Ogetenvc or Osetenvc or Ogetprop or Osetprop or Ocallspread or Onew or Odefacc or
-	Oclass or Odefmethod or Oprivmethod or Ogetsuper or Osetsuper or Osupercallspread or Oiterres =>
-		return 5;
-	Ocall or Oeval or Osupercall or Oystep =>
-		return 6;
-	Onewdisp or Othisdyn or Ogenret =>
-		return 2;
-	Onewlit =>
-		return 3;
-	Oslot =>
-		return 4;
-	Omodinit =>
-		return 1;
-	Odiscall or Oaccum =>
-		return 3;
-	Oaddres or Odisnext =>
-		return 4;
-	}
-	return 1;
-}
 
 # ---- stubs for what comes later: proxies, typed arrays, BigInt, modules, regexps ----
 

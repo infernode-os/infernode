@@ -335,11 +335,15 @@ rxbuiltinexec(r: V, sv: V): V
 }
 
 # RegExpExec: by the object's exec if it has its own, else the built-in one
+rxexecfn: Native;
+
 rxexec(r: V, sv: V): V
 {
 	ex := getv(r, intern("exec"));
-	if(iscallable(ex) && !(ex.t == Tobj && okind[ex.x] == Knative && isnativefn(ex.x, rxproto_exec))) {
-		res := call(ex, r, array[] of {sv});
+	if(rxexecfn == nil)
+		rxexecfn = rxproto_exec;	# made once: a function's reference is an allocation
+	if(iscallable(ex) && !(ex.t == Tobj && okind[ex.x] == Knative && isnativefn(ex.x, rxexecfn))) {
+		res := call1(ex, r, sv);
 		if(res.t != Tobj && res.t != Tnull)
 			typeerr("exec result must be an object or null");
 		return res;

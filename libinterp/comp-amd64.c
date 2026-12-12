@@ -1131,6 +1131,21 @@ punt(Inst *i, int m, void (*fn)(void))
 	}
 	modrm(Ostw, O(REG, FP), RLINK, RRFP);
 
+	/*
+	 * R.t says, after the call, whether the Prog must leave compiled
+	 * code (it blocked, or returned to a module that is not compiled).
+	 * Only the instructions that can ask for that set it; the others
+	 * punted with TCHECK (slicec, cvtca, spawn...) leave it alone, and
+	 * read whatever the last mcall or ret left there.  A stale 1 sent
+	 * the Prog back to the scheduler at every string slice: millions
+	 * of rounds a second, each ending the time slice, and a collector
+	 * pass every 256.  So it is cleared before the call.
+	 */
+	if(m & TCHECK) {
+		modrr32(Oxor, RAX, RAX);
+		modrm(Ostw, O(REG, t), RLINK, RAX);
+	}
+
 	/* Align stack and call C function */
 #ifdef _WIN32
 	gen_subsp(WINSHADOW_MAIN);
@@ -2012,6 +2027,31 @@ comp(Inst *i)
 		modrm(Olea, OA(List, data), RAX, RAX);
 		goto movm;
 	case IMOVM:
+		/*
+		 * A small copy of constant size (an adt or tuple with no
+		 * pointers: 8 to 64 bytes) is made of word moves in line.
+		 * REP MOVSB costs tens of cycles to start, and its byte
+		 * stores are not forwarded to the word loads that follow.
+		 * Source and destination are the same value or apart, never
+		 * partly over each other, so a last word that overlaps the
+		 * one before it copies the same bytes.
+		 */
+		if((i->add&ARM) == AXIMM && (short)i->reg >= 8 && (short)i->reg <= 64) {
+			int n, o;
+
+			n = (short)i->reg;
+			opwld(i, Olea, RAX);
+			opwst(i, Olea, RDI);
+			for(o = 0; o+8 <= n; o += 8) {
+				modrm(Oldw, o, RAX, RCX);
+				modrm(Ostw, o, RDI, RCX);
+			}
+			if(o < n) {
+				modrm(Oldw, n-8, RAX, RCX);
+				modrm(Ostw, n-8, RDI, RCX);
+			}
+			break;
+		}
 		opwld(i, Olea, RAX);
 	movm:
 		opwst(i, Olea, RDI);

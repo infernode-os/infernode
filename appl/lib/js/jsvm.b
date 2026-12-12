@@ -92,6 +92,62 @@ call(f, this: V, args: array of V): V
 	return r;
 }
 
+# the same with the arguments given: no array is made for them (a sort's
+# comparison, a forEach's callback and their like are called once an element)
+call1(f, this, x: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	r := callv(f, this, a, 1, undef);
+	sp = sp0;
+	return r;
+}
+
+call2(f, this, x, y: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	push(y);
+	r := callv(f, this, a, 2, undef);
+	sp = sp0;
+	return r;
+}
+
+call3(f, this, x, y, z: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	push(y);
+	push(z);
+	r := callv(f, this, a, 3, undef);
+	sp = sp0;
+	return r;
+}
+
+call4(f, this, x, y, z, w: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	push(y);
+	push(z);
+	push(w);
+	r := callv(f, this, a, 4, undef);
+	sp = sp0;
+	return r;
+}
+
 construct(f: V, args: array of V, nt: V): V
 {
 	sp0 := sp;
@@ -199,7 +255,7 @@ setupframe(h: int, d: ref Data.Func, c: ref Code, nb: int, this: V, a, n: int, n
 			vs[nb+Rarg0+i] = all[i];
 		for(i = n; i < np; i++)
 			vs[nb+Rarg0+i] = undef;
-		vs[nb+c.allreg] = objv(arrayof(all));
+		vs[nb+c.allreg] = objv(arrayown(all));
 	} else {
 		i: int;
 		if(a != nb + Rarg0)
@@ -358,6 +414,8 @@ pendingreturn(fbase, reg: int)
 }
 
 genreturning := 0;
+jitany := 0;	# some Code has compiled entries: the loop looks for them
+
 genretval: V;
 
 reg(i: int): V
@@ -369,7 +427,7 @@ loop(entry: int): V
 {
 	for(;;) {
 		op := ops[pc];
-		if(code.jitent != nil && code.jitent[pc] != byte 0) {
+		if(jitany && code.jitent != nil && code.jitent[pc] != byte 0) {
 			# compiled: it runs to an operation it leaves to this loop
 			pc = jitrun(code, pc, base);
 			op = ops[pc];
@@ -450,6 +508,7 @@ loop(entry: int): V
 				oslots[n] = ns;
 			}
 			oshape[n] = oshape[e];
+			ostamp[n] = ostamp[e];
 			odata[n] = odata[e];
 			vs[base+Renv] = objv(n);
 			pc += 1;
@@ -500,7 +559,7 @@ loop(entry: int): V
 		Ogetprop =>
 			o := vs[base+ops[pc+2]];
 			ic := ops[pc+4];
-			if(o.t == Tobj && code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen)
+			if(o.t == Tobj && (ostamp[o.x] == code.icst[ic] || code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen))
 				vs[base+ops[pc+1]] = oslots[o.x][code.icslot[ic]];
 			else
 				vs[base+ops[pc+1]] = getpropic(o, ops[pc+3], ic);
@@ -508,7 +567,7 @@ loop(entry: int): V
 		Osetprop =>
 			o := vs[base+ops[pc+1]];
 			ic := ops[pc+4];
-			if(o.t == Tobj && code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen)
+			if(o.t == Tobj && (ostamp[o.x] == code.icst[ic] || code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen))
 				oslots[o.x][code.icslot[ic]] = vs[base+ops[pc+3]];
 			else
 				setpropic(o, ops[pc+2], vs[base+ops[pc+3]], ic);
@@ -665,7 +724,7 @@ loop(entry: int): V
 			if(t <= pc) {
 				if(gcwanted)
 					safepoint(t);
-				if(code.jitstate == 0)
+				if(jiton && code.jitstate == 0)
 					jithot(code);
 			}
 			pc = t;
@@ -905,6 +964,7 @@ loop(entry: int): V
 				l.shape = sh;
 			}
 			oshape[h] = l.shape;
+			ostamp[h] = l.shape.id;
 			oslots[h] = array[len l.keys] of V;
 			vs[base+ops[pc+1]] = objv(h);
 			pc += 3;
@@ -1377,6 +1437,7 @@ getpropic(o: V, a: int, ic: int): V
 				code.ics[ic] = sh;
 				code.icslot[ic] = slot;
 				code.icgen[ic] = sh.gen;
+				code.icst[ic] = sh.id - (sh.id == 0);
 				return oslots[h][slot];
 			}
 			if(slot < 0 && (k == Kord || k == Karray) && a != alength && !isidx(a) && atomidx[a] < 0.0)
@@ -1447,6 +1508,7 @@ setpropic(o: V, a: int, v: V, ic: int)
 				code.ics[ic] = sh;
 				code.icslot[ic] = slot;
 				code.icgen[ic] = sh.gen;
+				code.icst[ic] = sh.id - (sh.id == 0);
 				return;
 			}
 			if(slot < 0 && (oflags[h] & Oext) && !sh.owned) {
@@ -1455,6 +1517,7 @@ setpropic(o: V, a: int, v: V, ic: int)
 				if(code.ictfrom != nil && code.ictfrom[ic] == sh && chainis(h, code.icchain[ic])) {
 					t := code.ictto[ic];
 					oshape[h] = t;
+					ostamp[h] = t.id;
 					slot = t.n - 1;
 					s := oslots[h];
 					if(s == nil || slot >= len s) {
@@ -2030,7 +2093,7 @@ privset(o: V, a: int, v: V)
 	if(at & Aacc) {
 		if(cur.n < 0.0)
 			typeerr("'" + atomstr[a] + "' was defined without a setter");
-		call(objv(int cur.n), o, array[] of {v});
+		call1(objv(int cur.n), o, v);
 		return;
 	}
 	if((at & Awrite) == 0)
@@ -2050,6 +2113,7 @@ privadd(o: V, a: int, v: V, attrs: int)
 		typeerr("cannot initialize " + atomstr[a] + " twice on the same object");
 	sh := addkey(oshape[h], a, attrs);
 	oshape[h] = sh;
+	ostamp[h] = sh.id;
 	slot := sh.n - 1;
 	s := oslots[h];
 	if(s == nil || slot >= len s) {
@@ -2262,7 +2326,7 @@ globalinit(g: ref Gdecl, c: ref Code)
 		a := g.annexb[i];
 		if(glexfind(a) != nil || inlist(lexnames, a))
 			continue;
-		(found, nil) := getown(gh, a);
+		found := ownattrs(gh, a) >= 0;
 		if(!found && isext(gh))
 			definevar(gh, a);
 	}

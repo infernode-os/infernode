@@ -65,6 +65,10 @@ host, or for a domain above it that is not a top-level one; an HttpOnly
 cookie, another site's, or a Secure one from an
 .B http
 page is refused.
+The file's version counts the changes to this text, and to no other
+origin's cookies: a page that kept the text asks
+.IR sys-stat (2)
+whether it is still so.
 .TP
 .IB N /ctl
 Written before the request is made:

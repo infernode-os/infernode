@@ -2576,8 +2576,13 @@ watchdog(r: ref Realm)
 	}
 }
 
+# the engine's start-up scripts compiled, by the first page's realm for the rest
+jsshared: ref Js->Shared;
+
 realmrun(r: ref Realm, pidc: chan of int)
 {
+	if(jsshared == nil)
+		jsshared = ref Js->Shared(nil, nil);
 	# a group of its own before it is known: endrealm kills r.pid's
 	# group, and until the engine confined the realm (its own new
 	# group, in confine) that was the browser's.  A page left while its
@@ -2593,7 +2598,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 		else {
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, hnavigate, hscroll, hconsole);
+				hviewport, hnavigate, hscroll, hconsole, jsshared);
 			err = pjs->page(h);
 		}
 	} exception e {

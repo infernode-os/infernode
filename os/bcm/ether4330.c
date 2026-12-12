@@ -279,6 +279,8 @@ struct Ctlr
 	int	reader;		/* rproc has been started */
 	int	timer;		/* lproc has been started */
 	int	fwbytes;	/* size of the firmware uploaded */
+	int	pm;		/* power save ctl asked for, plus one; 0 for the chip's default */
+	int	btcmode;	/* btc_mode ctl asked for, plus one; 0 for the firmware's */
 	char	ver[128];	/* what the firmware says it is */
 
 	int	chipid;
@@ -343,6 +345,9 @@ enum
 	CMfirmware,
 	CMjoin,
 	CMkey1,
+	CMleave,
+	CMpm,
+	CMbtcmode,
 	CMkey2,
 	CMkey3,
 	CMkey4,
@@ -367,6 +372,9 @@ static Cmdtab cmds[] =
 	{CMkey2,	"key2",		2},
 	{CMkey3,	"key3",		2},
 	{CMkey4,	"key4",		2},
+	{CMleave,	"leave",	1},
+	{CMpm,		"pm",		2},	/* power save: 0 off, 1 most, 2 fast */
+	{CMbtcmode,	"btcmode",	2},	/* Bluetooth coexistence mode (btc_mode) */
 	{CMrxkey,	"rxkey",	3},
 	{CMrxkey0,	"rxkey0",	3},
 	{CMrxkey1,	"rxkey1",	3},
@@ -2877,6 +2885,28 @@ wlinit(Ether *edev, Ctlr *ctlr)
 	char *p;
 	static uchar keepalive[12] = {1, 0, 11, 0, 0x30, 0x75, 0, 0, 0, 0, 0, 0};	/* version 1, length 11, every 30000ms */
 
+	/*
+	 * The radio's own address. The chip has none of its own: what
+	 * cur_etheraddr reports is the NVRAM file's macaddr, and the
+	 * file every Pi with a 43455 loads (3B+, 4, 5) says
+	 * b8:27:eb:74:f2:6c, so every such board joined Wi-Fi as the
+	 * same station. On one access point they knocked each other off
+	 * -- a Pi 5 associated, keyed, and lost the link, again and
+	 * again, while a Pi 4 was on the same network ("the link will
+	 * not hold"). Linux takes the board's address from the device
+	 * tree instead. Here it is the board's own MAC, which the
+	 * VideoCore gives every Pi, Ethernet or not, with the locally
+	 * administered bit set: one per board, and no other device's
+	 * assigned address. Set before UP, as the firmware requires.
+	 */
+	if(getmacaddr(ea) == 0){
+		ea[0] |= 0x02;
+		ea[0] &= ~0x01;
+		if(!waserror()){
+			wlsetvar(ctlr, "cur_etheraddr", ea, Eaddrlen);
+			poperror();
+		}
+	}
 	wlgetvar(ctlr, "cur_etheraddr", ea, Eaddrlen);
 	memmove(edev->ea, ea, Eaddrlen);
 	memmove(edev->nif.addr, ea, Eaddrlen);
@@ -2884,7 +2914,20 @@ wlinit(Ether *edev, Ctlr *ctlr)
 	memset(edev->nif.bcast, 0xFF, Eaddrlen);
 	print("ether4330: addr %E\n", edev->ea);
 	wlsetint(ctlr, "assoc_listen", 10);
-	if(ctlr->chipid == 43430 || ctlr->chipid == 0x4345)
+	/*
+	 * Power save. Off on these two by default, for Wi-Fi's latency:
+	 * on, a quiet link's first packets wait for the next beacon (pings
+	 * of 140 ms on average and 700 at worst, against 8). But with it
+	 * off the radio never yields the antenna it shares with Bluetooth,
+	 * and every LE connection to a mouse failed to be established
+	 * (0x3E) while Wi-Fi was associated (0 of 4; with pm 2, 4 of 4).
+	 * So it is init's to choose by what the board uses: "pm" on ctl,
+	 * kept here for each bring-up, and init asks for 2 when the card
+	 * configures Bluetooth (#1401).
+	 */
+	if(ctlr->pm)
+		wlcmdint(ctlr, 0x56, ctlr->pm - 1);
+	else if(ctlr->chipid == 43430 || ctlr->chipid == 0x4345)
 		wlcmdint(ctlr, 0x56, 0);	/* powersave off */
 	else
 		wlcmdint(ctlr, 0x56, 2);	/* powersave FAST */
@@ -2895,6 +2938,8 @@ wlinit(Ether *edev, Ctlr *ctlr)
 		wlsetint(ctlr, "btc_wire", 4);
 		wlsetint(ctlr, "btc_mode", 1);
 	}
+	if(ctlr->btcmode)
+		wlsetint(ctlr, "btc_mode", ctlr->btcmode - 1);
 	/*
 	 * The firmware's keepalive -- a null frame to the access point when
 	 * the link has been quiet for the period -- for every chip, not the
@@ -3391,6 +3436,44 @@ etherbcmctl(Ether *edev, void *a, long n)
 	case CMdebug:
 		iodebug = atoi(cb->f[1]);
 		break;
+	case CMpm:
+		/* kept for every bring-up; applied now if the firmware runs */
+		if((i = atoi(cb->f[1])) < 0 || i > 2)
+			cmderror(cb, "pm is 0, 1 or 2");
+		if(!ctl->present)
+			error("ether4330: no radio");
+		ctl->pm = i + 1;
+		if(ctl->running)
+			wlcmdint(ctl, 0x56, i);		/* WLC_SET_PM */
+		break;
+	case CMbtcmode:
+		/* kept for every bring-up, as pm is; applied now if it runs */
+		if((i = atoi(cb->f[1])) < 0 || i > 255)
+			cmderror(cb, "bad btcmode");
+		if(!ctl->present)
+			error("ether4330: no radio");
+		ctl->btcmode = i + 1;
+		if(ctl->running)
+			wlsetint(ctl, "btc_mode", i);
+		break;
+	case CMleave:
+		/*
+		 * Off the network: disassociate, and forget the name so
+		 * the next auth joins nothing. There was no way to leave:
+		 * wifi(1)'s leave killed the supplicant and the radio
+		 * stayed associated, holding the name, so the next join
+		 * was made over a live association the access point still
+		 * had, and on a Pi 5 the firmware then never reported one
+		 * ("did not authenticate in 90 s", every time after the
+		 * first). WLC_DISASSOC; a radio not associated takes it
+		 * and does nothing.
+		 */
+		wlrunning(ctl);
+		memset(ctl->essid, 0, sizeof ctl->essid);
+		wlcmd(ctl, 1, 52, nil, 0, nil, 0);
+		linkdown(ctl);
+		ctl->status = Disconnected;
+		break;
 	}
 	poperror();
 	free(cb);
@@ -3471,6 +3554,10 @@ etherbcmifstat(Ether *edev, void *a, long n, ulong offset)
 	if(ctl->present)
 		l += snprint(p+l, 512-l, "chip: %#ux rev %d\n", ctl->chipid, ctl->chiprev);
 	l += snprint(p+l, 512-l, "firmware: %s\n", ctl->running? ctl->ver : "not loaded");
+	if(ctl->pm)
+		l += snprint(p+l, 512-l, "powersave: %d\n", ctl->pm - 1);
+	if(ctl->btcmode)
+		l += snprint(p+l, 512-l, "btcmode: %d\n", ctl->btcmode - 1);
 	if(ctl->running)
 		l += snprint(p+l, 512-l, "firmware bytes: %d\n", ctl->fwbytes);
 	/*

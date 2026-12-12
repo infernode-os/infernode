@@ -67,6 +67,8 @@ Btmock: module
 		wakes:	list of (string, int);	# devices asleep for so many ticks after each
 						# LE Create Connection, as a mouse is until moved
 		sleeping:	list of (ref Peer, int);	# connections waiting for their device to wake
+		romaddr:	array of byte;	# the address a patch's Launch_RAM puts back, as a
+						# Broadcom part's reboot into its patch does
 
 		new:	fn(addr: string): ref Ctlr;
 		feed:	fn(c: self ref Ctlr, b: array of byte): array of byte;

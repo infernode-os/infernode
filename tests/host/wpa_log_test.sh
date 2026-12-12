@@ -99,7 +99,7 @@ if has handshake.log "^wpa: pairwise receive key accepted$" && has handshake.log
 else
 	fail "a handshake's log: $(f handshake.log | tr '\n' ';') $(f handshake.out | tail -3 | tr '\n' ';')"
 fi
-[ "$(f handshake.out | grep '^ctl write' | sed 's/ctl write: //' | tr '\n' ' ')" = "connect auth essid auth rxkey txkey rxkey1 " ] &&
+[ "$(f handshake.out | grep '^ctl write' | sed 's/ctl write: //' | tr '\n' ' ')" = "connect essid auth essid auth rxkey txkey rxkey1 " ] &&
 	pass "and the driver was given the keys in order" || fail "ctl writes: $(f handshake.out | grep '^ctl write' | tr '\n' ' ')"
 if has txrefused.log "^wpa: txkey: ether4330: the firmware refused the key" && ! has txrefused.log "transmit key installed" &&
    ! grep -q "ccmp:" "$W"/*.log; then

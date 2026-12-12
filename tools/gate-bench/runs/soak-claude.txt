@@ -1,0 +1,28 @@
+conv 24 ok 4.4s
+conv  3 ok 3.1s
+conv  2 ok 3.4s
+conv  0 ok 4.1s
+conv  1 ok 5.0s
+conv  5 ok 2.9s
+conv  4 ok 3.6s
+conv  6 ok 3.1s
+conv  8 ok 3.1s
+conv  7 ok 4.8s
+conv 10 ok 2.9s
+conv  9 ok 4.7s
+conv 11 ok 3.6s
+conv 13 ok 3.3s
+conv 14 ok 3.0s
+conv 12 ok 4.6s
+conv 15 ok 3.3s
+conv 16 ok 3.9s
+conv 18 ok 4.1s
+conv 17 ok 5.0s
+conv 19 ok 3.2s
+conv 20 ok 5.0s
+conv 22 ok 3.3s
+conv 21 ok 4.9s
+conv 23 ok 4.5s
+soak claude: 24/24 conversations, 0 errors, 34s; health {'conversations': 4, 'busy': 0, 'held_turns': 0}; CLI processes 4; gate RSS 83876 KB -> 84928 KB; tokens {'prompt': 69647, 'cached': 22499, 'completion': 858, 'requests': 75}
+ok: soak: 24 conversations of 3 turns, 4 at a time, through a gate keeping 4
+rc=0

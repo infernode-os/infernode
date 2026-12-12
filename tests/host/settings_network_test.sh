@@ -75,26 +75,26 @@ mkdir -p "$ROOT/$T"
 cat > "$ROOT/$T/steps.sh" <<'EOF'
 shot ifc
 click 322 28; sleep 2; shot wifi
-click 232 173; sleep 4; shot scanned
+click 232 205; sleep 4; shot scanned
 check wrows wifi -i /net/ether1 scan 1
 click 300 98
-click 300 220; type 'correct horse battery'
-click 325 173; sleep 4
+click 375 252; type 'correct horse battery'
+click 325 205; sleep 4
 check wkey grep wpapsk /mnt/factotum/ctl
 check wknown wifi known
 check wlog cat /tmp/wpa.log '|' grep horse '|' wc -l
 click 402 28; sleep 2; shot bt
-click 317 87; sleep 32
-click 280 153; click 396 87; sleep 6; shot confirm
+click 317 103; sleep 32
+click 280 170; click 396 103; sleep 6; shot confirm
 check pairiocap grep iocap /net/bt/status
-click 268 242; sleep 6
+click 268 274; sleep 6
 check paired cat /net/bt/paired
 check iocap grep iocap /net/bt/status
-click 280 153; click 370 228; type 9731; click 429 228; sleep 3
+click 280 170; click 370 260; type 9731; click 429 260; sleep 3
 check pin grep btpin /mnt/factotum/ctl
-click 280 292; click 330 262; sleep 3
+click 280 322; click 330 294; sleep 3
 check forgot grep classic /net/bt/paired '|' wc -l
-click 280 173; click 396 87; sleep 15
+click 280 190; click 396 103; sleep 15
 check le cat /net/bt/paired
 check bthid ps '|' grep Bthid '|' wc -l
 EOF
@@ -114,7 +114,7 @@ esac
 [ "$(line wlog)" = 0 ] && pass "the passphrase is not in ip/wpa's log" || fail "ip/wpa's log has it: $(line wlog)"
 grep -q 'correct horse' "$LOG" && fail "the passphrase reached the console" || pass "the passphrase is on no console"
 [ "$(line pairiocap)" = "iocap yesno" ] && pass "pairing from the panel asks for a numeric comparison" || fail "iocap while pairing: $(line pairiocap)"
-[ "$(digest bt 186,205,568,235)" != "$(digest confirm 186,205,568,235)" ] && pass "the panel showed the comparison's question" || fail "no question shown"
+[ "$(digest bt 186,242,568,258)" != "$(digest confirm 186,242,568,258)" ] && pass "the panel showed the comparison's question" || fail "no question shown"
 [ "$(line paired)" = "bb:bb:bb:bb:bb:02 classic" ] && pass "Yes paired bb:bb:bb:bb:bb:02" || fail "paired: $(line paired)"
 [ "$(line iocap)" = "iocap none" ] && pass "bt9p's iocap put back after" || fail "iocap after: $(line iocap)"
 case "$(line pin)" in

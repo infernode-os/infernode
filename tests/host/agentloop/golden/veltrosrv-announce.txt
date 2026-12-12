@@ -29,7 +29,7 @@ user:
   | == veltro
   | It says alpha.
   | == log
-  | session <llm>, prompt 13019 bytes
+  | session <llm>, prompt 13232 bytes
   | step 1: writing 20 bytes to LLM
   | stream: reading /mnt/llm/<llm>/stream
   | stream: done (1 chunks, 21 bytes)

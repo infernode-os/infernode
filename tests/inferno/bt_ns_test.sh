@@ -166,22 +166,22 @@ if {! ~ $"v 'discoverable 1'} {
 	raise 'fail:discoverable after write: '^$"v
 }
 
-# pagescan: the controller's own until set; then what was set, kept
+# pagescan: 640 24 interlaced until set; then what was set, kept
 # across a reset and up (the radio forgets it); out of range refused
 v=`{cat $BT/status | grep '^pagescan '}
-if {! ~ $#v 0} {
-	raise 'fail:a pagescan before one was set: '^$"v
+if {! ~ $"v 'pagescan 640 24 interlaced'} {
+	raise 'fail:pagescan before one was set: '^$"v
 }
 for(bad in '10 22' '2600 22' '100 200' '640 24 sideways' '640') {
 	if {echo pagescan $bad > $BT/ctl >[2] /dev/null} {
 		raise 'fail:pagescan '^$bad^' accepted'
 	}
 }
-echo pagescan 640 24 interlaced > $BT/ctl
+echo pagescan 1280 12 standard > $BT/ctl
 echo reset > $BT/ctl
 echo up > $BT/ctl
 v=`{cat $BT/status | grep '^pagescan '}
-if {! ~ $"v 'pagescan 640 24 interlaced'} {
+if {! ~ $"v 'pagescan 1280 12 standard'} {
 	raise 'fail:pagescan after a reset and up: '^$"v
 }
 
@@ -259,6 +259,10 @@ if {echo reset > $BT/ctl >[2] /dev/null} {
 	raise 'fail:ctl talked to the controller while hci was held'
 }
 sleep 3
+# An address set by bdaddr (btboardaddr's) is written again after the
+# patch, whose Launch_RAM puts back the chip's own, as a turn off and on
+# in Settings does; the board kept the default every board shares.
+echo bdaddr b8:27:eb:ca:4c:8e > $BT/ctl
 echo reset > $BT/ctl
 v=`{cat $BT/status | grep '^up '}
 if {! ~ $"v 'up 0'} {
@@ -279,9 +283,10 @@ if {! ~ $"v 'firmware '^$HCD^' (uploaded 3 records)'} {
 	raise 'fail:after up with firmware, status says: '^$"v
 }
 v=`{cat $BT/addr}
-if {! ~ $"v 'b8:27:eb:00:00:42'} {
+if {! ~ $"v 'b8:27:eb:ca:4c:8e'} {
 	raise 'fail:addr after patched up: '^$"v
 }
+echo bdaddr b8:27:eb:00:00:42 > $BT/ctl
 rm -f $HCD
 
 # Conversations. clone yields a directory; connect to the mock's echo

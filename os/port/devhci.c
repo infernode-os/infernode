@@ -70,6 +70,7 @@ struct Hci
 
 	QLock	ql;		/* opens, ctl */
 	int	dataopen;
+	ulong	opens;		/* data's opens and hangups: a Chan's aux is its open's */
 	int	poweron;
 
 	QLock	rl;		/* one reader at a time */
@@ -258,6 +259,16 @@ hciopen(Chan *c, int omode)
 		error(Enodev);
 	if(h->dataopen)
 		error(Einuse);
+	/*
+	 * After a hangup the last opener's reader and writer may still
+	 * be on their way out of qread and qwrite (the hangup closed the
+	 * queues under them): they leave before the queues open again,
+	 * so nothing of the new open's line reaches them.
+	 */
+	qlock(&h->rl);
+	qunlock(&h->rl);
+	qlock(&h->wl);
+	qunlock(&h->wl);
 	if(h->pkt == nil){
 		h->pkt = malloc(Maxpkt);
 		h->rbuf = malloc(Rbuf);
@@ -277,6 +288,7 @@ hciopen(Chan *c, int omode)
 		error(Enodev);
 	(*u->phys->modemctl)(u, 1);
 	h->dataopen = 1;
+	c->aux = (void*)(uintptr)++h->opens;
 	lock(&h->lk);
 	h->have = 0;
 	h->lost = 0;
@@ -289,22 +301,31 @@ hciopen(Chan *c, int omode)
 	return c;
 }
 
+/* data's line closed, under ql: by its close, or by ctl's hangup */
 static void
-hciclose(Chan *c)
+hcishut(Hci *h)
 {
-	Hci *h;
 	Uart *u;
 
-	if((c->flag & COPEN) == 0 || QTYPE(c->qid) != Qdata)
-		return;
-	h = &hcis[QDEV(c->qid)];
 	u = h->u;
-	qlock(&h->ql);
 	qclose(u->iq);
 	u->ir = u->iw = u->istage;
 	qclose(u->oq);
 	uartdisable(u);
 	h->dataopen = 0;
+}
+
+static void
+hciclose(Chan *c)
+{
+	Hci *h;
+
+	if((c->flag & COPEN) == 0 || QTYPE(c->qid) != Qdata)
+		return;
+	h = &hcis[QDEV(c->qid)];
+	qlock(&h->ql);
+	if((uintptr)c->aux == h->opens)	/* not hung up */
+		hcishut(h);
 	qunlock(&h->ql);
 }
 
@@ -439,12 +460,16 @@ hciread(Chan *c, void *buf, long n, vlong off)
 	h = &hcis[QDEV(c->qid)];
 	switch(QTYPE(c->qid)){
 	case Qdata:
+		if((uintptr)c->aux != h->opens)
+			error(Ehungup);
 		qlock(&h->rl);
 		if(waserror()){
 			qunlock(&h->rl);
 			nexterror();
 		}
 		n = hciread1(h, buf, n);
+		if((uintptr)c->aux != h->opens)
+			error(Ehungup);	/* hung up while it read */
 		qunlock(&h->rl);
 		poperror();
 		return n;
@@ -539,6 +564,17 @@ hcictl(Hci *h, char *cmd)
 		h->resetting = 0;
 		unlock(&h->lk);
 		h->nreset++;
+	}else if(cb->nf == 1 && strcmp(cb->f[0], "hangup") == 0){
+		/*
+		 * data's opener let go of, whether or not it has: its reads
+		 * and writes fail from now on and data can be opened again.
+		 * A dead bt9p's descriptor stays open until the collector
+		 * frees what holds it, which can be a long time.
+		 */
+		if(h->dataopen){
+			h->opens++;
+			hcishut(h);
+		}
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "power") == 0){
 		if(h->t->power == nil)
 			error(Enopower);
@@ -567,6 +603,8 @@ hciwrite(Chan *c, void *buf, long n, vlong)
 		error(Enodev);
 	switch(QTYPE(c->qid)){
 	case Qdata:
+		if((uintptr)c->aux != h->opens)
+			error(Ehungup);
 		if(!ispacket(buf, n)){
 			h->refused++;
 			error("not one HCI packet");

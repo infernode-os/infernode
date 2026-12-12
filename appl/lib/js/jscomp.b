@@ -1845,6 +1845,8 @@ lazystub(f: ref Node.Func, extra: int): ref Code
 
 # compile a lazy function, in place, the first time it is called
 tlazy := 0;	# ms in lazycompile, for /env/jstime
+# of which: parsing the body, finding its scopes, making its code, keeping it (jspagecode.b)
+tlzparse, tlzscope, tlzcode, tlzkeep: int;
 nlazy := 0;
 
 lazycompile(c: ref Code)
@@ -1889,7 +1891,10 @@ lazycompile1(c: ref Code)
 	f := l.node;
 	savedtab := curtab;
 	curtab = l.tab;
+	z0 := sys->millisec();
 	(body, err) := jsparse->parsebody(c.whole, f.bodypos, f.flags, l.ismod, l.tab);
+	z1 := sys->millisec();
+	tlzparse += z1 - z0;
 	if(err != nil) {
 		curtab = savedtab;
 		throwerr(SyntaxError, err);
@@ -1917,7 +1922,11 @@ lazycompile1(c: ref Code)
 		send := c.send;
 		pg := c.pg;
 		modid := c.modid;
+		z2 := sys->millisec();
+		tlzscope += z2 - z1;
 		nc := compilebody(nf, fs, l.parent, c.whole, nf.flags, l.extra);
+		z3 := sys->millisec();
+		tlzcode += z3 - z2;
 		*c = *nc;
 		c.src = nil;
 		c.file = file;
@@ -1929,8 +1938,10 @@ lazycompile1(c: ref Code)
 			for(i := 0; i < len c.funcs; i++)
 				setfile(c.funcs[i], file);
 		c.lazy = nil;
-		if(pg != nil)
+		if(pg != nil) {
 			pgattach(c, pg);	# kept, for the session's later realms
+			tlzkeep += sys->millisec() - z3;
+		}
 	} exception e {
 	"*" =>
 		scopemap = savedmap;

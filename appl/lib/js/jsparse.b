@@ -122,6 +122,8 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 {
 	if(sys == nil)
 		init();
+	if(sp != 0)
+		stkreset();
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 0, 0, -1, -1, ismod, 0, 0, 0,
 		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil, nil, 0, 0);
 	if(p.lazy) {
@@ -531,6 +533,8 @@ parsebody1(src: string, pos, flags, ismod: int, tab: ref Lazytab, skimok: int): 
 {
 	if(sys == nil)
 		init();
+	if(sp != 0)
+		stkreset();
 	strict := (flags & Fstrict) != 0;
 	if(tab != nil && tab.src != src)
 		tab = nil;	# (another source's: of no use here)
@@ -825,7 +829,7 @@ propname(p: ref P, privok: int): (ref Node, int)
 # statements to the end of a block (or the input); dirs: a directive prologue may begin it
 stmtlist(p: ref P, top: int, dirs: int): array of ref Node
 {
-	l: list of ref Node;
+	base := sp;
 	prologue := dirs;
 	usestrict := 0;
 	while(p.t.kind != Teof && p.t.op != Orbrace) {
@@ -843,34 +847,34 @@ stmtlist(p: ref P, top: int, dirs: int): array of ref Node
 							if(raw == "use strict") {
 								usestrict = 1;
 								if(!p.strict)
-									checkoctals(p, l);
+									checkoctals(p, base);
 								p.strict = 1;
 							}
-							l = s :: l;
+							push(s);
 							continue;
 						}
 					}
 				}
 				prologue = 0;
-				l = s :: l;
+				push(s);
 				continue;
 			}
 			prologue = 0;
 		}
-		l = stmtitem(p, top) :: l;
+		push(stmtitem(p, top));
 	}
 	if(dirs)
 		p.sawstrict = usestrict;
-	return rev(l);
+	return take(base);
 }
 
 # the strings of a directive prologue before "use strict" are strict too:
 # an octal escape in one of them is an error (§12.9.4.1)
-checkoctals(p: ref P, l: list of ref Node)
+checkoctals(p: ref P, base: int)
 {
 	src := p.l.src;
-	for(; l != nil; l = tl l)
-		pick x := hd l {
+	for(i := base; i < sp; i++)
+		pick x := stk[i] {
 		Expr =>
 			if(x.directive != nil) {
 				lx := Lex.new(src[x.e.pos:x.e.end], 0);
@@ -1168,7 +1172,7 @@ vardecl(p: ref P, kind: int, full: int): ref Node
 
 vardecls(p: ref P, kind: int, noin: int, needinit: int): array of ref Node
 {
-	l: list of ref Node;
+	base := sp;
 	for(;;) {
 		pos := p.t.pos;
 		id := bindingtarget(p);
@@ -1193,11 +1197,11 @@ vardecls(p: ref P, kind: int, noin: int, needinit: int): array of ref Node
 				fail(p, p.t.pos, "destructuring declaration without an initialiser");
 			}
 		}
-		l = ref Node.Decl(pos, p.prevend, id, init) :: l;
+		push(ref Node.Decl(pos, p.prevend, id, init));
 		if(!eatop(p, Ocomma))
 			break;
 	}
-	return rev(l);
+	return take(base);
 }
 
 # a binding name or pattern
@@ -1520,13 +1524,13 @@ formals(p: ref P): (array of ref Node, int)
 	expectop(p, Olparen);
 	op := p.inparams;
 	p.inparams = 1;
-	l: list of ref Node;
+	base := sp;
 	simple := 1;
 	while(p.t.op != Orparen) {
 		pos := p.t.pos;
 		if(eatop(p, Oellipsis)) {
 			arg := bindingtarget(p);
-			l = ref Node.Rest(pos, p.prevend, arg) :: l;
+			push(ref Node.Rest(pos, p.prevend, arg));
 			simple = 0;
 			if(p.t.op != Orparen)
 				fail(p, p.t.pos, "a rest parameter must be last");
@@ -1544,13 +1548,13 @@ formals(p: ref P): (array of ref Node, int)
 			t = ref Node.AssignPat(pos, p.prevend, t, d);
 			simple = 0;
 		}
-		l = t :: l;
+		push(t);
 		if(!eatop(p, Ocomma))
 			break;
 	}
 	expectop(p, Orparen);
 	p.inparams = op;
-	return (rev(l), simple);
+	return (take(base), simple);
 }
 
 # in strict code no parameter or function name is eval or arguments, or a strict reserved word
@@ -2099,10 +2103,11 @@ expr(p: ref P, noin: int): ref Node
 	e := assign(p, noin);
 	if(p.t.op != Ocomma)
 		return e;
-	l := e :: nil;
+	base := sp;
+	push(e);
 	while(eatop(p, Ocomma))
-		l = assign(p, noin) :: l;
-	return ref Node.Seq(pos, p.prevend, rev(l));
+		push(assign(p, noin));
+	return ref Node.Seq(pos, p.prevend, take(base));
 }
 
 isassignop(s: string): int
@@ -2790,19 +2795,19 @@ dotname(p: ref P): ref Node
 arguments(p: ref P): array of ref Node
 {
 	expectop(p, Olparen);
-	l: list of ref Node;
+	base := sp;
 	while(p.t.op != Orparen) {
 		pos := p.t.pos;
 		if(eatop(p, Oellipsis)) {
 			arg := assign(p, 0);
-			l = ref Node.Spread(pos, p.prevend, arg) :: l;
+			push(ref Node.Spread(pos, p.prevend, arg));
 		} else
-			l = assign(p, 0) :: l;
+			push(assign(p, 0));
 		if(!eatop(p, Ocomma))
 			break;
 	}
 	expectop(p, Orparen);
-	return rev(l);
+	return take(base);
 }
 
 newexpr(p: ref P): ref Node
@@ -2975,18 +2980,18 @@ paren(p: ref P): ref Node
 			fail(p, p.t.pos, "empty parentheses");
 		return ref Node.Paren(pos, p.prevend, nil);
 	}
-	l: list of ref Node;
+	base := sp;
 	needarrow := 0;
 	epos := p.t.pos;
 	for(;;) {
 		spos := p.t.pos;
 		if(eatop(p, Oellipsis)) {
 			arg := bindingtarget(p);
-			l = ref Node.Spread(spos, p.prevend, arg) :: l;
+			push(ref Node.Spread(spos, p.prevend, arg));
 			needarrow = 1;
 			break;
 		}
-		l = assign(p, 0) :: l;
+		push(assign(p, 0));
 		if(!eatop(p, Ocomma))
 			break;
 		if(p.t.op == Orparen) {
@@ -2997,7 +3002,7 @@ paren(p: ref P): ref Node
 	expectop(p, Orparen);
 	if(needarrow && p.t.op != Oarrow)
 		fail(p, pos, "parameters without =>");
-	items := rev(l);
+	items := take(base);
 	e: ref Node;
 	if(len items == 1 && !needarrow)
 		e = items[0];
@@ -3010,38 +3015,38 @@ arrayliteral(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	l: list of ref Node;
+	base := sp;
 	while(p.t.op != Orbrack) {
 		if(p.t.op == Ocomma) {
 			next(p);
-			l = nil :: l;
+			push(nil);
 			continue;
 		}
 		spos := p.t.pos;
 		if(eatop(p, Oellipsis)) {
 			arg := assign(p, 0);
-			l = ref Node.Spread(spos, p.prevend, arg) :: l;
+			push(ref Node.Spread(spos, p.prevend, arg));
 		} else
-			l = assign(p, 0) :: l;
+			push(assign(p, 0));
 		if(p.t.op != Orbrack)
 			expectop(p, Ocomma);
 	}
 	expectop(p, Orbrack);
-	return ref Node.Array(pos, p.prevend, rev(l));
+	return ref Node.Array(pos, p.prevend, take(base));
 }
 
 objectliteral(p: ref P): ref Node
 {
 	pos := p.t.pos;
 	next(p);
-	l: list of ref Node;
+	base := sp;
 	while(p.t.op != Orbrace) {
-		l = property(p) :: l;
+		push(property(p));
 		if(p.t.op != Orbrace)
 			expectop(p, Ocomma);
 	}
 	expectop(p, Orbrace);
-	return ref Node.Object(pos, p.prevend, rev(l));
+	return ref Node.Object(pos, p.prevend, take(base));
 }
 
 property(p: ref P): ref Node
@@ -3147,6 +3152,44 @@ template(p: ref P, tagged: int): ref Node
 }
 
 # ---- lists ----
+
+# A list being parsed is kept on a stack of the module's (push), above
+# those of what it is in, and taken off as an array when it ends: a
+# cell for each item is not made and dropped.  A parse that fails
+# leaves its items there; the next parse begins with none.
+stk: array of ref Node;
+sp := 0;
+
+push(x: ref Node)
+{
+	if(sp == len stk) {
+		a := array[2 * sp + 64] of ref Node;
+		for(i := 0; i < sp; i++)
+			a[i] = stk[i];
+		stk = a;
+	}
+	stk[sp++] = x;
+}
+
+# (what a parse that failed left)
+stkreset()
+{
+	for(i := 0; i < sp; i++)
+		stk[i] = nil;
+	sp = 0;
+}
+
+take(base: int): array of ref Node
+{
+	n := sp - base;
+	a := array[n] of ref Node;
+	for(i := 0; i < n; i++) {
+		a[i] = stk[base+i];
+		stk[base+i] = nil;
+	}
+	sp = base;
+	return a;
+}
 
 rev(l: list of ref Node): array of ref Node
 {

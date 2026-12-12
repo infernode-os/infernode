@@ -20,6 +20,8 @@ init()
 	sys = load Sys Sys->PATH;
 	if(opname == nil)
 		opnames();
+	if(sknum == nil)
+		sknum = ref Tok(Tnum, 0, 0, nil, 0.0, nil, 0, 0, 0, 0, 0, nil, Onone);
 }
 
 opnames()
@@ -152,6 +154,12 @@ skip(l: ref Lex): int
 	# it on its line: whether they did before entry is found when one is
 	# seen, not for every token
 	entry := l.pos;
+	if(entry < n) {
+		# the usual token of a minified source has nothing before it
+		c := s[entry];
+		if(c > ' ' && c < 16r80 && c != '/' && c != '<' && c != '-')
+			return 0;
+	}
 	while(l.pos < n) {
 		c := s[l.pos];
 		if(isws(c)) {
@@ -299,6 +307,8 @@ Gcdecl:	con 32;		# that class is a declaration
 Pother, Pdot, Pfnp, Parrow, Pctl, Pfor, Pstatic, Pparen: con iota;
 
 skgen := 0;
+# the token a number passed over is put in
+sknum: ref Tok;
 # (the brackets open around the place: kept from one body to the next)
 skkind: array of int;
 skflag: array of int;
@@ -537,13 +547,28 @@ skim1(l: ref Lex, pos: int): ref Skim
 			esc := 0;
 			plain := 0;
 			j := i + 1;
+			h := c;
 			if(c < 16r80 && c != '\\') {
-				while(j < n && isasciiidpart(s[j]))
-					j++;
+				if(pv == Pdot)
+					while(j < n && isasciiidpart(s[j]))
+						j++;
+				else
+					for(; j < n; j++) {
+						cc := s[j];
+						if(!isasciiidpart(cc))
+							break;
+						h = h * 31 + cc;
+					}
 			}
 			if(c < 16r80 && c != '\\' && (j == n || s[j] < 16r80 && s[j] != '\\')) {
 				l.pos = j;
-				name = name1(s, i, j);
+				if(pv == Pdot) {
+					# a property's name: no word, and no name of the body's
+					opnd = 0;
+					stmt = 0;
+					continue;
+				}
+				name = nameh(s, i, j, h);
 				plain = 1;
 			} else {
 				if(c >= 16r80 && !isidstart(cpat(s, i).t0))
@@ -560,7 +585,9 @@ skim1(l: ref Lex, pos: int): ref Skim
 			}
 			wasstmt := stmt;
 			stmt = 0;
-			if(!esc && c >= 'a' && c <= 'z' && len name >= 2 && len name <= 10) {
+			# (namekw: nameh's, or none from identname's long way; every
+			# word below has a kwcode)
+			if(!esc && namekw != Onone) {
 				k := kind[d];
 				iskey := 0;
 				if((k == Lobj || k == Lclass) && name != "this" && name != "super") {
@@ -840,7 +867,9 @@ skim1(l: ref Lex, pos: int): ref Skim
 			stmt = 0;
 		'.' =>
 			if(i + 1 < n && s[i+1] >= '0' && s[i+1] <= '9') {
+				tokin = sknum;
 				number(l);
+				tokin = nil;
 				if(l.err != nil)
 					return nil;
 				opnd = 0;
@@ -935,9 +964,23 @@ skim1(l: ref Lex, pos: int): ref Skim
 			}
 			stmt = 0;
 		'0' to '9' =>
-			number(l);
-			if(l.err != nil)
-				return nil;
+			# digits and no more (not 017, 1.5, 1e3, 0x1f, 1n, 1_000,
+			# and no name hard against them) need no value found
+			j := i + 1;
+			while(j < n && s[j] >= '0' && s[j] <= '9')
+				j++;
+			e := 0;
+			if(j < n)
+				e = s[j];
+			if((c != '0' || j == i + 1) && e != '.' && e != '_' && e != '\\' && e < 16r80 && !isasciiidstart(e))
+				l.pos = j;
+			else {
+				tokin = sknum;
+				number(l);
+				tokin = nil;
+				if(l.err != nil)
+					return nil;
+			}
 			opnd = 0;
 			stmt = 0;
 		'#' =>
@@ -1205,20 +1248,20 @@ Nm: adt {
 	s:	string;
 	kw:	int;
 	stamp:	int;
+	h:	int;	# the sum of its characters it is found by
 	next:	cyclic ref Nm;
 };
 ntab: array of ref Nm;
 nntab := 0;
 ntabgen := 0;	# times the table has been emptied
-nameent: ref Nm;	# the entry of the name name1 last gave
-namekw := Onone;	# the kwcode of the name name1 last gave
+nameent: ref Nm;	# the entry of the name nameh last gave
+namekw := Onone;	# the kwcode of the name nameh last gave
 
-name1(s: string, st, e: int): string
+# the name s[st:e], whose characters the caller summed (h*31 + c from 0)
+# as it found the name's end
+nameh(s: string, st, e, hash: int): string
 {
-	h := 0;
-	for(i := st; i < e; i++)
-		h = h * 31 + s[i];
-	h = (h & 16r7FFFFFFF) % Ntab;
+	h := hash & (Ntab - 1);
 	if(ntab == nil || nntab > 4 * Ntab) {
 		ntab = array[Ntab] of ref Nm;
 		nntab = 0;
@@ -1227,6 +1270,8 @@ name1(s: string, st, e: int): string
 	n := e - st;
 Next:
 	for(l := ntab[h]; l != nil; l = l.next) {
+		if(l.h != hash)
+			continue;
 		c := l.s;
 		if(len c != n)
 			continue;
@@ -1241,7 +1286,7 @@ Next:
 	namekw = Onone;
 	if(n >= 2 && n <= 10 && c[0] >= 'a' && c[0] <= 'z')
 		namekw = kwcode(c);
-	ne := ref Nm(c, namekw, 0, ntab[h]);
+	ne := ref Nm(c, namekw, 0, hash, ntab[h]);
 	ntab[h] = ne;
 	nameent = ne;
 	nntab++;
@@ -1256,12 +1301,16 @@ identname(l: ref Lex): (string, int, int)
 	st := l.pos;
 	i := st;
 	if(i < n && isasciiidstart(s[i])) {
-		i++;
-		while(i < n && isasciiidpart(s[i]))
-			i++;
+		h := s[i];
+		for(i++; i < n; i++) {
+			c := s[i];
+			if(!isasciiidpart(c))
+				break;
+			h = h * 31 + c;
+		}
 		if(i == n || s[i] < 16r80 && s[i] != '\\') {
 			l.pos = i;
-			return (name1(s, st, i), 0, 1);
+			return (nameh(s, st, i, h), 0, 1);
 		}
 	}
 	name := "";
@@ -1794,6 +1843,17 @@ str(l: ref Lex, q: int): ref Tok
 			continue;
 		}
 		v[len v] = c;
+	}
+	t := tokin;
+	if(t != nil) {
+		tokin = nil;
+		t.kind = Tstr;
+		t.pos = st;
+		t.end = l.pos;
+		t.s = v;
+		t.esc = legacy;
+		t.op = Onone;
+		return t;
 	}
 	return ref Tok(Tstr, st, l.pos, v, 0.0, nil, 0, legacy, 0, 0, 0, nil, Onone);
 }

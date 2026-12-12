@@ -3,9 +3,10 @@ implement Jsp;
 #
 # jsp - parse JavaScript and say whether it parsed.
 #
-#	jsp [-m] [-s] [-l] [-t] -e source | file...
+#	jsp [-m] [-s] [-l] [-t] [-b] -e source | file...
 #
-# -l only tokenizes (no regular expression literals); -t says how long it took.
+# -l only tokenizes (no regular expression literals); -t says how long it took;
+# -b then parses every function body the parse passed over, as first calls do.
 #
 
 include "sys.m";
@@ -59,6 +60,8 @@ init(nil: ref Draw->Context, args: list of string)
 			jsparse->setlazy(16r7fffffff);	# no source is lazy
 		"-H" =>
 			hashing = 1;	# print a hash of each tree
+		"-b" =>
+			bodies = 1;	# then parse every body the parse let go, as first calls do
 		"-e" =>
 			args = tl args;
 			report("-e", hd args, ismod, strict, lexonly);
@@ -74,6 +77,62 @@ init(nil: ref Draw->Context, args: list of string)
 
 timing := 0;
 hashing := 0;
+bodies := 0;
+
+# Parse each function body the parse of src passed over, and each that
+# those parses pass over, as calling every function once would (the
+# kind of function is not known here: a body that needs to be a
+# generator's or an async function's to parse is counted and left).
+allbodies(name, src: string, ismod: int)
+{
+	tab := jsparse->lazytab();
+	if(tab == nil) {
+		sys->print("%s: no bodies let go\n", name);
+		return;
+	}
+	seen := array[4093] of list of int;
+	t0 := sys->millisec();
+	n := 0;
+	nch := 0;
+	nerr := 0;
+	for(more := 1; more; ) {
+		more = 0;
+		for(b := 0; b < len tab.t; b++)
+			for(l := tab.t[b]; l != nil; l = tl l) {
+				e := hd l;
+				h := e.bodypos % len seen;
+				for(sl := seen[h]; sl != nil; sl = tl sl)
+					if(hd sl == e.bodypos)
+						break;
+				if(sl != nil)
+					continue;
+				seen[h] = e.bodypos :: seen[h];
+				fl := 0;
+				if(e.strict)
+					fl |= Jsparse->Fstrict;
+				if(e.expr)
+					fl |= Jsparse->Fexpr | Jsparse->Farrow;
+				# async and * in what comes before the body, back to
+				# the end of the statement or body before
+				for(i := e.bodypos - 1; i >= 0 && i > e.bodypos - 400; i--) {
+					c := src[i];
+					if(c == ';' || c == '}' || c == '{')
+						break;
+					if(c == '*')
+						fl |= Jsparse->Fgen;
+					if(c == 'c' && i >= 4 && src[i-4:i+1] == "async")
+						fl |= Jsparse->Fasync;
+				}
+				(nil, err) := jsparse->parsebody(src, e.bodypos, fl, ismod, tab);
+				if(err != nil)
+					nerr++;
+				n++;
+				nch += e.end - e.bodypos;
+				more = 1;
+			}
+	}
+	sys->print("%s: %d bodies of %d characters parsed in %d ms, %d not parsed\n", name, n, nch, sys->millisec() - t0, nerr);
+}
 skimstats := 0;
 
 report(name, src: string, ismod, strict, lexonly: int)
@@ -114,6 +173,8 @@ report(name, src: string, ismod, strict, lexonly: int)
 	}
 	if(timing)
 		sys->print("%s: %d ms\n", name, sys->millisec() - t0);
+	if(bodies && !lexonly && err == nil)
+		allbodies(name, src, ismod);
 	if(err != nil)
 		sys->print("%s: %s\n", name, err);
 	else

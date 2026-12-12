@@ -1925,6 +1925,126 @@ counting 0.27 and 0.29, strings 0.44 and 0.40, lists 6.3 and 6.2,
    knob, and the fairness between the two kinds of Prog is what to
    measure with it.
 
+### A first visit: where the time is, and the lexer (2026-12-12)
+
+With kept code, a site's second page costs little; its first still
+parses everything.  Target's first page from the mirror, by
+`/env/jstime`, whose lazy compiles are now divided by what they do:
+
+    parse 597 ms, compile 149, run 1046; lazy compiles 3569, 1055 ms
+    (parsing 593, scopes 115, code 251, keeping 70);
+    9249 bodies of 5,485,323 characters passed over
+
+So parsing is 1,190 ms of the 2,850 that are the engine's: 597 for the
+scripts as they arrive (mostly passing over bodies) and 593 parsing the
+bodies of functions as they are first called.
+
+**Whose time the VM's is.**  An emulator built to add up the time the
+VM is held, by the module running when it is given up (C called from
+a module is that module's; two loads of that page, seconds):
+
+| module | VM held |
+|---|---|
+| Js | 1.93 |
+| Style | 1.4 to 1.6 |
+| Jslex | 1.09 to 1.15 |
+| RImagefile | 0.42 to 0.45 |
+| Layout | 0.36 to 0.39 |
+| Css | 0.24 |
+| Jsparse | 0.17 |
+| `$Sys` | 0.13 |
+| the idle collector | 0.76 to 0.97 |
+| in all | about 6.5 |
+
+and 3.9 to 4.0 s were spent waiting for the VM, in some 31,000
+takings of it.  (A sampler of the program counter gives the same
+order but puts C called from Limbo under C, a third of the samples:
+the collector 12%, the allocator 15%, `sem_post` 7%.  Believe the
+table.)  The lexer is second among the engine's modules.  Style, at
+1.5 s, is not the engine's, and is the largest thing here nobody has
+looked at.
+
+While that page loads the emulator calls `sem_post` 68,192 times
+(18,000 from `iyield`, 15,000 from `Sys->readn`: Styx's `readmsg`
+reads a message's size and then its body, two reads a message; 8,400
+pipe writes), and 5,100 9P requests go through mounts (1,500 walks,
+1,476 clunks, 1,162 reads asking for 12.5 MB, 731 opens, 269 writes).
+None of that was pursued: it is the fetch path's, flagged below.
+
+**A benchmark for first calls.**  `tests/js/jsp.dis -t -b file`
+parses a script as a page would, then every function body in it as a
+first call would (`parsebody`, with the script's table of bodies
+passed over), until no body is left: on a 4,750,297-character bundle,
+the top level and then 16,901 bodies of 9,104,268 characters between
+them (a body nested three deep is passed over three times and parsed
+once: 4.37 million characters are parsed and 4.73 million passed
+over, on top of the 4.37 million the top level passes over).  Passing
+over costs about 55 ns a character and parsing 275.
+
+Where that went, by the sampler under `-c1`: Jslex 35%, Jsparse 27%, C
+28% (nearly all the allocator and its free), type initialisers 4%;
+`name1`, the name table's lookup, was 10% alone.  Allocations, counted
+by the Limbo line that asked: 2,359,296 for the run, 195 MB.
+
+What was changed, all in `jslex.b` and `jsparse.b`:
+
+- *Passing over a body*: a name after a `.` is a property's and is
+  not looked up; whether a name is a word is the table's `kwcode`
+  (an int kept with the name), where it was a string `case` over
+  forty words for every lower-case name of 2 to 10 letters; a number
+  made a 136-byte token nobody read (83,512 of them here: a tenth of
+  the top level's allocations), and now digits alone are stepped
+  over and anything else is read into one lent token.
+- *White space*: `skip` returns at once before the usual token of a
+  minified script (a character above space that begins no comment).
+- *The name table*: the sum that finds a name's chain is made in the
+  loop that finds the name's end, not in a second pass; an entry
+  keeps its sum, so a chain's other names are refused without their
+  characters being read; the chain is chosen by a mask, not a
+  remainder.
+- *String tokens* are the parser's lent ones, as names and numbers
+  were.
+- *Lists* (statements, declarations, parameters, arguments, array and
+  object literals, comma expressions) were built as Limbo lists and
+  reversed into arrays: a cell for each item, made and dropped.  They
+  are now kept on one stack of the parser's (`push`, `take`), each
+  above the lists it is inside, and taken off as the array.
+
+| least of eight, taken in turn, ms | before | after |
+|---|---|---|
+| the bundle's top level (4.75M characters) | 314 | 241 |
+| its 16,901 bodies | 1,588 | 1,432 |
+| LinkedIn's module (1.17M, a megabyte of object literals) | 291 | 275 |
+
+Allocations for the bundle's run: 1,835,008 and 153 MB, a fifth
+fewer.  What is left is the tree: an `Ident` node for each name (22%
+of what remains), the lists' arrays, `Member`, `Str`, `Prop`, `Call`,
+and the list of names each body passed over leaves (9%).
+
+Checked: `jsp -H` (a hash of every script's tree, or its error) over
+the 10,115 scripts of the mirror and test262 in the three modes
+(nothing passed over, the default, bodies parsed where they stand),
+the same 30,345 lines before and after; `jsp -k` (what passing over
+a body found against parsing it), none differing; and the tests of
+"Script evaluation".
+
+**Tried, and not kept:**
+
+- *A string or template literal taken as a slice of the source* up
+  to its first escape: 286 to 275 ms on LinkedIn's module, nothing on
+  the bundle, and in a source with a character beyond ASCII every
+  such literal would be four bytes a character.
+- *Recording the bodies inside a body as it is passed over*, so that
+  parsing the outer one later does not pass over them again.  It
+  would save the 4.73 million characters above (some 18% of the
+  bodies' time when every function is called).  But each inner body
+  wants its own list of names and its own `this` and `arguments`,
+  kept as the outer is read, for every function of the script, and a
+  page calls few of them (Target compiled 3,569, and passed over
+  9,249 bodies at its scripts' top levels alone, each with more
+  inside): it would cost on every script's arrival about what it
+  saves in first calls.
+
 ### Flagged: where the time still is
 
 One list, most promising first, of what the measurements in the
@@ -1939,12 +2059,17 @@ sections above leave.  Each says where its numbers are.
    code, or parse literals faster (which first visits would have too).
 2. **First visits parse everything**: 150 to 700 ms a site, the
    largest single cost left on a first page ("The parser's
-   allocations" has where the parser's time goes; "Parsing" what is
-   already passed over).
-3. **First calls**: 0.25 ms a function compiled, 1,100 to 3,600
-   functions a page (BBC News 270 to 430 ms, Target 900 to 1,180 when
-   it goes on).  The compiler has not had the attention the parser
-   and the interpreter have.
+   allocations" and "A first visit" have where the parser's time
+   goes; "Parsing" what is already passed over).  Parsing is 275 ns
+   a character, and what is left of it is the tree's allocations: a
+   `Member` that held its name rather than an `Ident` node, and
+   names' nodes shared, are the next fifth.
+3. **First calls**: 0.3 ms a function, 1,100 to 3,600 functions a
+   page (BBC News 270 to 430 ms, Target 900 to 1,180 when it goes
+   on); `/env/jstime` now says how much is parsing the body (56% on
+   Target), finding its scopes (11%), making its code (24%) and
+   keeping it (7%).  The code generator has not had the attention
+   the parser and the interpreter have.
 4. **Kept code across sessions** ("Script evaluation", open 2), with
    the integrity questions written there.
 5. **Frees that hold the VM** (above, open 1): bounded only by the
@@ -1958,6 +2083,10 @@ sections above leave.  Each says where its numbers are.
    measurement to build before optimising anything there.
 7. **Inline scripts that differ by a token** are parsed whole each
    page (40 to 75 ms on Target and LinkedIn).
+8. **Not the engine's, on the same page** ("A first visit"): Style
+   holds the VM 1.5 s of Target's 6.5; the idle collector 0.8 to 1.0;
+   Styx's `readmsg` reads each 9P message in two reads, 15,000 of
+   them a page load, each a hand-off of the VM.
 
 Ruled out, with the measurement, so that they are not tried again:
 compiling hot functions to Dis ("Tiering": the gain was small and it

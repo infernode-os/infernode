@@ -105,6 +105,7 @@ page1(h: ref Js->Host): string
 	}
 	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
 	tlazy = nlazy = 0;
+	tlzparse = tlzscope = tlzcode = tlzkeep = 0;
 	# scripts' code is kept for the session's later pages (jspagecode.b)
 	# unless /env/jspagecode says 0; 2: and compared with this realm's own
 	pgmode = 1;
@@ -296,8 +297,9 @@ timereport(): string
 	kept := "";
 	if(pgtab != nil)
 		kept = sys->sprint(" (kept code: %d scripts and %d functions taken, %d functions compiled here in %d ms, %d not kept; the session keeps %d characters of scripts and %d words of code)", npgscripts, npgfns, npgmiss, tpgshadow, npgfail, pgtab.chars, pgtab.words);
-	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms",
-		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy) + kept +
+	(nsk, nil, nil, skc) := jsparse->skimstats();
+	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms (parsing %d, scopes %d, code %d, keeping %d); %d bodies of %d characters passed over",
+		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, tlzparse, tlzscope, tlzcode, tlzkeep, nsk, skc) + kept +
 		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
 		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
 }

@@ -259,6 +259,10 @@ if {echo reset > $BT/ctl >[2] /dev/null} {
 	raise 'fail:ctl talked to the controller while hci was held'
 }
 sleep 3
+# An address set by bdaddr (btboardaddr's) is written again after the
+# patch, whose Launch_RAM puts back the chip's own, as a turn off and on
+# in Settings does; the board kept the default every board shares.
+echo bdaddr b8:27:eb:ca:4c:8e > $BT/ctl
 echo reset > $BT/ctl
 v=`{cat $BT/status | grep '^up '}
 if {! ~ $"v 'up 0'} {
@@ -279,9 +283,10 @@ if {! ~ $"v 'firmware '^$HCD^' (uploaded 3 records)'} {
 	raise 'fail:after up with firmware, status says: '^$"v
 }
 v=`{cat $BT/addr}
-if {! ~ $"v 'b8:27:eb:00:00:42'} {
+if {! ~ $"v 'b8:27:eb:ca:4c:8e'} {
 	raise 'fail:addr after patched up: '^$"v
 }
+echo bdaddr b8:27:eb:00:00:42 > $BT/ctl
 rm -f $HCD
 
 # Conversations. clone yields a directory; connect to the mock's echo

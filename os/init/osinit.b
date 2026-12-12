@@ -145,6 +145,15 @@ init()
 	sys->bind("#l3", "/net", Sys->MAFTER);
 
 	#
+	# And the Wi-Fi radio, #l1, for the same reason: everything that
+	# forks from here -- the console, the desktop, Settings, wifi(1) --
+	# finds the radio as /net/ether1. Bound only in the boot join's own
+	# namespace, it was in none of theirs: Settings said there was no
+	# Wi-Fi radio and wifi(1) could not join. No radio, no bind.
+	#
+	sys->bind("#l1", "/net", Sys->MAFTER);
+
+	#
 	# And the process device on /prog. sh reaches it as #p directly
 	# for its wait file, so nothing has needed the conventional path
 	# until now -- but a system you cannot list the processes of is
@@ -1950,6 +1959,7 @@ btsetup()
 	(txt, found) := slurp(Btfile);
 	if(!found)
 		return;
+	btradiopm();
 	# the radio's own device where the board has one (#H, #1330), its
 	# UART as a serial port where it has not yet
 	transport := "/dev/eia0";
@@ -1977,6 +1987,30 @@ btsetup()
 		return;
 	}
 	spawn btjoin(txt);
+}
+
+#
+# A board using Bluetooth has its Wi-Fi's power save on. The two share
+# one antenna, and with power save off the Wi-Fi half never yields it:
+# every LE connection failed to be established while Wi-Fi was
+# associated (a Pi 5, 0 of 4; on, 4 of 4). Off is the driver's default
+# for its latency, so only a board whose card configures Bluetooth pays
+# it. The driver keeps the setting for the radio's bring-up, whenever
+# that comes; no radio, nothing done.
+#
+# Its coexistence mode is 4 as well: with the firmware's own, under
+# heavy Wi-Fi traffic an LE connection was made 1 time in 11; with 4,
+# 6 in 7. It costs about half the Wi-Fi's receive rate while a
+# Bluetooth link is up (31 Mbit/s to 16 on a Pi 5), nothing while none
+# is (#1401).
+#
+btradiopm()
+{
+	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
+	if(fd != nil){
+		sys->fprint(fd, "pm 2");
+		sys->fprint(fd, "btcmode 4");
+	}
 }
 
 btjoin(txt: string)
@@ -2190,7 +2224,8 @@ wifijoin(essid, pass: string)
 	}
 	fd = nil;
 	pass = nil;
-	if(sys->bind("#l1", "/net", Sys->MAFTER) < 0){
+	# bound on /net before the namespace was forked; once is enough
+	if(sys->stat(Wifidev + "/clone").t0 < 0 && sys->bind("#l1", "/net", Sys->MAFTER) < 0){
 		sys->print("init: wifi: no radio: %r\n");
 		return;
 	}
@@ -2218,11 +2253,14 @@ wifijoin(essid, pass: string)
 	# one in-loop recovery, with margin.
 	#
 	pids := chan of int;
+	pid := 0;
 	for(try := 0; try < 3; try++){
 		spawn wparun(wpa, essid, pids);
-		pid := <-pids;
+		pid = <-pids;
 		for(w := 0; w < 90; w++){
 			sys->sleep(1000);
+			if(stooddown(essid))
+				return;
 			if(keyed())
 				break;
 		}
@@ -2247,10 +2285,26 @@ wifijoin(essid, pass: string)
 	# keeps re-joining by itself, at a widening interval -- and the
 	# address is asked for whenever it gets there.
 	#
+	#
+	# And if that one exits (it does when a join is refused outright,
+	# or the network is not there), another is started: waiting on
+	# keyed() alone waited for good on a supplicant that had gone,
+	# and a Pi 5 whose three had each exited, and a Pi 4 whose card
+	# named a network that had gone, had no Wi-Fi until rebooted.
+	#
 	if(!keyed()){
 		sys->print("init: wifi: %s did not authenticate yet; still trying (see %s)\n", essid, Wpalog);
-		while(!keyed())
+		gone := 0;
+		while(!keyed()){
 			sys->sleep(10*1000);
+			if(stooddown(essid))
+				return;
+			if(!running(pid) && ++gone >= 3){
+				spawn wparun(wpa, essid, pids);
+				pid = <-pids;
+				gone = 0;
+			}
+		}
 	}
 	sys->print("init: wifi: authenticated to %s\n", essid);
 	sys->sleep(1000);
@@ -2285,6 +2339,8 @@ wifiwatch(ifcno, essid: string)
 	for(;;){
 		sys->sleep(Livepoll);
 		sincejoin += Livepoll;
+		if(stooddown(essid))
+			return;
 
 		#
 		# A radio can be associated and hear nothing. An access point
@@ -2364,6 +2420,36 @@ wifistatus(): string
 			return hd tl f;
 	}
 	return nil;
+}
+
+#
+# Whether another join has the radio: its essid is set and is not the
+# one the card names. Settings' Join and wifi(1) take the radio by
+# leaving and joining their own network; the boot's join then stands
+# down. It went on restarting its supplicant for the card's network,
+# and re-joined it whenever the link went quiet, so a network chosen
+# after boot lost the radio to one that, often, was not even in range.
+#
+taken(essid: string): int
+{
+	(st, nil) := slurp(Wifidev + "/ifstats");
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		l := hd lines;
+		if(len l > 7 && l[0:7] == "essid: "){
+			e := l[7:];
+			return e != "" && e != essid;
+		}
+	}
+	return 0;
+}
+
+stooddown(essid: string): int
+{
+	if(!taken(essid))
+		return 0;
+	sys->print("init: wifi: another join has the radio; leaving %s to it\n", essid);
+	return 1;
 }
 
 # frames the radio has delivered: "in: n" in its stats; -1 if unreadable
@@ -2523,6 +2609,13 @@ keyed(): int
 		if(log[i:i+9] == "group key")
 			return 1;
 	return 0;
+}
+
+# whether a process is still there
+running(pid: int): int
+{
+	(ok, nil) := sys->stat("/prog/" + string pid + "/status");
+	return ok >= 0;
 }
 
 killproc(pid: int)

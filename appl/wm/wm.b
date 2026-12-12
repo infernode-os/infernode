@@ -1130,7 +1130,11 @@ button3menu(wmctxt: ref Wmcontext, clientctxt: ref Draw->Context, p: ref Pointer
 	for(hl := hidden; hl != nil; hl = tl hl)
 		items[i++] = clientlabel(hd hl);
 	mc := ref Mousectl(wmctxt.ptr, p.buttons, p.xy, p.msec);
-	n := menuhit->menuhit(3, mc, ref Menu(items, nil, 0), nil);
+	# The menu is a window of its own on the windows' screen, above
+	# them all.  Drawn on the screen's image itself it was underneath
+	# them: a window that drew while the menu was up (Settings'
+	# Network panel does, as it scans) drew over the menu's items.
+	n := menuhit->menuhit(3, mc, ref Menu(items, nil, 0), screen);
 	held := mc.buttons != 0;
 	if(n < 0)
 		return held;

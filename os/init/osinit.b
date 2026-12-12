@@ -2005,19 +2005,22 @@ btsetup()
 # Bluetooth link is up (31 Mbit/s to 16 on a Pi 5), nothing while none
 # is (#1401).
 #
-# Power save is the CYW43455's alone (the 3B+, Pi 4 and Pi 5), where
-# LE needs it. The Zero 2 W's CYW43436 makes its LE connections with it
-# off, and with it on lost its association again and again under load
-# (8 re-joins and 17 failed reassociations in two hours of a soak,
-# TCP stalled for up to three minutes; with it off, none, 2026-12-12),
-# so there it stays off. Coexistence mode 4 is for both.
+# Both are the CYW43455's alone (the 3B+, Pi 4 and Pi 5), where LE
+# needs them. The Zero 2 W's CYW43436 makes its LE connections with the
+# firmware's own settings, and each of these costs it its Wi-Fi under
+# load (2026-12-12): with power save 2 it lost its association 8 times
+# in two hours (17 failed reassociations, TCP stalled up to three
+# minutes); with coexistence mode 4, while Bluetooth scanned, TCP fell
+# to 2-3.6 Mbit/s with gaps up to 84 s (mode 1: 5.5-7.5, none). So there
+# the firmware's are left alone.
 #
 btradiopm()
 {
+	if(radiochip() != "0x4345")
+		return;
 	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
 	if(fd != nil){
-		if(radiochip() == "0x4345")
-			sys->fprint(fd, "pm 2");
+		sys->fprint(fd, "pm 2");
 		sys->fprint(fd, "btcmode 4");
 	}
 }

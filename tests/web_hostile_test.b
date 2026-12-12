@@ -414,6 +414,25 @@ testBidiLongLine(t: ref T)
 	t.assert(ms < 8000, sys->sprint("a line of 10000 padded boxes took %d ms", ms));
 }
 
+# A table of 3000 rows whose first cell is rowspan=0 colspan=1000,
+# and a colspan of twenty digits: the cells were placed by a list of
+# taken columns for every row a cell covered, each searched a column at
+# a time (three million list cells, and the square of 1000 steps for
+# each row; a fuzzed page's cloned rows filled the heap), and a long
+# number wrapped an int
+testTableSpans(t: ref T)
+{
+	s := "<table><tr><td rowspan=0 colspan=1000>a<td colspan=99999999999999999999>b";
+	for(i := 1; i < 3000; i++)
+		s += "<tr><td>c";
+	writefile(t, "spans.html", s + "</table>");
+	t0 := sys->millisec();
+	renderclean(t, "spans.html", 800, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("spans.html %d ms", ms));
+	t.assert(ms < 10000, sys->sprint("a table of spans took %d ms", ms));
+}
+
 testBorderGradient(t: ref T)
 {
 	s := "<style>li { padding: 1000px; border: 10px solid; border-image: linear-gradient(red, blue) 100 stretch }</style><ol>";
@@ -719,6 +738,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SvgArcNaN", testSvgArcNaN);
 	run("LongWordBreak", testLongWordBreak);
 	run("BidiLongLine", testBidiLongLine);
+	run("TableSpans", testTableSpans);
 	run("BorderGradient", testBorderGradient);
 	run("BorderImageHuge", testBorderImageHuge);
 	run("ExifLengths", testExifLengths);

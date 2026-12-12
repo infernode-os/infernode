@@ -98,6 +98,12 @@ awk 'BEGIN { printf "<html><body>"; for(i = 0; i < 200000; i++) printf "<div cla
 mkdir -p "$W/lines"
 awk 'BEGIN { printf "<html><body>"; for(i = 0; i < 1500; i++) printf "<p>line %d of the text, <b>x</b> <i>y</i></p>\n", i; print "</body></html>" }' > "$W/lines/index.html"
 
+# and one whose last line is a picture of no size, loaded lazily: shown
+# at Session.images, it lays the page out again
+mkdir -p "$W/pics"
+awk 'BEGIN { printf "<html><body>"; for(i = 0; i < 3000; i++) printf "<p>line %d of the text, <b>x</b> <i>y</i></p>\n", i; print "<img loading=lazy src=p.png></body></html>" }' > "$W/pics/index.html"
+cp "$ROOT/tests/imgload/rb.png" "$W/pics/p.png"
+
 fail=0
 for mode in c1 c0; do
 	with_timeout 600 "$EMU" -$mode -pheap=256m -pmain=512m -pimage=512m -r"$ROOT" \
@@ -187,9 +193,20 @@ for mode in c1 c0; do
 		echo "FAIL: -$mode: selected with the heap all but full, memory refused to more than the page"
 		grep 'cannot allocate' "$W/select.$mode" | grep -v 'restricted Prog' | grep -v 'asked by CharonMemstop' | head -2; f=1
 	fi
+	# a picture placed with the heap just under the mark: the page laid
+	# out again restricted (it was laid out in the session's process,
+	# which took the last eighth: charon-fuzz 982283)
+	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis -p -i "file:///$T/pics/index.html" > "$W/pics.$mode" 2>&1 < /dev/null
+	if ! grep -q '^ok ' "$W/pics.$mode"; then
+		echo "FAIL: -$mode: a picture placed with the heap at its mark: $(grep -E '^fail' "$W/pics.$mode" | head -1)"; f=1
+	elif grep 'cannot allocate' "$W/pics.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by CharonMemstop'; then
+		echo "FAIL: -$mode: a picture placed, memory refused to more than the page"
+		grep 'cannot allocate' "$W/pics.$mode" | grep -v 'restricted Prog' | grep -v 'asked by CharonMemstop' | head -2; f=1
+	fi
 	# a refused layout leaves the page as it was, and nothing after it
 	# trips over that (Pg.wanted read the styles a zoom had dropped)
-	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode" "$W/start.$mode" "$W/static.$mode" "$W/select.$mode"; do
+	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode" "$W/start.$mode" "$W/static.$mode" "$W/select.$mode" "$W/pics.$mode"; do
 		if grep -E '^charon: .*(dereference of nil|array bounds)' "$l"; then
 			echo "FAIL: -$mode: $(basename "$l"): an exception after the refusal"; f=1
 		fi

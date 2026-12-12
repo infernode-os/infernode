@@ -718,15 +718,44 @@ apply(s: ref Session, g: int, pg: ref Pg, batch: list of ref Page->Pic, got, n: 
 		unlock(s);
 		return 0;
 	}
+	# placed by a process restricted as a realm is: placing them lays
+	# the page out again, which in this process, not restricted, took
+	# the heap's last eighth (charon-fuzz 982283)
+	reply := chan[1] of string;
+	spawn installmarked(pg, batch, reply);
+	if((e := <-reply) != nil)
+		fault(s, "placing images", e);
+	unlock(s);
+	event(s, sys->sprint("update %d %d", got, n));
+	return 1;
+}
+
+installmarked(pg: ref Pg, batch: list of ref Page->Pic, reply: chan of string)
+{
+	fd := sys->open(sys->sprint("#p/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "restricted");
+	fd = nil;
+	{
+		spawn installone(pg, batch, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory: no process to place the images";
+	}
+}
+
+installone(pg: ref Pg, batch: list of ref Page->Pic, reply: chan of string)
+{
+	err: string;
 	{
 		pg.install(batch);
 	} exception e {
 	"*" =>
-		fault(s, "placing images", e);
+		err = e;
+		if(err == nil)
+			err = "exception";
 	}
-	unlock(s);
-	event(s, sys->sprint("update %d %d", got, n));
-	return 1;
+	reply <-= err;
 }
 
 picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int))

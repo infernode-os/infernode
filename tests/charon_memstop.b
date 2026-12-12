@@ -42,6 +42,13 @@ implement CharonMemstop;
 #
 # With -p the page has no scripts and fits: nothing is waited for.
 #
+# With -i (and -p) the page's pictures are shown at a click: with the
+# heap held to just under the mark, they are asked for (Session.images),
+# and placing a picture whose box has no size lays the page out again.
+# That was done in the session's process, not restricted: it took the
+# last eighth (charon-fuzz 982283).  The heap's high water must stay
+# at the mark.
+#
 # With -e the page has no scripts and is too large for the heap: its
 # load is waited for, and must be refused.  It was parsed in the
 # browser's loader, not restricted, and took the whole heap: what was
@@ -94,6 +101,8 @@ init(nil: ref Draw->Context, args: list of string)
 			loaderr = 1;
 		"-p" =>
 			plain = 1;
+		"-i" =>
+			pics = 1;
 		"-w" =>
 			if(tl args == nil)
 				args = nil;
@@ -105,7 +114,7 @@ init(nil: ref Draw->Context, args: list of string)
 			args = nil;
 		}
 	if(len args != 1) {
-		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-e] [-p] [-s] [-w secs] url\n");
+		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-e] [-i] [-p] [-s] [-w secs] url\n");
 		raise "fail:usage";
 	}
 	args = "x" :: args;
@@ -124,6 +133,8 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	s := Session.new(800, 600);
 	s.configure("scripts on");
+	if(pics)
+		s.configure("images click");
 	t0 := sys->millisec();
 	start: list of array of byte;
 	if(startfull) {
@@ -194,6 +205,35 @@ init(nil: ref Draw->Context, args: list of string)
 	while(!startfull && !loaderr && !plain && cur < max - max/big 6 && sys->millisec() - t0 < 60000) {
 		sys->sleep(200);
 		(cur, max) = heap();
+	}
+	if(pics) {
+		# the heap held to just under the mark, by this process (not
+		# restricted); the page's picture then fetched and placed:
+		# no allocation of the session's may take the heap past it
+		mark := max - max/big 8;
+		held: list of array of byte;
+		(c, nil) := heap();
+		for(k := 0; c < mark - big (512<<10) && k < 1<<20; k++) {
+			a := grab(32<<10);
+			if(a == nil)
+				break;
+			held = a :: held;
+			(c, nil) = heap();
+		}
+		hw0 := highwater();
+		if(verbose)
+			sys->print("images: held %dKB, %s", 32*len held, heapline());
+		s.images();
+		sys->sleep(8000);
+		hw := highwater();
+		held = nil;
+		if(verbose)
+			sys->print("images: high water %bd before, %bd after, the mark %bd; %s\n", hw0, hw, mark, s.status);
+		if(hw > mark) {
+			sys->print("fail: placing the pictures took the heap to %bd, past its mark %bd\n", hw, mark);
+			halt();
+			return;
+		}
 	}
 	if(wait > 0) {
 		# past the watchdog's mark, as the browser's own allocations
@@ -288,6 +328,7 @@ clickfull := 0;
 startfull := 0;
 loaderr := 0;
 plain := 0;
+pics := 0;	# -i
 
 # a load refused for want of memory, as the session's status says it
 refused(st: string): int
@@ -331,6 +372,15 @@ heapline(): string
 		if(contains(hd l, "heap"))
 			return hd l + "\n";
 	return "";
+}
+
+# the most the heap pool has held
+highwater(): big
+{
+	(nil, l) := sys->tokenize(heapline(), " \t\n");
+	if(len l < 3)
+		return big 0;
+	return big hd tl tl l;
 }
 
 # the heap pool's bytes in use and its limit

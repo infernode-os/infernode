@@ -6714,8 +6714,11 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 		(t.rows[i], t.groups[i]) = hd all;
 		i++;
 	}
-	# slots: occupied[r] is a list of taken columns
-	taken := array[len t.rows] of list of int;
+	# slots: column c is taken in row r while r < until[c], the row
+	# below the lowest cell placed over it so far (a list of taken
+	# columns for each row of each cell made rowspan=0 with colspan=1000
+	# millions of list cells, searched one by one: charon-fuzz 982283)
+	until := array[16] of {* => 0};
 	for(r := 0; r < len t.rows; r++) {
 		row := t.rows[r];
 		c := 0;
@@ -6723,7 +6726,7 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 			cell := row.kids[j];
 			if(cell.kind != Kcell && (cell.inl || isoof(cell)))
 				continue;
-			while(intlist(taken[r], c))
+			while(c < len until && until[c] > r)
 				c++;
 			cs := 1;
 			rs := 1;
@@ -6735,9 +6738,17 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 			}
 			if(r + rs > len t.rows)
 				rs = len t.rows - r;
-			for(rr := r; rr < r + rs; rr++)
-				for(cc := c; cc < c + cs; cc++)
-					taken[rr] = cc :: taken[rr];
+			if(c + cs > len until) {
+				n := 2 * len until;
+				if(n < c + cs)
+					n = c + cs;
+				nu := array[n] of {* => 0};
+				nu[0:] = until;
+				until = nu;
+			}
+			for(cc := c; cc < c + cs; cc++)
+				if(until[cc] < r + rs)
+					until[cc] = r + rs;
 			t.cells = ref Tcell(cell, row, r, c, rs, cs, -1) :: t.cells;
 			c += cs;
 			if(c > t.ncols)
@@ -7189,19 +7200,11 @@ rev2(l: list of (ref Box, ref Box)): list of (ref Box, ref Box)
 	return r;
 }
 
-intlist(l: list of int, v: int): int
-{
-	for(; l != nil; l = tl l)
-		if(hd l == v)
-			return 1;
-	return 0;
-}
-
 spanattr(s: string, max: int): int
 {
 	v := 0;
-	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
-		v = v*10 + s[i] - '0';
+	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9' && v <= max; i++)
+		v = v*10 + s[i] - '0';	# (stopping past max: a long number wrapped)
 	if(v < 1)
 		return 1;
 	if(v > max)

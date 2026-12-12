@@ -233,6 +233,8 @@ cp -a "$ROOT/dis"    "$ASSETS/dis"
 # (tools/speech-models.sh) stays here.  The phone's user fetches theirs
 # from Settings > Speech (speechmodel(1), lib/speech/catalog).
 rm -f "$ASSETS"/lib/speech/models/*.bin "$ASSETS"/lib/speech/models/.*.part
+rm -f "$ASSETS"/lib/speech/models/*.onnx "$ASSETS"/lib/speech/models/*.decoder \
+	"$ASSETS"/lib/speech/models/*.joiner "$ASSETS"/lib/speech/models/*.tokens
 rm -rf "$ASSETS"/lib/speech/voices	# fetched voices and their library: none is shipped
 [ -d "$ROOT/module" ] && cp -a "$ROOT/module" "$ASSETS/module" || true
 [ -d "$ROOT/fonts" ]  && cp -a "$ROOT/fonts"  "$ASSETS/fonts"  || true

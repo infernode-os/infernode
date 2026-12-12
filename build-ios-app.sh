@@ -203,6 +203,8 @@ done
 # (tools/speech-models.sh, speechmodel(1)) stays here.  The iPhone's user
 # fetches theirs from Settings > Speech, as on Android.
 rm -f "$APPDIR"/root/lib/speech/models/*.bin "$APPDIR"/root/lib/speech/models/.*.part 2>/dev/null || true
+rm -f "$APPDIR"/root/lib/speech/models/*.onnx "$APPDIR"/root/lib/speech/models/*.decoder \
+	"$APPDIR"/root/lib/speech/models/*.joiner "$APPDIR"/root/lib/speech/models/*.tokens 2>/dev/null || true
 rm -rf "$APPDIR"/root/lib/speech/voices
 # Mountpoint dirs the boot mounts/binds onto (/n via mntgen, /tmp, /usr,
 # /mnt). macOS gets these from the full repo it boots from; the bundle

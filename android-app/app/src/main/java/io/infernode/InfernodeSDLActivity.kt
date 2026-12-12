@@ -176,7 +176,12 @@ class InfernodeSDLActivity : SDLActivity() {
         // Dev devices never saw this: their permissions were already
         // granted, so requestPermissions() was never called. A fresh
         // Play Store install hits it on first launch.
-        ensureRuntimePermissions()
+        //
+        // Texting needs InferNode to be the phone's assistant first
+        // (InfernodeAssistantRole): ask for that once, and ask for the
+        // permissions when its dialog returns.
+        if (!InfernodeAssistantRole.askOnce(this, REQ_ASSISTANT_ROLE))
+            ensureRuntimePermissions()
 
         // Phase 2b.2 / INFR-115 — keep Lucifer's SDL surface inside the
         // safe rectangle (no overlap with the status bar at top or
@@ -261,12 +266,15 @@ class InfernodeSDLActivity : SDLActivity() {
      * sees one dialog per group, not one per permission.
      */
     private fun ensureRuntimePermissions() {
-        val wanted = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.CALL_PHONE,
+        val sms = if (InfernodeAssistantRole.held(this)) arrayOf(
             Manifest.permission.SEND_SMS,
             Manifest.permission.RECEIVE_SMS,
             Manifest.permission.READ_SMS,
+        ) else emptyArray()     // Play: only while InferNode is the assistant
+        val wanted = arrayOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CALL_PHONE,
+        ) + sms + arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.CAMERA,
@@ -283,6 +291,18 @@ class InfernodeSDLActivity : SDLActivity() {
                 REQ_RUNTIME_PERMS
             )
         }
+    }
+
+    // RoleManager's "make InferNode your assistant" dialog returns here;
+    // the runtime permissions (texting among them, if it was accepted)
+    // are asked for only after it, so the two dialogs never overlap.
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_ASSISTANT_ROLE) {
+            ensureRuntimePermissions()
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     /**
@@ -330,6 +350,9 @@ class InfernodeSDLActivity : SDLActivity() {
          * also intercepts it before it can reach SDL.
          */
         private const val REQ_RUNTIME_PERMS = 1001
+
+        /** The one-time "make InferNode your assistant" dialog. */
+        private const val REQ_ASSISTANT_ROLE = 1002
 
         /**
          * The login screen (wm/logon) runs: it unlocks secstore, puts the

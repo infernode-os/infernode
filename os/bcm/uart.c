@@ -57,10 +57,12 @@ PhysUart* physuart[] = {
  * mode and answers only HCI_Reset; a board here gets a power function
  * once that, a reset and then "up" have been tested on it.
  */
+#ifndef RP1GPIO	/* the Pi 5's is os/bcm2712/uartbt.c's */
 Hcitransport hcitransports[] = {
 	{ "hci0", &pl011physuart, nil },
 	{ nil },
 };
+#endif
 
 static ulong corehz;	/* what the mini-UART's divisor was computed from */
 

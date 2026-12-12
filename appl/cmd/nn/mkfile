@@ -3,8 +3,13 @@
 TARG=\
 	apply.dis\
 	avg.dis\
+	events.dis\
 	fit.dis\
+	group.dis\
 	loss.dis\
+	odd.dis\
+	pairs.dis\
+	window.dis\
 
 SYSMODULES=\
 	arg.m\

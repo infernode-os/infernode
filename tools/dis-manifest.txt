@@ -658,8 +658,13 @@ dis/scenefs.dis
 dis/scenereplay.dis
 dis/nn/apply.dis
 dis/nn/avg.dis
+dis/nn/events.dis
 dis/nn/fit.dis
+dis/nn/group.dis
 dis/nn/loss.dis
+dis/nn/odd.dis
+dis/nn/pairs.dis
+dis/nn/window.dis
 dis/sdr/am.dis
 dis/sdr/fm.dis
 dis/sdr/iqhdr.dis

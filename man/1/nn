@@ -208,6 +208,7 @@ when it changes, and one machine makes the mean every ten seconds:
 .br
 .B /appl/cmd/nn/avg.b
 .SH SEE ALSO
+.IR nn-watch (1),
 .IR nn (2),
 .IR nn (6)
 .SH BUGS

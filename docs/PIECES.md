@@ -110,6 +110,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | A radio's samples; as sound | sdrfs(4); sdr(1) (`sdr/fm`, `sdr/am`) |
 | A function fitted to examples, and applied | nn(1) (`nn/fit`, `nn/apply`); the network a file, nn(6) |
 | How good a fitted network is on examples held back; which examples are unlike the rest | nn(1) (`nn/loss`) |
+| What is out of the ordinary in a log, any log (sessions, processes, readings): a network that says what comes next, a count of pairs to set beside it, the lines over a bar | nn-watch(1) (`nn/events`, `nn/window`, `nn/pairs`, `nn/group`, `nn/odd`) |
 | Networks trained apart made one (federated averaging) | nn(1) (`nn/avg`) |
 | The same in a Matrix composition, following their files (headless services, settings as words on the service line) | `nn-fit`, `nn-loss`, and `take` to bring outside files into Matrix's data: `lib/matrix/man`, composition `nn-judge` |
 

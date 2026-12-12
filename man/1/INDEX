@@ -258,6 +258,12 @@ bdf2subfont bdf2subfont
 ftrans ftrans
 getkey getkey
 cddb cddb
+events nn-watch
+group nn-watch
+odd nn-watch
+pairs nn-watch
+window nn-watch
+nn-watch nn-watch
 fit nn
 apply nn
 avg nn

@@ -27234,6 +27234,8 @@ stoppos(t: ref Css->Tok, kind: int, l, fs: real): (int, real)
 	(ok, v) := tokpx(t, l, fs);
 	if(!ok)
 		return (0, 0.0);
+	if(v > -1e7 && v < 1e7)
+		v = math->floor(v * 64.0 + 0.5) / 64.0;	# a length as Blink keeps one, in 64ths of a pixel: calc(10% + 20px) is 30px as 30px is (calc-background-linear-gradient-1)
 	return (1, v / l);
 }
 

@@ -134,3 +134,7 @@ css/selectors/focus-within-012.html
 # three on the gated build (each changes the page in its onload)
 css/CSS2/tables/table-anonymous-objects-119.xht
 css/css-overflow/scroll-markers/scroll-target-group-008.html
+# 2026-12-12, failed under the full run's load, pass alone three times in
+# three on the gated build (each changes the page after it loads)
+css/css-backgrounds/background-image-gradient-currentcolor-self-repaint.html
+css/css-text/text-fit/grow-dynamic.html

@@ -153,7 +153,7 @@ fieldset { margin-inline: 2px; border: groove 2px ThreeDFace; padding-block: 0.3
 legend { padding-inline: 2px; }
 
 /* §15.4 replaced elements */
-iframe { border: 2px inset; }
+iframe { border: 2px inset; overflow: clip; overflow-clip-margin: content-box; }	/* (HTML §15.4.1: the frame's content clipped to its content box) */
 video { object-fit: contain; }
 img, *|svg, video, canvas, audio, iframe, embed, object { display: inline; }
 audio:not([controls]) { display: none !important; }

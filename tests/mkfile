@@ -443,6 +443,7 @@ TARG=\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\
 	nn_test.dis\
+	nn_bench.dis\
 	secp256k1_test.dis\
 	sdg_test.dis\
 	sdgsrv_test.dis\

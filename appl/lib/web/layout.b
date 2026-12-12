@@ -10725,6 +10725,7 @@ Tseg: adt {
 	fc:	ref Typeface;
 	lang:	string;
 	segs:	list of ref Seg;
+	used:	int;	# the layout (laygen) that last used it
 };
 tsegs: array of list of ref Tseg;
 tsegdoc: ref Doc;
@@ -10735,10 +10736,29 @@ cachedsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string): (int, list o
 		return (0, nil);
 	for(l := tsegs[b.node]; l != nil; l = tl l) {
 		t := hd l;
-		if(t.st == st && t.fc == fc && t.lang == lang && t.text == b.text)
+		if(t.st == st && t.fc == fc && t.lang == lang && t.text == b.text) {
+			t.used = laygen;
+			if(tl tsegs[b.node] != nil)
+				tsegs[b.node] = recent(tsegs[b.node]);
 			return (1, t.segs);
+		}
 	}
 	return (0, nil);
+}
+
+# a node's runs used by this layout or the one before: a run of a style
+# a restyle has replaced (a zoom, a new width's media queries make every
+# St again) is never matched again, and four layouts' words were kept
+recent(l: list of ref Tseg): list of ref Tseg
+{
+	keep: list of ref Tseg;
+	for(; l != nil; l = tl l)
+		if((hd l).used >= laygen-1)
+			keep = hd l :: keep;
+	r: list of ref Tseg;
+	for(; keep != nil; keep = tl keep)
+		r = hd keep :: r;
+	return r;
 }
 
 keepsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, segs: list of ref Seg)
@@ -10758,12 +10778,12 @@ keepsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, segs: list of r
 	# (no more than a few: a run whose style keeps changing)
 	keep: list of ref Tseg;
 	k := 0;
-	for(l := tsegs[b.node]; l != nil && k < 3; l = tl l)
+	for(l := recent(tsegs[b.node]); l != nil && k < 3; l = tl l)
 		if((hd l).text == b.text || k < 1) {
 			keep = hd l :: keep;
 			k++;
 		}
-	tsegs[b.node] = ref Tseg(b.text, st, fc, lang, segs) :: keep;
+	tsegs[b.node] = ref Tseg(b.text, st, fc, lang, segs, laygen) :: keep;
 }
 
 # word-space-transform (Text 4 §8.3): a zero-width space (a <wbr> is

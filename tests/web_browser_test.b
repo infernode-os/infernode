@@ -461,6 +461,62 @@ testLeftPageFreed(t: ref T)
 	sys->remove(f);
 }
 
+# A page zoomed in and out keeps the words of two layouts, not four:
+# its text runs were kept by node and style, up to four a node, and a
+# zoom makes every style again, so each zoom kept another layout's
+# words that nothing would match (13 MB a time for 1500 lines, 81 MB
+# held where 42 was laid out).  Waited for as LeftPageFreed waits:
+# what a run no longer holds is cycles, the collector's.
+testRelayoutWords(t: ref T)
+{
+	f := "/tmp/web_browser_relayout.html";
+	fd := sys->create(f, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		t.fatal(sys->sprint("create %s: %r", f));
+	sys->fprint(fd, "<!doctype html><title>Lines</title><body>");
+	words := "";
+	for(i := 0; i < 25; i++)
+		words += sys->sprint(" word%d", i);
+	for(i = 0; i < 2000; i++)
+		sys->fprint(fd, "<p>%d%s</p>\n", i, words);
+	fd = nil;
+	t.assertseq(nav(t, "open file://" + f), "done file://" + f, "load the long page");
+	{
+		h := sess.pageheight();
+		sys->sleep(2000);
+		h0 := heap();
+		t.assertnil(wr("ctl", "zoom 2"), "zoom 2");
+		t.assert(sess.pageheight() > h, "laid out at 2");
+		sys->sleep(2000);
+		h1 := heap();
+		d := h1 - h0;
+		t.assert(d > 4<<20, sys->sprint("a layout's words took memory (%d MB)", d>>20));
+		for(i = 0; i < 3; i++) {
+			t.assertnil(wr("ctl", "zoom 1"), "zoom 1");
+			sess.pageheight();
+			t.assertnil(wr("ctl", "zoom 2"), "zoom 2 again");
+			sess.pageheight();
+		}
+		h2 := 0;
+		waited := 0;
+		for(; waited < Freedms; waited += 500) {
+			sys->sleep(500);
+			h2 = heap();
+			if(h2 - h1 < d/2)
+				break;
+		}
+		t.log(sys->sprint("heap: laid out %d MB, zoomed %d MB, zoomed six times more %d MB after %d ms", h0>>20, h1>>20, h2>>20, waited+500));
+		t.assert(h2 - h1 < d/2, sys->sprint("six zooms more held %d MB more; one layout's words are %d MB", (h2 - h1)>>20, d>>20));
+	} exception e {
+	"*" =>
+		wr("ctl", "zoom 1");
+		sys->remove(f);
+		raise e;
+	}
+	wr("ctl", "zoom 1");
+	sys->remove(f);
+}
+
 # the heap pool in use, in bytes
 heap(): int
 {
@@ -1232,6 +1288,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Posted", testPosted);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
+	run("RelayoutWords", testRelayoutWords);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

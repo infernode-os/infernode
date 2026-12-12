@@ -45,7 +45,8 @@ cd infernode-*-linux-*
 
 # macOS, Apple Silicon or Intel (the scripts follow uname -m)
 ./makemk.sh                       # bootstrap mk (one time)
-brew install sdl3 sdl3_ttf        # GUI only
+brew install sdl3 sdl3_ttf        # GUI only; Homebrew has no Intel bottles, so on
+                                  # an Intel Mac it builds them (half an hour or so)
 ./build-macos-sdl3.sh             # or ./build-macos-headless.sh
 ```
 

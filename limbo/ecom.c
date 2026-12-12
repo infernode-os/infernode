@@ -830,6 +830,18 @@ tupblk(Node *n)
 	return n;
 }
 	
+/*
+ * a tuple or adt built straight into a global one member at a time:
+ * a call made for a later member can assign the global, and the
+ * members already stored are lost (g = V(1, h()) where h sets g).
+ * A frame's names no call can reach; a global's any call can.
+ */
+static int
+globalcall(Node *left, Node *right)
+{
+	return left->op == Oname && left->decl != nil && left->decl->store == Dglobal && hascall(right);
+}
+
 /* for cprof */
 #define esrc(src, osrc, nto) (src != nil && nto != nil ? src : osrc)
 
@@ -979,7 +991,7 @@ ecom(Src *src, Node *nto, Node *n)
 				tn->ty = n->ty;
 				right = tn;
 			}
-			else if(left->op != Oname || tupaliased(left, right))
+			else if(left->op != Oname || tupaliased(left, right) || globalcall(left, right))
 				right = ecom(&right->src, talloc(&tr, right->ty, nil), right);
 		}
 		/*
@@ -989,7 +1001,7 @@ ecom(Src *src, Node *nto, Node *n)
 		 */
 		else if((right->op == Oif || right->op == Ocomma)
 		&& (right->ty->kind == Ttuple || right->ty->kind == Tadt || right->ty->kind == Tadtpick)
-		&& (left->op != Oname || tupaliased(left, right)))
+		&& (left->op != Oname || tupaliased(left, right) || globalcall(left, right)))
 			right = ecom(&right->src, talloc(&tr, right->ty, nil), right);
 
 		/*

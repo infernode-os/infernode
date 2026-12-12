@@ -817,6 +817,26 @@ jobs:
         # seeds found exportfs's freed queue tail and rmcall's stale pc.
         python3 tools/sysfuzz -n 6 -s 100 -j 2 -t 15
 
+    - name: Run awk differential fuzzing (fixed seeds)
+      run: |
+        # Random regular expressions, printf conversions, fields and
+        # records and small programs (tools/awkfuzz), awk's output under
+        # -c0 and -c1 compared with onetrue-awk's, recorded for these
+        # seeds in answers.txt (no onetrue-awk on the runner). Its first
+        # runs found printf's digits past 17, %#.0g's point, %c rounding,
+        # paragraph-mode and split's newlines, and the VM's real-to-big
+        # conversion near 2^53.
+        python3 tools/awkfuzz/awkfuzz -n 1000 -s 1 -j 2 -q -m="-c0;-c1" --answers tools/awkfuzz/answers.txt
+
+    - name: Keep awkfuzz's failures
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: linux-awkfuzz-failures
+        path: tmp/awkfuzz/fail/
+        if-no-files-found: ignore
+        retention-days: 14
+
     - name: Run cpu(1) session lifetime test
       run: |
         # A cpu session ends when its command does, or when its caller
@@ -883,7 +903,7 @@ jobs:
               websocket_test slack9p_test
           - shard: 2
             tests: >-
-              amd64_jit_code_leak_test audiolevel_test audioring_test kernelpins_test kernrandom_test awk_builtins_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
+              amd64_jit_code_leak_test audiolevel_test audioring_test kernelpins_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
               cpu_boundary_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
@@ -1872,7 +1892,7 @@ jobs:
 
     - name: Run JIT fault tests (JIT and interpreter)
       run: |
-        for t in jit_fault_test jit_ownhandler_test jit_bounds_test utf21_test; do
+        for t in jit_fault_test jit_ownhandler_test jit_bounds_test jit_real_test utf21_test; do
           for c in 1 0; do
             timeout 300 "$RUNNER_TEMP/emu-rv" -c$c -r . /dis/tests/$t.dis -v > $t-c$c.txt 2>&1 < /dev/null || true
             cat $t-c$c.txt

@@ -1,0 +1,1397 @@
+1 6 root FnYk2ARoSqy5s 0 1 m0130,m322 / 
+2 6 daemon x 1 1 m0000,m000 / 
+3 6 sys sorry 2 2 m0130,m322 /usr/sys 
+4 6 bin sorry 3 4 m0130,m322 /bin 
+5 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+6 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+7 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+8 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+9 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+10 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+11 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+12 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+13 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+14 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+15 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+16 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+17 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+18 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+19 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+20 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+21 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+22 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+23 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+24 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+25 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+26 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+27 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+28 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+29 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+30 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+31 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+32 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+33 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+34 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+35 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+36 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+37 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+38 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+39 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+40 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+41 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+42 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+43 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+44 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+45 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+46 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+47 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+48 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+49 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+50 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+51 6 ark z/IgEAQYIBpOw 292 1 mh6947,m215,ark /usr/ark 
+52 6 kfc 7W6ZdiDwb3kZc 303 1 m6581,m266 /usr/guest 
+53 6 rob xOkmkcOe3Nrgc 304 1 m0130,m322 /usr/guest 
+54 7 theo cscWu8sY7LXaM 307 1 m8417,m169 /usr/guest /bin/sh
+55 6 djr 1Jk/Y729gZOS6 309 1 M7701,M097 /usr/guest 
+56 6 wmc 9IjUIKaH9J3BQ 312 1 mh8444,m050,wmco /usr/guest 
+57 6 bart /jEdquTKW.ytM 313 1  /usr/guest /bin/sh
+58 6 sally B/fSPToWep5DQ 314 1  /usr/guest /bin/sh
+59 6 ehg kDDmV7EV6Rgb2 320 1 mh8732,m050,ehg /usr/ehg 
+60 5 dds m7QmYNMtgj89g 324 1  /usr/dds 
+61 5 libr sorry 330 1  /usr/mel/books 
+62 6 dbm 7Ae8dDNmT00bI 334 1 m8896,m091 /usr/guest 
+63 6 srm w7t1dxime7v6E 362 1  /usr/srm csh
+64 5 jkh e9fuiOFbFISOk 363 1  /usr/guest 
+65 5 aek IIioZy5hT7c4o 365 1  /usr/guest 
+66 6 tac wM4MxaujpUd5E 377 1 mh0000,m000 /usr/tac 
+67 6 jwg m0gyWvNpfv5mk 454 1 mh8632,m336 /usr/jwg 
+68 5 hania kUjpPUhNMmqs. 501 1  /usr/guest 
+69 5 jerq Dr3oM/S2pl2jY 502 1  /usr/jerq/wrap 
+70 5 kjs QVKFALdfgyCpw 503 1  /usr/tgs/kjs 
+71 5 jim DP6t0XVwlWOqw 632 1  /usr/guest 
+72 6 bwk1 seBQIwB6RQq9s 999 1 mh1548,m301 /usr/bwk 
+73 6 claire t6M0uDxCE7h7E 328 1 mh9323,m147 /usr/claire 
+74 6 egc xZX3RQm9R4w3. 297 1 m0000,m000 /usr/egc 
+75 6 root FnYk2ARoSqy5s 0 1 m0130,m322 / 
+76 6 daemon x 1 1 m0000,m000 / 
+77 6 sys sorry 2 2 m0130,m322 /usr/sys 
+78 6 bin sorry 3 4 m0130,m322 /bin 
+79 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+80 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+81 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+82 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+83 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+84 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+85 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+86 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+87 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+88 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+89 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+90 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+91 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+92 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+93 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+94 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+95 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+96 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+97 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+98 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+99 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+100 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+101 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+102 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+103 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+104 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+105 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+106 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+107 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+108 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+109 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+110 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+111 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+112 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+113 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+114 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+115 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+116 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+117 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+118 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+119 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+120 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+121 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+122 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+123 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+124 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+125 6 ark z/IgEAQYIBpOw 292 1 mh6947,m215,ark /usr/ark 
+126 6 kfc 7W6ZdiDwb3kZc 303 1 m6581,m266 /usr/guest 
+127 6 rob xOkmkcOe3Nrgc 304 1 m0130,m322 /usr/guest 
+128 7 theo cscWu8sY7LXaM 307 1 m8417,m169 /usr/guest /bin/sh
+129 6 djr 1Jk/Y729gZOS6 309 1 M7701,M097 /usr/guest 
+130 6 wmc 9IjUIKaH9J3BQ 312 1 mh8444,m050,wmco /usr/guest 
+131 6 bart /jEdquTKW.ytM 313 1  /usr/guest /bin/sh
+132 6 sally B/fSPToWep5DQ 314 1  /usr/guest /bin/sh
+133 6 ehg kDDmV7EV6Rgb2 320 1 mh8732,m050,ehg /usr/ehg 
+134 5 dds m7QmYNMtgj89g 324 1  /usr/dds 
+135 5 libr sorry 330 1  /usr/mel/books 
+136 6 dbm 7Ae8dDNmT00bI 334 1 m8896,m091 /usr/guest 
+137 6 srm w7t1dxime7v6E 362 1  /usr/srm csh
+138 5 jkh e9fuiOFbFISOk 363 1  /usr/guest 
+139 5 aek IIioZy5hT7c4o 365 1  /usr/guest 
+140 6 tac wM4MxaujpUd5E 377 1 mh0000,m000 /usr/tac 
+141 6 jwg m0gyWvNpfv5mk 454 1 mh8632,m336 /usr/jwg 
+142 5 hania kUjpPUhNMmqs. 501 1  /usr/guest 
+143 5 jerq Dr3oM/S2pl2jY 502 1  /usr/jerq/wrap 
+144 5 kjs QVKFALdfgyCpw 503 1  /usr/tgs/kjs 
+145 5 jim DP6t0XVwlWOqw 632 1  /usr/guest 
+146 6 bwk1 seBQIwB6RQq9s 999 1 mh1548,m301 /usr/bwk 
+147 6 claire t6M0uDxCE7h7E 328 1 mh9323,m147 /usr/claire 
+148 6 egc xZX3RQm9R4w3. 297 1 m0000,m000 /usr/egc 
+149 6 root FnYk2ARoSqy5s 0 1 m0130,m322 / 
+150 6 daemon x 1 1 m0000,m000 / 
+151 6 sys sorry 2 2 m0130,m322 /usr/sys 
+152 6 bin sorry 3 4 m0130,m322 /bin 
+153 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+154 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+155 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+156 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+157 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+158 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+159 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+160 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+161 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+162 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+163 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+164 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+165 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+166 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+167 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+168 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+169 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+170 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+171 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+172 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+173 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+174 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+175 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+176 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+177 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+178 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+179 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+180 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+181 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+182 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+183 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+184 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+185 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+186 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+187 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+188 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+189 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+190 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+191 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+192 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+193 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+194 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+195 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+196 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+197 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+198 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+199 6 ark z/IgEAQYIBpOw 292 1 mh6947,m215,ark /usr/ark 
+200 6 kfc 7W6ZdiDwb3kZc 303 1 m6581,m266 /usr/guest 
+201 6 rob xOkmkcOe3Nrgc 304 1 m0130,m322 /usr/guest 
+202 7 theo cscWu8sY7LXaM 307 1 m8417,m169 /usr/guest /bin/sh
+203 6 djr 1Jk/Y729gZOS6 309 1 M7701,M097 /usr/guest 
+204 6 wmc 9IjUIKaH9J3BQ 312 1 mh8444,m050,wmco /usr/guest 
+205 6 bart /jEdquTKW.ytM 313 1  /usr/guest /bin/sh
+206 6 sally B/fSPToWep5DQ 314 1  /usr/guest /bin/sh
+207 6 ehg kDDmV7EV6Rgb2 320 1 mh8732,m050,ehg /usr/ehg 
+208 5 dds m7QmYNMtgj89g 324 1  /usr/dds 
+209 5 libr sorry 330 1  /usr/mel/books 
+210 6 dbm 7Ae8dDNmT00bI 334 1 m8896,m091 /usr/guest 
+211 6 srm w7t1dxime7v6E 362 1  /usr/srm csh
+212 5 jkh e9fuiOFbFISOk 363 1  /usr/guest 
+213 5 aek IIioZy5hT7c4o 365 1  /usr/guest 
+214 6 tac wM4MxaujpUd5E 377 1 mh0000,m000 /usr/tac 
+215 6 jwg m0gyWvNpfv5mk 454 1 mh8632,m336 /usr/jwg 
+216 5 hania kUjpPUhNMmqs. 501 1  /usr/guest 
+217 5 jerq Dr3oM/S2pl2jY 502 1  /usr/jerq/wrap 
+218 5 kjs QVKFALdfgyCpw 503 1  /usr/tgs/kjs 
+219 5 jim DP6t0XVwlWOqw 632 1  /usr/guest 
+220 6 bwk1 seBQIwB6RQq9s 999 1 mh1548,m301 /usr/bwk 
+221 6 claire t6M0uDxCE7h7E 328 1 mh9323,m147 /usr/claire 
+222 6 egc xZX3RQm9R4w3. 297 1 m0000,m000 /usr/egc 
+223 6 root FnYk2ARoSqy5s 0 1 m0130,m322 / 
+224 6 daemon x 1 1 m0000,m000 / 
+225 6 sys sorry 2 2 m0130,m322 /usr/sys 
+226 6 bin sorry 3 4 m0130,m322 /bin 
+227 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+228 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+229 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+230 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+231 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+232 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+233 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+234 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+235 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+236 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+237 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+238 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+239 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+240 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+241 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+242 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+243 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+244 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+245 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+246 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+247 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+248 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+249 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+250 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+251 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+252 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+253 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+254 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+255 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+256 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+257 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+258 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+259 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+260 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+261 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+262 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+263 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+264 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+265 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+266 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+267 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+268 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+269 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+270 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+271 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+272 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+273 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+274 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+275 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+276 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+277 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+278 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+279 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+280 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+281 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+282 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+283 2 libr sorry:330:1::/usr/mel/books:
+284 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+285 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+286 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+287 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+288 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+289 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+290 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+291 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+292 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+293 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+294 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+295 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+296 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+297 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+298 2 daemon x:1:1:m0000,m000:/:
+299 2 sys sorry:2:2:m0130,m322:/usr/sys:
+300 2 bin sorry:3:4:m0130,m322:/bin:
+301 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+302 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+303 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+304 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+305 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+306 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+307 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+308 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+309 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+310 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+311 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+312 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+313 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+314 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+315 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+316 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+317 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+318 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+319 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+320 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+321 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+322 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+323 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+324 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+325 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+326 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+327 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+328 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+329 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+330 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+331 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+332 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+333 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+334 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+335 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+336 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+337 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+338 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+339 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+340 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+341 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+342 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+343 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+344 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+345 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+346 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+347 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+348 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+349 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+350 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+351 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+352 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+353 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+354 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+355 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+356 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+357 2 libr sorry:330:1::/usr/mel/books:
+358 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+359 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+360 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+361 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+362 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+363 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+364 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+365 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+366 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+367 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+368 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+369 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+370 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+371 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+372 2 daemon x:1:1:m0000,m000:/:
+373 2 sys sorry:2:2:m0130,m322:/usr/sys:
+374 2 bin sorry:3:4:m0130,m322:/bin:
+375 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+376 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+377 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+378 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+379 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+380 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+381 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+382 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+383 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+384 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+385 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+386 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+387 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+388 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+389 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+390 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+391 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+392 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+393 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+394 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+395 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+396 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+397 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+398 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+399 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+400 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+401 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+402 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+403 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+404 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+405 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+406 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+407 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+408 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+409 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+410 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+411 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+412 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+413 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+414 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+415 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+416 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+417 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+418 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+419 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+420 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+421 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+422 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+423 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+424 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+425 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+426 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+427 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+428 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+429 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+430 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+431 2 libr sorry:330:1::/usr/mel/books:
+432 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+433 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+434 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+435 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+436 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+437 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+438 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+439 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+440 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+441 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+442 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+443 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+444 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+445 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+446 2 daemon x:1:1:m0000,m000:/:
+447 2 sys sorry:2:2:m0130,m322:/usr/sys:
+448 2 bin sorry:3:4:m0130,m322:/bin:
+449 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+450 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+451 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+452 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+453 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+454 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+455 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+456 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+457 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+458 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+459 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+460 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+461 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+462 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+463 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+464 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+465 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+466 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+467 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+468 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+469 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+470 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+471 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+472 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+473 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+474 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+475 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+476 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+477 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+478 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+479 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+480 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+481 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+482 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+483 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+484 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+485 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+486 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+487 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+488 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+489 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+490 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+491 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+492 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+493 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+494 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+495 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+496 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+497 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+498 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+499 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+500 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+501 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+502 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+503 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+504 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+505 2 libr sorry:330:1::/usr/mel/books:
+506 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+507 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+508 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+509 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+510 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+511 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+512 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+513 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+514 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+515 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+516 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+517 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+518 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+519 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+520 2 daemon x:1:1:m0000,m000:/:
+521 2 sys sorry:2:2:m0130,m322:/usr/sys:
+522 2 bin sorry:3:4:m0130,m322:/bin:
+523 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+524 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+525 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+526 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+527 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+528 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+529 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+530 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+531 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+532 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+533 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+534 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+535 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+536 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+537 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+538 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+539 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+540 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+541 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+542 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+543 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+544 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+545 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+546 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+547 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+548 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+549 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+550 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+551 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+552 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+553 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+554 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+555 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+556 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+557 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+558 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+559 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+560 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+561 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+562 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+563 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+564 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+565 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+566 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+567 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+568 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+569 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+570 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+571 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+572 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+573 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+574 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+575 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+576 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+577 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+578 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+579 2 libr sorry:330:1::/usr/mel/books:
+580 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+581 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+582 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+583 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+584 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+585 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+586 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+587 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+588 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+589 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+590 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+591 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+592 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+593 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+594 2 daemon x:1:1:m0000,m000:/:
+595 2 sys sorry:2:2:m0130,m322:/usr/sys:
+596 2 bin sorry:3:4:m0130,m322:/bin:
+597 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+598 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+599 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+600 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+601 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+602 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+603 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+604 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+605 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+606 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+607 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+608 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+609 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+610 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+611 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+612 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+613 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+614 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+615 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+616 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+617 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+618 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+619 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+620 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+621 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+622 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+623 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+624 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+625 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+626 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+627 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+628 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+629 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+630 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+631 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+632 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+633 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+634 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+635 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+636 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+637 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+638 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+639 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+640 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+641 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+642 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+643 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+644 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+645 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+646 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+647 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+648 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+649 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+650 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+651 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+652 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+653 2 libr sorry:330:1::/usr/mel/books:
+654 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+655 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+656 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+657 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+658 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+659 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+660 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+661 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+662 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+663 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+664 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+665 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+666 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+667 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+668 2 daemon x:1:1:m0000,m000:/:
+669 2 sys sorry:2:2:m0130,m322:/usr/sys:
+670 2 bin sorry:3:4:m0130,m322:/bin:
+671 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+672 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+673 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+674 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+675 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+676 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+677 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+678 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+679 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+680 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+681 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+682 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+683 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+684 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+685 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+686 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+687 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+688 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+689 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+690 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+691 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+692 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+693 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+694 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+695 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+696 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+697 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+698 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+699 6 jhcroot FnYk2ARoSqy5s 0 1 m0130,m322 / 
+700 6 daemon x 1 1 m0000,m000 / 
+701 6 sys sorry 2 2 m0130,m322 /usr/sys 
+702 6 bin sorry 3 4 m0130,m322 /bin 
+703 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+704 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+705 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+706 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+707 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+708 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+709 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+710 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+711 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+712 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+713 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+714 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+715 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+716 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+717 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+718 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+719 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+720 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+721 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+722 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+723 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+724 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+725 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+726 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+727 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+728 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+729 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+730 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+731 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+732 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+733 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+734 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+735 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+736 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+737 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+738 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+739 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+740 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+741 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+742 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+743 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+744 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+745 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+746 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+747 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+748 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+749 6 ark z/IgEAQYIBpOw 292 1 mh6947,m215,ark /usr/ark 
+750 6 kfc 7W6ZdiDwb3kZc 303 1 m6581,m266 /usr/guest 
+751 6 rob xOkmkcOe3Nrgc 304 1 m0130,m322 /usr/guest 
+752 7 theo cscWu8sY7LXaM 307 1 m8417,m169 /usr/guest /bin/sh
+753 6 djr 1Jk/Y729gZOS6 309 1 M7701,M097 /usr/guest 
+754 6 wmc 9IjUIKaH9J3BQ 312 1 mh8444,m050,wmco /usr/guest 
+755 6 bart /jEdquTKW.ytM 313 1  /usr/guest /bin/sh
+756 6 sally B/fSPToWep5DQ 314 1  /usr/guest /bin/sh
+757 6 ehg kDDmV7EV6Rgb2 320 1 mh8732,m050,ehg /usr/ehg 
+758 5 dds m7QmYNMtgj89g 324 1  /usr/dds 
+759 5 libr sorry 330 1  /usr/mel/books 
+760 6 dbm 7Ae8dDNmT00bI 334 1 m8896,m091 /usr/guest 
+761 6 srm w7t1dxime7v6E 362 1  /usr/srm csh
+762 5 jkh e9fuiOFbFISOk 363 1  /usr/guest 
+763 5 aek IIioZy5hT7c4o 365 1  /usr/guest 
+764 6 tac wM4MxaujpUd5E 377 1 mh0000,m000 /usr/tac 
+765 6 jwg m0gyWvNpfv5mk 454 1 mh8632,m336 /usr/jwg 
+766 5 hania kUjpPUhNMmqs. 501 1  /usr/guest 
+767 5 jerq Dr3oM/S2pl2jY 502 1  /usr/jerq/wrap 
+768 5 kjs QVKFALdfgyCpw 503 1  /usr/tgs/kjs 
+769 5 jim DP6t0XVwlWOqw 632 1  /usr/guest 
+770 6 bwk1 seBQIwB6RQq9s 999 1 mh1548,m301 /usr/bwk 
+771 6 claire t6M0uDxCE7h7E 328 1 mh9323,m147 /usr/claire 
+772 6 egc xZX3RQm9R4w3. 297 1 m0000,m000 /usr/egc 
+773 6 root FnYk2ARoSqy5s 0 1 m0130,m322 / 
+774 6 daemon x 1 1 m0000,m000 / 
+775 6 sys sorry 2 2 m0130,m322 /usr/sys 
+776 6 bin sorry 3 4 m0130,m322 /bin 
+777 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+778 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+779 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+780 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+781 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+782 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+783 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+784 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+785 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+786 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+787 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+788 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+789 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+790 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+791 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+792 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+793 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+794 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+795 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+796 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+797 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+798 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+799 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+800 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+801 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+802 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+803 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+804 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+805 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+806 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+807 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+808 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+809 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+810 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+811 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+812 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+813 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+814 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+815 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+816 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+817 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+818 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+819 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+820 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+821 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+822 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+823 6 ark z/IgEAQYIBpOw 292 1 mh6947,m215,ark /usr/ark 
+824 6 kfc 7W6ZdiDwb3kZc 303 1 m6581,m266 /usr/guest 
+825 6 rob xOkmkcOe3Nrgc 304 1 m0130,m322 /usr/guest 
+826 7 theo cscWu8sY7LXaM 307 1 m8417,m169 /usr/guest /bin/sh
+827 6 djr 1Jk/Y729gZOS6 309 1 M7701,M097 /usr/guest 
+828 6 wmc 9IjUIKaH9J3BQ 312 1 mh8444,m050,wmco /usr/guest 
+829 6 bart /jEdquTKW.ytM 313 1  /usr/guest /bin/sh
+830 6 sally B/fSPToWep5DQ 314 1  /usr/guest /bin/sh
+831 6 ehg kDDmV7EV6Rgb2 320 1 mh8732,m050,ehg /usr/ehg 
+832 5 dds m7QmYNMtgj89g 324 1  /usr/dds 
+833 5 libr sorry 330 1  /usr/mel/books 
+834 6 dbm 7Ae8dDNmT00bI 334 1 m8896,m091 /usr/guest 
+835 6 srm w7t1dxime7v6E 362 1  /usr/srm csh
+836 5 jkh e9fuiOFbFISOk 363 1  /usr/guest 
+837 5 aek IIioZy5hT7c4o 365 1  /usr/guest 
+838 6 tac wM4MxaujpUd5E 377 1 mh0000,m000 /usr/tac 
+839 6 jwg m0gyWvNpfv5mk 454 1 mh8632,m336 /usr/jwg 
+840 5 hania kUjpPUhNMmqs. 501 1  /usr/guest 
+841 5 jerq Dr3oM/S2pl2jY 502 1  /usr/jerq/wrap 
+842 5 kjs QVKFALdfgyCpw 503 1  /usr/tgs/kjs 
+843 5 jim DP6t0XVwlWOqw 632 1  /usr/guest 
+844 6 bwk1 seBQIwB6RQq9s 999 1 mh1548,m301 /usr/bwk 
+845 6 claire t6M0uDxCE7h7E 328 1 mh9323,m147 /usr/claire 
+846 6 egc xZX3RQm9R4w3. 297 1 m0000,m000 /usr/egc 
+847 6 root FnYk2ARoSqy5s 0 1 m0130,m322 / 
+848 6 daemon x 1 1 m0000,m000 / 
+849 6 sys sorry 2 2 m0130,m322 /usr/sys 
+850 6 bin sorry 3 4 m0130,m322 /bin 
+851 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+852 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+853 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+854 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+855 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+856 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+857 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+858 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+859 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+860 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+861 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+862 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+863 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+864 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+865 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+866 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+867 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+868 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+869 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+870 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+871 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+872 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+873 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+874 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+875 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+876 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+877 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+878 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+879 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+880 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+881 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+882 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+883 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+884 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+885 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+886 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+887 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+888 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+889 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+890 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+891 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+892 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+893 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+894 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+895 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+896 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+897 6 ark z/IgEAQYIBpOw 292 1 mh6947,m215,ark /usr/ark 
+898 6 kfc 7W6ZdiDwb3kZc 303 1 m6581,m266 /usr/guest 
+899 6 rob xOkmkcOe3Nrgc 304 1 m0130,m322 /usr/guest 
+900 7 theo cscWu8sY7LXaM 307 1 m8417,m169 /usr/guest /bin/sh
+901 6 djr 1Jk/Y729gZOS6 309 1 M7701,M097 /usr/guest 
+902 6 wmc 9IjUIKaH9J3BQ 312 1 mh8444,m050,wmco /usr/guest 
+903 6 bart /jEdquTKW.ytM 313 1  /usr/guest /bin/sh
+904 6 sally B/fSPToWep5DQ 314 1  /usr/guest /bin/sh
+905 6 ehg kDDmV7EV6Rgb2 320 1 mh8732,m050,ehg /usr/ehg 
+906 5 dds m7QmYNMtgj89g 324 1  /usr/dds 
+907 5 libr sorry 330 1  /usr/mel/books 
+908 6 dbm 7Ae8dDNmT00bI 334 1 m8896,m091 /usr/guest 
+909 6 srm w7t1dxime7v6E 362 1  /usr/srm csh
+910 5 jkh e9fuiOFbFISOk 363 1  /usr/guest 
+911 5 aek IIioZy5hT7c4o 365 1  /usr/guest 
+912 6 tac wM4MxaujpUd5E 377 1 mh0000,m000 /usr/tac 
+913 6 jwg m0gyWvNpfv5mk 454 1 mh8632,m336 /usr/jwg 
+914 5 hania kUjpPUhNMmqs. 501 1  /usr/guest 
+915 5 jerq Dr3oM/S2pl2jY 502 1  /usr/jerq/wrap 
+916 5 kjs QVKFALdfgyCpw 503 1  /usr/tgs/kjs 
+917 5 jim DP6t0XVwlWOqw 632 1  /usr/guest 
+918 6 bwk1 seBQIwB6RQq9s 999 1 mh1548,m301 /usr/bwk 
+919 6 claire t6M0uDxCE7h7E 328 1 mh9323,m147 /usr/claire 
+920 6 egc xZX3RQm9R4w3. 297 1 m0000,m000 /usr/egc 
+921 6 root FnYk2ARoSqy5s 0 1 m0130,m322 / 
+922 6 daemon x 1 1 m0000,m000 / 
+923 6 sys sorry 2 2 m0130,m322 /usr/sys 
+924 6 bin sorry 3 4 m0130,m322 /bin 
+925 6 rhm Jxoi/5WRkeSf2 5 1 m0130,m322 /usr/guest 
+926 6 ken X.68wd1.ijayM 6 1 m0130,m322 /usr/guest 
+927 6 dmr C4u3dJWbg7RCk 7 1 mh1092,m069 /usr/guest/dmr 
+928 6 doug Ki71crWGxw/yM 8 1 m1660,m025 /usr/guest 
+929 6 bwk cI/xCTQIhLiIs 9 1 mh1548,m301 /usr/bwk 
+930 6 greg aP/aSvprvNzjs 10 1 m0130,m322 /usr/guest 
+931 6 tdk BpqFZxM1OM8fs 12 1 m0130,m322 /usr/tdk 
+932 6 ava 39pE5M497AxxA 15 1 m1357,m242 /usr/ava 
+933 6 scj y937pkRi0VkSQ 24 1 m5190,m292 /usr/guest 
+934 6 mel WdR3IjGmtatqE 26 1 m2019,m285,pounce,lesk /usr/guest 
+935 6 agf X3yQDkiqWmPJg 34 1 m1699,m245 /usr/guest 
+936 6 llc Z/l25S2gaFn7U 41 1 m1650,m324 /usr/guest 
+937 6 lem JuvkSQUElv7mE 43 1 m0220,m157,l /usr/guest 
+938 6 uucp sorry 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+939 7 nuucp vR1/qGT0tTmKY 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+940 6 duucp FvLWIgnf7/Yps 48 1 mh2019,m285,nowitz /usr/spool/uucp 
+941 6 spm NeULgAzcCIE7Q 49 1 m1988,m322 /usr/guest 
+942 6 mb 5qmRMH553bNrQ 83 1 m5163,m207 /usr/guest 
+943 6 sif YExH0DpvsP6w6 91 1 m5192,m044 /usr/guest 
+944 6 dot cThsU.QsIRNgw 99 1 m5579,m048 /usr/guest 
+945 6 rje ti0JsP1n6fIMc 109 1 m5429,m096,jane /usr/guest 
+946 6 vgl SUcT5i54Zr97M 112 1 m5579,m048 /usr/guest 
+947 6 jrv Gaov1FacwJWRk 114 1 m3887,m204 /usr/guest 
+948 6 nls 8lZyoosHv82sA 130 1 m4216,m050 /usr/guest 
+949 6 met C7iNv/YNUuK4Y 132 1 m6251,m322 /usr/guest 
+950 6 sue CWSau82zCx4TI 156 1 m2591,m148,2c576 /usr/guest 
+951 6 ravi rvJNlk5jwLXK6 167 1 m0000,m322 /usr/guest 
+952 7 pjw xNQy//GDa8FFg 170 1 m6534,m301 /usr/guest /bin/csh
+953 5 jhc FueJau/xGh7TI 171 1  /usr/guest 
+954 6 lck DRw4p0msMLxDk 172 1 m6532,m149 /usr/guest 
+955 6 moh fWVEfxwIox8tc 213 1 m7842,m212,home /usr/guest 
+956 6 cmb joVuRF4djg5C. 214 1 m1660,m025 /usr/guest 
+957 6 dave ABfXiO0cMc7r. 225 1 mh8451,m040 /usr/guest 
+958 6 mihalis mwZa8KXHRzkqE 230 1 m2019,m285 /usr/mihalis 
+959 7 tgs XRG6tBPcz0kq2 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+960 7 uucpa Tqj9p7MbSckWM 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+961 6 bs fRwQb5d9OGKf6 251 1 m3887,m204 /usr/guest 
+962 6 wsb FAV9YYz8p9E7A 254 1 m2591,m148 /usr/guest 
+963 7 uucpb A3mRwDQ93/g6o 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+964 7 cvw QyAYytOfVlwU6 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+965 6 bsb 2ovW8RVTtCJnc 268 1 mh8092,m150 /usr/bsb 
+966 6 dsj UWawW3hN0sxAM 276 1 mh6784,m164 /usr/dsj 
+967 6 mrg s6Hg32FrhOATs 277 1 mh6784,m164 /usr/mrg 
+968 6 lwf FF27akAjJ5MOs 281 1 mh8085,mh102,lwf /usr/guest 
+969 6 kam ze/k68Ms3dthg 287 1 m5579,m048 /usr/guest 
+970 6 ejs /cyBUkbW.D7uU 290 1 m0000,m000 /usr/guest 
+971 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+972 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+973 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+974 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+975 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+976 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+977 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+978 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+979 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+980 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+981 2 libr sorry:330:1::/usr/mel/books:
+982 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+983 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+984 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+985 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+986 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+987 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+988 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+989 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+990 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+991 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+992 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+993 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+994 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+995 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+996 2 daemon x:1:1:m0000,m000:/:
+997 2 sys sorry:2:2:m0130,m322:/usr/sys:
+998 2 bin sorry:3:4:m0130,m322:/bin:
+999 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+1000 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+1001 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+1002 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+1003 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+1004 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+1005 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+1006 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+1007 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+1008 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+1009 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+1010 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+1011 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+1012 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1013 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1014 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1015 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+1016 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+1017 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+1018 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+1019 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+1020 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+1021 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+1022 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+1023 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+1024 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+1025 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+1026 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+1027 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+1028 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+1029 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+1030 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+1031 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+1032 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+1033 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+1034 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1035 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+1036 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+1037 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1038 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+1039 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+1040 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+1041 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+1042 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+1043 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+1044 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+1045 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+1046 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+1047 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+1048 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+1049 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+1050 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+1051 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+1052 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+1053 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+1054 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+1055 2 libr sorry:330:1::/usr/mel/books:
+1056 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+1057 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+1058 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+1059 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+1060 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+1061 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+1062 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+1063 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+1064 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+1065 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+1066 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+1067 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+1068 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+1069 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+1070 2 daemon x:1:1:m0000,m000:/:
+1071 2 sys sorry:2:2:m0130,m322:/usr/sys:
+1072 2 bin sorry:3:4:m0130,m322:/bin:
+1073 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+1074 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+1075 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+1076 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+1077 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+1078 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+1079 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+1080 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+1081 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+1082 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+1083 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+1084 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+1085 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+1086 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1087 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1088 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1089 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+1090 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+1091 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+1092 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+1093 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+1094 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+1095 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+1096 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+1097 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+1098 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+1099 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+1100 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+1101 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+1102 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+1103 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+1104 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+1105 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+1106 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+1107 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+1108 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1109 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+1110 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+1111 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1112 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+1113 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+1114 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+1115 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+1116 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+1117 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+1118 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+1119 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+1120 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+1121 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+1122 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+1123 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+1124 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+1125 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+1126 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+1127 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+1128 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+1129 2 libr sorry:330:1::/usr/mel/books:
+1130 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+1131 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+1132 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+1133 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+1134 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+1135 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+1136 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+1137 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+1138 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+1139 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+1140 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+1141 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+1142 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+1143 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+1144 2 daemon x:1:1:m0000,m000:/:
+1145 2 sys sorry:2:2:m0130,m322:/usr/sys:
+1146 2 bin sorry:3:4:m0130,m322:/bin:
+1147 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+1148 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+1149 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+1150 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+1151 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+1152 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+1153 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+1154 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+1155 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+1156 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+1157 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+1158 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+1159 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+1160 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1161 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1162 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1163 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+1164 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+1165 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+1166 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+1167 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+1168 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+1169 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+1170 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+1171 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+1172 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+1173 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+1174 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+1175 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+1176 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+1177 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+1178 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+1179 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+1180 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+1181 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+1182 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1183 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+1184 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+1185 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1186 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+1187 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+1188 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+1189 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+1190 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+1191 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+1192 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+1193 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+1194 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+1195 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+1196 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+1197 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+1198 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+1199 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+1200 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+1201 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+1202 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+1203 2 libr sorry:330:1::/usr/mel/books:
+1204 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+1205 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+1206 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+1207 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+1208 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+1209 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+1210 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+1211 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+1212 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+1213 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+1214 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+1215 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+1216 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+1217 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+1218 2 daemon x:1:1:m0000,m000:/:
+1219 2 sys sorry:2:2:m0130,m322:/usr/sys:
+1220 2 bin sorry:3:4:m0130,m322:/bin:
+1221 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+1222 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+1223 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+1224 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+1225 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+1226 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+1227 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+1228 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+1229 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+1230 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+1231 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+1232 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+1233 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+1234 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1235 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1236 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1237 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+1238 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+1239 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+1240 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+1241 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+1242 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+1243 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+1244 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+1245 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+1246 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+1247 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+1248 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+1249 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+1250 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+1251 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+1252 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+1253 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+1254 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+1255 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+1256 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1257 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+1258 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+1259 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1260 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+1261 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+1262 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+1263 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+1264 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+1265 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+1266 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+1267 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+1268 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+1269 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+1270 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+1271 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+1272 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+1273 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+1274 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+1275 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+1276 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+1277 2 libr sorry:330:1::/usr/mel/books:
+1278 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+1279 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+1280 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+1281 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+1282 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+1283 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+1284 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+1285 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+1286 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+1287 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+1288 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+1289 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+1290 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+1291 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+1292 2 daemon x:1:1:m0000,m000:/:
+1293 2 sys sorry:2:2:m0130,m322:/usr/sys:
+1294 2 bin sorry:3:4:m0130,m322:/bin:
+1295 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+1296 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+1297 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+1298 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+1299 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+1300 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+1301 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+1302 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+1303 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+1304 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+1305 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+1306 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+1307 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+1308 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1309 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1310 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1311 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+1312 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+1313 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+1314 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+1315 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+1316 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+1317 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+1318 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+1319 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+1320 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+1321 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+1322 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+1323 2 jhc FueJau/xGh7TI:171:1::/usr/guest:
+1324 2 lck DRw4p0msMLxDk:172:1:m6532,m149:/usr/guest:
+1325 2 moh fWVEfxwIox8tc:213:1:m7842,m212,home:/usr/guest:
+1326 2 cmb joVuRF4djg5C.:214:1:m1660,m025:/usr/guest:
+1327 2 dave ABfXiO0cMc7r.:225:1:mh8451,m040:/usr/guest:
+1328 2 mihalis mwZa8KXHRzkqE:230:1:m2019,m285:/usr/mihalis:
+1329 2 tgs XRG6tBPcz0kq2:231:1:mh7461,m025:/usr/tgs:/usr/cvw/bin/sh
+1330 2 uucpa Tqj9p7MbSckWM:238:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1331 2 bs fRwQb5d9OGKf6:251:1:m3887,m204:/usr/guest:
+1332 2 wsb FAV9YYz8p9E7A:254:1:m2591,m148:/usr/guest:
+1333 2 uucpb A3mRwDQ93/g6o:259:1:mh0000,m000:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1334 2 cvw QyAYytOfVlwU6:266:1:mh1548,m301:/usr/cvw:/usr/cvw/bin/sh
+1335 2 bsb 2ovW8RVTtCJnc:268:1:mh8092,m150:/usr/bsb:
+1336 2 dsj UWawW3hN0sxAM:276:1:mh6784,m164:/usr/dsj:
+1337 2 mrg s6Hg32FrhOATs:277:1:mh6784,m164:/usr/mrg:
+1338 2 lwf FF27akAjJ5MOs:281:1:mh8085,mh102,lwf:/usr/guest:
+1339 2 kam ze/k68Ms3dthg:287:1:m5579,m048:/usr/guest:
+1340 2 ejs /cyBUkbW.D7uU:290:1:m0000,m000:/usr/guest:
+1341 2 ark z/IgEAQYIBpOw:292:1:mh6947,m215,ark:/usr/ark:
+1342 2 kfc 7W6ZdiDwb3kZc:303:1:m6581,m266:/usr/guest:
+1343 2 rob xOkmkcOe3Nrgc:304:1:m0130,m322:/usr/guest:
+1344 2 theo cscWu8sY7LXaM:307:1:m8417,m169:/usr/guest:/bin/sh
+1345 2 djr 1Jk/Y729gZOS6:309:1:M7701,M097:/usr/guest:
+1346 2 wmc 9IjUIKaH9J3BQ:312:1:mh8444,m050,wmco:/usr/guest:
+1347 2 bart /jEdquTKW.ytM:313:1::/usr/guest:/bin/sh
+1348 2 sally B/fSPToWep5DQ:314:1::/usr/guest:/bin/sh
+1349 2 ehg kDDmV7EV6Rgb2:320:1:mh8732,m050,ehg:/usr/ehg:
+1350 2 dds m7QmYNMtgj89g:324:1::/usr/dds:
+1351 2 libr sorry:330:1::/usr/mel/books:
+1352 2 dbm 7Ae8dDNmT00bI:334:1:m8896,m091:/usr/guest:
+1353 2 srm w7t1dxime7v6E:362:1::/usr/srm:csh
+1354 2 jkh e9fuiOFbFISOk:363:1::/usr/guest:
+1355 2 aek IIioZy5hT7c4o:365:1::/usr/guest:
+1356 2 tac wM4MxaujpUd5E:377:1:mh0000,m000:/usr/tac:
+1357 2 jwg m0gyWvNpfv5mk:454:1:mh8632,m336:/usr/jwg:
+1358 2 hania kUjpPUhNMmqs.:501:1::/usr/guest:
+1359 2 jerq Dr3oM/S2pl2jY:502:1::/usr/jerq/wrap:
+1360 2 kjs QVKFALdfgyCpw:503:1::/usr/tgs/kjs:
+1361 2 jim DP6t0XVwlWOqw:632:1::/usr/guest:
+1362 2 bwk1 seBQIwB6RQq9s:999:1:mh1548,m301:/usr/bwk:
+1363 2 claire t6M0uDxCE7h7E:328:1:mh9323,m147:/usr/claire:
+1364 2 egc xZX3RQm9R4w3.:297:1:m0000,m000:/usr/egc:
+1365 2 root FnYk2ARoSqy5s:0:1:m0130,m322:/:
+1366 2 daemon x:1:1:m0000,m000:/:
+1367 2 sys sorry:2:2:m0130,m322:/usr/sys:
+1368 2 bin sorry:3:4:m0130,m322:/bin:
+1369 2 rhm Jxoi/5WRkeSf2:5:1:m0130,m322:/usr/guest:
+1370 2 ken X.68wd1.ijayM:6:1:m0130,m322:/usr/guest:
+1371 2 dmr C4u3dJWbg7RCk:7:1:mh1092,m069:/usr/guest/dmr:
+1372 2 doug Ki71crWGxw/yM:8:1:m1660,m025:/usr/guest:
+1373 2 bwk cI/xCTQIhLiIs:9:1:mh1548,m301:/usr/bwk:
+1374 2 greg aP/aSvprvNzjs:10:1:m0130,m322:/usr/guest:
+1375 2 tdk BpqFZxM1OM8fs:12:1:m0130,m322:/usr/tdk:
+1376 2 ava 39pE5M497AxxA:15:1:m1357,m242:/usr/ava:
+1377 2 scj y937pkRi0VkSQ:24:1:m5190,m292:/usr/guest:
+1378 2 mel WdR3IjGmtatqE:26:1:m2019,m285,pounce,lesk:/usr/guest:
+1379 2 agf X3yQDkiqWmPJg:34:1:m1699,m245:/usr/guest:
+1380 2 llc Z/l25S2gaFn7U:41:1:m1650,m324:/usr/guest:
+1381 2 lem JuvkSQUElv7mE:43:1:m0220,m157,l:/usr/guest:
+1382 2 uucp sorry:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1383 2 nuucp vR1/qGT0tTmKY:48:1:mh2019,m285,uucp:/usr/spool/uucppublic:/usr/lib/uucp/uucico
+1384 2 duucp FvLWIgnf7/Yps:48:1:mh2019,m285,nowitz:/usr/spool/uucp:
+1385 2 spm NeULgAzcCIE7Q:49:1:m1988,m322:/usr/guest:
+1386 2 mb 5qmRMH553bNrQ:83:1:m5163,m207:/usr/guest:
+1387 2 sif YExH0DpvsP6w6:91:1:m5192,m044:/usr/guest:
+1388 2 dot cThsU.QsIRNgw:99:1:m5579,m048:/usr/guest:
+1389 2 rje ti0JsP1n6fIMc:109:1:m5429,m096,jane:/usr/guest:
+1390 2 vgl SUcT5i54Zr97M:112:1:m5579,m048:/usr/guest:
+1391 2 jrv Gaov1FacwJWRk:114:1:m3887,m204:/usr/guest:
+1392 2 nls 8lZyoosHv82sA:130:1:m4216,m050:/usr/guest:
+1393 2 met C7iNv/YNUuK4Y:132:1:m6251,m322:/usr/guest:
+1394 2 sue CWSau82zCx4TI:156:1:m2591,m148,2c576:/usr/guest:
+1395 2 ravi rvJNlk5jwLXK6:167:1:m0000,m322:/usr/guest:
+1396 2 pjw xNQy//GDa8FFg:170:1:m6534,m301:/usr/guest:/bin/csh
+1397 1 jhc

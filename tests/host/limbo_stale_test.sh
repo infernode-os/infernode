@@ -19,6 +19,10 @@
 #   inlined call's argument let go before its element is used, which
 #   the compiler in Limbo still did), go through it too;
 #
+# limbo_globalcall_test (a tuple or adt built in a global a member at
+# a time, a call for a later member assigning the global) is run the
+# same ways: as built, and compiled by the compiler in Limbo;
+#
 # checks that the two compilers give the same module for each, byte
 # for byte, so that one does not quietly lose a change the other has;
 #
@@ -56,15 +60,18 @@ runit() {
 	fi
 }
 
-for mode in -c0 -c1; do
-	runit "limbo_stale_test compiled by limbo in C" /dis/tests/limbo_stale_test.dis $mode
+for t in limbo_stale_test limbo_globalcall_test; do
+	[ -f dis/tests/$t.dis ] || { fail "dis/tests/$t.dis not built"; continue; }
+	for mode in -c0 -c1; do
+		runit "$t compiled by limbo in C" /dis/tests/$t.dis $mode
+	done
 done
 
 W=tmp/limbo_stale_test.$$
 mkdir -p "$W" || { echo "SKIP: cannot make $ROOT/$W"; exit 77; }
 trap 'rm -rf "$ROOT/$W"' EXIT INT TERM
 
-for t in limbo_stale_test limbo_asgcall_test limbo_inline_test; do
+for t in limbo_stale_test limbo_asgcall_test limbo_inline_test limbo_globalcall_test; do
 	cp tests/$t.b "$W/"
 	out=$(with_timeout "$TIMEOUT" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "cd /$W; limbo -I/module -gw -o $t.hosted.dis $t.b; echo halt > /dev/sysctl" 2>&1 < /dev/null)
 	if [ ! -s "$W/$t.hosted.dis" ]; then

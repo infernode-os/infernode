@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+#
+# awkfuzz -- random awk programs run by InferNode's awk and onetrue-awk,
+# compared.
+#
+#	awkfuzz [-n count] [-s seed] [-b batch] [-j jobs] [-t secs]
+#		[-m modes] [-K kinds] [--ref AWK | --answers FILE] [-k] [-q]
+#	awkfuzz --record FILE -n count -s seed [--ref AWK]
+#	awkfuzz -r DIR [--ref AWK]	cut a failing case down
+#	awkfuzz -x DIR [--ref AWK]	run one case, show both
+#
+# Each case is a program and its input from tools/awkfuzz/gen.py (seed s,
+# s+1, ...; gen.py says what each kind of case does and what is left out
+# so that two correct awks print the same). InferNode's awk (dis/awk.dis)
+# runs it in the emulator, under each mode (by default -c1); onetrue-awk,
+# the awk ours descends from, runs it on the host (original-awk,
+# onetrue-awk or bwk-awk on PATH, or --ref). A case fails when
+#
+#	differ	the standard output differs, or one exits 0 and the other
+#		does not
+#	crash	ours printed a crash's signature (a Broken Prog, a fault)
+#	hang	ours ran past the time limit and onetrue-awk did not
+#
+# and is not compared when onetrue-awk itself dies by a signal or runs
+# past the limit (counted as "ref" in the summary).
+#
+# Cases run in batches (-b), one emulator to a batch, a batch's cases one
+# after another in its shell; a batch past its time runs again a case at
+# a time, to find the case that hangs.
+#
+# With no onetrue-awk on the host (as on CI), --answers FILE compares with
+# answers recorded from it: one line a case, "seed key status hash", key
+# naming the case's text and hash its output's (SHA-256), so the file is
+# small and a case whose text has changed (gen.py changed) has no answer:
+# that is a failure, "noanswer", and --record FILE (with onetrue-awk)
+# writes the file again for the seeds given.
+#
+# A failed case keeps its program, input, both outputs and what differs in
+# $ROOT/tmp/awkfuzz/fail/<seed>/; -r cuts it down (deleting the program's
+# lines that end "#~" and lines of input while the failure stays the same
+# kind) to min.awk and min.in. A case that shows a real difference becomes
+# one of tests/host/awk/cases.
+#
+#	-n	cases (200); 0 for no end
+#	-s	first seed (the time)
+#	-b	cases in a batch (40)
+#	-j	batches at once (the CPUs)
+#	-t	seconds for a batch (60); a case alone gets a quarter
+#	-m	modes, ';'-separated emu flags ("-c1"; e.g. "-c0;-c1")
+#	-K	kinds, ','-separated (regex,printf,fields,prog)
+#	-k	keep going after a failure (stop at the first otherwise)
+#	-q	no progress line
+#
+# Exit status: 0 no failure, 1 a failure, 2 a usage or setup error, 77
+# nothing to compare with (no onetrue-awk and no --answers) or no
+# emulator.
+#
+# Examples:
+#	tools/awkfuzz/awkfuzz -n 5000 -k		5000 cases, all failures kept
+#	tools/awkfuzz/awkfuzz -K regex -n 2000		regular expressions only
+#	tools/awkfuzz/awkfuzz -r tmp/awkfuzz/fail/1234
+#	tools/awkfuzz/awkfuzz -n 1000 -s 1 -m="-c0;-c1" --answers tools/awkfuzz/answers.txt
+#			as CI runs it ("-m=" as a mode begins with '-')
+#	tools/awkfuzz/awkfuzz --record tools/awkfuzz/answers.txt -n 1000 -s 1
+#			after gen.py changes, with onetrue-awk
+#
+
+import argparse
+import concurrent.futures
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+import gen  # noqa: E402
+
+ALLKINDS = ("regex", "printf", "fields", "prog")
+CRASH = re.compile(r"Broken|SEGV|BUS: addr|panic|sys: trap|illegal instruction|\bfault\b|dereference of nil|array bounds error|negative array size|zero divide|out of memory|module not loaded")
+REFENV = dict(os.environ, LC_ALL="C.UTF-8")
+
+
+def key(c):
+	h = hashlib.sha256((c["prog"] + "\0" + c["input"]).encode()).hexdigest()
+	return h[:16]
+
+
+def ohash(out):
+	return hashlib.sha256(out).hexdigest()[:16]
+
+
+def normstatus(code):
+	return "0" if code in (0, "", None) else "nonzero"
+
+
+def findref(given):
+	if given:
+		return given if shutil.which(given) or os.access(given, os.X_OK) else None
+	for n in ("original-awk", "onetrue-awk", "bwk-awk", "one-true-awk"):
+		p = shutil.which(n)
+		if p:
+			return p
+	return None
+
+
+def run_ref(ref, prog, inp, wd, timeout):
+	"""(out, status) or (None, why) when there is nothing to compare with."""
+	os.makedirs(wd, exist_ok=True)
+	pf = os.path.join(wd, "ref.awk")
+	with open(pf, "w", encoding="utf-8") as f:
+		f.write(prog)
+	try:
+		p = subprocess.run([ref, "-f", pf], input=inp.encode(), stdout=subprocess.PIPE,
+			stderr=subprocess.PIPE, timeout=timeout, cwd=wd, env=REFENV)
+	except subprocess.TimeoutExpired:
+		return None, "ref timeout"
+	if p.returncode < 0:
+		return None, "ref signal %d" % -p.returncode
+	return p.stdout, normstatus(p.returncode)
+
+
+def run_batch(emu, mode, cases, wd, timeout):
+	"""Run cases (a list of (seed, case)) in one emu; a dict seed -> (out, status, err)
+	or seed -> None for the cases of a batch that ran out of time or ended."""
+	if os.path.exists(wd):
+		shutil.rmtree(wd)
+	os.makedirs(wd)
+	iwd = "/" + os.path.relpath(wd, ROOT)
+	lines = ["cd " + iwd]
+	for s, c in cases:
+		with open(os.path.join(wd, "c%d.awk" % s), "w", encoding="utf-8") as f:
+			f.write(c["prog"])
+		with open(os.path.join(wd, "c%d.in" % s), "w", encoding="utf-8") as f:
+			f.write(c["input"])
+		lines.append("awk -f c%d.awk < c%d.in > c%d.out >[2] c%d.err; echo -n $status > c%d.st" % (s, s, s, s, s))
+	lines.append("echo halt > /dev/sysctl")
+	with open(os.path.join(wd, "run.sh"), "w") as f:
+		f.write("\n".join(lines) + "\n")
+	timedout = False
+	# a group of its own: emu's processes are killed together, so none
+	# goes on writing in wd after a timeout
+	p = subprocess.Popen([emu] + mode.split() + ["-r" + ROOT, "/dis/sh.dis", iwd + "/run.sh"],
+		stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+	try:
+		out, _ = p.communicate(timeout=timeout)
+	except subprocess.TimeoutExpired:
+		timedout = True
+		try:
+			os.killpg(p.pid, signal.SIGKILL)
+		except OSError:
+			pass
+		out, _ = p.communicate()
+	try:
+		os.killpg(p.pid, signal.SIGKILL)	# what is left of it after halt
+	except OSError:
+		pass
+	emuout = (out or b"").decode("utf-8", "replace")
+	res = {}
+	for s, c in cases:
+		def rd(n):
+			try:
+				with open(os.path.join(wd, "c%d.%s" % (s, n)), "rb") as f:
+					return f.read()
+			except OSError:
+				return None
+		st = rd("st")
+		if st is None:
+			# a batch that ran out of time, or whose emu ended part way
+			# (one case took the memory every case after it needed):
+			# each case is run again alone
+			if timedout or len(cases) > 1:
+				res[s] = None
+			else:
+				res[s] = (rd("out") or b"", "nostatus", (rd("err") or b"") + emuout.encode())
+		else:
+			res[s] = (rd("out") or b"", normstatus(st.decode()), rd("err") or b"")
+	return res
+
+
+def compare(want, got):
+	"""The kind of failure, or None."""
+	gout, gst, gerr = got
+	if gst == "timeout":
+		return "hang"
+	if CRASH.search(gerr.decode("utf-8", "replace")):
+		return "crash"
+	if want[1] == "hash":
+		return None if (ohash(gout), gst) == (want[0], want[2]) else "differ"
+	if (gout, gst) != want:
+		return "differ"
+	return None
+
+
+def firstdiff(a, b):
+	al = a.decode("utf-8", "replace").split("\n")
+	bl = b.decode("utf-8", "replace").split("\n")
+	for i in range(max(len(al), len(bl))):
+		x = al[i] if i < len(al) else "<none>"
+		y = bl[i] if i < len(bl) else "<none>"
+		if x != y:
+			return i + 1, x, y
+	return None
+
+
+def keep(failroot, seed, c, mode, kind, want, got):
+	d = os.path.join(failroot, str(seed))
+	os.makedirs(d, exist_ok=True)
+	with open(os.path.join(d, "case.awk"), "w", encoding="utf-8") as f:
+		f.write(c["prog"])
+	with open(os.path.join(d, "case.in"), "w", encoding="utf-8") as f:
+		f.write(c["input"])
+	with open(os.path.join(d, "got.out"), "wb") as f:
+		f.write(got[0])
+	with open(os.path.join(d, "got.err"), "wb") as f:
+		f.write(got[2])
+	info = ["seed %d" % seed, "kind %s" % c["kind"], "mode %s" % mode, "failure %s" % kind,
+		"status %s, want %s" % (got[1], want[1] if want[1] != "hash" else want[2])]
+	if want[1] != "hash":
+		with open(os.path.join(d, "want.out"), "wb") as f:
+			f.write(want[0])
+		fd = firstdiff(got[0], want[0])
+		if fd:
+			info.append("line %d:\n  got  %s\n  want %s" % fd)
+	with open(os.path.join(d, "info"), "w") as f:
+		f.write("\n".join(info) + "\n")
+	return d, info
+
+
+def load_answers(path):
+	ans = {}
+	with open(path) as f:
+		for line in f:
+			if line.startswith("#") or not line.strip():
+				continue
+			s, k, st, h = line.split()
+			ans[int(s)] = (k, st, h)
+	return ans
+
+
+def one_alone(emu, mode, s, c, wd, timeout):
+	r = run_batch(emu, mode, [(s, c)], wd, timeout)[s]
+	return r if r is not None else (b"", "timeout", b"")
+
+
+def fuzz(a, emu, ref):
+	kinds = tuple(a.K.split(",")) if a.K else ALLKINDS
+	for k in kinds:
+		if k not in ALLKINDS:
+			sys.exit("awkfuzz: unknown kind %s" % k)
+	modes = [m.strip() for m in a.m.split(";") if m.strip()]
+	answers = load_answers(a.answers) if a.answers else None
+	seed0 = a.s if a.s is not None else int(time.time()) % 1000000000
+	work = os.path.join(ROOT, "tmp", "awkfuzz")
+	failroot = os.path.join(work, "fail")
+	counts = {"pass": 0, "differ": 0, "crash": 0, "hang": 0, "noanswer": 0, "ref": 0}
+	failed = []
+	record = []
+	t0 = time.time()
+	if not a.q:
+		print("awkfuzz: seeds from %d, kinds %s, modes %s, against %s" % (
+			seed0, ",".join(kinds), " ".join(modes), ref or a.answers), flush=True)
+
+	def batches():
+		s = seed0
+		while a.n == 0 or s < seed0 + a.n:
+			n = a.b if a.n == 0 else min(a.b, seed0 + a.n - s)
+			yield [(x, gen.case(x, kinds)) for x in range(s, s + n)]
+			s += n
+
+	def work_on(job, batch):
+		wd = os.path.join(work, "w%d" % job)
+		wants = {}
+		for s, c in batch:
+			if answers is not None and ref is None:
+				an = answers.get(s)
+				if an is None or an[0] != key(c):
+					wants[s] = None
+				else:
+					wants[s] = (an[2], "hash", an[1])
+			else:
+				out, st = run_ref(ref, c["prog"], c["input"], os.path.join(wd, "ref"), a.t / 4)
+				wants[s] = (out, st) if out is not None else ("ref", st)
+		results = []
+		for mode in modes:
+			got = run_batch(emu, mode, batch, os.path.join(wd, "emu"), a.t)
+			for s, c in batch:
+				g = got[s]
+				if g is None:
+					g = one_alone(emu, mode, s, c, os.path.join(wd, "emu1"), a.t / 4)
+				results.append((s, c, mode, wants[s], g))
+		return results
+
+	stop = False
+	done = 0
+	with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
+		it = batches()
+		pending = set()
+		free = list(range(a.j))		# work directories no batch is using
+		slot = {}
+		while not stop:
+			while free:
+				try:
+					b = next(it)
+				except StopIteration:
+					break
+				j = free.pop()
+				f = ex.submit(work_on, j, b)
+				slot[f] = j
+				pending.add(f)
+			if not pending:
+				break
+			fin, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+			for f in fin:
+				free.append(slot.pop(f))
+				for s, c, mode, want, got in f.result():
+					if want is None:
+						counts["noanswer"] += 1
+						failed.append(s)
+						print("noanswer %d (%s): the case has no recorded answer: gen.py changed? record the answers again" % (s, c["kind"]))
+						if not a.k:
+							stop = True
+						continue
+					if want[0] == "ref":
+						counts["ref"] += 1
+						continue
+					if record is not None and ref is not None and mode == modes[0]:
+						record.append("%d %s %s %s" % (s, key(c), want[1], ohash(want[0])))
+					kind = compare(want, got)
+					if kind is None:
+						counts["pass"] += 1
+						continue
+					counts[kind] += 1
+					failed.append(s)
+					d, info = keep(failroot, s, c, mode, kind, want, got)
+					print("FAIL %s: %s" % (kind, d))
+					for l in info[1:]:
+						print("  " + l)
+					if not a.k:
+						stop = True
+				done += 1
+			if not a.q:
+				print("\r%d batches, %d cases, %.0fs  " % (done, sum(counts.values()), time.time() - t0),
+					end="", file=sys.stderr, flush=True)
+		if stop:
+			for f in pending:
+				f.cancel()
+	if not a.q:
+		print(file=sys.stderr)
+	if a.record:
+		record.sort(key=lambda l: int(l.split()[0]))
+		with open(a.record, "w") as f:
+			f.write("# tools/awkfuzz answers from onetrue-awk: seed key status sha256(output)[:16]\n")
+			f.write("# awkfuzz --record %s -n %d -s %d -K %s\n" % (os.path.relpath(a.record, ROOT), a.n, seed0, ",".join(kinds)))
+			f.write("\n".join(record) + "\n")
+		print("awkfuzz: %d answers written to %s" % (len(record), a.record))
+	print("awkfuzz: seeds %d.. in %.0fs: %s" % (seed0, time.time() - t0,
+		", ".join("%d %s" % (v, k) for k, v in counts.items() if v)))
+	return 1 if failed else 0
+
+
+def loadcase(d):
+	pf = os.path.join(d, "min.awk") if os.path.exists(os.path.join(d, "min.awk")) else os.path.join(d, "case.awk")
+	inf = pf[:-4] + ".in"
+	with open(pf, encoding="utf-8") as f:
+		prog = f.read()
+	with open(inf, encoding="utf-8") as f:
+		inp = f.read()
+	mode = "-c1"
+	with open(os.path.join(d, "info")) as f:
+		for l in f:
+			if l.startswith("mode "):
+				mode = l[5:].strip()
+	return prog, inp, mode
+
+
+def reduce(a, emu, ref):
+	d = a.r
+	prog, inp, mode = loadcase(d)
+	wd = os.path.join(ROOT, "tmp", "awkfuzz", "r")
+
+	def kindof(prog, inp):
+		c = {"kind": "", "prog": prog, "input": inp}
+		want = run_ref(ref, prog, inp, os.path.join(wd, "ref"), a.t / 4)
+		if want[0] is None:
+			return None
+		got = one_alone(emu, mode, 0, c, os.path.join(wd, "emu"), a.t / 4)
+		return compare(want, got)
+
+	kind = kindof(prog, inp)
+	if kind is None:
+		print("awkfuzz: %s does not fail now" % d)
+		return 1
+	print("awkfuzz: cutting down a %s" % kind)
+	pl = prog.split("\n")
+	il = inp.split("\n")
+	changed = True
+	while changed:
+		changed = False
+		i = 0
+		while i < len(pl):
+			if pl[i].rstrip().endswith("#~"):
+				t = pl[:i] + pl[i + 1:]
+				if kindof("\n".join(t), "\n".join(il)) == kind:
+					pl = t
+					changed = True
+					continue
+			i += 1
+		i = 0
+		while i < len(il):
+			t = il[:i] + il[i + 1:]
+			if kindof("\n".join(pl), "\n".join(t)) == kind:
+				il = t
+				changed = True
+				continue
+			i += 1
+	with open(os.path.join(d, "min.awk"), "w", encoding="utf-8") as f:
+		f.write("\n".join(pl))
+	with open(os.path.join(d, "min.in"), "w", encoding="utf-8") as f:
+		f.write("\n".join(il))
+	print("awkfuzz: %s/min.awk (%d lines), %s/min.in (%d lines)" % (d, len(pl), d, len(il)))
+	return show(a, emu, ref, d)
+
+
+def show(a, emu, ref, d=None):
+	d = d or a.x
+	prog, inp, mode = loadcase(d)
+	wd = os.path.join(ROOT, "tmp", "awkfuzz", "x")
+	c = {"kind": "", "prog": prog, "input": inp}
+	want = run_ref(ref, prog, inp, os.path.join(wd, "ref"), a.t / 4)
+	got = one_alone(emu, mode, 0, c, os.path.join(wd, "emu"), a.t / 4)
+	print("--- program\n" + prog.rstrip("\n"))
+	print("--- input\n" + inp.rstrip("\n"))
+	print("--- ours (%s, status %s)\n%s" % (mode, got[1], got[0].decode("utf-8", "replace").rstrip("\n")))
+	if got[2].strip():
+		print("--- ours, stderr\n" + got[2].decode("utf-8", "replace").rstrip("\n"))
+	if want[0] is None:
+		print("--- onetrue-awk: %s" % want[1])
+	else:
+		print("--- onetrue-awk (status %s)\n%s" % (want[1], want[0].decode("utf-8", "replace").rstrip("\n")))
+	return 0
+
+
+def main():
+	ap = argparse.ArgumentParser(usage=__doc__)
+	ap.add_argument("-n", type=int, default=200)
+	ap.add_argument("-s", type=int, default=None)
+	ap.add_argument("-b", type=int, default=40)
+	ap.add_argument("-j", type=int, default=os.cpu_count() or 2)
+	ap.add_argument("-t", type=float, default=60)
+	ap.add_argument("-m", default="-c1")
+	ap.add_argument("-K", default=None)
+	ap.add_argument("-k", action="store_true")
+	ap.add_argument("-q", action="store_true")
+	ap.add_argument("--ref")
+	ap.add_argument("--answers")
+	ap.add_argument("--record")
+	ap.add_argument("-r", metavar="DIR")
+	ap.add_argument("-x", metavar="DIR")
+	ap.add_argument("--emu")
+	a = ap.parse_args()
+
+	emu = a.emu or os.environ.get("EMU") or os.path.join(ROOT, "emu", "Linux", "o.emu")
+	if not os.access(emu, os.X_OK):
+		print("awkfuzz: SKIP: no emulator at %s" % emu)
+		return 77
+	if not os.path.exists(os.path.join(ROOT, "dis", "awk.dis")):
+		print("awkfuzz: SKIP: dis/awk.dis not built")
+		return 77
+	ref = findref(a.ref)
+	if a.ref and ref is None:
+		print("awkfuzz: no awk %s" % a.ref)
+		return 2
+	if (a.r or a.x or a.record) and ref is None:
+		print("awkfuzz: SKIP: needs onetrue-awk (--ref; original-awk is Debian's package of it)")
+		return 77
+	if a.r:
+		return reduce(a, emu, ref)
+	if a.x:
+		return show(a, emu, ref)
+	if a.answers and not a.record:
+		ref = None	# the answers given, whatever awk is on the host
+	if ref is None and not a.answers:
+		print("awkfuzz: SKIP: no onetrue-awk to compare with (--ref) and no --answers")
+		return 77
+	if a.record and a.n == 0:
+		print("awkfuzz: --record needs -n")
+		return 2
+	return fuzz(a, emu, ref)
+
+
+if __name__ == "__main__":
+	sys.exit(main())

@@ -1,0 +1,11 @@
+# Cases InferNode's awk fails today, each with what is wrong.  run.py
+# fails on a case that fails and is not here, and on one here that passes
+# (take it out in the same commit that fixes it).
+#
+#   suite/name  reason
+#   skip suite/name  reason     not run: cannot be compared
+#
+# Neither of these is awk's: each pipes its output to sort(1), and
+# Inferno's sort is not Unix's.
+bwk/p.50	pipes to sort -t: -k 1,1 -k 3nr; Inferno's sort(1) has only -n and -r
+bwk/tt.16	pipes to sort -nr; Inferno's sort(1) orders equal keys otherwise than Unix's

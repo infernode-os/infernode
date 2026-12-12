@@ -203,7 +203,9 @@ refuse() {
 		echo "FAIL: started, or not saying why: $why (want '$want')"; tail -3 refuse.log; fails=$((fails+1))
 	fi
 }
-P0=$((21000 + $$ % 15000))
+# ports the kernel says are free: the job's other tests and servers hold
+# ports too, and a fixed range met one ("Address already in use")
+P0=$(freeport)
 refuse "-P without TLS" "need TLS" -P $T/pw -a tcp!127.0.0.1!$P0
 refuse "-A without TLS" "need TLS" -A $T/trust.pem -a tcp!127.0.0.1!$P0
 refuse "a rule taking a certificate with no -A" "there is no -A" -c $T/server.pem -k $T/server.key -x $T/certrules -a tcp!127.0.0.1!$P0
@@ -215,7 +217,7 @@ refuse "-r with -P" "TLS server's|need TLS" -r 443 -P $T/pw -a tcp!127.0.0.1!$P0
 refuse "-P with no users in the file" "no users" -c $T/server.pem -k $T/server.key -P $T/rules -a tcp!127.0.0.1!$P0
 
 # ---------------------------------------------------------------- the servers
-P1=$((P0+1)); P2=$((P0+2)); P3=$((P0+3)); P4=$((P0+4)); P5=$((P0+5))
+P1=$(freeport); P2=$(freeport); P3=$(freeport); P4=$(freeport); P5=$(freeport)
 TLSARGS="-c $T/server.pem -k $T/server.key"
 cat > run.sh <<INFERNO
 load std

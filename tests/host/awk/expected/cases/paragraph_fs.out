@@ -1,0 +1,12 @@
+split 4<x><y><z><w>
+fs1 4<x><y><z><w>
+fsre 3<x><y
+z><w>
+fs0 7<x><:><y><
+><z><:><w>
+split 3<ab><c><d>
+fs1 3<ab><c><d>
+fsre 3<><b><c
+d>
+fs0 6<a><b><:><c><
+><d>

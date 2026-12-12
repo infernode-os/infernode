@@ -134,6 +134,16 @@ The network is ahead where what matters is a run of events (many
 failed passwords, then a success) and level or behind where one event
 or one count says it all.
 
+What wins there is fitting, not depth.  On the sshd log a network with
+no hidden layer (`-l '123 41'`, a linear fit over the same three
+events) flags the same 199 of 200 with the same 4 false alarms as the
+one with a hidden layer; counting exact runs of three events, in place
+of pairs, does no better than pairs (it has seen too few of each run
+to judge a new one).  On a numeric series the linear fit found every
+fault the network did, with a few more false alarms.  So begin with
+the linear fit, and add a hidden layer only when held-out loss says it
+pays.
+
 ## In a Matrix composition
 
 Three service modules follow their files and do the same work with no

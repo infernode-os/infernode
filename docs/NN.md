@@ -134,15 +134,20 @@ The network is ahead where what matters is a run of events (many
 failed passwords, then a success) and level or behind where one event
 or one count says it all.
 
-What wins there is fitting, not depth.  On the sshd log a network with
-no hidden layer (`-l '123 41'`, a linear fit over the same three
-events) flags the same 199 of 200 with the same 4 false alarms as the
-one with a hidden layer; counting exact runs of three events, in place
-of pairs, does no better than pairs (it has seen too few of each run
-to judge a new one).  On a numeric series the linear fit found every
-fault the network did, with a few more false alarms.  So begin with
-the linear fit, and add a hidden layer only when held-out loss says it
-pays.
+Whether a hidden layer pays depends on the data, and is measured, not
+assumed.  On the sshd log a network with no hidden layer
+(`-l '123 41'`, a linear fit over the same three events) flags the
+same 199 of 200 with the same 4 false alarms as the one with a hidden
+layer; counting exact runs of three events, in place of pairs, does no
+better than pairs (it has seen too few of each run to judge a new
+one).  On a numeric series the linear fit found every fault the
+network did, with a few more false alarms.  On an agent's tool calls
+(`agent-watch` in `infernode-os/infernode-ml-demos`) the hidden layer
+is well ahead: what is ordinary there depends on the calls before
+taken together, and the linear fit finds from a tenth to two thirds
+of the attacks where the network finds most.  So fit both, the linear
+one first, and keep the hidden layer where the held-out loss and the
+count of what is found say it pays.
 
 ## In a Matrix composition
 

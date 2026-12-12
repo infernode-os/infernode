@@ -591,6 +591,32 @@ testMalformed(t: ref T)
 		t.assert(r != nil && r.id == 70 + i && r.rcode == 1 && r.nan == 0,
 			sys->sprint("bad name %d: format error", i));
 	}
+	# with the bytes they ask for all there: a label of 64 bytes, a
+	# pointer with 200 bytes after it, a name of 256 bytes
+	lng := array[300] of {* => byte 'a'};
+	lng[0] = byte 64;
+	lng[65] = byte 0;
+	r = ask(t, s, msg(76, RD, 1, quest(lng[0:66], 1, 1) :: nil), "a label of 64 bytes");
+	t.assert(r != nil && r.id == 76 && r.rcode == 1 && r.nan == 0, "a label of 64 bytes: format error");
+	lng[0] = byte 16rC0;
+	lng[1] = byte 12;
+	lng[201] = byte 0;
+	r = ask(t, s, msg(77, RD, 1, quest(lng[0:202], 1, 1) :: nil), "a pointer with bytes after it");
+	t.assert(r != nil && r.id == 77 && r.rcode == 1 && r.nan == 0, "a pointer with 200 bytes after it: format error");
+	for(i = 0; i < len lng; i++)
+		lng[i] = byte 'a';
+	for(i = 0; i < 4; i++)
+		lng[i*64] = byte 63;
+	lng[256] = byte 0;
+	r = ask(t, s, msg(78, RD, 1, quest(lng[0:257], 1, 1) :: nil), "a name of 256 bytes");
+	t.assert(r != nil && r.id == 78 && r.rcode == 1 && r.nan == 0, "a name of 256 bytes: format error");
+	lng[192] = byte 61;
+	lng[254] = byte 0;
+	setname(string lng[1:64] + "." + string lng[65:128] + "." + string lng[129:192] + "." + string lng[193:254],
+		nil, "dns: resource does not exist");
+	r = ask(t, s, msg(79, RD, 1, quest(lng[0:255], 1, 1) :: nil), "a name of 255 bytes");
+	t.assert(r != nil && r.id == 79 && r.rcode == 0 && r.nan == 0, "a name of 255 bytes is a name");
+	n0++;
 	t.asserteq(nasked, n0, "none of it asked the dns file");
 	alive(t, s, "malformed messages");
 }

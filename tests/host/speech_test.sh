@@ -226,4 +226,47 @@ bytes=$(sed -n 's/^final heard \([0-9]*\) bytes$/\1/p' "$T/cmd.listen" | head -1
 [ ! -s "$T/cmd.voice.ok" ] && pass "speechcmd: a voice set through speech's ctl" || fail "voice en-us: $(f cmd.voice.ok)"
 [ -s "$T/cmd.voice.bad" ] && pass "speechcmd: a voice that is not a name refused (nothing reaches the host's shell)" || fail "voice 'a;rm' was taken"
 
+# A talk that ends at a pause: the talker's pause, in a room that goes on
+# talking.  The talker is a 700 Hz tone at 7000; the room's other voices
+# the same tone at 1500 (13 dB under).
+python3 -I - "$T" <<'PY'
+import sys, struct, math
+def tone(amp, secs):
+    return b''.join(struct.pack('<hh', v, v) for v in (int(amp * math.sin(2 * math.pi * 700 * i / 48000)) for i in range(int(48000 * secs))))
+T = sys.argv[1]
+rooms = {
+    'others':  [(7000, 1.5), (1500, 7.0)],                          # the room talks on after the talker stops
+    'resumes': [(7000, 1.5), (1500, 0.6), (7000, 1.0), (1500, 6.0)],  # the talker goes on after half a second
+    'alone':   [(7000, 1.5)],                                       # a quiet room, as before
+    'soft':    [(7000, 1.0), (4000, 3.0)],                          # the talker's own voice dropping: not cut off
+}
+for name, parts in rooms.items():
+    with open(T + '/room.' + name + '.raw', 'wb') as f:
+        for amp, secs in parts:
+            f.write(tone(amp, secs))
+PY
+for c in others resumes alone soft; do
+	INFERNODE_AUDIO_FAKE=1 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -r"$ROOT" \
+		/dis/sh.dis -c "bind -c /$T /tmp; run /tests/speech/pause.sh $c" \
+		</dev/null >>"$LOG.pause" 2>&1 || true
+done
+if [ "$(grep -c '^R done' "$LOG.pause")" = 4 ]; then
+	ms=$(num pause.others heard)
+	has pause.others.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
+		pass "pause: others talking on do not keep the microphone open (off by 5 s, ${ms} ms to the engine of 8.5 s)" ||
+		fail "pause with others talking: $(f pause.others.at5) at 5 s, ${ms} ms to the engine"
+	ms=$(num pause.resumes heard)
+	has pause.resumes.at2 '^talk on' && has pause.resumes.at9 '^talk off' && [ "${ms:-0}" -ge 3000 ] && [ "${ms:-0}" -le 3900 ] &&
+		pass "pause: the talker going on after half a second is heard whole (${ms} ms), the room after them is not" ||
+		fail "pause, the talker resuming: $(f pause.resumes.at2) at 2 s, $(f pause.resumes.at9) at 9 s, ${ms} ms"
+	ms=$(num pause.alone heard)
+	has pause.alone.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
+		pass "pause: a quiet room as before (${ms} ms to the engine)" || fail "pause in a quiet room: $(f pause.alone.at5), ${ms} ms"
+	ms=$(num pause.soft heard)
+	[ "${ms:-0}" -ge 3900 ] && [ "${ms:-0}" -le 4800 ] &&
+		pass "pause: the talker's own voice dropping by nearly half is still theirs (${ms} ms)" || fail "pause, a voice dropping: ${ms} ms"
+else
+	fail "the pause driver did not finish"; tail -5 "$LOG.pause"
+fi
+
 exit $failed

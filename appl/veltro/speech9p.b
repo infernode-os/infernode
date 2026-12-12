@@ -97,6 +97,7 @@ micarm: chan of int;		# to the microphone's process: end at a pause
 # quiet this long ends it as "stop" would; nothing said at all, and it
 # ends with nothing heard
 Pausequiet:	con 60;		# chunks of quiet (1.2 s) after speech
+Pausetail:	con 10;		# chunks (0.2 s) after the talker's last sound that the engine is given
 Pausewait:	con 300;	# chunks (6 s) for speech to begin
 Pausemax:	con 1500;	# and 30 s at most
 pausec: chan of (int, int);	# from the microphone: (talk's seq, something was said)
@@ -609,7 +610,7 @@ standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 	loud := 0;
 	quiet := 0;
 	nseg := 0;
-	v := ref Vad(-1, 0);
+	v := ref Vad(-1, 0, 0);
 	for(;;){
 		alt {
 		ack := <-stop =>
@@ -690,7 +691,9 @@ standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 Vad: adt {
 	floor:	int;	# the room's noise, RMS; -1 before any sound
 	peak:	int;	# the loudest heard
+	voice:	int;	# the talker's own level, RMS; 0 before they have spoken
 	speech:	fn(v: self ref Vad, r, n: int): int;
+	talker:	fn(v: self ref Vad, r: int): int;
 };
 Vadmin:	con 60;		# above the floor by at least this
 Vadmax:	con Wakethresh;	# and this loud is speech whatever the floor
@@ -709,6 +712,33 @@ Vad.speech(v: self ref Vad, r, n: int): int
 	if(t > Vadmax)
 		t = Vadmax;
 	return r > t;
+}
+
+# Is this speech the talker's?  A room has other voices: someone
+# across it, a television.  They are speech to Vad.speech, so a talk
+# that ends at a pause never ended while they went on (13.9 s of a
+# room's talk sent as one command, 2026-12-12).  The one talking to the
+# machine is the nearest and so the loudest: their level is followed
+# (up quickly, down slowly, and only by sound near it), and sound well
+# under it is someone else's.  A louder voice further off cannot be
+# told from the talker's this way.
+Talkerdrop:	con 3;	# under a third of the talker's level (10 dB) is not theirs
+
+Vad.talker(v: self ref Vad, r: int): int
+{
+	if(v.voice == 0){
+		v.voice = r;
+		return 1;
+	}
+	if(r > v.voice){
+		v.voice += (r - v.voice) / 4;
+		return 1;
+	}
+	if(r * 2 >= v.voice){
+		v.voice += (r - v.voice) / 8;
+		return 1;
+	}
+	return r * Talkerdrop >= v.voice;
 }
 
 rms(b: array of byte): int
@@ -1250,11 +1280,13 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 	# counted in bytes of sound, not reads: a phone's microphone gives
 	# less than a chunk at a time
 	armed := 0;
+	held := array[(Pausequiet + 1) * Micchunk] of byte;
+	nheld := 0;
 	loud := 0;
 	said := 0;
 	quiet := 0;
 	total := 0;
-	v := ref Vad(-1, 0);
+	v := ref Vad(-1, 0, 0);
 	for(;;){
 		alt {
 		<-stop =>
@@ -1270,24 +1302,44 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		# duplex half: what plays is not heard back
 		if(speaking && duplex == "half")
 			continue;
-		if(sys->write(afd, buf, n) != n)
-			return;
-		# the pause that ends it, if it is to end itself
+		# the pause that ends it, if it is to end itself: the talker's
+		# pause, whatever else the room goes on saying
 		total += n;
-		sp := v.speech(rms(buf[0:n]), n);
+		r := rms(buf[0:n]);
+		sp := v.speech(r, n);
+		mine := sp && v.talker(r);
 		micfloor = v.floor;
 		micpeak = v.peak;
 		if(sp){
-			quiet = 0;
 			loud += n;
 			if(loud >= Wakeloud * Micchunk)
 				said = 1;
-		}else{
+		}else
 			loud = 0;
+		if(mine)
+			quiet = 0;
+		else
 			quiet += n;
+		# What follows the talker's last sound may be the room's: it is
+		# kept back from the engine until the talker goes on, and if
+		# they do not, only its start is given (the end of a word).
+		if(armed && said && !mine && nheld + n <= len held){
+			held[nheld:] = buf[0:n];
+			nheld += n;
+		}else{
+			if(nheld > 0 && sys->write(afd, held, nheld) != nheld)
+				return;
+			nheld = 0;
+			if(sys->write(afd, buf, n) != n)
+				return;
 		}
 		if(armed && (said && quiet >= Pausequiet * Micchunk || !said && total >= Pausewait * Micchunk || total >= Pausemax * Micchunk)){
 			armed = 0;
+			if(nheld > Pausetail * Micchunk)
+				nheld = Pausetail * Micchunk;
+			if(nheld > 0)
+				sys->write(afd, held, nheld);
+			nheld = 0;
 			pausec <-= (seq, said);
 		}
 	}

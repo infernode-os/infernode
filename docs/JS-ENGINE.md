@@ -2168,7 +2168,8 @@ above.
   `lib/js/dom.js` to Limbo, layout answers kept until something
   changes) cannot be sized until that table exists.
 - **Outside the engine** (5, 8).  On a first visit to Target the
-  engine holds the VM 2.9 s of 6.5; Style 1.5 s, the idle collector
+  engine holds the VM 3.2 s of 6.5 (as measured before the
+  lexer changes); Style 1.5 s, the idle collector
   0.8 to 1.0, and 15,000 9P messages are each two reads.  Style
   matching (rules indexed by what an element can match, results
   shared between like siblings) is likely the largest single gain

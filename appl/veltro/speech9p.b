@@ -89,6 +89,7 @@ speaktext := "";
 micstop: chan of int;
 answer := "voice";	# an agent's answers said: aloud (all), voice (those to what was said), silent
 heardn := 0;		# what the user has said to be acted on (talk's finals, commands), counted
+talked := 0;		# the microphone has been used on this machine: kept in the settings
 micfloor := 0;		# the last talk's noise floor and peak (RMS): ctl's "level"
 micpeak := 0;
 micarm: chan of int;		# to the microphone's process: end at a pause
@@ -218,6 +219,12 @@ init(nil: ref Draw->Context, args: list of string)
 	spawn chimeproc();
 	startspeaker();
 	spawn retrier();
+	# Someone who has talked to this machine will again: the engine is
+	# told to have its models ready, so the first words after a start
+	# do not wait for them (3.5 s of an 11.9 s first exchange on a
+	# Galaxy A55).  One who never has is not charged the memory.
+	if(talked)
+		spawn warmengine();
 	startstandby();		# the wake phrase kept, if it is on
 	spawn serve(f);
 }
@@ -1107,6 +1114,8 @@ loadsettings()
 				duplex = v;
 		"agentmic" =>
 			agentmic = v == "on";
+		"talked" =>
+			talked = v == "on";
 		"answer" =>
 			if(v == "aloud" || v == "voice" || v == "silent")
 				answer = v;
@@ -1128,6 +1137,8 @@ savesettings(): string
 	s += "answer " + answer + "\n";
 	if(wake != nil)
 		s += "wake " + wake + "\n";
+	if(talked)
+		s += "talked on\n";
 	fd := sys->create(settings, Sys->OWRITE, 8r600);
 	if(fd == nil){
 		# its directories, once (a phone's user has no /usr/user yet)
@@ -1226,10 +1237,21 @@ enginectl(s: string): string
 # talk: the microphone, to the engine
 #
 
+# An engine that knows no "warm" says so, and that is all.
+warmengine()
+{
+	syncengine();
+	enginectl("warm");
+}
+
 talkon(): string
 {
 	if(talking)
 		return nil;
+	if(!talked){
+		talked = 1;
+		savesettings();
+	}
 	stopstandby();
 	syncengine();
 	if((e := enginectl("start")) != nil){
@@ -1581,6 +1603,10 @@ sentences(text: string): list of string
 		for(k := Firstmin; k < len first - Firstmin && k <= Firstmax; k++)
 			if((first[k] == ',' || first[k] == ';' || first[k] == ':') && first[k+1] == ' '){
 				r = first[0:k+1] :: first[k+2:] :: tl r;
+				break;
+			}else if(first[k] == ' ' && (first[k+1] == '(' || first[k+1] == 16r2014 || first[k+1] == 16r2013)){
+				# or before a parenthesis or a dash
+				r = first[0:k] :: first[k+1:] :: tl r;
 				break;
 			}
 	}

@@ -1,6 +1,13 @@
-name: Android (Play internal release)
+name: Android (Play release)
 
-# Tag -> signed AAB -> Google Play internal testing track.
+# Continuous delivery to Google Play:
+#   push to master        -> signed AAB -> internal testing track
+#   push android-v* tag   -> signed AAB -> production, staged rollout
+#                            (rollout_fraction, default 20%; raise it to
+#                            100% in Play Console > Production)
+#   workflow_dispatch     -> any track, chosen by hand
+#
+# Every production upload still goes through Google's review.
 #
 # Closes the "Optional: CI" item in docs/store/google-play/READINESS.md.
 # Builds on the signing already wired in app/build.gradle.kts (the
@@ -26,6 +33,7 @@ name: Android (Play internal release)
 
 on:
   push:
+    branches: [master]
     tags: ['android-v*']
   workflow_dispatch:
     inputs:
@@ -39,6 +47,11 @@ on:
         default: internal
         type: choice
         options: [internal, alpha, beta, production]
+      rollout_fraction:
+        description: 'Production only: share of users for a staged rollout (0.01-1.0)'
+        required: false
+        default: '0.2'
+        type: string
 
 permissions: {}
 
@@ -183,10 +196,37 @@ jobs:
         else
           NAME="0.0.0-dev-${GITHUB_SHA::7}"
         fi
-        CODE=$(git rev-list --count HEAD)
+        # versionCode = commit count x 10, +1 for a tagged build, so a
+        # tag on a commit already uploaded from master still climbs
+        # (Play rejects an equal-or-lower code; the store is at 4335).
+        COUNT=$(git rev-list --count HEAD)
+        if [ "${{ github.ref_type }}" = "tag" ]; then
+          CODE=$((COUNT * 10 + 1))
+        else
+          CODE=$((COUNT * 10))
+        fi
+        # Track: tag -> production; master push -> internal; manual -> chosen.
+        if [ -n "${{ github.event.inputs.track }}" ]; then
+          TRACK="${{ github.event.inputs.track }}"
+        elif [ "${{ github.ref_type }}" = "tag" ]; then
+          TRACK=production
+        else
+          TRACK=internal
+        fi
+        FRACTION="${{ github.event.inputs.rollout_fraction }}"
+        [ -n "$FRACTION" ] || FRACTION=0.2
+        if [ "$TRACK" = production ] && [ "$FRACTION" != "1" ] && [ "$FRACTION" != "1.0" ]; then
+          STATUS=inProgress
+        else
+          STATUS=completed
+          FRACTION=
+        fi
         echo "name=$NAME" >> "$GITHUB_OUTPUT"
         echo "code=$CODE" >> "$GITHUB_OUTPUT"
-        echo "Building versionName=$NAME versionCode=$CODE"
+        echo "track=$TRACK" >> "$GITHUB_OUTPUT"
+        echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+        echo "fraction=$FRACTION" >> "$GITHUB_OUTPUT"
+        echo "Building versionName=$NAME versionCode=$CODE for $TRACK ($STATUS ${FRACTION})"
 
     - name: Build signed release bundle (AAB)
       working-directory: android-app
@@ -229,5 +269,6 @@ jobs:
         serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         packageName: io.infernode
         releaseFiles: android-app/app/build/outputs/bundle/release/app-release.aab
-        track: ${{ github.event.inputs.track || 'internal' }}
-        status: completed
+        track: ${{ steps.ver.outputs.track }}
+        status: ${{ steps.ver.outputs.status }}
+        userFraction: ${{ steps.ver.outputs.fraction }}

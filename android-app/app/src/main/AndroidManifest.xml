@@ -135,6 +135,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The phone's assist gesture opens InferNode, which makes it
+                 eligible as the digital assistant app (ROLE_ASSISTANT):
+                 the role Google Play requires for texting
+                 (InfernodeAssistantRole). -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!--

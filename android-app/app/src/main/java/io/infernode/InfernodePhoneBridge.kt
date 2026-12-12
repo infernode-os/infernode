@@ -131,6 +131,11 @@ object InfernodePhoneBridge {
             Log.w(TAG, "sendSms($number): no context attached — call attach() first")
             return -1
         }
+        if (!InfernodeAssistantRole.held(ctx)) {
+            // Play: SMS only while InferNode is the phone's assistant.
+            Log.w(TAG, "sendSms($number): InferNode is not the digital assistant app")
+            return -1
+        }
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.SEND_SMS)
             != PackageManager.PERMISSION_GRANTED
         ) {

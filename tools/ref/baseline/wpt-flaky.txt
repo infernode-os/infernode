@@ -147,3 +147,6 @@ css/css-tables/border-collapse-dynamic-col-001.html
 # 2026-12-12: failed under the full run's load (its onload removal not
 # yet drawn), passed alone 3x on the gated build
 css/css-tables/collapsed-border-remove-row-group.html
+# 2026-12-12: failed under the full run's load (its scripted height change
+# not yet drawn), passed alone 3x on the gated build
+css/css-tables/dynamic-table-cell-block-size-vertical-rl.html

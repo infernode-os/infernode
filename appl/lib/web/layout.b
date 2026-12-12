@@ -4702,6 +4702,18 @@ clamph(b: ref Box, h, cbh: int): int
 	mn := spech(b, b.st.minheight, minbasis(b.st.minheight, cbh));
 	if(mn >= 0 && h < mn)
 		h = mn;
+	if(b.kind == Kreplaced && b.svg && b.orth == nil && (contentkw(b.st.maxheight) || contentkw(b.st.minheight))) {
+		# with no ratio its min- and max-content heights are its
+		# natural one (svg-no-ar-max-height-min-content, -min-height-)
+		(iw, ih) := natsize(b);
+		if(ih > 0 && aspect(b, iw, ih) <= 0.0) {
+			kh := ih + vextra(b);
+			if(contentkw(b.st.maxheight) && h > kh)
+				h = kh;
+			if(contentkw(b.st.minheight) && h < kh)
+				h = kh;
+		}
+	}
 	if(h < vextra(b))
 		h = vextra(b);
 	return h;
@@ -6699,7 +6711,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				measuring -= m0;
 				fi.cross = k.h + k.mt + k.mb;
 			} else {
+				# its main size definite as the container's is (§9.8):
+				# what its content's percentage heights see while its
+				# width is measured (intrinsic-percent-replaced-017)
+				(opb, opv) := (pcthbox, pcthval);
+				if(ch >= 0) {
+					pcthbox = k;
+					pcthval = max(0, m - vextra(k));
+				}
 				k.w = flexcrossw(k, b, cw);
+				(pcthbox, pcthval) = (opb, opv);
 				ks0 := k.st;
 				if(ks0.width.kind == Style->Lauto && (wrap || !flexstretchedw(k, st))) {
 					# its cross size from the main size it flexed to,
@@ -15184,6 +15205,8 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			h = ir(real (cbh - vextra(b)) * b.iph / 100.0);
 		if(w < 0 && h < 0 && ratio > 0.0 && cbw >= 0)
 			w = max(cbw - hextra(b) - b.ml - b.mr, 0);	# its margins too (intrinsic-ratio-replaced-box-sizing)
+		else if(w < 0 && h < 0 && ratio > 0.0 && cbw < 0 && b.ipw == 0.0 && st.width.kind == Style->Lauto)
+			w = 0;	# measured, a ratio alone has no size to give (svg-intrinsic-size-006)
 		if(w < 0) {
 			if(h >= 0 && ratio > 0.0)
 				w = ir(hreal(h, hr) * ratio);

@@ -2741,7 +2741,9 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 		# without a viewBox the drawing keeps its own units
 		ow := d.attr(n, "width");
 		oh := d.attr(n, "height");
-		if(ow != nil && oh != nil)
+		# (a percentage is of the box, which its units already are:
+		# svg-intrinsic-size-005)
+		if(ow != nil && oh != nil && !pctattr(ow) && !pctattr(oh))
 			s += " viewBox=\"0 0 " + xmlesc(num(ow)) + " " + xmlesc(num(oh)) + "\"";
 	}
 	s += ">";
@@ -2749,6 +2751,13 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next)
 		body += xmlnode(d, cs, c, st);
 	return s + body + svgdefs(d, body) + "</svg>";
+}
+
+pctattr(v: string): int
+{
+	for(i := len v - 1; i >= 0 && (v[i] == ' ' || v[i] == '\t'); i--)
+		;
+	return i >= 0 && v[i] == '%';
 }
 
 # What an inline svg refers to (a <use href="#icon-news">, a

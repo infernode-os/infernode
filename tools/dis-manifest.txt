@@ -109,6 +109,7 @@ dis/btmock.dis
 dis/bytes.dis
 dis/cal.dis
 dis/calc.dis
+dis/caldavfs.dis
 dis/calendar9p.dis
 dis/camsrv.dis
 dis/cat.dis
@@ -298,6 +299,7 @@ dis/lib/brotli.dis
 dis/lib/bthci.dis
 dis/lib/btmock.dis
 dis/lib/bufio.dis
+dis/lib/caldav.dis
 dis/lib/cfg.dis
 dis/lib/cfgfile.dis
 dis/lib/chanfill.dis

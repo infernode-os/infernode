@@ -121,6 +121,7 @@ TARG=\
 	intsem_test.dis\
 	html_test.dis\
 	ics_test.dis\
+	caldav_test.dis\
 	imgload_test.dis\
 	png_hostile_test.dis\
 	devaudio_read_test.dis\
@@ -664,6 +665,7 @@ SYSMODULES=\
 	wallet.m\
 	debug.m\
 	ics.m\
+	caldav.m\
 
 DISBIN=$ROOT/dis/tests
 

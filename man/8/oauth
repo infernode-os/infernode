@@ -107,6 +107,13 @@ mail9p
 echo connect gmail imap.gmail.com > /mnt/mail/ctl
 .EE
 .PP
+Google Calendar, for
+.IR caldavfs (4):
+.EX
+auth/oauth -u me@gmail.com -c 1234.apps.googleusercontent.com -s GOCSPX-... gcal
+caldavfs -m /n/gcal https://apidata.googleusercontent.com/caldav/v2/me%40gmail.com/events
+.EE
+.PP
 A machine with no browser, signing in to Microsoft 365:
 .EX
 auth/oauth -d -u me@example.com -c 00000000-0000-0000-0000-000000000000 microsoft
@@ -123,5 +130,6 @@ auth/oauth -d -u me@example.com -c 00000000-0000-0000-0000-000000000000 microsof
 .B /appl/cmd/auth/factotum/proto/oauth.b
 .SH SEE ALSO
 .IR oauth (2),
+.IR caldavfs (4),
 .IR factotum (4),
 .IR mail9p (4)

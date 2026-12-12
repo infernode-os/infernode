@@ -9,11 +9,13 @@ implement Calendar9p;
 # is the capability. There is no permission system anywhere in this
 # server — see the guard-rail note below.
 #
-# Backend: local iCalendar stores. An account is a single .ics file or
-# a directory of .ics files (one calendar per file); parsing and
-# recurrence expansion come from /dis/lib/ics.dis. A CalDAV account
-# type slots in behind the same file surface in a later pass (INFR-9
-# tracks it) — the tree shape below is backend-agnostic.
+# Backend: iCalendar stores in the name space. An account is a single
+# .ics file or a directory, in which each .ics file is a calendar and
+# each subdirectory is a calendar of one .ics file per event (the
+# layout of a CalDAV collection, and of caldavfs(4), which imports one:
+# connect an account to its mount point, /n/gcal say, and the server's
+# calendars are the account's).  Other files in a directory are not
+# read.  Parsing and recurrence expansion come from /dis/lib/ics.dis.
 #
 # Filesystem layout:
 #
@@ -138,10 +140,12 @@ Qdeny:      con 22;	# /deny     (w) deny <id>: the proposal is dropped
 # qid paths stay stable across reloads; vanished events nil their slot.
 Cal: adt {
 	name:    string;
-	file:    string;
+	file:    string;	# the .ics file, or the directory of them
 	mtime:   int;
 	events:  array of ref Event;
 	nevents: int;
+	isdir:   int;	# a directory of .ics files, one per event
+	sig:     string;	# what the directory held when read (isdir)
 };
 
 # Account state. Slot discipline identical to Cal (see the pool
@@ -472,7 +476,10 @@ loadaccount(a: ref Account): string
 			return sys->sprint("%s: %r", a.path);
 		for(i := 0; i < n; i++) {
 			nm := dirs[i].name;
-			if(len nm > 4 && nm[len nm - 4:] == ".ics")
+			if(dirs[i].mode & Sys->DMDIR) {
+				if(safecalname(nm))
+					loaddircal(a, nm, a.path + "/" + nm);
+			} else if(len nm > 4 && nm[len nm - 4:] == ".ics")
 				loadcal(a, nm[0:len nm - 4], a.path + "/" + nm);
 		}
 	} else {
@@ -484,20 +491,26 @@ loadaccount(a: ref Account): string
 	return nil;
 }
 
-loadcal(a: ref Account, name, file: string)
+calslot(a: ref Account, name, file: string): ref Cal
 {
-	(idx, c) := findcalbyname(a, name);
+	(nil, c) := findcalbyname(a, name);
 	if(c == nil) {
 		if(a.ncals >= len a.cals) {
 			nc := array[len a.cals * 2] of ref Cal;
 			nc[0:] = a.cals[0:a.ncals];
 			a.cals = nc;
 		}
-		idx = a.ncals++;
-		c = ref Cal(name, file, 0, array[16] of ref Event, 0);
-		a.cals[idx] = c;
+		c = ref Cal(name, file, 0, array[16] of ref Event, 0, 0, nil);
+		a.cals[a.ncals++] = c;
 	}
 	c.file = file;
+	return c;
+}
+
+loadcal(a: ref Account, name, file: string)
+{
+	c := calslot(a, name, file);
+	c.isdir = 0;
 
 	(rc, dir) := sys->stat(file);
 	mtime := 0;
@@ -515,8 +528,75 @@ loadcal(a: ref Account, name, file: string)
 		return;
 	}
 	c.mtime = mtime;
+	mergeevents(c, evs);
+}
 
-	# Merge into slots by UID: update in place, append new, nil vanished.
+# A calendar that is a directory of .ics files, one event (with its
+# exceptions) to a file: a CalDAV collection's layout.  A file that
+# cannot be read or parsed is left out, and said so.
+loaddircal(a: ref Account, name, dir: string)
+{
+	c := calslot(a, name, dir);
+	c.isdir = 1;
+	(sig, files) := dirsig(dir);
+	if(sig == nil) {
+		sys->fprint(stderr, "calendar9p: %s: cannot read\n", dir);
+		return;
+	}
+	evs: list of ref Event;
+	mtime := 0;
+	for(; files != nil; files = tl files) {
+		(file, mt) := hd files;
+		if(mt > mtime)
+			mtime = mt;
+		data := rf(file);
+		if(data == nil) {
+			sys->fprint(stderr, "calendar9p: %s: cannot read\n", file);
+			continue;
+		}
+		(fe, err) := ics->parse(data);
+		if(err != nil) {
+			sys->fprint(stderr, "calendar9p: %s: %s\n", file, err);
+			continue;
+		}
+		for(; fe != nil; fe = tl fe)
+			evs = hd fe :: evs;
+	}
+	c.sig = sig;
+	c.mtime = mtime;
+	mergeevents(c, evs);
+}
+
+# What a calendar directory holds, to tell when to read it again: its
+# .ics files' count, names' total length, latest mtime and total size,
+# and the files with their mtimes.
+dirsig(dir: string): (string, list of (string, int))
+{
+	(dirs, n) := readdir->init(dir, Readdir->NAME);
+	if(n < 0)
+		return (nil, nil);
+	files: list of (string, int);
+	count := 0;
+	names := 0;
+	mtime := 0;
+	size := big 0;
+	for(i := n - 1; i >= 0; i--) {
+		nm := dirs[i].name;
+		if((dirs[i].mode & Sys->DMDIR) || !(len nm > 4 && nm[len nm - 4:] == ".ics"))
+			continue;
+		files = (dir + "/" + nm, dirs[i].mtime) :: files;
+		count++;
+		names += len nm;
+		if(dirs[i].mtime > mtime)
+			mtime = dirs[i].mtime;
+		size += dirs[i].length;
+	}
+	return (sys->sprint("%d %d %d %bd", count, names, mtime, size), files);
+}
+
+# Merge into slots by UID: update in place, append new, nil vanished.
+mergeevents(c: ref Cal, evs: list of ref Event)
+{
 	seen := array[c.nevents] of int;
 	for(l := evs; l != nil; l = tl l) {
 		e := hd l;
@@ -572,6 +652,15 @@ loadaccountquiet(a: ref Account)
 		return;
 	for(i := 0; i < n; i++) {
 		nm := dirs[i].name;
+		if(dirs[i].mode & Sys->DMDIR) {
+			if(!safecalname(nm))
+				continue;
+			(nil, dc) := findcalbyname(a, nm);
+			(sig, nil) := dirsig(a.path + "/" + nm);
+			if(dc == nil || !dc.isdir || sig != dc.sig)
+				loaddircal(a, nm, a.path + "/" + nm);
+			continue;
+		}
 		if(!(len nm > 4 && nm[len nm - 4:] == ".ics"))
 			continue;
 		cname := nm[0:len nm - 4];
@@ -1576,6 +1665,11 @@ addevent(p: ref Proposal): string
 	ve := ics->mkvevent(uid, p.summary, p.location, p.note, p.start, p.end, p.allday);
 	data := ics->mkvcalendar(ve);
 
+	dir := a.path + "/" + p.cal;
+	(drc, d) := sys->stat(dir);
+	if(drc >= 0 && (d.mode & Sys->DMDIR))
+		return addfile(a, p.cal, dir, uid, data);
+
 	file := a.path + "/" + p.cal + ".ics";
 	(rc, nil) := sys->stat(file);
 	if(rc >= 0) {
@@ -1597,6 +1691,32 @@ addevent(p: ref Proposal): string
 	fd = nil;
 
 	loadcal(a, p.cal, file);
+	scanreminders();
+	return nil;
+}
+
+# An event in a calendar that is a directory: a file of its own, made
+# new.  The store may be a server's (caldavfs(4)): a read after the
+# writes waits for it to take the event, and fails with its reason if
+# it does not; a disk's file gives end of file there.
+addfile(a: ref Account, cal, dir, uid, data: string): string
+{
+	file := dir + "/" + uid + ".ics";
+	(rc, nil) := sys->stat(file);
+	if(rc >= 0)
+		return "add: " + file + " exists";
+	fd := sys->create(file, Sys->ORDWR, 8r644);
+	if(fd == nil)
+		return sys->sprint("add: create %s: %r", file);
+	b := array of byte data;
+	if(sys->write(fd, b, len b) != len b)
+		return sys->sprint("add: write %s: %r", file);
+	buf := array[256] of byte;
+	if(sys->pread(fd, buf, len buf, big len b) < 0)
+		return sys->sprint("add: %s: %r", file);
+	fd = nil;
+
+	loaddircal(a, cal, dir);
 	scanreminders();
 	return nil;
 }

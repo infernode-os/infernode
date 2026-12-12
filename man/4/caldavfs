@@ -1,0 +1,189 @@
+.TH CALDAVFS 4
+.SH NAME
+caldavfs \- CalDAV calendars as a file tree
+.SH SYNOPSIS
+.B caldavfs
+[
+.B -D
+] [
+.B -i
+.I seconds
+] [
+.B -m
+.I mountpoint
+]
+.RI [ name\fB=\fP ] url
+\&...
+.SH DESCRIPTION
+.I Caldavfs
+imports calendar collections from a CalDAV server (RFC 4791) and mounts
+them, by default at
+.BR /n/caldav :
+a directory each, holding the collection's calendar objects as
+iCalendar files, one a file, named as the server names them.
+It interprets no event:
+.IR calendar9p (4),
+connected to the mount point, does that.
+.PP
+Each
+.I url
+is a collection, which must be
+.BR https .
+For Google Calendar it is
+.BI https://apidata.googleusercontent.com/caldav/v2/ id /events\fR,
+where a primary calendar's
+.I id
+is the account's address
+.RB ( %40
+for its
+.BR @ ).
+The collection's directory is
+.I name
+if one is given, else the URL's last segment, or the one before it
+where that is
+.BR events ,
+decoded: so Google's primary calendar is named by its address.
+.PP
+.B -i
+sets the seconds between syncs (120; 30 at least);
+.B -m
+mounts elsewhere;
+.B -D
+traces Styx on standard error.
+The first sync is made before the mount; a calendar that cannot be
+read is mounted empty, and
+.B status
+says why.
+.SH FILES
+.TP
+.B ctl
+Written:
+.B sync
+syncs every calendar now,
+.BI sync " name"
+one.
+The write returns when the sync is done, or fails with the reason.
+.TP
+.B status
+A line a calendar:
+its name,
+.BI url= url\fR,
+.BI events= n\fR,
+.BI synced= seconds
+(when, since the epoch; 0 for never) and, if the last sync failed,
+.BI error= reason
+to the end of the line.
+.TP
+.IB name /displayname
+The server's name for the calendar.
+.TP
+.IB name / file .ics
+A calendar object: an event and its exceptions.
+.PP
+Reads, listings and stats are answered from what the last sync
+fetched, without waiting on the server.
+A sync asks the server what changed since the last one (RFC 6578),
+or lists the collection where it cannot, and fetches the changed
+objects in batches.
+.PP
+Changes go to the server:
+.IP \-
+A file made in a calendar's directory, its name ending
+.BR .ics ,
+is sent to the server
+.RB ( PUT )
+under that name when it is closed.
+.IP \-
+A file opened for writing and written replaces its object
+.RB ( PUT ),
+but only if the server's object is still the version read
+.RB ( If-Match ):
+one changed since is not overwritten.
+.IP \-
+A file removed is removed from the server
+.RB ( DELETE ,
+with the same condition).
+.PP
+What is written, from offset 0 to the end, is the whole object, at
+most 1MB, and must be iCalendar holding one event (one UID).
+It is sent when the file is closed, or before that when it is read on
+the same descriptor: that read waits for the server and returns
+.BI ok " etag"
+or fails with the reason, as
+.IR mail9p (4)'s
+.B compose
+does.
+A close cannot say what happened: a failure then is printed on
+standard error.
+A file made and closed with nothing written makes nothing.
+Every send and removal is logged to
+.IR audit (2),
+where the install has an audit trail.
+.SH AUTHENTICATION
+At each request
+.I caldavfs
+asks
+.IR factotum (4)
+for a key with
+.B service=caldav
+and
+.BI dom= host\fR:
+a
+.B proto=oauth
+key, as
+.IR oauth (8)
+makes from the
+.B gcal
+connector, gives a bearer token, refreshed by
+.IR factotum ;
+else a
+.B proto=pass
+key gives HTTP Basic authentication.
+Neither is in the tree.
+A request is made only to a calendar's own origin.
+.SH CAPABILITY MODEL
+The tree holds every event and sends changes without a proposal: it is
+the user's, as
+.IR mail9p 's
+full view is, and no agent is granted it.
+An agent reaches a calendar through
+.IR calendar9p 's
+.BR today ,
+.B upcoming
+and
+.BR draft .
+.SH EXAMPLES
+Google Calendar for one account, then
+.IR calendar9p
+over it:
+.EX
+auth/oauth -u me@gmail.com -c 1234.apps.googleusercontent.com -s GOCSPX-... gcal
+caldavfs -m /n/gcal https://apidata.googleusercontent.com/caldav/v2/me%40gmail.com/events
+cat /n/gcal/status
+calendar9p
+echo connect gcal /n/gcal > /mnt/cal/ctl
+cat /mnt/cal/upcoming
+.EE
+.SH SOURCE
+.B /appl/cmd/caldavfs.b
+.br
+.B /appl/lib/caldav.b
+.SH SEE ALSO
+.IR audit (2),
+.IR caldav (2),
+.IR ics (2),
+.IR webclient (2),
+.IR calendar9p (4),
+.IR factotum (4),
+.IR oauth (8)
+.SH BUGS
+Only events are kept: a task (VTODO) or journal entry is not shown.
+.br
+A new calendar cannot be made, nor one removed: they are the
+server's, named on the command line.
+.br
+An object the server keeps under another name than the one it was
+made with appears under that name after the next sync.
+.br
+A change written over one made on the server since is refused, not
+merged: sync, read it again and write it again.

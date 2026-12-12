@@ -10,6 +10,7 @@ bufio bufio-chanfill
 bufio-chanfill bufio-chanfill
 chanfill bufio-chanfill
 attr cfg
+caldav caldav
 cfg cfg
 record cfg
 scene scene

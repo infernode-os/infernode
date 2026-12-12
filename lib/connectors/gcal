@@ -1,0 +1,22 @@
+# Google Calendar: CalDAV with an OAuth 2.0 token (auth/oauth(8)), for
+# caldavfs(4).
+#
+# Google signs in only clients it knows.  Make one, of type "Desktop
+# app", in a Google Cloud project of your own (APIs & Services,
+# Credentials), with the CalDAV API enabled and yourself as a test
+# user, then give its client id and secret with -c and -s, or put them
+# in $home/lib/connectors/gcal as client_id and client_secret lines.
+# The client the gmail connector uses will do.  A desktop client's
+# secret is not secret: Google says so.
+#
+# The scope lets caldavfs read and change every calendar of the
+# account.  A calendar is then
+#	https://apidata.googleusercontent.com/caldav/v2/<calendar id>/events
+# where the primary calendar's id is the account's address.
+about Google signs in only clients it knows: make a "Desktop app" OAuth client in a Google Cloud project of your own, enable its CalDAV API, and give its id with -c and its secret with -s (see /lib/connectors/gcal).
+authorize https://accounts.google.com/o/oauth2/v2/auth
+token https://oauth2.googleapis.com/token
+scope https://www.googleapis.com/auth/calendar
+param access_type offline
+param prompt consent
+key service=caldav dom=apidata.googleusercontent.com

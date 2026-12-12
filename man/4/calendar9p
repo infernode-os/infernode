@@ -23,6 +23,17 @@ Events are read with
 .IR ics (2),
 which expands their recurrence rules.
 .PP
+In a directory store, a subdirectory is a calendar too, of one
+.B .ics
+file an event (with its exceptions): the layout of a CalDAV collection.
+So an account may be a server's calendars, imported by
+.IR caldavfs (4):
+connected to its mount point, its calendars are the account's, and
+the events added to them go to the server.
+Files that are neither
+.B .ics
+files nor directories are not read.
+.PP
 .B -m
 mounts it elsewhere;
 .B -D
@@ -50,9 +61,17 @@ Read the account's store again.
 .BI add " name cal start end summary ..."
 Add an event to calendar
 .I cal
-of a directory store
-.RI ( cal .ics,
-made if it is not there).
+of a directory store.
+Where
+.I cal
+is a subdirectory, the event is a file of its own there,
+.IB uid .icsR,
+and the add returns when the store has taken it, or fails with the
+store's reason (a server's, through
+.IR caldavfs (4));
+otherwise it goes into
+.IB cal .icsR,
+made if it is not there.
 .I Start
 and
 .I end
@@ -187,6 +206,14 @@ echo add local work 20261202T100000 20261202T110000 Review > /mnt/cal/ctl
 cat /mnt/cal/today
 .EE
 .PP
+Google Calendar, through
+.IR caldavfs (4):
+.EX
+caldavfs -m /n/gcal https://apidata.googleusercontent.com/caldav/v2/me%40gmail.com/events
+echo connect gcal /n/gcal > /mnt/cal/ctl
+echo add gcal me@gmail.com 20261202T100000Z 20261202T110000Z Review > /mnt/cal/ctl
+.EE
+.PP
 An agent proposes; the user looks and decides:
 .EX
 echo 'local work 20261210T140000 20261210T150000 Coffee with Dana' > /mnt/cal/draft
@@ -197,10 +224,13 @@ echo approve 1 > /mnt/cal/approve
 .B /appl/cmd/calendar9p.b
 .SH SEE ALSO
 .IR ics (2),
+.IR caldavfs (4),
 .IR mail9p (4),
 .B /docs/MESSAGE-INTEGRATION.md
 .SH BUGS
-Accounts are local stores; CalDAV is not spoken yet.
+A store is read through the name space: CalDAV is
+.IR caldavfs 's,
+and an event's changes and removals are made there, not here.
 .br
 Times are kept in 32 bits: years after 2037 are refused.
 .br

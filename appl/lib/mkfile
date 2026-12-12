@@ -36,6 +36,7 @@ TARG=\
 	bthci.dis\
 	btmock.dis\
 	bufio.dis\
+	caldav.dis\
 	cfg.dis\
 	cfgfile.dis\
 	chanfill.dis\
@@ -398,6 +399,7 @@ SYSMODULES=\
 	keyboard.m\
 	sdg.m\
 	ics.m\
+	caldav.m\
 	oauth.m\
 
 

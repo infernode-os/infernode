@@ -45,6 +45,7 @@ TARG=\
 	bytes.dis\
 	cal.dis\
 	calc.dis\
+	caldavfs.dis\
 	calendar9p.dis\
 	cat.dis\
 	cd.dis\
@@ -372,6 +373,7 @@ SYSMODULES=\
 	visrec.m\
 	websocket.m\
 	ics.m\
+	caldav.m\
 
 DISBIN=$ROOT/dis
 

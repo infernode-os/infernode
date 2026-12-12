@@ -1,0 +1,85 @@
+.TH CALDAV 2
+.SH NAME
+caldav \- WebDAV and CalDAV request bodies and Multi-Status answers
+.SH SYNOPSIS
+.EX
+include "caldav.m";
+caldav := load Caldav Caldav->PATH;
+
+Resp: adt {
+	href:        string;
+	status:      int;
+	etag:        string;
+	caldata:     string;
+	displayname: string;
+	ctag:        string;
+	synctoken:   string;
+	collection:  int;
+	calendar:    int;
+};
+
+init:            fn(): string;
+multistatus:     fn(body: string): (list of ref Resp, string, string);
+propfindcoll:    fn(): string;
+propfindmembers: fn(): string;
+synccollection:  fn(token: string): string;
+multiget:        fn(hrefs: list of string): string;
+statuscode:      fn(line: string): int;
+urlpath:         fn(url: string): string;
+urlorigin:       fn(url: string): string;
+urlhost:         fn(url: string): string;
+hrefname:        fn(href: string): string;
+inside:          fn(href, collpath: string): int;
+escape:          fn(name: string): string;
+unescape:        fn(s: string): string;
+.EE
+.SH DESCRIPTION
+.I Caldav
+holds what a client of one calendar collection says and reads in
+WebDAV (RFC 4918), CalDAV (RFC 4791) and collection synchronization
+(RFC 6578).
+It makes no request: the caller sends the bodies, with
+.IR webclient (2)
+say, and hands back the answers.
+.PP
+.B Multistatus
+reads a 207 Multi-Status body: its responses in order, the top-level
+.B sync-token
+(a sync-collection's), and why it is not one, if it is not.
+Elements are matched by local name, whatever their prefix.
+Text is kept as sent, line breaks and CDATA included, entities
+decoded: an iCalendar body needs it.
+A response's
+.B status
+is its own, or its first propstat's; its properties are those of its
+2xx propstats.
+.PP
+.BR Propfindcoll ,
+.BR propfindmembers ,
+.B synccollection
+and
+.B multiget
+are the request bodies of a PROPFIND of a collection (Depth 0), of its
+members (Depth 1), a REPORT sync-collection from a token (nil for the
+first) and a REPORT calendar-multiget of hrefs.
+.PP
+.B Hrefname
+is the file name an href's last segment makes, decoded, or nil if it
+makes none (empty,
+.BR . ,
+.BR .. ,
+or holding a
+.B /
+or a control character once decoded).
+.B Inside
+says whether an href names a member directly inside the collection at
+.IR collpath .
+.B Escape
+percent-encodes a name as one path segment;
+.B unescape
+decodes, giving nil for a malformed escape.
+.SH SOURCE
+.B /appl/lib/caldav.b
+.SH SEE ALSO
+.IR webclient (2),
+.IR caldavfs (4)

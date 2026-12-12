@@ -867,7 +867,7 @@ jobs:
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
               llmsrv_flush_test llmsrv_models_stall_test location_test sensor_test video_test sdrfs_test
               sdr_demod_test
-              timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
+              timesync_test mail9p_imap_test caldavfs_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
               statcheck_bounds_test tools9p_env_isolation_test
               ecc_test secp256k1_test rwlock_test tls_matrix_test

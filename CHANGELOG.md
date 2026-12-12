@@ -109,6 +109,83 @@ All notable changes to InferNode are documented in this file.
 - **`docs/REMOTE-SESSIONS-THREAT-MODEL.md`**: what `cpu`, `rcpu` and
   `rimport` lend another machine, and what each restriction is for. Its
   tested findings about InferNode's own `cpu` are #1356.
+- **Sign in to Gmail and Microsoft 365 with OAuth 2.0** (#1339).
+  `auth/oauth(8)` signs in from a connector manifest
+  (`/lib/connectors/gmail`, `/lib/connectors/microsoft`, the user's own
+  copy read first) with PKCE and a loopback redirect, or with the device
+  grant (`-d`), and keeps the result in factotum as `proto=oauth` keys.
+  factotum answers them as it answers `proto=pass`, with an access token
+  in place of the password, refreshed when it is within a minute of
+  expiry; services never see the refresh token or the client secret.
+  mail9p and the message layer's email source sign in to IMAP and SMTP
+  with XOAUTH2 (`imap(2)` `openbearer`, `smtp(2)` `authopenbearer`) when
+  factotum holds an oauth key for the server. InferNode has no client
+  registered with Google or Microsoft of its own, so for now each user
+  registers one and passes its id with `-c`; the manifests say where.
+  See `oauth(2)` and `factotum(4)`.
+- **Calendars as files, and read-only mail for agents** (#1338).
+  `calendar9p(4)` serves local `.ics` stores at `/mnt/cal` (`today`,
+  `upcoming`, an `alerts` stream of reminders, events as directories,
+  `ctl add`), on `ics(2)`, whose RRULE expansion keeps local times across
+  a change of daylight saving. Reminders reach msg9p through `ninepsrc`.
+  mail9p gains a read-only view (`-r /mnt/mailro`) with no `ctl`,
+  `compose` or `draft-reply`. The agent's new `calendar` and `mail` tools
+  are given only those read-only files; sending is still a draft in
+  `/mnt/msg/draft` that the user approves. Boot starts both servers.
+- **Slack workspaces as files** (#1340). `slack9p(4)` serves a workspace
+  at `/mnt/slack`: each channel and direct conversation has `info`,
+  `history`, `feed` and `post`, and `event` carries every message as it
+  arrives (Socket Mode, on the new `websocket(2)`). Tokens are factotum
+  keys (`service=slack`, `service=slack-socket`). A grant of a
+  conversation's `feed` or `post` reaches that conversation alone, and
+  nsconstruct refuses grants of the directories above them, which hold
+  every conversation's `post`. `lib/slack/app.json` is a manifest for an
+  app in the user's own workspace. Threads, reactions, files, search and
+  edits are not served yet.
+- **Media hardware as files** (#1346). `codec(3)` (`#Ψ/codec`: `clone`,
+  `offers`, `n/ctl`, `n/data`, `n/status`) serves the host's video encoder
+  and decoder, the same files on every platform. On macOS H.264 is
+  encoded and decoded by VideoToolbox; where a host has none, the device
+  refuses to start a conversation and says so. First step of #1345.
+- **The Bluetooth controller is a device of its own, `#H/hci0`** (#1330,
+  #1367, #1371). `data` reads and writes one whole HCI packet at a time,
+  beside `ctl` (`baud`, `reset`, `power`) and `status`. bt9p runs on it
+  with `-t /dev/hci0/data`, and osinit gives bt9p `/dev/hci0/data` where
+  the board has `#H` and `/dev/eia0` otherwise. The Raspberry Pi 5 is
+  the first board on it; see hci(3).
+- **Settings has a Network panel, and `wifi(1)` joins and leaves
+  networks** (#1334, #1407). The panel shows what `/net` serves:
+  interfaces, Wi-Fi (scan, join, known networks, forget) and Bluetooth
+  (scan, pairing with a numeric comparison or passkey, a legacy PIN, an
+  LE mouse through bthid). A Wi-Fi passphrase is read on standard input
+  (never as an argument) and kept in factotum as `proto=wpapsk`; a
+  Bluetooth PIN goes into bt9p's own factotum through its new `pin` ctl
+  verb and is never shown on the screen.
+- **HDMI audio on the Raspberry Pis** (#1216, #1269, #1365). Each output
+  is a device of its own (`#A`, `#A1`, `#A2`), and the profile's `bind`
+  says which is `/dev/audio`: on the Zero 2 W `#A` is HDMI; on the 3B+
+  `#A` is the jack and `#A1` HDMI; on the Pi 4 `#A1` and `#A2` are its
+  two HDMI ports; on the Pi 5, which has no jack, `#A` and `#A1` are.
+  `audioctl` takes `rate 32000`, HDMI's least rate, on the boards, and
+  the emulator 32000 and 48000 (#1366). See audio(3).
+- **A second IP stack, `#I1`, on another of the host's networks**
+  (#1363). On Android it is the carrier's network, so a phone's `/net`
+  exported as `#I1` keeps working when its Wi-Fi is turned off. Where no
+  platform supplies a second network, attaching `#I1` is refused. See
+  ip(3).
+- **The typed shell, `sh-alphabet(1)`, is back** (#1349), with its `fs`,
+  `grid` and `abc` typesets, restored from Inferno's 2006 tree: stages
+  pass Limbo values rather than text, and a pipeline is type-checked
+  before any stage runs.
+- **Remote debugging of a board** (#1322, #1327). `svc/debug` (svc(8))
+  exports a machine's debugger (debugfs(4), a directory to put a module
+  and its `.sbl` in, and `#p`) with listen(1)'s keys and AES-256-GCM by
+  default, at `tcp!*!17020`. The VS Code extension uses it to build a
+  program on the developer's machine and debug it on the board. A native
+  kernel allows a Prog's `dbgctl` and `heap` only when `progdebug` is on
+  its boot command line, as `emu -D` does for an emulator; before, no
+  board could be debugged at all. debugfs's attach no longer blocks
+  behind a Prog waiting in a system call.
 
 ### Fixed
 
@@ -187,6 +264,29 @@ All notable changes to InferNode are documented in this file.
   the scratch tree when `rcpu` is killed alone.
 - **memdraw**: filling an image of under 8 bits a pixel, a row ending on a
   byte rewrote the byte after it, past the image on its last row.
+- **Every Raspberry Pi 3B+, 4 and 5 joined Wi-Fi with the same address**
+  (#1407). The 43455's address came from the NVRAM file these boards
+  ship, so on one access point they knocked each other off. Each board's
+  radio now takes the board's own MAC, with the locally administered bit
+  set. `wifi leave` left the radio associated, so every later join failed;
+  ether4330 has a `leave` verb now and wifi(1) sends it. A join also
+  failed when the radio still held another network's name, and init gave
+  `/net/ether1` only to the boot join, so Settings said there was no
+  Wi-Fi radio.
+- **Wi-Fi rejoins by itself after an outage** (#1342). A rejoin that
+  failed while the network was down never told the supplicant the link
+  had gone, and the board stayed off the network until rebooted (7.5 h in
+  the case found). A join over a live association now ends it first.
+- **The phone apps** (#1381): an Android app re-created on a density
+  change (the camera opening) no longer exits; `listen` no longer exits
+  when an iPhone resumes from a lock; Shift reaches a hardware key's
+  character; the on-screen keyboard and released windows no longer
+  flash. On Android a foreground service keeps InferNode's network,
+  position and camera served while the phone is locked, where every
+  connection used to end 6.6 s after the lock.
+- **Audio rates that cannot be played are refused** (#1366). The SDL3
+  emulators accepted any `audioctl` line, and Linux OSS played a rate the
+  card lacks at the wrong pitch; `tone` stops and says why.
 
 ## [0.12.1] - 2026-11-24
 

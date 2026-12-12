@@ -88,8 +88,11 @@ serial console, and a supplicant that fills it cannot be typed at.
 The options are:
 .TP
 .B -d
-Report each frame sent and received, and the derived master key.
-For debugging only: it prints key material.
+Report each frame sent and received, in hexadecimal, and the length of
+the derived master key.
+No key is printed: the frames carry nonces, integrity checks and the
+group key wrapped under the pairwise key, none of which reads the
+network's traffic.
 .TP
 .BI -s " essid"
 Set the network name, and write it to the interface.

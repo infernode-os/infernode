@@ -317,8 +317,13 @@ init(nil: ref Draw->Context, args: list of string)
 	#
 	pmk := wpakey->pmkfor(pass, essid);
 	pass = nil;
+	#
+	# Not the key itself, even under -d: the log is /tmp/wpa.log on
+	# a board, which anything with the board's files can read, and
+	# with this key it can read the network's traffic.
+	#
 	if(debug)
-		report(sys->sprint("pmk %s", wpakey->hex(pmk)));
+		report(sys->sprint("pmk: %d bytes", len pmk));
 
 	if(rsne == nil)
 		rsne = wpakey->rsnie();
@@ -419,6 +424,8 @@ init(nil: ref Draw->Context, args: list of string)
 				fatal(sys->sprint("%s/%s/data: %r", dev, conv));
 			if(n == 0)
 				break;		# the driver closed the queue: deassociated
+			if(debug)
+				report(sys->sprint("recv %s", wpakey->hex(frame[0:n])));
 			(acts, err) := supp.recv(frame[0:n], nonce());
 			if(err != nil){
 				refused(err);

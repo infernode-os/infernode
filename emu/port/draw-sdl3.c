@@ -1295,8 +1295,6 @@ drawcursor(Drawcursor *c)
 	memset(mask, 0, sizeof(mask));
 	if (c->data != nil) {
 		h = (c->maxy - c->miny) / 2;	/* bounds include image + mask */
-		if (h > MaxCursorSize)
-			h = MaxCursorSize;
 		bpl = bytesperline(Rect(c->minx, c->miny, c->maxx, c->maxy), 1);
 		w = bpl;
 		if (w > MaxCursorSize / 8)
@@ -1304,7 +1302,10 @@ drawcursor(Drawcursor *c)
 
 		stride = MaxCursorSize / 8;
 		bc = c->data;
+		/* the set bits follow all h rows of clr, however many are shown */
 		bs = c->data + h * bpl;
+		if (h > MaxCursorSize)
+			h = MaxCursorSize;
 		for (i = 0; i < h; i++) {
 			for (j = 0; j < w; j++) {
 				data[i * stride + j] = bs[j];

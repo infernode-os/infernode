@@ -3181,6 +3181,8 @@ specheight(b: ref Box, cbh: int): int
 		return imposedh;
 	if(b == asauto)
 		return -1;
+	if(cbh < 0 && b.st.height.pct != 0.0 && b.st.minheight.kind != Style->Lauto && b.parent != nil && b.parent.kind == Kcell && isscroller(b))
+		return 0;	# a cell's scroller of a percentage height and a min-height gives the cell that alone (percentage-sizing-of-table-cell-007; with none, its content: -children-005)
 	return spech(b, b.st.height, cbh);
 }
 
@@ -4368,6 +4370,8 @@ edges(b: ref Box, cbw: int)
 	b.pr = res(st.pr, cbw);
 	b.pb = res(st.pb, cbw);
 	b.pl = res(st.pl, cbw);
+	if(b.pt < 0 || b.pr < 0 || b.pb < 0 || b.pl < 0)
+		(b.pt, b.pr, b.pb, b.pl) = (max(b.pt, 0), max(b.pr, 0), max(b.pb, 0), max(b.pl, 0));	# a calc() of a percentage of 0 can go below: padding cannot (tables/tentative/padding-percentage)
 	if(b.kind == Ktable && st.collapse) {
 		b.pt = b.pr = b.pb = b.pl = 0;	# no padding in the collapsing model (§17.6.2)
 		# and its borders are the outer halves of the collapsed ones,
@@ -13001,8 +13005,13 @@ paintcollapsed(dst: ref Image, b: ref Box, r: Rect)
 			x0 := r.min.x + tb.cols[pcol(tb, c)] - bhalf(lw);
 			x1 := r.min.x + tb.cols[pcol(tb, c) + 1] + rw - bhalf(rw);
 			if(!tb.rtl && c > 0 && (p := tb.h[rr*n + c - 1]).w > 0 &&
-			   (e.w < p.w || e.w == p.w && stylerank(e.style) <= stylerank(p.style)))
+			   (e.w < p.w || e.w == p.w && (stylerank(e.style) < stylerank(p.style) ||
+			    stylerank(e.style) == stylerank(p.style) && e.origin/2 >= p.origin/2)))	# (a cell's beats a column group's: collapsed-border-large-cell)
 				x0 += lw;	# the joint is the one before's, which wins it or came first (border-conflict-element-001d)
+			else if(lw > e.w && rr > 0 && rr < nr)
+				x0 += lw;	# a wider vertical border wins an inner joint (collapsed-border-large-cell; at the table's edge it reaches only the line's middle: blocks-025)
+			if(rw > e.w && rr > 0 && rr < nr)
+				x1 -= rw;
 			side(dst, Rect((x0, y - bhalf(e.w)), (x1, y - bhalf(e.w) + e.w)), e.w, e.color, e.style, 0, rr < nr);
 		}
 }
@@ -13072,7 +13081,7 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 			if((pass == 1) != (c.cs == 1))
 				continue;
 			k := c.box;
-			edges(k, tw);
+			edges(k, 0);	# a percentage padding is of nothing while the columns are sized (tables/tentative/padding-percentage)
 			if(t.tb != nil)
 				cellhalves(t, c);
 			(cmn, cmx) := contribution(k);
@@ -13657,7 +13666,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		nhid := 0;
 		for(i = c.c; i < c.c + c.cs; i++)
 			nhid += t.colhid[i];
-		edges(k, cw);
+		edges(k, cw - 2*sx);	# then of the table's width less the spacing at its ends (Blink, Gecko)
 		if(nhid > 0)
 			k.clip = 1;
 		fw := w;	# the width the content is laid out at: with the collapsed columns
@@ -16858,6 +16867,9 @@ inlineintrinsic(b: ref Box): (int, int)
 	shy := 0;		# a soft hyphen came between: still one word for the min-content size
 	trail := 0.0;	# the letter spacing after the line's last character so far: trimmed at a line's end
 	edge := 0.0;	# inline box edges since the last opportunity: part of the word that follows
+	afsp := 0;	# just past a breaking space: a box's closing edge here ends the line before
+	held := 0.0;	# the word before that space, with the closing edges after it
+	nsp := 0.0;	# collapsible unbreakable spaces at the word's end: counted once content follows
 	# text-indent: the first line starts past it, and its first word
 	# with it (a percentage is cyclic here: none; text-indent-intrinsic-*)
 	ind := 0.0;
@@ -16925,7 +16937,9 @@ inlineintrinsic(b: ref Box): (int, int)
 				# is never: trailing-ogham-003); so is a soft hyphen: the
 				# min-content size does not hyphenate (word-break-auto-phrase-006)
 				word += it.w;
-				if(word > mn)
+				if(it.text == " " && collapsible(it.box.st))
+					nsp += it.w;	# (removed at the line's end: clone-nowrap-intrinsic-size)
+				else if(word > mn)
 					mn = word;
 			} else if(it.box.st.whitespace == Style->Wbreakspaces && !shy) {
 				# break-spaces: the opportunity is after the space, so it
@@ -16936,6 +16950,8 @@ inlineintrinsic(b: ref Box): (int, int)
 				word = 0.0;
 				edge = 0.0;
 			} else {
+				held = word;
+				afsp = 1;
 				word = 0.0;
 				edge = 0.0;
 			}
@@ -16950,12 +16966,23 @@ inlineintrinsic(b: ref Box): (int, int)
 			}
 		Iopen or Iclose =>
 			line += it.w;
+			if(afsp && it.kind == Iclose) {
+				# a box closing after a space ends on the line the
+				# space ends: its edge is the word's before it
+				# (clone-intrinsic-size, slice-intrinsic-size)
+				held += it.w;
+				if(held > mn)
+					mn = held;
+				if(it.w > 0.0)
+					content = 1;
+				continue;
+			}
 			word += it.w;
 			edge += it.w;
 			# a word's closing padding is part of it too; the letter
 			# spacing after its last character only when padding
 			# follows it (bidi-007b: each letter in a span of its own)
-			wt := word;
+			wt := word - nsp;
 			if(it.w == 0.0)
 				wt -= trail;
 			if(wt > mn)
@@ -17010,6 +17037,10 @@ inlineintrinsic(b: ref Box): (int, int)
 		}
 		if(it.kind != Iword)
 			prevw = nil;
+		if(it.kind != Ispace && it.kind != Iclose)
+			afsp = 0;
+		if(it.kind != Ispace && it.kind != Iclose && it.kind != Iopen)
+			nsp = 0.0;
 	}
 	if(line - trail > mx)
 		mx = line - trail;
@@ -24530,8 +24561,8 @@ paintcolumns(dst: ref Image, b: ref Box, o: Point)
 		k := b.kids[i];
 		if(!iscolumn(k))
 			continue;
-		if(k.st.visibility == Style->Vvisible && k.w > 0)
-			paintbackground(dst, k, kidrect(k, o));
+		if(k.st.visibility == Style->Vvisible && k.w > 0 && !k.st.collapse)
+			paintbackground(dst, k, kidrect(k, o));	# (collapsed, the cells' share of it is painted with the table's kids: collapsed-border-large-cell)
 		for(j := 0; j < len k.kids; j++) {
 			col := k.kids[j];
 			if(iscolumn(col) && col.st.visibility == Style->Vvisible && col.w > 0)

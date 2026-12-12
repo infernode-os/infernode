@@ -336,6 +336,7 @@ dis/lib/dhcpclient.dis
 dis/lib/dial.dis
 dis/lib/dialnorm.dis
 dis/lib/dialspeech.dis
+dis/lib/spoken.dis
 dis/lib/dialog.dis
 dis/lib/dp9ik.dis
 dis/lib/dict.dis
@@ -751,6 +752,7 @@ dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
+dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis
 dis/tests/draw_release_test.dis

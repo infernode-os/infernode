@@ -52,6 +52,7 @@ TARG=\
 	dial.dis\
 	dialnorm.dis\
 	dialspeech.dis\
+	spoken.dis\
 	dialog.dis\
 	dp9ik.dis\
 	selectfile.dis\
@@ -250,6 +251,7 @@ SYSMODULES=\
 	dial.m\
 	dialnorm.m\
 	dialspeech.m\
+	spoken.m\
 	dict.m\
 	dis.m\
 	diskblocks.m\

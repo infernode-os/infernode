@@ -810,6 +810,23 @@ wakefinal(rec: string)
 	k := matchwake(norm, phrase);
 	if(k < 0 && len phrase > 1 && isgreeting(hd phrase))
 		k = matchwake(norm, tl phrase);	# "Veltro" for "hey Veltro"
+	# After the greeting itself the name is taken by its sound: a
+	# recogniser with no hint of the name writes what it hears in a
+	# noisy room ("Hey, Beltroll", "Hey Deltrow": two of five missed,
+	# 2026-12-12).  Only after the greeting: a word that merely sounds
+	# like the name is not a call to the machine.
+	if(k < 0 && len phrase > 1 && isgreeting(hd phrase) && norm != nil && isgreeting(hd norm)){
+		k = 1;
+		w := tl norm;
+		for(p := tl phrase; p != nil; p = tl p){
+			if(w == nil || !sounds(hd w, hd p)){
+				k = -1;
+				break;
+			}
+			w = tl w;
+			k++;
+		}
+	}
 	if(k < 0)
 		return;
 	for(; k > 0; k--)
@@ -874,6 +891,43 @@ near(a, b: string): int
 	# off is another word ("Hey Velcro, call me later" was a command,
 	# 2026-12-12)
 	return editdist(a, b) <= d && consonants(a) == consonants(b);
+}
+
+# a word heard that sounds as the word wanted does: the same key, or
+# the key and an l after it (Beltroll for Veltro)
+sounds(a, b: string): int
+{
+	ka := soundkey(a);
+	kb := soundkey(b);
+	if(len kb < 4)
+		return a == b;
+	return ka == kb || ka == kb + "l";
+}
+
+# How a word sounds, roughly: its first letter by its kind where it is
+# b, d, f, p or v (heard for one another across a room), each run of
+# vowels as one, w and h left out, a doubled letter once.  Veltro,
+# Voltro, Deltrow and Beltroll's first six letters are all "valtra";
+# Velcro is "valcra", Vulture "valtara", Walter "altar".
+soundkey(w: string): string
+{
+	r := "";
+	for(i := 0; i < len w; i++){
+		c := w[i];
+		case c {
+		'a' or 'e' or 'i' or 'o' or 'u' or 'y' =>
+			c = 'a';
+		'w' or 'h' =>
+			continue;
+		'b' or 'd' or 'f' or 'p' or 'v' =>
+			if(r == "")
+				c = 'v';
+		}
+		if(len r > 0 && r[len r - 1] == c)
+			continue;
+		r[len r] = c;
+	}
+	return r;
 }
 
 consonants(w: string): string

@@ -32,7 +32,7 @@ mkdir -p "$ROOT/$T"
 LOG="$ROOT/$T/log"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT
 cd "$ROOT"
-printf 'call sarah at work\nhalf\nfull\nhello there\nwhat time is it\ndictated before\nagent opened\nhey veltro what time is it\nthe weather is nice\nhey veltro\nopen the mail\nHey, Voltro. Call home.\nVeltro, read my messages\nHey Velcro, call me later\na dictated line\nveltro stop the music\nnot heard\n' > "$T/script"
+printf 'call sarah at work\nhalf\nfull\nhello there\nwhat time is it\ndictated before\nagent opened\nhey veltro what time is it\nthe weather is nice\nhey veltro\nopen the mail\nHey, Voltro. Call home.\nVeltro, read my messages\nHey Velcro, call me later\nHey, Beltroll, what time is it?\nHey Vulture, read the news\nHey Deltrow, open the door\nBeltroll is a village\na dictated line\nveltro stop the music\nnot heard\n' > "$T/script"
 python3 -I - "$T/tone.raw" <<'PY'
 import sys, struct, math
 with open(sys.argv[1], 'wb') as f:
@@ -144,10 +144,10 @@ grep -qx 'hint Hey Veltro. Veltro.' "$T/wake.on.engine" && grep -qx 'hint ' "$T/
 [ "$(head -2 "$T/talk.wake" | tr '\n' '|')" = "off|off wake|" ] && pass "talk reads off wake while it listens for it (the indicator's cue)" ||
 	fail "talk: $(f talk.wake | tr '\n' '|')"
 cmds=$(grep '^command ' "$T/listen.wake" | tr '\n' '|')
-[ "$cmds" = "command what time is it|command open the mail|command Call home|command read my messages|command stop the music|" ] &&
+[ "$cmds" = "command what time is it|command open the mail|command Call home|command read my messages|command what time is it|command open the door|command stop the music|" ] &&
 	pass "the words after the phrase, as commands: $cmds" || fail "commands: $cmds"
-grep -qi 'weather\|hey veltro\|not heard\|later' "$T/listen.wake" && fail "what was not for it reached listen: $(grep -i 'weather\|hey veltro\|not heard\|later' "$T/listen.wake" | tr '\n' '|')" ||
-	pass "nothing else said reached listen (not the phrase, not what had none, not a word a consonant off it: Velcro)"
+grep -qi 'weather\|hey veltro\|not heard\|later\|news\|village' "$T/listen.wake" && fail "what was not for it reached listen: $(grep -i 'weather\|hey veltro\|not heard\|later\|news\|village' "$T/listen.wake" | tr '\n' '|')" ||
+	pass "nothing else said reached listen (not the phrase, not what had none; not Velcro or Vulture after hey, not the name's sound without hey)"
 grep -q '^partial' "$T/listen.wake" && ! grep -q '^partial confidence=0.40 a$' "$T/listen.wake" &&
 	fail "standby's partials reached listen: $(grep '^partial' "$T/listen.wake" | tr '\n' '|')" ||
 	pass "standby's partials not posted"

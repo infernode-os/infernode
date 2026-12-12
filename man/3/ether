@@ -190,10 +190,12 @@ On a board whose card sets up Bluetooth
 .RB ( /n/dos/bt ),
 .IR osinit (8)
 writes
-.B pm 2
-and
 .BR "btcmode 4" ,
-and Settings' Network panel does the same when Bluetooth is turned on.
+and on a CYW43455 (the 3B+, Pi 4 and Pi 5)
+.B pm 2
+as well; Settings' Network panel does the same when Bluetooth is turned on.
+The Zero 2 W's CYW43436 keeps power save off: it makes its LE connections
+without it, and with it on it lost its association again and again under load.
 Without them Bluetooth LE connections fail while Wi-Fi is associated or busy
 (a mouse: 0 in 4 associated and idle, 1 in 11 under 20 Mbit/s of traffic;
 with them 4 in 4 and 6 in 7).

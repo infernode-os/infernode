@@ -880,6 +880,12 @@ element1a(b: ref B, n: int): list of ref Box
 		}
 		return cl;
 	}
+	if(st.display >= Style->Dtablerowgroup && st.display <= Style->Dtablecaption && widget(b.d, nd)) {
+		# a replaced element or a form control given a layout-internal
+		# display is inline (Display 3 §2.4; display-table-cell-on-button)
+		st = ref *st;
+		st.display = Style->Dinline;
+	}
 	if((r := replaced(b, n, st)) != nil)
 		return r :: nil;
 	(kind, inl) := boxkind(st);
@@ -992,6 +998,15 @@ unboxable(d: ref Dom->Doc, nd: ref Dom->Node): int
 		return 1;
 	}
 	return 0;
+}
+
+# a replaced element or form control: what a layout-internal display
+# does not reach
+widget(d: ref Dom->Doc, nd: ref Dom->Node): int
+{
+	if(nd.ns == Dom->HTML && (nd.tag == Dom->Tbutton || nd.tag == Dom->Tbr || nd.tag == Dom->Twbr || nd.tag == Dom->Tframeset))
+		return nd.tag == Dom->Tbutton;
+	return unboxable(d, nd);
 }
 
 # A details element's children but its summary, in the box of its
@@ -4661,7 +4676,7 @@ clamph(b: ref Box, h, cbh: int): int
 {
 	if(b.parent != nil && !isabs(b) && quirkpass(b.parent) && !(b.st.height.pct != 0.0 || b.st.height.kind == Style->Lcalc))
 		cbh = -1;	# the quirk is for a percentage height: min- and max-height alone do not take it (whatwg/quirks#95)
-	if(b.st.maxheight.kind != Style->Lnone) {
+	if(b.st.maxheight.kind != Style->Lnone && b.kind != Kcell) {	# a cell takes none, as Blink has it (table-cell-overflow-explicit-height-002)
 		mx := spech(b, b.st.maxheight, cbh);
 		if(mx >= 0 && h > mx)
 			h = mx;
@@ -7067,6 +7082,31 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				else if(al == Style->ALend)
 					al = Style->ALstart;
 			}
+			kst := ks;
+			if(k.orth != nil)
+				kst = k.orth.st;	# (its own writing mode's: grid's gridspalign)
+			sfrom := kst;
+			if(kst.alignself == Style->ALauto)
+				sfrom = st;
+			if(!wrapr && st.wmode == Style->WMhtb && sfrom.safe & (4 << 8) && (al == Style->ALstart || al == Style->ALend)) {
+				# self-start and self-end: the item's own start across
+				# the line, the bottom of an upward vertical item, the
+				# right of a right-to-left one or of vertical-rl's
+				# block (flexbox-align-self-horiz-002)
+				flip := 0;
+				if(row)
+					flip = vert(kst.wmode) && kst.dirrtl;
+				else if(vert(kst.wmode))
+					flip = (kst.wmode == Style->WMvrl || kst.wmode == Style->WMsrl) != st.dirrtl;
+				else
+					flip = kst.dirrtl != st.dirrtl;
+				if(flip) {
+					if(al == Style->ALstart)
+						al = Style->ALend;
+					else
+						al = Style->ALstart;
+				}
+			}
 			lc := ln.cross;
 			cpos := 0;
 			if(row) {
@@ -7082,6 +7122,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					cpos = (lc - outer)/2;
 				else if(ks.mt.kind == Style->Lauto)
 					cpos = lc - outer;
+				else if(ks.mb.kind == Style->Lauto && lc >= outer)
+					cpos = 0;	# the auto margin takes the room, whatever the alignment (§8.1; flexbox-align-self-horiz-005)
 				else if(al == Style->ALbaseline && ks.mb.kind != Style->Lauto) {
 					cpos = ln.base - itembase(k);
 					if(wrapr)	# the group at the line's cross start, its bottom
@@ -7139,6 +7181,10 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				k.pfx = lfr[i];	# (where its line's true place puts it)
 				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 					cpos = (lc - outer)/2;
+				else if(ks.ml.kind == Style->Lauto && lc >= outer)
+					cpos = lc - outer;
+				else if(ks.mr.kind == Style->Lauto && lc >= outer)
+					cpos = 0;
 				else if(basefb) {
 					bmax := 0;
 					for(jj := 0; jj < nit; jj++) {
@@ -13235,6 +13281,8 @@ tableintrinsic1(b: ref Box, widen: int): (int, int)
 		b.fmx = real smx + sumf;
 		b.fgen = laygen;
 	}
+	if(b.st.tablefixed && b.st.width.kind == Style->Lpx && b.st.width.pct > 0.0)
+		return (smn + hextra(b), Tablemax);	# a fixed table of a percentage width: as wide as can be, as Blink has it (fixed-table-layout-with-percentage-width-in-flex-item)
 	return (smn + hextra(b), smx + hextra(b));
 }
 

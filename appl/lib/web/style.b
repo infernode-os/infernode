@@ -6241,8 +6241,8 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 	if(st.bsr == Bnone || st.bsr == Bhidden) st.br = 0;
 	if(st.bsb == Bnone || st.bsb == Bhidden) st.bb = 0;
 	if(st.bsl == Bnone || st.bsl == Bhidden) st.bl = 0;
-	if(st.outlines == Bnone)
-		st.outlinew = 0;
+	# an outline's width stays as given with no style, for a child
+	# to inherit (outline-width-096); none is drawn
 	if(st.colrules == Bnone)
 		st.colrulew = 0;
 	# (a shadow's currentcolor stays the keyword, inherited as one, and is
@@ -11354,6 +11354,14 @@ lineheightpx(st: ref St): real
 sawrunin := 0;
 sawinlineli := 0;
 
+# a display keyword that is the whole value, or -1 beside others
+dsolo(x: array of ref Tok, d: int): int
+{
+	if(len x != 1)
+		return -1;
+	return d;
+}
+
 display(x: array of ref Tok): int
 {
 	sawrunin = 0;
@@ -11366,28 +11374,37 @@ display(x: array of ref Tok): int
 			return -1;
 		s := lower(x[k].s);
 		case s {
-		"none" => return Dnone;
-		"contents" => return Dcontents;
-		"block" or "inline" or "run-in" => outer = s;
-		"flow" or "flow-root" or "table" or "flex" or "grid" or "grid-lanes" or "ruby" => inner = s;
-		"list-item" => li = 1;
-		"inline-block" => return Dinlineblock;
-		"inline-flex" or "-webkit-inline-flex" or "-webkit-inline-box" => return Dinlineflex;
-		"inline-grid" => return Dinlinegrid;
-		"inline-grid-lanes" => return Dinlinegridlanes;
-		"inline-table" => return Dinlinetable;
-		"-webkit-flex" => return Dflex;
-		"-webkit-box" or "-moz-box" => return Dblock;
-		"table-row-group" => return Dtablerowgroup;
-		"table-header-group" => return Dtableheadergroup;
-		"table-footer-group" => return Dtablefootergroup;
-		"table-row" => return Dtablerow;
-		"table-cell" => return Dtablecell;
-		"table-column-group" => return Dtablecolumngroup;
-		"table-column" => return Dtablecolumn;
-		"table-caption" => return Dtablecaption;
-		"ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" => return Dinline;
-		* => return -1;
+		"none" => return dsolo(x, Dnone);
+		"contents" => return dsolo(x, Dcontents);
+		"block" or "inline" or "run-in" =>
+			if(outer != "")
+				return -1;
+			outer = s;
+		"flow" or "flow-root" or "table" or "flex" or "grid" or "grid-lanes" or "ruby" =>
+			if(inner != "")
+				return -1;
+			inner = s;
+		"list-item" =>
+			if(li)
+				return -1;
+			li = 1;
+		"inline-block" => return dsolo(x, Dinlineblock);
+		"inline-flex" or "-webkit-inline-flex" or "-webkit-inline-box" => return dsolo(x, Dinlineflex);
+		"inline-grid" => return dsolo(x, Dinlinegrid);
+		"inline-grid-lanes" => return dsolo(x, Dinlinegridlanes);
+		"inline-table" => return dsolo(x, Dinlinetable);
+		"-webkit-flex" => return dsolo(x, Dflex);
+		"-webkit-box" or "-moz-box" => return dsolo(x, Dblock);
+		"table-row-group" => return dsolo(x, Dtablerowgroup);
+		"table-header-group" => return dsolo(x, Dtableheadergroup);
+		"table-footer-group" => return dsolo(x, Dtablefootergroup);
+		"table-row" => return dsolo(x, Dtablerow);
+		"table-cell" => return dsolo(x, Dtablecell);
+		"table-column-group" => return dsolo(x, Dtablecolumngroup);
+		"table-column" => return dsolo(x, Dtablecolumn);
+		"table-caption" => return dsolo(x, Dtablecaption);
+		"ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" => return dsolo(x, Dinline);
+		* => return -1;	# (a keyword that is the whole value is alone: dsolo; flexbox_display's "flex inline-flex")
 		}
 	}
 	if(li && outer == "inline" && (inner == "" || inner == "flow" || inner == "flow-root")) {
@@ -11870,6 +11887,8 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 			return 0;
 		case nm {
 		"background-image" =>
+			if(len x != 1)
+				return 0;	# one image a layer (background-image-005: "url() repeat")
 			if(x[0].kind == Kident && lower(x[0].s) == "none")
 				b.img = nil;
 			else if(x[0].kind == Kfunction && (lower(x[0].s) == "image-set" || lower(x[0].s) == "-webkit-image-set")) {

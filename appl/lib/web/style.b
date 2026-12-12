@@ -5240,8 +5240,14 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		c.firstline[n] = pseudostyle(pse, "first-line", st, ctx);
 		c.placeholder[n] = pseudostyle(pse, "placeholder", st, ctx);
 		c.scrollmarker[n] = pseudostyle(pse, "scroll-marker", st, ctx);
-		if(st.smgroup)
-			c.smgroup[n] = pseudostyle(pse, "scroll-marker-group", st, ctx);
+		if(st.smgroup && (g := pseudostyle(pse, "scroll-marker-group", st, ctx)) != nil) {
+			# size and layout containment it always has: the UA's
+			# !important (scroll-marker-007, -008)
+			g = ref *g;
+			g.contain |= CTsize|CTlayout;
+			c.smgroup[n] = g;
+		} else
+			c.smgroup[n] = nil;
 		c.sbutton[n] = scrollbuttons(pse, st, bp, ctx);	# siblings of its box: blockified by its parent's (scroll-buttons-layout-parent)
 	}
 	# a details element's content is in a box of its own, styled by

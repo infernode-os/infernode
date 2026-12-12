@@ -1076,8 +1076,10 @@ detailscontent(b: ref B, n: int, ds: ref St, kids: list of ref Box): list of ref
 smgroupbox(b: ref B, n: int): ref Box
 {
 	gs := b.c.smgroup[n];
-	if(gs == nil)
+	if(gs == nil) {
 		gs = style->anon(b.c.st[n], Style->Dblock);
+		gs.contain |= Style->CTsize|Style->CTlayout;	# as style.b gives a styled one
+	}
 	(kind, inl) := boxkind(gs);
 	g := newbox(kind, inl, n, gs);
 	sst := b.c.st[n];
@@ -14741,6 +14743,15 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			}
 			if(asafe && !garea && y - k.mt < pr.min.y && !(a.cb != nil && a.cb.orthcb))
 				y = pr.min.y + k.mt;
+			else if(!asafe && (a.flexsp == 1 || a.flexsp == 2) && h + k.mt + k.mb <= cbh) {
+				# the default overflow alignment: kept within the
+				# containing block where it fits (Align 3 §4.4;
+				# position-absolute-center-002)
+				if(y + h + k.mb > pr.max.y)
+					y = pr.max.y - k.mb - h;
+				if(y - k.mt < pr.min.y)
+					y = pr.min.y + k.mt;
+			}
 		}
 	}
 	k.x = x;

@@ -16,7 +16,13 @@ implement DrawscopeTest;
 #  - Screens: a scoped client attaches its own scope's public screen and
 #    not an unscoped one's;
 #  - Machine: a scoped client changes neither the colour map nor the
-#    debugging flag.
+#    debugging flag;
+#  - Warp: a scoped client's affine warp ('w') from the window lent to it
+#    reads only the window: with a source point outside it, into an image
+#    of its own or onto the window itself, clear or partly covered, none
+#    of another window's pixels or the screen's come back (a clear
+#    window was read from its screen's image, all of it), and a warp
+#    into the window draws nothing outside it.
 #
 
 include "sys.m";
@@ -225,6 +231,86 @@ pixel(c: ref Conn, id, x, y: int): (int, string)
 	return ((int b[2]<<16)|(int b[1]<<8)|int b[0], nil);
 }
 
+# 'A' id[4] imageid[4] fillid[4] public[1]: a screen on an image
+mkscreen(c: ref Conn, id, image, fillid, public: int): string
+{
+	s := array[14] of byte;
+	s[0] = byte 'A';
+	o := pl(s, 1, id);
+	o = pl(s, o, image);
+	o = pl(s, o, fillid);
+	s[o] = byte public;
+	return send(c, s);
+}
+
+# 'w' dstid[4] P[2*4] R[4*4] srcid[4] P[2*4] mskid[4] P[2*4] M[3*3*4] flags[1]:
+# src warped by the identity, its point sp going to the destination's dp
+warp(c: ref Conn, dst: int, dpx, dpy: int, r: Rect, src: int, spx, spy: int): string
+{
+	a := array[90] of byte;
+	a[0] = byte 'w';
+	o := pl(a, 1, dst);
+	o = pl(a, o, dpx);
+	o = pl(a, o, dpy);
+	o = pr(a, o, r);
+	o = pl(a, o, src);
+	o = pl(a, o, spx);
+	o = pl(a, o, spy);
+	o = pl(a, o, src);
+	o = pl(a, o, 0);
+	o = pl(a, o, 0);
+	for(i := 0; i < 9; i++){
+		v := 0;
+		if(i%4 == 0)
+			v = 1<<13;
+		o = pl(a, o, v);
+	}
+	a[o] = byte 0;
+	return send(c, a);
+}
+
+# the colours of r of image id that are in bad
+found(c: ref Conn, id: int, r: Rect, bad: array of int): string
+{
+	a := array[21] of byte;
+	a[0] = byte 'r';
+	o := pl(a, 1, id);
+	pr(a, o, r);
+	if((e := send(c, a)) != nil)
+		return "read: "+e;
+	n := (r.x1-r.x0)*(r.y1-r.y0)*4;
+	b := array[n] of byte;
+	if(sys->read(c.data, b, n) != n)
+		return sys->sprint("read back: %r");
+	for(i := 0; i < n; i += 4){
+		p := (int b[i+2]<<16)|(int b[i+1]<<8)|int b[i];
+		for(j := 0; j < len bad; j++)
+			if(p == bad[j])
+				return sys->sprint("pixel %.6ux at %d,%d", p, r.x0+(i/4)%(r.x1-r.x0), r.y0+(i/4)/(r.x1-r.x0));
+	}
+	return nil;
+}
+
+Blue: con 16r0000FF;
+Red: con 16rFF0000;
+Green: con 16r00FF00;
+Grey: con 16r808080;
+
+#
+# What rcpu gives a scope: on a screen of the machine's (image 1, grey),
+# the window lent to the scope (image 2, blue, at 0,0 16x16, named
+# "<scope>.win.0") and a window of someone else's (image 3, red, at 32,0).
+#
+lend(t: ref T, plain: ref Conn, sc: string, screen: int): string
+{
+	t.assertnil(alloc(plain, 1, 0, screen, Rect(0, 0, 64, 32), int 16r808080FF), "the machine's screen");
+	t.assertnil(alloc(plain, 2, screen, -1, Rect(0, 0, 16, 16), int 16r0000FFFF), "the window to lend");
+	t.assertnil(alloc(plain, 3, screen, -1, Rect(32, 0, 48, 16), int 16rFF0000FF), "another's window");
+	win := sc+".win.0";
+	t.assertnil(name(plain, 2, win, 1), "the lent window's name");
+	return win;
+}
+
 ls(dir: string): list of string
 {
 	fd := sys->open(dir, Sys->OREAD);
@@ -383,6 +469,72 @@ testMachine(t: ref T)
 	}
 }
 
+testWarp(t: ref T)
+{
+	sc := scope();
+	(plain, e) := connect("#i");
+	if(plain == nil)
+		t.fatal(e);
+	(mine, e2) := connect("#i"+sc);
+	if(mine == nil)
+		t.fatal(e2);
+	base := 1000 + sys->pctl(0, nil)%1000 * 10;
+	win := lend(t, plain, sc, base+2);
+	t.assertnil(importname(mine, 11, win), "the scope finds its window");
+	whole := Rect(0, 0, 16, 16);
+	others := array[] of {Red, Grey};
+	t.assertnil(alloc(mine, 20, 0, -1, whole, int 16rFFFFFFFF), "an image of the scope's");
+
+	# what a warp is for: the window's own pixels
+	t.assertnil(warp(mine, 20, 0, 0, whole, 11, 0, 0), "a warp from the window");
+	(p, pe) := pixel(mine, 20, 4, 4);
+	t.assertnil(pe, "read back");
+	t.asserteq(p, Blue, "the window's pixel");
+
+	# a source point outside it: the other window is at 32,0, the screen between
+	t.assertnil(warp(mine, 20, 0, 0, whole, 11, 32, 0), "a warp from outside the window");
+	t.assertnil(found(mine, 20, whole, others), "nothing of another window through a warp");
+	t.assertnil(warp(mine, 20, 0, 0, whole, 11, 20, 0), "a warp from beside the window");
+	t.assertnil(found(mine, 20, whole, others), "nothing of the screen through a warp");
+	t.assertnil(warp(mine, 20, 0, 0, whole, 11, 8, 0), "a warp from across the window's edge");
+	t.assertnil(found(mine, 20, whole, others), "nothing past the window's edge");
+	(p, pe) = pixel(mine, 20, 4, 4);
+	t.asserteq(p, Blue, "and the window's pixels inside it");
+
+	# the window warped onto itself
+	t.assertnil(warp(mine, 11, 0, 0, whole, 11, 32, 0), "the window warped onto itself from outside");
+	t.assertnil(found(mine, 11, whole, others), "nothing of another window in the window");
+	t.assertnil(fill(mine, 11, whole, int 16r0000FFFF), "the window blue again");
+
+	# into the window: nothing outside it
+	t.assertnil(alloc(mine, 21, 0, -1, Rect(0, 0, 64, 32), int 16r00FF00FF), "a green image");
+	t.assertnil(warp(mine, 11, 0, 0, Rect(0, 0, 64, 32), 21, 0, 0), "a warp into the window, past it");
+	(p, pe) = pixel(plain, 1, 36, 4);
+	t.assertnil(pe, "the screen read unscoped");
+	t.asserteq(p, Red, "the other window as it was");
+	(p, pe) = pixel(plain, 1, 20, 4);
+	t.asserteq(p, Grey, "the screen beside the window as it was");
+	(p, pe) = pixel(plain, 1, 4, 4);
+	t.asserteq(p, Green, "the window drawn on");
+	t.assertnil(fill(mine, 11, whole, int 16r0000FFFF), "the window blue again");
+
+	# the window partly covered: read from its save area
+	t.assertnil(alloc(plain, 4, base+2, -1, Rect(8, 8, 24, 24), int 16rFF0000FF), "a window over part of it");
+	t.assertnil(warp(mine, 20, 0, 0, whole, 11, 0, 0), "a warp from the covered window");
+	t.assertnil(found(mine, 20, whole, others), "nothing of the window over it");
+	(p, pe) = pixel(mine, 20, 12, 12);
+	t.asserteq(p, Blue, "the window's own pixel under the other");
+	t.assertnil(warp(mine, 20, 0, 0, whole, 11, 32, 0), "a warp from outside the covered window");
+	t.assertnil(found(mine, 20, whole, others), "nothing of another window, covered");
+	t.assertnil(warp(mine, 11, 0, 0, whole, 11, 12, 12), "the covered window onto itself");
+	t.assertnil(found(mine, 11, whole, others), "nothing of the window over it in the window");
+
+	# an unscoped client's window is read no further than a scope's
+	t.assertnil(alloc(plain, 5, 0, -1, whole, int 16rFFFFFFFF), "an unscoped image");
+	t.assertnil(warp(plain, 5, 0, 0, whole, 3, 16, 16), "an unscoped warp from outside a window");
+	t.assertnil(found(plain, 5, whole, array[] of {Grey, Blue}), "nothing outside the window unscoped");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -408,6 +560,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Names", testNames);
 	run("Screens", testScreens);
 	run("Machine", testMachine);
+	run("Warp", testWarp);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -28,6 +28,8 @@ Dom: module
 	# a NUL begins it, which no attribute from markup can (the parser
 	# makes NUL U+FFFD)
 	POPOPEN: con "\u0000popover-open";
+	# an XML element's namespace where it is none the parser knows
+	XMLNS: con "\u0000xmlns";
 
 	# tags known to the parser; the order matches tagnames in dom.b
 	Tnone, Ta, Tabbr, Taddress, Tapplet, Tarea, Tarticle, Taside, Taudio,
@@ -64,7 +66,7 @@ Dom: module
 		nodes:	array of ref Node;
 		n:	int;		# nodes[1:n] are allocated
 		gen:	int;		# bumped by every change
-		quirks:	int;		# document is in quirks mode
+		quirks:	int;		# 1 quirks mode, 2 limited-quirks mode (HTML §13.2.6.4.1), 0 neither
 		url:	string;		# document address, for resolving references
 		xml:	int;		# parsed as XML (attribute values match case-sensitively)
 		charset:	string;		# the encoding it was decoded from (its stylesheets' default)

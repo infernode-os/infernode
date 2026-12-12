@@ -8,8 +8,10 @@ pages with <link rel=match href=...> (or rel=mismatch).  The test and its
 reference are both rendered by Charon's engine at 800x600, as WPT does,
 and compared pixel for pixel, within the test's <meta name=fuzzy>
 allowance.  A test that needs script to reach its final state (class
-reftest-wait, or any <script> but testharness) is reported as needs-js:
-Charon has none, so those are counted apart.
+reftest-wait, or any <script> but testharness) is loaded as a browser
+session with its scripts run, and painted once its root has no class
+reftest-wait (or after 3 s).  WPTJS=0 renders them without scripts and
+reports them as needs-js, counted apart: a pass then would be luck.
 
 The pages are served over HTTP from wptroot by a server this script
 starts, so absolute paths in tests (/fonts/ahem.css, /css/support/...)
@@ -38,6 +40,8 @@ ATTR = lambda name: re.compile(r'\b' + name + r'\s*=\s*("([^"]*)"|\'([^\']*)\'|(
 RELRE, HREFRE, NAMERE, CONTENTRE = ATTR('rel'), ATTR('href'), ATTR('name'), ATTR('content')
 METARE = re.compile(r'<meta\b[^>]*>', re.I)
 SCRIPTRE = re.compile(r'<script\b([^>]*)>', re.I)
+# an event handler in an attribute (<body onload=...>) is a script too
+HANDLERRE = re.compile(r'<[a-zA-Z][^>]*\son[a-z]+\s*=', re.I)
 
 
 def attr(rx, tag):
@@ -68,7 +72,7 @@ def parse(path):
     for tag in METARE.findall(src):
         if (attr(NAMERE, tag) or '').lower() == 'fuzzy':
             fuzzy = attr(CONTENTRE, tag)
-    needsjs = 'reftest-wait' in src
+    needsjs = 'reftest-wait' in src or HANDLERRE.search(src) is not None
     for a in SCRIPTRE.findall(src):
         if 'testharness' not in a and 'reftest-wait' not in a:
             needsjs = True
@@ -111,6 +115,13 @@ def compare(a, b, fuzzy):
     return mdlo <= mx <= mdhi and tplo <= n <= tphi, mx, n
 
 
+# A page with a script is loaded with its scripts run (a browser
+# session, as Charon shows it), and its test judged by its pixels like
+# any other; WPTJS=0 leaves them out as needs-js
+SCRIPTS = os.environ.get('WPTJS', '1') != '0'
+SCRIPTED = set()
+
+
 def findtests(root, paths):
     tests = []
     for p in paths:
@@ -126,6 +137,23 @@ def findtests(root, paths):
             if refs:
                 tests.append((f, refs, fuzzy, js))
     return tests
+
+
+# WPT's runner tells a reftest-wait page it has been drawn with a
+# TestRendered event at its root, once loaded and painted (the test may
+# then change it and take the class off); pages that wait for it are
+# given it the same way
+RENDERED = (b'<script>/*<![CDATA[*/addEventListener("load", function () {'
+            b' setTimeout(function () { var r = document.documentElement;'
+            b' if (r.classList.contains("reftest-wait")) r.dispatchEvent(new Event("TestRendered")); }, 0); });'
+            b'/*]]>*/</script>')
+
+
+def testrendered(body):
+    i = body.rfind(b'</html>')
+    if i < 0:
+        return body + RENDERED
+    return body[:i] + RENDERED + body[i:]
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -146,12 +174,16 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         if os.path.isfile(path + '.headers'):
             with open(path + '.headers') as f:
                 hdrs = [l.split(':', 1) for l in f.read().splitlines() if ':' in l]
-        if not m and not hdrs:
+        rendered = path.endswith(('.html', '.htm', '.xht', '.xhtml')) and os.path.isfile(path) and \
+            b'TestRendered' in open(path, 'rb').read()
+        if not m and not hdrs and not rendered:
             return super().do_GET()
         try:
             body = open(path, 'rb').read()
         except OSError:
             return self.send_error(404)
+        if rendered:
+            body = testrendered(body)
         self.send_response(int(m.group(1)) if m else 200)
         ctype = self.guess_type(path)
         for k, v in hdrs:
@@ -190,7 +222,7 @@ def renderbatch(jobs, workdir, shard):
         lst = os.path.join(workdir, 'list.%d' % shard)
         with open(lst, 'w') as f:
             for u, o in todo:
-                f.write('%s %s\n' % (u, o))
+                f.write('%s %s%s\n' % (u, o, ' -s' if (u, o) in SCRIPTED else ''))
         log = os.path.join(workdir, 'log.%d' % shard)
         cmd = ['setsid', '-w', emu(), '-c1', '-pheap=512m', '-pmain=512m', '-pimage=512m',
                '-r' + ROOT, '/dis/tests/charonbatch.dis', str(W), str(H), '/' + os.path.relpath(lst, ROOT)]
@@ -277,6 +309,10 @@ def main():
                 if f not in pages and os.path.exists(f):
                     pages[f] = '/' + os.path.relpath(os.path.join(out, 'img', '%05d.img' % len(pages)), ROOT)
         jobs = [(url(f), o) for f, o in pages.items()]
+        if SCRIPTS:	# pages with scripts loaded with them run
+            for f, o in pages.items():
+                if parse(f)[2]:
+                    SCRIPTED.add((url(f), o))
         results = {}
         threads = []
         for i in range(a.j):
@@ -337,7 +373,7 @@ def main():
                 status, detail = 'FAIL', miss
             if status == 'PASS' and ti is not None and (ti == ti[0, 0]).all():
                 detail = 'blank'	# a pass that shows nothing proves little
-            if js:
+            if js and not SCRIPTS:
                 status = 'NEEDSJS'	# a pass without the script would be luck'
             rel = os.path.relpath(t, root)
             rows.append((status, rel, detail))
@@ -351,7 +387,10 @@ def main():
                         continue
                     pn = 'png/%d-%d.png' % (k, j)
                     from PIL import Image
-                    Image.fromarray(im).resize((400, 300)).save(os.path.join(out, pn), optimize=True)
+                    pic = Image.fromarray(im)
+                    if not os.environ.get('WPTFULL'):	# (WPTFULL=1: at full size, to count pixels)
+                        pic = pic.resize((400, 300))
+                    pic.save(os.path.join(out, pn), optimize=True)
                     names.append(pn)
                 fails.append((t, refs, rel, detail, names))
         shutil.rmtree(os.path.join(out, 'img'), ignore_errors=True)

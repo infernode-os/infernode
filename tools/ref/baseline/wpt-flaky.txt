@@ -2,3 +2,169 @@
 # path a line: tools/ref/wptgate.py does not fail on them.  A test goes
 # here only when two runs of the same tree at tools/ref/wpt-commit
 # disagree on it, with what is known of why.
+css/css-text/line-breaking/segment-break-transformation-punctuation-001.html
+# (passes alone and with its directory; in a whole run one pixel of a
+# CJK glyph differs by one level, or the page hangs, with this tree's
+# code and with the code before the quirks-mode changes alike)
+css/CSS2/text/word-spacing-characters-002.xht
+# (passes alone, three runs in three; failed once in a whole run, with
+# no change to text layout between)
+css/CSS2/text/text-transform-bicameral-006.xht
+css/css-position/sticky/position-sticky-table-thead-top.html
+# (each passed here and failed in CI at the same commit, 1e783bd9)
+css/CSS2/text/text-transform-bicameral-005.xht
+# (passed here and failed in CI at the same commit, 50b272b0, as -006
+# did: a script at its end shows a paragraph of the page after load)
+css/CSS2/text/text-transform-bicameral-019.xht
+css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-size-dynamic-block-size-column.html
+css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-size-dynamic-block-size-row.html
+# (each failed in a whole run and passed alone, the same build; the
+# dynamic-block-size pair change the document from a script after load)
+css/css-display/run-in/run-in-inline-block-between-003.xht
+# (failed in a whole run, passed three times alone on the same build:
+# its onload script removes an element after a forced layout)
+css/css-text/text-autospace/text-autospace-dynamic-text-002.html
+# (failed in a whole run, passed four times alone on the same build:
+# its script changes the text after the first layout)
+css/css-tables/paint/col-change-span-bg-invalidation-001.html
+css/css-tables/paint/col-change-span-bg-invalidation-002.html
+# (each failed in a whole run and passed alone on the same build, -002
+# three times in three: a script changes a column's span after load)
+# (each failed in a whole run, by thousands of pixels, and passed alone
+# twice on the same build)
+css/CSS2/text/text-transform-bicameral-016.xht
+css/CSS2/text/text-transform-bicameral-022.xht
+css/css-display/run-in/run-in-contains-run-in-003.xht
+css/css-tables/collapsed-border-remove-cell.html
+css/css-position/sticky/position-sticky-table-tr-bottom.html
+css/css-flexbox/scrollbars-auto.html
+css/css-tables/paint/row-background-paint-remove-last-cell.html
+css/CSS2/tables/table-anonymous-objects-133.xht
+css/CSS2/tables/table-anonymous-objects-157.xht
+css/CSS2/tables/table-anonymous-objects-175.xht
+css/CSS2/tables/table-anonymous-objects-100.xht
+css/css-display/run-in/run-in-restyle-003.xht
+css/css-overflow/line-clamp/webkit-line-clamp-023.html
+css/selectors/invalidation/has-pseudo-element.html
+css/CSS2/tables/table-anonymous-objects-137.xht
+css/CSS2/tables/table-anonymous-objects-138.xht
+css/CSS2/tables/table-anonymous-objects-125.xht
+css/css-position/position-absolute-dynamic-relayout-001.html
+css/css-text/word-break/word-break-normal-ko-000.html
+css/CSS2/floats/floats-wrap-bfc-with-margin-001.html
+css/CSS2/floats/floats-wrap-bfc-with-margin-001a.tentative.html
+css/CSS2/text/text-transform-bicameral-017.xht
+css/CSS2/tables/table-anonymous-objects-132.xht
+css/css-position/sticky/position-sticky-escape-scroller-002.html
+css/css-flexbox/dynamic-isize-change-002.html
+css/css-text/word-break/word-break-normal-ja-001.html
+css/selectors/focus-within-shadow-003.html
+css/selectors/focus-within-shadow-005.html
+# (-005 failed in a whole run and passed three times alone on the same
+# build; -003 failed in CI at 977d4a9a and passed in the whole run here:
+# each was drawn before its script, which builds the shadow trees, ran)
+css/CSS2/normal-flow/block-in-inline-insert-004.xht
+css/CSS2/text/text-transform-bicameral-013.xht
+# (each failed in a whole run and passed twice alone on the same build:
+# -004's onload script inserts a block, -013's script at its end shows
+# a paragraph)
+css/css-lists/outside-marker-nested-shared-container.html
+# (failed under the full run's load, passes alone on the gated build: its script appends the text after a first layout)
+css/css-display/run-in/run-in-table-row-between-002.xht
+# (failed under the full run's load, passes alone on the gated build three times: a static page, as its run-in siblings above)
+css/css-position/z-index-blend-will-change-overlapping-layers.html
+# (failed under the full run's load, passes alone on the gated build three times: layers composited with a blend mode)
+css/css-display/run-in/run-in-inline-table-between-002.xht
+# (failed under the full run's load, passes alone on the gated build three times: a static page, as its run-in siblings above)
+css/selectors/focus-within-003.html
+# (failed under the full run's load, passes alone on the gated build three times: its script focuses an element after load)
+css/CSS2/tables/table-anonymous-objects-104.xht
+# (failed once under the full run's load, 13535 pixels; passes alone, three times, on the same build)
+css/CSS2/tables/table-anonymous-objects-105.xht
+# (failed once under the full run's load, 14360 pixels; passes alone, three times, on the same build)
+css/CSS2/normal-flow/block-in-inline-remove-004.xht
+# (failed once under the full run's load, 1457 pixels; passes alone, three times, on the same build: its script removes a block after load)
+css/css-overflow/line-clamp/line-clamp-auto-052.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
+css/css-text/white-space/pre-line-with-space-and-newline.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
+css/selectors/dir-selector-change-002.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
+css/css-color/canvas-change-opacity.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes opacity after load)
+css/css-lists/details-open.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build)
+css/css-display/display-contents-fieldset-002.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script adds children after the first layout)
+css/selectors/invalidation/nth-last-child-of-in-ancestor.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script toggles a class after the first layout)
+css/css-overflow/line-clamp/line-clamp-auto-051.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes a class two animation frames in)
+css/CSS2/tables/table-anonymous-objects-161.xht
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its onload script changes a text node after the first layout)
+css/css-position/position-absolute-dynamic-static-position-floats-003.html
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script changes the box's inset after the first layout)
+css/css-position/sticky/position-sticky-right-002.html
+# (passes alone three runs in three on the gated build; failed in a
+# whole run with nothing that touches it changed: its onload scrolls)
+# (failed under the full run's load on 2026-12-11; passes alone 3 times on the same build: its script removes a block from an inline after the first layout)
+css/CSS2/box-display/delete-block-in-inlines-beginning-001.xht
+# (these five failed together in one whole run on 2026-12-11, a change
+# to table column widths in it; each passes alone three runs in three
+# on that gated build)
+css/CSS2/tables/table-anonymous-objects-134.xht
+css/css-display/run-in/run-in-basic-017.xht
+css/css-display/run-in/run-in-listitem-between-002.xht
+css/css-grid/grid-items/grid-item-border-overflow-paint-001.html
+css/css-position/sticky/position-sticky-top-and-bottom-003.html
+# (failed in one whole run on 2026-12-11; each passes alone three runs
+# in three on that gated build: each changes the page from its onload
+# or after a frame, and the shot is taken under the run's load)
+css/CSS2/tables/table-anonymous-objects-102.xht
+css/css-overflow/scroll-markers/scroll-target-group-002.html
+css/css-position/position-absolute-dynamic-static-position-margin-002.html
+# (as table-anonymous-objects-102: failed in one whole run on
+# 2026-12-11, passes alone three times in three on that gated build;
+# its onload removes a part of the table)
+css/CSS2/tables/table-anonymous-objects-145.xht
+# 2026-12-11, failed under the full run's load, passes alone three
+# times in three on the gated build (focus moves in its onload)
+css/selectors/focus-within-012.html
+# 2026-12-12, failed under the full run's load, pass alone three times in
+# three on the gated build (each changes the page in its onload)
+css/CSS2/tables/table-anonymous-objects-119.xht
+css/css-overflow/scroll-markers/scroll-target-group-008.html
+# 2026-12-12, failed under the full run's load, pass alone three times in
+# three on the gated build (each changes the page after it loads)
+css/css-backgrounds/background-image-gradient-currentcolor-self-repaint.html
+css/css-text/text-fit/grow-dynamic.html
+# 2026-12-12, failed under the full run's load, passes alone three times
+# in three on the gated build (its script changes dir after load)
+css/selectors/invalidation/dir-pseudo-class-in-has.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/css-position/position-absolute-dynamic-list-marker.html
+css/css-tables/border-collapse-dynamic-col-001.html
+# 2026-12-12: failed under the full run's load (its onload removal not
+# yet drawn), passed alone 3x on the gated build
+css/css-tables/collapsed-border-remove-row-group.html
+# 2026-12-12: failed under the full run's load (its scripted height change
+# not yet drawn), passed alone 3x on the gated build
+css/css-tables/dynamic-table-cell-block-size-vertical-rl.html
+# 2026-12-12: failed under the full run's load (a scripted change not yet
+# drawn), passed alone 3x on the gated build
+css/css-position/position-absolute-dynamic-static-position-floats-001.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/text/text-transform-bicameral-014.xht
+css/css-position/sticky/position-sticky-large-top.tentative.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/text/text-transform-bicameral-021.xht
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/css-text/word-break/word-break-break-all-006.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/css-backgrounds/color-mix-currentcolor-outline-repaint.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/box-display/delete-block-in-inlines-end-001.xht
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/cascade-import/cascade-import-dynamic-control.xht
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/css-grid/grid-definition/grid-auto-repeat-dynamic-001.html

@@ -1,0 +1,137 @@
+# Form flows for charon_formbench_test.sh, worked through the Veltro
+# charon tool by tests/formbench.b as an agent would: it reads forms
+# and links, finds a control by the name the page gives it, and sets,
+# clicks and submits by node.  tests/host/formbench/site.py judges.
+#
+#	task name		begins a task
+#	go path			navigate
+#	fill name value		set the control of that name (a radio or
+#				checkbox: the one with that value, on)
+#	fillfile name file	the same, the value a file's contents
+#	clear name [value]	a checkbox of that name and value, off; a
+#				select that takes several, none chosen
+#	press button		submit as the button: its name, its label
+#				or name=value
+#	follow text		the link with that text
+#	expect text		the page's text has it
+
+task search
+go /t/search/
+fill q opening hours
+press Go
+
+task login
+go /t/login/
+fill user alice
+fill pass correct horse
+press go
+expect You are signed in
+
+task multistep
+go /t/multistep/
+fill name Ada Lovelace
+press Next
+fill email ada@example.test
+press Next
+expect Ada Lovelace
+press confirm
+
+task choices
+go /t/choices/
+fill size l
+fill milk oat
+fill extra shot
+clear receipt on
+fill note No lid, please.
+press Order
+
+task edit
+go /t/edit/
+fill city New York
+press save
+
+task twoforms
+go /t/twoforms/
+fill email ada@example.test
+press join
+
+task twobuttons
+go /t/twobuttons/
+fill title Minutes
+press action=save
+
+task formattr
+go /t/formattr/
+fill ref INV-9
+fill amount 12.50
+press pay
+
+task disabled
+go /t/disabled/
+fill seat 14C
+press Book
+
+task follow
+go /t/follow/
+follow Contact us
+fill subject Hours
+fill body Are you open on Sunday?
+press Send
+
+task csrf
+go /t/csrf/
+fill to bob
+fill amount 5
+press Send
+
+task encoding
+go /t/encoding/
+fill who Zoë Müller
+fill text a+b=c & 100% sure; "quoted" ünïcödé 日本
+press Post
+
+task multipart
+go /t/multipart/
+fill title Broken link
+fill body The about page is missing.
+press File
+
+task upload
+go /t/upload/
+fill caption Receipt
+fill doc receipt.txt
+press Upload
+
+task longvalue
+go /t/longvalue/
+fillfile essay $long
+press Send
+
+task multiselect
+go /t/multiselect/
+clear top
+fill top ham
+fill top egg
+press Bake
+
+task redirects
+go /t/redirects/
+fill name Ada
+press Join
+expect Welcome, Ada
+
+task retry
+go /t/retry/
+fill user ada
+fill pw short
+fill pw2 short
+press Register
+expect must match
+fill pw longer-secret
+fill pw2 longer-secret
+press Register
+
+task script
+go /t/script/
+fill qty 4
+press Buy

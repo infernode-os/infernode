@@ -2,6 +2,7 @@
 # the seventh session (r64, 81.0%), with the reason as far as known.
 # Update when a run changes it.
 #
+FAIL css/CSS2/bidi-text/bidi-011.xht	monospace at 2em is 26px since the generic's medium is 13px, as browsers have it: the reordered span's right edge lands a pixel off the reference's (78 pixels of its border), a fraction of a 15.65px advance rounded the other way
 FAIL css/CSS2/box-display/root-box-003.xht	display: none on the root: the test wants the root background on the canvas; Chromium (checked) renders white as Charon does; the reference now renders green (body background propagation works), so a former blank pass
 FAIL css/CSS2/css1/c5502-imrgn-r-003.xht	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)
 FAIL css/CSS2/css1/c5504-imrgn-l-003.xht	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)
@@ -16,6 +17,8 @@ FAIL css/css-flexbox/flexbox-justify-content-horiz-004.xhtml	as -003 (128 pixels
 FAIL css/css-fonts/downloadable-font-in-iframe-print.html	unexamined
 FAIL css/css-fonts/font-default-04.html	vertical text (writing-mode: vertical-rl, text-orientation: upright): the test needs the font's vert substitution, applied only to vertical text, and Charon has no vertical writing modes; the pass was luck (with the format 4 cmap, test and reference were both rows of crosses)
 FAIL css/css-fonts/font-kerning-03.html	vertical text (writing-mode: vertical-rl, text-orientation: upright): the test needs the font's vkrn substitution, applied only to vertical text, and Charon has no vertical writing modes; the pass was luck (with the format 4 cmap, test and reference were both rows of crosses)
+FAIL css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-003.html	vertical text (writing-mode: vertical-rl): an abspos grid child's last baseline falls back to end, as the horizontal -001 and -002 want; in a vertical-rl grid end is another side and Charon has no vertical writing modes, so the pass (as start) was luck
+FAIL css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-004.html	as -003
 FAIL css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-last-baseline-003.html	justify-self: last baseline on an absolutely positioned grid child in rtl; same
 FAIL css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-last-baseline-004.html	same
 FAIL css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html	depends on the default font: with Times and Arial advances (TeX Gyre Termes and Heros, Charon now) Chromium fails it too (checked with Liberation Serif and Sans)
@@ -28,6 +31,7 @@ FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/ro
 FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-006.html	same
 FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html	same
 FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-015.html	same
+FAIL css/css-grid/grid-lanes/tentative/item-placement/row-fill-reverse-orthogonal-container-002.html	vertical writing modes are not implemented; a pass by luck under the default 1em tolerance before fit-tolerance was read
 FAIL css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-005.html	auto-repeat of intrinsic lanes: the count is the items' smallest max-content contribution, which fits most of the directory but not these; Chromium 141 has no grid-lanes to check against
 FAIL css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-017.html	same (no count and placement rule found that fits this and max-content-005 both)
 FAIL css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-018.html	same
@@ -42,13 +46,34 @@ FAIL css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-
 FAIL css/css-grid/subgrid/line-names-007.html	repeat() names outside a subgrid's span; the reference changed when lanes and auto-fit did
 FAIL css/css-grid/subgrid/line-names-008.html	same
 FAIL css/css-grid/subgrid/orthogonal-writing-mode-005.html	subgrid and vertical writing modes
+FAIL css/css-overflow/line-clamp/block-ellipsis-044.tentative.html	tentative: characters cut in pre text before a block ellipsis; block-ellipsis-013 (not tentative) drops the line's text
+FAIL css/css-overflow/line-clamp/block-ellipsis-045.tentative.html	tentative: as -044
 FAIL css/css-tables/collapsed-border-positioned-tr-td.html	relatively positioned rows and cells in the collapsing model: 612 pixels; unexamined
 FAIL css/css-text/hanging-punctuation/hanging-punctuation-first-ascii-quote.html	the reference sets its indent with script; a former blank pass before hanging-punctuation: first was done
+FAIL css/css-text/line-break/line-break-anywhere-001.html	monospace's medium is 13px now: one glyph's antialiased edge (one pixel) shows past the 1ch green box at that size
 FAIL css/css-text/text-autospace/text-autospace-vertical-combine-001.html	vertical writing modes are not implemented; a former blank pass before text-autospace was done
 FAIL css/css-text/text-autospace/text-autospace-vertical-upright-001.html	vertical writing modes are not implemented; a former blank pass before text-autospace was done
 FAIL css/css-text/text-transform/text-transform-capitalize-035.html	capitalize after a "\a" in generated content with white-space: pre: 2,795 pixels; unexamined
 FAIL css/css-text/white-space/hanging-whitespace-003.tentative.html	tentative: trailing pre-wrap spaces before a forced break should hang conditionally
 FAIL css/css-text/white-space/tab-bidi-001.html	a combining dagesh drawn as a spacing glyph (GPOS mark positioning in a fallback font without anchors)
-FAIL css/css-text/white-space/text-wrap-balance-line-clamp-001.html	line-clamp is not implemented: the test wants clamping before balancing; a former pass by luck before text-wrap: balance was done
 FAIL css/css-text/white-space/textarea-always-preserves-spaces-001.tentative.html	tentative; a textarea is laid out as pre-wrap text now, which the test does not want
 FAIL css/css-text/word-break/auto-phrase/word-break-auto-phrase-001.html	unexamined
+FAIL css/css-overflow/line-clamp/block-ellipsis-043.tentative.html	tentative: wants characters cut from a line that overflows with no opportunity in it, where block-ellipsis-016 and -025 (not tentative) want the line's start, after a soft wrap, taken as the opportunity and the whole line displaced
+FAIL css/CSS2/margin-padding-clear/margin-collapse-038.xht	wants the last child's bottom margin to collapse through a parent its max-height cuts short; max-height-separates-margin (Chromium's, newer) wants it kept inside, as Chromium does
+FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-subgrid-orthogonal-writing-mode-001.html	vertical text (writing-mode: vertical-lr items in a subgrid of grid lanes): the reference is a grid whose spanning items now raise growth limits (Grid 2 §12.5.1 steps 5, 6); Charon has no vertical writing modes, so the pass was luck
+FAIL css/CSS2/selectors/first-line-pseudo-013.xht	vertical-align on ::first-line is not applied; a bottom-aligned box taller than the line now grows the line above the baseline, as Chromium does (vertical-align-121), so the line's X no longer sits where the control's top-aligned span puts it: the pass was luck
+FAIL css/CSS2/cascade/inherit-computed-001.html	CSS 2.1: wants border: inherit to take the parent's border colour as a colour; CSS Color 4 has currentcolor inherit as itself (border-color-011 and -012 want that), so the em's border is its own red
+FAIL css/css-flexbox/flex-direction-row-vertical.html	vertical text in a vertical-lr flex row, direction: rtl: the container's inline size is the items' fractional sizes rounded up to a pixel, which rtl places from the end, so the items sit one pixel off the ltr reference's; it passed while both sides ignored writing-mode
+FAIL css/css-grid/alignment/grid-baseline-align-cycles-001.html	vertical text (justify-items: baseline on an orthogonal item, a cycle between its size and its track's): the reference has the item as wide as one line inside its track with its lines overflowing it, as Chromium sizes such an item; Charon lays it out at the column's width. It passed while both sides ignored writing-mode
+FAIL css/css-grid/grid-lanes/baseline/column-grid-lanes-item-baseline-cyclic-dependency-001.html	vertical text (justify-items: baseline on an orthogonal item, a cycle between its size and its track's): the reference has the item as wide as one line inside its min-content column with its lines overflowing it, as Chromium sizes such an item; Charon lays it out at the column's width. It passed while both sides ignored writing-mode
+FAIL css/css-grid/grid-lanes/baseline/column-grid-lanes-item-baseline-cyclic-dependency-002.html	as -001
+FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-007.html	a vertical-rl, rtl subgrid in row lanes: its width (its block size) is a few pixels more than the reference's; it passed while both sides ignored writing-mode
+FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-012.html	as -007
+FAIL css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-self-indefinite-size-001.html	justify-self: baseline on vertical-rl items in a column lane: Charon now aligns them by their first baselines, from the lane's end, as Chromium does (each item's rect the same as Chromium's); the reference, flex columns whose align-self: baseline falls back to start, has them at the lane's start
+FAIL css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-items-003.html	as column-fill-reverse-justify-self-indefinite-size-001 (rects as Chromium's, to the pixel)
+FAIL css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-items-indefinite-size-002.html	as column-fill-reverse-justify-self-indefinite-size-001 (rects as Chromium's, an item overflowing its lane at the left as there)
+FAIL css/CSS2/floats/floats-wrap-bfc-with-margin-006.tentative.html	a box of auto width beside a float, its negative margin on the other side: Charon now needs room for what that margin widens it by, as floats-wrap-bfc-with-margin-001 (not tentative) asks and Chromium does (the box below the float, at Chromium's rect); this tentative test wants it beside
+FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-with-row-standalone-axis-size-001.html	vertical text (a writing-mode: vertical-lr item in a 25px row of a column subgrid in grid lanes): the subgrid now stands aside for its items in the lanes' intrinsic size, as Chromium does (column-subgrid-scroller-padding-001's reference to the pixel), so the lanes take the item's own width; Charon sizes the vertical text at 50px where its four lines in a 25px row are 100. It passed while the subgrid counted as a whole
+FAIL css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-with-row-standalone-axis-size-002.html	as -001, the item in a nested subgrid
+FAIL css/css-grid/subgrid/repeat-auto-fill-007.html	a vertical-rl subgrid's line names: repeat(auto-fill, ...) in a subgrid's line-name list now fills the lines the other names leave (repeat-auto-fill-001, -002, -005, -008 pass), but Charon does not lay out a vertical subgrid transposed, so its rows are not its parent's columns; it passed while repeat() was ignored there
+FAIL css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html	passed blank: both pages were drawn at the top whatever their scripts scrolled. Now drawn where the page is scrolled (scrollIntoView to the iframe), it needs a script reaching into the iframe's document (contentDocument, to scroll it and toggle a class), which frames do not give scripts

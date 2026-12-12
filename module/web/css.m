@@ -88,6 +88,7 @@ Css: module
 			url:	string;
 			cond:	array of ref Tok;	# media
 			layer:	string;		# nil, or the layer (possibly "" for anonymous)
+			sup:	array of ref Tok;	# a supports() condition's insides, or nil
 		Fontface =>
 			decls:	array of ref Decl;
 		Other =>

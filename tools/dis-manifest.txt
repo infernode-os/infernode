@@ -610,6 +610,7 @@ dis/mpeg/vidplay9p.dis
 dis/mprof.dis
 dis/mv.dis
 dis/ndb/cs.dis
+dis/ndb/csfilter.dis
 dis/ndb/csquery.dis
 dis/ndb/dns.dis
 dis/ndb/dnsquery.dis
@@ -732,6 +733,8 @@ dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
+dis/tests/charongate.dis
+dis/tests/charonsignin.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
 dis/tests/codec_test.dis
@@ -772,6 +775,7 @@ dis/tests/fdclose_test.dis
 dis/tests/gc_cycle_test.dis
 dis/tests/fltfmt_test.dis
 dis/tests/font_format_test.dis
+dis/tests/formbench.dis
 dis/tests/fractal_tool_test.dis
 dis/tests/gefs_hash_test.dis
 dis/tests/gentmpl.dis

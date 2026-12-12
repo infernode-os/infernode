@@ -1,0 +1,29 @@
+# Tests that fail and have been looked into, with what was found: read
+# before choosing the next failures to work on, so that the same ground
+# is not gone over again.  Unlike open-regressions.txt, these never
+# passed.  A line goes when its test passes (wptgate.py --update says
+# which), or when what it says is no longer so.
+#
+# FAIL <test>	<cause; "font" where only a font the tree lacks would pass it>
+#
+FAIL css/CSS2/bidi-text/bidi-001.xht	a 66-pixel remainder: the reordered runs' advances rounded a pixel apart from the reference's, after the span splitting of splitspans; not a reordering error
+FAIL css/CSS2/bidi-text/bidi-002.xht	as bidi-001
+FAIL css/CSS2/bidi-text/bidi-007b.xht	floats with letter-spacing in bidi text, 2560 pixels; not yet examined beyond that
+FAIL css/CSS2/bidi-text/bidi-008b.xht	as bidi-007b
+FAIL css/CSS2/bidi-text/bidi-010b.xht	as bidi-007b
+FAIL css/css-color/hsla-clamp-negative-saturation.html	one colour level off: alpha blending rounds the other way from the reference's
+FAIL css/css-text/word-space-transform/word-space-transform-003.html	font: wants full-width CJK fallback glyphs, which the tree's fonts do not have (narrow fallback)
+FAIL css/css-text/word-space-transform/word-space-transform-013.html	as word-space-transform-003
+FAIL css/css-overflow/text-overflow-string-*	font, as a group: the string ellipses' characters (emoji and CJK) or WOFF web fonts the tree cannot draw; looked at as a group, not one by one
+FAIL css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-*	as text-overflow-string-*
+FAIL css/css-flexbox/flexbox-writing-mode-*	vertical writing modes (vertical-rl, vertical-lr, sideways-*) are not implemented anywhere in layout: a whole second axis, left until it is decided to build one; about 90 failures across the suites need it
+FAIL css/css-overflow/line-clamp/line-clamp-with-floats-005.html	its reference has a float before the clamp point make the container taller and go unclipped, against -015 (a float before the clamp point does not) and -006's own assertion (clipped at the content edge): left as the other tests have it
+FAIL css/css-overflow/line-clamp/line-clamp-with-floats-006.html	as line-clamp-with-floats-005
+FAIL css/CSS2/generated-content/content-counter-006.xht	CSS 2 §12.4.1 puts a sibling's counter-reset in scope for its following siblings; css-lists counter-001 (which passes) and Chromium keep it to the element and its descendants (Lists 3): left to Lists 3
+FAIL css/CSS2/generated-content/content-counter-007.xht	as content-counter-006
+FAIL css/CSS2/generated-content/content-counter-008.xht	as content-counter-006
+FAIL css/CSS2/visudet/inline-block-baseline-003.xht	its reference wants an overflow:auto inline-block on its last line's baseline; CSS 2.1 §10.8.1 and Chromium put it at the bottom margin edge, which real pages rely on (an overflow:hidden label beside text): left as Chromium has it
+FAIL css/CSS2/visudet/inline-block-baseline-004.xht	as inline-block-baseline-003
+FAIL css/CSS2/visudet/inline-block-baseline-005.xht	as inline-block-baseline-003
+FAIL css/CSS2/visudet/inline-block-baseline-006.xht	as inline-block-baseline-003
+FAIL css/css-grid/alignment/self-baseline/grid-self-baseline-*	as a group: nearly all have orthogonal (vertical-lr, vertical-rl) items, whose baselines need vertical writing modes (flexbox-writing-mode-*)

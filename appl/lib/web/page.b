@@ -153,6 +153,8 @@ init(d: ref Display): string
 	if((err := style->init()) != nil)
 		return err;
 	style->setmetrics(fontmetrics);
+	style->setnormal(fontnormal);
+	style->setic(fontic);
 	if((err = layout->init(d)) != nil)
 		return err;
 	if(imageremap != nil)
@@ -259,17 +261,29 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	layout->setreuse(layoutreuse);
 	pt0 = sys->millisec();
 	data: array of byte;
-	ctype, err, final: string;
+	ctype, err, final, header: string;
 	(scheme, nil) := splitscheme(url);
 	if(method == "POST" || scheme == "http" || scheme == "https")
-		(data, ctype, err, final, nil) = webfsp(url, method, reqctype, body, nil, page);
+		(data, ctype, err, final, header) = webfsp(url, method, reqctype, body, nil, page);
 	else
 		(data, ctype, err, final) = fetchfinal(from, url, nil);
 	phase(sys->sprint("fetched (%d bytes)", len data));
 	if(err != nil && len data == 0)
 		return (nil, err);	# (webfs gives a failed dial an empty body, not none)
 	# a redirected page's links are relative to where it is
-	return (document(data, ctype, final, width, height), nil);
+	return (document1(data, ctype, final, width, height, hdrfield(header, "content-language")), nil);
+}
+
+# a header's value, or nil
+hdrfield(header, name: string): string
+{
+	(nil, lines) := sys->tokenize(header, "\r\n");
+	for(; lines != nil; lines = tl lines) {
+		l := hd lines;
+		if(prefix(lower(l), name + ":"))
+			return squash(l[len name + 1:]);
+	}
+	return nil;
 }
 
 # a document already in hand, as if fetched from url: laid out with
@@ -304,11 +318,18 @@ images(p: ref Pg)
 # the document and its style sheets, laid out with no images yet
 document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 {
+	return document1(data, ctype, url, width, height, nil);
+}
+
+# lang: the Content-Language the server gave, the document's language
+# where no <meta> gives one (lang-selector-005)
+document1(data: array of byte, ctype, url: string, width, height: int, lang: string): ref Pg
+{
 	charset := param(ctype, "charset");
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -319,6 +340,14 @@ document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 	else
 		p.doc = html->parse(data, charset, url);
 	d := p.doc;
+	if(d.lang == nil && lang != nil) {
+		for(k := 0; k < len lang; k++)
+			if(lang[k] == ',') {
+				lang = squash(lang[0:k]);	# the first of a list
+				break;
+			}
+		d.lang = lang;
+	}
 	phase(sys->sprint("parsed (%d nodes)", d.n));
 	# <base href>: what the document's relative URLs are resolved
 	# against (d.url), not where it is.  It was made the page's address
@@ -339,6 +368,7 @@ document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 	plock();
 	{
 		style->setcontainers(p.cqs);
+		style->setstate(p.state);
 		p.computed = style->compute(d, p.styles, p.env);
 		phase("styles computed");
 		rebuild(p);
@@ -374,6 +404,7 @@ rebuild(p: ref Pg)
 		carryimages(old, p.root);
 	applypics(p, p.root);
 	phase("rebuild: images");
+	layout->setscrolls(p.scrolls);
 	layout->lay(p.root, p.width, p.height);
 	phase("rebuild: laid out");
 	fitimages(p, p.root);
@@ -401,7 +432,27 @@ incq := 0;
 cqpass(p: ref Pg)
 {
 	for(pass := 0; pass < 2; pass++) {
-		if(!style->containersasked())
+		cq := style->containersasked();
+		if((style->stateasked() || p.state != nil) && (ns := layout->scrollstate(p.root, p.computed)) != nil &&
+		   !samestate(ns, p.state)) {
+			# :target-current, a scroll button's :enabled (Overflow 5 §3):
+			# where the targets are and how far it is scrolled
+			p.state = ns;
+			style->setstate(ns);
+			p.computed = style->compute(p.doc, p.styles, p.env);
+			incq = 1;
+			{
+				rebuild(p);
+			} exception e {
+			"*" =>
+				incq = 0;
+				raise e;
+			}
+			incq = 0;
+			phase("rebuild: scroll state");
+			continue;
+		}
+		if(!cq)
 			return;
 		sizes := array[p.doc.n] of {* => (-1, -1)};
 		if(!cqsizes(p.root, sizes))
@@ -416,6 +467,7 @@ cqpass(p: ref Pg)
 		}
 		p.cqs = sizes;
 		style->setcontainers(p.cqs);
+		style->setstate(p.state);
 		p.computed = style->compute(p.doc, p.styles, p.env);
 		incq = 1;
 		{
@@ -430,6 +482,16 @@ cqpass(p: ref Pg)
 	}
 }
 
+samestate(a, b: array of int): int
+{
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
+}
+
 # each query container's content box, by node; whether there is one
 cqsizes(b: ref Box, sizes: array of (int, int)): int
 {
@@ -440,6 +502,8 @@ cqsizes(b: ref Box, sizes: array of (int, int)): int
 	}
 	for(i := 0; i < len b.kids; i++)
 		any |= cqsizes(b.kids[i], sizes);
+	if(b.orth != nil)
+		any |= cqsizes(b.orth, sizes);
 	for(l := b.pos; l != nil; l = tl l)
 		any |= cqsizes(hd l, sizes);
 	for(i = 0; i < len b.lines; i++) {
@@ -460,6 +524,7 @@ checklayout(p: ref Pg)
 	layout->setreuse(layoutreuse);
 	carryimages(p.root, fresh);
 	applypics(p, fresh);
+	layout->setscrolls(p.scrolls);
 	layout->lay(fresh, p.width, p.height);
 	fitimages(p, fresh);
 	carrysvgs1(p, p.root, fresh);
@@ -552,6 +617,8 @@ Pg.wanted(p: self ref Pg): list of string
 			if(c.after != nil && c.after[i] != nil)
 				for(lc := layout->bgurls(c.after[i]); lc != nil; lc = tl lc)
 					urls = (hd lc, y) :: urls;
+			for(lp := pseudobgurls(c, i); lp != nil; lp = tl lp)
+				urls = (hd lp, y) :: urls;
 		}
 	} exception e {
 	"*" =>
@@ -642,6 +709,8 @@ nodetops(b: ref Box, ny: array of int)
 	}
 	for(i := 0; i < len b.kids; i++)
 		nodetops(b.kids[i], ny);
+	if(b.orth != nil)
+		nodetops(b.orth, ny);
 }
 
 Pg.want(p: self ref Pg, n: int): list of string
@@ -807,8 +876,18 @@ placed(p: ref Pg, fresh: list of ref Pic): int
 			st := b.st;
 			if(!fixedlen(st.width) || !fixedlen(st.height) || st.imgorient == 1)
 				return 0;
+			# a flex or grid item's automatic minimum is the picture's
+			# size (image-items-flake-001)
+			if(b.parent != nil && (b.parent.kind == Layout->Kflex || b.parent.kind == Layout->Kgrid) &&
+			   (st.minwidth.kind == Style->Lauto || st.minheight.kind == Style->Lauto))
+				return 0;
 			if(st.minwidth.kind != Style->Lauto && !fixedlen(st.minwidth) ||
 			   st.minheight.kind != Style->Lauto && !fixedlen(st.minheight))
+				return 0;
+			# (a max-width: min-content is the picture's
+			# (image-min-max-content-intrinsic-size-change-003))
+			if(st.maxwidth.kind != Style->Lnone && !fixedlen(st.maxwidth) ||
+			   st.maxheight.kind != Style->Lnone && !fixedlen(st.maxheight))
 				return 0;
 		}
 		# no replaced box shows it and it is no background: an <img>
@@ -895,6 +974,19 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 			dw = sw;
 	}
 	(img, raw, nw, nh) := decodeimage3(data, ctype, url, dw, dh);
+	if(img == nil && issvg(data, ctype, url)) {
+		# a width or height of 0 is a size to lay out by, but no
+		# picture: drawn at a pixel in place of the 0 (its box's size
+		# is the SVG's own: svgdims)
+		(iw, ih, nil, nil, nil) := layout->svgintrinsic(data);
+		if(iw == 0 || ih == 0) {
+			if(iw <= 0)
+				iw = 1;
+			if(ih <= 0)
+				ih = 1;
+			img = decodeimage(layout->svgresize(data, iw, ih), "image/svg+xml", nil);
+		}
+	}
 	if(img == nil)
 		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil);
 	if(issvg(data, ctype, url))
@@ -924,8 +1016,28 @@ framing: list of string;	# the URLs of the pages being framed, innermost first
 
 loadframes(p: ref Pg)
 {
+	for(pass := 0; pass < 3 && loadframes1(p); pass++) {
+		# a frame sized by its document changed size: lay the page
+		# out again, and show the frames at their new sizes
+		plock();
+		{
+			rebuild(p);
+		} exception e {
+		"*" =>
+			punlock();
+			raise e;
+		}
+		punlock();
+	}
+}
+
+# Load the frames the page shows; whether a frame sized by its document
+# (frame-sizing) has to change size.
+loadframes1(p: ref Pg): int
+{
 	if(framedepth >= FRAMEDEPTH)
-		return;
+		return 0;
+	resize := 0;
 	for(l := frameboxes(p, p.root, nil); l != nil; l = tl l) {
 		b := hd l;
 		w := b.w - b.bl - b.br - b.pl - b.pr;
@@ -962,7 +1074,54 @@ loadframes(p: ref Pg)
 		b.iw = w;
 		b.ih = h;
 		b.text = nil;
+		if(b.st != nil && b.st.framesizing == 2 && sizedframe(p, b.node, sub))
+			resize = 1;
 	}
+	return resize;
+}
+
+# frame-sizing: content-height (Sizing 4 §5.3): the frame's natural
+# height is its document's, if the document agrees with a
+# <meta name=responsive-embedded-sizing> in its head.  Kept among the
+# page's objects (Layout->Osized), which the next build reads.  Whether
+# the height recorded for the frame changed.
+sizedframe(p: ref Pg, node: int, sub: ref Pg): int
+{
+	h := -1;
+	if(sub != nil && embedsizing(sub.doc))
+		h = sub.pageheight();
+	old := -1;
+	rest: list of (int, int, string);
+	for(l := p.objects; l != nil; l = tl l) {
+		(n, kind, v) := hd l;
+		if(n == node && kind == Layout->Osized)
+			old = int v;
+		else
+			rest = hd l :: rest;
+	}
+	if(h == old)
+		return 0;
+	objs: list of (int, int, string);
+	if(h >= 0)
+		objs = (node, Layout->Osized, string h) :: nil;
+	for(; rest != nil; rest = tl rest)
+		objs = hd rest :: objs;
+	p.objects = objs;
+	return 1;
+}
+
+# a <meta name="responsive-embedded-sizing"> among the head's children
+embedsizing(d: ref Dom->Doc): int
+{
+	if((head := d.find(1, Dom->Thead)) == 0)
+		return 0;
+	for(c := d.nodes[head].first; c != 0; c = d.nodes[c].next) {
+		nd := d.nodes[c];
+		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Tmeta &&
+		   lower(d.attr(c, "name")) == "responsive-embedded-sizing")
+			return 1;
+	}
+	return 0;
 }
 
 framed(url: string): int
@@ -989,6 +1148,8 @@ frameboxes(p: ref Pg, b: ref Box, acc: list of ref Box): list of ref Box
 		acc = b :: acc;
 	for(i := 0; i < len b.kids; i++)
 		acc = frameboxes(p, b.kids[i], acc);
+	if(b.orth != nil)
+		acc = frameboxes(p, b.orth, acc);
 	for(l := b.pos; l != nil; l = tl l)
 		acc = frameboxes(p, hd l, acc);
 	for(i = 0; i < len b.lines; i++) {
@@ -1096,6 +1257,31 @@ Pg.update(p: self ref Pg)
 	loadframes(p);
 }
 
+# a scroller was scrolled (a script's scrollTop): if that changes which
+# scroll target is current or which of its buttons are enabled, the
+# page is styled and laid out again
+Pg.scrolled(p: self ref Pg)
+{
+	if(p.state == nil || p.root == nil)
+		return;
+	plock();
+	{
+		ns := layout->scrollstate(p.root, p.computed);
+		if(ns != nil && !samestate(ns, p.state)) {
+			p.state = ns;
+			style->setcontainers(p.cqs);
+			style->setstate(ns);
+			p.computed = style->compute(p.doc, p.styles, p.env);
+			rebuild(p);
+		}
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+}
+
 Pg.restyle(p: self ref Pg)
 {
 	plock();
@@ -1125,6 +1311,7 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 			if(resheet(p))
 				p.computed = nil;	# (the next styling is of the whole, with these sheets)
 			style->setcontainers(p.cqs);
+			style->setstate(p.state);
 			st = style->element(p.doc, p.styles, p.env, n);
 		}
 	} exception e {
@@ -1232,6 +1419,7 @@ pseudoname(k: int): string
 styleagain(p: ref Pg)
 {
 	style->setcontainers(p.cqs);
+	style->setstate(p.state);
 	if(resheet(p) || p.computed == nil)
 		p.computed = style->compute(p.doc, p.styles, p.env);
 	else {
@@ -1239,6 +1427,7 @@ styleagain(p: ref Pg)
 		if(stylecheck) {
 			# a test's: the whole computed again, element by element
 			style->setcontainers(p.cqs);
+			style->setstate(p.state);
 			c := style->compute(p.doc, p.styles, p.env);
 			bad := 0;
 			first := 0;
@@ -1307,13 +1496,16 @@ sheetsof(p: ref Pg): array of (string, string, string)
 {
 	d := p.doc;
 	sheets: list of (string, string, string);
-	for(n := 1; n < d.n; n++) {
+	# in tree order, not the order the nodes were made in: a sheet a
+	# script put before another comes before it (cascade-import-dynamic-001)
+	for(n := 1; n != 0; n = preorder(d, n)) {
 		nd := d.nodes[n];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
 		case nd.tag {
 		Dom->Tstyle =>
-			if(!indoc(d, n) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
+			# (disabled as its script sets it, the attribute dom.js keeps: table-anonymous-objects-015)
+			if(d.hasattr(n, "disabled") || !indoc(d, n) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
 				continue;
 			sheets = (d.textof(n), nil, nil) :: sheets;
 		Dom->Tlink =>
@@ -1406,6 +1598,17 @@ cached(c: list of (string, ref Css->Sheet), key: string): int
 	return 0;
 }
 
+# the node after n in the document's tree order; 0 after the last
+preorder(d: ref Dom->Doc, n: int): int
+{
+	if(d.nodes[n].first != 0)
+		return d.nodes[n].first;
+	for(; n != 0 && n != 1; n = d.nodes[n].parent)
+		if(d.nodes[n].next != 0)
+			return d.nodes[n].next;
+	return 0;
+}
+
 indoc(d: ref Dom->Doc, n: int): int
 {
 	for(; n != 0; n = d.nodes[n].parent)
@@ -1458,7 +1661,7 @@ applysheets(p: ref Pg, a: array of (string, string, string))
 			p.errors = u + ": " + err :: p.errors;
 			continue;
 		}
-		if(!d.quirks && ctype != nil && lower(mediatype(ctype)) != "text/css") {
+		if(d.quirks != 1 && ctype != nil && lower(mediatype(ctype)) != "text/css") {
 			# in standards mode a linked sheet must be served as text/css (HTML §4.2.4.3; content-type-000)
 			p.errors = u + ": not text/css (" + ctype + ")" :: p.errors;
 			continue;
@@ -1508,7 +1711,42 @@ fontmetrics(family: list of string, weight, italic: int, size: real): (real, rea
 	f := fontsm->face(family, weight, italic, size);
 	if(f == nil)
 		return (size/2.0, size/2.0);
+	# ch where no font named has a "0": half an em, an em upright (Values 4 §6.1.1;
+	# ch-unit-019's icon font).  A downloaded family without one in its
+	# ranges passes it to the next named (ch-unit-018)
+	nweb := 0;
+	for(t := f; t != nil && t.parts != nil; t = t.next) {
+		nweb++;
+		one := ref *t;
+		one.next = nil;
+		if(one.has('0'))
+			return (f.xheight(), f.width("0"));
+	}
+	if(nweb > 0 && nweb >= len family)
+		return (f.xheight(), -1.0);	# (none: the ch unit takes its fallback)
 	return (f.xheight(), f.width("0"));
+}
+
+# the ic unit: the advance of 水 in the first font named that has it,
+# an em where none has (Values 4 §6.1.1)
+fontic(family: list of string, weight, italic: int, size: real): real
+{
+	if(fontsm == nil)
+		fontsm = layout->fontmod();
+	f := fontsm->face(family, weight, italic, size);
+	if(f == nil || !f.has(16r6C34))
+		return size;
+	return f.width("\u6c34");
+}
+
+fontnormal(family: list of string, weight, italic: int, size: real): real
+{
+	if(fontsm == nil)
+		fontsm = layout->fontmod();
+	f := fontsm->face(family, weight, italic, size);
+	if(f == nil)
+		return 0.0;
+	return f.normal;
 }
 
 # ---- @font-face ----
@@ -1858,6 +2096,8 @@ fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 				case v[j].kind {
 				Css->Kstring =>
 					f.family = v[j].s;
+					if(f.family == "")
+						f.family = "\u0001";	# the empty name (style.b's families())
 				Css->Kident =>
 					if(f.family != "")
 						f.family += " ";
@@ -2262,8 +2502,31 @@ bgurls(p: ref Pg): list of string
 		if(c.after != nil && c.after[i] != nil)
 			for(lc := layout->bgurls(c.after[i]); lc != nil; lc = tl lc)
 				urls = hd lc :: urls;
+		for(lp := pseudobgurls(c, i); lp != nil; lp = tl lp)
+			urls = hd lp :: urls;
 	}
 	return urls;
+}
+
+# the background images of node i's ::first-letter, ::first-line and
+# ::details-content (background-image-007)
+pseudobgurls(c: ref Style->Computed, i: int): list of string
+{
+	r: list of string;
+	if(c.firstletter != nil && i < len c.firstletter && c.firstletter[i] != nil)
+		r = cat(layout->bgurls(c.firstletter[i]), r);
+	if(c.firstline != nil && i < len c.firstline && c.firstline[i] != nil)
+		r = cat(layout->bgurls(c.firstline[i]), r);
+	if(c.dcontent != nil && i < len c.dcontent && c.dcontent[i] != nil)
+		r = cat(layout->bgurls(c.dcontent[i]), r);
+	return r;
+}
+
+cat(a, b: list of string): list of string
+{
+	for(; a != nil; a = tl a)
+		b = hd a :: b;
+	return b;
 }
 
 member(s: string, l: list of string): int
@@ -2285,10 +2548,17 @@ svgdims(b: ref Box, data: array of byte, obj: int)
 	b.svg = 1;
 	b.iw = 0;
 	b.ih = 0;
+	# a dimension of 0 is one: -1 (0 is none)
 	if(iw > 0)
 		b.iw = dpx(iw);
+	else if(iw == 0)
+		b.iw = -1;
 	if(ih > 0)
 		b.ih = dpx(ih);
+	else if(ih == 0 && !(iw > 0 && ratio > 0.0))
+		b.ih = -1;
+	# (a height of 0 beside a width and a ratio gives way to them, as
+	# a width of 0 does not: grid-item-aspect-ratio-stretch-3 and -4)
 	b.iratio = ratio;
 	if(obj) {
 		if(iw < 0 && pw == 0.0)
@@ -2339,8 +2609,10 @@ inlinesvg(p: ref Pg, b: ref Box)
 		if(nd.ns == Dom->SVG && nd.name == "svg") {
 			w := b.w - b.bl - b.br - b.pl - b.pr;
 			h := b.h - b.bt - b.bb - b.pt - b.pb;
-			if(w > 0 && h > 0 && (b.img == nil || b.img.r.dx() != w || b.img.r.dy() != h))
-				b.img = svgdrawn(svgmarkup(p.doc, p.computed, b.node, w, h, b.st));
+			# (drawn past its box where what overflows it shows)
+			(ex, ey) := layout->svgext(b);
+			if(w > 0 && h > 0 && (b.img == nil || b.img.r.dx() != w + 2*ex || b.img.r.dy() != h + 2*ey))
+				b.img = svgdrawn(svgmarkup(p.doc, p.computed, b.node, w, h, ex, ey, b.st));
 		}
 	} else if(b.kind == Layout->Kreplaced && b.url != nil && b.img != nil) {
 		# an SVG image: drawn at the size it is shown (by object-fit), not scaled
@@ -2352,6 +2624,8 @@ inlinesvg(p: ref Pg, b: ref Box)
 	}
 	for(i := 0; i < len b.kids; i++)
 		inlinesvg(p, b.kids[i]);
+	if(b.orth != nil)
+		inlinesvg(p, b.orth);
 	for(l := b.pos; l != nil; l = tl l)
 		inlinesvg(p, hd l);
 	for(i = 0; i < len b.lines; i++) {
@@ -2407,6 +2681,8 @@ inlinesvgs(p: ref Pg, b: ref Box, imgs: array of ref Image): int
 	}
 	for(i := 0; i < len b.kids; i++)
 		any |= inlinesvgs(p, b.kids[i], imgs);
+	if(b.orth != nil)
+		any |= inlinesvgs(p, b.orth, imgs);
 	for(l := b.pos; l != nil; l = tl l)
 		any |= inlinesvgs(p, hd l, imgs);
 	for(i = 0; i < len b.lines; i++) {
@@ -2424,6 +2700,8 @@ carrysvgs(p: ref Pg, imgs: array of ref Image, b: ref Box)
 		b.img = imgs[b.node];
 	for(i := 0; i < len b.kids; i++)
 		carrysvgs(p, imgs, b.kids[i]);
+	if(b.orth != nil)
+		carrysvgs(p, imgs, b.orth);
 	for(pl := b.pos; pl != nil; pl = tl pl)
 		carrysvgs(p, imgs, hd pl);
 	for(i = 0; i < len b.lines; i++) {
@@ -2434,10 +2712,12 @@ carrysvgs(p: ref Pg, imgs: array of ref Image, b: ref Box)
 	}
 }
 
-svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h: int, st: ref Style->St): string
+svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Style->St): string
 {
 	s := "<svg xmlns=\"http://www.w3.org/2000/svg\"";
-	s += sys->sprint(" width=\"%d\" height=\"%d\"", w, h);
+	s += sys->sprint(" width=\"%d\" height=\"%d\"", w + 2*ex, h + 2*ey);
+	if(ex != 0 || ey != 0)
+		s += sys->sprint(" viewBox=\"%d %d %d %d\"", -ex, -ey, w + 2*ex, h + 2*ey);	# its edges moved out, in pixels (svgext)
 	# what CSS gives the svg element: its color (currentColor) and a
 	# fill or stroke a stylesheet set, which wins over its attributes
 	# and passes down to what it holds (an icon's svg { fill:
@@ -2466,7 +2746,9 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h: int, st: ref Style->St):
 		# without a viewBox the drawing keeps its own units
 		ow := d.attr(n, "width");
 		oh := d.attr(n, "height");
-		if(ow != nil && oh != nil)
+		# (a percentage is of the box, which its units already are:
+		# svg-intrinsic-size-005)
+		if(ow != nil && oh != nil && !pctattr(ow) && !pctattr(oh))
 			s += " viewBox=\"0 0 " + xmlesc(num(ow)) + " " + xmlesc(num(oh)) + "\"";
 	}
 	s += ">";
@@ -2474,6 +2756,13 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h: int, st: ref Style->St):
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next)
 		body += xmlnode(d, cs, c, st);
 	return s + body + svgdefs(d, body) + "</svg>";
+}
+
+pctattr(v: string): int
+{
+	for(i := len v - 1; i >= 0 && (v[i] == ' ' || v[i] == '\t'); i--)
+		;
+	return i >= 0 && v[i] == '%';
 }
 
 # What an inline svg refers to (a <use href="#icon-news">, a
@@ -2595,6 +2884,8 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		st: ref Style->St;
 		if(cs != nil && n < len cs.st)
 			st = cs.st[n];
+		if(st != nil && pst != nil && st.display == Style->Dnone && nd.name != "style")
+			return "";	# not drawn (is-default-ns-003); its sheet is the drawing's
 		css := "";
 		if(st != nil && pst != nil) {
 			if(st.color != pst.color)
@@ -2604,12 +2895,56 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			if(st.svgstroke != nil && st.svgstroke != pst.svgstroke)
 				css += ";stroke:" + st.svgstroke;
 		}
+		if(st != nil && pst != nil && st.display == Style->Dcontents) {
+			# (CSS Display 3 �2.8, display-contents-svg-elements): an svg,
+			# g or tspan is its contents, what it passes down kept
+			# (display-contents-svg-tspan-text-fill); a use what it uses
+			# with nothing of its own style; anything else is not drawn
+			case nd.name {
+			"svg" or "g" or "tspan" or "a" or "switch" or "textPath" =>
+				w := "g";
+				if(nd.name == "tspan" || nd.name == "textPath")
+					w = "tspan";
+				c := "<" + w;
+				if(css != nil)
+					c += " style=\"" + xmlesc(css[1:]) + "\"";
+				c += ">";
+				for(k := nd.first; k != 0; k = d.nodes[k].next)
+					c += xmlnode(d, cs, k, st);
+				return c + "</" + w + ">";
+			"use" =>
+				u := "<use";
+				for(a := nd.attrs; a != nil; a = tl a)
+					if((hd a).t0 != "style")
+						u += " " + (hd a).t0 + "=\"" + xmlesc((hd a).t1) + "\"";
+				return u + "/>";
+			}
+			return "";
+		}
 		s := "<" + nd.name;
+		# width and height a stylesheet gives a rect, image or
+		# foreignObject (SVG 2's geometry properties) over its
+		# attributes (rounded-overflow-clip-visible)
+		(gw, gh) := ("", "");
+		if(st != nil && pst != nil)
+		case nd.name {
+		"rect" or "image" or "foreignObject" =>
+			if(st.width.kind == Style->Lpx && st.width.pct == 0.0 && st.width.px >= 0.0)
+				gw = sys->sprint("%g", st.width.px);
+			if(st.height.kind == Style->Lpx && st.height.pct == 0.0 && st.height.px >= 0.0)
+				gh = sys->sprint("%g", st.height.px);
+		}
+		if(gw != nil)
+			s += " width=\"" + gw + "\"";
+		if(gh != nil)
+			s += " height=\"" + gh + "\"";
 		for(a := nd.attrs; a != nil; a = tl a) {
 			if((hd a).t0 == "style" && css != nil) {
 				css += ";" + (hd a).t1;
 				continue;
 			}
+			if((hd a).t0 == "width" && gw != nil || (hd a).t0 == "height" && gh != nil)
+				continue;
 			s += " " + (hd a).t0 + "=\"" + xmlesc(attrvars((hd a).t1, st)) + "\"";
 		}
 		if(css != nil)
@@ -2715,6 +3050,8 @@ replacedboxes(b: ref Box, acc: list of ref Box): list of ref Box
 		acc = b :: acc;
 	for(i := 0; i < len b.kids; i++)
 		acc = replacedboxes(b.kids[i], acc);
+	if(b.orth != nil)
+		acc = replacedboxes(b.orth, acc);
 	return acc;
 }
 
@@ -2730,8 +3067,10 @@ carryimages(old, new: ref Box)
 			if((hd i).url == (hd l).url) {
 				b := hd l;
 				b.img = (hd i).img;
-				b.iw = (hd i).iw;	# its natural size, which its pixels need not be
-				b.ih = (hd i).ih;
+				if(b.st == nil || b.st.framesizing == 0) {
+					b.iw = (hd i).iw;	# its natural size, which its pixels need not be
+					b.ih = (hd i).ih;
+				}	# else a frame sized by its document: the build's
 				b.text = nil;
 				break;
 			}

@@ -795,6 +795,9 @@ glyph(fidx: int, fd: ref FaceData, gid: int, m: array of real, px, py: int): ref
 	outline := getoutline(fd, gid);
 	if(outline == nil)
 		return nil;
+	# rasterised through the key's matrix, not m: a glyph found in the
+	# cache is then the one a miss would make, whatever drew it first
+	m = keymat(k, fd.upem);
 	advpx := int (real outline.width * m[0] + 0.5);
 	gimg: ref Image;
 	ox, oy: int;
@@ -983,6 +986,17 @@ Face.xmetrics(f: self ref Face): (int, int)
 	if((h := sfnttable(d, "head")) > 0 && h + 44 <= len d)
 		bbox = geti16be(d, h + 40) - geti16be(d, h + 36);
 	return (avg, bbox);
+}
+
+Face.sxheight(f: self ref Face): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0;
+	d := fd.ttfdata;
+	if((o := sfnttable(d, "OS/2")) > 0 && o + 88 <= len d && getu16be(d, o) >= 2)
+		return geti16be(d, o + 86);
+	return 0;
 }
 
 # the offset of an sfnt table, 0 if the font has none
@@ -1685,6 +1699,15 @@ matkey(m: array of real, upem: int): array of int
 	for(i := 0; i < 4; i++)
 		k[i] = int (m[i] * real upem * 64.0);	# int of a real rounds
 	return k;
+}
+
+# The matrix a key stands for
+keymat(k: array of int, upem: int): array of real
+{
+	m := array[4] of real;
+	for(i := 0; i < 4; i++)
+		m[i] = real k[i] / (real upem * 64.0);
+	return m;
 }
 
 cachehash(faceidx, gid: int, k: array of int, phase: int): int
@@ -3873,6 +3896,7 @@ parseotf(data: array of byte): (ref FaceData, string)
 	(fd, err) := parsecff(data[cffoff:cffoff + cfflen]);
 	if(fd == nil)
 		return (nil, err);
+	fd.ttfdata = data;	# its tables, for OS/2 (isttf stays 0: the outlines are CFF's)
 	fd.gsub = parsegsub(data, gsuboff, 7);
 	fd.gpos = parsegsub(data, gposoff, 9);
 	if(cmaplen > 0)

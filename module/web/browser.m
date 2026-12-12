@@ -11,7 +11,10 @@
 # the session announces "loading <url>", then "shown <url>" once the
 # document is laid out, "update <got> <of>" as its images arrive and
 # it is laid out again with them, and "done <url>" (or "error <msg>")
-# to its listeners.  A newer navigation supersedes one still loading.
+# to its listeners.  A page with scripts says "loaded" once they have
+# run and its window's load event has been dispatched; a change they
+# make after says "update".  A newer navigation supersedes one still
+# loading.
 #
 # Form state is the document: setting a field changes its value,
 # checked or selected attribute (or a textarea's text), and the page
@@ -55,6 +58,17 @@ Browser: module
 		listeners:	list of chan of string;
 		lkpid:	int;	# the process holding lk (one that died holding it is taken back from)
 		hops:	int;	# how many pages Back or Fwd goes (gohistory)
+		gate:	int;	# a form posted only with an approval (gateon)
+		gatekey:	array of byte;	# the approvals' HMAC key, the session's own
+		issued:	list of string;	# approvals given and not yet used
+		approvals:	list of (int, string, int);
+		filled:	list of int;	# controls signin filled with a secret, on filledpg
+		filledpg:	ref Page->Pg;
+		filledhost:	string;	# the host whose key it was
+		chosen:	list of (int, string);	# file inputs set to a file of Uploads (node, name), on chosenpg
+		chosenpg:	ref Page->Pg;
+		fetching:	int;	# image fetches under way (a load waits for them)
+	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;
 		open:	fn(s: self ref Session, url: string);
@@ -82,12 +96,34 @@ Browser: module
 		listen:	fn(s: self ref Session): chan of string;
 		unlisten:	fn(s: self ref Session, c: chan of string);
 
-		text:	fn(s: self ref Session): string;	# one block per line
+		text:	fn(s: self ref Session): string;	# one block per line: what a person sees
+		# the text on the page that is not seen, a block a line:
+		# why, a tab, the text.  Why is "visibility", "opacity 0",
+		# "clipped" (to a pixel), "off the page", "no size",
+		# "transparent" or "background colour"
+		hidden:	fn(s: self ref Session): string;
 		links:	fn(s: self ref Session): array of ref Link;
 		fields:	fn(s: self ref Session): array of ref Field;
 		find:	fn(s: self ref Session, what: string): string;	# lines of text() containing it
 		set:	fn(s: self ref Session, node: int, value: string): string;
 		submit:	fn(s: self ref Session, form, submitter: int): string;
+		# What a command ("submit form [node]" or "click node") would
+		# send by POST, a line each: the method and URL, the encoding,
+		# each field (a password's value masked), then "approval T".
+		# "" when it would post nothing.  Once gated (gateon, which is
+		# not undone), a form is posted only by the command whose
+		# approval names that request exactly, once (approve).
+		request:	fn(s: self ref Session, cmd: string): string;
+		gateon:	fn(s: self ref Session);
+		approve:	fn(s: self ref Session, approval: string);	# this process's command's (nil: it is done)
+		byperson:	fn(s: self ref Session);
+		# Fill a sign-in form from factotum: the key proto=pass
+		# service=web dom=<the page's host> (and user=, if given),
+		# its user into the field before the password, if there is
+		# one, and its password.  Only on an https page whose form
+		# posts over https to the same host; a form holding the
+		# password is then sent only so.  The files never show it.
+		signin:	fn(s: self ref Session, form: int, user: string): string;	# this process's command is the person's, at the window: no approval asked
 		follow:	fn(s: self ref Session, n: int): string;	# links()[n-1]
 		click:	fn(s: self ref Session, node: int): string;	# a link, button or control; an image not yet loaded (Page's images click)
 		images:	fn(s: self ref Session);	# load every image the page has, whatever the setting

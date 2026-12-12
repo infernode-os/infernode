@@ -138,7 +138,10 @@ Commands:
 .BI follow " n"\f1,
 .BI click " node"\f1,
 .BI set " node value"\f1,
-.BI submit " form" " \fR[\fPnode\fR]\fP"\f1,
+.BI submit " form" " \fR[\fPnode\fR]\fP" " \fR[\fPapproval\fR]\fP"\f1,
+.BI click " node" " approval"\f1,
+.BR "gate on" ,
+.BI signin " form" " \fR[\fPuser\fR]\fP"\f1,
 .BI size " w" x h\f1,
 .BI width " w"\f1,
 .BI scroll " y"\f1,
@@ -150,6 +153,104 @@ selects it),
 .BR "select none" ,
 .BI zoom " ratio"
 (pixels to the CSS px: 2 is 200%).
+.B set
+checks a box or radio button unless the value is empty,
+.BR 0 ,
+.BR off ,
+.BR false ,
+.B no
+or
+.BR unchecked ;
+chooses a select's option by its value; and with no value takes off
+every choice of a select that allows several.
+A file input is set to a file by its name in
+.BR /n/upload ,
+the directory the person lends the browser's name space for files to
+send (a name with a slash,
+.BR .. ,
+a directory and a file not there are refused, and nothing else the
+browser can read can be named); no value takes it off.  The file is
+read when the form is sent, with a type by its extension.  The page's
+scripts cannot choose it, and the choice goes with the page.
+A command is one write of at most 8000 bytes; a longer one is refused,
+since it would arrive as several 9P messages and its tail be taken for
+a command of its own.
+A view is at most 4096 pixels a side.
+.IP
+.B "gate on"
+holds the session's forms for approval, for good: after it a form is
+sent by
+.B POST
+only by the
+.B submit
+or
+.B click
+that carries the approval
+.B request
+gave for that request, and the approval is used up.
+A field changed after the approval (by the page's scripts too), another
+form, an approval forged or used again: the form is not sent, and the
+command says why.
+A page's script that posts is refused, and its console says so.
+A form sent by
+.B GET
+is not held: anything a GET can carry, so can a URL opened.
+The window's own clicks and Enter are the person's and are not held.
+The Veltro
+.B charon
+tool turns the gate on, and veltrosrv asks the user about each post
+with the request, before the call is made.
+.IP
+.B signin
+fills a sign-in form from
+.IR factotum (4):
+the key
+.B "proto=pass service=web"
+.BI dom= host
+(and
+.BI user= user\f1,
+if given), where
+.I host
+is the page's host.
+Its user goes into the text or e-mail field before the password field,
+if there is one, and its password into the password field.
+Only on an https page whose form is sent by
+.B POST
+over https to the same host, with one password field (two are taken
+for a new password, and not filled).
+The form holding it is then sent only so: a button whose
+.B formmethod
+or
+.B formaction
+would send it by GET, elsewhere or over http is refused.
+No file shows the password (see
+.BR forms ),
+nor does the request the user is asked about; the page's scripts and
+the site have it, as with any browser that fills one in.
+The key is in the factotum of the machine the browser runs on.
+.TP
+.B request
+Write a command,
+.BI submit " form" " \fR[\fPnode\fR]\fP"
+or
+.BI click " node"\f1;
+read, a line each, what it would post:
+.BI POST " url"\f1,
+.BI enctype " type"\f1,
+.BI field " name value"
+in the order sent (a password's value
+.BR ******** ,
+a file's
+.BR "(no file)" ),
+then
+.BI approval " a"\f1,
+for
+.BR ctl .
+Nothing, for a command that would post nothing.
+Each fid has its own answer.
+Sixteen approvals are outstanding at most; the oldest goes first.
+An approval is a keyed hash of the request under a key the session
+keeps, so it tells nothing of a password.
 .TP
 .B url
 .br
@@ -167,11 +268,44 @@ or
 .TP
 .B text
 The page's rendered text in reading order, one block per line, table
-cells separated by tabs.
+cells separated by tabs: what a person looking at the page sees.
+Text drawn where nobody can see it is in
+.B hidden
+instead.
+.TP
+.B hidden
+The page's laid-out text that a person does not see, a line each:
+why, a tab, the text.
+The reasons are
+.B visibility
+(hidden),
+.B "opacity 0"
+(the box or an ancestor),
+.B clipped
+(a box a pixel or less across that does not show what overflows it,
+as a screen-reader-only class makes),
+.B "off the page"
+(above or left of it; what is past the right or bottom edge is scrolled to),
+.B "no size"
+(a font of less than a pixel),
+.B transparent
+(its colour), and
+.B "background colour"
+(a colour within 8 of the opaque one it is drawn on, every channel).
+A background is known only where the box and its ancestors have a colour
+and no image and no positioned box drawn beside them paints one;
+otherwise text is taken to be seen.
+Text that is not laid out at all
+.RB ( "display: none" )
+is in neither file.
+This is where a page keeps words for a program and not a person;
+they are the page's, not the user's.
 .TP
 .B links
 .IR n " " url " " text
 per link.
+The URL is one word: a blank or control character in it is written
+.BI % XX1.
 .TP
 .B forms
 .IR form " " node " " kind " " name " " value
@@ -179,6 +313,12 @@ per control, with
 .B checked
 appended to a checked box; a select's options follow it on lines
 beginning with a tab.
+The name, and an option's value, are each one word, blanks and control
+characters written
+.BI % XX1;
+a newline in a value is written
+.BR \en .
+The page chooses these strings, and none of them can begin a line.
 A control is in the form HTML puts it in: the one round it, or the one
 its
 .B form
@@ -194,7 +334,7 @@ The page's scripts, and the form when sent, have the value.
 .B find
 Write text; read the lines of
 .B text
-that contain it, ignoring case.
+that contain it, ignoring case: text that is seen.
 .TP
 .B image
 The viewport, as an
@@ -208,6 +348,7 @@ Each read waits for the next of the events since the file was opened:
 .BR stopped ,
 .B update
 (a form control changed).
+The last 1024 are kept for a reader that is not reading.
 To wait for a navigation, open
 .B event
 before writing
@@ -317,12 +458,58 @@ Drive the window from a shell:
 ; echo set 31 inferno >/mnt/charon/ctl
 ; echo submit 1 >/mnt/charon/ctl
 .EE
+.PP
+Watch, and take over, an agent's browser on another machine.
+The browser's machine runs Charon in a window the person's machine
+lends it: its window manager and draw device, exported to holders of a
+key.
+Charon runs in the browser machine's own name space, so its files are
+posted there for the agent as for any session; what the agent does is
+drawn in the window, and the person's clicks and keys are theirs (a
+post needs no approval).
+On the person's machine, in a shell under
+.IR wm (1):
+.IP
+.EX
+; mkdir -p /tmp/lend/dev /tmp/lend/wm
+; bind /dev/draw /tmp/lend/dev/draw
+; mount {wmexport} /tmp/lend/wm
+; listen -k key -a aes_256_gcm 'tcp!*!5690' {export /tmp/lend} &
+.EE
+.PP
+On the browser's machine:
+.IP
+.EX
+; mount -k key -C aes_256_gcm 'tcp!viewer!5690' /n/viewer
+; wmimport -d /n/viewer/dev -w /n/viewer/wm wm/charon &
+.EE
 .SH SOURCE
 .B /appl/charon/charon.b
 .br
 .B /appl/lib/web
+.PP
+To let it send one file, lend it alone:
+.IP
+.EX
+mkdir -p /tmp/lend/upload; cp receipt.pdf /tmp/lend/upload
+bind -b /tmp/lend /n
+.EE
+.PP
+To keep an agent's browser to the sites it is meant for, start it in a
+name space whose connection server answers for those hosts alone:
+.IP
+.EX
+pctl forkns; ndb/csfilter example.org '*.example.org'
+wm/charon -h https://example.org/
+.EE
+.PP
+A link, redirect, picture or script elsewhere is then not dialled at all
+(see
+.IR csfilter (8)).
 .SH SEE ALSO
 .IR webfs (4),
+.IR csfilter (8),
+.IR wmexport (1),
 .B /docs/XEN.md
 (Xenith's browser windows),
 .B /docs/CHARON-ENGINE.md

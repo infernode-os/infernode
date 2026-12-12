@@ -523,7 +523,9 @@ parse(s: string): ref Sheet
 	t := ref Shared(array[Nshared] of list of (string, ref Tok), array[Nshared] of list of (string, ref Decl),
 		array[Nshared] of list of (string, ref Simple));
 	shared = t;
+	(defns, nsprefixes) = (NSany, nil);
 	sh := ref Sheet(rules(tokenize(s), 1));
+	(defns, nsprefixes) = (NSany, nil);
 	if(shared == t)
 		shared = nil;
 	return sh;
@@ -630,6 +632,7 @@ sharedecl(d: ref Decl): ref Decl
 rules(v: array of ref Tok, top: int): array of ref Rule
 {
 	r: list of ref Rule;
+	late := 0;
 	for(i := 0; i < len v; ) {
 		t := v[i];
 		case t.kind {
@@ -644,10 +647,43 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 				continue;
 			}
 		Katkeyword =>
+			# a block before the next ';': a statement at-rule
+			# (@media;) is invalid, and no rule
+			hb := 0;
+			for(j := i+1; j < len v && v[j].kind != Ksemicolon; j++)
+				if(isblock(v[j], "{")) {
+					hb = 1;
+					break;
+				}
 			ar: ref Rule;
 			(ar, i) = atrule(v, i, nil);
-			if(ar != nil)
-				r = ar :: r;
+			if(ar == nil)
+				continue;
+			pick a := ar {
+			Import =>
+				# @import only before every other rule but
+				# @charset and @layer statements, and only at
+				# the top of a sheet (CSS Cascade 5, 2.1)
+				if(!top || late)
+					continue;
+			Other =>
+				# an at-rule Charon does not know, or @charset,
+				# is no rule at all here
+				case a.name {
+				"namespace" =>
+					# only before every rule but @charset and @import
+					if(top && onlyimports(r))
+						atnamespace(a.prelude);
+					late = 1;
+				"keyframes" or "-webkit-keyframes" or "page" or "counter-style" or
+				"property" or "font-feature-values" or "font-palette-values" or
+				"view-transition" or "position-try" =>
+					late |= hb;
+				}
+			* =>
+				late |= hb;
+			}
+			r = ar :: r;
 			continue;
 		}
 		# qualified rule: prelude up to a {} block
@@ -660,6 +696,7 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 		blk := v[i++].kids;
 		if(sels == nil)
 			continue;	# invalid selector: the whole rule is dropped
+		late = 1;
 		for(l := blockrules(sels, blk); l != nil; l = tl l)
 			r = hd l :: r;
 	}
@@ -760,10 +797,16 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 			layer = tostring(prelude[k].kids);
 			k++;
 		}
-		# supports() conditions on imports are ignored
-		if(k < len prelude && prelude[k].kind == Kfunction && prelude[k].s == "supports")
+		while(k < len prelude && prelude[k].kind == Kws)
 			k++;
-		return (ref Rule.Import(u, trim(prelude[k:]), layer), i);
+		sup: array of ref Tok;
+		if(k < len prelude && prelude[k].kind == Kfunction && prelude[k].s == "supports") {
+			sup = trim(prelude[k].kids);
+			if(sup == nil)
+				sup = array[0] of ref Tok;
+			k++;
+		}
+		return (ref Rule.Import(u, trim(prelude[k:]), layer, sup), i);
 	"font-face" =>
 		if(!hasblk)
 			return (nil, i);
@@ -842,7 +885,7 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 			}
 			ar: ref Rule;
 			(ar, i) = atrule(v, i, parent);
-			if(ar != nil)
+			if(ar != nil && tagof ar != tagof Rule.Import)
 				nested = ar :: nested;
 			continue;
 		}
@@ -923,10 +966,10 @@ declaration(v: array of ref Tok): ref Decl
 	if(!custom) {
 		nm = lower(nm);
 		for(k := 0; k < len val; k++)
-			if(isblock(val[k], "{"))
-				return nil;	# a nested rule, as in a:hover {...}
+			if(isblock(val[k], "{") && !(len val == 1 && hasvarfn(val)))
+				return nil;	# a nested rule, as in a:hover {...}; a {} block that is the whole value is one, and with var() in it is invalid only at computed-value time (Syntax 3 ง5.4.6; variable-reference-18)
 	}
-	if(!validvars(val))
+	if(!validvars(val) || !declvalue(val, 1))
 		return nil;
 	imp := 0;
 	n := len val;
@@ -939,7 +982,90 @@ declaration(v: array of ref Tok): ref Decl
 			val = trim(val[0:k]);
 		}
 	}
+	# a '!' left at the top level of a custom property or of a value
+	# with var() in it makes it invalid at parse time (Syntax 3's
+	# <declaration-value>; variable-reference-30); others fail to
+	# parse for their property
+	if(custom || hasvarfn(val))
+		for(k := 0; k < len val; k++)
+			if(val[k].kind == Kdelim && val[k].s == "!")
+				return nil;
 	return sharedecl(ref Decl(nm, own(val), imp));
+}
+
+# Is the blank-separated form of v an An+B (Syntax 3 ง6.1)? Blanks
+# may stand only round the sign before B: "1 n", "+ 5", "even .x" and
+# "n + 1of" are not one (nth-of-invalid)
+anbspaced(v: array of ref Tok): int
+{
+	t := "";
+	for(i := 0; i < len v; i++) {
+		case v[i].kind {
+		Kws =>
+			if(t != "" && t[len t - 1] != ' ')
+				t += " ";
+		Kident or Knumber or Kdimension or Kdelim =>
+			t += tostring(v[i:i+1]);
+		* =>
+			return 0;
+		}
+	}
+	if(t != "" && t[len t - 1] == ' ')
+		t = t[0:len t - 1];
+	t = lower(t);
+	if(t == "even" || t == "odd")
+		return 1;
+	j := 0;
+	if(j < len t && (t[j] == '+' || t[j] == '-'))
+		j++;
+	d := j;
+	while(j < len t && t[j] >= '0' && t[j] <= '9')
+		j++;
+	if(j == len t)
+		return j > d;
+	if(t[j] != 'n')
+		return 0;
+	j++;
+	if(j == len t)
+		return 1;
+	if(t[j] == ' ')
+		j++;
+	if(j >= len t || t[j] != '+' && t[j] != '-')
+		return 0;
+	j++;
+	if(j < len t && t[j] == ' ')
+		j++;
+	d = j;
+	while(j < len t && t[j] >= '0' && t[j] <= '9')
+		j++;
+	return j == len t && j > d;
+}
+
+# Syntax 3's <declaration-value>: no bad string or bad url anywhere, no
+# ')', ']' or '}' left unmatched at the top (variable-declaration-59,
+# variable-reference-32)
+declvalue(v: array of ref Tok, top: int): int
+{
+	for(i := 0; i < len v; i++) {
+		case v[i].kind {
+		Kbadstring or Kbadurl =>
+			return 0;
+		Krparen or Krbracket or Krbrace =>
+			if(top)
+				return 0;
+		}
+		if(v[i].kids != nil && !declvalue(v[i].kids, 0))
+			return 0;
+	}
+	return 1;
+}
+
+hasvarfn(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && v[i].s == "var" || v[i].kids != nil && hasvarfn(v[i].kids))
+			return 1;
+	return 0;
 }
 
 # A var() whose arguments are malformed makes the declaration invalid
@@ -1062,6 +1188,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	comb := lead;
 	pseudo: string;
 	hasnest := 0;
+	untyped: list of int;
 	for(;;) {
 		while(i < len v && v[i].kind == Kws)
 			i++;
@@ -1071,12 +1198,37 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			return nil;	# nothing may follow a pseudo-element
 		cp: array of ref Simple;
 		pseudoargs = nil;
+		pestates = nil;
+		cptyped = 0;
 		(cp, i, pseudo) = compound(v, i, parent);
+		typed := cptyped;
 		if(cp == nil && pseudo == nil)
 			return nil;
 		for(k := 0; k < len cp; k++)
 			if(cp[k].kind == Spseudo && cp[k].name == "&")
 				hasnest = 1;
+		if(pseudo == "scroll-button") {
+			# ::scroll-button(<direction> | *) (Overflow 5 ง3.3): named
+			# by its logical direction, the physical ones as a
+			# horizontal-tb, left-to-right box has them
+			args := trim(pseudoargs);
+			if(len args != 1)
+				return nil;
+			dir := "";
+			if(args[0].kind == Kdelim && args[0].s == "*")
+				dir = "*";
+			else if(args[0].kind == Kident)
+				case lower(args[0].s) {
+				"block-start" or "up" =>	dir = "block-start";
+				"block-end" or "down" =>	dir = "block-end";
+				"inline-start" or "left" =>	dir = "inline-start";
+				"inline-end" or "right" =>	dir = "inline-end";
+				}
+			if(dir == "")
+				return nil;
+			pseudo = "scroll-button(" + dir + ")" + pestates;
+		} else if(pseudo == "scroll-marker")
+			pseudo += pestates;
 		if(pseudo == "slotted") {
 			# A::slotted(B) (CSS Scoping ยง3.2.2): B a light node, A the
 			# slot it is assigned to, joined by an 'S' combinator
@@ -1090,6 +1242,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
 			cps = b :: cp :: cps;
 			cbs = 'S' :: comb :: cbs;
+			untyped = 0 :: 0 :: untyped;
 			pseudo = nil;
 			while(i < len v && v[i].kind == Kws)
 				i++;
@@ -1099,6 +1252,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		}
 		cps = cp :: cps;
 		cbs = comb :: cbs;
+		untyped = !typed :: untyped;
 		# combinator
 		sawws := 0;
 		while(i < len v && v[i].kind == Kws) {
@@ -1126,20 +1280,44 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	for(k := n-1; k >= 0; k--) {
 		s.parts[k] = hd cps;
 		s.combs[k] = hd cbs;
+		# the default namespace, for a compound with no type selector,
+		# but not for the subject of a selector in :is(), :where() or
+		# :not() (Selectors 4 ง4.2, ง4.4; is-default-ns-003)
+		if(hd untyped && defns != NSany && (nsdepth == 0 || k != n-1)) {
+			a := array[len s.parts[k] + 1] of ref Simple;
+			a[0:] = s.parts[k];
+			a[len a - 1] = ref Simple(Spseudo, "-ns", 0, nil, 0, defns, 0, nil);
+			s.parts[k] = a;
+		}
 		cps = tl cps;
 		cbs = tl cbs;
+		untyped = tl untyped;
 	}
 	if(parent != nil) {
 		# resolve '&'
 		isp := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, parent);
-		if(hasnest) {
+		if(hasnest || deepamp(v)) {	# one in :is(&) is one too (implicit-nesting)
 			s.combs[0] = 0;	# '&' says where the parent goes; no implied descendant
+			hostp := hostcompound(parent);
 			for(k = 0; k < n; k++)
 				for(j := 0; j < len s.parts[k]; j++)
-					if(s.parts[k][j].kind == Spseudo && s.parts[k][j].name == "&")
-						s.parts[k][j] = isp;
-		} else {
-			# relative: "& <comb> sel"
+					if(s.parts[k][j].kind == Spseudo && s.parts[k][j].name == "&") {
+						if(hostp != nil) {
+							# :host's compound itself, not :is(:host),
+							# which matches no host from inside
+							# (host-nesting-005: :host { &::before })
+							a := array[len s.parts[k] - 1 + len hostp] of ref Simple;
+							a[0:] = s.parts[k][0:j];
+							a[j:] = hostp;
+							a[j + len hostp:] = s.parts[k][j+1:];
+							s.parts[k] = a;
+							j += len hostp - 1;
+						} else
+							s.parts[k][j] = isp;
+					}
+		} else if(nsdepth == 0) {
+			# relative: "& <comb> sel" (not in :is() and the like,
+			# whose selectors are whole: nest-containing-forgiving)
 			c := s.combs[0];
 			if(c == 0)
 				c = ' ';
@@ -1165,6 +1343,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 }
 
 pseudoargs: array of ref Tok;	# a functional pseudo-element's (::slotted(...)), from compound
+pestates: string;	# from compound: the pseudo-classes after a scroll button or marker, each after a bar
 
 # A compound selector at v[i]: (simples, next index, pseudo-element).
 compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref Simple, int, string)
@@ -1179,12 +1358,31 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 		Kident =>
 			if(!first)
 				return (nil, i, nil);
-			# a namespace prefix ("ns|tag") is accepted and ignored
+			# a namespace prefix ("ns|tag", "ns|*")
+			nsv := defns;
 			if(i+2 < len v && v[i+1].kind == Kdelim && v[i+1].s == "|") {
+				nsv = nsprefix(t.s);
+				if(nsv == NSbad)
+					return (nil, i, nil);
 				i += 2;
 				t = v[i];
+				if(t.kind == Kdelim && t.s == "*") {
+					r = nssimple(nsv, ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil) :: r);
+					cptyped = 1;
+					i++;
+					continue;
+				}
+				if(t.kind != Kident)
+					return (nil, i, nil);
 			}
-			s = ref Simple(Stype, lower(t.s), 0, nil, 0, 0, 0, nil);
+			r = nssimple(nsv, r);
+			cptyped = 1;
+			# val: the name as written, where it is not all lower
+			# case, for XML documents, whose names match by case
+			tv: string;
+			if(lower(t.s) != t.s)
+				tv = t.s;
+			s = ref Simple(Stype, lower(t.s), 0, tv, 0, 0, 0, nil);
 			i++;
 		Khash =>
 			if(!t.flag)
@@ -1207,7 +1405,17 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				pt := v[i++];
 				if(pt.kind != Kident && pt.kind != Kfunction)
 					return (nil, i, nil);
-				pseudo = lower(pt.s);
+				if(pseudo == "details-content") {
+					# ::details-content::before: the details
+					# element's content, before or after it there
+					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil)) :: r;
+				}
+				pe := lower(pt.s);
+				if(!knownpe(pe))
+					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
+				if(pseudo == "details-content" && (pe == "before" || pe == "after" || pe == "first-line" || pe == "first-letter"))
+					pe = "details-content::" + pe;	# generated inside the content's box, not the element's
+				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
 				continue;
@@ -1221,11 +1429,21 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				nm := lower(pt.s);
 				case nm {
 				"before" or "after" or "first-line" or "first-letter" =>
+					if(pseudo != nil)
+						return (nil, i, nil);	# a:before:after is no selector (before-after-001)
 					pseudo = nm;	# legacy single-colon pseudo-elements
 					continue;
 				}
 				if(!knownpseudo(nm))
 					return (nil, i, nil);	# an unknown pseudo-class invalidates the rule
+				if(pseudo == "scroll-button" || pseudo == "scroll-marker") {
+					# a state of the pseudo-element, not of its
+					# element (::scroll-button(up):enabled,
+					# ::scroll-marker:target-current): kept with its
+					# name, after a bar
+					pestates += "|" + nm;
+					continue;
+				}
 				s = ref Simple(Spseudo, nm, 0, nil, 0, 0, 0, nil);
 			Kfunction =>
 				s = pseudofn(pt, parent);
@@ -1239,9 +1457,20 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 			"*" =>
 				if(!first)
 					return (nil, i, nil);
-				if(i+2 < len v && v[i+1].kind == Kdelim && v[i+1].s == "|")
+				cptyped = 1;
+				nsv := defns;
+				if(i+2 < len v && v[i+1].kind == Kdelim && v[i+1].s == "|") {
+					nsv = NSany;	# "*|tag", "*|*": any namespace
 					i += 2;
-				s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
+				}
+				r = nssimple(nsv, r);
+				if(nsv == NSany && v[i].kind == Kident) {
+					tv: string;
+					if(lower(v[i].s) != v[i].s)
+						tv = v[i].s;
+					s = ref Simple(Stype, lower(v[i].s), 0, tv, 0, 0, 0, nil);
+				} else
+					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
 				i++;
 			"." =>
 				if(i+1 >= len v || v[i+1].kind != Kident)
@@ -1252,8 +1481,19 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				s = ref Simple(Spseudo, "&", 0, nil, 0, 0, 0, nil);
 				i++;
 			"|" =>
-				i++;	# "|tag": no namespace
-				continue;
+				# "|tag", "|*": no namespace, which no element here has
+				if(!first || i+1 >= len v)
+					return (nil, i, nil);
+				cptyped = 1;
+				r = nssimple(NSnone, r);
+				i++;
+				if(v[i].kind == Kdelim && v[i].s == "*")
+					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
+				else if(v[i].kind == Kident)
+					s = ref Simple(Stype, lower(v[i].s), 0, nil, 0, 0, 0, nil);
+				else
+					return (nil, i, nil);
+				i++;
 			* =>
 				return (rev(r), i, pseudo);
 			}
@@ -1267,6 +1507,24 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 	return (rev(r), i, pseudo);
 }
 
+# the pseudo-elements a selector may name; Chromium takes any
+# -webkit- one as valid (and matches nothing with it)
+knownpe(nm: string): int
+{
+	case nm {
+	"before" or "after" or "first-line" or "first-letter" or "marker" or
+	"placeholder" or "selection" or "backdrop" or "file-selector-button" or
+	"details-content" or "target-text" or "spelling-error" or "grammar-error" or
+	"cue" or "cue-region" or "part" or "slotted" or "highlight" or "search-text" or
+	"scroll-marker" or "scroll-marker-group" or "scroll-button" or "column" or
+	"checkmark" or "picker-icon" or "picker" or "view-transition" or
+	"view-transition-group" or "view-transition-image-pair" or
+	"view-transition-old" or "view-transition-new" or "first-letter-text" =>
+		return 1;
+	}
+	return len nm > 8 && nm[0:8] == "-webkit-";
+}
+
 pseudoclasses := array[] of {
 	"active", "any-link", "autofill", "blank", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
@@ -1276,7 +1534,7 @@ pseudoclasses := array[] of {
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
 	"popover-open", "read-only", "read-write", "required", "root", "scope",
-	"target", "target-within", "user-invalid", "user-valid", "valid", "visited",
+	"target", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited",
 };
 
 knownpseudo(nm: string): int
@@ -1367,7 +1625,17 @@ attrsel(v: array of ref Tok): ref Simple
 	return s;
 }
 
+# (the selectors inside are parsed with compound too: what it has
+# said of the compound around them is kept)
 pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
+{
+	ct := cptyped;
+	x := pseudofn1(t, parent);
+	cptyped = ct;
+	return x;
+}
+
+pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 {
 	nm := t.s;
 	args := trim(t.kids);
@@ -1377,9 +1645,13 @@ pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
 		s.name = nm;
 		if(nm != "where")
 			s.name = "is";
+		nsdepth++;
 		s.sub = forgivingp(args, parent);
+		nsdepth--;
 	"not" =>
+		nsdepth++;
 		s.sub = parsesellistp(args, parent);
+		nsdepth--;
 		if(s.sub == nil)
 			return nil;
 	"has" =>
@@ -1391,6 +1663,8 @@ pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
 		k := 0;
 		while(k < len args && !(args[k].kind == Kident && lower(args[k].s) == "of"))
 			k++;
+		if(!anbspaced(args[0:k]))
+			return nil;
 		ok: int;
 		(ok, s.a, s.b) = anb(nows(tostring(args[0:k])));
 		if(!ok)
@@ -1438,6 +1712,112 @@ parsesellistp(v: array of ref Tok, parent: array of ref Sel): array of ref Sel
 	if(parent == nil || !hasamp(v))
 		return parsesellist(v, nil);
 	return parsesellist(v, parent);
+}
+
+# a parent selector that is one compound with :host in it: its simple
+# selectors; nil otherwise
+hostcompound(parent: array of ref Sel): array of ref Simple
+{
+	if(len parent != 1 || len parent[0].parts != 1 || parent[0].pseudo != nil)
+		return nil;
+	c := parent[0].parts[0];
+	for(i := 0; i < len c; i++)
+		if(c[i].kind == Spseudo && (c[i].name == "host" || c[i].name == "host-context"))
+			return c;
+	return nil;
+}
+
+# a '&' anywhere in v, inside functions' arguments too
+deepamp(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kdelim && v[i].s == "&" || v[i].kids != nil && deepamp(v[i].kids))
+			return 1;
+	return 0;
+}
+
+# Namespaces (CSS Namespaces 3): the sheet's default, while its rules
+# are parsed, and its prefixes; as the namespace of a node (Dom->HTML
+# and so on), NSany for any, NSnone for none
+NSany: con -2;
+NSnone: con -1;
+NSbad: con -3;		# a prefix not declared: the selector is invalid
+NSother: con 99;	# a namespace no element here is in
+defns := NSany;
+nsprefixes: list of (string, int);
+nsdepth := 0;		# within :is(), :where(), :not()
+cptyped := 0;		# compound saw a type or universal selector
+
+nsof(u: string): int
+{
+	case u {
+	"http://www.w3.org/1999/xhtml" =>	return 0;	# Dom->HTML
+	"http://www.w3.org/2000/svg" =>	return 1;	# Dom->SVG
+	"http://www.w3.org/1998/Math/MathML" =>	return 2;	# Dom->MathML
+	"" =>	return NSnone;
+	}
+	return NSother;
+}
+
+nsprefix(p: string): int
+{
+	for(l := nsprefixes; l != nil; l = tl l)
+		if((hd l).t0 == p)
+			return (hd l).t1;
+	return NSbad;
+}
+
+onlyimports(r: list of ref Rule): int
+{
+	for(; r != nil; r = tl r)
+		pick x := hd r {
+		Import =>
+			;
+		Other =>
+			if(x.name != "namespace")
+				return 0;
+		* =>
+			return 0;
+		}
+	return 1;
+}
+
+# @namespace [prefix] <string> | <url>
+atnamespace(v: array of ref Tok)
+{
+	v = trim(v);
+	p := "";
+	i := 0;
+	if(i < len v && v[i].kind == Kident) {
+		p = v[i++].s;
+		while(i < len v && v[i].kind == Kws)
+			i++;
+	}
+	if(i != len v - 1)
+		return;
+	t := v[i];
+	u: string;
+	case t.kind {
+	Kstring or Kurl =>
+		u = t.s;
+	Kfunction =>
+		if(lower(t.s) != "url" || len trim(t.kids) != 1 || trim(t.kids)[0].kind != Kstring)
+			return;
+		u = trim(t.kids)[0].s;
+	* =>
+		return;
+	}
+	if(p == "")
+		defns = nsof(u);
+	else
+		nsprefixes = (p, nsof(u)) :: nsprefixes;
+}
+
+nssimple(nsv: int, r: list of ref Simple): list of ref Simple
+{
+	if(nsv == NSany)
+		return r;
+	return ref Simple(Spseudo, "-ns", 0, nil, 0, nsv, 0, nil) :: r;
 }
 
 hasamp(v: array of ref Tok): int
@@ -1538,7 +1918,7 @@ specificity(s: ref Sel): int
 				c++;
 			Spseudo =>
 				case x.name {
-				"where" =>
+				"where" or "-ns" =>
 					;
 				"is" or "not" or "has" =>
 					m := maxspec(x.sub);
@@ -1556,8 +1936,12 @@ specificity(s: ref Sel): int
 				}
 			}
 		}
-	if(s.pseudo != nil)
+	if(s.pseudo != nil) {
 		c++;
+		for(i := 0; i < len s.pseudo; i++)
+			if(s.pseudo[i] == '|')
+				b++;	# its states (::scroll-button(*):enabled)
+	}
 	if(a > Cmax) a = Cmax;
 	if(b > Cmax) b = Cmax;
 	if(c > Cmax) c = Cmax;

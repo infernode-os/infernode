@@ -386,6 +386,12 @@ test('geometry', () => {
 test('forms', () => {
 	const f = document.getElementById('f');
 	check('elements', f.elements.length, 5);
+	check('form.name', f.q, f.querySelector('[name=q]'));
+	check('form.id', f.btn, document.getElementById('btn'));
+	check('elements.name', f.elements.s, f.querySelector('select'));
+	check('forms[0].name', document.forms[0].t.value, 'text');
+	check('no such control', f.nosuch, undefined);
+	check('a method is not shadowed', typeof f.submit, 'function');
 	const q = f.elements.q || f.querySelector('[name=q]');
 	check('value', q.value, 'hi');
 	q.value = 'there';

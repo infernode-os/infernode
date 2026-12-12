@@ -24,7 +24,10 @@ Layout: module
 	# What each <object>'s data turned out to be, told to build before
 	# it runs: (node, Oimage or Odoc, url).  An <object> not listed shows
 	# its contents instead (its fallback).
-	Oimage, Odoc: con 1+iota;
+	# (node, Osized, height) is an <iframe> with frame-sizing whose
+	# document asked to be sized by its content: its natural height in
+	# pixels, as decimal text.
+	Oimage, Odoc, Osized: con 1+iota;
 	setobjects:	fn(objs: list of (int, int, string));
 	setenv:	fn(env: ref Style->Env);	# the viewport <picture>'s sources' media queries are matched against
 	# background and list-style images: what a style asks for, and the
@@ -40,6 +43,8 @@ Layout: module
 	svgintrinsic:	fn(data: array of byte): (int, int, real, real, real);	# width, height, ratio, percentage width, percentage height
 	# a replaced box's image's size in its content box, by object-fit
 	objectbox:	fn(b: ref Box): (int, int);
+	# how far past its content box, each side, an inline svg is drawn
+	svgext:	fn(b: ref Box): (int, int);
 	# src drawn at w by h, as a replaced element's image is (nearest
 	# neighbour); not kept
 	scaleimage:	fn(src: ref Draw->Image, w, h: int): ref Draw->Image;
@@ -65,7 +70,7 @@ Layout: module
 		text:	string;		# Ktext, Kmarker
 		lines:	cyclic array of ref Line;	# a block container with inline content
 		iw, ih:	int;		# replaced: intrinsic size (0 if unknown)
-		svg:	int;		# replaced: the intrinsic size is an SVG root's (SVG 2 §8.6): iw, ih 0 where it has none, iratio its ratio (0 none), ipw, iph percentage dimensions (0 none)
+		svg:	int;		# replaced: the intrinsic size is an SVG root's (SVG 2 §8.6): iw, ih 0 where it has none and -1 where it is 0, iratio its ratio (0 none), ipw, iph percentage dimensions (0 none)
 		iratio:	real;
 		ipw, iph:	real;
 		img:	ref Draw->Image;	# replaced: content, set by whoever loads url
@@ -79,6 +84,7 @@ Layout: module
 		fmx:	real;		# its inline content's max-content width unrounded, when measured in layout fgen: a box as wide as it rounded fits it on one line (layout.b's own)
 		fgen:	int;
 		pfx:	real;		# the fraction of a pixel its text's glyphs go past where it is: a cell's after rounded columns, a float's beside one, a box at its container's end (layout.b's own)
+		hf:	real;		# its true height less h: what its content's fractions of a pixel came to (layout.b's own)
 		seq:	int;		# position in tree order once laid out, for painting
 		# a subgrid: the tracks, line names and gap of its parent's axis it spans, set by the parent each layout
 		subcw, subrh:	array of int;
@@ -89,6 +95,11 @@ Layout: module
 		clip:	int;		# content clipped to the border box (a cell crossing a collapsed column)
 		fl:	ref Style->St;	# ::first-line's style, if rules give the element one
 		memo:	int;		# its last layout's record, for laying it out again the same way (layout.b's own)
+		orth:	cyclic ref Box;	# a shell (Kreplaced) for an element in another block flow direction than its parent: the element's own box, laid out in its writing mode, painted turned
+		orthcb:	int;	# an orthogonal shell's inner box made positioned by the shell, not by its element: the containing block its absolutely positioned descendants have is really outside it
+		subbase:	array of int;	# a subgrid: its parent's column baselines, from each of its own columns' start (2*c) and end (2*c+1), -1 none (layout.b's own)
+		subbown:	array of int;	# and whether an item with a baseline of its own is among them
+		gbase:	cyclic ref Box;	# a grid: the item its first baseline is its, nil for none (layout.b's own)
 	};
 
 	# one border of a table's collapsed model: what won at a grid
@@ -114,6 +125,8 @@ Layout: module
 		y, h, base:	int;	# relative to the containing box's border box
 		frags:	cyclic array of ref Frag;
 		fl:	ref Style->St;	# the ::first-line style that applies to it, if any
+		right:	int;	# where it ends at right, the floats beside it taken off, in the border box
+		cutend:	int;	# where its content ended before text-overflow cut it, 0 if it did not: still scrollable overflow
 	};
 
 	# fragment kinds
@@ -135,6 +148,7 @@ Layout: module
 		fx:	real;		# Ftext, Fatomic: where on the line it starts less x, a fraction of a pixel
 		wfx:	real;		# Ftext, Fatomic: the same of where the line's run of glyphs begins: its glyphs (an atomic's text) go fx-wfx past x, rounded once (fonts' drawat)
 		fw:	real;		# Ftext: its width unrounded, as w was when set
+		jx:	int;		# how far justification moved it, in 1/1024 px (a block ellipsis takes it back)
 	};
 
 	build:	fn(d: ref Dom->Doc, c: ref Style->Computed): ref Box;
@@ -146,6 +160,19 @@ Layout: module
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
 	forgetdoc:	fn(d: ref Dom->Doc);	# a document shown no more: what was kept of it (its boxes for reuse, its words) let go
 	dump:	fn(root: ref Box): string;
+	# scroll containers' offsets: (node, x, y) for the next lay(), kept
+	# by the page; scrollto moves one now, clamped (-1s: not a scroll
+	# container); scrollof says where one is (x, y), its client size and
+	# its scroll size (CSSOM View's scrollWidth and scrollHeight)
+	setscrolls:	fn(l: list of (int, int, int));
+	scrollto:	fn(b: ref Box, x, y: int): (int, int);
+	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
+	# state only a layout knows, by node, for Style->setstate: current
+	# scroll targets, the ways a scroller with buttons can be scrolled
+	scrollstate:	fn(root: ref Box, c: ref Style->Computed): array of int;
+	# a grid's grid-template-columns (cols) or -rows as getComputedStyle
+	# gives it, in CSS px at dpr device px each; nil for no grid laid out
+	gridlisting:	fn(b: ref Box, cols: int, dpr: real): string;
 	# whether build gives back boxes kept from the last build of the same
 	# document where nothing under them changed (on unless set off)
 	setreuse:	fn(on: int);	# "kind node x y w h" per box, indented

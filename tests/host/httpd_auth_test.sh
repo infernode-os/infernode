@@ -241,8 +241,21 @@ INFERNO
 "$EMU" $EMUFLAGS -r"$ROOT" sh "$T/run.sh" </dev/null >emu.log 2>&1 &
 pids="$pids $!"
 up() { python3 -c "import socket; socket.create_connection(('127.0.0.1', $1), timeout=1)" 2>/dev/null; }
-for _ in $(seq 1 100); do up $P1 && up $P2 && up $P3 && up $P4 && up $P5 && break; sleep 0.1; done
-up $P1 && up $P2 && up $P3 && up $P4 && up $P5 || { echo "FAIL: the servers did not start"; cat emu.log; exit 1; }
+# five TLS servers compiled on a busy CI runner can take more than 20 s
+# to listen: wait up to 90, and say how long it took
+emupid=$!
+t0=$(date +%s)
+while [ $(( $(date +%s) - t0 )) -lt 90 ]; do
+	up $P1 && up $P2 && up $P3 && up $P4 && up $P5 && break
+	kill -0 $emupid 2>/dev/null || break
+	sleep 0.2
+done
+if up $P1 && up $P2 && up $P3 && up $P4 && up $P5; then
+	echo "the servers listened after $(( $(date +%s) - t0 )) s"
+else
+	kill -0 $emupid 2>/dev/null && alive="still running" || alive="gone"
+	echo "FAIL: the servers did not start in $(( $(date +%s) - t0 )) s (the emulator $alive)"; cat emu.log; exit 1
+fi
 
 with_timeout 600 python3 -I "$ROOT/tests/host/httpd/auth.py" $P1 $P2 $P3 $P4 "$W" $P5
 fails=$((fails + $?))

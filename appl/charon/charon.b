@@ -696,8 +696,11 @@ action(a: string)
 					startedit(f);
 			} else if(f != nil && f.kind == "select")
 				selpending = f;	# posted when the button comes up: a menu posted on the press goes with the release
-			else
+			else {
+				sess.byperson();
 				report(sess.click(n));
+				sess.approve(nil);
+			}
 		}
 	"hover" =>
 		(x, y) := xy(rest);
@@ -725,8 +728,11 @@ action(a: string)
 		# Enter in a text field: what was typed, then its form
 		f := editing;
 		endedit(1);
-		if(f != nil && f.f.form != 0)
+		if(f != nil && f.f.form != 0) {
+			sess.byperson();
 			report(sess.submit(f.f.form, 0));
+			sess.approve(nil);
+		}
 	"cancel" =>
 		endedit(0);
 	"choose" =>

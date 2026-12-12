@@ -172,7 +172,6 @@ testSelectors(t: ref T)
 		(":has(> img, + p)", ":has(> img, + p)"),
 		("p[lang|=en]", "p[lang|=\"en\"]"),
 		("li:nth-child(2n+1 of .x)", "li:nth-child(2n+1 of .x)"),
-		("svg|rect", "rect"),
 		("& .x", ":root .x")} ; l != nil; l = tl l) {
 		(in, want) := hd l;
 		x := sel(in);
@@ -181,7 +180,10 @@ testSelectors(t: ref T)
 		else
 			t.assertseq(css->seltostring(x), want, in);
 	}
-	for(bad := list of {"", "a..b", "p::before .x", "[=x]", ":nth-child(x)", ":not()", "a >", "##x", ":unknown-fn(x)", "a:-moz-focusring", "p:hoverx"}; bad != nil; bad = tl bad)
+	# (a namespace prefix no @namespace declared makes the selector
+	# invalid: CSS Namespaces 3 §5)
+	for(bad := list of {"", "a..b", "p::before .x", "[=x]", ":nth-child(x)", ":not()", "a >", "##x", ":unknown-fn(x)", "a:-moz-focusring", "p:hoverx",
+			"svg|rect"}; bad != nil; bad = tl bad)
 		t.assert(css->parsesels(hd bad) == nil, "should be invalid: " + hd bad);
 	t.assert(len css->parsesels(":is(.a, ::-moz-x, .b)") == 1, "forgiving :is");
 }

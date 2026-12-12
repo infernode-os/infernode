@@ -233,12 +233,109 @@ turkic(lang: string): int
 	return len lang >= 2 && (lang[0:2] == "tr" || lang[0:2] == "az") && (len lang == 2 || lang[2] == '-');
 }
 
-toupper(s: string, lang: string): string
+langis(lang, l: string): int
+{
+	return len lang >= len l && lang[0:len l] == l && (len lang == len l || lang[len l] == '-');
+}
+
+# Greek's accented vowels: (the vowel, its base letter, whether it has
+# a dialytika)
+grk := array[] of {
+	(16r3AC, 16r391, 0), (16r3AD, 16r395, 0), (16r3AE, 16r397, 0), (16r3AF, 16r399, 0),
+	(16r3CC, 16r39F, 0), (16r3CD, 16r3A5, 0), (16r3CE, 16r3A9, 0),
+	(16r386, 16r391, 0), (16r388, 16r395, 0), (16r389, 16r397, 0), (16r38A, 16r399, 0),
+	(16r38C, 16r39F, 0), (16r38E, 16r3A5, 0), (16r38F, 16r3A9, 0),
+	(16r390, 16r399, 1), (16r3B0, 16r3A5, 1), (16r3CA, 16r399, 1), (16r3CB, 16r3A5, 1),
+	(16r3AA, 16r399, 1), (16r3AB, 16r3A5, 1),
+};
+
+greekacc(c: int): (int, int)
+{
+	for(i := 0; i < len grk; i++) {
+		(v, b, d) := grk[i];
+		if(v == c)
+			return (b, d);
+	}
+	return (0, 0);
+}
+
+isgreek(c: int): int
+{
+	return c >= 16r370 && c <= 16r3FF || c >= 16r1F00 && c <= 16r1FFF;
+}
+
+# Greek uppercase (CLDR's el-Upper, as ICU does it): the tonos goes, a
+# dialytika stays; a vowel with tonos before an iota or upsilon was no
+# diphthong, so that letter takes a dialytika (Νεράιδα, ΝΕΡΑΪΔΑ); a
+# disjunctive eta, a word of its own, keeps its tonos
+greekupper(s: string): string
 {
 	r := "";
-	tr := turkic(lang);
 	for(i := 0; i < len s; i++) {
 		c := s[i];
+		if(c == 16r301 && i > 0 && isgreek(s[i-1]))
+			continue;
+		if(c == 16r344 && i > 0 && isgreek(s[i-1])) {
+			r[len r] = 16r308;
+			continue;
+		}
+		(b, d) := greekacc(c);
+		if(b == 0) {
+			r += toupper(s[i:i+1], nil);
+			continue;
+		}
+		if(c == 16r3AE && (i == 0 || !cased(s[i-1])) && (i+1 == len s || !cased(s[i+1]))) {
+			r[len r] = 16r389;	# (ή alone)
+			continue;
+		}
+		if(d) {
+			if(b == 16r399)
+				b = 16r3AA;
+			else
+				b = 16r3AB;
+		}
+		r[len r] = b;
+		if(!d && c != 16r3AE && c != 16r389 && i+1 < len s && (s[i+1] == 16r3B9 || s[i+1] == 16r3C5)) {
+			# the iota or upsilon after it, with a dialytika
+			if(s[i+1] == 16r3B9)
+				r[len r] = 16r3AA;
+			else
+				r[len r] = 16r3AB;
+			i++;
+		}
+	}
+	return r;
+}
+
+# Lithuanian keeps the dot of a soft-dotted letter under an accent
+# (SpecialCasing.txt): upper case drops a dot above after one, lower
+# case writes it where an accent above follows
+softdotted(c: int): int
+{
+	return c == 'i' || c == 'j' || c == 16r12F || c == 16r268 || c == 16r456 || c == 16r458;
+}
+
+above(c: int): int
+{
+	return c >= 16r300 && c <= 16r314 || c >= 16r33D && c <= 16r344 || c == 16r346 || c >= 16r34A && c <= 16r34C;
+}
+
+toupper(s: string, lang: string): string
+{
+	if(langis(lang, "el"))
+		return greekupper(s);
+	r := "";
+	tr := turkic(lang);
+	lt := langis(lang, "lt");
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(lt && c == 16r307) {
+			j := i-1;
+			while(j >= 0 && above(s[j]) && s[j] != 16r307)
+				j--;
+			if(j >= 0 && softdotted(s[j]))
+				continue;
+		}
 		if(tr && c == 'i')
 			r[len r] = 16r130;	# dotted capital I
 		else if(c >= 16r10D0 && c <= 16r10FF)
@@ -255,9 +352,21 @@ tolower(s: string, lang: string): string
 {
 	r := "";
 	tr := turkic(lang);
+	lt := langis(lang, "lt");
 	for(i := 0; i < len s; i++) {
 		c := s[i];
-		if(tr && c == 'I') {
+		if(lt && (c == 'I' || c == 'J' || c == 16r12E) && i+1 < len s && above(s[i+1])) {
+			r += tolower(s[i:i+1], nil);
+			r[len r] = 16r307;
+		} else if(lt && (c == 16rCC || c == 16rCD || c == 16r128)) {
+			r[len r] = 'i';
+			r[len r] = 16r307;
+			case c {
+			16rCC => r[len r] = 16r300;
+			16rCD => r[len r] = 16r301;
+			* => r[len r] = 16r303;
+			}
+		} else if(tr && c == 'I') {
 			# a dotless i, unless a combining dot above follows, which the i absorbs
 			if(i+1 < len s && s[i+1] == 16r307) {
 				r[len r] = 'i';

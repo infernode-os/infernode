@@ -12,6 +12,7 @@ css/css-fonts
 css/css-grid
 css/css-lists
 css/css-nesting
+css/css-overflow
 css/css-position
 css/css-sizing
 css/css-tables
@@ -19,3 +20,6 @@ css/css-text
 css/css-values
 css/css-variables
 css/selectors
+quirks
+html/rendering/non-replaced-elements/margin-collapsing-quirks
+html/rendering/the-details-element

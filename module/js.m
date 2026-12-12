@@ -96,10 +96,17 @@ Js: module
 		# markup parsed as the body of a document of its own
 		parse:	ref fn(id: int, markup: string, whole: int): ref Dom->Doc;	# whole: a document, not a body's content
 		viewport:	ref fn(id: int): (int, int, int, int);	# width, height, scroll x, scroll y
+		# element n's scroll container: where it is scrolled to, its
+		# client and scroll sizes (x, y, cw, ch, sw, sh); with set, scrolled
+		# to x, y first (clamped); -1s when it is not one
+		elscroll:	ref fn(id, n, x, y, set: int): (int, int, int, int, int, int);
 		# called unlocked
 		navigate:	ref fn(id: int, url: string, replace: int, method, ctype: string, body: array of byte);	# method "GET" or "POST" (a form's, with its body)
 		scroll:	ref fn(id, x, y: int);
 		console:	ref fn(id: int, s: string);	# console output, a line at a time
+		loaded:	ref fn(id: int);	# the document's scripts run and the window's load event dispatched
+		# called with the lock held: element n has the focus (0: none), for :focus and :focus-within
+		focus:	ref fn(id, n: int);
 	};
 
 	Event: adt {

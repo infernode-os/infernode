@@ -29,11 +29,13 @@ Fonts: module
 		feats:	list of (string, int);	# OpenType features set over the defaults (font-variant, font-feature-settings): (tag, value), later replacing earlier
 		fkey:	string;		# names feats and lang
 		lang:	string;		# font-language-override: the OpenType language system ("TRK "), or nil
+		osize:	list of (ref OutlineFont->Face, real);	# font-size-adjust: a fallback's outlines at a size of their own (px)
 
 		width:	fn(f: self ref Typeface, s: string): real;
 		has:	fn(f: self ref Typeface, c: int): int;	# a glyph for c, in it or its fallbacks (not the bitmap fallback)
 		ligspan:	fn(f: self ref Typeface, a, b: string): int;	# how many characters of b a ligature begun in a takes
 		xheight:	fn(f: self ref Typeface): real;
+		capheight:	fn(f: self ref Typeface): real;	# px: the top of "H" in the first available font
 		kernpair:	fn(f: self ref Typeface, a, b: int): real;	# px between the characters a and b	# px: the top of "x" (the ex unit)
 		draw:	fn(f: self ref Typeface, dst: ref Draw->Image, p: Draw->Point, s: string, src: ref Draw->Image, rtl: int): real;	# p is on the baseline; s in logical order, drawn from the right if rtl
 		drawat:	fn(f: self ref Typeface, dst: ref Draw->Image, p: Draw->Point, dx: real, s: string, src: ref Draw->Image, rtl: int): real;	# as draw, from dx (a fraction) past p: each glyph is placed by its own position from there, rounded once
@@ -68,6 +70,11 @@ Fonts: module
 	# synth, font-synthesis's bits (1 weight, 2 style): a bold the
 	# family has no face heavy enough for is made up
 	facevar:	fn(family: list of string, weight, style: int, slant, stretch, size: real, vars: list of (string, real), synth: int): ref Typeface;
+	# font-size-adjust (Fonts 5 §3.2): each font of the chain at the size
+	# at which its own metric (Aex...) is aspect of f's size; aspect < 0
+	# is from-font, the first available font's
+	Aex, Acap, Ach, Aicw, Aich: con iota;	# (Style's FAex... in order)
+	sizeadjust:	fn(f: ref Typeface, kind: int, aspect: real): ref Typeface;
 
 	# what an @font-face rule says of its face (Fonts 4 §4): ranges of
 	# weight and stretch (0, 0 for auto: the font's own), its style

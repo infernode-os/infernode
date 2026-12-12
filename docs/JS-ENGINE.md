@@ -1576,6 +1576,13 @@ Two things are done about it.
   wanted, records it and fills from the record.  The parse is paid
   once a realm and script, whatever number of functions follow; the
   cost is in `/env/jstime` as "functions compiled here in N ms".
+  That parse does not read the bodies of functions again: what the
+  first parse found in passing over each (where it ends, the names in
+  it, what of `this` and `arguments` it takes: the parser's `Lazyfn`)
+  is kept in the function's slot (`Fnslot.skim`, written by
+  `pgrecord`), and the shadow's parse starts from a table of them
+  (`pgseed`, `Jsparse->usetab`), as does the parse of each function's
+  body on the way down.  See "The shadow's parse" below.
 - *Atoms.*  Instructions name properties by atom, a number of the
   realm's.  Atoms the realm had before any page script ran (below
   `pgbase`: the image's, the same in every realm of the session,
@@ -1709,18 +1716,70 @@ session under mode 2, then with `jspagecode=0`), jsfuzz's 1,000
 programs and the skim check (95,945 bodies passed over, none
 different) pass.
 
+**The shadow's parse** (2026-12-12).  A function nobody had called
+cost a parse of its bundle: Instagram's second load once spent 905 ms
+on 38 such functions, Target and LinkedIn 105 to 226 ms on one to
+fifty-five.  Most of that parse was the lexer passing over function
+bodies to find their ends and the names in them (`Lex.skim`), which
+the first realm had already done and thrown away.  Now each skim is
+put in the parse's table (`skim` in jsparse.b; `lazyfound` takes it
+where the lexer would be asked again, and nowhere else, so a parse
+makes the tree it made before), `pgrecord` copies it to the
+function's slot, and a later realm's shadow parse is seeded from the
+slots.  The same lexer result is used, not a second derivation: the
+free names reach the compiler in the same order, so the scopes the
+shadow makes are the ones the kept code was compiled against.
+
+The shadow's parse of each script, as measured in one session
+(Instagram, Target, LinkedIn from the mirror, each loaded twice,
+three runs; ms):
+
+| script, characters | before | seeded |
+|---|---|---|
+| 1,562,512 | 102 | 13 |
+| 617,466 | 39 | 6 |
+| 345,511 | 23 | 3 |
+| 259,614 | 20 | 4 |
+| 311,431 | 32 | 10 to 15 |
+| 445,498 | 37 | 16 to 17 |
+| 252,934 | 34 | 22 to 25 |
+| 1,166,051 | 277 | 252 to 259 |
+| 4,750,297 | (not met) | 94 |
+
+What is left is what is not in a function: the top level's own
+statements, parsed as before.  The 1,166,051-character one is a
+LinkedIn module whose top level is some 900,000 characters of object
+literals with template strings (a style table): no function body to
+pass over, and the parser's ordinary 4.5 million characters a second.
+After the parse the shadow still compiles the top level (1 to 15 ms
+for these, 138 for that module) and each function down to the one
+wanted.
+
+Checked as the cache was: `/env/jspagecode=2` over 14 sites of the
+mirror, each loaded twice, no function differing; test262 through
+`t262`, `-L 0`, `-P` and `-P -L 0`, 8,671 pass and the same 45 fail;
+jsfuzz's 1,000 programs; `js_pagecode_test.sh`, whose second page
+compiles 72 functions through a seeded shadow.
+
+Which functions a second load calls that the first did not is not
+steady (Target's second load compiled 0, 1 or 2,739 functions in
+three runs), so compare the table above, not the page totals.
+
 **Open, in the order they would pay:**
 
-1. *A function nobody has called costs a parse of its bundle.*
-   Instagram's second load once spent 905 ms on 38 such functions,
-   Target and LinkedIn 105 to 226 ms on one to fifty-five.  Keeping
-   with each function what its compile needs from outside it (the
-   scope chain with its bindings, the enclosing functions' flags, and
-   where its text is) would let the realm parse that function alone,
-   as the first realm did.  It is the compiler's `CScope` and `CFunc`
-   written out and read back: some 300 lines, and every flag that
-   compiling a function reads from its parents must be in it, which
-   mode 2 would check.
+1. *A function nobody has called still costs a parse and compile of
+   its script's top level*, and nothing more.  For bundles that are
+   functions this is now 3 to 25 ms; for one that is a megabyte of
+   data at the top level it is 250 ms of parsing and 140 of compiling
+   that data's code again.  Keeping with each function what its
+   compile needs from outside it (the scope chain with its bindings,
+   the enclosing functions' flags, where its parameters begin) would
+   let the realm parse that function alone.  It is the compiler's
+   `CScope` and `CFunc` written out and read back: some 300 lines,
+   and every flag that compiling a function reads from its parents
+   must be in it, which mode 2 would check.  The other half of the
+   same cost is on first visits too: object literals and template
+   strings parse no faster than code.
 2. *The table dies with the session.*  Written to a file, a site's
    first page next day would start as its second does now.  It would
    be the first thing in the engine read back from disk and run, so
@@ -1871,9 +1930,13 @@ counting 0.27 and 0.29, strings 0.44 and 0.40, lists 6.3 and 6.2,
 One list, most promising first, of what the measurements in the
 sections above leave.  Each says where its numbers are.
 
-1. **A function nobody has called costs a parse of its bundle**
-   ("Script evaluation", open 1): up to 900 ms on a second visit to
-   Instagram.  Keep the compile context with the code.
+1. **A function nobody has called costs a parse and compile of its
+   script's top level** ("Script evaluation", "The shadow's parse" and
+   open 1): the function bodies are no longer read again (3 to 25 ms
+   a bundle where it was 20 to 100), which leaves scripts whose top
+   level is large: 250 + 140 ms for a LinkedIn module that is a
+   megabyte of object literals.  Keep the compile context with the
+   code, or parse literals faster (which first visits would have too).
 2. **First visits parse everything**: 150 to 700 ms a site, the
    largest single cost left on a first page ("The parser's
    allocations" has where the parser's time goes; "Parsing" what is

@@ -167,7 +167,7 @@ pgtake(src, file: string, modid: int): (ref Code, array of string)
 	if(f == nil)
 		return (nil, nil);
 	# (the table's copy of the text is the one kept: this realm's is let go)
-	scr := ref Pgscr(e.src, file, nil, modid);
+	scr := ref Pgscr(e.src, file, nil, e.root, modid);
 	p := ref Pgfn(scr, e.root, nil);
 	c := pgcode(f, p);
 	if(pgmode >= 2)
@@ -194,10 +194,10 @@ pgkeepx(c: ref Code, src, file: string, ents: array of string)
 	h := pghash(src);
 	e := pgfind(src, h, ents != nil);
 	if(e == nil) {
-		e = ref Js->Pagescript(pgorigin, src, h, ref Js->Fnslot(nil), ents);
+		e = ref Js->Pagescript(pgorigin, src, h, ref Js->Fnslot(nil, nil), ents);
 		pgput(e);
 	}
-	pgattach(c, ref Pgfn(ref Pgscr(src, file, nil, c.modid), e.root, nil));
+	pgattach(c, ref Pgfn(ref Pgscr(src, file, nil, e.root, c.modid), e.root, nil));
 }
 
 # c, compiled here and never run, is the function p says: its code is
@@ -291,6 +291,59 @@ atomarg(op: int): int
 	return 0;
 }
 
+# What this realm's parse found in passing over the body of the function
+# k is a stub of (nil: it did not pass over it, or k is no stub).
+pgskim(k: ref Code): ref Js->Fnskim
+{
+	l := k.lazy;
+	if(l == nil || l.node == nil || l.tab == nil)
+		return nil;
+	bodypos := l.node.bodypos;
+	for(el := l.tab.t[bodypos % len l.tab.t]; el != nil; el = tl el) {
+		e := hd el;
+		if(e.bodypos != bodypos)
+			continue;
+		flags := e.specials;
+		if(e.strict)
+			flags |= Js->Kstrict;
+		if(e.sawstrict)
+			flags |= Js->Ksawstrict;
+		if(e.expr)
+			flags |= Js->Kexpr;
+		if(e.skimmed)
+			flags |= Js->Kskimmed;
+		return ref Js->Fnskim(bodypos, e.end, flags, e.names);
+	}
+	return nil;
+}
+
+# Put in tab what was found in passing over the functions written in f,
+# and in those of them that were compiled with it: what a parse of f's
+# body meets.
+pgseed(tab: ref Jsparse->Lazytab, f: ref Js->Fncode)
+{
+	if(tab == nil || f == nil)
+		return;
+	for(i := 0; i < len f.kids; i++) {
+		s := f.kids[i];
+		k := s.skim;
+		if(k == nil) {
+			pgseed(tab, s.code);
+			continue;
+		}
+		h := k.bodypos % len tab.t;
+		for(el := tab.t[h]; el != nil; el = tl el)
+			if((hd el).bodypos == k.bodypos)
+				break;
+		if(el != nil)
+			continue;
+		fl := k.flags;
+		tab.t[h] = ref Jsparse->Lazyfn(k.bodypos, k.end, k.names, fl & (Js->Kstrict - 1),
+			(fl & Js->Kstrict) != 0, (fl & Js->Ksawstrict) != 0, (fl & Js->Kexpr) != 0,
+			(fl & Js->Kskimmed) != 0) :: tab.t[h];
+	}
+}
+
 # c's code as plain values, the compiled functions in it with it; nil if
 # it is not of a kind that is kept.  whole: its script's text.
 pgrecord(c: ref Code, whole: string): ref Js->Fncode
@@ -301,7 +354,7 @@ pgrecord(c: ref Code, whole: string): ref Js->Fncode
 	kids := array[len c.funcs] of ref Js->Fnslot;
 	for(i := 0; i < len kids; i++) {
 		k := c.funcs[i];
-		kids[i] = ref Js->Fnslot(nil);
+		kids[i] = ref Js->Fnslot(nil, pgskim(k));
 		if(k.lazy == nil)
 			kids[i].code = pgrecord(k, whole);
 	}
@@ -680,6 +733,13 @@ pgshadow(p: ref Pgfn): ref Code
 		savedmap := scopemap;
 		{
 			ismod := scr.modid != 0;
+			# (what the realms before found in passing over its
+			# functions is not looked for again)
+			if(scr.root != nil && scr.root.code != nil) {
+				tab := ref Jsparse->Lazytab(scr.src, array[1021] of list of ref Jsparse->Lazyfn);
+				pgseed(tab, scr.root.code);
+				jsparse->usetab(tab);
+			}
 			(prog, err) := jsparse->parse(scr.src, ismod, ismod);
 			if(err != nil)
 				throwerr(SyntaxError, err);
@@ -704,11 +764,19 @@ pgshadow(p: ref Pgfn): ref Code
 	for(l := p.path; l != nil; l = tl l)
 		rl = hd l :: rl;
 	s := scr.shadow;
+	slot := scr.root;
 	{
 		for(; rl != nil; rl = tl rl) {
-			if(s.lazy != nil)
+			if(s.lazy != nil) {
+				if(slot != nil)
+					pgseed(s.lazy.tab, slot.code);
 				lazycompile1(s);
+			}
 			s = s.funcs[hd rl];
+			if(slot != nil && slot.code != nil && hd rl < len slot.code.kids)
+				slot = slot.code.kids[hd rl];
+			else
+				slot = nil;
 		}
 		if(s.lazy != nil)
 			lazycompile1(s);

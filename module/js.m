@@ -146,7 +146,17 @@ Js: module
 	};
 	Fnslot: adt {
 		code:	ref Fncode;	# nil until a realm has compiled it
+		# what the parse that met the function found in passing over
+		# its body (nil: it did not pass over it): a realm that must
+		# parse the script for itself does not read the body to find it
+		skim:	ref Fnskim;
 	};
+	Fnskim: adt {
+		bodypos, end:	int;
+		flags:	int;	# what it takes from around it (Jsparse's Sthis...), and Kstrict...
+		names:	list of string;
+	};
+	Kstrict, Ksawstrict, Kexpr, Kskimmed: con 16 << iota;
 	Pagescript: adt {
 		origin:	string;	# of the pages it is kept for
 		src:	string;

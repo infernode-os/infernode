@@ -124,8 +124,13 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 		init();
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 0, 0, -1, -1, ismod, 0, 0, 0,
 		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil, nil, 0, 0);
-	if(p.lazy)
-		p.tab = ref Lazytab(src, array[1021] of list of ref Lazyfn);
+	if(p.lazy) {
+		if(pretab != nil && skimok == 1 && pretab.src == src)
+			p.tab = pretab;
+		else
+			p.tab = ref Lazytab(src, array[1021] of list of ref Lazyfn);
+	}
+	pretab = nil;
 	lasttab = p.tab;
 	{
 		if(iseval && (ctx & Efield))
@@ -268,7 +273,7 @@ lazyrecord(p: ref P, bodypos, end, expr: int)
 			continue;	# (%this...: the specials say so)
 		names = s :: names;
 	}
-	e := ref Lazyfn(bodypos, end, dedup(names), hd p.lspec, p.strict, p.sawstrict, expr);
+	e := ref Lazyfn(bodypos, end, dedup(names), hd p.lspec, p.strict, p.sawstrict, expr, 0);
 	h := bodypos % len p.tab.t;
 	p.tab.t[h] = e :: p.tab.t[h];
 }
@@ -324,12 +329,18 @@ skim(p: ref P, bodypos: int): ref Lazyfn
 	names := k.names;
 	if(!k.uniq)
 		names = dedup(names);
-	e := ref Lazyfn(bodypos, k.end, names, k.specials, p.strict || k.sawstrict, k.sawstrict, 0);
+	e := ref Lazyfn(bodypos, k.end, names, k.specials, p.strict || k.sawstrict, k.sawstrict, 0, 1);
 	if(p.skimok == 2) {
 		p.chk = e;
 		return nil;
 	}
 	p.nskim++;
+	# kept: a later parse of this source that meets the function as
+	# this one did (lazyfound) does not read its body again
+	if(p.tab != nil) {
+		h := bodypos % len p.tab.t;
+		p.tab.t[h] = e :: p.tab.t[h];
+	}
 	return e;
 }
 
@@ -372,8 +383,15 @@ lazyfound(p: ref P, bodypos: int): ref Lazyfn
 	if(p.tab == nil || p.lroot == 0)
 		return nil;
 	for(l := p.tab.t[bodypos % len p.tab.t]; l != nil; l = tl l)
-		if((hd l).bodypos == bodypos)
-			return hd l;
+		if((e := hd l).bodypos == bodypos) {
+			if(e.skimmed) {
+				# what the lexer found, good where the lexer would be asked again (skim)
+				if(p.skimok != 1 || p.lroot != p.fdepth)
+					continue;
+				p.nskim++;
+			}
+			return e;
+		}
 	return nil;
 }
 
@@ -492,6 +510,12 @@ dedup(l: list of string): list of string
 Dedupsmall: con 16;
 
 lasttab: ref Lazytab;
+pretab: ref Lazytab;
+
+usetab(tab: ref Lazytab)
+{
+	pretab = tab;
+}
 
 lazytab(): ref Lazytab
 {

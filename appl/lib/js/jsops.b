@@ -31,6 +31,7 @@ Pgscr: adt {
 	src:	string;
 	file:	string;
 	shadow:	ref Code;	# this realm's own compile of the script, once it has needed one
+	root:	ref Js->Fnslot;	# the script's own slot
 	modid:	int;	# a module's code: its module here, else 0
 };
 

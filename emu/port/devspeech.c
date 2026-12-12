@@ -1001,6 +1001,9 @@ ctlwrite(char *a, long n)
 				error(Enomem);
 			memmove(pcm, sp.pcm, np * sizeof(short));
 		}
+	}else if(strcmp(cb->f[0], "warm") == 0){
+		/* the models made ready with nothing yet to hear or say */
+		warmup = 1;
 	}else if(strcmp(cb->f[0], "cancel") == 0){
 		sp.active = 0;
 		sp.npcm = 0;

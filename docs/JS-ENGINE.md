@@ -2028,6 +2028,31 @@ the same 30,345 lines before and after; `jsp -k` (what passing over
 a body found against parsing it), none differing; and the tests of
 "Script evaluation".
 
+**The code generator**, measured by compiling every function of that
+bundle where it stands (`js -t -L 100000000 file`: 1,450 ms of parsing
+and some 1,100 of compiling, 65 µs a function).  Its profile has no
+one place: `emit`, the first pass's walk, `intern`, the scope lookups.
+Two things were plainly waste:
+
+- each function was emitted into two new 2K arrays (its operations
+  and a source position for each), and when it was finished the
+  positions were read through twice to make the (pc, position) runs
+  kept.  `emit` now keeps the runs as it goes, and a finished
+  function's buffers are the next one's;
+- `patnames` makes a list of the names a pattern binds, and
+  "is this name a parameter" (`lastparam`), asked of each parameter
+  and each `var`, made one for every parameter each time: 424,397
+  list cells for the bundle, a third of all the code generator
+  allocated.  It is asked now without a list (`patbinds`): 72,871.
+
+The code generator's allocations for the bundle went from 1,318,029
+to 1,055,885, and the whole run from 2,563 to 2,501 ms (least of ten,
+in turn; the machine's speed moves more than that from hour to hour,
+so it is the allocations that are the measure).  What it allocates
+now is spread thin: a `Bind` and its cell for each binding, a cell
+for each constant, and some fifteen small arrays for each `Code`, most of
+them empty.
+
 **Tried, and not kept:**
 
 - *A string or template literal taken as a slice of the source* up

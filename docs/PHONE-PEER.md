@@ -12,7 +12,7 @@ record what happened. Nothing here is run yet.
 |-|-|-|
 | Phone | iPhone 17 Pro | InferNode iOS app |
 | Phone | Samsung Galaxy A55 | InferNode Android app |
-| Node | Raspberry Pi Zero 2 W | Wi-Fi only (USB is OTG); joins the phone's hotspot |
+| Node | Raspberry Pi Zero 2 W | Wi-Fi only (USB is OTG) |
 | Node | Raspberry Pi 4 | on the bench LAN; GPIO, USB host, CSI camera |
 | Viewer for comparison | a Mac or Linux emulator | the desktop path that already works |
 
@@ -31,10 +31,12 @@ The sketch lines are the issue's.
 
 ### 1. Network
 
-- Pi Zero 2 W joins the iPhone's Personal Hotspot, then the A55's
-  hotspot. Note the address the phone gives it and whether the phone
-  can reach it (`nc -vz` equivalent from the app's shell: `dial`).
-- Pi 4 on the LAN, phone on the same Wi-Fi.
+- The phone's networks reach a board as files, not through a hotspot:
+  the phone exports its cellular network (`#I1`, ip(3)), the board
+  mounts it and dials through it, or binds it on `/net` for a name
+  space of its own (PHONE-PEER-DEMOS, demo 3). How the board reaches
+  the phone (the LAN, Wi-Fi) only carries the mount.
+- Pi 4 and Pi 5 on the LAN, phone on the same Wi-Fi.
 
 ### 2. Enrolment, post-quantum
 
@@ -639,7 +641,7 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 
 | Step | iPhone 17 Pro | Galaxy A55 | Notes |
 |-|-|-|-|
-| 1 hotspot, Zero 2 W | | | |
+| 1 the phone's carrier mounted on a board | Pi 5: mounted in 227 ms, the carrier's address seen | no data plan: refused | the Pi 5 enrolled by `getauthinfo`; the Zero 2 W not run |
 | 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
 | 3 window drag | moved by a finger held on its frame (#1381: it resized); the Pi's window placed 38-83 ms after the drop, a local one 1 ms | not measured (the Galaxy was released before it) | the drop to wm/wm listing the new place, timed on the phone; the drag itself is the phone's alone |
@@ -802,6 +804,70 @@ every 30 s was answered each time. So a locked iPhone serves, everything
 and not only its position, while something reads its location (demo 4);
 iOS shows its location arrow meanwhile. With nothing reading it, it is
 suspended. The camera is not had in the background on iOS at all.
+
+### 2026-12-07, the Pi 5 on the iPhone's carrier, enrolled by getauthinfo
+
+The Pi 5 (master kernel, CNSA mode turned on at its network console
+with `echo cnsamode on > /dev/sysctl` and `/env/cnsamode`) enrolled
+with `getauthinfo demo` against a signer on the Mac holding the demo
+keys' signer key: 1.7 s from the password to the certificate, its
+private key made on the board. The iPhone exported `#I1` and the
+request file:
+
+```
+mkdir -p /tmp/x/net
+bind '#I1' /tmp/x/net
+cp req.txt /tmp/x/req
+listen -k /usr/$user/keyring/demo 'tcp!*!17079' {export /tmp/x} &
+```
+
+The Pi 5 mounted it (227 ms, the Pi 4's 280-355 ms) and ran demo 3's
+`fetch` both ways: through `/tmp/c/net` the carrier's address, through
+its own `/net` the router's (the Mac's, through the router, the same).
+
+Seen: `getauthinfo /usr/inferno/keyring/demo` put the certificate
+under `/usr/inferno/keyring//usr/inferno/...` and failed: a keyname
+starting with `/`, which getauthinfo(8) says is the file, never was.
+Fixed in #1387; `twonode_auth_test.sh` enrols to a path.
+
+### 2026-12-09, a board on the iPhone's hotspot
+
+The hotspot is only a link: what the board uses is still the phone's
+`#I1`, mounted over it. Joining it failed on the Pi 4 and the Pi 5 (2.4
+GHz, channel 6). The board associated and installed every key, and then
+no IP traffic arrived.
+
+An over-the-air capture (a Mac's Wireless Diagnostics sniffer, on the
+board's channel) of one re-association of the Pi 4:
+
+| Time (s) | Frame | Result |
+|---|---|---|
+| 0 | message 1, replay counter 1 | message 2 back in 4 ms |
+| 0.011 | message 3, counter 3 | ACKed by the radio; no message 4 |
+| 1.04, 2.02 | message 3, counters 5 and 7 | ACKed; no message 4 |
+| 3.03 | message 3, counter 9 | message 4 in 5 ms; the iPhone accepts it |
+
+After message 4 the board sent only Null frames. It sent no DHCP and
+no data, though the iPhone was waiting for it.
+
+The supplicant's log said why: `stale replay counter 3`, 622 times. It
+kept the last counter it had seen across associations. The iPhone
+restarts its counter at each new association, so every new
+association's message 3 was refused until the iPhone's counter passed
+the old value. The counter belongs to one pairwise key (802.11-2016
+12.7.2), and wpakey(2) now restarts it when a new association's message
+3 verifies. Fixed in #1402, with `wpa_test`'s RejoinCounterRestarts.
+
+With #1402's `wpakey.dis` and `wpa.dis` on its card, the Pi 4 rebooted.
+Init joined the hotspot on its own, in one handshake. The iPhone's
+DHCP offer and ACK, broadcast under the group key, arrived and the
+lease was granted. Ping to the hotspot: 4/5 at boot (the first lost to
+ARP) and 10/10 six minutes later.
+
+To capture a board's frames, a Mac's sniffer must take its Wi-Fi off
+the network. That also drops anything reaching the bench over it (an
+overlay network, ssh): start the board's join from the board side
+first.
 
 ### 2026-12-06, dragging a window
 

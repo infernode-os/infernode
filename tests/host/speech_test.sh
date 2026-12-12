@@ -239,18 +239,20 @@ rooms = {
     'resumes': [(7000, 1.5), (1500, 0.6), (7000, 1.0), (1500, 6.0)],  # the talker goes on after half a second
     'alone':   [(7000, 1.5)],                                       # a quiet room, as before
     'soft':    [(7000, 1.0), (4000, 3.0)],                          # the talker's own voice dropping: not cut off
+    'bang':    [(30000, 0.06), (0, 0.3), (3000, 2.0)],              # a bang as the microphone opens, then a quieter talker
+    'mm':      [(9000, 0.25), (0, 0.4), (2000, 2.0)],               # a moment of someone louder, then the talker
 }
 for name, parts in rooms.items():
     with open(T + '/room.' + name + '.raw', 'wb') as f:
         for amp, secs in parts:
             f.write(tone(amp, secs))
 PY
-for c in others resumes alone soft; do
+for c in others resumes alone soft bang mm; do
 	INFERNODE_AUDIO_FAKE=1 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -r"$ROOT" \
 		/dis/sh.dis -c "bind -c /$T /tmp; run /tests/speech/pause.sh $c" \
 		</dev/null >>"$LOG.pause" 2>&1 || true
 done
-if [ "$(grep -c '^R done' "$LOG.pause")" = 4 ]; then
+if [ "$(grep -c '^R done' "$LOG.pause")" = 6 ]; then
 	ms=$(num pause.others heard)
 	has pause.others.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
 		pass "pause: others talking on do not keep the microphone open (off by 5 s, ${ms} ms to the engine of 8.5 s)" ||
@@ -265,6 +267,12 @@ if [ "$(grep -c '^R done' "$LOG.pause")" = 4 ]; then
 	ms=$(num pause.soft heard)
 	[ "${ms:-0}" -ge 3900 ] && [ "${ms:-0}" -le 4800 ] &&
 		pass "pause: the talker's own voice dropping by nearly half is still theirs (${ms} ms)" || fail "pause, a voice dropping: ${ms} ms"
+	ms=$(num pause.bang heard)
+	[ "${ms:-0}" -ge 2300 ] && [ "${ms:-0}" -le 3200 ] &&
+		pass "pause: a bang as the microphone opens does not make the talker after it someone else (${ms} ms)" || fail "pause after a bang: ${ms} ms"
+	ms=$(num pause.mm heard)
+	[ "${ms:-0}" -ge 2600 ] && [ "${ms:-0}" -le 3500 ] &&
+		pass "pause: a quarter of a second of someone louder does not shut out the talker after it (${ms} ms)" || fail "pause after a louder moment: ${ms} ms"
 else
 	fail "the pause driver did not finish"; tail -5 "$LOG.pause"
 fi

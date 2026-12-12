@@ -22,7 +22,13 @@ implement DrawscopeTest;
 #    of its own or onto the window itself, clear or partly covered, none
 #    of another window's pixels or the screen's come back (a clear
 #    window was read from its screen's image, all of it), and a warp
-#    into the window draws nothing outside it.
+#    into the window draws nothing outside it;
+#  - Place: a scoped client neither moves ('o') nor raises or lowers
+#    ('t') the window lent to it, which is on a screen of the machine's
+#    (it put the window over anything on the display); windows on a
+#    screen it makes, on an image of its own or on the lent window as a
+#    window manager run there does, it moves and raises, and those stay
+#    inside the lent window; an unscoped client moves and raises as ever.
 #
 
 include "sys.m";
@@ -291,6 +297,32 @@ found(c: ref Conn, id: int, r: Rect, bad: array of int): string
 	return nil;
 }
 
+# 'o' id[4] r.min[2*4] screenr.min[2*4]: a window's origin
+origin(c: ref Conn, id: int, lx, ly, sx, sy: int): string
+{
+	a := array[21] of byte;
+	a[0] = byte 'o';
+	o := pl(a, 1, id);
+	o = pl(a, o, lx);
+	o = pl(a, o, ly);
+	o = pl(a, o, sx);
+	pl(a, o, sy);
+	return send(c, a);
+}
+
+# 't' top[1] nw[2] nw*id[4]: windows to the front or the back
+totop(c: ref Conn, top: int, ids: array of int): string
+{
+	a := array[4+4*len ids] of byte;
+	a[0] = byte 't';
+	a[1] = byte top;
+	a[2] = byte len ids;
+	a[3] = byte 0;
+	for(i := 0; i < len ids; i++)
+		pl(a, 4+4*i, ids[i]);
+	return send(c, a);
+}
+
 Blue: con 16r0000FF;
 Red: con 16rFF0000;
 Green: con 16r00FF00;
@@ -535,6 +567,84 @@ testWarp(t: ref T)
 	t.assertnil(found(plain, 5, whole, array[] of {Grey, Blue}), "nothing outside the window unscoped");
 }
 
+testPlace(t: ref T)
+{
+	sc := scope();
+	(plain, e) := connect("#i");
+	if(plain == nil)
+		t.fatal(e);
+	(mine, e2) := connect("#i"+sc);
+	if(mine == nil)
+		t.fatal(e2);
+	base := 1000 + sys->pctl(0, nil)%1000 * 10;
+	win := lend(t, plain, sc, base+5);
+	# a third window, the user's, over a corner of the lent one
+	t.assertnil(alloc(plain, 4, base+5, -1, Rect(8, 8, 24, 24), int 16r00FF00FF), "a window over the lent one");
+	t.assertnil(importname(mine, 11, win), "the scope finds its window");
+
+	# the lent window stays where, and under what, the machine put it
+	t.assert(totop(mine, 1, array[] of {11}) != nil, "a scope does not raise the window lent to it");
+	(p, pe) := pixel(plain, 1, 12, 12);
+	t.assertnil(pe, "the screen read unscoped");
+	t.asserteq(p, Green, "the window over the lent one still over it");
+	t.assert(origin(mine, 11, 0, 0, 32, 0) != nil, "nor move it");
+	(p, pe) = pixel(plain, 1, 36, 4);
+	t.asserteq(p, Red, "another's window not covered");
+	(p, pe) = pixel(plain, 1, 4, 4);
+	t.asserteq(p, Blue, "the lent window where it was");
+	t.assert(origin(mine, 11, 100, 100, 0, 0) != nil, "nor change its origin where it is");
+	t.assert(totop(mine, 0, array[] of {11}) != nil, "nor lower it");
+	t.assertnil(fill(mine, 11, Rect(0, 0, 2, 2), int 16r0000FFFF), "and the scope still draws on it");
+
+	# a screen of the scope's own, on an image of its own
+	area := Rect(0, 0, 32, 32);
+	t.assertnil(alloc(mine, 30, 0, base+6, area, int 16r808080FF), "the scope's screen");
+	t.assertnil(alloc(mine, 31, base+6, -1, Rect(0, 0, 16, 16), int 16r0000FFFF), "a window on it");
+	t.assertnil(alloc(mine, 32, base+6, -1, Rect(8, 8, 24, 24), int 16r00FF00FF), "another over it");
+	(p, pe) = pixel(mine, 30, 12, 12);
+	t.asserteq(p, Green, "the second window on top");
+	t.assertnil(totop(mine, 1, array[] of {31}), "the scope raises its own window");
+	(p, pe) = pixel(mine, 30, 12, 12);
+	t.asserteq(p, Blue, "which is on top");
+	t.assertnil(totop(mine, 0, array[] of {31}), "and lowers it");
+	(p, pe) = pixel(mine, 30, 12, 12);
+	t.asserteq(p, Green, "which is underneath");
+	t.assertnil(origin(mine, 32, 8, 8, 16, 16), "the scope moves its own window");
+	(p, pe) = pixel(mine, 30, 28, 28);
+	t.asserteq(p, Green, "which is where it was moved to");
+	(p, pe) = pixel(mine, 30, 10, 10);
+	t.asserteq(p, Blue, "and not where it was");
+
+	# a screen of the scope's on the lent window, as a window manager makes
+	t.assertnil(alloc(mine, 40, 0, -1, Rect(0, 0, 1, 1), int 16rFFFFFFFF), "a fill");
+	t.assertnil(mkscreen(mine, base+7, 11, 40, 0), "the scope's screen on the lent window");
+	t.assertnil(alloc(mine, 41, base+7, -1, Rect(0, 0, 6, 6), int 16rFFFF00FF), "a window in the lent window");
+	t.assertnil(alloc(mine, 42, base+7, -1, Rect(2, 2, 8, 8), int 16r00FFFFFF), "another over it");
+	(p, pe) = pixel(plain, 1, 4, 4);
+	t.asserteq(p, 16r00FFFF, "drawn in the lent window, on the machine's screen");
+	t.assertnil(totop(mine, 1, array[] of {41}), "the scope raises a window of its screen there");
+	(p, pe) = pixel(plain, 1, 4, 4);
+	t.asserteq(p, 16rFFFF00, "which is on top");
+	t.assertnil(origin(mine, 41, 0, 0, 34, 2), "and moves it, to where another's window is");
+	(p, pe) = pixel(plain, 1, 36, 4);
+	t.asserteq(p, Red, "which stays inside the lent window: another's not covered");
+	(p, pe) = pixel(plain, 1, 12, 12);
+	t.asserteq(p, Green, "nor the window over the lent one");
+
+	# unscoped: as ever
+	t.assertnil(totop(plain, 1, array[] of {2}), "an unscoped client raises a window");
+	(p, pe) = pixel(plain, 1, 12, 12);
+	t.assert(p != Green, sys->sprint("which is on top: %.6ux", p));
+	t.assertnil(origin(plain, 3, 32, 0, 40, 16), "and moves one");
+	(p, pe) = pixel(plain, 1, 44, 20);
+	t.asserteq(p, Red, "which is where it was moved to");
+	(theirs, e3) := connect("#i");
+	if(theirs == nil)
+		t.fatal(e3);
+	t.assertnil(importname(theirs, 11, win), "an unscoped client with a window by name");
+	t.assertnil(origin(theirs, 11, 0, 0, 2, 2), "moves it, as a window's program does");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -561,6 +671,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Screens", testScreens);
 	run("Machine", testMachine);
 	run("Warp", testWarp);
+	run("Place", testPlace);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -105,6 +105,34 @@ testSparseSort(t: ref T)
 	js->shutdown();
 }
 
+# A splice of a long array with few elements: [1, 2, 3, 4, 5] given a
+# length of 2^32-1 and spliced from 0 copied, then moved, each of four
+# billion indices, until the browser's watchdog ended the page's scripts,
+# and the page's next load ran it again (charon-fuzz 974252).  The steps
+# taken are those where an index read or written is there, in the
+# specification's order (a random comparison with V8, at lengths it
+# finishes, agreed on 3300 splices).
+testSparseSplice(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	t.assertseq(ev(js, "{ let a = [1, 2, 3, 4, 5]; a.length = 2**32-1; let r = a.splice(NaN, Infinity); [r.length, Object.keys(r).join('|'), r[4], a.length].join() }"),
+		"4294967295,0|1|2|3|4,5,0", "all of a long array of five taken");
+	t.assertseq(ev(js, "{ let a = ['a', 'b', 'c']; a.length = 2**32-1; a[4294967290] = 'z'; let r = a.splice(1, 1); [r.join(), a[0], a[1], a[2], a[4294967289], 4294967290 in a, a.length].join() }"),
+		"b,a,c,,z,false,4294967294", "one taken from a long array, its last index moved down");
+	t.assertseq(ev(js, "{ let a = ['a', 'b', 'c']; a.length = 2**32-3; a[4294967290] = 'z'; let r = a.splice(1, 0, 'x', 'y'); [r.length, a.slice(0, 5).join('|'), a[4294967292], 4294967290 in a, a.length].join() }"),
+		"0,a|x|y|b|c,z,false,4294967295", "two put into a long array, its last index moved up");
+	t.assertseq(ev(js, "{ let o = {length: 2**32-1, 0: 'b', 9: 'a', 70000: 'e'}; Object.setPrototypeOf(o, {3: 'c'}); let r = Array.prototype.splice.call(o, 2, 5); [r.length, Object.keys(r).join('|'), Object.keys(o).join('|'), o.length].join() }"),
+		"5,1,0|4|69995|length,4294967290", "an array-like with an index on its prototype");
+	t.assertseq(ev(js, "{ var a = ['x'.repeat(5), () => 1, {}, 4, '<b>']; a.length = 2**32-1; a.sort((x, y) => 1); a.splice(new Date(NaN), Infinity).length }"),
+		"4294967295", "the fuzzed page's splice");
+	t.assertseq(ev(js, "{ let o = {length: 2**53-1, 9007199254740989: 'a', 9007199254740990: 'b', 5: 'c'}; let r = Array.prototype.splice.call(o, 9007199254740989, 2**53); [r.length, r.join(), Object.keys(o).join('|'), o.length].join() }"),
+		"2,a,b,5|length,9007199254740989", "an array-like's indices past 2^32, which are plain keys");
+	ms := sys->millisec() - t0;
+	t.assert(ms < 3000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
 testControl(t: ref T)
 {
 	js := realm(t);
@@ -345,6 +373,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Values", testValues);
 	run("Control", testControl);
 	run("SparseSort", testSparseSort);
+	run("SparseSplice", testSparseSplice);
 	run("Pow", testPow);
 	run("Lazy", testLazy);
 	run("Jit", testJit);

@@ -12348,7 +12348,8 @@ isrowgroup(k: ref Box): int
 
 iscolumn(k: ref Box): int
 {
-	return k.kind != Ktext && (k.st.display == Style->Dtablecolumn || k.st.display == Style->Dtablecolumngroup);
+	# an image styled as a column is an image still (outline-applies-to-016)
+	return k.kind != Ktext && k.kind != Kreplaced && (k.st.display == Style->Dtablecolumn || k.st.display == Style->Dtablecolumngroup);
 }
 
 # The table's grid: rows in header, body, footer order; cells with their
@@ -13495,11 +13496,10 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			cx[i] = start + cw - (colx[i] - start) - colw[i];
 	}
 
-	# captions above (or below); collapsed borders are drawn at the
-	# grid's edge, so the captions lie outside them
-	y := b.bt + b.pt;
-	if(t.tb != nil)
-		y = 0;
+	# captions above (or below); the table box's borders and padding,
+	# collapsed or not, are at the grid's edge, so the captions lie
+	# outside them (CSS 2.2 §17.4; root-box-002)
+	y := 0;
 	capth := y;
 	for(cl := t.captions; cl != nil; cl = tl cl) {
 		k := hd cl;
@@ -13508,9 +13508,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		y = laycaption(l, k, b, cw, y);
 	}
 	capth = y - capth;
-	gridtop := y;
-	if(t.tb != nil)
-		gridtop += b.bt + b.pt;
+	gridtop := y + b.bt + b.pt;
 	nr := len t.rows;
 	rowh := array[nr] of {* => 0};
 	rowspec := array[nr] of {* => 0};	# the row's height was specified (by it or a cell)
@@ -13783,8 +13781,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			relative(g, cw, fixedh(b));
 	}
 	capsh := gridtop - b.bt - b.pt;	# the captions, above and below, outside the table box
-	if(t.tb != nil)
-		y += b.bb + b.pb;	# past the bottom border half
+	y += b.bb + b.pb;	# past the bottom border (half, collapsed)
 	gridbot := y;
 	for(cl = t.captions; cl != nil; cl = tl cl) {
 		k := hd cl;
@@ -13792,9 +13789,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			y = laycaption(l, k, b, cw, y);
 	}
 	capsh += y - gridbot;
-	h := y - b.bt - b.pt + vextra(b);
-	if(t.tb != nil)
-		h = y;
+	h := y;
 	if(sh + capsh > h)
 		h = sh + capsh;
 	b.h = h;
@@ -17363,6 +17358,10 @@ lbbreak(a, b: int): int
 		if(loosecjk)
 			break;
 		return 0;
+	Bidi->LBIN =>
+		if(loosecjk && (ca == Bidi->LBIN || ca == Bidi->LBID))
+			return 1;	# loose: between inseparable characters, ‥ and … (Text 3 §5.2; line-break-loose-015)
+		return 0;
 	Bidi->LBQU =>
 		# an opening quotation mark after an East Asian letter (UAX
 		# #14 15.1, LB19 and LB19a: quotes hold only where what is
@@ -17370,7 +17369,7 @@ lbbreak(a, b: int): int
 		if(!(eawide(a) && quoteinitial(b)))
 			return 0;
 	Bidi->LBCL or Bidi->LBCP or Bidi->LBIS or Bidi->LBSY or
-	Bidi->LBHY or Bidi->LBCM or Bidi->LBZWJ or Bidi->LBIN or Bidi->LBWJ or Bidi->LBGL =>
+	Bidi->LBHY or Bidi->LBCM or Bidi->LBZWJ or Bidi->LBWJ or Bidi->LBGL =>
 		return 0;
 	}
 	case ca {
@@ -19195,8 +19194,13 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 		Iword =>
 			if(it.box.kind == Kmarker && !it.box.st.listinside) {
 				fr := textfrag(ln, it);
-				fr.x = ir(ln.x - it.w);
-				fr.fx = ln.x - it.w - real fr.x;	# its glyphs end where the content starts, unrounded (list-style-type-string-002)
+				# a string split into runs by its directions: each
+				# before the rest of it (list-style-type-string-007)
+				mw := it.w;
+				for(ml := tl il; ml != nil && (hd ml).box == it.box && (hd ml).kind == Iword; ml = tl ml)
+					mw += (hd ml).w;
+				fr.x = ir(ln.x - mw);
+				fr.fx = ln.x - mw - real fr.x;	# its glyphs end where the content starts, unrounded (list-style-type-string-002)
 				fr.wfx = 0.0;
 				if(it.box.img != nil)
 					fr.x = ir(ln.x) - it.box.iw - 7;	# Blink's: the image's width and 7px before the content
@@ -21589,6 +21593,14 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 				r := real (x0 + ln.avail) - (real f.x + f.fx - f.wfx + f.fw);
 				f.x = ir(r);
 				f.fx = f.wfx + r - real f.x;
+				# its spaces at the end are its last at the paragraph's
+				# level, at its left: its glyphs after them (UAX #9 L1;
+				# list-style-type-string-007)
+				e := len f.text;
+				while(e > 0 && f.text[e-1] == ' ')
+					e--;
+				if(e > 0 && e < len f.text && f.face != nil)
+					f.fx += f.face.width(f.text[e:]);
 				continue;
 			}
 			f.x = x0 + ln.avail - (f.x + f.w);

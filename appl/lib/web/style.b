@@ -5214,9 +5214,15 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		st.vis = vst;
 		viscolours(st, vst);
 	}
-	if(d.quirks == 1 && d.nodes[n].tag == Dom->Ttable && d.nodes[n].ns == Dom->HTML && !setscolor(mds) &&
-	   (b := bodyel(d)) != 0 && c.st[b] != nil)
-		st.color = c.st[b].color;	# quirks mode: a table's colour is the body's, not its parent's (Quirks §3.10)
+	if(d.quirks == 1 && d.nodes[n].tag == Dom->Ttable && d.nodes[n].ns == Dom->HTML && !setscolor(mds)) {
+		# quirks mode: a table's colour is the body's, not its parent's
+		# (Quirks §3.10); with no body, the initial colour
+		# (tables-inherit-color-from-body-quirk-004)
+		if((b := bodyel(d)) != 0 && c.st[b] != nil)
+			st.color = c.st[b].color;
+		else if(b == 0)
+			st.color = initial.color;
+	}
 	if(pse != nil) {
 		psnode = n;
 		c.before[n] = pseudostyle(pse, "before", st, ctx);

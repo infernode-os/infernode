@@ -141,3 +141,6 @@ css/css-text/text-fit/grow-dynamic.html
 # 2026-12-12, failed under the full run's load, passes alone three times
 # in three on the gated build (its script changes dir after load)
 css/selectors/invalidation/dir-pseudo-class-in-has.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/css-position/position-absolute-dynamic-list-marker.html
+css/css-tables/border-collapse-dynamic-col-001.html

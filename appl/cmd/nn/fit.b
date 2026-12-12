@@ -97,28 +97,35 @@ init(nil: ref Draw->Context, argv: list of string)
 			raise "fail:net";
 		}
 	}
-	if(argv == nil)
-		argv = "/fd/0" :: nil;
-	(ex, xerr) := Examples.read(argv, net.nin(), net.nout());
-	if(ex == nil){
-		sys->fprint(stderr, "fit: %s\n", xerr);
-		raise "fail:examples";
-	}
-	hx: ref Examples;
-	if(held != nil){
-		# examples it is not fitted to: its loss on them after each pass
-		(hx, xerr) = Examples.read(held :: nil, net.nin(), net.nout());
-		if(hx == nil){
+	{
+		if(argv == nil)
+			argv = "/fd/0" :: nil;
+		(ex, xerr) := Examples.read(argv, net.nin(), net.nout());
+		if(ex == nil){
 			sys->fprint(stderr, "fit: %s\n", xerr);
 			raise "fail:examples";
 		}
-	}
-	for(e := 1; e <= epochs; e++){
-		l := net.pass(ex, batch, rate);
-		if(hx != nil)
-			sys->print("%d %g %g\n", e, l, net.loss(hx.x, hx.y, hx.n));
-		else
-			sys->print("%d %g\n", e, l);
+		hx: ref Examples;
+		if(held != nil){
+			# examples it is not fitted to: its loss on them after each pass
+			(hx, xerr) = Examples.read(held :: nil, net.nin(), net.nout());
+			if(hx == nil){
+				sys->fprint(stderr, "fit: %s\n", xerr);
+				raise "fail:examples";
+			}
+		}
+		for(e := 1; e <= epochs; e++){
+			l := net.pass(ex, batch, rate);
+			if(hx != nil)
+				sys->print("%d %g %g\n", e, l, net.loss(hx.x, hx.y, hx.n));
+			else
+				sys->print("%d %g\n", e, l);
+		}
+	} exception e {
+	"out of memory*" =>
+		# nothing is written: a net that was there is as it was
+		sys->fprint(stderr, "fit: %s: the examples and the net do not fit (a number is 8 bytes; emu -pheap= sets the heap's size)\n", e);
+		raise "fail:memory";
 	}
 	err := net.write(file);
 	if(err != nil){

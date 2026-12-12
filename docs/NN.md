@@ -196,7 +196,12 @@ way.
 A weight is a `real`, 64 bits: a network of 2,404 weights is 19 KB in
 memory and a 51 KB file.  Dis has a 32-bit real in its instruction
 set that no Limbo compiler emits, so there is no smaller one to use.
-`nn/fit` holds its examples in memory, 8 bytes a number.
+`nn/fit` holds its examples in memory, 8 bytes a number, in the Dis
+heap, which is 512 MB unless `emu -pheap=` says otherwise: about
+390,000 of `nn/window`'s examples for a vocabulary of 39.  Past that
+it stops, says `out of memory`, and writes nothing: a net that was
+there is as it was, and the emulator and every other program go on.
+The Matrix services put the same words in their `status`.
 
 Three things made it this fast, each found by measuring, and each a
 gain for more than networks:

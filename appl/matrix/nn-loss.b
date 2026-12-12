@@ -119,7 +119,7 @@ run()
 			{
 				judge();
 			} exception e {
-			"nn:*" =>
+			"nn:*" or "out of memory*" =>
 				put("status", "error: " + e + "\n");
 			}
 		}

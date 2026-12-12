@@ -10,6 +10,8 @@
 #     them; fit goes on from a net that exists; a line of the wrong
 #     length and a net that is none are refused
 #   - nn/fit -t held: the loss on examples not fitted to, a pass a line
+#   - nn/fit with more examples than the heap holds (emu -pheap=8m):
+#     refused saying so, nothing written, a net there untouched
 #   - nn/loss: a line of the loss for each example, each output's own
 #     with -e; a # and what follows names an example, ignored by fit
 #     and copied to their output by apply and loss
@@ -121,6 +123,26 @@ check "the third is nn/loss's on the held file after the last pass" "$(tail -1 "
 if cmp -s "$W/h.nn" "$W/h2.nn"; then ok "the held file changes nothing fitted"; else bad "the held file changed the net"; fi
 check "three of four taught: the fourth not learned" "$(tail -1 "$W/held.out" | awk '{ print ($2 < 0.05 && $3 > 0.2) }')" 1
 check "a held file of the wrong shape, and none, refused" "$(echo "$out" | grep -c '^H[A-Z]*-.')" 2
+
+# more examples than the heap holds: refused whole, nothing written,
+# a net that was there as it was, and the next command runs
+awk 'BEGIN { for(i = 0; i < 12000; i++){ for(j = 0; j < 163; j++) printf "0 "; print "1 # k" } }' > "$W/big.ex"
+awk 'BEGIN { for(i = 0; i < 700000; i++) print "0 0 0" }' > "$W/many.ex"
+cat > "$W/mem.sh" <<RUN
+load std
+echo 0 0 0 | nn/fit -l '2 1' -n 1 $E/keep.nn > /dev/null; cp $E/keep.nn $E/keep.before
+nn/fit -l '123 32 41' -a relu -o softmax -n 2 $E/mem.nn $E/big.ex >[2] $E/mem.err; echo NEW-\$status
+nn/fit -n 1 $E/keep.nn $E/many.ex >[2] /dev/null; echo CONT-\$status
+cmp $E/keep.nn $E/keep.before && echo KEPT
+echo 1 2 3 | nn/fit -l '2 1' -n 1 $E/after.nn > /dev/null; echo AFTER-\$status
+RUN
+out=$(emu -c1 -pheap=8m -r"$ROOT" sh $E/mem.sh)
+check "more examples than the heap holds refused" "$(echo "$out" | grep -c '^NEW-memory$')" 1
+check "saying so" "$(grep -c '^fit: out of memory' "$W/mem.err")" 1
+check "no net and no part of one written" "$(ls "$W" | grep -c '^mem\.nn')" 0
+check "fitting on from a net refused the same way" "$(echo "$out" | grep -c '^CONT-memory$')" 1
+check "the net that was there as it was" "$(echo "$out" | grep -c '^KEPT$')" 1
+check "and the next fit runs" "$(echo "$out" | grep -c '^AFTER-$')" 1
 
 # averaging, on nets small enough to say what the mean is
 printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$W/a.nn"

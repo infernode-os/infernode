@@ -820,6 +820,8 @@ xpose(s: ref St): ref St
 {
 	t := ref *s;
 	t.xposed = 1;
+	if(s.wmode == Style->WMslr)
+		t.dirrtl = !s.dirrtl;	# its inline start the bottom: the far end of x laid out across (flexbox-writing-mode-slr)
 	(t.width, t.height) = (s.height, s.width);
 	(t.minwidth, t.minheight) = (s.minheight, s.minwidth);
 	(t.maxwidth, t.maxheight) = (s.maxheight, s.maxwidth);
@@ -885,6 +887,10 @@ element1a(b: ref B, n: int): list of ref Box
 		# display is inline (Display 3 §2.4; display-table-cell-on-button)
 		st = ref *st;
 		st.display = Style->Dinline;
+	} else if(st.display >= Style->Dtablerowgroup && st.display <= Style->Dtablecaption && nd.ns == Dom->HTML && nd.tag == Dom->Tfieldset) {
+		# a fieldset: a block (as Blink has it; table-display-on-fieldset)
+		st = ref *st;
+		st.display = Style->Dblock;
 	}
 	if((r := replaced(b, n, st)) != nil)
 		return r :: nil;
@@ -7071,7 +7077,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			# wrap-reverse moves (align-baseline)
 			# (an item written across the column has a baseline in it)
 			colb := !row && k.orth == nil && vert(ks.wmode) == vert(st.wmode);
-			basefb := colb && wrapr && al == Style->ALbaseline;
+			basefb := colb && (wrapr || st.dirrtl) && al == Style->ALbaseline;	# (the cross start the right: flexbox-align-self-vert-rtl-003)
 			if(colb && al == Style->ALbaseline)
 				al = Style->ALstart;
 			else if(colb && al == Style->ALlastbaseline)
@@ -7106,6 +7112,17 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					else
 						al = Style->ALstart;
 				}
+			}
+			if(!row && st.dirrtl) {
+				# a column whose direction is rtl: its cross start is
+				# the right (flexbox_rtl-direction); with wrap-reverse
+				# the two cancel
+				if(al == Style->ALstart)
+					al = Style->ALend;
+				else if(al == Style->ALend)
+					al = Style->ALstart;
+				else if(al == Style->ALstretch && !wrapr)
+					al = Style->ALend;	# (where it does not stretch)
 			}
 			lc := ln.cross;
 			cpos := 0;
@@ -7179,9 +7196,11 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				}
 				outer := k.w + k.ml + k.mr;
 				k.pfx = lfr[i];	# (where its line's true place puts it)
-				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
+				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto) {
 					cpos = (lc - outer)/2;
-				else if(ks.ml.kind == Style->Lauto && lc >= outer)
+					if(cpos > 0 && st.dirrtl)
+						(cpos, k.pfx) = centrefrac(b, k, cw, lc - outer, lfr[i]);
+				} else if(ks.ml.kind == Style->Lauto && lc >= outer)
 					cpos = lc - outer;
 				else if(ks.mr.kind == Style->Lauto && lc >= outer)
 					cpos = 0;
@@ -7200,8 +7219,10 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					cpos = crossoff(al, lc, outer);
 					if(outer > lc && itemsafe(b, k))
 						cpos = 0;
-					if(cpos == lc - outer && cpos > 0)
+					if(cpos == lc - outer && cpos != 0)
 						k.pfx = fitfrac(b, cw) - boxfrac(k);	# at the end, the container's unrounded: its text from its unrounded width there, as a right float's
+					else if(al == Style->ALcenter && cpos > 0 && st.dirrtl)
+						(cpos, k.pfx) = centrefrac(b, k, cw, lc - outer, lfr[i]);
 				}
 				k.x = b.bl + b.pl + ln.pos + cpos + k.ml;
 				k.y = b.bt + b.pt + fi.pos + k.mt;
@@ -7233,6 +7254,18 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 	}
 	b.h = clamph(b, h, cbh);
+}
+
+# an item centred across a right-to-left column's line: on the unrounded
+# widths, the box at the nearest pixel, its text the fraction from
+# there, as an inline-block centred in a right-to-left line is
+# (flexbox-align-self-vert-rtl-001; a left-to-right one truncated, as
+# its line's is: flexbox-align-self-vert-001)
+centrefrac(b, k: ref Box, cw, free: int, lf: real): (int, real)
+{
+	cr := (real free + fitfrac(b, cw) - boxfrac(k)) / 2.0;
+	cpos := int math->floor(cr + 0.5);
+	return (cpos, lf + cr - real cpos);
 }
 
 crossoff(al, space, outer: int): int
@@ -16901,6 +16934,14 @@ inlineintrinsic(b: ref Box): (int, int)
 			(kmn, kmx) := contribution(it.box);
 			if(real kmn > mn)
 				mn = real kmn;
+			if(it.box.st.clear != Style->Cnone) {
+				# below the floats before it: not beside them
+				# (flexbox-align-self-vert-rtl-001's reference)
+				if(line - trail > mx)
+					mx = line - trail;
+				line = 0.0;
+				trail = 0.0;
+			}
 			line += real kmx;
 		}
 		if(it.kind != Iword)

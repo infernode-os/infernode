@@ -793,8 +793,11 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 	r: array of ref Tok;
 	for(i := 0; i < len mds; i++) {
 		d := mds[i].decl;
-		if(prefix(d.name, "--"))
+		if(prefix(d.name, "--")) {
+			if(d.name == pn)
+				r = d.val;	# a custom property's own (revert-layer-011)
 			continue;
+		}
 		for(ll := longhands(d.name, kfval(d.val, st)); ll != nil; ll = tl ll)
 			if((hd ll).t0 == pn && (hd ll).t1 != nil)
 				r = (hd ll).t1;

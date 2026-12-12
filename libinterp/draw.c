@@ -314,6 +314,28 @@ checkdisplay(Draw_Display *dd)
 	return d;
 }
 
+/*
+ * A builtin's result goes where the program's variable is ("g =
+ * Screen.allocate(...)" stores straight into g).  The old value is
+ * taken out before it is destroyed: freeing an image or screen locks
+ * the display and lets the VM go, and another Prog reading g then took
+ * a reference to what was being freed (a double free: "unknown id for
+ * draw image", then the heap).  A new value goes in only once it is
+ * whole: until then its cell is held with ptradd, so that the
+ * collector, which may run while the VM is let go, does not sweep it.
+ * It was put in g before it was made, and another Prog found a Screen
+ * with no image (Lucifer's keyboard strip, "dereference of nil").
+ */
+static void
+setret(void **ret, void *v)
+{
+	void *old;
+
+	old = *ret;
+	*ret = v;
+	destroy(old);
+}
+
 void
 Display_allocate(void *fp)
 {
@@ -329,8 +351,7 @@ Display_allocate(void *fp)
 	int i;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	if(cacheqlock == nil){
 		cacheqlock = libqlalloc();
 		if(cacheqlock == nil)
@@ -573,8 +594,7 @@ Display_color(void *fp)
 	F_Display_color *f;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	checkdisplay(f->d);
 	color(f->ret, (DDisplay*)f->d, f->color);
 }
@@ -1031,8 +1051,7 @@ Path_new(void *fp)
 	p->n = 0;
 	p->x = 0;
 	p->y = 0;
-	destroy(*f->ret);
-	*f->ret = p;
+	setret((void**)f->ret, p);
 }
 
 void
@@ -1435,8 +1454,7 @@ Display_newimage(void *fp)
 
 	f = fp;
 	checkdisplay(f->d);
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	allocdrawimage(f->ret, (DDisplay*)f->d, f->r, f->chans.desc, f->repl, f->color);
 	if(*f->ret == H){
 		char err[ERRMAX];
@@ -1462,21 +1480,22 @@ Display_colormix(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 	di = newdimage();	/* before the image, which would be lost if this raised */
-	*f->ret = &di->drawimage;
+	ptradd(D2H(di));	/* the collector's, not yet the program's */
 	locked = lockdisplay(disp);
 	i = allocimagemix(disp, f->c1, f->c2);
 	if(locked)
 		unlockdisplay(disp);
 	if(i == nil){		/* the display has gone: a remote one hung up, say */
-		*f->ret = H;
+		ptrdel(D2H(di));
 		destroy(&di->drawimage);
 		return;
 	}
 	filldimage(di, i, H, f->d, nil);
+	ptrdel(D2H(di));
+	*f->ret = &di->drawimage;
 }
 
 void
@@ -1577,8 +1596,7 @@ Display_open(void *fp)
 	F_Display_open *f;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = lookupdisplay(f->d);
 	if(disp == nil)
 		return;
@@ -1604,18 +1622,17 @@ Display_namedimage(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	d = checkdisplay(f->d);
 	name = string2c(f->name);	/* which may raise: before the lock */
 	di = newdimage();	/* before the image, which would be lost if this raised */
-	*f->ret = &di->drawimage;
+	ptradd(D2H(di));	/* the collector's, not yet the program's */
 	locked = lockdisplay(d);
 	i = namedimage(d, name);
 	if(locked)
 		unlockdisplay(d);
 	if(i == nil){
-		*f->ret = H;
+		ptrdel(D2H(di));
 		destroy(&di->drawimage);
 		return;
 	}
@@ -1624,6 +1641,8 @@ Display_namedimage(void *fp)
 		di->drawimage.iname = f->name;
 		D2H(f->name)->ref++;
 	}
+	ptrdel(D2H(di));
+	*f->ret = &di->drawimage;
 }
 
 void
@@ -1636,8 +1655,7 @@ Display_readimage(void *fp)
 	Sys_FD *fd;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	fd = f->fd;
 	if(fd == H)
 		return;
@@ -1681,8 +1699,7 @@ Screen_allocate(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	image = checkimage(f->image);
 	fill = checkimage(f->fill);
 	/*
@@ -1691,13 +1708,13 @@ Screen_allocate(void *fp)
 	 * locked.
 	 */
 	ds = H2D(DScreen*, heap(TScreen));
-	*f->ret = &ds->drawscreen;
+	ptradd(D2H(ds));	/* the collector's, not yet the program's */
 	locked = lockdisplay(image->display);
 	s = allocscreen(image, fill, f->public);
 	if(locked)
 		unlockdisplay(image->display);
 	if(s == nil){
-		*f->ret = H;
+		ptrdel(D2H(ds));
 		destroy(&ds->drawscreen);
 		return;
 	}
@@ -1711,6 +1728,8 @@ Screen_allocate(void *fp)
 	ds->drawscreen.id = s->id;
 	ds->dref = image->display->limbo;
 	ds->dref->ref++;
+	ptrdel(D2H(ds));
+	*f->ret = &ds->drawscreen;
 }
 
 void
@@ -1724,18 +1743,17 @@ Display_publicscreen(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 	h = heap(TScreen);	/* before the screen, as Screen_allocate */
 	ds = H2D(DScreen*, h);
-	*f->ret = &ds->drawscreen;
+	ptradd(D2H(ds));	/* the collector's, not yet the program's */
 	locked = lockdisplay(disp);
 	s = publicscreen(disp, f->id, disp->image->chan);
 	if(locked)
 		unlockdisplay(disp);
 	if(s == nil){
-		*f->ret = H;
+		ptrdel(D2H(ds));
 		destroy(&ds->drawscreen);
 		return;
 	}
@@ -1747,6 +1765,8 @@ Display_publicscreen(void *fp)
 	D2H(f->d)->ref++;
 	ds->dref = disp->limbo;
 	ds->dref->ref++;
+	ptrdel(D2H(ds));
+	*f->ret = &ds->drawscreen;
 }
 
 void
@@ -1816,12 +1836,11 @@ Font_build(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 
 	dfont = newdfont();
-	*f->ret = &dfont->drawfont;
+	ptradd(D2H(dfont));	/* the collector's, not yet the program's */
 	name = string2c(f->name);
 	font = font_open(disp, name);
 	if(font == nil) {
@@ -1854,12 +1873,14 @@ Font_build(void *fp)
 		}
 		free(desc);
 		if(font == nil){
-			*f->ret = H;
+			ptrdel(D2H(dfont));
 			destroy(&dfont->drawfont);
 			return;
 		}
 	}
 	filldfont(dfont, font, f->name, f->d, disp);
+	ptrdel(D2H(dfont));
+	*f->ret = &dfont->drawfont;
 }
 
 Font*
@@ -2000,8 +2021,7 @@ Font_open(void *fp)
 
 	f = fp;
 
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 
 	df = newdfont();
@@ -2082,8 +2102,7 @@ Chans_text(void *fp)
 	char buf[16];
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	if(chantostr(buf, f->c.desc) != nil)
 		retstr(buf, f->ret);
 }
@@ -2293,7 +2312,6 @@ Screen_newwindow(void *fp)
 	Screen *s;
 	Rectangle r;
 	int locked;
-	void *v;
 
 	f = fp;
 	s = checkscreen(f->screen);
@@ -2302,22 +2320,22 @@ Screen_newwindow(void *fp)
 	if(f->backing != Refnone && f->backing != Refbackup)
 		f->backing = Refbackup;
 
-	v = *f->ret;
-	*f->ret = H;
-	destroy(v);
+	setret((void**)f->ret, H);
 
 	di = newdimage();	/* before the window, which would be lost if this raised */
-	*f->ret = &di->drawimage;
+	ptradd(D2H(di));	/* the collector's, not yet the program's */
 	locked = lockdisplay(s->display);
 	i = allocwindow(s, r, f->backing, f->color);
 	if(locked)
 		unlockdisplay(s->display);
 	if(i == nil){
-		*f->ret = H;
+		ptrdel(D2H(di));
 		destroy(&di->drawimage);
 		return;
 	}
 	filldimage(di, i, f->screen, f->screen->display, 0);
+	ptrdel(D2H(di));
+	*f->ret = &di->drawimage;
 }
 
 static

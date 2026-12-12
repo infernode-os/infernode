@@ -2070,6 +2070,70 @@ them empty.
   inside): it would cost on every script's arrival about what it
   saves in first calls.
 
+### The VM lock: what several cores would give (2026-12-12)
+
+One Prog runs at a time, whatever the machine's cores.  On a first
+visit to Target the threads of a page load wait 4 s to take the VM
+back after a system call and 7 s more in the run queue, summed over
+threads, which looks like time to be had.  Most of it is not.
+
+**The measurement.**  An emulator built with `tools/vmtrace/trace.patch`
+writes, with `VMTRACE=file`, every change of who holds the VM, every
+Prog made ready and by whom, and every kernel sleep and the thread
+that ended it (500,000 events a page load).
+`tools/vmtrace/vmreplay.py file` replays the trace with each thread's
+work and each wait outside the VM as long as it was, each wait for
+another thread ending when that thread gets there, and the waits for
+the VM itself removed where a core is free: on 1 to 4 cores, on any
+number, and as several VMs with a lock each.  The load is from the
+open of the page to `jspage`'s "shown" (mirror, `-c1`, amd64, a page
+loaded second in its session):
+
+| page | measured | 1 core | 2 cores | any number | scripts in a VM of their own | image decoders in theirs |
+|---|---|---|---|---|---|---|
+| Target | 3.6 s | 2.61 | 2.08 | 2.04 | 2.32 | 2.17 |
+| BBC News | 2.4 | 1.83 | 1.41 | 1.39 | 1.70 | 1.56 |
+| LinkedIn | 1.3 | 1.25 | 1.25 | 1.25 | 1.25 | 1.25 |
+| Guardian | 7.3 | 6.20 | 5.76 | 5.75 | 6.19 | 6.20 |
+
+So: 0 to 0.6 s a load, 0 to 24%, nearly all of it with a second
+core, and nothing more from a third.
+
+**Why so little.**  The threads that do the work do not want to run
+together.  A page's scripts and its style and layout each take the
+session's lock (`browser.b`, `lock`) for the whole of a task, because
+both read and write the one document: on Target the script thread
+spent 2.5 s of 7.7 blocked on that lock while Style ran, and waited
+for the VM for 0.7.  What does overlap is image decoding (0.5 s of
+Target's load, in six threads), the 9P servers between the page and
+the network (`webfs`, `originfs`, Styx: little work, but 1 to 3 s of
+the summed waiting is theirs, each reply late by a slice or three),
+and the collector.  With any number of cores the load is its longest
+chain: on Target Style 1.2 s, scripts 0.4, an image 0.15; on the
+Guardian Style 3.9 and Layout 1.5; on BBC News Layout 1.1.  That
+chain is one thread's work after another's, and no VM change
+shortens it: making Style and Layout cheaper does.
+
+**What the replay does not know.**  It is one run of each page.  The
+"1 core" column is the model's own replay of the trace, and is
+shorter than the load measured (2.61 for 3.6) because the two 250 ms
+tickers (`lockticker`, and the batch tick that lays out what has
+arrived) are not counted as causes: they wake a waiter that then
+waits again for the thread it was really waiting for, and counted as
+causes they pin every row to the times measured.  A thread that
+polls (`trylock`, 10 ms) replays as many polls as it made.  The
+replay keeps the order of the run it was given: a parallel VM would
+also need its reference counts and its collector made safe for
+several cores, which costs every Prog something and is not in the
+table.  Read the table as an upper bound on what the lock costs.
+
+**What it found on the way.**  A load's last paint waits for the
+next 250 ms batch tick, and a script waiting for the session's lock
+is woken four times a second to look whether its holder has died:
+the difference between the measured column and the 1 core column
+(0.1 to 1.1 s) is waiting of that kind, which no core recovers and a
+wake at the event would.  Not measured further here.
+
 ### Flagged: where the time still is
 
 One list, most promising first, of what the measurements in the
@@ -2168,15 +2232,21 @@ above.
   `lib/js/dom.js` to Limbo, layout answers kept until something
   changes) cannot be sized until that table exists.
 - **Outside the engine** (5, 8).  On a first visit to Target the
-  engine holds the VM 3.2 s of 6.5 (as measured before the
-  lexer changes); Style 1.5 s, the idle collector
-  0.8 to 1.0, and 15,000 9P messages are each two reads.  Style
-  matching (rules indexed by what an element can match, results
-  shared between like siblings) is likely the largest single gain
-  left for a page's time to first paint, and is not JavaScript
-  work.  A read of a whole 9P message in one call is small and
-  touches every mount.  Frees that hold the VM want a free list
-  drained a slice at a time, in `libinterp/heap.c`.
+  engine holds the VM 3.2 s of 6.5 (as measured before the lexer
+  changes); Style 1.5 s, the idle collector 0.8 to 1.0, and 15,000
+  9P messages are each two reads.  Style matching (rules indexed by
+  what an element can match, results shared between like siblings)
+  is likely the largest single gain left for a page's time to first
+  paint, and is not JavaScript work: it and Layout are the longest
+  chain of every load measured ("The VM lock").  A read of a whole
+  9P message in one call is small and touches every mount.  Frees
+  that hold the VM want a free list drained a slice at a time, in
+  `libinterp/heap.c`.
+- **A VM that runs on several cores**: measured ("The VM lock"), 0
+  to 24% of a load and no more, because scripts and layout exclude
+  each other by the session's lock.  Not worth its cost until that
+  changes.  The cheap part of it is the waiting on 250 ms ticks
+  found there.
 
 Not on the list, deliberately: making machine code or Dis from a
 page's functions ("Tiering"), and any C in the emulator for the

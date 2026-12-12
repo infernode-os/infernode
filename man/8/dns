@@ -189,7 +189,9 @@ file chosen for it:
 .IP
 .EX
 listen -A 'udp!*!53' {
-	who=`{sed 's/!.*//' $net/remote}
+	load std
+	src=`{cat $net/remote}
+	who=${hd ${split ! $src}}
 	ndb/dns -a -x /n/names/$who
 } &
 .EE

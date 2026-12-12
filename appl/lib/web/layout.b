@@ -23839,7 +23839,9 @@ Lyr: adt {
 	z:	int;
 	clip:	Rect;		# what the overflow of the boxes between it and the context allows
 	lb:	ref Box;	# a positioned inline box's: the block whose lines it is in (o is that block's origin)
+	rc:	list of (ref Box, Rect);	# the rounded overflow clips between it and the context: each box and its border box
 };
+rcs: list of (ref Box, Rect);	# collecting layers: the rounded overflow clips descended through
 
 NOCLIP: con 1 << 29;
 noclip := Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP));
@@ -23916,7 +23918,37 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 
 ctxclip := Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP));	# what the clip-paths of the boxes being painted allow
 
+# a layer under rounded overflow clips is painted into an image of its
+# own and comes through each curve (a positioned box in a card with
+# rounded corners and overflow: hidden;
+# overflow-clip-margin-visual-box-and-value-with-border-radius)
 paintlayer(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
+{
+	if(ly.rc == nil || textmask || !rectok(clip))
+		return paintlayer1(dst, ly, clip, canvasbg);
+	(lr, ok) := dst.clipr.clip(clip);
+	if(!ok || !rectok(lr))
+		return;
+	img := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+	if(img == nil)
+		return paintlayer1(dst, ly, clip, canvasbg);
+	paintlayer1(img, ly, clip, canvasbg);
+	for(l := ly.rc; l != nil; l = tl l) {
+		(rb, rr) := hd l;
+		if(tl l == nil) {
+			roundeddraw(dst, lr, img, lr.min, roundpath(rb, rr));
+			return;
+		}
+		t := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+		if(t == nil)
+			break;
+		roundeddraw(t, lr, img, lr.min, roundpath(rb, rr));
+		img = t;
+	}
+	dst.draw(lr, img, nil, lr.min);
+}
+
+paintlayer1(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 {
 	if(ly.lb == nil) {
 		paintctx(dst, ly.box, ly.o, clip, canvasbg);
@@ -23982,28 +24014,7 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 		if(layer != nil) {
 			layer.clipr = inner;
 			paintcontent(layer, b, r, inner, canvasbg);
-			(rtl, rtr, rbr, rbl) := radii(b);
-			pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
-			(rtl, rtr, rbr, rbl) = (innerradius(rtl, b.bl, b.bt), innerradius(rtr, b.br, b.bt), innerradius(rbr, b.br, b.bb), innerradius(rbl, b.bl, b.bb));
-			st := b.st;
-			if(st.overflowx == Style->Oclip && st.overflowy == Style->Oclip && (st.clipmargin > 0 || st.clipbox != Style->CBpadding)) {
-				# overflow-clip-margin's edge: its box widened by the
-				# margin, each corner's radius by the margin too, as
-				# Blink has it, a square corner included
-				# (Overflow 4 §3.4; overflow-clip-margin-border-radius, -002)
-				case st.clipbox {
-				Style->CBborder =>
-					pr = r;
-					(rtl, rtr, rbr, rbl) = radii(b);
-				Style->CBcontent =>
-					pr = Rect((pr.min.x + b.pl, pr.min.y + b.pt), (pr.max.x - b.pr, pr.max.y - b.pb));
-					(rtl, rtr, rbr, rbl) = (innerradius(rtl, b.pl, b.pt), innerradius(rtr, b.pr, b.pt), innerradius(rbr, b.pr, b.pb), innerradius(rbl, b.pl, b.pb));
-				}
-				m := st.clipmargin;
-				(rtl, rtr, rbr, rbl) = (max(rtl + m, 0), max(rtr + m, 0), max(rbr + m, 0), max(rbl + m, 0));
-				pr = pr.inset(-m);
-			}
-			roundeddraw(dst, inner, layer, inner.min, rrect(pr, rtl, rtr, rbr, rbl));
+			roundeddraw(dst, inner, layer, inner.min, roundpath(b, r));
 			return;
 		}
 	}
@@ -24011,6 +24022,36 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 	dst.clipr = inner;
 	paintcontent(dst, b, r, inner, canvasbg);
 	dst.clipr = oclip;
+}
+
+# the curve b's overflow clips its content to, its border box being r:
+# its padding box's (Backgrounds 3 §5.3), or overflow-clip-margin's edge
+roundpath(b: ref Box, r: Rect): ref Path
+{
+	(rtl, rtr, rbr, rbl) := radii(b);
+	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+	(rtl, rtr, rbr, rbl) = (innerradius(rtl, b.bl, b.bt), innerradius(rtr, b.br, b.bt), innerradius(rbr, b.br, b.bb), innerradius(rbl, b.bl, b.bb));
+	st := b.st;
+	if(st.overflowx == Style->Oclip && st.overflowy == Style->Oclip && (st.clipmargin > 0 || st.clipbox != Style->CBpadding)) {
+		# overflow-clip-margin's edge: the padding box moved out to
+		# the box it names and by the margin, each corner's radius
+		# with it as a shadow's spread moves it, a square corner
+		# staying square, as Blink has it (Overflow 4 §3.4;
+		# overflow-clip-margin-010, -border-radius, -002,
+		# overflow-clip-margin-visual-box-and-value-with-border-radius)
+		m := st.clipmargin;
+		(dl, dt, dr, db) := (m, m, m, m);
+		case st.clipbox {
+		Style->CBborder =>
+			(dl, dt, dr, db) = (m + b.bl, m + b.bt, m + b.br, m + b.bb);
+		Style->CBcontent =>
+			(dl, dt, dr, db) = (m - b.pl, m - b.pt, m - b.pr, m - b.pb);
+		}
+		half := min(pr.dx(), pr.dy()) / 2;
+		(rtl, rtr, rbr, rbl) = (spreadrad1(rtl, dl, half), spreadrad1(rtr, dr, half), spreadrad1(rbr, dr, half), spreadrad1(rbl, dl, half));
+		pr = Rect((pr.min.x - dl, pr.min.y - dt), (pr.max.x + dr, pr.max.y + db));
+	}
+	return rrect(pr, rtl, rtr, rbr, rbl);
 }
 
 intransform := 0;	# painting inside a transformed box: fixed backgrounds attach to it, not the viewport
@@ -24397,7 +24438,7 @@ collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of 
 					z := 0;
 					if(!g.st.zauto)
 						z = g.st.z;
-					acc = ref Lyr(g, o, z, clip, b) :: acc;
+					acc = ref Lyr(g, o, z, clip, b, rcsfor(clip)) :: acc;
 					inlayers = g :: inlayers;
 				}
 				if(f.kind != Fatomic)
@@ -24405,7 +24446,7 @@ collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of 
 				if(islayer(f.box))
 					acc = addlayer(f.box, o, clip, acc);
 				else if(!ownctx(f.box.st))
-					acc = collectlayers(f.box, o.add(Point(f.box.x, f.box.y)), clipby(f.box, o, clip), acc);
+					acc = collectin(f.box, o, clip, acc);
 			}
 		}
 		return floatlayers(b, o, clip, acc);
@@ -24420,9 +24461,37 @@ collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of 
 		if(islayer(k))
 			acc = addlayer(k, o, clip, acc);
 		else if(!ownctx(k.st))
-			acc = collectlayers(k, o.add(Point(k.x, k.y)), clipby(k, o, clip), acc);
+			acc = collectin(k, o, clip, acc);
 	}
 	return acc;
+}
+
+# the layers in k, its border box at o in its parent's: through its
+# rounded overflow clip, if it has one, as well as its clip rectangle
+collectin(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
+{
+	if(!roundclip(k))
+		return collectlayers(k, o.add(Point(k.x, k.y)), clipby(k, o, clip), acc);
+	orcs := rcs;
+	rcs = (k, kidrect(k, o)) :: rcs;
+	{
+		acc = collectlayers(k, o.add(Point(k.x, k.y)), clipby(k, o, clip), acc);
+	} exception e {
+	"*" =>
+		rcs = orcs;
+		raise e;
+	}
+	rcs = orcs;
+	return acc;
+}
+
+# the rounded clips a layer clipped by clip is under: none where nothing
+# clips it (a fixed box, an absolutely positioned one claimed above them)
+rcsfor(clip: Rect): list of (ref Box, Rect)
+{
+	if(clip.eq(noclip))
+		return nil;
+	return rcs;
 }
 
 # clip narrowed by k's overflow, k's border box being at o
@@ -24448,7 +24517,7 @@ floatlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref
 			if(islayer(k))
 				acc = addlayer(k, o, clip, acc);
 			else if(!ownctx(k.st))
-				acc = collectlayers(k, o.add(Point(k.x, k.y)), clipby(k, o, clip), acc);
+				acc = collectin(k, o, clip, acc);
 		}
 	}
 	return acc;
@@ -24459,9 +24528,9 @@ addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Ly
 	z := 0;
 	if(!k.st.zauto && (ispositioned(k) || zitem(k)))	# (z-index applies to nothing else)
 		z = k.st.z;
-	acc = ref Lyr(k, o, z, clip, nil) :: acc;
+	acc = ref Lyr(k, o, z, clip, nil, rcsfor(clip)) :: acc;
 	if(!isctx(k))	# its own layers belong to this context
-		acc = collectlayers(k, o.add(Point(k.x, k.y)), clipby(k, o, clip), acc);
+		acc = collectin(k, o, clip, acc);
 	return acc;
 }
 

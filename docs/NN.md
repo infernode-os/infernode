@@ -76,8 +76,13 @@ Every fifth example held back, and the network against a linear fit:
 ; for n in net lin { nn/loss $n.nn held | awk '{s += $1} END {print s/NR}' }
 ```
 
+With `-t held`, `nn/fit` prints the loss on the held file after each
+pass beside the loss on what it is fitting: when the first goes on
+falling and the second turns and rises, the passes before the turn
+were enough.
+
 The same seed and the same examples give the same network, bit for
-bit, interpreted or compiled, on any machine.
+bit, interpreted or compiled.
 
 ## What is out of the ordinary in a log
 

@@ -166,12 +166,19 @@ locationbridge_post_fix(const LocFix *f)
 	b = seprint(b, be, ",");
 	if(f->hascourse && f->course >= 0)
 		b = seprint(b, be, "%.1f", f->course);
-	/* the magnetic variation, where both headings say it */
-	if(f->hasheading && f->hasmheading){
+	/*
+	 * The magnetic variation, where both headings say it: each a
+	 * compass's, 0 to 360 (a NaN is neither side of anything), so the
+	 * difference is within 360 and one step brings it to +-180.  A
+	 * heading of 1e300 from a bridge left the loop that was here
+	 * subtracting 360 for ever.
+	 */
+	if(f->hasheading && f->hasmheading
+	&& f->heading >= 0 && f->heading < 360 && f->mheading >= 0 && f->mheading < 360){
 		double v = f->heading - f->mheading;
-		while(v > 180)
+		if(v > 180)
 			v -= 360;
-		while(v < -180)
+		else if(v < -180)
 			v += 360;
 		seprint(b, be, ",%s,%.1f,%c,A", dmy, v < 0 ? -v : v, v < 0 ? 'W' : 'E');
 	}else

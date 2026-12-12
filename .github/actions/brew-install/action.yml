@@ -11,10 +11,14 @@
 # came and went with the runner.
 #
 # On Apple silicon, where bottles are poured, this is `brew install`.  On
-# Intel the kegs the install made are saved once per runner image, and
-# restored and linked before it, so the install finds them there; it does
-# not update Homebrew's formulae or upgrade what is installed, so a cache
-# made from one image's formulae is not rebuilt against newer ones.
+# Intel the kegs the install made are saved, per macOS release (ImageOS:
+# GitHub updates the image itself about weekly, and a key per image built
+# them again each time, 37 minutes), and restored and linked before it, so
+# the install finds them there.  Any earlier save is restored where there
+# is none for these formulae (another job's list, an older key), and what
+# the install then has is saved under this one.  It does not update
+# Homebrew's formulae or upgrade what is installed, so what was restored is
+# not built again against newer formulae.
 name: brew install, cached where Homebrew builds
 description: Install Homebrew formulae; keep what was built from source in the Actions cache
 inputs:
@@ -31,9 +35,13 @@ runs:
       FORMULAE: ${{ inputs.formulae }}
     run: |
       if [ "$RUNNER_ARCH" = X64 ]; then echo built=yes >> "$GITHUB_OUTPUT"; fi
-      # ImageVersion is the runner image's (a machine variable, not in
-      # the env context); the formulae are part of the key
-      echo "key=brew-built-$RUNNER_OS-$RUNNER_ARCH-${ImageVersion:-none}-$(echo $FORMULAE | tr ' ' '+')-1" >> "$GITHUB_OUTPUT"
+      # ImageOS is the runner's macOS release (macos15; a machine
+      # variable, not in the env context); the formulae are in the key
+      p="brew-built-$RUNNER_OS-$RUNNER_ARCH-"
+      echo "key=$p${ImageOS:-none}-$(echo $FORMULAE | tr ' ' '+')-2" >> "$GITHUB_OUTPUT"
+      echo "restore<<EOF" >> "$GITHUB_OUTPUT"
+      printf '%s\n' "$p${ImageOS:-none}-" "$p" >> "$GITHUB_OUTPUT"
+      echo EOF >> "$GITHUB_OUTPUT"
       echo "tar=$RUNNER_TEMP/brew-built.tar" >> "$GITHUB_OUTPUT"
 
   - name: Restore what Homebrew built
@@ -43,6 +51,7 @@ runs:
     with:
       path: ${{ steps.where.outputs.tar }}
       key: ${{ steps.where.outputs.key }}
+      restore-keys: ${{ steps.where.outputs.restore }}
 
   - name: Install
     id: install
@@ -59,14 +68,15 @@ runs:
       fi
       export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
       P=$(brew --prefix)
-      if [ "$HIT" = true ] && [ -f "$TAR" ]; then
+      # before what is restored, so that a partial restore is saved whole
+      ls -d "$P"/Cellar/*/* | sort > "$RUNNER_TEMP/kegs.before"
+      if [ -f "$TAR" ]; then
         tar -xpf "$TAR" -C /
         for f in $(tar -tf "$TAR" | sed -n 's#^.*/Cellar/\([^/]*\)/[^/]*/$#\1#p' | sort -u); do
           brew unlink "$f" >/dev/null 2>&1 || true
           brew link --overwrite "$f" >/dev/null 2>&1 || echo "($f not linked: keg-only)"
         done
       fi
-      ls -d "$P"/Cellar/*/* | sort > "$RUNNER_TEMP/kegs.before"
       brew install $FORMULAE || brew install $FORMULAE
       ls -d "$P"/Cellar/*/* | sort > "$RUNNER_TEMP/kegs.after"
       new=$(comm -13 "$RUNNER_TEMP/kegs.before" "$RUNNER_TEMP/kegs.after")
@@ -79,7 +89,7 @@ runs:
           [ -L "$o" ] && set -- "$@" "$o"
         done
         tar -cf "$TAR" "$@"
-        echo "built from source: $(echo $new | tr ' ' '\n' | sed 's#.*/Cellar/##' | tr '\n' ' ')"
+        echo "saved for later runs: $(echo $new | tr ' ' '\n' | sed 's#.*/Cellar/##' | tr '\n' ' ')"
         echo save=yes >> "$GITHUB_OUTPUT"
       fi
 

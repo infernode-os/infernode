@@ -36,6 +36,12 @@ implement CharonMemstop;
 # the realm's share as it opens, its load may be refused before a realm
 # is started, and that too must end, and leave clicks prompt.
 #
+# With -c a selection over the whole page and a find are made too, with
+# the heap as full: the selection listed the page's fragments in the
+# asker's process, which was refused (charon-fuzz 924192).
+#
+# With -p the page has no scripts and fits: nothing is waited for.
+#
 # With -e the page has no scripts and is too large for the heap: its
 # load is waited for, and must be refused.  It was parsed in the
 # browser's loader, not restricted, and took the whole heap: what was
@@ -86,6 +92,8 @@ init(nil: ref Draw->Context, args: list of string)
 			clickfull = 1;
 		"-e" =>
 			loaderr = 1;
+		"-p" =>
+			plain = 1;
 		"-w" =>
 			if(tl args == nil)
 				args = nil;
@@ -97,7 +105,7 @@ init(nil: ref Draw->Context, args: list of string)
 			args = nil;
 		}
 	if(len args != 1) {
-		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-e] [-s] [-w secs] url\n");
+		sys->fprint(stderr, "usage: charon_memstop [-v] [-c] [-e] [-p] [-s] [-w secs] url\n");
 		raise "fail:usage";
 	}
 	args = "x" :: args;
@@ -172,9 +180,18 @@ init(nil: ref Draw->Context, args: list of string)
 		if(verbose)
 			sys->print("%s\n", s.status);
 	}
+	if(plain) {
+		for(w := 0; s.status != "done" && w < 300; w++)
+			sys->sleep(200);
+		if(s.status != "done") {
+			sys->print("fail: the page did not load: %s\n", s.status);
+			halt();
+			return;
+		}
+	}
 	# until the realm has taken its share, or a minute
 	(cur, max) := heap();
-	while(!startfull && !loaderr && cur < max - max/big 6 && sys->millisec() - t0 < 60000) {
+	while(!startfull && !loaderr && !plain && cur < max - max/big 6 && sys->millisec() - t0 < 60000) {
 		sys->sleep(200);
 		(cur, max) = heap();
 	}
@@ -226,6 +243,26 @@ init(nil: ref Draw->Context, args: list of string)
 			sys->print("held %dKB, %s", 256*len held, heapline());
 		s.click(2 + (len held % 5));
 		s.dom(1, "text");
+		# a selection over the whole page and a find in it: the
+		# fragments were listed, and the text split, in the asker's
+		# process (charon-fuzz 924192)
+		if(clickfull) {
+			# closer still: what the asker has left is a few pieces
+			(c, x) := heap();
+			for(k := 0; c < x - big (64<<10) && k < 65536; k++) {
+				a := grab(8<<10);
+				if(a == nil)
+					break;
+				held = a :: held;
+				(c, x) = heap();
+			}
+			if(verbose)
+				sys->print("held more, %s", heapline());
+		}
+		(st, nil) := s.selection(Point(0, 0), Point(1200, 1<<20), 0, 1);
+		fs := s.find("x");
+		if(verbose)
+			sys->print("selected %d, found %d\n", len st, len fs);
 		held = nil;
 		sys->print("ok %d ms, the heap at %bd of %bd\n", sys->millisec() - t0, cur, max);
 	} exception e {
@@ -250,6 +287,7 @@ verbose := 0;
 clickfull := 0;
 startfull := 0;
 loaderr := 0;
+plain := 0;
 
 # a load refused for want of memory, as the session's status says it
 refused(st: string): int

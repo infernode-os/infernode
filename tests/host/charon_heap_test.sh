@@ -93,6 +93,11 @@ printf '%s\n' '<div id=a><span id=h>x</span> <button>b</button> <a href="z">l</a
 mkdir -p "$W/static"
 awk 'BEGIN { printf "<html><body>"; for(i = 0; i < 200000; i++) printf "<div class=c%d><span>x %d</span> <b>y</b></div>\n", i%7, i; print "</body></html>" }' > "$W/static/index.html"
 
+# and one that loads, of lines enough that a selection of all of it
+# and a find list many fragments
+mkdir -p "$W/lines"
+awk 'BEGIN { printf "<html><body>"; for(i = 0; i < 1500; i++) printf "<p>line %d of the text, <b>x</b> <i>y</i></p>\n", i; print "</body></html>" }' > "$W/lines/index.html"
+
 fail=0
 for mode in c1 c0; do
 	with_timeout 600 "$EMU" -$mode -pheap=256m -pmain=512m -pimage=512m -r"$ROOT" \
@@ -171,9 +176,20 @@ for mode in c1 c0; do
 		echo "FAIL: -$mode: a page too large for the heap, memory refused to more than its loader"
 		grep 'cannot allocate' "$W/static.$mode" | grep -v 'restricted Prog' | head -2; f=1
 	fi
+	# the heap held by the test to its last 64K, then the whole page
+	# selected and searched: the fragments are listed restricted (they
+	# were listed in the asker's process: the browser refused, 924192)
+	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis -p -c "file:///$T/lines/index.html" > "$W/select.$mode" 2>&1 < /dev/null
+	if ! grep -q '^ok ' "$W/select.$mode"; then
+		echo "FAIL: -$mode: selected with the heap all but full: $(grep -E '^fail' "$W/select.$mode" | head -1)"; f=1
+	elif grep 'cannot allocate' "$W/select.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by CharonMemstop'; then
+		echo "FAIL: -$mode: selected with the heap all but full, memory refused to more than the page"
+		grep 'cannot allocate' "$W/select.$mode" | grep -v 'restricted Prog' | grep -v 'asked by CharonMemstop' | head -2; f=1
+	fi
 	# a refused layout leaves the page as it was, and nothing after it
 	# trips over that (Pg.wanted read the styles a zoom had dropped)
-	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode" "$W/start.$mode" "$W/static.$mode"; do
+	for l in "$W/stop.$mode" "$W/spin.$mode" "$W/shadow.$mode" "$W/click.$mode" "$W/start.$mode" "$W/static.$mode" "$W/select.$mode"; do
 		if grep -E '^charon: .*(dereference of nil|array bounds)' "$l"; then
 			echo "FAIL: -$mode: $(basename "$l"): an exception after the refusal"; f=1
 		fi

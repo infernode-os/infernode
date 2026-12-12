@@ -1028,7 +1028,7 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
-	rd := ref Rd(Rtext, pg, nil, nil, nil, 0);
+	rd := ref Rd(Rtext, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil);
 	readerr(s, pg, "the text of", readmarked(rd));
 	return rd.text;
 }
@@ -1056,9 +1056,12 @@ Rd: adt {
 	links:	list of ref Link;
 	fields:	array of ref Field;
 	n:	int;	# Rshown's node
+	p0, p1:	Point;	# Rsel's: what the selection is between,
+	words, every:	int;	# how it is taken,
+	rects:	list of Rect;	# and where it is drawn
 };
 
-Rtext, Rlinks, Rfields, Rshown: con iota;
+Rtext, Rlinks, Rfields, Rshown, Rsel, Rfind: con iota;
 
 readmarked(rd: ref Rd): string
 {
@@ -1073,7 +1076,12 @@ readmark(rd: ref Rd, reply: chan of string)
 	if(fd != nil)
 		sys->fprint(fd, "restricted");
 	fd = nil;
-	spawn readone(rd, reply);
+	{
+		spawn readone(rd, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory: no process to read the page";
+	}
 }
 
 readone(rd: ref Rd, reply: chan of string)
@@ -1089,6 +1097,10 @@ readone(rd: ref Rd, reply: chan of string)
 			rd.fields = fieldsof(rd.pg.doc);
 		Rshown =>
 			rd.text = shown(rd.pg.doc, dom->flat(rd.pg.doc), rd.n, 0);
+		Rfind =>
+			rd.text = findlines(textof(rd.pg), rd.text);
+		Rsel =>
+			(rd.text, rd.rects) = selection1(rd.pg, rd.p0, rd.p1, rd.words, rd.every);
 		}
 	} exception e {
 	"*" =>
@@ -1199,9 +1211,23 @@ Session.find(s: self ref Session, what: string): string
 {
 	if(what == "")
 		return "";
-	w := lower(what);
+	freshen(s);
+	pg := s.pg;
+	if(pg == nil)
+		return "";
+	# the page's text split and searched restricted, as it is read (Rd)
+	rd := ref Rd(Rfind, pg, lower(what), nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil);
+	err := readmarked(rd);
+	if(err != nil)
+		rd.text = nil;
+	readerr(s, pg, "the text of", err);
+	return rd.text;
+}
+
+findlines(text, w: string): string
+{
 	r := "";
-	(nil, l) := sys->tokenize(s.text(), "\n");
+	(nil, l) := sys->tokenize(text, "\n");
 	for(; l != nil; l = tl l)
 		if(contains(lower(hd l), w))
 			r += hd l + "\n";
@@ -1215,7 +1241,7 @@ Session.links(s: self ref Session): array of ref Link
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0);
+	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -1554,7 +1580,7 @@ Session.fields(s: self ref Session): array of ref Field
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rfields, pg, nil, nil, nil, 0);
+	rd := ref Rd(Rfields, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -2153,18 +2179,19 @@ Session.selection(s: self ref Session, p0, p1: Point, words, every: int): (strin
 	if(pg == nil || pg.root == nil)
 		return ("", nil);
 	locked := trylock(s, 500);
-	r: (string, list of Rect);
-	{
-		r = selection1(pg, p0, p1, words, every);
-	} exception e {
-	"*" =>
-		if(locked)
-			unlock(s);
-		raise e;
-	}
+	# read restricted, as the page's text is (Rd): the fragments of a
+	# page its scripts made large were listed in the asker's process,
+	# and it was refused (charon-fuzz 924192)
+	rd := ref Rd(Rsel, pg, nil, nil, nil, 0, p0, p1, words, every, nil);
+	err := readmarked(rd);
 	if(locked)
 		unlock(s);
-	return r;
+	if(err != nil) {
+		rd.text = nil;
+		rd.rects = nil;
+	}
+	readerr(s, pg, "the selection on", err);
+	return (rd.text, rd.rects);
 }
 
 selline := 0;
@@ -2644,7 +2671,7 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 	"text" =>
 		if(nd.kind == Dom->Text || nd.kind == Dom->Comment)
 			return (nd.text, nil);
-		rd := ref Rd(Rshown, pg, nil, nil, nil, n);
+		rd := ref Rd(Rshown, pg, nil, nil, nil, n, Point(0, 0), Point(0, 0), 0, 0, nil);
 		readerr(s, pg, "the text of a node of", readmarked(rd));
 		return (rd.text, nil);
 	"style" =>

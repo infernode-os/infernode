@@ -7,9 +7,8 @@ ggml-base.en.bin 147964211 a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897
 # every voice here needs (fetched with the first of them); "voice" is a
 # voice.  These are Kokoro's (Apache-2.0), for an emulator built with the
 # onnx backend on a machine with ONNX Runtime; said with Received
-# Pronunciation from misaki's British dictionary (Apache-2.0).
+# Pronunciation from misaki's British dictionary (Apache-2.0).  The
+# dictionary is not fetched: it is shipped, in /lib/speech/dict.
 part kokoro-v1.0.onnx 325532232 8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx The Kokoro voice model, shared by its voices
-part gb_gold.json 2838552 29e62f4b60261c88f7f3c2c7811ca3825978948090b72d2b27d565b729282f71 https://raw.githubusercontent.com/hexgrad/misaki/main/misaki/data/gb_gold.json British pronouncing dictionary
-part gb_silver.json 3663898 48131e2d92ccc41655f4543e87e0f938e71463eb5a54be7f0693bb712ebb6bce https://raw.githubusercontent.com/hexgrad/misaki/main/misaki/data/gb_silver.json British pronouncing dictionary, the rarer words
 voice bf_isabella.bin 522240 3754352c4aaa46d17f27654ab7518d65b62ad6163a0f55a5f4330c2da2c4e94f https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bf_isabella.bin Isabella: British, a woman's voice (wants a fast machine)
 voice bf_emma.bin 522240 669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73 https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bf_emma.bin Emma: British, a woman's voice (wants a fast machine)

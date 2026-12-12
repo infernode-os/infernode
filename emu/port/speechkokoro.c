@@ -14,10 +14,12 @@
  * shipped):
  *	kokoro-v1.0.onnx	the model, shared by every voice
  *	<name>.bin		a voice: 510 rows of 256 floats (bf_isabella.bin)
+ * and a pronouncing dictionary, which is shipped, in
+ * <root>/lib/speech/dict (or beside the voices):
  *	gb_gold.json, gb_silver.json
- *				the British pronouncing dictionary (misaki's,
- *				Apache-2.0), for voices whose name begins b;
- *				us_gold.json, us_silver.json for the others
+ *				the British one (misaki's, Apache-2.0), for
+ *				voices whose name begins b; us_gold.json,
+ *				us_silver.json for the others (not shipped)
  *
  * Pronunciation follows misaki's English rules (hexgrad/misaki, en.py)
  * without its tagger: a word's DEFAULT entry is used whatever its part
@@ -1196,12 +1198,21 @@ kk_dictionary(const char *root, int british)
 
 	if(kk.g2pbritish == british)
 		return 0;
-	snprintf(path, sizeof path, "%s/lib/speech/voices/%s_gold.json", root, pre);
+	/* shipped in dict; beside the voices is where one was fetched to before, or is put by hand */
+	snprintf(path, sizeof path, "%s/lib/speech/dict/%s_gold.json", root, pre);
 	kk.g2p.gold = kk_lexload(path);
+	if(kk.g2p.gold == NULL){
+		snprintf(path, sizeof path, "%s/lib/speech/voices/%s_gold.json", root, pre);
+		kk.g2p.gold = kk_lexload(path);
+	}
 	if(kk.g2p.gold == NULL)
-		return kk_fail("no pronouncing dictionary (%s_gold.json is not fetched)", pre);
-	snprintf(path, sizeof path, "%s/lib/speech/voices/%s_silver.json", root, pre);
+		return kk_fail("no pronouncing dictionary (%s_gold.json is not in /lib/speech/dict)", pre);
+	snprintf(path, sizeof path, "%s/lib/speech/dict/%s_silver.json", root, pre);
 	kk.g2p.silver = kk_lexload(path);	/* the smaller half may be absent */
+	if(kk.g2p.silver == NULL){
+		snprintf(path, sizeof path, "%s/lib/speech/voices/%s_silver.json", root, pre);
+		kk.g2p.silver = kk_lexload(path);
+	}
 	kk.g2p.british = british;
 	kk.g2pbritish = british;
 	return 0;

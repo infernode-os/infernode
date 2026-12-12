@@ -1439,6 +1439,8 @@ speechvoiceuse(i: int)
 		return;
 	}
 	buildpanel(CatSpeech);
+	# a voice is chosen by ear: say something in it
+	twrite("/mnt/speech/say", "This is how I sound.", Waitfile);
 }
 
 speechvoicefetch(i: int)

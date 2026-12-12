@@ -1150,12 +1150,28 @@ static Chan*
 drawopen(Chan *c, int omode)
 {
 	Client *cl;
+	Client *volatile newcl;	/* set after waserror and used by its handler */
+	uvlong path;
 
 	if(c->qid.type & QTDIR)
 		return devopen(c, omode, 0, 0, drawgen);
 
+	newcl = nil;
+	path = c->qid.path;
 	qlock(&sdraw.l);
 	if(waserror()){
+		/*
+		 * An open of new that fails once its client is made (no
+		 * memory for a scope's image 0) gives the client back: the
+		 * channel was not opened, so no close will, and each try
+		 * kept a slot of the table for good.  Nothing has been
+		 * installed in it: the image is what could not be made.
+		 */
+		if(newcl != nil){
+			sdraw.client[newcl->slot] = 0;
+			free(newcl);
+			c->qid.path = path;
+		}
 		qunlock(&sdraw.l);
 		nexterror();
 	}
@@ -1166,6 +1182,7 @@ drawopen(Chan *c, int omode)
 		cl = drawnewclient();
 		if(cl == 0)
 			error(Enodev);
+		newcl = cl;
 		cl->scope = c->dev;
 		c->qid.path = Qctl|((cl->slot+1)<<QSHIFT);
 	}

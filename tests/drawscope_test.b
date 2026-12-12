@@ -28,7 +28,10 @@ implement DrawscopeTest;
 #    (it put the window over anything on the display); windows on a
 #    screen it makes, on an image of its own or on the lent window as a
 #    window manager run there does, it moves and raises, and those stay
-#    inside the lent window; an unscoped client moves and raises as ever.
+#    inside the lent window; an unscoped client moves and raises as ever;
+#  - NewFail: an open of a scope's new that fails for want of image
+#    memory (the image pool filled first) leaves no client behind in the
+#    scope's draw (each kept a slot of the client table for good).
 #
 
 include "sys.m";
@@ -645,6 +648,43 @@ testPlace(t: ref T)
 	t.assertnil(origin(theirs, 11, 0, 0, 2, 2), "moves it, as a window's program does");
 }
 
+testNewFail(t: ref T)
+{
+	sc := scope();
+	(mine, e) := connect("#i"+sc);
+	if(mine == nil)
+		t.fatal(e);
+	(hog, e2) := connect("#i");
+	if(hog == nil)
+		t.fatal(e2);
+	# fill the image pool: squares of each size, largest first, until none is given
+	id := 100;
+	for(side := 2048; side >= 1; side /= 2){
+		while(alloc(hog, id, 0, -1, Rect(0, 0, side, side), int 16r000000FF) == nil)
+			if(++id > 200000)
+				t.skip("the image pool does not fill");
+	}
+	t.log(sys->sprint("%d images fill the pool", id-100));
+	refused := 0;
+	for(i := 0; i < 20; i++)
+		if(sys->open("#i"+sc+"/draw/new", Sys->ORDWR) == nil)
+			refused++;
+	if(refused == 0)
+		t.skip("an open of new was not refused with the pool full");
+	hog = nil;	# its images go with it
+	l := ls("#i"+sc+"/draw");
+	n := 0;
+	for(; l != nil; l = tl l)
+		if(hd l != "new" && hd l != mine.id)
+			n++;
+	if(refused < 20)
+		t.log(sys->sprint("%d of 20 opens refused", refused));
+	else
+		t.asserteq(n, 0, "clients left in the scope by refused opens of new");
+	(again, e3) := connect("#i"+sc);
+	t.assert(again != nil, "the scope opens new once there is room: "+e3);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -672,6 +712,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Machine", testMachine);
 	run("Warp", testWarp);
 	run("Place", testPlace);
+	run("NewFail", testNewFail);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

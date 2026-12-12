@@ -49,7 +49,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		argv = "/fd/0" :: nil;
 	nin := net.nin();
 	nout := net.nout();
-	x := array[nin] of real;
+	v := array[nin+nout] of real;
 	out := bufio->fopen(sys->fildes(1), Sys->OWRITE);
 	for(; argv != nil; argv = tl argv){
 		f := bufio->open(hd argv, Sys->OREAD);
@@ -59,35 +59,26 @@ init(nil: ref Draw->Context, argv: list of string)
 		}
 		for(lno := 1; (s := f.gets('\n')) != nil; lno++){
 			# a # and what follows it name the line: copied to the output
-			label := "";
-			for(c := 0; c < len s; c++)
-				if(s[c] == '#'){
-					label = s[c:];
-					if(label[len label-1] == '\n')
-						label = label[0:len label-1];
-					s = s[0:c];
-					break;
-				}
-			(n, l) := sys->tokenize(s, " \t\r\n");
+			(n, label) := nn->numbers(s, v);
 			if(n == 0)
 				continue;
 			# the outputs wanted may follow, as fit takes them
 			if(n != nin && n != nin + nout){
-				sys->fprint(stderr, "apply: %s:%d: %d numbers, not %d\n", hd argv, lno, n, nin);
+				if(n < 0)
+					sys->fprint(stderr, "apply: %s:%d: a word that is no number\n", hd argv, lno);
+				else
+					sys->fprint(stderr, "apply: %s:%d: %d numbers, not %d\n", hd argv, lno, n, nin);
 				raise "fail:inputs";
 			}
-			for(i := 0; i < nin; i++){
-				x[i] = real hd l;
-				l = tl l;
-			}
+			x := v[0:nin];
 			y := net.run(x, 1);
-			for(i = 0; i < nout; i++){
+			for(i := 0; i < nout; i++){
 				if(i > 0)
 					out.puts(" ");
 				out.puts(sys->sprint("%g", y[i]));
 			}
 			if(label != nil)
-				out.puts(" " + label);
+				out.puts(" # " + label);
 			out.puts("\n");
 		}
 		f.close();

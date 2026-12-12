@@ -94,10 +94,10 @@ printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$W/a.nn"
 out=$(emu -c1 -r"$ROOT" sh $E/loss.sh)
 check "fit takes named examples" "$(echo "$out" | grep -c '^NFIT-$')" 1
 if cmp -s "$W/nfit.out" "$W/fit.out"; then ok "and learns as from the same unnamed"; else bad "names changed the learning"; fi
-check "apply copies the names" "$(sed 's/^[^#]*//' "$W/napply.out" | tr '\n' '|')" "# a|# b c||#d|"
+check "apply copies the names" "$(sed 's/^[^#]*//' "$W/napply.out" | tr '\n' '|')" "# a|# b c||# d|"
 check "loss exits clean" "$(echo "$out" | grep -c '^LOSS-$')" 1
 check "a loss a line, small, named" "$(awk '$1 < 0.001 { n++ } END { print n }' "$W/nloss.out")" 4
-check "loss copies the names" "$(sed 's/^[^#]*//' "$W/nloss.out" | tr '\n' '|')" "# a|# b c||#d|"
+check "loss copies the names" "$(sed 's/^[^#]*//' "$W/nloss.out" | tr '\n' '|')" "# a|# b c||# d|"
 check "2x at 1 against 3: loss 1" "$(echo "$out" | grep -c '^1 # one$')" 1
 check "each output's error with -e" "$(echo "$out" | grep -c '^0 1 # p$')" 1
 check "a line with no outputs refused by loss" "$(echo "$out" | grep -c '^LSHORT-.')" 1

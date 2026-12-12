@@ -109,6 +109,58 @@ testSopenGets(t: ref T)
 	t.assertnil(s, "gets at EOF");
 }
 
+# Lines of a file longer than bufio's buffer, with runes of one to four
+# bytes in them at every place (so some are cut by the buffer's end),
+# come back as written; a rune as the terminator ends a line.
+testGetsLong(t: ref T)
+{
+	file := "/tmp/bufio_test.gets." + string sys->pctl(0, nil);
+	words := array[] of {"plain", "caf\u00e9", "\u65e5\u672c\u8a9e", "\U0001F680x", "", "0.25 -1 17"};
+	lines: list of string;
+	text := "";
+	n := 0;
+	for(i := 0; i < 3000; i++){
+		l := "";
+		for(j := 0; j <= i % 7; j++)
+			l += words[(i + j) % len words] + " ";
+		l += string i + "\n";
+		lines = l :: lines;
+		text += l;
+		n++;
+	}
+	fd := sys->create(file, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		t.fatal(sys->sprint("cannot create %s: %r", file));
+	b := array of byte text;
+	t.assert(len b > 3*Sys->ATOMICIO, "the file is several buffers long");
+	sys->write(fd, b, len b);
+	fd = nil;
+	want := array[n] of string;
+	for(i = n-1; i >= 0; i--){
+		want[i] = hd lines;
+		lines = tl lines;
+	}
+	f := bufio->open(file, Sys->OREAD);
+	if(f == nil)
+		t.fatal(sys->sprint("cannot open %s: %r", file));
+	bad := 0;
+	for(i = 0; i < n; i++){
+		s := f.gets('\n');
+		if(s != want[i] && bad++ < 3)
+			t.error(sys->sprint("line %d: got %q, want %q", i, s, want[i]));
+	}
+	t.asserteq(bad, 0, "every line as written");
+	t.assertnil(f.gets('\n'), "then the end");
+	f.close();
+
+	# a rune ends a line too
+	f = bufio->open(file, Sys->OREAD);
+	s := f.gets(16r8a9e);
+	t.assertseq(s, "plain 0\ncaf\u00e9 \u65e5\u672c\u8a9e", "a line ended by a rune of three bytes");
+	f.close();
+	sys->remove(file);
+}
+
 testSopenGett(t: ref T)
 {
 	# gett(sep) takes a SET of terminator characters (not a literal
@@ -363,6 +415,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SopenGetc", testSopenGetc);
 	run("SopenGetb", testSopenGetb);
 	run("SopenGets", testSopenGets);
+	run("GetsLong", testGetsLong);
 	run("SopenGett", testSopenGett);
 	run("SopenEmpty", testSopenEmpty);
 	run("Aopen", testAopen);

@@ -63,6 +63,78 @@ isnum(s: string): int
 	return c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.';
 }
 
+# 10**i, each exactly a real
+p10 := array[] of {
+	1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+	1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+
+numbers(s: string, a: array of real): (int, string)
+{
+	n := 0;
+	i := 0;
+	ns := len s;
+	for(;;){
+		while(i < ns && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
+			i++;
+		if(i >= ns)
+			return (n, "");
+		c := s[i];
+		if(c == '#'){
+			i++;
+			while(i < ns && (s[i] == ' ' || s[i] == '\t'))
+				i++;
+			j := ns;
+			while(j > i && (s[j-1] == '\n' || s[j-1] == '\r' || s[j-1] == ' ' || s[j-1] == '\t'))
+				j--;
+			return (n, s[i:j]);
+		}
+		# most numbers are a few digits with a point among them: such
+		# a one is its digits as an integer over a power of ten, both
+		# exact, so one division gives the nearest real, as real(string)
+		# does at twenty times the cost
+		start := i;
+		neg := 0;
+		if(c == '-' || c == '+'){
+			neg = c == '-';
+			i++;
+		}
+		mant := big 0;
+		nd := 0;
+		frac := -1;
+		for(; i < ns; i++){
+			c = s[i];
+			if(c >= '0' && c <= '9'){
+				mant = mant*big 10 + big (c - '0');
+				nd++;
+				if(frac >= 0)
+					frac++;
+			}else if(c == '.' && frac < 0)
+				frac = 0;
+			else
+				break;
+		}
+		v: real;
+		if(nd > 0 && nd <= 15 && (i >= ns || s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')){
+			v = real mant;
+			if(frac > 0)
+				v /= p10[frac];
+			if(neg)
+				v = -v;
+		}else{
+			# anything else (an exponent, many digits, a word)
+			for(i = start; i < ns && !(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'); i++)
+				;
+			if(!isnum(s[start:i]))
+				return (-1, "");
+			v = real s[start:i];
+		}
+		if(n < len a)
+			a[n] = v;
+		n++;
+	}
+}
+
 Examples.read(files: list of string, nin, nout: int): (ref Examples, string)
 {
 	if(nin < 1 || nout < 0)
@@ -75,29 +147,21 @@ Examples.read(files: list of string, nin, nout: int): (ref Examples, string)
 		if(f == nil)
 			return (nil, sys->sprint("%s: %r", hd files));
 		for(lno := 1; (s := f.gets('\n')) != nil; lno++){
-			name := "";
-			for(c := 0; c < len s; c++)
-				if(s[c] == '#'){
-					(nil, w) := sys->tokenize(s[c+1:], "\r\n");
-					if(w != nil){
-						name = hd w;
-						while(name != nil && (name[0] == ' ' || name[0] == '\t'))
-							name = name[1:];
-					}
-					s = s[0:c];
-					break;
-				}
-			(n, l) := sys->tokenize(s, " \t\r\n");
+			a := array[nin+nout] of real;
+			(n, name) := numbers(s, a);
 			if(n == 0)
 				continue;
+			if(n < 0){
+				(nil, l) := sys->tokenize(s, " \t\r\n");
+				for(; l != nil && isnum(hd l); l = tl l)
+					;
+				w := "a word";
+				if(l != nil)
+					w = hd l;
+				return (nil, sys->sprint("%s:%d: %s is no number", hd files, lno, w));
+			}
 			if(n != nin + nout)
 				return (nil, sys->sprint("%s:%d: %d numbers, not %d", hd files, lno, n, nin+nout));
-			a := array[n] of real;
-			for(i := 0; l != nil; l = tl l){
-				if(!isnum(hd l))
-					return (nil, sys->sprint("%s:%d: %s is no number", hd files, lno, hd l));
-				a[i++] = real hd l;
-			}
 			rows = a :: rows;
 			names = name :: names;
 			nex++;

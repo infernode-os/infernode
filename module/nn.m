@@ -46,6 +46,12 @@ Nn: module
 		mw, vw, mb, vb:	array of real;
 	};
 
+	# The numbers of a line of text, blank separated, into a (those
+	# that fit); a # ends them, and what follows it, less the blanks
+	# about it, is the line's name.  How many numbers the line has,
+	# or -1 if a word of it is no number; and the name.
+	numbers:	fn(s: string, a: array of real): (int, string);
+
 	# Examples as nn(1) has them in a file: lines of numbers, a net's
 	# inputs then the outputs wanted, and after a # the example's
 	# name.  Example i's inputs are x[i*nin:(i+1)*nin], its outputs

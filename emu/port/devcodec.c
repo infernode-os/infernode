@@ -65,12 +65,13 @@ typedef struct Conv Conv;
 struct Conv
 {
 	QLock	ql;		/* settings, the input, the session */
+	QLock	wl;		/* data's writers, one at a time waiting for room */
 	int	inuse;
-	int	ref;		/* opens of ctl, data, status */
+	int	ref;		/* opens of ctl, data, status; 0 while inuse: being closed, not to be opened */
 	int	mode;
 	int	w, h, fps, bitrate, keyint, aligned;
 	void	*s;		/* the bridge's session */
-	Queue	*out;
+	Queue	*out;		/* set once, when started; freed only at the last close */
 	int	limit;		/* out's bytes a writer waits above */
 	uchar	*in;		/* encode: a frame so far; decode: the stream not yet given */
 	long	nin, inmax;
@@ -86,6 +87,13 @@ static long
 framesize(Conv *c)
 {
 	return (long)c->w*c->h + 2L*(c->w/2)*(c->h/2);
+}
+
+/* whether conversation n can be opened and listed: taken, and not being closed */
+static int
+convlive(int n)
+{
+	return convs[n].inuse && convs[n].ref > 0;
 }
 
 Block*	iallocb(int);	/* qio.c's: no proc needed, so a bridge's thread may call it */
@@ -122,9 +130,9 @@ gen(Chan *ch, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 {
 	Qid q;
 	int t, n;
-	char buf[16];	/* Flawfinder: ignore — a conversation's number, snprint'd */
+	char buf[16], *e;	/* Flawfinder: ignore — a conversation's number, snprint'd */
 
-	USED(name); USED(tab); USED(ntab);
+	USED(tab); USED(ntab);
 	t = QTYPE(ch->qid.path);
 	if(s == DEVDOTDOT){
 		switch(t){
@@ -160,11 +168,24 @@ gen(Chan *ch, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 			devdir(ch, q, "offers", 0, eve, 0444, dp);
 			return 1;
 		}
-		for(n = 0, s -= 2; n < Nconv; n++)
-			if(convs[n].inuse && s-- == 0)
-				break;
-		if(n >= Nconv)
-			return -1;
+		if(name != nil){
+			/*
+			 * A walk to a conversation asks for it by number:
+			 * counting the ones in use, which change under the
+			 * count, missed one that was there throughout.
+			 */
+			if(s != 2 || name[0] < '0' || name[0] > '9')
+				return -1;
+			n = strtoul(name, &e, 10);
+			if(*e != 0 || n < 0 || n >= Nconv || !convlive(n))
+				return -1;
+		}else{
+			for(n = 0, s -= 2; n < Nconv; n++)
+				if(convlive(n) && s-- == 0)
+					break;
+			if(n >= Nconv)
+				return -1;
+		}
 		snprint(buf, sizeof buf, "%d", n);
 		mkqid(&q, QID(n, Qconv), 0, QTDIR);
 		devdir(ch, q, buf, 0, convs[n].user, DMDIR|0555, dp);
@@ -265,9 +286,15 @@ codecopen(Chan *c, int omode)
 	case Qctl:
 	case Qdata:
 	case Qstatus:
+		/*
+		 * A conversation whose last file has closed is not
+		 * opened again: its close is ending the session and
+		 * will give the slot to the next clone, which must not
+		 * find a file of the old one still open on it.
+		 */
 		n = QCONV(c->qid.path);
 		lock(&convlock);
-		if(!convs[n].inuse){
+		if(n >= Nconv || !convlive(n)){
 			unlock(&convlock);
 			error(Ehungup);
 		}
@@ -316,6 +343,7 @@ codecread(Chan *c, void *va, long n, vlong off)
 	char buf[512], *p, *e;	/* Flawfinder: ignore — written by seprint and codecbridge_offers bounded by its end */
 	long r;
 	Block *b;
+	Queue *q;
 
 	if(c->qid.type & QTDIR)
 		return devdirread(c, va, n, nil, 0, gen);
@@ -342,9 +370,17 @@ codecread(Chan *c, void *va, long n, vlong off)
 		return readstr(off, va, n, buf);
 	case Qdata:
 		cv = &convs[QCONV(c->qid.path)];
-		if(cv->out == nil)
+		/*
+		 * The queue is looked at once, under the lock that
+		 * publishes it; it then lasts as long as this file is
+		 * open (convreset alone frees it, at the last close).
+		 */
+		qlock(&cv->ql);
+		q = cv->out;
+		qunlock(&cv->ql);
+		if(q == nil)
 			error("codec: not started: write encode or decode to ctl");
-		b = qbread(cv->out, n);	/* at most one picture or frame; the rest of one left for the next read */
+		b = qbread(q, n);	/* at most one picture or frame; the rest of one left for the next read */
 		Wakeup(&cv->room);
 		if(b == nil)
 			return 0;
@@ -366,7 +402,14 @@ roomfor(void *a)
 	return c->out == nil || qlen(c->out) <= c->limit;
 }
 
-/* wait while the output holds more than its limit, holding no lock; a read wakes it, a kill interrupts it */
+/*
+ * Wait while the output holds more than its limit; a read wakes it, a
+ * kill interrupts it.  The caller holds wl, as a writer to a queue holds
+ * its wlock: a Rendez takes one sleeper (a second is a panic), and the
+ * writer that found room is the one that fills it, so the queue never
+ * holds more than its limit and one write's worth.  ql is not held: ctl,
+ * status and the reader go on.
+ */
 static void
 waitroom(Conv *c)
 {
@@ -455,6 +498,7 @@ splitau(Conv *c, int end)
 	c->nin = n-au;
 }
 
+/* room for need bytes of input; the callers bound need (a frame, Maxau) */
 static void
 grow(Conv *c, long need)
 {
@@ -463,8 +507,6 @@ grow(Conv *c, long need)
 
 	if(need <= c->inmax)
 		return;
-	if(need > Maxau)
-		error("codec: an access unit past 8 MB");
 	m = c->inmax ? c->inmax : 64*1024;
 	while(m < need)
 		m *= 2;
@@ -480,6 +522,8 @@ startconv(Conv *c, Cmdbuf *cb)
 {
 	char err[ERRMAX];	/* Flawfinder: ignore — filled by the bridge with snprintf */
 	int enc, w, h, fps, rate, keyint, aligned, i;
+	Queue *q;
+	void *s;
 
 	if(c->mode != 0)
 		error("codec: already started");
@@ -525,19 +569,32 @@ startconv(Conv *c, Cmdbuf *cb)
 	c->keyint = keyint;
 	c->aligned = aligned;
 	c->limit = enc ? Encq : Decframes * (long)framesize(c);
-	c->out = qopen(c->limit + framesize(c), 0, nil, nil);
-	if(c->out == nil)
-		error(Enomem);
-	err[0] = 0;
-	c->s = codecbridge_open(enc, "h264", w, h, fps, rate, keyint, convout, c, err, sizeof err);
-	if(c->s == nil){
-		qfree(c->out);
-		c->out = nil;
-		error(err[0] ? err : "codec: no media hardware for that");
-	}
-	c->mode = enc ? Enc : Dec;
+	/*
+	 * Everything that can fail comes before the conversation is
+	 * started, and a failure leaves it as it was: idle, to be started
+	 * by another command.  An encoder's input is one frame, at most
+	 * Maxw by Maxh of I420 (24 MB), whatever Maxau is.  The queue is
+	 * in c->out only once the session is open: data's reader, which
+	 * holds no lock while it waits in it, never has one that a
+	 * refused command then frees.  (A session's output before that,
+	 * if a bridge made any inside its open, has no queue and is not
+	 * taken; none does.)
+	 */
 	if(enc)
 		grow(c, framesize(c));
+	q = qopen(c->limit + framesize(c), 0, nil, nil);
+	if(q == nil)
+		error(Enomem);
+	err[0] = 0;
+	s = codecbridge_open(enc, "h264", w, h, fps, rate, keyint, convout, c, err, sizeof err);
+	if(s == nil){
+		qfree(q);
+		error(err[0] ? err : "codec: no media hardware for that");
+	}
+	c->nin = 0;
+	c->out = q;
+	c->s = s;
+	c->mode = enc ? Enc : Dec;
 }
 
 static long
@@ -591,6 +648,11 @@ codecwrite(Chan *ch, void *va, long n, vlong off)
 	case Qdata:
 		if(c->mode == 0)
 			error("codec: not started: write encode or decode to ctl");
+		qlock(&c->wl);
+		if(waserror()){
+			qunlock(&c->wl);
+			nexterror();
+		}
 		waitroom(c);
 		qlock(&c->ql);
 		if(waserror()){
@@ -614,6 +676,8 @@ codecwrite(Chan *ch, void *va, long n, vlong off)
 				}
 			}
 		}else{
+			if(n > Maxau - c->nin)	/* not nin + n, which a long of 32 bits cannot hold */
+				error("codec: an access unit past 8 MB");
 			grow(c, c->nin + n);
 			memmove(c->in + c->nin, p, n);
 			c->nin += n;
@@ -621,6 +685,8 @@ codecwrite(Chan *ch, void *va, long n, vlong off)
 		}
 		poperror();
 		qunlock(&c->ql);
+		poperror();
+		qunlock(&c->wl);
 		return n;
 	}
 	error(Eperm);

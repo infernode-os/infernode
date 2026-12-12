@@ -5,12 +5,13 @@
 # dictionary, with flite's rules for a word it lacks.  No sound is made
 # and ONNX Runtime's library is not needed, only its header and the
 # dictionary: skipped where flite's headers, the header or
-# lib/speech/dict/gb_gold.json are absent (the dictionary is shipped).
+# lib/speech/voices/gb_gold.json are absent (speechmodel bf_isabella.bin
+# fetches the dictionary).
 #
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ORT=${ONNXRUNTIME_DIR:-$HOME/sdks/onnxruntime}
-if [ ! -f /usr/include/flite/flite.h ] || [ ! -f "$ORT/include/onnxruntime_c_api.h" ] || [ ! -f "$ROOT/lib/speech/dict/gb_gold.json" ]; then
-	echo "SKIP: kokoro (needs flite's headers, $ORT/include/onnxruntime_c_api.h and lib/speech/dict/gb_gold.json)"
+if [ ! -f /usr/include/flite/flite.h ] || [ ! -f "$ORT/include/onnxruntime_c_api.h" ] || [ ! -f "$ROOT/lib/speech/voices/gb_gold.json" ]; then
+	echo "SKIP: kokoro (needs flite's headers, $ORT/include/onnxruntime_c_api.h and lib/speech/voices/gb_gold.json)"
 	exit 0
 fi
 T=$(mktemp -d)

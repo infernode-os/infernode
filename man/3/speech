@@ -135,14 +135,16 @@ in
 .B /lib/speech/voices
 beside the model they share,
 .BR kokoro-v1.0.onnx ,
-and a pronouncing dictionary
+and said from a pronouncing dictionary in
+.B /lib/speech/dict
 .RB ( gb_gold.json
 and
 .B gb_silver.json
 for a voice whose name begins
 .BR b ,
+which are shipped;
 .B us_
-for the others);
+for the others, which are not);
 .IR speechmodel (1)
 fetches them.
 ONNX Runtime itself is not part of the emulator: its library is opened

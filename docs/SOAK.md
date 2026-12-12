@@ -69,7 +69,7 @@ Before this fix every load ticked unconditionally, so failed iterations counted 
 
 **I2C needs a device.** The i2c load runs only if a device acknowledges at `--i2c-addr` (0x50 by default) on i2c1. A bus with nothing on it is absent hardware, skipped with that reason. A real test needs a device fitted, such as a 24Cxx EEPROM at 0x50. The Pi 5's header buses have none: infernode-63 found nothing acknowledging from 3 to 119.
 
-**The TLS server** is shared: one CA and one certificate in `~/soak/tls`, and one `openssl s_server` on the Jetson's port 8443, started by whichever run needs it first and left up for the others. The Jetson's firewall lets the LAN reach 8443 but not other ports such as 8444 or 8460, so per-board ports failed.
+**The TLS server** is shared: one CA and one certificate in `~/soak/tls`, and one `openssl s_server` on the Jetson's port 8444, started by whichever run needs it first and left up for the others. The Jetson's firewall opens 8444 to the LAN for it alone (8443 is the TAK web API's), so per-board ports would fail.
 
 **Where the loads run.** The network sink and source, and the samplers, stay in VM 0. On a board with several VMs, the stress loops run in VM 1, once a probe shows that VM 1 sees `/tmp/soak`, `/n/dos` and `/net`. In VM 0 the loops share its interpreter with the sink. That cut a Pi 4's inbound rate from about 920 to about 150 Mbit/s on every kernel since 10-29 (infernode-e5's bisection, 2026-11-08). The old soaks' push rates therefore measured their own loops, not the network. The VM is recorded as `loopsvm`, and `--loops-vm` overrides it.
 

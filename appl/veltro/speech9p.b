@@ -97,6 +97,9 @@ micarm: chan of int;		# to the microphone's process: end at a pause
 # quiet this long ends it as "stop" would; nothing said at all, and it
 # ends with nothing heard
 Pausequiet:	con 60;		# chunks of quiet (1.2 s) after speech
+Firstlong:	con 48;		# a first sentence longer than this many characters is begun at its first comma,
+Firstmin:	con 12;		# which leaves this many each side at least
+Firstmax:	con 70;		# and is not further in than this
 Pausetail:	con 10;		# chunks (0.2 s) after the talker's last sound that the engine is given
 Pausewait:	con 300;	# chunks (6 s) for speech to begin
 Pausemax:	con 1500;	# and 30 s at most
@@ -610,7 +613,7 @@ standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 	loud := 0;
 	quiet := 0;
 	nseg := 0;
-	v := ref Vad(-1, 0, 0);
+	v := ref Vad(-1, 0, 0, 0);
 	for(;;){
 		alt {
 		ack := <-stop =>
@@ -692,8 +695,9 @@ Vad: adt {
 	floor:	int;	# the room's noise, RMS; -1 before any sound
 	peak:	int;	# the loudest heard
 	voice:	int;	# the talker's own level, RMS; 0 before they have spoken
+	voiced:	int;	# chunks of steady sound at that level
 	speech:	fn(v: self ref Vad, r, n: int): int;
-	talker:	fn(v: self ref Vad, r: int): int;
+	talker:	fn(v: self ref Vad, r, steady: int): int;
 };
 Vadmin:	con 60;		# above the floor by at least this
 Vadmax:	con Wakethresh;	# and this loud is speech whatever the floor
@@ -723,22 +727,45 @@ Vad.speech(v: self ref Vad, r, n: int): int
 # under it is someone else's.  A louder voice further off cannot be
 # told from the talker's this way.
 Talkerdrop:	con 3;	# under a third of the talker's level (10 dB) is not theirs
+Talkermin:	con 20;	# chunks (0.4 s) at a level before it is the talker's and shuts others out
+Talkerrun:	con 5;	# chunks (0.1 s) a sound has gone on before the level is learned from it
 
-Vad.talker(v: self ref Vad, r: int): int
+Vad.talker(v: self ref Vad, r, steady: int): int
 {
+	# A bang is not a voice (the tap that opened the microphone, a
+	# door): the level is learned only from sound that has gone on a
+	# tenth of a second, and until it has, a sound is judged by the
+	# level there is and teaches nothing.
+	if(!steady)
+		return v.voice == 0 || r * Talkerdrop >= v.voice;
 	if(v.voice == 0){
 		v.voice = r;
+		v.voiced = 1;
 		return 1;
 	}
 	if(r > v.voice){
 		v.voice += (r - v.voice) / 4;
+		v.voiced++;
 		return 1;
 	}
 	if(r * 2 >= v.voice){
 		v.voice += (r - v.voice) / 8;
+		v.voiced++;
 		return 1;
 	}
-	return r * Talkerdrop >= v.voice;
+	if(r * Talkerdrop >= v.voice)
+		return 1;
+	# Steady sound well under a level that was only ever held for a
+	# moment: the moment was not the talker (the microphone's own
+	# opening, an "mm" from across the room: the phone took each for
+	# the talker and shut out the question that followed, twice in six
+	# takes, 2026-12-12).  The level is learned again from this.
+	if(v.voiced < Talkermin){
+		v.voice = r;
+		v.voiced = 1;
+		return 1;
+	}
+	return 0;
 }
 
 rms(b: array of byte): int
@@ -940,6 +967,8 @@ ctlstatus(): string
 	s += "answer " + answer + "\n";
 	s += "heard " + string heardn + "\n";
 	s += "level " + string micfloor + " " + string micpeak + "\n";
+	if(saylag >= 0)
+		s += "saylag " + string saylag + "\n";
 	if(openline)
 		s += "line open\n";
 	if(audiodir != nil)
@@ -1286,7 +1315,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 	said := 0;
 	quiet := 0;
 	total := 0;
-	v := ref Vad(-1, 0, 0);
+	v := ref Vad(-1, 0, 0, 0);
 	for(;;){
 		alt {
 		<-stop =>
@@ -1307,15 +1336,15 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		total += n;
 		r := rms(buf[0:n]);
 		sp := v.speech(r, n);
-		mine := sp && v.talker(r);
-		micfloor = v.floor;
-		micpeak = v.peak;
 		if(sp){
 			loud += n;
 			if(loud >= Wakeloud * Micchunk)
 				said = 1;
 		}else
 			loud = 0;
+		mine := sp && v.talker(r, loud >= Talkerrun * Micchunk);
+		micfloor = v.floor;
+		micpeak = v.peak;
 		if(mine)
 			quiet = 0;
 		else
@@ -1417,6 +1446,8 @@ speaker(pidc: chan of int)
 	pidc <-= sys->pctl(0, nil);
 	for(;;){
 		text := <-sayc;
+		saystart = sys->millisec();
+		saylag = -1;
 		spkc <-= (1, oneline(text));
 		e := speak(text);
 		if(e != nil)
@@ -1433,16 +1464,24 @@ speaker(pidc: chan of int)
 speak(text: string): string
 {
 	syncengine();
-	# as a person would say it, not as it was written to be read
-	if(spokenmod != nil)
-		text = spokenmod->spoken(text);
-	parts := sentences(text);
-	made := chan[1] of (ref Sys->FD, string);
+	# handed over one at a time, so that a maker with nothing left to
+	# make has had all it made taken
+	made := chan of (ref Sys->FD, string);
+	fin := chan of int;
 	pidc := chan of int;
-	spawn maker(parts, made, pidc);
+	spawn maker(text, made, fin, pidc);
 	makerpid = <-pidc;
-	for(; parts != nil; parts = tl parts){
-		(t, err) := <-made;
+	for(;;){
+		t: ref Sys->FD;
+		err: string;
+		alt {
+		(t, err) = <-made =>
+			;
+		fin <-= 1 =>
+			# the maker was waiting for more to say, and there is none
+			makerpid = 0;
+			return nil;
+		}
 		if(err != nil){
 			kill(makerpid);
 			makerpid = 0;
@@ -1458,6 +1497,8 @@ speak(text: string): string
 		off := big 0;
 		while((n := sys->pread(t, buf, len buf, off)) > 0){
 			off += big n;
+			if(saylag < 0)
+				saylag = sys->millisec() - saystart;
 			if(sys->write(spkdata, buf, n) != n){
 				kill(makerpid);
 				makerpid = 0;
@@ -1465,27 +1506,44 @@ speak(text: string): string
 			}
 		}
 	}
-	makerpid = 0;
-	return nil;
 }
 
+saystart := 0;		# when what is being said was taken up, ms
+saylag := -1;		# and how long after that its first sound was given to the audio device: ctl's "saylag"
 makerpid := 0;	# the process making the sentences to come, while something is said
 
-maker(parts: list of string, made: chan of (ref Sys->FD, string), pidc: chan of int)
+# The sentences of text made into sound, each handed over as the one
+# before begins to play.  What is written to say meanwhile is taken up
+# when they run out, without a gap: an answer said as it is written,
+# its first sentence before its last is known (lucibridge), is one
+# flow of speech and not a string of utterances with the making of
+# each between them.
+maker(text: string, made: chan of (ref Sys->FD, string), fin: chan of int, pidc: chan of int)
 {
 	pidc <-= sys->pctl(0, nil);
-	for(; parts != nil; parts = tl parts){
-		t := sys->open(engine + "/tts", Sys->ORDWR);
-		if(t == nil){
-			made <-= (nil, sys->sprint("no engine at %s: %r", engine));
+	for(;;){
+		# as a person would say it, not as it was written to be read
+		if(spokenmod != nil)
+			text = spokenmod->spoken(text);
+		for(parts := sentences(text); parts != nil; parts = tl parts){
+			t := sys->open(engine + "/tts", Sys->ORDWR);
+			if(t == nil){
+				made <-= (nil, sys->sprint("no engine at %s: %r", engine));
+				return;
+			}
+			b := array of byte hd parts;
+			if(sys->write(t, b, len b) != len b){
+				made <-= (nil, sys->sprint("engine tts: %r"));
+				return;
+			}
+			made <-= (t, nil);
+		}
+		alt {
+		text = <-sayc =>
+			;
+		<-fin =>
 			return;
 		}
-		b := array of byte hd parts;
-		if(sys->write(t, b, len b) != len b){
-			made <-= (nil, sys->sprint("engine tts: %r"));
-			return;
-		}
-		made <-= (t, nil);
 	}
 }
 
@@ -1513,6 +1571,19 @@ sentences(text: string): list of string
 	r: list of string;
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
+	# The first thing said is what the listener waits for, and a voice
+	# that takes as long to make a sentence as to say it (a neural one
+	# on a phone: 2.5 and 4.8 s before any sound, 2026-12-12) is waited
+	# for through the whole of its first sentence.  A long first
+	# sentence is begun at its first comma, where a speaker breathes.
+	first := hd r;
+	if(len first > Firstlong){
+		for(k := Firstmin; k < len first - Firstmin && k <= Firstmax; k++)
+			if((first[k] == ',' || first[k] == ';' || first[k] == ':') && first[k+1] == ' '){
+				r = first[0:k+1] :: first[k+2:] :: tl r;
+				break;
+			}
+	}
 	return r;
 }
 

@@ -1662,6 +1662,7 @@ textfollow(offset: big, done: chan of int)
 						endmessage(role, title, body, idx);
 						(role, title) = splitheader(held[3:len held - 1]);
 						body = "";
+						spokento = 0;
 						idx = beginmessage(role, title);
 						changed = 0;
 					} else {
@@ -1684,6 +1685,8 @@ textfollow(offset: big, done: chan of int)
 		}
 		if(changed && idx >= 0)
 			updateliveconvmsg(idx, trimnl(body));
+		if(changed && role == "veltro")
+			speakstream(body);
 	}
 	if(held != "")
 		body += held;
@@ -1778,6 +1781,7 @@ stepone(): int
 # emphasis or headings, and not more than a short paragraph's worth (a
 # long answer is on the screen; the voice gives its beginning).
 Speakmax: con 600;
+Speakfirst: con 24;	# a sentence is at least this long, so "Dr. Patel" is not said in two
 
 # Whether this turn's answer is said: speech(4)'s answer setting (the
 # Speech panel's) -- aloud, every one; silent, none; voice, the answer
@@ -1811,6 +1815,38 @@ turnspoken()
 	spoken := heard > heardbefore;
 	heardbefore = heard;
 	speakturn = mode == "aloud" || mode == "voice" && spoken;
+}
+
+# An answer said as it is written: each sentence that is whole is given
+# to speech(4) when it is, so the answer begins to be heard at the end
+# of its first sentence and not of its last (speech(4) says what is
+# written to say while it speaks as one flow).  On a Galaxy A55 the
+# whole of a short answer was waited for, 8 to 9.5 s after the
+# question's words (2026-12-12).  An answer with a code block in it is
+# left to its end, where speakable drops the block.
+spokento := 0;		# how much of the message being received has been given to speech
+
+speakstream(body: string)
+{
+	if(!autospeak || !speakturn || spokento >= Speakmax)
+		return;
+	for(i := 0; i + 2 < len body; i++)
+		if(body[i] == '`' && body[i+1] == '`' && body[i+2] == '`')
+			return;
+	# the last sentence's end so far, a few words on from what is said
+	end := -1;
+	for(i = len body - 2; i >= spokento + Speakfirst; i--) {
+		c := body[i];
+		if((c == '.' || c == '!' || c == '?') && (body[i+1] == ' ' || body[i+1] == '\n')) {
+			end = i;
+			break;
+		}
+	}
+	if(end < 0)
+		return;
+	piece := body[spokento:end + 1];
+	spokento = end + 1;
+	speaktext(piece);
 }
 
 speaktext(text: string)
@@ -1880,8 +1916,14 @@ endmessage(role, title, body: string, idx: int)
 		# auto-speak (-s, /voice on|off): the answer said as well as
 		# shown.  It was set and never used since the session moved to
 		# veltrosrv: Veltro could not be heard at all.
-		if(autospeak && speakturn && body != "")
-			spawn speaktext(body);
+		# What was said as it came (speakstream) is not said again.
+		if(autospeak && speakturn && body != "") {
+			if(spokento == 0)
+				spawn speaktext(body);
+			else if(spokento < len body && spokento < Speakmax)
+				spawn speaktext(body[spokento:]);
+		}
+		spokento = 0;
 	"note" =>
 		# A titled note is a tile only under a title the harness gives
 		# one.  The text is the session's, the model's words among it: a

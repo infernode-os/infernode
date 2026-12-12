@@ -6050,17 +6050,27 @@ flexbaseitem(b: ref Box): ref Box
 		rev = !rev;
 	px := 0;
 	first := 1;
+	i0 := 0;	# where the line at the cross start begins
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isoof(k))
 			continue;
-		if(!first && (rev && k.x > px || !rev && k.x < px))
-			break;
+		if(!first && (rev && k.x > px || !rev && k.x < px)) {
+			if(b.st.flexwrap != 2)
+				break;
+			i0 = i;
+			px = k.x;
+			continue;
+		}
 		first = 0;
 		px = k.x;
-		if(selfalign(k, b) == Style->ALbaseline && k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto)
-			return k;
+		if(i0 == 0 && selfalign(k, b) == Style->ALbaseline && k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto)
+			return k;	# aligned by baselines in the first line (flexbox-baseline-multi-line-horiz-004)
 	}
+	if(i0 > 0)
+		for(i = i0; i < len b.kids; i++)
+			if(!isoof(b.kids[i]))
+				return b.kids[i];	# wrap-reverse and none: the first of the line at the cross start (flexbox-baseline-multi-line-horiz-002)
 	return nil;
 }
 
@@ -6273,7 +6283,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 	if(!row) {
 		maindef = ch;
 		mainavail = ch;
-		if(mainavail < 0) {
+		if(mainavail < 0 && st.flexwrap != 0) {	# (to break lines: one line flexes into its content's size, clamped after: flexbox-sizing-vert-001)
 			mx := spech(b, st.maxheight, cbh);
 			if(mx >= 0)
 				mainavail = mx - vextra(b);
@@ -6672,7 +6682,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			ca := clamph(b, avail + vextra(b), cbh) - vextra(b);
 			if(!row && len la == 1 && zlen(st.height) && st.height.kind == Style->Lauto)
 				ca = clamph(b, zapplyv(b, st.height, ca + vextra(b)), cbh) - vextra(b);	# height: calc-size(auto, ...) of that: the items flex into it, in one line (calc-size-flex-008)
-			clamped = !row && !wrap && ca != avail;
+			clamped = !row && !wrap && ca > avail;	# (a max-height's leaves its items' heights indefinite: percentage-heights-015)
 			avail = ca;
 		}
 		resolveflex(ln.items, real (avail - gapmain * nz(len ln.items - 1)));
@@ -15007,6 +15017,9 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 		if(wf != 0.0 && (sw := ir(k.pfx + mlf + real k.w + wf) - dx) != k.w) {
 			k.w = sw;
 			layblock(l, k, cw, ch, nil, 0, 0);
+		} else if(wf == 0.0 && tw != real mw && (sw1 := ir(k.pfx + mlf + tw - real (k.ml + k.mr)) - dx) != k.w && (sw1 - k.w) * (sw1 - k.w) == 1) {
+			k.w = sw1;	# so a width in pixels with a fraction (73.5px after one of 122.5px: flexbox-basic-fieldset-horiz-001-ref)
+			layblock(l, k, cw, ch, nil, 0, 0);
 		}
 		k.pfx += mlf - real dx;
 	} else {
@@ -23136,6 +23149,27 @@ firstbaseline(b: ref Box): (int, int)
 			by = synthbase(k);
 		return (1, k.y + by);
 	}
+	if(b.kind == Kflex && b.st.flexdir >= 2 && b.st.flexwrap == 2) {
+		# a wrap-reverse column's from the first item of the line at
+		# its cross start, its last (flexbox-baseline-multi-line-vert-002)
+		ck: ref Box;
+		py := 0;
+		crev := b.st.flexdir == 3;
+		for(i := 0; i < len b.kids; i++) {
+			k := b.kids[i];
+			if(isoof(k))
+				continue;
+			if(ck == nil || (crev && k.y > py || !crev && k.y < py))
+				ck = k;
+			py = k.y;
+		}
+		if(ck != nil) {
+			(ok, by) := firstbaseline(ck);
+			if(!ok)
+				by = synthbase(ck);
+			return (1, ck.y + by);
+		}
+	}
 	if(b.kind == Kgrid && (gk := b.gbase) != nil) {
 		(ok, by) := firstbaseline(gk);
 		if(!ok)
@@ -23146,6 +23180,8 @@ firstbaseline(b: ref Box): (int, int)
 		k := b.kids[i];
 		if(k.inl || k.st.display == Style->Dtablecaption || isoof(k))
 			continue;	# (an absolutely positioned or floated box gives none: nor did it here when it was not laid out yet)
+		if(i == 0 && istag(k, Dom->Tlegend) && istag(b, Dom->Tfieldset))
+			continue;	# a fieldset's from its content, not its legend (fieldset-baseline-alignment)
 		(ok, by) := firstbaseline(k);
 		if(ok)
 			return (1, k.y + by);

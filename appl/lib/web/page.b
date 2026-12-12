@@ -876,6 +876,11 @@ placed(p: ref Pg, fresh: list of ref Pic): int
 			st := b.st;
 			if(!fixedlen(st.width) || !fixedlen(st.height) || st.imgorient == 1)
 				return 0;
+			# a flex or grid item's automatic minimum is the picture's
+			# size (image-items-flake-001)
+			if(b.parent != nil && (b.parent.kind == Layout->Kflex || b.parent.kind == Layout->Kgrid) &&
+			   (st.minwidth.kind == Style->Lauto || st.minheight.kind == Style->Lauto))
+				return 0;
 			if(st.minwidth.kind != Style->Lauto && !fixedlen(st.minwidth) ||
 			   st.minheight.kind != Style->Lauto && !fixedlen(st.minheight))
 				return 0;

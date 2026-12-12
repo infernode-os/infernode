@@ -803,14 +803,59 @@ orthshell(k: ref Box, pwm: int): ref Box
 # sees; a shell is its parent's, its content in its own frame
 xposetree(b: ref Box)
 {
+	turned := b.st != nil && lrmode(b.st.wmode);
 	if(b.st != nil && !b.st.xposed)
 		b.st = xpose(b.st);
 	if(b.fl != nil && !b.fl.xposed)
 		b.fl = xpose(b.fl);
+	xposekids(b, turned);
+}
+
+# turned: the subtree is turned over once laid out (mirror), as
+# vertical-lr's is.  A vertical-rl box in it is not (mirror stops at
+# it), its block-axis margins given where the turning puts them; below
+# that, vertical-lr is laid out with vertical-rl's edges, each on its
+# side, as nothing turns it over (its lines are not reversed;
+# grid-self-baseline-002 and its reference)
+xposekids(b: ref Box, turned: int)
+{
 	if(b.orth != nil)
 		return;
-	for(i := 0; i < len b.kids; i++)
-		xposetree(b.kids[i]);
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.st == nil || k.st.xposed) {
+			xposekids(k, turned);
+			continue;
+		}
+		kt := turned;
+		if(vert(k.st.wmode) && k.orth == nil && lrmode(k.st.wmode) != turned) {
+			kt = 0;
+			if(turned) {
+				t := xpose(k.st);
+				(t.mt, t.mb) = (t.mb, t.mt);
+				(t.top, t.bottom) = (t.bottom, t.top);
+				k.st = t;
+			} else {
+				t := ref *k.st;
+				wm := t.wmode;
+				t.wmode = Style->WMvrl;
+				t = xpose(t);
+				t.wmode = wm;
+				k.st = t;
+			}
+		} else
+			k.st = xpose(k.st);
+		if(k.fl != nil && !k.fl.xposed)
+			k.fl = xpose(k.fl);
+		xposekids(k, kt);
+	}
+}
+
+# a vertical writing mode whose blocks go left to right: laid out as
+# vertical-rl's and turned over (mirror)
+lrmode(wm: int): int
+{
+	return wm == Style->WMvlr || wm == Style->WMslr;
 }
 
 # a style as a box of a vertical writing mode laid out across sees it:
@@ -3499,11 +3544,12 @@ central(b: ref Box, f: ref Typeface): real
 }
 
 # b's lines, laid out in a subtree to be turned over, have their glyphs
-# turned cw (vertical-lr's, or vertical-rl's inside it): their over side
-# is where their under side will be (fragmetrics)
+# turned cw (vertical-lr's; vertical-rl's inside it is not turned over,
+# xposekids): their over side is where their under side will be
+# (fragmetrics)
 turnedlines(b: ref Box): int
 {
-	return turning && b != nil && vert(b.st.wmode) && b.st.wmode != Style->WMslr;
+	return turning && b != nil && b.st.wmode == Style->WMvlr;
 }
 
 orthlay(in: ref Box, a, cbh, forced, bs: int)
@@ -3612,6 +3658,8 @@ mirror(b: ref Box)
 			continue;
 		if(!isabs(k) && !k.inl)
 			k.y = b.h - k.y - k.h;
+		if(k.orth == nil && k.st.xposed && vert(k.st.wmode) && !lrmode(k.st.wmode) && k.kind != Kinline && k.kind != Ktext)
+			continue;	# vertical-rl inside: laid out as it is drawn, only moved
 		mirror(k);
 	}
 	for(pl := b.pos; pl != nil; pl = tl pl)
@@ -5836,11 +5884,14 @@ gridbaseline(g: ref Gi, st: ref Style->St): int
 	# such an item does not take part (Align 3 §9.3)
 	if(ks.height.pct != 0.0 || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0)
 		return 0;
+	bk := 0;
 	if(as == Style->ALbaseline)
-		return 1;
-	if(as == Style->ALlastbaseline)
-		return 2;
-	return 0;
+		bk = 1;
+	else if(as == Style->ALlastbaseline)
+		bk = 2;
+	if(bk != 0 && st.xposed && g.box.orth == nil && vert(ks.wmode) && lrmode(ks.wmode) != lrmode(st.wmode))
+		bk = 3 - bk;	# its block flow the other way: its first baseline is on the grid's end side (Align 3 §9.1; grid-self-baseline-002)
+	return bk;
 }
 
 # justify-self: baseline in a column (Align 3 9.3), as Chromium shares
@@ -6061,10 +6112,26 @@ gitembase(k: ref Box, bk: int): int
 # or, with none, its border box's bottom
 itemlastbase(k: ref Box): int
 {
+	if(unturned(k)) {
+		# its first baseline, from its bottom, where its block start is
+		(ok, by) := firstbaseline(k);
+		if(!ok)
+			by = 0;
+		return k.mb + by;
+	}
 	(ok, by) := lastbaseline(k);
 	if(!ok)
 		by = k.h;
 	return k.h + k.mb - by;
+}
+
+# a vertical-rl box in a subtree turned over, which is not turned with
+# it (xposekids): its block start is at the bottom of where it is laid
+# out; its first and last baselines change sides (gridbaseline;
+# grid-self-baseline-002)
+unturned(k: ref Box): int
+{
+	return turning && k.orth == nil && k.st.xposed && vert(k.st.wmode) && !lrmode(k.st.wmode);
 }
 
 # the first item of a row flex container's first line aligned by
@@ -6210,6 +6277,12 @@ narrowestlines(rl: list of int, gap, nl: int): int
 # with none, its border box's bottom (Align 3 §9.1)
 itembase(k: ref Box): int
 {
+	if(unturned(k)) {
+		(ok, by) := lastbaseline(k);
+		if(!ok)
+			by = k.h;
+		return k.mt + k.h - by;
+	}
 	(ok, by) := firstbaseline(k);
 	if(!ok) {
 		by = k.h;

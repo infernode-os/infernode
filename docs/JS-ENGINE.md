@@ -2119,6 +2119,68 @@ is code made from a page's input); a scheduler change as a page-load
 speed-up (above); `Slicelong` below 500 µs; halving in place of the
 proportional cut; a clock reading at every scheduler pass.
 
+### Future work: the large pieces
+
+The changes of December 2026 took what could be had a function or a
+table at a time; the last of them were worth 5 to 20% each on their
+own benchmark, and nothing of that size is left that is known.  What
+remains is larger: each of these is a design of its own, days to
+weeks, and is written here so that it starts from the measurements
+and not from a guess.  The numbers in brackets are items of the list
+above.
+
+- **A function's compile context kept with its code** (1).  Kept
+  code is found by the function's text, but a function nobody has
+  called still needs its script's top level parsed and compiled to
+  find its scopes.  Recording, with each kept function, the scope
+  chain it was compiled in (the names and slots of each enclosing
+  scope) would let a later page take a function with no parse at
+  all.  Worth 250 + 140 ms on a LinkedIn module, 20 to 200 ms a
+  page elsewhere; the risk is a kept function compiled against
+  scopes that are no longer the page's, which `jspagecode=2`
+  checks today and would have to go on checking.
+- **Kept code across sessions** (4).  A second visit tomorrow costs
+  what a first visit costs today (150 to 700 ms of parsing, 300 to
+  1,200 of first calls).  It needs a file format for `Code`, a key
+  that cannot be forged by another origin, and a decision about who
+  may write the store: code read from a file is code made from
+  input, the objection to the compiled tier in another form.  The
+  questions are in "Script evaluation", open 2; the answer is a
+  security review before it is code.
+- **A syntax tree that costs less to make** (2).  Parsing is 275 ns
+  a character and most of it is allocation: a tree in arrays (nodes
+  as indices into a few growing arrays rather than a heap cell
+  each) would take perhaps half of it, and is a rewrite of
+  `jsparse.b`, `jscheck.b` and the tree's readers in `jscomp.b`,
+  about 9,000 lines, with test262 and `jsp -H` over the 10,115
+  mirrored scripts as its check.  The smaller steps first: a
+  `Member` holding its name, names' nodes shared.
+- **A code generator that makes one pass** (3).  A first call is
+  0.3 ms: 56% parsing the body, 11% scopes, 24% code.  Scopes and
+  code walk the tree separately; one walk, and code emitted from
+  the parser for the plain cases, is the same size of work as the
+  tree above and is better done with it.
+- **Host calls** (6).  Once code is kept, evaluation is a tenth or
+  less of a realm's time on the pages measured; the rest is DOM
+  work, layout asked for by scripts, and fetches.  The first step
+  is small and is the one to do next: a tally by host call in
+  `/env/jstime`.  What follows from it (DOM operations moved from
+  `lib/js/dom.js` to Limbo, layout answers kept until something
+  changes) cannot be sized until that table exists.
+- **Outside the engine** (5, 8).  On a first visit to Target the
+  engine holds the VM 2.9 s of 6.5; Style 1.5 s, the idle collector
+  0.8 to 1.0, and 15,000 9P messages are each two reads.  Style
+  matching (rules indexed by what an element can match, results
+  shared between like siblings) is likely the largest single gain
+  left for a page's time to first paint, and is not JavaScript
+  work.  A read of a whole 9P message in one call is small and
+  touches every mount.  Frees that hold the VM want a free list
+  drained a slice at a time, in `libinterp/heap.c`.
+
+Not on the list, deliberately: making machine code or Dis from a
+page's functions ("Tiering"), and any C in the emulator for the
+engine's sake (`js_notier_test.sh` holds both).
+
 How to measure again (with the mirror, `tools/ref/mirror.py --scripts --offline`, so no network):
 `/env/jstime=0` prints a realm's times when it ends; `jspagecode`
 0, 1 or 2 turns keeping off, on, or on and checked;

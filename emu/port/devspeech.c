@@ -672,6 +672,8 @@ ended(short *pcm, long n)
 }
 
 #ifdef KOKORO
+static void fliteup(void);
+
 /*
  * The voice made ready as well: a question spoken is answered aloud,
  * and the first answer after the app starts waited 4.2 s for a neural

@@ -484,6 +484,59 @@ testGrepReadFails(t: ref T)
 	t.assert(hasstr(r, "grepfail.txt"), "the file named: " + r);
 }
 
+# The mail tool checks what it is given before it writes: flags are
+# seen and flagged alone (it wrote any flag, \Deleted among them, which
+# removes mail on a server that expunges), a uid is digits and a box
+# one name (both were pasted into a path).  There is no /mnt/mail here,
+# so an argument that passes is answered with "cannot read mail
+# accounts" and one that does not with its own refusal, before any
+# file is opened.
+testMailArgs(t: ref T)
+{
+	mail := loadtool("mail");
+	if(mail == nil) {
+		t.skip("mail tool not available");
+		return;
+	}
+	refused := array[] of {
+		"flag 12 Deleted", "flag 12 +Deleted", "flag 12 -Deleted",
+		"flag 12 deleted", "flag 12 \\Deleted", "flag 12 Draft",
+		"flag 12 Answered", "flag 12 seen Deleted", "flag 12 bogus",
+		"flag 12 +", "flag 12 seenx",
+	};
+	for(i := 0; i < len refused; i++) {
+		r := mail->exec(refused[i]);
+		t.assert(hasstr(r, "seen and flagged only"), refused[i] + ": " + r);
+	}
+	baduid := array[] of {
+		"flag ../../ctl seen", "flag 12/../13 seen", "flag -1 seen",
+		"flag 12a seen", "flag 99999999999 seen",
+		"read ../102", "read 1/2", "read .", "read 12\n13",
+	};
+	for(i = 0; i < len baduid; i++) {
+		r := mail->exec(baduid[i]);
+		t.assert(hasstr(r, "bad uid"), baduid[i] + ": " + r);
+	}
+	badbox := array[] of {
+		"list ..", "list .", "list a/b", "list ../../ctl", "unread /",
+		"read 12 ../INBOX", "read 12 a/b", "list IN\nBOX", "list a\rb",
+		"list a\u007fb",
+	};
+	for(i = 0; i < len badbox; i++) {
+		r := mail->exec(badbox[i]);
+		t.assert(hasstr(r, "bad box"), badbox[i] + ": " + r);
+	}
+	taken := array[] of {
+		"flag 12 seen", "flag 12 +Seen", "flag 12 -seen", "flag 12 Flagged",
+		"flag 12 -flagged +seen", "flag 12 \\Seen", "read 12", "read 12 Archive",
+		"list", "list [Gmail]:Sent Mail"[0:17], "unread INBOX",
+	};
+	for(i = 0; i < len taken; i++) {
+		r := mail->exec(taken[i]);
+		t.assert(hasstr(r, "cannot read mail accounts"), taken[i] + ": " + r);
+	}
+}
+
 # Lines that are not text: NULs, bytes that are no UTF-8, terminal
 # escapes, a line of 20000 characters.  read showed a line with a NUL as
 # empty and joined the next to it (%s ends at a NUL); grep showed it
@@ -599,6 +652,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("TodoStatus", testTodoStatus);
 	run("GrepReadFails", testGrepReadFails);
 	run("OddLines", testOddLines);
+	run("MailArgs", testMailArgs);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -21477,6 +21477,40 @@ span(ln: ref Ln, b: ref Box, last: int): ref Frag
 	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, 0, 0, level, 0, 0, 0.0, 0.0, 0.0, 0);	# ends where the next content starts
 }
 
+# the families after a web family f its unicode-range leaves the
+# characters of s to, each once
+usedfaces(f: ref Typeface, s: string): list of ref Typeface
+{
+	r: list of ref Typeface;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		g := f;
+		while(g != nil && g.parts != nil && !inparts(g.parts, c))
+			g = g.next;
+		if(g == nil || g == f)
+			continue;
+		for(l := r; l != nil; l = tl l)
+			if(hd l == g)
+				break;
+		if(l == nil)
+			r = g :: r;
+	}
+	return r;
+}
+
+inparts(parts: array of ref Fonts->Part, c: int): int
+{
+	for(i := 0; i < len parts; i++) {
+		rg := parts[i].ranges;
+		if(rg == nil)
+			return 1;
+		for(j := 0; j + 1 < len rg; j += 2)
+			if(c >= rg[j] && c <= rg[j+1])
+				return 1;
+	}
+	return 0;
+}
+
 lineheight(st: ref St, f: ref Typeface): real
 {
 	case st.lineheight.kind {
@@ -23063,6 +23097,18 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 			fc = face(st);
 		lh := lineheight(st, fc);
 		(a, d) = leading(lh, fc.ascent, fc.descent);
+		if(st.lineheight.kind != Style->Lnum && st.lineheight.kind != Style->Lpx && fc.parts != nil && f.kind == Ftext) {
+			# line-height: normal: the fonts its glyphs come from, each
+			# with its own (CSS 2.2 §10.8.1, as Blink has it; line-height-205)
+			for(fl := usedfaces(fc, f.text); fl != nil; fl = tl fl) {
+				nf := hd fl;
+				(na, nd) := leading(nf.normal, nf.ascent, nf.descent);
+				if(na > a)
+					a = na;
+				if(nd > d)
+					d = nd;
+			}
+		}
 		c := central(b, fc);
 		(a, d) = (a - c, d + c);
 		if(f.kind == Ftext && f.box.kind == Kmarker && f.box.img != nil && real f.box.ih > a)

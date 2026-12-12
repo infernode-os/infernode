@@ -532,6 +532,16 @@ build_kernel() {
             "/dis/mount.dis=$ROOT/dis/mount.dis"
             # a TCP client for the network-console interface check
             "/dis/dial.dis=$ROOT/dis/dial.dis"
+            # bt9p and what it loads, to bring up a controller through #H
+            # (section 3b: a fake one on QEMU's PL011)
+            "/dis/bt9p.dis=$ROOT/dis/bt9p.dis"
+            "/dis/lib/bthci.dis=$ROOT/dis/lib/bthci.dis"
+            "/dis/lib/att.dis=$ROOT/dis/lib/att.dis"
+            "/dis/lib/audit.dis=$ROOT/dis/lib/audit.dis"
+            "/dis/lib/rfcomm.dis=$ROOT/dis/lib/rfcomm.dis"
+            "/dis/lib/sdp.dis=$ROOT/dis/lib/sdp.dis"
+            "/dis/lib/smp.dis=$ROOT/dis/lib/smp.dis"
+            "/dis/lib/l2cap.dis=$ROOT/dis/lib/l2cap.dis"
 
             # An authenticated 9P connection, both ends on this kernel:
             # listen serves export / after Keyring->auth, mount takes it
@@ -1251,6 +1261,31 @@ p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img,
                      stderr=subprocess.DEVNULL)
 
 seen = bytearray()
+HCI = os.environ.get("PL011PEER") == "hci"
+# PL011PEER=hci: the peer is a Bluetooth controller, as on a board, not an
+# echo. Each H4 command (01, opcode, length, parameters) is answered with
+# a Command Complete event (04 0e) carrying status 0 and the return
+# parameters bt9p reads for it; anything else is kept and not answered.
+RET = {
+    0x1001: bytes([8, 0, 0, 8, 0x0f, 0, 0, 0]),	# Read_Local_Version: 4.2, Broadcom (15)
+    0x1009: bytes([0x42, 0, 0, 0xeb, 0x27, 0xb8]),	# Read_BD_ADDR: b8:27:eb:00:00:42
+    0x1005: bytes([0xfd, 0x03, 0x40, 8, 0, 0, 0]),	# Read_Buffer_Size: ACL 1021 x8
+    0x2002: bytes([0, 0, 0]),			# LE_Read_Buffer_Size: the ACL pool
+    0x1002: bytes(64),				# Read_Local_Supported_Commands
+    0x1003: bytes(8),				# Read_Local_Supported_Features
+    0x0c14: bytes(248),				# Read_Local_Name
+}
+ncmds = 0
+def answer(s, pend):
+    global ncmds
+    while len(pend) >= 4 and pend[0] == 0x01 and len(pend) >= 4 + pend[3]:
+        op = pend[1] | pend[2] << 8
+        del pend[:4 + pend[3]]
+        r = bytes([1, op & 0xff, op >> 8, 0]) + RET.get(op, b"")
+        s.sendall(bytes([0x04, 0x0e, len(r)]) + r)
+        ncmds += 1
+    if pend and pend[0] != 0x01:
+        del pend[:]		# not a command: kept in seen, not answered
 def peer():
     s = None
     for _ in range(100):
@@ -1261,6 +1296,7 @@ def peer():
             time.sleep(0.1)
     if s is None:
         return
+    pend = bytearray()
     while True:
         try:
             d = s.recv(4096)
@@ -1269,7 +1305,11 @@ def peer():
         if not d:
             return
         seen.extend(d)
-        s.sendall(d)
+        if HCI:
+            pend.extend(d)
+            answer(s, pend)
+        else:
+            s.sendall(d)
 threading.Thread(target=peer, daemon=True).start()
 
 buf = bytearray()
@@ -1319,7 +1359,10 @@ time.sleep(0.3)
 p.kill()
 p.wait()
 sys.stdout.write(bytes(buf).decode(errors="replace"))
-sys.stdout.write("\nPL011-PEER-SAW: " + bytes(seen).decode(errors="replace") + "\n")
+if HCI:
+    sys.stdout.write("\nPL011-PEER-ANSWERED: %d commands, %d bytes\n" % (ncmds, len(seen)))
+else:
+    sys.stdout.write("\nPL011-PEER-SAW: " + bytes(seen).decode(errors="replace") + "\n")
 PYEOF
 }
 
@@ -1461,7 +1504,7 @@ QEMUARGS="$2"
 SHARED="$ROOT/os/bcm"
 SHAREDSKIP="rng200.c"		# the BCM2837 has the BCM2835's generator: os/bcm2837/random.c
 ARCHSKIP="gic.c clockgt.c"	# the BCM2837 has its own controller: os/bcm2837/intr.c, clock.c
-PORTSKIP="devhci.c ethermii.c pci.c usbxhci.c usbxhcipci.c"	# a PHY library, a bus and what is on it: this board has none
+PORTSKIP="ethermii.c pci.c usbxhci.c usbxhcipci.c"	# a PHY library, a bus and what is on it: this board has none
 SERIALARGS="-serial null -serial stdio"
 
 [[ -d "$SRC" ]] || { echo "ERROR: $SRC not found" >&2; exit 1; }
@@ -2786,21 +2829,21 @@ else
 fi
 
 #
-# 3b. Serial ports as files: #t, and the console that now comes in
-#     through it.
+# 3b. Serial ports as files, and the radio's UART as #H.
 #
-#     eia1 is the mini-UART the shell above was typed at; this session
-#     was typed at it too, byte by byte through the receive interrupt
-#     rather than the 10ms poll it replaced. eia0 is the PL011, which
-#     on a Pi 3 is wired to the radio and here to a socket with an echo
-#     peer on it (pl011_session), so a write comes back as a read.
+#     #t has the board's serial ports. Its eia0 is the mini-UART the
+#     shell above was typed at; this session was typed at it too, byte
+#     by byte through the receive interrupt rather than the 10ms poll it
+#     replaced. The PL011 is not in #t: on a Pi 3, a 3B+ and a Zero 2 W
+#     it is wired to the radio, and it is #H's (#1330, hci(3)). Until
+#     then it was eia0, and a program opening eia0 for a GPS took the
+#     radio's line.
 #
-#     The port is held open by a background sleep for the duration:
-#     #t enables a UART on its first open and disables it on its last
-#     close, and a receiver disabled between two shell commands would
-#     lose the peer's echo in the gap. That is not a bug to work around
-#     -- a program that owns the port keeps it open -- it is how the
-#     test has to hold the port to stand in for one.
+#     Here the PL011 goes to a socket with a fake controller on it
+#     (pl011_session, PL011PEER=hci) that answers each H4 command with a
+#     Command Complete. bt9p runs on /dev/hci0/data and brings it up:
+#     whole packets out through #H, whole events back, the line set to
+#     the ROM's rate first, and no byte lost or out of frame.
 #
 #     The long echo is the burst check. The old polled console lost
 #     everything past the 16-byte FIFO of anything a script sent at it
@@ -2809,91 +2852,67 @@ fi
 #     whole line, and it is the assertion to run on the board.
 #
 LONGLINE="burst-0123456789abcdefghijklmnopqrstuvwxyz-0123456789abcdefghijklmnopqrstuvwxyz-0123456789abcdefghijklmnopqrstuvwxyz-0123456789abcdefghijklmnopqrstuvwxyz-end"
+export PL011PEER=hci
 PLOUT="$(pl011_session "$BUILD/$PLAT-kernel.img" \
         "bind -a '#t' /dev" \
-        'ls /dev/eia0 /dev/eia0ctl /dev/eia0status /dev/eia1 /dev/eia1ctl /dev/eia1status' \
-        'cat /dev/eia1status' \
+        'ls /dev/eia0 /dev/eia0ctl /dev/eia0status' \
+        'ls /dev/eia1' \
         'cat /dev/eia0status' \
-        'sleep 120 <> /dev/eia0 &' \
-        'sleep 1' \
-        'echo b921600 > /dev/eia0ctl' \
-        'echo m1 > /dev/eia0ctl' \
-        'cat /dev/eia0status' \
-        'echo zzz > /dev/eia0ctl' \
-        '@7 echo -n PL011-LOOPBACK-42 > /dev/eia0; sleep 3; echo; {for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 {read 1}} < /dev/eia0; echo' \
-        '@7 echo -n second-frame > /dev/eia0; sleep 3; echo; {for i in 1 2 3 4 5 6 7 8 9 10 11 12 {read 1}} < /dev/eia0; echo' \
-        'cat /dev/eia0status' \
+        "bind -a '#H' /dev" \
+        'ls /dev/hci0' \
+        '@4 bt9p -t /dev/hci0/data' \
+        '@8 echo up > /net/bt/ctl' \
+        'cat /net/bt/status' \
+        'cat /dev/hci0/status' \
         "echo $LONGLINE" \
         'echo 0 > /dev/jit; /dis/echo.dis JIT-TO-INTERP-HANDOFF-OK; echo 1 > /dev/jit' \
         'ls -d /mnt/mntprobe; /dis/echo.dis MNT-PROBE-DONE')"
+unset PL011PEER
 PLOUT="$(tr -d '\r' <<<"$PLOUT")"
 printf '%s\n' "$PLOUT" > "$BUILD/$PLAT-shell-pl011.txt"
-[[ "$VERBOSE" -eq 1 ]] && { echo "  --- #t session ---"; echo "$PLOUT"; }
+[[ "$VERBOSE" -eq 1 ]] && { echo "  --- #t and #H session ---"; echo "$PLOUT"; }
 
 OUT_SAVED="$OUT"; OUT="$PLOUT"
-check "/dev/eia1status"                 "#t binds at /dev: eia0 (PL011) and eia1 (mini-UART) with ctl and status files"
-# The three status lines asserted here differ from one another (r1; r0;
-# b921600 m1), so each is looked for wherever it is. They used to be
-# required on the line after the command that asked for them, and on a
-# busy host the next command's echo can get there first.
+check "/dev/eia0status"                 "#t binds at /dev: eia0 (the mini-UART) with ctl and status files"
+if grep -q "eia1.*does not exist" <<<"$PLOUT"; then
+    pass "#t has no second port: the PL011 is not in #t (#1330)"
+else
+    fail "#t still serves an eia1: the PL011 is in #t as well as #H"
+fi
 if grep -q '^b115200 c0 d0 e0 l8 m0 pn r1 s1' <<<"$PLOUT"; then
-    pass "eia1status describes the console: 115200 8n1, no flow control"
+    pass "eia0status describes the console: 115200 8n1, no flow control"
 else
-    fail "eia1status did not read back as the console's settings"
+    fail "eia0status did not read back as the console's settings"
 fi
-if grep -q '^b115200 c0 d0 e0 l8 m0 pn r0 s1' <<<"$PLOUT"; then
-    pass "eia0status reads before the port is ever opened: 115200 8n1, nothing asserted"
+if grep -q '^/dev/hci0/data' <<<"$PLOUT" && grep -q '^/dev/hci0/ctl' <<<"$PLOUT" && grep -q '^/dev/hci0/status' <<<"$PLOUT"; then
+    pass "#H serves hci0: data, ctl and status"
 else
-    fail "eia0status did not read back sensibly before the first open"
+    fail "#H did not list hci0's data, ctl and status"
 fi
-check "clock(default)"                  "the PL011 disbelieved QEMU's 3MHz UART clock and used the firmware default (48MHz)"
-if grep -q '^b921600 c0 d0 e0 l8 m1 pn r1 s1' <<<"$PLOUT"; then
-    pass "eia0ctl took b921600 and m1: baud and hardware flow control are set through the file"
+if grep -q '^transport pl011' <<<"$PLOUT" && grep -q '^baud 115200' <<<"$PLOUT" && grep -q '^flow on' <<<"$PLOUT"; then
+    pass "hci0's status: the PL011 at the ROM's 115200, flow control on"
 else
-    fail "eia0ctl's b921600/m1 did not show in eia0status"
+    fail "hci0's status did not say pl011, 115200 and flow on: $(grep -E '^(transport|baud|flow) ' <<<"$PLOUT" | tr '\n' ' ')"
 fi
-check "bad arg"                         "an unknown ctl verb is refused with an error, not swallowed"
-# Each round trip is ONE command line: write, wait for the echo to be
-# back and staged, print a newline, read, print a newline. It used to be
-# a write typed at one second and a read typed at the next, which left
-# two things to the pace of whatever machine ran it. The reply might
-# not be back when the read began, and the read's output might land in
-# the middle of the next line being typed rather than at column 0. On
-# a CI runner it did: every byte made the trip (rx(29) tx(29), and the
-# peer saw both frames) and the check still failed, with the second
-# frame staged and never read -- staged(29) read(17) qlen(12).
-#
-# And each frame is read by COUNT, a byte at a time (read 1, as many
-# times as the frame is long: dd is not in the image), not with one read.
-# A read of the device returns one staging pass's worth, which is what
-# a serial line owes its reader and no more; on a busy host the echo
-# comes back in pieces (a transcript under load: "PL011-LOOPBACK", then
-# "-42" to the read that was meant for the second frame), and "one read
-# is one frame" was the test's assumption, never the driver's promise.
-if grep -q '^PL011-LOOPBACK-42' <<<"$PLOUT"; then
-    pass "bytes written to /dev/eia0 came back through the PL011's receive interrupt"
+if grep -q '^clock 48000000' <<<"$PLOUT"; then
+    pass "the PL011 disbelieved QEMU's 3MHz UART clock and used the firmware default (48MHz)"
 else
-    fail "the loopback through /dev/eia0 did not return PL011-LOOPBACK-42"
+    fail "hci0's clock is not the firmware default 48MHz: $(grep -E '^clock ' <<<"$PLOUT")"
 fi
-if grep -q '^second-frame' <<<"$PLOUT"; then
-    pass "a second write/read round trip on the still-open port"
+if grep -q '^up 1' <<<"$PLOUT" && grep -q '^addr b8:27:eb:00:00:42' <<<"$PLOUT"; then
+    pass "bt9p brought the controller up through #H: up, and the address the controller gave"
 else
-    fail "the second /dev/eia0 round trip did not return"
+    fail "bt9p on /dev/hci0/data did not come up with the controller's address: $(grep -E '^(up|addr) ' <<<"$PLOUT" | tr '\n' ' ')"
 fi
-if grep 'PL011-PEER-SAW' <<<"$PLOUT" | grep -q 'PL011-LOOPBACK-42second-frame'; then
-    pass "the peer on the PL011 saw exactly the bytes written, in order, with nothing between"
+# every command bt9p wrote was one packet out, and each Command Complete
+# one packet in: the device's counts and the peer's agree, nothing lost
+TX=$(grep -o '^tx [0-9]*' <<<"$PLOUT" | tail -1 | cut -d' ' -f2)
+RX=$(grep -o '^rx [0-9]*' <<<"$PLOUT" | tail -1 | cut -d' ' -f2)
+NP=$(grep -o 'PL011-PEER-ANSWERED: [0-9]*' <<<"$PLOUT" | grep -o '[0-9]*$')
+if [[ -n "$TX" && "$TX" -ge 5 && "$TX" == "$NP" && "$RX" == "$NP" ]] && grep -q '^lost 0' <<<"$PLOUT" && grep -q '^badtype 0' <<<"$PLOUT"; then
+    pass "#H framed every packet: $TX commands out, $RX events in, the peer answered $NP; none lost, none out of frame"
 else
-    fail "the PL011 peer did not see PL011-LOOPBACK-42 then second-frame back to back"
-fi
-# The status file's third and fourth lines count the bytes at each hop:
-# interrupt handler, staging into the queue, out to readers. After two
-# round trips of 17 and 12 bytes all three must say 29, and so must tx.
-# On the board these are what told a reply eaten by another reader from
-# a reply that never came; here they prove the counters count.
-if grep -q 'intrs([1-9][0-9]*) rx(29) tx(29)' <<<"$PLOUT" && grep -q 'staged(29) read(29)' <<<"$PLOUT"; then
-    pass "eia0status counts the bytes at every hop: 29 in through the interrupt, 29 staged, 29 read, 29 out"
-else
-    fail "eia0status byte counters did not all read 29 after the two round trips: $(grep -o 'intrs.*' <<<"$PLOUT" | tail -1; grep -o 'staged.*' <<<"$PLOUT" | tail -1)"
+    fail "#H's counts and the peer's disagree: tx=$TX rx=$RX peer=$NP; $(grep -E '^(lost|badtype) ' <<<"$PLOUT" | tr '\n' ' ')"
 fi
 if [[ "$(grep -c "$LONGLINE" <<<"$PLOUT")" -ge 2 ]]; then
     pass "a ${#LONGLINE}-byte line typed at the console arrived intact through the receive interrupt (echo and output)"
@@ -6975,7 +6994,7 @@ SERIALARGS="-serial null -serial stdio"
 SHARED="$ROOT/os/bcm"
 SHAREDSKIP=""
 ARCHSKIP=""
-PORTSKIP="devhci.c"	# the radio is #t's eia0 here until its #H entry (#1330)
+PORTSKIP=""
 
 [[ -d "$SRC" ]] || { echo "ERROR: $SRC not found" >&2; exit 1; }
 platform_flags

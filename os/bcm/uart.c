@@ -31,20 +31,38 @@
 #include "fns.h"
 #include "board.h"
 #include "../port/uart.h"
+#include "../port/hci.h"
 
 /*
- * The board's UARTs, in the order that names them under #t:
- * eia0 is the PL011 (the radio's), eia1 the mini-UART (the console's).
- * docs/BLUETOOTH.md fixes those names; bt9p opens /dev/eia0.
+ * The board's UARTs, in the order that names them under #t: eia0 is
+ * the mini-UART, the console's (devuart.c finds the console by its
+ * flag, not its place). The PL011 is wired to the radio and is #H's
+ * alone (#1330, hci.h): it was eia0 until then, and #t now has the
+ * serial ports a board is given.
  */
 extern PhysUart pl011physuart;
 extern PhysUart miniphysuart;
 
 PhysUart* physuart[] = {
-	&pl011physuart,
 	&miniphysuart,
 	nil,
 };
+
+/*
+ * The radio's UART for #H. No power switch yet: the radio is left on,
+ * as the firmware leaves it. On the 3B+ its BT_ON is the firmware
+ * expander's pin 0 (docs/BLUETOOTH.md), reachable through the mailbox
+ * as WL_ON is. The Pi 5's (os/bcm2712/uartbt.c) holds the controller's
+ * CTS deasserted across BT_ON's rising edge, or it comes up in autobaud
+ * mode and answers only HCI_Reset; a board here gets a power function
+ * once that, a reset and then "up" have been tested on it.
+ */
+#ifndef RP1GPIO	/* the Pi 5's is os/bcm2712/uartbt.c's */
+Hcitransport hcitransports[] = {
+	{ "hci0", &pl011physuart, nil },
+	{ nil },
+};
+#endif
 
 static ulong corehz;	/* what the mini-UART's divisor was computed from */
 

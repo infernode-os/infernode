@@ -160,3 +160,5 @@ css/css-position/sticky/position-sticky-large-top.tentative.html
 css/CSS2/text/text-transform-bicameral-021.xht
 # 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
 css/css-text/word-break/word-break-break-all-006.html
+# 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
+css/css-backgrounds/color-mix-currentcolor-outline-repaint.html

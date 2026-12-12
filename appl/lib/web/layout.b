@@ -23984,8 +23984,26 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 			paintcontent(layer, b, r, inner, canvasbg);
 			(rtl, rtr, rbr, rbl) := radii(b);
 			pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
-			roundeddraw(dst, inner, layer, inner.min, rrect(pr, innerradius(rtl, b.bl, b.bt), innerradius(rtr, b.br, b.bt),
-				innerradius(rbr, b.br, b.bb), innerradius(rbl, b.bl, b.bb)));
+			(rtl, rtr, rbr, rbl) = (innerradius(rtl, b.bl, b.bt), innerradius(rtr, b.br, b.bt), innerradius(rbr, b.br, b.bb), innerradius(rbl, b.bl, b.bb));
+			st := b.st;
+			if(st.overflowx == Style->Oclip && st.overflowy == Style->Oclip && (st.clipmargin > 0 || st.clipbox != Style->CBpadding)) {
+				# overflow-clip-margin's edge: its box widened by the
+				# margin, each corner's radius by the margin too, as
+				# Blink has it, a square corner included
+				# (Overflow 4 §3.4; overflow-clip-margin-border-radius, -002)
+				case st.clipbox {
+				Style->CBborder =>
+					pr = r;
+					(rtl, rtr, rbr, rbl) = radii(b);
+				Style->CBcontent =>
+					pr = Rect((pr.min.x + b.pl, pr.min.y + b.pt), (pr.max.x - b.pr, pr.max.y - b.pb));
+					(rtl, rtr, rbr, rbl) = (innerradius(rtl, b.pl, b.pt), innerradius(rtr, b.pr, b.pt), innerradius(rbr, b.pr, b.pb), innerradius(rbl, b.pl, b.pb));
+				}
+				m := st.clipmargin;
+				(rtl, rtr, rbr, rbl) = (max(rtl + m, 0), max(rtr + m, 0), max(rbr + m, 0), max(rbl + m, 0));
+				pr = pr.inset(-m);
+			}
+			roundeddraw(dst, inner, layer, inner.min, rrect(pr, rtl, rtr, rbr, rbl));
 			return;
 		}
 	}
@@ -24582,6 +24600,15 @@ paintcontent1(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 # whole before the next, in order-modified document order (Flexbox
 # §5.4, Grid 2 §10), in the inline content pass of the flow it is in
 # (column-fill-reverse-definite-size-001)
+# an in-flow block whose overflow clip has rounded corners: what it
+# holds is painted whole in the inline content pass, through the curve
+roundclip(k: ref Box): int
+{
+	st := k.st;
+	return st.overflowx != Style->Ovisible && st.overflowy != Style->Ovisible && !textmask && hasradius(k) &&
+		!istag(k, Dom->Thtml) && !(firstbody(k) && k.parent.st.overflowx == Style->Ovisible && k.parent.st.overflowy == Style->Ovisible);
+}
+
 hasitems(b: ref Box): int
 {
 	return (b.kind == Kflex || b.kind == Kgrid) && b.lines == nil;
@@ -24636,8 +24663,8 @@ flowbgs(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			continue;
 		if(k.st.visibility == Style->Vvisible)
 			paintself(dst, k, r, canvasbg);
-		if(k.kind == Kreplaced || hasitems(k) || mcon(k))
-			continue;	# (a multicol container's content painted whole in the inline pass, column by column)
+		if(k.kind == Kreplaced || hasitems(k) || mcon(k) || roundclip(k))
+			continue;	# (a multicol container's content painted whole in the inline pass, column by column; a rounded clip's through it, there)
 		inner := innerclip(k, r, clip);
 		if(rectok(inner)) {
 			oc := withclip(dst, inner);
@@ -24685,7 +24712,7 @@ flowfloats(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				flowfloats(dst, k, o, clip, canvasbg);
 			continue;
 		}
-		if(!inflowblock(k) || k.kind == Kreplaced || hasitems(k) || mcon(k))
+		if(!inflowblock(k) || k.kind == Kreplaced || hasitems(k) || mcon(k) || roundclip(k))
 			continue;
 		r := kidrect(k, o);
 		inner := innerclip(k, r, clip);
@@ -24730,6 +24757,12 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		if(k.kind == Kreplaced) {
 			if(k.st.visibility == Style->Vvisible)
 				paintreplaced(dst, k, r);
+		} else if(roundclip(k) && !hasitems(k) && !mcon(k)) {
+			# its content, backgrounds and floats too, through its
+			# rounded clip (overflow-clip-margin-border-radius)
+			inner := innerclip(k, r, clip);
+			if(rectok(inner))
+				clippedcontent(dst, k, r, inner, clip, canvasbg);
 		} else {
 			inner := innerclip(k, r, clip);
 			if(rectok(inner)) {
@@ -24941,6 +24974,8 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		img = cut;
 	}
 	a := int (b.st.opacity * 255.0);
+	if(textmask)
+		a = 255;	# its glyphs in background-clip: text's mask, not dimmed (clip-text-stacking-context-child)
 	mask := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, (a << 24) | (a << 16) | (a << 8) | 255);
 	if(hasmask(b.st)) {
 		# the mask layers' alpha, laid out over the border box as
@@ -25516,9 +25551,7 @@ throughmask(dst, layer: ref Image, b: ref Box, r: Rect, ck: int)
 	if(ck == Style->BOXborderarea)
 		borderareamask(m, b, r, 1, 1);
 	else {
-		textmask++;
-		paintcontent(m, b, r, lr, nil);
-		textmask--;
+		textglyphs(m, b, r, lr);
 	}
 	dst.draw(lr, layer, m, lr.min);
 }
@@ -25624,6 +25657,18 @@ shrinkrad(rad, sp: int): int
 # the padding box) (clip-text-multi-line, clip-border-area-solid)
 textmask: int;
 
+# b's text into the mask m: its glyphs, and those of what in it is a
+# layer of its own (clip-text-stacking-context-child)
+textglyphs(m: ref Image, b: ref Box, r, lr: Rect)
+{
+	textmask++;
+	paintcontent(m, b, r, lr, nil);
+	if(!isctx(b))
+		for(l := sortlayers(collectlayers(b, r.min, noclip, nil)); l != nil; l = tl l)
+			paintlayer(m, hd l, lr, nil);
+	textmask--;
+}
+
 maskedbackground(dst: ref Image, b: ref Box, r: Rect, ck: int)
 {
 	(lr, ok) := dst.clipr.clip(r);
@@ -25637,9 +25682,7 @@ maskedbackground(dst: ref Image, b: ref Box, r: Rect, ck: int)
 	if(ck == Style->BOXborderarea)
 		borderareamask(m, b, r, 1, 1);
 	else {
-		textmask++;
-		paintcontent(m, b, r, lr, nil);
-		textmask--;
+		textglyphs(m, b, r, lr);
 	}
 	dst.draw(lr, layer, m, lr.min);
 }

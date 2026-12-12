@@ -130,3 +130,7 @@ css/CSS2/tables/table-anonymous-objects-145.xht
 # 2026-12-11, failed under the full run's load, passes alone three
 # times in three on the gated build (focus moves in its onload)
 css/selectors/focus-within-012.html
+# 2026-12-12, failed under the full run's load, pass alone three times in
+# three on the gated build (each changes the page in its onload)
+css/CSS2/tables/table-anonymous-objects-119.xht
+css/css-overflow/scroll-markers/scroll-target-group-008.html

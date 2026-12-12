@@ -17031,6 +17031,7 @@ Fl: adt {
 	space:	int;		# the last thing emitted was a collapsible space
 	deco:	int;
 	decocolor:	int;
+	wstart:	int;		# no letter since the last space: text-transform: capitalize's next letter starts a word
 };
 
 # the block container whose inline content is being flattened: a
@@ -17041,7 +17042,7 @@ flatblock: ref Box;
 flatten(b: ref Box): list of ref Item
 {
 	(deco, decocolor) := flowdeco(b);
-	f := ref Fl(nil, 1, deco, decocolor);
+	f := ref Fl(nil, 1, deco, decocolor, 1);
 	oflat := flatblock;
 	flatblock = b;
 	for(i := 0; i < len b.kids; i++)
@@ -17780,7 +17781,7 @@ text(f: ref Fl, b: ref Box)
 	if(cache)
 		(ok, segs) = cachedsegs(b, st, fc, lang);
 	if(!ok) {
-		segs = textsegs(b, st, fc, lang, f.space);
+		segs = textsegs(b, st, fc, lang, f.space || f.wstart);
 		if(cache)
 			keepsegs(b, st, fc, lang, segs);
 	}
@@ -17808,6 +17809,19 @@ text(f: ref Fl, b: ref Box)
 		}
 		emit(f, segitem(g, b, fc, f));
 		f.space = g.space;
+	}
+	# a word's punctuation before its first letter, in a box before
+	# the letter's: the letter still starts the word (text-transform-cap-003)
+	for(k := len b.text - 1; k >= 0; k--) {
+		c := b.text[k];
+		if(isspace(c)) {
+			f.wstart = 1;
+			break;
+		}
+		if(bidi == nil || !bidi->punct(c)) {
+			f.wstart = 0;
+			break;
+		}
 	}
 }
 
@@ -25724,9 +25738,28 @@ shadowfill(dst: ref Image, b: ref Box, sr, r: Rect, c: int)
 	m := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
 	if(m == nil)
 		return;
-	m.fillpath(rrect(sr, rtl, rtr, rbr, rbl), 1, display.white, (0, 0));
+	# the shadow's corners are the box's grown by the spread, a radius
+	# smaller than the spread by less (Backgrounds 3 §7.2; css-box-shadow-001)
+	d := (sr.dx() - r.dx()) / 2;
+	m.fillpath(rrect(sr, spreadrad(rtl, d), spreadrad(rtr, d), spreadrad(rbr, d), spreadrad(rbl, d)), 1, display.white, (0, 0));
 	m.fillpath(rrect(r, rtl, rtr, rbr, rbl), 1, display.black, (0, 0));
 	dst.draw(mr, colorimg(c), m, mr.min);
+}
+
+spreadrad(r, d: int): int
+{
+	if(r <= 0 || d == 0)
+		return r;
+	if(d < 0) {
+		if(r + d < 0)
+			return 0;
+		return r + d;
+	}
+	q := real r / real d;
+	if(q >= 1.0)
+		return r + d;
+	q -= 1.0;
+	return ir(real r + real d * (1.0 + q*q*q));
 }
 
 # a scroll container's background attached to its contents

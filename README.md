@@ -1,6 +1,6 @@
 # InferNode analytics
 
-Snapshot captured `2026-12-12T18:27:52+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
+Snapshot captured `2026-12-13T20:17:04+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
 
 ## Engagement
 
@@ -15,17 +15,17 @@ Snapshot captured `2026-12-12T18:27:52+00:00`. Updated daily by [`.github/workfl
 
 | State | Issues | PRs |
 |---|---:|---:|
-| Open | 59 | 31 |
-| Merged | — | 1234 |
+| Open | 60 | 26 |
+| Merged | — | 1244 |
 | Closed (unmerged) | 51 | 58 |
 
 ## Release downloads
 
-Lifetime downloads across published releases: **1974** (Δ 7d +112, Δ 30d +769).
+Lifetime downloads across published releases: **1982** (Δ 7d +105, Δ 30d +752).
 
 | Release | Published | Downloads |
 |---|---|---:|
-| `v0.12.1` | 2026-11-25 | 361 |
+| `v0.12.1` | 2026-11-25 | 369 |
 | `v0.12.0` | 2026-11-24 | 144 |
 | `v0.11.0` | 2026-11-19 | 146 |
 | `v0.10.1` | 2026-11-12 | 157 |
@@ -58,10 +58,10 @@ Lifetime downloads across published releases: **1974** (Δ 7d +112, Δ 30d +769)
 
 | Release | Asset | Downloads |
 |---|---|---:|
-| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 45 |
+| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 47 |
+| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 38 |
+| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 38 |
 | `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 37 |
-| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 37 |
-| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 37 |
 | `v0.1.3` | `infernode-0.1.3-linux-amd64-gui.tar.gz` | 28 |
 | `v0.12.0` | `infernode-0.12.0-macos-arm64.dmg` | 20 |
 | `v0.12.0` | `infernode-0.12.0-linux-amd64-gui.tar.gz` | 19 |

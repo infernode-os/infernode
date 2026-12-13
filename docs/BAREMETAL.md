@@ -831,7 +831,7 @@ Inferno; `groff -man -Tutf8 man/3/gpio` on the host.)
 | `#I` | `/net` | `tcp udp icmp ipifc iproute arp` … | both |
 | `#t` | `/dev` | `eia0 eia0ctl eia0status`: on the Pis the mini-UART, the console. | both |
 | `#H` | `/dev` | `hci0/data hci0/ctl hci0/status`: the Bluetooth controller, on the Pis' PL011 (the Pi 5's 16550). Bound when the card has a `bt` file. See hci(3). | Pi |
-| `#u` | `/usb` | USB endpoints | both; empty on virt |
+| `#u` | `/usb` | USB endpoints. `#uN` is device N's endpoints alone, which is what a class driver's name space is built on (drvns(2)). | both; empty on virt |
 | `#seia` | `/dev` | `eiaU0 eiaU0ctl eiaU0status`, `eiaU1…`: USB serial adapters, served by `usbserial`. Bound at boot, empty until one is plugged in. | both |
 | `#G` | `/dev/gpio/N/` | `ctl` (`function in\|out\|alt0-5`, `pull up\|down\|none`, `edge rising\|falling\|both\|none`), `level`, `event` (blocks for an edge; `<µs> <level>`) | Pi |
 | `#T` | `/dev` | `touch` — the DSI panel's raw buffer; `touch.dis` turns it into pointer events | Pi |

@@ -192,6 +192,7 @@ static Hcitype	hcitypes[Nhcis];
 static Hci*	hcis[Nhcis];
 static QLock	epslck;		/* add, del, lookup endpoints */
 static Ep*	eps[Neps];	/* all endpoints known */
+static int	devuid;		/* the last Udev.uid given; under epslck */
 static int	epmax;		/* 1 + last endpoint index used  */
 
 /*
@@ -530,6 +531,9 @@ newdev(Hci *hp, int ishub, int isroot)
 		nexterror();
 	}
 	d->nb = newusbid(hp);
+	if(++devuid <= 0)
+		devuid = 1;
+	d->uid = devuid;
 	ep = epalloc(hp);
 	ep->nb = 0;
 	ep->toggle[0] = ep->toggle[1] = 0;
@@ -659,6 +663,61 @@ epdataperm(int mode)
 	}
 }
 
+/*
+ * A view of one device: "#u3" is device 3's endpoints and nothing
+ * else of the bus -- no other device's, and not usb/ctl, which lists
+ * and controls all of them. "#u" is the whole bus, as before. The
+ * view is the attach's, kept in the channel's dev and carried by
+ * every walk from it, so a name space built on "#u3" cannot name
+ * another device's endpoint: a class driver is given its device and
+ * no more (#1437). What a device says of itself has no part in it:
+ * the number is the attacher's.
+ *
+ * The view is of the device that had the number when it was attached,
+ * by its uid, not of the number: numbers are used again (newusbid),
+ * and a view kept by a driver whose device has gone would have been
+ * of whatever was plugged in next. 0 is the whole bus.
+ */
+static int
+usbviewnb(char *spec)
+{
+	char *e;
+	ulong n;
+
+	if(spec == nil || *spec == '\0')
+		return 0;
+	if(*spec < '0' || *spec > '9')
+		return -1;
+	n = strtoul(spec, &e, 10);
+	if(*e != '\0' || n == 0 || n >= (1<<24))	/* a device number: never 0 (newusbid) */
+		return -1;
+	return n;
+}
+
+/* whether a channel with this view sees the device with this uid */
+static int
+epseen(int view, int uid)
+{
+	return view == 0 || view == uid;
+}
+
+/* the uid of the device now numbered nb, or 0 if there is none */
+static int
+devuidof(int nb)
+{
+	int i, uid;
+
+	uid = 0;
+	qlock(&epslck);
+	for(i = 0; i < epmax; i++)
+		if(eps[i] != nil && eps[i]->dev != nil && eps[i]->dev->nb == nb){
+			uid = eps[i]->dev->uid;
+			break;
+		}
+	qunlock(&epslck);
+	return uid;
+}
+
 static int
 usbgen(Chan *c, char *, Dirtab*, int, int s, Dir *dp)
 {
@@ -695,7 +754,7 @@ usbgen(Chan *c, char *, Dirtab*, int, int s, Dir *dp)
 		if(s < 0 || s >= epmax)
 			goto Fail;
 		ep = getep(s);
-		if(ep == nil || ep->name == nil){
+		if(ep == nil || ep->name == nil || !epseen(c->dev, ep->dev->uid)){
 			if(ep != nil)
 				putep(ep);
 			if(0)ddprint("skip\n");
@@ -714,19 +773,26 @@ usbgen(Chan *c, char *, Dirtab*, int, int s, Dir *dp)
 
 	case Qusbdir:				/* list #u/usb */
 	Usbdir:
-		if(s < nelem(usbdir)){
-			dir = &usbdir[s];
-			mkqid(&q, dir->qid.path, 0, QTFILE);
-			devdir(c, q, dir->name, dir->length, eve, dir->perm, dp);
-			if(0)ddprint("ok\n");
-			return 1;
+		/* the bus's own files (ctl) are the whole bus's: not in a device's view */
+		if(c->dev == 0){
+			if(s < nelem(usbdir)){
+				dir = &usbdir[s];
+				mkqid(&q, dir->qid.path, 0, QTFILE);
+				devdir(c, q, dir->name, dir->length, eve, dir->perm, dp);
+				if(0)ddprint("ok\n");
+				return 1;
+			}
+			s -= nelem(usbdir);
 		}
-		s -= nelem(usbdir);
 		if(s < 0 || s >= epmax)
 			goto Fail;
 		ep = getep(s);
 		if(ep == nil){
 			if(0)ddprint("skip\n");
+			return 0;
+		}
+		if(!epseen(c->dev, ep->dev->uid)){
+			putep(ep);
 			return 0;
 		}
 		if(waserror()){
@@ -898,7 +964,17 @@ usbinit(void)
 static Chan*
 usbattach(char *spec)
 {
-	return devattach(L'u', spec);
+	Chan *c;
+	int view;
+
+	view = usbviewnb(spec);
+	if(view < 0)
+		error(Ebadspec);
+	if(view > 0 && (view = devuidof(view)) == 0)
+		error("no such usb device");
+	c = devattach(L'u', spec);
+	c->dev = view;
+	return c;
 }
 
 static Walkqid*

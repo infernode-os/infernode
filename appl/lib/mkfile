@@ -49,6 +49,7 @@ TARG=\
 	devpointer.dis\
 	dhcpclient.dis\
 	dial.dis\
+	drvns.dis\
 	dialnorm.dis\
 	dialspeech.dis\
 	spoken.dis\
@@ -257,6 +258,7 @@ SYSMODULES=\
 	disks.m\
 	docengine.m\
 	draw.m\
+	drvns.m\
 	encoding.m\
 	env.m\
 	ethcrypto.m\

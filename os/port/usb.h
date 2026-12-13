@@ -267,6 +267,7 @@ struct Ep
 struct Udev
 {
 	int	nb;		/* USB device number */
+	int	uid;		/* this device and no other: numbers are used again, this is not (devusb's views) */
 	int	state;		/* state for the device */
 	int	ishub;		/* hubs can allocate devices */
 	int	isroot;		/* is a root hub */

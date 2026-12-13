@@ -161,6 +161,7 @@ TARG=\
 	docengine_test.dis\
 	dossrv_test.dis\
 	draw_release_test.dis\
+	drvnsprobe.dis\
 	subfont_free_test.dis\
 	pdfrender.dis\
 	pdf_hostile_test.dis\
@@ -600,6 +601,7 @@ SYSMODULES=\
 	bufio.m\
 	daytime.m\
 	draw.m\
+	drvns.m\
 	lucitheme.m\
 	git.m\
 	json.m\

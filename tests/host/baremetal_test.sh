@@ -376,6 +376,10 @@ build_kernel() {
             # touch panel's driver and mouseusb's for a USB touchscreen
             # both load it, and may start before the card is read
             "/dis/lib/touchgest.dis=$ROOT/dis/lib/touchgest.dis"
+            # a class driver's name space (drvns(2), #1437): osinit builds
+            # one for each USB driver; drvnsprobe says what is in it
+            "/dis/lib/drvns.dis=$ROOT/dis/lib/drvns.dis"
+            "/dis/tests/drvnsprobe.dis=$ROOT/dis/tests/drvnsprobe.dis"
             "/dis/diskusb.dis=$BUILD/diskusb.dis"
             "/dis/usbserial.dis=$BUILD/usbserial.dis"
             "/dis/touch.dis=$BUILD/touch.dis"
@@ -2988,6 +2992,78 @@ refute "value 85"                   "no configuration was selected from a corrup
 refute "is not one"                 "no descriptor had to be rejected as malformed"
 refute "configuration unreadable"   "every device configuration was readable"
 OUT="$OUT_SAVED"
+
+#
+#     A device's view of the bus (#1437).
+#
+#     "#uN" is device N's endpoints and nothing else: what a class
+#     driver's name space is built on, so that a driver cannot name
+#     another device's endpoint or the bus's ctl. With the hub, the
+#     network adapter and the keyboard attached, each number that has a
+#     device gives a view listing that device's endpoints alone; the
+#     bus's own view still has all of them and ctl; a number no device
+#     has, and a spec that is no number, are refused.
+#
+SAVEDARGS="$QEMUARGS"
+QEMUARGS="$QEMUARGS -device usb-kbd"
+UVOUT="$(shell_session "$BUILD/$PLAT-kernel.img" \
+        'sleep 6' \
+        'echo BUS `{ls -p /usb/usb}' \
+        "for(n in 1 2 3 4 5 6 7 8) {mkdir -p /tmp/uv\$n; if {bind '#u'^\$n /tmp/uv\$n >[2] /dev/null} {echo VIEW \$n \`{ls -p /tmp/uv\$n/usb}; if {ftest -e /tmp/uv\$n/usb/ctl} {echo CTLSEEN \$n}} {echo NOVIEW \$n}}" \
+        "mkdir -p /tmp/uvx; bind '#u3x' /tmp/uvx; bind '#u0' /tmp/uvx; bind '#u-1' /tmp/uvx; echo UVDONE" \
+        'for(n in 1 2 3 4 5 6 7 8) {/dis/tests/drvnsprobe.dis ep$n.0 /dev/keyboard /dev/consctl}; echo PROBES-DONE' \
+        'ls /dev/sysctl /n /net/tcp/clone; echo SHELL-STILL-WHOLE')"
+QEMUARGS="$SAVEDARGS"
+UVOUT="$(tr -d '\r' <<<"$UVOUT")"
+printf '%s\n' "$UVOUT" > "$BUILD/$PLAT-shell-usbview.txt"
+[[ "$VERBOSE" -eq 1 ]] && { echo "  --- usb views ---"; echo "$UVOUT"; }
+NVIEW=$(grep -c '^VIEW [0-9]* ep' <<<"$UVOUT")
+BADVIEW=$(grep '^VIEW ' <<<"$UVOUT" | awk '{ for(i = 3; i <= NF; i++) if($i !~ ("^ep" $2 "\\.[0-9]+$")) print $0 }' | wc -l)
+if [[ "$NVIEW" -ge 2 && "$BADVIEW" -eq 0 ]] && ! grep -q '^CTLSEEN' <<<"$UVOUT"; then
+    pass "#uN lists device N's endpoints alone, for each of $NVIEW devices, and not the bus's ctl"
+else
+    fail "a device's view shows more than its device: $NVIEW views, $BADVIEW with another's endpoint or ctl: $(grep -E '^(VIEW|CTLSEEN)' <<<"$UVOUT" | head -4 | tr '\n' ' ')"
+fi
+if grep -q '^BUS .*ctl' <<<"$UVOUT" && [[ "$(grep '^BUS ' <<<"$UVOUT" | grep -o 'ep[0-9]*\.0' | sort -u | wc -l)" -ge 2 ]]; then
+    pass "#u is still the whole bus: every device's endpoints, and ctl"
+else
+    fail "the bus's own view lost endpoints or ctl: $(grep '^BUS ' <<<"$UVOUT")"
+fi
+if grep -q '^NOVIEW' <<<"$UVOUT" && [[ "$(grep -c 'bad attach specifier' <<<"$UVOUT")" -ge 3 ]] && grep -q '^UVDONE' <<<"$UVOUT"; then
+    pass "a number no device has, and a spec that is no device number (3x, 0, -1), are refused"
+else
+    fail "an attach to no device, or with a bad spec, was not refused: $(grep -c 'bad attach specifier' <<<"$UVOUT") of 3 bad specs refused"
+fi
+
+#     A driver's name space (drvns(2)): what init builds for each class
+#     driver, built here by drvnsprobe for each device and then asked
+#     for what a driver has no business with. In it there is the
+#     device's own endpoints, the modules, and the sinks named, and
+#     nothing else: not another device, the bus's ctl, the console,
+#     the card, the network, the processes, /tmp, or any '#' device.
+#
+NPROBE=$(grep -c '^PROBE ep' <<<"$UVOUT")
+# every HAS is the device's own ctl or a sink that was asked for
+STRAY=$(grep '^HAS ' <<<"$UVOUT" | grep -v -E '^HAS (/usb/usb/ep[0-9]+\.0/ctl|/dev/keyboard|/dev/consctl)$' | wc -l)
+ROOTS=$(grep -E '^LIST /(\.\./\.\.)?:' <<<"$UVOUT" | sed 's/^LIST [^:]*://' | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ')
+DEVS=$(grep '^LIST /dev:' <<<"$UVOUT" | sed 's/^LIST [^:]*://' | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ')
+if [[ "$NPROBE" -ge 2 && "$STRAY" -eq 0 && "$ROOTS" == "dev dis usb " && "$DEVS" == "consctl keyboard " ]] &&
+   [[ "$(grep -c '^HAS /usb/usb/ep[0-9]*\.0/ctl' <<<"$UVOUT")" -eq "$NPROBE" ]] && grep -q '^PROBES-DONE' <<<"$UVOUT"; then
+    pass "a driver's name space holds its device, the modules and its sinks, and no other name ($NPROBE devices probed; / and /../.. are dev, dis and usb)"
+else
+    fail "a driver's name space holds more than its device and sinks: $NPROBE probed, $STRAY stray names, / is '$ROOTS', /dev is '$DEVS': $(grep '^HAS ' <<<"$UVOUT" | grep -v -E '/usb/usb/ep[0-9]+\.0/ctl|/dev/keyboard$|/dev/consctl$' | head -4 | tr '\n' ' ')"
+fi
+PVBAD=$(awk '/^PROBE ep/ { split($2, a, "."); n = substr(a[1], 3) } /^LIST \/usb\/usb:/ { for(i = 3; i <= NF; i++) if($i !~ ("^ep" n "\\.[0-9]+$")) print }' <<<"$UVOUT" | wc -l)
+if [[ "$NPROBE" -ge 2 && "$PVBAD" -eq 0 ]] && [[ "$(grep -c '^NOT /usb/usb/ctl' <<<"$UVOUT")" -eq "$NPROBE" ]]; then
+    pass "from inside it the bus is that one device: no other device's endpoints, no usb/ctl"
+else
+    fail "a driver's name space shows the bus beyond its device ($PVBAD listings with another's endpoint)"
+fi
+if grep -q '^SHELL-STILL-WHOLE' <<<"$UVOUT" && grep -q '^/dev/sysctl' <<<"$UVOUT" && grep -q '^/net/tcp/clone' <<<"$UVOUT"; then
+    pass "the shell that ran the probes still has its own name space: the narrowing was the probe's alone"
+else
+    fail "the shell lost names after a probe narrowed its own name space"
+fi
 
 #
 #     Detaching a device twice.

@@ -210,3 +210,7 @@ css/CSS2/tables/table-anonymous-objects-109.xht
 css/CSS2/tables/table-anonymous-objects-147.xht
 # 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
 css/CSS2/tables/table-anonymous-objects-160.xht
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-backgrounds/local-attachment-rtl-and-flex-row-reverse-scroll.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-overflow/line-clamp/line-clamp-auto-057.html

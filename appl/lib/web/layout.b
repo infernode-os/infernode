@@ -19545,7 +19545,8 @@ autospacepass(items: list of ref Item)
 
 setupright(b: ref Box): int
 {
-	return vert(b.st.wmode) && b.st.torient == 1;
+	wm := b.st.wmode;
+	return vert(wm) && wm != Style->WMsrl && wm != Style->WMslr && b.st.torient == 1;	# (no text-orientation in sideways-*: text-autospace-004)
 }
 
 isrtlclass(c: int): int
@@ -23056,7 +23057,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		hw += (hd hl).w;
 		(hd hl).w = 0;
 	}
-	frags = reorderline(frags, ln.para);
+	frags = reorderline(frags, ln.para, hanging == nil && hanglast == nil && align != Style->Ajustify);
 	line.frags = frags;
 	if(b.st.dirrtl) {
 		# the hanging marks in a right-to-left line: the opening one
@@ -23631,7 +23632,7 @@ markerorder(frags: array of ref Frag)
 	}
 }
 
-reorderline(frags: array of ref Frag, para: int): array of ref Frag
+reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 {
 	any := para % 2;
 	for(i := 0; i < len frags; i++)
@@ -23701,6 +23702,8 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 	for(k = n - 1; k >= 0 && (v[k].edge != 0 || v[k].frag.kind == Ftext && isblankrun(v[k].frag.text) && !breakspaces(v[k].frag)); k--)
 		lev[k] = para;
 	order := bidi->reorder(lev);
+	if(keep && sameorder(v, order, frags))
+		return frags;	# nothing moves: the logical placement, offset and rounded as a left-to-right line's, stands (bidi-span-003)
 	# each one's room is up to the next one's logical place, less any
 	# edges between, unrounded: each is placed where its run's glyphs
 	# would be, rounded once (Frag.fx), as one run of them drawn whole
@@ -23779,6 +23782,37 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 			f.fx = v[k].fx;	# its glyphs where it now is, unrounded
 		}
 	return splitspans(frags, logs, v);
+}
+
+# whether the reordering keeps the line as it is: what has width in
+# logical order left to right, and every inline box's edges where its
+# logical placement put them (a right-to-left box's only when it is
+# whole on the line with its sides alike)
+sameorder(v: array of ref Vis, order: array of int, frags: array of ref Frag): int
+{
+	last := -1;
+	for(k := 0; k < len order; k++) {
+		e := v[order[k]];
+		if(e.edge == 0 && e.frag.kind == Fatomic)
+			return 0;
+		if(e.w == 0 && e.edge == 0) {
+			if(e.frag.kind != Ftext || len e.frag.text == 0 || !isblankrun(e.frag.text))
+				return 0;
+			continue;
+		}
+		if(order[k] < last)
+			return 0;
+		last = order[k];
+	}
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		if(f.kind != Fspan || !f.box.st.dirrtl)
+			continue;
+		b := f.box;
+		if(f.first != f.last || f.first && b.ml + b.bl + b.pl != b.mr + b.br + b.pr)
+			return 0;
+	}
+	return 1;
 }
 
 # the inline box fragments before i, placed already, that are at or
@@ -25699,7 +25733,24 @@ innerclip(b: ref Box, r, clip: Rect): Rect
 		}
 	}
 	c := intersect(clip, pr);
+	if(b.tb != nil && st.overflowy != Style->Ovisible && emptycaptions(b)) {
+		# a table clips at the table box: its captions are outside
+		# it (CSS 2.1 errata §11.1.1; s-11-1-1b-001), here only where
+		# they paint nothing of their own
+		t := tablerect(b, r);
+		c = intersect(c, Rect((c.min.x, t.min.y + b.bt), (c.max.x, t.max.y - b.bb)));
+	}
 	return c;
+}
+
+emptycaptions(b: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.st.display == Style->Dtablecaption && (k.h != 0 || len k.kids != 0))
+			return 0;
+	}
+	return 1;
 }
 
 # a box that is a layer of its stacking context rather than flow content

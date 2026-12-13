@@ -596,7 +596,7 @@ zerowidth(c: int): int
 
 # the advance of c, its glyph (o, g) already looked up
 # Unicode's default ignorable code points: drawn as nothing, with no
-# advance, where no face has a glyph for one (Text 3; UAX #44's
+# advance, whether or not a face has a glyph for one (Text 3; UAX #44's
 # Default_Ignorable_Code_Point; line-break-anywhere-overrides-uax-behavior-009)
 defignorable(c: int): int
 {
@@ -611,9 +611,9 @@ defignorable(c: int): int
 
 advanceg(f: ref Typeface, o: ref OutlineFont->Face, g, c: int): real
 {
+	if(defignorable(c))
+		return 0.0;	# (even where the face has a glyph, as HarfBuzz hides them: Noto Naskh's ZWJ is a mark; overflow-wrap-shaping-001)
 	if(o == nil) {
-		if(defignorable(c))
-			return 0.0;
 		if(f.fallback != nil) {
 			s := "";
 			s[0] = c;
@@ -1120,7 +1120,7 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 				gx = x0 + w - xs[on[i]] - adv[on[i]] + xs[i] - xs[on[i]];
 		}
 		gy := p.y - int ys[i];
-		if(o == nil && defignorable(c))
+		if(defignorable(c))
 			continue;
 		if(o == nil && c >= 16rFF01 && c <= 16rFF5E) {
 			# a fullwidth form the face lacks: its ASCII letter's glyph

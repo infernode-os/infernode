@@ -3022,7 +3022,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		# the first selected option, else the first
 		sel := "";
 		for(o := nd.first; o != 0; o = next(b.d, o, n))
-			if(b.d.nodes[o].tag == Dom->Toption) {
+			if(b.d.nodes[o].tag == Dom->Toption && !undisplayed(b, o, n)) {
 				if(sel == "" || b.d.hasattr(o, "selected"))
 					sel = b.d.textof(o);
 				if(b.d.hasattr(o, "selected"))
@@ -3037,6 +3037,16 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		return r;
 	}
 	return nil;
+}
+
+# is node o, or one of its ancestors below top, display: none?  (an
+# option so is not shown: select-4-option-optgroup-display-none)
+undisplayed(b: ref B, o, top: int): int
+{
+	for(; o != 0 && o != top; o = b.d.nodes[o].parent)
+		if(o < len b.c.st && (st := b.c.st[o]) != nil && st.display == Style->Dnone)
+			return 1;
+	return 0;
 }
 
 next(d: ref Doc, n, top: int): int
@@ -16162,6 +16172,11 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			w = ir(hreal(h, hr) * ratio);
 		else
 			w = iw;
+		# a control is no replaced element: with aspect-ratio and
+		# min-width auto, no narrower than its content (Sizing 4 §5.3;
+		# aspect-ratio/select-element-001)
+		if(st.aspect > 0.0 && w < iw && st.minwidth.kind == Style->Lauto && !truereplaced(b) && !isscroller(b))
+			w = iw;
 	} else if(h < 0) {
 		if(ratio > 0.0 && bbratio(b, ratio, iw, ih))
 			h = ir(real (w + hextra(b)) / ratio) - vextra(b);
@@ -22252,6 +22267,8 @@ splitword(it: ref Item, avail: real): (ref Item, ref Item)
 		if(ke >= len s)
 			break;
 		cw := it.face.width(s[k:ke]);
+		if(joinsat(s, ke) || k > 0 && joinsat(s, k))
+			cw = it.face.width(s[0:ke] + joinmark(s, ke)) - w;	# (in the forms they join in)
 		if(w + cw > avail && k > 0)
 			break;
 		w += cw;
@@ -22261,13 +22278,36 @@ splitword(it: ref Item, avail: real): (ref Item, ref Item)
 		k = clusterend(s, 0);
 	if(k >= len s)
 		return (nil, nil);
+	# letters that join either side of the break keep their joining
+	# forms (overflow-wrap-shaping-001)
+	zj := joinmark(s, k);
 	h := ref *it;
-	h.text = s[0:k];
+	h.text = s[0:k] + zj;
 	h.w = it.face.width(h.text);
 	t := ref *it;
-	t.text = s[k:];
+	t.text = zj + s[k:];
 	t.w = it.face.width(t.text);
 	return (h, t);
+}
+
+# do the letters either side of s[k] join (Arabic and the like)?
+joinsat(s: string, k: int): int
+{
+	if(bidi == nil || k <= 0 || k >= len s)
+		return 0;
+	p := k - 1;
+	while(p > 0 && bidi->joining(s[p]) == Bidi->JT)
+		p--;
+	jp := bidi->joining(s[p]);
+	jn := bidi->joining(s[k]);
+	return (jp == Bidi->JD || jp == Bidi->JL || jp == Bidi->JC) && (jn == Bidi->JD || jn == Bidi->JR || jn == Bidi->JC);
+}
+
+joinmark(s: string, k: int): string
+{
+	if(joinsat(s, k))
+		return "\u200D";
+	return "";
 }
 
 # is k inside b (b itself counts)?

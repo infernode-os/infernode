@@ -241,18 +241,20 @@ rooms = {
     'soft':    [(7000, 1.0), (4000, 3.0)],                          # the talker's own voice dropping: not cut off
     'bang':    [(30000, 0.06), (0, 0.3), (3000, 2.0)],              # a bang as the microphone opens, then a quieter talker
     'mm':      [(9000, 0.25), (0, 0.4), (2000, 2.0)],               # a moment of someone louder, then the talker
+    'lead':    [(1500, 2.0), (7000, 1.5), (1500, 5.0)],             # the room talking as the microphone opens, then the talker over it
+    'near':    [(7000, 1.5), (2800, 6.0)],                          # the room's other voice only 8 dB under the talker
 }
 for name, parts in rooms.items():
     with open(T + '/room.' + name + '.raw', 'wb') as f:
         for amp, secs in parts:
             f.write(tone(amp, secs))
 PY
-for c in others resumes alone soft bang mm; do
+for c in others resumes alone soft bang mm lead near; do
 	INFERNODE_AUDIO_FAKE=1 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -r"$ROOT" \
 		/dis/sh.dis -c "bind -c /$T /tmp; run /tests/speech/pause.sh $c" \
 		</dev/null >>"$LOG.pause" 2>&1 || true
 done
-if [ "$(grep -c '^R done' "$LOG.pause")" = 6 ]; then
+if [ "$(grep -c '^R done' "$LOG.pause")" = 8 ]; then
 	ms=$(num pause.others heard)
 	has pause.others.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
 		pass "pause: others talking on do not keep the microphone open (off by 5 s, ${ms} ms to the engine of 8.5 s)" ||
@@ -273,6 +275,13 @@ if [ "$(grep -c '^R done' "$LOG.pause")" = 6 ]; then
 	ms=$(num pause.mm heard)
 	[ "${ms:-0}" -ge 2600 ] && [ "${ms:-0}" -le 3500 ] &&
 		pass "pause: a quarter of a second of someone louder does not shut out the talker after it (${ms} ms)" || fail "pause after a louder moment: ${ms} ms"
+	ms=$(num pause.lead heard)
+	[ "${ms:-0}" -ge 1700 ] && [ "${ms:-0}" -le 2500 ] &&
+		pass "pause: the room's voice before the talker's is dropped when the talker begins over it (${ms} ms of 8.5 s: the talker's 1.5 s and half a second before)" ||
+		fail "pause, the room speaking first: ${ms} ms to the engine"
+	ms=$(num pause.near heard)
+	has pause.near.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
+		pass "pause: another voice 8 dB under the talker's does not keep the microphone open (${ms} ms)" || fail "pause, a voice 8 dB under: $(f pause.near.at5), ${ms} ms"
 else
 	fail "the pause driver did not finish"; tail -5 "$LOG.pause"
 fi

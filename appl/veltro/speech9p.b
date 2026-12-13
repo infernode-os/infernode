@@ -733,7 +733,9 @@ Vad.speech(v: self ref Vad, r, n: int): int
 # (up quickly, down slowly, and only by sound near it), and sound well
 # under it is someone else's.  A louder voice further off cannot be
 # told from the talker's this way.
-Talkerdrop:	con 3;	# under a third of the talker's level (10 dB) is not theirs
+Talkerdrop:	con 2;	# under half the talker's level (6 dB) is not theirs: at a third, a voice 8 dB under was let in five takes of seven (2026-12-13)
+Talkerover:	con 3;	# and a voice three times what was heard so far (10 dB) is the talker beginning: what came before was the room
+Leadkeep:	con 25;	# chunks (0.5 s) before that kept, for the start of their first word
 Talkermin:	con 20;	# chunks (0.4 s) at a level before it is the talker's and shuts others out
 Talkerrun:	con 5;	# chunks (0.1 s) a sound has gone on before the level is learned from it
 
@@ -1409,6 +1411,12 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 	quiet := 0;
 	total := 0;
 	v := ref Vad(-1, 0, 0, 0);
+	# the last half second, for a talker who begins over the room's voices
+	lead := array[Leadkeep * Micchunk] of byte;
+	nlead := 0;
+	base := 0;	# the level the room's voices had when a far louder one began
+	over := 0;	# and for how long it has gone on
+	taken := 0;
 	for(;;){
 		alt {
 		<-stop =>
@@ -1435,6 +1443,42 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 				said = 1;
 		}else
 			loud = 0;
+		# The room spoke first (the microphone opened into someone's
+		# sentence), and now a voice far louder goes on: that is the
+		# talker, and what the engine has so far is not theirs.  The
+		# utterance is begun again from half a second back.  Once a
+		# talk: a talker who then raises their voice is still the talker.
+		if(nlead + n > len lead){
+			k := nlead + n - len lead;
+			lead[0:] = lead[k:nlead];
+			nlead -= k;
+		}
+		lead[nlead:] = buf[0:n];
+		nlead += n;
+		if(armed && said && !taken && v.voice > 0 && sp){
+			if(base == 0 && r >= v.voice * Talkerover)
+				base = v.voice;
+			if(base > 0 && r >= base * Talkerover)
+				over += n;
+			else{
+				base = 0;
+				over = 0;
+			}
+			if(over >= Talkerrun * Micchunk){
+				taken = 1;
+				enginectl("cancel");
+				enginectl("start");
+				if(sys->write(afd, lead[0:nlead - n], nlead - n) != nlead - n)
+					return;
+				nheld = 0;
+				v.voice = r;
+				v.voiced = Talkerrun;
+				quiet = 0;
+			}
+		}else if(!sp){
+			base = 0;
+			over = 0;
+		}
 		mine := sp && v.talker(r, loud >= Talkerrun * Micchunk);
 		micfloor = v.floor;
 		micpeak = v.peak;

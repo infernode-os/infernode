@@ -19395,6 +19395,12 @@ lspass(items: list of ref Item)
 		it.tls = own;
 		if(own == 0.0)
 			continue;
+		for(e := len it.text - 1; e > 0 && clusterext(it.text[e]); e--)
+			;	# (its last cluster's base)
+		if(cursive(it.text[e])) {
+			it.tls = 0.0;	# none after a cursive letter to trim or change
+			continue;
+		}
 		next: ref Item;
 		for(nl := tl l; nl != nil && next == nil; nl = tl nl) {
 			n := hd nl;
@@ -23938,6 +23944,8 @@ charsplit(frags: array of ref Frag, hanging: list of ref Frag): (array of ref Fr
 		for(k := 0; k < te; k++) {
 			if(k < te - 1 && zwchar(t[k]))
 				continue;	# a bidi control or zero-width character goes with the one after it: no gap of its own (text-align-justify-bidi-control)
+			if(k < te - 1 && clusterend(t, s0) > k + 1)
+				continue;	# a grapheme cluster is not cut: a vowel sign stays with its consonant (letter-spacing-ligatures-003)
 			nx := ir(f.face.width(t[0:k+1]));
 			e := k + 1;
 			if(k == te - 1)
@@ -30175,7 +30183,7 @@ drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref
 	# leftmost if rtl, kerned against the next as tw measures it
 	# (Text 3 §8.2; letter-spacing-combining-mark-001)
 	x := real p.x + dx;
-	cl := clusters(s);
+	cl := cursiveruns(clusters(s), s);
 	n := len cl;
 	for(i := 0; i < n; i++) {
 		k := i;
@@ -30183,7 +30191,7 @@ drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref
 			k = n - 1 - i;
 		(a, e) := cl[k];
 		x += fc.drawat(dst, Point(p.x, p.y), x - real p.x, s[a:e], c, rtl);
-		if(!ignorable(s[a]))
+		if(!ignorable(s[a]) && !cursive(s[a]))
 			x += ls;
 		if(i + 1 < n && !fc.nokern) {
 			if(rtl) {
@@ -30197,18 +30205,45 @@ drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref
 	}
 }
 
-# s's typographic character units: each base with the combining marks
-# after it, as (start, end)
+# s's typographic character units: each base with the marks after it
+# (grapheme cluster extenders), as (start, end)
 clusters(s: string): array of (int, int)
 {
 	r := array[len s] of (int, int);
 	n := 0;
 	for(i := 0; i < len s; ) {
 		j := i + 1;
-		while(j < len s && combining(s[j]))
-			j++;
+		while(j < len s && clusterext(s[j]))
+			j++;	# (a vowel sign too: letter-spacing-ligatures-004)
 		r[n++] = (i, j);
 		i = j;
+	}
+	return r[0:n];
+}
+
+# a letter of a cursive script, or what joins them: no letter spacing
+# on it, and its run shaped whole, as Blink has it (Text 3 §8.2.1;
+# letter-spacing-ligatures-005)
+cursive(c: int): int
+{
+	if(c < 16r600)
+		return 0;
+	j := bidi->joining(c);
+	return j == Bidi->JD || j == Bidi->JR || j == Bidi->JL || j == Bidi->JC;
+}
+
+# the clusters cl of s with each run of cursive ones made one
+cursiveruns(cl: array of (int, int), s: string): array of (int, int)
+{
+	r := array[len cl] of (int, int);
+	n := 0;
+	for(i := 0; i < len cl; i++) {
+		(a, e) := cl[i];
+		if(n > 0 && cursive(s[a]) && cursive(s[r[n-1].t0])) {
+			r[n-1].t1 = e;
+			continue;
+		}
+		r[n++] = (a, e);
 	}
 	return r[0:n];
 }
@@ -30259,7 +30294,7 @@ spacedn(s: string): int
 {
 	n := 0;
 	for(i := 0; i < len s; i++)
-		if(!ignorable(s[i]) && !(i > 0 && combining(s[i])))
+		if(!ignorable(s[i]) && !(i > 0 && clusterext(s[i])) && !cursive(s[i]))
 			n++;	# (a combining mark is one unit with its base)
 	return n;
 }
@@ -30271,7 +30306,7 @@ tw(fc: ref Typeface, s: string, ls: real): real
 	if(ls == 0.0 || len s <= 1)
 		return fc.width(s);
 	w := 0.0;
-	cl := clusters(s);
+	cl := cursiveruns(clusters(s), s);
 	for(i := 0; i < len cl; i++) {
 		(a, e) := cl[i];
 		w += fc.width(s[a:e]);

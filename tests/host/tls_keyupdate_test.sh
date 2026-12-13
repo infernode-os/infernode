@@ -45,7 +45,6 @@ trap cleanup EXIT INT TERM
 fails=0
 fail() { echo "FAIL: $*"; fails=$((fails+1)); }
 pass() { echo "PASS: $*"; }
-freeport() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 
 cd "$TMP" || exit 1
 mkdir site certs
@@ -57,13 +56,21 @@ openssl x509 -in cert.pem -outform der -out certs/ca.der 2>/dev/null
 IN="#U*$TMP"
 
 # ---- the server's end: httpd and s_client
+# httpd announced on a port that is its own (tests/inferno/serveon.rc),
+# written to port once it has
 P1=$(freeport)
-with_timeout 120 "$EMU" -c1 -r"$ROOT" sh -c "svc/httpd/httpd -c '$IN/cert.pem' -k '$IN/key.pem' -a 'tcp!127.0.0.1!$P1' '$IN/site'" </dev/null >httpd.log 2>&1 &
-pids="$pids $!"
-for _ in $(seq 1 100); do
-	python3 -c "import socket,sys; s=socket.socket(); s.settimeout(0.2); sys.exit(s.connect_ex(('127.0.0.1',$P1)))" 2>/dev/null && break
+with_timeout 120 "$EMU" -c1 -r"$ROOT" sh -c "load std expr; run /tests/inferno/serveon.rc
+fn web { svc/httpd/httpd -c '$IN/cert.pem' -k '$IN/key.pem' -a \$1 '$IN/site' }
+serveon $P1 web; echo \$port > '$IN/port'; sleep 100000" </dev/null >httpd.log 2>&1 &
+hp=$!
+pids="$pids $hp"
+for _ in $(seq 1 600); do
+	[ -s port ] && break
+	kill -0 $hp 2>/dev/null || break
 	sleep 0.1
 done
+P1=$(cat port 2>/dev/null)
+[ -n "$P1" ] || { echo "FAIL: httpd did not start: $(tail -2 httpd.log)"; exit 1; }
 # s_client reads commands at the start of a line: K is a KeyUpdate that
 # asks for one back, k one that does not
 req() { printf 'GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n'; }
@@ -89,15 +96,15 @@ if grep -aq 'bad record mac\|decryption failed\|alert' sc.log; then
 fi
 
 # ---- the client's end: tlsperf and s_server
-P2=$(freeport)
-# s_server sends what it reads on standard input; K at the start of a line is a KeyUpdate
-( sleep 3; printf 'K\n'; sleep 0.5; printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'; sleep 3 ) |
-	openssl s_server -accept "127.0.0.1:$P2" -cert cert.pem -key key.pem -tls1_3 -msg >ss.log 2>&1 &
-pids="$pids $!"
-for _ in $(seq 1 100); do
-	python3 -c "import socket,sys; s=socket.socket(); s.settimeout(0.2); sys.exit(s.connect_ex(('127.0.0.1',$P2)))" 2>/dev/null && break
-	sleep 0.1
-done
+# s_server sends what it reads on standard input; K at the start of a
+# line is a KeyUpdate.  On a port that is its own (hostserve, freeport.sh)
+sserver() {
+	( sleep 3; printf 'K\n'; sleep 0.5; printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'; sleep 3 ) |
+		openssl s_server -accept "127.0.0.1:$1" -cert cert.pem -key key.pem -tls1_3 -msg
+}
+hostserve sserver '^ACCEPT' 'Address already in use|unable to bind' ss.log || { fail "s_server could not bind a port"; exit 1; }
+P2=$SERVE_PORT
+pids="$pids $SERVE_PID"
 with_timeout 60 "$EMU" -c1 -r"$ROOT" sh -c "bind '$IN/certs' /lib/certs; /dis/tlsperf.dis -n 1 https://127.0.0.1:$P2/; echo halt > /dev/sysctl" </dev/null >perf.log 2>&1
 if grep -q 'HTTP 200\| 200 ' perf.log && grep -q '^>>> TLS 1.3, Handshake \[length 0005\], KeyUpdate' ss.log; then
 	pass "the client reads s_server's reply under the key its KeyUpdate promised, after its two tickets"

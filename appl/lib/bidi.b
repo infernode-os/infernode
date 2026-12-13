@@ -273,9 +273,14 @@ greekupper(s: string): string
 	r := "";
 	for(i := 0; i < len s; i++) {
 		c := s[i];
-		if(c == 16r301 && i > 0 && isgreek(s[i-1]))
+		# an accent's letter: the base before any marks above it
+		# (Ϊ́: the tonos after the dialytika, text-transform-upperlower-106)
+		j := i - 1;
+		while(j >= 0 && above(s[j]))
+			j--;
+		if(c == 16r301 && j >= 0 && isgreek(s[j]))
 			continue;
-		if(c == 16r344 && i > 0 && isgreek(s[i-1])) {
+		if(c == 16r344 && j >= 0 && isgreek(s[j])) {
 			r[len r] = 16r308;
 			continue;
 		}

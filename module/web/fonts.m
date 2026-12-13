@@ -48,6 +48,7 @@ Fonts: module
 		ranges:	array of int;
 		feats:	list of (string, int);	# its @font-face font-feature-settings, under the Typeface's
 		fkey:	string;
+		ov:	array of real;	# its ascent-, descent-, line-gap-override and size-adjust (Desc's), or nil
 	};
 
 	face:	fn(family: list of string, weight, italic: int, size: real): ref Typeface;
@@ -87,6 +88,7 @@ Fonts: module
 		amin, amax:	real;
 		vars:	list of (string, real);
 		feats:	list of (string, int);	# font-feature-settings
+		ov:	array of real;	# ascent-, descent-, line-gap-override (Fonts 5 §11.1), fractions of the size, and size-adjust (§11.2), a factor; -1.0 for normal; nil for none
 	};
 
 	# the face's average character width (OS/2 xAvgCharWidth) and the

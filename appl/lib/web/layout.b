@@ -23695,7 +23695,10 @@ face(st: ref St): ref Typeface
 	Style->FSitalic =>	fstyle = 1;
 	Style->FSoblique =>	fstyle = 2;
 	}
-	f := fonts->facevar(st.family, st.weight, fstyle, st.slant, st.stretch, st.fontsize, st.fontvars, st.synth);
+	fv := st.fontvars;
+	if(st.noopsz)
+		fv = ("opsz", -1.0) :: fv;	# font-optical-sizing: none: the axis's default, unless set
+	f := fonts->facevar(st.family, st.weight, fstyle, st.slant, st.stretch, st.fontsize, fv, st.synth);
 	if(f != nil && st.fsadjkind >= 0)
 		f = fonts->sizeadjust(f, st.fsadjkind, st.fsadj);	# (em units keep the computed size)
 	if(f != nil && (st.nokern || st.fvlig != nil || st.fvcaps != nil || st.fvnum != nil ||

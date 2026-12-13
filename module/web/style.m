@@ -353,6 +353,7 @@ Style: module
 		fitlimit:	real;	# and its percentage, as a fraction; 0.0 none
 		vis:	cyclic ref St;	# a link to its own page, or inside one: the style of the visited state, whose colours it has (Selectors 4 §9.1, as Chromium has it)
 		colexprs:	list of (string, array of ref Css->Tok);	# the other colour longhands that are functions of currentcolor, resolved with its own color (not inherited)
+		noopsz:	int;	# font-optical-sizing: none
 
 		new:	fn(): ref St;		# initial values
 	};

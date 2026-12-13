@@ -3965,7 +3965,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4015,6 +4015,7 @@ inherit(p: ref St): ref St
 	s.lsabs = p.lsabs;
 	s.lspct = p.lspct;
 	s.nokern = p.nokern;
+	s.noopsz = p.noopsz;
 	s.fvlig = p.fvlig;
 	s.fvcaps = p.fvcaps;
 	s.fvnum = p.fvnum;
@@ -4093,7 +4094,7 @@ isinherited(nm: string): int
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
-	"font-kerning" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "image-orientation" or "block-ellipsis" or
+	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "image-orientation" or "block-ellipsis" or
 	"font-size-adjust" =>
 		return 1;
 	}
@@ -4228,7 +4229,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 				pf: array of int;
 				if(p != 0)
 					pf = filters[p];
-				(sibdoc, sibnode) = (d, n);
+				(docsib, sibnode) = (d, n);
 				if(extra != nil)
 					sh = array[Nshare] of list of (string, ref Shared);	# (not shared: it has its own)
 				st := styleof(m, idx, n, ps, ctx, c, sh, pf, extra);
@@ -4253,7 +4254,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 		else
 			n = next(d, n, root);
 	}
-	(sibdoc, sibnode) = (nil, 0);
+	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
 	d.changed = nil;
 	d.kids = nil;
@@ -4433,7 +4434,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 					unstyle(d, c, n, n);
 					skip = 1;
 				} else {
-					(sibdoc, sibnode) = (d, n);
+					(docsib, sibnode) = (d, n);
 					st := styleof(m, s.idx, n, ps, ctx, c, share, filters[pp], nil);
 					if(nd.first != 0)
 						filters[n] = childfilter(m, n, filters[pp]);
@@ -4451,7 +4452,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				n = next(d, n, r);
 		}
 	}
-	(sibdoc, sibnode) = (nil, 0);
+	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
 	return c;
 }
@@ -4638,7 +4639,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 							filters[p] = filterchain(m, d, p);
 						pf = filters[p];
 					}
-					(sibdoc, sibnode) = (d, n);
+					(docsib, sibnode) = (d, n);
 					if(extra != nil)
 						sh = array[Nshare] of list of (string, ref Shared);	# (not shared: it has its own)
 					st := styleof(m, idx, n, ps, ctx, c, sh, pf, extra);
@@ -4655,7 +4656,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 				n = flatnext(f, n, r);
 		}
 	}
-	(sibdoc, sibnode) = (nil, 0);
+	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
 	return c;
 }
@@ -4696,9 +4697,9 @@ styleagain(d: ref Doc, s: ref Styles, f: ref Dom->Flat, scopes: list of (int, re
 	pf: array of int;
 	if(p != 0)
 		pf = filterchain(m, d, p);
-	(sibdoc, sibnode) = (d, a);
+	(docsib, sibnode) = (d, a);
 	st := styleof(m, idx, a, ps, ctx, c, array[Nshare] of list of (string, ref Shared), pf, extra);
-	(sibdoc, sibnode) = (nil, 0);
+	(docsib, sibnode) = (nil, 0);
 	return differ(st, prev.st[a]) || differ(c.before[a], prev.before[a]) || differ(c.after[a], prev.after[a]) ||
 		differ(c.marker[a], prev.marker[a]) || differ(c.scrollmarker[a], prev.scrollmarker[a]) || differ(c.smgroup[a], prev.smgroup[a]) || differsb(c.sbutton[a], prev.sbutton[a]) ||
 		differ(c.dcontent[a], prev.dcontent[a]) || differ(c.dbefore[a], prev.dbefore[a]) || differ(c.dafter[a], prev.dafter[a]) ||
@@ -4874,7 +4875,7 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 	st: ref St;
 	for(; chain != nil; chain = tl chain) {
 		k := hd chain;
-		(sibdoc, sibnode) = (d, k);
+		(docsib, sibnode) = (d, k);
 		st = styleof(m, s.idx, k, ps, ctx, c, share, pf, nil);
 		c.st[k] = st;
 		if(k == root) {
@@ -4888,7 +4889,7 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 		pf = childfilter(m, k, pf);
 		ps = st;
 	}
-	(sibdoc, sibnode) = (nil, 0);
+	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
 	return st;
 }
@@ -6484,7 +6485,7 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 
 # calc() and friends (CSS Values 4 §10) as an expression tree.
 # the element being styled, for sibling-index() and sibling-count()
-sibdoc: ref Doc;
+docsib: ref Doc;	# (limbo lays the module's data out by name, literals among it: named so it stays within an indirect operand's 64K)
 sibnode := 0;
 
 calcexpr(t: ref Tok, ctx: ref Ctx): ref Expr
@@ -6494,14 +6495,14 @@ calcexpr(t: ref Tok, ctx: ref Ctx): ref Expr
 	"sibling-index" or "sibling-count" =>
 		# where the element is among its parent's elements, from 1; how
 		# many they are (Values 5 §8.1)
-		if(len t.kids != 0 || sibdoc == nil || sibnode == 0)
+		if(len t.kids != 0 || docsib == nil || sibnode == 0)
 			return nil;
 		(idx, cnt) := (1, 0);
-		p := parentel(sibdoc, sibnode);
+		p := parentel(docsib, sibnode);
 		if(p == 0)
 			return ref Expr('k', 1.0, 0.0, nil);
-		for(c := sibdoc.nodes[p].first; c != 0; c = sibdoc.nodes[c].next)
-			if(sibdoc.nodes[c].kind == Dom->Element) {
+		for(c := docsib.nodes[p].first; c != 0; c = docsib.nodes[c].next)
+			if(docsib.nodes[c].kind == Dom->Element) {
 				cnt++;
 				if(c == sibnode)
 					idx = cnt;
@@ -10703,6 +10704,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"normal" or "auto" => st.nokern = 0;
 		* => return 0;
 		}
+	"font-optical-sizing" =>
+		case id {
+		"none" => st.noopsz = 1;
+		"auto" => st.noopsz = 0;
+		* => return 0;
+		}
 	"font-language-override" =>
 		x := nows(v);
 		if(id == "normal")
@@ -12234,6 +12241,7 @@ copyprop(d, s: ref St, nm: string)
 		if(s.lspct != 0.0)
 			d.letterspacing = s.lsabs + s.lspct * d.fontsize;
 	"font-kerning" => d.nokern = s.nokern;
+	"font-optical-sizing" => d.noopsz = s.noopsz;
 	"font-feature-settings" => d.ffs = s.ffs;
 	"font-language-override" => d.langover = s.langover;
 	"font-variation-settings" => d.fontvars = s.fontvars;

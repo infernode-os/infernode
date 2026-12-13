@@ -2085,7 +2085,7 @@ fontrules(p: ref Pg, rs: array of ref Css->Rule, base: string, acc: list of ref 
 
 fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 {
-	f := ref Fontsrc(nil, 400, 0, nil, nil, ref Fonts->Desc(0, 0, 0.0, 0.0, -1, 0.0, 0.0, nil, nil));	# auto: the font's own ranges (Fonts 4 §4)
+	f := ref Fontsrc(nil, 400, 0, nil, nil, ref Fonts->Desc(0, 0, 0.0, 0.0, -1, 0.0, 0.0, nil, nil, nil));	# auto: the font's own ranges (Fonts 4 §4)
 	for(i := 0; i < len decls; i++) {
 		d := decls[i];
 		v := d.val;
@@ -2155,6 +2155,22 @@ fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 			f.desc.feats = featuresettings(nows(v));
 		"unicode-range" =>
 			f.ranges = uranges(css->tostring(v));
+		"ascent-override" or "descent-override" or "line-gap-override" or "size-adjust" =>
+			# a percentage of the size, or normal (the font's own)
+			x := nows(v);
+			if(len x != 1 || !(x[0].kind == Css->Kpercent && x[0].n >= 0.0 || x[0].kind == Css->Kident && lower(x[0].s) == "normal" && d.name != "size-adjust"))
+				continue;
+			if(f.desc.ov == nil)
+				f.desc.ov = array[4] of {* => -1.0};
+			k := 0;
+			case d.name {
+			"descent-override" =>	k = 1;
+			"line-gap-override" =>	k = 2;
+			"size-adjust" =>	k = 3;
+			}
+			f.desc.ov[k] = -1.0;
+			if(x[0].kind == Css->Kpercent)
+				f.desc.ov[k] = x[0].n / 100.0;
 		"src" =>
 			f.url = fontsrc(v, base);
 		}

@@ -229,10 +229,12 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 				return c;
 		}
 		o := parts[0].outline;
+		ov := parts[0].ov;
 		sp := 0;	# a face of it has the space: it is the first available font
 		for(i := 0; i < len parts; i++)
 			if(inranges(parts[i].ranges, ' ')) {
 				o = parts[i].outline;
+				ov = parts[i].ov;
 				sp = 1;
 				break;
 			}
@@ -245,6 +247,27 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 		asc := real int (real o.ascent * size / real o.upem);	# (int rounds)
 		desc := real int (real -o.descent * size / real o.upem);
 		nrm := normal(asc, desc);
+		if(ov != nil) {
+			# @font-face's metric overrides, of the size (Fonts 5
+			# §11.1); a line gap is part of a normal line's height,
+			# which is their sum rounded once (25% + 12.5% + 12.5% of
+			# 100px: 50, metrics-override-small-lineheight)
+			# size-adjust scales its outlines and every metric,
+			# overridden or not (§11.2; size-adjust-01)
+			sz := size;
+			if(ov[3] >= 0.0)
+				sz = size * ov[3];
+			(a, d, g) := (real o.ascent * sz / real o.upem, real -o.descent * sz / real o.upem, 0.0);
+			if(ov[0] >= 0.0)
+				a = ov[0] * sz;
+			if(ov[1] >= 0.0)
+				d = ov[1] * sz;
+			if(ov[2] >= 0.0)
+				g = ov[2] * sz;
+			asc = real int a;	# (int rounds)
+			desc = real int d;
+			nrm = real int (a + d + g);
+		}
 		if(!sp && next != nil) {	# the strut's metrics are the first available font's (first-available-font-003)
 			asc = next.ascent;
 			desc = next.descent;
@@ -252,6 +275,9 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 		}
 		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil);
 		f.next = next;
+		for(i = 0; i < len parts; i++)
+			if(parts[i].ov != nil && parts[i].ov[3] >= 0.0)
+				f.osize = (parts[i].outline, size * parts[i].ov[3]) :: f.osize;
 		f.space = advance(f, ' ');
 		cache[h] = f :: cache[h];
 		return f;
@@ -280,6 +306,7 @@ adjust1(f: ref Typeface, kind: int, aspect, size: real): ref Typeface
 {
 	one := ref *f;
 	one.next = nil;
+	one.osize = nil;	# font-size-adjust takes the place of @font-face's size-adjust (size-adjust-03)
 	a := fontaspect(one, kind);
 	ns := size;
 	if(a > 0.0)
@@ -288,6 +315,15 @@ adjust1(f: ref Typeface, kind: int, aspect, size: real): ref Typeface
 		ns = 1.0;
 	n := ref *f;
 	r := ns / f.size;
+	if(f.osize != nil && f.parts != nil) {	# its metrics without @font-face's size-adjust, which this replaces
+		o := f.parts[0].outline;
+		for(i := 0; i < len f.parts; i++)
+			if(inranges(f.parts[i].ranges, ' ')) {
+				o = f.parts[i].outline;
+				break;
+			}
+		r = ns / gsize(f, o);
+	}
 	n.size = ns;
 	n.ascent = f.ascent * r;
 	n.descent = f.descent * r;
@@ -1255,7 +1291,7 @@ addface(family: string, weight, italic: int, ranges: array of int, data: array o
 	# SVG font); the rest is read when it is used (ready)
 	if((err := fontheader(data)) != nil)
 		return "cannot read the font: " + err;
-	webfaces = ref Web(family, weight, italic, ref Part(nil, ranges, nil, nil), nil, data, 0) :: webfaces;
+	webfaces = ref Web(family, weight, italic, ref Part(nil, ranges, nil, nil, nil), nil, data, 0) :: webfaces;
 	return nil;
 }
 
@@ -1268,6 +1304,7 @@ addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of by
 		return err;
 	wf := hd webfaces;
 	wf.desc = d;	# (an auto weight is the face's own, which ready reads)
+	wf.part.ov = d.ov;
 	if(d.feats != nil) {
 		wf.part.feats = d.feats;
 		wf.part.fkey = "";
@@ -1340,8 +1377,15 @@ webparts(family: string, weight, style: int, slant, stretch, size: real, vars: l
 	# auto, Fonts 4 §7.1), for faces with an opsz axis
 	opsz := 0.0;
 	for(l := faces; l != nil; l = tl l)
-		if(hasaxis(ofont->axes((hd l).part.outline), "opsz"))
+		if(hasaxis(ofont->axes((hd l).part.outline), "opsz")) {
 			opsz = size;
+			if((ov := (hd l).part.ov) != nil && ov[3] >= 0.0)
+				opsz = size * ov[3];	# the size its size-adjust draws it at (variable-opsz-size-adjust)
+		}
+	if(vars != nil && (hd vars).t0 == "opsz" && (hd vars).t1 < 0.0) {	# font-optical-sizing: none (layout's mark)
+		opsz = 0.0;
+		vars = tl vars;
+	}
 	vk := sys->sprint("%d %d %g %g %g ", weight, style, slant, stretch, opsz);
 	for(vl := vars; vl != nil; vl = tl vl)
 		vk += sys->sprint("%s=%g,", (hd vl).t0, (hd vl).t1);
@@ -1356,12 +1400,39 @@ webparts(family: string, weight, style: int, slant, stretch, size: real, vars: l
 	return (a, w);
 }
 
+# how near a face's style is to the one wanted (0 normal, 1 italic, 2
+# oblique), higher nearer (Fonts 4 §5.2 step 4b): italic, then oblique,
+# then normal; oblique, then normal, never italic (italic-oblique-fallback);
+# normal, then oblique, then italic
+stylerank(w: ref Web, style: int): int
+{
+	fs := 0;
+	if(w.desc != nil && w.desc.style >= 0)
+		fs = w.desc.style;
+	else if(w.italic)
+		fs = 1;
+	if(fs == style)
+		return 3;
+	case style {
+	1 =>
+		if(fs == 2)
+			return 2;
+		return 1;
+	2 =>
+		if(fs == 0)
+			return 2;
+	* =>
+		if(fs == 2)
+			return 2;
+	}
+	return 1;
+}
+
 # The family's faces nearest the style and weight wanted (Fonts 4
 # §5.2), and the weight they are at; none read but a face whose weight
 # is its own (auto), which only reading it gives
 choose(family: string, weight, style: int, stretch: real): (list of ref Web, int)
 {
-	italic := style != 0;
 	# the width first: the one wanted, else the nearest narrower when
 	# it is normal or less, wider when more, then the other way (Fonts 4
 	# §5.2 step 4a; font-stretch-01)
@@ -1380,11 +1451,11 @@ choose(family: string, weight, style: int, stretch: real): (list of ref Web, int
 		w := hd l;
 		if(w.family != family || w.bad || facestretch(w, stretch) != bs)
 			continue;
-		it := w.italic == italic;
+		it := stylerank(w, style);
 		fw := faceweight(w, weight);
 		if(w.bad)
 			continue;
-		if(bestit < 0 || it && !bestit || it == bestit && closer(weight, fw, best)) {
+		if(bestit < 0 || it > bestit || it == bestit && closer(weight, fw, best)) {
 			best = fw;
 			bestit = it;
 		}
@@ -1394,7 +1465,7 @@ choose(family: string, weight, style: int, stretch: real): (list of ref Web, int
 	r: list of ref Web;
 	for(l = webfaces; l != nil; l = tl l) {
 		w := hd l;
-		if(w.family == family && !w.bad && facestretch(w, stretch) == bs && faceweight(w, weight) == best && (w.italic == italic) == bestit)
+		if(w.family == family && !w.bad && facestretch(w, stretch) == bs && faceweight(w, weight) == best && stylerank(w, style) == bestit)
 			r = w :: r;
 	}
 	# in the order of webfaces, as webparts1 has always taken them (a
@@ -1561,7 +1632,7 @@ varied(w: ref Web, weight, style: int, slant, stretch, opsz: real, vars: list of
 	r: list of (string, real);
 	for(; values != nil; values = tl values)
 		r = hd values :: r;
-	return ref Part(ofont->vary(p.outline, r), p.ranges, p.feats, p.fkey);
+	return ref Part(ofont->vary(p.outline, r), p.ranges, p.feats, p.fkey, p.ov);
 }
 
 hasaxis(axes: list of (string, real, real, real), tag: string): int

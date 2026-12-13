@@ -71,11 +71,16 @@ Without one, they ask at the console, as 9front's factotum does:
 .IP
 .EX
 !Adding key: dom=9front proto=dp9ik
+auth server: tcp!cpuhost!567
 user[glenda]:
 password:
 .EE
 .PP
-and give factotum the key, for the auth server the
+The domain is the cpu server's own word, sent before it has proved anything;
+the second line names the auth server the password will be proved to.
+A domain with a control character in it, or longer than a name, is not asked for,
+and the password is not asked for when the console's echo cannot be turned off.
+They then give factotum the key, for the auth server the
 .B auth=
 of
 .I keyspec

@@ -214,3 +214,7 @@ css/CSS2/tables/table-anonymous-objects-160.xht
 css/css-backgrounds/local-attachment-rtl-and-flex-row-reverse-scroll.html
 # 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
 css/css-overflow/line-clamp/line-clamp-auto-057.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-grid/subgrid/dynamic-subgridded-item-height.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-overflow/scroll-markers/column-scroll-marker-dynamic-style-update.html

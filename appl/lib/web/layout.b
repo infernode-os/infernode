@@ -13811,8 +13811,8 @@ colbox(k: ref Box, cx, colw, rowy: array of int, sx, sy, c, span, rtl: int)
 tablerect(b: ref Box, r: Rect): Rect
 {
 	tb := b.tb;
-	if(tb.nrows == 0 || tb.rows == nil)
-		return r;
+	if(tb.nrows == 0 || tb.rows == nil || b.st.xposed && emptycaptions(b))
+		return r;	# (no caption, laid out across: the table box is the wrapper's; a vertical-lr table's rows are mirrored from its edges, baseline-vertical)
 	(nil, sy) := tspacing(b);
 	top := tb.rows[0] - sy - b.bt - b.pt;
 	bot := tb.rows[tb.nrows] + b.bb + b.pb;
@@ -14970,6 +14970,16 @@ reloffset(k: ref Box, cbw, cbh: int): (int, int)
 	return (dx, dy);
 }
 
+# nothing but the ends of inline boxes before frag j on ln (in its
+# logical order)
+linehead(ln: ref Line, j: int): int
+{
+	for(i := 0; i < j; i++)
+		if(ln.frags[i].kind != Fspan && !(ln.frags[i].kind == Ftext && ln.frags[i].text == ""))
+			return 0;
+	return 1;
+}
+
 spanextent(b, p: ref Box, ox, oy, ok: int, r: Rect): (int, Rect)
 {
 	for(i := 0; i < len b.lines; i++) {
@@ -14984,6 +14994,11 @@ spanextent(b, p: ref Box, ox, oy, ok: int, r: Rect): (int, Rect)
 			# box of its own: the pieces are one inline here (position-absolute-in-inline-003)
 			if(f.kind != Fspan || f.box != p && (p.node == 0 || f.box.node != p.node))
 				continue;
+			(se, ee, ew) := (leftedge(f), rightedge(f), p.mr + p.br + p.pr);
+			if(p.st.dirrtl)
+				(se, ee, ew) = (ee, se, p.ml + p.bl + p.pl);
+			if(ok && ee && !se && f.w <= ew && linehead(ln, j))
+				continue;	# its end alone, after a forced break: that ends it on the break's line (position-absolute-in-inline-009)
 			x0 := ox + f.x;
 			x1 := x0 + f.w;
 			if(leftedge(f))
@@ -23980,6 +23995,12 @@ isolating(ub: int): int
 
 visbefore(a, b: ref Vis): int
 {
+	# an isolate's closing control before what follows the box, whose
+	# place rounded may fall a pixel inside its rounded end (text-overflow-028)
+	if(a.edge == 2 && b.edge == 0 && b.logx < a.logx && b.logx >= a.frag.x && !inbox(b.frag.box, a.frag.box))
+		return 1;
+	if(b.edge == 2 && a.edge == 0 && a.logx < b.logx && a.logx >= b.frag.x && !inbox(a.frag.box, b.frag.box))
+		return 0;
 	if(a.logx != b.logx)
 		return a.logx < b.logx;
 	# at the same place: a closing control, then an opening one, then content
@@ -25880,8 +25901,8 @@ addabs(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 	if(g == nil)
 		return addlayer(k, o, clip, acc);
 	m := g.parent;
-	while(m != nil && m.kind == Kinline)
-		m = m.parent;
+	while(m != nil && (m.kind == Kinline || m.kind == Kblock && m.node == 0 && !mcon(m)))
+		m = m.parent;	# (and the anonymous block holding its lines beside a block it holds: position-absolute-in-inline-007b)
 	if(m == nil || !mcon(m))
 		return addlayer(k, o, clip, acc);
 	# m's origin: up from it to k's holder
@@ -25889,8 +25910,14 @@ addabs(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 	p: ref Box;
 	for(p = m; p != nil && p != k.parent; p = p.parent)
 		mo = mo.add(Point(p.x, p.y));
-	if(p == nil)
-		return addlayer(k, o, clip, acc);
+	if(p == nil) {
+		# k's holder is inside m: down from m to it
+		mo = o;
+		for(p = k.parent; p != nil && p != m; p = p.parent)
+			mo = mo.sub(Point(p.x, p.y));
+		if(p == nil)
+			return addlayer(k, o, clip, acc);
+	}
 	z := 0;
 	if(!k.st.zauto)
 		z = k.st.z;

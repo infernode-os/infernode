@@ -36,30 +36,32 @@ rm -rf "$W"
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 E=/tmp/remote_window_test.$$
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 
 cat > "$W/run.sh" <<RUN
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 user=\`{cat /dev/user}
 mkdir -p /usr/\$user/keyring $E/keys
 auth/createsignerkey -f $E/keys/signer rw-signer
 auth/mkauthinfo -k 'key=$E/keys/signer' \$user $E/keys/default
-cp $E/keys/default /usr/\$user/keyring/'tcp!127.0.0.1!$PORT'
-listen -k $E/keys/default 'tcp!127.0.0.1!$PORT' auxi/rstyxd &
-sleep 1
+fn srv { listen -k $E/keys/default \$1 auxi/rstyxd }
+announce $PORT srv
+addr=tcp!127.0.0.1!\$port
+cp $E/keys/default /usr/\$user/keyring/\$addr
 mkdir -p $E/cx/dev $E/cx/wmx
 bind /dev $E/cx/dev
 mount {wmexport} $E/cx/wmx
-cpu -e $E/cx 'tcp!127.0.0.1!$PORT' wmimport -w /n/client/wmx wm/sh > $E/sh.out >[2=1] &
+cpu -e $E/cx \$addr wmimport -w /n/client/wmx wm/sh > $E/sh.out >[2=1] &
 sleep 8
 echo SHWINS \`{ls $E/cx/wmx}
 scap $E/sh.img
-cpu -e $E/cx 'tcp!127.0.0.1!$PORT' wmimport -w /n/client/wmx wm/clock > $E/clock.out >[2=1] &
+cpu -e $E/cx \$addr wmimport -w /n/client/wmx wm/clock > $E/clock.out >[2=1] &
 sleep 6
 echo CLOCKWINS \`{ls $E/cx/wmx}
 t0=\`{cat /dev/time}
-cpu -e $E/cx 'tcp!127.0.0.1!$PORT' wmimport -w /n/client/wmx echo nowindow > $E/none.out >[2=1]
+cpu -e $E/cx \$addr wmimport -w /n/client/wmx echo nowindow > $E/none.out >[2=1]
 t1=\`{cat /dev/time}
 echo NONE \`{calc '(' \$t1 - \$t0 ')' / 1000000}
 echo REMOTE-DONE

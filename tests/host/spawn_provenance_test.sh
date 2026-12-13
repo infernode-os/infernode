@@ -30,7 +30,7 @@ for f in dis/veltro/tools9p.dis dis/veltro/tools/spawn.dis dis/auditfs.dis dis/v
 	[ -f "$ROOT/$f" ] || { echo "SKIP: $f not built"; exit 77; }
 done
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 (to find a free port) not found"; exit 77; }
-PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+PORT=$(freeport)
 
 T=tmp/spawn_provenance_test.$$
 mkdir -p "$ROOT/$T"

@@ -21,7 +21,7 @@ command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 77; }
 
 P="$ROOT/.vid9p_hangup_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 mkdir -p "$P.d"
 # a clip of 8 grey frames, 64x48
 python3 - "$P.d/c.y4m" <<'PY'
@@ -34,16 +34,17 @@ with open(sys.argv[1], 'wb') as f:
 PY
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 mkdir -p /n/v1 /n/v2
-listen -A tcp!127.0.0.1!$PORT {/dis/vid9p.dis /.vid9p_hangup_test.d/c.y4m}
-sleep 1
-mount -A tcp!127.0.0.1!$PORT /n/v1
+fn srv { listen -A \$1 {/dis/vid9p.dis /.vid9p_hangup_test.d/c.y4m} }
+announce $PORT srv
+mount -A tcp!127.0.0.1!\$port /n/v1
 cat /n/v1/0/fmt > /.vid9p_hangup_test.first
 unmount /n/v1
 sleep 1
-mount -A tcp!127.0.0.1!$PORT /n/v2
+mount -A tcp!127.0.0.1!\$port /n/v2
 cat /n/v2/0/fmt > /.vid9p_hangup_test.second
 unmount /n/v2
 sleep 1

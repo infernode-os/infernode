@@ -736,6 +736,7 @@ Vad.speech(v: self ref Vad, r, n: int): int
 Talkerdrop:	con 2;	# under half the talker's level (6 dB) is not theirs: at a third, a voice 8 dB under was let in five takes of seven (2026-12-13)
 Talkerover:	con 3;	# and a voice three times what was heard so far (10 dB) is the talker beginning: what came before was the room
 Leadkeep:	con 25;	# chunks (0.5 s) before that kept, for the start of their first word
+Micsettle:	con 15;	# chunks (0.3 s) after the microphone opens that are not judged
 Talkermin:	con 20;	# chunks (0.4 s) at a level before it is the talker's and shuts others out
 Talkerrun:	con 5;	# chunks (0.1 s) a sound has gone on before the level is learned from it
 
@@ -1437,6 +1438,13 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		total += n;
 		r := rms(buf[0:n]);
 		sp := v.speech(r, n);
+		# A microphone's first moment is its own noise (the audio
+		# session coming up: on an iPhone the first talk after the app
+		# starts closed 1.2 s on, having "heard" that and nothing
+		# else, twice of twice).  It goes to the engine and counts for
+		# nothing here.
+		if(total <= Micsettle * Micchunk)
+			sp = 0;
 		if(sp){
 			loud += n;
 			if(loud >= Wakeloud * Micchunk)

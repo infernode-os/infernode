@@ -3251,8 +3251,22 @@ static int reseqsaid;	/* when the queue's limit was last reported, in ms; 0 neve
 int
 addreseq(Tcpctl *tcb, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
 {
-	Reseq *rp, *rp1, **l;
-	int i, nmax, qmax;
+	Reseq *rp, **l;
+	int i, nmax, qmax, dropped;
+
+	/*
+	 * Data the queue already holds whole is not queued again. The peer
+	 * resends what it has not seen acknowledged, SACKed or not, and each
+	 * copy was counted: on a lossy link the count passed the window
+	 * (66995 bytes in 65535, a Zero 2 W on Wi-Fi) with nothing new in it.
+	 * A SYN or FIN is queued whatever, for its flag.
+	 */
+	if(length != 0 && (seg->flags & (SYN|FIN)) == 0)
+	for(rp = tcb->reseq; rp != nil; rp = rp->next)
+		if(seq_le(rp->seg.seq, seg->seq) && seq_ge(rp->seg.seq + rp->length, seg->seq + length)){
+			freeblist(bp);
+			return 0;
+		}
 
 	rp = malloc(sizeof(Reseq));
 	if(rp == nil){
@@ -3276,10 +3290,29 @@ addreseq(Tcpctl *tcb, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
 	if(rp->next != nil)
 		tpriv->stats[OutOfOrder]++;
 
-	/* Bound both storage and Block allocations, including head insertion. */
+	/*
+	 * Bound both storage and Block allocations, including head insertion.
+	 * Over the bound, the queue gives up its far end, the data furthest
+	 * from the hole, until it is within it. It gave up all of it: data
+	 * our ACKs had already SACKed, which the peer then resends only at
+	 * its retransmission timeout, doubling each time -- stalls of about
+	 * 20 s on a lossy link.
+	 */
 	qmax = tcb->window;
 	nmax = (tcb->window + tcb->mss - 1) / tcb->mss;
-	if(tcb->reseqlen > qmax || tcb->nreseq > nmax){
+	dropped = 0;
+	while(tcb->reseq != nil && (tcb->reseqlen > qmax || tcb->nreseq > nmax)){
+		for(l = &tcb->reseq; (*l)->next != nil; l = &(*l)->next)
+			;
+		rp = *l;
+		*l = nil;
+		tcb->nreseq--;
+		tcb->reseqlen -= rp->length;
+		freeblist(rp->bp);
+		free(rp);
+		dropped++;
+	}
+	if(dropped){
 		/*
 		 * Said once a minute at most: the peer chooses how often
 		 * this happens, and a dozen lines on a serial console for
@@ -3288,22 +3321,10 @@ addreseq(Tcpctl *tcb, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
 		i = NOW;
 		if(reseqsaid == 0 || i - reseqsaid >= 60000){
 			reseqsaid = i | 1;
-			print("tcp: resequence queue limit: %d bytes/%d packets (max %d/%d)\n",
-				tcb->reseqlen, tcb->nreseq, qmax, nmax);
+			print("tcp: resequence queue over %d bytes/%d packets: %d dropped from its end\n",
+				qmax, nmax, dropped);
 		}
-
-		// delete entire reassembly queue; wait for retransmit.
-		// - should we be smarter and only delete the tail?
-		for(rp = tcb->reseq; rp != nil; rp = rp1){
-			rp1 = rp->next;
-			freeblist(rp->bp);
-			free(rp);
-		}
-		tcb->reseq = nil;
-		tcb->nreseq = 0;
-		tcb->reseqlen = 0;
-
-	  	return -1;
+		return -1;
 	}
 	return 0;
 }

@@ -95,6 +95,7 @@ object InfernodeAssistantRole {
             Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
         )) {
             try {
+                (act as? Callback)?.assistantSettingsOpened()
                 @Suppress("DEPRECATION")
                 act.startActivityForResult(Intent(action), requestCode)
                 return true
@@ -113,5 +114,6 @@ object InfernodeAssistantRole {
     /** Implemented by the activity that asked (InfernodeSDLActivity). */
     interface Callback {
         fun assistantOfferDone(requestCode: Int)
+        fun assistantSettingsOpened()
     }
 }

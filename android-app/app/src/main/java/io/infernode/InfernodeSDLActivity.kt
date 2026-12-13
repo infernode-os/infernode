@@ -39,10 +39,12 @@ import java.io.File
  */
 class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
 
-    // Set when the Digital assistant app page returns: the permission
-    // prompts wait until InferNode is in front again (Settings can hand
-    // back its result before the user has left it).
-    private var permissionsPending = false
+    // The Digital assistant app page is open: once InferNode has gone
+    // behind it (onStop) and comes back (onResume), ask for the runtime
+    // permissions. Settings' activity result is not used: it can arrive
+    // at once, cancelled, before the user has even seen the page.
+    private var awaitingAssistantSettings = false
+    private var leftForAssistantSettings = false
 
     /**
      * Load order matters: libSDL3 first, then libemu (which declares
@@ -307,19 +309,28 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
     // are asked for only after it, so the two dialogs never overlap.
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == REQ_ASSISTANT_ROLE) {
-            permissionsPending = true
-            return
-        }
+        if (requestCode == REQ_ASSISTANT_ROLE) return   // see onResume
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (awaitingAssistantSettings) leftForAssistantSettings = true
     }
 
     override fun onResume() {
         super.onResume()
-        if (permissionsPending) {
-            permissionsPending = false
+        if (awaitingAssistantSettings && leftForAssistantSettings) {
+            awaitingAssistantSettings = false
+            leftForAssistantSettings = false
             ensureRuntimePermissions()
         }
+    }
+
+    // Settings > Digital assistant app is being opened.
+    override fun assistantSettingsOpened() {
+        awaitingAssistantSettings = true
+        leftForAssistantSettings = false
     }
 
     // The assistant offer was declined, or Settings could not be opened.

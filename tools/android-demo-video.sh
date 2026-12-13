@@ -90,6 +90,9 @@ log "install $APK"
 adb install -r "$APK"
 adb shell settings put system screen_off_timeout 600000
 adb shell svc power stayon true
+adb shell locksettings set-pin 2580 || true
+adb shell settings put secure lock_screen_allow_private_notifications 1 || true
+adb shell settings put secure lock_screen_show_notifications 1 || true
 # A position fix for the GPS stream (Chiang Rai).
 adb emu geo fix 99.8325 19.9105 || true
 adb logcat -c
@@ -124,10 +127,10 @@ if wait_text 'Let InferNode handle texts' 30; then
   tap_text '^Open settings$'
   sleep 4
   shot settings
-  tap_text '^Default digital assistant app$|^Digital assistant app$|^Assist app$' || true
+  tap_text '^Default digital assistant app$' || tap_text '^Assist app$' || true
   sleep 3
   shot assistant-picker
-  tap_text '^InferNode$' || true
+  tap_text '^InferNode$' || log "InferNode is not offered as a digital assistant app"
   sleep 3
   shot assistant-confirm
   tap_text '^OK$|^Agree$|^Yes$|^Set as default$' || true
@@ -163,7 +166,18 @@ shot after-permissions
 log "granted: $(adb shell dumpsys package $PKG | grep -E 'permission\.(SEND_SMS|RECEIVE_SMS|READ_SMS|CAMERA|ACCESS_FINE_LOCATION|RECORD_AUDIO|POST_NOTIFICATIONS): granted=true' | tr -d ' ' | tr '\n' ' ')"
 
 # Let InferNode come up (first run extracts its runtime, then the logon).
-sleep 40
+sleep 35
+shot logon
+W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); SW=${W%x*}; SH=${W#*x}
+adb shell input tap $((SW / 2)) $((SH * 54 / 100))
+sleep 1
+adb shell input text 'review2580'
+adb shell input keyevent KEYCODE_ENTER
+sleep 4
+shot logon-2
+adb shell input text 'review2580'
+adb shell input keyevent KEYCODE_ENTER
+sleep 20
 shot running
 
 # A text to the phone's own number: the emulator delivers it back as an
@@ -179,11 +193,11 @@ sleep 2
 
 log "lock the phone"
 adb shell input keyevent KEYCODE_SLEEP
-sleep 4
+sleep 6
 adb shell input keyevent KEYCODE_WAKEUP
 sleep 6
 shot locked
-sleep 8
+sleep 10
 
 adb shell dumpsys activity services "$PKG" > "$OUT/services.txt" 2>&1 || true
 log "foreground service: $(grep -E 'isForeground|foregroundServiceType|types=' "$OUT/services.txt" | head -5 | tr '\n' ' ')"

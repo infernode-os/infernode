@@ -74,15 +74,16 @@ mkdir -p "$ROOT/tmp"
 # 12 wrong attempts: #10 crosses the threshold (server logs "locked after"),
 # #11 and #12 are refused before crypto (server logs "rejected locked account").
 cat > "$ROOT/tmp/test_lockout.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u $USER -k $CORRECT
 echo '--- begin wrong-password attempts ---'
 for(i in 1 2 3 4 5 6 7 8 9 10 11 12){
-	echo $WRONG | auth/secstore -i -u $USER -s tcp!127.0.0.1!$PORT x factotum >[2=1]
+	echo $WRONG | auth/secstore -i -u $USER -s tcp!127.0.0.1!\$port x factotum >[2=1]
 }
 echo '--- end wrong-password attempts ---'
 EOF
@@ -100,18 +101,19 @@ sleep 1
 # authenticate. This is the other half of FIA_AFL.1 — the control must bound
 # attackers without penalising a legitimate user who fumbles a few times.
 cat > "$ROOT/tmp/test_reset.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u $USER -k $CORRECT
 echo '--- 3 wrong attempts (below the threshold) ---'
 for(i in 1 2 3){
-	echo $WRONG | auth/secstore -i -u $USER -s tcp!127.0.0.1!$PORT x factotum >[2=1]
+	echo $WRONG | auth/secstore -i -u $USER -s tcp!127.0.0.1!\$port x factotum >[2=1]
 }
 echo '--- now the correct password ---'
-echo $CORRECT | auth/secstore -i -u $USER -s tcp!127.0.0.1!$PORT t >[2=1]
+echo $CORRECT | auth/secstore -i -u $USER -s tcp!127.0.0.1!\$port t >[2=1]
 echo '--- reset scenario done ---'
 EOF
 
@@ -127,16 +129,17 @@ sleep 1
 # and then close before sending k'. That still means it failed to prove knowledge
 # of the password and must count toward the same lockout threshold.
 cat > "$ROOT/tmp/test_abort_lockout.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u $USER -k $CORRECT
 echo '--- abort after server verifier attempts ---'
-/tests/secstore_abort_probe.dis $USER 10 tcp!127.0.0.1!$PORT
+/tests/secstore_abort_probe.dis $USER 10 tcp!127.0.0.1!\$port
 echo '--- prove the account is now locked ---'
-echo $WRONG | auth/secstore -i -u $USER -s tcp!127.0.0.1!$PORT x factotum >[2=1]
+echo $WRONG | auth/secstore -i -u $USER -s tcp!127.0.0.1!\$port x factotum >[2=1]
 echo '--- abort scenario done ---'
 EOF
 
@@ -155,20 +158,21 @@ sleep 1
 # connection let the password be searched for with no further word to the
 # server. Refused, said to be bad, and counted as a failed attempt.
 cat > "$ROOT/tmp/test_badm.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u $USER -k $CORRECT
 echo '--- m outside the group ---'
-/tests/secstore_abort_probe.dis -m 'AA==' $USER tcp!127.0.0.1!$PORT
-/tests/secstore_abort_probe.dis -m 'AAAAAAAA' $USER tcp!127.0.0.1!$PORT
-/tests/secstore_abort_probe.dis -m '!!!!' $USER tcp!127.0.0.1!$PORT
+/tests/secstore_abort_probe.dis -m 'AA==' $USER tcp!127.0.0.1!\$port
+/tests/secstore_abort_probe.dis -m 'AAAAAAAA' $USER tcp!127.0.0.1!\$port
+/tests/secstore_abort_probe.dis -m '!!!!' $USER tcp!127.0.0.1!\$port
 echo '--- an m inside it is still answered ---'
-/tests/secstore_abort_probe.dis -m 'AQ==' $USER tcp!127.0.0.1!$PORT
+/tests/secstore_abort_probe.dis -m 'AQ==' $USER tcp!127.0.0.1!\$port
 echo '--- and the right password still authenticates ---'
-echo $CORRECT | auth/secstore -i -u $USER -s tcp!127.0.0.1!$PORT t >[2=1]
+echo $CORRECT | auth/secstore -i -u $USER -s tcp!127.0.0.1!\$port t >[2=1]
 echo '--- bad m scenario done ---'
 EOF
 

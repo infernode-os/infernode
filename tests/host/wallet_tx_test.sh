@@ -17,6 +17,9 @@ set -e
 
 ROOT="${ROOT:-.}"
 . "$(dirname "$0")/common.sh"
+# secstored's port, a free one of this test's own (it used a fixed one:
+# tests/inferno/serveon.rc moves it on if something has taken it since)
+PORT=$(freeport)
 
 if [ ! -x "$EMU" ]; then
     echo "SKIP: emu not found at $EMU"
@@ -34,12 +37,13 @@ echo "User: $IUSER"
 
 mkdir -p "$ROOT/tmp"
 cat > "$ROOT/tmp/tx_test.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored >[2] /dev/null &
-sleep 2
-auth/factotum -S tcp!localhost!5356 -u $IUSER -P testpass
+fn secsrv { auth/secstored -a \$1 >[2] /dev/null }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $IUSER -P testpass
 sleep 5
 /dis/veltro/wallet9p.dis &
 sleep 3

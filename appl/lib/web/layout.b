@@ -4114,7 +4114,9 @@ overflowmax(b: ref Box, ox, oy: int): (int, int)
 	(mx, my) := (x + b.w, y + b.h);
 	if(b.st.position == Style->Pfixed)
 		return (0, 0);
-	if(isscroller(b) || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
+	if(b.clip && b.w == 0 && b.h == 0)
+		return (0, 0);	# hidden by line-clamp: ink overflow at most (line-clamp-021)
+	if(isscroller(b) || b.clip || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
 		return (mx, my);
 	return descmax(b, x, y, mx, my);
 }
@@ -4221,11 +4223,18 @@ scrollback(b: ref Box): (int, int)
 # what b's content reaches, from its border box at x, y, at least mx, my
 descmax(b: ref Box, x, y, mx, my: int): (int, int)
 {
+	# a line-clamp container's floats count only to its padding edge
+	# (line-clamp-with-floats-010)
+	cap := 16r3fffffff;
+	if(clampof(b) != 0)
+		cap = y + b.h - b.bb;
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k) || k.kind == Ktext || k.inl)
 			continue;
 		(ex, ey) := overflowmax(k, x, y);
+		if(ey > cap && k.st.float != Style->Fnone)
+			ey = cap;
 		if(ex > mx)
 			mx = ex;
 		if(ey > my)
@@ -6263,7 +6272,7 @@ gridbaseline(g: ref Gi, st: ref Style->St): int
 	as := ks.alignself;
 	if(as == Style->ALauto)
 		as = st.alignitems;
-	if(g.empty || g.r1 != g.r0 + 1 || ks.mt.kind == Style->Lauto || ks.mb.kind == Style->Lauto)
+	if(g.empty || g.r1 <= g.r0 || ks.mt.kind == Style->Lauto || ks.mb.kind == Style->Lauto)
 		return 0;
 	# a height of its track's is cyclic with the track's baseline:
 	# such an item does not take part (Align 3 §9.3)
@@ -6434,20 +6443,31 @@ baseshims(items: array of ref Gi, nr: int, st: ref Style->St): (array of int, ar
 		if((bk := gridbaseline(g, st)) == 0 || g.r0 < 0 || g.r0 >= nr)
 			continue;
 		ib := giedgebase(g, bk);
-		r := 2*g.r0 + bk - 1;
+		r := gbrow(g, bk);
 		if(nbase[r]++ == 0 || ib > rbase[r])
 			rbase[r] = ib;
-		if(bk == 2 && (a := g.box.h + g.box.mt + g.box.mb + g.lead - gitembase(g.box, bk)) > rabove[g.r0])
-			rabove[g.r0] = a;
+		if(bk == 2 && g.r1 == g.r0 + 1 && (a := g.box.h + g.box.mt + g.box.mb + g.lead - gitembase(g.box, bk)) > rabove[r/2])
+			rabove[r/2] = a;
 	}
 	for(i = 0; i < len items; i++) {
 		g := items[i];
-		if((bk := gridbaseline(g, st)) != 0 && g.r0 >= 0 && g.r0 < nr && nbase[r := 2*g.r0 + bk - 1] > 0) {
+		if((bk := gridbaseline(g, st)) != 0 && g.r0 >= 0 && g.r1 <= nr && nbase[r := gbrow(g, bk)] > 0) {
 			shim[i] = rbase[r] - giedgebase(g, bk);
 			g.extra += shim[i];
 		}
 	}
 	return (rbase, nbase, rabove, shim);
+}
+
+# the baseline group an item aligned by baselines is in: its first
+# row's start group, or its last row's end group (Align 3 §9.1: a
+# spanning item shares its start-most or end-most track's;
+# grid-self-alignment-baseline-with-grid-003)
+gbrow(g: ref Gi, bk: int): int
+{
+	if(bk == 2)
+		return 2*(g.r1 - 1) + 1;
+	return 2*g.r0;
 }
 
 # an item's baseline from its area's start (1) or end (2) in its
@@ -6479,7 +6499,7 @@ lanebaseline(g: ref Gi, st: ref Style->St, down: int): int
 	if(down)
 		return 0;
 	(a0, a1) := glines(g, down);
-	if(a1 != a0 + 1)
+	if(a1 <= a0)
 		return 0;
 	return gridbaseline(ref Gi(g.box, 0, 1, 0, 1, 0, 0, 0, 0), st);
 }
@@ -9176,11 +9196,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 				y = ay + psh + k.mt;
 			else
 				y = ay + ah - psh - k.mb - k.h;
-		} else if((bk := gridbaseline(g, st)) != 0 && nbase[r := 2*g.r0 + bk - 1] > 0) {
+		} else if((bk := gridbaseline(g, st)) != 0 && g.r0 >= 0 && g.r1 <= len rows && nbase[r := gbrow(g, bk)] > 0) {
 			if(bk == 1)
 				y = ay + rbase[r] - itembase(k) + k.mt;
 			else	# at the area's end, or its start if the group is too tall (safe)
-				y = ay + max(ah - rbase[r], rabove[g.r0]) + itemlastbase(k) - k.mb - k.h;
+				y = ay + max(ah - rbase[r], rabove[r/2] * (g.r1 == g.r0 + 1)) + itemlastbase(k) - k.mb - k.h;
 		}
 		k.x = b.bl + b.pl + x;
 		k.y = b.bt + b.pt + y;
@@ -11269,7 +11289,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			} else if((bk := lanebaseline(g, st, down)) == 1)
 				yy = ay + pshimof(lbs, k).t1 + k.mt;
 			else if(bk == 2)	# (safe: from the start if too tall)
-				yy = ay + max(ah - lrb[2*a0 + 1], lab[a0]) + itemlastbase(k) - k.mb - k.h;
+				yy = ay + max(ah - lrb[2*a1 - 1], lab[a1-1] * (a1 == a0 + 1)) + itemlastbase(k) - k.mb - k.h;
 			if(st.dirrtl)
 				p = size - p - o[i];
 			pr := real p + ifr[i];

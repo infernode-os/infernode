@@ -3353,6 +3353,7 @@ lay(root: ref Box, width, height: int)
 	gridrecs = nil;
 	laygen++;
 	mcs = nil;
+	fslegs = nil;
 	memos = nil;
 	nmemo = 0;
 	(layvw, layvh) = (width, height);
@@ -3523,6 +3524,133 @@ colmarkers(): int
 }
 
 layvw, layvh: int;	# the viewport of the layout under way
+
+# ---- a fieldset's rendered legend (HTML §15.3.13) ----
+# Its first legend child that is not floated or absolutely positioned:
+# out of the fieldset's flow, as wide as its content (a float's width),
+# at the inline start of the fieldset's content box (auto margins move
+# it), its margin box in the block-start border, which is as thick as
+# the legend is tall; the border is drawn at the legend's middle with a
+# gap where the legend is (fieldset-painting-order, legend-tall)
+Fsleg: adt {
+	fs, leg:	ref Box;
+	bt:	int;	# the border's own width
+	off:	int;	# where it is drawn
+};
+fslegs: list of ref Fsleg;
+fsbusy: ref Box;
+
+legendof(b: ref Box): int
+{
+	if(b.orth != nil || vert(b.st.wmode))
+		return -1;
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(istag(k, Dom->Tlegend))
+			if(!isfloat(k) && !isabs(k) && k.kind != Kinline && k.kind != Ktext)
+				return i;
+	}
+	return -1;
+}
+
+layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margin, Margin, int)
+{
+	k := b.kids[li];
+	bt0 := b.st.bt;
+	cw := b.w - hextra(b);
+	if(cw < 0)
+		cw = 0;
+	floatwidth(k, cw, -1);
+	layblock(l, k, cw, -1, nil, 0, 0);
+	# the border centred on the legend's border box, never above the
+	# fieldset's top, or the legend in the border when that is thicker
+	# than its margin box (legend-block-margins, -2)
+	(y, off) := (k.mt, 0);
+	if(k.mt + k.h + k.mb > bt0)
+		off = max(0, k.mt + (k.h - bt0) / 2);
+	else
+		y += max(0, (bt0 - k.h) / 2);
+	# when above the fieldset, its border box ends no higher than the
+	# border does
+	y = max(y, min(0, bt0 - k.h));
+	nbt := max(off + bt0, y + k.h + k.mb);
+	# laid out with the legend's part beyond the border as the first
+	# thing in its content, which a height, a maximum, an aspect ratio
+	# or a contained size it is given includes (scroll-marker-group-011,
+	# fieldset-element-002, contain-intrinsic-size-014)
+	sp := newbox(Kblock, 0, 0, style->anon(nil, Style->Dblock));
+	sp.st.height = Style->Len(Style->Lpx, real (nbt - bt0), 0.0, nil);
+	sp.parent = b;
+	kids := b.kids;
+	nk := array[len kids] of ref Box;
+	nk[0] = sp;
+	nk[1:] = kids[0:li];
+	nk[li+1:] = kids[li+1:];
+	b.kids = nk;
+	b.bt = bt0;
+	ob := fsbusy;
+	fsbusy = b;
+	(r1, r2, r3) := layblock(l, b, cbw, cbh, fc, ox, oy);
+	fsbusy = ob;
+	b.bt = nbt;
+	# the legend back where it was among the boxes
+	b.kids = kids;
+	x := b.bl + b.pl + k.ml;
+	room := cw - (k.ml + k.w + k.mr);
+	if(room > 0) {
+		if(k.st.ml.kind == Style->Lauto && k.st.mr.kind == Style->Lauto)
+			x += room / 2;
+		else if(k.st.ml.kind == Style->Lauto)
+			x += room;
+	}
+	if(b.st.dirrtl && k.st.ml.kind != Style->Lauto && k.st.mr.kind != Style->Lauto)
+		x = b.w - b.br - b.pr - k.mr - k.w;
+	(k.x, k.y) = (x, y);
+	fslegs = ref Fsleg(b, k, bt0, off) :: fslegs;
+	return (r1, r2, r3);
+}
+
+fslegof(b: ref Box): ref Fsleg
+{
+	for(l := fslegs; l != nil; l = tl l)
+		if((hd l).fs == b)
+			return hd l;
+	return nil;
+}
+
+# its background from the border's top, which is the legend's middle,
+# and its border with a gap for the legend
+paintfieldset(dst: ref Image, b: ref Box, r: Rect, f: ref Fsleg)
+{
+	obt := b.bt;
+	rr := r;
+	rr.min.y += f.off;
+	b.bt = f.bt;
+	{
+		paintbackground(dst, b, rr);
+		k := f.leg;
+		(gx0, gx1) := (r.min.x + k.x, r.min.x + k.x + k.w);
+		oc := dst.clipr;
+		clips := array[] of {
+			Rect((rr.min.x, rr.min.y), (gx0, rr.max.y)),
+			Rect((gx1, rr.min.y), (rr.max.x, rr.max.y)),
+			Rect((gx0, rr.min.y + f.bt), (gx1, rr.max.y)),
+		};
+		for(i := 0; i < len clips; i++) {
+			c := intersect(oc, clips[i]);
+			if(!rectok(c))
+				continue;
+			dst.clipr = c;
+			paintborders(dst, b, rr);
+		}
+		dst.clipr = oc;
+	} exception e {
+	"*" =>
+		b.bt = obt;
+		raise e;
+	}
+	b.bt = obt;
+}
 
 # the root element's own insets: positioned absolutely or fixed, it is
 # placed in the initial containing block; relatively, moved by them
@@ -5225,6 +5353,8 @@ forget(b: ref Box)
 
 layblock(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Margin, Margin, int)
 {
+	if(b != fsbusy && b.kind == Kblock && istag(b, Dom->Tfieldset) && (li := legendof(b)) >= 0)
+		return layfieldset(l, b, li, cbw, cbh, fc, ox, oy);
 	if(fc != nil || pcthbox != nil || b.subcw != nil || b.subrh != nil)
 		return layblock1(l, b, cbw, cbh, fc, ox, oy);
 	tf := topfrac;
@@ -24897,6 +25027,8 @@ innerclip(b: ref Box, r, clip: Rect): Rect
 	   b.parent.st.overflowx == Style->Ovisible && b.parent.st.overflowy == Style->Ovisible)
 		return clip;	# the root's overflow, or the body's when the root's is visible, is the viewport's, not a clip of its own (Overflow 3 §3.3)
 	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+	if(fslegs != nil && fslegof(b) != nil)
+		pr.min.y = r.min.y;	# a fieldset's rendered legend, in its border, is not clipped (legend-position-relative-2)
 	# (paint containment's margin only where nothing scrolls, overflow-clip-margin-008)
 	# (a replaced element's hidden, scroll or auto is clip: it does not scroll, overflow-clip-margin-svg)
 	rep := b.kind == Kreplaced;
@@ -25174,6 +25306,10 @@ paintself0(dst: ref Image, b: ref Box, r: Rect, canvasbg: ref Box)
 		r = tablerect(b, r);	# the table box: its captions lie outside its background and borders
 	if(b.kind == Kcell && b.st.hideempty && !b.st.collapse && emptycell(b))
 		return;	# empty-cells: hide, in the separated model: neither background nor borders (CSS 2.2 §17.6.1.1)
+	if(b != canvasbg && fslegs != nil && (f := fslegof(b)) != nil) {
+		paintfieldset(dst, b, r, f);
+		return;
+	}
 	if(b == canvasbg)
 		paintshadows(dst, b, r);	# the background went to the canvas; the shadow is still its own
 	else if(b.kind == Krow || isrowgroup(b) || iscolumn(b))

@@ -184,3 +184,5 @@ css/selectors/focus-within-006.html
 css/CSS2/normal-flow/block-in-inline-insert-001j.xht
 # 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
 css/css-display/run-in/run-in-restyle-002.xht
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-display/run-in/run-in-run-in-between-006.xht

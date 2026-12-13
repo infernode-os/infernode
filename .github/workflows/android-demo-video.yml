@@ -211,7 +211,13 @@ jobs:
       run: |
         echo "sdk.dir=$ANDROID_HOME" > local.properties
         chmod +x gradlew
-        ./gradlew --no-daemon assembleRelease
+        # Maven Central rate-limits shared runners (HTTP 429): retry with
+        # a pause, and skip the release lint pass, which pulls the most.
+        for try in 1 2 3 4; do
+          ./gradlew --no-daemon assembleRelease -x lintVitalRelease && break
+          [ "$try" = 4 ] && exit 1
+          sleep $((try * 45))
+        done
         mkdir -p ../apk
         cp app/build/outputs/apk/release/app-release.apk ../apk/
         rm -f "$RUNNER_TEMP/upload.jks"

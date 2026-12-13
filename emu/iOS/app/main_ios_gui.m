@@ -181,6 +181,55 @@ overlay_walk(NSFileManager *fm, NSString *src, NSString *dst)
 }
 
 /*
+ * What the user fetched for the speech engine (recognition models,
+ * voices: a gigabyte and more, speechmodel(1)) is kept in the durable
+ * home, not in the root: the root is in Caches, which iOS may empty
+ * when storage is short and which is made again from the bundle at
+ * every update.  The engine and speechmodel know /lib/speech/models
+ * and /lib/speech/voices, so those are made links to the durable
+ * directories at every launch; what a build before this one left in
+ * the root is moved across first.
+ */
+static void
+durable_speech(NSFileManager *fm, NSString *root, NSString *home)
+{
+	for (NSString *name in @[@"models", @"voices"]) {
+		NSString *keep = [[home stringByAppendingPathComponent:@"speech"]
+				stringByAppendingPathComponent:name];
+		NSString *link = [[root stringByAppendingPathComponent:@"lib/speech"]
+				stringByAppendingPathComponent:name];
+		NSError *err = nil;
+
+		if (![fm createDirectoryAtPath:keep withIntermediateDirectories:YES
+				attributes:nil error:&err]) {
+			fprintf(stderr, "InferNode: %s: %s\n", keep.fileSystemRepresentation,
+				err.localizedDescription.UTF8String);
+			continue;
+		}
+		NSDictionary *at = [fm attributesOfItemAtPath:link error:nil];
+		if (at != nil && [at[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+			NSString *to = [fm destinationOfSymbolicLinkAtPath:link error:nil];
+			if ([to isEqualToString:keep])
+				continue;
+			[fm removeItemAtPath:link error:nil];	/* a container that has moved */
+		} else if (at != nil) {
+			for (NSString *f in [fm contentsOfDirectoryAtPath:link error:nil]) {
+				NSString *to = [keep stringByAppendingPathComponent:f];
+				if (![fm fileExistsAtPath:to])
+					[fm moveItemAtPath:[link stringByAppendingPathComponent:f]
+						toPath:to error:nil];
+			}
+			[fm removeItemAtPath:link error:nil];
+		} else
+			[fm createDirectoryAtPath:[link stringByDeletingLastPathComponent]
+				withIntermediateDirectories:YES attributes:nil error:nil];
+		if (![fm createSymbolicLinkAtPath:link withDestinationPath:keep error:&err])
+			fprintf(stderr, "InferNode: %s -> %s: %s\n", link.fileSystemRepresentation,
+				keep.fileSystemRepresentation, err.localizedDescription.UTF8String);
+	}
+}
+
+/*
  * The Inferno root is bundled read-only in the .app, but the boot (and the
  * user, via Settings) must write to it (/lib/ndb/llm, /lib/lucifer/theme,
  * keyring, /n, /tmp, ...). So run emu from a writable copy in the app's
@@ -344,6 +393,7 @@ main(int argc, char *argv[])
 					fprintf(stderr, "InferNode: %s not excluded from backup: %s\n",
 						home.fileSystemRepresentation, err.localizedDescription.UTF8String);
 				setenv("EMUHOME", home.fileSystemRepresentation, 1);
+				durable_speech(fm, [NSString stringWithUTF8String:root], home.path);
 			} else
 				fprintf(stderr, "InferNode: no durable home (%s): /usr will not persist\n",
 					err.localizedDescription.UTF8String);

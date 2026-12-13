@@ -228,6 +228,18 @@ if [ -n "$ONNX_FRAMEWORK" ]; then
 	mkdir -p "$APPDIR/Frameworks"
 	cp -R "$ONNX_FRAMEWORK" "$APPDIR/Frameworks/"
 fi
+# IOS_RIG_HOOK: a test rig's hook (a shell script started at boot, which
+# mounts the rig at IOS_RIG_ADDR and does what it says), for a phone
+# under test and no other: whatever answers that address is obeyed.
+if [ -n "${IOS_RIG_HOOK:-}" ] && [ -f "$IOS_RIG_HOOK" ] && [ -n "${IOS_RIG_ADDR:-}" ]; then
+	cp "$IOS_RIG_HOOK" "$APPDIR/root/righook.sh"
+	echo "$IOS_RIG_ADDR" > "$APPDIR/root/rigaddr"
+	sed -i '' -e '/righook/d' "$APPDIR/root/lib/lucifer/boot-mobile.sh"
+	awk '/^run \/lib\/lucifer\/boot.sh/ { print "sh -n /righook.sh &" } { print }' \
+		"$APPDIR/root/lib/lucifer/boot-mobile.sh" > "$APPDIR/root/lib/lucifer/boot-mobile.sh.new" &&
+		mv "$APPDIR/root/lib/lucifer/boot-mobile.sh.new" "$APPDIR/root/lib/lucifer/boot-mobile.sh"
+	echo "    a rig's hook is in this app ($IOS_RIG_ADDR): a test build"
+fi
 # Mountpoint dirs the boot mounts/binds onto (/n via mntgen, /tmp, /usr,
 # /mnt). macOS gets these from the full repo it boots from; the bundle
 # must supply them or `mount {mntgen} /n` (and the /usr,/tmp binds) fail

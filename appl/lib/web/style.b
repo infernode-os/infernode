@@ -7396,6 +7396,22 @@ fvkeyword(k: string): (int, list of (string, int))
 	return (-1, nil);
 }
 
+# the set of alternatives a keyword is one of, or 0
+fvexclusive(k: string): int
+{
+	if(k == "lining-nums" || k == "oldstyle-nums")
+		return 1;
+	if(k == "proportional-nums" || k == "tabular-nums")
+		return 2;
+	if(k == "diagonal-fractions" || k == "stacked-fractions")
+		return 3;
+	if(k == "jis78" || k == "jis83" || k == "jis90" || k == "jis04" || k == "simplified" || k == "traditional")
+		return 4;
+	if(k == "full-width" || k == "proportional-width")
+		return 5;
+	return 0;
+}
+
 # font-variant or one of its longhands: each keyword (or alternates'
 # function) in the group the property takes, none twice; the
 # shorthand resets the groups it does not name
@@ -7414,6 +7430,7 @@ fontvariant(st: ref St, nm: string, x: array of ref Tok): int
 	alts: list of (string, string);
 	seen := array[FVn] of {* => 0};
 	used: list of string;	# keywords and functions, each once
+	xcl := 0;	# sets of alternatives used
 	smallcaps := 0;
 	k1 := "";
 	if(len x == 1 && x[0].kind == Kident)
@@ -7461,6 +7478,13 @@ fontvariant(st: ref St, nm: string, x: array of ref Tok): int
 			# caps and position take one keyword
 			if((grp == FVcaps || grp == FVpos) && seen[grp])
 				return 0;
+			# one of each set of alternatives (lining or oldstyle, ...)
+			xc := fvexclusive(w);
+			if(xc) {
+				if(xcl & (1<<xc))
+						return 0;
+				xcl |= 1<<xc;
+			}
 			# common-ligatures and no-common-ligatures and the like
 			for(f := fl; f != nil; f = tl f)
 				for(e := g[grp]; e != nil; e = tl e)

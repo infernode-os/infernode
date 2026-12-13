@@ -200,3 +200,7 @@ css/CSS2/tables/table-anonymous-objects-112.xht
 css/CSS2/tables/table-anonymous-objects-150.xht
 # 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
 css/css-flexbox/dynamic-change-simplified-layout.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-162.xht
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/selectors/focus-within-shadow-002.html

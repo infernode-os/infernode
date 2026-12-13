@@ -3179,6 +3179,7 @@ staticx(b: ref Box): int
 Fctx: adt {
 	left, right:	list of Rect;
 	fr:	list of (Rect, real);	# a float's inner edge (a left one's right, a right one's left) less where it is, to the fraction (boxfrac)
+	vf:	list of (Rect, real, real);	# a float's true top and bottom less its rectangle's, to the fraction
 };
 
 Margin: adt {
@@ -3403,7 +3404,7 @@ lay(root: ref Box, width, height: int)
 		(mn, mx) := intrinsic(root);
 		root.w = clampw(root, fit(mn, mx, width) - mgs(root), width);
 	}
-	layblock(l, root, width, height, ref Fctx(nil, nil, nil), root.ml, root.mt);
+	layblock(l, root, width, height, ref Fctx(nil, nil, nil, nil), root.ml, root.mt);
 	(stretchbox, stretchbh) = (osb0, osh0);
 	root.x = root.ml;
 	root.y = root.mt;
@@ -3879,7 +3880,7 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 		imposed = in;
 		imposedh = bs;
 	}
-	layblock(l, in, a, cbh, ref Fctx(nil, nil, nil), 0, 0);
+	layblock(l, in, a, cbh, ref Fctx(nil, nil, nil, nil), 0, 0);
 	(imposed, imposedh) = (oim, oimh);
 	if(in.kind != Ktable || in.w < w)
 		in.w = w;	# (a table is never narrower than its columns)
@@ -5636,7 +5637,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
-		fc = ref Fctx(nil, nil, nil);
+		fc = ref Fctx(nil, nil, nil, nil);
 		ox = oy = 0;
 	}
 	cx := ox + b.bl + b.pl;	# content box, in fc
@@ -15795,12 +15796,17 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 			y = c;
 	}
 	# not above an earlier float
+	fromfloat := 0;	# its top where a float's is or ends: from that true edge
 	for(fl := fc.left; fl != nil; fl = tl fl)
-		if((hd fl).min.y > y)
+		if((hd fl).min.y > y) {
 			y = (hd fl).min.y;
+			fromfloat = 1;
+		}
 	for(fl = fc.right; fl != nil; fl = tl fl)
-		if((hd fl).min.y > y)
+		if((hd fl).min.y > y) {
 			y = (hd fl).min.y;
+			fromfloat = 1;
+		}
 	# a float wider than its containing block reaches past it, and must
 	# not overlap other floats out there either (§9.5.1 rule 3)
 	(bx0, bx1) := (cx, cx + cw);
@@ -15826,15 +15832,37 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 		if(n < 0)
 			break;
 		y = n;
+		fromfloat = 1;
 	}
 	(lx, rx) := band(fc, y, y + nz1(mh), bx0, bx1);
+	# its true top: a float's it is beside, or the true bottom of the
+	# one it is below, so that ten rows of 13.92px floats are 139.2px,
+	# not 140 (units-005)
+	ty := real y;
+	if(fromfloat) {
+		(tt, tb) := (0, 0);
+		for(vl := fc.vf; vl != nil; vl = tl vl) {
+			(vr, vt, vb) := hd vl;
+			if(vr.min.y == y && !tt) {
+				ty = real y + vt;
+				tt = 1;
+			} else if(vr.max.y == y && !tt && !tb) {
+				ty = real y + vb;
+				tb = 1;
+			}
+		}
+	}
+	tbot := ty + real mh + k.hf;
+	by := y;	# where the band beside it was found
+	if((ny := ir(ty)) >= y - 1 && ny <= y + 1)
+		y = ny;
 	r: Rect;
 	dx := 0;
 	if(k.st.float == Style->Fleft) {
 		r = Rect((lx, y), (lx + mw, y + mh));
 		# its text from the float before it, unrounded; the next from
 		# its own edge unrounded
-		k.pfx = bandfrac(fc, y, y + nz1(mh), bx0);
+		k.pfx = bandfrac(fc, by, by + nz1(mh), bx0);
 		# and its margins' fractions: its border box placed by the
 		# fraction before it and its left margin's, rounded (floats-141)
 		mlf := mfrac(k.st.ml, k.ml, cw);
@@ -15857,11 +15885,13 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 		r = Rect((rx - mw, y), (rx, y + mh));
 		# its unrounded width from the edge, or from the float before it
 		# unrounded: its text that much further
-		k.pfx = bandfracr(fc, y, y + nz1(mh), bx1) - boxfrac(k);
+		k.pfx = bandfracr(fc, by, by + nz1(mh), bx1) - boxfrac(k);
 		if(k.pfx != 0.0)
 			fc.fr = (r, k.pfx) :: fc.fr;
 		fc.right = r :: fc.right;
 	}
+	if(ty != real y || tbot != real (y + mh))
+		fc.vf = (r, ty - real y, tbot - real (y + mh)) :: fc.vf;
 	k.x = r.min.x - ox + k.ml + dx;
 	k.y = r.min.y - oy + k.mt;
 	relative(k, cw, -1);
@@ -22915,6 +22945,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 				f.fx += off - real ir(off);	# where it falls, unrounded, for the reordering to place the runs beside it from (list-style-type-string-003)
 		}
 	}
+	if(ln.para % 2 == 0 && !b.st.dirrtl)
+		markerorder(frags);
 	relativeinlines(frags, ln.avail);
 	hw := 0;
 	for(hl := hanging; hl != nil; hl = tl hl) {	# set aside while the rest is ordered
@@ -23458,6 +23490,43 @@ Vis: adt {
 	level:	int;
 	logr, fx:	real;	# the logical place unrounded; the fraction of the visual place (Frag.fx)
 };
+
+# An outside marker's string in runs of several directions: the runs
+# in their visual order (UAX #9 L2) where the first one began, in a
+# left-to-right line (list-style-type-string-005a, its lines aside)
+markerorder(frags: array of ref Frag)
+{
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		if(f.kind != Ftext || f.box == nil || f.box.kind != Kmarker || f.box.st.listinside)
+			continue;
+		odd := 0;
+		for(j := i; j < len frags; j++) {
+			g := frags[j];
+			if(g.kind != Ftext || g.box != f.box)
+				break;
+			odd |= g.level % 2;
+		}
+		n := j - i;
+		if(n > 1 && odd) {
+			lev := array[n] of int;
+			for(k := 0; k < n; k++)
+				lev[k] = frags[i+k].level;
+			for(k = n - 1; k >= 0 && isblankrun(frags[i+k].text); k--)
+				lev[k] = 0;	# L1: its trailing spaces at the line's level
+			order := bidi->reorder(lev);
+			x := real frags[i].x + frags[i].fx;
+			for(k = 0; k < n; k++) {
+				g := frags[i+order[k]];
+				g.x = ir(x);
+				g.fx = x - real g.x;
+				g.wfx = 0.0;
+				x += g.fw;
+			}
+		}
+		i = j - 1;
+	}
+}
 
 reorderline(frags: array of ref Frag, para: int): array of ref Frag
 {

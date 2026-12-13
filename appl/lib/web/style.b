@@ -1429,6 +1429,20 @@ stateof(n: int): int
 # which it is in: scroll-marker|target-current, scroll-button(up)|enabled
 pecur := 0;	# the column marker being styled is the current one
 
+# n is its fieldset parent's first legend child
+renderedlegend(d: ref Doc, n: int): int
+{
+	if(n <= 0 || n >= len d.nodes || d.nodes[n].tag != Dom->Tlegend || d.nodes[n].ns != Dom->HTML)
+		return 0;
+	p := d.nodes[n].parent;
+	if(p <= 0 || d.nodes[p].tag != Dom->Tfieldset || d.nodes[p].ns != Dom->HTML)
+		return 0;
+	for(k := d.nodes[p].first; k != 0 && k != n; k = d.nodes[k].next)
+		if(d.nodes[k].tag == Dom->Tlegend && d.nodes[k].ns == Dom->HTML)
+			return 0;
+	return 1;
+}
+
 blockified(st: ref St): ref St
 {
 	if(st == nil || st.display != Dinline && st.display != Dinlineblock)
@@ -6323,6 +6337,8 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		}
 	if(d != nil && isroot(d, n))
 		blockify = 1;
+	if(d != nil && renderedlegend(d, n))
+		blockify = 1;	# a fieldset's rendered legend (HTML §15.3.13; legend-display-rendering)
 	if(blockify) {
 		case st.display {
 		Dinline or Dinlineblock or Dinlineflex or Dinlinegrid or Dinlinegridlanes =>

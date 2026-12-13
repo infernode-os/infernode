@@ -933,6 +933,13 @@ element1a(b: ref B, n: int): list of ref Box
 		# display is inline (Display 3 §2.4; display-table-cell-on-button)
 		st = ref *st;
 		st.display = Style->Dinline;
+	} else if((st.display == Style->Dlistitem || st.inlineli) && nd.ns == Dom->HTML && nd.tag == Dom->Tfieldset) {
+		# a fieldset's display is flow-root or inline-block: no marker
+		# (HTML §15.3.13; fieldset-list-item)
+		st = ref *st;
+		if(st.display == Style->Dlistitem)
+			st.display = Style->Dblock;
+		st.inlineli = 0;
 	} else if(st.display >= Style->Dtablerowgroup && st.display <= Style->Dtablecaption && nd.ns == Dom->HTML && nd.tag == Dom->Tfieldset) {
 		# a fieldset: a block (as Blink has it; table-display-on-fieldset)
 		st = ref *st;
@@ -3593,6 +3600,10 @@ layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int):
 	(r1, r2, r3) := layblock(l, b, cbw, cbh, fc, ox, oy);
 	fsbusy = ob;
 	b.bt = nbt;
+	# its border box at least its borders and padding below where the
+	# border is drawn, a height too small for the legend's part
+	# beyond the border notwithstanding (legend-tall)
+	b.h = max(b.h, off + bt0 + b.pt + b.pb + b.bb);
 	# the legend back where it was among the boxes
 	b.kids = kids;
 	x := b.bl + b.pl + k.ml;
@@ -3634,7 +3645,11 @@ paintfieldset(dst: ref Image, b: ref Box, r: Rect, f: ref Fsleg)
 		clips := array[] of {
 			Rect((rr.min.x, rr.min.y), (gx0, rr.max.y)),
 			Rect((gx1, rr.min.y), (rr.max.x, rr.max.y)),
-			Rect((gx0, rr.min.y + f.bt), (gx1, rr.max.y)),
+			# the cut-out is the legend's width from the border box's
+			# top down to the legend's bottom or the border's,
+			# whichever border it falls on, as Blink's
+			# (fieldset-border-gap-negative-margin)
+			Rect((gx0, r.min.y + max(k.y + k.h, f.off + f.bt)), (gx1, rr.max.y)),
 		};
 		for(i := 0; i < len clips; i++) {
 			c := intersect(oc, clips[i]);

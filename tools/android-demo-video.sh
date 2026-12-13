@@ -80,7 +80,7 @@ tap_text() {    # $1 regex
 record() {
   local i
   for i in 1 2 3 4 5 6; do
-    adb shell screenrecord --bit-rate 6000000 --time-limit 170 "/sdcard/rec-$i.mp4" || break
+    adb shell screenrecord --bit-rate 6000000 --time-limit 170 "/data/local/tmp/rec-$i.mp4" || break
     [ -f "$OUT/.stop" ] && break
   done
 }
@@ -243,7 +243,7 @@ kill "$REC" 2>/dev/null || true
 wait "$REC" 2>/dev/null || true
 
 for i in 1 2 3 4 5 6; do
-  adb pull "/sdcard/rec-$i.mp4" "$OUT/rec-$i.mp4" >/dev/null 2>&1 || break
+  adb pull "/data/local/tmp/rec-$i.mp4" "$OUT/rec-$i.mp4" >/dev/null 2>&1 || break
 done
 adb logcat -d > "$OUT/logcat.txt" 2>&1 || true
 

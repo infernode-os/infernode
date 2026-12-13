@@ -2681,7 +2681,7 @@ marker(b: ref B, n: int, st: ref St, pseudo: int): ref Box
 	m := newbox(Kmarker, 1, n, st);
 	ms := b.c.marker[n];
 	if(pseudo)
-		ms = nil;	# ::before::marker: not the element's ::marker (nested-marker)
+		ms = st.pmarker;	# ::before::marker: its own, not the element's ::marker (nested-marker, nested-marker-styling)
 	if(ms != nil && ms.content != nil)
 		m.text = content(b, n, ms);
 	else {
@@ -6804,8 +6804,18 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				if(ks.aspect > 0.0 && k.kind != Kreplaced)
 					base = ratiobound(k, base, ch);	# its min- and max-height through the ratio (flex-aspect-ratio-039)
 			} else {
+				# a replaced item's min- and max-height are not in its
+				# base size: they clamp it after, not its width through
+				# the ratio (flex-aspect-ratio-img-column-012)
+				ost := k.st;
+				if(k.kind == Kreplaced && k.orth == nil && (ks.minheight.kind != Style->Lauto || ks.maxheight.kind != Style->Lnone)) {
+					k.st = ref *ks;
+					k.st.minheight = Style->Len(Style->Lauto, 0.0, 0.0, nil);
+					k.st.maxheight = Style->Len(Style->Lnone, 0.0, 0.0, nil);
+				}
 				k.w = flexcrossw(k, b, cw);
 				base = contenth = contentheightof(l, k, cw);
+				k.st = ost;
 				if(ks.aspect > 0.0 && k.kind != Kreplaced)
 					base = ratioboundh(k, base, cw);	# its min- and max-width through the ratio
 			}
@@ -26419,6 +26429,8 @@ shrinkrad(rad, sp: int): int
 {
 	if(rad <= 0)
 		return 0;
+	if(sp < 0)
+		return spreadrad(rad, -sp);	# grown as an outer shadow's corner grows (Backgrounds 3 §7.2; box-shadow-radius-001)
 	rad -= sp;
 	if(rad < 0)
 		rad = 0;

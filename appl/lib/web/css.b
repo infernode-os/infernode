@@ -1415,6 +1415,8 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
 				if(pseudo == "details-content" && (pe == "before" || pe == "after" || pe == "first-line" || pe == "first-letter"))
 					pe = "details-content::" + pe;	# generated inside the content's box, not the element's
+				else if((pseudo == "before" || pseudo == "after") && pe == "marker")
+					pe = pseudo + "::marker";	# the pseudo-element's own marker (nested-marker-styling)
 				else if(pseudo == "column" && pe == "scroll-marker")
 					pe = "column::scroll-marker";	# a column's marker (Multicol 2 §5), not the element's own
 				pseudo = pe;

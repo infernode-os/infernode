@@ -3980,7 +3980,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -5253,6 +5253,16 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		psnode = n;
 		c.before[n] = pseudostyle(pse, "before", st, ctx);
 		c.after[n] = pseudostyle(pse, "after", st, ctx);
+		# ::before::marker, ::after::marker: their own list item's
+		# marker (CSS Pseudo 4 §4.2; nested-marker-styling)
+		if(c.before[n] != nil && (bm := pseudostyle(pse, "before::marker", c.before[n], ctx)) != nil) {
+			c.before[n] = ref *c.before[n];
+			c.before[n].pmarker = bm;
+		}
+		if(c.after[n] != nil && (am := pseudostyle(pse, "after::marker", c.after[n], ctx)) != nil) {
+			c.after[n] = ref *c.after[n];
+			c.after[n].pmarker = am;
+		}
 		c.marker[n] = pseudostyle(pse, "marker", st, ctx);
 		# the first letter of generated content before the element is
 		# that content's: the pseudo-element inherits from ::before then
@@ -5494,9 +5504,9 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 	if(n == 0 || !content && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	st := cascade(sortmd(mds, n), parent, ctx);
-	if(name != "marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "scroll-marker-group" && name != "details-content" && st.content == nil)
+	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "scroll-marker-group" && name != "details-content" && st.content == nil)
 		return nil;	# content: normal/none generates no box
-	if(st.display == Dnone && name != "marker" && name != "details-content")
+	if(st.display == Dnone && name != "marker" && name != "before::marker" && name != "after::marker" && name != "details-content")
 		return nil;	# not generated: its counters do not count either
 	fixup(st, parent, bp, nil, 0);
 	return st;

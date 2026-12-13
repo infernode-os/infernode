@@ -2006,6 +2006,9 @@ fixkids(box: ref Box, kids: list of ref Box): array of ref Box
 		return toarray(wrapruns(box, kids, iscell, Kcell, Style->Dtablecell));
 	if(iscolumn(box))
 		return toarray(kids);	# a column group's columns are at home
+	if(box.kind == Kgrid)
+		for(sl := kids; sl != nil; sl = tl sl)
+			subgridstretch(box, hd sl);
 	kids = orphans(box, kids);
 	nblock := 0;
 	ninline := 0;
@@ -5841,6 +5844,14 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					if(autow && emr < 0 && floatat(fc, 0, cy + ky, cy + ky + bh, rx))
 						emr = 0;
 					avail := rx - lx - eml - emr;
+					if(autow && (lx > cx || rx < cx + cw) && eml + emr < 0) {
+						# beside a float, negative margins only hold its
+						# border box at least as wide as they take back
+						# (CSS 2.2 §10.3.3), never wider than the room
+						# (floats-wrap-bfc-with-margin-002, -003)
+						avail = max(rx - lx - max(eml, 0) - max(emr, 0), -(eml + emr));
+						(eml, emr) = (max(eml, 0), max(emr, 0));	# (and placed at the room's edge)
+					}
 					if(k.w > avail && (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)))
 						k.w = clampw(k, avail, cw);
 					if(smin || smax) {
@@ -9585,6 +9596,58 @@ clamplines(a0, a1, n: int): (int, int)
 	if(a1 <= a0)
 		a1 = a0 + 1;
 	return (a0, a1);
+}
+
+# a subgrid is stretched in its subgridded axes: its own sizes and
+# self-alignment there are ignored (Grid 2 §9; subgrid-stretch)
+subgridstretch(b, k: ref Box)
+{
+	if(k.st == nil || k.st.xposed || b.st == nil)
+		return;
+	(r, c) := (issubgrid(k, 0), issubgrid(k, 1));
+	auto := Style->Len(Style->Lauto, 0.0, 0.0, nil);
+	if((in := k.orth) != nil && in.kind == Kgrid && in.st != nil && !isabs(k) && !(in.st.contain & (Style->CTlayout | Style->CTpaint)) && in.st.cqtype == 0) {
+		# an orthogonal subgrid: its rows are its parent's columns,
+		# its columns the rows; its inner box laid out across
+		(r, c) = (in.st.subcols, in.st.subrows);
+		if(r || c) {
+			is := ref *in.st;
+			none := Style->Len(Style->Lnone, 0.0, 0.0, nil);
+			# (laid out across, its width is the element's height)
+			(hr, wc) := (r, c);
+			if(is.xposed)
+				(hr, wc) = (c, r);
+			if(hr)
+				(is.height, is.minheight, is.maxheight) = (auto, auto, none);
+			if(wc)
+				(is.width, is.minwidth, is.maxwidth) = (auto, auto, none);
+			in.st = is;
+		}
+	}
+	if(islanes(b)) {
+		# lanes subgrid only their grid axis (Grid 3 §6)
+		if(lanesdown(b))
+			r = 0;
+		else
+			c = 0;
+	}
+	if(!r && !c)
+		return;
+	st := ref *k.st;
+	none := Style->Len(Style->Lnone, 0.0, 0.0, nil);
+	# rows run in the block axis: a vertical element's width
+	(hr, wc) := (r, c);
+	if(k.orth == nil && vert(st.wmode))
+		(hr, wc) = (c, r);
+	if(hr)
+		(st.height, st.minheight, st.maxheight) = (auto, auto, none);
+	if(wc)
+		(st.width, st.minwidth, st.maxwidth) = (auto, auto, none);
+	if(r)
+		st.alignself = Style->ALstretch;
+	if(c)
+		st.justifyself = Style->ALstretch;
+	k.st = st;
 }
 
 # whether k is a subgrid in an axis: its tracks there are its parent's
@@ -15862,6 +15925,17 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			bw = iw;
 		if((mh := ir(real bw / ratio)) < h) {
 			h = mh;
+			hr = real h;
+		}
+	}
+	if(h >= 0 && ratio > 0.0 && !cont && !b.svg &&
+	   (st.minheight.kind == Style->Lmax || st.minheight.kind == Style->Lmin || st.minheight.kind == Style->Lfit)) {
+		# a min-height of one likewise (replaced-element-047)
+		bw := w;
+		if(bw < 0)
+			bw = iw;
+		if((nh := ir(real bw / ratio)) > h) {
+			h = nh;
 			hr = real h;
 		}
 	}

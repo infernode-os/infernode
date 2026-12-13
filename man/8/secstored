@@ -69,6 +69,18 @@ A name is one name of a directory with no blank or control character in it;
 names beginning with a dot are the server's while it writes.
 .PP
 A file is written whole beside the one it replaces and renamed over it.
+.PP
+An account's name is its directory's name as the store lists it, byte for byte,
+with no final dot and no colon.
+A name that only opens the directory
+.RB ( Alice
+for
+.B alice
+where the host's file names fold case,
+.B alice.
+or a short name under Windows) is no account:
+it is answered as a name with no directory is, and no attempt is counted for it.
+Each such spelling once had a count of its own, and a right guess under one opened the account.
 .SS "Versions
 The version is the first line of the exchange.
 .B secstore6

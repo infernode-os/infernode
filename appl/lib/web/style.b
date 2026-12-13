@@ -8377,7 +8377,7 @@ topixel(r, g, b: real, al: int): int
 			hi := c;
 			loin := 1;
 			(r, g, b) = oklab2lin(l, 0.0, 0.0);
-			for(i := 0; i < 40 && hi - lo > 0.0001; i++) {
+			for(i := 0; i < 48; i++) {
 				mid := (lo + hi)/2.0;
 				(mr, mg, mb) := oklab2lin(l, mid*math->cos(h), mid*math->sin(h));
 				if(loin && ingamut(mr, mg, mb)) {
@@ -8393,8 +8393,6 @@ topixel(r, g, b: real, al: int): int
 				e := math->sqrt(dl*dl + da*da + db*db);
 				if(e < 0.02) {
 					(r, g, b) = (cr, cg, cb);
-					if(0.02 - e < 0.0001)
-						break;
 					loin = 0;
 					lo = mid;
 				} else

@@ -3142,6 +3142,7 @@ Abs: adt {
 	icb:	ref Box;	# a positioned inline box whose padding box is the containing block (§10.1): cb is its block container, and area is set from its fragments once laid out
 	flexsp:	int;		# how area serves: 1, 2 a flex container's child, its static position as the sole item of a row or column container (Flexbox §4.1), area being the content box once laid out; 3 a grid's child likewise, in its content box (Grid 2 §9.2); 4 a grid's descendant, whose area is the containing block only, the static position its own
 	seq:	int;		# made abseq'th (Memo)
+	garea:	ref Rect;	# flexsp 3: the grid area its lines name, in the grid's coordinates, edges with no line the content box's (grid-abspos-staticpos-align-self-safe-outer-cb-001)
 };
 
 # k's absolutely positioned box awaits its containing block: a box laid
@@ -3435,8 +3436,11 @@ lay(root: ref Box, width, height: int)
 				a.area = inlinearea(root, a.icb);
 			if(a.icb != nil && a.area == nil && !underclamp(a.icb))
 				a.area = emptyicb(a, root);
-			if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil)
+			if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil) {
 				a.area = flexarea(root, a.sparent);
+				if(a.flexsp == 3 && a.garea != nil)
+					a.area = ref (*a.garea).addpt(a.area.min.sub((a.sparent.bl + a.sparent.pl, a.sparent.bt + a.sparent.pt)));
+			}
 			layabs(l, a, root, Rect((-root.x, -root.y), (width - root.x, height - root.y)));
 			if(a.icb != nil && a.area == nil && underclamp(a.icb))
 				clamphide(a.box);	# (as positioned())
@@ -3698,7 +3702,7 @@ paintfieldset(dst: ref Image, b: ref Box, r: Rect, f: ref Fsleg)
 # an auto-width box beside floats: its margins as they count there, a
 # positive one only where it reaches past the float on its side (Blink
 # lays its margin over the float: floats-wrap-bfc-with-margin-001)
-sidem(k: ref Box, autow, lx, rx, cx, cw: int): (int, int)
+sidem(k: ref Box, autow, lx, rx, cx, cw, rtl: int): (int, int)
 {
 	(ml, mr) := (k.ml, k.mr);
 	if(!autow)
@@ -3707,6 +3711,14 @@ sidem(k: ref Box, autow, lx, rx, cx, cw: int): (int, int)
 		ml = max(0, ml - (lx - cx));
 	if(mr > 0)
 		mr = max(0, mr - (cx + cw - rx));
+	# a margin on the line-end side, with no float there and one at the
+	# start, runs off the end: the box goes beside the float, its
+	# content as narrow as it must be (floats-wrap-bfc-with-margin-003's
+	# case C, as Gecko, WebKit and Blink have it)
+	if(!rtl && mr > 0 && rx == cx + cw && lx > cx)
+		mr = max(0, min(mr, rx - lx - ml - hextra(k)));
+	else if(rtl && ml > 0 && lx == cx && rx < cx + cw)
+		ml = max(0, min(ml, rx - lx - mr - hextra(k)));
 	return (ml, mr);
 }
 
@@ -5744,7 +5756,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 							sx += ind;
 					}
 				}
-				pend(l, ref Abs(k, cbof(l, k), b, sx, b.bt + b.pt + cury + msum(pending), nil, b.st.dirrtl, nil, icbof(k), 0, 0));
+				pend(l, ref Abs(k, cbof(l, k), b, sx, b.bt + b.pt + cury + msum(pending), nil, b.st.dirrtl, nil, icbof(k), 0, 0, nil));
 				continue;
 			}
 			if(isfloat(k)) {
@@ -5823,7 +5835,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					# and as much room as negative ones would widen it by,
 					# as Blink measures it (floats-wrap-bfc-with-margin-001)
 					autow := (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)) && k.kind != Ktable;
-					(eml, emr) := sidem(k, autow, lx, rx, cx, cw);
+					(eml, emr) := sidem(k, autow, lx, rx, cx, cw, b.st.dirrtl);
 					need := sideneed(k, eml, emr);
 					# a min-width or max-width of stretch is the room's
 					# (stretch/bfc-next-to-float-2)
@@ -5877,7 +5889,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 									}
 									(lx, rx) = (l2, r2);
 									if(autow) {	# (a table's need, or a box's of a width, stays: floats-wrap-bfc-006)
-										(eml, emr) = sidem(k, autow, lx, rx, cx, cw);
+										(eml, emr) = sidem(k, autow, lx, rx, cx, cw, b.st.dirrtl);
 										need = sideneed(k, eml, emr);
 									}
 									if(rx - lx < need)
@@ -5908,7 +5920,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 						adjoining = 0;
 						(lx, rx) = band(fc, cy + ky, cy + ky + bh, cx, cx + cw);
 						if(autow) {	# (a table's need, or a box's of a width, stays: floats-wrap-bfc-006)
-							(eml, emr) = sidem(k, autow, lx, rx, cx, cw);
+							(eml, emr) = sidem(k, autow, lx, rx, cx, cw, b.st.dirrtl);
 							need = sideneed(k, eml, emr);
 						}
 					}
@@ -6779,7 +6791,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 		k := b.kids[i];
 		if(isabs(k)) {
 			if(!again)
-				pend(l, ref Abs(k, cbof(l, k), b, b.bl + b.pl, b.bt + b.pt, nil, 0, nil, icbof(k), 2 - row, 0));
+				pend(l, ref Abs(k, cbof(l, k), b, b.bl + b.pl, b.bt + b.pt, nil, 0, nil, icbof(k), 2 - row, 0, nil));
 			continue;
 		}
 		items = ref Fi(k, 0.0, 0.0, 0.0, 0.0, -1.0, 0, 0, 0, 0) :: items;
@@ -10156,9 +10168,16 @@ gridabs(l: ref L, b: ref Box, cols: array of ref Track, cpos: array of int, colg
 			continue;
 		cb := cbof(l, k);
 		if(cb == b && !b.orthcb)	# (an orthogonal shell's inner grid is positioned by the shell: its child's static position is the content box's, grid-abspos-staticpos-justify-self-vertWM-003)
-			pend(l, ref Abs(k, cb, b, b.bl, b.bt, nil, 0, ref gridabsarea(b, k, cols, cpos, colgap, colnames, ncexp, rows, rpos, rowgap, rownames, nrexp, ars), nil, 0, 0));
-		else
-			pend(l, ref Abs(k, cb, b, b.bl, b.bt, nil, 0, nil, nil, 3, 0));	# the static position is in the grid's content box, the containing block elsewhere (grid-abspos-staticpos-align-items-center)
+			pend(l, ref Abs(k, cb, b, b.bl, b.bt, nil, 0, ref gridabsarea(b, k, cols, cpos, colgap, colnames, ncexp, rows, rpos, rowgap, rownames, nrexp, ars), nil, 0, 0, nil));
+		else {
+			# the static position is in the grid's content box, the
+			# containing block elsewhere (grid-abspos-staticpos-align-items-center),
+			# the area its lines name where they name one
+			ga: ref Rect;
+			if(cb != nil && !vert(b.st.wmode) && !vert(cb.st.wmode))
+				ga = gridcbarea(b, gridabsarea(b, k, cols, cpos, colgap, colnames, ncexp, rows, rpos, rowgap, rownames, nrexp, ars));
+			pend(l, ref Abs(k, cb, b, b.bl, b.bt, nil, 0, nil, nil, 3, 0, ga));
+		}
 	}
 	# a descendant whose containing block is the grid takes its grid
 	# area too (§9.1), its static position its own (descendant-static-position-001)
@@ -10171,6 +10190,21 @@ gridabs(l: ref L, b: ref Box, cols: array of ref Track, cpos: array of int, colg
 	}
 }
 
+# a grid area r whose edges with no line are the padding box's, those
+# edges the content box's instead
+gridcbarea(b: ref Box, r: Rect): ref Rect
+{
+	p := Rect((b.bl, b.bt), (b.w - b.br, b.h - b.bb));
+	if(r.min.x == p.min.x)
+		r.min.x += b.pl;
+	if(r.max.x == p.max.x)
+		r.max.x -= b.pr;
+	if(r.min.y == p.min.y)
+		r.min.y += b.pt;
+	if(r.max.y == p.max.y)
+		r.max.y -= b.pb;
+	return ref r;
+}
 # the grid area that is the containing block of the absolutely
 # positioned box k: each edge a line of the explicit grid, or else the
 # padding edge (§9.1)
@@ -14189,7 +14223,7 @@ tableabs(l: ref L, t, b: ref Box)
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
-			pend(l, ref Abs(k, cbof(l, k), t, t.bl + t.pl, t.bt + t.pt, nil, t.st.dirrtl, nil, icbof(k), 0, 0));
+			pend(l, ref Abs(k, cbof(l, k), t, t.bl + t.pl, t.bt + t.pt, nil, t.st.dirrtl, nil, icbof(k), 0, 0, nil));
 		else if(isrowgroup(k) || k.kind == Krow)
 			tableabs(l, t, k);
 	}
@@ -15157,8 +15191,11 @@ positioned(l: ref L, b: ref Box)
 			a.area = inlinearea(b, a.icb);
 		if(a.icb != nil && a.area == nil && !underclamp(a.icb))
 			a.area = emptyicb(a, b);
-		if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil)
+		if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil) {
 			a.area = flexarea(b, a.sparent);
+			if(a.flexsp == 3 && a.garea != nil)
+				a.area = ref (*a.garea).addpt(a.area.min.sub((a.sparent.bl + a.sparent.pl, a.sparent.bt + a.sparent.pt)));
+		}
 		layabs(l, a, b, pr);
 		if(a.icb != nil && a.area == nil && underclamp(a.icb))
 			clamphide(a.box);	# its inline containing block is after line-clamp's last line (line-clamp-with-abspos-015, -017)
@@ -15420,7 +15457,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			} else if(a.sparent.kind == Kgrid)
 				ja = gridspalign(a, k, 1);
 			jover := jsafe && k.w + k.ml + k.mr > cbw && !(a.cb != nil && a.cb.orthcb);	# against the containing block, not the static rectangle (flex-abspos-align-self-safe-outer-cb-003)
-			if(jover && a.flexsp != 3 && a.sparent.kind != Kgrid)
+			if(jover && (a.flexsp != 3 || a.garea != nil) && (a.sparent.kind != Kgrid || a.area == nil || a.flexsp == 3))
 				ja = Style->ALstart;
 			garea := a.flexsp == 0 && a.area != nil && a.sparent.kind == Kgrid;	# safe against the grid's padding box, not the area (grid-abspos-staticpos-align-self-safe-001)
 			jsr := sr;
@@ -15514,7 +15551,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			} else if(a.sparent.kind == Kgrid)
 				aa = gridspalign(a, k, 0);
 			aover := asafe && h + k.mt + k.mb > cbh && !(a.cb != nil && a.cb.orthcb);
-			if(aover && a.flexsp != 3 && a.sparent.kind != Kgrid)
+			if(aover && (a.flexsp != 3 || a.garea != nil) && (a.sparent.kind != Kgrid || a.area == nil || a.flexsp == 3))
 				aa = Style->ALstart;
 			garea := a.flexsp == 0 && a.area != nil && a.sparent.kind == Kgrid;
 			asr := sr;
@@ -20605,11 +20642,11 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 					mlev = ln.para;	# a neutral at the line's start: the paragraph's direction (UAX #9 N1, sos; text-indent-with-absolute-pos-child)
 				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, mlev, 0, 0, 0.0, 0.0, 0.0, 0);
 				ln.frags = mark :: ln.frags;
-				pend(l, ref Abs(it.box, cbof(l, it.box), b, x0 + ir(ln.x), f.y, mark, b.st.dirrtl, nil, icbof(it.box), 0, 0));
+				pend(l, ref Abs(it.box, cbof(l, it.box), b, x0 + ir(ln.x), f.y, mark, b.st.dirrtl, nil, icbof(it.box), 0, 0, nil));
 			} else {
 				# a block-level one's is where a block would go: the
 				# start of this line, or under it once content is on it
-				a := ref Abs(it.box, cbof(l, it.box), b, staticx(b), f.y, nil, b.st.dirrtl, nil, icbof(it.box), 0, 0);
+				a := ref Abs(it.box, cbof(l, it.box), b, staticx(b), f.y, nil, b.st.dirrtl, nil, icbof(it.box), 0, 0, nil);
 				if(ln.content)
 					ln.below = a :: ln.below;
 				pend(l, a);
@@ -24542,7 +24579,7 @@ face(st: ref St): ref Typeface
 	if(f != nil && st.fsadjkind >= 0)
 		f = fonts->sizeadjust(f, st.fsadjkind, st.fsadj);	# (em units keep the computed size)
 	if(f != nil && (st.nokern || st.fvlig != nil || st.fvcaps != nil || st.fvnum != nil ||
-	   st.fvea != nil || st.fvpos != nil || st.fvalt != nil || st.ffs != nil || st.langover != nil || spaced(st)))
+	   st.fvea != nil || st.fvpos != nil || st.fvalt != nil || st.ffs != nil || st.langover != nil || spaced(st) || vertupright(st)))
 		f = fonts->features(f, fontfeats(st), st.nokern, st.langover);
 	faces[h] = (st, f) :: faces[h];
 	return f;
@@ -24558,6 +24595,8 @@ fontfeats(st: ref St): list of (string, int)
 	# font-feature-settings may still turn one on
 	if(spaced(st))
 		r = ("calt", 0) :: ("hlig", 0) :: ("dlig", 0) :: ("clig", 0) :: ("liga", 0) :: nil;
+	if(vertupright(st))
+		r = ("vert", 1) :: r;	# upright in a vertical line: the font's vertical forms (Writing Modes 4 §7.1; font-default-04)
 	for(g := st.fvlig :: st.fvcaps :: st.fvnum :: st.fvea :: st.fvpos :: altfeats(st) :: nil; g != nil; g = tl g)
 		for(l := hd g; l != nil; l = tl l)
 			if(!spaced(st) || !optlig((hd l).t0))
@@ -24568,6 +24607,11 @@ fontfeats(st: ref St): list of (string, int)
 	for(; r != nil; r = tl r)
 		o = hd r :: o;
 	return o;
+}
+
+vertupright(st: ref St): int
+{
+	return vert(st.wmode) && st.torient == 1;
 }
 
 spaced(st: ref St): int

@@ -90,6 +90,7 @@ Layout: module
 		subcw, subrh:	array of int;
 		subcnames, subrnames:	array of list of string;
 		subcgap, subrgap:	int;
+		subcrev:	int;	# a subgrid whose direction is not its parent's: its columns the parent's reversed
 		doc:	ref Dom->Doc;	# the root box's document (nil elsewhere)
 		tb:	ref Tb;		# a table's collapsed borders, once laid out
 		clip:	int;		# content clipped to the border box (a cell crossing a collapsed column)

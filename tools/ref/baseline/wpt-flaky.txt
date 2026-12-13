@@ -168,3 +168,5 @@ css/CSS2/box-display/delete-block-in-inlines-end-001.xht
 css/CSS2/cascade-import/cascade-import-dynamic-control.xht
 # 2026-12-12: failed under the full run's load, passed alone 3x on the gated build
 css/css-grid/grid-definition/grid-auto-repeat-dynamic-001.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-position/position-absolute-dynamic-static-position-margin-001.html

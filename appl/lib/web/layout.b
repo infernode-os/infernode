@@ -125,7 +125,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -8197,6 +8197,18 @@ areanames(names: array of list of string, ars: list of (string, int, int, int, i
 	return nn;
 }
 
+clipnames(names: array of list of string, n: int): array of list of string
+{
+	if(len names <= n + 1)
+		return names;
+	nn := array[n + 1] of list of string;
+	nn[0:] = names[0:n + 1];
+	for(i := n + 1; i < len names; i++)
+		for(l := names[i]; l != nil; l = tl l)
+			nn[n] = hd l :: nn[n];
+	return nn;
+}
+
 hasname(l: list of string, name, suffix: string): int
 {
 	for(; l != nil; l = tl l)
@@ -8340,6 +8352,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		colnames = areanames(colnames, ars, 1);
 	if(ars != nil)
 		rownames = areanames(rownames, ars, 0);
+	# a subgrid's areas past its lines end at its last (line-names-008)
+	if(b.subcw != nil)
+		colnames = clipnames(colnames, len cols);
+	if(b.subrh != nil)
+		rownames = clipnames(rownames, len rows);
 	# (a subgrid has no implicit grid)
 	wantlead = b.subcw == nil && b.subrh == nil && !st.subcols && !st.subrows;
 	(items, ncols, nrows) := gridplace(b, len cols, len rows, colnames, rownames, ars);
@@ -8395,6 +8412,17 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			k.subcw = subtracks(tracksizes(cols, g.c0, g.c1), k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
 			k.subcnames = mergenames(colnames, g.c0, g.c1, sublisting(k.st.gridcols, g.c1 - g.c0 + 1));
 			k.subcgap = colgap;
+			k.subcrev = k.st.dirrtl != effrtl(b) && !islanes(k) && !islanes(b);	# (grid lanes mirror their own)
+			if(k.subcrev) {
+				# its columns run the other way: its own order is the
+				# parent's reversed, its start the parent's end (line-names-008)
+				(sl, sr) := (k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
+				if(k.st.dirrtl)
+					(sl, sr) = (sr, sl);
+				k.subcw = subtracks(revints(tracksizes(cols, g.c0, g.c1)), sl, sr);
+				nl := max(len colnames, len cols + 1);
+				k.subcnames = mergenames(revnames(colnames, nl), nl - 1 - g.c1, nl - 1 - g.c0, sublisting(k.st.gridcols, g.c1 - g.c0 + 1));
+			}
 			(k.subbase, k.subbown) = subbaselines(k, g.c0, g.c1, smx, sown);
 		}
 	}
@@ -8709,7 +8737,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			x = ax + aw - k.mr - k.w - bshim[i];
 		if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 			x = ax + max(0, (aw - k.w)/2);	# (auto margins are never negative: an item larger than its area is at its start, grid-item-auto-margins-001)
-		if(st.dirrtl && !issubgrid(b, 1) && !islanes(b)) {
+		if(st.dirrtl && (!issubgrid(b, 1) || b.subcrev) && !islanes(b)) {
 			# the columns run from the right (Grid 2 §7.1): the area
 			# is mirrored, start being its right edge; left and right
 			# stay physical (a subgrid's tracks are its parent's, in
@@ -9307,13 +9335,45 @@ subtracks(a: array of int, lead, trail: int): array of int
 {
 	if(len a == 0)
 		return a;
-	a[0] -= lead;
-	a[len a - 1] -= trail;
-	if(a[0] < 0)
-		a[0] = 0;
-	if(a[len a - 1] < 0)
-		a[len a - 1] = 0;
+	# an edge more than its track fills takes from the next: the lines
+	# stay where the parent's are, within the content box (abs-pos-002)
+	if(lead < 0) {	# (a negative margin: the edge track grows)
+		a[0] -= lead;
+		lead = 0;
+	}
+	if(trail < 0) {
+		a[len a - 1] -= trail;
+		trail = 0;
+	}
+	for(i := 0; i < len a && lead > 0; i++) {
+		d := min(lead, a[i]);
+		a[i] -= d;
+		lead -= d;
+	}
+	for(i = len a - 1; i >= 0 && trail > 0; i--) {
+		d := min(trail, a[i]);
+		a[i] -= d;
+		trail -= d;
+	}
 	return a;
+}
+
+revints(a: array of int): array of int
+{
+	b := array[len a] of int;
+	for(i := 0; i < len a; i++)
+		b[i] = a[len a - 1 - i];
+	return b;
+}
+
+# the first n names reversed (none for those past a's end)
+revnames(a: array of list of string, n: int): array of list of string
+{
+	b := array[n] of list of string;
+	for(i := 0; i < n; i++)
+		if(n - 1 - i < len a)
+			b[i] = a[n - 1 - i];
+	return b;
 }
 
 copyints(a: array of int): array of int
@@ -9456,6 +9516,33 @@ subgap(k: ref Box, cols, pgap: int): int
 	return res(ks.rowgap, 0);
 }
 
+pctgap(ks: ref St, cols: int): int
+{
+	g := ks.rowgap;
+	if(cols)
+		g = ks.colgap;
+	return g.kind != Style->Lnormal && res(g, 0) != res(g, 1000);
+}
+
+# whether a grid's columns run from the right: a subgrid of grid lanes
+# has their tracks in their physical order, from the left
+effrtl(b: ref Box): int
+{
+	return b.st.dirrtl;
+}
+
+# whether a subgrid's columns run the other way to those of the grid
+# its column tracks come from
+subreversed(k: ref Box): int
+{
+	p := k.parent;
+	while(p != nil && issubgrid(p, 1))
+		p = p.parent;
+	if(p == nil || islanes(k))
+		return 0;
+	return k.st.dirrtl != p.st.dirrtl;
+}
+
 subinh := -1;	# the gap of the subgrid subitems is inside, for one whose gap is normal
 subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 {
@@ -9494,6 +9581,17 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 		lead = k.mt + k.bt + k.pt;
 		trail = k.mb + k.bb + k.pb;
 	}
+	# its columns running the other way to the grid's: its first the
+	# grid's last, its start edge its physical one (writing-directions-002)
+	rev := cols && ks.subcols && subreversed(k);
+	if(rev) {
+		# lead and trail are the grid's low and high side: the left
+		# under a grid of ltr, the right under one of rtl (it is ltr)
+		lead = k.ml + k.bl + k.pl;
+		trail = k.mr + k.br + k.pr;
+		if(!ks.dirrtl)
+			(lead, trail) = (trail, lead);
+	}
 	r: list of ref Gi;
 	for(i := 0; i < len inner; i++) {
 		ig := inner[i];
@@ -9508,6 +9606,10 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			v.c1 = g.c0 + ig.c1;
 			if(v.c1 > g.c1)
 				v.c1 = g.c1;
+			if(rev) {
+				v.c0 = g.c1 - min(ig.c1, g.c1 - g.c0);
+				v.c1 = g.c1 - ig.c0;
+			}
 		}
 		if(ks.subrows && g.r0 >= 0) {
 			v.r0 = g.r0 + ig.r0;
@@ -9519,6 +9621,8 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			if(ks.subcols) {
 				first = ig.c0 == 0;
 				last = ig.c1 >= span;
+				if(rev)
+					(first, last) = (last, first);
 			}
 		} else if(ks.subrows) {
 			first = ig.r0 == 0;
@@ -9669,9 +9773,12 @@ gridabsarea(b, k: ref Box, cols: array of ref Track, cpos: array of int, colgap:
 	# (abs-pos-002: 30px less 36 of padding and border)
 	if(issubgrid(b, 1)) {
 		(lo, hi) := (b.bl + b.pl, b.w - b.br - b.pr);
-		if(c1 >= 0)
+		(ce, cs) := (c1, c0);
+		if(b.st.dirrtl)
+			(ce, cs) = (c0, c1);	# (its end line the left edge: abs-pos-002)
+		if(ce >= 0)
 			r.max.x = clampi(r.max.x, lo, hi);
-		if(c0 >= 0)
+		if(cs >= 0)
 			r.min.x = clampi(r.min.x, lo, hi);
 	}
 	if(issubgrid(b, 0)) {
@@ -10828,7 +10935,18 @@ subowntracks(b: ref Box, cols: int): (array of ref Track, array of list of strin
 		names = b.subcnames;
 	}
 	own = copyints(own);	# this layout may run again
-	if((gs := subgap(b, cols, gap)) >= 0) {
+	gs := subgap(b, cols, gap);
+	if(gs >= 0 && pctgap(b.st, cols)) {
+		# a percentage is of its content box, its tracks' (grid-gap-003)
+		c := gap * nz(len own - 1);
+		for(i := 0; i < len own; i++)
+			c += own[i];
+		if(cols)
+			gs = res(b.st.colgap, c);
+		else
+			gs = res(b.st.rowgap, c);
+	}
+	if(gs >= 0) {
 		regap(own, gs - gap);
 		gap = gs;
 	}
@@ -10849,6 +10967,14 @@ lanessub(k: ref Box, tr: array of ref Track, names: array of list of string, a0,
 		k.subcw = subtracks(tracksizes(tr, a0, a1), k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
 		k.subcnames = mergenames(names, a0, a1, sublisting(k.st.gridcols, a1 - a0 + 1));
 		k.subcgap = gap;
+		# the lanes in their physical order: one of rtl takes them
+		# reversed, as its own, and mirrors them (column-subgrid-writing-direction-001)
+		k.subcrev = k.st.dirrtl && !islanes(k);
+		if(k.subcrev) {
+			k.subcw = subtracks(revints(tracksizes(tr, a0, a1)), k.mr + k.br + k.pr, k.ml + k.bl + k.pl);
+			nl := max(len names, len tr + 1);
+			k.subcnames = mergenames(revnames(names, nl), nl - 1 - a1, nl - 1 - a0, sublisting(k.st.gridcols, a1 - a0 + 1));
+		}
 	} else if(!down && issubgrid(k, 0)) {
 		k.subrh = subtracks(tracksizes(tr, a0, a1), k.mt + k.bt + k.pt, k.mb + k.bb + k.pb);
 		k.subrnames = mergenames(names, a0, a1, sublisting(k.st.gridrows, a1 - a0 + 1));

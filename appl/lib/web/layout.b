@@ -21534,6 +21534,33 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 				t := f.text;
 				k := len t;
 				w := 0.0;
+				if(f.level % 2) {
+					# drawn reversed: its logical end is at the left, and
+					# that is what is kept (text-overflow-027)
+					j := 0;
+					while(j < len t && real f.x + (w = f.face.width(t[j:])) > limr + 0.5)
+						j++;
+					if(j == len t && first) {
+						j = len t - 1;
+						w = f.face.width(t[j:]);
+					}
+					if(!cutany && j > 0 && j == len t && f.x > end && kept != nil)
+						cutsp = 1;
+					cutany = 1;
+					if(j == len t)
+						continue;
+					f.text = t[j:];
+					f.w = ir(w);
+					f.fw = w;
+					f.tls = 0;
+					first = 0;
+					if(f.x + f.w > end) {
+						end = f.x + f.w;
+						lastf = f;
+					}
+					kept = f :: kept;
+					continue;
+				}
 				while(k > 0 && real f.x + (w = f.face.width(t[0:k])) > limr + 0.5)
 					k--;
 				if(k > 0 && k < len t && clusterext(t[k])) {
@@ -22363,7 +22390,10 @@ tabwat(lx: real, it: ref Item): real
 {
 	w := it.w;
 	if(it.text == "\t" && w > 0.0) {
-		w -= math->fmod(lx, w);
+		m := math->fmod(lx, w);
+		if(m < 0.0)
+			m += w;	# left of the content edge (a negative text-indent): the stops go on there (text-indent-tab-positions-001)
+		w -= m;
 		# closer to the next stop than 0.5ch: the one after (CSS Text 3
 		# §4.2; tab-stop-threshold-002, -007)
 		if(it.face != nil) {
@@ -22572,6 +22602,8 @@ lineheight(st: ref St, f: ref Typeface): real
 	Style->Lpx =>
 		return st.lineheight.px;
 	}
+	if(st.fontsize <= 0.0)
+		return 0.0;	# (normal of no size: none, whatever the least face has)
 	return f.normal;
 }
 
@@ -22702,6 +22734,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	(above, below) := leading(slh, sf.ascent, sf.descent);
 	sc := central(b, sf);
 	(above, below) = (above - sc, below + sc);
+	if(b.st.fontsize <= 0.0 && slh <= 0.0)
+		(above, below) = (0.0, 0.0);	# a strut of font-size 0 and no line height: none (position-relative-empty-inline)
 	if(turnedlines(b))
 		(above, below) = (below, above);	# (turned over: fragmetrics)
 	if(!ln.content && !forced) {
@@ -22839,13 +22873,16 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			k := f.box;
 			fc := face(k.st);
 			c := central(b, fc);
+			(fa, fd) := (fc.ascent, fc.descent);
+			if(k.st.fontsize <= 0.0)
+				(fa, fd) = (0.0, 0.0);	# font-size 0: no content area, whatever the least face has (position-relative-empty-inline)
 			f.base = ir(fb + c);
-			f.y = ir(fb + c - fc.ascent) - k.pt - k.bt;
+			f.y = ir(fb + c - fa) - k.pt - k.bt;
 			if(turned) {
-				f.y = ir(fb - c - fc.descent) - k.pt - k.bt;
-				f.base = f.y + k.pt + k.bt + ir(fc.ascent);
+				f.y = ir(fb - c - fd) - k.pt - k.bt;
+				f.base = f.y + k.pt + k.bt + ir(fa);
 			}
-			f.h = ir(fc.ascent + fc.descent) + k.pt + k.bt + k.pb + k.bb;
+			f.h = ir(fa + fd) + k.pt + k.bt + k.pb + k.bb;
 		}
 	}
 	# hanging punctuation: an opening mark at the first line's start

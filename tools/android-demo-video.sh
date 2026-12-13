@@ -136,7 +136,7 @@ if wait_text 'Let InferNode handle texts' 30; then
   sleep 3
   shot assistant-chosen
   for i in 1 2 3 4; do
-    resumed | grep -qE "$PKG|permissioncontroller" && break
+    resumed | grep -qE "$PKG/|GrantPermissionsActivity" && break
     adb shell input keyevent KEYCODE_BACK
     sleep 3
   done

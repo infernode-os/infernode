@@ -7198,6 +7198,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			}
 		if(rev) {
 			racc := 0.0;	# packed at the end: what the items from there were rounded by
+			if(row)
+				racc = revfrac(b, space, nit);
 			for(j = 0; j < nit; j++) {
 				fi := ln.items[j];
 				fi.pos = space - fi.pos - ir(fi.main) - fi.mm;
@@ -16684,7 +16686,10 @@ intrinsic1(b: ref Box): (int, int)
 			rf = 0.0;
 		}
 		# unrounded, as the items are placed along it (layflex's acc)
-		if(b.kind == Kflex && rf != 0.0 && ir(real mx + rf) == mx) {
+		if(b.kind == Kflex && rf != 0.0) {
+			# (where that rounds to another width, kept all the same:
+			# a reversed row is packed from where its items end
+			# unrounded; nothing else takes it, as it is not cw)
 			b.fmx = real mx + rf;
 			b.fgen = laygen;
 		}
@@ -17204,6 +17209,20 @@ fitfrac(b: ref Box, cw: int): real
 			return 0.0;
 	} else if(wv.kind != Style->Lauto && wv.kind != Style->Lmax && wv.kind != Style->Lmin && wv.kind != Style->Lfit)
 		return 0.0;	# a percentage, calc(): taken as given
+	return b.fmx - real cw;
+}
+
+# A reversed row as wide as its items, packed at its end: from where
+# they end unrounded, not its rounded width, which their rounded widths
+# summed may pass by a pixel (three of 10.67, 10.67 and 11.55 in 34,
+# not 32.9: flex-direction-row-vertical)
+revfrac(b: ref Box, cw, nit: int): real
+{
+	if(b.fgen != laygen || b.fmx >= real cw || real cw - b.fmx > 0.5 * real nit + 0.01)
+		return fitfrac(b, cw);
+	wv := b.st.width;
+	if(wv.kind != Style->Lauto && wv.kind != Style->Lmax && wv.kind != Style->Lmin && wv.kind != Style->Lfit)
+		return 0.0;
 	return b.fmx - real cw;
 }
 

@@ -264,6 +264,61 @@ mockservertc(port: string, ready, done: chan of int)
 	done <-= 1;
 }
 
+# An error event in the stream, after the 200 (OpenAI sends one so; the
+# CLI gates send a refused login or a spent quota so): the answer is the
+# error, with its words, whether or not text came before it.  Taken for a
+# chunk with no choices, it was an empty reply.
+SSE_ERR: con "data: {\"error\": {\"message\": \"codex-gate: the Codex login was refused\", \"type\": \"authentication_error\"}}\n\ndata: [DONE]\n\n";
+SSE_TEXT_ERR: con "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Partial \"}}]}\n\n" +
+	"data: {\"error\": {\"message\": \"usage limit reached\", \"type\": \"usage_limit\"}}\n\ndata: [DONE]\n\n";
+
+mockserversse(port, body: string, ready, done: chan of int)
+{
+	(ok, c) := sys->announce("tcp!127.0.0.1!" + port);
+	if(ok < 0) { ready <-= -1; done <-= -1; return; }
+	ready <-= 1;
+	(lok, lc) := sys->listen(c);
+	if(lok < 0) { done <-= -1; return; }
+	dfd := sys->open(lc.dir + "/data", Sys->ORDWR);
+	if(dfd == nil) { done <-= -1; return; }
+	buf := array[8192] of byte;
+	sys->read(dfd, buf, len buf);
+	resp := "HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" + body;
+	rdata := array of byte resp;
+	sys->write(dfd, rdata, len rdata);
+	dfd = nil;
+	done <-= 1;
+}
+
+sseerr(t: ref T, port, body: string): string
+{
+	ready := chan[1] of int;
+	done := chan[1] of int;
+	spawn mockserversse(port, body, ready, done);
+	if(<-ready < 0) { t.skip("port in use"); return nil; }
+	(resp, err) := llmclient->askopenai("http://127.0.0.1:" + port + "/v1", "", mkreq(1));
+	<-done;
+	if(resp != nil)
+		t.error("an error event gave a response: " + resp.response);
+	return err;
+}
+
+testStreamErrorEvent(t: ref T)
+{
+	err := sseerr(t, "29995", SSE_ERR);
+	t.log("err: " + err);
+	t.assert(strstr(err, "authentication_error") >= 0 && strstr(err, "login was refused") >= 0,
+		"the stream's error event is the error, with its type and words: " + err);
+}
+
+testStreamTextThenError(t: ref T)
+{
+	err := sseerr(t, "29996", SSE_TEXT_ERR);
+	t.log("err: " + err);
+	t.assert(strstr(err, "usage limit reached") >= 0,
+		"an error event after text is still the error: " + err);
+}
+
 # Build an AskRequest with one tooldef so parseopenairesponse will run
 # the text-tool-call fallback path.
 mkreqtools(): ref AskRequest
@@ -425,6 +480,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("NonStreamingBaseline", testNonStreamingBaseline);
 	run("StreamFallbackTolerantOfLeadingWhitespace", testStreamFallbackTolerantOfLeadingWhitespace);
 	run("ToolCallsArrayFromSpecial66", testToolCallsArrayFromSpecial66);
+	run("StreamErrorEvent", testStreamErrorEvent);
+	run("StreamTextThenError", testStreamTextThenError);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

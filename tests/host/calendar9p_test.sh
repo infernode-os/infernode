@@ -15,6 +15,11 @@
 #   - ctl add creates an event in a new calendar file
 #   - disconnect removes the account; sync on a missing account is
 #     tolerated (server stays alive)
+#   - draft queues a proposal (with location and note) that pending
+#     shows and no calendar has; the same draft twice is one proposal;
+#     a calendar name that is a path, an unknown account, an end
+#     before its start, an unknown line and a control character are
+#     refused; deny drops one; approve adds one, once
 #
 # Run from project root: ./tests/host/calendar9p_test.sh [-v]
 #
@@ -57,10 +62,11 @@ echo ""
 # ── Stage the ICS stores (visible inside emu as /tmp/...) ──────────
 STORE="$ROOT/tmp/.caltest-store"
 OTHER="$ROOT/tmp/.caltest-other"
-cleanup() { rm -rf "$STORE" "$OTHER"; }
+DRAFTS="$ROOT/tmp/.caltest-drafts"
+cleanup() { rm -rf "$STORE" "$OTHER" "$DRAFTS" "$ROOT/tmp/evil.ics"; }
 trap cleanup EXIT
 cleanup
-mkdir -p "$STORE" "$OTHER"
+mkdir -p "$STORE" "$OTHER" "$DRAFTS"
 
 # work.ics: one fixed-date event + one all-day daily recurrence that is
 # guaranteed to land in today's window regardless of host timezone.
@@ -84,6 +90,16 @@ END:VEVENT
 END:VCALENDAR
 EOF
 cp "$STORE/work.ics" "$OTHER/other.ics"
+
+# Proposals, as an agent's calendar tool writes them to /mnt/cal/draft.
+printf 'alice proposed 20301210T140000 20301210T150000 Coffee with Dana\nlocation Kopi Tiam, Bras Basah\nnote Agreed in WhatsApp chat with Dana\n' > "$DRAFTS/good"
+printf 'alice proposed 20301209T090000 20301209T100000 Something to deny\n' > "$DRAFTS/deny"
+printf 'alice ../evil 20301210T140000 20301210T150000 Escape\n' > "$DRAFTS/path"
+printf 'nosuch proposed 20301210T140000 20301210T150000 Nobody\n' > "$DRAFTS/acct"
+printf 'alice proposed 20301210T150000 20301210T140000 Backwards\n' > "$DRAFTS/order"
+printf 'alice proposed 20301210T140000 20301210T150000 Extra\nattendee mallory\n' > "$DRAFTS/line"
+printf 'alice proposed 20301210T140000 20301210T150000 Ctl\001char\n' > "$DRAFTS/ctl"
+printf 'alice proposed 20991230T140000 20991230T150000 Past 2037\n' > "$DRAFTS/late"
 
 emu_c() {
     local name="$1" tout="$2" cmd="$3"
@@ -156,8 +172,39 @@ echo nonsense > /mnt/cal/ctl >[2] /dev/null
 ls /mnt/cal/accounts
 
 echo '<<< 15 add-event >>>'
-echo add alice added 20991231T100000 20991231T110000 Added by test > /mnt/cal/ctl
+echo add alice added 20301211T100000 20301211T110000 Added by test > /mnt/cal/ctl
 ls /mnt/cal/accounts/alice/calendars
+
+echo '<<< 20 draft >>>'
+cat /tmp/.caltest-drafts/good > /mnt/cal/draft
+cat /mnt/cal/pending
+echo '<<< 21 not-on-calendar >>>'
+ls /mnt/cal/accounts/alice/calendars
+echo '<<< 22 draft-twice >>>'
+cat /tmp/.caltest-drafts/good > /mnt/cal/draft
+cat /mnt/cal/pending
+echo '<<< 23 bad-drafts >>>'
+cat /tmp/.caltest-drafts/path > /mnt/cal/draft
+cat /tmp/.caltest-drafts/acct > /mnt/cal/draft
+cat /tmp/.caltest-drafts/order > /mnt/cal/draft
+cat /tmp/.caltest-drafts/line > /mnt/cal/draft
+cat /tmp/.caltest-drafts/ctl > /mnt/cal/draft
+cat /tmp/.caltest-drafts/late > /mnt/cal/draft
+echo '<<< 24 pending-after-bad >>>'
+cat /mnt/cal/pending
+echo '<<< 25 deny >>>'
+cat /tmp/.caltest-drafts/deny > /mnt/cal/draft
+echo deny 2 > /mnt/cal/deny
+cat /mnt/cal/pending
+echo '<<< 26 approve >>>'
+echo approve 1 > /mnt/cal/approve
+ls /mnt/cal/accounts/alice/calendars
+cat /mnt/cal/pending
+echo '<<< 27 approve-again >>>'
+echo approve 1 > /mnt/cal/approve
+echo deny 2 > /mnt/cal/deny
+echo '<<< 28 approved-event >>>'
+cat /mnt/cal/accounts/alice/calendars/proposed/events/*/location
 
 echo '<<< 16 disconnect >>>'
 echo disconnect alice > /mnt/cal/ctl
@@ -184,8 +231,10 @@ slice() {
 out=$(slice 01)
 if echo "$out" | grep -q ctl && echo "$out" | grep -q accounts \
         && echo "$out" | grep -q today && echo "$out" | grep -q upcoming \
-        && echo "$out" | grep -q alerts; then
-    pass "01 root lists ctl, accounts, today, upcoming, alerts"
+        && echo "$out" | grep -q alerts && echo "$out" | grep -q draft \
+        && echo "$out" | grep -q pending && echo "$out" | grep -q approve \
+        && echo "$out" | grep -q deny; then
+    pass "01 root lists ctl, accounts, today, upcoming, alerts, draft, pending, approve, deny"
 else
     fail "01 root listing incomplete: $out"
 fi
@@ -301,6 +350,84 @@ if echo "$out" | grep -q added; then
     pass "15 ctl add created calendar 'added' in the store"
 else
     fail "15 add verb did not create the calendar: $out"
+fi
+
+# === Test 20: a draft is queued, with its location and note ===
+out=$(slice 20)
+if echo "$out" | grep -q "^1 alice proposed 20301210T140000 20301210T150000 Coffee with Dana$" \
+        && echo "$out" | grep -q "When: 2030-12-10 14:00 to 2030-12-10 15:00" \
+        && echo "$out" | grep -q "Location: Kopi Tiam, Bras Basah" \
+        && echo "$out" | grep -q "Note: Agreed in WhatsApp chat with Dana"; then
+    pass "20 draft queued; pending shows it with when, location and note"
+else
+    fail "20 pending after draft: $out"
+fi
+
+# === Test 21: a proposal is on no calendar ===
+out=$(slice 21)
+if ! echo "$out" | grep -q proposed; then
+    pass "21 a proposal is not on any calendar"
+else
+    fail "21 calendar 'proposed' exists before approval: $out"
+fi
+
+# === Test 22: the same draft twice is one proposal ===
+out=$(slice 22)
+if [[ $(echo "$out" | grep -c '^[0-9]') -eq 1 ]]; then
+    pass "22 the same draft twice is one proposal"
+else
+    fail "22 draft twice: $out"
+fi
+
+# === Test 23: bad drafts refused, each saying why ===
+out=$(slice 23)
+ok=1
+for why in "bad calendar name" "no such account: nosuch" "end before start" \
+           "unknown line 'attendee'" "summary has a control character" \
+           "time outside 1970 to 2037"; do
+    echo "$out" | grep -q "$why" || { ok=0; info "missing: $why"; }
+done
+out24=$(slice 24)
+if [[ "$ok" -eq 1 ]] && [[ $(echo "$out24" | grep -c '^[0-9]') -eq 1 ]] \
+        && [[ ! -e "$ROOT/tmp/evil.ics" ]]; then
+    pass "23 path, account, order, unknown line, control character and a year past 2037 refused; nothing queued or written"
+else
+    fail "23 bad drafts: $out / pending: $out24"
+fi
+
+# === Test 25: deny drops a proposal ===
+out=$(slice 25)
+if ! echo "$out" | grep -q "Something to deny" && echo "$out" | grep -q "^1 alice"; then
+    pass "25 deny 2 dropped it; 1 still pending"
+else
+    fail "25 deny: $out"
+fi
+
+# === Test 26: approve adds it and takes it off pending ===
+out=$(slice 26)
+if echo "$out" | grep -q proposed && ! echo "$out" | grep -q '^1 alice' \
+        && grep -qF 'LOCATION:Kopi Tiam\, Bras Basah' "$STORE/proposed.ics" \
+        && grep -q "SUMMARY:Coffee with Dana" "$STORE/proposed.ics"; then
+    pass "26 approve 1 added the event (with its location) and consumed the proposal"
+else
+    fail "26 approve: $out / $(cat "$STORE/proposed.ics" 2>/dev/null)"
+fi
+
+# === Test 27: an id is acted on once ===
+out=$(slice 27)
+if echo "$out" | grep -q "approve: no proposal 1" && echo "$out" | grep -q "deny: no proposal 2" \
+        && [[ $(grep -c "BEGIN:VEVENT" "$STORE/proposed.ics") -eq 1 ]]; then
+    pass "27 approve and deny of a consumed id refused; one event"
+else
+    fail "27 approve again: $out"
+fi
+
+# === Test 28: the approved event is served ===
+out=$(slice 28)
+if echo "$out" | grep -q "Kopi Tiam, Bras Basah"; then
+    pass "28 the approved event's location is served"
+else
+    fail "28 approved event: $out"
 fi
 
 # === Test 16: disconnect removes the account ===

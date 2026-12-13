@@ -168,7 +168,13 @@ LlmSession: adt {
 	compacting:     int;     # a /compact is rewriting the history
 };
 
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: the serve loop makes
+# a new descriptor group, which frees a copy taken at start, and its number
+# went to the next connection dialled (llmsrv_retry_fd_test.sh).
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 user: string;
 vers: int;
 
@@ -220,13 +226,13 @@ defaultreasoning: string;  # ""|"low"|"medium"|"high" — set via -r flag at
 
 usage()
 {
-	sys->fprint(stderr, "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens]\n");
+	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens]\n");
 	raise "fail:usage";
 }
 
 nomod(s: string)
 {
-	sys->fprint(stderr, "llmsrv: can't load %s: %r\n", s);
+	sys->fprint(stderr(), "llmsrv: can't load %s: %r\n", s);
 	raise "fail:load";
 }
 
@@ -234,7 +240,6 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
-	stderr = sys->fildes(2);
 
 	styx = load Styx Styx->PATH;
 	if(styx == nil) nomod(Styx->PATH);
@@ -309,7 +314,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(apikey == "")
 			apikey = readenv("ANTHROPIC_API_KEY");
 		if(apikey == "") {
-			sys->fprint(stderr, "llmsrv: no API key in factotum or ANTHROPIC_API_KEY\n");
+			sys->fprint(stderr(), "llmsrv: no API key in factotum or ANTHROPIC_API_KEY\n");
 			raise "fail:apikey";
 		}
 	}
@@ -333,7 +338,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0) {
-		sys->fprint(stderr, "llmsrv: can't create pipe: %r\n");
+		sys->fprint(stderr(), "llmsrv: can't create pipe: %r\n");
 		raise "fail:pipe";
 	}
 
@@ -352,7 +357,7 @@ init(nil: ref Draw->Context, args: list of string)
 	ensuredir(mountpt);
 
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL|Sys->MCREATE, nil) < 0) {
-		sys->fprint(stderr, "llmsrv: mount failed: %r\n");
+		sys->fprint(stderr(), "llmsrv: mount failed: %r\n");
 		raise "fail:mount";
 	}
 }
@@ -587,11 +592,11 @@ modelwindow(model: string, fetch: int): int
 		return fallback;
 	(w, why) := llmclient->contextwindow(backend, apiurl, apikey, model);
 	if(w <= 0) {
-		sys->fprint(stderr, "llmsrv: model %#q: window not known (%s); taking %d (set window= in /lib/ndb/llm)\n",
+		sys->fprint(stderr(), "llmsrv: model %#q: window not known (%s); taking %d (set window= in /lib/ndb/llm)\n",
 			model, why, fallback);
 		w = fallback;
 	} else
-		sys->fprint(stderr, "llmsrv: model %#q: window %d (%s)\n", model, w, why);
+		sys->fprint(stderr(), "llmsrv: model %#q: window %d (%s)\n", model, w, why);
 	learnwindow(model, w);
 	return w;
 }
@@ -667,7 +672,7 @@ Serve:
 			break Serve;
 		pick m := gm {
 		Readerror =>
-			sys->fprint(stderr, "llmsrv: fatal read error: %s\n", m.error);
+			sys->fprint(stderr(), "llmsrv: fatal read error: %s\n", m.error);
 			break Serve;
 
 		Open =>
@@ -1335,7 +1340,7 @@ finalizewrite(srv: ref Styxserver, fid: int)
 			# and answers no prompt until tools are written that
 			# parse: it went on with the tools before these, the
 			# writer taking it that these had been set.
-			sys->fprint(stderr, "llmsrv: tools parse on clunk: %s\n", terr);
+			sys->fprint(stderr(), "llmsrv: tools parse on clunk: %s\n", terr);
 			sess.toolserr = terr;
 			return;
 		}
@@ -1344,12 +1349,12 @@ finalizewrite(srv: ref Styxserver, fid: int)
 		sess.systemprompt = content;
 	Qcontext =>
 		if(sess.genactive) {
-			sys->fprint(stderr, "llmsrv: context on clunk: generation in progress\n");
+			sys->fprint(stderr(), "llmsrv: context on clunk: generation in progress\n");
 			return;
 		}
 		(msgs, cerr) := parsecontext(content);
 		if(cerr != nil) {
-			sys->fprint(stderr, "llmsrv: context on clunk: %s\n", cerr);
+			sys->fprint(stderr(), "llmsrv: context on clunk: %s\n", cerr);
 			return;
 		}
 		sess.messages = msgs;
@@ -1457,9 +1462,9 @@ autocompact(sess: ref LlmSession, midturn, before, mk: int): string
 {
 	err := compactnow(sess, midturn);
 	if(err != nil)
-		sys->fprint(stderr, "llmsrv: auto-compact (session %d) failed: %s\n", sess.id, err);
+		sys->fprint(stderr(), "llmsrv: auto-compact (session %d) failed: %s\n", sess.id, err);
 	else
-		sys->fprint(stderr, "llmsrv: auto-compacted session %d%s (~%d -> ~%d tokens, mark %d, window %d)\n",
+		sys->fprint(stderr(), "llmsrv: auto-compacted session %d%s (~%d -> ~%d tokens, mark %d, window %d)\n",
 			sess.id, (array[] of {"", " mid-turn"})[midturn], before, estimatedtokens(sess), mk,
 			sesswindow(sess, 0));
 	return err;
@@ -1595,7 +1600,7 @@ overflowed(sess: ref LlmSession, err: string): int
 	if(!is)
 		return 0;
 	if(w > 0) {
-		sys->fprint(stderr, "llmsrv: model %#q: window %d (the backend's refusal says)\n", sess.model, w);
+		sys->fprint(stderr(), "llmsrv: model %#q: window %d (the backend's refusal says)\n", sess.model, w);
 		# The server's word is the window, over what it was told (-C).
 		sess.window = w;
 		learnwindow(sess.model, w);
@@ -1631,7 +1636,7 @@ cancelgeneration(sess: ref LlmSession): string
 		# its absence be believed.
 		if(!exists("/prog/" + string sys->pctl(0, nil) + "/status") ||
 		   exists("/prog/" + string sess.genpid + "/status")) {
-			sys->fprint(stderr, "llmsrv: %s (process %d)\n", err, sess.genpid);
+			sys->fprint(stderr(), "llmsrv: %s (process %d)\n", err, sess.genpid);
 			return err;
 		}
 	}
@@ -2416,7 +2421,7 @@ ensuredir(path: string)
 
 	fd = sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
 	if(fd == nil)
-		sys->fprint(stderr, "llmsrv: cannot create directory %s: %r\n", path);
+		sys->fprint(stderr(), "llmsrv: cannot create directory %s: %r\n", path);
 }
 
 rf(f: string): string

@@ -870,7 +870,20 @@ shape(f: ref Typeface, s: string): array of ref Slot
 			continue;
 		(o, g) := glyph(f, s[i]);
 		slot[i] = n;
-		a[n++] = ref Slot(o, g, s[i], 1, i);
+		# a letter and the marks after it that its face has as one
+		# character are drawn as that (canonical composition, as
+		# HarfBuzz composes: Ι with a dialytika is Ϊ, its own glyph)
+		(c, at, nc) := (s[i], i, 1);
+		while(o != nil && bidi != nil && i+1 < len s && (k := bidi->compose(c, s[i+1])) != 0) {
+			(ko, kg) := glyph(f, k);
+			if(ko != o || kg == 0)
+				break;
+			(c, g) = (k, kg);
+			i++;
+			slot[i] = -1;
+			nc++;
+		}
+		a[n++] = ref Slot(o, g, c, nc, at);
 	}
 	a = a[0:n];
 	joinforms(s, slot, a);

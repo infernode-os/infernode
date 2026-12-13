@@ -10603,9 +10603,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			c := lower(x[k].s);
 			b := 0;
 			case c {
-			"none" =>
+			"none" or "math-auto" =>
 				if(len x != 1)
 					return 0;
+				if(c == "math-auto")
+					t = TTmath;
 			"uppercase" or "lowercase" or "capitalize" =>
 				if(t & TTcase)
 					return 0;

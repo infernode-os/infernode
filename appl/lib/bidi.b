@@ -24,6 +24,7 @@ plo, phi, pone: array of int;	# punctuation, by range
 lblo, lbhi, lbcl: array of int;	# line break classes, by range
 ccp, cup, clw, cti: array of int;	# simple case mappings, by code point
 xcp, xkind, xa, xb, xc: array of int;	# one-to-many case mappings, by code point then kind
+kfirst, ksecond, kcomp: array of int;	# canonical compositions, by first then second
 bcopen, bcclose: array of int;	# by closing
 
 classnames := array[] of {
@@ -88,6 +89,12 @@ init(): string
 	xa = a[2];
 	xb = a[3];
 	xc = a[4];
+	(a, err) = table(DIR + "/compose", 3);
+	if(err != nil)
+		return err;
+	kfirst = a[0];
+	ksecond = a[1];
+	kcomp = a[2];
 	# the same pairs ordered by the closing bracket
 	n := len bopen;
 	bcopen = array[n] of int;
@@ -441,6 +448,19 @@ mirror(c: int): int
 	if(i < 0)
 		return c;
 	return mto[i];
+}
+
+compose(a, b: int): int
+{
+	i := find(kfirst, a);
+	if(i < 0)
+		return 0;
+	while(i > 0 && kfirst[i-1] == a)
+		i--;
+	for(; i < len kfirst && kfirst[i] == a; i++)
+		if(ksecond[i] == b)
+			return kcomp[i];
+	return 0;
 }
 
 find(a: array of int, c: int): int

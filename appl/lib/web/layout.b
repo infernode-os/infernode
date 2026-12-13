@@ -18068,7 +18068,41 @@ transform(s: string, t: int, first: int, lang: string): string
 	if(t & Style->TTkana)
 		for(i := 0; i < len s; i++)
 			s[i] = fullkana(s[i]);
+	if(t & Style->TTmath && len s == 1)
+		s[0] = mathitalic(s[0]);
 	return s;
+}
+
+# math-auto (Text 4, MathML Core's italic mathvariant): a text of one
+# letter is its mathematical italic
+mathitalic(c: int): int
+{
+	if(c == 'h')
+		return 16r210E;	# Planck's constant, which the italic block leaves out
+	if(c >= 'A' && c <= 'Z')
+		return 16r1D434 + c - 'A';
+	if(c >= 'a' && c <= 'z')
+		return 16r1D44E + c - 'a';
+	if(c >= 16r391 && c <= 16r3A1)
+		return 16r1D6E2 + c - 16r391;
+	if(c >= 16r3A3 && c <= 16r3A9)
+		return 16r1D6F4 + c - 16r3A3;
+	if(c >= 16r3B1 && c <= 16r3C9)
+		return 16r1D6FC + c - 16r3B1;
+	case c {
+	16r131 =>	return 16r1D6A4;	# dotless i, j
+	16r237 =>	return 16r1D6A5;
+	16r3F4 =>	return 16r1D6F3;	# capital theta symbol
+	16r2207 =>	return 16r1D6FB;	# nabla
+	16r2202 =>	return 16r1D715;	# partial differential
+	16r3F5 =>	return 16r1D716;	# lunate epsilon
+	16r3D1 =>	return 16r1D717;	# theta symbol
+	16r3F0 =>	return 16r1D718;	# kappa symbol
+	16r3D5 =>	return 16r1D719;	# phi symbol
+	16r3F1 =>	return 16r1D71A;	# rho symbol
+	16r3D6 =>	return 16r1D71B;	# pi symbol
+	}
+	return c;
 }
 
 # full-size-kana (Text 3 §2.1, its table): small kana to their full size

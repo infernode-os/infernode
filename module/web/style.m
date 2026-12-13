@@ -84,6 +84,7 @@ Style: module
 	TTnone, TTupper, TTlower, TTcap: con iota;			# text-transform's case, and its bits:
 	TTfull: con 4;	# full-width
 	TTkana: con 8;	# full-size-kana
+	TTmath: con 16;	# math-auto
 	TTcase: con 3;	# the case's bits
 	TDunder, TDover, TDthrough: con 1<<iota;			# text-decoration-line bits
 	VAbaseline, VAtop, VAmiddle, VAbottom, VAtexttop, VAtextbottom, VAsub, VAsuper, VAlen: con iota;

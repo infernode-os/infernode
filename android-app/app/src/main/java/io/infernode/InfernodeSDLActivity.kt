@@ -355,6 +355,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
         grantResults: IntArray
     ) {
         if (requestCode == REQ_RUNTIME_PERMS) {
+            InfernodeService.refresh(this)
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

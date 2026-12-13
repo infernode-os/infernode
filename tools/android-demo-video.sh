@@ -92,6 +92,7 @@ adb shell svc power stayon true
 adb shell locksettings set-pin 2580 || true
 adb shell settings put secure lock_screen_allow_private_notifications 1 || true
 adb shell settings put secure lock_screen_show_notifications 1 || true
+adb shell settings put secure lock_screen_show_silent_notifications 1 || true
 # A position fix for the GPS stream (Chiang Rai).
 adb emu geo fix 99.8325 19.9105 || true
 adb logcat -c

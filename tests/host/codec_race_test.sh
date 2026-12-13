@@ -18,6 +18,11 @@
 #    taken and a frame through it (it was refused after the conversation
 #    was marked started with no buffer: the next write faulted), an
 #    access unit past 8 MB refused
+#  - by the source: data's reader does not wait for ql, which a writer
+#    holds while the hardware decodes (VideoToolbox hands its frames out
+#    then: a reader waiting for ql made no room for them, and a write
+#    holding several access units lost frames, macOS's codec_test
+#    DecodePieces 54 of 60)
 # CODEC_RACE_EMU for another emulator (tools/sanemu's), CODEC_RACE_EMUFLAGS
 # for its flags (default -c1).
 #
@@ -51,6 +56,18 @@ run() {
 		rc=1
 	fi
 }
+# codecread's Qdata case, to the case after it
+src=$ROOT/emu/port/devcodec.c
+body=$(awk '/^codecread\(/{f=1} f&&/case Qdata:/{d=1} d&&/^	case Q|^}/&&!/case Qdata:/{exit} d{print}' "$src")
+if [ -z "$body" ]; then
+	echo "FAIL: by the source: codecread's Qdata case not found"
+	rc=1
+elif echo "$body" | grep -q 'qlock('; then
+	echo "FAIL: by the source: data's reader takes a qlock (a writer holds ql while frames come out)"
+	rc=1
+else
+	echo "PASS: by the source: data's reader takes no qlock"
+fi
 unset INFERNODE_CODEC_FAKE
 run "" "readers beside refused commands, clones and closes beside opens: the emulator goes on, no slot given twice"
 INFERNODE_CODEC_FAKE=1

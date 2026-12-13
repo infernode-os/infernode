@@ -238,14 +238,18 @@ codecstat(Chan *c, uchar *db, int n)
 static void
 convreset(Conv *c)
 {
+	Queue *q;
+
 	if(c->s != nil){
 		codecbridge_close(c->s);
 		c->s = nil;
 	}
-	if(c->out != nil){
-		qfree(c->out);
-		c->out = nil;
-	}
+	lock(&convlock);
+	q = c->out;
+	c->out = nil;
+	unlock(&convlock);
+	if(q != nil)
+		qfree(q);
 	free(c->in);
 	c->in = nil;
 	c->nin = c->inmax = 0;
@@ -371,13 +375,18 @@ codecread(Chan *c, void *va, long n, vlong off)
 	case Qdata:
 		cv = &convs[QCONV(c->qid.path)];
 		/*
-		 * The queue is looked at once, under the lock that
+		 * The queue is looked at once, under the spin lock that
 		 * publishes it; it then lasts as long as this file is
 		 * open (convreset alone frees it, at the last close).
+		 * Not under ql: a writer holds that while the hardware
+		 * decodes, and a decoder hands its frames out then, so
+		 * a reader waiting for ql could not make room for them
+		 * and they were dropped (a write holding several access
+		 * units gave several frames at once).
 		 */
-		qlock(&cv->ql);
+		lock(&convlock);
 		q = cv->out;
-		qunlock(&cv->ql);
+		unlock(&convlock);
 		if(q == nil)
 			error("codec: not started: write encode or decode to ctl");
 		b = qbread(q, n);	/* at most one picture or frame; the rest of one left for the next read */
@@ -592,7 +601,9 @@ startconv(Conv *c, Cmdbuf *cb)
 		error(err[0] ? err : "codec: no media hardware for that");
 	}
 	c->nin = 0;
+	lock(&convlock);
 	c->out = q;
+	unlock(&convlock);
 	c->s = s;
 	c->mode = enc ? Enc : Dec;
 }

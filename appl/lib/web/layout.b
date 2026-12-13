@@ -11749,7 +11749,11 @@ lanesintrinsic(b: ref Box): (int, int)
 				(vmn, vmx) := (0, 0);
 				if(!v.empty) {
 					edges(v.box, 0);
+					(opcth, osb, osh) := (pcth, stretchbox, stretchbh);
+					if(v.box.orth != nil && (ra := subrowh(v.box, b)) >= 0)
+						subrowstretch(v.box, ra);
 					(vmn, vmx) = contribution(v.box);
+					(pcth, stretchbox, stretchbh) = (opcth, osb, osh);
 				}
 				spreadspan(cols, smn, smx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
 			}
@@ -12222,6 +12226,60 @@ rowarea(r0, r1: int): int
 # measuring a grid: the height of the rows an item k is placed in, by
 # its own row lines or, auto-placed, the row auto (counting from 0)
 # names, where they are definite; -1 otherwise
+# a column subgrid's orthogonal item, its rows a grid's below the
+# lanes or grid sizing it: its lines across its row
+# (column-subgrid-with-row-standalone-axis-size-003)
+subrowstretch(k: ref Box, ra: int)
+{
+	pcth = ra;
+	al := k.st.alignself;
+	if(al == Style->ALauto && k.parent != nil)
+		al = k.parent.st.alignitems;
+	if(al == Style->ALnormal || al == Style->ALstretch)
+		(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
+}
+
+inflowkids(b: ref Box): int
+{
+	n := 0;
+	for(i := 0; i < len b.kids; i++)
+		if(!isabs(b.kids[i]))
+			n++;
+	return n;
+}
+
+# the height of the row an item of nested subgrids is in, where the
+# subgrids each take one row of a grid below top with definite rows,
+# or -1
+subrowh(k, top: ref Box): int
+{
+	c := k;
+	for(p := k.parent; p != nil && p != top && p.kind == Kgrid; p = p.parent) {
+		if(!issubgrid(p, 0)) {
+			# auto-placed alone, in its first row
+			auto := -1;
+			if(inflowkids(p) == 1)
+				auto = 0;
+			h := definiteh(p);
+			if(h < 0 && (q := p.parent) != nil && q != top && q.kind == Kgrid && !issubgrid(q, 0) && gridstretchgrid(q, p)) {
+				# a grid stretched in its parent's row: as tall
+				# (column-subgrid-with-row-standalone-axis-size-007)
+				qa := -1;
+				if(inflowkids(q) == 1)
+					qa = 0;
+				if((h = kidrowareah(q, p, qa, definiteh(q))) >= 0)
+					h -= p.mt + p.mb + vextra(p);
+			}
+			return kidrowareah(p, c, auto, h);
+		}
+		(r0, r1) := gridspan(p.st.rowstart, p.st.rowend, nil, 0, nil, 0);
+		if(spanof(r0, r1, p.st.rowstart, p.st.rowend) != 1)
+			return -1;
+		c = p;
+	}
+	return -1;
+}
+
 kidrowarea(b, k: ref Box, auto: int): int
 {
 	return kidrowareah(b, k, auto, definiteh(b));
@@ -12229,6 +12287,14 @@ kidrowarea(b, k: ref Box, auto: int): int
 
 kidrowareah(b, k: ref Box, auto, h: int): int
 {
+	if(b.kind == Kgrid && issubgrid(b, 0) && h >= 0) {
+		# a subgrid in one of its parent's rows: each of its items
+		# in that row, as tall as it is (standalone-axis-size-013)
+		(r0, r1) := gridspan(b.st.rowstart, b.st.rowend, nil, 0, nil, 0);
+		if(spanof(r0, r1, b.st.rowstart, b.st.rowend) == 1)
+			return h;
+		return -1;
+	}
 	if(b.kind != Kgrid || b.st.gridrows == nil || issubgrid(b, 0))
 		return -1;
 	gap := 0;
@@ -12390,7 +12456,8 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 					pcth = ra;
 					if(gridstretchy(b, k))
 						(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
-				}
+				} else if(k.orth != nil && k.parent != b && (ra = subrowh(k, b)) >= 0)
+					subrowstretch(k, ra);
 				(mn, mx) = contribution(k);
 				pcth = opcth;
 				pcthbox = opb;

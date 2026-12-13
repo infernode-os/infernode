@@ -194,3 +194,7 @@ css/CSS2/tables/table-anonymous-objects-118.xht
 css/css-lists/outside-marker-from-inside-position.html
 # 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
 css/selectors/i18n/lang-pseudo-class-across-shadow-boundaries.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-112.xht
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-150.xht

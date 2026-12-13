@@ -46,7 +46,7 @@ init(): string
 	if((af := sys->open("/env/animtime", Sys->OREAD)) != nil) {
 		buf := array[32] of byte;
 		if((n := sys->read(af, buf, len buf)) > 0)
-			animnow = real string buf[0:n];
+			(animnow, animgiven) = (real string buf[0:n], 1);
 	}
 	bufio = load Bufio Bufio->PATH;
 	math = load Math Math->PATH;
@@ -515,6 +515,7 @@ csresolve(nm: string): string
 # start, and shows the frame its delay names.
 
 animnow := 1.0e12;
+animgiven := 0;	# animnow from /env/animtime
 
 Anim: adt {
 	name:	string;
@@ -664,6 +665,183 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf: string):
 		}
 	}
 	return out;
+}
+
+# ---- transitions (CSS Transitions 1) ----
+#
+# Only where the document's time is given (/env/animtime): otherwise
+# Charon draws one moment long after, when every transition is done.
+# The after-change values of the properties an element transitions are
+# kept from one styling to the next; a change starts a transition from
+# the value before, sampled a frame (1/60 s) after it began, as a
+# screenshot taken at the next frame shows it.
+
+Trans: adt {
+	n:	int;
+	prop:	string;
+	last:	string;	# its after-change value, as text
+	src, dst:	array of ref Tok;	# a running transition's ends, nil if none
+	dur, delay:	real;
+	tf:	array of ref Tok;
+};
+trdoc: ref Doc;
+trtab: array of list of ref Trans;
+
+transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int): list of ref Md
+{
+	if(d != trdoc || trtab == nil) {
+		trdoc = d;
+		trtab = array[251] of list of ref Trans;
+	}
+	h := n % len trtab;
+	mine: list of ref Trans;
+	for(tl0 := trtab[h]; tl0 != nil; tl0 = tl tl0)
+		if((hd tl0).n == n)
+			mine = hd tl0 :: mine;
+	(props, durs, tfs, delays) := transitions(mds, st);
+	if(props == nil && mine == nil)
+		return nil;
+	# the longhands it might transition: those declared, those named,
+	# and those it kept
+	cands: list of string;
+	for(i := 0; i < len mds && props != nil; i++) {
+		nm := mds[i].decl.name;
+		if(prefix(nm, "--") || prefix(nm, "transition") || prefix(nm, "animation"))
+			continue;
+		for(ll := longhands(nm, kfval(mds[i].decl.val, st)); ll != nil; ll = tl ll)
+			if(!strmember((hd ll).t0, cands) && transof(props, (hd ll).t0) >= 0)
+				cands = (hd ll).t0 :: cands;
+	}
+	for(pl := props; pl != nil; pl = tl pl)
+		if((pn := ident(hd pl)) != nil && pn != "all" && pn != "none" && !strmember(pn, cands)) {
+			ll := longhands(pn, css->tokenize("initial"));
+			if(ll != nil && tl ll == nil && (hd ll).t0 == pn)
+				cands = pn :: cands;
+		}
+	for(ml := mine; ml != nil; ml = tl ml)
+		if(!strmember((hd ml).prop, cands))
+			cands = (hd ml).prop :: cands;
+	out: list of ref Md;
+	order := 0;
+	for(; cands != nil; cands = tl cands) {
+		pn := hd cands;
+		j := transof(props, pn);
+		cur := underlying(mds, pn, st);
+		curs := css->tostring(cur);
+		t: ref Trans;
+		for(ml = mine; ml != nil; ml = tl ml)
+			if((hd ml).prop == pn)
+				t = hd ml;
+		if(t == nil) {
+			if(j >= 0)
+				trtab[h] = ref Trans(n, pn, curs, nil, nil, 0.0, 0.0, nil) :: trtab[h];
+			continue;
+		}
+		if(t.last != curs) {
+			(t.src, t.dst) = (nil, nil);
+			if(j >= 0) {
+				t.dur = seconds(trim(nth1(durs, j)));
+				t.delay = seconds(trim(nth1(delays, j)));
+				t.tf = trim(nth1(tfs, j));
+				if(t.dur > 0.0 && t.dur + t.delay > 0.0)
+					(t.src, t.dst) = (css->tokenize(t.last), cur);
+			}
+			t.last = curs;
+		}
+		if(t.dst == nil)
+			continue;
+		a := ref Anim("", t.dur, t.delay, t.tf, 1.0, 0, 3, 0, 0);
+		elapsed := 1.0/60.0;
+		if(elapsed >= t.delay + t.dur) {
+			(t.src, t.dst) = (nil, nil);	# done
+			continue;
+		}
+		(nil, p, before) := animsample(a, elapsed);
+		if((v := interpolate(t.src, t.dst, easing(t.tf, p, before))) != nil)
+			out = ref Md(399, 0, order++, ref Decl(pn, v, 0)) :: out;
+	}
+	return out;
+}
+
+# the index of the transition naming longhand pn (the last), or -1
+transof(props: list of array of ref Tok, pn: string): int
+{
+	r := -1;
+	j := 0;
+	for(; props != nil; props = tl props) {
+		nm := ident(hd props);
+		if(nm == "all" || nm == pn || nm != nil && prefix(pn, nm+"-"))
+			r = j;
+		j++;
+	}
+	return r;
+}
+
+# The element's transitions: properties, durations, timing functions
+# and delays, from the shorthand and longhands in cascade order.
+transitions(mds: array of ref Md, st: ref St): (list of array of ref Tok, list of array of ref Tok, list of array of ref Tok, list of array of ref Tok)
+{
+	props, durs, tfs, delays: list of array of ref Tok;
+	for(i := 0; i < len mds; i++) {
+		d := mds[i].decl;
+		nm := d.name;
+		if(prefix(nm, "-webkit-"))
+			nm = nm[8:];
+		if(!prefix(nm, "transition"))
+			continue;
+		v := kfval(d.val, st);
+		if(v == nil)
+			continue;
+		case nm {
+		"transition" =>
+			(props, durs, tfs, delays) = (nil, nil, nil, nil);
+			for(cl := commas(v); cl != nil; cl = tl cl) {
+				it := nows(hd cl);
+				pr, du, tf, de: array of ref Tok;
+				for(k := 0; k < len it; k++) {
+					t := it[k:k+1];
+					case it[k].kind {
+					Kdimension =>
+						if(du == nil)
+							du = t;
+						else
+							de = t;
+					Kfunction =>
+						case it[k].s {
+						"cubic-bezier" or "steps" or "linear" =>
+							tf = t;
+						"calc" =>
+							if(du == nil)
+								du = t;
+							else
+								de = t;
+						}
+					Kident =>
+						case lower(it[k].s) {
+						"linear" or "ease" or "ease-in" or "ease-out" or "ease-in-out" or "step-start" or "step-end" =>
+							tf = t;
+						"normal" or "allow-discrete" =>
+							;
+						* =>
+							pr = t;
+						}
+					}
+				}
+				if(pr == nil)
+					pr = css->tokenize("all");
+				props = pr :: props;
+				durs = du :: durs;
+				tfs = tf :: tfs;
+				delays = de :: delays;
+			}
+			(props, durs, tfs, delays) = (revt(props), revt(durs), revt(tfs), revt(delays));
+		"transition-property" =>	props = commas(v);
+		"transition-duration" =>	durs = commas(v);
+		"transition-timing-function" =>	tfs = commas(v);
+		"transition-delay" =>	delays = commas(v);
+		}
+	}
+	return (props, durs, tfs, delays);
 }
 
 appanim(l: list of ref Anim, a: ref Anim): list of ref Anim
@@ -5209,6 +5387,13 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		# and below the important ones (Cascade 5 §6.1)
 		for(; am != nil; am = tl am) {
 			mds = hd am :: mds;
+			nmd++;
+		}
+		st = cascade(sortmd(mds, nmd), parent, ctx);
+	}
+	if(animgiven && (tr := transdecls(smd, st, d, n)) != nil) {
+		for(; tr != nil; tr = tl tr) {
+			mds = hd tr :: mds;
 			nmd++;
 		}
 		st = cascade(sortmd(mds, nmd), parent, ctx);

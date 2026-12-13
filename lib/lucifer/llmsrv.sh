@@ -33,7 +33,16 @@ if {~ $llmmode remote} {
 			}
 		}
 		if {ftest -f $llmkey} {
-			mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null
+			# A phone's way to the server may not be up when the app
+			# starts (a VPN coming up, the network changing): the mount
+			# is tried again for a minute, not once.  This is already in
+			# the boot's background, so nothing waits on it.
+			for try in 1 2 3 4 5 6 7 8 9 10 11 12 {
+				if {! ftest -e /mnt/llm/new} {
+					mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null
+					if {! ftest -e /mnt/llm/new} {sleep 5}
+				}
+			}
 		}{
 			echo 'boot: keyring auth requested but keyfile not found at' $llmkey
 		}

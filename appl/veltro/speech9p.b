@@ -1471,8 +1471,10 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 				if(sys->write(afd, lead[0:nlead - n], nlead - n) != nlead - n)
 					return;
 				nheld = 0;
+				# theirs beyond doubt, by that margin: not a level to be
+				# given up for the room's when they stop
 				v.voice = r;
-				v.voiced = Talkerrun;
+				v.voiced = Talkermin;
 				quiet = 0;
 			}
 		}else if(!sp){

@@ -1892,7 +1892,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.label }} Build & Test
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read
     strategy:
@@ -1903,7 +1903,8 @@ jobs:
           # the Linux GUI job's parts are: run after the suite in one job,
           # wm's and osk's together ran past its 75 minutes, and from
           # 2026-11-05 every run on master was cancelled in them.  gui
-          # names the half each runs; the osk half runs nothing else.
+          # names the half each runs; the osk half runs nothing else, so
+          # it takes the longest of the others too (Run GUI tests).
           - arch: arm64
             label: ARM64
             runner: macos-15
@@ -1916,11 +1917,13 @@ jobs:
             # job has 75 minutes, as AMD64's does.
             backstop: 2400
             gui: wm
+            timeout: 75
           - arch: arm64
             label: ARM64 GUI (osk)
             runner: macos-15
             backstop: 1500
             gui: osk
+            timeout: 75
           # Intel Macs (#786).  macos-15-intel is GitHub's last Intel
           # macOS image; the job goes when it does.
           - arch: amd64
@@ -1935,9 +1938,15 @@ jobs:
             # finished.  The account secret's PBKDF2-HMAC-SHA-384 (200000
             # iterations, CNSA 2.0 G9) made login 254 s and passwd 59 s
             # (49 s and 5 s before); the derivation now hashes HMAC's pads
-            # once, half the time interpreted.  The backstop bounds a hang;
-            # the build takes about 2 minutes of the job's 75.
-            backstop: 3300
+            # once, half the time interpreted.  At 3300 it was cut off
+            # again on 2026-12-12 in its last 20 modules, nothing hung: the
+            # same modules took 3084 s on one runner and 7% more on another
+            # (bt_ns 310 s and 412 s).  The backstop bounds a hang.  100
+            # minutes: the suite takes 52 to 56 of them, and the first run
+            # with no cache builds Homebrew's formulae from source, 37
+            # (.github/actions/brew-install).
+            backstop: 4200
+            timeout: 100
     env:
       ROOT: ${{ github.workspace }}
       OBJTYPE: ${{ matrix.arch }}
@@ -1945,12 +1954,15 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+    # The emu links SDL3 + opus even in the headless build (audio-sdl3.o /
+    # devopus.o are shared with the sdl3 backend and reference them; the
+    # display still uses no-op stubs).  libfido2 enables /dev/2fa.  On
+    # Intel, Homebrew builds them from source; what it built is cached
+    # (the action says why).
     - name: Install emulator dependencies (SDL3, opus, libfido2)
-      run: |
-        # The emu links SDL3 + opus even in the headless build (audio-sdl3.o /
-        # devopus.o are shared with the sdl3 backend and reference them; the
-        # display still uses no-op stubs).  libfido2 enables /dev/2fa.
-        brew install sdl3 opus libfido2 || brew install sdl3 opus libfido2
+      uses: ./.github/actions/brew-install
+      with:
+        formulae: sdl3 opus libfido2
 
     - name: Stamp build version
       run: |
@@ -2291,8 +2303,14 @@ jobs:
         # As the Linux GUI job's wm and osk parts; wm_cursor_test and
         # lucifer_cursor_test need LD_PRELOAD and skip here (77).
         case $GUI in
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test" ;;
-        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test" ;;
+        # The wm half's job runs the suite first (about 33 minutes);
+        # the osk half's runs nothing else, so the longest of the rest
+        # are its: lucifer_app_test (571 s), page_test (162),
+        # llmsetup_phone_test and logon_bio_test.  In one list, the wm
+        # half's 1960 s of GUI tests took its job past 75 minutes
+        # (2026-12-12; settings_network_test, 162 s, came with #1407).
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test lucictx_event_test" ;;
+        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
         esac
         failed=
         for t in $tests; do
@@ -2555,6 +2573,23 @@ jobs:
         if ($output -match '(?m)^Total:\s+\d+ passed, 0 failed' -and $output -match '(?m)^PASS\s*\z') {
           Write-Host "Tests passed."
         } else {
+          # each failing test's own lines, from its === RUN (or the
+          # module's === TEST) to its --- FAIL, at most 200 of them: the
+          # tail of the transcript is whatever ran last, not what failed,
+          # and an assertion's message was nowhere in the log
+          $lines = @(Get-Content 'test-output.txt')
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^--- FAIL: (\S+)') {
+              $name = $Matches[1]
+              $pat = "^=== (RUN|TEST)\s+$([regex]::Escape($name))\s*$"
+              $j = $i
+              while ($j -gt 0 -and $lines[$j] -notmatch $pat) { $j-- }
+              if ($i - $j -gt 200) { $j = $i - 200 }
+              Write-Host "::group::$name"
+              $lines[$j..$i] | ForEach-Object { Write-Host $_ }
+              Write-Host "::endgroup::"
+            }
+          }
           Get-Content 'test-output.txt' -Tail 60
           Write-Error "Test suite failed"
           exit 1

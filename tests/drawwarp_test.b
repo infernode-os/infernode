@@ -357,6 +357,8 @@ testNinefront(t: ref T)
 	t.assert(n >= 37, "every vector read");
 }
 
+scr := 0;	# the screen testWindows made
+
 testWindows(t: ref T)
 {
 	# a screen over a 64x64 image, a window (20) under another (21)
@@ -366,14 +368,21 @@ testWindows(t: ref T)
 		t.fatal("screen image: "+e);
 	if((e = alloc(11, 0, Chans.mk("x8r8g8b8").desc, 1, one, huge, int 16r202020FF)) != nil)
 		t.fatal("fill: "+e);
+	# a screen's id is the draw device's, shared by every Prog in the
+	# emulator, and libdraw gives them counting from 1: 5 was "screen
+	# id in use" when the suite's fifth screen was still alive
 	a := array[14] of byte;
-	a[0] = byte 'A';
-	o := pl(a, 1, 5);
-	o = pl(a, o, 10);
-	o = pl(a, o, 11);
-	a[o] = byte 0;
-	if((e = send(a)) != nil)
-		t.fatal("screen: "+e);
+	for(scr = 5;; scr++){
+		a[0] = byte 'A';
+		o := pl(a, 1, scr);
+		o = pl(a, o, 10);
+		o = pl(a, o, 11);
+		a[o] = byte 0;
+		if((e = send(a)) == nil)
+			break;
+		if(e != "screen id in use" || scr > 5000)
+			t.fatal("screen: "+e);
+	}
 	checked := 0;
 	for(vl := vectors(t); vl != nil; vl = tl vl){
 		v := hd vl;
@@ -385,12 +394,12 @@ testWindows(t: ref T)
 			continue;
 		}
 		wr := Rect(0, 0, v.dr.x1, v.dr.y1);
-		if((e = alloc(20, 5, Chans.mk("x8r8g8b8").desc, 0, wr, wr, v.fill)) != nil)
+		if((e = alloc(20, scr, Chans.mk("x8r8g8b8").desc, 0, wr, wr, v.fill)) != nil)
 			t.fatal("window: "+e);
 		cover := Rect(v.dr.x1/2, v.dr.y1/2, v.dr.x1/2+30, v.dr.y1/2+30);
-		if((e = alloc(21, 5, Chans.mk("x8r8g8b8").desc, 0, cover, cover, int 16rFF0000FF)) != nil)
+		if((e = alloc(21, scr, Chans.mk("x8r8g8b8").desc, 0, cover, cover, int 16rFF0000FF)) != nil)
 			t.fatal("covering window: "+e);
-		(got, e2) := dowarp(v, 20, 5);
+		(got, e2) := dowarp(v, 20, scr);
 		free(21);
 		if(e2 != nil)
 			t.error(sys->sprint("vector %d in a window: %s", v.n, e2));
@@ -403,8 +412,8 @@ testWindows(t: ref T)
 
 	# a window warped onto itself, and from a window over it
 	w := Rect(0, 0, 40, 40);
-	alloc(20, 5, Chans.mk("x8r8g8b8").desc, 0, w, w, int 16r3366AAFF);
-	alloc(21, 5, Chans.mk("x8r8g8b8").desc, 0, Rect(20, 20, 60, 60), Rect(20, 20, 60, 60), int 16rAA3366FF);
+	alloc(20, scr, Chans.mk("x8r8g8b8").desc, 0, w, w, int 16r3366AAFF);
+	alloc(21, scr, Chans.mk("x8r8g8b8").desc, 0, Rect(20, 20, 60, 60), Rect(20, 20, 60, 60), int 16rAA3366FF);
 	rot := array[] of {7094, -4096, 6*8192, 4096, 7094, -3*8192};
 	t.assertnil(warpraw(20, 0, 0, w, 20, 0, 0, rot, 0, 0), "a window onto itself");
 	t.assertnil(warpraw(20, 0, 0, w, 21, 20, 20, rot, 0, 1), "from the window over it");

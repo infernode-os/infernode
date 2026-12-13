@@ -39,7 +39,7 @@ mkdir -p "$ROOT$keys"
 board=
 board2=
 BLOG=$(mktemp)
-trap 'kill $board $board2 2>/dev/null; rm -rf "$ROOT$keys" "$BLOG"' EXIT
+trap 'kill $board $board2 2>/dev/null; rm -rf "$ROOT$keys" "$ROOT$keys.port" "$ROOT$keys.port2" "$BLOG"' EXIT
 
 # the keys: this realm's signer and a certificate from it; another's
 with_timeout 60 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; user=\`{cat /dev/user}
@@ -52,15 +52,22 @@ for k in default other mallory; do
 	[ -s "$ROOT$keys/$k" ] || { echo "FAIL: could not make the key $k"; exit 1; }
 done
 
-"$EMU" -D -c0 -r"$ROOT" /dis/sh.dis -c "load std; ndb/cs; svc/debug -k $keys/default '$addr'; sleep 600" </dev/null >"$BLOG" 2>&1 &
+"$EMU" -D -c0 -r"$ROOT" /dis/sh.dis -c "load std expr; run /tests/inferno/serveon.rc; ndb/cs; fn dbg { svc/debug -k $keys/default \$1 >[2] /dev/cons }; announce $port dbg; echo \$port > $keys.port; sleep 600" </dev/null >"$BLOG" 2>&1 &
 board=$!
-"$EMU" -D -c0 -r"$ROOT" /dis/sh.dis -c "load std; ndb/cs; svc/debug -k $keys/default -u mallory '$addr2'; sleep 600" </dev/null >/dev/null 2>&1 &
+"$EMU" -D -c0 -r"$ROOT" /dis/sh.dis -c "load std expr; run /tests/inferno/serveon.rc; ndb/cs; fn dbg { svc/debug -k $keys/default -u mallory \$1 }; announce $port2 dbg; echo \$port > $keys.port2; sleep 600" </dev/null >/dev/null 2>&1 &
 board2=$!
+# where each board announced: the port chosen or one after it
+# (tests/inferno/serveon.rc), written once it has; announce sends a
+# command's standard error to /dev/null, so the first board's goes to
+# its console, which is BLOG
 i=0
-while ! python3 -c "import socket; socket.create_connection(('127.0.0.1', $port), 1)" 2>/dev/null; do
-	i=$((i+1)); [ $i -gt 100 ] && { echo "FAIL: the board never listened on $addr"; exit 1; }
+while [ ! -s "$ROOT$keys.port" ] || [ ! -s "$ROOT$keys.port2" ]; do
+	i=$((i+1)); [ $i -gt 600 ] && { echo "FAIL: the boards never listened"; exit 1; }
+	kill -0 $board 2>/dev/null && kill -0 $board2 2>/dev/null || { echo "FAIL: the boards never listened"; exit 1; }
 	sleep 0.1
 done
+addr="tcp!127.0.0.1!$(cat "$ROOT$keys.port")"
+addr2="tcp!127.0.0.1!$(cat "$ROOT$keys.port2")"
 
 out=$(with_timeout "$TIMEOUT" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "addr='$addr'; addr2='$addr2'; keys=$keys; run /tests/debugfs/remote_auth.sh; echo halt > /dev/sysctl" 2>&1 < /dev/null)
 rc=0

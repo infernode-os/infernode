@@ -18741,10 +18741,13 @@ hyphenin(b: ref Box, s: string, lang: string): string
 		pre = "";
 	if(post != "" && (s == "" || !hwordchar(s[len s - 1])))
 		post = "";
+	(mw, ml, mr) := (0, 0, 0);
+	if((lim := b.st.hyphlim) != nil)
+		(mw, ml, mr) = (lim[0], lim[1], lim[2]);
 	if(pre == "" && post == "")
-		return hyphen->hyphenate(s, lang);
+		return hyphen->hyphenatelim(s, lang, mw, ml, mr);
 	o := pre + s + post;
-	h := hyphen->hyphenate(o, lang);
+	h := hyphen->hyphenatelim(o, lang, mw, ml, mr);
 	# h is o with soft hyphens inserted, never beside one of o's own
 	r := "";
 	e := len pre + len s;

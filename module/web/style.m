@@ -357,6 +357,7 @@ Style: module
 		noopsz:	int;	# font-optical-sizing: none
 		pmarker:	cyclic ref St;	# a ::before's or ::after's own ::marker (::before::marker)
 		brkavoid:	int;	# break-inside: avoid (avoid-column, avoid-page; page-break-inside: avoid) (not inherited)
+		hyphlim:	array of int;	# hyphenate-limit-chars: the letters of a word, before a break, after it; 0 auto; nil all auto (inherited)
 
 		new:	fn(): ref St;		# initial values
 	};

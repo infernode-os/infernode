@@ -3994,7 +3994,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4065,6 +4065,7 @@ inherit(p: ref St): ref St
 	s.wst = p.wst;
 	s.hyphens = p.hyphens;
 	s.hyphenchar = p.hyphenchar;
+	s.hyphlim = p.hyphlim;
 	s.textjustify = p.textjustify;
 	s.hangpunct = p.hangpunct;
 	s.textautospace = p.textautospace;
@@ -4118,7 +4119,7 @@ isinherited(nm: string): int
 	"text-align-last" or "text-indent" or "text-transform" or "letter-spacing" or
 	"word-spacing" or "white-space" or "white-space-collapse" or "text-wrap" or
 	"text-wrap-mode" or "word-break" or "line-break" or "overflow-wrap" or "word-wrap" or "word-space-transform" or
-	"hyphens" or "hyphenate-character" or "text-justify" or "hanging-punctuation" or "text-autospace" or "text-wrap-style" or
+	"hyphens" or "hyphenate-character" or "hyphenate-limit-chars" or "text-justify" or "hanging-punctuation" or "text-autospace" or "text-wrap-style" or
 	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "tab-size" or "visibility" or
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
@@ -10015,6 +10016,25 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"inter-character" or "distribute" => st.textjustify = 3;
 		* => return 0;
 		}
+	"hyphenate-limit-chars" =>
+		# [ auto | <integer> ]{1,3}: the third as the second, the second auto (Text 4 §6.4)
+		lx := nows(v);
+		if(len lx < 1 || len lx > 3)
+			return 0;
+		lim := array[3] of {* => 0};
+		for(k := 0; k < len lx; k++) {
+			if(lx[k].kind == Kident && lower(lx[k].s) == "auto")
+				continue;
+			(ok, n) := number(lx[k :k+1], ctx);
+			if(!ok || n < 1.0 || n != real int n)
+				return 0;
+			lim[k] = int n;
+		}
+		if(len lx == 2)
+			lim[2] = lim[1];
+		if(lim[0] == 0 && lim[1] == 0 && lim[2] == 0)
+			lim = nil;
+		st.hyphlim = lim;
 	"hyphenate-character" =>
 		hx := nows(v);
 		if(id == "auto")
@@ -11717,6 +11737,10 @@ families(v: array of ref Tok): list of string
 				nm = x[k].s;
 				if(nm == "")
 					nm = "\u0001";	# the empty name, a name as any other (font-palette-empty-font-family); "" is nil
+				case lower(nm) {
+				"serif" or "sans-serif" or "monospace" or "cursive" or "fantasy" or "math" or "emoji" or "fangsong" =>
+					nm = "\"" + nm;	# quoted, a font's name and not the generic family (quoted-generic-ignored)
+				}
 			Kident =>
 				if(nm != "")
 					nm += " ";
@@ -12215,6 +12239,7 @@ copyprop(d, s: ref St, nm: string)
 	"word-space-transform" => d.wst = s.wst;
 	"hyphens" => d.hyphens = s.hyphens;
 	"hyphenate-character" => d.hyphenchar = s.hyphenchar;
+	"hyphenate-limit-chars" => d.hyphlim = s.hyphlim;
 	"text-justify" => d.textjustify = s.textjustify;
 	"hanging-punctuation" => d.hangpunct = s.hangpunct;
 	"text-autospace" => d.textautospace = s.textautospace;

@@ -16,7 +16,8 @@
 # app must link it or embed it as a signed framework.  Such a voice is
 # "no such voice" here and flite speaks.
 #
-# NOT YET BUILT: written on 2026-12-12 on a machine with no Xcode.
+# First run on 2026-12-13 (Xcode 26.3, the simulator slice): built as
+# written.
 SPEECH_SLICE=sim
 WHISPER_PREFIX=$HOME/sdks/whisper-ios-$SPEECH_SLICE-arm64
 FLITE_PREFIX=$HOME/sdks/flite-ios-$SPEECH_SLICE-arm64

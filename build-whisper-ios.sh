@@ -15,9 +15,8 @@
 # OpenMP (the same four libraries and nothing else to link).  whisper.cpp
 # is MIT.  Idempotent; --force rebuilds.  macOS host only.
 #
-# NOT YET RUN: written on 2026-12-12 on a machine with no Xcode, from
-# the Android script and build-sdl3-ios.sh.  The first run on a Mac is
-# its test.
+# First run on 2026-12-13 (Xcode 26.3, the simulator slice): built as
+# written.
 set -eu
 
 SDK_HOME=${SDK_HOME:-$HOME/sdks}

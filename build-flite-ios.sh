@@ -10,8 +10,8 @@
 # Output: $SDK_HOME/flite-ios-<sim|dev>-arm64/{include/flite,lib}
 # flite is BSD-style.  Idempotent; --force rebuilds.  macOS host only.
 #
-# NOT YET RUN: written on 2026-12-12 on a machine with no Xcode, from
-# the Android script.  The first run on a Mac is its test.
+# First run on 2026-12-13 (Xcode 26.3, the simulator slice): built as
+# written.
 set -eu
 
 SDK_HOME=${SDK_HOME:-$HOME/sdks}

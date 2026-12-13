@@ -38,7 +38,11 @@ export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
 
 IOSSDK=${IOSSDK:-iphonesimulator}
 IOSMIN=${IOSMIN:-14.0}
-BUNDLE_ID=os.infernode.ios
+# IOS_BUNDLE_ID: the app under another id (and IOS_APP_NAME, another
+# name), beside the one a phone already has: a test build that does not
+# take the place of its owner's InferNode.  On a device it is signed
+# with a wildcard team profile where there is none for the id itself.
+BUNDLE_ID=${IOS_BUNDLE_ID:-os.infernode.ios}
 APPDIR="$ROOT/iOS/arm64/InferNode.app"
 
 VERIFY=0
@@ -169,6 +173,10 @@ mkdir -p "$APPDIR"
 # --- 4. assemble the bundle --------------------------------------------
 echo "=== assembling $APPDIR (root: $STAGE_DIRS) ==="
 cp "$ROOT/emu/iOS/app/Info.plist" "$APPDIR/Info.plist"
+if [ "$BUNDLE_ID" != os.infernode.ios ]; then
+	/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APPDIR/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${IOS_APP_NAME:-InferNode test}" "$APPDIR/Info.plist"
+fi
 
 # App icon (INFR-149): compile the asset catalog into the bundle and
 # merge actool's CFBundleIcons keys into Info.plist. Best-effort — a
@@ -246,6 +254,22 @@ if [ "$IS_DEVICE" -eq 1 ]; then
 			[ -n "$PROFILE" ] && break
 		done
 	fi
+	# none for this id: a wildcard profile of the team's (TEAM.*)
+	if [ -z "$PROFILE" ]; then
+		for d in "$HOME/Library/MobileDevice/Provisioning Profiles" \
+		         "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+			[ -d "$d" ] || continue
+			for p in "$d"/*.mobileprovision; do
+				[ -f "$p" ] || continue
+				security cms -D -i "$p" >/tmp/_ppscan.plist 2>/dev/null || continue
+				aid=$(/usr/libexec/PlistBuddy -c 'Print:Entitlements:application-identifier' /tmp/_ppscan.plist 2>/dev/null)
+				case "$aid" in
+					*".*") PROFILE="$p"; break ;;
+				esac
+			done
+			[ -n "$PROFILE" ] && break
+		done
+	fi
 	if [ -z "$PROFILE" ] || [ ! -f "$PROFILE" ]; then
 		echo "ERROR: no provisioning profile for '$BUNDLE_ID' found." >&2
 		echo "  Create a development profile (in Xcode or the portal) that" >&2
@@ -256,6 +280,11 @@ if [ "$IS_DEVICE" -eq 1 ]; then
 	cp "$PROFILE" "$APPDIR/embedded.mobileprovision"
 	ENT=$(mktemp -t infernode-ent-XXXXXX.plist)
 	/usr/libexec/PlistBuddy -x -c 'Print:Entitlements' /tmp/_pp.plist >"$ENT" 2>/dev/null
+	# a wildcard profile's entitlements name TEAM.*: the app's are its own id's
+	aid=$(/usr/libexec/PlistBuddy -c 'Print:application-identifier' "$ENT" 2>/dev/null)
+	case "$aid" in
+		*".*") /usr/libexec/PlistBuddy -c "Set :application-identifier ${aid%.\*}.$BUNDLE_ID" "$ENT" ;;
+	esac
 	# Signing identity = the cert the profile trusts (guaranteed to match).
 	IDENTITY="${IOS_IDENTITY:-$(python3 - /tmp/_pp.plist <<'PY'
 import sys, plistlib, hashlib

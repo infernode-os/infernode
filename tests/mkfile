@@ -369,6 +369,8 @@ TARG=\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
 	tlsgroup_test.dis\
+	tlssig_test.dis\
+	tlssuite_test.dis\
 	httpd_confine_test.dis\
 	mdhtml_test.dis\
 	webclient_test.dis\
@@ -578,7 +580,10 @@ SYSMODULES=\
 	textwidget.m\
 	tk.m\
 	tls.m\
+	tlsgcm.m\
 	tlsgroup.m\
+	tlssig.m\
+	tlssuite.m\
 	webclient.m\
 	wpakey.m\
 	x509.m\

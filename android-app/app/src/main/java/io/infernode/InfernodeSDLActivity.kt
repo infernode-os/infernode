@@ -180,8 +180,12 @@ class InfernodeSDLActivity : SDLActivity() {
         // Texting needs InferNode to be the phone's assistant first
         // (InfernodeAssistantRole): ask for that once, and ask for the
         // permissions when its dialog returns.
-        if (!InfernodeAssistantRole.askOnce(this, REQ_ASSISTANT_ROLE))
-            ensureRuntimePermissions()
+        // Google Play's Prominent Disclosure: say what InferNode reads and
+        // why, in the app, before any of those permission prompts.
+        InfernodeDisclosure.showOnce(this) {
+            if (!InfernodeAssistantRole.askOnce(this, REQ_ASSISTANT_ROLE))
+                ensureRuntimePermissions()
+        }
 
         // Phase 2b.2 / INFR-115 — keep Lucifer's SDL surface inside the
         // safe rectangle (no overlap with the status bar at top or

@@ -942,6 +942,14 @@ element1a(b: ref B, n: int): list of ref Box
 	(kind, inl) := boxkind(st);
 	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag))
 		kind = Kblock;	# a form control or fieldset is never an inline box: inline-block (display-inline-on-block-container)
+	if(kind == Kblock && !inl && nd.ns == Dom->HTML && nd.tag == Dom->Tbutton && st.width.kind == Style->Lauto && !st.xposed && st.position != Style->Pabsolute && st.position != Style->Pfixed &&
+	   nd.parent > 0 && (ps := b.c.st[nd.parent]) != nil && (pk := boxkind(ps).t0) != Kflex && pk != Kgrid) {
+		# a button's width is its content's even made a block: it
+		# does not fill its line (HTML §15.5.4; flex-aspect-ratio-042),
+		# though a grid stretches it (grid-items-sizing-alignment-001)
+		st = ref *st;
+		st.width = Style->Len(Style->Lfit, 0.0, 0.0, nil);
+	}
 	if(kind == Kinline && b.orthing)
 		kind = Kblock;	# an inline across its parent's lines is an inline-block (Writing Modes 3 §3.1)
 	if(nd.tag == Dom->Tbr && nd.ns == Dom->HTML)
@@ -4742,6 +4750,9 @@ ratioboundh(b: ref Box, h, cbw: int): int
 
 clampw(b: ref Box, w, cbw: int): int
 {
+	if(b.kind == Kreplaced && b.st.width.kind == Style->Lauto && b.st.height.kind != Style->Lauto &&
+	   (b.st.minwidth.kind == Style->Lmin || b.st.minwidth.kind == Style->Lmax) && plainlen(b.st.maxwidth) && aspect(b, b.iw, b.ih) > 0.0)
+		return max(w, hextra(b));	# its content size, its ratio's from its height, is its min-width and wins over the max-width (replacedsize; replaced-aspect-ratio-stretch-fit-003)
 	if(b.st.maxwidth.kind != Style->Lnone) {
 		mx := specw(b, b.st.maxwidth, cbw);
 		if(mx >= 0 && w > mx)
@@ -10099,6 +10110,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	if(avail < 0 && tfloor < 0 && !down && (st.maxheight.kind == Style->Lpx && st.maxheight.pct == 0.0) &&
 	   (mh := spech(b, st.maxheight, cbh) - vextra(b)) >= 0)
 		(tr, names) = tracks(tmpl, mh, tgap);	# a definite maximum: as many repetitions as fit it (Grid §7.2.3.2; grid-lanes rows-006)
+	repsize = 0.0;
 	repmin = 0.0;
 	replanes = 0;
 	# lanes that are a subgrid's: its parent's tracks
@@ -11250,6 +11262,32 @@ lanesintrinsic(b: ref Box): (int, int)
 		rgap := 0;
 		if(st.rowgap.kind != Style->Lnormal)
 			rgap = res(st.rowgap, 0);
+		# an auto-repeat of intrinsic lanes counted at the items'
+		# heights, as layout counts them (lanesrep; a size left from
+		# another grid was used: row-auto-repeat-auto-011)
+		rk := 0;
+		for(ri := 0; ri < len b.kids; ri++)
+			if(!isabs(b.kids[ri]))
+				rk++;
+		rmx := array[rk] of int;
+		rsp := array[rk] of int;
+		rk = 0;
+		for(ri = 0; ri < len b.kids; ri++) {
+			k := b.kids[ri];
+			if(isabs(k))
+				continue;
+			edges(k, 0);
+			rmx[rk] = max(0, specheight(k, -1)) + k.mt + k.mb;
+			(ka0, ka1) := gridspan(k.st.rowstart, k.st.rowend, nil, 0, nil, 0);
+			rsp[rk] = spanof(ka0, ka1, k.st.rowstart, k.st.rowend);
+			rk++;
+		}
+		hv0 := spech(b, st.height, -1);
+		if(hv0 >= 0 && st.height.pct == 0.0)
+			hv0 = max(0, hv0 - vextra(b));
+		else
+			hv0 = 0;
+		lanesrep(st.gridrows, hv0, rgap, rmx, rmx, rsp);
 		(rows, names) := tracksmin(st.gridrows, 0, rgap, repfloor(b, 0, pcth));
 		# a definite height, or a definite maximum with no minimum: as
 		# many repetitions as fit it (grid-lanes rows-006)
@@ -11257,6 +11295,9 @@ lanesintrinsic(b: ref Box): (int, int)
 			(rows, names) = tracks(st.gridrows, max(0, hv - vextra(b)), rgap);
 		else if(repfloor(b, 0, pcth) < 0 && st.maxheight.kind == Style->Lpx && st.maxheight.pct == 0.0 && (mh := spech(b, st.maxheight, -1)) >= 0)
 			(rows, names) = tracks(st.gridrows, max(0, mh - vextra(b)), rgap);
+		repsize = 0.0;
+		repmin = 0.0;
+		replanes = 0;
 		if(issubgrid(b, 0)) {
 			# a subgrid's lanes are the rows it spans in its parent
 			if(b.subrh != nil)
@@ -15518,6 +15559,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		if(kwsize(st.minheight) && h < kh)
 			h = kh;
 	}
+	(w0, h0) := (w, h);
 	if(ratio > 0.0) {
 		# min/max constraint violations with a ratio (CSS 2.2 §10.4's
 		# table): a constrained dimension takes the other with it
@@ -15597,6 +15639,15 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			if(mw >= 0 && w > mw)
 				w = mw;
 		}
+	}
+	if(b != nowidth && ratio > 0.0 && h0 > 0 && st.height.kind != Style->Lauto && (st.minwidth.kind == Style->Lmax || st.minwidth.kind == Style->Lmin) &&
+	   (st.maxwidth.kind == Style->Lpx || st.maxwidth.kind == Style->Lcalc)) {
+		# a content keyword's min-width is its ratio's size, which the
+		# max-width does not bound, and it wins over the max-width
+		# (replaced-aspect-ratio-stretch-fit-003)
+		nw := ir(hreal(h0, hr) * ratio);
+		if(w < nw)
+			(w, h) = (max(nw, w0), h0);
 	}
 	return (w, h);
 }

@@ -49,8 +49,7 @@ try:
 except Exception:
     sys.exit(1)
 for n in root.iter('node'):
-    t = (n.get('text') or '') + ' ' + (n.get('content-desc') or '')
-    if pat.search(t.strip()):
+    if any(pat.search(t.strip()) for t in (n.get('text') or '', n.get('content-desc') or '') if t.strip()):
         m = re.findall(r'\d+', n.get('bounds', ''))
         if len(m) == 4:
             x1, y1, x2, y2 = map(int, m)
@@ -137,7 +136,7 @@ if wait_text 'Let InferNode handle texts' 30; then
   sleep 3
   shot assistant-chosen
   for i in 1 2 3 4; do
-    resumed | grep -q "$PKG" && break
+    resumed | grep -qE "$PKG|permissioncontroller" && break
     adb shell input keyevent KEYCODE_BACK
     sleep 3
   done

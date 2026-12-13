@@ -92,6 +92,17 @@ def mknode(n):
         pass
     return r
 
+def serve(N, port, cmd):
+    """cmd (a command taking the address as $1) started on A's console on
+    port, or the next one free if something has bound it since freeport
+    chose it (tests/inferno/serveon.rc, read from the host's tree: the
+    node's own tree is a fresh one's); the port it announced"""
+    o, _ = N.cmd(f"load std expr; run '#U*{ROOT}/tests/inferno/serveon.rc'; fn srv {{ {cmd} }}; serveon {port} srv; echo SERVEON $port", 120)
+    m = re.search(r"SERVEON (\d+)", o)
+    if not m:
+        raise RuntimeError(f"{N.name}: {cmd} announced on no port: {flat(o)}")
+    return m.group(1)
+
 def flat(o):
     return " ".join(o.split())[-200:]
 
@@ -131,7 +142,7 @@ try:
     report(" 48 " in o, "alice's secret is 48 bytes (PBKDF2-HMAC-SHA-384)")
     if MODE == "cnsa":
         report(b"mldsa87" in open(rA + "/keydb/signerkey", "rb").read(), "in CNSA mode the signer's key is ML-DSA-87")
-    A.cmd(f"auth/secstored -a 'tcp!127.0.0.1!{SECPORT}' >[2] /dev/null &")
+    SECPORT = serve(A, SECPORT, "auth/secstored -a $1 >[2] /dev/null")
 
     def login(N, who, user, pw, want=True):
         N.cmd("getauthinfo default", 20, prompt=r"signer.*: ")
@@ -148,7 +159,7 @@ try:
     B.cmd("user=`{cat /dev/user}; mkdir -p /usr/$user/keyring /n/a /n/fa /n/fb /n/fc")
     login(A, "A", "nodea", pws[2])
     # the export authenticates with the certificate A has just been given
-    A.cmd(f"styxlisten 'tcp!*!{EXPORT}' export /usr/$user/share &")
+    EXPORT = serve(A, EXPORT, "styxlisten $1 export /usr/$user/share")
     login(B, "B", "alice", pws[1])
     login(B, "B", "alice", WRONG[0], False)
 

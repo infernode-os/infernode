@@ -22393,7 +22393,11 @@ joinruns(items: list of ref Item)
 			prev = it;
 			shy = 0;
 		Iopen or Iclose =>
-			if(it.w > 0.0)
+			# an edge with width, a box raised or lowered, or a bidi
+			# isolation boundary breaks the shaping (boundary-shaping-002, -008)
+			if(it.w > 0.0 && (it.box == nil || it.box.kind != Kinline) || it.box != nil && it.box.kind == Kinline &&
+			   (inlineedged(it.box.st, prev, it.kind == Iopen) || it.box.st.valign != Style->VAbaseline || it.box.st.unicodebidi == Style->UBisolate ||
+			    it.box.st.unicodebidi == Style->UBisolateoverride || it.box.st.unicodebidi == Style->UBplaintext))
 				prev = nil;
 		Ispace =>
 			if(it.text != "\u00AD")
@@ -22404,6 +22408,27 @@ joinruns(items: list of ref Item)
 			prev = nil;
 		}
 	}
+}
+
+# has an inline box a margin, border or padding on the side that faces
+# the text before its open (open) or after its close?  Edges are
+# physical: in right-to-left text the box's right side faces what
+# precedes it (boundary-shaping-009, where it.w has the other side)
+inlineedged(st: ref Style->St, prev: ref Item, open: int): int
+{
+	rtl := 0;
+	if(prev != nil && len prev.text > 0) {
+		c := bidi->class(prev.text[len prev.text - 1]);
+		rtl = c == Bidi->R || c == Bidi->AL;
+	}
+	if(rtl == open)
+		return st.br != 0 || lennz(st.mr) || lennz(st.pr);
+	return st.bl != 0 || lennz(st.ml) || lennz(st.pl);
+}
+
+lennz(l: Style->Len): int
+{
+	return l.px != 0.0 || l.pct != 0.0 || l.e != nil;
 }
 
 # do the inline boxes a run crosses from a to b draw nothing round

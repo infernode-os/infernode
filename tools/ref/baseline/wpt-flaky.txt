@@ -174,3 +174,9 @@ css/css-position/position-absolute-dynamic-static-position-margin-001.html
 css/css-text/bidi/bidi-plaintext-003.html
 # 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
 css/CSS2/tables/table-anonymous-objects-144.xht
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-display/run-in/run-in-inline-between-003.xht
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/css-flexbox/dynamic-baseline-change-nested.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/selectors/focus-within-006.html

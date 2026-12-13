@@ -43,7 +43,7 @@ export ROOT
 export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
 
 IOSSDK=${IOSSDK:-iphonesimulator}
-IOSMIN=${IOSMIN:-14.0}
+IOSMIN=${IOSMIN:-15.0}
 BUNDLE_ID=os.infernode.ios
 APPDIR="$ROOT/iOS/arm64/InferNode.app"
 

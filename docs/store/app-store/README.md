@@ -14,15 +14,17 @@ Listing copy and form answers are in [listing.md](listing.md).
 | App record, agreements, declarations, review submission | App Store Connect | Dr Finn (some steps we can prepare) |
 
 Apple has required the iOS 26 SDK (Xcode 26) for uploads since 28 April
-2026; the workflow picks the newest Xcode 26 on the runner and the script
-refuses an older SDK.
+2026, and will require the iOS 27 SDK and an iOS 15 minimum from April
+2027; the workflow picks the newest Xcode 26 or later on the runner, and
+the script refuses an older SDK or a minimum below iOS 15.
 
 ## One-time setup (his steps)
 
-1. **App record.** In App Store Connect > Apps, create (or confirm) the
-   app: iOS, name InferNode, bundle ID `os.infernode.ios`, SKU
-   `infernode-ios`. If the bundle ID isn't registered yet, the first
-   signed CI build registers it (cloud signing with an Admin key does).
+1. **App record.** It exists (InferNode, SKU `infernode-ios`, Synectify
+   Pte Ltd account, builds of version 0.1 uploaded 19 Nov 2026). Confirm
+   in App Store Connect > Apps > InferNode > App Information that its
+   bundle ID is `os.infernode.ios`; if it is another, set `bundleId` in
+   project.yml to match.
 2. **API key.** Users and Access > Integrations > App Store Connect API >
    Team Keys > Generate, access **Admin** (cloud-managed signing needs
    Admin to create certificates and profiles). Download the `.p8` once.
@@ -41,7 +43,8 @@ git tag ios-v0.1.0 && git push origin ios-v0.1.0
 ```
 
 The tag's version becomes CFBundleShortVersionString; the build number is
-the commit count, so every upload is higher than the last. Or run
+the UTC time (YYYYMMDDHHMM), the scheme the record's earlier uploads used,
+so every upload is higher than the last. Or run
 **Actions > iOS (App Store / TestFlight) > Run workflow** with a version.
 
 The build shows in App Store Connect > TestFlight after Apple processes
@@ -62,5 +65,5 @@ On a Mac with Xcode 26 and xcodegen:
 ```sh
 ./build-ios-appstore.sh                    # unsigned archive + checks
 ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_PATH=~/AuthKey.p8 \
-  UPLOAD=1 MARKETING_VERSION=0.1.0 ./build-ios-appstore.sh
+  UPLOAD=1 MARKETING_VERSION=0.1 ./build-ios-appstore.sh
 ```

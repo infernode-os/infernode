@@ -23,7 +23,7 @@ name: InferNode
 options:
   bundleIdPrefix: os.infernode
   deploymentTarget:
-    iOS: "14.0"
+    iOS: "15.0"
   developmentLanguage: en
 
 targets:
@@ -52,14 +52,14 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         PRODUCT_NAME: InferNode
         PRODUCT_BUNDLE_IDENTIFIER: os.infernode.ios
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CLANG_ENABLE_OBJC_ARC: YES
         CLANG_ENABLE_MODULES: YES
         DEVELOPMENT_TEAM: TJ448C32Q3
         CODE_SIGN_STYLE: Automatic
-        IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         # libemu + the Inferno C libs are pre-built (device slice).
         HEADER_SEARCH_PATHS:

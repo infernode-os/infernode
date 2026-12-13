@@ -18,12 +18,27 @@ on master (5efa994a4, 13 Dec 2026); anything not checked says so.
 | Primary language | English (U.S.) |
 | Primary category | Developer Tools |
 | Secondary category | Utilities |
-| Platforms | iPhone and iPad (universal); iOS 14.0 or later |
+| Platforms | iPhone and iPad (universal); iOS 15.0 or later |
 | Price | Free (his decision; no in-app purchases in the build) |
 
-Whether the record already exists in App Store Connect is **not known**:
-this session can't sign in to Apple, and the public lookup was out of
-reach. If it exists, keep its name and SKU.
+The record exists. App Store Connect mail of 19 Nov 2026 shows an iOS app
+named InferNode, SKU infernode-ios, under the Synectify Pte Ltd account
+(team TJ448C32Q3, the team project.yml signs with), with several version
+0.1 builds uploaded and processed that day. Not confirmed from the mail:
+that the record's bundle ID is os.infernode.ios.
+
+What Apple said about those builds, and where this branch stands:
+
+| Apple's note (19 Nov 2026) | This branch |
+|---|---|
+| ITMS-90683: missing NSCameraUsageDescription | Present in Info.plist on master and here |
+| ITMS-90683: missing NSBluetoothAlwaysUsageDescription (SDL3 links CoreBluetooth) | Added; the archive check requires it |
+| ITMS-90068: targets iOS 14.0; iOS 15.0 required from April 2027 | Raised to 15.0; the archive check refuses lower |
+| ITMS-90725: built with the iOS 26.2 SDK; iOS 27 SDK required from April 2027 | CI picks the newest Xcode 26 or later on the runner |
+
+Build numbers: those uploads used timestamps (YYYYMMDDHHMM) under version
+0.1, and App Store Connect needs each new build of a version numbered
+above the last, so the pipeline keeps that scheme (UTC).
 
 ## Subtitle (≤30)
 

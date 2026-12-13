@@ -56,7 +56,7 @@ fi
 # to mk as COMMAND-LINE vars so they survive mkconfig's SYSTARG reassign
 # (same trick as the Android driver).
 : "${IOSSDK:=iphonesimulator}"
-: "${IOSMIN:=14.0}"
+: "${IOSMIN:=15.0}"
 case "$IOSSDK" in
     iphonesimulator) : "${IOSTRIPLE:=arm64-apple-ios${IOSMIN}-simulator}" ;;
     iphoneos)        : "${IOSTRIPLE:=arm64-apple-ios${IOSMIN}}" ;;

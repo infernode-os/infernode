@@ -33,8 +33,11 @@ cd "$ROOT"
 
 OUT="$ROOT/build/ios"
 ARCHIVE="$OUT/InferNode.xcarchive"
-MARKETING_VERSION=${MARKETING_VERSION:-0.1.0}
-BUILD_NUMBER=${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}
+# The app record's earlier uploads (Nov 2026) were version 0.1 with
+# timestamp build numbers (YYYYMMDDHHMM); App Store Connect wants each new
+# build of a version numbered above the last, so keep that scheme (UTC).
+MARKETING_VERSION=${MARKETING_VERSION:-0.1}
+BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}
 TEAM=TJ448C32Q3
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -92,13 +95,16 @@ fail=0
 for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion CFBundleIconName \
 	DTPlatformName DTSDKName MinimumOSVersion UILaunchScreen \
 	NSCameraUsageDescription NSMicrophoneUsageDescription NSLocationWhenInUseUsageDescription \
-	NSContactsUsageDescription NSMotionUsageDescription NSFaceIDUsageDescription NSLocalNetworkUsageDescription; do
+	NSContactsUsageDescription NSMotionUsageDescription NSFaceIDUsageDescription NSLocalNetworkUsageDescription \
+	NSBluetoothAlwaysUsageDescription; do
 	v=$(/usr/libexec/PlistBuddy -c "Print :$k" "$PL" 2>/dev/null) || { echo "MISSING Info.plist key: $k"; fail=1; continue; }
 	printf '  %-38s %s\n' "$k" "$(echo "$v" | head -1 | cut -c1-70)"
 done
 [ "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$PL")" = iphoneos ] || { echo "ERROR: DTPlatformName is not iphoneos"; fail=1; }
 test -f "$APP/PrivacyInfo.xcprivacy" || { echo "MISSING PrivacyInfo.xcprivacy"; fail=1; }
 test -f "$APP/root-exec" || { echo "MISSING root-exec"; fail=1; }
+MINOS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$PL" 2>/dev/null || echo 0)
+[ "${MINOS%%.*}" -ge 15 ] || { echo "ERROR: MinimumOSVersion $MINOS is below 15.0 (App Store Connect refuses it from April 2027)"; fail=1; }
 test -f "$APP/Assets.car" || { echo "MISSING Assets.car (app icon)"; fail=1; }
 /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" >/dev/null 2>&1 || { echo "MISSING CFBundleIcons (asset catalog not compiled into Info.plist)"; fail=1; }
 for d in dis lib fonts n mnt tmp usr; do

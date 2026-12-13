@@ -105,6 +105,14 @@ pinstepping(void)
 	sdf = d0 ? d0sd : c0sd;
 }
 
+/* the D0 stepping (2GB boards and later), by the firmware's device tree */
+int
+socd0(void)
+{
+	pinstepping();
+	return pins == d0pins;
+}
+
 static void
 muxset(int pin, int f)
 {
@@ -179,6 +187,21 @@ btpins(void)
 	microdelay(10000);
 	GIO(Giodata) |= (u32int)(1<<Wlon+1);
 	microdelay(100000);
+}
+
+/*
+ * BT_ON. Only through uartbt.c's btuartpower, which holds the chip's
+ * CTS (our RTS) deasserted across the rising edge: see there.
+ */
+void
+btpower(int on)
+{
+	btpins();
+	if(on)
+		GIO(Giodata) |= (u32int)1<<(Wlon+1);
+	else
+		GIO(Giodata) &= ~((u32int)1<<(Wlon+1));
+	coherence();
 }
 
 void

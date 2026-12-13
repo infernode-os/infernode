@@ -43,10 +43,20 @@
  * its place in the buffer: the writer and the interrupt's silence come
  * out alike without a count kept between them.
  *
+ *   BCM2712 (a Pi 5, DMA40 in its mem.h): the BCM2711's sequence and
+ *	its 108 MHz audio clock, the HDMI core's audio registers eight
+ *	bytes further up, everything at 0x10_xxxx_xxxx, and fed by the
+ *	BCM2712's own DMA engines (os/bcm2712/dma40.c), whose control
+ *	blocks are another shape and whose addresses are the ARM's own.
+ *	The pixel clock is the one fb.c set from the monitor's EDID (the
+ *	firmware's mailbox is asked only if it set none); the PHY is not
+ *	the BCM2711's and is not read.
+ *
  * Register offsets and fields are from the Raspberry Pi Linux vc4_hdmi,
  * vc4_hdmi_phy, clk-bcm2835 and clk-bcm2711-dvp drivers and the
- * BCM2711 device tree (vc4_hdmi_regs.h, vc4_regs.h, bcm2711.dtsi):
- * hardware facts, written here in this tree's way.
+ * BCM2711 and BCM2712 device trees (vc4_hdmi_regs.h, vc4_regs.h,
+ * bcm2711.dtsi, the Pi 5's firmware's bcm2712-rpi-5-b.dtb): hardware
+ * facts, written here in this tree's way.
  */
 
 #include "u.h"
@@ -60,8 +70,13 @@
 #include "../port/audio.h"
 #include "audioring.h"
 
+#ifdef DMA40
+/* a BCM2712 block, as the device tree names it under soc, where the ARM and the DMA engines reach it */
+#define SOC(a)	((uintptr)0x1000000000ULL + (a))
+#else
 /* a bus address in the peripheral window, as the ARM reaches it */
 #define IO(bus)	((uintptr)PHYSIO + ((bus) - 0x7E000000))
+#endif
 
 enum {
 	/* MAI_CTL */
@@ -116,19 +131,32 @@ enum {
 	Lowlat		= 2*Csblock,	/* at or below this the writer keeps ONE buffer ahead */
 	Bufbytes	= Maxframes * 2 * 4,
 
+#ifdef DMA40
+	/* control block ti, srci and dsti (os/bcm2712/dma40.c) */
+	Tinten		= 1<<0,
+	Tiwaitresp	= 1<<2,
+	Tipermap	= 9,
+	Tidestdreq	= 1<<15,
+	Iinc		= 1<<12,	/* srci, dsti: the address increments; width 32 bits (0), single beats (0) */
+#else
 	/* control block Ti */
 	Tinten		= 1<<0,
 	Tiwaitresp	= 1<<3,
 	Tidestdreq	= 1<<6,
 	Tisrcinc	= 1<<8,
 	Tipermap	= 16,
+#endif
 
 	Pixelclock	= 9,		/* the mailbox's clock id */
 	Settlems	= 300,		/* silence after a change of rate, for the sink to lock */
 };
 
+#ifdef DMA40
+#define DVPREGS	SOC(0x7C700000)	/* the DVP's gates and resets (BCM2712) */
+#else
 #define CMREGS	IO(0x7E101000)	/* the clock manager and the PLLs (BCM2835 family) */
 #define DVPREGS	IO(0x7EF00000)	/* the DVP's gates and resets (BCM2711) */
+#endif
 #define REG(b, r)	(*(volatile u32int*)((uintptr)(b) + (r)))
 #define CM(r)	REG(CMREGS, r)
 
@@ -139,13 +167,15 @@ enum {
 typedef struct Port Port;
 struct Port {
 	char	*name;
-	int	vc5;		/* the BCM2711's: the clocks found its way */
+	int	vc5;		/* the BCM2711's or the BCM2712's: the clocks found its way */
+	int	vc6;		/* the BCM2712's: no PHY of the BCM2711's to read or set */
+	int	dispid;		/* the firmware's number for its display (BCM2712): 2 HDMI0, 7 HDMI1 */
 	uintptr	hd;		/* the HD block, which has the MAI */
 	uintptr	hdmi;		/* the HDMI core */
 	uintptr	ram;		/* the packet RAM */
 	uintptr	phy;		/* the PHY (BCM2711) */
 	uintptr	rm;		/* its rate manager (BCM2711) */
-	u32int	maibus;		/* MAI_DATA as the DMA engine addresses it */
+	uvlong	maibus;		/* MAI_DATA as the DMA engine addresses it */
 	/* in hd */
 	int	maictl, maithr, maifmt, maismp;
 	/* in hdmi */
@@ -158,6 +188,46 @@ struct Port {
 };
 
 static Port ports[] = {
+#ifdef DMA40
+{	/* BCM2712 HDMI0: vc6_hdmi_hdmi0_fields; dmas = <&dma40 10> */
+	.name	= "audio hdmi0",
+	.vc5	= 1,
+	.vc6	= 1,
+	.dispid	= 2,
+	.hd	= SOC(0x7C720000),
+	.hdmi	= SOC(0x7C701400),
+	.ram	= SOC(0x7C703800),
+	.maibus	= 0x107C720000ULL + 0x1c,
+	.maictl = 0x10, .maithr = 0x14, .maifmt = 0x18, .maismp = 0x20,
+	.chanmap = 0x0a4, .maiconfig = 0x0a8, .audiopacket = 0x0c0,
+	.ramcfg = 0x0c4, .ramstatus = 0x0cc, .crpcfg = 0x0d0,
+	.cts0 = 0x0d4, .cts1 = 0x0d8, .sched = 0x0e8,
+	.thr	= 0x10<<24 | 0x10<<16 | 0x1c<<8 | 0x1c,	/* the C steppings'; hdmiinit puts D0's */
+	.mapshift = 4,
+	.dreq	= 10,
+	.dmachan = 6,
+	.dvpgate = 3,
+},
+{	/* BCM2712 HDMI1: vc6_hdmi_hdmi1_fields; dmas = <&dma40 17> */
+	.name	= "audio hdmi1",
+	.vc5	= 1,
+	.vc6	= 1,
+	.dispid	= 7,
+	.hd	= SOC(0x7C720000),
+	.hdmi	= SOC(0x7C706400),
+	.ram	= SOC(0x7C708800),
+	.maibus	= 0x107C720000ULL + 0x3c,
+	.maictl = 0x30, .maithr = 0x34, .maifmt = 0x38, .maismp = 0x40,
+	.chanmap = 0x0a4, .maiconfig = 0x0a8, .audiopacket = 0x0c0,
+	.ramcfg = 0x0c4, .ramstatus = 0x0cc, .crpcfg = 0x0d0,
+	.cts0 = 0x0d4, .cts1 = 0x0d8, .sched = 0x0e8,
+	.thr	= 0x10<<24 | 0x10<<16 | 0x1c<<8 | 0x1c,
+	.mapshift = 4,
+	.dreq	= 17,
+	.dmachan = 7,
+	.dvpgate = 4,
+},
+#else
 {	/* the BCM2835 family's one port: vc4_hdmi_fields */
 	.name	= "audio hdmi",
 	.hd	= IO(0x7E808000),
@@ -212,9 +282,22 @@ static Port ports[] = {
 	.dmachan = 6,
 	.dvpgate = 4,
 },
+#endif
 };
 
 typedef struct Cb Cb;
+#ifdef DMA40
+struct Cb {		/* the BCM2712's: os/bcm2712/dma40.c */
+	u32int	ti;
+	u32int	src;
+	u32int	srci;	/* the source's top 8 bits and how it is read */
+	u32int	dst;
+	u32int	dsti;
+	u32int	len;
+	u32int	next;	/* the next block's address over 32 */
+	u32int	pad;
+};
+#else
 struct Cb {
 	u32int	ti;
 	u32int	src;
@@ -224,6 +307,7 @@ struct Cb {
 	u32int	next;
 	u32int	pad[2];
 };
+#endif
 
 typedef struct Ctlr Ctlr;
 struct Ctlr {
@@ -259,6 +343,8 @@ static Ctlr ctlrs[nelem(ports)];
 
 #define HD(c, r)	REG((c)->p->hd, (c)->p->r)
 #define HDMI(c, r)	REG((c)->p->hdmi, (c)->p->r)
+
+#ifndef DMA40
 
 /*
  * A PLL's output and one of its channels, as clk-bcm2835 reads them:
@@ -343,6 +429,7 @@ phypixelhz(Port *p)
 	vco = ((uvlong)off * Phyrefhz) >> 21;
 	return vco / (div * 10);
 }
+#endif
 
 /* the pixel clock, and where it came from */
 static ulong
@@ -350,6 +437,14 @@ pixelhz(Ctlr *c)
 {
 	ulong hz;
 
+#ifdef DMA40
+	/* the clock fb.c set from the sink's EDID, when it set one */
+	hz = fbpixelkhz(c->p->dispid) * 1000;
+	if(hz != 0){
+		c->pixfrom = "edid";
+		return hz;
+	}
+#else
 	if(c->p->vc5){
 		hz = phypixelhz(c->p);
 		if(hz >= 20000000 && hz <= 600000000){	/* what a mode can be */
@@ -357,13 +452,16 @@ pixelhz(Ctlr *c)
 			return hz;
 		}
 	}
+#endif
 	hz = mboxclockrate(Pixelclock);
 	c->pixfrom = "mbox";
+#ifndef DMA40
 	if(hz == 0 && !c->p->vc5){
 		/* PLLH's PIX channel, a fixed tenth more, if the firmware will not say */
 		hz = pllhz(0x1160, 0x1260, 0x1070, 1<<11, 0x1560) / 10;
 		c->pixfrom = "pllh";
 	}
+#endif
 	return hz;
 }
 
@@ -374,8 +472,10 @@ maiclockhz(Ctlr *c)
 	Port *p;
 
 	p = c->p;
+#ifndef DMA40
 	if(!p->vc5)
 		return hsmhz();
+#endif
 	if(REG(DVPREGS, Dvpmisc) & (1 << p->dvpgate))
 		REG(DVPREGS, Dvpmisc) &= ~(1 << p->dvpgate);
 	return Dvphz;
@@ -550,7 +650,7 @@ prepare(Ctlr *c, int rate)
 	if(code < 0)
 		error("audio: HDMI plays at 32000, 44100 or 48000 Hz");
 	HD(c, maictl) = Mreset | Mflush | Mdlate | Merrore | Merrorf;
-	if(p->vc5)	/* the PHY's random generator on, as vc4_hdmi's startup has it (vc5_hdmi_phy_rng_enable) */
+	if(p->vc5 && !p->vc6)	/* the PHY's random generator on, as vc4_hdmi's startup has it (vc5_hdmi_phy_rng_enable) */
 		REG(p->phy, Phypowerdown) &= ~Rndgenpwrdn;
 	c->smp = maismp(c->hsm, rate);
 	HD(c, maismp) = c->smp;
@@ -621,12 +721,23 @@ ring(Ctlr *c)
 
 	for(i = 0; i < Nbuf; i++){
 		fillsilence(c, c->buf[i]);
+#ifdef DMA40
+		c->cb[i].ti = Tinten | Tiwaitresp | Tidestdreq | (c->p->dreq << Tipermap);
+		c->cb[i].src = (u32int)PADDR(c->buf[i]);
+		c->cb[i].srci = (u32int)((uvlong)PADDR(c->buf[i]) >> 32) | Iinc;
+		c->cb[i].dst = (u32int)c->p->maibus;
+		c->cb[i].dsti = (u32int)(c->p->maibus >> 32);
+		c->cb[i].len = c->frames * 2 * 4;
+		c->cb[i].next = (u32int)(PADDR(&c->cb[(i+1) % Nbuf]) >> 5);
+		c->cb[i].pad = 0;
+#else
 		c->cb[i].ti = Tinten | Tiwaitresp | Tidestdreq | Tisrcinc | (c->p->dreq << Tipermap);
 		c->cb[i].src = BUSADDR(PADDR(c->buf[i]));
 		c->cb[i].dst = c->p->maibus;
 		c->cb[i].len = c->frames * 2 * 4;
 		c->cb[i].stride = 0;
 		c->cb[i].next = BUSADDR(PADDR(&c->cb[(i+1) % Nbuf]));
+#endif
 	}
 	cachedwbse(c->cb, Nbuf * sizeof(Cb));
 	ringreset(&c->rg);
@@ -708,6 +819,11 @@ static void
 hdmiinit(Ctlr *c, Port *p)
 {
 	c->p = p;
+#ifdef DMA40
+	/* the D0 stepping moved MAI_THR's fields (vc4_regs.h's VC6_D_HD_MAI_THR) */
+	if(socd0())
+		p->thr = 0x10<<23 | 0x10<<15 | 0x1c<<7 | 0x1c;
+#endif
 	audio_info_init(&c->av);
 	c->frames = Maxframes;
 	c->rg.ahead = Nbuf - 1;
@@ -964,7 +1080,9 @@ hdmistatus(Ctlr *c, char *buf, char *e)
 			HDMI(c, sched), HDMI(c, crpcfg), HDMI(c, cts0), HDMI(c, cts1), HDMI(c, audiopacket),
 			HDMI(c, ramcfg), HDMI(c, ramstatus), HDMI(c, maiconfig), HDMI(c, chanmap),
 			HD(c, maifmt), HD(c, maithr), HD(c, maismp));
-		if(p->vc5)
+		if(p->vc6)
+			buf = seprint(buf, e, " dvp %#ux dma %#ux", REG(DVPREGS, Dvpmisc), dmawhere(p->dmachan));
+		else if(p->vc5)
 			buf = seprint(buf, e, " dvp %#ux phypd %#ux", REG(DVPREGS, Dvpmisc), REG(p->phy, Phypowerdown));
 		buf = seprint(buf, e, " infoframe %#ux %#ux %#ux %#ux\n", REG(pk, 0), REG(pk, 4), REG(pk, 8), REG(pk, 12));
 	}
@@ -990,6 +1108,11 @@ Audioout out = { \
 	.status = out##status, .dev = out##dev, \
 };
 
+#ifdef DMA40
+OUTPUT(audiohdmi0out, 0)	/* the BCM2712's two: os/bcm2712/audioout.c */
+OUTPUT(audiohdmi1out, 1)
+#else
 OUTPUT(audiohdmiout, 0)		/* the BCM2835 family's: os/bcm2837/audioout.c */
 OUTPUT(audiohdmi0out, 1)	/* the BCM2711's two: os/bcm2711/audioout.c */
 OUTPUT(audiohdmi1out, 2)
+#endif

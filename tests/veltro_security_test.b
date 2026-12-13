@@ -2507,6 +2507,9 @@ privilegedGrantPathsWorker(result: chan of string)
 		"/mnt/mail/accounts/alice/boxes/INBOX/1/draft-reply",
 		"/mnt/cal/ctl",
 		"/mnt/cal/alerts",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/cal/accounts/local/ctl",
 		"/mnt/mailro",
 		"/mnt/mailro/accounts",
@@ -2564,6 +2567,10 @@ calendarToolWorker(result: chan of string)
 	createfile("/mnt/cal/today");
 	createfile("/mnt/cal/upcoming");
 	createfile("/mnt/cal/alerts");
+	createfile("/mnt/cal/draft");
+	createfile("/mnt/cal/pending");
+	createfile("/mnt/cal/approve");
+	createfile("/mnt/cal/deny");
 	mkdirp("/mnt/cal/accounts");
 	mkdirp("/mnt/cal/accounts/local");
 	createfile("/mnt/cal/accounts/local/ctl");
@@ -2600,6 +2607,20 @@ calendarToolWorker(result: chan of string)
 	if(aok >= 0) {
 		result <-= "/mnt/cal/alerts must NOT be visible to the calendar tool";
 		return;
+	}
+	# It proposes events through draft; the user's verdict on them
+	# (pending, approve, deny) is not the tool's.
+	(dok, nil) := sys->stat("/mnt/cal/draft");
+	if(dok < 0) {
+		result <-= "/mnt/cal/draft should be visible to the calendar tool";
+		return;
+	}
+	for(v := "pending" :: "approve" :: "deny" :: nil; v != nil; v = tl v) {
+		(vok, nil) := sys->stat("/mnt/cal/" + hd v);
+		if(vok >= 0) {
+			result <-= "/mnt/cal/" + hd v + " must NOT be visible to the calendar tool";
+			return;
+		}
 	}
 	(acok, nil) := sys->stat("/mnt/cal/accounts");
 	if(acok >= 0) {

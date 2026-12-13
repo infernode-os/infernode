@@ -235,6 +235,39 @@ above all, is not a bad file interface. It is writing software at
 all, on one machine, when the system already did the job once its
 pieces were arranged.
 
+**The paper, in short.** It is seven pages; read it
+([Program Design in the UNIX Environment](https://harmful.cat-v.org/cat-v/unix_prog_design.pdf)).
+What it says, for those who have not yet:
+
+- `cat` concatenates files. Berkeley's had grown `-s`, `-n`, `-b`
+  and `-v`. The first three were jobs `sed`, `awk` and `pr`
+  already did. `-v`, making strange characters visible, was a
+  new function, and still did not belong: it confused `cat`'s
+  job, collecting data, with what `cat` happens to be used for.
+  A program that collects data should not change it. The
+  function became `vis`, a program of its own, where its
+  options are variations on its one job.
+- So each time: an option, or a program? An option when the
+  program already has the right job. Otherwise a program, as
+  general as it can be, its default the common case, cooperating
+  with the others.
+- An `ls` that prints columns when its output is a terminal
+  behaves differently by where it is put, and locks a general
+  function inside one program. "Programs should not attempt
+  special solutions to general problems."
+- What every program wants (file name patterns, paging, history,
+  editing what was typed) is environmental. Put once where all
+  programs get it, it changes none of them.
+- "The key to problem-solving on the UNIX system is to identify
+  the right primitive operations and to put them at the right
+  place." And: "One thing that UNIX does not need is more
+  features."
+
+A design that adds a table, a switch, a registry or a check has
+added a feature. Before it, ask the paper's question of the code
+that is there: which program has grown a second job, and where
+is the place its pieces should have been put?
+
 The requirement comes first: which traffic, which machines, what
 peer, what guarantees. Everything below is how to read it, and no
 example here is the answer to every request that shares its name.
@@ -590,6 +623,18 @@ adds a second job to a program is a new program beside it, or a
 filter after it. Where code already here does two jobs, cutting
 it at the joint is worth proposing when the work is there anyway:
 proposing, since a cut changes an interface others may call.
+
+**A mode is an option.** A switch that changes which protocols,
+algorithms or peers a program or module will speak (`if(strict)`
+at each place it matters, an environment flag, a level) is
+`cat -v`: two programs behind a flag, and a rule every caller
+must remember to ask about. Cut the variants into pieces and let
+the name space hold the set a machine is to have. What is not
+bound is not spoken, nothing has to refuse it, and `ls` shows
+which machine this is. factotum's protocols are already loaded
+this way, by name from `/dis/auth/proto`. A check that enforces
+the mode from below is not a repair: it is a second layer added
+to hold up the first.
 
 **It depends on the problem.** "Separate programs are not always
 better than wider options; which is better depends on the
@@ -1215,6 +1260,7 @@ any code is written:
 | Data copied to where the program is; a second copy kept in step | Can the program go to the data, or the one copy be mounted? |
 | A new program that fetches, transforms, formats and displays | Which of those jobs is useful alone, and which already exists? ("Write programs that compose") |
 | A flag, or a feature added to an existing program, that selects, sorts, counts, reformats, saves, repeats or names a host | Isn't that `grep`, `sort`, `wc`, a filter after, `>`, the shell's loop or a mount? |
+| A mode switch (`if(strict)`, an environment flag, a level) inside a program or module, or a check added to enforce one | Two programs behind a flag. Which pieces differ, and why isn't the set a machine has simply what is bound? ("A mode is an option") |
 | A command that opens only a named path, or prints banners and progress on standard output | Can it stand in the middle of a pipeline? Standard input when no file is named; data alone on standard output. |
 | Output only its own author's program can read | One record per line, fields by position or `attr=value`, read back in the form written. |
 | A parser, codec or protocol private to one command | Would a second program want it? Then it is `module/x.m`, with a test of its own. |
@@ -1311,6 +1357,10 @@ work, so it has a feedback loop:
 
 In reading order for a new contributor:
 
+- [Program Design in the UNIX Environment](https://harmful.cat-v.org/cat-v/unix_prog_design.pdf)
+  (Pike and Kernighan, 1984) — seven pages, and what "Compose
+  before you write" and "Write programs that compose" are built
+  on. Read it before either.
 - [TUTORIAL-9P-SERVICE.md](TUTORIAL-9P-SERVICE.md) — this
   document put into practice: design, build, test, and document a
   complete service (`countfs`), every artifact shipping in-tree.

@@ -114,12 +114,24 @@ schedule, read an HTML body — it uses the domain's own filesystem:
   in `/mnt/msg/draft`, sent when the user approves it.
 - **calendar depth:** `calendar9p` → `/mnt/cal` (local `.ics` stores read with
   `lib/ics`; CalDAV later behind the same files). The root's `today` and
-  `upcoming` are what an agent reads: the `calendar` tool is given them alone.
+  `upcoming` are what an agent reads, and `draft` is where it proposes an
+  event: the `calendar` tool is given those three alone. A proposal waits in
+  `pending` until a trusted controller writes `approve <id>` or `deny <id>`,
+  as msg9p's replies do; `pending`, `approve` and `deny` are never granted.
   `alerts` is a reminder stream read by the generic `ninepsrc`
   (`/mnt/cal` bound at `/n/cal`, as ninepsrc reads only under `/n`, then
   `register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/n/cal
   file=alerts name=calendar urgentprefix=!`), so an event about to start
   preempts and an ordinary reminder wakes.
+
+- **files from a phone's apps:** what has no API an agent may use (a
+  WhatsApp chat: Meta allows no general-purpose AI on WhatsApp, and the
+  Business API sees only a business's own conversations) the user shares to
+  InferNode from the app. Android's `InfernodeShareActivity` and iOS's share
+  sheet keep it in `$home/Shared` and announce it on `/dev/hostopen`
+  (cons(3)), which Lucifer's boot plumbs, so it opens. An agent given
+  `$home/Shared` reads it, and proposes an event from it through
+  `/mnt/cal/draft`: nothing else is involved.
 
 What an agent may be given has to be either a file at a fixed name
 (`nsconstruct` can keep it and hide its siblings) or a tree the server itself

@@ -483,7 +483,8 @@ drawgetrect(rc: Rect, up: int)
 	if (rc.dy() < 2*Borderwidth)
 		rc.max.y = rc.min.y + 2*Borderwidth;
 	h := Borderwidth/2;
-	if (tk->cmd(t, ".c find withtag sweep") == "")
+	# find answers "!bad/no matching tag", not nothing, when there is none
+	if ((s := tk->cmd(t, ".c find withtag sweep")) == "" || s[0] == '!')
 		tk->cmd(t, sprint(".c create rectangle 0 0 0 0 -outline %s -width %d -tags sweep", red, Borderwidth));
 	tk->cmd(t, sprint(".c coords sweep %d %d %d %d; .c raise sweep; update",
 		rc.min.x + h, rc.min.y + h, rc.max.x - h, rc.max.y - h));

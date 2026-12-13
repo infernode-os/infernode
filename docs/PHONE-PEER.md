@@ -177,8 +177,9 @@ once, each `wm/camera` in a name space of its own with its feed at
 	@{ mount -k $k 'tcp!iphone!17071' /mnt/video; wm/camera } &
 	@{ mount -k $k 'tcp!galaxy!17071' /mnt/video; wm/camera } &
 
-started as `wm/wm sh desk.sh`. All three live, the phones at 30 frames a
-second each. On the first launch the iPhone's window stayed black, with no
+started as `wm/wm sh desk.sh`. All three live; each phone's camera made
+30 frames a second, of which raw frames over Wi-Fi bring the Mac 3 to
+3.5 (measured below). On the first launch the iPhone's window stayed black, with no
 error, though its feed was streaming and a frame read from it whole was the
 camera's picture; launched again, it drew. Not yet explained.
 
@@ -639,13 +640,189 @@ Galaxy's extra 6 ms a message is its wake latency, as its video showed.
 | Step | iPhone 17 Pro | Galaxy A55 | Notes |
 |-|-|-|-|
 | 1 hotspot, Zero 2 W | | | |
-| 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | | |
+| 2 ML-DSA-87 handshake, Zero 2 W / Pi 4 | | Pi 4: 280-355 ms a mount | Pi 4 from the Mac: CNSA 165-172 ms, default 55-57 ms; from Linux 147-156 / 47-48 |
 | 3 connect to first frame | | 1.1 s (wm/sh), camera 0.6 s | Desktop, wmimport over cpu |
-| 3 window drag | | | |
-| 3 lock: session ended in | | | |
+| 3 window drag | moved by a finger held on its frame (#1381: it resized); the Pi's window placed 38-83 ms after the drop, a local one 1 ms | not measured (the Galaxy was released before it) | the drop to wm/wm listing the new place, timed on the phone; the drag itself is the phone's alone |
+| 3 lock: session ended in | not ended (7 min watched); suspended, serving nothing, unless its location is read (then it serves on) | 6.6 s; with InfernodeService (#1363) not ended, and it serves on | a mount of the Pi 4, watched from the Pi |
 | 4 uplink through cellular | the carrier's address seen | no data plan: refused | the phone's `#I1` exported to the Pi |
 | 5 gpsfs sync / offset | | sync=yes, 1796374113 s | the Pi's clock from 1970, set by timesync |
 | 6 GPIO round trip | | 9.7 ms a write, 63 ms `echo >` | Mac 3.8 / 24 ms; ping 2.7 ms |
+
+### 2026-12-06, the phones' Desktop under random use, and mice
+
+Random use of the Desktop on both phones, driven from the Mac (an
+iPhone through WebDriverAgent's touches, a Galaxy through adb): keys,
+strokes, shift, the symbols, delete, the keyboard hidden and shown,
+taps and drags in the shell, two-finger scrolls, taps and holds, turns,
+the app sent to the background and back. Every 15 actions a check: the
+keyboard brought back, `run mark.sh <word>` typed on it, the word read
+back from the file the shell wrote. 900 actions on each phone at the
+end: the Galaxy 30 checks of 30, the iPhone 29 of 30.
+
+What it found in InferNode, each fixed with a test (#1363):
+
+- Delete went past the output point into the shell's output and its
+  prompt; the command typed after it, glued to the output's line, was
+  never sent (wm/sh, wm/shell; `wm_shell_test`).
+- Typed with the caret put in old output by a tap, a command went into
+  the output, never sent: on a phone, with no End key, every command
+  after a tap in the window (wm/sh, wm/shell; `wm_shell_test`).
+- The keyboard on the screen hidden left its keys on the screen though
+  the screen's memory had the background: a window freed by a client
+  that had it by name was not flushed (devdraw; `kernelpins_test`).
+- A Bluetooth mouse is also announced as a keyboard, and the keyboard on
+  the screen hid itself for it: a keyboard now hides it once it types
+  (osk; `osk_lucifer_test`).
+- With no login screen a phone with a keyboard attached started the
+  Desktop (the CI simulator's boot, waiting for Lucifer; `interface_test`).
+
+Open: once in 30 checks on the iPhone a command's first letter came out
+a capital with shift shown off, after a turn and a hide; not yet
+explained.
+
+Mice. On Android a mouse is the app's own: all three buttons, a menu
+held up while its button is held, chosen on release, in wm/wm's windows
+and Xenith. On an iPhone an app gets no mouse (GCMouse sends nothing
+without pointer lock, an iPad's): the mouse works through
+AssistiveTouch, as touches. Left is a tap, right the long press (button
+3, its menu held while the button is); the middle button can only be a
+recorded gesture, replayed with its recorded timing (iOS never says
+when the button is let go): a two-finger tap is button 2 now, held still
+it is button 2 held, so the middle button clicks (Xenith runs the word)
+but cannot hold a menu up. Two fingers on the screen do both.
+
+### 2026-12-06, the Galaxy exiting as it opened its camera
+
+Starting demo 1's export on the Galaxy, InferNode was gone a second
+after the camera opened: no crash record, Android's exit record
+`EXIT_SELF`, status 0. The app's Activity was being re-created for a
+configuration change its manifest did not declare (density, colour
+mode, touch screen, mcc/mnc and others), and SDL does not re-create an
+Activity under a running emulator: it calls `System.exit(0)`. `adb
+shell wm density` did the same every time. Every kind of change is now
+declared (#1363), and two density changes leave the app running with
+its Desktop drawn; the export started again was read from the Mac, 30
+frames whole.
+
+### 2026-12-06, the Pi 4's handshake, CNSA mode against the default
+
+`kr->auth` alone (the mutual authentication `mount -k` and `listen -k`
+do, before the cipher is pushed), timed by a probe that dials and
+authenticates six times 300 ms apart, against the Pi 4's `listen -k`
+on its pin export; the Pi rebooted with `cnsamode` on its card and
+without, a certificate for each mode from a signer made in that mode
+(CNSA: ML-DSA-87, a 3072-bit group; default: Ed25519, 2048 bits):
+
+| Handshake with the Pi 4 | CNSA | default |
+|-|-|-|
+| from the Mac (hosted, macOS) | 165-172 ms | 55-57 ms |
+| from minipc (hosted, Linux) | 147-156 ms | 47-48 ms |
+| a whole `mount -k` from the Galaxy (ping 38-115 ms) | 280-355 ms | |
+
+Dialling took 0-11 ms of each. A phone's mounts are CNSA-only: the apps
+are in CNSA mode.
+
+Ten mounts back to back gave four of about 150 ms and six of 4 ms, and
+the 4 ms ones were refusals: `listen` takes at most half its `-R` rate
+(8 a second) of handshakes from one address in a second, and hangs up
+the rest. The "190 ms outliers" of earlier mounts were the handshakes;
+the fast ones had not mounted. A script that mounts several of one
+board's services at once from one machine meets the same limit
+(`listen -R`).
+
+### 2026-12-06, enrolment: getauthinfo from a phone and a board
+
+A signer on the Mac in CNSA mode (`auth/createsignerkey`, `svc/auth`,
+an account each made with `auth/changelogin`), and `getauthinfo enrol`
+against it, as a person types it:
+
+| From | Time | |
+|-|-|-|
+| the Galaxy's Desktop shell | 0.95 s | typed, then timed with the answers piped |
+| the Pi 4's network console | 2.2 s | answers piped (`{echo signer; echo user; echo password; echo yes} \| getauthinfo enrol`) |
+
+Each certificate then mounted an export served under a certificate the
+same signer made, and a certificate from another signer was refused
+(`pk doesn't match certificate`).
+
+What was in the way, each fixed (#1363):
+
+- On the Pi's console, `can't contact login service: '/net/net' file
+  does not exist`: a console session's namespace is a copy of init's
+  from before the boot's profile starts `ndb/cs`, so a dial of a name
+  (`net!signer!inflogin`) found no connection server. The session now
+  binds the posted `#scs` and `#sdns` in `/net`.
+- On the Galaxy, `name or secret incorrect` for a right password: a
+  hardware keyboard's Shift was dropped (`Gx4` arrived as `gx4`), as
+  the app took the key's unmodified character. A Bluetooth keyboard
+  could not type a capital.
+- After a refusal getauthinfo asks again, the answers given as the
+  defaults; a person sees why it failed, and Enter twice retries.
+
+### 2026-12-06, a phone locked with a session on a board
+
+Each phone mounted the Pi 4's pin export (`mount -k`), and the Pi's
+console polled its connections twice a second while the phone was
+locked:
+
+- The Galaxy: the connection was gone 6.6 s after the lock, InferNode
+  still running. Android closes the sockets of an app that loses the
+  network in the background (the Pi sees the far end reset); InferNode
+  does nothing of its own when it goes to the background.
+- The iPhone: still established 6 min 40 s after the lock, when the
+  watch ended. iOS suspends the app and its kernel goes on answering
+  for the connection, so the board keeps the session until the phone
+  goes away (then TCP's keepalive ends it, in about 12 minutes).
+
+A phone running InferNode is a node others use, so it should go on
+serving when it is locked, as a background service does, not end its
+sessions. On Android the app now runs a foreground service with the
+emulator (`InfernodeService`, #1363: type specialUse, with location and
+camera when those are granted; its notification says InferNode is
+running). Locked with it, a Galaxy kept its session on the Pi (watched
+5 minutes) and served on: a file read from the Mac at 1, 2, 3 and 5
+minutes, fresh position fixes from `#o` at 1 and 3 minutes (none before
+location was among the service's types: a background app gets no
+location), and its camera at 30 frames a second.
+
+iOS has no such service: it suspends the app when the phone is locked.
+Measured on the iPhone, serving a file read from the Mac: locked, a call
+to it connects (the kernel answers) and then hangs, the mount giving up
+after 40 s, at 1 and 3 minutes alike. Unlocked, the app answers again;
+`listen` had exited, as the emulator took each call made during the lock
+(iOS hands them back with no address) for the listener's own error, and
+now goes on to the next (#1381).
+
+The one background mode that fits is location: updates begun while the
+app was in front go on while it is locked, and keep it running (#1381:
+`UIBackgroundModes` location, the bridge allowing background updates).
+With a Mac reading the iPhone's `#o` over the network, the locked iPhone
+gave a fix a second through 4.6 minutes, and a fresh call for a file
+every 30 s was answered each time. So a locked iPhone serves, everything
+and not only its position, while something reads its location (demo 4);
+iOS shows its location arrow meanwhile. With nothing reading it, it is
+suspended. The camera is not had in the background on iOS at all.
+
+### 2026-12-06, dragging a window
+
+On the iPhone a window could not be moved by its frame: a finger is
+button 1 until held 500 ms, and wm/wm took the press at once, so a
+finger held on the frame and dragged reshaped the window (its right
+edge followed). wm/wm now follows a button-1 press on a frame while it
+stays where it was: becoming button 3 it moves the window, moving first
+it reshapes (#1381, wm_test drives it). The menu's Move already worked
+by touch.
+
+The drag itself is wm/wm's alone (it moves the window's image on the
+phone at each event), so a window from the Pi drags as a local one
+does. What crosses the network is after the drop: the Pi's shell is
+told its new place and draws there, and wm/wm lists the window once it
+has. Timed on the phone (a program writing a held press and a drag of
+200 pixels to `/dev/pointer`, then reading `/chan/wmwindows` every
+10 ms): the Pi's window 38, 50 and 83 ms after the drop, a local
+window 1 ms, four times. Once, while the iPhone's screen was being
+streamed to the Mac at 30 frames a second, the Pi's window was still
+not listed 3 s after the drop; not seen again.
 
 ## Sensors to confirm on each phone
 

@@ -176,6 +176,10 @@ init(): string
 		storeaddr = sa;
 	}
 	schedlock = chan[1] of int;
+	sesslock = chan[1] of int;
+	# made here, in the loader's proc: tools9p's own, outside every call
+	guardc = chan[32] of (string, int);
+	spawn sesskeeper(guardc);
 	inited = 1;
 	return nil;
 }
@@ -270,7 +274,7 @@ schema(): string
 {
 	return "{" +
 		"\"name\":\"spawn\"," +
-		"\"description\":\"Delegate work to one or more subagents that run concurrently, each in an isolated namespace. Use for genuinely independent multi-step subtasks; collect their results and synthesize. Max 5 per call. Example: {\\\"agents\\\":[{\\\"task\\\":\\\"research topic A\\\"},{\\\"task\\\":\\\"research topic B\\\"}]}\"," +
+		"\"description\":\"Delegate work to one or more subagents that run concurrently, each in an isolated namespace. Use for genuinely independent multi-step subtasks; collect their results and synthesize. Max 5 per call. A subagent sees only the tools and paths given it. Example: {\\\"agents\\\":[{\\\"task\\\":\\\"summarize /usr/me/a.txt\\\",\\\"tools\\\":[\\\"read\\\"],\\\"paths\\\":[\\\"/usr/me/a.txt\\\"]}]}\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
@@ -279,7 +283,7 @@ schema(): string
 						"\"properties\":{" +
 							"\"task\":{\"type\":\"string\",\"description\":\"What this subagent must do — a complete, self-contained instruction.\"}," +
 							"\"tools\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Tool names this subagent may use (optional; defaults to a reasoning-only grant).\"}," +
-							"\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"MCP server mounts to grant this subagent, e.g. [\\\"/mnt/mcp/osm\\\",\\\"/mnt/mcp/terramcp\\\"]. The child then runs its OWN tool loop against those servers. Grant only the servers the subtask needs.\"}" +
+							"\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Files and directories this subagent may see, from those you were granted, e.g. [\\\"/usr/me/src\\\"]: it sees none of yours otherwise, so a subagent asked to read a file must be given its path or a directory above it. MCP server mounts are granted the same way (e.g. \\\"/mnt/mcp/osm\\\"), and the child then runs its own tool loop against them. Grant only what the subtask needs.\"}" +
 						"}," +
 						"\"required\":[\"task\"]" +
 					"}" +
@@ -578,6 +582,7 @@ exec(args: string): string
 			continue;
 		}
 		child := ref Child(idx, cpid, kfd, sess, pipefds[0], "");
+		guardsession(sess, cpid);
 		started = child :: started;
 		goc <-= 1;
 
@@ -743,6 +748,69 @@ newsession(cfg: ref NsConstruct->LLMConfig): (string, ref Sys->FD, ref Sys->FD, 
 	return (sess, askfd, toolsfd, nil);
 }
 
+# A subagent's model session is closed when it ends, by its collector
+# or keeper (stopchild).  A call whose caller gave up is killed whole,
+# its collectors with it (tools9p's stopcall), and nothing was left to
+# close the sessions: the model service kept them for good.  So each is
+# also given a guard, made by a proc of the loader's (tools9p's, made at
+# init, outside every call), that closes it when the subagent's process
+# group has gone, if no one has.  Each session is closed once, by the
+# first of the two; one never guarded (no grpwait, as in the native
+# kernel; no keeper) is its collector's alone, as before.
+sesslock: chan of int;
+opensess: list of (string, int);	# session, its subagent's group
+guardc: chan of (string, int);
+
+guardsession(sess: string, pid: int)
+{
+	sesslock <-= 1;
+	opensess = (sess, pid) :: opensess;
+	<-sesslock;
+	alt {
+	guardc <-= (sess, pid) =>
+		;
+	* =>
+		;
+	}
+}
+
+# Close the session of the subagent of pid, unless it has been.
+closeonce(sess: string, pid: int)
+{
+	sesslock <-= 1;
+	found := 0;
+	rest: list of (string, int);
+	for(l := opensess; l != nil; l = tl l) {
+		(s, p) := hd l;
+		if(s == sess && p == pid && !found)
+			found = 1;
+		else
+			rest = hd l :: rest;
+	}
+	opensess = rest;
+	<-sesslock;
+	if(found)
+		closesession(sess);
+}
+
+sesskeeper(c: chan of (string, int))
+{
+	for(;;) {
+		(sess, pid) := <-c;
+		spawn sessguard(sess, pid);
+	}
+}
+
+sessguard(sess: string, pid: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/grpwait", pid), Sys->OREAD);
+	if(fd == nil)
+		return;
+	buf := array[16] of byte;
+	if(sys->read(fd, buf, len buf) > 0)
+		closeonce(sess, pid);
+}
+
 # Release a model session. The ctl "close" decrements the self-reference
 # (refs 1→0), allowing the server to free the session immediately rather
 # than waiting for a server restart.
@@ -762,7 +830,7 @@ stopchild(c: ref Child)
 		c.kfd = nil;
 	}
 	if(c.sess != "") {
-		closesession(c.sess);
+		closeonce(c.sess, c.pid);
 		c.sess = "";
 	}
 }
@@ -837,6 +905,19 @@ preloadmulti(specs: list of ref SubSpec): (list of ref PreloadedTool, string)
 	}
 
 	return (preloadedtools, "");
+}
+
+# A subagent given no tools (left out, or []) is one that reasons and
+# answers: it is given plan where the delegation budget holds plan, and
+# nothing where it does not.  (It was given plan whatever the budget,
+# and refused "tool plan may not be given to a child": a child that
+# needed no tool could not be started at all.)
+defaulttools(): list of string
+{
+	(ok, nil) := sys->stat("/dis/veltro/tools/plan.dis");
+	if(ok >= 0)
+		return "plan" :: nil;
+	return nil;
 }
 
 validatespecs(specs: list of ref SubSpec): string
@@ -1069,7 +1150,7 @@ buildagent(o: ref JValue): (ref SubSpec, string)
 
 	spec.tools = jvstrlist(o.get("tools"), 1);
 	if(spec.tools == nil)
-		spec.tools = "plan" :: nil;   # a reasoning child still needs a grant; plan is safe
+		spec.tools = defaulttools();
 	spec.paths = jvstrlist(o.get("paths"), 0);
 	spec.shellcmds = jvstrlist(o.get("shellcmds"), 1);
 

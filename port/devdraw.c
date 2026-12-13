@@ -761,8 +761,11 @@ drawfreedimage(DImage *dimage)
 		goto Return;
 	ds = dimage->dscreen;
 	if(ds){
+		int onscreen;
+
 		l = dimage->image;
-		if(l->data == screenimage->data)
+		onscreen = l->data == screenimage->data;
+		if(onscreen)
 			dstflush(l->layer->screen->image, l->layer->screenr);
 		if(l->layer->refreshfn == drawrefresh)	/* else true owner will clean up */
 			free(l->layer->refreshptr);
@@ -772,6 +775,16 @@ drawfreedimage(DImage *dimage)
 		else
 			memlfree(l);
 		drawfreedscreen(ds);
+		/*
+		 * What was under the window is drawn now: show it.  A window
+		 * freed by a client that had it by name (wm/osk's, from wm/wm)
+		 * is freed with no visible flush after it, so the area waited
+		 * for whatever flushed next: a phone showed the keyboard's keys
+		 * where it had been hidden, though the screen's memory had
+		 * the background.
+		 */
+		if(onscreen)
+			drawflush();
 	}else
 		freememimage(dimage->image);
     Return:

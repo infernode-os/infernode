@@ -50,6 +50,23 @@ fbinit(Fbinfo *fb)
  * panel's own timings over DSI -- and it is the only thing that knows
  * the answer. Deffbwidth is a fallback for a display that will not say.
  */
+#ifdef FWRTC
+/*
+ * The pixel clock each display was set to, in kHz, by the firmware's
+ * number for it (2 HDMI0, 7 HDMI1), or 0: HDMI audio's clock
+ * regeneration is made from it (audiohdmi.c).
+ */
+static ulong pixkhz[8];
+
+ulong
+fbpixelkhz(int id)
+{
+	if(id < 0 || id >= nelem(pixkhz))
+		return 0;
+	return pixkhz[id];
+}
+#endif
+
 int
 fbinitdisp(u32int disp, Fbinfo *fb)
 {
@@ -138,8 +155,11 @@ fbinitdisp(u32int disp, Fbinfo *fb)
 					r = mboxprop(Tagsettiming, v, 9, 9);
 					print("fb:   display %d says %dx%d, %ud kHz: set timing %d resp %#ux\n",
 						id, ha, va, clk, r, v[0]);
-					if(r == 0)
+					if(r == 0){
 						timingid = id;
+						if(id >= 0 && id < nelem(pixkhz))
+							pixkhz[id] = clk;
+					}
 				}
 			}
 		}

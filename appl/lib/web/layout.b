@@ -19067,6 +19067,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		thai = wordbreak->breaks(s);
 	spl := -1;	# whether the font has ligatures through spaces, once asked
 	i := 0;
+	zwjnext := 0;	# the word after a soft hyphen between joining letters starts joined
 	while(i < len s) {
 		c := s[i];
 		if(c == '\n' && keepnl) {
@@ -19126,8 +19127,8 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		while(i < len s && !isspace(s[i]) && s[i] != 16r200B && !hangsp(s[i])) {
 			if(i > st0 && thai != nil && int thai[i])
 				break;
-			if(i > st0 && (s[i-1] != 16rAD || st.hyphens != 0 && !joinedacross(s, i, st0)) && lbbreak(s[lbbase(s, i-1, st0)], s[i]))
-				break;	# (a soft hyphen is nothing under hyphens: none, or between letters that join)
+			if(i > st0 && (s[i-1] != 16rAD || st.hyphens != 0) && lbbreak(s[lbbase(s, i-1, st0)], s[i]))
+				break;	# (a soft hyphen is nothing under hyphens: none)
 			i++;
 			if(s[i-1] == '-' && i < len s && !isspace(s[i]) && i - st0 > 2)
 				break;	# break after a hyphen inside a word
@@ -19152,6 +19153,15 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			}
 		}
 		word := noshy(s[st0:i]);	# soft hyphens show nothing unless a line ends there
+		# between letters that join, the parts keep their joining
+		# forms, either side of a break or not (hyphenate-character-005)
+		if(zwjnext && word != "")
+			word = "\u200D" + word;
+		zwjnext = 0;
+		if(word != "" && s[i-1] == 16rAD && st.hyphens != 0 && i < len s && joinedacross(s, i, st0)) {
+			word += "\u200D";
+			zwjnext = 1;
+		}
 		if(word == "") {
 			if(st.hyphens == 0)
 				continue;
@@ -19343,6 +19353,7 @@ lspass(items: list of ref Item)
 autospacepass(items: list of ref Item)
 {
 	prev: ref Item;
+	rtl: ref Item;	# the first word of the right-to-left run prev ends
 	for(l := items; l != nil; l = tl l) {
 		it := hd l;
 		case it.kind {
@@ -19357,22 +19368,43 @@ autospacepass(items: list of ref Item)
 					pc++;
 				a := prev.text[pa];
 				c := it.text[pc];
-				if(isideograph(a) && isalnumeral(c) || isalnumeral(a) && isideograph(c)) {
+				# (a letter set upright in vertical text is set as an ideograph: text-autospace-vertical-upright-001)
+				if((isideograph(a) && isalnumeral(c) || isalnumeral(a) && isideograph(c)) && !setupright(prev.box) && !setupright(it.box)) {
 					sp := real ir(prev.box.st.fontsize/8.0);	# in whole pixels, as a margin of 0.125ic is laid out (text-autospace-elements-005)
-					prev.w += sp;
-					prev.tls += sp;
+					# after a right-to-left run, beside the ideograph:
+					# after the run's first word, which is at its
+					# ideograph end (text-autospace-mixed-001)
+					q := prev;
+					if(isideograph(c) && rtl != nil && rtl.box.st.textautospace == 0 && bidi != nil && isrtlclass(bidi->class(a)))
+						q = rtl;
+					q.w += sp;
+					q.tls += sp;
 				}
 			}
+			if(len it.text == 0 || bidi == nil || !isrtlclass(bidi->class(it.text[0])))
+				rtl = nil;
+			else if(prev == nil || rtl == nil)
+				rtl = it;
 			prev = it;
 			if(len it.text == 0)
 				prev = nil;
 		Iopen or Iclose =>
 			if(it.w != 0.0)
-				prev = nil;
+				prev = rtl = nil;
 		* =>
-			prev = nil;
+			prev = rtl = nil;
 		}
 	}
+}
+
+setupright(b: ref Box): int
+{
+	return vert(b.st.wmode) && b.st.torient == 1;
+}
+
+isrtlclass(c: int): int
+{
+	return c == Bidi->R || c == Bidi->AL;
 }
 
 # an ideograph as text-autospace sees it: Han, Hiragana, Katakana,
@@ -21789,6 +21821,8 @@ wordbefore(ln: ref Ln, it: ref Item): int
 		f := hd fl;
 		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
 			continue;
+		if(f.kind == Fatomic && f.box != nil)
+			return !nowrapbetween(f.box, it.box);	# an atomic inline in a nowrap box of its own (line-breaking-032)
 		if(f.kind != Ftext || f.box == nil || f.box == it.box || f.text == "" || f.text == "\u00AD" || isblankrun(f.text) || hangsep(f.text))
 			return 0;
 		return !nowrapbetween(f.box, it.box);	# the nearest common ancestor's white-space decides (Text 3 §5; line-breaking-ic-003)
@@ -22221,13 +22255,45 @@ takeopens(ln: ref Ln): list of (ref Box, real, int)
 		return nil;	# nothing else on the line: they stay, and their content overflows
 	ln.open = l;
 	ln.x = x;
+	# the static places of absolutely positioned boxes in them go
+	# with them (line-breaking-018)
+	keep: list of ref Frag;
+	for(fl = ln.frags; fl != nil; fl = tl fl) {
+		f := hd fl;
+		if(isabsmark(f) && f.x >= ir(x) && inmoved(f.box, r))
+			movedmarks = f :: movedmarks;
+		else
+			keep = f :: keep;
+	}
+	if(movedmarks != nil)
+		for(ln.frags = nil; keep != nil; keep = tl keep)
+			ln.frags = hd keep :: ln.frags;
 	return r;
+}
+
+# the marks of absolutely positioned boxes takeopens took from the line
+movedmarks: list of ref Frag;
+
+inmoved(b: ref Box, r: list of (ref Box, real, int)): int
+{
+	for(; r != nil; r = tl r) {
+		(ob, nil, nil) := hd r;
+		if(inbox(b, ob))
+			return 1;
+	}
+	return 0;
+}
+
+# the fragment of no width marking an absolutely positioned box's static place
+isabsmark(f: ref Frag): int
+{
+	return f.kind == Ftext && f.w == 0 && f.text == "" && f.box != nil && isabs(f.box);
 }
 
 hasfrag(ln: ref Ln, b: ref Box): int
 {
 	for(fl := ln.frags; fl != nil; fl = tl fl)
-		if(inbox((hd fl).box, b))
+		if(inbox((hd fl).box, b) && !isabsmark(hd fl))
 			return 1;
 	return 0;
 }
@@ -22250,6 +22316,11 @@ putopens(ln: ref Ln, mv: list of (ref Box, real, int))
 		ln.x += w;
 		if(w > 0.0 || mb.bl + mb.pl > 0)
 			ln.content = 1;
+	}
+	for(; movedmarks != nil; movedmarks = tl movedmarks) {
+		f := hd movedmarks;
+		f.x = ir(ln.x);
+		ln.frags = f :: ln.frags;
 	}
 }
 

@@ -396,13 +396,44 @@ text(l: list of string): string
 	return s;
 }
 
+# What comes back for m: everything read before the answer to a question
+# sent after it.  dns -a answers one message at a time, in order, so
+# whatever m is answered with comes first, however slowly; the question
+# after it (MX, answered "not implemented" without asking the dns file)
+# has an id m does not.  A wait for m alone took an answer slower than
+# the wait (100 ms, 300 ms) for none, and the next question's read got it:
+# on the Intel Mac runner, interpreted, Noise's ids were one out from its
+# message 190 on.
+before(t: ref T, s: ref Srv, m: array of byte, what: string): list of array of byte
+{
+	pid := 16r7e7e;
+	if(len m >= 2 && get2(m, 0) == pid)
+		pid++;
+	p := query(pid, "next.example.com", MX);
+	if(sys->write(s.tofd, m, len m) != len m || sys->write(s.tofd, p, len p) != len p)
+		t.fatal(sys->sprint("%s: write: %r", what));
+	got: list of array of byte;
+	for(;;){
+		(a, e) := recv(s, 5000);
+		if(e == "eof")
+			t.fatal(what + ": it ended");
+		if(e != nil){
+			t.error(what + ": no answer to the question after it");
+			return got;
+		}
+		if(len a >= 4 && get2(a, 0) == pid && (get2(a, 2) & QRbit) != 0)
+			return got;
+		got = a :: got;
+	}
+}
+
 # nothing comes back, and the next question is still answered
 silent(t: ref T, s: ref Srv, m: array of byte, what: string)
 {
 	n0 := nasked;
-	sys->write(s.tofd, m, len m);
-	(a, e) := recv(s, 300);
-	t.assert(e == "none", sys->sprint("%s: got %d bytes (%s)", what, len a, e));
+	got := before(t, s, m, what);
+	if(got != nil)
+		t.error(sys->sprint("%s: got %d bytes", what, len hd got));
 	t.asserteq(nasked, n0, what + ": the dns file was asked");
 }
 
@@ -761,12 +792,11 @@ testNoise(t: ref T)
 		}
 		if(len m == 0)
 			continue;
-		if(sys->write(s.tofd, m, len m) != len m)
-			t.fatal(sys->sprint("write %d: %r", i));
-		(a, e) := recv(s, 100);
-		if(e == "eof")
-			t.fatal(sys->sprint("it ended at message %d", i));
-		if(a != nil){
+		got := before(t, s, m, sys->sprint("message %d", i));
+		if(got != nil && tl got != nil)
+			t.error(sys->sprint("message %d: %d answers", i, len got));
+		for(; got != nil; got = tl got){
+			a := hd got;
 			t.assert(len a >= 12 && len a <= 512 && (get2(a, 2) & QRbit) != 0,
 				sys->sprint("message %d: an answer of %d bytes", i, len a));
 			if(len m >= 2 && len a >= 2)

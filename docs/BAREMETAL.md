@@ -790,7 +790,7 @@ Inferno; `groff -man -Tutf8 man/3/gpio` on the host.)
 | `#l1` | `/net/ether1` | the same, for Wi-Fi | Pi |
 | `#I` | `/net` | `tcp udp icmp ipifc iproute arp` … | both |
 | `#t` | `/dev` | `eia0 eia0ctl eia0status` (PL011), `eia1…` (mini-UART). Bound only when the card has a `bt` file. | both; virt has `eia0` only |
-| `#u` | `/usb` | USB endpoints | both; empty on virt |
+| `#u` | `/usb` | USB endpoints. `#uN` is device N's endpoints alone, which is what a class driver's name space is built on (drvns(2)). | both; empty on virt |
 | `#seia` | `/dev` | `eiaU0 eiaU0ctl eiaU0status`, `eiaU1…`: USB serial adapters, served by `usbserial`. Bound at boot, empty until one is plugged in. | both |
 | `#G` | `/dev/gpio/N/` | `ctl` (`function in\|out\|alt0-5`, `pull up\|down\|none`, `edge rising\|falling\|both\|none`), `level`, `event` (blocks for an edge; `<µs> <level>`) | Pi |
 | `#T` | `/dev` | `touch` — the DSI panel's raw buffer; `touch.dis` turns it into pointer events | Pi |

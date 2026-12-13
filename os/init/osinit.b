@@ -35,6 +35,7 @@ include "sh.m";
 include "keyring.m";
 
 include "hid.m";
+include "drvns.m";
 
 Init: module
 {
@@ -3607,7 +3608,43 @@ runstart(path, name: string, ep, maxpkt, ival: int, extra: list of string)
 	argv := path :: name :: nil;
 	if(ep >= 0)	# endpoint, packet size, interval, then what else the driver was given
 		argv = path :: name :: string ep :: string maxpkt :: string ival :: extra;
-	spawn drv->init(nil, argv);
+	(own, sinks) := drvsinks(path);
+	if(own)
+		spawn confined(drv, argv, name, sinks);
+	else
+		spawn drv->init(nil, argv);
+}
+
+#
+# A class driver's name space (#1437, drvns(2)): its device and the
+# files it feeds, and nothing else of what init has. A driver that
+# cannot be given one is not started.
+#
+# The sinks are today's, by class: which device may feed which sink is
+# the next step, and is made here, by what is bound, not by a check.
+#
+drvsinks(path: string): (int, list of string)
+{
+	case path {
+	"/dis/kbdusb.dis" =>
+		return (1, "/dev/keyboard" :: "/dev/consctl" :: nil);
+	"/dis/mouseusb.dis" =>
+		return (1, "/dev/pointer" :: "/dev/fingers" :: "/dev/null" :: nil);
+	}
+	return (0, nil);	# diskusb, usbserial, etherusb: not yet (#1437)
+}
+
+confined(drv: Command, argv: list of string, name: string, sinks: list of string)
+{
+	e := "cannot load " + Drvns->PATH;
+	drvns := load Drvns Drvns->PATH;
+	if(drvns != nil)
+		e = drvns->usb(name, sinks);
+	if(e != nil){
+		sys->print("init: %s: no name space of its own (%s): its driver is not started\n", name, e);
+		return;
+	}
+	drv->init(nil, argv);
 }
 
 #

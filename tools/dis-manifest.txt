@@ -336,6 +336,7 @@ dis/lib/deflate.dis
 dis/lib/devpointer.dis
 dis/lib/dhcpclient.dis
 dis/lib/dial.dis
+dis/lib/drvns.dis
 dis/lib/dialnorm.dis
 dis/lib/dialog.dis
 dis/lib/dp9ik.dis
@@ -755,6 +756,7 @@ dis/tests/dialnorm_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis
 dis/tests/draw_release_test.dis
+dis/tests/drvnsprobe.dis
 dis/tests/subfont_free_test.dis
 dis/tests/edit_test.dis
 dis/tests/editor_test.dis

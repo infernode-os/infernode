@@ -347,6 +347,41 @@ writeunits(c: ref Conv, us: list of array of byte, done: chan of int)
 	done <-= 1;
 }
 
+# An access unit of one-byte slices, each after a three-byte start
+# code: the bridge that gives each a four-byte length has a byte more
+# to write for every four it read, and overran its buffer of the
+# input's length (emu's heap).  Whatever is made of such a unit, the
+# device goes on working: a good stream decodes after it.
+testOneByteSlices(t: ref T)
+{
+	c := newconv(t);
+	if((e := cmd(c, sys->sprint("decode h264 %d %d aligned", W, H))) != nil)
+		t.fatal("decode: " + e);
+	nslices := 256*1024;
+	au := array[4*nslices] of byte;
+	for(i := 0; i < nslices; i++){
+		au[4*i] = byte 0;
+		au[4*i+1] = byte 0;
+		au[4*i+2] = byte 1;
+		au[4*i+3] = byte 16r21;	# a non-IDR slice's first byte
+	}
+	for(i = 0; i < 4; i++)
+		sys->write(c.data, au, len au);	# taken or refused: either
+	c = nil;
+	if(stream == nil)
+		return;
+	c = newconv(t);
+	if((e = cmd(c, sys->sprint("decode h264 %d %d aligned", W, H))) != nil)
+		t.fatal("decode after it: " + e);
+	r := chan of list of array of byte;
+	spawn readframes(c.data, r);
+	done := chan of int;
+	spawn writeunits(c, units(), done);
+	<-done;
+	cmd(c, "eof");
+	t.asserteq(len <-r, N, "every frame of a good stream after it");
+}
+
 # each frame's stream is out before the next frame is written; a read
 # gives one picture's, however many are queued
 testOneByOne(t: ref T)
@@ -498,6 +533,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("OneByOne", testOneByOne);
 	run("NoDrops", testNoDrops);
 	run("Refusals", testRefusals);
+	run("OneByteSlices", testOneByteSlices);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

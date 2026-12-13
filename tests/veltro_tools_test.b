@@ -487,10 +487,9 @@ testGrepReadFails(t: ref T)
 # The mail tool checks what it is given before it writes: flags are
 # seen and flagged alone (it wrote any flag, \Deleted among them, which
 # removes mail on a server that expunges), a uid is digits and a box
-# one name (both were pasted into a path).  There is no /mnt/mail here,
-# so an argument that passes is answered with "cannot read mail
-# accounts" and one that does not with its own refusal, before any
-# file is opened.
+# one name (both were pasted into a path).  An argument that does not
+# pass is answered with its own refusal, before any file is opened;
+# one that passes goes on to /mnt/mail, whatever is there.
 testMailArgs(t: ref T)
 {
 	mail := loadtool("mail");
@@ -533,7 +532,10 @@ testMailArgs(t: ref T)
 	};
 	for(i = 0; i < len taken; i++) {
 		r := mail->exec(taken[i]);
-		t.assert(hasstr(r, "cannot read mail accounts"), taken[i] + ": " + r);
+		# whatever /mnt/mail holds (another test of the suite may have
+		# left one), an argument that passes is not answered with a refusal
+		t.assert(!hasstr(r, "seen and flagged only") && !hasstr(r, "bad uid")
+			&& !hasstr(r, "bad box"), taken[i] + ": " + r);
 	}
 }
 

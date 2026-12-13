@@ -101,6 +101,7 @@ Layout: module
 		subbase:	array of int;	# a subgrid: its parent's column baselines, from each of its own columns' start (2*c) and end (2*c+1), -1 none (layout.b's own)
 		subbown:	array of int;	# and whether an item with a baseline of its own is among them
 		gbase:	cyclic ref Box;	# a grid: the item its first baseline is its, nil for none (layout.b's own)
+		icbsplit:	cyclic ref Box;	# a block-level box a positioned inline box held, split out of it: that box is its descendants' containing block (layout.b's own)
 	};
 
 	# one border of a table's collapsed model: what won at a grid

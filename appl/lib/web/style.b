@@ -11690,7 +11690,7 @@ display(x: array of ref Tok): int
 			if(outer != "")
 				return -1;
 			outer = s;
-		"flow" or "flow-root" or "table" or "flex" or "grid" or "grid-lanes" or "ruby" =>
+		"flow" or "flow-root" or "table" or "flex" or "grid" or "grid-lanes" or "ruby" or "math" =>
 			if(inner != "")
 				return -1;
 			inner = s;
@@ -11716,6 +11716,17 @@ display(x: array of ref Tok): int
 		"ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" => return dsolo(x, Dinline);
 		* => return -1;	# (a keyword that is the whole value is alone: dsolo; flexbox_display's "flex inline-flex")
 		}
+	}
+	if(inner == "math") {
+		# math on what is not a MathML element is flow, inline unless
+		# said otherwise (Display 3 §2.2; display-math-on-pseudo-elements-002)
+		if(li)
+			return -1;
+		if(outer == "block")
+			return Dblock;
+		if(outer == "run-in")
+			return -1;
+		return Dinline;
 	}
 	if(li && outer == "inline" && (inner == "" || inner == "flow" || inner == "flow-root")) {
 		sawinlineli = 1;

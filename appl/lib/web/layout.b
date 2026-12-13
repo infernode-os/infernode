@@ -125,7 +125,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -1957,6 +1957,11 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 				(a.st.z, a.st.zauto) = (box.st.z, box.st.zauto);	# and stacked as it is (zindex-affects-block-in-inline)
 				k = a;
 			}
+			# its absolutely positioned descendants' containing block is
+			# the inline's (CSS 2.2 §10.1; position-absolute-dynamic-
+			# relayout-005), the innermost positioned one's
+			if(isabscb(box) && k.icbsplit == nil)
+				k.icbsplit = box;
 			r = k :: r;
 		} else
 			run = k :: run;
@@ -3324,6 +3329,20 @@ flexstretchedw(k: ref Box, st: ref Style->St): int
 # Percentage heights, and boxes positioned against it.
 heightmatters(b: ref Box): int
 {
+	# its content aligned in it: a button's centred, align-content
+	# (position-absolute-semi-replaced-stretch-button)
+	if(b.kind == Kblock && b.orth == nil && (contentaligned(b.st.aligncontent) || b.st.aligncontent == Style->ALnormal && istag(b, Dom->Tbutton)))
+		return 1;
+	return heightmatters1(b);
+}
+
+contentaligned(ac: int): int
+{
+	return ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch;
+}
+
+heightmatters1(b: ref Box): int
+{
 	if(b.kind == Kflex || b.kind == Kgrid || b.kind == Ktable)
 		return 1;	# its items stretch or grow into it, or its rows are sized by it
 	for(i := 0; i < len b.kids; i++) {
@@ -3337,7 +3356,7 @@ heightmatters(b: ref Box): int
 		   st.basis.pct != 0.0 && b.kind == Kflex && b.st.flexdir >= 2 ||	# a column item's percentage basis
 		   st.position == Style->Prelative && (st.top.pct != 0.0 || st.bottom.pct != 0.0))	# offset by a percentage of it (position-relative-percentage-top-002)
 			return 1;
-		if(heightmatters(k))
+		if(heightmatters1(k))
 			return 1;
 	}
 	return 0;
@@ -4267,6 +4286,18 @@ scrollsize(b: ref Box): (int, int, int, int)
 # scroll container
 scrollto(b: ref Box, x, y: int): (int, int)
 {
+	if(b != nil && (in := b.orth) != nil && isscroller(in)) {
+		# an orthogonal flow root scrolls its inner box, which is laid
+		# out across and painted turned: the page's left and top are
+		# its top and right turned a quarter (overflow-auto-005-ref)
+		ax, ay: int;
+		if(vert(in.st.wmode)) {
+			(ax, ay) = scrollto(in, y, -x);
+			return (-ay, ax);
+		}
+		(ax, ay) = scrollto(in, -y, x);
+		return (ay, -ax);
+	}
 	if(b == nil || !isscroller(b) || b.kind == Kinline || b.kind == Ktext)
 		return (-1, -1);
 	stuckwas := stuck != nil || stuckf != nil;
@@ -4314,6 +4345,12 @@ scrollto(b: ref Box, x, y: int): (int, int)
 # where b is scrolled to, its client size and its scroll size
 scrollof(b: ref Box): (int, int, int, int, int, int)
 {
+	if(b != nil && (in := b.orth) != nil && isscroller(in)) {
+		(sx, sy, cw, ch, sw, sh) := scrollof(in);
+		if(vert(in.st.wmode))
+			return (-sy, sx, ch, cw, sh, sw);
+		return (sy, -sx, ch, cw, sh, sw);
+	}
 	if(b == nil || !isscroller(b))
 		return (0, 0, 0, 0, 0, 0);
 	(sx, sy) := (0, 0);
@@ -6112,7 +6149,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	# align-content in a block container taller than its content
 	# (Align 3 §5.1; outside-marker-with-align-content): a table
 	# cell's is its vertical-align
-	if(b.kind == Kblock && (ac := b.st.aligncontent) != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch)
+	# a button's content is centred in it (HTML §15.5.4: its anonymous
+	# button content box; containing-block-change-button-ref)
+	ac := b.st.aligncontent;
+	if(ac == Style->ALnormal && b.kind == Kblock && b.orth == nil && istag(b, Dom->Tbutton))
+		ac = Style->ALcenter;
+	if(b.kind == Kblock && ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch)
 	if((free := b.h - vextra(b) - contenth) > 0) {
 		dy := 0;
 		case ac {
@@ -14759,12 +14801,15 @@ icbof(k: ref Box): ref Box
 {
 	if(k.st.position == Style->Pfixed)
 		return nil;
-	for(p := k.parent; p != nil; p = p.parent)
+	for(p := k.parent; p != nil; p = p.parent) {
 		if(isabscb(p)) {
 			if(p.kind == Kinline)
 				return p;
 			return nil;
 		}
+		if(p.icbsplit != nil)
+			return p.icbsplit;	# a block the positioned inline held
+	}
 	return nil;
 }
 
@@ -15119,6 +15164,8 @@ toplayer(k: ref Box)
 			st.top = z;
 		else
 			st.bottom = z;
+		if(st.wmode == Style->WMslr)
+			bottom = !bottom;	# (its lines run up the page: the frame's x the other way)
 		if(bottom)
 			st.right = z;
 		else
@@ -22300,6 +22347,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# keeps its width but takes no part in alignment (Text 3 §4.1.3)
 	hanging: list of ref Frag;
 	passed: list of ref Frag;	# inline box edges after the spaces removed: they move back with them (line-edge-white-space-collapse-001)
+	cond := 0;	# preserved spaces before a forced break being hung, as far as they are past the line's end
 	for(fl := ln.frags; fl != nil; fl = tl fl) {
 		f := hd fl;
 		if(f.kind == Fspan || f.kind == Ftext && f.text == "" && f.w == 0 && isabs(f.box)) {
@@ -22322,6 +22370,21 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			f.fw = 0.0;
 			continue;
 		}
+		if(f.kind == Ftext && isblankrun(f.text) && f.box.st.whitespace == Style->Wprewrap && forced && (hanging == nil || cond)) {
+			# before a forced break they hang conditionally: what is past
+			# the line's end; wholly past it, what hangs before them may
+			# hang too (hanging-whitespace-003)
+			cond = 1;
+			if(ln.x <= cutavail(ln) + 0.01)
+				break;
+			if(ln.x - fragw(f) < cutavail(ln) - 0.01) {
+				ln.x = cutavail(ln);
+				break;
+			}
+			ln.x -= fragw(f);
+			hanging = f :: hanging;
+			continue;
+		}
 		if(f.kind == Ftext && isblankrun(f.text) && f.box.st.whitespace == Style->Wprewrap && (!forced || hanging != nil) ||
 		   f.kind == Ftext && hangsep(f.text) && hangable(f.box.st) ||
 		   f.kind == Ftext && f.text == " " && collapsible(f.box.st)) {
@@ -22333,6 +22396,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			# the line's end and so is not removed (trailing-ideographic-space-002)
 			ln.x -= fragw(f);
 			hanging = f :: hanging;
+			cond = 0;
 			continue;
 		}
 		break;
@@ -25078,6 +25142,39 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 # orthogonal boxes it is in: an image in them is drawn turned back, to
 # stand upright
 turn := 0;
+
+# A background in boxes that are turned once painted: painted as it
+# will stand, on the box as it will stand, and turned back, so that
+# its positions, sizes, repeats and gradients are the page's (a
+# vertical box's "at right 60%" is at its right; overflow-auto-005)
+bgturned(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
+{
+	k := turn;
+	p := ref *b;
+	st := ref *b.st;
+	(w, h) := (r.dx(), r.dy());
+	for(i := 0; i < k; i++) {
+		# a quarter clockwise: the top edge goes to the right, the
+		# left to the top
+		(p.bt, p.br, p.bb, p.bl) = (p.bl, p.bt, p.br, p.bb);
+		(p.pt, p.pr, p.pb, p.pl) = (p.pl, p.pt, p.pr, p.pb);
+		(st.rtl, st.rtr, st.rbr, st.rbl) = (st.rbl, st.rtl, st.rtr, st.rbr);
+		(st.bst, st.bsr, st.bsb, st.bsl) = (st.bsl, st.bst, st.bsr, st.bsb);
+		(w, h) = (h, w);
+	}
+	p.st = st;
+	(p.w, p.h) = (w, h);
+	img := display.newimage(Rect((0, 0), (w, h)), Draw->RGBA32, 0, Draw->Transparent);
+	if(img == nil)
+		return;
+	turn = 0;
+	paintbg(img, p, img.r, bg);
+	turn = k;
+	img = rotimg(img, 4 - k);
+	if(img == nil)
+		return;
+	dst.draw(r, img, nil, img.r.min);
+}
 
 # an image turned k quarter turns clockwise, at the origin
 rotimg(img: ref Image, k: int): ref Image
@@ -28081,6 +28178,10 @@ bgurls(st: ref St): list of string
 
 paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 {
+	if(turn != 0 && !oncanvas && !bg.attfixed && !bg.attlocal && b.orth == nil) {
+		bgturned(dst, b, r, bg);
+		return;
+	}
 	grad := bg.img.kind == Css->Kfunction && bg.img.s != "url";
 	img: ref Image;
 	u := "";

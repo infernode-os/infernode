@@ -24,6 +24,9 @@ OutlineFont: module {
 	# has no axes.  axes() lists them: (tag, min, default, max).
 	vary:	fn(f: ref Face, values: list of (string, real)): ref Face;
 	axes:	fn(f: ref Face): list of (string, real, real, real);
+	# whether a ligature of the font's GSUB has gid among its glyphs
+	# (a space in one: a ligature across words)
+	ligwith:	fn(f: ref Face, gid: int): int;
 
 	Face: adt {
 		nglyphs:	int;	# number of glyphs

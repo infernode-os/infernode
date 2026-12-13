@@ -1209,6 +1209,7 @@ Gsub: adt {
 	gclass:	int;		# GDEF's glyph classes (1 base, 2 ligature, 3 mark, 4 component), or 0
 	mattach:	int;		# its mark attachment classes, or 0
 	msets:	int;		# its mark glyph sets, or 0
+	fvar:	int;		# its FeatureVariations (GSUB 1.1), or 0
 };
 
 # The lookups a set of features applies, in lookup order, with each
@@ -1216,6 +1217,7 @@ Gsub: adt {
 Plan: adt {
 	key:	string;
 	script, lang:	string;
+	vkey:	string;	# the FeatureVariations record taken, or ""
 	lk:	array of int;
 	val:	array of int;
 };
@@ -1311,7 +1313,10 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 		if(getu16be(data, gd + 2) >= 2 && gd + 14 <= len data && (o = getu16be(data, gd + 12)) != 0)
 			ms = gd + o;
 	}
-	return ref Gsub(data, lookups, feats, ftags, flk, langfeats(data, off, nf, nil, nil), nil, off, nil, gc, ma, ms);
+	fv := 0;
+	if(getu16be(data, off + 2) >= 1 && off + 14 <= len data && (o := getu32be(data, off + 10)) > 0 && off + o + 8 <= len data)
+		fv = off + o;
+	return ref Gsub(data, lookups, feats, ftags, flk, langfeats(data, off, nf, nil, nil), nil, off, nil, gc, ma, ms, fv);
 }
 
 
@@ -1481,11 +1486,86 @@ Face.ligatures(f: self ref Face, gids: array of int, feats: list of string): (ar
 # of a tag replacing an earlier one: the lookups of the features turned
 # on, each once (with the first value that names it), by index, as
 # OpenType applies them.
-plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string): ref Plan
+# The FeatureVariations record (OpenType 1.8) whose conditions the
+# normalised coordinates meet, the first: its offset to its feature
+# table substitution, or -1
+fvrecord(g: ref Gsub, coords: array of real): int
 {
+	data := g.data;
+	fv := g.fvar;
+	if(fv <= 0 || fv + 8 > len data)
+		return -1;
+	n := getu32be(data, fv + 4);
+	for(r := 0; r < n && fv + 8 + r*8 + 8 <= len data; r++) {
+		cs := fv + getu32be(data, fv + 8 + r*8);
+		ok := 1;
+		if(cs + 2 > len data)
+			continue;
+		nc := getu16be(data, cs);
+		for(c := 0; c < nc && ok; c++) {
+			if(cs + 2 + c*4 + 4 > len data) {
+				ok = 0;
+				break;
+			}
+			co := cs + getu32be(data, cs + 2 + c*4);
+			if(co + 8 > len data || getu16be(data, co) != 1) {
+				ok = 0;
+				break;
+			}
+			ax := getu16be(data, co + 2);
+			lo := real s16(getu16be(data, co + 4)) / 16384.0;
+			hi := real s16(getu16be(data, co + 6)) / 16384.0;
+			v := 0.0;
+			if(coords != nil && ax < len coords)
+				v = coords[ax];
+			if(v < lo || v > hi)
+				ok = 0;
+		}
+		if(ok)
+			return fv + getu32be(data, fv + 8 + r*8 + 4);
+	}
+	return -1;
+}
+
+s16(v: int): int
+{
+	if(v >= 16r8000)
+		v -= 16r10000;
+	return v;
+}
+
+plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string, coords: array of real): ref Plan
+{
+	vkey := "";
+	flk := g.flk;
+	fts := -1;
+	if(g.fvar > 0 && (fts = fvrecord(g, coords)) >= 0)
+		vkey = string fts;
 	for(pl := g.plans; pl != nil; pl = tl pl)
-		if((hd pl).key == key && (hd pl).script == script && (hd pl).lang == lang)
+		if((hd pl).key == key && (hd pl).script == script && (hd pl).lang == lang && (hd pl).vkey == vkey)
 			return hd pl;
+	if(fts >= 0) {
+		# the alternate feature tables of the record
+		data := g.data;
+		if(fts + 6 <= len data) {
+			flk = array[len g.flk] of array of int;
+			flk[0:] = g.flk;
+			ns := getu16be(data, fts + 4);
+			for(k := 0; k < ns && fts + 6 + k*6 + 6 <= len data; k++) {
+				fi := getu16be(data, fts + 6 + k*6);
+				fo := fts + getu32be(data, fts + 6 + k*6 + 2);
+				if(fi >= len flk || fo + 4 > len data)
+					continue;
+				cnt := getu16be(data, fo + 2);
+				if(fo + 4 + cnt*2 > len data)
+					continue;
+				li := array[cnt] of int;
+				for(j := 0; j < cnt; j++)
+					li[j] = getu16be(data, fo + 4 + j*2);
+				flk[fi] = li;
+			}
+		}
+	}
 	fdef := g.fdef;
 	if(script != nil || lang != nil) {
 		sk := script + "/" + lang;
@@ -1502,15 +1582,17 @@ plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string): ref 
 	nl := len g.lookups;
 	val := array[nl] of {* => 0};
 	for(i := 0; i < len g.ftags; i++) {
-		if(!fdef[i] || g.flk[i] == nil)
+		if(!fdef[i] || flk[i] == nil)
 			continue;
 		v := 0;
+		if(g.ftags[i] == "rvrn")
+			v = 1;	# required, with variations
 		for(l := feats; l != nil; l = tl l)
 			if((hd l).t0 == g.ftags[i])
 				v = (hd l).t1;
 		if(v <= 0)
 			continue;
-		li := g.flk[i];
+		li := flk[i];
 		for(j := 0; j < len li; j++)
 			if(li[j] < nl && val[li[j]] == 0)
 				val[li[j]] = v;
@@ -1519,7 +1601,7 @@ plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string): ref 
 	for(i = 0; i < nl; i++)
 		if(val[i] > 0 && applied(g.lookups[i].kind))
 			n++;
-	p := ref Plan(key, script, lang, array[n] of int, array[n] of int);
+	p := ref Plan(key, script, lang, vkey, array[n] of int, array[n] of int);
 	n = 0;
 	for(i = 0; i < nl; i++)
 		if(val[i] > 0 && applied(g.lookups[i].kind)) {
@@ -1542,7 +1624,7 @@ Face.substitute(f: self ref Face, gids: array of int, feats: list of (string, in
 	if(fd == nil || fd.gsub == nil || len gids == 0)
 		return (gids, nil);
 	g := fd.gsub;
-	p := plan(g, feats, script, lang, key);
+	p := plan(g, feats, script, lang, key, fd.coords);
 	if(len p.lk == 0)
 		return (gids, nil);
 	out := gids;
@@ -1822,6 +1904,56 @@ context(g: ref Gsub, lk: ref Lookup, out, cnt: array of int, k, val, depth: int)
 		return (out, cnt, took);
 	}
 	return (out, cnt, 0);
+}
+
+ligwith(f: ref Face, gid: int): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.gsub == nil || gid < 0)
+		return 0;
+	g := fd.gsub;
+	data := g.data;
+	# the lookups of the ligature features on by default
+	on := array[len g.lookups] of {* => 0};
+	for(t := 0; t < len g.ftags; t++)
+		if(g.flk[t] != nil && (g.ftags[t] == "liga" || g.ftags[t] == "clig" || g.ftags[t] == "rlig"))
+			for(j := 0; j < len g.flk[t]; j++)
+				if(g.flk[t][j] < len on)
+					on[g.flk[t][j]] = 1;
+	for(i := 0; i < len g.lookups; i++) {
+		lk := g.lookups[i];
+		if(lk == nil || lk.kind != 4 || !on[i])
+			continue;
+		for(j := 0; j < len lk.subs; j++) {
+			so := lk.subs[j];
+			if(so + 6 > len data || getu16be(data, so) != 1)
+				continue;
+			nsets := getu16be(data, so + 4);
+			for(c := 0; c < nsets && so + 6 + c*2 + 2 <= len data; c++) {
+				seto := so + getu16be(data, so + 6 + c*2);
+				if(seto + 2 > len data)
+					continue;
+				nlig := getu16be(data, seto);
+				first := 0;	# the set is the space's: its ligatures begin with it
+				if(coverage(data, so + getu16be(data, so + 2), gid) == c)
+					first = 1;
+				for(k := 0; k < nlig && seto + 4 + k*2 <= len data; k++) {
+					lo := seto + getu16be(data, seto + 2 + k*2);
+					if(lo + 4 > len data)
+						continue;
+					nc := getu16be(data, lo + 2);
+					# (a space and a mark is no ligature of words:
+					# DejaVu's)
+					if(first && nc >= 2 && lo + 6 <= len data && (g.gclass == 0 || classof(data, g.gclass, getu16be(data, lo + 4)) != 3))
+						return 1;
+					for(m := 1; m < nc && lo + 4 + m*2 <= len data; m++)
+						if(getu16be(data, lo + 4 + (m-1)*2) == gid)
+							return 1;
+				}
+			}
+		}
+	}
+	return 0;
 }
 
 # a ligature subtable at glyph at alone, looking past what the lookup

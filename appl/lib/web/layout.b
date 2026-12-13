@@ -8972,9 +8972,13 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			# (only where it spans a track of auto minimum: in fixed
 			# ones, a range input stretched to rows of 0 is 0 tall;
 			# grid-self-alignment-stretch-input-range)
-			if(ks.minwidth.kind == Style->Lauto && w < rw && anyautolo(cols, g.c0, g.c1))
+			# (where the tracks of both axes have fixed maximums the
+			# minimum is clamped to them, its transfer from the other
+			# axis too: grid-item-minmax-img-002)
+			bothfixed := autofixed(cols, g.c0, g.c1) && autofixed(rows, g.r0, g.r1);
+			if(ks.minwidth.kind == Style->Lauto && w < rw && anyautolo(cols, g.c0, g.c1) && !bothfixed)
 				w = rw;
-			if(ks.minheight.kind == Style->Lauto && h < rh && anyautolo(rows, g.r0, g.r1))
+			if(ks.minheight.kind == Style->Lauto && h < rh && anyautolo(rows, g.r0, g.r1) && !bothfixed)
 				h = rh;
 			k.w = clampw(k, w + hextra(k), aw);
 			k.h = clamph(k, h + vextra(k), ah);
@@ -12010,6 +12014,16 @@ autofixed(t: array of ref Track, a0, a1: int): int
 	return 1;
 }
 
+# whether a grid's rows are all given, each of an auto minimum and a
+# fixed maximum
+rowsautofixed(b: ref Box): int
+{
+	if(b.st.gridrows == nil)
+		return 0;
+	(rt, nil) := tracksmin(b.st.gridrows, 0, 0, 0);
+	return len rt > 0 && autofixed(rt, 0, len rt);
+}
+
 # whether a track spanned has a min-content or max-content minimum,
 # which an item's min-content contribution sizes, not its automatic
 # minimum
@@ -12475,7 +12489,15 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			}
 			if(nspan == 1 && a0 < n && t[a0].lo.kind == Tauto && (t[a0].hi.kind == Tfixed || t[a0].hi.kind == Tpct) &&
 			   t[a0].limit >= 0.0 && real mn > t[a0].limit && autosized(k, cols) && seethrough(k.st.overflowx) && !g.empty)
-				mn = int t[a0].limit;	# an automatic minimum is clamped by a definite max track size (§6.6)
+			{
+				# an automatic minimum is clamped by a definite max track
+				# size (§6.6): its content box, its own edges kept
+				# (grid-item-minmax-img-002)
+				own := k.ml + k.mr + hextra(k);
+				if(!cols)
+					own = k.mt + k.mb + vextra(k);
+				mn = max(int t[a0].limit, own);
+			}
 			# what the spanned tracks already provide
 			have := 0.0;
 			nintr := 0;
@@ -16985,6 +17007,10 @@ intrinsic1(b: ref Box): (int, int)
 							kmn = m + mgs(k);
 					} else if(k.st.minwidth.kind == Style->Lauto && isscroller(k))
 						kmn = mgs(k) + hextra(k);
+					else if(span == 1 && cols[a0].lo.kind == Tauto && cols[a0].hi.kind == Tfixed &&
+					   kmn > int cols[a0].hi.v && k.st.minwidth.kind == Style->Lauto && seethrough(k.st.overflowx) &&
+					   (!(k.kind == Kreplaced && hasratio(k) || k.st.aspect > 0.0) || rowsautofixed(b)))
+						kmn = max(int cols[a0].hi.v, mgs(k) + hextra(k));	# clamped by a fixed max track size (§6.6), as laying out does (an item with a ratio only if its rows are clamped too: its height, through the ratio, is a minimum; column-item-minmax-img-002-ref)
 				}
 				if(issubgrid(k, 1) && (k.st.width.kind != Style->Lauto || !issubgrid(b, 1))) {
 					# a subgrid stands aside for its items, in the
@@ -18851,6 +18877,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 	thai: array of byte;
 	if(wordbreak != nil && (st.keepall & 7) != 1 && (st.keepall & 7) != 2)	# (keep-all: none either, word-break-keep-all-003)
 		thai = wordbreak->breaks(s);
+	spl := -1;	# whether the font has ligatures through spaces, once asked
 	i := 0;
 	while(i < len s) {
 		c := s[i];
@@ -18920,6 +18947,21 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		if(i == st0) {
 			i++;	# a control character no case above takes (form feed): dropped
 			continue;
+		}
+		# a ligature of the font through the space after it (one that
+		# stands for words: font-features-across-space-1) makes the
+		# words it takes one, as they are drawn
+		if(i + 1 < len s && s[i] == ' ' && !isspace(s[i+1]) && spl < 0)
+			spl = fonts->spacelig(fc);	# (asked once a run)
+		if(i + 1 < len s && s[i] == ' ' && !isspace(s[i+1]) && spl > 0) {
+			# (what follows to 48 characters: a ligature is a few
+			# words, and shaping the rest of a paragraph for each
+			# word is the square of its length)
+			while(i + 1 < len s && s[i] == ' ' && !isspace(s[i+1]) && (k := fc.ligspan(s[st0:i], s[i:min(len s, i + 48)])) > 0) {
+				i += k;
+				while(i < len s && !isspace(s[i]))
+					i++;
+			}
 		}
 		word := noshy(s[st0:i]);	# soft hyphens show nothing unless a line ends there
 		if(word == "") {

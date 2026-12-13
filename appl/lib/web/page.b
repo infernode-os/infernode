@@ -2107,6 +2107,8 @@ fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 		"font-weight" =>
 			# auto (the font's range), or one or two weights
 			(a, b, auto) := descrange(v, 400.0);
+			if(b < a)
+				(a, b) = (b, a);	# a range is never decreasing (Fonts 4 §4.4: swapped)
 			if(auto)
 				(f.desc.wmin, f.desc.wmax) = (0, 0);
 			else
@@ -2116,6 +2118,8 @@ fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 				f.weight = int a;
 		"font-stretch" or "font-width" =>
 			(a, b, auto) := descrange(v, 100.0);
+			if(b < a)
+				(a, b) = (b, a);
 			if(auto)
 				(f.desc.smin, f.desc.smax) = (0.0, 0.0);
 			else
@@ -2142,6 +2146,8 @@ fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 					}
 					if(len x >= 3)
 						f.desc.amax = degrees(x[2]);
+					if(f.desc.amax < f.desc.amin)
+						(f.desc.amin, f.desc.amax) = (f.desc.amax, f.desc.amin);
 				}
 		"font-variation-settings" =>
 			x := nows(v);

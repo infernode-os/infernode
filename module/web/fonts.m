@@ -58,6 +58,7 @@ Fonts: module
 	# for font-kerning: none (a setting of "kern" replaces it), lang
 	# font-language-override's OpenType language system or nil; the
 	# same Typeface for the same arguments
+	spacelig:	fn(f: ref Typeface): int;	# whether its face for a space has ligatures through spaces
 	features:	fn(f: ref Typeface, feats: list of (string, int), nokern: int, lang: string): ref Typeface;
 	# @font-feature-values (Fonts 4 §6.9.1): the values a family gives
 	# name for a kind of alternate ("styleset", "swash", ...); add

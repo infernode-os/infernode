@@ -1036,6 +1036,25 @@ Typeface.ligspan(f: self ref Typeface, a, b: string): int
 	return 0;
 }
 
+# the faces that have ligatures with a space in them, and those that
+# have not, as they are asked about
+spaceligs: list of (ref OutlineFont->Face, int);
+
+spacelig(f: ref Typeface): int
+{
+	(o, g) := glyph(f, ' ');
+	if(o == nil)
+		return 0;
+	for(l := spaceligs; l != nil; l = tl l) {
+		(lo, r) := hd l;
+		if(lo == o)
+			return r;
+	}
+	r := ofont->ligwith(o, g);
+	spaceligs = (o, r) :: spaceligs;
+	return r;
+}
+
 Typeface.has(f: self ref Typeface, c: int): int
 {
 	(o, nil) := glyph(f, c);
@@ -1217,6 +1236,7 @@ clearfaces(): list of ref OutlineFont->Face
 	fcache = nil;
 	fvalues = nil;
 	partfeats = 0;
+	spaceligs = nil;
 	# the faces read, and those made from them for each variation (a
 	# variable face, one for each size: bbc.com's), for the caller
 	made: list of ref OutlineFont->Face;
@@ -1376,7 +1396,7 @@ webparts(family: string, weight, style: int, slant, stretch, size: real, vars: l
 	faces: list of ref Web;
 	best := 0;
 	for(;;) {
-		(faces, best) = choose(family, weight, style, stretch);
+		(faces, best) = choose(family, weight, style, slant, stretch);
 		if(faces == nil)
 			return (nil, 0);
 		allread := 1;
@@ -1413,38 +1433,83 @@ webparts(family: string, weight, style: int, slant, stretch, size: real, vars: l
 	return (a, w);
 }
 
-# how near a face's style is to the one wanted (0 normal, 1 italic, 2
-# oblique), higher nearer (Fonts 4 §5.2 step 4b): italic, then oblique,
-# then normal; oblique, then normal, never italic (italic-oblique-fallback);
-# normal, then oblique, then italic
-stylerank(w: ref Web, style: int): int
+# Where a face comes in the order Fonts 4 §5.2 step 4b checks styles
+# in, for the style and oblique angle wanted: a tier, then a key, each
+# lower first.  An oblique face's range is taken at its angle nearest
+# the one the order prefers; a normal face is an oblique angle of 0
+# where an oblique one is wanted, and italic comes last for it
+# (italic-oblique-fallback).
+styleorder(w: ref Web, style: int, slant: real): (int, real)
 {
 	fs := 0;
-	if(w.desc != nil && w.desc.style >= 0)
+	(amin, amax) := (14.0, 14.0);
+	if(w.desc != nil && w.desc.style >= 0) {
 		fs = w.desc.style;
-	else if(w.italic)
+		if(fs == 2)
+			(amin, amax) = (w.desc.amin, w.desc.amax);
+	} else if(w.italic)
 		fs = 1;
-	if(fs == style)
-		return 3;
 	case style {
 	1 =>
-		if(fs == 2)
-			return 2;
-		return 1;
+		# italic, then the obliques as an angle of 14deg orders them
+		# (oblique-last-resort-weight-selection), then normal
+		case fs {
+		1 =>	return (0, 0.0);
+		2 =>
+			if(amax >= 14.0)
+				return (1, rmax(14.0, amin));
+			if(amax > 0.0)
+				return (2, -amax);
+			return (4, -amax);
+		}
+		return (3, 0.0);
 	2 =>
+		a := slant;
+		if(fs == 1)
+			return (4, 0.0);
 		if(fs == 0)
-			return 2;
-	* =>
-		if(fs == 2)
-			return 2;
+			(amin, amax) = (0.0, 0.0);
+		if(a >= 0.0) {
+			if(amax >= a)
+				return (0, rmax(a, amin));
+			if(amax > 0.0)
+				return (1, -amax);
+			return (3, -amax);
+		}
+		if(amin <= a)
+			return (0, -rmin(a, amax));
+		if(amin <= 0.0)
+			return (1, rmax(a, amin));
+		return (3, amin);
 	}
-	return 1;
+	case fs {
+	0 =>	return (0, 0.0);
+	2 =>
+		if(amax >= 0.0)
+			return (1, rmax(0.0, amin));
+		return (3, -amax);
+	}
+	return (2, 0.0);
+}
+
+rmax(a, b: real): real
+{
+	if(a > b)
+		return a;
+	return b;
+}
+
+rmin(a, b: real): real
+{
+	if(a < b)
+		return a;
+	return b;
 }
 
 # The family's faces nearest the style and weight wanted (Fonts 4
 # §5.2), and the weight they are at; none read but a face whose weight
 # is its own (auto), which only reading it gives
-choose(family: string, weight, style: int, stretch: real): (list of ref Web, int)
+choose(family: string, weight, style: int, slant, stretch: real): (list of ref Web, int)
 {
 	# the width first: the one wanted, else the nearest narrower when
 	# it is normal or less, wider when more, then the other way (Fonts 4
@@ -1459,18 +1524,18 @@ choose(family: string, weight, style: int, stretch: real): (list of ref Web, int
 			bs = fs;
 	}
 	best := -1;
-	bestit := -1;
+	(bt, bk) := (-1, 0.0);
 	for(l = webfaces; l != nil; l = tl l) {
 		w := hd l;
 		if(w.family != family || w.bad || facestretch(w, stretch) != bs)
 			continue;
-		it := stylerank(w, style);
+		(t, k) := styleorder(w, style, slant);
 		fw := faceweight(w, weight);
 		if(w.bad)
 			continue;
-		if(bestit < 0 || it > bestit || it == bestit && closer(weight, fw, best)) {
+		if(bt < 0 || t < bt || t == bt && k < bk || t == bt && k == bk && closer(weight, fw, best)) {
 			best = fw;
-			bestit = it;
+			(bt, bk) = (t, k);
 		}
 	}
 	if(best < 0)
@@ -1478,7 +1543,7 @@ choose(family: string, weight, style: int, stretch: real): (list of ref Web, int
 	r: list of ref Web;
 	for(l = webfaces; l != nil; l = tl l) {
 		w := hd l;
-		if(w.family == family && !w.bad && facestretch(w, stretch) == bs && faceweight(w, weight) == best && stylerank(w, style) == bestit)
+		if(w.family == family && !w.bad && facestretch(w, stretch) == bs && faceweight(w, weight) == best && styleorder(w, style, slant).t0 == bt && styleorder(w, style, slant).t1 == bk)
 			r = w :: r;
 	}
 	# in the order of webfaces, as webparts1 has always taken them (a

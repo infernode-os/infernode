@@ -2218,6 +2218,7 @@ wifi_known: list of string;		# networks factotum holds a key for
 bt_paired: array of string;		# the paired list's addresses, by row
 pairfd: ref Sys->FD;			# /net/bt/pair, held open while pairing
 pairq: string;				# the question it asks now, if any
+bt_hids: list of (string, int);		# (addr, group) of each bthid Connect started
 
 netview := "ifc";	# the Network panel's view: ifc, wifi or bt
 wifi_ifc: string;	# the wireless interface, if there is one
@@ -2251,11 +2252,18 @@ panelnetwork()
 	}
 }
 
-# widgets of the section, at .content.sec.in.<name>
+# widgets of the section, at .content.sec.in.<name>. A heading is in the
+# text's colour, never the accent: these say what is so (an interface up,
+# Bluetooth on), and the accent reads as a warning
 shdr(name, text: string)
 {
+	shdrc(name, text, c_fg);
+}
+
+shdrc(name, text, colour: string)
+{
 	tk->cmd(top, sys->sprint("label .content.sec.in.%s -anchor w -background %s -foreground %s -text %s",
-		name, c_bg, c_accent, tk->quote(text)));
+		name, c_bg, colour, tk->quote(text)));
 	tk->cmd(top, sys->sprint("pack .content.sec.in.%s -side top -anchor w -padx 4 -pady 2", name));
 }
 
@@ -2303,6 +2311,11 @@ netifcs()
 		else if(contains(st, "usb") || contains(st, "USB"))
 			kind = "USB Ethernet";
 		mac := trimnl(tread("/net/" + e + "/addr", Waitfile));
+		# a spare instance no adapter has bound (#l2, #l3 on a board
+		# whose own Ethernet is a kernel driver's) has no address:
+		# it is nothing yet, so not listed
+		if(mac == "" && kind == "wired")
+			continue;
 		stats := tread("/net/" + e + "/stats", Waitfile);
 		link := field(stats, "link:");
 		mbps := field(stats, "mbps:");
@@ -2315,7 +2328,11 @@ netifcs()
 			line += "  " + mbps + " Mbit/s";
 		if(kind == "wireless" && field(st, "essid:") != nil && field(st, "status:") == "associated")
 			line += "  joined: " + field(st, "essid:");
-		shdr(sys->sprint("e%d", n), line);
+		# an interface that is down is shown dimmed; up, plain
+		colour := c_fg;
+		if(link == "0")
+			colour = c_dim;
+		shdrc(sys->sprint("e%d", n), line, colour);
 		addrs := "";
 		for(il := ipifcs; il != nil; il = tl il){
 			(dev, as) := hd il;
@@ -2353,7 +2370,7 @@ netwifi()
 	slbl("wst", wifistatusline());
 	(kout, nil) := runwait("wifi" :: "-i" :: wifi_ifc :: "known" :: nil, nil, 3000);
 	wifi_known = lines(kout);
-	slist("wl", 4);
+	slist("wl", 6);
 	for(i := 0; i < len wifi_rows; i++){
 		row := wifi_rows[i];
 		if(member(wifi_nets[i], wifi_known))
@@ -2416,6 +2433,8 @@ netbt()
 	}
 	(bst, up) := btstatusline();
 	shdr("h", "Bluetooth " + bst);
+	if(up && btwho() != "")
+		sdim("hw", btwho());
 	tk->cmd(top, "frame .content.sec.in.bb -background " + c_bg);
 	if(up)
 		tk->cmd(top, "button .content.sec.in.bb.pow -text {Turn off} -command {send act btoff}");
@@ -2433,13 +2452,13 @@ netbt()
 	tk->cmd(top, "pack .content.sec.in.bb -side top -anchor w -padx 4 -pady 3");
 	tk->cmd(top, "pack .content.sec.in.disc -side top -anchor w -padx 6");
 	sdim("bdl", "Nearby (Scan, pick one, Connect):");
-	slist("bl", 4);
+	slist("bl", 5);
 	for(i := 0; i < len bt_devs; i++){
 		(a, k) := bt_devs[i];
 		nm := bt_names[i];
-		if(nm == "")
+		if(nm == "" || nm == "-")
 			nm = "(no name)";
-		tk->cmd(top, ".content.sec.in.bl.lb insert end " + tk->quote(sys->sprint("%s  %s  %s", a, k, nm)));
+		tk->cmd(top, ".content.sec.in.bl.lb insert end " + tk->quote(sys->sprint("%s  %s  %s", nm, k, a)));
 	}
 	(nq, q) := sys->tokenize(pairq, " ");
 	if(nq >= 2){
@@ -2480,7 +2499,18 @@ netbt()
 		if(n < 1)
 			continue;
 		bt_paired = append(bt_paired, hd f);
-		tk->cmd(top, ".content.sec.in.pl.lb insert end " + tk->quote(hd l));
+		row := hd l;
+		if(hidpid(hd f) > 0)
+			row += "  · in use as a mouse";
+		tk->cmd(top, ".content.sec.in.pl.lb insert end " + tk->quote(row));
+	}
+	# the price of the radio's coexistence mode (init and bton set it;
+	# ether(3), docs/BLUETOOTH.md), said where it can be acted on; not
+	# while a pairing question is up, which takes its room in the panel
+	if(up && wifi_ifc != nil && nq < 2){
+		sdim("wn1", "Wi-Fi shares the antenna: about half speed while");
+		sdim("wn2", "a device is connected. Ethernet is not affected;");
+		sdim("wn3", "turn Bluetooth off for full Wi-Fi speed.");
 	}
 }
 
@@ -2527,6 +2557,12 @@ ipifclist(): list of (string, string)
 		if(nf < 2 || hd f != "device")
 			continue;
 		dev := hd tl f;
+		# an IP interface bound to no device says "device  maxtu
+		# ...", which tokenizes to a device named maxtu: there is
+		# nothing to show for it
+		first := hd ls;
+		if(len first < 8 || first[0:7] != "device " || first[7] == ' ')
+			continue;
 		as := "";
 		for(ls = tl ls; ls != nil; ls = tl ls){
 			(na, a) := sys->tokenize(hd ls, " \t");
@@ -2647,14 +2683,20 @@ btstatusline(): (string, int)
 	up := field(st, "up") == "yes" || field(st, "up") == "1";
 	if(!up)
 		return ("off", 0);
-	s := "on";
-	nm := field(st, "name");
-	ad := field(st, "addr");
-	if(nm != nil)
-		s += ": " + nm;
-	if(ad != nil)
-		s += " · " + ad;
-	return (s, 1);
+	return ("on", 1);
+}
+
+# the controller's name and address, for the line under the heading
+btwho(): string
+{
+	st := tread(BT + "/status", Waitfile);
+	s := field(st, "name");
+	if((ad := field(st, "addr")) != nil){
+		if(s != nil)
+			s += "  ";
+		s += ad;
+	}
+	return s;
 }
 
 btfield(path, key: string): string
@@ -2731,6 +2773,15 @@ netaction(verb: string)
 		if(verb == "btoff")
 			v = "down";
 		flashstatus("Bluetooth " + v + "...");
+		# Bluetooth on wants the Wi-Fi radio's power save on and its
+		# coexistence mode 4: they share an antenna, and without them
+		# LE connections fail while Wi-Fi is associated or busy (init
+		# does the same at boot)
+		if(verb == "bton" && wifi_ifc != nil &&
+		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil){
+			sys->fprint(pfd, "pm 2");
+			sys->fprint(pfd, "btcmode 4");
+		}
 		spawn ctlworker(v, v);
 	"btdisc" =>
 		v := "off";
@@ -2748,9 +2799,21 @@ netaction(verb: string)
 		}
 		(a, k) := bt_devs[i];
 		if(k == "le"){
-			# an LE mouse: bthid pairs if it must and keeps it connected
-			spawn bthidrun(a);
-			flashstatus("using " + a + " as a mouse (bthid); move it to wake it");
+			# an LE mouse: bthid pairs if it must and keeps it
+			# connected; one bthid a device, however often Connect is
+			# pressed
+			if(hidpid(a) > 0){
+				flashstatus(a + " is already in use as a mouse");
+				return;
+			}
+			pidc := chan of int;
+			spawn bthidrun(a, pidc);
+			pid := <-pidc;
+			if(pid <= 0)
+				return;
+			bt_hids = (a, pid) :: bt_hids;
+			spawn pairwatch(a);
+			flashstatus("connecting to " + a + " as a mouse; move it to wake it");
 		}else{
 			if(pairfd != nil){
 				flashstatus("already pairing; answer or wait for that first");
@@ -2770,7 +2833,13 @@ netaction(verb: string)
 			flashstatus("pick a paired device first");
 			return;
 		}
-		spawn ctlworker("forget " + bt_paired[i], "forget " + bt_paired[i]);
+		# stop using it first: bthid would pair it again at its next dial
+		a := bt_paired[i];
+		if((pid := hidpid(a)) > 0){
+			killgrp(pid);
+			hiddrop(a);
+		}
+		spawn ctlworker("forget " + a, "forget " + a);
 	"btpin" =>
 		i := selected(".content.sec.in.bl.lb");
 		if(i < 0 || i >= len bt_devs){
@@ -2853,13 +2922,18 @@ netresult(r: string)
 			if(n < 4)
 				continue;
 			sg := hd f;
+			ch := hd tl f;
 			sec := hd tl tl f;
 			es := hd tl tl tl f;
 			for(f = tl tl tl tl f; f != nil; f = tl f)
 				es += " " + hd f;
 			wifi_nets = append(wifi_nets, es);
 			wifi_sec = append(wifi_sec, sec);
-			wifi_rows = append(wifi_rows, es + "   " + sg + " dBm  " + sec);
+			# a driver that measures no signal says 0: say nothing
+			row := es + "   ch " + ch + "  " + sec;
+			if(sg != "0")
+				row += "  " + sg + " dBm";
+			wifi_rows = append(wifi_rows, row);
 		}
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);
@@ -2867,12 +2941,20 @@ netresult(r: string)
 	"btscan" =>
 		bt_devs = nil;
 		bt_names = nil;
+		# named devices first, in the order found; the unnamed
+		# (phones and beacons that send no name: nothing a person
+		# can pick by) after them
+		for(pass := 0; pass < 2; pass++)
 		for(l := lines(txt); l != nil; l = tl l){
 			(n, f) := sys->tokenize(hd l, " ");
-			if(n >= 2){
-				bt_devs = appendd(bt_devs, (hd f, hd tl f));
-				bt_names = append(bt_names, rest(f, 2));
-			}
+			if(n < 2)
+				continue;
+			nm := rest(f, 2);
+			named := nm != "" && nm != "-";
+			if(named != (pass == 0))
+				continue;
+			bt_devs = appendd(bt_devs, (hd f, hd tl f));
+			bt_names = append(bt_names, nm);
 		}
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);
@@ -2885,6 +2967,18 @@ netresult(r: string)
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);
 		flashstatus("Bluetooth pairing needs you: see the Bluetooth view");
+	"bthidgone" =>
+		# "<addr>\n<why>": a bthid Connect started has ended
+		(nil, f) := sys->tokenize(txt, "\n");
+		if(f != nil){
+			hiddrop(hd f);
+			why := "stopped";
+			if(tl f != nil)
+				why = hd tl f;
+			flashstatus(hd f + ": mouse " + why);
+		}
+		if(category == CatNetwork)
+			buildpanel(CatNetwork);
 	* =>
 		flashstatus(txt);
 		if(category == CatNetwork)
@@ -3040,20 +3134,67 @@ pairreader(fd: ref Sys->FD, lc: chan of string, pidc: chan of int)
 	lc <-= nil;
 }
 
-bthidrun(addr: string)
+# bthid(1) on one device, in a group of its own whose leader's pid goes
+# on pidc (0 if it could not start): Forget kills the group, which ends
+# its dialling, so a device forgotten is not paired again by its next
+# dial. bthid dials for as long as it runs; if it ever ends, the panel
+# is told, so it can be started again.
+bthidrun(addr: string, pidc: chan of int)
 {
 	m := load Runnable "/dis/bthid.dis";
 	if(m == nil){
+		pidc <-= 0;
 		netch <-= sys->sprint("bt\ncannot load bthid: %r");
 		return;
 	}
-	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	pidc <-= sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	err := "";
 	{
 		m->init(ctxt_g, "bthid" :: addr :: nil);
 	} exception e {
 	"*" =>
-		netch <-= "bt\nbthid " + addr + ": " + e;
+		err = e;
 	}
+	netch <-= "bthidgone\n" + addr + "\n" + err;
+}
+
+# the pid of the bthid group using addr, or 0
+hidpid(addr: string): int
+{
+	for(l := bt_hids; l != nil; l = tl l){
+		(a, pid) := hd l;
+		if(a == addr)
+			return pid;
+	}
+	return 0;
+}
+
+hiddrop(addr: string)
+{
+	r: list of (string, int);
+	for(l := bt_hids; l != nil; l = tl l)
+		if((hd l).t0 != addr)
+			r = hd l :: r;
+	bt_hids = r;
+}
+
+# bthid pairs as it dials, and says nothing to the panel when it has:
+# watch the paired list for the device, so the panel shows it once it
+# is there, and says so if it is not after a minute (a mouse asleep is
+# not dialled until it is moved)
+pairwatch(addr: string)
+{
+	for(i := 0; i < 60; i++){
+		for(l := readlist(BT + "/paired"); l != nil; l = tl l){
+			(n, f) := sys->tokenize(hd l, " ");
+			if(n >= 1 && hd f == addr){
+				netch <-= "bt\n" + addr + " paired; in use as a mouse";
+				return;
+			}
+		}
+		sys->sleep(1000);
+	}
+	netch <-= "bt\n" + addr + " not paired yet: move it, or put it in pairing mode";
 }
 
 # argv run in-process; its stdout and stderr gathered; input on its stdin

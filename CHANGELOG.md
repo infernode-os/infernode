@@ -55,6 +55,34 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
+- **The CLI gateways keep conversations, so the prompt cache serves them.**
+  claude-gate replayed each conversation into a new CLI session as one
+  block of text, so the history was written to Anthropic's prompt cache
+  again at every user turn, at twice the input price, and never read back.
+  It now keeps the CLI session of each conversation it has answered and
+  sends a request that continues one only its new messages; anything else
+  (an edited or compacted history, other tools) starts afresh as before.
+  Over twenty agent turns a conversation cost 77% less and ran 3.4 times
+  as fast, and through the whole Veltro stack each request after the first
+  wrote only what was new. `CLAUDE_GATE_SESSIONS=0` turns it off.
+  codex-gate gains an app-server mode, the default when an isolated
+  `CODEX_GATE_CODEX_HOME` is set: a `codex app-server` thread per
+  conversation with the caller's tools as dynamic tools, where `codex exec`
+  per request left 91% of input uncached; over twenty turns it cost 89% less
+  and ran 2.7 times as fast. See `docs/CLAUDE-GATE.md`,
+  `docs/CODEX-GATE.md` and `tools/gate-bench/`, which replays an agent
+  conversation against a gateway and totals what it cost.
+- **codex-gate can be restarted on the Codex home it ran on.** Its start-up
+  check refused the state databases and system skills Codex writes into an
+  isolated home, so every restart failed until the home was emptied by
+  hand. Codex's own state is accepted; configuration, rules and other
+  skills are still refused.
+- **The gateways take the request's reasoning effort.** llmsrv's
+  `reasoning_effort` reaches the CLI (claude-gate's effort, Codex's turn
+  effort or `model_reasoning_effort`); with none, claude-gate uses `low`
+  (`CLAUDE_GATE_EFFORT`), which cut four agent turns from 89 s to 28 s,
+  and codex-gate the CLI's own (`CODEX_GATE_EFFORT`). Both gates now report
+  cached tokens and a per-request breakdown in `usage`.
 - **9front's graphical programs through `rcpu`.** Run one and it draws in
   a window here, as from a rio window on 9front; there is no flag, and a
   command that draws nothing gets no window. `rcpu -h host -c rio` gives a
@@ -83,6 +111,74 @@ All notable changes to InferNode are documented in this file.
   tested findings about InferNode's own `cpu` are #1356.
 
 ### Fixed
+
+- **Each agent session's todo list, plans and memory are its own.**
+  They were one an activity, and every session of the headless harness
+  (and every `veltro` command and Xenith Agent window on the same tool
+  server) was activity 0: one session's list, plans and notes were
+  another's, read as its own commitments, written over, and never
+  cleared. A session's calls now go through a view of the tool server
+  numbered for it (`/tool/.s/n`), whose `/tool/store` names its state;
+  the `todo`, `plan` and `memory` tools keep theirs under that name, and
+  it goes when the session closes. Lucifer's bridge keeps the
+  activity's (`veltrosrv -A`): a task's go with the task, activity 0's
+  are kept. How each store keeps its state is its own; only the name
+  is fixed (#1403, veltrosrv(4)).
+
+- **A CLI gateway stops a turn its client hangs up on.** claude-gate and
+  codex-gate ran a turn to its end after llmsrv cancelled it or Lucifer's
+  `/stop`, the CLI still working and billing. The turn is now interrupted
+  and its conversation dropped, and the next request replays. Found by a
+  test campaign (`tools/gate-bench/CAMPAIGN.md`: the protocol, the real
+  CLIs, the headless stack, Lucifer and a soak), which also fixed:
+  requests over 1 MB refused (`*_MAX_BODY`), malformed requests failing
+  inside the gate (now a 400 saying why), content given as parts, tool
+  results over 100K characters saved by the Claude CLI to a file the model
+  could not read (`CLAUDE_GATE_MAX_TOOL_CHARS`), codex-gate never reaping
+  a turn held for tool results (`CODEX_GATE_HOLD_TIMEOUT`), and its
+  start-up probes waiting on standard input. `/health` gains `busy`.
+- **A model request retried after a refusal was sent corrupted.**
+  llmclient's "trying again in N ms" note, and other notes of llmsrv,
+  luciuisrv, the agent library and subagents, went to the descriptor
+  number `fildes(2)` had given at start; a later `pctl(NEWFD)` freed it
+  and a dial took it, so the note was written into the next request on the
+  kept connection, which the server refused (400). Each note now goes to
+  standard error as it is when the note is made
+  (`tests/host/llmsrv_retry_fd_test.sh`).
+- **A gateway given some of a response's tool results waited for ever.**
+  A request answering two calls of one response with only one result left
+  the turn waiting for the other. claude-gate and codex-gate now give
+  the missing call an error result ("no result was given for this call")
+  and the turn goes on.
+- **A refused login reached the agent as the model's words.** With its
+  login expired or revoked, claude-gate answered 200 with the CLI's
+  "Authentication error" text, after two minutes of the CLI's retries.
+  codex-gate answered 502. Both now answer 401 `authentication_error`,
+  saying which login to renew; claude-gate does so at the first refusal.
+  The next turn replays. codex-gate also starts its app-server again,
+  where one killed between requests failed the next. claude-gate no
+  longer passes on tool calls the CLI's own model makes to tools other
+  than the caller's.
+- **An error in an OpenAI-style stream was taken for an empty reply.**
+  llmclient left out a stream's `error` event, and the agent was nudged
+  to go on. The error is now the request's error.
+- **The agent asked to confirm an edit the user had asked for.** The
+  read-before-modify rule in `lib/veltro/system.txt` now takes the
+  user's own request as the confirmation.
+- **A persona, role or brief changed mid-session was ignored under a
+  gateway.** veltrosrv gave the change as a note with the next message,
+  which GPT, ranking the system prompt above the conversation, did not
+  follow. Where the session's history holds no thinking, the change now
+  rewrites the system prompt (veltrosrv(4)). The agent campaign
+  (`tools/gate-bench/agentcampaign.py`, CAMPAIGN.md T7) found this
+  finding and the three above, and also: cancel not stopping a running
+  tool, a call's views removed by another emulator, spawn with no tools
+  refused, read and grep on NULs and long lines, and todo losing its
+  list.
+- **codex-gate refused to start on a busy machine.** Its check of the
+  Codex login was given 10 s, which a CLI read cold from disk beside two
+  emulators starting did not meet. It is given 60
+  (`CODEX_GATE_AUTH_TIMEOUT`).
 
 - **`rcpu`'s output could not be read to its end.** The processes serving
   its files went on after the session, holding its output open, so a

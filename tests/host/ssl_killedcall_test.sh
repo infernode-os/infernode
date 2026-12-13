@@ -32,20 +32,21 @@ done
 
 P="$ROOT/.ssl_killedcall_test"
 trap 'rm -f "$P".sh "$P".out' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 user=\`{cat /dev/user}
 mkdir -p /tmp/sslk/keys /tmp/sslk/pipe
 auth/createsignerkey -f /tmp/sslk/keys/signer sslk-signer
 auth/mkauthinfo -k 'key=/tmp/sslk/keys/signer' \$user /tmp/sslk/keys/default
 bind '#|' /tmp/sslk/pipe
-listen -k /tmp/sslk/keys/default -a aes_256_gcm tcp!127.0.0.1!$PORT {export /tmp/sslk/pipe}
-sleep 1
+fn srv { listen -k /tmp/sslk/keys/default -a aes_256_gcm \$1 {export /tmp/sslk/pipe} }
+announce $PORT srv
 mkdir -p /n/sslk
-mount -k /tmp/sslk/keys/default -C aes_256_gcm tcp!127.0.0.1!$PORT /n/sslk
+mount -k /tmp/sslk/keys/default -C aes_256_gcm tcp!127.0.0.1!\$port /n/sslk
 echo R before \`{ls /n/sslk >[2=1]} > /.ssl_killedcall_test.out
 cat /n/sslk/data1 > /dev/null &
 pid=\$apid

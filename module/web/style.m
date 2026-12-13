@@ -356,6 +356,7 @@ Style: module
 		colexprs:	list of (string, array of ref Css->Tok);	# the other colour longhands that are functions of currentcolor, resolved with its own color (not inherited)
 		noopsz:	int;	# font-optical-sizing: none
 		pmarker:	cyclic ref St;	# a ::before's or ::after's own ::marker (::before::marker)
+		brkavoid:	int;	# break-inside: avoid (avoid-column, avoid-page; page-break-inside: avoid) (not inherited)
 
 		new:	fn(): ref St;		# initial values
 	};

@@ -30257,11 +30257,21 @@ mcdecorated(k: ref Box): int
 # CSS Fragmentation 3 §4.4), 0 for a line or a monolithic box
 mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, int)
 {
-	if(p.lines != nil) {
-		for(i := 0; i < len p.lines; i++) {
+	if(len p.lines > 0) {
+		# its lines, and the floats among them, in order of their tops
+		fl: list of ref Box;
+		for(i := 0; i < len p.kids; i++)
+			if((k := p.kids[i]).kind == Kblock && isfloat(k) && !isabs(k))
+				fl = k :: fl;
+		fl = revboxes(fl);
+		for(i = 0; i < len p.lines; i++) {
 			ln := p.lines[i];
+			for(; fl != nil && (hd fl).y <= ln.y; fl = tl fl)
+				acc = mcfloat(hd fl, oy, acc);
 			acc = (oy + ln.y, oy + ln.y + ln.h, 0) :: acc;
 		}
+		for(; fl != nil; fl = tl fl)
+			acc = mcfloat(hd fl, oy, acc);
 		return acc;
 	}
 	for(i := 0; i < len p.kids; i++) {
@@ -30269,14 +30279,32 @@ mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, i
 		if(k.inl || isabs(k))
 			continue;
 		y0 := oy + k.y;
-		vis := k.st.overflowy == Style->Ovisible && k.st.overflowx == Style->Ovisible;
-		if(k.kind == Kblock && !isfloat(k) && !mcdecorated(k) && !ismc(k) &&
-		   (k.lines == nil && len k.kids > 0 || k.lines != nil && len k.lines > 1) && vis)
+		# (overflow: clip makes no scroller, and so nothing monolithic)
+		vis := (k.st.overflowy == Style->Ovisible || k.st.overflowy == Style->Oclip) &&
+			(k.st.overflowx == Style->Ovisible || k.st.overflowx == Style->Oclip);
+		# a block with lines or blocks in it is cut between them, one
+		# with nothing in it anywhere (CSS Fragmentation 3 §4.4); its
+		# decorations are cut with it (box-decoration-break: slice)
+		blk := k.kind == Kblock && !isfloat(k) && !ismc(k) && vis && !k.st.brkavoid;
+		if(k.st.wmode != Style->WMhtb || k.st.xposed)
+			blk = blk && !mcdecorated(k);	# (a vertical multicol's blocks stay whole: vrl-ltr-ltr-in-multicols)
+		inflow := 0;	# blocks or floats in it
+		for(j := 0; j < len k.kids && !inflow; j++)
+			inflow = !k.kids[j].inl && !isabs(k.kids[j]);
+		if(blk && (len k.lines > 1 || len k.lines == 1 && (mcdecorated(k) || inflow) || len k.lines == 0 && inflow))
 			acc = mcatoms(k, y0, acc);
 		else
-			acc = (y0, y0 + k.h, k.kind == Kblock && !isfloat(k) && !ismc(k) && vis && k.lines == nil && len k.kids == 0) :: acc;
+			acc = (y0, y0 + k.h, (blk || isfloat(k) && k.kind == Kblock && vis) && len k.lines == 0 && !inflow) :: acc;	# an empty float cut too (floats-clear-multicol-000)
 	}
 	return acc;
+}
+
+# a float among lines, its border box at oy + k.y: cut if there is nothing in it
+mcfloat(k: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, int)
+{
+	vis := (k.st.overflowy == Style->Ovisible || k.st.overflowy == Style->Oclip) &&
+		(k.st.overflowx == Style->Ovisible || k.st.overflowx == Style->Oclip);
+	return (oy + k.y, oy + k.y + k.h, vis && len k.lines == 0 && len k.kids == 0) :: acc;
 }
 
 # where each column starts if they are h high, at most n of them (any
@@ -30289,10 +30317,10 @@ mcfill(top, h, n: int, a0, a1, cut: array of int): (list of int, int)
 	colh := 0;
 	for(i := 0; i < len a0; i++) {
 		while(a1[i] - s > h && (n < 0 || c < n)) {
-			if(a0[i] > s)
+			if(cut[i])
+				s += h;	# a piece that may be cut is cut where the column ends
+			else if(a0[i] > s)
 				s = a0[i];
-			else if(cut[i])
-				s += h;
 			else
 				break;
 			sl = s :: sl;
@@ -30367,10 +30395,10 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 					d := a1[i] - s - h;
 					if(need < 0 || d < need)
 						need = d;
-					if(a0[i] > s)
-						s = a0[i];
-					else if(cut[i])
+					if(cut[i])
 						s += h;
+					else if(a0[i] > s)
+						s = a0[i];
 					else
 						break;
 				}

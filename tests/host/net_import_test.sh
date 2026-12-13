@@ -32,12 +32,15 @@ trap 'rm -rf "$D" "$ROOT"/.net_import_test.*.sh' EXIT
 EXPORT=$(freeport)
 DEST=$(freeport)
 [ "$EXPORT" != "$DEST" ] || DEST=$((DEST + 1))
+# (each office announces from these, and writes the ports it has to
+# ports.N for the client: tests/inferno/serveon.rc)
 
 # The office: its /net exported on one port, and on another a listener
 # that holds each connection open for a while, for the client to dial.
 # Run twice; the first run makes the keys both sides use.
 cat > "$ROOT/.net_import_test.office.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 d=/.net_import_test.d
 n=\$1
 if {! ftest -e \$d/key} {
@@ -45,9 +48,12 @@ if {! ftest -e \$d/key} {
 	auth/createsignerkey -f \$d/signer nit-signer > /dev/null
 	auth/mkauthinfo -k 'key='^\$d/signer \$user \$d/key
 }
-listen -k \$d/key 'tcp!127.0.0.1!$EXPORT' {export /net}
-listen -k \$d/key 'tcp!127.0.0.1!$DEST' {sleep 8}
-sleep 1
+fn exportsrv { listen -k \$d/key \$1 {export /net} }
+announce $EXPORT exportsrv
+eport=\$port
+fn holdsrv { listen -k \$d/key \$1 {sleep 8} }
+announce $DEST holdsrv
+echo \$eport \$port > \$d/ports.\$n
 echo ready > \$d/ready.\$n
 while {! ftest -e \$d/dialled.\$n} {sleep 1}
 cat /net/tcp/*/remote > \$d/office.\$n
@@ -58,11 +64,12 @@ cat > "$ROOT/.net_import_test.client.sh" <<ISH
 load std
 d=/.net_import_test.d
 while {! ftest -e \$d/ready.1} {sleep 1}
-mount -k \$d/key 'tcp!127.0.0.1!$EXPORT' /n/office
+ports=\`{cat \$d/ports.1}
+mount -k \$d/key 'tcp!127.0.0.1!'^\${hd \$ports} /n/office
 bind '#I' /n/localnet
 bind /n/office /net
 ls /net > \$d/net.1
-dial -k \$d/key 'tcp!localhost!$DEST' {sleep 6} &
+dial -k \$d/key 'tcp!localhost!'^\${hd \${tl \$ports}} {sleep 6} &
 sleep 2
 cat /n/localnet/tcp/*/remote > \$d/local.1
 echo dialled > \$d/dialled.1
@@ -71,11 +78,12 @@ echo dialled > \$d/dialled.1
 sleep 3
 ls /net/tcp > \$d/hung >[2=1]
 while {! ftest -e \$d/ready.2} {sleep 1}
-dial -k \$d/key '/n/localnet/tcp!127.0.0.1!$DEST' {echo dialled >[1=2]} >[2] \$d/localdial
+ports=\`{cat \$d/ports.2}
+dial -k \$d/key '/n/localnet/tcp!127.0.0.1!'^\${hd \${tl \$ports}} {echo dialled >[1=2]} >[2] \$d/localdial
 
 # back over /net through the kept stack, by address
-mount -k \$d/key '/n/localnet/tcp!127.0.0.1!$EXPORT' /net
-dial -k \$d/key 'tcp!localhost!$DEST' {sleep 6} &
+mount -k \$d/key '/n/localnet/tcp!127.0.0.1!'^\${hd \$ports} /net
+dial -k \$d/key 'tcp!localhost!'^\${hd \${tl \$ports}} {sleep 6} &
 sleep 2
 cat /n/localnet/tcp/*/remote > \$d/local.2
 echo dialled > \$d/dialled.2
@@ -97,6 +105,11 @@ wait $o2 || true
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 has() { grep -q "127.0.0.1!$2\$" "$D/$1" 2>/dev/null; }
+# the ports each office announced
+port() { awk -v i="$2" '{print $i}' "$D/ports.$1" 2>/dev/null; }
+EXPORT=$(port 1 1)
+DEST=$(port 1 2)
+DEST2=$(port 2 2)
 
 [ -f "$D/done" ] || fail "the client did not finish: $(tail -3 "$D/client.log" 2>/dev/null)"
 
@@ -121,7 +134,7 @@ fi
 grep -q '^dialled$' "$D/localdial" 2>/dev/null && echo "PASS: the stack kept at /n/localnet still dials" ||
 	fail "dialling through /n/localnet: $(cat "$D/localdial" 2>/dev/null)"
 
-if has office.2 "$DEST" && ! has local.2 "$DEST"; then
+if has office.2 "$DEST2" && ! has local.2 "$DEST2"; then
 	echo "PASS: mounted over /net again through /n/localnet, the office carries the connections"
 else
 	fail "after the remount: office has [$(tr '\n' ' ' < "$D/office.2" 2>/dev/null)], client's own stack [$(tr '\n' ' ' < "$D/local.2" 2>/dev/null)]"

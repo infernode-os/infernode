@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write    # publishes the recording to the play-review-video branch
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -248,3 +248,20 @@ jobs:
         name: play-review-video
         path: demo/
         retention-days: 30
+
+    - name: Publish to the play-review-video branch
+      if: always()
+      env:
+        TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        [ -d demo ] || exit 0
+        cd demo
+        rm -f .stop list.txt
+        [ -s demo.mp4 ] && rm -f rec-*.mp4
+        git init -q -b play-review-video
+        git add -A
+        git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Play review video (run $GITHUB_RUN_ID)"
+        git push -qf "https://x-access-token:${TOKEN}@github.com/${REPO}" play-review-video

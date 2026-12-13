@@ -115,22 +115,35 @@ fi
 sleep 5
 shot after-continue
 
-# Digital assistant request (RoleManager dialog), if Android shows one.
-for i in 1 2 3; do
-  dump
-  if find_text 'assistant|default' >/dev/null; then
-    shot role-dialog
+resumed() { adb shell dumpsys activity activities | grep -m1 -E 'mResumedActivity|topResumedActivity' ; }
+
+# Texting: InferNode explains, then opens Settings > Digital assistant app.
+if wait_text 'Let InferNode handle texts' 30; then
+  shot assistant-offer
+  sleep 6
+  tap_text '^Open settings$'
+  sleep 4
+  shot settings
+  tap_text '^Default digital assistant app$|^Digital assistant app$|^Assist app$' || true
+  sleep 3
+  shot assistant-picker
+  tap_text '^InferNode$' || true
+  sleep 3
+  shot assistant-confirm
+  tap_text '^OK$|^Agree$|^Yes$|^Set as default$' || true
+  sleep 3
+  shot assistant-chosen
+  for i in 1 2 3 4; do
+    resumed | grep -q "$PKG" && break
+    adb shell input keyevent KEYCODE_BACK
     sleep 3
-    tap_text '^InferNode$' || true
-    sleep 2
-    tap_text 'Set as default|^OK$|^Yes$' || true
-    sleep 3
-    shot role-after
-    break
-  fi
-  sleep 2
-done
+  done
+else
+  log "assistant offer did not appear"
+  shot no-assistant-offer
+fi
 log "assistant holder: $(adb shell cmd role get-role-holders android.app.role.ASSISTANT 2>&1)"
+log "resumed: $(resumed)"
 
 # Runtime permission prompts: microphone, phone, SMS, camera, location,
 # notifications. Prefer the "while using the app" / precise answers.

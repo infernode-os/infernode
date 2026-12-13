@@ -37,7 +37,12 @@ import java.io.File
  * on first launch (same shape as [InfernodeActivity]). emu then
  * boots with `-r` pointing at that directory.
  */
-class InfernodeSDLActivity : SDLActivity() {
+class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
+
+    // Set when the Digital assistant app page returns: the permission
+    // prompts wait until InferNode is in front again (Settings can hand
+    // back its result before the user has left it).
+    private var permissionsPending = false
 
     /**
      * Load order matters: libSDL3 first, then libemu (which declares
@@ -297,16 +302,29 @@ class InfernodeSDLActivity : SDLActivity() {
         }
     }
 
-    // RoleManager's "make InferNode your assistant" dialog returns here;
+    // The Digital assistant app page in Settings returns here;
     // the runtime permissions (texting among them, if it was accepted)
     // are asked for only after it, so the two dialogs never overlap.
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQ_ASSISTANT_ROLE) {
-            ensureRuntimePermissions()
+            permissionsPending = true
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (permissionsPending) {
+            permissionsPending = false
+            ensureRuntimePermissions()
+        }
+    }
+
+    // The assistant offer was declined, or Settings could not be opened.
+    override fun assistantOfferDone(requestCode: Int) {
+        if (requestCode == REQ_ASSISTANT_ROLE) ensureRuntimePermissions()
     }
 
     /**

@@ -56,18 +56,30 @@ for m in -c1 -c0; do
 	fi
 done
 
-BASE=$((20000 + $$ % 20000))
-# serve <port> <env...>: an httpd on 127.0.0.1!port, with these host variables
+. "$ROOT/tests/host/freeport.sh"
+BASE=$(freeport 10)
+# serve <port> <cert> <key> <env...>: an httpd announced from 127.0.0.1!port
+# (that port, or the next one free: tests/inferno/serveon.rc), with these
+# host variables; SPORT is where
 serve(){
 	local port=$1 cert=$2 key=$3; shift 3
+	rm -f "$W/port$port"
 	cat > "$W/run$port.sh" <<INFERNO
-svc/httpd/httpd -c $T/$cert -k $T/$key -a tcp!127.0.0.1!$port $T/site
+load std expr
+run /tests/inferno/serveon.rc
+fn web { svc/httpd/httpd -c $T/$cert -k $T/$key -a \$1 $T/site }
+serveon $port web
+echo \$port > $T/port$port.new
+mv $T/port$port.new $T/port$port
+sleep 100000
 INFERNO
 	env -u CNSAMODE -u CNSATLS "$@" "$EMU" -c1 -r"$ROOT" sh "$T/run$port.sh" </dev/null >"$W/srv$port.log" 2>&1 &
-	pids="$pids $!"
-	for _ in $(seq 1 100); do
-		python3 -c "import socket; socket.create_connection(('127.0.0.1', $port), timeout=1)" 2>/dev/null && return 0
-		kill -0 $! 2>/dev/null || return 1
+	local epid=$!
+	pids="$pids $epid"
+	SPORT=
+	for _ in $(seq 1 600); do
+		[ -s "$W/port$port" ] && { SPORT=$(cat "$W/port$port"); return 0; }
+		kill -0 $epid 2>/dev/null || return 1
 		sleep 0.1
 	done
 	return 1
@@ -81,13 +93,13 @@ dial(){
 
 P1=$BASE; P2=$((BASE+1)); P3=$((BASE+2))
 if serve $P1 c384.pem k384.pem CNSAMODE=1; then
-	r=$(dial $P1 CNSAMODE=1)
+	r=$(dial $SPORT CNSAMODE=1)
 	if echo "$r" | grep -q "HANDSHAKE-OK version=0304 suite=1302 group=11ed" && echo "$r" | grep -q "DATA-OK"; then
 		pass "two CNSA machines: SecP384r1MLKEM1024, TLS 1.3, AES-256-GCM"
 	else
 		fail "two CNSA machines"; echo "    $r"
 	fi
-	r=$(dial $P1)
+	r=$(dial $SPORT)
 	if echo "$r" | grep -q "HANDSHAKE-OK .*suite=1302 group=11ed"; then
 		pass "a default client to the CNSA server: the CNSA hybrid with no setting"
 	else
@@ -110,7 +122,7 @@ fi
 
 # 5. a default server with a P-256 key
 if serve $P2 c256.pem k256.pem; then
-	r=$(dial $P2 CNSAMODE=1)
+	r=$(dial $SPORT CNSAMODE=1)
 	# (the server is refused before it signs: the client takes no
 	# P-256 signature, so the server has no scheme to sign with)
 	if echo "$r" | grep -q "HANDSHAKE-FAIL.*CNSA mode: only CNSA's TLS is offered and accepted"; then
@@ -124,7 +136,7 @@ fi
 
 # 6. two default machines
 if serve $P3 c256.pem k256.pem; then
-	r=$(dial $P3)
+	r=$(dial $SPORT)
 	if echo "$r" | grep -q "HANDSHAKE-OK version=0304 .*group=11ed"; then
 		pass "two default machines: the CNSA hybrid with no setting"
 	else

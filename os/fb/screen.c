@@ -38,9 +38,13 @@
 #include	"screen.h"
 
 static Fbinfo *screenfb;
+static int cursorstarted;
 
 extern Cursor arrow;			/* Inferno's own, defined below */
 void	setcursor(Cursor*);
+static void	swcursorproc(void*);
+extern void	drawqlock(void);		/* devdraw's lock: the screen's pixels */
+extern void	drawqunlock(void);
 
 /*
  * Hand devdraw the screen.
@@ -124,6 +128,10 @@ attachscreen(Rectangle *r, ulong *chan, int *d, int *width, int *softscreen)
 	 * Waiting for a program to set one means waiting for ever.
 	 */
 	setcursor(&arrow);
+	if(!cursorstarted){
+		cursorstarted = 1;
+		kproc("swcursor", swcursorproc, nil, 0);
+	}
 
 	return screenbase();
 }
@@ -390,17 +398,59 @@ flushmemscreen(Rectangle r)
 /*
  * Move the cursor. Called from the pointer device on every position
  * change.
+ *
+ * It only says where the pointer is; swcursorproc moves the picture,
+ * holding the draw device's lock. Moving it here, under swc.l alone,
+ * put the cursor on the screen in the middle of whatever devdraw was
+ * drawing: hwdraw takes it off before an operation that meets it, and
+ * a move then painted it back while the operation was still running.
+ * A window dragged across the screen is a copy of the screen onto
+ * itself with the pointer inside it, moving: the copy took the freshly
+ * painted cursor along with the window's pixels and left it where the
+ * window landed, and a fill under way was saved half done as "what the
+ * cursor covers" and put back at the next move. It showed once drawing
+ * let the Dis VM go (#1301): until then the program that writes
+ * /dev/pointer could not run while another's draw was in the kernel.
+ * The Plan 9 Pi port moves its cursor under drawlock for the same
+ * reason. A kproc, so that a button's event does not wait for a long
+ * draw, and so that this may be called where a qlock may not be taken.
  */
+static Rendez swcr;
+static int swcmoved;
+
+static int
+swcismoved(void *v)
+{
+	USED(v);
+	return swcmoved;
+}
+
+static void
+swcursorproc(void *v)
+{
+	USED(v);
+	for(;;){
+		sleep(&swcr, swcismoved, nil);
+		drawqlock();
+		lock(&swc.l);
+		swcmoved = 0;
+		swcursoff();
+		swcurson();
+		unlock(&swc.l);
+		drawqunlock();
+	}
+}
+
 void
 swcursorat(int x, int y)
 {
 	ncursorat++;
 	lock(&swc.l);
-	swcursoff();
 	swc.pos.x = x;
 	swc.pos.y = y;
-	swcurson();
+	swcmoved = 1;
 	unlock(&swc.l);
+	wakeup(&swcr);
 }
 
 /*
@@ -479,9 +529,15 @@ setcursor(Cursor *c)
 void
 drawcursor(Drawcursor *c)
 {
-	ndrawcursor++;
 	int h, bpl, y, n;
 
+	ndrawcursor++;
+	/*
+	 * A new shape is the old one taken off and the new one painted,
+	 * and like a move it must not happen in the middle of a draw:
+	 * devdraw's lock first. This is /dev/cursor's write, a process.
+	 */
+	drawqlock();
 	lock(&swc.l);
 	swcursoff();
 
@@ -501,6 +557,7 @@ drawcursor(Drawcursor *c)
 		 */
 		unlock(&swc.l);
 		setcursor(&arrow);
+		drawqunlock();
 		return;
 	}
 
@@ -529,6 +586,7 @@ drawcursor(Drawcursor *c)
 
 	swcurson();
 	unlock(&swc.l);
+	drawqunlock();
 }
 
 /*

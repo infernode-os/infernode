@@ -108,11 +108,14 @@ find_objcopy() {
 }
 
 QEMU="$(command -v qemu-system-aarch64 2>/dev/null)"
-# QMP listens on TCP. Every QEMU this harness talks to through QMP gets a
-# port from a per-run base, so two harness runs on one host (a verifier
-# beside a build, say) cannot bind the same socket -- or worse, connect
-# to each other's QEMU and take the other kernel's answer for their own.
-export QMPBASE=$((10000 + $$ % 40000))
+# Every QEMU this harness talks to through QMP (or a socket chardev)
+# listens on a Unix socket in a directory of this run's own, so neither
+# another harness run on the host (a verifier beside a build, say) nor
+# anything else can bind it first, or be connected to in its place and
+# have its answer taken for this kernel's.  (TCP ports from a per-run
+# base were chosen free and could be taken before QEMU bound them.)  A
+# short path under /tmp: a Unix socket's path is held to ~104 bytes.
+export QMPDIR="$(mktemp -d /tmp/qmp.XXXXXX)"
 
 CC="$(command -v clang 2>/dev/null)"
 LLD="$(find_lld)"
@@ -169,9 +172,10 @@ if [ -n "${BAREMETAL_BUILD_DIR:-}" ]; then
 	BUILD="$BAREMETAL_BUILD_DIR"
 	mkdir -p "$BUILD"
 	info "build:   $BUILD (kept: BAREMETAL_BUILD_DIR)"
+	trap 'rm -rf "$QMPDIR"' EXIT
 else
 	BUILD="$(mktemp -d)"
-	trap 'rm -rf "$BUILD"' EXIT
+	trap 'rm -rf "$BUILD" "$QMPDIR"' EXIT
 fi
 
 # Inferno/arm64/include supplies u.h -- the same per-objtype type header
@@ -398,11 +402,15 @@ build_kernel() {
             "/usb="
             "/chan="
             "/env="
-            # Empty, like /usr: a mount point for the card's artwork.
+            # Empty, like /usr: mount points for the card's artwork and
+            # for Acme's and Xenith's commands (win, adiff, Mail, ...,
+            # each binds /acme/dis or /xenith/dis before /dis).
             # /dis, /lib and /fonts exist because files are compiled
-            # into them; /icons has none, so it has to be declared or
-            # init has nothing to bind the card's icons over.
+            # into them; these have none, so they have to be declared or
+            # init has nothing to bind the card's over.
             "/icons="
+            "/acme="
+            "/xenith="
             "/dis/sh.dis=$ROOT/dis/sh.dis"
             "/dis/lib/filepat.dis=$ROOT/dis/lib/filepat.dis"
             "/dis/lib/string.dis=$ROOT/dis/lib/string.dis"
@@ -657,6 +665,13 @@ build_kernel() {
             "/fonts/vera/Vera/unicode.14.font=$BUILD/unicode.14.font"
             "/fonts/vera/Vera/Vera.14.0000=$ROOT/fonts/vera/vera/vera.14.0000"
         )
+
+        # BAREMETAL_EXTRA_ROOT: more files for the root, as
+        # "/path/in/root=/host/file" words, for an experiment's own
+        # programs kept outside this tree.
+        for x in ${BAREMETAL_EXTRA_ROOT:-}; do
+            rootmanifest+=("$x")
+        done
 
         python3 "$ROOT/tools/mkrootfs.py" "$BUILD/rootfs.c" \
             "${rootmanifest[@]}" 2>>"$BUILD/cc.log" || return 1
@@ -1231,10 +1246,12 @@ pl011_session() {
 import subprocess, sys, time, threading, socket, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
 cmds = sys.argv[4:]
-PORT = int(os.environ["QMPBASE"]) + 12   # per-run base: two harnesses on one host must not share sockets
+QMP = os.path.join(os.environ["QMPDIR"], "12")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img,
                       "-display", "none",
-                      "-chardev", "socket,id=pl011,host=127.0.0.1,port=%d,server=on,wait=off" % PORT,
+                      "-chardev", "socket,id=pl011,path=%s,server=on,wait=off" % QMP,
                       "-serial", "chardev:pl011", "-serial", "stdio"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
@@ -1244,7 +1261,7 @@ def peer():
     s = None
     for _ in range(100):
         try:
-            s = socket.create_connection(("127.0.0.1", PORT))
+            s = qmpconn()
             break
         except OSError:
             time.sleep(0.1)
@@ -2514,17 +2531,19 @@ qemu, img, ppm = sys.argv[1], sys.argv[2], sys.argv[3]
 
 # A free-ish high port; QMP over TCP because the AF_UNIX path limit
 # (~104 chars) is easy to exceed under a temp dir.
-PORT = int(os.environ["QMPBASE"]) + 0   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "0")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu, "-M", "raspi3b", "-kernel", img,
                       "-display", "none", "-serial", "null",
-                      "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                      "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     deadline = time.time() + 15
     s = None
     while time.time() < deadline:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1); break
+            s = qmpconn(1); break
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -3054,10 +3073,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-keys.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 2   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "2")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-device", "usb-kbd",
                      "-kernel", img, "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3074,7 +3095,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -3146,10 +3167,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-mouse.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 4   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "4")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-device", "usb-mouse",
                      "-kernel", img, "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3165,7 +3188,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -3239,10 +3262,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-tablet.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os, re
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 5
+QMP = os.path.join(os.environ["QMPDIR"], "5")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-device", "usb-tablet",
                      "-kernel", img, "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3258,7 +3283,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -3354,14 +3379,17 @@ make_sd_image "$SDIMG"
 #     serial output.
 #
 sd_boot() {
-    local img="$1" sdimg="$2" port="$3"
-    python3 - "$QEMU" "$img" "$QEMUARGS" "$sdimg" "$port" <<'PYEOF'
-import subprocess, socket, json, time, sys, threading
-qemu, img, extra, sd, port = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+    local img="$1" sdimg="$2" sock="$3"
+    python3 - "$QEMU" "$img" "$QEMUARGS" "$sdimg" "$sock" <<'PYEOF'
+import subprocess, socket, json, time, sys, threading, os
+qemu, img, extra, sd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+QMP = os.path.join(os.environ["QMPDIR"], sys.argv[5])   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img,
                      "-drive", "file=%s,if=sd,format=raw" % sd,
                      "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3378,7 +3406,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", port), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
 
@@ -3427,7 +3455,7 @@ PYEOF
 }
 
 SAVEDARGS="$QEMUARGS"
-SDOUT="$(sd_boot "$BUILD/$PLAT-kernel.img" "$SDIMG" $((QMPBASE+8)))"
+SDOUT="$(sd_boot "$BUILD/$PLAT-kernel.img" "$SDIMG" sd8)"
 [[ "$VERBOSE" -eq 1 ]] && { echo "  --- sd ---"; grep 'sd\|gpio: pin48\|QTREE' <<<"$SDOUT"; }
 
 OUT_SAVED="$OUT"; OUT="$SDOUT"
@@ -3840,7 +3868,12 @@ NC2="$(shell_session "$BUILD/$PLAT-kernel.img" \
 # A host loop waits for the console to answer, sends the token and one
 # command, and goes. The pre-token resource bounds are exercised above
 # over guest loopback, so they do not depend on QEMU's USB network model.
-NCFWD=17110
+# The forwarded port is the host's: one freeport chose.  QEMU exits at
+# once if it cannot bind it ("Could not set up host forwarding rule"),
+# printing nothing on the console, and is run again on another port.
+. "$ROOT/tests/host/freeport.sh"
+for nctry in 1 2 3 4 5; do
+NCFWD=$(freeport)
 QEMUARGS="${SAVEDARGS/user,id=n0/user,id=n0,hostfwd=tcp:127.0.0.1:$NCFWD-:17010} -drive file=$NCIMG,if=sd,format=raw"
 NCHOSTOUT="$BUILD/$PLAT-netcons-host.txt"; rm -f "$NCHOSTOUT"
 python3 - "$NCFWD" "$NCHOSTOUT" <<'PYEOF' &
@@ -3876,6 +3909,8 @@ NC3="$(shell_session "$BUILD/$PLAT-kernel.img" \
         'echo NC3-END')"
 unset SESSION_DRAIN
 kill $NCHOST 2>/dev/null; wait $NCHOST 2>/dev/null
+[ -n "$NC3" ] && break
+done
 NC2="$(tr -d '\r' <<<"$NC2")"; NC3="$(tr -d '\r' <<<"$NC3")"
 tr -d '\r' <<<"$NC1" > "$BUILD/$PLAT-shell-netcons1.txt"
 printf '%s\n' "$NC2" > "$BUILD/$PLAT-shell-netcons2.txt"
@@ -3942,11 +3977,13 @@ if [[ "${BAREMETAL_QEMU_PATCHED:-}" == 1 ]]; then
     HPOUT="$(python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$BUILD/$PLAT-hotplug-sd.img" <<'PYEOF'
 import subprocess, socket, time, json, os, sys, threading
 qemu, img, sd = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 14   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "14")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu, "-M", "raspi3b", "-netdev", "user,id=n0", "-device", "usb-net,netdev=n0,id=usbnet0",
                       "-drive", "file=%s,if=sd,format=raw" % sd, "-kernel", img, "-display", "none",
                       "-append", "etherusb=rndis",   # the link watcher asks RNDIS; ECM has no link to ask
-                      "-qmp", "tcp:127.0.0.1:%d,server=on,wait=off" % PORT, "-serial", "null", "-serial", "stdio"],
+                      "-qmp", "unix:%s,server=on,wait=off" % QMP, "-serial", "null", "-serial", "stdio"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 buf = bytearray()
 def rd():
@@ -3962,7 +3999,7 @@ def waitfor(t, deadline):
         time.sleep(0.3)
     return False
 def setlink(up):
-    s = socket.create_connection(("127.0.0.1", PORT), timeout=5); f = s.makefile("rw")
+    s = qmpconn(5); f = s.makefile("rw")
     f.readline(); f.write(json.dumps({"execute": "qmp_capabilities"}) + "\n"); f.flush(); f.readline()
     f.write(json.dumps({"execute": "set_link", "arguments": {"name": "usbnet0", "up": up}}) + "\n"); f.flush(); f.readline()
     s.close()
@@ -4320,7 +4357,7 @@ fi
 #     check is not telling the controllers apart.
 #
 if build_kernel "$BUILD/$PLAT-sdarasan.img" "" "-DSDCARD_ARASAN"; then
-    SDAOUT="$(sd_boot "$BUILD/$PLAT-sdarasan.img" "$SDIMG" $((QMPBASE+10)))"
+    SDAOUT="$(sd_boot "$BUILD/$PLAT-sdarasan.img" "$SDIMG" sd10)"
     [[ "$VERBOSE" -eq 1 ]] && { echo "  --- sd (arasan) ---"; grep 'sd\|gpio: pin48\|QTREE' <<<"$SDAOUT"; }
     OUT_SAVED="$OUT"; OUT="$SDAOUT"
     check "sd: emmc: card ready, standard capacity (byte addressed), 64 MB" \
@@ -4358,10 +4395,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-hotplug.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 6   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "6")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img,
                      "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -4377,7 +4416,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -5403,11 +5442,13 @@ cp "$VSD" "$BUILD/$PLAT-hotplug-sd.img"
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-hotplug-sd.img" <<'PYEOF' > "$BUILD/$PLAT-hotplug.txt"
 import subprocess, socket, time, json, os, sys, threading
 qemu, img, extra, sd = sys.argv[1:5]
-PORT = int(os.environ["QMPBASE"]) + 16   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "16")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
                       "-drive", "file=%s,if=none,format=raw,id=sd" % sd, "-device", "virtio-blk-device,drive=sd",
                       "-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0",
-                      "-qmp", "tcp:127.0.0.1:%d,server=on,wait=off" % PORT],
+                      "-qmp", "unix:%s,server=on,wait=off" % QMP],
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 buf = bytearray()
 def rd():
@@ -5423,7 +5464,7 @@ def waitfor(t, deadline):
         time.sleep(0.3)
     return False
 def setlink(up):
-    s = socket.create_connection(("127.0.0.1", PORT), timeout=5); f = s.makefile("rw")
+    s = qmpconn(5); f = s.makefile("rw")
     f.readline(); f.write(json.dumps({"execute": "qmp_capabilities"}) + "\n"); f.flush(); f.readline()
     f.write(json.dumps({"execute": "set_link", "arguments": {"name": "n0", "up": up}}) + "\n"); f.flush(); f.readline()
     s.close()
@@ -6291,7 +6332,7 @@ printf 'local\n' > "$BUILD/rootpath"
 # any machine (it wants a key), here or hosted.
 printf 'backend=openai\nurl=http://10.0.2.2:9/v1\nmodel=test\n' > "$BUILD/llm"
 if python3 "$ROOT/tools/mkcard.py" "$VCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /lib/ndb/llm="$BUILD/llm" > "$BUILD/mkcard.txt" 2>&1; then
     pass "virt: mkcard builds a populated FAT32 card ($(sed 's/^mkcard: [^:]*: //' "$BUILD/mkcard.txt"))"
     FSCK="$(command -v fsck.fat 2>/dev/null || ls /usr/sbin/fsck.fat /sbin/fsck.fat 2>/dev/null | head -1)"
@@ -6409,6 +6450,8 @@ PYEOF
     vcheck "the card's FAT32 partition mounts"         "init: /dev/sd0: type 0x0c"
     vcheck "userspace comes off the card (rootpath local)" "init: /dis grown from /n/dos/dis"
     vcheck "/usr is the card's, writable"              "init: /usr from /n/dos/usr (writable)"
+    vcheck "Acme's commands come off the card"        "init: /acme grown from /n/dos/acme"
+    vcheck "Xenith's commands come off the card"      "init: /xenith grown from /n/dos/xenith"
     vcheck "boot-baremetal.sh narrows the namespace and starts the desktop" "boot: skiplogon"
     vcheck "Lucifer starts"                            "lucifer: INIT"
     #
@@ -6499,7 +6542,7 @@ PYEOF
     rm -rf "$LUSR"; mkdir -p "$LUSR/inferno/secstore" "$LUSR/inferno/keyring" "$LUSR/inferno/lib" "$LUSR/inferno/tmp"
     LCARD="$BUILD/$PLAT-card-login.img"
     if python3 "$ROOT/tools/mkcard.py" "$LCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-            /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr="$LUSR" \
+            /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr="$LUSR" \
             /rootpath="$BUILD/rootpath" > "$BUILD/mkcard-login.txt" 2>&1; then
         rm -f "$VQMP"
         python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$LCARD" "$VQMP" "$BUILD/$PLAT-login.ppm" <<'PYEOF' > "$BUILD/$PLAT-login.txt" 2>&1
@@ -6722,7 +6765,7 @@ PYEOF
     # at boot and naming one that is not there
     printf '# boot placement (#944)\n1 sleep 600\n3 nosuchprogram\n' > "$BUILD/vms"
     python3 "$ROOT/tools/mkcard.py" "$BUILD/$PLAT-card-vm.img" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /vms="$BUILD/vms" > "$BUILD/mkcard-vm.txt" 2>&1
     python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-card-vm.img" <<'PYEOF' > "$BUILD/$PLAT-vm.txt" 2>&1
 import re, subprocess, sys, threading, time
@@ -7078,7 +7121,7 @@ PCARD="$BUILD/$PLAT-card.img"
 printf 'local\n' > "$BUILD/rootpath"
 : > "$BUILD/skiplogon"
 if python3 "$ROOT/tools/mkcard.py" "$PCARD" 256 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" > "$BUILD/$PLAT-mkcard.txt" 2>&1; then
     PQMP="$BUILD/$PLAT-qmp.sock"
     rm -f "$PQMP"

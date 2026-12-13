@@ -186,8 +186,10 @@ exec(args: string): string
 					line += sys->sprint("... [line cut: %d characters]\n", full);
 					cutlines++;
 				}
-				# Format with line number
-				l := sys->sprint("%5d\t%s", lineno + 1, line);
+				# Format with line number.  By concatenation: %s ends at
+				# a NUL, and the rest of the line, its newline with it,
+				# was lost (the next line was joined to its number).
+				l := sys->sprint("%5d\t", lineno + 1) + line;
 				result += l;
 				nbytes += len l;
 				linesread++;
@@ -275,6 +277,10 @@ getline(f: ref Iobuf): (string, int, int)
 	line := "";
 	n := 0;
 	for(;;) {
+		# A NUL shown as U+2400: a string with one in it is cut there
+		# wherever it meets C.
+		if(c == 0)
+			c = 16r2400;
 		if(n < MAX_LINE || c == '\n')
 			line[len line] = c;
 		n++;

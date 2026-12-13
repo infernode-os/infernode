@@ -750,6 +750,7 @@ dis/tests/destructor_test.dis
 dis/tests/devprog_nslock_test.dis
 dis/tests/devprog_read_test.dis
 dis/tests/dhcp_test.dis
+dis/tests/dns_answer_test.dis
 dis/tests/dp9ik_test.dis
 dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
@@ -888,6 +889,7 @@ dis/tests/msg_triage_test.dis
 dis/tests/parread_test.dis
 dis/tests/ninepsrc_config_test.dis
 dis/tests/nmea_test.dis
+dis/tests/nsreadonly_test.dis
 dis/tests/opus_test.dis
 dis/tests/originfs_test.dis
 dis/tests/ninep_bench.dis

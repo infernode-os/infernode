@@ -28,22 +28,26 @@ done
 
 P="$ROOT/.ns_topology_test"
 trap 'rm -rf "$P".*' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport 2)
 FF=$(printf '\f')
 
 cat > "$P.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 user=\`{cat /dev/user}
 mkdir -p /tmp/nst/keys /tmp/nst/pipe /n/plain /n/enc /n/mem
 auth/createsignerkey -f /tmp/nst/keys/signer nst-signer > /dev/null
 auth/mkauthinfo -k 'key=/tmp/nst/keys/signer' \$user /tmp/nst/keys/default
 bind '#|' /tmp/nst/pipe
-listen -A tcp!127.0.0.1!$PORT {export /tmp/nst/pipe}
-listen -k /tmp/nst/keys/default -a aes_256_gcm tcp!127.0.0.1!$((PORT+1)) {export /tmp/nst/pipe}
-sleep 1
-mount -A tcp!127.0.0.1!$PORT /n/plain
-mount -k /tmp/nst/keys/default -C aes_256_gcm tcp!127.0.0.1!$((PORT+1)) /n/enc
+fn plainsrv { listen -A \$1 {export /tmp/nst/pipe} }
+announce $PORT plainsrv
+plain=\$port
+fn encsrv { listen -k /tmp/nst/keys/default -a aes_256_gcm \$1 {export /tmp/nst/pipe} }
+announce \${expr \$port 1 +} encsrv
+echo \$plain \$port > /.ns_topology_test.ports
+mount -A tcp!127.0.0.1!\$plain /n/plain
+mount -k /tmp/nst/keys/default -C aes_256_gcm tcp!127.0.0.1!\$port /n/enc
 memfs /n/mem
 ns > /.ns_topology_test.ns
 d=\`{grep ' /n/enc\$' /.ns_topology_test.ns | sed 's/.*#D\/([0-9]+)\/data.*/\1/'}
@@ -62,6 +66,8 @@ failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 
 [ -f "$P.done" ] || { echo "FAIL: the session did not finish"; grep -vE '^[A-Za-z0-9+/=]{30,}' "$P.log" | tail -10; exit 1; }
+# where the two listeners announced
+read PORT ENCPORT < "$P.ports"
 grep -q "^mount tcp!127.0.0.1!$PORT /n/plain\$" "$P.ns" || fail "ns does not show the plain mount's dial string: $(grep /n/plain "$P.ns")"
 grep -q "^mount '#D/[0-9]*/data' /n/enc\$" "$P.ns" || fail "ns does not show the encrypted mount as #D/n/data: $(grep /n/enc "$P.ns")"
 
@@ -79,7 +85,7 @@ grep -q '^    h0\["127\.0\.0\.1"\]$' "$P.same" && [ "$(grep -c '^    h[0-9]*\[' 
 	echo "PASS: both mounts' machine one node" || fail "the machine's nodes: $(grep '^    h[0-9]*\[' "$P.same" | tr '\n' ' ')"
 grep -q "^    h0 -->|\"$PORT · /n/plain\"| me\$" "$P.same" && echo "PASS: the plain mount an edge, by its dial string" ||
 	fail "no edge for the plain mount: $(grep -- '-->' "$P.same" | tr '\n' ' ')"
-grep -q "^    h0 -->|\"$((PORT+1)) · /n/enc<br/>encrypted\"| me\$" "$P.same" && echo "PASS: the encrypted mount an edge, through #D/n/lower, marked encrypted" ||
+grep -q "^    h0 -->|\"$ENCPORT · /n/enc<br/>encrypted\"| me\$" "$P.same" && echo "PASS: the encrypted mount an edge, through #D/n/lower, marked encrypted" ||
 	fail "no encrypted edge for /n/enc: $(grep -- '-->' "$P.same" | tr '\n' ' ')"
 grep -q '/n/mem' "$P.same" && fail "a local mount drawn without -a" || echo "PASS: a local mount left out"
 

@@ -6940,6 +6940,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 	containercross := crosssum;
 	if(row && ch >= 0)
 		containercross = ch;
+	if(row && ch < 0 && crosssum == 0 && nitems(la) == 0 && editroot(b))
+		crosssum = ir(lineheight(st, face(st)));	# an editable container has a line if it is empty (flex-container-line-if-empty-vertical-writing-mode)
 	if(row && ch < 0)	# auto height: still bound by min- and max-height
 		containercross = clamph(b, crosssum + vextra(b), cbh) - vextra(b);
 	if(!row)
@@ -17210,6 +17212,30 @@ fitfrac(b: ref Box, cw: int): real
 	} else if(wv.kind != Style->Lauto && wv.kind != Style->Lmax && wv.kind != Style->Lmin && wv.kind != Style->Lfit)
 		return 0.0;	# a percentage, calc(): taken as given
 	return b.fmx - real cw;
+}
+
+nitems(la: array of ref Fline): int
+{
+	n := 0;
+	for(i := 0; i < len la; i++)
+		n += len la[i].items;
+	return n;
+}
+
+# the element that starts an editing host: contenteditable, its
+# parent not (Blink's HasLineIfEmpty)
+editroot(b: ref Box): int
+{
+	d := curdoc;
+	n := b.node;
+	if(d == nil || n <= 0 || n >= d.n || d.nodes[n] == nil)
+		return 0;
+	if(!d.hasattr(n, "contenteditable") || lower(d.attr(n, "contenteditable")) == "false")
+		return 0;
+	p := d.nodes[n].parent;
+	if(p > 0 && p < d.n && d.nodes[p] != nil && d.hasattr(p, "contenteditable") && lower(d.attr(p, "contenteditable")) != "false")
+		return 0;	# (an empty value is true)
+	return 1;
 }
 
 # A reversed row as wide as its items, packed at its end: from where

@@ -96,7 +96,7 @@ log "install $APK"
 adb install -r "$APK"
 adb shell settings put system screen_off_timeout 600000
 adb shell svc power stayon true
-adb shell locksettings set-pin 2580 || true
+adb shell settings put global stay_on_while_plugged_in 7 || true
 adb shell settings put secure lock_screen_allow_private_notifications 1 || true
 adb shell settings put secure lock_screen_show_notifications 1 || true
 adb shell settings put secure lock_screen_show_silent_notifications 1 || true
@@ -104,13 +104,23 @@ adb shell settings put secure lock_screen_show_silent_notifications 1 || true
 adb emu geo fix 99.8325 19.9105 || true
 adb logcat -c
 
-adb shell input keyevent KEYCODE_WAKEUP
+# Awake and unlocked before recording (the PIN is set only for the
+# lock-screen step at the end, so nothing locks the phone mid-run).
+awake() {
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard || true
+  adb shell input keyevent 82 || true
+  sleep 2
+  log "power: $(adb shell dumpsys power | grep -m1 mWakefulness= | tr -d '\r ')"
+}
+awake
 adb shell input keyevent KEYCODE_HOME
 record &
 REC=$!
 sleep 3
 shot home
 
+awake
 log "launch InferNode"
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 if wait_text 'What InferNode uses' 120; then
@@ -198,6 +208,7 @@ shot notifications
 adb shell cmd statusbar collapse
 sleep 2
 
+adb shell locksettings set-pin 2580 || true
 log "lock the phone"
 adb shell input keyevent KEYCODE_SLEEP
 sleep 6

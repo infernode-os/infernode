@@ -1925,6 +1925,19 @@ counting 0.27 and 0.29, strings 0.44 and 0.40, lists 6.3 and 6.2,
    knob, and the fairness between the two kinds of Prog is what to
    measure with it.
 
+**The clock it needs (2026-12-13).**  The timing reads `osusectime()`
+twice round a slice of tens of microseconds.  The Windows emulator's
+counted in whole milliseconds (`GetSystemTime`), so a slice measured
+0, or 1000 or more when a tick fell inside it, and the count was cut
+to a quarter or less at random: far more hand-offs of the VM than
+the rule intends, on Windows alone.  Windows CI ended in `alloc:D2B`
+(#1364, a use-after-free there since November that nobody has
+reproduced off Windows) in 3 of 4 runs of this branch and in none of
+master's last 10; more hand-offs are more chances for it, though
+that this is why is not shown.  `emu/Nt/os.c` now reads
+`GetSystemTimePreciseAsFileTime`.  A port with a coarse
+`osusectime` has the same fault.
+
 ### A first visit: where the time is, and the lexer (2026-12-12)
 
 With kept code, a site's second page costs little; its first still

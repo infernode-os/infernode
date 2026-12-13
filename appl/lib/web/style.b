@@ -1427,6 +1427,17 @@ stateof(n: int): int
 
 # t names one of the pseudo-elements name or every and states each of
 # which it is in: scroll-marker|target-current, scroll-button(up)|enabled
+pecur := 0;	# the column marker being styled is the current one
+
+blockified(st: ref St): ref St
+{
+	if(st == nil || st.display != Dinline && st.display != Dinlineblock)
+		return st;
+	st = ref *st;
+	st.display = Dblock;
+	return st;
+}
+
 pestatesmatch(t, name, every: string): int
 {
 	for(i := 0; i < len t; i++)
@@ -1448,7 +1459,11 @@ pestatesmatch(t, name, every: string): int
 			;
 		case t[i+1:j] {
 		"target-current" =>
-			if(name != "scroll-marker" || !(st & Stcurrent))
+			if(name == "column::scroll-marker") {
+				pstateasked = 1;	# which column is current a layout knows (Layout->scrollstate)
+				if(!pecur)
+					return 0;
+			} else if(name != "scroll-marker" || !(st & Stcurrent))
 				return 0;
 		"enabled" =>
 			if(bit == 0 || !(st & bit))
@@ -4174,7 +4189,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	}
 	lastenv = ref *env;	# for light-dark() in colours parsed without a context
 	setdpr(env);
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St);
+	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St);
 	cqcomp = c;
 	m := matcher(d, env);
 	root := d.root();
@@ -4342,7 +4357,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				scopes = scopeindexes(d, f, s, env);
 		}
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
-			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St);
+			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St);
 		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, prev.st[root]);
 		seen: list of int;
 		starts: list of int;
@@ -4397,7 +4412,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	setdpr(env);
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
-		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n));
+		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n));
 	cqcomp = c;
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
@@ -4430,6 +4445,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				ps := c.st[pp];
 				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				c.sbutton[n] = nil;
+				c.colmarker[n] = nil;
 				if(ps == nil) {
 					unstyle(d, c, n, n);
 					skip = 1;
@@ -4580,7 +4596,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 	setdpr(env);
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
-		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n));
+		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n));
 	cqcomp = c;
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
@@ -4627,6 +4643,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 					extra = hd sl2 :: extra;
 				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				c.sbutton[n] = nil;
+				c.colmarker[n] = nil;
 				ps: ref St;
 				if(pp != 0)
 					ps = c.st[pp];
@@ -4701,7 +4718,7 @@ styleagain(d: ref Doc, s: ref Styles, f: ref Dom->Flat, scopes: list of (int, re
 	st := styleof(m, idx, a, ps, ctx, c, array[Nshare] of list of (string, ref Shared), pf, extra);
 	(docsib, sibnode) = (nil, 0);
 	return differ(st, prev.st[a]) || differ(c.before[a], prev.before[a]) || differ(c.after[a], prev.after[a]) ||
-		differ(c.marker[a], prev.marker[a]) || differ(c.scrollmarker[a], prev.scrollmarker[a]) || differ(c.smgroup[a], prev.smgroup[a]) || differsb(c.sbutton[a], prev.sbutton[a]) ||
+		differ(c.marker[a], prev.marker[a]) || differ(c.scrollmarker[a], prev.scrollmarker[a]) || differ(c.smgroup[a], prev.smgroup[a]) || differsb(c.sbutton[a], prev.sbutton[a]) || differsb(c.colmarker[a], prev.colmarker[a]) ||
 		differ(c.dcontent[a], prev.dcontent[a]) || differ(c.dbefore[a], prev.dbefore[a]) || differ(c.dafter[a], prev.dafter[a]) ||
 		differ(c.dfline[a], prev.dfline[a]) || differ(c.dfletter[a], prev.dfletter[a]);
 }
@@ -4769,6 +4786,7 @@ clearall(d: ref Doc, f: ref Dom->Flat, c: ref Computed, r: int)
 		if(k < len c.st)
 			(c.st[k], c.before[k], c.after[k], c.marker[k], c.firstletter[k], c.firstline[k], c.placeholder[k], c.scrollmarker[k], c.smgroup[k]) = (nil, nil, nil, nil, nil, nil, nil, nil, nil);
 			c.sbutton[k] = nil;
+			c.colmarker[k] = nil;
 		for(l := f.roots; l != nil; l = tl l)
 			if((hd l).t0 == k && (hd l).t1 != r)
 				clearall(d, f, c, (hd l).t1);
@@ -4829,6 +4847,7 @@ unstyle(d: ref Doc, c: ref Computed, n, top: int)
 		if(n < len c.st)
 			(c.st[n], c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil, nil);
 			c.sbutton[n] = nil;
+			c.colmarker[n] = nil;
 		n = next(d, n, top);
 	}
 }
@@ -4865,7 +4884,7 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 		chain = p :: chain;
 	if(chain == nil || hd chain != root)
 		return nil;	# not in the document's tree
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St);
+	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St);
 	cqcomp = c;
 	m := matcher(d, env);
 	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
@@ -5093,6 +5112,7 @@ Shared: adt {
 	dbefore, dafter:	ref St;
 	sbutton:	array of ref St;
 	dfline, dfletter:	ref St;
+	colmarker:	array of ref St;
 };
 
 # Elements whose style is computed from the same inputs -- parent style,
@@ -5129,6 +5149,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 				c.scrollmarker[n] = x.scrollmarker;
 				c.smgroup[n] = x.smgroup;
 				c.sbutton[n] = x.sbutton;
+				c.colmarker[n] = x.colmarker;
 				c.dcontent[n] = x.dcontent;
 				(c.dbefore[n], c.dafter[n]) = (x.dbefore, x.dafter);
 				(c.dfline[n], c.dfletter[n]) = (x.dfline, x.dfletter);
@@ -5250,6 +5271,20 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			c.smgroup[n] = g;
 		} else
 			c.smgroup[n] = nil;
+		c.colmarker[n] = nil;
+		if(st.smgroup && (cm := pseudostyle(pse, "column::scroll-marker", st, ctx)) != nil) {
+			# ::column::scroll-marker (Multicol 2 §5): a marker in the
+			# group for each column, the first column's current
+			pecur = 1;
+			cc := pseudostyle(pse, "column::scroll-marker", st, ctx);
+			pecur = 0;
+			if((g := c.smgroup[n]) != nil && (g.display == Dflex || g.display == Dinlineflex || g.display == Dgrid || g.display == Dinlinegrid)) {
+				# the group's items: blockified as its children are (scroll-marker-002)
+				cm = blockified(cm);
+				cc = blockified(cc);
+			}
+			c.colmarker[n] = array[] of {cm, cc};
+		}
 		c.sbutton[n] = scrollbuttons(pse, st, bp, ctx);	# siblings of its box: blockified by its parent's (scroll-buttons-layout-parent)
 	}
 	# a details element's content is in a box of its own, styled by
@@ -5272,7 +5307,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	}
 	(attrdoc, attrnode) = (oad, oan);
 	if(key != nil)
-		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n], c.dcontent[n], c.dbefore[n], c.dafter[n], c.sbutton[n], c.dfline[n], c.dfletter[n])) :: share[slot];
+		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n], c.dcontent[n], c.dbefore[n], c.dafter[n], c.sbutton[n], c.dfline[n], c.dfletter[n], c.colmarker[n])) :: share[slot];
 	return st;
 }
 
@@ -5436,7 +5471,7 @@ differsb(a, b: array of ref St): int
 pseudostyle(pse: list of (string, ref Md), name: string, parent: ref St, ctx: ref Ctx): ref St
 {
 	bp := parent;
-	if(name == "scroll-marker")
+	if(name == "scroll-marker" || name == "column::scroll-marker")
 		bp = nil;	# its box is in the scroll-marker-group's, which blockifies it if it must (scroll-marker-012)
 	return pseudostylein(pse, name, parent, bp, ctx);
 }
@@ -5456,7 +5491,7 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 			if((hd pse).t1.decl.name == "content")
 				content = 1;
 		}
-	if(n == 0 || !content && (name == "scroll-marker" || every != nil))
+	if(n == 0 || !content && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	st := cascade(sortmd(mds, n), parent, ctx);
 	if(name != "marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "scroll-marker-group" && name != "details-content" && st.content == nil)

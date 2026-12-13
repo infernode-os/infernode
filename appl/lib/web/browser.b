@@ -2590,6 +2590,7 @@ pseudo(pg: ref Pg, n: int, b: ref Box): int
 		c.marker != nil && b.st == c.marker[n] ||
 		c.scrollmarker != nil && b.st == c.scrollmarker[n] ||
 		c.smgroup != nil && b.st == c.smgroup[n] ||
+		c.colmarker != nil && (cm := c.colmarker[n]) != nil && (b.st == cm[0] || b.st == cm[1]) ||
 		c.sbutton != nil && (sb := c.sbutton[n]) != nil && (b.st == sb[0] || b.st == sb[1] || b.st == sb[2] || b.st == sb[3]);
 }
 

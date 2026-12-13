@@ -416,6 +416,7 @@ Style: module
 		sbutton:	array of array of ref St;	# its ::scroll-button()s with content: block-start, inline-start, inline-end, block-end
 		dfline:	array of ref St;	# a details element's ::details-content::first-line
 		dfletter:	array of ref St;	# and ::first-letter
+		colmarker:	array of array of ref St;	# its ::column::scroll-marker's, as a column's and the current column's
 	};
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;

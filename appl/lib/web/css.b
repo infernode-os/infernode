@@ -1227,7 +1227,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(dir == "")
 				return nil;
 			pseudo = "scroll-button(" + dir + ")" + pestates;
-		} else if(pseudo == "scroll-marker")
+		} else if(pseudo == "scroll-marker" || pseudo == "column::scroll-marker")
 			pseudo += pestates;
 		if(pseudo == "slotted") {
 			# A::slotted(B) (CSS Scoping §3.2.2): B a light node, A the
@@ -1415,6 +1415,8 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
 				if(pseudo == "details-content" && (pe == "before" || pe == "after" || pe == "first-line" || pe == "first-letter"))
 					pe = "details-content::" + pe;	# generated inside the content's box, not the element's
+				else if(pseudo == "column" && pe == "scroll-marker")
+					pe = "column::scroll-marker";	# a column's marker (Multicol 2 §5), not the element's own
 				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
@@ -1436,7 +1438,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				}
 				if(!knownpseudo(nm))
 					return (nil, i, nil);	# an unknown pseudo-class invalidates the rule
-				if(pseudo == "scroll-button" || pseudo == "scroll-marker") {
+				if(pseudo == "scroll-button" || pseudo == "scroll-marker" || pseudo == "column::scroll-marker") {
 					# a state of the pseudo-element, not of its
 					# element (::scroll-button(up):enabled,
 					# ::scroll-marker:target-current): kept with its

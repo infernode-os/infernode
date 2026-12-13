@@ -432,6 +432,7 @@ build(d: ref Doc, c: ref Computed): ref Box
 		return newbox(Kblock, 0, 0, style->anon(nil, Style->Dblock));
 	b := ref B(d, c, nil, 0, dom->flat(d), 0, Style->WMhtb, 0);	# (a vertical root: a shell in the horizontal initial containing block)
 	reusefor(d, c);
+	colgs = nil;
 	l := element(b, root);
 	reusedone(d);
 	if(l == nil) {
@@ -1033,6 +1034,8 @@ element1a(b: ref B, n: int): list of ref Box
 				after = g :: after;
 	if(st.smgroup && b.c.smgroup != nil && isscroller(box)) {
 		g := smgroupbox(b, n);
+		if(b.c.colmarker != nil && b.c.colmarker[n] != nil)
+			colgs = ref Colg(g, box, ref *b, n, g.kids, -1, 0, ctrcopy(b.counters)) :: colgs;	# its columns' markers, once they are counted
 		if(st.smgroup == 1)
 			return g :: box :: after;
 		# the buttons before the group after it (scroll-buttons-enabled)
@@ -3416,6 +3419,107 @@ lay(root: ref Box, width, height: int)
 	(lastroot, lastvw, lastvh) = (root, width, height);
 	stickies(root, 0, 0, nil, width, height);
 	number(root, 1);
+	if(colgs != nil && !colrelay && colmarkers()) {
+		# the groups have their columns' markers now: lay out again
+		# with them (column-scroll-marker-001)
+		colrelay = 1;
+		ss: list of (int, int, int);	# (where it is scrolled, as setscrolls has them)
+		for(sl := scrolledl; sl != nil; sl = tl sl)
+			if((hd sl).doc == curdoc)
+				ss = ((hd sl).box.node, (hd sl).x, (hd sl).y) :: ss;
+		scrollset = ss;
+		lay(root, width, height);
+		colrelay = 0;
+	}
+}
+
+# A multicol scroll container's ::column::scroll-marker (Multicol 2 §5):
+# one in its ::scroll-marker-group for each column the layout made, the
+# first the current one, after the markers of its elements
+Colg: adt {
+	g, box:	ref Box;	# the group, the container
+	b:	ref B;
+	n:	int;		# the container's node
+	kids:	array of ref Box;	# the group's own
+	ncol:	int;		# the markers it has, or -1
+	cur:	int;		# the current one's column
+	ctrs:	list of ref Ctr;	# the counters as they were at the group
+};
+
+ctrcopy(l: list of ref Ctr): list of ref Ctr
+{
+	r: list of ref Ctr;
+	for(; l != nil; l = tl l)
+		r = ref *hd l :: r;
+	o: list of ref Ctr;
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
+}
+colgs: list of ref Colg;
+colrelay := 0;
+
+# the current column of a multicol scroller's nc: chosen as a scroll
+# marker's target is, each column a target
+colcur(box: ref Box, mc: ref Mc, nc: int): int
+{
+	if(mc == nil || nc <= 1)
+		return 0;
+	(sx, nil, cw, ch, sw, nil) := scrollof(box);
+	a := array[nc] of ref Sttarget;
+	pos := array[nc] of int;
+	for(i := 0; i < nc; i++) {
+		a[i] = ref Sttarget(i, i * (mc.w + mc.g), 0, mc.w, ch, box);
+		t := a[i];
+		p := sx;
+		if(t.x < sx || t.w > cw)
+			p = t.x;
+		else if(t.x + t.w > sx + cw)
+			p = t.x + t.w - cw;
+		pos[i] = p;
+	}
+	if(len (a = stpick(a, pos, sx, cw, sw - cw)) == 0)
+		return 0;
+	if(sx > 0 && sx >= sw - cw)
+		return a[len a - 1].node;	# scrolled to its end: the last of those there
+	return a[0].node;
+}
+
+colmarkers(): int
+{
+	changed := 0;
+	for(l := colgs; l != nil; l = tl l) {
+		cg := hd l;
+		nc := 0;
+		if((mc := mcof(cg.box)) != nil)
+			nc = mc.n;
+		else if(ismc0(cg.box))
+			nc = 1;
+		cur := colcur(cg.box, mc, nc);
+		if(nc == cg.ncol && cur == cg.cur)
+			continue;
+		(cg.ncol, cg.cur) = (nc, cur);
+		changed = 1;
+		cm := cg.b.c.colmarker[cg.n];	# (blockified, if the group is a flex or grid container)
+		b := ref *cg.b;
+		b.counters = ctrcopy(cg.ctrs);	# (made again as often as the columns change: counted from the group each time)
+		mk: list of ref Box;
+		for(i := 0; i < nc; i++) {
+			ms := cm[0];
+			if(i == cur && cm[1] != nil)
+				ms = cm[1];
+			if((k := generated(b, cg.n, ms)) != nil)
+				mk = k :: mk;	# (generated in order: counters count up, column-scroll-marker-counters)
+		}
+		r: list of ref Box;
+		for(; mk != nil; mk = tl mk)
+			r = hd mk :: r;
+		for(i = len cg.kids - 1; i >= 0; i--)
+			r = cg.kids[i] :: r;
+		cg.g.kids = fixkids(cg.g, r);
+		setparents(cg.g, 0);	# (the group holds fixed boxes: layout containment)
+	}
+	return changed;
 }
 
 layvw, layvh: int;	# the viewport of the layout under way
@@ -3442,11 +3546,17 @@ sidem(k: ref Box, autow, lx, rx, cx, cw: int): (int, int)
 # as much as negative ones widen it by, on either side, as Blink has it
 # (floats-wrap-bfc-with-margin-001; -006.tentative, which wants a
 # negative margin away from the float not counted, Blink fails too)
-sideneed(eml, emr, nil, nil, nil, nil: int): int
+sideneed(k: ref Box, eml, emr: int): int
 {
 	need := eml + emr;
 	if(need < 0)
 		need = -need;
+	# and its own borders and padding: a border box cannot be narrower,
+	# so where the room is narrower still it moves down past the floats
+	# (column-scroll-marker-001's reference: a flow-root after floats
+	# that fill the line)
+	if((w := eml + emr + hextra(k)) > need)
+		need = w;
 	return need;
 }
 
@@ -3984,6 +4094,10 @@ scrollsize(b: ref Box): (int, int, int, int)
 				my = b.bt + b.pt + g.rend;
 			break;
 		}
+	# a multicol box's, its columns: those that overflow it inline
+	# (column-scroll-marker-007, scrolled to its last)
+	if((mc := mcof(b)) != nil && mc.n > 1 && (e := b.bl + b.pl + mc.n * mc.w + (mc.n - 1) * mc.g) > mx)
+		mx = e;
 	sw := mx - b.bl + b.pr;
 	sh := my - b.bt + b.pb;
 	# boxes positioned in it take in their margin boxes, not its end
@@ -5196,7 +5310,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 {
 	if(b.kind == Kblock && b != mcbusy && ismc(b)) {
 		(n, w, g) := mccols(b, b.w - hextra(b));
-		if(n > 1) {
+		if(n > 1 || n == 1 && specheight(b, cbh) >= 0) {	# one column of a fixed height: what does not fit, in columns beyond it (column-scroll-marker-013)
 			# laid out as one column as wide as a column, then cut
 			full := b.w;
 			ob := mcbusy;
@@ -5485,7 +5599,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					# as Blink measures it (floats-wrap-bfc-with-margin-001)
 					autow := (k.st.width.kind == Style->Lauto || stretchkw(k.st.width)) && k.kind != Ktable;
 					(eml, emr) := sidem(k, autow, lx, rx, cx, cw);
-					need := sideneed(eml, emr, lx, rx, cx, cw);
+					need := sideneed(k, eml, emr);
 					# a min-width or max-width of stretch is the room's
 					# (stretch/bfc-next-to-float-2)
 					smin := stretchkw(k.st.minwidth);
@@ -5539,7 +5653,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 									(lx, rx) = (l2, r2);
 									if(autow) {	# (a table's need, or a box's of a width, stays: floats-wrap-bfc-006)
 										(eml, emr) = sidem(k, autow, lx, rx, cx, cw);
-										need = sideneed(eml, emr, lx, rx, cx, cw);
+										need = sideneed(k, eml, emr);
 									}
 									if(rx - lx < need)
 										break;
@@ -5570,7 +5684,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 						(lx, rx) = band(fc, cy + ky, cy + ky + bh, cx, cx + cw);
 						if(autow) {	# (a table's need, or a box's of a width, stays: floats-wrap-bfc-006)
 							(eml, emr) = sidem(k, autow, lx, rx, cx, cw);
-							need = sideneed(eml, emr, lx, rx, cx, cw);
+							need = sideneed(k, eml, emr);
 						}
 					}
 					# where it fits, a negative margin on a side a float
@@ -30293,6 +30407,18 @@ scrollstate(root: ref Box, c: ref Style->Computed): array of int
 		for(; gl != nil; gl = tl gl)
 			if(cur[(hd gl).t1])
 				r[(hd gl).t0] |= Style->Stcurrent;
+	}
+	# a multicol scroller's current column, above the bits: its
+	# ::column::scroll-marker's (column-scroll-marker-007)
+	for(cl := colgs; cl != nil; cl = tl cl) {
+		cg := hd cl;
+		if(cg.b.c != c || cg.n >= len r)
+			continue;
+		mc := mcof(cg.box);
+		nc := 0;
+		if(mc != nil)
+			nc = mc.n;
+		r[cg.n] |= (colcur(cg.box, mc, nc) + 1) << 8;
 	}
 	(sttargets, stlinks, stids, stseen) = (nil, nil, nil, nil);
 	return r;

@@ -139,7 +139,14 @@ is bound over its
 9front's
 .I rcpu
 serves its whole name space there.
-This serves a tree of its own with those files in it and nothing else of this machine:
+This serves a tree of its own with those files in it and nothing else of this machine.
+The tree's directories are in a memory file system
+.RI ( memfs (4))
+that is the session's alone, 64K at most: what the far end creates, renames or
+removes there is in memory, and gone with the session, and nothing is made in
+this machine's
+.BR /tmp .
+The files are
 .B fd/10 fd/11 fd/12
 .BR dev/cons ,
 .BR mnt/cpunote/data ,
@@ -150,6 +157,10 @@ raw, as rio sends one, and
 .BR env/rstatus ,
 where the server leaves the command's exit status, which becomes
 .IR rcpu 's.
+.PP
+.B "rcpu -t"
+makes no connection and runs no command: it serves that tree on its standard
+input until that is hung up, which is how the tree is tested.
 .PP
 Where this machine has a display, a 9front graphical program run this
 way draws in a window here, as one run with 9front's

@@ -1370,6 +1370,7 @@ dis/tests/tls_record_test.dis
 dis/tests/random_fail_test.dis
 dis/tests/cnsa_mode_test.dis
 dis/tests/secstored_test.dis
+dis/tests/rcpu_tree_test.dis
 dis/tests/wstat_owner_test.dis
 dis/tests/file2chan_gaveup_test.dis
 dis/tests/dial_kernel_test.dis

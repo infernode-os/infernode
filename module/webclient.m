@@ -78,6 +78,15 @@ Webclient: module {
 	IDLEMS: con 30*1000;
 	setidle:	fn(ms: int);
 
+	# How many redirects (301, 302, 303, 307, 308) a request follows,
+	# for this load of the module: MAXREDIRECTS at first.  With 0 none
+	# is followed and the redirect is the response.  A 307 or 308 is
+	# followed with the request's body, to whatever origin the server
+	# names: a caller whose body is a secret (a token endpoint's) sets
+	# 0.
+	MAXREDIRECTS: con 10;
+	setredirects:	fn(n: int);
+
 	# Host, Content-Length and Transfer-Encoding are the request's own:
 	# ones among hdrs are not sent.  Credentials among hdrs go no
 	# further than the origin asked (scheme, host and port).

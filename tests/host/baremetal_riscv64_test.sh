@@ -167,7 +167,7 @@ build_kernel() {
         "/dis/tktest.dis=$BUILD/tktest.dis"
         "/dis/isotest.dis=$BUILD/isotest.dis"
         "/dis/dossrv.dis=$ROOT/dis/dossrv.dis"
-        "/dev=" "/net=" "/prog=" "/usb=" "/chan=" "/env=" "/icons="
+        "/dev=" "/net=" "/prog=" "/usb=" "/chan=" "/env=" "/icons=" "/acme=" "/xenith="
         "/dis/sh.dis=$ROOT/dis/sh.dis"
         "/dis/lib/filepat.dis=$ROOT/dis/lib/filepat.dis"
         "/dis/lib/string.dis=$ROOT/dis/lib/string.dis"
@@ -435,14 +435,16 @@ PYEOF
 
 #
 # A card with the userspace on it, as a board's card is: tools/mkcard.py
-# writes dis/, lib/, fonts/ and a writable usr/ into a FAT32 partition,
+# writes dis/, lib/, fonts/, acme/ and xenith/ (their own commands: win,
+# adiff, ...) and a writable usr/ into a FAT32 partition,
 # and rootpath "local" tells osinit to grow /dis and /lib from it. 256MB,
 # a power of two, because QEMU's SD model will not present anything else.
 #
 make_card() {
     printf 'local\n' > "$BUILD/rootpath"
     python3 "$ROOT/tools/mkcard.py" "$1" 256 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /usr= /rootpath="$BUILD/rootpath" > "$BUILD/mkcard.txt" 2>&1
+        /fonts="$ROOT/fonts" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
+        /rootpath="$BUILD/rootpath" > "$BUILD/mkcard.txt" 2>&1
 }
 
 want_platform() {
@@ -515,6 +517,7 @@ run_riscvvirt() {
     rcheck "the card is a virtio disk" "init: /dev/sd0: type 0x0c"
     rcheck "userspace comes off the card" "init: /dis grown from /n/dos/dis"
     rcheck "/usr is the card's, writable" "init: /usr from /n/dos/usr (writable)"
+    rcheck "Xenith's commands come off the card" "init: /xenith grown from /n/dos/xenith"
     rcheck "DHCP answers over virtio-net" "etherusb: 10.0.2.15 mask"
     rcheck "the framebuffer is configured through fw_cfg" "fb:   ramfb 1280x720x32"
     rcheck "the keyboard and the tablet are found" "(absolute pointer)"

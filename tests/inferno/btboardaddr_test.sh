@@ -25,6 +25,9 @@ mkdir -p $T
 # a command line as a 3B+'s firmware writes it, and one with no serial
 echo 'bcm2708_fb.fbwidth=656 bcm2709.boardrev=0xa020d3 bcm2709.serial=0xfaca4c8e smsc95xx.macaddr=B8:27:EB:CA:4C:8E console=ttyAMA0,115200' > $T/args3b
 echo 'console=ttyAMA0,115200 root=/dev/mmcblk0p2' > $T/argsnone
+# a Pi 5's: no serial; the kernel puts the board's MAC in /env/ethermac
+echo 'smsc95xx.macaddr=2C:CF:67:3C:2E:0D console=ttyAMA10,115200' > $T/args5
+echo '2c:cf:67:3c:2e:0d' > $T/mac5
 
 # up <dir> <controller address>: a mock controller there, bt9p over it, up
 fn up {
@@ -54,9 +57,17 @@ if {! ~ $"v 'b8:27:eb:60:e6:24'} {
 	raise 'fail:a second btboardaddr changed the board address: '^$"v
 }
 
-# no serial on the command line: left at the default, and it says so
+# a Pi 5: the patch's default and no serial, so the board's MAC
+up $T/pi5 43:45:c0:00:1f:ac
+btboardaddr -m $T/pi5/bt -b $T/args5 -e $T/mac5
+v=`{cat $T/pi5/bt/addr}
+if {! ~ $"v '2c:cf:67:3c:2e:0d'} {
+	raise 'fail:a Pi 5 at the patch default was not given its MAC 2c:cf:67:3c:2e:0d: '^$"v
+}
+
+# no serial on the command line and no MAC: left at the default, and it says so
 up $T/noserial 43:45:c0:00:1f:ac
-if {btboardaddr -m $T/noserial/bt -b $T/argsnone >[2] $T/noserial.err} {
+if {btboardaddr -m $T/noserial/bt -b $T/argsnone -e $T/nomac >[2] $T/noserial.err} {
 	raise 'fail:btboardaddr succeeded with no serial to make an address from'
 }
 v=`{cat $T/noserial/bt/addr}

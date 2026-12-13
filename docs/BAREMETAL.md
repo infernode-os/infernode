@@ -152,7 +152,7 @@ end of each machine's list.
     # 256: virt takes any size, but QEMU's SD card model (raspi3b, below)
     # refuses one that is not a power of two.
     printf 'local\n' > /tmp/rootpath;  : > /tmp/skiplogon
-    tools/mkcard.py card.img 256 /dis=dis /lib=lib /fonts=fonts /icons=icons /usr= \
+    tools/mkcard.py card.img 256 /dis=dis /acme=acme /xenith=xenith /lib=lib /fonts=fonts /icons=icons /usr= \
         /rootpath=/tmp/rootpath /skiplogon=/tmp/skiplogon
 
     qemu-system-aarch64 -M virt -cpu cortex-a53 -smp 4 -m 1024 \

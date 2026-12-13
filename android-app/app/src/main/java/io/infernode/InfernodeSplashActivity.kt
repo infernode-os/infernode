@@ -55,7 +55,12 @@ class InfernodeSplashActivity : Activity() {
             Log.i(TAG, "asset extraction took ${System.currentTimeMillis() - t0} ms")
             activity.runOnUiThread {
                 if (!activity.isFinishing) {
-                    activity.startActivity(Intent(activity, InfernodeSDLActivity::class.java))
+                    // A file shared to InferNode (InfernodeShareActivity)
+                    // goes on with the launch: the SDL activity hands its
+                    // path to emu.
+                    val next = Intent(activity, InfernodeSDLActivity::class.java)
+                    next.data = activity.intent?.data
+                    activity.startActivity(next)
                     activity.finish()
                 }
             }

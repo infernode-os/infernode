@@ -80,16 +80,19 @@ tap_text() {    # $1 regex
 record() {
   local i
   for i in 1 2 3 4 5 6; do
-    adb shell screenrecord --size 720x1600 --bit-rate 6000000 --time-limit 170 "/sdcard/rec-$i.mp4" || break
+    adb shell screenrecord --bit-rate 6000000 --time-limit 170 "/sdcard/rec-$i.mp4" || break
     [ -f "$OUT/.stop" ] && break
   done
 }
 
 # A real phone's screen: the emulator's own default is 320x640 at mdpi,
 # where the app's phone-sized text overflows (the workflow sets the
-# 1080x2400 skin; this sets a Pixel-class density to match).
-adb shell wm size 1080x2400 || true
-adb shell wm density 420 || true
+# 720x1600 skin; at 280 dpi that is the same 411 dp wide layout as a
+# 1080x2400 Pixel at 420 dpi, and lighter for a software GPU).
+adb shell wm size 720x1600 || true
+adb shell wm density 280 || true
+# No ANR dialogs over the recording (System UI is slow on a software GPU).
+adb shell settings put global hide_error_dialogs 1 || true
 log "screen $(adb shell wm size | tr -d '\r' | tail -1), $(adb shell wm density | tr -d '\r' | tail -1)"
 
 log "install $APK"
@@ -113,6 +116,14 @@ awake() {
   sleep 2
   log "power: $(adb shell dumpsys power | grep -m1 mWakefulness= | tr -d '\r ')"
 }
+noanr() {      # tap Wait on any "isn't responding" dialog
+  dump
+  if find_text "isn't responding" >/dev/null; then
+    log "ANR dialog: tapping Wait"
+    tap_text '^Wait$' || true
+    sleep 2
+  fi
+}
 awake
 adb shell input keyevent KEYCODE_HOME
 record &
@@ -126,13 +137,15 @@ adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 if wait_text 'What InferNode uses' 120; then
   shot disclosure
   sleep 6            # let the viewer read the notice
-  tap_text '^Continue$'
+  noanr
+  tap_text '^Continue$' || { noanr; tap_text '^Continue$'; } || true
 else
   log "disclosure did not appear"
   shot no-disclosure
 fi
 
 sleep 5
+noanr
 shot after-continue
 
 resumed() { adb shell dumpsys activity activities | grep -m1 -E 'mResumedActivity|topResumedActivity' ; }
@@ -141,7 +154,8 @@ resumed() { adb shell dumpsys activity activities | grep -m1 -E 'mResumedActivit
 if wait_text 'Let InferNode handle texts' 30; then
   shot assistant-offer
   sleep 6
-  tap_text '^Open settings$'
+  noanr
+  tap_text '^Open settings$' || { noanr; tap_text '^Open settings$'; } || true
   sleep 4
   shot settings
   tap_text '^Default digital assistant app$' || tap_text '^Assist app$' || true
@@ -184,9 +198,10 @@ log "granted: $(adb shell dumpsys package $PKG | grep -E 'permission\.(SEND_SMS|
 
 # Let InferNode come up (first run extracts its runtime, then the logon).
 sleep 35
+noanr
 shot logon
 W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); SW=${W%x*}; SH=${W#*x}
-adb shell input tap $((SW / 2)) $((SH * 54 / 100))
+adb shell input tap $((SW / 2)) $((SH * 50 / 100))
 sleep 1
 adb shell input text 'review2580'
 adb shell input keyevent KEYCODE_ENTER
@@ -195,6 +210,7 @@ shot logon-2
 adb shell input text 'review2580'
 adb shell input keyevent KEYCODE_ENTER
 sleep 20
+noanr
 shot running
 
 # A text to the phone's own number: the emulator delivers it back as an

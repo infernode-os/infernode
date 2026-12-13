@@ -61,6 +61,14 @@ starts := 0;
 cancels := 0;
 sentpartial := 0;
 ttstext: list of (int, string);	# fid, text
+ttslog := "";	# every text written to tts, in order: ctl's "said"
+
+strip(t: string): string
+{
+	while(len t > 0 && (t[len t - 1] == '\n' || t[len t - 1] == ' '))
+		t = t[0:len t - 1];
+	return t;
+}
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -105,8 +113,8 @@ serve(ctl, audio, text, tts, voices: ref Sys->FileIO)
 	(off, nil, nil, rc) := <-ctl.read =>
 		if(rc != nil)
 			rc <-= (slice(array of byte sys->sprint(
-				"name fake\nrate %d\nvoice %s\nlang %s\nmodel %s\nheard %d\npeak %d\nstarts %d\ncancels %d\nhint %s\n",
-				Rate, voice, lang, model, lastheard, lastpeak, starts, cancels, hint), off), nil);
+				"name fake\nrate %d\nvoice %s\nlang %s\nmodel %s\nheard %d\npeak %d\nstarts %d\ncancels %d\nhint %s\nsaid %s\n",
+				Rate, voice, lang, model, lastheard, lastpeak, starts, cancels, hint, ttslog), off), nil);
 	(nil, data, nil, wc) := <-ctl.write =>
 		if(wc != nil)
 			wc <-= ctlwrite(string data);
@@ -158,6 +166,11 @@ serve(ctl, audio, text, tts, voices: ref Sys->FileIO)
 			continue;
 		}
 		ttsset(fid, string data);
+		# what was given to be said, piece by piece, for the tests of
+		# how speech(4) cuts and rewrites it
+		if(ttslog != "")
+			ttslog += " | ";
+		ttslog += strip(string data);
 		wc <-= (len data, nil);
 	(off, count, fid, rc) := <-tts.read =>
 		if(rc == nil)

@@ -21,10 +21,18 @@ fail() { echo "FAIL: $1"; failed=1; }
 mkdir -p "$T/m"
 net=""
 [ "${SPEECHMODEL_NET:-0}" = 1 ] && net="bind -a '#I' /net; ndb/cs; speechmodel -p /tmp/prog ggml-tiny.en.bin > /tmp/fetch >[2=1]; speechmodel > /tmp/list2;"
-SDL_VIDEODRIVER=dummy timeout 300 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -c '#U*$T' /tmp; bind -c '#U*$T/m' /lib/speech/models; speechmodel > /tmp/list; speechmodel nosuch.bin > /tmp/bad >[2=1]; $net echo R done > /tmp/done; echo halt > /dev/sysctl" </dev/null >"$T/log" 2>&1
+# a model in several files (a line "with" for each of the others), as
+# if fetched, in a directory of its own: removed, all of it goes
+mkdir -p "$T/w"
+for f in parakeet-tdt-0.6b-v2.onnx parakeet-tdt-0.6b-v2.decoder parakeet-tdt-0.6b-v2.joiner parakeet-tdt-0.6b-v2.tokens ggml-base.en.bin; do echo x > "$T/w/$f"; done
+SDL_VIDEODRIVER=dummy timeout 300 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -c '#U*$T' /tmp; bind -c '#U*$T/m' /lib/speech/models; speechmodel > /tmp/list; speechmodel nosuch.bin > /tmp/bad >[2=1]; $net bind -c '#U*$T/w' /lib/speech/models; speechmodel -d parakeet-tdt-0.6b-v2.onnx >[2] /tmp/del.err; ls /lib/speech/models > /tmp/left; echo R done > /tmp/done; echo halt > /dev/sysctl" </dev/null >"$T/log" 2>&1
 [ -f "$T/done" ] || { fail "the driver did not finish"; tail -5 "$T/log"; exit 1; }
 grep -q '^model	ggml-base.en.bin	141 MB	not fetched' "$T/list" && grep -q '^model	ggml-tiny.en.bin	74 MB	not fetched' "$T/list" &&
 	pass "the catalogue listed, nothing fetched in an empty directory" || fail "list: $(cat "$T/list")"
+grep -q '^model	parakeet-tdt-0.6b-v2.onnx	622 MB' "$T/list" && [ "$(grep -c '^with	parakeet-tdt-0.6b-v2\.' "$T/list")" = 3 ] &&
+	pass "a model in several files listed with the files that come with it" || fail "the Parakeet lines: $(grep parakeet "$T/list")"
+[ "$(sed 's|.*/||' "$T/left" | tr '\n' ' ')" = "ggml-base.en.bin " ] &&
+	pass "removing such a model removes its other files and nothing else" || fail "left after -d: $(cat "$T/left" | tr '\n' ' ') $(cat "$T/del.err" 2>/dev/null)"
 grep -q 'no model nosuch.bin' "$T/bad" && pass "a name not in the catalogue refused" || fail "nosuch: $(cat "$T/bad")"
 if [ -n "$net" ]; then
 	want=$(awk '$1 == "ggml-tiny.en.bin" {print $3}' lib/speech/catalog)

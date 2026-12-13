@@ -754,17 +754,23 @@ Vad.talker(v: self ref Vad, r, steady: int): int
 		return 1;
 	}
 	if(r > v.voice){
-		v.voice += (r - v.voice) / 4;
+		v.voice += (r - v.voice) / 2;
 		v.voiced++;
 		return 1;
 	}
-	if(r * 2 >= v.voice){
-		v.voice += (r - v.voice) / 8;
+	# The level is that of the talker's loudest sounds, up at once and
+	# hardly down (the room's voice 8 dB under has syllables half as
+	# loud as the talker's middling ones, and each kept the talk open:
+	# measured against the talker's loudest, none does).  Brought
+	# down an eighth of the way by each sound over half of it, it was
+	# the level of the next loudest voice within a second of the talker
+	# stopping, and that voice went on as the talker (a voice 8 dB
+	# under: tests/host/speech_room_test.sh, and two phones).
+	if(r * Talkerdrop >= v.voice){
+		v.voice -= v.voice / 1024;
 		v.voiced++;
 		return 1;
 	}
-	if(r * Talkerdrop >= v.voice)
-		return 1;
 	# Steady sound well under a level that was only ever held for a
 	# moment: the moment was not the talker (the microphone's own
 	# opening, an "mm" from across the room: the phone took each for
@@ -1402,8 +1408,7 @@ newstream(): (ref Sys->FD, string)
 micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 {
 	buf := array[Micchunk] of byte;
-	# counted in bytes of sound, not reads: a phone's microphone gives
-	# less than a chunk at a time
+	nbuf := 0;
 	armed := 0;
 	held := array[(Pausequiet + 1) * Micchunk] of byte;
 	nheld := 0;
@@ -1415,6 +1420,8 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 	# the last half second, for a talker who begins over the room's voices
 	lead := array[Leadkeep * Micchunk] of byte;
 	nlead := 0;
+	vhist := array[Leadkeep] of {* => 0};	# the talker's level, a chunk each, the oldest at vh
+	vh := 0;
 	base := 0;	# the level the room's voices had when a far louder one began
 	over := 0;	# and for how long it has gone on
 	taken := 0;
@@ -1427,12 +1434,25 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		* =>
 			;
 		}
-		n := sys->read(mic, buf, len buf);
-		if(n <= 0)
+		# A microphone gives what it has, not a chunk: 10 ms at a time
+		# on one machine, other pieces on a phone.  Everything below is
+		# reckoned in chunks (the level's rise, how long a sound has
+		# gone on, half a second back), so the sound is made up into
+		# whole ones first: counted a read at a time, each rule ran at
+		# another speed on each machine.
+		got := sys->read(mic, buf[nbuf:], len buf - nbuf);
+		if(got <= 0)
 			return;
 		# duplex half: what plays is not heard back
-		if(speaking && duplex == "half")
+		if(speaking && duplex == "half"){
+			nbuf = 0;
 			continue;
+		}
+		nbuf += got;
+		if(nbuf < len buf)
+			continue;
+		n := nbuf;
+		nbuf = 0;
 		# the pause that ends it, if it is to end itself: the talker's
 		# pause, whatever else the room goes on saying
 		total += n;
@@ -1463,11 +1483,16 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		}
 		lead[nlead:] = buf[0:n];
 		nlead += n;
-		if(armed && said && !taken && v.voice > 0 && sp){
-			if(base == 0 && r >= v.voice * Talkerover)
-				base = v.voice;
+		# measured against the level of half a second ago: the level
+		# itself has risen with the voice by the time it is looked at
+		was := vhist[vh];
+		if(armed && said && !taken && was > 0 && sp){
+			if(base == 0 && r >= was * Talkerover)
+				base = was;
 			if(base > 0 && r >= base * Talkerover)
 				over += n;
+			else if(base > 0 && r * 2 >= base * Talkerover)
+				;	# a syllable's dip
 			else{
 				base = 0;
 				over = 0;
@@ -1485,11 +1510,11 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 				v.voiced = Talkermin;
 				quiet = 0;
 			}
-		}else if(!sp){
+		}else if(!sp && over == 0)
 			base = 0;
-			over = 0;
-		}
 		mine := sp && v.talker(r, loud >= Talkerrun * Micchunk);
+		vhist[vh] = v.voice;
+		vh = (vh + 1) % len vhist;
 		micfloor = v.floor;
 		micpeak = v.peak;
 		if(mine)

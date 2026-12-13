@@ -107,6 +107,14 @@ else
 	SPEECH_SAYS="$SPEECH_SAYS, tts none"
 fi
 
+ONNX_PREFIX=${ONNX_PREFIX:-$HOME/sdks/onnxruntime-ios-$SDL3_SLICE-arm64}
+if [ -f "$ONNX_PREFIX/include/onnxruntime_c_api.h" ] && [ -d "$ONNX_PREFIX/onnxruntime.framework" ] && [ -f "$FLITE_PREFIX/lib/libflite.a" ]; then
+	SPEECH_SAYS="$SPEECH_SAYS, onnx (Parakeet, Kokoro)"
+	ONNX_FRAMEWORK="$ONNX_PREFIX/onnxruntime.framework"
+else
+	ONNX_FRAMEWORK=""
+fi
+
 echo "=== InferNode iOS app build (Phase 2b) — $MODE; speech: $SPEECH_SAYS ==="
 
 # --- host / SDK checks --------------------------------------------------
@@ -136,7 +144,7 @@ cd "$ROOT/emu/iOS"
 find . -maxdepth 1 \( -name '*.o' -o -name 'o.emu' -o -name 'emu.root.*' -o -name 'emu.c' \) -delete 2>/dev/null || true
 # shellcheck disable=SC2086
 mk -f mkfile-g IOSSDK="$IOSSDK" IOSTRIPLE="$IOSTRIPLE" IOSMIN="$IOSMIN" \
-	$MK_GUI SPEECH_SLICE="$SDL3_SLICE" WHISPER_PREFIX="$WHISPER_PREFIX" FLITE_PREFIX="$FLITE_PREFIX" \
+	$MK_GUI SPEECH_SLICE="$SDL3_SLICE" WHISPER_PREFIX="$WHISPER_PREFIX" FLITE_PREFIX="$FLITE_PREFIX" ONNX_PREFIX="$ONNX_PREFIX" \
 	EMUOPTIONS=-DEMU_NO_MAIN libemu >/dev/null || {
 		echo "ERROR: libemu.a build failed" >&2; exit 1; }
 
@@ -214,6 +222,12 @@ rm -f "$APPDIR"/root/lib/speech/models/*.bin "$APPDIR"/root/lib/speech/models/.*
 rm -f "$APPDIR"/root/lib/speech/models/*.onnx "$APPDIR"/root/lib/speech/models/*.decoder \
 	"$APPDIR"/root/lib/speech/models/*.joiner "$APPDIR"/root/lib/speech/models/*.tokens 2>/dev/null || true
 rm -rf "$APPDIR"/root/lib/speech/voices
+# ONNX Runtime, for the speech engine's onnx voices and recogniser: the
+# framework inside the app, which the engine opens at first use.
+if [ -n "$ONNX_FRAMEWORK" ]; then
+	mkdir -p "$APPDIR/Frameworks"
+	cp -R "$ONNX_FRAMEWORK" "$APPDIR/Frameworks/"
+fi
 # Mountpoint dirs the boot mounts/binds onto (/n via mntgen, /tmp, /usr,
 # /mnt). macOS gets these from the full repo it boots from; the bundle
 # must supply them or `mount {mntgen} /n` (and the /usr,/tmp binds) fail
@@ -294,6 +308,11 @@ PY
 )}"
 	echo "  profile : $(/usr/libexec/PlistBuddy -c 'Print:Name' /tmp/_pp.plist 2>/dev/null)"
 	echo "  identity: $IDENTITY"
+	# what is inside is signed first
+	if [ -d "$APPDIR/Frameworks/onnxruntime.framework" ]; then
+		codesign --force --sign "$IDENTITY" --timestamp=none "$APPDIR/Frameworks/onnxruntime.framework" || {
+			echo "ERROR: codesign of onnxruntime.framework failed" >&2; rm -f "$ENT"; exit 1; }
+	fi
 	codesign --force --sign "$IDENTITY" --entitlements "$ENT" \
 		--generate-entitlement-der --timestamp=none "$APPDIR" || {
 			echo "ERROR: device codesign failed" >&2; rm -f "$ENT"; exit 1; }

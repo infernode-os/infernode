@@ -11,13 +11,15 @@
 # build-ios-app.sh, which adds the same libraries by the same test.
 # The headless o.emu (build-ios-arm64.sh) is not given them.
 #
-# Kokoro's voices (speechkokoro.c, ONNX Runtime) are not built on iOS
-# yet: the engine opens the library by name at first use, and an iOS
-# app must link it or embed it as a signed framework.  Such a voice is
-# "no such voice" here and flite speaks.
+# ONNX Runtime (MIT): Kokoro's voices and the Parakeet recogniser
+# (speechkokoro.c, speechparakeet.c), where its header is at
+# $ONNX_PREFIX/include and flite is built.  The engine opens the library
+# when one is first used; in an iOS app that is the framework
+# build-ios-app.sh puts in the app's Frameworks
+# ($ONNX_PREFIX/onnxruntime.framework, built from its source for the
+# slice: there is no prebuilt one this build trusts).  Without it such a
+# voice or model says why and flite and whisper do the work.
 #
-# First run on 2026-12-13 (Xcode 26.3, the simulator slice): built as
-# written.
 SPEECH_SLICE=sim
 WHISPER_PREFIX=$HOME/sdks/whisper-ios-$SPEECH_SLICE-arm64
 FLITE_PREFIX=$HOME/sdks/flite-ios-$SPEECH_SLICE-arm64
@@ -25,4 +27,7 @@ FLITE_PREFIX=$HOME/sdks/flite-ios-$SPEECH_SLICE-arm64
 WHISPER_CFLAGS=`if test -f $WHISPER_PREFIX/lib/libwhisper.a; then echo -DHAVE_WHISPER -I$WHISPER_PREFIX/include; fi`
 FLITE_CFLAGS=`if test -f $FLITE_PREFIX/lib/libflite.a; then echo -DHAVE_FLITE -I$FLITE_PREFIX/include; fi`
 
-SPEECHFLAGS=$WHISPER_CFLAGS $FLITE_CFLAGS
+ONNX_PREFIX=$HOME/sdks/onnxruntime-ios-$SPEECH_SLICE-arm64
+ONNX_CFLAGS=`if test -f $ONNX_PREFIX/include/onnxruntime_c_api.h && test -f $FLITE_PREFIX/lib/libflite.a; then echo -DHAVE_ONNX -I$ONNX_PREFIX/include; fi`
+
+SPEECHFLAGS=$WHISPER_CFLAGS $FLITE_CFLAGS $ONNX_CFLAGS

@@ -102,7 +102,9 @@ static int
 pk_runtime(const char *root)
 {
 	char path[1024];
-	const char *names[] = { path, "libonnxruntime.so", "libonnxruntime.so.1", "libonnxruntime.dylib", NULL };
+	/* and in an Apple app, the framework put inside it (an iOS app may open no other) */
+	const char *names[] = { path, "libonnxruntime.so", "libonnxruntime.so.1", "libonnxruntime.dylib",
+		"@executable_path/Frameworks/onnxruntime.framework/onnxruntime", NULL };
 	const OrtApiBase *(*base)(void);
 	int i;
 

@@ -23,8 +23,8 @@ the script refuses an older SDK or a minimum below iOS 15.
 1. **App record.** It exists (InferNode, SKU `infernode-ios`, Synectify
    Pte Ltd account, builds of version 0.1 uploaded 19 Nov 2026). Confirm
    in App Store Connect > Apps > InferNode > App Information that its
-   bundle ID is `os.infernode.ios`; if it is another, set `bundleId` in
-   project.yml to match.
+   bundle ID is `os.infernode.ios`; if it is another, set
+   `PRODUCT_BUNDLE_IDENTIFIER` in project.yml to match.
 2. **API key.** Users and Access > Integrations > App Store Connect API >
    Team Keys > Generate, access **Admin** (cloud-managed signing needs
    Admin to create certificates and profiles). Download the `.p8` once.

@@ -99,6 +99,8 @@ done
 [ "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$PL")" = iphoneos ] || { echo "ERROR: DTPlatformName is not iphoneos"; fail=1; }
 test -f "$APP/PrivacyInfo.xcprivacy" || { echo "MISSING PrivacyInfo.xcprivacy"; fail=1; }
 test -f "$APP/root-exec" || { echo "MISSING root-exec"; fail=1; }
+test -f "$APP/Assets.car" || { echo "MISSING Assets.car (app icon)"; fail=1; }
+/usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" >/dev/null 2>&1 || { echo "MISSING CFBundleIcons (asset catalog not compiled into Info.plist)"; fail=1; }
 for d in dis lib fonts n mnt tmp usr; do
 	test -d "$APP/root/$d" || { echo "MISSING root/$d"; fail=1; }
 done

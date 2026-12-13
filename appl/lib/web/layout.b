@@ -3360,6 +3360,7 @@ lay(root: ref Box, width, height: int)
 	gridrecs = nil;
 	laygen++;
 	mcs = nil;
+	absicbs = nil;
 	fslegs = nil;
 	memos = nil;
 	nmemo = 0;
@@ -15311,6 +15312,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			break;
 	if(pl == nil)
 		cb.pos = k :: cb.pos;
+	if(a.icb != nil)
+		absicbs = (k, a.icb) :: absicbs;
 	k.parent = cb;
 }
 
@@ -25128,23 +25131,111 @@ collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of r
 			rev = hd mine :: rev;
 		for(mine = rev; mine != nil; mine = tl mine) {
 			ly := hd mine;
-			y := ly.o.y + ly.box.y - o.y;
-			c := 0;
-			while(c + 1 < mc.n && mc.starts[c+1] >= 0 && mc.starts[c+1] <= y)
-				c++;
-			ly.o = ly.o.add(mcoff(mc, c));
-			acc = ly :: acc;
+			(y, y1) := lyrextent(ly, o);
+			acc = mclayer(ly, mc, o, y, y1, acc);
 		}
 		return acc;
 	}
 	return collectlayers0(b, o, clip, acc);
 }
 
+# ly, in the flow of mc's box (its border box at o) from y to y1: moved
+# into the column that holds it, or if it crosses columns, in each the
+# part of it its piece of the flow holds (CSS Fragmentation 3;
+# position-absolute-in-inline-007a)
+mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, acc: list of ref Lyr): list of ref Lyr
+{
+	c := 0;
+	while(c + 1 < mc.n && mc.starts[c+1] >= 0 && mc.starts[c+1] <= y)
+		c++;
+	c1 := c;
+	while(c1 + 1 < mc.n && mc.starts[c1+1] >= 0 && mc.starts[c1+1] < y1)
+		c1++;
+	if(c1 == c) {
+		ly.o = ly.o.add(mcoff(mc, c));
+		return ly :: acc;
+	}
+	for(; c <= c1; c++) {
+		cr := noclip;
+		if(c > 0)
+			cr.min.y = o.y + mc.starts[0];
+		if(c + 1 < mc.n)
+			cr.max.y = o.y + mc.starts[0] + mc.starts[c+1] - mc.starts[c];
+		acc = ref Lyr(ly.box, ly.o.add(mcoff(mc, c)), ly.z, intersect(ly.clip, cr), ly.lb, ly.rc) :: acc;
+	}
+	return acc;
+}
+
+absicbs: list of (ref Box, ref Box);	# absolutely positioned boxes whose containing block is a positioned inline box, and that box
+
+# an absolutely positioned box k whose containing block is a positioned
+# inline box in a multicol container, held by cb (its border box at o):
+# its layer cut into that container's columns, as the inline box is
+addabs(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
+{
+	g: ref Box;
+	if(mcs != nil)
+		for(l := absicbs; l != nil; l = tl l)
+			if((hd l).t0 == k) {
+				g = (hd l).t1;
+				break;
+			}
+	if(g == nil)
+		return addlayer(k, o, clip, acc);
+	m := g.parent;
+	while(m != nil && m.kind == Kinline)
+		m = m.parent;
+	if(m == nil || !mcon(m))
+		return addlayer(k, o, clip, acc);
+	# m's origin: up from it to k's holder
+	mo := o;
+	p: ref Box;
+	for(p = m; p != nil && p != k.parent; p = p.parent)
+		mo = mo.add(Point(p.x, p.y));
+	if(p == nil)
+		return addlayer(k, o, clip, acc);
+	z := 0;
+	if(!k.st.zauto)
+		z = k.st.z;
+	y := o.y + k.y - mo.y;
+	acc = mclayer(ref Lyr(k, o, z, clip, nil, rcsfor(clip)), mcof(m), mo, y, y + k.h, acc);
+	if(!isctx(k))
+		acc = collectin(k, o, clip, acc);
+	return acc;
+}
+
+# a layer's top and bottom in the flow of the box whose border box is at o
+lyrextent(ly: ref Lyr, o: Point): (int, int)
+{
+	if(ly.lb == nil) {
+		y := ly.o.y + ly.box.y - o.y;
+		return (y, y + ly.box.h);
+	}
+	(y0, y1) := (0, 0);
+	ok := 0;
+	for(i := 0; i < len ly.lb.lines; i++) {
+		ln := ly.lb.lines[i];
+		for(k := 0; k < len ln.frags; k++)
+			if(posof(ln.frags[k], ly.lb) == ly.box) {
+				(a, b) := (ly.o.y - o.y + ln.y, ly.o.y - o.y + ln.y + ln.h);
+				if(!ok || a < y0)
+					y0 = a;
+				if(!ok || b > y1)
+					y1 = b;
+				ok = 1;
+				break;
+			}
+	}
+	if(!ok)
+		return (ly.o.y - o.y, ly.o.y - o.y);
+	return (y0, y1);
+}
+
 collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 {
 	for(pl := revboxes(b.pos); pl != nil; pl = tl pl)
 		if(!isclaimed(hd pl))
-			acc = addlayer(hd pl, o, clip, acc);
+			acc = addabs(hd pl, o, clip, acc);
 	if(b.lines != nil) {
 		if(claimed != nil)
 			for(j := 0; j < len b.kids; j++)	# a fixed child this context claims, among inline content too (hypothetical-dynamic-change-001)

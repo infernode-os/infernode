@@ -72,7 +72,7 @@ cd infernode
 git clone https://github.com/infernode-os/infernode.git
 cd infernode
 ./makemk.sh                    # bootstrap mk (one-time)
-brew install sdl3 sdl3_ttf     # GUI only
+brew install sdl3 sdl3_ttf     # GUI only (on Intel, built from source: can take half an hour)
 ./build-macos-sdl3.sh          # or ./build-macos-headless.sh
 # GUI:
 ./emu/MacOSX/o.emu -c1 -pheap=1024m -pmain=1024m -pimage=1024m -r$PWD sh -l /lib/lucifer/boot.sh

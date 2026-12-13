@@ -15,7 +15,6 @@ command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 77; }
 
 REL=tmp/tls-clientauth.$$
 STATE="$ROOT/$REL"
-PORT=$((20000 + $$ % 20000))
 fails=0
 sp=
 
@@ -140,6 +139,10 @@ for malformed in truncated trailing nonminimal-length wrong-spki-tag nonzero-unu
     pin_case "pin-malformed-$malformed" PIN-FAIL "/$REL/malformed/$malformed.der"
 done
 
+sserver() {
+    exec openssl s_server -accept "$1" -naccept 1 -cert "$STATE/sc.pem" \
+        -key "$STATE/sk.pem" -tls1_3 -www $ss_args
+}
 # case_run name expected profile cert pin [s_server options]
 case_run() {
     name=$1
@@ -148,12 +151,13 @@ case_run() {
     cert=$4
     pin=$5
     shift 5
-    PORT=$((PORT + 1))
-    openssl s_server -accept "$PORT" -naccept 1 -cert "$STATE/sc.pem" \
-        -key "$STATE/sk.pem" -tls1_3 -www -quiet "$@" \
-        >"$STATE/server.out" 2>&1 &
-    sp=$!
-    sleep 1
+    # on a port that is its own (hostserve, freeport.sh); not -quiet,
+    # which hides the ACCEPT that says s_server has bound it
+    ss_args="$*"
+    if ! hostserve sserver '^ACCEPT' 'Address already in use|unable to bind' "$STATE/server.out"; then
+        echo "FAIL: $name: s_server could not bind a port"; fails=$((fails + 1)); return
+    fi
+    PORT=$SERVE_PORT sp=$SERVE_PID
     set +e
     with_timeout 45 "$EMU" -c0 -r"$ROOT" /dis/sh.dis \
         /tests/brick/tls_client.sh /$REL "$profile" "$cert" "$pin" \

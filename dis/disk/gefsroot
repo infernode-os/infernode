@@ -2,7 +2,7 @@
 #
 # disk/gefsroot [-r] [-s src] part -- put a userland on a gefs root
 #
-# Copies the card's dis/ bridge/ lib/ fonts/ icons/ (or src's) onto the gefs(4)
+# Copies the card's dis/ bridge/ acme/ xenith/ lib/ fonts/ icons/ (or src's) onto the gefs(4)
 # file system on part (#S/part, as rootpath names it, or a path), so
 # that rootpath's "gefs part" line boots from it. A snapshot is taken
 # first, install.<seconds>, so an update can be undone from /n/dump.
@@ -70,7 +70,7 @@ snap=install.`{date -n}
 echo snap main $snap > /n/gefs.adm/ctl
 echo gefsroot: snapshot $snap, in /n/dump/$snap
 
-for(d in dis bridge lib fonts icons) {
+for(d in dis bridge acme xenith lib fonts icons) {
 	if {ftest -d $src/$d} {
 		echo gefsroot: $d
 		rm -rf /n/gefs/$d.new

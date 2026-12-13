@@ -755,10 +755,8 @@ number(l: ref Lex): ref Tok
 	return endnum(l, ref Tok(Tnum, st, l.pos, nil, v, nil, 0, 0, octal, 0, 0, nil));
 }
 
-# a decimal literal's value.  The emulator's strtod (libmath/dtoa.c)
-# does not return for values that are subnormal, so those are scaled
-# into the normal range first, at the cost of a second rounding.
-# TODO: correctly rounded conversion of our own (ToNumber needs it too).
+# a decimal literal's value: strtod's (libmath/dtoa.c), which is the
+# nearest real, among the subnormals too.
 decimal(text: string): real
 {
 	(m, e) := sci(text);
@@ -768,8 +766,6 @@ decimal(text: string): real
 		return 1e308 * 10.0;
 	if(e < -326)
 		return 0.0;
-	if(e < -300)
-		return real (m + "e" + string (e + 300 - len m + 1)) * 1e-300;
 	return real text;
 }
 

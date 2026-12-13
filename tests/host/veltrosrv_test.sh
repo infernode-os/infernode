@@ -88,6 +88,39 @@ cat /mnt/veltro/\$id/text
 echo '@@ status after'
 cat /mnt/veltro/\$id/status
 
+echo '@@ status reading'
+load file2chan
+slowdone=0
+file2chan /chan/slowfile {if {~ \$slowdone 1} {rread ''} {sleep 5; slowdone=1; rread 'slow answer'}} {}
+touch /usr/agentloop/slow
+bind /chan/slowfile /usr/agentloop/slow
+echo 'SCENARIO:slow_read go' > /mnt/veltro/\$id/input
+sleep 2
+cat /mnt/veltro/\$id/status
+sleep 1
+cat /mnt/veltro/\$id/status
+cat /mnt/veltro/\$id/text > /dev/null
+unmount /usr/agentloop/slow
+
+echo '@@ cancel read'
+slowdone=0
+file2chan /chan/slowfile2 {if {~ \$slowdone 2} {rread ''} {sleep 15; slowdone=2; rread 'late'}} {}
+touch /usr/agentloop/slow
+bind /chan/slowfile2 /usr/agentloop/slow
+echo 'before' \`{ps | grep Bufio | wc -l}
+t0=\`{date -n}
+echo 'SCENARIO:slow_read go' > /mnt/veltro/\$id/input
+sleep 2
+echo 'during' \`{ps | grep Bufio | wc -l}
+echo cancel > /mnt/veltro/\$id/ctl
+cat /mnt/veltro/\$id/text > /dev/null
+t1=\`{date -n}
+echo elapsed \`{echo \$t1 - \$t0 | calc}
+sleep 1
+echo 'after' \`{ps | grep Bufio | wc -l}
+grep 'tool read' /mnt/veltro/\$id/log | tail -3
+unmount /usr/agentloop/slow
+
 echo '@@ steer'
 echo 'SCENARIO:steer go' > /mnt/veltro/\$id/input
 sleep 1
@@ -205,6 +238,22 @@ expect "the model read it before its next step" steer '^Read, and heard you.$'
 expect "text has the user message" text '^== user$'
 expect "text has the reply" text '^Read it.$'
 expect "status idle after turn" "status after" '^idle$'
+# read is read-only, so it runs in a group with others of its step: the
+# group said "working" throughout (a spawn of subagents at work for
+# minutes could not be told from the model thinking).
+expect "status names a read-only tool while it runs" "status reading" '^read$'
+# Cancel while a read-only call runs: the call is stopped, not waited for
+# (a cancelled spawn ran its subagents to the end), and tools9p ends it.
+expect "a read-only call is stopped by cancel" "cancel read" 'tool read: done, error: stopped: the user stopped the turn'
+elr=$(section "cancel read" | sed -n 's/^elapsed //p')
+[ -n "$elr" ] && [ "$elr" -lt 6 ] && echo "PASS: cancel does not wait for a read-only call (${elr}s)" ||
+	{ echo "FAIL: cancel does not wait for a read-only call (${elr:-?}s)"; FAILED=$((FAILED + 1)); }
+b=$(section "cancel read" | sed -n 's/^before //p')
+a=$(section "cancel read" | sed -n 's/^after //p')
+d=$(section "cancel read" | sed -n 's/^during //p')
+# the call blocked in its read is a proc in Bufio; once stopped, gone
+[ -n "$b" ] && [ "$a" = "$b" ] && [ "$d" -gt "$b" ] && echo "PASS: tools9p ends the call its caller gave up" ||
+	{ echo "FAIL: tools9p ends the call its caller gave up ($b procs in Bufio before, $d during, $a after)"; FAILED=$((FAILED + 1)); }
 expect "cancel stops the turn" cancelled 'stop=cancelled'
 expect "a model service overloaded once is tried again" flaky '^Answered after a retry.$'
 # The model service saw the same request twice: refused, then answered.

@@ -64,13 +64,14 @@ outs=""
 if [ $# = 0 ]; then
 	mkdir -p "$BENCH_ROOT/tmp/ninep_bench_src"
 	head -c 16777216 /dev/urandom > "$BENCH_ROOT/tmp/ninep_bench_src/f"
-	PORT=$((20000 + $$ % 20000))
+	PORT=$(freeport)
 	cat > "$script" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
-listen -A tcp!127.0.0.1!$PORT {export /tmp/ninep_bench_src}
-sleep 1
-/dis/tests/ninep_bench.dis -A $BENCH_ARGS tcp!127.0.0.1!$PORT /f
+fn srv { listen -A \$1 {export /tmp/ninep_bench_src} }
+announce $PORT srv
+/dis/tests/ninep_bench.dis -A $BENCH_ARGS tcp!127.0.0.1!\$port /f
 echo halt > /dev/sysctl
 ISH
 	out="$BENCH_OUT/loopback.out"

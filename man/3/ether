@@ -168,12 +168,50 @@ and
 in a conversation's
 .B ctl
 asks for a scan.
+These also go to
+.BR ctl :
+.TP
+.B leave
+Disassociates from the network and forgets its name.
+.TP
+.BI pm " n"
+Power save: 0 off, 1 the firmware's slow mode, 2 its fast one.
+Kept for every bring-up of the radio as well as applied at once.
+.TP
+.BI btcmode " n"
+The firmware's Bluetooth coexistence mode
+.RB ( btc_mode ),
+kept and applied as
+.B pm
+is.
+.PP
+The radio's Bluetooth half shares its antenna.
+On a board whose card sets up Bluetooth
+.RB ( /n/dos/bt ),
+.IR osinit (8)
+writes
+.B pm 2
+and
+.BR "btcmode 4" ,
+and Settings' Network panel does the same when Bluetooth is turned on.
+Without them Bluetooth LE connections fail while Wi-Fi is associated or busy
+(a mouse: 0 in 4 associated and idle, 1 in 11 under 20 Mbit/s of traffic;
+with them 4 in 4 and 6 in 7).
+The cost is Wi-Fi speed: while a Bluetooth device is connected,
+Wi-Fi receives at about half its rate (a Pi 5: 31 Mbit/s to 16).
+With no Bluetooth link, Bluetooth turned off, there is no cost, and
+power save costs none measurable.
+Ethernet is not affected; when both are on one subnet, the board's own
+connections go out the interface configured first, which at boot is
+Ethernet.
+For full Wi-Fi speed with a Bluetooth device in use, connect Ethernet
+or turn Bluetooth off in Settings.
 .SH SOURCE
 .B /os/port/devether.c
 .br
 .B /os/port/netif.c
 .br
-.B /os/bcm2837/ether4330.c
+.B /os/bcm/ether4330.c
 .br
 .B /os/virtio/ethervirtio.c
 .br

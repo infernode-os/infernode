@@ -2,7 +2,8 @@
 #
 # wm_shell_test.sh — wm/shell (appl/wm/shell.b) under wm/wm with the SDL
 # dummy driver, typed at through /dev/keyboard (tests/wm/shell.sh): a
-# line sent and its output shown; ^D sending what is typed and, alone,
+# line sent and its output shown; an old line edited in place and
+# sent again with button 2's send; ^D sending what is typed and, alone,
 # end of file; ^P bringing back the last line; ^C discarding what is
 # typed; Left and End moving the caret and F1 and Insert typing
 # nothing; ESC holding input until ESC again; raw mode while a program
@@ -55,8 +56,16 @@ else
 	fail "backspace: the output or the command lost: $(body backspace | tail -4)"
 fi
 
-[ "$(nlines clickout afterclick)" = 1 ] && pass "typed with the caret put in old output, a command still goes on the command line and runs" ||
-	fail "clickout: $(body clickout | tail -4)"
+# a line of old output edited in place, selected and sent with button
+# 2's send: the edit stays where it was typed, and the line runs again
+# (typing moved the caret to the command line, so the old line could not
+# be edited: c92b5c73, undone)
+if [ "$(nlines editsend '; echo hellox')" = 1 ] && [ "$(nlines editsend '; ; echo hellox')" = 1 ] &&
+	[ "$(nlines editsend hellox)" = 1 ] && [ "$(nlines editsend '; echo hello')" = 0 ]; then
+	pass "an old line edited in place and sent again with the menu's send runs"
+else
+	fail "editsend: $(body editsend | tail -8)"
+fi
 
 if [ "$(nlines eof catdone)" = 1 ] && body eof | grep -q '^abc'; then
 	pass "^D sends what is typed, and alone is end of file"

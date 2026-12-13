@@ -180,7 +180,7 @@ need "the kernel's banner for the board" "$BANNER"
 need "the console's rate, from the clock it asked for" "115200 baud"
 need "the card's partition table read" "sd: MBR ok"
 need "the card mounted" "init: /dev/sd0 mounted on /n/dos"
-for d in dis lib fonts icons; do
+for d in dis acme xenith lib fonts icons; do
 	need "/$d from the card" "init: /$d grown from /n/dos/$d"
 done
 # and /dis from each bridge (bridge(6)): the image is made from the tree

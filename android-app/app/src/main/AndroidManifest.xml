@@ -167,6 +167,32 @@
         </activity>
 
         <!--
+          Share into InferNode (InfernodeShareActivity): what another app
+          shares (WhatsApp's Export chat, a PDF, a photo, text) is kept in
+          the durable home's Shared folder ($home/Shared) and opened in
+          InferNode. Text, PDFs, images and zips only, so InferNode is not
+          offered for every share. Translucent and out of recents: it only
+          copies and hands on.
+        -->
+        <activity
+            android:name=".InfernodeShareActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/zip" />
+            </intent-filter>
+        </activity>
+
+        <!--
           InferNode serving while the phone is locked (InfernodeService):
           the Activity starts it with the emulator, and a locked phone
           keeps its network. The subtype is what the Play Console's

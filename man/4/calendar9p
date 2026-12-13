@@ -61,7 +61,9 @@ are iCalendar times:
 .B 20261201T090000
 (local) or
 .B 20261201T090000Z
-(UTC).
+(UTC), from 1970 to 2037.
+.I Cal
+is a name, not a path.
 .RE
 .TP
 .B today
@@ -89,6 +91,52 @@ with
 .BR urgentprefix=! ,
 so such a reminder interrupts and another only wakes.
 .TP
+.B draft
+Written: a proposed event, in one write.
+Its first line is
+.I "name cal start end summary ..."
+as
+.B add
+takes them, checked as
+.B add
+checks them; lines after it may be
+.BI location " text"
+and
+.BI note " text"
+(the event's description).
+It is added to no calendar: it waits in
+.B pending
+for
+.B approve
+or
+.BR deny .
+The same proposal written again is kept once; at most 16 wait.
+.TP
+.B pending
+The proposals waiting, oldest first: a line each with its id and the
+fields as written, then, each on a line begun with a tab, when it is
+in local time
+.RB ( When: ),
+and its
+.B Location:
+and
+.B Note:
+where given.
+.TP
+.B approve
+Written:
+.BI approve " id\fR.\fP"
+The proposal is added as
+.B add
+adds an event, and is gone from
+.BR pending ,
+added or not: an id is acted on once.
+.TP
+.B deny
+Written:
+.BI deny " id\fR.\fP"
+The proposal is dropped.
+.TP
 .BI accounts/ name /ctl
 Read: the account's store and its counts of calendars and events.
 Write:
@@ -110,23 +158,40 @@ The name space is the only enforcement.
 What an agent may read is
 .B today
 and
-.BR upcoming :
+.BR upcoming ,
+and what it may write is
+.BR draft :
 the agents' calendar tool is given them and nothing else of
 .BR /mnt/cal .
 .BR ctl ,
 an account's
-.B ctl
+.BR ctl ,
+.BR pending ,
+.BR approve ,
+.B deny
 and
 .B alerts
 are refused as grants, so no path grant reaches the commands that add
-events or connect stores, or the reminders, which are
+events or connect stores, the user's decision on what an agent
+proposes, or the reminders, which are
 .IR msg9p 's.
+An agent that reads a message saying when to meet can ask for the
+event; only whoever holds
+.B approve
+puts it on a calendar.
 .SH EXAMPLES
 .EX
 calendar9p
 echo connect local /lib/veltro/calendar > /mnt/cal/ctl
 echo add local work 20261202T100000 20261202T110000 Review > /mnt/cal/ctl
 cat /mnt/cal/today
+.EE
+.PP
+An agent proposes; the user looks and decides:
+.EX
+echo 'local work 20261210T140000 20261210T150000 Coffee with Dana' > /mnt/cal/draft
+cat /mnt/cal/pending
+echo approve 1 > /mnt/cal/approve
 .EE
 .SH SOURCE
 .B /appl/cmd/calendar9p.b
@@ -136,6 +201,15 @@ cat /mnt/cal/today
 .B /docs/MESSAGE-INTEGRATION.md
 .SH BUGS
 Accounts are local stores; CalDAV is not spoken yet.
+.br
+Times are kept in 32 bits: years after 2037 are refused.
+.br
+Proposals are held in memory, and are lost when the server exits.
+.br
+Nothing shows
+.B pending
+to the user yet but
+.IR cat .
 .br
 A recurrence rule's positional
 .B BYDAY

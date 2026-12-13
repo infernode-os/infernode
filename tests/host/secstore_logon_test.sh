@@ -67,11 +67,12 @@ echo ""
 echo "--- test 1: secstored starts ---"
 mkdir -p "$ROOT/tmp"
 cat > "$ROOT/tmp/test_secstored.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 echo 'secstored running'
 EOF
 OUTPUT=$(run_emu 15 /tmp/test_secstored.sh)
@@ -84,11 +85,12 @@ sleep 1
 echo ""
 echo "--- test 2: secstore account creation ---"
 cat > "$ROOT/tmp/test_secstore_setup.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u testuser-seclogon -k $PASS
 echo 'setup done'
 EOF
@@ -114,12 +116,13 @@ sleep 1
 echo ""
 echo "--- test 3: factotum + secstore key persistence ---"
 cat > "$ROOT/tmp/test_key_persist.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u testuser-seclogon -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u testuser-seclogon -P $PASS
 sleep 1
 echo 'key proto=pass service=test-regression user=testuser !password=secret123' > /mnt/factotum/ctl
 echo sync > /mnt/factotum/ctl
@@ -150,12 +153,13 @@ sleep 1
 echo ""
 echo "--- test 4: keys survive restart via secstore ---"
 cat > "$ROOT/tmp/test_key_reload.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u testuser-seclogon -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u testuser-seclogon -P $PASS
 sleep 2
 echo '--- keys after reload ---'
 cat /mnt/factotum/ctl
@@ -170,12 +174,13 @@ sleep 1
 echo ""
 echo "--- test 5: wallet account persistence ---"
 cat > "$ROOT/tmp/test_wallet_persist.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u testuser-seclogon -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u testuser-seclogon -P $PASS
 sleep 5
 /dis/veltro/wallet9p.dis &
 sleep 5
@@ -200,12 +205,13 @@ sleep 1
 echo ""
 echo "--- test 6: wallet account restored from secstore ---"
 cat > "$ROOT/tmp/test_wallet_restore.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored -a tcp!127.0.0.1!$PORT &
-sleep 2
-auth/factotum -S tcp!127.0.0.1!$PORT -u testuser-seclogon -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u testuser-seclogon -P $PASS
 sleep 5
 /dis/veltro/wallet9p.dis &
 sleep 5

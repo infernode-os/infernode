@@ -172,3 +172,5 @@ css/css-grid/grid-definition/grid-auto-repeat-dynamic-001.html
 css/css-position/position-absolute-dynamic-static-position-margin-001.html
 # 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
 css/css-text/bidi/bidi-plaintext-003.html
+# 2026-12-13: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-144.xht

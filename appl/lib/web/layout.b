@@ -10062,6 +10062,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		savail = cw;
 		sgap = colgap;
 	}
+	# subgrid where no grid gives it tracks is none, its line names
+	# too (Grid 2 §9.1, as laygrid has it; column-line-names-011)
+	if(down && st.subcols && b.subcw == nil || !down && st.subrows && b.subrh == nil)
+		tmpl = nil;
 	# an auto-repeat of intrinsic lanes: as many as fill at the size
 	# lanesrep finds; min-content lanes by min-content contributions
 	rk := 0;
@@ -10444,6 +10448,18 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 					(rw, nil) := replacedsize(k, cw, ah - k.mt - k.mb);
 					k.w = clampw(k, rw + hextra(k), cw);
 				}
+			} else if(issubgrid(k, 0) && ks.width.kind == Style->Lauto) {
+				# a subgrid's rows are its lane's, sized now: its
+				# width is its content's in them (its items' percentage
+				# heights, row-auto-placed-subgrid-inherited-tracks-001);
+				# auto-placed, in the first lane it might take
+				(a0, a1) := glines(g, down);
+				if(a0 < 0)
+					for(t := 0; t + spans[i] <= n && a0 < 0; t++)
+						if(!anyshut(shut, t, t + spans[i]))
+							(a0, a1) = (t, t + spans[i]);
+				if(a0 >= 0)
+					lanessubw(k, ptr, pos, names, a0, a1, n, trackrev, tgap, cw);
 			} else if(k.orth != nil && ks.height.kind == Style->Lauto) {
 				# an orthogonal item's inline size is its lane's
 				# height, sized now; its width, its contribution, as
@@ -10520,6 +10536,11 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				lanesorth(l, k, cw, ah);
 				o[i] = k.w + k.ml + k.mr;
 			}
+		} else if(issubgrid(g.box, 0) && g.box.st.width.kind == Style->Lauto) {
+			# a subgrid measured in a lane it might take: again in
+			# the one it took
+			lanessubw(g.box, ptr, pos, names, a0, a1, n, trackrev, tgap, cw);
+			o[i] = g.box.w + g.box.ml + g.box.mr;
 		}
 		y[i] = fitsat(a0, a1, o[i], ls.run, ls.gaps, dense);
 		# along a row of lanes, an item straight after the one before
@@ -11008,6 +11029,19 @@ lanessubp(k: ref Box, ptr: array of ref Track, names: array of list of string, a
 	lanessub(k, ptr, names, p0, p1, tgap, down);
 }
 
+# a subgrid of a row of lanes, in lanes a0..a1: its rows theirs, its
+# width its content's there, its items' percentage heights of theirs
+lanessubw(k: ref Box, ptr: array of ref Track, pos: array of int, names: array of list of string, a0, a1, n, rev, tgap, cw: int)
+{
+	lanessubp(k, ptr, names, a0, a1, n, rev, tgap, 0);
+	(p0, p1) := phys(a0, a1, n, rev);
+	(opcth, opb, opv) := (pcth, pcthbox, pcthval);
+	pcth = max(0, areaw(ptr, pos, p0, p1, tgap) - k.mt - k.mb - vextra(k));
+	(pcthbox, pcthval) = (k, pcth);
+	k.w = lanesw(k, cw);
+	(pcth, pcthbox, pcthval) = (opcth, opb, opv);
+}
+
 phys(a0, a1, n, rev: int): (int, int)
 {
 	if(rev)
@@ -11380,10 +11414,13 @@ lanesintrinsic(b: ref Box): (int, int)
 		rmn[rk] = kmin;
 		rk++;
 	}
-	lanesrep(st.gridcols, 0, gap, rmx, rmn, rsp);
-	(cols, names) := tracksmin(st.gridcols, 0, gap, repfloor(b, 1, pcth));
+	gcols := st.gridcols;
+	if(st.subcols && b.subcw == nil && (b.parent == nil || b.parent.kind != Kgrid))
+		gcols = nil;	# subgrid in no grid: none, its names too (laylanes)
+	lanesrep(gcols, 0, gap, rmx, rmn, rsp);
+	(cols, names) := tracksmin(gcols, 0, gap, repfloor(b, 1, pcth));
 	if(repfloor(b, 1, pcth) < 0 && (st.maxwidth.kind == Style->Lpx || st.maxwidth.kind == Style->Lcalc) && (mc := specw(b, st.maxwidth, -1) - hextra(b)) >= 0)
-		(cols, names) = tracks(st.gridcols, mc, gap);	# a definite maximum: as many repetitions as fit it (Grid §7.2.3.2; grid-lanes cols-006)
+		(cols, names) = tracks(gcols, mc, gap);	# a definite maximum: as many repetitions as fit it (Grid §7.2.3.2; grid-lanes cols-006)
 	repsize = 0.0;
 	repmin = 0.0;
 	replanes = 0;

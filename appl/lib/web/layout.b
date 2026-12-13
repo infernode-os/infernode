@@ -3446,6 +3446,7 @@ lay(root: ref Box, width, height: int)
 	shiftmarkers(root);
 	stuck = nil;
 	stuckf = nil;
+	stucka = nil;
 	applyscrolls(root);
 	(lastroot, lastvw, lastvh) = (root, width, height);
 	stickies(root, 0, 0, nil, width, height);
@@ -4403,9 +4404,21 @@ stickies(b: ref Box, ox, oy: int, port: ref Rect, vw, vh: int)
 	if(port != nil && !isscroller(b))
 		for(li := 0; li < len b.lines; li++) {
 			fr := b.lines[li].frags;
-			for(fi := 0; fi < len fr; fi++)
-				if(fr[fi].kind == Fspan && fr[fi].box.st.position == Style->Psticky)
-					stickfrag(b, fr, fi, x, y, port);
+			# outer boxes first: an inner one sticks from where the
+			# outer put it (position-sticky-nested-inline)
+			for(depth := 0; depth < 64; depth++) {
+				more := 0;
+				for(fi := 0; fi < len fr; fi++)
+					if(fr[fi].kind == Fspan && fr[fi].box.st.position == Style->Psticky) {
+						dd := boxdepth(fr[fi].box, b);
+						if(dd == depth)
+							stickfrag(b, fr, fi, x, y, port);
+						else if(dd > depth)
+							more = 1;
+					}
+				if(!more)
+					break;
+			}
 		}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
@@ -4526,6 +4539,15 @@ stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
 	(s.laidx, s.laidy) = (k.x, k.y);
 }
 
+# how many boxes are between k and its ancestor b
+boxdepth(k, b: ref Box): int
+{
+	n := 0;
+	for(p := k.parent; p != nil && p != b; p = p.parent)
+		n++;
+	return n;
+}
+
 # An inline box sticky in a scroll container: its fragment fr[i] in a
 # line of b (whose border box is at x, y) kept in the scrollport inset
 # by its insets, within b's content box, and what is in it moved with
@@ -4596,7 +4618,19 @@ stickfrag(b: ref Box, fr: array of ref Frag, i, x, y: int, port: ref Rect)
 		shiftfrag(g, dx, dy);
 		stuckf = (g, dx, dy) :: stuckf;
 	}
+	# the absolutely positioned boxes it holds go with it
+	# (position-sticky-nested-inline)
+	if(f.first)
+		for(al := absicbs; al != nil; al = tl al) {
+			(ak, ag) := hd al;
+			if(inbox(ag, f.box)) {
+				(ak.x, ak.y) = (ak.x + dx, ak.y + dy);
+				stucka = (ak, dx, dy) :: stucka;
+			}
+		}
 }
+
+stucka: list of (ref Box, int, int);	# absolutely positioned boxes stickfrag moved with their inline box
 
 stuckf: list of (ref Frag, int, int);	# inline fragments stickfrag moved, and by how much
 
@@ -4665,6 +4699,10 @@ inflow()
 	for(; stuckf != nil; stuckf = tl stuckf) {
 		(g, dx, dy) := hd stuckf;
 		shiftfrag(g, -dx, -dy);
+	}
+	for(; stucka != nil; stucka = tl stucka) {
+		(ak, dx, dy) := hd stucka;
+		(ak.x, ak.y) = (ak.x - dx, ak.y - dy);
 	}
 }
 
@@ -20539,6 +20577,8 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				if(ln.content)
 					ln.below = a :: ln.below;
 				pend(l, a);
+				if(ln.open != nil)	# (in an inline box: it holds the box's first fragment here, takeopens)
+					ln.frags = ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, it.level, 0, 0, 0.0, 0.0, 0.0, 0) :: ln.frags;
 			}
 		Ibreak =>
 			ln.content = 1;
@@ -22241,6 +22281,8 @@ takeopens(ln: ref Ln): list of (ref Box, real, int)
 		(ob, ox, ofirst, olevel) := hd l;
 		if(!ofirst || hasfrag(ln, ob))
 			break;
+		if(x - ox <= 0.0 && ob.ml + ob.bl + ob.pl <= 0 && hasabsmark(ln, ob))
+			break;	# no start edge and an absolute's place in it: its first fragment is here (position-absolute-in-inline-004)
 		r = (ob, x - ox, olevel) :: r;
 		x = ox;
 	}
@@ -22288,6 +22330,14 @@ inmoved(b: ref Box, r: list of (ref Box, real, int)): int
 isabsmark(f: ref Frag): int
 {
 	return f.kind == Ftext && f.w == 0 && f.text == "" && f.box != nil && isabs(f.box);
+}
+
+hasabsmark(ln: ref Ln, b: ref Box): int
+{
+	for(fl := ln.frags; fl != nil; fl = tl fl)
+		if(isabsmark(hd fl) && inbox((hd fl).box, b))
+			return 1;
+	return 0;
 }
 
 hasfrag(ln: ref Ln, b: ref Box): int
@@ -22437,6 +22487,19 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			dw := fragw(f);
 			ln.x -= dw;
 			shrinkspans(passed, f.x, ir(dw), !f.box.st.dirrtl);
+			if(!f.box.st.dirrtl) {
+				# boxes opened after it, still open, start where it did
+				# (position-absolute-in-inline-004)
+				ro: list of (ref Box, real, int, int);
+				for(ol := ln.open; ol != nil; ol = tl ol) {
+					(ob, ox, ofirst, olevel) := hd ol;
+					if(ox > real f.x)
+						ox = rmax(real f.x, ox - dw);
+					ro = (ob, ox, ofirst, olevel) :: ro;
+				}
+				for(ln.open = nil; ro != nil; ro = tl ro)
+					ln.open = hd ro :: ln.open;
+			}
 			f.w = 0;
 			f.fw = 0.0;
 			continue;
@@ -23519,6 +23582,7 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 			for(k = 0; k < n; k++)
 				if(v[k].x >= lo)
 					v[k].x += el;
+			shiftspans(frags, i, lo, el);	# (inner boxes placed already: bidi-span-003)
 			v = append(v, ref Vis(f, 1, f.x, lo, el, 0, real f.x, 0.0));
 			n++;
 			hi += el;
@@ -23527,6 +23591,7 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 			for(k = 0; k < n; k++)
 				if(v[k].x >= hi)
 					v[k].x += er;
+			shiftspans(frags, i, hi, er);
 			v = append(v, ref Vis(f, 2, f.x + f.w - er, hi, er, 0, real (f.x + f.w - er), 0.0));
 			n++;
 		}
@@ -23542,6 +23607,15 @@ reorderline(frags: array of ref Frag, para: int): array of ref Frag
 			f.fx = v[k].fx;	# its glyphs where it now is, unrounded
 		}
 	return splitspans(frags, logs, v);
+}
+
+# the inline box fragments before i, placed already, that are at or
+# past x: moved by d, as the content they cover was
+shiftspans(frags: array of ref Frag, i, x, d: int)
+{
+	for(j := 0; j < i; j++)
+		if(frags[j].kind == Fspan && frags[j].x >= x)
+			frags[j].x += d;
 }
 
 # An inline box whose content the reordering has parted, other content

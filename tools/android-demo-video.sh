@@ -80,10 +80,17 @@ tap_text() {    # $1 regex
 record() {
   local i
   for i in 1 2 3 4 5 6; do
-    adb shell screenrecord --bit-rate 6000000 --time-limit 170 "/sdcard/rec-$i.mp4" || break
+    adb shell screenrecord --size 720x1600 --bit-rate 6000000 --time-limit 170 "/sdcard/rec-$i.mp4" || break
     [ -f "$OUT/.stop" ] && break
   done
 }
+
+# A real phone's screen: the emulator's own default is 320x640 at mdpi,
+# where the app's phone-sized text overflows (the workflow sets the
+# 1080x2400 skin; this sets a Pixel-class density to match).
+adb shell wm size 1080x2400 || true
+adb shell wm density 420 || true
+log "screen $(adb shell wm size | tr -d '\r' | tail -1), $(adb shell wm density | tr -d '\r' | tail -1)"
 
 log "install $APK"
 adb install -r "$APK"

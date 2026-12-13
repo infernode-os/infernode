@@ -239,7 +239,7 @@ jobs:
         ram-size: 4096M
         heap-size: 512M
         force-avd-creation: false
-        emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -camera-back virtualscene
+        emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -skin 1080x2400 -camera-back virtualscene
         disable-animations: false
         script: bash tools/android-demo-video.sh
 

@@ -127,11 +127,13 @@ The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`). It switches
 the radio with BT_ON (GPIO 29), holding the controller's CTS (the host's
 RTS) deasserted across the rising edge: a Broadcom controller that sees
 CTS asserted as it leaves reset comes up in autobaud mode, and this one
-then answered HCI_Reset and nothing after. The Zero 2 W, 3B+ and 4 move next, each with its own table entry.
-Until then osinit gives bt9p `/dev/hci0/data` where `#H` has it and
-`/dev/eia0` where it does not, so the boards can move one at a time.
-The rest of this document describes the `#t` arrangement those boards
-still have.
+then answered HCI_Reset and nothing after. The Zero 2 W, 3B+ and 4 have
+moved too (`os/bcm/uart.c`): their PL011 is `#H`'s `hci0` and has left
+`#t`, whose `eia0` is now the mini-UART, the console. They have no
+power switch in `#H` yet: the radio is left on, as the firmware leaves
+it. osinit gives bt9p `/dev/hci0/data` where `#H` has it and
+`/dev/eia0` where it does not. The rest of this document describes the
+`#t` arrangement as it was before.
 
 ## Hardware facts (verified against the Raspberry Pi device tree)
 
@@ -372,9 +374,17 @@ mode (`btcmode`). Measured on a Pi 5 with a Bluetooth LE mouse (#1401):
 | receiving 20 Mbit/s | power save 2, `btcmode 4` | 6 of 7 |
 | associated, idle | power save 2, `btcmode 4` | 4 of 4 |
 
-So a board whose card sets up Bluetooth (`/n/dos/bt`) gets `pm 2` and
-`btcmode 4` from `osinit`, and Settings writes them when Bluetooth is
-turned on. A connected mouse stays connected through Wi-Fi traffic.
+So a board whose card sets up Bluetooth (`/n/dos/bt`) with a CYW43455
+radio (the 3B+, Pi 4 and Pi 5) gets `pm 2` and `btcmode 4` from
+`osinit`, and Settings writes them when Bluetooth is turned on.
+
+The Zero 2 W's CYW43436 keeps the firmware's own settings. It makes its
+LE connections with them (its mouse throughout the soaks of 2026-12-03
+to 12-07), and each of the two cost it its Wi-Fi under load
+(2026-12-12): with power save 2 it lost its association 8 times in two
+hours (17 failed reassociations, TCP stalled up to three minutes); with
+mode 4, while Bluetooth scanned, TCP fell to 2-3.6 Mbit/s with gaps up
+to 84 s, against 5.5-7.5 Mbit/s and none in mode 1.
 
 **The cost: while a Bluetooth device is connected, Wi-Fi receives at
 about half its rate** (TCP to a Pi 5: 31 Mbit/s with the firmware's

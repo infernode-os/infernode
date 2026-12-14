@@ -46,6 +46,7 @@ Webclient: module {
 	Jar: adt {
 		cookies:	list of ref Cookie;
 		lk:	chan of int;	# fetches share a jar: one at a time
+		vers:	int;	# counts the changes: a reader's copy is good while it is the same
 
 		new:	fn(): ref Jar;
 		header:	fn(j: self ref Jar, url: string): string;	# a Cookie: value, or nil

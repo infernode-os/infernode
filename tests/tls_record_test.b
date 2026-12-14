@@ -29,7 +29,9 @@ implement TlsRecordTest;
 # server; TLS 1.2 with AES-GCM, as client.  Then some thousands of
 # streams of good records, each changed, cut or lengthened somewhere:
 # every one ends in an error or a clean close, none in an exception,
-# and no byte is given to the reader that the peer did not send.
+# and no byte is given to the reader that the peer did not send.  And
+# a state whose cipher suite has no piece in /dis/lib/crypt/suite
+# (tlssuite.m): its reads and writes fail, each saying so.
 #
 
 include "sys.m";
@@ -1043,6 +1045,38 @@ open0(pr: ref Peer, seq: big): (int, array of byte)
 	return open(pr);
 }
 
+# ---- a connection whose suite has no piece
+
+# Its State was made by hand, as here (tls.m lets one be), or init was
+# called again after the piece had left the name space.  It seals and
+# opens nothing: a write and a read each fail, saying which suite and
+# where the pieces are looked for, and raise nothing.  (Before the
+# suites were modules, an id the module knew nothing of was run as
+# AES-128-GCM with SHA-256.)
+testNoSuite(t: ref T)
+{
+	NOSUCH: con 16r9999;
+	for(v := 0; v < 2; v++) {
+		version := TLS->TLS13;
+		what := "TLS 1.3";
+		if(v) {
+			version = TLS->TLS12;
+			what = "TLS 1.2";
+		}
+		(c, pr) := pair(version, NOSUCH, 0);
+		(n, e) := wr(c, HELLO);
+		t.assert(n == -1 && contains(e, "cipher suite 0x9999") && contains(e, "/dis/lib/crypt/suite"),
+			sys->sprint("%s: a write is refused, naming the suite and where it is looked for: %d %s", what, n, e));
+		done := send(pr, seal(pr, CT_DATA, array of byte HELLO));
+		(r, nil, re) := rd(c, 100);
+		<-done;
+		t.assert(r == -1 && contains(re, "cipher suite 0x9999") && contains(re, "/dis/lib/crypt/suite"),
+			sys->sprint("%s: a read is refused the same way: %d %s", what, r, re));
+		(n, e) = wr(c, HELLO);
+		t.assert(n == -1 && contains(e, "cipher suite 0x9999"), sys->sprint("%s: and every write after: %d %s", what, n, e));
+	}
+}
+
 # ---- sequence numbers, counts, and a peer that has gone
 
 testEdges(t: ref T)
@@ -1280,6 +1314,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("KeyUpdate", testKeyUpdate);
 	run("OurKeyUpdate", testOurKeyUpdate);
 	run("Edges", testEdges);
+	run("NoSuite", testNoSuite);
 	run("Mutations", testMutations);
 
 	if(testing->summary(passed, failed, skipped) > 0)

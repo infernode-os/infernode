@@ -51,6 +51,12 @@ Writing lines in the same form adds or replaces cookies; writing
 empties the jar.
 Responses' Set-Cookie headers fill it, and requests send the cookies
 that match them, across redirects as well.
+The file's version (the
+.B vers
+of its qid, as
+.IR sys-stat (2)
+gives it) counts the jar's changes: a reader that kept the text asks
+only whether it is the same.
 .IP
 What a response may set follows RFC 6265 as its revision (6265bis)
 tightens it.

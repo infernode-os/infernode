@@ -155,6 +155,7 @@ TARG=\
 	realconv_test.dis\
 	jit_big_test.dis\
 	jit_byte_test.dis\
+	jit_movm_test.dis\
 	sysfuzz.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\
@@ -263,6 +264,7 @@ TARG=\
 	kill_escape_test.dis\
 	jit_small_test.dis\
 	jit_callresched_test.dis\
+	slice_time_test.dis\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
@@ -370,6 +372,8 @@ TARG=\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
 	tlsgroup_test.dis\
+	tlssig_test.dis\
+	tlssuite_test.dis\
 	httpd_confine_test.dis\
 	mdhtml_test.dis\
 	webclient_test.dis\
@@ -579,7 +583,10 @@ SYSMODULES=\
 	textwidget.m\
 	tk.m\
 	tls.m\
+	tlsgcm.m\
 	tlsgroup.m\
+	tlssig.m\
+	tlssuite.m\
 	webclient.m\
 	wpakey.m\
 	x509.m\

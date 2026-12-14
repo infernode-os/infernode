@@ -945,8 +945,12 @@ element1a(b: ref B, n: int): list of ref Box
 		st = ref *st;
 		st.display = Style->Dblock;
 	}
-	if((r := replaced(b, n, st)) != nil)
+	if((r := replaced(b, n, st)) != nil) {
+		# its counters count, a list item's too, though it has no
+		# marker (list-item-definition)
+		ctrprops(b, n, st, islistitem(st));
 		return r :: nil;
+	}
 	(kind, inl) := boxkind(st);
 	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag))
 		kind = Kblock;	# a form control or fieldset is never an inline box: inline-block (display-inline-on-block-container)
@@ -4026,12 +4030,18 @@ scrollset: list of (int, int, int);	# node, x, y: for the next lay()
 # text-overflow measures its end from
 scrollsetx(b: ref Box): int
 {
-	if(b.node == 0 || b.st.overflowx == Style->Ovisible)
+	# (written vertically, its lines run down: across them is y,
+	# text-overflow-scroll-vertical-lr-001)
+	v := vert(b.st.wmode);
+	if(b.node == 0 || !v && b.st.overflowx == Style->Ovisible || v && b.st.overflowy == Style->Ovisible)
 		return 0;
 	for(l := scrollset; l != nil; l = tl l) {
-		(nd, x, nil) := hd l;
-		if(nd == b.node)
+		(nd, x, y) := hd l;
+		if(nd == b.node) {
+			if(v)
+				return y;
 			return x;
+		}
 	}
 	return 0;
 }
@@ -4153,6 +4163,8 @@ descmin(b: ref Box, x, y, mx, my: int): (int, int)
 		ln := b.lines[i];
 		if(y + ln.y < my)
 			my = y + ln.y;
+		if(ln.cutend != 0 && x + ln.cutend < mx)
+			mx = x + ln.cutend;	# (an rtl line's start before text-overflow cut it)
 		for(j := 0; j < len ln.frags; j++) {
 			f := ln.frags[j];
 			if(x + f.x < mx)
@@ -4335,6 +4347,15 @@ scrollto(b: ref Box, x, y: int): (int, int)
 		return (-1, -1);
 	stuckwas := stuck != nil || stuckf != nil;
 	inflow();
+	# an axis that clips or shows its overflow does not scroll: its offset
+	# is 0 (single-axis-overflow-scroll-to-clip, an offset kept from
+	# before overflow-y became clip)
+	# (visible beside an axis that scrolls is auto: position-sticky-left-002)
+	(ox, oy) := (b.st.overflowx, b.st.overflowy);
+	if(ox == Style->Oclip || ox == Style->Ovisible && (oy == Style->Ovisible || oy == Style->Oclip))
+		x = 0;
+	if(oy == Style->Oclip || oy == Style->Ovisible && (ox == Style->Ovisible || ox == Style->Oclip))
+		y = 0;
 	(cw, ch, sw, sh) := scrollsize(b);
 	(rx, ry) := scrollrev(b);
 	(lx, ly) := scrollback(b);
@@ -18116,6 +18137,9 @@ ownfrac(b: ref Box, cw: int): real
 	if(b.fgen == laygen && cw == ir(b.fmx))
 		return 0.0;	# fitfrac's
 	wv := b.st.width;
+	if(wv.kind == Style->Lauto && b.kind == Kblock && !b.inl && !isfloat(b) && !isabs(b) && (p := b.parent) != nil &&
+	   p.kind == Kblock && hextra(b) == 0 && mgs(b) == 0 && p.w - hextra(p) == cw)
+		return ownfrac(p, cw);	# filling its parent's width: the parent's fraction (text-align-match-parent-05)
 	if(wv.kind != Style->Lpx || wv.pct != 0.0)
 		return 0.0;
 	u := wv.px;
@@ -18140,9 +18164,9 @@ fitslack(b: ref Box, cw: int): real
 			u -= real hextra(b);
 		if(ir(u) == cw && u > real cw)
 			return u - real cw + 0.01;
-	} else if(wv.kind == Style->Lauto && b.node == 0 && b.kind == Kblock && !b.inl && (p := b.parent) != nil &&
-	   p.kind == Kblock && hextra(b) == 0 && p.w - hextra(p) == cw)
-		return fitslack(p, cw);	# an anonymous block's lines are its parent's
+	} else if(wv.kind == Style->Lauto && b.kind == Kblock && !b.inl && !isfloat(b) && !isabs(b) && (p := b.parent) != nil &&
+	   p.kind == Kblock && hextra(b) == 0 && mgs(b) == 0 && p.w - hextra(p) == cw)
+		return fitslack(p, cw);	# an anonymous block's lines are its parent's, and a block's that fills its parent's width (text-align-match-parent-05)
 	return 0.0;
 }
 
@@ -20358,6 +20382,35 @@ anonafter(b: ref Box): int
 # the lines of the block being laid out that a forced break ended
 brklines: list of ref Line;
 
+# the ends of inline boxes right after a forced break end them on the
+# break's line, as Blink has it: what is left of them, their end
+# padding, is not a line of its own (content-175)
+closesbeforebreak(items: list of ref Item): list of ref Item
+{
+	for(l := items; l != nil; l = tl l)
+		if((hd l).kind == Ibreak && tl l != nil && (hd tl l).kind == Iclose)
+			break;
+	if(l == nil)
+		return items;
+	r: list of ref Item;
+	for(l = items; l != nil; l = tl l) {
+		if((hd l).kind != Ibreak) {
+			r = hd l :: r;
+			continue;
+		}
+		brk := hd l;
+		while(tl l != nil && (hd tl l).kind == Iclose) {
+			l = tl l;
+			r = hd l :: r;
+		}
+		r = brk :: r;
+	}
+	o: list of ref Item;
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
+}
+
 layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fctx, ox, oy: int): int
 {
 	brklines = nil;
@@ -20369,6 +20422,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	para := 0;
 	joinruns(items);
 	(items, para) = bidiitems(b, items);
+	items = closesbeforebreak(items);
 	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0, 0, 0);
 	if(anonafter(b) || st.indenteach & 2)
 		ln.indent = 0.0;	# (hanging: the first line is not indented, the rest are)
@@ -21092,7 +21146,13 @@ wrapback(kept: list of ref Frag, x0, atsp, lim: int): (list of ref Frag, int, re
 # do; text-overflow-string-in-textarea-focused)
 editing(b: ref Box): int
 {
-	return layenv != nil && b.node != 0 && b.node == layenv.focus && istag(b, Dom->Ttextarea);
+	if(layenv == nil || b.node <= 0 || b.node != layenv.focus)
+		return 0;
+	if(istag(b, Dom->Ttextarea))
+		return 1;
+	# an editing host with the caret: the same (text-overflow-ellipsis-editable-div-with-caret)
+	d := curdoc;
+	return d != nil && b.node < d.n && d.hasattr(b.node, "contenteditable") && lower(d.attr(b.node, "contenteditable")) != "false";
 }
 
 ellipsisbox(b: ref Box): ref Box
@@ -21460,17 +21520,26 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 			rtl = lo % 2;
 	}
 	if(rtl) {
-		ellipsizertl(b, ln, b.bl + b.pl, force);
+		# its end at the left, moved as right is from the line's
+		# right: by where a script has scrolled it, negative here
+		# (text-overflow-scroll-rtl-001)
+		ellipsizertl(b, ln, b.bl + b.pl + (right - ln.right), force);
 		return;
 	}
 	end := 0;
+	endf: ref Frag;
 	for(i := 0; i < len ln.frags; i++) {
 		f := ln.frags[i];
-		if(f.kind != Fspan && f.x + f.w > end)
+		if(f.kind != Fspan && f.x + f.w > end) {
 			end = f.x + f.w;
+			endf = f;
+		}
 	}
 	if(!force && end <= right)
 		return;
+	if(!force && b.st.hangpunct & 2 && endf != nil && endf.kind == Ftext && (t := endf.text) != nil &&
+	   hangclose(t[len t - 1]) && end - ir(endf.face.width(t[len t - 1:])) <= right)
+		return;	# a closing mark that ends it hangs past the edge: it fits (line-clamp-with-text-overflow-hanging-punctuation-001)
 	if(force && b.st.bellipsis == nil)
 		return;	# block-ellipsis: no-ellipsis (or ""): the line as it is (block-ellipsis-023, -024)
 	if(!force && end > ln.cutend)
@@ -21555,7 +21624,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 					j := 0;
 					while(j < len t && real f.x + (w = f.face.width(t[j:])) > limr + 0.5)
 						j++;
-					if(j == len t && first) {
+					if(j == len t && first && f.x <= lx0) {	# (the line's first character where it is drawn, at its left: not a run reversed at its right, line-clamp-with-text-overflow-bidi-001)
 						j = len t - 1;
 						w = f.face.width(t[j:]);
 					}
@@ -21707,8 +21776,10 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		if(f.kind != Fspan && f.x < start)
 			start = f.x;
 	}
-	if(start == 16r7fffffff || !force && start >= left || force && b.st.bellipsis == nil)
-		return;
+	if(!force && (start == 16r7fffffff || start >= left) || force && b.st.bellipsis == nil)
+		return;	# (forced on a line with nothing on it, a <br>'s: the ellipsis alone, at its right, as ellipsize's at its left: line-clamp-empty-line-001)
+	if(!force && (ln.cutend == 0 || start < ln.cutend))
+		ln.cutend = start;	# what it cuts can still be scrolled to, as ellipsize keeps its end (text-overflow-scroll-rtl-001)
 	fc := face(b.st);
 	e := "\u2026";
 	if(!force && (eb := ellipsisbox(b)).st.ellipsistext != nil)
@@ -25788,6 +25859,24 @@ innerclip(b: ref Box, r, clip: Rect): Rect
 		} else if(st.overflowy == Style->Ovisible) {
 			pr.min.y = clip.min.y;
 			pr.max.y = clip.max.y;
+		}
+	}
+	if(!rep && (st.clipbox == Style->CBcontent || st.clipbox == Style->CBpadding && st.clipmargin < 0)) {
+		# a scroller's clip edge moves in to overflow-clip-margin's,
+		# never out: a content box or a negative margin clips it, a
+		# border box or a positive margin is ignored
+		# (overflow-clip-margin-018, -020, -021)
+		vb := pr;
+		if(st.clipbox == Style->CBcontent)
+			vb = Rect((pr.min.x + b.pl, pr.min.y + b.pt), (pr.max.x - b.pr, pr.max.y - b.pb));
+		vb = vb.inset(-st.clipmargin);
+		if(!clipx && st.overflowx != Style->Ovisible) {
+			pr.min.x = max(pr.min.x, vb.min.x);
+			pr.max.x = min(pr.max.x, vb.max.x);
+		}
+		if(!clipy && st.overflowy != Style->Ovisible) {
+			pr.min.y = max(pr.min.y, vb.min.y);
+			pr.max.y = min(pr.max.y, vb.max.y);
 		}
 	}
 	c := intersect(clip, pr);
@@ -30554,26 +30643,29 @@ paintdeco1(dst: ref Image, f: ref Frag, o: Point, which: int)
 	c := f.decocolor;
 	if(c == Style->Ccurrent || c == 0)
 		c = f.box.st.color;
+	decolines(dst, fc, c, o.x + f.x, o.x + f.x + f.w, o.y + f.base, d);
+}
+
+decolines(dst: ref Image, fc: ref Typeface, c, x0, x1, base, d: int)
+{
 	t := int (fc.size / 14.0);
 	if(t < 1)
 		t = 1;
-	x0 := o.x + f.x;
-	x1 := x0 + f.w;
 	img := colorimg(c);
 	if(textmask)
 		img = display.white;
 	if(d & Style->TDunder) {
 		# below the baseline by half the thickness, at least a pixel
 		# (Blink's ComputeUnderlineOffsetAuto)
-		y := o.y + f.base + max(1, (t + 1) / 2);
+		y := base + max(1, (t + 1) / 2);
 		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
 	}
 	if(d & Style->TDover) {
-		y := o.y + f.base - int fc.ascent;
+		y := base - int fc.ascent;
 		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
 	}
 	if(d & Style->TDthrough) {
-		y := o.y + f.base - int (fc.size * 0.3);
+		y := base - int (fc.size * 0.3);
 		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
 	}
 }

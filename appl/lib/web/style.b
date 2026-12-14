@@ -282,6 +282,7 @@ Ix: adt {
 buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	csalias = nil;
+	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
 		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil), 0, nil, 0, env);
 	# layer names first, in order of first appearance, so tiers are known
@@ -460,7 +461,62 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 					ix.idx.keyframes = kf :: ix.idx.keyframes;
 			if(r.name == "counter-style")
 				counterstyle(r.prelude, r.block);
+			if(r.name == "namespace")
+				atns(r.prelude);
 		}
+}
+
+# the sheets' namespace prefixes (@namespace p "uri"), which attr(p|name)
+# reads attributes by (attr-namespace-valid)
+nsuris: list of (string, string);
+
+atns(v: array of ref Tok)
+{
+	v = trim(v);
+	if(len v < 2 || v[0].kind != Kident)
+		return;
+	i := 1;
+	while(i < len v && v[i].kind == Kws)
+		i++;
+	if(i != len v - 1)
+		return;
+	t := v[i];
+	case t.kind {
+	Kstring or Kurl =>
+		nsuris = (v[0].s, t.s) :: nsuris;
+	Kfunction =>
+		if(lower(t.s) == "url" && len (a := trim(t.kids)) == 1 && a[0].kind == Kstring)
+			nsuris = (v[0].s, a[0].s) :: nsuris;
+	}
+}
+
+# the value of the attribute local in the namespace prefix p names on
+# attrnode, as an XML document has it: an attribute "q:local" whose q
+# the element or an ancestor declares (xmlns:q) with that namespace; a
+# prefix no sheet declares names none (attr-namespace-non-existing)
+nsattr(p, local: string): (int, string)
+{
+	l: list of (string, string);
+	for(l = nsuris; l != nil; l = tl l)
+		if((hd l).t0 == p)
+			break;
+	if(l == nil)
+		return (0, nil);
+	uri := (hd l).t1;
+	for(a := attrdoc.nodes[attrnode].attrs; a != nil; a = tl a) {
+		(an, av) := hd a;
+		for(i := 0; i < len an && an[i] != ':'; i++)
+			;
+		if(i >= len an || an[i+1:] != local || an[0:i] == "xmlns")
+			continue;
+		for(n := attrnode; n > 0; n = attrdoc.nodes[n].parent)
+			if(attrdoc.hasattr(n, "xmlns:" + an[0:i])) {
+				if(attrdoc.attr(n, "xmlns:" + an[0:i]) == uri)
+					return (1, av);
+				break;
+			}
+	}
+	return (0, nil);
 }
 
 # @counter-style name { system: extends other; ... }: of its
@@ -5444,9 +5500,11 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		# quirks mode: a table's colour is the body's, not its parent's
 		# (Quirks §3.10); with no body, the initial colour
 		# (tables-inherit-color-from-body-quirk-004)
+		# (a body not in the tree, made by the parser in a root
+		# a script removed, has no style: none either; -006)
 		if((b := bodyel(d)) != 0 && c.st[b] != nil)
 			st.color = c.st[b].color;
-		else if(b == 0)
+		else
 			st.color = initial.color;
 	}
 	if(pse != nil) {
@@ -6083,7 +6141,10 @@ subvars(v: array of ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string)
 			args := trim(t.kids);
 			if(len args == 0 || args[0].kind != Kident)
 				return (0, nil);
-			(ok, val) := lookvar(args[0].s, raw, vars, busy);
+			# "--" is no custom property's name (variable-declaration-29)
+			(ok, val) := (0, array[0] of ref Tok);
+			if(args[0].s != "--")
+				(ok, val) = lookvar(args[0].s, raw, vars, busy);
 			if(!ok) {
 				# fallback after the first comma
 				k := 1;
@@ -6164,18 +6225,26 @@ hasattrfn(v: array of ref Tok): int
 	return 0;
 }
 
-# attr(name [type(<syntax>) | unit | raw-string]? [, fallback]?)
+# attr(name [type(<syntax>) | number | unit | raw-string]? [, fallback]?)
 # (Values 5 §7.7): the attribute's value as a string, or parsed as the
 # type asks; else the fallback, else the declaration is invalid
 attrsubst(t: ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string): (int, array of ref Tok)
 {
 	args := trim(t.kids);
+	if(len args > 1 && args[0].kind == Kdelim && args[0].s == "|")
+		args = args[1:];	# |name: no namespace, as a plain name
 	if(len args == 0 || args[0].kind != Kident)
-		return (0, nil);
+		return (0, nil);	# (*|name is no attribute's: attr-namespace-wildcard)
 	nm := args[0].s;
-	if(!attrdoc.xml)
-		nm = lower(nm);
+	# attr(ns|name): a namespace prefix, or none for no namespace
+	nsp: string;
 	k := 1;
+	if(len args > 2 && args[1].kind == Kdelim && args[1].s == "|" && args[2].kind == Kident)
+		(nsp, nm, k) = (nm, args[2].s, 3);
+	# (an HTML element's names are lower case; an SVG one's keep the
+	# case a script gave them: svg-attr-case-sensitivity)
+	if(!attrdoc.xml && attrdoc.nodes[attrnode].ns == Dom->HTML)
+		nm = lower(nm);
 	while(k < len args && args[k].kind == Kws)
 		k++;
 	typ: ref Tok;
@@ -6187,7 +6256,14 @@ attrsubst(t: ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string): (int,
 		if(k < len args && args[k].kind != Kcomma)
 			return (0, nil);
 	}
-	if(attrdoc.hasattr(attrnode, nm)) {
+	if(nsp != nil) {
+		(has, v) := nsattr(nsp, nm);
+		if(has) {
+			(ok, val) := attrtyped(v, typ);
+			if(ok)
+				return (1, val);
+		}
+	} else if(attrdoc.hasattr(attrnode, nm)) {
 		(ok, val) := attrtyped(attrdoc.attr(attrnode, nm), typ);
 		if(ok)
 			return (1, val);
@@ -6220,6 +6296,8 @@ attrtyped(v: string, typ: ref Tok): (int, array of ref Tok)
 		u := lower(typ.s);
 		if(len val != 1 || val[0].kind != Knumber)
 			return (0, nil);
+		if(u == "number")
+			return (1, val);	# the keyword: a number as it is (attr-number-invalidation)
 		if(u == "%")
 			return (1, array[] of {ref Tok(Kpercent, nil, val[0].n, 0, nil)});
 		return (1, array[] of {ref Tok(Kdimension, u, val[0].n, 0, nil)});
@@ -10846,6 +10924,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(parent != nil) {
 				st.align = parent.align;
 				st.kidalign = parent.kidalign;
+				# start and end as the parent's direction has them
+				# (Text 3 §7.1: text-align-match-parent-05)
+				if(st.align == Astart)
+					st.align = Aleft + parent.dirrtl * (Aright - Aleft);
+				else if(st.align == Aend)
+					st.align = Aright - parent.dirrtl * (Aright - Aleft);
 			}
 		* => return 0;
 		}

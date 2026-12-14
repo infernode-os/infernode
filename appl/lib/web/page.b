@@ -409,13 +409,17 @@ rebuild(p: ref Pg)
 	phase("rebuild: laid out");
 	fitimages(p, p.root);
 	phase("rebuild: images fitted");
-	if(old != nil) {
+	if(old != nil && svgdoc == p.doc && svgdocgen == p.doc.gen) {
+		# (only while the document is as it was: a change inside an svg,
+		# or to what its rules match, draws it again, from markup its
+		# picture is kept by: svg-attr-case-sensitivity)
 		svgs := array[p.doc.n] of ref Image;
 		if(inlinesvgs(p, old, svgs))
 			carrysvgs(p, svgs, p.root);	# after: an inline SVG's picture is not its size
 	}
 	phase("rebuild: svgs carried");
 	inlinesvg(p, p.root);
+	(svgdoc, svgdocgen) = (p.doc, p.doc.gen);
 	phase("rebuild: inline svgs");
 	if(layoutcheck && old != nil)
 		checklayout(p);
@@ -2602,6 +2606,10 @@ Nsvgbucket: con 251;
 Maxsvgcache: con 1024;
 svgcache: array of list of (string, ref Image);
 nsvgcache := 0;
+
+# the document, and its generation, the inline svgs were last drawn for
+svgdoc: ref Dom->Doc;
+svgdocgen := -1;
 
 svgdrawn(markup: string): ref Image
 {

@@ -142,10 +142,11 @@ def findtests(root, paths):
 # WPT's runner tells a reftest-wait page it has been drawn with a
 # TestRendered event at its root, once loaded and painted (the test may
 # then change it and take the class off); pages that wait for it are
-# given it the same way
+# given it the same way.  It bubbles, as wptrunner's test-wait.js has
+# it, so a listener on the document hears it (has-display-none-checked)
 RENDERED = (b'<script>/*<![CDATA[*/addEventListener("load", function () {'
             b' setTimeout(function () { var r = document.documentElement;'
-            b' if (r.classList.contains("reftest-wait")) r.dispatchEvent(new Event("TestRendered")); }, 0); });'
+            b' if (r.classList.contains("reftest-wait")) r.dispatchEvent(new Event("TestRendered", {bubbles: true})); }, 0); });'
             b'/*]]>*/</script>')
 
 

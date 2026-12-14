@@ -741,8 +741,9 @@ Vad.speech(v: self ref Vad, r, n: int): int
 # under it is someone else's.  A louder voice further off cannot be
 # told from the talker's this way.
 Talkerdrop:	con 2;	# under half the talker's level (6 dB) is not theirs: at a third, a voice 8 dB under was let in five takes of seven (2026-12-13)
-Talkerover:	con 3;	# and a voice three times what was heard so far (10 dB) is the talker beginning: what came before was the room
-Leadkeep:	con 35;	# chunks (0.7 s) before that kept, for the start of their first word
+Talkerover:	con 2;		# and a voice twice what was heard so far (6 dB) and going on is the talker beginning: what came before was the room.  At three times, a room 8 dB under was never begun again from (its words before the question stayed: iPhone, 2026-12-14)
+Talkertake:	con 8;		# chunks (0.16 s) of it, with a syllable's dips, before it is taken so
+Leadkeep:	con 45;	# chunks (0.9 s) before that kept, for the start of their first word
 Talkermin:	con 15;	# chunks (0.3 s) at a level before it is the talker's and shuts others out
 Talkerfew:	con 8;		# or this many, over
 Talkerspan:	con 20;	# this long (0.4 s) from the first to the last: a few short words
@@ -1514,7 +1515,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		# A microphone gives what it has, not a chunk: 10 ms at a time
 		# on one machine, other pieces on a phone.  Everything below is
 		# reckoned in chunks (the level's rise, how long a sound has
-		# gone on, 0.7 s back), so the sound is made up into
+		# gone on, 0.9 s back), so the sound is made up into
 		# whole ones first: counted a read at a time, each rule ran at
 		# another speed on each machine.
 		got := sys->read(mic, buf[nbuf:], len buf - nbuf);
@@ -1560,7 +1561,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		# The room spoke first (the microphone opened into someone's
 		# sentence), and now a voice far louder goes on: that is the
 		# talker, and what the engine has so far is not theirs.  The
-		# utterance is begun again from 0.7 s back.  Once a
+		# utterance is begun again from 0.9 s back.  Once a
 		# talk: a talker who then raises their voice is still the talker.
 		if(nlead + n > len lead){
 			k := nlead + n - len lead;
@@ -1569,7 +1570,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		}
 		lead[nlead:] = buf[0:n];
 		nlead += n;
-		# measured against the level of 0.7 s ago: the level
+		# measured against the level of 0.9 s ago: the level
 		# itself has risen with the voice by the time it is looked at
 		was := vhist[vh];
 		if(armed && said && !taken && was > 0 && sp){
@@ -1583,7 +1584,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 				base = 0;
 				over = 0;
 			}
-			if(over >= Talkerrun * Micchunk){
+			if(over >= Talkertake * Micchunk){
 				taken = 1;
 				enginectl("cancel");
 				enginectl("start");

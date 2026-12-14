@@ -104,7 +104,7 @@ PY
 	check trail14 $((ms + 300)) $((ms + 1300)) "another voice 14 dB under, talking on: the question, not what follows"
 	check trail8  $((ms + 300)) $((ms + 1300)) "another voice 8 dB under, talking on: the question, not what follows"
 	check lead14  $((ms + 300)) $((ms + 1500)) "the room talking first, 14 dB under: begun again at the talker, and ended after them"
-	check lead8   $((ms + 300)) $((ms + 3800)) "the room talking first, 8 dB under: ended after the talker"
+	check lead8   $((ms + 300)) $((ms + 1500)) "the room talking first, 8 dB under: begun again at the talker, and ended after them"
 	check blip    $((ms + 900)) $((ms + 2300)) "a moment of someone louder as the microphone opens: the talker after it is heard whole"
 	ms=$sms
 	check short14 $((ms + 150)) $((ms + 1300)) "a short question as the microphone opens, another voice 14 dB under going on: the question, not what follows"

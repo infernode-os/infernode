@@ -18964,7 +18964,31 @@ removable(a, b, cj: int): int
 		return 1;
 	if(eaw(a) && eaw(b))
 		return 1;
-	return cj && (cjkpunct(a) || cjkpunct(b));
+	if(!cj)
+		return 0;
+	if(cjkpunct(a) || cjkpunct(b))
+		return 1;
+	# punctuation or a symbol of ambiguous width beside a wide letter
+	# (Text 4 §4.1.3; writing-system-segment-break-001: “ and ” by
+	# katakana)
+	return ambpunct(a) && eaw(b) && b < 16r1F300 || ambpunct(b) && eaw(a) && a < 16r1F300;
+}
+
+# punctuation and symbols of East Asian Width A
+ambpunct(c: int): int
+{
+	case c {
+	16rA1 or 16rA4 or 16rA7 or 16rA8 or 16rB0 or 16rB1 or 16rB4 or 16rB6 or 16rB7 or 16rBF or 16rD7 or 16rF7 or
+	16r2010 or 16r2013 or 16r2014 or 16r2015 or 16r2016 or 16r2018 or 16r2019 or 16r201C or 16r201D or
+	16r2020 or 16r2021 or 16r2022 or 16r2024 or 16r2025 or 16r2026 or 16r2027 or 16r2030 or 16r2032 or 16r2033 or
+	16r2035 or 16r203B or 16r203E or 16r2103 or 16r2109 or 16r2113 or 16r2116 or 16r2121 or 16r2122 or 16r2126 or
+	16r212B or 16r2605 or 16r2606 or 16r2609 or 16r260E or 16r260F or 16r261C or 16r261E or 16r2640 or 16r2642 or
+	16r2660 or 16r2661 or 16r2663 or 16r2664 or 16r2665 or 16r2667 or 16r2668 or 16r2669 or 16r266A or 16r266C or
+	16r266D or 16r266F =>
+		return 1;
+	}
+	return c >= 16r2190 && c <= 16r2199 || c >= 16r21D2 && c <= 16r21D4 || c >= 16r2200 && c <= 16r22FF && c != 16r2201 ||
+		c >= 16r2460 && c <= 16r24FF || c >= 16r2500 && c <= 16r254B || c >= 16r25A0 && c <= 16r25FF;
 }
 
 # East Asian punctuation and symbols of width F, W or H
@@ -22214,9 +22238,35 @@ cjkletter(c: int): int
 }
 
 # is the language Chinese or Japanese? (the 〜 rule of Text 4 §5.3)
+# by its writing system: a script subtag says which, over the
+# language's own (writing-system-line-break-001: ja-Hang is Korean;
+# writing-system-segment-break-001: ain-Kana is Japanese)
 cjklang(l: string): int
 {
-	return len l >= 2 && (l[0:2] == "ja" || l[0:2] == "zh");
+	(lg, sc) := ("", "");
+	for(i := 0; i <= len l; i++)
+		if(i == len l || l[i] == '-') {
+			lg = lowstr(l[0:i]);
+			if(i + 5 <= len l && (i + 5 == len l || l[i+5] == '-'))
+				sc = lowstr(l[i+1:i+5]);
+			break;
+		}
+	if(sc != nil && sc[0] >= 'a' && sc[0] <= 'z')
+		case sc {
+		"hani" or "hans" or "hant" or "kana" or "hira" or "hrkt" or "jpan" or "yiii" =>
+			return 1;
+		* =>
+			return 0;
+		}
+	return lg == "ja" || lg == "zh" || lg == "yi";
+}
+
+lowstr(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] >= 'A' && s[i] <= 'Z')
+			s[i] += 'a' - 'A';
+	return s;
 }
 
 # The width of the unbreakable run of items starting at the word at the

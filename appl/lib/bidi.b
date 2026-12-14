@@ -237,12 +237,30 @@ cased(c: int): int
 
 turkic(lang: string): int
 {
-	return len lang >= 2 && (lang[0:2] == "tr" || lang[0:2] == "az") && (len lang == 2 || lang[2] == '-');
+	return langis(lang, "tr") || langis(lang, "az");
 }
 
+# lang is l's, in its own script: a script subtag other than Latin
+# overrides the language's casing rules (Text 3 §1.4;
+# writing-system-text-transform-001: tr-Cyrl has no dotless i)
 langis(lang, l: string): int
 {
-	return len lang >= len l && lang[0:len l] == l && (len lang == len l || lang[len l] == '-');
+	if(!(len lang >= len l && lang[0:len l] == l && (len lang == len l || lang[len l] == '-')))
+		return 0;
+	sc := lang[len l:];
+	if(len sc >= 5 && (len sc == 5 || sc[5] == '-')) {
+		x := "";
+		for(i := 1; i < 5; i++) {
+			c := sc[i];
+			if(c >= 'A' && c <= 'Z')
+				c += 'a' - 'A';
+			if(c < 'a' || c > 'z')
+				return 1;	# a region (419), not a script
+			x[len x] = c;
+		}
+		return x == "latn";
+	}
+	return 1;
 }
 
 # Greek's accented vowels: (the vowel, its base letter, whether it has

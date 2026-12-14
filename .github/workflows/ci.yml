@@ -264,6 +264,11 @@ jobs:
         chmod +x tests/host/charon_download_test.sh
         ROOT=. bash tests/host/charon_download_test.sh
 
+    - name: Check Charon confined reaches what it is lent and nothing else
+      run: |
+        chmod +x tests/host/charon_confine_test.sh
+        ROOT=. bash tests/host/charon_confine_test.sh
+
     - name: Check a link to audio is saved, not parsed as a page
       run: |
         chmod +x tests/host/charon_notpage_test.sh

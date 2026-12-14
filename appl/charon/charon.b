@@ -158,6 +158,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		display = Display.allocate(nil);
 		start(w, h, mnt);
 		ev := sess.listen();
+		nodevices();
 		sess.open(url);
 		for(;;)
 			<-ev;
@@ -186,6 +187,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	(vw, vh) = viewsize();
 	start(vw, vh, mnt);
 	ev := sess.listen();
+	nodevices();
 	sess.open(url);
 
 	for(;;) alt {
@@ -210,6 +212,16 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	e := <-ev =>
 		event(e);
 	}
+}
+
+# Before the first page is fetched, and for good: no device can be
+# attached by its #-name from here on, so what this process can reach is
+# what its name space already names.  Everything that needs a device (the
+# display, webfs, the session's post in #s) is set up by now.  The name
+# space itself is the caller's to narrow (/lib/charon/confine).
+nodevices()
+{
+	sys->pctl(Sys->NODEVS, nil);
 }
 
 start(w, h: int, mnt: string)

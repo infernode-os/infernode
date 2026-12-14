@@ -290,6 +290,44 @@ and so on.
 The path is then plumbed, so whatever opens files (Xenith, Lucifer)
 opens it, and the page shown says where it went.
 A frame's document is never saved.
+.SS Confinement
+Before it fetches its first page Charon gives up devices
+.RB ( NODEVS ,
+.IR sys-pctl (2)):
+from then on it can attach nothing by a
+.BR # -name,
+so it reaches only what its name space names, and a symbolic link of
+the host's is not followed.
+The name space is the caller's to choose.
+.B /lib/charon/confine
+.RI [ command ]
+runs
+.I command
+(default
+.BR wm/charon )
+in a name space made from nothing, whose root is a tree holding only
+what the script lends: the system's programs, fonts and Charon's own
+data read-only, a
+.IR webfs (4),
+display,
+.B /tmp
+and environment of its own, the user's
+.B lib/charon
+and
+.B $home/Downloads
+to write, and
+.B $home/Uploads
+read-only at
+.BR /n/upload .
+There is no
+.BR /net ,
+no host file system, no factotum, console or plumber there, so a
+download is saved and not opened, and a
+.B file:
+URL names only what was lent.
+The list in the script is the whole of it; what a page that took
+control of Charon could then do, and could still do, is in
+.BR /docs/CHARON-CONFINEMENT.md .
 .SS Xenith
 A browser window in Xenith (a URL opened there) is the same session,
 served the same way: each window's page is posted as
@@ -321,11 +359,14 @@ Drive the window from a shell:
 .B /appl/charon/charon.b
 .br
 .B /appl/lib/web
+.br
+.B /lib/charon/confine
 .SH SEE ALSO
 .IR webfs (4),
 .B /docs/XEN.md
 (Xenith's browser windows),
-.B /docs/CHARON-ENGINE.md
+.BR /docs/CHARON-ENGINE.md ,
+.B /docs/CHARON-CONFINEMENT.md
 .SH BUGS
 No frames, text selection, bookmarks or HTTP cache yet.
 Scripts' storage and cookies last as long as the page; shadow DOM is

@@ -386,6 +386,8 @@ if {~ $emuhost MacOSX Linux Nt}{
 	llmmode=`{sed -n 's/^mode=//p' /lib/ndb/llm >[2] /dev/null}
 	if {~ $llmmode remote} {
 		llmdial=`{sed -n 's/^dial=//p' /lib/ndb/llm}
+		# mount does not make its mount point, and a checkout has no mnt/llm
+		mkdir -p /mnt/llm >[2] /dev/null
 		llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
 		llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
 		if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }

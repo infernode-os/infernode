@@ -15,6 +15,11 @@
 llmmode=`{sed -n 's/^mode=//p' /lib/ndb/llm >[2] /dev/null}
 if {~ $llmmode remote} {
 	llmdial=`{sed -n 's/^dial=//p' /lib/ndb/llm}
+	# The mount point may not be there: mnt/ is not in the source (a
+	# checkout, and so an app built from one, has only the few that were
+	# added by name), and mount does not make it.  Without this a phone
+	# set to Remote 9P had no agent at all (iPhone, 2026-12-14).
+	mkdir -p /mnt/llm >[2] /dev/null
 	llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
 	llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
 	if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }

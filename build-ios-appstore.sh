@@ -15,7 +15,7 @@
 # Environment:
 #   ASC_KEY_ID, ASC_ISSUER_ID   the API key's id and issuer id
 #   ASC_KEY_PATH                the key's .p8 file
-#   MARKETING_VERSION           the version shown in the store (default 0.1.0)
+#   MARKETING_VERSION           the version shown in the store (CI passes the InferNode release tag; default 0.1)
 #   BUILD_NUMBER                CFBundleVersion, higher with each upload
 #                               (default: the commit count)
 #   UPLOAD=1                    send the signed build to App Store Connect;

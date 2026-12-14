@@ -2,8 +2,9 @@ name: iOS (App Store / TestFlight)
 
 # The InferNode iOS app as an App Store build (build-ios-appstore.sh).
 #
-#   push ios-v* tag      -> signed archive, uploaded to App Store Connect
-#                           (TestFlight), version = the tag less "ios-v"
+#   push a v* release tag -> signed archive, uploaded to App Store Connect
+#                           (TestFlight), version = the tag less "v"; the
+#                           app follows InferNode's own release tags
 #   workflow_dispatch    -> the same; "upload" off exports an .ipa only
 #   pull request / push  -> unsigned archive, checked as App Store
 #   to claude/ios-app-store   validation would check it; screenshots
@@ -21,7 +22,7 @@ name: iOS (App Store / TestFlight)
 
 on:
   push:
-    tags: ['ios-v*']
+    tags: ['v*']
     branches: ['claude/ios-app-store']
   pull_request:
     paths:
@@ -33,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version shown in the App Store (defaults to the tag, or 0.1)'
+        description: 'Version shown in the App Store (defaults to the tag, or the latest v* release tag)'
         required: false
         type: string
       upload:
@@ -101,8 +102,16 @@ jobs:
       id: ver
       run: |
         if [ -n "${{ inputs.version }}" ]; then V="${{ inputs.version }}"
-        elif [ "${{ github.ref_type }}" = tag ]; then V="${GITHUB_REF_NAME#ios-v}"
-        else V=0.1; fi
+        elif [ "${{ github.ref_type }}" = tag ]; then V="${GITHUB_REF_NAME#v}"
+        else
+          # Follow InferNode: the newest release tag, as on the desktop builds.
+          V=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/v||' \
+            | grep -E '^[0-9]+(\.[0-9]+){0,2}$' | sort -V | tail -1)
+          V=${V:-0.1}
+        fi
+        case "$V" in
+        *[!0-9.]*|'') echo "::error::App Store versions are up to three numbers (got '$V')"; exit 1;;
+        esac
         # Timestamp build numbers, as the app record's earlier uploads used:
         # each must be higher than the last for the same version.
         N=$(date -u +%Y%m%d%H%M)
@@ -229,7 +238,10 @@ jobs:
         }
         shoot 'iPhone 1[6-9] Pro Max' iphone69
         shoot 'iPad Pro 13-inch.*' ipad13
-        for f in shots/*.png; do sips -g pixelWidth -g pixelHeight "$f" | tail -2 | tr '\n' ' '; echo " $f"; done | tee shots/sizes.txt
+        # App Store Connect refuses screenshots with an alpha channel, and
+        # the simulator's PNGs have one: store them as JPEG.
+        for f in shots/*.png; do sips -s format jpeg -s formatOptions 95 "$f" --out "${f%.png}.jpg" >/dev/null && rm "$f"; done
+        for f in shots/*.jpg; do sips -g pixelWidth -g pixelHeight -g hasAlpha "$f" | tail -3 | tr '\n' ' '; echo " $f"; done | tee shots/sizes.txt
 
     - name: Push to ios-store-screenshots
       run: |
@@ -239,6 +251,7 @@ jobs:
         mkdir -p /tmp/out && cp -R shots/. /tmp/out/
         git checkout --orphan ios-store-screenshots
         git rm -rf -q . > /dev/null
+        git clean -fdxq   # the build tree is untracked; keep it off the branch
         cp -R /tmp/out/. .
         git add -A
         git commit -q -m "App Store screenshots from $SRC (run ${{ github.run_id }})"

@@ -863,6 +863,19 @@ void
 memaffinewarp(Memimage *d, Point dp0, Rectangle r, Memimage *s, Point sp0,
 	Memimage *msk, Point mp, Warp *w, int smooth, int op)
 {
+	memaffinewarpclip(d, dp0, r, s, sp0, msk, mp, w, smooth, op, nil);
+}
+
+/*
+ * memaffinewarp with the source read only inside sclip (in s's
+ * coordinates) as well as its own clip and rectangle; nil, no more than
+ * those.  It is how memlaffinewarp reads a window from its screen's
+ * image: the window's part of it, not the whole screen.
+ */
+void
+memaffinewarpclip(Memimage *d, Point dp0, Rectangle r, Memimage *s, Point sp0,
+	Memimage *msk, Point mp, Warp *w, int smooth, int op, Rectangle *sclip)
+{
 	void (*blitfn)(Blitter*, Point, ulong);
 	Memdrawparam par;
 	Sampler samp;
@@ -907,6 +920,8 @@ memaffinewarp(Memimage *d, Point dp0, Rectangle r, Memimage *s, Point sp0,
 
 	samp.r = s->clipr;
 	if(rectclip(&samp.r, s->r) == 0)
+		return;
+	if(sclip != nil && rectclip(&samp.r, *sclip) == 0)
 		return;
 	/* the same for the source, whose replication divides by its size */
 	if(Dx(samp.r) <= 0 || Dy(samp.r) <= 0)

@@ -72,6 +72,12 @@ interaction(attrs: list of ref Attr, io: ref Authio->IO): string
 		(t, rerr) := oauth->refresh(c, rt, nil);
 		if(t == nil)
 			return "refresh: " + rerr;
+		# A key is a line of the key file, and a token with a line
+		# break in it was a second key, of the server's choosing,
+		# when the file was read again.  oauth(2) refuses such an
+		# answer; so does this.
+		if(hasctl(t.access) || hasctl(t.refresh))
+			return "refresh: a control character in the token";
 		access = t.access;
 		# One sign-in makes a key for each service (IMAP and SMTP),
 		# all holding its refresh token: each is given what the
@@ -120,9 +126,64 @@ keycheck(k: ref Authio->Key): string
 	u := authio->lookattrval(k.attrs, "tokenurl");
 	if(u == nil)
 		return "an oauth key with a refresh token needs tokenurl=";
-	if(!prefix(u, "https://") && !prefix(u, "http://127.0.0.1") && !prefix(u, "http://localhost"))
+	# by its host, as oauth(2) will ask when it is used: by its first
+	# letters http://localhost.evil.example was the loopback
+	if(urlok(u) != nil)
 		return "an oauth key's tokenurl must be https://";
 	return nil;
+}
+
+# oauth(2)'s urlok and hostof, here so that checking a key loads no
+# HTTP client
+urlok(url: string): string
+{
+	a := authority(url);
+	for(i := 0; i < len a; i++)
+		if(a[i] == '@' || a[i] == '\\')
+			return "not an https URL";
+	if(hasctl(url) || a == nil)
+		return "not an https URL";
+	if(prefix(url, "https://"))
+		return nil;
+	if(prefix(url, "http://")) {
+		h := a;
+		if(len h > 0 && h[0] == '[') {
+			for(i = 0; i < len h; i++)
+				if(h[i] == ']') {
+					h = h[0:i+1];
+					break;
+				}
+		} else
+			for(i = 0; i < len h; i++)
+				if(h[i] == ':') {
+					h = h[0:i];
+					break;
+				}
+		if(h == "127.0.0.1" || h == "localhost" || h == "[::1]")
+			return nil;
+	}
+	return "not an https URL";
+}
+
+authority(url: string): string
+{
+	for(i := 0; i < len url - 2; i++)
+		if(url[i:i+3] == "://") {
+			url = url[i+3:];
+			for(i = 0; i < len url; i++)
+				if(url[i] == '/' || url[i] == '?' || url[i] == '#')
+					return url[0:i];
+			return url;
+		}
+	return nil;
+}
+
+hasctl(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			return 1;
+	return 0;
 }
 
 setattr(l: list of ref Attr, name, val: string): list of ref Attr

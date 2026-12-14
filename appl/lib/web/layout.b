@@ -26356,6 +26356,8 @@ orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 {
 	in := b.orth;
 	src := inkbounds(in, Rect((in.x, in.y), (in.x + in.w, in.y + in.h)));
+	if(mcs != nil && (mx := mcreach(in, in.x, src.max.x)) > src.max.x)
+		src.max.x = mx + 64;	# a multicol's columns past its end (vrl-in-multicol-ref)
 	if(!rectok(src))
 		return;
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
@@ -31790,6 +31792,20 @@ mcof(b: ref Box): ref Mc
 	return nil;
 }
 
+# how far right the columns of multicol boxes in b's flow (b at x)
+# reach, or mx if not past it
+mcreach(b: ref Box, x, mx: int): int
+{
+	if((mc := mcof(b)) != nil && mc.n > 1 && (e := x + b.bl + b.pl + mc.n * mc.w + (mc.n - 1) * mc.g) > mx)
+		mx = e;
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind == Kblock && !k.inl && k.orth == nil)
+			mx = mcreach(k, x + k.x, mx);
+	}
+	return mx;
+}
+
 mcdrop(b: ref Box)
 {
 	r: list of ref Mc;
@@ -31880,8 +31896,6 @@ mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, i
 		# with nothing in it anywhere (CSS Fragmentation 3 §4.4); its
 		# decorations are cut with it (box-decoration-break: slice)
 		blk := k.kind == Kblock && !isfloat(k) && !ismc(k) && vis && !k.st.brkavoid;
-		if(k.st.wmode != Style->WMhtb || k.st.xposed)
-			blk = blk && !mcdecorated(k);	# (a vertical multicol's blocks stay whole: vrl-ltr-ltr-in-multicols)
 		inflow := 0;	# blocks or floats in it
 		for(j := 0; j < len k.kids && !inflow; j++)
 			inflow = !k.kids[j].inl && !isabs(k.kids[j]);
@@ -31987,18 +32001,11 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 		if(!cut[i] && a1[i] - a0[i] > tall)
 			tall = a1[i] - a0[i];
 	}
-	if(b.st.wmode != Style->WMhtb || b.st.xposed) {
-		# a vertical multicol is not laid out across: its blocks
-		# stay whole and its height does not cap it
-		# (vrl-ltr-ltr-in-multicols)
-		for(i = 0; i < na; i++)
-			cut[i] = 0;
-	}
 	lim := -1;
 	sh := specheight(b, cbh);
 	if(sh < 0 && b.st.maxheight.kind != Style->Lnone)
 		sh = spech(b, b.st.maxheight, cbh);
-	if(sh >= 0 && b.st.wmode == Style->WMhtb && !b.st.xposed)
+	if(sh >= 0)
 		lim = clamph(b, sh, cbh) - vextra(b);
 	if(lim == 0)
 		lim = 1;

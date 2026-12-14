@@ -358,6 +358,7 @@ Style: module
 		pmarker:	cyclic ref St;	# a ::before's or ::after's own ::marker (::before::marker)
 		brkavoid:	int;	# break-inside: avoid (avoid-column, avoid-page; page-break-inside: avoid) (not inherited)
 		hyphlim:	array of int;	# hyphenate-limit-chars: the letters of a word, before a break, after it; 0 auto; nil all auto (inherited)
+		tgalign:	int;	# text-group-align: 0 none, else 1 + Astart, Aend, Aleft, Aright or Acenter: a block's lines aligned as one group (not inherited)
 
 		new:	fn(): ref St;		# initial values
 	};

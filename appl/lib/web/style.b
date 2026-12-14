@@ -4228,7 +4228,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, nil);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, nil, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -10933,6 +10933,16 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			}
 		* => return 0;
 		}
+	"text-group-align" =>
+		case id {
+		"none" => st.tgalign = 0;
+		"start" => st.tgalign = 1 + Astart;
+		"end" => st.tgalign = 1 + Aend;
+		"left" => st.tgalign = 1 + Aleft;
+		"right" => st.tgalign = 1 + Aright;
+		"center" => st.tgalign = 1 + Acenter;
+		* => return 0;
+		}
 	"text-align-last" =>
 		case id {
 		"auto" => st.alignlast = Aauto;
@@ -12627,6 +12637,7 @@ copyprop(d, s: ref St, nm: string)
 		d.align = s.align;
 		d.kidalign = s.kidalign;
 	"text-align-last" => d.alignlast = s.alignlast;
+	"text-group-align" => d.tgalign = s.tgalign;
 	"text-indent" =>
 		d.indent = s.indent;
 		d.indenteach = s.indenteach;

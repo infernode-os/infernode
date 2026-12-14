@@ -18504,7 +18504,7 @@ markeritem(f: ref Fl, b: ref Box)
 
 isspace(c: int): int
 {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r';	# (a form feed is a control character, drawn: control-chars-00C)
 }
 
 # CJK and the like break between any two characters
@@ -19349,6 +19349,8 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		while(i < len s && !isspace(s[i]) && s[i] != 16r200B && !hangsp(s[i])) {
 			if(i > st0 && thai != nil && int thai[i])
 				break;
+			if(i > st0 && (s[i] == 16rFFFC || s[i-1] == 16rFFFC))
+				break;	# an object replacement character: an object of its own
 			if(i > st0 && (s[i-1] != 16rAD || st.hyphens != 0) && lbbreak(s[lbbase(s, i-1, st0)], s[i]))
 				break;	# (a soft hyphen is nothing under hyphens: none)
 			i++;
@@ -19394,6 +19396,8 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			continue;
 		}
 		w := tw(fc, word, ls) + ls * real spacedn(word);
+		if(word == "\uFFFC" && w <= 0.0)
+			w = st.fontsize;	# no glyph: it is not deleted (object-replacement-1), a fallback font's em
 		if(st.breakall && !nowrap) {
 			# break-all: letters break like ideographs, but punctuation
 			# keeps its rules (Text 4 §5.2: no break before a full stop);
@@ -20856,6 +20860,8 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 		lines = tl lines;
 	}
 	b.lines = a;
+	if(st.tgalign != 0)
+		groupalign(b, a, x0, cw);
 	inlineend = f.frac;
 	if(len a > 0) {
 		n := clampof(b);
@@ -21798,6 +21804,63 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 
 # move a fragment along its line by d, its glyphs unrounded as
 # alignment moves them
+# text-group-align: the lines are aligned as a group as wide as the
+# longest, placed in the content box by it, each line in the group by
+# text-align (Text 4 §6.4)
+groupalign(b: ref Box, a: array of ref Line, x0, cw: int)
+{
+	lo := array[len a] of real;
+	hi := array[len a] of real;
+	gw := 0.0;
+	for(i := 0; i < len a; i++) {
+		(lo[i], hi[i]) = (real (x0 + cw), real x0);
+		for(j := 0; j < len a[i].frags; j++) {
+			f := a[i].frags[j];
+			if(f.w <= 0)
+				continue;
+			x := real f.x;
+			if(f.kind != Fspan)
+				x += f.fx - f.wfx;	# where it is, unrounded
+			if(x < lo[i])
+				lo[i] = x;
+			if(x + fragw(f) > hi[i])
+				hi[i] = x + fragw(f);
+		}
+		if(hi[i] - lo[i] > gw)
+			gw = hi[i] - lo[i];
+	}
+	rtl := b.st.dirrtl;
+	# where in a space of free pixels a thing goes by an alignment: none, half, all
+	place := array[2] of real;
+	for(k := 0; k < 2; k++) {
+		al := b.st.tgalign - 1;
+		if(k == 1)
+			al = b.st.align;
+		case al {
+		Style->Aleft =>	place[k] = 0.0;
+		Style->Aright =>	place[k] = 1.0;
+		Style->Acenter =>	place[k] = 0.5;
+		Style->Aend =>	place[k] = real (1 - rtl);
+		* =>	place[k] = real rtl;
+		}
+	}
+	# the group is a box of whole pixels, placed as auto margins place one
+	gwi := int gw;
+	if(real gwi < gw)
+		gwi++;
+	g := x0 + (cw - gwi) * int (2.0 * place[0]) / 2;
+	for(i = 0; i < len a; i++) {
+		if(hi[i] < lo[i])
+			continue;
+		e := gw - (hi[i] - lo[i]);	# (in the group's own width, as its text aligns)
+		d := real g + b.pfx + e * place[1] - lo[i];	# (the box's own fraction kept)
+		if(place[1] == 0.5)
+			d -= 1.0/128.0;	# (as finish centres)
+		for(j := 0; j < len a[i].frags; j++)
+			fragby(a[i].frags[j], d);
+	}
+}
+
 fragby(f: ref Frag, d: real)
 {
 	if(f.kind == Ftext) {

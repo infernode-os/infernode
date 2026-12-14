@@ -226,3 +226,7 @@ css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/subgrid-sticky-ite
 css/css-text/text-group-align/text-group-align-left-vlr.html
 # 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
 css/css-display/run-in/run-in-relpos-between-002.xht
+# 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
+css/css-display/run-in/run-in-display-none-between-003.xht
+# 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
+css/css-flexbox/flex-aspect-ratio-img-column-010.html

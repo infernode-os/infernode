@@ -5764,7 +5764,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	if(haslines(b)) {
 		inlinestart = tf;
 		(sacb, sach) := (autoclampbox, autoclamph);
-		if(b.st.clamp < 0 || b.st.clamp > 0 && b.st.wbox & Style->WBclampht)
+		if(b.st.clamp < 0 || b.st.clamp > 0 && b.st.wbox & Style->WBclampht || collapseonly(b))
 			(autoclampbox, autoclamph) = (b, autoclampavail(b, sh, cbh));
 		contenth = layinline(l, b, cw, ch, fc, ox, oy);
 		(autoclampbox, autoclamph) = (sacb, sach);
@@ -21129,10 +21129,12 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 					if(hd bl == a[n-2])
 						softstart = 0;
 			}
-			ellipsize(b, a[n-1], a[n-1].right, 1 + softstart);
-			if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
-				ellipsize(b, a[n-1], a[n-1].right, 0);	# the block ellipsis is content text-overflow may cut (line-clamp-with-text-overflow-first-character-001)
-			bareellipsis(b, a[n-1]);
+			if(!collapseonly(b)) {
+				ellipsize(b, a[n-1], a[n-1].right, 1 + softstart);
+				if(eb.st.ellipsis && eb.st.overflowx != Style->Ovisible)
+					ellipsize(b, a[n-1], a[n-1].right, 0);	# the block ellipsis is content text-overflow may cut (line-clamp-with-text-overflow-first-character-001)
+				bareellipsis(b, a[n-1]);
+			}
 			b.lines = a[0:n];
 			clampcut = 1;
 			clampfloats(b, a[n-1].y + a[n-1].h);
@@ -21310,7 +21312,16 @@ clampof(b: ref Box): int
 		return 0;
 	if(st.clamp != 0 && (st.wbox & Style->WBclamp || (st.wbox & (Style->WBbox|Style->WBvert)) == (Style->WBbox|Style->WBvert)))
 		return st.clamp;
+	if(collapseonly(b))
+		return -1;	# continue: collapse alone: the lines that fit, no ellipsis (continue-001)
 	return 0;
+}
+
+# continue: collapse with no line-clamp count: it hides what does not
+# fit and adds no ellipsis (csswg-drafts#12667)
+collapseonly(b: ref Box): int
+{
+	return b.st.wbox & Style->WBcollapse && b.st.clamp == 0;
 }
 
 # a block ellipsis (line-clamp's) follows the last place the line

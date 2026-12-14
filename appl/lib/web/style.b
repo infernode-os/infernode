@@ -9803,8 +9803,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		# auto or discard (Overflow 4 §4.3); collapse is discard's
 		# without a fragmentation context
 		case id {
-		"auto" or "collapse" =>	st.wbox &= ~WBdiscard;
-		"discard" =>	st.wbox |= WBdiscard;
+		"auto" =>	st.wbox &= ~(WBdiscard|WBcollapse);
+		"collapse" =>	st.wbox = st.wbox & ~WBdiscard | WBcollapse;
+		"discard" =>	st.wbox = st.wbox & ~WBcollapse | WBdiscard;
 		* =>	return 0;
 		}
 	"block-ellipsis" =>
@@ -12529,7 +12530,7 @@ copyprop(d, s: ref St, nm: string)
 	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;
 	"line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp; d.bellipsis = s.bellipsis;
 	"-webkit-line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp;
-	"continue" => d.wbox = d.wbox & ~WBdiscard | s.wbox & WBdiscard;
+	"continue" => d.wbox = d.wbox & ~(WBdiscard|WBcollapse) | s.wbox & (WBdiscard|WBcollapse);
 	"block-ellipsis" => d.bellipsis = s.bellipsis;
 	"position" => d.position = s.position;
 	"float" => d.float = s.float;

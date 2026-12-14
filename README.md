@@ -1,13 +1,13 @@
 # InferNode analytics
 
-Snapshot captured `2026-12-13T20:17:04+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
+Snapshot captured `2026-12-14T19:33:18+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
 
 ## Engagement
 
 | Metric | Current | Δ 7d | Δ 30d |
 |---|---:|---:|---:|
 | Stars | 56 | +1 | +23 |
-| Forks | 7 | 0 | +2 |
+| Forks | 7 | 0 | +1 |
 | Watchers | 56 | +1 | +23 |
 | Subscribers | 4 | 0 | +2 |
 
@@ -15,17 +15,17 @@ Snapshot captured `2026-12-13T20:17:04+00:00`. Updated daily by [`.github/workfl
 
 | State | Issues | PRs |
 |---|---:|---:|
-| Open | 60 | 26 |
-| Merged | — | 1244 |
+| Open | 60 | 19 |
+| Merged | — | 1256 |
 | Closed (unmerged) | 51 | 58 |
 
 ## Release downloads
 
-Lifetime downloads across published releases: **1982** (Δ 7d +105, Δ 30d +752).
+Lifetime downloads across published releases: **1993** (Δ 7d +82, Δ 30d +745).
 
 | Release | Published | Downloads |
 |---|---|---:|
-| `v0.12.1` | 2026-11-25 | 369 |
+| `v0.12.1` | 2026-11-25 | 380 |
 | `v0.12.0` | 2026-11-24 | 144 |
 | `v0.11.0` | 2026-11-19 | 146 |
 | `v0.10.1` | 2026-11-12 | 157 |
@@ -58,10 +58,10 @@ Lifetime downloads across published releases: **1982** (Δ 7d +105, Δ 30d +752)
 
 | Release | Asset | Downloads |
 |---|---|---:|
-| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 47 |
-| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 38 |
-| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 38 |
-| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 37 |
+| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 49 |
+| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 41 |
+| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 40 |
+| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 39 |
 | `v0.1.3` | `infernode-0.1.3-linux-amd64-gui.tar.gz` | 28 |
 | `v0.12.0` | `infernode-0.12.0-macos-arm64.dmg` | 20 |
 | `v0.12.0` | `infernode-0.12.0-linux-amd64-gui.tar.gz` | 19 |
@@ -71,18 +71,18 @@ Lifetime downloads across published releases: **1982** (Δ 7d +105, Δ 30d +752)
 
 ## Traffic (last 14 days)
 
-- Views: **713** total, **128** unique visitors
-- Clones: **17686** total, **1547** unique cloners
+- Views: **561** total, **108** unique visitors
+- Clones: **19807** total, **1770** unique cloners
 
 ### Top referrers
 
 | Referrer | Views | Uniques |
 |---|---:|---:|
-| github.com | 53 | 6 |
-| infernode.io | 33 | 26 |
-| Google | 23 | 17 |
-| theregister.com | 12 | 10 |
+| github.com | 49 | 9 |
+| infernode.io | 22 | 17 |
+| Google | 19 | 15 |
 | t.co | 10 | 9 |
+| theregister.com | 10 | 8 |
 | search.brave.com | 3 | 3 |
 | Bing | 1 | 1 |
 | DuckDuckGo | 1 | 1 |
@@ -91,13 +91,13 @@ Lifetime downloads across published releases: **1982** (Δ 7d +105, Δ 30d +752)
 
 | Path | Views | Uniques |
 |---|---:|---:|
-| `/infernode-os/infernode/pulls` | 250 | 5 |
-| `/infernode-os/infernode` | 190 | 84 |
-| `/infernode-os/infernode/releases/tag/v0.12.1` | 21 | 16 |
-| `/infernode-os/infernode/issues` | 16 | 6 |
-| `/infernode-os/infernode/releases` | 10 | 7 |
-| `/infernode-os/infernode/stargazers` | 9 | 1 |
-| `/infernode-os/infernode/tree/master` | 5 | 3 |
+| `/infernode-os/infernode/pulls` | 191 | 3 |
+| `/infernode-os/infernode` | 163 | 68 |
+| `/infernode-os/infernode/releases/tag/v0.12.1` | 16 | 13 |
+| `/infernode-os/infernode/issues` | 9 | 6 |
+| `/infernode-os/infernode/stargazers` | 7 | 1 |
+| `/infernode-os/infernode/releases` | 6 | 5 |
 | `/infernode-os/infernode/pull/1333` | 4 | 1 |
-| `/infernode-os/infernode/blob/master/docs/USER-MANUAL.md` | 3 | 3 |
-| `/infernode-os/infernode/blob/master/docs/WINDOWS-BUILD.md` | 3 | 3 |
+| `/infernode-os/infernode/blob/master/AGENTS.md` | 3 | 3 |
+| `/infernode-os/infernode/forks` | 3 | 2 |
+| `/infernode-os/infernode/pull/1346` | 3 | 1 |

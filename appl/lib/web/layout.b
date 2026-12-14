@@ -23045,9 +23045,26 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# keeps its place relative to it (CSS 2.2 §10.8.1).
 	subtrees: list of (ref Box, real, real);	# (box, above, below)
 	fms := array[len frags] of Fm;	# each fragment's metrics, for placing it below
+	# ::first-line aligned to the line box is an aligned subtree of
+	# the whole first line, of its own height at least (CSS 2.2 §5.12.1;
+	# first-line-pseudo-013, -016); the block is its key
+	flva := 0;
+	if(first && (flst := firstlinest(b)) != nil && (flst.valign == Style->VAtop || flst.valign == Style->VAbottom)) {
+		flva = flst.valign;
+		if(turnedlines(b))
+			flva = Style->VAtop + Style->VAbottom - flva;
+		flf := face(flst);
+		(fla, fld) := leading(lineheight(flst, flf), flf.ascent, flf.descent);
+		subtrees = extend(subtrees, b, fla, fld);
+	}
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
 		fms[i] = fragmetrics(f, b, sf);
+		if(flva != 0) {
+			(fa0, fd0, fs0, nil, fan) := fms[i];
+			if(fan == nil)
+				fms[i] = (fa0, fd0, fs0, flva, b);
+		}
 		(a, d, shift, nil, anchor) := fms[i];
 		f.base = ir(shift);
 		if(anchor != nil) {
@@ -30467,7 +30484,17 @@ paintflbg(dst: ref Image, b: ref Box, ln: ref Line, o: Point)
 	}
 	if(x1 <= x0 || fc == nil)
 		return;
-	y0 := o.y + ln.base - ir(fc.ascent);
+	base := ln.base;
+	if(ln.fl.valign == Style->VAtop || ln.fl.valign == Style->VAbottom) {
+		# aligned to the line box: its baseline is its own (layline)
+		flf := face(ln.fl);
+		(fla, fld) := leading(lineheight(ln.fl, flf), flf.ascent, flf.descent);
+		if(ln.fl.valign == Style->VAtop)
+			base = ln.y + ir(fla);
+		else
+			base = ln.y + ln.h - ir(fld);
+	}
+	y0 := o.y + base - ir(fc.ascent);
 	r := Rect((o.x + x0, y0), (o.x + x1, y0 + ir(fc.ascent + fc.descent)));	# (its height rounded once, as an inline box's)
 	if(visible(ln.fl.bgcolor))
 		dst.draw(r, colorimg(ln.fl.bgcolor), nil, (0, 0));

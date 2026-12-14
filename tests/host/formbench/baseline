@@ -1,0 +1,22 @@
+# The form tasks Charon completes (charon_formbench_test.sh): "done" is
+# held, "not" is open.  A task that becomes done moves here in the
+# commit that does it.
+search done
+login done
+multistep done
+choices done
+edit done
+twoforms done
+twobuttons done
+formattr done
+disabled done
+follow done
+csrf done
+encoding done
+multipart done
+upload done
+longvalue done
+multiselect done
+redirects done
+retry done
+script not

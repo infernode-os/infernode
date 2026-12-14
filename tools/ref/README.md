@@ -26,15 +26,22 @@ fails when a test that passed there no longer does, unless
 a ratchet: a commit that makes more pass moves the baseline up with
 `wptgate.py --update baseline results.txt`, and a commit that loses one
 either fixes it or says in `baseline/open-regressions.txt` why the test
-was wrong to pass.  `.github/workflows/wpt.yml` runs it on every pull
-request that touches the engine, and nightly; a failure keeps the run's
+was wrong to pass.  Failures looked into and left, with their causes,
+are in `baseline/known-failures.txt`: read it before choosing what to
+work on next.  `.github/workflows/wpt.yml` runs it on every pull
+request that touches the engine, and nightly, rendering each test the
+run lost again alone first: one that then passes failed only under the
+run's load, and is named in the log and not held against the change; a failure keeps the run's
 `index.html` and pictures as an artifact.  Moving the pin is a change of
 its own: a new commit's results, compared with the old by `wptcmp.py`,
 committed with the new hash.
 
-Tests with any script are counted as `needs-js`, apart from the pass
-rate, even when their pixels happen to match: Charon has no script
-engine, and a pass without the script would be luck.  A pass whose
+Tests with any script (and `reftest-wait`) are loaded as a browser
+session with their scripts run, as Charon shows a page, and painted
+once the root's `reftest-wait` class is gone or after 3 s.  `WPTJS=0`
+renders them without scripts and counts them as `needs-js`, apart from
+the pass rate, as the gate did before Charon ran scripts: a pass
+without the script would be luck.  A pass whose
 rendering is one flat colour is marked `blank` in `results.txt`: test
 and reference showing nothing proves little, and when a fix makes such a
 page draw something, the "regression" is a false pass coming to light.
@@ -48,8 +55,11 @@ renders one test and its reference: test | reference | differences.
 **Real sites, no network: the corpus.** `corpus.py` holds Charon to
 real sites that need no site to answer: documentation and project sites
 published as files (`corpus/sources`: Python's docs, Rust's book and
-standard library, ECMA-262, Bootstrap's site), each fetched by a hash
-(an archive's SHA-256, a git commit), served on the loopback at a root of
+standard library, ECMA-262, Bootstrap's site; Lua's manual, written by
+hand; Bash's, from Texinfo; Git's, from AsciiDoc; SQLite's site), each
+fetched by a hash (a release archive's SHA-256, tar or zip; a git
+commit: an archive rebuilt at a fixed URL, as `docs.python.org/3/archives`
+is, breaks its pin), served on the loopback at a root of
 its own, the same bytes every run.  `corpus/pages` names the pages; each
 is rendered at a laptop's and a phone's size and scored as `compare.py`'s
 "layout" against Chromium's rendering, which is kept as its 8px cells
@@ -69,6 +79,7 @@ tools/ref/corpus.py fetch tmp/corpussrc       # by the pins: about 250 MB
 tools/ref/corpus.py run tmp/corpussrc tmp/corpus
 tools/ref/corpus.py gate tmp/corpus           # tmp/corpus/index.html: Charon beside the cells
 tools/ref/corpus.py ref tmp/corpussrc         # Chromium's cells again (Playwright): when the pins change
+tools/ref/corpus.py ref tmp/corpussrc --site lua   # one site's (its pin changed, or it is new)
 ```
 
 **Real pages: Chromium.** `compare.py` renders a URL in headless Chromium

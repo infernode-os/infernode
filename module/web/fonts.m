@@ -96,6 +96,10 @@ Fonts: module
 	# width of its bounding box, in pixels; 0 where the font has none
 	xmetrics:	fn(f: ref Typeface): (real, real);
 
+	# the vertical advance of c's glyph in the face that has it, in
+	# pixels; -1.0 where that font has no vertical metrics
+	vadvance:	fn(f: ref Typeface, c: int): real;
+
 	# @font-face: register a downloaded face (TrueType, OpenType or WOFF;
 	# family lower case) for this module instance's documents.
 	addface:	fn(family: string, weight, italic: int, ranges: array of int, data: array of byte): string;

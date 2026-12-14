@@ -961,6 +961,27 @@ Face.advance(f: self ref Face, gid: int, size: real): real
 	return real outline.width * size / real fd.upem;
 }
 
+Face.vadvance(f: self ref Face, gid: int, size: real): real
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil || gid < 0 || gid >= fd.nglyphs || fd.upem <= 0)
+		return -1.0;
+	d := fd.ttfdata;
+	vh := sfnttable(d, "vhea");
+	vm := sfnttable(d, "vmtx");
+	if(vh <= 0 || vm <= 0 || vh + 36 > len d)
+		return -1.0;
+	n := getu16be(d, vh + 34);	# numOfLongVerMetrics: the last advance goes on for the rest
+	if(n <= 0)
+		return -1.0;
+	i := gid;
+	if(i >= n)
+		i = n - 1;
+	if(vm + i*4 + 2 > len d)
+		return -1.0;
+	return real getu16be(d, vm + i*4) * size / real fd.upem;
+}
+
 Face.ymax(f: self ref Face, gid: int): int
 {
 	fd := getfacedata(f);

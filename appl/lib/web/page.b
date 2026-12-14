@@ -155,6 +155,7 @@ init(d: ref Display): string
 	style->setmetrics(fontmetrics);
 	style->setnormal(fontnormal);
 	style->setic(fontic);
+	style->setvch(fontvch);
 	if((err = layout->init(d)) != nil)
 		return err;
 	if(imageremap != nil)
@@ -1729,6 +1730,18 @@ fontmetrics(family: list of string, weight, italic: int, size: real): (real, rea
 	if(nweb > 0 && nweb >= len family)
 		return (f.xheight(), -1.0);	# (none: the ch unit takes its fallback)
 	return (f.xheight(), f.width("0"));
+}
+
+# the ch unit upright: the vertical advance of "0" in the first font
+# named that has it, -1.0 where that font has no vertical metrics
+fontvch(family: list of string, weight, italic: int, size: real): real
+{
+	if(fontsm == nil)
+		fontsm = layout->fontmod();
+	f := fontsm->face(family, weight, italic, size);
+	if(f == nil || !f.has('0'))
+		return -1.0;
+	return fontsm->vadvance(f, '0');
 }
 
 # the ic unit: the advance of 水 in the first font named that has it,

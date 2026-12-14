@@ -23,6 +23,7 @@ Style: module
 	# how ex and ch are measured: (x-height, width of "0") in px
 	setmetrics:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): (real, real));
 	setnormal:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): real);
+	setvch:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): real);	# the vertical advance of "0" in px, -1.0 where the font has none
 	setic:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): real);	# the ic unit's advance in px
 
 	# the media and environment a document is styled for

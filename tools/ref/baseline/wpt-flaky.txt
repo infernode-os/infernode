@@ -234,3 +234,5 @@ css/css-flexbox/flex-aspect-ratio-img-column-010.html
 css/CSS2/tables/table-anonymous-objects-128.xht
 # 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
 css/css-position/sticky/position-sticky-table-th-right.html
+# 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
+css/css-position/sticky/position-sticky-table-tr-top.html

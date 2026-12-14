@@ -19412,7 +19412,17 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 				i++;
 			if(st.transform & Style->TTfull)	# full-width: the space that is left is an ideographic one
 				r = ref Seg(ref Item(Ispace, "　", fc.width("　") + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
-			else
+			else if(i < len s && combining(s[i])) {
+				# a mark on the space: one character with it, drawn
+				# where the font puts it on the space, the word
+				# spacing after both (word-spacing-combining-mark-001)
+				e := i;
+				while(e < len s && combining(s[e]))
+					e++;
+				t := " " + s[i:e];
+				i = e;
+				r = ref Seg(ref Item(Iword, t, tw(fc, t, ls) + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
+			} else
 				r = ref Seg(ref Item(Ispace, " ", fc.space + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
 			continue;
 		}

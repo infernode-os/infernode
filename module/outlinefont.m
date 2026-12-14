@@ -88,6 +88,8 @@ OutlineFont: module {
 
 		# The glyph's top (yMax), in font units; 0 if unknown (CFF)
 		ymax:	fn(f: self ref Face, gid: int): int;
+		# the glyph's vertical advance (vmtx) in pixels; -1.0 where the font has no vertical metrics
+		vadvance:	fn(f: self ref Face, gid: int, size: real): real;
 
 		# OS/2 xAvgCharWidth and the width of head's bounding box
 		# (xMax - xMin), in font units; 0 where the font has none (CFF)

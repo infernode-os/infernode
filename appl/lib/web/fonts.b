@@ -404,6 +404,16 @@ xmetrics(f: ref Typeface): (real, real)
 	return (real avg * scale, real bbox * scale);
 }
 
+vadvance(f: ref Typeface, c: int): real
+{
+	if(f == nil)
+		return -1.0;
+	(o, g) := glyph(f, c);
+	if(o == nil || g < 0)
+		return -1.0;
+	return o.vadvance(g, f.size);
+}
+
 shipped(families: list of string, weight, italic: int, size: real): ref Typeface
 {
 	fam := Times;	# the browsers' default, Times New Roman

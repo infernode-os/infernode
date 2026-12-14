@@ -4397,6 +4397,16 @@ fontnormal: ref fn(family: list of string, weight, italic: int, size: real): rea
 # lays the text out; without it, an em
 fontic: ref fn(family: list of string, weight, italic: int, size: real): real;
 
+# the vertical advance of "0" in px for a font, for the ch unit in
+# upright text (Values 4 §6.1.1), -1.0 where the font has no vertical
+# metrics, from whoever lays the text out
+fontvch: ref fn(family: list of string, weight, italic: int, size: real): real;
+
+setvch(f: ref fn(family: list of string, weight, italic: int, size: real): real)
+{
+	fontvch = f;
+}
+
 setic(f: ref fn(family: list of string, weight, italic: int, size: real): real)
 {
 	fontic = f;
@@ -6758,6 +6768,9 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 					return (1, n*ctx.fs*ctx.mscale);
 				return (1, n*ctx.fs*0.5*ctx.mscale);
 			}
+			if(u == "ch" && ctx.upright && fontvch != nil &&
+			   (va := fontvch(ctx.fam, ctx.weight, ctx.italic, ctx.fs)) >= 0.0)
+				return (1, n*va*ctx.mscale);	# its vertical advance (ch-unit-017)
 			if(u == "ch")
 				return (1, n*zw*ctx.mscale);
 			return (1, n*xh*ctx.mscale);

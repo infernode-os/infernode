@@ -62,7 +62,25 @@ Js: module
 	# a source this long or longer has its nested functions compiled when
 	# first called (and their trees let go once parsed); 0: every source
 	lazy:	fn(minlen: int);
-	jit:	fn(n: int);	# compile a function after n calls and loop iterations; -1 never
+	# whether a lazy function's body is passed over unparsed until it is
+	# called (Jsparse->setskim): 0 no, 1 yes (the default)
+	skim:	fn(mode: int);
+	# Compile a function to Dis after n calls and loop iterations; -1
+	# (as it starts) never.  For scripts trusted as a Limbo program is:
+	# it loads the code generator (jsjit.dis), which the engine otherwise
+	# has none of.  An engine with a DOM ignores it: a page's scripts are
+	# only ever interpreted.
+	jit:	fn(n: int);
+	# Keeping scripts' code for later realms (Pagecode): 0 not kept,
+	# 1 kept (as a page's realm starts, when its host has a Shared),
+	# 2 kept, and each function taken from it compiled here too and
+	# compared, 3 as 2 for every script of this realm whatever its
+	# length, kept by the realm itself (to test with one realm)
+	pagecode:	fn(mode: int);
+	# scripts and functions taken from what was kept, functions the
+	# realm compiled for want of one kept, and (modes 2 and 3)
+	# functions whose kept code was not what the realm compiles
+	pagecodestats:	fn(): (int, int, int, int);
 	jitstats:	fn(): (int, int);	# functions compiled, and made but refused by the verifier
 
 	# give the realm test262's host object, $262
@@ -100,6 +118,70 @@ Js: module
 		navigate:	ref fn(id: int, url: string, replace: int, method, ctype: string, body: array of byte);	# method "GET" or "POST" (a form's, with its body)
 		scroll:	ref fn(id, x, y: int);
 		console:	ref fn(id: int, s: string);	# console output, a line at a time
+		# The scripts every page's realm starts with, compiled: made
+		# by the first realm given it (the host makes it empty, once,
+		# and gives the same one to every page's realm), and used by
+		# the rest in place of parsing and compiling them again.  nil:
+		# each realm compiles its own.
+		shared:	ref Shared;
+	};
+
+	Shared: adt {
+		code:	ref Image;	# nil until a realm has made it
+		pages:	ref Pagecode;	# the pages' own scripts, compiled: nil until a realm has one to keep
+	};
+
+	# The code of scripts the session's pages ran, kept for its later
+	# pages of the same origin that are sent the same text (a site's
+	# bundles, on each of its pages): they are not parsed and not
+	# compiled again.  A script's functions are added as realms first
+	# call them.  A function's code is made whole before it is put
+	# where another realm finds it, never changed after, and copied by
+	# the realm that takes it.
+	Fncode: adt {
+		ints:	array of int;
+		strs:	array of string;
+		reals:	array of real;
+		kids:	array of ref Fnslot;	# the functions written in it
+	};
+	Fnslot: adt {
+		code:	ref Fncode;	# nil until a realm has compiled it
+		# what the parse that met the function found in passing over
+		# its body (nil: it did not pass over it): a realm that must
+		# parse the script for itself does not read the body to find it
+		skim:	ref Fnskim;
+	};
+	Fnskim: adt {
+		bodypos, end:	int;
+		flags:	int;	# what it takes from around it (Jsparse's Sthis...), and Kstrict...
+		names:	list of string;
+	};
+	Kstrict, Ksawstrict, Kexpr, Kskimmed: con 16 << iota;
+	Pagescript: adt {
+		origin:	string;	# of the pages it is kept for
+		src:	string;
+		hash:	int;
+		root:	ref Fnslot;
+		# a module's imports and exports as its loader keeps them
+		# (set before root's code is); nil: a script
+		mod:	array of string;
+	};
+	Pagecode: adt {
+		base:	int;	# the atoms a page's realm starts with, and their sum
+		sum:	int;
+		cur:	array of list of ref Pagescript;	# the scripts met lately
+		old:	array of list of ref Pagescript;	# and those before, dropped when cur is full
+		chars:	int;	# characters of source in cur
+		words:	int;	# integers, strings and reals of code kept since the session began (for reports)
+	};
+
+	# Compiled code as plain values, which hold nothing of the realm
+	# that made them.  A realm makes one whole before any other sees
+	# it, and none changes it after.
+	Image: adt {
+		ints:	array of int;
+		strs:	array of string;
+		reals:	array of real;
 	};
 
 	Event: adt {

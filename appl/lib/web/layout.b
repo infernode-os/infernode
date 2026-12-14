@@ -12005,6 +12005,7 @@ lanesintrinsic(b: ref Box): (int, int)
 	cmx := array[n] of {* => 0};
 	frspans: list of (int, int, int);
 	fmn := array[n] of {* => 0};	# spans over fr lanes: min-content alone
+	cfx := array[n] of {* => -1.0};	# a lane's largest single item's max-content unrounded, where its text's is known (-1 not: the grid's cfx)
 	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
@@ -12027,6 +12028,8 @@ lanesintrinsic(b: ref Box): (int, int)
 					continue;
 				}
 				spreadspan(cols, cmn, cmx, t, t + span, kmn, kmx, gap);
+				if(span == 1)
+					cfx[t] = itemfx(k, kmx, cmx[t], cfx[t]);
 				continue;
 			}
 			# a subgrid stands aside for its items, and its gutters
@@ -12078,10 +12081,14 @@ lanesintrinsic(b: ref Box): (int, int)
 		lanesfr(cols, cmx, frspans, gap);
 	wmn := gap * (n - 1);
 	wmx := wmn;
+	rf := 0.0;
+	rfok := 1;
 	for(i = 0; i < n; i++)
 		if(cols[i].lo.kind == Tfixed && cols[i].hi.kind == Tfixed) {
 			wmn += int cols[i].hi.v;
 			wmx += int cols[i].hi.v;
+			if(real int cols[i].hi.v != cols[i].hi.v)
+				rfok = 0;	# (a fraction of its own: cols-004-mix2)
 		} else {
 			# a max-content minimum is its items' max-content
 			# under a min-content constraint too (cols-003-mix1)
@@ -12090,7 +12097,16 @@ lanesintrinsic(b: ref Box): (int, int)
 				mn = max(mn, cmx[i]);
 			wmn += max(mn, fmn[i]);
 			wmx += max(cmx[i], mn);
+			if(cmx[i] >= mn && cfx[i] >= 0.0 && ir(cfx[i]) == cmx[i])
+				rf += cfx[i] - real cmx[i];
+			else
+				rfok = 0;
 		}
+	# unrounded, as a grid's (grid-lanes-intrinsic-sizing-cols-004-auto)
+	if(rf != 0.0 && rfok && !st.dirrtl) {
+		b.fmx = real wmx + rf;
+		b.fgen = laygen;
+	}
 	return (wmn, wmx);
 }
 
@@ -17405,6 +17421,7 @@ intrinsic1(b: ref Box): (int, int)
 		if(len cols > 0) {
 			cmn := array[len cols] of {* => 0};
 			cmx := array[len cols] of {* => 0};
+			cfx := array[len cols] of {* => -1.0};	# a column's largest single item's max-content unrounded, where its text's is known (-1 not)
 			fmn := array[len cols] of {* => 0};	# spans over fr columns: min-content alone
 			c := 0;
 			gbh := definiteh(b);	# (before its items set stretchbox)
@@ -17500,8 +17517,11 @@ intrinsic1(b: ref Box): (int, int)
 					if(bs == 2)
 						bo = k.ml + k.orth.h + hextra(k) + k.mr - bo;
 					gbase = (a0, bs, bo, kmn, kmx, k.orth != nil || st.xposed) :: gbase;
-				} else
+				} else {
 					spreadspan(cols, cmn, cmx, a0, a0 + span, kmn, kmx, gap);
+					if(span == 1 && a0 >= 0 && a0 < len cfx)
+						cfx[a0] = itemfx(k, kmx, cmx[a0], cfx[a0]);
+				}
 				c = (a0 + span) % len cols;
 			}
 			bmx := array[2 * len cols] of {* => -1};
@@ -17535,6 +17555,8 @@ intrinsic1(b: ref Box): (int, int)
 			growspans(cols, cmn, cmx, gspans, gap);
 			lanesfr(cols, cmx, gfrspans, gap);
 			ncol := len cols;
+			rf := 0.0;
+			rfok := 1;	# every column's text's (the rest have no fraction known)
 			for(i = 0; i < len cols; i++) {
 				tr := cols[i];
 				if(tr.fit == 1 && i < len cused && !cused[i] && ncol > 1) {
@@ -17562,6 +17584,16 @@ intrinsic1(b: ref Box): (int, int)
 					x = mn;
 				wmn += max(mn, fmn[i]);
 				wmx += x;
+				if(x == cmx[i] && cfx[i] >= 0.0 && ir(cfx[i]) == x)
+					rf += cfx[i] - real x;
+				else
+					rfok = 0;
+			}
+			# unrounded, as a flex container's: what follows it on its
+			# line where its columns' text puts it (grid-baseline-001)
+			if(rf != 0.0 && rfok && !st.dirrtl) {
+				b.fmx = real (wmx - ex) + rf;
+				b.fgen = laygen;
 			}
 			return (wmn, wmx);
 		}
@@ -18275,6 +18307,29 @@ boxfrac(b: ref Box): real
 # The fraction of a pixel k's max-content contribution kmx was
 # rounded by, where kmx is its text's (no min-width, max-width or
 # width of its own took it): what boxfrac will be at that width.
+# A column's largest single item's max-content contribution
+# unrounded, given what was largest so far (cur, -1 for none known):
+# kmx with its text's fraction where that is known, -1 where it is not
+# (a width of its own, say), so that a track's fraction is taken only
+# from what set it (grid-baseline-001)
+itemfx(k: ref Box, kmx, colmx: int, cur: real): real
+{
+	if(kmx < colmx)
+		return cur;	# not what sets it
+	f := -1.0;
+	if(k.fgen == laygen && ir(k.fmx) + hextra(k) + mgs(k) == kmx)
+		f = real kmx + kidfrac(k, kmx);
+	else if(kmx == hextra(k) + mgs(k) && k.st.width.kind == Style->Lauto)
+		f = real kmx;	# nothing in it: no fraction
+	if(cur >= 0.0 && ir(cur) == kmx) {	# as large as one before
+		if(f < 0.0)
+			return -1.0;
+		if(cur > f)
+			return cur;
+	}
+	return f;
+}
+
 kidfrac(k: ref Box, kmx: int): real
 {
 	if(k.fgen != laygen || ir(k.fmx) + hextra(k) + mgs(k) != kmx)
@@ -23602,8 +23657,16 @@ relativeinlines(frags: array of ref Frag, cbw: int)
 			continue;
 		for(k := 0; k < n; k++) {
 			g := frags[k];
-			if(g == f || g.kind == Fspan)
+			if(g == f)
 				continue;
+			if(g.kind == Fspan) {
+				# an inline box inside it moves with it: its edges where
+				# its content goes (the bidi reordering places a line
+				# from them: vlr-ltr-rtl)
+				if(g.box != f.box && inbox(g.box, f.box))
+					shiftfrag(g, dx, dy);
+				continue;
+			}
 			if(ox[k] >= ox[i] && ox[k] + g.w <= ox[i] + f.w)
 				shiftfrag(g, dx, dy);
 		}

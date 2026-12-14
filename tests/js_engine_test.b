@@ -110,6 +110,174 @@ testPow(t: ref T)
 		"1e-305 1e-304 1e-303 1e-302 2.225073858507201e-308 5e-324 2e-320 1e-304 1e-304 1.7976931348623157e+308 Infinity 5e-324 true 1e-303", "decimals at the ends of the range, as literals and as strings");
 }
 
+# the paths that answer without a descriptor, a list or an argument array
+# (own keys, for-in, JSON.stringify, a number's string, assignment to an
+# object that is not plain, an array built by map, arguments[i], a
+# native's callback) against QuickJS's answers
+testFastPaths(t: ref T)
+{
+	js := realm(t);
+	t.assertseq(ev(js, "{ function P(a, b) { this.a = a; this.b = b; } function rd(o) { return o.a; } const p1 = new P(1, 2), p2 = new P(3, 4); let s = ''; for (let i = 0; i < 3; i++) s += rd(p1) + rd(p2); delete p2.a; s += rd(p2); p2.a = 7; s += rd(p2); Object.defineProperty(p1, 'a', {get() { return 'g'; }}); s += rd(p1); const p3 = new P(8, 9); s += rd(p3); Object.defineProperty(p3, 'a', {value: 'v', writable: false}); s += rd(p3); function wr(o, v) { o.a = v; } wr(p3, 1); s += p3.a; const p4 = new P(0, 0); wr(p4, 5); s += p4.a; s }"),
+		"444undefined7g8vv5", "a cached property read and write follows a delete, an accessor and a read-only property");
+	t.assertseq(ev(js, "{ const o = {b: 1, 2: 0, a: 2, [Symbol.iterator]: 0, 1: 0, c: 3}; o[10] = 0; o.z = 0; const a = [5, , 7]; a.x = 1; const s = new String('ab'); s.q = 1; [Reflect.ownKeys(o).map(String).join(), Object.keys(a).join(), Reflect.ownKeys(a).join(), Reflect.ownKeys(s).join(), Object.getOwnPropertyNames(function f(a, b) {}).sort().join()].join(';') }"),
+		"1,2,10,b,a,c,z,Symbol(Symbol.iterator);0,2,x;0,2,length,x;0,1,length,q;length,name,prototype", "own keys in order: indices, strings, symbols");
+	t.assertseq(ev(js, "{ const base = {a: 1, b: 2, c: 3}; const mid = Object.create(base, {b: {value: 0, enumerable: false}, d: {value: 4, enumerable: true}}); const top = Object.create(mid); top.c = 9; top.e = 5; Object.defineProperty(top, 'h', {value: 0}); let s = ''; for (const k in top) s += k; for (const k in [7, 8]) s += k; for (const k in 'xy') s += k; for (const k in null) s += k; function f() { for (const k in arguments) s += k; } f(1, 2); s }"),
+		"ceda010101", "for-in: enumerable keys, those up the prototypes hidden by any property below");
+	t.assertseq(ev(js, "{ [JSON.stringify({a: [1, {b: null, u: undefined, f() {}}], 's': 'q\"\\\\\\n', n: 0.1, e: 1e21, z: -0}), JSON.stringify([]), JSON.stringify({}), JSON.stringify([[], {}], null, 1), JSON.stringify({a: [1, 2], b: {c: 3}}, null, '--'), JSON.stringify({a: 1, b: 2, c: {a: 3, b: 4}}, ['a', 'c']), JSON.stringify(Object.create({i: 1}, {o: {value: 2, enumerable: true}, h: {value: 3}}))].join('|') }"),
+		"{\"a\":[1,{\"b\":null}],\"s\":\"q\\\"\\\\\\n\",\"n\":0.1,\"e\":1e+21,\"z\":0}|[]|{}|[\n [],\n {}\n]|{\n--\"a\": [\n----1,\n----2\n--],\n--\"b\": {\n----\"c\": 3\n--}\n}|{\"a\":1,\"c\":{\"a\":3}}|{\"o\":2}", "JSON.stringify, with and without a gap");
+	t.assertseq(ev(js, "{ [0.1, 0.1 + 0.2, 1 / 3, 123.456, 1e21, 1e-7, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 4.35, 100.25, 0.000001, 1.0000000000000002, 9007199254740993, 123456789012345680000, 2.5e-5, 0.1234567890123456, -1.5e-10, 1.2345678901234567].join(' ') }"),
+		"0.1 0.30000000000000004 0.3333333333333333 123.456 1e+21 1e-7 5e-324 2.2250738585072014e-308 1.7976931348623157e+308 4.35 100.25 0.000001 1.0000000000000002 9007199254740992 123456789012345680000 0.000025 0.1234567890123456 -1.5e-10 1.2345678901234567", "a number's shortest string");
+	t.assertseq(ev(js, "{ const r = /a/g; r.lastIndex = 5; const f = function () {}; f.p = 1; f.p = 2; const d = new Date(0); d.k = 1; d.k = 3; const fr = Object.freeze(/b/g); let e = ''; try { (function () { 'use strict'; fr.lastIndex = 1; })(); } catch (x) { e = x.name; } Object.defineProperty(f, 'ro', {value: 1}); f.ro = 2; const m = new Map(); m.x = 1; m.x = 4; [r.lastIndex, f.p, d.k, e, f.ro, m.x, 'abcabc'.replace(/b/g, 'X'), /c/y.test('c')].join() }"),
+		"5,2,3,TypeError,1,4,aXcaXc,true", "assignment to an own property of a regular expression, a function, a date");
+	t.assertseq(ev(js, "{ const a = [1, 2, 3].map(x => x * 2); const b = Array.from({length: 3}, (v, i) => i); const fz = Object.freeze([1, 2]); let e = ''; try { fz.push(3); } catch (x) { e = x.name; } const nl = [1]; Object.defineProperty(nl, 'length', {writable: false}); let e2 = ''; try { nl.push(2); } catch (x) { e2 = x.name; } const sp = [1, , 3].map(x => x); const c = [3, 1, 2].filter(x => x > 1).concat([9]); class A extends Array {} const s = new A(1, 2, 3).map(x => x + 1); [a.join(), a.length, b.join(), e, e2, nl.length, 1 in sp, sp.length, c.join(), s instanceof A, s.length, [3, 1, 2].sort((x, y) => x - y).join(), [1, 2, 3].reduce((p, x, i, arr) => p + x * i + arr.length, 0)].join() }"),
+		"2,4,6,3,0,1,2,TypeError,TypeError,1,false,3,3,2,9,true,3,1,2,3,17", "an array built an element at a time, and the arrays that refuse one");
+	t.assertseq(ev(js, "{ function f(a, b) { arguments[0] = 9; b = 7; const r = [a, arguments[1], arguments.length, arguments[5]]; delete arguments[0]; arguments[0] = 1; r.push(a, arguments[0]); Object.defineProperty(arguments, 1, {get() { return 'g'; }}); r.push(arguments[1], b); return r.join(); } function g(a) { 'use strict'; arguments[0] = 2; return a + ',' + arguments[0]; } f(1, 2, 3) + ';' + g(1) }"),
+		"9,7,3,,9,1,g,7;1,2", "arguments read through its map");
+	t.assertseq(ev(js, "{ let s = ''; [1, 2].forEach(function (v, i, a) { s += v + i + a.length + (this === undefined ? 'u' : typeof this); }, 5); s += [1, 2, 3].map((v, i) => v * i).join() + [1, 2, 3].find((v, i, a) => v > 1 && a.length == 3) + [4, 5].findIndex(v => v == 5) + [1, 2, 3].some(v => v == 2) + [1, 2, 3].every(v => v > 1); s += 'a-b'.replace(/(\\w)-(\\w)/, (m, x, y, off, str) => y + x + off + str.length); s += [...new Set([1, 2])].length + [...new Map([[1, 2]])].join(); new Map([[1, 2]]).forEach((v, k, m) => { s += v + k + m.size; }); s += [3, 1, 2].sort((a, b) => b - a).join(''); function n() { return arguments.length; } s += [1].map(n)[0]; s }"),
+		"3object5object0,2,621truefalseba0321,243213", "native callbacks get their arguments");
+	t.assertseq(ev(js, "{ const z = JSON.parse('[-0, 0, -0.0, 1.5, 0.1, 123456789012345, 1234567890123456789, 0.000001, 4.35, -12.5E+3, 5e-324]'); [Object.is(z[0], -0), Object.is(z[1], 0), Object.is(z[2], -0), z.slice(3).join(), Number('00012.50'), Number('5.'), Number('.5'), Number('0.1234567890123456'), parseFloat('2.675x'), Object.is(Number('-0'), -0), 0.1 + 0.2 === Number('0.30000000000000004'), Number('1.') + Number('-.25')].join(' ') }"),
+		"true true true 1.5,0.1,123456789012345,1234567890123456800,0.000001,4.35,-12500,5e-324 12.5 5 0.5 0.1234567890123456 2.675 true true 0.75", "numbers read from decimal text, the sign of zero kept");
+	t.assertseq(ev(js, "{ function P() { this.a = 1; } P.prototype.z = 1; Object.defineProperty(P.prototype, 'hid', {value: 1}); const p = new P(); p.b = 2; Object.defineProperty(p, 'nh', {value: 1}); p.c = 3; let s = ''; for (const k in p) s += k; Object.prototype.oq = 1; for (const k in {m: 1}) s += k; for (const k in new Proxy({x: 1, y: 2}, {})) s += k; delete Object.prototype.oq; const q = Object.create({a: 1, nh: 2, w: 3}); Object.defineProperty(q, 'nh', {value: 0}); q.a = 0; for (const k in q) s += k; s }"),
+		"abczmoqxyoqaw", "for-in over keys kept as they came, a hidden one left out");
+	t.assertseq(ev(js, "{ function f(a, b) { const r = [arguments.length, Array.prototype.slice.call(arguments).join('')]; arguments[0] = 'x'; r.push(a); Array.prototype.push.call(arguments, 9); r.push(arguments.length, arguments[3]); return r.join(); } function g(...rest) { rest.push(7); return rest.join('') + arguments.length; } const o = {0: 'c', get 1() { return 'b'; }, set 1(v) { this._1 = v; }, length: 2}; [f(1, 2, 3), g(1, 2), [3, 1, 2].sort().join(''), [, 3, , 1].sort().join(), Array.prototype.sort.call(o)._1 + o[0], [5, 1, 4].toSorted((x, y) => y - x).join(''), JSON.stringify(new Proxy({x: 1, y: 2}, {})), JSON.stringify(Object.defineProperty({a: 1, b: 2, c: 3}, 'b', {enumerable: false})), /(a)(b)?/.exec('ac').length, 'a1b22'.replace(/\\d+/g, m => m.length)].join(';') }"),
+		"3,123,x,4,9;1272;123;1,3,,;cb;541;{\"x\":1,\"y\":2};{\"a\":1,\"c\":3};3;a1b2", "the arguments array given to its object, sort's values, JSON's keys");
+	js->shutdown();
+}
+
+# A lazy function's body is passed over by the lexer, unparsed, until
+# the function is called (Jslex's Lex.skim): what the lexer finds of a
+# body must be what its parse finds
+skimsrc := array[] of {
+	"function a(x) { 'use strict'; return x / 2 / this.y + arguments[0]; }",
+	"var b = (q) => { if (q) /re}/.test(q) && this.z; return {if(x) { return this }, c: q ? {d: 1} : /}/g, e: `a${ {f: `}${q}`} }b`}; };",
+	"class C extends a { static { z = 1 } m() { return super.m() / 2 } #p = 1; get q() { return this.#p } static r = () => this }",
+	"function g() { label: { for (const k of /x}/g[Symbol.matchAll]('y')) { new.target; k++ / 2; } } try {} catch { w } finally { v } }",
+	"function h() { 'use strict'\n var x = function () { return this } / 2, y = () => arguments;\n return x }",
+	"function i() { 'not strict' + 1; return () => { 'use strict'; return this } }",
+	"function j(a) { return a ? {b: /}/} : a++ / 2 > 1 ? [/[/}]/, a] : (a) / 2 / a }",
+	"function k() { var of = 1, let_ = 2; for (of of [of]) for (var x in {}) ; return {of, in: 1, new: 2, function() { return this }, get default() { return 1 }, async *[of]() { yield /}/ }} }",
+	"function l() { x = y => { return 1 }\n/}/.test(z); w = function () {}\n/2/1; return a\n++b }",
+	"function m() { switch (a) { case /}/: { break } default: { return b ? {c} : d } } do { e } while (f) /}/.exec(g) }",
+	"function n() { return `${a}}${`${b}}`}{` + '}\\'' + \"}\\\"\" + 1.5e+3 + .5 + 0x1f + 1..toString() + 1_0n /* } */ // }\n }",
+	"function o() { if (a) /}/.test(b); else if (c) { d } while (e) /}/.test(f); with (g) /}/; return typeof /}/ + void /}/ in h instanceof /}/ }",
+	"var p = { q() { return () => this.x + arguments[0] }, r: function () { return () => new.target }, s: () => { return this }, t: async () => { await /}/ } };",
+	"function u() { return class { [a]() { return this } static #b = () => this; static c() { return #b in this } d = () => { return super.e } } }",
+	"function v() { a?.b?.[c]?.(d) ?? e ?. f; g = h ? i ?. j : k ?.5 : l; return a ? b ? {c} : {d} : {e} }",
+	"function w() { return function* () { yield /}/; yield\n/}/g; yield* a / 2 } }",
+	"function x() { ({ a = 1, b: { c } = {} } = d); let { e, f: [g] } = h; const [{ i }] = j; return (k, { l }) => ({ m } = n) }",
+	"function y() { a = b\n{ c }\nd = e => {}\n{ f }\nreturn\n{ g } }",
+	"function z() { return a < b > c >> d >>> e >= f <= g == h === i != j !== k && l || m | o & p ^ q % r ** s, !t, ~u, -v, +w, --x, ++y }",
+	"function aa() { return () => function () { return () => arguments.length + this.x } }",
+	"async function ab() { for (;;) { /}/ } for (var a = /}/; a; a) ; for (const b of c) { } for await (const d of e) /}/; }",
+	"function ac() { return a.if(b) / c.class / d.function / e.this.in.of.new.return / 1 }",
+	"function ad() { return /[/]}/.source + /\\/}/.source + /=}/.source + (a /= 2) }",
+	"function ae() { return \\u0061bc + d\\u{65}f + été + 中文 }",
+	"function af() { 'use strict'\n in a; return 1 }",
+	"function ag() { 'a'; 'b'\n 'use strict'; return 1 }",
+	"function ah() { return <!-- a }\n 1 }",
+	"function ai() { return a\n--> b }\n }",
+	"function aj() { return async function () { for await (const a of b) await /}/; }, async (c) => await c, async d => { await d } }",
+};
+
+testSkim(t: ref T)
+{
+	jsparse->setlazy(0);
+	jsparse->setskim(2);
+	src := "";
+	for(i := 0; i < len skimsrc; i++) {
+		(nil, err) := jsparse->parse(skimsrc[i], 0, 0);
+		if(err != nil)
+			t.error(sys->sprint("%s: %s", skimsrc[i], err));
+		src += skimsrc[i] + "\n";
+	}
+	(nok, nref, nbad, nil) := jsparse->skimstats();
+	t.asserteq(nbad, 0, "bodies the lexer passed over differently from their parse");
+	t.asserteq(nref, 0, "bodies the lexer would not pass over");
+	t.assert(nok >= len skimsrc, sys->sprint("each body passed over (%d of %d)", nok, len skimsrc));
+	# the engine's own start-up scripts, which every page runs
+	for(l := "/lib/js/dom.js" :: "/lib/js/intl.js" :: nil; l != nil; l = tl l) {
+		fd := sys->open(hd l, Sys->OREAD);
+		if(fd == nil) {
+			t.error(sys->sprint("cannot open %s: %r", hd l));
+			continue;
+		}
+		(nil, d) := sys->fstat(fd);
+		buf := array[int d.length] of byte;
+		n := 0;
+		while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
+			n += m;
+		(nil, err) := jsparse->parse(jslex->utf16(buf[:n]), 0, 0);
+		t.assertnil(err, hd l);
+	}
+	(nok2, nil, nbad2, nil) := jsparse->skimstats();
+	t.asserteq(nbad2, 0, "bodies of the start-up scripts passed over differently");
+	t.assert(nok2 > nok + 500, sys->sprint("the start-up scripts' bodies passed over (%d)", nok2 - nok));
+	# a body with a direct eval is parsed where it is
+	jsparse->parse("function f() { return eval('1') }", 0, 0);
+	(nil, nref3, nil, nil) := jsparse->skimstats();
+	t.asserteq(nref3, nref + 1, "a body with eval refused");
+	jsparse->setskim(1);
+	jsparse->setlazy(16 * 1024);
+
+	# and the engine runs what it passed over
+	js := realm(t);
+	js->lazy(0);
+	t.assertseq(ev(js, "function d(a) { return a / 2 / 1 + /}/.source.length; } var o = {v: 3, m() { return (() => this.v / 3)(); }, n: function () { return /[/}]/g.test('}') ? `${this.v}}` : '' }}; [d(8), o.m(), o.n()].join()"),
+		"5,1,3}", "division, regular expressions and templates in bodies passed over");
+	t.assertseq(ev(js, "function s() { 'use strict'; return this === undefined; } function ns() { return this === undefined; } function outer() { return (() => { return (() => arguments[0] + this.k)(); })(); } [s(), ns(), outer.call({k: 2}, 5)].join()"),
+		"true,false,7", "use strict, this and arguments in bodies passed over");
+	t.assertseq(ev(js, "class K { #p = 4; static q(o) { return #p in o; } r() { return (() => this.#p)(); } } const kk = new K(); [K.q(kk), kk.r()].join()"),
+		"true,4", "private names in bodies passed over");
+	# a body's errors are found when its function is called, and not before
+	t.assertseq(ev(js, "function bad() { return 1 +; } var ran = 1; var caught = ''; try { bad(); } catch (e) { caught = e instanceof SyntaxError; } ran + ',' + caught"),
+		"1,true", "an error in a body passed over, when the function is called");
+	t.assert(len ev(js, "function bad2() { return 1 +; } }") > 6 && ev(js, "function bad2() { return 1 +; } }")[0:6] == "error:", "an error outside the body is the source's");
+	js->shutdown();
+}
+
+# A script's code kept and read back (Js->pagecode): what runs is the
+# kept code, a function at a time, and each is what the realm compiles.
+testPageCode(t: ref T)
+{
+	js := realm(t);
+	js->lazy(0);
+	js->pagecode(3);
+	src := "(function () { " +
+		"function f(a, b = () => a * 2) { return a + b(); } " +
+		"function g(o) { let n = 0; for (const k in o) if (typeof o[k] == 'number') n += o[k]; return `${n}:${/a+b/.test('xaab')}`; } " +
+		"function h(x) { try { null.y; } catch (e) { return [x, e instanceof TypeError, typeof arguments].join(); } } " +
+		"class A { #p = 3; constructor(v) { this.v = v; } get q() { return this.#p + this.v; } static s() { return 's'; } } " +
+		"class B extends A { m() { return super.q + 1; } } class C extends B {} class D { z = 9; } " +
+		"function* gen(n) { for (let i = 0; i < n; i++) yield i * i; } " +
+		"const o = {a: 1, b: 2, ['c' + 1]: 3, m() { return this.a; }, get w() { return 7n + 1n; }}; " +
+		"const r = [f(2), g(o), new C(4).m(), new D().z, [...gen(4)].join('-'), A.s(), o.m(), o.w, C.name, String(D).length]; " +
+		"if (globalThis.more) r.push(h(5), (function () { return eval('f(1) + 1'); })(), (x => y => x + y)(1)(2)); " +
+		"return r.join(' '); })()";
+	first := "6 6:true 8 9 0-1-4-9 s 1 8 C 18";
+	t.assertseq(ev(js, src), first, "a script run from its kept code, read back");
+	t.assertseq(ev(js, src), first, "the script again, its code taken");
+	(ns, nf, nm, nd) := js->pagecodestats();
+	t.assert(ns >= 2, sys->sprint("scripts taken from what was kept: %d", ns));
+	t.assert(nf > 8, sys->sprint("functions taken from what was kept: %d", nf));
+	t.asserteq(nd, 0, "kept code that is not what the realm compiles");
+	ev(js, "var more = 1");
+	t.assertseq(ev(js, src), first + " 5,true,object 4 3", "functions no realm had called, compiled now and kept");
+	(nil, nil, nm2, nd2) := js->pagecodestats();
+	t.assert(nm2 > nm, sys->sprint("functions compiled for want of kept code: %d, then %d", nm, nm2));
+	t.asserteq(nd2, 0, "kept code that is not what the realm compiles");
+	t.assertseq(ev(js, src), first + " 5,true,object 4 3", "and taken the next time");
+	(nil, nil, nm3, nil) := js->pagecodestats();
+	t.asserteq(nm3, nm2, "none compiled again");
+	# a module's: its imports and exports with its code, and import.meta
+	# in a function compiled when first called
+	msrc := "export const k = 5; export default function d() { return import.meta.url; } " +
+		"function late() { return (() => import.meta.url.length)(); } globalThis.mres = [k, d(), late()].join();";
+	(nil, e1) := js->evalmodule(msrc, "/m1.js");
+	t.assertseq(e1, nil, "a module kept");
+	t.assertseq(ev(js, "mres"), "5,/m1.js,6", "a module's functions know their module");
+	js->shutdown();
+}
+
 # every function compiled when first called, as a large script's are
 testLazy(t: ref T)
 {
@@ -322,8 +490,11 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 	run("Values", testValues);
 	run("Control", testControl);
+	run("FastPaths", testFastPaths);
 	run("Pow", testPow);
 	run("Lazy", testLazy);
+	run("PageCode", testPageCode);
+	run("Skim", testSkim);
 	run("Jit", testJit);
 	run("JitInline", testJitInline);
 	run("JitVerify", testJitVerify);

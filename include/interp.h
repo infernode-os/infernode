@@ -394,6 +394,7 @@ struct Prog
 	int		quanta;		/* time slice */
 	ulong	ticks;		/* time used */
 	int		flags;		/* error recovery flags */
+	int		ranout;		/* ran its last slice out: the next is timed (emu vmachine) */
 	Prog*		prev;
 	Prog*		next;
 	Prog*	pidlink;	/* next in pid hash chain */

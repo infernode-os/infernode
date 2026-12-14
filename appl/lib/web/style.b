@@ -413,8 +413,9 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			decls := absurls(r.decls, base);
 			for(k := 0; k < len decls && !sibfns; k++)
 				sibfns = hassibfn(decls[k].val);
-			for(k = 0; k < len decls && !attrfns; k++)
-				attrfns = hasattrfn(decls[k].val);
+			for(k = 0; k < len decls && !attrall; k++)
+				if(hasattrfn(decls[k].val))
+					attrfns = 1;
 			for(k = 0; k < len r.sels; k++)
 				addentry(ix.idx, ref Entry(r.sels[k], decls, tier, ix.order, ancbits(r.sels[k]), 0, nil, curcq));
 			ix.order++;
@@ -5645,13 +5646,29 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 	for(; matched != nil; matched = tl matched)
 		k += " " + string (hd matched).order + "." + string (hd matched).sel.spec + (hd matched).sel.pseudo;
 	nd := d.nodes[n];
-	if(nd.tag == Dom->Ttd || nd.tag == Dom->Tth)
-		return nil;	# cellpadding and border come from the table
+	if(nd.tag == Dom->Ttd || nd.tag == Dom->Tth) {
+		# cellpadding, border and rules come from its table (hints): the
+		# table's are in the key.  With no key at all, as it was, every
+		# cell was a style of its own, and so was everything in it.
+		k += "|T";
+		for(t := nd.parent; t != 0; t = d.nodes[t].parent)
+			if(d.nodes[t].tag == Dom->Ttable) {
+				if(d.hasattr(t, "cellpadding"))
+					k += "p" + d.attr(t, "cellpadding");
+				if(d.hasattr(t, "border"))
+					k += "b" + d.attr(t, "border");
+				if(d.nodes[t].ns == Dom->HTML)
+					k += "r" + rulesof(d, t);
+				break;
+			}
+	}
 	if(rowish(nd.tag) && tablerules(d, n) != nil)
 		return nil;	# so do its rules
 	if(nd.tag == Dom->Timg && nd.parent != 0 && d.nodes[nd.parent].tag == Dom->Tpicture)
 		return nil;	# its size may be its <source>'s
-	if(nd.attrs != nil && attrfns) {
+	if(nd.attrs != nil && hasattrstyle(d.attr(n, "style")))
+		return nil;	# its own style names attributes no sheet does
+	if(nd.attrs != nil && attrall) {
 		k += "|" + nd.name;
 		for(l := nd.attrs; l != nil; l = tl l)
 			k += "|" + (hd l).t0 + "=" + (hd l).t1;
@@ -5664,6 +5681,9 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 			"cellpadding" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
 			"start" or "reversed" =>
 				k += "|" + (hd l).t0 + "=" + (hd l).t1;
+			* =>
+				if(attrfns && attrnamed((hd l).t0))
+					k += "|" + (hd l).t0 + "=" + (hd l).t1;
 			}
 	}
 	return k;
@@ -6234,11 +6254,70 @@ attrdoc: ref Doc;
 attrnode := 0;
 # a sheet uses attr(): elements' styles may differ by their attributes
 attrfns := 0;
+# The attributes the sheets' attr() functions name, lower case: an
+# element's style depends on those of its attributes and no others, so
+# only they are in the key its style is shared by (sharekey).  With
+# every attribute in it, as it was, a sheet with one attr() anywhere
+# (Wikipedia's: content: attr(href) for print) made each element with
+# an id, an href or a title its own style and, through the parent's
+# style in the key, each of its descendants: 114 styles shared of an
+# article's first 5000, and 41,000 styles of 2832 bytes for the page.
+# attrall: an attr() whose name could not be read, and every attribute
+# counts.
+attrnames: list of string;
+attrall := 0;
 
 hasattrfn(v: array of ref Tok): int
 {
-	for(i := 0; i < len v; i++)
-		if(v[i].kind == Kfunction && v[i].s == "attr" || v[i].kids != nil && hasattrfn(v[i].kids))
+	has := 0;
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind == Kfunction && v[i].s == "attr") {
+			has = 1;
+			noteattr(v[i].kids);
+		}
+		if(v[i].kids != nil && hasattrfn(v[i].kids))
+			has = 1;
+	}
+	return has;
+}
+
+# attr(name ...), attr(|name ...), attr(ns|name ...): as attrsubst reads it
+noteattr(a: array of ref Tok)
+{
+	a = trim(a);
+	if(len a > 1 && a[0].kind == Kdelim && a[0].s == "|")
+		a = a[1:];
+	if(len a == 0 || a[0].kind != Kident) {
+		# no attribute's, as attrsubst has it; but a var() there could
+		# become one
+		if(len a > 0)
+			attrall = 1;
+		return;
+	}
+	nm := a[0].s;
+	if(len a > 2 && a[1].kind == Kdelim && a[1].s == "|" && a[2].kind == Kident)
+		nm = a[2].s;
+	nm = lower(nm);
+	for(l := attrnames; l != nil; l = tl l)
+		if(hd l == nm)
+			return;
+	attrnames = nm :: attrnames;
+}
+
+# a style attribute that uses attr()
+hasattrstyle(sa: string): int
+{
+	for(i := 0; i + 5 <= len sa; i++)
+		if(sa[i] == '(' && i >= 4 && lower(sa[i-4:i]) == "attr")
+			return 1;
+	return 0;
+}
+
+attrnamed(nm: string): int
+{
+	nm = lower(nm);
+	for(l := attrnames; l != nil; l = tl l)
+		if(hd l == nm)
 			return 1;
 	return 0;
 }

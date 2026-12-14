@@ -822,6 +822,7 @@ dis/tests/html_test.dis
 dis/tests/icon_test.dis
 dis/tests/ics_test.dis
 dis/tests/idlepoll.dis
+dis/tests/imagpool_compact_test.dis
 dis/tests/imap_test.dis
 dis/tests/imgload_test.dis
 dis/tests/inflate_test.dis

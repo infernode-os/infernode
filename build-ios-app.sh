@@ -157,12 +157,17 @@ if [ "$STAGE" -eq 1 ]; then
 	rm -rf "$STAGEDIR"
 	stage_root "$STAGEDIR"
 	cp "$ROOT/emu/iOS/app/Info.plist" "$STAGEDIR/Info.plist"
-	for k in CFBundleSupportedPlatforms DTPlatformName MinimumOSVersion; do
+	# UIDeviceFamily comes from TARGETED_DEVICE_FAMILY in project.yml.
+	for k in CFBundleSupportedPlatforms DTPlatformName MinimumOSVersion UIDeviceFamily; do
 		/usr/libexec/PlistBuddy -c "Delete :$k" "$STAGEDIR/Info.plist" >/dev/null 2>&1 || true
 	done
 	/usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable $(EXECUTABLE_NAME)' \
 		-c 'Set :CFBundleShortVersionString $(MARKETING_VERSION)' \
 		-c 'Set :CFBundleVersion $(CURRENT_PROJECT_VERSION)' "$STAGEDIR/Info.plist"
+	# With our own Info.plist, Xcode does not add the asset catalog's icon
+	# name, and App Store validation rejects a bundle without it.
+	/usr/libexec/PlistBuddy -c 'Delete :CFBundleIconName' "$STAGEDIR/Info.plist" >/dev/null 2>&1 || true
+	/usr/libexec/PlistBuddy -c 'Add :CFBundleIconName string AppIcon' "$STAGEDIR/Info.plist"
 	plutil -lint "$STAGEDIR/Info.plist"
 	echo "staged: $STAGEDIR ($(du -sh "$STAGEDIR" | cut -f1)); now xcodegen generate + xcodebuild archive"
 	exit 0

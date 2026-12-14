@@ -4228,7 +4228,7 @@ St.new(): ref St
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, nil, 0);
+		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -11225,6 +11225,19 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"avoid" or "avoid-column" or "avoid-page" or "avoid-region" => st.brkavoid = 1;
 		* => return 0;
 		}
+	"break-before" or "break-after" =>
+		# a column break forced before or after the box (Fragmentation
+		# 3 §3.1): column, or always, any fragmentainer's; page breaks
+		# none on a screen
+		bit := 1;
+		if(nm == "break-after")
+			bit = 2;
+		case id {
+		"column" or "always" => st.brkcol |= bit;
+		"auto" or "avoid" or "avoid-page" or "page" or "left" or "right" or "recto" or "verso" or "avoid-column" or "region" or "avoid-region" =>
+			st.brkcol &= ~bit;
+		* => return 0;
+		}
 	"wrap-inside" =>
 		# breaks inside the box only where there is no other (Text 4)
 		case id {
@@ -12702,6 +12715,8 @@ copyprop(d, s: ref St, nm: string)
 		wrapany(d);
 	"wrap-inside" => d.wrapavoid = s.wrapavoid;
 	"break-inside" or "page-break-inside" => d.brkavoid = s.brkavoid;
+	"break-before" => d.brkcol = d.brkcol & ~1 | s.brkcol & 1;
+	"break-after" => d.brkcol = d.brkcol & ~2 | s.brkcol & 2;
 	"text-overflow" => d.ellipsis = s.ellipsis; d.ellipsistext = s.ellipsistext;
 	"overflow-clip-margin" => d.clipmargin = s.clipmargin; d.clipbox = s.clipbox;
 	"text-decoration-line" => d.decoration = s.decoration;

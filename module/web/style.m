@@ -358,6 +358,7 @@ Style: module
 		noopsz:	int;	# font-optical-sizing: none
 		pmarker:	cyclic ref St;	# a ::before's or ::after's own ::marker (::before::marker)
 		brkavoid:	int;	# break-inside: avoid (avoid-column, avoid-page; page-break-inside: avoid) (not inherited)
+		brkcol:	int;	# break-before (1), break-after (2): column or always, a column break forced (not inherited)
 		hyphlim:	array of int;	# hyphenate-limit-chars: the letters of a word, before a break, after it; 0 auto; nil all auto (inherited)
 		tgalign:	int;	# text-group-align: 0 none, else 1 + Astart, Aend, Aleft, Aright or Acenter: a block's lines aligned as one group (not inherited)
 

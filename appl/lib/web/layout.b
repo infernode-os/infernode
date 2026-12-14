@@ -31861,7 +31861,7 @@ mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, i
 			ln := p.lines[i];
 			for(; fl != nil && (hd fl).y <= ln.y; fl = tl fl)
 				acc = mcfloat(hd fl, oy, acc);
-			acc = (oy + ln.y, oy + ln.y + ln.h, 0) :: acc;
+			acc = mcat(oy + ln.y, oy + ln.y + ln.h, 0, acc);
 		}
 		for(; fl != nil; fl = tl fl)
 			acc = mcfloat(hd fl, oy, acc);
@@ -31872,7 +31872,8 @@ mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, i
 		if(k.inl || isabs(k))
 			continue;
 		y0 := oy + k.y;
-		# (overflow: clip makes no scroller, and so nothing monolithic)
+		if(k.st.brkcol & 1 && !isfloat(k))
+			mcforce = 1;	# break-before: column (discard-multicol-003)
 		vis := (k.st.overflowy == Style->Ovisible || k.st.overflowy == Style->Oclip) &&
 			(k.st.overflowx == Style->Ovisible || k.st.overflowx == Style->Oclip);
 		# a block with lines or blocks in it is cut between them, one
@@ -31889,11 +31890,27 @@ mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, i
 			# its bottom padding and border, after its content, in
 			# the column with its end (floats-clear-multicol-balancing-000)
 			if((e := k.pb + k.bb) > 0)
-				acc = (y0 + k.h - e, y0 + k.h, 0) :: acc;
+				acc = mcat(y0 + k.h - e, y0 + k.h, 0, acc);
 		} else
-			acc = (y0, y0 + k.h, (blk || isfloat(k) && k.kind == Kblock && vis) && len k.lines == 0 && !inflow) :: acc;	# an empty float cut too (floats-clear-multicol-000)
+			acc = mcat(y0, y0 + k.h, (blk || isfloat(k) && k.kind == Kblock && vis) && len k.lines == 0 && !inflow, acc);	# an empty float cut too (floats-clear-multicol-000)
+		if(k.st.brkcol & 2 && !isfloat(k))
+			mcforce = 1;	# break-after: column
 	}
 	return acc;
+}
+
+# a column break is forced before the next piece of the flow
+mcforce := 0;
+
+# a piece of the flow, y0 to y1, cut if it may be cut where a column
+# ends, marked (2) if a column must begin with it
+mcat(y0, y1, cut: int, acc: list of (int, int, int)): list of (int, int, int)
+{
+	if(mcforce) {
+		mcforce = 0;
+		cut |= 2;
+	}
+	return (y0, y1, cut) :: acc;
 }
 
 # a float among lines, its border box at oy + k.y: cut if there is nothing in it
@@ -31901,18 +31918,24 @@ mcfloat(k: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, i
 {
 	vis := (k.st.overflowy == Style->Ovisible || k.st.overflowy == Style->Oclip) &&
 		(k.st.overflowx == Style->Ovisible || k.st.overflowx == Style->Oclip);
-	return (oy + k.y, oy + k.y + k.h, vis && len k.lines == 0 && len k.kids == 0) :: acc;
+	return mcat(oy + k.y, oy + k.y + k.h, vis && len k.lines == 0 && len k.kids == 0, acc);
 }
 
 # where each column starts if they are h high, at most n of them (any
 # number if n < 0), and the height the tallest needs
-mcfill(top, h, n: int, a0, a1, cut: array of int): (list of int, int)
+mcfill(top, h, n: int, a0, a1, cut, forced: array of int): (list of int, int)
 {
 	s := top;
 	sl := top :: nil;
 	c := 1;
 	colh := 0;
 	for(i := 0; i < len a0; i++) {
+		if(forced[i] && a0[i] > s && (n < 0 || c < n)) {
+			# a column break forced: the next column begins here
+			s = a0[i];
+			sl = s :: sl;
+			c++;
+		}
 		while(a1[i] - s > h && (n < 0 || c < n)) {
 			if(cut[i])
 				s += h;	# a piece that may be cut is cut where the column ends
@@ -31937,16 +31960,24 @@ mcfill(top, h, n: int, a0, a1, cut: array of int): (list of int, int)
 mcbalance(b: ref Box, n, w, g, cbh: int)
 {
 	top := b.bt + b.pt;
+	mcforce = 0;
 	rl := mcatoms(b, 0, nil);
+	mcforce = 0;
 	na := 0;
 	for(l := rl; l != nil; l = tl l)
 		na++;
 	a0 := array[na] of int;
 	a1 := array[na] of int;
 	cut := array[na] of int;
+	forced := array[na] of int;
+	nforced := 0;
 	for(i := na - 1; i >= 0; i--) {
 		(a0[i], a1[i], cut[i]) = hd rl;
 		rl = tl rl;
+		forced[i] = cut[i] & 2;
+		cut[i] &= 1;
+		if(forced[i])
+			nforced++;
 	}
 	bot := top;
 	tall := 0;
@@ -31981,13 +32012,15 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 		h = lim;
 	else {
 		for(iter := 0; iter < 2000; iter++) {
-			(cl, nil) := mcfill(top, h, -1, a0, a1, cut);
+			(cl, nil) := mcfill(top, h, -1, a0, a1, cut, forced);
 			if(len cl <= n)
 				break;
 			# grow to the least height that moves a column's start
 			need := -1;
 			s := top;
 			for(i = 0; i < na; i++) {
+				if(forced[i] && a0[i] > s)
+					s = a0[i];
 				while(a1[i] - s > h) {
 					d := a1[i] - s - h;
 					if(need < 0 || d < need)
@@ -32010,9 +32043,9 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 		}
 	}
 	maxn := n;
-	if(lim > 0)
-		maxn = -1;	# a height caps them: the rest overflows into more columns
-	(sl, colh) := mcfill(top, h, maxn, a0, a1, cut);
+	if(lim > 0 || nforced > 0)
+		maxn = -1;	# a height caps them, or breaks force more: the rest overflows into more columns
+	(sl, colh) := mcfill(top, h, maxn, a0, a1, cut, forced);
 	nc := 0;
 	for(ll := sl; ll != nil; ll = tl ll)
 		nc++;
@@ -32024,12 +32057,28 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 	if(lim > 0 && colh > h)
 		colh = h;
 	end := -1;
-	if(b.st.wbox & Style->WBdiscard && lim > 0 && nc > n) {
+	if(b.st.wbox & Style->WBdiscard && (lim > 0 || nforced > 0) && nc > n) {
 		# continue: discard: the columns past the first row go, and
 		# what they hold (Overflow 4 §4.3; discard-multicol-001)
 		end = starts[n-1] + h;
+		if(starts[n] < end)
+			end = starts[n];	# (where a forced break began the next: discard-multicol-003)
 		starts = starts[0:n];
 		nc = n;
+		if(lim <= 0) {
+			# as tall as what the columns kept hold
+			colh = 0;
+			for(i = 0; i < na && a0[i] < end; i++) {
+				c := nc - 1;
+				while(c > 0 && starts[c] > a0[i])
+					c--;
+				e := a1[i];
+				if(e > end)
+					e = end;
+				if(e - starts[c] > colh)
+					colh = e - starts[c];
+			}
+		}
 		# the last line kept ends with the block ellipsis
 		# (discard-multicol-002)
 		if(b.st.bellipsis != nil)

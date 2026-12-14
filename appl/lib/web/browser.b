@@ -2948,8 +2948,11 @@ Session.click(s: self ref Session, n: int): string
 		return nil;
 	}
 	# up the tree as shown: a component's text given to a slot in its
-	# shadow tree is in what holds the slot (a label, a link)
+	# shadow tree is in what holds the slot (a label, a link); made with
+	# the lock, so that the page's scripts are not changing the tree
+	lock(s);
 	f := dom->flat(d);
+	unlock(s);
 	for(m := n; m > 1; m = shownparent(d, f, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)

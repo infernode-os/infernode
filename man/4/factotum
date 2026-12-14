@@ -343,6 +343,10 @@ see each protocol below.
 A key whose
 .B proto
 names no module is kept as it is.
+A key is a line of the key file: one with a line break or other control
+character (a tab excepted) in a name or value is refused, and one that
+comes by such a value later, however it was set, is left out when the
+keys are saved, which is said on standard error.
 .TP
 .B "delkey \fIattribute-value-list\fP
 delete a key whose attributes match those given.
@@ -834,7 +838,7 @@ and
 .B !client_secret
 if the client has one), the token endpoint
 .RB ( tokenurl ,
-https), the
+https, or http to the loopback by its host), the
 .BR !refresh_token ,
 and the current
 .B !access_token
@@ -845,6 +849,8 @@ what the server sends back replaces it, in this key and in every other
 holding the same refresh token (one sign-in makes a key for each
 service); the keys are then saved.
 No service sees the refresh token.
+A token with a line break or other control character in it is refused,
+and the key keeps what it had.
 A key with an
 .B !access_token
 and no refresh token (one that does not expire) is answered with it.

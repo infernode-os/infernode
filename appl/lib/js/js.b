@@ -53,13 +53,11 @@ include "web/originfs.m";
 	originfs: Originfs;
 
 
-include "draw.m";
-include "dis.m";
-	dis: Dis;
 include "jsjit.m";
 
 include "jsval.b";
 include "jsobj.b";
+include "jsopc.b";
 include "jsops.b";
 include "jscomp.b";
 include "jsvm.b";
@@ -77,7 +75,9 @@ include "jsiter.b";
 include "jsdispose.b";
 include "jsmod.b";
 include "jsdom.b";
-include "jsjit.b";
+include "jsimage.b";
+include "jspagecode.b";
+include "jstier.b";
 
 output: ref fn(s: string);
 
@@ -116,6 +116,7 @@ resetstate()
 	nsfree = 0;
 	strsince = 0;
 	natom = 0;
+	(pgmode, pgtab, pgstamp, pgloc, pgrec) = (0, nil, nil, nil, 0);
 	nobj = 0;
 	nofree = 0;
 	objsince = 0;
@@ -293,9 +294,17 @@ firstpc(c: ref Code, l: list of ref Sample): int
 	return 0;
 }
 
+lazymin := 16 * 1024;	# (Jsparse's, which has no way to ask)
+
 lazy(minlen: int)
 {
+	lazymin = minlen;
 	jsparse->setlazy(minlen);
+}
+
+skim(mode: int)
+{
+	jsparse->setskim(mode);
 }
 
 stress(n: int)
@@ -322,23 +331,18 @@ emitout(s: string)
 
 evalscript(src, name: string): (string, string)
 {
-	(prog, err) := jsparse->parse(src, 0, 0);
-	if(err != nil)
-		return (nil, "SyntaxError: " + name + ":" + err);
 	sp0 := sp;
 	nf := nframe;
 	{
-		pick p := prog {
-		Program =>
-			c := compilescript(p, src, 0, 0);
-			setfile(c, name);
-			keepcode(c);
-			v := runcode(c);
-			r := display(v);
-			runjobs();
-			sp = sp0;
-			return (r, nil);
-		}
+		(c, err, nil, nil) := scriptcode(src, name);
+		if(err != nil)
+			return (nil, "SyntaxError: " + name + ":" + err);
+		keepcode(c);
+		v := runcode(c);
+		r := display(v);
+		runjobs();
+		sp = sp0;
+		return (r, nil);
 	} exception e {
 	"js:throw" =>
 		sp = sp0;
@@ -533,12 +537,17 @@ unlazy(c: ref Code)
 	if(c == nil)
 		return;
 	c.lazy = nil;
+	if(c.pg != nil && (s := c.pg.scr.shadow) != nil) {
+		c.pg.scr.shadow = nil;
+		unlazy(s);
+	}
 	for(i := 0; i < len c.funcs; i++)
 		unlazy(c.funcs[i]);
 }
 
 shutdown()
 {
+	(pgmode, pgtab, pgstamp, pgloc) = (0, nil, nil, nil);
 	for(i := 0; i < len globalcodes; i++)
 		unlazy(globalcodes[i]);
 	for(i = 0; i < nmod && i < len mods; i++)
@@ -547,6 +556,7 @@ shutdown()
 	okind = nil;
 	oflags = nil;
 	oshape = nil;
+	ostamp = nil;
 	oproto = nil;
 	oslots = nil;
 	oelems = nil;
@@ -595,7 +605,7 @@ shutdown()
 	prefetcher = nil;
 	longtask = nil;
 	hostfns = nil;
-	dis = nil;
+	jsjit = nil;
 	jitok = -1;
 }
 
@@ -658,16 +668,11 @@ opnames := array[] of {
 t262_evalscript(nil: V, a, n: int, nil: V, nil: int): V
 {
 	src := tostring(arg(a, n, 0));
-	(prog, err) := jsparse->parse(src, 0, 0);
+	(c, err, nil, nil) := scriptcode(src, nil);
 	if(err != nil)
 		throwerr(SyntaxError, err);
-	pick p := prog {
-	Program =>
-		c := compilescript(p, src, 0, 0);
-		keepcode(c);
-		return runcode(c);
-	}
-	return undef;
+	keepcode(c);
+	return runcode(c);
 }
 
 t262_gc(nil: V, nil, nil: int, nil: V, nil: int): V

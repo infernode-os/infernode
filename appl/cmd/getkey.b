@@ -19,5 +19,10 @@ init(nil: ref Draw->Context, args: list of string)
 	if(args != nil)
 		keyspec = hd args;
 	(user, password) := factotum->getuserpasswd(sys->sprint("%s", keyspec));
+	if(user == nil && password == nil) {
+		# why not, as factotum said it
+		sys->fprint(sys->fildes(2), "getkey: %r\n");
+		raise "fail:no key";
+	}
 	sys->print("%s %s\n", user, password);
 }

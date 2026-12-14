@@ -201,7 +201,7 @@ is() { if [ "$(line "$2" "$3")" = "$4" ]; then pass "$1"; else fail "$1: got '$(
 is "the root holds the names lent and no others" ls / "ok chan dev dis env fonts icons lib mnt n prog tmp usr"
 is "the environment is the launcher's three variables" ls /env "ok cmd home user"
 is "/dev is draw, null, random, time, user" ls /dev "ok draw null random time user"
-is "/lib is charon, js, lucifer, web" ls /lib "ok charon js lucifer web"
+is "/lib is the engine's data and the theme" ls /lib "ok bidi brotli charon convcs js lucifer web"
 is "/mnt is charon and web" ls /mnt "ok charon web"
 is "/n is upload" ls /n "ok upload"
 is "Uploads is listed, its links to elsewhere left out" ls /n/upload "ok a.txt sub"
@@ -289,6 +289,33 @@ $ns"; fi
 	rm -f "$s/home/Downloads/got.pdf"
 }
 confined headless "sh $S/confined.sh -h"
+
+# csfilter(8) composes with the launcher: its webfs dials through the
+# caller's /net/cs, so a host the filter does not name is not reached
+if [ -f "$ROOT/dis/ndb/csfilter.dis" ]; then
+	cat >"$s/filtered.sh" <<SH
+run $S/pre.sh
+pctl forkns
+ndb/csfilter -p 127.0.0.1!1 >[2] $S/csfilter.err
+sh /lib/charon/confine wm/charon -h http://127.0.0.1:$port/page >[2] /dev/null &
+waitfor '#scharon/fs'
+mkdir -p /n/cc
+mount -A '#scharon/fs' /n/cc
+sleep 4
+echo R_FILTERED \`{cat /n/cc/title} \`{cat /n/cc/text}
+echo R_FILTER_END
+SH
+	out=$(emu "sh $S/filtered.sh")
+	if ! printf '%s\n' "$out" | grep -q '^R_FILTER_END$'; then
+		fail "under csfilter: did not finish"; printf '%s\n' "$out" | tail -10 | sed 's/^/    /'
+	elif printf '%s\n' "$out" | grep '^R_FILTERED' | grep -q 'Confined\|hello'; then
+		fail "under csfilter: a host it does not name was reached: $(printf '%s\n' "$out" | grep '^R_FILTERED')"
+	elif ! grep -q . "$s/csfilter.err"; then
+		fail "under csfilter: the page did not load, but csfilter refused nothing"
+	else
+		pass "under csfilter(8), the confined browser's webfs does not reach a host the filter does not name"
+	fi
+fi
 
 syms=$(nm "$EMU" 2>/dev/null)
 if [ -n "$syms" ] && ! printf '%s\n' "$syms" | grep -q sdl3_mainloop; then

@@ -23,6 +23,11 @@ implement Wpadrive;
 #		synthetic frames were made for
 #	wpadrive dir log txrefused
 #		the same, the driver refusing the transmit key
+#	wpadrive dir log essidrefused
+#		the join itself refused, "network not found" (a card naming
+#		a network that has gone), with ifstats gone at that moment
+#		so that its read fails too: what wpa says must be the
+#		driver's refusal, not the failed read's error after it
 #
 # It prints what was written to ctl (never a key), what was sent, and
 # at the end whether wpa is still running and how long its log is.
@@ -58,6 +63,7 @@ Snonce :=
 	"808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f";
 
 mode: string;
+ifstatsfile: string;
 count := 0;
 nauth := 0;
 delivered := 0;
@@ -95,7 +101,8 @@ init(nil: ref Draw->Context, args: list of string)
 	sys->create(dir, Sys->OREAD, Sys->DMDIR|8r755);
 	sys->create(dir + "/0", Sys->OREAD, Sys->DMDIR|8r755);
 	put(dir + "/addr", "020000000001\n");
-	put(dir + "/ifstats", "essid: infernode\nstatus: associated\n");
+	ifstatsfile = dir + "/ifstats";
+	put(ifstatsfile, "essid: infernode\nstatus: associated\n");
 	done = chan of int;
 	if(sys->bind("#s", dir, Sys->MBEFORE) < 0 || sys->bind("#s", dir + "/0", Sys->MBEFORE) < 0){
 		sys->print("wpadrive: bind #s: %r\n");
@@ -209,6 +216,14 @@ ctl(io: ref Sys->FileIO)
 				wc <-= (0, "ether4330: the firmware did not report an association");
 				continue;
 			}
+		}
+		if(mode == "essidrefused" && v == "essid" && s != "essid default"){
+			# the refusal's text is the driver's; a read of ifstats
+			# after it now fails with another
+			sys->remove(ifstatsfile);
+			wc <-= (0, "ether4330: network not found");
+			done <-= 1;
+			continue;
 		}
 		if(mode == "txrefused" && v == "txkey"){
 			wc <-= (0, "ether4330: the firmware refused the key");

@@ -175,6 +175,18 @@ SCANMS: con 30000;		# reminder scan period
 IMMINENT: con 5 * 60;		# alert for an event this close is urgent
 MAXALERTQ: con 64;
 
+# What a store can make this server hold or do. A store is another
+# program's files (a subscribed feed, a synced directory), so its
+# size is not ours to assume.
+MAXFILE: con 8*1024*1024;	# bytes of one .ics file; a longer one is not read
+MAXEVENTS: con 10000;		# events of one calendar; the rest are left out
+MAXCALS: con 4096;		# calendars of one account (the qid's 12 bits)
+MAXLINES: con 2000;		# occurrences listed by today or upcoming
+MAXSAID: con 64;		# complaints remembered, so each is made once
+
+said: list of string;		# complaints already made
+nsaid := 0;
+
 fired: list of (string, int);	# (uid, occurrence start) already alerted
 alertq: list of string;		# pending alert lines (oldest last)
 nalertq := 0;
@@ -484,10 +496,42 @@ loadaccount(a: ref Account): string
 	return nil;
 }
 
+# Say a thing once on stderr, however often it happens: a store that
+# cannot be read is looked at again every SCANMS.
+complain(what: string)
+{
+	for(l := said; l != nil; l = tl l)
+		if(hd l == what)
+			return;
+	if(nsaid >= MAXSAID) {
+		said = nil;
+		nsaid = 0;
+	}
+	said = what :: said;
+	nsaid++;
+	sys->fprint(stderr, "calendar9p: %s\n", oneline(what));
+}
+
+# A calendar that cannot be loaded is that calendar's loss: whatever
+# its file holds, the server and the other calendars go on.
 loadcal(a: ref Account, name, file: string)
+{
+	{
+		loadcal1(a, name, file);
+	} exception e {
+	"*" =>
+		complain(file + ": not loaded: " + e);
+	}
+}
+
+loadcal1(a: ref Account, name, file: string)
 {
 	(idx, c) := findcalbyname(a, name);
 	if(c == nil) {
+		if(a.ncals >= MAXCALS) {
+			complain(sys->sprint("%s: more than %d calendars in the account; left out", file, MAXCALS));
+			return;
+		}
 		if(a.ncals >= len a.cals) {
 			nc := array[len a.cals * 2] of ref Cal;
 			nc[0:] = a.cals[0:a.ncals];
@@ -504,50 +548,93 @@ loadcal(a: ref Account, name, file: string)
 	if(rc >= 0)
 		mtime = dir.mtime;
 
+	if(rc >= 0 && dir.length > big MAXFILE) {
+		complain(sys->sprint("%s: longer than %d bytes; not read", file, MAXFILE));
+		return;
+	}
 	data := rf(file);
 	if(data == nil) {
-		sys->fprint(stderr, "calendar9p: %s: cannot read\n", file);
+		complain(file + ": cannot read");
 		return;
 	}
 	(evs, err) := ics->parse(data);
+	data = nil;
 	if(err != nil) {
-		sys->fprint(stderr, "calendar9p: %s: %s\n", file, err);
+		complain(file + ": " + err);
 		return;
 	}
 	c.mtime = mtime;
 
 	# Merge into slots by UID: update in place, append new, nil vanished.
-	seen := array[c.nevents] of int;
+	# The slots are found through a hash of their UIDs, so a file of
+	# MAXEVENTS events is one pass and not a search for each.
+	nh := 2 * c.nevents + 64;
+	tab := array[nh] of list of int;
+	for(i := 0; i < c.nevents; i++)
+		if(c.events[i] != nil) {
+			h := uidhash(c.events[i].uid, nh);
+			tab[h] = i :: tab[h];
+		}
+	seen := array[c.nevents] of {* => 0};
+	free := 0;	# where to look next for a vanished event's slot
+	nnew: list of ref Event;
 	for(l := evs; l != nil; l = tl l) {
 		e := hd l;
 		if(e.status == "CANCELLED")
 			continue;
-		(idx2, nil) := findeventbyuid(c, e.uid);
+		idx2 := -1;
+		for(hl := tab[uidhash(e.uid, nh)]; hl != nil; hl = tl hl)
+			if(c.events[hd hl].uid == e.uid) {
+				idx2 = hd hl;
+				break;
+			}
 		if(idx2 >= 0) {
 			c.events[idx2] = e;
-			if(idx2 < len seen)
-				seen[idx2] = 1;
-		} else {
+			seen[idx2] = 1;
+		} else
+			nnew = e :: nnew;
+	}
+	evs = nil;
+	for(i = 0; i < len seen; i++)
+		if(!seen[i])
+			c.events[i] = nil;
+	# New events (in the file's order) are appended while there is
+	# room, then take the slots of events that have gone.  Two new
+	# events with one UID are two slots, as they always were.
+	rnew: list of ref Event;
+	for(; nnew != nil; nnew = tl nnew)
+		rnew = hd nnew :: rnew;
+	left := 0;
+	for(; rnew != nil; rnew = tl rnew) {
+		if(c.nevents < MAXEVENTS) {
 			if(c.nevents >= len c.events) {
 				ne := array[len c.events * 2] of ref Event;
 				ne[0:] = c.events[0:c.nevents];
 				c.events = ne;
 			}
-			c.events[c.nevents++] = e;
+			c.events[c.nevents++] = hd rnew;
+			continue;
 		}
+		while(free < c.nevents && c.events[free] != nil)
+			free++;
+		if(free < c.nevents)
+			c.events[free++] = hd rnew;
+		else
+			left++;
 	}
-	for(i := 0; i < len seen; i++)
-		if(!seen[i])
-			c.events[i] = nil;
+	if(left > 0)
+		complain(sys->sprint("%s: more than %d events; %d left out", file, MAXEVENTS, left));
 	vers++;
 }
 
-findeventbyuid(c: ref Cal, uid: string): (int, ref Event)
+uidhash(uid: string, n: int): int
 {
-	for(i := 0; i < c.nevents; i++)
-		if(c.events[i] != nil && c.events[i].uid == uid)
-			return (i, c.events[i]);
-	return (-1, nil);
+	h := 0;
+	for(i := 0; i < len uid; i++)
+		h = h * 31 + uid[i];
+	if(h < 0)
+		h = -(h + 1);
+	return h % n;
 }
 
 # Reload any calendar whose backing file changed on disk.
@@ -624,6 +711,7 @@ Occ: adt {
 gather(t0, t1: int): list of ref Occ
 {
 	out: list of ref Occ;
+	nout := 0;
 	for(i := 0; i < naccounts; i++) {
 		a := accounts[i];
 		if(a == nil)
@@ -637,30 +725,79 @@ gather(t0, t1: int): list of ref Occ
 				if(e == nil)
 					continue;
 				dur := e.dtend - e.dtstart;
-				for(ol := ics->occurrences(e, t0, t1); ol != nil; ol = tl ol) {
+				for(ol := occurrencesof(e, t0, t1, c.file); ol != nil; ol = tl ol) {
 					s := hd ol;
 					out = ref Occ(s, s + dur, e, a.name, c.name) :: out;
+					nout++;
 				}
 			}
 		}
 	}
-	return sortoccs(out);
+	return sortoccs(out, nout);
 }
 
-# Insertion sort — query windows hold tens of events, not thousands.
-sortoccs(l: list of ref Occ): list of ref Occ
+# One event's occurrences.  An event whose expansion raises is that
+# event's loss, said once: this is called from the serve loop, for
+# every reader of today and upcoming and every reminder scan.
+occurrencesof(e: ref Event, t0, t1: int, file: string): list of int
 {
+	{
+		return ics->occurrences(e, t0, t1);
+	} exception x {
+	"*" =>
+		complain(sys->sprint("%s: event %s: left out: %s", file, evname(e), x));
+	}
+	return nil;
+}
+
+# By start; occurrences that start together stay in the order they
+# were gathered in.  A merge sort on an array, with no recursion: a
+# store can hold MAXEVENTS events a calendar, each several times a week.
+sortoccs(l: list of ref Occ, n: int): list of ref Occ
+{
+	a := array[n] of ref Occ;
+	for(i := n - 1; i >= 0 && l != nil; i--) {	# l is newest first
+		a[i] = hd l;
+		l = tl l;
+	}
+	b := array[n] of ref Occ;
+	for(w := 1; w < n; w *= 2) {
+		for(lo := 0; lo < n; lo += 2 * w) {
+			mid := lo + w;
+			if(mid > n)
+				mid = n;
+			hi := lo + 2 * w;
+			if(hi > n)
+				hi = n;
+			x := lo;
+			y := mid;
+			for(k := lo; k < hi; k++) {
+				if(x < mid && (y >= hi || a[x].start <= a[y].start))
+					b[k] = a[x++];
+				else
+					b[k] = a[y++];
+			}
+		}
+		(a, b) = (b, a);
+	}
 	sorted: list of ref Occ;
-	for(; l != nil; l = tl l)
-		sorted = insertocc(sorted, hd l);
+	for(i = n - 1; i >= 0; i--)
+		sorted = a[i] :: sorted;
 	return sorted;
 }
 
-insertocc(l: list of ref Occ, o: ref Occ): list of ref Occ
+# Text from a store put on a line of a file that is read by the line
+# (today, upcoming, alerts, the log): a line break or any other
+# control character in it is a blank, so a SUMMARY cannot begin a
+# line of its own.  The text as it is stays in the event's own files.
+oneline(s: string): string
 {
-	if(l == nil || o.start <= (hd l).start)
-		return o :: l;
-	return hd l :: insertocc(tl l, o);
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c < ' ' || (c >= 16r7f && c < 16ra0) || c == 16r2028 || c == 16r2029)
+			s[i] = ' ';
+	}
+	return s;
 }
 
 # Local midnight at the start of the day containing t.
@@ -704,10 +841,10 @@ occline(o: ref Occ, withdate: int): string
 		else
 			s = fmthm(o.start) + "-" + fmthm(o.end);
 	}
-	s += "  " + o.e.summary;
+	s += "  " + oneline(o.e.summary);
 	if(o.e.location != nil)
-		s += " @ " + o.e.location;
-	s += "  [" + o.acct + "/" + o.cal + "]";
+		s += " @ " + oneline(o.e.location);
+	s += "  [" + oneline(o.acct) + "/" + oneline(o.cal) + "]";
 	return s;
 }
 
@@ -717,14 +854,34 @@ gentoday(): string
 	t0 := daystart(now);
 	occs := gather(t0, t0 + 86400);
 	s := "# " + fmtdate(now) + " — today's calendar\n";
+	return s + occlines(occs, 0);
+}
+
+# The lines of a listing: the first MAXLINES occurrences, and a last
+# line saying how many more there are.
+occlines(occs: list of ref Occ, withdate: int): string
+{
+	if(occs == nil)
+		return "(no events)\n";
+	a := array[MAXLINES + 1] of string;
 	n := 0;
-	for(; occs != nil; occs = tl occs) {
-		s += occline(hd occs, 0) + "\n";
-		n++;
-	}
-	if(n == 0)
-		s += "(no events)\n";
-	return s;
+	for(; occs != nil && n < MAXLINES; occs = tl occs)
+		a[n++] = occline(hd occs, withdate) + "\n";
+	more := 0;
+	for(; occs != nil; occs = tl occs)
+		more++;
+	if(more > 0)
+		a[n++] = sys->sprint("(%d more not shown)\n", more);
+	# joined by halves: appending line by line copies the text so
+	# far for each line
+	for(; n > 1; n = (n + 1) / 2)
+		for(i := 0; i < n; i += 2) {
+			if(i + 1 < n)
+				a[i / 2] = a[i] + a[i + 1];
+			else
+				a[i / 2] = a[i];
+		}
+	return a[0];
 }
 
 genupcoming(): string
@@ -733,14 +890,7 @@ genupcoming(): string
 	t0 := daystart(now);
 	occs := gather(t0, t0 + UPCOMINGDAYS * 86400);
 	s := sys->sprint("# next %d days from %s\n", UPCOMINGDAYS, fmtdate(now));
-	n := 0;
-	for(; occs != nil; occs = tl occs) {
-		s += occline(hd occs, 1) + "\n";
-		n++;
-	}
-	if(n == 0)
-		s += "(no events)\n";
-	return s;
+	return s + occlines(occs, 1);
 }
 
 #
@@ -767,10 +917,10 @@ scanreminders()
 			line = "!";
 		mins := (o.start - now) / 60;
 		line += sys->sprint("Reminder: %s at %s (in %d min)",
-			o.e.summary, fmthm(o.start), mins);
+			oneline(o.e.summary), fmthm(o.start), mins);
 		if(o.e.location != nil)
-			line += " @ " + o.e.location;
-		line += "  [" + o.acct + "/" + o.cal + "]";
+			line += " @ " + oneline(o.e.location);
+		line += "  [" + oneline(o.acct) + "/" + oneline(o.cal) + "]";
 		pushalert(line);
 	}
 	prunefired(now);
@@ -831,7 +981,8 @@ pendingsrv: ref Styxserver;
 
 replyalert(gm: ref Tmsg.Read, line: string)
 {
-	data := array of byte (line + "\n");
+	# one alert is one line, whoever queued it
+	data := array of byte (oneline(line) + "\n");
 	if(len data > gm.count)
 		data = data[0:gm.count];
 	pendingsrv.reply(ref Rmsg.Read(gm.tag, data));
@@ -1230,15 +1381,40 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 
 	for(;;) alt {
 	<-tickchan =>
-		checkreload();
-		scanreminders();
+		# What a store holds is looked at here and for every
+		# request.  Nothing in it may end this proc: every later
+		# request on the mount would wait for ever.
+		{
+			checkreload();
+			scanreminders();
+		} exception e {
+		"*" =>
+			complain("reminder scan: " + e);
+		}
 
 	m := <-tchan =>
 		if(m == nil)
 			return;
+		done := 0;
+		{
+			done = serve1(m, srv);
+		} exception e {
+		"*" =>
+			complain("request: " + e);
+			srv.reply(ref Rmsg.Error(m.tag, "calendar9p: " + e));
+		}
+		if(done)
+			return;
+	}
+}
+
+# One request.  Returns 1 when the connection has ended.
+serve1(m: ref Tmsg, srv: ref Styxserver): int
+{
+	{
 		pick gm := m {
 		Readerror =>
-			return;
+			return 1;
 
 		Attach =>
 			srv.attach(gm);
@@ -1255,12 +1431,12 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 			c := srv.getfid(gm.fid);
 			if(c == nil) {
 				srv.open(gm);
-				continue;
+				return 0;
 			}
 			omode := styxservers->openmode(gm.mode);
 			if(omode < 0) {
 				srv.reply(ref Rmsg.Error(gm.tag, Ebadarg));
-				continue;
+				return 0;
 			}
 			qid := Sys->Qid(c.path, 0, c.qtype);
 			c.open(omode, qid);
@@ -1277,12 +1453,12 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 			(c, err) := srv.canread(gm);
 			if(c == nil) {
 				srv.reply(ref Rmsg.Error(gm.tag, err));
-				continue;
+				return 0;
 			}
 
 			if(c.qtype & Sys->QTDIR) {
 				srv.read(gm);
-				continue;
+				return 0;
 			}
 
 			ft := FTYPE(c.path);
@@ -1315,7 +1491,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 				a := getaccount(ACCT(c.path));
 				if(a == nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, Enotfound));
-					continue;
+					return 0;
 				}
 				nev := 0;
 				for(i := 0; i < a.ncals; i++)
@@ -1332,7 +1508,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 				e := getevent(getcal(getaccount(ACCT(c.path)), CAL(c.path)), EV(c.path));
 				if(e == nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, Enotfound));
-					continue;
+					return 0;
 				}
 				srv.reply(styxservers->readbytes(gm, array of byte fieldtext(e, ft)));
 
@@ -1344,7 +1520,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 			(c, err) := srv.canwrite(gm);
 			if(c == nil) {
 				srv.reply(ref Rmsg.Error(gm.tag, err));
-				continue;
+				return 0;
 			}
 
 			ft := FTYPE(c.path);
@@ -1353,7 +1529,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 				err = handlerootctl(string gm.data);
 				if(err != nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, err));
-					continue;
+					return 0;
 				}
 				srv.reply(ref Rmsg.Write(gm.tag, len gm.data));
 
@@ -1361,7 +1537,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 				err = dodraft(string gm.data);
 				if(err != nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, err));
-					continue;
+					return 0;
 				}
 				srv.reply(ref Rmsg.Write(gm.tag, len gm.data));
 
@@ -1372,7 +1548,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 				err = doverdict(verb, string gm.data);
 				if(err != nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, err));
-					continue;
+					return 0;
 				}
 				srv.reply(ref Rmsg.Write(gm.tag, len gm.data));
 
@@ -1380,12 +1556,12 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 				a := getaccount(ACCT(c.path));
 				if(a == nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, Enotfound));
-					continue;
+					return 0;
 				}
 				err = handleacctctl(a, string gm.data);
 				if(err != nil) {
 					srv.reply(ref Rmsg.Error(gm.tag, err));
-					continue;
+					return 0;
 				}
 				srv.reply(ref Rmsg.Write(gm.tag, len gm.data));
 
@@ -1400,6 +1576,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, tickchan: chan of int, p
 			srv.default(gm);
 		}
 	}
+	return 0;
 }
 
 appendread(l: list of ref Tmsg.Read, gm: ref Tmsg.Read): list of ref Tmsg.Read

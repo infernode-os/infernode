@@ -116,7 +116,8 @@ the server's
 A server breaking the protocol (a masked frame, a reserved bit, a control
 frame fragmented or over 125 bytes, a message over
 .B MAXMSG
-bytes, text that is not UTF-8, an unknown opcode) is sent a close with
+bytes or in more than 16384 fragments, more than 16 fragments of no
+bytes in one message, text that is not UTF-8, an unknown opcode) is sent a close with
 the code that says how
 .RB ( Cprotocol ,
 .BR Cbaddata ,

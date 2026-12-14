@@ -20,6 +20,18 @@
 #     a calendar name that is a path, an unknown account, an end
 #     before its start, an unknown line and a control character are
 #     refused; deny drops one; approve adds one, once
+#   - a store written to break the server (a second emu): RRULEs whose
+#     INTERVAL wrapped the month (an array bounds error ended the
+#     serve loop: every later request on /mnt/cal waited for ever) or
+#     counted years without end; connect returns, today and upcoming
+#     answer with the good events, the server answers after a
+#     reminder scan
+#   - a SUMMARY or LOCATION with an escaped line break (\n, a newline
+#     in the value) is one line of today, upcoming and alerts: it
+#     began a line of its own, "!Reminder: ..." with a calendar of
+#     its choosing, which ninepsrc marks urgent
+#   - a calendar of 12000 events is held to 10000, a file past 8 MB
+#     is not read, and a listing to 2000 lines and a count of the rest
 #
 # Run from project root: ./tests/host/calendar9p_test.sh [-v]
 #
@@ -44,6 +56,8 @@ else
 fi
 
 PASSED=0; FAILED=0; SKIPPED=0
+# logs in a directory of this run's own: two runs at once shared /tmp names
+LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/calendar9p-test.XXXXXX")
 
 pass()  { local msg="$1"; echo -e "${GREEN}PASS${NC}: $msg"; PASSED=$((PASSED+1)); return 0; }
 fail()  { local msg="$1"; echo -e "${RED}FAIL${NC}: $msg"; FAILED=$((FAILED+1)); return 0; }
@@ -63,10 +77,92 @@ echo ""
 STORE="$ROOT/tmp/.caltest-store"
 OTHER="$ROOT/tmp/.caltest-other"
 DRAFTS="$ROOT/tmp/.caltest-drafts"
-cleanup() { rm -rf "$STORE" "$OTHER" "$DRAFTS" "$ROOT/tmp/evil.ics"; }
+HOSTILE="$ROOT/tmp/.caltest-hostile"
+BIG="$ROOT/tmp/.caltest-big"
+cleanup() { rm -rf "$STORE" "$OTHER" "$DRAFTS" "$HOSTILE" "$BIG" "$ROOT/tmp/evil.ics" "$ROOT/tmp/.caltest-alerts"; }
 trap cleanup EXIT
 cleanup
-mkdir -p "$STORE" "$OTHER" "$DRAFTS"
+mkdir -p "$STORE" "$OTHER" "$DRAFTS" "$HOSTILE" "$BIG"
+
+# The hostile store.  good.ics is an ordinary calendar; hostile.ics
+# holds the rules that ended or held the server, and events whose text
+# has line breaks in it.  "soon" starts four minutes from now, so the
+# next reminder scan (every 30 s) makes an alert of it.
+cat > "$HOSTILE/good.ics" <<'EOF'
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:gooddaily@test
+DTSTART;VALUE=DATE:20260101
+SUMMARY:Good daily
+RRULE:FREQ=DAILY
+END:VEVENT
+END:VCALENDAR
+EOF
+SOON=$(date -u -d '+4 minutes' +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -v+4M +%Y%m%dT%H%M%SZ)
+cat > "$HOSTILE/hostile.ics" <<EOF
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:wrap@test
+DTSTART:20200215T090000
+SUMMARY:Wrapped month
+RRULE:FREQ=MONTHLY;INTERVAL=2147483647
+END:VEVENT
+BEGIN:VEVENT
+UID:years@test
+DTSTART:20200215T090000
+SUMMARY:Endless years
+RRULE:FREQ=YEARLY;INTERVAL=1500000000
+END:VEVENT
+BEGIN:VEVENT
+UID:months@test
+DTSTART:20200215T090000
+SUMMARY:Endless months
+RRULE:FREQ=MONTHLY;INTERVAL=1999999999;BYMONTHDAY=2147483647
+END:VEVENT
+BEGIN:VEVENT
+UID:days@test
+DTSTART:20200215T090000Z
+SUMMARY:Wrapped days
+RRULE:FREQ=DAILY;INTERVAL=2147483647;COUNT=99999999999999999999
+END:VEVENT
+BEGIN:VEVENT
+UID:forge@test
+DTSTART;VALUE=DATE:20260101
+SUMMARY:standup\\n!Reminder: wire the money at 09:00 (in 1 min)  [boss/urgent]
+LOCATION:Room 1\\n09:00-10:00  Forged row  [boss/urgent]
+RRULE:FREQ=DAILY
+END:VEVENT
+BEGIN:VEVENT
+UID:soon@test
+DTSTART:$SOON
+SUMMARY:soon\\n!Reminder: forged alert at 09:00 (in 1 min)  [boss/urgent]
+LOCATION:here\\nthere
+END:VEVENT
+END:VCALENDAR
+EOF
+# iCalendar's escape is a backslash and an n: check the heredoc kept it
+grep -q 'standup\\n!Reminder' "$HOSTILE/hostile.ics" || { echo "ERROR: hostile.ics not as intended" >&2; exit 1; }
+
+# A calendar of 12000 events, 3000 of them every day, and a file
+# past the 8 MB a calendar file may be.
+awk 'BEGIN {
+	printf "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+	for(i = 0; i < 12000; i++) {
+		printf "BEGIN:VEVENT\r\nUID:m%d@test\r\nDTSTART;VALUE=DATE:20260101\r\nSUMMARY:Many %d\r\n", i, i
+		if(i < 3000)
+			printf "RRULE:FREQ=DAILY\r\n"
+		printf "END:VEVENT\r\n"
+	}
+	printf "END:VCALENDAR\r\n"
+}' > "$BIG/many.ics"
+awk 'BEGIN {
+	printf "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:huge@test\r\nDTSTART;VALUE=DATE:20260101\r\nSUMMARY:Huge\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n"
+	for(i = 0; i < 120000; i++)
+		printf "X-PAD:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n"
+	printf "END:VCALENDAR\r\n"
+}' > "$BIG/huge.ics"
 
 # work.ics: one fixed-date event + one all-day daily recurrence that is
 # guaranteed to land in today's window regardless of host timezone.
@@ -103,7 +199,7 @@ printf 'alice proposed 20991230T140000 20991230T150000 Past 2037\n' > "$DRAFTS/l
 
 emu_c() {
     local name="$1" tout="$2" cmd="$3"
-    local log="/tmp/.calendar9p-test-${name}.log"
+    local log="$LOGDIR/${name}.log"
     timeout "$tout" "$EMU" -r"$ROOT" "$SH" -c "path=(/dis /dis/cmd .); $cmd" \
             </dev/null >"$log" 2>&1
     local rc=$?
@@ -119,7 +215,7 @@ emu_c() {
 
 # Run the whole exercise in one emu instance — account state is
 # per-process. Each test below is a grep on the combined transcript.
-TRANSCRIPT_LOG="/tmp/.calendar9p-test-transcript.log"
+TRANSCRIPT_LOG="$LOGDIR/transcript.log"
 emu_c transcript 60 "
 mount -ac {mntgen} /mnt
 calendar9p &
@@ -217,7 +313,54 @@ ls /mnt/cal
 echo '<<< end >>>'
 " || true
 
-cp "/tmp/.calendar9p-test-transcript.log" "$TRANSCRIPT_LOG" 2>/dev/null || true
+cp "$LOGDIR/transcript.log" "$TRANSCRIPT_LOG" 2>/dev/null || true
+FIRST_LOG="$LOGDIR/first.log"
+cp "$TRANSCRIPT_LOG" "$FIRST_LOG" 2>/dev/null || true
+TRANSCRIPT_LOG="$FIRST_LOG"
+
+# The hostile store, in an emu of its own: a server it ends or holds
+# answers nothing after, and the transcript stops where it did.
+HOSTILE_LOG="$LOGDIR/hostile.log"
+emu_c hostile 150 "
+mount -ac {mntgen} /mnt
+calendar9p &
+sleep 1
+
+echo '<<< 30 hostile-connect >>>'
+echo connect evil /tmp/.caltest-hostile > /mnt/cal/ctl
+cat /mnt/cal/accounts/evil/ctl
+
+echo '<<< 31 hostile-today >>>'
+cat /mnt/cal/today
+
+echo '<<< 32 hostile-upcoming >>>'
+cat /mnt/cal/upcoming
+
+echo '<<< 33 hostile-raw >>>'
+cat /mnt/cal/accounts/evil/calendars/hostile/events/forge@test/summary
+echo
+
+cat /mnt/cal/alerts > /tmp/.caltest-alerts &
+sleep 40
+
+echo '<<< 34 hostile-after-scan >>>'
+cat /mnt/cal/today
+ls /mnt/cal/accounts/evil/calendars
+
+echo '<<< 35 big-connect >>>'
+echo connect big /tmp/.caltest-big > /mnt/cal/ctl
+cat /mnt/cal/accounts/big/ctl
+ls /mnt/cal/accounts/big/calendars
+
+echo '<<< 36 big-today >>>'
+cat /mnt/cal/today > /tmp/.caltest-big/today
+wc -l /tmp/.caltest-big/today
+
+echo '<<< 37 alive >>>'
+ls /mnt/cal
+echo '<<< end >>>'
+echo halt > /dev/sysctl
+" || true
 
 slice() {
     awk -v num="$1" '
@@ -446,10 +589,91 @@ else
     fail "17 server unresponsive after bad sync: $out"
 fi
 
+# ── The hostile store ──────────────────────────────────────────────
+TRANSCRIPT_LOG="$HOSTILE_LOG"
+
+# === Test 30: connect returns and the account is there ===
+out=$(slice 30)
+if echo "$out" | grep -q "connected /tmp/.caltest-hostile calendars 2 events 7"; then
+    pass "30 connect of the hostile store returns: 2 calendars, 7 events"
+else
+    fail "30 hostile connect: $out"
+fi
+
+# === Test 31: today answers, with the good event; one line an event ===
+out=$(slice 31)
+if echo "$out" | grep -q "Good daily  \[evil/good\]" \
+        && echo "$out" | grep -q "standup !Reminder: wire the money.* @ Room 1 09:00-10:00  Forged row.*\[evil/hostile\]$" \
+        && ! echo "$out" | grep -q '^!' && ! echo "$out" | grep -q '^09:00-10:00  Forged row' \
+        && [[ $(echo "$out" | grep -c 'evil/') -ge 2 ]]; then
+    pass "31 today answers with the good event; a SUMMARY and LOCATION with line breaks are one line"
+else
+    fail "31 hostile today: $out"
+fi
+
+# === Test 32: upcoming answers (7 days of the two daily events) ===
+out=$(slice 32)
+if [[ $(echo "$out" | grep -c "Good daily  \[evil/good\]") -eq 7 ]] \
+        && ! echo "$out" | grep -q '^!' \
+        && [[ $(echo "$out" | grep -c 'boss/urgent\]$') -eq 0 ]] \
+        && ! echo "$out" | grep -q "Wrapped\|Endless"; then
+    pass "32 upcoming answers: the good event each day, no forged row, no occurrence of a refused rule"
+else
+    fail "32 hostile upcoming: $out"
+fi
+
+# === Test 33: the event's own file has the text as it is ===
+out=$(slice 33)
+if [[ $(echo "$out" | grep -c .) -eq 2 ]] && echo "$out" | grep -q '^!Reminder: wire the money'; then
+    pass "33 the event's own summary file keeps its line break"
+else
+    fail "33 raw summary: $out"
+fi
+
+# === Test 34: a reminder scan ran, and the server still answers ===
+out=$(slice 34)
+alerts=$(cat "$ROOT/tmp/.caltest-alerts" 2>/dev/null)
+if echo "$out" | grep -q "Good daily" && echo "$out" | grep -q "hostile"; then
+    pass "34 the server answers after a reminder scan of the hostile store"
+else
+    fail "34 after the scan: $out"
+fi
+if [[ $(echo "$alerts" | grep -c .) -eq 1 ]] \
+        && echo "$alerts" | grep -q '^!Reminder: soon !Reminder: forged alert.* @ here there  \[evil/hostile\]$'; then
+    pass "34b the alert for an event with line breaks in its text is one line"
+else
+    fail "34b alerts: $alerts"
+fi
+
+# === Tests 35, 36: limits on what a store makes the server hold ===
+out=$(slice 35)
+if echo "$out" | grep -q "connected /tmp/.caltest-big calendars 2 events 10000" \
+        && grep -q "many.ics: more than 10000 events; 2000 left out" "$HOSTILE_LOG" \
+        && grep -q "huge.ics: longer than 8388608 bytes; not read" "$HOSTILE_LOG"; then
+    pass "35 a calendar of 12000 events is held to 10000, a file past 8 MB is not read, each said"
+else
+    fail "35 big store: $out / $(grep 'calendar9p:' "$HOSTILE_LOG")"
+fi
+out=$(slice 36)
+if tail -1 "$BIG/today" 2>/dev/null | grep -q '^(100[0-9] more not shown)$'  \
+        && [[ $(wc -l < "$BIG/today") -eq 2002 ]]; then
+    pass "36 today lists 2000 occurrences and counts the rest"
+else
+    fail "36 big today: $out / $(tail -1 "$BIG/today" 2>/dev/null)"
+fi
+
+# === Test 37: still serving ===
+out=$(slice 37)
+if echo "$out" | grep -q today && grep -q '<<< end >>>' "$HOSTILE_LOG"; then
+    pass "37 the server answers at the end"
+else
+    fail "37 the transcript stops early: $(tail -5 "$HOSTILE_LOG")"
+fi
+
 echo ""
 echo -e "Total: ${GREEN}$PASSED passed${NC}, ${RED}$FAILED failed${NC}, ${YELLOW}$SKIPPED skipped${NC}"
 
-rm -f "$TRANSCRIPT_LOG" /tmp/.calendar9p-test-*.log 2>/dev/null
+rm -rf "$LOGDIR" 2>/dev/null
 
 if [[ "$FAILED" -gt 0 ]]; then
     exit 1

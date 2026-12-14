@@ -86,7 +86,7 @@ What is lent, and what each name is worth to a page that owns Charon:
 
 | Name | How | What it grants |
 |---|---|---|
-| `/dis`, `/fonts`, `/icons`, `/lib/charon`, `/lib/web`, `/lib/js`, `/lib/lucifer/theme` | read-only | the system's own code and data, which are public |
+| `/dis`, `/fonts`, `/icons`, `/lib/charon`, `/lib/web`, `/lib/js`, `/lib/bidi`, `/lib/convcs`, `/lib/brotli`, `/lib/lucifer/theme` | read-only | the system's own code and data, which are public |
 | `/dev/user`, `/dev/time`, `/dev/random` | read-only | the user's name, the time |
 | `/dev/null` | | nothing |
 | `/dev/draw` | a draw scope of its own | drawing; not the screen, not another program's images |
@@ -125,9 +125,15 @@ The aim was none of it. What there is:
   `/n/upload`. Unconfined Charon shows any file as before, except
   through a host symbolic link, which it no longer follows.
 - A download lands in Downloads and is not opened by anything.
-- A file to upload must be put in `$home/Uploads` first. (On master a
-  page cannot upload at all; #1408 brings file inputs that read
-  `/n/upload`, which is why the name.)
+- A file to upload must be put in `$home/Uploads` first: a file input
+  takes a name in `/n/upload` and nothing else (charon(1)), and the
+  launcher lends that directory there, read-only.
+- `signin` (a password from factotum) does not work: factotum is not
+  lent. Lending the user's factotum would lend every web password in
+  it, since a Charon taken over asks for any `dom=` it likes. The
+  composition is a factotum of the browser's own, started in the
+  exporting block with only the keys meant for it, and lent at
+  `/mnt/factotum`; it is not in the launcher.
 - Cookies do not outlast the browser: webfs keeps its jar in memory,
   confined or not.
 
@@ -146,9 +152,15 @@ Not closed. Each is a decision, or work that is not in this change.
 - **webfs is not confined**, and dials what it is asked to: the
   loopback, the local network, a cloud's metadata address. A page can
   already ask the browser to fetch those; that is the web's own
-  problem (and `csfilter(8)`, in #1408, is the name-space answer:
-  a connection server that does not resolve private addresses). webfs
-  holding `/net` also means a webfs bug is outside the tree.
+  problem, and `csfilter(8)` is the name-space answer: a connection
+  server that translates only the hosts it is given. It composes with
+  the launcher unchanged, since the launcher's webfs dials through the
+  caller's `/net/cs`:
+
+      pctl forkns; ndb/csfilter example.org '*.example.org'
+      /lib/charon/confine wm/charon -h https://example.org/
+
+  webfs holding `/net` also means a webfs bug is outside the tree.
 - **The emulator's C** (class 3 above).
 - **The tree's own directories are writable**, up to the memfs's
   megabyte: a confined program can make `/newname` or `/dev/x`. It

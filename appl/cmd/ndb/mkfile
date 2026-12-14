@@ -2,6 +2,7 @@
 
 TARG=\
 	cs.dis\
+	csfilter.dis\
 	csquery.dis\
 	dns.dis\
 	dnsquery.dis\
@@ -27,6 +28,7 @@ SYSMODULES=\
 	security.m\
 	srv.m\
 	string.m\
+	publicnet.m\
 
 MODULES=\
 

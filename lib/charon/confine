@@ -56,6 +56,9 @@ mount {
 	lend -R /lib/charon /lib/charon
 	lend -R /lib/web /lib/web
 	lend -R /lib/js /lib/js
+	lend -R /lib/bidi /lib/bidi
+	lend -R /lib/convcs /lib/convcs
+	lend -R /lib/brotli /lib/brotli
 	lend -R /lib/lucifer/theme /lib/lucifer/theme
 	lend -R /dev/user /dev/user
 	lend -R /dev/time /dev/time

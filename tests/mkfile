@@ -30,7 +30,10 @@ TARG=\
 	layers_test.dis\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
+	charongate.dis\
+	charonsignin.dis\
 	charonsite.dis\
+	formbench.dis\
 	feedrate.dis\
 	idlepoll.dis\
 	trtcheck.dis\
@@ -155,6 +158,7 @@ TARG=\
 	realconv_test.dis\
 	jit_big_test.dis\
 	jit_byte_test.dis\
+	jit_movm_test.dis\
 	sysfuzz.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\
@@ -180,6 +184,7 @@ TARG=\
 	cnsa_auth_test.dis\
 	cnsa_mode_test.dis\
 	secstored_test.dis\
+	rcpu_tree_test.dis\
 	wstat_owner_test.dis\
 	file2chan_close_test.dis\
 	export_readonly_test.dis\
@@ -231,6 +236,7 @@ TARG=\
 	draw_edge_test.dis\
 	drawwarp_test.dis\
 	drawscope_test.dis\
+	devcursor_test.dis\
 	tk_edge_test.dis\
 	string_edge_test.dis\
 	geom_edge_test.dis\
@@ -264,6 +270,7 @@ TARG=\
 	kill_escape_test.dis\
 	jit_small_test.dis\
 	jit_callresched_test.dis\
+	slice_time_test.dis\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
@@ -362,6 +369,7 @@ TARG=\
 	readjpg_test.dis\
 	jpeg_test.dis\
 	codec_test.dis\
+	codec_race.dis\
 	vidcodec_test.dis\
 	vidjpeg_test.dis\
 	tls_crypto_test.dis\

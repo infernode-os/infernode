@@ -253,7 +253,7 @@ array_from(this: V, a, n: int, nil: V, nil: int): V
 			}
 			{
 				if(mapping)
-					v = call(mapfn, thisarg, array[] of {v, num(k)});
+					v = call2(mapfn, thisarg, v, num(k));
 				createdataorthrow(r.x, idxk(k), v);
 			} exception e {
 			"js:throw" =>
@@ -282,7 +282,7 @@ array_from(this: V, a, n: int, nil: V, nil: int): V
 	for(k := 0.0; k < l; k += 1.0) {
 		v := getidx(al, k);
 		if(mapping)
-			v = call(mapfn, thisarg, array[] of {v, num(k)});
+			v = call2(mapfn, thisarg, v, num(k));
 		createdataorthrow(r.x, idxk(k), v);
 	}
 	setlength(r, l);
@@ -452,7 +452,7 @@ iterate(this: V, a, n: int, kind: int, name: string): V
 	Afind or Afindindex =>
 		for(k := 0.0; k < l; k += 1.0) {
 			v := getidx(o, k);
-			if(truthy(call(f, t, array[] of {v, num(k), o}))) {
+			if(truthy(call3(f, t, v, num(k), o))) {
 				sp = sp0;
 				if(kind == Afind)
 					return v;
@@ -466,7 +466,7 @@ iterate(this: V, a, n: int, kind: int, name: string): V
 	Afindlast or Afindlastindex =>
 		for(k := l - 1.0; k >= 0.0; k -= 1.0) {
 			v := getidx(o, k);
-			if(truthy(call(f, t, array[] of {v, num(k), o}))) {
+			if(truthy(call3(f, t, v, num(k), o))) {
 				sp = sp0;
 				if(kind == Afindlast)
 					return v;
@@ -482,7 +482,7 @@ iterate(this: V, a, n: int, kind: int, name: string): V
 		if(!hasidx(o, k))
 			continue;
 		v := getidx(o, k);
-		r := truthy(call(f, t, array[] of {v, num(k), o}));
+		r := truthy(call3(f, t, v, num(k), o));
 		case kind {
 		Aevery =>
 			if(!r) {
@@ -540,7 +540,7 @@ arr_filter(this: V, a, n: int, nil: V, nil: int): V
 		if(!hasidx(o, k))
 			continue;
 		v := getidx(o, k);
-		if(truthy(call(f, t, array[] of {v, num(k), o}))) {
+		if(truthy(call3(f, t, v, num(k), o))) {
 			createdataorthrow(r.x, idxk(dst), v);
 			dst += 1.0;
 		}
@@ -558,7 +558,7 @@ flatten(target, src: V, srclen, start, depth: real, mapper, thisarg: V): real
 			continue;
 		e := getidx(src, si);
 		if(mapper.t != Tundef)
-			e = call(mapper, thisarg, array[] of {e, num(si), src});
+			e = call3(mapper, thisarg, e, num(si), src);
 		if(depth > 0.0 && isarray(e)) {
 			sp0 := sp;
 			push(e);
@@ -729,7 +729,7 @@ arr_map(this: V, a, n: int, nil: V, nil: int): V
 	for(k := 0.0; k < l; k += 1.0) {
 		if(!hasidx(o, k))
 			continue;
-		v := call(f, t, array[] of {getidx(o, k), num(k), o});
+		v := call3(f, t, getidx(o, k), num(k), o);
 		createdataorthrow(r.x, idxk(k), v);
 	}
 	sp = sp0;
@@ -811,7 +811,7 @@ reduce(this: V, a, n: int, right: int): V
 	for(; k >= 0.0 && k < l; k += step) {
 		if(!hasidx(o, k))
 			continue;
-		acc = call(f, undef, array[] of {acc, getidx(o, k), num(k), o});
+		acc = call4(f, undef, acc, getidx(o, k), num(k), o);
 		vs[sp0] = o;
 	}
 	sp = sp0;
@@ -933,7 +933,7 @@ sortcompare(x, y: V, f: V): int
 	if(y.t == Tundef)
 		return -1;
 	if(f.t != Tundef) {
-		v := tonumber(call(f, undef, array[] of {x, y}));
+		v := tonumber(call2(f, undef, x, y));
 		if(isnan(v))
 			return 0;
 		if(v < 0.0)
@@ -987,21 +987,18 @@ mergesort(a: array of V, f: V)
 # the values of o's indices below l that it has, for sorting
 sortvalues(o: V, l: real, skipholes: int): array of V
 {
-	vals: list of V;
+	sp0 := sp;
 	n := 0;
 	for(k := 0.0; k < l; k += 1.0) {
 		if(skipholes && !hasidx(o, k))
 			continue;
-		v := getidx(o, k);
-		push(v);	# a root while later getters run (the caller resets the stack)
-		vals = v :: vals;
+		push(getidx(o, k));	# a root while later getters run (the caller resets the stack)
 		n++;
 	}
+	# the values are on the stack in order: copied from there
 	a := array[n] of V;
-	for(i := n - 1; i >= 0; i--) {
-		a[i] = hd vals;
-		vals = tl vals;
-	}
+	for(i := 0; i < n; i++)
+		a[i] = vs[sp0+i];
 	return a;
 }
 

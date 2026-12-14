@@ -8,10 +8,14 @@
 #   keeping a size and a rate and refusing an odd size and an unknown
 #   camera; the stream a C420jpeg header at the size and rate, then
 #   whole frames of I420, the bars where they should be and moving; the
-#   front camera's bars the other way; vid9p -f serving it as a feed.
+#   front camera's bars the other way; the stream stopped and started
+#   at once at a larger size, four times, its maker of frames still in
+#   one, then a stream whole at a size of its own; vid9p -f serving
+#   it as a feed.  VIDEO_EMU for another emulator (tools/sanemu's).
 #
 . "$(dirname "$0")/common.sh"
 set -u
+EMU=${VIDEO_EMU:-$EMU}
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
 [ -f "$ROOT/dis/vid9p.dis" ] || { echo "SKIP: dis/vid9p.dis not built"; exit 77; }
 T=tmp/video_test.$$
@@ -72,6 +76,24 @@ assert front and [front[0][k*8 + 2] for k in range(8)] == ys[::-1], "the front c
 PY
 then pass "the stream: the header, whole I420 frames, the bars moving; the front camera's the other way"
 else fail "stream"
+fi
+if python3 -I - "$D/fake/after.y4m" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+hdr, _, rest = b.partition(b"\n")
+assert hdr == b"YUV4MPEG2 W32 H16 F10:1 Ip A1:1 C420jpeg", hdr
+size = 32*16 + 2*16*8
+n = 0
+while rest.startswith(b"FRAME\n") and len(rest) >= 6 + size:
+    fr = rest[6:6+size]
+    assert set(fr[:32*16]) <= {180, 162, 131, 112, 84, 65, 35, 16}, "a frame of something other than the bars"
+    rest = rest[6+size:]
+    n += 1
+assert n >= 3, n
+assert not rest or rest.startswith(b"FRAME\n"), "a frame cut short"
+PY
+then pass "stopped and started larger at once, four times: the emulator goes on, the next stream whole at its own size"
+else fail "after restarts: $(head -c 60 "$D/fake/after.y4m" 2>/dev/null | head -1)"
 fi
 [ "$(f fake/fmt)" = "64 48 i420 10" ] && f fake/status | grep -q streaming &&
 	pass "vid9p -f serves it as a feed" || fail "vid9p: fmt '$(f fake/fmt)' status '$(f fake/status)'"

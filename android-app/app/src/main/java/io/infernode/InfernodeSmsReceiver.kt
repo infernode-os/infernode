@@ -33,6 +33,8 @@ class InfernodeSmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        // Play: SMS only while InferNode is the phone's assistant.
+        if (!InfernodeAssistantRole.held(context)) return
 
         // getMessagesFromIntent stitches multi-part PDUs together
         // already on the sending side; we still group by sender below

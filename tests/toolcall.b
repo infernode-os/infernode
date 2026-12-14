@@ -3,7 +3,7 @@ implement Toolcall;
 #
 # toolcall - load one Veltro tool module and call it, for host tests
 #
-#	toolcall [-m n] /dis/veltro/tools/x.dis 'arguments' ...
+#	toolcall [-g] [-m n] /dis/veltro/tools/x.dis 'arguments' ...
 #
 # Each call's result is printed between two lines of its own:
 #
@@ -15,7 +15,10 @@ implement Toolcall;
 # after it, so a test can see a call that returned leaving processes
 # behind.  With -m, a result longer than n characters is printed as its
 # first and last n/2, with its length between.  The tool is called directly, with no tools9p worker and no
-# restricted name space: what is tested is the tool.
+# restricted name space: what is tested is the tool.  With -g, each call
+# is read first as veltrosrv's gate reads it, by the tool's effect, if it
+# has one: what the user would be asked is printed "R_ASK n text", the
+# leave is taken as given, and the call is made as the effect read it.
 #
 
 include "sys.m";
@@ -28,6 +31,11 @@ Tool: module {
 	name: fn(): string;
 	doc:  fn(): string;
 	exec: fn(args: string): string;
+};
+
+Gated: module {
+	init: fn(): string;
+	effect: fn(args: string): (string, string, string);
 };
 
 Toolcall: module {
@@ -43,6 +51,11 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	args = tl args;
 	max := 0;
+	gated := 0;
+	if(hd args == "-g" && len args >= 2) {
+		gated = 1;
+		args = tl args;
+	}
 	if(hd args == "-m" && len args >= 3) {
 		max = int hd tl args;
 		args = tl tl args;
@@ -57,11 +70,25 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(sys->fildes(2), "toolcall: %s: init: %s\n", path, e);
 		raise "fail:init";
 	}
+	g: Gated;
+	if(gated && (g = load Gated path) != nil && g->init() != nil)
+		g = nil;
 	n := 0;
 	for(args = tl args; args != nil; args = tl args) {
 		n++;
 		t0 := sys->millisec();
-		r := t->exec(hd args);
+		a := hd args;
+		r: string;
+		if(g != nil) {
+			(ca, ask, err) := g->effect(a);
+			if(ask != "")
+				sys->print("R_ASK %d %s\n", n, ask);
+			if(err != nil)
+				r = "error: " + err;
+			else
+				r = t->exec(ca);
+		} else
+			r = t->exec(a);
 		ms := sys->millisec() - t0;
 		if(max > 0 && len r > max)
 			r = r[0:max/2] + sys->sprint("\n...[%d characters]...\n", len r) + r[len r - max/2:];

@@ -121,6 +121,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Mail as files; one message sent | mail9p(4); sendmail(1) |
 | Connections made and taken from the shell | `dial`, `listen`: listen(1); netstat(1), ping(8) |
 | Names and addresses | cs(8), dns(8), ndb(6) |
+| Which hosts a name space may reach | csfilter(8) |
 | An address by DHCP; Wi-Fi | dhcp(8); wpa(8) |
 | Bluetooth | bt9p(4), bthid(1) |
 

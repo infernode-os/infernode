@@ -47,6 +47,9 @@ SYSMODULES=\
 	woff2.m\
 	post9p.m\
 	publicnet.m\
+	keyring.m\
+	security.m\
+	factotum.m\
 
 DISBIN=$ROOT/dis/lib/web
 

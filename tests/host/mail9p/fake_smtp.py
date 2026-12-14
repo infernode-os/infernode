@@ -74,7 +74,14 @@ def serve(f, log, intls, mode):
                     token = fld[12:]
             log.write("AUTH XOAUTH2\nuser %s\n" % user)
             log.flush()
-            if user in ("alice", "alice@example.com") and token in tokens():
+            if SCEN == "authecho":
+                # a server that says the SASL response back
+                send("535 5.7.8 %s is not accepted\r\n" % l.split(" ")[2])
+            elif SCEN == "authecho334":
+                send("334 %s\r\n" % base64.b64encode(('{"saw":"%s"}' % l.split(" ")[2]).encode()).decode())
+                line()
+                send("535 5.7.8 %s is not accepted\r\n" % l.split(" ")[2])
+            elif user in ("alice", "alice@example.com") and token in tokens():
                 send("235 2.7.0 Authentication successful\r\n")
             else:
                 send("334 %s\r\n" % base64.b64encode(b'{"status":"401","schemes":"bearer"}').decode())

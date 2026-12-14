@@ -2383,8 +2383,12 @@ netwifi()
 	slist("wl", 6);
 	for(i := 0; i < len wifi_rows; i++){
 		row := wifi_rows[i];
-		if(member(wifi_nets[i], wifi_known))
-			row += "  · key in factotum";
+		if(member(wifi_nets[i], wifi_known)){
+			if(wifi_sec[i] == "open")
+				row += "  · open: not the network the key is for";
+			else
+				row += "  · key in factotum";
+		}
 		tk->cmd(top, ".content.sec.in.wl.lb insert end " + tk->quote(row));
 	}
 	tk->cmd(top, "frame .content.sec.in.wb -background " + c_bg);
@@ -2751,6 +2755,13 @@ netaction(verb: string)
 			return;
 		}
 		if(wifi_sec[i] == "open"){
+			# a name a key is held for is a protected network's: an
+			# open one under it is another's, or an imitation
+			if(member(wifi_nets[i], wifi_known)){
+				flashstatus("not joined: a key is held for " + wifi_nets[i] +
+					", and this row is an open network of that name (not the one the key is for). Forget key first to join it open.");
+				return;
+			}
 			tk->cmd(top, ".content.sec.in.wpass delete 0 end");
 			flashstatus("joining " + wifi_nets[i] + " (open: no encryption)...");
 			spawn worker("wifijoin", "wifi" :: "-i" :: wifi_ifc :: "-n" :: "join" :: wifi_nets[i] :: nil, nil);

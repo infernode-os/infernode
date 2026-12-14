@@ -295,6 +295,7 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			if(ns == OTHERNS) {
 				el = d.create(Dom->Element, name, Dom->HTML);
 				d.nodes[el].tag = Dom->Tnone;	# not an HTML element, whatever its name
+				d.setattr(el, Dom->XMLNS, "ns " + uri);	# its namespace (none too), which :first-of-type compares (of-type-selectors.xhtml)
 			} else
 				el = d.create(Dom->Element, local, ns);
 			for(r := rev(attrs); r != nil; r = tl r) {
@@ -574,6 +575,8 @@ canoncs(cs: string): string
 		return "gb2312";	# the superset's common characters; its own tables are not here
 	"shift_jis" or "shift-jis" or "sjis" or "x-sjis" or "ms_kanji" or "windows-31j" or "cp932" =>
 		return "cp932";
+	"iso-8859-11" or "iso8859-11" or "iso885911" or "tis-620" or "dos-874" =>
+		return "windows-874";	# as the Encoding standard maps them
 	"utf-16" or "unicodefffe" or "unicodefeff" or "ucs-2" =>
 		return "utf-16";	# the byte-order mark or a guess decides the order
 	}
@@ -2081,8 +2084,10 @@ quirky(t: ref Tok): int
 	for(i := 0; i < len quirkpfx; i++)
 		if(prefix(pub, quirkpfx[i]))
 			return 1;
-	if(!t.hassys && (prefix(pub, "-//w3c//dtd html 4.01 frameset//") || prefix(pub, "-//w3c//dtd html 4.01 transitional//")))
-		return 1;
+	if(prefix(pub, "-//w3c//dtd html 4.01 frameset//") || prefix(pub, "-//w3c//dtd html 4.01 transitional//"))
+		return 2 - !t.hassys;	# limited-quirks with a system identifier
+	if(prefix(pub, "-//w3c//dtd xhtml 1.0 frameset//") || prefix(pub, "-//w3c//dtd xhtml 1.0 transitional//"))
+		return 2;
 	return 0;
 }
 
@@ -2503,7 +2508,7 @@ bodystart(p: ref P, t: ref Tok)
 		marker(p);
 		p.framesetok = 0;
 	Ttable =>
-		if(!p.d.quirks)
+		if(p.d.quirks != 1)
 			closepinbutton(p);
 		insertelem(p, t);
 		p.framesetok = 0;

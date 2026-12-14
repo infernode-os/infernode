@@ -332,6 +332,17 @@ kidschanged(d: ref Doc, parent, at: int)
 }
 
 # n and the siblings after it, which can match by it (+, ~)
+# "auto", in any case
+isauto(v: string): int
+{
+	if(len v != 4)
+		return 0;
+	for(i := 0; i < 4; i++)
+		if((v[i] | 16r20) != "auto"[i])
+			return 0;
+	return 1;
+}
+
 changedfrom(d: ref Doc, n: int)
 {
 	k := 0;
@@ -342,6 +353,11 @@ changedfrom(d: ref Doc, n: int)
 		}
 	for(s = n; s != 0; s = d.nodes[s].next)
 		changed(d, s);
+	# and those before it, which :nth-last-child(... of S) counts it
+	# among: as for a child gained there, as far as the rules depend on
+	# earlier siblings (style->restyle's sibchanges)
+	if(d.nodes[n].prev != 0 && d.nodes[n].parent != 0)
+		kidschanged(d, d.nodes[n].parent, n);
 }
 
 Doc.attachshadow(d: self ref Doc, host, root: int)
@@ -642,6 +658,14 @@ Doc.settext(d: self ref Doc, n: int, s: string)
 		d.nodes[p].mgen = d.gen;
 	if(p != 0 && (old == "") != (s == ""))
 		changedfrom(d, p);	# (:empty)
+	# the element of dir=auto whose direction it may give: its :dir()
+	# and that of what it holds (dir-selector-auto-direction-change-001)
+	for(a := p; a != 0 && d.nodes[a].kind == Element; a = d.nodes[a].parent)
+		if(d.hasattr(a, "dir")) {
+			if(isauto(d.attr(a, "dir")))
+				changedfrom(d, a);
+			break;
+		}
 }
 
 Doc.attr(d: self ref Doc, n: int, name: string): string
@@ -732,7 +756,8 @@ dumpnode(d: ref Doc, n, depth: int, s: string): string
 		}
 		s += ind + "<" + pfx + nd.name + ">\n";
 		for(a := sortattrs(nd.attrs); a != nil; a = tl a)
-			s += ind + "  " + (hd a).t0 + "=\"" + (hd a).t1 + "\"\n";
+			if((hd a).t0 == nil || (hd a).t0[0] != 0)	# (not an internal one: XMLNS)
+				s += ind + "  " + (hd a).t0 + "=\"" + (hd a).t1 + "\"\n";
 		if(nd.tag == Ttemplate && nd.ns == HTML) {
 			s += ind + "  content\n";
 			depth++;

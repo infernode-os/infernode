@@ -81,6 +81,14 @@ init(nil: ref Draw->Context, args: list of string)
 	# the name is a directory in the store, as the server takes it
 	if(user == "." || user == ".." || hasslash(user))
 		fatal("user name cannot be a path: " + user);
+	# and one the server takes for an account: no blank, control
+	# character, backslash or colon, and no final dot (names a host may
+	# read as another's)
+	if(user[len user-1] == '.')
+		fatal("user name cannot end in a dot: " + user);
+	for(ui := 0; ui < len user; ui++)
+		if(user[ui] <= ' ' || user[ui] == 16r7f || user[ui] == '\\' || user[ui] == ':')
+			fatal("user name cannot have a blank, control character, backslash or colon in it");
 	if(version != "secstore" && version != "secstore3" && version != "secstore4" && version != "secstore6")
 		fatal("unsupported verifier version");
 	if(version != "secstore6")

@@ -31,7 +31,16 @@ include "filter.m";
 include "daytime.m";
 	daytime: Daytime;
 
-MAXREDIRECTS: con 10;
+maxredirects := MAXREDIRECTS;
+
+setredirects(n: int)
+{
+	if(n < 0)
+		n = 0;
+	if(n > MAXREDIRECTS)
+		n = MAXREDIRECTS;
+	maxredirects = n;
+}
 MAXTRAILER: con 64;	# trailer fields read after a chunked body
 
 init(): string
@@ -612,7 +621,7 @@ decompress(data: array of byte, param: string): (array of byte, string)
 # exact validated address, preventing redirect and DNS-rebinding SSRF.
 request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array of byte, public: int, jar: ref Jar, types: list of string): (ref Response, string)
 {
-	for(redir := 0; redir < MAXREDIRECTS; redir++) {
+	for(redir := 0; redir < maxredirects || redir == 0; redir++) {
 		if(rq.over)
 			return (nil, Etimeout);
 		requrl = encodeurl(requrl);
@@ -635,7 +644,7 @@ request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array 
 		case resp.statuscode {
 		301 or 302 or 303 or 307 or 308 =>
 			loc := resp.hdrval("Location");
-			if(loc == nil)
+			if(loc == nil || maxredirects == 0)
 				return (resp, nil);
 			oldorigin := schemehost(requrl);
 			requrl = resolve(requrl, loc);

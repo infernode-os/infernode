@@ -25435,6 +25435,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	rootorg = origin.add(Point(root.x, root.y));
 	claimed = nil;
 	claimedabs = nil;
+	cbclips = nil;
 	inlayers = nil;
 	ctxclip = noclip;
 	claimfixed(root, root);
@@ -25449,6 +25450,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	unstick();
 	claimed = nil;
 	claimedabs = nil;
+	cbclips = nil;
 	painted = nil;
 	dst.clipr = oclip;
 }
@@ -25472,6 +25474,18 @@ claimfixed(b: ref Box, ctx: ref Box)
 # owners: each positioned box met so far, its containing block and the
 # context the block's content is in.
 claimedabs: list of (ref Box, ref Box, ref Box);	# such a box, its containing block, the context
+# the clip inside each claimed box's containing block, as painted: what
+# clips the box, not what clips the context painting it
+# (clip-opacity-out-of-flow)
+cbclips: list of (ref Box, Rect);
+
+cbclipof(cb: ref Box): (int, Rect)
+{
+	for(l := cbclips; l != nil; l = tl l)
+		if((hd l).t0 == cb)
+			return (1, (hd l).t1);
+	return (0, noclip);
+}
 
 claimfixed1(b: ref Box, ctx: ref Box, owners: list of (ref Box, ref Box, ref Box))
 {
@@ -25639,6 +25653,11 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		dst.clipr = oclip;
 	}
 	inner := innerclip(b, r, clip);
+	for(cl := claimedabs; cl != nil; cl = tl cl)
+		if((hd cl).t1 == b) {
+			cbclips = (b, inner) :: cbclips;
+			break;
+		}
 	for(l := layers; l != nil; l = tl l)
 		if((hd l).z < 0)
 			paintlayer(dst, hd l, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
@@ -26935,18 +26954,30 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	for(i := 0; i < len b.st.filter; i++)
 		if(b.st.filter[i].op == Style->Fblur)
 			spread += int math->ceil(3.0 * b.st.filter[i].v);
-	(lr, ok) := clip.clip(layerbounds(b, r).inset(-spread));
+	# what the boxes it paints for their containing blocks show past
+	# its own clip (clip-opacity-out-of-flow)
+	ext := clip;
+	for(cl := claimedabs; cl != nil; cl = tl cl)
+		if((hd cl).t2 == b && rectok(clip)) {
+			(cok, cc) := cbclipof((hd cl).t1);
+			if(cok && rectok(cc))
+				ext = Rect((min(ext.min.x, cc.min.x), min(ext.min.y, cc.min.y)), (max(ext.max.x, cc.max.x), max(ext.max.y, cc.max.y)));
+		}
+	(lr, ok) := ext.clip(layerbounds(b, r).inset(-spread));
 	if(!ok || !rectok(lr))
 		return;
 	pr := lr;	# what is painted: what shows, and what blurs into it
 	if(spread > 0)
-		(pr, nil) = clip.inset(-spread).clip(layerbounds(b, r).inset(-spread));
+		(pr, nil) = ext.inset(-spread).clip(layerbounds(b, r).inset(-spread));
+	pcl := pr;
+	if(!ext.eq(clip))
+		pcl = intersect(pr, clip.inset(-spread));
 	img := display.newimage(pr, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
 	outer := translucent;
 	translucent = b;
-	paintctx(img, b, o, pr, canvasbg);
+	paintctx(img, b, o, pcl, canvasbg);
 	translucent = outer;
 	if(b.st.filter != nil)
 		if(!noeffects)
@@ -26999,7 +27030,11 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		}
 		mask = m;
 	}
+	oclip := dst.clipr;
+	if(!ext.eq(clip))
+		dst.clipr = ext;
 	dst.draw(lr, img, mask, lr.min);
+	dst.clipr = oclip;
 }
 
 # painted into a layer of its own: translucent, masked or filtered
@@ -27302,8 +27337,12 @@ hasmask(st: ref St): int
 # box whose containing block is outside it (claimabs)
 ctxinner(inner, clip: Rect, l: ref Lyr): Rect
 {
-	if(claimedabs != nil && claimcb(l.box) != nil)
+	if(claimedabs != nil && (cb := claimcb(l.box)) != nil) {
+		(ok, c) := cbclipof(cb);
+		if(ok)
+			return c;
 		return clip;
+	}
 	return inner;
 }
 
@@ -31028,6 +31067,7 @@ boxat(root: ref Box, p: Point): (int, ref Box)
 	rootorg = Point(root.x, root.y);
 	claimed = nil;
 	claimedabs = nil;
+	cbclips = nil;
 	claimfixed(root, root);
 	n: int;
 	b: ref Box;
@@ -31038,12 +31078,14 @@ boxat(root: ref Box, p: Point): (int, ref Box)
 		unstick();
 		claimed = nil;
 	claimedabs = nil;
+	cbclips = nil;
 		painted = nil;
 		raise e;
 	}
 	unstick();
 	claimed = nil;
 	claimedabs = nil;
+	cbclips = nil;
 	painted = nil;
 	# an anonymous box (a block around inline content, an anonymous
 	# table part) is no element: what was clicked is the element it
@@ -31950,6 +31992,25 @@ stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref 
 		if(n > 0 && n < len c.sbutton && c.sbutton[n] != nil) {
 			(sx, sy, cw, ch, sw, sh) := scrollof(b);
 			(rx, nil) := scrollrev(b);
+			ws := b.st;
+			if(b.orth != nil)
+				ws = b.orth.st;	# (a vertical box's own, in its horizontal shell)
+			if((wm := ws.wmode) != Style->WMhtb) {
+				# the buttons are logical: in a vertical mode the
+				# block axis is across and the inline axis down
+				# (scroll-buttons-enabled-vertical-ltr)
+				(cl, cr, cu, cd) := (sx > 0, sx < sw - cw, sy > 0, sy < sh - ch);
+				(bs, be) := (cl, cr);
+				if(wm == Style->WMvrl || wm == Style->WMsrl)
+					(bs, be) = (cr, cl);
+				(is, ie) := (cu, cd);
+				if((wm == Style->WMslr) != (ws.dirrtl != 0))
+					(is, ie) = (cd, cu);
+				if(bs) r[n] |= Style->Stbs;
+				if(be) r[n] |= Style->Stbe;
+				if(is) r[n] |= Style->Stis;
+				if(ie) r[n] |= Style->Stie;
+			} else {
 			if(sy > 0)
 				r[n] |= Style->Stbs;
 			if(sy < sh - ch)
@@ -31961,6 +32022,7 @@ stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref 
 				r[n] |= Style->Stis;
 			if(hi)
 				r[n] |= Style->Stie;
+			}
 		}
 		scroller = b;
 		(x, y) = (0, 0);

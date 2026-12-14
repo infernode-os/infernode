@@ -4290,8 +4290,13 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 	b: ref Layout->Box;
 	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
 		if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
-			b = hd l;
-			break;
+			if(b == nil)
+				b = hd l;
+			(nil, nil, cw, nil, sw, nil) := layout->scrollof(hd l);
+			if(cw != 0 || sw != 0) {
+				b = hd l;	# the one that scrolls, not a box around it and its ::scroll-marker-group (scroll-buttons-disabled-vertical-ltr)
+				break;
+			}
 		}
 	if(b == nil)
 		return (-1, -1, -1, -1, -1, -1);

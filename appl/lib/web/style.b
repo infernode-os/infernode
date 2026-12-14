@@ -8938,7 +8938,7 @@ valias(nm: string): string
 	(is, ie) := ("top", "bottom");
 	if((aliaswm == WMslr) != aliasrtl)
 		(is, ie) = ("bottom", "top");
-	if(prefix(nm, "border-") && suffix(nm, "-radius")) {
+	if(len nm > 14 && prefix(nm, "border-") && suffix(nm, "-radius")) {	# (not border-radius: scroll-buttons-disabled-vertical-ltr)
 		c := nm[7:len nm - 7];
 		b, i: string;
 		case c {

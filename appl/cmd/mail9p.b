@@ -424,10 +424,17 @@ FTYPE(path: big):  int { return int (path & big 16r7F); }
 # The read-only view (attach name "ro", mounted by -r): the same files
 # less those that send mail or change accounts (the root's ctl, compose,
 # draft-reply), its paths marked by this bit.  It is what an agent given
-# the mail tool sees as /mnt/mail: it reads and searches mail, marks it
-# and selects boxes, and sends nothing.
+# the mail tool sees as /mnt/mail: it reads and searches mail, selects
+# boxes, marks a message seen or flagged, and sends nothing.  Through
+# it a box's ctl takes search alone (move and archive copy a message
+# and mark it \Deleted), and a message's flags only +Seen, -Seen,
+# +Flagged and -Flagged: \Deleted removes mail on a server that
+# expunges, and a bare set clears every flag not named.
 ROBIT: con big 16r80;
 RO(path: big): int { return (path & ROBIT) != big 0; }
+
+Eroview: con "read-only view";
+ROFLAGS: con Imap->FSEEN | Imap->FFLAGGED;
 
 rohidden(parentft: int, name: string): int
 {
@@ -1806,6 +1813,9 @@ handleboxctl(a: ref Account, path: big, cmd: string): string
 	bidx := BOX(path);
 	if(bidx >= a.nfolders || a.folders[bidx] == nil)
 		return Enotfound;
+	cmd = stripnl(cmd);
+	if(RO(path) && splitfield(cmd).t0 != "search")
+		return Eroview + ": a box's ctl takes search alone";
 	if(a.folders[bidx].name != a.currentbox)
 		return "box not selected (use /accounts/<n>/ctl select)";
 	err := ensureup(a);
@@ -1815,7 +1825,6 @@ handleboxctl(a: ref Account, path: big, cmd: string): string
 	if(bidx >= a.nfolders || a.folders[bidx] == nil || a.folders[bidx].name != a.currentbox)
 		return Enotfound;
 
-	cmd = stripnl(cmd);
 	(verb, rest) := splitfield(cmd);
 
 	case verb {
@@ -1894,6 +1903,8 @@ handleflagswrite(a: ref Account, path: big, body: string): string
 	(add, remove, replace, perr) := mailparse->parseflagswrite(body);
 	if(perr != nil)
 		return perr;
+	if(RO(path) && (replace != -1 || ((add|remove) & ~ROFLAGS) != 0))
+		return Eroview + ": flags takes only +Seen, -Seen, +Flagged, -Flagged";
 	err := ensureup(a);
 	if(err != nil)
 		return err;

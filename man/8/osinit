@@ -78,7 +78,15 @@ Mounts an 8MB memory file system on
 .IP 8.
 If
 .B /n/dos/wifi
-exists, joins that network; if
+exists, joins that network: it starts
+.IR wpa (8)
+up to three times, 90 seconds each, and then waits for the join however
+long it takes, starting another supplicant whenever the last has been
+gone for 30 seconds (one exits when its join is refused outright, as
+when the network is not there), and leaving off if another join, such
+as
+.IR wifi (1),
+has the radio; if
 .B /n/dos/bt
 exists, starts
 .IR bt9p (4)

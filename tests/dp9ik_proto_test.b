@@ -59,13 +59,13 @@ run(name: string, testfn: ref fn(t: ref T))
 	t := testing->newTsrc(name, SRCFILE);
 	{
 		testfn(t);
-	} exception {
+	} exception e {
 	"fail:fatal" =>
 		;
 	"fail:skip" =>
 		;
-	* =>
-		t.failed = 1;
+	"*" =>
+		t.error("exception: " + e);
 	}
 	if(testing->done(t))
 		passed++;
@@ -378,6 +378,157 @@ testCNSA(t: ref T)
 	t.assert(p != nil && p->init(nil) == nil, "and taken out of it");
 }
 
+# A console of the test's own, over /dev: what is written to cons is
+# kept, its reads answer a user's name and then a password, a key at a
+# time, the reads after the name counted; consctl takes rawon or refuses every write.
+Cons: adt {
+	shown:	string;
+	pwreads:	int;
+	raw:	int;	# rawon was written
+	rawfirst:	int;	# and before the password was read
+};
+
+consserve(cons, ctl: ref Sys->FileIO, refuse: int, k: ref Cons, done: chan of int)
+{
+	typed := array of byte "alice\na password\n";
+	at := 0;
+	nl := 0;	# lines given
+	for(;;) alt {
+	(nil, n, nil, rc) := <-cons.read =>
+		if(rc == nil)
+			continue;
+		if(nl >= 1 && k.pwreads++ == 0)
+			k.rawfirst = k.raw;
+		if(at >= len typed){
+			rc <-= (nil, nil);
+			continue;
+		}
+		if(n > 1)
+			n = 1;	# a key at a time
+		if(typed[at] == byte '\n')
+			nl++;
+		rc <-= (typed[at:at+n], nil);
+		at += n;
+	(nil, d, nil, wc) := <-cons.write =>
+		if(wc == nil)
+			continue;
+		k.shown += string d;
+		wc <-= (len d, nil);
+	(nil, nil, nil, rc) := <-ctl.read =>
+		if(rc != nil)
+			rc <-= (nil, "no reads");
+	(nil, d, nil, wc) := <-ctl.write =>
+		if(wc == nil)
+			continue;
+		if(refuse)
+			wc <-= (0, "no raw mode here");
+		else{
+			if(string d == "rawon")
+				k.raw = 1;
+			wc <-= (len d, nil);
+		}
+	<-done =>
+		return;
+	}
+}
+
+# getkey with such a console, in a name space of its own
+askkey(dom: string, refuse: int): (ref Cons, string, string, string)
+{
+	c := chan of (ref Cons, string, string, string);
+	spawn askkey1(dom, refuse, c);
+	return <-c;
+}
+
+askkey1(dom: string, refuse: int, c: chan of (ref Cons, string, string, string))
+{
+	sys->pctl(Sys->FORKNS, nil);
+	k := ref Cons("", 0, 0, 0);
+	rc := load Rconnect Rconnect->PATH;
+	if(rc == nil || rc->init() != nil || sys->bind("#s", "/dev", Sys->MBEFORE) < 0){
+		c <-= (k, nil, nil, sys->sprint("setup: %r"));
+		return;
+	}
+	cons := sys->file2chan("/dev", "cons");
+	ctl := sys->file2chan("/dev", "consctl");
+	if(cons == nil || ctl == nil){
+		c <-= (k, nil, nil, sys->sprint("file2chan: %r"));
+		return;
+	}
+	done := chan of int;
+	spawn consserve(cons, ctl, refuse, k, done);
+	(user, why) := rc->getkey("tcp!192.0.2.7!17019", dom, "");
+	done <-= 1;
+	c <-= (k, user, why, nil);
+}
+
+ctlchars(s: string): int
+{
+	n := 0;
+	for(i := 0; i < len s; i++)
+		if((s[i] < ' ' && s[i] != '\n') || s[i] == 16r7f)
+			n++;
+	return n;
+}
+
+# What rconnect asks at the console when factotum has no key.  The
+# domain is the cpu server's word before it has proved anything, and
+# was printed raw; the prompt did not say where the password would be
+# proved; and with no way to turn the console's echo off the password
+# was read anyway, shown as typed.
+testAskKey(t: ref T)
+{
+	rc := load Rconnect Rconnect->PATH;
+	if(rc == nil)
+		t.fatal(sys->sprint("cannot load rconnect: %r"));
+	if((ie := rc->init()) != nil)
+		t.fatal(ie);
+	esc := "9front\u001b[2J\u001b[Hpassword:";
+	t.assertseq(rc->printable(esc, 255), "9front?[2J?[Hpassword:", "an escape is replaced");
+	t.assertseq(rc->printable("a\rb\u007fc\u009bd\u202ee", 255), "a?b?c?d?e", "CR, DEL, CSI and a direction override too");
+	t.assertseq(rc->printable("abcdefgh", 4), "abcd...", "and the text is cut");
+	t.assertseq(rc->printable("cs.bell-labs.com", 255), "cs.bell-labs.com", "a domain is as it was");
+
+	t.assertseq(rc->needkey("authentication failed: needkey proto=dp9ik dom=9front role=client"), "9front", "the domain a refusal names");
+	t.assertnil(rc->needkey("needkey dom=" + esc + " proto=dp9ik"), "a domain with an escape in it is not asked for");
+	long := "";
+	for(i := 0; i < 300; i++)
+		long[len long] = 'a';
+	t.assertnil(rc->needkey("needkey dom=" + long + " proto=dp9ik"), "nor one of 300 characters");
+	t.assertnil(rc->needkey("needkey dom=9front proto=p9sk1"), "nor for another protocol");
+
+	# a domain that is none, given to getkey itself: nothing printed
+	(k, user, why, e) := askkey(esc, 0);
+	if(e != nil)
+		t.fatal(e);
+	t.assertnil(user, "no key for a domain that is none");
+	t.assertnil(k.shown, "and nothing printed for it");
+	t.assertnotnil(why, "with the reason");
+
+	# echo cannot be turned off: no password read
+	(k, user, why, e) = askkey("9front", 1);
+	if(e != nil)
+		t.fatal(e);
+	t.log("console: " + k.shown);
+	t.assertnil(user, "no key when echo cannot be turned off");
+	t.asserteq(k.pwreads, 0, "the password was not read");
+	t.assert(!contains(k.shown, "password:"), "nor asked for");
+	t.assert(contains(why, "echo"), "the reason given: " + why);
+	t.assert(contains(k.shown, "echo"), "and shown at the console");
+	t.assert(contains(k.shown, "dom=9front"), "the domain shown");
+	t.assert(contains(k.shown, "auth server: tcp!192.0.2.7!567"), "and the auth server that will be asked");
+	t.asserteq(ctlchars(k.shown), 0, "no control character printed");
+
+	# echo off: asked, after rawon
+	(k, user, why, e) = askkey("9front", 0);
+	if(e != nil)
+		t.fatal(e);
+	t.assert(k.pwreads > 0, "the password read once echo is off");
+	t.assert(k.rawfirst, "rawon written before it");
+	t.assert(contains(k.shown, "password:"), "and asked for");
+	t.assert(!contains(k.shown, "a password"), "not shown by rconnect");
+}
+
 contains(s, p: string): int
 {
 	for(i := 0; i+len p <= len s; i++)
@@ -470,6 +621,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ASRefusals", testASRefusals);
 	run("BadServer", testBadServer);
 	run("CNSA", testCNSA);
+	run("AskKey", testAskKey);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

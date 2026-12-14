@@ -24,6 +24,9 @@ client: fn(fd: ref Sys->FD, identity: string, psk: array of byte): (ref Sys->FD,
 include "rconnect.m";
 rconnect := load Rconnect Rconnect->PATH;
 connect: fn(host, keyspec, script: string): (ref Sys->FD, ref Factotum->Authinfo, string);
+needkey: fn(err: string): string;
+getkey: fn(host, dom, keyspec: string): (string, string);
+printable: fn(s: string, max: int): string;
 .EE
 .SH DESCRIPTION
 .B Dp9ik
@@ -110,6 +113,24 @@ or else
 .IR host 's
 port 567) and tries once more; a key so given that then fails is
 taken out again.
+The prompt names that auth server.
+The domain is the server's word before it has authenticated:
+one with a control character in it or of more than 255 characters is not asked for,
+and the password is not read unless
+.B rawon
+was written to
+.BR /dev/consctl .
+.B Needkey
+gives the domain a refusal for want of a dp9ik key names, or nil;
+.B getkey
+asks and gives factotum the key, returning the key's user, or nil and the reason;
+.B printable
+gives text of another machine's with its control and direction characters replaced, cut to
+.I max
+characters.
+They are
+.BR connect 's
+own steps.
 .SH SOURCE
 .B /appl/lib/dp9ik.b
 .br

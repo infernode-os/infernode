@@ -77,6 +77,23 @@ with
 An event in local time recurs at the same time of day across a change
 of daylight saving; one in UTC recurs in UTC.
 .PP
+A calendar file is another program's, and a rule is expanded only
+within bounds.
+.B INTERVAL
+is from 1 to 1000,
+.B COUNT
+is not negative, and
+.B BYMONTHDAY
+is one day from 1 to 31; each is a decimal number of at most nine
+digits.
+An event whose rule has a number outside these has its
+.B DTSTART
+alone, as though it had no rule.
+No occurrence is given after the end of 2037 (times are seconds in 32
+bits), and a rule is followed for at most 50000 occurrences.
+.B Occurrences
+raises no exception and returns in bounded time whatever the rule.
+.PP
 .B Mkvevent
 makes a
 .B VEVENT
@@ -95,4 +112,6 @@ date alone, and an error.
 A positional
 .B BYDAY
 .RB ( 2MO )
-is not expanded.
+is not expanded, nor a
+.B BYMONTHDAY
+that is a list or counts from the month's end.

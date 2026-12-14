@@ -27,6 +27,8 @@ exchange:    fn(c: ref Client, code, verifier, redirect: string): (ref Token, st
 refresh:     fn(c: ref Client, refreshtoken, scope: string): (ref Token, string);
 devicestart: fn(c: ref Client, deviceurl, scope: string): (ref Device, string);
 devicepoll:  fn(c: ref Client, d: ref Device): (ref Token, string);
+urlok:       fn(url: string): string;
+hasctl:      fn(s: string): int;
 formencode:  fn(l: list of (string, string)): string;
 formdecode:  fn(s: string): list of (string, string);
 formval:     fn(l: list of (string, string), name: string): string;
@@ -69,7 +71,27 @@ Tokens are sent only to
 .B https
 addresses, or
 .B http
-on the loopback.
+on the loopback
+(the host
+.BR 127.0.0.1 ,
+.B localhost
+or
+.BR [::1] ;
+.B urlok
+gives nil for such an address, or why it is not one), and only to the
+endpoint named: its redirect is an error, not followed.
+An answer whose
+.BR access_token ,
+.BR refresh_token ,
+.B scope
+or
+.B token_type
+holds a control character
+.RB ( hasctl )
+is refused, the error naming the field; so is a device answer with
+one, or whose verification address
+.B urlok
+refuses.
 .PP
 The form functions are
 .B application/x-www-form-urlencoded

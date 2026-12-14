@@ -65,7 +65,7 @@ user's explicit choice (an `-e` tree, a flag), never a default.
 | T3 | Read keystrokes meant for other programs | A2 | **Open**: a node's read of `/dev/keyboard` got keys the viewer's user typed, competing with the window manager (**tested**) | Closed: only the session window's keys are served (**tested**, live test) |
 | T4 | Inject input | A2, A3 | **Open**: `/dev/kbdin` write accepted (**tested**; what the keys reach not tested) | Closed: not served |
 | T5 | Use credentials | A4 | Closed unless `-e` names them (`cpu_boundary_test`) | Closed: not served |
-| T6 | Read or write files | A5 | Closed unless `-e` (`cpu_boundary_test`) | Closed except this machine's fonts, read-only (**tested**, write and remove refused) |
+| T6 | Read or write files | A5 | Closed unless `-e` (`cpu_boundary_test`) | Closed except this machine's fonts, read-only (**tested**, write and remove refused). The tree's own directories are a memory file system of the session's (64K at most, gone with it): they were host directories under `/tmp`, which the far end could make writable, fill and rename (`rcpu_tree_test`) |
 | T7 | Control this machine | A6 | **Open**: `halt` written to `/dev/sysctl` stopped the viewer (**tested**); writes to `/dev/hoststdout` reach the viewer's host terminal, so escape sequences too (**tested**) | Closed: not served |
 | T8 | Read the snarf buffer | A7 | **Open**: read (**tested**) | **Open by design**: `dev/snarf` is served so copy and paste work, as rio serves it to 9front's rcpu |
 | T9 | Exhaust the screen, CPU or memory | A8 | Not controlled | Not controlled beyond the scope's 4096 limit and one window at a time |

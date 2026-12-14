@@ -22,6 +22,7 @@ pgt0 := 0;		# when the page started, for performance.now()
 # where a page's time went (/env/jstime): the preludes, its scripts
 # (parsed, compiled, run), every task, and when the last one ended
 jstime := 0;
+jsevery := 2000;
 tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
 pgpending: list of ref Pending;	# what a task asked of the host, done when it ends
 timerc: chan of int;
@@ -53,14 +54,6 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 
-# memfs(4), the page's /tmp
-Memfs: module
-{
-	PATH:	con "/dis/memfs.dis";
-	init:	fn(nil: ref Draw->Context, args: list of string);
-};
-memfs: Memfs;
-Memfsmax: con 64 * 1024 * 1024;
 Intlsrc: con "/lib/js/intl.js";
 
 # run the page's realm until it closes, then free it: a realm left to
@@ -98,13 +91,31 @@ page1(h: ref Js->Host): string
 		keyring = load Keyring Keyring->PATH;
 	if(originfs == nil)
 		originfs = load Originfs Originfs->PATH;
-	if(memfs == nil)
-		memfs = load Memfs Memfs->PATH;
-	jitinit();	# its template is read from /dis, which the realm will not have
+	jitnever();	# a page's scripts are interpreted: no Dis code is made from them (jstier.b)
 	(jt, nil) := sys->stat("/env/jstime");
 	jstime = jt >= 0;
+	# its value, if a number, is how many ms of the page's time pass
+	# between reports (2000); 0 is a report after every task
+	jsevery = 2000;
+	if(jstime && (jfd := sys->open("/env/jstime", Sys->OREAD)) != nil) {
+		jb := array[16] of byte;
+		jn := sys->read(jfd, jb, len jb);
+		if(jn > 0 && int jb[0] >= '0' && int jb[0] <= '9')
+			jsevery = int string jb[0:jn];
+	}
 	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
 	tlazy = nlazy = 0;
+	tlzparse = tlzscope = tlzcode = tlzkeep = 0;
+	# scripts' code is kept for the session's later pages (jspagecode.b)
+	# unless /env/jspagecode says 0; 2: and compared with this realm's own
+	pgmode = 1;
+	npgscripts = npgfns = npgmiss = npgfail = tpgshadow = pgdiffs = 0;
+	pgtab = nil;
+	if((pfd := sys->open("/env/jspagecode", Sys->OREAD)) != nil) {
+		pb := array[4] of byte;
+		if(sys->read(pfd, pb, len pb) > 0 && int pb[0] >= '0' && int pb[0] <= '2')
+			pgmode = int pb[0] - '0';
+	}
 	if(originfs == nil)
 		return sys->sprint("cannot load %s: %r", Originfs->PATH);
 	jsparse->parse("/(?:)/u; class C { #x; m() { return this.#x; } }", 0, 0);	# its checker and the regular expressions
@@ -117,6 +128,10 @@ page1(h: ref Js->Host): string
 	pgh = h;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
+	cookfd = nil;
+	cookvers = -1;
+	ckok = 0;
+	jarq = nil;
 	pgpending = nil;
 	timerc = chan of int;
 	fetchc = chan of ref Fetched;
@@ -136,9 +151,43 @@ page1(h: ref Js->Host): string
 	h.lock(h.id);
 	tp0 := sys->millisec();
 	{
-		call(selfhost(isrc), undef, nil);
-		f := selfhost(src);
-		hk := call(f, undef, array[] of {objv(domnatives())});
+		# from the host's image of them, made here if this is its first realm
+		sh := h.shared;
+		if(sh != nil) {
+			srcs := array[] of {isrc, src};
+			preludefrom = 1;
+			if(sh.code == nil) {
+				preludefrom = 2;
+				(nimg, berr) := buildimage(srcs);
+				if(nimg == nil)
+					sys->fprint(sys->fildes(2), "js: no image of the prelude: %s\n", berr);
+				else
+					sh.code = nimg;	# (whole: another realm sees all of it or none)
+			}
+			if(!useimage(sh.code) || !imgof(srcs)) {
+				img = nil;
+				preludefrom = 0;
+			}
+			# the pages' own scripts' code is kept there too, for
+			# realms that start with these atoms
+			if(img != nil && pgmode != 0)
+				pgsetup(sh, originfs->origin(h.url));
+		}
+		f: V;
+		if(img != nil) {
+			# (its copies of the sources: this realm's are let go)
+			(isrc, src) = (nil, nil);
+			c0 := imgroot(0);
+			keepcode(c0);
+			call(runcode(c0), undef, nil);
+			c1 := imgroot(1);
+			keepcode(c1);
+			f = runcode(c1);
+		} else {
+			call(selfhost(isrc), undef, nil);
+			f = selfhost(src);
+		}
+		hk := call1(f, undef, objv(domnatives()));
 		if(hk.t != Tobj)
 			typeerr("the DOM prelude returned no hooks");
 		pghooks = keep(hk.x);
@@ -236,10 +285,23 @@ codesize(c: ref Code, n: int, ops, consts: big): (int, big, big)
 	return (n, ops, consts);
 }
 
+preludefrom := 0;	# 1: the host's image; 2: and this realm made it
+
 timereport(): string
 {
-	return sys->sprint("time: prelude %d ms; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
-		tprelude, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
+	how := "";
+	case preludefrom {
+	1 =>	how = ", from the session's image";
+	2 =>	how = ", and making the session's image";
+	}
+	kept := "";
+	if(pgtab != nil)
+		kept = sys->sprint(" (kept code: %d scripts and %d functions taken, %d functions compiled here in %d ms, %d not kept; the session keeps %d characters of scripts and %d words of code)", npgscripts, npgfns, npgmiss, tpgshadow, npgfail, pgtab.chars, pgtab.words);
+	(nsk, nil, nil, skc) := jsparse->skimstats();
+	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms (parsing %d, scopes %d, code %d, keeping %d); %d bodies of %d characters passed over",
+		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, tlzparse, tlzscope, tlzcode, tlzkeep, nsk, skc) + kept +
+		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
+		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
 }
 
 longreport(s: string)
@@ -290,12 +352,13 @@ hook(name: string, args: array of V): int
 		nframe = nf;
 		pageconsole("internal error: " + e + where);
 	}
+	jarflush();
 	ntasks++;
 	tbusy += sys->millisec() - tasksince;
 	tlastbusy = sys->millisec() - pgt0;
 	tasksince = 0;
 	h.unlock(h.id);
-	if(jstime && tlastbusy - treported >= 2000) {
+	if(jstime && tlastbusy - treported >= jsevery) {
 		# (as it goes: the last said is where the time went, though
 		# the page be closed in the middle of a task)
 		treported = tlastbusy;
@@ -373,16 +436,8 @@ confine(grants: list of (string, string, int), origin: string): string
 		if(sys->bind(src, shadow + dst, flag) < 0)
 			return sys->sprint("confine: bind %s %s: %r", src, dst);
 	}
-	# a /tmp of its own, in memory, where the compiled tier writes the
-	# modules it makes (jsjit.b); without it nothing is compiled
-	if(memfs != nil && mkdirs(shadow + "/tmp") == 0) {
-		{
-			memfs->init(nil, "memfs" :: "-m" :: string Memfsmax :: shadow + "/tmp" :: nil);
-		} exception {
-		"*" =>
-			;
-		}
-	}
+	# (no /tmp: nothing a page's script runs writes files, and no code
+	# is made from it for there to be a module to write)
 	if(sys->bind(shadow, "/", Sys->MREPL|Sys->MREADONLY) < 0)
 		return sys->sprint("confine: bind %s /: %r", shadow);
 	sys->pctl(Sys->NEWFD, 2 :: nil);
@@ -574,8 +629,10 @@ domnatives(): int
 	method(o, "random", 1, dn_random);
 	method(o, "gen", 0, dn_gen);
 	method(o, "storeload", 1, dn_storeload);
-	method(o, "jar", 0, dn_jar);
 	method(o, "jaradd", 1, dn_jaradd);
+	method(o, "cookies", 4, dn_cookies);
+	method(o, "pct", 2, dn_pct);
+	method(o, "hasjar", 0, dn_hasjar);
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
 	value(o, "url", strv(tojs(pgh.url)));
@@ -1171,14 +1228,188 @@ dn_drain(nil: V, nil, nil: int, nil: V, nil: int): V
 	return undef;
 }
 
-# webfs's cookie jar, for document.cookie: its lines, or null if there
-# is no webfs (the page's own cookies are chosen from them by the prelude)
-dn_jar(nil: V, nil, nil: int, nil: V, nil: int): V
+# s with what a URL's part may not hold as it stands percent-encoded
+# (the URL standard's encode sets): controls, blanks, DEL, the
+# characters of set, and everything past ASCII as its UTF-8.  Most
+# strings need nothing and come back as they are; the prelude built
+# every one a character at a time, at each URL a script resolved.
+dn_pct(nil: V, a, n: int, nil: V, nil: int): V
 {
-	fd := sys->open(Webfs + "/cookies", Sys->OREAD);
+	v := arg(a, n, 0);
+	s := tostring(v);
+	set := tostring(arg(a, n, 1));
+	ns := len s;
+	for(k := 0; k < ns; k++) {
+		c := s[k];
+		if(c <= 16r20 || c >= 16r7f || inset(set, c))
+			break;
+	}
+	if(k == ns)
+		return strv(s);
+	hex := "0123456789ABCDEF";
+	r := s[0:k];
+	for(; k < ns; k++) {
+		c := s[k];
+		if(c > 16r20 && c < 16r7f && !inset(set, c)) {
+			r[len r] = c;
+			continue;
+		}
+		e := k + 1;
+		if(c >= 16rD800 && c <= 16rDBFF && e < ns)
+			e++;
+		b := utf8bytes(s[k:e]);
+		for(j := 0; j < len b; j++) {
+			r[len r] = '%';
+			r[len r] = hex[int b[j] >> 4];
+			r[len r] = hex[int b[j] & 15];
+		}
+		k = e - 1;
+	}
+	return strv(r);
+}
+
+inset(set: string, c: int): int
+{
+	for(i := 0; i < len set; i++)
+		if(set[i] == c)
+			return 1;
+	return 0;
+}
+
+# The page's cookie file (webfs's jar as its origin may see it), kept
+# open: its version says whether the text read from it is still so.
+cookfd: ref Sys->FD;
+cookvers := -1;
+cookjar: string;
+# the last answer, for whom, and from when until when it holds
+ckhost, ckpath: string;
+cksecure := 0;
+ckfrom, ckuntil: real;
+ckval: string;
+ckok := 0;
+cktask := -1;	# the task and the time the jar was last asked
+cktime := 0;
+jarq: string;	# cookies set and not yet written
+
+jarfd(): ref Sys->FD
+{
+	if(cookfd == nil)
+		cookfd = sys->open(Webfs + "/cookies", Sys->ORDWR);
+	return cookfd;
+}
+
+# whether there is a jar (a webfs): asked once by the prelude
+dn_hasjar(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	return bool(jarfd() != nil);
+}
+
+# document.cookie's value for a page at host and path (secure: it came
+# by https) at now, in ms: the jar's cookies a script may see, by RFC
+# 6265's rules, the longest paths first; null if there is no jar.  The
+# prelude did this itself, line by line from the whole jar, at every
+# read, and pages read document.cookie hundreds of times: it was a
+# third of the time a news page's scripts ran.  The jar is read again
+# only when its file's version has changed, and the answer made again
+# only then or when a cookie of it has run out, or a script has set one.
+dn_cookies(nil: V, a, n: int, nil: V, nil: int): V
+{
+	host := tostring(arg(a, n, 0));
+	path := tostring(arg(a, n, 1));
+	secure := truthy(arg(a, n, 2));
+	now := tonumber(arg(a, n, 3));
+	fd := jarfd();
 	if(fd == nil)
 		return null;
-	return strv(jslex->utf16(readfd(fd)));
+	# Asked of the jar once a task (and again if the task is a long
+	# one): the cookies are a task's to see unchanged, and each asking
+	# is a round trip through two file servers.
+	ms := sys->millisec();
+	if(cookvers < 0 || cktask != ntasks || ms - cktime > 100) {
+		jarflush();
+		(ok, st) := sys->fstat(fd);
+		if(ok < 0 || st.qid.vers != cookvers) {
+			sys->seek(fd, big 0, Sys->SEEKSTART);
+			cookjar = jslex->utf16(readfd(fd));
+			cookvers = -1;
+			if(ok >= 0)
+				cookvers = st.qid.vers;
+			ckok = 0;
+		}
+		cktask = ntasks;
+		cktime = ms;
+	}
+	if(ckok && now >= ckfrom && now < ckuntil && secure == cksecure && host == ckhost && path == ckpath)
+		return strv(ckval);
+	jar := cookjar;
+	until := inf;
+	# (path length, name=value), in the jar's order
+	sel: list of (int, string);
+	nsel := 0;
+	f := array[7] of string;
+	i := 0;
+	nj := len jar;
+	while(i <= nj) {
+		for(e := i; e < nj && jar[e] != '\n'; e++)
+			;
+		# the line's fields, at single blanks; those missing are "0"
+		nf := 0;
+		st := i;
+		for(k := i; k <= e; k++)
+			if(k == e || jar[k] == ' ') {
+				if(nf < len f)
+					f[nf] = jar[st:k];
+				nf++;
+				st = k + 1;
+			}
+		i = e + 1;
+		if(nf < 3)
+			continue;
+		for(k = nf; k < len f; k++)
+			f[k] = "0";
+		(dom, cpath, nv, exp, sec, http, hostonly) := (f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
+		if(http == "1" || sec == "1" && !secure)
+			continue;
+		x := real exp * 1000.0;
+		if(x != 0.0 && x <= now)
+			continue;
+		if(x != 0.0 && x < until)
+			until = x;
+		if(host != dom && (hostonly == "1" || !endswith(host, "." + dom)))
+			continue;
+		lp := len cpath;
+		if(!(path == cpath || len path > lp && path[0:lp] == cpath && (lp > 0 && cpath[lp-1] == '/' || path[lp] == '/')))
+			continue;
+		sel = (lp, nv) :: sel;
+		nsel++;
+	}
+	out := "";
+	if(nsel > 0) {
+		# longest path first, and as the jar has them among equals
+		c := array[nsel] of (int, string);
+		for(k := nsel - 1; k >= 0; k--) {
+			c[k] = hd sel;
+			sel = tl sel;
+		}
+		for(k = 1; k < nsel; k++) {
+			t := c[k];
+			for(j := k; j > 0 && c[j-1].t0 < t.t0; j--)
+				c[j] = c[j-1];
+			c[j] = t;
+		}
+		out = c[0].t1;
+		for(k = 1; k < nsel; k++)
+			out += "; " + c[k].t1;
+	}
+	(ckhost, ckpath, cksecure, ckfrom, ckuntil) = (host, path, secure, now, until);
+	ckval = out;
+	ckok = cookvers >= 0;
+	return strv(out);
+}
+
+endswith(s, suffix: string): int
+{
+	return len s >= len suffix && s[len s - len suffix:] == suffix;
 }
 
 dn_jaradd(nil: V, a, n: int, nil: V, nil: int): V
@@ -1187,11 +1418,85 @@ dn_jaradd(nil: V, a, n: int, nil: V, nil: int): V
 	for(i := 0; i < len line; i++)
 		if(line[i] == '\n')
 			return bool(0);
-	fd := sys->open(Webfs + "/cookies", Sys->OWRITE);
-	if(fd == nil)
+	if(jarfd() == nil)
 		return bool(0);
-	b := utf8bytes(line);
-	return bool(sys->write(fd, b, len b) == len b);
+	# written when the task is done, or before the jar is read again or
+	# anything is fetched (jarflush); the text in hand has it at once
+	jarq += line + "\n";
+	if(cookvers >= 0) {
+		cookjar = jarapply(cookjar, tostring(arg(a, n, 0)));
+		ckok = 0;
+	}
+	return bool(1);
+}
+
+# The cookies a page's scripts set since the last flush, to the jar in
+# one write.  A round trip to the jar is through two file servers, and
+# took milliseconds while a page loads: one for each cookie set, and one
+# for each read of document.cookie, were a quarter of a news page's
+# script time.  If the jar refuses one (the write fails), each is
+# written on its own.
+jarflush()
+{
+	if(jarq == nil)
+		return;
+	q := jarq;
+	jarq = nil;
+	fd := jarfd();
+	if(fd == nil)
+		return;
+	b := utf8bytes(q);
+	if(sys->write(fd, b, len b) == len b)
+		return;
+	(nil, lines) := sys->tokenize(q, "\n");
+	for(; lines != nil; lines = tl lines) {
+		b = utf8bytes(hd lines);
+		sys->write(fd, b, len b);
+	}
+}
+
+# the jar's text with line added as the jar will add it: in place of a
+# cookie of its domain, path, name and kind, and last
+jarapply(jar, line: string): string
+{
+	(d, p, nm, ho) := jarkey(line, 0, len line);
+	out := "";
+	nj := len jar;
+	for(i := 0; i < nj; ) {
+		for(e := i; e < nj && jar[e] != '\n'; e++)
+			;
+		(d1, p1, nm1, ho1) := jarkey(jar, i, e);
+		if(!(d1 == d && p1 == p && nm1 == nm && ho1 == ho))
+			out += jar[i:e] + "\n";
+		i = e + 1;
+	}
+	return out + line + "\n";
+}
+
+# of a jar line s[i:e]: its domain, path, cookie's name and seventh field
+jarkey(s: string, i, e: int): (string, string, string, string)
+{
+	f := array[7] of string;
+	nf := 0;
+	st := i;
+	for(k := i; k <= e; k++)
+		if(k == e || s[k] == ' ') {
+			if(nf < len f)
+				f[nf] = s[st:k];
+			nf++;
+			st = k + 1;
+		}
+	if(nf < 3)
+		return (nil, nil, nil, nil);
+	nm := f[2];
+	for(k = 0; k < len nm; k++)
+		if(nm[k] == '=') {
+			nm = nm[0:k];
+			break;
+		}
+	if(nf < 7)
+		f[6] = "0";
+	return (f[0], f[1], nm, f[6]);
 }
 
 jarg(a, n, i: int): string
@@ -1257,30 +1562,24 @@ dn_eval(nil: V, a, n: int, nil: V, nil: int): V
 	src := tostring(arg(a, n, 0));
 	name := tostring(arg(a, n, 1));
 	t0 := sys->millisec();
-	(prog, err) := jsparse->parse(src, 0, 0);
-	t1 := sys->millisec();
-	if(err != nil)
-		return objv(arrayof(array[] of {inum(1), objv(newerror(SyntaxError, name + ":" + err + near(src, err)))}));
 	sp0 := sp;
 	nf := nframe;
 	{
-		pick p := prog {
-		Program =>
-			c := compilescript(p, src, 0, 0);
-			setfile(c, fromjs(name));
-			keepcode(c);
-			t2 := sys->millisec();
-			v := runcode(c);
-			t3 := sys->millisec();
-			nscripts++;
-			scriptchars += len src;
-			tparse += t1 - t0;
-			tcompile += t2 - t1;
-			trun += t3 - t2;
-			slow(name, len src, t0, t1, t2);
-			sp = sp0;
-			return objv(arrayof(array[] of {inum(0), v}));
-		}
+		(c, err, tp, tc) := scriptcode(src, fromjs(name));
+		if(err != nil)
+			return objv(arrayof(array[] of {inum(1), objv(newerror(SyntaxError, name + ":" + err + near(src, err)))}));
+		keepcode(c);
+		t2 := sys->millisec();
+		v := runcode(c);
+		t3 := sys->millisec();
+		nscripts++;
+		scriptchars += len src;
+		tparse += tp;
+		tcompile += tc;
+		trun += t3 - t2;
+		slow(name, len src, t0, t0 + tp, t2);
+		sp = sp0;
+		return objv(arrayof(array[] of {inum(0), v}));
 	} exception {
 	"js:throw" =>
 		sp = sp0;
@@ -1387,6 +1686,7 @@ modstart(url: string)
 	mf := ref Modfetch(chan[1] of int, nil, 0);
 	modfetches = (url, mf) :: modfetches;
 	<-modlk;
+	jarflush();
 	spawn modfetcher(mf, url);
 }
 
@@ -1515,7 +1815,7 @@ modresolve(referrer, spec: string): (string, string)
 {
 	{
 		f := getv(objv(pghooks), intern("resolve"));
-		u := call(f, objv(pghooks), array[] of {strv(tojs(referrer)), strv(tojs(spec))});
+		u := call2(f, objv(pghooks), strv(tojs(referrer)), strv(tojs(spec)));
 		if(u.t != Tstr)
 			return (nil, "cannot resolve module " + spec);
 		return (fromjs(str(u.x)), nil);
@@ -1537,8 +1837,10 @@ pageloader(referrer, spec: string): (string, string, string)
 			mf.got = 1;
 		}
 		f = mf.f;
-	} else
+	} else {
+		jarflush();
 		f = webget(0, "GET", url, nil, nil);
+	}
 	if(f.err != nil)
 		return (nil, nil, "cannot load module " + spec + ": " + f.err);
 	if(f.status != 200 && f.status != 0)
@@ -1581,6 +1883,7 @@ dn_fetch(nil: V, a, n: int, nil: V, nil: int): V
 		else
 			body = utf8bytes(jsarg(a, n, 4));
 	}
+	jarflush();
 	spawn fetcher(fetchc, id, method, url, hdr, body);
 	return undef;
 }
@@ -1600,6 +1903,7 @@ fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array o
 # fetchsync(url): [status, content type, body, url] or [0, error]
 dn_fetchsync(nil: V, a, n: int, nil: V, nil: int): V
 {
+	jarflush();
 	f := webget(0, "GET", jsarg(a, n, 0), nil, nil);
 	if(f.err != nil)
 		return objv(arrayof(array[] of {inum(0), strv(f.err)}));

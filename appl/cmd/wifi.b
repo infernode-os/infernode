@@ -7,7 +7,7 @@ implement Wifi;
 #	wifi [-i ifc] status
 #	wifi [-i ifc] scan [secs]
 #	wifi [-i ifc] [-r] join essid		passphrase on standard input
-#	wifi [-i ifc] -n join essid		an open network: no passphrase
+#	wifi [-i ifc] -n [-f] join essid	an open network: no passphrase
 #	wifi [-i ifc] leave
 #	wifi known
 #	wifi forget essid
@@ -27,6 +27,14 @@ implement Wifi;
 # the network in /n/dos/wifi, which init reads at boot, before anyone
 # has logged in or unlocked anything, in the plain text that file has
 # always held.
+#
+# A network's name says nothing of who runs it: anyone in range can
+# offer an open network under a name this machine holds a key for, and
+# stronger.  So scan lists an open and a protected network of one name
+# apart, and -n join of a name factotum holds a key for is refused
+# unless -f says it is meant.  A name is 1 to 32 bytes with no control
+# character in it: it becomes a line of scan's output, of /n/dos/wifi,
+# and of the driver's ctl.
 #
 
 include "sys.m";
@@ -56,14 +64,16 @@ init(nil: ref Draw->Context, argv: list of string)
 	str = load String String->PATH;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
-	arg->setusage("wifi [-i ifc] status | scan [secs] | [-r|-n] join essid | leave | known | forget essid");
+	arg->setusage("wifi [-i ifc] status | scan [secs] | [-r|-n [-f]] join essid | leave | known | forget essid");
 	remember := 0;
 	open := 0;
+	force := 0;
 	while((c := arg->opt()) != 0)
 		case c {
 		'i' =>	ifc = arg->earg();
 		'r' =>	remember = 1;
 		'n' =>	open = 1;
+		'f' =>	force = 1;
 		* =>	arg->usage();
 		}
 	argv = arg->argv();
@@ -92,10 +102,12 @@ init(nil: ref Draw->Context, argv: list of string)
 		essid := hd tl argv;
 		for(l := tl tl argv; l != nil; l = tl l)
 			essid += " " + hd l;	# a name may have blanks
-		if(open && remember)
+		if(open && remember || force && !open)
 			arg->usage();
-		if(open)
-			err = joinopen(essid);
+		if((err = badessid(essid)) != nil)
+			;
+		else if(open)
+			err = joinopen(essid, force);
 		else
 			err = join(essid, remember);
 	"leave" =>
@@ -109,7 +121,8 @@ init(nil: ref Draw->Context, argv: list of string)
 		essid := hd tl argv;
 		for(l := tl tl argv; l != nil; l = tl l)
 			essid += " " + hd l;
-		err = forget(essid);
+		if((err = badessid(essid)) == nil)
+			err = forget(essid);
 	* =>
 		arg->usage();
 	}
@@ -311,14 +324,20 @@ scanline(s: string): ref Net
 	}
 	if(essid == "")
 		return nil;		# a hidden network: nothing to join by name
+	if(badessid(essid) != nil)
+		return nil;		# no name: it could not be a line, or joined by one
 	return ref Net(essid, rssi, ch, auth);
 }
 
-# one entry per name, its strongest access point's
+# One entry for a name and whether it is open, its strongest access
+# point's.  It was one for a name: a stranger's open access point,
+# stronger, under the name of a network this machine has a key for
+# made that network's one row read "open", and joining the row
+# associated in clear.
 merge(l: list of ref Net, n: ref Net): list of ref Net
 {
 	for(p := l; p != nil; p = tl p)
-		if((hd p).essid == n.essid){
+		if((hd p).essid == n.essid && ((hd p).auth == "open") == (n.auth == "open")){
 			if(n.signal > (hd p).signal)
 				*hd p = *n;
 			return l;
@@ -433,8 +452,12 @@ join(essid: string, remember: int): string
 
 # an open network: no supplicant, the driver told no encryption and the
 # name, its association awaited, then an address as for any other
-joinopen(essid: string): string
+joinopen(essid: string, force: int): string
 {
+	# A name there is a key for is a protected network's.  One offered
+	# open under it is another network, whoever runs it.
+	if(!force && holds(essid))
+		return sys->sprint("factotum holds a key for %q: an open network of that name is not the one that key is for (another's, or an imitation). -n -f joins it all the same; wifi forget drops the key", essid);
 	stopwpa();
 	(cfd, nil, err) := conversation();
 	if(err != nil)
@@ -676,11 +699,34 @@ forget(essid: string): string
 # /n/dos/wifi, as init reads it: "essid <name>" and "password <rest of line>"
 keep(essid, pass: string): string
 {
+	# each is a line of the file: a line break in one was the lines after it
+	if(badessid(essid) != nil || ctlchar(pass))
+		return "a name or passphrase with a control character in it is not kept";
 	fd := sys->create(Wififile, Sys->OWRITE, 8r600);
 	if(fd == nil)
 		return sys->sprint("%s: %r", Wififile);
 	if(sys->fprint(fd, "essid %s\npassword %s\n", essid, pass) < 0)
 		return sys->sprint("%s: %r", Wififile);
+	return nil;
+}
+
+ctlchar(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			return 1;
+	return 0;
+}
+
+# why a name is no network's, or nil: 802.11's 1 to 32 bytes, and no
+# control character (it is a line here and there)
+badessid(essid: string): string
+{
+	n := len array of byte essid;
+	if(n < 1 || n > 32)
+		return "a network's name is 1 to 32 bytes";
+	if(ctlchar(essid))
+		return "a network's name has no control character in it";
 	return nil;
 }
 

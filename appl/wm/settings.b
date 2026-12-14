@@ -2158,6 +2158,16 @@ writectl(path, cmd: string): int
 	return len cmd;
 }
 
+# the radio's chip id as ifc's ifstats gives it ("0x4345", "0xa9a6"), or nil
+wifichip(ifc: string): string
+{
+	(nil, ws) := sys->tokenize(readfile(ifc + "/ifstats"), " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws)
+		if(hd ws == "chip:")
+			return hd tl ws;
+	return nil;
+}
+
 readfile(path: string): string
 {
 	return tread(path, Waitfile);
@@ -2373,8 +2383,12 @@ netwifi()
 	slist("wl", 6);
 	for(i := 0; i < len wifi_rows; i++){
 		row := wifi_rows[i];
-		if(member(wifi_nets[i], wifi_known))
-			row += "  · key in factotum";
+		if(member(wifi_nets[i], wifi_known)){
+			if(wifi_sec[i] == "open")
+				row += "  · open: not the network the key is for";
+			else
+				row += "  · key in factotum";
+		}
 		tk->cmd(top, ".content.sec.in.wl.lb insert end " + tk->quote(row));
 	}
 	tk->cmd(top, "frame .content.sec.in.wb -background " + c_bg);
@@ -2741,6 +2755,13 @@ netaction(verb: string)
 			return;
 		}
 		if(wifi_sec[i] == "open"){
+			# a name a key is held for is a protected network's: an
+			# open one under it is another's, or an imitation
+			if(member(wifi_nets[i], wifi_known)){
+				flashstatus("not joined: a key is held for " + wifi_nets[i] +
+					", and this row is an open network of that name (not the one the key is for). Forget key first to join it open.");
+				return;
+			}
 			tk->cmd(top, ".content.sec.in.wpass delete 0 end");
 			flashstatus("joining " + wifi_nets[i] + " (open: no encryption)...");
 			spawn worker("wifijoin", "wifi" :: "-i" :: wifi_ifc :: "-n" :: "join" :: wifi_nets[i] :: nil, nil);
@@ -2773,11 +2794,13 @@ netaction(verb: string)
 		if(verb == "btoff")
 			v = "down";
 		flashstatus("Bluetooth " + v + "...");
-		# Bluetooth on wants the Wi-Fi radio's power save on and its
-		# coexistence mode 4: they share an antenna, and without them
-		# LE connections fail while Wi-Fi is associated or busy (init
+		# Bluetooth on wants a CYW43455's (3B+, Pi 4, Pi 5) Wi-Fi power
+		# save on and coexistence mode 4: they share an antenna, and
+		# without them LE connections fail while Wi-Fi is associated or
+		# busy. The Zero 2 W's CYW43436 keeps the firmware's own: with
+		# them its Wi-Fi loses its link and stalls under load (init
 		# does the same at boot)
-		if(verb == "bton" && wifi_ifc != nil &&
+		if(verb == "bton" && wifi_ifc != nil && wifichip(wifi_ifc) == "0x4345" &&
 		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil){
 			sys->fprint(pfd, "pm 2");
 			sys->fprint(pfd, "btcmode 4");

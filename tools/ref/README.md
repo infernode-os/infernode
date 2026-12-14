@@ -99,7 +99,10 @@ Making the corpus's references needs the host's Liberation fonts
 `mirror.py` fetches live sites on the host and caches them, rewriting
 their URLs to point back at itself, so both browsers render the same
 bytes and Charon, which fetches through webfs, needs no route to the
-site. `--offline` replays only the cache.
+site. `--offline` replays only the cache.  `--scripts` also rewrites the URLs inside
+JavaScript and JSON and answers POSTs, so that script-heavy sites load
+their chunks from the mirror: for timing a page's scripts
+(docs/JS-ENGINE.md), not for comparing renderings.
 
 Pieces: `shot.js` (Chromium, via Playwright), `p9img.py` (reads Inferno
 images), `tests/charonbatch.b` (renders a list of pages in one emu).

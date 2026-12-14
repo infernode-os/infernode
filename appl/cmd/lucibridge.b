@@ -1871,7 +1871,15 @@ speakable(text: string): string
 	(nil, lines) := sys->tokenize(text, "\n");
 	for(; lines != nil; lines = tl lines) {
 		l := hd lines;
-		if(len l >= 3 && l[0:3] == "```") {
+		# a fence is a fence after spaces too: what is left of an answer
+		# whose beginning was said as it came (speakstream) begins with
+		# the space after that sentence, and its block's first fence was
+		# missed, the code said and the words after it left out
+		# (tests/host/lucibridge_speak_test.sh)
+		f := 0;
+		while(f < len l && (l[f] == ' ' || l[f] == '\t'))
+			f++;
+		if(len l >= f + 3 && l[f:f+3] == "```") {
 			incode = !incode;
 			continue;
 		}

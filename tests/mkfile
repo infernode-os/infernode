@@ -45,6 +45,7 @@ TARG=\
 	asyncio_test.dis\
 	speechfake.dis\
 	mickeytap.dis\
+	webrefuse.dis\
 	audiodev_test.dis\
 	bthci_test.dis\
 	l2cap_test.dis\

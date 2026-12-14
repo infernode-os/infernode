@@ -479,7 +479,15 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
-		return;	# superseded or stopped
+		# superseded or stopped.  The page made is closed, as one that
+		# is left is: unclosed, its boxes (which point at their parents)
+		# and through them its document wait for the collector, and
+		# twenty links clicked one after another held twenty pages.
+		if(pg != nil)
+			pg.close();
+		if(ep != nil)
+			ep.close();
+		return;
 	}
 	if(pg == nil) {
 		old := s.pg;

@@ -13,7 +13,11 @@
 # 20 s in a 384 MB heap: the pool refuses nothing, the heap stays under
 # 200 MB, the boxes alive are under five trees' worth (it left 37), the script is
 # still running at the end (it counts in the title), and the page before
-# it is given back when it is left.  Skipped without python3.
+# it is given back when it is left.  Then twenty loads asked for one
+# after another, each overtaking the last: a page whose load was
+# overtaken was dropped unclosed, and all twenty stayed (random clicking
+# on links filled 1.5 GB so); now they are closed, and one is left.
+# Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
@@ -64,6 +68,8 @@ webfs
 fn heap { grep heap /dev/memory | sed 's/^ *//; s/ .*//' }
 # the boxes alive: the largest count of one type of layout's
 fn boxes { grep 'layout.dis type' /dev/heaptypes | sed 's/^ *//; s/ .*//' | sort -n | sed -n '\$p' }
+# the documents' nodes alive: the largest count of one type of Dom's
+fn nodes { grep 'dom.dis type' /dev/heaptypes | sed 's/^ *//; s/ .*//' | sort -n | sed -n '\$p' }
 wm/charon -h $u/plain >[2] /dev/null &
 n=0
 while {! ftest -e '#scharon/fs' && ! ~ \$n 30} {sleep 1; n=\`{expr \$n + 1}}
@@ -82,6 +88,11 @@ echo R_BOXES \`{boxes}
 echo open $u/plain > /n/cc/ctl
 sleep 8
 echo R_AFTER \`{heap}
+echo R_NODES0 \`{nodes}
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 {echo open $u/plain > /n/cc/ctl}
+sleep 15
+echo R_NODES \`{nodes}
+echo R_BURST \`{heap}
 echo R_END
 SH
 out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=384m -pmain=256m -pimage=256m -g800x600 -r"$ROOT" /dis/sh.dis -c \
@@ -111,6 +122,10 @@ b0=$(val BOXES0); b=$(val BOXES)
 a=$(val AFTER)
 [ -n "$a" ] && [ "$a" -lt 104857600 ] && pass "the page left is given back ($((a / 1048576)) MB)" ||
 	fail "${a:-?} bytes held after the page was left"
+n0=$(val NODES0); n=$(val NODES); h=$(val BURST)
+[ -n "$n0" ] && [ -n "$n" ] && [ "$n0" -gt 1000 ] && [ "$n" -lt $((4 * n0)) ] && [ -n "$h" ] && [ "$h" -lt 157286400 ] &&
+	pass "twenty loads each overtaken by the next leave no page behind ($n nodes alive, $n0 for a page; $((h / 1048576)) MB)" ||
+	fail "after twenty loads overtaken: ${n:-?} nodes alive, ${n0:-?} for a page, ${h:-?} bytes"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | tail -30 | sed 's/^/    /'
 exit 1

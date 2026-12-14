@@ -17,8 +17,11 @@ Mickey: module
 	init:	fn(speechdir: string, notify: chan of int);
 	# the key went down: held, by something that will call up (a
 	# button, a finger); not held, a key with no release: a tap
-	down:	fn(held: int, sendpath: string);
-	up:	fn();
+	# ms is when it happened (the pointer event's msec, sys->millisec's
+	# clock), 0 for now: a tap is told from a hold by how long the key
+	# was down, not by when a busy machine came to hear of its release
+	down:	fn(held: int, sendpath: string, ms: int);
+	up:	fn(ms: int);
 	state:	fn(): int;
 	# why the key last could not open the microphone, for showing;
 	# nil when it could, and from the next press

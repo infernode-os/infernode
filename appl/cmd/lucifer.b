@@ -1254,7 +1254,7 @@ opensettings()
 		setexpandedzone(1);
 }
 
-micdown(held: int)
+micdown(held: int, ms: int)
 {
 	if(micstate == nil)
 		return;
@@ -1269,13 +1269,13 @@ micdown(held: int)
 	path: string;
 	if(actid >= 0)
 		path = sys->sprint("%s/activity/%d/conversation/input", mountpt, actid);
-	mickey->down(held, path);
+	mickey->down(held, path, ms);
 }
 
-micup()
+micup(ms: int)
 {
 	if(mickey != nil)
-		mickey->up();
+		mickey->up(ms);
 }
 
 # KLUDGE-MOBILE-ACCORDION-INFR-119
@@ -3159,7 +3159,7 @@ mouseproc()
 			prevb = p.buttons;
 			if(p.buttons == 0) {
 				micpressed = 0;
-				micup();
+				micup(p.msec);
 			}
 			continue;
 		}
@@ -3222,7 +3222,7 @@ mouseproc()
 			if(micx0 >= 0 && (p.buttons & 1) && (wasdown & 1) == 0 &&
 			   p.xy.y < mainwin.r.min.y + headerh && p.xy.x >= micx0) {
 				micpressed = 1;
-				micdown(1);
+				micdown(1, p.msec);
 				continue;
 			}
 			# Touch: tile-strip (activity bar) touch gesture.  A press
@@ -3368,7 +3368,7 @@ kbdproc()
 
 		# Ctrl+Space, anywhere: the microphone (togglemic)
 		if(c == 0 && escstate == 0) {
-			micdown(0);
+			micdown(0, 0);
 			continue;
 		}
 

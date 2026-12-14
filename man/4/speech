@@ -197,6 +197,12 @@ a count of what the user has said to be acted on (by which an agent's
 bridge tells a spoken message from a typed one), and
 .BR level ,
 the last talk's noise floor and peak (RMS).
+.B ended
+says how the last talk ended, when something ended it: the microphone's
+own account of the pause (how long it was open, how much was the
+talker's), or who else did
+.RB ( "stop written" ,
+a hearer gone).
 Speech is told from quiet relative to that floor, not by a fixed
 loudness: microphones differ by ten times.
 The voice, language, model, duplex, agentmic, answer and wake phrase are kept in the settings file

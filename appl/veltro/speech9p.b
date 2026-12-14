@@ -92,6 +92,7 @@ heardn := 0;		# what the user has said to be acted on (talk's finals, commands),
 talked := 0;		# the microphone has been used on this machine: kept in the settings
 micfloor := 0;		# the last talk's noise floor and peak (RMS): ctl's "level"
 micpeak := 0;
+micended := "";		# how the last talk's microphone ended it, if it did: ctl's "ended"
 micarm: chan of int;		# to the microphone's process: end at a pause
 
 # talk ended by a pause (talk's "pause"): once something has been said,
@@ -274,7 +275,7 @@ serve(f: array of ref Sys->FileIO)
 		e: string;
 		case word(string data) {
 		"start" =>	e = talkon();
-		"stop" =>	talkoff();
+		"stop" =>	talkoff("stop written");
 		"pause" =>
 			# the talk that is on ends itself at the speaker's pause
 			if(!talking)
@@ -381,13 +382,14 @@ serve(f: array of ref Sys->FileIO)
 		if(!talking || seq != talkseq)
 			continue;
 		if(said){
-			talkoff();
+			talkoff(nil);
 			alt { chimec <-= "stop" => ; * => ; }
 		}else{
 			# nothing was said: nothing goes to the engine, and
 			# whoever waits for this utterance's final has an empty one
 			micstop <-= 1;
 			talking = 0;
+			micended = "nothing said: " + micended;
 			enginectl("cancel");
 			startstandby();
 			post("final confidence=0");
@@ -430,7 +432,7 @@ serve(f: array of ref Sys->FileIO)
 				}
 			}
 			if(heartalk){
-				talkoff();
+				talkoff("the hearer has its words");
 				heartalk = 0;
 			}
 			telltalkers();
@@ -522,7 +524,7 @@ hearend(fid, isask: int)
 			continue;
 		if(heartalk){
 			# the final, when it comes, answers
-			talkoff();
+			talkoff("the hearer's read ended");
 			heartalk = 0;
 		}else if(isask && !(talking && talkseq > h.seq)){
 			# nothing begun in time: nothing heard
@@ -1054,6 +1056,8 @@ ctlstatus(): string
 	s += "answer " + answer + "\n";
 	s += "heard " + string heardn + "\n";
 	s += "level " + string micfloor + " " + string micpeak + "\n";
+	if(micended != "")
+		s += "ended " + micended + "\n";
 	if(saylag >= 0)
 		s += "saylag " + string saylag + "\n";
 	if(openline)
@@ -1352,15 +1356,20 @@ talkon(): string
 	micarm = chan[1] of int;
 	talking = 1;
 	talkseq++;
+	micended = "";
 	spawn micproc(mic, afd, micstop, micarm, talkseq);
 	telltalkers();
 	return nil;
 }
 
-talkoff()
+# why: how it came to end, for ctl's "ended"; nil when the microphone
+# has said (its pause)
+talkoff(why: string)
 {
 	if(!talking)
 		return;
+	if(why != nil)
+		micended = why;
 	micstop <-= 1;
 	talking = 0;
 	owners = append(owners, "talk");
@@ -1441,8 +1450,10 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		# whole ones first: counted a read at a time, each rule ran at
 		# another speed on each machine.
 		got := sys->read(mic, buf[nbuf:], len buf - nbuf);
-		if(got <= 0)
+		if(got <= 0){
+			micended = sys->sprint("the microphone gave no more after %d ms: %r", total / Micchunk * 20);
 			return;
+		}
 		# duplex half: what plays is not heard back
 		if(speaking && duplex == "half"){
 			nbuf = 0;
@@ -1541,6 +1552,9 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 			if(nheld > 0)
 				sys->write(afd, held, nheld);
 			nheld = 0;
+			# why, in ms, for whoever asks what happened (ctl)
+			micended = sys->sprint("pause said %d open %d quiet %d voice %d voiced %d taken %d",
+				said, total / Micchunk * 20, quiet / Micchunk * 20, v.voice, v.voiced, taken);
 			pausec <-= (seq, said);
 		}
 	}
@@ -2011,7 +2025,7 @@ drophearer(fid, isask: int)
 			n = hd l :: n;
 	hearers = n;
 	if(heartalk && n == nil){
-		talkoff();
+		talkoff("the hearer went");
 		heartalk = 0;
 	}
 	telltalkers();

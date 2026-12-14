@@ -44,6 +44,7 @@ TARG=\
 	awk_test.dis\
 	asyncio_test.dis\
 	speechfake.dis\
+	mickeytap.dis\
 	audiodev_test.dis\
 	bthci_test.dis\
 	l2cap_test.dis\

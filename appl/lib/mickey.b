@@ -51,7 +51,7 @@ why(): string
 	return lastwhy;
 }
 
-down(held: int, sendpath: string)
+down(held: int, sendpath: string, ms: int)
 {
 	if(sys == nil)
 		return;
@@ -72,7 +72,9 @@ down(held: int, sendpath: string)
 		return;
 	}
 	hold = held;
-	press = sys->millisec();
+	press = ms;
+	if(press == 0)
+		press = sys->millisec();
 	want = nil;
 	if(!held)
 		want = "pause";
@@ -81,12 +83,19 @@ down(held: int, sendpath: string)
 	spawn start(contains(t, "asked"), sendpath);
 }
 
-up()
+up(ms: int)
 {
 	if(!hold)
 		return;
 	hold = 0;
-	if(sys->millisec() - press >= Holdms)
+	# How long the key was down, by the events' own times.  By the time
+	# the release was dealt with, a phone that was busy (a model loading,
+	# the agent at work) made every tap a hold let go: the microphone
+	# opened and shut, and the question was said to nothing (iPhone,
+	# 2026-12-14).
+	if(ms == 0)
+		ms = sys->millisec();
+	if(ms - press >= Holdms)
 		end("stop");
 	else
 		end("pause");

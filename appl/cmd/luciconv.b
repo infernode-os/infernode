@@ -246,7 +246,7 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 			if(p.buttons == 0) {
 				micpressed = 0;
 				if(mickey != nil)
-					mickey->up();
+					mickey->up(p.msec);
 				redrawconv();
 			}
 			continue;
@@ -309,7 +309,7 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 			# Check mic button first
 			if(micrect.dx() > 0 && micrect.contains(p.xy)) {
 				micpressed = 1;
-				startvoice(1);
+				startvoice(1, p.msec);
 				redrawconv();
 			} else {
 				# Check for dialogue button clicks first
@@ -379,7 +379,7 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 		0 =>
 			# NUL.  Ctrl+Space is Lucifer's microphone (dictate(1)),
 			# taken before keys are routed, so it does not come here
-			startvoice(0);
+			startvoice(0, 0);
 		1 =>
 			# Ctrl-A — beginning of line
 			inputpos = 0;
@@ -1224,7 +1224,7 @@ micpressed := 0;	# the press on the microphone has not been let go
 
 # the microphone key (mickey.m): held, it hears until let go; tapped,
 # until the speaker pauses; what is heard is sent
-startvoice(held: int)
+startvoice(held: int, ms: int)
 {
 	if(mickey == nil) {
 		mickey = load Mickey Mickey->PATH;
@@ -1234,7 +1234,7 @@ startvoice(held: int)
 		}
 		mickey->init("/mnt/speech", micnotify);
 	}
-	mickey->down(held, sys->sprint("%s/activity/%d/conversation/input", mountpt_g, actid_g));
+	mickey->down(held, sys->sprint("%s/activity/%d/conversation/input", mountpt_g, actid_g), ms);
 }
 
 # --- Word wrapping ---

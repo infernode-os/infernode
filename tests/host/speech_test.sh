@@ -231,8 +231,8 @@ bytes=$(sed -n 's/^final heard \([0-9]*\) bytes$/\1/p' "$T/cmd.listen" | head -1
 # the same tone at 1500 (13 dB under).
 python3 -I - "$T" <<'PY'
 import sys, struct, math
-def tone(amp, secs):
-    return b''.join(struct.pack('<hh', v, v) for v in (int(amp * math.sin(2 * math.pi * 700 * i / 48000)) for i in range(int(48000 * secs))))
+def tone(amp, secs, hz=700):
+    return b''.join(struct.pack('<hh', v, v) for v in (int(amp * math.sin(2 * math.pi * hz * i / 48000)) for i in range(int(48000 * secs))))
 T = sys.argv[1]
 rooms = {
     'others':  [(7000, 1.5), (1500, 7.0)],                          # the room talks on after the talker stops
@@ -243,18 +243,20 @@ rooms = {
     'mm':      [(9000, 0.25), (0, 0.4), (2000, 2.0)],               # a moment of someone louder, then the talker
     'lead':    [(1500, 2.0), (7000, 1.5), (1500, 5.0)],             # the room talking as the microphone opens, then the talker over it
     'near':    [(7000, 1.5), (2800, 6.0)],                          # the room's other voice only 8 dB under the talker
+    # the machine's own sound for "listening" (660 then 880 Hz), late and loud in the microphone, then the talker
+    'chime':   [(0, 0.6), (7500, 0.07, 660), (7500, 0.09, 880), (0, 1.0), (3000, 2.0)],
 }
 for name, parts in rooms.items():
     with open(T + '/room.' + name + '.raw', 'wb') as f:
-        for amp, secs in parts:
-            f.write(tone(amp, secs))
+        for part in parts:
+            f.write(tone(*part))
 PY
-for c in others resumes alone soft bang mm lead near; do
+for c in others resumes alone soft bang mm lead near chime; do
 	INFERNODE_AUDIO_FAKE=1 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -r"$ROOT" \
 		/dis/sh.dis -c "bind -c /$T /tmp; run /tests/speech/pause.sh $c" \
 		</dev/null >>"$LOG.pause" 2>&1 || true
 done
-if [ "$(grep -c '^R done' "$LOG.pause")" = 8 ]; then
+if [ "$(grep -c '^R done' "$LOG.pause")" = 9 ]; then
 	ms=$(num pause.others heard)
 	has pause.others.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
 		pass "pause: others talking on do not keep the microphone open (off by 5 s, ${ms} ms to the engine of 8.5 s)" ||
@@ -282,8 +284,26 @@ if [ "$(grep -c '^R done' "$LOG.pause")" = 8 ]; then
 	ms=$(num pause.near heard)
 	has pause.near.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
 		pass "pause: another voice 8 dB under the talker's does not keep the microphone open (${ms} ms)" || fail "pause, a voice 8 dB under: $(f pause.near.at5), ${ms} ms"
+	ms=$(num pause.chime heard)
+	has pause.chime.at2 '^talk on' && [ "${ms:-0}" -ge 3600 ] && [ "${ms:-0}" -le 4500 ] &&
+		pass "pause: the machine's own chime in the microphone is not the talker (talk on at 2 s, ${ms} ms)" ||
+		fail "pause, the chime heard late: $(f pause.chime.at2) at 2 s, ${ms} ms to the engine (iPhone, 2026-12-14: the first talk after a start closed 1.2 s on)"
 else
 	fail "the pause driver did not finish"; tail -5 "$LOG.pause"
+fi
+
+# The microphone key: a tap is a tap however late the machine hears of
+# its release (tests/mickeytap.b: let go 120 ms after the press, dealt
+# with 900 ms after it).
+INFERNODE_AUDIO_FAKE=1 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -r"$ROOT" \
+	/dis/sh.dis -c "bind -c /$T /tmp; run /tests/speech/tap.sh" \
+	</dev/null >"$LOG.tap" 2>&1 || true
+if grep -q '^R done' "$LOG.tap"; then
+	has tap.tap '^talk on' && pass "the key: a tap whose release is seen late is still a tap (the microphone stays open)" ||
+		fail "the key, a tap seen late: $(f tap.tap) (iPhone, 2026-12-14: taken for a hold let go, the microphone shut at once)"
+	has tap.hold '^talk off' && pass "the key: held and let go, the microphone shuts" || fail "the key, a hold let go: $(f tap.hold)"
+else
+	fail "the key's driver did not finish"; tail -5 "$LOG.tap"
 fi
 
 exit $failed

@@ -63,6 +63,16 @@ static struct {
 } ptrq;
 
 /*
+ * How long ago what is being tracked happened, ms: set (and cleared) by
+ * a source that hears of its events late and knows when they were.  A
+ * touch has its own time; the thread that hands touches over can be
+ * held up for most of a second (an iPhone's audio session starting),
+ * and a tap whose release was stamped on arrival was a press of 0.9 s:
+ * a hold (2026-12-14).
+ */
+ulong	mouselate;
+
+/*
  * called by any source of pointer data
  */
 void
@@ -76,7 +86,7 @@ mousetrack(int b, int x, int y, int isdelta)
 		x += mouse.v.x;
 		y += mouse.v.y;
 	}
-	msec = osmillisec();
+	msec = osmillisec() - mouselate;
 	if(0 && b && (mouse.v.b ^ b)&0x1f){
 		if(msec - mouse.v.msec < 300 && mouse.lastb == b
 		   && abs(mouse.v.x - x) < 12 && abs(mouse.v.y - y) < 12)

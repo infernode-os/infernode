@@ -120,6 +120,8 @@ newstr(s: string): int
 	strsince++;
 	if(strsince > gcstrlimit)
 		gcwanted = 1;
+	if((strsince & 16rfff) == 0)
+		lowmemcheck();
 	return h;
 }
 
@@ -454,6 +456,27 @@ objinit()
 # a realm's budget: the rows it may hold (docs/JS-ENGINE.md §10, per-realm accounting)
 Maxrows := 4*1024*1024;
 
+# The emulator's heap is every program's, and a page's scripts can fill
+# it (a news site's advertising made 830,000 objects in five seconds:
+# 1 GB).  The host says when it is nearly full (Shared.lowmem).  A realm
+# holding this many rows that then asks for more is the one filling it,
+# and ends: raised here, in the middle of what it was doing, and again at
+# the next allocations if something caught it on the way.  The page's
+# loop (jsdom.b) ends the realm, which frees all of it.  A small realm
+# (another window's) is left alone.
+Lowmemrows: con 65536;
+Lowmem: con "js:lowmem";
+pgshared: ref Js->Shared;	# the host's, for a page's realm
+
+lowmemcheck()
+{
+	if(pgshared == nil || !pgshared.lowmem)
+		return;
+	if(nobj - nofree < Lowmemrows && nstr - nsfree < 4*Lowmemrows)
+		return;
+	raise Lowmem;
+}
+
 objgrow()
 {
 	n := 2 * len okind;
@@ -495,6 +518,8 @@ newobj(kind, proto: int): int
 	odata[h] = nil;
 	if(++objsince > gcobjlimit)
 		gcwanted = 1;
+	if((objsince & 16r3ff) == 0)
+		lowmemcheck();
 	return h;
 }
 

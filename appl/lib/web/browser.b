@@ -57,6 +57,16 @@ init(d: ref Draw->Display): string
 		locktick = chan of int;
 		spawn lockticker();
 	}
+	if(jsshared == nil) {
+		jsshared = ref Js->Shared(nil, nil, 0);
+		# opened here: later there may be no devices, and no /dev/memory
+		# in the name space (charon.b's nodevices, /lib/charon/confine)
+		mfd := sys->open("/dev/memory", Sys->OREAD);
+		if(mfd == nil)
+			mfd = sys->open("#c/memory", Sys->OREAD);
+		if(mfd != nil)
+			spawn memwatch(mfd, jsshared);
+	}
 	html->init();
 	html->scripting(1);	# what it parses is a running script's (hparse)
 	css->init();
@@ -3440,8 +3450,6 @@ jsshared: ref Js->Shared;
 
 realmrun(r: ref Realm, pidc: chan of int)
 {
-	if(jsshared == nil)
-		jsshared = ref Js->Shared(nil, nil);
 	# a group of its own before it is known: endrealm kills r.pid's
 	# group, and until the engine confined the realm (its own new
 	# group, in confine) that was the browser's.  A page left while its
@@ -3467,6 +3475,41 @@ realmrun(r: ref Realm, pidc: chan of int)
 	if(err != nil)
 		sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
 	dropealm(r);
+}
+
+# The emulator's heap is one pool, every program's.  A page's scripts
+# that fill it leave none for the page's pictures, the window, or
+# anything else running (bbc.com/news, some loads: 1 GB in ten seconds,
+# then no images, and Tk's own process killed).  The engine cannot see
+# the pool (a realm has no devices), so it is watched here, and realms
+# are told while less than Memreserve of it is free (and at least
+# Memfloor): the one that holds a great deal and asks for more then ends
+# (jsval.b's lowmemcheck).
+Memevery: con 100;	# ms
+Memreserve: con 5;	# a fifth
+Memfloor: con 48*1024*1024;
+
+memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
+{
+	buf := array[2048] of byte;
+	for(;;) {
+		sys->sleep(Memevery);
+		n := sys->pread(fd, buf, len buf, big 0);
+		if(n <= 0)
+			continue;
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines) {
+			(nf, f) := sys->tokenize(hd lines, " \t");
+			if(nf < 8 || hd tl tl tl tl tl tl tl f != "heap")
+				continue;
+			cur := big hd f;
+			max := big hd tl f;
+			reserve := max / big Memreserve;
+			if(reserve < big Memfloor)
+				reserve = big Memfloor;
+			sh.lowmem = max > big 0 && max - cur < reserve;
+		}
+	}
 }
 
 # for testing the engine: /env/jsstress, its collector runs every n
@@ -3765,6 +3808,11 @@ realmhelper(r: ref Realm)
 		q := <-r.reqs;
 		pick rq := q {
 		Quit =>
+			# what the realm started (its timers' sleepers, its
+			# fetches) goes with it, however it ended: a realm that
+			# ended itself (out of memory) is not endrealm's to reap,
+			# and while one of them lives so does all it made
+			spawn reap(r.pid);
 			return;
 		Changed =>
 			# laid out now rather than at the next paint, so images

@@ -136,6 +136,11 @@ Js: module
 	Shared: adt {
 		code:	ref Image;	# nil until a realm has made it
 		pages:	ref Pagecode;	# the pages' own scripts, compiled: nil until a realm has one to keep
+		# Set by the host while the emulator's heap is nearly full, and
+		# cleared when it is not: a realm that holds much of it and
+		# asks for more ends (its page stays), before the rest of the
+		# system has nothing left.
+		lowmem:	int;
 	};
 
 	# The code of scripts the session's pages ran, kept for its later

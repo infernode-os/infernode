@@ -18,6 +18,8 @@
 pgh: ref Js->Host;
 pgd: ref Dom->Doc;
 pghooks := -1;		# the prelude's hooks object
+pgfatal: string;	# why the realm must end (out of memory); the loop returns it
+Nomem: con "out of memory";	# as the Dis VM raises it: "out of memory: heap"
 pgt0 := 0;		# when the page started, for performance.now()
 # where a page's time went (/env/jstime): the preludes, its scripts
 # (parsed, compiled, run), every task, and when the last one ended
@@ -126,6 +128,8 @@ page1(h: ref Js->Host): string
 	if(ierr != nil)
 		return ierr;
 	pgh = h;
+	pgshared = h.shared;
+	pgfatal = nil;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
 	cookfd = nil;
@@ -201,7 +205,10 @@ page1(h: ref Js->Host): string
 	hook("start", nil);
 	if(h.profile > 0)
 		pageconsole("profile of the load:\n" + profiled(30));
-	for(;;) alt {
+	for(;;) {
+	if(pgfatal != nil)
+		return pgfatal;
+	alt {
 	e := <-h.events =>
 		pick ev := e {
 		Quit =>
@@ -238,6 +245,7 @@ page1(h: ref Js->Host): string
 		}
 		hook("fetched", array[] of {num(real f.id), num(real f.status), strv(f.statustext),
 			strv(tojs(f.url)), strv(f.header), body, strnil(f.err), raw});
+	}
 	}
 }
 
@@ -350,7 +358,14 @@ hook(name: string, args: array of V): int
 		failcode = nil;
 		sp = sp0;
 		nframe = nf;
-		pageconsole("internal error: " + e + where);
+		# out of memory, the emulator's or nearly: the realm ends
+		# (page1's loop), since what it holds is what there is none of
+		if(e == Lowmem || len e >= len Nomem && e[0:len Nomem] == Nomem) {
+			if(pgfatal == nil)
+				pageconsole("the page's scripts were stopped: they used all the memory there is");
+			pgfatal = "out of memory";
+		} else
+			pageconsole("internal error: " + e + where);
 	}
 	jarflush();
 	ntasks++;

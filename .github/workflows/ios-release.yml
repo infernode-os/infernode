@@ -46,8 +46,10 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Checks give way to newer pushes; an upload (tag or manual run) is never aborted.
+  # The event is part of the group, so a push's check can never cancel an
+  # upload (tag or manual run) on the same branch; checks give way to newer
+  # pushes, and an upload is never aborted.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 
 jobs:

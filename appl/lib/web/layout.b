@@ -243,6 +243,39 @@ setreuse(on: int)
 	reuseon = on;
 }
 
+# The tree a build replaced.  Its boxes point at their parents, so
+# nothing frees them but the collector, which takes many seconds over a
+# large heap, and a script that changes the page builds it again several
+# times a second: a class set every 50 ms on a page of 3000 elements
+# left 37 trees in 5 s, and filled a 1 GB heap in 10 (bbc.com/sport, by
+# its advertising, in 30).  A box whose parent is still its old one was
+# not given back to the new tree (build's setparents gave those their
+# new parents, and they are whole subtrees): it is cut from its parent
+# and from what lay() hung on it, and with no cycle left goes at once.
+discard(old, new: ref Box)
+{
+	if(old == nil || old == new)
+		return;
+	cutbox(old);
+}
+
+cutbox(b: ref Box)
+{
+	kids := b.kids;
+	for(i := 0; i < len kids; i++) {
+		k := kids[i];
+		if(k != nil && k.parent == b) {
+			k.parent = nil;
+			cutbox(k);
+		}
+	}
+	if(b.orth != nil)
+		cutbox(b.orth);
+	b.pos = nil;
+	b.gbase = nil;
+	b.icbsplit = nil;
+}
+
 reusedone(d: ref Doc)
 {
 	if(reuse != nil) {

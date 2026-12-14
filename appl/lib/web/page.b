@@ -426,6 +426,8 @@ rebuild(p: ref Pg)
 	phase("rebuild: inline svgs");
 	if(layoutcheck && old != nil)
 		checklayout(p);
+	layout->discard(old, p.root);
+	old = nil;
 	if(!incq)
 		cqpass(p);
 }
@@ -1806,6 +1808,7 @@ Pg.close(p: self ref Pg)
 	}
 	# and what layout kept of it, and its background images
 	layout->forgetdoc(p.doc);
+	layout->discard(p.root, nil);
 	if(bgpage == p) {
 		layout->clearbgimages();
 		bgpage = nil;

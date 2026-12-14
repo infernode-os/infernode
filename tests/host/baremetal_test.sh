@@ -3014,7 +3014,9 @@ UVOUT="$(shell_session "$BUILD/$PLAT-kernel.img" \
         'for(n in 1 2 3 4 5 6 7 8) {/dis/tests/drvnsprobe.dis ep$n.0 /dev/keyboard /dev/consctl}; echo PROBES-DONE' \
         'ls /dev/sysctl /n /net/tcp/clone; echo SHELL-STILL-WHOLE')"
 QEMUARGS="$SAVEDARGS"
-UVOUT="$(tr -d '\r' <<<"$UVOUT")"
+# the shell's prompt goes before the first line each command prints
+# ("; BUS ...", "; PROBE ep1.0"): take it off so the checks can anchor
+UVOUT="$(tr -d '\r' <<<"$UVOUT" | sed -E 's/^(; )+//')"
 printf '%s\n' "$UVOUT" > "$BUILD/$PLAT-shell-usbview.txt"
 [[ "$VERBOSE" -eq 1 ]] && { echo "  --- usb views ---"; echo "$UVOUT"; }
 NVIEW=$(grep -c '^VIEW [0-9]* ep' <<<"$UVOUT")

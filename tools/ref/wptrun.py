@@ -63,8 +63,12 @@ def parse(path):
         if rel in ('match', 'mismatch'):
             href = attr(HREFRE, tag)
             if href:
-                href = href.split('#')[0]
-                if href.startswith('/'):
+                # a URL's surrounding blanks are not part of it, and
+                # about:blank is a page with nothing on it
+                href = href.split('#')[0].strip()
+                if href == 'about:blank':
+                    refs.append((rel, os.path.join(WPTROOT, 'css/reference/blank.html')))
+                elif href.startswith('/'):
                     refs.append((rel, os.path.normpath(os.path.join(WPTROOT, href[1:]))))
                 else:
                     refs.append((rel, os.path.normpath(os.path.join(os.path.dirname(path), href))))

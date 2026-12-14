@@ -230,3 +230,5 @@ css/css-display/run-in/run-in-relpos-between-002.xht
 css/css-display/run-in/run-in-display-none-between-003.xht
 # 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
 css/css-flexbox/flex-aspect-ratio-img-column-010.html
+# 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-128.xht

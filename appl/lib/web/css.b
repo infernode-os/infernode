@@ -764,8 +764,12 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 			roots := parsesellist(trim(prelude[0].kids), parent);
 			if(roots == nil)
 				return (nil, i);
-			if(hasblk)
+			if(hasblk) {
+				os := scoping;
+				scoping = 1;
 				sub = revrules(blockrules(roots, blk));
+				scoping = os;
+			}
 		}
 		return (ref Rule.Media(nil, sub), i);
 	"starting-style" or "document" =>
@@ -1204,9 +1208,14 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		typed := cptyped;
 		if(cp == nil && pseudo == nil)
 			return nil;
-		for(k := 0; k < len cp; k++)
+		for(k := 0; k < len cp; k++) {
+			# in @scope's rules :scope is the scope's root, as & is
+			# a nested rule's parent (scope-pseudo-element)
+			if(cp[k].kind == Spseudo && cp[k].name == "scope" && scoping && parent != nil)
+				cp[k].name = "&";
 			if(cp[k].kind == Spseudo && cp[k].name == "&")
 				hasnest = 1;
+		}
 		if(pseudo == "scroll-button") {
 			# ::scroll-button(<direction> | *) (Overflow 5 §3.3): named
 			# by its logical direction, the physical ones as a
@@ -1342,6 +1351,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	return s;
 }
 
+scoping := 0;	# parsing @scope's rules
 pseudoargs: array of ref Tok;	# a functional pseudo-element's (::slotted(...)), from compound
 pestates: string;	# from compound: the pseudo-classes after a scroll button or marker, each after a bar
 

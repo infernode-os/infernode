@@ -24125,8 +24125,14 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 			if(oldin(e, f)) {
 				if(e.x < lo)
 					lo = e.x;
-				if(e.x + e.w > hi)
-					hi = e.x + e.w;
+				# a run's end where its glyphs end, unrounded, rounded
+				# once, for an edge drawn after it (bidi-001)
+				he := e.x + e.w;
+				if(rightedge(f) && f.box.mr + f.box.br + f.box.pr > 0 &&
+				   k < len room && e.edge == 0 && e.frag.kind == Ftext && room[k] > 0.0)
+					he = e.x + ir(e.fx + room[k]);
+				if(he > hi)
+					hi = he;
 			}
 		}
 		if(hi < lo)
@@ -31478,9 +31484,13 @@ mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, i
 		inflow := 0;	# blocks or floats in it
 		for(j := 0; j < len k.kids && !inflow; j++)
 			inflow = !k.kids[j].inl && !isabs(k.kids[j]);
-		if(blk && (len k.lines > 1 || len k.lines == 1 && (mcdecorated(k) || inflow) || len k.lines == 0 && inflow))
+		if(blk && (len k.lines > 1 || len k.lines == 1 && (mcdecorated(k) || inflow) || len k.lines == 0 && inflow)) {
 			acc = mcatoms(k, y0, acc);
-		else
+			# its bottom padding and border, after its content, in
+			# the column with its end (floats-clear-multicol-balancing-000)
+			if((e := k.pb + k.bb) > 0)
+				acc = (y0 + k.h - e, y0 + k.h, 0) :: acc;
+		} else
 			acc = (y0, y0 + k.h, (blk || isfloat(k) && k.kind == Kblock && vis) && len k.lines == 0 && !inflow) :: acc;	# an empty float cut too (floats-clear-multicol-000)
 	}
 	return acc;

@@ -22132,6 +22132,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		e = blanked(eb.st.ellipsistext);
 	else if(force)
 		e = blanked(b.st.bellipsis);
+	le := e;
 	e = visualstr(e, 1);
 	ew := ir(fc.width(e));
 	lim := left + ew;
@@ -22139,6 +22140,9 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	kept: list of ref Frag;
 	start = 16r7fffffff;
 	first := !force;	# the line's first character, at its right, is clipped, never elided (a block ellipsis displaces it)
+	gstart := 1e9;	# where the leftmost glyphs it keeps begin, unrounded
+	unr := !force && ellipsisbox(b).st.ellipsistext != nil;	# (a string's: its runs as the line's are, text-overflow-string-005; the default "…" from rounded edges, line-clamp-with-text-overflow-bidi-001)
+
 	# from the right, by where each is (the fragments are in logical
 	# order where an embedded run is: text-overflow-011)
 	ord := array[len ln.frags] of int;
@@ -22182,10 +22186,14 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 						continue;
 					t = t[j:];
 				}
+				# its glyphs end where they did, unrounded (text-overflow-string-005)
+				g := real f.x + f.fx - f.wfx + f.fw - w;
 				f.text = t;
 				f.w = ir(w);
 				f.fw = w;
 				f.x = r - f.w;
+				if(unr)
+					f.fx = g - real f.x + f.wfx;
 				f.tls = 0;
 			}
 			first = 0;
@@ -22203,6 +22211,8 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		}
 		if(f.kind != Fspan && f.x < start)
 			start = f.x;
+		if(f.kind == Ftext && (g := real f.x + f.fx - f.wfx) < gstart)
+			gstart = g;
 		kept = f :: kept;
 	}
 	if(start == 16r7fffffff && force)
@@ -22211,15 +22221,83 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 		start = lim;
 	(ey, base) := ellipsisy(b, ln, fc);
 	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew, 0);
+	if(unr && gstart < 1e9) {
+		# against the glyphs it keeps, unrounded
+		g := gstart - fc.width(e);
+		ef.x = ir(g);
+		ef.fx = g - real ef.x;
+		ef.fw = fc.width(e);
+	}
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
-	a := array[len kept + 1] of ref Frag;
-	a[0] = ef;
-	for(i = 1; i < len a; i++) {
+	efs := array[] of {ef};
+	if(!force)
+		efs = bidiruns(ef, le, 1);	# (a block ellipsis stays one run: text-overflow cuts it, line-clamp-with-text-overflow-bidi-001)
+	a := array[len kept + len efs] of ref Frag;
+	a[0:] = efs;
+	for(i = len efs; i < len a; i++) {
 		a[i] = hd kept;
 		kept = tl kept;
 	}
 	ln.frags = a;
+}
+
+# an ellipsis string with right-to-left text in it as its bidi runs,
+# each a fragment of its level, drawn as a run of the line's text
+# would be (from its right if it is right to left: text-overflow-string-007)
+bidiruns(ef: ref Frag, s: string, dir: int): array of ref Frag
+{
+	if(bidi == nil || s == nil)
+		return array[] of {ef};
+	a := array[len s] of int;
+	rtl := 0;
+	for(i := 0; i < len s; i++) {
+		a[i] = s[i];
+		c := bidi->class(s[i]);
+		if(c == Bidi->R || c == Bidi->AL || c == Bidi->AN)
+			rtl = 1;
+	}
+	if(!rtl)
+		return array[] of {ef};
+	lv := bidi->levels(a, dir);
+	o := bidi->reorder(lv);
+	runs: list of ref Frag;
+	cx := real ef.x + ef.fx;
+	if(dir)
+		cx = real (ef.x + ef.w) - ef.face.width(s);	# from its right, where the line's runs end, unrounded
+	for(i = 0; i < len o; ) {
+		j := i + 1;
+		d := 1;
+		if(lv[o[i]] % 2)
+			d = -1;
+		while(j < len o && lv[o[j]] == lv[o[i]] && o[j] == o[j-1] + d && (s[o[j]] == ' ') == (s[o[i]] == ' '))
+			j++;
+		(lo, hi) := (o[i], o[j-1]);
+		if(lo > hi)
+			(lo, hi) = (hi, lo);
+		t := s[lo:hi+1];
+		w := ef.face.width(t);
+		x := int cx;
+		if(real x > cx)
+			x--;
+		f := ref *ef;
+		f.text = t;
+		f.level = lv[o[i]];
+		f.x = x;
+		f.fx = cx - real x;
+		f.wfx = 0.0;
+		f.w = ir(w);
+		f.fw = w;
+		runs = f :: runs;
+		cx += w;
+		i = j;
+	}
+	r := array[len runs] of ref Frag;
+	for(i = len r - 1; i >= 0; i--) {
+		r[i] = hd runs;
+		runs = tl runs;
+	}
+	return r;
 }
 
 dbgline := 0;
@@ -23542,9 +23620,13 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		off = extra - ln.indent;	# the start is the right; the indent is there
 	else if(ln.para % 2 == 1 && align == Style->Ajustify)
 		off = -real ln.indent;	# justified from the end edge; the indent, taken at the start, moves the content the other way
-	if(off < 0.0 && !b.st.dirrtl)
+	# (plaintext: the line's own paragraph's direction, text-overflow-string-008)
+	lrtl := b.st.dirrtl;
+	if(b.st.unicodebidi == Style->UBplaintext)
+		lrtl = ln.para % 2;
+	if(off < 0.0 && !lrtl)
 		off = 0.0;	# too wide: the content overflows the end edge, the right in a left-to-right block, the left in a right-to-left one (hyphens-shaping-001)
-	else if(b.st.dirrtl && extra < 0.0 && off > extra)
+	else if(lrtl && extra < 0.0 && off > extra)
 		off = extra;
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];

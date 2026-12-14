@@ -1,0 +1,11 @@
+# ~/.config/systemd/user/keepbusy.service on the bench host (docs/SOAK.md, "Keeping the boards busy").
+# Edit the checkout path, then: systemctl --user daemon-reload && systemctl --user enable --now keepbusy.timer
+# loginctl enable-linger $USER keeps it running when nobody is logged in.
+[Unit]
+Description=Start a soak on every powered bench board that is idle
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/github.com/infernode-os/infernode/tests/soak/keepbusy.py
+# soak.py runs in its own session, so it outlives this oneshot
+KillMode=process

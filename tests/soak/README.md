@@ -18,3 +18,5 @@ One soak runner for every Raspberry Pi on the bench. The design is [docs/SOAK.md
   - It adds a row to `~/soak/ledger.tsv`.
   - It takes locks under `~/soak/locks/` on the Jetson's shared NIC, `hci0` and the USB gadget.
 - **Stopping it.** A run stops on its own at the end, or early on SIGTERM. Either way it removes `/tmp/soak/run` on the board, which ends the board's loops, and writes the summary.
+
+`keepbusy.py` starts a soak on every board that is powered, answering and not held by another session, from a timer (`systemd/`); `--dry` reports each board's state and changes nothing. See docs/SOAK.md, "Keeping the boards busy".

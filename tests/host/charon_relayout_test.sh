@@ -17,6 +17,8 @@
 # after another, each overtaking the last: a page whose load was
 # overtaken was dropped unclosed, and all twenty stayed (random clicking
 # on links filled 1.5 GB so); now they are closed, and one is left.
+# And a page of four frames shown five times: a frame's page, painted
+# into its box, was dropped unclosed too (twenty pages left, 400 MB).
 # Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
@@ -33,6 +35,7 @@ DIVS = "".join("<div class=c%d><span>item %d</span></div>" % (i % 7, i) for i in
 HEAD = "<!doctype html><title>%s</title><style>.c1{color:red}.c2 span{font-weight:bold}</style>"
 PAGES = {
     "/plain": HEAD % "plain" + DIVS,
+    "/frames": HEAD % "frames" + "".join("<iframe src=/plain width=300 height=200></iframe>" for i in range(4)),
     "/toggle": HEAD % "toggle" + DIVS + "<script>var n=0;setInterval(function(){n++;document.body.firstChild.className='c'+(n%7);document.title='n'+n;},50);</script>",
 }
 class H(http.server.BaseHTTPRequestHandler):
@@ -93,9 +96,14 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 {echo open $u/plain 
 sleep 15
 echo R_NODES \`{nodes}
 echo R_BURST \`{heap}
+for i in 1 2 3 4 5 {echo open $u/frames > /n/cc/ctl; sleep 4}
+echo open $u/plain > /n/cc/ctl
+sleep 10
+echo R_FNODES \`{nodes}
+echo R_FHEAP \`{heap}
 echo R_END
 SH
-out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=384m -pmain=256m -pimage=256m -g800x600 -r"$ROOT" /dis/sh.dis -c \
+out=$(SDL_VIDEODRIVER=dummy with_timeout 180 "$EMU" -c1 -pheap=384m -pmain=256m -pimage=256m -g800x600 -r"$ROOT" /dis/sh.dis -c \
 	"sh /tmp/charon_relayout_test.sh; echo halt > '#c/sysctl'" 2>&1)
 
 failed=0
@@ -126,6 +134,10 @@ n0=$(val NODES0); n=$(val NODES); h=$(val BURST)
 [ -n "$n0" ] && [ -n "$n" ] && [ "$n0" -gt 1000 ] && [ "$n" -lt $((4 * n0)) ] && [ -n "$h" ] && [ "$h" -lt 157286400 ] &&
 	pass "twenty loads each overtaken by the next leave no page behind ($n nodes alive, $n0 for a page; $((h / 1048576)) MB)" ||
 	fail "after twenty loads overtaken: ${n:-?} nodes alive, ${n0:-?} for a page, ${h:-?} bytes"
+n=$(val FNODES); h=$(val FHEAP)
+[ -n "$n0" ] && [ -n "$n" ] && [ "$n" -lt $((4 * n0)) ] && [ -n "$h" ] && [ "$h" -lt 157286400 ] &&
+	pass "a page of four frames shown five times leaves no frame's page behind ($n nodes alive; $((h / 1048576)) MB)" ||
+	fail "after a page of four frames, five times: ${n:-?} nodes alive, ${n0:-?} for a page, ${h:-?} bytes"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | tail -30 | sed 's/^/    /'
 exit 1

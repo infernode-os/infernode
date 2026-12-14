@@ -1075,8 +1075,10 @@ loadframes1(p: ref Pg): int
 		framing = tl framing;
 		framedepth--;
 		img := display.newimage(Rect((0, 0), (w, h)), Draw->RGB24, 0, Draw->White);
-		if(img == nil)
+		if(img == nil) {
+			closeframe(sub);
 			continue;
+		}
 		if(sub != nil)
 			sub.paint(img, Point(0, 0));
 		b.img = img;
@@ -1085,8 +1087,22 @@ loadframes1(p: ref Pg): int
 		b.text = nil;
 		if(b.st != nil && b.st.framesizing == 2 && sizedframe(p, b.node, sub))
 			resize = 1;
+		closeframe(sub);
 	}
 	return resize;
+}
+
+# A frame's page is a picture in its box once painted, and is closed as
+# a page that is left is: dropped unclosed, its boxes and its document
+# waited for the collector, a page's worth for every frame of every page
+# shown and again each time the frames were sized (a session of pages
+# with advertising's frames: 1 GB).
+closeframe(sub: ref Pg)
+{
+	if(sub == nil)
+		return;
+	# (under no lock here; close takes plk)
+	sub.close();
 }
 
 # frame-sizing: content-height (Sizing 4 §5.3): the frame's natural

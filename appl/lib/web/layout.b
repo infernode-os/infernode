@@ -487,6 +487,31 @@ bodyoverflow(r: ref Box)
 	}
 }
 
+# n is the root element, whose scroll container is the viewport
+# (root-scroll-marker)
+rootelem(b: ref B, n: int): int
+{
+	p := b.d.nodes[n].parent;
+	return b.d.nodes[n].kind == Dom->Element && (p <= 0 || b.d.nodes[p].kind != Dom->Element);
+}
+
+# element m is the body whose overflow is the viewport's, as
+# bodyoverflow will have it: no scroll container of its own
+# (scroll-marker-group-body-overflow-propagation-002)
+bodyviewport(b: ref B, m: int): int
+{
+	nd := b.d.nodes[m];
+	if(nd.tag != Dom->Tbody || nd.ns != Dom->HTML || !domfirstbody(m))
+		return 0;
+	p := nd.parent;
+	if(p <= 0 || b.d.nodes[p].tag != Dom->Thtml || b.d.nodes[p].parent > 0 && b.d.nodes[b.d.nodes[p].parent].kind == Dom->Element)
+		return 0;
+	(pst, st) := (b.c.st[p], b.c.st[m]);
+	if(pst == nil || st == nil || pst.overflowx != Style->Ovisible || pst.overflowy != Style->Ovisible)
+		return 0;
+	return !((st.contain | pst.contain) & (Style->CTpaint | Style->CTlayout));
+}
+
 # b is the root's first body child, the one whose overflow may be the
 # viewport's (a second body is a box like any other, overflow-body-propagation-014)
 firstbody(b: ref Box): int
@@ -1043,6 +1068,22 @@ element1a(b: ref B, n: int): list of ref Box
 		for(i := len sb - 1; i >= 0; i--)
 			if(sb[i] != nil && (g := generated(b, n, sb[i])) != nil)
 				after = g :: after;
+	if(st.smgroup && b.c.smgroup != nil && !isscroller(box) && rootelem(b, n) && box.kind == Kblock) {
+		# the viewport's: in the root's box, before or after what
+		# it holds (root-scroll-marker,
+		# scroll-marker-group-body-overflow-propagation-002)
+		g := smgroupbox(b, n);
+		nk := array[len box.kids + 1] of ref Box;
+		if(st.smgroup == 1) {
+			nk[0] = g;
+			nk[1:] = box.kids;
+		} else {
+			nk[0:] = box.kids;
+			nk[len box.kids] = g;
+		}
+		box.kids = nk;
+		return box :: after;
+	}
 	if(st.smgroup && b.c.smgroup != nil && isscroller(box)) {
 		g := smgroupbox(b, n);
 		if(b.c.colmarker != nil && b.c.colmarker[n] != nil)
@@ -1179,7 +1220,8 @@ smkids(b: ref B, n, inabs, infix, blockify: int, kids: list of ref Box): list of
 			if((mk := generated(b, m, ms)) != nil)
 				kids = mk :: kids;
 		}
-		if(st.overflowx != Style->Ovisible && st.overflowx != Style->Oclip || st.overflowy != Style->Ovisible && st.overflowy != Style->Oclip)
+		if((st.overflowx != Style->Ovisible && st.overflowx != Style->Oclip || st.overflowy != Style->Ovisible && st.overflowy != Style->Oclip) &&
+		   !bodyviewport(b, m))
 			continue;	# a scroll container's own
 		a := inabs || st.position != Style->Pstatic || isfixedcb(st);
 		f := infix || isfixedcb(st);

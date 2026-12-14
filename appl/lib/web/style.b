@@ -5533,9 +5533,13 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		c.scrollmarker[n] = pseudostyle(pse, "scroll-marker", st, ctx);
 		if(st.smgroup && (g := pseudostyle(pse, "scroll-marker-group", st, ctx)) != nil) {
 			# size and layout containment it always has: the UA's
-			# !important (scroll-marker-007, -008)
+			# !important (scroll-marker-007, -008); size not when
+			# out of flow (scroll-marker-group-016, csswg-drafts#11166;
+			# root-scroll-marker's fixed group as wide as its markers)
 			g = ref *g;
-			g.contain |= CTsize|CTlayout;
+			g.contain |= CTlayout;
+			if(g.position != Pabsolute && g.position != Pfixed)
+				g.contain |= CTsize;
 			c.smgroup[n] = g;
 		} else
 			c.smgroup[n] = nil;

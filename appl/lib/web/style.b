@@ -8873,6 +8873,7 @@ alias(nm: string): string
 		"border-inline-end-style" => return "border-left-style";
 		}
 	case nm {
+	"block-overflow" => return "block-ellipsis";	# its name in earlier drafts of Overflow 4 (discard-multicol-001)
 	"margin-block-start" => return "margin-top";
 	"margin-block-end" => return "margin-bottom";
 	"margin-inline-start" => return "margin-left";
@@ -9798,6 +9799,14 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.wbox = st.wbox & ~WBclampht | WBclamp;
 		if(ht && n > 0)
 			st.wbox |= WBclampht;
+	"continue" =>
+		# auto or discard (Overflow 4 §4.3); collapse is discard's
+		# without a fragmentation context
+		case id {
+		"auto" or "collapse" =>	st.wbox &= ~WBdiscard;
+		"discard" =>	st.wbox |= WBdiscard;
+		* =>	return 0;
+		}
 	"block-ellipsis" =>
 		x := nows(v);
 		if(len x != 1)
@@ -12520,6 +12529,7 @@ copyprop(d, s: ref St, nm: string)
 	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;
 	"line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp; d.bellipsis = s.bellipsis;
 	"-webkit-line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp;
+	"continue" => d.wbox = d.wbox & ~WBdiscard | s.wbox & WBdiscard;
 	"block-ellipsis" => d.bellipsis = s.bellipsis;
 	"position" => d.position = s.position;
 	"float" => d.float = s.float;

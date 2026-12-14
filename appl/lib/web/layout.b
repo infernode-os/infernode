@@ -26449,6 +26449,8 @@ collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of r
 # position-absolute-in-inline-007a)
 mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, acc: list of ref Lyr): list of ref Lyr
 {
+	if(mc.end >= 0 && y >= mc.end)
+		return acc;	# discarded (continue: discard)
 	c := 0;
 	while(c + 1 < mc.n && mc.starts[c+1] >= 0 && mc.starts[c+1] <= y)
 		c++;
@@ -31590,6 +31592,7 @@ Mc: adt {
 	w, g:	int;		# column width, gap
 	starts:	array of int;	# where in the flow (b's border box) each column begins
 	colh:	int;		# the columns' height
+	end:	int;		# where in the flow continue: discard ends it (past the last column), or -1
 };
 mcs: list of ref Mc;
 mcbusy: ref Box;
@@ -31867,8 +31870,24 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 	}
 	if(lim > 0 && colh > h)
 		colh = h;
+	end := -1;
+	if(b.st.wbox & Style->WBdiscard && lim > 0 && nc > n) {
+		# continue: discard: the columns past the first row go, and
+		# what they hold (Overflow 4 §4.3; discard-multicol-001)
+		end = starts[n-1] + h;
+		starts = starts[0:n];
+		nc = n;
+		# the last line kept ends with the block ellipsis
+		# (discard-multicol-002)
+		if(b.st.bellipsis != nil)
+			for(i = len b.lines - 1; i >= 0; i--)
+				if(b.lines[i].y + b.lines[i].h <= end) {
+					ellipsize(b, b.lines[i], b.lines[i].right, 2);
+					break;
+				}
+	}
 	mcdrop(b);
-	mcs = ref Mc(b, nc, w, g, starts, colh) :: mcs;
+	mcs = ref Mc(b, nc, w, g, starts, colh, end) :: mcs;
 	if(specheight(b, cbh) < 0)
 		b.h = clamph(b, colh + vextra(b), cbh);
 }
@@ -32041,6 +32060,8 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 			cc.min.y = max(cc.min.y, r.min.y + mc.starts[0]);
 		if(c + 1 < mc.n)
 			cc.max.y = min(cc.max.y, r.min.y + mc.starts[0] + mc.starts[c+1] - mc.starts[c]);
+		else if(mc.end >= 0)
+			cc.max.y = min(cc.max.y, r.min.y + mc.starts[0] + mc.end - mc.starts[c]);
 		if(!rectok(cc))
 			continue;
 		dst.clipr = intersect(oc, cc);

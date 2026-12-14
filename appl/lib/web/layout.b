@@ -19052,6 +19052,20 @@ ignorable(c: int): int
 		c >= 16r2060 && c <= 16r206F || c >= 16rFE00 && c <= 16rFE0F || c == 16rFEFF;
 }
 
+# whether a word is nothing but bidi controls: invisible, and no
+# character to white space collapsing (Text 3 §4.1.1)
+bidictls(s: string): int
+{
+	if(s == nil)
+		return 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(!(c >= 16r202A && c <= 16r202E || c >= 16r2066 && c <= 16r2069 || c >= 16r200E && c <= 16r200F || c == 16r61C))
+			return 0;
+	}
+	return 1;
+}
+
 crtospace(s: string): string
 {
 	r := s;
@@ -19140,7 +19154,8 @@ text(f: ref Fl, b: ref Box)
 			continue;
 		}
 		emit(f, segitem(g, b, fc, f));
-		f.space = g.space;
+		if(!bidictls(g.it.text))	# (bidi controls alone: the space after them still collapses, white-space-collapsing-bidi-001)
+			f.space = g.space;
 	}
 	# a word's punctuation before its first letter, in a box before
 	# the letter's: the letter still starts the word (text-transform-cap-003)

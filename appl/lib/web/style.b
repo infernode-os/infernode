@@ -1848,8 +1848,12 @@ fixurls(v: array of ref Tok, base: string): array of ref Tok
 		t := v[i];
 		if(t.kind == Kurl)
 			t = ref Tok(Kurl, resolveurl(base, t.s), 0.0, 0, nil);
-		else if(t.kind == Kfunction && t.s == "url" && len (uk := nows(t.kids)) > 0 && uk[0].kind == Kstring)
-			t = ref Tok(Kurl, resolveurl(base, uk[0].s), 0.0, 0, nil);
+		else if(t.kind == Kfunction && t.s == "url" && len (uk := nows(t.kids)) > 0 && uk[0].kind == Kstring) {
+			u := resolveurl(base, uk[0].s);
+			if((m := css->reqmods(uk[1:])) != "")
+				u += m + "\u0001base=" + base;	# (the referrer: the sheet's URL)
+			t = ref Tok(Kurl, u, 0.0, 0, nil);
+		}
 		else if(t.kids != nil)
 			t = ref Tok(t.kind, t.s, t.n, t.flag, fixurls(t.kids, base));
 		r[i] = t;

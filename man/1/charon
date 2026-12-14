@@ -411,6 +411,19 @@ at
 .BR /mnt/web ,
 starting one if none is mounted, so what it can reach, and with which
 cookies, is that mount.
+It sends no
+.B Referer
+header unless a style sheet's
+.B url()
+asks for one with
+.BR referrer-policy() ;
+such a
+.B url()
+with
+.B cross-origin()
+is given back only if the response allows the page's origin, and with
+.B integrity()
+only if the body has one of the digests given (SHA-256, -384 or -512).
 .SS Downloads
 A page navigated to that Charon does not show, a PDF or an archive,
 is saved in

@@ -25,7 +25,7 @@ outdir/summary.txt (per directory), and outdir/index.html, a page of the
 failures side by side.
 """
 import argparse, html, os, re, shutil, subprocess, sys, threading, time
-import functools, http.server, socketserver
+import functools, http.server, socketserver, urllib.parse, uuid
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -161,6 +161,219 @@ def testrendered(body):
     return body[:i] + RENDERED + body[i:]
 
 
+# wptserve's ports: the pages are served on the first, the second is
+# another origin (ports[http][1], for cross-origin requests)
+PORTS = []
+
+
+# wptserve's {{...}} templates in a .sub. file: the request's location,
+# the hosts and ports, the query's values
+def substitute(body, handler):
+    host = '127.0.0.1'
+    port = handler.server.server_address[1]
+    path, _, query = handler.path.partition('?')
+    get = dict(urllib.parse.parse_qsl(query, keep_blank_values=True))
+    server = 'http://%s:%d' % (host, port)
+    loc = {'server': server, 'host': '%s:%d' % (host, port), 'hostname': host,
+           'port': str(port), 'scheme': 'http', 'path': path, 'pathname': path,
+           'query': '?' + query if query else '', 'href': server + handler.path}
+
+    def one(m):
+        k, a1, a2 = m.group(1), m.group(2), m.group(3)
+        if k == 'location' and a1 in loc:
+            return loc[a1]
+        if k in ('host', 'domains', 'hosts'):
+            return host
+        if k == 'ports' and a1 in ('http', 'ws') and a2 is not None and a2.isdigit() and int(a2) < len(PORTS):
+            return str(PORTS[int(a2)])
+        if k == 'GET' and a1 in get:
+            return get[a1]
+        if k == 'uuid()':
+            return str(uuid.uuid4())
+        return m.group(0)
+    t = body.decode('utf-8', 'surrogateescape')
+    t = re.sub(r'\{\{\s*(uuid\(\)|\w+)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\s*\}\}', one, t)
+    return t.encode('utf-8', 'surrogateescape')
+
+
+# A wptserve Python handler (a .py file with main(request, response)),
+# run with as much of wptserve's interface as WPT's handlers use
+class PyHeaders:
+    def __init__(self, pairs=()):
+        self.l = [(bytes_(k).lower(), bytes_(v)) for k, v in pairs]
+
+    def get(self, k, d=None):
+        k = bytes_(k).lower()
+        for a, v in self.l:
+            if a == k:
+                return v
+        return d
+
+    def __getitem__(self, k):
+        v = self.get(k)
+        if v is None:
+            raise KeyError(k)
+        return v
+
+    def __contains__(self, k):
+        return self.get(k) is not None
+
+    def get_list(self, k, d=None):
+        k = bytes_(k).lower()
+        return [v for a, v in self.l if a == k] or d
+
+    def set(self, k, v):
+        k = bytes_(k)
+        self.l = [(a, x) for a, x in self.l if a != k.lower()] + [(k.lower(), bytes_(v))]
+
+    def append(self, k, v):
+        self.l.append((bytes_(k).lower(), bytes_(v)))
+
+    update = None
+
+    def items(self):
+        return list(self.l)
+
+
+def bytes_(v):
+    if isinstance(v, bytes):
+        return v
+    return str(v).encode('latin-1')
+
+
+class PyGet(dict):
+    def first(self, k, d=None):
+        v = self.get(k)
+        return v[0] if v else d
+
+    def get_list(self, k):
+        return dict.get(self, k, [])
+
+    def get(self, k, d=None):
+        v = dict.get(self, bytes_(k))
+        return v[0] if v else d
+
+    def __getitem__(self, k):
+        return dict.__getitem__(self, bytes_(k))[0]
+
+    def __contains__(self, k):
+        return dict.__contains__(self, bytes_(k))
+
+
+class PyRequest:
+    def __init__(self, h, body):
+        path, _, query = h.path.partition('?')
+        self.GET = PyGet()
+        for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True):
+            self.GET.setdefault(k.encode('latin-1', 'replace'), []).append(v.encode('utf-8'))
+        self.headers = PyHeaders(h.headers.items())
+        self.method = h.command
+        self.body = body
+        port = h.server.server_address[1]
+        self.url = 'http://127.0.0.1:%d%s' % (port, h.path)
+        self.url_parts = urllib.parse.urlsplit(self.url)
+        self.POST = PyGet()
+        self.cookies = {}
+        self.server = None
+
+
+class PyWriter:
+    def __init__(self, h):
+        self.h = h
+        self.status = 200
+        self.hdrs = []
+        self.ended = False
+        self.body = []
+
+    def write_status(self, code, msg=None):
+        self.status = code
+
+    def write_header(self, k, v):
+        self.hdrs.append((bytes_(k).decode('latin-1'), bytes_(v).decode('latin-1')))
+
+    def end_headers(self):
+        self.ended = True
+
+    def write(self, b):
+        self.body.append(bytes_(b) if not isinstance(b, str) else b.encode('utf-8'))
+
+    write_content = write
+
+    def flush(self):
+        pass
+
+
+class PyResponse:
+    def __init__(self, h):
+        self.status = 200
+        self.headers = PyHeaders()
+        self.content = None
+        self.add_required_headers = True
+        self.writer = PyWriter(h)
+
+    def set_error(self, code, msg=''):
+        self.status = code
+        self.content = msg
+
+    def set_cookie(self, *a, **k):
+        pass
+
+
+# wptserve.utils, as handlers import it
+def wptshim():
+    import types
+    if 'wptserve.utils' in sys.modules:
+        return
+    w, u = types.ModuleType('wptserve'), types.ModuleType('wptserve.utils')
+    u.isomorphic_decode = lambda s: s.decode('iso-8859-1') if isinstance(s, bytes) else s
+    u.isomorphic_encode = lambda s: s.encode('iso-8859-1') if isinstance(s, str) else s
+    w.utils = u
+    sys.modules['wptserve'], sys.modules['wptserve.utils'] = w, u
+
+
+def runpy(h, path):
+    wptshim()
+    n = int(h.headers.get('Content-Length') or 0)
+    body = h.rfile.read(n) if n > 0 else b''
+    req, resp = PyRequest(h, body), PyResponse(h)
+    g = {'__file__': path, '__name__': 'wpthandler'}
+    exec(compile(open(path, 'rb').read(), path, 'exec'), g)
+    r = g['main'](req, resp)
+    w = resp.writer
+    if w.ended or w.hdrs:	# it wrote the response itself
+        out = b''.join(w.body)
+        h.send_response(w.status)
+        for k, v in w.hdrs:
+            h.send_header(k, v)
+        h.end_headers()
+        h.wfile.write(out)
+        return
+    status, hdrs, content = resp.status, list(resp.headers.items()), resp.content
+    if isinstance(r, tuple):
+        if len(r) == 3:
+            status, extra, content = r
+        else:
+            extra, content = r
+        hdrs += [(bytes_(k), bytes_(v)) for k, v in extra]
+    elif r is not None:
+        content = r
+    if isinstance(status, tuple):
+        status = status[0]
+    if content is None:
+        content = b''
+    if isinstance(content, str):
+        content = content.encode('utf-8')
+    if isinstance(content, list):
+        content = b''.join(bytes_(c) for c in content)
+    h.send_response(int(status))
+    for k, v in hdrs:
+        if bytes_(k).lower() != b'content-length':
+            h.send_header(bytes_(k).decode('latin-1'), bytes_(v).decode('latin-1'))
+    h.send_header('Content-Length', str(len(content)))
+    h.end_headers()
+    h.wfile.write(content)
+
+
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -170,23 +383,43 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             return 'application/xhtml+xml'
         return super().guess_type(path)
 
-    def do_GET(self):
-        # wptserve's ?pipe=status(N): the file, with that status; and
-        # its FILE.headers sidecars: the file, with those headers
-        m = re.search(r'[?&]pipe=status\((\d+)\)', self.path)
+    def do_POST(self):
         path = self.translate_path(self.path.split('?')[0])
+        if path.endswith('.py') and os.path.isfile(path):
+            return runpy(self, path)
+        self.send_error(405)
+
+    def do_GET(self):
+        # wptserve's ?pipe=status(N) and pipe=header(Name,Value): the
+        # file, with that status and those headers; its FILE.headers
+        # sidecars: the file, with those headers; a .sub. file with its
+        # templates filled in; a .py file run as a handler
+        path = self.translate_path(self.path.split('?')[0])
+        if path.endswith('.py') and os.path.isfile(path):
+            try:
+                return runpy(self, path)
+            except Exception as e:
+                return self.send_error(500, str(e))
+        m = re.search(r'[?&]pipe=status\((\d+)\)', self.path)
         hdrs = []
         if os.path.isfile(path + '.headers'):
             with open(path + '.headers') as f:
                 hdrs = [l.split(':', 1) for l in f.read().splitlines() if ':' in l]
+        pipe = re.search(r'[?&]pipe=([^&]*)', self.path)
+        if pipe:
+            for k, v in re.findall(r'header\(([^,()]*),([^()]*)\)', urllib.parse.unquote(pipe.group(1))):
+                hdrs.append((k, v))
+        sub = '.sub.' in os.path.basename(path)
         rendered = path.endswith(('.html', '.htm', '.xht', '.xhtml')) and os.path.isfile(path) and \
             b'TestRendered' in open(path, 'rb').read()
-        if not m and not hdrs and not rendered:
+        if not m and not hdrs and not rendered and not sub:
             return super().do_GET()
         try:
             body = open(path, 'rb').read()
         except OSError:
             return self.send_error(404)
+        if sub:
+            body = substitute(body, self)
         if rendered:
             body = testrendered(body)
         self.send_response(int(m.group(1)) if m else 200)
@@ -204,10 +437,12 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 def serve(root):
     handler = functools.partial(Quiet, directory=root)
-    srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), handler)
-    srv.daemon_threads = True
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv.server_address[1]
+    for i in range(2):
+        srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), handler)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        PORTS.append(srv.server_address[1])
+    return PORTS[0]
 
 
 def emu():

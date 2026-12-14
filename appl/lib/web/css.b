@@ -498,6 +498,34 @@ own(v: array of ref Tok): array of ref Tok
 	return a;
 }
 
+# url("..." cross-origin(anonymous) integrity("sha256-...")
+# referrer-policy(origin)): the modifiers after the string, as fields
+# put after the URL with \x01 before each; the fetch keeps to them
+reqmods(v: array of ref Tok): string
+{
+	r := "";
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind != Kfunction)
+			continue;
+		a := trim(t.kids);
+		if(len a != 1)
+			continue;
+		case t.s {
+		"cross-origin" =>
+			if(a[0].kind == Kident && (a[0].s == "anonymous" || a[0].s == "use-credentials"))
+				r += "\u0001cors=" + a[0].s;
+		"integrity" =>
+			if(a[0].kind == Kstring)
+				r += "\u0001integrity=" + a[0].s;
+		"referrer-policy" =>
+			if(a[0].kind == Kident)
+				r += "\u0001referrer=" + a[0].s;
+		}
+	}
+	return r;
+}
+
 trim(v: array of ref Tok): array of ref Tok
 {
 	i := 0;
@@ -786,7 +814,7 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 			u = prelude[0].s;
 		Kfunction =>
 			if(prelude[0].s == "url" && len (uk := trim(prelude[0].kids)) > 0)
-				u = uk[0].s;
+				u = uk[0].s + reqmods(uk[1:]);
 		* =>
 			return (nil, i);
 		}

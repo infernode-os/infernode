@@ -19,6 +19,8 @@ include "imgload.m";
 	jpegscaled: Jpegscaled;
 include "encoding.m";
 	base64: Encoding;
+include "keyring.m";
+	keyring: Keyring;
 include "web/dom.m";
 	dom: Dom;
 	Doc: import dom;
@@ -3420,6 +3422,10 @@ fetchimage(url: string): (array of byte, string, string)
 		(data, ctype, err, nil) := fetchfinal(nil, url, ACCEPTIMAGE);
 		return (data, ctype, err);
 	}
+	if(hasmods(url)) {	# not kept: what it may have depends on who asks
+		(data, ctype, err, nil) := fetchfinal(nil, url, ACCEPTIMAGE);
+		return (data, ctype, err);
+	}
 	if((c := cachedimage(url)) != nil)
 		return (c.data, c.ctype, nil);
 	(data, ctype, err, nil, header) := webfsh(url, "GET", nil, nil, ACCEPTIMAGE);
@@ -3509,6 +3515,8 @@ nostore(header: string): int
 # resource came from in the end
 fetchfinal(from, url, accept: string): (array of byte, string, string, string)
 {
+	if(hasmods(url))
+		return modfetch(from, url, accept);
 	if(!mayload(from, url))
 		return (nil, nil, notallowed(url), url);
 	(scheme, rest) := splitscheme(url);
@@ -3535,6 +3543,257 @@ fetchfinal(from, url, accept: string): (array of byte, string, string, string)
 		return (d, c, e, url);
 	}
 	return (nil, nil, "unsupported scheme: " + scheme, url);
+}
+
+# ---- request modifiers ----
+#
+# A url() with cross-origin(), integrity() or referrer-policy() (CSS
+# Values 5 §4.5.2) is resolved to its URL followed by its modifiers,
+# each after a \x01 (Css->reqmods), with base= the style sheet's URL.
+# The fetch keeps to them: a cross-origin request in CORS mode is given
+# back only if the response allows the page's origin (with credentials
+# for use-credentials, and no cookies for anonymous); with integrity,
+# only a body one of whose digests matches (SRI); and a Referer is sent
+# only as referrer-policy() asks.  With none, Charon sends no Referer.
+
+hasmods(url: string): int
+{
+	for(i := 0; i < len url; i++)
+		if(url[i] == 1)
+			return 1;
+	return 0;
+}
+
+modfetch(from, url, accept: string): (array of byte, string, string, string)
+{
+	(nil, fl) := sys->tokenize(url, "\u0001");
+	if(fl == nil)
+		return (nil, nil, "no URL", url);
+	u := hd fl;
+	cors, integ, refpol, base: string;
+	for(fl = tl fl; fl != nil; fl = tl fl) {
+		f := hd fl;
+		for(i := 0; i < len f && f[i] != '='; i++)
+			;
+		if(i >= len f)
+			continue;
+		v := f[i+1:];
+		case f[0:i] {
+		"cors" => cors = v;
+		"integrity" => integ = v;
+		"referrer" => refpol = v;
+		"base" => base = v;
+		}
+	}
+	if(!mayload(from, u))
+		return (nil, nil, notallowed(u), u);
+	(scheme, nil) := splitscheme(u);
+	if(scheme != "http" && scheme != "https") {
+		(d, c, e, f) := fetchfinal(from, u, accept);
+		if(e == nil && integ != nil && !sriok(integ, d))
+			e = u + ": its integrity() does not match";
+		return (d, c, e, f);
+	}
+	page := from;
+	if(page == nil)
+		page = base;
+	if(base == nil)
+		base = from;
+	porigin := urlorigin(page);
+	hdrs: list of string;
+	if((r := referrer(refpol, base, u)) != nil)
+		hdrs = "Referer: " + r :: hdrs;
+	cross := cors != nil && urlorigin(u) != porigin;
+	if(cross && porigin != nil)
+		hdrs = "Origin: " + porigin :: hdrs;
+	if(accept != nil)
+		hdrs = "Accept: " + accept :: hdrs;
+	(data, ctype, err, final, header) := webfsx(u, hdrs, cross && cors == "anonymous");
+	if(err != nil)
+		return (data, ctype, err, final);
+	if(cross) {
+		acao := hdrval(header, "access-control-allow-origin");
+		ok := acao == porigin;
+		if(cors == "anonymous" && acao == "*")
+			ok = 1;
+		if(cors == "use-credentials" && lower(hdrval(header, "access-control-allow-credentials")) != "true")
+			ok = 0;
+		if(!ok)
+			return (nil, nil, u + ": the response does not allow this origin (CORS)", final);
+	}
+	if(integ != nil && !sriok(integ, data))
+		return (nil, nil, u + ": its integrity() does not match", final);
+	return (data, ctype, nil, final);
+}
+
+# A Referer for a request to u from a page or sheet at r, by policy p
+# (Referrer Policy §8.3); none when no policy is said
+referrer(p, r, u: string): string
+{
+	if(p == nil || r == nil)
+		return nil;
+	(rs, nil) := splitscheme(r);
+	if(rs != "http" && rs != "https")
+		return nil;
+	full := cutfrag(r);
+	ro := urlorigin(r);
+	orig := ro + "/";
+	same := ro == urlorigin(u);
+	(us, nil) := splitscheme(u);
+	down := rs == "https" && us != "https";
+	case p {
+	"no-referrer" =>
+		return nil;
+	"no-referrer-when-downgrade" =>
+		if(down)
+			return nil;
+		return full;
+	"same-origin" =>
+		if(same)
+			return full;
+		return nil;
+	"origin" =>
+		return orig;
+	"strict-origin" =>
+		if(down)
+			return nil;
+		return orig;
+	"origin-when-cross-origin" =>
+		if(same)
+			return full;
+		return orig;
+	"strict-origin-when-cross-origin" =>
+		if(same)
+			return full;
+		if(down)
+			return nil;
+		return orig;
+	"unsafe-url" =>
+		return full;
+	}
+	return nil;
+}
+
+# scheme://host[:port] of a URL, in lower case, or nil
+urlorigin(u: string): string
+{
+	(s, rest) := splitscheme(u);
+	if(s == nil || !prefix(rest, "//"))
+		return nil;
+	for(i := 2; i < len rest && rest[i] != '/' && rest[i] != '?' && rest[i] != '#'; i++)
+		;
+	h := rest[2:i];
+	for(j := len h - 1; j >= 0; j--)
+		if(h[j] == '@') {
+			h = h[j+1:];
+			break;
+		}
+	return lower(s) + "://" + lower(h);
+}
+
+# a header's value from "Name: value" lines
+hdrval(header, name: string): string
+{
+	(nil, lines) := sys->tokenize(header, "\n");
+	for(; lines != nil; lines = tl lines) {
+		h := hd lines;
+		for(i := 0; i < len h && h[i] != ':'; i++)
+			;
+		if(i < len h && lower(h[0:i]) == name)
+			return squash(h[i+1:]);
+	}
+	return nil;
+}
+
+# Subresource Integrity: a match of any digest of the strongest
+# algorithm given among sha256, sha384, sha512; none of those, any body
+sriok(integ: string, data: array of byte): int
+{
+	(nil, l) := sys->tokenize(integ, " \t\n");
+	best := 0;
+	for(m := l; m != nil; m = tl m)
+		if((a := srialg(hd m)) > best)
+			best = a;
+	if(best == 0)
+		return 1;
+	if(data == nil)
+		data = array[0] of byte;
+	if(keyring == nil && (keyring = load Keyring Keyring->PATH) == nil)
+		return 0;
+	for(; l != nil; l = tl l) {
+		if(srialg(hd l) != best)
+			continue;
+		h := hd l;
+		v := h[7:];
+		for(i := 0; i < len v; i++)
+			if(v[i] == '?') {
+				v = v[0:i];
+				break;
+			}
+		d: array of byte;
+		case best {
+		256 =>
+			d = array[Keyring->SHA256dlen] of byte;
+			keyring->sha256(data, len data, d, nil);
+		384 =>
+			d = array[Keyring->SHA384dlen] of byte;
+			keyring->sha384(data, len data, d, nil);
+		512 =>
+			d = array[Keyring->SHA512dlen] of byte;
+			keyring->sha512(data, len data, d, nil);
+		}
+		if(d != nil && base64 != nil && base64->enc(d) == v)
+			return 1;
+	}
+	return 0;
+}
+
+srialg(s: string): int
+{
+	if(prefix(s, "sha256-"))
+		return 256;
+	if(prefix(s, "sha384-"))
+		return 384;
+	if(prefix(s, "sha512-"))
+		return 512;
+	return 0;
+}
+
+# webfs's GET with headers of the caller's, cookies left out if asked:
+# (body, type, error, final URL, response header)
+webfsx(url: string, hdrs: list of string, nocookies: int): (array of byte, string, string, string, string)
+{
+	cfd := sys->open(WEBFS + "/clone", Sys->OREAD);
+	if(cfd == nil)
+		return (nil, nil, "no webfs at " + WEBFS + ": " + sys->sprint("%r"), url, nil);
+	buf := array[32] of byte;
+	n := sys->read(cfd, buf, len buf);
+	if(n <= 0)
+		return (nil, nil, sys->sprint("webfs clone: %r"), url, nil);
+	dir := WEBFS + "/" + squash(string buf[0:n]);
+	ctl := sys->open(dir + "/ctl", Sys->OWRITE);
+	if(ctl == nil || sys->fprint(ctl, "url %s", url) < 0)
+		return (nil, nil, sys->sprint("webfs: %r"), url, nil);
+	if(nocookies)
+		sys->fprint(ctl, "cookies off");
+	for(; hdrs != nil; hdrs = tl hdrs)
+		if(sys->fprint(ctl, "header %s", hd hdrs) < 0)
+			return (nil, nil, sys->sprint("webfs: %r"), url, nil);
+	bfd := sys->open(dir + "/body", Sys->OREAD);
+	if(bfd == nil)
+		return (nil, nil, sys->sprint("%s: %r", url), url, nil);
+	data := readall(bfd);
+	final := readstr(dir + "/url");
+	if(final == "")
+		final = url;
+	ctype := readstr(dir + "/contenttype");
+	status := readstr(dir + "/status");
+	if(status != "" && !prefix(status, "2"))
+		return (data, ctype, status, final, nil);
+	header: string;
+	if((hfd := sys->open(dir + "/header", Sys->OREAD)) != nil)
+		header = string readall(hfd);
+	return (data, ctype, nil, final, header);
 }
 
 splitscheme(u: string): (string, string)

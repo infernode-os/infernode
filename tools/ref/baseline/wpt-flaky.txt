@@ -244,3 +244,5 @@ css/css-grid/whitespace-reattach.html
 css/css-position/sticky/position-sticky-table-th-bottom.html
 # 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
 css/css-overflow/scroll-markers/column-scroll-marker-011.html
+# 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-124.xht

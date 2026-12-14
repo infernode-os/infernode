@@ -2083,7 +2083,7 @@ fixkids(box: ref Box, kids: list of ref Box): array of ref Box
 	if(nblock == 0 && box.kind != Kflex && box.kind != Kgrid)
 		return toarray(kids);
 	if(ninline == 0)
-		return toarray(kids);
+		return colsets(box, toarray(kids));
 	# out-of-flow boxes go with an inline run they sit in, else stand
 	# alone; in a flex or grid container one ends the run, so the text
 	# either side is two items (anonymous-flex-item-004)
@@ -2100,7 +2100,50 @@ fixkids(box: ref Box, kids: list of ref Box): array of ref Box
 			run = k :: run;
 	}
 	r = flushrun(box, run, r);
+	return colsets(box, toarray(rev(r)));
+}
+
+# a multicol container's spanners (column-span: all) between column
+# sets: each run of its other children in an anonymous multicol box
+# of its columns, balanced on its own (Multicol 1 §6.1;
+# margin-trim/multicol-spanner-005)
+colsets(box: ref Box, a: array of ref Box): array of ref Box
+{
+	if(box.kind != Kblock || !ismc0(box) || box.st.wbox & Style->WBdiscard)
+		return a;
+	n := 0;
+	for(i := 0; i < len a; i++)
+		if(isspanner(a[i]))
+			n++;
+	if(n == 0)
+		return a;
+	r: list of ref Box;
+	run: list of ref Box;
+	for(i = 0; i <= len a; i++) {
+		if(i < len a && !isspanner(a[i])) {
+			run = a[i] :: run;
+			continue;
+		}
+		if(run != nil) {
+			c := anonblock(box, rev(run));
+			c.st = ref *c.st;
+			c.st.colcount = box.st.colcount;
+			c.st.colwidth = box.st.colwidth;
+			c.st.colgap = box.st.colgap;
+			c.st.colfill = box.st.colfill;
+			(c.st.colrulew, c.st.colrules, c.st.colrulec) = (box.st.colrulew, box.st.colrules, box.st.colrulec);
+			r = c :: r;
+			run = nil;
+		}
+		if(i < len a)
+			r = a[i] :: r;
+	}
 	return toarray(rev(r));
+}
+
+isspanner(k: ref Box): int
+{
+	return k.st.colspan && !k.inl && !isabs(k) && !isfloat(k);
 }
 
 isrow(k: ref Box): int
@@ -21324,6 +21367,17 @@ collapseonly(b: ref Box): int
 	return b.st.wbox & Style->WBcollapse && b.st.clamp == 0;
 }
 
+# the last fragment of text in kept (last first), or nil
+lasttext(kept: list of ref Frag): ref Frag
+{
+	for(; kept != nil; kept = tl kept)
+		if((f := hd kept).kind == Ftext && f.text != "")
+			return f;
+		else if(f.kind == Fatomic)
+			return nil;
+	return nil;
+}
+
 # a block ellipsis (line-clamp's) follows the last place the line
 # could have wrapped before it: what is after that goes, and with no
 # such place, the characters cut to fit it, or all the line's text
@@ -21377,7 +21431,9 @@ wrapback(kept: list of ref Frag, x0, atsp, lim: int): (list of ref Frag, int, re
 			cut = j;
 		}
 	}
-	if(cut < 0 && !nowrap && atsp)
+	if(cut < 0 && atsp == 2)
+		cut = len a;	# cut between two elements' text: all of it stays, wrapping or not
+	else if(cut < 0 && !nowrap && atsp)
 		cut = len a;	# it was cut at a space: all of it stays (block-ellipsis-030)
 	else if(cut < 0 && !nowrap)
 		(cut, at) = (0, 0);	# no opportunity: the whole line goes, whether the previous line wrapped or broke (block-ellipsis-016, -019, -021, -025)
@@ -21950,6 +22006,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 				}
 				if(!cutany && (k < len t && (t[k] == ' ' || t[k] == '\t' || hangsp(t[k])) || k == 0 && f.x > end && kept != nil))
 					cutsp = 1;	# cut where it could have wrapped: at a space, or the space before it (block-ellipsis-030)
+				else if(force && !cutany && k == 0 && (lt := lasttext(kept)) != nil && lt.box != f.box)
+					cutsp = 2;	# at the end of another element's text: the ellipsis fits there (block-ellipsis-043, -044, -045, as Chromium has it)
 				cutany = 1;
 				if(k == 0)
 					continue;
@@ -31699,6 +31757,8 @@ ismc(b: ref Box): int
 # a spanner in b's flow (column-span: all): not cut into columns
 hasspanner(b: ref Box): int
 {
+	if(b.st.wbox & Style->WBdiscard)
+		return 0;	# what follows its last column goes, spanners with it (discard-multicol-003)
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(k.inl || isabs(k) || isfloat(k))

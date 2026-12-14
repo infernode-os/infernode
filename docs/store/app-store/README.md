@@ -64,6 +64,18 @@ The build shows in App Store Connect > TestFlight after Apple processes
 it (usually under an hour). Internal testers can install it at once;
 external testers need a one-time Beta App Review.
 
+## Road to release (Dec 2026)
+
+| # | Step | Who | Status |
+|---|---|---|---|
+| 1 | Signed archive of 0.12.1 uploaded to TestFlight | Claude (CI) | started 14 Dec |
+| 2 | Install from TestFlight on a real iPhone and iPad; report what breaks | Dr Finn | after 1 |
+| 3 | Decide: voip/location background modes; leave China out (CallKit); AI data consent screen; reviewer login (listing.md, open questions) | Dr Finn | open |
+| 4 | Build whatever 3 decides | Claude | after 3 |
+| 5 | Listing text, screenshots and review notes into App Store Connect | Claude (with the API key) or Dr Finn by hand | proposed |
+| 6 | Declarations: export compliance, age rating, App Privacy, EU DSA trader status | Dr Finn | open |
+| 7 | Submit for review, then release (manual or automatic) | Dr Finn | after 2-6 |
+
 ## Submitting for review
 
 In App Store Connect: fill the version page from listing.md, pick the

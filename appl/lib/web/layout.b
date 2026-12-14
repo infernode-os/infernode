@@ -18535,6 +18535,23 @@ lbcjk := 0;	# its language is Chinese or Japanese
 lbbreakall := 0;	# word-break: break-all: letters break like ideographs, punctuation keeps its rules
 lbkeepall := 0;	# word-break: keep-all: no break between the letters of Chinese, Japanese and Korean
 
+# the viramas that join consonants into conjuncts (InCB=Linker)
+indiclinker(c: int): int
+{
+	return c == 16r94D || c == 16r9CD || c == 16rACD || c == 16rB4D || c == 16rC4D || c == 16rD4D;
+}
+
+# the consonants of those scripts (InCB=Consonant)
+incbconsonant(c: int): int
+{
+	return c >= 16r915 && c <= 16r939 || c >= 16r958 && c <= 16r95F || c >= 16r978 && c <= 16r97F ||
+		c >= 16r995 && c <= 16r9A8 || c >= 16r9AA && c <= 16r9B0 || c == 16r9B2 || c >= 16r9B6 && c <= 16r9B9 || c >= 16r9DC && c <= 16r9DF || c == 16r9F0 || c == 16r9F1 ||
+		c >= 16rA95 && c <= 16rAA8 || c >= 16rAAA && c <= 16rAB0 || c == 16rAB2 || c == 16rAB3 || c >= 16rAB5 && c <= 16rAB9 || c == 16rAF9 ||
+		c >= 16rB15 && c <= 16rB28 || c >= 16rB2A && c <= 16rB30 || c == 16rB32 || c == 16rB33 || c >= 16rB35 && c <= 16rB39 || c >= 16rB5C && c <= 16rB5F || c == 16rB71 ||
+		c >= 16rC15 && c <= 16rC28 || c >= 16rC2A && c <= 16rC39 || c >= 16rC58 && c <= 16rC5A ||
+		c >= 16rD15 && c <= 16rD3A;
+}
+
 lbbreak(a, b: int): int
 {
 	# two ASCII letters or digits (AL, NU): no break, unless break-all;
@@ -18561,6 +18578,8 @@ lbbreak(a, b: int): int
 			return 1;
 	}
 	if(lbbreakall) {
+		if(indiclinker(a) && incbconsonant(b))
+			return 0;	# a conjunct is one grapheme cluster (UAX #29 GB9c; word-break-break-all-008)
 		if(ca == Bidi->LBAL || ca == Bidi->LBNU || ca == Bidi->LBCM && cb != Bidi->LBCM && cb != Bidi->LBZWJ)
 			ca = Bidi->LBID;	# (a mark goes with its letter, LB9, and breaks after as it would: word-break-break-all-007)
 		if(cb == Bidi->LBAL || cb == Bidi->LBNU)
@@ -20605,7 +20624,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
 				ln = newline(f, ln, opened);
-				putopens(ln, mv);
+				putopens(ln, mv, l, f.y);
 			} else if(ln.content && !it.nowrap && it.face != nil && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && !canbreak(ln, it)) {
 				# a word that runs on from what is on the line, with no
 				# break between them, overflows: overflow-wrap breaks it
@@ -20629,7 +20648,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 					lines = endline(f, ln, x0, first, 0) :: lines;
 					first = 0;
 					ln = newline(f, ln, opened);
-					putopens(ln, mv);
+					putopens(ln, mv, l, f.y);
 				}
 			}
 			# a word that would end the line at a soft hyphen: its
@@ -20690,7 +20709,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
 				ln = newline(f, ln, opened);
-				putopens(ln, mv);
+				putopens(ln, mv, l, f.y);
 				tallband(f, ln, ah);
 			}
 			while(!ln.content && ln.x + wr > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
@@ -21947,10 +21966,14 @@ collapsible(st: ref St): int
 endhangs(ln: ref Ln, il: list of ref Item): int
 {
 	it := hd il;
-	if(!(it.box.st.hangpunct & 12) || len it.text < 2 || it.face == nil)
+	if(len it.text < 2 || it.face == nil)
 		return 0;
 	c := it.text[len it.text - 1];
-	if(!hangstop(c))
+	# text-spacing-trim's normal: fullwidth closing punctuation is set
+	# half-width at a line's end where it does not otherwise fit
+	# (Text 4 §8.4; text-spacing-trim-end-001, -end-span-001)
+	trim := fwclose(c);
+	if(!trim && (!(it.box.st.hangpunct & 12) || !hangstop(c)))
 		return 0;
 	# the line must be able to break after it: not into a word or an
 	# atomic box glued to it (a nowrap span: hanging-punctuation-allow-end)
@@ -21969,7 +21992,20 @@ endhangs(ln: ref Ln, il: list of ref Item): int
 		break;
 	}
 	hw := it.face.width(it.text[len it.text - 1:]);
+	if(trim && !(it.box.st.hangpunct & 12 && hangstop(c)))
+		hw /= 2.0;
 	return ln.x + segwidth(il) - hw <= cutavail(ln) + 0.5;
+}
+
+# fullwidth closing punctuation, which text-spacing-trim may set half-width
+fwclose(c: int): int
+{
+	case c {
+	16r3009 or 16r300B or 16r300D or 16r300F or 16r3011 or
+	16r3015 or 16r3017 or 16r3019 or 16r301B or 16rFF09 or 16rFF3D or 16rFF5D or 16rFF60 =>
+		return 1;
+	}
+	return 0;
 }
 
 # the stops and commas that may hang at a line's end (Text 4 §8.2)
@@ -22604,10 +22640,12 @@ takeopens(ln: ref Ln): list of (ref Box, real, int)
 		f := hd fl;
 		if(isabsmark(f) && f.x >= ir(x) && inmoved(f.box, r))
 			movedmarks = f :: movedmarks;
+		else if(isabsmark(f) && f.x >= ir(x))
+			movedbefore = f :: movedbefore;	# between the break and the boxes: before them on the next line (line-breaking-019)
 		else
 			keep = f :: keep;
 	}
-	if(movedmarks != nil)
+	if(movedmarks != nil || movedbefore != nil)
 		for(ln.frags = nil; keep != nil; keep = tl keep)
 			ln.frags = hd keep :: ln.frags;
 	return r;
@@ -22615,6 +22653,7 @@ takeopens(ln: ref Ln): list of (ref Box, real, int)
 
 # the marks of absolutely positioned boxes takeopens took from the line
 movedmarks: list of ref Frag;
+movedbefore: list of ref Frag;	# (those outside the boxes it took)
 
 inmoved(b: ref Box, r: list of (ref Box, real, int)): int
 {
@@ -22649,8 +22688,16 @@ hasfrag(ln: ref Ln, b: ref Box): int
 }
 
 # their start edges at the start of the new line, as takeopens gave them
-putopens(ln: ref Ln, mv: list of (ref Box, real, int))
+putopens(ln: ref Ln, mv: list of (ref Box, real, int), l: ref L, y: int)
 {
+	for(; movedbefore != nil; movedbefore = tl movedbefore) {
+		f := hd movedbefore;
+		f.x = ir(ln.x);
+		ln.frags = f :: ln.frags;
+		for(p := l.pending; p != nil; p = tl p)
+			if((hd p).frag == f)
+				(hd p).sy = y;
+	}
 	for(; mv != nil; mv = tl mv) {
 		(mb, w, level) := hd mv;
 		r: list of (ref Box, real, int, int);
@@ -22671,6 +22718,11 @@ putopens(ln: ref Ln, mv: list of (ref Box, real, int))
 		f := hd movedmarks;
 		f.x = ir(ln.x);
 		ln.frags = f :: ln.frags;
+		# its static place is on this line now, below the last
+		# (line-breaking-019)
+		for(p := l.pending; p != nil; p = tl p)
+			if((hd p).frag == f)
+				(hd p).sy = y;
 	}
 }
 
@@ -23556,6 +23608,7 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 	lev := array[n] of int;
 	plev := array[n] of int;	# the paragraph level at each character
 	para := 0;
+	prevpl := st.dirrtl;
 	for(ps := 0; ps < n; ) {
 		pe := ps;
 		while(pe < n && text[pe] != 16r2029)
@@ -23574,9 +23627,20 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 		pl := dir;
 		if(pl < 0) {
 			pl = bidi->basedir(seg);
-			if(pl < 0)
-				pl = 0;
+			if(pl < 0) {
+				# no strong character: the paragraph before's
+				# direction, the box's for the first (bidi-lines-002)
+				pl = prevpl;
+				if(ovr) {
+					os := array[len seg + 1] of int;
+					os[0] = ovr;
+					os[1:] = seg;
+					sl = bidi->levels(os, pl)[1:];
+				} else
+					sl = bidi->levels(seg, pl);
+			}
 		}
+		prevpl = pl;
 		for(i := ps; i < pe; i++) {
 			lev[i] = sl[i - ps];
 			plev[i] = pl;

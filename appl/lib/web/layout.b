@@ -18743,7 +18743,16 @@ markeritem(f: ref Fl, b: ref Box)
 	iso := b.st.listinside && isolating(b.st.unicodebidi);
 	if(iso)
 		emit(f, ref Item(Iopen, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
-	emit(f, ref Item(Iword, b.text, fc.width(b.text), b, fc, 1, 0, 0, 0, 0, 0.0, 0));
+	# its spaces at the end a word of their own, so that in a
+	# right-to-left isolate they go to its left (list-marker-symbol-bidi)
+	e := len b.text;
+	while(b.st.listinside && b.st.dirrtl && e > 0 && b.text[e-1] == ' ')
+		e--;
+	if(e > 0 && e < len b.text) {
+		emit(f, ref Item(Iword, b.text[0:e], fc.width(b.text[0:e]), b, fc, 1, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iword, b.text[e:], fc.width(b.text[e:]), b, fc, 1, 0, 0, 0, 0, 0.0, 0));
+	} else
+		emit(f, ref Item(Iword, b.text, fc.width(b.text), b, fc, 1, 0, 0, 0, 0, 0.0, 0));
 	if(iso)
 		emit(f, ref Item(Iclose, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
 	f.space = 1;
@@ -23686,9 +23695,14 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		off = 0.0;	# too wide: the content overflows the end edge, the right in a left-to-right block, the left in a right-to-left one (hyphens-shaping-001)
 	else if(lrtl && extra < 0.0 && off > extra)
 		off = extra;
+	# an outside marker is beside the item, on its side: plaintext
+	# turns the line's content, not the item (list-marker-symbol-bidi)
+	mpara := ln.para % 2;
+	if(b.st.unicodebidi == Style->UBplaintext)
+		mpara = b.st.dirrtl;
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
-		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside && ln.para % 2 == 0 && !b.st.dirrtl) {
+		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside && mpara == 0 && !b.st.dirrtl) {
 			# an outside marker is at the line's start however its text
 			# is aligned (list-style-position-018); alone on its line,
 			# with no line box of the item's own, at the content box's
@@ -23701,7 +23715,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 				f.x -= ln.left - ln.mshift;	# (less what was taken off it already; only its own floats: a sibling float before it still moves it, list-style-applies-to-017)
 			continue;
 		}
-		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside && ln.para % 2 == 1 && b.st.dirrtl) {
+		if(f.kind == Ftext && f.box.kind == Kmarker && !f.box.st.listinside && mpara == 1 && b.st.dirrtl) {
 			# in a right-to-left item, past the line's right edge as
 			# far as it was before its start (list-style-type-string-003)
 			if(f.box.img == nil && !symbolmarker(f.box)) {
@@ -25781,6 +25795,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	claimedabs = nil;
 	cbclips = nil;
 	inlayers = nil;
+	absfade = nil;
 	ctxclip = noclip;
 	claimfixed(root, root);
 	stickscroll(scrolled.y);
@@ -25806,6 +25821,18 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 # the root; rootorg is the root's border-box origin, theirs to paint at.
 claimed: list of ref Box;
 rootorg: Point;
+
+# absolutely positioned boxes whose stacking context is an inline box
+# painted with its lines (opacity alone): each with that opacity
+absfade: list of (ref Box, real);
+
+absfadeof(k: ref Box): real
+{
+	for(l := absfade; l != nil; l = tl l)
+		if((hd l).t0 == k)
+			return (hd l).t1;
+	return 1.0;
+}
 
 claimfixed(b: ref Box, ctx: ref Box)
 {
@@ -25844,6 +25871,13 @@ claimfixed1(b: ref Box, ctx: ref Box, owners: list of (ref Box, ref Box, ref Box
 				if((hd ol).t0 == k) {
 					# (a layer's: opacity and its kin, across a flow that
 					# is not transposed or in columns)
+					if((hd ol).t2 != ctx && (hd ol).t1 != ctx && ctx.kind == Kinline && !ispositioned(ctx) && ctx.st.opacity < 1.0) {
+						# an inline's group is painted with its lines, not
+						# as a context: the box is painted as its own
+						# layer, at the inline's opacity
+						# (line-clamp-with-abspos-024)
+						absfade = (k, ctx.st.opacity * absfadeof(ctx)) :: absfade;
+					} else
 					if((hd ol).t2 != ctx && (hd ol).t1 != ctx && ownlayer(ctx.st) && !ctx.st.translated &&
 					   ctx.orth == nil && !vert(ctx.st.wmode) && !mcon(ctx) && (hd ol).t1.orth == nil && !vert((hd ol).t1.st.wmode)) {
 						claimed = k :: claimed;
@@ -25948,7 +25982,7 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	st := b.st;
 	if(st.opacity == 0.0)
 		return;
-	if(ownlayer(st) && b.kind != Ktext && b != translucent) {
+	if((ownlayer(st) || absfade != nil && absfadeof(b) < 1.0) && b.kind != Ktext && b != translucent) {
 		layer(dst, b, o, clip, canvasbg);
 		return;
 	}
@@ -27355,7 +27389,7 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		cut.draw(pr, img, pm, pr.min);
 		img = cut;
 	}
-	a := int (b.st.opacity * 255.0);
+	a := int (b.st.opacity * absfadeof(b) * 255.0);
 	if(textmask)
 		a = 255;	# its glyphs in background-clip: text's mask, not dimmed (clip-text-stacking-context-child)
 	mask := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, (a << 24) | (a << 16) | (a << 8) | 255);

@@ -252,3 +252,5 @@ css/CSS2/tables/table-anonymous-objects-117.xht
 css/CSS2/text/text-transform-bicameral-015.xht
 # 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
 css/css-nesting/host-nesting-001.html
+# 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
+css/selectors/focus-within-shadow-007.html

@@ -760,6 +760,7 @@ dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
+dis/tests/codec_race.dis
 dis/tests/codec_test.dis
 dis/tests/concurrency_test.dis
 dis/tests/concurrent_auth_test.dis
@@ -1289,6 +1290,7 @@ dis/tests/alt_nilchan_test.dis
 dis/tests/draw_edge_test.dis
 dis/tests/drawwarp_test.dis
 dis/tests/drawscope_test.dis
+dis/tests/devcursor_test.dis
 dis/tests/draw_pools.dis
 dis/tests/errlabel_leak_test.dis
 dis/tests/geom_edge_test.dis
@@ -1398,6 +1400,7 @@ dis/tests/tls_record_test.dis
 dis/tests/random_fail_test.dis
 dis/tests/cnsa_mode_test.dis
 dis/tests/secstored_test.dis
+dis/tests/rcpu_tree_test.dis
 dis/tests/wstat_owner_test.dis
 dis/tests/file2chan_gaveup_test.dis
 dis/tests/dial_kernel_test.dis

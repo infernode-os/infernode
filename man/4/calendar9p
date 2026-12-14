@@ -75,6 +75,14 @@ when it has one, and
 .TP
 .B upcoming
 The same for the next seven days, each line with its date.
+In both, and in
+.BR alerts ,
+an event is one line: a line break or other control character in its
+summary, location or calendar name is shown as a blank.
+(The event's own files have the text as it is.)
+A listing has at most 2000 events; a last line
+.BI ( n " more not shown)"
+counts the rest.
 .TP
 .B alerts
 A reader waits here for reminders, one a line, each given once to the
@@ -199,6 +207,17 @@ echo approve 1 > /mnt/cal/approve
 .IR ics (2),
 .IR mail9p (4),
 .B /docs/MESSAGE-INTEGRATION.md
+.SH LIMITS
+A store is other programs' files, and what it holds does not end the
+server or keep it from answering.
+A calendar file longer than 8 megabytes is not read; of a calendar's
+events the first 10000 are kept; an account has at most 4096
+calendars.
+A calendar that cannot be parsed, and an event whose recurrence cannot
+be expanded, is left out, the others served.
+Each is said once on standard error.
+Recurrence rules are held to the bounds given in
+.IR ics (2).
 .SH BUGS
 Accounts are local stores; CalDAV is not spoken yet.
 .br

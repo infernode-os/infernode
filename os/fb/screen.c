@@ -273,6 +273,9 @@ swcurson(void)
 	 */
 	if(p.x < 0) p.x = 0;
 	if(p.y < 0) p.y = 0;
+	/* wholly past the far edges: the sums below would pass an int */
+	if(p.x >= (int)screenfb->width || p.y >= (int)screenfb->height)
+		return;
 	swc.sw = swc.w;
 	swc.sh = swc.h;
 	if(p.x + swc.sw > (int)screenfb->width)

@@ -425,6 +425,43 @@ pointerread(Chan* c, void* a, long n, vlong off)
 	return n;
 }
 
+static QLock curlk;
+
+/*
+ * Is this a cursor message a consumer can be given?  n is the bytes
+ * written, the rest its header's.  The bitmaps after the header are
+ * dx/8 * dy bytes, and that product is why the sizes are bounded
+ * before it is taken: it was made in an int, so dx = 8<<17 with
+ * dy = 1<<16 came to 2^33, which is 0, and a write of the header alone
+ * passed; drawcursor then copied its rows from far past the 16 bytes
+ * written (in the native kernel; here the window system's drawcursor).
+ * Negative sizes are refused for the same reason, and a size of none
+ * (no cursor is an empty write; X refuses a bitmap with no width).  A
+ * cursor is small (what draws it takes 32 by 32 at most); the bound
+ * is generous.  The
+ * hot spot is an offset of at most the cursor's size: the native
+ * kernel's frame buffer adds it to the pointer's position.  The same
+ * check as os/port/devpointer.c's.
+ */
+enum {
+	Maxcurswid	= 1024,
+	Maxcurshgt	= 1024,		/* dy is twice it: clr, then set */
+};
+
+static int
+cursorok(long n, int hotx, int hoty, int dx, int dy)
+{
+	if(n < 4*4)
+		return 0;
+	if(dx <= 0 || dx > Maxcurswid || dy <= 0 || dy > 2*Maxcurshgt)
+		return 0;
+	if(dx%8 != 0 || dy%2 != 0)
+		return 0;
+	if(hotx < -Maxcurswid || hotx > Maxcurswid || hoty < -Maxcurshgt || hoty > Maxcurshgt)
+		return 0;
+	return n - 4*4 == (long)(dx/8) * dy;
+}
+
 static long
 pointerwrite(Chan* c, void* va, long n, vlong off)
 {
@@ -496,23 +533,28 @@ pointerwrite(Chan* c, void* va, long n, vlong off)
 		 *  hotx[4] hoty[4] dx[4] dy[4] clr[dx/8 * dy/2] set[dx/8 * dy/2]
 		 *  dx must be a multiple of 8; dy must be a multiple of 2.
 		 */
-		if(n == 0){
-			cur.data = nil;
-			drawcursor(&cur);
-			break;
+		memset(&cur, 0, sizeof cur);
+		if(n != 0){
+			/* the header is 16 bytes: 8 were asked for, and 16 read */
+			if(n < 4*4)
+				error(Eshort);
+			cur.hotx = (int)BGLONG((uchar*)va+0*4);
+			cur.hoty = (int)BGLONG((uchar*)va+1*4);
+			cur.maxx = (int)BGLONG((uchar*)va+2*4);
+			cur.maxy = (int)BGLONG((uchar*)va+3*4);
+			if(!cursorok(n, cur.hotx, cur.hoty, cur.maxx, cur.maxy))
+				error(Ebadarg);
+			cur.data = (uchar*)va + 4*4;
 		}
-		if(n < 8)
-			error(Eshort);
-		cur.hotx = BGLONG((uchar*)va+0*4);
-		cur.hoty = BGLONG((uchar*)va+1*4);
-		cur.minx = 0;
-		cur.miny = 0;
-		cur.maxx = BGLONG((uchar*)va+2*4);
-		cur.maxy = BGLONG((uchar*)va+3*4);
-		if(cur.maxx%8 != 0 || cur.maxy%2 != 0 || n-4*4 != (cur.maxx/8 * cur.maxy))
-			error(Ebadarg);
-		cur.data = (uchar*)va + 4*4;
+		/* one at a time: not every window system's drawcursor locks */
+		qlock(&curlk);
+		if(waserror()){
+			qunlock(&curlk);
+			nexterror();
+		}
 		drawcursor(&cur);
+		poperror();
+		qunlock(&curlk);
 		break;
 	default:
 		error(Ebadusefd);

@@ -61,6 +61,13 @@ OAuth: module
 	devicepoll:	fn(c: ref Client, d: ref Device): (ref Token, string);
 
 	# application/x-www-form-urlencoded, both ways
+	# nil, or why a URL is not one a secret is sent to: https://, or
+	# http:// to the loopback (127.0.0.1, localhost, [::1]) by its
+	# host, not by how the URL begins
+	urlok:	fn(url: string): string;
+	# whether s has a control character
+	hasctl:	fn(s: string): int;
+
 	formencode:	fn(l: list of (string, string)): string;
 	formdecode:	fn(s: string): list of (string, string);
 	formval:	fn(l: list of (string, string), name: string): string;

@@ -181,6 +181,7 @@ TARG=\
 	cnsa_auth_test.dis\
 	cnsa_mode_test.dis\
 	secstored_test.dis\
+	rcpu_tree_test.dis\
 	wstat_owner_test.dis\
 	file2chan_close_test.dis\
 	export_readonly_test.dis\
@@ -231,6 +232,7 @@ TARG=\
 	draw_edge_test.dis\
 	drawwarp_test.dis\
 	drawscope_test.dis\
+	devcursor_test.dis\
 	tk_edge_test.dis\
 	string_edge_test.dis\
 	geom_edge_test.dis\
@@ -363,6 +365,7 @@ TARG=\
 	readjpg_test.dis\
 	jpeg_test.dis\
 	codec_test.dis\
+	codec_race.dis\
 	vidcodec_test.dis\
 	vidjpeg_test.dis\
 	tls_crypto_test.dis\

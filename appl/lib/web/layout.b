@@ -1752,6 +1752,12 @@ gluetail(il: list of ref Item): real
 		Iopen or Iclose or Ifloat or Iabs =>
 			;
 		Ispace =>
+			if(!x.nowrap && (x.text == "" || x.text == " " || hangsep(x.text))) {
+				# an opportunity (a <wbr>, a space): the line may end
+				# there (trailing-other-space-separators-002)
+				nl = nil;
+				break;
+			}
 			if(x.text != " " && !hangsep(x.text))
 				return 0.0;
 		Iword =>
@@ -8723,6 +8729,8 @@ namedspan(names: array of list of string, from: int, name: string, n, dir, ntrac
 	i := from + dir;
 	if(dir < 0 && i >= len names)
 		i = len names - 1;
+	if(dir > 0 && i < 0)
+		i = 0;	# from a line before the grid's: those between have no name (named-lines-002)
 	for(; i >= 0 && i < len names; i += dir)
 		if(hasname(names[i], name, "") && ++seen == n)
 			return i;
@@ -8731,7 +8739,7 @@ namedspan(names: array of list of string, from: int, name: string, n, dir, ntrac
 			return -(n - seen);
 		return 0;
 	}
-	r := ntracks + n - seen;
+	r := max(from, ntracks) + n - seen;	# the implicit lines past both (named-lines-002)
 	if(from + 1 > r)
 		r = from + 1;
 	if(r > MAXTRACKS)
@@ -10685,6 +10693,20 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		(tr, names, tgap, nil) = subowntracks(b, 1);
 	else if(!down && b.subrh != nil)
 		(tr, names, tgap, nil) = subowntracks(b, 0);
+	# the areas' lines in the grid axis: their names, and tracks to
+	# reach them (as a grid's; grid-lanes-grid-placement-named-lines-001)
+	lars := areas(st.gridareas);
+	if(lars != nil && (down && b.subcw == nil || !down && b.subrh == nil)) {
+		for(a := lars; a != nil; a = tl a) {
+			(nil, nil, r1, nil, c1) := hd a;
+			if(down && c1 > len tr)
+				tr = growtracks(tr, c1, auto, avail);
+			if(!down && r1 > len tr)
+				tr = growtracks(tr, r1, auto, avail);
+		}
+		names = areanames(names, lars, down);
+	} else
+		lars = nil;
 	tpct := anypct(tr);
 	if(len tr == 0)
 		tr = growtracks(tr, 1, auto, avail);
@@ -10705,6 +10727,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	else
 		raw = b.subrh == nil && !st.subrows;
 	lead := 0;
+	nexp := len tr;
+	xnames := names;	# the explicit grid's, which absolutely positioned children name
 	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k))
@@ -10712,10 +10736,12 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		ks := k.st;
 		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0);
 		gridraw = raw;
+		# (negative lines count from the explicit grid's end, not
+		# from the implicit lanes items before made: named-lines-001)
 		if(down)
-			(g.c0, g.c1) = gridspan(ks.colstart, ks.colend, names, len tr, nil, 1);
+			(g.c0, g.c1) = gridspan(ks.colstart, ks.colend, names, nexp, lars, 1);
 		else
-			(g.r0, g.r1) = gridspan(ks.rowstart, ks.rowend, names, len tr, nil, 0);
+			(g.r0, g.r1) = gridspan(ks.rowstart, ks.rowend, names, nexp, lars, 0);
 		gridraw = 0;
 		(a0, a1) := glines(g, down);
 		if(a0 == AUTO) {
@@ -11406,7 +11432,19 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	}
 	b.h = clamph(b, h, cbh);
 	none := array[0] of ref Track;
-	if(down)
+	if(!trackrev) {
+		# lines named as a grid's: the explicit grid's names and
+		# areas, past the lanes made before it (named-lines-001)
+		(gridleadc, gridleadr) = (0, 0);
+		if(down) {
+			gridleadc = lead;
+			gridabs(l, b, ptr, pos, tgap, xnames, nexp, none, nil, 0, nil, 0, lars);
+		} else {
+			gridleadr = lead;
+			gridabs(l, b, none, nil, 0, nil, 0, ptr, pos, tgap, xnames, nexp, lars);
+		}
+		(gridleadc, gridleadr) = (0, 0);
+	} else if(down)
 		gridabs(l, b, ptr, pos, tgap, names, n, none, nil, 0, nil, 0, nil);
 	else
 		gridabs(l, b, none, nil, 0, nil, 0, ptr, pos, tgap, names, n, nil);
@@ -12157,7 +12195,7 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 	a := lineof(s, names, ntracks, 0);
 	b := lineof(e, names, ntracks, 1);
 	# a name that is an area names its edge lines
-	if(s.name != nil && isauto(a))
+	if(s.name != nil && !s.span && isauto(a))	# (a span counts lines, an area is none: named-lines-002)
 		for(l := ars; l != nil; l = tl l) {
 			(an, r0, nil, c0, nil) := hd l;
 			if(an == s.name) {
@@ -12166,7 +12204,7 @@ gridspan(s, e: Style->Gline, names: array of list of string, ntracks: int, ars: 
 					a = c0;
 			}
 		}
-	if(e.name != nil && isauto(b))
+	if(e.name != nil && !e.span && isauto(b))
 		for(m := ars; m != nil; m = tl m) {
 			(an, nil, r1, nil, c1) := hd m;
 			if(an == e.name) {

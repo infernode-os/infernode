@@ -242,3 +242,5 @@ css/css-flexbox/aspect-ratio-intrinsic-size-012.html
 css/css-grid/whitespace-reattach.html
 # 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
 css/css-position/sticky/position-sticky-table-th-bottom.html
+# 2026-12-14: failed under the full run's load, passed alone 3x on the gated build
+css/css-overflow/scroll-markers/column-scroll-marker-011.html

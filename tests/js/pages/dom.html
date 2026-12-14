@@ -442,6 +442,24 @@ test('events', () => {
 	window.addEventListener('ping', (e) => order.push('window'));
 	p.dispatchEvent(new Event('ping', {bubbles: true}));
 	check('order', order, ['capture main 1', 'target 2', 'bubble main 3', 'doc', 'window']);
+	// An event of type "load" in the tree does not reach the window (DOM:
+	// a document's parent is null for one): a picture's or a script's is
+	// not the page's.  web-vitals, while the page loads, adds a capturing
+	// load listener to the window from inside one; given each resource's
+	// load they doubled with every picture (bbc.com/news: 830,000 objects).
+	const loads = [];
+	const wl = (e) => loads.push('window');
+	const dl = (e) => loads.push('doc ' + e.eventPhase);
+	window.addEventListener('load', wl, true);
+	window.addEventListener('load', wl);
+	document.addEventListener('load', dl, true);
+	document.addEventListener('load', dl);
+	p.dispatchEvent(new Event('load', {bubbles: true}));
+	window.removeEventListener('load', wl, true);
+	window.removeEventListener('load', wl);
+	document.removeEventListener('load', dl, true);
+	document.removeEventListener('load', dl);
+	check('load stops at the document', loads, ['doc 1', 'doc 3']);
 	let n = 0;
 	const h = () => n++;
 	p.addEventListener('x', h, {once: true});

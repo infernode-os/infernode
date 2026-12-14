@@ -33,7 +33,9 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-SPORT=$((20000 + $$ % 20000))
+# two ports of its own: the site's and B's listener (freeport.sh says
+# why not ones made from the pid: 39128 was another connection's in CI)
+SPORT=$(freeport 2) || exit 1
 PORT=$((SPORT + 1))
 U="http://127.0.0.1:$SPORT"
 python3 -I "$ROOT/tests/host/charon_remote/site.py" $SPORT "$W/site.log" &

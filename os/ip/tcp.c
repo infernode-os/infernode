@@ -2143,6 +2143,20 @@ done:
 	if(seq_gt(seg->ack, tcb->snd.urg))
 		tcb->snd.urg = seg->ack;
 
+	/*
+	 *  new data acked: the backoff is over, and the timer armed for
+	 *  what is still in flight is the round trip's, not the backed-off
+	 *  one. It was re-armed with timer.start as the last timeout left
+	 *  it (10 s after five) until a round trip was timed afresh, so on
+	 *  a link that lost a burst again within that round trip (Wi-Fi
+	 *  beside Bluetooth on the Zero 2 W) one loss after a stall cost
+	 *  the same 10 s again: transfers stalled 27 s and then 21 s.
+	 */
+	tcb->flags &= ~RETRAN;
+	tcb->backoff = 0;
+	tcb->backedoff = 0;
+	tcpsettimer(tcb);
+
 	if(tcb->snd.una != tcb->snd.nxt)
 		tcpgo(tpriv, &tcb->timer);
 	else
@@ -2150,10 +2164,6 @@ done:
 
 	if(seq_lt(tcb->snd.ptr, tcb->snd.una))
 		tcb->snd.ptr = tcb->snd.una;
-
-	tcb->flags &= ~RETRAN;
-	tcb->backoff = 0;
-	tcb->backedoff = 0;
 }
 
 void

@@ -105,6 +105,14 @@ if echo "$upd" | grep -q 'newsack ||' && echo "$upd" | grep -q 'sackhigh - tcb->
    && [ "$(grep -c 'snd.sackhigh = tcb->snd.una;' os/ip/tcp.c)" -ge 2 ] && grep -q 'rsackr\[tcph->nrsack++\]' os/ip/tcp.c
 then ok "TCP takes SACKs as duplicates and as loss by bytes, the record starting at snd.una"
 else no "TCP's loss detection does not use the peer's SACK blocks (or sackhigh is not started at snd.una)"; fi
+# an ACK of new data ends the backoff and re-arms the timer from the round
+# trip, not with the backed-off length the last timeout left in timer.start
+tail=$(echo "$upd" | sed -n '/^done:/,$p')
+b=$(echo "$tail" | grep -n 'tcb->backoff = 0;' | head -1 | cut -d: -f1)
+st=$(echo "$tail" | grep -n 'tcpsettimer(tcb);' | head -1 | cut -d: -f1)
+go=$(echo "$tail" | grep -n 'tcpgo(tpriv, &tcb->timer);' | head -1 | cut -d: -f1)
+if [ -n "$b" ] && [ -n "$st" ] && [ -n "$go" ] && [ "$b" -lt "$st" ] && [ "$st" -lt "$go" ]; then ok "an ACK of new data re-arms TCP's timer from the round trip, the backoff gone"
+else no "update re-arms the retransmission timer with the backed-off length (backoff reset at $b, tcpsettimer at $st, tcpgo at $go)"; fi
 
 idle=$(sed -n 's/^Idlems: con \([0-9]*\);.*/\1/p' appl/cmd/disk/kfs.b)
 flush=$(sed -n 's/^[[:space:]]*Flushms[[:space:]]*= \([0-9]*\),.*/\1/p' os/bcm2712/nvme.c)

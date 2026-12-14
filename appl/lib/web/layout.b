@@ -18288,15 +18288,31 @@ boxfracw(b: ref Box, w: int): real
 	if((d := fitfrac(b, w - hextra(b))) != 0.0)
 		return d;
 	# one box inside that fills it (a table's wrapper, rows, cell): its
-	k: ref Box;
+	# or a float's alone beside nothing but white space (floats-143)
+	k, fk: ref Box;
+	(nf, other) := (0, 0);
 	for(i := 0; i < len b.kids; i++) {
 		c := b.kids[i];
-		if(isabs(c) || c.st.float != 0)
+		if(c.kind == Ktext && isblankrun(c.text) && collapsible(c.st) || c.kind == Kmarker && c.w == 0 && c.text == "") {
+			other++;
 			continue;
+		}
+		if(isabs(c))
+			continue;
+		if(c.st.float != 0) {
+			fk = c;
+			nf++;
+			continue;
+		}
 		if(k != nil)
 			return 0.0;
 		k = c;
+		other++;
 	}
+	if(k == nil && nf == 1 && b.st.float != 0 && fk.kind != Ktext)
+		k = fk;
+	else if(other == 0 && k == nil)
+		return 0.0;
 	if(k == nil || k.ml + k.w + k.mr != w - hextra(b) || k.kind == Ktext)
 		return 0.0;
 	return boxfrac(k);
@@ -23503,10 +23519,19 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			f := frags[i];
 			if(f.kind == Fspan || ishanging(f, hanging) || f.kind == Ftext && f.w == 0)
 				continue;	# a collapsed space among the hanging ones keeps its old place, which is not the line's end (trailing-ideographic-space-002)
-			if(f.x < lo)
-				lo = f.x;
-			if(f.x + f.w > hi)
-				hi = f.x + f.w;
+			# (where a text's glyphs end, unrounded, rounded once: the
+			# space after them where it would be had it not hung,
+			# eol-spaces-bidi-002)
+			fl := f.x;
+			fh := f.x + f.w;
+			if(f.kind == Ftext && f.fw > 0.0) {
+				fl = ir(real f.x + f.fx);
+				fh = ir(real f.x + f.fx + f.fw);
+			}
+			if(fl < lo)
+				lo = fl;
+			if(fh > hi)
+				hi = fh;
 		}
 		if(hi < lo) {
 			lo = x0 + ir(off);
@@ -24187,8 +24212,23 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 					hi = he;
 			}
 		}
-		if(hi < lo)
+		if(hi < lo) {
+			# a box holding only a hanging space: where the space
+			# hangs, its width beyond the line's end, at the left
+			# of a right-to-left line (eol-spaces-bidi-003)
+			for(k = 0; k < n; k++) {
+				e := v[k];
+				if(e.edge == 0 && e.w == 0 && e.frag.kind == Ftext && len e.frag.text > 0 && isblankrun(e.frag.text) &&
+				   e.logx >= f.x && e.logx < f.x + f.w) {
+					if(para % 2)
+						f.x = e.x - f.w;
+					else
+						f.x = e.x;
+					break;
+				}
+			}
 			continue;
+		}
 		b := f.box;
 		el := 0;
 		er := 0;
@@ -31068,10 +31108,19 @@ paintdeco1(dst: ref Image, f: ref Frag, o: Point, which: int)
 	c := f.decocolor;
 	if(c == Style->Ccurrent || c == 0)
 		c = f.box.st.color;
+	# from where its glyphs begin to where they end, unrounded, rounded
+	# once: a decoration across several runs as long as across one
+	# (text-decoration-va-length-002)
+	(x0, x1) := (f.x, f.x + f.w);
+	if(f.kind == Ftext && f.fw > 0.0 && f.jx == 0) {
+		(r0, r1) := (ir(real f.x + f.fx), ir(real f.x + f.fx + f.fw));
+		if(r0 - x0 <= 1 && x0 - r0 <= 1 && r1 - x1 <= 1 && x1 - r1 <= 1)
+			(x0, x1) = (r0, r1);
+	}
 	if(d != 0)
-		decolines(dst, fc, c, o.x + f.x, o.x + f.x + f.w, o.y + f.base, d);
+		decolines(dst, fc, c, o.x + x0, o.x + x1, o.y + f.base, d);
 	if(bd != 0)
-		decolines2(dst, fc, decoface, c, o.x + f.x, o.x + f.x + f.w, decobase, bd);
+		decolines2(dst, fc, decoface, c, o.x + x0, o.x + x1, decobase, bd);
 }
 
 decolines(dst: ref Image, fc: ref Typeface, c, x0, x1, base, d: int)

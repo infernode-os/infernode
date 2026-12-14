@@ -130,6 +130,7 @@ page1(h: ref Js->Host): string
 	pgh = h;
 	pgshared = h.shared;
 	pgfatal = nil;
+	lowgc = -1;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
 	cookfd = nil;
@@ -277,8 +278,37 @@ memreport(): string
 	for(i = 0; i < len globalcodes; i++)
 		if(globalcodes[i].whole != nil)
 			nsrc += big len globalcodes[i].whole;
-	return sys->sprint("memory: %d objects (%d with slots): %bd slots, %bd elements (%bd MB); %d strings, %bd characters; %d functions, %bd operations, %bd constants; %bd characters of source",
-		nobj, live, nslots, nelems, (nslots + nelems) * big 24 / big (1024*1024), nlive, nchars, ncode, nops, nconst, nsrc);
+	# shapes: the tree from the root (each with what its arrays and index
+	# cost when they are its own), and objects' own (dictionaries)
+	(nsh, shw, maxtr) := shapesize(rootshape, nil, 0, big 0, 0);
+	ndict := 0;
+	dictw := big 0;
+	for(i = 0; i < nobj && i < len oshape; i++)
+		if(okind[i] != Kfree && oshape[i] != nil && oshape[i].owned) {
+			ndict++;
+			dictw += big (2 * len oshape[i].keys + 2 * len oshape[i].index + 3 * oshape[i].n);
+		}
+	return sys->sprint("memory: %d objects (%d with slots): %bd slots, %bd elements (%bd MB); %d strings, %bd characters; %d functions, %bd operations, %bd constants; %bd characters of source; tables of %d and %d rows; %d shapes of %bd words, most transitions %d; %d dictionaries of %bd words",
+		nobj, live, nslots, nelems, (nslots + nelems) * big 24 / big (1024*1024), nlive, nchars, ncode, nops, nconst, nsrc,
+		len okind, len sflat, nsh, shw, maxtr, ndict, dictw);
+}
+
+shapesize(sh, parent: ref Shape, n: int, w: big, maxtr: int): (int, big, int)
+{
+	n++;
+	w += big 12;
+	if(parent == nil || sh.keys != parent.keys)
+		w += big (2 * len sh.keys);
+	if(sh.index != nil && (parent == nil || sh.index != parent.index))
+		w += big (len sh.index + 3 * sh.n);
+	w += big (4 * sh.ntrans + len sh.transtab);
+	if(sh.ntrans > maxtr)
+		maxtr = sh.ntrans;
+	for(l := sh.trans; l != nil; l = tl l) {
+		(nil, nil, ts) := hd l;
+		(n, w, maxtr) = shapesize(ts, sh, n, w, maxtr);
+	}
+	return (n, w, maxtr);
 }
 
 codesize(c: ref Code, n: int, ops, consts: big): (int, big, big)

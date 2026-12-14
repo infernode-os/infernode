@@ -3482,12 +3482,19 @@ realmrun(r: ref Realm, pidc: chan of int)
 # anything else running (bbc.com/news, some loads: 1 GB in ten seconds,
 # then no images, and Tk's own process killed).  The engine cannot see
 # the pool (a realm has no devices), so it is watched here, and realms
-# are told while less than Memreserve of it is free (and at least
-# Memfloor): the one that holds a great deal and asks for more then ends
-# (jsval.b's lowmemcheck).
+# are told how full it is (Shared.lowmem): tight with less than a third
+# free, when they collect sooner; nearly full with less than a fifth,
+# when the one that holds a great deal collects and, if that was not
+# enough, ends (jsval.b's lowmemcheck); and with less than a twelfth,
+# when it ends at once.  Nearly full, the code kept of the session's
+# scripts for its later pages is let go too (180 MB after one news
+# site's page): the pages shown keep theirs, the next compiles its own.
 Memevery: con 100;	# ms
-Memreserve: con 5;	# a fifth
+Memtight: con 3;
+Memreserve: con 5;
 Memfloor: con 48*1024*1024;
+Memlast: con 12;
+Memlastfloor: con 16*1024*1024;
 
 memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
 {
@@ -3504,10 +3511,25 @@ memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
 				continue;
 			cur := big hd f;
 			max := big hd tl f;
+			if(max <= big 0)
+				continue;
+			free := max - cur;
 			reserve := max / big Memreserve;
 			if(reserve < big Memfloor)
 				reserve = big Memfloor;
-			sh.lowmem = max > big 0 && max - cur < reserve;
+			last := max / big Memlast;
+			if(last < big Memlastfloor)
+				last = big Memlastfloor;
+			lm := 0;
+			if(free < last)
+				lm = 3;
+			else if(free < reserve)
+				lm = 2;
+			else if(free < max / big Memtight)
+				lm = 1;
+			if(lm >= 2 && sh.lowmem < 2)
+				sh.pages = nil;
+			sh.lowmem = lm;
 		}
 	}
 }

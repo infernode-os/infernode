@@ -7392,6 +7392,10 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 
 	# align-content: distribute extra cross space among lines (§9.4.15)
 	ac := st.aligncontent;
+	if(ac == Style->ALflowstart)	# a flex container's flow-start and flow-end are flex-start and flex-end (Align 3; flow-start-flow-end-wrap-reverse)
+		ac = Style->ALstart;
+	else if(ac == Style->ALflowend)
+		ac = Style->ALend;
 	free := containercross - crosssum;
 	# the shares are fractions of a pixel, laid out exactly and each
 	# line's place rounded, so no error builds up (align-content-004)
@@ -7663,6 +7667,10 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				al = st.alignitems;
 			if(al == Style->ALnormal)
 				al = Style->ALstretch;
+			else if(al == Style->ALflowstart)	# (flex-start, flex-end: flow-start-flow-end-wrap-reverse)
+				al = Style->ALstart;
+			else if(al == Style->ALflowend)
+				al = Style->ALend;
 			# no baseline across a column: the baseline items as a group,
 			# their starts together, at the line's cross start, which
 			# wrap-reverse moves (align-baseline)
@@ -7673,7 +7681,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				al = Style->ALstart;
 			else if(colb && al == Style->ALlastbaseline)
 				al = Style->ALend;
-			if(wrapr) {	# cross-start and cross-end change places too
+			wmal := 0;	# start or end, the writing mode's, which wrap-reverse leaves (flexbox-align-self-baseline-horiz-008-ref)
+			if(ks.alignself == Style->ALauto)
+				wmal = st.safe & (4 << 4);
+			else
+				wmal = ks.safe & (4 << 4);
+			if(wrapr && !wmal) {	# cross-start and cross-end change places too
 				if(al == Style->ALstart)
 					al = Style->ALend;
 				else if(al == Style->ALend)
@@ -10853,7 +10866,18 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		tsumr += tr[i].base;
 	tsum := tgap * ngaps(tr) + ir(tsumr);
 	tsum0 := tsum;	# the container's size across, which percentage rows do not change
-	if(!down && ch < 0 && tpct) {
+	lsfr := 0.0;
+	for(i = 0; i < n; i++)
+		if(tr[i].hi.kind == Tfr)
+			lsfr += tr[i].hi.v;
+	if(!down && ch < 0 && !tpct && lsfr > 0.0 && lsfr < 1.0 && b.subrh == nil) {
+		# flexible rows whose factors sum below 1: sized again in the
+		# height the first sizing gave, as a grid's (grid-lanes-fr-rows-indefinite-001)
+		(again, nil) := tracks(tmpl, tsum, tgap);
+		again = growtracks(again, n, auto, tsum);
+		sizetracks(again, sizing, 0, tsum, tgap, b);
+		tr = again;
+	} else if(!down && ch < 0 && tpct) {
 		# percentage rows in a container whose height they decide:
 		# auto for that height, then resolved against it (Grid 2 §7.2.1)
 		(again, nil) := tracks(tmpl, tsum, tgap);
@@ -16139,6 +16163,8 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 	}
 	else if(b == stretchbox && stretchbh >= 0)
 		h = stretchbh - vextra(b);
+	else if(st.height.kind == Style->Lstretch && cbh >= 0 && b != asauto && (sh := spech(b, st.height, cbh)) >= 0)
+		h = max(0, sh - vextra(b));	# stretch in a definite height, its width through its ratio (intrinsic-percent-replaced-037)
 	hr := real h;	# the height the ratio gives the width from: a fraction of a pixel as specified (image-fractional-height-with-wide-aspect-ratio)
 	if(h >= 0 && st.height.kind == Style->Lpx && st.height.pct == 0.0 && !st.borderbox && b != asauto && ir(st.height.px) == h)
 		hr = st.height.px;
@@ -17799,8 +17825,9 @@ definiteh(b: ref Box): int
 			h = 0;
 		return h;
 	}
-	if(st.height.kind == Style->Lstretch && st.height.e != nil) {
-		# stretch(<length-percentage>): definite when its argument is
+	if(st.height.kind == Style->Lstretch && (st.height.e != nil || pcth >= 0)) {
+		# stretch(<length-percentage>): definite when its argument is;
+		# stretch, when the height it fills is (intrinsic-percent-replaced-037)
 		h := spech(b, st.height, pcth);
 		if(h < 0)
 			return -1;
@@ -18290,6 +18317,8 @@ flatblock: ref Box;
 flatten(b: ref Box): list of ref Item
 {
 	(deco, decocolor) := flowdeco(b);
+	if(b.st.fitmode == 0)	# (text-fit scales text and lines: each frag's own, text-underline-offset under text-fit)
+		deco |= deco << BLOCKDECO;	# (marked the block's: drawn at the line's baseline, paintdeco1)
 	f := ref Fl(nil, 1, deco, decocolor, 1);
 	oflat := flatblock;
 	flatblock = b;
@@ -25590,8 +25619,11 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	# not a stacking context: its positioned descendants are layers of
 	# the context it is in, collected there (Appendix E).
 	layers: list of ref Lyr;
-	if(isctx(b))
+	ctx := isctx(b);
+	if(ctx)
 		layers = sortlayers(collectlayers(b, r.min, noclip, nil));
+	(ooq, ood) := (outq, outdefer);
+	(outq, outdefer) = (nil, 1);
 	if(st.visibility == Style->Vvisible && rectok(clip)) {
 		# its own background and borders within what clips it too
 		# (an overflow-clipping ancestor, its clip property)
@@ -25610,6 +25642,20 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	for(l = layers; l != nil; l = tl l)
 		if((hd l).z >= 0)
 			paintlayer(dst, hd l, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
+	{
+		# the outlines of its flow, over all it paints (Appendix E step
+		# 10; z-index-020), as a layer of its own paints them: a positioned
+		# box's under the layers its context paints after it
+		# (positioned-grid-descendant-containing-block-008)
+		q: list of (ref Image, ref Box, Rect, Rect);
+		for(; outq != nil; outq = tl outq)
+			q = hd outq :: q;
+		(outq, outdefer) = (ooq, ood);
+		for(; q != nil; q = tl q) {
+			(qd, qb, qr, qc) := hd q;
+			paintoutline(qd, qb, qr, qc);
+		}
+	}
 	paintoutline(dst, b, r, clip);
 	ctxclip = octx;
 	if(st.translated)
@@ -26713,7 +26759,7 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				dst.clipr = oc;
 			}
 		}
-		paintoutline(dst, k, r, clip);
+		flowoutline(dst, k, r, clip);
 	}
 }
 
@@ -26824,7 +26870,21 @@ paintflow2(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		paintself(dst, b, r, canvasbg);
 	inner := innerclip(b, r, clip);
 	clippedcontent(dst, b, r, inner, clip, canvasbg);
-	paintoutline(dst, b, r, clip);
+	flowoutline(dst, b, r, clip);
+}
+
+outq: list of (ref Image, ref Box, Rect, Rect);	# the outlines a stacking context paints last
+outdefer := 0;
+
+flowoutline(dst: ref Image, b: ref Box, r, clip: Rect)
+{
+	st := b.st;
+	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone)
+		return;
+	if(outdefer)
+		outq = (dst, b, r, clip) :: outq;
+	else
+		paintoutline(dst, b, r, clip);
 }
 
 # could b's content paint outside its box?
@@ -30448,6 +30508,8 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		}
 		ofl := linefl;
 		obase := lineflbase;
+		(odb, odf) := (decobase, decoface);
+		(decobase, decoface) = (o.y + ln.base, face(b.st));
 		for(k = 0; k < m; k++) {
 			f := ord[k];
 			linefl = ln.fl;
@@ -30467,7 +30529,10 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 					paintfx += f.fx - f.wfx;	# its text where the line's glyphs would have it
 					(ofo, opo) := (fadeonly, posonly);
 					(fadeonly, posonly) = (nil, nil);	# (its own lines are all its own)
+					adb := decobase;
+					decobase = -1 << 30;	# (and its decorations: those its lines give it)
 					paintflow(dst, f.box, o, clip, canvasbg);
+					decobase = adb;
 					(fadeonly, posonly) = (ofo, opo);
 					paintfx = opfx;
 				}
@@ -30475,6 +30540,7 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		}
 		linefl = ofl;
 		lineflbase = obase;
+		(decobase, decoface) = (odb, odf);
 	}
 }
 
@@ -30549,6 +30615,12 @@ paintspan(dst: ref Image, f: ref Frag, o: Point, ln: ref Line)
 		b = ref *b;
 		st = ref *st;
 		st.color = linefl.color;
+		if((bk := st.bkeep) != nil) {	# its borders of currentcolor too (currentcolor-003)
+			if(bk[4] == Style->Ccurrent) st.bct = st.color;
+			if(bk[5] == Style->Ccurrent) st.bcr = st.color;
+			if(bk[6] == Style->Ccurrent) st.bcb = st.color;
+			if(bk[7] == Style->Ccurrent) st.bcl = st.color;
+		}
 		b.st = st;
 	}
 	x0 := o.x + f.x;
@@ -30874,23 +30946,48 @@ paintdeco(dst: ref Image, f: ref Frag, o: Point)
 	paintdeco1(dst, f, o, ~0);
 }
 
+# The decorations a block container gives its inline content are drawn
+# at its lines' baseline, whatever the vertical-align of the boxes the
+# text is in (Text Decoration 3 §2.1, the decorating box's position;
+# text-decoration-va-length-001): their bits again, shifted by this
+BLOCKDECO: con 4;
+decobase := -1 << 30;	# the baseline of the line being painted, or none
+decoface: ref Typeface;	# and its block's face, which places and sizes them
+
 paintdeco1(dst: ref Image, f: ref Frag, o: Point, which: int)
 {
 	d := f.deco | f.box.st.decoration;
 	if(f.box.kind == Ktext)
 		d = f.deco;
-	d &= which;
-	if(d == 0 || f.w <= 0)
+	bd := (d >> BLOCKDECO) & which;
+	d &= which & 16rf;
+	if(decobase != -1 << 30 && bd != 0)
+		d &= ~bd;	# drawn below (an inline box's own decoration of the same line too, as one)
+	else
+		bd = 0;
+	if(d == 0 && bd == 0 || f.w <= 0)
 		return;
 	fc := f.face;
 	c := f.decocolor;
 	if(c == Style->Ccurrent || c == 0)
 		c = f.box.st.color;
-	decolines(dst, fc, c, o.x + f.x, o.x + f.x + f.w, o.y + f.base, d);
+	if(d != 0)
+		decolines(dst, fc, c, o.x + f.x, o.x + f.x + f.w, o.y + f.base, d);
+	if(bd != 0)
+		decolines2(dst, fc, decoface, c, o.x + f.x, o.x + f.x + f.w, decobase, bd);
 }
 
 decolines(dst: ref Image, fc: ref Typeface, c, x0, x1, base, d: int)
 {
+	decolines2(dst, fc, fc, c, x0, x1, base, d);
+}
+
+# the lines' thickness the text's face's, the overline and line-through
+# placed by pf's (the decorating block's: text-decoration-va-length-001)
+decolines2(dst: ref Image, fc, pf: ref Typeface, c, x0, x1, base, d: int)
+{
+	if(pf == nil)
+		pf = fc;
 	t := int (fc.size / 14.0);
 	if(t < 1)
 		t = 1;
@@ -30904,11 +31001,11 @@ decolines(dst: ref Image, fc: ref Typeface, c, x0, x1, base, d: int)
 		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
 	}
 	if(d & Style->TDover) {
-		y := base - int fc.ascent;
+		y := base - int pf.ascent;
 		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
 	}
 	if(d & Style->TDthrough) {
-		y := base - int (fc.size * 0.3);
+		y := base - int (pf.size * 0.3);
 		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
 	}
 }

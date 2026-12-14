@@ -245,18 +245,20 @@ rooms = {
     'near':    [(7000, 1.5), (2800, 6.0)],                          # the room's other voice only 8 dB under the talker
     # the machine's own sound for "listening" (660 then 880 Hz), late and loud in the microphone, then the talker
     'chime':   [(0, 0.6), (7500, 0.07, 660), (7500, 0.09, 880), (0, 1.0), (3000, 2.0)],
+    # and a few short words straight after it, the room's voice 8 dB under them going on (an iPhone's first talk after a start)
+    'chimeroom': [(0, 0.6), (7500, 0.07, 660), (7500, 0.09, 880), (0, 0.2), (3000, 0.3), (1200, 7.0)],
 }
 for name, parts in rooms.items():
     with open(T + '/room.' + name + '.raw', 'wb') as f:
         for part in parts:
             f.write(tone(*part))
 PY
-for c in others resumes alone soft bang mm lead near chime; do
+for c in others resumes alone soft bang mm lead near chime chimeroom; do
 	INFERNODE_AUDIO_FAKE=1 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -r"$ROOT" \
 		/dis/sh.dis -c "bind -c /$T /tmp; run /tests/speech/pause.sh $c" \
 		</dev/null >>"$LOG.pause" 2>&1 || true
 done
-if [ "$(grep -c '^R done' "$LOG.pause")" = 9 ]; then
+if [ "$(grep -c '^R done' "$LOG.pause")" = 10 ]; then
 	ms=$(num pause.others heard)
 	has pause.others.at5 '^talk off' && [ "${ms:-0}" -ge 1400 ] && [ "${ms:-0}" -le 2300 ] &&
 		pass "pause: others talking on do not keep the microphone open (off by 5 s, ${ms} ms to the engine of 8.5 s)" ||
@@ -288,6 +290,10 @@ if [ "$(grep -c '^R done' "$LOG.pause")" = 9 ]; then
 	has pause.chime.at2 '^talk on' && [ "${ms:-0}" -ge 3600 ] && [ "${ms:-0}" -le 4500 ] &&
 		pass "pause: the machine's own chime in the microphone is not the talker (talk on at 2 s, ${ms} ms)" ||
 		fail "pause, the chime heard late: $(f pause.chime.at2) at 2 s, ${ms} ms to the engine (iPhone, 2026-12-14: the first talk after a start closed 1.2 s on)"
+	ms=$(num pause.chimeroom heard)
+	has pause.chimeroom.at5 '^talk off' && [ "${ms:-0}" -ge 1200 ] && [ "${ms:-0}" -le 1900 ] &&
+		pass "pause: the chime, a few short words, and the room 8 dB under going on: ended after the words (${ms} ms)" ||
+		fail "pause, the chime then short words in a room: $(f pause.chimeroom.at5) at 5 s, ${ms} ms to the engine (iPhone, 2026-12-14: the room went on as the talker for 30 s)"
 else
 	fail "the pause driver did not finish"; tail -5 "$LOG.pause"
 fi

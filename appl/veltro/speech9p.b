@@ -622,7 +622,7 @@ standbyproc(mic, afd: ref Sys->FD, stop: chan of chan of int)
 	loud := 0;
 	quiet := 0;
 	nseg := 0;
-	v := ref Vad(-1, 0, 0, 0);
+	v := ref Vad(-1, 0, 0, 0, 0, 0, 0, 0);
 	for(;;){
 		alt {
 		ack := <-stop =>
@@ -705,6 +705,11 @@ Vad: adt {
 	peak:	int;	# the loudest heard
 	voice:	int;	# the talker's own level, RMS; 0 before they have spoken
 	voiced:	int;	# chunks of steady sound at that level
+	dip:	int;	# chunks under it since the last at it
+	t:	int;	# chunks heard, of any kind (the microphone's count)
+	first:	int;	# when the level was learned
+	lastat:	int;	# and when a sound was last at it
+	mine:	fn(v: self ref Vad): int;
 	speech:	fn(v: self ref Vad, r, n: int): int;
 	talker:	fn(v: self ref Vad, r, steady: int): int;
 };
@@ -737,10 +742,23 @@ Vad.speech(v: self ref Vad, r, n: int): int
 # told from the talker's this way.
 Talkerdrop:	con 2;	# under half the talker's level (6 dB) is not theirs: at a third, a voice 8 dB under was let in five takes of seven (2026-12-13)
 Talkerover:	con 3;	# and a voice three times what was heard so far (10 dB) is the talker beginning: what came before was the room
-Leadkeep:	con 25;	# chunks (0.5 s) before that kept, for the start of their first word
-Micsettle:	con 15;	# chunks (0.3 s) after the microphone opens that are not judged
-Talkermin:	con 20;	# chunks (0.4 s) at a level before it is the talker's and shuts others out
+Leadkeep:	con 35;	# chunks (0.7 s) before that kept, for the start of their first word
+Talkermin:	con 15;	# chunks (0.3 s) at a level before it is the talker's and shuts others out
+Talkerfew:	con 8;		# or this many, over
+Talkerspan:	con 20;	# this long (0.4 s) from the first to the last: a few short words
+Talkerdip:	con 8;	# chunks (0.16 s) under it that are still the word being said, and count
 Talkerrun:	con 5;	# chunks (0.1 s) a sound has gone on before the level is learned from it
+
+# The level has been held long enough to be the talker's.  By the count
+# of loud chunks alone a short question was on the edge ("What time is
+# it?": 15 to 21 of them, 15 wanted; 15 the first time after a start,
+# and one start in three fewer, the room then the talker for 30 s:
+# iPhone, 2026-12-14).  A few words span more time than a moment does
+# (a cough, an "mm": a quarter of a second), whatever their loud part.
+Vad.mine(v: self ref Vad): int
+{
+	return v.voiced >= Talkermin || v.voiced >= Talkerfew && v.lastat - v.first >= Talkerspan;
+}
 
 Vad.talker(v: self ref Vad, r, steady: int): int
 {
@@ -753,11 +771,14 @@ Vad.talker(v: self ref Vad, r, steady: int): int
 	if(v.voice == 0){
 		v.voice = r;
 		v.voiced = 1;
+		v.first = v.lastat = v.t;
 		return 1;
 	}
 	if(r > v.voice){
 		v.voice += (r - v.voice) / 2;
 		v.voiced++;
+		v.dip = 0;
+		v.lastat = v.t;
 		return 1;
 	}
 	# The level is that of the talker's loudest sounds, up at once and
@@ -771,6 +792,8 @@ Vad.talker(v: self ref Vad, r, steady: int): int
 	if(r * Talkerdrop >= v.voice){
 		v.voice -= v.voice / 1024;
 		v.voiced++;
+		v.dip = 0;
+		v.lastat = v.t;
 		return 1;
 	}
 	# Steady sound well under a level that was only ever held for a
@@ -778,12 +801,57 @@ Vad.talker(v: self ref Vad, r, steady: int): int
 	# opening, an "mm" from across the room: the phone took each for
 	# the talker and shut out the question that followed, twice in six
 	# takes, 2026-12-12).  The level is learned again from this.
-	if(v.voiced < Talkermin){
+	# A word is not all at its loudest: the softer chunks inside it
+	# are part of what was said, and a short question ("What time is
+	# it?", 0.7 s) has few loud ones.  Counted only those, it was a
+	# moment, the level was learned again from the room's voice after
+	# it, and the room talked on as the talker for 20 and 30 s (iPhone,
+	# 2026-12-14, the other voice 14 dB under).
+	if(!v.mine() && v.dip < Talkerdip){
+		v.dip++;
+		v.voiced++;
+		return 0;
+	}
+	if(!v.mine()){
 		v.voice = r;
 		v.voiced = 1;
+		v.dip = 0;
+		v.first = v.lastat = v.t;
 		return 1;
 	}
 	return 0;
+}
+
+# Is this chunk the "listening" chime (chimeproc's start: 660 Hz, then
+# 880 Hz)?  More than half its power at one of the two notes: speech
+# has its power over many (a vowel's is in its harmonics).
+Chimewait:	con 150;	# chunks (3 s) after the microphone opens in which it may still be heard
+
+chimed(b: array of byte): int
+{
+	n := len b / 2;
+	if(n < 64)
+		return 0;
+	c1 := 2.0 * math->cos(2.0 * Math->Pi * 660.0 / real Micrate);
+	c2 := 2.0 * math->cos(2.0 * Math->Pi * 880.0 / real Micrate);
+	a0 := 0.0; a1 := 0.0; a2 := 0.0;
+	b0 := 0.0; b1 := 0.0; b2 := 0.0;
+	e := 0.0;
+	for(i := 0; i < n; i++){
+		v := int b[2*i] | (int b[2*i+1] << 8);
+		if(v >= 32768)
+			v -= 65536;
+		x := real v;
+		e += x * x;
+		a0 = x + c1 * a1 - a2; a2 = a1; a1 = a0;
+		b0 = x + c2 * b1 - b2; b2 = b1; b1 = b0;
+	}
+	if(e < real n * 100.0 * 100.0)
+		return 0;	# too quiet to matter
+	p1 := a1 * a1 + a2 * a2 - c1 * a1 * a2;
+	p2 := b1 * b1 + b2 * b2 - c2 * b1 * b2;
+	# a pure note's power at its own frequency is n/2 times the chunk's energy
+	return 2.0 * (p1 + p2) > 0.5 * real n * e;
 }
 
 rms(b: array of byte): int
@@ -1425,7 +1493,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 	said := 0;
 	quiet := 0;
 	total := 0;
-	v := ref Vad(-1, 0, 0, 0);
+	v := ref Vad(-1, 0, 0, 0, 0, 0, 0, 0);
 	# the last half second, for a talker who begins over the room's voices
 	lead := array[Leadkeep * Micchunk] of byte;
 	nlead := 0;
@@ -1446,7 +1514,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		# A microphone gives what it has, not a chunk: 10 ms at a time
 		# on one machine, other pieces on a phone.  Everything below is
 		# reckoned in chunks (the level's rise, how long a sound has
-		# gone on, half a second back), so the sound is made up into
+		# gone on, 0.7 s back), so the sound is made up into
 		# whole ones first: counted a read at a time, each rule ran at
 		# another speed on each machine.
 		got := sys->read(mic, buf[nbuf:], len buf - nbuf);
@@ -1468,14 +1536,21 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		# pause, whatever else the room goes on saying
 		total += n;
 		r := rms(buf[0:n]);
-		sp := v.speech(r, n);
-		# A microphone's first moment is its own noise (the audio
-		# session coming up: on an iPhone the first talk after the app
-		# starts closed 1.2 s on, having "heard" that and nothing
-		# else, twice of twice).  It goes to the engine and counts for
-		# nothing here.
-		if(total <= Micsettle * Micchunk)
-			sp = 0;
+		v.t++;
+		# The sound this makes to say it is listening is not the
+		# talker.  It is played before the microphone opens, but the
+		# first sound after the app starts comes out late (the audio
+		# session starting), into the open microphone and three times
+		# as loud there as the talker: the level was learned from it,
+		# and with another voice in the room the question after it
+		# was a moment and the room the talker, for 30 s (iPhone,
+		# 2026-12-14, one start of two).  Its two notes are known;
+		# a chunk that is mostly one of them is left out of account.
+		sp := 0;
+		if(total <= Chimewait * Micchunk && chimed(buf[0:n]))
+			;
+		else
+			sp = v.speech(r, n);
 		if(sp){
 			loud += n;
 			if(loud >= Wakeloud * Micchunk)
@@ -1485,7 +1560,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		# The room spoke first (the microphone opened into someone's
 		# sentence), and now a voice far louder goes on: that is the
 		# talker, and what the engine has so far is not theirs.  The
-		# utterance is begun again from half a second back.  Once a
+		# utterance is begun again from 0.7 s back.  Once a
 		# talk: a talker who then raises their voice is still the talker.
 		if(nlead + n > len lead){
 			k := nlead + n - len lead;
@@ -1494,7 +1569,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		}
 		lead[nlead:] = buf[0:n];
 		nlead += n;
-		# measured against the level of half a second ago: the level
+		# measured against the level of 0.7 s ago: the level
 		# itself has risen with the voice by the time it is looked at
 		was := vhist[vh];
 		if(armed && said && !taken && was > 0 && sp){
@@ -1523,6 +1598,12 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 			}
 		}else if(!sp && over == 0)
 			base = 0;
+		# quiet ends a word: what is softer after it is not the inside
+		# of the word before (the chime, a second of quiet, then a
+		# talker softer than it, who was not heard for 0.16 s more and
+		# the pause came first: tests/host/speech_test.sh)
+		if(!sp)
+			v.dip = Talkerdip;
 		mine := sp && v.talker(r, loud >= Talkerrun * Micchunk);
 		vhist[vh] = v.voice;
 		vh = (vh + 1) % len vhist;

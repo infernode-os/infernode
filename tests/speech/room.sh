@@ -13,6 +13,7 @@ load std
 if {~ $1 voices} {
 	echo voice slt > '#W/ctl'
 	{echo 'What is on my calendar today?' >[1=0]; cat} <> '#W/tts' > /tmp/talker.raw
+	{echo 'What time is it?' >[1=0]; cat} <> '#W/tts' > /tmp/short.raw
 	echo voice rms > '#W/ctl'
 	{echo 'If no file is found, then the shell searches the directories in the path for the script, and a login shell is one whose first character of argument zero is a dash, or one started with the login option.' >[1=0]; cat} <> '#W/tts' > /tmp/other.raw
 	grep '^tts' '#W/ctl' > /tmp/voices.tts

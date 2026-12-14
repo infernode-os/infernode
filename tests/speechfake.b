@@ -4,7 +4,10 @@ implement Speechfake;
 # speechfake -- a speech engine for tests: an engine directory, as
 # speech(4) uses one, whose answers are known.
 #
-#	speechfake mountpoint [scriptfile]
+#	speechfake mountpoint [scriptfile [keepfile]]
+#
+# With keepfile, every sound written to audio is added to it as it comes
+# (the rig's way to hear what a phone's microphone gave: rig/phone/live).
 #
 #	ctl	start, end, cancel, voice v, lang l, model m; read: name fake,
 #		rate 16000, voice, lang, and what the last utterance
@@ -61,6 +64,7 @@ starts := 0;
 cancels := 0;
 sentpartial := 0;
 ttstext: list of (int, string);	# fid, text
+keepfd: ref Sys->FD;	# where audio is kept, if it is
 ttslog := "";	# every text written to tts, in order: ctl's "said"
 
 strip(t: string): string
@@ -90,6 +94,8 @@ init(nil: ref Draw->Context, args: list of string)
 		for(; rev != nil; rev = tl rev)
 			script = hd rev :: script;
 	}
+	if(tl tl args != nil && tl tl tl args != nil)
+		keepfd = sys->create(hd tl tl tl args, Sys->OWRITE, 8r600);
 	if(sys->bind("#sspeechfake", mnt, Sys->MREPL) < 0){
 		sys->fprint(sys->fildes(2), "speechfake: bind %s: %r\n", mnt);
 		raise "fail:bind";
@@ -121,6 +127,8 @@ serve(ctl, audio, text, tts, voices: ref Sys->FileIO)
 	(nil, data, nil, wc) := <-audio.write =>
 		if(wc == nil)
 			continue;
+		if(keepfd != nil)
+			sys->write(keepfd, data, len data);
 		if(active){
 			heardbytes += len data;
 			for(i := 0; i + 1 < len data; i += 2){

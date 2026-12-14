@@ -54,13 +54,14 @@ def trim(x):	# the voice without the silence flite puts round it
     return x[loud[0]:loud[-1] + 1]
 def rms(x):
     return math.sqrt(sum(v * v for v in x) / len(x))
-talker, other = trim(load('talker.raw')), trim(load('other.raw'))
+talker, other, short = trim(load('talker.raw')), trim(load('other.raw')), trim(load('short.raw'))
 k = 9000.0 / max(abs(v) for v in talker)
 talker = [v * k for v in talker]
+short = [v * k for v in short]
 g = rms(talker) / rms(other)
 other = [v * g for v in other]	# as loud as the talker, before its level is set
 R = 16000
-def room(name, start, level, frm, to, blip=0):
+def room(name, start, level, frm, to, blip=0, talker=talker):
     n = int(R * 10)
     out = [0.0] * n
     for i, v in enumerate(talker):
@@ -79,10 +80,20 @@ room('trail8',  0.5, 0.4, 0.5, 9.5)		# 8 dB under
 room('lead14',  2.5, 0.2, 0.0, 9.5)		# the room talking when the microphone opens, the talker over it
 room('lead8',   2.5, 0.4, 0.0, 9.5)
 room('blip',    1.2, 0.0, 0, 0, blip=0.3)	# a moment of someone louder as the microphone opens, then the talker
-print(int(len(talker) * 1000 / R))
+# a question of four short words, said as the microphone opens (the first
+# 0.3 s are not judged), another voice going on after it: few chunks of
+# it are loud, and the talker's level must still be theirs
+room('short14', 0.2, 0.2, 0.2, 9.5, talker=short)
+room('short8',  0.2, 0.4, 0.2, 9.5, talker=short)
+# the same question in a room quiet while it is said (so the quiet inside
+# and between its words is quiet), the other voice beginning 0.3 s after it
+e = 0.5 + len(short) / R + 0.3
+room('after14', 0.5, 0.2, e, 9.5, talker=short)
+room('after8',  0.5, 0.4, e, 9.5, talker=short)
+print(int(len(talker) * 1000 / R), int(len(short) * 1000 / R))
 PY
-	ms=$(cat "$T/talker.ms")
-	for c in quiet trail14 trail8 lead14 lead8 blip; do run 40 /tests/speech/pause.sh $c; done
+	set -- $(cat "$T/talker.ms"); ms=$1; sms=$2
+	for c in quiet trail14 trail8 lead14 lead8 blip short14 short8 after14 after8; do run 40 /tests/speech/pause.sh $c; done
 	check() {	# case, the least the engine must be given, the most, what it shows
 		h=$(num pause.$1 heard)
 		grep -q '^talk off' "$T/pause.$1.at9" 2>/dev/null && [ "${h:-0}" -ge "$2" ] && [ "${h:-0}" -le "$3" ] &&
@@ -95,6 +106,11 @@ PY
 	check lead14  $((ms + 300)) $((ms + 1500)) "the room talking first, 14 dB under: begun again at the talker, and ended after them"
 	check lead8   $((ms + 300)) $((ms + 3800)) "the room talking first, 8 dB under: ended after the talker"
 	check blip    $((ms + 900)) $((ms + 2300)) "a moment of someone louder as the microphone opens: the talker after it is heard whole"
+	ms=$sms
+	check short14 $((ms + 150)) $((ms + 1300)) "a short question as the microphone opens, another voice 14 dB under going on: the question, not what follows"
+	check after14 $((ms + 450)) $((ms + 1700)) "a short question in quiet, another voice 14 dB under beginning 0.3 s after it: the question, not what follows"
+	check after8  $((ms + 450)) $((ms + 1700)) "a short question in quiet, another voice 8 dB under beginning 0.3 s after it: the question, not what follows"
+	check short8  $((ms + 150)) $((ms + 1300)) "a short question as the microphone opens, another voice 8 dB under going on: the question, not what follows"
 fi
 
 run 40 /tests/speech/room.sh pieces

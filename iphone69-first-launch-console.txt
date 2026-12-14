@@ -1,0 +1,8 @@
+InferNode GUI: emu_run booting lucifer (-c0), root=/Users/runner/Library/Developer/CoreSimulator/Devices/99B8FA4D-1C76-40D7-89AA-3B8097F281DE/data/Containers/Data/Application/5B3D30C0-3CE9-4614-B90F-8EA908784503/Library/Caches/inferno
+cannot getpwuid
+phone: bridge=iOS (MessageUI + CallKit observation wired — INFR-181)
+phone: CXCallObserver installed
+fs: fsqid: top-bit dev: 0x9fb9
+2026-12-14 09:52:59.521 InferNode[39508:93570] Unbalanced calls to begin/end appearance transitions for <SDL_uikitviewcontroller: 0x10583ae00>.
+2026-12-14 09:52:59.524 InferNode[39508:93570] Unbalanced calls to begin/end appearance transitions for <SDL_uikitviewcontroller: 0x10583ae00>.
+os.infernode.ios: 39508

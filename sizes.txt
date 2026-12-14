@@ -1,0 +1,6 @@
+  pixelWidth: 2064   pixelHeight: 2752   hasAlpha: no  shots/ipad13-1-first-launch.jpg
+  pixelWidth: 2064   pixelHeight: 2752   hasAlpha: no  shots/ipad13-2-desktop.jpg
+  pixelWidth: 2064   pixelHeight: 2752   hasAlpha: no  shots/ipad13-3-desktop-dark.jpg
+  pixelWidth: 1320   pixelHeight: 2868   hasAlpha: no  shots/iphone69-1-first-launch.jpg
+  pixelWidth: 1320   pixelHeight: 2868   hasAlpha: no  shots/iphone69-2-desktop.jpg
+  pixelWidth: 1320   pixelHeight: 2868   hasAlpha: no  shots/iphone69-3-desktop-dark.jpg

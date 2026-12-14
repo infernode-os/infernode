@@ -1851,7 +1851,7 @@ runins(st: ref St, kids: list of ref Box): list of ref Box
 			continue;
 		j: int;
 		j = i + 1;
-		while(j < len a && a[j] != nil && (isoof(a[j]) || blankrun(a[j] :: nil, 1)))
+		while(j < len a && a[j] != nil && (isoof(a[j]) || blankrun(a[j] :: nil, 1) || a[j].kind == Ktext && len a[j].text == 0))
 			j++;
 		if(j >= len a || a[j] == nil)
 			continue;
@@ -1866,6 +1866,11 @@ runins(st: ref St, kids: list of ref Box): list of ref Box
 		ri.st.runin = 0;
 		ri.kids = toarray(rk);
 		nt := ref *t;
+		if(k.st.clear != Style->Cnone) {
+			# a run-in's clear is its line's: the block it runs into clears
+			nt.st = ref *t.st;
+			nt.st.clear |= k.st.clear;
+		}
 		tk: list of ref Box;
 		for(m := len t.kids - 1; m >= 1; m--)
 			tk = t.kids[m] :: tk;
@@ -15358,8 +15363,27 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		sx += p.x;
 		sy += p.y;
 	}
+	fromfrag := a.frag != nil && a.flexsp == 0 && (a.area == nil || a.icb != nil) && !spa;
 	if(a.icb != nil && a.area != nil && (*a.area).dx() == 0 && (*a.area).dy() == 0)
 		(sx, sy) = (a.area.min.x, a.area.min.y);	# an empty inline's: where it is, moved as it is (emptyicb)
+	else if(a.icb != nil && !spa) {
+		# the positioned inline boxes it is in move it with them, as
+		# they move their content: where it would have been is in
+		# them (vlr-ltr-ltr's cb, inset-block-start); a fragment's
+		# place has their move across already
+		for(p = k.parent; p != nil && p != cb && p.kind == Kinline; p = p.parent)
+			if(p.st.position == Style->Prelative) {
+				for(q := p.parent; q != nil && q.kind == Kinline; q = q.parent)
+					;
+				qh := -1;
+				if(q != nil)
+					qh = fixedh(q);
+				(dx, dy) := reloffset(p, cb.w - hextra(cb), qh);
+				if(!fromfrag)
+					sx += dx;
+				sy += dy;
+			}
+	}
 	edges(k, cbw);
 	lauto := st.left.kind == Style->Lauto;
 	rauto := st.right.kind == Style->Lauto;

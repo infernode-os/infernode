@@ -471,6 +471,13 @@ Maxrows := 4*1024*1024;
 # only if the heap is still nearly full once the host has looked again;
 # while the heap is tight it collects four times as often.
 Lowmemrows: con 65536;
+# What a realm makes of the page's document is the heap's too, with the
+# boxes laid out for it (a node and its boxes, most of a kilobyte), and
+# is no row of its own: a script that added elements without end (a
+# picture viewer's, 440,000 of them) held few rows, was left alone, and
+# the page's layout had what was left of 1 GB.  A realm whose document
+# has this many nodes is one that holds much.
+Lowmemnodes: con 100000;
 Lowmem: con "js:lowmem";
 Lowmemwait: con 300;	# ms after a collection: the host looks every 100
 pgshared: ref Js->Shared;	# the host's, for a page's realm
@@ -486,7 +493,7 @@ lowmemcheck()
 		lowgc = -1;
 		return;
 	}
-	if(nobj - nofree < Lowmemrows && nstr - nsfree < 4*Lowmemrows)
+	if(nobj - nofree < Lowmemrows && nstr - nsfree < 4*Lowmemrows && (pgd == nil || pgd.n < Lowmemnodes))
 		return;
 	if(lm >= 3)
 		raise Lowmem;

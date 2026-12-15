@@ -548,6 +548,9 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# a method's text begins at async, * or get and set, as V8's does
+	t.assertseq(ev(js, "const o = { get /* a */ p() { return 1 }, async * g() {} }; Object.getOwnPropertyDescriptor(o, 'p').get + '|' + o.g"), "get /* a */ p() { return 1 }|async * g() {}", "accessor and async generator text");
+	t.assertseq(ev(js, "class K { static set s(v) {} }; String(Object.getOwnPropertyDescriptor(K, 's').set)"), "set s(v) {}", "a static setter's (static is not)");
 	# a class's name is bound before its static fields and blocks run,
 	# and not while its computed keys are evaluated
 	t.assertseq(ev(js, "class C { static #n = 1; static { C.s = C.#n + 1 } }; C.s"), "2", "static block sees its class");

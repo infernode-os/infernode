@@ -1773,6 +1773,9 @@ member(p: ref P): ref Node
 	kind := Pmethod;
 	async := 0;
 	gen := 0;
+	# a method's source text begins at async, * or get and set (after
+	# static), as V8's toString gives it; it began at the name
+	mpos := p.t.pos;
 	if(p.t.op == Wasync) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && (n.s == "(" || n.s == "=" || n.s == ";" || n.s == "}")) && !n.nlb) {
@@ -1820,7 +1823,7 @@ member(p: ref P): ref Node
 			flags |= Fgen;
 		if(async)
 			flags |= Fasync;
-		f := funcrest(p, kpos, nil, flags);
+		f := funcrest(p, mpos, nil, flags);
 		accessorparams(p, kind, f, kpos);
 		return ref Node.Method(pos, p.prevend, key, f, kind, computed, static);
 	}
@@ -3125,7 +3128,7 @@ property(p: ref P): ref Node
 			flags |= Fgen;
 		if(async)
 			flags |= Fasync;
-		f := funcrest(p, ktpos, nil, flags);
+		f := funcrest(p, pos, nil, flags);	# its text from async, * or get and set
 		accessorparams(p, kind, f, ktpos);
 		k := kind;
 		if(k == Pinit)

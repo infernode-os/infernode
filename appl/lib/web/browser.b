@@ -3762,14 +3762,19 @@ reap(r: ref Realm)
 		sys->sleep(100);
 	if(alive(g))
 		killgrp(g);
-	else if((m := ingroup(g)) > 0)
-		killgrp(m);
+	else {
+		m := ingroup(g);
+		if(m > 0)
+			killgrp(m);
+	}
 	rmshadow(g);
-	for(i = 0; i < 100 && (alive(g) || ingroup(g) > 0); i++)
-		sys->sleep(50);
+	# Whatever was left of it was killed just now, and a killed process
+	# runs no more of the engine: it is gone, or it is in a system call
+	# (a fetch waiting on the network, for as long as that takes) and
+	# goes when that returns.  So the engine is not waited for.
 	js := r.js;
 	r.js = nil;
-	if(js != nil && !alive(g) && ingroup(g) == 0) {
+	if(js != nil) {
 		{
 			js->shutdown();
 		} exception {

@@ -167,7 +167,8 @@ fn check {
 	# what holds the heap, when it is most of it: the types of 8 MB and more
 	if {~ \`{heap} [5-9]???????? 1?????????} {
 		echo 'fuzz: heap by type'
-		grep '^ *[0-9]+ +[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' /dev/heaptypes
+		grep '^ *[0-9]+ +[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]|^heap objects|^gc runs' /dev/heaptypes
+		grep heap /dev/memory
 		echo 'fuzz: processes' \`{wc -l < $R/ps} of them, Js \`{grep Js $R/ps | wc -l}
 	}
 }

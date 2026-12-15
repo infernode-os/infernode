@@ -76,6 +76,32 @@ external testers need a one-time Beta App Review.
 | 6 | Declarations: export compliance, age rating, App Privacy, EU DSA trader status | Dr Finn | open |
 | 7 | Submit for review, then release (manual or automatic) | Dr Finn | after 2-6 |
 
+## Moving the app to NERV Systems LLC (decided 15 Dec 2026)
+
+Dr Finn chose to publish InferNode from NERV Systems LLC (the US
+company, not the Singapore one). Apple only transfers an app between
+accounts after it has had a version released on the App Store
+([transfer criteria](https://developer.apple.com/help/app-store-connect/transfer-an-app/app-transfer-criteria)),
+and the record under Synectify Pte Ltd has never been released, so NERV
+enrolls on its own and publishes from its own account. On 15 Dec 2026 we
+asked Apple Developer Support (case 102991998866) whether the name
+InferNode and the bundle ID `os.infernode.ios` can be freed for NERV;
+waiting on their answer.
+
+| # | Step | Who | Status |
+|---|---|---|---|
+| N1 | Enroll NERV Systems LLC in the Apple Developer Program as an organization ([what Apple asks for](https://developer.apple.com/help/account/membership/program-enrollment/)): legal entity name as D&B lists it, D-U-N-S number, a work email on nervsystems.com, the public nervsystems.com website, Apple Account with two-factor sign-in, 99 USD a year | Dr Finn | open |
+| N2 | Apple's answer on freeing the name and bundle ID | Apple | asked 15 Dec |
+| N3 | App record under NERV (name InferNode; bundle ID `os.infernode.ios` if freed, otherwise a new one) | Dr Finn, or Claude with a NERV API key | after N1, N2 |
+| N4 | New App Store Connect API key on the NERV account; replace the three repository secrets | Dr Finn | after N1 |
+| N5 | Switch `DEVELOPMENT_TEAM` in project.yml and the team in `ios-release.yml` and this file to NERV's team ID; bundle ID too if it changes; re-run the upload | Claude | after N3, N4 |
+| N6 | ANSSI declaration in the name of NERV Systems, LLC (france/), filed at least one month before the app is offered in France | Dr Finn signs and files | draft ready, gaps marked |
+
+Not checked: whether Apple lets the Apple Account that already belongs
+to the Synectify team also enroll NERV, and whether D-U-N-S records
+list the company under the exact name NERV will enroll with (Apple's
+D-U-N-S lookup tool shows it).
+
 ## Submitting for review
 
 In App Store Connect: fill the version page from listing.md, pick the

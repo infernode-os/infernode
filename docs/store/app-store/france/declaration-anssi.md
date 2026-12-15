@@ -25,25 +25,26 @@ is what goes there.*
 
 | Champ | Réponse |
 |---|---|
-| Dénomination sociale | NERV SYSTEMS PTE. LTD. |
-| Forme juridique | Société privée à responsabilité limitée par actions de droit singapourien (« exempt private company limited by shares ») |
-| Numéro SIRET | Sans objet : société non établie en France. Numéro d'immatriculation étranger (UEN, registre ACRA de Singapour) : 202640906Z |
-| Nationalité | Singapourienne |
-| Adresse | 2 Venture Drive, #19-21, Vision Exchange, Singapour 608526 (siège social) |
+| Dénomination sociale | NERV SYSTEMS, LLC **[À CONFIRMER : graphie exacte selon le certificat de constitution du Delaware]** |
+| Forme juridique | Limited liability company de droit de l'État du Delaware (États-Unis) |
+| Numéro SIRET | Sans objet : société non établie en France. Numéro d'immatriculation étranger (Delaware Division of Corporations, « file number ») : **[À COMPLÉTER]** |
+| Nationalité | Américaine (États-Unis) |
+| Adresse | The Green, Ste B, Dover, DE 19901, États-Unis (siège déclaré) |
 | Téléphone | **[À COMPLÉTER]** |
 
-*Note: company facts are from the ACRA business profile summarised in
-NERVsystems/nerv-business-docs, branch `singapore/entrepass-2026`, file
-`nerv-singapore/legal/README.md` (incorporated 4 Sep 2026). The address is
-the registered office at Swiftly; if ANSSI should write somewhere else, put
-that address under the administrative contact below.*
+*Note: you chose NERV Systems LLC (US), not the Singapore company, as the
+company that enrolls with Apple and publishes InferNode (15 Dec 2026). The
+address is the one in your 10 Oct 2026 request to Apple Developer Support;
+it reads like a registered-agent address, so if ANSSI should write somewhere
+else, put that address under the administrative contact below. The legal
+name's exact form ("NERV Systems, LLC" in the KCL agreement, "NERV Systems"
+LLC in the Apple request) and the Delaware file number need checking against
+the certificate of formation.*
 
-*Open point, not settled: Apple's mail addresses the App Store account to
-Synectify Pte Ltd (team TJ448C32Q3), so today Synectify is the seller that
-supplies the app in France. I couldn't confirm whether ANSSI accepts NERV
-as declarant while Synectify sells the app. Two ways to make it line up:
-move the app to a NERV Apple developer account (an App Store app transfer),
-or ask ANSSI at controle@ssi.gouv.fr before filing.*
+*With NERV enrolled and publishing the app, the declarant and the App Store
+seller in France are the same company. Until then the app sits under
+Synectify Pte Ltd and is not on sale anywhere, so nothing is supplied in
+France before NERV publishes.*
 
 ### Personne chargée du dossier administratif
 
@@ -65,7 +66,7 @@ Nom, adresse, téléphone, courriel : **[À COMPLÉTER]**
 | Version | 0.12.1 (et versions ultérieures aux fonctions cryptographiques identiques) |
 | Référence commerciale | App Store : InferNode, identifiant Apple 6836710611, identifiant de paquet os.infernode.ios |
 | Date de mise sur le marché | Prévue : un mois au moins après la réception du présent dossier par l'ANSSI |
-| Fabricant (si différent du déclarant) | Sans objet : le déclarant, NERV SYSTEMS PTE. LTD., développe InferNode |
+| Fabricant (si différent du déclarant) | Sans objet : le déclarant, NERV SYSTEMS, LLC, développe InferNode |
 | Désignation d'origine | InferNode |
 
 ### B.2.1 Catégorie
@@ -185,7 +186,7 @@ Sans objet : première déclaration.
 | Pièce | État |
 |---|---|
 | Présentation générale de l'entreprise | `presentation-entreprise.pdf` (this folder) |
-| Extrait K-bis de moins de trois mois, ou équivalent étranger | **[À FOURNIR]** — *a current ACRA business profile (bizfile). The copies you have are from 4 and 8 Sep 2026, so a fresh one dated within three months of filing is needed; it carries NRIC/passport numbers, so it stays off GitHub* |
+| Extrait K-bis de moins de trois mois, ou équivalent étranger | **[À FOURNIR]** — *a Delaware Certificate of Good Standing for the LLC, dated within three months of filing, from the Delaware Division of Corporations or your registered agent (it carries a fee). Not checked: whether ANSSI wants a French translation of it* |
 | Brochure commerciale | `brochure-commerciale.pdf` (this folder) |
 | Brochure technique | `brochure-technique.pdf` (this folder) |
 | Manuel utilisateur | https://github.com/infernode-os/infernode (documentation in the repository) |
@@ -195,13 +196,13 @@ Sans objet : première déclaration.
 
 ## F. Certification
 
-Je soussigné(e) Peter FINN, agissant en qualité d'administrateur
-(director) pour le compte de NERV SYSTEMS PTE. LTD., certifie l'exactitude des renseignements
+Je soussigné(e) Peter FINN, agissant en qualité de dirigeant
+(**[À CONFIRMER : managing member / CEO]**) pour le compte de NERV SYSTEMS, LLC, certifie l'exactitude des renseignements
 ci-dessus et m'engage à signaler toute modification les concernant.
 
 Date : ______  Signature : ______
 
-*Yours to date and sign. I put your name and role as a director (per the ACRA profile); change them if someone else signs.*
+*Yours to date and sign. I put your name; your title in the LLC isn't in anything I've read, so it's marked to confirm.*
 
 ---
 

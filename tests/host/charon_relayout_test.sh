@@ -19,6 +19,12 @@
 # on links filled 1.5 GB so); now they are closed, and one is left.
 # And a page of four frames shown five times: a frame's page, painted
 # into its box, was dropped unclosed too (twenty pages left, 400 MB).
+# And a page whose script asks where an element is and which matches a
+# selector, left for a small page with no scripts: Layout answered the
+# first from an index of every box of the tree, Style the second from a
+# matcher holding the document, and each kept the page until another
+# page's scripts asked the same (docs.python.org's os page left for
+# about:blank: 85000 boxes and 31000 nodes for good).
 # Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
@@ -36,6 +42,8 @@ HEAD = "<!doctype html><title>%s</title><style>.c1{color:red}.c2 span{font-weigh
 PAGES = {
     "/plain": HEAD % "plain" + DIVS,
     "/frames": HEAD % "frames" + "".join("<iframe src=/plain width=300 height=200></iframe>" for i in range(4)),
+    "/small": HEAD % "small" + "<p>small",
+    "/asks": HEAD % "asks" + DIVS + "<script>var e=document.querySelector('.c3 span');var r=document.body.getBoundingClientRect();document.title='asked '+(e?1:0)+' '+(r.width>0?1:0);</script>",
     "/toggle": HEAD % "toggle" + DIVS + "<script>var n=0;setInterval(function(){n++;document.body.firstChild.className='c'+(n%7);document.title='n'+n;},50);</script>",
 }
 class H(http.server.BaseHTTPRequestHandler):
@@ -101,9 +109,16 @@ echo open $u/plain > /n/cc/ctl
 sleep 10
 echo R_FNODES \`{nodes}
 echo R_FHEAP \`{heap}
+echo open $u/asks > /n/cc/ctl
+sleep 6
+echo R_ASKED \`{cat /n/cc/title}
+echo open $u/small > /n/cc/ctl
+sleep 10
+echo R_ANODES \`{nodes}
+echo R_ABOXES \`{boxes}
 echo R_END
 SH
-out=$(SDL_VIDEODRIVER=dummy with_timeout 180 "$EMU" -c1 -pheap=384m -pmain=256m -pimage=256m -g800x600 -r"$ROOT" /dis/sh.dis -c \
+out=$(SDL_VIDEODRIVER=dummy with_timeout 220 "$EMU" -c1 -pheap=384m -pmain=256m -pimage=256m -g800x600 -r"$ROOT" /dis/sh.dis -c \
 	"sh /tmp/charon_relayout_test.sh; echo halt > '#c/sysctl'" 2>&1)
 
 failed=0
@@ -138,6 +153,10 @@ n=$(val FNODES); h=$(val FHEAP)
 [ -n "$n0" ] && [ -n "$n" ] && [ "$n" -lt $((4 * n0)) ] && [ -n "$h" ] && [ "$h" -lt 157286400 ] &&
 	pass "a page of four frames shown five times leaves no frame's page behind ($n nodes alive; $((h / 1048576)) MB)" ||
 	fail "after a page of four frames, five times: ${n:-?} nodes alive, ${n0:-?} for a page, ${h:-?} bytes"
+t=$(val ASKED); n=$(val ANODES); b=$(val ABOXES)
+[ "$t" = "asked 1 1" ] && [ -n "$n" ] && [ "$n" -lt $((n0 / 2)) ] && [ -n "$b" ] && [ "$b" -lt $((b0 / 2)) ] &&
+	pass "a page whose script measured and selected is given back when left ($n nodes and $b boxes alive)" ||
+	fail "after a page whose script measured and selected ('$t'): ${n:-?} nodes and ${b:-?} boxes alive, $n0 and $b0 for the page"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | tail -30 | sed 's/^/    /'
 exit 1

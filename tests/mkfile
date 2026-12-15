@@ -264,6 +264,7 @@ TARG=\
 	xenith_fuzz.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
 	jit_retslice_test.dis\

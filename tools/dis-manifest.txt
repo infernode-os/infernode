@@ -1065,6 +1065,7 @@ dis/tests/wiki9p_security_probe.dis
 dis/tests/wireformat_test.dis
 dis/tests/wm_apps_test.dis
 dis/tests/wm_frozen.dis
+dis/tests/webfs_fuzz.dis
 dis/tests/wmapp_fuzz.dis
 dis/tests/wmsrv_zorder_test.dis
 dis/tests/wpa_test.dis

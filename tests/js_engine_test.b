@@ -548,6 +548,8 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# a word followed by white space beyond ASCII is still a word
+	t.assertseq(ev(js, "{ var x = 0; eval('typeof\\u00a0x') + eval('void\\u2003 0') + eval('x\\ufeffinstanceof\\u00a0Object') }"), "numberundefinedfalse", "words before a no-break space");
 	# typeof of an undeclared name in parentheses is "undefined"
 	t.assertseq(ev(js, "(() => typeof (notdeclared) + typeof ((notdeclared)))()"), "undefinedundefined", "typeof (x)");
 	# a destructuring assignment's property target is evaluated before the

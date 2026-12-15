@@ -558,7 +558,12 @@ runrealm1(src: string, m: ref Meta): (int, string)
 	if(m.negphase == "runtime" || m.negphase == "resolution") {
 		if(e == nil)
 			return (0, "ran, should have thrown " + m.negtype);
-		if(len e < len m.negtype || e[0:len m.negtype] != m.negtype)
+		# a thrown value that is not one of the engine's errors (test262's
+		# own Test262Error) is reported "uncaught Test262Error: ..."
+		te := e;
+		if(len te > 9 && te[0:9] == "uncaught ")
+			te = te[9:];
+		if(len te < len m.negtype || te[0:len m.negtype] != m.negtype)
 			return (0, "threw " + e + ", not " + m.negtype);
 		return (1, nil);
 	}

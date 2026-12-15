@@ -74,7 +74,7 @@ static struct
 	Lock	l;
 	Pclose*	head;
 	Pclose*	tail;
-} pclose;
+} fdq;
 
 static void
 fdlastclose(Fgrp *grp, int fd)
@@ -92,16 +92,16 @@ fdclosepending(void)
 	int okilling;
 
 	for(;;){
-		lock(&pclose.l);
-		p = pclose.head;
+		lock(&fdq.l);
+		p = fdq.head;
 		if(p != nil){
-			pclose.head = p->next;
-			if(pclose.head == nil)
-				pclose.tail = nil;
+			fdq.head = p->next;
+			if(fdq.head == nil)
+				fdq.tail = nil;
 		}
-		if(pclose.head == nil)
+		if(fdq.head == nil)
 			gcpending = 0;
-		unlock(&pclose.l);
+		unlock(&fdq.l);
 		if(p == nil)
 			return;
 		okilling = up->killing;
@@ -144,14 +144,14 @@ freeFD(Heap *h, int swept)
 		p->grp = handle->grp;
 		p->fd = handle->fd.fd;
 		p->next = nil;
-		lock(&pclose.l);
-		if(pclose.tail != nil)
-			pclose.tail->next = p;
+		lock(&fdq.l);
+		if(fdq.tail != nil)
+			fdq.tail->next = p;
 		else
-			pclose.head = p;
-		pclose.tail = p;
+			fdq.head = p;
+		fdq.tail = p;
 		gcpending = 1;
-		unlock(&pclose.l);
+		unlock(&fdq.l);
 		return;
 	}
 

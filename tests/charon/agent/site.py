@@ -303,8 +303,11 @@ class H(BaseHTTPRequestHandler):
         if p == "/":
             out = page("Grind site", "<h1>Grind site</h1>")
         elif p.startswith("/bench/"):
-            # pages for the latency benchmark: /bench/N is about N KB of text
+            # pages for the latency benchmark: /bench/N is about N KB of text;
+            # ?ms=D answers after D milliseconds (a far or slow server)
             kb = int(p.split("/")[2])
+            if q.get("ms"):
+                time.sleep(int(q["ms"][0]) / 1000.0)
             para = "<p>" + ("The quick brown fox jumps over the lazy dog. " * 22) + "</p>\n"
             out = page("bench %d" % kb, "<h1>Bench page %d KB</h1>" % kb + para * kb +
                        "".join("<a href=/bench/%d?l=%d>link %d</a> " % (kb, i, i) for i in range(20)))

@@ -42,7 +42,10 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 export ROOT
 # The host tools (mk, limbo) are built for the Mac this runs on: an
 # Apple silicon or an Intel Mac both cross-build the arm64 iOS app.
-HOSTOBJ=${HOSTOBJ:-$(case $(uname -m) in x86_64) echo amd64;; *) echo arm64;; esac)}
+# macOS's bash 3.2 can't parse a case pattern's ")" inside $(...), so use if.
+if [ -z "${HOSTOBJ:-}" ]; then
+	if [ "$(uname -m)" = x86_64 ]; then HOSTOBJ=amd64; else HOSTOBJ=arm64; fi
+fi
 HOSTBIN="$ROOT/MacOSX/$HOSTOBJ/bin"
 export PATH="$HOSTBIN:$PATH"
 

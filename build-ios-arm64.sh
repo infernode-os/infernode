@@ -71,7 +71,10 @@ fi
 
 # --- Host mk + limbo -------------------------------------------------------
 # Built for the Mac this runs on (MacOSX/arm64 or MacOSX/amd64).
-HOSTOBJ=${HOSTOBJ:-$(case $(uname -m) in x86_64) echo amd64;; *) echo arm64;; esac)}
+# macOS's bash 3.2 can't parse a case pattern's ")" inside $(...), so use if.
+if [ -z "${HOSTOBJ:-}" ]; then
+	if [ "$(uname -m)" = x86_64 ]; then HOSTOBJ=amd64; else HOSTOBJ=arm64; fi
+fi
 HOSTBIN="$ROOT/MacOSX/$HOSTOBJ/bin"
 if [ ! -x "$HOSTBIN/mk" ]; then
     echo "ERROR: host mk not built. Run ./makemk.sh + the macOS build first." >&2

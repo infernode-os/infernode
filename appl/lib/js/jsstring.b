@@ -802,9 +802,236 @@ toupper(s: string): string
 	return r;
 }
 
-normalize(s: string, nil: string): string
+# ---- String.prototype.normalize (UAX #15) ----
+#
+# The data is lib/js/normalize (tools/unicode/mknorm.py: Unicode 17.0),
+# read the first time a string needs it; Hangul syllables are made and
+# taken apart by arithmetic.  A string of characters below U+00A0, or
+# below U+00C0 for the canonical forms, has nothing to change.
+
+Normpath: con "/lib/js/normalize";
+NH: con 1021;
+
+normloaded := 0;
+normccc: array of list of (int, int);
+normcanon, normcompat: array of list of (int, array of int);
+normcomp: array of list of (int, int, int);
+
+normalize(s: string, f: string): string
 {
-	return s;
+	compat := f == "NFKC" || f == "NFKD";
+	compose := f == "NFC" || f == "NFKC";
+	lim := 16rC0;
+	if(compat)
+		lim = 16rA0;
+	for(i := 0; i < len s; i++)
+		if(s[i] >= lim)
+			break;
+	if(i == len s)
+		return s;
+	loadnorm();
+
+	# the code points, decomposed
+	buf := array[len s * 2 + 4] of int;
+	n := 0;
+	for(i = 0; i < len s; i++) {
+		c := s[i];
+		if(c >= 16rD800 && c <= 16rDBFF && i+1 < len s && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF) {
+			c = 16r10000 + ((c - 16rD800) << 10) + (s[i+1] - 16rDC00);
+			i++;
+		}
+		d: array of int;
+		if(c >= SBase && c < SBase + SCount) {
+			si := c - SBase;
+			t := si % TCount;
+			d = array[2 + (t != 0)] of int;
+			d[0] = LBase + si / NCount;
+			d[1] = VBase + (si % NCount) / TCount;
+			if(t != 0)
+				d[2] = TBase + t;
+		} else {
+			if(compat)
+				d = normlook(normcompat, c);
+			if(d == nil)
+				d = normlook(normcanon, c);
+		}
+		if(d == nil)
+			d = array[] of {c};
+		if(n + len d > len buf) {
+			nb := array[2 * (n + len d)] of int;
+			nb[0:] = buf[0:n];
+			buf = nb;
+		}
+		buf[n:] = d;
+		n += len d;
+	}
+
+	# canonical order: each run of characters with a class sorted by it,
+	# stably
+	for(i = 1; i < n; i++) {
+		cc := ccc(buf[i]);
+		if(cc == 0)
+			continue;
+		for(j := i; j > 0; j--) {
+			pc := ccc(buf[j-1]);
+			if(pc <= cc)
+				break;
+			(buf[j-1], buf[j]) = (buf[j], buf[j-1]);
+		}
+	}
+
+	if(compose && n > 0) {
+		sp := 0;
+		starter := buf[0];
+		last := ccc(starter);
+		if(last != 0)
+			last = 256;
+		k := 1;
+		for(i = 1; i < n; i++) {
+			c := buf[i];
+			cc := ccc(c);
+			m := composepair(starter, c);
+			if(m >= 0 && (last < cc || last == 0)) {
+				buf[sp] = m;
+				starter = m;
+				continue;
+			}
+			if(cc == 0) {
+				sp = k;
+				starter = c;
+			}
+			last = cc;
+			buf[k++] = c;
+		}
+		n = k;
+	}
+
+	r := "";
+	for(i = 0; i < n; i++) {
+		c := buf[i];
+		if(c > 16rFFFF) {
+			c -= 16r10000;
+			r[len r] = 16rD800 + (c >> 10);
+			r[len r] = 16rDC00 + (c & 16r3FF);
+		} else
+			r[len r] = c;
+	}
+	return r;
+}
+
+SBase: con 16rAC00;
+LBase: con 16r1100;
+VBase: con 16r1161;
+TBase: con 16r11A7;
+LCount: con 19;
+VCount: con 21;
+TCount: con 28;
+NCount: con VCount * TCount;
+SCount: con LCount * NCount;
+
+composepair(a, b: int): int
+{
+	if(a >= LBase && a < LBase + LCount && b >= VBase && b < VBase + VCount)
+		return SBase + ((a - LBase) * VCount + (b - VBase)) * TCount;
+	if(a >= SBase && a < SBase + SCount && (a - SBase) % TCount == 0 && b > TBase && b < TBase + TCount)
+		return a + (b - TBase);
+	for(l := normcomp[(a * 31 + b) % NH]; l != nil; l = tl l) {
+		(x, y, z) := hd l;
+		if(x == a && y == b)
+			return z;
+	}
+	return -1;
+}
+
+ccc(c: int): int
+{
+	if(c < 16r300)
+		return 0;
+	for(l := normccc[c % NH]; l != nil; l = tl l)
+		if((hd l).t0 == c)
+			return (hd l).t1;
+	return 0;
+}
+
+normlook(t: array of list of (int, array of int), c: int): array of int
+{
+	for(l := t[c % NH]; l != nil; l = tl l)
+		if((hd l).t0 == c)
+			return (hd l).t1;
+	return nil;
+}
+
+loadnorm()
+{
+	if(normloaded)
+		return;
+	normloaded = 1;
+	normccc = array[NH] of list of (int, int);
+	normcanon = array[NH] of list of (int, array of int);
+	normcompat = array[NH] of list of (int, array of int);
+	normcomp = array[NH] of list of (int, int, int);
+	fd := sys->open(Normpath, Sys->OREAD);
+	if(fd == nil)
+		throwerr(Error, "normalize: cannot read " + Normpath);
+	buf := array[0] of byte;
+	b := array[65536] of byte;
+	for(;;) {
+		k := sys->read(fd, b, len b);
+		if(k <= 0)
+			break;
+		nb := array[len buf + k] of byte;
+		nb[0:] = buf;
+		nb[len buf:] = b[0:k];
+		buf = nb;
+	}
+	st := 0;
+	for(i := 0; i < len buf; i++)
+		if(buf[i] == byte '\n') {
+			normline(string buf[st:i]);
+			st = i + 1;
+		}
+}
+
+normline(ln: string)
+{
+	if(len ln < 3 || ln[0] == '#')
+		return;
+	(nil, f) := sys->tokenize(ln[2:], " ");
+	if(f == nil)
+		return;
+	c := hexnum(hd f);
+	f = tl f;
+	case ln[0] {
+	'c' =>
+		normccc[c % NH] = (c, int hd f) :: normccc[c % NH];
+	'd' or 'k' =>
+		d := array[len f] of int;
+		for(i := 0; f != nil; f = tl f)
+			d[i++] = hexnum(hd f);
+		if(ln[0] == 'd')
+			normcanon[c % NH] = (c, d) :: normcanon[c % NH];
+		else
+			normcompat[c % NH] = (c, d) :: normcompat[c % NH];
+	'm' =>
+		y := hexnum(hd f);
+		z := hexnum(hd tl f);
+		normcomp[(c * 31 + y) % NH] = (c, y, z) :: normcomp[(c * 31 + y) % NH];
+	}
+}
+
+hexnum(s: string): int
+{
+	v := 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c >= '0' && c <= '9')
+			v = v * 16 + c - '0';
+		else if(c >= 'a' && c <= 'f')
+			v = v * 16 + c - 'a' + 10;
+		else if(c >= 'A' && c <= 'F')
+			v = v * 16 + c - 'A' + 10;
+	}
+	return v;
 }
 
 # ---- Number ----

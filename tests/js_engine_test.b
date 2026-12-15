@@ -472,6 +472,57 @@ testRealmsApart(t: ref T)
 	b->shutdown();
 }
 
+# what tools/jsdiff found against V8 (docs/JS-ENGINE.md, "Conformance
+# against V8"): each was a difference, and the first a Limbo exception
+# out of the engine
+testJsdiff(t: ref T)
+{
+	js := realm(t);
+	# a %XX cut short after a multi-byte lead: it read past the string
+	t.assertseq(ev(js, "try { decodeURIComponent('%E0%A4%A'); 'no' } catch (e) { e.name }"), "URIError", "a cut escape is a URIError");
+	t.assertseq(ev(js, "try { decodeURI('%C3%'); 'no' } catch (e) { e.name }"), "URIError", "and in decodeURI");
+	t.assertseq(ev(js, "decodeURIComponent('%E0%A4%A4x')"), "\u0924x", "a whole one decoded");
+	# sort deletes the places past its values without asking first
+	t.assertseq(ev(js, "const l = []; const p = new Proxy([1,,3], {has(o, k) { l.push('has:' + k); return Reflect.has(o, k); }, deleteProperty(o, k) { l.push('del:' + k); return Reflect.deleteProperty(o, k); }}); Array.prototype.sort.call(p); l.join(' ')"),
+		"has:0 has:1 has:2 del:2", "sort's deletes");
+	# normalize was the identity
+	cases := array[] of {
+		("'\\u00e9'.normalize('NFD').length", "2"),
+		("'e\\u0301'.normalize() === '\\u00e9'", "true"),
+		("'\\ufb00'.normalize('NFKC')", "ff"),
+		("'\\ufb00'.normalize('NFC')", "\ufb00"),
+		("[...'\\u0130'.normalize('NFKD')].map(c => c.codePointAt(0).toString(16)).join()", "49,307"),
+		("'\\u212b'.normalize('NFC') === '\\u00c5'", "true"),
+		("'\\u0958'.normalize('NFC') === '\\u0915\\u093c'", "true"),
+		("'\\uac01'.normalize('NFD').length", "3"),
+		("'\\u1100\\u1161\\u11a8'.normalize() === '\\uac01'", "true"),
+		("'a\\u0323\\u0302'.normalize() === '\\u1ead'", "true"),
+		("'\\u{1d15e}'.normalize('NFC').length", "4"),
+		("'\\ud800x'.normalize('NFD') === '\\ud800x'", "true"),
+		("try { 'a'.normalize('nfc') } catch (e) { e.name }", "RangeError"),
+	};
+	for(i := 0; i < len cases; i++)
+		t.assertseq(ev(js, cases[i].t0), cases[i].t1, "normalize: " + cases[i].t0);
+	# BigInt: 0n shifted any way, sizes past the limit refused, toString
+	# by radix (36's word of digits wrapped an int: it never returned)
+	more := array[] of {
+		("String(0n << 2n**64n) + String(0n >> -(2n**64n))", "00"),
+		("try { 1n << 2000000n } catch (e) { e.name }", "RangeError"),
+		("try { (1n << 600000n) * (1n << 600000n) } catch (e) { e.name }", "RangeError"),
+		("(2n**64n).toString(36)", "3w5e11264sgsg"),
+		("(-(2n**63n)).toString(2).length", "65"),
+		("(123456789012345678901234567890n).toString(7)", "21653251153414601406403630240331250"),
+		("(255n).toString(16) + (-255n).toString(32) + (0n).toString(2)", "ff-7v0"),
+		("((1n << 4000n) - 1n).toString(16).length", "1000"),
+		# NaN's bytes are V8's quiet NaN, its sign kept
+		("const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, NaN); v.getUint32(0).toString(16) + ' ' + v.getUint32(4)", "7ff80000 0"),
+		("const w = new DataView(new ArrayBuffer(4)); w.setFloat32(0, -NaN); w.getUint32(0).toString(16)", "ffc00000"),
+	};
+	for(i = 0; i < len more; i++)
+		t.assertseq(ev(js, more[i].t0), more[i].t1, more[i].t0);
+	js->shutdown();
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -502,6 +553,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Jobs", testJobs);
 	run("HostFunctions", testHostFunctions);
 	run("RealmsApart", testRealmsApart);
+	run("Jsdiff", testJsdiff);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

@@ -326,7 +326,28 @@ emitout(s: string)
 	if(output != nil)
 		output(s);
 	else
-		sys->print("%s\n", s);
+		sys->print("%s\n", runes(s));
+}
+
+# a UTF-16 string as Limbo's runes: a surrogate pair is one character
+# (printed as it was, each half was U+FFFD); a half alone stays
+runes(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] >= 16rD800 && s[i] <= 16rDBFF)
+			break;
+	if(i == len s)
+		return s;
+	r := s[0:i];
+	for(; i < len s; i++) {
+		c := s[i];
+		if(c >= 16rD800 && c <= 16rDBFF && i+1 < len s && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF) {
+			c = 16r10000 + ((c - 16rD800) << 10) + (s[i+1] - 16rDC00);
+			i++;
+		}
+		r[len r] = c;
+	}
+	return r;
 }
 
 evalscript(src, name: string): (string, string)

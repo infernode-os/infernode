@@ -1726,9 +1726,9 @@ uridecode(s: string, reserved: string): string
 		} else
 			throwerr(URIError, "URI malformed");
 		for(k := 0; k < need; k++) {
-			if(i + 3 > len s - 0 || s[i+1] != '%' || i + 3 >= len s + 1)
-				throwerr(URIError, "URI malformed");
-			if(i + 3 > len s - 1 + 1 || hexv(s[i+2]) < 0 || hexv(s[i+3]) < 0)
+			# the next %XX whole: s[i+1..i+3] (it read s[i+3] one past
+			# the end: "%E0%A4%A" raised array bounds in the engine)
+			if(i + 3 >= len s || s[i+1] != '%' || hexv(s[i+2]) < 0 || hexv(s[i+3]) < 0)
 				throwerr(URIError, "URI malformed");
 			x := hexv(s[i+2]) * 16 + hexv(s[i+3]);
 			if((x & 16rC0) != 16r80)

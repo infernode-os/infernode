@@ -1017,9 +1017,18 @@ arr_sort(this: V, a, n: int, nil: V, nil: int): V
 	i := 0;
 	for(; i < len vals; i++)
 		setidx(o, real i, vals[i]);
-	for(k := real i; k < l; k += 1.0)
-		if(hasidx(o, k))
+	# the places past the values are deleted (SortIndexedProperties'
+	# caller, §23.1.3.30): a proxy sees each delete and nothing else (it
+	# was asked has first); elsewhere has is not seen, and spares a
+	# sparse array's billions of places
+	if(okind[o.x] == Kproxy) {
+		for(k := real i; k < l; k += 1.0)
 			delidx(o, k);
+	} else {
+		for(k := real i; k < l; k += 1.0)
+			if(hasidx(o, k))
+				delidx(o, k);
+	}
 	unkeepall(len vals);
 	sp = sp0;
 	return o;

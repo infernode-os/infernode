@@ -16,6 +16,7 @@
 #	/bighdr		a response with 300 headers of 500 bytes
 #	/loop		a redirect to itself
 #	/nolen/N	N bytes, no length, ended by hanging up
+#	/echo		the request's body
 #
 # The body of N bytes is byte i = (i*7 + N) & 255, so a client can
 # check every byte it is given.  Prints its port and serves until killed.
@@ -43,10 +44,17 @@ class H(socketserver.StreamRequestHandler):
         parts = line.split()
         if len(parts) < 2:
             return
+        clen = 0
         while True:
             l = self.rfile.readline()
             if l in (b"\r\n", b"\n", b""):
                 break
+            if l.lower().startswith(b"content-length:"):
+                try:
+                    clen = min(int(l.split(b":", 1)[1]), 8 * 1024 * 1024)
+                except ValueError:
+                    clen = 0
+        sent = self.rfile.read(clen) if clen > 0 else b""
         p = parts[1].split("?")[0].strip("/").split("/")
         kind = p[0]
         def num(i, d=0):
@@ -58,6 +66,9 @@ class H(socketserver.StreamRequestHandler):
         if kind == "ok":
             b = body(num(1))
             self.send("200 OK", [("Content-Type", "application/octet-stream"), ("Content-Length", len(b))] + close, b)
+        elif kind == "echo":
+            # what was posted, back: a POST of N bytes is checked as /ok/N is
+            self.send("200 OK", [("Content-Type", "application/octet-stream"), ("X-Method", parts[0]), ("Content-Length", len(sent))] + close, sent)
         elif kind == "chunked":
             b = body(num(1))
             self.send("200 OK", [("Content-Type", "application/octet-stream"), ("Transfer-Encoding", "chunked")] + close)

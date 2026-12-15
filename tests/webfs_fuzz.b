@@ -12,7 +12,8 @@ implement WebfsFuzz;
 # seed:
 #
 #	a good fetch (a length, chunks, gzip, redirects, slowly, no
-#	length), read in pieces of random size, every byte checked;
+#	length), read in pieces of random size, every byte checked; a POST
+#	whose body, written in pieces, is given back and checked;
 #	a bad one (cut short, hung up on, a chunk that is no number, a
 #	redirect to itself, 300 headers, an error status), which may fail
 #	but must answer;
@@ -173,6 +174,40 @@ good(r: ref Rng): string
 	return nil;
 }
 
+# a POST: the body of n bytes written to postbody in pieces, and given back
+post(r: ref Rng): string
+{
+	n := r.next(5000);
+	if(r.next(5) == 0)
+		n = r.next(200000);
+	id := clone();
+	if(id <= 0)
+		return sys->sprint("post: clone: %r");
+	if(ctl(id, "url " + base + "/echo") < 0 || ctl(id, "method POST") < 0)
+		return sys->sprint("post: connection %d: its ctl: %r", id);
+	b := array[n] of byte;
+	for(i := 0; i < n; i++)
+		b[i] = byte (i * 7 + n);
+	fd := sys->open(sys->sprint("%s/%d/postbody", web, id), Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("post: connection %d: open postbody: %r", id);
+	for(o := 0; o < n; ) {
+		m := 1 + r.next(8192);
+		if(m > n - o)
+			m = n - o;
+		if(sys->write(fd, b[o:o+m], m) != m)
+			return sys->sprint("post: connection %d: writing %d of %d at %d: %r", id, m, n, o);
+		o += m;
+	}
+	fd = nil;
+	(got, err) := readbody(id, r);
+	if(err != nil)
+		return sys->sprint("post of %d: connection %d: %s", n, id, err);
+	if((e := right(got, n)) != nil)
+		return sys->sprint("post of %d: connection %d: given back %s", n, id, e);
+	return nil;
+}
+
 # a fetch that may fail, but answers
 bad(r: ref Rng): string
 {
@@ -283,7 +318,10 @@ doop(kind: int, r: ref Rng, res: chan of ref Res, pidc: chan of int)
 	case kind {
 	0 =>
 		what = "a good fetch";
-		err = good(r);
+		if(r.next(8) == 0)
+			err = post(r);
+		else
+			err = good(r);
 	1 =>
 		what = "a bad fetch";
 		err = bad(r);

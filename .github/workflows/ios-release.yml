@@ -37,6 +37,12 @@ on:
         description: 'Version shown in the App Store (defaults to the tag, or the latest v* release tag)'
         required: false
         type: string
+      runner:
+        description: 'Mac to build on: macos-15 (Apple silicon) or macos-15-intel, for when the Apple silicon queue is stuck'
+        required: false
+        default: macos-15
+        type: choice
+        options: [macos-15, macos-15-intel]
       upload:
         description: 'Upload to App Store Connect (TestFlight)'
         required: false
@@ -55,7 +61,7 @@ concurrency:
 jobs:
   archive:
     name: App Store archive${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && ' + upload' || ' (unsigned check)' }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -84,7 +90,8 @@ jobs:
       run: |
         set -e
         ./makemk.sh
-        export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
+        case $(uname -m) in x86_64) H=amd64;; *) H=arm64;; esac
+        export PATH="$ROOT/MacOSX/$H/bin:$PATH"
         for d in lib9 libbio libmp libsec libmath utils/iyacc limbo; do
           (cd "$d" && mk install)
         done
@@ -196,7 +203,8 @@ jobs:
       run: |
         set -e
         ./makemk.sh
-        export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
+        case $(uname -m) in x86_64) H=amd64;; *) H=arm64;; esac
+        export PATH="$ROOT/MacOSX/$H/bin:$PATH"
         for d in lib9 libbio libmp libsec libmath utils/iyacc limbo; do
           (cd "$d" && mk install)
         done

@@ -40,7 +40,11 @@ set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 export ROOT
-export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
+# The host tools (mk, limbo) are built for the Mac this runs on: an
+# Apple silicon or an Intel Mac both cross-build the arm64 iOS app.
+HOSTOBJ=${HOSTOBJ:-$(case $(uname -m) in x86_64) echo amd64;; *) echo arm64;; esac)}
+HOSTBIN="$ROOT/MacOSX/$HOSTOBJ/bin"
+export PATH="$HOSTBIN:$PATH"
 
 IOSSDK=${IOSSDK:-iphonesimulator}
 IOSMIN=${IOSMIN:-15.0}

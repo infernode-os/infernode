@@ -70,19 +70,22 @@ if ! xcrun --sdk "$IOSSDK" --show-sdk-path >/dev/null 2>&1; then
 fi
 
 # --- Host mk + limbo -------------------------------------------------------
-if [ ! -x "$ROOT/MacOSX/arm64/bin/mk" ]; then
+# Built for the Mac this runs on (MacOSX/arm64 or MacOSX/amd64).
+HOSTOBJ=${HOSTOBJ:-$(case $(uname -m) in x86_64) echo amd64;; *) echo arm64;; esac)}
+HOSTBIN="$ROOT/MacOSX/$HOSTOBJ/bin"
+if [ ! -x "$HOSTBIN/mk" ]; then
     echo "ERROR: host mk not built. Run ./makemk.sh + the macOS build first." >&2
     exit 1
 fi
-if [ ! -x "$ROOT/MacOSX/arm64/bin/limbo" ]; then
-    echo "WARNING: host limbo not at MacOSX/arm64/bin/limbo." >&2
+if [ ! -x "$HOSTBIN/limbo" ]; then
+    echo "WARNING: host limbo not at $HOSTBIN/limbo." >&2
     echo "  Some appl/ builds compiling .b -> .dis may need it." >&2
 fi
 
-MK="$ROOT/MacOSX/arm64/bin/mk"
+MK="$HOSTBIN/mk"
 MKARGS="SYSTARG=iOS OBJTYPE=arm64 IOSSDK=$IOSSDK IOSTRIPLE=$IOSTRIPLE IOSMIN=$IOSMIN"
 
-export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
+export PATH="$HOSTBIN:$PATH"
 mkdir -p "$ROOT/iOS/arm64/bin" "$ROOT/iOS/arm64/lib"
 
 echo "ROOT=$ROOT"

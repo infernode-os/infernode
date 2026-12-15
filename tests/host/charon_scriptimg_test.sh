@@ -16,19 +16,29 @@
 # 40 by 40; the two a script puts in are not complete when put in, and
 # have theirs; one that is not there has its error event, complete, with
 # no size.
+#
+# A link has its load or error event as well, which loaders wait for (a
+# bundler's run time starts a chunk's code at its CSS link's load: a
+# Next.js page never started): a style sheet a script puts in, one that
+# is not there, and a preload in the markup whose onload makes it the
+# style sheet, which then colours the page.
 
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
 [ -x "$EMU" ] || { echo "charon_scriptimg_test: SKIP (no emu)"; exit 77; }
 
 mkdir -p "$ROOT/tmp"
-trap 'rm -f "$ROOT/tmp/charon_scriptimg.sh" "$ROOT/tmp/charon_scriptimg.html" "$ROOT/tmp/charon_scriptimg.svg"' EXIT
+trap 'rm -f "$ROOT/tmp/charon_scriptimg.sh" "$ROOT/tmp/charon_scriptimg.html" "$ROOT/tmp/charon_scriptimg.svg" "$ROOT/tmp/charon_scriptimg.css" "$ROOT/tmp/charon_scriptimg2.css"' EXIT
 svg='<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#900"/></svg>'
 echo "$svg" >"$ROOT/tmp/charon_scriptimg.svg"
+echo '#a { color: rgb(1, 2, 3) }' >"$ROOT/tmp/charon_scriptimg.css"
+echo '#b { color: rgb(4, 5, 6) }' >"$ROOT/tmp/charon_scriptimg2.css"
 b64=$(printf '%s' "$svg" | base64 | tr -d '\n')
 cat >"$ROOT/tmp/charon_scriptimg.html" <<HTML
 <!doctype html>
-<html><head><title>start</title><style>body { margin: 0 } img { display: block }</style></head><body>
+<html><head><title>start</title><style>body { margin: 0 } img { display: block }</style>
+<link id=pre rel=preload as=style href=charon_scriptimg.css onload="this.onload = null; this.rel = 'stylesheet'; window.preloaded = 1">
+</head><body>
 <div id=a></div><div id=b></div><div id=c></div><img id=st src=charon_scriptimg.svg>
 <script>
 function log(s) { const d = document.createElement('div'); d.textContent = 'L:' + s + ';'; document.body.appendChild(d); }
@@ -55,6 +65,15 @@ setTimeout(() => {
 	k.src = 'charon_scriptimg_none.png';
 	document.getElementById('c').appendChild(k);
 	log('file early ' + j.complete);
+	for (const [name, href] of [['css', 'charon_scriptimg2.css'], ['nocss', 'charon_scriptimg_none.css']]) {
+		const l = document.createElement('link');
+		l.rel = 'stylesheet';
+		l.href = href;
+		l.onload = () => log(name + ' load');
+		l.onerror = () => log(name + ' error');
+		document.head.appendChild(l);
+	}
+	log('pre ' + window.preloaded + ' ' + getComputedStyle(document.getElementById('a')).color);
 	document.title = 'ready';
 }, 1000);
 </script>
@@ -91,7 +110,8 @@ for id in data file; do
 	esac
 done
 log=$(echo "$out" | sed -n 's/^R_LOG //p')
-for want in 'file early false' 'st load true 40x40' 'data load true 40x40' 'file load true 40x40' 'bad error true 0x0'; do
+for want in 'file early false' 'st load true 40x40' 'data load true 40x40' 'file load true 40x40' 'bad error true 0x0' \
+	'css load' 'nocss error' 'pre 1 rgb(1, 2, 3)'; do
 	case "$log" in
 	*"L:$want;"*) pass "the page's scripts are told: $want";;
 	*) fail "the page's scripts were not told '$want'";;

@@ -354,6 +354,24 @@ strnil(s: string): V
 	return strv(s);
 }
 
+# The promises a task left rejected with nothing to tell of it: the
+# page's window is told (unhandledrejection), and the console unless a
+# listener there says not to, as an uncaught exception is.
+rejections()
+{
+	for(n := 0; n < 4 && unhandled != nil; n++) {	# (telling of one may reject another)
+		for(l := takeunhandled(); l != nil; l = tl l) {
+			(p, why) := hd l;
+			f := getv(objv(pghooks), intern("rejected"));
+			if(f.t == Tobj)
+				call2(f, objv(pghooks), objv(p), why);
+			else
+				pageconsole("Uncaught (in promise) " + showexc(why));
+		}
+		runjobs();
+	}
+}
+
 # One task: the hook called with the host's lock held, then its
 # microtasks; what it asked of the host is done once the lock is let
 # go.  Its result, as a truth value.
@@ -372,6 +390,7 @@ hook(name: string, args: array of V): int
 		if(f.t == Tobj)
 			r = truthy(call(f, objv(pghooks), args));
 		runjobs();
+		rejections();
 	} exception e {
 	"js:throw" =>
 		sp = sp0;

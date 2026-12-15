@@ -2,13 +2,13 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14407 of 14887. Of the 480 it fails, 273 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 58 | 55 |
-| Not looked into yet (Chromium passes) | 118 | 118 |
-| Features Charon lacks | 50 | 44 |
+| Bugs, known | 64 | 61 |
+| Not looked into yet (Chromium passes) | 104 | 104 |
+| Features Charon lacks | 52 | 46 |
 | Needs the user's decision (data, fonts) | 25 | 25 |
 | Needs more of the test harness | 16 | 16 |
 | Sub-pixel placement (held) | 9 | 9 |
@@ -17,8 +17,17 @@ Charon passes 14407 of 14887. Of the 480 it fails, 273 pass in Chrome or Edge (*
 
 ## Bugs, known
 
+- A word of a joining script broken by line-break: anywhere keeps its joined forms (as overflow-wrap-shaping) (1)
+  - **C** `css/css-text/line-break/line-break-shaping-001.html`
+- A word of a joining script broken by overflow-wrap or line-break: anywhere keeps its letters' joined forms on either side of the break, as one shaping would give them (2)
+  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-001.html`
+  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-002.html`
 - An abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left (1)
   - **C** `css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html`
+- An orthogonal subgrid's line names (repeat(auto-fill) of names in a subgrid of another writing mode) (3)
+  - **C** `css/css-grid/subgrid/repeat-auto-fill-003.html`
+  - **C** `css/css-grid/subgrid/repeat-auto-fill-006.html`
+  - **C** `css/css-grid/subgrid/repeat-auto-fill-007.html`
 - Orthogonal subgrid gaps (3)
   - **C** `css/css-grid/subgrid/grid-gap-007.html`
   - **C** `css/css-grid/subgrid/grid-gap-008.html`
@@ -86,7 +95,7 @@ Charon passes 14407 of 14887. Of the 480 it fails, 273 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (118)
+- Not looked into yet (104)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
@@ -160,16 +169,12 @@ Charon passes 14407 of 14887. Of the 480 it fails, 273 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-023.html`
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-024.html`
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-027.html`
-  - **C** `css/css-grid/subgrid/repeat-auto-fill-003.html`
-  - **C** `css/css-grid/subgrid/repeat-auto-fill-006.html`
-  - **C** `css/css-grid/subgrid/repeat-auto-fill-007.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
   - **C** `css/css-overflow/before-after-pseudo-element-scrolling.html`
   - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-with-floats-009.html`
-  - **C** `css/css-overflow/overflow-img-scroll-non-replaced.html`
   - **C** `css/css-overflow/overflow-video-hidden.html`
   - **C** `css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html`
   - **C** `css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html`
@@ -179,21 +184,12 @@ Charon passes 14407 of 14887. Of the 480 it fails, 273 pass in Chrome or Edge (*
   - **C** `css/css-position/sticky/position-sticky-fixed-ancestor.html`
   - **C** `css/css-position/sticky/position-sticky-on-minimum-scale.html`
   - **C** `css/css-position/sticky/position-sticky-writing-modes.html`
-  - **C** `css/css-sizing/range-percent-intrinsic-size-1.html`
   - **C** `css/css-tables/collapsed-border-fragmentation-001-print.html`
   - **C** `css/css-tables/collapsed-border-fragmentation-002-print.html`
   - **C** `css/css-tables/table-cell-percent-height-row-groups-print.html`
   - **C** `css/css-text/letter-spacing/letter-spacing-bengali-yaphala-001.html`
   - **C** `css/css-text/letter-spacing/letter-spacing-cursive-002.html`
-  - **C** `css/css-text/line-break/line-break-shaping-001.html`
-  - **C** `css/css-text/line-breaking/line-breaking-024.html`
-  - **C** `css/css-text/line-breaking/line-breaking-025.html`
-  - **C** `css/css-text/line-breaking/line-breaking-027.html`
-  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-001.html`
-  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-002.html`
   - **C** `css/css-text/text-fit/vertical-align.html`
-  - **C** `css/css-text/text-transform/text-transform-fullwidth-001.xht`
-  - **C** `css/css-text/text-transform/text-transform-fullwidth-010.html`
   - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
   - **C** `css/css-values/viewport-page-print.html`
   - **C** `css/css-variables/variable-animation-visited-link.html`
@@ -203,17 +199,20 @@ Charon passes 14407 of 14887. Of the 480 it fails, 273 pass in Chrome or Edge (*
   - **C** `css/selectors/remove-hovered-element.html`
   - **C** `css/selectors/selection-image-001.html`
   - **C** `css/selectors/selection-image-002.html`
-  - **C** `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html`
   - **C** `quirks/class-names-across-iframes.html`
 
 ## Features Charon lacks
 
+- A vertical fieldset's legend placed in its block-start border (left for vertical-lr, right for vertical-rl), the border broken round it (1)
+  - **C** `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html`
 - An SVG filter in another document, referenced by url() (2)
   - **C** `css/css-values/urls/integrity/url-svg-filter-integrity.sub.html`
   - **C** `css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html`
 - An SVG filter in another document, referenced by url() (filter: url(other.svg#f)) (2)
   - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-anonymous.sub.html`
   - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-use-credentials.sub.html`
+- An image that cannot be shown laid out as its alt text, flowing as inline content in a box of its own (Charon draws the alt text as one line, centred) (1)
+  - **C** `css/css-overflow/overflow-img-scroll-non-replaced.html`
 - Box-decoration-break: clone (2)
   - **C** `css/css-backgrounds/box-shadow/inset-shadow-large-spread-cloned-inline.html`
   - `css/css-color/currentcolor-003.html`

@@ -59,3 +59,8 @@ css/css-values/urls/cross-origin/url-svg-filter-	feature: an SVG filter in anoth
 css/css-values/urls/integrity/url-svg-filter-integrity.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-overflow/scrollbar-gutter-root-both-edges.html	feature: scrollbar-gutter (stable both-edges on the root)
+css/css-grid/subgrid/repeat-auto-fill-00	bug: an orthogonal subgrid's line names (repeat(auto-fill) of names in a subgrid of another writing mode)
+css/css-text/overflow-wrap/overflow-wrap-shaping-	bug: a word of a joining script broken by overflow-wrap or line-break: anywhere keeps its letters' joined forms on either side of the break, as one shaping would give them
+css/css-text/line-break/line-break-shaping-001.html	bug: a word of a joining script broken by line-break: anywhere keeps its joined forms (as overflow-wrap-shaping)
+css/css-overflow/overflow-img-scroll-non-replaced.html	feature: an image that cannot be shown laid out as its alt text, flowing as inline content in a box of its own (Charon draws the alt text as one line, centred)
+html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html	feature: a vertical fieldset's legend placed in its block-start border (left for vertical-lr, right for vertical-rl), the border broken round it

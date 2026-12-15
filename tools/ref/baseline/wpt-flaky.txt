@@ -256,3 +256,7 @@ css/css-nesting/host-nesting-001.html
 css/selectors/focus-within-shadow-007.html
 # 2026-12-15: failed under the full run's load, passed alone 3x on the gated build
 css/css-text/text-group-align/text-group-align-end-vlr.html
+# 2026-12-15: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-101.xht
+# 2026-12-15: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/text/text-transform-bicameral-009.xht

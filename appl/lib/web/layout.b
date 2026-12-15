@@ -4998,6 +4998,9 @@ specw(b: ref Box, v: Len, cbw: int): int
 			nowidth = onw;
 		}
 		mg := mgs(b);
+		if(v.kind == Style->Lmin && b.kind == Kreplaced && formcontrol(b) && !vert(b.st.wmode) &&
+		   b.st.width.kind == Style->Lpx && b.st.width.pct != 0.0)
+			return hextra(b);	# a form control sized by a percentage: its min-content size is zero (Sizing 3 §5.2.2; range-percent-intrinsic-size-1)
 		case v.kind {
 		Style->Lmin => return mn - mg;
 		Style->Lmax => return mx - mg;
@@ -17198,8 +17201,31 @@ compressible(b: ref Box): int
 	st := b.st;
 	# (its inline size only: vertical, its width is its block size,
 	# which is not; intrinsic-percent-replaced-029)
-	return b.kind == Kreplaced && truereplaced(b) && b != nowidth && !vert(st.wmode) &&
-		(st.width.kind == Style->Lpx && st.width.pct != 0.0 || st.maxwidth.kind == Style->Lpx && st.maxwidth.pct != 0.0);
+	if(b.kind != Kreplaced || b == nowidth || vert(st.wmode))
+		return 0;
+	pw := st.width.kind == Style->Lpx && st.width.pct != 0.0;
+	if(formcontrol(b))	# (not its percentage max-width, nor as a flex item: range-percent-intrinsic-size-1)
+		return pw && (b.parent == nil || b.parent.kind != Kflex);
+	return truereplaced(b) && (pw || st.maxwidth.kind == Style->Lpx && st.maxwidth.pct != 0.0);
+}
+
+# an input, select or textarea drawn as a replaced box: compressible too
+# (Sizing 3 §5.2.2 names them; range-percent-intrinsic-size-1)
+formcontrol(b: ref Box): int
+{
+	if(b.node <= 0 || curdoc == nil || b.node >= curdoc.n)
+		return 0;
+	case curdoc.nodes[b.node].tag {
+	Dom->Tselect or Dom->Ttextarea =>
+		return 1;
+	Dom->Tinput =>
+		case lower(curdoc.attr(b.node, "type")) {
+		"image" or "checkbox" or "radio" or "hidden" =>
+			return 0;
+		}
+		return 1;
+	}
+	return 0;
 }
 
 intrinsic1(b: ref Box): (int, int)
@@ -19003,15 +19029,14 @@ isideo(c: int): int
 # text-transform (Text 3 §2.1): Unicode case mapping, with the content
 # language's tailoring; capitalize takes the first letter of each word
 # (after white space or punctuation) to title case; full-width maps
-# ASCII to the full-width forms
+# a character to its full-width form
 transform(s: string, t: int, first: int, lang: string): string
 {
 	s = casemap(s, t & Style->TTcase, first, lang);
 	if(t & Style->TTfull) {
 		# spaces are mapped by text() once collapsed
 		for(i := 0; i < len s; i++)
-			if(s[i] >= '!' && s[i] <= '~')
-				s[i] += 16rFF01 - '!';
+			s[i] = fullwidth(s[i]);
 	}
 	if(t & Style->TTkana)
 		for(i := 0; i < len s; i++)
@@ -19019,6 +19044,61 @@ transform(s: string, t: int, first: int, lang: string): string
 	if(t & Style->TTmath && len s == 1)
 		s[0] = mathitalic(s[0]);
 	return s;
+}
+
+# text-transform: full-width (Text 3 §2.1.2): a character whose
+# full-width form a <wide> decomposition names, and one with a <narrow>
+# decomposition (the half-width forms: katakana, Hangul, symbols),
+# mapped to it (text-transform-fullwidth-010)
+halfkana := array[] of {
+	16r3002, 16r300C, 16r300D, 16r3001, 16r30FB, 16r30F2,	# FF61..FF66
+	16r30A1, 16r30A3, 16r30A5, 16r30A7, 16r30A9, 16r30E3, 16r30E5, 16r30E7, 16r30C3,	# small
+	16r30FC,	# FF70
+	16r30A2, 16r30A4, 16r30A6, 16r30A8, 16r30AA, 16r30AB, 16r30AD, 16r30AF, 16r30B1, 16r30B3,
+	16r30B5, 16r30B7, 16r30B9, 16r30BB, 16r30BD, 16r30BF, 16r30C1, 16r30C4, 16r30C6, 16r30C8,
+	16r30CA, 16r30CB, 16r30CC, 16r30CD, 16r30CE, 16r30CF, 16r30D2, 16r30D5, 16r30D8, 16r30DB,
+	16r30DE, 16r30DF, 16r30E0, 16r30E1, 16r30E2, 16r30E4, 16r30E6, 16r30E8, 16r30E9, 16r30EA,
+	16r30EB, 16r30EC, 16r30ED, 16r30EF, 16r30F3,	# FF71..FF9D
+	16r3099, 16r309A,	# FF9E, FF9F: the voicing marks
+};
+
+fullwidth(c: int): int
+{
+	if(c >= '!' && c <= '~')
+		return c + 16rFF01 - '!';
+	if(c >= 16rFF61 && c <= 16rFF9F)
+		return halfkana[c - 16rFF61];
+	if(c == 16rFFA0)
+		return 16r3164;	# Hangul filler
+	if(c >= 16rFFA1 && c <= 16rFFBE)
+		return 16r3131 + c - 16rFFA1;	# consonants
+	if(c >= 16rFFC2 && c <= 16rFFC7)
+		return 16r314F + c - 16rFFC2;	# vowels
+	if(c >= 16rFFCA && c <= 16rFFCF)
+		return 16r3155 + c - 16rFFCA;
+	if(c >= 16rFFD2 && c <= 16rFFD7)
+		return 16r315B + c - 16rFFD2;
+	if(c >= 16rFFDA && c <= 16rFFDC)
+		return 16r3161 + c - 16rFFDA;
+	case c {
+	16rA2 =>	return 16rFFE0;
+	16rA3 =>	return 16rFFE1;
+	16rAC =>	return 16rFFE2;
+	16rAF =>	return 16rFFE3;
+	16rA6 =>	return 16rFFE4;
+	16rA5 =>	return 16rFFE5;
+	16r20A9 =>	return 16rFFE6;
+	16r2985 =>	return 16rFF5F;
+	16r2986 =>	return 16rFF60;
+	16rFFE8 =>	return 16r2502;
+	16rFFE9 =>	return 16r2190;
+	16rFFEA =>	return 16r2191;
+	16rFFEB =>	return 16r2192;
+	16rFFEC =>	return 16r2193;
+	16rFFED =>	return 16r25A0;
+	16rFFEE =>	return 16r25CB;
+	}
+	return c;
 }
 
 # math-auto (Text 4, MathML Core's italic mathvariant): a text of one
@@ -19637,6 +19717,8 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 		st0 := i;
 		while(i < len s && !isspace(s[i]) && s[i] != 16r200B && !hangsp(s[i])) {
 			if(i > st0 && thai != nil && int thai[i])
+				break;
+			if(i > st0 && nodictsa(s[i]) && nodictsa(s[i-1]) && !clusterext(s[i]) && s[i-1] != 16r17D2 && s[i-1] != 16r1039 && s[i-1] != 16r200D)
 				break;
 			if(i > st0 && (s[i] == 16rFFFC || s[i-1] == 16rFFFC))
 				break;	# an object replacement character: an object of its own
@@ -31364,6 +31446,19 @@ cursiveruns(cl: array of (int, int), s: string): array of (int, int)
 		r[n++] = (a, e);
 	}
 	return r[0:n];
+}
+
+# a letter of a script that breaks between words with no spaces (UAX
+# #14 SA) and that Charon has no dictionary for: Lao, Khmer, Myanmar,
+# Tai Tham, New Tai Lue.  It may break between any two of its grapheme
+# clusters, but not after a stacking sign (Khmer's coeng, Myanmar's
+# virama), whose next consonant is the same cluster (the fallback
+# line breaking of Text 3 §5.1; line-breaking-024, -025, -027)
+nodictsa(c: int): int
+{
+	return c >= 16r0E80 && c <= 16r0EFF || c >= 16r1780 && c <= 16r17FF || c >= 16r19E0 && c <= 16r19FF ||
+		c >= 16r1000 && c <= 16r109F || c >= 16rAA60 && c <= 16rAA7F || c >= 16rA9E0 && c <= 16rA9FF ||
+		c >= 16r1A20 && c <= 16r1AAF || c >= 16r1980 && c <= 16r19DF;
 }
 
 combining(c: int): int

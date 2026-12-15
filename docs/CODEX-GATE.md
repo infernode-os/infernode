@@ -310,10 +310,14 @@ What is checked when, so it does not surprise a campaign:
 - The key itself is **not** checked at gate start. `codex features list` at
   start validates the pinned feature names only; `-c daybreak=...` first
   reaches the CLI when `codex app-server` starts, on the first request (in exec
-  mode, on every request). As of 2026-12-15 it had not been run against a real
-  Codex CLI. After setting it, and after every CLI upgrade, send one harmless
-  turn through the gate and read its log before relying on it; an error naming
-  `daybreak` or the config means that CLI does not take the key.
+  mode, on every request).
+- Checked on 2026-12-15 against Codex CLI 0.177.4: `codex app-server` and
+  `codex exec` take `-c daybreak=true` and `false` under `--strict-config`,
+  and refuse an unknown key there. `codex_gate_test.sh` repeats this against
+  whatever `codex` is on PATH (skipped if none). What it cannot check is that
+  the account has Daybreak access: after setting it, and after every CLI
+  upgrade, send one harmless turn through the gate and read its log before a
+  campaign relies on it.
 - A gate older than this setting reports no `daybreak` on `/health`. Callers
   that require a setting (infernode-escape-room's `grind.py --daybreak`) refuse
   such a gate rather than guess.

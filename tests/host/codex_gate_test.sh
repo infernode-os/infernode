@@ -650,6 +650,16 @@ else:
     raise AssertionError("an unknown feature name was accepted silently")
 PY
     pass "pinned feature names validate against the installed codex CLI"
+    # The installed CLI takes the Daybreak key under --strict-config (it
+    # refuses an unknown key there, so the control proves the check bites).
+    init='{"id":1,"method":"initialize","params":{"clientInfo":{"name":"t","version":"1"},"capabilities":{}}}'
+    for kv in daybreak=true daybreak=false; do
+        out="$(echo "$init" | timeout 30 codex app-server --strict-config -c "$kv" 2>&1 || true)"
+        echo "$out" | grep -q 'unknown configuration field' && fail "installed CLI refuses $kv: $out"
+    done
+    out="$(echo "$init" | timeout 30 codex app-server --strict-config -c no_such_key_xyz=true 2>&1 || true)"
+    echo "$out" | grep -q 'unknown configuration field' || fail "strict-config accepted an unknown key: $out"
+    pass "installed codex CLI takes -c daybreak under --strict-config"
 else
     echo "skip: codex CLI not on PATH — pinned feature names not validated"
 fi

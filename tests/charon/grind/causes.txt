@@ -64,3 +64,9 @@ css/css-text/overflow-wrap/overflow-wrap-shaping-	bug: a word of a joining scrip
 css/css-text/line-break/line-break-shaping-001.html	bug: a word of a joining script broken by line-break: anywhere keeps its joined forms (as overflow-wrap-shaping)
 css/css-overflow/overflow-img-scroll-non-replaced.html	feature: an image that cannot be shown laid out as its alt text, flowing as inline content in a box of its own (Charon draws the alt text as one line, centred)
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html	feature: a vertical fieldset's legend placed in its block-start border (left for vertical-lr, right for vertical-rl), the border broken round it
+css/css-overflow/before-after-pseudo-element-scrolling.html	harness: scrolls ::before and ::after with test_driver actions
+css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html	feature: a button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it
+css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
+css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
+css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html	bug: dense packing under track-reverse: which gap of the same size is taken first
+css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/	subpixel: images of fractional heights stacked in lanes, their edges anti-aliased

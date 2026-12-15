@@ -260,3 +260,5 @@ css/css-text/text-group-align/text-group-align-end-vlr.html
 css/CSS2/tables/table-anonymous-objects-101.xht
 # 2026-12-15: failed under the full run's load, passed alone 3x on the gated build
 css/CSS2/text/text-transform-bicameral-009.xht
+# 2026-12-15: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/tables/table-anonymous-objects-174.xht

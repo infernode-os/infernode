@@ -2,16 +2,16 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14418 of 14887. Of the 469 it fails, 262 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 64 | 61 |
-| Not looked into yet (Chromium passes) | 104 | 104 |
-| Features Charon lacks | 52 | 46 |
+| Bugs, known | 65 | 62 |
+| Not looked into yet (Chromium passes) | 89 | 89 |
+| Features Charon lacks | 53 | 47 |
 | Needs the user's decision (data, fonts) | 25 | 25 |
-| Needs more of the test harness | 16 | 16 |
-| Sub-pixel placement (held) | 9 | 9 |
+| Needs more of the test harness | 17 | 17 |
+| Sub-pixel placement (held) | 16 | 16 |
 | Cannot pass with the tests beside them | 6 | 6 |
 | Failing in Chromium too | 198 | 0 |
 
@@ -28,6 +28,8 @@ Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (*
   - **C** `css/css-grid/subgrid/repeat-auto-fill-003.html`
   - **C** `css/css-grid/subgrid/repeat-auto-fill-006.html`
   - **C** `css/css-grid/subgrid/repeat-auto-fill-007.html`
+- Dense packing under track-reverse: which gap of the same size is taken first (1)
+  - **C** `css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html`
 - Orthogonal subgrid gaps (3)
   - **C** `css/css-grid/subgrid/grid-gap-007.html`
   - **C** `css/css-grid/subgrid/grid-gap-008.html`
@@ -95,7 +97,7 @@ Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (104)
+- Not looked into yet (89)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
@@ -139,10 +141,8 @@ Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (*
   - **C** `css/css-fonts/web-font-no-longer-accessible-when-stylesheet-removed.html`
   - **C** `css/css-grid/alignment/grid-item-mixed-baseline-004.html`
   - **C** `css/css-grid/alignment/grid-item-self-baseline-001.html`
-  - **C** `css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html`
   - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html`
   - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html`
-  - **C** `css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html`
   - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-004a.html`
   - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-004b.html`
   - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-005a.html`
@@ -152,28 +152,15 @@ Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/column-intrinsic-inline-container-size.html`
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
   - **C** `css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/dense-packing/column-dense-packing-004.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/dense-packing/column-dense-packing-fit-tolerance-003.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/dense-packing/row-dense-packing-fit-tolerance-003.html`
   - **C** `css/css-grid/grid-lanes/item-placement/fit-tolerance/fit-tolerance-percentage-intrinsic-row-001.html`
   - **C** `css/css-grid/grid-lanes/item-placement/grid-lanes-item-placement-002.html`
   - **C** `css/css-grid/grid-lanes/item-placement/grid-lanes-item-placement-003.html`
   - **C** `css/css-grid/grid-lanes/item-placement/row-auto-placement-min-content.html`
   - **C** `css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html`
   - **C** `css/css-grid/grid-lanes/items/column-intrinsic-track-sizes-min-size.html`
-  - **C** `css/css-grid/grid-lanes/tentative/item-placement/column-reverse-dense-packing-001.html`
-  - **C** `css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html`
-  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-023.html`
-  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-024.html`
-  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-008.html`
-  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-023.html`
-  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-024.html`
-  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-027.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
-  - **C** `css/css-overflow/before-after-pseudo-element-scrolling.html`
   - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
-  - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-with-floats-009.html`
   - **C** `css/css-overflow/overflow-video-hidden.html`
   - **C** `css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html`
@@ -203,6 +190,8 @@ Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (*
 
 ## Features Charon lacks
 
+- A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
+  - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
 - A vertical fieldset's legend placed in its block-start border (left for vertical-lr, right for vertical-rl), the border broken round it (1)
   - **C** `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html`
 - An SVG filter in another document, referenced by url() (2)
@@ -329,11 +318,16 @@ Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (*
   - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-002.html`
   - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-003.html`
   - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-004.html`
+- Scrolls ::before and ::after with test_driver actions (1)
+  - **C** `css/css-overflow/before-after-pseudo-element-scrolling.html`
 
 ## Sub-pixel placement (held)
 
 - A stroke of a fraction of a pixel (1)
   - **C** `css/css-text/text-stroke-width-subpixel.html`
+- An item centred in an odd room, half a pixel rounded the other way (2)
+  - **C** `css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html`
+  - **C** `css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html`
 - Bidi marker glyphs a fraction apart (2)
   - **C** `css/css-lists/list-style-type-string-005a.html`
   - **C** `css/css-lists/list-style-type-string-005b.html`
@@ -347,6 +341,12 @@ Charon passes 14413 of 14887. Of the 474 it fails, 267 pass in Chrome or Edge (*
 - Green text over red, anti-aliased edges (2)
   - **C** `css/CSS2/linebox/vertical-align-sub-001.xht`
   - **C** `css/CSS2/linebox/vertical-align-super-001.xht`
+- Images of fractional heights stacked in lanes, their edges anti-aliased (5)
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-023.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-024.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-023.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-024.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-027.html`
 
 ## Cannot pass with the tests beside them
 

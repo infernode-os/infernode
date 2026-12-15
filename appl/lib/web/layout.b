@@ -10725,7 +10725,9 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	}
 	lanesrep(tmpl, avail, tgap, rmx, rmn, rsp);
 	tfloor := -1;
-	if(avail < 0)
+	if(avail < 0 && replanes)
+		tfloor = repfloor(b, down, cbh);	# intrinsic lanes: a percentage min-height of a definite containing block's too, as Chromium counts them (row-auto-repeat-auto-008; not fixed ones, row-auto-repeat-006)
+	else if(avail < 0)
 		tfloor = repfloor(b, down, pcth);
 	(tr, names) := tracksmin(tmpl, avail, tgap, tfloor);
 	if(avail < 0 && tfloor < 0 && !down && (st.maxheight.kind == Style->Lpx && st.maxheight.pct == 0.0) &&
@@ -11141,6 +11143,13 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	dense := st.lanespack;
 	ls := newlanes(n, sgap, tol, dense);
 	ls.shut = shut;
+	if(dense) {
+		ls.size = array[n] of int;
+		for(t := 0; t < n; t++) {
+			(p0, p1) := phys(t, t + 1, n, trackrev);
+			ls.size[t] = areaw(ptr, pos, p0, p1, tgap);
+		}
+	}
 	ext := array[len items] of {* => -1};	# where an item's alignment container ends, if room follows it
 	y := array[len items] of int;
 	lf := array[n] of {* => 0.0};	# what each lane's items so far were rounded by
@@ -11543,13 +11552,15 @@ Lanes: adt {
 	gaps:	array of list of ref Gap;
 	cursor:	int;
 	shut:	array of int;	# collapsed: no item is placed in it
+	size:	array of int;	# each lane's size, nil if not known
 	choose:	fn(s: self ref Lanes, span, o: int): int;
+	spansize:	fn(s: self ref Lanes, t, span: int): int;
 	take:	fn(s: self ref Lanes, i, a0, a1, y, o: int, ext: array of int);
 };
 
 newlanes(n, sgap, tol, dense: int): ref Lanes
 {
-	return ref Lanes(n, sgap, tol, dense, array[n] of {* => 0}, array[n] of {* => -1}, array[n] of list of ref Gap, 0, array[n] of {* => 0});
+	return ref Lanes(n, sgap, tol, dense, array[n] of {* => 0}, array[n] of {* => -1}, array[n] of list of ref Gap, 0, array[n] of {* => 0}, nil);
 }
 
 # the shortest lanes for an item of that span and size, or the first
@@ -11571,6 +11582,36 @@ Lanes.choose(s: self ref Lanes, span, o: int): int
 			miny = cand[t];
 	}
 	best := -1;
+	if(s.dense && s.size != nil) {
+		# packing densely only into lanes the size of those it would
+		# take without (Grid 3 §4.2; column-dense-packing-004): the
+		# first of those, as a grid does
+		ndc := array[n] of {* => -1};
+		nmin := -1;
+		for(t = 0; t + span <= n; t++)
+			if(cand[t] >= 0) {
+				ndc[t] = fitsat(t, t + span, o, s.run, s.gaps, 0);
+				if(nmin < 0 || ndc[t] < nmin)
+					nmin = ndc[t];
+			}
+		nd := -1;
+		for(t = 0; t + span <= n && nd < 0; t++)
+			if(ndc[t] >= 0 && ndc[t] <= nmin + s.tol)
+				nd = t;
+		if(nd >= 0) {
+			want := s.spansize(nd, span);
+			smin := -1;
+			for(t = 0; t + span <= n; t++)
+				if(cand[t] >= 0 && s.spansize(t, span) == want && (smin < 0 || cand[t] < smin))
+					smin = cand[t];
+			# never an opening lower than where it would go anyway
+			# (column-dense-packing-fit-tolerance-003); of equal ones
+			# the start-most (row-reverse-dense-packing-multi-span-001)
+			for(t = 0; t + span <= n && best < 0; t++)
+				if(cand[t] >= 0 && s.spansize(t, span) == want && cand[t] <= smin + s.tol && (t == nd || cand[t] <= ndc[nd]))
+					best = t;
+		}
+	}
 	if(!s.dense)	# packing densely takes the first position, as a grid does
 		for(t = s.cursor; t + span <= n && best < 0; t++)
 			if(cand[t] >= 0 && cand[t] <= miny + s.tol)
@@ -11582,6 +11623,15 @@ Lanes.choose(s: self ref Lanes, span, o: int): int
 		best = 0;
 	s.cursor = best + span;
 	return best;
+}
+
+# the sizes of lanes t..t+span-1 together
+Lanes.spansize(s: self ref Lanes, t, span: int): int
+{
+	z := 0;
+	for(u := t; u < t + span && u < len s.size; u++)
+		z += s.size[u];
+	return z;
 }
 
 # item i takes lanes a0..a1-1 from y for o: what it skips stays as a

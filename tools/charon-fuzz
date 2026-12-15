@@ -16,7 +16,9 @@
 #	BROKEN	a process died of an exception (dereference of nil, array
 #		bounds error, ...): its stack is in the log, as source lines
 #	HUNG	the session's files no longer answer
-#	GONE	the window or Charon left
+#	GONE	the window or Charon left, with a process dead or an
+#		allocation refused (its own menu has Quit, and random
+#		clicks find it: that alone is said and not a failure)
 #	NOMEM	the pool refused an allocation (a page's scripts stopped for
 #		want of memory is not a failure: the log says so)
 #
@@ -172,6 +174,21 @@ fn check {
 		echo 'fuzz: processes' \`{wc -l < $R/ps} of them, Js \`{grep Js $R/ps | wc -l}
 	}
 }
+# an open the session does not take is a session that has stopped
+fn nav {
+	rm -f $R/opened
+	{echo open \$1 > /n/cc/ctl; echo y > $R/opened} &
+	n=x
+	while {! ftest -e $R/opened && ! ~ \$n xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx} {sleep 1; n=\$n^x}
+	if {! ftest -e $R/opened && ftest -e '#scharon/fs'} {
+		echo 'fuzz: HUNG (an open not taken in 45 s)' \$1
+		ps > $R/ps
+		cat $R/ps
+		for p in \`{grep 'WebBrowser|Browser|Page|Charon|Js|Style|Layout|Webfs' $R/ps | sed 's/^ *//; s/ .*//'} {echo stack \$p \`{cat /prog/\$p/exception >[2=1]}; cat /prog/\$p/stack >[2=1]}
+		echo 'fuzz: DONE'
+		echo halt > /dev/sysctl
+	}
+}
 wm/charon about:blank >[2=1] &
 n=x
 while {! ftest -e '#scharon/fs' && ! ~ \$n xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx} {sleep 1; n=\$n^x}
@@ -187,7 +204,7 @@ SH
 			i=$((i+1))
 			cat <<SH
 echo 'fuzz: open' '$u'
-echo open '$u' > /n/cc/ctl
+nav '$u'
 sleep 6
 {for k in 1 2 3 4 5 6 {sleep 3; cat /n/cc/text /n/cc/links /n/cc/forms > /dev/null >[2=1]; echo 'fuzz: at' \`{cat /n/cc/url >[2] /dev/null} heap \`{heap}}} &
 /dis/tests/wmapp_fuzz.dis -s $((s * 100 + i)) -t $secs \$x0 \$y0 \$x1 \$y1 >[2=1]
@@ -206,7 +223,15 @@ bind -a '#I' /net
 ndb/cs
 webfs
 wm/wm sh $R/run" </dev/null > "$log" 2>&1
-	bad=$(grep -E '^fuzz: (HUNG|BROKEN|GONE)|^pool [a-z]+: cannot allocate|Broken: ' "$log" | sed 's/^pool .*/fuzz: NOMEM &/' | sort | uniq -c | sort -rn | head -6)
+	# Charon gone with nothing having died or been refused is the
+	# fuzzer's own doing (its menu has Quit): said, and not a failure
+	gone='|GONE'
+	left=
+	if ! grep -qE 'Broken: |^fuzz: BROKEN|^pool [a-z]+: cannot allocate|:killed' "$log" && grep -q '^fuzz: GONE' "$log"; then
+		gone=
+		left=', left by its own Quit'
+	fi
+	bad=$(grep -E "^fuzz: (HUNG|BROKEN$gone)|^pool [a-z]+: cannot allocate|Broken: " "$log" | sed 's/^pool .*/fuzz: NOMEM &/' | sort | uniq -c | sort -rn | head -6)
 	if [ -z "$bad" ] && ! grep -q '^fuzz: DONE' "$log"; then
 		bad="no outcome: $(grep -v '^fs: fsqid' "$log" | tail -2 | tr '\n' ' ')"
 	fi
@@ -216,7 +241,7 @@ wm/wm sh $R/run" </dev/null > "$log" 2>&1
 		rm -rf "${r:?}"
 		return 1
 	fi
-	echo "seed $s: ok ($(grep -c '^fuzz: page' "$log") pages, $(grep -c 'were stopped' "$log") stopped for memory)"
+	echo "seed $s: ok ($(grep -c '^fuzz: page' "$log") pages, $(grep -c 'were stopped' "$log") stopped for memory$left)"
 	rm -rf "${r:?}"
 	[ $keep = 1 ] || rm -f "${log:?}"
 	return 0

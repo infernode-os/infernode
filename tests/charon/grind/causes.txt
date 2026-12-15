@@ -1,0 +1,61 @@
+# Why a test Charon fails fails, for gaps.py: a test path, or a prefix of
+# one ending in /, then a tab, then the cause.  The longest match wins.
+# Causes start with a word gaps.py groups by:
+#   decision  needs something that is the user's to decide (new data, a font)
+#   feature   needs a feature Charon does not have
+#   subpixel  layout or glyphs placed by fractions of a pixel (held)
+#   harness   the test needs what wptrun.py cannot do (clicks, scrolling by hand, print)
+#   conflict  the test and another, or its reference, cannot both pass
+#   bug       a fault to fix; what is known of it
+css/css-overflow/scroll-markers/	harness: most need test_driver actions (a click, a key) or the scroll-marker interaction wptrun.py does not drive
+css/css-backgrounds/animations/	feature: the Web Animations API (element.animate, document.getAnimations)
+css/css-position/overlay/	feature: overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API
+css/css-sizing/responsive-iframe/	feature: responsive iframes (frame-sizing: content-size from the embedded document's meta and requestResize)
+css/css-fonts/font-palette-	decision: color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine
+css/css-fonts/palette-values-	decision: color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine
+css/css-fonts/font-variant-emoji-	decision: a color emoji font (Noto Color Emoji) and its renderer
+css/css-overflow/text-overflow-string-003.html	decision: a color emoji font (Noto Color Emoji subset) for the ellipsis string
+css/css-fonts/variations/	feature: variable fonts' avar 2 and GPOS variation in the font engine
+css/css-text/text-autospace/	feature: text-autospace with Japanese and Chinese fonts' metrics (needs CJK fonts in the tree: decision)
+css/css-text/text-spacing-trim/	feature: text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts
+css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht	feature: hanging-punctuation with CJK fonts (decision: the fonts)
+css/css-text/word-break/auto-phrase/	feature: word-break: auto-phrase (a Japanese phrase segmenter: a dictionary, the user's decision)
+css/css-text/word-break/word-break-normal-km-000.html	decision: Khmer line breaking needs a dictionary
+css/css-text/word-break/word-break-normal-my-000.html	decision: Myanmar line breaking needs a dictionary
+css/css-flexbox/scrollbars	feature: classic scrollbars that take room (Charon's overlay; scrollbars-auto stays FAIL by design)
+css/css-flexbox/content-height-with-scrollbars.html	feature: classic scrollbars that take room
+css/css-overflow/scrollbar-gutter-	feature: scrollbar-gutter
+css/CSS2/generated-content/content-counter-006.xht	conflict: CSS 2's counter scoping, which css-lists counter-001 (passing) contradicts at the pinned commit
+css/CSS2/generated-content/content-counter-007.xht	conflict: CSS 2's counter scoping, against css-lists counter-001
+css/CSS2/generated-content/content-counter-008.xht	conflict: CSS 2's counter scoping, against css-lists counter-001
+css/CSS2/syntax/counters-010.xht	conflict: CSS 2's counter scoping, against css-lists counter-001
+css/css-lists/counter-reset-reversed-siblings-003.html	conflict: counter scoping, against css-lists counter-001
+css/css-text/line-breaking/line-breaking-text-001.html	conflict: test and reference differ at the pinned commit
+css/CSS2/linebox/vertical-align-sub-001.xht	subpixel: green text over red, anti-aliased edges
+css/CSS2/linebox/vertical-align-super-001.xht	subpixel: green text over red, anti-aliased edges
+css/CSS2/selectors/first-letter-selector-000.xht	subpixel: fractional widths
+css/CSS2/text/text-transform-cap-003.xht	subpixel: glyphs placed by fractions with letter-spacing
+css/css-flexbox/flexbox-baseline-align-self-baseline-horiz-001.html	subpixel: fractional widths
+css/css-grid/subgrid/grid-gap-001.html	subpixel: fractional track sizes summed
+css/css-lists/list-style-type-string-005a.html	subpixel: bidi marker glyphs a fraction apart
+css/css-lists/list-style-type-string-005b.html	subpixel: bidi marker glyphs a fraction apart
+css/css-text/text-stroke-width-subpixel.html	subpixel: a stroke of a fraction of a pixel
+css/css-text/text-transform/text-transform-cap-003.xht	subpixel
+css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html	bug: safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block
+css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html	bug: safe center of an abspos against its inset-modified containing block, as -001
+css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html	bug: an abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left
+css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-007.html	bug: the clamp ellipsis cuts a right-to-left override run from its visual end, not its logical one
+css/css-overflow/scrollable-overflow-input-001.html	bug: scrollLeft on an input does not reach layout (the DOM's elscroll is for scrollers only)
+css/css-backgrounds/box-shadow/inset-shadow-large-spread-cloned-inline.html	feature: box-decoration-break: clone
+css/css-color/currentcolor-003.html	feature: box-decoration-break: clone
+css/css-grid/grid-lanes/subgrid/	bug: subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps)
+css/css-grid/subgrid/orthogonal-writing-mode-	bug: orthogonal subgrids
+css/css-grid/subgrid/grid-gap-00	bug: orthogonal subgrid gaps
+css/css-text/letter-spacing/letter-spacing-212.html	feature: ruby layout (Charon draws an annotation inline at full size)
+css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html	feature: ruby layout
+css/css-color/tagged-images-	feature: colour management: an image's embedded ICC profile (iCCP) applied
+css/css-color/untagged-images-001.html	feature: colour management of images
+css/css-values/urls/cross-origin/url-svg-filter-	feature: an SVG filter in another document, referenced by url() (filter: url(other.svg#f))
+css/css-values/urls/integrity/url-svg-filter-integrity.sub.html	feature: an SVG filter in another document, referenced by url()
+css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html	feature: an SVG filter in another document, referenced by url()
+css/css-overflow/scrollbar-gutter-root-both-edges.html	feature: scrollbar-gutter (stable both-edges on the root)

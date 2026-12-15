@@ -1,0 +1,565 @@
+# What Charon fails of web-platform-tests
+
+Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
+
+Charon passes 14407 of 14887. Of the 480 it fails, 273 pass in Chrome or Edge (**C** below); the rest fail there too.
+
+| Why | Tests | Chromium passes |
+|---|---|---|
+| Bugs, known | 58 | 55 |
+| Not looked into yet (Chromium passes) | 118 | 118 |
+| Features Charon lacks | 50 | 44 |
+| Needs the user's decision (data, fonts) | 25 | 25 |
+| Needs more of the test harness | 16 | 16 |
+| Sub-pixel placement (held) | 9 | 9 |
+| Cannot pass with the tests beside them | 6 | 6 |
+| Failing in Chromium too | 198 | 0 |
+
+## Bugs, known
+
+- An abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left (1)
+  - **C** `css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html`
+- Orthogonal subgrid gaps (3)
+  - **C** `css/css-grid/subgrid/grid-gap-007.html`
+  - **C** `css/css-grid/subgrid/grid-gap-008.html`
+  - **C** `css/css-grid/subgrid/grid-gap-009.html`
+- Orthogonal subgrids (5)
+  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-001.html`
+  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-002.html`
+  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-003.html`
+  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-004.html`
+  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-005.html`
+- Safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block (1)
+  - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
+- Safe center of an abspos against its inset-modified containing block, as -001 (1)
+  - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
+- ScrollLeft on an input does not reach layout (the DOM's elscroll is for scrollers only) (1)
+  - **C** `css/css-overflow/scrollable-overflow-input-001.html`
+- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (45)
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-004a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-004a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-005a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-standalone-rows-004.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-standalone-rows-005.html`
+  - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-flex.html`
+  - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-001.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-002.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-003.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-004.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-005.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-007.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-008.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-different-borders-padding-and-gaps-001.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-flex.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-subgrid-orthogonal-writing-mode-001.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-subgrid-orthogonal-writing-mode-002.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-subgrid-orthogonal-writing-mode-004.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-013.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-015.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-013.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-015.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/column-line-names-006.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-005.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-012.html`
+  - `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/auto-track-sizing-001.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-inherited-tracks-001.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-inherited-tracks-002.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-inherited-tracks-003.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-001.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-002.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-003.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-track-sizing-002.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-auto-fill-008.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-auto-track-sizing-002.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html`
+- The clamp ellipsis cuts a right-to-left override run from its visual end, not its logical one (1)
+  - **C** `css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-007.html`
+
+## Not looked into yet (Chromium passes)
+
+- Not looked into yet (118)
+  - **C** `css/CSS2/generated-content/content-177.xht`
+  - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
+  - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
+  - **C** `css/css-backgrounds/background-clip-border-area-and-blend-mode.html`
+  - **C** `css/css-backgrounds/background-clip/clip-border-area-border-shape-background-position.html`
+  - **C** `css/css-backgrounds/background-clip/clip-border-area-text.html`
+  - **C** `css/css-backgrounds/background-clip/clip-text-blend-mode.html`
+  - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
+  - **C** `css/css-backgrounds/background-gradient-subpixel-fills-area.html`
+  - **C** `css/css-backgrounds/background-image-shared-stylesheet.html`
+  - **C** `css/css-backgrounds/background-position-subpixel-at-border.tentative.html`
+  - **C** `css/css-backgrounds/background-rounded-image-clip-001.html`
+  - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
+  - **C** `css/css-backgrounds/box-shadow-radius-000.html`
+  - **C** `css/css-cascade/scope-implicit-003-print.html`
+  - **C** `css/css-cascade/scope-part.html`
+  - **C** `css/css-cascade/scope-shadow-sharing.html`
+  - **C** `css/css-cascade/scope-visited.html`
+  - **C** `css/css-color/animation/contrast-color-interpolation.html`
+  - **C** `css/css-color/contrast-color-style-query.html`
+  - **C** `css/css-color/system-color-hightlights-vs-getSelection-001.html`
+  - **C** `css/css-color/system-color-hightlights-vs-getSelection-002.html`
+  - **C** `css/css-display/display-change-iframe.html`
+  - **C** `css/css-display/display-change-object-iframe.html`
+  - **C** `css/css-display/display-contents-shadow-dom-1.html`
+  - **C** `css/css-flexbox/flexbox-writing-mode-srl-row-mix.html`
+  - **C** `css/css-flexbox/inline-flexbox-vertical-rl-image-flexitem-crash-print.html`
+  - **C** `css/css-fonts/downloadable-font-in-iframe-print.html`
+  - **C** `css/css-fonts/downloadable-font-scoped-to-document.html`
+  - **C** `css/css-fonts/font-display/font-display-feature-policy-02.tentative.html`
+  - **C** `css/css-fonts/font-face-unicode-range-2.html`
+  - **C** `css/css-fonts/font-face-unicode-range-nbsp.html`
+  - **C** `css/css-fonts/font-variant-ligatures-11.optional.html`
+  - **C** `css/css-fonts/hiragana-katakana-kerning.html`
+  - **C** `css/css-fonts/lang-attribute-affects-rendering-001.html`
+  - **C** `css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html`
+  - **C** `css/css-fonts/math-script-level-and-math-style/math-script-level-auto-and-math-style-002.tentative.html`
+  - **C** `css/css-fonts/remove-loaded-font-face-rule.html`
+  - **C** `css/css-fonts/system-ui.html`
+  - **C** `css/css-fonts/variation-sequences.html`
+  - **C** `css/css-fonts/web-font-no-longer-accessible-when-stylesheet-removed.html`
+  - **C** `css/css-grid/alignment/grid-item-mixed-baseline-004.html`
+  - **C** `css/css-grid/alignment/grid-item-self-baseline-001.html`
+  - **C** `css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html`
+  - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html`
+  - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html`
+  - **C** `css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html`
+  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-004a.html`
+  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-004b.html`
+  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-005a.html`
+  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-005b.html`
+  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-item-baseline-cyclic-dependency-001.html`
+  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-item-baseline-cyclic-dependency-002.html`
+  - **C** `css/css-grid/grid-lanes/intrinsic-sizing/column-intrinsic-inline-container-size.html`
+  - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/dense-packing/column-dense-packing-004.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/dense-packing/column-dense-packing-fit-tolerance-003.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/dense-packing/row-dense-packing-fit-tolerance-003.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/fit-tolerance/fit-tolerance-percentage-intrinsic-row-001.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/grid-lanes-item-placement-002.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/grid-lanes-item-placement-003.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/row-auto-placement-min-content.html`
+  - **C** `css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html`
+  - **C** `css/css-grid/grid-lanes/items/column-intrinsic-track-sizes-min-size.html`
+  - **C** `css/css-grid/grid-lanes/tentative/item-placement/column-reverse-dense-packing-001.html`
+  - **C** `css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-023.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/column-auto-repeat-auto-024.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-008.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-023.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-024.html`
+  - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-027.html`
+  - **C** `css/css-grid/subgrid/repeat-auto-fill-003.html`
+  - **C** `css/css-grid/subgrid/repeat-auto-fill-006.html`
+  - **C** `css/css-grid/subgrid/repeat-auto-fill-007.html`
+  - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
+  - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
+  - **C** `css/css-overflow/before-after-pseudo-element-scrolling.html`
+  - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
+  - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
+  - **C** `css/css-overflow/line-clamp/line-clamp-with-floats-009.html`
+  - **C** `css/css-overflow/overflow-img-scroll-non-replaced.html`
+  - **C** `css/css-overflow/overflow-video-hidden.html`
+  - **C** `css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html`
+  - **C** `css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html`
+  - **C** `css/css-position/replaced-object-backdrop.html`
+  - **C** `css/css-position/sticky/position-sticky-escape-scroller-004.html`
+  - **C** `css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html`
+  - **C** `css/css-position/sticky/position-sticky-fixed-ancestor.html`
+  - **C** `css/css-position/sticky/position-sticky-on-minimum-scale.html`
+  - **C** `css/css-position/sticky/position-sticky-writing-modes.html`
+  - **C** `css/css-sizing/range-percent-intrinsic-size-1.html`
+  - **C** `css/css-tables/collapsed-border-fragmentation-001-print.html`
+  - **C** `css/css-tables/collapsed-border-fragmentation-002-print.html`
+  - **C** `css/css-tables/table-cell-percent-height-row-groups-print.html`
+  - **C** `css/css-text/letter-spacing/letter-spacing-bengali-yaphala-001.html`
+  - **C** `css/css-text/letter-spacing/letter-spacing-cursive-002.html`
+  - **C** `css/css-text/line-break/line-break-shaping-001.html`
+  - **C** `css/css-text/line-breaking/line-breaking-024.html`
+  - **C** `css/css-text/line-breaking/line-breaking-025.html`
+  - **C** `css/css-text/line-breaking/line-breaking-027.html`
+  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-001.html`
+  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-002.html`
+  - **C** `css/css-text/text-fit/vertical-align.html`
+  - **C** `css/css-text/text-transform/text-transform-fullwidth-001.xht`
+  - **C** `css/css-text/text-transform/text-transform-fullwidth-010.html`
+  - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
+  - **C** `css/css-values/viewport-page-print.html`
+  - **C** `css/css-variables/variable-animation-visited-link.html`
+  - **C** `css/selectors/invalidation/lang-pseudo-class-in-has-multiple-document-elements.html`
+  - **C** `css/selectors/invalidation/lang-pseudo-class-in-has-xhtml.xhtml`
+  - **C** `css/selectors/invalidation/part-pseudo.html`
+  - **C** `css/selectors/remove-hovered-element.html`
+  - **C** `css/selectors/selection-image-001.html`
+  - **C** `css/selectors/selection-image-002.html`
+  - **C** `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html`
+  - **C** `quirks/class-names-across-iframes.html`
+
+## Features Charon lacks
+
+- An SVG filter in another document, referenced by url() (2)
+  - **C** `css/css-values/urls/integrity/url-svg-filter-integrity.sub.html`
+  - **C** `css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html`
+- An SVG filter in another document, referenced by url() (filter: url(other.svg#f)) (2)
+  - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-anonymous.sub.html`
+  - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-use-credentials.sub.html`
+- Box-decoration-break: clone (2)
+  - **C** `css/css-backgrounds/box-shadow/inset-shadow-large-spread-cloned-inline.html`
+  - `css/css-color/currentcolor-003.html`
+- Classic scrollbars that take room (1)
+  - **C** `css/css-flexbox/content-height-with-scrollbars.html`
+- Classic scrollbars that take room (Charon's overlay; scrollbars-auto stays FAIL by design) (3)
+  - **C** `css/css-flexbox/scrollbars-auto.html`
+  - **C** `css/css-flexbox/scrollbars-no-margin.html`
+  - **C** `css/css-flexbox/scrollbars.html`
+- Colour management of images (1)
+  - **C** `css/css-color/untagged-images-001.html`
+- Colour management: an image's embedded ICC profile (iCCP) applied (3)
+  - **C** `css/css-color/tagged-images-001.html`
+  - **C** `css/css-color/tagged-images-003.html`
+  - **C** `css/css-color/tagged-images-004.html`
+- Hanging-punctuation with CJK fonts (decision: the fonts) (1)
+  - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
+- Overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API (4)
+  - **C** `css/css-position/overlay/overlay-transition-backdrop.html`
+  - **C** `css/css-position/overlay/overlay-transition-dialog.html`
+  - **C** `css/css-position/overlay/overlay-transition-finished.html`
+  - **C** `css/css-position/overlay/overlay-transition-in-rendering.html`
+- Responsive iframes (frame-sizing: content-size from the embedded document's meta and requestResize) (5)
+  - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-append-to-doc.html`
+  - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-append.html`
+  - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-name-change.html`
+  - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-write.html`
+  - **C** `css/css-sizing/responsive-iframe/responsive-iframe-request-resize.html`
+- Ruby layout (1)
+  - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
+- Ruby layout (Charon draws an annotation inline at full size) (1)
+  - **C** `css/css-text/letter-spacing/letter-spacing-212.html`
+- Scrollbar-gutter (5)
+  - **C** `css/css-overflow/scrollbar-gutter-dynamic-001.html`
+  - `css/css-overflow/scrollbar-gutter-fullscreen-001.html`
+  - **C** `css/css-overflow/scrollbar-gutter-fullscreen-002.html`
+  - `css/css-overflow/scrollbar-gutter-fullscreen-004.html`
+  - **C** `css/css-overflow/scrollbar-gutter-scroll-into-view.html`
+- Scrollbar-gutter (stable both-edges on the root) (1)
+  - **C** `css/css-overflow/scrollbar-gutter-root-both-edges.html`
+- Text-autospace with Japanese and Chinese fonts' metrics (needs CJK fonts in the tree: decision) (6)
+  - **C** `css/css-text/text-autospace/text-autospace-004.html`
+  - `css/css-text/text-autospace/text-autospace-elements-007.html`
+  - `css/css-text/text-autospace/text-autospace-preformatted-001.html`
+  - `css/css-text/text-autospace/text-autospace-size-001.html`
+  - **C** `css/css-text/text-autospace/text-autospace-vertical-combine-001.html`
+  - **C** `css/css-text/text-autospace/text-autospace-zh-001.html`
+- Text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts (1)
+  - **C** `css/css-text/text-spacing-trim/text-spacing-trim-start-002.html`
+- The Web Animations API (element.animate, document.getAnimations) (4)
+  - **C** `css/css-backgrounds/animations/background-color-animation-fallback-additive-keyframe.html`
+  - **C** `css/css-backgrounds/animations/background-color-animation-pseudo-element.html`
+  - **C** `css/css-backgrounds/animations/background-color-animation-will-change-contents.html`
+  - **C** `css/css-backgrounds/animations/background-color-transition-currentcolor.html`
+- Variable fonts' avar 2 and GPOS variation in the font engine (3)
+  - **C** `css/css-fonts/variations/variable-avar2-rvrn.html`
+  - **C** `css/css-fonts/variations/variable-avar2-warp.html`
+  - **C** `css/css-fonts/variations/variable-gpos-m2b.html`
+- Word-break: auto-phrase (a Japanese phrase segmenter: a dictionary, the user's decision) (4)
+  - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-001.html`
+  - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-intrinsic-001.html`
+  - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-overflow-001.html`
+  - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-wbr-nobr-002.html`
+
+## Needs the user's decision (data, fonts)
+
+- Khmer line breaking needs a dictionary (1)
+  - **C** `css/css-text/word-break/word-break-normal-km-000.html`
+- Myanmar line breaking needs a dictionary (1)
+  - **C** `css/css-text/word-break/word-break-normal-my-000.html`
+- A color emoji font (Noto Color Emoji subset) for the ellipsis string (1)
+  - **C** `css/css-overflow/text-overflow-string-003.html`
+- A color emoji font (Noto Color Emoji) and its renderer (4)
+  - **C** `css/css-fonts/font-variant-emoji-003.html`
+  - **C** `css/css-fonts/font-variant-emoji-004.html`
+  - **C** `css/css-fonts/font-variant-emoji-005.html`
+  - **C** `css/css-fonts/font-variant-emoji-1.html`
+- Color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine (18)
+  - **C** `css/css-fonts/font-palette-13.html`
+  - **C** `css/css-fonts/font-palette-16.html`
+  - **C** `css/css-fonts/font-palette-17.html`
+  - **C** `css/css-fonts/font-palette-18.html`
+  - **C** `css/css-fonts/font-palette-19.html`
+  - **C** `css/css-fonts/font-palette-22.html`
+  - **C** `css/css-fonts/font-palette-3.html`
+  - **C** `css/css-fonts/font-palette-4.html`
+  - **C** `css/css-fonts/font-palette-5.html`
+  - **C** `css/css-fonts/font-palette-6.html`
+  - **C** `css/css-fonts/font-palette-7.html`
+  - **C** `css/css-fonts/font-palette-8.html`
+  - **C** `css/css-fonts/font-palette-9.html`
+  - **C** `css/css-fonts/font-palette-add.html`
+  - **C** `css/css-fonts/font-palette-modify.html`
+  - **C** `css/css-fonts/font-palette-remove.html`
+  - **C** `css/css-fonts/palette-values-rule-add.html`
+  - **C** `css/css-fonts/palette-values-rule-delete.html`
+
+## Needs more of the test harness
+
+- Most need test_driver actions (a click, a key) or the scroll-marker interaction wptrun.py does not drive (16)
+  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-002.html`
+  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-004.html`
+  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-008.html`
+  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-activation-target-current.html`
+  - **C** `css/css-overflow/scroll-markers/nested-scroll-markers-under-content-visibility-auto.html`
+  - **C** `css/css-overflow/scroll-markers/scroll-buttons-contents-appearance.html`
+  - **C** `css/css-overflow/scroll-markers/scroll-buttons-counter-appearance.html`
+  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-016.html`
+  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-keeps-active-in-view.html`
+  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-snap-aligns-to-active.tentative.html`
+  - **C** `css/css-overflow/scroll-markers/scroll-marker-selection-in-2d.html`
+  - **C** `css/css-overflow/scroll-markers/scroll-target-group-012.html`
+  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-001.html`
+  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-002.html`
+  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-003.html`
+  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-004.html`
+
+## Sub-pixel placement (held)
+
+- A stroke of a fraction of a pixel (1)
+  - **C** `css/css-text/text-stroke-width-subpixel.html`
+- Bidi marker glyphs a fraction apart (2)
+  - **C** `css/css-lists/list-style-type-string-005a.html`
+  - **C** `css/css-lists/list-style-type-string-005b.html`
+- Fractional track sizes summed (1)
+  - **C** `css/css-grid/subgrid/grid-gap-001.html`
+- Fractional widths (2)
+  - **C** `css/CSS2/selectors/first-letter-selector-000.xht`
+  - **C** `css/css-flexbox/flexbox-baseline-align-self-baseline-horiz-001.html`
+- Glyphs placed by fractions with letter-spacing (1)
+  - **C** `css/CSS2/text/text-transform-cap-003.xht`
+- Green text over red, anti-aliased edges (2)
+  - **C** `css/CSS2/linebox/vertical-align-sub-001.xht`
+  - **C** `css/CSS2/linebox/vertical-align-super-001.xht`
+
+## Cannot pass with the tests beside them
+
+- CSS 2's counter scoping, against css-lists counter-001 (3)
+  - **C** `css/CSS2/generated-content/content-counter-007.xht`
+  - **C** `css/CSS2/generated-content/content-counter-008.xht`
+  - **C** `css/CSS2/syntax/counters-010.xht`
+- CSS 2's counter scoping, which css-lists counter-001 (passing) contradicts at the pinned commit (1)
+  - **C** `css/CSS2/generated-content/content-counter-006.xht`
+- Counter scoping, against css-lists counter-001 (1)
+  - **C** `css/css-lists/counter-reset-reversed-siblings-003.html`
+- Test and reference differ at the pinned commit (1)
+  - **C** `css/css-text/line-breaking/line-breaking-text-001.html`
+
+## Failing in Chromium too
+
+- Fails in Chrome and Edge too; not looked into (198)
+  - `css/CSS2/backgrounds/background-intrinsic-006.xht`
+  - `css/CSS2/bidi-text/bidi-003.xht`
+  - `css/CSS2/bidi-text/bidi-004.xht`
+  - `css/CSS2/bidi-text/bidi-breaking-003.xht`
+  - `css/CSS2/box-display/root-box-003.xht`
+  - `css/CSS2/cascade/html-precedence-004.xht`
+  - `css/CSS2/cascade/inherit-computed-001.html`
+  - `css/CSS2/css1/c5502-imrgn-r-003.xht`
+  - `css/CSS2/css1/c5504-imrgn-l-003.xht`
+  - `css/CSS2/css1/c5507-ipadn-r-003.xht`
+  - `css/CSS2/css1/c5509-ipadn-l-003.xht`
+  - `css/CSS2/css21-errata/s-11-1-1b-002.html`
+  - `css/CSS2/css21-errata/s-11-1-1b-003.html`
+  - `css/CSS2/css21-errata/s-11-1-1b-004.html`
+  - `css/CSS2/floats/floats-wrap-bfc-with-margin-006.tentative.html`
+  - `css/CSS2/floats/floats-wrap-bfc-with-margin-007.tentative.html`
+  - `css/CSS2/floats/floats-wrap-bfc-with-margin-008.tentative.html`
+  - `css/CSS2/floats/floats-wrap-bfc-with-margin-009.tentative.html`
+  - `css/CSS2/fonts/font-family-rule-002a.xht`
+  - `css/CSS2/fonts/font-size-121.xht`
+  - `css/CSS2/generated-content/content-counter-001.xht`
+  - `css/CSS2/generated-content/content-counter-004.xht`
+  - `css/CSS2/generated-content/quotes-036.xht`
+  - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-012.xht`
+  - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-013.xht`
+  - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-014.xht`
+  - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-015.xht`
+  - `css/CSS2/margin-padding-clear/margin-collapse-038.xht`
+  - `css/CSS2/positioning/position-relative-035.xht`
+  - `css/CSS2/selectors/first-line-floats-002.xht`
+  - `css/CSS2/selectors/first-line-pseudo-012.xht`
+  - `css/CSS2/selectors/pseudo-007.xht`
+  - `css/CSS2/syntax/declarations-009.xht`
+  - `css/CSS2/syntax/uri-013.xht`
+  - `css/CSS2/text/letter-spacing-080.xht`
+  - `css/CSS2/text/text-transform-bicameral-007.xht`
+  - `css/CSS2/visudet/inline-block-baseline-003.xht`
+  - `css/CSS2/visudet/inline-block-baseline-004.xht`
+  - `css/CSS2/visudet/inline-block-baseline-005.xht`
+  - `css/CSS2/visudet/inline-block-baseline-006.xht`
+  - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-6.html`
+  - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-6.html`
+  - `css/css-backgrounds/background-clip-text-and-blend-mode.html`
+  - `css/css-backgrounds/background-clip/clip-border-area-complex-color.html`
+  - `css/css-backgrounds/background-origin/origin-padding-box_with_radius.html`
+  - `css/css-color/at-color-profile-001.html`
+  - `css/css-color/color-layers-no-blend-mode.html`
+  - `css/css-display/display-contents-text-line-height.html`
+  - `css/css-display/run-in/run-in-breaking-002.xht`
+  - `css/css-display/run-in/run-in-contains-inline-004.xht`
+  - `css/css-display/run-in/run-in-contains-table-caption-001.xht`
+  - `css/css-display/run-in/run-in-float-between-002.xht`
+  - `css/css-display/run-in/run-in-replaced-001.xht`
+  - `css/css-flexbox/flex-container-max-content-001.html`
+  - `css/css-flexbox/flex-container-min-content-001.html`
+  - `css/css-flexbox/gap-collapse.html`
+  - `css/css-fonts/font-display/font-display-preload.html`
+  - `css/css-fonts/font-display/font-display.html`
+  - `css/css-fonts/font-family-name-000.xht`
+  - `css/css-fonts/font-family-name-001.xht`
+  - `css/css-fonts/font-family-name-002.xht`
+  - `css/css-fonts/font-family-name-003.xht`
+  - `css/css-fonts/font-family-name-004.xht`
+  - `css/css-fonts/font-family-name-005.xht`
+  - `css/css-fonts/font-family-name-006.xht`
+  - `css/css-fonts/font-family-name-007.xht`
+  - `css/css-fonts/font-family-name-008.xht`
+  - `css/css-fonts/font-family-name-009.xht`
+  - `css/css-fonts/font-family-name-010.xht`
+  - `css/css-fonts/font-family-name-011.xht`
+  - `css/css-fonts/font-family-name-012.xht`
+  - `css/css-fonts/font-family-name-013.xht`
+  - `css/css-fonts/font-family-name-014.xht`
+  - `css/css-fonts/font-family-name-015.xht`
+  - `css/css-fonts/font-family-name-021.xht`
+  - `css/css-fonts/font-family-name-024.xht`
+  - `css/css-fonts/font-feature-resolution-001.html`
+  - `css/css-fonts/font-feature-resolution-002.html`
+  - `css/css-fonts/font-kerning-03.html`
+  - `css/css-fonts/font-synthesis-style-oblique-only.html`
+  - `css/css-fonts/font-variant-position-04.html`
+  - `css/css-fonts/font-variant-position-05.html`
+  - `css/css-fonts/font-weight-bolder-001.xht`
+  - `css/css-fonts/font-weight-lighter-001.xht`
+  - `css/css-fonts/font-weight-normal-001.xht`
+  - `css/css-fonts/generic-family-lang-attr-cascade.html`
+  - `css/css-fonts/small-caps-letter-spacing-001.html`
+  - `css/css-fonts/small-caps-letter-spacing-002.html`
+  - `css/css-fonts/standard-font-family-11.html`
+  - `css/css-fonts/standard-font-family-13.html`
+  - `css/css-fonts/standard-font-family-14.html`
+  - `css/css-fonts/standard-font-family-15.html`
+  - `css/css-fonts/standard-font-family-16.html`
+  - `css/css-fonts/standard-font-family-20.html`
+  - `css/css-fonts/system-ui-ja-vs-zh.html`
+  - `css/css-fonts/system-ui-ur-vs-ar.html`
+  - `css/css-fonts/test-synthetic-italic-2.html`
+  - `css/css-fonts/test-synthetic-italic-3.html`
+  - `css/css-grid/alignment/grid-baseline-align-001.html`
+  - `css/css-grid/alignment/grid-baseline-justify-001.html`
+  - `css/css-grid/alignment/grid-item-content-baseline-001.html`
+  - `css/css-grid/alignment/grid-item-content-baseline-002.html`
+  - `css/css-grid/alignment/grid-item-content-baseline-003.html`
+  - `css/css-grid/alignment/grid-item-content-baseline-004.html`
+  - `css/css-grid/alignment/grid-item-mixed-baseline-001.html`
+  - `css/css-grid/alignment/grid-item-mixed-baseline-002.html`
+  - `css/css-grid/alignment/grid-item-mixed-baseline-003.html`
+  - `css/css-grid/grid-lanes/alignment/column-fill-reverse-align-content-002.html`
+  - `css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-items-003.html`
+  - `css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-items-indefinite-size-002.html`
+  - `css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-self-indefinite-size-001.html`
+  - `css/css-grid/grid-lanes/alignment/row-fill-reverse-justify-content-002.html`
+  - `css/css-grid/grid-lanes/alignment/row-fill-reverse-justify-content-indefinite-size-002.html`
+  - `css/css-grid/grid-lanes/grid-placement/row-explicit-placement-005.html`
+  - `css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html`
+  - `css/css-lists/counter-list-item-2.html`
+  - `css/css-lists/marker-counter.html`
+  - `css/css-overflow/line-clamp/block-ellipsis-030.html`
+  - `css/css-overflow/line-clamp/block-ellipsis-bidi-004.html`
+  - `css/css-overflow/line-clamp/line-clamp-auto-045.html`
+  - `css/css-overflow/line-clamp/line-clamp-form-select-001.tentative.html`
+  - `css/css-overflow/line-clamp/line-clamp-with-floats-012.html`
+  - `css/css-overflow/margin-block-end-scroll-area-001.html`
+  - `css/css-overflow/text-overflow-ellipsis-first-line.html`
+  - `css/css-overflow/text-overflow-ruby.html`
+  - `css/css-overflow/text-overflow-string-024.tentative.html`
+  - `css/css-overflow/text-overflow-string-025.tentative.html`
+  - `css/css-overflow/text-overflow-string-026.tentative.html`
+  - `css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html`
+  - `css/css-sizing/max-content-input-001.html`
+  - `css/css-sizing/stretch-function-grid-auto-repeat-001.html`
+  - `css/css-sizing/stretch-function-replaced-aspect-ratio-contribution-001.html`
+  - `css/css-sizing/stretch-function-replaced-contribution-001.html`
+  - `css/css-sizing/stretch-function-table-cell-001.html`
+  - `css/css-tables/collapsed-border-background-inset.html`
+  - `css/css-tables/tentative/paint/overflow-hidden-table.html`
+  - `css/css-tables/visibility-collapse-rowspan-005.html`
+  - `css/css-text/boundary-shaping/boundary-shaping-009.html`
+  - `css/css-text/hanging-punctuation/hanging-punctuation-allow-end-001.xht`
+  - `css/css-text/hanging-punctuation/hanging-punctuation-first-and-last-together.html`
+  - `css/css-text/hanging-punctuation/hanging-punctuation-force-end-001.xht`
+  - `css/css-text/hyphens/hyphenate-limit-lines-001.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-auto-001.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-auto-002.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-auto-003.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-auto-004.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-auto-005.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-auto-006.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-manual-001.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-manual-002.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-manual-003.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-manual-004.html`
+  - `css/css-text/hyphens/i18n/hyphens-i18n-manual-005.html`
+  - `css/css-text/letter-spacing/letter-spacing-201.html`
+  - `css/css-text/letter-spacing/letter-spacing-202.html`
+  - `css/css-text/letter-spacing/letter-spacing-203.html`
+  - `css/css-text/letter-spacing/letter-spacing-204.html`
+  - `css/css-text/letter-spacing/letter-spacing-205.html`
+  - `css/css-text/letter-spacing/letter-spacing-206.html`
+  - `css/css-text/letter-spacing/letter-spacing-bidi-001.html`
+  - `css/css-text/letter-spacing/letter-spacing-bidi-002.html`
+  - `css/css-text/letter-spacing/letter-spacing-bidi-003.xht`
+  - `css/css-text/letter-spacing/letter-spacing-bidi-004.xht`
+  - `css/css-text/letter-spacing/letter-spacing-bidi-005.xht`
+  - `css/css-text/letter-spacing/letter-spacing-nesting-003.xht`
+  - `css/css-text/line-breaking/line-breaking-022.html`
+  - `css/css-text/line-breaking/segment-break-transformation-ignorable-1.html`
+  - `css/css-text/text-group-align/text-group-align-center.html`
+  - `css/css-text/text-group-align/text-group-align-end.html`
+  - `css/css-text/text-group-align/text-group-align-left.html`
+  - `css/css-text/text-group-align/text-group-align-right.html`
+  - `css/css-text/text-group-align/text-group-align-start.html`
+  - `css/css-text/text-transform/text-transform-fullwidth-009.html`
+  - `css/css-text/text-transform/text-transform-upperlower-006.html`
+  - `css/css-text/text-transform/text-transform-upperlower-016.html`
+  - `css/css-text/white-space/textarea-pre-wrap-012.html`
+  - `css/css-text/white-space/trailing-other-space-separators-001.html`
+  - `css/css-text/white-space/trailing-other-space-separators-003.html`
+  - `css/css-text/white-space/trailing-other-space-separators-004.html`
+  - `css/css-text/white-space/white-space-collapse-discard-001.xht`
+  - `css/css-text/white-space/white-space-collapse-preserve-breaks-001.xht`
+  - `css/css-text/white-space/white-space-trim-discard-inner-001.xht`
+  - `css/css-text/word-break/word-break-break-all-inline-007.tentative.html`
+  - `css/css-text/word-break/word-break-normal-lo-000.html`
+  - `css/css-text/word-break/word-break-normal-tdd-000.html`
+  - `css/css-text/word-space-transform/word-space-transform-003.html`
+  - `css/css-text/word-space-transform/word-space-transform-016.html`
+  - `css/css-text/word-space-transform/word-space-transform-017.html`
+  - `css/css-text/word-space-transform/word-space-transform-018.html`
+  - `css/css-text/word-space-transform/word-space-transform-019.html`
+  - `css/css-text/word-space-transform/word-space-transform-030.html`
+  - `css/css-text/word-spacing/word-spacing-combining-mark-002.html`
+  - `css/css-values/attr-namespace-case-sensitivity.xhtml`
+  - `css/css-values/viewport-units-scrollbars-auto-vhw-001.html`
+  - `css/selectors/user-invalid-form-submission-invalidation.html`
+  - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html`
+  - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-margins-2.html`
+  - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering.html`

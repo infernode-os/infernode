@@ -11258,6 +11258,12 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	# in its lane) aligns within that room (Grid 3 §7.2) if asked to;
 	# start and end name the container's physical edges, which
 	# stacking in reverse swaps
+	# grid lanes that are, or were to be, a subgrid, sized in the
+	# stacking axis by their own width or height: an item with normal
+	# alignment there is stretched to the end of its lane, as Chromium
+	# stretches it (independent-formatting-context, in each axis)
+	nstretch := savail >= 0 && (st.subcols || st.subrows) &&
+		(down && st.height.kind != Style->Lauto || !down && st.width.kind != Style->Lauto);
 	for(i = 0; i < len items; i++) {
 		g := items[i];
 		k := g.box;
@@ -11273,8 +11279,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			if(as == Style->ALauto)
 				as = st.justifyitems;
 		}
-		if(as == Style->ALnormal)
+		if(as == Style->ALnormal && !(nstretch && k.kind != Kreplaced))
 			continue;
+		if(as == Style->ALnormal)
+			as = Style->ALstretch;
 		as = flowal(as, fillrev);
 		if(fillrev)
 			case as {
@@ -22533,12 +22541,23 @@ hyphenate(ln: ref Ln)
 	}
 }
 
+# whether the first font of f, not one after it, has a glyph for c:
+# the hyphen U+2010 is used only where it does, as Blink uses it
+# (hyphens-character: a subset of Roboto with no U+2010 draws its "-",
+# not a fallback's U+2010)
+firsthas(f: ref Typeface, c: int): int
+{
+	t := ref *f;
+	t.next = nil;
+	return t.has(c);
+}
+
 # the hyphenate character as drawn at the soft hyphen fragment f:
 # the hyphen (U+2010) only where the font has it, else hyphen-minus
 hyphenchar(f: ref Frag): string
 {
 	t := f.box.st.hyphenchar;
-	if(t == "\u2010" && f.face != nil && !f.face.has(16r2010))
+	if(t == "\u2010" && f.face != nil && !firsthas(f.face, 16r2010))
 		t = "-";
 	return t;
 }
@@ -30631,13 +30650,38 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 			c = b.hint;	# as ::placeholder colours it
 		y := cr.min.y + (cr.dy() - ir(f.ascent + f.descent)) / 2 + ir(f.ascent);
 		oc := dst.clipr;
-		(cl, ok) := cr.clip(oc);
+		tr := cr;
+		if(b.node != 0 && curdoc != nil && curdoc.nodes[b.node].tag == Dom->Tinput && textfield(curdoc, b.node)) {
+			# a text field's line, centred in its content box, is cut
+			# off at its padding box above and below, not its content
+			# box: padding taller than the field leaves room
+			# (input-scrollable-region-001)
+			tr.min.y -= b.pt;
+			tr.max.y += b.pb;
+		}
+		(cl, ok) := tr.clip(oc);
 		if(ok) {
 			dst.clipr = cl;
 			x := cr.min.x;
 			if(b.url != nil && b.hint == 1)
 				x += 4;	# inside its frame
-			f.draw(dst, Point(x, y), b.text, colorimg(c), 0);
+			t := b.text;
+			if(b.st.ellipsis && b.node != 0 && curdoc != nil && curdoc.nodes[b.node].tag == Dom->Tinput &&
+			   textfield(curdoc, b.node) && !(layenv != nil && b.node == layenv.focus) && f.width(t) > real cr.dx()) {
+				# text-overflow: a text field's value that does not fit
+				# ends with the ellipsis, or the string, where it is cut,
+				# unless it has the focus and is being edited
+				# (text-overflow-string-in-input, -ellipsis-editing-input)
+				e := "\u2026";
+				if(b.st.ellipsistext != nil)
+					e = blanked(b.st.ellipsistext);
+				lim := real cr.dx() - f.width(e);
+				k := len t;
+				while(k > 0 && f.width(t[0:k]) > lim)
+					k--;
+				t = t[0:k] + e;
+			}
+			f.draw(dst, Point(x, y), t, colorimg(c), 0);
 			dst.clipr = oc;
 		}
 	}
@@ -31080,7 +31124,31 @@ paintspan(dst: ref Image, f: ref Frag, o: Point, ln: ref Line)
 	ck := bgclip(st);
 	if(ck == Style->BOXtext || ck == Style->BOXborderarea)
 		maskedspan(dst, f, o, ln, r, ck);
-	else
+	else if(ck == Style->BOXpadding || ck == Style->BOXcontent) {
+		# clipped to the fragment's padding or content box: inside
+		# the borders, and the padding, it has (Backgrounds 3 §3.7;
+		# inset-shadow-large-spread-cloned-inline-ref)
+		cr := Rect((r.min.x, r.min.y + b.bt), (r.max.x, r.max.y - b.bb));
+		if(leftedge(f))
+			cr.min.x += b.bl;
+		if(rightedge(f))
+			cr.max.x -= b.br;
+		if(ck == Style->BOXcontent) {
+			cr.min.y += b.pt;
+			cr.max.y -= b.pb;
+			if(leftedge(f))
+				cr.min.x += b.pl;
+			if(rightedge(f))
+				cr.max.x -= b.pr;
+		}
+		oclip := dst.clipr;
+		(c, ok) := cr.clip(oclip);
+		if(ok && rectok(c)) {
+			dst.clipr = c;
+			spanbackground(dst, b, r);
+		}
+		dst.clipr = oclip;
+	} else
 		spanbackground(dst, b, r);
 	if(len st.shadows > 0)
 		paintinsetshadows(dst, b, r);

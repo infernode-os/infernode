@@ -17,8 +17,6 @@ include "bufio.m";
 include "web/hyphen.m";
 
 MINWORD: con 5;	# letters a word needs to be hyphenated (Blink's)
-MINLEFT: con 2;	# letters before a break and after it: the patterns' own (their
-MINRIGHT: con 3;	# hyphenmins), which Chromium keeps: "classes" overflows a column, never class-es
 NBUCKET: con 8192;
 NCACHE: con 4096;
 
@@ -27,40 +25,73 @@ Pat: adt {
 	digits:	array of byte;	# len key + 1
 };
 
-loaded := 0;	# 0 not yet, 1 read, -1 cannot be
-pats: array of list of ref Pat;
-maxpat := 0;
-exceptions: list of (string, array of byte);
-cache: array of list of (string, array of byte);
-ncached := 0;
+# a language's patterns: from FILE.pat (and the exceptions of FILE.hyp,
+# if there is one), with the letters they are written in and the least
+# letters before a break and after it (their hyphenmins, which Chromium
+# keeps: "classes" overflows an English column, never class-es)
+Lang: adt {
+	file:	string;
+	minl, minr:	int;
+	loaded:	int;	# 0 not yet, 1 read, -1 cannot be
+	pats:	array of list of ref Pat;
+	maxpat:	int;
+	letters:	array of byte;	# by character below 16r180: 1 where a pattern has it
+	exceptions:	list of (string, array of byte);
+	cache:	array of list of (string, array of byte);
+	ncached:	int;
+};
+
+langs: array of ref Lang;	# English's, German's: made at the first use
+
+# the patterns for a language tag, its primary subtag in any case: en
+# (American English's), de (German's, the reformed spelling of 1996)
+langof(lang: string): ref Lang
+{
+	if(len lang < 2 || len lang > 2 && lang[2] != '-' && lang[2] != '_')
+		return nil;
+	if(langs == nil)
+		langs = array[] of {
+			ref Lang("en-us", 2, 3, 0, nil, 0, nil, nil, nil, 0),
+			ref Lang("de-1996", 2, 2, 0, nil, 0, nil, nil, nil, 0),
+		};
+	p := lower(lang[0]) * 256 + lower(lang[1]);
+	L: ref Lang;
+	case p {
+	'e' * 256 + 'n' =>	L = langs[0];
+	'd' * 256 + 'e' =>	L = langs[1];
+	* =>	return nil;
+	}
+	if(loadpats(L) <= 0)
+		return nil;
+	return L;
+}
 
 known(lang: string): int
 {
-	if(!english(lang))
-		return 0;
-	return loadpats() > 0;
+	return langof(lang) != nil;
 }
 
-english(lang: string): int
+lower(c: int): int
 {
-	if(len lang < 2)
-		return 0;
-	return (lang[0] == 'e' || lang[0] == 'E') && (lang[1] == 'n' || lang[1] == 'N') && (len lang == 2 || lang[2] == '-' || lang[2] == '_');
+	if(c >= 'A' && c <= 'Z' || c >= 16rC0 && c <= 16rDE && c != 16rD7)
+		return c + 16r20;
+	return c;
 }
 
-loadpats(): int
+loadpats(L: ref Lang): int
 {
-	if(loaded != 0)
-		return loaded;
-	loaded = -1;
+	if(L.loaded != 0)
+		return L.loaded;
+	L.loaded = -1;
 	sys = load Sys Sys->PATH;
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil)
-		return loaded;
-	b := bufio->open(DIR + "en-us.pat", Bufio->OREAD);
+		return L.loaded;
+	b := bufio->open(DIR + L.file + ".pat", Bufio->OREAD);
 	if(b == nil)
-		return loaded;
-	pats = array[NBUCKET] of list of ref Pat;
+		return L.loaded;
+	L.pats = array[NBUCKET] of list of ref Pat;
+	L.letters = array[16r180] of {* => byte 0};
 	while((line := b.gets('\n')) != nil) {
 		key := "";
 		digits := array[len line + 1] of {* => byte 0};
@@ -73,17 +104,19 @@ loadpats(): int
 				;
 			else {
 				key[n++] = c;
+				if(c != '.' && c < len L.letters)
+					L.letters[c] = byte 1;
 			}
 		}
 		if(n == 0)
 			continue;
 		p := ref Pat(key, digits[0:n+1]);
 		h := hash(key);
-		pats[h] = p :: pats[h];
-		if(n > maxpat)
-			maxpat = n;
+		L.pats[h] = p :: L.pats[h];
+		if(n > L.maxpat)
+			L.maxpat = n;
 	}
-	b = bufio->open(DIR + "en-us.hyp", Bufio->OREAD);
+	b = bufio->open(DIR + L.file + ".hyp", Bufio->OREAD);
 	if(b != nil)
 		while((hl := b.gets('\n')) != nil) {
 			w := "";
@@ -96,11 +129,18 @@ loadpats(): int
 					w[len w] = c;
 			}
 			if(w != "")
-				exceptions = (w, brk[0:len w]) :: exceptions;
+				L.exceptions = (w, brk[0:len w]) :: L.exceptions;
 		}
-	cache = array[NBUCKET] of list of (string, array of byte);
-	loaded = 1;
-	return loaded;
+	L.cache = array[NBUCKET] of list of (string, array of byte);
+	L.loaded = 1;
+	return L.loaded;
+}
+
+# whether c is a letter of L's patterns, in either case
+haslet(L: ref Lang, c: int): int
+{
+	c = lower(c);
+	return c >= 0 && c < len L.letters && int L.letters[c];
 }
 
 hash(s: string): int
@@ -111,9 +151,9 @@ hash(s: string): int
 	return h % NBUCKET;
 }
 
-lookup(s: string): array of byte
+lookup(L: ref Lang, s: string): array of byte
 {
-	for(l := pats[hash(s)]; l != nil; l = tl l)
+	for(l := L.pats[hash(s)]; l != nil; l = tl l)
 		if((hd l).key == s)
 			return (hd l).digits;
 	return nil;
@@ -128,13 +168,14 @@ pointslim(w: string, lang: string, minword, minl, minr: int): array of byte
 {
 	if(minword <= 0)
 		minword = MINWORD;
-	if(minl <= 0)
-		minl = MINLEFT;
-	if(minr <= 0)
-		minr = MINRIGHT;
-	if(!known(lang) || len w < minword)
+	L := langof(lang);
+	if(L == nil || len w < minword)
 		return nil;
-	brk := points0(w);
+	if(minl <= 0)
+		minl = L.minl;
+	if(minr <= 0)
+		minr = L.minr;
+	brk := points0(L, w);
 	if(brk == nil)
 		return nil;
 	r := array[len brk] of {* => byte 0};
@@ -150,36 +191,33 @@ pointslim(w: string, lang: string, minword, minl, minr: int): array of byte
 }
 
 # every place the patterns allow in w, whatever the limits
-points0(w: string): array of byte
+points0(L: ref Lang, w: string): array of byte
 {
 	lw := "";
 	for(i := 0; i < len w; i++) {
-		c := w[i];
-		if(c >= 'A' && c <= 'Z')
-			c += 'a' - 'A';
-		if(c < 'a' || c > 'z')
-			return nil;	# the patterns are for the letters a to z
-		lw[i] = c;
+		if(!haslet(L, w[i]))
+			return nil;	# only the letters the patterns are written in
+		lw[i] = lower(w[i]);
 	}
 	h := hash(lw);
-	for(cl := cache[h]; cl != nil; cl = tl cl)
+	for(cl := L.cache[h]; cl != nil; cl = tl cl)
 		if((hd cl).t0 == lw)
 			return (hd cl).t1;
-	brk := liang(lw);
-	if(ncached >= NCACHE) {
-		cache = array[NBUCKET] of list of (string, array of byte);
-		ncached = 0;
+	brk := liang(L, lw);
+	if(L.ncached >= NCACHE) {
+		L.cache = array[NBUCKET] of list of (string, array of byte);
+		L.ncached = 0;
 	}
-	cache[h] = (lw, brk) :: cache[h];
-	ncached++;
+	L.cache[h] = (lw, brk) :: L.cache[h];
+	L.ncached++;
 	return brk;
 }
 
-liang(w: string): array of byte
+liang(L: ref Lang, w: string): array of byte
 {
 	n := len w;
 	brk := array[n] of {* => byte 0};
-	for(el := exceptions; el != nil; el = tl el)
+	for(el := L.exceptions; el != nil; el = tl el)
 		if((hd el).t0 == w) {
 			e := (hd el).t1;
 			for(i := 1; i < n; i++)
@@ -189,8 +227,8 @@ liang(w: string): array of byte
 	d := "." + w + ".";
 	v := array[len d + 1] of {* => byte 0};
 	for(i := 0; i < len d; i++)
-		for(j := i + 1; j <= len d && j - i <= maxpat; j++) {
-			p := lookup(d[i:j]);
+		for(j := i + 1; j <= len d && j - i <= L.maxpat; j++) {
+			p := lookup(L, d[i:j]);
 			if(p == nil)
 				continue;
 			for(k := 0; k < len p; k++)
@@ -216,26 +254,28 @@ hyphenate(s: string, lang: string): string
 
 hyphenatelim(s: string, lang: string, minword, minl, minr: int): string
 {
-	if(!known(lang))
+	L := langof(lang);
+	if(L == nil)
 		return s;
 	out := "";
 	changed := 0;
 	i := 0;
 	while(i < len s) {
-		if(!isletter(s[i])) {
+		if(!haslet(L, s[i])) {
 			out[len out] = s[i++];
 			continue;
 		}
 		j := i;
-		while(j < len s && isletter(s[j]))
+		while(j < len s && haslet(L, s[j]))
 			j++;
 		w := s[i:j];
-		# a word of letters alone: not one joined to digits or other
-		# letters (an accented one, which the patterns do not have),
-		# nor one with its own soft hyphens, nor a capitalized one
+		# a word of the patterns' letters alone: not one joined to
+		# digits or other letters (an accented one the patterns do
+		# not have), nor one with its own soft hyphens; nor a
+		# capitalized one, but in German, whose nouns all are
 		alone := (i == 0 || !wordchar(s[i-1])) && (j == len s || !wordchar(s[j]));
 		brk: array of byte;
-		if(alone && !(w[0] >= 'A' && w[0] <= 'Z'))
+		if(alone && (lower(w[0]) == w[0] || L == langs[1]))
 			brk = pointslim(w, lang, minword, minl, minr);
 		for(k := 0; k < len w; k++) {
 			if(brk != nil && int brk[k]) {

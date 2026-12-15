@@ -72,6 +72,16 @@ The corpus needs its sites fetched once into `tmp/corpus-src`
   commit (CSS 2's and css-lists' counter tests) cannot both pass: record
   it, do not chase it.
 
+## What is still failing, and why
+
+`docs/CHARON-WPT-GAPS.md` lists every test Charon fails, grouped by its
+cause, each marked where Chrome or Edge passes it. `gaps.py` writes it
+(commit.sh runs it) from the baseline, `browsers.txt.gz` and
+`causes.txt`. When you learn why a test fails, put it in `causes.txt`
+(a path or a prefix, a tab, then `bug:`, `feature:`, `decision:`,
+`harness:`, `subpixel:` or `conflict:` and what you found); a test it does
+not cover is listed as not looked into.
+
 ## browsers.txt.gz
 
 Chrome's and Edge's results for every test in the baseline, from

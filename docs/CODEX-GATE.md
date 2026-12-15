@@ -252,6 +252,7 @@ Config (env, read at start):
 | `CODEX_GATE_HOLD_TIMEOUT` | `CODEX_GATE_THREAD_IDLE` | app-server: seconds a turn held for tool results nobody returns is kept |
 | `CODEX_GATE_MAX_BODY` | `67108864` | largest request body, bytes |
 | `CODEX_GATE_EFFORT` | *(empty)* | effort when a request names none; empty = the CLI's |
+| `CODEX_GATE_DAYBREAK` | *(unset)* | `1` = `-c daybreak=true`, `0` = `-c daybreak=false` on every `codex exec` and `codex app-server` (see below); unset passes neither and the CLI's own setting applies; any other value refuses to start |
 | `CODEX_GATE_MOCK`, `CODEX_GATE_DEBUG` | — | test backend, verbose logs |
 
 ## Pinned CLI surface
@@ -284,6 +285,23 @@ the allowlist — a `config.toml`, an `AGENTS.md`, an `mcp.json`, a `plugins/`
 or `skills/` directory — or when the directory itself is group- or
 world-accessible. The check runs once at startup because the CLI fills the
 directory itself as soon as the first request arrives.
+
+## Daybreak
+
+OpenAI's Daybreak treatment is a setting of the Codex CLI, not a model name.
+The `gpt-daybreak-blue-latest` and `gpt-daybreak-red-latest` aliases are
+withdrawn on 2026-12-18: name the Daybreak model by its own ID in
+`CODEX_GATE_MODELS` (and so in the caller's request) and set
+`CODEX_GATE_DAYBREAK=1`, which passes `-c daybreak=true` to every `codex exec`
+and to `codex app-server`. The gate reads no `config.toml`
+(`--ignore-user-config`, and an isolated home may not hold one), so this is
+the only way the setting reaches the CLI. The account must have Daybreak
+access. Because the CLI runs with `--strict-config`, a build that does not know
+the key refuses to start rather than running without it.
+
+`/health` reports `daybreak` (`true`, `false`, or `null` when the gate leaves
+it to the CLI) beside the exact `exec_flags` and `appserver_flags`, so a run's
+recorded health shows whether Daybreak was on.
 
 ## Setup (pointing InferNode at it)
 

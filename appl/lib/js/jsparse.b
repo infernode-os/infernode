@@ -76,7 +76,21 @@ P: adt {
 	chk:	ref Lazyfn;	# what passing over the root's body found, to compare with its parse (skimmode 2)
 	pk:	ref Tok;	# the token peek() read at pkat, which ends at pkend
 	pkat, pkend:	int;
+	depth:	int;	# statements, expressions and unary operators being parsed, nested
 };
+
+# How deeply a source's statements, expressions and unary operators may
+# nest.  Each level costs the parser (and the compiler after it) Dis
+# stack, from the emulator's main pool, which every program shares: a
+# page of 100,000 '(' took all of it (V8 stops such a page too, with a
+# RangeError).
+Maxdepth: con 4000;
+
+deeper(p: ref P)
+{
+	if(++p.depth > Maxdepth)
+		fail(p, p.t.pos, "too deeply nested");
+}
 
 init()
 {
@@ -125,7 +139,7 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 	if(sp != 0)
 		stkreset();
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 0, 0, -1, -1, ismod, 0, 0, 0,
-		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil, nil, 0, 0);
+		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil, nil, 0, 0, 0);
 	if(p.lazy) {
 		if(pretab != nil && skimok == 1 && pretab.src == src)
 			p.tab = pretab;
@@ -539,7 +553,7 @@ parsebody1(src: string, pos, flags, ismod: int, tab: ref Lazytab, skimok: int): 
 	if(tab != nil && tab.src != src)
 		tab = nil;	# (another source's: of no use here)
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 1, 0, -1, -1, 0, 0, 0, 0,
-		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil, skimok, 0, nil, nil, 0, 0);
+		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil, skimok, 0, nil, nil, 0, 0, 0);
 	p.gen = flags & Fgen;
 	p.async = flags & Fasync;
 	p.l.pos = pos;
@@ -1007,6 +1021,14 @@ letdecl(p: ref P): int
 # a statement (not a declaration); labelled: the body of a label, where
 # a function declaration is allowed in sloppy code
 stmt(p: ref P, labelled: int): ref Node
+{
+	deeper(p);
+	r := stmt1(p, labelled);
+	p.depth--;
+	return r;
+}
+
+stmt1(p: ref P, labelled: int): ref Node
 {
 	t := p.t;
 	pos := t.pos;
@@ -2121,6 +2143,14 @@ isassignop(s: string): int
 
 assign(p: ref P, noin: int): ref Node
 {
+	deeper(p);
+	r := assign1(p, noin);
+	p.depth--;
+	return r;
+}
+
+assign1(p: ref P, noin: int): ref Node
+{
 	t := p.t;
 	pos := t.pos;
 	if(p.t.op == Wyield && p.gen) {
@@ -2364,6 +2394,14 @@ islogical(n: ref Node, op: string): int
 }
 
 unary(p: ref P): ref Node
+{
+	deeper(p);
+	r := unary1(p);
+	p.depth--;
+	return r;
+}
+
+unary1(p: ref P): ref Node
 {
 	t := p.t;
 	pos := t.pos;

@@ -507,6 +507,10 @@ runrealm(src: string, m: ref Meta, nil: string, c: chan of (int, string), pidc: 
 	} exception e {
 	"*" =>
 		r = (0, "engine broke: " + e);
+		# its state is whatever the exception left: a new instance for
+		# the next test, as after a time-out (one that ran out of memory
+		# was kept, and every test after it failed to load the engine)
+		js = nil;
 	}
 	c <-= r;
 }

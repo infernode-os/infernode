@@ -528,6 +528,26 @@ testJsdiff(t: ref T)
 	for(i = 0; i < len nonext; i++)
 		t.assertseq(ev(js, "{ const bad = {[Symbol.iterator]() { return {} }}; try { " + nonext[i] + "; 'no' } catch (e) { e.name } }"), "TypeError", "no next: " + nonext[i]);
 	t.assertseq(ev(js, "{ let n = 0; for (const x of [1, 2, 3]) n += x; for (const [a, b] of new Map([[1, 2]])) n += a + b; const [p, ...q] = new Set([5, 6, 7]); n + p + q.length }"), "16", "iteration still ends");
+	# a call as an assignment target (Annex B): called, then a
+	# ReferenceError before the value (the compiler recursed for ever)
+	t.assertseq(ev(js, "{ let fc = 0, gc = 0; function f() { fc++ } function g() { gc++ } try { f() = g() } catch (e) { e.name + fc + gc } }"), "ReferenceError10", "f() = g()");
+	t.assertseq(ev(js, "{ function f() {} let n = 0; try { for (f() in {a: 1}) n++ } catch (e) { e.name + n } }"), "ReferenceError0", "for (f() in o)");
+	t.assertseq(ev(js, "{ function f() {} try { for (f() of [1]); } catch (e) { e.name } }"), "ReferenceError", "for (f() of a)");
+	# nesting past the parser's and the pattern parser's limits is a
+	# SyntaxError, not the emulator's main pool spent on Dis stack; deep
+	# code within them still parses
+	deep := array[] of {
+		("'('.repeat(100000) + '1' + ')'.repeat(100000)", "SyntaxError"),
+		("'{'.repeat(100000) + '}'.repeat(100000)", "SyntaxError"),
+		("'!'.repeat(100000) + '1'", "SyntaxError"),
+		("'{'.repeat(3000) + '}'.repeat(3000)", "ok"),
+		("'x?1:'.repeat(3000) + '0'", "ok"),
+	};
+	for(i = 0; i < len deep; i++)
+		t.assertseq(ev(js, "{ let x = 0; try { eval(" + deep[i].t0 + "); 'ok' } catch (e) { e.name } }"), deep[i].t1, "nesting: " + deep[i].t0);
+	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
+	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
+	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
 	# a class's name is bound before its static fields and blocks run,
 	# and not while its computed keys are evaluated
 	t.assertseq(ev(js, "class C { static #n = 1; static { C.s = C.#n + 1 } }; C.s"), "2", "static block sees its class");

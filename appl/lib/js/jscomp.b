@@ -3259,6 +3259,15 @@ assignpattern(p: ref Node, v: int)
 		freeto(t0);
 	Paren =>
 		assignpattern(x.e, v);
+	Call =>
+		# a call as a target (Annex B: for (f() in o), f() = v): it is
+		# called, then the assignment fails.  (destructure sent it back
+		# here, and the compiler recursed until memory ran out.)
+		t0 := cs.tmp;
+		t := tmp();
+		gexpr(p, t);
+		e2(Othrowerr, ReferenceError, kstr("invalid assignment target"));
+		freeto(t0);
 	* =>
 		destructure(p, v, 0);
 	}
@@ -4078,6 +4087,11 @@ assign(x: ref Node.Assign, r: int)
 				gexpr(x.value, r);
 				setmember(o, t, r);
 			}
+		Call =>
+			# a call (sloppy, Annex B): evaluate it, then fail, before
+			# the value
+			gexpr(x.target, r);
+			e2(Othrowerr, ReferenceError, kstr("invalid assignment target"));
 		Paren =>
 			gexpr(x.value, r);
 			assignpattern(x.target, r);

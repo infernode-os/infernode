@@ -3960,6 +3960,36 @@ round(x: real, n: int): (int, int)
 	return nf(x);
 }
 
+#
+# 2^e, as a real. The scheme below was written with real(1<<m) for it,
+# and m is often negative (and n 31): Dis takes a shift's count mod 64
+# and C's is undefined, so the two compilers set different rounding
+# bits (the C one by x86's count mod 32).
+#
+pow2(e: int): real
+{
+	r := 1.0;
+	for(; e > 0; e--)
+		r *= 2.0;
+	for(; e < 0; e++)
+		r /= 2.0;
+	return r;
+}
+
+#
+# x, positive, within a relative 1e-9 of an integer (0.1*0.1/1e-5 is
+# 1000.0000000000001); past 2^62 every real is one
+#
+nearint(x: real): int
+{
+	if(x >= 4611686018427387904.0)
+		return 1;
+	d := x - real big x;	# big of a real is the nearest
+	if(d < 0.0)
+		d = -d;
+	return d <= 1e-9 * x;
+}
+
 fixmul2(sx: real, sy: real, sr: real): (int, int, int)
 {
 	k, n, a: int;
@@ -3982,32 +4012,37 @@ fixdiv2(sx: real, sy: real, sr: real): (int, int, int)
 	return (IDIVX, k-1, 0);
 }
 
+#
+# The VM (libinterp/xec.c) truncates toward zero; the constant a or b
+# is the scale ratio to 31 bits, rounded to nearest, so a result can be
+# off by one only where it is within 2^-30 or so of an integer. W (a
+# right shift's rounding of a negative value, made toward zero) is
+# needed whenever the shift is right. v adds a whole unit (a ceiling
+# for mulx1, one more for divx1): right only when every result is an
+# integer and the constant made it fall short, which for a product is
+# an integer alpha whose a was rounded up, and for a quotient never.
+# The power-of-two forms (mulx, divx) have no W, so they are taken only
+# for a left shift. As limbo/types.c.
+#
 fixmul(sx: real, sy: real, sr: real): (int, int, int)
 {
-	k, m, n, a, v: int;
-	W: big;
+	k, m, n, a, v, W: int;
 	alpha, eps: real;
 
 	alpha = (sx*sy)/sr;
-	if(ispow2(alpha))
-		return fixmul2(sx, sy, sr);
 	n = 31;
 	(k, a) = round(1.0/alpha, n);
+	if(ispow2(alpha) && 1-k >= 0)
+		return fixmul2(sx, sy, sr);
 	m = n-k;
 	if(m < -n-1)
 		return (IMOVW, 0, 0);	# result is zero whatever the values
-	v = 0;
-	W = big 0;
-	eps = real(1<<m)/(alpha*real(a)) - 1.0;
-	if(eps < 0.0){
-		v = a-1;
-		eps = -eps;
-	}
-	if(m < 0 && real(1<<n)*eps*real(a) >= real(a)-1.0+real(1<<m))
-		W = (big(1)<<(-m)) - big 1;
-	if(v != 0 || W != big 0)
-		m = m<<2|(v != 0)<<1|(W != big 0);
-	if(v == 0 && W == big 0)
+	eps = pow2(m)/(alpha*real a) - 1.0;
+	v = eps < 0.0 && nearint(alpha);
+	W = m < 0;
+	if(v || W)
+		m = m<<2|v<<1|W;
+	if(v == 0 && W == 0)
 		return (IMULX0, m, a);
 	else
 		return (IMULX1, m, a);
@@ -4015,28 +4050,21 @@ fixmul(sx: real, sy: real, sr: real): (int, int, int)
 
 fixdiv(sx: real, sy: real, sr: real): (int, int, int)
 {
-	k, m, n, b, v: int;
-	W: big;
-	beta, eps: real;
+	k, m, n, b, W: int;
+	beta: real;
 
 	beta = sx/(sy*sr);
-	if(ispow2(beta))
-		return fixdiv2(sx, sy, sr);
 	n = 31;
 	(k, b) = round(beta, n);
+	if(ispow2(beta) && k-1 >= 0)
+		return fixdiv2(sx, sy, sr);
 	m = k-n;
 	if(m <= -2*n)
-		return (IMOVW, 0, 0);	#result is zero whatever the values
-	v = 0;
-	W = big 0;
-	eps = (real(1<<m)*real(b))/beta - 1.0;
-	if(eps < 0.0)
-		v = 1;
-	if(m < 0)
-		W = (big(1)<<(-m)) - big 1;
-	if(v != 0 || W != big 0)
-		m = m<<2|(v != 0)<<1|(W != big 0);
-	if(v == 0 && W == big 0)
+		return (IMOVW, 0, 0);	# result is zero whatever the values
+	W = m < 0;
+	if(W)
+		m = m<<2|W;
+	if(W == 0)
 		return (IDIVX0, m, b);
 	else
 		return (IDIVX1, m, b);

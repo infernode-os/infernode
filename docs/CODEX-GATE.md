@@ -303,6 +303,21 @@ the key refuses to start rather than running without it.
 it to the CLI) beside the exact `exec_flags` and `appserver_flags`, so a run's
 recorded health shows whether Daybreak was on.
 
+What is checked when, so it does not surprise a campaign:
+
+- The gate's own handling (both argvs, `/health`, refusing a bad value) is
+  covered by `tests/host/codex_gate_test.sh` against mocks.
+- The key itself is **not** checked at gate start. `codex features list` at
+  start validates the pinned feature names only; `-c daybreak=...` first
+  reaches the CLI when `codex app-server` starts, on the first request (in exec
+  mode, on every request). As of 2026-12-15 it had not been run against a real
+  Codex CLI. After setting it, and after every CLI upgrade, send one harmless
+  turn through the gate and read its log before relying on it; an error naming
+  `daybreak` or the config means that CLI does not take the key.
+- A gate older than this setting reports no `daybreak` on `/health`. Callers
+  that require a setting (infernode-escape-room's `grind.py --daybreak`) refuse
+  such a gate rather than guess.
+
 ## Setup (pointing InferNode at it)
 
 ```sh

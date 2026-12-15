@@ -11,6 +11,10 @@ charon \- web browser
 .I mountpoint
 ]
 [
+.B -n
+.I name
+]
+[
 .B -g
 .IB w x h
 ]
@@ -121,6 +125,29 @@ for any other name space of the same user:
 .EX
 mount -A '#scharon/fs' /mnt/charon
 .EE
+.PP
+With
+.BI -n " name"
+it posts
+.BI #scharon. name /fs
+instead, so that several sessions, each its own browser with its own
+page, history and scripts, can run side by side on one machine (one per
+task or agent); a name is letters, digits,
+.B -
+and
+.BR _ .
+They share the machine's
+.B /mnt/web
+and so its cookies.
+In one emulator they share one Dis VM: pages that wait on the network
+overlap, pages that are slow to lay out or script take turns, and each
+needs room in the heap
+.RB ( -pheap
+of
+.IR emu (1)).
+For more cores, run more emulators, or put the sessions of another
+machine in the name space with
+.IR export (4).
 .PP
 The tree:
 .TF forms

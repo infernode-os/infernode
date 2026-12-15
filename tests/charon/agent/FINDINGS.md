@@ -191,3 +191,39 @@ browser is one session and its calls run one at a time. A research
 agent reading five pages fetches them together with webfetch and in turn
 with Charon. Several browser sessions (the clone pattern, a directory a
 session) would close that gap.
+
+## Several browsers at once: tabs, sessions, VMs (measured)
+
+`parallel.sh` (2-core container, hosted emulator, `wm/charon -h`; each
+load waited for in the session's `event` file). Loads a second, all
+browsers together:
+
+| page | 1 Charon | 2 in one emulator | 4 in one emulator | 2 emulators | 4 emulators |
+|---|---|---|---|---|---|
+| CPU: 200 KB to lay out | 3.06 | 2.95 | 0.07 (2.28 with `-pheap=2048m`) | 4.56 | 3.72 |
+| network: a server that takes 1 s | 0.93 | - | 3.40 | - | 3.56 |
+
+Resident memory: one Charon about 110 MB after loads; four in one
+emulator 861 MB (with the large heap), four emulators 918 MB on the CPU
+pages, 84 MB against 166 MB on the small network ones.
+
+- One emulator is one Dis VM. Browsers in it overlap their waits on the
+  network almost perfectly (3.7x for four), and gain nothing on pages
+  that are slow to lay out or script: they take turns on one core.
+- They need heap: four Charons in the default heap collapsed (24 loads
+  in 326 s, the collector thrashing); with room they run.
+- More cores need more VMs. Two emulators on two cores gave 1.5x on CPU
+  pages; four on two cores less (oversubscribed).
+- Tabs in one Charon would be in one VM too, so they behave as sessions
+  in one emulator do; what they would add is the JS start-up image and
+  compiled code shared between pages (memory), and one tree of files.
+  Sessions share the emulator's `/mnt/web` already, cookies and all.
+- `vm(1)` (a VM a core) exists only on the native kernel, and Charon
+  cannot run outside VM 0 there: headless Charon still allocates a
+  `Display` and lays text out through `draw(2)`, and `$Draw` is VM 0's.
+  CHARON-ENGINE.md's roadmap, step V3, is what lifts that.
+
+For research, which waits on the network, several sessions in one VM are
+enough and cheapest; pages heavy with layout or scripts want an emulator
+(or machine) a core. #1398 proposed `-n` for several sessions on one
+machine; it is added (five lines).

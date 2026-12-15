@@ -2,16 +2,16 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14431 of 14887. Of the 456 it fails, 249 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 66 | 63 |
-| Not looked into yet (Chromium passes) | 73 | 73 |
+| Bugs, known | 65 | 62 |
+| Not looked into yet (Chromium passes) | 70 | 70 |
 | Features Charon lacks | 53 | 47 |
 | Needs the user's decision (data, fonts) | 25 | 25 |
 | Needs more of the test harness | 17 | 17 |
-| Sub-pixel placement (held) | 18 | 18 |
+| Sub-pixel placement (held) | 19 | 19 |
 | Cannot pass with the tests beside them | 6 | 6 |
 | Failing in Chromium too | 198 | 0 |
 
@@ -50,12 +50,11 @@ Charon passes 14431 of 14887. Of the 456 it fails, 249 pass in Chrome or Edge (*
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
 - ScrollLeft on an input does not reach layout (the DOM's elscroll is for scrollers only) (1)
   - **C** `css/css-overflow/scrollable-overflow-input-001.html`
-- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (44)
+- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (43)
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-002a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-004a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-002a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-004a.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-005a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-standalone-rows-004.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-standalone-rows-005.html`
   - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-flex.html`
@@ -100,7 +99,7 @@ Charon passes 14431 of 14887. Of the 456 it fails, 249 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (73)
+- Not looked into yet (70)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
@@ -143,9 +142,6 @@ Charon passes 14431 of 14887. Of the 456 it fails, 249 pass in Chrome or Edge (*
   - **C** `css/css-fonts/web-font-no-longer-accessible-when-stylesheet-removed.html`
   - **C** `css/css-grid/alignment/grid-item-mixed-baseline-004.html`
   - **C** `css/css-grid/alignment/grid-item-self-baseline-001.html`
-  - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/fit-tolerance/fit-tolerance-percentage-intrinsic-row-001.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/row-auto-placement-min-content.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
   - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
@@ -338,6 +334,8 @@ Charon passes 14431 of 14887. Of the 456 it fails, 249 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-023.html`
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-024.html`
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-027.html`
+- One row of pixels, gaps of a pixel rounded (1)
+  - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
 
 ## Cannot pass with the tests beside them
 

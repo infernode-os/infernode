@@ -11167,7 +11167,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 
 	# placement: into the shortest lane, or the first within the tolerance
 	# at or after the cursor (Grid 3 §4)
-	tol := lanestol(b, avail);
+	tolbase := avail;
+	if(tolbase < 0 && n > 0)
+		tolbase = areaw(ptr, pos, 0, n, tgap);	# a percentage of the grid axis's size when it is intrinsic: the lanes' (fit-tolerance-percentage-intrinsic-row-001)
+	tol := lanestol(b, tolbase);
 	dense := st.lanespack;
 	ls := newlanes(n, sgap, tol, dense);
 	ls.shut = shut;
@@ -12129,9 +12132,11 @@ lanesintrinsic(b: ref Box): (int, int)
 			ls := newlanes(n, gap, lanestol(b, 0), st.lanespack);
 			ext := array[nk] of {* => -1};
 			for(j = 0; j < nk; j++) {
-				o := kmn[j];
-				if(pass == 1)
-					o = kmx[j];
+				# an item along the stacking axis is as wide as its
+				# max-content however narrow the container: the
+				# container's min-content reaches as far (row-auto-
+				# placement-min-content)
+				o := kmx[j];
 				span := kspan[j];
 				if(span > n)
 					span = n;

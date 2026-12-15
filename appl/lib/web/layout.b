@@ -236,6 +236,17 @@ forgetdoc(d: ref Doc)
 		hroot = nil;
 	if(proot != nil && proot.doc == d)
 		proot = nil;
+	# every box of the tree its scripts last asked about, and the tree
+	# last laid out: a page whose scripts measured an element stayed
+	# whole until another page's scripts measured one (a page with no
+	# scripts after it: for good)
+	if((x := index) != nil && x.root != nil && x.root.doc == d)
+		index = nil;
+	if(lastroot != nil && lastroot.doc == d)
+		lastroot = nil;
+	if(curdoc == d)
+		curdoc = nil;
+	style->forgetdoc(d);	# (this module's instance of it)
 }
 
 setreuse(on: int)

@@ -1825,6 +1825,13 @@ Pg.close(p: self ref Pg)
 	# and what layout kept of it, and its background images
 	layout->forgetdoc(p.doc);
 	layout->discard(p.root, nil);
+	style->forgetdoc(p.doc);
+	if(curdoc == p.doc)
+		curdoc = nil;
+	if(iddoc == p.doc) {
+		iddoc = nil;
+		idtab = nil;
+	}
 	if(bgpage == p) {
 		layout->clearbgimages();
 		bgpage = nil;

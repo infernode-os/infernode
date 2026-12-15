@@ -313,7 +313,18 @@ Session.close(s: self ref Session)
 left(old, now: ref Pg)
 {
 	if(old != nil && old != now)
-		old.close();
+		closepg(old);
+}
+
+# A page done with.  Each module that loads Style has an instance of
+# its own, and this one's keeps the matcher a page's scripts' selectors
+# were last matched with (hmatch, hselect), which holds the document:
+# Page's close cannot reach it, and a page left for one whose scripts
+# ask nothing stayed, every node (five pages visited: 35000 nodes).
+closepg(pg: ref Pg)
+{
+	pg.close();
+	style->forgetdoc(pg.doc);
 }
 
 Session.resize(s: self ref Session, width, height: int)
@@ -484,9 +495,9 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 		# and through them its document wait for the collector, and
 		# twenty links clicked one after another held twenty pages.
 		if(pg != nil)
-			pg.close();
+			closepg(pg);
 		if(ep != nil)
-			ep.close();
+			closepg(ep);
 		return;
 	}
 	if(pg == nil) {

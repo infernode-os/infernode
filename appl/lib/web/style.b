@@ -2423,6 +2423,28 @@ lastm: ref M;
 lastgen := -1;
 defenv: ref Env;
 
+# A document shown no more.  The matcher kept for a page's scripts
+# (querySelector, matches) holds its document, and nothing replaced it
+# but another page's scripts asking: a page left for one with no
+# scripts stayed whole, every node of it.
+forgetdoc(d: ref Doc)
+{
+	if(d == nil)
+		return;
+	if((m := lastm) != nil && m.d == d) {
+		lastm = nil;
+		lastgen = -1;
+	}
+	if(trdoc == d) {
+		trdoc = nil;
+		trtab = nil;
+	}
+	if(attrdoc == d)
+		attrdoc = nil;
+	if(docsib == d)
+		docsib = nil;
+}
+
 match(d: ref Doc, n: int, sel: ref Sel, env: ref Env, scope: int): int
 {
 	if(sys == nil)

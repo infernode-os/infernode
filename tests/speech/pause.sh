@@ -14,6 +14,11 @@ mkdir -p /mnt/speechengine /mnt/speech
 /dis/veltro/speech9p.dis -E /mnt/speechengine -s /tmp/settings
 
 c=$1
+# the microphone kept as it came (ctl's keep), in the quiet room
+if {~ $c quiet} {
+	echo keep /tmp/kept.raw > /mnt/speech/ctl
+	grep '^keep' /mnt/speech/ctl > /tmp/kept.ctl
+}
 echo start > /mnt/speech/talk
 echo pause > /mnt/speech/talk
 cp /tmp/room.$c.raw '#A/fakein'
@@ -25,6 +30,10 @@ sleep 4
 grep '^talk' /mnt/speech/ctl > /tmp/pause.$c.at9
 echo stop > /mnt/speech/talk
 sleep 1
+if {~ $c quiet} {
+	echo keep off > /mnt/speech/ctl
+	grep '^keep' /mnt/speech/ctl > /tmp/kept.off
+}
 cat /mnt/speechengine/ctl > /tmp/pause.$c
 echo R done $c
 echo halt > /dev/sysctl

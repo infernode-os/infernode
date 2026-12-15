@@ -197,14 +197,30 @@ a count of what the user has said to be acted on (by which an agent's
 bridge tells a spoken message from a typed one), and
 .BR level ,
 the last talk's noise floor and peak (RMS).
+Speech is told from quiet relative to that floor, not by a fixed
+loudness: microphones differ by ten times.
 .B ended
 says how the last talk ended, when something ended it: the microphone's
 own account of the pause (how long it was open, how much was the
 talker's), or who else did
 .RB ( "stop written" ,
 a hearer gone).
-Speech is told from quiet relative to that floor, not by a fixed
-loudness: microphones differ by ten times.
+.B keep
+.I file
+written to
+.B ctl
+keeps the microphone's sound, as it came (16 kHz, 16 bits, mono), in
+.I file
+(made, mode 600) while a talk is on, for trying on a bench what went
+wrong in a room;
+.B "keep off"
+ends it.
+It opens no microphone, is not a setting and does not outlast the
+service; while it is on
+.B ctl
+has a
+.B keep
+line naming the file.
 The voice, language, model, duplex, agentmic, answer and wake phrase are kept in the settings file
 .RI ( settingsfile ,
 or

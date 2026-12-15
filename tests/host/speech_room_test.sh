@@ -106,6 +106,11 @@ PY
 	check lead14  $((ms + 300)) $((ms + 1500)) "the room talking first, 14 dB under: begun again at the talker, and ended after them"
 	check lead8   $((ms + 300)) $((ms + 1500)) "the room talking first, 8 dB under: begun again at the talker, and ended after them"
 	check blip    $((ms + 900)) $((ms + 2300)) "a moment of someone louder as the microphone opens: the talker after it is heard whole"
+	# keep: the talk's microphone as it came, 16 kHz mono, until the pause closed it (the question's start, its length, 1.2 s)
+	kb=$(wc -c < "$T/kept.raw" 2>/dev/null || echo 0)
+	grep -q '^keep /tmp/kept.raw' "$T/kept.ctl" 2>/dev/null && [ ! -s "$T/kept.off" ] && [ "$kb" -ge $(( (ms + 1200) * 32 )) ] && [ "$kb" -le $(( (ms + 2700) * 32 )) ] &&
+		pass "keep: the talk's microphone kept in the file named (${kb} bytes), ctl saying so, and no more after keep off" ||
+		fail "keep: ${kb} bytes kept, ctl: $(cat "$T/kept.ctl" 2>/dev/null), after off: $(cat "$T/kept.off" 2>/dev/null)"
 	ms=$sms
 	check short14 $((ms + 150)) $((ms + 1300)) "a short question as the microphone opens, another voice 14 dB under going on: the question, not what follows"
 	check after14 $((ms + 450)) $((ms + 1700)) "a short question in quiet, another voice 14 dB under beginning 0.3 s after it: the question, not what follows"

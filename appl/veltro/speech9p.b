@@ -92,6 +92,8 @@ heardn := 0;		# what the user has said to be acted on (talk's finals, commands),
 talked := 0;		# the microphone has been used on this machine: kept in the settings
 micfloor := 0;		# the last talk's noise floor and peak (RMS): ctl's "level"
 micpeak := 0;
+mickeep: ref Sys->FD;	# where each talk's microphone is kept as it came, if ctl's "keep" names a file: for trying a fault again
+mickeepname := "";
 micended := "";		# how the last talk's microphone ended it, if it did: ctl's "ended"
 micarm: chan of int;		# to the microphone's process: end at a pause
 
@@ -99,6 +101,7 @@ micarm: chan of int;		# to the microphone's process: end at a pause
 # quiet this long ends it as "stop" would; nothing said at all, and it
 # ends with nothing heard
 Pausequiet:	con 60;		# chunks of quiet (1.2 s) after speech
+Pauseover:	con 100;	# or chunks (2 s) of speech that is not the talker's: the room going on
 Firstlong:	con 48;		# a first sentence longer than this many characters is begun at its first comma,
 Firstmin:	con 12;		# which leaves this many each side at least
 Firstmax:	con 70;		# and is not further in than this
@@ -743,7 +746,10 @@ Vad.speech(v: self ref Vad, r, n: int): int
 Talkerdrop:	con 2;	# under half the talker's level (6 dB) is not theirs: at a third, a voice 8 dB under was let in five takes of seven (2026-12-13)
 Talkerover:	con 2;		# and a voice twice what was heard so far (6 dB) and going on is the talker beginning: what came before was the room.  At three times, a room 8 dB under was never begun again from (its words before the question stayed: iPhone, 2026-12-14)
 Talkertake:	con 8;		# chunks (0.16 s) of it, with a syllable's dips, before it is taken so
-Leadkeep:	con 45;	# chunks (0.9 s) before that kept, for the start of their first word
+Leadkeep:	con 45;	# chunks (0.9 s) back that the level is measured against
+Leadmax:	con 150;	# chunks (3 s) of sound kept to begin again from
+Leadgap:	con 15;	# chunks (0.3 s) with no sound over the room's level: the louder voice had not begun before it
+Leadsoft:	con 15;	# chunks (0.3 s) before its first loud sound kept: a word begins softly
 Talkermin:	con 15;	# chunks (0.3 s) at a level before it is the talker's and shuts others out
 Talkerfew:	con 8;		# or this many, over
 Talkerspan:	con 20;	# this long (0.4 s) from the first to the last: a few short words
@@ -1127,6 +1133,8 @@ ctlstatus(): string
 	s += "level " + string micfloor + " " + string micpeak + "\n";
 	if(micended != "")
 		s += "ended " + micended + "\n";
+	if(mickeep != nil)
+		s += "keep " + mickeepname + "\n";
 	if(saylag >= 0)
 		s += "saylag " + string saylag + "\n";
 	if(openline)
@@ -1157,9 +1165,19 @@ ctlwrite(s: string): string
 		return savesettings();
 	}
 	if(n != 2)
-		return "speech: ctl is engine dir, voice v, lang l, model m, duplex half|full, agentmic off|on, answer aloud|voice|silent or wake off|phrase";
+		return "speech: ctl is engine dir, voice v, lang l, model m, duplex half|full, agentmic off|on, answer aloud|voice|silent, wake off|phrase or keep file|off";
 	v := hd tl f;
 	case hd f {
+	"keep" =>
+		# not a setting: it is gone when this is
+		mickeep = nil;
+		mickeepname = "";
+		if(v == "off")
+			return nil;
+		if((mickeep = sys->create(v, Sys->OWRITE, 8r600)) == nil)
+			return sys->sprint("speech: keep %s: %r", v);
+		mickeepname = v;
+		return nil;
 	"engine" =>
 		if(talking)
 			return "speech: not while talk is on";
@@ -1488,7 +1506,7 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 	buf := array[Micchunk] of byte;
 	nbuf := 0;
 	armed := 0;
-	held := array[(Pausequiet + 1) * Micchunk] of byte;
+	held := array[(Pauseover + 1) * Micchunk] of byte;
 	nheld := 0;
 	loud := 0;
 	said := 0;
@@ -1496,13 +1514,17 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 	total := 0;
 	v := ref Vad(-1, 0, 0, 0, 0, 0, 0, 0);
 	# the last half second, for a talker who begins over the room's voices
-	lead := array[Leadkeep * Micchunk] of byte;
+	lead := array[Leadmax * Micchunk] of byte;
 	nlead := 0;
+	rlead := array[Leadmax] of {* => 0};	# each kept chunk's level, the oldest first
 	vhist := array[Leadkeep] of {* => 0};	# the talker's level, a chunk each, the oldest at vh
 	vh := 0;
 	base := 0;	# the level the room's voices had when a far louder one began
 	over := 0;	# and for how long it has gone on
 	taken := 0;
+	nkeep := 0;	# of what is held, how much is to the last sound as loud as the talker
+	nspoke := 0;	# and how much to the last speech of any loudness
+	still := 0;	# how long since any speech
 	for(;;){
 		alt {
 		<-stop =>
@@ -1535,6 +1557,8 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		nbuf = 0;
 		# the pause that ends it, if it is to end itself: the talker's
 		# pause, whatever else the room goes on saying
+		if(mickeep != nil)
+			sys->write(mickeep, buf, n);
 		total += n;
 		r := rms(buf[0:n]);
 		v.t++;
@@ -1556,8 +1580,11 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 			loud += n;
 			if(loud >= Wakeloud * Micchunk)
 				said = 1;
-		}else
+			still = 0;
+		}else{
 			loud = 0;
+			still += n;
+		}
 		# The room spoke first (the microphone opened into someone's
 		# sentence), and now a voice far louder goes on: that is the
 		# talker, and what the engine has so far is not theirs.  The
@@ -1566,9 +1593,11 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		if(nlead + n > len lead){
 			k := nlead + n - len lead;
 			lead[0:] = lead[k:nlead];
+			rlead[0:] = rlead[k / Micchunk:nlead / Micchunk];
 			nlead -= k;
 		}
 		lead[nlead:] = buf[0:n];
+		rlead[nlead / Micchunk] = r;
 		nlead += n;
 		# measured against the level of 0.9 s ago: the level
 		# itself has risen with the voice by the time it is looked at
@@ -1588,9 +1617,30 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 				taken = 1;
 				enginectl("cancel");
 				enginectl("start");
-				if(sys->write(afd, lead[0:nlead - n], nlead - n) != nlead - n)
+				# from where the louder voice began: back through its
+				# sounds while they are not 0.3 s apart, and a soft
+				# start before the first.  From 0.9 s before it was
+				# seen, a question begun as the microphone opened had
+				# lost its first word by then (it is not seen until
+				# 0.9 s after the room's level was: "on my calendar
+				# today.", the Galaxy, 2026-12-15, five takes of twelve).
+				from := nlead / Micchunk - 1;
+				gap := 0;
+				for(j := from; j >= 0 && gap < Leadgap; j--)
+					if(rlead[j] * 4 >= base * 5){	# over the room's loudest: twice it is only their loud sounds, and stopped inside the question (tests/host/speech_room_test.sh, 8 dB)
+						from = j;
+						gap = 0;
+					}else
+						gap++;
+				from -= Leadsoft;
+				if(from < 0)
+					from = 0;
+				from *= Micchunk;
+				if(sys->write(afd, lead[from:nlead - n], nlead - n - from) != nlead - n - from)
 					return;
 				nheld = 0;
+				nkeep = 0;
+				nspoke = 0;
 				# theirs beyond doubt, by that margin: not a level to be
 				# given up for the room's when they stop
 				v.voice = r;
@@ -1620,17 +1670,42 @@ micproc(mic, afd: ref Sys->FD, stop, arm: chan of int, seq: int)
 		if(armed && said && !mine && nheld + n <= len held){
 			held[nheld:] = buf[0:n];
 			nheld += n;
+			# as loud as the talker, though not counted speech: a room
+			# that goes on talking raises the floor speech is told from
+			# to the talker's softer sounds, and the last word of a
+			# question was kept back with the room's talk and dropped
+			# ("What is on my calendar?" for "... calendar today?": iPhone,
+			# 2026-12-15, the other voice 14 dB under, 2 takes of 14)
+			if(v.voice > 0 && r * Talkerdrop >= v.voice)
+				nkeep = nheld;
+			if(sp)
+				nspoke = nheld;
 		}else{
 			if(nheld > 0 && sys->write(afd, held, nheld) != nheld)
 				return;
 			nheld = 0;
+			nkeep = 0;
+			nspoke = 0;
 			if(sys->write(afd, buf, n) != n)
 				return;
 		}
-		if(armed && (said && quiet >= Pausequiet * Micchunk || !said && total >= Pausewait * Micchunk || total >= Pausemax * Micchunk)){
+		# The pause: 1.2 s with no speech at all, or 2 s of speech that
+		# is not the talker's (the room going on after them).  Speech
+		# under half the talker's level was quiet, and 1.2 s of it a
+		# pause: a question whose first word was its loudest ended in
+		# the middle, in a room with nothing else in it ("Carbon." for
+		# "How many days until Christmas?", the first word at 1700 to
+		# 2100 and the rest at 400 to 830: the Galaxy, 2026-12-15, 2
+		# takes of 12).  A person's voice falls through a sentence.
+		if(armed && (said && (still >= Pausequiet * Micchunk || quiet >= Pauseover * Micchunk) || !said && total >= Pausewait * Micchunk || total >= Pausemax * Micchunk)){
 			armed = 0;
-			if(nheld > Pausetail * Micchunk)
-				nheld = Pausetail * Micchunk;
+			# what is given of it: to the last sound as loud as the
+			# talker, and the end of a word after; ended by quiet, to
+			# the last speech (nobody else was talking)
+			if(still >= Pausequiet * Micchunk && nspoke > nkeep)
+				nkeep = nspoke;
+			if(nheld > nkeep + Pausetail * Micchunk)
+				nheld = nkeep + Pausetail * Micchunk;
 			if(nheld > 0)
 				sys->write(afd, held, nheld);
 			nheld = 0;

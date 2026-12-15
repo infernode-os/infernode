@@ -204,6 +204,7 @@ TARG=\
 	mailconn_test.dis\
 	wikifs_test.dis\
 	toolcall.dis\
+	nsprobe.dis\
 	tls_closeread_test.dis\
 	llmclient_edge_test.dis\
 	fetchtools_edge_test.dis\

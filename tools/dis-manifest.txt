@@ -1505,3 +1505,4 @@ dis/alphabet/proxy.dis
 dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
+dis/tests/nsprobe.dis

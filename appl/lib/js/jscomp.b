@@ -3328,6 +3328,7 @@ destructure(p: ref Node, v: int, binding: int)
 					litkey(pr.key, k);
 				if(hasrest)
 					e2(Oarrpush, keys, k);
+				rr := preref(pr.value, binding);
 				e3(Ogetelem, val, v, k);
 				pick dv := pr.value {
 				AssignPat =>
@@ -3337,16 +3338,26 @@ destructure(p: ref Node, v: int, binding: int)
 					else
 						gexpr(dv.dflt, val);
 					patch(j);
-					target(dv.target, val, binding);
+					if(rr != nil)
+						storeref(rr, val);
+					else
+						target(dv.target, val, binding);
 				* =>
-					target(pr.value, val, binding);
+					if(rr != nil)
+						storeref(rr, val);
+					else
+						target(pr.value, val, binding);
 				}
 				freeto(val);
 			Rest =>
 				r := tmp();
+				rr := preref(pr.arg, binding);
 				e1(Onewobj, r);
 				e3(Ocopyprops, r, v, keys);
-				target(pr.arg, r, binding);
+				if(rr != nil)
+					storeref(rr, r);
+				else
+					target(pr.arg, r, binding);
 				freeto(r);
 			}
 		}
@@ -3363,6 +3374,7 @@ destructure(p: ref Node, v: int, binding: int)
 				pick r := el {
 				Rest =>
 					a := tmp();
+					rr := preref(r.arg, binding);
 					e1(Onewarr, a);
 					top := here();
 					j := ejump(Ojt, done);
@@ -3372,10 +3384,17 @@ destructure(p: ref Node, v: int, binding: int)
 					jumpto(Ojmp, 0, top);
 					patch(j);
 					patch(j2);
-					target(r.arg, a, binding);
+					if(rr != nil)
+						storeref(rr, a);
+					else
+						target(r.arg, a, binding);
 				}
 				continue;
 			}
+			t1 := cs.tmp;
+			rr: ref Tref;
+			if(el != nil)
+				rr = preref(el, binding);
 			# the next value, or undefined once done
 			e1(Oundef, val);
 			j := ejump(Ojt, done);
@@ -3394,10 +3413,17 @@ destructure(p: ref Node, v: int, binding: int)
 				else
 					gexpr(ap.dflt, val);
 				patch(j3);
-				target(ap.target, val, binding);
+				if(rr != nil)
+					storeref(rr, val);
+				else
+					target(ap.target, val, binding);
 			* =>
-				target(el, val, binding);
+				if(rr != nil)
+					storeref(rr, val);
+				else
+					target(el, val, binding);
 			}
+			freeto(t1);
 		}
 		hend := here();
 		# done normally: close if not exhausted
@@ -3425,6 +3451,47 @@ destructure(p: ref Node, v: int, binding: int)
 		assignpattern(p, v);
 	}
 	freeto(t0);
+}
+
+# A destructuring assignment's target that is a property (o.p, o[k]):
+# its object and key are evaluated before the value is taken from the
+# iterator or the source, as the standard orders them; the key's
+# conversion and the store come after (they were all after).
+Tref: adt {
+	m:	ref Node.Member;
+	o, k:	int;
+};
+
+preref(p: ref Node, binding: int): ref Tref
+{
+	if(binding || p == nil)
+		return nil;
+	t := p;
+	pick ap := p {
+	AssignPat =>
+		t = ap.target;
+	}
+	pick m := unparen(t) {
+	Member =>
+		if(tagof m.obj == tagof Node.Super)
+			return nil;
+		r := ref Tref(m, tmp(), -1);
+		gexpr(m.obj, r.o);
+		if(m.computed) {
+			r.k = tmp();
+			gexpr(m.prop, r.k);
+		}
+		return r;
+	}
+	return nil;
+}
+
+storeref(r: ref Tref, v: int)
+{
+	if(r.m.computed)
+		e3(Osetelem, r.o, r.k, v);
+	else
+		setmember(r.o, r.m, v);
 }
 
 # a literal property key into register r

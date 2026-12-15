@@ -548,6 +548,10 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# a destructuring assignment's property target is evaluated before the
+	# value is taken; its key converted and the store made after
+	t.assertseq(ev(js, "{ const log = []; const src = { [Symbol.iterator]() { let i = 0; return { next() { log.push('step'); return {done: i++ > 0, value: i} } } } }; const tgt = () => { log.push('target'); return { set p(v) { log.push('set') } } }; const key = () => { log.push('key'); return { toString() { log.push('str'); return 'p' } } }; [tgt()[key()]] = src; ({ a: tgt().p } = { get a() { log.push('get') } }); log.join() }"),
+		"target,key,step,str,set,target,get,set", "destructuring order");
 	# JSON.stringify's replacer array: the key 0, String and Number objects
 	t.assertseq(ev(js, "JSON.stringify({0: 0, 1: 1, toString: 2, x: 3}, [-0, new Number(1), new String('toString')])"), "{\"0\":0,\"1\":1,\"toString\":2}", "replacer array keys");
 	# each collection's methods take only their own kind

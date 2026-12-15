@@ -639,10 +639,25 @@ that, kept so they can be run again:
   and by node, their output compared.  Error messages, Math's
   approximated functions, local time and locales are left out.
 
-Interim (the comparison part-way through the fixes below; the final
-run replaces it): of the 45,292 tests both engines ran, the engine
-passed 43,188 and V8 42,668; 1,645 V8 passed and the engine did not
-(1,022 of them intl402, run without a page's Intl), 2,165 the reverse.
+Of the 45,292 tests both engines run (Temporal and the proposals no
+browser ships left out), after the fixes below:
+
+| test262 | tests run by both | engine passes | V8 passes | gap (V8 passes, engine fails) | engine ahead |
+|---|---|---|---|---|---|
+| language | 23,434 | 23,170 | 22,212 | 114 | 1,072 |
+| built-ins | 18,036 | 17,935 | 17,048 | 69 | 956 |
+| annexB | 1,079 | 912 | 1,038 | 147 | 21 |
+| staging | 1,469 | 1,304 | 1,323 | 137 | 118 |
+| intl402 (with a page's Intl) | 1,274 | 582 | 1,047 | 479 | 14 |
+| total | 45,292 | 43,903 | 42,668 | 946 | 2,181 |
+
+The engine's own runs: language 18,813 passed and 264 failed (was
+18,746 and 331 this morning), built-ins 17,743 and 101 (was 17,671 and
+173), annexB 905 and 167 (896 and 176), staging 1,297 and 165 (605 and
+857: one runaway test, below, left the runner unable to load the
+engine for the rest), intl402 with `-I` 582 (25 without).  The parse
+runs: language 23,453 of 23,455.  jsdiff: of the last 2,000 programs
+32 differed, 28 of them `typeof (document)`, fixed after.
 
 What they found, each fixed with a test in `js_engine_test`'s Jsdiff
 (or the test262 directory named):

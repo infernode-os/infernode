@@ -1570,7 +1570,7 @@ math1(nil: V, a, n: int, nil: V, f: int): V
 		if(x == 0.0)
 			return num(x);
 		return num(math->atanh(x));
-	7 => return num(math->cbrt(x));
+	7 => return num(v8cbrt(x));	# V8's (jsv8math.b)
 	8 => return num(math->ceil(x));
 	9 => return num(math->cos(x));
 	10 => return num(math->cosh(x));
@@ -1591,12 +1591,7 @@ math1(nil: V, a, n: int, nil: V, f: int): V
 		return num(math->log1p(x));
 	17 => return num(math->log10(x));
 	18 =>
-		if(x > 0.0 && isfinitenum(x)) {
-			e := math->ilogb(x);
-			if(math->scalbn(1.0, e) == x)
-				return num(real e);
-		}
-		return num(math->log(x) / math->log(2.0));
+		return num(v8log2(x));	# V8's (jsv8math.b)
 	19 =>
 		if(isnan(x) || x == 0.0 || !isfinitenum(x))
 			return num(x);

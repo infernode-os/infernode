@@ -2125,8 +2125,18 @@ bcom(n: ref Node, true: int, b: ref Inst): ref Inst
 		return b;
 	}
 
-	if(true)
-		op = oprelinvert[op];
+	#
+	# an ordered comparison of reals is false for a NaN, and so is the
+	# one inverted: !(a < b) is not a >= b.  such a branch is made as
+	# the comparison, over a jump to b
+	#
+	skip := 0;
+	if(true){
+		if(left.ty == treal && op != Oeq && op != Oneq)
+			skip = 1;
+		else
+			op = oprelinvert[op];
+	}
 
 	if(left.addable < right.addable){
 		t := left;
@@ -2147,6 +2157,11 @@ bcom(n: ref Node, true: int, b: ref Inst): ref Inst
 		right = ecom(right.src, tright = talloc(right.ty, nil), right);
 	}
 	bb := genbra(n.src, op, left, right);
+	if(skip){
+		bs := bb;
+		bb = genrawop(n.src, IJMP, nil, nil, nil);
+		patch(bs, nextinst());
+	}
 	bb.branch = b;
 	tfree(tleft);
 	tfree(tright);
@@ -2527,6 +2542,14 @@ if(debug['z']) sys->print("inline1: %s\n", nodeconv(n));
 	}
 	if(d != nil || n != nil)
 		fatal("bad arg match in inline()");
+	#
+	# A function returning nil inlines as nil, whose type is any
+	# (polymorphic): given no other, len, tl and indexing of it were
+	# fatal ("can't len", "can't deal with op 3 ... in genmove") or
+	# a fault. It has the type the function returns.
+	#
+	if(e.ty == tany && t.tof != nil && t.tof != tany)
+		e.ty = t.tof;
 if(debug['z']) sys->print("inline2: %s\n", nodeconv(e));
 	return e;
 }

@@ -65,6 +65,7 @@ include "jsrt.b";
 include "jsbuiltin.b";
 include "jsarray.b";
 include "jsstring.b";
+include "jsv8math.b";
 include "jscoll.b";
 include "jsregexp.b";
 include "jsdate.b";

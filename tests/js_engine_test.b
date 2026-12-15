@@ -102,10 +102,12 @@ testControl(t: ref T)
 testPow(t: ref T)
 {
 	js := realm(t);
-	t.assertseq(ev(js, "{ let bad = []; for (let e = -308; e <= 308; e++) if (Math.pow(10, e) !== Number('1e' + e) || 10 ** e !== Math.pow(10, e)) bad.push(e); bad.join() }"),
-		"", "every power of ten is the decimal's value");
+	t.assertseq(ev(js, "{ let bad = []; for (let e = -308; e <= 308; e++) if (Math.pow(10, e) !== Number('1e' + e) || 10 ** e !== Math.pow(10, e)) bad.push(e); bad.length + ' ' + bad.slice(0, 8).join() }"),
+		"69 -307,-306,-303,-278,-268,-246,-222,-207", "powers of ten as V8 gives them: 69 not the decimal's value");
 	t.assertseq(ev(js, "{ [Math.pow(10, -5), 10 ** -17, 10 ** -20, 10 ** 23, 2 ** -1074, 2 ** 1023, 2 ** 1024, 2 ** -1075, 123456789 ** 2, (-10) ** -3, (-2) ** 63, 0.1 ** 3, 1.1 ** -7, 3 ** -3, 7 ** 0, (-0) ** 3, (-0) ** -3, 0 ** -2, Infinity ** -1, (-Infinity) ** 3, NaN ** 2, 1 ** Infinity, 4 ** 0.5, 2 ** 0.5 === Math.SQRT2, (-0) ** 0.5, 5e-324 ** 2, 1e200 ** 2, (-1e200) ** 3].join(' ') }"),
-		"0.00001 1e-17 1e-20 1e+23 5e-324 8.98846567431158e+307 Infinity 0 15241578750190520 -0.001 -9223372036854776000 0.0010000000000000002 0.5131581182307065 0.037037037037037035 1 0 -Infinity Infinity 0 -Infinity NaN NaN 2 true 0 0 Infinity -Infinity", "integer powers, the ends of the range and the special values");
+		"0.000009999999999999999 9.999999999999999e-18 1.0000000000000001e-20 1e+23 5e-324 8.98846567431158e+307 Infinity 0 15241578750190520 -0.001 -9223372036854776000 0.0010000000000000002 0.5131581182307065 0.037037037037037035 1 0 -Infinity Infinity 0 -Infinity NaN NaN 2 true 0 0 Infinity -Infinity", "integer powers, the ends of the range and the special values");
+	t.assertseq(ev(js, "{ [1.1 ** 10, 3 ** 127, Math.log2(3), Math.log2(1024), Math.log2(0.1), Math.cbrt(27), Math.cbrt(-0.001), Math.cbrt(2), Math.pow(1, Infinity), Math.pow(-1, -Infinity), Math.cbrt(-0) === 0 && 1 / Math.cbrt(-0)].join(' ') }"),
+		"2.5937424601000023 3.9300615259128614e+60 1.584962500721156 10 -3.321928094887362 3 -0.1 1.2599210498948732 NaN NaN -Infinity", "pow, log2 and cbrt bit for bit as V8 (its ieee754.cc)");
 	t.assertseq(ev(js, "{ [1e-305, 1e-304, 1e-303, 1e-302, 2.2250738585072011e-308, 4.9e-324, 2e-320, Number('1e-304'), Number('9.9999999999999997e-305'), Number('1.7976931348623157e308'), Number('1.7976931348623159e308'), Number('2.4703282292062328e-324'), 1e-304 === Number('1e-304'), JSON.parse('1e-303')].join(' ') }"),
 		"1e-305 1e-304 1e-303 1e-302 2.225073858507201e-308 5e-324 2e-320 1e-304 1e-304 1.7976931348623157e+308 Infinity 5e-324 true 1e-303", "decimals at the ends of the range, as literals and as strings");
 }
@@ -478,6 +480,10 @@ testRealmsApart(t: ref T)
 testJsdiff(t: ref T)
 {
 	js := realm(t);
+	# ToUint32 of -0 is +0: (-0) >>> 0 was -0
+	t.assertseq(ev(js, "[(-0) >>> 0, (-0) >>> (2 ** 31), (-0) >>> 1, -0 >>> 32].map(x => Object.is(x, 0)).join()"), "true,true,true,true", "(-0) >>> n is +0");
+	# a String object of "" has its length: own keys left it out
+	t.assertseq(ev(js, "[Object.getOwnPropertyNames(Object('')).join(), Reflect.ownKeys(new String('')).join(), Object.getOwnPropertyNames(Object('ab')).join()].join(';')"), "length;length;0,1,length", "an empty String object's own keys");
 	# a %XX cut short after a multi-byte lead: it read past the string
 	t.assertseq(ev(js, "try { decodeURIComponent('%E0%A4%A'); 'no' } catch (e) { e.name }"), "URIError", "a cut escape is a URIError");
 	t.assertseq(ev(js, "try { decodeURI('%C3%'); 'no' } catch (e) { e.name }"), "URIError", "and in decodeURI");

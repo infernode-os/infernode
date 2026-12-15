@@ -914,6 +914,8 @@ touint32(v: V): real
 	x = math->fmod(x, 4294967296.0);
 	if(x < 0.0)
 		x += 4294967296.0;
+	else if(x == 0.0)
+		x = 0.0;	# -0 is +0 as a uint32: (-0) >>> 0 is 0
 	return x;
 }
 

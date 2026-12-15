@@ -644,16 +644,16 @@ browser ships left out), after the fixes below:
 
 | test262 | tests run by both | engine passes | V8 passes | gap (V8 passes, engine fails) | engine ahead |
 |---|---|---|---|---|---|
-| language | 23,434 | 23,170 | 22,212 | 114 | 1,072 |
-| built-ins | 18,036 | 17,935 | 17,048 | 69 | 956 |
+| language | 23,434 | 23,172 | 22,212 | 112 | 1,072 |
+| built-ins | 18,036 | 17,941 | 17,048 | 63 | 956 |
 | annexB | 1,079 | 912 | 1,038 | 147 | 21 |
-| staging | 1,469 | 1,304 | 1,323 | 137 | 118 |
+| staging | 1,469 | 1,306 | 1,323 | 135 | 118 |
 | intl402 (with a page's Intl) | 1,274 | 582 | 1,047 | 479 | 14 |
-| total | 45,292 | 43,903 | 42,668 | 946 | 2,181 |
+| total | 45,292 | 43,913 | 42,668 | 936 | 2,181 |
 
-The engine's own runs: language 18,813 passed and 264 failed (was
-18,746 and 331 this morning), built-ins 17,743 and 101 (was 17,671 and
-173), annexB 905 and 167 (896 and 176), staging 1,297 and 165 (605 and
+The engine's own runs: language 18,815 passed and 262 failed (was
+18,746 and 331 this morning), built-ins 17,749 and 95 (was 17,671 and
+173), annexB 905 and 167 (896 and 176), staging 1,299 and 163 (605 and
 857: one runaway test, below, left the runner unable to load the
 engine for the rest), intl402 with `-I` 582 (25 without).  The parse
 runs: language 23,453 of 23,455.  jsdiff: of the last 2,000 programs
@@ -715,16 +715,25 @@ What they found, each fixed with a test in `js_engine_test`'s Jsdiff
   huge` and `(-1n) ** huge` were RangeErrors; BigInt `toString(radix)`
   was a digit at a time (a million bits in hex: minutes, 1 s now).
 
+- **V8's own arithmetic.** `Math.pow` (and `**`), `Math.cbrt` and
+  `Math.log2` differed from V8 in the last bit for some arguments
+  (pow 160, cbrt 231, log2 957 of 3,000 random ones; the other fdlibm
+  functions matched).  The engine's integer powers were correctly
+  rounded and V8's are not, but pages are written against Chrome, so
+  they are V8's now: `jsv8math.b` is a port of V8 12.4's
+  `src/base/ieee754.cc` (FreeBSD's msun), 0 of 60,000 random arguments
+  differing from node in value.  `10 ** -5` is `0.000009999999999999999`
+  here as in Chrome, and 69 of the powers of ten from 1e-308 to 1e308
+  are not the decimal's value.  A NaN's bits differ (V8's pow gives
+  `7ff4...`, the engine its one NaN), which only a typed array shows.
+  Nothing of layout depends on them: CSS is laid out in Limbo.
+- **Two found once Math matched.** `(-0) >>> n` was `-0` (ToUint32 kept
+  the sign of zero), and a String object of `""` had no own `length`
+  key (`Object.getOwnPropertyNames(Object(''))` was empty).  After them
+  3,000 random programs differ from node in nothing.
+
 Left as they are, and why:
 
-- **Math.pow, cbrt and log2** differ from V8 in the last bit for some
-  arguments (pow 160, cbrt 231, log2 957 of 3,000 random ones; the
-  other fdlibm functions match bit for bit).  The engine's integer
-  powers are correctly rounded and V8's are not: `10 ** -5` is
-  `0.00001` here and `0.000009999999999999999` in Chrome, and of 39
-  powers that differ ours is nearer in 38.  To match Chrome exactly
-  would mean V8's (FreeBSD's) pow, cbrt and log2, and giving up the
-  correct rounding: a decision, not a fix.
 - **intl402.** With a page's `Intl` (`t262 -I`) 582 of 1,274 pass, V8
   1,047.  `lib/js/intl.js` formats English with a few locales'
   separators and has no locale data: the gap is CLDR's data and the
@@ -961,14 +970,19 @@ code that runs once (the compiled tier is for loops); and a realm's
 heap, 300–500 MB on the heaviest pages, mostly compile-time structures
 and many small allocations.
 
-### Toolchain bugs found on the way (reported, not fixed here)
+### Toolchain bugs found on the way
 
 - `libmath/dtoa.c` (every Limbo string-to-real conversion) does not
   return, or returns a wrong value, for some subnormal inputs
   (`2.5e-310`, `4.94e-324`, `1e-320`), outside the emulator too.
-- The Limbo compiler folds `x != x` to 0, and branches on the inverse of
-  an ordered real comparison: both are wrong when a value is NaN.  The
-  engine tests for NaN with `math->isnan` before ordered comparisons.
+- The Limbo compiler folded `x - x` to 0 and `x == x`, `x != x`,
+  `x <= x`, `x >= x` to constants for reals, and made a branch on an
+  ordered real comparison by inverting it (`if(a < b)` as `bgef a, b`
+  to the else), all wrong when a value is NaN or infinite: `if(nan <
+  1.0)` was taken, and V8's `y - y` (its NaN in pow) came out 0.  Fixed
+  in both compilers: `folds` leaves reals alone, and `bcom` branches on
+  the comparison over a jump (`tests/limbo_fold_test.b`, RealSelf).
+  The engine's `math->isnan` tests before ordered comparisons stay.
 - The Limbo compiler's inliner writes a small function's result into
   the destination while building it, so `v = f(v)` can read a field it
   has already written; and it freed a temporary argument before the

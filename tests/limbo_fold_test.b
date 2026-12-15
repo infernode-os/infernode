@@ -97,6 +97,36 @@ testFolds(t: ref T)
 	t.assert(4.9e-324 > 0.0, "4.9e-324 is the least denormal, not 0");
 }
 
+# the same real on both sides of an operator: x - x, x == x, x != x,
+# x <= x and x >= x folded to constants, as for an int; for an infinity
+# or a NaN each is wrong (Math.pow(1, Infinity) came out 0 in the JS
+# engine's port of V8's pow, whose y - y is its NaN)
+selfsub(y: real): real { return y - y; }
+selfeq(y: real): int { return y == y; }
+selfne(y: real): int { return y != y; }
+selfle(y: real): int { return y <= y; }
+selfge(y: real): int { return y >= y; }
+selflt(y: real): int { return y < y; }
+selfnotlt(y: real): int { if(!(y < 1.0)) return 1; return 0; }
+
+testRealSelf(t: ref T)
+{
+	huge := 1e300;
+	inf := huge * huge;
+	nan := inf - inf;
+	t.assert(selfsub(inf) != 0.0, "inf - inf is not 0");
+	t.assert(selfsub(nan) != 0.0, "nan - nan is not 0");
+	t.asserteq(selfsub(2.5) == 0.0, 1, "2.5 - 2.5 is 0");
+	t.asserteq(selfeq(nan), 0, "nan == nan");
+	t.asserteq(selfne(nan), 1, "nan != nan");
+	t.asserteq(selfle(nan), 0, "nan <= nan");
+	t.asserteq(selfge(nan), 0, "nan >= nan");
+	t.asserteq(selflt(nan), 0, "nan < nan");
+	t.asserteq(selfeq(2.5) + selfle(2.5) + selfge(2.5), 3, "2.5 equals itself");
+	t.asserteq(selfnotlt(nan), 1, "!(nan < 1.0)");
+	t.asserteq(selfnotlt(0.5), 0, "!(0.5 < 1.0)");
+}
+
 nl(): list of int { return nil; }
 nai(): array of int { return nil; }
 
@@ -200,6 +230,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	run("ExpZero", testExpZero);
 	run("Folds", testFolds);
+	run("RealSelf", testRealSelf);
 	run("InlinedNil", testInlinedNil);
 	run("ZeroPowerAndFixedDivide", testZeroPowerAndFixedDivide);
 

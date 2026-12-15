@@ -319,6 +319,12 @@ folds(Node *n)
 {
 	if(hasside(n, 1))
 		return n;
+	/*
+	 * x - x is NaN for an infinity or a NaN, and a NaN is not
+	 * equal to itself: none of these fold for a real
+	 */
+	if(n->left != nil && n->left->ty == treal)
+		return n;
 	switch(n->op){
 	case Oeq:
 	case Oleq:

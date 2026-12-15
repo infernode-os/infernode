@@ -307,6 +307,19 @@ bigarith(op: int, a, b: V): V
 	Oexp =>
 		if(y.cmp(zero) < 0)
 			throwerr(RangeError, "exponent must be non-negative");
+		# 0, 1 and -1 to any power are themselves or 1 (they were a
+		# RangeError past 2^31)
+		if(x.cmp(zero) == 0)
+			return bigfromint(y.cmp(zero) == 0);
+		one := IPint.inttoip(1);
+		if(x.cmp(one) == 0)
+			return bigfromint(1);
+		if(x.cmp(one.neg()) == 0) {
+			yb := y.iptobebytes();
+			if(len yb > 0 && (int yb[len yb - 1] & 1))
+				return bigfromint(-1);
+			return bigfromint(1);
+		}
 		e := y.iptoint();
 		if(y.bits() > 31)
 			throwerr(RangeError, "maximum BigInt size exceeded");

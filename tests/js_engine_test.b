@@ -520,6 +520,19 @@ testJsdiff(t: ref T)
 	};
 	for(i = 0; i < len more; i++)
 		t.assertseq(ev(js, more[i].t0), more[i].t1, more[i].t0);
+	# Number toString by radix: V8's digits (V8's algorithm; Limbo's
+	# int rounds where C's cast truncates), and BigInt powers of 0, 1, -1
+	radix := array[] of {
+		("(0.1).toString(3)", "0.0022002200220022002200220022002201"),
+		("(123.456).toString(36)", "3f.gez4w97ry"),
+		("(1e-7).toString(36)", "0.000061oezo085tl"),
+		("(-8.57789382212775e+204).toString(7).slice(0, 24)", "-24253154425056565636000"),
+		("(2**53+2).toString(3)", "1121202011211211122211100012101111"),
+		("(255.255).toString(16)", "ff.4147ae147ae"),
+		("String(1n ** 123456789012345678901234567890n) + String((-1n) ** (2n**64n + 1n)) + String(0n ** (2n**64n))", "1-10"),
+	};
+	for(i = 0; i < len radix; i++)
+		t.assertseq(ev(js, radix[i].t0), radix[i].t1, radix[i].t0);
 	# dates in the forms V8 reads beyond the standard's (each was NaN)
 	dates := array[] of {
 		("Sun, 05 Jan 2020 10:20:30 +0200", "2020-01-05T08:20:30.000Z"),

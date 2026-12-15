@@ -1142,6 +1142,13 @@ num_tostring(this: V, a, n: int, nil: V, nil: int): V
 
 digitchars := "0123456789abcdefghijklmnopqrstuvwxyz";
 
+# Number::toString for another radix: V8's DoubleToRadixCString, so
+# pages get Chrome's digits (the standard leaves them approximate).
+# The fraction's digits go on while they say something about x (to
+# half the distance to the next double), the last rounded to even and
+# carried back; integer digits past 2^53 are zeros.  (It wrote 52
+# bits' worth of fraction for every radix and the integer by fmod, its
+# low digits wrong past 2^53.)
 radixstr(x: real, r: int): string
 {
 	if(isnan(x))
@@ -1155,34 +1162,64 @@ radixstr(x: real, r: int): string
 	neg := x < 0.0;
 	if(neg)
 		x = -x;
-	ip := math->floor(x);
-	fp := x - ip;
-	s := "";
-	if(ip == 0.0)
-		s = "0";
-	while(ip > 0.0) {
-		d := int math->fmod(ip, real r);
-		s[len s] = digitchars[d];
-		ip = math->floor(ip / real r);
-	}
-	t := "";
-	for(i := len s - 1; i >= 0; i--)
-		t[len t] = s[i];
-	if(fp > 0.0) {
-		t += ".";
-		# enough digits to tell x apart: 52 bits' worth
-		maxd := int (52.0 / (math->log(real r) / math->log(2.0))) + 1;
-		for(k := 0; fp > 0.0 && k < 1100; k++) {
-			fp *= real r;
-			d := int math->floor(fp);
-			fp -= real d;
-			t[len t] = digitchars[d];
-			if(k >= maxd && r != 2 && r != 4 && r != 8 && r != 16 && r != 32)
+	rr := real r;
+	integer := math->floor(x);
+	fraction := x - integer;
+	delta := 0.5 * (math->bits64real(math->realbits64(x) + big 1) - x);
+	least := math->bits64real(big 1);
+	if(delta < least)
+		delta = least;
+	fs := "";
+	if(fraction >= delta) {
+		for(;;) {
+			fraction *= rr;
+			delta *= rr;
+			digit := int math->floor(fraction);
+			fs[len fs] = digitchars[digit];
+			fraction -= real digit;
+			if(fraction > 0.5 || fraction == 0.5 && (digit & 1)) {
+				if(fraction + delta > 1.0) {
+					# round up, carrying back over the digits written
+					for(;;) {
+						if(len fs == 0) {
+							integer += 1.0;
+							break;
+						}
+						c := fs[len fs - 1];
+						fs = fs[0:len fs - 1];
+						d := c - '0';
+						if(c > '9')
+							d = c - 'a' + 10;
+						if(d + 1 < r) {
+							fs[len fs] = digitchars[d + 1];
+							break;
+						}
+					}
+					break;
+				}
+			}
+			if(fraction < delta)
 				break;
 		}
 	}
+	# integer digits: those past the double's precision are zeros
+	is := "";
+	while(integer / rr >= 9007199254740992.0) {
+		integer /= rr;
+		is[len is] = '0';
+	}
+	do {
+		rem := math->fmod(integer, rr);
+		is[len is] = digitchars[int math->floor(rem)];	# C's cast: int rounds
+		integer = (integer - rem) / rr;
+	} while(integer > 0.0);
+	t := "";
 	if(neg)
-		return "-" + t;
+		t = "-";
+	for(i := len is - 1; i >= 0; i--)
+		t[len t] = is[i];
+	if(fs != "")
+		t += "." + fs;
 	return t;
 }
 

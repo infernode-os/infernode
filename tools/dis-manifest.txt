@@ -761,6 +761,7 @@ dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charongate.dis
 dis/tests/charonsignin.dis
+dis/tests/charon_toolbench.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
 dis/tests/codec_race.dis

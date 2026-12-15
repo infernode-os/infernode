@@ -33,6 +33,7 @@ TARG=\
 	charongate.dis\
 	charonsignin.dis\
 	charonsite.dis\
+	charon_toolbench.dis\
 	formbench.dis\
 	feedrate.dis\
 	idlepoll.dis\

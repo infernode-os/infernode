@@ -3910,7 +3910,9 @@ unary(x: ref Node.Unary, r: int)
 {
 	case x.op {
 	"typeof" =>
-		pick id := x.arg {
+		# typeof (x), typeof ((x)): the reference is the name's still
+		# (it threw ReferenceError for an undeclared name in parentheses)
+		pick id := unparen(x.arg) {
 		Ident =>
 			getname(id.name, r, 1);
 			e2(Otypeof, r, r);

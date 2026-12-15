@@ -548,6 +548,8 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# typeof of an undeclared name in parentheses is "undefined"
+	t.assertseq(ev(js, "(() => typeof (notdeclared) + typeof ((notdeclared)))()"), "undefinedundefined", "typeof (x)");
 	# a destructuring assignment's property target is evaluated before the
 	# value is taken; its key converted and the store made after
 	t.assertseq(ev(js, "{ const log = []; const src = { [Symbol.iterator]() { let i = 0; return { next() { log.push('step'); return {done: i++ > 0, value: i} } } } }; const tgt = () => { log.push('target'); return { set p(v) { log.push('set') } } }; const key = () => { log.push('key'); return { toString() { log.push('str'); return 'p' } } }; [tgt()[key()]] = src; ({ a: tgt().p } = { get a() { log.push('get') } }); log.join() }"),

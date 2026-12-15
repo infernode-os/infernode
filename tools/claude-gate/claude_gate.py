@@ -64,6 +64,14 @@ from aiohttp import web
 
 log = logging.getLogger("claude-gate")
 
+
+def cli_stderr(line):
+    line = line.rstrip()
+    if line:
+        log.warning("cli: %s", line)
+        if "root/sudo" in line:
+            log.error("the Claude CLI refuses bypassPermissions as root: run the gate as an ordinary user")
+
 HOST = os.environ.get("CLAUDE_GATE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CLAUDE_GATE_PORT", "11435"))
 MOCK = os.environ.get("CLAUDE_GATE_MOCK", "") == "1"
@@ -707,6 +715,10 @@ if not MOCK:
             disallowed_tools=list(BUILTIN_TOOLS),
             tools=[],                        # dropped if SDK predates it
             permission_mode="bypassPermissions",
+            # The CLI's own standard error, in the gate's log: a CLI that
+            # will not start (as root it refuses bypassPermissions) was
+            # only "exit code 1, check stderr output", with no stderr.
+            stderr=cli_stderr,
             setting_sources=[],              # never load host CLAUDE.md etc.
             strict_mcp_config=True,          # ignore host MCP configs
             max_turns=100,

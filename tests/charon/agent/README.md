@@ -27,8 +27,16 @@ pages, and the model is reached through `claude-gate` (the Claude CLI).
 ./build-linux-amd64.sh headless            # emu, tools, dis
 pip install --break-system-packages -r tools/claude-gate/requirements.txt
 ip addr add 11.22.33.44/32 dev lo          # as root: see below
-# the CLI signed in, or CLAUDE_CODE_OAUTH_TOKEN=... in ~/.config/claude-gate/env (mode 600)
+# the token (`claude setup-token` on a machine signed in) for the gate's user:
+useradd -m gate
+install -d -m 700 -o gate ~gate/.config/claude-gate
+echo CLAUDE_CODE_OAUTH_TOKEN=... > ~gate/.config/claude-gate/env    # mode 600, owner gate
+install -m 644 -o gate /root/.ccr/ca-bundle.crt ~gate/ca-bundle.crt    # where a proxy re-signs TLS
 ```
+
+The CLI will not run the gate's `bypassPermissions` as root, so when
+`run.py` is root it starts the gate as `GATE_USER` (default `gate`), with
+that user's home and token file.
 
 `webfetch` refuses loopback and private addresses (`publicnet(2)`), so for
 the two to be compared on the same pages the site is reached at an
@@ -44,6 +52,7 @@ tests/charon/agent/run.py -m sonnet                 # all scenarios, scripts off
 tests/charon/agent/run.py -m sonnet --scripts on -o s06,s11,s15
 tests/charon/agent/run.py -m sonnet -t webfetch -o s01,s02,s07,s08,s13
 tests/charon/agent/run.py --mock -o m00             # the stack's plumbing, unbilled
+tests/charon/agent/run.py -t read,write,list --grant /mnt/charon:rw   # refused: see FINDINGS 6
 ```
 
 `run.py` prints a line per scenario (PASS/FAIL, wall time, time in the

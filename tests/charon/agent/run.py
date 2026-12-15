@@ -44,17 +44,21 @@ ap.add_argument("--scripts", default="off")
 ap.add_argument("-o", "--only", default="")
 ap.add_argument("--tag", default="")
 ap.add_argument("--mock", action="store_true")
+ap.add_argument("--grant", default="", help="paths granted to the agent's tools, as tools9p -p takes them (e.g. /mnt/charon:rw)")
 ap.add_argument("--timeout", type=int, default=420)
 ap.add_argument("--addr", default=os.environ.get("BENCH_ADDR", "11.22.33.44"))
 args = ap.parse_args()
 
-tag = args.tag or "%s-%s-js%s" % (args.model, args.tools.replace(",", "+"), args.scripts)
+tag = args.tag or "%s-%s%s-js%s" % (args.model, args.tools.replace(",", "+"), "-grant" if args.grant else "", args.scripts)
 W = os.path.join(ROOT, "tmp/agentgrind", tag)
 os.makedirs(W, exist_ok=True)
 EMU = os.environ.get("EMU", os.path.join(ROOT, "emu/Linux/o.emu"))
 SITE_PORT = 22000 + os.getpid() % 3000
 GATE_PORT = 11535 + os.getpid() % 200
 RELAY_PORT = GATE_PORT + 300
+# the Claude CLI will not run bypassPermissions as root: as root, the gate
+# is run as this user (its ~/.config/claude-gate/env holds the token)
+GATE_USER = os.environ.get("GATE_USER", "gate")
 SITELOG = os.path.join(W, "site.jsonl")
 RELAYLOG = os.path.join(W, "relay.jsonl")
 procs = []
@@ -74,12 +78,11 @@ signal.signal(signal.SIGTERM, stop_all)
 
 
 def gate_env():
-    env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)
-    # the session's own Claude Code settings must not reach the gate's CLI
-    for k in list(env):
-        if k.startswith(("CLAUDE_CODE_", "CLAUDECODE", "ANTHROPIC_BASE_URL")) and k != "CLAUDE_CODE_OAUTH_TOKEN":
-            env.pop(k, None)
+    # a clean environment: the gate's CLI must not take the settings of
+    # whatever Claude session started the run (its base URL, its own login)
+    keep = ("PATH", "HOME", "LANG", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+            "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
     envf = os.path.expanduser("~/.config/claude-gate/env")
     if os.path.exists(envf):
         for line in open(envf):
@@ -88,12 +91,25 @@ def gate_env():
                 k, v = line.split("=", 1)
                 env[k.strip()] = v.strip().strip("'\"")
     env["CLAUDE_GATE_PORT"] = str(GATE_PORT)
+    if os.geteuid() == 0 and GATE_USER:
+        # the CLI refuses bypassPermissions as root; the gate runs as GATE_USER,
+        # with that user's home, token file and a copy of the CA bundle
+        home = os.path.expanduser("~" + GATE_USER)
+        env["HOME"] = home
+        envf = os.path.join(home, ".config/claude-gate/env")
+        for line in open(envf):
+            if "=" in line and not line.startswith("#"):
+                k, v = line.strip().split("=", 1)
+                env[k] = v
+        for k in ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+            if os.path.exists(os.path.join(home, "ca-bundle.crt")):
+                env[k] = os.path.join(home, "ca-bundle.crt")
     if args.mock:
         env["CLAUDE_GATE_MOCK"] = "1"
     return env
 
 
-def up(url, n=100):
+def up(url, n=600):
     for _ in range(n):
         try:
             urllib.request.urlopen(url, timeout=1)
@@ -172,7 +188,7 @@ def run_one(sid, what, task, check):
     taskt = task.format(B=base)
     open(os.path.join(d, "task"), "w").write(taskt + "\n")
     rc = RC.format(tag=tag, id=sid, scripts=args.scripts, relay=RELAY_PORT, model=args.model,
-                   tools=" ".join(args.tools.split(",")))
+                   tools=" ".join(["-p " + g for g in args.grant.split(",") if g] + args.tools.split(",")))
     open(os.path.join(d, "run.rc"), "w").write(rc)
     nsite, nrelay = len(lines(SITELOG)), len(lines(RELAYLOG))
     emu = subprocess.Popen([EMU, "-c1", "-pheap=512m", "-pmain=512m", "-pimage=512m", "-r" + ROOT,
@@ -222,6 +238,9 @@ def run_one(sid, what, task, check):
     reqs = lines(SITELOG)[nsite:]
     model = lines(RELAYLOG)[nrelay:]
     ok, note = check(reqs, ans, asked)
+    t9err = rd("tools9p.err")
+    if "tools9p:" in t9err and ("not grantable" in t9err or "usage" in t9err or "invalid" in t9err):
+        ok, note = False, "SETUP: " + t9err.strip().splitlines()[0]
     calls = [t for m in model for t in m["tools"]]
     mtime = sum(m["t1"] - m["t0"] for m in model)
     wall = (tend - tstart) if tstart and tend else None
@@ -243,10 +262,20 @@ def run_one(sid, what, task, check):
     return res
 
 
+def ensure_addr():
+    # the public-range alias webfetch needs (see the header); made again
+    # if missing, where we may (a restarted container loses it)
+    out = subprocess.run(["ip", "-o", "addr", "show", "lo"], capture_output=True, text=True).stdout
+    if args.addr not in out and args.addr != "127.0.0.1":
+        subprocess.run(["ip", "addr", "add", args.addr + "/32", "dev", "lo"])
+
+
 def main():
+    ensure_addr()
     site = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "site.py"), str(SITE_PORT), SITELOG])
     procs.append(site)
-    gate = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools/claude-gate/claude_gate.py")],
+    pre = ["runuser", "-u", GATE_USER, "--"] if os.geteuid() == 0 and GATE_USER and not args.mock else []
+    gate = subprocess.Popen(pre + [sys.executable, os.path.join(ROOT, "tools/claude-gate/claude_gate.py")],
                             env=gate_env(), stdout=open(os.path.join(W, "gate.log"), "a"), stderr=subprocess.STDOUT,
                             cwd="/tmp")
     procs.append(gate)
@@ -254,10 +283,12 @@ def main():
                               str(RELAY_PORT), RELAYLOG], stdout=open(os.path.join(W, "relay.log"), "a"),
                              stderr=subprocess.STDOUT)
     procs.append(relay)
-    if not (up("http://%s:%d/" % (args.addr, SITE_PORT)) and up("http://127.0.0.1:%d/health" % GATE_PORT)
-            and up("http://127.0.0.1:%d/v1/models" % RELAY_PORT)):
-        print("site, gate or relay did not come up; see", W)
-        stop_all()
+    for name, url in (("site", "http://%s:%d/" % (args.addr, SITE_PORT)),
+                      ("gate", "http://127.0.0.1:%d/health" % GATE_PORT),
+                      ("relay", "http://127.0.0.1:%d/v1/models" % RELAY_PORT)):
+        if not up(url):
+            print(name, "did not come up at", url, "; see", W)
+            stop_all()
     only = set(x for x in args.only.split(",") if x)
     out = []
     for sid, what, task, check in SCENARIOS:

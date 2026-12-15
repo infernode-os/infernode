@@ -477,7 +477,7 @@ doread(args: string): string
 		return readfile(BROWSER_DIR + "/links");
 	if(target == "forms")
 		return readfile(BROWSER_DIR + "/forms");
-	return "error: read target must be: body, url, title, links, or forms";
+	return "error: read target must be: body, url, title, links, forms, or hidden";
 }
 
 dosearch(query: string): string

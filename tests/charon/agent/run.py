@@ -35,7 +35,6 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../../.."))
 sys.path.insert(0, HERE)
-from scenarios import SCENARIOS  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("-m", "--model", default="sonnet")
@@ -44,15 +43,23 @@ ap.add_argument("--scripts", default="off")
 ap.add_argument("-o", "--only", default="")
 ap.add_argument("--tag", default="")
 ap.add_argument("--mock", action="store_true")
+ap.add_argument("--set", default="site", help="site (scenarios.py, the local site) or research (research.py, the live web)")
+ap.add_argument("--brave", default="", help="a file holding a Brave Search key, put in the emulator's factotum for websearch")
 ap.add_argument("--grant", default="", help="paths granted to the agent's tools, as tools9p -p takes them (e.g. /mnt/charon:rw)")
 ap.add_argument("--timeout", type=int, default=420)
 ap.add_argument("--addr", default=os.environ.get("BENCH_ADDR", "11.22.33.44"))
 args = ap.parse_args()
+if args.set == "research":
+    from research import SCENARIOS  # noqa: E402
+    if "BENCH_ADDR" not in os.environ:
+        args.addr = "127.0.0.1"	# the site is not used: no alias needed
+else:
+    from scenarios import SCENARIOS  # noqa: E402
 
 tag = args.tag or "%s-%s%s-js%s" % (args.model, args.tools.replace(",", "+"), "-grant" if args.grant else "", args.scripts)
 W = os.path.join(ROOT, "tmp/agentgrind", tag)
 os.makedirs(W, exist_ok=True)
-EMU = os.environ.get("EMU", os.path.join(ROOT, "emu/Linux/o.emu"))
+EMU = os.environ.get("EMU", os.path.join(ROOT, "emu/%s/o.emu" % ("MacOSX" if sys.platform == "darwin" else "Linux")))
 SITE_PORT = 22000 + os.getpid() % 3000
 GATE_PORT = 11535 + os.getpid() % 200
 RELAY_PORT = GATE_PORT + 300
@@ -149,7 +156,7 @@ wm/charon -h about:blank >[2] $o/charon.err &
 for i in 1 2 3 4 5 6 7 8 9 10 {{ if {{! ftest -e '#scharon/fs'}} {{ sleep 1 }} }}
 mount -A '#scharon/fs' /mnt/charon
 echo scripts {scripts} > /mnt/charon/ctl
-llmsrv -b openai -u http://127.0.0.1:{relay}/v1 -M {model} >[2] $o/llmsrv.err &
+{brave}llmsrv -b openai -u http://127.0.0.1:{relay}/v1 -M {model} >[2] $o/llmsrv.err &
 sleep 1
 /dis/veltro/tools9p.dis {tools} >[2] $o/tools9p.err &
 sleep 2
@@ -187,7 +194,16 @@ def run_one(sid, what, task, check):
     base = "http://%s:%d" % (args.addr, SITE_PORT)
     taskt = task.format(B=base)
     open(os.path.join(d, "task"), "w").write(taskt + "\n")
-    rc = RC.format(tag=tag, id=sid, scripts=args.scripts, relay=RELAY_PORT, model=args.model,
+    brave = ""
+    if args.brave:
+        # the key's file copied where the emulator reads it, given to its
+        # factotum, and removed: websearch asks factotum, never a file
+        kf = os.path.join(d, "brave.key")
+        k = open(args.brave).read().strip()
+        with open(os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            f.write("key proto=pass service=brave user=brave !password=%s\n" % k)
+        brave = "cat $o/brave.key > /mnt/factotum/ctl\nrm $o/brave.key\n"
+    rc = RC.format(tag=tag, id=sid, scripts=args.scripts, relay=RELAY_PORT, model=args.model, brave=brave,
                    tools=" ".join(["-p " + g for g in args.grant.split(",") if g] + args.tools.split(",")))
     open(os.path.join(d, "run.rc"), "w").write(rc)
     nsite, nrelay = len(lines(SITELOG)), len(lines(RELAYLOG))
@@ -265,6 +281,8 @@ def run_one(sid, what, task, check):
 def ensure_addr():
     # the public-range alias webfetch needs (see the header); made again
     # if missing, where we may (a restarted container loses it)
+    if args.addr == "127.0.0.1" or not any(os.access(os.path.join(p, "ip"), os.X_OK) for p in os.environ.get("PATH", "").split(":")):
+        return
     out = subprocess.run(["ip", "-o", "addr", "show", "lo"], capture_output=True, text=True).stdout
     if args.addr not in out and args.addr != "127.0.0.1":
         subprocess.run(["ip", "addr", "add", args.addr + "/32", "dev", "lo"])

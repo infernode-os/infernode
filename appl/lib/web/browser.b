@@ -1254,25 +1254,75 @@ Session.links(s: self ref Session): array of ref Link
 	r: list of ref Link;
 	for(n := 1; n < d.n; n++) {
 		nd := d.nodes[n];
-		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Ta && nd.tag != Dom->Tarea)
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
-		if(!d.hasattr(n, "href"))
-			continue;
-		u := resolve(d.url, d.attr(n, "href"));
-		if(lower(scheme(u)) == "javascript")
-			continue;
-		t := squash(d.textof(n));
-		if(t == "") {
-			if((img := d.find(n, Dom->Timg)) != 0)
-				t = d.attr(img, "alt");
-			if(t == "")
-				t = d.attr(n, "title");
-			if(t == "")
-				t = d.attr(n, "alt");
+		case nd.tag {
+		Dom->Ta or Dom->Tarea =>
+			if(!d.hasattr(n, "href")) {
+				if(scriptonly(d, n))
+					r = ref Link(n, "-", linktext(d, n)) :: r;
+				continue;
+			}
+			u := resolve(d.url, d.attr(n, "href"));
+			if(lower(scheme(u)) == "javascript") {
+				# a link a script acts on: follow clicks it
+				r = ref Link(n, "-", linktext(d, n)) :: r;
+				continue;
+			}
+			r = ref Link(n, u, linktext(d, n)) :: r;
+		Dom->Tiframe or Dom->Tframe =>
+			# a frame's document is not in text (charon(1), BUGS):
+			# its address is a link to it, so a reader can go there
+			src := d.attr(n, "src");
+			if(src == "")
+				continue;
+			u := resolve(d.url, src);
+			case lower(scheme(u)) {
+			"http" or "https" or "file" =>
+				t := d.attr(n, "title");
+				if(t == "")
+					t = d.attr(n, "name");
+				r = ref Link(n, u, squash("[frame] " + t)) :: r;
+			}
+		* =>
+			if(!iscontrol(d, n) && scriptonly(d, n))
+				r = ref Link(n, "-", linktext(d, n)) :: r;
 		}
-		r = ref Link(n, u, squash(t)) :: r;
 	}
 	return toarray(r);
+}
+
+# A link's or control's text as shown, else its image's alt, its
+# aria-label, its title.
+linktext(d: ref Doc, n: int): string
+{
+	t := squash(d.textof(n));
+	if(t == "") {
+		if((img := d.find(n, Dom->Timg)) != 0)
+			t = d.attr(img, "alt");
+		if(t == "")
+			t = d.attr(n, "aria-label");
+		if(t == "")
+			t = d.attr(n, "title");
+		if(t == "")
+			t = d.attr(n, "alt");
+	}
+	return squash(t);
+}
+
+# An element a person clicks that only a page's script acts on: it has
+# an onclick, or says it is a button or link (an ARIA role) and has no
+# address.  A listener added by addEventListener leaves no attribute
+# and is not seen here.  follow clicks it, as it follows a link.
+scriptonly(d: ref Doc, n: int): int
+{
+	if(d.hasattr(n, "onclick"))
+		return 1;
+	case lower(d.attr(n, "role")) {
+	"button" or "link" or "menuitem" or "tab" or "option" or "switch" =>
+		return 1;
+	}
+	return 0;
 }
 
 toarray(l: list of ref Link): array of ref Link
@@ -1320,6 +1370,8 @@ Session.follow(s: self ref Session, n: int): string
 	a := s.links();
 	if(n < 1 || n > len a)
 		return sys->sprint("no link %d", n);
+	if(a[n-1].url == "-")
+		return s.click(a[n-1].node);	# a script acts on it
 	return navigate(s, a[n-1].url, "GET", nil, nil, Hnew);
 }
 
@@ -1505,7 +1557,8 @@ kindof(d: ref Doc, n: int): string
 
 field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 {
-	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"));
+	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"),
+		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil);
 	case f.kind {
 	"file" =>
 		for(; chosen != nil; chosen = tl chosen)
@@ -1531,7 +1584,10 @@ field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 			}
 			ops = (v, label, sel) :: ops;
 		}
-		if(!got)
+		# a select of one choice with none marked shows and sends its
+		# first; one of several with none chosen sends nothing (HTML
+		# 4.10.7, 4.10.21.4: it sent its first, a choice nobody made)
+		if(!got && !f.multiple)
 			f.value = first;
 		for(; ops != nil; ops = tl ops)
 			f.options = hd ops :: f.options;
@@ -1572,10 +1628,12 @@ Session.fields(s: self ref Session): array of ref Field
 	d := pg.doc;
 	(forms, nil, order) := formnumbers(d);
 	fl := dom->flat(d);
+	labels := labelsof(d, fl);
 	r: list of ref Field;
 	for(k := 0; k < len order; k++)
 		if(iscontrol(d, n := order[k])) {
 			f := field(d, forms[n], n, chosenof(s, pg));
+			f.label = accname(d, n, labels);
 			# a button's label, as shown: a component's is often what
 			# the page put in its slot
 			if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
@@ -1622,7 +1680,10 @@ fieldstext(a: array of ref Field): string
 		v := oneline(f.value);
 		if(f.kind == "password")
 			v = masked(v);
-		r += sys->sprint("%d %d %s %s %s", f.form, f.node, f.kind, name, v);
+		kind := f.kind;
+		if(f.multiple)
+			kind = "select-multiple";	# as HTML's type names it
+		r += sys->sprint("%d %d %s %s %s", f.form, f.node, kind, name, v);
 		if(f.checked)
 			r += " checked";
 		if(f.disabled)
@@ -1630,6 +1691,9 @@ fieldstext(a: array of ref Field): string
 		if(f.readonly)
 			r += " readonly";
 		r += "\n";
+		# what a person reads it as, where that is not already its value
+		if(f.label != "" && f.label != f.value)
+			r += "\tlabel " + oneline(f.label) + "\n";
 		for(o := f.options; o != nil; o = tl o) {
 			(v, label, sel) := hd o;
 			r += "\toption " + word(v) + " " + oneline(label);
@@ -1639,6 +1703,80 @@ fieldstext(a: array of ref Field): string
 		}
 	}
 	return r;
+}
+
+# The labels of a document's controls (HTML 4.10.4): a label's for names
+# a control by its id, in the label's own tree; with none, it labels the
+# first control inside it.  (node, text) pairs.
+labelsof(d: ref Doc, f: ref Dom->Flat): list of (int, string)
+{
+	ids: list of (string, int);
+	for(c := d.n - 1; c >= 1; c--)
+		if(iscontrol(d, c) && (id := d.attr(c, "id")) != "")
+			ids = (id, c) :: ids;	# in document order
+	r: list of (int, string);
+	for(m := d.n - 1; m >= 1; m--) {
+		nd := d.nodes[m];
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Tlabel)
+			continue;
+		c := 0;
+		if(d.hasattr(m, "for")) {
+			id := d.attr(m, "for");
+			for(l := ids; l != nil && c == 0; l = tl l)
+				if((hd l).t0 == id && samescope(f, (hd l).t1, m))
+					c = (hd l).t1;
+		} else
+			for(c = nextin(d, m, m); c != 0 && !iscontrol(d, c); c = nextin(d, c, m))
+				;
+		if(c != 0 && (t := squash(plaintext(d, m))) != "")
+			r = (c, t) :: r;	# in document order
+	}
+	return r;
+}
+
+# The text in n, leaving out what the controls in it show (a select's
+# options, a textarea's text, a button's label), scripts and styles.
+plaintext(d: ref Doc, n: int): string
+{
+	nd := d.nodes[n];
+	if(nd.kind == Dom->Text)
+		return nd.text;
+	if(nd.kind != Dom->Element)
+		return "";
+	case nd.tag {
+	Dom->Tselect or Dom->Ttextarea or Dom->Tbutton or Dom->Tscript or Dom->Tstyle =>
+		return "";
+	}
+	t := "";
+	for(c := nd.first; c != 0; c = d.nodes[c].next)
+		t += plaintext(d, c);
+	return t;
+}
+
+# A control's name as a person reads it, in short from accname 1.2:
+# the text of what aria-labelledby names, aria-label, its labels in
+# document order, then title and placeholder.
+accname(d: ref Doc, n: int, labels: list of (int, string)): string
+{
+	t := "";
+	if((ids := d.attr(n, "aria-labelledby")) != "") {
+		(nil, l) := sys->tokenize(ids, " \t\n");
+		for(; l != nil; l = tl l)
+			if((e := byid(d, hd l)) != 0)
+				t += " " + plaintext(d, e);
+		if((t = squash(t)) != "")
+			return t;
+	}
+	if((t = squash(d.attr(n, "aria-label"))) != "")
+		return t;
+	for(; labels != nil; labels = tl labels)
+		if((hd labels).t0 == n)
+			t += " " + (hd labels).t1;
+	if((t = squash(t)) != "")
+		return t;
+	if((t = squash(d.attr(n, "title"))) != "")
+		return t;
+	return squash(d.attr(n, "placeholder"));
 }
 
 # What a password field holds, as the page's files show it: whether it
@@ -2018,7 +2156,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
 					q = (f.name, (hd o).t0, "") :: q;
-			if(f.options != nil && !anyselected(f.options))
+			if(f.options != nil && !anyselected(f.options) && !f.multiple)
 				q = (f.name, f.value, "") :: q;
 		"password" =>
 			q = (f.name, f.value, "password") :: q;

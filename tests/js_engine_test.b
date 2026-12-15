@@ -520,6 +520,25 @@ testJsdiff(t: ref T)
 	};
 	for(i = 0; i < len more; i++)
 		t.assertseq(ev(js, more[i].t0), more[i].t1, more[i].t0);
+	# dates in the forms V8 reads beyond the standard's (each was NaN)
+	dates := array[] of {
+		("Sun, 05 Jan 2020 10:20:30 +0200", "2020-01-05T08:20:30.000Z"),
+		("2020/01/05 10:20 UTC", "2020-01-05T10:20:00.000Z"),
+		("01/05/2020 10:20:30 GMT", "2020-01-05T10:20:30.000Z"),
+		("2020-01-05 10:20:30 UTC", "2020-01-05T10:20:30.000Z"),
+		("2020-01-05 10:20 +0530", "2020-01-05T04:50:00.000Z"),
+		("5 January 2020 10:20 PM GMT", "2020-01-05T22:20:00.000Z"),
+		("01 Jan 70 00:00:00 GMT", "1970-01-01T00:00:00.000Z"),
+		("Dec 21 2020 7:20 am EST", "2020-12-21T12:20:00.000Z"),
+		("Sep 2026 GMT", "2026-09-01T00:00:00.000Z"),
+		("2026/11 UTC", "2026-11-01T00:00:00.000Z"),
+		("Wed Dec 31 1969 19:00:00 GMT-0500 (EST)", "1970-01-01T00:00:00.000Z"),
+	};
+	for(i = 0; i < len dates; i++)
+		t.assertseq(ev(js, "new Date('" + dates[i].t0 + "').toISOString()"), dates[i].t1, "Date: " + dates[i].t0);
+	bad := array[] of {"Mon, 32 Jan 2020 00:00:00 GMT", "Dec 04 6 PM GMT", "1/13 5:51.7888 GMT", "Sep 30 -0530"};
+	for(i = 0; i < len bad; i++)
+		t.assertseq(ev(js, "String(Date.parse('" + bad[i] + "'))"), "NaN", "Date: not a date: " + bad[i]);
 	js->shutdown();
 }
 

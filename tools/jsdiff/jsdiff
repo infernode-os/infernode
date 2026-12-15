@@ -37,7 +37,9 @@ def runours(path):
 	# the program's path as the emulator sees it: under ROOT
 	rel = '/' + os.path.relpath(path, ROOT)
 	try:
-		p = subprocess.run([EMU] + EMUFLAGS + ['-pheap=512m', '-pmain=512m', '-r' + ROOT, '/dis/js.dis', rel],
+		# local time as node's (TZ=UTC): the tree's zone is London's
+		p = subprocess.run([EMU] + EMUFLAGS + ['-pheap=512m', '-pmain=512m', '-r' + ROOT, 'sh', '-c',
+			'bind /locale/GMT /locale/timezone; /dis/js.dis ' + rel],
 			capture_output=True, timeout=TIMEOUT, env=dict(os.environ, TZ='UTC'))
 		out = p.stdout.decode('utf-8', 'replace')
 		err = p.stderr.decode('utf-8', 'replace')

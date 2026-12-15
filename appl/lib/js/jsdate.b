@@ -748,75 +748,236 @@ dimonth(y: real, m: int): real
 	return real d;
 }
 
-# "Tue Oct 10 2026 09:00:00 GMT+0100" and "Tue, 10 Oct 2026 09:00:00 GMT" and the like
+# The formats the standard leaves to the implementation, as V8 reads
+# them (its legacy date parser), since pages are written against it:
+# "Tue Oct 10 2026 09:00:00 GMT+0100 (BST)", "Tue, 10 Oct 2026 09:00:00
+# +0100", "10/31/2026 9:00 PM", "2026/10/31", "2026-10-31 09:00:00",
+# "Oct 31, 26".  Words before the first number are passed over (a day's
+# name); a month's name, AM and PM, UT, UTC, GMT and Z are read; text in
+# parentheses is a comment.  Three numbers with no month's name are
+# year, month and day when the first cannot be a day (or has three
+# digits or more), else month, day and year; with a month's name the
+# other two are day and year, the year first if it cannot be a day.  A
+# year below 50 is 20xx and below 100 19xx; one not given is 2001.  With
+# no zone the time is local; EST, CDT and the like are their offsets.  (It took only the first two shapes: the
+# rest were NaN.)
 parseloose(s: string): real
 {
-	(nil, f) := sys->tokenize(s, " ,");
-	year := -1.0;
+	comp := array[3] of int;
+	cdig := array[3] of int;
+	ncomp := 0;
 	mon := -1;
-	dd := -1;
-	hh := 0;
-	mm := 0;
-	ss := 0;
-	off := 0.0;
-	haveoff := 0;
-	for(; f != nil; f = tl f) {
-		w := hd f;
-		m := monthindex(w);
-		if(m >= 0) {
-			mon = m;
+	tm := array[3] of {* => 0};
+	ntime := 0;
+	intime := 0;
+	ms := 0;
+	ampm := -1;
+	tzset := 0;
+	tzsign := 0;
+	off := 0;
+	sawnum := 0;
+	i := 0;
+	for(;;) {
+		if(i >= len s)
+			break;
+		c := s[i];
+		if(c == '(') {
+			depth := 0;
+			for(; i < len s; i++) {
+				if(s[i] == '(')
+					depth++;
+				else if(s[i] == ')' && --depth == 0)
+					break;
+			}
+			i++;
 			continue;
 		}
-		if(dayindex(w) >= 0)
+		if(c == ' ' || c == ',' || c == '\t' || c == '\n' || c == '\r') {
+			i++;
 			continue;
-		if(len w >= 3 && w[0:3] == "GMT" || w == "UTC" || w == "Z") {
-			haveoff = 1;
-			r := w[3:];
-			if(w == "UTC" || w == "Z")
-				r = "";
-			if(len r >= 5 && (r[0] == '+' || r[0] == '-')) {
-				(oh, nil) := digits(r, 1, 2);
-				(om, nil) := digits(r, 3, 2);
-				if(oh < 0 || om < 0)
+		}
+		if(c >= '0' && c <= '9') {
+			st := i;
+			n := 0;
+			while(i < len s && s[i] >= '0' && s[i] <= '9') {
+				if(i - st >= 9)
 					return nan;
-				off = real (oh * 60 + om) * 60000.0;
-				if(r[0] == '-')
-					off = -off;
+				n = n * 10 + s[i] - '0';
+				i++;
+			}
+			nd := i - st;
+			sawnum = 1;
+			if(tzsign != 0) {
+				# +hhmm, +hh:mm or +hh
+				h := n;
+				m := 0;
+				if(nd > 2) {
+					h = n / 100;
+					m = n % 100;
+				} else if(i < len s && s[i] == ':') {
+					(m, i) = digits(s, i + 1, 2);
+					if(m < 0)
+						return nan;
+				}
+				if(h > 23 || m > 59)
+					return nan;
+				off = tzsign * (h * 60 + m);
+				tzset = 1;
+				tzsign = 0;
+				continue;
+			}
+			# a minute or second past 59 is read as a date's number, as V8
+			# reads it ("5:53:60" is 1960)
+			if(intime && n > 59)
+				intime = 0;
+			else if(intime || i < len s && s[i] == ':' && ntime == 0) {
+				if(ntime == 3)
+					return nan;
+				tm[ntime++] = n;
+				intime = 0;
+				if(i < len s && s[i] == ':') {
+					intime = 1;
+					i++;
+				} else if(i < len s && s[i] == '.' && ntime == 2)
+					return nan;	# hh:mm.fraction is not a time
+				else if(i < len s && s[i] == '.' && ntime == 3) {
+					i++;
+					st = i;
+					while(i < len s && s[i] >= '0' && s[i] <= '9')
+						i++;
+					f := s[st:i] + "000";
+					ms = int f[0:3];
+				}
+				continue;
+			}
+			if(ncomp == 3)
+				return nan;
+			comp[ncomp] = n;
+			cdig[ncomp] = nd;
+			ncomp++;
+			if(i < len s && (s[i] == '/' || s[i] == '-' || s[i] == '.') && ntime == 0)
+				i++;
+			continue;
+		}
+		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			st := i;
+			while(i < len s && (s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' || s[i] == '.'))
+				i++;
+			w := tolower(s[st:i]);
+			case w {
+			"am" =>
+				ampm = 0;
+			"pm" =>
+				ampm = 12;
+			"ut" or "utc" or "gmt" or "z" =>
+				tzset = 1;
+				off = 0;
+			"est" or "edt" or "cst" or "cdt" or "mst" or "mdt" or "pst" or "pdt" =>
+				# the North American zones V8 knows
+				tzset = 1;
+				case w[0] {
+				'e' => off = -5 * 60;
+				'c' => off = -6 * 60;
+				'm' => off = -7 * 60;
+				'p' => off = -8 * 60;
+				}
+				if(w[1] == 'd')
+					off += 60;
+			"t" =>
+				;
+			* =>
+				if((m := monthindex(w)) >= 0)
+					mon = m;
+				else if(dayindex(w) >= 0 || !sawnum)
+					;
+				else
+					return nan;
 			}
 			continue;
 		}
-		if(len w > 0 && w[0] == '(')
-			break;
-		if(hasch(w, ':')) {
-			(nil, parts) := sys->tokenize(w, ":");
-			if(len parts < 2)
-				return nan;
-			hh = int hd parts;
-			mm = int hd tl parts;
-			if(len parts > 2)
-				ss = int hd tl tl parts;
+		if((c == '+' || c == '-') && (ntime > 0 || tzset)) {
+			tzsign = 1;
+			if(c == '-')
+				tzsign = -1;
+			i++;
 			continue;
 		}
-		if(isdigits(w)) {
-			v := int w;
-			if(dd < 0 && len w <= 2)
-				dd = v;
-			else
-				year = real v;
-			continue;
-		}
-		if(len w > 1 && w[0] == '-' && isdigits(w[1:])) {
-			year = -real int w[1:];
+		# a separator right after a number was taken with it: a sign
+		# alone is not a date's
+		if(c == '/' || c == '.') {
+			i++;
 			continue;
 		}
 		return nan;
 	}
-	if(year < -271821.0 || mon < 0 || dd < 0)
+	if(tzsign != 0 || ncomp == 0)
 		return nan;
-	t := makedate(makeday(year, real mon, real dd), maketime(real hh, real mm, real ss, 0.0));
-	if(haveoff)
-		return timeclip(t - off);
+	y, m, d: int;
+	ydig := 0;
+	if(mon < 0) {
+		if(ncomp == 3 && (cdig[0] >= 3 || !isday(comp[0]))) {
+			(y, m, d) = (comp[0], comp[1], comp[2]);
+			ydig = cdig[0];
+		} else if(ncomp == 2 && (cdig[0] >= 3 || !isday(comp[0]))) {
+			# "2026/11", "32/1": a year and a month, the first
+			(y, m, d) = (comp[0], comp[1], 1);
+			ydig = cdig[0];
+		} else if(ncomp >= 2) {
+			(m, d) = (comp[0], comp[1]);
+			y = 2001;
+			ydig = 4;
+			if(ncomp == 3) {
+				y = comp[2];
+				ydig = cdig[2];
+			}
+		} else
+			return nan;
+		m--;
+	} else {
+		m = mon;
+		if(ncomp == 1 && isday(comp[0]) && cdig[0] <= 2) {
+			d = comp[0];
+			y = 2001;
+			ydig = 4;
+		} else if(ncomp == 1) {
+			# "Sep 2026", "sept 81": a year, the first
+			(y, d) = (comp[0], 1);
+			ydig = cdig[0];
+		} else if(ncomp == 2 && !isday(comp[0])) {
+			(y, d) = (comp[0], comp[1]);
+			ydig = cdig[0];
+		} else if(ncomp == 2) {
+			(d, y) = (comp[0], comp[1]);
+			ydig = cdig[1];
+		} else
+			return nan;
+	}
+	if(ydig <= 2) {
+		if(y < 50)
+			y += 2000;
+		else if(y < 100)
+			y += 1900;
+	}
+	if(m < 0 || m > 11 || !isday(d))
+		return nan;
+	(hh, mm, ss) := (tm[0], tm[1], tm[2]);
+	if(ampm >= 0) {
+		# AM or PM with no time is not one
+		if(ntime == 0 || hh > 12)
+			return nan;
+		hh = hh % 12 + ampm;
+	}
+	if(hh > 24 || mm > 59 || ss > 59 || hh == 24 && (mm != 0 || ss != 0 || ms != 0))
+		return nan;
+	t := makedate(makeday(real y, real m, real d), maketime(real hh, real mm, real ss, real ms));
+	if(tzset)
+		return timeclip(t - real off * 60000.0);
 	return timeclip(utcfromlocal(t));
+}
+
+isday(n: int): int
+{
+	return n >= 1 && n <= 31;
 }
 
 monthindex(w: string): int

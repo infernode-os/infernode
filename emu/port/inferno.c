@@ -77,7 +77,7 @@ static struct
 } pclose;
 
 static void
-fdclose(Fgrp *grp, int fd)
+fdlastclose(Fgrp *grp, int fd)
 {
 	if(fd >= 0)
 		kfgrpclose(grp, fd);
@@ -108,7 +108,7 @@ fdclosepending(void)
 		if(up->killing == 0)
 			up->killing = 1;
 		release();
-		fdclose(p->grp, p->fd);
+		fdlastclose(p->grp, p->fd);
 		free(p);
 		acquire();
 		up->killing = okilling;
@@ -160,7 +160,7 @@ freeFD(Heap *h, int swept)
 		up->killing = 2;
 	destroysave(&ds);	/* release() inside a destroy: heap.c */
 	release();
-	fdclose(handle->grp, handle->fd.fd);
+	fdlastclose(handle->grp, handle->fd.fd);
 	acquire();
 	destroyrestore(&ds);
 	up->killing = okilling;

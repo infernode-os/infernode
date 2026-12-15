@@ -9,7 +9,8 @@ name: iOS (App Store / TestFlight)
 #   pull request / push  -> unsigned archive, checked as App Store
 #   to claude/ios-app-store   validation would check it; screenshots
 #
-# Signing is Xcode's cloud-managed signing under team TJ448C32Q3, with an
+# Signing is Xcode's cloud-managed signing under team TJ448C32Q3 (or the
+# team in the repository variable IOS_APPLE_TEAM, for NERV), with an
 # App Store Connect API key (Admin role) in three repository secrets:
 #   APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID,
 #   APP_STORE_CONNECT_KEY (the .p8 file's text).
@@ -149,6 +150,7 @@ jobs:
       env:
         MARKETING_VERSION: ${{ steps.ver.outputs.version }}
         BUILD_NUMBER: ${{ steps.ver.outputs.build }}
+        APPLE_TEAM: ${{ vars.IOS_APPLE_TEAM }}
         ASC_KEY_ID: ${{ steps.key.outputs.have == '1' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
         ASC_ISSUER_ID: ${{ steps.key.outputs.have == '1' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
         ASC_KEY_PATH: ${{ runner.temp }}/asc/AuthKey.p8

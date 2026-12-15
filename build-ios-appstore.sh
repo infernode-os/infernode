@@ -38,7 +38,14 @@ ARCHIVE="$OUT/InferNode.xcarchive"
 # build of a version numbered above the last, so keep that scheme (UTC).
 MARKETING_VERSION=${MARKETING_VERSION:-0.1}
 BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}
-TEAM=TJ448C32Q3
+# Apple developer team that signs. Synectify Pte Ltd's team by default;
+# NERV Systems LLC's once it has enrolled (set the repository variable
+# IOS_APPLE_TEAM in CI, or APPLE_TEAM here, to its 10-character team ID).
+TEAM=${APPLE_TEAM:-TJ448C32Q3}
+case "$TEAM" in
+	[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]) ;;
+	*) echo "ERROR: APPLE_TEAM must be a 10-character team ID, got '$TEAM'" >&2; exit 1 ;;
+esac
 
 if [ "$(uname -s)" != "Darwin" ]; then
 	echo "ERROR: iOS builds require a macOS host." >&2; exit 1

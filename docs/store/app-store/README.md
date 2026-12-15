@@ -94,7 +94,7 @@ waiting on their answer.
 | N2 | Apple's answer on freeing the name and bundle ID | Apple | asked 15 Dec |
 | N3 | App record under NERV (name InferNode; bundle ID `os.infernode.ios` if freed, otherwise a new one) | Dr Finn, or Claude with a NERV API key | after N1, N2 |
 | N4 | New App Store Connect API key on the NERV account; replace the three repository secrets | Dr Finn | after N1 |
-| N5 | Switch `DEVELOPMENT_TEAM` in project.yml and the team in `ios-release.yml` and this file to NERV's team ID; bundle ID too if it changes; re-run the upload | Claude | after N3, N4 |
+| N5 | Set the repository variable `IOS_APPLE_TEAM` to NERV's team ID (the build script reads it; Synectify's team is the fallback), change the bundle ID in project.yml if Apple gives a new one, re-run the upload | Claude | after N3, N4 |
 | N7 | macOS signing: a Developer ID Application certificate under NERV, then replace `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID` (and `APPLE_ID` / `APPLE_APP_PASSWORD` if notarization moves to another Apple Account) used by `release.yml`. Keep the Synectify membership paid until this is done, so desktop releases keep signing | Dr Finn makes the certificate, Claude the rest | after N1 |
 | N6 | ANSSI declaration in the name of NERV Systems, LLC (france/), filed at least one month before the app is offered in France | Dr Finn signs and files | draft ready, gaps marked |
 

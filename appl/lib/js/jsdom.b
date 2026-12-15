@@ -659,6 +659,7 @@ domnatives(): int
 	method(o, "parse", 2, dn_parse);
 	method(o, "markup", 2, dn_markup);
 	method(o, "box", 1, dn_box);
+	method(o, "image", 1, dn_image);
 	method(o, "computed", 2, dn_computed);
 	method(o, "media", 1, dn_media);
 	method(o, "viewport", 0, dn_viewport);
@@ -1204,6 +1205,16 @@ dn_box(nil: V, a, n: int, nil: V, nil: int): V
 	nbox++;
 	tbox += sys->millisec() - bt0;
 	return objv(arrayof(array[] of {inum(shown), inum(bx), inum(by), inum(bw), inum(bh)}));
+}
+
+# [state, natural width, natural height]: Host.image
+dn_image(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	if(pgh.image == nil)
+		return objv(arrayof(array[] of {inum(0), inum(0), inum(0)}));
+	(st, w, h) := pgh.image(pgh.id, x);
+	return objv(arrayof(array[] of {inum(st), inum(w), inum(h)}));
 }
 
 dn_computed(nil: V, a, n: int, nil: V, nil: int): V

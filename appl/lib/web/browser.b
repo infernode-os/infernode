@@ -3489,7 +3489,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, jsshared);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -4087,6 +4087,37 @@ hfocus(id, n: int)
 	d.kids = nil;
 	d.nchanged = -1;
 	d.gen++;
+}
+
+# Element n's image as the page has it: 0, not here yet; 1, here, with
+# its natural size; 2, it failed.  From the tree as last laid out, and
+# not yet when the document has changed since (the element's source may
+# have: the helper lays the page out after each task that changed it,
+# and sends for what is new).  A page's scripts wait for an image's load
+# event, or look at its complete and naturalWidth, before they show it:
+# BBC lays a grey placeholder over each picture until then, and with
+# complete true and a natural width of 0, which is a broken image's,
+# left it there.
+himage(id, n: int): (int, int, int)
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n || r.pg.root == nil || r.pg.doc.gen != r.laidout)
+		return (0, 0, 0);
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+		b := hd l;
+		if(b.url == nil)
+			continue;
+		for(pl := r.pg.pics; pl != nil; pl = tl pl) {
+			pic := hd pl;
+			if(pic.url != b.url)
+				continue;
+			if(pic.img != nil || pic.svg != nil)
+				return (1, pic.nw, pic.nh);
+			return (2, 0, 0);
+		}
+		return (0, 0, 0);
+	}
+	return (0, 0, 0);
 }
 
 hbox(id, n: int): (int, int, int, int, int)

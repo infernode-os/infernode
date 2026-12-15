@@ -125,6 +125,11 @@ Js: module
 		loaded:	ref fn(id: int);	# the document's scripts run and the window's load event dispatched
 		# called with the lock held: element n has the focus (0: none), for :focus and :focus-within
 		focus:	ref fn(id, n: int);
+		# called with the lock held: element n's image, as the page has
+		# it: (0 not come yet, 1 here, 2 failed; its natural width and
+		# height in CSS px).  An img's complete, naturalWidth and
+		# naturalHeight, and when its load or error event is due.
+		image:	ref fn(id, n: int): (int, int, int);
 		# The scripts every page's realm starts with, compiled: made
 		# by the first realm given it (the host makes it empty, once,
 		# and gives the same one to every page's realm), and used by

@@ -263,7 +263,7 @@ postcmd(cmd, args: string): (string, string, string)
 	case cmd {
 	"click" =>
 		if(n != 1 || !validindex(w[0]))
-			return (nil, nil, "usage: click <node>");
+			return (nil, nil, "usage: click <node>: node is the number in the second field of read forms");
 		return ("click " + w[0], approval, nil);
 	"submit" =>
 		if(n < 1 || n > 2 || !validindex(w[0]) || n == 2 && !validindex(w[1]))
@@ -383,7 +383,7 @@ doset(args: string): string
 {
 	(node, value) := splitfirst(args);
 	if(!validindex(node))
-		return "error: usage: set <node> <value>";
+		return "error: usage: set <node> <value>: node is the number in the second field of read forms, not the control's name";
 	for(i := 0; i < len value; i++)
 		if(value[i] < ' ' && value[i] != '\t')
 			return "error: a value is one line";
@@ -472,6 +472,11 @@ navwait(cmd: string): string
 			# click that loaded nothing (a checkbox) gives the status alone.
 			if(loaded || !maybe)
 				return dostatus() + "\n\n" + readbody();
+			# a follow loads a page unless its link was a control only a
+			# page's script acts on ('-' in read links): with scripts off
+			# nothing ran, and the caller is told why nothing changed
+			if(hasprefix(cmd, "follow ") && scriptsoff())
+				return dostatus() + "\n[nothing loaded: that link is a control a page's script acts on, and the page's scripts are off]";
 			return dostatus();
 		}
 	}
@@ -493,6 +498,16 @@ doread(args: string): string
 	if(target == "forms")
 		return readfile(BROWSER_DIR + "/forms");
 	return "error: read target must be: body, url, title, links, forms, or hidden";
+}
+
+# The browser's scripts setting is off (its settings file: "scripts off").
+scriptsoff(): int
+{
+	(nil, l) := sys->tokenize(readfile(BROWSER_DIR + "/settings"), "\n");
+	for(; l != nil; l = tl l)
+		if(strip(hd l) == "scripts off")
+			return 1;
+	return 0;
 }
 
 # The page's text as a person sees it, and a word on what it leaves out.

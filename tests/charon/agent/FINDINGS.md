@@ -126,3 +126,68 @@ Each is shown by a scenario and reproducible with `probe.sh`.
   say this.
 - A restarted container loses the `11.22.33.44` alias; `run.py` puts it
   back.
+
+## Round 2: the fixes, retested (same day)
+
+Fixed in charonfs/browser and the charon tool (#1445, #1446, #1447,
+#1448; #1451 in part), each exercised by the scenario that found it:
+
+- `forms` gives each control a `\tlabel` line: its name as a person reads
+  it (aria-labelledby, aria-label, its labels, title, placeholder).
+- A multiple select is kind `select-multiple`, with no value when none is
+  chosen, and with none chosen it sends nothing. It used to send its
+  first option, a choice nobody made: on s12 that was a cola nobody
+  ordered.
+- `links` lists a control only a script acts on (onclick, `javascript:`
+  link, ARIA button or link) with the address `-`, which `follow` clicks,
+  and a frame as a `[frame]` link to its page.
+- The tool gives the page's text with the status of every command that
+  loads one. A `follow` that loads nothing with scripts off says why; a
+  `set` or `click` given a name says it wants the node number.
+
+| run | passed |
+|---|---|
+| charon tool, scripts off | 13/15 (was 11): s12 and s14 now pass |
+| charon tool, scripts on (s06, s11, s15) | 3/3 (s15 was a fail) |
+
+With scripts on, every one of the fifteen tasks is done. The six reading
+tasks, against webfetch:
+
+| | charon before | charon now | webfetch |
+|---|---|---|---|
+| wall time | 63.8 s | 50.8 s | 39.6 s |
+| tool calls | 27 | 18 | 11 |
+| model calls | 32 | 24 | 17 |
+| input tokens | 196K | 146K | 99K |
+
+Charon now takes 1.28 times webfetch's time on reading, down from 1.61.
+Most of the rest is the per-call name space (#1449, about 0.45 s a call)
+and searching through a form where webfetch puts the query in the URL.
+
+Every Charon and tool test still passes: formbench (18/19, as before),
+hostile, forms, formowner, shadowlabel, password, gate, upload, signin,
+remote, hidden, werc, csfilter, web_browser_test (24), veltro_tools_test
+(15).
+
+### Left for a decision
+
+- #1449, the per-call name space: a change to how calls are confined.
+- #1450, scripts for the agent: whether an agent may turn a page's
+  scripts on.
+- #1452, webfetch's hidden text: moot if webfetch is retired; see below.
+
+### Charon as the agent's whole web surface: what is measured, what is not
+
+Measured here: on reading, Charon is within 1.3x of webfetch and does
+what webfetch cannot (forms, scripts, sign-in, the approval gate on
+posts, hidden text kept apart). Not measured here, for want of the
+internet: search. `research.py` and `macrun.sh` compare websearch
+(Brave), Charon searching through a search engine's pages, and both, on
+a machine with the internet.
+
+Against retiring webfetch outright, not yet measured: veltrosrv runs
+read-only calls of one turn at once, webfetch's among them, while the
+browser is one session and its calls run one at a time. A research
+agent reading five pages fetches them together with webfetch and in turn
+with Charon. Several browser sessions (the clone pattern, a directory a
+session) would close that gap.

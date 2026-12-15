@@ -548,6 +548,9 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# each collection's methods take only their own kind
+	t.assertseq(ev(js, "{ const r = []; for (const f of [() => Map.prototype.has.call(new Set(), 1), () => Set.prototype.has.call(new Map(), 1), () => WeakMap.prototype.get.call(new Map(), {}), () => Object.getOwnPropertyDescriptor(Map.prototype, 'size').get.call(new Set())]) { try { f(); r.push('no') } catch (e) { r.push(e.name) } } r.join() }"),
+		"TypeError,TypeError,TypeError,TypeError", "collection brand checks");
 	# a sloppy function's caller and arguments, as V8 has them
 	t.assertseq(ev(js, "{ function f() { return [f.caller === g, f.arguments.length, arguments.callee.caller === g].join() } function g() { return f(1, 2, 3) } g() + '|' + f.caller + '|' + f.arguments }"), "true,3,true|null|null", "caller and arguments");
 	t.assertseq(ev(js, "{ function f() { return f.caller } function s() { 'use strict'; return f() } String(s()) }"), "null", "a strict caller is null");

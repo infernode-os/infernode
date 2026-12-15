@@ -70,3 +70,5 @@ css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-00
 css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
 css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html	bug: dense packing under track-reverse: which gap of the same size is taken first
 css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/	subpixel: images of fractional heights stacked in lanes, their edges anti-aliased
+css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html	bug: dense packing with negative margins: an item's margins in the opening it is packed into, and explicitly placed items kept below a spanner
+css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html	bug: dense packing with negative margins (as column-negative-margin-004)

@@ -10756,6 +10756,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	} else
 		lars = nil;
 	tpct := anypct(tr);
+	nexp := len tr;	# the explicit lanes: none with no template, though there is one lane (grid-lanes-item-placement-002: "foo 2" names the lines past them)
 	if(len tr == 0)
 		tr = growtracks(tr, 1, auto, avail);
 
@@ -10775,7 +10776,6 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	else
 		raw = b.subrh == nil && !st.subrows;
 	lead := 0;
-	nexp := len tr;
 	xnames := names;	# the explicit grid's, which absolutely positioned children name
 	for(i = 0; i < len b.kids; i++) {
 		k := b.kids[i];
@@ -11871,6 +11871,19 @@ lanesfr(cols: array of ref Track, cmx: array of int, spans: list of (int, int, i
 		}
 }
 
+# the sum of lanes c0..c1-1's maxima and the gaps between, if every
+# one's maximum is a fixed length and its minimum is not; else -1
+fixedmax(cols: array of ref Track, c0, c1, gap: int): int
+{
+	z := gap * (c1 - c0 - 1);
+	for(c := c0; c < c1; c++) {
+		if(cols[c].hi.kind != Tfixed || cols[c].lo.kind == Tfixed)
+			return -1;
+		z += int cols[c].hi.v;
+	}
+	return z;
+}
+
 spreadspan(cols: array of ref Track, cmn, cmx: array of int, c0, c1, kmn, kmx, gap: int)
 {
 	taken := gap * (c1 - c0 - 1);
@@ -12140,8 +12153,23 @@ lanesintrinsic(b: ref Box): (int, int)
 	repsize = 0.0;
 	repmin = 0.0;
 	replanes = 0;
+	nexp := len cols;	# the explicit lanes, which named lines past them are counted after
 	if(len cols == 0)
 		cols = growtracks(cols, 1, st.autocols, 0);
+	# the implicit lanes items placed past the explicit ones, or spanning
+	# more than there are, make, as layout makes them
+	# (grid-lanes-item-placement-002)
+	for(i = 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k))
+			continue;
+		(a0, a1) := gridspan(k.st.colstart, k.st.colend, names, nexp, nil, 1);
+		if(a0 >= 0 && a1 > len cols && a1 <= MAXTRACKS)
+			cols = growtracks(cols, a1, st.autocols, 0);
+		sp := spanof(a0, a1, k.st.colstart, k.st.colend);
+		if(a0 < 0 && sp > len cols && sp <= MAXTRACKS)
+			cols = growtracks(cols, sp, st.autocols, 0);
+	}
 	n := len cols;
 	cmn := array[n] of {* => 0};
 	cmx := array[n] of {* => 0};
@@ -12154,7 +12182,7 @@ lanesintrinsic(b: ref Box): (int, int)
 			continue;
 		edges(k, 0);
 		(kmn, kmx) := contribution(k);
-		(a0, a1) := gridspan(k.st.colstart, k.st.colend, names, n, nil, 1);
+		(a0, a1) := gridspan(k.st.colstart, k.st.colend, names, nexp, nil, 1);
 		span := spanof(a0, a1, k.st.colstart, k.st.colend);
 		if(span > n)
 			span = n;
@@ -12163,13 +12191,27 @@ lanesintrinsic(b: ref Box): (int, int)
 		for(t := 0; t + span <= n; t++) {
 			if(a0 >= 0 && t != a0)
 				continue;
+			(tmn, tmx) := (kmn, kmx);
+			if((cap := fixedmax(cols, t, t + span, gap)) >= 0 && k.st.minwidth.kind == Style->Lpx && k.st.minwidth.pct == 0.0) {
+				# lanes whose maxima are all fixed: the item's minimum
+				# contribution (its min-width's, which a min-width
+				# gives) is their base, and they grow no further than
+				# their maxima (Grid 2 §12.5; column-intrinsic-track-sizes-min-size)
+				m := specw(k, k.st.minwidth, -1) + mgs(k);
+				if(m < hextra(k) + mgs(k))
+					m = hextra(k) + mgs(k);
+				tmn = m;
+				tmx = max(m, cap);
+				if(tmx > kmx)
+					tmx = max(m, kmx);
+			}
 			if(!issubgrid(k, 1)) {
 				if(span > 1 && anyfr(cols, t, t + span)) {	# sized by the fr it needs (Grid §12.7.1)
 					spreadspan(cols, fmn, cmx, t, t + span, kmn, 0, gap);
 					frspans = (t, t + span, kmx) :: frspans;
 					continue;
 				}
-				spreadspan(cols, cmn, cmx, t, t + span, kmn, kmx, gap);
+				spreadspan(cols, cmn, cmx, t, t + span, tmn, tmx, gap);
 				if(span == 1)
 					cfx[t] = itemfx(k, kmx, cmx[t], cfx[t]);
 				continue;
@@ -12371,6 +12413,11 @@ implicitcols(b: ref Box): int
 			continue;
 		(c0, c1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
 		if(c0 > 0 || c1 > 1 || spanof(c0, c1, k.st.colstart, k.st.colend) > 1)
+			return 1;
+		# an item given a row: auto-placed beside another in it, it
+		# takes a column of its own (grid-lanes cyclic-dependency-003-ref)
+		(r0, nil) := gridspan(k.st.rowstart, k.st.rowend, nil, 0, nil, 0);
+		if(r0 >= 0 && len b.kids > 1)
 			return 1;
 	}
 	return 0;
@@ -17463,6 +17510,7 @@ intrinsic1(b: ref Box): (int, int)
 		gfrspans: list of (int, int, int);	# items spanning fr columns
 		gspans: list of (int, int, int, int);	# items spanning other columns
 		gbase: list of (int, int, int, int, int, int);	# items aligned by baselines in a column: its column, group, offset, contributions
+		colflow := len cols == 0 && st.autoflow & 1;	# placed here, below not
 		if(len cols == 0 && st.autoflow & 1) {
 			# flowing by column with no template: as many implicit
 			# columns as placing the items down the rows takes (an
@@ -17562,7 +17610,10 @@ intrinsic1(b: ref Box): (int, int)
 			}
 			if(ncols > 0)
 				cols = growtracks(cols, ncols, st.autocols, 0);
-		} else if(len cols > 0 && (!(st.autoflow & 1) || st.gridrows != nil) && !issubgrid(b, 0) && !issubgrid(b, 1) && !subgridkids(b)) {
+		}
+		# (with no template too: an item auto-placed beside one in its
+		# row makes a column, grid-lanes cyclic-dependency-003-ref)
+		if(!colflow && len cols > 0 && (!(st.autoflow & 1) || st.gridrows != nil) && !issubgrid(b, 0) && !issubgrid(b, 1) && !subgridkids(b)) {
 			# each item where auto-placement puts it, past the cells
 			# that items spanning rows hold (grid-lanes cols-003-mix1-ref),
 			# down the rows when flowing by column (rows-003-mix1-ref)

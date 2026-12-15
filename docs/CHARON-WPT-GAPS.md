@@ -2,12 +2,12 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14418 of 14887. Of the 469 it fails, 262 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14425 of 14887. Of the 462 it fails, 255 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 65 | 62 |
-| Not looked into yet (Chromium passes) | 89 | 89 |
+| Bugs, known | 66 | 63 |
+| Not looked into yet (Chromium passes) | 81 | 81 |
 | Features Charon lacks | 53 | 47 |
 | Needs the user's decision (data, fonts) | 25 | 25 |
 | Needs more of the test harness | 17 | 17 |
@@ -30,6 +30,10 @@ Charon passes 14418 of 14887. Of the 469 it fails, 262 pass in Chrome or Edge (*
   - **C** `css/css-grid/subgrid/repeat-auto-fill-007.html`
 - Dense packing under track-reverse: which gap of the same size is taken first (1)
   - **C** `css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html`
+- Dense packing with negative margins (as column-negative-margin-004) (1)
+  - **C** `css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html`
+- Dense packing with negative margins: an item's margins in the opening it is packed into, and explicitly placed items kept below a spanner (1)
+  - **C** `css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html`
 - Orthogonal subgrid gaps (3)
   - **C** `css/css-grid/subgrid/grid-gap-007.html`
   - **C** `css/css-grid/subgrid/grid-gap-008.html`
@@ -46,7 +50,7 @@ Charon passes 14418 of 14887. Of the 469 it fails, 262 pass in Chrome or Edge (*
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
 - ScrollLeft on an input does not reach layout (the DOM's elscroll is for scrollers only) (1)
   - **C** `css/css-overflow/scrollable-overflow-input-001.html`
-- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (45)
+- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (44)
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-002a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-004a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-002a.html`
@@ -88,7 +92,6 @@ Charon passes 14418 of 14887. Of the 469 it fails, 262 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-002.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-003.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-track-sizing-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-auto-fill-008.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-auto-track-sizing-002.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html`
@@ -97,7 +100,7 @@ Charon passes 14418 of 14887. Of the 469 it fails, 262 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (89)
+- Not looked into yet (81)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
@@ -147,17 +150,9 @@ Charon passes 14418 of 14887. Of the 469 it fails, 262 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-004b.html`
   - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-005a.html`
   - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-005b.html`
-  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-item-baseline-cyclic-dependency-001.html`
-  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-item-baseline-cyclic-dependency-002.html`
-  - **C** `css/css-grid/grid-lanes/intrinsic-sizing/column-intrinsic-inline-container-size.html`
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html`
   - **C** `css/css-grid/grid-lanes/item-placement/fit-tolerance/fit-tolerance-percentage-intrinsic-row-001.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/grid-lanes-item-placement-002.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/grid-lanes-item-placement-003.html`
   - **C** `css/css-grid/grid-lanes/item-placement/row-auto-placement-min-content.html`
-  - **C** `css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html`
-  - **C** `css/css-grid/grid-lanes/items/column-intrinsic-track-sizes-min-size.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
   - **C** `css/css-overflow/column-style-change-triggers-relayout.html`

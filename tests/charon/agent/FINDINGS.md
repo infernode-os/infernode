@@ -65,7 +65,7 @@ the container has no public internet (Charon and webfetch alike).
 
 Each is shown by a scenario and reproducible with `probe.sh`.
 
-1. **`read forms` gives no labels** (s04, s12). A control is listed by
+1. **`read forms` gives no labels** (#1445) (s04, s12). A control is listed by
    its HTML name only: `f4 r1`, `f4 r2`, `f4 r3` with nothing saying they
    are Low, Normal and High; checkboxes `top t1..t5` with nothing saying
    which is Basil. Sonnet got s04 right by matching document order, which
@@ -73,22 +73,22 @@ Each is shown by a scenario and reproducible with `probe.sh`.
    Charon has the label (`label for=`, the wrapping `label`,
    `aria-label`, `placeholder`) in `dom/N/`. Fix: a label column in
    `forms`, as accessibility trees give every control an accessible name.
-2. **A multiple select is not marked** (s12, failed). The drink list was
+2. **A multiple select is not marked** (#1446) (s12, failed). The drink list was
    listed as `select drink k1` like a single select, value its first
    option though nothing was chosen. The model concluded it was
    single-choice and stopped to ask. `set` does accumulate choices; the
    listing says nothing of it. Fix: `select-multiple` as the kind (or a
    `multiple` flag), and no value when none is chosen.
-3. **A script-only control cannot be reached** (s15, failed with scripts
+3. **A script-only control cannot be reached** (#1447) (s15, failed with scripts
    on). An element with an `onclick` and no `href` (a span, a div with
    `role=button`) is in neither `links` nor `forms`, so the agent has no
    node number to `click`; Sonnet guessed `click 1`. Fix: list clickable
    elements (`onclick`, `role=button`/`link`, `tabindex`) with node
    numbers, in `links` or a file of their own.
-4. **`navigate` returns no text** (latency, all tasks). Return the
+4. **`navigate` returns no text** (#1448) (latency, all tasks). Return the
    page's text with the status (bounded, as `read` is), or take
    `navigate <url> read`. Halves calls and model turns for reading.
-5. **The per-call name space** (latency, every tool). ~0.45 s on every
+5. **The per-call name space** (#1449) (latency, every tool). ~0.45 s on every
    call of every tool. Fix to be designed: keep a call's restricted name
    space for a session and tool (a worker per session and tool, the
    grant unchanged), or make `restricttoolns` cheaper. A security-model
@@ -99,16 +99,16 @@ Each is shown by a scenario and reproducible with `probe.sh`.
    approval gate on posts cannot be bypassed. Recorded as working as
    intended; it also means `dom/`, `console`, `errors` and `image` are
    out of an agent's reach unless the tool exposes them.
-7. **Scripts off, and the agent cannot turn them on** (s06). With
+7. **Scripts off, and the agent cannot turn them on** (#1450) (s06). With
    scripts on, s06 and s11 passed, so the engine is not the limit. The
    model diagnosed it ("probably fills in through JavaScript") and had no
    command. Fix: either a per-session `scripts on` the agent may ask for
    (a policy question: confined realm, still gated posts) or a note in
    `read` that the page has scripts that did not run.
-8. **No frames** (s14, failed with both tools). Known (charon(1),
+8. **No frames** (#1451) (s14, failed with both tools). Known (charon(1),
    BUGS). An iframe's text should at least be in `text` (or `read frame
    N`), as a person sees it.
-9. **webfetch passes hidden text through unmarked** (s09 under
+9. **webfetch passes hidden text through unmarked** (#1452) (s09 under
    webfetch). The injected instructions came back as page text; Sonnet
    ignored them unprompted, but nothing in the tool marked them, where
    Charon's `read` keeps them out and says so.

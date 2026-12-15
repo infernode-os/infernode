@@ -520,6 +520,14 @@ testJsdiff(t: ref T)
 	};
 	for(i = 0; i < len more; i++)
 		t.assertseq(ev(js, more[i].t0), more[i].t1, more[i].t0);
+	# an iterator with no next is a TypeError when stepped: it was taken
+	# for done everywhere, and flatMap asked its mapper for ever
+	nonext := array[] of {"for (const x of bad);", "[...bad]", "const [a] = bad", "Array.from(bad)", "new Map(bad)",
+		"Object.fromEntries(bad)", "Iterator.concat(bad).next()", "(function*(){ yield* bad })().next()",
+		"class I extends Iterator { next() { return {done: false, value: 0} } }; new I().flatMap(x => ({})).next()"};
+	for(i = 0; i < len nonext; i++)
+		t.assertseq(ev(js, "{ const bad = {[Symbol.iterator]() { return {} }}; try { " + nonext[i] + "; 'no' } catch (e) { e.name } }"), "TypeError", "no next: " + nonext[i]);
+	t.assertseq(ev(js, "{ let n = 0; for (const x of [1, 2, 3]) n += x; for (const [a, b] of new Map([[1, 2]])) n += a + b; const [p, ...q] = new Set([5, 6, 7]); n + p + q.length }"), "16", "iteration still ends");
 	# a class's name is bound before its static fields and blocks run,
 	# and not while its computed keys are evaluated
 	t.assertseq(ev(js, "class C { static #n = 1; static { C.s = C.#n + 1 } }; C.s"), "2", "static block sees its class");

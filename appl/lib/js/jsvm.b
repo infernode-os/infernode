@@ -1040,22 +1040,22 @@ loop(entry: int): V
 			it := ops[pc+3];
 			(v, done) := iterstep(vs[base+it], vs[base+it+1]);
 			if(done)
-				vs[base+it+1] = undef;	# exhausted: not to be closed
+				vs[base+it+1] = empty;	# exhausted: not to be closed (empty, as no script's next is)
 			vs[base+ops[pc+1]] = v;
 			vs[base+ops[pc+2]] = bool(done);
 			pc += 4;
 		Oiterclose =>
 			frames[nframe-1].pc = pc;
 			it := ops[pc+1];
-			if(vs[base+it+1].t != Tundef)
+			if(vs[base+it+1].t != Tempty)
 				iterclose(vs[base+it]);
-			vs[base+it+1] = undef;
+			vs[base+it+1] = empty;
 			pc += 2;
 		Oiterdone =>
 			# close on a throw completion: the iterator's errors are dropped
 			it := ops[pc+1];
-			if(vs[base+it+1].t != Tundef) {
-				vs[base+it+1] = undef;
+			if(vs[base+it+1].t != Tempty) {
+				vs[base+it+1] = empty;
 				saved := thrown;
 				{
 					iterclose(vs[base+it]);
@@ -1250,7 +1250,7 @@ loop(entry: int): V
 		Oitercall =>
 			it := ops[pc+2];
 			next := vs[base+it+1];
-			if(next.t == Tundef)
+			if(next.t == Tempty)
 				typeerr("iterator is exhausted");
 			vs[base+ops[pc+1]] = call(next, vs[base+it], nil);
 			pc += 3;
@@ -1262,7 +1262,7 @@ loop(entry: int): V
 			if(ops[pc+4] < 0)	# yield*: the value either way
 				vs[base+ops[pc+1]] = getv(r, avalue);
 			else if(done) {
-				vs[base+ops[pc+4]+1] = undef;
+				vs[base+ops[pc+4]+1] = empty;
 				vs[base+ops[pc+1]] = undef;
 			} else
 				vs[base+ops[pc+1]] = getv(r, avalue);
@@ -1271,8 +1271,8 @@ loop(entry: int): V
 		Oitreturn =>
 			it := ops[pc+2];
 			r := empty;
-			if(vs[base+it+1].t != Tundef) {
-				vs[base+it+1] = undef;
+			if(vs[base+it+1].t != Tempty) {
+				vs[base+it+1] = empty;
 				ret := getmethod(vs[base+it], areturn);
 				if(ret.t != Tundef)
 					r = call(ret, vs[base+it], nil);

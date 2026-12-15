@@ -548,6 +548,8 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# JSON.stringify's replacer array: the key 0, String and Number objects
+	t.assertseq(ev(js, "JSON.stringify({0: 0, 1: 1, toString: 2, x: 3}, [-0, new Number(1), new String('toString')])"), "{\"0\":0,\"1\":1,\"toString\":2}", "replacer array keys");
 	# each collection's methods take only their own kind
 	t.assertseq(ev(js, "{ const r = []; for (const f of [() => Map.prototype.has.call(new Set(), 1), () => Set.prototype.has.call(new Map(), 1), () => WeakMap.prototype.get.call(new Map(), {}), () => Object.getOwnPropertyDescriptor(Map.prototype, 'size').get.call(new Set())]) { try { f(); r.push('no') } catch (e) { r.push(e.name) } } r.join() }"),
 		"TypeError,TypeError,TypeError,TypeError", "collection brand checks");

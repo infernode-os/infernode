@@ -2120,24 +2120,26 @@ json_stringify(nil: V, a, n: int, nil: V, nil: int): V
 		keys: list of int;
 		for(i := 0.0; i < l; i += 1.0) {
 			v := getidx(rep, i);
-			item := -1;
+			# an index key is negative (idxkey): 0 is -1, which was taken
+			# for "no item"; and a String or Number object's key was made
+			# of its string's handle as an object
+			item := 0;
+			got := 0;
 			case v.t {
 			Tstr =>
-				item = strhkey(v.x);
+				(item, got) = (strhkey(v.x), 1);
 			Tnum =>
-				item = numkey(v.n);
+				(item, got) = (numkey(v.n), 1);
 			Tobj =>
 				if(okind[v.x] == Kprim)
 					pick d := odata[v.x] {
 					Prim =>
 						if(d.v.t == Tstr || d.v.t == Tnum)
-							item = tokey(objv(tostrh(v)));
+							(item, got) = (strhkey(tostrh(v)), 1);
 					}
 			}
-			if(item >= 0 || isidx(item)) {
-				if(item != -1 && !hasint(keys, item))
-					keys = item :: keys;
-			}
+			if(got && !hasint(keys, item))
+				keys = item :: keys;
 		}
 		pl := array[len keys] of int;
 		for(i2 := len pl - 1; i2 >= 0; i2--) {

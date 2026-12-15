@@ -429,6 +429,9 @@ Style: module
 	element:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# compute's st[n], from n's ancestors alone
 	restyle:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Computed;	# compute's, from prev and what d says changed since (Doc.changed)
 	match:	fn(d: ref Dom->Doc, n: int, sel: ref Css->Sel, env: ref Env, scope: int): int;	# scope: the :scope element, or 0 for the root
+	# a document shown no more: what was kept to answer about it (the
+	# matcher its scripts' selectors were matched with, its transitions)
+	forgetdoc:	fn(d: ref Dom->Doc);
 	mediamatch:	fn(q: array of ref Css->Tok, env: ref Env): int;
 	supports:	fn(cond: array of ref Css->Tok): int;
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)

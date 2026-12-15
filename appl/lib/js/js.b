@@ -582,6 +582,7 @@ shutdown()
 	jobs = nil;
 	jobstail = nil;
 	njobs = 0;
+	unhandled = nil;
 	gens = nil;
 	globalcodes = nil;
 	glex = nil;

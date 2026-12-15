@@ -372,24 +372,42 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	declarative(d);
 	loadsheets(p);
 	phase("style sheets");
-	loadfonts(p);
-	phase("fonts");
-	findobjects(p);
-	phase("objects");
-	plock();
 	{
-		style->setcontainers(p.cqs);
-		style->setstate(p.state);
-		p.computed = style->compute(d, p.styles, p.env);
-		phase("styles computed");
-		rebuild(p);
-		phase("laid out");
+		loadfonts(p);
+		phase("fonts");
+		findobjects(p);
+		phase("objects");
+		plock();
+		{
+			style->setcontainers(p.cqs);
+			style->setstate(p.state);
+			p.computed = style->compute(d, p.styles, p.env);
+			phase("styles computed");
+			rebuild(p);
+			phase("laid out");
+		} exception e {
+		"*" =>
+			punlock();
+			raise e;
+		}
+		punlock();
 	} exception e {
 	"*" =>
-		punlock();
+		# A page that could not be made (no memory to style it or
+		# lay it out) is nobody's to close: whoever asked for it is
+		# given the error and no page.  But it owns the web fonts
+		# from loadfonts on, and whatever of its tree was built, and
+		# kept them, its document and its boxes, for good: each load
+		# that failed for want of memory took what memory it had
+		# used with it.
+		{
+			p.close();
+		} exception {
+		"*" =>
+			;
+		}
 		raise e;
 	}
-	punlock();
 	return p;
 }
 
@@ -434,6 +452,8 @@ rebuild(p: ref Pg)
 	phase("rebuild: inline svgs");
 	if(layoutcheck && old != nil)
 		checklayout(p);
+	layout->discard(old, p.root);
+	old = nil;
 	if(!incq)
 		cqpass(p);
 }
@@ -1081,8 +1101,10 @@ loadframes1(p: ref Pg): int
 		framing = tl framing;
 		framedepth--;
 		img := display.newimage(Rect((0, 0), (w, h)), Draw->RGB24, 0, Draw->White);
-		if(img == nil)
+		if(img == nil) {
+			closeframe(sub);
 			continue;
+		}
 		if(sub != nil)
 			sub.paint(img, Point(0, 0));
 		b.img = img;
@@ -1091,8 +1113,22 @@ loadframes1(p: ref Pg): int
 		b.text = nil;
 		if(b.st != nil && b.st.framesizing == 2 && sizedframe(p, b.node, sub))
 			resize = 1;
+		closeframe(sub);
 	}
 	return resize;
+}
+
+# A frame's page is a picture in its box once painted, and is closed as
+# a page that is left is: dropped unclosed, its boxes and its document
+# waited for the collector, a page's worth for every frame of every page
+# shown and again each time the frames were sized (a session of pages
+# with advertising's frames: 1 GB).
+closeframe(sub: ref Pg)
+{
+	if(sub == nil)
+		return;
+	# (under no lock here; close takes plk)
+	sub.close();
 }
 
 # frame-sizing: content-height (Sizing 4 §5.3): the frame's natural
@@ -1814,6 +1850,14 @@ Pg.close(p: self ref Pg)
 	}
 	# and what layout kept of it, and its background images
 	layout->forgetdoc(p.doc);
+	layout->discard(p.root, nil);
+	style->forgetdoc(p.doc);
+	if(curdoc == p.doc)
+		curdoc = nil;
+	if(iddoc == p.doc) {
+		iddoc = nil;
+		idtab = nil;
+	}
 	if(bgpage == p) {
 		layout->clearbgimages();
 		bgpage = nil;

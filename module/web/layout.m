@@ -160,6 +160,7 @@ Layout: module
 	pinned:	fn(root: ref Box): int;		# 1 if a box stays where it is in the window as the page scrolls (fixed, sticky)
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
+	discard:	fn(old, new: ref Box);	# the tree a build replaced (new: what replaced it, nil for none), cut loose so that it is freed now
 	forgetdoc:	fn(d: ref Dom->Doc);	# a document shown no more: what was kept of it (its boxes for reuse, its words) let go
 	dump:	fn(root: ref Box): string;
 	# scroll containers' offsets: (node, x, y) for the next lay(), kept

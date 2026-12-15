@@ -111,6 +111,7 @@ TARG=\
 	factotum_grant_test.dis\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
+	gc_fdclose_test.dis\
 	killblocked_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
@@ -264,6 +265,7 @@ TARG=\
 	xenith_fuzz.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
 	jit_retslice_test.dis\

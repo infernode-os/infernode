@@ -120,6 +120,8 @@ newstr(s: string): int
 	strsince++;
 	if(strsince > gcstrlimit)
 		gcwanted = 1;
+	if((strsince & 16rfff) == 0)
+		lowmemcheck();
 	return h;
 }
 
@@ -454,6 +456,58 @@ objinit()
 # a realm's budget: the rows it may hold (docs/JS-ENGINE.md §10, per-realm accounting)
 Maxrows := 4*1024*1024;
 
+# The emulator's heap is every program's, and a page's scripts can fill
+# it (a news site's advertising made 830,000 objects in five seconds:
+# 1 GB).  The host says when it is nearly full (Shared.lowmem).  A realm
+# holding this many rows that then asks for more is the one filling it,
+# and ends: raised here, in the middle of what it was doing, and again at
+# the next allocations if something caught it on the way.  The page's
+# loop (jsdom.b) ends the realm, which frees all of it.  A small realm
+# (another window's) is left alone.
+#
+# Much of what a busy realm holds is garbage it has not collected (it
+# collects when it has made as many objects as it had: bbc.com/sport,
+# a third of 800 MB).  So at "nearly full" it collects first, and ends
+# only if the heap is still nearly full once the host has looked again;
+# while the heap is tight it collects four times as often.
+Lowmemrows: con 65536;
+# What a realm makes of the page's document is the heap's too, with the
+# boxes laid out for it (a node and its boxes, most of a kilobyte), and
+# is no row of its own: a script that added elements without end (a
+# picture viewer's, 440,000 of them) held few rows, was left alone, and
+# the page's layout had what was left of 1 GB.  A realm whose document
+# has this many nodes is one that holds much.
+Lowmemnodes: con 100000;
+Lowmem: con "js:lowmem";
+Lowmemwait: con 300;	# ms after a collection: the host looks every 100
+pgshared: ref Js->Shared;	# the host's, for a page's realm
+lowgc := -1;	# ncollect when a collection was asked for want of memory
+lastgcms := 0;	# when the last collection ended
+
+lowmemcheck()
+{
+	if(pgshared == nil)
+		return;
+	lm := pgshared.lowmem;
+	if(lm < 2) {
+		lowgc = -1;
+		return;
+	}
+	if(nobj - nofree < Lowmemrows && nstr - nsfree < 4*Lowmemrows && (pgd == nil || pgd.n < Lowmemnodes))
+		return;
+	if(lm >= 3)
+		raise Lowmem;
+	if(lowgc < 0)
+		lowgc = ncollect;
+	if(ncollect == lowgc) {
+		gcwanted = 1;
+		return;
+	}
+	if(sys->millisec() - lastgcms < Lowmemwait)
+		return;
+	raise Lowmem;
+}
+
 objgrow()
 {
 	n := 2 * len okind;
@@ -495,6 +549,8 @@ newobj(kind, proto: int): int
 	odata[h] = nil;
 	if(++objsince > gcobjlimit)
 		gcwanted = 1;
+	if((objsince & 16r3ff) == 0)
+		lowmemcheck();
 	return h;
 }
 
@@ -1257,6 +1313,15 @@ collect()
 	gcstrlimit = nstr - nsfree;
 	if(gcstrlimit < 200000)
 		gcstrlimit = 200000;
+	if(pgshared != nil && pgshared.lowmem > 0) {
+		# the heap is tight: sooner next time
+		gcobjlimit = live / 4;
+		if(gcobjlimit < 25000)
+			gcobjlimit = 25000;
+		gcstrlimit = (nstr - nsfree) / 4;
+		if(gcstrlimit < 50000)
+			gcstrlimit = 50000;
+	}
 	if(gcstress > 0) {
 		gcobjlimit = gcstress;
 		gcstrlimit = gcstress;
@@ -1265,6 +1330,7 @@ collect()
 	strsince = 0;
 	gcwanted = 0;
 	collecting = 0;
+	lastgcms = sys->millisec();
 }
 
 markdata(d: ref Data)

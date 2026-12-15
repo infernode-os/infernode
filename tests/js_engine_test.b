@@ -520,6 +520,11 @@ testJsdiff(t: ref T)
 	};
 	for(i = 0; i < len more; i++)
 		t.assertseq(ev(js, more[i].t0), more[i].t1, more[i].t0);
+	# a class's name is bound before its static fields and blocks run,
+	# and not while its computed keys are evaluated
+	t.assertseq(ev(js, "class C { static #n = 1; static { C.s = C.#n + 1 } }; C.s"), "2", "static block sees its class");
+	t.assertseq(ev(js, "const E = class F { static g = F.name; static { this.h = F === this } }; E.g + E.h"), "Ftrue", "and a static field");
+	t.assertseq(ev(js, "try { class D { static [D] = 1 } } catch (e) { e.name }"), "ReferenceError", "a computed key does not");
 	# Number toString by radix: V8's digits (V8's algorithm; Limbo's
 	# int rounds where C's cast truncates), and BigInt powers of 0, 1, -1
 	radix := array[] of {

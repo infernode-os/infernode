@@ -4764,22 +4764,31 @@ classexpr(c: ref Node.Class, r: int)
 	}
 	# instance fields and their computed keys
 	fieldsfn(c, s, r, proto, 0);
-	# static fields and blocks, in order
-	fieldsfn(c, s, r, proto, 1);
-	if(c.id != nil) {
-		b := findlocal(s, idname(c.id));
-		if(b.captured)
-			e3(Osetenv, 0, b.slot, r);
-		else
-			e2(Omove, b.reg, r);
-	}
+	# static fields and blocks, in order; the class's own name is bound
+	# before they run (ClassDefinitionEvaluation step 27: a static
+	# block saw it uninitialised)
+	if(!fieldsfn(c, s, r, proto, 1))
+		bindclass(c, s, r);
 	leavescope(s);
 	freeto(t0);
 }
 
+# the class's inner binding of its own name
+bindclass(c: ref Node.Class, s: ref CScope, r: int)
+{
+	if(c.id == nil)
+		return;
+	b := findlocal(s, idname(c.id));
+	if(b.captured)
+		e3(Osetenv, 0, b.slot, r);
+	else
+		e2(Omove, b.reg, r);
+}
+
 # compile the field initialisers (static: and static blocks) as one method,
-# run on the instance by the constructor, or on the class now
-fieldsfn(c: ref Node.Class, s: ref CScope, ctor, proto, static: int)
+# run on the instance by the constructor, or on the class now (having
+# bound its name: the result says it did)
+fieldsfn(c: ref Node.Class, s: ref CScope, ctor, proto, static: int): int
 {
 	n := 0;
 	for(i := 0; i < len c.body; i++)
@@ -4789,7 +4798,7 @@ fieldsfn(c: ref Node.Class, s: ref CScope, ctor, proto, static: int)
 				n++;
 		}
 	if(n == 0)
-		return;
+		return 0;
 	# the computed keys, now; the initialisers in the method, later
 	keys := tmp();
 	e1(Onewarr, keys);
@@ -4877,10 +4886,13 @@ fieldsfn(c: ref Node.Class, s: ref CScope, ctor, proto, static: int)
 			}
 			e2(Oarrpush, fns, f);
 		}
-	if(static)
+	if(static) {
+		bindclass(c, s, ctor);
 		e4(Odefmethod, ctor, fns, keys, 32);	# run the static fields now
-	else
-		e4(Odefmethod, ctor, fns, keys, 64);	# the constructor runs them
+		return 1;
+	}
+	e4(Odefmethod, ctor, fns, keys, 64);	# the constructor runs them
+	return 0;
 }
 
 addfuncflags(f: ref Node.Func, flags: int): int

@@ -278,8 +278,43 @@ def traceexpr(d):
 		'Array.prototype.copyWithin.call(p,0,1)', 'Array.prototype.fill.call(p,0)', 'Array.prototype.at.call(p,-1)'])
 	return '(()=>{const [p,l]=traced(%s); let r; try{ r=%s } catch(e){ r="throw "+e.constructor.name } return [r,l.join(" ")]})()' % (tgt, op)
 
+def semexpr(d):
+	return R.choice([
+		# conversions and their order
+		lambda: '(()=>{const l=[]; const o={valueOf(){l.push("v");return %s}, toString(){l.push("s");return %s}, [Symbol.toPrimitive]:%s}; let r; try{ r=[o %s %s, `${o}`, String(o)] }catch(e){ r=e.constructor.name } return [r,l.join("")]})()' % (num(), s(), R.choice(['undefined', '(h)=>{l.push(h);return h==="number"?7:"p"}']), R.choice(BIN), val(0)),
+		lambda: '(()=>{const o={}; o[%s]=1; o.b=2; o[%s]=3; o[1]=4; o["01"]=5; o[-1]=6; o[2**32]=7; o[2**32-2]=8; return Object.keys(o)})()' % (val(0), val(0)),
+		lambda: '(function(a,b){ arguments[0]=%s; b=%s; return [a, arguments[1], arguments.length] })(%s)' % (val(0), val(0), ','.join(val(0) for _ in range(R.randint(0, 3)))),
+		lambda: '(function(a,b){ "use strict"; arguments[0]=%s; return [a, arguments.length] })(%s)' % (val(0), val(0)),
+		lambda: '(()=>{function f(a,b,c){return [this?.k, a, b, c]} const g=f.bind(%s, %s); return [g.name, g.length, g(%s, %s)]})()' % (R.choice(['{k:1}', 'null', '5']), val(0), val(0), val(0)),
+		lambda: '(()=>{class C{ static #n=0; #x=%s; static { C.s=C.#n+1 } #m(){return this.#x} get v(){return this.#m()} set v(z){this.#x=z} static make(){return new C()} } const c=C.make(); c.v=%s; return [c.v, C.s, Object.getOwnPropertyNames(C.prototype)]})()' % (val(0), val(0)),
+		lambda: '(()=>{const g=(function*(){ try { yield 1; yield 2 } catch(e) { yield "c"+e } finally { yield "f" } })(); return [g.next(), g.%s, g.next(), g.next(), g.next()]})()' % R.choice(['throw(%s)' % val(0), 'return(%s)' % val(0), 'next(%s)' % val(0)]),
+		lambda: '%s.split(%s)' % (s(), R.choice(['/(a)|b/', '/(?<x>,)/', '/\\s*/', '/(?:)/u', '/$/', '/^/m'])),
+		lambda: '%s.replace(%s, "[$<g>|$1|$`|$\'|$&]")' % (s(), R.choice(['/(?<g>[a-c])/g', '/(?<g>x)?(b)/', '/(?<g>)/g'])),
+		lambda: '(()=>{const r=/a|(?<z>b)/dg; const m=r.exec(%s); return m && [m.indices[0], m.indices.groups?.z, r.lastIndex]})()' % s(),
+		lambda: '(()=>{const r=/b/y; r.lastIndex=%s; return [r.test("abba"), r.lastIndex]})()' % small(),
+		lambda: '[...new Uint8ClampedArray([%s, %s, 254.5, 1.5, 0.5, -0])]' % (num(), num()),
+		lambda: '[...new Int16Array([%s, 70000, -32769, 1e10])]' % num(),
+		lambda: '[...new Float32Array([%s, 1e40, 1.1])]' % num(),
+		lambda: 'Number(%s)' % R.choice(['"0b101"', '"0o17"', '"  0x1F  "', '"1_000"', '"1e1000"', '"-Infinity"', '".5"', '"5."', '"+.5e-2"', '"0x"', '"1n"', '"\\u00a0 12 \\u2028"']),
+		lambda: '(()=>{const e=new Error("m", {cause: %s}); return ["cause" in e, e.cause, Object.keys(e)]})()' % val(0),
+		lambda: '(()=>{const a=[1,,3]; const r=[]; a.forEach((x,i)=>r.push(i)); return [r, a.flat(), Object.keys(a), a.indexOf(undefined), a.includes(undefined)]})()',
+		lambda: '"a😀b".%s' % R.choice(['at(1)', 'at(-2)', 'codePointAt(1)', 'codePointAt(2)', 'length', 'split("")', 'slice(1,2)', 'normalize()', 'toUpperCase()']),
+		lambda: '(()=>{let s=""; for (const k in %s) s+=k+","; return s})()' % R.choice(['{b:1,a:2,1:3}', '[3,4]', '"ab"', 'Object.create({p:1},{q:{value:1,enumerable:true}})']),
+		lambda: '(()=>{const o={a:1,get b(){delete this.c; return 2},c:3,d:4}; return JSON.stringify(o)})()',
+		lambda: 'Array.prototype.concat.call(%s, %s)' % (val(0), arr(0)),
+		lambda: '(()=>{const m=new Map(); m.set(NaN,1).set(-0,2).set(0,3); return [m.get(NaN), m.get(0), [...m.keys()].map(k=>Object.is(k,-0))]})()',
+		lambda: 'typeof (%s)' % R.choice(['null', 'function(){}', 'class{}', 'Symbol()', '1n', 'document', 'undefined', '[]']),
+		lambda: '(()=>{ try { null.x } catch(e) { return e.constructor.name } })()',
+		lambda: '(()=>{ try { undefinedVariable } catch(e) { return e.constructor.name } })()',
+		lambda: '(()=>{ try { (void 0)() } catch(e) { return e.constructor.name } })()',
+		lambda: '(()=>{ "use strict"; try { Object.freeze([1]).push(2) } catch(e) { return e.constructor.name } })()',
+		lambda: '[%s].map(x => x?.toString?.())' % ','.join(val(0) for _ in range(3)),
+		lambda: '%s ?? %s' % (R.choice(['null', 'undefined', '0', '""', 'false']), val(0)),
+		lambda: '(()=>{let a = %s; a ||= %s; let b = %s; b &&= %s; let c = %s; c ??= %s; return [a,b,c]})()' % tuple(val(0) for _ in range(6)),
+	])()
+
 def expr(d):
-	return R.choice([strexpr, strexpr, arrexpr, arrexpr, numexpr, numexpr, objexpr, miscexpr, miscexpr, miscexpr, traceexpr])(d)
+	return R.choice([strexpr, strexpr, arrexpr, arrexpr, numexpr, numexpr, objexpr, miscexpr, miscexpr, miscexpr, traceexpr, semexpr, semexpr, semexpr])(d)
 
 def asyncblock():
 	steps = []

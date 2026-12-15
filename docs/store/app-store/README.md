@@ -103,7 +103,7 @@ Synectify can also enroll NERV. Apple says one Apple Account can belong
 to several teams, but its help pages don't say whether it can hold two
 enrolled organizations. If enrollment refuses it, enroll with a new Apple
 Account on pdf@nervsystems.com and invite the existing account to the
-NERV team as Admin. Also not checked: and whether D-U-N-S records
+NERV team as Admin. Also not checked: whether D-U-N-S records
 list the company under the exact name NERV will enroll with (Apple's
 D-U-N-S lookup tool shows it).
 

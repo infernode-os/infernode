@@ -7,11 +7,11 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 65 | 62 |
-| Not looked into yet (Chromium passes) | 70 | 70 |
-| Features Charon lacks | 53 | 47 |
+| Not looked into yet (Chromium passes) | 66 | 66 |
+| Features Charon lacks | 56 | 50 |
 | Needs the user's decision (data, fonts) | 25 | 25 |
 | Needs more of the test harness | 17 | 17 |
-| Sub-pixel placement (held) | 19 | 19 |
+| Sub-pixel placement (held) | 20 | 20 |
 | Cannot pass with the tests beside them | 6 | 6 |
 | Failing in Chromium too | 198 | 0 |
 
@@ -34,6 +34,14 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html`
 - Dense packing with negative margins: an item's margins in the opening it is packed into, and explicitly placed items kept below a spanner (1)
   - **C** `css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html`
+- Nested subgrids of row lanes: the outer subgrid's contribution to the root's intrinsic width (7)
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-001.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-002.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-003.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-004.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-005.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-007.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-008.html`
 - Orthogonal subgrid gaps (3)
   - **C** `css/css-grid/subgrid/grid-gap-007.html`
   - **C** `css/css-grid/subgrid/grid-gap-008.html`
@@ -50,7 +58,7 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
 - ScrollLeft on an input does not reach layout (the DOM's elscroll is for scrollers only) (1)
   - **C** `css/css-overflow/scrollable-overflow-input-001.html`
-- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (43)
+- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (36)
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-002a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-004a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-002a.html`
@@ -59,13 +67,6 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-standalone-rows-005.html`
   - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-flex.html`
   - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-001.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-003.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-004.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-005.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-007.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-008.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-different-borders-padding-and-gaps-001.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/grid-lanes-subgrid-002a.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-002a.html`
@@ -99,20 +100,16 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (70)
+- Not looked into yet (66)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
-  - **C** `css/css-backgrounds/background-clip-border-area-and-blend-mode.html`
   - **C** `css/css-backgrounds/background-clip/clip-border-area-border-shape-background-position.html`
   - **C** `css/css-backgrounds/background-clip/clip-border-area-text.html`
-  - **C** `css/css-backgrounds/background-clip/clip-text-blend-mode.html`
   - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
   - **C** `css/css-backgrounds/background-gradient-subpixel-fills-area.html`
   - **C** `css/css-backgrounds/background-image-shared-stylesheet.html`
   - **C** `css/css-backgrounds/background-position-subpixel-at-border.tentative.html`
-  - **C** `css/css-backgrounds/background-rounded-image-clip-001.html`
-  - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
   - **C** `css/css-backgrounds/box-shadow-radius-000.html`
   - **C** `css/css-cascade/scope-implicit-003-print.html`
   - **C** `css/css-cascade/scope-part.html`
@@ -183,8 +180,14 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 - An SVG filter in another document, referenced by url() (filter: url(other.svg#f)) (2)
   - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-anonymous.sub.html`
   - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-use-credentials.sub.html`
+- An SVG image's view fragment (#view) choosing its viewBox (1)
+  - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
 - An image that cannot be shown laid out as its alt text, flowing as inline content in a box of its own (Charon draws the alt text as one line, centred) (1)
   - **C** `css/css-overflow/overflow-img-scroll-non-replaced.html`
+- Background-blend-mode (1)
+  - **C** `css/css-backgrounds/background-clip/clip-text-blend-mode.html`
+- Background-blend-mode (and mix-blend-mode: neither blends; mix-blend-mode only makes a stacking context) (1)
+  - **C** `css/css-backgrounds/background-clip-border-area-and-blend-mode.html`
 - Box-decoration-break: clone (2)
   - **C** `css/css-backgrounds/box-shadow/inset-shadow-large-spread-cloned-inline.html`
   - `css/css-color/currentcolor-003.html`
@@ -306,6 +309,8 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 
 ## Sub-pixel placement (held)
 
+- A rounded content-box clip's curve, anti-aliased differently (1)
+  - **C** `css/css-backgrounds/background-rounded-image-clip-001.html`
 - A stroke of a fraction of a pixel (1)
   - **C** `css/css-text/text-stroke-width-subpixel.html`
 - An item centred in an odd room, half a pixel rounded the other way (2)

@@ -75,3 +75,8 @@ css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html	bug: dense p
 css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html	subpixel: an item centred in its lane a pixel apart
 css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html	subpixel: anti-aliased edges, 8 pixels
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html	subpixel: one row of pixels, gaps of a pixel rounded
+css/css-backgrounds/background-clip-border-area-and-blend-mode.html	feature: background-blend-mode (and mix-blend-mode: neither blends; mix-blend-mode only makes a stacking context)
+css/css-backgrounds/background-clip/clip-text-blend-mode.html	feature: background-blend-mode
+css/css-backgrounds/background-rounded-image-clip-001.html	subpixel: a rounded content-box clip's curve, anti-aliased differently
+css/css-backgrounds/background-size/background-size-cover-svg-view.html	feature: an SVG image's view fragment (#view) choosing its viewBox
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-	bug: nested subgrids of row lanes: the outer subgrid's contribution to the root's intrinsic width

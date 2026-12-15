@@ -25,6 +25,11 @@
 # matcher holding the document, and each kept the page until another
 # page's scripts asked the same (docs.python.org's os page left for
 # about:blank: 85000 boxes and 31000 nodes for good).
+# And a page left while a task of its scripts runs, six times over:
+# its realm is killed, so its engine's own shutdown never ran, and an
+# engine holds itself (its tables of its own functions), freed only by
+# the collector; each page's 200000 objects (160 MB) stayed until it
+# came round, the third page had no room, and the pool refused.
 # Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
@@ -44,6 +49,7 @@ PAGES = {
     "/frames": HEAD % "frames" + "".join("<iframe src=/plain width=300 height=200></iframe>" for i in range(4)),
     "/small": HEAD % "small" + "<p>small",
     "/asks": HEAD % "asks" + DIVS + "<script>var e=document.querySelector('.c3 span');var r=document.body.getBoundingClientRect();document.title='asked '+(e?1:0)+' '+(r.width>0?1:0);</script>",
+    "/busy": HEAD % "busy" + "<p>busy<script>var keep=[];for(var i=0;i<200000;i++)keep.push({a:i,s:'x'+i});document.title='kept '+keep.length;setInterval(function(){var t=Date.now();while(Date.now()-t<400){}},10);</script>",
     "/toggle": HEAD % "toggle" + DIVS + "<script>var n=0;setInterval(function(){n++;document.body.firstChild.className='c'+(n%7);document.title='n'+n;},50);</script>",
 }
 class H(http.server.BaseHTTPRequestHandler):
@@ -116,9 +122,14 @@ echo open $u/small > /n/cc/ctl
 sleep 10
 echo R_ANODES \`{nodes}
 echo R_ABOXES \`{boxes}
+for i in 1 2 3 4 5 6 {echo open $u/busy > /n/cc/ctl; sleep 4; echo R_KEPT \`{cat /n/cc/title}}
+echo R_KBUSY \`{heap}
+echo open $u/small > /n/cc/ctl
+sleep 4
+echo R_KHEAP \`{heap}
 echo R_END
 SH
-out=$(SDL_VIDEODRIVER=dummy with_timeout 220 "$EMU" -c1 -pheap=384m -pmain=256m -pimage=256m -g800x600 -r"$ROOT" /dis/sh.dis -c \
+out=$(SDL_VIDEODRIVER=dummy with_timeout 280 "$EMU" -c1 -pheap=384m -pmain=256m -pimage=256m -g800x600 -r"$ROOT" /dis/sh.dis -c \
 	"sh /tmp/charon_relayout_test.sh; echo halt > '#c/sysctl'" 2>&1)
 
 failed=0
@@ -157,6 +168,10 @@ t=$(val ASKED); n=$(val ANODES); b=$(val ABOXES)
 [ "$t" = "asked 1 1" ] && [ -n "$n" ] && [ "$n" -lt $((n0 / 2)) ] && [ -n "$b" ] && [ "$b" -lt $((b0 / 2)) ] &&
 	pass "a page whose script measured and selected is given back when left ($n nodes and $b boxes alive)" ||
 	fail "after a page whose script measured and selected ('$t'): ${n:-?} nodes and ${b:-?} boxes alive, $n0 and $b0 for the page"
+t=$(echo "$out" | grep -c '^R_KEPT kept 200000'); kb=$(val KBUSY); h=$(val KHEAP)
+[ "$t" = 6 ] && [ -n "$h" ] && [ "$h" -lt 83886400 ] &&
+	pass "six pages each left while its scripts ran: each ran, and no engine is left ($((${kb:-0} / 1048576)) MB with the last, $((h / 1048576)) MB after)" ||
+	fail "six pages left while their scripts ran: $t ran whole, ${h:-?} bytes after"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | tail -30 | sed 's/^/    /'
 exit 1

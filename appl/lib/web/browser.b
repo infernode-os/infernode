@@ -3358,6 +3358,7 @@ Realm: adt {
 	sels:	list of (string, array of ref Css->Sel);	# selectors parsed, most recent first
 	imaging:	int;	# the page's images are being fetched
 	pics:	list of string;	# the images fetched or being fetched for it
+	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 };
 
 Req: adt {
@@ -3438,7 +3439,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, nil);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
@@ -3485,6 +3486,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 		if(pjs == nil)
 			err = sys->sprint("cannot load %s: %r", Js->PATH);
 		else {
+			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
 				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, jsshared);
@@ -3721,13 +3723,13 @@ endrealm(s: ref Session)
 		return;
 	alt {
 	r.events <-= ref Event.Quit =>
-		spawn reap(r.pid);
+		;
 	* =>
 		# if it holds the session's lock, or takes it before it
 		# goes, the next to want it takes it back (lock)
 		killgrp(r.pid);
-		rmshadow(r.pid);
 	}
+	spawn reap(r);
 	dropealm(r);
 }
 
@@ -3742,9 +3744,20 @@ endrealm(s: ref Session)
 # group, which was the reaper's: the realm quit, but its sleepers, each
 # stuck telling it of a timer, were never killed, and held the page's
 # heap (130 MB of bbc.com's) for as long as emu ran.
-reap(g: int)
+#
+# A realm that was killed, there or here (its page left while a task of
+# its scripts ran, which is most pages left while they load), ran none
+# of its engine's shutdown, and an engine holds itself: its tables of
+# its own functions refer to the module, the module to them.  Nothing
+# but the collector frees that, three times round the whole heap, and
+# until then everything the page's scripts made stays: pages clicked
+# through one after another, each left busy, filled 1 GB with engines
+# nothing ran.  Once its processes are gone its engine is shut down
+# from here, which lets go all it made at once.
+reap(r: ref Realm)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
+	g := r.pid;
 	for(i := 0; i < 50 && alive(g); i++)
 		sys->sleep(100);
 	if(alive(g))
@@ -3752,6 +3765,18 @@ reap(g: int)
 	else if((m := ingroup(g)) > 0)
 		killgrp(m);
 	rmshadow(g);
+	for(i = 0; i < 100 && (alive(g) || ingroup(g) > 0); i++)
+		sys->sleep(50);
+	js := r.js;
+	r.js = nil;
+	if(js != nil && !alive(g) && ingroup(g) == 0) {
+		{
+			js->shutdown();
+		} exception {
+		"*" =>
+			;
+		}
+	}
 }
 
 # a process in group g, or 0
@@ -3856,7 +3881,7 @@ realmhelper(r: ref Realm)
 			# fetches) goes with it, however it ended: a realm that
 			# ended itself (out of memory) is not endrealm's to reap,
 			# and while one of them lives so does all it made
-			spawn reap(r.pid);
+			spawn reap(r);
 			return;
 		Changed =>
 			# laid out now rather than at the next paint, so images

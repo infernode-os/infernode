@@ -68,7 +68,7 @@ external testers need a one-time Beta App Review.
 
 | # | Step | Who | Status |
 |---|---|---|---|
-| 1 | Signed archive of 0.12.1 uploaded to TestFlight | Claude (CI) | started 14 Dec |
+| 1 | Signed archive of 0.12.1 uploaded to TestFlight | Claude (CI) | done 15 Dec: build 202612150738, processed by Apple |
 | 2 | Install from TestFlight on a real iPhone and iPad; report what breaks | Dr Finn | after 1 |
 | 3 | Decide: voip/location background modes; leave China out (CallKit); AI data consent screen; reviewer login (listing.md, open questions) | Dr Finn | open |
 | 4 | Build whatever 3 decides | Claude | after 3 |

@@ -508,6 +508,8 @@ get(h, k: int, recv: V): V
 				if(a & Aacc) {
 					if(v.x < 0)
 						return undef;
+					if(v.x == ithrowtypeerror && (k == acaller || k == aarguments) && sloppyfn(recv))
+						return legacyprop(recv, k);
 					return call(objv(v.x), recv, nil);
 				}
 				return v;
@@ -1332,4 +1334,66 @@ listfromarraylike(o: V): array of V
 	for(i := 0; i < len a; i++)
 		a[i] = getv(o, idxkey(i));
 	return a;
+}
+
+# An ordinary function of sloppy code has caller and arguments, as V8
+# gives them (the standard leaves them to the implementation, and
+# forbids them elsewhere): while it runs, the function that called it
+# if that is one too, and a copy of its arguments; otherwise null.
+# They were Function.prototype's %ThrowTypeError% for every function,
+# and old pages' arguments.callee.caller threw.
+sloppyfn(v: V): int
+{
+	if(v.t != Tobj || okind[v.x] != Kfunc)
+		return 0;
+	pick d := odata[v.x] {
+	Func =>
+		return d.isfield == 0 && (d.code.flags & (Cstrict|Carrow|Cgen|Casync|Cmethod|Cctor|Cclassfields|Cscript|Ceval|Cmodule|Cgetter|Csetter|Cstatic)) == 0;
+	}
+	return 0;
+}
+
+legacyprop(f: V, k: int): V
+{
+	for(i := nframe - 1; i >= 0; i--) {
+		fr := frames[i];
+		fv := vs[fr.base+Rfn];
+		if(fv.t != Tobj || fv.x != f.x)
+			continue;
+		if(k == aarguments)
+			return objv(legacyargs(fr, f));
+		if(i > 0) {
+			cv := vs[frames[i-1].base+Rfn];
+			if(sloppyfn(cv))
+				return cv;
+		}
+		return null;
+	}
+	return null;
+}
+
+legacyargs(fr: Frame, f: V): int
+{
+	c := fr.code;
+	vals: array of V;
+	if(c.allreg >= 0 && vs[fr.base+c.allreg].t == Tobj) {
+		all := vs[fr.base+c.allreg].x;
+		vals = array[onelem[all]] of V;
+		vals[0:] = oelems[all][0:onelem[all]];
+	} else {
+		vals = array[c.nparams] of V;
+		for(i := 0; i < c.nparams; i++)
+			vals[i] = vs[fr.base+Rarg0+i];
+	}
+	n := len vals;
+	h := newobj(Kargs, iobjproto);
+	e := array[n + 4] of V;
+	e[0:] = vals;
+	oelems[h] = e;
+	onelem[h] = n;
+	addprop(h, alength, Awrite|Aconf, num(real n));
+	addprop(h, asymiterator, Awrite|Aconf, objv(iarrvalues));
+	odata[h] = ref Data.Args(-1, nil);
+	addprop(h, acallee, Awrite|Aconf, f);
+	return h;
 }

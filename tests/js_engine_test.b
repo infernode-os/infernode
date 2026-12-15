@@ -548,6 +548,10 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# a sloppy function's caller and arguments, as V8 has them
+	t.assertseq(ev(js, "{ function f() { return [f.caller === g, f.arguments.length, arguments.callee.caller === g].join() } function g() { return f(1, 2, 3) } g() + '|' + f.caller + '|' + f.arguments }"), "true,3,true|null|null", "caller and arguments");
+	t.assertseq(ev(js, "{ function f() { return f.caller } function s() { 'use strict'; return f() } String(s()) }"), "null", "a strict caller is null");
+	t.assertseq(ev(js, "try { (function () { 'use strict' }).caller } catch (e) { e.name }"), "TypeError", "a strict function's is not there");
 	# join and JSON.stringify stop at Maxnest levels, as V8 does
 	t.assertseq(ev(js, "{ let x = []; for (let i = 0; i < 20000; i++) x = [x]; let r = []; for (const f of [() => JSON.stringify(x), () => String(x)]) { try { f(); r.push('ok') } catch (e) { r.push(e.name) } } r.join() }"), "RangeError,RangeError", "deep nesting refused");
 	t.assertseq(ev(js, "{ let x = []; for (let i = 0; i < 1000; i++) x = [x]; JSON.stringify(x).length + String(x).length }"), "2002", "nesting within it");

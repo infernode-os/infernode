@@ -18,7 +18,7 @@ nintr := 0;
 
 # atoms of common keys
 alength, aname, aprototype, aconstructor, amessage, atostring, avalueof, aundefined, anull,
-atrue, afalse, athen, avalue, adone, anext, areturn, athrow, acallee, alastindex, aget, aset,
+atrue, afalse, athen, avalue, adone, anext, areturn, athrow, acallee, acaller, aarguments, alastindex, aget, aset,
 awritable, aenumerable, aconfigurable, acause, aerrors, araw, aindex, ainput, agroups, aflags,
 asource, aglobal, akey: int;
 # well-known symbols
@@ -64,6 +64,8 @@ realminit()
 	areturn = intern("return");
 	athrow = intern("throw");
 	acallee = intern("callee");
+	acaller = intern("caller");
+	aarguments = intern("arguments");
 	alastindex = intern("lastIndex");
 	aget = intern("get");
 	aset = intern("set");

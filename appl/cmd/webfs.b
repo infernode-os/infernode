@@ -109,11 +109,21 @@ ConnState: adt {
 	nopen:       int;               # open fids on its files
 	nocookies:   int;               # "cookies off": the jar is neither sent nor filled
 	types:       list of string;    # "types ...": the bodies wanted (webclient->requesttypes)
+	used:        int;               # when it was made or last let go of (sys->millisec)
 };
 
 # Connections nobody has open are kept, so that a client may write ctl
-# and read body with separate opens; past this many the oldest go.
+# and read body with separate opens; past this many the oldest go, once
+# they have been left that long.  A client has nothing of a connection
+# open between reading its number from clone and opening its ctl, nor
+# between its ctl and its body: with only the count, a page that sent
+# for more than MAXIDLE things at once (a site's forty scripts, by its
+# realm) had the first of them forgotten before their ctl was opened
+# ("file does not exist"), and the scripts never ran.  HARDIDLE bounds
+# what clients that never come back can leave.
 MAXIDLE: con 32;
+IDLEMS: con 60*1000;
+HARDIDLE: con 1024;
 
 MAXID: con 16rFFFFFF;	# a connection's number is 24 bits of a qid's path
 MAXPOST: con 64*1024*1024;	# the most a request's body may be
@@ -254,7 +264,7 @@ newconn(): ref ConnState
 		nextid++;
 	}
 	id := nextid++;
-	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil);
+	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil, sys->millisec());
 
 	# The pool is never changed where it stands: the navigator, a
 	# process of its own, walks it while this one adds and removes,
@@ -271,16 +281,18 @@ newconn(): ref ConnState
 	return c;
 }
 
-# Forget the oldest idle connections beyond MAXIDLE, and their responses.
+# Forget the oldest idle connections beyond MAXIDLE that have been idle
+# IDLEMS, and any beyond HARDIDLE, with their responses.
 reap()
 {
 	idle := 0;
+	now := sys->millisec();
 	a := conns;	# freeconn replaces conns
 	for(i := len a - 1; i >= 0; i--) {
 		c := a[i];
 		if(c.nopen > 0 || c.fetching || c.pending != nil)
 			continue;
-		if(++idle > MAXIDLE)
+		if(++idle > HARDIDLE || idle > MAXIDLE && now - c.used >= IDLEMS)
 			freeconn(c.id);
 	}
 }
@@ -391,6 +403,7 @@ finish(srv: ref Styxserver, d: ref Done)
 {
 	c := d.conn;
 	c.fetching = 0;
+	c.used = sys->millisec();
 	inflight--;
 	if(d.gen == c.gen) {
 		if(d.err == nil && d.resp == nil)
@@ -752,8 +765,10 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 # A fid is gone; if it was open on a connection's file, that's one less.
 closed(f: ref Fid)
 {
-	if(f != nil && f.isopen && (conn := findconn(CONNID(f.path))) != nil)
+	if(f != nil && f.isopen && (conn := findconn(CONNID(f.path))) != nil) {
 		conn.nopen--;
+		conn.used = sys->millisec();
+	}
 }
 
 # Process connection ctl commands

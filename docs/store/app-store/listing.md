@@ -170,19 +170,24 @@ Facts: the app implements its own standard cryptography in `libsec`
 ML-DSA, SHA-2) for TLS, 9P authentication (dp9ik) and the keyring, in
 addition to iOS's own. The full source is public (MIT licence) on GitHub.
 
-App Store Connect asks, per build or once via `ITSAppUsesNonExemptEncryption`
-in Info.plist:
-1. Does the app use encryption? → Yes.
-2. Is it exempt? The usual exemptions cover encryption used only for
-   authentication, or only through Apple's OS. InferNode's own TLS and
-   keyring encryption go beyond that, so the honest answer is likely
-   **not exempt**, which means US EAR classification (typically mass
-   market 5D992.c) and possibly a French import declaration if sold in
-   France.
+All of it is published standards (NIST, IETF), none proprietary. The
+dp9ik login uses SPAKE2 (RFC 9382) over Ed448 (RFC 8032) with Elligator 2
+(RFC 9380); RC4 and MD5 are old but standard.
+
+How to answer in App Store Connect (TestFlight > build > Manage):
+1. Type of encryption algorithms → **Standard encryption algorithms
+   instead of, or in addition to, using or accessing the encryption
+   within Apple's operating system.**
+2. Available on the App Store in France? → **No** needs no documents, but
+   France must then be left out of the app's availability. **Yes** needs
+   the French encryption declaration (ANSSI) uploaded first.
+3. US: standard algorithms need no CCATS upload (Apple's table). US law
+   may still call for an annual self-classification report to BIS for
+   mass-market encryption; check whether InferNode's public source takes
+   it outside that (EAR 734.3(b)(3), 742.15(b)).
 
 We left `ITSAppUsesNonExemptEncryption` **out** of Info.plist so nothing
-is declared for him. He answers in App Store Connect when the first build
-arrives; if he wants it fixed, we add the key with his answer.
+is declared for him.
 
 ## EU Digital Services Act trader status — his declaration
 

@@ -19358,9 +19358,9 @@ langof1(n: int): string
 			return nil;
 		return l;
 	}
-	l = curdoc.attr(n, "lang");
+	l = curdoc.attr(n, "xml:lang");	# (before lang, as style's elang)
 	if(l == nil)
-		l = curdoc.attr(n, "xml:lang");
+		l = curdoc.attr(n, "lang");
 	if(l != nil)
 		l = lower(l);
 	else if((p := curdoc.nodes[n].parent) != 0)

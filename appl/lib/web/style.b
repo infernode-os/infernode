@@ -2277,9 +2277,9 @@ elang(m: ref M, n: int): string
 	if((l := m.langs[n]) != nil)
 		return l;
 	d := m.d;
-	l = d.attr(n, "lang");
+	l = d.attr(n, "xml:lang");	# XHTML's, before lang (HTML §3.2.6.2; lang-pseudo-class-in-has-xhtml)
 	if(l == nil)
-		l = d.attr(n, "xml:lang");	# XHTML
+		l = d.attr(n, "lang");
 	if(l != nil)
 		l = lower(l);
 	else if((p := langparent(m, n)) != 0)

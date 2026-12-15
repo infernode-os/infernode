@@ -2,16 +2,16 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14429 of 14887. Of the 458 it fails, 251 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14431 of 14887. Of the 456 it fails, 249 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 66 | 63 |
-| Not looked into yet (Chromium passes) | 77 | 77 |
+| Not looked into yet (Chromium passes) | 73 | 73 |
 | Features Charon lacks | 53 | 47 |
 | Needs the user's decision (data, fonts) | 25 | 25 |
 | Needs more of the test harness | 17 | 17 |
-| Sub-pixel placement (held) | 16 | 16 |
+| Sub-pixel placement (held) | 18 | 18 |
 | Cannot pass with the tests beside them | 6 | 6 |
 | Failing in Chromium too | 198 | 0 |
 
@@ -100,7 +100,7 @@ Charon passes 14429 of 14887. Of the 458 it fails, 251 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (77)
+- Not looked into yet (73)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
@@ -132,7 +132,6 @@ Charon passes 14429 of 14887. Of the 458 it fails, 251 pass in Chrome or Edge (*
   - **C** `css/css-fonts/downloadable-font-scoped-to-document.html`
   - **C** `css/css-fonts/font-display/font-display-feature-policy-02.tentative.html`
   - **C** `css/css-fonts/font-face-unicode-range-2.html`
-  - **C** `css/css-fonts/font-face-unicode-range-nbsp.html`
   - **C** `css/css-fonts/font-variant-ligatures-11.optional.html`
   - **C** `css/css-fonts/hiragana-katakana-kerning.html`
   - **C** `css/css-fonts/lang-attribute-affects-rendering-001.html`
@@ -144,8 +143,6 @@ Charon passes 14429 of 14887. Of the 458 it fails, 251 pass in Chrome or Edge (*
   - **C** `css/css-fonts/web-font-no-longer-accessible-when-stylesheet-removed.html`
   - **C** `css/css-grid/alignment/grid-item-mixed-baseline-004.html`
   - **C** `css/css-grid/alignment/grid-item-self-baseline-001.html`
-  - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html`
-  - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html`
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
   - **C** `css/css-grid/grid-lanes/item-placement/fit-tolerance/fit-tolerance-percentage-intrinsic-row-001.html`
   - **C** `css/css-grid/grid-lanes/item-placement/row-auto-placement-min-content.html`
@@ -172,7 +169,6 @@ Charon passes 14429 of 14887. Of the 458 it fails, 251 pass in Chrome or Edge (*
   - **C** `css/css-values/viewport-page-print.html`
   - **C** `css/css-variables/variable-animation-visited-link.html`
   - **C** `css/selectors/invalidation/lang-pseudo-class-in-has-multiple-document-elements.html`
-  - **C** `css/selectors/invalidation/lang-pseudo-class-in-has-xhtml.xhtml`
   - **C** `css/selectors/invalidation/part-pseudo.html`
   - **C** `css/selectors/remove-hovered-element.html`
   - **C** `css/selectors/selection-image-001.html`
@@ -319,6 +315,10 @@ Charon passes 14429 of 14887. Of the 458 it fails, 251 pass in Chrome or Edge (*
 - An item centred in an odd room, half a pixel rounded the other way (2)
   - **C** `css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html`
   - **C** `css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html`
+- An item centred in its lane a pixel apart (1)
+  - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html`
+- Anti-aliased edges, 8 pixels (1)
+  - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html`
 - Bidi marker glyphs a fraction apart (2)
   - **C** `css/css-lists/list-style-type-string-005a.html`
   - **C** `css/css-lists/list-style-type-string-005b.html`

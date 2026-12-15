@@ -2,12 +2,12 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14425 of 14887. Of the 462 it fails, 255 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14429 of 14887. Of the 458 it fails, 251 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 66 | 63 |
-| Not looked into yet (Chromium passes) | 81 | 81 |
+| Not looked into yet (Chromium passes) | 77 | 77 |
 | Features Charon lacks | 53 | 47 |
 | Needs the user's decision (data, fonts) | 25 | 25 |
 | Needs more of the test harness | 17 | 17 |
@@ -100,7 +100,7 @@ Charon passes 14425 of 14887. Of the 462 it fails, 255 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (81)
+- Not looked into yet (77)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
   - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
@@ -146,10 +146,6 @@ Charon passes 14425 of 14887. Of the 462 it fails, 255 pass in Chrome or Edge (*
   - **C** `css/css-grid/alignment/grid-item-self-baseline-001.html`
   - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html`
   - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html`
-  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-004a.html`
-  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-004b.html`
-  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-005a.html`
-  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-005b.html`
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
   - **C** `css/css-grid/grid-lanes/item-placement/fit-tolerance/fit-tolerance-percentage-intrinsic-row-001.html`
   - **C** `css/css-grid/grid-lanes/item-placement/row-auto-placement-min-content.html`

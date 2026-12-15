@@ -4059,25 +4059,29 @@ mirror(b: ref Box)
 	(b.mt, b.mb) = (b.mb, b.mt);
 	if(b.orth != nil)
 		return;
+	mc := mcof(b);
+	if(mc != nil && (mc.n < 2 || specheight(b, -1) >= 0))
+		mc = nil;	# (balanced columns, of an auto block size, alone: one of a definite size is turned over whole, vlr-ltr-ltr-in-multicol)
 	for(i := 0; i < len b.kids; i++) {
 		# (atomic inlines are turned over with their lines' fragments)
 		k := b.kids[i];
 		if(k.inl && k.kind != Kinline && k.kind != Ktext && !isabs(k))
 			continue;
 		if(!isabs(k) && !k.inl)
-			k.y = b.h - k.y - k.h;
+			k.y = b.h - k.y - k.h + mcturn(mc, k.y, k.h);
 		if(k.orth == nil && k.st.xposed && vert(k.st.wmode) && !lrmode(k.st.wmode) && k.kind != Kinline && k.kind != Ktext)
 			continue;	# vertical-rl inside: laid out as it is drawn, only moved
 		mirror(k);
 	}
 	for(pl := b.pos; pl != nil; pl = tl pl)
-		(hd pl).y = b.h - (hd pl).y - (hd pl).h;
+		(hd pl).y = b.h - (hd pl).y - (hd pl).h + mcturn(mc, (hd pl).y, (hd pl).h);
 	for(i = 0; i < len b.lines; i++) {
 		ln := b.lines[i];
-		ln.y = b.h - ln.y - ln.h;
+		lt := mcturn(mc, ln.y, ln.h);
+		ln.y = b.h - ln.y - ln.h + lt;
 		for(j := 0; j < len ln.frags; j++) {
 			f := ln.frags[j];
-			ny := b.h - f.y - f.h;
+			ny := b.h - f.y - f.h + lt;
 			f.base += ny - f.y;
 			f.y = ny;
 			if(f.kind == Fatomic && f.box != nil) {
@@ -4086,6 +4090,30 @@ mirror(b: ref Box)
 			}
 		}
 	}
+}
+
+# a multicol's content turned over: each column's within the column,
+# so that what was in a column stays in it (its range in the flow is
+# what painting cuts it by): what is in one column (most of it: a box
+# a pixel over its start is in the next) moves by twice that column's
+# distance down the flow; what columns cut, as it is (vertical-lr
+# multicol, column-grid-lanes-container-baseline-004a-ref)
+mcturn(mc: ref Mc, y, h: int): int
+{
+	if(mc == nil)
+		return 0;
+	ca := mccol(mc, y + h / 4);
+	if(mccol(mc, y + h - 1 - h / 4) != ca)
+		return 0;
+	return 2 * (mc.starts[ca] - mc.starts[0]);
+}
+
+mccol(mc: ref Mc, y: int): int
+{
+	c := 0;
+	while(c + 1 < mc.n && mc.starts[c+1] >= 0 && y >= mc.starts[c+1])
+		c++;
+	return c;
 }
 
 # once laid out: each shell's content laid out again at the size the

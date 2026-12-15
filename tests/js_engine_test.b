@@ -548,6 +548,9 @@ testJsdiff(t: ref T)
 	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
 	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
 	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# join and JSON.stringify stop at Maxnest levels, as V8 does
+	t.assertseq(ev(js, "{ let x = []; for (let i = 0; i < 20000; i++) x = [x]; let r = []; for (const f of [() => JSON.stringify(x), () => String(x)]) { try { f(); r.push('ok') } catch (e) { r.push(e.name) } } r.join() }"), "RangeError,RangeError", "deep nesting refused");
+	t.assertseq(ev(js, "{ let x = []; for (let i = 0; i < 1000; i++) x = [x]; JSON.stringify(x).length + String(x).length }"), "2002", "nesting within it");
 	# a method's text begins at async, * or get and set, as V8's does
 	t.assertseq(ev(js, "const o = { get /* a */ p() { return 1 }, async * g() {} }; Object.getOwnPropertyDescriptor(o, 'p').get + '|' + o.g"), "get /* a */ p() { return 1 }|async * g() {}", "accessor and async generator text");
 	t.assertseq(ev(js, "class K { static set s(v) {} }; String(Object.getOwnPropertyDescriptor(K, 's').set)"), "set s(v) {}", "a static setter's (static is not)");

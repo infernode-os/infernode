@@ -2278,9 +2278,13 @@ jsonquote(s: string): string
 
 jsoncycle(st: ref Jstate, h: int)
 {
-	for(l := st.stack; l != nil; l = tl l)
+	n := 0;
+	for(l := st.stack; l != nil; l = tl l) {
 		if(hd l == h)
 			typeerr("converting circular structure to JSON");
+		if(++n >= Maxnest)	# as join (jsarray.b)
+			throwerr(RangeError, "maximum call stack size exceeded");
+	}
 }
 
 serializeobject(st: ref Jstate, v: V): string

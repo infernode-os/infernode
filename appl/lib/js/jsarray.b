@@ -709,11 +709,21 @@ joining: list of int;
 
 injoin(h: int): int
 {
-	for(l := joining; l != nil; l = tl l)
+	n := 0;
+	for(l := joining; l != nil; l = tl l) {
 		if(hd l == h)
 			return 1;
+		# nested this deep, V8 has run out of stack: past it the
+		# check and the copies made each level cost the square of the
+		# depth (100,000 nested arrays took 42 s)
+		if(++n >= Maxnest)
+			throwerr(RangeError, "maximum call stack size exceeded");
+	}
 	return 0;
 }
+
+# how deeply join and JSON.stringify follow arrays and objects nested
+Maxnest: con 10000;
 
 arr_map(this: V, a, n: int, nil: V, nil: int): V
 {

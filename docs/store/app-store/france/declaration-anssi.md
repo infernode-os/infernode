@@ -30,7 +30,7 @@ is what goes there.*
 | Numéro SIRET | Sans objet : société non établie en France. Numéro d'immatriculation étranger (Delaware Division of Corporations, « file number ») : **[À COMPLÉTER]** |
 | Nationalité | Américaine (États-Unis) |
 | Adresse | The Green, Ste B, Dover, DE 19901, États-Unis (siège déclaré) |
-| Téléphone | **[À COMPLÉTER]** |
+| Téléphone | **[dans la copie complète : dépôt privé NERVsystems/nerv-business-docs]** |
 
 *Note: you chose NERV Systems LLC (US), not the Singapore company, as the
 company that enrolls with Apple and publishes InferNode (15 Dec 2026). The
@@ -48,11 +48,11 @@ France before NERV publishes.*
 
 ### Personne chargée du dossier administratif
 
-Nom, adresse, téléphone, courriel : **[À COMPLÉTER]**
+Nom, adresse, téléphone, courriel : **[dans la copie complète : dépôt privé NERVsystems/nerv-business-docs]**
 
 ### Personne chargée des éléments techniques
 
-Nom, adresse, téléphone, courriel : **[À COMPLÉTER]**
+Nom, adresse, téléphone, courriel : **[dans la copie complète : dépôt privé NERVsystems/nerv-business-docs]**
 
 ---
 

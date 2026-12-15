@@ -48,9 +48,91 @@ struct FD
 	Fgrp*	grp;
 };
 
+/*
+ * A file is closed when its FD is freed, and a close can wait: a 9P
+ * clunk waits for its server's answer, and the server may be gone with
+ * the far end of its pipe still held by something.
+ *
+ * The collector's sweep closed each file as it freed its FD, holding
+ * the collector's lock.  Two programs that serve each other files and
+ * are dropped together (a web page's script engine and the file
+ * servers it started, killed with it) leave an FD on a server whose
+ * own end of the pipe is garbage not yet swept: the sweep waited for a
+ * clunk that only the sweep could have let be answered, and no
+ * collection ran in that emulator again.  Every cycle made after it
+ * stayed (Charon given random use for a minute and a half filled a
+ * 1 GB heap so, most runs, in the hosted emulator, which has the
+ * same code).  So the sweep's closes are queued, and made
+ * when its round is done (interp.h, gcidle), as a dying Prog's are: an
+ * FD the collector frees was garbage, nobody waits for its close, and
+ * its clunk is sent and waited for a second at most (devmnt).
+ *
+ * A file a program drops is closed there and then, before the program
+ * goes on, the collector kept out meanwhile as it must be (the
+ * program is part way through an instruction, and what it is freeing
+ * is still in its frame).  That close could stop collection too, and
+ * for good on a server that never answered, so its clunk is waited for
+ * as an exiting Prog's is, five seconds at most, and then given up:
+ * the fid is gone whatever the server says.
+ */
+typedef struct Pclose Pclose;
+struct Pclose
+{
+	Fgrp*	grp;
+	int	fd;
+	Pclose*	next;
+};
+
+static struct
+{
+	Lock	l;
+	Pclose*	head;
+	Pclose*	tail;
+} fdq;
+
+static void
+fdlastclose(Fgrp *grp, int fd)
+{
+	if(fd >= 0)
+		kfgrpclose(grp, fd);
+	closefgrp(grp);
+}
+
+/* the VM held, nothing of the sweep in hand: rungc, by gcidle */
+static void
+fdclosepending(void)
+{
+	Pclose *p;
+	int okilling;
+
+	for(;;){
+		lock(&fdq.l);
+		p = fdq.head;
+		if(p != nil){
+			fdq.head = p->next;
+			if(fdq.head == nil)
+				fdq.tail = nil;
+		}
+		if(fdq.head == nil)
+			gcpending = 0;
+		unlock(&fdq.l);
+		if(p == nil)
+			return;
+		okilling = up->killing;
+		if(up->killing == 0)
+			up->killing = 1;
+		release();
+		fdlastclose(p->grp, p->fd);
+		free(p);
+		acquire();
+		up->killing = okilling;
+	}
+}
+
 void
 sysinit(void)
 {
+	gcafter = fdclosepending;
 	TFD = dtype(freeFD, sizeof(FD), FDmap, sizeof(FDmap));
 	TFileIO = dtype(freeFileIO, Sys_FileIO_size, FileIOmap, sizeof(FileIOmap));
 
@@ -67,18 +149,35 @@ freeFD(Heap *h, int swept)
 {
 	FD *handle;
 	Dsave ds;
-
-	USED(swept);
+	Pclose *p;
+	int okilling;
 
 	handle = H2D(FD*, h);
 
+	if(swept && (p = malloc(sizeof(Pclose))) != nil){
+		p->grp = handle->grp;
+		p->fd = handle->fd.fd;
+		p->next = nil;
+		lock(&fdq.l);
+		if(fdq.tail != nil)
+			fdq.tail->next = p;
+		else
+			fdq.head = p;
+		fdq.tail = p;
+		gcpending = 1;
+		unlock(&fdq.l);
+		return;
+	}
+
+	okilling = up->killing;
+	if(up->killing == 0)
+		up->killing = 2;
 	destroysave(&ds);	/* release() inside a destroy: heap.c */
 	release();
-	if(handle->fd.fd >= 0)
-		kfgrpclose(handle->grp, handle->fd.fd);
-	closefgrp(handle->grp);
+	fdlastclose(handle->grp, handle->fd.fd);
 	acquire();
 	destroyrestore(&ds);
+	up->killing = okilling;
 }
 
 void

@@ -111,6 +111,7 @@ TARG=\
 	factotum_grant_test.dis\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
+	gc_fdclose_test.dis\
 	killblocked_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
@@ -125,6 +126,7 @@ TARG=\
 	html_test.dis\
 	ics_test.dis\
 	imgload_test.dis\
+	imagpool_compact_test.dis\
 	png_hostile_test.dis\
 	devaudio_read_test.dis\
 	devfs_longpath_test.dis\
@@ -204,6 +206,7 @@ TARG=\
 	mailconn_test.dis\
 	wikifs_test.dis\
 	toolcall.dis\
+	nsprobe.dis\
 	tls_closeread_test.dis\
 	llmclient_edge_test.dis\
 	fetchtools_edge_test.dis\
@@ -263,6 +266,7 @@ TARG=\
 	xenith_fuzz.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
 	jit_retslice_test.dis\

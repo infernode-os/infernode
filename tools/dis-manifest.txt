@@ -800,6 +800,7 @@ dis/tests/factotum_needkey_test.dis
 dis/tests/factotum_test.dis
 dis/tests/fdclose_test.dis
 dis/tests/gc_cycle_test.dis
+dis/tests/gc_fdclose_test.dis
 dis/tests/fltfmt_test.dis
 dis/tests/font_format_test.dis
 dis/tests/formbench.dis
@@ -822,6 +823,7 @@ dis/tests/html_test.dis
 dis/tests/icon_test.dis
 dis/tests/ics_test.dis
 dis/tests/idlepoll.dis
+dis/tests/imagpool_compact_test.dis
 dis/tests/imap_test.dis
 dis/tests/imgload_test.dis
 dis/tests/inflate_test.dis
@@ -1064,6 +1066,7 @@ dis/tests/wiki9p_security_probe.dis
 dis/tests/wireformat_test.dis
 dis/tests/wm_apps_test.dis
 dis/tests/wm_frozen.dis
+dis/tests/webfs_fuzz.dis
 dis/tests/wmapp_fuzz.dis
 dis/tests/wmsrv_zorder_test.dis
 dis/tests/wpa_test.dis
@@ -1505,3 +1508,4 @@ dis/alphabet/proxy.dis
 dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
+dis/tests/nsprobe.dis

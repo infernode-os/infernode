@@ -1,0 +1,18 @@
+# Pages charon-fuzz opens when it is given no list (-u): large sites
+# whose pages run a great deal of script, and plain ones.
+https://en.wikipedia.org/wiki/Plan_9_from_Bell_Labs
+https://en.wikipedia.org/wiki/Main_Page
+https://commons.wikimedia.org/wiki/Category:Plan_9_from_Bell_Labs
+https://www.bbc.com/news
+https://www.bbc.com/
+https://www.bbc.com/sport
+https://news.ycombinator.com/
+https://github.com/torvalds/linux
+https://developer.mozilla.org/en-US/docs/Web/JavaScript
+https://www.theguardian.com/international
+https://stackoverflow.com/questions
+https://www.reuters.com/
+https://example.com/
+https://9p.io/plan9/
+https://docs.python.org/3/library/os.html
+https://www.nytimes.com/

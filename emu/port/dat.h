@@ -260,6 +260,7 @@ struct Mnt
 	Mnt*	list;		/* Free list */
 	int	flags;		/* cache */
 	int	msize;		/* data + IOHDRSZ */
+	int	deaf;		/* a dying Prog's call went unanswered: the next is not waited for (devmnt.c) */
 	char	*version;			/* 9P version */
 	Queue	*q;		/* input queue */
 };

@@ -364,24 +364,42 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	declarative(d);
 	loadsheets(p);
 	phase("style sheets");
-	loadfonts(p);
-	phase("fonts");
-	findobjects(p);
-	phase("objects");
-	plock();
 	{
-		style->setcontainers(p.cqs);
-		style->setstate(p.state);
-		p.computed = style->compute(d, p.styles, p.env);
-		phase("styles computed");
-		rebuild(p);
-		phase("laid out");
+		loadfonts(p);
+		phase("fonts");
+		findobjects(p);
+		phase("objects");
+		plock();
+		{
+			style->setcontainers(p.cqs);
+			style->setstate(p.state);
+			p.computed = style->compute(d, p.styles, p.env);
+			phase("styles computed");
+			rebuild(p);
+			phase("laid out");
+		} exception e {
+		"*" =>
+			punlock();
+			raise e;
+		}
+		punlock();
 	} exception e {
 	"*" =>
-		punlock();
+		# A page that could not be made (no memory to style it or
+		# lay it out) is nobody's to close: whoever asked for it is
+		# given the error and no page.  But it owns the web fonts
+		# from loadfonts on, and whatever of its tree was built, and
+		# kept them, its document and its boxes, for good: each load
+		# that failed for want of memory took what memory it had
+		# used with it.
+		{
+			p.close();
+		} exception {
+		"*" =>
+			;
+		}
 		raise e;
 	}
-	punlock();
 	return p;
 }
 

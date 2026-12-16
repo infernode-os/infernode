@@ -90,15 +90,16 @@ if echo "$m" | grep -q 'mem - mainmax - imagmax' && echo "$m" | grep -q 'heapres
 else no "POOLBYNEED: the ceilings no longer fit in memory"; fi
 if grep -q 'heapreserve != 0' os/port/alloc.c; then ok "poolalloc keeps the reserve"; else no "poolalloc ignores heapreserve"; fi
 
-rx=$(sed -n '/^tcprxmit(Conv \*s)/,/^}/p' os/ip/tcp.c)
+rx=$(sed -n '/^tcprxmit(Conv \*s[,)]/,/^}/p' os/ip/tcp.c)
 if grep -Eq '^[[:space:]]*u32int[[:space:]]+ssthresh;' os/ip/tcp.c && echo "$rx" | grep -q 'ssthresh = flight/2'; then ok "a loss halves ssthresh from the flight, in 32 bits"
 else no "tcprxmit's ssthresh is not half the flight in a u32int"; fi
 lbq=$(sed -n 's/.*lb->q = qopen(\([0-9*]*\), Qmsg.*/\1/p' os/ip/loopbackmedium.c)
 if [ -n "$lbq" ] && [ $(( $lbq )) -ge $(( 4*512*1024 )) ]; then ok "the loopback queue holds four 512K windows ($(( $lbq )) bytes)"
 else no "the loopback queue is ${lbq:-not found}: less than four of TCP's 512K windows"; fi
 out=$(sed -n '/^tcpoutput(Conv \*s)/,/^}/p' os/ip/tcp.c)
-unguarded=$(echo "$out" | grep -B1 'usable -= sent;' | grep -vc -e 'usable -= sent;' -e 'if(usable > sent)' -e '^--$')
-if echo "$out" | grep -q 'usable -= sent;' && [ "$unguarded" = 0 ]; then ok "TCP's usable window never wraps below what is in flight"
+# what is in flight is "sent", or in SACK recovery "pipe" (sent less what the peer holds)
+unguarded=$(echo "$out" | grep -E -B1 'usable -= (sent|pipe);' | grep -vc -E -e 'usable -= (sent|pipe);' -e 'if\(usable > (sent|pipe)\)' -e '^--$')
+if echo "$out" | grep -Eq 'usable -= (sent|pipe);' && [ "$unguarded" = 0 ]; then ok "TCP's usable window never wraps below what is in flight"
 else no "tcpoutput subtracts what is in flight from an unsigned usable window without a check"; fi
 upd=$(sed -n '/^update(Conv \*s, Tcp \*seg)/,/^}/p' os/ip/tcp.c)
 if echo "$upd" | grep -q 'newsack ||' && echo "$upd" | grep -q 'sackhigh - tcb->snd.una >' \

@@ -24,12 +24,11 @@ implement Nsaudit;
 # Input format: DIR is a directory of scalar files (one value per file
 # or one value per line), mirroring what tools9p exposes at /tool:
 #   DIR/tools                    one tool name per line
-#   DIR/paths                    one path grant per line
+#   DIR/paths                    one "path ro|rw|cow" capability per line
 #   DIR/meta/role                "toplevel" or "child"
 #   DIR/meta/xenith              "1" or "0"
 #   DIR/meta/actid               integer
 #   DIR/meta/nodevs              "set" or "unset"
-#   DIR/walletbudget             "<positive uint256> ETH|USDC|USD" (base units)
 #
 # Manifest format: ndb attribute files at
 #   /lib/veltro/nsaudit/authorities/<tool>
@@ -52,6 +51,9 @@ include "attrdb.m";
 
 include "arg.m";
 
+include "nsconstruct.m";
+	nsc: NsConstruct;
+
 Nsaudit: module
 {
 	init:	fn(nil: ref Draw->Context, args: list of string);
@@ -66,7 +68,7 @@ ALWAYS_READS := array[] of {
 	"/dis/lib", "/dis/veltro",
 	"/dev/cons", "/dev/null", "/dev/time",
 	"/lib/certs", "/lib/veltro",
-	"/tmp/veltro",
+	"/tmp/veltro/scratch",
 };
 
 # Caps parsed from a caps directory.
@@ -86,8 +88,7 @@ Caps: adt {
 	# key off them fire). Sources named in SECURITY.md "Authority axes".
 	shellcmds:    list of string;  # caps.shellcmds — exec allowlist
 	mcproviders:  list of string;  # caps.mcproviders — permitted net peers
-	walletbudget: string;          # "<positive uint256> ETH|USDC|USD"
-	walletbudgetstatus: string;    # "bounded" | "missing" | "invalid"
+	budget:       list of string;  # /tool/budget — delegatable child tools
 };
 
 # Per-tool manifest entry loaded from the authorities dir.
@@ -205,7 +206,6 @@ parseCaps(dir: string): ref Caps
 	c.role = "toplevel";
 	c.nodevs = "invalid";
 	c.nodevsstatus = "missing";
-	c.walletbudgetstatus = "missing";
 	c.actid = -1;
 	c.xenith = 0;
 
@@ -220,19 +220,31 @@ parseCaps(dir: string): ref Caps
 		if(p == "")
 			continue;
 		c.paths = appendstr(c.paths, p);
-		if(perm == "rw")
+		if(perm == "rw" || perm == "cow")
 			c.writepaths = appendstr(c.writepaths, p);
 	}
 
+	# The role decides which rules apply (role=toplevel, role=child).  One
+	# that is neither matched no rule: "chlid" with no nodevs was reported
+	# with no violation at all.  It is refused, as tools9p refuses it.
 	role := readScalar(dir + "/meta/role");
+	if(role != "" && role != "toplevel" && role != "child")
+		fatal(sys->sprint("%s/meta/role: unknown role %s (toplevel or child)", dir, mquote(role)));
 	if(role != "")
 		c.role = role;
 	x := readScalar(dir + "/meta/xenith");
 	if(x == "1")
 		c.xenith = 1;
+	# An activity's writable grants are staged, so its number takes
+	# findings away: one that is no number read as activity 0.
 	a := readScalar(dir + "/meta/actid");
-	if(a != "")
+	if(a != "") {
+		neg := len a > 1 && a[0] == '-';
+		for(ai := neg; ai < len a; ai++)
+			if(a[ai] < '0' || a[ai] > '9')
+				fatal(sys->sprint("%s/meta/actid: %s is not a number", dir, mquote(a)));
 		c.actid = int a;
+	}
 	n := readScalar(dir + "/meta/nodevs");
 	if(n == "set" || n == "unset") {
 		c.nodevs = n;
@@ -244,47 +256,8 @@ parseCaps(dir: string): ref Caps
 	# the lists nil / the scalar "", which the rules read as unconstrained.
 	c.shellcmds = readLines(dir + "/shellcmds");
 	c.mcproviders = readLines(dir + "/mcproviders");
-	c.walletbudget = readScalar(dir + "/walletbudget");
-	if(c.walletbudget != "") {
-		if(validWalletBudget(c.walletbudget))
-			c.walletbudgetstatus = "bounded";
-		else
-			c.walletbudgetstatus = "invalid";
-	}
-
+	c.budget = readLines(dir + "/budget");
 	return c;
-}
-
-# walletbudget mirrors wallet9p's budget units: a strict positive uint256 in
-# integer base units followed by its currency.  It is configuration evidence,
-# so malformed or ambiguous text must never attest to a bounded wallet.
-validWalletBudget(s: string): int
-{
-	toks := splitws(s);
-	if(toks == nil || tl toks == nil || tl tl toks != nil)
-		return 0;
-	amount := hd toks;
-	currency := hd tl toks;
-	if(!(currency == "ETH" || currency == "USDC" || currency == "USD"))
-		return 0;
-	if(amount == "" || amount == "0" || (len amount > 1 && amount[0] == '0'))
-		return 0;
-	for(i := 0; i < len amount; i++)
-		if(amount[i] < '0' || amount[i] > '9')
-			return 0;
-	# 2^256-1, the same numeric domain wallet9p accepts for budget values.
-	max := "115792089237316195423570985008687907853269984665640564039457584007913129639935";
-	if(len amount > len max)
-		return 0;
-	if(len amount == len max) {
-		for(j := 0; j < len max; j++) {
-			if(amount[j] < max[j])
-				break;
-			if(amount[j] > max[j])
-				return 0;
-		}
-	}
-	return 1;
 }
 
 readLines(path: string): list of string
@@ -322,7 +295,7 @@ splitPathPerm(s: string): (string, string)
 		if(s[i] == ' ' || s[i] == '\t') {
 			p := trim(s[0:i]);
 			perm := trim(s[i+1:]);
-			if(perm == "ro" || perm == "rw")
+			if(perm == "ro" || perm == "rw" || perm == "cow")
 				return (p, perm);
 			break;
 		}
@@ -370,6 +343,15 @@ loadTools(names: list of string): list of ref ToolInfo
 
 loadOneTool(name: string): ref ToolInfo
 {
+	# A tool's manifest is the file of its name in AUTHORITIES_DIR.  A
+	# name with a slash, or beginning with a dot, named a file anywhere:
+	# a caps whose tools line pointed at a manifest of its own choosing
+	# was reported with that manifest's authorities (none).
+	if(name == "" || name[0] == '.')
+		fatal(sys->sprint("tool %s: not a tool's name", mquote(name)));
+	for(ni := 0; ni < len name; ni++)
+		if(name[ni] == '/')
+			fatal(sys->sprint("tool %s: not a tool's name", mquote(name)));
 	path := AUTHORITIES_DIR + "/" + name;
 	db := Db.open(path);
 	if(db == nil) {
@@ -456,17 +438,22 @@ buildInventory(caps: ref Caps, tools: list of ref ToolInfo): ref Inventory
 		}
 	}
 
-	# Always-on /tmp/veltro is writable, reversibly (ephemeral).
-	if(!contains(inv.writes_fs, "/tmp/veltro")) {
-		inv.writes_fs = "/tmp/veltro" :: inv.writes_fs;
-		inv.sources = ("writes_fs:/tmp/veltro", "always-on ephemeral") :: inv.sources;
+	# Scratch is the only ambient writable workspace. It is a per-activity
+	# cowfs projection; the parent /tmp/veltro tree is not broad authority.
+	if(!contains(inv.writes_fs, "/tmp/veltro/scratch")) {
+		inv.writes_fs = "/tmp/veltro/scratch" :: inv.writes_fs;
+		inv.sources = ("writes_fs:/tmp/veltro/scratch", "always-on activity cowfs") :: inv.sources;
 	}
 
-	# writes_fs_durable = writes_fs entries that are not /tmp/veltro
-	# and are not covered by the activity's cowfs-staged writable grants.
+	# writes_fs_durable = writes_fs entries that are not activity workspace,
+	# transactional proposal endpoints, or covered by the activity's
+	# cowfs-staged writable grants. /mnt/msg/draft queues an immutable proposal;
+	# only the separately hidden trusted approval endpoint can send it.
 	for(wl := inv.writes_fs; wl != nil; wl = tl wl) {
 		p := hd wl;
 		if(pathwithin("/tmp/veltro", p))
+			continue;
+		if(messageProposalGrant(p))
 			continue;
 		if(caps.actid >= 0 && contains(caps.writepaths, p))
 			continue;
@@ -503,11 +490,13 @@ buildInventory(caps: ref Caps, tools: list of ref ToolInfo): ref Inventory
 		}
 	}
 
-	# Only a semantically valid caps-level budget attests to bounded spend.
-	if(contains(inv.auths, "spends") && caps.walletbudgetstatus != "bounded") {
+	# There is no direct-spend tool today and no caller-supplied scalar can
+	# prove runtime enforcement. Fail closed until a future capability supplies
+	# trusted, capability-bound attestation for its exact agent view.
+	if(contains(inv.auths, "spends")) {
 		inv.auths = "spend_ungated" :: inv.auths;
-		inv.sources = ("spend_ungated", "spends granted, walletbudget=" +
-			caps.walletbudgetstatus) :: inv.sources;
+		inv.sources = ("spend_ungated",
+			"direct spend granted without capability-bound attestation") :: inv.sources;
 	}
 
 	for(pl3 := caps.paths; pl3 != nil; pl3 = tl pl3) {
@@ -521,6 +510,14 @@ buildInventory(caps: ref Caps, tools: list of ref ToolInfo): ref Inventory
 			if(!contains(inv.auths, "sends_llm"))
 				inv.auths = "sends_llm" :: inv.auths;
 			inv.sources = ("sends_llm", "via path " + p) :: inv.sources;
+		}
+		# A video feed may be a live camera: reading it sees the room the
+		# machine is in (camsrv(4), infernode-os/infernode#1005). A grant
+		# above /mnt/video reaches it as well.
+		if(pathwithin("/mnt/video", p) || pathwithin(p, "/mnt/video")) {
+			if(!contains(inv.auths, "reads_video"))
+				inv.auths = "reads_video" :: inv.auths;
+			inv.sources = ("reads_video", "via path " + p) :: inv.sources;
 		}
 		if(pathwithin("/mnt/mcp", p)) {
 			if(!contains(inv.auths, "calls_mcp"))
@@ -536,6 +533,12 @@ buildInventory(caps: ref Caps, tools: list of ref ToolInfo): ref Inventory
 			if(!contains(inv.auths, "direct_mail_send"))
 				inv.auths = "direct_mail_send" :: inv.auths;
 			inv.sources = ("direct_mail_send", "via path " + p) :: inv.sources;
+		}
+		if(messageProposalGrant(p) && contains(caps.writepaths, p) &&
+		   contains(inv.auths, "writes_fs")) {
+			if(!contains(inv.auths, "proposes_message"))
+				inv.auths = "proposes_message" :: inv.auths;
+			inv.sources = ("proposes_message", "via exact writable " + p) :: inv.sources;
 		}
 	}
 
@@ -570,116 +573,13 @@ invalidGrantPath(p: string): string
 
 privilegedControlGrant(p: string): int
 {
-	dangerous := array[] of {
-		"/tool/ctl",
-		"/mnt/toolctl",
-		"/mnt/toolctl/ctl",
-		"/mnt/factotum",
-		"/mnt/ui/ctl",
-		"/mnt/msg/ctl",
-		"/mnt/msg/pending",
-		"/mnt/msg/approve",
-		"/mnt/msg/deny",
-		"/n/wallet/ctl",
-		"/n/wallet/pending",
-		"/n/wallet/new",
-	};
-	for(i := 0; i < len dangerous; i++)
-		if(p == dangerous[i] || prefix(p, dangerous[i] + "/"))
-			return 1;
-	if(walletAccountControlGrant(p))
-		return 1;
-	if(ftreeControlGrant(p))
-		return 1;
-	if(tmpVeltroInternalGrant(p))
-		return 1;
-	if(appIpcControlGrant(p))
-		return 1;
-	if(uiAgentControlGrant(p))
-		return 1;
-	if(llmCtlControlGrant(p))
-		return 1;
-	if(auditControlGrant(p))
-		return 1;
-	if(calendarControlGrant(p))
-		return 1;
-	if(fixedServiceControlGrant(p))
-		return 1;
-	return 0;
-}
-
-walletAccountControlGrant(p: string): int
-{
-	if(!prefix(p, "/n/wallet/"))
-		return 0;
-	return componentcount(p) >= 4 && pathhascomponent(p, "ctl");
-}
-
-ftreeControlGrant(p: string): int
-{
-	return p == "/tmp/veltro/ftree" || prefix(p, "/tmp/veltro/ftree/");
-}
-
-tmpVeltroInternalGrant(p: string): int
-{
-	return p == "/tmp/veltro/.ns" || prefix(p, "/tmp/veltro/.ns/") ||
-		p == "/tmp/veltro/cow" || prefix(p, "/tmp/veltro/cow/") ||
-		p == "/tmp/veltro/tasks" || prefix(p, "/tmp/veltro/tasks/");
-}
-
-appIpcControlGrant(p: string): int
-{
-	return p == "/tmp/veltro/browser" || prefix(p, "/tmp/veltro/browser/") ||
-		p == "/tmp/veltro/editor" || prefix(p, "/tmp/veltro/editor/") ||
-		p == "/tmp/veltro/shell" || prefix(p, "/tmp/veltro/shell/") ||
-		p == "/tmp/veltro/fractal" || prefix(p, "/tmp/veltro/fractal/") ||
-		p == "/tmp/veltro/man" || prefix(p, "/tmp/veltro/man/");
-}
-
-uiAgentControlGrant(p: string): int
-{
-	return p == "/mnt/ui" || prefix(p, "/mnt/ui/");
-}
-
-llmCtlControlGrant(p: string): int
-{
-	return p == "/llm" || p == "/llm/ctl" || prefix(p, "/llm/ctl/");
-}
-
-auditControlGrant(p: string): int
-{
-	return p == "/mnt/audit" ||
-		p == "/mnt/audit/ctl" || prefix(p, "/mnt/audit/ctl/") ||
-		p == "/mnt/audit/chain" || prefix(p, "/mnt/audit/chain/");
-}
-
-calendarControlGrant(p: string): int
-{
-	if(p == "/mnt/cal" || p == "/mnt/cal/ctl" || p == "/mnt/cal/accounts")
-		return 1;
-	if(prefix(p, "/mnt/cal/accounts/")) {
-		if(componentcount(p) <= 4)
-			return 1;
-		if(pathhascomponent(p, "ctl"))
-			return 1;
+	if(nsc == nil) {
+		nsc = load NsConstruct NsConstruct->PATH;
+		if(nsc == nil)
+			fatal(sys->sprint("cannot load %s: %r", NsConstruct->PATH));
+		nsc->init();
 	}
-	return 0;
-}
-
-fixedServiceControlGrant(p: string): int
-{
-	return p == "/mnt/matrix" || prefix(p, "/mnt/matrix/") ||
-		p == "/n/git" || prefix(p, "/n/git/") ||
-		p == "/mnt/gpu" || prefix(p, "/mnt/gpu/") ||
-		p == "/mnt/web" || prefix(p, "/mnt/web/") ||
-		p == "/n/web" || prefix(p, "/n/web/") ||
-		p == "/mnt/wiki" || prefix(p, "/mnt/wiki/") ||
-		p == "/n/wikia" || prefix(p, "/n/wikia/") ||
-		p == "/mnt/keys" || prefix(p, "/mnt/keys/") ||
-		p == "/mnt/keysrv" || prefix(p, "/mnt/keysrv/") ||
-		p == "/mnt/registry" || prefix(p, "/mnt/registry/") ||
-		p == "/mnt/video" || prefix(p, "/mnt/video/") ||
-		p == "/phone" || prefix(p, "/phone/");
+	return nsc->privilegedcontrolpath(p, nil);
 }
 
 directMailSendGrant(p: string): int
@@ -693,6 +593,13 @@ directMailSendGrant(p: string): int
 			return 1;
 	}
 	return 0;
+}
+
+messageProposalGrant(p: string): int
+{
+	# This exception is deliberately exact. The parent tree also contains
+	# trusted approval and control endpoints and is not proposal-only.
+	return p == "/mnt/msg/draft";
 }
 
 mailAccountSendAncestor(p: string): int
@@ -771,11 +678,13 @@ pathwithin(grant, want: string): int
 
 loadRules(): list of ref Rule
 {
+	# A report with no violations says the rules found none.  With no
+	# rules, or one that could not be read, that was said all the same:
+	# an empty rules directory made every configuration clean.  Nothing
+	# is reported that was not checked.
 	fd := sys->open(RULES_DIR, Sys->OREAD);
-	if(fd == nil) {
-		sys->fprint(sys->fildes(2), "nsaudit: cannot open %s: %r\n", RULES_DIR);
-		return nil;
-	}
+	if(fd == nil)
+		fatal(sys->sprint("cannot open %s: %r: no rule was checked", RULES_DIR));
 	out: list of ref Rule;
 	for(;;) {
 		(n, dirs) := sys->dirread(fd);
@@ -786,10 +695,13 @@ loadRules(): list of ref Rule
 			if(name[0] == '.' || name[0] == '#')
 				continue;
 			r := loadOneRule(RULES_DIR + "/" + name);
-			if(r != nil)
-				out = r :: out;
+			if(r == nil)
+				fatal(sys->sprint("%s/%s is not a rule: not every rule was checked", RULES_DIR, name));
+			out = r :: out;
 		}
 	}
+	if(out == nil)
+		fatal(sys->sprint("%s holds no rules: nothing was checked", RULES_DIR));
 	return out;
 }
 
@@ -803,7 +715,10 @@ loadOneRule(path: string): ref Rule
 		return nil;
 	r := ref Rule;
 	r.name = e.findfirst("rule");
-	r.severity = e.findfirst("severity");
+	# compared in lower case: a rule of severity High counted for nothing
+	r.severity = lower(e.findfirst("severity"));
+	if(r.name == "" || (r.severity != "high" && r.severity != "medium" && r.severity != "info"))
+		return nil;
 	r.require = splitws(e.findfirst("require"));
 	r.andone = splitws(e.findfirst("andone"));
 	r.message = e.findfirst("message");
@@ -851,6 +766,7 @@ evaluateOne(inv: ref Inventory, r: ref Rule): int
 #   role=toplevel, role=child                  caps role match
 #   nodevs=set, nodevs=unset                   caps nodevs match
 #   has_tool_<name>                            tool present in caps.tools
+#   delegates_tool_<name>                      task present and tool in budget
 #   <authority_name>                           authority present in inv.auths
 conditionTrue(inv: ref Inventory, cond: string): int
 {
@@ -867,6 +783,10 @@ conditionTrue(inv: ref Inventory, cond: string): int
 	if(prefix(cond, "has_tool_")) {
 		want := cond[9:];
 		return contains(inv.caps.tools, want);
+	}
+	if(prefix(cond, "delegates_tool_")) {
+		want := cond[15:];
+		return contains(inv.caps.tools, "task") && contains(inv.caps.budget, want);
 	}
 	# Caps-level "constraint is absent" predicates. An empty/missing
 	# allowlist means the corresponding authority is unconstrained.
@@ -907,7 +827,9 @@ runReport(inv: ref Inventory, rules: list of ref Rule)
 			tag := "";
 			if(pathwithin("/tmp/veltro", p))
 				tag = " [ephemeral]";
-			else if(inv.caps.actid >= 0 && pathwithin("/n/local", p))
+			else if(messageProposalGrant(p))
+				tag = " [proposal; trusted approval required]";
+			else if(inv.caps.actid >= 0 && contains(inv.caps.writepaths, p))
 				tag = sys->sprint(" [cowfs actid=%d]", inv.caps.actid);
 			else
 				tag = " [DURABLE]";
@@ -963,6 +885,8 @@ runReach(inv: ref Inventory, path: string)
 		tag := "";
 		if(pathwithin("/tmp/veltro", writ))
 			tag = " (ephemeral)";
+		else if(messageProposalGrant(writ))
+			tag = " (immutable proposal; trusted approval required)";
 		else if(inv.caps.actid >= 0 && pathwithin("/n/local", writ))
 			tag = sys->sprint(" (cowfs actid=%d, reversible)", inv.caps.actid);
 		else
@@ -1052,6 +976,15 @@ runDiff(dirA, dirB: string)
 # reads attr=value files. It is the stable machine interface.
 #
 
+lower(s: string): string
+{
+	r := s;
+	for(i := 0; i < len r; i++)
+		if(r[i] >= 'A' && r[i] <= 'Z')
+			r[i] += 'a' - 'A';
+	return r;
+}
+
 mquote(s: string): string
 {
 	# Quote a value for ndb. If it contains whitespace or quotes, wrap
@@ -1071,8 +1004,8 @@ mquote(s: string): string
 		c := s[j];
 		if(c == '\'')
 			r += "''";
-		else if(c == '\n')
-			r += " ";
+		else if(c == '\n' || c == '\t' || c == '\r')
+			r += " ";	# a field ends at a tab, a record at a newline
 		else
 			r[len r] = c;
 	}
@@ -1083,9 +1016,8 @@ mquote(s: string): string
 runReportMachine(stdout: ref Sys->FD, inv: ref Inventory, rules: list of ref Rule)
 {
 	c := inv.caps;
-	sys->fprint(stdout, "nsaudit=caps\tdir=%s\trole=%s\tnodevs=%s\tnodevs_status=%s\tactid=%d\txenith=%d\twalletbudget=%s\twalletbudget_status=%s\n",
-		mquote(c.dir), c.role, c.nodevs, c.nodevsstatus, c.actid, c.xenith,
-		mquote(c.walletbudget), c.walletbudgetstatus);
+	sys->fprint(stdout, "nsaudit=caps\tdir=%s\trole=%s\tnodevs=%s\tnodevs_status=%s\tactid=%d\txenith=%d\n",
+		mquote(c.dir), mquote(c.role), c.nodevs, c.nodevsstatus, c.actid, c.xenith);
 
 	for(al := inv.auths; al != nil; al = tl al)
 		sys->fprint(stdout, "authority=%s\n", hd al);
@@ -1098,8 +1030,10 @@ runReportMachine(stdout: ref Sys->FD, inv: ref Inventory, rules: list of ref Rul
 		tag := "durable";
 		if(pathwithin("/tmp/veltro", p))
 			tag = "ephemeral";
-		else if(c.actid >= 0 && pathwithin("/n/local", p))
-			tag = "cowfs";
+		else if(messageProposalGrant(p))
+			tag = "proposal";
+		else if(c.actid >= 0 && contains(c.writepaths, p))
+			tag = "cowfs";	# as writes_fs_durable has it: every staged grant
 		sys->fprint(stdout, "writes_fs=%s\treversibility=%s\n",
 			mquote(p), tag);
 	}
@@ -1135,6 +1069,8 @@ runReachMachine(stdout: ref Sys->FD, inv: ref Inventory, path, reach, writ: stri
 		tag := "durable";
 		if(pathwithin("/tmp/veltro", writ))
 			tag = "ephemeral";
+		else if(messageProposalGrant(writ))
+			tag = "proposal";
 		else if(inv.caps.actid >= 0 && pathwithin("/n/local", writ))
 			tag = "cowfs";
 		sys->fprint(stdout, "writes_fs=yes\tvia=%s\treversibility=%s\n",

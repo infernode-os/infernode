@@ -41,6 +41,23 @@ LC_ALL=C
 export LC_ALL
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# Windows (Git Bash/MSYS2): mk.exe and limbo.exe are native Windows programs.
+# They need ROOT as C:/..., not /c/...; MSYS must not rewrite the /dis/...
+# arguments mk passes them; and mk.exe runs its recipes with $MKSH, which it
+# does not quote, so it must be a POSIX sh whose path has no spaces (the 8.3
+# short form of Git's sh.exe).  mkconfig maps MINGW*/MSYS* to SYSHOST=Nt.
+case $(uname -s) in
+MINGW*|MSYS*|CYGWIN*)
+	ROOT=$(cd "$ROOT" && pwd -W)
+	MSYS_NO_PATHCONV=1
+	export MSYS_NO_PATHCONV
+	if [ -z "$MKSH" ]; then
+		MKSH=$(cygpath -d "$(command -v sh)")
+		export MKSH
+	fi
+	;;
+esac
 export ROOT
 cd "$ROOT"
 
@@ -75,13 +92,13 @@ for d in $DIRS; do
 	rm -f "$ROOT/.dis-build-$$.log"
 done
 
-# Scope: dis/ (the runtime, which releases ship) and acme/dis/ (acme's own
-# command directory).  xenith/dis/ is built by appl/xenith/xenith/bin but was
-# never tracked and is not staged into releases, so it is not the manifest's
-# business -- including it would only add two dozen permanent "extra" lines.
+# Scope: dis/ (the runtime) and the editors' own command directories,
+# acme/dis/ and xenith/dis/ (what a tag runs: win, Mail, Agent and the
+# rest).  Each editor binds its directory before /dis at startup, as
+# upstream Inferno's acme does; releases stage all three.
 built="$ROOT/.dis-built-$$.txt"
 want="$ROOT/.dis-want-$$.txt"
-find dis acme/dis -name '*.dis' -type f 2>/dev/null | sed 's|^\./||' | sort > "$built"
+find dis acme/dis xenith/dis -name '*.dis' -type f 2>/dev/null | sed 's|^\./||' | sort > "$built"
 # Sort the manifest here too rather than trusting its committed order: a line
 # added in the wrong place should be a harmless diff, not a CI failure.
 sort "$MANIFEST" > "$want"

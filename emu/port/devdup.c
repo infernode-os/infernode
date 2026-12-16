@@ -22,17 +22,28 @@ dupgen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 	if(s == 0)
 		return 0;
 	s--;
-	if(s/2 > fgrp->maxfd)
+	/*
+	 * under the group's lock, as fdtochan reads it: the table is
+	 * replaced and the old one freed when it grows, and a channel
+	 * goes when its descriptor is closed, by another process of
+	 * the group at any time
+	 */
+	lock(&fgrp->l);
+	if(s/2 > fgrp->maxfd){
+		unlock(&fgrp->l);
 		return -1;
-	if((f=fgrp->fd[s/2]) == nil)
+	}
+	if((f=fgrp->fd[s/2]) == nil){
+		unlock(&fgrp->l);
 		return 0;
+	}
+	p = perm[f->mode&3];
+	unlock(&fgrp->l);
 	if(s & 1){
 		p = 0400;
 		sprint(up->genbuf, "%dctl", s/2);
-	}else{
-		p = perm[f->mode&3];
+	}else
 		sprint(up->genbuf, "%d", s/2);
-	}
 	mkqid(&q, s+1, 0, QTFILE);
 	devdir(c, q, up->genbuf, 0, eve, p, dp);
 	return 1;
@@ -75,7 +86,9 @@ dupopen(Chan *c, int omode)
 	twicefd = c->qid.path - 1;
 	fd = twicefd/2;
 	if((twicefd & 1)){
-		/* ctl file */
+		/* ctl file: read only, as dupgen says (0400) */
+		if(openmode(omode) != OREAD)
+			error(Eperm);
 		f = c;
 		f->mode = openmode(omode);
 		f->flag |= COPEN;
@@ -118,15 +131,21 @@ dupread(Chan *c, void *va, long n, vlong offset)
 		cclose(c);
 		return readstr((ulong)offset, va, n, buf);
 	}
-	panic("dupread");
-	return 0;
+	error(Egreg);
+	return 0;		/* not reached */
 }
 
 static long
 dupwrite(Chan *c, void *a, long n, vlong o)
 {
+	/*
+	 * Nothing here is written: an fd file's open returns the fd's own
+	 * channel, and a ctl file opens only for reading.  This panicked,
+	 * which a write that got here made a crash of the whole emulator
+	 * (sysfuzz seed 102 on Linux AMD64).
+	 */
 	USED(c); USED(a); USED(n); USED(o);
-	panic("dupwrite");
+	error(Eperm);
 	return 0;		/* not reached */
 }
 

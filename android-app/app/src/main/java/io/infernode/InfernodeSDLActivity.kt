@@ -1,6 +1,7 @@
 package io.infernode
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -36,7 +37,14 @@ import java.io.File
  * on first launch (same shape as [InfernodeActivity]). emu then
  * boots with `-r` pointing at that directory.
  */
-class InfernodeSDLActivity : SDLActivity() {
+class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
+
+    // The Digital assistant app page is open: once InferNode has gone
+    // behind it (onStop) and comes back (onResume), ask for the runtime
+    // permissions. Settings' activity result is not used: it can arrive
+    // at once, cancelled, before the user has even seen the page.
+    private var awaitingAssistantSettings = false
+    private var leftForAssistantSettings = false
 
     /**
      * Load order matters: libSDL3 first, then libemu (which declares
@@ -109,6 +117,29 @@ class InfernodeSDLActivity : SDLActivity() {
         return args.toTypedArray()
     }
 
+    /**
+     * Brought back with a file (one shared to InferNode, through the
+     * splash): SDL's onCreate hands a launch's file to emu, but this
+     * activity is single-instance, so a running one is given it here.
+     * Its path reaches /dev/hostopen as a dropped file's does.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val path = intent.data?.path ?: return
+        try {
+            SDLActivity.onNativeDropFile(path)
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w("InfernodeSDL", "no emu yet for $path", e)
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing)
+            InfernodeService.stop(this)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The asset tree must exist before SDLActivity.onCreate calls
         // SDL_main (emu's argv references it). InfernodeSplashActivity
@@ -117,8 +148,21 @@ class InfernodeSDLActivity : SDLActivity() {
         // if the SDL activity was launched directly (harness / am start) on
         // a fresh install.
         AssetExtractor.extractInfernoRootIfNeeded(this)
+        // The durable home, outside the emu root: emu gives it to the
+        // profile as $emuhome, which makes /usr's overlay in it as on a
+        // desktop (docs/PERSISTENCE.md). filesDir survives upgrades and
+        // is not backed up (allowBackup="false").
+        val home = File(filesDir, "home").apply { mkdirs() }
+        android.system.Os.setenv("EMUHOME", home.absolutePath, true)
         InfernodePhoneBridge.attach(this)
+        InfernodeLocationBridge.attach(this)
+        InfernodeNetBridge.attach(this)
+        InfernodeBiometric.attach(this)
+        InfernodeSensorBridge.attach(this)
+        InfernodeVideoBridge.attach(this)
         super.onCreate(savedInstanceState)
+        // Serving on while the phone is locked: InfernodeService.
+        InfernodeService.start(this)
 
         // Runtime permissions (mic, call, SMS) must be requested *after*
         // super.onCreate() and in a single batched call. Two faults bit
@@ -139,7 +183,16 @@ class InfernodeSDLActivity : SDLActivity() {
         // Dev devices never saw this: their permissions were already
         // granted, so requestPermissions() was never called. A fresh
         // Play Store install hits it on first launch.
-        ensureRuntimePermissions()
+        //
+        // Texting needs InferNode to be the phone's assistant first
+        // (InfernodeAssistantRole): ask for that once, and ask for the
+        // permissions when its dialog returns.
+        // Google Play's Prominent Disclosure: say what InferNode reads and
+        // why, in the app, before any of those permission prompts.
+        InfernodeDisclosure.showOnce(this) {
+            if (!InfernodeAssistantRole.askOnce(this, REQ_ASSISTANT_ROLE))
+                ensureRuntimePermissions()
+        }
 
         // Phase 2b.2 / INFR-115 — keep Lucifer's SDL surface inside the
         // safe rectangle (no overlap with the status bar at top or
@@ -213,18 +266,32 @@ class InfernodeSDLActivity : SDLActivity() {
      *     SmsManager.sendTextMessage.
      *   * RECEIVE_SMS / READ_SMS — INFR-182: InfernodeSmsReceiver picks
      *     up SMS_RECEIVED. Same perm group, granted together.
+     *   * ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION — #o: the
+     *     phone's location for gpsfs(4), through InfernodeLocationBridge.
+     *     Updates run only while something reads #o/nmea.
+     *
+     *   * CAMERA — #Λ: a camera as a live stream (video(3)), through
+     *     InfernodeVideoBridge. It runs only while something reads it.
      *
      * Android collapses consecutive prompts within a group, so the user
      * sees one dialog per group, not one per permission.
      */
     private fun ensureRuntimePermissions() {
-        val wanted = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.CALL_PHONE,
+        val sms = if (InfernodeAssistantRole.held(this)) arrayOf(
             Manifest.permission.SEND_SMS,
             Manifest.permission.RECEIVE_SMS,
             Manifest.permission.READ_SMS,
-        )
+        ) else emptyArray()     // Play: only while InferNode is the assistant
+        val wanted = arrayOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CALL_PHONE,
+        ) + sms + arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.CAMERA,
+        ) + (if (Build.VERSION.SDK_INT >= 33)
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS)    // InfernodeService's notice
+            else emptyArray())
         val missing = wanted.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
@@ -235,6 +302,40 @@ class InfernodeSDLActivity : SDLActivity() {
                 REQ_RUNTIME_PERMS
             )
         }
+    }
+
+    // The Digital assistant app page in Settings returns here;
+    // the runtime permissions (texting among them, if it was accepted)
+    // are asked for only after it, so the two dialogs never overlap.
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_ASSISTANT_ROLE) return   // see onResume
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (awaitingAssistantSettings) leftForAssistantSettings = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (awaitingAssistantSettings && leftForAssistantSettings) {
+            awaitingAssistantSettings = false
+            leftForAssistantSettings = false
+            ensureRuntimePermissions()
+        }
+    }
+
+    // Settings > Digital assistant app is being opened.
+    override fun assistantSettingsOpened() {
+        awaitingAssistantSettings = true
+        leftForAssistantSettings = false
+    }
+
+    // The assistant offer was declined, or Settings could not be opened.
+    override fun assistantOfferDone(requestCode: Int) {
+        if (requestCode == REQ_ASSISTANT_ROLE) ensureRuntimePermissions()
     }
 
     /**
@@ -254,6 +355,7 @@ class InfernodeSDLActivity : SDLActivity() {
         grantResults: IntArray
     ) {
         if (requestCode == REQ_RUNTIME_PERMS) {
+            InfernodeService.refresh(this)
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -283,21 +385,17 @@ class InfernodeSDLActivity : SDLActivity() {
          */
         private const val REQ_RUNTIME_PERMS = 1001
 
+        /** The one-time "make InferNode your assistant" dialog. */
+        private const val REQ_ASSISTANT_ROLE = 1002
+
         /**
-         * TEMPORARY: skip wm/logon during mobile dev iteration.
-         *
-         * Typing a password on every test rebuild is wasted time when
-         * iterating on fonts / layouts / hit-targets. When this is
-         * true, the Activity appends `--no-logon` to the argv;
-         * /lib/lucifer/boot-mobile.sh forwards it as `$skiplogon=1`;
-         * /lib/lucifer/boot.sh skips wm/logon. secstore stays locked,
-         * factotum has no keys — LLM/keyring features won't work in
-         * this mode.
-         *
-         * Flip back to `false` once we're past the UI iteration phase
-         * and ready to wire INFR-117 (LLM in the APK), which needs
-         * factotum to be populated.
+         * The login screen (wm/logon) runs: it unlocks secstore, puts the
+         * user's keys in factotum, and makes the account on first run.
+         * Without it there is no factotum, so nothing to hold keys and
+         * nobody to ask whether to allow a server (CNSA mode, tls(2)).
+         * `--no-logon` (boot-mobile.sh's skiplogon) is for UI iteration
+         * on a debug build: set this true by hand there, never shipped.
          */
-        private const val DEV_SKIP_LOGON = true
+        private const val DEV_SKIP_LOGON = false
     }
 }

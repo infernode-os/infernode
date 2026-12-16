@@ -6,6 +6,8 @@ enum
 	Max = 100
 };
 
+static Rune	norunes[1];	/* not L"": a wchar_t need not be a Rune */
+
 Point
 string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s)
 {
@@ -71,7 +73,7 @@ _string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s, Rune *r, i
 	}else
 		sptr = &s;
 	if(r == nil){
-		r = (Rune*) L"";
+		r = norunes;
 		rptr = nil;
 	}else
 		rptr = &r;
@@ -81,12 +83,10 @@ _string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s, Rune *r, i
 			max = len;
 		n = cachechars(f, sptr, rptr, cbuf, max, &wid, &subfontname);
 		if(n > 0){
-			_setdrawop(dst->display, op);
-
 			m = 47+2*n;
 			if(bg)
 				m += 4+2*4;
-			b = bufimage(dst->display, m);
+			b = _bufimageop(dst->display, m, op);
 			if(b == 0){
 				_drawprint(2, "string: %r\n");
 				break;

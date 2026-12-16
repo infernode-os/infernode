@@ -131,14 +131,14 @@ contains(s, sub: string): int
 }
 
 # Cert file paths
-GLOBALSIGN_ECC := "/lib/certs/globalsign-ecc-root-r5.der";
+GLOBALSIGN_ECC := "/lib/certs/globalsign-ecc-root-ca-r5.der";
 ISRG_ROOT_X1 := "/lib/certs/isrg-root-x1.der";
 DIGICERT_G2 := "/lib/certs/digicert-global-root-g2.der";
-GLOBALSIGN_R6 := "/lib/certs/globalsign-root-r6.der";
-GLOBALSIGN_R3 := "/lib/certs/globalsign-root-r3.der";
-SSLCOM_ECC := "/lib/certs/sslcom-root-ca-ecc.der";
-SSLCOM_RSA := "/lib/certs/sslcom-root-ca-rsa.der";
-COMODO_AAA := "/lib/certs/comodo-aaa-certificate-services.der";
+GLOBALSIGN_R6 := "/lib/certs/globalsign-root-ca-r6.der";
+GLOBALSIGN_R3 := "/lib/certs/globalsign-root-ca-r3.der";
+SSLCOM_ECC := "/lib/certs/ssl-com-root-certification-authority-ecc.der";
+SSLCOM_RSA := "/lib/certs/ssl-com-root-certification-authority-rsa.der";
+COMODO_AAA := "/tests/certs/comodo-aaa-certificate-services.der";	# removed from the Mozilla store; fixture only
 
 CERTFILES: array of string;
 
@@ -419,7 +419,8 @@ testExtBasicConstraints(t: ref T)
 		pick e := ec {
 		BasicConstraints =>
 			found = 1;
-			t.log(sys->sprint("BasicConstraints: depth=%d", e.depth));
+			t.log(sys->sprint("BasicConstraints: ca=%d pathlen=%d", e.ca, e.pathlen));
+			t.asserteq(e.ca, 1, "a root is a CA");
 		}
 	}
 	t.asserteq(found, 1, "should find and decode BasicConstraints extension");
@@ -502,7 +503,7 @@ testSigVerifyECC(t: ref T)
 		return;
 	}
 
-	ok := s.verify(pk, 0);
+	ok := s.verify(pk);
 	t.asserteq(ok, 1, "self-signed ECC root should verify (P-384/SHA-384)");
 }
 
@@ -524,7 +525,7 @@ testSigVerifyRSA(t: ref T)
 		return;
 	}
 
-	ok := s.verify(pk, 0);
+	ok := s.verify(pk);
 	t.asserteq(ok, 1, "self-signed RSA root should verify (RSA/SHA-256)");
 }
 
@@ -540,7 +541,7 @@ testChainSingleRoot(t: ref T)
 		return;
 	}
 
-	(ok, err) := x509->verify_certchain(der :: nil);
+	(ok, err) := x509->verify_certchain(der :: nil, X509->Usage_Any);
 	t.asserteq(ok, 1, "single self-signed root should verify");
 	if(err != nil)
 		t.log("chain error: " + err);
@@ -548,16 +549,18 @@ testChainSingleRoot(t: ref T)
 
 testChainMismatch(t: ref T)
 {
-	der1 := readfile(GLOBALSIGN_ECC);
+	# A leaf that does not chain to any trust anchor, plus an unrelated
+	# trusted root: extra certificates are ignored (RFC 8446 §4.4.2), so
+	# the root does not help and the chain must fail.
+	der1 := readfile("/tests/certs/pki/leaf.der");
 	der2 := readfile(ISRG_ROOT_X1);
 	if(der1 == nil || der2 == nil) {
 		t.fatal("cannot read cert files");
 		return;
 	}
 
-	# Two unrelated roots: second cert's issuer won't match first's subject
-	(ok, err) := x509->verify_certchain(der1 :: der2 :: nil);
-	t.asserteq(ok, 0, "mismatched chain should fail");
+	(ok, err) := x509->verify_certchain(der1 :: der2 :: nil, X509->Usage_Any);
+	t.asserteq(ok, 0, "chain without a path to a trusted root should fail");
 	t.assert(err != nil && len err > 0, "should return error message");
 	t.log("expected error: " + err);
 }
@@ -581,7 +584,7 @@ testValidityNotExpired(t: ref T)
 	now := daytime->now();
 	expired := c.is_expired(now);
 	t.asserteq(expired, 0, "ISRG Root X1 should not be expired (expires 2035)");
-	t.log(sys->sprint("validity: %d - %d, now: %d", c.validity.not_before, c.validity.not_after, now));
+	t.log(sys->sprint("validity: %bd - %bd, now: %d", c.validity.not_before, c.validity.not_after, now));
 }
 
 # ============================================================
@@ -611,6 +614,30 @@ testErrorTruncated(t: ref T)
 	(err, nil) := Signed.decode(truncated);
 	t.assert(err != nil && len err > 0, "truncated cert should return error");
 	t.log("error: " + err);
+}
+
+nestedseq(depth: int): array of byte
+{
+	# These small fixtures need only one-byte definite lengths.  The
+	# innermost value is NULL.
+	a := array[depth*2 + 2] of byte;
+	for(i := 0; i < depth; i++) {
+		a[i*2] = byte 16r30;
+		a[i*2+1] = byte (len a - i*2 - 2);
+	}
+	off := depth*2;
+	a[off] = byte 16r05;
+	a[off+1] = byte 0;
+	return a;
+}
+
+testErrorExcessiveNesting(t: ref T)
+{
+	(err, nil) := asn1->decode(nestedseq(34));
+	t.assert(err != nil && len err > 0, "excessively nested BER should return error");
+
+	(ok, e) := asn1->decode(nestedseq(32));
+	t.assert(ok == nil && e != nil, "BER at nesting limit should decode");
 }
 
 # ============================================================
@@ -707,6 +734,7 @@ init(nil: ref Draw->Context, args: list of string)
 	# Error Handling
 	run("Error/Garbage", testErrorGarbage);
 	run("Error/Truncated", testErrorTruncated);
+	run("Error/ExcessiveNesting", testErrorExcessiveNesting);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

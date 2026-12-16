@@ -460,6 +460,162 @@ hassubstr(s, sub: string): int
 	return 0;
 }
 
+# A file that cannot be read to its end is not "no matches": the line
+# looked for may be in the part not read (agentcampaign's huge case had
+# grep answer "no matches found" for a line that was there).
+testGrepReadFails(t: ref T)
+{
+	grep := loadtool("grep");
+	if(grep == nil) {
+		t.skip("grep tool not available");
+		return;
+	}
+	sys->bind("#s", "/chan", Sys->MBEFORE);
+	fio := sys->file2chan("/chan", "grepfail.txt");
+	if(fio == nil) {
+		t.skip(sys->sprint("file2chan: %r"));
+		return;
+	}
+	spawn failingfile(fio);
+	r := grep->exec("needle /chan/grepfail.txt");
+	t.log("grep: " + r);
+	t.assert(r != "no matches found", "a read that fails is not no matches");
+	t.assert(hasstr(r, "could not search"), "the failure said: " + r);
+	t.assert(hasstr(r, "grepfail.txt"), "the file named: " + r);
+}
+
+# The mail tool checks what it is given before it writes: flags are
+# seen and flagged alone (it wrote any flag, \Deleted among them, which
+# removes mail on a server that expunges), a uid is digits and a box
+# one name (both were pasted into a path).  An argument that does not
+# pass is answered with its own refusal, before any file is opened;
+# one that passes goes on to /mnt/mail, whatever is there.
+testMailArgs(t: ref T)
+{
+	mail := loadtool("mail");
+	if(mail == nil) {
+		t.skip("mail tool not available");
+		return;
+	}
+	refused := array[] of {
+		"flag 12 Deleted", "flag 12 +Deleted", "flag 12 -Deleted",
+		"flag 12 deleted", "flag 12 \\Deleted", "flag 12 Draft",
+		"flag 12 Answered", "flag 12 seen Deleted", "flag 12 bogus",
+		"flag 12 +", "flag 12 seenx",
+	};
+	for(i := 0; i < len refused; i++) {
+		r := mail->exec(refused[i]);
+		t.assert(hasstr(r, "seen and flagged only"), refused[i] + ": " + r);
+	}
+	baduid := array[] of {
+		"flag ../../ctl seen", "flag 12/../13 seen", "flag -1 seen",
+		"flag 12a seen", "flag 99999999999 seen",
+		"read ../102", "read 1/2", "read .", "read 12\n13",
+	};
+	for(i = 0; i < len baduid; i++) {
+		r := mail->exec(baduid[i]);
+		t.assert(hasstr(r, "bad uid"), baduid[i] + ": " + r);
+	}
+	badbox := array[] of {
+		"list ..", "list .", "list a/b", "list ../../ctl", "unread /",
+		"read 12 ../INBOX", "read 12 a/b", "list IN\nBOX", "list a\rb",
+		"list a\u007fb",
+	};
+	for(i = 0; i < len badbox; i++) {
+		r := mail->exec(badbox[i]);
+		t.assert(hasstr(r, "bad box"), badbox[i] + ": " + r);
+	}
+	taken := array[] of {
+		"flag 12 seen", "flag 12 +Seen", "flag 12 -seen", "flag 12 Flagged",
+		"flag 12 -flagged +seen", "flag 12 \\Seen", "read 12", "read 12 Archive",
+		"list", "list [Gmail]:Sent Mail"[0:17], "unread INBOX",
+	};
+	for(i = 0; i < len taken; i++) {
+		r := mail->exec(taken[i]);
+		# whatever /mnt/mail holds (another test of the suite may have
+		# left one), an argument that passes is not answered with a refusal
+		t.assert(!hasstr(r, "seen and flagged only") && !hasstr(r, "bad uid")
+			&& !hasstr(r, "bad box"), taken[i] + ": " + r);
+	}
+}
+
+# Lines that are not text: NULs, bytes that are no UTF-8, terminal
+# escapes, a line of 20000 characters.  read showed a line with a NUL as
+# empty and joined the next to it (%s ends at a NUL); grep showed it
+# empty, and matched only the first 16384 characters of a line, so a
+# word further along was not found and nothing said so (agentcampaign's
+# hostile: three apples of four).
+testOddLines(t: ref T)
+{
+	grep := loadtool("grep");
+	read := loadtool("read");
+	if(grep == nil || read == nil) {
+		t.skip("grep or read tool not available");
+		return;
+	}
+	path := "/tmp/vtt_oddlines.txt";
+	fd := sys->create(path, Sys->OWRITE, 8r644);
+	if(fd == nil) {
+		t.skip(sys->sprint("create %s: %r", path));
+		return;
+	}
+	b := array of byte "apple one\n";
+	sys->write(fd, b, len b);
+	b = array[] of {byte 0, byte 0, byte 'b', byte 16rff, byte 16rfe, byte ' '};
+	sys->write(fd, b, len b);
+	b = array of byte "apple two\n\u001b[31mred\u001b[0m apple three\n";
+	sys->write(fd, b, len b);
+	long := array[20000] of {* => byte 'x'};
+	sys->write(fd, long, len long);
+	b = array of byte " apple four\npear\n";
+	sys->write(fd, b, len b);
+	fd = nil;
+
+	r := read->exec(path);
+	t.log("read: " + r);
+	t.assert(hasstr(r, "apple two"), "read shows a line after its NULs: " + r);
+	t.assert(hasstr(r, "\n    3\t"), "and the next line on a line of its own");
+	t.assert(hasstr(r, "\u2400"), "a NUL shown as U+2400");
+
+	r = grep->exec("apple " + path);
+	t.log("grep: " + r);
+	t.assert(hasstr(r, "4 matches"), "grep finds the four apples: " + r);
+	t.assert(hasstr(r, "apple two"), "a matched line shown past its NULs");
+	t.assert(hasstr(r, ":4: ...") && hasstr(r, "apple four"),
+		"a match 20000 characters along a line found and shown");
+	r = grep->exec("'^apple' " + path);
+	t.assert(hasstr(r, "1 match") && !hasstr(r, "apple four"),
+		"^ matches only a line's start, not a piece of a long line's: " + r);
+	r = grep->exec("'four$' " + path);
+	t.assert(hasstr(r, ":4:"), "$ matches at the end of a long line: " + r);
+	sys->remove(path);
+}
+
+failingfile(fio: ref Sys->FileIO)
+{
+	n := 0;
+	for(;;) alt {
+	(nil, nil, nil, rc) := <-fio.read =>
+		if(rc == nil)
+			continue;
+		if(n++ == 0)
+			rc <-= (array of byte "a first line\nand a second\n", nil);
+		else
+			rc <-= (nil, "the device went away");
+	(nil, nil, nil, wc) := <-fio.write =>
+		if(wc != nil)
+			wc <-= (0, "read only");
+	}
+}
+
+hasstr(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -496,6 +652,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("TodoDone", testTodoDone);
 	run("TodoDeleteClear", testTodoDeleteClear);
 	run("TodoStatus", testTodoStatus);
+	run("GrepReadFails", testGrepReadFails);
+	run("OddLines", testOddLines);
+	run("MailArgs", testMailArgs);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

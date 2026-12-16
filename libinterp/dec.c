@@ -3,1554 +3,1579 @@
 #include "lib9.h"
 #include "isa.h"
 #include "interp.h"
+#include "opreg.h"
+#include "raise.h"
 
-#define DIND(reg, xxx) (uchar*)((*(ulong*)(R.reg+R.PC->xxx.i.f))+R.PC->xxx.i.s)
-static void
-D00(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D01(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D02(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D03(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D04(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D05(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D06(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D07(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D08(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D09(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D0A(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D0B(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D0C(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D0D(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D0E(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D0F(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D10(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D11(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D12(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D13(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D14(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D15(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D16(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D17(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D18(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D19(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D1A(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D1B(void)
-{
-}
-static void
-D1C(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D1D(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D1E(void)
-{
-}
-static void
-D1F(void)
-{
-}
-static void
-D20(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D21(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D22(void)
-{
-	R.s = DIND(MP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D23(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-D24(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D25(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D26(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-D27(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-D28(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D29(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D2A(void)
-{
-	R.s = DIND(FP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D2B(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-D2C(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D2D(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D2E(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-D2F(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-D30(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D31(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D32(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D33(void)
-{
-}
-static void
-D34(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D35(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D36(void)
-{
-}
-static void
-D37(void)
-{
-}
-static void
-D38(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D39(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.d;
-}
-static void
-D3A(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.d;
-}
-static void
-D3B(void)
-{
-}
-static void
-D3C(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.d;
-}
-static void
-D3D(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.d;
-}
-static void
-D3E(void)
-{
-}
-static void
-D3F(void)
-{
-}
-static void
-D40(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D41(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D42(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D43(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D44(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D45(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D46(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D47(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D48(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D49(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D4A(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D4B(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D4C(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D4D(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D4E(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D4F(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D50(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D51(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D52(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D53(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D54(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D55(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D56(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D57(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D58(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D59(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D5A(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D5B(void)
-{
-}
-static void
-D5C(void)
-{
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D5D(void)
-{
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D5E(void)
-{
-}
-static void
-D5F(void)
-{
-}
-static void
-D60(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D61(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D62(void)
-{
-	R.s = DIND(MP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D63(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-D64(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D65(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D66(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-D67(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-D68(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D69(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D6A(void)
-{
-	R.s = DIND(FP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D6B(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-D6C(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D6D(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D6E(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-D6F(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-D70(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D71(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D72(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D73(void)
-{
-}
-static void
-D74(void)
-{
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D75(void)
-{
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D76(void)
-{
-}
-static void
-D77(void)
-{
-}
-static void
-D78(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D79(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D7A(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D7B(void)
-{
-}
-static void
-D7C(void)
-{
-	R.d = DIND(MP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D7D(void)
-{
-	R.d = DIND(FP, d);
-	R.t = (short)R.PC->reg;
-	R.m = &R.t;
-}
-static void
-D7E(void)
-{
-}
-static void
-D7F(void)
-{
-}
-static void
-D80(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D81(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D82(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D83(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D84(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D85(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D86(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D87(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-D88(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D89(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D8A(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D8B(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D8C(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D8D(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D8E(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D8F(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-D90(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D91(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D92(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D93(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D94(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D95(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D96(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D97(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-D98(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D99(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D9A(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D9B(void)
-{
-}
-static void
-D9C(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D9D(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-D9E(void)
-{
-}
-static void
-D9F(void)
-{
-}
-static void
-DA0(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DA1(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DA2(void)
-{
-	R.s = DIND(MP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DA3(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-DA4(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DA5(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DA6(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-DA7(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-DA8(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DA9(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DAA(void)
-{
-	R.s = DIND(FP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DAB(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-DAC(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DAD(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DAE(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-DAF(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-DB0(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DB1(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DB2(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DB3(void)
-{
-}
-static void
-DB4(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DB5(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DB6(void)
-{
-}
-static void
-DB7(void)
-{
-}
-static void
-DB8(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DB9(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DBA(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DBB(void)
-{
-}
-static void
-DBC(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DBD(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.FP+R.PC->reg;
-}
-static void
-DBE(void)
-{
-}
-static void
-DBF(void)
-{
-}
-static void
-DC0(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DC1(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DC2(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DC3(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-DC4(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DC5(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DC6(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-DC7(void)
-{
-	R.s = R.MP+R.PC->s.ind;
-}
-static void
-DC8(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DC9(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DCA(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DCB(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-DCC(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DCD(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DCE(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-DCF(void)
-{
-	R.s = R.FP+R.PC->s.ind;
-}
-static void
-DD0(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DD1(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DD2(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DD3(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-DD4(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DD5(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DD6(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-DD7(void)
-{
-	R.s = (uchar*)&R.PC->s.imm;
-}
-static void
-DD8(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DD9(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DDA(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DDB(void)
-{
-}
-static void
-DDC(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DDD(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DDE(void)
-{
-}
-static void
-DDF(void)
-{
-}
-static void
-DE0(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DE1(void)
-{
-	R.s = DIND(MP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DE2(void)
-{
-	R.s = DIND(MP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DE3(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-DE4(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DE5(void)
-{
-	R.s = DIND(MP, s);
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DE6(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-DE7(void)
-{
-	R.s = DIND(MP, s);
-}
-static void
-DE8(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DE9(void)
-{
-	R.s = DIND(FP, s);
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DEA(void)
-{
-	R.s = DIND(FP, s);
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DEB(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-DEC(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DED(void)
-{
-	R.s = DIND(FP, s);
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DEE(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-DEF(void)
-{
-	R.s = DIND(FP, s);
-}
-static void
-DF0(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DF1(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DF2(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DF3(void)
-{
-}
-static void
-DF4(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DF5(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DF6(void)
-{
-}
-static void
-DF7(void)
-{
-}
-static void
-DF8(void)
-{
-	R.d = R.MP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DF9(void)
-{
-	R.d = R.FP+R.PC->d.ind;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DFA(void)
-{
-	R.d = (uchar*)&R.PC->d.imm;
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DFB(void)
-{
-}
-static void
-DFC(void)
-{
-	R.d = DIND(MP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DFD(void)
-{
-	R.d = DIND(FP, d);
-	R.m = R.MP+R.PC->reg;
-}
-static void
-DFE(void)
-{
-}
-static void
-DFF(void)
-{
+/*
+ * v(v(reg)): the first is a pointer and may be nil.  Nil and a
+ * displacement is an address in the first 64K (H is -1), which hosted
+ * is a fault the emulator makes "dereference of nil" of if it is below
+ * 512, and in the native kernels, where a fault in the kernel's own C
+ * stops the machine, is a panic or, past the first page, RAM.  The
+ * interpreter asks.  (Compiled code makes the address itself and takes
+ * the fault.)
+ */
+static uchar*
+dind(uchar *p, int o, Inst **pc)
+{
+	if((uintptr)p + 1 <= 64*1024){
+		/*
+		 * as raised from the instruction itself, which runs with
+		 * R.PC past it: the handler search looks one back
+		 */
+		(*pc)++;
+		error(exNilref);
+	}
+	return p + o;
 }
 
-void	(*dec[])(void) =
+#define DIND(reg, xxx) dind(*(uchar**)(R.reg+R.PC->xxx.i.f), R.PC->xxx.i.s, &R.PC)
+static void
+D00(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D01(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D02(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D03(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D04(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D05(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D06(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D07(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D08(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D09(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D0A(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D0B(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D0C(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D0D(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D0E(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D0F(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D10(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D11(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D12(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D13(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D14(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D15(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D16(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D17(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D18(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D19(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D1A(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D1B(OPARGS)
+{
+}
+static void
+D1C(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D1D(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D1E(OPARGS)
+{
+}
+static void
+D1F(OPARGS)
+{
+}
+static void
+D20(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D21(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D22(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D23(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+D24(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D25(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D26(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+D27(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+D28(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D29(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D2A(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D2B(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+D2C(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D2D(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D2E(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+D2F(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+D30(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D31(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D32(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D33(OPARGS)
+{
+}
+static void
+D34(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D35(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D36(OPARGS)
+{
+}
+static void
+D37(OPARGS)
+{
+}
+static void
+D38(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D39(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.d;
+}
+static void
+D3A(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.d;
+}
+static void
+D3B(OPARGS)
+{
+}
+static void
+D3C(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.d;
+}
+static void
+D3D(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.d;
+}
+static void
+D3E(OPARGS)
+{
+}
+static void
+D3F(OPARGS)
+{
+}
+static void
+D40(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D41(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D42(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D43(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D44(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D45(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D46(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D47(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D48(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D49(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D4A(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D4B(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D4C(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D4D(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D4E(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D4F(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D50(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D51(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D52(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D53(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D54(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D55(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D56(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D57(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D58(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D59(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D5A(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D5B(OPARGS)
+{
+}
+static void
+D5C(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D5D(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D5E(OPARGS)
+{
+}
+static void
+D5F(OPARGS)
+{
+}
+static void
+D60(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D61(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D62(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D63(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+D64(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D65(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D66(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+D67(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+D68(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D69(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D6A(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D6B(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+D6C(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D6D(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D6E(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+D6F(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+D70(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D71(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D72(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D73(OPARGS)
+{
+}
+static void
+D74(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D75(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D76(OPARGS)
+{
+}
+static void
+D77(OPARGS)
+{
+}
+static void
+D78(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D79(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D7A(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D7B(OPARGS)
+{
+}
+static void
+D7C(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D7D(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.t = (short)R.PC->reg;
+	R.m = &R.t;
+}
+static void
+D7E(OPARGS)
+{
+}
+static void
+D7F(OPARGS)
+{
+}
+static void
+D80(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D81(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D82(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D83(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D84(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D85(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D86(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D87(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+D88(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D89(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D8A(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D8B(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D8C(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D8D(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D8E(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D8F(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+D90(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D91(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D92(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D93(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D94(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D95(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D96(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D97(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+D98(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D99(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D9A(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D9B(OPARGS)
+{
+}
+static void
+D9C(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D9D(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+D9E(OPARGS)
+{
+}
+static void
+D9F(OPARGS)
+{
+}
+static void
+DA0(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DA1(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DA2(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DA3(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+DA4(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DA5(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DA6(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+DA7(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+DA8(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DA9(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DAA(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DAB(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+DAC(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DAD(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DAE(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+DAF(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+DB0(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DB1(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DB2(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DB3(OPARGS)
+{
+}
+static void
+DB4(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DB5(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DB6(OPARGS)
+{
+}
+static void
+DB7(OPARGS)
+{
+}
+static void
+DB8(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DB9(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DBA(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DBB(OPARGS)
+{
+}
+static void
+DBC(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DBD(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.FP+R.PC->reg;
+}
+static void
+DBE(OPARGS)
+{
+}
+static void
+DBF(OPARGS)
+{
+}
+static void
+DC0(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DC1(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DC2(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DC3(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+DC4(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DC5(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DC6(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+DC7(OPARGS)
+{
+	R.s = R.MP+R.PC->s.ind;
+}
+static void
+DC8(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DC9(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DCA(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DCB(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+DCC(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DCD(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DCE(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+DCF(OPARGS)
+{
+	R.s = R.FP+R.PC->s.ind;
+}
+static void
+DD0(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DD1(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DD2(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DD3(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+DD4(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DD5(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DD6(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+DD7(OPARGS)
+{
+	R.s = (uchar*)&R.PC->s.imm;
+}
+static void
+DD8(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DD9(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DDA(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DDB(OPARGS)
+{
+}
+static void
+DDC(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DDD(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DDE(OPARGS)
+{
+}
+static void
+DDF(OPARGS)
+{
+}
+static void
+DE0(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DE1(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DE2(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DE3(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+DE4(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DE5(OPARGS)
+{
+	R.s = DIND(MP, s);
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DE6(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+DE7(OPARGS)
+{
+	R.s = DIND(MP, s);
+}
+static void
+DE8(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DE9(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DEA(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DEB(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+DEC(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DED(OPARGS)
+{
+	R.s = DIND(FP, s);
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DEE(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+DEF(OPARGS)
+{
+	R.s = DIND(FP, s);
+}
+static void
+DF0(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DF1(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DF2(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DF3(OPARGS)
+{
+}
+static void
+DF4(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DF5(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DF6(OPARGS)
+{
+}
+static void
+DF7(OPARGS)
+{
+}
+static void
+DF8(OPARGS)
+{
+	R.d = R.MP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DF9(OPARGS)
+{
+	R.d = R.FP+R.PC->d.ind;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DFA(OPARGS)
+{
+	R.d = (uchar*)&R.PC->d.imm;
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DFB(OPARGS)
+{
+}
+static void
+DFC(OPARGS)
+{
+	R.d = DIND(MP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DFD(OPARGS)
+{
+	R.d = DIND(FP, d);
+	R.m = R.MP+R.PC->reg;
+}
+static void
+DFE(OPARGS)
+{
+}
+static void
+DFF(OPARGS)
+{
+}
+
+void	(*dec[])(OPARGS) =
 {
 	D00,
 	D01,

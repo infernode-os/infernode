@@ -36,6 +36,15 @@ the end) is in CLAUDE.md's Testing System section. Then **add the target to
 `TARG=` in `tests/mkfile`**.
 
 Conventions the docs used to omit:
+- **A refusal is not a failure:** when a test talks to a server we do
+  not run and it answers no -- an HTTP 4xx/5xx, a rate limit, a challenge
+  page, an exhausted quota -- call `t.refused(why)` with what it answered,
+  never a failing assert. It reports `--- REFUSED:`, is counted apart, and
+  fails nothing. Our own code failing (a bad parse, a broken handshake, a
+  reply we cannot read) is still FAIL. Before debugging a failure that
+  involved a remote, read what the remote answered: a soak's "TLS failures"
+  were example.com's 403s to handshakes that had succeeded. A test that
+  gates a soak or CI is better against a server we control.
 - **Suite skip:** if the environment a whole module needs is absent, `raise
   "skip:<reason>"` from `init()` — the runner counts it SKIP. A bare
   `raise "fail:..."` counts as FAIL.
@@ -120,5 +129,15 @@ assuming it exercises behavior.
 - Gating: nsaudit fixture checks, wallet/secstore integration, the
   presentation file-open GUI regression, JIT correctness and boot smoke,
   `verify-dis-build`, `verify-sh-exec`, and the ring-fence job.
+- **A host test runs in CI only if a step names it.** Nothing globs
+  `tests/host/`: a new script goes into a step's list in the same PR —
+  the `linux-amd64-host` job's for headless tests, the GUI job's
+  "Xenith and display host tests" for those needing the SDL emulator.
+  Both fail on a skip (exit 77) as on a failure. An audit found 92
+  scripts no workflow ran; some had been broken for months (a scaffold
+  test outliving the code it tested, a test that always exited 124, one
+  that printed SUCCESS over its own errors). Those left out need a live
+  service, a key, a funded account or hardware, and say so when they
+  skip.
 - Benchmarks (`tests/bench/`), stress (`tests/stress/`), and interop
   (`tests/interop/`) are deliberately outside the auto-run suite.

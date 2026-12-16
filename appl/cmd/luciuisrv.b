@@ -10,7 +10,7 @@ implement Luciuisrv;
 # Filesystem layout:
 #   /mnt/ui/
 #       ctl                          global control
-#       event                        global events (blocking read)
+#       event                        global events (blocking read; a queue per open)
 #       notification                 write-once-read-once
 #       toast                        write-once-read-once
 #       activity/
@@ -19,7 +19,7 @@ implement Luciuisrv;
 #               label                read/write
 #               status               read/write
 #               urgency              read/write (0=normal, 1=attention, 2=urgent)
-#               event                per-activity blocking read
+#               event                per-activity blocking read (a queue per open)
 #               conversation/
 #                   ctl              write new messages
 #                   input            user text (blocking read)
@@ -30,7 +30,8 @@ implement Luciuisrv;
 #                   {artifact-id}/
 #                       type         artifact type
 #                       label        display name
-#                       data         structured content
+#                       data         structured content (rw; a write at offset 0
+#                                    replaces it, one after adds to it)
 #               context/
 #                   ctl              update resources/gaps/bg tasks
 #                   resources/
@@ -39,6 +40,10 @@ implement Luciuisrv;
 #                       0, 1...      gap entries
 #                   background/
 #                       0, 1...      background task entries
+#
+# A ctl file takes one request a write.  A request longer than one 9P
+# message arrives as several, each but the last full: they are gathered
+# on the fid and run as one request (see dowrite).
 #
 # Usage:
 #   luciuisrv              mount at /mnt/ui
@@ -152,6 +157,9 @@ Artifact: adt {
 	idx:	int;		# index in artifacts array
 	dispath:   string;	# "/dis/wm/clock.dis"  (type=app only)
 	appstatus: string;	# "launching"|"running"|"dead"  (type=app only)
+	written:   big;		# bytes written to data since a write at offset 0
+	held:      array of byte;	# their tail not yet in data: a rune cut by
+				# the message's end, a final newline
 };
 
 Resource: adt {
@@ -216,6 +224,23 @@ Activity: adt {
 };
 
 # --- Pending read for blocking files ---
+# A message being read from conversation/input: one message per fid, over as
+# many reads as it takes (a read is at most msize, 8K), then end of file.
+InputRead: adt {
+	fid:	int;
+	rest:	array of byte;
+};
+inputreads: list of ref InputRead;
+
+# The longest message a writer may post to conversation/input.
+MAXINPUT: con 1024*1024;
+
+# Fids whose request (a ctl command, an input message) was refused part
+# way through: what else is written on one is refused too, until it is
+# clunked, so the tail of a refused request is never taken for a
+# request of its own.
+refusedfids: list of int;
+
 PendingRead: adt {
 	fid:	int;
 	tag:	int;
@@ -226,7 +251,13 @@ PendingRead: adt {
 };
 
 # --- Globals ---
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: the serve loop's new
+# descriptor group frees a copy taken at start, and the next file opened
+# takes its number (llmsrv_retry_fd_test.sh has the same fault in llmsrv).
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 user: string;
 vers: int;
 
@@ -253,17 +284,31 @@ EventSub: adt {
 };
 eventsubs: ref EventSub;
 
+# The same for each open of an activity's event file: every reader has
+# its own queue, so two (Lucifer's, a task tool waiting on a task's
+# reply) both hear each event rather than one taking it from the other.
+# Events with no reader at all wait in the activity's pendingevent for
+# the first to open it.
+ActSub: adt {
+	fid:	int;
+	actid:	int;
+	events:	list of string;
+	n:	int;
+};
+actsubs: list of ref ActSub;
+MAXACTQ: con 512;	# a reader that never reads keeps the newest
+
 # --- Module loading ---
 
 nomod(s: string)
 {
-	sys->fprint(stderr, "luciuisrv: can't load %s: %r\n", s);
+	sys->fprint(stderr(), "luciuisrv: can't load %s: %r\n", s);
 	raise "fail:load";
 }
 
 usage()
 {
-	sys->fprint(stderr, "Usage: luciuisrv [-D] [-m mountpoint]\n");
+	sys->fprint(stderr(), "Usage: luciuisrv [-D] [-m mountpoint]\n");
 	raise "fail:usage";
 }
 
@@ -337,7 +382,6 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
-	stderr = sys->fildes(2);
 
 	styx = load Styx Styx->PATH;
 	if(styx == nil)
@@ -384,7 +428,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0) {
-		sys->fprint(stderr, "luciuisrv: can't create pipe: %r\n");
+		sys->fprint(stderr(), "luciuisrv: can't create pipe: %r\n");
 		raise "fail:pipe";
 	}
 
@@ -401,15 +445,25 @@ init(nil: ref Draw->Context, args: list of string)
 	ensuredir(mountpt);
 
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL|Sys->MCREATE, nil) < 0) {
-		sys->fprint(stderr, "luciuisrv: mount failed: %r\n");
+		sys->fprint(stderr(), "luciuisrv: mount failed: %r\n");
 		raise "fail:mount";
 	}
 }
 
 # --- Activity management ---
 
+# The limit is on activities that are open.  Closed ones stay in the
+# table (their ids are not used again, and their status says closed) and
+# used to count against it for ever: sixty-four tasks made, whatever had
+# become of them, and no more until a restart.
 newactivity(label: string): ref Activity
 {
+	open := 0;
+	for(i := 0; i < nact; i++)
+		if(activities[i].status != "hidden")
+			open++;
+	if(open >= MAX_ACTIVITIES || nextactid > 16rFFFF)	# an id is 16 bits of a qid
+		return nil;
 	id := nextactid++;
 	a := ref Activity(
 		id, label, "active",
@@ -422,8 +476,6 @@ newactivity(label: string): ref Activity
 		nil					# pendingevent
 	);
 
-	if(nact >= MAX_ACTIVITIES)
-		return nil;
 	if(nact >= len activities) {
 		na := array[len activities * 2] of ref Activity;
 		na[0:] = activities[0:nact];
@@ -528,14 +580,46 @@ addartifact(a: ref Activity, id, atype, label: string): ref Artifact
 	if(a.nart >= MAX_ARTIFACTS)
 		return nil;
 	if(a.nart >= len a.artifacts) {
-		na := array[len a.artifacts * 2] of ref Artifact;
+		na := array[len a.artifacts * 2 + 8] of ref Artifact;
 		na[0:] = a.artifacts[0:a.nart];
 		a.artifacts = na;
 	}
-	art := ref Artifact(id, atype, label, "", a.nart, "", "");
+	art := ref Artifact(id, atype, label, "", a.nart, "", "", big 0, nil);
 	a.artifacts[a.nart++] = art;
 	vers++;
 	return art;
+}
+
+# A write to an artifact's data file.  Content longer than one 9P
+# message comes as several writes, each at the offset the last ended
+# at: the first (offset 0) replaces the data, the rest add to it.  Each
+# used to replace it, so a plumbed README showed only its last 8K, and
+# only its last line once laid out.  A rune cut by a message's end is
+# held until the next one completes it, as is a final newline (one
+# write's trailing newline is not the data's, as for the other files;
+# one between two writes is).
+writeartdata(art: ref Artifact, off: big, b: array of byte): string
+{
+	base := "";
+	if(off == big 0) {
+		art.held = nil;
+		art.written = big 0;
+	} else if(off == art.written)
+		base = art.data;
+	else
+		return "data written out of order";
+	nb := array[len art.held + len b] of byte;
+	nb[0:] = art.held;
+	nb[len art.held:] = b;
+	n := sys->utfbytes(nb, len nb);
+	if(n > 0 && nb[n-1] == byte '\n')
+		n--;
+	if(len base + n > MAX_DATA_SIZE)
+		return "artifact data too large";
+	art.held = nb[n:];
+	art.written += big len b;
+	art.data = base + string nb[0:n];
+	return nil;
 }
 
 # Append s to the end of list l (FIFO queue push).
@@ -561,34 +645,114 @@ qpush(l: list of string, s: string): list of string
 
 pushevent(actid: int, msg: string)
 {
-	# Wake pending readers on activity event file.
-	# If no reader is waiting, buffer the event so the next read gets it
-	# immediately (prevents streaming update events from being dropped).
+	# Wake pending readers on activity event file; queue it for every
+	# other reader of it; with no reader, keep it for the first to open
+	# it (prevents streaming update events from being dropped).
+	delivered: list of int;
 	prev: ref PendingRead;
 	p := pending;
-	delivered := 0;
 	while(p != nil) {
 		next := p.next;
 		if(p.ft == Qactevent && p.actid == actid) {
 			data := array of byte (msg + "\n");
 			srv_reply_read(p, data);
+			delivered = p.fid :: delivered;
 			# Remove from list
 			if(prev == nil)
 				pending = next;
 			else
 				prev.next = next;
-			delivered = 1;
 			p = next;
 			continue;
 		}
 		prev = p;
 		p = next;
 	}
-	if(!delivered) {
-		a := findactivity(actid);
-		if(a != nil)
-			a.pendingevent = qpush(a.pendingevent, msg);
+	subs := 0;
+	for(sl := actsubs; sl != nil; sl = tl sl) {
+		sub := hd sl;
+		if(sub.actid != actid)
+			continue;
+		subs++;
+		if(inlist(sub.fid, delivered))
+			continue;
+		sub.events = qpush(sub.events, msg);
+		if(++sub.n > MAXACTQ) {
+			sub.events = tl sub.events;
+			sub.n--;
+		}
 	}
+	if(subs == 0 && delivered == nil) {
+		a := findactivity(actid);
+		if(a != nil) {
+			a.pendingevent = qpush(a.pendingevent, msg);
+			if(qlen(a.pendingevent) > MAXACTQ)	# no reader: keep the newest
+				a.pendingevent = tl a.pendingevent;
+		}
+	}
+}
+
+# The first reader of an activity's event file takes what waited for one.
+openactsub(fid, actid: int)
+{
+	q: list of string;
+	n := 0;
+	first := 1;
+	for(sl := actsubs; sl != nil; sl = tl sl)
+		if((hd sl).actid == actid)
+			first = 0;
+	a := findactivity(actid);
+	if(first && a != nil) {
+		q = a.pendingevent;
+		a.pendingevent = nil;
+		for(l := q; l != nil; l = tl l)
+			n++;
+	}
+	actsubs = ref ActSub(fid, actid, q, n) :: actsubs;
+}
+
+findactsub(fid: int): ref ActSub
+{
+	for(sl := actsubs; sl != nil; sl = tl sl)
+		if((hd sl).fid == fid)
+			return hd sl;
+	return nil;
+}
+
+# A reader gone: when it was the activity's last, what it had not read
+# waits for the next to open the file, as it would had it never opened.
+removeactsub(fid: int)
+{
+	gone: ref ActSub;
+	keep: list of ref ActSub;
+	for(sl := actsubs; sl != nil; sl = tl sl)
+		if((hd sl).fid != fid)
+			keep = hd sl :: keep;
+		else
+			gone = hd sl;
+	actsubs = keep;
+	if(gone == nil || gone.events == nil)
+		return;
+	for(sl = actsubs; sl != nil; sl = tl sl)
+		if((hd sl).actid == gone.actid)
+			return;
+	a := findactivity(gone.actid);
+	if(a == nil)
+		return;
+	q := gone.events;
+	for(l := a.pendingevent; l != nil; l = tl l)
+		q = qpush(q, hd l);
+	a.pendingevent = q;
+}
+
+# Every reader of the activity's event file loses what it has not read.
+clearactsubs(actid: int)
+{
+	for(sl := actsubs; sl != nil; sl = tl sl)
+		if((hd sl).actid == actid) {
+			(hd sl).events = nil;
+			(hd sl).n = 0;
+		}
 }
 
 pushglobalevent(msg: string)
@@ -616,8 +780,11 @@ pushglobalevent(msg: string)
 	# Buffer the event for any subscriber that wasn't pending.
 	s := eventsubs;
 	while(s != nil) {
-		if(!inlist(s.fid, delivered))
+		if(!inlist(s.fid, delivered)) {
 			s.events = appendstr(s.events, msg);
+			if(qlen(s.events) > MAXACTQ)	# a reader that never reads keeps the newest
+				s.events = tl s.events;
+		}
 		s = s.next;
 	}
 }
@@ -678,10 +845,7 @@ removeeventsub(fid: int)
 }
 
 # Send EOF (0-byte Rread) to any existing pending readers for the activity
-# event file of the given actid.  Called when a new reader connects so that
-# at most one goroutine is ever blocked on the event file at a time.  Stale
-# readers (e.g. leftover drain goroutines) exit with n==0 and don't steal
-# events meant for the most-recent reader.
+# event file of the given actid: a write of the file (a flush) ends them.
 kickpendingevent(actid: int)
 {
 	prev: ref PendingRead;
@@ -732,7 +896,7 @@ Serve:
 	while((gm := <-tchan) != nil) {
 		pick m := gm {
 		Readerror =>
-			sys->fprint(stderr, "luciuisrv: fatal read error: %s\n", m.error);
+			sys->fprint(stderr(), "luciuisrv: fatal read error: %s\n", m.error);
 			break Serve;
 
 		Flush =>
@@ -756,6 +920,8 @@ Serve:
 			# Register per-fid event subscription for reliable broadcast
 			if(FTYPE(c.path) == Qevent)
 				eventsubs = ref EventSub(m.fid, nil, eventsubs);
+			if(FTYPE(c.path) == Qactevent)
+				openactsub(m.fid, ACTID(c.path));
 
 		Read =>
 			(c, err) := srv.canread(m);
@@ -778,6 +944,22 @@ Serve:
 			dowrite(srv, m, c);
 
 		Clunk =>
+			# A message written to conversation/input is whole now.
+			cf := srv.getfid(m.fid);
+			if(cf != nil && FTYPE(cf.path) == Qconvinput) {
+				if(cf.data != nil)
+					postinput(ACTID(cf.path), string cf.data);
+				cf.data = nil;
+				dropinputread(m.fid);
+			}
+			# So is a ctl request whose last piece was a full message.
+			if(cf != nil && isctl(FTYPE(cf.path)) && cf.data != nil) {
+				cerr := runctl(FTYPE(cf.path), ACTID(cf.path), cf.data);
+				if(cerr != nil)
+					sys->fprint(stderr(), "luciuisrv: ctl request refused at close: %s\n", cerr);
+				cf.data = nil;
+			}
+			unrefuse(m.fid);
 			# Remove pending reads for this fid
 			prev: ref PendingRead;
 			p := pending;
@@ -796,6 +978,7 @@ Serve:
 			}
 			# Remove event subscription for this fid
 			removeeventsub(m.fid);
+			removeactsub(m.fid);
 			srv.clunk(m);
 
 		Remove =>
@@ -894,19 +1077,21 @@ doread(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		srv.reply(styxservers->readbytes(m, array of byte (string a.urgency + "\n")));
 
 	Qactevent =>
-		# Return buffered event immediately if available; otherwise block.
-		# Kick any stale pending readers first so only one goroutine ever
-		# waits on this file — prevents drain goroutines from stealing events.
-		a := findactivity(actid);
-		if(a != nil && a.pendingevent != nil) {
-			# pendingevent is in FIFO order (head = oldest). INFR-36.
-			data := array of byte (hd a.pendingevent + "\n");
-			a.pendingevent = tl a.pendingevent;
-			srv.reply(styxservers->readbytes(m, data));
-		} else {
-			kickpendingevent(actid);
+		# This reader's next event, or wait for one.  A stream: the
+		# reply ignores the offset (INFR-28).  Queues are FIFO (head =
+		# oldest). INFR-36.
+		sub := findactsub(m.fid);
+		ea := findactivity(actid);
+		if(sub != nil && sub.events != nil) {
+			srv.reply(ref Rmsg.Read(m.tag, array of byte (hd sub.events + "\n")));
+			sub.events = tl sub.events;
+			sub.n--;
+		} else if(ea == nil || ea.status == "hidden") {
+			# Closed: there will be none.  (A read made after the
+			# close waited for ever.)
+			srv.reply(ref Rmsg.Read(m.tag, nil));
+		} else
 			addpending(m.fid, m.tag, Qactevent, actid, m);
-		}
 
 	Qconvinput =>
 		a := findactivity(actid);
@@ -914,14 +1099,20 @@ doread(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
 			break;
 		}
-		if(a.inputq == nil) {
+		if(findinputread(m.fid) != nil) {
+			# The rest of this fid's message, then end of file.
+			srv.reply(inputchunk(m));
+		} else if(a.status == "hidden") {
+			# Closed: nothing more will come.
+			srv.reply(ref Rmsg.Read(m.tag, nil));
+		} else if(a.inputq == nil) {
 			# Blocking read
 			addpending(m.fid, m.tag, Qconvinput, actid, m);
 		} else {
 			# inputq is in FIFO order (head = oldest). INFR-36.
-			data := array of byte (hd a.inputq + "\n");
+			startinputread(m.fid, hd a.inputq);
 			a.inputq = tl a.inputq;
-			srv.reply(styxservers->readbytes(m, data));
+			srv.reply(inputchunk(m));
 		}
 
 	Qconvmsg =>
@@ -1054,13 +1245,143 @@ doread(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 
 # --- Write handling ---
 
+# Answer every read waiting on an activity with end of file.
+endpending(actid: int)
+{
+	prev: ref PendingRead;
+	for(p := pending; p != nil; p = p.next) {
+		if(p.actid == actid) {
+			if(prev == nil)
+				pending = p.next;
+			else
+				prev.next = p.next;
+			srv_g.reply(ref Rmsg.Read(p.m.tag, nil));
+			continue;
+		}
+		prev = p;
+	}
+}
+
+# Post a message written to an activity's conversation/input: to the first
+# reader waiting for one, or to the queue.
+postinput(actid: int, data: string)
+{
+	a := findactivity(actid);
+	if(a == nil)
+		return;
+	if(len data > 0 && data[len data - 1] == '\n')
+		data = data[0:len data - 1];
+	delivered := 0;
+	prev: ref PendingRead;
+	for(p := pending; p != nil; p = p.next) {
+		if(p.ft == Qconvinput && p.actid == actid) {
+			if(prev == nil)
+				pending = p.next;
+			else
+				prev.next = p.next;
+			startinputread(p.fid, data);
+			srv_g.reply(inputchunk(p.m));
+			delivered = 1;
+			break;	# deliver to first waiter only
+		}
+		prev = p;
+	}
+	if(!delivered)
+		a.inputq = appendstr(a.inputq, data);
+	pushevent(actid, "input");
+}
+
+findinputread(fid: int): ref InputRead
+{
+	for(l := inputreads; l != nil; l = tl l)
+		if((hd l).fid == fid)
+			return hd l;
+	return nil;
+}
+
+startinputread(fid: int, msg: string)
+{
+	dropinputread(fid);
+	inputreads = ref InputRead(fid, array of byte (msg + "\n")) :: inputreads;
+}
+
+dropinputread(fid: int)
+{
+	kept: list of ref InputRead;
+	for(l := inputreads; l != nil; l = tl l)
+		if((hd l).fid != fid)
+			kept = hd l :: kept;
+	inputreads = kept;
+}
+
+# The next piece of the message a fid is reading; nothing once it is all read.
+inputchunk(m: ref Tmsg.Read): ref Rmsg.Read
+{
+	r := findinputread(m.fid);
+	if(r == nil || len r.rest == 0)
+		return ref Rmsg.Read(m.tag, nil);
+	n := len r.rest;
+	if(n > m.count)
+		n = m.count;
+	d := r.rest[0:n];
+	r.rest = r.rest[n:];
+	return ref Rmsg.Read(m.tag, d);
+}
+
 dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 {
 	ft := FTYPE(c.path);
 	actid := ACTID(c.path);
 
+	# A closed activity takes no more writes: its arrays are freed, and
+	# its agent, still working when it was closed, kept writing to them
+	# (resources, artifacts), which crashed the server and with it the UI.
+	if(actid > 0 && (ca := findactivity(actid)) != nil && ca.status == "hidden") {
+		srv.reply(ref Rmsg.Error(m.tag, "activity closed"));
+		return;
+	}
+
 	if(len m.data > MAX_DATA_SIZE) {
 		srv.reply(ref Rmsg.Error(m.tag, "write too large"));
+		return;
+	}
+
+	if(inlist(m.fid, refusedfids)) {
+		srv.reply(ref Rmsg.Error(m.tag, "request refused"));
+		return;
+	}
+
+	# One request to a ctl file is one write, which the mount driver
+	# sends as several messages when it is longer than one, each but the
+	# last full.  They are gathered on the fid and run as one request at
+	# the first that is not full (at the clunk, if the last was).  Each
+	# message used to be run as a command of its own: a long request was
+	# cut short, and its tail, which is the writer's text (a model's
+	# reply, an artifact's content), was run as a second command.
+	if(isctl(ft)) {
+		if(len c.data + len m.data > MAX_DATA_SIZE) {
+			c.data = nil;
+			refusedfids = m.fid :: refusedfids;
+			srv.reply(ref Rmsg.Error(m.tag, "ctl request too long"));
+			return;
+		}
+		whole := m.data;
+		if(len c.data > 0) {
+			whole = array[len c.data + len m.data] of byte;
+			whole[0:] = c.data;
+			whole[len c.data:] = m.data;
+		}
+		if(len m.data >= srv.iounit()) {
+			c.data = whole;
+			srv.reply(ref Rmsg.Write(m.tag, len m.data));
+			return;
+		}
+		c.data = nil;
+		err := runctl(ft, actid, whole);
+		if(err != nil)
+			srv.reply(ref Rmsg.Error(m.tag, err));
+		else
+			srv.reply(ref Rmsg.Write(m.tag, len m.data));
 		return;
 	}
 
@@ -1070,14 +1391,6 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 		data = data[0:len data - 1];
 
 	case ft {
-	Qctl =>
-		err := globalctl(data);
-		if(err != nil) {
-			srv.reply(ref Rmsg.Error(m.tag, err));
-			break;
-		}
-		srv.reply(ref Rmsg.Write(m.tag, len m.data));
-
 	Qnotification =>
 		data = safeeventtext(data);
 		if(qlen(notifyq) >= MAX_QUEUE_DEPTH) {
@@ -1098,7 +1411,8 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 
 	Qactcurrent =>
 		id := strtoint(data);
-		if(id < 0 || findactivity(id) == nil) {
+		na := findactivity(id);
+		if(id < 0 || na == nil || na.status == "hidden") {
 			srv.reply(ref Rmsg.Error(m.tag, "unknown activity"));
 			break;
 		}
@@ -1117,6 +1431,7 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 			break;
 		}
 		a.pendingevent = nil;
+		clearactsubs(actid);
 		kickpendingevent(actid);
 		srv.reply(ref Rmsg.Write(m.tag, len m.data));
 
@@ -1137,7 +1452,24 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
 			break;
 		}
-		a.status = safeattrtext(data);
+		# Closed is final: the agent of a task closed while it worked kept
+		# writing its status ("working", a tool's name), which undid the
+		# close, so it was never stopped and its tab came back.
+		if(a.status == "hidden") {
+			srv.reply(ref Rmsg.Error(m.tag, "activity closed"));
+			break;
+		}
+		# "hidden" is how a closed activity is marked, and closing one is
+		# "activity delete" on the global ctl, which also ends its readers
+		# and frees what it held.  Written here it was taken: an agent's
+		# status is a tool's name while the tool runs, so a model that
+		# called a tool named "hidden" closed its own conversation.
+		st := safeattrtext(data);
+		if(st == "hidden") {
+			srv.reply(ref Rmsg.Error(m.tag, "hidden is not a status: close an activity with activity delete"));
+			break;
+		}
+		a.status = st;
 		vers++;
 		pushevent(actid, "status");
 		srv.reply(ref Rmsg.Write(m.tag, len m.data));
@@ -1156,67 +1488,42 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 		pushglobalevent("activity urgency " + string actid);
 		srv.reply(ref Rmsg.Write(m.tag, len m.data));
 
-	Qconvctl =>
-		a := findactivity(actid);
-		if(a == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
-			break;
-		}
-		err := convctl(a, data);
-		if(err != nil) {
-			# Log rejected ctl writes: a 9P write error here is otherwise
-			# easy to miss because sh's `> ` redirect swallows it, so a bad
-			# write parses as a no-op and the caller assumes success
-			# (INFR-131). The operator at least sees the cause in the log.
-			sys->fprint(stderr, "luciuisrv: convctl rejected %q: %s\n", data, err);
-			srv.reply(ref Rmsg.Error(m.tag, err));
-			break;
-		}
-		srv.reply(ref Rmsg.Write(m.tag, len m.data));
-
 	Qconvinput =>
 		a := findactivity(actid);
 		if(a == nil) {
 			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
 			break;
 		}
-		# Check for pending input readers
-		delivered := 0;
-		prev: ref PendingRead;
-		p := pending;
-		while(p != nil) {
-			next := p.next;
-			if(p.ft == Qconvinput && p.actid == actid) {
-				reply := array of byte (data + "\n");
-				srv_g.reply(styxservers->readbytes(p.m, reply));
-				if(prev == nil)
-					pending = next;
-				else
-					prev.next = next;
-				delivered = 1;
-				p = next;
-				break;	# deliver to first waiter only
-			}
-			prev = p;
-			p = next;
-		}
-		if(!delivered)
-			a.inputq = appendstr(a.inputq, data);
-		pushevent(actid, "input");
-		srv.reply(ref Rmsg.Write(m.tag, len m.data));
-
-	Qpresctl =>
-		a := findactivity(actid);
-		if(a == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
+		# A write larger than msize arrives in pieces: gather them on the
+		# fid, and post the message when it is clunked (postinput).  Each
+		# piece used to be a message of its own, so a long paste became
+		# several turns, each a fragment.
+		if(len c.data + len m.data > MAXINPUT) {
+			# Refused whole: the pieces taken so far used to be posted
+			# when the file was closed, as the human's message.
+			c.data = nil;
+			refusedfids = m.fid :: refusedfids;
+			srv.reply(ref Rmsg.Error(m.tag, "message too long"));
 			break;
 		}
-		err := presctl(a, data);
-		if(err != nil) {
-			srv.reply(ref Rmsg.Error(m.tag, err));
+		if(qlen(a.inputq) >= MAX_QUEUE_DEPTH) {
+			c.data = nil;
+			refusedfids = m.fid :: refusedfids;
+			srv.reply(ref Rmsg.Error(m.tag, "input queue full"));
 			break;
 		}
+		nd := array[len c.data + len m.data] of byte;
+		nd[0:] = c.data;
+		nd[len c.data:] = m.data;
+		c.data = nd;
 		srv.reply(ref Rmsg.Write(m.tag, len m.data));
+		# A piece shorter than a full message is the write's last: post it
+		# now, not at the clunk, which is not always prompt.
+		if(len m.data < srv.iounit()) {
+			msg := string c.data;
+			c.data = nil;
+			postinput(actid, msg);
+		}
 
 	Qprescurrent =>
 		a := findactivity(actid);
@@ -1240,7 +1547,11 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
 			break;
 		}
-		a.artifacts[subid].data = data;
+		err := writeartdata(a.artifacts[subid], m.offset, m.data);
+		if(err != nil) {
+			srv.reply(ref Rmsg.Error(m.tag, err));
+			break;
+		}
 		vers++;
 		pushevent(actid, "presentation " + a.artifacts[subid].id);
 		srv.reply(ref Rmsg.Write(m.tag, len m.data));
@@ -1257,22 +1568,59 @@ dowrite(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid)
 		pushevent(actid, "presentation app " + a.artifacts[subid].id + " status=" + a.artifacts[subid].appstatus);
 		srv.reply(ref Rmsg.Write(m.tag, len m.data));
 
-	Qctxctl =>
-		a := findactivity(actid);
-		if(a == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
-			break;
-		}
-		err := ctxctl(a, data);
-		if(err != nil) {
-			srv.reply(ref Rmsg.Error(m.tag, err));
-			break;
-		}
-		srv.reply(ref Rmsg.Write(m.tag, len m.data));
-
 	* =>
 		srv.reply(ref Rmsg.Error(m.tag, Eperm));
 	}
+}
+
+isctl(ft: int): int
+{
+	return ft == Qctl || ft == Qconvctl || ft == Qpresctl || ft == Qctxctl;
+}
+
+unrefuse(fid: int)
+{
+	kept: list of int;
+	for(l := refusedfids; l != nil; l = tl l)
+		if(hd l != fid)
+			kept = hd l :: kept;
+	refusedfids = kept;
+}
+
+# Run one whole request to a ctl file: nil, or why it is refused.
+runctl(ft, actid: int, raw: array of byte): string
+{
+	data := string raw;
+	if(len data > 0 && data[len data - 1] == '\n')
+		data = data[0:len data - 1];
+	if(ft == Qctl)
+		return globalctl(data);
+	a := findactivity(actid);
+	if(a == nil)
+		return Enotfound;
+	# closed since the request's first piece was taken
+	if(a.status == "hidden")
+		return "activity closed";
+	err: string;
+	case ft {
+	Qconvctl =>
+		err = convctl(a, data);
+		if(err != nil) {
+			# Log rejected ctl writes: a 9P write error here is otherwise
+			# easy to miss because sh's `> ` redirect swallows it, so a bad
+			# write parses as a no-op and the caller assumes success
+			# (INFR-131). The operator at least sees the cause in the log.
+			shown := data;
+			if(len shown > 200)
+				shown = shown[0:200] + "...";
+			sys->fprint(stderr(), "luciuisrv: convctl rejected %q: %s\n", shown, err);
+		}
+	Qpresctl =>
+		err = presctl(a, data);
+	Qctxctl =>
+		err = ctxctl(a, data);
+	}
+	return err;
 }
 
 # --- Ctl command handlers ---
@@ -1331,6 +1679,12 @@ globalctl(data: string): string
 		idx := findactidx(id);
 		if(idx < 0)
 			return "unknown activity: " + idstr;
+		# Activity 0 is the session's own conversation: everything else is
+		# made from it and reports to it, and nothing can make another.
+		if(id == 0)
+			return "activity 0 cannot be closed";
+		if(activities[idx].status == "hidden")
+			return nil;	# closed already
 		# Mark as hidden and free heavy data to prevent memory leak.
 		activities[idx].status = "hidden";
 		activities[idx].messages = nil;
@@ -1344,23 +1698,17 @@ globalctl(data: string): string
 		activities[idx].bgtasks = nil;
 		activities[idx].nbg = 0;
 		activities[idx].pendingevent = nil;
+		clearactsubs(id);
 		activities[idx].inputq = nil;
+		# Its readers are told it is gone (end of file): a task's agent
+		# blocked reading its input used to wait for ever, and every closed
+		# task kept its agent, tool server and model session running.
+		endpending(id);
+		# The current activity is never a closed one.
+		if(currentact == id)
+			currentact = 0;
 		vers++;
 		pushglobalevent("activity delete " + idstr);
-		return nil;
-	}
-	if(hasprefix(data, "theme ")) {
-		name := data[len "theme ":];
-		if(!validid(name))
-			return "invalid theme name";
-		# Persist theme choice (truncate to avoid stale trailing bytes)
-		fd := sys->open("/lib/lucifer/theme/current", Sys->OWRITE|Sys->OTRUNC);
-		if(fd == nil)
-			return sys->sprint("cannot write theme: %r");
-		b := array of byte name;
-		sys->write(fd, b, len b);
-		# Broadcast so all zones reload colours live
-		pushglobalevent("theme " + name);
 		return nil;
 	}
 	return "unknown ctl command: " + data;
@@ -1458,6 +1806,9 @@ presctl(a: ref Activity, data: string): string
 		dispath := getattr(attrs, "dis");
 		if(id == nil || id == "")
 			return "missing id";
+		# the directory's own files: an artifact so named is never reached
+		if(id == "ctl" || id == "current")
+			return "invalid artifact id: " + id;
 		if(atype == nil || atype == "")
 			atype = "text";
 		atype = safeattrtext(atype);
@@ -1467,6 +1818,11 @@ presctl(a: ref Activity, data: string): string
 			label = id;
 		label = safeattrtext(label);
 		dispath = safeattrtext(dispath);
+		# Lucifer loads an app's path only from where GUI apps are kept
+		# (its validdispath); one from anywhere else is refused here too,
+		# before it is stored and announced.
+		if(dispath != nil && dispath != "" && !validapppath(dispath))
+			return "invalid app path: " + dispath;
 		if(findartifact(a, id) != nil)
 			return "artifact already exists: " + id;
 		art := addartifact(a, id, atype, label);
@@ -1475,7 +1831,7 @@ presctl(a: ref Activity, data: string): string
 		if(dispath != nil && dispath != "")
 			art.dispath = dispath;
 		# data= is a terminal attribute (value extends to end of string).
-		# Used to pass launch args to GUI apps (e.g. "-c 1 -E -t dark" for xenith).
+		# Used to pass launch args to GUI apps (e.g. "-c 1 -E" for xenith).
 		d := getattr(attrs, "data");
 		if(d != nil && d != "")
 			art.data = d;
@@ -1499,8 +1855,11 @@ presctl(a: ref Activity, data: string): string
 		if(art == nil)
 			return "unknown artifact: " + id;
 		d := getattr(attrs, "data");
-		if(d != nil)
+		if(d != nil) {
 			art.data = d;
+			art.held = nil;
+			art.written = big 0;
+		}
 		l := getattr(attrs, "label");
 		if(l != nil)
 			art.label = safeattrtext(l);
@@ -1656,7 +2015,7 @@ ctxctl(a: ref Activity, data: string): string
 		if(a.nres >= MAX_RESOURCES)
 			return "too many resources";
 		if(a.nres >= len a.resources) {
-			nr := array[len a.resources * 2] of ref Resource;
+			nr := array[len a.resources * 2 + 8] of ref Resource;
 			nr[0:] = a.resources[0:a.nres];
 			a.resources = nr;
 		}
@@ -1741,7 +2100,7 @@ ctxctl(a: ref Activity, data: string): string
 			if(a.nres >= MAX_RESOURCES)
 				return "too many resources";
 			if(a.nres >= len a.resources) {
-				nr := array[len a.resources * 2] of ref Resource;
+				nr := array[len a.resources * 2 + 8] of ref Resource;
 				nr[0:] = a.resources[0:a.nres];
 				a.resources = nr;
 			}
@@ -1811,7 +2170,7 @@ ctxctl(a: ref Activity, data: string): string
 		if(a.ngaps >= MAX_GAPS)
 			return "too many gaps";
 		if(a.ngaps >= len a.gaps) {
-			ng := array[len a.gaps * 2] of ref Gap;
+			ng := array[len a.gaps * 2 + 8] of ref Gap;
 			ng[0:] = a.gaps[0:a.ngaps];
 			a.gaps = ng;
 		}
@@ -1859,7 +2218,7 @@ ctxctl(a: ref Activity, data: string): string
 			if(a.ngaps >= MAX_GAPS)
 				return "too many gaps";
 			if(a.ngaps >= len a.gaps) {
-				ng := array[len a.gaps * 2] of ref Gap;
+				ng := array[len a.gaps * 2 + 8] of ref Gap;
 				ng[0:] = a.gaps[0:a.ngaps];
 				a.gaps = ng;
 			}
@@ -1906,7 +2265,7 @@ ctxctl(a: ref Activity, data: string): string
 		if(a.nbg >= MAX_BGTASKS)
 			return "too many background tasks";
 		if(a.nbg >= len a.bgtasks) {
-			nb := array[len a.bgtasks * 2] of ref BgTask;
+			nb := array[len a.bgtasks * 2 + 8] of ref BgTask;
 			nb[0:] = a.bgtasks[0:a.nbg];
 			a.bgtasks = nb;
 		}
@@ -2536,14 +2895,22 @@ parseattrs(s: string): list of ref Attr
 		i++;
 
 	j := i;
-	inquote := 0;
 	while(j < len s) {
-		if(s[j] == '"') {
-			inquote = !inquote;
-			j++;
-			continue;
+		# A quote opens a quoted value only as the value's first
+		# character, and only if another closes it; what is between them
+		# holds no keys.  Every quote used to switch quoting on or off, so
+		# one inside a value (a title with a " in it) hid every key after
+		# it: the options and the text were lost into the title.
+		if(s[j] == '"' && nkp > 0 && eqposs[nkp - 1] == j - 1) {
+			q := j + 1;
+			while(q < len s && s[q] != '"')
+				q++;
+			if(q < len s) {
+				j = q + 1;
+				continue;
+			}
 		}
-		if(!inquote && s[j] == '=') {
+		if(s[j] == '=') {
 			kstart := j - 1;
 			while(kstart > i && s[kstart - 1] != ' ' && s[kstart - 1] != '\t')
 				kstart--;
@@ -2658,6 +3025,26 @@ validdtype(dtype: string): int
 	return dtype == "dialogue" || dtype == "form";
 }
 
+# An app's Dis file: under /dis/wm/ or /dis/xenith/, a .dis, with no
+# blank, control character or dot component (as lucifer.b's validdispath).
+validapppath(p: string): int
+{
+	if(!hasprefix(p, "/dis/wm/") && !hasprefix(p, "/dis/xenith/"))
+		return 0;
+	if(len p < 4 || p[len p - 4:] != ".dis")
+		return 0;
+	for(i := 0; i < len p; i++) {
+		c := p[i];
+		if(c <= ' ' || c == 16r7F)
+			return 0;
+		if(c == '/' && i + 1 < len p && (p[i+1] == '/' || p[i+1] == '.'))
+			return 0;
+		if(c == '.' && i + 1 < len p && p[i+1] == '.')
+			return 0;
+	}
+	return 1;
+}
+
 validleaf(s: string): int
 {
 	if(s == nil || s == "" || s == "." || s == "..")
@@ -2717,7 +3104,7 @@ ensuredir(path: string)
 	}
 	fd = sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
 	if(fd == nil)
-		sys->fprint(stderr, "luciuisrv: cannot create directory %s: %r\n", path);
+		sys->fprint(stderr(), "luciuisrv: cannot create directory %s: %r\n", path);
 }
 
 rf(f: string): string

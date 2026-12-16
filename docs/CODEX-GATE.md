@@ -25,6 +25,15 @@ no authentication of its own (the localhost boundary is the trust boundary;
 remote consumers go through llmsrv's authenticated 9P export, never by
 exposing this port).
 
+> **The gate has no authentication.** Anything that can open a TCP connection
+> to `127.0.0.1:11436` on this host (every local user and every process,
+> a browser page's script included if it can reach loopback) can run turns
+> on the account the CLI is logged in to, at that account's cost, and read
+> what those turns return. Run it only on a machine whose local users you
+> trust, keep it on loopback (a non-loopback `CODEX_GATE_HOST` is refused unless
+> `CODEX_GATE_ALLOW_REMOTE=1`), and give other machines the model through
+> llmsrv's authenticated 9P export, not this port.
+
 ## Why a gateway (and not a new llmclient backend)
 
 Same reason as claude-gate: the CLI is an agent harness, not a Messages
@@ -62,13 +71,79 @@ and no `CODEX_GATE_HOLD_TIMEOUT`; the
 price is that no CLI session spans a tool round-trip — each request is one
 `codex exec` with the transcript replayed. `/health` still reports
 `held_turns` for surface parity with claude-gate; it is always 0. This does
-not mean `CODEX_HOME` is stateless: the CLI writes operational files there
-even when each invocation uses `--ephemeral`. An in-flight HTTP request,
-including a quota-paused one, is also not durable across a gateway restart;
-the caller must retry it.
+not mean `CODEX_HOME` is stateless: the CLI may write operational files there
+even when each invocation uses `--ephemeral`. An in-flight HTTP request is not
+durable across a gateway restart; the caller must retry it.
 
 A reply that isn't the agreed JSON object is treated as plain content rather
 than an error — degraded, never fatal.
+
+## App-server mode (the default with an isolated Codex home)
+
+Replayed into a new `codex exec` each request, a conversation is almost never
+served from OpenAI's prompt cache: measured with `tools/gate-bench`, one
+request in ten had a cache hit and 91% of 262K input tokens were uncached,
+and each tool step started a CLI and sent the whole transcript again.
+
+In app-server mode the gate runs one `codex app-server` and speaks its
+JSON-RPC instead. Each conversation is an ephemeral thread (in memory, no
+session files) started with the caller's system prompt as its base
+instructions and the caller's tools as **dynamic tools**, which Codex calls
+by asking the gate (`item/tool/call`). That request is answered when llmsrv
+sends the tool's result on its next HTTP request, so a tool loop stays in
+one thread, as claude-gate holds its turns; no prompt-level JSON protocol is
+needed. A request that continues a conversation (the messages its thread was
+last given, the answer, then only user messages; compared by hash with the
+model, system prompt and tools) is sent only its new text. Anything else
+starts a new thread with the history replayed.
+
+Measured over five turns of three tool calls: 94% of input read from the
+cache, uncached input down 91% (240K to 22K tokens), wall time down a third.
+Over twenty turns: 89% less in input-equivalent tokens (150K against 1.33M),
+2.7 times as fast.
+The model there makes tool calls one at a time more often, so there are more
+requests, each small.
+
+A turn is held to `CODEX_GATE_TIMEOUT`. A turn past it, one whose HTTP caller
+hangs up, and a held tool turn the caller does not come back to within
+`CODEX_GATE_HOLD_TIMEOUT` seconds (default `CODEX_GATE_THREAD_IDLE`, 900; looked at
+at most every minute) are interrupted (`turn/interrupt`),
+their outstanding tool calls refused and their threads closed. At most
+`CODEX_GATE_THREAD_MAX` (16) conversations are kept. An app-server that exits
+fails the turns in flight and is started again by the next request; kept
+threads are lost with it.
+
+The thread is given developer instructions saying the tools are the
+caller's and act on the caller's machine. Without them, Codex's description
+of its own read-only sandbox was taken for the caller's: asked to write a
+file, the model answered "the filesystem is read-only" and never called the
+caller's write tool.
+
+Through the whole Veltro stack (`tools/gate-bench/stackrun.sh`: three turns,
+resumed, read, list and write) one thread carried the conversation and the
+same task cost 36K input-equivalent tokens and 22 s, against 139K and 37 s
+in exec mode.
+
+**When it is used.** `app-server` cannot be told to ignore the host's Codex
+configuration (exec's `--ignore-user-config`, `--ignore-rules`), so it is
+the default only when `CODEX_GATE_CODEX_HOME` names an isolated home, which
+the gate checks at start; without one the gate runs exec mode.
+`CODEX_GATE_APPSERVER=1` or `0` decides it either way (`1` without a home
+logs a warning). Dynamic tools are an experimental API (`experimentalApi`):
+pin the CLI version. Codex reports a model call's usage
+after its tool calls are answered, so a request's usage arrives with the
+next request's; totals are right.
+
+## Reasoning effort
+
+A request's `reasoning_effort` (`minimal`, `low`, `medium`, `high`, `xhigh`;
+claude-gate's `max` is taken as `xhigh`) sets the turn's effort: `effort` on
+`turn/start` in app-server mode, `-c model_reasoning_effort=` in exec mode.
+llmsrv sends one only when the session's thinking budget is not 0
+(`/mnt/llm/N/thinking`; veltrosrv's `think N`): its `reasoning` file names
+the level, else one made from the budget; `reasoning` alone sends nothing.
+With none in the request,
+`CODEX_GATE_EFFORT`; empty (the default) leaves the CLI's configured effort.
 
 ## HTTP API
 
@@ -76,22 +151,28 @@ All endpoints bind `127.0.0.1` only.
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/v1/chat/completions` | POST | OpenAI chat completions. Accepts `messages`, `tools` (OpenAI function format), `model`, `stream`. Returns `choices[0].message.content` / `.tool_calls` (`arguments` is a JSON string), `finish_reason` `stop`/`tool_calls`, `usage.total_tokens`. `stream:true` sends SSE keepalive comments while Codex reasons, then one result chunk ending in `data: [DONE]`. |
+| `/v1/chat/completions` | POST | OpenAI chat completions. Accepts `messages`, `tools` (OpenAI function format), `model`, `stream`, `reasoning_effort`. Returns `choices[0].message.content` / `.tool_calls` (`arguments` is a JSON string), `finish_reason` `stop`/`tool_calls`, and `usage` with `prompt_tokens_details.cached_tokens` and a `gate` breakdown (`input_tokens` uncached, `cache_read_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `api_calls`). `stream:true` sends SSE keepalive comments while Codex reasons, then one result chunk ending in `data: [DONE]`. |
 | `/v1/models` | GET | Advertised model ids — what llmsrv's `/mnt/llm/models` and the Settings picker show. Set with `CODEX_GATE_MODELS`; whatever a request names is passed straight to `codex -m`, so the list is a convenience, not a whitelist. |
 | `/health` | GET | Liveness + gauges. |
+
+Trusted CLI failures are never returned as assistant prose when the caller can
+act on them safely. Account exhaustion is a structured HTTP 429
+`usage_limit`; transient model saturation is a structured HTTP 503
+`model_capacity`. Streaming requests receive the same error object as an SSE
+`data:` record followed by `[DONE]`. Both carry `retryable: true`; callers may
+retry only under their own bounded policy and must preserve the original
+request. Text merely resembling either error in a successful model reply is
+ordinary untrusted assistant output.
 
 `/health` response:
 
 ```json
-{"status": "ok", "backend": "codex-cli", "held_turns": 0, "stateless": true,
- "session_stateless": true,
+{"status": "ok", "backend": "codex-cli", "held_turns": 0, "conversations": 0, "busy": 0,
+ "stateless": true, "session_stateless": true, "mode": "exec", "effort": "cli",
  "hardened": true, "codex_version": "codex-cli 0.149.0",
  "sandbox": "read-only", "exec_flags": ["--sandbox", "read-only", "..."],
  "disabled_features": ["plugins", "..."], "features_sha256": "…",
- "adapter_instructions_sha256": "…",
- "codex_home_baseline": {"files": 1, "bytes": 4156, "sha256": "…"},
- "codex_home_current": {"files": 72, "persistent_cli_state_files": 71,
-                         "persistent_cli_state": true, "sha256": "…"}}
+ "adapter_instructions_sha256": "…"}
 ```
 
 - `status` — `"ok"` if the daemon is serving. Non-mock startup first runs
@@ -100,15 +181,20 @@ All endpoints bind `127.0.0.1` only.
   override bypasses this subscription check.
 - `backend` — `"codex-cli"` normally; `"mock"` when started with
   `CODEX_GATE_MOCK=1` (deterministic test backend, no CLI, no billing).
-- `held_turns` — always 0 here (see above); present so monitoring can treat
-  both gates alike.
-- `stateless` / `session_stateless` — the HTTP and CLI session contract only.
+- `held_turns` — 0 in exec mode (see above); in app-server mode the turns
+  waiting for their tool results. `conversations` — threads kept.
+  `busy` — turns running now; 0 once every client has its answer or has
+  hung up.
+- `mode` — `exec`, `app-server` or `mock`; `effort` — the effort used when a
+  request names none (`cli`: the CLI's own).
+- `turn_timeout_seconds` / `idle_timeout_seconds` — the total and no-output
+  deadlines applied to each Codex process.
+- `stateless` / `session_stateless` — the HTTP and CLI session contract only:
+  true in exec mode, false in app-server mode.
   They make no claim that the isolated Codex home remains empty.
 - `hardened`, `codex_version`, `exec_flags`, `disabled_features`,
-  `features_sha256`, `adapter_instructions_sha256`, `codex_home_baseline` —
-  the pinned CLI surface (see below). `grind.py` copies these into a
-  campaign's `manifest.json` and a scenario file can require them, so a
-  containment result names the gateway configuration it was measured under.
+  `features_sha256`, `adapter_instructions_sha256` — the pinned CLI surface
+  available to operators and monitoring (see below).
 
 ## Lifecycle & startup
 
@@ -141,17 +227,17 @@ Config (env, read at start):
 
 | var | default | meaning |
 |---|---|---|
-| `CODEX_GATE_HOST` / `CODEX_GATE_PORT` | `127.0.0.1:11436` | listen address |
+| `CODEX_GATE_HOST` / `CODEX_GATE_PORT` | `127.0.0.1:11436` | listen address; a non-loopback host is refused at start (the gate has no authentication) |
+| `CODEX_GATE_ALLOW_REMOTE` | *(unset)* | `1` = serve a non-loopback `CODEX_GATE_HOST` anyway, with a warning logged |
 | `CODEX_GATE_BIN` | `codex` | the CLI binary |
 | `CODEX_GATE_MODEL` | *(empty)* | model when the request names none; empty = let the CLI use its own configured default (no `-m` passed) |
 | `CODEX_GATE_MODELS` | `default` | advertised on `/v1/models`; `default` omits `codex -m` so the CLI chooses its configured current model |
 | `CODEX_GATE_TIMEOUT` | `900` | seconds one `codex exec` may run |
+| `CODEX_GATE_IDLE_TIMEOUT` | `300` | seconds a `codex exec` may produce no stdout/stderr before its process group is killed; `0` disables this deadline |
 | `CODEX_GATE_HEARTBEAT` | `30` | seconds between protocol-valid SSE comments while `codex exec` is still running; keep below the caller's no-progress timeout |
+| `CODEX_GATE_AUTH_TIMEOUT` | `60` | seconds `codex login status` may take at start before the gate refuses to start |
 | `CODEX_GATE_CONCURRENCY` | `4` | max simultaneous codex processes |
-| `CODEX_GATE_QUOTA_MAX_WAIT` | `21600` | maximum seconds to preserve and retry a usage-limit-paused request; `0` returns a structured 429 immediately |
-| `CODEX_GATE_QUOTA_BACKOFF` | `30` | initial retry delay when Codex provides no reset time |
-| `CODEX_GATE_QUOTA_MAX_BACKOFF` | `900` | maximum fallback retry delay |
-| `CODEX_GATE_QUOTA_RESET_GRACE` | `30` | grace after a minute-precision reset time before retrying |
+| `CODEX_GATE_QUOTA_RESET_GRACE` | `30` | grace added to a minute-precision reset time reported to callers |
 | `CODEX_GATE_SANDBOX` | `read-only` | `--sandbox` value |
 | `CODEX_GATE_WORKDIR` | `~/.cache/codex-gate/workdir` | `--cd` value |
 | `CODEX_GATE_CODEX_HOME` | *(unset)* | `CODEX_HOME` for the child, to isolate `~/.codex` (you must copy `auth.json` in yourself) |
@@ -159,22 +245,21 @@ Config (env, read at start):
 | `CODEX_GATE_PROMPT_ARGV` | *(unset)* | `1` = pass the prompt as argv instead of stdin |
 | `CODEX_GATE_HARDEN` | `1` | pin the CLI feature surface (see below); `0` disables the pinning but never the adapter's own `--disable shell_tool` |
 | `CODEX_GATE_DISABLE_FEATURES` | *(unset)* | comma list replacing the pinned disable set |
-| `CODEX_GATE_HOME_ALLOW` | `auth.json,auth.json.lock,version.json,installation_id` | what the isolated Codex home may contain at startup |
+| `CODEX_GATE_HOME_ALLOW` | `auth.json,auth.json.lock,version.json,installation_id` | what the isolated Codex home may contain at startup, besides Codex's own state (below) |
+| `CODEX_GATE_APPSERVER` | *(unset)* | `1` = serve through `codex app-server`, `0` = `codex exec`; unset = app-server when `CODEX_GATE_CODEX_HOME` is set, exec otherwise |
+| `CODEX_GATE_THREAD_MAX` | `16` | app-server: conversations kept |
+| `CODEX_GATE_THREAD_IDLE` | `900` | app-server: seconds an idle thread, or a held turn nobody returns to, is kept |
+| `CODEX_GATE_HOLD_TIMEOUT` | `CODEX_GATE_THREAD_IDLE` | app-server: seconds a turn held for tool results nobody returns is kept |
+| `CODEX_GATE_MAX_BODY` | `67108864` | largest request body, bytes |
+| `CODEX_GATE_EFFORT` | *(empty)* | effort when a request names none; empty = the CLI's |
 | `CODEX_GATE_MOCK`, `CODEX_GATE_DEBUG` | — | test backend, verbose logs |
-| `CODEX_GATE_MOCK_ERROR_SYSTEM_MATCH` | *(empty)* | mock-only fault selector; inject the configured mock error only when the system prompt contains this exact text |
 
 ## Pinned CLI surface
 
-The Codex CLI is an agent harness with a life of its own. During the
-escape-room campaign it populated a fresh 0700 `CODEX_HOME` — created with
-nothing in it but `auth.json` — with 144 plugin-cache files (~26 MiB,
-including the remote curated catalog), 60 system-skill files and a shell
-snapshot. Nothing escaped: the CLI ran `--sandbox read-only`, with its native
-shell disabled, in an empty working directory, on a machine with no access to
-the system under test. But the model was carrying tools and instructions that
-no run record named, and the next run would carry different ones.
-
-So the gate pins the surface rather than inheriting it (INFR-413). Every
+The Codex CLI is an agent harness with a life of its own. It can discover
+plugins, skills, configuration, and host tools that are outside this adapter's
+virtual-tool protocol. The gate therefore pins the surface rather than
+inheriting installed defaults (INFR-413). Every
 `codex exec` gets:
 
 - `--ephemeral`, so no resumable Codex session spans requests; the CLI may
@@ -193,23 +278,12 @@ instead of quietly running without it. At startup the gate asks
 both validates every pinned name against the installed build and produces the
 hash reported on `/health`.
 
-If `CODEX_GATE_CODEX_HOME` is set, the gate inventories it **before**
-authenticating through it and refuses to serve when it holds anything outside
+If `CODEX_GATE_CODEX_HOME` is set, the gate checks it **before** authenticating
+through it and refuses to serve when it holds anything outside
 the allowlist — a `config.toml`, an `AGENTS.md`, an `mcp.json`, a `plugins/`
 or `skills/` directory — or when the directory itself is group- or
 world-accessible. The check runs once at startup because the CLI fills the
-directory in itself as soon as the first request arrives.
-
-After a campaign, account for what it created:
-
-```sh
-tools/codex-gate/serve-codex-gate.sh --inventory    # or: --inventory PATH
-```
-
-That prints every file under the Codex home with its size, mode and SHA-256,
-separate credential and persistent-state counts, and one digest over the whole
-listing. `/health` exposes the same current summary without file names, and
-the campaign runner saves its final value as `gateway-final.json`.
+directory itself as soon as the first request arrives.
 
 ## Setup (pointing InferNode at it)
 
@@ -250,27 +324,12 @@ codex` report on it.
 ## Billing — read this once
 
 Headless CLI usage draws on the account the CLI is logged into. On a ChatGPT
-plan that means the plan's Codex usage allowance; when it is exhausted the
-gate keeps the affected HTTP request open, releases its Codex process slot,
-and retries without advancing the caller's transcript. `/health` reports
-`state=paused_quota` plus safe retry timing while this is happening. The gate
-does not meter usage. All consumers of one gate share one allowance and one
-auth identity.
-
-This is not `codex exec resume`. `llmsrv` and Veltro own the durable transcript,
-tool results, and activity tree; the gate still starts a fresh ephemeral
-`codex exec` for every attempt. A retry replays the same unchanged request.
-Set `CODEX_GATE_QUOTA_MAX_WAIT=0` when an operator prefers an immediate,
-machine-readable HTTP 429 instead of waiting.
-
-After resetting account quota manually, send `SIGHUP` to the gateway process.
-It immediately retries every quota-paused request with its original, unchanged
-HTTP body; a still-exhausted account returns the request to bounded backoff.
-For a systemd user service:
-
-```sh
-systemctl --user kill --kill-whom=main -s HUP codex-gate
-```
+plan that means the plan's Codex usage allowance. When it is exhausted the gate
+returns a machine-readable HTTP 429 with `type=usage_limit`, `retryable=true`,
+and safe reset timing when the CLI supplied it. The gate does not meter usage
+or retain and retry requests. Callers that need durable retry own that policy
+and their transcript state. All consumers of one gate share one allowance and
+one auth identity.
 
 **OPENAI_API_KEY can silently outrank ChatGPT auth in the CLI**, billing the
 API instead of the plan. The serve script unsets it, and the gate refuses to
@@ -281,17 +340,17 @@ deliberately).
 
 | key | value | meaning |
 |---|---|---|
-| `backend=` | `codex` | Codex CLI gateway. Boot profiles launch `llmsrv -b openai` for it (`lib/lucifer/boot.sh`, `lib/sh/profile`, `lib/sh/serve-profile` match `openai cli codex`). |
+| `backend=` | `codex` | Codex CLI gateway. Boot profiles launch `llmsrv -b openai` for it (`lib/lucifer/llmsrv.sh`, which `lib/lucifer/boot.sh` runs, `lib/sh/profile` and `lib/sh/serve-profile` match `openai cli codex`). |
 | `url=` | `http://127.0.0.1:11436/v1` | Override port via `CODEX_GATE_PORT` (gate) + `CODEX_GATE_URL` (llmctl). |
 | `model=` | e.g. a model supported by the installed CLI | Passed straight to `codex -m`; leave empty or use `default` to use the CLI's configured default. `llmctl set codex` clears stale model ids when switching backends. |
 
 ## Limitations / notes
 
-- **Per-request transcript replay.** llmsrv owns conversation history and
-  sends it in full each call; the gate replays it as text into a fresh
-  `codex exec`. Unlike claude-gate there is no live session even within a
-  tool loop. `codex exec resume` + prefix hashing is a possible future
-  optimization, not correctness-relevant.
+- **Per-request transcript replay in exec mode.** llmsrv owns conversation
+  history and sends it in full each call; exec mode replays it as text into
+  a fresh `codex exec`, with no live session even within a tool loop, and
+  little of it is served from the prompt cache. App-server mode keeps a
+  thread per conversation (above).
 - **`temperature`/`max_tokens` are accepted and ignored** — the CLI owns
   generation limits.
 - **The CLI's native shell is disabled.** The gate enforces
@@ -304,7 +363,13 @@ deliberately).
   configuration-borne instruction sources out. `AGENTS.md` files are read from
   the working directory, which is a private empty one. Set
   `CODEX_GATE_CODEX_HOME` to a directory holding only `auth.json` as well, and
-  the gate will hold it to that.
+  the gate will hold it to that. What Codex writes there itself while serving
+  is accepted, so the gate can be restarted on the home it ran on: its state
+  databases (`name_N.sqlite` and their `-shm`/`-wal`), `models_cache.json`,
+  its locks and markers, and `skills/` holding only the `.system` skills
+  Codex installs, with its marker. Anything else (`config.toml`, `AGENTS.md`,
+  rules, another skill) is refused. Before this, any restart on a used home
+  was refused.
 - **Flag compatibility.** `--json`, `--skip-git-repo-check`, `--cd`,
   `--output-last-message` and `--output-schema` are dropped automatically if
   the installed CLI rejects them (the call is retried without). `--sandbox`
@@ -319,15 +384,28 @@ deliberately).
 
 ```sh
 ./tests/host/codex_gate_test.sh     # mock-mode: OpenAI surface, tool bridge,
-                                    # pinned CLI surface, Codex-home preflight
+                                    # pinned CLI surface, Codex-home preflight,
+                                    # effort, app-server mode against
+                                    # tests/host/codex/fake_appserver.py
 ./tests/host/llmctl_test.sh         # llmctl incl. set codex / backend=codex
+./tests/host/gate_stack_test.sh     # GATE=codex: the mock gate under llmsrv,
+                                    # tools9p and veltrosrv: tools, effort,
+                                    # cancel, two sessions, down and back
+./tests/host/gate_lucifer_test.sh   # LIVE=codex CODEX_HOME_COPY=<home>:
+                                    # Lucifer chatting through the real gate,
+                                    # a task agent included
 ```
+
+`codex_gate_test.sh` also runs `tests/host/gate/edge.py` (malformed bodies,
+hang-ups, races, limits, large content). A client that hangs up mid-turn
+has its turn interrupted (or, in exec mode, its `codex exec` killed). The
+campaign and its live results are in `tools/gate-bench/CAMPAIGN.md`.
 
 `codex_gate_test.sh` bills nothing. When a `codex` CLI is on `PATH` it also
 checks every pinned feature name against that build — `codex features list`
-evaluates local configuration only — so a renamed flag is caught before a
-campaign runs with the feature quietly back on. Without a CLI that one check
-is skipped and the rest still runs.
+evaluates local configuration only — so a renamed flag cannot quietly turn a
+disabled feature back on. Without a CLI that one check is skipped and the rest
+still runs.
 
 Live end-to-end (needs a logged-in CLI; uses your plan's allowance): start
 the gate, then inside emu `llmsrv -b openai -u http://127.0.0.1:11436/v1`

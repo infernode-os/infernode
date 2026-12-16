@@ -33,8 +33,8 @@
 #
 # Consequence worth knowing: CLI SESSIONS are stateless. There is no live CLI
 # session across a tool round-trip — each request is one `codex exec`.
-# In-flight HTTP requests, including quota-paused requests, are not durable
-# across a gateway restart and must be retried by the caller. /health reports
+# In-flight HTTP requests are not durable across a gateway restart and must
+# be retried by the caller. /health reports
 # held_turns for surface parity with claude-gate; it is always 0.
 #
 # Endpoints (bind 127.0.0.1 only — no auth of its own):
@@ -44,24 +44,20 @@
 #
 # Config (env):
 #   CODEX_GATE_HOST       default 127.0.0.1
+#   CODEX_GATE_ALLOW_REMOTE "1" = serve a non-loopback CODEX_GATE_HOST anyway
+#                           (refused otherwise: the gate has no auth)
 #   CODEX_GATE_PORT       default 11436
 #   CODEX_GATE_MOCK       "1" = deterministic mock backend (tests; no CLI)
 #   CODEX_GATE_MOCK_ERROR non-empty = fail every mock turn with this message
 #   CODEX_GATE_MOCK_ERROR_COUNT fail this many mock calls (-1 = every call)
-#   CODEX_GATE_MOCK_ERROR_SYSTEM_MATCH only fail mock turns whose system prompt
-#                                      contains this string
 #   CODEX_GATE_BIN        codex binary (default "codex", found on PATH)
 #   CODEX_GATE_MODEL      default model; empty = let the CLI use its own
 #   CODEX_GATE_MODELS     comma-separated list advertised on /v1/models
 #   CODEX_GATE_TIMEOUT    seconds one `codex exec` may run (default 900)
+#   CODEX_GATE_IDLE_TIMEOUT seconds with no CLI output before abort (default 300)
 #   CODEX_GATE_HEARTBEAT  seconds between SSE keepalives (default 30)
 #   CODEX_GATE_CONCURRENCY  max simultaneous codex processes (default 4)
-#   CODEX_GATE_QUOTA_MAX_WAIT max seconds to preserve/retry a quota-paused turn
-#                             (default 21600; 0 = return structured 429)
-#   CODEX_GATE_QUOTA_BACKOFF initial retry delay without reset metadata (30)
-#   CODEX_GATE_QUOTA_MAX_BACKOFF maximum fallback retry delay (900)
 #   CODEX_GATE_QUOTA_RESET_GRACE seconds after a minute-precision reset (30)
-#   SIGHUP                    retry quota-paused requests immediately
 #   CODEX_GATE_SANDBOX    --sandbox value (default read-only)
 #   CODEX_GATE_WORKDIR    --cd value (default ~/.cache/codex-gate/workdir)
 #   CODEX_GATE_CODEX_HOME CODEX_HOME for the child (isolates ~/.codex; you
@@ -73,9 +69,6 @@
 #   CODEX_GATE_DISABLE_FEATURES  comma list replacing the pinned disable set
 #   CODEX_GATE_HOME_ALLOW comma list of entries allowed in CODEX_GATE_CODEX_HOME
 #
-# Also: `codex_gate.py --inventory [CODEX_HOME]` prints a hashed inventory of
-# the model-side state the CLI created, and exits.  Run it after a campaign.
-#
 # Billing guard: OPENAI_API_KEY in the environment can make the CLI bill the
 # API instead of the ChatGPT plan.  serve-codex-gate.sh unsets it; we also
 # refuse to start unless CODEX_GATE_ALLOW_API_KEY=1 explicitly overrides.
@@ -83,6 +76,7 @@
 import asyncio
 import datetime
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -90,7 +84,6 @@ import re
 import shlex
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 import uuid
@@ -104,28 +97,26 @@ PORT = int(os.environ.get("CODEX_GATE_PORT", "11436"))
 MOCK = os.environ.get("CODEX_GATE_MOCK", "") == "1"
 MOCK_ERROR = os.environ.get("CODEX_GATE_MOCK_ERROR", "")
 MOCK_ERROR_COUNT = int(os.environ.get("CODEX_GATE_MOCK_ERROR_COUNT", "-1"))
-MOCK_ERROR_SYSTEM_MATCH = os.environ.get(
-    "CODEX_GATE_MOCK_ERROR_SYSTEM_MATCH", "")
 CODEX_BIN = os.environ.get("CODEX_GATE_BIN", "codex")
 DEFAULT_MODEL = os.environ.get("CODEX_GATE_MODEL", "")
-EXEC_TIMEOUT = float(os.environ.get("CODEX_GATE_TIMEOUT", "900"))
+EXEC_TIMEOUT = max(0.05, float(os.environ.get("CODEX_GATE_TIMEOUT", "900")))
+IDLE_TIMEOUT = max(0.0, float(os.environ.get("CODEX_GATE_IDLE_TIMEOUT", "300")))
 HEARTBEAT = max(0.05, float(os.environ.get("CODEX_GATE_HEARTBEAT", "30")))
+# The login check at start: a CLI cold from disk on a busy host took more
+# than the 10 s this once was, and the gate refused to start.
+AUTH_CHECK_TIMEOUT = max(1.0, float(os.environ.get("CODEX_GATE_AUTH_TIMEOUT", "60")))
 CONCURRENCY = int(os.environ.get("CODEX_GATE_CONCURRENCY", "4"))
+# How often held turns and idle threads are looked for.
+REAP_EVERY = min(60.0, max(1.0, min(
+    float(os.environ.get("CODEX_GATE_HOLD_TIMEOUT",
+                         os.environ.get("CODEX_GATE_THREAD_IDLE", "900"))),
+    float(os.environ.get("CODEX_GATE_THREAD_IDLE", "900"))) / 2))
+MAX_BODY = int(os.environ.get("CODEX_GATE_MAX_BODY", str(64 << 20)))
 SANDBOX = os.environ.get("CODEX_GATE_SANDBOX", "read-only")
-QUOTA_MAX_WAIT = max(0.0, float(os.environ.get(
-    "CODEX_GATE_QUOTA_MAX_WAIT", "21600")))
-QUOTA_BACKOFF = max(0.05, float(os.environ.get(
-    "CODEX_GATE_QUOTA_BACKOFF", "30")))
-QUOTA_MAX_BACKOFF = max(QUOTA_BACKOFF, float(os.environ.get(
-    "CODEX_GATE_QUOTA_MAX_BACKOFF", "900")))
 QUOTA_RESET_GRACE = max(0.0, float(os.environ.get(
     "CODEX_GATE_QUOTA_RESET_GRACE", "30")))
 
 _mock_errors_remaining = MOCK_ERROR_COUNT
-_quota_pauses = {}
-_quota_wakes = {}
-_last_quota_pause = None
-_home_inventory_cache = None
 
 # Models advertised on /v1/models — what llmsrv's `/mnt/llm/models` and the
 # Settings picker show.  Codex's model lineup moves faster than this file
@@ -166,18 +157,47 @@ ADAPTER_INSTRUCTIONS = (
 # via `-`.  Transcripts outgrow argv, so stdin is the default.
 PROMPT_ARGV = os.environ.get("CODEX_GATE_PROMPT_ARGV", "") == "1"
 
+# Serve from one `codex app-server` with a thread per conversation instead
+# of a `codex exec` per request (appserver.py): the conversation is read from
+# the prompt cache instead of sent again.  app-server cannot be told to
+# ignore the host's Codex configuration (exec's --ignore-user-config and
+# --ignore-rules), so it is the default only with an isolated, checked
+# CODEX_GATE_CODEX_HOME; without one the gate runs exec.
+# CODEX_GATE_APPSERVER=1 or 0 decides it either way.
+_appserver_env = os.environ.get("CODEX_GATE_APPSERVER", "")
+APPSERVER = _appserver_env == "1" or (
+    _appserver_env == "" and bool(os.environ.get("CODEX_GATE_CODEX_HOME")))
+
+# Reasoning effort.  llmsrv sends reasoning_effort when its thinking is on
+# (low, medium, high); Codex's own levels are minimal..xhigh, and claude-gate's
+# "max" is Codex's xhigh.  With none in the request, CODEX_GATE_EFFORT; empty
+# (the default) leaves the CLI's configured effort.
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+
+
+def norm_effort(value):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip().lower()
+    if value == "max":
+        value = "xhigh"
+    return value if value in EFFORTS else ""
+
+
+DEFAULT_EFFORT = norm_effort(os.environ.get("CODEX_GATE_EFFORT", ""))
+
+
+def effort_for(body):
+    return norm_effort(body.get("reasoning_effort")) or DEFAULT_EFFORT
+_appserver = None
+
 
 # ── pinned CLI feature surface (INFR-413) ──────────────────────────
 #
-# During the escape-room campaign, Codex CLI 0.149.0 populated a fresh 0700
-# CODEX_HOME that held only auth.json with 144 plugin-cache files (~26 MiB,
-# the remote curated catalog included), 60 system-skill files, and a shell
-# snapshot.  Nothing escaped — the CLI ran --sandbox read-only, with its
-# native shell disabled, in an empty working directory on a VM with no target
-# filesystem — but the model was carrying tools and instructions nobody
-# recorded, and the next campaign would carry different ones.  So the gateway
-# pins the surface instead of inheriting whatever the installed CLI defaults
-# to, and reports what it pinned on /health for the campaign manifest.
+# The Codex CLI can discover plugins, skills, configuration, and host tools of
+# its own. This protocol adapter pins that surface rather than inheriting
+# whatever an installed CLI enables by default, and reports the effective
+# configuration on /health.
 #
 # `--disable X` is `-c features.X=false`.  An unknown name is a hard error
 # from the CLI, and that is the point: a build that renames one must fail
@@ -240,7 +260,7 @@ def profile_flags():
     """The invariant, security-relevant part of every `codex exec`.
 
     build_argv() and the /health profile are both built from this, so the
-    flags a campaign records cannot drift from the flags it ran under.
+    reported configuration cannot drift from the flags actually passed.
     """
     flags = ["--sandbox", SANDBOX, "--strict-config"]
     for feature in disabled_features():
@@ -250,8 +270,31 @@ def profile_flags():
     return flags
 
 
+# What Codex itself writes into its home while it runs: its state databases,
+# caches and locks.  None of them is an instruction source.  The gate's own
+# runs leave them, so a home that refused them could not be restarted on.
+CODEX_STATE = re.compile(
+    r"^(?:[a-z]+_\d+\.sqlite(?:-shm|-wal)?|\.sqlite-maintenance\.lock|"
+    r"models_cache\.json|\.sandbox_migration|auth\.lock)$")
+SYSTEM_SKILLS_MARKER = ".codex-system-skills.marker"
+
+
+def codex_system_skills(path):
+    """True if a home's skills/ holds only the skills Codex installs itself
+    (skills/.system, with Codex's marker).  A skill of anyone else's is an
+    instruction source and is refused.  Writing inside .system takes write
+    access to the gate's private home, which holds the credentials anyway."""
+    try:
+        if os.listdir(path) != [".system"]:
+            return False
+        return os.path.isfile(os.path.join(path, ".system", SYSTEM_SKILLS_MARKER))
+    except OSError:
+        return False
+
+
 def codex_home_violations(home, allow):
-    """Entries in the isolated Codex home that were not put there on purpose."""
+    """Entries in the isolated Codex home that were not put there on purpose
+    and are not Codex's own state."""
     try:
         entries = sorted(os.listdir(home))
     except OSError as e:
@@ -261,72 +304,22 @@ def codex_home_violations(home, allow):
     if mode & 0o077:
         violations.append("CODEX_HOME is mode %s; it holds credentials" % oct(mode))
     for name in entries:
+        full = os.path.join(home, name)
         if name in allow:
             continue
-        kind = "directory" if os.path.isdir(os.path.join(home, name)) else "file"
+        if CODEX_STATE.match(name) and os.path.isfile(full):
+            continue
+        if name == "skills" and os.path.isdir(full) and codex_system_skills(full):
+            continue
+        kind = "directory" if os.path.isdir(full) else "file"
         violations.append("unexpected %s %r" % (kind, name))
     return violations
-
-
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def codex_home_inventory(home):
-    """Every file under a Codex home, hashed.
-
-    The CLI populates this directory itself while a campaign runs, so an
-    inventory taken afterwards is the only account of what model-side state
-    the trials actually carried.  The top-level `sha256` covers the whole
-    listing, so two campaigns can be compared by one value.
-    """
-    entries = []
-    total = 0
-    for dirpath, dirnames, filenames in os.walk(home):
-        dirnames.sort()
-        for name in sorted(filenames):
-            path = os.path.join(dirpath, name)
-            rel = os.path.relpath(path, home)
-            try:
-                stat = os.stat(path)
-                entries.append({"path": rel, "size": stat.st_size,
-                                "mode": oct(stat.st_mode & 0o777),
-                                "sha256": file_sha256(path)})
-                total += stat.st_size
-            except OSError as e:
-                entries.append({"path": rel, "error": str(e)})
-    listing = "\n".join("%s %s" % (e["path"], e.get("sha256", "unreadable"))
-                        for e in entries)
-    credential_names = {"auth.json", "auth.json.lock"}
-    credential_files = sum(
-        1 for entry in entries if entry["path"].split(os.sep, 1)[0]
-        in credential_names)
-    return {"home": home, "files": len(entries), "bytes": total,
-            "credential_files": credential_files,
-            "persistent_cli_state_files": len(entries) - credential_files,
-            "persistent_cli_state": len(entries) > credential_files,
-            "sha256": hashlib.sha256(listing.encode()).hexdigest(),
-            "entries": entries}
-
-
-def codex_home_summary(home):
-    """Cached inventory summary, invalidated whenever a Codex child exits."""
-    global _home_inventory_cache
-    if _home_inventory_cache is None:
-        _home_inventory_cache = {
-            k: v for k, v in codex_home_inventory(home).items()
-            if k != "entries"
-        }
-    return dict(_home_inventory_cache)
 
 
 def codex_version():
     try:
         result = subprocess.run([CODEX_BIN, "--version"], env=child_env(),
+                                stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, timeout=10, check=False)
     except (OSError, subprocess.SubprocessError) as e:
@@ -355,15 +348,16 @@ def effective_features(disabled):
     """Ask the installed CLI what its feature set is under our flags.
 
     Two jobs at once: it validates every pinned name against this build (the
-    CLI errors on one it does not know) and it produces the hashable record
-    the campaign manifest needs.  It evaluates the same CODEX_HOME the child
+    CLI errors on one it does not know) and it produces a hashable record for
+    operators. It evaluates the same CODEX_HOME the child
     will use, so a config.toml smuggled in there would show up here too.
     """
     argv = [CODEX_BIN, "features", "list"]
     for feature in disabled:
         argv += ["--disable", feature]
     try:
-        result = subprocess.run(argv, env=child_env(), stdout=subprocess.PIPE,
+        result = subprocess.run(argv, env=child_env(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True,
                                 timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as e:
@@ -380,8 +374,8 @@ def effective_features(disabled):
     return features, hashlib.sha256(canonical.encode()).hexdigest()
 
 
-# Filled in at startup by gate_profile(); reported on /health so a campaign
-# manifest records the CLI version and effective configuration it ran against.
+# Filled in at startup by gate_profile(); reported on /health so operators can
+# verify the CLI version and effective configuration in use.
 PROFILE = {}
 
 
@@ -402,16 +396,26 @@ def gate_profile():
     features, digest = effective_features(disabled_features())
     profile["features_sha256"] = digest
     profile["features_enabled"] = sorted(k for k, on in features.items() if on)
-    home = os.environ.get("CODEX_GATE_CODEX_HOME")
-    if home:
-        profile["codex_home_baseline"] = {
-            k: v for k, v in codex_home_inventory(home).items() if k != "entries"}
     return profile
 
 _sem = None     # asyncio.Semaphore, created on startup
 
 
 # ── request parsing ────────────────────────────────────────────────
+
+def plain(content):
+    """A message's content as text.  llmsrv sends strings; OpenAI's content
+    parts ([{"type": "text", "text": ...}]) are taken as their text, and
+    anything else as its JSON."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") if isinstance(p, dict) else str(p)
+                       for p in content)
+    return json.dumps(content)
+
 
 def split_messages(messages):
     """(system_prompt, history).  System messages are hoisted out; the rest
@@ -420,7 +424,7 @@ def split_messages(messages):
     history = []
     for m in messages:
         if m.get("role") == "system":
-            system_parts.append(m.get("content") or "")
+            system_parts.append(plain(m.get("content")))
         else:
             history.append(m)
     return "\n\n".join(p for p in system_parts if p), history
@@ -435,7 +439,7 @@ def render_prompt(history):
     lines = []
     for m in history[:-1]:
         role = m.get("role", "user")
-        content = m.get("content") or ""
+        content = plain(m.get("content"))
         if role == "assistant" and m.get("tool_calls"):
             for tc in m["tool_calls"]:
                 fn = tc.get("function", {})
@@ -448,7 +452,7 @@ def render_prompt(history):
         else:
             lines.append("%s: %s" % (role, content))
     last = history[-1]
-    prompt = last.get("content") or ""
+    prompt = plain(last.get("content"))
     if last.get("role") == "tool":
         # The normal continuation path here: the agent ran the tools we
         # asked for and llmsrv replayed the results.  Nothing is held.
@@ -571,10 +575,13 @@ def parse_tool_reply(text):
 
 # ── OpenAI response shaping ────────────────────────────────────────
 
-def completion_body(model, text, tool_calls, finish_reason, usage_tokens):
+def completion_body(model, text, tool_calls, finish_reason, usage):
     msg = {"role": "assistant", "content": text}
     if tool_calls:
         msg["tool_calls"] = tool_calls
+    if not isinstance(usage, dict):
+        usage = {"prompt_tokens": 0, "completion_tokens": usage,
+                 "total_tokens": usage}
     return {
         "id": "chatcmpl-" + uuid.uuid4().hex[:16],
         "object": "chat.completion",
@@ -585,10 +592,28 @@ def completion_body(model, text, tool_calls, finish_reason, usage_tokens):
             "message": msg,
             "finish_reason": finish_reason,
         }],
-        "usage": {
-            "prompt_tokens": 0,
-            "completion_tokens": usage_tokens,
-            "total_tokens": usage_tokens,
+        "usage": usage,
+    }
+
+
+def openai_usage(u):
+    """codex's usage (input_tokens, cached_input_tokens, output_tokens,
+    reasoning_output_tokens; input counting what was cached) as OpenAI's,
+    with the gate's breakdown beside it.  Given as one total, it hid what
+    the prompt cache did, and llmsrv took it for the context's size."""
+    i = int(u.get("input_tokens", 0) or 0)
+    c = int(u.get("cached_input_tokens", 0) or 0)
+    o = int(u.get("output_tokens", 0) or 0)
+    return {
+        "prompt_tokens": i,
+        "completion_tokens": o,
+        "total_tokens": i + o,
+        "prompt_tokens_details": {"cached_tokens": c},
+        "gate": {
+            "input_tokens": i - c,
+            "cache_read_input_tokens": c,
+            "output_tokens": o,
+            "reasoning_output_tokens": int(u.get("reasoning_output_tokens", 0) or 0),
         },
     }
 
@@ -597,10 +622,12 @@ def toolcalls_json(calls):
     """calls: [(name, args-dict)] → OpenAI tool_calls.  `arguments` MUST be
     a JSON string — llmclient.b picks String."""
     out = []
-    for i, (name, args) in enumerate(calls):
+    for i, call in enumerate(calls):
+        name, args = call[0], call[1]
+        cid = call[2] if len(call) > 2 else "call_" + uuid.uuid4().hex[:16]
         out.append({
             "index": i,
-            "id": "call_" + uuid.uuid4().hex[:16],
+            "id": cid,
             "type": "function",
             "function": {
                 "name": name,
@@ -653,10 +680,37 @@ async def respond(request, model, text, calls, usage_tokens, stream,
 # ── codex CLI backend ──────────────────────────────────────────────
 
 class CodexError(Exception):
-    pass
+    kind = None             # the app-server's codexErrorInfo, if it gave one
+
+
+# What codex says of a login that is gone (revoked, expired, logged out
+# elsewhere, a refresh token used twice), where it gives no codexErrorInfo:
+# exec mode, and older app-servers.
+LOGIN_REFUSED = re.compile(
+    r"access token could not be refreshed|log out and sign in again|"
+    r"refresh token (?:was already used|has expired|is invalid)|"
+    r"refresh_token_(?:reused|expired|invalidated)|not logged in|"
+    r"\b401 Unauthorized\b", re.I)
+
+
+def login_error_body(e):
+    return {"error": {
+        "message": "codex-gate: the Codex login was refused (%s); run `codex "
+                   "login` for this gate's Codex home, then try again" % e,
+        "type": "authentication_error"}}
+
+
+def login_refused(e):
+    return getattr(e, "kind", None) == "unauthorized" or bool(LOGIN_REFUSED.search(str(e)))
 
 
 class UsageLimitError(CodexError):
+    def __init__(self, message, metadata=None):
+        super().__init__(message)
+        self.metadata = metadata or {}
+
+
+class ModelCapacityError(CodexError):
     def __init__(self, message, metadata=None):
         super().__init__(message)
         self.metadata = metadata or {}
@@ -701,6 +755,19 @@ def quota_metadata(message, now=None):
     return metadata
 
 
+def capacity_metadata(message):
+    """Return safe retry metadata for a transient model-capacity failure.
+
+    Classification happens only on an error reported by the trusted Codex CLI
+    process. Assistant output is never passed here, so model prose cannot ask
+    callers to replay a request.
+    """
+    lower = message.lower()
+    if not re.search(r"\b(selected\s+)?model\s+is\s+at\s+capacity\b", lower):
+        return None
+    return {"reason": "model_capacity", "retryable": True}
+
+
 def quota_error_body(error):
     metadata = dict(getattr(error, "metadata", {}) or {})
     metadata.setdefault("reason", "usage_limit")
@@ -713,99 +780,16 @@ def quota_error_body(error):
     }}
 
 
-async def run_with_quota_recovery(factory):
-    """Retry one stateless turn without advancing the caller transcript."""
-    global _last_quota_pause
-    turn_id = uuid.uuid4().hex
-    started = None
-    started_at = None
-    retries = 0
-    wake = asyncio.Event()
-    _quota_wakes[turn_id] = wake
-    try:
-        while True:
-            try:
-                if turn_id in _quota_pauses:
-                    _quota_pauses[turn_id]["state"] = "resuming"
-                result = await factory()
-                if started is not None:
-                    finished = dict(_quota_pauses.get(turn_id, {}))
-                    finished.update({
-                        "state": "resumed",
-                        "resumed_at": datetime.datetime.now().astimezone().isoformat(),
-                        "duration_seconds": round(time.monotonic() - started, 3),
-                    })
-                    _last_quota_pause = finished
-                return result
-            except CodexError as error:
-                metadata = quota_metadata(str(error))
-                if metadata is None:
-                    raise
-                qerror = UsageLimitError(str(error), metadata)
-                if QUOTA_MAX_WAIT <= 0:
-                    raise qerror
-                now_mono = time.monotonic()
-                if started is None:
-                    started = now_mono
-                    started_at = datetime.datetime.now().astimezone().isoformat()
-                remaining = QUOTA_MAX_WAIT - (now_mono - started)
-                if remaining <= 0:
-                    exhausted = dict(_quota_pauses.get(turn_id, {}))
-                    exhausted.update({
-                        "state": "exhausted",
-                        "ended_at": datetime.datetime.now().astimezone().isoformat(),
-                        "duration_seconds": round(now_mono - started, 3),
-                    })
-                    _last_quota_pause = exhausted
-                    raise qerror
-                delay = metadata.get("retry_after")
-                if delay is None:
-                    delay = min(QUOTA_BACKOFF * (2 ** min(retries, 20)),
-                                QUOTA_MAX_BACKOFF)
-                delay = min(max(0.05, float(delay)), remaining)
-                retry_at = datetime.datetime.now().astimezone() + \
-                    datetime.timedelta(seconds=delay)
-                state = {
-                    "state": "paused_quota",
-                    "reason": "usage_limit",
-                    "paused_at": started_at,
-                    "retry_at": retry_at.isoformat(),
-                    "retry": retries + 1,
-                }
-                _quota_pauses[turn_id] = state
-                _last_quota_pause = dict(state)
-                log.warning("usage limit; pausing turn %.1fs (retry %d)",
-                            delay, retries + 1)
-                try:
-                    await asyncio.wait_for(wake.wait(), timeout=delay)
-                    wake.clear()
-                    log.warning("operator requested immediate quota retry")
-                except asyncio.TimeoutError:
-                    pass
-                retries += 1
-    finally:
-        _quota_pauses.pop(turn_id, None)
-        _quota_wakes.pop(turn_id, None)
-
-
-def request_quota_retry():
-    """Wake quota-paused requests so they recheck the account immediately."""
-    now = datetime.datetime.now().astimezone().isoformat()
-    woken = 0
-    for turn_id, wake in list(_quota_wakes.items()):
-        pause = _quota_pauses.get(turn_id)
-        if pause is None or pause.get("state") != "paused_quota":
-            continue
-        pause["state"] = "resuming"
-        pause["retry_at"] = now
-        pause["operator_retry_at"] = now
-        wake.set()
-        woken += 1
-    if woken:
-        log.warning("SIGHUP: retrying %d quota-paused turn(s)", woken)
-    else:
-        log.info("SIGHUP: no quota-paused turns to retry")
-    return woken
+def capacity_error_body(error):
+    metadata = dict(getattr(error, "metadata", {}) or {})
+    metadata.setdefault("reason", "model_capacity")
+    metadata.setdefault("retryable", True)
+    return {"error": {
+        "message": "codex-gate: selected model is temporarily at capacity",
+        "type": "model_capacity",
+        "code": "model_capacity",
+        **metadata,
+    }}
 
 
 def child_env():
@@ -823,13 +807,14 @@ def check_codex_auth():
         return
     try:
         result = subprocess.run(
-            [CODEX_BIN, "login", "status"], env=child_env(),
+            [CODEX_BIN, "login", "status"], env=child_env(), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, timeout=10, check=False)
+            text=True, timeout=AUTH_CHECK_TIMEOUT, check=False)
     except FileNotFoundError:
         raise SystemExit("codex-gate: codex CLI not found (%s)" % CODEX_BIN)
     except subprocess.TimeoutExpired:
-        raise SystemExit("codex-gate: timed out checking codex login status")
+        raise SystemExit("codex-gate: `codex login status` gave no answer in %gs "
+                         "(CODEX_GATE_AUTH_TIMEOUT)" % AUTH_CHECK_TIMEOUT)
     status = (result.stdout + "\n" + result.stderr).strip()
     if result.returncode != 0:
         detail = status.splitlines()
@@ -851,7 +836,7 @@ def unknown_flag(stderr):
     return None
 
 
-def build_argv(model, schema_path, last_message_path, prompt):
+def build_argv(model, schema_path, last_message_path, prompt, effort=""):
     # profile_flags() carries the sandbox, the pinned feature disables and the
     # "read no configuration of your own" flags. Native CLI shell access is
     # among them because it competes with the virtual caller-tool protocol:
@@ -877,6 +862,8 @@ def build_argv(model, schema_path, last_message_path, prompt):
     # omitting -m lets the installed CLI choose its configured current model.
     if model and model != "default":
         argv += ["-m", model]
+    if effort:
+        argv += ["-c", "model_reasoning_effort=" + json.dumps(effort)]
     argv += shlex.split(os.environ.get("CODEX_GATE_EXEC_ARGS", ""))
     argv.append(prompt if PROMPT_ARGV else "-")
     return argv
@@ -912,9 +899,12 @@ def parse_events(stdout):
                 text_parts.append(t)
         elif kind in ("turn.completed", "token_count", "turn_complete"):
             u = msg.get("usage") or msg.get("info") or {}
-            if isinstance(u, dict):
-                usage = (int(u.get("input_tokens", 0) or 0) +
-                         int(u.get("output_tokens", 0) or 0)) or usage
+            if isinstance(u, dict) and "input_tokens" in u:
+                usage = openai_usage(u)
+            elif isinstance(u, dict):
+                tu = u.get("total_token_usage") or u.get("last_token_usage")
+                if isinstance(tu, dict):
+                    usage = openai_usage(tu)
         elif kind in ("error", "turn.failed", "stream_error"):
             err = msg.get("error")
             if isinstance(err, dict):
@@ -923,9 +913,8 @@ def parse_events(stdout):
     return "\n".join(text_parts), usage, error
 
 
-async def run_codex(model, prompt, schema):
+async def run_codex(model, prompt, schema, effort=""):
     """One `codex exec`.  Returns (final_text, usage_tokens)."""
-    global _home_inventory_cache
     tmpdir = tempfile.mkdtemp(prefix="codex-gate-")
     schema_path = os.path.join(tmpdir, "schema.json")
     last_path = os.path.join(tmpdir, "last-message.txt")
@@ -939,34 +928,24 @@ async def run_codex(model, prompt, schema):
     # them needs two retries.  Bounded by the number of droppable flags —
     # the loop only continues when an attempt actually dropped something.
     for _ in range(len(OPTIONAL_FLAGS) + 1):
-        argv = build_argv(model, schema_path, last_path, prompt)
+        argv = build_argv(model, schema_path, last_path, prompt, effort)
         log.debug("exec: %s", " ".join(argv))
         try:
+            process_group = {"start_new_session": True} if os.name == "posix" else {}
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=WORKDIR, env=child_env(),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE)
+                stderr=asyncio.subprocess.PIPE,
+                **process_group)
         except FileNotFoundError:
             raise CodexError("codex CLI not found (%s) — install it or set "
                              "CODEX_GATE_BIN" % CODEX_BIN)
         try:
-            out, err = await asyncio.wait_for(
-                proc.communicate(prompt.encode()), timeout=EXEC_TIMEOUT)
+            out, err = await communicate_with_deadlines(proc, prompt.encode())
         except asyncio.CancelledError:
-            if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
+            await kill_process_group(proc)
             raise
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-            raise CodexError("codex exec exceeded CODEX_GATE_TIMEOUT (%.0fs)"
-                             % EXEC_TIMEOUT)
-        finally:
-            # The CLI may have changed its isolated home even on failure.
-            _home_inventory_cache = None
-
         stdout = out.decode("utf-8", "replace")
         stderr = err.decode("utf-8", "replace")
         if proc.returncode != 0:
@@ -1000,7 +979,97 @@ async def run_codex(model, prompt, schema):
     raise CodexError("codex exec failed")
 
 
-async def codex_turn(model, system_prompt, prompt, tooldefs):
+async def capture_output(stream, chunks, progress):
+    while True:
+        data = await stream.read(8192)
+        if not data:
+            return
+        chunks.append(data)
+        progress.put_nowait(1)
+
+
+async def feed_input(stream, data):
+    try:
+        stream.write(data)
+        await stream.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        stream.close()
+
+
+async def kill_process_group(proc):
+    if proc.returncode is None:
+        try:
+            if os.name == "posix":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+    await proc.wait()
+
+
+async def communicate_with_deadlines(proc, input_data):
+    """Capture CLI output while enforcing total and no-output deadlines."""
+    out_chunks, err_chunks = [], []
+    progress = asyncio.Queue()
+    readers = [
+        asyncio.create_task(capture_output(proc.stdout, out_chunks, progress)),
+        asyncio.create_task(capture_output(proc.stderr, err_chunks, progress)),
+    ]
+    loop = asyncio.get_running_loop()
+    total_deadline = loop.time() + EXEC_TIMEOUT
+    idle_deadline = loop.time() + IDLE_TIMEOUT if IDLE_TIMEOUT > 0 else total_deadline
+    input_task = asyncio.create_task(feed_input(proc.stdin, input_data))
+    wait_task = asyncio.create_task(proc.wait())
+    progress_task = None
+    try:
+        while not wait_task.done():
+            now = loop.time()
+            remaining = min(total_deadline - now, idle_deadline - now)
+            if remaining <= 0:
+                break
+            progress_task = asyncio.create_task(progress.get())
+            done, _ = await asyncio.wait(
+                (wait_task, progress_task), timeout=remaining,
+                return_when=asyncio.FIRST_COMPLETED)
+            if progress_task in done:
+                idle_deadline = loop.time() + IDLE_TIMEOUT
+                progress_task = None
+            elif progress_task is not None:
+                progress_task.cancel()
+                progress_task = None
+
+        if not wait_task.done():
+            now = loop.time()
+            idle = IDLE_TIMEOUT > 0 and idle_deadline <= now and total_deadline > now
+            await kill_process_group(proc)
+            if idle:
+                raise CodexError(
+                    "codex exec produced no output for CODEX_GATE_IDLE_TIMEOUT (%.0fs)"
+                    % IDLE_TIMEOUT)
+            raise CodexError("codex exec exceeded CODEX_GATE_TIMEOUT (%.0fs)"
+                             % EXEC_TIMEOUT)
+        await asyncio.gather(*readers)
+        return b"".join(out_chunks), b"".join(err_chunks)
+    finally:
+        if progress_task is not None:
+            progress_task.cancel()
+        if not wait_task.done():
+            wait_task.cancel()
+        if not input_task.done():
+            input_task.cancel()
+        for task in readers:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(input_task, *readers, return_exceptions=True)
+
+
+async def codex_turn(model, system_prompt, prompt, tooldefs, effort=""):
     """(content, [(name, args)], usage_tokens)."""
     full = prompt
     instructions = system_prompt
@@ -1012,7 +1081,8 @@ async def codex_turn(model, system_prompt, prompt, tooldefs):
                 "\n</system_instructions>\n\n" + prompt)
 
     async with _sem:
-        text, usage = await run_codex(model, full, TOOL_SCHEMA if tooldefs else None)
+        text, usage = await run_codex(model, full, TOOL_SCHEMA if tooldefs else None,
+                                      effort)
 
     if tooldefs:
         content, calls = parse_tool_reply(text)
@@ -1020,16 +1090,39 @@ async def codex_turn(model, system_prompt, prompt, tooldefs):
     return text, [], usage
 
 
+async def appserver_turn(model, system_prompt, history, tooldefs, effort=""):
+    """(content, [(name, args, call id)], usage) through app-server."""
+    global _appserver
+    import appserver
+    if _appserver is None:
+        argv = [CODEX_BIN, "app-server", "--strict-config"]
+        for feature in disabled_features():
+            argv += ["--disable", feature]
+        _appserver = appserver.AppServer(argv, child_env(), WORKDIR)
+    trailing = []
+    history = list(history)
+    while history and history[-1].get("role") == "tool":
+        trailing.insert(0, history.pop())
+    async with _sem:
+        try:
+            return await appserver.gate_turn(
+                _appserver, model, system_prompt, history, trailing, tooldefs,
+                render_prompt, SANDBOX, WORKDIR, effort, EXEC_TIMEOUT)
+        except appserver.AppServerError as e:
+            err = CodexError(str(e))
+            err.kind = e.kind
+            raise err
+
+
 # ── mock backend (CODEX_GATE_MOCK=1) ───────────────────────────────
 
-async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools):
+async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools,
+                    effort=""):
     """Deterministic stand-in mirroring claude-gate's mock, adapted to this
     gate's stateless shape: tool results arrive in the request, not on a
     held turn.  `MOCK_TOOL_CALL <name> <json>` triggers one tool call."""
     global _mock_errors_remaining
-    selected = not MOCK_ERROR_SYSTEM_MATCH or \
-        MOCK_ERROR_SYSTEM_MATCH in system_prompt
-    if MOCK_ERROR and selected and _mock_errors_remaining != 0:
+    if MOCK_ERROR and _mock_errors_remaining != 0:
         if _mock_errors_remaining > 0:
             _mock_errors_remaining -= 1
         raise CodexError(MOCK_ERROR)
@@ -1037,7 +1130,7 @@ async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools):
     if delay > 0:
         await asyncio.sleep(delay)
     if trailing_tools:
-        content = trailing_tools[-1].get("content") or ""
+        content = plain(trailing_tools[-1].get("content"))
         suffix = " (is_error)" if is_error_result(content) else ""
         return "TOOL_RESULT_WAS: %s%s" % (content, suffix), [], 7
     if tooldefs and "MOCK_TOOL_CALL" in prompt:
@@ -1048,6 +1141,8 @@ async def mock_turn(model, system_prompt, prompt, tooldefs, trailing_tools):
         except Exception:
             args = {}
         return "", [(name, args)], 3
+    if "MOCK_EFFORT" in prompt:
+        return "MOCK_EFFORT: %s" % (effort or "cli"), [], 5
     return "MOCK_REPLY: " + prompt[-200:], [], 5
 
 
@@ -1057,6 +1152,28 @@ def is_error_result(content):
 
 # ── HTTP handlers ──────────────────────────────────────────────────
 
+def malformed(body):
+    """Why a request body is not one this gate can answer, or None."""
+    if not isinstance(body, dict):
+        return "request body is not a JSON object"
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return "messages must be a non-empty list"
+    for m in messages:
+        if not isinstance(m, dict) or not isinstance(m.get("role"), str):
+            return "each message must be an object with a role"
+        for tc in m.get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                return "tool_calls must be objects"
+    if body.get("model") is not None and not isinstance(body.get("model"), str):
+        return "model must be a string"
+    tools = body.get("tools")
+    if tools is not None and (not isinstance(tools, list)
+                              or not all(isinstance(t, dict) for t in tools)):
+        return "tools must be a list of objects"
+    return None
+
+
 async def chat_completions(request):
     try:
         body = await request.json()
@@ -1064,6 +1181,9 @@ async def chat_completions(request):
         return web.json_response(
             {"error": {"message": "invalid JSON body"}}, status=400)
 
+    bad = malformed(body)
+    if bad:
+        return web.json_response({"error": {"message": bad}}, status=400)
     messages = body.get("messages") or []
     tooldefs = body.get("tools") or []
     stream = bool(body.get("stream"))
@@ -1076,12 +1196,13 @@ async def chat_completions(request):
             {"error": {"message": "no user content in messages"}}, status=400)
 
     trailing = [m for m in history if m.get("role") == "tool"]
-    def turn_factory():
-        if MOCK:
-            return mock_turn(model, system_prompt, prompt, tooldefs, trailing)
-        return codex_turn(model, system_prompt, prompt, tooldefs)
-
-    turn = run_with_quota_recovery(turn_factory)
+    effort = effort_for(body)
+    if MOCK:
+        turn = mock_turn(model, system_prompt, prompt, tooldefs, trailing, effort)
+    elif APPSERVER:
+        turn = appserver_turn(model, system_prompt, history, tooldefs, effort)
+    else:
+        turn = codex_turn(model, system_prompt, prompt, tooldefs, effort)
 
     stream_response = None
     task = None
@@ -1106,7 +1227,12 @@ async def chat_completions(request):
             content, calls, usage = await turn
     except CodexError as e:
         log.error("turn failed: %s", e)
-        quota = e if isinstance(e, UsageLimitError) else None
+        metadata = quota_metadata(str(e))
+        quota = UsageLimitError(str(e), metadata) if metadata else None
+        capacity = None
+        if quota is None:
+            metadata = capacity_metadata(str(e))
+            capacity = ModelCapacityError(str(e), metadata) if metadata else None
         if stream_response is not None:
             if quota is not None:
                 await stream_response.write(
@@ -1114,10 +1240,28 @@ async def chat_completions(request):
                     b"\n\ndata: [DONE]\n\n")
                 await stream_response.write_eof()
                 return stream_response
+            if capacity is not None:
+                await stream_response.write(
+                    b"data: " + json.dumps(capacity_error_body(capacity)).encode() +
+                    b"\n\ndata: [DONE]\n\n")
+                await stream_response.write_eof()
+                return stream_response
+            if login_refused(e):
+                await stream_response.write(
+                    b"data: " + json.dumps(login_error_body(e)).encode() +
+                    b"\n\ndata: [DONE]\n\n")
+                await stream_response.write_eof()
+                return stream_response
             return await respond(request, model, "ERROR: codex-gate: %s" % e,
                                  [], 0, True, stream_response)
         if quota is not None:
             return web.json_response(quota_error_body(quota), status=429)
+        if capacity is not None:
+            return web.json_response(capacity_error_body(capacity), status=503)
+        if login_refused(e):
+            # The caller's to hear about, as a refused key is: 401, not a
+            # gate fault to retry.
+            return web.json_response(login_error_body(e), status=401)
         return web.json_response(
             {"error": {"message": "codex-gate: %s" % e, "type": "gate_error"}},
             status=502)
@@ -1149,55 +1293,74 @@ async def models(request):
 
 
 async def health(request):
-    states = {pause.get("state") for pause in _quota_pauses.values()}
-    state = ("paused_quota" if "paused_quota" in states else
-             "resuming" if "resuming" in states else "ready")
+    convs = list(_appserver.convs.values()) if _appserver is not None else []
     body = {
         "status": "ok",
         "backend": "mock" if MOCK else "codex-cli",
-        # No live CLI session spans a tool round-trip here (see the module
-        # comment); the key stays for parity with claude-gate's /health.
-        "held_turns": 0,
-        # Protocol turns are stateless. CODEX_HOME is deliberately isolated,
+        # exec mode holds nothing between requests; app-server mode keeps a
+        # thread per conversation and holds a turn while its tool calls are
+        # out with the caller.
+        "held_turns": sum(1 for c in convs if c.turn is not None and c.busy),
+        "conversations": len(convs),
+        "busy": sum(1 for c in convs if c.busy),
+        # exec turns are stateless. CODEX_HOME is deliberately isolated,
         # but the CLI may still write operational state there between turns.
-        "stateless": True,
-        "session_stateless": True,
-        "quota_recovery": QUOTA_MAX_WAIT > 0,
-        "state": state,
-        "quota": {
-            "paused_turns": len(_quota_pauses),
-            "retry_at": min((p["retry_at"] for p in _quota_pauses.values()),
-                            default=None),
-            "last_pause": _last_quota_pause,
-            "max_wait_seconds": QUOTA_MAX_WAIT,
-        },
+        "stateless": not APPSERVER or MOCK,
+        "session_stateless": not APPSERVER or MOCK,
+        "mode": "mock" if MOCK else ("app-server" if APPSERVER else "exec"),
+        "effort": DEFAULT_EFFORT or "cli",
+        "turn_timeout_seconds": EXEC_TIMEOUT,
+        "idle_timeout_seconds": IDLE_TIMEOUT,
     }
-    # The pinned CLI surface (INFR-413). A campaign records this verbatim, and
-    # grind.py's gateway preflight refuses to start a trial against a gateway
-    # that is not running the profile the scenario asked for.
+    # The pinned CLI surface lets operators verify that the adapter is not
+    # inheriting an uncontrolled set of native Codex tools or instructions.
     body.update(PROFILE)
-    home = os.environ.get("CODEX_GATE_CODEX_HOME")
-    if home and not MOCK:
-        body["codex_home_current"] = codex_home_summary(home)
     return web.json_response(body)
+
+
+def is_loopback(host):
+    """True if host names only the loopback interface ("localhost" or a
+    loopback literal).  Anything else, the empty string (every interface)
+    included, is not."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+@web.middleware
+async def browser_guard(request, handler):
+    """Requests from a web browser are refused.  The gate has no
+    authentication, and loopback is no wall against a page in a browser on
+    this host: a "simple" cross-site POST (text/plain, no preflight) reached
+    /v1/chat/completions and ran a turn on the account, and a page whose
+    name was rebound to 127.0.0.1 could read the answers.  So: a request
+    carrying Origin, or Sec-Fetch-Site naming another site, is refused; a
+    POST must be application/json (which a page cannot send cross-site
+    without a preflight the gate never answers); and while the gate is on
+    loopback, the Host the client named must be a loopback one."""
+    if request.headers.get("Origin") is not None or \
+            request.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
+        return web.json_response({"error": {"message": "requests from a web page are refused"}},
+                                 status=403)
+    if is_loopback(HOST):
+        h = request.host or ""
+        h = h[1:].split("]", 1)[0] if h.startswith("[") else h.rsplit(":", 1)[0]
+        if not is_loopback(h):
+            return web.json_response({"error": {"message": "Host %r is not this gate's" % h}},
+                                     status=403)
+    if request.method == "POST" and request.content_type != "application/json":
+        return web.json_response({"error": {"message": "Content-Type must be application/json"}},
+                                 status=415)
+    return await handler(request)
 
 
 def main():
     logging.basicConfig(
         level=logging.DEBUG if os.environ.get("CODEX_GATE_DEBUG") else logging.INFO,
         format="codex-gate: %(levelname)s %(message)s")
-
-    # `codex_gate.py --inventory [HOME]` — the post-campaign account of the
-    # model-side state the CLI created for itself (INFR-413). Not a server
-    # mode; it prints and exits.
-    argv = sys.argv[1:]
-    if argv and argv[0] == "--inventory":
-        home = (argv[1] if len(argv) > 1 else
-                os.environ.get("CODEX_GATE_CODEX_HOME") or
-                os.environ.get("CODEX_HOME") or
-                os.path.expanduser("~/.codex"))
-        print(json.dumps(codex_home_inventory(home), indent=2))
-        return
 
     if os.environ.get("OPENAI_API_KEY") and not MOCK \
             and os.environ.get("CODEX_GATE_ALLOW_API_KEY") != "1":
@@ -1206,9 +1369,23 @@ def main():
             "instead of your ChatGPT plan. Unset it (serve-codex-gate.sh "
             "does) or set CODEX_GATE_ALLOW_API_KEY=1 to override.")
 
-    # An isolated Codex home is only isolated if nothing else got in. Checked
-    # before the first request, because the CLI populates the directory itself
-    # once one arrives and the baseline is gone (INFR-413).
+    # No authentication of its own: the gate is safe only on loopback, so a
+    # non-loopback CODEX_GATE_HOST is refused, as an API key is above,
+    # unless deliberately overridden -- and then said loudly.
+    if not is_loopback(HOST):
+        if os.environ.get("CODEX_GATE_ALLOW_REMOTE") != "1":
+            raise SystemExit(
+                "codex-gate: CODEX_GATE_HOST=%s is not a loopback address, and the "
+                "gate has no authentication: anyone who can reach it runs "
+                "turns on your ChatGPT plan. Bind 127.0.0.1 (the default), put an "
+                "authenticating proxy in front of it, or set "
+                "CODEX_GATE_ALLOW_REMOTE=1 to serve it anyway." % (HOST or "(empty: every interface)"))
+        log.warning("listening on non-loopback %s with NO authentication "
+                    "(CODEX_GATE_ALLOW_REMOTE=1): anyone who can reach port %d "
+                    "runs turns on this account", HOST or "*", PORT)
+
+    # An isolated Codex home is only isolated if nothing else got in. Check it
+    # before the first request, because the CLI may populate it once serving.
     home = os.environ.get("CODEX_GATE_CODEX_HOME")
     if home and not MOCK:
         violations = codex_home_violations(home, home_allowlist())
@@ -1218,6 +1395,13 @@ def main():
                 "gateway did not sanction:\n  %s\nRemove it, or widen "
                 "CODEX_GATE_HOME_ALLOW deliberately."
                 % (home, "\n  ".join(violations)))
+
+    if APPSERVER and not home and not MOCK:
+        log.warning("app-server mode without CODEX_GATE_CODEX_HOME: the host's "
+                    "Codex configuration (config.toml, rules) applies to turns")
+    elif not APPSERVER and not MOCK:
+        log.info("exec mode%s", "" if home else
+                 " (set CODEX_GATE_CODEX_HOME for app-server mode)")
 
     allow_api_key = os.environ.get("OPENAI_API_KEY") and \
         os.environ.get("CODEX_GATE_ALLOW_API_KEY") == "1"
@@ -1238,7 +1422,7 @@ def main():
             raise SystemExit("codex-gate: cannot create workdir %s: %s"
                              % (WORKDIR, e))
 
-    app = web.Application()
+    app = web.Application(client_max_size=MAX_BODY, middlewares=[browser_guard])
     app.router.add_post("/v1/chat/completions", chat_completions)
     app.router.add_get("/v1/models", models)
     app.router.add_get("/health", health)
@@ -1246,17 +1430,27 @@ def main():
     async def make_sem(app):
         global _sem
         _sem = asyncio.Semaphore(CONCURRENCY)
-        if hasattr(signal, "SIGHUP"):
-            try:
-                asyncio.get_running_loop().add_signal_handler(
-                    signal.SIGHUP, request_quota_retry)
-            except (NotImplementedError, RuntimeError):
-                log.warning("SIGHUP quota retry is unavailable on this platform")
     app.on_startup.append(make_sem)
+
+    # Held turns whose tool results never came, and idle threads, go
+    # without waiting for a new conversation to make room.
+    async def start_reaper(app):
+        async def reap():
+            while True:
+                await asyncio.sleep(REAP_EVERY)
+                if _appserver is not None:
+                    _appserver.make_room(reap=True)
+        app["reaper"] = asyncio.create_task(reap())
+    app.on_startup.append(start_reaper)
 
     log.info("listening on http://%s:%d/v1 (%s backend)",
              HOST, PORT, "mock" if MOCK else "codex-cli")
-    web.run_app(app, host=HOST, port=PORT, print=None)
+    # handler_cancellation: a request whose client has gone is cancelled
+    # (aiohttp's default is to run it to the end), so its codex exec is
+    # killed or its thread's turn interrupted, not run for nobody.
+    # client_max_size: a long agent session's history passes aiohttp's
+    # 1MB default.
+    web.run_app(app, host=HOST, port=PORT, print=None, handler_cancellation=True)
 
 
 if __name__ == "__main__":

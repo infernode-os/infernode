@@ -87,7 +87,8 @@ cat /n/local/etc/hosts      # Read host's /etc/hosts
 The `*` after `#U` means "entire filesystem". Without it, you get a more restricted view.
 
 **Why quotes?** The `#` character has special meaning in the shell (comment), so you
-must quote it: `'#U*'` or `"#U*"`.
+must quote it, with single quotes: `'#U*'`. (The shell has no double-quoted
+strings.)
 
 ### Using Synthetic Devices Directly
 
@@ -326,7 +327,7 @@ ls /tmp/*.pdfi*
 rm ~/tmp/*1.pdfixenith
 rm ~/tmp/*1.pdfiacme
 ```
-See `docs/TEMPFILE-EXHAUSTION.md` for full details.
+See `docs/history/TEMPFILE-EXHAUSTION.md` for full details.
 
 #### Problem: `/n/local` exists but is empty
 **Cause:** trfs didn't start or failed
@@ -443,7 +444,6 @@ All namespace operations use the 9P protocol:
 ### Profile Location
 
 - Profile: `/lib/sh/profile`
-- Minimal profile: `/lib/sh/profile.minimal`
 - Profile loaded by: `sh -l` (login shell)
 
 ---

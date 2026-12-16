@@ -409,6 +409,23 @@ loadobj(disfile: string): (ref Mod, string)
 
 	m.srcpath = gets();
 
+	# the digests of the links' and imports' types, in their order
+	if(m.rt & Dis->HASSIGS){
+		nd := len m.links;
+		for(i = 0; i < len m.imports; i++)
+			nd += len m.imports[i];
+		n := operand();
+		if(n != nd || disptr > len disobj || n > (len disobj - disptr)/SIGDLEN){
+			disobj = nil;
+			return (nil, "bad type digests");
+		}
+		for(i = 0; i < len m.links; i++)
+			m.links[i].dig = getdig();
+		for(i = 0; i < len m.imports; i++)
+			for(j := 0; j < len m.imports[i]; j++)
+				m.imports[i][j].dig = getdig();
+	}
+
 	disobj = nil;
 	return (m, nil);
 }
@@ -448,6 +465,14 @@ operand(): int
 		return b;
 	}
 	return 0;
+}
+
+getdig(): array of byte
+{
+	d := array[SIGDLEN] of byte;
+	d[0:] = disobj[disptr:disptr+SIGDLEN];
+	disptr += SIGDLEN;
+	return d;
 }
 
 get4(a: array of byte, i: int): int
@@ -578,32 +603,235 @@ inst2s(o: ref Inst): string
 	return s;
 }
 
-getsb(fd: ref Sys->FD, o: int): (string, int)
-{
-	b := array[1] of byte;
-	buf := array[8192] of byte;
-	p := len buf;
-	for( ; ; o++){
-		sys->seek(fd, big -o, Sys->SEEKEND);
-		if(sys->read(fd, b, 1) != 1)
-			return (nil, 0);
-		if(b[0] == byte 0){
-			if(p < len buf)
-				break;
-		}
-		else if(p > 0)
-			buf[--p] = b[0];
-	}
-	return (string buf[p: ], o);
-}
-
+# The source path a module was compiled from, as loadobj reads it. It
+# was the last string of the file until the type digests came after it
+# (dis(6)); taken from the end, it was digest bytes, and every caller
+# (debug(2), stack(1), the profiler, deb(1)) found no source.
 src(disf: string): string
 {
-	fd := sys->open(disf, sys->OREAD);
-	if(fd == nil)
+	(m, nil) := loadobj(disf);
+	if(m == nil)
 		return nil;
-	(s, nil) := getsb(fd, 1);
+	s := m.srcpath;
 	if(s != nil && s[0] == '/')
 		return s;
 	return nil;
+}
+
+# ---- writing an object file (loadobj's inverse; dis(6)) ----
+
+Obuf: adt {
+	b:	array of byte;
+	n:	int;
+};
+
+obyte(o: ref Obuf, v: int)
+{
+	if(o.n >= len o.b) {
+		nb := array[2 * len o.b] of byte;
+		nb[0:] = o.b[0:o.n];
+		o.b = nb;
+	}
+	o.b[o.n++] = byte v;
+}
+
+obytes(o: ref Obuf, a: array of byte)
+{
+	for(i := 0; i < len a; i++)
+		obyte(o, int a[i]);
+}
+
+# an operand: one, two or four bytes, signed, as operand() reads them
+oop(o: ref Obuf, v: int)
+{
+	if(v >= -64 && v <= 63)
+		obyte(o, v & 16r7F);
+	else if(v >= -8192 && v <= 8191) {
+		obyte(o, 16r80 | ((v >> 8) & 16r3F));
+		obyte(o, v & 16rFF);
+	} else {
+		obyte(o, 16rC0 | ((v >> 24) & 16r3F));
+		obyte(o, (v >> 16) & 16rFF);
+		obyte(o, (v >> 8) & 16rFF);
+		obyte(o, v & 16rFF);
+	}
+}
+
+oword(o: ref Obuf, v: int)
+{
+	obyte(o, (v >> 24) & 16rFF);
+	obyte(o, (v >> 16) & 16rFF);
+	obyte(o, (v >> 8) & 16rFF);
+	obyte(o, v & 16rFF);
+}
+
+obig(o: ref Obuf, v: big)
+{
+	oword(o, int (v >> 32));
+	oword(o, int v);
+}
+
+ostr(o: ref Obuf, s: string)
+{
+	obytes(o, array of byte s);
+	obyte(o, 0);
+}
+
+# an instruction's src or dst: one operand, or two for an indirection
+oaddr(o: ref Obuf, mode, v: int)
+{
+	case mode {
+	AFP or AMP or AIMM =>
+		oop(o, v);
+	AIND|AFP or AIND|AMP =>
+		# (the halves are 16 bits each: an outer offset past 32767
+		# makes v negative)
+		oop(o, (v >> 16) & 16rFFFF);
+		oop(o, v & 16rFFFF);
+	}
+}
+
+writeobj(m: ref Mod): array of byte
+{
+	o := ref Obuf(array[4096] of byte, 0);
+	if(m.sign != nil) {
+		oop(o, SMAGIC);
+		oop(o, len m.sign);
+		obytes(o, m.sign);
+	}
+	oop(o, XMAGIC);
+	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS);
+	if(m.imports != nil)
+		rt |= HASLDT;
+	if(m.handlers != nil)
+		rt |= HASEXCEPT;
+	# the digests are written when every link and import has one
+	nd := 0;
+	sigs := 1;
+	for(i := 0; i < len m.links; i++){
+		nd++;
+		if(len m.links[i].dig != SIGDLEN)
+			sigs = 0;
+	}
+	for(i = 0; i < len m.imports; i++) {
+		for(j := 0; j < len m.imports[i]; j++) {
+			nd++;
+			if(len m.imports[i][j].dig != SIGDLEN)
+				sigs = 0;
+		}
+	}
+	if(sigs)
+		rt |= HASSIGS;
+	oop(o, rt);
+	oop(o, m.ssize);
+	oop(o, len m.inst);
+	oop(o, m.dsize);
+	oop(o, len m.types);
+	oop(o, len m.links);
+	oop(o, m.entry);
+	oop(o, m.entryt);
+	for(i = 0; i < len m.inst; i++) {
+		in := m.inst[i];
+		obyte(o, in.op);
+		obyte(o, in.addr);
+		case in.addr & ARM {
+		AXIMM or AXINF or AXINM =>
+			oop(o, in.mid);
+		}
+		oaddr(o, (in.addr >> 3) & 7, in.src);
+		oaddr(o, in.addr & 7, in.dst);
+	}
+	for(i = 0; i < len m.types; i++) {
+		t := m.types[i];
+		oop(o, i);
+		oop(o, t.size);
+		oop(o, len t.map);
+		obytes(o, t.map);
+	}
+	for(dl := m.data; dl != nil; dl = tl dl) {
+		d := hd dl;
+		kind := d.op >> 4;
+		if(d.n > 0 && d.n < DMAX)
+			obyte(o, (kind << 4) | d.n);
+		else {
+			obyte(o, kind << 4);
+			oop(o, d.n);
+		}
+		oop(o, d.off);
+		pick dd := d {
+		Bytes =>
+			obytes(o, dd.bytes);
+		Words =>
+			for(j := 0; j < len dd.words; j++)
+				oword(o, dd.words[j]);
+		String =>
+			obytes(o, array of byte dd.str);
+		Reals =>
+			if(math == nil)
+				raise "dis: writeobj: reals need the math module";
+			for(j := 0; j < len dd.reals; j++)
+				obig(o, math->realbits64(dd.reals[j]));
+		Array =>
+			oword(o, dd.typex);
+			oword(o, dd.length);
+		Aindex =>
+			oword(o, dd.index);
+		Bigs =>
+			for(j := 0; j < len dd.bigs; j++)
+				obig(o, dd.bigs[j]);
+		}
+	}
+	obyte(o, 0);
+	ostr(o, m.name);
+	for(i = 0; i < len m.links; i++) {
+		l := m.links[i];
+		oop(o, l.pc);
+		oop(o, l.desc);
+		oword(o, l.sig);
+		ostr(o, l.name);
+	}
+	if(m.imports != nil) {
+		oop(o, len m.imports);
+		for(i = 0; i < len m.imports; i++) {
+			oop(o, len m.imports[i]);
+			for(j := 0; j < len m.imports[i]; j++) {
+				oword(o, m.imports[i][j].sig);
+				ostr(o, m.imports[i][j].name);
+			}
+		}
+		obyte(o, 0);
+	}
+	if(m.handlers != nil) {
+		oop(o, len m.handlers);
+		for(i = 0; i < len m.handlers; i++) {
+			h := m.handlers[i];
+			oop(o, h.eoff);
+			oop(o, h.pc1);
+			oop(o, h.pc2);
+			t := -1;
+			for(j := 0; j < len m.types; j++)
+				if(m.types[j] == h.t)
+					t = j;
+			oop(o, t);
+			n := len h.etab - 1;
+			oop(o, (h.ne << 16) | n);
+			for(j = 0; j < n; j++) {
+				ostr(o, h.etab[j].s);
+				oop(o, h.etab[j].pc);
+			}
+			oop(o, h.etab[n].pc);
+		}
+		obyte(o, 0);
+	}
+	ostr(o, m.srcpath);
+	if(sigs) {
+		oop(o, nd);
+		for(i = 0; i < len m.links; i++)
+			obytes(o, m.links[i].dig);
+		for(i = 0; i < len m.imports; i++) {
+			for(j := 0; j < len m.imports[i]; j++)
+				obytes(o, m.imports[i][j].dig);
+		}
+	}
+	return o.b[0:o.n];
 }

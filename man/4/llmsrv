@@ -1,0 +1,372 @@
+.TH LLMSRV 4
+.SH NAME
+llmsrv \- a language model as files: sessions to write prompts to and read replies from
+.SH SYNOPSIS
+.B llmsrv
+[
+.B -D
+] [
+.BI -m " mountpt"
+] [
+.BI -b " api\fR|\fPopenai"
+] [
+.BI -u " url"
+] [
+.BI -M " model"
+] [
+.BI -r " low\fR|\fPmedium\fR|\fPhigh"
+] [
+.BI -c " tokens"
+] [
+.BI -C " tokens"
+]
+.SH DESCRIPTION
+.I Llmsrv
+mounts itself on
+.B /mnt/llm
+.RB ( -m :
+elsewhere; the directory is made if it can be) and returns.
+There, a session with a model is a directory: a prompt is written to
+its
+.B ask
+file and the reply read back, and the session's settings and history
+are files beside it.
+The server keeps each session's history and sends it with every prompt.
+It dials the model's service for each prompt; nothing else leaves the
+machine.
+.PP
+The options:
+.TP
+.BI -b " backend"
+.B api
+(the default) speaks Anthropic's API;
+.B openai
+speaks the OpenAI chat API, which local servers (Ollama, vLLM, SGLang)
+and the tree's gateways also speak.
+.TP
+.BI -u " url"
+Where the service is: for
+.BR openai ,
+its base URL
+.RB ( http://host:11434/v1 );
+for
+.BR api ,
+a host name in place of
+.BR api.anthropic.com .
+.TP
+.BI -M " model"
+The model a new session starts with.
+The default is
+.B claude-sonnet-5-5
+for
+.BR api ,
+and for
+.B openai
+none: the service's own.
+.TP
+.BI -r " effort"
+The reasoning effort a new session starts with; unset, none is sent.
+.TP
+.BI -c " tokens"
+The size of history at which a session is compacted
+.RB ( 0 :
+never).
+The default follows from the model's context window.
+.TP
+.BI -C " tokens"
+The context window, whatever the service reports.
+.TP
+.B -D
+Trace 9P messages on standard error.
+.PP
+The key for the service is asked of
+.IR factotum (4)
+.RB ( "proto=pass service=anthropic" ,
+or
+.BR service=openai ),
+and failing that read from the environment
+.RB ( ANTHROPIC_API_KEY ,
+.BR OPENAI_API_KEY ).
+With
+.B -b api
+and no key
+.I llmsrv
+does not start; an
+.B openai
+service may need none.
+.SS The tree
+.TF models
+.PD
+.TP
+.B new
+Each open makes a session and reads as its name, 32 hexadecimal digits
+from
+.BR /dev/random .
+The name is the only way to the session: the root directory lists
+.B new
+and
+.B models
+and no session, and a session is found by its exact name alone.
+There are at most 128 sessions.
+.TP
+.B models
+The models the service offers, a line each.
+An
+.B openai
+service is asked; for
+.B api
+it is a fixed list.
+.TP
+.IB name /
+A session.
+Its files:
+.RS
+.TF temperature
+.PD
+.TP
+.B ask
+Written, a prompt, in as many writes as it takes (at most 1 MB).
+The first read of
+.B ask
+or
+.B stream
+after the writes sends it, and a read of
+.B ask
+waits for the reply and gives it whole.
+Read again, it gives the last reply again.
+A failure reads as a line beginning
+.BR Error: .
+.TP
+.B stream
+Read while the model answers, the reply's text a piece at a time, each
+read the next piece whatever its offset; no bytes at the end.
+.TP
+.B system
+The system prompt (at most 256 KB), set when the file is closed.
+.TP
+.B model
+The model's name.
+.BR haiku ,
+.B sonnet
+and
+.B opus
+stand for the current Claude models.
+A name with a blank, a quote or a backslash is refused.
+.TP
+.B temperature
+0.0 to 2.0; a new session's is 0.7.
+.TP
+.B maxtokens
+The most tokens a reply may be, 0 to 65536; 0, the default, leaves it to
+the backend.
+.TP
+.B thinking
+.B disabled
+(the default; also
+.B off
+or
+.BR 0 ),
+.BR max ,
+or a number of tokens the model may think in.
+.TP
+.B reasoning
+.BR low ,
+.B medium
+or
+.BR high ,
+or an empty write for none; read with none set, it gives
+.BR (default) .
+.TP
+.B prefill
+Text the reply is to begin with.
+.TP
+.B tools
+Write-only: the tools the model may call, a JSON array of objects with
+.BR name ,
+.B description
+and
+.B parameters
+(or
+.BR input_schema ),
+at most 1 MB, taken when the file is closed.
+An empty write takes the tools away.
+A document that is not such an array is refused then: the session
+answers every prompt with an error until one is written that is, and
+a read of
+.B tools
+says what was wrong.
+.TP
+.B context
+The history, a JSON array of objects with
+.BR role ,
+.B content
+and
+.B sc
+(the structured form of a turn with tool calls, itself JSON in a string).
+Written between turns (at most 16 MB) and closed, it becomes the
+history: a saved session taken up again.
+A document that does not parse is dropped, with a line on the server's
+standard error.
+.TP
+.B compact
+Any write has the model summarise the older history and puts the
+summary in its place, the last exchanges kept as they were; the write
+returns when that is done.
+It is refused while a prompt is pending or being answered.
+.TP
+.B usage
+.IB tokens / window \fR:
+the history's size, as the service last counted it or estimated at a
+quarter of its bytes, and the context window.
+.TP
+.B window
+The context window in tokens: the service's for the model, or
+.BR -C 's,
+or the number written here;
+.B 0
+written gives the model's again.
+.TP
+.B ctl
+Write-only.
+.B reset
+empties the history.
+.B cancel
+stops the reply being made;
+.B ask
+then reads
+.BR STOP:end_turn .
+.B close
+stops it too and removes the session; a reader waiting gets the error
+.BR "session closed" .
+.BI autocompact " n"
+sets the size at which this session is compacted,
+.B 0
+for never,
+.B auto
+for the window's.
+.RE
+.SS Tools
+With no tools set, a reply is the model's text.
+With tools set, it begins with a line
+.BR STOP:end_turn ,
+.BR STOP:tool_use ,
+.B STOP:max_tokens
+or
+.BR STOP:refusal ,
+then a line for each call the model makes,
+.IP
+.BI TOOL: id : name : arguments
+.PP
+(the arguments are JSON; inside a field a colon or backslash has a
+backslash before it and a newline is
+.BR \en ),
+then the text.
+The caller runs the tools and answers with a prompt of this form:
+.IP
+.EX
+TOOL_RESULTS
+\fIid\fP
+\fIthe result's text\fP
+---
+\fIid\fP
+\fI...\fP
+.EE
+.PP
+An
+.I id
+of
+.B -
+marks text of the user's instead of a result.
+.IR Llmsrv
+calls no tool itself and runs no command.
+.SS Compaction
+When a turn ends with the history past the session's mark,
+.I llmsrv
+compacts it as a write to
+.B compact
+does, before the reply is released.
+The mark is the context window less room for a reply (a quarter of the
+window, at least 16384 tokens and at most half).
+The window is asked of the service once for each model; if it does not
+say, 200000 is taken for
+.B api
+and 131072 for
+.BR openai ,
+and a service's refusal of a prompt as too long corrects it, the prompt
+then sent again after a compaction.
+.PP
+A session's files are writable by all: whoever can reach a session's directory has all
+of it.
+What keeps sessions apart is the name, and what keeps the service from
+a program is leaving
+.B /mnt/llm
+out of its name space.
+.SH EXAMPLES
+A local model asked a question:
+.IP
+.EX
+llmsrv -b openai -u http://127.0.0.1:11434/v1 -M gpt-oss:20b
+id=`{cat /mnt/llm/new}
+echo You are terse. > /mnt/llm/$id/system
+echo 'What is 2+2?' > /mnt/llm/$id/ask
+cat /mnt/llm/$id/ask
+cat /mnt/llm/$id/usage
+.EE
+.PP
+The reply as it is made, and the history saved for another day:
+.IP
+.EX
+echo Tell me a story. > /mnt/llm/$id/ask
+cat /mnt/llm/$id/stream
+cat /mnt/llm/$id/context > story.json
+echo close > /mnt/llm/$id/ctl
+.EE
+.PP
+and taken up in a new session:
+.IP
+.EX
+id=`{cat /mnt/llm/new}
+cat story.json > /mnt/llm/$id/context
+.EE
+.SH FILES
+.TF /lib/lucifer/llmsrv.sh
+.TP
+.B /lib/ndb/llm
+.BR backend= ,
+.B url=
+and
+.B model=
+lines: what the login profile starts
+.I llmsrv
+with
+.TP
+.B /lib/lucifer/llmsrv.sh
+how Lucifer's boot starts it
+.SH SOURCE
+.B /appl/cmd/llmsrv.b
+.br
+.B /appl/lib/llmclient.b
+.SH SEE ALSO
+.IR factotum (4),
+.IR veltrosrv (4)
+.SH DIAGNOSTICS
+Settings out of range, an unknown
+.B ctl
+command and a write too large are the write's error.
+A failure of the service is not a read error: the reply reads
+.BI "Error: " reason \fR.
+Window sizes learned and compactions made are noted on standard error.
+.SH BUGS
+A reply that fails for the service's content filter, or for a history
+the service finds malformed, empties the session's history and asks
+again, silently.
+.br
+Sessions are not removed when their maker goes: only
+.B close
+frees one, and the 129th
+.B new
+is refused.
+.br
+The argument of
+.B -r
+is not checked.

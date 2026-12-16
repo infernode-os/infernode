@@ -270,6 +270,101 @@ testCacheIsolation(t: ref T)
 # inner hole, diacritical marks). The scanline fill must track
 # subpath boundaries — not connect the last point of one subpath
 # to the first point of the next with a phantom edge.
+# A glyph whose contours' end points are not in increasing order (as a
+# web font on www.sanook.com had): a contour ending past the glyph's
+# points was read past its arrays, and the fault took Xenith's paint
+# with it.  Go Regular's 'o', its first contour made to end past the
+# last, is drawn as nothing.
+testBadEndpoints(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/go/Go-Regular.ttf");
+	if(data == nil)
+		t.skip("no /fonts/go/Go-Regular.ttf");
+	(head, nil) := table(data, "head");
+	(loca, nil) := table(data, "loca");
+	(glyf, nil) := table(data, "glyf");
+	if(head < 0 || loca < 0 || glyf < 0)
+		t.fatal("no head, loca or glyf");
+	disp := Display.allocate(nil);
+	if(disp == nil)
+		t.skip("no display");
+	outlinefont->init(disp);
+	(f, err) := outlinefont->open(data, "ttf");
+	if(f == nil)
+		t.fatal("open: " + err);
+	gid := f.chartogid('o');
+	t.assert(gid > 0, "a glyph for o");
+	long := u16(data, head + 50) != 0;
+	off: int;
+	if(long)
+		off = (u16(data, loca + 4*gid) << 16 | u16(data, loca + 4*gid + 2));
+	else
+		off = 2 * u16(data, loca + 2*gid);
+	g := glyf + off;
+	t.asserteq(u16(data, g), 2, "o has two contours");
+	last := u16(data, g + 12);
+	bad := array[len data] of byte;
+	bad[0:] = data;
+	# the first contour ends past the last, the points as many as the last says
+	bad[g + 10] = byte ((last + 5) >> 8);
+	bad[g + 11] = byte (last + 5);
+	(bf, berr) := outlinefont->open(bad, "ttf");
+	if(bf == nil)
+		t.fatal("open the altered font: " + berr);
+	img := disp.newimage(((0, 0), (64, 64)), Draw->GREY8, 0, Draw->White);
+	{
+		bf.drawglyph(gid, 32.0, img, (8, 48), disp.black);
+	} exception e {
+	"*" =>
+		t.fatal("drawing it: " + e);
+	}
+	# and a good glyph of the same font still draws
+	{
+		bf.drawglyph(bf.chartogid('l'), 32.0, img, (8, 48), disp.black);
+	} exception e {
+	"*" =>
+		t.fatal("drawing l: " + e);
+	}
+}
+
+# a table's offset and length in a TrueType font, -1 if it has none
+table(d: array of byte, tag: string): (int, int)
+{
+	n := u16(d, 4);
+	for(i := 0; i < n; i++) {
+		r := 12 + 16*i;
+		if(string d[r:r+4] == tag)
+			return (u16(d, r+8) << 16 | u16(d, r+10), u16(d, r+12) << 16 | u16(d, r+14));
+	}
+	return (-1, 0);
+}
+
+u16(d: array of byte, o: int): int
+{
+	return int d[o] << 8 | int d[o+1];
+}
+
+readall(path: string): array of byte
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	(ok, dir) := sys->fstat(fd);
+	if(ok < 0)
+		return nil;
+	b := array[int dir.length] of byte;
+	n := 0;
+	while(n < len b) {
+		r := sys->read(fd, b[n:], len b - n);
+		if(r <= 0)
+			break;
+		n += r;
+	}
+	return b[0:n];
+}
+
 testMultiContourGlyphs(t: ref T)
 {
 	if(outlinefont == nil){
@@ -320,6 +415,71 @@ testMultiContourGlyphs(t: ref T)
 	t.log(sys->sprint("all pages: %d chars (multi-contour glyphs exercised)", len alltext));
 }
 
+# GSUB through substitute(), on DejaVu Sans: a script's default
+# language system's features in lookup order, a feature turned off or
+# on, a language's system chosen, and the plan kept under its key
+# telling feature lists apart.
+testSubstitute(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/ttf/dejavu/DejaVuSans.ttf");
+	if(data == nil)
+		t.skip("no /fonts/ttf/dejavu/DejaVuSans.ttf");
+	disp := Display.allocate(nil);
+	if(disp == nil)
+		t.skip("no display");
+	outlinefont->init(disp);
+	(f, err) := outlinefont->open(data, "ttf");
+	if(f == nil)
+		t.fatal("open: " + err);
+	dflt := ("ccmp", 1) :: ("liga", 1) :: ("clig", 1) :: ("calt", 1) :: ("locl", 1) :: nil;
+
+	# fi: liga's ligature, standing for both
+	fi := array[] of {f.chartogid('f'), f.chartogid('i')};
+	(r, cnt) := f.substitute(fi, dflt, "latn", nil, "d");
+	t.asserteq(len r, 1, "fi is one glyph");
+	if(len r == 1)
+		t.asserteq(r[0], f.chartogid(16rFB01), "the fi ligature");
+	t.assert(cnt != nil && len cnt == 1 && cnt[0] == 2, "it stands for two");
+	t.asserteq(fi[0], f.chartogid('f'), "the run given is left as it was");
+
+	# liga off, a later setting replacing the earlier
+	(r, cnt) = f.substitute(fi, ("liga", 1) :: ("liga", 0) :: nil, "latn", nil, "noliga");
+	t.asserteq(len r, 2, "liga off: two glyphs");
+	t.assert(cnt == nil, "and no count");
+
+	# st: dlig's, only when asked
+	st := array[] of {f.chartogid('s'), f.chartogid('t')};
+	(r, nil) = f.substitute(st, dflt, "latn", nil, "d");
+	t.asserteq(len r, 2, "st by default: two glyphs");
+	(r, nil) = f.substitute(st, ("dlig", 1) :: nil, "latn", nil, "dlig");
+	t.assert(len r == 1 && r[0] == f.chartogid(16rFB06), "dlig: the st ligature");
+
+	# a single substitution, salt's a to U+0251
+	a := array[] of {f.chartogid('a')};
+	(r, cnt) = f.substitute(a, ("salt", 1) :: nil, "latn", nil, "salt");
+	t.asserteq(r[0], f.chartogid(16r251), "salt: a's alternate");
+	t.assert(cnt == nil, "one for one: no count");
+	(r, nil) = f.substitute(a, dflt, "latn", nil, "d");
+	t.asserteq(r[0], f.chartogid('a'), "no salt by default");
+
+	# Serbian: locl's be is only in the SRB language system
+	be := array[] of {f.chartogid(16r431)};
+	(r, nil) = f.substitute(be, dflt, "cyrl", nil, "d");
+	t.asserteq(r[0], f.chartogid(16r431), "be in Cyrillic's default system");
+	(r, nil) = f.substitute(be, dflt, "cyrl", "SRB ", "d");
+	t.asserteq(r[0], f.chartogid(16rF6C5), "be in Serbian: locl's form");
+	(r, nil) = f.substitute(be, dflt, "cyrl", nil, "d");
+	t.asserteq(r[0], f.chartogid(16r431), "and Cyrillic's default again (plans kept apart)");
+
+	# a feature the font does not have, an empty run
+	(r, cnt) = f.substitute(fi, ("zzzz", 1) :: nil, "latn", nil, "zzzz");
+	t.assert(len r == 2 && cnt == nil, "an unknown feature changes nothing");
+	(r, cnt) = f.substitute(array[0] of int, dflt, "latn", nil, "d");
+	t.assert(len r == 0 && cnt == nil, "nothing to shape");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -352,6 +512,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("FaceMetrics", testFaceMetrics);
 	run("CacheIsolation", testCacheIsolation);
 	run("MultiContourGlyphs", testMultiContourGlyphs);
+	run("BadEndpoints", testBadEndpoints);
+	run("Substitute", testSubstitute);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

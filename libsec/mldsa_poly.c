@@ -37,35 +37,47 @@ mldsa_power2round(int32 *a1, int32 *a0, int32 a)
 }
 
 /*
- * Decompose: split a into high and low bits.
+ * Decompose (FIPS 204 Algorithm 36): split a into a1*2*gamma2 + a0
+ * with a0 in (-gamma2, gamma2]; where a - a0 = q-1, a1 = 0 and
+ * a0 = a - q.
  * For ML-DSA-65: gamma2 = (q-1)/32 = 261888
  * For ML-DSA-87: gamma2 = (q-1)/32 = 261888
+ *
+ * No division and no branch on a. Signing decomposes values derived
+ * from the secret key (LowBits(w - c*s2), and the hints over c*t0),
+ * and a hardware divide takes time that depends on its operands: the
+ * same leak as CVE-2026-22705 in another implementation. a1 is
+ * a / 2*gamma2 rounded, computed by multiplying by a fixed-point
+ * reciprocal as the reference implementation does. Branching on
+ * gamma2 is fine: it is a public parameter. Only the two gamma2 of
+ * FIPS 204 are handled, (q-1)/88 (ML-DSA-44) and (q-1)/32.
+ *
+ * The wrap at q-1 matters: pinning a0 to -1 there understated |a0|
+ * for every a in the top gamma2-sized window below q-1, so the
+ * signer's ||r0|| < gamma2 - beta rejection check passed signatures
+ * it must reject -- rare data-dependent verify failures (INFR-108).
+ * tests/host/mldsa_decompose_test.sh checks every a against the spec.
  */
 void
 mldsa_decompose(int32 *a1, int32 *a0, int32 a, int32 gamma2)
 {
-	int32 t;
+	int32 r1;
 
 	/* Ensure positive */
 	a += (a >> 31) & MLDSA_Q;
 
-	*a0 = a % (2 * gamma2);
-	if(*a0 > gamma2)
-		*a0 -= 2 * gamma2;
-
-	if(a - *a0 == MLDSA_Q - 1){
-		/* FIPS 204 Alg 36: r1 = 0, r0 = r0 - 1 (i.e. a - q).
-		 * Pinning r0 to -1 here understated |r0| for every a in the
-		 * top gamma2-sized window below q-1, so the signer's
-		 * ||r0|| < gamma2 - beta rejection check passed signatures
-		 * it must reject -- rare data-dependent verify failures
-		 * (INFR-108). */
-		*a1 = 0;
-		*a0 -= 1;
+	r1 = (a + 127) >> 7;
+	if(gamma2 == (MLDSA_Q - 1) / 88){
+		r1 = (r1 * 11275 + (1 << 23)) >> 24;
+		r1 ^= ((43 - r1) >> 31) & r1;	/* 44 is the wrap: 0 */
 	} else {
-		t = a - *a0;
-		*a1 = t / (2 * gamma2);
+		r1 = (r1 * 1025 + (1 << 21)) >> 22;
+		r1 &= 15;			/* 16 is the wrap: 0 */
 	}
+	*a1 = r1;
+	*a0 = a - r1 * 2 * gamma2;
+	/* At the wrap a0 came out near q; take q off */
+	*a0 -= (((MLDSA_Q - 1) / 2 - *a0) >> 31) & MLDSA_Q;
 }
 
 /*
@@ -163,6 +175,21 @@ mldsa_poly_uniform(int32 r[MLDSA_N], const uchar rho[32], uchar i, uchar j)
 }
 
 /*
+ * a mod 5 for a from 0 to 15 (FIPS 204 Algorithm 15, CoeffFromHalfByte,
+ * needs it below 15), with no division: a is half a byte of the secret
+ * seed's expansion, a divide instruction takes time that depends on its
+ * operands, and "% 5" is one under a compiler asked for small code or
+ * not asked to optimise.  205/1024 is a little more than 1/5, and
+ * floor(205*a / 1024) is floor(a / 5) up to a = 15.
+ * tests/host/pq_nodivide_test.sh checks it, and for a divide.
+ */
+static int32
+mod5(int32 a)
+{
+	return a - ((205 * a) >> 10) * 5;
+}
+
+/*
  * Sample short polynomial with coefficients in [-eta, eta].
  * eta=4 for ML-DSA-65, eta=2 for ML-DSA-87.
  * Uses SHAKE-256 with (rhoprime || nonce).
@@ -196,11 +223,11 @@ mldsa_poly_uniform_eta(int32 r[MLDSA_N], const uchar rhoprime[64],
 				a = t & 0x0F;
 				b = t >> 4;
 				if(a < 15){
-					a = a % 5;
+					a = mod5(a);
 					r[ctr++] = 2 - a;
 				}
 				if(ctr < MLDSA_N && b < 15){
-					b = b % 5;
+					b = mod5(b);
 					r[ctr++] = 2 - b;
 				}
 			} else {
@@ -214,11 +241,16 @@ mldsa_poly_uniform_eta(int32 r[MLDSA_N], const uchar rhoprime[64],
 			}
 		}
 	}
+
+	/* the half bytes s1 and s2 are made of, and the state they come from */
+	secureZero(buf, sizeof(buf));
+	secureZero(&s, sizeof(s));
 }
 
 /*
  * Sample masking polynomial with coefficients in [-(gamma1-1), gamma1].
- * gamma1 = 2^17 for ML-DSA-65, 2^19 for ML-DSA-87.
+ * gamma1 = 2^19 for ML-DSA-65 and ML-DSA-87 (2^17 is ML-DSA-44's, which
+ * is not offered).
  */
 void
 mldsa_poly_uniform_gamma1(int32 r[MLDSA_N], const uchar seed[64],
@@ -288,6 +320,13 @@ mldsa_poly_uniform_gamma1(int32 r[MLDSA_N], const uchar seed[64],
 			r[2*i+1] = (1 << 19) - (int32)t1;
 		}
 	}
+
+	/*
+	 * buf is one polynomial of the mask y, and with the z and c of the
+	 * signature it masks, y gives s1; the state holds y's seed
+	 */
+	secureZero(buf, sizeof(buf));
+	secureZero(&s, sizeof(s));
 }
 
 /*
@@ -493,6 +532,7 @@ mldsa_poly_chknorm(const int32 r[MLDSA_N], int32 bound)
 /*
  * Pack hint polynomial (sparse representation).
  * Returns the number of nonzero hints (omega).
+ * The hints are part of the signature: its branches on them are public.
  */
 int
 mldsa_pack_hint(uchar *out, int outlen, const int32 h[][MLDSA_N], int k, int omega)

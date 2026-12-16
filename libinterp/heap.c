@@ -8,23 +8,89 @@ void	freearray(Heap*, int);
 void	freelist(Heap*, int);
 void	freemodlink(Heap*, int);
 void	freechan(Heap*, int);
-Type	Tarray = { 1, freearray, markarray, sizeof(Array) };
-Type	Tstring = { 1, freestring, noptrs, sizeof(String) };
-Type	Tlist = { 1, freelist, marklist, sizeof(List) };
-Type	Tmodlink = { 1, freemodlink, markheap, -1, 1, 0, 0, { 0x80 } };
-Type	Tchannel = { 1, freechan, markheap, sizeof(Channel), 1,0,0,{0x80} };
-Type	Tptr = { 1, 0, markheap, sizeof(WORD*), 1, 0, 0, { 0x80 } };
-Type	Tbyte = { 1, 0, 0, 1 };
-Type Tword = { 1, 0, 0, sizeof(WORD) };
-Type Tlong = { 1, 0, 0, sizeof(LONG) };
-Type Treal = { 1, 0, 0, sizeof(REAL) };
+Type	Tarray = { Permref, freearray, markarray, sizeof(Array) };
+Type	Tstring = { Permref, freestring, noptrs, sizeof(String) };
+Type	Tlist = { Permref, freelist, marklist, sizeof(List) };
+Type	Tmodlink = { Permref, freemodlink, markheap, -1, 1, 0, 0, { 0x80 } };
+Type	Tchannel = { Permref, freechan, markheap, sizeof(Channel), 1,0,0,{0x80} };
+Type	Tptr = { Permref, 0, markheap, sizeof(WORD*), 1, 0, 0, { 0x80 } };
+Type	Tbyte = { Permref, 0, 0, 1 };
+Type Tword = { Permref, 0, 0, sizeof(WORD) };
+Type Tlong = { Permref, 0, 0, sizeof(LONG) };
+Type Treal = { Permref, 0, 0, sizeof(REAL) };
 
-extern	Pool*	heapmem;
-extern	int	mutator;
 
 void	(*heapmonitor)(int, void*, ulong);
 
 #define	BIT(bt, nb)	(bt & (1<<nb))
+
+/*
+ * Release a Type's compiled initialize/destroy code.
+ *
+ * Whether that pointer can be freed depends on where this build's
+ * typecom() put it, which is a property of the BUILD, not of the
+ * architecture -- and the four places that used to do this inline all
+ * decided it on the architecture alone.
+ *
+ * The 64-bit JITs were given a blanket "never free it", with the
+ * workaround's own comment saying what it cost: "This leaks type code
+ * on module unload." The reason was real for a hosted build, where
+ * typecom() maps type code with mmap() and handing that pointer to
+ * free() panics the pool.
+ *
+ * The native kernel has no mmap. typecom() there calls malloc(), so the
+ * pointer is ordinary pool memory and the guard was suppressing a free
+ * that had been correct all along. It cost the whole pool, slowly:
+ * running a command loads a module, compiles its types and unloads it
+ * again, and every cycle left its type code behind. Measured on a Pi
+ * 3B+ with a loop spawning about twenty processes a second, the main
+ * pool grew 2 MB every six minutes, and walking it by allocation site
+ * put 7452 of the 7468 blocks gained over four minutes on this one
+ * malloc.
+ *
+ *
+ * 52b8f796 made this a no-op as an experiment (INFR-458): the board was
+ * calling through garbage function pointers, the theory was compiled
+ * code reading a Type's code address after the Type was freed, and the
+ * experiment was to put the leak back and see whether the panics
+ * stopped. They stopped -- but because of #622 (a proc preempted
+ * between clang's copy of x28 and its use, resumed on another core),
+ * found and fixed with the leak still in place. The experiment's own
+ * note said what to do in that case: the free goes straight back in.
+ *
+ * What the leak cost while it was in: any loop that loads modules is
+ * an out-of-memory in minutes (#641 -- an acceptance battery's leftover
+ * shell re-spawning cat 800 times a second took the 123 MB main pool
+ * in three and a half; /dev/memtags put 266,716 of 266,717 new blocks
+ * on typecom's malloc), and even a clean battery run left ~3 MB
+ * behind. If a garbage-pointer panic ever names freed type code again,
+ * /dev/memtags and the #622 detectors are both in the kernel to say so.
+ *
+ * Hosted builds (added when this met the hosted port of the same fix):
+ * On hosted 64-bit builds the JIT maps that code rather than mallocs
+ * it, so free() must not see it, and for a long time nothing released
+ * it at all: "this leaks type code on module unload", this file said,
+ * and it did -- about 52 KB for every command run, since a command
+ * loads a module, compiles its types and drops them again. Measured on
+ * Linux/arm64, 1000 commands in one emulator: resident +52 MB with the
+ * JIT, +0 without. Hosted arm64 now unmaps it (freetypejit, in
+ * comp-arm64.c, by a length typecom() keeps in front of the code).
+ * Hosted amd64 carves its type code from slabs that must stay near the
+ * text segment, so it cannot unmap per type; freetypejit in comp-amd64.c
+ * puts the block on a free list instead, and the next type compiled
+ * reuses it (#649).
+ */
+static void
+freetypecode(Type *t)
+{
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
+	freetypejit(t);		/* free() on a native kernel, munmap() hosted: comp-arm64.c and comp-riscv64.c know which */
+#elif !defined(INFERNO_NATIVE) && (defined(__x86_64__) || defined(_M_X64))
+	freetypejit(t);		/* hosted amd64: back to comp-amd64.c's free list, for the next type */
+#else
+	free(t->initialize);
+#endif
+}
 
 void
 freeptrs(void *v, Type *t)
@@ -129,10 +195,7 @@ freearray(Heap *h, int swept)
 		}
 	}
 	if(t->ref-- == 1) {
-#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
-		if(t->initialize == nil)
-#endif
-		free(t->initialize);
+		freetypecode(t);
 		free(t);
 	}
 }
@@ -152,10 +215,7 @@ freelist(Heap *h, int swept)
 			freeptrs(l->data, t);
 		t->ref--;
 		if(t->ref == 0) {
-#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
-			if(t->initialize == nil)
-#endif
-			free(t->initialize);
+			freetypecode(t);
 			free(t);
 		}
 	}
@@ -173,10 +233,7 @@ freelist(Heap *h, int swept)
 				freeptrs(l->data, t);
 			t->ref--;
 			if(t->ref == 0) {
-#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
-				if(t->initialize == nil)
-#endif
-				free(t->initialize);
+				freetypecode(t);
 				free(t);
 			}
 		}
@@ -217,20 +274,37 @@ freeheap(Heap *h, int swept)
 		freeptrs(H2D(void*, h), t);
 }
 
-void
-destroy(void *v)
+/*
+ * A block whose count reaches zero more than DDEPTH frees deep is
+ * not freed by recursion (that would grow the C stack without bound
+ * along a long list or chain).  It used to be abandoned, count zero,
+ * for the mark-and-sweep collector, which a busy VM may not run for
+ * a long time; dropping one deep structure then held all of it
+ * past the first DDEPTH levels.  It is queued here instead and the
+ * outermost destroy frees the queue, each entry again recursing at
+ * most DDEPTH deep.  The queue is drained before destroy returns,
+ * so the collector (which runs only between instructions) never
+ * sees a queued block.  If the queue cannot grow, the block is
+ * abandoned to the collector as before.
+ */
+enum
 {
-	Heap *h;
+	DDEPTH = 64,
+};
+
+/* the running VM's (interp.h): two VMs destroying at once each have their own */
+#define	dq	(VM->dq)
+#define	ndq	(VM->ndq)
+#define	dqlen	(VM->dqlen)
+#define	ddepth	(VM->ddepth)
+
+int	typesperm = 1;	/* until the first VM runs its first module: interp.h, Permref */
+
+static void
+destroyh(Heap *h, ulong pc)
+{
 	Type *t;
-
-	if(v == H)
-		return;
-
-	h = D2H(v);
-	{ Bhdr *b; D2B(b, h); }		/* consistency check */
-
-	if(--h->ref > 0 || gchalt > 64) 	/* Protect 'C' thread stack */
-		return;
+	Prog *p;
 
 	if(heapmonitor != nil)
 		heapmonitor(1, h, 0);
@@ -241,7 +315,86 @@ destroy(void *v)
 		gcunlock();
 		freetype(t);
 	}
+#ifdef INFERNO_NATIVE
+	USED(pc);
+	USED(p);
 	poolfree(heapmem, h);
+#else
+	p = currun();
+	poolfreepc(heapmem, h, pc, p != nil ? p->pid : 0);	/* who, for a block freed twice (alloc.c) */
+#endif
+}
+
+void
+destroy(void *v)
+{
+	Heap *h, **ndqp;
+
+	if(v == H)
+		return;
+
+	h = D2H(v);
+	{ Bhdr *b; D2B(b, h); }		/* consistency check */
+
+	if(--h->ref > 0)
+		return;
+
+	if(ddepth >= DDEPTH) {	/* Protect 'C' thread stack */
+		if(ndq == dqlen) {
+			ndqp = realloc(dq, (dqlen+256)*sizeof(Heap*));
+			if(ndqp == nil)
+				return;		/* the collector will find it */
+			dq = ndqp;
+			dqlen += 256;
+		}
+		dq[ndq++] = h;
+		return;
+	}
+
+	ddepth++;
+	destroyh(h, getcallerpc(&v));
+	if(ddepth == 1) {
+		while(ndq > 0)
+			destroyh(dq[--ndq], getcallerpc(&v));
+	}
+	ddepth--;
+}
+
+/*
+ * A free routine that releases the VM (freeFD, closing a channel that
+ * may block; devsrv's channels) lets another thread run the VM, and
+ * destroy, while its own destroy is part done: and the depth and queue
+ * above are the VM's, not the thread's. The other's destroy counted on
+ * from this one's depth; this one, back at its outermost level, saw the
+ * other's level still counted and did not drain the queue, then let
+ * the collector run (gcunlock), which freed the queued blocks (count
+ * zero) as garbage; the other then drained them, destroying freed
+ * memory (sysfuzz: a destroy faulting at H-16 in an exception's
+ * unwinding, under the JIT; one SEGV in two runs). So such a routine
+ * keeps its destroy state across the release, and whoever holds the
+ * VM meanwhile starts from none.
+ */
+void
+destroysave(Dsave *s)
+{
+	s->sdq = dq;
+	s->sndq = ndq;
+	s->sdqlen = dqlen;
+	s->sddepth = ddepth;
+	dq = nil;
+	ndq = dqlen = ddepth = 0;
+}
+
+void
+destroyrestore(Dsave *s)
+{
+	/* what any other thread left is idle: its destroys drained */
+	if(dq != nil && dq != s->sdq)
+		free(dq);
+	dq = s->sdq;
+	ndq = s->sndq;
+	dqlen = s->sdqlen;
+	ddepth = s->sddepth;
 }
 
 Type*
@@ -251,14 +404,15 @@ dtype(void (*destroy)(Heap*, int), int size, uchar *map, int mapsize)
 
 	t = malloc(sizeof(Type)+mapsize);
 	if(t != nil) {
-		t->ref = 1;
+		t->ref = typesperm ? Permref : 1;
 		t->free = destroy;
 		t->mark = markheap;
 		t->size = size;
 		t->np = mapsize;
 		t->initialize = nil;
 		t->destroy = nil;
-		memmove(t->map, map, mapsize);
+		if(mapsize > 0)
+			memmove(t->map, map, mapsize);
 	}
 	return t;
 }
@@ -286,12 +440,7 @@ freetype(Type *t)
 	if(t == nil || --t->ref > 0)
 		return;
 
-#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
-	/* JIT typecom() uses mmap/VirtualAlloc for type code; skip free() to avoid pool panic.
-	 * This leaks type code on module unload. */
-	if(t->initialize == nil)
-#endif
-	free(t->initialize);
+	freetypecode(t);
 	free(t);
 }
 
@@ -372,14 +521,42 @@ initmem(Type *t, void *vw)
 	}
 }
 
+enum {
+	Slicecharge	= 32*1024,	/* blocks from this size are charged to the time slice */
+	Slicebytes	= 2048,		/* an instruction's worth of one */
+};
+
+/*
+ * nheap, or nil if there is no memory: for a caller that holds something
+ * a raise would lose (libinterp has no error labels to give it back
+ * with).
+ */
 Heap*
-nheap(int n)
+nheapok(int n)
 {
 	Heap *h;
 
 	h = poolalloc(heapmem, sizeof(Heap)+n);
 	if(h == nil)
-		error(exHeap);
+		return nil;
+
+	/*
+	 * A time slice is a count of instructions, and one that makes
+	 * megabytes (found, and cleared by whoever asked) is one: 2048 of
+	 * them were a slice of a second. A large block is charged to the
+	 * slice in hand, an instruction for each Slicebytes of it. The
+	 * count is left at 2 at least, which is "run on to where a slice
+	 * may end" to the interpreter, the compiled code's next backward
+	 * branch or call, and a debugger's step cut short; 1 would stop
+	 * the interpreter where it stands (xec.c:/^xec). Outside a slice
+	 * the count is nobody's, and xec sets it afresh.
+	 */
+	if(n >= Slicecharge && R.IC > 2) {
+		if(R.IC - 2 > n/Slicebytes)
+			R.IC -= n/Slicebytes;
+		else
+			R.IC = 2;
+	}
 
 	h->t = nil;
 	h->ref = 1;
@@ -388,6 +565,33 @@ nheap(int n)
 		heapmonitor(0, h, n);
 
 	return h;
+}
+
+Heap*
+nheap(int n)
+{
+	Heap *h;
+
+	h = nheapok(n);
+	if(h == nil)
+		error(exHeap);
+	return h;
+}
+
+/*
+ * A Type's ref when it is used to allocate: positive and plausible, or
+ * in the band around Permref where shared types live (interp.h) -- an
+ * unlocked count there drifts but never leaves it. Anything else is a
+ * freed or corrupt Type.
+ */
+static int
+badtyperef(int ref)
+{
+	if(ref <= 0)
+		return 1;
+	if(ref <= 50000000)
+		return 0;
+	return ref < Permref/2 || ref > Permref + Permref/2;
 }
 
 Heap*
@@ -400,6 +604,7 @@ heapz(Type *t)
 		error(exHeap);
 
 	h->t = t;
+	if(badtyperef(t->ref)) panic("heap: Type %#p ref %d in use (size %d np %d) -- freed type?", t, t->ref, t->size, t->np);
 	t->ref++;
 	h->ref = 1;
 	h->color = mutator;
@@ -421,9 +626,25 @@ heap(Type *t)
 		error(exHeap);
 
 	h->t = t;
+	if(badtyperef(t->ref)) panic("heap: Type %#p ref %d in use (size %d np %d) -- freed type?", t, t->ref, t->size, t->np);
 	t->ref++;
 	h->ref = 1;
 	h->color = mutator;
+	/*
+	 * Zero the cell.  The Dis `new` instruction is specified to leave
+	 * non-pointer slots undefined, and that is exactly what happened:
+	 * initmem() rewrites the pointer slots to H, and the scalars between
+	 * them kept whatever the recycled pool block last held.  Limbo's
+	 * `ref T` with no initializer compiled to INEW (it is INEWZ now), so
+	 * every integer member of such an adt was a function of allocation
+	 * history -- which is why the interpreter and the JIT disagreed about
+	 * which of Charon's Box fields were -1, and why a grid column
+	 * collapsed.  Zeroing here makes INEW match INEWZ, as newa() already
+	 * matches newaz(), closing the gap for bytecode from any compiler,
+	 * and no caller can have depended on the garbage.  t->size is the
+	 * exact size handed to poolalloc() above.
+	 */
+	memset(H2D(void*, h), 0, t->size);
 	if(t->np)
 		initmem(t, H2D(void*, h));
 	if(heapmonitor != nil)
@@ -435,9 +656,37 @@ Heap*
 heaparray(Type *t, int sz)
 {
 	Heap *h;
+	uint maxalloc;
+
+	/*
+	 * The size is an int, and so is the product: the callers that
+	 * have a program's number (a channel's buffer) are held to what
+	 * nheap can be asked for, as xec.c's acheck holds an array's.
+	 */
+	if(sz < 0 || t->size < 0)
+		error(exNegsize);
+	maxalloc = ~0U >> 1;
+	if(t->size != 0 && (uint)sz > (maxalloc - sizeof(Array) - sizeof(Heap)) / (uint)t->size)
+		error(exHeap);
+	h = heaparrayok(t, sz);
+	if(h == nil)
+		error(exHeap);
+	return h;
+}
+
+/*
+ * heaparray for a size already checked (as above, or acheck), or nil
+ * if there is no memory.
+ */
+Heap*
+heaparrayok(Type *t, int sz)
+{
+	Heap *h;
 	Array *a;
 
-	h = nheap(sizeof(Array) + (t->size*sz));
+	h = nheapok(sizeof(Array) + (t->size*sz));
+	if(h == nil)
+		return nil;
 	h->t = &Tarray;
 	Tarray.ref++;
 	a = H2D(Array*, h);
@@ -461,6 +710,7 @@ initarray(Type *t, Array *a)
 	int i;
 	uchar *p;
 
+	if(badtyperef(t->ref)) panic("heap: Type %#p ref %d in use (size %d np %d) -- freed type?", t, t->ref, t->size, t->np);
 	t->ref++;
 	if(t->np == 0)
 		return;
@@ -489,6 +739,7 @@ arraycpy(Array *sa)
 	Tarray.ref++;
 	da = H2D(Array*, dh);
 	da->t = sa->t;
+	if(badtyperef(da->t->ref)) panic("heap: Type %#p ref %d in use (array) -- freed type?", da->t, da->t->ref);
 	da->t->ref++;
 	da->len = sa->len;
 	da->root = H;

@@ -216,6 +216,15 @@ tfreelater(Node *n)
 	}
 }
 
+/*
+ * are temporaries waiting for tfreenow?
+ */
+int
+tpending(void)
+{
+	return ntoz != nil;
+}
+
 void
 tfreenow()
 {
@@ -685,6 +694,34 @@ sameaddr(Node *n, Node *m)
 	return a.offset == b.offset && a.reg == b.reg && a.decl == b.decl;
 }
 
+/*
+ * can n's address be kept while other code runs: by a receive, a send
+ * or an alt while they block, by a load while it reads the file, by a
+ * call as where its result goes?  The frame and the module's data stay
+ * where they are.  So does an object that a pointer temporary of this
+ * frame holds (one being built, a call's result): nothing else can
+ * reach the temporary to drop it.  And so does where this function's
+ * own result goes: its caller asked the same.  An array's element, or
+ * a field of what a variable names, does not: the array or the object
+ * can be freed meanwhile, and the address is then of freed memory.
+ */
+int
+stayput(Node *n)
+{
+	Decl *d;
+
+	if(n->addable < Ralways)
+		return 1;
+	if(n->addable != Radr)
+		return 0;
+	d = genaddr(n).decl;
+	if(d == nil)
+		return 0;
+	if(d == retnode.decl)
+		return 1;
+	return d->tref != 0 && tattr[d->ty->kind].isptr;
+}
+
 long
 resolvedesc(Decl *mod, long length, Decl *decls)
 {
@@ -819,6 +856,11 @@ resolvepcs(Inst *inst)
 		}
 		r = in->s.reg;
 		off = in->s.offset;
+		if(in->sm == Ampind && r >= MaxReg && off < MaxReg && !fixtemps(in->op)){
+			/* a global's pointer past 16 bits: through a temporary */
+			in = rewriteind(in, 0, STemp, pc++);
+			r = in->s.reg;
+		}
 		if((in->sm == Afpind || in->sm == Ampind)
 		&& (r >= MaxReg || off >= MaxReg))
 			fatal("big offset in %I\n", in);
@@ -881,6 +923,10 @@ warn(in->src.start, "possible bug: temp m too big in %I: %ld %ld %d\n", in, in->
 		}
 		r = in->d.reg;
 		off = in->d.offset;
+		if(in->dm == Ampind && r >= MaxReg && off < MaxReg && !fixtemps(in->op)){
+			in = rewriteind(in, 1, DTemp, pc++);
+			r = in->d.reg;
+		}
 		if((in->dm == Afpind || in->dm == Ampind)
 		&& (r >= MaxReg || off >= MaxReg))
 			fatal("big offset in %I\n", in);
@@ -934,6 +980,54 @@ rewritesrcreg(Inst *in, int op, int treg, int pc)
 	in->pc = pc;
 	in->reach = 1;
 	in->block = new->block;
+	return new;
+}
+
+/*
+ * whether an instruction takes operands of its own in STemp and DTemp
+ * (genfixop's fixed-point ones)
+ */
+int
+fixtemps(int op)
+{
+	return op >= IMULX && op <= ICVTXF;
+}
+
+/*
+ * an operand off(r(mp)) whose module data offset r does not fit an
+ * instruction's 16 bits: the pointer moved to treg in the frame first,
+ * and the operand off(treg(fp)); the move takes in's place, so a
+ * branch to in reaches it (d: the destination operand, else the source)
+ */
+Inst*
+rewriteind(Inst *in, int d, int treg, int pc)
+{
+	Inst *new;
+
+	new = allocmem(sizeof(*in));
+	*new = *in;
+
+	*in = zinst;
+	in->src = new->src;
+	in->next = new;
+	in->op = IMOVW;
+	in->sm = Amp;
+	in->dm = Afp;
+	in->d.reg = treg;
+	in->pc = pc;
+	in->reach = 1;
+	in->block = new->block;
+	if(d){
+		in->s.reg = new->d.reg;
+		new->dm = Afpind;
+		new->d.reg = treg;
+		new->d.decl = nil;
+	}else{
+		in->s.reg = new->s.reg;
+		new->sm = Afpind;
+		new->s.reg = treg;
+		new->s.decl = nil;
+	}
 	return new;
 }
 

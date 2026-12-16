@@ -1,5 +1,5 @@
 rule=NET_EGRESS_IMPLICIT
 	severity=medium
 	require='dials_net mcproviders_empty'
-	message='A tool dials the network with no caps.mcproviders allowlist constraining the peers it may reach.'
+	message='A tool dials the network and caps.mcproviders is empty: nothing in the grant records that this agent is meant to reach the network (the tool itself limits peers to public addresses; mcproviders is not a peer allowlist).'
 	fix='set caps.mcproviders to the permitted endpoints, or remove the dialing tool'

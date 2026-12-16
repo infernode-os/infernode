@@ -13,7 +13,7 @@ tickets (INFR-264…271) point back here.
 ## 1. Why this exists
 
 InferNode needs real-world video feeds (camera, screen-share, media walls). Those
-are H.264/HEVC/AV1. The MPEG-1 spike (`docs/MULTIPLEXED-VIDEO-SPIKE.md`) proved
+are H.264/HEVC/AV1. The MPEG-1 spike (`docs/history/MULTIPLEXED-VIDEO-SPIKE.md`) proved
 the *render* half of the problem by porting Inferno 2e's **pure-Limbo MPEG-1
 decoder that runs inside the Dis VM** and blitting `YCbCr` frames through a
 masked pane. That approach does not extend to modern codecs:
@@ -85,9 +85,10 @@ dropped in favour of plain offset-addressed I420 — simpler, and it makes the
 frame file random access, which is what buys seek/DVR/multi-viewer sync):
 
 ```
-/mnt/video/<id>/ctl      # write: "open <file.y4m>" | "play [<cmd> arg...]"
-                         #        "play" | "pause" | "stop"
+/mnt/video/<id>/ctl      # write: "play" | "pause" | "stop"
                          #        "seek <ms>|+<ms>|-<ms>" | "live"
+                         #        (the source is vid9p's command line:
+                         #        a file, -r file, -c cmd; ctl names none)
 /mnt/video/<id>/fmt      # read:  "<w> <h> i420 <fps>"
 /mnt/video/<id>/frame    # read:  raw I420; frame N is framesize bytes at
                          #        offset N*framesize (framesize = w*h*3/2).
@@ -97,6 +98,8 @@ frame file random access, which is what buys seek/DVR/multi-viewer sync):
                          #        window errors "frame expired".
 /mnt/video/<id>/status   # read:  "<src> w= h= framesize= frames= first= eof=
                          #        state= pos= t= follow="  (one line)
+/mnt/video/<id>/layer/   # empty as served: what is drawn over the frames
+                         #        is bound here, a file a layer (#1095)
 ```
 
 Mirrors the InferNode `ctl`+data idiom (`appl/cmd/llmsrv.b`,
@@ -142,6 +145,23 @@ and none adding pixel code:
   transport buttons (play/pause/stop/±5s + position label), each press one ctl
   write. Compose beside a `video-pane` over the same mount.
 
+What is drawn over the frames is the feed's `layer/` directory, composed by
+the name space (#1095, [layers(2)](../man/2/layers)): each file there is a
+layer of text records (box, line, text, point), stacked in the union's
+order. `vidplay9p` and `video-pane` both draw it, through `layers.m`:
+
+```
+; bind -a /mnt/vision/1/layer /mnt/video/0/layer    # a detector's boxes, on top
+; bind -b /n/remote/mask /mnt/video/0/layer         # a layer underneath
+; unmount /mnt/vision/1/layer /mnt/video/0/layer    # gone
+```
+
+A layer's `frame=N` is the feed's frame N, as the frame file numbers it, the
+same for every reader on every machine. A live feed (camsrv's camera, with no
+`pos=`) numbers its frames the same way: it keeps the last few, `status` gives
+`frames=` (one past the newest) and `first=`, and a live reader starts at the
+newest and skips ahead when it falls behind ("frame expired").
+
 The player and the feed wall are **crystallisations**, not applications:
 `/lib/matrix/compositions/video-player` (pane + ctl over one mount) and
 `video-live` (pane + ctl per live feed). See `docs/matrix-architecture.md`.
@@ -174,8 +194,8 @@ Threat model priority is adversarial input and protocol/emulator compromise
   MUST use keyring auth (`mount -k <keyfile>`), consistent with serve-llm
   (INFR-16) and the `lib/sh` profiles. The shipped/headless posture keeps auth
   on — never expose `/mnt/video` anonymously off-box.
-- **Not ring-fenced.** This is a general capability and ships normally; it is not
-  part of `tests/agent-harness/`.
+- **Not ring-fenced.** This is a general capability and ships normally; it is
+  not part of the external escape-room campaign harness.
 
 ## 5. The 9P boundary decision (recorded)
 
@@ -232,7 +252,7 @@ spike's limitations.)
 | 3b — render `/mnt/video` via mpeg path (`vidplay9p` + Matrix `video-pane`/`video-ctl`) | INFR-268 | ✅ done (player + live wall as crystallisations) |
 | 4 — Rust-native 9P server | INFR-267 | to do |
 | 5 — kernel fold-in (ABI TBD) | INFR-269 | blocked |
-| 6 — live RTSP ingest | INFR-271 | ◑ URL/RTSP core + `vid9p -c` live spawn landed; UDP MPEG-TS validated end-to-end (demo-live.sh); a real `rtsp://` source still unexercised |
+| 6 — live RTSP ingest | INFR-271 | ◑ URL/RTSP core + `vid9p -c` live spawn landed; UDP MPEG-TS validated end-to-end (tools/demo/demo-live.sh); a real `rtsp://` source still unexercised |
 | chore — FFmpeg 7 / version-flexible pin | INFR-270 | to do |
 
 `◑` = partially landed. INFR-265's hardware decode is structurally complete

@@ -107,6 +107,45 @@ dispath(void)
 	Bwrite(bout, sp, strlen(sp)+1);
 }
 
+/*
+ * The digests of the signatures, for a loader that compares them: a
+ * count, then SIGDLEN bytes for each entry of the link section in its
+ * order and each entry of each import table in theirs (dismod's and
+ * disldt's loops).  It follows the source path, the last thing a
+ * loader that knows nothing of it reads, so such a loader still takes
+ * the module.
+ */
+void
+dissigs(Decl *m, Decl *ds)
+{
+	int pass, n;
+	Decl *d, *id;
+
+	n = 0;
+	for(pass = 0; pass < 2; pass++){
+		if(pass)
+			discon(n);
+		for(id = m->ty->tof->ids; id != nil; id = id->next){
+			if(pass)
+				Bwrite(bout, signdigest(id), SIGDLEN);
+			else
+				n++;
+		}
+		for(d = ds; d != nil; d = d->next){
+			if(d->store != Dglobal || d->init == nil)
+				continue;
+			for(id = d->init->decl->ty->ids; id != nil; id = id->next){
+				if(!ldtentry(d->init->decl, id))
+					continue;
+				if(pass)
+					Bwrite(bout, signdigest(id), SIGDLEN);
+				else
+					n++;
+			}
+		}
+	}
+}
+
 void
 disentry(Decl *e)
 {
@@ -159,6 +198,17 @@ disvar(long size, Decl *d)
 		print("%lld data bytes start %lld\n", Boffset(bout) - fileoff, fileoff);
 }
 
+/*
+ * is id an entry of the link table ldt?
+ * the tagged entries addiface puts in an interface are
+ * implemented only by this module; only $self links them.
+ */
+int
+ldtentry(Decl *ldt, Decl *id)
+{
+	return id->tag == 0 || ldt == selfldt;
+}
+
 void
 disldt(long size, Decl *ds)
 {
@@ -183,8 +233,14 @@ disldt(long size, Decl *ds)
 			n = d->init;
 			if(n->ty->kind != Tiface)
 				nerror(n, "disldt: not Tiface");
-			discon(n->val);
+			m = 0;
+			for(id = n->decl->ty->ids; id != nil; id = id->next)
+				if(ldtentry(n->decl, id))
+					m++;
+			discon(m);
 			for(id = n->decl->ty->ids; id != nil; id = id->next){
+				if(!ldtentry(n->decl, id))
+					continue;
 				disword(sign(id));
 				if(id->dot->ty->kind == Tadt){
 					s = id->dot->sym;

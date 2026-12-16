@@ -47,90 +47,6 @@ isdotdot(char *p)
 	return p[0]=='.' && p[1]=='.' && p[2]=='\0';
 }
 
-int
-incref(Ref *r)
-{
-	int x;
-
-	lock(&r->lk);
-	x = ++r->ref;
-	unlock(&r->lk);
-	return x;
-}
-
-int
-decref(Ref *r)
-{
-	int x;
-
-	lock(&r->lk);
-	x = --r->ref;
-	unlock(&r->lk);
-	if(x < 0) 
-		panic("decref, pc=0x%lux", getcallerpc(&r));
-
-	return x;
-}
-
-/*
- * Rather than strncpy, which zeros the rest of the buffer, kstrcpy
- * truncates if necessary, always zero terminates, does not zero fill,
- * and puts ... at the end of the string if it's too long.  Usually used to
- * save a string in up->genbuf;
- */
-void
-kstrcpy(char *s, char *t, int ns)
-{
-	int nt;
-
-	if(s == nil || t == nil || ns <= 0)
-		return;
-	nt = strlen(t);
-	if(nt+1 <= ns){
-		memmove(s, t, nt+1);
-		return;
-	}
-	/* too long */
-	if(ns < 4){
-		/* but very short! */
-		strncpy(s, t, ns);
-		return;
-	}
-	/* truncate with ... at character boundary (very rare case) */
-	memmove(s, t, ns-4);
-	ns -= 4;
-	s[ns] = '\0';
-	/* look for first byte of UTF-8 sequence by skipping continuation bytes */
-	while(ns>0 && (s[--ns]&0xC0)==0x80)
-		;
-	strcpy(s+ns, "...");
-}
-
-int
-emptystr(char *s)
-{
-	return s == nil || s[0] == '\0';
-}
-
-/*
- * Atomically replace *p with copy of s
- */
-void
-kstrdup(char **p, char *s)
-{
-	int n;
-	char *t, *prev;
-
-	n = strlen(s)+1;
-	t = kmalloc(n);
-	if(t == nil)
-		panic("kstrdup: no memory");
-	memmove(t, s, n);
-	prev = *p;
-	*p = t;
-	free(prev);
-}
-
 static char isfrog[256]=
 {
 	/*NUL*/	1, 1, 1, 1, 1, 1, 1, 1,
@@ -151,6 +67,22 @@ chandevinit(void)
 
 	for(i=0; devtab[i] != nil; i++)
 		devtab[i]->init();
+}
+
+/*
+ *  c's fid stays with a server that has not answered its clunk: a dying
+ *  Prog's clunk or remove left orphaned by devmnt (mountio), the fid
+ *  given up on and the call on the queue for its reply.  c goes back on
+ *  the free list, and its next user would walk to that fid again while
+ *  the server may still hold it ("fid in use", the mount's next walks
+ *  failing).  c takes a fid not used before.
+ */
+void
+chanfidretire(Chan *c)
+{
+	lock(&chanalloc.l);
+	c->fid = ++chanalloc.fid;
+	unlock(&chanalloc.l);
 }
 
 Chan*
@@ -193,6 +125,7 @@ newchan(void)
 	c->mqid.path = 0;
 	c->mqid.vers = 0;
 	c->mqid.type = 0;
+	c->mflag = 0;
 	c->name = 0;
 	return c;
 }
@@ -293,6 +226,35 @@ cnamepush(Cname *n, Chan *mp)
 	n->mlen++;
 }
 
+/*
+ * Record a mount crossed at the current path element.  walk() can discover a
+ * mount either while walking a batch of names or at the start of the next
+ * iteration.  The latter consumes no name, so it belongs in the most recent
+ * slot rather than a new one.  A later crossing at the same element replaces
+ * the earlier one: ".." must undo the mount most recently entered.
+ */
+static Cname*
+cnamecross(Cname *n, Chan *mp)
+{
+	Cname *new;
+	int i;
+
+	if(mp == nil || n->mlen == 0)
+		return n;
+	if(n->r.ref > 1){
+		new = newcname(n->s);
+		mtptcopy(new, n);
+		cnameclose(n);
+		n = new;
+	}
+	i = n->mlen - 1;
+	if(n->mtpt[i] != nil)
+		cclose(n->mtpt[i]);
+	n->mtpt[i] = mp;
+	incref(&mp->r);
+	return n;
+}
+
 void
 cnameclose(Cname *n)
 {
@@ -337,8 +299,17 @@ addelem(Cname *n, char *s)
 		n->s[n->len++] = '/';
 	memmove(n->s+n->len, s, i+1);
 	n->len += i;
-	if(isdotdot(s))
+	if(isdotdot(s)){
 		cleancname(n);
+		/* Drop the child before undomount() examines the parent slot. */
+		if(n->mlen > 1){
+			n->mlen--;
+			if(n->mtpt[n->mlen] != nil){
+				cclose(n->mtpt[n->mlen]);
+				n->mtpt[n->mlen] = nil;
+			}
+		}
+	}
 	return n;
 }
 
@@ -405,6 +376,10 @@ cunique(Chan *c)
 		cclose(c);
 		c = nc;
 	}
+	if(c->umh != nil){
+		putmhead(c->umh);
+		c->umh = nil;
+	}
 
 	return c;
 }
@@ -463,13 +438,30 @@ newmhead(Chan *from)
 	return mh;
 }
 
+/* whether m has more than one mount */
+static int
+ismultiunion(Mhead *m)
+{
+	int multi;
+
+	if(m == nil)
+		return 0;
+	rlock(&m->lock);
+	multi = m->mount != nil && m->mount->next != nil;
+	runlock(&m->lock);
+	return multi;
+}
+
 int
 cmount(Chan *new, Chan *old, int flag, char *spec)
 {
 	Pgrp *pg;
-	int order, flg;
+	int order, flg, isunion;
 	Mhead *m, **l, *mh;
-	Mount *nm, *f, *um, **h;
+	Mount *nm, *f, *um, **h, *om;
+	Mount *volatile snap;
+	Mount *volatile made;
+	int mid;
 
 	if(QTDIR & (old->qid.type^new->qid.type))
 		error(Emount);
@@ -500,9 +492,71 @@ if(old->umh)
 	 * This is far more complicated than it should be, but I don't
 	 * see an easier way at the moment.		-rsc
 	 */
-	if((flag&MCREATE) && mh && mh->mount
-	&& (mh->mount->next || !(mh->mount->mflag&MCREATE)))
-		error(Emount);
+	/*
+	 * The mounts of the directory being bound are read here, under
+	 * its lock, and what is copied below is this copy. They were read
+	 * with no lock of theirs held, here and where the union is copied:
+	 * an unmount of that directory by another process of the name
+	 * space, between the two, left a nil to follow or a mount that had
+	 * been freed. The lock is let go before the target's is taken:
+	 * the two may be one (bind /a /a).
+	 */
+	snap = nil;
+	isunion = 0;
+	if(mh != nil){
+		rlock(&mh->lock);
+		if(waserror()){
+			runlock(&mh->lock);
+			mountfree(snap);
+			nexterror();
+		}
+		if(mh->mount != nil){
+			if((flag&MCREATE)
+			&& (mh->mount->next || !(mh->mount->mflag&MCREATE)))
+				error(Emount);
+			isunion = 1;
+			h = (Mount**)&snap;
+			for(um = mh->mount->next; um != nil; um = um->next){
+				f = newmount(nil, um->to, um->mflag, um->spec);
+				*h = f;
+				h = &f->next;
+			}
+		}
+		poperror();
+		runlock(&mh->lock);
+	}
+	made = nil;
+	if(waserror()){
+		mountfree(snap);
+		mountfree(made);
+		nexterror();
+	}
+
+	/*
+	 * The new mounts are made here, before the name space is locked
+	 * and before a head for them is in its table: newmount raises
+	 * when there is no memory.  They were made after, under the
+	 * head's lock: a head just made for an MREPL bind was then left
+	 * in the table with no mount, which the next walk to that
+	 * directory followed, nil.
+	 */
+	nm = newmount(nil, new, flag, spec);
+	made = nm;
+	if(isunion) {
+		/*
+		 *  copy a union when binding it onto a directory
+		 */
+		flg = order | (flag&MREADONLY);
+		if(order == MREPL)
+			flg = MAFTER | (flag&MREADONLY);
+		h = &nm->next;
+		for(um = snap; um; um = um->next) {
+			f = newmount(nil, um->to,
+				flg | (um->mflag&MREADONLY), um->spec);
+			*h = f;
+			h = &f->next;
+		}
+	}
 
 	pg = up->env->pgrp;
 	wlock(&pg->ns);
@@ -518,43 +572,55 @@ if(old->umh)
 		/*
 		 *  nothing mounted here yet.  create a mount
 		 *  head and add to the hash table.
+		 *
+		 *  The head goes into the table whole or not at all,
+		 *  and the name space is unlocked if it cannot be
+		 *  made: making it, and the old node's mount, can
+		 *  raise, and did with the name space's lock held and
+		 *  no handler to let it go.  Every look-up in that
+		 *  name space then waited for ever.
 		 */
+		if(waserror()){
+			wunlock(&pg->ns);
+			nexterror();
+		}
 		m = newmhead(old);
-		*l = m;
 
 		/*
 		 *  if this is a union mount, add the old
 		 *  node to the mount chain.
 		 */
-		if(order != MREPL)
+		if(order != MREPL){
+			if(waserror()){
+				putmhead(m);
+				nexterror();
+			}
 			m->mount = newmount(m, old, 0, 0);
+			poperror();
+		}
+		poperror();
+		*l = m;
 	}
 	wlock(&m->lock);
-	if(waserror()){
-		wunlock(&m->lock);
-		nexterror();
-	}
 	wunlock(&pg->ns);
 
-	nm = newmount(m, new, flag, spec);
-	if(mh != nil && mh->mount != nil) {
-		/*
-		 *  copy a union when binding it onto a directory
-		 */
-		flg = order;
-		if(order == MREPL)
-			flg = MAFTER;
-		h = &nm->next;
-		um = mh->mount;
-		for(um = um->next; um; um = um->next) {
-			f = newmount(m, um->to, flg, um->spec);
-			*h = f;
-			h = &f->next;
-		}
-	}
+	/* nothing below raises */
+	for(f = nm; f != nil; f = f->next)
+		f->head = m;
+	made = nil;
 
+	/*
+	 * What MREPL replaces is freed once m->lock is let go, not under
+	 * it: freeing a mount closes its channel, and a channel on a 9P
+	 * mount is clunked by an RPC that waits for the server. Under the
+	 * lock, whoever wanted it waited too: devprog's ns and fd files
+	 * read a Prog's mounts holding the VM, so a server in that VM
+	 * could not answer the clunk, and every Prog in it stopped
+	 * (tools/sysfuzz -d, memfs).
+	 */
+	om = nil;
 	if(m->mount && order == MREPL) {
-		mountfree(m->mount);
+		om = m->mount;
 		m->mount = 0;
 	}
 
@@ -573,9 +639,13 @@ if(old->umh)
 		m->mount = nm;
 	}
 
+	mid = nm->mountid;
 	wunlock(&m->lock);
 	poperror();
-	return nm->mountid;
+	mountfree(snap);
+	if(om != nil)
+		mountfree(om);
+	return mid;
 }
 
 void
@@ -612,14 +682,23 @@ cunmount(Chan *mnt, Chan *mounted)
 		error(Eunmount);
 	}
 
+	/*
+	 * As in cmount, what is taken off is freed with the locks let go:
+	 * it can wait on a 9P server. The mount point (m->from) is the
+	 * head's for as long as there is a head, and is closed with it
+	 * (putmhead): closed here, it was closed under whoever had found
+	 * the head a moment before and went on to put it in a path (a
+	 * walk crossing the mount point), which then held, and later
+	 * closed again, a channel that had been freed.
+	 */
 	wlock(&m->lock);
 	if(mounted == 0) {
 		*l = m->hash;
 		wunlock(&pg->ns);
-		mountfree(m->mount);
+		f = m->mount;
 		m->mount = nil;
-		cclose(m->from);
 		wunlock(&m->lock);
+		mountfree(f);
 		putmhead(m);
 		return;
 	}
@@ -631,17 +710,17 @@ cunmount(Chan *mnt, Chan *mounted)
 		  (f->to->mchan && eqchan(f->to->mchan, mounted, 1))) {
 			*p = f->next;
 			f->next = 0;
-			mountfree(f);
 			if(m->mount == nil) {
 				*l = m->hash;
-				cclose(m->from);
 				wunlock(&m->lock);
 				wunlock(&pg->ns);
+				mountfree(f);
 				putmhead(m);
 				return;
 			}
 			wunlock(&m->lock);
 			wunlock(&pg->ns);
+			mountfree(f);
 			return;
 		}
 		p = &f->next;
@@ -658,11 +737,30 @@ cclone(Chan *c)
 	Walkqid *wq;
 
 	wq = devtab[c->type]->walk(c, nil, nil, 0);
-	if(wq == nil)
+	if(wq == nil){
+		/*
+		 * A mounted server that refuses the walk says why in an
+		 * Rerror, and mntwalk returns nil with that reason still in
+		 * errstr -- which "clone failed" then overwrote, so the one
+		 * fact needed to diagnose it was thrown away (#650: opens on
+		 * /tmp failing one time in 300 after processes were killed
+		 * mid-request, and no way to tell "fid in use" from anything
+		 * else). Only for devmnt: another device's nil leaves errstr
+		 * whatever it was before, which is nobody's reason.
+		 */
+		/*
+		 * errstr can be the argument as it stands: errorf formats
+		 * into a buffer of its own, bounded, and only then does
+		 * error() copy the result over errstr.
+		 */
+		if(devtab[c->type]->dc == 'M' && up->env->errstr[0] != 0)
+			errorf("clone failed: %s", up->env->errstr);
 		error("clone failed");
+	}
 	nc = wq->clone;
 	free(wq);
 	nc->name = c->name;
+	nc->mflag = c->mflag;
 	if(c->name)
 		incref(&c->name->r);
 	return nc;
@@ -672,7 +770,8 @@ int
 findmount(Chan **cp, Mhead **mp, int type, int dev, Qid qid)
 {
 	Pgrp *pg;
-	Mhead *m;
+	Mhead *m, *omh;
+	Chan *oc;
 
 	pg = up->env->pgrp;
 	rlock(&pg->ns);
@@ -684,18 +783,30 @@ if(m->from == nil){
 	continue;
 }
 		if(eqchantdqid(m->from, type, dev, qid, 1)) {
+			if(m->mount == nil){
+				/* not to be: a head in the table has a mount */
+				runlock(&m->lock);
+				continue;
+			}
 			runlock(&pg->ns);
+			/*
+			 * What these replace is let go once this head's lock
+			 * is: letting go of a head can now close its mount
+			 * point, and closing a channel can wait on a server.
+			 */
+			omh = nil;
 			if(mp != nil){
 				incref(&m->r);
-				if(*mp != nil)
-					putmhead(*mp);
+				omh = *mp;
 				*mp = m;
 			}
-			if(*cp != nil)
-				cclose(*cp);
+			oc = *cp;
 			incref(&m->mount->to->r);
 			*cp = m->mount->to;
 			runlock(&m->lock);
+			if(oc != nil)
+				cclose(oc);
+			putmhead(omh);
 			return 1;
 		}
 		runlock(&m->lock);
@@ -706,9 +817,43 @@ if(m->from == nil){
 }
 
 int
-domount(Chan **cp, Mhead **mp)
+domount(Chan **cp, Mhead **mp, Cname **name)
 {
-	return findmount(cp, mp, (*cp)->type, (*cp)->dev, (*cp)->qid);
+	if(!findmount(cp, mp, (*cp)->type, (*cp)->dev, (*cp)->qid))
+		return 0;
+	if(name != nil)
+		*name = cnamecross(*name, (*mp)->from);
+	return 1;
+}
+
+static int
+mheadflag(Mhead *m)
+{
+	int flag;
+
+	if(m == nil)
+		return 0;
+	rlock(&m->lock);
+	flag = m->mount != nil ? m->mount->mflag : 0;
+	runlock(&m->lock);
+	return flag;
+}
+
+int
+mutatingmode(int mode)
+{
+	int rwmode;
+
+	rwmode = mode & 3;
+	return rwmode == OWRITE || rwmode == ORDWR ||
+		(mode & (OTRUNC|ORCLOSE));
+}
+
+void
+checkwritable(Chan *c)
+{
+	if(c->mflag & MREADONLY)
+		error(Eperm);
 }
 
 Chan*
@@ -746,9 +891,8 @@ undomount(Chan *c, Cname *name)
 		return nc;
 	}
 
-	name->mlen--;
-	nc = name->mtpt[name->mlen];
-	name->mtpt[name->mlen] = nil;
+	nc = name->mtpt[name->mlen-1];
+	name->mtpt[name->mlen-1] = nil;
 	if(nc == nil)
 		return c;	/* no mount crossed at this element — the device's parent is correct */
 	cclose(c);
@@ -756,15 +900,55 @@ undomount(Chan *c, Cname *name)
 }
 
 /*
+ * cunique() and a device's walk for walk(), which fails and does not
+ * raise: nil if they raised, the reason in the error string.  A copy
+ * that cannot be made leaves c the caller's to close (cunique raises
+ * before it closes what it was given).
+ */
+static Chan*
+cuniquenoerr(Chan *c)
+{
+	Chan *nc;
+
+	if(waserror())
+		return nil;
+	nc = cunique(c);
+	poperror();
+	return nc;
+}
+
+static Walkqid*
+devwalknoerr(Chan *c, char **names, int nnames)
+{
+	Walkqid *wq;
+
+	if(waserror())
+		return nil;
+	wq = devtab[c->type]->walk(c, nil, names, nnames);
+	poperror();
+	return wq;
+}
+
+/*
  * Either walks all the way or not at all.  No partial results in *cp.
  * *nerror is the number of names to display in an error message.
+ *
+ * It does not raise, and namec depends on that.  It did: the copy of a
+ * channel taken where a mount point is crossed, and of the one walked
+ * to, is a walk of no names, which raises when a 9P server refuses it,
+ * when its connection has hung up and when the caller is interrupted.
+ * Nothing here caught it, and what the walk held went with it: the
+ * channel walked to so far, the name, the mount heads and the mounted
+ * channel, for every look-up of a name below a mount whose server had
+ * gone.  A device's own walk raises too, if it must wait for memory and
+ * is interrupted: in a union that was with the head's lock held.
  */
 static char Edoesnotexist[] = "does not exist";
 int
 walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 {
-	int dev, didmount, dotdot, i, n, nhave, ntry, type;
-	Chan *c, *nc;
+	int dev, didmount, dotdot, i, mflag, n, nhave, ntry, type;
+	Chan *c, *nc, *uc;
 	Cname *cname;
 	Mount *f;
 	Mhead *mh, *nmh;
@@ -810,12 +994,13 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
   	 */
 	didmount = 0;
 	for(nhave=0; nhave<nnames; nhave+=n){
+		mflag = c->mflag;
 		if((c->qid.type&QTDIR)==0){
 			if(nerror)
 				*nerror = nhave;
 			cnameclose(cname);
 			cclose(c);
-			strcpy(up->env->errstr, Enotdir);
+			kstrcpy(up->env->errstr, Enotdir, ERRMAX);
 			if(mh != nil)
 				putmhead(mh);
 			return -1;
@@ -836,26 +1021,34 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 		}
 
 		if(!dotdot && !nomount && !didmount)
-			domount(&c, &mh);
+			if(domount(&c, &mh, &cname)){
+				mflag = mheadflag(mh);
+			}
 
 		type = c->type;
 		dev = c->dev;
 
-		if((wq = devtab[type]->walk(c, nil, names+nhave, ntry)) == nil){
+		if((wq = devwalknoerr(c, names+nhave, ntry)) == nil){
 			/* try a union mount, if any */
 			if(mh && !nomount){
 				/*
 				 * mh->mount == c, so start at mh->mount->next
 				 */
+				/*
+				 * unless it was unmounted while that walk waited
+				 * for its answer: then there is no mount, and
+				 * following it was a nil dereference
+				 */
 				rlock(&mh->lock);
-				for(f = mh->mount->next; f; f = f->next)
-					if((wq = devtab[f->to->type]->walk(f->to, nil, names+nhave, ntry)) != nil)
+				for(f = mh->mount != nil? mh->mount->next: nil; f; f = f->next)
+					if((wq = devwalknoerr(f->to, names+nhave, ntry)) != nil)
 						break;
-				runlock(&mh->lock);
 				if(f != nil){
 					type = f->to->type;
 					dev = f->to->dev;
+					mflag = f->mflag;
 				}
+				runlock(&mh->lock);
 			}
 			if(wq == nil){
 				cclose(c);
@@ -867,6 +1060,8 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 				return -1;
 			}
 		}
+		if(wq->clone != nil)
+			wq->clone->mflag = mflag;
 
 		nmh = nil;
 		didmount = 0;
@@ -896,11 +1091,11 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 					if(wq->nqid==0 || (wq->qid[wq->nqid-1].type&QTDIR)){
 						if(nerror)
 							*nerror = nhave+wq->nqid+1;
-						strcpy(up->env->errstr, Edoesnotexist);
+						kstrcpy(up->env->errstr, Edoesnotexist, ERRMAX);
 					}else{
 						if(nerror)
 							*nerror = nhave+wq->nqid;
-						strcpy(up->env->errstr, Enotdir);
+						kstrcpy(up->env->errstr, Enotdir, ERRMAX);
 					}
 					free(wq);
 					if(mh != nil)
@@ -911,6 +1106,23 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 				nc = wq->clone;
 			}else{		/* stopped early, at a mount point */
 				didmount = 1;
+				uc = cuniquenoerr(nc);
+				if(uc == nil){
+					/* the mounted channel cannot be copied */
+					cclose(nc);
+					putmhead(nmh);
+					if(wq->clone != nil)
+						cclose(wq->clone);
+					free(wq);
+					cclose(c);
+					cnameclose(cname);
+					putmhead(mh);
+					if(nerror)
+						*nerror = nhave+i+1;
+					return -1;
+				}
+				nc = uc;
+				nc->mflag = mheadflag(nmh);
 				if(wq->clone != nil){
 					cclose(wq->clone);
 					wq->clone = nil;
@@ -943,13 +1155,15 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 
 	putmhead(mh);
 
-	c = cunique(c);
-
-	if(c->umh != nil){	/* BUG */
-		print("walk umh\n");
-		putmhead(c->umh);
-		c->umh = nil;
+	uc = cuniquenoerr(c);
+	if(uc == nil){
+		cclose(c);
+		cnameclose(cname);
+		if(nerror)
+			*nerror = nnames;
+		return -1;
 	}
+	c = uc;
 
 	cnameclose(c->name);
 	c->name = cname;
@@ -976,8 +1190,9 @@ createdir(Chan *c, Mhead *m)
 		nexterror();
 	}
 	for(f = m->mount; f; f = f->next) {
-		if(f->mflag&MCREATE) {
+		if((f->mflag&(MCREATE|MREADONLY)) == MCREATE) {
 			nc = cclone(f->to);
+			nc->mflag = f->mflag;
 			runlock(&m->lock);
 			poperror();
 			cclose(c);
@@ -1013,8 +1228,13 @@ cleancname(Cname *n)
 	n->len = strlen(n->s);
 }
 
+/*
+ * growparse and parsename take a volatile Elemlist because namec's is
+ * one: its handler frees what these allocate, and only a volatile read
+ * makes that handler see it (see namec).
+ */
 static void
-growparse(Elemlist *e)
+growparse(volatile Elemlist *e)
 {
 	char **new;
 	int *inew;
@@ -1044,11 +1264,14 @@ growparse(Elemlist *e)
  * rather than a directory.
  */
 static void
-parsename(char *name, Elemlist *e)
+parsename(char *name, volatile Elemlist *e)
 {
-	char *slash;
+	char *slash, *copy;
 
-	kstrdup(&e->name, name);
+	/* through a plain local: kstrdup wants a char**, not a volatile one */
+	copy = nil;
+	kstrdup(&copy, name);
+	e->name = copy;
 	name = e->name;
 	e->nelems = 0;
 	e->elems = nil;
@@ -1093,6 +1316,67 @@ saveregisters(void)
 }
 
 /*
+ * walk() and domount() on behalf of namec, whose Chan* is volatile (see
+ * the note there): they take a plain Chan** because they store through
+ * it.  They are called through a plain temporary and the result stored
+ * back at once, before anything else can raise.  If walk itself raises,
+ * the store does not happen and namec's Chan* still names the channel it
+ * entered with, the one whose reference it holds.
+ */
+static int
+domountc(Chan *volatile *cp, Mhead *volatile *mp, Cname *volatile *name)
+{
+	Chan *t;
+	Mhead *m;
+	Cname *n;
+	int r;
+
+	t = *cp;
+	m = *mp;
+	if(name == nil)
+		r = domount(&t, &m, nil);
+	else{
+		n = *name;
+		r = domount(&t, &m, &n);
+		*name = n;
+	}
+	*cp = t;
+	*mp = m;
+	return r;
+}
+
+/*
+ * findmount() for namec's create, whose channel and mount head are
+ * volatile, by the same means as walkc.
+ */
+static int
+findmountc(Chan *volatile *cp, Mhead *volatile *mp, int type, int dev, Qid qid)
+{
+	Chan *t;
+	Mhead *m;
+	int r;
+
+	t = *cp;
+	m = *mp;
+	r = findmount(&t, &m, type, dev, qid);
+	*cp = t;
+	*mp = m;
+	return r;
+}
+
+static int
+walkc(Chan *volatile *cp, char **names, int nnames, int nomount, int *nerror)
+{
+	Chan *t;
+	int r;
+
+	t = *cp;
+	r = walk(&t, names, nnames, nomount, nerror);
+	*cp = t;
+	return r;
+}
+
+/*
  * Turn a name into a channel.
  * &name[0] is known to be a valid address.  It may be a kernel address.
  *
@@ -1112,13 +1396,50 @@ Chan*
 namec(char *aname, int amode, int omode, ulong perm)
 {
 	int n, prefix, len, t, nomount, npath;
-	Chan *c, *cnew;
-	Cname *cname;
-	Elemlist e;
+	/*
+	 * volatile, as the native kernel's is (os/port/chan.c has the
+	 * history).  c is replaced through a pointer after waserror() --
+	 * walk closes the channel it is given and stores another -- and is
+	 * read again in the handler, reached by longjmp.  C leaves a local
+	 * changed between setjmp and longjmp and not volatile indeterminate
+	 * there.  The compilers the hosted builds use, at the -O they are
+	 * built with, read it from memory and have the new value; clang at
+	 * -O2 keeps the value c had at waserror() and the handler closes
+	 * that: the channel walk already released (the name space's root,
+	 * or dot), once more for every name that fails after its walk.
+	 */
+	Chan *volatile c;
+	/*
+	 * volatile, both, for the reason c is.  The create below sets them
+	 * after its waserror() and its handler gives them back.  Not
+	 * volatile, clang took them for the nil they were at waserror():
+	 * the handler closed nothing, and every create a device refused
+	 * kept a channel (384 bytes of the main pool each, measured; and
+	 * a fid on a 9P server, never clunked).
+	 */
+	Chan *volatile cnew;
+	/*
+	 * volatile: set after namec's waserror(), and given back by the
+	 * handler round the copy made for an open.
+	 */
+	Cname *volatile cname;
+	/*
+	 * volatile is load-bearing. e.name, e.elems and e.off are nil at
+	 * waserror() and allocated by parsename after it, and the handler
+	 * frees all three. C leaves a non-volatile local modified between
+	 * setjmp and longjmp indeterminate, and clang -O takes that
+	 * literally: it folded the nils into the handler -- three
+	 * "mov x0, xzr; bl free" -- so every failed lookup leaked the
+	 * parsed copy of the name and its two index arrays, ~400 bytes of
+	 * main pool per miss, measured at 3 blocks per failing ftest -e.
+	 * An agent probing optional files, a shell PATH miss, a poller
+	 * waiting for a file to appear: all of them paid it.
+	 */
+	volatile Elemlist e;
 	Rune r;
-	Mhead *m;
+	Mhead *volatile m;
 	Pgrp *pg;
-	char *createerr, tmperrbuf[ERRMAX];
+	char tmperrbuf[ERRMAX];
 	char *name;
 
 	name = aname;
@@ -1215,12 +1536,12 @@ namec(char *aname, int amode, int omode, ulong perm)
 		e.nelems--;
 	}
 
-	if(walk(&c, e.elems, e.nelems, nomount, &npath) < 0){
+	if(walkc(&c, e.elems, e.nelems, nomount, &npath) < 0){
 		if(npath < 0 || npath > e.nelems){
 			print("namec %s walk error npath=%d\n", aname, npath);
 			nexterror();
 		}
-		strcpy(tmperrbuf, up->env->errstr);
+		kstrcpy(tmperrbuf, up->env->errstr, sizeof tmperrbuf);
 	NameError:
 		len = prefix+e.off[npath];
 		if(len < ERRMAX/3 || (name=memrchr(aname, '/', len))==nil || name==aname)
@@ -1244,17 +1565,30 @@ namec(char *aname, int amode, int omode, ulong perm)
 
 	switch(amode){
 	case Aaccess:
-		if(!nomount)
-			domount(&c, nil);
+		m = nil;
+		if(!nomount && domountc(&c, &m, nil)){
+			if(waserror()){
+				putmhead(m);
+				nexterror();
+			}
+			c = cunique(c);
+			c->mflag = mheadflag(m);
+			poperror();
+		}
+		putmhead(m);
 		break;
 
 	case Abind:
 		m = nil;
-		if(!nomount)
-			domount(&c, &m);
-		if(c->umh != nil)
-			putmhead(c->umh);
+		if(!nomount && domountc(&c, &m, nil))
+			c->mflag = mheadflag(m);
+		if(waserror()){
+			putmhead(m);
+			nexterror();
+		}
+		c = cunique(c);
 		c->umh = m;
+		poperror();
 		break;
 
 	case Aremove:
@@ -1265,10 +1599,23 @@ namec(char *aname, int amode, int omode, ulong perm)
 		incref(&cname->r);
 		m = nil;
 		if(!nomount)
-			domount(&c, &m);
+			domountc(&c, &m, &cname);
 
-		/* our own copy to open or remove */
+		/*
+		 * our own copy to open or remove.  If it cannot be made
+		 * the name saved above is given back too: it was kept,
+		 * with the channels in it, for every open of a mount
+		 * point whose server refused the copy or had gone.
+		 */
+		if(waserror()){
+			cnameclose(cname);
+			putmhead(m);
+			nexterror();
+		}
 		c = cunique(c);
+		poperror();
+		if(m != nil)
+			c->mflag = mheadflag(m);
 
 		/* now it's our copy anyway, we can put the name back */
 		cnameclose(c->name);
@@ -1276,19 +1623,25 @@ namec(char *aname, int amode, int omode, ulong perm)
 
 		switch(amode){
 		case Aremove:
+			if(c->mflag & MREADONLY){
+				putmhead(m);
+				error(Eperm);
+			}
 			putmhead(m);
 			break;
 
 		case Aopen:
 		case Acreate:
-if(c->umh != nil){
-	print("cunique umh\n");
-	putmhead(c->umh);
-	c->umh = nil;
-}
-
-			/* only save the mount head if it's a multiple element union */
-			if(m && m->mount && m->mount->next)
+			if((c->mflag & MREADONLY) && mutatingmode(omode)){
+				putmhead(m);
+				error(Eperm);
+			}
+			/*
+			 * only save the mount head if it's a multiple element
+			 * union: asked under its lock, as an unmount frees the
+			 * mounts once it has let the lock go
+			 */
+			if(ismultiunion(m))
 				c->umh = m;
 			else
 				putmhead(m);
@@ -1333,7 +1686,7 @@ if(c->umh != nil){
 		 * If omode&OEXCL is set, just give up.
 		 */
 		e.nelems++;
-		if(walk(&c, e.elems+e.nelems-1, 1, nomount, nil) == 0){
+		if(walkc(&c, e.elems+e.nelems-1, 1, nomount, nil) == 0){
 			if(omode&OEXCL)
 				error(Eexist);
 			omode |= OTRUNC;
@@ -1383,7 +1736,7 @@ if(c->umh != nil){
 		m = nil;
 		cnew = nil;	/* is this assignment necessary? */
 		if(!waserror()){	/* try create */
-			if(!nomount && findmount(&cnew, &m, c->type, c->dev, c->qid))
+			if(!nomount && findmountc(&cnew, &m, c->type, c->dev, c->qid))
 				cnew = createdir(cnew, m);
 			else{
 				cnew = c;
@@ -1397,6 +1750,8 @@ if(c->umh != nil){
 			 * if findmount gave us a new Chan.
 			 */
 			cnew = cunique(cnew);
+			if(cnew->mflag & MREADONLY)
+				error(Eperm);
 			cnameclose(cnew->name);
 			cnew->name = c->name;
 			incref(&cnew->name->r);
@@ -1419,15 +1774,20 @@ if(c->umh != nil){
 				putmhead(m);
 			if(omode & OEXCL)
 				nexterror();
-			/* save error */
-			createerr = up->env->errstr;
-			up->env->errstr = tmperrbuf;
-			/* note: we depend that walk does not error */
-			if(walk(&c, e.elems+e.nelems-1, 1, nomount, nil) < 0){
-				up->env->errstr = createerr;
-				error(createerr);	/* report true error */
-			}
-			up->env->errstr = createerr;
+			/*
+			 * Save the create's error, for the walk may write its
+			 * own.  It is copied out; the Prog's error string stays
+			 * where it is.  It was pointed at tmperrbuf for the
+			 * walk and pointed back after, and a walk that raised
+			 * (its clone refused by a 9P server, or interrupted)
+			 * left it there: the Prog's error string was this
+			 * frame, dead, for the rest of its life, read back by
+			 * %r and written by every later error over whatever
+			 * call was then running on this stack.
+			 */
+			kstrcpy(tmperrbuf, up->env->errstr, sizeof tmperrbuf);
+			if(walkc(&c, e.elems+e.nelems-1, 1, nomount, nil) < 0)
+				error(tmperrbuf);	/* report true error */
 			omode |= OTRUNC;
 			goto Open;
 		}
@@ -1501,14 +1861,6 @@ validname(char *aname, int slashok)
 	}
 }
 
-void
-isdir(Chan *c)
-{
-	if(c->qid.type & QTDIR)
-		return;
-	error(Enotdir);
-}
-
 /*
  * This is necessary because there are many
  * pointers to the top of a given mount list:
@@ -1533,6 +1885,8 @@ putmhead(Mhead *m)
 {
 	if(m && decref(&m->r) == 0){
 		m->mount = (Mount*)0xCafeBeef;
+		cclose(m->from);
+		m->from = nil;
 		free(m);
 	}
 }

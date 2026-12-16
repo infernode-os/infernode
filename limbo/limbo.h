@@ -527,6 +527,7 @@ struct Type
 	uchar	flags;
 	int	sbl;			/* slot in .sbl adt table */
 	long	sig;			/* signature for dynamic type check */
+	uchar	*dig;			/* SHA-256 of the text sig is folded from */
 	long	size;			/* storage required, in bytes */
 	Decl	*decl;
 	Type	*tof;
@@ -642,6 +643,7 @@ Extern	char	*outfile;
 Extern	Type	*precasttab[Tend][Tend];
 Extern	int	scope;
 Extern	Decl	*selfdecl;		/* declaration for limbo's self */
+Extern	Decl	*selfldt;		/* link table for the load of $self */
 Extern	uchar	sideeffect[Oend];
 Extern	char	*signdump;		/* dump sig for this fn */
 Extern	int	superwarn;

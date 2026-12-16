@@ -1,0 +1,84 @@
+.TH CDDB 1
+.SH NAME
+cddb \- look up an audio CD's title and track names in a CD database
+.SH SYNOPSIS
+.B cddb
+[
+.B -DTt
+] [
+.B -s
+.I server
+]
+.B query
+.I diskid ntracks offset ... seconds
+.SH DESCRIPTION
+.I Cddb
+asks a database server, in the CDDB protocol over TCP, for the entry of
+an audio CD described by its table of contents, and prints the title
+and the tracks' names:
+.IP
+.EX
+title	Artist / Album
+1	First track
+2	Second track
+.EE
+.PP
+The fields of a line are separated by tabs.
+.I Diskid
+is the disc's CDDB identifier, eight hexadecimal digits;
+.I ntracks
+the number of tracks; then there is an
+.I offset
+for each track, the frame (a 75th of a second) at which it starts, and
+last the length of the whole disc in
+.IR seconds .
+The program does not read a disc: the numbers come from whatever read
+its table of contents.
+When the server knows several discs that fit, the first is taken.
+.TP
+.BI -s " server"
+Dial
+.I server
+instead of
+.BR freedb.freedb.org .
+A plain host name is dialled on TCP port 888; a full address
+.RB ( tcp!\fIhost\fP!\fIport\fP )
+is used as given.
+.TP
+.B -t
+Add each track's length, in minutes and seconds, as a third field.
+.TP
+.B -T
+The same, and a last line
+.BI "Total time: " m : ss\fR.
+.TP
+.B -D
+Copy the conversation with the server to standard error.
+.SH EXAMPLES
+A disc of three tracks, with times, from a server on another port:
+.IP
+.EX
+cddb -T -s 'tcp!cddb.example.com!8880' query 1c02e803 3 150 20000 40000 744
+.EE
+.SH SOURCE
+.B /appl/cmd/cddb.b
+.SH SEE ALSO
+.IR dial (2),
+.IR cddb (7)
+.SH DIAGNOSTICS
+.LR "cannot dial" ,
+or
+.LR "error talking to server"
+with the server's last line when it refuses or has no entry; the exit
+status is then
+.BR fail:whoops .
+Arguments that do not add up to
+.I ntracks
+offsets and a length give
+.BR fail:error .
+.SH BUGS
+The default server, freedb.freedb.org, closed in 2020: name another
+with
+.BR -s .
+.PP
+The connection is not encrypted and the answer is taken on trust.

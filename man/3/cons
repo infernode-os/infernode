@@ -8,17 +8,23 @@ cons \- console device
 .B /dev/cons
 .B /dev/consctl
 .B /dev/drivers
+.B /dev/hostopen
 .B /dev/jit
+.B /dev/kbdin
 .B /dev/keyboard
+.B /dev/keyboards
 .B /dev/klog
 .B /dev/kprint
 .B /dev/memory
 .B /dev/msec
 .B /dev/null
 .B /dev/notquiterandom
+.B /dev/hwrandom
+.B /dev/hwrandomboot
 .B /dev/pointer
 .B /dev/random
 .B /dev/scancode
+.B /dev/strictlink
 .B /dev/sysctl
 .B /dev/sysname
 .B /dev/time
@@ -106,6 +112,105 @@ are produced; in the emulation environment, it is like an always-raw
 .B cons
 file.
 .PP
+A
+.B write
+to
+.B keyboard
+gives the characters written (UTF-8) as keys typed, to whatever reads
+it: a window system, which hands them to the window with the keyboard.
+A keyboard driver that is a program (the native kernel's USB keyboard)
+types this way, as does a test.  A keyboard on the screen
+.RI ( wm-osk (1))
+writes
+.B kbdin
+instead: its keys go where
+.BR keyboard 's
+go, and a reader cannot tell them apart, but
+.B keyboards
+records them as a screen keyboard's.
+.PP
+A read of
+.B keyboards
+gives the keyboards attached, a line each,
+.IP
+.BI keyboard " id description"
+.PP
+and then
+.IP
+.BR last " none" | hard | soft
+.PP
+saying which kind typed last: a keyboard of the machine's
+.RB ( hard :
+through the host's keyboard, or a write to
+.BR keyboard )
+or one on the screen
+.RB ( soft :
+a write to
+.BR kbdin ).
+The first read of an open file answers at once; each later read waits
+until what it would say has changed: a keyboard attached or detached,
+or typing gone from one kind of keyboard to the other.  Typing on the
+same kind wakes no reader, so a reader waits without polling and is
+not woken by every key.  Under the emulator the host's keyboards are
+listed as the GUI backend finds them and as they come and go (SDL's
+hotplug: macOS, Linux, Windows and iOS report it; Android does not,
+and there only
+.B last
+says a keyboard was typed on).  A driver that is a program says so on
+.BR consctl ,
+with
+.BI "kbd attach" " id description"
+and
+.BI "kbd detach" " id" R;
+the rest of the line is the keyboard's.  What to do about a keyboard
+attached (not to show one on the screen) is for the reader.
+.PP
+The
+.B hostopen
+file returns, one to a read, the host paths of files the host has asked
+this emulator to open, each ending in a newline: on macOS a document
+opened with the application (Finder's Open With, a file dropped on its
+Dock icon); on a phone a file shared to InferNode from another app, which
+the app has already kept in the home's
+.B Shared
+folder (below); and on every host with a display, a file dropped on the
+emulator's window. A read blocks until there is one. What to open a file
+in is left to the reader;
+.IR hostplumb (1)
+.B -p
+plumbs each, as the standalone Xenith's boot does. Paths the host gives
+while nothing reads are kept until about 16K bytes of them are waiting,
+then dropped.
+.PP
+On Android and iOS what another app shares (a WhatsApp chat exported, a
+PDF, a picture, text) is copied by the app into
+.B Shared
+in the durable home, the host folder the profile keeps
+.B /usr
+in
+.RB ( $home/Shared ),
+before its path is given here, under a name of its own: control
+characters and the characters Windows refuses in a name replaced, no
+leading dot, a number added rather than an older file replaced. Android
+takes at most 32 files of 64MB each from one share, takes only
+.B content:
+URIs (a
+.B file:
+URI would have the app copy out a file of its own), and keeps text shared
+as text as a
+.B .txt
+named from its subject. iOS takes text, PDFs, images and zip files from
+the share sheet, which copies them into the app's
+.BR Documents/Inbox ;
+the app moves them from there, and anything an earlier launch left there
+at the next launch. Lucifer's boot gives this file to
+.IR hostplumb (1)
+.BR -p ,
+so a file shared opens as any plumbed file does; an agent reads it only
+if given
+.B $home/Shared
+or the file.
+.PP
 The
 .B null
 file throws away anything written to it
@@ -172,6 +277,17 @@ this is typically faster than
 .B random
 but the results are more predictable.
 .PP
+On the native kernel,
+.B hwrandom
+gives the board's hardware generator's bytes as its driver gives them, before
+any deterministic generator, and
+.B hwrandomboot
+the first 4096 it gave on this boot;
+they are for measuring the generator (see
+.IR rngdump (1)).
+Only eve may open them, and only on a boot whose command line holds the word
+.BR rngassess .
+.PP
 The
 .B scancode
 device provides access to the raw scan codes of the primary
@@ -217,13 +333,34 @@ file can be read to return the current Inferno version. Writing the string
 .B reboot
 to it attempts to reboot the system, writing
 .B halt
-attempts to halt the system. Writing
+attempts to halt the system.
+On a native kernel, writing
+.B tryboot
+restarts the machine into the candidate kernel once (see
+.IR boot (3)),
+and
+.B booted
+says the boot is over and releases the boot watchdog
+.RI ( osinit (8)
+writes it).
+Writing
 .B nobroken
 ensures that broken processes have all associated memory freed before
 being destroyed,
 writing
 .B broken
 ensures that they are left in this state to allow debugging (the default).
+On a native kernel,
+.B "cnsamode on"
+makes every authentication from then on CNSA 2.0 strict (ML-KEM-1024),
+as the host's
+.B CNSAMODE
+does for the emulator: one way, for the whole machine, and refused once
+an authentication has run without it.
+.IR osinit (8)
+writes it at boot when the card has a
+.B cnsamode
+file.
 Only the privileged user is allowed to write to this file.
 .PP
 The
@@ -268,6 +405,22 @@ device are all single numbers:
 .B jit
 non-zero if `just in time' compilation is configured (can be written to change the state). Writing 0 turns off JIT compilation, 1 turns it on and larger values give increasingly
 detailed traces of the compilation for debugging purposes.
+.TP
+.B strictlink
+1 if modules are linked only by their type digests, 0 if a module with
+none is still linked by its 32-bit signatures (see
+.IR dis (6)).
+The host owner may write
+.B 1
+to make the system strict; nothing but that is accepted, so it stays strict
+until the system restarts.
+.I Emu
+starts strict when given
+.BR \-L ;
+the native kernel's
+.I init
+writes the file when the boot card has a file
+.BR strictlink .
 .TP
 .B msec
 the value of a millisecond counter

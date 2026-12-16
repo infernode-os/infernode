@@ -72,6 +72,9 @@ TLOCK:	con 5*MINUTE;
 NTLOCK:	con 200;	# number of active file locks
 
 Buffering: con 1;
+Idlems: con 4000;		# see syncproc
+fsdirty := 1;		# the superblock says so: mounting clears fsok
+lastchange := 0;
 
 FID1, FID2, FID3: con 1+iota;
 
@@ -409,7 +412,7 @@ init(nil: ref Draw->Context, args: list of string)
 	mainlock = Lock.new();
 
 	conschan = Chan.new(nil);
-	conschan.msize = Styx->MAXRPC;
+	conschan.msize = Styx->DEFMSIZE;
 
 	mode := Sys->ORDWR;
 	if(readonly)
@@ -497,9 +500,39 @@ panic(s: string)
 	raise "panic";
 }
 
+#
+# A file system is clean whenever it has been left alone for Idlems, not
+# only when it is unmounted, so that a machine switched off idle, or
+# rebooted, comes back without a check: nothing on these boards tells
+# kfs they are going down. Writes go straight to the device, so idle
+# means nothing is held here. Idlems is longer than a drive's write-back
+# (os/bcm2712/nvme.c, two seconds), so what the mark says is on the
+# medium before the mark is.
+#
 syncproc(c: chan of int)
 {
-	c <-= 0;
+	c <-= sys->pctl(0, nil);
+	for(;;){
+		sys->sleep(1000);
+		mainlock.lock();
+		if(fsdirty && !readonly && sys->millisec() - lastchange >= Idlems){
+			superok(1);
+			fsdirty = 0;
+		}
+		mainlock.unlock();
+	}
+}
+
+# called with mainlock, before anything that may write
+fschange()
+{
+	if(readonly)
+		return;
+	if(!fsdirty){
+		superok(0);
+		fsdirty = 1;
+	}
+	lastchange = sys->millisec();
 }
 
 shutdown()
@@ -691,6 +724,16 @@ consinit(c: chan of int)
 	<-checkend =>
 		consoleout = nil;
 		consc = chan of string;
+		#
+		# A read already waiting for more of the check's output gets
+		# the end of it. It was left waiting, and kfscmd with it, for
+		# ever: "kfscmd check" printed the whole report and never
+		# returned, and from a console the shell it ran in was gone.
+		#
+		if(pending != nil && cdata == nil){
+			pending.rc <-= (nil, nil);
+			pending = nil;
+		}
 	s := <-consc =>
 		#sys->print("<-%s\n", s);
 		req := pending;
@@ -751,6 +794,24 @@ apply(cp: ref Chan, t: ref Tmsg): ref Rmsg
 {
 	mainlock.lock();	# TO DO: this is just to keep console and kfs from colliding
 	r: ref Rmsg;
+	pick c := t {
+	Open =>
+		fschange();
+	Create =>
+		fschange();
+	Read =>
+		fschange();
+	Write =>
+		fschange();
+	Clunk =>
+		fschange();
+	Remove =>
+		fschange();
+	Wstat =>
+		fschange();
+	* =>
+		;
+	}
 	pick m := t {
 	Readerror =>
 		error(sys->sprint("mount read error: %s", m.error));
@@ -791,9 +852,9 @@ apply(cp: ref Chan, t: ref Tmsg): ref Rmsg
 rversion(cp: ref Chan, t: ref Tmsg.Version): ref Rmsg
 {
 	cp.msize = RBUFSIZE+IOHDRSZ;
-	if(cp.msize < Styx->MAXRPC)
-		cp.msize = Styx->MAXRPC;
-	(msize, version) := styx->compatible(t, Styx->MAXRPC, Styx->VERSION);
+	if(cp.msize < Styx->DEFMSIZE)
+		cp.msize = Styx->DEFMSIZE;
+	(msize, version) := styx->compatible(t, Styx->DEFMSIZE, Styx->VERSION);
 	if(msize < 256)
 		return ref Rmsg.Error(t.tag, "message size too small");
 	return ref Rmsg.Version(t.tag, msize, version);
@@ -3034,7 +3095,7 @@ cmd_users(): int
 		return 0;
 	buf: array of byte;
 	for(off := 0;;){
-		(a, e) := kread(FID2, off, Styx->MAXFDATA);
+		(a, e) := kread(FID2, off, Styx->DEFIOUNIT);
 		if(e != nil){
 			cprint("/adm/users read error: "+e);
 			return 0;

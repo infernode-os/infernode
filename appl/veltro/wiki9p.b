@@ -3,7 +3,7 @@ implement Wiki9p;
 #
 # wiki9p - 9P file server for LLM-maintained wiki knowledge bases
 #
-# "wikia" = wiki agent.  Mounts at /n/wikia to distinguish from
+# "wikia" = wiki agent.  Mounts at /mnt/wikia to distinguish from
 # wikifs itself (the storage layer at /mnt/wiki).
 #
 # Intelligence layer atop wikifs: ingests sources via LLM, answers
@@ -11,7 +11,7 @@ implement Wiki9p;
 # Designed for both human use (Charon/Lucifer) and agent use (Veltro).
 #
 # Filesystem structure:
-#   /n/wikia/
+#   /mnt/wikia/
 #   ├── ctl        (rw)  Commands: ingest [path], lint, reset
 #   ├── query      (rw)  Write question, read synthesized answer
 #   ├── status     (r)   Current state and wiki statistics
@@ -24,9 +24,9 @@ implement Wiki9p;
 #
 # Sources are bound into the namespace by the caller before
 # issuing an ingest command.  They can be anything mountable:
-#   bind /n/local/path/to/docs /n/wikia/raw
-#   mount tcp!host!styx       /n/wikia/raw
-#   mount dbfs                /n/wikia/raw
+#   bind /n/local/path/to/docs /mnt/wikia/raw
+#   mount tcp!host!styx       /mnt/wikia/raw
+#   mount dbfs                /mnt/wikia/raw
 #
 # After ingestion completes, the source can be unmounted.
 # The wiki retains the knowledge with citations.
@@ -34,19 +34,22 @@ implement Wiki9p;
 # Usage:
 #   wiki9p                          # Start with defaults
 #   wiki9p -D                       # With 9P debug tracing
-#   wiki9p -m /n/wikia              # Custom mount point
+#   wiki9p -m /mnt/wikia              # Custom mount point
 #   wiki9p -w /mnt/wiki             # Custom wikifs location
 #
+# A command's result, and a question's answer, are read on the fid that
+# wrote them, and the read waits until they are ready.  Operations run
+# one at a time, in the order written.
+#
 # Examples:
-#   bind /n/local/research /n/wikia/raw
-#   echo 'ingest' > /n/wikia/ctl              # Ingest all sources at /n/wikia/raw
-#   echo 'ingest /n/wikia/raw/report.md' > /n/wikia/ctl  # Ingest one file
-#   echo 'What are the ITAR risks?' > /n/wikia/query
-#   cat /n/wikia/query                         # Read answer
-#   echo 'lint' > /n/wikia/ctl                # Health check
-#   cat /n/wikia/status                        # Wiki stats
-#   cat /n/wikia/log                           # Operation history
-#   cat /n/wikia/doc                           # Interface docs
+#   bind /n/local/research /mnt/wikia/raw
+#   {echo ingest >[1=0]; cat} <>[0] /mnt/wikia/ctl     # Ingest all sources at /mnt/wikia/raw
+#   {echo ingest /mnt/wikia/raw/report.md >[1=0]; cat} <>[0] /mnt/wikia/ctl
+#   {echo 'What are the ITAR risks?' >[1=0]; cat} <>[0] /mnt/wikia/query
+#   {echo lint >[1=0]; cat} <>[0] /mnt/wikia/ctl       # Health check
+#   cat /mnt/wikia/status                        # Wiki stats
+#   cat /mnt/wikia/log                           # Operation history
+#   cat /mnt/wikia/doc                           # Interface docs
 #
 
 include "sys.m";
@@ -81,13 +84,29 @@ Wiki9p: module {
 # Qid layout
 Qroot, Qctl, Qquery, Qstatus, Qlog, Qdoc, Qraw: con iota;
 
-# Per-fid state
+# Per-fid state.  A command written to ctl or a question written to
+# query is answered on the same fid: a read waits until it is done.
+# Like factotum's rpc, the reply is read from its start whatever the
+# file offset, so a shell's write-then-read gets all of it.
 FidState: adt {
 	fid:        int;
 	ctlresp:    array of byte;   # Response from last ctl command
 	queryreq:   string;          # Question written to query
 	queryresp:  array of byte;   # Synthesized answer
+	rpos:       int;             # Bytes of the reply already read
+	busy:       int;             # Operations queued or running for this fid
+	pending:    list of ref Tmsg.Read;	# Reads waiting for them
 };
+
+# An operation for the worker.  There is one worker, so operations run
+# one at a time, in the order written, each with the LLM session to
+# itself.
+Job: adt {
+	fs:     ref FidState;
+	query:  int;                 # 1: a question; 0: a ctl command
+	arg:    string;
+};
+Maxqueued: con 16;
 
 # Operation state
 IDLE, INGESTING, QUERYING, LINTING: con iota;
@@ -96,12 +115,12 @@ statenames := array[] of { "idle", "ingesting", "querying", "linting" };
 curstate := IDLE;
 
 # Configuration
-mountpt := "/n/wikia";
+mountpt := "/mnt/wikia";
 wikidir := "/mnt/wiki";    # Where wikifs is mounted
 llmdir := "/mnt/llm";        # Where llmsrv is mounted
 
 # LLM session
-llmsession := -1;           # Session ID from /mnt/llm/new
+llmsession: string;          # Session name from /mnt/llm/new (nil: none open)
 
 # Operation log (kept in memory, served via Qlog)
 logbuf := "";
@@ -191,8 +210,11 @@ init(nil: ref Draw->Context, args: list of string)
 	(tchan, srv) := Styxserver.new(fds[0], Navigator.new(navops), big Qroot);
 	fds[0] = nil;
 
+	jobs := chan[Maxqueued] of ref Job;
+	done := chan of ref FidState;
+	spawn worker(jobs, done);
 	pidc := chan of int;
-	spawn serveloop(tchan, srv, pidc, navops);
+	spawn serveloop(tchan, srv, pidc, navops, jobs, done);
 	<-pidc;
 
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL|Sys->MCREATE, nil) < 0) {
@@ -211,19 +233,20 @@ init(nil: ref Draw->Context, args: list of string)
 llmask(systemprompt, prompt: string): string
 {
 	# Allocate session if needed
-	if(llmsession < 0) {
+	if(llmsession == nil) {
 		s := rf(llmdir + "/new");
 		if(s == nil)
 			return "error: cannot open LLM session (is llmsrv mounted at " + llmdir + "?)";
-		llmsession = int strip(s);
+		# llmsrv names sessions with hex strings, not numbers.
+		llmsession = strip(s);
 
 		# Configure session
-		sdir := llmdir + "/" + string llmsession;
+		sdir := llmdir + "/" + llmsession;
 		wf(sdir + "/system", systemprompt);
 	}
 
 	# Write prompt, read response
-	sdir := llmdir + "/" + string llmsession;
+	sdir := llmdir + "/" + llmsession;
 	wf(sdir + "/ask", prompt);
 
 	resp := rf(sdir + "/ask");
@@ -235,10 +258,10 @@ llmask(systemprompt, prompt: string): string
 # Close the LLM session
 llmclose()
 {
-	if(llmsession >= 0) {
-		sdir := llmdir + "/" + string llmsession;
+	if(llmsession != nil) {
+		sdir := llmdir + "/" + llmsession;
 		wf(sdir + "/ctl", "close");
-		llmsession = -1;
+		llmsession = nil;
 	}
 }
 
@@ -246,22 +269,71 @@ llmclose()
 # Wiki operations via /mnt/wiki filesystem (wikifs)
 # ===================================================================
 
-# Read a wiki page's raw content by page number
-wikiread(num: int): string
+# The wiki's pages, by the names wikifs serves them under (lower case,
+# blanks as underscores).  wikifs's map file is a lookup (write a
+# title, read its number), not a listing, so list the directory.
+wikipages(): list of string
 {
-	name := wikipagename(num);
-	if(name == nil)
-		return nil;
-	return rf(wikidir + "/" + name + "/current");
+	(dirs, n) := readdir->init(wikidir, Readdir->NAME);
+	pages: list of string;
+	for(i := n - 1; i >= 0; i--)
+		if((dirs[i].mode & Sys->DMDIR) && dirs[i].name != "new" && dirs[i].name != "map")
+			pages = dirs[i].name :: pages;
+	return pages;
 }
 
-# Read a wiki page by name (with underscore substitution)
-wikireadname(name: string): string
+# A page's text: its current version less wikifs's header (title, D, A
+# and C lines, to the first blank line) and the '#' each text line
+# carries in the stored form.
+pagetext(name: string): string
 {
-	for(i := 0; i < len name; i++)
-		if(name[i] == ' ')
-			name[i] = '_';
-	return rf(wikidir + "/" + name + "/current");
+	raw := rf(wikidir + "/" + name + "/current");
+	if(raw == nil)
+		return nil;
+	hdr := 1;
+	out := "";
+	for(i := 0; i < len raw; ) {
+		e := i;
+		while(e < len raw && raw[e] != '\n')
+			e++;
+		line := raw[i:e];
+		i = e + 1;
+		if(hdr) {
+			if(line == "")
+				hdr = 0;
+			continue;
+		}
+		if(line != "" && line[0] == '#')
+			line = line[1:];
+		out += line + "\n";
+	}
+	return out;
+}
+
+# The current version of the page titled title (its "current" file's D
+# line), or 0 if there is no such page
+wikiversion(title: string): int
+{
+	name := "";
+	for(i := 0; i < len title; i++)
+		if(title[i] == ' ')
+			name[len name] = '_';
+		else
+			name[len name] = title[i];
+	fd := sys->open(wikidir + "/" + name + "/current", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 0;
+	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	if(lines == nil || tl lines == nil)
+		return 0;
+	v := hd tl lines;
+	if(len v < 2 || v[0] != 'D')
+		return 0;
+	return int v[1:];
 }
 
 # Write a new wiki page (or update existing) via wikifs /new protocol
@@ -273,10 +345,11 @@ wikiwrite(title, comment, content: string): int
 		return -1;
 	}
 
-	# Write header: title, metadata, then content
-	# D0 = new page (wikifs uses this for version tracking)
+	# Write header: title, metadata, then content.  D is the version
+	# this replaces (0: a new page); wikifs refuses an edit of a
+	# version that is not the current one, as an update conflict
 	hdr := title + "\n";
-	hdr += "D0\n";
+	hdr += "D" + string wikiversion(title) + "\n";
 	hdr += "A" + author + "\n";
 	if(comment != nil)
 		hdr += "C" + comment + "\n";
@@ -300,57 +373,6 @@ wikiwrite(title, comment, content: string): int
 	if(n > 0)
 		return 0;
 	return -1;
-}
-
-# List all wiki pages (read the map file)
-wikimap(): list of (int, string)
-{
-	content := rf(wikidir + "/map");
-	if(content == nil) {
-		# No map file — try listing directory
-		return wikimapfromdir();
-	}
-	pages: list of (int, string);
-	(nil, lines) := sys->tokenize(content, "\n");
-	for(; lines != nil; lines = tl lines) {
-		line := hd lines;
-		(n, toks) := sys->tokenize(line, " \t");
-		if(n >= 2) {
-			num := int hd toks;
-			name := hd tl toks;
-			pages = (num, name) :: pages;
-		}
-	}
-	return pages;
-}
-
-# Fallback: list wiki pages from directory entries
-wikimapfromdir(): list of (int, string)
-{
-	(dirs, n) := readdir->init(wikidir, Readdir->NAME);
-	pages: list of (int, string);
-	for(i := 0; i < n; i++) {
-		d := dirs[i];
-		if((d.mode & Sys->DMDIR) && d.name != "." && d.name != "..") {
-			# Skip non-page directories
-			if(d.name == "new" || d.name == "map")
-				continue;
-			pages = (i, d.name) :: pages;
-		}
-	}
-	return pages;
-}
-
-# Get page name from number via map
-wikipagename(num: int): string
-{
-	pages := wikimap();
-	for(; pages != nil; pages = tl pages) {
-		(n, name) := hd pages;
-		if(n == num)
-			return name;
-	}
-	return nil;
 }
 
 # ===================================================================
@@ -396,7 +418,13 @@ doingest(path: string): string
 			curstate = IDLE;
 			return "error: " + err;
 		}
-		sources = path :: nil;
+		# a directory is its files (it was read as one source, and
+		# "ingested 1 sources, created/updated 0 pages" was the answer)
+		(ok, d) := sys->stat(path);
+		if(ok >= 0 && (d.mode & Sys->DMDIR))
+			sources = listsources(path);
+		else
+			sources = path :: nil;
 	}
 
 	if(sources == nil) {
@@ -407,6 +435,7 @@ doingest(path: string): string
 	nsrc := 0;
 	npages := 0;
 	errors := "";
+	notes := "";
 
 	# Get current wiki state for context
 	wikicontext := buildwikicontext();
@@ -434,11 +463,16 @@ doingest(path: string): string
 		}
 
 		# Parse LLM response and write pages to wikifs
-		n := writepages(resp, src);
+		(n, took) := writepages(resp, src);
 		npages += n;
 		nsrc++;
 
 		appendlog("ingest", sys->sprint("created %d pages from %s", n, src));
+		# pages of another source's that this one rewrote are named
+		for(; took != nil; took = tl took) {
+			appendlog("ingest", hd took);
+			notes += hd took + "\n";
+		}
 
 		# Update context for next source (pages compound)
 		wikicontext = buildwikicontext();
@@ -448,6 +482,8 @@ doingest(path: string): string
 	curstate = IDLE;
 
 	result := sys->sprint("ingested %d sources, created/updated %d pages", nsrc, npages);
+	if(notes != "")
+		result += "\nnote:\n" + notes;
 	if(errors != "")
 		result += "\nerrors:\n" + errors;
 
@@ -458,24 +494,21 @@ doingest(path: string): string
 # Build a summary of current wiki contents for LLM context
 buildwikicontext(): string
 {
-	pages := wikimap();
+	pages := wikipages();
 	if(pages == nil)
 		return "(empty wiki)";
 
 	context := "";
 	for(; pages != nil; pages = tl pages) {
-		(num, name) := hd pages;
-		content := wikiread(num);
+		name := hd pages;
+		content := pagetext(name);
 		if(content == nil)
 			continue;
-		# Include title and first few lines as context
-		title := "";
+		# The page's first few lines stand for it
 		summary := "";
 		nlines := 0;
 		for(i := 0; i < len content; i++) {
 			if(content[i] == '\n') {
-				if(title == "")
-					title = content[0:i];
 				nlines++;
 				if(nlines >= 5) {
 					summary = content[0:i];
@@ -490,17 +523,40 @@ buildwikicontext(): string
 	return context;
 }
 
-# Parse LLM response into page operations and write to wikifs
-writepages(resp, source: string): int
+MAXSRCPAGES: con 32;	# pages one source's reply may write
+MAXTITLE: con 128;	# characters of a page's title
+MAXCOMMENT: con 120;	# characters of the model's comment kept
+
+# Parse LLM response into page operations and write to wikifs.
+#
+# The reply is the model's reading of a source, and a source can tell it
+# what to say. So each page's history line is in wiki9p's words first:
+# "Ingested from <source>", then the model's comment, bounded. It was the
+# model's comment alone (the source recorded only when there was none),
+# so a hostile source replaced a page another source had made under a
+# line of its own wording, "routine formatting fix", with nothing naming
+# it. A page that is rewritten when its last version came from another
+# source, or from no ingest at all, says that in its history line too,
+# and is returned in the second result for the log and the command's
+# answer: updating existing pages is what ingest is for, so it is not
+# refused, and it is not silent.
+writepages(resp, source: string): (int, list of string)
 {
 	count := 0;
+	took: list of string;
+	srcname := sourcename(source);
 	# Split on ===PAGE=== markers
 	rest := resp;
-	for(;;) {
+	for(npage := 0;; npage++) {
 		idx := strindex(rest, "===PAGE===");
 		if(idx < 0)
 			break;
 		rest = rest[idx + 10:];
+		if(npage >= MAXSRCPAGES) {
+			took = sys->sprint("%s: more than %d pages in one reply; the rest were not written",
+				srcname, MAXSRCPAGES) :: took;
+			break;
+		}
 
 		# Parse header
 		title := "";
@@ -519,7 +575,7 @@ writepages(resp, source: string): int
 			} else if(line == "---") {
 				inbody = 1;
 			} else if(hasprefix(line, "TITLE: ")) {
-				title = line[7:];
+				title = strip(line[7:]);
 			} else if(hasprefix(line, "COMMENT: ")) {
 				comment = line[9:];
 			}
@@ -527,13 +583,97 @@ writepages(resp, source: string): int
 		}
 
 		if(title != "" && content != "") {
-			if(comment == "")
-				comment = "Ingested from " + source;
-			if(wikiwrite(title, comment, content) >= 0)
+			if(badtitle(title)) {
+				took = sys->sprint("%s: a page with an unusable title was not written", srcname) :: took;
+				continue;
+			}
+			prior := lastwriter(title);
+			hist := "Ingested from " + srcname;
+			if(prior != nil && prior != srcname) {
+				hist += " (replacing a version from " + prior + ")";
+				took = sys->sprint("%s rewrote page '%s', last written from %s",
+					srcname, title, prior) :: took;
+			}
+			comment = oneline(comment, MAXCOMMENT);
+			if(comment != "")
+				hist += ": " + comment;
+			if(wikiwrite(title, hist, content) >= 0)
 				count++;
 		}
 	}
-	return count;
+	rev: list of string;
+	for(; took != nil; took = tl took)
+		rev = hd took :: rev;
+	return (count, rev);
+}
+
+# A source's name for a history line: its path under raw/, on one line.
+sourcename(source: string): string
+{
+	rawroot := mountpt + "/raw/";
+	if(hasprefix(source, rawroot))
+		source = source[len rawroot:];
+	return oneline(source, MAXTITLE);
+}
+
+# s as one bounded line: control characters are blanks.
+oneline(s: string, max: int): string
+{
+	o := "";
+	for(i := 0; i < len s && i < max; i++) {
+		if(s[i] < ' ' || s[i] == 16r7f)
+			o[len o] = ' ';
+		else
+			o[len o] = s[i];
+	}
+	return strip(o);
+}
+
+badtitle(title: string): int
+{
+	if(title == "" || len title > MAXTITLE || title == "." || title == "..")
+		return 1;
+	for(i := 0; i < len title; i++)
+		if(title[i] < ' ' || title[i] == 16r7f || title[i] == '/')
+			return 1;
+	return 0;
+}
+
+# Where the current version of the page titled title came from: the
+# source its history line names, "another writer" if it names none, or
+# nil if there is no such page.
+lastwriter(title: string): string
+{
+	name := "";
+	for(i := 0; i < len title; i++)
+		if(title[i] == ' ')
+			name[len name] = '_';
+		else
+			name[len name] = title[i];
+	raw := rf(wikidir + "/" + name + "/current");
+	if(raw == nil)
+		return nil;
+	(nil, lines) := sys->tokenize(raw, "\n");
+	# the header: title, then D, A and C lines, to the first text line
+	if(lines != nil)
+		lines = tl lines;
+	for(; lines != nil; lines = tl lines) {
+		line := hd lines;
+		if(line == "" || line[0] == '#')
+			break;
+		if(line[0] != 'C')
+			continue;
+		c := line[1:];
+		pre := "Ingested from ";
+		if(!hasprefix(c, pre))
+			break;
+		c = c[len pre:];
+		for(e := 0; e < len c; e++)
+			if(c[e] == ':' || (c[e] == ' ' && e + 1 < len c && c[e+1] == '('))
+				break;
+		return strip(c[0:e]);
+	}
+	return "another writer";
 }
 
 validateingestpath(path: string): string
@@ -599,21 +739,24 @@ doquery(question: string): string
 	llmclose();
 	curstate = IDLE;
 
-	appendlog("query", question);
+	if(hasprefix(resp, "error:"))
+		appendlog("query", "failed: " + resp);
+	else
+		appendlog("query", question);
 	return resp;
 }
 
 # Full wiki contents for query context
 buildwikifullcontext(): string
 {
-	pages := wikimap();
+	pages := wikipages();
 	if(pages == nil)
 		return "";
 
 	context := "";
 	for(; pages != nil; pages = tl pages) {
-		(num, name) := hd pages;
-		content := wikiread(num);
+		name := hd pages;
+		content := pagetext(name);
 		if(content == nil)
 			continue;
 		context += "=== " + name + " ===\n" + content + "\n\n";
@@ -640,19 +783,31 @@ dolint(): string
 	curstate = LINTING;
 
 	context := buildwikifullcontext();
-	if(context == "")
+	if(context == "") {
+		curstate = IDLE;	# it was left "linting" for good
 		return "wiki is empty, nothing to lint";
+	}
 
 	prompt := "WIKI CONTENTS:\n" + context + "\n\n" +
 		"Audit this wiki. Report all issues found.";
 
 	resp := llmask(LINT_SYSTEM_PROMPT, prompt);
 
-	# Write lint report as a wiki page
-	wikiwrite("Wiki Lint Report", "Automated lint check", resp);
-
 	llmclose();
 	curstate = IDLE;
+
+	# No report, no page: the model's error was written into the wiki
+	# as the lint report, and logged "completed".
+	if(hasprefix(resp, "error:")) {
+		appendlog("lint", "failed: " + resp);
+		return resp;
+	}
+
+	# Write lint report as a wiki page
+	if(wikiwrite("Wiki Lint Report", "Automated lint check", resp) < 0) {
+		appendlog("lint", "completed; the report could not be written to the wiki");
+		return resp + "\nerror: the report could not be written to the wiki";
+	}
 
 	appendlog("lint", "completed");
 	return resp;
@@ -694,7 +849,7 @@ readstatus(): string
 	s += "mountpoint: " + mountpt + "\n";
 
 	# Count wiki pages
-	pages := wikimap();
+	pages := wikipages();
 	npages := 0;
 	for(p := pages; p != nil; p = tl p)
 		npages++;
@@ -723,14 +878,21 @@ DOCTEXT: con
 	"\n" +
 	"FILESYSTEM\n" +
 	"\n" +
-	"  ctl      Read/write. Write commands, read results.\n" +
+	"  ctl      Read/write. Write a command, then read its result\n" +
+	"           on the same open file; the read waits until it is\n" +
+	"           done.  Operations run one at a time:\n" +
+	"             {echo lint >[1=0]; cat} <>[0] /mnt/wikia/ctl\n" +
 	"           Commands:\n" +
-	"             ingest          Ingest all sources at /n/wikia/raw\n" +
-	"             ingest <path>   Ingest a specific file\n" +
+	"             ingest          Ingest all sources at /mnt/wikia/raw\n" +
+	"             ingest <path>   Ingest a specific file, or a directory's\n" +
+	"           Each page's history line names the source it was ingested\n" +
+	"           from, and says when it replaces another source's version;\n" +
+	"           such rewrites are in the answer and in log.\n" +
 	"             lint            Run wiki health check\n" +
 	"             reset           Close LLM session\n" +
 	"\n" +
-	"  query    Read/write. Write a question, read the answer.\n" +
+	"  query    Read/write. Write a question, then read the answer\n" +
+	"           on the same open file.\n" +
 	"           The answer is synthesized from wiki pages via LLM\n" +
 	"           with citations back to source pages.\n" +
 	"\n" +
@@ -742,8 +904,8 @@ DOCTEXT: con
 	"\n" +
 	"  raw/     Bind point for source data. Bind or mount any\n" +
 	"           data source here before running ingest:\n" +
-	"             bind /n/local/docs /n/wikia/raw\n" +
-	"             mount tcp!host!styx /n/wikia/raw\n" +
+	"             bind /n/local/docs /mnt/wikia/raw\n" +
+	"             mount tcp!host!styx /mnt/wikia/raw\n" +
 	"           Sources can be unmounted after ingestion.\n" +
 	"\n" +
 	"DEPENDENCIES\n" +
@@ -751,8 +913,9 @@ DOCTEXT: con
 	"  /mnt/wiki   wikifs must be mounted (page storage)\n" +
 	"  /mnt/llm      LLM service must be available\n" +
 	"\n" +
-	"The wiki is browsable via Charon at the httpd URL\n" +
-	"serving wikifs.  wiki9p provides the intelligence;\n" +
+	"The wiki is browsed and edited on the web through\n" +
+	"svc/httpd/httpd -w /wiki, wikifs mounted at wiki/ in\n" +
+	"its site (httpd(8)).  wiki9p provides the intelligence;\n" +
 	"wikifs provides the storage and web presentation.\n";
 
 # ===================================================================
@@ -761,7 +924,10 @@ DOCTEXT: con
 
 appendlog(op, msg: string)
 {
+	# An entry is one line, whatever it is given: a question with a
+	# newline in it was a second entry, in the log's own form.
 	now := daytime->now();
+	msg = oneline(msg, 400);
 	entry := sys->sprint("[%d] %s: %s\n", now, op, msg);
 	logbuf += entry;
 
@@ -822,7 +988,7 @@ getfidstate(fid: int): ref FidState
 		if((hd l).fid == fid)
 			return hd l;
 	}
-	fs := ref FidState(fid, nil, "", nil);
+	fs := ref FidState(fid, nil, "", nil, 0, 0, nil);
 	fidstates = fs :: fidstates;
 	return fs;
 }
@@ -951,15 +1117,26 @@ doreaddir(n: ref Navop.Readdir, path: int)
 # Main 9P serve loop
 # ===================================================================
 
-serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navops: chan of ref Navop)
+serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navops: chan of ref Navop,
+	jobs: chan of ref Job, done: chan of ref FidState)
 {
 	pidc <-= sys->pctl(0, nil);
 
 Serve:
 	for(;;) {
-		gm := <-tchan;
-		if(gm == nil)
-			break Serve;
+		gm: ref Tmsg;
+		alt {
+		gm = <-tchan =>
+			if(gm == nil)
+				break Serve;
+		fs := <-done =>
+			# An operation finished: answer the reads waiting for it
+			# once nothing more is queued on that fid.
+			fs.busy--;
+			if(fs.busy == 0)
+				answerpending(srv, fs);
+			continue;
+		}
 
 		pick m := gm {
 		Readerror =>
@@ -974,20 +1151,16 @@ Serve:
 
 			path := int fid.path;
 			case path {
-			Qctl =>
+			Qctl or Qquery =>
 				fs := getfidstate(m.fid);
-				if(fs.ctlresp != nil)
-					srv.reply(styxservers->readbytes(m, fs.ctlresp));
+				if(fs.busy > 0)
+					fs.pending = m :: fs.pending;
 				else
-					srv.reply(styxservers->readstr(m, ""));
-			Qquery =>
-				fs := getfidstate(m.fid);
-				if(fs.queryresp != nil)
-					srv.reply(styxservers->readbytes(m, fs.queryresp));
-				else
-					srv.reply(styxservers->readstr(m, ""));
+					srv.reply(replyread(m, fs, path));
 			Qstatus =>
-				srv.reply(styxservers->readstr(m, readstatus()));
+				# Built off the serve loop: it lists raw, which may be
+				# this server's own directory, and wikifs.
+				spawn replystatus(srv, m);
 			Qlog =>
 				srv.reply(styxservers->readstr(m, logbuf));
 			Qdoc =>
@@ -1005,21 +1178,39 @@ Serve:
 
 			path := int fid.path;
 			case path {
-			Qctl =>
-				cmd := string m.data;
-				srv.reply(ref Rmsg.Write(m.tag, len m.data));
+			Qctl or Qquery =>
 				fs := getfidstate(m.fid);
-				# Run command asynchronously to avoid blocking serveloop
-				spawn asyncctl(fs, cmd);
-			Qquery =>
-				question := strip(string m.data);
-				srv.reply(ref Rmsg.Write(m.tag, len m.data));
-				fs := getfidstate(m.fid);
-				fs.queryreq = question;
-				spawn asyncquery(fs, question);
+				j := ref Job(fs, path == Qquery, string m.data);
+				if(j.query)
+					j.arg = strip(j.arg);
+				# The last result is cleared before the worker has the
+				# job: cleared after, a job that finished at once (a lint
+				# with no model) had its answer erased, and the read got
+				# nothing.
+				(oreq, oqresp, ocresp, orpos) := (fs.queryreq, fs.queryresp, fs.ctlresp, fs.rpos);
+				if(j.query) {
+					fs.queryreq = j.arg;
+					fs.queryresp = nil;
+				} else
+					fs.ctlresp = nil;
+				fs.rpos = 0;
+				alt {
+				jobs <-= j =>
+					fs.busy++;
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				* =>
+					(fs.queryreq, fs.queryresp, fs.ctlresp, fs.rpos) = (oreq, oqresp, ocresp, orpos);
+					srv.reply(ref Rmsg.Error(m.tag, "too many operations queued"));
+				}
 			* =>
 				srv.reply(ref Rmsg.Error(m.tag, Eperm));
 			}
+
+		Flush =>
+			# A flushed read is not answered.
+			for(l := fidstates; l != nil; l = tl l)
+				(hd l).pending = dropread((hd l).pending, m.oldtag);
+			srv.default(gm);
 
 		Clunk =>
 			fid := srv.getfid(m.fid);
@@ -1034,18 +1225,68 @@ Serve:
 	navops <-= nil;
 }
 
-# Async wrappers to keep serveloop responsive
-
-asyncctl(fs: ref FidState, cmd: string)
+# Run operations one at a time, off the serve loop.
+worker(jobs: chan of ref Job, done: chan of ref FidState)
 {
-	result := handlectl(cmd);
-	fs.ctlresp = array of byte result;
+	for(;;) {
+		j := <-jobs;
+		if(j.query)
+			j.fs.queryresp = array of byte doquery(j.arg);
+		else
+			j.fs.ctlresp = array of byte handlectl(j.arg);
+		done <-= j.fs;
+	}
 }
 
-asyncquery(fs: ref FidState, question: string)
+replystatus(srv: ref Styxserver, m: ref Tmsg.Read)
 {
-	result := doquery(question);
-	fs.queryresp = array of byte result;
+	srv.reply(styxservers->readstr(m, readstatus()));
+}
+
+fidresp(fs: ref FidState, path: int): array of byte
+{
+	if(path == Qquery)
+		return fs.queryresp;
+	return fs.ctlresp;
+}
+
+# The next part of the reply, from where the last read left off.
+replyread(m: ref Tmsg.Read, fs: ref FidState, path: int): ref Rmsg.Read
+{
+	r := fidresp(fs, path);
+	n := len r - fs.rpos;
+	if(n > m.count)
+		n = m.count;
+	if(n < 0)
+		n = 0;
+	data := r[fs.rpos:fs.rpos + n];
+	fs.rpos += n;
+	return ref Rmsg.Read(m.tag, data);
+}
+
+answerpending(srv: ref Styxserver, fs: ref FidState)
+{
+	# pending holds the latest read first; answer in arrival order.
+	rl: list of ref Tmsg.Read;
+	for(p := fs.pending; p != nil; p = tl p)
+		rl = hd p :: rl;
+	for(l := rl; l != nil; l = tl l) {
+		m := hd l;
+		fid := srv.getfid(m.fid);
+		if(fid == nil)
+			continue;
+		srv.reply(replyread(m, fs, int fid.path));
+	}
+	fs.pending = nil;
+}
+
+dropread(l: list of ref Tmsg.Read, tag: int): list of ref Tmsg.Read
+{
+	out: list of ref Tmsg.Read;
+	for(; l != nil; l = tl l)
+		if((hd l).tag != tag)
+			out = hd l :: out;
+	return out;
 }
 
 # ===================================================================

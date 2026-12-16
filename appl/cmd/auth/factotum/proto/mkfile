@@ -1,12 +1,18 @@
 <../../../../../mkconfig
 
 TARG=\
-	p9any.dis\
 	pass.dis\
 	sign.dis\
-	infauth.dis\
+	wpapsk.dis\
+	btpin.dis\
+	btlink.dis\
+	btltk.dis\
+	p9any.dis\
+	dp9ik.dis\
+	oauth.dis\
 
 SYSMODULES=\
+	oauth.m\
 	factotum.m\
 	keyring.m\
 	security.m\
@@ -15,6 +21,9 @@ SYSMODULES=\
 	draw.m\
 	bufio.m\
 	string.m\
+	daytime.m\
+	encoding.m\
+	dp9ik.m\
 
 MODULES=\
 	../authio.m\

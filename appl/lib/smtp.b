@@ -1,9 +1,19 @@
 implement Smtp;
- 
+
+#
+# SMTP client: mail handed to a server in clear on port 25 (open), or
+# authenticated over TLS (authopen: from the start on 465, or after
+# STARTTLS on 587).
+#
+# The connection is mailconn(2)'s: every reply has a deadline and a
+# bound, and a connection that fails is closed.  A reply is judged by
+# its code, the one the command wants.  No error says what was sent as
+# a credential.
+#
+
 include "sys.m";
 	sys : Sys;
 include "bufio.m";
-	bufio : Bufio;
 include "smtp.m";
 include "encoding.m";
 include "attrdb.m";
@@ -13,203 +23,244 @@ include "ip.m";
 	ip: IP;
 include "ipattr.m";
 	ipattr: IPattr;
-include "webclient.m";
-	webclient: Webclient;
-
 include "keyring.m";
-include "asn1.m";
-include "pkcs.m";
-include "sslsession.m";
-include "ssl3.m";
-	ssl3: SSL3;
-	Context: import ssl3;
-# Inferno supported cipher suites: RSA_EXPORT_RC4_40_MD5
-ssl_suites := array [] of {
-	byte 0, byte 16r03,	# RSA_EXPORT_WITH_RC4_40_MD5
-	byte 0, byte 16r04,	# RSA_WITH_RC4_128_MD5
-	byte 0, byte 16r05,	# RSA_WITH_RC4_128_SHA
-	byte 0, byte 16r06,	# RSA_EXPORT_WITH_RC2_CBC_40_MD5
-	byte 0, byte 16r07,	# RSA_WITH_IDEA_CBC_SHA
-	byte 0, byte 16r08,	# RSA_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r09,	# RSA_WITH_DES_CBC_SHA
-	byte 0, byte 16r0A,	# RSA_WITH_3DES_EDE_CBC_SHA
-	
-	byte 0, byte 16r0B,	# DH_DSS_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r0C,	# DH_DSS_WITH_DES_CBC_SHA
-	byte 0, byte 16r0D,	# DH_DSS_WITH_3DES_EDE_CBC_SHA
-	byte 0, byte 16r0E,	# DH_RSA_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r0F,	# DH_RSA_WITH_DES_CBC_SHA
-	byte 0, byte 16r10,	# DH_RSA_WITH_3DES_EDE_CBC_SHA
-	byte 0, byte 16r11,	# DHE_DSS_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r12,	# DHE_DSS_WITH_DES_CBC_SHA
-	byte 0, byte 16r13,	# DHE_DSS_WITH_3DES_EDE_CBC_SHA
-	byte 0, byte 16r14,	# DHE_RSA_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r15,	# DHE_RSA_WITH_DES_CBC_SHA
-	byte 0, byte 16r16,	# DHE_RSA_WITH_3DES_EDE_CBC_SHA
-	
-	byte 0, byte 16r17,	# DH_anon_EXPORT_WITH_RC4_40_MD5
-	byte 0, byte 16r18,	# DH_anon_WITH_RC4_128_MD5
-	byte 0, byte 16r19,	# DH_anon_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r1A,	# DH_anon_WITH_DES_CBC_SHA
-	byte 0, byte 16r1B,	# DH_anon_WITH_3DES_EDE_CBC_SHA
-	
-	byte 0, byte 16r1C,	# FORTEZZA_KEA_WITH_NULL_SHA
-	byte 0, byte 16r1D,	# FORTEZZA_KEA_WITH_FORTEZZA_CBC_SHA
-	byte 0, byte 16r1E,	# FORTEZZA_KEA_WITH_RC4_128_SHA
-};
-ssl_comprs := array [] of {byte 0};
-usessl:= 0;
-sslx : ref Context;
+include "tls.m";
+include "mailconn.m";
+	mailconn: Mailconn;
+	Link: import mailconn;
 
-FD, Connection: import sys;
-Iobuf : import bufio;
+MAXLINE: con 8192;	# a reply's line
+MAXLINES: con 100;	# and how many one reply has
+CHUNK: con 16*1024;	# of a message's text, a write
 
-ibuf, obuf : ref Bufio->Iobuf;
-sfd : ref Sys->FD;	# connection fd; writes go here directly (like imap.b)
-conn : int = 0;
-init : int = 0;
- 
-rpid : int = -1;
-cread : chan of (int, string);
+usessl := 0;
+c: ref Link;
+conn := 0;
+iotime := 30*1000;
 base64: Encoding;
 db: ref Db;
 dbfile := "/lib/ndb/local";
 
-DEBUG : con 0;
+init(): string
+{
+	if(sys == nil)
+		sys = load Sys Sys->PATH;
+	if(mailconn == nil){
+		m := load Mailconn Mailconn->PATH;
+		if(m == nil)
+			return "cannot load Mailconn";
+		err := m->init();
+		if(err != nil)
+			return err;
+		mailconn = m;
+	}
+	return nil;
+}
+
+timeout(ms: int)
+{
+	if(ms > 0)
+		iotime = ms;
+}
 
 open(server : string): (int, string)
 {
-	s : string;
- 
-	if (!init) {
-		sys = load Sys Sys->PATH;
-		bufio = load Bufio Bufio->PATH;
-		init = 1;
-	}
+	ierr := init();
+	if(ierr != nil)
+		return (-1, ierr);
 	if (conn)
 		return (-1, "connection is already open");
 	if (server == nil)
 		server = "$smtp";
-	(ok, c) := sys->dial ("tcp!" + server + "!25", nil);
-	if (ok < 0)
-		return (-1, "dialup failed");
- 
-	sfd = c.dfd;
-	ibuf = bufio->fopen(c.dfd, Bufio->OREAD);
-	if (ibuf == nil)
-		return (-1, "failed to open bufio");
-	cread = chan of (int, string);
-	spawn mreader(cread);
-	(rpid, nil) = <- cread;
-
- 	(ok, s) = mread();
+	(nc, derr) := Link.dial("tcp!" + server + "!25", server, Mailconn->CLEAR, nil, iotime);
+	if(derr != nil)
+		return (-1, "dialup failed: " + derr);
+	c = nc;
+	usessl = 0;
+	(ok, s) := expect("greeting", 220);
 	if (ok < 0)
 		return (-1, s);
 	conn = 1;
 	return (1, nil);
 }
- 
-authopen(user, password, server : string, usesslarg: int): (int, string)
-{
-	s : string;
-	ok: int;
 
- 	usessl = usesslarg;
-	if (!init) {
-		sys = load Sys Sys->PATH;
-		bufio = load Bufio Bufio->PATH;
+authopen(user, password, server : string, mode: int): (int, string)
+{
+	return authopen1(user, password, server, mode, 0);
+}
+
+# The same signed in with an OAuth 2.0 access token: AUTH XOAUTH2
+authopenbearer(user, token, server : string, mode: int): (int, string)
+{
+	return authopen1(user, token, server, mode, 1);
+}
+
+authopen1(user, password, server : string, mode, bearer: int): (int, string)
+{
+	ierr := init();
+	if(ierr != nil)
+		return (-1, ierr);
+	if (base64 == nil) {
 		base64 = load Encoding Encoding->BASE64PATH;
+		if(base64 == nil)
+			return (-1, "cannot load base64");
+	}
+	if (conn)
+		return (-1, "connection is already open");
+
+	# The password goes in AUTH PLAIN: never in clear.
+	port: string;
+	how: int;
+	case mode {
+	IMPLICIT_TLS =>
+		port = "465";
+		how = Mailconn->IMPLICIT;
+	STARTTLS =>
+		port = "587";
+		how = Mailconn->SMTPSTARTTLS;
+	PLAIN =>
+		return (-1, "authopen: credentials are not sent in clear: use IMPLICIT_TLS or STARTTLS");
+	* =>
+		return (-1, "authopen: unknown mode " + string mode);
+	}
+	if (server == nil)
+		server = "$smtp";
+	# server is a host, or host!port for a port of its own
+	(host, p) := split(server, '!');
+	if (p != nil)
+		port = p;
+	addr := "tcp!" + host + "!" + port;
+	domain := heloname();
+
+	(nc, derr) := Link.dial(addr, host, how, domain, iotime);
+	if(derr != nil){
+		if(derr == "timed out")
+			derr = "connecting to " + host + " timed out";
+		return (-1, derr);
+	}
+	c = nc;
+	usessl = 1;
+
+	ok: int;
+	s: string;
+	if(mode == IMPLICIT_TLS){
+		# the greeting; after STARTTLS there is none
+		(ok, s) = expect("greeting", 220);
+		if (ok < 0)
+			return (-1, teardown(s));
+	}
+	# EHLO, not HELO: AUTH is an extension (and after STARTTLS the
+	# client starts again with EHLO, RFC 3207 4.2)
+	(ok, s) = cmd("EHLO "+domain, "EHLO", 250);
+	if(ok < 0)
+		return (-1, teardown(s));
+	if(bearer){
+		ir := base64->enc(array of byte ("user=" + user + "\u0001auth=Bearer " + password + "\u0001\u0001"));
+		c.deadline(iotime, 4*iotime);
+		if((werr := c.write(array of byte ("AUTH XOAUTH2 " + ir + "\r\n"))) != nil)
+			return (-1, teardown("AUTH send failed: " + werr));
+		(code, text, rerr) := reply();
+		if(rerr != nil)
+			return (-1, teardown("AUTH receive failed (" + rerr + ")"));
+		if(code == 334){
+			# the reason, base64; an empty line has the refusal come
+			why := "";
+			if(len text > 4 && (d := base64->dec(text[4:])) != nil)
+				why = " (" + redact(redact(string d, ir), password) + ")";
+			(nil, s) = cmd("", "AUTH XOAUTH2", 235);
+			return (-1, teardown(redact(redact(s, ir), password) + why));
+		}
+		# less the token as it was sent, too: the base64 of the
+		# initial response, which a server may say back
+		if(code != 235)
+			return (-1, teardown(redact(redact("AUTH XOAUTH2 refused: " + text, ir), password)));
+		conn = 1;
+		return (1, nil);
+	}
+	(ok, s) = cmd("AUTH PLAIN", "AUTH", 334);
+	if(ok < 0)
+		return (-1, teardown(s));
+	# The credential is named, not shown: the error of a refused or
+	# unanswered AUTH used to begin with this line, the base64 of the
+	# user and the password, and went to whoever had asked for mail to
+	# be sent.  A server's own words are kept, less the credential if
+	# it says it back.
+	cred := base64->enc(array of byte (user + "\0" + user + "\0" + password));
+	(ok, s) = cmd(cred, "AUTH credentials", 235);
+	if (ok < 0)
+		return (-1, teardown(redact(redact(s, cred), password)));
+
+	conn = 1;
+	return (1, nil);
+}
+
+# The name EHLO gives: the system's domain from ndb, or its name
+heloname(): string
+{
+	hostname := readfile("/dev/sysname");
+	if(hostname == nil)
+		hostname = "localhost";
+	if(attrdb == nil){
 		attrdb = load Attrdb Attrdb->PATH;
-		if(attrdb == nil)
-			return (-1, "cannot load Attrdb");
-		attrdb->init();
 		ip = load IP IP->PATH;
-		if(ip == nil)
-			return (-1, "cannot load IP");
-		ip->init();
 		ipattr = load IPattr IPattr->PATH;
-		if(ipattr == nil)
-			return (-1, "cannot load IPattr");
+		if(attrdb == nil || ip == nil || ipattr == nil){
+			attrdb = nil;
+			return hostname;
+		}
+		attrdb->init();
+		ip->init();
 		ipattr->init(attrdb, ip);
 		db = Db.open(dbfile);
-		init = 1;
 	}
-	if (conn)
-		return (-1, "connection is already open");
-	if (server == nil)
-		server = "$smtp";
-	addr: string;
-	fd: ref Sys->FD;
-	if(usessl){
-		# Implicit TLS (port 465) via the modern tls stack — the same path
-		# imap.b uses. The legacy SSL3 ciphers in this file (RC4_40, DES,
-		# FORTEZZA, …) are rejected by every current server: Gmail returns
-		# "Must issue a STARTTLS command first" on plaintext 25 and fails
-		# the SSL3 handshake on 465 (empty read).
-		if(webclient == nil){
-			webclient = load Webclient Webclient->PATH;
-			if(webclient == nil)
-				return (-1, "cannot load Webclient");
-			werr := webclient->init();
-			if(werr != nil)
-				return (-1, "webclient init: " + werr);
-		}
-		addr = "tcp!" + server + "!465";
-		(tlsfd, terr) := webclient->tlsdial(addr, server);
-		if(terr != nil)
-			return (-1, "tlsdial: " + terr);
-		fd = tlsfd;
-	}else{
-		addr = "tcp!" + server + "!25";
-		(dok, c) := sys->dial(addr, nil);
-		if(dok < 0)
-			return (-1, "dialup failed");
-		fd = c.dfd;
-	}
-	sfd = fd;
-	ibuf = bufio->fopen(fd, Bufio->OREAD);
-	if(ibuf == nil)
-		return (-1, "failed to open bufio");
-	cread = chan of (int, string);
-	spawn mreader(cread);
-	(rpid, nil) = <- cread;
-	
- 	(ok, s) = mread();
-	if (ok < 0)
-		return (-1, s);
-	
-	hostname := readfile("/dev/sysname");
+	if(db == nil)
+		return hostname;
 	(domain, err) := ipattr->findnetattr(db, "sys", hostname, "dom");
-
-	if(err != nil){
-		sys->fprint(sys->fildes(2), "smtp: %s\n", err);
-		domain=hostname;
-	}
-	(ok, s) = mcmd("HELO "+domain);
-	if(ok < 0)
-		return (-1, s);
-	(ok, s) = mcmd("AUTH PLAIN");
-	if(ok < 0)
-		return (-1, s);
-	auths := user + "\0" + user + "\0" + password;
-	(ok, s) = mcmd(base64->enc(array of byte auths));
-	if (ok < 0)
-		return (-1, s);
-
-	conn = 1;
-	return (1, nil);
+	if(err != nil || domain == nil || !okaddr(domain))
+		return hostname;
+	return domain;
 }
- 
+
+okaddr(addr: string): int
+{
+	if(len addr == 0 || len addr > 998)
+		return 0;
+	for(i := 0; i < len addr; i++){
+		ch := addr[i];
+		if(ch <= ' ' || ch == 16r7F || ch == '<' || ch == '>')
+			return 0;
+	}
+	return 1;
+}
+
+okheader(value: string): int
+{
+	for(i := 0; i < len value; i++)
+		if(value[i] == '\r' || value[i] == '\n' || value[i] == 0)
+			return 0;
+	return 1;
+}
+
 sendmail (fromwho : string, towho : list of string, cc : list of string, mlist: list of string): (int, string)
 {
 	ok : int;
-	s, t, line : string;
+	s : string;
 
+	# An address goes between < and > on a command's line: with a line
+	# break in it, it was the commands after it too (a second RCPT TO,
+	# whatever else), and callers pass addresses taken from mail.  All
+	# are looked at before anything is sent.
+	if(fromwho != nil && !okaddr(fromwho))
+		return (-1, "the 'from' address is not an address");
+	all := concat(towho, cc);
+	for(l := all; l != nil; l = tl l)
+		if(!okaddr(hd l))
+			return (-1, "a recipient is not an address");
+	(data, derr) := wiretext(mlist);
+	if(derr != nil)
+		return (-1, derr);
 	if (!conn)
 		return (-1, "connection is not open");
-	(ok, s) = mcmd("RSET");
-	if (ok < 0)
-		return (-1, s);
 	(user, dom) := split(fromwho, '@');
 	if (fromwho == nil || user == nil)
 		return (-1, "no 'from' name");
@@ -217,150 +268,207 @@ sendmail (fromwho : string, towho : list of string, cc : list of string, mlist: 
 		return (-1, "no 'to' name");
 	if (dom == nil)
 		return (-1, "no domain name");
+
+	(ok, s) = cmd("RSET", "RSET", 250);
+	if (ok < 0)
+		return (-1, s);
 	if(!usessl){
-		(ok, s) = mcmd("HELO " + dom);
+		(ok, s) = cmd("HELO " + heloname(), "HELO", 250);
 		if (ok < 0)
 			return (-1, s);
 	}
-	(ok, s) = mcmd("MAIL FROM:<" + fromwho + ">");
+	(ok, s) = cmd("MAIL FROM:<" + fromwho + ">", "MAIL FROM", 250);
 	if (ok < 0)
 		return (-1, s);
-	all := concat(towho, cc);
-	t = nil;
+	t := "";
 	for ( ; all != nil; all = tl all) {
-		(ok, s) = mcmd("RCPT TO:<" + hd all + ">");
-		if (ok < 0)
+		(ok, s) = cmd("RCPT TO:<" + hd all + ">", "RCPT TO:<" + hd all + ">", 250);
+		if (ok < 0){
+			if(c == nil)
+				return (-1, s);
 			t += " " + s;
-	}
-	if (t != nil)
-		return (-1, t);
-	(ok, s) = mcmd("DATA");
-	if (ok < 0)
-		return (-1, s);
-	for ( ; mlist != nil; mlist = tl mlist) {
-		for (msg := hd mlist; msg != nil; ) {
-			(line, msg) = split(msg, '\n');	# BUG: too much copying for larger messages
-			if (putline(line) < 0)
-				return (-1, sys->sprint("write to server failed: %r"));
 		}
 	}
-#	obuf.flush();
-	(ok, s) = mcmd(".");      
+	if (t != nil){
+		cmd("RSET", "RSET", 250);
+		return (-1, t[1:]);
+	}
+	# Only 354 asks for the message.  Any reply not an error used to
+	# count: after a 250 the text was sent all the same, and read by
+	# the server as commands.
+	(ok, s) = cmd("DATA", "DATA", 354);
+	if (ok < 0)
+		return (-1, s);
+	c.deadline(iotime, 0);
+	for(o := 0; o < len data; o += CHUNK){
+		e := o + CHUNK;
+		if(e > len data)
+			e = len data;
+		werr := c.write(data[o:e]);
+		if(werr != nil)
+			return (-1, teardown("write to server failed: " + werr));
+	}
+	(ok, s) = cmd(".", "end of message", 250);
 	if (ok < 0)  
 		return (-1, s);  
 	return (1, nil);
 }
 
-putline(line: string): int
+# The message as it goes after DATA: each line ended CR LF, a line that
+# begins with a dot given another (RFC 5321 4.5.2).  A carriage return
+# that is not a line's end is one all the same to some receivers, for
+# whom "a CR . CR b" then held the dot that ends the message and the
+# commands after it: inside a body line it ends the line here, so the
+# dot is doubled like any other; inside a header line, where a new line
+# is a new header, the message is refused.  So is a NUL anywhere.
+wiretext(mlist: list of string): (array of byte, string)
 {
-	ln := len line;
-	if (ln > 0 && line[ln-1] == '\r')
-		line = line[0:ln-1];
-	if (line != nil && line[0] == '.'){
-		line = "." + line;
+	out := "";
+	parts: list of array of byte;
+	n := 0;
+	inhdr := 1;
+	for ( ; mlist != nil; mlist = tl mlist) {
+		msg := hd mlist;
+		i := 0;
+		do {
+			j := i;
+			while(j < len msg && msg[j] != '\n' && msg[j] != '\r'){
+				if(msg[j] == 0)
+					return (nil, "the message holds a NUL");
+				j++;
+			}
+			line := msg[i:j];
+			if(j < len msg && msg[j] == '\r'){
+				if(j+1 < len msg && msg[j+1] == '\n')
+					j++;
+				else if(j+1 < len msg && inhdr)
+					return (nil, "a header line of the message holds a carriage return");
+			}
+			if(len line == 0)
+				inhdr = 0;
+			else if(line[0] == '.')
+				line = "." + line;
+			out += line + "\r\n";
+			if(len out >= CHUNK){
+				b := array of byte out;
+				parts = b :: parts;
+				n += len b;
+				out = "";
+			}
+			i = j + 1;
+		} while(i < len msg);
 	}
-	return mwrite(line);
+	b := array of byte out;
+	parts = b :: parts;
+	n += len b;
+	data := array[n] of byte;
+	for(; parts != nil; parts = tl parts){
+		p := hd parts;
+		n -= len p;
+		data[n:] = p;
+	}
+	return (data, nil);
 }
 
 close(): (int, string)
 {
-	ok : int;
- 
 	if (!conn)
 		return (-1, "connection is not open");
-	ok = mwrite("QUIT");
-	kill(rpid);
-	if(!usessl){
-		ibuf.close();
-		obuf.close();
-	}
-	conn = 0;
+	# QUIT's answer is not waited for long: the mail has gone
+	t := iotime;
+	if(iotime > 5000)
+		iotime = 5000;
+	(ok, nil) := cmd("QUIT", "QUIT", 221);
+	iotime = t;
+	teardown(nil);
 	if (ok < 0)
 		return (-1, "failed to close connection");
 	return (1, nil);
 }
- 
-SLPTIME : con 100;
-MAXSLPTIME : con 10000;
 
-mread() : (int, string)
+# The session is over, whatever state it was in: the connection closed
+# and its processes gone.  A failed authopen used to leave them all, and
+# a timeout left the session to be written to again.
+teardown(why: string): string
 {
-	t := 0;
-	while (t < MAXSLPTIME) {
-		alt {
-			(ok, s) := <- cread =>
-				return (ok, s);
-			* =>
-				t += SLPTIME;
-				sys->sleep(SLPTIME);
+	if(c != nil)
+		c.close();
+	c = nil;
+	conn = 0;
+	usessl = 0;
+	return why;
+}
+
+# Send a command and take its reply, which must have the code want
+# (RCPT's 251 is 250).  name is what an error calls the command: never
+# the line sent, which may be a credential.
+cmd(s, name: string, want: int) : (int, string)
+{
+	if(c == nil)
+		return (-1, name + ": connection is not open");
+	c.deadline(iotime, 4*iotime);
+	werr := c.write(array of byte (s + "\r\n"));
+	if(werr != nil)
+		return (-1, teardown(name + " send failed: " + werr));
+	return expect(name, want);
+}
+
+expect(name: string, want: int): (int, string)
+{
+	if(c == nil)
+		return (-1, name + ": connection is not open");
+	c.deadline(iotime, 4*iotime);
+	(code, text, err) := reply();
+	if(err != nil)
+		return (-1, teardown(name + " receive failed (" + err + ")"));
+	if(code == want || want == 250 && code == 251)
+		return (1, nil);
+	return (-1, name + " refused: " + text);
+}
+
+# A reply: its code and its last line.  Each line is three digits, then
+# "-" on all but the last (RFC 5321 4.2); anything else is not SMTP and
+# ends the session (a line of no characters used to end the reader).
+reply(): (int, string, string)
+{
+	for(n := 0; n < MAXLINES; n++){
+		(line, err) := c.getline(MAXLINE);
+		if(err != nil){
+			if(err == "timed out")
+				err = "smtp timed out";
+			return (0, nil, err);
 		}
+		if(len line < 3 || !isdigit(line[0]) || !isdigit(line[1]) || !isdigit(line[2]))
+			return (0, nil, "not an SMTP reply");
+		if(len line > 3 && line[3] == '-')
+			continue;	# a reply's line before its last (EHLO's)
+		return (int line[0:3], line, nil);
 	}
-	kill(rpid);
-	return (-1, "smtp timed out\n");		
+	return (0, nil, "a reply of too many lines");
 }
 
-mreader(c : chan of (int, string))
+# s without secret, where a server's words are put in an error.
+redact(s, secret: string): string
 {
-	c <- = (sys->pctl(0, nil), nil);
-	for (;;) {
-		line := ibuf.gets('\n');
-		if (DEBUG)
-			sys->print("mread : %s", line);
-		if (line == nil) {
-			c <- = (-1, "could not read response from server");
-			continue;
+	if(len secret == 0)
+		return s;
+	for(i := 0; i + len secret <= len s; i++)
+		if(s[i:i+len secret] == secret){
+			s = s[0:i] + "[...]" + s[i+len secret:];
+			i += 4;
 		}
-		l := len line;
-		if (line[l-1] == '\n')
-			l--;
-		if (line[l-1] == '\r')
-			l--;
-		if (l < 3) {
-			c <- = (-1, "short response from server");
-			continue;
-		}
-		if (l > 0 && (line[0] == '1' || line[0] == '2' || line[0] == '3')) {
-			c <- = (1, nil);
-			continue;
-		}
-		c <- = (-1, line[3:l]);
-	}
-}
- 
-mwrite(s : string): int
-{
-	s += "\r\n";
-	if (DEBUG)
-		sys->print("mwrite : %s", s);
-	b := array of byte s;
-	l := len b;
-	nb: int;
-	# Write straight to the connection fd (TLS is transparent via tlsdial),
-	# mirroring imap.b — a second OWRITE bufio on the same fd breaks reads.
-	nb = sys->write(sfd, b, len b);
-	if (nb != l)
-		return -1;
-	return 1;
-}
- 
-mcmd(s : string) : (int, string)
-{
-	ok : int;
-	r : string;
-
-	ok = mwrite(s);
-	if (ok < 0)
-		return (-1, err(s) + " send failed");
-	(ok, r) = mread();
-	if (ok < 0)
-		return (-1, err(s) + " receive failed (" + r + ")");
-	return (1, nil);
+	return s;
 }
 
-split(s : string, c : int) : (string, string)
+isdigit(ch: int): int
+{
+	return ch >= '0' && ch <= '9';
+}
+
+split(s : string, ch : int) : (string, string)
 {
 	for (i := 0; i < len s; i++)
-		if (s[i] == c)
+		if (s[i] == ch)
 			return (s[0:i], s[i+1:]);
 	return (s, nil);
 }
@@ -377,50 +485,6 @@ concat(l1, l2 : list of string) : list of string
 	return ls;
 }
 
-err(s : string) : string
-{
-	for (i := 0; i < len s; i++)
-		if (s[i] == ' ' || s[i] == ':')
-			return s[0:i];
-	return s;
-}
-
-kill(pid : int) : int
-{
-	if (pid < 0)
-		return 0;
-	fd := sys->open("#p/" + string pid + "/ctl", sys->OWRITE);
-	if (fd == nil || sys->fprint(fd, "kill") < 0)
-		return -1;
-	return 0;
-}
-
-tlsreader(c : chan of (int, string))
-{
-	buf := array[1] of byte;
-	lin := array[1024] of byte;
-	c <- = (sys->pctl(0, nil), nil);
-	k := 0;
-	for (;;) {
-		n := sslx.read(buf, len buf);
-		if(n < 0){
-			c <- = (-1, "could not read response from server");
-			continue;
-		}
-		lin[k++] = buf[0];
-		if(int buf[0] == '\n'){
-			line := string lin[0:k];
-			if (DEBUG)
-				sys->print("tlsreader : %s", line);
-			l := len line - 1;
-			if (line[l-1] == '\r')
-				l--;
-			c <- = (1, line[0:l]);
-			k = 0;
-		}
-	}
-}
-
 readfile(f : string) : string
 {
 	fd := sys->open(f, sys->OREAD);
@@ -428,7 +492,7 @@ readfile(f : string) : string
 		return nil;
 	buf := array[128] of byte;
 	n := sys->read(fd, buf, len buf);
-	if(n < 0)
+	if(n <= 0)
 		return nil;
 	return string buf[0:n];	
 }

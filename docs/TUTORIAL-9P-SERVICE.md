@@ -20,6 +20,25 @@ behind those conventions is in
 to that theory.
 
 
+## Step 0 — Ask whether to write it at all
+
+A real service starts with a question this tutorial answers in
+advance: can existing pieces do the job? Most new capabilities
+are a few mounts, binds and commands, not a program; sketch the
+name space the job needs, as "Compose before you write"
+([DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)) says, first, and
+write code only for the line of it that nothing serves.
+
+Honestly applied, that sketch would not produce countfs. A
+counter in a file is a shell script: `sh-file2chan(1)` serves a
+file from a few lines of `sh`, with the count kept in a variable
+or under `/usr`. countfs exists to teach the conventions a
+service needs once one is justified, on something small enough
+to read in one sitting. When you write your own, the proposal
+issue begins with the composition you tried and where it fell
+short; only then comes the sketch below.
+
+
 ## Step 1 — Design the file interface first
 
 Before any code, write the namespace sketch: the tree, each file's
@@ -255,8 +274,8 @@ production service is more of the same conventions, not different
 ones:
 
 - **Per-session state** → the `clone` pattern: reading `clone`
-  allocates a session directory. Study `appl/cmd/gpusrv.b` — its
-  header comment is the best tutorial in the tree.
+  allocates a session directory. Study `appl/cmd/visionfs.b` and
+  `man/4/visionfs`.
 - **Blocking reads / events** → hold the `Tmsg.Read` and reply when
   data arrives; cancel it on `Flush`. `appl/cmd/chatsrv.b` shows
   the pending-request idiom in ~30 lines. The moment you hold

@@ -22,14 +22,11 @@ allocscreen(Image *image, Image *fill, int public)
 	s = malloc(sizeof(Screen));
 	if(s == 0)
 		return 0;
-	SET(id);
 	for(try=0; try<25; try++){
 		/* loop until find a free id */
 		a = bufimage(d, 1+4+4+4+1);
-		if(a == 0){
-			free(s);
-			return 0;
-		}
+		if(a == 0)
+			break;
 		id = ++screenid;
 		a[0] = 'A';
 		BPLONG(a+1, id);
@@ -37,8 +34,12 @@ allocscreen(Image *image, Image *fill, int public)
 		BPLONG(a+9, fill->id);
 		a[13] = public;
 		if(flushimage(d, 0) != -1)
-			break;
+			goto Found;
 	}
+	free(s);
+	return 0;
+
+Found:
 	s->display = d;
 	s->id = id;
 	s->image = image;
@@ -110,9 +111,24 @@ Image*
 _allocwindow(Image *i, Screen *s, Rectangle r, int ref, ulong val)
 {
 	Display *d;
+	ulong chan;
 
 	d = s->display;
-	i = _allocimage(i, d, r, s->image->chan, 0, val, s->id, ref);
+	/*
+	 * A public screen is another client's: it has no image here
+	 * (publicscreen), and its windows are in the display's channels,
+	 * which is what publicscreen was told.  s->image was read all the
+	 * same.
+	 */
+	if(s->image != nil)
+		chan = s->image->chan;
+	else if(d->image != nil)
+		chan = d->image->chan;
+	else{
+		kwerrstr("allocwindow: screen has no image");
+		return 0;
+	}
+	i = _allocimage(i, d, r, chan, 0, val, s->id, ref);
 	if(i == 0)
 		return 0;
 	i->screen = s;

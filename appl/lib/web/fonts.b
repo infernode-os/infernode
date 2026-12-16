@@ -1,0 +1,1899 @@
+implement Fonts;
+
+#
+# Faces for the web engine.  See module/web/fonts.m.
+#
+
+include "sys.m";
+	sys: Sys;
+include "draw.m";
+	draw: Draw;
+	Display, Image, Point, Rect, Font: import draw;
+include "outlinefont.m";
+	ofont: OutlineFont;
+	Face: import ofont;
+include "filter.m";
+	inflate: Filter;
+include "woff2.m";
+	woff2: Woff2;
+include "bidi.m";
+	bidi: Bidi;
+include "web/fonts.m";
+
+# bitmap fallbacks for what the outlines lack (CJK, symbols), by size
+fallbacksizes := array[] of {12, 14, 18, 24, 32, 48};
+FALLBACK: con "/fonts/combined/unicode.sans.%d.font";
+
+display: ref Display;
+
+# the shipped faces: family * 4 + (bold?1:0) + (italic?2:0)
+#
+# Arial and Helvetica, and Times, are what pages are written for: the
+# browsers' defaults for sans-serif and serif, and what most pages name.
+# TeX Gyre Heros and Termes have their advances exactly (Liberation
+# Sans's and Serif's, which are Arial's and Times New Roman's); DejaVu
+# Sans is 14% wider and DejaVu Serif 25%, so lines broke where no
+# browser breaks them and navigation bars wrapped.  Their vertical
+# metrics are their own, taller (line-height: normal 1.43 em), so the
+# originals' are used (vmetrics).  What they lack (they have Latin and
+# Greek) is DejaVu's, of the same kind.  Wide families (Verdana's,
+# DejaVu's own) keep DejaVu Sans.
+Sans, Serif, Mono, Helv, Times: con iota;
+GYRE: con "/fonts/texgyre/";
+files := array[] of {
+	"DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans-Oblique.ttf", "DejaVuSans-BoldOblique.ttf",
+	"DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSerif-Italic.ttf", "DejaVuSerif-BoldItalic.ttf",
+	"DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf", "DejaVuSansMono-Oblique.ttf", "DejaVuSansMono-BoldOblique.ttf",
+	GYRE+"texgyreheros-regular.otf", GYRE+"texgyreheros-bold.otf", GYRE+"texgyreheros-italic.otf", GYRE+"texgyreheros-bolditalic.otf",
+	GYRE+"texgyretermes-regular.otf", GYRE+"texgyretermes-bold.otf", GYRE+"texgyretermes-italic.otf", GYRE+"texgyretermes-bolditalic.otf",
+};
+
+# the ascent, descent and line gap, in em, of the faces a stand-in has
+# the advances of: Arial's (Liberation Sans's) and Times New Roman's
+# (Liberation Serif's), from their hhea; 0.0 for a face's own.
+# line-height: normal is the three, each rounded (Chromium's: Arial
+# at 16px is 14 + 3 + 1, at 13px 12 + 3 + 0)
+vmetrics(fam: int): (real, real, real)
+{
+	case fam {
+	Helv =>
+		return (1854.0/2048.0, 434.0/2048.0, 67.0/2048.0);
+	Times =>
+		return (1825.0/2048.0, 443.0/2048.0, 87.0/2048.0);
+	}
+	return (0.0, 0.0, 0.0);
+}
+
+# the family that stands in for what fam lacks
+behind(fam: int): int
+{
+	case fam {
+	Helv =>
+		return Sans;
+	Times =>
+		return Serif;
+	Mono or Serif =>
+		return Sans;	# what DejaVu Sans Mono and Serif lack (Hebrew), DejaVu Sans's, as fontconfig has it, before the bitmap font (tab-bidi-001: a dagesh on its letter)
+	}
+	return -1;
+}
+loaded: array of ref OutlineFont->Face;
+fallbacks: array of ref Font;
+
+# faces made, by (file, size)
+Nfaces: con 64;
+cache: array of list of ref Typeface;
+
+init(d: ref Display): string
+{
+	sys = load Sys Sys->PATH;
+	draw = load Draw Draw->PATH;
+	ofont = load OutlineFont OutlineFont->PATH;
+	if(ofont == nil)
+		return sys->sprint("cannot load %s: %r", OutlineFont->PATH);
+	display = d;
+	ofont->init(d);
+	bidi = load Bidi Bidi->PATH;
+	if(bidi != nil && bidi->init() != nil)
+		bidi = nil;
+	loaded = array[len files] of ref OutlineFont->Face;
+	cache = array[Nfaces] of list of ref Typeface;
+	fallbacks = array[len fallbacksizes] of ref Font;
+	return nil;
+}
+
+# the bitmap font nearest in size, opened on first use
+fallback(size: real): ref Font
+{
+	if(display == nil)
+		return nil;
+	k := 0;
+	for(i := 1; i < len fallbacksizes; i++)
+		if(real fallbacksizes[i] <= size + 1.0)
+			k = i;
+	if(fallbacks[k] == nil)
+		fallbacks[k] = Font.open(display, sys->sprint(FALLBACK, fallbacksizes[k]));
+	return fallbacks[k];
+}
+
+loadface(i: int): ref OutlineFont->Face
+{
+	if(loaded[i] != nil)
+		return loaded[i];
+	path := DIR + "/" + files[i];
+	if(files[i][0] == '/')
+		path = files[i];
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	(ok, dir) := sys->fstat(fd);
+	if(ok < 0)
+		return nil;
+	data := array[int dir.length] of byte;
+	n := 0;
+	while(n < len data) {
+		k := sys->read(fd, data[n:], len data - n);
+		if(k <= 0)
+			break;
+		n += k;
+	}
+	(f, nil) := ofont->open(data[0:n], "ttf");
+	loaded[i] = f;
+	return f;
+}
+
+# which shipped family stands in for a CSS family name, or -1
+family(nm: string): int
+{
+	case nm {
+	"serif" or "ui-serif" or "times" or "times new roman" or "liberation serif" or "tinos" or
+	"nimbus roman" or "nimbus roman no9 l" or "tex gyre termes" =>
+		return Times;
+	"georgia" or "garamond" or
+	"cambria" or "palatino" or "palatino linotype" or "book antiqua" or "baskerville" or
+	"linux libertine" or "libertinus serif" or "noto serif" or "dejavu serif" or
+	"source serif pro" or "merriweather" or "charter" or "iowan old style" =>
+		return Serif;
+	"monospace" or "ui-monospace" or "courier" or "courier new" or "consolas" or "menlo" or
+	"monaco" or "sf mono" or "sfmono-regular" or "dejavu sans mono" or "liberation mono" or
+	"source code pro" or "fira code" or "fira mono" or "jetbrains mono" or "roboto mono" or
+	"ubuntu mono" or "lucida console" or "andale mono" or "cascadia code" or "ibm plex mono" =>
+		return Mono;
+	"sans-serif" or "system-ui" or "ui-sans-serif" or "-apple-system" or "blinkmacsystemfont" or
+	"segoe ui" or "roboto" or "helvetica" or "helvetica neue" or "arial" or
+	"trebuchet ms" or "open sans" or "inter" or "noto sans" or "ubuntu" or
+	"cantarell" or "fira sans" or "liberation sans" or "arimo" or "nimbus sans" or "nimbus sans l" or
+	"tex gyre heros" or "lato" or "source sans pro" or "pt sans" or "ibm plex sans" =>
+		return Helv;	# (the system faces are within a few per cent of Arial)
+	"verdana" or "tahoma" or "dejavu sans" or "bitstream vera sans" or "montserrat" or
+	"cursive" or "fantasy" or "math" or "emoji" =>
+		return Sans;
+	# Lucida Grande and Geneva are the Mac's alone: elsewhere a browser
+	# takes the next family (arXiv's "Lucida Grande", helvetica, arial),
+	# and so does this, as it does for a name it does not know
+	}
+	return -1;
+}
+
+# Ahem, the test suites' font, as if installed
+AHEM: con "/fonts/ttf/ahem/Ahem.ttf";
+ahemloaded := 0;
+
+face(families: list of string, weight, italic: int, size: real): ref Typeface
+{
+	return facevar(families, weight, italic, 14.0, 100.0, size, nil, 3);
+}
+
+facevar(families: list of string, weight, style: int, slant, stretch, size: real, vars: list of (string, real), synth: int): ref Typeface
+{
+	italic := style != 0;
+	if(size < 1.0)
+		size = 1.0;
+	if(!ahemloaded) {
+		for(l := families; l != nil; l = tl l)
+			if(hd l == "ahem") {
+				ahemloaded = 1;
+				if((d := readall(AHEM)) != nil)
+					addface("ahem", 400, 0, nil, d);
+				break;
+			}
+	}
+	# the first family this document has downloaded, then what stands
+	# in for the rest
+	for(l := families; l != nil; l = tl l) {
+		(parts, fw) := webparts(hd l, weight, style, slant, stretch, size, vars);
+		if(parts == nil)
+			continue;
+		# no face heavy enough: a bold made up, as browsers make it (a
+		# pixel's smear per 24 of size, as Skia's fake bold thickens)
+		emb := 0;
+		if(synth & 1 && weight >= 600 && fw <= 500)
+			emb = int (size / 24.0);	# (int rounds)
+		if(synth & 1 && weight >= 600 && fw <= 500 && emb < 1)
+			emb = 1;
+		# what stands in for the characters this family lacks is part
+		# of the face: "Ahem", serif and "Ahem", sans-serif differ
+		# (a downloaded family next is taken as this one is: it is the
+		# first available font when this one's unicode-range lacks the
+		# space; first-available-font-001.  A shipped one next stands
+		# in as before: system-ui-ar)
+		next: ref Typeface;
+		if(tl l != nil && isweb(hd tl l))
+			next = facevar(tl l, weight, style, slant, stretch, size, vars, synth);
+		else
+			next = shipped(tl l, weight, italic, size);
+		h := ((hashstr(hd l) + weight + italic*7 + int (size*4.0)) & 16r7FFFFFFF) % Nfaces;
+		for(cl := cache[h]; cl != nil; cl = tl cl) {
+			c := hd cl;
+			if(c.size == size && c.parts == parts && c.next == next && c.embolden == emb)
+				return c;
+		}
+		o := parts[0].outline;
+		ov := parts[0].ov;
+		sp := 0;	# a face of it has the space: it is the first available font
+		for(i := 0; i < len parts; i++)
+			if(inranges(parts[i].ranges, ' ')) {
+				o = parts[i].outline;
+				ov = parts[i].ov;
+				sp = 1;
+				break;
+			}
+		# whole pixels, as Blink rounds a web font's ascent and descent
+		# when it loads it: a line of two fonts (code in a paragraph of
+		# Open Sans, Rust's book) takes each one's, and was a pixel
+		# taller.  (The faces shipped keep Arial's and Times's metrics as
+		# they are, which their normal line height already rounds as
+		# Chromium does; rounded again, Python's text moved off its.)
+		asc := real int (real o.ascent * size / real o.upem);	# (int rounds)
+		desc := real int (real -o.descent * size / real o.upem);
+		nrm := normal(asc, desc);
+		if(ov != nil) {
+			# @font-face's metric overrides, of the size (Fonts 5
+			# §11.1); a line gap is part of a normal line's height,
+			# which is their sum rounded once (25% + 12.5% + 12.5% of
+			# 100px: 50, metrics-override-small-lineheight)
+			# size-adjust scales its outlines and every metric,
+			# overridden or not (§11.2; size-adjust-01)
+			sz := size;
+			if(ov[3] >= 0.0)
+				sz = size * ov[3];
+			(a, d, g) := (real o.ascent * sz / real o.upem, real -o.descent * sz / real o.upem, 0.0);
+			if(ov[0] >= 0.0)
+				a = ov[0] * sz;
+			if(ov[1] >= 0.0)
+				d = ov[1] * sz;
+			if(ov[2] >= 0.0)
+				g = ov[2] * sz;
+			asc = real int a;	# (int rounds)
+			desc = real int d;
+			nrm = real int (a + d + g);
+		}
+		if(!sp && next != nil) {	# the strut's metrics are the first available font's (first-available-font-003)
+			asc = next.ascent;
+			desc = next.descent;
+			nrm = next.normal;
+		}
+		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil);
+		f.next = next;
+		for(i = 0; i < len parts; i++)
+			if(parts[i].ov != nil && parts[i].ov[3] >= 0.0)
+				f.osize = (parts[i].outline, size * parts[i].ov[3]) :: f.osize;
+		f.space = advance(f, ' ');
+		cache[h] = f :: cache[h];
+		return f;
+	}
+	return shipped(families, weight, italic, size);
+}
+
+sizeadjust(f: ref Typeface, kind: int, aspect: real): ref Typeface
+{
+	if(f == nil)
+		return nil;
+	if(aspect < 0.0)
+		aspect = fontaspect(f, kind);	# from-font: the first available font's
+	if(aspect <= 0.0)
+		return f;
+	n := adjust1(f, kind, aspect, f.size);
+	n.osize = osizes(n);
+	n.space = advance(n, ' ');
+	return n;
+}
+
+# a font of the chain and those after it, each by its own metric
+# (font-size-adjust-014: a family whose range is the space alone sets
+# the aspect, and the serif after it is scaled to it)
+adjust1(f: ref Typeface, kind: int, aspect, size: real): ref Typeface
+{
+	one := ref *f;
+	one.next = nil;
+	one.osize = nil;	# font-size-adjust takes the place of @font-face's size-adjust (size-adjust-03)
+	a := fontaspect(one, kind);
+	ns := size;
+	if(a > 0.0)
+		ns = size * aspect / a;
+	if(ns < 1.0)
+		ns = 1.0;
+	n := ref *f;
+	r := ns / f.size;
+	if(f.osize != nil && f.parts != nil) {	# its metrics without @font-face's size-adjust, which this replaces
+		o := f.parts[0].outline;
+		for(i := 0; i < len f.parts; i++)
+			if(inranges(f.parts[i].ranges, ' ')) {
+				o = f.parts[i].outline;
+				break;
+			}
+		r = ns / gsize(f, o);
+	}
+	n.size = ns;
+	n.ascent = f.ascent * r;
+	n.descent = f.descent * r;
+	n.normal = f.normal * r;
+	if(f.parts != nil) {	# (whole pixels, as facevar has a web font's)
+		n.ascent = real int n.ascent;	# (int rounds)
+		n.descent = real int n.descent;
+		n.normal = normal(n.ascent, n.descent);
+	}
+	n.fallback = fallback(ns);
+	if(f.next != nil)
+		n.next = adjust1(f.next, kind, aspect, size);
+	n.space = advance(n, ' ');
+	return n;
+}
+
+# the size an outline of f's chain is drawn at
+gsize(f: ref Typeface, o: ref OutlineFont->Face): real
+{
+	for(l := f.osize; l != nil; l = tl l)
+		if((hd l).t0 == o)
+			return (hd l).t1;
+	return f.size;
+}
+
+# outlines' sizes, the first link's of each winning as glyph() finds it
+osizes(f: ref Typeface): list of (ref OutlineFont->Face, real)
+{
+	r: list of (ref OutlineFont->Face, real);
+	for(; f != nil; f = f.next) {
+		if(f.parts != nil) {
+			for(i := 0; i < len f.parts; i++)
+				r = (f.parts[i].outline, f.size) :: r;
+		} else if(f.outline != nil)
+			r = (f.outline, f.size) :: r;
+	}
+	l: list of (ref OutlineFont->Face, real);
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+# a font's metric over its size, the aspect font-size-adjust names
+fontaspect(f: ref Typeface, kind: int): real
+{
+	if(f.size <= 0.0)
+		return 0.0;
+	m := 0.0;
+	case kind {
+	Aex =>
+		m = f.xheight();
+	Acap =>
+		m = f.capheight();
+	Ach =>
+		m = f.width("0");
+	Aicw =>
+		m = f.width("\u6c34");
+	Aich =>
+		m = f.size;	# (its vertical advance: an em, as fonts without vertical metrics have it)
+	}
+	return m / f.size;
+}
+
+# line-height: normal, as browsers have it: the ascent and descent
+# each rounded to whole pixels (DejaVu Sans at 13.333px: 12 + 3, not
+# 15.52 rounded to 16)
+normal(asc, desc: real): real
+{
+	return real (int asc + int desc);	# (int rounds)
+}
+
+xmetrics(f: ref Typeface): (real, real)
+{
+	if(f == nil || f.outline == nil || f.outline.upem <= 0)
+		return (0.0, 0.0);
+	(avg, bbox) := f.outline.xmetrics();
+	scale := f.size / real f.outline.upem;
+	return (real avg * scale, real bbox * scale);
+}
+
+vadvance(f: ref Typeface, c: int): real
+{
+	if(f == nil)
+		return -1.0;
+	(o, g) := glyph(f, c);
+	if(o == nil || g < 0)
+		return -1.0;
+	return o.vadvance(g, f.size);
+}
+
+shipped(families: list of string, weight, italic: int, size: real): ref Typeface
+{
+	fam := Times;	# the browsers' default, Times New Roman
+	for(l := families; l != nil; l = tl l)
+		if((fi := family(hd l)) >= 0) {
+			fam = fi;
+			break;
+		}
+	return shipped1(fam, weight, italic, size);
+}
+
+shipped1(fam, weight, italic: int, size: real): ref Typeface
+{
+	i := fam*4;
+	if(weight >= 600)
+		i += 1;
+	if(italic)
+		i += 2;
+	h := (i*131 + int (size*4.0)) % Nfaces;
+	for(cl := cache[h]; cl != nil; cl = tl cl) {
+		c := hd cl;
+		if(c.size == size && c.parts == nil && c.outline == loaded[i])
+			return c;
+	}
+	o := loadface(i);
+	if(o == nil)
+		o = loadface(fam*4);
+	if(o == nil && (bf := behind(fam)) >= 0)
+		return shipped1(bf, weight, italic, size);	# a stand-in not there: what is behind it
+	f: ref Typeface;
+	if(o != nil) {
+		asc := real o.ascent * size / real o.upem;
+		desc := real -o.descent * size / real o.upem;
+		(va, vd, vg) := vmetrics(fam);
+		gap := 0.0;
+		if(va > 0.0) {
+			asc = va * size;
+			desc = vd * size;
+			gap = real int (vg * size);	# (int rounds)
+		}
+		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil);
+		if((bf := behind(fam)) >= 0)
+			f.next = shipped1(bf, weight, italic, size);
+	} else {
+		# no outline file: the bitmap fallback is the face
+		fb := fallback(size);
+		asc := size * 0.8;
+		desc := size * 0.2;
+		if(fb != nil) {
+			asc = real fb.ascent;
+			desc = real (fb.height - fb.ascent);
+		}
+		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil);
+	}
+	f.space = advance(f, ' ');
+	cache[h] = f :: cache[h];
+	return f;
+}
+
+# c's glyph in o; a non-breaking hyphen a face lacks is its hyphen,
+# as HarfBuzz draws it (line-break-anywhere-overrides-uax-behavior-013)
+lookup(o: ref OutlineFont->Face, c: int): int
+{
+	g := o.lookup(c);
+	if(g < 0 && c == 16r2011 && (g = o.lookup(16r2010)) < 0)
+		g = o.lookup('-');
+	return g;
+}
+
+# The face and glyph that draw c: this family's faces whose range
+# covers it, the next family's, else (nil, -1) for the bitmap fallback.
+glyph(f: ref Typeface, c: int): (ref OutlineFont->Face, int)
+{
+	if(c == 16rA0 || c == 16r2028 || c == 16r2029)
+		c = ' ';	# a no-break space is as wide as a space (float-nowrap-5); the line and paragraph separators are drawn as one, whatever glyph a font has for them (separators)
+	for(; f != nil; f = f.next) {
+		if(f.parts != nil) {
+			for(i := 0; i < len f.parts; i++) {
+				p := f.parts[i];
+				if(!inranges(p.ranges, c))
+					continue;
+				if((g := lookup(p.outline, c)) >= 0)
+					return (p.outline, g);
+			}
+		} else if(f.outline != nil && (g := lookup(f.outline, c)) >= 0)
+			return (f.outline, g);
+		if(f.next == nil)
+			return scriptglyph(f, c);
+	}
+	return (nil, -1);
+}
+
+# Scripts DejaVu lacks, in outline faces shipped for them, before the
+# bitmap fallback: Thai (Noto Sans Thai, whose marks GPOS places on
+# their bases), which the bitmap font drew with its marks as letters
+# beside them (google.com in Thai)
+SCRIPTDIR: con "/fonts/ttf/noto";
+thaifaces := array[2] of ref OutlineFont->Face;
+thaitried := array[2] of { * => 0 };
+
+# what draws emoji, and what else past U+FFFF it has: Noto Emoji's
+# outlines, read when the first is wanted (the bitmap fallback stops at
+# U+FFFD, so NPR's "🎧 Listen" was a speck)
+EMOJIFONT: con "/fonts/ttf/notoemoji/NotoEmoji-Regular.ttf";
+emojiface: ref OutlineFont->Face;
+emojitried := 0;
+
+scriptglyph(f: ref Typeface, c: int): (ref OutlineFont->Face, int)
+{
+	if(c > 16rFFFF) {
+		if(!emojitried) {
+			emojitried = 1;
+			if((d := readall(EMOJIFONT)) != nil)
+				(emojiface, nil) = ofont->open(d, "ttf");
+		}
+		if(emojiface != nil && (g := emojiface.lookup(c)) >= 0)
+			return (emojiface, g);
+		return (nil, -1);
+	}
+	if(c < 16r0E00 || c > 16r0E7F)
+		return (nil, -1);
+	b := 0;
+	if(f.outline != nil && contains(tolower(f.outline.name), "bold"))
+		b = 1;
+	if(!thaitried[b]) {
+		thaitried[b] = 1;
+		file := "NotoSansThai-Regular.ttf";
+		if(b)
+			file = "NotoSansThai-Bold.ttf";
+		if((d := readall(SCRIPTDIR + "/" + file)) != nil)
+			(thaifaces[b], nil) = ofont->open(d, "ttf");
+	}
+	if((o := thaifaces[b]) != nil && (g := o.lookup(c)) >= 0)
+		return (o, g);
+	return (nil, -1);
+}
+
+contains(s, t: string): int
+{
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i+len t] == t)
+			return 1;
+	return 0;
+}
+
+tolower(s: string): string
+{
+	r := s;
+	for(i := 0; i < len r; i++)
+		if(r[i] >= 'A' && r[i] <= 'Z')
+			r[i] += 'a' - 'A';
+	return r;
+}
+
+inranges(r: array of int, c: int): int
+{
+	if(r == nil)
+		return 1;
+	for(i := 0; i + 1 < len r; i += 2)
+		if(c >= r[i] && c <= r[i+1])
+			return 1;
+	return 0;
+}
+
+advance(f: ref Typeface, c: int): real
+{
+	if(zerowidth(c))
+		return 0.0;
+	(o, g) := glyph(f, c);
+	return advanceg(f, o, g, c);
+}
+
+# East Asian Wide and Fullwidth characters (UAX #11), as far as the
+# bitmap fallback draws them: Hangul jamo, the CJK blocks, Hangul
+# syllables, compatibility ideographs and forms, fullwidth forms
+widechar(c: int): int
+{
+	return c >= 16r1100 && c <= 16r115F || c >= 16r2E80 && c <= 16rA4CF && c != 16r303F ||
+		c >= 16rAC00 && c <= 16rD7A3 || c >= 16rF900 && c <= 16rFAFF || c >= 16rFE30 && c <= 16rFE4F ||
+		c >= 16rFF00 && c <= 16rFF60 || c >= 16rFFE0 && c <= 16rFFE6;
+}
+
+# format characters (bidi controls, joiners, the byte-order mark, the
+# soft hyphen): no glyph, no advance
+zerowidth(c: int): int
+{
+	return c >= 16r200B && c <= 16r200F || c >= 16r202A && c <= 16r202E ||
+		c >= 16r2060 && c <= 16r2064 || c >= 16r2066 && c <= 16r2069 || c == 16rFEFF || c == 16rAD;
+}
+
+# the advance of c, its glyph (o, g) already looked up
+# Unicode's default ignorable code points: drawn as nothing, with no
+# advance, whether or not a face has a glyph for one (Text 3; UAX #44's
+# Default_Ignorable_Code_Point; line-break-anywhere-overrides-uax-behavior-009)
+defignorable(c: int): int
+{
+	return c == 16rAD || c == 16r34F || c == 16r61C || c >= 16r115F && c <= 16r1160 ||
+		c >= 16r17B4 && c <= 16r17B5 || c >= 16r180B && c <= 16r180F ||
+		c >= 16r200B && c <= 16r200F || c >= 16r202A && c <= 16r202E ||
+		c >= 16r2060 && c <= 16r206F || c == 16r3164 || c >= 16rFE00 && c <= 16rFE0F ||
+		c == 16rFEFF || c == 16rFFA0 || c >= 16rFFF0 && c <= 16rFFF8 ||
+		c >= 16r1BCA0 && c <= 16r1BCA3 || c >= 16r1D173 && c <= 16r1D17A ||
+		c >= 16rE0000 && c <= 16rE0FFF;
+}
+
+advanceg(f: ref Typeface, o: ref OutlineFont->Face, g, c: int): real
+{
+	if(defignorable(c))
+		return 0.0;	# (even where the face has a glyph, as HarfBuzz hides them: Noto Naskh's ZWJ is a mark; overflow-wrap-shaping-001)
+	if(o == nil) {
+		if(f.fallback != nil) {
+			s := "";
+			s[0] = c;
+			w := real f.fallback.width(s);
+			if(w > 0.0 && widechar(c))
+				return f.size;	# a wide character is an em, as CJK fonts have it, whatever size the bitmap was drawn at
+			return w;
+		}
+		if(f.outline == nil)
+			return f.size / 2.0;
+		return f.outline.advance(0, f.size);
+	}
+	return o.advance(g, gsize(f, o));
+}
+
+# kerning between the characters a and b: not where either is a
+# space, as browsers shape a word at a time
+kernc(a, b: int): int
+{
+	return a != ' ' && a != 16rA0 && b != ' ' && b != 16rA0;
+}
+
+Typeface.kernpair(f: self ref Typeface, a, b: int): real
+{
+	(oa, ga) := glyph(f, a);
+	(ob, gb) := glyph(f, b);
+	if(oa == nil || oa != ob)
+		return 0.0;
+	return real oa.kern(ga, gb) * gsize(f, oa) / real oa.upem;
+}
+
+Typeface.xheight(f: self ref Typeface): real
+{
+	# the first available font's (Values 4 §6.1.1): the first whose
+	# unicode-range has the space (Fonts 4 §5.2), x or no x
+	o := firstface(f);
+	if(o != nil && (sx := o.sxheight()) > 0)	# the font's own, as browsers take it (ex-unit-002)
+		return real sx * gsize(f, o) / real o.upem;
+	if(o != nil && (g := o.lookup('x')) >= 0 && (y := o.ymax(g)) > 0)
+		return real y * gsize(f, o) / real o.upem;
+	if(o == nil) {
+		(xo, xg) := glyph(f, 'x');
+		if(xo != nil && (y := xo.ymax(xg)) > 0)
+			return real y * gsize(f, xo) / real xo.upem;
+	}
+	return f.size / 2.0;	# CSS's fallback: 0.5em
+}
+
+Typeface.capheight(f: self ref Typeface): real
+{
+	o := firstface(f);
+	if(o == nil)
+		(o, nil) = glyph(f, 'H');
+	if(o != nil && (g := o.lookup('H')) >= 0 && (y := o.ymax(g)) > 0)
+		return real y * gsize(f, o) / real o.upem;
+	return f.size * 0.7;
+}
+
+firstface(f: ref Typeface): ref OutlineFont->Face
+{
+	for(; f != nil; f = f.next) {
+		if(f.parts != nil) {
+			for(i := 0; i < len f.parts; i++)
+				if(inranges(f.parts[i].ranges, ' '))
+					return f.parts[i].outline;
+		} else if(f.outline != nil)
+			return f.outline;
+	}
+	return nil;
+}
+
+# A string shaped: one slot per glyph drawn.  Each character's face
+# and glyph, then the ligatures of the font's liga, clig and rlig
+# features over each run of one face (an icon font's ligature names,
+# fi and fl).  A slot from the bitmap fallback keeps its character.
+Slot: adt {
+	o:	ref OutlineFont->Face;	# nil: the bitmap fallback draws c
+	g:	int;
+	c:	int;		# the character, 0 for a ligature of several
+	n:	int;		# how many characters it stands for
+	at:	int;		# the index of its first character in the string shaped
+};
+
+# The features every run takes (Fonts 4 §7.1, as HarfBuzz enables
+# them for horizontal text), before a Typeface's own
+deffeats: list of (string, int);
+
+defaults(): list of (string, int)
+{
+	if(deffeats == nil)
+		deffeats = ("rvrn", 1) :: ("ccmp", 1) :: ("locl", 1) :: ("rlig", 1) :: ("rclt", 1) ::
+			("calt", 1) :: ("clig", 1) :: ("liga", 1) :: ("kern", 1) :: ("mark", 1) :: ("mkmk", 1) :: nil;
+	return deffeats;
+}
+
+# The features of a run of f in o, and their plan's key: the defaults,
+# o's @font-face settings, then f's own
+partfeats := 0;	# a face has @font-face settings
+
+featset(f: ref Typeface, o: ref OutlineFont->Face): (list of (string, int), string)
+{
+	p: ref Part;
+	if(partfeats)
+		for(t := f; t != nil && p == nil; t = t.next)
+			for(i := 0; i < len t.parts; i++)
+				if(t.parts[i].outline == o && t.parts[i].feats != nil) {
+					p = t.parts[i];
+					break;
+				}
+	if(f.feats == nil && p == nil)
+		return (defaults(), f.fkey);	# (nil, or names a language)
+	l := rev(defaults());
+	if(p != nil)
+		for(pr := p.feats; pr != nil; pr = tl pr)
+			l = hd pr :: l;
+	for(fr := f.feats; fr != nil; fr = tl fr)
+		l = hd fr :: l;
+	key := f.fkey;
+	if(p != nil)
+		key = p.fkey + "|" + key;
+	return (rev(l), key);
+}
+
+# The OpenType script of a character, for choosing a font's features;
+# nil for those of every script (digits, punctuation, marks) and the
+# scripts not listed
+scripttag(c: int): string
+{
+	if(c < 16r41)
+		return nil;
+	if(c < 16r250) {
+		if(c >= 16rC0 && c != 16rD7 && c != 16rF7 || c >= 16r41 && c <= 16r5A || c >= 16r61 && c <= 16r7A)
+			return "latn";
+		return nil;
+	}
+	if(c >= 16r1E00 && c <= 16r1EFF || c >= 16r2C60 && c <= 16r2C7F || c >= 16rA720 && c <= 16rA7FF ||
+	   c >= 16rFB00 && c <= 16rFB06 || c >= 16rFF21 && c <= 16rFF3A || c >= 16rFF41 && c <= 16rFF5A)
+		return "latn";
+	if(c >= 16r370 && c <= 16r3FF || c >= 16r1F00 && c <= 16r1FFF)
+		return "grek";
+	if(c >= 16r400 && c <= 16r52F || c >= 16r2DE0 && c <= 16r2DFF || c >= 16rA640 && c <= 16rA69F)
+		return "cyrl";
+	if(c >= 16r531 && c <= 16r58F)
+		return "armn";
+	if(c >= 16r5D0 && c <= 16r5FF || c >= 16rFB1D && c <= 16rFB4F)
+		return "hebr";
+	if(c >= 16r620 && c <= 16r6FF || c >= 16r750 && c <= 16r77F || c >= 16r8A0 && c <= 16r8FF ||
+	   c >= 16rFB50 && c <= 16rFDFF || c >= 16rFE70 && c <= 16rFEFF)
+		return "arab";
+	if(c >= 16rE00 && c <= 16rE7F)
+		return "thai";
+	if(c >= 16r10A0 && c <= 16r10FF)
+		return "geor";
+	if(c >= 16r1100 && c <= 16r11FF || c >= 16r3130 && c <= 16r318F || c >= 16rAC00 && c <= 16rD7AF)
+		return "hang";
+	if(c >= 16r3040 && c <= 16r30FF)
+		return "kana";
+	if(c >= 16r3400 && c <= 16r4DBF || c >= 16r4E00 && c <= 16r9FFF)
+		return "hani";
+	return nil;
+}
+
+rev(l: list of (string, int)): list of (string, int)
+{
+	r: list of (string, int);
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+Fcache: adt {
+	base:	ref Typeface;
+	key:	string;
+	nokern:	int;
+	f:	ref Typeface;
+};
+fcache: array of list of ref Fcache;
+Nfcache: con 512;
+
+features(f: ref Typeface, feats: list of (string, int), nokern: int, lang: string): ref Typeface
+{
+	if(f == nil || feats == nil && !nokern && lang == nil)
+		return f;
+	key := "";
+	if(lang != nil)
+		key = "lang=" + lang + ";";
+	for(l := feats; l != nil; l = tl l) {
+		(t, v) := hd l;
+		key += sys->sprint("%s=%d;", t, v);
+		if(t == "kern")
+			nokern = v == 0;
+	}
+	if(nokern)
+		feats = rev(("kern", 0) :: rev(feats));
+	h := (hashstr(key) + nokern) & 16r7FFFFFFF;
+	h %= Nfcache;
+	if(fcache == nil)
+		fcache = array[Nfcache] of list of ref Fcache;
+	for(cl := fcache[h]; cl != nil; cl = tl cl) {
+		c := hd cl;
+		if(c.base == f && c.key == key && c.nokern == nokern)
+			return c.f;
+	}
+	n := ref *f;
+	n.nokern = nokern;
+	n.feats = feats;
+	n.lang = lang;
+	n.fkey = key + sys->sprint("k%d", nokern);
+	fcache[h] = ref Fcache(f, key, nokern, n) :: fcache[h];
+	return n;
+}
+
+fvalues: list of (string, string, string, array of int);
+
+addfeaturevalues(family, kind, name: string, vals: array of int)
+{
+	family = lowerstr(family);
+	r: list of (string, string, string, array of int);
+	for(l := fvalues; l != nil; l = tl l) {
+		(f, k, n, nil) := hd l;
+		if(f != family || k != kind || n != name)
+			r = hd l :: r;
+	}
+	fvalues = (family, kind, name, vals) :: r;
+}
+
+featurevalues(family, kind, name: string): array of int
+{
+	family = lowerstr(family);
+	for(l := fvalues; l != nil; l = tl l) {
+		(f, k, n, v) := hd l;
+		if(f == family && k == kind && n == name)
+			return v;
+	}
+	return nil;
+}
+
+lowerstr(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] >= 'A' && s[i] <= 'Z')
+			s[i] += 'a' - 'A';
+	return s;
+}
+
+shape(f: ref Typeface, s: string): array of ref Slot
+{
+	a := array[len s] of ref Slot;
+	slot := array[len s] of int;	# each character's slot, or -1
+	n := 0;
+	for(i := 0; i < len s; i++) {
+		slot[i] = -1;
+		if(zerowidth(s[i]))
+			continue;
+		(o, g) := glyph(f, s[i]);
+		slot[i] = n;
+		# a letter and the marks after it that its face has as one
+		# character are drawn as that (canonical composition, as
+		# HarfBuzz composes: Ι with a dialytika is Ϊ, its own glyph)
+		(c, at, nc) := (s[i], i, 1);
+		while(o != nil && bidi != nil && i+1 < len s && (k := bidi->compose(c, s[i+1])) != 0) {
+			(ko, kg) := glyph(f, k);
+			if(ko != o || kg == 0)
+				break;
+			(c, g) = (k, kg);
+			i++;
+			slot[i] = -1;
+			nc++;
+		}
+		a[n++] = ref Slot(o, g, c, nc, at);
+	}
+	a = a[0:n];
+	joinforms(s, slot, a);
+	# the font's substitutions (single, alternate, ligature), over
+	# runs of one outline face
+	for(i = 0; i < n; ) {
+		o := a[i].o;
+		j := i + 1;
+		while(j < n && a[j].o == o)
+			j++;
+		if(o != nil) {
+			gids := array[j - i] of int;
+			for(k := i; k < j; k++)
+				gids[k - i] = a[k].g;
+			(feats, key) := featset(f, o);
+			sc: string;
+			for(k = i; k < j && sc == nil; k++)
+				sc = scripttag(a[k].c);
+			(r, cnt) := o.substitute(gids, feats, sc, f.lang, key);
+			if(cnt == nil) {
+				if(r != gids)
+					for(k = i; k < j; k++)
+						a[k].g = r[k - i];
+			} else {
+				b := array[n - (j - i) + len r] of ref Slot;
+				b[0:] = a[0:i];
+				# each result begins where its first component did,
+				# and keeps its character when it stands for one
+				at := i;
+				for(k = 0; k < len r; k++) {
+					c := 0;
+					if(cnt[k] == 1)
+						c = a[at].c;
+					b[i + k] = ref Slot(o, r[k], c, cnt[k], a[at].at);
+					at += cnt[k];
+				}
+				b[i + len r:] = a[j:];
+				a = b;
+				n = len a;
+				j = i + len r;
+			}
+		}
+		i = j;
+	}
+	return a;
+}
+
+# Cursive joining (Unicode chapter 9): each letter takes its initial,
+# medial, final or isolated form by whether its neighbours join to it,
+# through the font's init, medi, fina and isol features.  Transparent
+# characters (marks) are looked past; a zero width joiner at either
+# end stands for a joining neighbour beyond this run (layout puts one
+# there where a run continues across an inline box's edge).
+joinforms(s: string, slot: array of int, a: array of ref Slot)
+{
+	if(bidi == nil)
+		return;
+	jt := array[len s] of int;
+	any := 0;
+	for(i := 0; i < len s; i++) {
+		jt[i] = bidi->joining(s[i]);
+		if(jt[i] != Bidi->JU && jt[i] != Bidi->JT)
+			any = 1;
+	}
+	if(!any)
+		return;
+	for(i = 0; i < len s; i++) {
+		t := jt[i];
+		if(t != Bidi->JD && t != Bidi->JR && t != Bidi->JL || slot[i] < 0 || a[slot[i]].o == nil)
+			continue;
+		prev := Bidi->JU;
+		for(j := i - 1; j >= 0; j--)
+			if(jt[j] != Bidi->JT) {
+				prev = jt[j];
+				break;
+			}
+		next := Bidi->JU;
+		for(j = i + 1; j < len s; j++)
+			if(jt[j] != Bidi->JT) {
+				next = jt[j];
+				break;
+			}
+		before := (t == Bidi->JD || t == Bidi->JR) && (prev == Bidi->JD || prev == Bidi->JL || prev == Bidi->JC);
+		after := (t == Bidi->JD || t == Bidi->JL) && (next == Bidi->JD || next == Bidi->JR || next == Bidi->JC);
+		feat := "isol";
+		if(before && after)
+			feat = "medi";
+		else if(before)
+			feat = "fina";
+		else if(after)
+			feat = "init";
+		k := slot[i];
+		a[k].g = a[k].o.subst(feat, a[k].g);
+	}
+}
+
+# Where each shaped glyph goes: its x, its advance, and its y offset
+# (up), in logical order; the total width.  Pair kerning between
+# glyphs of one face; a combining mark the font attaches to its base
+# sits on the base's anchor and advances nothing.
+positions(f: ref Typeface, a: array of ref Slot): (array of real, array of real, array of real, array of int, real)
+{
+	xs := array[len a] of real;
+	adv := array[len a] of real;
+	ys := array[len a] of real;
+	on := array[len a] of int;	# the base a mark sits on, or -1
+	x := 0.0;
+	po: ref OutlineFont->Face;
+	pg := -1;
+	pc := ' ';
+	base := -1;	# the last glyph that was not a mark
+	for(i := 0; i < len a; i++) {
+		(o, g, c) := (a[i].o, a[i].g, a[i].c);
+		ys[i] = 0.0;
+		on[i] = -1;
+		if(o != nil && base >= 0 && a[base].o == o && bidi != nil && bidi->joining(c) == Bidi->JT) {
+			(ok, dx, dy) := o.markanchor(a[base].g, g);
+			if(ok) {
+				k := gsize(f, o) / real o.upem;
+				xs[i] = xs[base] + real dx * k;
+				ys[i] = real dy * k;
+				adv[i] = 0.0;
+				on[i] = base;
+				continue;
+			}
+		}
+		if(o != nil && o == po && !f.nokern && kernc(pc, c))
+			x += real o.kern(pg, g) * gsize(f, o) / real o.upem;
+		(po, pg, pc) = (o, g, c);
+		xs[i] = x;
+		adv[i] = advanceg(f, o, g, c);
+		x += adv[i];
+		base = i;
+	}
+	return (xs, adv, ys, on, x);
+}
+
+Typeface.ligspan(f: self ref Typeface, a, b: string): int
+{
+	if(len a == 0 || len b == 0)
+		return 0;
+	sl := shape(f, a + b);
+	for(i := 0; i < len sl; i++) {
+		end := len a + len b;	# a slot's characters run to the next slot's
+		if(i + 1 < len sl)
+			end = sl[i+1].at;
+		if(sl[i].at < len a && end > len a)
+			return end - len a;
+	}
+	return 0;
+}
+
+# the faces that have ligatures with a space in them, and those that
+# have not, as they are asked about
+spaceligs: list of (ref OutlineFont->Face, int);
+
+spacelig(f: ref Typeface): int
+{
+	(o, g) := glyph(f, ' ');
+	if(o == nil)
+		return 0;
+	for(l := spaceligs; l != nil; l = tl l) {
+		(lo, r) := hd l;
+		if(lo == o)
+			return r;
+	}
+	r := ofont->ligwith(o, g);
+	spaceligs = (o, r) :: spaceligs;
+	return r;
+}
+
+Typeface.has(f: self ref Typeface, c: int): int
+{
+	(o, nil) := glyph(f, c);
+	return o != nil;
+}
+
+# Widths measured, by typeface and string: layout measures the same
+# words again and again (each pass of a flex or grid container, each
+# intrinsic size), and shaping one is most of a page's layout time.  A
+# typeface's faces (parts) and kerning are part of the key, as a web
+# font that comes changes them.
+Wcache: adt {
+	f:	ref Typeface;
+	s:	string;
+	w:	real;
+	parts:	array of ref Part;
+	nokern:	int;
+};
+Wbuckets: con 8192;
+Wmax: con 65536;
+wcache: array of list of ref Wcache;
+nwcache := 0;
+
+Typeface.width(f: self ref Typeface, s: string): real
+{
+	h := 0;
+	for(i := 0; i < len s; i++)
+		h = h * 31 + s[i];
+	h = (h & 16r7FFFFFFF) % Wbuckets;
+	if(wcache == nil)
+		wcache = array[Wbuckets] of list of ref Wcache;
+	for(l := wcache[h]; l != nil; l = tl l) {
+		e := hd l;
+		if(e.f == f && e.s == s && e.parts == f.parts && e.nokern == f.nokern)
+			return e.w;
+	}
+	(nil, nil, nil, nil, w) := positions(f, shape(f, s));
+	if(nwcache >= Wmax) {
+		wcache = array[Wbuckets] of list of ref Wcache;
+		nwcache = 0;
+	}
+	wcache[h] = ref Wcache(f, s, w, f.parts, f.nokern) :: wcache[h];
+	nwcache++;
+	return w;
+}
+
+Typeface.draw(f: self ref Typeface, dst: ref Image, p: Point, s: string, src: ref Image, rtl: int): real
+{
+	return f.drawat(dst, p, 0.0, s, src, rtl);
+}
+
+Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: string, src: ref Image, rtl: int): real
+{
+	a := shape(f, s);
+	(xs, adv, ys, on, w) := positions(f, a);
+	x0 := real p.x + dx;
+	for(i := 0; i < len a; i++) {
+		(o, g, c) := (a[i].o, a[i].g, a[i].c);
+		gx := x0 + xs[i];
+		if(rtl) {	# the first glyph at the right end
+			gx = x0 + w - xs[i] - adv[i];
+			if(on[i] >= 0)	# a mark keeps its offset from its base
+				gx = x0 + w - xs[on[i]] - adv[on[i]] + xs[i] - xs[on[i]];
+		}
+		gy := p.y - int ys[i];
+		if(defignorable(c))
+			continue;
+		if(o == nil && c >= 16rFF01 && c <= 16rFF5E) {
+			# a fullwidth form the face lacks: its ASCII letter's glyph
+			# in an em, placed as a fullwidth font places it (the
+			# bitmaps' are not these letters)
+			(ao, ag) := glyph(f, c - 16rFEE0);
+			if(ao != nil) {
+				aw := ao.advance(ag, gsize(f, ao));
+				case c {
+				16rFF09 or 16rFF0C or 16rFF0E or 16rFF3D or 16rFF5D =>
+					;
+				16rFF08 or 16rFF3B or 16rFF5B =>
+					gx += adv[i] - aw;
+				* =>
+					gx += (adv[i] - aw) / 2.0;
+				}
+				ao.drawglyph(ag, gsize(f, ao), dst, Point(int gx, gy), src);
+				continue;
+			}
+		}
+		if(o == nil && f.fallback != nil) {
+			t := "";
+			t[0] = c;
+			# bitmap fallback: align its baseline with ours, a wide
+			# character centred in its em
+			# (a closing bracket, comma or full stop at its start, an
+			# opening bracket at its end, as CJK fonts draw them:
+			# line-break-anywhere-001)
+			if(widechar(c) && (bw := real f.fallback.width(t)) > 0.0 && adv[i] > bw)
+				case c {
+				16rFF09 or 16rFF0C or 16rFF0E or 16rFF3D or 16rFF5D or 16rFF60 =>
+					;
+				16rFF08 or 16rFF3B or 16rFF5B or 16rFF5F =>
+					gx += adv[i] - bw;
+				* =>
+					gx += (adv[i] - bw) / 2.0;
+				}
+			dst.text(Point(int gx, gy - f.fallback.ascent), src, Point(0, 0), f.fallback, t);
+			continue;
+		}
+		if(o == nil) {
+			o = f.outline;
+			g = 0;
+			if(o == nil)
+				continue;
+		}
+		if(c != ' ' && c != ' ' && c != 16rAD) {	# a soft hyphen shows nothing (Text 3 §6.1: not taken as a break)
+			gs := gsize(f, o);
+			o.drawglyph(g, gs, dst, Point(int gx, gy), src);
+			for(k := 1; k <= f.embolden; k++)	# synthetic bold: smeared to the right
+				o.drawglyph(g, gs, dst, Point(int gx + k, gy), src);
+		}
+	}
+	return w;
+}
+
+# ---- web fonts ----
+
+Web: adt {
+	family:	string;
+	weight:	int;	# for matching: the weight, or the range's own nearest
+	italic:	int;
+	part:	ref Part;	# its outline nil until the face is used
+	desc:	ref Desc;
+	data:	array of byte;	# the file, until it is read (ready)
+	bad:	int;	# it could not be read
+};
+
+# A page's web faces are read when text is set in them, not when the
+# page names them: CNN's front page has 17 @font-face rules, an Arabic
+# face in two formats among them, and reading every WOFF2 (Brotli,
+# then the glyphs' transforms) took 2.3 s before a line was laid out.
+# Matching a family, its style and a declared weight needs no reading.
+ready(w: ref Web): int
+{
+	if(w.part.outline != nil)
+		return 1;
+	if(w.bad)
+		return 0;
+	data := w.data;
+	w.data = nil;
+	err: string;
+	if(len data >= 4 && string data[0:4] == "wOFF")
+		(data, err) = woff(data);
+	else if(len data >= 4 && string data[0:4] == "wOF2") {
+		if(woff2 == nil && (woff2 = load Woff2 Woff2->PATH) == nil)
+			err = sys->sprint("cannot load %s: %r", Woff2->PATH);
+		else
+			(data, err) = woff2->decode(data);
+	}
+	o: ref OutlineFont->Face;
+	if(err == nil)
+		(o, err) = ofont->open(data, "ttf");
+	if(o == nil) {
+		w.bad = 1;
+		sys->fprint(sys->fildes(2), "charon: font %s: %s\n", w.family, err);
+		return 0;
+	}
+	w.part.outline = o;
+	# font-weight auto: the face's own weight, its OS/2 weight class (a
+	# Bold file declared without a weight is bold, not made bolder:
+	# font-synthesis-weight-webfont-bold)
+	if(w.desc != nil && w.desc.wmax <= 0 && (wc := weightclass(data)) > 0)
+		w.weight = wc;
+	return 1;
+}
+
+
+webfaces: list of ref Web;
+
+clearfaces(): list of ref OutlineFont->Face
+{
+	fcache = nil;
+	fvalues = nil;
+	partfeats = 0;
+	spaceligs = nil;
+	# the faces read, and those made from them for each variation (a
+	# variable face, one for each size: bbc.com's), for the caller
+	made: list of ref OutlineFont->Face;
+	for(wl := webfaces; wl != nil; wl = tl wl)
+		if((hd wl).part.outline != nil)
+			made = (hd wl).part.outline :: made;
+	for(pm := partsmade; pm != nil; pm = tl pm) {
+		(nil, nil, pa, nil) := hd pm;
+		for(i := 0; i < len pa; i++)
+			made = pa[i].outline :: made;
+	}
+	webfaces = nil;
+	partsmade = nil;
+	ahemloaded = 0;
+	# the faces made from them go too; the shipped ones stay
+	for(h := 0; h < len cache; h++) {
+		r: list of ref Typeface;
+		for(cl := cache[h]; cl != nil; cl = tl cl)
+			if((hd cl).parts == nil)
+				r = hd cl :: r;
+		cache[h] = r;
+	}
+	return made;
+}
+
+closefaces(l: list of ref OutlineFont->Face)
+{
+	for(; l != nil; l = tl l)
+		(hd l).close();
+}
+
+readall(f: string): array of byte
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	(ok, d) := sys->fstat(fd);
+	if(ok < 0)
+		return nil;
+	b := array[int d.length] of byte;
+	n := 0;
+	while(n < len b && (k := sys->read(fd, b[n:], len b - n)) > 0)
+		n += k;
+	return b[0:n];
+}
+
+# what can be told of a font file without reading it: its kind, and
+# that its header and table directory are within it
+fontheader(d: array of byte): string
+{
+	n := len d;
+	if(n < 12)
+		return "too short";
+	u16 := be16(d, 4);
+	case string d[0:4] {
+	"wOFF" or "wOF2" =>
+		hdr := 44;
+		ent := 20;
+		if(string d[0:4] == "wOF2") {
+			hdr = 48;
+			ent = 2;	# (entries vary: at least a flag byte and a length)
+		}
+		if(n < hdr)
+			return "a WOFF header cut short";
+		if(be32(d, 8) != n)
+			return "a WOFF whose length is not its own";
+		nt := be16(d, 12);
+		if(nt == 0 || hdr + ent*nt > n)
+			return "a WOFF table directory not within it";
+	"OTTO" or "true" or "ttcf" =>
+		if(string d[0:4] != "ttcf" && (u16 == 0 || 12 + 16*u16 > n))
+			return "a table directory not within it";
+	* =>
+		if(!(d[0] == byte 0 && d[1] == byte 1 && d[2] == byte 0 && d[3] == byte 0))
+			return "not TrueType, OpenType, WOFF or WOFF2";
+		if(u16 == 0 || 12 + 16*u16 > n)
+			return "a table directory not within it";
+	}
+	return nil;
+}
+
+addface(family: string, weight, italic: int, ranges: array of int, data: array of byte): string
+{
+	# what is no font at all is refused now, as it was read (an EOT, an
+	# SVG font); the rest is read when it is used (ready)
+	if((err := fontheader(data)) != nil)
+		return "cannot read the font: " + err;
+	webfaces = ref Web(family, weight, italic, ref Part(nil, ranges, nil, nil, nil), nil, data, 0) :: webfaces;
+	return nil;
+}
+
+addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of byte): string
+{
+	w := 400;
+	if(d.wmin > 0)
+		w = d.wmin;
+	if((err := addface(family, w, d.style > 0, ranges, data)) != nil)
+		return err;
+	wf := hd webfaces;
+	wf.desc = d;	# (an auto weight is the face's own, which ready reads)
+	wf.part.ov = d.ov;
+	if(d.feats != nil) {
+		wf.part.feats = d.feats;
+		wf.part.fkey = "";
+		for(l := d.feats; l != nil; l = tl l)
+			wf.part.fkey += sys->sprint("%s=%d;", (hd l).t0, (hd l).t1);
+		partfeats = 1;
+	}
+	return nil;
+}
+
+# the sfnt inside a WOFF or WOFF2, as addface unpacked it, or the data
+sfntof(data: array of byte): array of byte
+{
+	if(len data >= 4 && string data[0:4] == "wOFF") {
+		(d, nil) := woff(data);
+		return d;
+	}
+	if(len data >= 4 && string data[0:4] == "wOF2" && woff2 != nil) {
+		(d, nil) := woff2->decode(data);
+		return d;
+	}
+	return data;
+}
+
+# OS/2 usWeightClass, or 0
+weightclass(d: array of byte): int
+{
+	if(d == nil || len d < 12)
+		return 0;
+	n := int d[4] << 8 | int d[5];
+	for(i := 0; i < n && 12 + 16*i + 16 <= len d; i++) {
+		t := 12 + 16*i;
+		if(string d[t:t+4] != "OS/2")
+			continue;
+		o := int d[t+8] << 24 | int d[t+9] << 16 | int d[t+10] << 8 | int d[t+11];
+		if(o < 0 || o + 6 > len d)
+			return 0;
+		return int d[o+4] << 8 | int d[o+5];
+	}
+	return 0;
+}
+
+# The faces of a downloaded family for a weight and slant, by the CSS
+# font matching rules, simplified: the right slant if there is one,
+# then the nearest weight (heavier first for bold, lighter for light).
+# Every face of that weight and slant comes, one per unicode-range.
+# the faces chosen for a family, weight and style, made once so that
+# the Typeface cache can compare them
+partsmade: list of (string, string, array of ref Part, int);
+
+# the faces, and the weight they stand at (for synthetic bold)
+webparts(family: string, weight, style: int, slant, stretch, size: real, vars: list of (string, real)): (array of ref Part, int)
+{
+	# the faces that match, chosen before any is read; read, and chosen
+	# again without any that could not be
+	faces: list of ref Web;
+	best := 0;
+	for(;;) {
+		(faces, best) = choose(family, weight, style, slant, stretch);
+		if(faces == nil)
+			return (nil, 0);
+		allread := 1;
+		for(l := faces; l != nil; l = tl l)
+			if(!ready(hd l))
+				allread = 0;
+		if(allread)
+			break;
+	}
+	# the optical size follows the font size (font-optical-sizing:
+	# auto, Fonts 4 §7.1), for faces with an opsz axis
+	opsz := 0.0;
+	for(l := faces; l != nil; l = tl l)
+		if(hasaxis(ofont->axes((hd l).part.outline), "opsz")) {
+			opsz = size;
+			if((ov := (hd l).part.ov) != nil && ov[3] >= 0.0)
+				opsz = size * ov[3];	# the size its size-adjust draws it at (variable-opsz-size-adjust)
+		}
+	if(vars != nil && (hd vars).t0 == "opsz" && (hd vars).t1 < 0.0) {	# font-optical-sizing: none (layout's mark)
+		opsz = 0.0;
+		vars = tl vars;
+	}
+	vk := sys->sprint("%d %d %g %g %g ", weight, style, slant, stretch, opsz);
+	for(vl := vars; vl != nil; vl = tl vl)
+		vk += sys->sprint("%s=%g,", (hd vl).t0, (hd vl).t1);
+	for(pl := partsmade; pl != nil; pl = tl pl) {
+		(pf, pv, pa, pw) := hd pl;
+		if(pf == family && pv == vk)
+			return (pa, pw);
+	}
+	(a, w) := webparts1(faces, best, weight, style, slant, stretch, opsz, vars);
+	if(a != nil)
+		partsmade = (family, vk, a, w) :: partsmade;
+	return (a, w);
+}
+
+# Where a face comes in the order Fonts 4 §5.2 step 4b checks styles
+# in, for the style and oblique angle wanted: a tier, then a key, each
+# lower first.  An oblique face's range is taken at its angle nearest
+# the one the order prefers; a normal face is an oblique angle of 0
+# where an oblique one is wanted, and italic comes last for it
+# (italic-oblique-fallback).
+styleorder(w: ref Web, style: int, slant: real): (int, real)
+{
+	fs := 0;
+	(amin, amax) := (14.0, 14.0);
+	if(w.desc != nil && w.desc.style >= 0) {
+		fs = w.desc.style;
+		if(fs == 2)
+			(amin, amax) = (w.desc.amin, w.desc.amax);
+	} else if(w.italic)
+		fs = 1;
+	case style {
+	1 =>
+		# italic, then the obliques as an angle of 14deg orders them
+		# (oblique-last-resort-weight-selection), then normal
+		case fs {
+		1 =>	return (0, 0.0);
+		2 =>
+			if(amax >= 14.0)
+				return (1, rmax(14.0, amin));
+			if(amax > 0.0)
+				return (2, -amax);
+			return (4, -amax);
+		}
+		return (3, 0.0);
+	2 =>
+		a := slant;
+		if(fs == 1)
+			return (4, 0.0);
+		if(fs == 0)
+			(amin, amax) = (0.0, 0.0);
+		if(a >= 0.0) {
+			if(amax >= a)
+				return (0, rmax(a, amin));
+			if(amax > 0.0)
+				return (1, -amax);
+			return (3, -amax);
+		}
+		if(amin <= a)
+			return (0, -rmin(a, amax));
+		if(amin <= 0.0)
+			return (1, rmax(a, amin));
+		return (3, amin);
+	}
+	case fs {
+	0 =>	return (0, 0.0);
+	2 =>
+		if(amax >= 0.0)
+			return (1, rmax(0.0, amin));
+		return (3, -amax);
+	}
+	return (2, 0.0);
+}
+
+rmax(a, b: real): real
+{
+	if(a > b)
+		return a;
+	return b;
+}
+
+rmin(a, b: real): real
+{
+	if(a < b)
+		return a;
+	return b;
+}
+
+# The family's faces nearest the style and weight wanted (Fonts 4
+# §5.2), and the weight they are at; none read but a face whose weight
+# is its own (auto), which only reading it gives
+choose(family: string, weight, style: int, slant, stretch: real): (list of ref Web, int)
+{
+	# the width first: the one wanted, else the nearest narrower when
+	# it is normal or less, wider when more, then the other way (Fonts 4
+	# §5.2 step 4a; font-stretch-01)
+	bs := -1.0;
+	for(l := webfaces; l != nil; l = tl l) {
+		w := hd l;
+		if(w.family != family || w.bad)
+			continue;
+		fs := facestretch(w, stretch);
+		if(bs < 0.0 || widthbefore(fs, bs, stretch))
+			bs = fs;
+	}
+	best := -1;
+	(bt, bk) := (-1, 0.0);
+	for(l = webfaces; l != nil; l = tl l) {
+		w := hd l;
+		if(w.family != family || w.bad || facestretch(w, stretch) != bs)
+			continue;
+		(t, k) := styleorder(w, style, slant);
+		fw := faceweight(w, weight);
+		if(w.bad)
+			continue;
+		if(bt < 0 || t < bt || t == bt && k < bk || t == bt && k == bk && closer(weight, fw, best)) {
+			best = fw;
+			(bt, bk) = (t, k);
+		}
+	}
+	if(best < 0)
+		return (nil, 0);
+	r: list of ref Web;
+	for(l = webfaces; l != nil; l = tl l) {
+		w := hd l;
+		if(w.family == family && !w.bad && facestretch(w, stretch) == bs && faceweight(w, weight) == best && styleorder(w, style, slant).t0 == bt && styleorder(w, style, slant).t1 == bk)
+			r = w :: r;
+	}
+	# in the order of webfaces, as webparts1 has always taken them (a
+	# part's unicode-range is tried in that order)
+	o: list of ref Web;
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return (o, best);
+}
+
+# whether a family is one the document downloaded
+isweb(family: string): int
+{
+	for(l := webfaces; l != nil; l = tl l)
+		if((hd l).family == family && !(hd l).bad)
+			return 1;
+	return 0;
+}
+
+# the width a face is matched by: a range's nearest to the one wanted,
+# normal for a face that names none
+facestretch(w: ref Web, stretch: real): real
+{
+	d := w.desc;
+	if(d == nil || d.smax <= 0.0)
+		return 100.0;
+	if(stretch < d.smin)
+		return d.smin;
+	if(stretch > d.smax)
+		return d.smax;
+	return stretch;
+}
+
+# whether a face of width a is chosen before one of width b, for want
+widthbefore(a, b, want: real): int
+{
+	if(a == b)
+		return 0;
+	if(a == want)
+		return 1;
+	if(b == want)
+		return 0;
+	# the preferred side: narrower at normal or less, wider past it
+	na := a < want;
+	nb := b < want;
+	pref := want <= 100.0;
+	if(na != nb)
+		return na == pref;
+	if(na)
+		return a > b;	# both narrower: the nearer
+	return a < b;		# both wider: the nearer
+}
+
+# the weight a face is matched by: a range's nearest to the one wanted
+faceweight(w: ref Web, weight: int): int
+{
+	d := w.desc;
+	if(d != nil && d.wmax <= 0 && ready(w)) {
+		# auto: a variable face's own wght range
+		for(al := ofont->axes(w.part.outline); al != nil; al = tl al) {
+			(tag, mn, nil, mx) := hd al;
+			if(tag == "wght") {
+				if(real weight < mn)
+					return int mn;
+				if(real weight > mx)
+					return int mx;
+				return weight;
+			}
+		}
+	}
+	if(d == nil || d.wmax <= 0)
+		return w.weight;
+	if(weight < d.wmin)
+		return d.wmin;
+	if(weight > d.wmax)
+		return d.wmax;
+	return weight;
+}
+
+
+# the chosen faces, read, as parts at the weight, style and axes wanted
+webparts1(faces: list of ref Web, best, weight, style: int, slant, stretch, opsz: real, vars: list of (string, real)): (array of ref Part, int)
+{
+	r: list of ref Part;
+	sw := best;	# the weight it stands at, for synthetic bold
+	for(l := faces; l != nil; l = tl l) {
+		w := hd l;
+		r = varied(w, weight, style, slant, stretch, opsz, vars) :: r;
+		# a variable face whose weight is its own (auto) is not
+		# made bolder past its range (synthetic-bold-out-of-
+		# capabilities-range); one its rule holds to a weight is
+		# (font-weight-3)
+		if((w.desc == nil || w.desc.wmax <= 0) && hasaxis(ofont->axes(w.part.outline), "wght"))
+			sw = weight;
+	}
+	a := array[len r] of ref Part;
+	for(i := 0; r != nil; r = tl r)
+		a[i++] = hd r;
+	return (a, sw);
+}
+
+# A variable face (one with a wght axis) at the weight wanted: one
+# file serves every weight (github.com's Mona Sans, nasa.gov's Inter);
+# without this all of them were drawn at the default instance.
+#
+# The axes take, in order (Fonts 4 §7.2; vary takes the last value an
+# axis is given): the weight, width and slant asked for, each within
+# what the @font-face rule says of the face; the rule's
+# font-variation-settings; the style's.
+varied(w: ref Web, weight, style: int, slant, stretch, opsz: real, vars: list of (string, real)): ref Part
+{
+	p := w.part;
+	axes := ofont->axes(p.outline);
+	if(axes == nil)
+		return p;
+	d := w.desc;
+	values: list of (string, real);
+	for(al := axes; al != nil; al = tl al) {
+		(tag, nil, nil, nil) := hd al;
+		case tag {
+		"wght" =>
+			values = ("wght", real faceweight(w, weight)) :: values;
+		"wdth" =>
+			x := stretch;
+			if(d != nil && d.smax > 0.0) {
+				if(x < d.smin) x = d.smin;
+				if(x > d.smax) x = d.smax;
+			}
+			values = ("wdth", x) :: values;
+		"slnt" =>
+			# oblique's angle, or italic's 14deg where the face has
+			# no ital axis: slnt is the negative of the angle
+			a := 0.0;
+			if(style == 2)
+				a = slant;
+			else if(style == 1 && !hasaxis(axes, "ital"))
+				a = 14.0;
+			if(d != nil && d.style == 2) {
+				if(a < d.amin) a = d.amin;
+				if(a > d.amax) a = d.amax;
+			} else if(d != nil && d.style >= 0)
+				a = 0.0;	# a normal or italic face does not slant by the axis
+			values = ("slnt", -a) :: values;
+		"opsz" =>
+			if(opsz > 0.0) {
+				(nil, mn, nil, mx) := hd al;
+				x := opsz;
+				if(x < mn) x = mn;
+				if(x > mx) x = mx;
+				values = ("opsz", x) :: values;
+			}
+		"ital" =>
+			it := 0.0;
+			if(style == 1 && (d == nil || d.style != 0))
+				it = 1.0;
+			values = ("ital", it) :: values;
+		}
+	}
+	if(d != nil)
+		for(dl := d.vars; dl != nil; dl = tl dl)
+			values = hd dl :: values;
+	for(; vars != nil; vars = tl vars)
+		values = hd vars :: values;
+	r: list of (string, real);
+	for(; values != nil; values = tl values)
+		r = hd values :: r;
+	return ref Part(ofont->vary(p.outline, r), p.ranges, p.feats, p.fkey, p.ov);
+}
+
+hasaxis(axes: list of (string, real, real, real), tag: string): int
+{
+	for(; axes != nil; axes = tl axes)
+		if((hd axes).t0 == tag)
+			return 1;
+	return 0;
+}
+
+# is weight w a better match for want than the best so far?
+closer(want, w, best: int): int
+{
+	if(best < 0)
+		return 1;
+	dw := w - want;
+	db := best - want;
+	if(dw == db)
+		return 0;
+	if(dw == 0)
+		return 1;
+	if(db == 0)
+		return 0;
+	# CSS: above 500 look heavier first, below 400 lighter first
+	if(want > 500) {
+		if((dw > 0) != (db > 0))
+			return dw > 0;
+	} else if(want < 400) {
+		if((dw < 0) != (db < 0))
+			return dw < 0;
+	}
+	if(dw < 0)
+		dw = -dw;
+	if(db < 0)
+		db = -db;
+	return dw < db;
+}
+
+hashstr(s: string): int
+{
+	h := 0;
+	for(i := 0; i < len s; i++)
+		h = (h*31 + s[i]) & 16r7FFFFFF;
+	return h;
+}
+
+# A table's declared uncompressed length is the page's word for how much
+# to allocate: bound it, and the font as a whole.
+MAXTABLE: con 32*1024*1024;
+MAXFONT: con 64*1024*1024;
+
+# WOFF 1.0: the sfnt's tables, each zlib-compressed if that made it
+# smaller; put them back into an sfnt.
+woff(d: array of byte): (array of byte, string)
+{
+	if(len d < 44)
+		return (nil, "short WOFF");
+	flavor := be32(d, 4);
+	ntab := be16(d, 12);
+	if(44 + ntab*20 > len d)
+		return (nil, "bad WOFF directory");
+	tabs := array[ntab] of array of byte;
+	tags := array[ntab] of int;
+	sums := array[ntab] of int;
+	size := 12 + 16*ntab;
+	for(i := 0; i < ntab; i++) {
+		e := 44 + i*20;
+		tags[i] = be32(d, e);
+		off := be32(d, e+4);
+		clen := be32(d, e+8);
+		olen := be32(d, e+12);
+		sums[i] = be32(d, e+16);
+		if(off < 0 || clen < 0 || off + clen > len d || olen < 0 || olen > MAXTABLE)
+			return (nil, "bad WOFF table");
+		t := d[off:off+clen];
+		if(clen < olen) {
+			t = unzlib(t, olen);
+			if(t == nil)
+				return (nil, "bad WOFF compression");
+		}
+		tabs[i] = t;
+		size += (len t + 3) & ~3;
+		if(size > MAXFONT)
+			return (nil, "WOFF too large");
+	}
+	o := array[size] of {* => byte 0};
+	put32(o, 0, flavor);
+	put16(o, 4, ntab);
+	es := 1;
+	lg := 0;
+	while(es*2 <= ntab) {
+		es *= 2;
+		lg++;
+	}
+	put16(o, 6, es*16);
+	put16(o, 8, lg);
+	put16(o, 10, ntab*16 - es*16);
+	off := 12 + 16*ntab;
+	for(i = 0; i < ntab; i++) {
+		e := 12 + i*16;
+		put32(o, e, tags[i]);
+		put32(o, e+4, sums[i]);
+		put32(o, e+8, off);
+		put32(o, e+12, len tabs[i]);
+		o[off:] = tabs[i];
+		off += (len tabs[i] + 3) & ~3;
+	}
+	return (o, nil);
+}
+
+unzlib(data: array of byte, size: int): array of byte
+{
+	if(inflate == nil) {
+		inflate = load Filter Filter->INFLATEPATH;
+		if(inflate == nil)
+			return nil;
+		inflate->init();
+	}
+	out := array[size] of byte;
+	n := 0;
+	in := 0;
+	rq := inflate->start("z");
+	for(;;) {
+		pick m := <-rq {
+		Start =>
+			;
+		Fill =>
+			k := len data - in;
+			if(k > len m.buf)
+				k = len m.buf;
+			m.buf[0:] = data[in:in+k];
+			in += k;
+			m.reply <-= k;
+		Result =>
+			if(n + len m.buf > len out) {
+				m.reply <-= -1;
+				return nil;
+			}
+			out[n:] = m.buf;
+			n += len m.buf;
+			m.reply <-= 0;
+		Info =>
+			;
+		Finished =>
+			if(n != size)
+				return nil;
+			return out;
+		Error =>
+			return nil;
+		}
+	}
+}
+
+be16(d: array of byte, i: int): int
+{
+	return int d[i]<<8 | int d[i+1];
+}
+
+be32(d: array of byte, i: int): int
+{
+	return int d[i]<<24 | int d[i+1]<<16 | int d[i+2]<<8 | int d[i+3];
+}
+
+put16(d: array of byte, i, v: int)
+{
+	d[i] = byte (v>>8);
+	d[i+1] = byte v;
+}
+
+put32(d: array of byte, i, v: int)
+{
+	d[i] = byte (v>>24);
+	d[i+1] = byte (v>>16);
+	d[i+2] = byte (v>>8);
+	d[i+3] = byte v;
+}

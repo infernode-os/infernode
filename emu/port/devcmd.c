@@ -288,6 +288,21 @@ cmdopen(Chan *c, int omode)
 static void
 closeconv(Conv *c)
 {
+	int i;
+
+	/*
+	 * The command's pipes, if they are still open. They were closed
+	 * only when the last channel on data or stderr was, so a command
+	 * whose output nobody opened kept its three for good, and the
+	 * next use of the conversation set them to -1 over the top:
+	 * "echo exec true > /cmd/clone" thirty times cost the emulator
+	 * ninety descriptors, and it has only so many.
+	 */
+	for(i = 0; i < nelem(c->fd); i++)
+		if(c->fd[i] != -1){
+			close(c->fd[i]);
+			c->fd[i] = -1;
+		}
 	kstrdup(&c->owner, "cmd");
 	kstrdup(&c->dir, rootdir);
 	c->perm = 0666;
@@ -356,6 +371,7 @@ cmdclose(Chan *c)
 static long
 cmdread(Chan *ch, void *a, long n, vlong offset)
 {
+	long r;
 	Conv *c;
 	char *p, *cmds;
 	int fd;
@@ -395,12 +411,12 @@ cmdread(Chan *ch, void *a, long n, vlong offset)
 		qunlock(&c->l);
 		osenter();
 		do {
-			n = read(c->fd[fd], a, n);
-		} while(n < 0 && errno == EINTR);
+			r = read(c->fd[fd], a, n);	/* not n =: a retry read -1 bytes */
+		} while(r < 0 && errno == EINTR && !up->swipend);	/* swipend: swiproc's, osleave raises it */
 		osleave();
-		if(n < 0)
+		if(r < 0)
 			oserror();
-		return n;
+		return r;
 	case Qwait:
 		c = cmd.conv[CONV(ch->qid)];
 		return qread(c->waitq, a, n);
@@ -521,7 +537,7 @@ cmdwrite(Chan *ch, void *a, long n, vlong offset)
 		osenter();
 		do {
 			r = write(c->fd[0], a, n);
-		} while(r < 0 && errno == EINTR);
+		} while(r < 0 && errno == EINTR && !up->swipend);
 		osleave();
 		if(r == 0)
 			error(Ehungup);
@@ -561,7 +577,7 @@ cmdwstat(Chan *c, uchar *dp, int n)
 			error(Eperm);
 		if(!emptystr(d->uid))
 			kstrdup(&cv->owner, d->uid);
-		if(d->mode != ~0UL)
+		if(d->mode != ~(ulong)0)
 			cv->perm = d->mode & 0777;
 		poperror();
 		free(d);

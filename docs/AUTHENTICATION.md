@@ -8,7 +8,7 @@
 >
 > Auth-suite rationale and compatibility policy, including the `secstore3`
 > default, are
-> tracked in [SECSTORE-AUTH-SUITE-PLAN.md](SECSTORE-AUTH-SUITE-PLAN.md).
+> tracked in [SECSTORE-AUTH-SUITE-PLAN.md](history/SECSTORE-AUTH-SUITE-PLAN.md).
 >
 > **Audience.** Operators who need to reason about what is encrypted by what,
 > what an attacker on the wire can or cannot do, and how to deploy the stack
@@ -74,7 +74,7 @@ flowchart TB
     pw([password]) -- "longhash · r mod p" --> H["H = H(user, password)"]
     H -- "H⁻¹ mod p" --> Hi["Hi (PAK verifier)"]
     pw -- "100 000 × HMAC-SHA-256<br/>salt = \"secstore filekey seed:\" + user" --> Fk["root key<br/>(SGCM2 writes)"]
-    pw -- "secstore3/secstore2: SHA-256(pass)<br/>legacy secstore: SHA-1(pass)" --> pwhash["pwhash<br/>(used in PAK)"]
+    pw -- "secstore3: SHA-256(pass)<br/>legacy secstore: SHA-1(pass)" --> pwhash["pwhash<br/>(used in PAK)"]
 
     Hi --> diskpak[("&lt;user&gt;/PAK on disk")]
     Fk -.encrypts.-> diskblob[("&lt;user&gt;/factotum<br/>on disk")]
@@ -104,8 +104,8 @@ either side.
 
 | Parameter | Source                          | Notes                                              |
 |-----------|---------------------------------|----------------------------------------------------|
-| `p,q,g,r` | Fixed suite parameters in code  | `secstore3` uses an RFC 5114 2048/256 subgroup set; `secstore2` and legacy `secstore` use the inherited 1024/160 set. |
-| Hash      | `secstore3`/`secstore2`: SHA-256; legacy `secstore`: SHA-1 | Modern suites use SHA-256 for the password hash and transcript confirmation. |
+| `p,q,g,r` | Fixed suite parameters in code  | `secstore3` uses an RFC 5114 2048/256 subgroup set; legacy `secstore` uses the inherited 1024/160 set. |
+| Hash      | `secstore3`: SHA-256; legacy `secstore`: SHA-1 | Modern suites use SHA-256 for the password hash and transcript confirmation. |
 | KDF       | Iterated `h^r mod p`            | ~5 s on a laptop; cached per (user, pwhash).       |
 
 The suite parameters are hard-coded in **client** (`secstore.b`), **server**
@@ -114,8 +114,10 @@ The suite parameters are hard-coded in **client** (`secstore.b`), **server**
 tag.
 
 New accounts default to the `secstore3` verifier format. Clients try
-`secstore3` first, then `secstore2`, then legacy `secstore` when talking to an
-older account or server.
+`secstore3` first, then legacy `secstore` when talking to an older account or
+server; a legacy account is upgraded to `secstore3` at its next login. An
+interim `secstore2` suite (SHA-256 on the 1024/160 group) was retired: nothing
+enrols it, and neither client nor server accepts it.
 
 ### 3.2 Wire transcript
 
@@ -152,8 +154,8 @@ sequenceDiagram
     Note over C,S: digest = SHA-256("session", C, S, m, mu, sigma, Hi)<br/>secret_out = HMAC-SHA-256(digest, "one")<br/>secret_in  = HMAC-SHA-256(digest, "two")<br/>(server uses opposite direction labels)
     C-)S: ssl->secret(in, out)
     S-)C: ssl->secret(in, out)
-    C->>S: alg sha256 aes_128_cbc
-    S->>C: alg sha256 aes_128_cbc
+    C->>S: alg aes_256_gcm
+    S->>C: alg aes_256_gcm
     S-->>C: OK
 
     Note over C,S: Channel is now mutually authenticated and encrypted.<br/>AES-128-CBC bulk, HMAC-SHA-256 integrity,<br/>keys derived from PAK shared secret.
@@ -286,9 +288,8 @@ remains only as a legacy fallback for older clients.
 
 ### 4.2 The `PAK` file
 
-Current accounts store `secstore3 <hexHi>` in the `PAK` file. Compatibility
-accounts may store `secstore2 <hexHi>`, and legacy accounts store bare `hexHi`
-with no prefix; the server treats that as the original `secstore` format. The
+Current accounts store `secstore3 <hexHi>` in the `PAK` file. Legacy accounts
+store bare `hexHi` with no prefix; the server treats that as the original `secstore` format. The
 file is writable only by the user who owns the directory (mode `0600`). The
 verifier alone is *not* directly invertible to the password — a brute-force
 attacker who steals the file must compute `H(user, candidate_password)⁻¹ mod p`
@@ -343,7 +344,7 @@ sequenceDiagram
     activate L
     Note over L: read /mnt/factotum/ctl<br/>are keys already loaded?
     alt yes
-        L-->>B: skip (touch /tmp/.secstore-unlocked)
+        L-->>B: skip
     else no, no PAK file
         L->>L: first-boot flow (§5.1)
     else no, PAK file exists
@@ -365,8 +366,7 @@ stateDiagram-v2
     ConfirmPwd --> NewPwd: mismatch
     CreateAccount --> ConnectFactotum: write &lt;user&gt;/PAK locally
     ConnectFactotum --> EnableSaveBack: no factotum file yet (new account)
-    EnableSaveBack --> Sentinel: ctl: secstore tcp!localhost!5356 user pass
-    Sentinel --> [*]: touch /tmp/.secstore-unlocked
+    EnableSaveBack --> [*]: ctl: secstore tcp!localhost!5356 user pass
     ConfirmPwd --> Skip: Esc twice
     Skip --> [*]: empty factotum
 ```
@@ -391,8 +391,7 @@ stateDiagram-v2
     Decrypt --> LoadKeys: ok
     Decrypt --> RetryOrSkip: wrong password / corrupt
     LoadKeys --> EnableSaveBack: each key → /mnt/factotum/ctl
-    EnableSaveBack --> Sentinel: ctl: secstore ...
-    Sentinel --> [*]
+    EnableSaveBack --> [*]: ctl: secstore ...
     Skip --> [*]: factotum stays empty
 ```
 
@@ -472,7 +471,7 @@ Factotum exposes four files at `/mnt/factotum`:
 | File      | Mode  | Purpose                                                          |
 |-----------|-------|------------------------------------------------------------------|
 | `ctl`     | rw    | Add/remove keys; `sync`; `secstore <addr> <user> <pass>`         |
-| `proto`   | r     | List of known auth protocols (`pass`, `p9sk1`, …)                |
+| `proto`   | r     | List of known auth protocols (`pass`, `sign`, …)                 |
 | `rpc`     | rw    | Per-protocol RPC for delegated auth                              |
 | `needkey` | r     | Notification when factotum needs a key it does not have          |
 
@@ -489,13 +488,20 @@ The `secstore` ctl verb is what `wm/logon:enablesecstoresave` uses to wire up
 save-back after a successful unlock. It accepts a literal password on a single
 line; the password is hashed in-place and the line is overwritten with zeroes.
 
+`sync` is a durability barrier, not merely a request. Its write returns an
+error when no persistence backend is configured or when the encrypted
+keyfile/secstore save fails. A caller provisioning another device can therefore
+commit its local candidate first and refuse to alter the device unless the
+candidate is recoverable after restart.
+
 ### 6.1 Namespace exposure
 
-`/mnt/factotum/ctl` is sensitive: writing keys is fine, but reading keys leaks
-their attributes (and `!password=` values, in `text` form). InferNode's
+`/mnt/factotum/ctl` is sensitive: reading lists public selectors and the names
+of secret fields, although values are elided as `!password?`. Those selectors
+can still reveal account and service relationships. InferNode's
 `nsconstruct` blocks Veltro agents from seeing `ctl` at all — agents can only
 use factotum *as a delegated authenticator* via `proto`/`rpc`. The wallet
-follows the same pattern: agents see addresses and balances under `/n/wallet`,
+follows the same pattern: agents see addresses and balances under `/mnt/wallet`,
 never the raw `wallet-eth-*` private-key keys in factotum.
 
 ```mermaid
@@ -527,7 +533,7 @@ flowchart LR
 After PAK completes, `secstored.b:310` and `secstore.b:598` both send:
 
 ```
-fprint(conn.cfd, "alg sha256 aes_128_cbc")
+fprint(conn.cfd, "alg aes_256_gcm")
 ```
 
 Inferno's SSL device parses this as a request for:
@@ -647,5 +653,5 @@ There is no password reset. The supported flows are:
   `man/2/factotum`, `man/4/factotum`.
 - Companion docs: [DISTRIBUTED-AUTH.md](DISTRIBUTED-AUTH.md) (topologies),
   [WALLET-AND-PAYMENTS.md](WALLET-AND-PAYMENTS.md) (factotum-backed wallet
-  keys), [NAMESPACE_SECURITY_REVIEW.md](NAMESPACE_SECURITY_REVIEW.md)
+  keys), [NAMESPACE_SECURITY_REVIEW.md](history/NAMESPACE_SECURITY_REVIEW.md)
   (capability isolation around `/mnt/factotum`).

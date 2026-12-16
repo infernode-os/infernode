@@ -117,11 +117,23 @@ File.insert(f : self ref File, p0 : int, s : string, ns : int)
 {
 	if (p0 > f.buf.nc)
 		error("bad assert in File.insert");
+	redone(f);
 	if(f.seq > 0)
 		f.uninsert(f.delta, p0, ns);
 	f.buf.insert(p0, s, ns);
 	if(ns)
 		f.mod = TRUE;
+}
+
+# A change made: what was undone cannot be redone over it. Marking the
+# file emptied the redo list, and a change made without marking (by a
+# client with nomark set, as win writes) left it: Redo then put back
+# what was undone where the text no longer was (an internal error, and
+# Xenith exited)
+redone(f : ref File)
+{
+	if(f.epsilon.nc)
+		f.epsilon.delete(0, f.epsilon.nc);
 }
 
 File.uninsert(f : self ref File, delta : ref Buffer, p0 : int, ns : int)
@@ -135,6 +147,7 @@ File.delete(f : self ref File, p0 : int, p1 : int)
 {
 	if (p0>p1 || p0>f.buf.nc || p1>f.buf.nc)
 		error("bad assert in File.delete");
+	redone(f);
 	if(f.seq > 0)
 		f.undelete(f.delta, p0, p1);
 	f.buf.delete(p0, p1);
@@ -213,8 +226,21 @@ File.undo(f : self ref File, isundo : int, q0 : int, q1 : int) : (int, int)
 	buf = utils->stralloc(BUFSIZE);
 	while(delta.nc > 0){
 		up = delta.nc-Undosize;
+		if(up < 0){
+			forget(f, sys->sprint("%s: a record cut short (%d runes left of it)", undoname(isundo), delta.nc));
+			return (q0, q1);
+		}
 		delta.read(up, a, 0, Undosize);
 		u = strtoundo(a.s);
+		# a record that does not fit the text: the history no longer
+		# matches it. Applied, it raised part way through, leaving half
+		# a record in the other list (undo after it read text as one),
+		# with an Edit's window lock held
+		if(!fits(f, u, up)){
+			forget(f, sys->sprint("%s: %s at %d of %d runes, the text %d runes, %d before it in the list",
+				undoname(isundo), recname(u.typex), u.p0, u.n, f.buf.nc, up));
+			return (q0, q1);
+		}
 		if(isundo){
 			if(u.seq < stop){
 				f.seq = u.seq;
@@ -275,9 +301,6 @@ File.undo(f : self ref File, isundo : int, q0 : int, q1 : int) : (int, int)
 				utils->strfree(fn0);
 				fn0 = nil;
 			}
-		* =>
-			error(sys->sprint("undo: 0x%ux", u.typex));
-			error("");
 		}
 		delta.delete(up, delta.nc);
 	}
@@ -287,6 +310,52 @@ File.undo(f : self ref File, isundo : int, q0 : int, q1 : int) : (int, int)
 	if(isundo)
 		f.seq = 0;
 	return (q0, q1);
+}
+
+fits(f : ref File, u : Undo, up : int) : int
+{
+	if(u.p0 < 0 || u.n < 0)
+		return 0;
+	case u.typex {
+	Delete =>
+		return u.p0+u.n <= f.buf.nc;
+	Insert =>
+		return u.p0 <= f.buf.nc && u.n <= up;
+	Filename =>
+		return u.n <= up;
+	}
+	return 0;
+}
+
+# The undo history dropped, the text kept as it is: changed, and with
+# a sequence of its own, so no window shows it saved
+undoname(isundo : int) : string
+{
+	if(isundo)
+		return "undo";
+	return "redo";
+}
+
+recname(t : int) : string
+{
+	case t {
+	Delete =>	return "a delete";
+	Insert =>	return "an insert";
+	Filename =>	return "a name";
+	}
+	return sys->sprint("a record of type %d", t);
+}
+
+forget(f : ref File, why : string)
+{
+	f.delta.reset();
+	f.epsilon.reset();
+	dat->seq++;
+	f.seq = dat->seq;
+	f.mod = TRUE;
+	m := sys->sprint("%s: the undo history no longer matched the text and was dropped (%s)\n", f.name, why);
+	sys->fprint(sys->fildes(2), "xenith: %s", m);	# a log keeps it
+	utils->warning(nil, m);
 }
 
 File.reset(f : self ref File)

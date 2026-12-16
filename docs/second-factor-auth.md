@@ -63,6 +63,41 @@ The KDF lives in `appl/lib/secstore.b`:
 **device-bound secret** into that derivation, the blob becomes undecryptable
 without the physical factor present. No protocol rewrite — we extend the KDF.
 
+### 3.1 The states of an account's second factor (as built, 2026-11)
+
+The vault's *confidentiality* was two factors from the start; its *integrity*
+was one. `secstored` took a `PUT factotum` from any session that had proved the
+password, and the login screen loaded a vault that decrypted under the
+password alone "during an incomplete enroll/disable": whoever had the password
+could store a vault of their own making and have it loaded with no key
+present. Both ends now hold explicit state.
+
+**At the server** (`secstored(8)`): an account is either not enrolled, or
+*enrolled*, which is the file `VAULTKEY` in its directory holding the SHA-256
+of the account's *vault key* (HMAC-SHA-256 of the data key DK; `vaultkey` in
+`secstore(2)`). Once enrolled, the server stores and removes that account's
+files only in a session that has shown the vault key (`VAULTKEY`), and
+enrolment itself can be replaced or removed only by such a session. The
+password alone reads the files, which are under DK, and changes nothing.
+
+**On the machine holding the slots** (`twofaslot(2)`, `state`):
+
+| State | Slots | Mark in `2fa/` | A vault under the password alone |
+|-------|-------|----------------|----------------------------------|
+| `none` | no | – | is the vault |
+| `enrolling` | yes | none | taken (an enrolment that stopped before its last step; an account enrolled before the mark was kept, until its vault is first read under DK) |
+| `enrolled` | yes | `.enrolled` | **refused** |
+| `disabling` | yes | `.disabling` | taken (a disable that stopped after putting the vault back) |
+
+`enroll` stores the DK-encrypted vault, has the server lock the account to the
+vault key, and only then writes `.enrolled`. `disable` shows the vault key,
+writes `.disabling`, stores the vault under the password, has the server
+unlock, and removes the slots. `wm/logon` marks an account `enrolled` the first
+time its vault decrypts under DK, and factotum's save-back shows the vault key
+before each store (enrolling an account the server does not yet hold a key
+for). A crash at any point leaves a state from the table, never a vault that
+a password holder could have substituted after enrolment completed.
+
 ## 4. Historical reference: Plan 9 challenge-response
 
 InferNode is Inferno; Inferno is Plan 9's sibling. Plan 9 shipped token auth ~30
@@ -88,12 +123,12 @@ Refs: Security in Plan 9 (9p.io/sys/doc/auth.html), `factotum(4)`,
 
 ## 5. Architecture: the pluggable authenticator
 
-### 5.1 A provider-agnostic device: `#F` → `/dev/2fa`
+### 5.1 A provider-agnostic device: `#h` → `/dev/2fa`
 
 Expose second factors the Inferno way — as a file server — so callers
 (`logon`, factotum, wallet) never link a device library. As built this is the
-**`#F` device** (`emu/port/devtfa.c`), bound into the namespace at `/dev/2fa`
-(`bind "#F" /dev/2fa`, see `appl/lib/twofa.b`). Its synthetic file tree:
+**`#h` device** (`emu/port/devtfa.c`), bound into the namespace at `/dev/2fa`
+(`bind "#h" /dev/2fa`, see `appl/lib/twofa.b`). Its synthetic file tree:
 
 ```
 /dev/2fa/
@@ -113,7 +148,7 @@ reduces to "given this salt, return a stable device-bound secret after proving
 presence." That secret (`R`) is wrapped into the secstore key-slots (§6).
 
 > *Design note:* the original draft proposed `/mnt/2fa` with `challenge` +
-> `status` files and a `#²` device. The shipped form uses `#F` → `/dev/2fa` and
+> `status` files and a `#²` device. The shipped form uses `#h` → `/dev/2fa` and
 > folds challenge/response into the read-write `derive` file (plus a `cred` file
 > for the enrolled credential id). The semantics are identical; the names differ.
 
@@ -135,7 +170,7 @@ interface already accommodates.)
 ### 5.3 The emu host bridge
 
 Inferno runs inside the `emu` host emulator, which has **no** native USB/HID
-access. The `#F` device is a deliberately thin **text relay**: `devtfa.c` parses
+access. The `#h` device is a deliberately thin **text relay**: `devtfa.c` parses
 one line and calls the host-side bridge — it does no crypto and no USB itself.
 
 - The bridge: `emu/port/fido2bridge.c`, pure C against **libfido2** with *no
@@ -178,13 +213,20 @@ agent actions).
 A 2FA account's factotum blob is encrypted under a single random **data key DK**.
 DK is then wrapped once per *slot*, each slot a file under
 `/usr/inferno/secstore/<user>/2fa/`. Each slot is `encrypt3(DK, KEK)`
-(AES-256-GCM, SGCM2):
+(AES-256-GCM, SGCM3: its file key HMAC-SHA-384 of the KEK):
 
-- **key slot:** `KEK = mkkek2fa(rootkey, R)` — needs the password
-  (`rootkey = mkfilekey3(user,pass)`) **and** the device-bound `R` (a YubiKey
-  `hmac-secret` output, gated by touch, +PIN under UV/AAL3).
-- **recovery slot:** `KEK = mkfilekey3(user, recoverypass)` — a recovery
+- **key slot:** `KEK = mkkek2fa(root6, R)`, HMAC-SHA-384 — needs the password
+  (`root6 = mkfilekey6(user,pass)`, PBKDF2-HMAC-SHA-384) **and** the
+  device-bound `R` (a YubiKey `hmac-secret` output, gated by touch, +PIN under
+  UV/AAL3).
+- **recovery slot:** `KEK = mkfilekey6(user, recoverypass)` — a recovery
   passphrase only, the dev / lost-key safety net.
+
+Before secstore version 6 a slot was SGCM2 under `oldkek2fa(mkfilekey3(user,pass), R)`
+(HMAC-SHA-256) or `mkfilekey3(user, recoverypass)`. Such a slot still opens, and
+`twofaslot->unlock` wraps it again under the version 6 keys the first time it does:
+a key slot at its next unlock with the key, the recovery slot the next time the
+recovery passphrase is used (CNSA 2.0 G9, `docs/compliance/CNSA-2.0.md`).
 
 **Enroll** (`twofaslot->writeslots`, verify-before-commit): re-encrypt the
 factotum blob under a fresh random DK; derive `R` per key (touch); wrap DK into
@@ -217,7 +259,7 @@ Properties:
 
 | File | As-built role |
 |------|---------------|
-| `emu/port/devtfa.c` | the `#F` device; serves `/dev/2fa` (text relay) |
+| `emu/port/devtfa.c` | the `#h` device; serves `/dev/2fa` (text relay) |
 | `emu/port/fido2bridge.c` | host bridge → libfido2 (hmac-secret, USB HID); shared by macOS/Linux/Windows |
 | `emu/{MacOSX,Linux}/emu`, `emu/Nt/emu-gui` | `tfa fido2bridge` device line → registers `tfadevtab` |
 | `module/twofa.m`, `appl/lib/twofa.b` | Limbo file interface to `/dev/2fa` |
@@ -247,7 +289,7 @@ Properties:
 
 - **Phase 0 — Host PoC (no Inferno):** ✅ done. FIDO2 `hmac-secret` round-trips
   deterministically with the real YubiKey via host libfido2.
-- **Phase 1 — emu bridge + device:** ✅ done. `devtfa.c` (`#F` → `/dev/2fa`),
+- **Phase 1 — emu bridge + device:** ✅ done. `devtfa.c` (`#h` → `/dev/2fa`),
   `fido2bridge.c`, `providers` + `derive` against a real YubiKey; Limbo `twofa`.
 - **Phase 2 — secstore key-slots + logon:** ✅ done. `twofaslot` key-slots;
   enroll / unlock / backup / recovery in `logon.b`; **UV/AAL3** (FIDO PIN); and a

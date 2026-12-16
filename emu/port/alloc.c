@@ -38,6 +38,7 @@ struct Pool
 	ulong	nfree;
 	int	nbrk;
 	int	lastfree;
+	ulong	nfail;		/* allocations refused, for poolnomem */
 	void	(*move)(void*, void*);
 };
 
@@ -59,7 +60,7 @@ struct
 };
 
 Pool*	mainmem = &table.pool[0];
-Pool*	heapmem = &table.pool[1];
+Pool*	heappool = &table.pool[1];	/* vm0's; heapmem is the running VM's (interp.h) */
 Pool*	imagmem = &table.pool[2];
 
 static void _auditmemloc(char *, void *);
@@ -76,6 +77,10 @@ enum {
 };
  *
  */
+
+enum {
+	Maxblock	= 1024*1024*1024,	/* no block is this big: for sanity and to avoid overflow */
+};
 
 /* tracing */
 enum {
@@ -108,17 +113,66 @@ memlow(void)
 	return heapmem->cursize > (heapmem->maxsize)/2;
 }
 
+/*
+ * Whether the scheduler's pass n should run the collector because the
+ * heap is filling: every pass past three quarters of it, one pass in
+ * eight past half.  Every pass past half had the collector marking the
+ * whole heap again and again while a large program ran, three quarters
+ * of the CPU on a web page with a 400 MB JavaScript realm.
+ */
+/*
+ * How much the heap has been used: its allocations and frees so far.
+ * The idle collector compares it with what it was when it last went
+ * round the whole heap, and does not go round again while nothing has
+ * changed.
+ */
+ulong
+heapactivity(void)
+{
+	return heapmem->nalloc + heapmem->nfree;
+}
+
+/*
+ * How many objects the heap holds: what a round of the collector goes
+ * round.  The idle collector measures a change in the heap against it.
+ */
+ulong
+heaplive(void)
+{
+	return heapmem->nalloc - heapmem->nfree;
+}
+
 int
-poolsetsize(char *s, int size)
+memlowpass(int n)
+{
+	ulong cur, max;
+
+	cur = heapmem->cursize;
+	max = heapmem->maxsize;
+	if(cur > max/4*3)
+		return 1;
+	if(cur > max/2)
+		return (n & 7) == 0;
+	return 0;
+}
+
+int
+poolsetsize(char *s, ulong size)
 {
 	int i;
 
 	for(i = 0; i < table.n; i++) {
 		if(strcmp(table.pool[i].name, s) == 0) {
+			/*
+			 * A pool smaller than its reserve cannot run: say which
+			 * and how small is too small. It was "not enough memory"
+			 * and nothing more, with ressize already wrapped round.
+			 */
+			if(size < RESERVED)
+				panic("pool %s: -p%s=%lud is less than its reserve of %d bytes; give it more",
+					s, s, size, RESERVED);
 			table.pool[i].maxsize = size;
 			table.pool[i].ressize = size-RESERVED;
-			if(size < RESERVED)
-				panic("not enough memory");
 			return 1;
 		}
 	}
@@ -363,13 +417,11 @@ dopoolalloc(Pool *p, ulong asize, ulong pc)
 		if (ns < size) {
 			if(poolcompact(p)) {
 				unlock(&p->l);
-				return poolalloc(p, osize);
+				return dopoolalloc(p, osize, pc);
 			}
 
 			unlock(&p->l);
-			print("arena %s too large: size %d cursize %lud arenasize %lud maxsize %lud\n",
-			 p->name, size, p->cursize, p->arenasize, p->maxsize);
-			return nil;
+			return nil;	/* reported by the caller, poolnomem */
 		}
 		alloc = ns+ldr+ldr;
 		p->arenasize += alloc;
@@ -455,33 +507,146 @@ dopoolalloc(Pool *p, ulong asize, ulong pc)
 	return B2D(t);
 }
 
+/*
+ * Where in the program a pc is, for poolnomem: set by the host (Linux:
+ * the image and offset addr2line takes), else the bare pc.
+ */
+char*	(*poolpcwhere)(ulong, char*, int) = nil;
+
+/* The largest free block: the free tree is ordered by size.  Under p->l. */
+static ulong
+poolbiggest(Pool *p)
+{
+	Bhdr *t;
+	ulong big;
+
+	big = 0;
+	for(t = p->root; t != nil; t = t->right)
+		big = t->size;
+	return big;
+}
+
+extern Proc *vmowner;
+
+/*
+ * the Limbo code that asked, when the VM's own proc did: its module, and
+ * in the interpreter the instruction, which R.PC has passed (resolve it
+ * with the module's .sbl)
+ */
+static void
+limbowhere(char *buf, int n)
+{
+	Module *m;
+
+	buf[0] = 0;
+	if(vmowner != up || R.M == nil || (m = R.M->m) == nil || m->name == nil)
+		return;
+	if(m->name[0] == '$')	/* a built-in module, in C */
+		snprint(buf, n, "; asked by %s", m->name);
+	else if(R.M->compiled || R.PC == nil || R.M->prog == nil)
+		snprint(buf, n, "; asked by %s (compiled)", m->name);
+	else
+		snprint(buf, n, "; asked by %s at pc %ld", m->name, (long)(R.PC - R.M->prog) - 1);
+}
+
+/*
+ * An allocation refused: say how much, why, for whom, and how the pool
+ * stood, so that an "out of memory" with a pool nearly empty (INFR-472)
+ * tells an oversized request from a full or fragmented pool.  The first
+ * ten are reported, then every thousandth, so a degraded system that
+ * keeps asking cannot fill its log.
+ */
+static void
+poolnomem(Pool *p, ulong size, ulong pc, char *why)
+{
+	char where[128], limbo[128];
+	ulong n, cur, arena, big;
+
+	lock(&p->l);
+	n = ++p->nfail;
+	cur = p->cursize;
+	arena = p->arenasize;
+	big = poolbiggest(p);
+	unlock(&p->l);
+	if(n > 10 && n % 1000 != 0)
+		return;
+	if(poolpcwhere == nil || poolpcwhere(pc, where, sizeof(where)) == nil)
+		snprint(where, sizeof(where), "pc %#lux", pc);
+	limbowhere(limbo, sizeof(limbo));
+	print("pool %s: cannot allocate %lud bytes (%s) for %s: cursize %lud arenasize %lud maxsize %lud largest free %lud%s; refusal %lud%s\n",
+		p->name, size, why, where, cur, arena, p->maxsize, big, limbo, n,
+		n == 10? ", now reporting every 1000th": "");
+}
+
+static void*
+pallocpc(Pool *p, ulong asize, ulong pc)
+{
+	Prog *prog;
+	void *v;
+	char *why;
+
+	if(p->cursize > p->ressize && (prog = currun()) != nil && prog->flags&Prestricted){
+		poolnomem(p, asize, pc, "restricted Prog, pool past its reserve");
+		return nil;
+	}
+	v = dopoolalloc(p, asize, pc);
+	if(v == nil){
+		if(asize >= 1024*1024*1024)
+			why = "over the 1GB limit on one block";
+		else if(p->arenasize + asize > p->maxsize)
+			why = "beyond the pool's maxsize";
+		else
+			why = "host refused memory";
+		poolnomem(p, asize, pc, why);
+	}
+	return v;
+}
+
 void *
 poolalloc(Pool *p, ulong asize)
 {
-	Prog *prog;
-
-	if(p->cursize > p->ressize && (prog = currun()) != nil && prog->flags&Prestricted)
-		return nil;
-	return dopoolalloc(p, asize, getcallerpc(&p));
+	return pallocpc(p, asize, getcallerpc(&p));
 }
+
+/*
+ * Who freed a block, kept in it while it is free, past the free tree's
+ * pointers: the code that freed it and, for the Dis heap, the Prog it
+ * ran for.  A block freed a second time (alloc:D2B ... in free blk)
+ * then says where the first free came from (_auditmemloc's report), which
+ * the second's own pc does not.
+ */
+#define	Bhdrdata	((ulong)((Bhdr*)0)->u.data)
+#define	Freedpc	((Bhdrdata + 5*sizeof(Bhdr*))/sizeof(ulong))
+#define	Freedmin	((Freedpc+2)*sizeof(ulong) + sizeof(Btail))
 
 void
 poolfree(Pool *p, void *v)
 {
+	poolfreepc(p, v, getcallerpc(&p), 0);
+}
+
+void
+poolfreepc(Pool *p, void *v, ulong pc, ulong who)
+{
 	Bhdr *b, *c;
-	extern Bhdr *ptr;
+	Bhdr **gcp;
 
 	D2B(b, v);
+	if(b->size >= Freedmin){
+		((ulong*)b)[Freedpc] = pc;
+		((ulong*)b)[Freedpc+1] = who;
+	}
+	gcp = (Bhdr**)&VM->gcptr;	/* the collector's place in its sweep (gc.c): moved off a block absorbed here */
 	if(p->monitor)
-		MM(p->pnum|(1<<8), getcallerpc(&p), (ulong)v, b->size);
+		MM(p->pnum|(1<<8), pc, (ulong)v, b->size);
 
 	lock(&p->l);
 	p->nfree++;
 	p->cursize -= b->size;
 	c = B2NB(b);
 	if(c->magic == MAGIC_F) {	/* Join forward */
-		if(c == ptr)
-			ptr = b;
+		if(c == *gcp)
+			*gcp = b;
 		pooldel(p, c);
 		c->magic = 0;
 		b->size += c->size;
@@ -490,8 +655,8 @@ poolfree(Pool *p, void *v)
 
 	c = B2PT(b)->hdr;
 	if(c->magic == MAGIC_F) {	/* Join backward */
-		if(b == ptr)
-			ptr = c;
+		if(b == *gcp)
+			*gcp = c;
 		pooldel(p, c);
 		b->magic = 0;
 		c->size += b->size;
@@ -502,20 +667,22 @@ poolfree(Pool *p, void *v)
 	unlock(&p->l);
 }
 
-void *
-poolrealloc(Pool *p, void *v, ulong size)
+static void*
+dopoolrealloc(Pool *p, void *v, ulong size, ulong pc)
 {
 	Bhdr *b;
 	void *nv;
 	int osize;
 
-	if(size >= 1024*1024*1024)	/* for sanity and to avoid overflow */
+	if(size >= 1024*1024*1024){	/* for sanity and to avoid overflow */
+		poolnomem(p, size, pc, "over the 1GB limit on one block");
 		return nil;
+	}
 	if(size == 0){
 		poolfree(p, v);
 		return nil;
 	}
-	SET(osize);
+	osize = 0;	/* read only when v != nil, which sets it */
 	if(v != nil){
 		lock(&p->l);
 		D2B(b, v);
@@ -524,12 +691,18 @@ poolrealloc(Pool *p, void *v, ulong size)
 		if(osize >= size)
 			return v;
 	}
-	nv = poolalloc(p, size);
+	nv = pallocpc(p, size, pc);
 	if(nv != nil && v != nil){
 		memmove(nv, v, osize);
 		poolfree(p, v);
 	}
 	return nv;
+}
+
+void *
+poolrealloc(Pool *p, void *v, ulong size)
+{
+	return dopoolrealloc(p, v, size, getcallerpc(&p));
 }
 
 ulong
@@ -614,20 +787,165 @@ poolread(char *va, int count, ulong offset)
 	return n;
 }
 
+#ifdef SANMALLOC
+/*
+ * A sanitizer build (-DSANMALLOC, with -fsanitize=address): C's own
+ * allocations go to the C library's allocator, the sanitizer's, which
+ * knows each block's bounds and lifetime; a pool knows neither, so an
+ * overrun or a use after free in the kernel's C went unseen. Only
+ * mainmem goes: the Dis heap and images stay in their pools, which the
+ * collector and the draw code walk. Inferno's malloc zero-fills: run
+ * with ASAN_OPTIONS=malloc_fill_byte=0:max_malloc_fill_size=2147483647
+ * so the sanitizer's does too (tools/sanemu sets it).
+ */
+void*
+smalloc(size_t size)
+{
+	void *v;
+
+	v = calloc(1, size != 0? size: 1);
+	if(v == nil)
+		panic("smalloc: out of memory allocating %lud bytes", (ulong)size);
+	return v;
+}
+
+/*
+ * As the pools' (below): kproc and addprog wait with it for memory. Here
+ * malloc fails only when the host has none, and it is waited for the
+ * same way. Missing, the sanitizer build did not link.
+ */
+void
+waitmem(void)
+{
+	if(up != nil)
+		osenter();
+	osmillisleep(100);
+	if(up != nil)
+		osleave();
+}
+
+void*
+kmalloc(size_t size)
+{
+	return calloc(1, size != 0? size: 1);
+}
+
+void*
+mallocz(ulong size, int clr)
+{
+	if(clr)
+		return calloc(1, size != 0? size: 1);
+	return malloc(size != 0? size: 1);
+}
+
+void
+setmalloctag(void *v, ulong pc)
+{
+	USED(v);
+	USED(pc);
+}
+
+ulong
+getmalloctag(void *v)
+{
+	USED(v);
+	return ~0;
+}
+
+void
+setrealloctag(void *v, ulong pc)
+{
+	USED(v);
+	USED(pc);
+}
+
+ulong
+getrealloctag(void *v)
+{
+	USED(v);
+	return ~0;
+}
+
+#ifdef _WIN32
+/* the C runtime's, which MSVC's AddressSanitizer answers for its blocks */
+extern size_t _msize(void*);
+#define	malloc_usable_size	_msize
+#else
+extern size_t malloc_usable_size(void*);
+#endif
+
+ulong
+msize(void *v)
+{
+	if(v == nil)
+		return 0;
+	return malloc_usable_size(v);
+}
+
+#else
+
+static int smallocwarned;
+
+/*
+ * A must-have allocation refused: say so once, and wait a moment for
+ * something to free memory. Uninterruptible; for callers that can raise
+ * no error (kproc, addprog). smalloc is the interruptible one.
+ */
+void
+waitmem(void)
+{
+	if(smallocwarned++ == 0)
+		print("pool %s exhausted, waiting (-p%s= too small?)\n", mainmem->name, mainmem->name);
+	if(up != nil)
+		osenter();
+	osmillisleep(100);
+	if(up != nil)
+		osleave();
+}
+
 void*
 smalloc(size_t size)
 {
 	void *v;
 	int retries;
 
+	/*
+	 * Waited for, for as long as it takes, as the native kernel's
+	 * smalloc waits: what is needed is freed when something exits or
+	 * is killed. It panicked after ten seconds, and a main pool set
+	 * too small (-pmain, anyone's to set) took the whole emulator down
+	 * at the first busy moment (tools/sysfuzz -P). The wait says so
+	 * once, so a pool too small for what is run is not a silent hang,
+	 * and a kill of the Prog waiting interrupts it, as a kill
+	 * interrupts any sleep, where there is an error label to take it.
+	 */
+	/*
+	 * but not for a size no pool gives: that wait had no end. It is
+	 * an error where there is someone to take it.
+	 */
+	if(size >= Maxblock){
+		if(up != nil && up->nerr > 0)
+			error(Enomem);
+		panic("smalloc: %lud bytes asked for, pc=%#lux", (ulong)size, getcallerpc(&size));
+	}
 	for(retries = 0;; retries++){
 		v = malloc(size);
 		if(v != nil)
 			break;
-		if(retries > 100)
-			panic("smalloc: out of memory allocating %lud bytes", (ulong)size);
-		if(0)
-			print("smalloc waiting from %lux\n", getcallerpc(&size));
+		if(retries == 0 && smallocwarned++ == 0)
+			print("pool %s exhausted, waiting (-p%s= too small?)\n",
+				mainmem->name, mainmem->name);
+		if(up != nil && up->nerr > 0){
+			lock(&up->rlock);
+			if(up->killed || up->swipend || up->intpend){
+				up->killed = 0;
+				up->swipend = 0;
+				up->intpend = 0;
+				unlock(&up->rlock);
+				error(Eintr);
+			}
+			unlock(&up->rlock);
+		}
 		osenter();
 		osmillisleep(100);
 		osleave();
@@ -637,11 +955,30 @@ smalloc(size_t size)
 	return v;
 }
 
+/*
+ * A size no block has, asked of the main pool. The pools refuse a block
+ * of a gigabyte or more, but were asked only after the tag words were
+ * added to the size: a size within sixteen bytes of the top of a ulong
+ * (malloc(-1), which is what a negative int from a program is) came out
+ * as a few bytes, was given, and was then zeroed for the size asked:
+ * every byte after it, to the end of memory.
+ */
+static int
+toobig(size_t size, ulong pc)
+{
+	if(size < Maxblock)
+		return 0;
+	poolnomem(mainmem, size, pc, "over the 1GB limit on one block");
+	return 1;
+}
+
 void*
 kmalloc(size_t size)
 {
 	void *v;
 
+	if(toobig(size, getcallerpc(&size)))
+		return nil;
 	v = dopoolalloc(mainmem, size+Npadlong*sizeof(ulong), getcallerpc(&size));
 	if(v != nil){
 		ML(v, size, getcallerpc(&size));
@@ -663,7 +1000,9 @@ malloc(size_t size)
 {
 	void *v;
 
-	v = poolalloc(mainmem, size+Npadlong*sizeof(ulong));
+	if(toobig(size, getcallerpc(&size)))
+		return nil;
+	v = pallocpc(mainmem, size+Npadlong*sizeof(ulong), getcallerpc(&size));
 	if(v != nil){
 		ML(v, size, getcallerpc(&size));
 		if(Npadlong){
@@ -673,8 +1012,7 @@ malloc(size_t size)
 		}
 		memset(v, 0, size);
 		MM(0, getcallerpc(&size), (ulong)v, size);
-	} else 
-		print("malloc failed from %lux\n", getcallerpc(&size));
+	}
 	return v;
 }
 
@@ -683,7 +1021,9 @@ mallocz(ulong size, int clr)
 {
 	void *v;
 
-	v = poolalloc(mainmem, size+Npadlong*sizeof(ulong));
+	if(toobig(size, getcallerpc(&size)))
+		return nil;
+	v = pallocpc(mainmem, size+Npadlong*sizeof(ulong), getcallerpc(&size));
 	if(v != nil){
 		ML(v, size, getcallerpc(&size));
 		if(Npadlong){
@@ -694,8 +1034,7 @@ mallocz(ulong size, int clr)
 		if(clr)
 			memset(v, 0, size);
 		MM(0, getcallerpc(&size), (ulong)v, size);
-	} else 
-		print("mallocz failed from %lux\n", getcallerpc(&size));
+	}
 	return v;
 }
 
@@ -769,11 +1108,13 @@ realloc(void *v, size_t size)
 		free(v);
 		return nil;
 	}
+	if(toobig(size, getcallerpc(&v)))
+		return nil;
 	if(v != nil)
 		v = (ulong*)v-Npadlong;
 	if(Npadlong!=0 && size!=0)
 		size += Npadlong*sizeof(ulong);
-	nv = poolrealloc(mainmem, v, size);
+	nv = dopoolrealloc(mainmem, v, size, getcallerpc(&v));
 	ML(v, 0, 0);
 	ML(nv, size, getcallerpc(&v));
 	if(nv != nil) {
@@ -781,8 +1122,7 @@ realloc(void *v, size_t size)
 		setrealloctag(nv, getcallerpc(&v));
 		if(v == nil)
 			setmalloctag(v, getcallerpc(&v));
-	} else 
-		print("realloc failed from %lux\n", getcallerpc(&v));
+	}
 	return nv;
 }
 
@@ -869,6 +1209,8 @@ calloc(size_t n, size_t szelem)
 	return malloc(n*szelem);
 }
 
+#endif	/* SANMALLOC */
+
 /*
 void
 pooldump(Pool *p)
@@ -933,6 +1275,14 @@ poolcompact(Pool *pool)
 		if(ptr->magic == MAGIC_A || ptr->magic == MAGIC_I) {
 			if(ptr != end) {
 				memmove(end, ptr, ptr->size);
+				/*
+				 * The tail came with it, naming where the block was:
+				 * poolfree of the block after it joins backward through
+				 * that, and took whatever the old place held now for its
+				 * neighbour (a free block there was joined to it, live
+				 * blocks between them and all).
+				 */
+				B2T(end)->hdr = end;
 				pool->move(B2D(ptr), B2D(end));
 				compacted = 1;
 			}
@@ -962,11 +1312,36 @@ poolcompact(Pool *pool)
 	return compacted;
 }
 
+/* who freed the block v was in, if poolfreepc's record of it is whole */
+static void
+freedby(void *v, Bhdr *fb, ulong fsz)
+{
+	ulong *ob, pc;
+	char where[128];
+
+	ob = (ulong*)((uchar*)v - Bhdrdata);
+	if((uchar*)ob < (uchar*)fb || (uchar*)ob + Freedmin > (uchar*)fb + fsz)
+		return;
+	pc = ob[Freedpc];
+	if(poolpcwhere == nil || poolpcwhere(pc, where, sizeof(where)) == nil)
+		snprint(where, sizeof(where), "%lux", pc);
+	print("first freed from %lux: %s, for pid %lud\n", pc, where, ob[Freedpc+1]);
+}
+
 static void
 _poolfault(void *v, char *msg, ulong c)
 {
+	char w1[128], w2[128];
+	ulong pc;
+
 	auditmemloc(msg, v);
-	panic("%s %lux (from %lux/%lux)", msg, v, getcallerpc(&v), c);
+	pc = getcallerpc(&v);
+	/* where in the image, which a bare address does not say under ASLR */
+	if(poolpcwhere == nil || poolpcwhere(pc, w1, sizeof(w1)) == nil)
+		snprint(w1, sizeof(w1), "%lux", pc);
+	if(poolpcwhere == nil || poolpcwhere(c, w2, sizeof(w2)) == nil)
+		snprint(w2, sizeof(w2), "%lux", c);
+	panic("%s %lux (from %lux/%lux: %s, %s)", msg, v, pc, c, w1, w2);
 }
 
 static void
@@ -990,7 +1365,7 @@ corrupted(char *str, char *msg, Pool *p, Bhdr *b, void *v)
 {
 	print("%s(%p): pool %s CORRUPT: %s at %p'%lud(magic=%lux)\n",
 		str, v, p->name, msg, b, b->size, b->magic);
-	dumpvl("bad Bhdr", (ulong *)((ulong)b & ~3)-4, 10);
+	dumpvl("bad Bhdr", (ulong *)((ulong)b & ~7)-4, 10);
 }
 
 static void
@@ -1070,7 +1445,9 @@ badchunk:
 			print(" is %s '%lux\n", fmsg, fsz);
 		else
 			print(" in %s at %p'%lux\n", fmsg, fb, fsz);
-		dumpvl("area", (ulong *)((ulong)v & ~3)-4, 20);
+		dumpvl("area", (ulong *)((ulong)v & ~7)-4, 20);
+		if(strcmp(fmsg, "free blk") == 0)
+			freedby(v, fb, fsz);
 	}
 }
 

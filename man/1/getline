@@ -1,0 +1,67 @@
+.TH GETLINE 1
+.SH NAME
+getline \- copy the first lines of a file, reading no further
+.SH SYNOPSIS
+.B getline
+[
+.B -m
+] [
+.B -n
+.I nlines
+]
+.I file ...
+.SH DESCRIPTION
+.I Getline
+copies one line from each
+.I file
+to its standard output.
+It reads a byte at a time and stops at the newline, so when the file is
+an open descriptor
+.RB ( /fd/0 )
+what follows the line is left for the next reader.
+A file must be named; standard input is
+.BR /fd/0 .
+.TP
+.BI -n " nlines"
+Copy
+.I nlines
+lines from the first file (and one from each file after it).
+.TP
+.B -m
+Copy every line, to end of file.
+.SH EXAMPLES
+Take a header line off a stream and give the rest to another command:
+.IP
+.EX
+{ hdr=`{getline /fd/0}; echo header: $hdr; wc -l } < table
+.EE
+.PP
+The first two lines of a file:
+.IP
+.EX
+getline -n 2 /lib/ndb/common
+.EE
+.SH SOURCE
+.B /appl/cmd/getline.b
+.SH SEE ALSO
+.IR read (1),
+.IR sed (1),
+.IR tail (1),
+.I getlines
+in
+.IR sh-std (1)
+.SH DIAGNOSTICS
+A file that cannot be opened or read is reported and
+.I getline
+stops; the exit status is then empty.
+With no file it prints its usage and returns
+.BR fail:usage .
+.SH BUGS
+A line longer than 1024 bytes ends
+.I getline
+with
+.LR "array bounds error" .
+.PP
+The count of
+.B -n
+is not started again for each file.

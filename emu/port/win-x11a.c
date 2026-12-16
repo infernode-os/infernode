@@ -636,8 +636,6 @@ drawcursor(Drawcursor* c)
 	xcursunlock();
 
 	h = (c->maxy-c->miny)/2;	/* image, then mask */
-	if(h > CursorSize)
-		h = CursorSize;
 	bpl = bytesperline(Rect(c->minx, c->miny, c->maxx, c->maxy), 1);
 	w = bpl;
 	if(w > CursorSize/8)
@@ -646,7 +644,10 @@ drawcursor(Drawcursor* c)
 	ps = icursor.src;
 	pm = icursor.mask;
 	bc = c->data;
+	/* the mask follows all h rows of the image, however many are shown */
 	bs = c->data + h*bpl;
+	if(h > CursorSize)
+		h = CursorSize;
 	for(i = 0; i < h; i++){
 		for(j = 0; j < bpl && j < w; j++) {
 			*ps++ = revbyte(bs[j]);
@@ -1549,7 +1550,7 @@ _xputsnarf(XDisplay *xd, char *data)
 	if(strlen(data) >= SnarfSize)
 		return;
 	qlock(&clip.lk);
-	strcpy(clip.buf, data);
+	strecpy(clip.buf, clip.buf+sizeof(clip.buf), data);
 
 	/* leave note for mouse proc to assert selection ownership */
 	putsnarf++;

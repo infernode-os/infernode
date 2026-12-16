@@ -1,0 +1,130 @@
+.TH ACMEEVENT 1
+.SH NAME
+acmeevent \- turn an Acme window's event file into shell commands, one line an event
+.SH SYNOPSIS
+.B acmeevent
+.SH DESCRIPTION
+.I Acmeevent
+reads the messages of a window's
+.B event
+file
+.RI ( acme (4))
+on its standard input and prints each as one line on its standard
+output:
+.IP
+.B event
+.I "c1 c2 q0 q1 eq0 eq1 flag nr text arg origin"
+.PP
+The words after
+.B event
+are the origin character
+.RB ( E ,
+.BR F ,
+.B K
+or
+.BR M ),
+the type character
+.RB ( x ,
+.BR X ,
+.BR l ,
+.BR L ,
+.BR I ,
+.B D
+and so on),
+the addresses
+.I q0
+and
+.I q1
+of the action, the addresses
+.I eq0
+and
+.I eq1
+of its expansion, the flag, the number of characters in the text, and
+three strings, each quoted as the shell quotes
+.RB ( %q ).
+The message format packs a button 2 or 3 action into up to four
+messages;
+.I acmeevent
+puts them together:
+.IP \(bu
+if the flag has bit 2 (a click with no selection, which Acme expanded
+to the word or file name around it), the next message holds the
+expansion:
+.I eq0
+and
+.I eq1
+are its addresses, and
+.I nr
+and
+.I text
+are its length and text.
+Otherwise
+.I eq0
+and
+.I eq1
+equal
+.I q0
+and
+.IR q1 .
+.IP \(bu
+if the flag has bit 8 (a button 2 command with a chorded argument),
+the two messages that follow give
+.IR arg ,
+the argument's text, and
+.IR origin ,
+where it came from.
+Otherwise both are empty.
+.PP
+The line is a command for
+.IR sh (1):
+a script defines a function
+.B event
+and runs
+.IR acmeevent 's
+output, so each event calls the function with the fields as
+.BR $1
+to
+.BR $11 .
+An event the script does not want is given back to Acme by writing
+.I "c1c2q0 q1"
+to the
+.B event
+file.
+.PP
+.I Acmeevent
+exits at end of input, which is when the window is deleted.
+.SH EXAMPLES
+A window whose tag has the command
+.BR Quit ;
+what is not a button 2 command is given back:
+.IP
+.EX
+fn event {
+	if {~ $1$2 Mx} {
+		if {~ $9 Quit} {
+			echo delete > $wdir/ctl
+			exit
+		}
+	} {
+		echo $1$2$3 $4 > $wdir/event
+	}
+}
+run ${pipe from {cat $wdir/event | acmeevent}}
+.EE
+.PP
+The same form is in
+.BR /acme/dis/blackbox .
+.SH SOURCE
+.B /appl/cmd/acmeevent.b
+.SH SEE ALSO
+.IR acme (1),
+.IR acme (4),
+.IR sh (1)
+.SH DIAGNOSTICS
+A message that is not in the format
+.RB (`` "bad number syntax" '',
+.RB `` "expected newline" '')
+is reported on standard error and ends the program.
+.SH BUGS
+Text with a newline in it is printed with the newline inside the
+quotes, so the event takes more than one line of output.

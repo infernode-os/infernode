@@ -16,6 +16,7 @@ typedef struct Proto	Proto;
 typedef struct Conv	Conv;
 
 extern int		so_socket(int type);
+extern char*	(*ipnetbind)(int fd, int net);
 extern void		so_connect(int, uchar*, ushort);
 extern void		so_getsockname(int, uchar*, ushort*);
 extern void		so_bind(int, int, uchar*, ushort);

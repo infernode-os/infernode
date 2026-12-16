@@ -1,0 +1,97 @@
+.TH LAN78STATS 8
+.SH NAME
+lan78stats \- read a LAN78xx USB Ethernet adapter's own counters (frames it dropped) and registers
+.SH SYNOPSIS
+.B lan78stats
+[
+.BI ep n .0
+]
+.br
+.B lan78stats
+.B reg
+.I addr
+[
+.I value
+]
+.SH DESCRIPTION
+The Microchip LAN78xx (the Ethernet of a Raspberry Pi 3B+, a LAN7515)
+counts frames in hardware, among them those it drops before any driver
+sees them when its receive FIFO is full.
+Nothing above it can count those:
+.BR /net/ether0/stats ,
+IP and TCP count only what was handed up, so a link that loses frames
+there looks lossless from inside while TCP slows.
+.I Lan78stats
+asks the part, with a vendor request on its USB control endpoint
+.BI /usb/usb/ep n .0/data
+.RB ( ep4.0
+if none is named), and prints each counter that is not zero as a name
+and a number, one a line.
+.BR "rx dropped frames" ,
+.B "rx pause frames"
+and
+.B "tx pause frames"
+are printed even when zero.
+The counters are of receive and transmit errors, bytes and frames by
+kind (unicast, broadcast, multicast, pause), received frames by size,
+and collisions.
+They run free:
+take a reading before a transfer and one after.
+.PP
+With
+.BR reg ,
+it reads one of the part's registers and prints its address and value
+in hexadecimal; given a
+.I value
+it writes that first.
+.I Addr
+and
+.I value
+are hexadecimal, with or without
+.BR 0x .
+This changes the receive tuning (burst cap, bulk-in delay, flow
+control thresholds) on a live link.
+.B reg
+uses
+.B ep4.0
+always.
+.PP
+The control endpoint can be opened by one program at a time.
+The native kernel's USB Ethernet driver
+.RB ( /os/init/etherusb.b )
+closes it once the kernel's data path is bound, which is what lets
+.I lan78stats
+open it.
+.SH EXAMPLES
+Whether a transfer lost frames in the adapter:
+.IP
+.EX
+lan78stats | grep dropped
+cp /n/remote/big /dev/null
+lan78stats | grep dropped
+.EE
+.SH SOURCE
+.B /appl/cmd/lan78stats.b
+.SH SEE ALSO
+.IR ether (3),
+.IR osinit (8)
+.SH DIAGNOSTICS
+An endpoint that cannot be opened, or a request that fails, is
+reported on standard error; the exit status is
+.BR open ,
+.BR setup ,
+.BR read ,
+.B write
+or
+.BR usage .
+.SH BUGS
+It does not check that the device is a LAN78xx: the request is sent to
+whatever is at the endpoint.
+.PP
+A digit of
+.I addr
+or
+.I value
+that is not hexadecimal is taken as 0.
+.PP
+The part sends 47 counters; only the first 38 are named and printed.

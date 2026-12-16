@@ -43,14 +43,14 @@ namespace policy*, not as bolted-on subsystems.
 | Standard | Requires | Inferno-native mechanism | Tier |
 |----------|----------|--------------------------|------|
 | **FIPS 140-3** | Validated crypto module boundary | Consolidate all crypto behind `libsec`/`keyring` as the single validated surface | 2 |
-| **CNSA 2.0** (NSA QR suite) | AES-256, SHA-384/512, ML-KEM, ML-DSA, LMS/XMSS | Signer already has **ML-DSA-65/87, SLH-DSA** (FIPS 204/205); add **ML-KEM** (FIPS 203) for KEX | 0→1 |
+| **CNSA 2.0** (NSA QR suite) | AES-256, SHA-384/512, ML-KEM, ML-DSA, LMS/XMSS | Signer has **ML-DSA-65/87, SLH-DSA** (FIPS 204/205); **ML-KEM** (FIPS 203) in the KEX (ML-KEM-1024 under CNSA mode, INFR-329) | 0→1 |
 | **NIST PQC migration** | Hybrid classical+PQC | Negotiated in factotum/`devssl`, transparent to apps | 1 |
 
 ### Identity & authentication
 | Standard | Requires | Inferno-native mechanism | Tier |
 |----------|----------|--------------------------|------|
 | **NIST SP 800-63B AAL3** | Hardware authenticator + verifier-impersonation resistance | FIDO2 key + **UV (PIN)** + touch via factotum (the PIV/CAC model) | 1 |
-| **FIDO2 / CTAP2 / WebAuthn** | Origin-bound, phishing-resistant | `#F`/`/dev/2fa` device + `twofa` (built); generalize to auth surfaces | 0→1 |
+| **FIDO2 / CTAP2 / WebAuthn** | Origin-bound, phishing-resistant | `#h`/`/dev/2fa` device + `twofa` (built); generalize to auth surfaces | 0→1 |
 | **OMB M-22-09 / EO 14028 — phishing-resistant MFA** | FIDO2/WebAuthn or PIV; no replayable shared secret | **Shipped**: hardware-key login (UV + touch) is phishing-resistant by construction — credential-bound `hmac-secret`, nothing replayable ever leaves the key | 1 |
 | **FIPS 201 PIV / SP 800-157 Derived PIV** | Smartcard identity; mobile derived creds | PIV applet via factotum; derived PIV on the NFC key + `/phone` bridge | 1 |
 | **X.509 / mTLS** | Authenticated encrypted transport | `devssl` + 9P-over-TLS, uniform | 0 |
@@ -87,7 +87,7 @@ namespace policy*, not as bolted-on subsystems.
 ### Audit & assurance
 | Standard | Requires | Inferno-native mechanism | Tier |
 |----------|----------|--------------------------|------|
-| **NIST SP 800-92 + tamper-evident logs** | Complete, integrity-protected audit | One hash-chained append-only 9P log service (`#`-device); Merkle-verifiable. Underwrites SOC 2, FISMA AU, PCI-10 at once | 1 |
+| **NIST SP 800-92 + tamper-evident logs** | Complete, integrity-protected audit | One hash-chained append-only 9P log service (Limbo `auditfs` at `/mnt/audit`); Merkle-verifiable. Underwrites SOC 2, FISMA AU, PCI-10 at once | 1 |
 
 ### AI governance
 | Standard | Requires | Inferno-native mechanism | Tier |
@@ -95,7 +95,7 @@ namespace policy*, not as bolted-on subsystems.
 | **EU AI Act Art. 12 (record-keeping)** | Automatic lifetime event logging with traceability | ✅ **BUILT** (INFR-355): full agent trajectory — prompts, caps, tool calls, spawns, completions — sealed into the tamper-evident chain, payloads content-addressed, offline public-key verifiable. See [`compliance/ai-governance.md`](compliance/ai-governance.md) | 0→1 |
 | **NIST AI RMF ("accountable & transparent")** | Traceability evidence for agent actions and authority | Same mechanism; capability grants are first-class records (`nscaps`/`subcaps`/`nsrestrict`) | 0→1 |
 | **ISO/IEC 42001 (AI management systems)** | Operational logging/traceability controls an AIMS audit samples | Same mechanism; `auditverify -k` gives auditors an auditee-independent integrity check | 1 |
-| **SP 800-53 AU-10 — non-repudiation (human authorization of agent actions)** | Bind a human's authority to high-risk/agent-initiated actions; prove who authorized what | YubiKey UV **signature over the canonical action** + hash-chained record; enforced by **namespace construction** so the on-device AI agent can't reach the capability or forge approval — see EPIC 7 (`docs/security-epics.md`). A differentiator for *safe autonomous agents*. | 1 |
+| **SP 800-53 AU-10 — non-repudiation (human authorization of agent actions)** | Bind a human's authority to high-risk/agent-initiated actions; prove who authorized what | YubiKey UV **signature over the canonical action** + hash-chained record; enforced by **namespace construction** so the on-device AI agent can't reach the capability or forge approval — see EPIC 7 (`docs/history/security-epics.md`). A differentiator for *safe autonomous agents*. | 1 |
 
 ---
 
@@ -106,7 +106,7 @@ The artifact procurement and accreditors actually ask for. Fill the *Mechanism* 
 
 | Family | Control theme | Inferno-native mechanism | Evidence | Status |
 |--------|---------------|--------------------------|----------|--------|
-| **AC** Access Control | Least privilege, separation | Per-process namespaces; capability (no ambient authority) | [`compliance/SP800-207-zero-trust.md`](compliance/SP800-207-zero-trust.md) — namespace mechanism, `verifyns`, formally verified isolation | strong — Zero Trust posture **Met**; AC family mapping to be itemized |
+| **AC** Access Control | Least privilege, separation | Per-process namespaces; capability (no ambient authority) | [`compliance/SP800-207-zero-trust.md`](compliance/SP800-207-zero-trust.md) — namespace mechanism, `verifyns`, a model-checked specification of the namespace copy (not a proof of the C: see `formal-verification/README.md`) | strong — Zero Trust posture **Met**; AC family mapping to be itemized |
 | **IA** Identification & Auth | MFA, PKI, AAL3, phishing-resistant | Factotum + FIDO2/PIV; **UV/AAL3 + DK-encrypted vault + dual/backup key shipped & hardware-verified** (FIDO PIN load-bearing) | [`compliance/SP800-63B-AAL3.md`](compliance/SP800-63B-AAL3.md); `t2uv` UV test + `tests/twofaslot_test.b` regression suite (no-downgrade, recovery round-trip, additive slots) | **Met — EPIC 1 closed**: AAL3 verifier, DK save-back, backup-key, Settings GUI ✅; passwordless declined |
 | **SC** System & Comms Protection | Crypto, boundary, TLS | `libsec` (AES-256-GCM, PQC), `devssl`, namespace boundaries | [`compliance/CNSA-2.0.md`](compliance/CNSA-2.0.md) — algorithm inventory (source-cited) | strong — PQC suite complete; CNSA-strict params (ML-KEM-1024/ML-DSA-87) **Met under CNSA mode** (G1/G2 closed) |
 | **AU** Audit & Accountability | Logging, integrity, retention | Hash-chained 9P audit-log service (`/mnt/audit`) + factotum-signed checkpoints | [`compliance/SP800-92-audit-log.md`](compliance/SP800-92-audit-log.md) — per-control + residual-gap table | **Substantially met** — AU-3/8/9/9(3)/10 built & evidenced (INFR-343/356); AU-4/5/6/7 + retention tracked |

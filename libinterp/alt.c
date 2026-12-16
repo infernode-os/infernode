@@ -3,7 +3,8 @@
 #include "interp.h"
 #include "raise.h"
 
-#define OP(fn)	void fn(void)
+#include "opreg.h"
+#define OP(fn)	void fn(OPARGS)
 #define W(p)	*((WORD*)(p))
 
 #define CANGET(c)	((c)->size > 0)
@@ -17,7 +18,7 @@ extern	OP(irecv);
  * Set each channel's alt pointer to the owning prog
  */
 static int
-altmark(Channel *c, Prog *p)
+altmark(Channel *c, Prog *p, char **e)
 {
 	int nrdy;
 	Array *a;
@@ -32,7 +33,8 @@ altmark(Channel *c, Prog *p)
 		if(c != H) {
 			if(c->send->prog || CANGET(c))
 				nrdy++;
-			cqadd(&c->recv, p);
+			if(!cqaddok(&c->recv, p))
+				*e = exNomem;
 		}
 		ca++;
 	}
@@ -56,10 +58,10 @@ altunmark(Channel *c, WORD *ptr, Prog *p, int sr, Channel **sel, int dn)
 	ec = ca + a->len;
 	while(ca < ec) {
 		c = *ca;
-		if(c != H && c->recv->prog)
+		if(c != H)
 			cqdelp(&c->recv, p);
 		if(sr == 1 && *sel == c) {
-			W(p->R.d) = dn;
+			W(p->reg.d) = dn;
 			p->ptr = ptr + 1;
 			ptr[0] = n;
 			*sel = nil;
@@ -96,11 +98,12 @@ altrdy(Alt *a, Prog *p)
 		}
 		t = D2H(c)->t;
 		if(t == &Tarray)
-			nrdy += altmark(c, p);
+			nrdy += altmark(c, p, &e);
 		else {
 			if(c->send->prog || CANGET(c))
 				nrdy++;
-			cqadd(&c->recv, p);
+			if(!cqaddok(&c->recv, p))
+				e = exNomem;	/* undone by altdone below */
 		}
 	}
 
@@ -113,14 +116,20 @@ altrdy(Alt *a, Prog *p)
 			e = exNilref;
 			continue;
 		}
-		if(c->recv->prog || CANPUT(c)) {
-			if(c->recv->prog == p) {
-				e = exAlt;
-				continue;
-			}
-			nrdy++;
+		/*
+		 * Anywhere on the queue, not only first: behind another
+		 * receiver the channel was taken for one this Prog could
+		 * send to, and then for one it could receive from (itself,
+		 * queued just below): it received from itself, through nil.
+		 */
+		if(cqhas(c->recv, p)) {
+			e = exAlt;
+			continue;
 		}
-		cqadd(&c->send, p);
+		if(c->recv->prog || CANPUT(c))
+			nrdy++;
+		if(!cqaddok(&c->send, p))
+			e = exNomem;
 	}
 
 	if(e != nil) {
@@ -133,6 +142,13 @@ altrdy(Alt *a, Prog *p)
 
 /*
  * ALT Pass 3 - Pull out of an ALT cancelling the channel pointers in each item
+ *
+ * One of the channels may be on its way out: the alt's table does not
+ * count its references, so the last can be dropped while the Prog waits,
+ * and freechan's killcomm takes that channel's queues away before it
+ * calls altgone.  cqdelp takes a queue that is not there; nothing here
+ * looks at one.  (It looked at c->send->prog: a fault inside the
+ * collector's lock, which left the collector off for good.)
  */
 void
 altdone(Alt *a, Prog *p, Channel *sel, int sr)
@@ -148,11 +164,10 @@ altdone(Alt *a, Prog *p, Channel *sel, int sr)
 	while(ac < eac) {
 		c = ac->c;
 		if(c != H) {
-			if(c->send->prog)
-				cqdelp(&c->send, p);
+			cqdelp(&c->send, p);
 			if(sr == 0 && c == sel) {
 				p->ptr = ac->ptr;
-				W(p->R.d) = n;
+				W(p->reg.d) = n;
 				sel = nil;
 			}
 		}
@@ -168,11 +183,10 @@ altdone(Alt *a, Prog *p, Channel *sel, int sr)
 			if(t == &Tarray)
 				altunmark(c, ac->ptr, p, sr, &sel, n);
 			else {
-				if(c->recv->prog)
-					cqdelp(&c->recv, p);
+				cqdelp(&c->recv, p);
 				if(sr == 1 && c == sel) {
 					p->ptr = ac->ptr;
-					W(p->R.d) = n;
+					W(p->reg.d) = n;
 					sel = nil;
 				}
 			}
@@ -185,9 +199,10 @@ altdone(Alt *a, Prog *p, Channel *sel, int sr)
 /*
  * ALT Pass 2 - Perform the communication on the chosen channel
  */
-static void
+static int
 altcomm(Alt *a, int which)
 {
+	RPDECL;
 	Type *t;
 	Array *r;
 	int n, an;
@@ -204,8 +219,8 @@ altcomm(Alt *a, int which)
 			W(R.d) = n;
 			R.s = ac->ptr;
 			R.d = &c;
-			isend();
-			return;
+			isend(OPCALL);
+			return 1;
 		}
 		ac++;
 		n++;
@@ -228,8 +243,8 @@ altcomm(Alt *a, int which)
 					ptr = ac->ptr;
 					R.d = ptr + 1;
 					ptr[0] = an;
-					irecv();
-					return;
+					irecv(OPCALL);
+					return 1;
 				}
 				ca++;
 				an++;
@@ -240,13 +255,13 @@ altcomm(Alt *a, int which)
 			W(R.d) = n;
 			R.s = &c;
 			R.d = ac->ptr;
-			irecv();
-			return;	
+			irecv(OPCALL);
+			return 1;
 		}
 		ac++;
 		n++;
 	}
-	return;
+	return 0;
 }
 
 void
@@ -255,7 +270,7 @@ altgone(Prog *p)
 	Alt *a;
 
 	if (p->state == Palt) {
-		a = p->R.s;
+		a = p->reg.s;
 		altdone(a, p, nil, -1);
 		p->kill = "alt channel hungup";
 		addrun(p);
@@ -265,6 +280,7 @@ altgone(Prog *p)
 void
 xecalt(int block)
 {
+	RPDECL;
 	Alt *a;
 	Prog *p;
 	int nrdy;
@@ -277,8 +293,8 @@ xecalt(int block)
 	if(nrdy == 0) {
 		if(block) {
 			delrun(Palt);
-			p->R.s = R.s;
-			p->R.d = R.d;
+			p->reg.s = R.s;
+			p->reg.d = R.d;
 			R.IC = 1;
 			R.t = 1;
 			return;
@@ -289,6 +305,10 @@ xecalt(int block)
 	}
 
 	xrand = xrand*1103515245 + 12345;
-	altcomm(a, (xrand>>8)%nrdy);
+	if(!altcomm(a, (xrand>>8)%nrdy)) {
+		/* altrdy and altcomm disagree: not an arm chosen at random */
+		altdone(a, p, nil, -1);
+		error(exAlt);
+	}
 	altdone(a, p, nil, -1);
 }

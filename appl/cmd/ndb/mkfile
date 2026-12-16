@@ -2,6 +2,7 @@
 
 TARG=\
 	cs.dis\
+	csfilter.dis\
 	csquery.dis\
 	dns.dis\
 	dnsquery.dis\
@@ -21,6 +22,13 @@ SYSMODULES=\
 	ipattr.m\
 	styx.m\
 	styxservers.m\
+	daytime.m\
+	dial.m\
+	keyring.m\
+	security.m\
+	srv.m\
+	string.m\
+	publicnet.m\
 
 MODULES=\
 

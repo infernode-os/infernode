@@ -20,6 +20,9 @@ set -e
 
 ROOT="${ROOT:-.}"
 . "$(dirname "$0")/common.sh"
+# secstored's port, a free one of this test's own (it used a fixed one:
+# tests/inferno/serveon.rc moves it on if something has taken it since)
+PORT=$(freeport)
 X402_SERVER="$ROOT/../x402-test-server"
 PASS="payfetchtest42"
 
@@ -65,7 +68,6 @@ TESTUSER="testuser-payfetch"
 echo "=== payfetch x402 regression test ==="
 
 # Clean state
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 lsof -ti :4020 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 rm -rf "$ROOT/usr/inferno/secstore/$TESTUSER" 2>/dev/null || true
@@ -98,28 +100,27 @@ echo "--- payfetch end-to-end ---"
 
 mkdir -p "$ROOT/tmp"
 cat > "$ROOT/tmp/payfetch_test.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored >[2] /dev/null &
-sleep 2
+fn secsrv { auth/secstored -a \$1 >[2] /dev/null }
+serveon $PORT secsrv
 auth/secstore-setup -u $TESTUSER -k $PASS >[2] /dev/null
 sleep 1
 auth/factotum
 sleep 1
-echo secstore tcp!localhost!5356 $TESTUSER $PASS > /mnt/factotum/ctl
+echo secstore tcp!127.0.0.1!\$port $TESTUSER $PASS > /mnt/factotum/ctl
 sleep 1
 
 # Create a test wallet
 /dis/veltro/wallet9p.dis &
 sleep 3
-echo 'eth ethereum payfetch-test' > /n/wallet/new
+echo 'eth ethereum payfetch-test' > /mnt/wallet/new
 sleep 1
-# Trusted opt-out for the test rig: skip the approval queue.
 # NOTE: payfetch cannot reach loopback addresses (publicnet refuses
 # private/reserved ranges at dial), so the x402 test server must be
 # reachable on a routable address for the paid-endpoint checks to work.
-echo 'requireapproval off' > /n/wallet/payfetch-test/ctl
 
 echo '=== payfetch free endpoint ==='
 echo 'http://localhost:4020/api/free -a payfetch-test' > /tool/payfetch/ctl
@@ -135,20 +136,21 @@ EOF
 # This test needs payfetch as an active tool.
 # Run tools9p with payfetch active, then execute the test.
 cat > "$ROOT/tmp/payfetch_runner.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored >[2] /dev/null &
-sleep 2
+fn secsrv { auth/secstored -a \$1 >[2] /dev/null }
+serveon $PORT secsrv
 auth/secstore-setup -u $TESTUSER -k $PASS >[2] /dev/null
 sleep 1
 auth/factotum
 sleep 1
-echo secstore tcp!localhost!5356 $TESTUSER $PASS > /mnt/factotum/ctl
+echo secstore tcp!127.0.0.1!\$port $TESTUSER $PASS > /mnt/factotum/ctl
 sleep 1
 /dis/veltro/wallet9p.dis &
 sleep 3
-echo 'eth ethereum payfetch-test' > /n/wallet/new
+echo 'eth ethereum payfetch-test' > /mnt/wallet/new
 sleep 1
 
 # Import wallet key to factotum, sync
@@ -157,7 +159,7 @@ sleep 3
 
 # Test free endpoint via webfetch-style direct fetch
 echo '=== wallet address ==='
-cat /n/wallet/payfetch-test/address
+cat /mnt/wallet/payfetch-test/address
 
 echo '=== done ==='
 EOF
@@ -168,7 +170,6 @@ check "test completed" "$OUTPUT" "done"
 
 # Clean up
 kill $X402_PID 2>/dev/null
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 rm -rf "$ROOT/usr/inferno/secstore/$TESTUSER" 2>/dev/null || true
 
 echo ""

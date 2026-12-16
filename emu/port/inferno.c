@@ -35,9 +35,90 @@ struct FD
 	Fgrp*	grp;
 };
 
+/*
+ * A file is closed when its FD is freed, and a close can wait: a 9P
+ * clunk waits for its server's answer, and the server may be gone with
+ * the far end of its pipe still held by something.
+ *
+ * The collector's sweep closed each file as it freed its FD, holding
+ * the collector's lock.  Two programs that serve each other files and
+ * are dropped together (a web page's script engine and the file
+ * servers it started, killed with it) leave an FD on a server whose
+ * own end of the pipe is garbage not yet swept: the sweep waited for a
+ * clunk that only the sweep could have let be answered, and no
+ * collection ran in that emulator again.  Every cycle made after it
+ * stayed (Charon given random use for a minute and a half filled a
+ * 1 GB heap so, most runs).  So the sweep's closes are queued, and made
+ * when its round is done (interp.h, gcidle), as a dying Prog's are: an
+ * FD the collector frees was garbage, nobody waits for its close, and
+ * its clunk is sent and waited for a second at most (devmnt).
+ *
+ * A file a program drops is closed there and then, before the program
+ * goes on, the collector kept out meanwhile as it must be (the
+ * program is part way through an instruction, and what it is freeing
+ * is still in its frame).  That close could stop collection too, and
+ * for good on a server that never answered, so its clunk is waited for
+ * as an exiting Prog's is, five seconds at most, and then given up:
+ * the fid is gone whatever the server says.
+ */
+typedef struct Pclose Pclose;
+struct Pclose
+{
+	Fgrp*	grp;
+	int	fd;
+	Pclose*	next;
+};
+
+static struct
+{
+	Lock	l;
+	Pclose*	head;
+	Pclose*	tail;
+} fdq;
+
+static void
+fdlastclose(Fgrp *grp, int fd)
+{
+	if(fd >= 0)
+		kfgrpclose(grp, fd);
+	closefgrp(grp);
+}
+
+/* the VM held, nothing of the sweep in hand: rungc, by gcidle */
+static void
+fdclosepending(void)
+{
+	Pclose *p;
+	int okilling;
+
+	for(;;){
+		lock(&fdq.l);
+		p = fdq.head;
+		if(p != nil){
+			fdq.head = p->next;
+			if(fdq.head == nil)
+				fdq.tail = nil;
+		}
+		if(fdq.head == nil)
+			gcpending = 0;
+		unlock(&fdq.l);
+		if(p == nil)
+			return;
+		okilling = up->killing;
+		if(up->killing == 0)
+			up->killing = 1;
+		release();
+		fdlastclose(p->grp, p->fd);
+		free(p);
+		acquire();
+		up->killing = okilling;
+	}
+}
+
 void
 sysinit(void)
 {
+	gcafter = fdclosepending;
 	TFD = dtype(freeFD, sizeof(FD), FDmap, sizeof(FDmap));
 	TFileIO = dtype(freeFileIO, Sys_FileIO_size, FileIOmap, sizeof(FileIOmap));
 
@@ -53,16 +134,36 @@ void
 freeFD(Heap *h, int swept)
 {
 	FD *handle;
-
-	USED(swept);
+	Dsave ds;
+	Pclose *p;
+	int okilling;
 
 	handle = H2D(FD*, h);
 
+	if(swept && (p = malloc(sizeof(Pclose))) != nil){
+		p->grp = handle->grp;
+		p->fd = handle->fd.fd;
+		p->next = nil;
+		lock(&fdq.l);
+		if(fdq.tail != nil)
+			fdq.tail->next = p;
+		else
+			fdq.head = p;
+		fdq.tail = p;
+		gcpending = 1;
+		unlock(&fdq.l);
+		return;
+	}
+
+	okilling = up->killing;
+	if(up->killing == 0)
+		up->killing = 2;
+	destroysave(&ds);	/* release() inside a destroy: heap.c */
 	release();
-	if(handle->fd.fd >= 0)
-		kfgrpclose(handle->grp, handle->fd.fd);
-	closefgrp(handle->grp);
+	fdlastclose(handle->grp, handle->fd.fd);
 	acquire();
+	destroyrestore(&ds);
+	up->killing = okilling;
 }
 
 void
@@ -148,7 +249,7 @@ void
 Sys_pipe(void *fp)
 {
 	Array *a;
-	int fd[2];
+	int fd[2], r;
 	Sys_FD **sfd;
 	F_Sys_pipe *f;
 
@@ -156,9 +257,19 @@ Sys_pipe(void *fp)
 	*f->ret = -1;
 
 	a = f->fds;
-	if(a->len < 2)
+	/* (a nil array was read: a fault, in the native kernel's own code) */
+	if(a == (Array*)H || a->len < 2)
 		return;
-	if(kpipe(fd) < 0)
+	/*
+	 * With the VM let go, as every other call into the kernel here:
+	 * kpipe waits in smalloc when the main pool is short, for memory
+	 * that only the Progs it held up could give back, and the VM was
+	 * stuck for good (tools/sysfuzz -P, vmwatchdog's "VM token STUCK").
+	 */
+	release();
+	r = kpipe(fd);
+	acquire();
+	if(r < 0)
 		return;
 
 	sfd = (Sys_FD**)a->data;
@@ -402,7 +513,14 @@ packdir(Sys_Dir *sd)
 	n = 0;
 	for(i=0; i<4; i++)
 		n += strlen(nm[i])+1;
-	d = smalloc(sizeof(*d)+n);
+	/*
+	 * malloc, not smalloc: the caller holds the VM, and smalloc's wait
+	 * for memory, which only the Progs it holds up could give back,
+	 * had no end (tools/sysfuzz -P: "VM token STUCK").  The call fails.
+	 */
+	d = malloc(sizeof(*d)+n);
+	if(d == nil)
+		return nil;
 	p = (char*)d+sizeof(*d);
 	for(i=0; i<4; i++){
 		n = strlen(nm[i])+1;
@@ -519,6 +637,11 @@ Sys_wstat(void *fp)
 
 	f = fp;
 	d = packdir(&f->d);
+	if(d == nil){
+		kwerrstr(Enomem);
+		*f->ret = -1;
+		return;
+	}
 	release();
 	*f->ret = kdirwstat(string2c(f->s), d);
 	acquire();
@@ -533,6 +656,11 @@ Sys_fwstat(void *fp)
 
 	f = fp;
 	d = packdir(&f->d);
+	if(d == nil){
+		kwerrstr(Enomem);
+		*f->ret = -1;
+		return;
+	}
 	release();
 	*f->ret = kdirfwstat(fdchk(f->fd), d);
 	acquire();
@@ -548,7 +676,10 @@ Sys_print(void *fp)
 	char buf[1024], *b = buf;
 	F_Sys_print *f;
 	f = fp;
+	/* under the group's lock: the table is replaced, and the old freed, when it grows */
+	lock(&up->env->fgrp->l);
 	c = up->env->fgrp->fd[1];
+	unlock(&up->env->fgrp->l);
 	if(c == nil)
 		return;
 	p = currun();
@@ -676,6 +807,19 @@ Sys_sleep(void *fp)
 	if(f->period > 0){
 		if(waserror()){
 			acquire();
+			/*
+			 * Interrupted for an exception this Prog is to have
+			 * (exprog: a group's exceptions propagate) or a kill:
+			 * it is raised after the call, as for any call that
+			 * returns with one pending (OP(mcall), rmcall), with
+			 * its own string. error("") here lost an exception,
+			 * and the Prog went as though killed, its handler
+			 * never seeing it.
+			 */
+			if(currun()->kill != nil){
+				*f->ret = -1;
+				return;
+			}
 			error("");
 		}
 		osenter();
@@ -696,6 +840,15 @@ Sys_stream(void *fp)
 	int nbytes, t, n;
 
 	f = fp;
+	/*
+	 * The size is the program's: negative, it was a size no allocator
+	 * should be asked for and a count no read should be given.
+	 */
+	if(f->bufsiz <= 0) {
+		kwerrstr(Ebadarg);
+		*f->ret = -1;
+		return;
+	}
 	buf = malloc(f->bufsiz);
 	if(buf == nil) {
 		kwerrstr(Enomem);
@@ -739,10 +892,17 @@ void
 Sys_export(void *fp)
 {
 	F_Sys_export *f;
+	int flag;
 
 	f = fp;
+	flag = f->flag;
 	release();
-	*f->ret = export(fdchk(f->c), string2c(f->dir), f->flag&Sys_EXPASYNC);
+	if(flag & ~(Sys_EXPASYNC|Sys_EXPREADONLY)){
+		/* a flag that is none was taken for EXPWAIT or EXPASYNC by its low bit */
+		kwerrstr("%s", Ebadarg);
+		*f->ret = -1;
+	}else
+		*f->ret = export(fdchk(f->c), string2c(f->dir), flag&Sys_EXPASYNC, flag&Sys_EXPREADONLY);
 	acquire();
 }
 
@@ -786,6 +946,24 @@ enum
 	BlockingPctl=	Sys_NEWFD|Sys_FORKFD|Sys_NEWNS|Sys_FORKNS|Sys_NEWENV|Sys_FORKENV
 };
 
+/*
+ * Install a new fd or name space group in o.  The copy that made it
+ * ran with the VM released (it can wait on Limbo file servers), but
+ * other threads read another Prog's groups holding the VM lock:
+ * devprog's ns, fd and status files.  Swap the pointer holding that
+ * lock too, so such a reader sees the old group or the new one and
+ * has finished with the old before the caller closes it.  INFR-373.
+ */
+static void
+pctlswap(int vmreleased, void **slot, void *new)
+{
+	if(vmreleased)
+		acquire();
+	*slot = new;
+	if(vmreleased)
+		release();
+}
+
 void
 Sys_pctl(void *fp)
 {
@@ -797,6 +975,7 @@ Sys_pctl(void *fp)
 	volatile struct {Pgrp *np;} np;
 	Pgrp *opg;
 	Chan *dot;
+	Cname *cn;
 	Osenv *o;
 	F_Sys_pctl *f;
 	Fgrp *fg, *ofg, *nfg;
@@ -842,7 +1021,7 @@ Sys_pctl(void *fp)
 			}
 		}
 		unlock(&ofg->l);
-		o->fgrp = nfg;
+		pctlswap(vmreleased, (void**)&o->fgrp, nfg);
 		closefgrp(ofg);
 	}
 	else
@@ -852,7 +1031,7 @@ Sys_pctl(void *fp)
 		/* file descriptors to close */
 		for(l = f->movefd; l != H; l = l->tail)
 			kclose(*(int*)l->data);
-		o->fgrp = fg;
+		pctlswap(vmreleased, (void**)&o->fgrp, fg);
 		closefgrp(ofg);
 	}
 
@@ -880,10 +1059,27 @@ Sys_pctl(void *fp)
 		np.np->dot = cclone(dot);
 		np.np->slash = cclone(dot);
 		cclose(dot);
+		/*
+		 * the new name first: made after the old was let go, a
+		 * failure to make it left the name space closing a name
+		 * it no longer had a reference to
+		 */
+		cn = newcname("/");
 		cnameclose(np.np->slash->name);
-		np.np->slash->name = newcname("/");
+		np.np->slash->name = cn;
+		/*
+		 * dot is the new root too, and gets a name of its own: the
+		 * clone kept the name dot had, with the mount points crossed
+		 * on the way to it, so a relative ".." after NEWNS popped to
+		 * the old parent, outside the new root (/.. was held; ../x and
+		 * chdir("..") were not). A fresh name has no stack: a walk
+		 * from it pins it as its origin, as a walk from slash does.
+		 */
+		cn = newcname("/");
+		cnameclose(np.np->dot->name);
+		np.np->dot->name = cn;
 		opg = pg;
-		o->pgrp = np.np;
+		pctlswap(vmreleased, (void**)&o->pgrp, np.np);
 		np.np = nil;
 		closepgrp(opg);
 	}
@@ -892,7 +1088,7 @@ Sys_pctl(void *fp)
 		np.np = newpgrp();
 		pgrpcpy(np.np, o->pgrp);
 		opg = o->pgrp;
-		o->pgrp = np.np;
+		pctlswap(vmreleased, (void**)&o->pgrp, np.np);
 		np.np = nil;
 		closepgrp(opg);
 	}
@@ -912,9 +1108,6 @@ Sys_pctl(void *fp)
 		closeegrp(oe);
 	}
 
-	if(f->flags & Sys_NEWPGRP)
-		newgrp(p);
-
 	if(f->flags & Sys_NODEVS)
 		o->pgrp->nodevs = 1;
 
@@ -922,6 +1115,22 @@ Sys_pctl(void *fp)
 
 	if(vmreleased)
 		acquire();
+
+	/*
+	 * With the VM: the groups' lists are the VM's, changed by spawn,
+	 * exit and kill on other threads.  newgrp with the VM released (as
+	 * pctl(NEWPGRP|FORKNS, ...) had it, a common pairing) raced them,
+	 * and a list could keep a Prog that had exited and been freed: the
+	 * next spawn into that group wrote into freed memory.
+	 */
+	if(f->flags & Sys_NEWPGRP){
+		if(waserror()){
+			*f->ret = -1;
+			return;
+		}
+		newgrp(p);
+		poperror();
+	}
 
 	*f->ret = p->pid;
 }
@@ -990,6 +1199,7 @@ Sys_fversion(void *fp)
 	void *r;
 	F_Sys_fversion *f;
 	int n;
+	uint got;
 	char buf[20], *s;
 
 	f = fp;
@@ -1004,10 +1214,11 @@ Sys_fversion(void *fp)
 	memmove(buf, s, n);
 	buf[n] = 0;
 	release();
-	n = kfversion(fdchk(f->fd), f->msize, buf, sizeof(buf));
+	n = kfversion(fdchk(f->fd), f->msize, buf, sizeof(buf), &got);
 	acquire();
 	if(n >= 0){
-		f->ret->t0 = f->msize;
+		/* the size agreed, not the size asked (it gave the second) */
+		f->ret->t0 = got;
 		retnstr(buf, n, &f->ret->t1);
 	}
 }

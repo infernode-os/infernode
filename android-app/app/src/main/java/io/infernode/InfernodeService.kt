@@ -41,6 +41,10 @@ class InfernodeService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        goForeground()
+    }
+
+    private fun goForeground() {
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             startForeground(NOTIF_ID, n, types())
@@ -48,8 +52,16 @@ class InfernodeService : Service() {
             startForeground(NOTIF_ID, n)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
-        START_NOT_STICKY    // nothing to do without the Activity's emulator
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // On first launch the service starts before the permission prompts
+        // are answered: without location or the camera among its types, and
+        // with its notification hidden if notifications were not yet
+        // allowed. Once they are answered the Activity asks it to go
+        // foreground again, with the types now granted and the notification
+        // shown.
+        if (intent?.action == ACTION_REFRESH) goForeground()
+        return START_NOT_STICKY    // nothing to do without the Activity's emulator
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -109,6 +121,17 @@ class InfernodeService : Service() {
     companion object {
         private const val CHAN_ID = "infernode.running"
         private const val NOTIF_ID = 0x9F00
+        private const val ACTION_REFRESH = "io.infernode.action.REFRESH_FOREGROUND"
+
+        /** After the permission prompts: go foreground again with what was granted. */
+        fun refresh(ctx: Context) {
+            val i = Intent(ctx, InfernodeService::class.java).setAction(ACTION_REFRESH)
+            try {
+                ctx.startService(i)     // the service is already foreground
+            } catch (t: Throwable) {
+                android.util.Log.w("InfernodeService", "refresh: ${t.javaClass.simpleName} ${t.message}")
+            }
+        }
 
         fun start(ctx: Context) {
             val i = Intent(ctx, InfernodeService::class.java)

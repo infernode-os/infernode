@@ -24,6 +24,9 @@ OutlineFont: module {
 	# has no axes.  axes() lists them: (tag, min, default, max).
 	vary:	fn(f: ref Face, values: list of (string, real)): ref Face;
 	axes:	fn(f: ref Face): list of (string, real, real, real);
+	# whether a ligature of the font's GSUB has gid among its glyphs
+	# (a space in one: a ligature across words)
+	ligwith:	fn(f: ref Face, gid: int): int;
 
 	Face: adt {
 		nglyphs:	int;	# number of glyphs
@@ -85,10 +88,16 @@ OutlineFont: module {
 
 		# The glyph's top (yMax), in font units; 0 if unknown (CFF)
 		ymax:	fn(f: self ref Face, gid: int): int;
+		# the glyph's vertical advance (vmtx) in pixels; -1.0 where the font has no vertical metrics
+		vadvance:	fn(f: self ref Face, gid: int, size: real): real;
 
 		# OS/2 xAvgCharWidth and the width of head's bounding box
 		# (xMax - xMin), in font units; 0 where the font has none (CFF)
 		xmetrics:	fn(f: self ref Face): (int, int);
+
+		# OS/2 sxHeight, in font units; 0 where the font has none
+		# (a table before version 2, CFF)
+		sxheight:	fn(f: self ref Face): int;
 
 		# Get scaled metrics: (height, ascent, descent) in pixels
 		metrics:	fn(f: self ref Face, size: real): (int, int, int);

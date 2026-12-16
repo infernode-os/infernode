@@ -166,12 +166,14 @@ authopen1(user, password, server : string, mode, bearer: int): (int, string)
 			# the reason, base64; an empty line has the refusal come
 			why := "";
 			if(len text > 4 && (d := base64->dec(text[4:])) != nil)
-				why = " (" + redact(string d, password) + ")";
+				why = " (" + redact(redact(string d, ir), password) + ")";
 			(nil, s) = cmd("", "AUTH XOAUTH2", 235);
-			return (-1, teardown(redact(s, password) + why));
+			return (-1, teardown(redact(redact(s, ir), password) + why));
 		}
+		# less the token as it was sent, too: the base64 of the
+		# initial response, which a server may say back
 		if(code != 235)
-			return (-1, teardown(redact("AUTH XOAUTH2 refused: " + text, password)));
+			return (-1, teardown(redact(redact("AUTH XOAUTH2 refused: " + text, ir), password)));
 		conn = 1;
 		return (1, nil);
 	}

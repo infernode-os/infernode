@@ -251,6 +251,11 @@ serve script unsets it, and the gate refuses to start if it leaks through
   `CLAUDE_GATE_SESSIONS=0`) is replayed as text into a new session. A kept
   session is the CLI's view of the conversation: compaction in llmsrv
   changes the history, so the request after it starts a new session.
+- **Not as root.** The CLI refuses `--dangerously-skip-permissions`
+  (what the gate's `bypassPermissions` passes) under root or sudo, so a
+  gate started as root, as in most containers, cannot start a turn. The
+  gate logs the CLI's standard error (`cli: ...`) and says so; run it as
+  an ordinary user (`tests/charon/agent/run.py` does, as `GATE_USER`).
 - **`temperature`/`max_tokens` are accepted and ignored** — current Anthropic
   models don't take sampling params, and the CLI owns generation limits.
 - The gate strips the SDK's `mcp__nerva__` prefix from tool names so the

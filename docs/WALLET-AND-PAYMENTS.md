@@ -16,10 +16,10 @@ each of them.
 
 **Operational guidance:**
 
-- Every wallet account starts with `requireapproval on`: agent-initiated
+- Every wallet account has mandatory `requireapproval on`: agent-initiated
   payments and x402 authorizations wait in a queue until a human approves
-  them in the wallet GUI (**Pending Payments**). Leave this on for any
-  account an agent can reach.
+  them in the wallet GUI (**Pending Payments**). Approval cannot be disabled;
+  this keeps the agent-visible capability proposal-only.
 - Set a budget (`budget <maxpertx> <maxpersess> <currency>`) on any
   account holding real funds. Budgets are hard caps enforced inside
   wallet9p on every execution path, including approved payments.
@@ -33,14 +33,11 @@ each of them.
 - Transactions are legacy type-0 (EIP-155 gas-price) — accepted on all
   supported networks; EIP-1559 fee-market transactions are a planned
   addition.
-- The secp256k1 field arithmetic reduces through libmp's `mpint`, and
-  the Jacobian point addition contains data-dependent branches: the
-  scalar-multiplication ladder is structurally constant-time but the
-  implementation is not constant-time end to end. RFC 6979 deterministic
-  nonces remove per-signature nonce randomness as an attack surface, and
-  remote timing attacks against ECDSA over 9P/HTTP round-trips are not
-  practical; a co-resident local attacker with high-resolution timing is
-  outside the current threat model.
+- Signing is constant time with respect to the private key and the nonce
+  (`libsec/secp256k1.c`; checked under valgrind by
+  `tests/host/secp256k1_test.sh`), but a key lives in emu's memory and a
+  co-resident attacker who can read that, or a host compromise, is outside
+  the threat model.
 - Accounts are single random keys — there is no BIP-39 mnemonic or
   BIP-32 HD derivation. Backup is via secstore (encrypted, passworded),
   not a seed phrase.
@@ -51,7 +48,7 @@ each of them.
 
 ## Overview
 
-InferNode provides a native cryptocurrency wallet that enables Veltro AI agents to make autonomous payments for external services. The system follows Plan 9 architecture principles: everything is a file, secrets are managed by factotum, and persistent storage uses secstore.
+InferNode provides a native cryptocurrency wallet that enables Veltro AI agents to propose payments for external services. A trusted controller must approve every proposal. The system follows Plan 9 architecture principles: everything is a file, secrets are managed by factotum, and persistent storage uses secstore.
 
 ### Architecture
 
@@ -64,7 +61,7 @@ InferNode provides a native cryptocurrency wallet that enables Veltro AI agents 
 │          │ tool     │ (x402)    │                        │
 ├──────────┴──────────┴───────────┴───────────────────────┤
 │                   wallet9p (9P server)                   │
-│           /n/wallet/{acct}/address,balance,pay,authorize │
+│           /mnt/wallet/{acct}/address,balance,pay,authorize │
 ├─────────────────────────────────────────────────────────┤
 │  ethcrypto     │  ethrpc        │  x402         │ stripe │
 │  (RLP, EIP-155)│  (JSON-RPC)    │  (HTTP 402)   │ (fiat) │
@@ -93,7 +90,6 @@ InferNode provides a native cryptocurrency wallet that enables Veltro AI agents 
    a. Connects to secstore, authenticates (PAK)
    b. Loads encrypted keys into factotum
    c. Establishes save-back path for new keys
-   d. Creates /tmp/.secstore-unlocked sentinel
 6. llmsrv, tools9p, lucibridge, lucifer start
 7. System fully operational with all keys available
 ```
@@ -131,7 +127,7 @@ The profile detects the variable and starts factotum with secstore backing (`-S 
 
 ### Secstore Status Detection
 
-After successful unlock, `wm/logon` creates a sentinel file at `/tmp/.secstore-unlocked`. Other apps (Keyring, Settings) check this file to display persistence status:
+Keyring and Settings read factotum's `secstore` file (`/mnt/factotum/secstore`, factotum(4)), which says where a key added now is saved, to display persistence status. (They used to ask whether `/tmp/.secstore-unlocked`, which `wm/logon` created after an unlock, existed: a file anything can make. `wm/logon` no longer makes it.)
 - **Keyring**: "Keys persist to secstore" or "Keys are in-memory only (login was skipped)"
 - **Settings**: "Key persistence: active" or "Key persistence: inactive (login skipped)"
 
@@ -172,7 +168,7 @@ intentionally short.
 - The PAK exchange uses a 1024-bit prime; the first authentication of a session
   takes ~5 seconds on a laptop because of `H = (...)^r mod p`. Factotum caches
   `Hi` per (user, password) so subsequent auth is fast.
-- The wire is wrapped with Inferno SSL (`alg sha256 aes_128_cbc`); the bulk
+- The wire is wrapped with Inferno SSL (`alg aes_256_gcm`); the bulk
   cipher is AES-128-CBC and integrity is HMAC-SHA-256, with keys derived from
   the PAK shared secret. There is no PKI / no X.509 — the SSL handshake is
   symmetric, keyed entirely by PAK.
@@ -216,11 +212,16 @@ All keys (wallet, API, email) sync automatically.
 
 ### secp256k1 (libsec/secp256k1.c)
 
-Clean-room implementation of the secp256k1 elliptic curve used by Ethereum and Bitcoin. Follows the same patterns as the existing P-256 implementation in `libsec/ecc.c`.
+Clean-room implementation of the secp256k1 elliptic curve used by Ethereum and Bitcoin, built as `libsec/ecc.c` (P-256, P-384) is: constant time with respect to secret scalars, no libmp.
 
-- **Montgomery ladder** in Jacobian coordinates (structurally constant-time;
-  see the field-arithmetic caveat under [Status and Security Model](#status-and-security-model))
-- **RFC 6979 deterministic k** for reproducible signatures (required by Ethereum)
+- **Montgomery arithmetic** (CIOS) on 64-bit limbs for the field and for the
+  scalars mod n; selects by mask behind an optimization barrier, no branches
+- **Complete projective formulas** for a = 0 (Renes–Costello–Batina 2016,
+  Algorithms 7 and 9) and a fixed 4-bit window read by masked scans
+- **Fermat inversion**: a fixed addition chain for p, a fixed window over
+  n-2 for the nonce; the square root (recovery) a fixed chain for (p+1)/4
+- **RFC 6979 deterministic k** for reproducible signatures (required by Ethereum);
+  the hash is taken mod n first, as RFC 6979 and libsecp256k1 do
 - **Recovery ID** in signatures (byte 65) for `ecrecover`
 - **Low-S normalization** (BIP-62 / EIP-2)
 - **Host OS CSPRNG** (`arc4random_buf` on macOS, `getrandom` on Linux) with
@@ -228,7 +229,10 @@ Clean-room implementation of the secp256k1 elliptic curve used by Ethereum and B
 - **Scalar range validation** — key import, public-key derivation, and signing
   all reject out-of-range private keys (0 or ≥ n)
 - Cross-validated against the EIP-155 specification test vector (byte-identical
-  signed transaction vs go-ethereum)
+  signed transaction vs go-ethereum) and, on the host, against OpenSSL's
+  deterministic ECDSA (`tests/host/secp256k1_test.sh`)
+- About 0.3 ms a key or signature and 0.65 ms a recovery (Linux amd64);
+  the libmp version took 11-18 ms and 23-37 ms
 
 Keyring builtins:
 ```limbo
@@ -306,33 +310,37 @@ gwei20 := big 20 * billion;
 
 ## Wallet9p (9P File Server)
 
-The wallet filesystem mounts at `/n/wallet/` and provides account management, signing, and balance queries.
+The wallet filesystem mounts at `/mnt/wallet/` and provides account management, signing, and balance queries.
 
 ### File Tree
 
 ```
-/n/wallet/
+/mnt/wallet/
 ├── ctl              rw   "network <name>", "default <name>", "rpc <url>",
 │                         "approve <id>", "deny <id>"
 ├── accounts         r    newline-separated account names
 ├── default          r    default account name
 ├── network          r    active network: name, chainid, caip2, usdc contract
 ├── pending          r    trusted controller view of pending payments
+├── event          r    "pending" each time that list changes (a read waits;
+│                         each open has its own queue)
 ├── new              rw   write: "eth chain name" or "import eth chain name hexkey"
 │                         read: account name after creation
 └── {name}/
     ├── address      r    public address (EIP-55 checksummed)
     ├── balance      r    live balance from blockchain RPC
-    ├── chain        rw   chain name
-    ├── pay          rw   write: "amount recipient" → read: pending:id or txhash
-    ├── authorize    rw   write: structured x402 request → read: pending:id or
-    │                         "sig <hex> from <addr> nonce <hex> validafter <n> validbefore <n>"
+    ├── chain        r    chain name the account was made with
+    ├── pay          rw   write: "amount recipient" → read: pending:id
+    ├── authorize    rw   write: structured x402 request → read: pending:id;
+    │                         signature is returned after trusted approval
+    │                         (on either, a read again at offset 0 on the
+    │                         same fid waits for the outcome)
     ├── ctl          rw   "budget maxpertx maxpersess currency",
-    │                     "gasbudget maxpertx maxpersess", "requireapproval [off]"
+    │                     "gasbudget maxpertx maxpersess", "requireapproval on"
     └── history      r    recent transactions (timestamped, capped at 200)
 ```
 
-Agent namespaces do not receive this full tree. A `/n/wallet` capability is
+Agent namespaces do not receive this full tree. A `/mnt/wallet` capability is
 narrowed to `accounts`, `default`, `network`, account directories, and the
 per-account `address`, `balance`, `chain`, `pay`, `authorize`, and `history`
 files. Root `ctl`, `pending`, `new`, and per-account `ctl` are trusted
@@ -360,15 +368,15 @@ return a result.
 ### Account Creation
 
 ```sh
-echo 'eth ethereum myaccount' > /n/wallet/new
-cat /n/wallet/new    # → myaccount
-cat /n/wallet/myaccount/address    # → 0x...
+echo 'eth ethereum myaccount' > /mnt/wallet/new
+cat /mnt/wallet/new    # → myaccount
+cat /mnt/wallet/myaccount/address    # → 0x...
 ```
 
 ### Importing a Private Key
 
 ```sh
-echo 'import eth ethereum myaccount 0123456789abcdef...' > /n/wallet/new
+echo 'import eth ethereum myaccount 0123456789abcdef...' > /mnt/wallet/new
 ```
 
 ### x402 Authorization
@@ -381,8 +389,8 @@ payto 0xServerAddress...
 amount 10000
 timeout 60
 name USDC
-version 2' > /n/wallet/myaccount/authorize
-cat /n/wallet/myaccount/authorize
+version 2' > /mnt/wallet/myaccount/authorize
+cat /mnt/wallet/myaccount/authorize
 # → pending:3            (waits for approval), then after approval:
 # → sig <130 hex> from <addr> nonce <64 hex> validafter <t> validbefore <t>
 ```
@@ -414,7 +422,7 @@ wallet9p supports multiple networks, each with its own RPC endpoint and USDC con
 
 Switch network:
 ```sh
-echo 'network Ethereum Sepolia' > /n/wallet/ctl
+echo 'network Ethereum Sepolia' > /mnt/wallet/ctl
 ```
 
 ### Account Persistence
@@ -435,13 +443,13 @@ When a new account is created, wallet9p immediately triggers a factotum sync to 
 ### Budget Enforcement
 
 ```sh
-echo 'budget 1000000 10000000 USDC' > /n/wallet/myaccount/ctl
-echo 'gasbudget 10000000000000000 50000000000000000' > /n/wallet/myaccount/ctl
+echo 'budget 1000000 10000000 USDC' > /mnt/wallet/myaccount/ctl
+echo 'gasbudget 10000000000000000 50000000000000000' > /mnt/wallet/myaccount/ctl
 ```
 
 Budgets are hard caps enforced inside wallet9p on **every** execution path:
-direct payments, approved payments, ERC-20 transfers, x402 authorizations,
-and Stripe charges. Amounts are integer base units and per-tx / per-session
+approved ETH payments, ERC-20 transfers, x402 authorizations, and Stripe
+charges. Amounts are integer base units and per-tx / per-session
 limits both apply. Budgets are currency-scoped (`USDC`, `ETH` in wei, `USD`
 in cents): a payment in a currency the configured budget cannot evaluate is
 **rejected**, not waved through — including x402 requests for any asset other
@@ -458,7 +466,24 @@ Budget is reserved immediately before submitting an already-signed transaction
 or Stripe request. A transport error after submission has an ambiguous outcome,
 so the reservation is retained and history records `pay-uncertain`; retrying
 cannot bypass the session cap. Stripe requests additionally carry an
-idempotency key.
+idempotency key, the proposal's own: it is made at the proposal's first
+approval and kept. A Stripe payment whose outcome is uncertain stays pending
+(history: `pay-uncertain usd-cents <amount> key <idempotency-key>`), and
+approving it again resends the same request, which Stripe answers once, without
+reserving the budget again; deny it to give up. A new proposal for the same
+payment is a new request to Stripe, so retry the pending one, not a copy.
+A Stripe payment charges the account's customer's saved payment method and is
+confirmed at Stripe in the same request (`confirm=true`, `off_session=true`,
+no redirect-based methods). It is recorded as paid only when Stripe reports
+the PaymentIntent `succeeded`:
+`pay usd-cents <amount> <PaymentIntent id> <description>`. A `processing`
+intent (accepted, still settling) is recorded as `pay-processing ...` and keeps
+its reservation. A refusal, such as a decline or a card that needs its holder
+to authenticate, is not a payment: the proposal closes as an error, the
+reservation is given back, and history records
+`pay-failed usd-cents <amount> <PaymentIntent id or -> <reason>`. Before this,
+wallet9p created an unconfirmed PaymentIntent, moved no money, and recorded it
+as `pay`.
 
 Amount parsing everywhere is strict: only plain decimal integers are
 accepted (`"1.5"`, `"10 USDC"`, hex, or empty amounts are errors, never
@@ -467,29 +492,54 @@ amounts and balances above 2^63 wei do not wrap.
 
 ### Payment Approval
 
-New and restored accounts require approval by default. Writing to
-`/n/wallet/{account}/pay` or `/n/wallet/{account}/authorize` queues a pending
-payment and returns `pending:<id>`. Requests are validated *before* queueing
+All accounts require trusted approval. Writing to
+`/mnt/wallet/{account}/pay` or `/mnt/wallet/{account}/authorize` queues a pending
+payment and returns `pending:<id>` to the first read of that fid; a read
+there again at offset 0 waits until the payment is approved, denied or
+expires, and gives the outcome. Requests are validated *before* queueing
 (malformed or over-budget requests are rejected immediately), and pending
-entries expire after 15 minutes if unapproved.
+entries expire after 15 minutes if unapproved. An x402 authorization is its
+requester's: when the file it was written to is closed, or `withdraw` is written
+to it (as `x402->authorize` does when its wait runs out), a request still
+awaiting approval is withdrawn, leaves the list, and an approval of it is
+refused, so nothing is signed or taken from a budget for a requester that has
+gone. A payment (`pay`) stays until it is approved, denied or expires. One account holds at most 16
+proposals awaiting approval (and all accounts 100), so one requester cannot use
+up the queue for the others. An amount is written one way, with no leading zero;
+anything else is refused, since the approver is shown the amount as it was
+written. An account cannot be named after one of the wallet's own files (`ctl`,
+`accounts`, `default`, `new`, `pending`, `network`, `event`).
 
 To review: open the wallet GUI and choose **Pending Payments** from the
 right-click menu (the status bar shows a count when payments are waiting),
 or from a trusted shell:
 
 ```sh
-cat /n/wallet/pending   # "<id> <kind> <acct> <token> <amount> <recipient> <network> <agent>"
-echo 'approve 3' > /n/wallet/ctl      # or: deny 3
+cat /mnt/wallet/pending   # "<id> <kind> <acct> <token> <amount> <recipient> <network> <agent> <symbol> <decimals>"
+echo 'approve 3' > /mnt/wallet/ctl      # or: deny 3
 ```
+
+A controller that shows the count, as the wallet GUI does, reads
+The last two fields of a `pending` line are what the wallet itself knows the
+token to be and its decimals (`ETH 18`, `USDC 6`, `USD 2`; `unknown -` for an
+x402 asset that is not the active network's USDC contract, whatever name the
+402 server gave it). The approver is shown the amount in the token's units
+with its base units beside it, and for an unknown token base units only, said
+to be of a token the wallet does not know. The RPC endpoint (`rpc <url>`, and
+each network's) must be `https`, or `http` to this machine (127.0.0.1,
+localhost, [::1]); any other is refused.
+
+`/mnt/wallet/event` and re-reads `pending` on each line; nothing polls. It
+shows each proposal with the account, the amount, the token, the whole payee
+and the network on lines of their own, however long they are.
 
 Payments the user initiates in the wallet GUI itself are auto-approved (the
 human just clicked Send); agent proposals always wait.
 
-Trusted live-payment tests or administrative sessions may explicitly opt out:
-
-```sh
-echo 'requireapproval off' > /n/wallet/myaccount/ctl
-```
+`requireapproval off` is rejected. Automation that needs direct spending must
+use a separately designed, capability-bound interface whose limits can be
+attested for that exact agent view; it cannot silently change the semantics of
+these proposal files.
 
 ### Network Pinning
 
@@ -530,7 +580,7 @@ Implements the x402 v2 specification for HTTP 402 payment flows.
 1. Client requests resource
 2. Server returns 402 with payment requirements (JSON)
 3. Client selects the payment option matching the wallet's active network
-4. Client writes a structured request to /n/wallet/{acct}/authorize;
+4. Client writes a structured request to /mnt/wallet/{acct}/authorize;
    wallet9p validates, budget-checks, queues for approval, and signs
    the EIP-3009 authorization itself
 5. Client retries with the X-PAYMENT header (base64 payload; the legacy
@@ -549,7 +599,7 @@ Implements the x402 v2 specification for HTTP 402 payment flows.
 opt := x402->selectoption(pr, "base");
 
 # Request a signed authorization from wallet9p (policy enforced there);
-# polls up to waitsecs while trusted approval is pending
+# waits on its read, for waitsecs at most, while trusted approval is pending
 (payload, err) := x402->authorize(opt, pr.resource, "myaccount", 90);
 # err == "pending:<id>" if approval did not arrive in time
 
@@ -602,7 +652,7 @@ payfetch <url> -a <account> -c <chain>    Specify chain preference
 
 When a server returns 402 Payment Required:
 1. Parses x402 payment requirements
-2. Selects the option matching the wallet's active network (`/n/wallet/network`)
+2. Selects the option matching the wallet's active network (`/mnt/wallet/network`)
 3. Requests a signed authorization from wallet9p via `authorize`
    (budget + approval enforced there; waits up to 90 s for approval,
    then reports "payment pending approval" so the agent can retry later)
@@ -620,7 +670,7 @@ local x402 test servers must listen on a routable address.
 
 Wallet access is gated by namespace capabilities:
 
-- Agent needs `"/n/wallet"` in `caps.paths` to access the wallet
+- Agent needs `"/mnt/wallet"` in `caps.paths` to access the wallet
 - `/mnt/factotum/ctl` is blocked by nsconstruct — agents never see private keys
 - Budget and approval enforcement is server-side in wallet9p, on every path
 - There is no raw signing file at all. Agents submit structured `pay` and
@@ -660,32 +710,40 @@ Balances are fetched asynchronously in a background goroutine. The GUI shows "lo
 
 ## Stripe Fiat Backend (module/stripe.m)
 
-Basic Stripe API client for fiat payments. API key stored in factotum.
+A Stripe account's secret is kept in factotum
+(`service=wallet-stripe-<name>`) in one of two forms:
+
+| Secret | The account can |
+|---|---|
+| `sk_...` (or a restricted `rk_...`) | read its balance; it cannot pay |
+| `sk_...:cus_...:pm_...` | pay, by charging customer `cus_...` with the saved payment method `pm_...` (or a legacy `card_...`) |
+
+Each part is letters, digits and `_`. Import it hex-encoded like any other
+key; anything of another shape is refused:
+
+```sh
+secret=$(printf '%s' 'sk_live_...:cus_...:pm_...' | od -An -tx1 | tr -d ' \n')
+echo "import stripe fiat shop $secret" > /mnt/wallet/new
+```
+
+The payment method must be attached to the customer and set up for off-session
+use (for example, saved with a SetupIntent whose `usage` is `off_session`).
+Otherwise the card's bank may ask for authentication that no one is there to
+give, and the charge is refused (`authentication_required`).
 
 ```limbo
 stripe->init(apikey);
-(id, err) := stripe->createpayment(amount, "usd", "description", idempotencykey);
+(id, status, err, uncertain) := stripe->charge(amount, "usd", "description",
+	customer, paymentmethod, idempotencykey);
 (balance, err) := stripe->balance();
 (charges, err) := stripe->recent(10);
 ```
 
-## Dropdown Widget
-
-A new widget added to the toolkit (`module/widget.m`):
-
-```limbo
-dd := Dropdown.mk(rect, items, selectedIndex);
-dd.label = "Network:";    # optional prefix
-dd.draw(screen);
-
-# On click: opens popup overlay with all options
-if(dd.contains(ptr.xy))
-    dd.click(screen, ptrchan);    # blocks until selection
-
-dd.value()    # → selected item string
-```
-
-The popup renders over the parent image, highlights items on hover, and restores the underlying pixels on close.
+`charge` returns `err == nil` only when the intent `succeeded` or is
+`processing`. If `uncertain` is set, Stripe's answer did not say what it did:
+a transport error, a 5xx, a 409 or 429, or a body that is not Stripe's.
+Sending the same request with the same idempotency key is safe. Any other
+error is Stripe's refusal, and no money moved.
 
 ## Post-Quantum Readiness
 
@@ -721,6 +779,7 @@ All transactions verifiable at [sepolia.etherscan.io](https://sepolia.etherscan.
 ./emu/MacOSX/o.emu -r. -c0 /dis/tests/x402_test.dis -v         # parsing, EIP-712 type hashes, authdigest
 ./emu/MacOSX/o.emu -r. -c0 /dis/tests/publicnet_host_test.dis  # URL host parsing + SSRF blocklist
 ./emu/MacOSX/o.emu -r. -c0 /dis/tests/wallet_capability_test.dis  # agent namespace narrowing
+./tests/host/secp256k1_test.sh    # on the host: OpenSSL-checked answers, constant time (valgrind)
 ```
 
 Notable assertions: the EIP-155 specification test vector must produce a
@@ -786,25 +845,22 @@ export ROOT=$PWD
 export PATH=$PWD/MacOSX/arm64/bin:$PATH
 
 # C crypto layer (requires emu rebuild)
-cd libsec && mk install
-cd ../libinterp && rm -f keyring.h keyringif.h && mk keyring.h && mk keyringif.h && mk install
-cd ../emu/MacOSX && mk o.emu && cp o.emu InferNode
+(cd $ROOT/libsec && mk install)
+(cd $ROOT/libinterp && rm -f keyring.h keyringif.h && mk keyring.h && mk keyringif.h && mk install)
+(cd $ROOT/emu/MacOSX && mk o.emu && cp o.emu InferNode)
 
 # Limbo libraries, Veltro server/tools, tests, and GUI apps
-cd appl/lib && mk install
-cd ../veltro && mk install
-cd ../wm && mk install
-cd ../../tests && mk install
-
-# Widget toolkit (if widget.m changed, rebuild all GUI apps)
-limbo -I$ROOT/module -gw -o dis/lib/widget.dis appl/lib/widget.b
+(cd $ROOT/appl/lib && mk install)
+(cd $ROOT/appl/veltro && mk install)
+(cd $ROOT/appl/wm && mk install)
+(cd $ROOT/tests && mk install)
 ```
 
 ## File Index
 
 | File | Purpose |
 |------|---------|
-| `libsec/secp256k1.c` | secp256k1 ECDSA (C, constant-time) |
+| `libsec/secp256k1.c` | secp256k1 ECDSA (C, constant time; `tests/host/secp256k1_test.sh`) |
 | `libsec/keccak256.c` | Keccak-256 hash (C) |
 | `include/libsec.h` | C function declarations |
 | `module/keyring.m` | Limbo crypto builtins |
@@ -825,7 +881,5 @@ limbo -I$ROOT/module -gw -o dis/lib/widget.dis appl/lib/widget.b
 | `appl/wm/wallet.b` | Wallet GUI application |
 | `appl/wm/logon.b` | Login/secstore unlock screen |
 | `appl/cmd/auth/factotum/factotum.b` | Factotum with secstore ctl command |
-| `module/widget.m` | Widget toolkit (includes Dropdown) |
-| `appl/lib/widget.b` | Widget implementation |
 | `lib/sh/profile` | Boot profile (secstored + factotum) |
 | `lib/lucifer/login-screen.png` | Login screen brand image |

@@ -6,11 +6,11 @@ TARG=\
 	risk-gauge.dis\
 	alert-watcher.dis\
 	geo-fixture.dis\
-	geo-map.dis\
 	line-plot.dis\
 	llm-recorder.dis\
 	llm-context.dis\
 	llm-sessions.dis\
+	scene-fixture.dis\
 	sparkline.dis\
 	sysmon-svc.dis\
 	comp-list.dis\
@@ -20,10 +20,10 @@ TARG=\
 	proc-list.dis\
 	tk-notes.dis\
 	video-ctl.dis\
-	video-overlay.dis\
 	video-pane.dis\
 
 SYSMODULES=\
+	layers.m\
 	sys.m\
 	draw.m\
 	geoproj.m\
@@ -31,9 +31,17 @@ SYSMODULES=\
 	math.m\
 	matrix.m\
 	matrixtk.m\
+	scene.m\
 	tk.m\
+	keyboard.m\
+	readdir.m\
+	sh.m\
+	parread.m\
 
 DISBIN=$ROOT/dis/matrix
+
+MODULES=\
+	$ROOT/appl/mpeg/mpegio.m\
 
 <$ROOT/mkfiles/mkdis
 

@@ -89,24 +89,18 @@ exposes at
 .B
 .nf
 	dir/tools               one tool name per line
-	dir/paths               one path grant per line
+	dir/paths               one path ro|rw|cow capability per line
 	dir/meta/role           "toplevel" or "child"
 	dir/meta/xenith         "1" or "0"
 	dir/meta/actid          integer or "-1"
 	dir/meta/nodevs         "set" or "unset"
-	dir/walletbudget        positive uint256 and ETH, USDC, or USD
 .fi
 .PP
-Wallet budget amounts are strict decimal integers in the currency's base
-units, matching the
-.B budget
-interface served by
-.BR wallet9p .
-Missing, zero, negative, overflowing, or malformed values are treated as
-unbounded spend. Missing or non-canonical
+Missing or non-canonical
 .B nodevs
-values are treated as NODEVS unset. Machine output reports both validity
-states explicitly.
+values are treated as NODEVS unset. Direct spend authority fails closed until
+the granting capability supplies trusted enforcement attestation bound to the
+exact agent view; caller-supplied budget text is not accepted as proof.
 .PP
 For live audit, point
 .I nsaudit
@@ -125,6 +119,10 @@ trusted control files such as
 .B /mnt/msg/approve
 imply
 .BR privileged_control_path ,
+a video feed at
+.B /mnt/video
+(which may be a live camera) implies
+.BR reads_video ,
 and raw mail9p send surfaces such as
 .B /mnt/mail
 or paths containing
@@ -236,7 +234,7 @@ record per line. Records are distinguished by their first attribute:
 .PP
 .B
 .nf
-	nsaudit=caps       caps plus nodevs_status and walletbudget_status
+	nsaudit=caps       caps plus nodevs_status
 	authority=NAME     one authority axis present in the inventory
 	reads_fs=PATH      one granted reads_fs path
 	writes_fs=PATH     one granted writes_fs path with reversibility tag
@@ -288,7 +286,18 @@ Pipe machine output to a query:
 .I Nsaudit
 exits nonzero when any
 .B high
-severity violation is present. This makes
+severity violation is present, and when it could not check: with no
+rules, or a file among them that is not a rule, with a
+.B meta/role
+that is neither
+.B toplevel
+nor
+.BR child ,
+a
+.B meta/actid
+that is not a number, or a tool whose name is not a name in the
+manifest directory.
+Nothing is reported clean that was not checked. This makes
 .I nsaudit
 suitable as a CI gate: any fixture whose expected state includes no
 high violations will fail the build if one is introduced.

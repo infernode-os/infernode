@@ -7,6 +7,7 @@ implement Mc9p;
 # Write request to file, read response from file.
 #
 # Example:
+#   mc9p -r /srv/model-input fs
 #   echo "https://example.com" > /mnt/mcp/http/get
 #   cat /mnt/mcp/http/get  -> HTTP response body
 #
@@ -53,6 +54,9 @@ include "tls.m";
 	tlsmod: TLS;
 	Conn: import tlsmod;
 
+include "publicnet.m";
+	publicnet: Publicnet;
+
 Mc9p: module {
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
@@ -69,18 +73,11 @@ Qdomainbase: con 100;
 # Endpoints start at 1000
 Qendpointbase: con 1000;
 
-# Endpoint state (per-fid)
-EndpointState: adt {
-	request:  array of byte;
-	response: array of byte;
-};
-
 # Endpoint info
 EndpointInfo: adt {
 	name:   string;
 	domain: string;
 	qid:    int;
-	state:  ref EndpointState;
 };
 
 # Domain info
@@ -97,6 +94,12 @@ providername := "mc9p";
 providerversion := "1.0";
 mountpt := "/mnt/mcp";	# application mount point — we author the schema (docs/NAMESPACE-LAYOUT.md)
 hasnet := 0;
+# -n alone dials public addresses only, as webfetch does: whoever can write
+# the http endpoints (any child given /mnt/mcp) is not given the loopback
+# and the LAN the server's host can reach.  -l allows them (tests, a local
+# service meant to be reached).
+allowlocal := 0;
+fsroot: string;
 
 nomod(s: string)
 {
@@ -106,10 +109,12 @@ nomod(s: string)
 
 usage()
 {
-	sys->fprint(stderr, "Usage: mc9p [-D] [-m mountpoint] [-n] domain [domain ...]\n");
+	sys->fprint(stderr, "Usage: mc9p [-D] [-m mountpoint] [-n [-l]] [-r fsroot] domain [domain ...]\n");
 	sys->fprint(stderr, "  -D            Enable 9P debug tracing\n");
 	sys->fprint(stderr, "  -m mountpoint Mount point (default: /mnt/mcp)\n");
-	sys->fprint(stderr, "  -n            Enable network access (for http domain)\n");
+	sys->fprint(stderr, "  -n            Enable network access (for http domain), public addresses only\n");
+	sys->fprint(stderr, "  -l            With -n, also dial loopback and private addresses\n");
+	sys->fprint(stderr, "  -r fsroot     Clamp fs endpoints to this directory (required for fs)\n");
 	sys->fprint(stderr, "\n");
 	sys->fprint(stderr, "Available domains:\n");
 	sys->fprint(stderr, "  http  - HTTP client (get, post, headers)\n");
@@ -151,6 +156,8 @@ init(nil: ref Draw->Context, args: list of string)
 		'D' =>	styxservers->traceset(1);
 		'm' =>	mountpt = arg->earg();
 		'n' =>	hasnet = 1;
+		'l' =>	allowlocal = 1;
+		'r' =>	fsroot = strip(arg->earg());
 		* =>	usage();
 		}
 	args = arg->argv();
@@ -165,6 +172,17 @@ init(nil: ref Draw->Context, args: list of string)
 	if(domains == nil) {
 		sys->fprint(stderr, "mc9p: no valid domains specified\n");
 		raise "fail:no domains";
+	}
+	if(finddomain("fs") != nil) {
+		if(!validabspath(fsroot) || fsroot == "/") {
+			sys->fprint(stderr, "mc9p: fs requires a non-root absolute -r directory\n");
+			raise "fail:fs root";
+		}
+		(ok, d) := sys->stat(fsroot);
+		if(ok < 0 || (d.mode & Sys->DMDIR) == 0) {
+			sys->fprint(stderr, "mc9p: invalid fs root %s: %r\n", fsroot);
+			raise "fail:fs root";
+		}
 	}
 
 	sys->pctl(Sys->FORKFD, nil);
@@ -196,6 +214,9 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(stderr, "mc9p: mount failed: %r\n");
 		raise "fail:mount";
 	}
+	# The server has attached every device it needs. Refuse later host-device
+	# walks so a symlink inside fsroot cannot escape the lexical root clamp.
+	sys->pctl(Sys->NODEVS, nil);
 }
 
 # Initialize domains from argument list
@@ -221,7 +242,7 @@ initdomains(args: list of string)
 		eplist: list of ref EndpointInfo;
 		for(; eps != nil; eps = tl eps) {
 			epname := hd eps;
-			ep := ref EndpointInfo(epname, name, epqid, ref EndpointState(nil, nil));
+			ep := ref EndpointInfo(epname, name, epqid);
 			eplist = ep :: eplist;
 			epqid++;
 		}
@@ -440,8 +461,7 @@ dirgen(path: int): (ref Sys->Dir, string)
 			if(ep != nil) {
 				d.name = ep.name;
 				d.mode = 8r666;  # Read/write
-				if(ep.state.response != nil)
-					d.length = big len ep.state.response;
+				# Response length is fid-specific and is reported by reads.
 			} else {
 				return (nil, Enotfound);
 			}
@@ -529,8 +549,9 @@ Serve:
 			* =>
 				if(path >= Qendpointbase) {
 					ep := findendpointbyqid(path);
-					if(ep != nil && ep.state.response != nil) {
-						srv.reply(styxservers->readbytes(m, ep.state.response));
+					response := fidresponse(fid, path);
+					if(ep != nil && response != nil) {
+						srv.reply(styxservers->readbytes(m, response));
 					} else {
 						srv.reply(styxservers->readbytes(m, nil));
 					}
@@ -549,10 +570,22 @@ Serve:
 			path := int fid.path;
 			if(path >= Qendpointbase) {
 				ep := findendpointbyqid(path);
-				if(ep != nil) {
-					# Store request and execute
-					ep.state.request = m.data;
-					ep.state.response = executeendpoint(ep);
+				if(len m.data >= srv.msize - Styx->IOHDRSZ) {
+					# A request is one write. The kernel sends a write
+					# longer than a 9P message as several, and each was
+					# run as a request of its own: a POST over 8K went
+					# out cut short, and the rest was answered "invalid
+					# URL", which is what the client then read. A write
+					# that fills a message is the first piece of one, and
+					# refusing it stops the kernel sending the others.
+					# (Not by offset: a descriptor used for a second
+					# request writes where its last read ended.)
+					srv.reply(ref Rmsg.Error(m.tag, sys->sprint(
+						"request longer than one 9P message (%d bytes at most); it was not sent",
+						srv.msize - Styx->IOHDRSZ - 1)));
+				} else if(ep != nil) {
+					# Execute this fid's request and retain only this fid's response.
+					fid.data = tagresponse(path, executeendpoint(ep, m.data));
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else {
 					srv.reply(ref Rmsg.Error(m.tag, Enotfound));
@@ -568,10 +601,36 @@ Serve:
 	navops <-= nil;
 }
 
-# Execute an endpoint and return response
-executeendpoint(ep: ref EndpointInfo): array of byte
+# Prefix a response with its endpoint qid. A fid may subsequently walk to a
+# different endpoint; the tag prevents a stale response following that walk.
+tagresponse(path: int, response: array of byte): array of byte
 {
-	request := string ep.state.request;
+	if(response == nil)
+		response = array[0] of byte;
+	r := array[len response + 4] of byte;
+	r[0] = byte (path >> 24);
+	r[1] = byte (path >> 16);
+	r[2] = byte (path >> 8);
+	r[3] = byte path;
+	r[4:] = response;
+	return r;
+}
+
+fidresponse(fid: ref Styxservers->Fid, path: int): array of byte
+{
+	r := fid.data;
+	if(r == nil || len r < 4)
+		return nil;
+	tag := (int r[0] << 24) | (int r[1] << 16) | (int r[2] << 8) | int r[3];
+	if(tag != path)
+		return nil;
+	return r[4:];
+}
+
+# Execute an endpoint and return response
+executeendpoint(ep: ref EndpointInfo, data: array of byte): array of byte
+{
+	request := string data;
 
 	case ep.domain {
 	"http" =>
@@ -596,7 +655,8 @@ exechttp(endpoint, request: string): string
 		(url, body) := splitfirst(request, "\n");
 		return httppost(strip(url), body);
 	"headers" =>
-		return "Content-Type: application/json\n";
+		# what post sends (it said application/json)
+		return "Content-Type: " + POSTTYPE + "\n";
 	}
 	return "error: unknown endpoint";
 }
@@ -605,6 +665,8 @@ exechttp(endpoint, request: string): string
 execfs(endpoint, request: string): string
 {
 	path := strip(request);
+	if(!validabspath(path) || !pathwithin(fsroot, path))
+		return "error: path outside configured fs root";
 
 	case endpoint {
 	"read" =>
@@ -617,7 +679,57 @@ execfs(endpoint, request: string): string
 	return "error: unknown endpoint";
 }
 
+validabspath(path: string): int
+{
+	if(path == nil || len path == 0 || path[0] != '/')
+		return 0;
+	start := 1;
+	for(i := 1; i <= len path; i++) {
+		if(i == len path || path[i] == '/') {
+			part := path[start:i];
+			if(part == "" || part == "." || part == "..")
+				return 0;
+			start = i + 1;
+		}
+	}
+	return 1;
+}
+
+pathwithin(root, path: string): int
+{
+	if(path == root)
+		return 1;
+	return len path > len root && path[0:len root] == root && path[len root] == '/';
+}
+
 # HTTP GET request
+# Dial host!port for the http domain: unless -l, through publicnet, which
+# resolves the name, refuses a private or reserved address (loopback, the
+# LAN, link-local, cloud metadata) and dials the address it checked.
+dialhost(host, port: string): (int, Sys->Connection, string)
+{
+	none: Sys->Connection;
+	addr := "tcp!" + host + "!" + port;
+	if(!allowlocal) {
+		if(publicnet == nil) {
+			publicnet = load Publicnet Publicnet->PATH;
+			if(publicnet == nil)
+				return (-1, none, sys->sprint("can't load publicnet: %r"));
+			publicnet->init();
+		}
+		if(publicnet->hostblocked(host))
+			return (-1, none, "requests to internal/private network addresses are not allowed (mc9p -l allows them)");
+		err: string;
+		(addr, err) = publicnet->dialaddr(host, port);
+		if(err != nil)
+			return (-1, none, err);
+	}
+	(ok, conn) := sys->dial(addr, nil);
+	if(ok < 0)
+		return (ok, conn, sys->sprint("%r"));
+	return (ok, conn, nil);
+}
+
 httpget(url: string): string
 {
 	# Simple HTTP client - requires /net access
@@ -628,9 +740,9 @@ httpget(url: string): string
 	if(scheme == "https")
 		return httpsget(host, port, path);
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect to %s: %r", host);
+		return sys->sprint("error: cannot connect to %s: %s", host, derr);
 
 	# Send request
 	req := "GET " + path + " HTTP/1.0\r\n" +
@@ -641,14 +753,36 @@ httpget(url: string): string
 	if(sys->write(conn.dfd, data, len data) < 0)
 		return sys->sprint("error: write failed: %r");
 
-	# Read response
-	response := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(conn.dfd, buf, len buf)) > 0)
-		response += string buf[0:n];
+	return answer(readall(conn.dfd));
+}
 
-	# Parse response
-	(nil, nil, rbody) := parseresponse(response);
+# All of fd, as bytes: converted to text a read at a time, a character
+# that fell across two reads became two bad ones.
+readall(fd: ref Sys->FD): array of byte
+{
+	all := array[0] of byte;
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		all = appendbytes(all, buf[0:n]);
+	return all;
+}
+
+appendbytes(a, b: array of byte): array of byte
+{
+	r := array[len a + len b] of byte;
+	r[0:] = a;
+	r[len a:] = b;
+	return r;
+}
+
+# The body of a response, or an error naming its status if the server
+# refused: a 404's page used to come back as though it were the answer.
+answer(raw: array of byte): string
+{
+	(status, nil, rbody) := parseresponse(string raw);
+	(nf, f) := sys->tokenize(status, " \t\r");
+	if(nf < 2 || len hd tl f != 3 || (hd tl f)[0] != '2')
+		return "error: HTTP: " + strip(status) + "\n" + rbody;
 	return rbody;
 }
 
@@ -662,27 +796,32 @@ httppost(url, body: string): string
 	if(scheme == "https")
 		return httpspost(host, port, path, body);
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect: %r");
+		return sys->sprint("error: cannot connect: %s", derr);
 
-	req := "POST " + path + " HTTP/1.0\r\n" +
-	       "Host: " + host + "\r\n" +
-	       "Content-Length: " + string len body + "\r\n" +
-	       "Content-Type: application/x-www-form-urlencoded\r\n" +
-	       "Connection: close\r\n" +
-	       "\r\n" + body;
-	data := array of byte req;
-	if(sys->write(conn.dfd, data, len data) < 0)
+	data := postrequest(host, path, body);
+	if(sys->write(conn.dfd, data, len data) != len data)
 		return sys->sprint("error: write failed: %r");
 
-	response := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(conn.dfd, buf, len buf)) > 0)
-		response += string buf[0:n];
+	return answer(readall(conn.dfd));
+}
 
-	(nil, nil, rbody) := parseresponse(response);
-	return rbody;
+POSTTYPE: con "application/x-www-form-urlencoded";
+
+# A POST as bytes. Content-Length is the body's bytes: it was its
+# characters, so a body with anything past ASCII was sent longer than
+# it was said to be.
+postrequest(host, path, body: string): array of byte
+{
+	b := array of byte body;
+	hdr := "POST " + path + " HTTP/1.0\r\n" +
+	       "Host: " + host + "\r\n" +
+	       "Content-Length: " + string len b + "\r\n" +
+	       "Content-Type: " + POSTTYPE + "\r\n" +
+	       "Connection: close\r\n" +
+	       "\r\n";
+	return appendbytes(array of byte hdr, b);
 }
 
 # Load TLS module on first use
@@ -706,9 +845,9 @@ httpsget(host, port, path: string): string
 	if(lerr != nil)
 		return "error: " + lerr;
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect to %s: %r", host);
+		return sys->sprint("error: cannot connect to %s: %s", host, derr);
 
 	config := tlsmod->defaultconfig();
 	config.servername = host;
@@ -727,14 +866,13 @@ httpsget(host, port, path: string): string
 		return "error: TLS write failed";
 	}
 
-	response := "";
+	all := array[0] of byte;
 	buf := array[8192] of byte;
 	while((n := tc.read(buf, len buf)) > 0)
-		response += string buf[0:n];
+		all = appendbytes(all, buf[0:n]);
 	tc.close();
 
-	(nil, nil, rbody) := parseresponse(response);
-	return rbody;
+	return answer(all);
 }
 
 # HTTPS POST via TLS
@@ -744,9 +882,9 @@ httpspost(host, port, path, body: string): string
 	if(lerr != nil)
 		return "error: " + lerr;
 
-	(ok, conn) := sys->dial("tcp!" + host + "!" + port, nil);
+	(ok, conn, derr) := dialhost(host, port);
 	if(ok < 0)
-		return sys->sprint("error: cannot connect: %r");
+		return sys->sprint("error: cannot connect: %s", derr);
 
 	config := tlsmod->defaultconfig();
 	config.servername = host;
@@ -755,26 +893,19 @@ httpspost(host, port, path, body: string): string
 	if(cerr != nil)
 		return "error: TLS: " + cerr;
 
-	req := "POST " + path + " HTTP/1.0\r\n" +
-	       "Host: " + host + "\r\n" +
-	       "Content-Length: " + string len body + "\r\n" +
-	       "Content-Type: application/x-www-form-urlencoded\r\n" +
-	       "Connection: close\r\n" +
-	       "\r\n" + body;
-	data := array of byte req;
+	data := postrequest(host, path, body);
 	if(tc.write(data, len data) < 0) {
 		tc.close();
 		return "error: TLS write failed";
 	}
 
-	response := "";
+	all := array[0] of byte;
 	buf := array[8192] of byte;
 	while((n := tc.read(buf, len buf)) > 0)
-		response += string buf[0:n];
+		all = appendbytes(all, buf[0:n]);
 	tc.close();
 
-	(nil, nil, rbody) := parseresponse(response);
-	return rbody;
+	return answer(all);
 }
 
 # Read file contents
@@ -784,12 +915,7 @@ readfile(path: string): string
 	if(fd == nil)
 		return sys->sprint("error: cannot open %s: %r", path);
 
-	content := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		content += string buf[0:n];
-
-	return content;
+	return string readall(fd);
 }
 
 # List directory
@@ -838,6 +964,12 @@ parseurl(url: string): (string, string, string, string, string)
 	scheme := "http";
 	port := "80";
 	i: int;
+
+	# A URL is one word. With a line break in it the rest went onto the
+	# wire as header lines and a second request of the writer's making.
+	for(i = 0; i < len url; i++)
+		if(url[i] <= ' ' || url[i] == 16r7f)
+			return ("", "", "", "", "invalid URL (a blank or control character in it)");
 
 	if(len url > 7 && str->tolower(url[0:7]) == "http://") {
 		url = url[7:];

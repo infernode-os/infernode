@@ -2,15 +2,23 @@
 #include "isa.h"
 #include "interp.h"
 #include "raise.h"
+#include "kernel.h"
 #include "pool.h"
 
-REG	R;			/* Virtual Machine registers */
+Vm	vm0 = {		/* the VM; R is the running VM's registers (interp.h) */
+	.vgccolor = 3,
+	.marker = 1,
+	.sweeper = 2,
+	.quanta = 50,		/* gc.c's Quanta */
+	.gct = 1,
+};
 String	snil;			/* String known to be zero length */
 
 #define Stmp	*((WORD*)(R.FP+NREG*IBY2WD))
 #define Dtmp	*((WORD*)(R.FP+(NREG+2)*IBY2WD))
 
-#define OP(fn)	void fn(void)
+#include "opreg.h"
+#define OP(fn)	void fn(OPARGS)
 #define B(r)	*((BYTE*)(R.r))
 #define W(r)	*((WORD*)(R.r))
 #define UW(r)	*((UWORD*)(R.r))
@@ -25,6 +33,19 @@ String	snil;			/* String known to be zero length */
 #define T(r)	*((void**)(R.r))
 #define JMP(r)	R.PC = *(Inst**)(R.r)
 #define SH(r)	*((SHORT*)(R.r))
+
+/*
+ * A Limbo int is 32 bits. On this VM a WORD is the pointer size, 64
+ * bits, and an int lives in a 64-bit slot; the invariant that makes
+ * that work is that the slot always holds the int SIGN-EXTENDED.
+ * Every comparison and every conversion reads the whole slot, so a
+ * result left with junk in its upper half is a value that prints as
+ * -1 and is not equal to -1 (a dossrv wstat that ignored nulldir,
+ * a shift that would not sign-extend). CW() is that invariant: every
+ * w-typed result goes through it. The JITs keep the same invariant
+ * with a sign-extension before each store.
+ */
+#define CW(v)	((WORD)(int)(v))
 #define SR(r)	*((SREAL*)(R.r))
 
 /*
@@ -57,41 +78,53 @@ OP(cvtws){ SH(d) = W(s); }
 OP(cvtsw){ W(d) = SH(s); }
 OP(cvtwf){ F(d) = W(s); }
 OP(addb) { B(d) = B(m) + B(s); }
-OP(addw) { W(d) = W(m) + W(s); }
+OP(addw) { W(d) = CW(W(m) + W(s)); }
 OP(addl) { V(d) = V(m) + V(s); }
 OP(addf) { F(d) = F(m) + F(s); }
 OP(subb) { B(d) = B(m) - B(s); }
-OP(subw) { W(d) = W(m) - W(s); }
+OP(subw) { W(d) = CW(W(m) - W(s)); }
 OP(subl) { V(d) = V(m) - V(s); }
 OP(subf) { F(d) = F(m) - F(s); }
 OP(divb) { if(B(s) == 0) error(exZdiv); B(d) = B(m) / B(s); }
-OP(divw) { if(W(s) == 0) error(exZdiv); W(d) = W(m) / W(s); }
-OP(divl) { if(V(s) == 0) error(exZdiv); V(d) = V(m) / V(s); }
+OP(divw) { if(W(s) == 0) error(exZdiv); W(d) = CW((vlong)(int)W(m) / (vlong)(int)W(s)); }
+/*
+ * The most negative big over -1 overflows: in C it is undefined, and
+ * x86's idiv traps on it ("sys: fp: exception") where arm64's sdiv
+ * wraps. It wraps here, on every platform, and the JITs do the same.
+ */
+OP(divl) { if(V(s) == 0) error(exZdiv); if(V(s) == -1) V(d) = (LONG)-(ULONG)V(m); else V(d) = V(m) / V(s); }
 OP(divf) { F(d) = F(m) / F(s); }
 OP(modb) { if(B(s) == 0) error(exZdiv); B(d) = B(m) % B(s); }
-OP(modw) { if(W(s) == 0) error(exZdiv); W(d) = W(m) % W(s); }
-OP(modl) { if(V(s) == 0) error(exZdiv); V(d) = V(m) % V(s); }
+OP(modw) { if(W(s) == 0) error(exZdiv); W(d) = CW((vlong)(int)W(m) % (vlong)(int)W(s)); }
+OP(modl) { if(V(s) == 0) error(exZdiv); if(V(s) == -1) V(d) = 0; else V(d) = V(m) % V(s); }
 OP(mulb) { B(d) = B(m) * B(s); }
-OP(mulw) { W(d) = W(m) * W(s); }
+OP(mulw) { W(d) = CW((UWORD)W(m) * (UWORD)W(s)); }
 OP(mull) { V(d) = V(m) * V(s); }
 OP(mulf) { F(d) = F(m) * F(s); }
 OP(andb) { B(d) = B(m) & B(s); }
-OP(andw) { W(d) = W(m) & W(s); }
+OP(andw) { W(d) = CW(W(m) & W(s)); }
 OP(andl) { V(d) = V(m) & V(s); }
 OP(xorb) { B(d) = B(m) ^ B(s); }
-OP(xorw) { W(d) = W(m) ^ W(s); }
+OP(xorw) { W(d) = CW(W(m) ^ W(s)); }
 OP(xorl) { V(d) = V(m) ^ V(s); }
 OP(orb)  { B(d) = B(m) | B(s); }
-OP(orw)  { W(d) = W(m) | W(s); }
+OP(orw)  { W(d) = CW(W(m) | W(s)); }
 OP(orl)  { V(d) = V(m) | V(s); }
-OP(shlb) { B(d) = B(m) << W(s); }
-OP(shlw) { W(d) = W(m) << W(s); }
-OP(shll) { V(d) = V(m) << W(s); }
-OP(shrb) { B(d) = B(m) >> W(s); }
-OP(shrw) { W(d) = W(m) >> W(s); }
-OP(shrl) { V(d) = V(m) >> W(s); }
-OP(lsrw) { W(d) = UW(m) >> W(s); }
-OP(lsrl) { V(d) = UV(m) >> W(s); }
+/*
+ * A shift's count is taken mod 64 and the value as 64 bits, then cut to
+ * its size, as shlw and lsrw already did: a byte or big shifted by its
+ * width or more was undefined in C (int << 33 is a shift by 1 where the
+ * compiler masks to 5 bits, so the interpreter gave 144 for 200 << 33
+ * while the arm64 and riscv64 JITs gave 0). disfuzz found it.
+ */
+OP(shlb) { B(d) = (uvlong)B(m) << (W(s) & 63); }
+OP(shlw) { W(d) = CW((uvlong)(u32int)W(m) << (W(s) & 63)); }
+OP(shll) { V(d) = (uvlong)V(m) << (W(s) & 63); }
+OP(shrb) { B(d) = (uvlong)B(m) >> (W(s) & 63); }
+OP(shrw) { W(d) = CW((vlong)(int)W(m) >> (W(s) & 63)); }
+OP(shrl) { V(d) = V(m) >> (W(s) & 63); }
+OP(lsrw) { W(d) = CW((uvlong)(u32int)W(m) >> (W(s) & 63)); }
+OP(lsrl) { V(d) = UV(m) >> (W(s) & 63); }
 OP(beqb) { if(B(s) == B(m)) JMP(d); }
 OP(bneb) { if(B(s) != B(m)) JMP(d); }
 OP(bltb) { if(B(s) <  B(m)) JMP(d); }
@@ -124,7 +157,7 @@ OP(bgtc) { if(stringcmp(S(s), S(m)) >  0) JMP(d); }
 OP(bgec) { if(stringcmp(S(s), S(m)) >= 0) JMP(d); }
 OP(iexit){ error(""); }
 OP(cvtwl){ V(d) = W(s); }
-OP(cvtlw){ W(d) = V(s); }
+OP(cvtlw){ W(d) = CW(V(s)); }
 OP(cvtlf){ F(d) = V(s); }
 OP(cvtfl)
 {
@@ -138,7 +171,7 @@ OP(cvtfw)
 	REAL f;
 
 	f = F(s);
-	W(d) = f < 0 ? f - .5 : f + .5;
+	W(d) = CW((vlong)(f < 0 ? f - .5 : f + .5));
 }
 OP(cvtcl)
 {
@@ -159,6 +192,8 @@ OP(iexpw)
 	n = W(s);
 	inv = 0;
 	if(n < 0){
+		if(x == 0)
+			error(exZdiv);	/* as the compiler says of a constant */
 		n = -n;
 		inv = 1;
 	}
@@ -171,8 +206,8 @@ OP(iexpw)
 		x *= x;
 	}
 	if(inv)
-		r = 1/r;
-	W(d) = r;
+		r = r == 1 || r == -1? r: 0;	/* 1/r, and r may have wrapped to 0 */
+	W(d) = CW(r);
 }
 OP(iexpl)
 {
@@ -184,6 +219,8 @@ OP(iexpl)
 	n = W(s);
 	inv = 0;
 	if(n < 0){
+		if(x == 0)
+			error(exZdiv);
 		n = -n;
 		inv = 1;
 	}
@@ -196,7 +233,7 @@ OP(iexpl)
 		x *= x;
 	}
 	if(inv)
-		r = 1/r;
+		r = r == 1 || r == -1? r: 0;	/* 1/r, and r may have wrapped to 0 */
 	V(d) = r;
 }
 OP(iexpf)
@@ -300,6 +337,13 @@ OP(movmp)
 
 	t = R.M->type[W(m)];
 
+	/*
+	 * Compiled code gives this copy to C with the addresses it made:
+	 * of a nil ref, nil and a displacement.  Asked for here, as hd
+	 * and tl are below.
+	 */
+	if((uintptr)R.s + 1 <= 64*1024 || (uintptr)R.d + 1 <= 64*1024)
+		error(exNilref);
 	incmem(R.s, t);
 	if (t->np)
 		freeptrs(R.d, t);
@@ -509,18 +553,42 @@ OP(newaz)
 	destroy(at);
 }
 Channel*
-cnewc(Type *t, void (*mover)(void), int len)
+cnewc(Type *t, void (*mover)(OPARGS), int len)
 {
 	Heap *h;
 	Channel *c;
 
+	/*
+	 * The buffer is an array of len elements, and len is the
+	 * program's. It went to heaparray as it was, which multiplied it
+	 * by the element's size in an int: chan[16r20000000] of big asks
+	 * for 2^32 bytes, which is none, and got an array that says it has
+	 * 2^29 elements and has no storage. Each send then stored its
+	 * value further up the heap. Asked before anything is made.
+	 */
+	if(len < 0)
+		error(exNegsize);
+	if(len > 0)	/* (with no buffer there may be no type: newcm's) */
+		acheck(t->size, len);
+
 	h = heap(&Tchannel);
 	c = H2D(Channel*, h);
+	c->buf = H;
 	c->send = malloc(sizeof(Progq));
 	c->recv = malloc(sizeof(Progq));
 	if(c->send == nil || c->recv == nil){
+		/*
+		 * The channel, unreferenced, is freed now (freechan): its
+		 * queues nil, not the freed ones, and its buffer H, not
+		 * nil. Left as they were, the collector freed it later
+		 * through freed memory (killcomm; a malloc refused,
+		 * os/port/chaos.c).
+		 */
 		free(c->send);
 		free(c->recv);
+		c->send = c->recv = nil;
+		c->mover = nil;
+		destroy(c);
 		error(exNomem);
 	}
 	c->send->prog = c->recv->prog = nil;
@@ -538,8 +606,9 @@ cnewc(Type *t, void (*mover)(void), int len)
 	return c;
 }
 Channel*
-newc(Type *t, void (*mover)(void))
+newc(Type *t, void (*mover)(OPARGS))
 {
+	RPDECL;
 	Channel **cp, *oldc;
 	WORD len;
 
@@ -560,18 +629,50 @@ OP(newcb)  { newc(&Tbyte, movb);  }
 OP(newcw)  { newc(&Tword, movw);  }
 OP(newcf)  { newc(&Treal, movf);  }
 OP(newcp)  { newc(&Tptr, movp);  }
+/*
+ * A channel of values with no pointers, of a size no instruction names.
+ * Its buffer is an array of a type made for it, which is malloc'd: made
+ * first, it was lost whenever the channel or the buffer could not be
+ * (a buffer too big for the heap, in a loop: the kernel's pool, for
+ * good), and was not looked at for nil.  The channel is made first, with
+ * no buffer, and then the type and the buffer's storage without raising.
+ */
 OP(newcm)
 {
-	Channel *c;
+	Channel *c, **cp, *oldc;
 	Type *t;
+	Heap *h;
+	WORD len, size;
 
-	t = nil;
-	if(R.m != R.d && W(m) > 0)
-		t = dtype(nil, W(s), nil, 0);
-	c = newc(t, movm);
-	c->mid.w = W(s);
-	if(t != nil)
-		freetype(t);
+	size = W(s);
+	len = 0;
+	if(R.m != R.d)
+		len = W(m);
+	if(len < 0)
+		error(exNegsize);
+	if(len > 0)
+		acheck(size, len);
+	c = cnewc(nil, movm, 0);
+	c->mid.w = size;
+	if(len > 0){
+		t = dtype(nil, size, nil, 0);
+		h = nil;
+		if(t != nil)
+			h = heaparrayok(t, len);
+		if(h == nil){
+			destroy(c);
+			if(t == nil)
+				error(exNomem);
+			freetype(t);
+			error(exHeap);
+		}
+		c->buf = H2D(Array*, h);
+		freetype(t);	/* the array has it now */
+	}
+	cp = R.d;
+	oldc = *cp;
+	*cp = c;
+	destroy(oldc);
 }
 OP(newcmp)
 {
@@ -753,7 +854,7 @@ OP(spawn)
 	Prog *p;
 
 	p = newprog(currun(), R.M);
-	p->R.PC = *(Inst**)R.d;
+	p->reg.PC = *(Inst**)R.d;
 	newstack(p);
 	unframe();
 }
@@ -771,17 +872,50 @@ OP(mspawn)
 	p = newprog(currun(), ml);
 	o = W(m);
 	if(o >= 0)
-		p->R.PC = ml->links[o].u.pc;
+		p->reg.PC = ml->links[o].u.pc;
 	else
-		p->R.PC = ml->m->ext[-o-1].u.pc;
+		p->reg.PC = ml->m->ext[-o-1].u.pc;
 	newstack(p);
 	unframe();
 }
+/*
+ * The Modlink a compiled module returned from for the last time (OP(ret)),
+ * held until nothing can be executing its code. That is certain once
+ * the compiled code has come back to xec, and it is also certain when
+ * another return comes to OP(ret): that call is from another module's
+ * code, and the first module has no reference left that could run it.
+ * Each VM has one R, and so one of these (Vm.vretpending). Nothing else refers to it, so
+ * the collector is told of it (gc.c, rootset), or it would be swept.
+ */
+
+static void
+retrelease(void)
+{
+	RPDECL;
+	Modlink *ml;
+
+	ml = retpending;
+	if(ml != nil){
+		retpending = nil;
+		destroy(ml);
+	}
+}
+
 OP(ret)
 {
 	Frame *f;
 	Modlink *m;
 
+	/*
+	 * R.t says whether compiled code must leave for the interpreter
+	 * when this returns (the JITs punt a return here and test it
+	 * after).  It is set below only when it must; left as it was,
+	 * it is whatever the last punted instruction said: OP(mcall)
+	 * sets it on every call between modules, so a return punted
+	 * after one (from a frame in a stack extension, say) left
+	 * compiled code for the scheduler every time.
+	 */
+	R.t = 0;
 	f = (Frame*)R.FP;
 	R.FP = f->fp;
 	if(R.FP == nil) {
@@ -821,13 +955,30 @@ OP(ret)
 		freeptrs(f, f->t);
 
 	if(m != nil) {
+		Modlink *old;
+
 		if(R.M->compiled != m->compiled) {
 			R.IC = 1;
 			R.t = 1;
 		}
-		destroy(R.M);
+		old = R.M;
 		R.M = m;
 		R.MP = m->MP;
+		/*
+		 * A compiled module returns through this function by a call
+		 * from its own code (the JITs' ret macro punts here when the
+		 * module's Modlink is about to lose its last reference), and
+		 * that call returns into the same code. Destroying the last
+		 * reference now would unload the module and unmap its code
+		 * (freemod, freejitcode) with the return still to run in it:
+		 * a jump into unmapped memory. So the release waits until
+		 * control is back in C (xec, retrelease).
+		 */
+		if(old->compiled && D2H(old)->ref == 1){
+			retrelease();
+			retpending = old;
+		}else
+			destroy(old);
 	}
 }
 OP(iload)
@@ -837,8 +988,27 @@ OP(iload)
 	Module *m;
 	Modlink *ml, **mp, *t;
 	Heap *h;
+	int nn;
+	char path[1024];
 
+	/*
+	 * The path is copied: readmod lets the VM go while it reads the
+	 * file, and the string it came from may be another Prog's to free
+	 * meanwhile.
+	 */
 	n = string2c(S(s));
+	nn = strlen(n);
+	if(nn >= sizeof(path)){
+		/* no module: nil, as for any file that cannot be opened */
+		kwerrstr("module path too long");
+		mp = R.d;
+		t = *mp;
+		*mp = H;
+		destroy(t);
+		return;
+	}
+	memmove(path, n, nn+1);
+	n = path;
 	m = R.M->m;
 	if(m->rt & HASLDT)
 		ldt = m->ldt[W(m)];
@@ -860,6 +1030,8 @@ OP(iload)
 	else {
 		m = readmod(n, lookmod(n), 1);
 		ml = linkmod(m, ldt, 1);
+		if(R.M->compiled && PC_MISALIGNED(R.PC))
+			print("BUG: iload: R.PC=%p misaligned after linkmod %s\n", R.PC, n);
 	}
 
 	mp = R.d;
@@ -976,6 +1148,7 @@ OP(lenl)
 static int
 cgetb(Channel *c, void *v)
 {
+	RPDECL;
 	Array *a;
 	void *w;
 
@@ -990,7 +1163,7 @@ cgetb(Channel *c, void *v)
 		R.s = w;
 		R.m = &c->mid;
 		R.d = v;
-		c->mover();
+		c->mover(OPCALL);
 		if(a->t->np){
 			freeptrs(w, a->t);
 			initmem(a->t, w);
@@ -1002,6 +1175,7 @@ cgetb(Channel *c, void *v)
 static int
 cputb(Channel *c, void *v)
 {
+	RPDECL;
 	Array *a;
 	WORD len, r;
 
@@ -1016,7 +1190,7 @@ cputb(Channel *c, void *v)
 		R.s = v;
 		R.m = &c->mid;
 		R.d = a->data+r*a->t->size;
-		c->mover();
+		c->mover(OPCALL);
 		return 1;
 	}
 	return 0;
@@ -1034,23 +1208,62 @@ cqsize(Progq *q)
 	return n;
 }
 */
-void
-cqadd(Progq **q, Prog *p)
+/*
+ * A channel's queue always has a first element, whose prog is nil when
+ * nobody waits; isend, irecv and alt look at q->prog without asking
+ * whether q is there.  (Only killcomm, freeing the channel, takes the
+ * first away.)
+ */
+
+/* is p waiting on q? */
+int
+cqhas(Progq *q, Prog *p)
+{
+	for( ; q != nil; q = q->next)
+		if(q->prog == p)
+			return 1;
+	return 0;
+}
+
+/*
+ * p queued on q, or 0 if there is no memory for it, q as it was. A
+ * caller that has queued p elsewhere, or taken it off the run queue,
+ * must undo that before raising the error: alt's queuing on its
+ * channels, and isend and irecv, raised it with p left on the first
+ * channels (to be woken freed) or off the run queue (its exception
+ * handled with no Prog current). Malloc refused, os/port/chaos.c.
+ *
+ * A Prog is on a queue once.  An alt naming a channel twice (or an
+ * array holding it n times) queued it once for each, at the queue's end
+ * each time: n*n steps holding the VM for an array of n, and cqdelp
+ * then freed the whole queue.
+ */
+int
+cqaddok(Progq **q, Prog *p)
 {
 	Progq *n;
 
 	if((*q)->prog == nil){
 		(*q)->prog = p;
-		return;
+		return 1;
 	}
+	for( ; *q != nil; q = &(*q)->next)
+		if((*q)->prog == p)
+			return 1;
 	n = (Progq*)malloc(sizeof(Progq));
 	if(n == nil)
-		error(exNomem);
+		return 0;
 	n->prog = p;
 	n->next = nil;
-	for( ; *q != nil; q = &(*q)->next)
-		;
 	*q = n;
+	return 1;
+}
+
+void
+cqadd(Progq **q, Prog *p)
+{
+	if(!cqaddok(q, p))
+		error(exNomem);
 }
 void
 cqdel(Progq **q)
@@ -1065,26 +1278,32 @@ cqdel(Progq **q)
 	*q = f->next;
 	free(f);
 }
+/*
+ * p off q, wherever it is.  The last element stays, empty: with p in
+ * every element (an alt with a channel in two of its arms) they were
+ * all freed and the channel left with no queue, which the alt's own
+ * next look at it, and everything after, read through.  A queue that
+ * killcomm has taken away has nothing of p's.
+ */
 void
 cqdelp(Progq **q, Prog *p)
 {
-	Progq *f;
+	Progq *f, **l;
 
-	if((*q)->next == nil){
-		if((*q)->prog == p)
-			(*q)->prog = nil;
-		return;
-	}
-	for( ; *q != nil; ){
-		if((*q)->prog == p){
-			f = *q;
-			*q = (*q)->next;
-			free(f);
+	for(l = q; *l != nil; ){
+		if((*l)->prog != p){
+			l = &(*l)->next;
+			continue;
 		}
-		else
-			q = &(*q)->next;
+		f = *l;
+		if(l == q && f->next == nil){
+			f->prog = nil;
+			return;
+		}
+		*l = f->next;
+		free(f);
 	}
-}	
+}
 OP(isend)
 {
 	Channel *c;
@@ -1097,12 +1316,13 @@ OP(isend)
 	if((p = c->recv->prog) == nil) {
 		if(c->buf != H && cputb(c, R.s))
 			return;
+		/* queued first: refused, nothing has changed (cqaddok) */
+		cqadd(&c->send, currun());
 		p = delrun(Psend);
 		p->ptr = R.s;
 		p->chan = c;	/* for killprog */
-		R.IC = 1;	
+		R.IC = 1;
 		R.t = 1;
-		cqadd(&c->send, p);
 		return;
 	}
 
@@ -1111,12 +1331,12 @@ OP(isend)
 
 	cqdel(&c->recv);
 	if(p->state == Palt)
-		altdone(p->R.s, p, c, 1);
+		altdone(p->reg.s, p, c, 1);
 
 	R.m = &c->mid;
 	R.d = p->ptr;
 	p->ptr = nil;
-	c->mover();
+	c->mover(OPCALL);
 	addrun(p);
 	R.t = 0;
 }
@@ -1132,12 +1352,13 @@ OP(irecv)
 	if((p = c->send->prog) == nil) {
 		if(c->buf != H && cgetb(c, R.d))
 			return;
+		/* queued first: refused, nothing has changed (cqaddok) */
+		cqadd(&c->recv, currun());
 		p = delrun(Precv);
 		p->ptr = R.d;
 		p->chan = c;	/* for killprog */
 		R.IC = 1;
 		R.t = 1;
-		cqadd(&c->recv, p);
 		return;
 	}
 
@@ -1146,7 +1367,7 @@ OP(irecv)
 
 	cqdel(&c->send);
 	if(p->state == Palt)
-		altdone(p->R.s, p, c, 0);
+		altdone(p->reg.s, p, c, 0);
 
 	if(c->buf != H){
 		cgetb(c, R.d);
@@ -1157,7 +1378,7 @@ OP(irecv)
 		R.m = &c->mid;
 		R.s = p->ptr;
 		p->ptr = nil;
-		c->mover();
+		c->mover(OPCALL);
 	}
 	addrun(p);
 	R.t = 0;
@@ -1165,6 +1386,7 @@ OP(irecv)
 int
 csendalt(Channel *c, void *ip, Type *t, int len)
 {
+	RPDECL;
 	REG rsav;
 
 	if(c == H)
@@ -1182,7 +1404,7 @@ csendalt(Channel *c, void *ip, Type *t, int len)
 	rsav = R;
 	R.s = ip;
 	R.d = &c;
-	isend();
+	isend(OPCALL);
 	R = rsav;
 	freeptrs(ip, t);
 	return 1;
@@ -1191,6 +1413,7 @@ csendalt(Channel *c, void *ip, Type *t, int len)
 List*
 cons(ulong size, List **lp)
 {
+	RPDECL;
 	Heap *h;
 	List *lv, *l;
 
@@ -1275,11 +1498,18 @@ OP(consmp)
 	l->t = t;
 	t->ref++;
 }
+/*
+ * hd and tl of nil are asked, not found by the fault: compiled code
+ * calls some of these (headmp), and a fault in the kernel's own C is a
+ * panic in the native kernels.
+ */
 OP(headb)
 {
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	B(d) = *(BYTE*)l->data;
 }
 OP(headw)
@@ -1287,6 +1517,8 @@ OP(headw)
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	W(d) = *(WORD*)l->data;
 }
 OP(headl)
@@ -1294,6 +1526,8 @@ OP(headl)
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	V(d) = *(LONG*)l->data;
 }
 OP(headp)
@@ -1301,14 +1535,18 @@ OP(headp)
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	R.s = l->data;
-	movp();
+	movp(OPCALL);
 }
 OP(headf)
 {
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	F(d) = *(REAL*)l->data;
 }
 OP(headm)
@@ -1316,6 +1554,8 @@ OP(headm)
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	memmove(R.d, l->data, W(m));
 }
 OP(headmp)
@@ -1323,16 +1563,20 @@ OP(headmp)
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	R.s = l->data;
-	movmp();
+	movmp(OPCALL);
 }
 OP(tail)
 {
 	List *l;
 
 	l = L(s);
+	if(l == H)
+		error(exNilref);
 	R.s = &l->tail;
-	movp();
+	movp(OPCALL);
 }
 OP(slicea)
 {
@@ -1484,8 +1728,23 @@ OP(mulx)
 		r <<= p;
 	else
 		r >>= (-p);
-	W(d) = (WORD)r;
+	W(d) = CW(r);
 }
+/*
+ * A fixed-point divide.  By zero it was the host's own trap (an
+ * exception that was not "zero divide", or on arm64 and riscv64 no
+ * exception and 0), and the most negative value over -1 traps too.
+ */
+static LONG
+xdiv(LONG s, LONG y)
+{
+	if(y == 0)
+		error(exZdiv);
+	if(y == -1)
+		return (LONG)(0 - (uvlong)s);
+	return s / y;
+}
+
 OP(divx)
 {
 	WORD p;
@@ -1497,8 +1756,8 @@ OP(divx)
 		s <<= p;
 	else
 		s >>= (-p);
-	s /= (LONG)W(s);
-	W(d) = (WORD)s;
+	s = xdiv(s, (LONG)W(s));
+	W(d) = CW(s);
 }
 OP(cvtxx)
 {
@@ -1511,7 +1770,7 @@ OP(cvtxx)
 		r <<= p;
 	else
 		r >>= (-p);
-	W(d) = (WORD)r;
+	W(d) = CW(r);
 }
 OP(mulx0)
 {
@@ -1531,8 +1790,8 @@ OP(mulx0)
 		r <<= p;
 	else
 		r >>= (-p);
-	r /= (LONG)a;
-	W(d) = (WORD)r;
+	r = xdiv(r, (LONG)a);
+	W(d) = CW(r);
 }
 OP(divx0)
 {
@@ -1552,8 +1811,8 @@ OP(divx0)
 		s <<= p;
 	else
 		s >>= (-p);
-	s /= (LONG)y;
-	W(d) = (WORD)s;
+	s = xdiv(s, (LONG)y);
+	W(d) = CW(s);
 }
 OP(cvtxx0)
 {
@@ -1572,8 +1831,8 @@ OP(cvtxx0)
 		r <<= p;
 	else
 		r >>= (-p);
-	r /= (LONG)a;
-	W(d) = (WORD)r;
+	r = xdiv(r, (LONG)a);
+	W(d) = CW(r);
 }
 OP(mulx1)
 {
@@ -1610,8 +1869,8 @@ OP(mulx1)
 	else
 		r >>= (-p);
 	r += (LONG)v;
-	r /= (LONG)a;
-	W(d) = (WORD)r;
+	r = xdiv(r, (LONG)a);
+	W(d) = CW(r);
 }
 OP(divx1)
 {
@@ -1646,8 +1905,8 @@ OP(divx1)
 		s <<= p;
 	else
 		s >>= (-p);
-	s /= (LONG)y;
-	W(d) = (WORD)s + v;
+	s = xdiv(s, (LONG)y);
+	W(d) = CW(s + v);
 }
 OP(cvtxx1)
 {
@@ -1682,8 +1941,8 @@ OP(cvtxx1)
 	else
 		r >>= (-p);
 	r += (LONG)v;
-	r /= (LONG)a;
-	W(d) = (WORD)r;
+	r = xdiv(r, (LONG)a);
+	W(d) = CW(r);
 }
 /*
 OP(cvtxx)
@@ -1701,7 +1960,7 @@ OP(cvtfx)
 
 	v = F(s)*F(m);
 	v = v < 0 ? v-0.5: v+0.5;
-	W(d) = (WORD)v;
+	W(d) = CW((vlong)v);
 }
 OP(cvtxf)
 {
@@ -1734,6 +1993,43 @@ destroystack(REG *reg)
 
 	ex = reg->EX;
 	reg->EX = nil;
+
+	/*
+	 * A frame not yet called on top: a Prog's time slice can end
+	 * between a frame instruction and its call, and a Prog killed while
+	 * ready is destroyed as it stood (killprog). Freed first, as
+	 * handler() frees one, so what is left is called frames only. When
+	 * the frame began an extension of its own, R.FP is still in the one
+	 * before: the walk below took the new extension's type -- the
+	 * uncalled frame's -- for the first frame of every extension it
+	 * went down through, and freed as pointers what those frames held
+	 * as anything else (a callee frame's address, "alloc:D2B ... in
+	 * main", macOS CI's web_browser_test; an integer: a SEGV).
+	 * tests/kill_uncalled_test.b.
+	 */
+	if(ex != nil && reg->FP != nil) {
+		sx = (Stkext*)ex;
+		/* FP may belong to the preceding separately allocated extension;
+		 * compare addresses as integers, not unrelated C pointers. */
+		if((uintptr)reg->FP < (uintptr)ex || (uintptr)reg->FP >= (uintptr)reg->TS) {
+			t = sx->reg.TR;		/* the extension's only frame */
+			if(t->np)
+				freeptrs(sx->reg.tos.fr, t);
+			ex = sx->reg.EX;
+			free(sx);
+		} else {
+			f = (Frame*)reg->FP;
+			t = f->t;
+			if(t == nil)
+				t = sx->reg.TR;
+			if(reg->FP + t->size < reg->SP) {
+				f = (Frame*)(reg->FP + t->size);	/* frame and mframe set its type */
+				if(f->t != nil && f->t->np)
+					freeptrs(f, f->t);
+			}
+		}
+	}
+
 	while(ex != nil) {
 		sx = (Stkext*)ex;
 		fp = sx->reg.tos.fr;
@@ -1763,22 +2059,37 @@ destroystack(REG *reg)
 Prog*
 isave(void)
 {
+	RPDECL;
 	Prog *p;
 
 	p = delrun(Prelease);
-	p->R = R;
+	/*
+	 * The saved PC is what xec() will jump to when this Prog next
+	 * runs. If it is already misaligned here, the compiled code that
+	 * called into C left it so, and the C caller's address names
+	 * which system call (#635: "misaligned PC in compiled module",
+	 * R.PC one byte below the module's prog, twice on the board).
+	 */
+	if(R.M != H && R.M->compiled && PC_MISALIGNED(R.PC))
+		print("BUG: isave: misaligned R.PC=%p in %s (prog %p) saved from %p\n",
+			R.PC, R.M->m ? R.M->m->name : "?", R.M->m ? (void*)R.M->m->prog : nil,
+			getcallerpc(&p));
+	p->reg = R;
 	return p;
 }
 
 void
 irestore(Prog *p)
 {
-	R = p->R;
+	RPDECL;
+	if(p->reg.M != nil && p->reg.M != H && p->reg.M->compiled && PC_MISALIGNED(p->reg.PC))
+		print("BUG: irestore: prog %d R.PC=%p misaligned\n", p->pid, p->reg.PC);
+	R = p->reg;
 	R.IC = 1;
 }
 
 void
-movtmp(void)		/* Used by send & receive */
+movtmp(OPARGS)		/* Used by send & receive */
 {
 	Type *t;
 
@@ -1810,6 +2121,9 @@ opinit(void)
 {
 	int i;
 
+	if(vm0.vheap == nil)
+		vm0.vheap = heappool;	/* before modinit and the first load allocate in it */
+
 	for(i = 0; i < 256; i++)
 		if(optab[i] == nil)
 			optab[i] = badop;
@@ -1818,9 +2132,27 @@ opinit(void)
 void
 xec(Prog *p)
 {
-	int op;
+	RPDECL;
+	int op, over;
+	Inst *pc0;
+	uchar *fp0;
+	enum { Over = 2 };	/* R.IC while running on to the slice's end */
 
-	R = p->R;
+	/*
+	 * R is p's before the pending Modlink is released, not after.
+	 * Destroying it destroys its module data, and a file descriptor
+	 * there closes with the VM released (freeFD), and release()
+	 * saves R as the running Prog's registers (isave): p's, since p
+	 * is the head of the run queue. With retrelease() first, R still
+	 * held the previous Prog's registers, which became p's, and p
+	 * resumed on another Prog's stack, in its module, with its PC:
+	 * two Progs running one stack, strings freed under their users,
+	 * the heap's free tree corrupted. Only compiled modules defer
+	 * their release, so only -c1 did it (a page load opening many
+	 * TLS connections at once, docs/JS-ENGINE.md).
+	 */
+	R = p->reg;
+	retrelease();
 	R.MP = R.M->MP;
 	R.IC = p->quanta;
 
@@ -1852,12 +2184,44 @@ xec(Prog *p)
 		comvec();
 	}
 	else {
-		do {
-		dec[R.PC->add]();
-		op = R.PC->op;
-		R.PC++;
-		optab[op]();
-	} while(--R.IC != 0);
+		/*
+		 * The slice is R.IC instructions, and it ends only where
+		 * compiled code's would: after a backward branch, a call or
+		 * a return.  It ended wherever the count ran out, between
+		 * any two instructions, and the compiler's code is written
+		 * for a VM that does not do that: an element's address is
+		 * found by one instruction (indx) and used by the next, with
+		 * nothing holding the array meanwhile.  Another Prog run
+		 * between the two could drop the array, and the store went
+		 * into whatever was allocated there.  So when the count is
+		 * down to its last instruction the Prog goes on (over) until
+		 * one that leaves the straight line.  An instruction that
+		 * must stop the Prog now (it has blocked, or changed to a
+		 * compiled module) sets R.IC to 1, as before: that is seen
+		 * as a count that is no longer Over.
+		 */
+		over = 0;
+		for(;;) {
+			if(R.IC == 1 && !over) {
+				over = 1;
+				R.IC = Over;
+			}
+			pc0 = R.PC;
+			fp0 = R.FP;
+			dec[R.PC->add](OPCALL);
+			op = R.PC->op;
+			R.PC++;
+			optab[op](OPCALL);
+			if(!over) {
+				if(--R.IC == 0)
+					break;
+				continue;
+			}
+			if(R.IC != Over || R.PC <= pc0 || R.FP != fp0) {
+				R.IC = 0;
+				break;
+			}
+		}
 	}
 
 	if(R.M->compiled && PC_MISALIGNED(R.PC)) {
@@ -1879,5 +2243,5 @@ xec(Prog *p)
 			}
 		}
 	}
-	p->R = R;
+	p->reg = R;
 }

@@ -1,0 +1,271 @@
+.TH VID9P 4
+.SH NAME
+vid9p \- a video clip, or a host decoder's output, as a feed of frames
+.SH SYNOPSIS
+.B mount {vid9p
+.I file.y4m
+.B } /mnt/video
+.br
+.B mount {vid9p
+[
+.BI -w " secs"
+]
+.B -r
+.I file.y4m
+.B } /mnt/video
+.br
+.B mount {vid9p
+[
+.BI -w " secs"
+]
+.B -c
+.I cmd
+[
+.I arg ...
+]
+.B } /mnt/video
+.SH DESCRIPTION
+.I Vid9p
+serves video as files: raw I420 frames at fixed offsets of one file,
+with the playhead kept in the server so that every viewer shows the
+same frame and anything that can write a file drives playback.
+It is the same tree a camera gives
+.RI ( camsrv (4)),
+so what reads one reads the other:
+.IR wm-camera (1),
+.IR videnc (1),
+.IR i420 (1),
+.IR visionfs (4).
+It serves 9P on its standard input.
+.PP
+The source is YUV4MPEG2 (y4m), 4:2:0, and is named on the command line
+alone, in one of three ways:
+.TP
+.I file.y4m
+The file is read whole and its frames served at any offset; no read
+waits.
+The playhead runs at the file's rate and goes round at its end.
+A file of more than a gigabyte is refused
+.RB ( -r
+replays one of any length).
+.TP
+.BI -r " file.y4m"
+The file is served as a live feed: its frames arrive at its rate, the
+file read round again at its end and the frames numbered on.
+It needs no host, so it stands in for a camera anywhere.
+.TP
+.BI -f " file"
+A live y4m stream is read from
+.IR file :
+a phone's camera
+.RB ( "-f '#Λ/y4m'" ,
+.IR video (3)),
+a fifo, a pipe's end.
+.TP
+.BI -c " cmd arg ..."
+A host command is run through
+.IR os (1),
+with
+.B /dev/null
+as its input, and the y4m it writes on its standard output is the feed,
+live, until the command ends.
+.PP
+A live feed keeps its last
+.I secs
+seconds of frames (default 60, never fewer than 8 frames;
+.B "-w 0"
+keeps them all, in memory).
+.B -w
+must come first, and means nothing for a file read whole.
+With no source, or one that fails,
+.I vid9p
+serves the tree with no frames; a file that cannot be read or is not
+y4m is reported on its standard error.
+.PP
+The tree is one directory,
+.BR 0 :
+.TF 0/status
+.PD
+.TP
+.B 0/fmt
+One line,
+.IB "w h " i420 " fps" \fR.
+.TP
+.B 0/frame
+The frames.
+A frame is
+.IR w * h *3/2
+bytes (Y, then U, then V), and frame
+.I n
+is the bytes at offset
+.IR n * framesize ,
+counted from the feed's first frame whatever has been dropped since.
+On a live feed a read past the newest frame waits for it, and returns
+no bytes once the feed has ended; a read below the frames kept is the
+error
+.BR "frame expired" .
+On a live feed that keeps a window, a read does not cross a frame's end.
+.TP
+.B 0/status
+One line: the word
+.BR ready ,
+.B streaming
+or
+.BR "no source" ,
+then
+.BI w= " " h= " " framesize= ,
+.BI frames= n
+(frames so far; the next is frame
+.IR n ),
+.BI first= n
+(the oldest frame kept),
+.B eof=
+(1 when no more frames will come),
+.B state=playing
+or
+.BR paused ,
+.BI pos= n
+(the playhead, a frame's number),
+.BI t= ms
+(the playhead as a time) and
+.B follow=
+(1 when the playhead keeps to a live feed's newest frame).
+One open reads one line; a read at offset 0 takes it afresh.
+.TP
+.B 0/ctl
+Read, the commands it takes.
+Written, one command, which moves the playhead for every viewer:
+.RS
+.TF "seek ms"
+.PD
+.TP
+.B play
+Run from where it is.
+.TP
+.B pause
+Hold.
+.TP
+.B stop
+A file: hold at frame 0.
+A live feed: back to the newest frame, running.
+.TP
+.B live
+Follow the newest frame.
+.TP
+.BI seek " ms"
+Go to that time from the feed's start;
+.BI + ms
+and
+.BI - ms
+go that far from the playhead.
+It is held to the frames kept, and stops following a live feed unless
+it lands on the newest frame.
+.RE
+.IP
+Anything else is an error, among them
+.BR open ,
+.B replay
+and
+.B play
+with an argument: the source is not set through
+.BR ctl .
+.TP
+.B 0/layer
+An empty directory.
+What is to be drawn over the frames is bound or mounted here
+.RI ( layers (2),
+.IR layerfs (4)).
+.PP
+The playhead does not change what
+.B frame
+gives: a viewer reads
+.B pos
+from
+.B status
+and then that frame.
+.PP
+The files are the user's who started the server;
+.B ctl
+is mode 664, the rest read-only.
+.B Ctl
+names no file and no command, so a feed can be exported, or posted
+.RI ( post (1)),
+to those who should only steer it; posted
+.BR -r ,
+they only watch.
+The command of
+.B -c
+runs on the host with the emulator's rights.
+.PP
+.I Vid9p
+ends, with its decoder, when its mount goes.
+.SH EXAMPLES
+A clip mounted, its playhead held one second in, and that frame turned
+into a picture:
+.IP
+.EX
+mkdir -p /mnt/video
+mount {vid9p clip.y4m} /mnt/video
+cat /mnt/video/0/fmt
+echo pause > /mnt/video/0/ctl
+echo seek 1000 > /mnt/video/0/ctl
+cat /mnt/video/0/status
+.EE
+.PP
+For a clip of 32 by 16 at 5 frames a second,
+.B fmt
+reads
+.B "32 16 i420 5"
+and
+.B status
+.IP
+.EX
+ready w=32 h=16 framesize=768 frames=10 first=0 eof=1 state=paused pos=5 t=1000 follow=0
+.EE
+.PP
+Frame 5 alone:
+.IP
+.EX
+dd -if /mnt/video/0/frame -bs 768 -skip 5 -count 1 > frame5
+.EE
+.PP
+The clip as a camera's stand-in, keeping ten seconds, and a host
+decoder's output keeping two minutes:
+.IP
+.EX
+mount {vid9p -w 10 -r clip.y4m} /mnt/video
+mount {vid9p -w 120 -c vdec rtsp://cam --y4m -} /mnt/video
+.EE
+.SH SOURCE
+.B /appl/cmd/vid9p.b
+.SH SEE ALSO
+.IR i420 (1),
+.IR post (1),
+.IR videnc (1),
+.IR wm-camera (1),
+.IR layers (2),
+.IR camsrv (4),
+.IR layerfs (4),
+.IR visionfs (4)
+.SH DIAGNOSTICS
+A command refused by
+.B ctl
+is the write's error, beginning
+.BR vid9p: .
+A file that fails as a source is reported on standard error only; the
+mount succeeds, and
+.B status
+begins
+.BR "no source" .
+.SH BUGS
+Only the first of the options is looked at:
+.B -w
+after
+.B -r
+or
+.B -c
+is taken for the file or the command.
+.br
+The frame rate is the whole number before the colon of the header's
+.B F
+field; a rate that is not between 1 and 120 is played at 25.

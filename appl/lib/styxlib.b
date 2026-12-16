@@ -84,16 +84,22 @@ Styxserver.reply(srv: self ref Styxserver, m: ref Rmsg): int
 {
 	if (DEBUG) 
 		sys->fprint(sys->fildes(2), "%s\n", m.text());
+	if(srv.msize == 0)
+		m = ref Rmsg.Error(m.tag, "Tversion not seen");
 	a := m.pack();
 	if(a == nil)
 		return -1;
+	if(srv.msize != 0 && len a > srv.msize){
+		m = ref Rmsg.Error(m.tag, "Styx reply didn't fit");
+		a = m.pack();
+	}
 	return sys->write(srv.fd, a, len a);
 }
 
 Styxserver.devversion(srv: self ref Styxserver, m: ref Tmsg.Version): int
 {
 	if(srv.msize <= 0)
-		srv.msize = Styx->MAXRPC;
+		srv.msize = Styx->DEFMSIZE;
 	(msize, version) := styx->compatible(m, srv.msize, Styx->VERSION);
 	if(msize < 128){
 		srv.reply(ref Rmsg.Error(m.tag, "unusable message size"));
@@ -304,7 +310,7 @@ Styxserver.devopen(srv: self ref Styxserver, m: ref Tmsg.Open,
 	}
 	c.open = 1;
 	c.mode = omode;
-	srv.reply(ref Rmsg.Open(m.tag, c.qid, Styx->MAXFDATA));
+	srv.reply(ref Rmsg.Open(m.tag, c.qid, Styx->DEFIOUNIT));
 	return c;
 }
 

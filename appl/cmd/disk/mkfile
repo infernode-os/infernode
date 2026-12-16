@@ -1,10 +1,12 @@
 <$ROOT/mkconfig
 
 DIRS=\
+	gefs\
 	prep\
 
 TARG=\
 	kfs.dis\
+	fsbench.dis\
 	mbr.dis\
 	mkext.dis\
 	mkfs.dis\
@@ -18,8 +20,13 @@ SYSMODULES=\
 	draw.m\
 	bufio.m\
 	string.m\
+	daytime.m\
+	disks.m\
+	styx.m\
 
 DISBIN=$ROOT/dis/disk
+
+MODULES=
 
 <$ROOT/mkfiles/mkdis
 <$ROOT/mkfiles/mksubdirs

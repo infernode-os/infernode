@@ -1,0 +1,130 @@
+.TH 2FA 8
+.SH NAME
+2fa \- enrol a security key (YubiKey) as second factor for the secstore login, add a backup key, or remove it
+.SH SYNOPSIS
+.B 2fa
+[
+.B status
+|
+.B enroll
+|
+.B addkey
+|
+.B disable
+]
+.SH DESCRIPTION
+.I 2fa
+manages the second factor of the current user's
+.IR secstore (1)
+account on this machine.
+An enrolled account's key file
+.RB ( factotum )
+is encrypted under a random data key, and the data key is wrapped in
+slots kept under
+.BI /usr/inferno/secstore/ user /2fa\fR:
+one for each security key, which unwraps it with a secret only that
+key gives (FIDO2
+.BR hmac-secret ,
+on a touch), and one under a recovery passphrase.
+The password alone then no longer opens the account at login.
+.PP
+It is run in a session after login, with
+.IR secstored (8)
+running on this machine
+.RB ( tcp!localhost!5356 ),
+and asks for what it needs on standard input.
+The security key is reached through the
+.B #h
+device, bound at
+.BR /mnt/2fa .
+.TP
+.B status
+(the default) print the account, whether it is enrolled, and whether a
+key is present:
+.RS
+.IP
+.EX
+account inferno: 2fa-enrolled=0  key-present=1
+.EE
+.RE
+.TP
+.B enroll
+Bind the key that is plugged in (only that one should be) to the
+account.
+Asks for the secstore password, a recovery passphrase to set, and the
+key's FIDO2 PIN; with a PIN the credential requires it at every login,
+with none a touch is enough.
+The key is touched twice: to make the credential, and to wrap the data
+key.
+The account is left as it was if any step fails.
+.TP
+.B addkey
+Add a second key to an enrolled account, so that losing one does not
+lock it.
+Asks for the secstore password, the recovery passphrase (which is what
+authorizes it; the first key need not be present) and the new key's
+PIN.
+.TP
+.B disable
+Put the account back under the password alone and remove the slots.
+Asks for the secstore password, the recovery passphrase (left blank if
+an enrolled key is present) and the PIN.
+.PP
+The recovery passphrase is the only way in when no enrolled key is at
+hand, and
+.I 2fa
+keeps no copy of it.
+.PP
+Where auditing is on
+.RB ( /usr/inferno/audit/on
+exists),
+.BR enroll ,
+.B addkey
+and
+.B disable
+are refused unless
+.B /mnt/audit/log
+can be written, and
+.B enroll
+and
+.B disable
+are recorded there
+.RI ( auditfs (4))
+with source
+.BR 2fa .
+.SH FILES
+.TF /usr/inferno/secstore/user/2fa
+.TP
+.BI /usr/inferno/secstore/ user /2fa
+the account's slots.
+.TP
+.B /mnt/2fa
+the security-key device.
+.SH SOURCE
+.B /appl/cmd/2fa.b
+.br
+.B /appl/lib/twofa.b
+.br
+.B /appl/lib/twofaslot.b
+.SH SEE ALSO
+.IR secstore (1),
+.IR logon (1),
+.IR secstored (8),
+.IR auditfs (4),
+.B /docs/second-factor-auth.md
+(the design),
+.B /docs/yubikey-2fa-operations.md
+(procedures)
+.SH DIAGNOSTICS
+Failures are reported on standard error with their reason.
+The exit status is set only for an audit refusal
+.RB (`` "audit required" '');
+a failed enrolment, or a word that is no command, leaves it empty.
+.SH BUGS
+The password, passphrase and PIN are read as ordinary lines: they are
+echoed.
+.PP
+.B addkey
+writes no audit record.
+.PP
+An emulator built without libfido2 reports no key present.

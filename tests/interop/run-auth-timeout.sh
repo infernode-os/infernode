@@ -25,8 +25,8 @@ case "$MODE" in
 	*) echo "usage: run-auth-timeout.sh [port] [concurrency|rate]" >&2; exit 2 ;;
 esac
 case "$KIND" in
-	listen)     LISTEN_CMD="listen -sv $LIMIT_ARGS -T 5000 -a aes_256_cbc -a sha256 -k $KEY tcp!*!$PORT {cat /dev/user > $IDENTITY; export /lib &}" ;;
-	styxlisten) LISTEN_CMD="styxlisten -sv $LIMIT_ARGS -T 5000 -a aes_256_cbc -a sha256 -k $KEY tcp!*!$PORT export /lib" ;;
+	listen)     LISTEN_CMD="listen -sv $LIMIT_ARGS -T 5000 -a aes_256_gcm -k $KEY tcp!*!$PORT {cat /dev/user > $IDENTITY; export /lib &}" ;;
+	styxlisten) LISTEN_CMD="styxlisten -sv $LIMIT_ARGS -T 5000 -a aes_256_gcm -k $KEY tcp!*!$PORT export /lib" ;;
 	*) echo "usage: run-auth-timeout.sh [port] [concurrency|rate] [listen|styxlisten]" >&2; exit 2 ;;
 esac
 KEY_HOST="$ROOT$KEY"
@@ -51,6 +51,14 @@ trap cleanup EXIT
 
 mkdir -p "$ROOT/tmp" "$ROOT$MNT"
 rm -f "$KEY_HOST" "$IDENTITY_HOST" "$OUT"
+# listen's authenticated command runs as the certificate identity, not the
+# emulator's host owner.  Pre-create this observation file writable so the
+# identity assertion tests setid rather than the host-backed /tmp directory's
+# create permission.
+if [ "$KIND" = listen ]; then
+	: >"$IDENTITY_HOST"
+	chmod 666 "$IDENTITY_HOST"
+fi
 
 cat >"$SERVER_RC" <<EOF
 load std
@@ -84,9 +92,18 @@ def connect():
     s.settimeout(3)
     return s
 
+def auth_version(s):
+    frame = b""
+    while len(frame) < 6:
+        part = s.recv(6 - len(frame))
+        if not part:
+            break
+        frame += part
+    return frame
+
 held = [connect() for _ in range(admitted)]
 for i, s in enumerate(held):
-    frame = s.recv(6)
+    frame = auth_version(s)
     if not frame.startswith(b"0001\n"):
         print(f"FAIL: held client {i} expected auth version frame, got {frame!r}")
         sys.exit(1)
@@ -104,7 +121,7 @@ if data:
 held[0].close()
 time.sleep(1.2)
 replacement = connect()
-frame = replacement.recv(6)
+frame = auth_version(replacement)
 if not frame.startswith(b"0001\n"):
     print(f"FAIL: released pre-auth slot was not reusable: {frame!r}")
     sys.exit(1)
@@ -132,7 +149,7 @@ grep -q "$LIMIT_LOG" "$OUT" || {
 
 cat >"$CLIENT_RC" <<EOF
 load std
-if {mount -k $KEY -C 'aes_256_cbc sha256' tcp!127.0.0.1!$PORT $MNT} {echo MOUNT-OK} {echo MOUNT-FAIL; raise 'fail:mount'}
+if {mount -k $KEY -C aes_256_gcm tcp!127.0.0.1!$PORT $MNT} {echo MOUNT-OK} {echo MOUNT-FAIL; raise 'fail:mount'}
 if {cmp $MNT/ndb/inferno /lib/ndb/inferno} {echo AUTH-TIMEOUT-PASS} {echo AUTH-TIMEOUT-DIFF}
 EOF
 

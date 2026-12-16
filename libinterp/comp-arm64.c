@@ -10,8 +10,16 @@
 #include "interp.h"
 #include "raise.h"
 
+/*
+ * INFERNO_NATIVE: built into a bare-metal kernel (os/), which has no
+ * mmap and needs none. See the allocation sites below.
+ */
+#ifdef INFERNO_NATIVE
+extern void	cacheiflush(void*, ulong);
+#else
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 /*
  * Apple's per-thread W^X JIT controls (pthread_jit_write_protect_np and
@@ -93,6 +101,7 @@ enum
 	WRTPC	= (1<<2),
 	TCHECK	= (1<<3),
 	NEWPC	= (1<<4),
+	MODCHK	= (1<<7),	/* the op may have made R.M an interpreted module (IMCALL) */
 	DBRAN	= (1<<5),
 	THREOP	= (1<<6),
 
@@ -106,6 +115,8 @@ enum
 	MacMFRA,
 	MacRELQ,
 	MacBNDS,
+	MacZDIV,
+	MacNIL,
 	NMACRO
 };
 
@@ -282,7 +293,17 @@ enum
  */
 static	u32int*	code;
 static	u32int*	base;
+static	ulong	codesize;	/* bytes at base, until the module has them */
+static	u32int*	comptmp;	/* pass 0's scratch */
 static	ulong*	patch;
+static	int	incompile;	/* #635 tripwire: compile() is not reentrant */
+static	int	toofar;		/* a conditional branch out of its 19 bits: compile fails, the module interpreted */
+
+void
+compiledone(void)
+{
+	incompile = 0;
+}
 static	ulong	codeoff;
 static	int	pass;
 static	Module*	mod;
@@ -301,11 +322,25 @@ static	void	macfram(void);
 static	void	macmfra(void);
 static	void	macrelq(void);
 static	void	macbounds(void);
+static	void	maczdiv(void);
+static	void	macnil(void);
 static	void	movmem(Inst*);
 static	void	mid(Inst*, int, int);
 static	void	mem(int, long, int, int);
+
+/*
+ * X20 = &R. On the native kernel R is the running VM's, found through
+ * the core's Mach (x28, offset 0: include/interp.h), so it is loaded
+ * from there, which a process moved to another core still gets right.
+ * Hosted, R is a global and its address a constant.
+ */
+#ifdef VMREGPERMACH
+#define	LOADRREG()	mem(Ldw, 0, 28, RREG)
+#else
+#define	LOADRREG()	con((uvlong)&R, RREG)
+#endif
 static	void	memfl(int, long, int, int);
-static	void	bcondbra(int, int);
+static	void	faultif(int, int);
 static	void	bradis(int);
 static	void	bramac(int);
 static	void	blmac(int);
@@ -329,6 +364,8 @@ static struct
 	{ MacMFRA,	macmfra,	"MFRA" },
 	{ MacRELQ,	macrelq,	"RELQ" },
 	{ MacBNDS,	macbounds,	"BNDS" },
+	{ MacZDIV,	maczdiv,	"ZDIV" },
+	{ MacNIL,	macnil,		"NIL" },
 };
 
 /*
@@ -345,6 +382,7 @@ rmcall(void)
 {
 	Frame *f;
 	Prog *p;
+	Inst *lr;
 
 	if((void*)R.dt == H)
 		error(exModule);
@@ -354,7 +392,21 @@ rmcall(void)
 		error(exModule);
 
 	f->mr = nil;
+	/*
+	 * R.PC before the caller's every handler, while the builtin runs:
+	 * an exception it raises (exBounds from utfbytes, out of memory,
+	 * an interrupted call) is then matched not with this frame, the
+	 * builtin's, but through its lr with the caller's pc and frame, as
+	 * the interpreter's mcall has it. R.PC was whatever was last
+	 * punted: inside the caller's handler block, the handler was taken
+	 * with this frame for the caller's, its locals' zeroing and the
+	 * exception written into the builtin's frame, and the caller went
+	 * on in it (destroy of nil; a nil R.FP in compiled code: tests
+	 * jit_builtinexc_test.b, tools/sysfuzz -P, the native chaos build).
+	 */
+	R.PC = (Inst*)R.M->prog;
 	((void(*)(Frame*))R.dt)(f);
+	lr = f->lr;
 	R.SP = (uchar*)f;
 	R.FP = f->fp;
 	if(f->t == nil)
@@ -362,8 +414,22 @@ rmcall(void)
 	else
 		freeptrs(f, f->t);
 	p = currun();
-	if(p->kill != nil)
+	if(p->kill != nil){
+		/*
+		 * A kill that came while the call blocked (exprog, killprog
+		 * of a released Prog) is raised here, in the caller's frame,
+		 * as OP(mcall) raises it. Compiled code keeps the pc in a
+		 * register, and R.PC was whatever it last was: the handler
+		 * matched that with this frame, took another function's
+		 * handler for it, and freed what that function's locals
+		 * would be, here C addresses and nils (destroy of nil:
+		 * sysfuzz, kill with exceptions propagate while a group's
+		 * Progs export and mount). The call's return address is the
+		 * caller's pc.
+		 */
+		R.PC = lr;
 		error(p->kill);
+	}
 }
 
 static void
@@ -400,10 +466,172 @@ urk(char *s)
 	error(exCompile);
 }
 
+/*
+ * The instruction a branch goes to, as an index into patch[].  load.c
+ * makes a destination an address, and checks it, only where it is an
+ * immediate: any other mode is whatever the file's operand bytes
+ * were, which was subtracted from the module's start and patch[] read
+ * there.  limbo writes no such branch.
+ */
+static int
+brpc(Inst *i)
+{
+	uvlong o;
+
+	if(UXDST(i->add) != DST(AIMM))
+		urk("branch destination");
+	o = (uvlong)((uchar*)i->d.ins - (uchar*)mod->prog);
+	if(o % sizeof(Inst) != 0 || o/sizeof(Inst) >= (uvlong)mod->nprog)
+		urk("branch destination");
+	return o/sizeof(Inst);
+}
+
+/*
+ * The table of a case or goto, in the module's data: the word that
+ * counts its entries is off bytes from the operand, the first entry
+ * hdr words after that, an entry is width words, and more words follow
+ * the last (a case's default).  nil if the operand is not module data
+ * or the table is not all inside it: load.c looks at no table, and one
+ * was marked and relocated wherever a file's operand said it was.  A
+ * count that tabreloc has marked is read as the count it stands for.
+ */
+static WORD*
+modtab(Inst *i, int off, int hdr, int width, int more)
+{
+	WORD *c, l;
+	uvlong o, dsize, room;
+
+	if(UXDST(i->add) != DST(AMP) || mod->origmp == H || mod->ntype < 1 || mod->type[0] == nil)
+		return nil;
+	dsize = mod->type[0]->size;
+	o = (uvlong)(i->d.ind + off);
+	if(o >= dsize || o % sizeof(WORD) != 0)
+		return nil;
+	room = (dsize - o)/sizeof(WORD);
+	if(room < hdr + more)
+		return nil;
+	c = (WORD*)(mod->origmp + o);
+	l = *c;
+	if(l < 0)
+		l = -(l+1);
+	if((uvlong)l > (room - hdr - more)/width)
+		return nil;
+	return c + hdr;
+}
+
+/*
+ * A table as limbo writes one: n entries whose pc (the word at pcoff
+ * of each) is an instruction of this module.  Looked at in pass 0,
+ * before there is anything to undo; patch[] was indexed by whatever
+ * was there.
+ */
+static void
+tabcheck(WORD *t, WORD n, int width, int pcoff)
+{
+	WORD *e;
+
+	if(t == nil || n < 0)
+		urk("table");
+	for(e = t + n*width; t < e; t += width)
+		if(t[pcoff] < 0 || t[pcoff] >= mod->nprog)
+			urk("table pc");
+}
+
+static void
+relocpc(WORD *w)
+{
+	if(*w >= 0 && *w < mod->nprog)
+		*w = RELPC(patch[*w]);
+}
+
+static void
+caserelocate(WORD *t, int hdr, int width)
+{
+	WORD *e, l;
+
+	if(t == nil || (l = t[-hdr]) >= 0)
+		return;
+	l = -(l+1);
+	t[-hdr] = l;
+	for(e = t + l*width; t < e; t += width)
+		relocpc(&t[2]);
+	/* -1: no default, a pick with every tag (limbo/com.c): never taken */
+	relocpc(t);
+}
+
+/*
+ * The pcs in the module's case and goto tables made addresses of its
+ * new code.  This is done last, when nothing can stop the compile:
+ * the passes used to mark and relocate the tables as they met them,
+ * and a compile that then failed (a type's code that could not be
+ * made) left the module to be interpreted with addresses where its
+ * tables had pcs.  Its next case jumped to prog + an address.
+ *
+ * A table two instructions name is relocated once: all are marked
+ * first, by a count made negative, and a marked one is relocated and
+ * its count put back.  A goto's count is cleared instead: nothing
+ * reads it again.
+ */
+static void
+tabreloc(void)
+{
+	Inst *i, *ie;
+	WORD *t, *e, l;
+
+	ie = mod->prog + mod->nprog;
+	for(i = mod->prog; i < ie; i++){
+		t = nil;
+		switch(i->op){
+		case ICASE:
+		case ICASEC:
+			t = modtab(i, 0, 1, 3, 1);
+			break;
+		case ICASEL:
+			t = modtab(i, 0, 2, 4, 1);
+			if(t != nil)
+				t--;	/* the count is two words before the entries */
+			break;
+		}
+		if(t != nil && t[-1] >= 0)
+			t[-1] = -t[-1]-1;
+	}
+	for(i = mod->prog; i < ie; i++){
+		switch(i->op){
+		case ICASE:
+		case ICASEC:
+			caserelocate(modtab(i, 0, 1, 3, 1), 1, 3);
+			break;
+		case ICASEL:
+			caserelocate(modtab(i, 0, 2, 4, 1), 2, 4);
+			break;
+		case IGOTO:
+			t = modtab(i, -(int)sizeof(WORD), 1, 1, 0);
+			if(t == nil || (l = t[-1]) <= 0)
+				break;
+			t[-1] = 0;
+			for(e = t + l; t < e; t++)
+				relocpc(t);
+			break;
+		}
+	}
+}
+
 static void
 bounds(void)
 {
 	error(exBounds);
+}
+
+static void
+zdiv(void)
+{
+	error(exZdiv);
+}
+
+static void
+nilref(void)
+{
+	error(exNilref);
 }
 
 /*
@@ -420,55 +648,36 @@ con(uvlong val, int rd)
 }
 
 /*
- * bcondbra — emit B.cond to a macro.
+ * faultif — call fault macro macidx if cond holds.
  *
- * ARM64 B.cond has a 19-bit signed immediate (±1MB byte range), but
- * macros sit at the very end of the JIT'd module and large modules
- * (limbo.dis pushes the bounds-check macro past 1MB) can place them
- * out of B.cond reach. When that happens we emit a long-form
- * trampoline:
+ * Always two slots, the same in both passes:
  *
- *     B.<inv_cond> +2     ; skip the unconditional B if !cond
- *     B            target ; 26-bit imm = ±128MB, easily reaches macro
- *     ; fallthrough is the instruction after the B
+ *     B.<inv_cond> +2     ; no fault: skip the call
+ *     BL           macro  ; 26-bit imm = ±128MB, reaches the macros
  *
- * To keep pass 0 (sizing) and pass 1 (emit) layouts in lock-step we
- * always reserve TWO instruction slots for bcondbra. The short-form
- * case pads with a NOP so patch[] / macro[] positions stay valid.
- *
- * Refs: INFR-22.
+ * It is a call, not a branch, so the macro has the link: a PC inside
+ * the faulting Dis instruction, which it stores as R.PC for handler().
+ * This was a B.cond straight to the macro (bcondbra, INFR-22 for its
+ * reach); the macro then raised the error with R.PC still naming the
+ * last call, so handler() looked in the wrong place, and a {...}
+ * exception block around an out-of-range index did not catch it.
  */
 static void
-bcondbra(int cond, int macidx)
+faultif(int cond, int macidx)
 {
 	long off;
 
+	BCOND(cond ^ 1, 2);
 	if(pass == 0) {
-		/* reserve two slots; pass 1 picks short or long form */
-		BCOND(cond, 0);
-		NOP_INSN();
+		BL_IMM(0);
 		return;
 	}
 	off = ((long)(IA(macro, macidx)) - (long)(code + codeoff)) >> 2;
-	if(off <= 0x3FFFF && off >= -0x40000) {
-		/* short form: direct B.cond + NOP padding */
-		BCOND(cond, off);
-		NOP_INSN();
-		return;
-	}
-	/*
-	 * long form: invert condition, fall through to the unconditional
-	 * B when cond is true. The B's offset is one instruction past the
-	 * BCOND we're about to emit, so subtract 1 from `off`.
-	 */
-	BCOND(cond ^ 1, 2);
-	off -= 1;
 	if(off > 0x1FFFFFF || off < -0x2000000) {
-		print("bcondbra long-form overflow: off=%ld macidx=%d\n",
-			off, macidx);
-		urk("bcondbra: branch too far even in long form");
+		print("faultif overflow: off=%ld macidx=%d\n", off, macidx);
+		urk("faultif: branch too far");
 	}
-	B_IMM(off);
+	BL_IMM(off);
 }
 
 /*
@@ -868,9 +1077,21 @@ schedcheck(Inst *i)
  * punt — fall back to C interpreter for an instruction.
  */
 static void
-punt(Inst *i, int m, void (*fn)(void))
+punt(Inst *i, int m, void (*fn)(OPARGS))
 {
 	ulong pc;
+
+	/*
+	 * R.PC is always written for a real instruction, not only for the
+	 * ops that read it: an op that raises (a string index, a slice, a
+	 * conversion) then leaves R.PC inside this instruction, and the
+	 * exception finds this instruction's handler, as comp-riscv64.c's
+	 * puntop does.  It was written for WRTPC ops only, so a string
+	 * index out of range inside a {...} exception block was not caught
+	 * (tests/jit_bounds_test.b).  macret's dummy IRET is not one.
+	 */
+	if(i >= mod->prog && i < mod->prog + mod->nprog)
+		m |= WRTPC;
 
 	if(m & SRCOP) {
 		if(UXSRC(i->add) == SRC(AIMM))
@@ -890,7 +1111,7 @@ punt(Inst *i, int m, void (*fn)(void))
 		mem(Stw, O(REG, PC), RREG, RA0);
 	}
 	if(m & DBRAN) {
-		pc = patch[i->d.ins - mod->prog];
+		pc = patch[brpc(i)];
 		literal(RELPC(pc), O(REG, d));
 	}
 
@@ -915,9 +1136,12 @@ punt(Inst *i, int m, void (*fn)(void))
 
 	mem(Stw, O(REG, FP), RREG, RFP);
 	con((uvlong)fn, RTA);
+#ifdef VMREGPERMACH
+	MOV_REG(0, RREG);	/* the op's argument: its VM's registers (opreg.h) */
+#endif
 	BLR_REG(RTA);
 
-	con((uvlong)&R, RREG);
+	LOADRREG();
 
 	if(m & TCHECK) {
 		mem(Ldw, O(REG, t), RREG, RA0);
@@ -930,6 +1154,25 @@ punt(Inst *i, int m, void (*fn)(void))
 	mem(Ldw, O(REG, MP), RREG, RMP);
 
 	if(m & NEWPC) {
+		/*
+		 * IMCALL is punted, and OP(mcall) leaves R.M the callee and
+		 * R.PC its entry. If the callee was compiled that is native
+		 * code and the branch below is right; if it was not -- the
+		 * JIT switched off at run time, or a module built with
+		 * limbo -C -- R.PC is a Dis Inst array, and branching to it
+		 * executes bytecode as instructions: a kernel panic on the
+		 * board and a SEGV in JIT code hosted (#687). The interpreter
+		 * takes it from here instead, through xpc, exactly as
+		 * macret() hands a return to an interpreted caller back.
+		 * amd64 inlines the call and makes the same test.
+		 */
+		if(m & MODCHK) {
+			mem(Ldw, O(REG, M), RREG, RA0);
+			mem(Ldw32, O(Modlink, compiled), RA0, RA0);
+			CBNZ_X(RA0, 3);
+			mem(Ldw, O(REG, xpc), RREG, RTA);
+			BR_REG(RTA);
+		}
 		mem(Ldw, O(REG, PC), RREG, RTA);
 		BR_REG(RTA);
 	}
@@ -950,6 +1193,33 @@ swapbraop(int b)
 	return b;
 }
 
+/*
+ * condbra — B.cond to a Dis instruction.  The displacement is 19 bits
+ * of instructions, a megabyte either way, and was masked to that with
+ * no check: a conditional branch over more code (one function with an
+ * `if' around some thousands of statements) went somewhere else in the
+ * module.  Such a module is not compiled; the unconditional branches
+ * reach 128MB, more than a module's code may be.
+ */
+static void
+condbra(int r, Inst *i)
+{
+	long off;
+	int dst;
+
+	dst = brpc(i);
+	if(pass == 0) {
+		BCOND(r, 0);
+		return;
+	}
+	off = ((long)(IA(patch, dst)) - (long)(code + codeoff)) >> 2;
+	if(off > 0x3FFFF || off < -0x40000) {
+		toofar = 1;
+		off = 0;
+	}
+	BCOND(r, off);
+}
+
 static void
 cbra(Inst *i, int r)
 {
@@ -958,15 +1228,7 @@ cbra(Inst *i, int r)
 	opwld(i, Ldw, RA0);
 	mid(i, Ldw, RA1);
 	CMP_REG(RA0, RA1);
-	{
-		long off;
-		if(pass == 0) {
-			BCOND(r, 0);
-		} else {
-			off = ((long)(IA(patch, i->d.ins - mod->prog)) - (long)(code + codeoff)) >> 2;
-			BCOND(r, off);
-		}
-	}
+	condbra(r, i);
 }
 
 static void
@@ -977,15 +1239,7 @@ cbrab(Inst *i, int r)
 	opwld(i, Ldb, RA0);
 	mid(i, Ldb, RA1);
 	CMP_REG(RA0, RA1);
-	{
-		long off;
-		if(pass == 0) {
-			BCOND(r, 0);
-		} else {
-			off = ((long)(IA(patch, i->d.ins - mod->prog)) - (long)(code + codeoff)) >> 2;
-			BCOND(r, off);
-		}
-	}
+	condbra(r, i);
 }
 
 static void
@@ -996,15 +1250,7 @@ cbral(Inst *i, int r)
 	opwld(i, Ldw, RA0);
 	mid(i, Ldw, RA1);
 	CMP_REG(RA0, RA1);
-	{
-		long off;
-		if(pass == 0) {
-			BCOND(r, 0);
-		} else {
-			off = ((long)(IA(patch, i->d.ins - mod->prog)) - (long)(code + codeoff)) >> 2;
-			BCOND(r, off);
-		}
-	}
+	condbra(r, i);
 }
 
 static void
@@ -1015,15 +1261,7 @@ cbraf(Inst *i, int r)
 	opflld(i, Ldw, FA0);
 	midfl(i, Ldw, FA1);
 	FCMP_D(FA0, FA1);
-	{
-		long off;
-		if(pass == 0) {
-			BCOND(r, 0);
-		} else {
-			off = ((long)(IA(patch, i->d.ins - mod->prog)) - (long)(code + codeoff)) >> 2;
-			BCOND(r, off);
-		}
-	}
+	condbra(r, i);
 }
 
 /*
@@ -1032,67 +1270,60 @@ cbraf(Inst *i, int r)
 static void
 comcase(Inst *i, int w)
 {
-	int l;
-	WORD *t, *e;
+	WORD *t;
+
+	/*
+	 * The table is checked here and left as it is: tabreloc makes
+	 * its pcs addresses when the compile is sure to finish.
+	 */
+	if(pass == 0) {
+		t = modtab(i, 0, 1, 3, 1);
+		if(t == nil)
+			urk("case table");
+		tabcheck(t, t[-1], 3, 2);
+		if(t[t[-1]*3] >= mod->nprog)	/* the default; -1 for none */
+			urk("case default");
+	}
 
 	if(w != 0) {
 		opwld(i, Ldw, RA1);
 		opwst(i, Lea, RA3);
 		bramac(MacCASE);
 	}
-
-	t = (WORD*)(mod->origmp + i->d.ind + IBY2WD);
-	l = t[-1];
-
-	if(pass == 0) {
-		if(l >= 0)
-			t[-1] = -l - 1;
-		return;
-	}
-	if(l >= 0)
-		return;
-	t[-1] = -l - 1;
-	e = t + t[-1] * 3;
-	while(t < e) {
-		t[2] = RELPC(patch[t[2]]);
-		t += 3;
-	}
-	t[0] = RELPC(patch[t[0]]);
 }
 
 static void
 comcasel(Inst *i)
 {
-	int l;
-	WORD *t, *e;
+	WORD *t;
 
 	/* casel table (limbo dis.c Tcasel, 64-bit): count in a 2*IBY2WD
 	 * slot, then per case [lo][hi][pc+pad] — a 4-WORD stride with the
 	 * pc at t[2]. The old walk patched the 32-bit stride-6 shape and
 	 * corrupted module data whenever a module used `case big`
-	 * (INFR-355). */
-	t = (WORD*)(mod->origmp + i->d.ind + 2*IBY2WD);
-	l = t[-2];
-	if(pass == 0) {
-		if(l >= 0)
-			t[-2] = -l - 1;
+	 * (INFR-355). Checked here, relocated by tabreloc. */
+	if(pass != 0)
 		return;
-	}
-	if(l >= 0)
-		return;
-	t[-2] = -l - 1;
-	e = t + t[-2] * 4;
-	while(t < e) {
-		t[2] = RELPC(patch[t[2]]);
-		t += 4;
-	}
-	t[0] = RELPC(patch[t[0]]);
+	t = modtab(i, 0, 2, 4, 1);
+	if(t == nil)
+		urk("casel table");
+	tabcheck(t, t[-2], 4, 2);
+	if(t[t[-2]*4] >= mod->nprog)	/* the default; -1 for none */
+		urk("casel default");
 }
 
 static void
 comgoto(Inst *i)
 {
-	WORD *t, *e;
+	WORD *t;
+
+	/* the table is checked here; tabreloc relocates it */
+	if(pass == 0) {
+		t = modtab(i, -(int)sizeof(WORD), 1, 1, 0);
+		if(t == nil)
+			urk("goto table");
+		tabcheck(t, t[-1], 1, 0);
+	}
 
 	opwld(i, Ldw, RA1);		/* index */
 	opwst(i, Lea, RA0);		/* table base */
@@ -1102,17 +1333,6 @@ comgoto(Inst *i)
 	ADD_REG(RA0, RA0, RA1);
 	LDR_UOFF(RTA, RA0, 0);
 	BR_REG(RTA);
-
-	if(pass == 0)
-		return;
-
-	t = (WORD*)(mod->origmp + i->d.ind);
-	e = t + t[-1];
-	t[-1] = 0;
-	while(t < e) {
-		t[0] = RELPC(patch[t[0]]);
-		t++;
-	}
 }
 
 /*
@@ -1149,10 +1369,11 @@ commframe(Inst *i)
 	PATCH_BCOND(mlnil);
 	con(RELPC(patch[i - mod->prog + 1]), RA1);
 	mem(Stw, O(REG, st), RREG, RA1);
+	mem(Stw, O(REG, PC), RREG, RA1);	/* R.PC as punt writes it: rmfram can raise (comp-amd64.c framepc) */
 	bramac(MacMFRA);
 
 	PATCH_BCOND(punt_lab);
-	blmac(MacFRAM);
+	blmac(MacFRAM);	/* it sets R.PC if it must extend the stack */
 	opwst(i, Stw, RA2);
 }
 
@@ -1270,6 +1491,16 @@ comp(Inst *i)
 		bradis(i->d.ins - mod->prog);
 		return;
 	case ICALL:
+	/*
+	 * A call to an earlier address -- every recursive call is one -- is a
+	 * backward branch as far as the interpreter's time slice goes: without
+	 * this a recursion with no loop in it never gave up the VM, and
+	 * jitbench's fib(30) held a Zero 2 W's for 4.7 s (amd64's ICALL falls
+	 * into IJMP's check).  Before the frame is linked, so a reschedule
+	 * resumes with the caller's frame, as schedcheck saves it.
+	 */
+	if(RESCHED)
+		schedcheck(i);
 		opwld(i, Ldw, RA0);
 		con(RELPC(patch[i - mod->prog + 1]), RA1);
 		mem(Stw, O(Frame, lr), RA0, RA1);
@@ -1288,7 +1519,7 @@ comp(Inst *i)
 		}
 		tinit[i->s.imm] = 1;
 		con((uvlong)mod->type[i->s.imm], RA3);
-		blmac(MacFRAM);
+		blmac(MacFRAM);	/* it sets R.PC if it must extend the stack */
 		opwst(i, Stw, RA2);
 		return;
 	case ICASE:
@@ -1350,7 +1581,7 @@ comp(Inst *i)
 		int flags = SRCOP|DSTOP;
 		switch(i->op) {
 		case IMCALL:
-			flags = SRCOP|DSTOP|THREOP|WRTPC|NEWPC;
+			flags = SRCOP|DSTOP|THREOP|WRTPC|NEWPC|MODCHK;
 			break;
 		case ISEND: case IRECV: case IALT:
 			flags = SRCOP|DSTOP|TCHECK|WRTPC;
@@ -1406,7 +1637,7 @@ comp(Inst *i)
 
 	/* ---- Punted opcodes ---- */
 	case IMCALL:
-		punt(i, SRCOP|DSTOP|THREOP|WRTPC|NEWPC, optab[i->op]);
+		punt(i, SRCOP|DSTOP|THREOP|WRTPC|NEWPC|MODCHK, optab[i->op]);
 		break;
 	case ISEND:
 	case IRECV:
@@ -1542,40 +1773,64 @@ comp(Inst *i)
 		opwst(i, Stw, RA0);
 		break;
 	case IMOVPC:
-		con((uvlong)&mod->prog[i->s.imm], RA0);
+		/*
+		 * The address of the code for that pc, as the other code
+		 * generators store: it was the address of the Dis
+		 * instruction, which compile() frees.  And the pc is the
+		 * file's: it was not looked at.
+		 */
+		if(UXSRC(i->add) != SRC(AIMM) || i->s.imm < 0 || i->s.imm >= mod->nprog)
+			urk("movpc");
+		con(RELPC(patch[i->s.imm]), RA0);
 		opwst(i, Stw, RA0);
 		break;
 
 	/* ---- Arithmetic (word) ---- */
+	/*
+	 * Every w result is sign-extended before it is stored: a Limbo int
+	 * is 32 bits living in a 64-bit slot, and the slot must hold it
+	 * canonically or 64-bit compares and conversions read junk (CW()
+	 * in xec.c says why). A 64-bit operation followed by SXTW is
+	 * exactly 32-bit wraparound.
+	 */
 	case IADDW:
 		mid(i, Ldw, RA1);
 		opwld(i, Ldw, RA0);
 		ADD_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case ISUBW:
 		mid(i, Ldw, RA1);
 		opwld(i, Ldw, RA0);
 		SUB_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case IMULW:
 		opwld(i, Ldw, RA1);
 		mid(i, Ldw, RA0);
 		MUL_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case IDIVW:
 		opwld(i, Ldw, RA1);
 		mid(i, Ldw, RA0);
+		CMP_IMM32(RA1, 0);	/* SDIV does not trap */
+		faultif(EQ, MacZDIV);
 		SDIV_REG(RA0, RA0, RA1);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case IMODW:
 		opwld(i, Ldw, RA1);
 		mid(i, Ldw, RA0);
+		CMP_IMM32(RA1, 0);	/* SDIV does not trap */
+		faultif(EQ, MacZDIV);
 		SDIV_REG(RA2, RA0, RA1);
 		MSUB_REG(RA0, RA1, RA2, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 
@@ -1601,12 +1856,16 @@ comp(Inst *i)
 	case IDIVB:
 		opwld(i, Ldb, RA1);
 		mid(i, Ldb, RA0);
+		CMP_IMM(RA1, 0);	/* SDIV does not trap */
+		faultif(EQ, MacZDIV);
 		SDIV_REG(RA0, RA0, RA1);
 		opwst(i, Stb, RA0);
 		break;
 	case IMODB:
 		opwld(i, Ldb, RA1);
 		mid(i, Ldb, RA0);
+		CMP_IMM(RA1, 0);	/* SDIV does not trap */
+		faultif(EQ, MacZDIV);
 		SDIV_REG(RA2, RA0, RA1);
 		MSUB_REG(RA0, RA1, RA2, RA0);
 		opwst(i, Stb, RA0);
@@ -1634,12 +1893,16 @@ comp(Inst *i)
 	case IDIVL:
 		opwld(i, Ldw, RA1);
 		mid(i, Ldw, RA0);
+		CMP_IMM(RA1, 0);	/* SDIV does not trap */
+		faultif(EQ, MacZDIV);
 		SDIV_REG(RA0, RA0, RA1);
 		opwst(i, Stw, RA0);
 		break;
 	case IMODL:
 		opwld(i, Ldw, RA1);
 		mid(i, Ldw, RA0);
+		CMP_IMM(RA1, 0);	/* SDIV does not trap */
+		faultif(EQ, MacZDIV);
 		SDIV_REG(RA2, RA0, RA1);
 		MSUB_REG(RA0, RA1, RA2, RA0);
 		opwst(i, Stw, RA0);
@@ -1650,18 +1913,21 @@ comp(Inst *i)
 		mid(i, Ldw, RA1);
 		opwld(i, Ldw, RA0);
 		AND_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case IORW:
 		mid(i, Ldw, RA1);
 		opwld(i, Ldw, RA0);
 		ORR_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case IXORW:
 		mid(i, Ldw, RA1);
 		opwld(i, Ldw, RA0);
 		EOR_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 
@@ -1710,18 +1976,22 @@ comp(Inst *i)
 		mid(i, Ldw, RA1);
 		opwld(i, Ldw, RA0);
 		LSLV_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case ISHRW:
 		mid(i, Ldw, RA1);
 		opwld(i, Ldw, RA0);
 		ASRV_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case ILSRW:
+		/* logical: shift the 32-bit value zero-extended, or the slot's sign bits would shift in */
 		mid(i, Ldw, RA1);
-		opwld(i, Ldw, RA0);
+		opwld(i, Ldw32, RA0);
 		LSRV_REG(RA0, RA1, RA0);
+		SXTW(RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 
@@ -1898,15 +2168,25 @@ comp(Inst *i)
 	case IJMP:
 		if(RESCHED)
 			schedcheck(i);
-		bradis(i->d.ins - mod->prog);
+		bradis(brpc(i));
 		break;
 	case ICALL:
+	/*
+	 * A call to an earlier address -- every recursive call is one -- is a
+	 * backward branch as far as the interpreter's time slice goes: without
+	 * this a recursion with no loop in it never gave up the VM, and
+	 * jitbench's fib(30) held a Zero 2 W's for 4.7 s (amd64's ICALL falls
+	 * into IJMP's check).  Before the frame is linked, so a reschedule
+	 * resumes with the caller's frame, as schedcheck saves it.
+	 */
+	if(RESCHED)
+		schedcheck(i);
 		opwld(i, Ldw, RA0);
 		con(RELPC(patch[i - mod->prog + 1]), RA1);
 		mem(Stw, O(Frame, lr), RA0, RA1);
 		mem(Stw, O(Frame, fp), RA0, RFP);
 		MOV_REG(RFP, RA0);
-		bradis(i->d.ins - mod->prog);
+		bradis(brpc(i));
 		break;
 	case IRET:
 		mem(Ldw, O(Frame, t), RFP, RA1);
@@ -1917,9 +2197,12 @@ comp(Inst *i)
 			punt(i, SRCOP|DSTOP, optab[i->op]);
 			break;
 		}
+		/* the type's number is the file's: tinit[] was written and type[] read wherever it said */
+		if(i->s.imm < 0 || i->s.imm >= mod->ntype || mod->type[i->s.imm] == nil)
+			urk("frame type");
 		tinit[i->s.imm] = 1;
 		con((uvlong)mod->type[i->s.imm], RA3);
-		blmac(MacFRAM);
+		blmac(MacFRAM);	/* it sets R.PC if it must extend the stack */
 		opwst(i, Stw, RA2);
 		break;
 
@@ -1930,7 +2213,7 @@ comp(Inst *i)
 	case IINDB:
 		opwld(i, Ldw, RA0);
 		CMN_IMM(RA0, 1);
-		bcondbra(EQ, MacBNDS);
+		faultif(EQ, MacBNDS);
 		if(bflag)
 			mem(Ldw, O(Array, len), RA0, RA2);
 		mem(Ldw, O(Array, data), RA0, RA0);
@@ -1944,8 +2227,20 @@ comp(Inst *i)
 		}
 		if(UXDST(i->add) == DST(AIMM)) {
 			if(bflag) {
-				CMP_IMM(RA2, i->d.imm);
-				bcondbra(LS, MacBNDS);
+				/*
+				 * CMP (immediate) takes 12 bits: a negative
+				 * or larger literal index (a[-1], a[5000])
+				 * would be encoded into the wrong instruction.
+				 * Sign-extended into a register it compares
+				 * unsigned with the length like any other.
+				 */
+				if(i->d.imm >= 0 && i->d.imm < 4096)
+					CMP_IMM(RA2, i->d.imm);
+				else {
+					con((uvlong)(vlong)i->d.imm, RCON);
+					CMP_REG(RA2, RCON);
+				}
+				faultif(LS, MacBNDS);
 			}
 			{
 				long off = (r > 0) ? ((long)i->d.imm << r) : i->d.imm;
@@ -1961,7 +2256,7 @@ comp(Inst *i)
 			SXTW(RA1, RA1);	/* index is Dis int (32-bit) */
 			if(bflag) {
 				CMP_REG(RA2, RA1);
-				bcondbra(LS, MacBNDS);
+				faultif(LS, MacBNDS);
 			}
 			if(r > 0) {
 				con(r, RCON);
@@ -1974,13 +2269,13 @@ comp(Inst *i)
 	case IINDX:
 		opwld(i, Ldw, RA0);
 		CMN_IMM(RA0, 1);
-		bcondbra(EQ, MacBNDS);
+		faultif(EQ, MacBNDS);
 		opwst(i, Ldw, RA1);
 		SXTW(RA1, RA1);	/* index is Dis int (32-bit) */
 		if(bflag) {
 			mem(Ldw, O(Array, len), RA0, RA2);
 			CMP_REG(RA2, RA1);
-			bcondbra(LS, MacBNDS);
+			faultif(LS, MacBNDS);
 		}
 		mem(Ldw, O(Array, t), RA0, RA2);
 		mem(Ldw, O(Array, data), RA0, RA0);
@@ -1997,7 +2292,7 @@ comp(Inst *i)
 	case ITAIL:
 		opwld(i, Ldw, RA0);
 		CMN_IMM(RA0, 1);
-		bcondbra(EQ, MacBNDS);
+		faultif(EQ, MacNIL);
 		mem(Ldw, O(List, tail), RA0, RA1);
 		goto movp;
 	case IMOVP:
@@ -2006,7 +2301,7 @@ comp(Inst *i)
 	case IHEADP:
 		opwld(i, Ldw, RA0);
 		CMN_IMM(RA0, 1);
-		bcondbra(EQ, MacBNDS);
+		faultif(EQ, MacNIL);
 		mem(Ldw, OA(List, data), RA0, RA1);
 	movp:
 		CMN_IMM(RA1, 1);
@@ -2028,14 +2323,14 @@ comp(Inst *i)
 	case IHEADF:
 		opwld(i, Ldw, RA0);
 		CMN_IMM(RA0, 1);
-		bcondbra(EQ, MacBNDS);
+		faultif(EQ, MacNIL);
 		mem(Ldw, OA(List, data), RA0, RA0);
 		opwst(i, Stw, RA0);
 		break;
 	case IHEADB:
 		opwld(i, Ldw, RA0);
 		CMN_IMM(RA0, 1);
-		bcondbra(EQ, MacBNDS);
+		faultif(EQ, MacNIL);
 		mem(Ldb, OA(List, data), RA0, RA0);
 		opwst(i, Stb, RA0);
 		break;
@@ -2044,7 +2339,7 @@ comp(Inst *i)
 	case IHEADM:
 		opwld(i, Ldw, RA1);
 		CMN_IMM(RA1, 1);
-		bcondbra(EQ, MacBNDS);
+		faultif(EQ, MacNIL);
 		ADD_IMM(RA1, RA1, OA(List, data));
 		movmem(i);
 		break;
@@ -2114,22 +2409,35 @@ comp(Inst *i)
 /*
  * preamble — comvec entry/exit trampoline (allocated once).
  */
-static void
+static int
 preamble(void)
 {
 	ulong sz;
 	u32int *start, *xpc_loc, *epilogue;
 
 	if(comvec)
-		return;
+		return 1;
 
 	sz = 64 * sizeof(u32int);
-#ifdef APPLE_JIT
+#ifdef INFERNO_NATIVE
+	/*
+	 * No mmap on bare metal, and no need for one: the kernel maps all
+	 * RAM without PXN/UXN, so ordinary kernel memory is already
+	 * executable. That is RWX everywhere -- a weaker posture than the
+	 * hosted builds, which deliberately keep JIT pages off the heap
+	 * (see the module-code site below). Making it W^X here means an
+	 * executable-only pool and page-granular mappings; this port maps
+	 * in 2MB blocks today.
+	 */
+	comvec = malloc(sz);
+	if(comvec == nil)
+		return 0;
+#elif defined(APPLE_JIT)
 	comvec = mmap(0, sz, PROT_READ|PROT_WRITE|PROT_EXEC,
 			MAP_PRIVATE|MAP_ANON|MAP_JIT, -1, 0);
 	if(comvec == MAP_FAILED) {
 		comvec = nil;
-		error(exNomem);
+		return 0;
 	}
 	pthread_jit_write_protect_np(0);
 #else
@@ -2137,7 +2445,7 @@ preamble(void)
 			MAP_PRIVATE|MAP_ANON, -1, 0);
 	if(comvec == MAP_FAILED) {
 		comvec = nil;
-		error(exNomem);
+		return 0;
 	}
 #endif
 
@@ -2152,7 +2460,7 @@ preamble(void)
 	*code++ = 0xA9024FF6;	/* STP X22, X19, [SP, #32] */
 
 	/* RREG = &R */
-	con((uvlong)&R, RREG);
+	LOADRREG();
 
 	/* R.xpc = epilogue (placeholder, patched below) */
 	xpc_loc = code;
@@ -2180,7 +2488,9 @@ preamble(void)
 		code = save;
 	}
 
-#ifdef APPLE_JIT
+#ifdef INFERNO_NATIVE
+	cacheiflush(start, sz);
+#elif defined(APPLE_JIT)
 	pthread_jit_write_protect_np(1);
 	sys_icache_invalidate(start, sz);
 #else
@@ -2193,39 +2503,61 @@ preamble(void)
 		for(k = 0; k < code - start; k++)
 			print("  %.8p  %.8ux\n", &start[k], start[k]);
 	}
+	return 1;
 }
 
 /*
  * Macro implementations.
  */
+/*
+ * Free-pointer macro: drop one reference to the heap cell in RA0.
+ *
+ * The shape is comp-amd64.c's, and the two things it gets right are
+ * both load-bearing. The test is "ref == 1" BEFORE any decrement, and
+ * the last-reference path does not store one: destroy() in heap.c
+ * does its own --ref, so a macro that stored ref-1 first would hand
+ * it a zero, the unsigned decrement would wrap, and the cell would
+ * read as referenced for ever. And the flags the branch consumes are
+ * set by the compare on the refcount, not left over from the nil
+ * check. The previous version did SUB_IMM (which sets no flags) and
+ * then BCOND(NE) on the nil check's flags, always NE for a non-nil
+ * pointer, so rdestroy was unreachable and no compiled code ever ran
+ * a destructor: a dropped fd stayed open until the collector found
+ * it. Found by reading; confirmed by etherusb's #l handoff, whose
+ * endpoint stayed "inuse" after fd = nil.
+ */
 static void
 macfrp(void)
 {
-	u32int *nilcheck, *notzero;
+	u32int *nilcheck, *lastref;
 
-	CMN_IMM(RA0, 1);
+	CMN_IMM(RA0, 1);		/* H is (void*)-1: nothing to count */
 	nilcheck = code;
 	BCOND(EQ, 0);
 
 	mem(Ldw, O(Heap, ref) - sizeof(Heap), RA0, RA2);
+	CMP_IMM(RA2, 1);
+	lastref = code;
+	BCOND(EQ, 0);
+
+	/* ref > 1: one fewer, and done */
 	SUB_IMM(RA2, RA2, 1);
 	mem(Stw, O(Heap, ref) - sizeof(Heap), RA0, RA2);
-	notzero = code;
-	BCOND(NE, 0);
+	RET_X30();
 
-	/* ref == 0: save state, call rdestroy */
+	/* ref == 1: save state, let rdestroy take the last one */
+	PATCH_BCOND(lastref);
 	mem(Stw, O(REG, FP), RREG, RFP);
 	mem(Stw, O(REG, s), RREG, RA0);
 	mem(Stw, O(REG, st), RREG, 30);
 	con((uvlong)rdestroy, RTA);
 	BLR_REG(RTA);
-	con((uvlong)&R, RREG);
+	LOADRREG();
 	mem(Ldw, O(REG, st), RREG, 30);
 	mem(Ldw, O(REG, FP), RREG, RFP);
 	mem(Ldw, O(REG, MP), RREG, RMP);
 
 	PATCH_BCOND(nilcheck);
-	PATCH_BCOND(notzero);
 	RET_X30();
 }
 
@@ -2238,18 +2570,17 @@ maccolr(void)
 	ADD_IMM(RA0, RA0, 1);
 	mem(Stw, O(Heap, ref) - sizeof(Heap), RA1, RA0);
 
+	/* the running VM's colours, X20-relative: X20 is its Vm (interp.h) */
 	mem(Ldw32, O(Heap, color) - sizeof(Heap), RA1, RA0);
-	con((uvlong)&mutator, RA2);
-	mem(Ldw32, 0, RA2, RA2);
+	mem(Ldw32, O(Vm, vmutator), RREG, RA2);
 	CMP_REG(RA0, RA2);
 	done = code;
 	BCOND(EQ, 0);
 
 	con(propagator, RA2);
 	mem(Stw32, O(Heap, color) - sizeof(Heap), RA1, RA2);
-	con((uvlong)&nprop, RA2);
 	con(1, RA0);
-	mem(Stw32, 0, RA2, RA0);
+	mem(Stw32, O(Vm, vnprop), RREG, RA0);
 
 	PATCH_BCOND(done);
 	RET_X30();
@@ -2259,7 +2590,7 @@ static void
 macret(void)
 {
 	u32int *notypelab, *nodestroylab, *nofplab, *nomrlab, *noreflab;
-	u32int *linterp;
+	u32int *linterp, *nolrlab;
 	Inst dummy;
 
 	CBZ_X(RA1, 0);
@@ -2292,9 +2623,17 @@ macret(void)
 	CBZ_X(RA3, 0);
 	linterp = code - 1;
 
-	/* Compiled: call destroy, jump to lr */
-	BLR_REG(RA0);
+	/*
+	 * Compiled: call destroy, jump to lr.  R.SP comes down to the
+	 * frame before destroy runs, as OP(ret) does it, on all three
+	 * paths here.  destroy can release the VM (closing a file in
+	 * freeFD), and the collector on another thread then walks this
+	 * Prog's frames up to R.SP (gc.c, rootset): left above, it walks
+	 * the frame being destroyed and marks the cells already freed
+	 * out of it, writing into the pool's free blocks.
+	 */
 	mem(Stw, O(REG, SP), RREG, RFP);
+	BLR_REG(RA0);
 	mem(Ldw, O(Frame, lr), RFP, RA1);
 	mem(Ldw, O(Frame, fp), RFP, RFP);
 	mem(Stw, O(REG, FP), RREG, RFP);
@@ -2302,8 +2641,8 @@ macret(void)
 
 	/* Not compiled: return to interpreter */
 	PATCH_BCOND(linterp);
-	BLR_REG(RA0);
 	mem(Stw, O(REG, SP), RREG, RFP);
+	BLR_REG(RA0);
 	mem(Ldw, O(Frame, lr), RFP, RA1);
 	mem(Ldw, O(Frame, fp), RFP, RFP);
 	mem(Stw, O(REG, PC), RREG, RA1);
@@ -2311,12 +2650,33 @@ macret(void)
 	mem(Ldw, O(REG, xpc), RREG, RTA);
 	BR_REG(RTA);
 
+	/*
+	 * No mr: a return within the module, which is every return of a
+	 * recursive function. The module is the one running, so it is
+	 * compiled and lr is native code: call destroy and jump to lr, as
+	 * amd64's macret does. This used to punt to OP(ret) and re-enter
+	 * through R.PC, a C call and a dispatch on every such return, and
+	 * recursion ran no faster than the interpreter (#689). lr is
+	 * tested before destroy is called, so the punt below never runs
+	 * destroy twice.
+	 */
+	PATCH_BCOND(nomrlab);
+	mem(Ldw, O(Frame, lr), RFP, RA1);
+	CBZ_X(RA1, 0);
+	nolrlab = code - 1;
+	mem(Stw, O(REG, SP), RREG, RFP);
+	BLR_REG(RA0);
+	mem(Ldw, O(Frame, lr), RFP, RA1);
+	mem(Ldw, O(Frame, fp), RFP, RFP);
+	mem(Stw, O(REG, FP), RREG, RFP);
+	BR_REG(RA1);
+
 	/* Punt fallback */
 	PATCH_BCOND(notypelab);
 	PATCH_BCOND(nodestroylab);
 	PATCH_BCOND(nofplab);
-	PATCH_BCOND(nomrlab);
 	PATCH_BCOND(noreflab);
+	PATCH_BCOND(nolrlab);
 	dummy.add = AXNON;
 	punt(&dummy, TCHECK|NEWPC, optab[IRET]);
 }
@@ -2392,7 +2752,7 @@ macmcal(void)
 	mem(Stw, O(REG, dt), RREG, RA0);
 	con((uvlong)rmcall, RTA);
 	BLR_REG(RTA);
-	con((uvlong)&R, RREG);
+	LOADRREG();
 	mem(Ldw, O(REG, st), RREG, 30);
 	mem(Ldw, O(REG, FP), RREG, RFP);
 	mem(Ldw, O(REG, MP), RREG, RMP);
@@ -2409,7 +2769,7 @@ macmcal(void)
 	mem(Stw, O(REG, dt), RREG, RA0);
 	con((uvlong)rmcall, RTA);
 	BLR_REG(RTA);
-	con((uvlong)&R, RREG);
+	LOADRREG();
 	mem(Ldw, O(REG, st), RREG, 30);
 	mem(Ldw, O(REG, FP), RREG, RFP);
 	mem(Ldw, O(REG, MP), RREG, RMP);
@@ -2465,9 +2825,19 @@ macfram(void)
 	mem(Stw, O(REG, s), RREG, RA3);
 	mem(Stw, O(REG, FP), RREG, RFP);
 	mem(Stw, O(REG, st), RREG, 30);
+	/*
+	 * R.PC for extend, whose allocation refused raises "out of memory"
+	 * and is looked for at R.PC (stale, another frame's handler took
+	 * it: comp-amd64.c framepc). The return address is inside the
+	 * IFRAME or MFRAME that called, as good to the handler as punt's
+	 * next instruction, and stored here, on the rare path: stored
+	 * before every call it cost recursive calls 6% (jitbench2's fib
+	 * on the native kernel under -icount).
+	 */
+	mem(Stw, O(REG, PC), RREG, 30);
 	con((uvlong)extend, RTA);
 	BLR_REG(RTA);
-	con((uvlong)&R, RREG);
+	LOADRREG();
 	mem(Ldw, O(REG, st), RREG, 30);
 	mem(Ldw, O(REG, FP), RREG, RFP);
 	mem(Ldw, O(REG, s), RREG, RA2);
@@ -2484,7 +2854,7 @@ macmfra(void)
 	mem(Stw, O(REG, st), RREG, 30);
 	con((uvlong)rmfram, RTA);
 	BLR_REG(RTA);
-	con((uvlong)&R, RREG);
+	LOADRREG();
 	mem(Ldw, O(REG, st), RREG, 30);
 	mem(Ldw, O(REG, FP), RREG, RFP);
 	mem(Ldw, O(REG, MP), RREG, RMP);
@@ -2504,11 +2874,39 @@ macrelq(void)
 	BR_REG(RTA);
 }
 
+/*
+ * The fault macros.  Reached by faultif's BL from inside the faulting
+ * instruction, so X30 is a PC in that instruction: handler() takes
+ * R.PC as a return address, subtracts one and lands inside it.  R.FP
+ * is stored too, as the riscv64 JIT does, so the search starts from
+ * the frame the fault is in.
+ */
+static void
+macfault(void (*fn)(void))
+{
+	mem(Stw, O(REG, FP), RREG, RFP);
+	mem(Stw, O(REG, PC), RREG, 30);	/* R.PC = LR (X30) */
+	con((uvlong)fn, RTA);
+	BLR_REG(RTA);
+	*code++ = 0xD4200000;	/* BRK #0: fn raises, it does not return */
+}
+
 static void
 macbounds(void)
 {
-	con((uvlong)bounds, RTA);
-	BLR_REG(RTA);
+	macfault(bounds);
+}
+
+static void
+maczdiv(void)
+{
+	macfault(zdiv);
+}
+
+static void
+macnil(void)
+{
+	macfault(nilref);
 }
 
 /*
@@ -2572,6 +2970,11 @@ comd(Type *t)
 #define TYPECOM_PERPTR	24
 #define TYPECOM_SLACK	1024
 
+#define Typejithdr	16	/* the mapping's length, in front of a type's code; keeps the code 16-aligned */
+
+/* a type whose code typecom could not make for want of memory: compile fails, the module interpreted */
+static int typecomfailed;
+
 void
 typecom(Type *t)
 {
@@ -2592,12 +2995,12 @@ typecom(Type *t)
 	 * (INFR-421; the amd64 side of the same defect faulted outright).
 	 */
 	if(t->np < 0 || (uvlong)t->np * 8 * TYPECOM_PERPTR > 16*1024*1024)
-		error(exNomem);
+		{ typecomfailed = 1; return; }
 	need = TYPECOM_FIXED + (ulong)t->np * 8 * TYPECOM_PERPTR;
 
 	tmp = mallocz((need + TYPECOM_SLACK) * sizeof(u32int), 0);
 	if(tmp == nil)
-		error(exNomem);
+		{ typecomfailed = 1; return; }
 
 	code = tmp;
 	comi(t);
@@ -2618,28 +3021,46 @@ typecom(Type *t)
 	}
 	free(tmp);
 
-	sz = n * sizeof(u32int);
+	/*
+	 * The code is a mapping of its own, and a mapping is unmapped by
+	 * length, which Type does not carry: so the length goes in a header
+	 * in front of the code, where freetypejit() finds it.
+	 */
+	sz = n * sizeof(u32int) + Typejithdr;
 
-#ifdef APPLE_JIT
+	/*
+	 * No memory for it is a compile that fails, like the two above:
+	 * these three returned as though the type had its code, the
+	 * module was compiled, and its frame instruction called the
+	 * type's initialize, which was nil.
+	 */
+#ifdef INFERNO_NATIVE
+	start = malloc(sz);
+	if(start == nil)
+		{ typecomfailed = 1; return; }
+#elif defined(APPLE_JIT)
 	start = mmap(0, sz, PROT_READ|PROT_WRITE|PROT_EXEC,
 			MAP_PRIVATE|MAP_ANON|MAP_JIT, -1, 0);
 	if(start == MAP_FAILED)
-		return;
+		{ typecomfailed = 1; return; }
 	pthread_jit_write_protect_np(0);
 #else
 	start = mmap(0, sz, PROT_READ|PROT_WRITE|PROT_EXEC,
 			MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
 	if(start == MAP_FAILED)
-		return;
+		{ typecomfailed = 1; return; }
 #endif
 
-	code = start;
+	*(ulong*)start = sz;
+	code = (u32int*)((uchar*)start + Typejithdr);
 	t->initialize = code;
 	comi(t);
 	t->destroy = code;
 	comd(t);
 
-#ifdef APPLE_JIT
+#ifdef INFERNO_NATIVE
+	cacheiflush(start, sz);
+#elif defined(APPLE_JIT)
 	pthread_jit_write_protect_np(1);
 	sys_icache_invalidate(start, sz);
 #else
@@ -2671,6 +3092,27 @@ patchex(Module *m, ulong *p)
 }
 
 /*
+ * Release a type's compiled initialize/destroy code: a mapping, with
+ * its length in the header typecom() put in front of it.
+ */
+void
+freetypejit(Type *t)
+{
+	uchar *base;
+
+	if(t == nil || t->initialize == nil)
+		return;
+	base = (uchar*)t->initialize - Typejithdr;
+#ifdef INFERNO_NATIVE
+	free(base);		/* typecom() took it from the pool: there is no mmap in a kernel */
+#else
+	munmap(base, *(ulong*)base);
+#endif
+	t->initialize = nil;
+	t->destroy = nil;
+}
+
+/*
  * Release a compiled module's executable text.  Called from freemod()
  * when the module's last reference goes away (INFR-421).  Without it
  * every compiled module's mapping leaked for the life of the process.
@@ -2680,7 +3122,55 @@ freejitcode(void *p, ulong size)
 {
 	if(p == nil || size == 0)
 		return;
+#ifdef INFERNO_NATIVE
+	/* the text came from malloc: see the allocation sites above */
+	USED(size);
+	free(p);
+#else
 	munmap(p, size);
+#endif
+}
+
+/*
+ * What a compile holds, given back, and its state as it was before:
+ * for every way out of compile() that is not a module compiled.
+ */
+static void
+compclean(void)
+{
+	free(patch);
+	patch = nil;
+	free(tinit);
+	tinit = nil;
+	free(comptmp);
+	comptmp = nil;
+	if(base != nil && codesize != 0) {
+#ifdef INFERNO_NATIVE
+		free(base);
+#else
+#ifdef APPLE_JIT
+		pthread_jit_write_protect_np(1);
+#endif
+		munmap(base, codesize);
+#endif
+	}
+	base = nil;
+	codesize = 0;
+	mod = nil;
+	compiledone();
+}
+
+/*
+ * For libcompile's error label (emu/port/discall.c, os/port/discall.c):
+ * the code generator raises for an instruction it will not compile, and
+ * a fault in it is raised too.  compile() has no label of its own, so
+ * what it had allocated stayed allocated, and incompile stayed set: the
+ * next compile, of any module, panicked on it.
+ */
+void
+compileabort(void)
+{
+	compclean();
 }
 
 int
@@ -2689,34 +3179,38 @@ compile(Module *m, int size, Modlink *ml)
 	Link *l;
 	Modl *e;
 	int i, n;
-	u32int *s, *tmp = nil;
-
-	/* JIT enabled */
-	ulong codesize = 0;
-
+	u32int *s, *tmp;
 	ulong tmpsize;
 
-	base = nil;
+	/*
+	 * #635 tripwires. The compiler's state -- base, patch, mod, code
+	 * -- is static: a second compile() entered before the first has
+	 * returned would relocate the first module's entries with the
+	 * second's tables, and every compiled address is base+patch[idx],
+	 * so a wrong table gives exactly the "prog - 1" the board keeps
+	 * printing (patch[idx] read as all-ones). Say so at once.
+	 */
+	if(incompile)
+		panic("compile: re-entered while compiling %s (this: %s)", mod? mod->name : "?", m->name);
+	compclean();
+	incompile = 1;
+	mod = m;
+	toofar = 0;
 	patch = mallocz((size + 1) * sizeof(*patch), 0);
 	tinit = malloc(m->ntype * sizeof(*tinit));
-	/* Size tmp buffer proportional to module: each Dis instruction can
-	 * expand to many ARM64 instructions (especially case statements).
-	 * Use 64 ARM64 instructions per Dis instruction as upper bound,
-	 * with a minimum of 8192. */
-	if(size > 0 && (ulong)size > ((ulong)-1) / 64) {
-		/* overflow check */
-		goto bad;
-	}
-	tmpsize = size * 64;
-	if(tmpsize < 8192)
-		tmpsize = 8192;
-	tmp = malloc(tmpsize * sizeof(u32int));
+	/* Pass 0 generates each instruction, then each macro, into tmp
+	 * from its start to measure it, so tmp holds one at a time and its
+	 * size does not depend on the module's (upstream's is 4096 words).
+	 * One that does not fit is caught below. */
+	tmpsize = 8192;
+	comptmp = malloc(tmpsize * sizeof(u32int));
+	tmp = comptmp;
 	if(tinit == nil || patch == nil || tmp == nil)
 		goto bad;
 
-	preamble();
+	if(!preamble())
+		goto bad;
 
-	mod = m;
 	n = 0;
 	pass = 0;
 	nlit = 0;
@@ -2754,6 +3248,11 @@ compile(Module *m, int size, Modlink *ml)
 		codeoff = n;
 		code = tmp;
 		mactab[i].gen();
+		if(code - tmp >= (int)tmpsize) {
+			print("JIT: macro %d overflow tmp buffer (%lud >= %lud)\n",
+				i, (ulong)(code - tmp), tmpsize);
+			goto bad;
+		}
 		macro[mactab[i].idx] = n;
 		n += code - tmp;
 	}
@@ -2768,7 +3267,11 @@ compile(Module *m, int size, Modlink *ml)
 		codesize += pagesz;	/* extra guard page */
 	}
 
-#ifdef APPLE_JIT
+#ifdef INFERNO_NATIVE
+	base = malloc(codesize);
+	if(base == nil)
+		goto bad;
+#elif defined(APPLE_JIT)
 	base = mmap(0, codesize, PROT_READ|PROT_WRITE|PROT_EXEC,
 			MAP_PRIVATE|MAP_ANON|MAP_JIT, -1, 0);
 	if(base == MAP_FAILED) {
@@ -2797,7 +3300,13 @@ compile(Module *m, int size, Modlink *ml)
 
 	pass = 1;
 	nlit = 0;
-	litpool = (ulong*)(base + n);
+	/*
+	 * The literals are 8 bytes each and C reads them through the
+	 * addresses stored in R.s and R.d: the pool starts on an 8-byte
+	 * boundary.  After an odd number of instructions it was 4 off.
+	 * There is room: the pool is sized with 16 entries to spare.
+	 */
+	litpool = (ulong*)(base + ((n + 1) & ~1));
 	litlimit = (ulong*)((uchar*)base + codesize);
 	code = base;
 	n = 0;
@@ -2838,9 +3347,57 @@ compile(Module *m, int size, Modlink *ml)
 		}
 	}
 
+	if(toofar) {
+		print("JIT: %s: a conditional branch over more than 1MB of code\n", m->name);
+		goto bad;
+	}
+
 	if(cflag > 3)
 		print("A: mod->entry=%.8p\n", mod->entry);
+	/*
+	 * A module's exported global data -- the ".mp" link, which the
+	 * compiler emits with pc -1 and load.c admits as a sentinel -- is
+	 * not code and has no entry in patch[]: relocating it read
+	 * patch[-1], the pool word before the array, and gave the link
+	 * base + whatever that was, which for a block header is often
+	 * all-ones, so base - 1. That is the "misaligned R.PC = prog - 1"
+	 * of #635, found by the tripwire below on the board: "compile IP:
+	 * export .mp pc index -1". The sentinel stays a sentinel.
+	 */
+	/*
+	 * Every type's code first, before a link is changed: typecom
+	 * refused memory leaves the module interpreted and whole. It
+	 * raised "out of memory" from in here, and lockedcompile's lock
+	 * was never let go: every module load after it waited, each
+	 * holding its VM (the native chaos build; a VM stopped for good).
+	 */
+	typecomfailed = 0;
+	for(l = m->ext; l->name; l++)
+		typecom(l->frame);
+	if(ml != nil)
+		for(i = 0; i < ml->nlinks; i++)
+			typecom(ml->links[i].frame);
+	for(i = 0; i < m->ntype; i++)
+		if(tinit[i] != 0)
+			typecom(m->type[i]);
+	if(typecomfailed)
+		goto bad;
+
+	/*
+	 * Nothing from here on fails or raises, and only from here on is
+	 * the module changed: its tables, links, handlers and entry.
+	 */
+	tabreloc();
+
 	for(l = m->ext; l->name; l++) {
+		if(l->u.pc - m->prog == -1){
+			l->u.pc = (Inst*)-1;
+			typecom(l->frame);
+			continue;
+		}
+		if(l->u.pc - m->prog < 0 || l->u.pc - m->prog > size)
+			panic("compile %s: export %s pc index %ld outside 0..%d (already relocated?)",
+				m->name, l->name, (long)(l->u.pc - m->prog), size);
 		l->u.pc = (Inst*)RELPC(patch[l->u.pc - m->prog]);
 		typecom(l->frame);
 	}
@@ -2849,6 +3406,15 @@ compile(Module *m, int size, Modlink *ml)
 	if(ml != nil) {
 		e = &ml->links[0];
 		for(i = 0; i < ml->nlinks; i++) {
+			if(e->u.pc - m->prog == -1){
+				e->u.pc = (Inst*)-1;
+				typecom(e->frame);
+				e++;
+				continue;
+			}
+			if(e->u.pc - m->prog < 0 || e->u.pc - m->prog > size)
+				panic("compile %s: link %d pc index %ld outside 0..%d (already relocated?)",
+					m->name, i, (long)(e->u.pc - m->prog), size);
 			e->u.pc = (Inst*)RELPC(patch[e->u.pc - m->prog]);
 			typecom(e->frame);
 			e++;
@@ -2874,9 +3440,24 @@ compile(Module *m, int size, Modlink *ml)
 				eidx, (void*)RELPC(patch[eidx]));
 		m->entry = (Inst*)RELPC(patch[eidx]);
 	}
+	/*
+	 * the code's offsets in bytes, as pc2dispc reads them (the profiler,
+	 * a Prog's stack): they were counted in instructions
+	 */
+	for(i = 0; i <= size; i++)
+		patch[i] *= sizeof(u32int);
 	m->pctab = patch;
 
-#ifdef APPLE_JIT
+#ifdef INFERNO_NATIVE
+	/*
+	 * The icache maintenance is load-bearing on real silicon and
+	 * invisible under emulation: QEMU's TCG does not model split
+	 * I/D caches, so a JIT that skips this works perfectly in QEMU
+	 * and executes stale instructions on a Cortex-A53. Any change
+	 * here has to be validated on the board.
+	 */
+	cacheiflush(base, codesize);
+#elif defined(APPLE_JIT)
 	pthread_jit_write_protect_np(1);
 	sys_icache_invalidate(base, codesize);
 #else
@@ -2897,15 +3478,18 @@ compile(Module *m, int size, Modlink *ml)
 	m->prog = (Inst*)base;
 	m->jitsize = codesize;
 	m->compiled = 1;
-	free(tinit);
-	free(tmp);
+	patch = nil;	/* the module's now: its pctab */
+	base = nil;	/* and its text */
+	codesize = 0;
+	compclean();
 	return 1;
 bad:
-	free(patch);
-	free(tinit);
-	free(tmp);
-	if(base != nil && codesize != 0)
-		munmap(base, codesize);
-	base = nil;
+	/*
+	 * The module goes on as it was, interpreted: the code made for
+	 * its types calls into the text given back below.
+	 */
+	for(i = 0; i < m->ntype; i++)
+		freetypejit(m->type[i]);
+	compclean();
 	return 0;
 }

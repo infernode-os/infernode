@@ -1,0 +1,232 @@
+#
+# js.m - a JavaScript realm.
+#
+# Each loaded instance of the module is one realm: its global object,
+# built-ins, heap and job queue live in the instance's globals, so a
+# host makes another realm by loading the module again.  A realm runs
+# on one thread at a time.
+#
+# A host that shows web pages runs each page's realm with page()
+# (which needs web/dom.m included first).  page() runs the realm and returns when the page is closed.  It first
+# confines its process (§6.1): a new process group, a namespace that
+# holds nothing but the grants, no file descriptors but standard error,
+# and no devices.  What the page's scripts can reach is what is granted
+# there: /mnt/web, the network, normally.  The document itself is
+# shared with the host, which lays it out and draws it; the host's
+# functions in Host run on the realm's thread, so they must not need a
+# file the confined namespace lacks.
+#
+# Each task (a script, a timer, an event) runs with the host's lock
+# held, so that the host never lays out a document half changed.
+#
+Js: module
+{
+	PATH:	con "/dis/lib/js/js.dis";
+
+	# make the realm; nil, or why it could not be made
+	init:	fn(): string;
+
+	# run a script, then its jobs: (the completion value shown as
+	# a string, nil) or (nil, the uncaught exception shown as a string)
+	evalscript:	fn(src, name: string): (string, string);
+
+	# run a module (and those it imports), then the jobs: as evalscript
+	evalmodule:	fn(src, url: string): (string, string);
+
+	# how modules are found: from a referrer's URL and a specifier, the
+	# module's URL and source, or an error (the default: files)
+	setloader:	fn(l: ref fn(referrer, specifier: string): (string, string, string));
+
+	# where print and console output go (the default: standard output)
+	setoutput:	fn(out: ref fn(s: string));
+
+	# a host's function, given to the realm's scripts at path from the
+	# global object ("print", "System.readUrl"; objects are made as
+	# needed): it gets its arguments as strings and returns a string
+	deffn:	fn(path: string, f: ref fn(args: array of string): string);
+
+	# call the function path names, with string arguments, then run
+	# the jobs: (its value shown as evalscript shows it, nil), or (nil,
+	# the exception); (nil, nil) if there is no function there
+	callfn:	fn(path: string, args: array of string): (string, string);
+
+	# collect the realm's garbage after every n objects or strings made
+	# (0: as usual), to find a value the collector cannot see
+	stress:	fn(n: int);
+
+	# sample where the realm is every ms milliseconds (0: stop), and the
+	# places most often found, a line each: "count place [native]"
+	profile:	fn(ms: int);
+	profiled:	fn(n: int): string;
+
+	# a source this long or longer has its nested functions compiled when
+	# first called (and their trees let go once parsed); 0: every source
+	lazy:	fn(minlen: int);
+	# whether a lazy function's body is passed over unparsed until it is
+	# called (Jsparse->setskim): 0 no, 1 yes (the default)
+	skim:	fn(mode: int);
+	# Compile a function to Dis after n calls and loop iterations; -1
+	# (as it starts) never.  For scripts trusted as a Limbo program is:
+	# it loads the code generator (jsjit.dis), which the engine otherwise
+	# has none of.  An engine with a DOM ignores it: a page's scripts are
+	# only ever interpreted.
+	jit:	fn(n: int);
+	# Keeping scripts' code for later realms (Pagecode): 0 not kept,
+	# 1 kept (as a page's realm starts, when its host has a Shared),
+	# 2 kept, and each function taken from it compiled here too and
+	# compared, 3 as 2 for every script of this realm whatever its
+	# length, kept by the realm itself (to test with one realm)
+	pagecode:	fn(mode: int);
+	# scripts and functions taken from what was kept, functions the
+	# realm compiled for want of one kept, and (modes 2 and 3)
+	# functions whose kept code was not what the realm compiles
+	pagecodestats:	fn(): (int, int, int, int);
+	jitstats:	fn(): (int, int);	# functions compiled, and made but refused by the verifier
+
+	# give the realm test262's host object, $262
+	test262:	fn();
+
+	# a web page's realm: run until the page is closed; nil, or why it failed
+	page:	fn(h: ref Host): string;
+
+	Host: adt {
+		id:	int;		# the host's name for the page, given to each function
+		stress:	int;		# collect after every stress allocations (0: as usual), to test the engine
+		profile:	int;	# sample every profile ms and say where the time went (0: no)
+		doc:	ref Dom->Doc;
+		url:	string;		# the document's address
+		events:	chan of ref Event;	# from the host; Quit ends the page
+		# (where in the realm's namespace, what is bound there, writable)
+		grants:	list of (string, string, int);
+		# around each task
+		lock:	ref fn(id: int);
+		unlock:	ref fn(id: int);
+		# after a task that changed the document (called unlocked)
+		changed:	ref fn(id: int);
+		# called with the lock held: the document laid out as it now is
+		box:	ref fn(id, n: int): (int, int, int, int, int);	# (shown, x, y, width, height), page coordinates
+		computed:	ref fn(id, n: int, prop: string): string;	# a property's computed value
+		media:	ref fn(id: int, query: string): int;	# a media query matches
+		# selectors: whether node n matches (-1: not a valid selector);
+		# the elements under root that match, in document order (one if not all)
+		match:	ref fn(id, n: int, sel: string, scope: int): int;	# scope: what :scope is, 0 the root
+		select:	ref fn(id, root: int, sel: string, all: int): (int, list of int);
+		# markup parsed as the body of a document of its own
+		parse:	ref fn(id: int, markup: string, whole: int): ref Dom->Doc;	# whole: a document, not a body's content
+		viewport:	ref fn(id: int): (int, int, int, int);	# width, height, scroll x, scroll y
+		# element n's scroll container: where it is scrolled to, its
+		# client and scroll sizes (x, y, cw, ch, sw, sh); with set, scrolled
+		# to x, y first (clamped); -1s when it is not one
+		elscroll:	ref fn(id, n, x, y, set: int): (int, int, int, int, int, int);
+		# called unlocked
+		navigate:	ref fn(id: int, url: string, replace: int, method, ctype: string, body: array of byte);	# method "GET" or "POST" (a form's, with its body)
+		scroll:	ref fn(id, x, y: int);
+		console:	ref fn(id: int, s: string);	# console output, a line at a time
+		loaded:	ref fn(id: int);	# the document's scripts run and the window's load event dispatched
+		# called with the lock held: element n has the focus (0: none), for :focus and :focus-within
+		focus:	ref fn(id, n: int);
+		# called with the lock held: element n's image, as the page has
+		# it: (0 not come yet, 1 here, 2 failed; its natural width and
+		# height in CSS px).  An img's complete, naturalWidth and
+		# naturalHeight, and when its load or error event is due.
+		image:	ref fn(id, n: int): (int, int, int);
+		# The scripts every page's realm starts with, compiled: made
+		# by the first realm given it (the host makes it empty, once,
+		# and gives the same one to every page's realm), and used by
+		# the rest in place of parsing and compiling them again.  nil:
+		# each realm compiles its own.
+		shared:	ref Shared;
+	};
+
+	Shared: adt {
+		code:	ref Image;	# nil until a realm has made it
+		pages:	ref Pagecode;	# the pages' own scripts, compiled: nil until a realm has one to keep
+		# How full the emulator's heap is, kept by the host: 0, there
+		# is room; 1, it is tight, and realms collect sooner; 2, it is
+		# nearly full: a realm that holds much of it collects, and if
+		# it is still so afterwards ends (its page stays), before the
+		# rest of the system has nothing left; 3, there is almost
+		# none: such a realm ends at its next allocation.
+		lowmem:	int;
+	};
+
+	# The code of scripts the session's pages ran, kept for its later
+	# pages of the same origin that are sent the same text (a site's
+	# bundles, on each of its pages): they are not parsed and not
+	# compiled again.  A script's functions are added as realms first
+	# call them.  A function's code is made whole before it is put
+	# where another realm finds it, never changed after, and copied by
+	# the realm that takes it.
+	Fncode: adt {
+		ints:	array of int;
+		strs:	array of string;
+		reals:	array of real;
+		kids:	array of ref Fnslot;	# the functions written in it
+	};
+	Fnslot: adt {
+		code:	ref Fncode;	# nil until a realm has compiled it
+		# what the parse that met the function found in passing over
+		# its body (nil: it did not pass over it): a realm that must
+		# parse the script for itself does not read the body to find it
+		skim:	ref Fnskim;
+	};
+	Fnskim: adt {
+		bodypos, end:	int;
+		flags:	int;	# what it takes from around it (Jsparse's Sthis...), and Kstrict...
+		names:	list of string;
+	};
+	Kstrict, Ksawstrict, Kexpr, Kskimmed: con 16 << iota;
+	Pagescript: adt {
+		origin:	string;	# of the pages it is kept for
+		src:	string;
+		hash:	int;
+		root:	ref Fnslot;
+		# a module's imports and exports as its loader keeps them
+		# (set before root's code is); nil: a script
+		mod:	array of string;
+	};
+	Pagecode: adt {
+		base:	int;	# the atoms a page's realm starts with, and their sum
+		sum:	int;
+		cur:	array of list of ref Pagescript;	# the scripts met lately
+		old:	array of list of ref Pagescript;	# and those before, dropped when cur is full
+		chars:	int;	# characters of source in cur
+		words:	int;	# integers, strings and reals of code kept since the session began (for reports)
+	};
+
+	# Compiled code as plain values, which hold nothing of the realm
+	# that made them.  A realm makes one whole before any other sees
+	# it, and none changes it after.
+	Image: adt {
+		ints:	array of int;
+		strs:	array of string;
+		reals:	array of real;
+	};
+
+	Event: adt {
+		pick {
+		Click =>		# button 1 on node n; the reply is 1 if a handler prevented the default action
+			node:	int;
+			x, y:	int;	# page coordinates
+			reply:	chan of int;
+		Input =>		# a form control's value was changed by the user (the document has the new value)
+			node:	int;
+			reply:	chan of int;
+		Submit =>		# form submitted, by submitter (0 for none); reply as Click
+			form:	int;
+			submitter:	int;
+			reply:	chan of int;
+		Key =>		# a key typed into node n (0: the document)
+			node:	int;
+			key:	int;
+			reply:	chan of int;
+		Resize =>
+		Scroll =>
+		Quit =>
+		}
+	};
+
+	# end the realm, freeing what it holds (its functions refer back to
+	# the module instance, so it would otherwise wait for the collector)
+	shutdown:	fn();
+};

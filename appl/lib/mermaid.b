@@ -27,32 +27,32 @@ include "mermaid.m";
 # Layout constants
 # ═══════════════════════════════════════════════════════════════════════════════
 
-HPAD:		con 14;		# node: horizontal text padding
-VPAD:		con 7;		# node: vertical text padding
-MINNODEW:	con 64;		# minimum node width
-MINNODEH:	con 28;		# minimum node height
-VGAP:		con 40;		# gap between layers (TD) / columns (LR)
-HGAP:		con 18;		# gap between nodes in the same layer
-MARGIN:		con 22;		# outer margin around diagram
-AHEADLEN:	con 10;		# arrowhead length (pixels)
-AHEADW:		con 6;		# arrowhead half-width
+HPAD:		int;		# node: horizontal text padding
+VPAD:		int;		# node: vertical text padding
+MINNODEW:	int;		# minimum node width
+MINNODEH:	int;		# minimum node height
+VGAP:		int;		# gap between layers (TD) / columns (LR)
+HGAP:		int;		# gap between nodes in the same layer
+MARGIN:		int;		# outer margin around diagram
+AHEADLEN:	int;		# arrowhead length (pixels)
+AHEADW:		int;		# arrowhead half-width
 
 # Sequence diagram
-SEQ_COLW:	con 140;	# centre-to-centre column spacing
-SEQ_BOXW:	con 110;	# participant box width
-SEQ_BOXH:	con 26;		# participant box height
-SEQ_ROWH:	con 38;		# row height per message
+SEQ_COLW:	int;	# centre-to-centre column spacing
+SEQ_BOXW:	int;	# participant box width
+SEQ_BOXH:	int;		# participant box height
+SEQ_ROWH:	int;		# row height per message
 
 # Gantt
-GNT_ROWH:	con 26;		# task row height
-GNT_LBLW:	con 150;	# left label column width
-GNT_HDRY:	con 32;		# date header height
-GNT_SECTH:	con 20;		# section title height
+GNT_ROWH:	int;		# task row height
+GNT_LBLW:	int;	# left label column width
+GNT_HDRY:	int;		# date header height
+GNT_SECTH:	int;		# section title height
 
 # XY chart
-XY_AXISW:	con 50;		# left axis width
-XY_AXISH:	con 28;		# bottom axis height
-XY_PLOTH:	con 180;	# plot area height
+XY_AXISW:	int;		# left axis width
+XY_AXISH:	int;		# bottom axis height
+XY_PLOTH:	int;	# plot area height
 
 # Default width when caller passes 0
 DEFWIDTH:	con 800;
@@ -433,6 +433,32 @@ init(d: ref Display, mainfont: ref Font, monofont: ref Font)
 	if(mofont == nil)
 		mofont = mfont;
 
+	# the layout's sizes are for a 14-pixel face (18 high); a larger
+	# one (a 2x display's) sets them that many times larger
+	sc := (mfont.height + 9) / 18;
+	if(sc < 1)
+		sc = 1;
+	HPAD = 14 * sc;
+	VPAD = 7 * sc;
+	MINNODEW = 64 * sc;
+	MINNODEH = 28 * sc;
+	VGAP = 40 * sc;
+	HGAP = 18 * sc;
+	MARGIN = 22 * sc;
+	AHEADLEN = 10 * sc;
+	AHEADW = 6 * sc;
+	SEQ_COLW = 140 * sc;
+	SEQ_BOXW = 110 * sc;
+	SEQ_BOXH = 26 * sc;
+	SEQ_ROWH = 38 * sc;
+	GNT_ROWH = 26 * sc;
+	GNT_LBLW = 150 * sc;
+	GNT_HDRY = 32 * sc;
+	GNT_SECTH = 20 * sc;
+	XY_AXISW = 50 * sc;
+	XY_AXISH = 28 * sc;
+	XY_PLOTH = 180 * sc;
+
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	th := lucitheme->gettheme();
 	cbg    = d.color(th.diagbg);
@@ -457,6 +483,27 @@ init(d: ref Display, mainfont: ref Font, monofont: ref Font)
 	cpie[5] = d.color(th.pie5);
 	cpie[6] = d.color(th.pie6);
 	cpie[7] = d.color(th.pie7);
+}
+
+# Draw in a document's colours rather than the theme's: its page, the
+# fill of its code, its accent for lines and arrows, its text
+colours(bg, fill, line, text: ref Image)
+{
+	if(bg != nil)
+		cbg = bg;
+	if(fill != nil){
+		cnode = fill;
+		csect = fill;
+	}
+	if(line != nil){
+		cbord = line;
+		cacc = line;
+	}
+	if(text != nil){
+		ctext = text;
+		ctext2 = text;
+		cwhite = text;
+	}
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -716,13 +763,13 @@ parsefcnode(s: string, i: int): (string, string, int, int)
 		# Check [[subroutine]] or [regular]
 		if(i+1 < n && s[i+1] == '[') {
 			i += 2;
-			(label, i) = readuntil(s, i, ']');
+			(label, i) = readlabel(s, i, ']');
 			if(i+1 < n && s[i+1] == ']') i += 2;
 			else if(i < n && s[i] == ']') i++;
 			shape = SH_SUBR;
 		} else {
 			i++;
-			(label, i) = readuntil(s, i, ']');
+			(label, i) = readlabel(s, i, ']');
 			if(i < n && s[i] == ']') i++;
 			shape = SH_RECT;
 		}
@@ -730,20 +777,20 @@ parsefcnode(s: string, i: int): (string, string, int, int)
 		# ((circle)) or ([stadium]) or (round)
 		if(i+1 < n && s[i+1] == '(') {
 			i += 2;
-			(label, i) = readuntil(s, i, ')');
+			(label, i) = readlabel(s, i, ')');
 			if(i+1 < n && s[i+1] == ')') i += 2;
 			else if(i < n && s[i] == ')') i++;
 			shape = SH_CIRCLE;
 		} else if(i+1 < n && s[i+1] == '[') {
 			i += 2;
-			(label, i) = readuntil(s, i, ']');
+			(label, i) = readlabel(s, i, ']');
 			# expect ])
 			if(i < n && s[i] == ']') i++;
 			if(i < n && s[i] == ')') i++;
 			shape = SH_STADIUM;
 		} else {
 			i++;
-			(label, i) = readuntil(s, i, ')');
+			(label, i) = readlabel(s, i, ')');
 			if(i < n && s[i] == ')') i++;
 			shape = SH_ROUND;
 		}
@@ -751,19 +798,19 @@ parsefcnode(s: string, i: int): (string, string, int, int)
 		# {{hex}} or {diamond}
 		if(i+1 < n && s[i+1] == '{') {
 			i += 2;
-			(label, i) = readuntil(s, i, '}');
+			(label, i) = readlabel(s, i, '}');
 			if(i+1 < n && s[i+1] == '}') i += 2;
 			else if(i < n && s[i] == '}') i++;
 			shape = SH_HEX;
 		} else {
 			i++;
-			(label, i) = readuntil(s, i, '}');
+			(label, i) = readlabel(s, i, '}');
 			if(i < n && s[i] == '}') i++;
 			shape = SH_DIAMOND;
 		}
 	'>' =>
 		i++;
-		(label, i) = readuntil(s, i, ']');
+		(label, i) = readlabel(s, i, ']');
 		if(i < n && s[i] == ']') i++;
 		shape = SH_FLAG;
 	}
@@ -795,14 +842,24 @@ parseedgeop(s: string, i: int): (int, int, string, int)
 	} else if(i+3 <= n && s[i:i+3] == "---") {
 		style = ES_LINE; hasarrow = 0; i += 3;
 	} else if(i+2 <= n && s[i:i+2] == "--") {
-		# --text-->: scan for -->
+		# --text--> or -- "text" -->: the label to the -->, past a
+		# quoted label's closing quote (a "-" in it, AES-256, is text)
 		j := i + 2;
-		for(; j < n && s[j] != '-'; j++)
+		while(j < n && (s[j] == ' ' || s[j] == '\t'))
+			j++;
+		if(j < n && s[j] == '"'){
+			j++;
+			while(j < n && s[j] != '"')
+				j++;
+		}
+		for(; j+2 < n && s[j:j+3] != "-->"; j++)
 			;
 		if(j+2 < n && s[j:j+3] == "-->") {
-			label = trimstr(s[i+2:j]);
+			label = brlines(unquote(trimstr(s[i+2:j])));
 			style = ES_SOLID; i = j + 3;
 		} else {
+			for(j = i + 2; j < n && s[j] != '-'; j++)
+				;
 			style = ES_SOLID; i = j;
 			if(i < n && s[i] == '>') { i++; }
 		}
@@ -816,7 +873,7 @@ parseedgeop(s: string, i: int): (int, int, string, int)
 		i++;
 	if(i < n && s[i] == '|' && label == "") {
 		i++;
-		(label, i) = readuntil(s, i, '|');
+		(label, i) = readlabel(s, i, '|');
 		if(i < n && s[i] == '|') i++;
 	}
 	return (style, hasarrow, label, i);
@@ -856,16 +913,18 @@ layoutflow(g: ref FCGraph, imgw: int)
 	if(g.nnodes == 0)
 		return;
 
-	nodes := revnodes(g.nodes);
-	edges := revedges(g.edges);
+	# in the order written: the callers have already reversed the
+	# lists parsing built backwards
+	nodes := g.nodes;
+	edges := g.edges;
 
 	# Compute node pixel dimensions
 	for(nl = nodes; nl != nil; nl = tl nl) {
 		nd := hd nl;
-		tw := mfont.width(nd.label);
+		tw := lblw(nd.label);
 		nd.w = tw + 2*HPAD;
 		if(nd.w < MINNODEW) nd.w = MINNODEW;
-		nd.h = mfont.height + 2*VPAD;
+		nd.h = lblh(nd.label) + 2*VPAD;
 		if(nd.h < MINNODEH) nd.h = MINNODEH;
 		# Diamond/hex need more room
 		if(nd.shape == SH_DIAMOND || nd.shape == SH_HEX) {
@@ -892,57 +951,50 @@ layoutflow(g: ref FCGraph, imgw: int)
 			}
 	}
 
-	# BFS longest-path layering (Kahn's algorithm with cyclic-component restart)
-	# Each node is enqueued at most once (tracked by queued[]).
-	# When the queue empties, seed one unvisited node and re-drain.
-	# This bounds qtail <= g.nnodes regardless of cycle structure.
-	layer := array[g.nnodes] of {* => -1};
-	queue := array[g.nnodes] of int;
-	queued := array[g.nnodes] of {* => 0};
-	qhead := 0; qtail := 0;
-	indeg2 := array[g.nnodes] of {* => 0};
-	for(j = 0; j < g.nnodes; j++)
-		indeg2[j] = indeg[j];
-
-	for(j = 0; j < g.nnodes; j++)
-		if(indeg2[j] == 0) {
-			layer[j] = 0;
-			queue[qtail++] = j;
-			queued[j] = 1;
+	# Layers by longest path, once cycles are broken: a depth-first
+	# search from the sources (then from the rest, in the order the
+	# nodes were written) marks each edge that closes a cycle, and the
+	# layering ignores those, so A -> B -> A puts A above B, as written,
+	# instead of whichever node a restart happened to pick.
+	esrc := array[len edges] of int;
+	edst := array[len edges] of int;
+	j = 0;
+	for(el = edges; el != nil; el = tl el) {
+		e := hd el;
+		esrc[j] = edst[j] = -1;
+		for(k = 0; k < g.nnodes; k++) {
+			if(na[k].id == e.src) esrc[j] = k;
+			if(na[k].id == e.dst) edst[j] = k;
 		}
-
-	for(;;) {
-		while(qhead < qtail) {
-			u := queue[qhead++];
-			# Propagate to successors
-			for(el = edges; el != nil; el = tl el) {
-				e := hd el;
-				if(na[u].id != e.src) continue;
-				for(j = 0; j < g.nnodes; j++) {
-					if(na[j].id != e.dst) continue;
-					if(layer[u] + 1 > layer[j])
-						layer[j] = layer[u] + 1;
-					indeg2[j]--;
-					if(indeg2[j] == 0 && !queued[j]) {
-						queue[qtail++] = j;
-						queued[j] = 1;
-					}
-					break;
-				}
-			}
-		}
-		# Seed one unvisited node for cyclic components; re-drain
-		found := 0;
-		for(j = 0; j < g.nnodes; j++)
-			if(!queued[j]) {
-				layer[j] = 0;
-				queue[qtail++] = j;
-				queued[j] = 1;
-				found = 1;
-				break;
-			}
-		if(found == 0) break;
+		j++;
 	}
+	back := array[len edges] of {* => 0};
+	state := array[g.nnodes] of {* => 0};	# 0 unseen, 1 on the path, 2 done
+	for(j = 0; j < g.nnodes; j++)
+		if(indeg[j] == 0 && state[j] == 0)
+			markback(j, esrc, edst, state, back);
+	for(j = 0; j < g.nnodes; j++)
+		if(state[j] == 0)
+			markback(j, esrc, edst, state, back);
+
+	layer := array[g.nnodes] of {* => 0};
+	for(changed := 1; changed; ) {	# longest path; at most nnodes passes
+		changed = 0;
+		for(k = 0; k < len esrc; k++) {
+			if(back[k] || esrc[k] < 0 || edst[k] < 0 || esrc[k] == edst[k])
+				continue;
+			if(layer[esrc[k]] + 1 > layer[edst[k]]) {
+				layer[edst[k]] = layer[esrc[k]] + 1;
+				changed = 1;
+			}
+		}
+	}
+	queue := array[g.nnodes] of int;	# discovery order, for columns
+	qtail := 0;
+	for(l := 0; qtail < g.nnodes && l <= g.nnodes; l++)
+		for(j = 0; j < g.nnodes; j++)
+			if(layer[j] == l)
+				queue[qtail++] = j;
 
 	# Count layers and max column per layer
 	nlayers := 0;
@@ -975,6 +1027,21 @@ layoutflow(g: ref FCGraph, imgw: int)
 	iw := layerw + 2 * MARGIN;
 	if(iw < imgw) iw = imgw;
 
+	# The gap between layers: room for the widest edge label (the
+	# tallest, top-down) between them, which the nodes either side
+	# were drawn over
+	lg := VGAP;
+	for(el = edges; el != nil; el = tl el) {
+		e := hd el;
+		if(e.label == "")
+			continue;
+		need := lblh(e.label) + 12;
+		if(g.dir == DIRN_LR || g.dir == DIRN_RL)
+			need = lblw(e.label) + 24;
+		if(need > lg)
+			lg = need;
+	}
+
 	# Assign pixel coordinates
 	for(j = 0; j < g.nnodes; j++) {
 		l := layer[j];
@@ -989,9 +1056,9 @@ layoutflow(g: ref FCGraph, imgw: int)
 		if(g.dir == DIRN_LR || g.dir == DIRN_RL) {
 			# LR: layers go left→right, nodes stack top→bottom
 			if(g.dir == DIRN_RL)
-				nd.x = iw - MARGIN - l * (maxnodew + VGAP) - maxnodew/2;
+				nd.x = iw - MARGIN - l * (maxnodew + lg) - maxnodew/2;
 			else
-				nd.x = MARGIN + l * (maxnodew + VGAP) + maxnodew/2;
+				nd.x = MARGIN + l * (maxnodew + lg) + maxnodew/2;
 			lh := cnt * (maxnodeh + HGAP) - HGAP;
 			ih := lh + 2 * MARGIN;
 			starty := (ih - lh) / 2;
@@ -999,9 +1066,9 @@ layoutflow(g: ref FCGraph, imgw: int)
 		} else {
 			# TD or BT
 			if(g.dir == DIRN_BT)
-				nd.y = 2*MARGIN + (nlayers - 1 - l) * (maxnodeh + VGAP) + maxnodeh/2;
+				nd.y = 2*MARGIN + (nlayers - 1 - l) * (maxnodeh + lg) + maxnodeh/2;
 			else
-				nd.y = MARGIN + l * (maxnodeh + VGAP) + maxnodeh/2;
+				nd.y = MARGIN + l * (maxnodeh + lg) + maxnodeh/2;
 			nd.x = startx + c * (maxnodew + HGAP) + maxnodew/2;
 		}
 		nd.layer = layer[j];
@@ -1010,6 +1077,22 @@ layoutflow(g: ref FCGraph, imgw: int)
 }
 
 # Compute flow diagram image dimensions
+# Depth-first from node u: mark the edges that lead back onto the path
+markback(u: int, esrc, edst, state, back: array of int)
+{
+	state[u] = 1;
+	for(k := 0; k < len esrc; k++) {
+		if(esrc[k] != u || edst[k] < 0)
+			continue;
+		v := edst[k];
+		if(state[v] == 1)
+			back[k] = 1;
+		else if(state[v] == 0)
+			markback(v, esrc, edst, state, back);
+	}
+	state[u] = 2;
+}
+
 flowimgdims(g: ref FCGraph, imgw: int): (int, int)
 {
 	if(g.nnodes == 0)
@@ -1023,6 +1106,27 @@ flowimgdims(g: ref FCGraph, imgw: int): (int, int)
 		ry := nd.y + nd.h/2 + MARGIN;
 		if(rx > maxx) maxx = rx;
 		if(ry > maxy) maxy = ry;
+	}
+	# room for the edges that go round the side (drawbackedge)
+	for(el := g.edges; el != nil; el = tl el) {
+		e := hd el;
+		src := findnode(na, g.nnodes, e.src);
+		dst := findnode(na, g.nnodes, e.dst);
+		if(src == nil || dst == nil || !around(na, g.nnodes, src, dst, g.dir))
+			continue;
+		if(g.dir == DIRN_LR || g.dir == DIRN_RL) {
+			y := src.y + src.h/2;
+			if(dst.y + dst.h/2 > y)
+				y = dst.y + dst.h/2;
+			y += VGAP + lblh(e.label)/2 + mfont.height/2 + MARGIN/2;
+			if(y > maxy) maxy = y;
+		} else {
+			x := src.x + src.w/2;
+			if(dst.x + dst.w/2 > x)
+				x = dst.x + dst.w/2;
+			x += 2*HGAP + lblw(e.label) + 8 + MARGIN/2;
+			if(x > maxx) maxx = x;
+		}
 	}
 	if(maxx < imgw) maxx = imgw;
 	return (maxx, maxy);
@@ -1057,7 +1161,7 @@ renderflow(lines: list of string, width: int): (ref Image, string)
 		src := findnode(na, g.nnodes, e.src);
 		dst := findnode(na, g.nnodes, e.dst);
 		if(src == nil || dst == nil) continue;
-		drawfcedge(img, src, dst, e, g.dir);
+		drawfcedge(img, src, dst, e, g.dir, around(na, g.nnodes, src, dst, g.dir));
 	}
 
 	# Draw nodes on top
@@ -1100,13 +1204,10 @@ drawfcnode(img: ref Image, nd: ref FCNode)
 	}
 
 	# Label
-	lw := mfont.width(nd.label);
-	lx := cx - lw/2;
-	ly := cy - mfont.height/2;
-	img.text(Point(lx, ly), ctext, Point(0,0), mfont, nd.label);
+	drawlbl(img, Point(cx, cy - lblh(nd.label)/2), ctext, nd.label);
 }
 
-drawfcedge(img: ref Image, src, dst: ref FCNode, e: ref FCEdge, dir: int)
+drawfcedge(img: ref Image, src, dst: ref FCNode, e: ref FCEdge, dir, round: int)
 {
 	sp := Point(0,0);
 
@@ -1130,6 +1231,14 @@ drawfcedge(img: ref Image, src, dst: ref FCNode, e: ref FCEdge, dir: int)
 	col := cbord;
 	thick := 0;
 	if(e.style == ES_THICK) thick = 1;
+
+	# An edge against the flow (one closing a cycle) goes round the
+	# side, so it does not run back over the edges with the flow, and
+	# so does one with a node in its way
+	if(round) {
+		drawbackedge(img, src, dst, e, dir, col, thick);
+		return;
+	}
 
 	# Choose route: straight if aligned, orthogonal bend otherwise
 	if(dir == DIRN_LR || dir == DIRN_RL) {
@@ -1162,16 +1271,116 @@ drawfcedge(img: ref Image, src, dst: ref FCNode, e: ref FCEdge, dir: int)
 		drawarrowhead(img, p1, adir, col);
 	}
 
-	# Edge label at midpoint of middle segment
+	# Edge label on the line, in a box of its own: at the middle of a
+	# straight edge, and on a bent one where its run between the layers
+	# leaves its source's row (column, top-down), so edges that bend to
+	# one node each keep their label at their own height (at the middle
+	# of the bend they were drawn over each other)
 	if(e.label != "") {
 		mx := (p0.x + p1.x) / 2;
-		my := (p0.y + p1.y) / 2 - mfont.height - 2;
-		lw := mfont.width(e.label);
-		img.draw(Rect((mx-lw/2-2, my-1), (mx+lw/2+2, my+mfont.height+1)),
+		my := (p0.y + p1.y) / 2 - lblh(e.label)/2;
+		if((dir == DIRN_LR || dir == DIRN_RL) && p0.y != p1.y)
+			my = p0.y - lblh(e.label)/2;
+		else if(dir != DIRN_LR && dir != DIRN_RL && p0.x != p1.x){
+			mx = p0.x;
+			my = (p0.y + (p0.y + p1.y) / 2) / 2 - lblh(e.label)/2;
+		}
+		lw := lblw(e.label);
+		img.draw(Rect((mx-lw/2-2, my-1), (mx+lw/2+2, my+lblh(e.label)+1)),
 			cnode, nil, (0,0));
-		img.text(Point(mx-lw/2, my), ctext2, Point(0,0), mfont, e.label);
+		drawlbl(img, Point(mx, my), ctext2, e.label);
 	}
 	sp = sp;	# suppress unused warning
+}
+
+# Whether an edge goes round the side: against the flow, or with a
+# node of a layer between its ends in the way of the straight route
+# (Pi -> Mac past Orin, in Pi -> Orin -> Mac, ran under Orin's box)
+around(na: array of ref FCNode, n: int, src, dst: ref FCNode, dir: int): int
+{
+	if(backedge(src, dst, dir))
+		return 1;
+	lo := src.layer;
+	hi := dst.layer;
+	if(lo > hi)
+		(lo, hi) = (hi, lo);
+	if(hi - lo < 2)
+		return 0;
+	for(i := 0; i < n; i++){
+		m := na[i];
+		if(m == src || m == dst || m.layer <= lo || m.layer >= hi)
+			continue;
+		if(dir == DIRN_LR || dir == DIRN_RL){
+			(a, b) := (src.y, dst.y);
+			if(a > b)
+				(a, b) = (b, a);
+			if(m.y + m.h/2 >= a && m.y - m.h/2 <= b)
+				return 1;
+		} else {
+			(a, b) := (src.x, dst.x);
+			if(a > b)
+				(a, b) = (b, a);
+			if(m.x + m.w/2 >= a && m.x - m.w/2 <= b)
+				return 1;
+		}
+	}
+	return 0;
+}
+
+backedge(src, dst: ref FCNode, dir: int): int
+{
+	case dir {
+	DIRN_LR =>	return dst.x < src.x;
+	DIRN_RL =>	return dst.x > src.x;
+	DIRN_BT =>	return dst.y > src.y;
+	}
+	return dst.y < src.y;
+}
+
+# Out of the source's side, along past both nodes, and into the
+# target's side: the right for top-down and bottom-up charts, below for
+# left-to-right and right-to-left ones
+drawbackedge(img: ref Image, src, dst: ref FCNode, e: ref FCEdge, dir: int, col: ref Image, thick: int)
+{
+	p0, p1, a, b: Point;
+	adir: int;
+	if(dir == DIRN_LR || dir == DIRN_RL) {
+		p0 = Point(src.x, src.y + src.h/2);
+		p1 = Point(dst.x, dst.y + dst.h/2);
+		y := p0.y;
+		if(p1.y > y)
+			y = p1.y;
+		y += VGAP;
+		a = Point(p0.x, y);
+		b = Point(p1.x, y);
+		adir = 2;	# up, into the target
+	} else {
+		p0 = Point(src.x + src.w/2, src.y);
+		p1 = Point(dst.x + dst.w/2, dst.y);
+		x := p0.x;
+		if(p1.x > x)
+			x = p1.x;
+		x += 2*HGAP;
+		a = Point(x, p0.y);
+		b = Point(x, p1.y);
+		adir = 3;	# left, into the target
+	}
+	drawedgeseg(img, p0, a, e.style, col, thick);
+	drawedgeseg(img, a, b, e.style, col, thick);
+	drawedgeseg(img, b, p1, e.style, col, thick);
+	if(e.arrow)
+		drawarrowhead(img, p1, adir, col);
+	if(e.label != "") {
+		lw := lblw(e.label);
+		lh := lblh(e.label);
+		mx := (a.x + b.x) / 2;
+		my := (a.y + b.y) / 2 - lh/2;
+		if(dir != DIRN_LR && dir != DIRN_RL)
+			mx += lw/2 + 4;	# beside the upward run
+		img.draw(Rect((mx-lw/2-2, my-1), (mx+lw/2+2, my+lh+1)),
+			cnode, nil, (0,0));
+		drawlbl(img, Point(mx, my), ctext2, e.label);
+	}
 }
 
 drawedgeseg(img: ref Image, p0, p1: Point, style: int, col: ref Image, thick: int)
@@ -1448,8 +1657,8 @@ renderseq(lines: list of string, width: int): (ref Image, string)
 	ncols := d.nparts;
 	iw := ncols * SEQ_COLW + 2 * pad;
 	if(iw < width) iw = width;
-	msgsh := d.nmsgs * SEQ_ROWH + SEQ_ROWH;
-	ih := 2*pad + 2*titleh + 2*SEQ_BOXH + msgsh;
+	# the boxes, the first label's room, a row a message, the boxes again
+	ih := 2*pad + 2*SEQ_BOXH + mfont.height + SEQ_ROWH/4 + d.nmsgs * SEQ_ROWH;
 
 	img := mdisp.newimage(Rect((0,0),(iw,ih)), mdisp.image.chans, 0, Draw->Nofill);
 	if(img == nil) return (nil, "cannot allocate image");
@@ -1465,7 +1674,8 @@ renderseq(lines: list of string, width: int): (ref Image, string)
 
 	topy := pad;
 	boty := ih - pad - SEQ_BOXH;
-	firstmegy := topy + SEQ_BOXH + 8;
+	# room for the first message's label above its arrow
+	firstmegy := topy + SEQ_BOXH + mfont.height + SEQ_ROWH/4;
 
 	# Draw participant boxes (top and bottom)
 	i = 0;
@@ -1522,8 +1732,8 @@ drawparticipantbox(img: ref Image, bx, by: int, label: string)
 
 drawseqmsg(img: ref Image, x0, x1, y: int, m: ref SeqMsg)
 {
+	# a reply (-->>) is dashed, in the same colour as a call
 	col := cbord;
-	if(m.mtype == SM_DASH) col = ctext2;
 
 	if(x0 == x1) {
 		# Self-message: right-angle loop
@@ -1537,8 +1747,8 @@ drawseqmsg(img: ref Image, x0, x1, y: int, m: ref SeqMsg)
 		return;
 	}
 
-	# Horizontal arrow
-	img.line(Point(x0, y), Point(x1, y), Draw->Endsquare, Draw->Endsquare, 0, col, Point(0,0));
+	# Horizontal arrow (SM_DASH is ES_DASH: dashed)
+	drawedgeseg(img, Point(x0, y), Point(x1, y), m.mtype, col, 0);
 	if(x1 > x0)
 		drawarrowhead(img, Point(x1, y), 1, col);
 	else
@@ -1975,8 +2185,8 @@ renderxy(lines: list of string, width: int): (ref Image, string)
 # Arrowhead pointing in direction dir: 0=down, 1=right, 2=up, 3=left
 drawarrowhead(img: ref Image, tip: Point, dir: int, col: ref Image)
 {
-	AW: con AHEADW;
-	AH: con AHEADLEN;
+	AW := AHEADW;
+	AH := AHEADLEN;
 	pts := array[3] of Point;
 	case dir {
 	0 =>	# down
@@ -2112,7 +2322,7 @@ renderfcgraph(g: ref FCGraph, width: int): (ref Image, string)
 		src := findnode(na, g.nnodes, e.src);
 		dst := findnode(na, g.nnodes, e.dst);
 		if(src == nil || dst == nil) continue;
-		drawfcedge(img, src, dst, e, g.dir);
+		drawfcedge(img, src, dst, e, g.dir, around(na, g.nnodes, src, dst, g.dir));
 	}
 	for(k = 0; k < g.nnodes; k++)
 		drawfcnode(img, na[k]);
@@ -3726,6 +3936,96 @@ hasprefix(s, pfx: string): int
 
 # Read until stop character; return (content, new_i).
 # i should point to first char of content (after opening delimiter).
+# A node's or an edge's label up to stop: "quoted", so it may hold the
+# stop character, or not; <br> and <br/> break its lines
+readlabel(s: string, i: int, stop: int): (string, int)
+{
+	n := len s;
+	j := i;
+	while(j < n && (s[j] == ' ' || s[j] == '\t'))
+		j++;
+	if(j < n && s[j] == '"'){
+		k := j + 1;
+		while(k < n && s[k] != '"')
+			k++;
+		if(k < n){
+			lbl := s[j+1:k];
+			k++;
+			while(k < n && s[k] != stop)
+				k++;
+			return (brlines(lbl), k);
+		}
+	}
+	(lbl, e) := readuntil(s, i, stop);
+	return (brlines(lbl), e);
+}
+
+unquote(s: string): string
+{
+	if(len s >= 2 && s[0] == '"' && s[len s - 1] == '"')
+		return s[1:len s - 1];
+	return s;
+}
+
+# <br>, <br/>, <br /> (any case) as line breaks
+brlines(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++){
+		if(s[i] == '<' && i+3 < len s && (s[i+1] == 'b' || s[i+1] == 'B') && (s[i+2] == 'r' || s[i+2] == 'R')){
+			j := i + 3;
+			while(j < len s && (s[j] == ' ' || s[j] == '/'))
+				j++;
+			if(j < len s && s[j] == '>'){
+				r[len r] = '\n';
+				i = j;
+				continue;
+			}
+		}
+		r[len r] = s[i];
+	}
+	return r;
+}
+
+lbllines(s: string): list of string
+{
+	l: list of string;
+	start := 0;
+	for(i := 0; i <= len s; i++)
+		if(i == len s || s[i] == '\n'){
+			l = trimstr(s[start:i]) :: l;
+			start = i + 1;
+		}
+	r: list of string;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+lblw(s: string): int
+{
+	w := 0;
+	for(l := lbllines(s); l != nil; l = tl l)
+		if((x := mfont.width(hd l)) > w)
+			w = x;
+	return w;
+}
+
+lblh(s: string): int
+{
+	return len lbllines(s) * mfont.height;
+}
+
+# a label's lines, each centred on c.x, the first at c.y
+drawlbl(img: ref Image, c: Point, col: ref Image, s: string)
+{
+	y := c.y;
+	for(l := lbllines(s); l != nil; l = tl l){
+		img.text(Point(c.x - mfont.width(hd l)/2, y), col, Point(0,0), mfont, hd l);
+		y += mfont.height;
+	}
+}
+
 readuntil(s: string, i: int, stop: int): (string, int)
 {
 	n := len s;

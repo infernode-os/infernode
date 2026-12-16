@@ -4,15 +4,20 @@ DIRS=\
 	convcs\
 	ftree\
 	crypt\
-	ecmascript\
 	encoding\
+	js\
 	git\
 	ida\
 	spki\
 	w3c\
+	web\
 
 TARG=\
-	aadraw.dis\
+	woff2.dis\
+	parread.dis\
+	sdg.dis\
+	bidi.dis\
+	brotli.dis\
 	popup.dis\
 	scoretable.dis\
 	acmewin.dis\
@@ -27,8 +32,9 @@ TARG=\
 	attrdb.dis\
 	attrhash.dis\
 	auth.dis\
-	auth9.dis\
 	bloomfilter.dis\
+	bthci.dis\
+	btmock.dis\
 	bufio.dis\
 	cfg.dis\
 	cfgfile.dis\
@@ -42,9 +48,11 @@ TARG=\
 	mermaid.dis\
 	deflate.dis\
 	devpointer.dis\
+	dhcpclient.dis\
 	dial.dis\
 	dialnorm.dis\
 	dialog.dis\
+	dp9ik.dis\
 	selectfile.dis\
 	tabs.dis\
 	debdata.dis\
@@ -56,7 +64,6 @@ TARG=\
 	env.dis\
 	ethcrypto.dis\
 	ethrpc.dis\
-	ether.dis\
 	exception.dis\
 	factotum.dis\
 	fdrun.dis\
@@ -66,11 +73,19 @@ TARG=\
 	fslib.dis\
 	fsproto.dis\
 	geoproj.dis\
+	scene.dis\
 	hash.dis\
 	html.dis\
+	ics.dis\
 	imap.dis\
+	oauth.dis\
 	imageremap.dis\
+	icon.dis\
+	touchgest.dis\
+	imgload.dis\
+	pngload.dis\
 	mailparse.dis\
+	mailconn.dis\
 	inflate.dis\
 	ip.dis\
 	ipattr.dis\
@@ -78,6 +93,12 @@ TARG=\
 	llmclient.dis\
 	wirefmt.dis\
 	keyset.dis\
+	l2cap.dis\
+	sdp.dis\
+	rfcomm.dis\
+	att.dis\
+	smp.dis\
+	hid.dis\
 	libc.dis\
 	libc0.dis\
 	lists.dis\
@@ -93,11 +114,15 @@ TARG=\
 	names.dis\
 	nametree.dis\
 	newns.dis\
-	ninep.dis\
-	oldauth.dis\
+	nmea.dis\
+	gdl90.dis\
+	sdrdsp.dis\
+	garminav.dis\
 	parseman.dis\
 	plumbing.dis\
 	plumbmsg.dis\
+	post9p.dis\
+	appfs.dis\
 	pop3.dis\
 	profile.dis\
 	publicnet.dis\
@@ -105,10 +130,13 @@ TARG=\
 	rabin.dis\
 	rand.dis\
 	random.dis\
+	rconnect.dis\
+	tlspsk.dis\
 	readdir.dis\
 	readavif.dis\
 	readgif.dis\
 	readjpg.dis\
+	jpegenc.dis\
 	readpicfile.dis\
 	readpng.dis\
 	readsvg.dis\
@@ -136,7 +164,6 @@ TARG=\
 	styxpersist.dis\
 	styxservers.dis\
 	tables.dis\
-	tftp.dis\
 	timers.dis\
 	titlebar.dis\
 	tkclient.dis\
@@ -147,45 +174,72 @@ TARG=\
 	url.dis\
 	vac.dis\
 	venti.dis\
-	virgil.dis\
 	wait.dis\
 	wallet.dis\
 	watchvars.dis\
 	web.dis\
 	outlinefont.dis\
+	pdfenc.dis\
+	sheetview.dis\
 	pdf.dis\
 	webclient.dis\
+	websocket.dis\
 	winplace.dis\
 	wmclient.dis\
 	wmlib.dis\
 	wmsrv.dis\
 	workdir.dis\
+	wpakey.dis\
 	writegif.dis\
 	x402.dis\
 	xml.dis\
 	bioauth.dis\
 	keyringinst.dis\
 	softkbd.dis\
+	kbdecode.dis\
+	osklayout.dis\
 	viewport.dis\
+	layers.dis\
+	visnet.dis\
+	visrec.dis\
+	mdhtml.dis\
 
 
 MODULES=
 SYSMODULES=\
-	9p.m\
+	bidi.m\
+	mdhtml.m\
+	jpeg.m\
+	parread.m\
+	layers.m\
+	visnet.m\
+	visrec.m\
+	filter.m\
+	tensor.m\
+	imgload.m\
+	imagefile.m\
+	woff2.m\
+	brotli.m\
 	acmewin.m\
 	agentlib.m\
 	arg.m\
 	xenithwin.m\
 	asn1.m\
 	attrdb.m\
-	auth9.m\
 	bloomfilter.m\
+	bthci.m\
+	btmock.m\
 	bufio.m\
+	l2cap.m\
+	sdp.m\
+	rfcomm.m\
+	att.m\
+	smp.m\
+	hid.m\
 	cfg.m\
 	cfgfile.m\
 	complete.m\
 	crc.m\
-	crypt.m\
 	csv.m\
 	daytime.m\
 	dbm.m\
@@ -197,12 +251,12 @@ SYSMODULES=\
 	dis.m\
 	diskblocks.m\
 	disks.m\
+	docengine.m\
 	draw.m\
 	encoding.m\
 	env.m\
 	ethcrypto.m\
 	ethrpc.m\
-	ether.m\
 	exception.m\
 	factotum.m\
 	fdrun.m\
@@ -210,12 +264,17 @@ SYSMODULES=\
 	filter.m\
 	format.m\
 	geoproj.m\
+	scene.m\
 	fslib.m\
 	fsproto.m\
 	hash.m\
 	html.m\
 	imap.m\
+	icon.m\
+	touchgest.m\
 	imagefile.m\
+	imgload.m\
+	pngload.m\
 	ip.m\
 	ipattr.m\
 	ipints.m\
@@ -237,13 +296,18 @@ SYSMODULES=\
 	memfs.m\
 	menu.m\
 	outlinefont.m\
+	pdfenc.m\
+	sheetview.m\
 	pdf.m\
 	menuhit.m\
 	midi.m\
 	msgio.m\
 	names.m\
 	newns.m\
-	oldauth.m\
+	nmea.m\
+	gdl90.m\
+	sdrdsp.m\
+	garminav.m\
 	pkcs.m\
 	plumbing.m\
 	plumbmsg.m\
@@ -266,8 +330,6 @@ SYSMODULES=\
 	sh.m\
 	smtp.m\
 	sort.m\
-	ssl3.m\
-	sslsession.m\
 	string.m\
 	stripe.m\
 	strinttab.m\
@@ -280,7 +342,6 @@ SYSMODULES=\
 	tables.m\
 	testing.m\
 	textwidget.m\
-	tftp.m\
 	timers.m\
 	titlebar.m\
 	tk.m\
@@ -296,14 +357,48 @@ SYSMODULES=\
 	watchvars.m\
 	web.m\
 	webclient.m\
+	websocket.m\
 	webget.m\
 	winplace.m\
 	wmclient.m\
 	wmlib.m\
 	wmsrv.m\
 	workdir.m\
+	wpakey.m\
 	x402.m\
 	xml.m\
+	audit.m\
+	auditchain.m\
+	auditprov.m\
+	bioauth.m\
+	dhcp.m\
+	dialog.m\
+	dp9ik.m\
+	rconnect.m\
+	tlspsk.m\
+	docreg.m\
+	keyringinst.m\
+	mailparse.m\
+	mailconn.m\
+	mermaid.m\
+	popup.m\
+	publicnet.m\
+	scoretable.m\
+	selectfile.m\
+	softkbd.m\
+	kbdecode.m\
+	osklayout.m\
+	tabs.m\
+	tkclient.m\
+	tls.m\
+	viewport.m\
+	wmdeb.m\
+	post9p.m\
+	appfs.m\
+	keyboard.m\
+	sdg.m\
+	ics.m\
+	oauth.m\
 
 
 

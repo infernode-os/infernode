@@ -17,11 +17,15 @@ int
 gengetwindow(Display *d, char *winname, Image **winp, Screen **scrp, int ref)
 {
 	int n, fd;
-	char buf[64+1];
+	char buf[64+1], obuf[64+1];
 	Image *image;
 
+	obuf[0] = 0;
+Retry:
 	fd = libopen(winname, OREAD);
 	if(fd<0 || (n=libread(fd, buf, sizeof buf-1))<=0){
+		if(fd >= 0)
+			libclose(fd);
 		*winp = d->image;
 		assert(*winp && (*winp)->chan != 0);
 		return 1;
@@ -30,12 +34,22 @@ gengetwindow(Display *d, char *winname, Image **winp, Screen **scrp, int ref)
 	buf[n] = '\0';
 	if(*winp != nil){
 		_freeimage1(*winp);
+		*winp = nil;
 		freeimage((*scrp)->image);
 		freescreen(*scrp);
 		*scrp = nil;
 	}
 	image = namedimage(d, buf);
 	if(image == 0){
+		/*
+		 * The name can change between reading it and attaching to the
+		 * image.  Retry while it is changing, but do not spin forever on
+		 * a stable invalid name.
+		 */
+		if(strcmp(buf, obuf) != 0){
+			strcpy(obuf, buf);
+			goto Retry;
+		}
 		*winp = nil;
 		return -1;
 	}
@@ -174,6 +188,9 @@ initdisplay(char *dev, char *win, void(*error)(Display*, char*))
 	disp->windir = t;
 	disp->devdir = strdup(dev);
 	disp->qlock = q;
+	disp->flushq = libqlalloc();
+	if(disp->flushq == nil)
+		goto Error5;
 	libqlock(q);
 	disp->white = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DWhite);
 	disp->black = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DBlack);
@@ -236,14 +253,23 @@ closedisplay(Display *disp)
 	/* should cause refresh slave to shut down */
 	libqunlock(disp->qlock);
 	libqlfree(disp->qlock);
+	if(disp->flushq != nil)
+		libqlfree(disp->flushq);
 	free(disp);
 }
 
 int
 lockdisplay(Display *disp)
 {
-	if(disp->local)
-		return 0;
+	/*
+	 * A local display is locked as a remote one is. Its buffer was
+	 * guarded by the VM alone, which meant holding the VM while devdraw
+	 * drew everything in it: on a Pi Zero 2 W a drawing program froze
+	 * its whole VM for up to 4.7 s at a time, and with it the card's
+	 * file server and /tmp, served from the same VM. Now the write to
+	 * /dev/draw lets the VM go, and this lock keeps the buffer, and an
+	 * operation that writes and then reads its answer, to one Prog.
+	 */
 	if(libqlowner(disp->qlock) != currun()){
 		libqlock(disp->qlock);
 		return 1;
@@ -254,8 +280,6 @@ lockdisplay(Display *disp)
 void
 unlockdisplay(Display *disp)
 {
-	if(disp->local)
-		return;
 	libqunlock(disp->qlock);
 }
 

@@ -75,6 +75,7 @@ matvec_mul(int16 t[][MLKEM_N], int16 a[][MLKEM_MAXK][MLKEM_N],
 		}
 		mlkem_poly_reduce(t[i]);
 	}
+	secureZero(tmp, sizeof(tmp));	/* a product with the secret vector */
 }
 
 /*
@@ -93,6 +94,7 @@ inner_product(int16 r[MLKEM_N], int16 a[][MLKEM_N],
 		mlkem_poly_add(r, r, tmp);
 	}
 	mlkem_poly_reduce(r);
+	secureZero(tmp, sizeof(tmp));
 }
 
 /*
@@ -108,7 +110,7 @@ typedef struct {
 
 /*
  * K-PKE.KeyGen: Generate CPAPKE key pair.
- * Algorithm 4 in FIPS 203.
+ * Algorithm 13 in FIPS 203.
  */
 static int
 cpapke_keygen(uchar *pk, uchar *sk, const uchar seed[32], int k, int eta1)
@@ -116,6 +118,7 @@ cpapke_keygen(uchar *pk, uchar *sk, const uchar seed[32], int k, int eta1)
 	MLKEMKeygenState *st;
 	uchar rho[32], sigma[32];
 	uchar buf[64];
+	uchar dbuf[33];
 	int i, j;
 	uchar nonce;
 
@@ -123,8 +126,17 @@ cpapke_keygen(uchar *pk, uchar *sk, const uchar seed[32], int k, int eta1)
 	if(st == nil)
 		return -1;
 
-	/* G(seed) = (rho, sigma) */
-	sha3_512(seed, 32, buf);
+	/*
+	 * (rho, sigma) = G(d || k): FIPS 203 Algorithm 13 line 1.  The
+	 * byte k separates the parameter sets, so that one seed does not
+	 * give related keys in ML-KEM-768 and ML-KEM-1024.  It was G(d):
+	 * the draft's derivation, under which a key kept or exchanged as
+	 * its seed (d, z) is another implementation's different key.
+	 */
+	memmove(dbuf, seed, 32);
+	dbuf[32] = k;
+	sha3_512(dbuf, sizeof(dbuf), buf);
+	secureZero(dbuf, sizeof(dbuf));
 	memmove(rho, buf, 32);
 	memmove(sigma, buf+32, 32);
 
@@ -170,7 +182,11 @@ cpapke_keygen(uchar *pk, uchar *sk, const uchar seed[32], int k, int eta1)
 		mlkem_poly_encode(sk + i * 384, st->s[i], 12);
 	}
 
-	/* Clear sensitive data */
+	/*
+	 * Clear sensitive data: sigma is the seed of s and e, the whole
+	 * secret key, and buf held it too (and was left).
+	 */
+	secureZero(buf, sizeof(buf));
 	secureZero(sigma, sizeof(sigma));
 	secureZero(st, sizeof(MLKEMKeygenState));
 	free(st);
@@ -193,7 +209,7 @@ typedef struct {
 
 /*
  * K-PKE.Encrypt: CPAPKE encryption.
- * Algorithm 5 in FIPS 203.
+ * Algorithm 14 in FIPS 203.
  */
 static int
 cpapke_enc(uchar *ct, const uchar *pk, const uchar msg[32],
@@ -201,6 +217,7 @@ cpapke_enc(uchar *ct, const uchar *pk, const uchar msg[32],
 {
 	MLKEMEncState *st;
 	uchar rho[32];
+	int16 tmp[MLKEM_N];
 	int i, j;
 	uchar nonce;
 	int du_bytes, dv_bytes;
@@ -239,7 +256,6 @@ cpapke_enc(uchar *ct, const uchar *pk, const uchar msg[32],
 	/* u = A^T * r + e1 */
 	/* Note: A^T means we swap i,j indices */
 	for(i = 0; i < k; i++){
-		int16 tmp[MLKEM_N];
 		mlkem_poly_basemul(st->u[i], st->a[0][i], st->r[0]);
 		for(j = 1; j < k; j++){
 			mlkem_poly_basemul(tmp, st->a[j][i], st->r[j]);
@@ -274,91 +290,172 @@ cpapke_enc(uchar *ct, const uchar *pk, const uchar msg[32],
 	mlkem_poly_encode(ct + k * du_bytes, st->v, dv);
 
 	/* Clear sensitive data */
+	secureZero(tmp, sizeof(tmp));
 	secureZero(st, sizeof(MLKEMEncState));
 	free(st);
 	return 0;
 }
 
 /*
- * K-PKE.Decrypt: CPAPKE decryption.
- * Algorithm 6 in FIPS 203.
+ * Heap-allocated state for CPAPKE decryption: 5K of polynomials, which
+ * with the re-encryption under it was 7K of a native kernel's 16K stack.
  */
-static void
+typedef struct {
+	int16	u[MLKEM_MAXK][MLKEM_N];
+	int16	s[MLKEM_MAXK][MLKEM_N];
+	int16	v[MLKEM_N];
+	int16	w[MLKEM_N];
+} MLKEMDecState;
+
+/*
+ * K-PKE.Decrypt: CPAPKE decryption.
+ * Algorithm 15 in FIPS 203.
+ *
+ * Returns 0, or -1 with msg untouched if there is no memory.
+ */
+static int
 cpapke_dec(uchar msg[32], const uchar *ct, const uchar *sk,
 	int k, int du, int dv)
 {
-	int16 u[MLKEM_MAXK][MLKEM_N];
-	int16 s[MLKEM_MAXK][MLKEM_N];
-	int16 v[MLKEM_N];
-	int16 w[MLKEM_N];
+	MLKEMDecState *st;
 	int i;
-	int du_bytes, dv_bytes;
+	int du_bytes;
+
+	st = malloc(sizeof(MLKEMDecState));
+	if(st == nil)
+		return -1;
 
 	du_bytes = du * MLKEM_N / 8;
-	dv_bytes = dv * MLKEM_N / 8;
 
 	/* Decode and decompress u */
 	for(i = 0; i < k; i++){
-		mlkem_poly_decode(u[i], ct + i * du_bytes, du);
-		mlkem_poly_decompress(u[i], du);
-		mlkem_ntt(u[i]);
+		mlkem_poly_decode(st->u[i], ct + i * du_bytes, du);
+		mlkem_poly_decompress(st->u[i], du);
+		mlkem_ntt(st->u[i]);
 	}
 
 	/* Decode and decompress v */
-	mlkem_poly_decode(v, ct + k * du_bytes, dv);
-	mlkem_poly_decompress(v, dv);
+	mlkem_poly_decode(st->v, ct + k * du_bytes, dv);
+	mlkem_poly_decompress(st->v, dv);
 
 	/* Decode secret key s */
 	for(i = 0; i < k; i++)
-		mlkem_poly_decode(s[i], sk + i * 384, 12);
+		mlkem_poly_decode(st->s[i], sk + i * 384, 12);
 
 	/* w = v - s^T * NTT^{-1}(u) */
-	inner_product(w, s, u, k);
-	mlkem_invntt(w);
-	mlkem_poly_sub(w, v, w);
+	inner_product(st->w, st->s, st->u, k);
+	mlkem_invntt(st->w);
+	mlkem_poly_sub(st->w, st->v, st->w);
 
 	/* Compress to 1 bit and encode as message */
-	mlkem_poly_compress(w, 1);
-	mlkem_poly_encode(msg, w, 1);
+	mlkem_poly_compress(st->w, 1);
+	mlkem_poly_encode(msg, st->w, 1);
 
-	/* Clear sensitive data */
-	secureZero(s, sizeof(s));
+	/* Clear sensitive data: s, and w, which is the message */
+	secureZero(st, sizeof(MLKEMDecState));
+	free(st);
+	return 0;
+}
+
+/*
+ * x, as far as the optimizer can tell, any value (libsec/ecc.c has the
+ * same).  A mask the compiler can see is 0 or all ones is an invitation:
+ * clang made the masked copy below a choice between two pointers and a
+ * load from the one chosen, so the address read said whether the
+ * ciphertext had been accepted.
+ */
+static u32int
+ctbarrier(u32int x)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	__asm__("" : "+r"(x));
+	return x;
+#else
+	volatile u32int v;
+
+	v = x;
+	return v;
+#endif
 }
 
 /*
  * Constant-time comparison of two byte arrays.
- * Returns 0 if equal, non-zero otherwise.
+ * Returns 0 if equal, 1 otherwise, with no branch on the bytes.
  */
-static int
+static u32int
 ct_memcmp(const uchar *a, const uchar *b, int len)
 {
 	int i;
-	uchar diff;
+	u32int diff;
 
 	diff = 0;
 	for(i = 0; i < len; i++)
 		diff |= a[i] ^ b[i];
-	return diff;
+	return (0 - diff) >> 31;
 }
 
 /*
- * Constant-time conditional move: if b != 0, copy src to dst.
+ * Constant-time conditional move: if b is 1, copy src to dst; if 0,
+ * leave dst.  Every byte of both is read and every byte of dst written
+ * either way.
  */
 static void
-ct_cmov(uchar *dst, const uchar *src, int len, uchar b)
+ct_cmov(uchar *dst, const uchar *src, int len, u32int b)
 {
 	int i;
 	uchar mask;
 
-	/* b must be 0 or 1 */
-	mask = -(uchar)(b != 0);
+	mask = (uchar)ctbarrier(0 - b);
 	for(i = 0; i < len; i++)
 		dst[i] ^= mask & (dst[i] ^ src[i]);
 }
 
 /*
+ * Encapsulation key check (FIPS 203 7.2, modulus check):
+ * ByteEncode12(ByteDecode12(ek)) == ek, that is, every 12-bit
+ * coefficient of t-hat is less than q. Decode masks to 12 bits and
+ * the arithmetic wraps, so a key that fails this would otherwise be
+ * used as if it named a different one. ek is public; branching on it
+ * leaks nothing.
+ */
+static int
+ekcheck(const uchar *pk, int k)
+{
+	const uchar *p;
+	u16int c0, c1;
+	int i;
+
+	for(i = 0; i < k * 384; i += 3){
+		p = pk + i;
+		c0 = (u16int)p[0] | ((u16int)(p[1] & 0x0F) << 8);
+		c1 = (u16int)(p[1] >> 4) | ((u16int)p[2] << 4);
+		if(c0 >= MLKEM_Q || c1 >= MLKEM_Q)
+			return -1;
+	}
+	return 0;
+}
+
+/*
+ * Decapsulation key check (FIPS 203 7.3, hash check):
+ * H(ek) stored in dk is the hash of the ek stored in dk. A dk that
+ * fails is corrupt or spliced together, and decapsulating with it
+ * would derive keys from the wrong H(ek).
+ */
+static int
+dkcheck(const uchar *sk, int pklen, int sklen_inner)
+{
+	uchar h[32];
+	u32int fail;
+
+	sha3_256(sk + sklen_inner, pklen, h);
+	fail = ct_memcmp(h, sk + sklen_inner + pklen, 32);
+	secureZero(h, sizeof(h));
+	return fail ? -1 : 0;
+}
+
+/*
  * ML-KEM.KeyGen: Full key generation.
- * Algorithm 15 in FIPS 203.
+ * Algorithms 19 and 16 in FIPS 203.
  *
  * pk: public key (encapsulation key)
  * sk: secret key (decapsulation key)
@@ -403,7 +500,7 @@ mlkem_keygen_internal(uchar *pk, uchar *sk, int k, int eta1,
 
 /*
  * ML-KEM.Encaps: Encapsulation.
- * Algorithm 16 in FIPS 203.
+ * Algorithms 20 and 17 in FIPS 203.
  *
  * ct: ciphertext
  * ss: shared secret (32 bytes)
@@ -416,6 +513,9 @@ mlkem_encaps_internal(uchar *ct, uchar *ss, const uchar *pk,
 	uchar m[32], h[32];
 	uchar g_input[64], g_output[64];
 	uchar *Kbar, *r;
+
+	if(ekcheck(pk, k) != 0)
+		return -1;
 
 	/* Random message m */
 	genrandom(m, 32);
@@ -449,7 +549,7 @@ mlkem_encaps_internal(uchar *ct, uchar *ss, const uchar *pk,
 
 /*
  * ML-KEM.Decaps: Decapsulation.
- * Algorithm 17 in FIPS 203.
+ * Algorithms 21 and 18 in FIPS 203.
  *
  * Implements implicit rejection: if the ciphertext is invalid,
  * returns a pseudorandom shared secret derived from z and ct,
@@ -466,7 +566,7 @@ mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
 	uchar ct2[MLKEM1024_CTLEN];	/* max ciphertext size */
 	uchar Krej[32];
 	SHA3state js;
-	int fail;
+	u32int fail;
 
 	/* Parse secret key: sk_cpapke || pk || H(pk) || z */
 	sk_cpapke = sk;
@@ -474,8 +574,12 @@ mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
 	hpk = pk + pklen;
 	z = hpk + 32;
 
+	if(dkcheck(sk, pklen, sklen_inner) != 0)
+		return -1;
+
 	/* m' = Decrypt(sk_cpapke, ct) */
-	cpapke_dec(m, ct, sk_cpapke, k, du, dv);
+	if(cpapke_dec(m, ct, sk_cpapke, k, du, dv) != 0)
+		return -1;
 
 	/* (K', r') = G(m' || H(pk)) */
 	memmove(g_input, m, 32);
@@ -502,7 +606,7 @@ mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
 
 	/* Constant-time selection: if ct == ct', use Kbar; else use Krej */
 	fail = ct_memcmp(ct, ct2, ctlen);
-	ct_cmov(Kbar, Krej, 32, (uchar)(fail != 0));
+	ct_cmov(Kbar, Krej, 32, fail);
 
 	memmove(ss, Kbar, 32);
 
@@ -511,6 +615,11 @@ mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
 	secureZero(g_output, sizeof(g_output));
 	secureZero(Krej, sizeof(Krej));
 	secureZero(ct2, sizeof(ct2));
+	/*
+	 * the state of J(z || c): Keccak's permutation runs backwards and
+	 * c is public, so what is left of the state gives z
+	 */
+	secureZero(&js, sizeof(js));
 	return 0;
 }
 
@@ -572,4 +681,34 @@ mlkem1024_decaps(uchar ss[32], const uchar ct[MLKEM1024_CTLEN], const uchar sk[M
 		MLKEM1024_DU, MLKEM1024_DV,
 		MLKEM1024_PKLEN, MLKEM1024_CTLEN,
 		MLKEM1024_K * 384);
+}
+
+/*
+ * Public API: the FIPS 203 input checks on their own, for a caller
+ * that wants to tell a bad key from a failed operation. Encaps and
+ * decaps make them too, and refuse a key that fails.
+ */
+
+int
+mlkem768_checkek(const uchar pk[MLKEM768_PKLEN])
+{
+	return ekcheck(pk, MLKEM768_K);
+}
+
+int
+mlkem768_checkdk(const uchar sk[MLKEM768_SKLEN])
+{
+	return dkcheck(sk, MLKEM768_PKLEN, MLKEM768_K * 384);
+}
+
+int
+mlkem1024_checkek(const uchar pk[MLKEM1024_PKLEN])
+{
+	return ekcheck(pk, MLKEM1024_K);
+}
+
+int
+mlkem1024_checkdk(const uchar sk[MLKEM1024_SKLEN])
+{
+	return dkcheck(sk, MLKEM1024_PKLEN, MLKEM1024_K * 384);
 }

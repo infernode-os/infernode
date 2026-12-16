@@ -120,6 +120,33 @@ is an empty or
 .B nil
 string or an explanation of the problem.
 .PP
+A client whose
+.B read
+or
+.B write
+is interrupted before the server has replied
+(it is killed, or its 9P request is flushed)
+stops waiting.
+A reply the server sends afterwards is not an error and does not block,
+and reaches nobody; it is never given to a later request,
+since each has a reply channel of its own.
+A server that must know (one that hands out a stream,
+where a piece given to a client that has gone is lost)
+can find out by receiving from the reply channel without waiting:
+once the request has been given up the channel holds
+.B "(nil, \[dq]interrupted\[dq])"
+(for a write,
+.BR "(0, \[dq]interrupted\[dq])" ).
+.IP
+.EX
+alt{
+<-rc =>
+	;	# the reader has gone: keep the data for the next
+* =>
+	rc <-= (data, nil);
+}
+.EE
+.PP
 The
 .I fid
 received by the server can be used to manage the multiplexing of multiple
@@ -147,6 +174,26 @@ A server typically ignores the former and uses the latter as a signal to stop pr
 Note that the
 .I fid
 can later be re-used by another client.
+.PP
+The server is told of every close.
+Each of its channels holds sixteen requests;
+a notice that finds its channel full waits in the system
+and arrives as the server receives,
+so a server need not keep up with its clients
+to keep count of them,
+and a close never waits for the server.
+A request for a
+.I fid
+arrives after the notice of the close of the open that last had that
+.IR fid ,
+on the same channel;
+nothing orders the two channels with each other.
+While the notice of a
+.IR fid 's
+close waits on a channel,
+a later close of the same
+.I fid
+by an open that asked nothing on that channel adds no second notice there.
 .SH SOURCE
 .B /emu/port/devsrv.c
 .br

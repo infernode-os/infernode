@@ -73,7 +73,7 @@ if [ "$GUI" -eq 1 ]; then
 		-framework AudioToolbox -framework AVFoundation -framework CoreBluetooth \
 		-framework CoreMotion -framework GameController -framework OpenGLES \
 		-weak_framework CoreHaptics"
-	STAGE_DIRS="dis lib fonts"
+	STAGE_DIRS="dis lib fonts icons man"	# icons: icon(2)'s glyphs (/icons/ui), Tk's cursors (/icons/tk); man: wm/man
 else
 	MODE="headless"
 	APPSRC=main_ios.m
@@ -129,7 +129,7 @@ APPOBJ=${APPSRC%.m}.o
 echo "=== linking executable ==="
 LIBDIR="$ROOT/iOS/arm64/lib"
 INFERNO_LIBS="$LIBDIR/libemu.a \
-	$LIBDIR/libinterp.a $LIBDIR/libmath.a $LIBDIR/libdraw.a \
+	$LIBDIR/libinterp.a $LIBDIR/libtk.a $LIBDIR/libmath.a $LIBDIR/libdraw.a \
 	$LIBDIR/libmemlayer.a $LIBDIR/libmemdraw.a $LIBDIR/libkeyring.a \
 	$LIBDIR/libsec.a $LIBDIR/libmp.a $LIBDIR/lib9.a"
 rm -rf "$APPDIR"
@@ -139,7 +139,8 @@ mkdir -p "$APPDIR"
 	-o "$APPDIR/InferNode" \
 	"$APPOBJ" $INFERNO_LIBS \
 	-framework UIKit -framework Foundation -framework CoreFoundation \
-	-framework MessageUI -framework CallKit -framework Contacts \
+	-framework MessageUI -framework CallKit -framework Contacts -framework CoreLocation -framework CoreMotion \
+	-framework AVFoundation -framework CoreMedia -framework CoreVideo \
 	-framework LocalAuthentication -framework Security \
 	$GUI_LINK -lpthread -lm || {
 		echo "ERROR: app link failed" >&2; exit 1; }
@@ -184,6 +185,15 @@ done
 for d in n tmp usr mnt; do
 	mkdir -p "$APPDIR/root/$d"
 done
+# and the mount points beneath them (mnt/xenith, mnt/acme, n/client, ...):
+# without /mnt/xenith, Xenith cannot mount its file system.
+(cd "$ROOT" && find mnt n -type d) | while read -r d; do
+	mkdir -p "$APPDIR/root/$d"
+done
+# Installing the app clears the execute bits on every bundle file but the
+# binary, and scripts the boot runs directly (lib/sh/plumbrules) then fail
+# "not executable". List them; the app restores the bits on its copy.
+(cd "$APPDIR/root" && find . -type f -perm -u+x | sed 's|^\./||') >"$APPDIR/root-exec"
 
 # --- 5. codesign -------------------------------------------------------
 # Simulator: ad-hoc (no identity). Device: real Apple Development cert +
@@ -201,6 +211,16 @@ if [ "$IS_DEVICE" -eq 1 ]; then
 				[ -f "$p" ] || continue
 				security cms -D -i "$p" >/tmp/_ppscan.plist 2>/dev/null || continue
 				aid=$(/usr/libexec/PlistBuddy -c 'Print:Entitlements:application-identifier' /tmp/_ppscan.plist 2>/dev/null)
+				# one this machine can sign with: a distribution (App
+				# Store) profile for the same id, its certificate not
+				# here, was taken when it came first ("no identity found")
+				cert=$(python3 - /tmp/_ppscan.plist <<'PY'
+import sys, plistlib, hashlib
+p = plistlib.load(open(sys.argv[1], 'rb'))
+print(hashlib.sha1(bytes(p['DeveloperCertificates'][0])).hexdigest().upper() if p.get('ProvisionedDevices') else '')
+PY
+)
+				[ -n "$cert" ] && security find-identity -v -p codesigning | grep -q "$cert" || continue
 				case "$aid" in
 					*".$BUNDLE_ID") PROFILE="$p"; break ;;
 				esac
@@ -320,13 +340,51 @@ echo "=== verifying (launch + assert hello_test passes) ==="
 LOG=$(mktemp -t infernode-ios-verify)
 # The headless app runs /tests/hello_test.dis then emu exits (which exits
 # the app process), so --console-pty returns on its own; cap it anyway.
-( xcrun simctl launch --console-pty --terminate-running-process booted "$BUNDLE_ID" \
-	>"$LOG" 2>&1 ) &
-LAUNCH_PID=$!
-( sleep 60; kill "$LAUNCH_PID" 2>/dev/null ) &
-WATCHDOG=$!
-wait "$LAUNCH_PID" 2>/dev/null || true
-kill "$WATCHDOG" 2>/dev/null || true
+#
+# A launch that started the app has its first line ("InferNode: emu_run")
+# at once and the test's PASS within ten seconds. On some CI runs (master
+# 86de1203 and 62ce2a6a among them) simctl wrote nothing at all for the
+# whole cap, not even the "bundle: pid" it prints when it has started an
+# app: it never started this one. So a launch with nothing written in
+# STARTWAIT seconds is stopped and made again, up to LAUNCHES times; one
+# that has started is given the whole cap. A real fault still fails: the
+# last attempt's log, and what the simulator says, are printed.
+#
+# "Nothing written" counts simctl's own "bundle: pid" line as nothing: on
+# a run of PR #1071 it printed that and then not a line of the app's for
+# the whole cap, not even "InferNode: emu_run", which main_ios.m prints
+# before emu starts -- the app had not run, and the launch was not made
+# again because the log was not empty.
+STARTWAIT=20
+CAP=60
+LAUNCHES=3
+attempt=0
+# the app has written a line of its own (anything but simctl's pid line)
+appstarted() {
+	grep -vqE '^[A-Za-z0-9._-]+: [0-9]+$' "$LOG" 2>/dev/null
+}
+while :; do
+	attempt=$((attempt + 1))
+	: >"$LOG"
+	( exec xcrun simctl launch --console-pty --terminate-running-process booted "$BUNDLE_ID" \
+		>"$LOG" 2>&1 ) &
+	LAUNCH_PID=$!
+	waited=0
+	while kill -0 "$LAUNCH_PID" 2>/dev/null && [ "$waited" -lt "$CAP" ]; do
+		if [ "$waited" -ge "$STARTWAIT" ] && ! appstarted; then
+			break
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
+	kill "$LAUNCH_PID" 2>/dev/null || true
+	wait "$LAUNCH_PID" 2>/dev/null || true
+	if appstarted || [ "$attempt" -ge "$LAUNCHES" ]; then
+		break
+	fi
+	echo "launch $attempt: the app wrote nothing in ${STARTWAIT}s ($(tr '\n' ' ' <"$LOG")); stopping it and launching again"
+	xcrun simctl terminate booted "$BUNDLE_ID" >/dev/null 2>&1 || true
+done
 
 echo "--- captured console ---"
 grep -vE '^$' "$LOG" | tail -20
@@ -336,7 +394,11 @@ if grep -qE 'PASS|[0-9]+ passed' "$LOG"; then
 	rm -f "$LOG"
 	exit 0
 else
-	echo "VERIFY FAILED: expected test PASS output not found." >&2
+	echo "VERIFY FAILED: expected test PASS output not found (after $attempt launch(es))." >&2
 	echo "  full log: $LOG" >&2
+	echo "--- simulator: booted devices, the app's container, recent crash reports ---" >&2
+	xcrun simctl list devices booted >&2 2>&1 || true
+	xcrun simctl get_app_container booted "$BUNDLE_ID" >&2 2>&1 || true
+	ls -t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i infernode | head -3 >&2 || true
 	exit 1
 fi

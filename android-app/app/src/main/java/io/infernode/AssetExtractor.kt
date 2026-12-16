@@ -41,6 +41,15 @@ object AssetExtractor {
         marker.setLastModified(System.currentTimeMillis())
     }
 
+    /*
+     * The tree is written readable by all (0644, directories 0755), as a
+     * desktop's is. The app's umask makes it 0600, the app's own user
+     * alone: inside Inferno that is the phone's owner, and a peer
+     * authenticated by listen(1) runs as itself, so it could load
+     * nothing (`can't load ssl: permission denied` for a board
+     * mounting the phone's camera). Android's sandbox is the app's data
+     * directory, private to the app whatever these bits say.
+     */
     private fun copyAssetTree(am: AssetManager, src: String, dst: File) {
         val children = am.list(src) ?: emptyArray()
         if (children.isEmpty()) {
@@ -48,9 +57,12 @@ object AssetExtractor {
             am.open(src).use { input ->
                 FileOutputStream(dst).use { output -> input.copyTo(output) }
             }
+            dst.setReadable(true, false)
             return
         }
         dst.mkdirs()
+        dst.setReadable(true, false)
+        dst.setExecutable(true, false)
         for (child in children) {
             val childSrc = if (src.isEmpty()) child else "$src/$child"
             copyAssetTree(am, childSrc, File(dst, child))

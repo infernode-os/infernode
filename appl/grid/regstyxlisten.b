@@ -67,7 +67,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		'v' =>
 			verbose = 1;
 		'a' =>
-			alg := arg->earg() :: algs;
+			algs = arg->earg() :: algs;
 		'f' =>
 			keyfile = arg->earg();
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
@@ -137,7 +137,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		if(registered == nil)
 			error("cannot register "+addr+": "+err);
 	}
+	# /mnt/keys is hidden from the command in a name space of the
+	# listener's own, as listen(1) does: with none taken, the unmount
+	# took it from whoever started the listener as well.
 	if(!trusted){
+		if(sys->pctl(Sys->FORKNS, nil) < 0)
+			error(sys->sprint("cannot fork the name space: %r"));
 		sys->unmount(nil, "/mnt/keys");	# should do for now
 		# become none?
 	}
@@ -320,16 +325,7 @@ readfile(f: string): string
 
 getalgs(): list of string
 {
-	sslctl := readfile("#D/clone");
-	if (sslctl == nil) {
-		sslctl = readfile("#D/ssl/clone");
-		if (sslctl == nil)
-			return nil;
-		sslctl = "#D/ssl/" + sslctl;
-	} else
-		sslctl = "#D/" + sslctl;
-	(nil, algs) := sys->tokenize(readfile(sslctl + "/encalgs") + " " + readfile(sslctl + "/hashalgs"), " \t\n");
-	return "none" :: algs;
+	return "aes_256_gcm" :: nil;
 }
 
 stderr(): ref Sys->FD
@@ -341,7 +337,7 @@ netmkaddr(addr, net, svc: string): string
 {
 	if(net == nil)
 		net = "net";
-	(n, l) := sys->tokenize(addr, "!");
+	(n, nil) := sys->tokenize(addr, "!");
 	if(n <= 1){
 		if(svc== nil)
 			return sys->sprint("%s!%s", net, addr);

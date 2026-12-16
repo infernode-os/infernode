@@ -4,7 +4,7 @@ implement AgentlibTest;
 # agentlib_test.b - Tests for agentlib response parsing
 #
 # Covers parseaction() and stripaction() including the DONE+text case
-# fixed in repl.b (text before DONE must be displayed, not discarded).
+# fixed in the old repl.b (text before DONE must be displayed, not discarded).
 #
 # To run: emu -r. /tests/agentlib_test.dis [-v]
 #
@@ -21,7 +21,7 @@ include "testing.m";
 	testing: Testing;
 	T: import testing;
 
-include "../appl/veltro/agentlib.m";
+include "agentlib.m";
 	agentlib: AgentLib;
 
 AgentlibTest: module
@@ -94,7 +94,7 @@ testParseDoneMarkdown(t: ref T)
 	t.assertseq(args, "", "markdown DONE has empty args");
 }
 
-# Text before DONE — the bug case fixed in repl.b.
+# Text before DONE — the bug case fixed in the old repl.b.
 # parseaction must return DONE (not lose it due to text on prior lines).
 testParseDoneWithText(t: ref T)
 {
@@ -325,7 +325,7 @@ testStripBlankPlusDone(t: ref T)
 testStripHelloVeltroBugPattern(t: ref T)
 {
 	# This is the exact response pattern that triggered the bug where
-	# repl.b discarded text before DONE
+	# the old repl.b discarded text before DONE
 	resp := "[Veltro]Hello! I'm Veltro, running on Inferno OS. What can I help you with?\n\nDONE";
 	result := agentlib->stripaction(resp);
 	t.assert(len result > 0, "regression: greeting text not empty");
@@ -500,6 +500,28 @@ testBuildToolDefsEmpty(t: ref T)
 	t.assertseq(json, "[]", "empty list → []");
 }
 
+# A native call carrying the text protocol's heredoc: the markers are
+# unwrapped, as parseaction does, not handed to the tool as content.
+testToolArgsHeredoc(t: ref T)
+{
+	args := agentlib->toolargs("xenith", "{\"command\":\"write\",\"args\":\"4 body <<EOF\\n# Title\\n\\n- one\\n- two\\nEOF\"}");
+	t.assertseq(args, "write 4 body # Title\n\n- one\n- two", "heredoc: markers unwrapped");
+}
+
+# A heredoc with no closing delimiter is left as it came.
+testToolArgsHeredocOpen(t: ref T)
+{
+	args := agentlib->toolargs("xenith", "{\"command\":\"append\",\"args\":\"4 <<EOF\\nline\"}");
+	t.assertseq(args, "append 4 <<EOF\nline", "open heredoc: unchanged");
+}
+
+# Shell commands keep their heredocs.
+testToolArgsHeredocExec(t: ref T)
+{
+	args := agentlib->toolargs("exec", "{\"command\":\"cat <<EOF\\nhi\\nEOF\"}");
+	t.assertseq(args, "cat <<EOF\nhi\nEOF", "exec heredoc: unchanged");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -565,6 +587,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ParseLLMTwoTools", testParseLLMTwoTools);
 	run("ParseLLMEscapedNewline", testParseLLMEscapedNewline);
 	run("ParseLLMToolWithText", testParseLLMToolWithText);
+	run("ToolArgsHeredoc", testToolArgsHeredoc);
+	run("ToolArgsHeredocOpen", testToolArgsHeredocOpen);
+	run("ToolArgsHeredocExec", testToolArgsHeredocExec);
 
 	# buildtoolresults
 	run("BuildToolResultsOne", testBuildToolResultsOne);

@@ -6,14 +6,17 @@
 #   1. secstore account created
 #   2. factotum configured with secstore save-back
 #   3. API key added to factotum and synced to secstore
-#   4. sentinel file created (/tmp/.secstore-unlocked)
-#   5. key survives factotum restart via secstore reload
-#   6. llmsrv can read key from factotum (getfactotumkey)
+#   4. key survives factotum restart via secstore reload
+#   5. llmsrv can read key from factotum (getfactotumkey)
 #
 set -e
 
 ROOT="${ROOT:-.}"
 . "$(dirname "$0")/common.sh"
+
+# a port of this test's own for its secstored (it used 5356, and killed
+# whatever held it)
+PORT=$(freeport)
 PASS="testpass-apikey"
 USER="testuser-apikey"
 
@@ -23,7 +26,6 @@ if [ ! -x "$EMU" ]; then
 fi
 
 # Kill stale secstored
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 
 # Clean secstore state
@@ -67,17 +69,18 @@ run_emu() {
 
 echo "=== secstore API key persistence tests ==="
 
-# ── Test 1: Create account, add API key, verify sentinel ──
+# ── Test 1: Create account, add API key ──
 echo ""
-echo "--- test 1: secstore account + API key + sentinel ---"
+echo "--- test 1: secstore account + API key ---"
 cat > "$ROOT/tmp/test_apikey_setup.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u $USER -k $PASS
-auth/factotum -S tcp!localhost!5356 -u $USER -P $PASS
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 1
 
 # Add API key (same format as keyring app uses)
@@ -89,22 +92,10 @@ sleep 3
 echo '--- factotum keys ---'
 cat /mnt/factotum/ctl
 
-# Create sentinel (as logon.b would)
-echo '1' > /tmp/.secstore-unlocked
-
-# Verify sentinel exists
-echo '--- sentinel check ---'
-if {ftest -f /tmp/.secstore-unlocked} {
-    echo 'sentinel exists'
-} {
-    echo 'sentinel missing'
-}
-
 echo '--- done ---'
 EOF
 OUTPUT=$(run_emu 25 /tmp/test_apikey_setup.sh)
 check "API key stored in factotum" "$OUTPUT" "service=anthropic"
-check "sentinel file created" "$OUTPUT" "sentinel exists"
 
 # Verify secstore has encrypted factotum file on host
 if [ -f "$ROOT/usr/inferno/secstore/$USER/factotum" ]; then
@@ -113,19 +104,19 @@ else
     fail "secstore factotum file missing"
 fi
 
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 
 # ── Test 2: Key survives restart ──────────────────────────
 echo ""
 echo "--- test 2: API key survives restart ---"
 cat > "$ROOT/tmp/test_apikey_reload.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored &
-sleep 2
-auth/factotum -S tcp!localhost!5356 -u $USER -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 2
 
 echo '--- keys after reload ---'
@@ -136,19 +127,19 @@ OUTPUT=$(run_emu 25 /tmp/test_apikey_reload.sh)
 check "API key survives restart" "$OUTPUT" "service=anthropic"
 check "API key value preserved" "$OUTPUT" "user=apikey"
 
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 
 # ── Test 3: wrong password fails to load keys ────────────
 echo ""
 echo "--- test 3: wrong password rejects ---"
 cat > "$ROOT/tmp/test_apikey_wrongpass.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored &
-sleep 2
-auth/factotum -S tcp!localhost!5356 -u $USER -P wrongpassword
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P wrongpassword
 sleep 2
 
 echo '--- keys with wrong password ---'
@@ -158,19 +149,19 @@ EOF
 OUTPUT=$(run_emu 25 /tmp/test_apikey_wrongpass.sh)
 check_not "wrong password yields no API key" "$OUTPUT" "service=anthropic"
 
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 
 # ── Test 4: Multiple API keys (anthropic + brave) ────────
 echo ""
 echo "--- test 4: multiple API keys ---"
 cat > "$ROOT/tmp/test_apikey_multi.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored &
-sleep 2
-auth/factotum -S tcp!localhost!5356 -u $USER -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 2
 
 # Add brave key alongside existing anthropic key
@@ -186,19 +177,19 @@ OUTPUT=$(run_emu 25 /tmp/test_apikey_multi.sh)
 check "anthropic key present" "$OUTPUT" "service=anthropic"
 check "brave key present" "$OUTPUT" "service=brave"
 
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 
 # ── Test 5: Both keys survive restart ─────────────────────
 echo ""
 echo "--- test 5: both API keys survive restart ---"
 cat > "$ROOT/tmp/test_apikey_multi_reload.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored &
-sleep 2
-auth/factotum -S tcp!localhost!5356 -u $USER -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $USER -P $PASS
 sleep 2
 
 echo '--- keys after reload ---'
@@ -209,7 +200,6 @@ OUTPUT=$(run_emu 25 /tmp/test_apikey_multi_reload.sh)
 check "anthropic key survives" "$OUTPUT" "service=anthropic"
 check "brave key survives" "$OUTPUT" "service=brave"
 
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 
 # ── Summary ───────────────────────────────────────────────

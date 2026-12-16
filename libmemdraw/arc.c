@@ -39,13 +39,13 @@ memarc(Memimage *dst, Point c, int a, int b, int t, Memimage *src, Point sp, int
 	Point p,	bnd[8];
 	Memimage *wedge, *figure, *mask;
 
-	if(a < 0)
-		a = -a;
-	if(b < 0)
-		b = -b;
-	w = t;
-	if(w < 0)
-		w = 0;
+	if(phi == 0)
+		return;
+	if(phi <= -360 || phi >= 360){
+		memellipse(dst, c, a, b, t, src, sp, op);
+		return;
+	}
+	alpha %= 360;
 	alpha = -alpha;		/* compensate for upside-down coords */
 	phi = -phi;
 	beta = alpha + phi;
@@ -54,10 +54,6 @@ memarc(Memimage *dst, Point c, int a, int b, int t, Memimage *src, Point sp, int
 		alpha = beta;
 		beta = tmp;
 		phi = -phi;
-	}
-	if(phi >= 360){
-		memellipse(dst, c, a, b, t, src, sp, op);
-		return;
 	}
 	while(alpha < 0)
 		alpha += 360;
@@ -69,6 +65,14 @@ memarc(Memimage *dst, Point c, int a, int b, int t, Memimage *src, Point sp, int
 		 * icossin returns point at radius ICOSSCALE.
 		 * multiplying by m1 moves it outside the ellipse
 		*/
+	if(a < 0)
+		a = -a;
+	if(b < 0)
+		b = -b;
+	w = t;
+	if(w < 0)
+		w = 0;
+
 	rect = Rect(-a-w, -b-w, a+w+1, b+w+1);
 	m = rect.max.x;	/* inradius of bounding square */
 	if(m < rect.max.y)
@@ -96,12 +100,13 @@ memarc(Memimage *dst, Point c, int a, int b, int t, Memimage *src, Point sp, int
 		goto Return;
 	memfillcolor(wedge, DTransparent);
 	memfillpoly(wedge, bnd, i, ~0, memopaque, p00, S);
-	figure = allocmemimage(rect, GREY1);
+	/* GREY8: an outline's edges are anti-aliased (see ellipse.c); the cut ends stay hard */
+	figure = allocmemimage(rect, GREY8);
 	if(figure == nil)
 		goto Return;
 	memfillcolor(figure, DTransparent);
 	memellipse(figure, p00, a, b, t, memopaque, p00, S);
-	mask = allocmemimage(rect, GREY1);
+	mask = allocmemimage(rect, GREY8);
 	if(mask == nil)
 		goto Return;
 	memfillcolor(mask, DTransparent);

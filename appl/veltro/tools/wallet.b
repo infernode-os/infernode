@@ -4,7 +4,7 @@ implement ToolWallet;
 # wallet - Veltro tool for cryptocurrency and fiat payments
 #
 # Provides wallet operations to Veltro agents via the wallet9p
-# filesystem at /n/wallet/.  The agent writes commands, the tool
+# filesystem at /mnt/wallet/.  The agent writes commands, the tool
 # reads/writes the appropriate wallet9p files.
 #
 # The agent NEVER sees private keys — signing happens inside
@@ -41,7 +41,7 @@ ToolWallet: module {
 	schema: fn(): string;
 };
 
-WALLET_MOUNT: con "/n/wallet";
+WALLET_MOUNT: con "/mnt/wallet";
 
 init(): string
 {
@@ -79,7 +79,8 @@ doc(): string
 		"  wallet pay stripe-acct 500 'Payment for service'     Stripe: $5.00\n\n" +
 		"Account types:\n" +
 		"  eth/ethereum  — Ethereum/Base crypto wallet (secp256k1)\n" +
-		"  stripe/fiat   — Stripe fiat payments (requires API key in factotum)\n\n" +
+		"  stripe/fiat   — Stripe fiat payments: charges the account's saved\n" +
+		"                  card (its secret is sk_...:cus_...:pm_...)\n\n" +
 		"Notes:\n" +
 		"  - Amounts must be plain integers in base units: wei for ETH\n" +
 		"    (1 ETH = 10^18 wei), 1 USDC = 1000000, cents for Stripe\n" +
@@ -88,14 +89,14 @@ doc(): string
 		"  - Private keys are never exposed to the agent\n" +
 		"  - Budget limits are enforced server-side in wallet9p\n" +
 		"  - Switching networks is a trusted operation (wallet GUI or\n" +
-		"    /n/wallet/ctl), not available to agents\n";
+		"    /mnt/wallet/ctl), not available to agents\n";
 }
 
 schema(): string
 {
 	return "{" +
 		"\"name\":\"wallet\"," +
-		"\"description\":\"Cryptocurrency and fiat payment operations via /n/wallet. Private keys are never exposed; payments are proposals that need trusted approval; budget limits are enforced server-side.\"," +
+		"\"description\":\"Cryptocurrency and fiat payment operations via /mnt/wallet. Private keys are never exposed; payments are proposals that need trusted approval; budget limits are enforced server-side.\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
@@ -194,7 +195,7 @@ cmdhelp(cmd: string): string
 		return "wallet network\n\n" +
 			"Show the active network (name, chain id, USDC contract).\n" +
 			"Switching networks is a trusted operation done from the\n" +
-			"wallet GUI or /n/wallet/ctl, not from this tool.";
+			"wallet GUI or /mnt/wallet/ctl, not from this tool.";
 	* =>
 		return "no specific help for '" + cmd + "'\n" + doc();
 	}
@@ -202,6 +203,11 @@ cmdhelp(cmd: string): string
 
 doaccounts(): string
 {
+	# no wallet and a wallet with no accounts are different answers
+	fd := sys->open(WALLET_MOUNT + "/accounts", Sys->OREAD);
+	if(fd == nil)
+		return sys->sprint("error: the wallet is not available (%s/accounts: %r)", WALLET_MOUNT);
+	fd = nil;
 	s := readfile(WALLET_MOUNT + "/accounts");
 	if(s == nil || s == "")
 		return "no accounts configured. Use 'keyring' to add wallet credentials.";
@@ -214,8 +220,15 @@ doread(acct: string, file: string): string
 		return "error: unsafe account name";
 	path := WALLET_MOUNT + "/" + acct + "/" + file;
 	s := readfile(path);
-	if(s == nil)
-		return sys->sprint("cannot read %s: %r", path);
+	if(s == nil) {
+		if(file == "history" && exists(path))
+			return "no transactions";
+		return sys->sprint("error: cannot read %s: %r", path);
+	}
+	# the history is a transaction a line, newest first: all of it
+	# (it was cut to its first line, one transaction given as the history)
+	if(file == "history")
+		return s;
 	return str->take(s, "^\n") ;
 }
 
@@ -244,13 +257,25 @@ dopay(acct: string, args: list of string): string
 	rbuf := array[1024] of byte;
 	sys->seek(fd, big 0, Sys->SEEKSTART);
 	rn := sys->read(fd, rbuf, len rbuf);
+	# The wallet took the proposal; what became of it is on this fd. With
+	# nothing read there is no id to give, and "submitted" said more
+	# than is known.
 	if(rn <= 0)
-		return "payment proposal submitted";
+		return sys->sprint("error: the wallet took the proposal but its result could not be read (%r); " +
+			"do not propose it again before the wallet's controller has been asked");
 
 	result := str->take(string rbuf[0:rn], "^\n");
 	if(len result >= 8 && result[0:8] == "pending:")
 		return "payment pending approval: " + result[8:] +
 			"\nA trusted controller must approve it before it executes.";
+	# decided between the write and the read: say which way. Every such
+	# answer was labelled a transaction ("tx: denied").
+	if(result == "denied")
+		return "payment denied by the wallet's controller";
+	if(result == "expired")
+		return "payment proposal expired unapproved";
+	if(len result >= 6 && result[0:6] == "error:")
+		return "pay failed: " + result[6:];
 	return "tx: " + result;
 }
 
@@ -272,6 +297,12 @@ readfile(path: string): string
 	if(n <= 0)
 		return nil;
 	return string buf[0:n];
+}
+
+exists(path: string): int
+{
+	(ok, nil) := sys->stat(path);
+	return ok >= 0;
 }
 
 writefile(path: string, data: string): int

@@ -8,10 +8,10 @@
 
 ## Current Design
 
-`speech9p` presents TTS/STT as a 9P filesystem at `/n/speech`:
+`speech9p` presents TTS/STT as a 9P filesystem at `/mnt/speech`:
 
 ```
-/n/speech/
+/mnt/speech/
 ├── ctl      rw  engine, voice, lang config
 ├── say      rw  write text → synthesized audio plays
 ├── hear     rw  write "start" → read transcription back
@@ -37,31 +37,36 @@ GUI machine (Mac)                   Headless machine (Jetson)
 ─────────────────                   ─────────────────────────
 /dev/audio  ──── exported via 9P ──► /dev/audio  (bound from Mac)
                                      speech9p    (uses /dev/audio transparently)
-                                     /n/speech   ── exported via 9P ──►  /n/speech
+                                     /mnt/speech   ── exported via 9P ──►  /mnt/speech
                                                                           (mounted on Mac)
-Lucifer GUI ──── writes to /n/speech/say ──────────────────────────────────────────►
+Lucifer GUI ──── writes to /mnt/speech/say ──────────────────────────────────────────►
 ◄──────────────── audio plays on Mac speakers ◄──────── PCM written to /dev/audio ──
 ```
 
 ### Commands
 
-**Mac — export audio device (add to Lucifer launch script):**
+**Mac — export the narrow authenticated audio view:**
 ```sh
-listen -A 'tcp!*!17010' export /dev &
+sh /lib/voice/listen 17010 &
 ```
 
 **Jetson — import Mac audio, start speech9p, export it (Jetson launch script):**
 ```sh
-mount -A 'tcp!<mac-ip>!17010' /n/macaudio
+mount -k /usr/$user/keyring/default 'tcp!<mac-ip>!17010' /n/macaudio
 bind /n/macaudio/audio /dev/audio
 speech9p -e cmd &
-listen -A 'tcp!*!17019' export /n/speech &
+listen -k /usr/$user/keyring/default 'tcp!*!17019' {export /mnt/speech} &
 ```
 
 **Mac — mount remote speech service:**
 ```sh
-mount -A 'tcp!<jetson-ip>!17019' /n/speech
+mount -k /usr/$user/keyring/default 'tcp!<jetson-ip>!17019' /mnt/speech
 ```
+
+The Mac and Jetson certificates must share a signer; see
+[REMOTE-DESKTOP.md](REMOTE-DESKTOP.md#certificate-setup). Do not substitute
+`-A` on a wildcard listener: audio capture/playback and speech submission are
+remote capabilities, not public services.
 
 Or via the Lucifer catalog: add an entry with `dial=tcp!hephaestus!17019` and click `[+]`.
 
@@ -90,7 +95,7 @@ pathway:
 | `mount` Mac audio on Jetson | yes (launch script) | ✗ | ✗ |
 | `bind /n/macaudio/audio /dev/audio` | yes | ✗ | ✗ |
 | `speech9p &` on Jetson | yes (launch script) | ✗ | ✗ |
-| `listen export /n/speech` on Jetson | yes (launch script) | ✗ | ✗ |
+| `listen export /mnt/speech` on Jetson | yes (launch script) | ✗ | ✗ |
 | Mount remote speech on Mac | via catalog `[+]` | ✓ | ✗ |
 
 ### What Would Enable Full GUI/Agent Control
@@ -107,7 +112,7 @@ pathway:
    "Speech on Jetson" catalog entry could encode the full setup and execute it on `[+]`.
 
 4. **Mount path for catalog entries** — `mountresource()` currently mounts to
-   `/tmp/veltro/mnt/<slug>`. Speech tools expect `/n/speech`. Either allow catalog entries
+   `/tmp/veltro/mnt/<slug>`. Speech tools expect `/mnt/speech`. Either allow catalog entries
    to specify a target path, or make speech tools check the catalog mount location.
 
 ### Recommended Approach (When Implementing)

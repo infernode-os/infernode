@@ -19,15 +19,18 @@ dev
 	snarf
 	wmsz
 
-	ip	ipif6-posix ipaux
+	ip	ipif6-posix ipaux netbridge
 	eia
 	audio	audio-sdl3
 	mem
 	phone	phonebridge
+	location	locationbridge
+	sensor	sensorbridge
+	video	videobridge
 
 lib
 	interp
-#	tk
+	tk
 #	freetype
 	math
 	draw
@@ -46,10 +49,13 @@ mod
 	sys
 	draw
 
-#	tk
+	tk
 	math
 	srv	srv
 	keyring
+	i420
+	tensor
+	bayer
 #	loader
 #	freetype
 
@@ -57,6 +63,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	devtab
 	dial
@@ -92,6 +102,7 @@ root
 	/dev	/
 	/fd	/
 	/prog	/
+	/prof	/
 	/net	/
 	/net.alt	/
 	/chan	/

@@ -9,8 +9,16 @@ enum
 	PTRHASH		= (1<<5)
 };
 
-static int quanta = Quanta;
-static int gce, gct = 1;
+/* the running VM's collector (interp.h, struct Vm): initial values are vm0's in xec.c */
+#define	quanta	(VM->quanta)
+#define	gce	(VM->gce)
+#define	gct	(VM->gct)
+#define	marker	(VM->marker)
+#define	sweeper	(VM->sweeper)
+#define	visit	(VM->visit)
+#define	base	(*(Bhdr**)&VM->gcbase)
+#define	limit	(*(Bhdr**)&VM->gclimit)
+#define	ptr	(*(Bhdr**)&VM->gcptr)
 
 typedef struct Ptrhash Ptrhash;
 struct Ptrhash
@@ -19,29 +27,9 @@ struct Ptrhash
 	Ptrhash	*next;
 };
 
-	int	nprop;
-	int	gchalt;
 	int	mflag;
-	int	mutator = 0;
-	int	gccolor = 3;
-
-	ulong	gcnruns;
-	ulong	gcsweeps;
-	ulong	gcbroken;
-	ulong	gchalted;
-	ulong	gcepochs;
-	uvlong	gcdestroys;
-	uvlong	gcinspects;
-
-static	int	marker  = 1;
-static	int	sweeper = 2;
-static	Bhdr*	base;
-static	Bhdr*	limit;
-Bhdr*	ptr;
-static	int	visit;
-extern	Pool*	heapmem;
-static	Ptrhash	*ptrtab[PTRHASH];
-static	Ptrhash	*ptrfree;
+#define	ptrtab	((Ptrhash**)VM->ptrtab)	/* PTRHASH of them: interp.h's 32 */
+#define	ptrfree	(*(Ptrhash**)&VM->ptrfree)
 
 #define	HASHPTR(p)	(((ulong)(p) >> 6) & (PTRHASH - 1))
 
@@ -99,7 +87,7 @@ noptrs(Type *t, void *vw)
 	USED(vw);
 }
 
-static int markdepth;
+#define	markdepth	(VM->markdepth)	/* the running VM's */
 
 /* code simpler with a depth search compared to a width search*/
 void
@@ -178,23 +166,36 @@ marklist(Type *t, void *vw)
 	Heap *h;
 
 	USED(t);
+
+	/*
+	 * The whole list at once, as markarray does an array, charged to
+	 * the quantum. It stopped when the quantum ran out and left the
+	 * next cell propagator, to be taken up when the sweep reached it;
+	 * but a list made by prepending has its cells below its head,
+	 * behind the sweep, so a list went one quantum's cells a traversal
+	 * and an epoch took as many traversals as the longest list has
+	 * quanta: with wm/osk's lexicon in the heap, some 57.
+	 *
+	 * A cell already the mutator's colour has been marked, or was made
+	 * this epoch by cons(), which marks the tail it is given; a list
+	 * does not change after, so the rest is seen to and the walk stops.
+	 */
 	l = vw;
 	markheap(l->t, l->data);
-	while(visit > 0) {
+	for(;;) {
 		l = l->tail;
 		if(l == H)
 			return;
 		h = D2H(l);
-		Setmark(h);
+		if(h->color == mutator)
+			return;
+		gce--;
+		h->color = mutator;
 		markheap(l->t, l->data);
 		visit--;
 	}
-	l = l->tail;
-	if(l != H) {
-		D2H(l)->color = propagator;
-		nprop = 1;
-	}
 }
+
 
 static void
 rootset(Prog *root)
@@ -212,7 +213,7 @@ rootset(Prog *root)
 	sweeper = (gccolor-2)%3;
 
 	while(root != nil) {
-		ml = root->R.M;
+		ml = root->reg.M;
 		h = D2H(ml);
 		Setmark(h);
 		mp = ml->MP;
@@ -221,8 +222,8 @@ rootset(Prog *root)
 			Setmark(h);
 		}
 
-		sp = root->R.SP;
-		ex = root->R.EX;
+		sp = root->reg.SP;
+		ex = root->reg.EX;
 		while(ex != nil) {
 			sx = (Stkext*)ex;
 			fp = sx->reg.tos.fu;
@@ -249,6 +250,18 @@ rootset(Prog *root)
 		}
 
 		root = root->next;
+	}
+
+	/* the module OP(ret) is holding for release (xec.c) */
+	ml = retpending;
+	if(ml != nil) {
+		h = D2H(ml);
+		Setmark(h);
+		mp = ml->MP;
+		if(mp != H) {
+			h = D2H(mp);
+			Setmark(h);
+		}
 	}
 
 	for(m = modules; m != nil; m = m->link) {
@@ -296,8 +309,72 @@ domflag(Heap *h)
 		abort();
 }
 
+/*
+ * What the last whole traversal found propagator, by type: an epoch ends
+ * only at a traversal that finds none, so whatever is here traversal
+ * after traversal is what keeps the epoch from ending.  Read through
+ * /dev/heaptypes (heapaudit.c).  A diagnostic, kept for one VM's
+ * collector at a time.
+ */
+enum { Ngcprop = 16 };
+Type*	gcproptype[Ngcprop];
+ulong	gcpropn[Ngcprop];
+ulong	gcproptot, gcpropother;
+static Type*	curproptype[Ngcprop];
+static ulong	curpropn[Ngcprop];
+static ulong	curproptot, curpropother;
+
+static void
+propnote(Type *t)
+{
+	int i;
+
+	curproptot++;
+	for(i = 0; i < Ngcprop; i++){
+		if(curproptype[i] == t){
+			curpropn[i]++;
+			return;
+		}
+		if(curproptype[i] == nil){
+			curproptype[i] = t;
+			curpropn[i] = 1;
+			return;
+		}
+	}
+	curpropother++;
+}
+
+static void
+propdone(void)
+{
+	int i;
+
+	for(i = 0; i < Ngcprop; i++){
+		gcproptype[i] = curproptype[i];
+		gcpropn[i] = curpropn[i];
+		curproptype[i] = nil;
+		curpropn[i] = 0;
+	}
+	gcproptot = curproptot;
+	gcpropother = curpropother;
+	curproptot = curpropother = 0;
+}
+
+int	gcpending;
+void	(*gcafter)(void);
+
+static void	rungc1(Prog*);
+
 void
 rungc(Prog *p)
+{
+	rungc1(p);
+	/* the files it found to close, now that nothing of the sweep is held (interp.h) */
+	gcidle();
+}
+
+static void
+rungc1(Prog *p)
 {
 	Type *t;
 	Heap *h;
@@ -309,8 +386,10 @@ rungc(Prog *p)
 		return;
 	}
 	if(base == nil) {
-		gcsweeps++;
 		b = poolchain(heapmem);
+		if(b == nil)
+			return;		/* nothing allocated yet: a VM's pool before its first object (#944) */
+		gcsweeps++;
 		base = b;
 		ptr = b;
 		limit = B2LIMIT(b);
@@ -332,6 +411,7 @@ rungc(Prog *p)
 			t = h->t;
 			if(h->color == propagator) {
 				gce--;
+				propnote(t);
 				h->color = mutator;
 				if(t != nil)
 					t->mark(t, H2D(void*, h));
@@ -371,6 +451,7 @@ rungc(Prog *p)
 
 	if(base != nil)		/* Completed this iteration ? */
 		return;
+	propdone();
 	if(nprop == 0) {	/* Completed the epoch ? */
 		gcepochs++;
 		gccolor++;

@@ -46,6 +46,13 @@ Start a background process to serve the name space on the serial port.
 .PP
 Although useful when bootstrapping a system, this is unsafe
 unless a transport protocol is run on the connection.
+.PP
+.I Export
+has no option to refuse writes.
+A directory is offered read-only by posting it with
+.B "post -r"
+and exporting a mount of that:
+.IR post (1).
 .SH SOURCE
 .B /appl/cmd/export.b
 .SH SEE ALSO

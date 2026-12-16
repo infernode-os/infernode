@@ -13,6 +13,7 @@ extern	char*	hosttype;
 char*	tkfont;	/* for libtk/utils.c */
 int	tkstylus;	/* libinterp/tk.c */
 extern	int	mflag;
+extern	int	SECURE;		/* devprog.c: refuse dbgctl and heap */
 	int	dflag = 0;
 	int vflag;
 	int	vflag;
@@ -25,6 +26,24 @@ extern	int	mflag;
 	int	xtblbit;
 	ulong	displaychan;
 char *cputype;
+
+/*
+ * The root, from -r, $INFERNO or $ROOT. Cut short to fit, it would
+ * name some other directory, or none, and fail far from here.
+ */
+static void
+setroot(char *p)
+{
+	int n;
+
+	n = strlen(p);
+	if(n >= sizeof(rootdir)){
+		fprint(2, "emu: root path is %d bytes, more than %d: %s\n",
+			n, (int)sizeof(rootdir)-1, p);
+		exits("root");
+	}
+	strecpy(rootdir, rootdir+sizeof(rootdir), p);	/* bounded, though n fits */
+}
 
 static void
 usage(void)
@@ -40,6 +59,8 @@ usage(void)
 		"\t-r<rootpath>\n"
 		"\t-7\n"
 		"\t-B\n"
+		"\t-L\n"
+		"\t-D\n"
 		"\t-C<channel string>\n"
 		"\t-S\n");
 
@@ -97,7 +118,7 @@ poolopt(char *str)
 		usage();
 	*str++ = '\0';
 	n = strlen(str);
-	x = atoi(str);
+	x = strtoul(str, nil, 10);
 	switch(str[n - 1]){
 	case 'k':
 	case 'K':
@@ -106,6 +127,10 @@ poolopt(char *str)
 	case 'm':
 	case 'M':
 		x *= 1024*1024;
+		break;
+	case 'g':
+	case 'G':
+		x *= 1024*1024*1024;
 		break;
 	}
 	if(poolsetsize(var, x) == 0)
@@ -162,7 +187,7 @@ option(int argc, char *argv[], void (*badusage)(void))
 		tkfont = EARGF(badusage());
 		break;
 	case 'r':		/* Set inferno root */
-		strecpy(rootdir, rootdir+sizeof(rootdir), EARGF(badusage()));
+		setroot(EARGF(badusage()));
 		break;
 	case '7':		/* use 7 bit colormap in X */
 		xtblbit = 1;
@@ -176,6 +201,12 @@ option(int argc, char *argv[], void (*badusage)(void))
 			fprint(2, "emu: invalid channel specifier (-C): %q\n", cp);
 			exits("usage");
 		}
+		break;
+	case 'L':		/* link modules by their type digests only */
+		strictlink = 1;
+		break;
+	case 'D':		/* allow debugging: prog(3)'s dbgctl and heap */
+		SECURE = 0;
 		break;
 	case 'S':
 		tkstylus = 1;
@@ -256,11 +287,16 @@ emu_run(int argc, char *argv[])
 	savestartup(argc, argv);
 	/* set default root now, so either $EMU or -r can override it later */
 	if((p = getenv("INFERNO")) != nil || (p = getenv("ROOT")) != nil)
-		strecpy(rootdir, rootdir+sizeof(rootdir), p);
+		setroot(p);
 	opt = getenv("EMU");
 	if(opt != nil && *opt != '\0') {
 		enva[0] = "emu";
-		envc = tokenize(opt, &enva[1], sizeof(enva)-1) + 1;
+		/*
+		 * as many as enva has room for after "emu" and before the
+		 * nil: it was sizeof(enva), its bytes, so a nineteenth
+		 * word put the nil past the array and a twentieth a pointer
+		 */
+		envc = tokenize(opt, &enva[1], nelem(enva)-2) + 1;
 		enva[envc] = 0;
 		option(envc, enva, envusage);
 	}
@@ -339,12 +375,18 @@ emuinit(void *imod)
 	kopen("#c/cons", OWRITE);
 	kopen("#c/cons", OWRITE);
 
-	/* the setid cannot precede the bind of #U */
-	kbind("#U", "/", MAFTER|MCREATE);
+	/*
+	 * the setid cannot precede the bind of #U. Without the root,
+	 * nothing after this can be loaded, and the failure would only
+	 * show as /dis/emuinit.dis missing: say what is wrong with it.
+	 */
+	if(kbind("#U", "/", MAFTER|MCREATE) < 0)
+		panic("cannot use root %s: %s", rootdir, up->env->errstr);
 	setid(eve, 0);
 	kbind("#^", "/dev", MBEFORE);	/* snarf */
 	kbind("#^", "/chan", MBEFORE);
 	kbind("#m", "/dev", MBEFORE);	/* pointer */
+	kbind("#z", "/dev", MBEFORE);	/* host window size: /dev/wmsize; no-op without devwmsz */
 	kbind("#c", "/dev", MBEFORE);
 	kbind("#A", "/dev", MBEFORE);	/* audio; no-op on hosts without devaudio */
 	kbind("#p", "/prog", MREPL);
@@ -359,12 +401,18 @@ emuinit(void *imod)
 	if(cputype != nil)
 		ksetenv("cputype", cputype, 1);
 	{
-		/* CNSA 2.0 strict policy: reflect the host CNSAMODE into Inferno
-		 * /env/cnsamode so Limbo tools (createsignerkey, tls) honour the
-		 * same fleet-wide flag the native STS handshake reads via getenv. */
+		/* CNSA 2.0 policy: reflect the host CNSAMODE into Inferno
+		 * /env/cnsamode for the Limbo programs that read it there.  It
+		 * is one mode: the native handshake (keyring.c's getenv), the
+		 * authentication programs and TLS (tls(2), which asks the
+		 * machine's switch, Keyring->cnsamode, as well) all follow it.
+		 * CNSATLS asks for TLS's part of the mode alone. */
 		char *cnsa = getenv("CNSAMODE");
 		if(cnsa != nil && cnsa[0] != 0)
 			ksetenv("cnsamode", cnsa, 1);
+		cnsa = getenv("CNSATLS");
+		if(cnsa != nil && cnsa[0] != 0)
+			ksetenv("cnsatls", cnsa, 1);
 	}
 	putenvqv("emuargs", rebootargv, rebootargc, 1);
 	putenvq("emuroot", rootdir, 1);
@@ -375,6 +423,22 @@ emuinit(void *imod)
 			putenvq("emuwdir", wdir, 1);
 		free(wdir);
 	}
+	{
+		/* The durable home a host gives that the profile cannot ask
+		 * the host for: the phone apps have no os(1), so they name it
+		 * here (iOS's Application Support, Android's filesDir), and
+		 * lib/sh/profile makes /usr's overlay in it as on a desktop
+		 * (docs/PERSISTENCE.md). */
+		char *h = getenv("EMUHOME");	/* Flawfinder: ignore — the host app's own setting, copied by length (putenvq) */
+		if(h != nil && h[0] == '/')
+			putenvq("emuhome", h, 1);
+	}
+#ifdef _WIN32
+	{
+		extern void oshomeenv(void);	/* emu/Nt/os.c: $emuhomedrive, $emuhomepath */
+		oshomeenv();
+	}
+#endif
 
 	kproc("main", disinit, imod, KPDUPFDG|KPDUPPG|KPDUPENVG);
 
@@ -382,120 +446,7 @@ emuinit(void *imod)
 		ospause(); 
 }
 
-void
-errorf(char *fmt, ...)
-{
-	va_list arg;
-	char buf[PRINTSIZE];
-
-	va_start(arg, fmt);
-	vseprint(buf, buf+sizeof(buf), fmt, arg);
-	va_end(arg);
-	error(buf);
-}
-
-void
-error(char *err)
-{
-	if(err == nil)
-		err = "unknown error";
-	if(up != nil && up->env != nil && up->env->errstr != nil && err != up->env->errstr)
-		kstrcpy(up->env->errstr, err, ERRMAX);
-//	ossetjmp(up->estack[NERR-1]);
-	nexterror();
-}
-
-void
-exhausted(char *resource)
-{
-	char buf[64];
-	int n;
-
-	n = snprint(buf, sizeof(buf), "no free %s\n", resource);
-	iprint(buf);
-	buf[n-1] = 0;
-	error(buf);
-}
-
-void
-nexterror(void)
-{
-	oslongjmp(nil, up->estack[--up->nerr], 1);
-}
-
 /* for dynamic modules - functions not macros */
-
-void*
-waserr(void)
-{
-	up->nerr++;
-	return up->estack[up->nerr-1];
-}
-
-void
-poperr(void)
-{
-	up->nerr--;
-}
-
-char*
-enverror(void)
-{
-	return up->env->errstr;
-}
-
-void
-panic(char *fmt, ...)
-{
-	va_list arg;
-	char buf[512];
-
-	va_start(arg, fmt);
-	vseprint(buf, buf+sizeof(buf), fmt, arg);
-	va_end(arg);
-	fprint(2, "panic: %s\n", buf);
-	if(sflag)
-		abort();
-
-	cleanexit(0);
-}
-
-int
-iprint(char *fmt, ...)
-{
-
-	int n;	
-	va_list va;
-	char buf[1024];
-
-	va_start(va, fmt);
-	n = vseprint(buf, buf+sizeof buf, fmt, va) - buf;
-	va_end(va);
-
-	if(write(1, buf, n)){/*nothing*/}
-	return 1;
-}
-
-void
-_assert(char *fmt)
-{
-	panic("assert failed: %s", fmt);
-}
-
-/*
- * mainly for libmp
- */
-void
-sysfatal(char *fmt, ...)
-{
-	va_list arg;
-	char buf[64];
-
-	va_start(arg, fmt);
-	vsnprint(buf, sizeof(buf), fmt, arg);
-	va_end(arg);
-	error(buf);
-}
 
 void
 oserror(void)

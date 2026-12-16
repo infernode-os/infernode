@@ -29,6 +29,19 @@ typedef	WIN32_FIND_DATA	Fsdir;
 #define	INVALID_SET_FILE_POINTER	((DWORD)-1)
 #endif
 
+/*
+ * A host path's bytes here, and its wide characters: Linux's PATH_MAX,
+ * not MAX_PATH (260), which a tree under a user's home passed a few
+ * directories down (devfs_longpath_test: "file name too long" at the
+ * first 200-byte name).  Win32 takes a path past MAX_PATH only with
+ * the \\?\ prefix: fswiden adds it to those.
+ */
+enum
+{
+	NTPATH	= 4096,
+	NTWPATH	= NTPATH+8,	/* room for \\?\UNC\ */
+};
+
 struct Fsinfo
 {
 	int	uid;
@@ -38,7 +51,8 @@ struct Fsinfo
 	vlong	offset;
 	QLock	oq;
 	char*	spec;
-	Rune*	srv;
+	wchar_t*	srv;
+	Lock	namel;	/* name is replaced by a rename; see fsname */
 	Cname*	name;	/* Windows' idea of the file name */
 	ushort	usesec;
 	ushort	checksec;
@@ -60,8 +74,8 @@ struct User
 {
 	QLock	lk;		/* locks the gotgroup and group fields */
 	SID	*sid;
-	Rune	*name;
-	Rune	*dom;
+	wchar_t	*name;
+	wchar_t	*dom;
 	int	type;		/* the type of sid, ie SidTypeUser, SidTypeAlias, ... */
 	int	gotgroup;	/* tried to add group */
 	Gmem	*group;		/* global and local groups to which this user or group belongs. */
@@ -132,11 +146,11 @@ modetomask[] =
 
 extern	DWORD	PlatformId;
 	char    rootdir[MAXROOT] = ".";
-	Rune	rootname[] = L"inferno-server";
+	wchar_t	rootname[] = L"inferno-server";
 static	Qid	rootqid;
 static	User	*fsnone;
 static	User	*fsuser;
-static	Rune	*ntsrv;
+static	wchar_t	*ntsrv;
 static	int	usesec;
 static	int	checksec;
 static	int	isserver;
@@ -186,6 +200,12 @@ static	int		fsisroot(Chan*);
 static	int		okelem(char*, int);
 static	int		fsexist(char*, Qid*);
 static	char*	fspath(Cname*, char*, char*, char*);
+static	wchar_t*	fswiden(char*);
+static	void		fswidecopy(wchar_t*, char*, int);
+static	Cname*	fsname(Chan*);
+static	void		fssetname(Chan*, Cname*);
+static	char*	fschanpath(Chan*, char*, char*);
+static	Cname*	fschanwalk(Chan*, char*);
 static	Cname*	fswalkpath(Cname*, char*, int);
 static	char*	fslastelem(Cname*);
 static	long		fsdirread(Chan*, uchar*, int, vlong);
@@ -197,33 +217,34 @@ static	void		fssettime(char*, long, long);
 static	long		unixtime(FILETIME);
 static	FILETIME	wintime(ulong);
 static	void		secinit(void);
-static	int		secstat(Dir*, char*, Rune*);
-static	int		secsize(char*, Rune*);
-static	void		seccheck(char*, ulong, Rune*);
-static	int		sechasperm(char*, ulong, Rune*);
+static	int		secstat(Dir*, char*, wchar_t*);
+static	int		secsize(char*, wchar_t*);
+static	void		seccheck(char*, ulong, wchar_t*);
+static	int		sechasperm(char*, ulong, wchar_t*);
 static	SECURITY_DESCRIPTOR* secsd(char*, char[SD_ROCK]);
-static	int		secsdhasperm(SECURITY_DESCRIPTOR*, ulong, Rune*);
-static	int		secsdstat(SECURITY_DESCRIPTOR*, Stat*, Rune*);
+static	int		secsdhasperm(SECURITY_DESCRIPTOR*, ulong, wchar_t*);
+static	int		secsdstat(SECURITY_DESCRIPTOR*, Stat*, wchar_t*);
 static	SECURITY_DESCRIPTOR* secmksd(char[SD_ROCK], Stat*, ACL*, int);
 static	SID		*dupsid(SID*);
-static	int		ismembersid(Rune*, User*, SID*);
+static	int		ismembersid(wchar_t*, User*, SID*);
 static	int		ismember(User*, User*);
-static	User		*sidtouser(Rune*, SID*);
-static	User		*domnametouser(Rune*, Rune*, Rune*);
-static	User		*nametouser(Rune*, Rune*);
-static	User		*unametouser(Rune*, char*);
+static	User		*sidtouser(wchar_t*, SID*);
+static	User		*domnametouser(wchar_t*, wchar_t*, wchar_t*);
+static	User		*nametouser(wchar_t*, wchar_t*);
+static	User		*unametouser(wchar_t*, char*);
 static	void		addgroups(User*, int);
-static	User		*mkuser(SID*, int, Rune*, Rune*);
-static	Rune		*domsrv(Rune *, Rune[MAX_PATH]);
-static	Rune		*filesrv(char*);
+static	User		*mkuser(SID*, int, wchar_t*, wchar_t*);
+static	wchar_t		*domsrv(wchar_t *, wchar_t[MAX_PATH]);
+static	wchar_t		*filesrv(char*);
 static	int		fsacls(char*);
 static	User		*secuser(void);
 
-	int		runeslen(Rune*);
-	Rune*		runesdup(Rune*);
-	Rune*		utftorunes(Rune*, char*, int);
-	char*		runestoutf(char*, Rune*, int);
-	int		runescmp(Rune*, Rune*);
+	int		runeslen(wchar_t*);
+	int		widebytes(wchar_t*);
+	wchar_t*		runesdup(wchar_t*);
+	wchar_t*		utftorunes(wchar_t*, char*, int);
+	char*		runestoutf(char*, wchar_t*, int);
+	int		runescmp(wchar_t*, wchar_t*);
 
 
 int
@@ -250,7 +271,7 @@ winfileclash(char *path)
 	WIN32_FIND_DATA data;
 	wchar_t *wpath;
 
-	wpath = widen(path);
+	wpath = fswiden(path);
 	h = FindFirstFile(wpath, &data);
 	free(wpath);
 	if (h != INVALID_HANDLE_VALUE) {
@@ -342,9 +363,23 @@ fsinit(void)
 			panic("illegal root path");
 	}
 	n = GetFullPathName(wpath, MAXROOT, wrootdir, &last);
-	free(wpath);	
-	runestoutf(rootdir, wrootdir, MAXROOT);
+	free(wpath);
 	if(n >= MAXROOT || n == 0)
+		panic("illegal root path");
+	{
+		extern int widebytes(wchar_t*);	/* emu/Nt/os.c: UTF-8 bytes with the NUL */
+
+		if(widebytes(wrootdir) > MAXROOT)	/* three bytes a letter, in Chinese */
+			panic("root path too long as UTF-8 (%d bytes; %d at most)", widebytes(wrootdir)-1, MAXROOT-1);
+	}
+	runestoutf(rootdir, wrootdir, MAXROOT);
+	/*
+	 * n from here is rootdir's length in bytes: GetFullPathName counted
+	 * UTF-16 units, and rootdir[n] = 0 below cut a root with é or ü in it
+	 * by a byte for each ("'/dis' file does not exist").
+	 */
+	n = strlen(rootdir);
+	if(n == 0)
 		panic("illegal root path");
 
 	/* get rid of trailing \ */
@@ -434,11 +469,18 @@ fsattach(char *spec)
 Walkqid*
 fswalk(Chan *c, Chan *nc, char **name, int nname)
 {
-	int j, alloc;
+	int j;
+	/*
+	 * volatile, as devfs-posix.c's are: both are set after waserror()
+	 * and used by its handler, which a compiler may otherwise give the
+	 * values they had there (no clone to close, no name to give back).
+	 */
+	volatile int alloc;
 	Walkqid *wq;
-	char path[MAX_PATH], *p;
+	char path[NTPATH], *p;
 	Cname *ph;
-	Cname *current, *next;
+	Cname *volatile current;
+	Cname *next;
 
 	if(nname > 0)
 		isdir(c);
@@ -459,9 +501,7 @@ fswalk(Chan *c, Chan *nc, char **name, int nname)
 		alloc = 1;
 	}
 	wq->clone = nc;
-	current = FS(c)->name;
-	if(current != nil)
-		incref(&current->r);
+	current = fsname(c);
 	for(j = 0; j < nname; j++){
 		if(!(nc->qid.type&QTDIR)){
 			if(j==0)
@@ -545,13 +585,13 @@ fsopen(Chan *c, int mode)
 {
 	HANDLE h;
 	int m, isdir, aflag, cflag;
-	char path[MAX_PATH];
+	char path[NTPATH];
 	wchar_t *wpath;
 
 	isdir = c->qid.type & QTDIR;
 	if(isdir && mode != OREAD)
 		error(Eperm);
-	fspath(FS(c)->name, 0, path, FS(c)->spec);
+	fschanpath(c, 0, path);
 
 	if(FS(c)->checksec) {
 		switch(mode & (OTRUNC|3)) {
@@ -581,14 +621,23 @@ fsopen(Chan *c, int mode)
 	else {
 		m = fsomode(mode & 3);
 		cflag = OPEN_EXISTING;
-		if(mode & OTRUNC)
+		if(mode & OTRUNC){
+			/*
+			 * TRUNCATE_EXISTING needs a handle that may write: OREAD|OTRUNC
+			 * was "The parameter is incorrect", where the other hosts
+			 * truncate (export_readonly_test).  checksec asked for
+			 * write permission above; the channel is still opened
+			 * OREAD, so nothing writes through it.
+			 */
 			cflag = TRUNCATE_EXISTING;
+			m |= GENERIC_WRITE;
+		}
 		aflag = FILE_FLAG_RANDOM_ACCESS;
 		if(mode & ORCLOSE)
 			aflag |= FILE_FLAG_DELETE_ON_CLOSE;
 		if (winfileclash(path))
 			error(Eexist);
-		wpath = widen(path);
+		wpath = fswiden(path);
 		h = CreateFile(wpath, m, FILE_SHARE_READ|FILE_SHARE_WRITE|file_share_delete, 0, cflag, aflag, 0);
 		free(wpath);
 		if(h == INVALID_HANDLE_VALUE)
@@ -611,7 +660,7 @@ fscreate(Chan *c, char *name, int mode, ulong perm)
 	SECURITY_ATTRIBUTES sa;
 	SECURITY_DESCRIPTOR *sd;
 	BY_HANDLE_FILE_INFORMATION hi;
-	char *p, path[MAX_PATH], sdrock[SD_ROCK];
+	char *p, path[NTPATH], sdrock[SD_ROCK];
 	wchar_t *wpath;
 	ACL *acl;
 
@@ -619,7 +668,7 @@ fscreate(Chan *c, char *name, int mode, ulong perm)
 		error(Efilename);
 
 	m = fsomode(mode & 3);
-	p = fspath(FS(c)->name, name, path, FS(c)->spec);
+	p = fschanpath(c, name, path);
 	acl = (ACL*)smalloc(ACL_ROCK);
 	sd = nil;
 	if(FS(c)->usesec) {
@@ -661,7 +710,7 @@ fscreate(Chan *c, char *name, int mode, ulong perm)
 			free(acl);
 			error(Eisdir);
 		}
-		wpath = widen(path);
+		wpath = fswiden(path);
 		if(!CreateDirectory(wpath, &sa) || !fsexist(path, &c->qid)) {
 			free(wpath);
 			free(acl);
@@ -676,8 +725,17 @@ fscreate(Chan *c, char *name, int mode, ulong perm)
 			aflag = FILE_FLAG_DELETE_ON_CLOSE;
 		if (winfileclash(path))
 			error(Eexist);
-		wpath = widen(path);
-		h = CreateFile(wpath, m, FILE_SHARE_READ|FILE_SHARE_WRITE|file_share_delete, &sa, CREATE_ALWAYS, aflag, 0);
+		/*
+		 * A device's create is create(5): it fails if the file is
+		 * there, and namec opens it with OTRUNC in its place for a
+		 * create(2) that is not OEXCL (emu/port/chan.c's Acreate), as
+		 * devfs-posix.c's O_CREAT|O_EXCL does.  CREATE_ALWAYS
+		 * truncated the file that was there and succeeded, so OEXCL
+		 * never failed: two takers of a lock file both had it (sdg's
+		 * handshake counter gave one value twice, sdg_test).
+		 */
+		wpath = fswiden(path);
+		h = CreateFile(wpath, m, FILE_SHARE_READ|FILE_SHARE_WRITE|file_share_delete, &sa, CREATE_NEW, aflag, 0);
 		free(wpath);
 		if(h == INVALID_HANDLE_VALUE) {
 			free(acl);
@@ -800,7 +858,7 @@ int
 fsstat(Chan *c, uchar *buf, int n)
 {
 	WIN32_FIND_DATA data;
-	char path[MAX_PATH];
+	char path[NTPATH];
 	wchar_t *wpath;
 
 	/*
@@ -825,8 +883,15 @@ fsstat(Chan *c, uchar *buf, int n)
 	} else {
 		HANDLE h = INVALID_HANDLE_VALUE;
 
-		fspath(FS(c)->name, 0, path, FS(c)->spec);
-		if (c->flag & COPEN)
+		fschanpath(c, 0, path);
+		/*
+		 * An open directory's fd is the search handle of its last
+		 * read (FindFirstFile's), which is no file handle: an fstat of
+		 * a directory once read was "The handle is invalid".  And it
+		 * is replaced under oq by a read in another process.  A
+		 * directory is stat'ed by its name, as one not open is.
+		 */
+		if ((c->flag & COPEN) && !(c->qid.type & QTDIR))
 			h = FS(c)->fd;
 
 		if (h != INVALID_HANDLE_VALUE) {
@@ -842,7 +907,7 @@ fsstat(Chan *c, uchar *buf, int n)
 			data.nFileSizeHigh = fi.nFileSizeHigh;
 			data.nFileSizeLow = fi.nFileSizeLow;
 		} else {
-			wpath = widen(path);
+			wpath = fswiden(path);
 			h = FindFirstFile(wpath, &data);
 			free(wpath);
 			if(h == INVALID_HANDLE_VALUE)
@@ -853,7 +918,13 @@ fsstat(Chan *c, uchar *buf, int n)
 			}
 			FindClose(h);
 		}
-		utftorunes(data.cFileName, fslastelem(FS(c)->name), MAX_PATH);
+		{
+			Cname *nm;
+
+			nm = fsname(c);
+			utftorunes(data.cFileName, fslastelem(nm), MAX_PATH);
+			cnameclose(nm);
+		}
 	}
 
 	return fsdirset(buf, n, &data, path, c, 0);
@@ -871,17 +942,34 @@ fswstat(Chan *c, uchar *buf, int n)
 	User *ou, *gu;
 	WIN32_FIND_DATA data;
 	SECURITY_DESCRIPTOR *sd;
-	char *last, sdrock[SD_ROCK], path[MAX_PATH], newpath[MAX_PATH], strs[4*256];
-	wchar_t wspath[MAX_PATH], wsnewpath[MAX_PATH];
+	char *last, sdrock[SD_ROCK], path[NTPATH], newpath[NTPATH], strs[4*256];
+	wchar_t wspath[NTWPATH], wsnewpath[NTWPATH];
 	wchar_t *wpath;
 	int nmatch;
 
+	/*
+	 * convM2D copies the stat's four strings into strs, each with its
+	 * NUL, and is given no length for it: a stat of n bytes has at
+	 * most n bytes of them.  The names are a program's (Sys->wstat) or
+	 * a 9P client's (an export), of any length that fits a message,
+	 * and they went on past strs, over the stack.  No name this file
+	 * system has is that long.
+	 */
+	if(n > sizeof(strs))
+		error(Ebadstat);
 	n = convM2D(buf, n, &dir, strs);
 	if(n == 0)
 		error(Eshortstat);
 
-	last = fspath(FS(c)->name, 0, path, FS(c)->spec);
-	utftorunes(wspath, path, MAX_PATH);
+	/*
+	 * path and newpath are NTPATH bytes and a name here can be near
+	 * a thousand: fspath refuses (Etoolong) what does not fit before
+	 * it copies anything, for the file's own name and for the new one
+	 * below, and the wide copies are no longer than the bytes.
+	 */
+	sd = nil;	/* (it was given to CreateFile unset where there is no security) */
+	last = fschanpath(c, 0, path);
+	fswidecopy(wspath, path, NTWPATH);
 
 	if(fsisroot(c)){
 		if(dir.atime != ~0)
@@ -936,6 +1024,7 @@ fswstat(Chan *c, uchar *buf, int n)
 		}
 		if(sd != (void*)sdrock)
 			free(sd);
+		sd = nil;	/* (freed: it was given to CreateFile below when the mode did not change) */
 
 		/*
 		 * permission rules:
@@ -978,15 +1067,19 @@ fswstat(Chan *c, uchar *buf, int n)
 	if(!emptystr(dir.name) && nmatch != 0){
 		if(!okelem(dir.name, 1))
 			error(Efilename);
-		ph = fswalkpath(FS(c)->name, "..", 1);
+		ph = fschanwalk(c, "..");
 		if(waserror()){
 			cnameclose(ph);
 			nexterror();
 		}
 		ph = fswalkpath(ph, dir.name, 0);
+		/*
+		 * (the new name, which fspath has held to NTPATH: it was
+		 * asked of wpath, the name's wide copy, freed just above)
+		 */
 		fspath(ph, 0, newpath, FS(c)->spec);
-		utftorunes(wsnewpath, newpath, MAX_PATH);
-		if(GetFileAttributes(wpath) != 0xffffffff && !winfileclash(newpath))
+		fswidecopy(wsnewpath, newpath, NTWPATH);
+		if(GetFileAttributes(wsnewpath) != 0xffffffff && !winfileclash(newpath))
 			error("file already exists");
 		if(fsisroot(c))
 			error(Eperm);
@@ -1036,14 +1129,14 @@ fswstat(Chan *c, uchar *buf, int n)
 	nmatch = runescmp(wpath, data.cFileName);
 	free(wpath);
 	if(!emptystr(dir.name) && nmatch != 0) {
-		ph = fswalkpath(FS(c)->name, "..", 1);
+		ph = fschanwalk(c, "..");
 		if(waserror()){
 			cnameclose(ph);
 			nexterror();
 		}
 		ph = fswalkpath(ph, dir.name, 0);
 		fspath(ph, 0, newpath, FS(c)->spec);
-		utftorunes(wsnewpath, newpath, MAX_PATH);
+		fswidecopy(wsnewpath, newpath, NTWPATH);
 		/*
 		 * can't rename if it is open: if this process has it open, close it temporarily.
 		 */
@@ -1063,6 +1156,7 @@ fswstat(Chan *c, uchar *buf, int n)
 			sa.nLength = sizeof(sa);
 			sa.lpSecurityDescriptor = sd;
 			sa.bInheritHandle = 0;
+			aflag = 0;	/* (unset unless ORCLOSE) */
 			if(c->flag & CRCLOSE)
 				aflag = FILE_FLAG_DELETE_ON_CLOSE;
 			h = CreateFile(wsnewpath, fsomode(c->mode & 0x3), FILE_SHARE_READ|FILE_SHARE_WRITE|file_share_delete, &sa, OPEN_EXISTING, aflag, 0);
@@ -1070,19 +1164,131 @@ fswstat(Chan *c, uchar *buf, int n)
 				oserror();
 			FS(c)->fd = h;
 		}
-		cnameclose(FS(c)->name);
 		poperror();
-		FS(c)->name = ph;
+		fssetname(c, ph);
 	}
 	return n;
+}
+
+/*
+ * Remove a name now, as Inferno's remove does, though it is open.
+ * DeleteFile takes a file another handle holds (ours are opened with
+ * FILE_SHARE_DELETE) and its name goes where the volume deletes the
+ * POSIX way; elsewhere the name stays, "delete pending", until the
+ * last handle is closed: a stat finds it, a create of the name is
+ * refused (export_hostile_test's "the removed file is gone" and
+ * tls_server_test's second clock file, on some of CI's Windows
+ * runners and not others).  So the delete asks for the POSIX way;
+ * refused that, a file is renamed out of the way first, to a name
+ * nothing looks for, and deleted there.  0: the caller's way, then.
+ */
+typedef struct { DWORD flags; } Dispex;
+typedef struct { BOOLEAN delete; } Disp;
+typedef struct {
+	union { BOOLEAN replace; DWORD flags; };
+	HANDLE root;
+	DWORD len;
+	WCHAR name[1];
+} Renameinfo;
+enum
+{
+	FileRenameInfo_ = 3,
+	FileDispositionInfo_ = 4,
+	FileDispositionInfoEx_ = 21,
+	DispDelete = 0x1,
+	DispPosix = 0x2,
+	DispNoRdonly = 0x10,
+};
+
+/* ".inferno-removed-<pid>-<seq>", in hex: 35 characters and a NUL at most */
+static void
+delname(wchar_t *w, DWORD pid, LONG seq)
+{
+	static wchar_t pre[] = L".inferno-removed-";
+	DWORD v[2];
+	int i, j;
+
+	memmove(w, pre, sizeof pre);
+	w += sizeof pre/sizeof pre[0] - 1;
+	v[0] = pid;
+	v[1] = seq;
+	for(i = 0; i < 2; i++){
+		if(i > 0)
+			*w++ = L'-';
+		for(j = 28; j > 0 && (v[i]>>j) == 0; j -= 4)
+			;
+		for(; j >= 0; j -= 4)
+			*w++ = L"0123456789abcdef"[(v[i]>>j)&0xF];
+	}
+	*w = 0;
+}
+
+static int
+fsdelnow(wchar_t *wspath, int isdir)
+{
+	static BOOL (WINAPI *setinfo)(HANDLE, int, LPVOID, DWORD);
+	static LONG seq;
+	HANDLE h;
+	Dispex dx;
+	Disp d;
+	Renameinfo *ri;
+	wchar_t *slash, *w;
+	int ok, n, len, renamed;
+
+	renamed = 0;
+	if(setinfo == nil){
+		setinfo = (void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetFileInformationByHandle");
+		if(setinfo == nil)
+			return 0;
+	}
+	h = CreateFileW(wspath, DELETE, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nil,
+		OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT|(isdir? FILE_FLAG_BACKUP_SEMANTICS: 0), nil);
+	if(h == INVALID_HANDLE_VALUE)
+		return 0;
+	dx.flags = DispDelete|DispPosix|DispNoRdonly;
+	ok = setinfo(h, FileDispositionInfoEx_, &dx, sizeof dx);
+	if(!ok && !isdir && GetLastError() != ERROR_ACCESS_DENIED){
+		/* a directory is not renamed: one not empty would stay renamed */
+		slash = wcsrchr(wspath, L'\\');
+		if(slash != nil){
+			n = slash+1 - wspath;
+			len = n + 40;
+			ri = malloc(sizeof(Renameinfo) + len*sizeof(WCHAR));
+			if(ri != nil){
+				memset(ri, 0, sizeof(Renameinfo));
+				w = ri->name;
+				memmove(w, wspath, n*sizeof(WCHAR));
+				delname(w+n, GetCurrentProcessId(), InterlockedIncrement(&seq));
+				ri->len = wcslen(w)*sizeof(WCHAR);
+				renamed = setinfo(h, FileRenameInfo_, ri, sizeof(Renameinfo) + ri->len);
+				free(ri);
+			}
+		}
+		d.delete = TRUE;
+		ok = setinfo(h, FileDispositionInfo_, &d, sizeof d);
+		if(!ok && renamed){
+			/* not deleted: give it its name back */
+			len = wcslen(wspath)+1;
+			ri = malloc(sizeof(Renameinfo) + len*sizeof(WCHAR));
+			if(ri != nil){
+				memset(ri, 0, sizeof(Renameinfo));
+				memmove(ri->name, wspath, len*sizeof(WCHAR));
+				ri->len = (len-1)*sizeof(WCHAR);
+				setinfo(h, FileRenameInfo_, ri, sizeof(Renameinfo) + ri->len);
+				free(ri);
+			}
+		}
+	}
+	CloseHandle(h);
+	return ok;
 }
 
 static void
 fsremove(Chan *c)
 {
 	int n;
-	char *p, path[MAX_PATH];
-	wchar_t wspath[MAX_PATH];
+	char *p, path[NTPATH];
+	wchar_t wspath[NTWPATH];
 
 	if(waserror()){
 		fsfree(c);
@@ -1090,17 +1296,20 @@ fsremove(Chan *c)
 	}
 	if(fsisroot(c))
 		error(Eperm);
-	p = fspath(FS(c)->name, 0, path, FS(c)->spec);
-	utftorunes(wspath, path, MAX_PATH);
+	p = fschanpath(c, 0, path);
+	fswidecopy(wspath, path, NTWPATH);
 	if(FS(c)->checksec){
 		*p = '\0';
 		seccheck(path, WMODE, FS(c)->srv);
 		*p = '\\';
 	}
-	if(c->qid.type & QTDIR)
-		n = RemoveDirectory(wspath);
-	else
-		n = DeleteFile(wspath);
+	n = fsdelnow(wspath, c->qid.type & QTDIR);
+	if(!n){
+		if(c->qid.type & QTDIR)
+			n = RemoveDirectory(wspath);
+		else
+			n = DeleteFile(wspath);
+	}
 	if (!n) {
 		ulong attr, mode;
 		SECURITY_DESCRIPTOR *sd = nil;
@@ -1188,7 +1397,77 @@ cnisroot(Cname *c)
 static int
 fsisroot(Chan *c)
 {
-	return strcmp(FS(c)->name->s, "/") == 0;
+	int r;
+
+	lock(&FS(c)->namel);
+	r = strcmp(FS(c)->name->s, "/") == 0;
+	unlock(&FS(c)->namel);
+	return r;
+}
+
+/*
+ * A channel's host name is replaced when the file is renamed through
+ * it (fswstat), and a channel open in several processes is read and
+ * stat'ed by the others meanwhile.  They used the name with no
+ * reference of their own: the rename freed it under them, and a read
+ * built its path from freed memory (devfs_rename_test; fixed in
+ * emu/port/devfs-posix.c first).  Each use takes a reference here and
+ * gives it back with cnameclose.
+ */
+static Cname*
+fsname(Chan *c)
+{
+	Cname *n;
+
+	lock(&FS(c)->namel);
+	n = FS(c)->name;
+	if(n != nil)
+		incref(&n->r);
+	unlock(&FS(c)->namel);
+	return n;
+}
+
+/* n's reference becomes the channel's */
+static void
+fssetname(Chan *c, Cname *n)
+{
+	Cname *o;
+
+	lock(&FS(c)->namel);
+	o = FS(c)->name;
+	FS(c)->name = n;
+	unlock(&FS(c)->namel);
+	cnameclose(o);
+}
+
+/* fspath of the channel's name, held while it is made */
+static char*
+fschanpath(Chan *c, char *ext, char *path)
+{
+	Cname *volatile nm;
+	char *p;
+
+	nm = fsname(c);
+	if(waserror()){
+		cnameclose(nm);
+		nexterror();
+	}
+	p = fspath(nm, ext, path, FS(c)->spec);
+	poperror();
+	cnameclose(nm);
+	return p;
+}
+
+/* a new name: the channel's with name added */
+static Cname*
+fschanwalk(Chan *c, char *name)
+{
+	Cname *nm, *r;
+
+	nm = fsname(c);
+	r = fswalkpath(nm, name, 1);
+	cnameclose(nm);
+	return r;
 }
 
 static char*
@@ -1200,7 +1479,7 @@ fspath(Cname *c, char *ext, char *path, char *spec)
 	rootd = spec != nil ? spec : rootdir;
 	if(ext)
 		extlen = strlen(ext) + 1;
-	if(strlen(rootd) + extlen >= MAX_PATH)
+	if(strlen(rootd) + extlen >= NTPATH)
 		error(Etoolong);
 	strcpy(path, rootd);
 	if(cnisroot(c)){
@@ -1210,11 +1489,11 @@ fspath(Cname *c, char *ext, char *path, char *spec)
 		}
 	}else{
 		if(*c->s != '/') {
-			if(strlen(path) + 1 >= MAX_PATH)
+			if(strlen(path) + 1 >= NTPATH)
 				error(Etoolong);
 			strcat(path, "\\");
 		}
-		if(strlen(path) + strlen(c->s) + extlen >= MAX_PATH)
+		if(strlen(path) + strlen(c->s) + extlen >= NTPATH)
 			error(Etoolong);
 		strcat(path, c->s);
 		if(ext){
@@ -1230,6 +1509,60 @@ fspath(Cname *c, char *ext, char *path, char *spec)
 		}
 	}
 	return last;
+}
+
+/*
+ * A host path as Win32 takes it, malloc'd: as it is when it is short,
+ * and with \\?\ (or \\?\UNC\ for a share) when it is not, which lifts
+ * MAX_PATH.  fspath's paths are absolute, their separators backslashes
+ * and their dot-dots gone, as \\?\ needs: it gives the path to the
+ * file system as it is.  Kept to long paths only, so that a short one
+ * is treated as it always was.
+ */
+static wchar_t*
+fswiden(char *path)
+{
+	wchar_t *w, *r, *pre;
+	int n, skip;
+
+	w = widen(path);
+	n = runeslen(w);
+	if(n < MAX_PATH-12)	/* CreateDirectory's limit: MAX_PATH less an 8.3 name */
+		return w;
+	if(path[0] == '\\' && path[1] == '\\'){
+		if(path[2] == '?' || path[2] == '.')
+			return w;	/* a device path already */
+		pre = L"\\\\?\\UNC\\";
+		skip = 2;
+	}else if(path[0] != 0 && path[1] == ':'){
+		pre = L"\\\\?\\";
+		skip = 0;
+	}else
+		return w;
+	r = malloc((wcslen(pre) + n - skip + 1) * sizeof(wchar_t));
+	if(r == nil){
+		free(w);
+		error(Enomem);
+	}
+	wcscpy(r, pre);
+	wcscat(r, w + skip);
+	free(w);
+	return r;
+}
+
+/* fswiden into w, of nw characters */
+static void
+fswidecopy(wchar_t *w, char *path, int nw)
+{
+	wchar_t *t;
+
+	t = fswiden(path);
+	if(wcslen(t) >= nw){
+		free(t);
+		error(Etoolong);
+	}
+	wcscpy(w, t);
+	free(t);
 }
 
 extern void cleancname(Cname*);
@@ -1282,7 +1615,7 @@ fsdirent(Chan *c, char *path, Fsdir *data)
 	if(FS(c)->offset == 0){
 		if(h != INVALID_HANDLE_VALUE)
 			FindClose(h);
-		wpath = widen(path);
+		wpath = fswiden(path);
 		h = FindFirstFile(wpath, data);
 		free(wpath);
 		FS(c)->fd = h;
@@ -1306,13 +1639,13 @@ static long
 fsdirread(Chan *c, uchar *va, int count, vlong offset)
 {
 	int i, r;
-	char path[MAX_PATH], *p;
+	char path[NTPATH], *p;
 	Fsdir *de;
 	vlong o;
 
 	if(count == 0 || offset < 0)
 		return 0;
-	p = fspath(FS(c)->name, "*.*", path, FS(c)->spec);
+	p = fschanpath(c, "*.*", path);
 	p++;
 	de = nil;
 	if(FS(c)->offset != offset){
@@ -1328,8 +1661,8 @@ fsdirread(Chan *c, uchar *va, int count, vlong offset)
 				FS(c)->offset = o;
 				return 0;
 			}
-			runestoutf(p, de->cFileName, &path[MAX_PATH]-p);
-			path[MAX_PATH-1] = '\0';
+			runestoutf(p, de->cFileName, &path[NTPATH]-p);
+			path[NTPATH-1] = '\0';
 			o += fsdirsize(de, path, c);
 		}
 		FS(c)->offset = offset;
@@ -1343,8 +1676,8 @@ fsdirread(Chan *c, uchar *va, int count, vlong offset)
 			if(de == nil)
 				break;
 		}
-		runestoutf(p, de->cFileName, &path[MAX_PATH]-p);
-		path[MAX_PATH-1] = '\0';
+		runestoutf(p, de->cFileName, &path[NTPATH]-p);
+		path[NTPATH-1] = '\0';
 		r = fsdirset(va+i, count-i, de, path, c, 1);
 		if(r <= 0){
 			/* won't fit; save for next read at this offset */
@@ -1412,7 +1745,7 @@ fsexist(char *p, Qid *q)
 
 	if(devfile(p))
 		return 0;
-	wpath = widen(p);
+	wpath = fswiden(p);
 	h = FindFirstFile(wpath, &data);
 	free(wpath);
 	if(h == INVALID_HANDLE_VALUE)
@@ -1505,7 +1838,7 @@ fssettime(char *path, long at, long mt)
 	FILETIME atime, mtime;
 	wchar_t *wpath;
 
-	wpath = widen(path);
+	wpath = fswiden(path);
 	h = CreateFile(wpath, GENERIC_WRITE,
 		0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
 	free(wpath);
@@ -1685,7 +2018,7 @@ secuser(void)
 }
 
 static int
-secstat(Dir *dir, char *file, Rune *srv)
+secstat(Dir *dir, char *file, wchar_t *srv)
 {
 	int ok, n;
 	Stat st;
@@ -1712,18 +2045,18 @@ secstat(Dir *dir, char *file, Rune *srv)
 		free(sd);
 	if(ok){
 		dir->mode = st.mode;
-		n = runenlen(st.owner->name, runeslen(st.owner->name));
-		dir->uid = smalloc(n+1);
-		runestoutf(dir->uid, st.owner->name, n+1);
-		n = runenlen(st.group->name, runeslen(st.group->name));
-		dir->gid = smalloc(n+1);
-		runestoutf(dir->gid, st.group->name, n+1);
+		n = widebytes(st.owner->name);
+		dir->uid = smalloc(n);
+		runestoutf(dir->uid, st.owner->name, n);
+		n = widebytes(st.group->name);
+		dir->gid = smalloc(n);
+		runestoutf(dir->gid, st.group->name, n);
 	}
 	return ok;
 }
 
 static int
-secsize(char *file, Rune *srv)
+secsize(char *file, wchar_t *srv)
 {
 	int ok;
 	Stat st;
@@ -1741,7 +2074,7 @@ secsize(char *file, Rune *srv)
 	if(sd != (void*)sdrock)
 		free(sd);
 	if(ok)
-		return runenlen(st.owner->name, runeslen(st.owner->name))+runenlen(st.group->name, runeslen(st.group->name));
+		return widebytes(st.owner->name)-1 + widebytes(st.group->name)-1;
 	return -1;
 }
 
@@ -1749,14 +2082,14 @@ secsize(char *file, Rune *srv)
  * verify that u had access to file
  */
 static void
-seccheck(char *file, ulong access, Rune *srv)
+seccheck(char *file, ulong access, wchar_t *srv)
 {
 	if(!sechasperm(file, access, srv))
 		error(Eperm);
 }
 
 static int
-sechasperm(char *file, ulong access, Rune *srv)
+sechasperm(char *file, ulong access, wchar_t *srv)
 {
 	int ok;
 	char sdrock[SD_ROCK];
@@ -1790,7 +2123,7 @@ secsd(char *file, char sdrock[SD_ROCK])
 	}
 	sd = (SECURITY_DESCRIPTOR*)sdrock;
 	need = 0;
-	wpath = widen(path);
+	wpath = fswiden(path);
 	if(GetFileSecurity(wpath, OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION, sd, SD_ROCK, &need)) {
 		free(wpath);
 		return sd;
@@ -1814,7 +2147,7 @@ secsd(char *file, char sdrock[SD_ROCK])
 }
 
 static int
-secsdstat(SECURITY_DESCRIPTOR *sd, Stat *st, Rune *srv)
+secsdstat(SECURITY_DESCRIPTOR *sd, Stat *st, wchar_t *srv)
 {
 	ACL *acl;
 	BOOL hasacl, b;
@@ -1923,7 +2256,7 @@ secsdstat(SECURITY_DESCRIPTOR *sd, Stat *st, Rune *srv)
 }
 
 static int
-secsdhasperm(SECURITY_DESCRIPTOR *sd, ulong access, Rune *srv)
+secsdhasperm(SECURITY_DESCRIPTOR *sd, ulong access, wchar_t *srv)
 {
 	User *u;
 	ACL *acl;
@@ -2060,10 +2393,10 @@ secmksd(char *sdrock, Stat *st, ACL *dacl, int isdir)
  * just make it easier to deal with user identities
  */
 static User*
-sidtouser(Rune *srv, SID *s)
+sidtouser(wchar_t *srv, SID *s)
 {
 	SID_NAME_USE type;
-	Rune aname[100], dname[100];
+	wchar_t aname[100], dname[100];
 	DWORD naname, ndname;
 	User *u;
 
@@ -2085,7 +2418,7 @@ sidtouser(Rune *srv, SID *s)
 }
 
 static User*
-domnametouser(Rune *srv, Rune *name, Rune *dom)
+domnametouser(wchar_t *srv, wchar_t *name, wchar_t *dom)
 {
 	User *u;
 
@@ -2100,12 +2433,12 @@ domnametouser(Rune *srv, Rune *name, Rune *dom)
 }
 
 static User*
-nametouser(Rune *srv, Rune *name)
+nametouser(wchar_t *srv, wchar_t *name)
 {
 	char sidrock[MAX_SID];
 	SID *sid;
 	SID_NAME_USE type;
-	Rune dom[MAX_PATH];
+	wchar_t dom[MAX_PATH];
 	DWORD nsid, ndom;
 
 	sid = (SID*)sidrock;
@@ -2121,9 +2454,9 @@ nametouser(Rune *srv, Rune *name)
  * this mapping could be cached
  */
 static User*
-unametouser(Rune *srv, char *name)
+unametouser(wchar_t *srv, char *name)
 {
-	Rune rname[MAX_PATH];
+	wchar_t rname[MAX_PATH];
 
 	utftorunes(rname, name, MAX_PATH);
 	return nametouser(srv, rname);
@@ -2133,7 +2466,7 @@ unametouser(Rune *srv, char *name)
  * make a user structure and add it to the global cache.
  */
 static User*
-mkuser(SID *sid, int type, Rune *name, Rune *dom)
+mkuser(SID *sid, int type, wchar_t *name, wchar_t *dom)
 {
 	User *u;
 
@@ -2187,7 +2520,7 @@ mkuser(SID *sid, int type, Rune *name, Rune *dom)
  * which might be a group.
  */
 static int
-ismembersid(Rune *srv, User *u, SID *gsid)
+ismembersid(wchar_t *srv, User *u, SID *gsid)
 {
 	User *g;
 
@@ -2243,7 +2576,7 @@ addgroups(User *u, int force)
 	DWORD i, n, rem;
 	User *gu;
 	Gmem *g, *next;
-	Rune *srv, srvrock[MAX_PATH];
+	wchar_t *srv, srvrock[MAX_PATH];
 
 	if(force){
 		u->gotgroup = 0;
@@ -2311,11 +2644,11 @@ dupsid(SID *sid)
 /*
  * return the name of the server machine for file
  */
-static Rune*
+static wchar_t*
 filesrv(char *file)
 {
 	int n;
-	Rune *srv;
+	wchar_t *srv;
 	char *p, uni[MAX_PATH], mfile[MAX_PATH];
 	wchar_t vol[3];
 
@@ -2345,7 +2678,7 @@ filesrv(char *file)
 	memmove(uni, file, n);
 	uni[n] = '\0';
 
-	srv = malloc((n + 1) * sizeof(Rune));
+	srv = malloc((n + 1) * sizeof(wchar_t));
 	if(srv == nil)
 		panic("filesrv: no memory");
 	utftorunes(srv, uni, n+1);
@@ -2394,10 +2727,10 @@ fsacls(char *file)
  * trust the domain anyway, and vice versa, so it's not
  * clear what benifit we would gain by getting the answer "right".
  */
-static Rune*
-domsrv(Rune *dom, Rune srv[MAX_PATH])
+static wchar_t*
+domsrv(wchar_t *dom, wchar_t srv[MAX_PATH])
 {
-	Rune *psrv;
+	wchar_t *psrv;
 	int n, r;
 
 	if(dom[0] == 0)
@@ -2408,7 +2741,7 @@ domsrv(Rune *dom, Rune srv[MAX_PATH])
 		n = runeslen(psrv);
 		if(n >= MAX_PATH)
 			n = MAX_PATH-1;
-		memmove(srv, psrv, n*sizeof(Rune));
+		memmove(srv, psrv, n*sizeof(wchar_t));
 		srv[n] = 0;
 		net.ApiBufferFree(psrv);
 		return srv;
@@ -2417,22 +2750,22 @@ domsrv(Rune *dom, Rune srv[MAX_PATH])
 	return nil;
 }
 
-Rune*
-runesdup(Rune *r)
+wchar_t*
+runesdup(wchar_t *r)
 {
 	int n;
-	Rune *s;
+	wchar_t *s;
 
 	n = runeslen(r) + 1;
-	s = malloc(n * sizeof(Rune));
+	s = malloc(n * sizeof(wchar_t));
 	if(s == nil)
 		error(Enomem);
-	memmove(s, r, n * sizeof(Rune));
+	memmove(s, r, n * sizeof(wchar_t));
 	return s;
 }
 
 int
-runeslen(Rune *r)
+runeslen(wchar_t *r)
 {
 	int n;
 
@@ -2442,46 +2775,81 @@ runeslen(Rune *r)
 	return n;
 }
 
+/*
+ * Win32 strings are UTF-16: a wchar_t is 16 bits, a Rune is not,
+ * and a rune beyond U+FFFF is a surrogate pair. These convert
+ * between them and UTF-8; an unpaired surrogate is Runeerror.
+ */
+int
+widerune(Rune *rp, wchar_t *w)
+{
+	Rune r;
+
+	r = w[0];
+	if(r >= 0xD800 && r <= 0xDBFF && w[1] >= 0xDC00 && w[1] <= 0xDFFF){
+		*rp = 0x10000 + ((r - 0xD800) << 10) + (w[1] - 0xDC00);
+		return 2;
+	}
+	if(r >= 0xD800 && r <= 0xDFFF)
+		r = Runeerror;
+	*rp = r;
+	return 1;
+}
+
+/* the UTF-8 for nc bytes (with NUL) at most */
 char*
-runestoutf(char *p, Rune *r, int nc)
+runestoutf(char *p, wchar_t *w, int nc)
 {
 	char *op, *ep;
-	int n, c;
+	int n;
+	Rune r;
 
 	op = p;
 	ep = p + nc;
-	while(c = *r++) {
-		n = 1;
-		if(c >= Runeself)
-			n = runelen(c);
-		if(p + n >= ep)
+	while(*w != 0) {
+		n = widerune(&r, w);
+		if(p + runelen(r) >= ep)
 			break;
-		if(c < Runeself)
-			*p++ = c;
+		w += n;
+		if(r < Runeself)
+			*p++ = r;
 		else
-			p += runetochar(p, r-1);
+			p += runetochar(p, &r);
 	}
 	*p = '\0';
 	return op;
 }
 
-Rune*
-utftorunes(Rune *r, char *p, int nc)
+/* the UTF-16 for nc wchar_ts (with NUL) at most; one per UTF-8 byte is always enough */
+wchar_t*
+utftorunes(wchar_t *w, char *p, int nc)
 {
-	Rune *or, *er;
+	wchar_t *ow, *ew;
+	Rune r;
+	int n;
 
-	or = r;
-	er = r + nc;
-	while(*p != '\0' && r + 1 < er)
-		p += chartorune(r++, p);
-	*r = '\0';
-	return or;
+	ow = w;
+	ew = w + nc;
+	while(*p != '\0' && w + 1 < ew) {
+		n = chartorune(&r, p);
+		if(r > 0xFFFF) {
+			if(w + 2 >= ew)
+				break;
+			r -= 0x10000;
+			*w++ = 0xD800 + (r >> 10);
+			*w++ = 0xDC00 + (r & 0x3FF);
+		} else
+			*w++ = r;
+		p += n;
+	}
+	*w = '\0';
+	return ow;
 }
 
 int
-runescmp(Rune *s1, Rune *s2)
+runescmp(wchar_t *s1, wchar_t *s2)
 {
-	Rune r1, r2;
+	wchar_t r1, r2;
 
 	for(;;) {
 		r1 = *s1++;

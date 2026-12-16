@@ -14,16 +14,26 @@
  */
 
 /*
- * Max 9P RPC / negotiated msize ceiling. Historically 8K.
- * INFR-214: a 64K bump was tried and REVERTED — the mnt negotiation handles it
- * fine, but it BROKE keyring/SSL'd remote mounts (mount -k, e.g. /mnt/llm): the
- * mount attaches but the first real RPC fails, because devssl below the mnt
- * layer can't carry a 64K 9P message (TLS records cap ~16K). Local mcp9p mounts
- * (no SSL) were unaffected. So raising this alone is NOT enough for SSL'd
- * mounts — the devssl path needs addressing too. Kept at 8K. See INFR-214 (the
- * surgical alternative is llmsrv chunk-and-reassemble, which sidesteps msize).
+ * The largest 9P message a mount offers in Tversion; the server
+ * answers with what it takes, and the smaller is used.  64K in all,
+ * not IOHDRSZ+64K: exportfs before 2026-11 gave a Tstat the rest of
+ * the message as its room, msize-9, in Fcall's 16-bit nstat, and
+ * anything above 65544 wrapped (msize 65560 left 15 bytes, and every
+ * stat through it was "stat buffer too small").  Every server already
+ * running is one of those.  INFR-214 put a 64K bump's failure on
+ * devssl; it was this, on plain mounts as on encrypted ones.
  */
-#define MAXRPC (IOHDRSZ+8192)
+#define MAXRPC (64*1024)
+
+/*
+ * The largest a mount over devssl (#D: mount -k, -C, listen's
+ * connections) offers.  devssl before 2026-11 sent a write longer than
+ * its record limit, (1<<15) less the digest and one, as pieces locked
+ * one at a time, and two replies written at once interleaved; every
+ * server already running has it.  Below the limit for any digest, a
+ * reply is one write and cannot be split.
+ */
+#define SSLMAXRPC (32*1024 - 256)
 
 struct Mntrpc
 {
@@ -37,6 +47,7 @@ struct Mntrpc
 	uint		rpclen;	/* len of buffer */
 	Block	*b;		/* reply blocks */
 	char	done;		/* Rpc completed */
+	char	orphan;		/* abandoned by a killed caller: 1, that caller still holds it; 2, whoever takes its reply frees it (mntorphan) */
 	uvlong	stime;		/* start time for mnt statistics */
 	ulong	reqlen;		/* request length for mnt statistics */
 	ulong	replen;		/* reply length for mnt statistics */
@@ -61,8 +72,11 @@ struct Mntalloc
 	int	nrpcfree;
 	int	nrpcused;
 	ulong	id;
-	ulong	tagmask[NMASK];
+	u32int	tagmask[NMASK];	/* 32 tags a word, whatever a ulong is */
 }mntalloc;
+
+static char Enofit[] = "request does not fit the server's message size";
+static ulong nunexpected;	/* replies to no call; a count for the console's sake, not exact */
 
 void	mattach(Mnt*, Chan*, char*);
 Mnt*	mntchk(Chan*);
@@ -88,8 +102,6 @@ static int	versionexact(char*, char*);
 char	Esbadstat[] = "invalid directory entry received from server";
 char Enoversion[] = "version not established for mount channel";
 
-
-void (*mntstats)(int, Chan*, uvlong, ulong);
 
 static int
 versionrequested(char *v)
@@ -143,6 +155,7 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	Fcall f;
 	uchar *msg;
 	Mnt *m;
+	Queue *q;
 	char *v;
 	long k, l;
 	uvlong oo;
@@ -159,6 +172,8 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 		msize = MAXRPC;
 	if(msize > c->iounit && c->iounit != 0)
 		msize = c->iounit;
+	if(devtab[c->type]->dc == 'D' && msize > SSLMAXRPC)
+		msize = SSLMAXRPC;
 	v = version;
 	if(v == nil || v[0] == '\0')
 		v = VERSION9P;
@@ -242,15 +257,20 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	if(!versioncompatible(v, f.version))
 		error("bad 9P version returned from server");
 
-	/* now build Mnt associated with this connection */
+	/* now build Mnt associated with this connection; its queue first (nil when malloc refuses it) */
+	q = qopen(10*MAXRPC, 0, nil, nil);
+	if(q == nil)
+		exhausted("mount queue");
 	lock(&mntalloc.l);
 	m = mntalloc.mntfree;
-	if(m != 0)
+	if(m != 0) {
 		mntalloc.mntfree = m->list;
-	else {
+		m->deaf = 0;
+	} else {
 		m = malloc(sizeof(Mnt));
 		if(m == 0) {
 			unlock(&mntalloc.l);
+			qfree(q);
 			exhausted("mount devices");
 		}
 	}
@@ -259,7 +279,7 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	m->version = nil;
 	kstrdup(&m->version, f.version);
 	m->id = mntalloc.id++;
-	m->q = qopen(10*MAXRPC, 0, nil, nil);
+	m->q = q;
 	m->msize = f.msize;
 	unlock(&mntalloc.l);
 
@@ -278,11 +298,12 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	poperror();	/* c */
 	qunlock(&c->umqlock);
 
-	k = strlen(f.version);
+	/* m's copy: f.version points into msg, freed above */
+	k = strlen(m->version);	/* Flawfinder: ignore — kstrdup'd, so NUL-terminated */
 	if(returnlen > 0){
 		if(returnlen < k)
 			error(Eshort);
-		memmove(version, f.version, k);
+		memmove(version, m->version, k);
 	}
 
 	return k;
@@ -355,6 +376,8 @@ mntattach(char *muxattach)
 
 	bogus = *((struct bogus *)muxattach);
 	c = bogus.chan;
+	if(bogus.authchan != nil && bogus.authchan->mchan != c)
+		error(Ebadusefd);
 
 	m = c->mux;
 
@@ -458,6 +481,9 @@ mntwalk(Chan *c, Chan *nc, char **name, int nname)
 	wq->clone = nc;
 
 	if(waserror()) {
+		/* not answered (flushed, given up on): the server may have made newfid */
+		if(alloc)
+			chanfidretire(nc);
 		mntfree(r);
 		nexterror();
 	}
@@ -465,7 +491,8 @@ mntwalk(Chan *c, Chan *nc, char **name, int nname)
 	r->request.fid = c->fid;
 	r->request.newfid = nc->fid;
 	r->request.nwname = nname;
-	memmove(r->request.wname, name, nname*sizeof(char*));
+	if(nname > 0)
+		memmove(r->request.wname, name, nname*sizeof(char*));
 
 	mountrpc(m, r);
 
@@ -594,6 +621,12 @@ mntclunk(Chan *c, int t)
 	m = mntchk(c);
 	r = mntralloc(c, m->msize);
 	if(waserror()){
+		/*
+		 *  not answered: given up on (orphaned) or flushed, and a
+		 *  flushed clunk that the server never answered was never
+		 *  done.  The server may still hold the fid.
+		 */
+		chanfidretire(c);
 		mntfree(r);
 		nexterror();
 	}
@@ -610,10 +643,34 @@ muxclose(Mnt *m)
 {
 	Mntrpc *q, *r;
 
-	for(q = m->queue; q; q = r) {
+	/*
+	 * The queue is taken from the mount before any of it is freed, and
+	 * each call forgets the mount: mntfree looks along r->m's queue for
+	 * a flush naming its tag, and walked the calls freed before it here
+	 * (a use after free, sysfuzz -d under AddressSanitizer on Windows;
+	 * a nil fault holding m->l without it), and a call its caller still
+	 * holds had r->m left naming this Mnt, which mntpntfree frees below.
+	 */
+	q = m->queue;
+	m->queue = nil;
+	for(; q; q = r) {
 		r = q->list;
+		q->m = nil;
+		if(q->orphan == 1){
+			/* abandoned, its caller still holding it: that caller frees it */
+			q->orphan = 0;
+			q->done = 1;
+			continue;
+		}
+		q->orphan = 0;
 		mntfree(q);
 	}
+	for(q = m->held; q != nil; q = r){
+		r = q->list;
+		q->m = nil;
+		mntfree(q);
+	}
+	m->held = nil;
 	m->id = 0;
 	free(m->version);
 	m->version = nil;
@@ -662,6 +719,16 @@ mntwstat(Chan *c, uchar *dp, int n)
 	Mntrpc *r;
 
 	m = mntchk(c);
+	/*
+	 * A Twstat says its stat's length in 16 bits, and the stat's own
+	 * size does not count itself: an entry of 65536 or 65537 bytes
+	 * (size 65534 or 65535) has no Twstat.  Fcall's nstat is a ushort,
+	 * so it went as 0 or 1 bytes of a stat, small enough to pass the
+	 * message size, and a server that took it was said to have made
+	 * the change asked for.
+	 */
+	if(n < 0 || n > 0xFFFF)
+		error("stat too long for a 9P message");
 	r = mntralloc(c, m->msize);
 	if(waserror()) {
 		mntfree(r);
@@ -681,32 +748,11 @@ static long
 mntread(Chan *c, void *buf, long n, vlong off)
 {
 	uchar *p, *e;
-	int nc, cache, isdir, dirlen;
-
-	isdir = 0;
-	cache = c->flag & CCACHE;
-	if(c->qid.type & QTDIR) {
-		cache = 0;
-		isdir = 1;
-	}
+	int dirlen;
 
 	p = buf;
-	if(cache) {
-		nc = cread(c, buf, n, off);
-		if(nc > 0) {
-			n -= nc;
-			if(n == 0)
-				return nc;
-			p += nc;
-			off += nc;
-		}
-		n = mntrdwr(Tread, c, p, n, off);
-		cupdate(c, p, n, off);
-		return n + nc;
-	}
-
 	n = mntrdwr(Tread, c, buf, n, off);
-	if(isdir) {
+	if(c->qid.type & QTDIR) {
 		for(e = &p[n]; p+BIT16SZ < e; p += dirlen){
 			dirlen = BIT16SZ+GBIT16(p);
 			if(p+dirlen > e)
@@ -742,6 +788,14 @@ mntrdwr(int type, Chan *c, void *buf, long n, vlong off)
 	if(c->qid.type & QTDIR)
 		cache = 0;
 	for(;;) {
+		if(cache && type == Tread) {
+			nr = cread(c, (uchar*)uba, n, off);
+			if(nr > 0) {
+				nreq = nr;
+				goto Next;
+			}
+		}
+
 		r = mntralloc(c, m->msize);
 		if(waserror()) {
 			mntfree(r);
@@ -761,13 +815,39 @@ mntrdwr(int type, Chan *c, void *buf, long n, vlong off)
 		if(nr > nreq)
 			nr = nreq;
 
+		if(cache) {
+			/*
+			 * Do not update the cache from uba: another process can
+			 * change that user buffer before it is copied into cache.
+			 */
+			if(type == Tread) {
+				ulong nc, nn;
+				Block *b;
+
+				nc = 0;
+				for(b = r->b; b != nil; b = b->next) {
+					nn = BLEN(b);
+					if(nc+nn > nr)
+						nn = nr - nc;
+					cupdate(c, b->rp, nn, off + nc);
+					nc += nn;
+					if(nc >= nr)
+						break;
+				}
+			} else {
+				if(convM2S(r->rpc, r->rpclen, &r->request) == 0)
+					panic("convM2S");
+				cwrite(c, (uchar*)r->request.data, nr, off);
+			}
+		}
+
 		if(type == Tread)
 			r->b = bl2mem((uchar*)uba, r->b, nr);
-		else if(cache)
-			cwrite(c, (uchar*)uba, nr, off);
 
-		poperror();
 		mntfree(r);
+		poperror();
+
+	Next:
 		off += nr;
 		uba += nr;
 		cnt += nr;
@@ -812,19 +892,231 @@ mountrpc(Mnt *m, Mntrpc *r)
 	}
 }
 
+/*
+ * A killed Prog's clunks, and its killer's for it (killprog), are waited
+ * for a while and no longer: a kill is synchronous, so a server that
+ * answers has clunked by the time the kill returns (a killed listener's
+ * announcement gone), and one that never answers does not hold the
+ * killer or the dying Prog for good. mntwatchproc interrupts a wait
+ * that has gone on past its time; mountio then leaves the call orphaned
+ * (mntorphan) and goes.
+ */
+/*
+ * How long a dying Prog's call is waited for: a killed one's, and the
+ * flush of one killed in a call, Mntwaitms; one exiting of itself
+ * (up->killing 2), whose next command may depend on what the server
+ * does at the clunk, a ctl file's action, Mntexitms.
+ */
+enum { Mntwaitms = 1000, Mntexitms = 5000 };
+
+typedef struct Mwatch Mwatch;
+struct Mwatch
+{
+	Proc*	p;
+	ulong	deadline;
+	int	fired;
+	Mwatch*	next;
+};
+
+static struct
+{
+	Lock	l;
+	Mwatch*	list;
+	int	started;
+} mwatch;
+
+static void
+mntwatchproc(void *a)
+{
+	Mwatch *w;
+	ulong now;
+
+	USED(a);
+	for(;;){
+		osmillisleep(100);
+		now = osmillisec();
+		lock(&mwatch.l);
+		for(w = mwatch.list; w != nil; w = w->next)
+			if(!w->fired && (long)(now - w->deadline) >= 0){
+				w->fired = 1;
+				swiproc(w->p, 0);
+			}
+		unlock(&mwatch.l);
+	}
+}
+
+static void
+mntwatch(Mwatch *w)
+{
+	int start;
+
+	w->p = up;
+	w->deadline = osmillisec() + (up->killing == 2 ? Mntexitms : Mntwaitms);
+	w->fired = 0;
+	lock(&mwatch.l);
+	w->next = mwatch.list;
+	mwatch.list = w;
+	start = !mwatch.started;
+	mwatch.started = 1;
+	unlock(&mwatch.l);
+	if(start)
+		kproc("mntwatch", mntwatchproc, nil, 0);
+}
+
+/* off the list; a watch that fired leaves no interrupt behind for a later sleep */
+static void
+mntunwatch(Mwatch *w)
+{
+	Mwatch **l;
+
+	lock(&mwatch.l);
+	for(l = &mwatch.list; *l != nil; l = &(*l)->next)
+		if(*l == w){
+			*l = w->next;
+			break;
+		}
+	unlock(&mwatch.l);
+	if(w->fired)
+		notkilled();
+}
+
+/*
+ * A call abandoned by a killed caller (mountio). Each Mntrpc of its
+ * chain -- the request and the flushes sent for it -- stays on the
+ * queue holding its tag until its own reply comes, so the tag is not
+ * used again while the server may still answer it; whoever reads that
+ * reply frees it (mntorphanreply). The request is its caller's to free
+ * as well (orphan 1: mntfree then leaves it to its reply), the flushes
+ * nobody's (orphan 2). Flushes already answered are freed now. The
+ * chain is not walked again: each orphan stands alone.
+ */
+static void
+mntorphan(Mnt *m, Mntrpc *r)
+{
+	Mntrpc *f, *nf, *fl;
+
+	fl = nil;
+	lock(&m->l);
+	for(f = r; f != nil; f = nf){
+		nf = f->flushed;
+		f->flushed = nil;
+		if(f->done){
+			if(f->request.type == Tflush){	/* mountio's own: freed now */
+				f->list = fl;
+				fl = f;
+			}
+			continue;
+		}
+		f->orphan = f->request.type == Tflush? 2: 1;
+	}
+	unlock(&m->l);
+	for(; fl != nil; fl = nf){
+		nf = fl->list;
+		mntfree(fl);
+	}
+}
+
+/*
+ * The reply to an orphan, called by mountmux holding m->l with q taken
+ * off the queue: q is done. An answered flush means what it flushed will
+ * not be answered: that request, found by its tag among the orphans
+ * still queued, is done too.
+ */
+static void
+mntorphanreply(Mnt *m, Mntrpc *q)
+{
+	Mntrpc **l, *g, *fl;
+
+	fl = nil;
+	if(q->request.type == Tflush){
+		for(l = &m->queue; (g = *l) != nil; l = &g->list)
+			if(g->orphan && g->request.tag == q->request.oldtag){
+				*l = g->list;
+				g->done = 1;
+				if(g->orphan == 2){
+					g->orphan = 0;
+					g->list = fl;
+					fl = g;
+				}else
+					g->orphan = 0;	/* its caller frees it */
+				break;
+			}
+	}
+	if(q->orphan == 2){
+		q->orphan = 0;
+		q->list = fl;
+		fl = q;
+	}else
+		q->orphan = 0;
+	unlock(&m->l);
+	for(; fl != nil; fl = g){
+		g = fl->list;
+		mntfree(fl);
+	}
+}
+
 void
 mountio(Mnt *m, Mntrpc *r)
 {
 	int n;
+	Mwatch w;
+	volatile int watched;
+	int armed, fired;
 
+	watched = 0;
 	while(waserror()) {
+		armed = watched;
+		fired = 0;
+		if(watched){
+			fired = w.fired;
+			mntunwatch(&w);
+			watched = 0;
+		}
 		if(m->rip == up)
 			mntgate(m);
 		if(strcmp(up->env->errstr, Eintr) != 0){
 			mntflushfree(m, r);
 			nexterror();
 		}
+		/*
+		 * Killed: flushed, as anyone's call is -- the server learns the
+		 * call is over, and lets go of what it held for it (a killed
+		 * listener's announcement) -- but the flush's answer waited
+		 * for Mntwaitms at most. Waited for without end, as it was, a
+		 * server that never answers held the killed Prog in the call
+		 * for good, and with it whatever it held: fd tables holding
+		 * the far ends of other servers' pipes, the same (nativefuzz,
+		 * an epoch's workers serving each other). Unanswered in time,
+		 * the call is left on the queue, its tag held, for its reply.
+		 */
+		/* A killed call sends at most one flush before abandoning the chain. */
+		if(upkilled() && (armed || fired)){
+			if(fired)
+				m->deaf = 1;
+			mntorphan(m, r);
+			nexterror();
+		}
+		/*
+		 * The flush made before the watch is set: refused memory
+		 * (exhausted, in mntralloc), the error left this function
+		 * with w, on this stack, still on the watchdog's list, and
+		 * the call on the queue for whoever freed it (the native
+		 * chaos build: mntunwatch walking a stack long gone). The
+		 * call is left on the queue for its answer, as one given
+		 * up on.
+		 */
+		if(waserror()){
+			mntorphan(m, r);
+			nexterror();
+		}
 		r = mntflushalloc(r, m->msize);
+		poperror();
+		if(upkilled()){
+			mntwatch(&w);
+		if(m->deaf)
+			w.deadline = osmillisec();	/* see Mnt.deaf, mountmux */
+			watched = 1;
+		}
 	}
 
 	lock(&m->l);
@@ -833,16 +1125,38 @@ mountio(Mnt *m, Mntrpc *r)
 	m->queue = r;
 	unlock(&m->l);
 
+	/*
+	 * A dying Prog's clunk or remove (a close in its exit, killed or
+	 * not, or in its killer's thread) is waited for Mntwaitms at most,
+	 * its write to a server that has stopped reading too: then the wait
+	 * is interrupted and the call orphaned above. The fid is gone
+	 * whatever the server says, and a server that never answered held
+	 * the dying Prog, or its killer, for good.
+	 */
+	if(!watched && (r->request.type == Tclunk || r->request.type == Tremove) && upkilled()){
+		mntwatch(&w);
+		if(m->deaf)
+			w.deadline = osmillisec();	/* see Mnt.deaf, mountmux */
+		watched = 1;
+	}
+
 	/* Transmit a file system rpc */
 	if(m->msize == 0)
 		panic("msize");
+	/*
+	 * convS2M gives 0 for a request that does not fit msize, which the
+	 * server chose (256 at least): a walk of long names, a wstat.  The
+	 * test was n < 0, never true: nothing was written, and the caller
+	 * waited for the answer to a request that was never sent.
+	 */
 	n = convS2M(&r->request, r->rpc, m->msize);
-	if(n < 0)
-		panic("bad message type in mountio");
+	if(n <= 0)
+		error(Enofit);
 	if(devtab[m->c->type]->write(m->c, r->rpc, n, 0) != n)
 		error(Emountrpc);
 /*	r->stime = fastticks(nil); */
 	r->reqlen = n;
+
 
 	/* Gate readers onto the mount point one at a time */
 	for(;;) {
@@ -852,6 +1166,8 @@ mountio(Mnt *m, Mntrpc *r)
 		unlock(&m->l);
 		Sleep(&r->r, rpcattn, r);
 		if(r->done){
+			if(watched)
+				mntunwatch(&w);
 			poperror();
 			mntflushfree(m, r);
 			return;
@@ -865,6 +1181,8 @@ mountio(Mnt *m, Mntrpc *r)
 		mountmux(m, r);
 	}
 	mntgate(m);
+	if(watched)
+		mntunwatch(&w);
 	poperror();
 	mntflushfree(m, r);
 }
@@ -982,11 +1300,51 @@ mntgate(Mnt *m)
 	unlock(&m->l);
 }
 
+/* the held calls whose tag the flush now answered named; m->l held */
+static Mntrpc*
+mntunhold(Mnt *m, int tag)
+{
+	Mntrpc **l, *x, *hl;
+
+	hl = nil;
+	for(l = &m->held; (x = *l) != nil;)
+		if(x->request.tag == tag){
+			*l = x->list;
+			x->m = nil;	/* nothing left to wait for */
+			x->list = hl;
+			hl = x;
+		}else
+			l = &x->list;
+	return hl;
+}
+
+static void
+mntfreelist(Mntrpc *hl)
+{
+	Mntrpc *x;
+
+	for(; hl != nil; hl = x){
+		x = hl->list;
+		mntfree(hl);
+	}
+}
+
 void
 mountmux(Mnt *m, Mntrpc *r)
 {
-	Mntrpc **l, *q;
+	Mntrpc **l, *q, *hl;
+	ulong n;
 
+	/*
+	 * The server has answered something: it is listening.  One that
+	 * left a dying Prog's clunk unanswered for its whole wait is taken
+	 * to be gone, and the clunks after it are sent and not waited for
+	 * (a killed program with a dozen files open on a server killed
+	 * with it waited a second for each, its killer holding the
+	 * collector's lock throughout: a web page's script engine and its
+	 * file servers, at every page left), until it answers again.
+	 */
+	m->deaf = 0;
 	lock(&m->l);
 	l = &m->queue;
 	for(q = *l; q; q = q->list) {
@@ -1002,27 +1360,49 @@ mountmux(Mnt *m, Mntrpc *r)
 				q->b = r->b;
 				r->b = nil;
 			}
+			/*
+			 * Publish the completed reply only after every field above is
+			 * stable.  mntflushfree takes m->l before observing done, so
+			 * it cannot recycle q while this path is still waking its owner.
+			 */
 			q->done = 1;
-			unlock(&m->l);
-			if(mntstats != nil)
-				(*mntstats)(q->request.type,
-					m->c, q->stime,
-					q->reqlen + r->replen);
+			hl = nil;
+			if(q->request.type == Tflush)
+				hl = mntunhold(m, q->request.oldtag);
+			if(q->orphan){
+				mntorphanreply(m, q);	/* unlocks m->l */
+				mntfreelist(hl);
+				return;
+			}
 			if(q != r)
 				Wakeup(&q->r);
+			unlock(&m->l);
+			mntfreelist(hl);
 			return;
 		}
 		l = &q->list;
 	}
 	unlock(&m->l);
+	/*
+	 * the first few, then one in a thousand: a server sends these as
+	 * fast as it likes, and each was a line on the console.
+	 * An Rerror's string lies in the reply's Block: it is printed
+	 * before the Block is freed (after, it was whatever message
+	 * had the Block next).
+	 */
+	n = ++nunexpected;
+	if(n <= 8 || n%1000 == 0){
+		if(r->reply.type == Rerror)
+			print("unexpected reply tag %ud; type %d (error %q)\n", r->reply.tag, r->reply.type, r->reply.ename);
+		else
+			print("unexpected reply tag %ud; type %d\n", r->reply.tag, r->reply.type);
+		if(n == 8)
+			print("unexpected reply tags: one in a thousand reported from here\n");
+	}
 	if(r->b != nil){
 		freeblist(r->b);
 		r->b = nil;
 	}
-	if(r->reply.type == Rerror)
-		print("unexpected reply tag %ud; type %d (error %q)\n", r->reply.tag, r->reply.type, r->reply.ename);
-	else
-		print("unexpected reply tag %ud; type %d\n", r->reply.tag, r->reply.type);
 }
 
 /*
@@ -1056,14 +1436,24 @@ mntflushalloc(Mntrpc *r, ulong iounit)
 void
 mntflushfree(Mnt *m, Mntrpc *r)
 {
-	Mntrpc *fr;
+	Mntrpc *fr, **l, *f;
 
 	while(r){
 		fr = r->flushed;
+		lock(&m->l);
 		if(!r->done){
 			r->reply.type = Rflush;
-			mntqrm(m, r);
+			r->done = 1;
+			l = &m->queue;
+			for(f = *l; f; f = f->list) {
+				if(f == r) {
+					*l = r->list;
+					break;
+				}
+				l = &f->list;
+			}
 		}
+		unlock(&m->l);
 		if(fr)
 			mntfree(r);
 		r = fr;
@@ -1074,15 +1464,15 @@ static int
 alloctag(void)
 {
 	int i, j;
-	ulong v;
+	u32int v;
 
 	for(i = 0; i < NMASK; i++){
 		v = mntalloc.tagmask[i];
-		if(v == ~0UL)
+		if(v == ~(u32int)0)
 			continue;
 		for(j = 0; j < 1<<TAGSHIFT; j++)
-			if((v & (1<<j)) == 0){
-				mntalloc.tagmask[i] |= 1<<j;
+			if((v & ((u32int)1<<j)) == 0){
+				mntalloc.tagmask[i] |= (u32int)1<<j;
 				return (i<<TAGSHIFT) + j;
 			}
 	}
@@ -1093,7 +1483,7 @@ alloctag(void)
 static void
 freetag(int t)
 {
-	mntalloc.tagmask[t>>TAGSHIFT] &= ~(1<<(t&TAGMASK));
+	mntalloc.tagmask[t>>TAGSHIFT] &= ~((u32int)1<<(t&TAGMASK));
 }
 
 Mntrpc*
@@ -1146,7 +1536,9 @@ mntralloc(Chan *c, ulong msize)
 	mntalloc.nrpcused++;
 	unlock(&mntalloc.l);
 	new->c = c;
+	new->m = nil;
 	new->done = 0;
+	new->orphan = 0;
 	new->flushed = nil;
 	new->b = nil;
 	return new;
@@ -1155,6 +1547,42 @@ mntralloc(Chan *c, ulong msize)
 void
 mntfree(Mntrpc *r)
 {
+	Mntrpc *x;
+
+	/*
+	 *  A flush still out names this call's tag: the tag is not used
+	 *  again until the flush is answered.  An orphaned call answered
+	 *  before its flush was freed at once, its tag given to the next
+	 *  call, and the server flushed that one when the old flush reached
+	 *  it, and the client took the old flush's answer for it: replies
+	 *  went to the wrong calls (an Rclunk to a Twalk, an Rwalk to a
+	 *  Tclunk), and the mount, which every reader of a feed shares,
+	 *  went out of step.  Held on m->held; mountmux lets it go.
+	 */
+	if(r->m != nil && r->request.type != Tflush){
+		lock(&r->m->l);
+		for(x = r->m->queue; x != nil; x = x->list)
+			if(x->request.type == Tflush && x->request.oldtag == r->request.tag)
+				break;
+		if(x != nil && r->orphan != 1){
+			r->orphan = 0;
+			r->list = r->m->held;
+			r->m->held = r;
+			unlock(&r->m->l);
+			return;
+		}
+		unlock(&r->m->l);
+	}
+	if(r->orphan){
+		lock(&r->m->l);
+		if(r->orphan == 1){
+			/* its caller is done with it; it waits on the queue for its reply */
+			r->orphan = 2;
+			unlock(&r->m->l);
+			return;
+		}
+		unlock(&r->m->l);
+	}
 	if(r->b != nil)
 		freeblist(r->b);
 	lock(&mntalloc.l);

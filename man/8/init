@@ -87,7 +87,7 @@ or
 (see
 .IR dossrv (4)),
 or
-.IR kfs (3)
+.IR kfs (4)
 to serve local files from disk or flash memory.
 .SH FILES
 .B /env/emuargs

@@ -21,6 +21,10 @@ _allocimage(Image *ai, Display *d, Rectangle r, ulong chan, int repl, ulong val,
 	err = 0;
 	i = 0;
 
+	if(badrect(r)){
+		kwerrstr("bad rectangle");
+		return nil;
+	}
 	if(chan == 0){
 		kwerrstr("bad channel descriptor");
 		return nil;
@@ -176,6 +180,10 @@ nameimage(Image *i, char *name, int in)
 	int n;
 
 	n = strlen(name);
+	if(n >= 256){	/* its length is sent in a byte; the rest was read as further messages */
+		kwerrstr("nameimage: name too long");
+		return 0;
+	}
 	a = bufimage(i->display, 1+4+1+1+n);
 	if(a == 0)
 		return 0;

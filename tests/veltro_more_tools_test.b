@@ -5,8 +5,8 @@ implement VeltroMoreToolsTest;
 #
 # These tools have no dedicated test file.  They share a pattern: the agent
 # calls exec(args), the tool dispatches on the first word, and most error
-# paths are reached without any external service running (no /mnt/ui, /n/wallet,
-# /n/wikia, /tmp/veltro/man/).  We exercise:
+# paths are reached without any external service running (no /mnt/ui, /mnt/wallet,
+# /mnt/wikia, /mnt/man).  We exercise:
 #
 #   mount    — stub: must always refuse, never expand the namespace
 #   wallet   — argument parsing, command dispatch, missing-arg errors
@@ -15,9 +15,9 @@ implement VeltroMoreToolsTest;
 #   matrix   — fixed-service path-name validation before /mnt/matrix I/O
 #   gap      — subcommand dispatch (add / resolve / list), bad-input errors
 #   task     — subcommand dispatch (create / status / list / close), errors
-#   wiki     — argument validation, unmounted-/n/wikia error path
+#   wiki     — argument validation, unmounted-/mnt/wikia error path
 #   say      — unsafe voice names rejected before speech9p ctl writes
-#   gpu      — unsafe model names rejected before /mnt/gpu session writes
+#   vision   — bad arguments refused before anything reaches /mnt/vision
 #   fractal  — exact typed args before fractal ctl writes
 #   http/webfetch/payfetch — private URL rejection before network dials
 #
@@ -134,7 +134,7 @@ testMountAlwaysRefuses(t: ref T)
 # ============================================================================
 # wallet — argument parsing
 #
-# Without /n/wallet mounted, every command path that touches the filesystem
+# Without /mnt/wallet mounted, every command path that touches the filesystem
 # returns an error message.  We assert the parser correctly dispatches:
 # missing args produce "error: missing/need ...", unknown commands list the
 # valid set.
@@ -213,7 +213,7 @@ testWalletDoubledCommand(t: ref T)
 	# 'wallet wallet accounts' should be normalized to 'wallet accounts'
 	# (handles agents that double-prefix the tool name)
 	r := tool->exec("wallet accounts");
-	# Without /n/wallet mounted, doaccounts() returns a "no accounts
+	# Without /mnt/wallet mounted, doaccounts() returns a "no accounts
 	# configured" message — never an "unknown command" error.
 	t.assert(!hassubstr(r, "unknown command"),
 		"doubled 'wallet wallet accounts' not treated as unknown");
@@ -519,7 +519,7 @@ testTaskStatusRequiresId(t: ref T)
 	if(tool == nil)
 		return;
 	r := tool->exec("status");
-	t.assert(hassubstr(r, "error") && hassubstr(r, "id"),
+	t.assert(hassubstr(r, "error") && (hassubstr(r, "id") || hassubstr(r, "number")),
 		"task status with no id rejected");
 
 	r = tool->exec("status notanumber");
@@ -533,7 +533,7 @@ testTaskCloseRequiresId(t: ref T)
 	if(tool == nil)
 		return;
 	r := tool->exec("close");
-	t.assert(hassubstr(r, "error") && hassubstr(r, "id"),
+	t.assert(hassubstr(r, "error") && (hassubstr(r, "id") || hassubstr(r, "number")),
 		"task close with no id rejected");
 
 	# Activity 0 is the meta-agent — closing it must be refused
@@ -584,17 +584,17 @@ testWikiUnmounted(t: ref T)
 	tool := loadtool(t, "wiki");
 	if(tool == nil)
 		return;
-	# /n/wikia is the wiki9p mount.  When not mounted, every wiki command
+	# /mnt/wikia is the wiki9p mount.  When not mounted, every wiki command
 	# should fail fast with a clear pointer to wiki9p.
-	(ok, nil) := sys->stat("/n/wikia/ctl");
+	(ok, nil) := sys->stat("/mnt/wikia/ctl");
 	if(ok >= 0) {
-		t.skip("/n/wikia is mounted — cannot test the unmounted path");
+		t.skip("/mnt/wikia is mounted — cannot test the unmounted path");
 		return;
 	}
 
 	r := tool->exec("status");
-	t.assert(hassubstr(r, "error") && hassubstr(r, "/n/wikia"),
-		"wiki status without /n/wikia mounted reports the mount");
+	t.assert(hassubstr(r, "error") && hassubstr(r, "/mnt/wikia"),
+		"wiki status without /mnt/wikia mounted reports the mount");
 }
 
 testWikiRejectsUnsafeIngestPath(t: ref T)
@@ -603,23 +603,23 @@ testWikiRejectsUnsafeIngestPath(t: ref T)
 	if(tool == nil)
 		return;
 
-	r := tool->exec("ingest /n/wikia/raw/../secret");
+	r := tool->exec("ingest /mnt/wikia/raw/../secret");
 	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
 		"wiki ingest rejects traversal before wiki9p I/O");
 
 	r = tool->exec("ingest /tmp/secret");
 	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
-		"wiki ingest rejects paths outside /n/wikia/raw");
+		"wiki ingest rejects paths outside /mnt/wikia/raw");
 
-	r = tool->exec("ingest /n/wikia/raw/doc\nlint");
+	r = tool->exec("ingest /mnt/wikia/raw/doc\nlint");
 	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
 		"wiki ingest rejects control delimiters");
 
-	r = tool->exec("ingest /n/wikia/raw/doc=owned");
+	r = tool->exec("ingest /mnt/wikia/raw/doc=owned");
 	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
 		"wiki ingest rejects key delimiter in paths");
 
-	r = tool->exec("ingest /n/wikia/raw/doc,owned");
+	r = tool->exec("ingest /mnt/wikia/raw/doc,owned");
 	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
 		"wiki ingest rejects list delimiter in paths");
 }
@@ -688,22 +688,30 @@ testSayRejectsUnsafeVoice(t: ref T)
 }
 
 # ============================================================================
-# gpu — GPU service control validation
+# vision — arguments checked before anything reaches /mnt/vision
 # ============================================================================
 
-testGpuRejectsUnsafeModel(t: ref T)
+testVisionRefusesBadArgs(t: ref T)
 {
-	tool := loadtool(t, "gpu");
+	tool := loadtool(t, "vision");
 	if(tool == nil)
 		return;
 
-	r := tool->exec("infer ../ctl /tmp/image.jpg");
-	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
-		"gpu rejects traversal-shaped model name");
+	r := tool->exec("");
+	t.assert(hassubstr(r, "error") && hassubstr(r, "usage"),
+		"vision with no picture says how it is used");
 
-	r = tool->exec("detect yolov8;touch /tmp/owned /tmp/image.jpg");
-	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
-		"gpu rejects shell metacharacters in model name");
+	r = tool->exec("/tmp/a.jpg /tmp/b.jpg");
+	t.assert(hassubstr(r, "error") && hassubstr(r, "one picture"),
+		"vision refuses two pictures at once");
+
+	r = tool->exec("-c");
+	t.assert(hassubstr(r, "error") && hassubstr(r, "usage"),
+		"vision refuses -c with no classes");
+
+	r = tool->exec("/nonexistent/picture.jpg");
+	t.assert(hassubstr(r, "error") && hassubstr(r, "/nonexistent/picture.jpg"),
+		"vision names a picture it cannot read");
 }
 
 # ============================================================================
@@ -736,9 +744,17 @@ testFractalRejectsUnsafeCtl(t: ref T)
 	t.assert(hassubstr(r, "error") && hassubstr(r, "unsafe"),
 		"fractal fill rejects control delimiters");
 
+	# unmounted: whatever is at /mnt/fractal is hidden (in this test's
+	# own namespace), as when no viewer is posted for tools9p to mount
+	if((d := sys->stat("/mnt/fractal")).t0 >= 0) {
+		empty := sys->sprint("/tmp/veltro_more_tools.%d", sys->pctl(0, nil));
+		sys->create(empty, Sys->OREAD, Sys->DMDIR|8r755);
+		if(sys->bind(empty, "/mnt/fractal", Sys->MREPL) < 0)
+			t.fatal(sys->sprint("hide /mnt/fractal: %r"));
+	}
 	r = tool->exec("julia -0.4 0.6");
-	t.assert(hassubstr(r, "error") && hassubstr(r, "/tmp/veltro/fractal/ctl"),
-		"valid fractal julia reaches service ctl path when unmounted");
+	t.assert(hassubstr(r, "error") && hassubstr(r, "not running"),
+		"valid fractal julia, with no viewer, says it is not running");
 }
 
 # ============================================================================
@@ -891,8 +907,8 @@ init(nil: ref Draw->Context, args: list of string)
 	# say
 	run("SayRejectsUnsafeVoice", testSayRejectsUnsafeVoice);
 
-	# gpu
-	run("GpuRejectsUnsafeModel", testGpuRejectsUnsafeModel);
+	# vision
+	run("VisionRefusesBadArgs", testVisionRefusesBadArgs);
 
 	# fractal
 	run("FractalRejectsUnsafeCtl", testFractalRejectsUnsafeCtl);

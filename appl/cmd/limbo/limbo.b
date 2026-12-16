@@ -131,6 +131,7 @@ Ldynamic: con	57418;
 	impmods:		ref Decl;		# name of implementation module(s)
 	nildecl:	ref Decl;		# declaration for limbo's nil
 	selfdecl:	ref Decl;		# declaration for limbo's self
+	selfldt:	ref Decl;		# link table for the load of $self
 
 	#
 	# types.b
@@ -186,7 +187,7 @@ bufio:	Bufio;
 str:		String;
 
 keyring:Keyring;
-	md5: import keyring;
+	md5, sha256: import keyring;
 
 math:	Math;
 	import_real, export_real, isnan: import math;

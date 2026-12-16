@@ -78,6 +78,13 @@ bind /fonts/combined/unicode.sans.bold.48.font /fonts/combined/unicode.sans.bold
 bind /fonts/combined/unicode.sans.bold.48.font /fonts/combined/unicode.sans.bold.18.font >[2] /dev/null
 bind /fonts/combined/unicode.sans.bold.48.font /fonts/combined/unicode.sans.bold.24.font >[2] /dev/null
 bind /fonts/combined/unicode.48.font /fonts/combined/unicode.14.font >[2] /dev/null
+# Xenith's own faces (Go, Go Mono, Noto Serif) have no mobile
+# sizes yet: the 48 tier stands in for them as for the 14s.
+for s in 14 16 18 {
+	bind /fonts/combined/unicode.sans.48.font /fonts/combined/go.$s.font >[2] /dev/null
+	bind /fonts/combined/unicode.sans.48.font /fonts/combined/serif.$s.font >[2] /dev/null
+	bind /fonts/combined/unicode.48.font /fonts/combined/gomono.$s.font >[2] /dev/null
+}
 
 # Dev-mode toggle: when the Activity passes --no-logon as the last
 # argv, skip wm/logon in boot.sh below. Temporary convenience for
@@ -86,9 +93,18 @@ bind /fonts/combined/unicode.48.font /fonts/combined/unicode.14.font >[2] /dev/n
 # secstore stays locked and factotum starts empty in this mode.
 # Flip the default in InfernodeSDLActivity when LLM/keyring work
 # needs auth.
-if {~ $* --no-logon} {
-	skiplogon = 1
-	echo 'boot-mobile: dev mode (--no-logon)'
+#
+# --tablet (the iOS app passes it on an iPad): Lucifer lays out a
+# tablet held on its side as the desktop's three columns, and one held
+# upright as the phone's accordion (wm/lucifer's chooselayout).
+for a in $* {
+	if {~ $a --no-logon} {
+		skiplogon = 1
+		echo 'boot-mobile: dev mode (--no-logon)'
+	}
+	if {~ $a --tablet} {
+		inftablet = 1
+	}
 }
 
 # Hand off to the canonical boot sequence. `run` is Inferno sh's

@@ -16,8 +16,8 @@ system and may be coarser than a millisecond.
 The epoch is arbitrary, so
 .B millisec
 is useful for measuring durations but not absolute time.
-If the system operates continuously, the millisecond counter overflows
-every few months;
+The counter is a 32-bit signed integer: if the system operates continuously
+it overflows after 2\u\s-231\s0\d milliseconds, a little under 25 days;
 a reboot resets the epoch.
 .SH SEE ALSO
 .IR sys-intro (2),

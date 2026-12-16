@@ -27,7 +27,6 @@ lib
 	memlayer
 	memdraw
 	keyring
-	crypt
 	9
 
 link
@@ -46,6 +45,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	dial
 	dis
@@ -74,6 +77,7 @@ init
 root
 	/dev	/
 	/prog	/
+	/prof	/
 	/net	/
 	/net.alt	/
 	/chan	/

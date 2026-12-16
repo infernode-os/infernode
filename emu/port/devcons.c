@@ -6,7 +6,10 @@
 #include	"libsec.h"
 #include	"keyboard.h"
 
+extern char*	heapaudittext(void);	/* libinterp/heapaudit.c */
+
 extern int cflag;
+extern int strictlink;	/* libinterp/link.c */
 int	exdebug;
 extern int keepbroken;
 
@@ -16,12 +19,16 @@ enum
 	Qcons,
 	Qconsctl,
 	Qdrivers,
+	Qhostopen,
+	Qheaptypes,
 	Qhostowner,
 	Qhoststdin,
 	Qhoststdout,
 	Qhoststderr,
 	Qjit,
+	Qkbdin,
 	Qkeyboard,
+	Qkeyboards,
 	Qkprint,
 	Qmemory,
 	Qmsec,
@@ -32,7 +39,8 @@ enum
 	Qsysctl,
 	Qsysname,
 	Qtime,
-	Quser
+	Quser,
+	Qstrictlink
 };
 
 Dirtab contab[] =
@@ -41,12 +49,16 @@ Dirtab contab[] =
 	"cons",		{Qcons},	0,	0666,
 	"consctl",	{Qconsctl},	0,	0222,
 	"drivers",	{Qdrivers},	0,	0444,
+	"heaptypes",	{Qheaptypes},	0,	0444,
+	"hostopen",	{Qhostopen},	0,	0444,
 	"hostowner",	{Qhostowner},	0,	0644,
 	"hoststdin",	{Qhoststdin},	0,	0444,
 	"hoststdout",	{Qhoststdout},	0,	0222,
 	"hoststderr",	{Qhoststderr},	0,	0222,
 	"jit",	{Qjit},	0,	0666,
+	"kbdin",	{Qkbdin},	0,	0222,
 	"keyboard",	{Qkeyboard},	0,	0666,
+	"keyboards",	{Qkeyboards},	0,	0444,
 	"kprint",	{Qkprint},	0,	0444,
 	"memory",	{Qmemory},	0,	0444,
 	"msec",		{Qmsec},	NUMSIZE,	0444,
@@ -54,6 +66,7 @@ Dirtab contab[] =
 	"null",		{Qnull},	0,	0666,
 	"random",	{Qrandom},	0,	0444,
 	"scancode",	{Qscancode},	0,	0444,
+	"strictlink",	{Qstrictlink},	0,	0644,
 	"sysctl",	{Qsysctl},	0,	0644,
 	"sysname",	{Qsysname},	0,	0644,
 	"time",		{Qtime},	0,	0644,
@@ -65,6 +78,7 @@ char*	gkscanid;		/* name of raw scan format (if defined) */
 Queue*	gkbdq;			/* Graphics keyboard unprocessed input */
 Queue*	kbdq;			/* Console window unprocessed keyboard input */
 Queue*	lineq;			/* processed console input */
+Queue*	hostopenq;		/* host paths the host asked us to open */
 
 char	*ossysname;
 
@@ -125,6 +139,194 @@ kbdslave(void *a)
 	/* pexit("kbdslave", 0); */	/* not reached */
 }
 
+/*
+ * The keyboards attached, and which kind typed last.
+ *
+ * A keyboard on the screen (wm/osk) types through /dev/kbdin; every
+ * other source of keys -- the host's keyboard through the GUI backend,
+ * a driver or test writing /dev/keyboard -- is a keyboard of the
+ * machine's.  Both feed the one queue, so a program reading keys cannot
+ * tell them apart and need not.  What the screen keyboard needs to
+ * know, it reads from /dev/keyboards: one line per keyboard attached,
+ *
+ *	keyboard <id> <description>
+ *
+ * as whatever found it says (kbdattach: the GUI backend's hotplug, or
+ * a driver's "kbd attach" on /dev/consctl), then
+ *
+ *	last none|hard|soft
+ *
+ * for which typed last.  The first read of an open file answers at
+ * once; each later one waits until something it said has changed.  The
+ * kind changes when typing moves from one kind of keyboard to the
+ * other, not with every key, so a reader waiting here is not woken by
+ * typing.  What to do about it -- show a keyboard on the screen, hide
+ * it -- is the reader's to say.
+ */
+enum
+{
+	Nkbds	= 16,
+	Kbdnone	= 0,
+	Kbdhard,
+	Kbdsoft,
+};
+
+static struct
+{
+	Lock	l;
+	QLock	rq;		/* one reader waits at a time; the rest queue */
+	Rendez	r;
+	char*	id[Nkbds];
+	char*	desc[Nkbds];
+	int	last;
+	ulong	gen;
+} kbds;
+
+static int
+kbdschanged(void *a)
+{
+	return kbds.gen != *(ulong*)a;
+}
+
+static void
+kbdsbump(void)
+{
+	kbds.gen++;
+	Wakeup(&kbds.r);
+}
+
+static void
+kbdtyped(int kind)
+{
+	if(kbds.last == kind)
+		return;
+	lock(&kbds.l);
+	kbds.last = kind;
+	unlock(&kbds.l);
+	kbdsbump();
+}
+
+/*
+ * A keyboard is there (id, which must be unique to it, and what it
+ * calls itself).  From any thread: the GUI backend's main loop calls
+ * it, as does the "kbd attach" verb.  A second attach of an id only
+ * renames it.
+ */
+void
+kbdattach(char *id, char *desc)
+{
+	int i, slot;
+	char *nid, *ndesc, *oid, *odesc;
+
+	if(id == nil || *id == 0)
+		return;
+	if(desc == nil)
+		desc = "";
+	nid = strdup(id);
+	ndesc = strdup(desc);
+	if(nid == nil || ndesc == nil){
+		free(nid);
+		free(ndesc);
+		return;
+	}
+	oid = nil;
+	odesc = nil;
+	lock(&kbds.l);
+	slot = -1;
+	for(i = 0; i < Nkbds; i++){
+		if(kbds.id[i] != nil && strcmp(kbds.id[i], id) == 0)
+			break;
+		if(kbds.id[i] == nil && slot < 0)
+			slot = i;
+	}
+	if(i < Nkbds){
+		oid = nid;
+		odesc = kbds.desc[i];
+		kbds.desc[i] = ndesc;
+	}else if(slot >= 0){
+		kbds.id[slot] = nid;
+		kbds.desc[slot] = ndesc;
+	}else{
+		oid = nid;
+		odesc = ndesc;
+	}
+	unlock(&kbds.l);
+	free(oid);
+	free(odesc);
+	kbdsbump();
+}
+
+void
+kbddetach(char *id)
+{
+	int i;
+	char *oid, *odesc;
+
+	if(id == nil)
+		return;
+	oid = nil;
+	odesc = nil;
+	lock(&kbds.l);
+	for(i = 0; i < Nkbds; i++)
+		if(kbds.id[i] != nil && strcmp(kbds.id[i], id) == 0){
+			oid = kbds.id[i];
+			odesc = kbds.desc[i];
+			kbds.id[i] = nil;
+			kbds.desc[i] = nil;
+			break;
+		}
+	unlock(&kbds.l);
+	if(oid == nil)
+		return;
+	free(oid);
+	free(odesc);
+	kbdsbump();
+}
+
+static long
+kbdsread(Chan *c, void *va, long n)
+{
+	char *buf, *p, *e;
+	ulong seen;
+	int i;
+	static char *kinds[] = {"none", "hard", "soft"};
+
+	qlock(&kbds.rq);
+	if(waserror()){
+		qunlock(&kbds.rq);
+		nexterror();
+	}
+	/* c->aux: 0 before the first read, else 1 + the generation read */
+	if(c->aux != nil){
+		seen = (ulong)(uintptr)c->aux - 1;
+		Sleep(&kbds.r, kbdschanged, &seen);
+	}
+	poperror();
+	qunlock(&kbds.rq);
+
+	buf = malloc(Nkbds*(16+2*KNAMELEN+64)+32);
+	if(buf == nil)
+		error(Enomem);
+	p = buf;
+	e = buf + Nkbds*(16+2*KNAMELEN+64)+32;
+	lock(&kbds.l);
+	seen = kbds.gen;
+	for(i = 0; i < Nkbds; i++)
+		if(kbds.id[i] != nil)
+			if(kbds.desc[i][0] != 0)
+				p = seprint(p, e, "keyboard %.*s %.*s\n", 2*KNAMELEN, kbds.id[i], 64, kbds.desc[i]);
+			else
+				p = seprint(p, e, "keyboard %.*s\n", 2*KNAMELEN, kbds.id[i]);
+	p = seprint(p, e, "last %s\n", kinds[kbds.last]);
+	unlock(&kbds.l);
+	c->aux = (void*)(uintptr)(seen + 1);
+	if(n > p - buf)
+		n = p - buf;
+	memmove(va, buf, n);
+	free(buf);
+	return n;
+}
+
 void
 gkbdputc(Queue *q, int ch)
 {
@@ -134,6 +336,7 @@ gkbdputc(Queue *q, int ch)
 	static int nk, collecting = 0;
 	char buf[UTFmax];
 
+	kbdtyped(Kbdhard);
 	r = ch;
 	if(r == Latin) {
 		collecting = 1;
@@ -172,16 +375,30 @@ consinit(void)
 	gkbdq = qopen(512, 0, nil, nil);
 	if(gkbdq == 0)
 		panic("no memory");
+	hostopenq = qopen(16*1024, Qmsg, nil, nil);
+	if(hostopenq == 0)
+		panic("no memory");
 	randominit();
 }
 
 /*
- *  return true if current user is eve
+ *  a file the host asked us to open (a document opened with the app,
+ *  a file dropped on the window), from any thread: one host path per
+ *  read of /dev/hostopen; what to do with it is for the reader to say.
+ *  Dropped, not blocked on, when nothing has read for a while.
  */
-int
-iseve(void)
+void
+hostopen(char *path)
 {
-	return strcmp(eve, up->env->user) == 0;
+	char buf[4096];
+	int n;
+
+	n = strlen(path);
+	if(n == 0 || n >= sizeof buf)
+		return;
+	memmove(buf, path, n);
+	buf[n++] = '\n';
+	qproduce(hostopenq, buf, n);
 }
 
 static Chan*
@@ -220,7 +437,15 @@ consopen(Chan *c, int omode)
 	case Qscancode:
 		qlock(&kbd.gq);
 		if(gkscanq != nil || gkscanid == nil) {
-			qunlock(&kbd.q);
+			/*
+			 * gq, the lock just taken. This was kbd.q: gq stayed
+			 * locked, so the next open of scancode waited for it
+			 * for ever, unkillable (a qlock is not interruptible),
+			 * and the console reader's kbd.q was let go under it.
+			 * Every open on a host without scan codes (gkscanid
+			 * nil) took this path (tools/sysfuzz -d, memfs).
+			 */
+			qunlock(&kbd.gq);
 			c->flag &= ~COPEN;
 			if(gkscanq)
 				error(Einuse);
@@ -252,6 +477,8 @@ consopen(Chan *c, int omode)
 	return c;
 }
 
+static QLock heaptypesl;	/* one reader of heaptypes at a time: its text is on the channel */
+
 static void
 consclose(Chan *c)
 {
@@ -280,6 +507,13 @@ consclose(Chan *c)
 		kprintq.q = nil;
 		wunlock(&kprintq.l);
 		break;
+
+	case Qheaptypes:
+		qlock(&heaptypesl);
+		free(c->aux);
+		c->aux = nil;
+		qunlock(&heaptypesl);
+		break;
 	}
 }
 
@@ -291,6 +525,15 @@ consread(Chan *c, void *va, long n, vlong offset)
 
 	if(c->qid.type & QTDIR)
 		return devdirread(c, va, n, contab, nelem(contab), devgen);
+
+	/*
+	 * as the native kernel has it. A read of no bytes went on to the
+	 * files' own code, and the pool listing's (/dev/memory) formats
+	 * into what room it is given: with none, snprint answers -1, the
+	 * next line was written one byte before the buffer.
+	 */
+	if(n <= 0)
+		return 0;
 
 	switch((ulong)c->qid.path) {
 	default:
@@ -309,18 +552,14 @@ consread(Chan *c, void *va, long n, vlong offset)
 
 	case Qnotquiterandom:
 		/*
-		 * Host OS CSPRNG (libsec prng(): arc4random_buf/getrandom/
-		 * BCryptGenRandom).  Historically this was libsec genrandom()
-		 * — a never-reseeded X9.17 3DES DRBG — which is well below
-		 * what emu/port/random.c and the wallet documented for this
-		 * device.  Under emu the host CSPRNG is always available.
+		 * libsec's genrandom: HMAC_DRBG (SP 800-90A) over the host's
+		 * generator, the one keys come from here, as the native
+		 * kernels' #c/notquiterandom is theirs.  It read the host's
+		 * generator itself.  genrandomtry, not genrandom: this device
+		 * serves every hosted process, so a host with no generator
+		 * fails this read, it does not abort the emulator.
 		 */
-		/*
-		 * prngtry(), not prng(): this device serves every hosted
-		 * process, so a missing entropy source must fail this read,
-		 * not abort() the whole emulator.
-		 */
-		if(prngtry(va, n) < 0)
+		if(genrandomtry(va, n) < 0)
 			error("no secure random source");
 		return n;
 
@@ -337,6 +576,10 @@ consread(Chan *c, void *va, long n, vlong offset)
 		snprint(buf, sizeof(buf), "%d", cflag);
 		return readstr(offset, va, n, buf);
 
+	case Qstrictlink:
+		snprint(buf, sizeof(buf), "%d", strictlink);
+		return readstr(offset, va, n, buf);
+
 	case Qtime:
 		snprint(buf, sizeof(buf), "%.lld", timeoffset + osusectime());
 		return readstr(offset, va, n, buf);
@@ -346,6 +589,34 @@ consread(Chan *c, void *va, long n, vlong offset)
 
 	case Qmemory:
 		return poolread(va, n, offset);
+
+	/*
+	 * The heap's live objects by type and module (libinterp/heapaudit.c):
+	 * made at offset 0, the rest of the reads take the same text.
+	 */
+	case Qheaptypes:
+		/*
+		 * One reader at a time. The text is kept on the channel
+		 * and made again at offset 0, and reads of one channel are
+		 * not otherwise kept apart: two at once both freed the old
+		 * text, or one freed what the other was copying from.
+		 */
+		qlock(&heaptypesl);
+		if(waserror()){
+			qunlock(&heaptypesl);
+			nexterror();
+		}
+		if(offset == 0 || c->aux == nil){
+			free(c->aux);
+			c->aux = nil;
+			c->aux = heapaudittext();
+			if(c->aux == nil)
+				error(Enomem);
+		}
+		n = readstr(offset, va, n, c->aux);
+		poperror();
+		qunlock(&heaptypesl);
+		return n;
 
 	case Qnull:
 		return 0;
@@ -422,6 +693,12 @@ consread(Chan *c, void *va, long n, vlong offset)
 	case Qkeyboard:
 		return qread(gkbdq, va, n);
 
+	case Qkeyboards:
+		return kbdsread(c, va, n);
+
+	case Qhostopen:
+		return qread(hostopenq, va, n);
+
 	case Qkprint:
 		rlock(&kprintq.l);
 		if(waserror()){
@@ -483,6 +760,37 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 				qwrite(kbdq, &ch, 1);
 			} else if(strncmp(buf, "rawoff", 6) == 0){
 				kbd.raw = 0;
+			} else if(strncmp(a, "kbd attach ", 11) == 0 ||
+				  strncmp(a, "kbd detach ", 11) == 0){
+				/*
+				 * A keyboard driver that is a program (the native
+				 * kernel's kbdusb, bthid) says a keyboard came or
+				 * went: "kbd attach <id> [description]",
+				 * "kbd detach <id>".  The rest of the line is
+				 * the keyboard's, so nothing after it is a verb.
+				 */
+				char *id, *d, *nl;
+				int attach = a[4] == 'a';
+				id = a + 11;
+				while(*id == ' ' || *id == '\t')
+					id++;
+				if((nl = strchr(id, '\n')) != nil)
+					*nl = 0;
+				d = id;
+				while(*d != 0 && *d != ' ' && *d != '\t')
+					d++;
+				if(*d != 0){
+					*d++ = 0;
+					while(*d == ' ' || *d == '\t')
+						d++;
+				}
+				if(*id == 0)
+					error(Ebadarg);
+				if(attach)
+					kbdattach(id, d);
+				else
+					kbddetach(id);
+				break;
 			} else if(strncmp(a, "kbd ontop", 9) == 0){
 				/* workspace text app focused — raise the keyboard but
 				 * keep the top pinned (don't slide the view up). */
@@ -547,6 +855,25 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 		}
 		break;
 
+	case Qkbdin:
+		/*
+		 * Keys from a keyboard on the screen: the same queue as
+		 * /dev/keyboard's, whole runes as written (no compose: the
+		 * keyboard composes for itself), marked as typed by a screen
+		 * keyboard in /dev/keyboards.
+		 */
+		kbdtyped(Kbdsoft);
+		for(x=0; x<n; ) {
+			Rune r;
+			char ubuf[UTFmax];
+			int l;
+			x += chartorune(&r, &((char*)va)[x]);
+			l = runetochar(ubuf, &r);
+			if(l > 0)
+				qproduce(gkbdq, ubuf, l);
+		}
+		break;
+
 	case Qnull:
 		break;
 
@@ -608,10 +935,28 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 		cflag = x;
 		break;
 
+	case Qstrictlink:
+		/*
+		 * Modules are linked by their type digests alone from now on
+		 * (libinterp/link.c).  One way: a boot script sets it once it
+		 * has loaded whatever old module it needs, and nothing that
+		 * runs later can take it back.
+		 */
+		if(!iseve())
+			error(Eperm);
+		if(n >= sizeof(buf))
+			n = sizeof(buf)-1;
+		strncpy(buf, va, n);
+		buf[n] = '\0';
+		if(buf[0] != '1' || (buf[1] != '\0' && buf[1] != '\n'))
+			error("strictlink: only 1; it stays set until the system restarts");
+		strictlink = 1;
+		break;
+
 	case Qsysname:
 		if(offset != 0)
 			error(Ebadarg);
-		if(n < 0 || n >= sizeof(buf))
+		if(n <= 0 || n >= sizeof(buf))
 			error(Ebadarg);
 		strncpy(buf, va, n);
 		buf[n] = '\0';
@@ -643,7 +988,7 @@ sysconwrite(void *va, ulong count)
 			e = atoi(cb->f[1]);
 		else
 			e = 0;
-		cleanexit(e);		/* XXX ignored for the time being (and should be a string anyway) */
+		cleanexit(e);		/* the exit status, where the host has one */
 	}else if(strcmp(cb->f[0], "broken") == 0)
 		keepbroken = 1;
 	else if(strcmp(cb->f[0], "nobroken") == 0)
@@ -700,12 +1045,20 @@ rand(void)
 	return randn;
 }
 
+/*
+ * Seeds for libsec's genrandom (its X9.17 key) and the like.  From the
+ * host's CSPRNG (prngtry, as #c/notquiterandom reads it): #c/random's clock jitter
+ * gives a byte every 80ms or so, and genrandom's first use took 24 of
+ * them, so the first TLS handshake in every process waited 3.9s for
+ * its key exchange (emu runs under an OS here; os/port has its own).
+ */
 ulong
 truerand(void)
 {
 	ulong x;
 
-	randomread(&x, sizeof(x));
+	if(prngtry((uchar*)&x, sizeof(x)) < 0)
+		randomread(&x, sizeof(x));	/* no host source: the slow one */
 	return x;
 }
 

@@ -16,6 +16,7 @@ typedef struct	RGB RGB;
 typedef struct	Refreshq Refreshq;
 typedef struct	Screen Screen;
 typedef struct	Subfont Subfont;
+typedef struct	Warp Warp;
 
 #pragma varargck	type	"R"	Rectangle
 #pragma varargck	type	"P"	Point
@@ -82,6 +83,24 @@ enum
 };
 
 #define	ARROW(a, b, c)	(Endarrow|((a)<<5)|((b)<<14)|((c)<<23))
+
+/*
+ * Anti-aliased paths (see draw(3), fillpath in draw(2)): coordinates
+ * are fixed point, Pathunit to a pixel, and the pixel (x, y) covers
+ * [x, x+1) × [y, y+1).
+ */
+enum
+{
+	Pathunit	= 1<<8,
+
+	/* stroke ends and joins */
+	Capbutt		= 0,
+	Capround,
+	Capsquare,
+	Joinmiter	= 0,
+	Joinround,
+	Joinbevel,
+};
 
 /*
  * image channel descriptors 
@@ -157,10 +176,36 @@ struct	Point
 	int	y;
 };
 
+typedef struct Path Path;
+struct Path
+{
+	uchar	*buf;	/* encoded as the draw device takes it */
+	int	n;
+	int	nalloc;
+	Point	last;	/* the last point encoded */
+	int	err;
+};
+
 struct Rectangle
 {
 	Point	min;
 	Point	max;
+};
+
+/*
+ * An affine warp as the draw device takes it (9front's 'w' message):
+ * the inverse of the map from source to destination, in 19.13 fixed
+ * point, row 2 unused.  WFintupscale says the map is an integer
+ * upscale, which memaffinewarp may then take a faster way.
+ */
+struct Warp
+{
+	long	m[3][3];
+	int	flags;
+};
+
+enum {
+	WFintupscale	= 1,
 };
 
 typedef void	(*Reffn)(Image*, Rectangle, void*);
@@ -206,6 +251,9 @@ struct Display
 	uchar		buf[Displaybufsize+1];	/* +1 for flush message */
 	int			bufsize;
 	uchar		*bufp;
+	void*		flushq;		/* local: one flush at a time, in the VM's order */
+	uchar		flushbuf[Displaybufsize+1];	/* local: what that flush is writing */
+	int		holdvm;		/* local: a write then read of its answer; keep the VM */
 	Font		*defaultfont;
 	Subfont		*defaultsubfont;
 	Image		*windows;
@@ -410,6 +458,7 @@ extern int		cmap2rgb(int);
 extern int		cmap2rgba(int);
 extern void		icossin(int, int*, int*);
 extern void		icossin2(int, int, int*, int*);
+extern int		badrect(Rectangle);
 
 /*
  * Graphics
@@ -424,6 +473,21 @@ extern void	poly(Image*, Point*, int, int, int, int, Image*, Point);
 extern void	polyop(Image*, Point*, int, int, int, int, Image*, Point, Drawop);
 extern void	fillpoly(Image*, Point*, int, int, Image*, Point);
 extern void	fillpolyop(Image*, Point*, int, int, Image*, Point, Drawop);
+extern Path*	allocpath(void);
+extern void	freepath(Path*);
+extern void	pathmove(Path*, Point);
+extern void	pathline(Path*, Point);
+extern void	pathquad(Path*, Point, Point);
+extern void	pathcurve(Path*, Point, Point, Point);
+extern void	pathellipse(Path*, Point, int, int);
+extern void	pathclose(Path*);
+extern int	_pathverb(uchar*, Point*, int, Point*, int);
+extern void	fillpath(Image*, Path*, int, Image*, Point);
+extern void	fillpathop(Image*, Path*, int, Image*, Point, Drawop);
+extern void	strokepath(Image*, Path*, int, int, int, Image*, Point);
+extern void	strokepathop(Image*, Path*, int, int, int, Image*, Point, Drawop);
+extern void	_fillpath(Image*, uchar*, int, int, Image*, Point, Drawop);
+extern void	_strokepath(Image*, uchar*, int, int, int, int, int, Image*, Point, Drawop);
 extern Point	string(Image*, Point, Image*, Point, Font*, char*);
 extern Point	stringop(Image*, Point, Image*, Point, Font*, char*, Drawop);
 extern Point	stringn(Image*, Point, Image*, Point, Font*, char*, int);
@@ -496,7 +560,7 @@ extern void	unlockdisplay(Display*);
 extern int		drawlsetrefresh(ulong, int, void*, void*);
 
 /* Compositing operator utility */
-extern void	_setdrawop(Display*, Drawop);
+extern uchar*	_bufimageop(Display*, int, Drawop);
 
 /*
  * Predefined 
@@ -513,7 +577,24 @@ extern	int	_cursorfd;
 extern	int	_drawdebug;	/* set to 1 to see errors from flushimage */
 
 #define	BGSHORT(p)		(((p)[0]<<0) | ((p)[1]<<8))
-#define	BGLONG(p)		((BGSHORT(p)<<0) | (BGSHORT(p+2)<<16))
+/*
+ * UNSIGNED, and 32 bits wide however wide a ulong is.
+ *
+ * The shift used to be done in int arithmetic, so any value with bit 31
+ * set came out negative -- and assigning that to a 64-bit ulong sign
+ * extended it. Nofill is 0xFFFFFF00, which has bit 31 set, so devdraw
+ * read it as 0xFFFFFFFFFFFFFF00 and its "was I asked not to fill this?"
+ * test never matched. Every window was therefore FILLED, with that
+ * value as a colour, instead of being left alone: the window manager
+ * painted its grey desktop and devdraw painted over it, so the screen
+ * came up black with only the cursor on it, and a window that exited
+ * left a black hole where it had been.
+ *
+ * Invisible on Plan 9, where a ulong is 32 bits and the sign extension
+ * has nowhere to go. Same family as the 32-bit pixel written through a
+ * ulong* in libmemdraw.
+ */
+#define	BGLONG(p)		((u32int)(((u32int)BGSHORT(p)) | ((u32int)BGSHORT(p+2)<<16)))
 #define	BPSHORT(p, v)		((p)[0]=(v), (p)[1]=((v)>>8))
 #define	BPLONG(p, v)		(BPSHORT(p, (v)), BPSHORT(p+2, (v)>>16))
 

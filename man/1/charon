@@ -2,441 +2,572 @@
 .SH NAME
 charon \- web browser
 .SH SYNOPSIS
-.B charon
+.B wm/charon
 [
-.BI - option
-.RI [ value ]
+.B -h
 ]
-.RI [ url ]
+[
+.B -m
+.I mountpoint
+]
+[
+.B -g
+.IB w x h
+]
+[
+.I url
+]
 .SH DESCRIPTION
 .I Charon
-is the Inferno graphical web browser, supporting a variety of web standards for
-the download, viewing, automation and navigation of web based information and images.
+shows web pages: HTML as the WHATWG standard parses it, styled by CSS
+(selectors level 4, the cascade with layers, custom properties,
+.BR calc() ,
+media and feature queries, colour level 4) and laid out by block, inline,
+float, positioned, flex, grid and table formatting.
+Text is set in TrueType faces (DejaVu) at any size, weight and slant;
+images may be PNG, JPEG, GIF, WebP, AVIF or SVG.
+A page's scripts run when the
+.B scripts
+setting is
+.B on
+(it is
+.B off
+by default; the setting is a line of the user's
+.BR lib/charon/settings ,
+as Charon's other engine settings are).
+Each page's scripts run in a realm of their own (see
+.IR js (1)),
+on a process confined to a namespace holding only the network and, for a
+.B file:
+page, its directory; the document they change is the one shown.
+A script that runs thirty seconds is stopped.
 .PP
-The browser runs under the
-.IR wm (1)
-window manager, or directly on the
-.IR draw (3)
+The window is a location bar with back, forward and reload (stop, while
+loading) buttons, the page, and a status line that shows the URL of the
+link under the pointer.
+Form controls are Tk widgets placed over the page; typing in them changes
+the document.
+.PP
+Keys, when the page has the focus:
+.TF Alt-Left
+.PD
+.TP
+.B "Up Down PgUp PgDn space Home End"
+scroll
+.TP
+.B "Backspace Left Right"
+back, forward
+.TP
+.B Ctrl-L
+edit the location
+.TP
+.B Ctrl-F
+find (Ctrl-G finds the next)
+.TP
+.B Ctrl-R
+reload
+.TP
+.B Ctrl-A
+select the page's text
+.TP
+.B Ctrl-C
+copy the selection to the snarf buffer
+.TP
+.B "+ - 0"
+zoom in, out, and back to the actual size
+.TP
+.B Tab
+the next text field
+.TP
+.B Escape
+clear the selection, or stop
+.TP
+.B Ctrl-Q
+quit
+.PD
+.PP
+In the location or a text field being typed into,
+.B Ctrl-C
 and
-.IR cons (3)
-devices.
-When
-.I charon
-starts, it checks to see if
-.I wm
-is running; if it is then
-.I charon
-creates a new
-.I wm
-window for its display, otherwise it uses the whole area of the display device.
+.B Ctrl-X
+copy and cut its selection and
+.B Ctrl-V
+pastes the snarf buffer (in one line, but in a
+.BR textarea ).
 .PP
-.I Charon
-implements an image cache to help reduce the overhead of revisiting pages.
-The image cache resides in memory for the duration of a session.
-The cache is managed by discarding least recently used images once the cache bounds
-have been reached.
-Currently,
-.I charon
-does not provide a general purpose web cache; all other resources have to be reloaded
-when needed.
-.SS Navigation
-.I Charon
-provides navigation controls familiar to any web-surfer:
-back, forward, reload, home, stop and URL entry.
-Navigation of web-based information is by means of following HTML
-.IR links,
-this is done by clicking on them using mouse button-1, or the touch-screen.
-Clicking mouse button-2 on a link causes its address to be displayed in the
-.I status
-line of
-.IR charon 's
-display.
-Navigation to other information is achieved by clicking on the URL entry
-field and typing the address of the resource, followed by the Enter key.
+Over a link the cursor is a hand.
+Button 1 follows a link or works a control; dragged, it selects text,
+and a double-click selects a word.
+Button 3 is a menu: History (the pages back and forward, any of them
+gone to at once), Copy, Select all, Copy link address and the zoom
+among the rest.  Zoom lays the page out again at another ratio of
+pixels to the CSS px, as a denser or coarser screen would have it, and
+the pages after it too.
 .PP
-The retrieval and processing of the current page
-is immediately terminated by clicking the Stop button.
-.PP
-As resources are browsed, a history of their web addresses (URLs) is built up.
-At any time you can navigate forwards and backwards through this list using
-the Forward and Back buttons.
-Additionally, clicking the History button, displays the entire history list as a set of
-.I links
-enabling the user to quickly jump to any position in the list.
-.PP
-Sometimes, it is not possible to retrieve all of the components of a web document at the time
-that it is requested.
-Often this is because the remote server is very busy or not available.
-This can result in the presentation of the document being incomplete or even corrupted.
-Clicking the Reload button causes
-.I charon
-to attempt to retrieve the current document and all of its components again.
-.PP
-.I Charon
-displays a progress panel to indicate the download status of each of the components of the
-current document.
-The progress panel is displayed at the bottom of the
-.I charon
-window.
-Each component of the current document is represented by a rectangular block in the
-progress panel.
-As the download of a component progresses, its corresponding block is gradually filled in.
-If an error occurs while downloading or processing the component, its block is coloured red.
-The component address and amount downloaded, or reason for failure, can
-be obtained by clicking mouse button-1 on its progress block.
-.SS "Web Standards"
-Standards are the life-blood of the World-Wide-Web;
-without them, the web could not exist.
-Web standards are under constant review with revised editions and complete new standards
-being published all of the time.
-This section lists the standards supported by
-.I charon
-at the time of writing this manual entry.
-The version of the standard is given, if appropriate, alongside any comments on its
-implementation.
-.PP
-.TP 15
-Protocols
-HTTP versions 1.0 and 1.1
+A location without a scheme is taken as
+.B https://
+unless it begins with
+.BR / ,
+which is a file.
+.SS Files
+Charon serves its session, at
+.I mountpoint
+(default
+.BR /mnt/charon )
+in its own name space, and posts it as
+.B #scharon/fs
+for any other name space of the same user:
 .IP
-HTTPS: SSL Protocol versions 2.0 and 3.0.
-X.509.v3 server certificates.
-.IP
-FTP:
-.I charon
-supports retrieval of plain text files only, directory listings are not generated.
-.IP
-FILE:
-.I Charon
-attempts to determine the file type by a combination of the filename extension and
-examination of the first few bytes of the file.  Directory listings are not generated.
+.EX
+mount -A '#scharon/fs' /mnt/charon
+.EE
+.PP
+The tree:
+.TF forms
+.PD
 .TP
-HTML
-It is intended that
-.I charon
-supports HTML version 3.2, but in reality there is
-no single standard!
-.I Charon
-attempts to be as close as possible to Netscape Navigator Version 3 in terms of its
-markup support.
-Obvious bugs in Navigator 3 and
-the Netscape security model have not been adopted.
-.TP
-JavaScript
-.I Charon
-implements ECMAscript-262 2nd Edition, which is roughly equivalent to JavaScript1.1.
-The ECMA-262 standard does not define the
+.B ctl
+Commands:
+.BI open " url"\f1,
+.BR back ,
+.BR forward ,
+.BI history " n"
+(n pages back, if negative, or forward, at once),
+.BR reload ,
+.BR stop ,
+.BI follow " n"\f1,
+.BI click " node"\f1,
+.BI set " node value"\f1,
+.BI submit " form" " \fR[\fPnode\fR]\fP" " \fR[\fPapproval\fR]\fP"\f1,
+.BI click " node" " approval"\f1,
+.BR "gate on" ,
+.BI signin " form" " \fR[\fPuser\fR]\fP"\f1,
+.BI size " w" x h\f1,
+.BI width " w"\f1,
+.BI scroll " y"\f1,
+.BI select " x0 y0 x1 y1"
+(the text from one point to another in page coordinates, as a drag
+selects it),
+.BI "select word" " x y"\f1,
+.BR "select all" ,
+.BR "select none" ,
+.BI zoom " ratio"
+(pixels to the CSS px: 2 is 200%).
+.B set
+checks a box or radio button unless the value is empty,
+.BR 0 ,
+.BR off ,
+.BR false ,
+.B no
+or
+.BR unchecked ;
+chooses a select's option by its value; and with no value takes off
+every choice of a select that allows several.
+A file input is set to a file by its name in
+.BR /n/upload ,
+the directory the person lends the browser's name space for files to
+send (a name with a slash,
+.BR .. ,
+a directory and a file not there are refused, and nothing else the
+browser can read can be named); no value takes it off.  The file is
+read when the form is sent, with a type by its extension.  The page's
+scripts cannot choose it, and the choice goes with the page.
+A command is one write of at most 8000 bytes; a longer one is refused,
+since it would arrive as several 9P messages and its tail be taken for
+a command of its own.
+A view is at most 4096 pixels a side.
+.IP
+.B "gate on"
+holds the session's forms for approval, for good: after it a form is
+sent by
+.B POST
+only by the
+.B submit
+or
+.B click
+that carries the approval
+.B request
+gave for that request, and the approval is used up.
+A field changed after the approval (by the page's scripts too), another
+form, an approval forged or used again: the form is not sent, and the
+command says why.
+A page's script that posts is refused, and its console says so.
+A form sent by
+.B GET
+is not held: anything a GET can carry, so can a URL opened.
+The window's own clicks and Enter are the person's and are not held.
+The Veltro
+.B charon
+tool turns the gate on, and veltrosrv asks the user about each post
+with the request, before the call is made.
+.IP
+.B signin
+fills a sign-in form from
+.IR factotum (4):
+the key
+.B "proto=pass service=web"
+.BI dom= host
+(and
+.BI user= user\f1,
+if given), where
 .I host
-objects and classes that should implemented by the browser.
-.I Charon
-implements the set of host objects and classes of Netscape Navigator version 3.
+is the page's host.
+Its user goes into the text or e-mail field before the password field,
+if there is one, and its password into the password field.
+Only on an https page whose form is sent by
+.B POST
+over https to the same host, with one password field (two are taken
+for a new password, and not filled).
+The form holding it is then sent only so: a button whose
+.B formmethod
+or
+.B formaction
+would send it by GET, elsewhere or over http is refused.
+No file shows the password (see
+.BR forms ),
+nor does the request the user is asked about; the page's scripts and
+the site have it, as with any browser that fills one in.
+The key is in the factotum of the machine the browser runs on.
 .TP
-Encodings
-US_Ascii, ISO_8859_1, UTF_8, Unicode (big-endian)
+.B request
+Write a command,
+.BI submit " form" " \fR[\fPnode\fR]\fP"
+or
+.BI click " node"\f1;
+read, a line each, what it would post:
+.BI POST " url"\f1,
+.BI enctype " type"\f1,
+.BI field " name value"
+in the order sent (a password's value
+.BR ******** ,
+a file's
+.BR "(no file)" ),
+then
+.BI approval " a"\f1,
+for
+.BR ctl .
+Nothing, for a command that would post nothing.
+Each fid has its own answer.
+Sixteen approvals are outstanding at most; the oldest goes first.
+An approval is a keyed hash of the request under a key the session
+keeps, so it tells nothing of a password.
 .TP
-Images
-GIF87a and GIF89a - animated GIFs always loop.
+.B url
 .br
-JPEG, XBitmap, 
-Inferno BIT
-.IR image (6)
-format.
-.SS Configuration
-While using
-.IR charon ,
-a sub-set of the configuration options can be modified.
-Clicking the Configuration button displays a config popup window, enabling the user
-to modify the current values of the available options.
+.ns
+.TP
+.B title
+.br
+.ns
+.TP
+.B status
+.BI loading " url"\f1,
+.BR done ,
+or
+.BI error " message"\f1.
+.TP
+.B text
+The page's rendered text in reading order, one block per line, table
+cells separated by tabs: what a person looking at the page sees.
+Text drawn where nobody can see it is in
+.B hidden
+instead.
+.TP
+.B hidden
+The page's laid-out text that a person does not see, a line each:
+why, a tab, the text.
+The reasons are
+.B visibility
+(hidden),
+.B "opacity 0"
+(the box or an ancestor),
+.B clipped
+(a box a pixel or less across that does not show what overflows it,
+as a screen-reader-only class makes),
+.B "off the page"
+(above or left of it; what is past the right or bottom edge is scrolled to),
+.B "no size"
+(a font of less than a pixel),
+.B transparent
+(its colour), and
+.B "background colour"
+(a colour within 8 of the opaque one it is drawn on, every channel).
+A background is known only where the box and its ancestors have a colour
+and no image and no positioned box drawn beside them paints one;
+otherwise text is taken to be seen.
+Text that is not laid out at all
+.RB ( "display: none" )
+is in neither file.
+This is where a page keeps words for a program and not a person;
+they are the page's, not the user's.
+.TP
+.B links
+.IR n " " url " " text
+per link.
+The URL is one word: a blank or control character in it is written
+.BI % XX1.
+.TP
+.B forms
+.IR form " " node " " kind " " name " " value
+per control, with
+.B checked
+appended to a checked box; a select's options follow it on lines
+beginning with a tab.
+The name, and an option's value, are each one word, blanks and control
+characters written
+.BI % XX1;
+a newline in a value is written
+.BR \en .
+The page chooses these strings, and none of them can begin a line.
+A control is in the form HTML puts it in: the one round it, or the one
+its
+.B form
+attribute names; it is in form 0 if none.
+Controls in a template's content are not listed.
+A password field's value is
+.B ********
+when it holds anything, here and in its
+.BR attrs :
+the files say that it is filled, not with what.
+The page's scripts, and the form when sent, have the value.
+.TP
+.B find
+Write text; read the lines of
+.B text
+that contain it, ignoring case: text that is seen.
+.TP
+.B image
+The viewport, as an
+.IR image (6).
+.TP
+.B event
+Each read waits for the next of the events since the file was opened:
+.BI loading " url"\f1,
+.BI done " url"\f1,
+.BI error " message"\f1,
+.BR stopped ,
+.B update
+(a form control changed).
+The last 1024 are kept for a reader that is not reading.
+To wait for a navigation, open
+.B event
+before writing
+.BR ctl .
+.TP
+.BI dom/ n /
+Node
+.IR n :
+.B tag
+.RB ( #text
+for text),
+.B attrs
+(name and value per line),
+.BR text ,
+.B style
+(the computed style, a property and value per line),
+.B box
+(each box it generated, as
+.IR kind " " x " " y " " w " " h
+in page coordinates; an inline box, a link in a paragraph, as each of
+its pieces, a line each) and
+.B children
+(their node numbers).
+.TP
+.B console
+What the page's scripts wrote to the console
+.RB ( console.log ,
+an exception nothing caught, a request blocked by CORS),
+a line each, the last 500.
+Charon does not print them.
+.TP
+.B errors
+.IR url ": " reason
+for each resource the page could not fetch.
+.TP
+.B history
+The pages back and forward of this one, a line each:
+.I n
+and the URL, the furthest back first, this page 0.
+.TP
+.B selection
+The text the last
+.B select
+chose: a block's end a newline, a line wrapped in it a blank.
+.PD
 .PP
-The full set of configuration options can be modified on the command line or in
-a configuration file.
-Comand line options are processed after the configuration file.
-The configuration file is loaded from
-.BI /usr/ user /charon/config
-where
-.I user
-is obtained by reading the file
-.BR /dev/user .
-If this file does not exist, the file
-.B /services/config/charon.cfg
-is read instead.
-Options are processed in order; some options override settings affected
-by others and so the order in which they are used is important.
+A file's contents are taken when it is opened.
 .PP
-Options are specified using a
-.IR key ,
-.I value
-pair.
-On the command line this takes the form:
-.IP
-.BI - key
-.I value
+With
+.BR -h ,
+there is no window: only the files.
 .PP
-Where
-.BI - key
-and
-.I value
-are individual items in the argument list to
-.IR charon .
-.PP
-In the config file options take the form:
-.IP
-.IB key = value
-.PP
-Where
-.I value
-is the remainder of the input line after the
-.BR ` = '
-character.
-Any text lines in the config file that start with a
-.RB ` # '
-character are ignored as comment lines.
-.SH OPTIONS
-.TF 10
-.TP
-.B userdir
-The directory where
-.I charon
-expects to find its configuration files such as, bookmark and cookie files.
-The default value is
-.BI /usr/ user /charon/
-where
-.I user
-is obtained by reading the file
-.BR /dev/user .
-.TP
-.B starturl
-Specifies the URL of the first document to be displayed by
-.I charon
-at startup.
-The default value is
-.B file://localhost/services/webget/start.html
-.TP
-.B homeurl
-Specifies the URL of the document to retrieve when the Home button is clicked.
-The homeurl can only be changed if the
-.B change_homeurl
-option is enabled.
-Setting 
-.B homeurl
-also set the value of the
-.B starturl
-option.
-The default value is
-.B file://localhost/services/webget/start.html
-.TP
-.B change_homeurl
-Enables editing of the Home URL in the configuration popup window.
-A non-zero integer value enables this option, all other values disable it
-This option also enables the
-.B homeurl option.
-The default value is 1.
-.TP
-.B helpurl
-Specifies the URL of the document to retrieve when the Help button is clicked.
-The default value is
-.B file://localhost/services/webget/help.html
-.TP
-.B httpproxy
-Specifies the host name and port of a web proxy server.
-The address is given in the form of a URL, where the optional port number
-can be specified after the server name by separating them by a colon
-.RB ` : '.
-The default value is the empty string, specifying that no web proxy server should be used.
-.TP
-.BI noproxy " or " noproxydoms
-Specifies a list of network domains for which a web proxy should not be used.
-The domains in the list can be separated by semicolon, comma, space or tab characters.
-The default value is the empty list.
-.TP
-.B usessl
-Extends SSL support.
-Accepted values are
-.RB `` v2 ''
-and
-.RB `` v3 ''.
-Initially SSL support is configured off.
-Enabling version 1 or version 2 support restricts SSL support to that specific version.
-Specifying the option twice, once with each of the options, enables dual version
-SSL support whereby the remote server is probed to determine which version it supports.
-Some servers only support one of the versions and may not tolerate the special
-version2/3 probe.
-.TP
-.B buttons
-Specifies the set of buttons that appear on the window manager title-bar.
-The buttons are given as a list of button names separated by comma, space or tab characters.
-Valid button names are
-.BR help ,
-.B resize
-and
-.BR hide .
-The default value is for all buttons to be displayed.
-.TP
-.BI defaultwidth " or " width
-Set the initial window width.
-This option is only meaningful when running under the window manager.
-If the specified width exceeds the screen width then the screen width is used.
-The default value is 630.
-.TP
-.BI defaultheight " or " height
-Set the initial height of the main display panel, this does not include the height
-of the control and progress panels.
-This option is only meaningful when running under the window manager.
-If the total height of the
-.I charon
-window exceeds the screen height, the main display panel height will be reduced to fit.
-The default value is 450.
-.TP
-.BI x " and/or " y
-Set the initial window position.
-These options are only meaningful when running under the window manager.
-The default value for both options is 0.
-.TP
-.B imagelvl
-Specify how to handle image components of a document.
-This option takes a numeric argument.
-A value of 0 prevents images from being downloaded or displayed.
-A value of 1 will download and display images but not animate GIFS - only the first
-frame of an animated GIF will be displayed.
-A value of 2 or more enables full image processing.
-The default value enables full image processing.
-.TP
-.B imagecachenum
-Specify the maximum number of images that can remain resident in the image cache.
-The default value is 60.
-.TP
-.B imagecachemem
-Specify the maximum amount of image memory available to the image cache in bytes.
-The cache is managed such that neither the
-.B imagecachenum
-nor
-.B imagecachemem
-limits are exceeded.
-The image cache tries to ensure that no more than 80% of available system image memory
-is taken by the cache, irrespective of the value of this option.
-The default value is 80% of the system image memory that was available
-.I when charon was started.
-.TP
-.B docookies
-Enable cookie handling.
-A non-zero numeric value enables cookie handling, all other values disable it.
-The cookie cache is maintained in the
-.B cookies
-file in the
-.I userdir
-directory.
-The default value is 0, cookie handling disabled.
-.TP
-.B doscripts
-Enable JavaScript support.
-A non-zero numeric value enables JavaScript, all other values disable it.
-The default value is 0, JavaScript processing disabled.
-.TP
-.B showprogress
-A non-zero numeric value results in the progress panel being displayed.
-All other values hide the progress panel, leaving more vertical space for the main
-display area.
-The default value is 1, causing the progress panel to be displayed
-.TP
+Charon fetches
 .B http
-Set the version of HTTP to use when communicating with web servers.
-Supported versions are 1.0 and 1.1.
-Any value other than 1.1 results in HTTP1.0 being used.
-The default value is 1.0.
-.TP
-.B nthreads
-Specifies the maximum number of concurrent downloads of document components.
-Generally, if this number is higher, pages will complete faster as
-.I charon
-will not have to wait for the download of one component to complete before another
-can be started.
-The downside is that a higher number of concurrent downloads will use more memory
-during the download process.
-The default value is 4.
-.SH FILES
-.TF /services/config/charon.cfg
-.TP
-.B /services/config/charon.cfg
-The default configuration file.
-.TP
-.IB userdir /config
-The
-.I user
-specific configuration file.
-.I userdir
-is given by the value of the
-.B userdir
-option.
-.TP
-.IB userdir /cookies
-The cookie cache.
-.I userdir
-is given by the value of the
-.B userdir
-option.
-.TP
-.B /services/webget/start.html
-The default start page.
-.TP
-.B /services/webget/help.html
-The default help page.
+and
+.B https
+only through
+.IR webfs (4)
+at
+.BR /mnt/web ,
+starting one if none is mounted, so what it can reach, and with which
+cookies, is that mount.
+It sends no
+.B Referer
+header unless a style sheet's
+.B url()
+asks for one with
+.BR referrer-policy() ;
+such a
+.B url()
+with
+.B cross-origin()
+is given back only if the response allows the page's origin, and with
+.B integrity()
+only if the body has one of the digests given (SHA-256, -384 or -512).
+.SS Downloads
+A page navigated to that Charon does not show, a PDF or an archive,
+is saved in
+.B $home/Downloads
+(or
+.B /tmp
+if there is none) under the name the server gives it, or the last
+element of its URL, with any character but letters, digits,
+.BR . ,
+.B -
+and
+.B _
+made
+.BR _ ;
+a file already there is kept, and the new one named
+.IB name -1. ext\fR,
+and so on.
+The path is then plumbed, so whatever opens files (Xenith, Lucifer)
+opens it, and the page shown says where it went.
+A frame's document is never saved.
+.SS Confinement
+Before it fetches its first page Charon gives up devices
+.RB ( NODEVS ,
+.IR sys-pctl (2)):
+from then on it can attach nothing by a
+.BR # -name,
+so it reaches only what its name space names, and a symbolic link of
+the host's is not followed.
+The name space is the caller's to choose.
+.B /lib/charon/confine
+.RI [ command ]
+runs
+.I command
+(default
+.BR wm/charon )
+in a name space made from nothing, whose root is a tree holding only
+what the script lends: the system's programs, fonts and Charon's own
+data read-only, a
+.IR webfs (4),
+display,
+.B /tmp
+and environment of its own, the user's
+.B lib/charon
+and
+.B $home/Downloads
+to write, and
+.B $home/Uploads
+read-only at
+.BR /n/upload .
+There is no
+.BR /net ,
+no host file system, no factotum, console or plumber there, so a
+download is saved and not opened, and a
+.B file:
+URL names only what was lent.
+The list in the script is the whole of it; what a page that took
+control of Charon could then do, and could still do, is in
+.BR /docs/CHARON-CONFINEMENT.md .
+.SS Xenith
+A browser window in Xenith (a URL opened there) is the same session,
+served the same way: each window's page is posted as
+.BI #sxenith/ id
+.RI ( id
+the window's), and the window's file
+.B web
+names it:
+.IP
+.EX
+mount -A `{cat /mnt/xenith/7/web} /n/page
+.EE
+.PP
+A page loaded, a field set or a form submitted through the files shows
+in the window.  The posted file goes when the window closes.
+.SH EXAMPLE
+Drive the window from a shell:
+.IP
+.EX
+; mount -A '#scharon/fs' /mnt/charon
+; echo open https://example.org/ >/mnt/charon/ctl
+; cat /mnt/charon/title
+; grep ' search ' /mnt/charon/forms
+1 31 search q
+; echo set 31 inferno >/mnt/charon/ctl
+; echo submit 1 >/mnt/charon/ctl
+.EE
+.PP
+Watch, and take over, an agent's browser on another machine.
+The browser's machine runs Charon in a window the person's machine
+lends it: its window manager and draw device, exported to holders of a
+key.
+Charon runs in the browser machine's own name space, so its files are
+posted there for the agent as for any session; what the agent does is
+drawn in the window, and the person's clicks and keys are theirs (a
+post needs no approval).
+On the person's machine, in a shell under
+.IR wm (1):
+.IP
+.EX
+; mkdir -p /tmp/lend/dev /tmp/lend/wm
+; bind /dev/draw /tmp/lend/dev/draw
+; mount {wmexport} /tmp/lend/wm
+; listen -k key -a aes_256_gcm 'tcp!*!5690' {export /tmp/lend} &
+.EE
+.PP
+On the browser's machine:
+.IP
+.EX
+; mount -k key -C aes_256_gcm 'tcp!viewer!5690' /n/viewer
+; wmimport -d /n/viewer/dev -w /n/viewer/wm wm/charon &
+.EE
+.PP
+To let it send one file, lend it alone:
+.IP
+.EX
+mkdir -p /tmp/lend/upload; cp receipt.pdf /tmp/lend/upload
+bind -b /tmp/lend /n
+.EE
+.PP
+To keep an agent's browser to the sites it is meant for, start it in a
+name space whose connection server answers for those hosts alone:
+.IP
+.EX
+pctl forkns; ndb/csfilter example.org '*.example.org'
+wm/charon -h https://example.org/
+.EE
+.PP
+A link, redirect, picture or script elsewhere is then not dialled at all
+(see
+.IR csfilter (8)).
 .SH SOURCE
-.TF /appl/lib/ecmascript/
-.TP
-.B /appl/charon/
-The main
-.I charon
-source files.
-.TP
-.B /appl/lib/ecmascript/
-Javascript (ECMA-262) implementation.
+.B /appl/charon/charon.b
+.br
+.B /appl/lib/web
+.br
+.B /lib/charon/confine
+.SH SEE ALSO
+.IR webfs (4),
+.IR csfilter (8),
+.IR wmexport (1),
+.B /docs/XEN.md
+(Xenith's browser windows),
+.BR /docs/CHARON-ENGINE.md ,
+.B /docs/CHARON-CONFINEMENT.md
 .SH BUGS
-.I Charon
-has more than its fair share of real bugs.
-The following list documents the problems that are most likely to be
-encountered.
-.PP
-.I Charon
-implements its table layout as per the algorithm described in rfc1942.
-This sometimes results in table-based documents being laid out differently to other
-browsers.
-.PP
-JavaScript is a source of many problems.
-Many scripts do not specify the language version they employ.
-Additionally different language versions and browsers imply
-a different set of
-.I host
-objects and classes.
-Such differences often give rise to syntax or null reference errors.
-This whole situation places a great burden on the script author to write
-safe and compliant scripts; unfortunately authors
-are rarely aware of this burden!
-.PP
-The following elements of JavaScript1.1 are not fully implemented:
-.PP
-.BR Document.applets ,
-.B Document.embeds
-.I and
-.BR Document.plugins :
-Java Applets are not supported, the arrays are always empty.
-.PP
-.BR Document.onunload :
-The property exists and can be assigned to, but the event is never raised.
-.PP
-.BR Window.open() :
-A new window is never opened. If a URL is specified for the new window, the
-current document will be replaced with that of the new URL.
-.PP
-Other annoyances include:
-.PP
-Window resize forces a complete document reload.
-.PP
-Frames in a frameset are processed one at a time, not concurrently.
-.PP
-It is not possible to save downloaded data to file.  This is particularly annoying
-for MIME types that
-.I charon
-does not support.
-.PP
-The history list can get confused, especially when following links in framesets
-before the complete frameset has been downloaded.
+No frames, text selection, bookmarks or HTTP cache yet.
+Scripts' storage and cookies last as long as the page; shadow DOM is
+not shown; there is no canvas, media or workers.

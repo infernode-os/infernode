@@ -113,7 +113,18 @@ jitmalloc(size_t size)
 	}
 	return NULL;
 }
-#elif !defined(__APPLE__)
+#else
+/*
+ * MAP_JIT is what the hardened runtime's allow-jit entitlement admits
+ * on macOS; Intel Macs do not enforce its write protection, but the
+ * pthread_jit_write_protect_np calls below are kept as on arm64.
+ */
+#ifdef __APPLE__
+#define	MAP_JITMEM	MAP_JIT
+#else
+#define	MAP_JITMEM	0
+#endif
+
 static void
 jitfree(void *p, size_t size)
 {
@@ -135,7 +146,7 @@ jitmalloc(size_t size)
 			break;
 		p = mmap((void*)try, size,
 		         PROT_READ|PROT_WRITE|PROT_EXEC,
-		         MAP_PRIVATE|MAP_ANON, -1, 0);
+		         MAP_PRIVATE|MAP_ANON|MAP_JITMEM, -1, 0);
 		if(p != MAP_FAILED) {
 			vlong diff = (vlong)((uvlong)p - base_addr);
 			if(diff < 0) diff = -diff;
@@ -148,7 +159,7 @@ jitmalloc(size_t size)
 		try = base_addr + (uvlong)i * 0x10000ULL;
 		p = mmap((void*)try, size,
 		         PROT_READ|PROT_WRITE|PROT_EXEC,
-		         MAP_PRIVATE|MAP_ANON, -1, 0);
+		         MAP_PRIVATE|MAP_ANON|MAP_JITMEM, -1, 0);
 		if(p != MAP_FAILED) {
 			vlong diff = (vlong)((uvlong)p - base_addr);
 			if(diff < 0) diff = -diff;
@@ -319,6 +330,8 @@ enum
 
 static	uchar*	code;
 static	uchar*	base;
+static	uchar*	text;		/* the text being made, until the module has it */
+static	ulong	textsize;
 static	uvlong*	patch;
 static	int	pass;
 static	Module*	mod;
@@ -367,16 +380,36 @@ bounds(void)
 }
 
 static void
+nilref(void)
+{
+	error(exNilref);
+}
+
+static void
 rdestroy(void)
 {
 	destroy(R.s);
 }
 
+/*
+ * A call to a built-in module's function, as OP(mcall) makes it.
+ * macmcal has made R.M the callee's Modlink, with a reference, and
+ * commcall left the caller's in f->mr, its return in f->lr.  An
+ * exception the function raises then finds no handler in the callee
+ * (a built-in has none) and goes back through f->mr and f->lr to the
+ * caller's, and unwinding f drops the reference.  With f->mr nil and
+ * R.M the caller's, handler() looked in the caller's handlers at R.PC,
+ * which a compiled call does not write: one left inside the caller's
+ * handler took f for the caller's frame, and destroyed what was at
+ * its exception slot (tests/jit_fault_test.b, BuiltinRaise).
+ */
 static void
 rmcall(void)
 {
 	Prog *p;
 	Frame *f;
+	Modlink *ml;
+	Inst *lr;
 
 	if((void*)R.dt == H)
 		error(exModule);
@@ -385,8 +418,11 @@ rmcall(void)
 	if(f == H)
 		error(exModule);
 
-	f->mr = nil;
+	ml = R.M;
 	((void(*)(Frame*))R.dt)(f);
+	R.M = f->mr;
+	D2H(ml)->ref--;
+	lr = f->lr;
 	R.SP = (uchar*)f;
 	R.FP = f->fp;
 	if(f->t == nil)
@@ -394,8 +430,22 @@ rmcall(void)
 	else
 		freeptrs(f, f->t);
 	p = currun();
-	if(p->kill != nil)
+	if(p->kill != nil){
+		/*
+		 * A kill that came while the call blocked (exprog, killprog
+		 * of a released Prog) is raised here, in the caller's frame,
+		 * as OP(mcall) raises it. Compiled code keeps the pc in a
+		 * register, and R.PC was whatever it last was: the handler
+		 * matched that with this frame, took another function's
+		 * handler for it, and freed what that function's locals
+		 * would be, here C addresses and nils (destroy of nil:
+		 * sysfuzz, kill with exceptions propagate while a group's
+		 * Progs export and mount). The call's return address is the
+		 * caller's pc.
+		 */
+		R.PC = lr;
 		error(p->kill);
+	}
 }
 
 static void
@@ -448,6 +498,157 @@ static void
 urk(void)
 {
 	error(exCompile);
+}
+
+/*
+ * The instruction a branch goes to, as an index into patch[].  load.c
+ * makes a destination an address, and checks it, only where it is an
+ * immediate: any other mode is whatever the file's operand bytes
+ * were, which was subtracted from the module's start and patch[] read
+ * there.  limbo writes no such branch.
+ */
+static vlong
+brpc(Inst *i)
+{
+	uvlong o;
+
+	if(UXDST(i->add) != DST(AIMM))
+		urk();
+	o = (uvlong)((uchar*)i->d.ins - (uchar*)mod->prog);
+	if(o % sizeof(Inst) != 0 || o/sizeof(Inst) >= (uvlong)mod->nprog)
+		urk();
+	return o/sizeof(Inst);
+}
+
+/*
+ * The table of a case or goto, in the module's data: the word that
+ * counts its entries is off bytes from the operand, the first entry
+ * hdr words after that, an entry is width words, and more words follow
+ * the last (a case's default).  nil if the operand is not module data
+ * or the table is not all inside it: load.c looks at no table, and one
+ * was marked and relocated wherever a file's operand said it was.  A
+ * count that tabreloc has marked is read as the count it stands for.
+ */
+static WORD*
+modtab(Inst *i, int off, int hdr, int width, int more)
+{
+	WORD *c, l;
+	uvlong o, dsize, room;
+
+	if(UXDST(i->add) != DST(AMP) || mod->origmp == H || mod->ntype < 1 || mod->type[0] == nil)
+		return nil;
+	dsize = mod->type[0]->size;
+	o = (uvlong)(i->d.ind + off);
+	if(o >= dsize || o % sizeof(WORD) != 0)
+		return nil;
+	room = (dsize - o)/sizeof(WORD);
+	if(room < hdr + more)
+		return nil;
+	c = (WORD*)(mod->origmp + o);
+	l = *c;
+	if(l < 0)
+		l = -(l+1);
+	if((uvlong)l > (room - hdr - more)/width)
+		return nil;
+	return c + hdr;
+}
+
+/*
+ * A table as limbo writes one: n entries whose pc (the word at pcoff
+ * of each) is an instruction of this module.  Looked at in pass 0,
+ * before there is anything to undo; patch[] was indexed by whatever
+ * was there.
+ */
+static void
+tabcheck(WORD *t, WORD n, int width, int pcoff)
+{
+	WORD *e;
+
+	if(t == nil || n < 0)
+		urk();
+	for(e = t + n*width; t < e; t += width)
+		if(t[pcoff] < 0 || t[pcoff] >= mod->nprog)
+			urk();
+}
+
+static void
+relocpc(WORD *w)
+{
+	if(*w >= 0 && *w < mod->nprog)
+		*w = (uvlong)base + patch[*w];
+}
+
+static void
+caserelocate(WORD *t, int hdr, int width)
+{
+	WORD *e, l;
+
+	if(t == nil || (l = t[-hdr]) >= 0)
+		return;
+	l = -(l+1);
+	t[-hdr] = l;
+	for(e = t + l*width; t < e; t += width)
+		relocpc(&t[2]);
+	/* -1: no default, a pick with every tag (limbo/com.c): never taken */
+	relocpc(t);
+}
+
+/*
+ * The pcs in the module's case and goto tables made addresses of its
+ * new code.  This is done last, when nothing can stop the compile:
+ * the passes used to mark and relocate the tables as they met them,
+ * and a compile that then failed (a type's code that could not be
+ * made, in a module with a large frame or with the JIT's memory used
+ * up) left the module to be interpreted with addresses where its
+ * tables had pcs.  Its next case jumped to prog + an address.
+ *
+ * A table two instructions name is relocated once: all are marked
+ * first, by a count made negative, and a marked one is relocated and
+ * its count put back.  A goto's count is cleared instead: nothing
+ * reads it again.
+ */
+static void
+tabreloc(void)
+{
+	Inst *i, *ie;
+	WORD *t, *e, l;
+
+	ie = mod->prog + mod->nprog;
+	for(i = mod->prog; i < ie; i++){
+		t = nil;
+		switch(i->op){
+		case ICASE:
+		case ICASEC:
+			t = modtab(i, 0, 1, 3, 1);
+			break;
+		case ICASEL:
+			t = modtab(i, 0, 2, 4, 1);
+			if(t != nil)
+				t--;	/* the count is two words before the entries */
+			break;
+		}
+		if(t != nil && t[-1] >= 0)
+			t[-1] = -t[-1]-1;
+	}
+	for(i = mod->prog; i < ie; i++){
+		switch(i->op){
+		case ICASE:
+		case ICASEC:
+			caserelocate(modtab(i, 0, 1, 3, 1), 1, 3);
+			break;
+		case ICASEL:
+			caserelocate(modtab(i, 0, 2, 4, 1), 2, 4);
+			break;
+		case IGOTO:
+			t = modtab(i, -(int)sizeof(WORD), 1, 1, 0);
+			if(t == nil || (l = t[-1]) <= 0)
+				break;
+			t[-1] = 0;
+			for(e = t + l; t < e; t++)
+				relocpc(t);
+			break;
+		}
+	}
 }
 
 /*
@@ -817,8 +1018,11 @@ literal(uvlong imm, int roff)
 }
 
 /*
- * Generate conditional skip over bounds error block.
- * Emits: Jcc <skip> / save R.FP, R.PC / call bounds()
+ * Generate conditional skip over a fault block.
+ * Emits: Jcc <skip> / save R.FP, R.PC / call fn()
+ * where fn is bounds() or nilref(), which raise the exception and
+ * do not return. Jcc is the condition under which the instruction
+ * is in order, so the block is skipped.
  * Uses backpatch for Jcc and fixed 10-byte MOVABS for R.PC
  * to ensure phase consistency between pass 0 and pass 1.
  *
@@ -828,7 +1032,7 @@ literal(uvlong imm, int roff)
  * which falls within the handler's [pc1, pc2) range.
  */
 static void
-jnebounds(int cc, Inst *i)
+jnefault(int cc, Inst *i, void (*fn)(void))
 {
 	uchar *patch_loc;
 	uvlong pc;
@@ -845,12 +1049,18 @@ jnebounds(int cc, Inst *i)
 #ifdef _WIN32
 	gen_subsp(WINSHADOW_MAIN);			/* 4 bytes */
 #endif
-	bra((uvlong)bounds, Ocall);			/* 5 bytes */
-	/* bounds() does not return (raises exception), but keep ABI-correct */
+	bra((uvlong)fn, Ocall);				/* 5 bytes */
+	/* fn() does not return (raises exception), but keep ABI-correct */
 #ifdef _WIN32
 	gen_addsp(WINSHADOW_MAIN);			/* 4 bytes */
 #endif
 	*patch_loc = code - (patch_loc + 1);		/* backpatch rel8 */
+}
+
+static void
+jnebounds(int cc, Inst *i)
+{
+	jnefault(cc, i, bounds);
 }
 
 /*
@@ -860,6 +1070,19 @@ static void
 punt(Inst *i, int m, void (*fn)(void))
 {
 	uvlong pc;
+
+	/*
+	 * R.PC is always written for a real instruction, not only for the
+	 * ops that read it: an op that raises (a big divide by zero, a
+	 * conversion) then leaves R.PC inside this instruction, and the
+	 * exception finds this instruction's handler, as comp-riscv64.c's
+	 * puntop does (and comp-arm64.c's punt).  It was written for WRTPC
+	 * ops only, so a big divide by zero inside a {...} exception block
+	 * was not caught (tests/jit_fault_test.b).  The debug hook's and
+	 * macret's dummy instructions are not real ones.
+	 */
+	if(i >= mod->prog && i < mod->prog + mod->nprog)
+		m |= WRTPC;
 
 	/* Save VM state to R structure */
 	if(m & SRCOP) {
@@ -883,7 +1106,7 @@ punt(Inst *i, int m, void (*fn)(void))
 	}
 
 	if(m & DBRAN) {
-		pc = patch[(Inst*)i->d.imm-mod->prog];
+		pc = patch[brpc(i)];
 		literal((uvlong)base+pc, O(REG, d));
 	}
 
@@ -907,6 +1130,21 @@ punt(Inst *i, int m, void (*fn)(void))
 		break;
 	}
 	modrm(Ostw, O(REG, FP), RLINK, RRFP);
+
+	/*
+	 * R.t says, after the call, whether the Prog must leave compiled
+	 * code (it blocked, or returned to a module that is not compiled).
+	 * Only the instructions that can ask for that set it; the others
+	 * punted with TCHECK (slicec, cvtca, spawn...) leave it alone, and
+	 * read whatever the last mcall or ret left there.  A stale 1 sent
+	 * the Prog back to the scheduler at every string slice: millions
+	 * of rounds a second, each ending the time slice, and a collector
+	 * pass every 256.  So it is cleared before the call.
+	 */
+	if(m & TCHECK) {
+		modrr32(Oxor, RAX, RAX);
+		modrm(Ostw, O(REG, t), RLINK, RAX);
+	}
 
 	/* Align stack and call C function */
 #ifdef _WIN32
@@ -982,20 +1220,27 @@ mid(Inst *i, uchar mi, int r)
 static void
 arith(Inst *i, int op2, int rm)
 {
+	/*
+	 * The result is computed in RAX and sign-extended from 32 bits
+	 * before it is stored: a Limbo int is 32 bits in a 64-bit slot,
+	 * and the slot must hold it canonically (CW() in xec.c). The
+	 * memory-destination forms cannot do that, so every form loads,
+	 * operates, extends, stores.
+	 */
 	if(UXSRC(i->add) != SRC(AIMM)) {
 		if(i->add&ARM) {
 			mid(i, Oldw, RAX);
 			opwld(i, op2|2, RAX);
-			opwst(i, Ostw, RAX);
-			return;
+		} else {
+			opwld(i, Oldw, RRTMP);
+			opwst(i, Oldw, RAX);
+			modrr(op2, RAX, RRTMP);
 		}
-		opwld(i, Oldw, RAX);
-		opwst(i, op2, RAX);
-		return;
-	}
-	/* Immediate source */
-	if(i->add&ARM) {
-		mid(i, Oldw, RAX);
+	} else {
+		if(i->add&ARM)
+			mid(i, Oldw, RAX);
+		else
+			opwst(i, Oldw, RAX);
 		if(bc(i->s.imm)) {
 			modrr(0x83, RAX, rm);
 			genb(i->s.imm);
@@ -1003,16 +1248,9 @@ arith(Inst *i, int op2, int rm)
 			modrr(0x81, RAX, rm);
 			genw(i->s.imm);
 		}
-		opwst(i, Ostw, RAX);
-		return;
 	}
-	if(bc(i->s.imm)) {
-		opwst(i, 0x83, rm);
-		genb(i->s.imm);
-		return;
-	}
-	opwst(i, 0x81, rm);
-	genw(i->s.imm);
+	modrr(Omovsxd, RAX, RAX);
+	opwst(i, Ostw, RAX);
 }
 
 /*
@@ -1043,6 +1281,8 @@ shift(Inst *i, int ld, int st, int op, int r)
 	mid(i, ld, RAX);
 	opwld(i, Oldw, RCX);
 	modrr(op, RAX, r);
+	if(st == Ostw)
+		modrr(Omovsxd, RAX, RAX);	/* a w result is stored sign-extended from 32 bits */
 	opwst(i, st, RAX);
 }
 
@@ -1111,7 +1351,7 @@ cbra(Inst *i, int jmp)
 		opwld(i, Ocmpw, RAX);
 	}
 	genb(0x0f);
-	rbra(patch[i->d.ins-mod->prog], jmp);
+	rbra(patch[brpc(i)], jmp);
 }
 
 /*
@@ -1135,7 +1375,7 @@ cbral(Inst *i, int jmsw, int jlsw, int mode)
 	modrm32(Ocmpw, 4, RRTMP, RAX);
 
 	label = nil;
-	dst = patch[i->d.ins-mod->prog];
+	dst = patch[brpc(i)];
 
 	switch(mode) {
 	case ANDAND:
@@ -1178,7 +1418,164 @@ cbrab(Inst *i, int jmp)
 
 	opwld(i, Ocmpb, RAX);
 	genb(0x0f);
-	rbra(patch[i->d.ins-mod->prog], jmp);
+	rbra(patch[brpc(i)], jmp);
+}
+
+/*
+ * REALs in SSE2.  These all went to the interpreter (punt), the
+ * conversions too, so a program doing arithmetic in reals -- every
+ * number in the JavaScript engine is one -- left compiled code at every
+ * operation: the same JavaScript ran ten to twenty times slower here than
+ * under comp-arm64.c, which compiles them.  Each takes its operands by
+ * address (RAX the source, RCX the middle), XMM0 and XMM1 the working
+ * registers, and gives what the interpreter's (xec.c) gives, NaN and the
+ * signed zeros included.
+ */
+
+/* op xmm, [rm]: rm a low register other than RSP and RBP */
+static void
+ssemem(int prefix, int w, int op, int x, int rm)
+{
+	genb(prefix);
+	if(w)
+		genb(REXW);
+	gen2(0x0f, op);
+	genb((0<<6)|((x&7)<<3)|(rm&7));
+}
+
+/* op x, r: register to register (x the ModRM reg field, r its r/m) */
+static void
+sserr(int prefix, int w, int op, int x, int r)
+{
+	genb(prefix);
+	if(w)
+		genb(REXW);
+	gen2(0x0f, op);
+	genb((3<<6)|((x&7)<<3)|(r&7));
+}
+
+enum
+{
+	Smovsd	= 0x10,	/* F2: movsd xmm, m64 */
+	Smovsdst	= 0x11,	/* F2: movsd m64, xmm */
+	Saddsd	= 0x58,
+	Smulsd	= 0x59,
+	Ssubsd	= 0x5c,
+	Sdivsd	= 0x5e,
+	Scvtsi2sd	= 0x2a,	/* F2 REX.W: from a 64-bit integer */
+	Scvttsd2si	= 0x2c,	/* F2 REX.W: to a 64-bit integer, truncated */
+	Sucomisd	= 0x2e,	/* 66 */
+	Smovq	= 0x6e,	/* 66 REX.W: movq xmm, r64 */
+};
+
+/* a REAL operand cannot be an immediate: those go to the interpreter as before */
+static int
+realops(Inst *i)
+{
+	return UXSRC(i->add) != SRC(AIMM) && UXDST(i->add) != DST(AIMM) && (i->add&ARM) != AXIMM;
+}
+
+/* F(d) = F(m) op F(s) */
+static void
+arithf(Inst *i, int op)
+{
+	opwld(i, Olea, RAX);
+	mid(i, Olea, RCX);
+	ssemem(0xf2, 0, Smovsd, 0, RCX);
+	ssemem(0xf2, 0, op, 0, RAX);
+	opwst(i, Olea, RAX);
+	ssemem(0xf2, 0, Smovsdst, 0, RAX);
+}
+
+/*
+ * if(F(s) op F(m)) goto d.  ucomisd sets ZF, PF and CF all for an
+ * unordered pair (a NaN), so > and >= (ja, jae) are false for one, as in
+ * C; < and <= are those with the operands swapped; == wants ZF without
+ * PF, and != is true when unordered.
+ */
+static void
+cbraf(Inst *i, int op)
+{
+	uvlong dst;
+	int a, b, jcc;
+
+	if(RESCHED)
+		schedcheck(i);
+	opwld(i, Olea, RAX);	/* s */
+	mid(i, Olea, RCX);	/* m */
+	a = RAX;
+	b = RCX;
+	jcc = Ojal;
+	switch(op) {
+	case IBGTF:
+		break;
+	case IBGEF:
+		jcc = Ojael;
+		break;
+	case IBLTF:
+		a = RCX;
+		b = RAX;
+		break;
+	case IBLEF:
+		a = RCX;
+		b = RAX;
+		jcc = Ojael;
+		break;
+	}
+	ssemem(0xf2, 0, Smovsd, 0, a);
+	ssemem(0x66, 0, Sucomisd, 0, b);
+	dst = patch[brpc(i)];
+	switch(op) {
+	case IBEQF:
+		gen2(0x7a, 6);		/* jp over the je: unordered is not equal */
+		genb(0x0f);
+		rbra(dst, Ojeql);
+		break;
+	case IBNEF:
+		genb(0x0f);
+		rbra(dst, 0x8a);	/* jp: unordered is not equal */
+		genb(0x0f);
+		rbra(dst, Ojnel);
+		break;
+	default:
+		genb(0x0f);
+		rbra(dst, jcc);
+	}
+}
+
+/*
+ * W(d) = CW((vlong)(f < 0 ? f - .5 : f + .5)) (cvtfw), V(d) the same but
+ * not CW (cvtfl): f + copysign(.5, f) truncated is that for every f, -0
+ * and NaN included (a - .5 is a + -.5 exactly).
+ */
+static void
+cvtfi(Inst *i, int w)
+{
+	opwld(i, Oldw, RAX);		/* f's bits */
+	modrr(Ostw, RDX, RAX);		/* mov rdx, rax */
+	modrr(0xc1, RDX, 5);		/* shr rdx, 63 */
+	genb(63);
+	modrr(0xc1, RDX, 4);		/* shl rdx, 63: f's sign */
+	genb(63);
+	con64(0x3FE0000000000000ULL, RCX);	/* .5 */
+	modrr(0x09, RCX, RDX);		/* or rcx, rdx: copysign(.5, f) */
+	sserr(0x66, 1, Smovq, 0, RAX);
+	sserr(0x66, 1, Smovq, 1, RCX);
+	sserr(0xf2, 0, Saddsd, 0, 1);
+	sserr(0xf2, 1, Scvttsd2si, RAX, 0);
+	if(w)
+		modrr(Omovsxd, RAX, RAX);
+	opwst(i, Ostw, RAX);
+}
+
+/* F(d) = W(s) (a WORD holds its int sign-extended: CW) or V(s) */
+static void
+cvtif(Inst *i)
+{
+	opwld(i, Olea, RAX);
+	ssemem(0xf2, 1, Scvtsi2sd, 0, RAX);
+	opwst(i, Olea, RAX);
+	ssemem(0xf2, 0, Smovsdst, 0, RAX);
 }
 
 /*
@@ -1187,80 +1584,101 @@ cbrab(Inst *i, int jmp)
 static void
 comcase(Inst *i, int w)
 {
-	int l;
-	WORD *t, *e;
+	WORD *t;
+
+	/*
+	 * The table is checked here and left as it is: tabreloc makes
+	 * its pcs addresses when the compile is sure to finish.
+	 */
+	t = modtab(i, 0, 1, 3, 1);
+	if(pass == 0){
+		if(t == nil)
+			urk();
+		tabcheck(t, t[-1], 3, 2);
+		if(t[t[-1]*3] >= mod->nprog)	/* the default; -1 for none */
+			urk();
+	}
 
 	if(w != 0) {
 		opwld(i, Oldw, RAX);		/* v */
 		genb(Opushq+RSI);
 		/*
 		 * Use origmp address directly for case table.
-		 * comcase() patches JIT addresses into origmp, but
+		 * tabreloc() patches JIT addresses into origmp, but
 		 * newmp() may not propagate them to Modlink->MP.
 		 * origmp is stable for the module's lifetime.
 		 */
 		con64((uvlong)(mod->origmp+i->d.ind), RSI);
 		rbra(macro[MacCASE], Ojmp);
 	}
-
-	t = (WORD*)(mod->origmp+i->d.ind+sizeof(WORD));
-	l = t[-1];
-
-	if(pass == 0) {
-		if(l >= 0)
-			t[-1] = -l-1;
-		return;
-	}
-	if(l >= 0)
-		return;
-	t[-1] = -l-1;
-	e = t + t[-1]*3;
-	while(t < e) {
-		t[2] = (uvlong)base + patch[t[2]];
-		t += 3;
-	}
-	t[0] = (uvlong)base + patch[t[0]];
 }
 
 static void
 comcasel(Inst *i)
 {
-	int l;
-	WORD *t, *e;
+	WORD *t;
 
 	/* casel table (limbo dis.c Tcasel, 64-bit): count in a 2*IBY2WD
 	 * slot, then per case [lo][hi][pc+pad] — a 4-WORD stride with the
 	 * pc at t[2]. The old walk patched the 32-bit stride-6 shape and
 	 * corrupted module data whenever a module used `case big`
-	 * (INFR-355). */
-	t = (WORD*)(mod->origmp+i->d.ind+2*sizeof(WORD));
-	l = t[-2];
-	if(pass == 0) {
-		if(l >= 0)
-			t[-2] = -l-1;
+	 * (INFR-355). Checked here, relocated by tabreloc. */
+	if(pass != 0)
 		return;
-	}
-	if(l >= 0)
-		return;
-	t[-2] = -l-1;
-	e = t + t[-2]*4;
-	while(t < e) {
-		t[2] = (uvlong)base + patch[t[2]];
-		t += 4;
-	}
-	t[0] = (uvlong)base + patch[t[0]];
+	t = modtab(i, 0, 2, 4, 1);
+	if(t == nil)
+		urk();
+	tabcheck(t, t[-2], 4, 2);
+	if(t[t[-2]*4] >= mod->nprog)	/* the default; -1 for none */
+		urk();
 }
 
 /*
  * Module frame setup
  */
+/*
+ * R.PC for MacFRAM and MacMFRA, as punt writes it: the frame they make
+ * can need a new stack segment (extend), whose allocation refused raises
+ * "out of memory", and rmfram raises "module not loaded"; the exception
+ * is looked for at R.PC. Left stale, it was taken by the handler of
+ * wherever R.PC last pointed, another frame's, and the Prog ran on in a
+ * frame not its own (a main pool too small: tools/sysfuzz -P; the native
+ * chaos build's mframe faults). RCX is free on both paths: MacFRAM loads
+ * it before using it, MacMFRA does not touch it (RAX holds its type).
+ */
+static void
+framepc(Inst *i)
+{
+	con64((uvlong)base + patch[i-mod->prog+1], RCX);
+	modrm(Ostw, O(REG, PC), RLINK, RCX);
+}
+
 static void
 commframe(Inst *i)
 {
 	int o;
-	uchar *punt_label, *mlnil;
+	uchar *punt_label, *mlnil, *notnil;
+	vlong d;
 
 	opwld(i, Oldw, RAX);
+	cmpl64(RAX, (uvlong)H);
+	/*
+	 * A nil module goes to the interpreter's mframe, which raises
+	 * "module not loaded" at this instruction, where the handler
+	 * around the call finds it: MacMFRA's rmfram raised it with R.PC
+	 * not this instruction's, and the Prog died (as commcall).
+	 * The error does not return, so RAX is not needed after it.
+	 */
+	genb(0x0f);
+	genb(Ojnel);
+	genw(0);
+	notnil = code;
+	punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
+	d = code - notnil;
+	notnil[-4] = d;
+	notnil[-3] = d >> 8;
+	notnil[-2] = d >> 16;
+	notnil[-1] = d >> 24;
 	cmpl64(RAX, (uvlong)H);
 	gen2(Ojeqb, 0);
 	mlnil = code - 1;
@@ -1283,7 +1701,7 @@ commframe(Inst *i)
 		modrr(Oxchg, RAX, RRTMP);
 	}
 
-	modrm32(Ocmpi, O(Type, initialize), RRTA, 7);
+	modrm(Ocmpi, O(Type, initialize), RRTA, 7);	/* a pointer: all 64 bits */
 	genb(0);
 	gen2(Ojneb, 0);
 	punt_label = code - 1;
@@ -1291,10 +1709,12 @@ commframe(Inst *i)
 	modrr(Oxchg, RAX, RRTA);
 	opwst(i, Olea, RRTA);
 	*mlnil = code-mlnil-1;
+	framepc(i);
 	rbra(macro[MacMFRA], Ocall);
 	rbra(patch[i-mod->prog+1], Ojmp);
 
 	*punt_label = code-punt_label-1;
+	framepc(i);
 	rbra(macro[MacFRAM], Ocall);
 	opwst(i, Ostw, RCX);
 }
@@ -1305,7 +1725,30 @@ commframe(Inst *i)
 static void
 commcall(Inst *i)
 {
-	uchar *mlnil;
+	uchar *mlnil, *notnil;
+	vlong d;
+
+	/*
+	 * A nil module goes to the interpreter's mcall, which raises
+	 * "module not loaded" at this instruction in the caller's frame,
+	 * where the handler around the call finds it. Compiled code went
+	 * on into MacMCAL with RAX still the return address: for a builtin
+	 * module that read Modlink.prog through H ("dereference of nil"),
+	 * otherwise rmcall raised it from the new frame; neither reached a
+	 * handler in the calling function, and the Prog died.
+	 */
+	opwst(i, Oldw, RRTA);
+	cmpl64(RRTA, (uvlong)H);
+	genb(0x0f);
+	genb(Ojnel);
+	genw(0);
+	notnil = code;
+	punt(i, SRCOP|DSTOP|THREOP|WRTPC|NEWPC, optab[i->op]);
+	d = code - notnil;
+	notnil[-4] = d;
+	notnil[-3] = d >> 8;
+	notnil[-2] = d >> 16;
+	notnil[-1] = d >> 24;
 
 	/* Load new frame pointer from source operand into RCX */
 	opwld(i, Oldw, RCX);
@@ -1443,7 +1886,8 @@ static void
 comp(Inst *i)
 {
 	int r;
-	WORD *t, *e;
+	WORD *t;
+	uchar *rune, *done;
 	char buf[64];
 
 	if(0) {
@@ -1490,11 +1934,8 @@ comp(Inst *i)
 		punt(i, SRCOP|DSTOP|NEWPC, optab[i->op]);
 		break;
 	case IADDC:
-	case IMULL:
-	case IDIVL:
-	case IMODL:
 	case IMNEWZ:
-	case ILSRW:
+	case ILSRW:	/* no compiler emits these */
 	case ILSRL:
 		punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
 		break;
@@ -1514,7 +1955,6 @@ comp(Inst *i)
 	case ICONSP:
 	case IMOVMP:
 	case IHEADMP:
-	case IHEADL:
 	case IINSC:
 	case ICVTAC:
 	case ICVTCW:
@@ -1567,13 +2007,51 @@ comp(Inst *i)
 	case ICVTWF:
 	case ICVTLF:
 	case ICVTFL:
-		punt(i, SRCOP|DSTOP, optab[i->op]);
+		if(!realops(i)) {
+			punt(i, SRCOP|DSTOP, optab[i->op]);
+			break;
+		}
+		switch(i->op) {
+		case ICVTFW:
+			cvtfi(i, 1);
+			break;
+		case ICVTFL:
+			cvtfi(i, 0);
+			break;
+		default:
+			cvtif(i);
+		}
 		break;
 	case IHEADM:
 		opwld(i, Oldw, RAX);
 		modrm(Olea, OA(List, data), RAX, RAX);
 		goto movm;
 	case IMOVM:
+		/*
+		 * A small copy of constant size (an adt or tuple with no
+		 * pointers: 8 to 64 bytes) is made of word moves in line.
+		 * REP MOVSB costs tens of cycles to start, and its byte
+		 * stores are not forwarded to the word loads that follow.
+		 * Source and destination are the same value or apart, never
+		 * partly over each other, so a last word that overlaps the
+		 * one before it copies the same bytes.
+		 */
+		if((i->add&ARM) == AXIMM && (short)i->reg >= 8 && (short)i->reg <= 64) {
+			int n, o;
+
+			n = (short)i->reg;
+			opwld(i, Olea, RAX);
+			opwst(i, Olea, RDI);
+			for(o = 0; o+8 <= n; o += 8) {
+				modrm(Oldw, o, RAX, RCX);
+				modrm(Ostw, o, RDI, RCX);
+			}
+			if(o < n) {
+				modrm(Oldw, n-8, RAX, RCX);
+				modrm(Ostw, n-8, RDI, RCX);
+			}
+			break;
+		}
 		opwld(i, Olea, RAX);
 	movm:
 		opwst(i, Olea, RDI);
@@ -1592,7 +2070,11 @@ comp(Inst *i)
 			punt(i, SRCOP|DSTOP, optab[i->op]);
 			break;
 		}
+		/* the type's number is the file's: tinit[] was written and type[] read wherever it said */
+		if(i->s.imm < 0 || i->s.imm >= mod->ntype || mod->type[i->s.imm] == nil)
+			urk();
 		tinit[i->s.imm] = 1;
+		framepc(i);
 		con64((uvlong)mod->type[i->s.imm], RRTA);
 		rbra(macro[MacFRAM], Ocall);
 		opwst(i, Ostw, RCX);
@@ -1608,6 +2090,7 @@ comp(Inst *i)
 		opwst(i, Ostw, RAX);
 		break;
 	case IHEADW:
+	case IHEADL:		/* a big is a word here: the same 8 bytes */
 		opwld(i, Oldw, RAX);
 		modrm(Oldw, OA(List, data), RAX, RAX);
 		opwst(i, Ostw, RAX);
@@ -1647,7 +2130,7 @@ comp(Inst *i)
 		cmpl64(RDI, (uvlong)H);
 		gen2(Ojeqb, 0);
 		skip = code - 1;
-		modrm32(Oldw, O(Array, len), RDI, RAX);
+		modrm(Oldw, O(Array, len), RDI, RAX);	/* a WORD */
 		*skip = code - (skip + 1);
 		opwst(i, Ostw, RAX);
 		break;
@@ -1696,7 +2179,11 @@ comp(Inst *i)
 	case IBLTF:
 	case IBGEF:
 	case IBGTF:
-		punt(i, SRCOP|DSTOP|DBRAN|NEWPC|WRTPC, optab[i->op]);
+		if((i->add&ARM) == AXIMM || UXSRC(i->add) == SRC(AIMM)) {
+			punt(i, SRCOP|DSTOP|DBRAN|NEWPC|WRTPC, optab[i->op]);
+			break;
+		}
+		cbraf(i, i->op);
 		break;
 	case IBEQW:
 		cbra(i, Ojeql);
@@ -1741,7 +2228,11 @@ comp(Inst *i)
 		arithb(i, 0x28);
 		break;
 	case ISUBF:
-		punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
+		if(!realops(i)) {
+			punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
+			break;
+		}
+		arithf(i, Ssubsd);
 		break;
 	case IADDW:
 		arith(i, 0x01, 0);
@@ -1750,7 +2241,11 @@ comp(Inst *i)
 		arithb(i, 0x00);
 		break;
 	case IADDF:
-		punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
+		if(!realops(i)) {
+			punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
+			break;
+		}
+		arithf(i, Saddsd);
 		break;
 	case IORW:
 		arith(i, 0x09, 1);
@@ -1774,25 +2269,30 @@ comp(Inst *i)
 		shift(i, Oldw, Ostw, 0xd3, 4);
 		break;
 	case ISHLB:
-		shift(i, Oldb, Ostb, 0xd2, 4);
+	case ISHRB:
+		/*
+		 * x86's 8-bit shifts take the count mod 32; Dis takes it mod 64
+		 * (xec.c's shlb): 200 << 33 is 0, not 144. Rare enough to give
+		 * to the interpreter, as ILSRL is.
+		 */
+		punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
 		break;
 	case ISHRW:
 		shift(i, Oldw, Ostw, 0xd3, 7);
 		break;
-	case ISHRB:
-		shift(i, Oldb, Ostb, 0xd2, 5);
-		break;
 	case IMOVF:
-		gen2(0xDB, 0xE3);	/* FNINIT: reset x87 FPU state */
-		opwld(i, Omovf, 0);
-		opwst(i, Omovf, 3);
+		/* the eight bytes as they are: through the x87, with an FNINIT
+		 * each time, it was slow and quieted a signalling NaN */
+		opwld(i, Oldw, RAX);
+		opwst(i, Ostw, RAX);
 		break;
 	case INEGF:
-		gen2(0xDB, 0xE3);	/* FNINIT: reset x87 FPU state */
-		opwld(i, Omovf, 0);
-		genb(0xd9);
-		genb(0xe0);
-		opwst(i, Omovf, 3);
+		opwld(i, Oldw, RAX);
+		genb(REXW);			/* btc rax, 63: the sign flipped, as -x is */
+		gen2(0x0f, 0xba);
+		genb(0xf8);
+		genb(63);
+		opwst(i, Ostw, RAX);
 		break;
 	case IMOVB:
 		opwld(i, Oldb, RAX);
@@ -1806,6 +2306,16 @@ comp(Inst *i)
 			break;
 		}
 		opwld(i, Oldw, RAX);
+		/*
+		 * Only the conversion narrows. movw is W(d) = W(s) in xec.c
+		 * and a plain load and store in the arm64 JIT: all 64 bits.
+		 * This sign-extended both from 32 (fb64f7767, written with
+		 * no amd64 machine to run it on), and a word that was not an
+		 * int -- the first CI run on amd64 found one in llmsrv --
+		 * came out as the low half of itself: "SEGV: addr=39a9d420".
+		 */
+		if(i->op == ICVTLW)
+			modrr(Omovsxd, RAX, RAX);
 		opwst(i, Ostw, RAX);
 		break;
 	case ICVTWL:
@@ -1834,9 +2344,12 @@ comp(Inst *i)
 	case IJMP:
 		if(RESCHED)
 			schedcheck(i);
-		rbra(patch[i->d.ins-mod->prog], Ojmp);
+		rbra(patch[brpc(i)], Ojmp);
 		break;
 	case IMOVPC:
+		/* the pc is the file's: patch[] was read wherever it said */
+		if(UXSRC(i->add) != SRC(AIMM) || i->s.imm < 0 || i->s.imm >= mod->nprog)
+			urk();
 		con64(patch[i->s.imm]+(uvlong)base, RAX);
 		opwst(i, Ostw, RAX);
 		break;
@@ -1848,20 +2361,21 @@ comp(Inst *i)
 		gen2(Ojmprm, (0<<6)|(4<<3)|4);
 		genb((3<<6)|(RAX<<3)|RDI);
 
-		if(pass == 0)
-			break;
-
-		t = (WORD*)(mod->origmp+i->d.ind);
-		e = t + t[-1];
-		t[-1] = 0;
-		while(t < e) {
-			t[0] = (uvlong)base + patch[t[0]];
-			t++;
+		/* the table is checked here; tabreloc relocates it */
+		if(pass == 0){
+			t = modtab(i, -(int)sizeof(WORD), 1, 1, 0);
+			if(t == nil)
+				urk();
+			tabcheck(t, t[-1], 1, 0);
 		}
 		break;
 	case IMULF:
 	case IDIVF:
-		punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
+		if(!realops(i)) {
+			punt(i, SRCOP|DSTOP|THREOP, optab[i->op]);
+			break;
+		}
+		arithf(i, i->op == IMULF? Smulsd: Sdivsd);
 		break;
 	case IMODW:
 	case IDIVW:
@@ -1877,6 +2391,44 @@ comp(Inst *i)
 			if(i->op == IMODW)
 				modrr(Oxchg, RAX, RDX);
 		}
+		modrr(Omovsxd, RAX, RAX);
+		opwst(i, Ostw, RAX);
+		break;
+	case IMODL:
+	case IDIVL:
+	case IMULL:
+		/*
+		 * As the word forms, all 64 bits kept. A zero divisor faults
+		 * in idiv and is raised as a zero divide (jitfaultfp), as
+		 * divl raises it. A divisor of -1 does not reach idiv: the
+		 * most negative big over -1 would fault too, and divl and
+		 * modl wrap it instead (the quotient negated, the remainder 0).
+		 */
+		mid(i, Oldw, RAX);
+		opwld(i, Oldw, RRTMP);
+		if(i->op == IMULL) {
+			modrr(0xf7, RRTMP, 4);
+		} else {
+			uchar *lnorm, *ldone;
+
+			modrr(0x83, RRTMP, 7);		/* cmp rrtmp, -1 */
+			genb(0xff);
+			gen2(Ojneb, 0);
+			lnorm = code-1;
+			if(i->op == IDIVL)
+				modrr(0xf7, RAX, 3);	/* neg rax */
+			else
+				modrr32(0x33, RAX, RAX);	/* xor eax, eax */
+			gen2(Ojmpb, 0);
+			ldone = code-1;
+			*lnorm = code-lnorm-1;
+			genb(REXW);
+			genb(Ocqo);
+			modrr(0xf7, RRTMP, 7);
+			if(i->op == IMODL)
+				modrr(Oxchg, RAX, RDX);
+			*ldone = code-ldone-1;
+		}
 		opwst(i, Ostw, RAX);
 		break;
 	case IMODB:
@@ -1887,8 +2439,26 @@ comp(Inst *i)
 		if(i->op == IMULB) {
 			modrr32(0xf6, RRTMP, 4);
 		} else {
-			genb(Ocdq);
-			modrr32(0xf6, RRTMP, 7);
+			/*
+			 * Bytes are unsigned, as OP(divb) and OP(modb) have them:
+			 * both zero-extended to 32 bits, then an unsigned divide,
+			 * the quotient in EAX and the remainder in EDX. It was
+			 * cdq and the 8-bit idiv: that divides AX, whose AH is
+			 * whatever RAX held before (an earlier value's bits made
+			 * 0 % 1 overflow the quotient, raised as a zero divide),
+			 * signed (255/200 was -4), and modb then took EDX, the
+			 * sign of EAX, for the remainder, which is in AH.
+			 * A zero divisor faults in div and is raised as a zero
+			 * divide (jitfaultfp), as the interpreter raises it.
+			 */
+			genb(0x0f);				/* movzx eax, al */
+			modrr32(Omovzxb, RAX, RAX);
+			genb(REX|REXR|REXB);			/* movzx r15d, r15b */
+			genb(0x0f);
+			genb(Omovzxb);
+			genb((3<<6)|((RRTMP&7)<<3)|(RRTMP&7));
+			modrr32(0x33, RDX, RDX);		/* xor edx, edx */
+			modrr32(0xf7, RRTMP, 6);		/* div r15d */
 			if(i->op == IMODB)
 				modrr32(Oxchg, RAX, RDX);
 		}
@@ -1900,8 +2470,14 @@ comp(Inst *i)
 		jnebounds(Ojneb, i);
 		if(bflag) {
 			opwst(i, Oldw, RAX);
-			modrm32(0x3b, O(Array, len), RRTMP, RAX);
-			jnebounds(0x72, i);
+			/*
+			 * The index is a sign-extended 64-bit word and
+			 * Array.len a WORD: one unsigned 64-bit compare
+			 * rejects a negative index with an overlarge one,
+			 * as OP(indx)'s (ulong)i >= a->len does.
+			 */
+			modrm(0x3b, O(Array, len), RRTMP, RAX);	/* CMP RAX, len */
+			jnebounds(0x72, i);			/* JB: in range */
 			modrm(Oldw, O(Array, t), RRTMP, RRTA);
 			modrm32(0xf7, O(Type, size), RRTA, 5);
 		} else {
@@ -1935,8 +2511,9 @@ comp(Inst *i)
 		cmpl64(RAX, (uvlong)H);
 		jnebounds(Ojneb, i);
 		if(bflag) {
-			modrm32(0x3b, O(Array, len), RAX, RRTMP);
-			jnebounds(0x72, i);
+			/* unsigned 64-bit, as for IINDX above */
+			modrm(0x3b, O(Array, len), RAX, RRTMP);	/* CMP RRTMP, len */
+			jnebounds(0x72, i);			/* JB: in range */
 		}
 		modrm(Oldw, O(Array, data), RAX, RAX);
 		/* LEA (RAX)(RRTMP*scale), RAX */
@@ -1949,43 +2526,51 @@ comp(Inst *i)
 		modrm(Ostw, i->reg, r, RAX);
 		break;
 	case IINDC:
+		/*
+		 * s[i]. String.len is an int: negative means a rune
+		 * string of -len runes. The index is a sign-extended
+		 * 64-bit word and the (zero-extended) length a non-negative
+		 * 32-bit one, so one unsigned 64-bit compare rejects a
+		 * negative index with an overlarge one, as OP(indc) in
+		 * string.c does. The 386 original compared the index with
+		 * the length and counted its own bytes for the jumps; the
+		 * amd64 port had the operands the other way round and the
+		 * REX prefixes put its counts off by one, which is why
+		 * bflag was never set: every string index faulted.
+		 */
 		opwld(i, Oldw, RAX);
 		mid(i, Oldw, RDI);
+		cmpl64(RAX, (uvlong)H);
+		jnefault(Ojneb, i, nilref);
+		modrm32(Oldw, O(String, len), RAX, RRTA);	/* MOV R10D, len: zero-extends */
+		modrr32(0x85, RRTA, RRTA);			/* TEST R10D, R10D */
+		gen2(Ojltb, 0);					/* JL rune string */
+		rune = code - 1;
 		if(bflag) {
-			modrm32(Oldw, O(String, len), RAX, RRTA);
-			/*
-			 * String.len is int (32-bit): negative means rune string.
-			 * Use 32-bit TEST — a 32-bit load zero-extends to 64 bits,
-			 * so a 64-bit CMP would see negative 32-bit values as positive.
-			 */
-			modrr32(0x85, RRTA, RRTA);	/* TEST R10D, R10D */
-			gen2(Ojltb, 16);
-			modrr32(0x3b, RDI, RRTA);
-			gen2(0x72, 5);
-			bra((uvlong)bounds, Ocall);
-			genb(0x0f);
-			gen2(Omovzxb, (1<<6)|(0<<3)|4);
-			gen2((0<<6)|(RDI<<3)|RAX, O(String, data));
-			gen2(Ojmpb, 11);
-			modrr32(Oneg, RRTA, 3);
-			modrr32(0x3b, RDI, RRTA);
-			gen2(0x73, 0xee);
-			genb(0x0f);
-			gen2(Omovzxw, (1<<6)|(0<<3)|4);
-			gen2((1<<6)|(RDI<<3)|RAX, O(String, data));
-			opwst(i, Ostw, RAX);
-			break;
+			modrr(0x3b, RRTA, RDI);			/* CMP RDI, R10 */
+			jnebounds(0x72, i);			/* JB: in range */
 		}
-		modrm32(Ocmpi, O(String, len), RAX, 7);
-		genb(0);
-		gen2(Ojltb, 7);
-		genb(0x0f);
+		genb(0x0f);					/* MOVZX EAX, byte [RAX+RDI+data] */
 		gen2(Omovzxb, (1<<6)|(0<<3)|4);
 		gen2((0<<6)|(RDI<<3)|RAX, O(String, data));
-		gen2(Ojmpb, 5);
-		genb(0x0f);
-		gen2(Omovzxw, (1<<6)|(0<<3)|4);
-		gen2((1<<6)|(RDI<<3)|RAX, O(String, data));
+		gen2(Ojmpb, 0);
+		done = code - 1;
+		*rune = code - (rune + 1);
+		modrr32(Oneg, RRTA, 3);				/* NEG R10D: the rune count */
+		if(bflag) {
+			modrr(0x3b, RRTA, RDI);			/* CMP RDI, R10 */
+			jnebounds(0x72, i);			/* JB: in range */
+		}
+		gen2(Oldw, (1<<6)|(0<<3)|4);			/* MOV EAX, dword [RAX+RDI*4+data]: a Rune is 32 bits; zero-extends */
+		gen2((2<<6)|(RDI<<3)|RAX, O(String, data));
+		/*
+		 * MOVSXD RAX, EAX: a rune is a signed int, and an int is kept
+		 * sign-extended in its word, as OP(indc)'s W(d) = Srune[i]
+		 * has it. Zero-extended, a negative rune (-77) printed as
+		 * itself but compared unequal to -77 (disfuzz).
+		 */
+		modrr(Omovsxd, RAX, RAX);
+		*done = code - (done + 1);
 		opwst(i, Ostw, RAX);
 		break;
 	case ICASE:
@@ -2062,26 +2647,19 @@ comp(Inst *i)
 /*
  * JIT entry preamble
  */
-static void
+static int
 preamble(void)
 {
 	if(comvec)
-		return;
+		return 1;
 
-#ifdef __APPLE__
-	comvec = mmap(0, 128, PROT_READ|PROT_WRITE|PROT_EXEC,
-	              MAP_PRIVATE|MAP_ANON|MAP_JIT, -1, 0);
-	if(comvec == MAP_FAILED) {
-		comvec = nil;
-		return;
-	}
-	pthread_jit_write_protect_np(0);
-#else
 	comvec = jitmalloc(128);
 	if(comvec == NULL) {
 		comvec = nil;
-		return;
+		return 0;
 	}
+#ifdef __APPLE__
+	pthread_jit_write_protect_np(0);
 #endif
 
 	code = (uchar*)comvec;
@@ -2123,6 +2701,7 @@ preamble(void)
 			print(" %02x", ((uchar*)comvec)[j]);
 		print("\n");
 	}
+	return 1;
 }
 
 /*
@@ -2373,7 +2952,7 @@ maccolr(void)
 {
 	modrm32(Oincrm, O(Heap, ref)-sizeof(Heap), RDI, 0);
 	con64((uvlong)&mutator, RAX);
-	modrm(Oldw, 0, RAX, RAX);
+	modrm32(Oldw, 0, RAX, RAX);
 	modrm32(Ocmpw, O(Heap, color)-sizeof(Heap), RDI, RAX);
 	gen2(Ojneb, 0x01);
 	genb(Oret);
@@ -2381,7 +2960,13 @@ maccolr(void)
 	modrm32(Ostw, O(Heap, color)-sizeof(Heap), RDI, RAX);
 	genb(Opushq+RDI);
 	con64((uvlong)&nprop, RDI);
-	modrm(Ostw, 0, RDI, RAX);
+	/*
+	 * nprop and mutator are ints: a 64-bit store here zeroed the low
+	 * half of whatever global the linker put after nprop.  Built by
+	 * clang for macOS that was the collector's sweep pointer, and the
+	 * next collection faulted at 0x100000000.
+	 */
+	modrm32(Ostw, 0, RDI, RAX);
 	genb(Opopq+RDI);
 	genb(Oret);
 }
@@ -2398,7 +2983,15 @@ macmcal(void)
 	gen2(Ojeqb, 0);
 	mlnil = code - 1;
 
-	modrm32(0x83, O(Modlink, prog), RRTA, 7);
+	/*
+	 * Modlink.prog is a pointer and all of it is compared: a built-in
+	 * module's is nil. The low half alone was, so a compiled module
+	 * whose text was mapped at a multiple of 4GB was taken for a
+	 * built-in and its code called from C as a function, which never
+	 * came back to rmcall (one launch in a thousand has such a place
+	 * among jitmalloc's; the emulator went down a few calls later).
+	 */
+	modrm(0x83, O(Modlink, prog), RRTA, 7);
 	genb(0x00);
 	gen2(Ojneb, 0);
 	label = code-1;
@@ -2406,6 +2999,8 @@ macmcal(void)
 	*mlnil = code-mlnil-1;
 	modrm(Ostw, O(REG, FP), RLINK, RCX);
 	modrm(Ostw, O(REG, dt), RLINK, RAX);
+	modrm(Ostw, O(REG, M), RLINK, RRTA);			/* R.M = the callee's, as OP(mcall) */
+	modrm32(Oincrm, O(Heap, ref)-sizeof(Heap), RRTA, 0);	/* with a reference: rmcall drops it */
 #ifdef _WIN32
 	gen_subsp(WINSHADOW_MAC);
 #endif
@@ -2610,15 +3205,63 @@ typecom_bound(Type *t)
  * near-text executable memory. Calling jitmalloc per type consumes
  * one VMA slot each, exhausting the 1024-hint scan after a few
  * hundred types. Instead, grab large slabs and bump-allocate.
- * Type code is never freed individually, so full slabs remain mapped
- * while allocation continues in a new slab.
+ *
+ * A block starts with a Typejithdr-byte header holding its size, and the
+ * code follows it, where freetypejit() finds the header again (#649).  A
+ * freed block goes on a free list and is reused; slabs themselves stay
+ * mapped.  The lists live out of line, in malloc'd Typefree nodes, so
+ * freeing never writes to code memory, which is read-only-execute on
+ * Windows and write-protected under MAP_JIT on Apple.
+ *
+ * Blocks up to TYPEFREE_SMALL bytes are kept by exact size, which is the
+ * common case: a module loaded again compiles the same types to the same
+ * sizes.  Larger ones share one list and are reused first-fit.
  */
 #define TYPECOM_SLAB_SIZE	(2*1024*1024)	/* 2MB holds thousands of types */
+#define Typejithdr	16			/* keeps the code 16-byte aligned */
+#define TYPEFREE_SMALL	4096
 static uchar *typecom_slab = nil;
 static ulong typecom_slab_used = 0;
 
+typedef struct Typefree Typefree;
+struct Typefree
+{
+	uchar*		p;
+	ulong		size;
+	Typefree*	next;
+};
+static Typefree *typefree_small[TYPEFREE_SMALL/16+1];
+static Typefree *typefree_large;
+static Typefree *typefree_nodes;		/* spare nodes */
+
 static uchar*
-typecom_alloc(int n)
+typefree_take(ulong size)
+{
+	Typefree *f, **l;
+	uchar *p;
+
+	if(size <= TYPEFREE_SMALL)
+		l = &typefree_small[size/16];
+	else
+		for(l = &typefree_large; *l != nil && (*l)->size < size; l = &(*l)->next)
+			;
+	f = *l;
+	if(f == nil)
+		return nil;
+	*l = f->next;
+	p = f->p;
+	f->next = typefree_nodes;
+	typefree_nodes = f;
+	return p;
+}
+
+/*
+ * Allocate a block of at least n bytes, header included.  Its size is
+ * returned in *sizep; the caller writes the header once the block is
+ * writable.
+ */
+static uchar*
+typecom_alloc(int n, ulong *sizep)
 {
 	uchar *p;
 	ulong aligned;
@@ -2626,16 +3269,12 @@ typecom_alloc(int n)
 	if(n <= 0 || n > TYPECOM_SLAB_SIZE)
 		return nil;
 	aligned = (n + 15) & ~15;	/* 16-byte align for code */
+	p = typefree_take(aligned);
+	if(p != nil) {
+		*sizep = *(ulong*)p;	/* a large block may be bigger than asked */
+		return p;
+	}
 	if(typecom_slab == nil || typecom_slab_used > TYPECOM_SLAB_SIZE-aligned) {
-#ifdef __APPLE__
-		typecom_slab = mmap(0, TYPECOM_SLAB_SIZE,
-			PROT_READ|PROT_WRITE|PROT_EXEC,
-			MAP_PRIVATE|MAP_ANON|MAP_JIT, -1, 0);
-		if(typecom_slab == MAP_FAILED) {
-			typecom_slab = nil;
-			return nil;
-		}
-#else
 #ifdef _WIN32
 		/* typecom init/destroy snippets are called directly from C
 		 * (via t->initialize / t->destroy function pointers), not
@@ -2648,21 +3287,64 @@ typecom_alloc(int n)
 #endif
 		if(typecom_slab == nil)
 			return nil;
+		/* not under MAP_JIT, whose write protection may be on here;
+		 * fresh anonymous memory is zero already */
+#ifndef __APPLE__
 		memset(typecom_slab, 0, TYPECOM_SLAB_SIZE);
 #endif
 		typecom_slab_used = 0;
 	}
 	p = typecom_slab + typecom_slab_used;
 	typecom_slab_used += aligned;
+	*sizep = aligned;
 	return p;
 }
+
+/*
+ * Release a type's compiled initialize/destroy code to the free list,
+ * by the size in the header typecom() put in front of it.  Called from
+ * freetypecode() in heap.c when the type goes away.
+ */
+void
+freetypejit(Type *t)
+{
+	uchar *base;
+	ulong size;
+	Typefree *f, **l;
+
+	if(t == nil || t->initialize == nil)
+		return;
+	base = (uchar*)t->initialize - Typejithdr;
+	size = *(ulong*)base;
+	f = typefree_nodes;
+	if(f != nil)
+		typefree_nodes = f->next;
+	else {
+		f = malloc(sizeof(*f));
+		if(f == nil)
+			return;		/* leak the block rather than fail a free */
+	}
+	f->p = base;
+	f->size = size;
+	if(size <= TYPEFREE_SMALL)
+		l = &typefree_small[size/16];
+	else
+		l = &typefree_large;
+	f->next = *l;
+	*l = f;
+	t->initialize = nil;
+	t->destroy = nil;
+}
+
+/* a type whose code typecom could not make for want of memory: compile fails, the module interpreted */
+static int typecomfailed;
 
 void
 typecom(Type *t)
 {
 	int n;
-	uchar *tmp;
-	ulong need;
+	uchar *tmp, *base;
+	ulong need, size;
 
 	if(t == nil || t->initialize != 0)
 		return;
@@ -2675,7 +3357,7 @@ typecom(Type *t)
 	 */
 	need = typecom_bound(t);
 	if(need == 0)
-		error(exNomem);
+		{ typecomfailed = 1; return; }
 	if(need > typecom_tmp_size) {
 		if(typecom_tmp != nil) {
 #ifdef __APPLE__
@@ -2689,11 +3371,11 @@ typecom(Type *t)
 #ifdef __APPLE__
 		typecom_tmp = mallocz(need + TYPECOM_SLACK, 0);
 		if(typecom_tmp == nil)
-			error(exNomem);
+			{ typecomfailed = 1; return; }
 #else
 		typecom_tmp = jitmalloc(need + TYPECOM_SLACK);
 		if(typecom_tmp == NULL)
-			error(exNomem);
+			{ typecomfailed = 1; return; }
 #endif
 		typecom_tmp_size = need + TYPECOM_SLACK;
 	}
@@ -2716,9 +3398,9 @@ typecom(Type *t)
 		urk();
 	}
 
-	code = typecom_alloc(n);
-	if(code == nil)
-		error(exNomem);
+	base = typecom_alloc(n + Typejithdr, &size);
+	if(base == nil)
+		{ typecomfailed = 1; return; }
 
 #ifdef __APPLE__
 	pthread_jit_write_protect_np(0);
@@ -2731,10 +3413,12 @@ typecom(Type *t)
 		 * after the slab has already been segflush'd RX. */
 		unsigned long old;
 		__declspec(dllimport) int __stdcall VirtualProtect(void*, size_t, unsigned long, unsigned long*);
-		VirtualProtect(code, n, PAGE_READWRITE, &old);
+		VirtualProtect(base, size, PAGE_READWRITE, &old);
 	}
 #endif
 
+	*(ulong*)base = size;
+	code = base + Typejithdr;
 	t->initialize = code;
 	comi(t);
 	t->destroy = code;
@@ -2746,9 +3430,9 @@ typecom(Type *t)
 
 #ifdef __APPLE__
 	pthread_jit_write_protect_np(1);
-	sys_icache_invalidate(t->initialize, n);
+	sys_icache_invalidate(base, size);
 #else
-	segflush(t->initialize, n);
+	segflush(base, size);
 #endif
 }
 
@@ -2789,10 +3473,58 @@ freejitcode(void *p, ulong size)
 }
 
 /*
+ * Pass 0's scratch: each instruction, then each macro, is generated
+ * into it from its start to be measured, so it holds one at a time and
+ * its size does not depend on the module's.  The largest one generated
+ * is a few hundred bytes (an indc, 126); upstream's is 4096.  It must be
+ * near the text segment, so that bra()'s rel32 displacements to C have
+ * the length they will have in pass 1; it is made once and kept.
+ */
+enum {
+	COMPILE_TMP = 8192,
+};
+static uchar *compile_tmp = nil;
+
+/*
+ * What a compile holds, given back, and its state as it was before:
+ * for every way out of compile() that is not a module compiled.
+ */
+static void
+compclean(void)
+{
+	free(patch);
+	patch = nil;
+	free(tinit);
+	tinit = nil;
+	if(text != nil) {
+#ifdef __APPLE__
+		pthread_jit_write_protect_np(1);
+#endif
+		jitfree(text, textsize);
+		text = nil;
+		textsize = 0;
+	}
+	base = nil;
+	mod = nil;
+}
+
+/*
+ * For libcompile's error label (emu/port/discall.c): the code generator
+ * raises for an instruction it will not compile, and a fault in it is
+ * raised too.  compile() has no label of its own, so everything it had
+ * allocated stayed allocated: megabytes of the kernel's pool for each
+ * load of a module with one such instruction, by any program that
+ * could have a file loaded.
+ */
+void
+compileabort(void)
+{
+	compclean();
+}
+
+/*
  * Main compilation entry point
  */
-static uchar *compile_tmp = nil;
-static ulong compile_tmp_size = 0;
 
 int
 compile(Module *m, int size, Modlink *ml)
@@ -2802,40 +3534,40 @@ compile(Module *m, int size, Modlink *ml)
 	Link *l;
 	int i, n = 0;
 	uchar *s, *tmp = nil;
-	ulong tmpsize;
 
 	if(getenv("INFERNODE_NOJIT") != nil)
 		return 0;
 
-	base = nil;
-	patch = mallocz((size+1)*sizeof(*patch), 0);
-	tinit = mallocz(m->ntype*sizeof(*tinit), 0);
-	tmpsize = (ulong)size * 64;
-	if(tmpsize < 8192)
-		tmpsize = 8192;
-	if(size > 0 && tmpsize / 64 != (ulong)size) {
-		goto bad;
-	}
-	if(tmpsize > compile_tmp_size) {
-		if(compile_tmp != nil)
-			jitfree(compile_tmp, compile_tmp_size*sizeof(uchar));
-		compile_tmp = jitmalloc(tmpsize*sizeof(uchar));
-		if(compile_tmp == nil) {
-			compile_tmp_size = 0;
+	compclean();
+	mod = m;
+	/*
+	 * Cleared: pass 0 encodes base+patch[i+1] before patch[i+1] is
+	 * set, and con64's length depends on the value, so a stale entry
+	 * that put the sum below 4GB made pass 0 shorter than pass 1, and
+	 * the module failed to compile ("phase error").
+	 */
+	patch = mallocz((size+1)*sizeof(*patch), 1);
+	/*
+	 * Cleared too: it was not, and a stale byte had typecom make
+	 * code for a type no frame instruction names, and fail the
+	 * compile when that type's code was more than a slab holds.
+	 */
+	tinit = mallocz(m->ntype*sizeof(*tinit), 1);
+	if(compile_tmp == nil) {
+		compile_tmp = jitmalloc(COMPILE_TMP);
+		if(compile_tmp == nil)
 			goto bad;
-		}
-		compile_tmp_size = tmpsize;
 	}
 	tmp = compile_tmp;
 	if(tinit == nil || patch == nil) {
 		goto bad;
 	}
 
-	preamble();
+	if(!preamble())
+		goto bad;
 	if(comvec == nil)
 		goto bad;
 
-	mod = m;
 	n = 0;
 	pass = 0;
 	nlit = 0;
@@ -2849,6 +3581,11 @@ compile(Module *m, int size, Modlink *ml)
 	for(i = 0; i < size; i++) {
 		code = tmp;
 		comp(&m->prog[i]);
+		if(code - tmp >= COMPILE_TMP) {
+			print("JIT: instruction %d overflowed tmp (%ld >= %d)\n",
+				i, (long)(code - tmp), COMPILE_TMP);
+			goto bad;
+		}
 		patch[i] = n;
 		n += code - tmp;
 	}
@@ -2857,6 +3594,11 @@ compile(Module *m, int size, Modlink *ml)
 	for(i = 0; i < nelem(mactab); i++) {
 		code = tmp;
 		mactab[i].gen();
+		if(code - tmp >= COMPILE_TMP) {
+			print("JIT: macro %d overflowed tmp (%ld >= %d)\n",
+				i, (long)(code - tmp), COMPILE_TMP);
+			goto bad;
+		}
 		macro[mactab[i].idx] = n;
 		n += code - tmp;
 	}
@@ -2865,22 +3607,17 @@ compile(Module *m, int size, Modlink *ml)
 
 	nlit *= sizeof(uvlong);
 
+	text = jitmalloc(n + nlit);
+	if(text == NULL) {
+		text = nil;
+		goto bad;
+	}
+	textsize = n + nlit;
+	base = text;
 #ifdef __APPLE__
-	base = mmap(0, n + nlit, PROT_READ|PROT_WRITE|PROT_EXEC,
-	            MAP_PRIVATE|MAP_ANON|MAP_JIT, -1, 0);
-	if(base == MAP_FAILED) {
-		base = nil;
-		goto bad;
-	}
 	pthread_jit_write_protect_np(0);
-#else
-	base = jitmalloc(n + nlit);
-	if(base == NULL) {
-		base = nil;
-		goto bad;
-	}
-	memset(base, 0, n + nlit);
 #endif
+	memset(base, 0, n + nlit);
 
 	if(cflag > 3)
 		print("dis=%5d %5d amd64=%5d asm=%.16llux lit=%d: %s\n",
@@ -2892,18 +3629,17 @@ compile(Module *m, int size, Modlink *ml)
 	code = base;
 
 	{
-	int nn = 0;
 	for(i = 0; i < size; i++) {
 		s = code;
 		comp(&m->prog[i]);
-		if(patch[i] != nn) {
-			print("amd64 jit phase error: instr %d %D: pass0=%lud pass1=%d\n",
-				i, &m->prog[i], patch[i], nn);
+		/* name the instruction whose size changed, not the next one */
+		if(patch[i] + (code - s) != patch[i+1]) {
+			print("amd64 jit phase error: instr %d %D: pass0=%lud bytes pass1=%d\n",
+				i, &m->prog[i], patch[i+1] - patch[i], (int)(code - s));
 			urk();
 		}
-		nn += code - s;
 		if(cflag > 4) {
-			print("[%d] +0x%lux: %D\n", i, (ulong)nn, &m->prog[i]);
+			print("[%d] +0x%lux: %D\n", i, patch[i+1], &m->prog[i]);
 			das(s, code-s);
 		}
 	}
@@ -2928,14 +3664,49 @@ compile(Module *m, int size, Modlink *ml)
 #endif
 
 	v = (uvlong)base;
+	/*
+	 * A module's exported global data -- the ".mp" link, which the
+	 * compiler emits with pc -1 and load.c admits as a sentinel -- is
+	 * not code and has no entry in patch[]: relocating it read
+	 * patch[-1], the pool word before the array, and gave the link
+	 * base + whatever that was. It is left as loaded, exactly as the
+	 * interpreter sees it; nothing ever jumps to it.
+	 */
+	/*
+	 * Every type's code first, before a link is changed: typecom
+	 * refused memory leaves the module interpreted and whole. It
+	 * raised "out of memory" from in here, and lockedcompile's lock
+	 * was never let go: every module load after it waited, each
+	 * holding its VM (the native chaos build; a VM stopped for good).
+	 */
+	typecomfailed = 0;
+	for(l = m->ext; l->name; l++)
+		typecom(l->frame);
+	if(ml != nil)
+		for(i = 0; i < ml->nlinks; i++)
+			typecom(ml->links[i].frame);
+	for(i = 0; i < m->ntype; i++)
+		if(tinit[i] != 0)
+			typecom(m->type[i]);
+	if(typecomfailed)
+		goto bad;
+
+	/*
+	 * Nothing from here on fails or raises, and only from here on is
+	 * the module changed: its tables, links, handlers and entry.
+	 */
+	tabreloc();
+
 	for(l = m->ext; l->name; l++) {
-		l->u.pc = (Inst*)(v+patch[l->u.pc-m->prog]);
+		if(l->u.pc-m->prog != -1)
+			l->u.pc = (Inst*)(v+patch[l->u.pc-m->prog]);
 		typecom(l->frame);
 	}
 	if(ml != nil) {
 		e = &ml->links[0];
 		for(i = 0; i < ml->nlinks; i++) {
-			e->u.pc = (Inst*)(v+patch[e->u.pc-m->prog]);
+			if(e->u.pc-m->prog != -1)
+				e->u.pc = (Inst*)(v+patch[e->u.pc-m->prog]);
 			typecom(e->frame);
 			e++;
 		}
@@ -2949,22 +3720,25 @@ compile(Module *m, int size, Modlink *ml)
 
 	patchex(m, patch);
 	m->entry = (Inst*)(v+patch[mod->entry-mod->prog]);
-	free(patch);
-	free(tinit);
 	free(m->prog);
-	m->prog = (Inst*)base;
-	m->jitsize = n + nlit;
+	m->prog = (Inst*)text;
+	m->jitsize = textsize;
 	m->compiled = 1;
 
 #ifndef __APPLE__
-	segflush(base, n + nlit);
+	segflush(text, textsize);
 #endif
 
+	text = nil;	/* the module's now */
+	compclean();
 	return 1;
 bad:
-	free(patch);
-	free(tinit);
-	if(base != nil)
-		jitfree(base, n + nlit);
+	/*
+	 * The module goes on as it was, interpreted: the code made for
+	 * its types calls into the text given back below.
+	 */
+	for(i = 0; i < m->ntype; i++)
+		freetypejit(m->type[i]);
+	compclean();
 	return 0;
 }

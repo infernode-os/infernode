@@ -4,7 +4,7 @@ implement LuciPres;
 # lucipres - Presentation zone for Lucifer
 #
 # Standard wmclient app: gets its window Image from lucifer's wmsrv
-# (preswmloop), so it can in future run remotely via 9cpu.
+# (preswmloop), so it can in future run remotely (wmexport, wmimport).
 # Usage: lucipres [mountpt [actid]]
 # args passed by lucifer: "lucipres" mountpt actid_string
 #
@@ -21,13 +21,12 @@ implement LuciPres;
 # that ALL tab switches use uniform z-order management.  lucipres would
 # become a thin tab-bar + event coordinator.
 #
-# WARNING: This refactor is non-trivial.  The render registry
-# (xenith/render.b), all individual renderers (imgrender, mdrender,
-# htmlrender, pdfrender, mermaidrender), the async render pipeline
+# WARNING: This refactor is non-trivial.  Documents drawn through
+# their engines (docreg(2): Markdown, Mermaid, images), the async render pipeline
 # (renderdonech, renderartasync), scroll/zoom/pan state, PDF page
 # navigation, and the AI agent's use of the presentation space
 # (artifact creation, centering, app launching) are all coupled to
-# the current architecture.  See docs/TODO-LUCIPRES-ARCHITECTURE.md.
+# the current architecture.  See docs/history/TODO-LUCIPRES-ARCHITECTURE.md.
 #
 
 include "sys.m";
@@ -41,9 +40,9 @@ include "pdf.m";
 
 include "rlayout.m";
 
-include "renderer.m";
+include "docengine.m";
 
-include "render.m";
+include "docreg.m";
 
 include "lucitheme.m";
 
@@ -120,7 +119,7 @@ DocNode: import rlay;
 pdfmod: PDF;
 Doc: import pdfmod;
 
-rendermod: Render;
+docreg: Docreg;
 
 menumod: Menu;
 Popup: import menumod;
@@ -306,10 +305,11 @@ init(ctxt: ref Draw->Context, args: list of string)
 	if(rlay != nil)
 		rlay->init(display_g);
 
-	# Load render registry
-	rendermod = load Render Render->PATH;
-	if(rendermod != nil)
-		rendermod->init(display_g);
+	# The kinds of document and their engines, each loaded the first
+	# time a document of its kind is shown (docreg(2))
+	docreg = load Docreg Docreg->PATH;
+	if(docreg != nil)
+		docreg->init(display_g);
 
 	# Load menu module
 	menumod = load Menu Menu->PATH;
@@ -757,6 +757,13 @@ reloadcolors()
 	for(al := artifacts; al != nil; al = tl al)
 		(hd al).rendimg = nil;
 	artrendw = 0;
+	# The cache invalidation above is silent until something else redraws
+	# this zone -- an artifact update, a presentation event. Nothing else
+	# does, on a theme switch: repaint now, with the colours just
+	# reloaded. A hosted Tk app (matrix, editor, ...) gets its own
+	# "retheme" through lucifer.b's broadcast to its ctl channel; the
+	# picker and any other native content this zone draws itself do not.
+	redrawpres();
 }
 
 # --- Drawing ---
@@ -1480,14 +1487,18 @@ plumbreceiver()
 }
 
 # Open a file path into the presentation view, choosing the renderer by
-# type: pdf/image/markdown become content artifacts, everything else opens
-# in the editor.  Mirrors ftree's direct path so both routes behave the
+# its kind (plumbkind): pdf, image, markdown and mermaid become content
+# artifacts, everything else opens in the editor.  Mirrors ftree's direct path so both routes behave the
 # same.
 openintopres(path: string)
 {
 	path = strip(path);
 	if(path == "" || actid_g < 0)
 		return;
+	if(isweburl(path)){
+		openincharon(path);
+		return;
+	}
 	name := plumbbasename(path);
 	label := safeattrtext(name);
 	ext := plumblower(plumbext(path));
@@ -1495,28 +1506,11 @@ openintopres(path: string)
 	plumbseq++;
 	id := sys->sprint("plumb-%d", plumbseq);
 
-	atype := "";
-	readcontent := 0;
-	case ext {
-	"pdf" =>
-		atype = "pdf";
-	"png" or "jpg" or "jpeg" or "gif" or "bit" or "ppm" =>
-		atype = "image";
-	"md" or "markdown" =>
-		atype = "markdown";
-		readcontent = 1;
-	* =>
-		atype = "app";		# text/source/unknown -> editor
-	}
+	(atype, readcontent) := plumbkind(path, ext);
 
 	ctlpath := sys->sprint("%s/activity/%d/presentation/ctl", mountpt_g, actid_g);
 	if(atype == "app") {
-		# The editor reads its argv from the data field the instant the
-		# artifact is created, so the path must ride in the create command
-		# (data= is terminal, hence last).
-		writetofile(ctlpath, sys->sprint(
-			"create id=%s type=app label=%s dis=/dis/wm/editor.dis data=%s",
-			id, label, path));
+		id = plumbeditor(path, ctlpath, id, label);
 	} else {
 		writetofile(ctlpath, sys->sprint("create id=%s type=%s label=%s",
 			id, atype, label));
@@ -1530,6 +1524,179 @@ openintopres(path: string)
 			mountpt_g, actid_g, id), data);
 	}
 	writetofile(ctlpath, "center id=" + id);
+}
+
+# A plumbed text file goes to Lucifer's editor, the artifact `editor`,
+# as lucictx and matrix send a file when they open one themselves: one
+# editor, given each file in
+# turn through its posted server (#seditor/fs, post9p(2)), not a new
+# one for every file.  Its document is replaced only when it holds no
+# unsaved changes: an editor with changes keeps them, and the file gets
+# an editor of its own (fresh).  No editor yet, or one that does not
+# answer in time: one is started on the file.  The artifact to centre
+# is returned.
+Editwait: con 3000;
+
+plumbeditor(path, ctlpath, fresh, label: string): string
+{
+	if(hasartifact("editor")) {
+		done := chan[1] of int;
+		spawn editorgive(path, done);
+		t := chan[1] of int;
+		spawn editortimer(t);
+		r := -1;
+		alt {
+		r = <-done =>
+			;
+		<-t =>
+			sys->fprint(sys->fildes(2), "lucipres: the editor did not answer\n");
+		}
+		if(r > 0)
+			return "editor";
+		# unsaved changes there (0), or no answer (-1): one of its own
+	} else {
+		fresh = "editor";
+		label = "editor";
+	}
+	# The editor reads its argv from the data field the instant the
+	# artifact is created, so the path must ride in the create command
+	# (data= is terminal, hence last).
+	writetofile(ctlpath, sys->sprint(
+		"create id=%s type=app label=%s dis=/dis/wm/editor.dis data=%s",
+		fresh, label, path));
+	return fresh;
+}
+
+hasartifact(id: string): int
+{
+	(ok, nil) := sys->stat(sys->sprint("%s/activity/%d/presentation/%s", mountpt_g, actid_g, id));
+	return ok >= 0;
+}
+
+# Give the running editor path: 1 if it took it (or has it already), 0
+# if its document has unsaved changes, -1 if there is none to ask.
+editorgive(path: string, done: chan of int)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	fd := sys->open("#seditor/fs", Sys->ORDWR);
+	if(fd == nil || sys->mount(fd, nil, "/mnt/editor", Sys->MREPL, nil) < 0) {
+		done <-= -1;
+		return;
+	}
+	fd = nil;
+	# index: a line per document, "id path dirty"
+	idx := readfile("/mnt/editor/index");
+	if(idx == nil) {
+		done <-= -1;
+		return;
+	}
+	(nil, lines) := sys->tokenize(idx, "\n");
+	for(; lines != nil; lines = tl lines) {
+		(n, f) := sys->tokenize(hd lines, " \t");
+		if(n < 3)
+			continue;
+		dpath := hd tl f;
+		dirty := hd tl tl f;
+		if(dpath == path) {
+			done <-= 1;	# already open there
+			return;
+		}
+		if(dirty != "0") {
+			done <-= 0;
+			return;
+		}
+	}
+	cfd := sys->open("/mnt/editor/ctl", Sys->OWRITE);
+	b := array of byte ("open " + path);
+	if(cfd == nil || sys->write(cfd, b, len b) != len b) {
+		done <-= -1;
+		return;
+	}
+	done <-= 1;
+}
+
+editortimer(t: chan of int)
+{
+	sys->sleep(Editwait);
+	t <-= 1;
+}
+
+# The artifact a plumbed file becomes, and whether its text is its
+# data (else its path is): by the kinds Xenith shows as documents
+# (docreg(2), /lib/xenith/doctypes), so a file Xenith shows as one is
+# shown here as one.  HTML, which Xenith sets beside its text, opens
+# in the editor; anything else does too.
+plumbkind(path, ext: string): (string, int)
+{
+	if(docreg != nil) {
+		head: array of byte;
+		if((fd := sys->open(path, Sys->OREAD)) != nil) {
+			head = array[16] of byte;
+			n := sys->read(fd, head, len head);
+			if(n < 0)
+				n = 0;
+			head = head[0:n];
+		}
+		k := docreg->kind(path, head);
+		if(k != nil)
+			case k.name {
+			"pdf" or "image" =>
+				return (k.name, 0);
+			"markdown" or "mermaid" =>
+				return (k.name, 1);
+			}
+		return ("app", 0);
+	}
+	case ext {
+	"pdf" =>
+		return ("pdf", 0);
+	"png" or "jpg" or "jpeg" or "gif" or "bit" or "ppm" =>
+		return ("image", 0);
+	"md" or "markdown" =>
+		return ("markdown", 1);
+	}
+	return ("app", 0);		# text/source/unknown -> editor
+}
+
+# A web page, in Charon: the running one, told to open it through its
+# session (posted at #scharon/fs, see charonfs(2)), or one started on it.
+# Either way it is brought into view.
+openincharon(url: string)
+{
+	ctlpath := sys->sprint("%s/activity/%d/presentation/ctl", mountpt_g, actid_g);
+	done := chan of int;
+	spawn charonopen(url, done);
+	if(!<-done)
+		writetofile(ctlpath, sys->sprint(
+			"create id=charon type=app label=charon dis=/dis/wm/charon.dis data=%s", url));
+	writetofile(ctlpath, "center id=charon");
+}
+
+# Tell a running Charon to open url; 1 if it took it.  In a name space of
+# its own, so the mount touches nothing of lucipres's.
+charonopen(url: string, done: chan of int)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	fd := sys->open("#scharon/fs", Sys->ORDWR);
+	if(fd == nil || sys->mount(fd, nil, "/tmp", Sys->MREPL, nil) < 0){
+		done <-= 0;
+		return;
+	}
+	cfd := sys->open("/tmp/ctl", Sys->OWRITE);
+	b := array of byte ("open " + url);
+	done <-= cfd != nil && sys->write(cfd, b, len b) == len b;
+}
+
+# An http or https URL, as one word of printable characters: it rides in
+# a presentation ctl command, where a space or a newline would end it.
+isweburl(s: string): int
+{
+	if(!(len s > 7 && s[0:7] == "http://") && !(len s > 8 && s[0:8] == "https://"))
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] <= ' ' || s[i] == 16r7F)
+			return 0;
+	return 1;
 }
 
 plumbbasename(path: string): string
@@ -1580,7 +1747,7 @@ artzoom(art: ref Artifact): int
 
 # --- Rendering via registry ---
 
-# Map artifact type to a renderer hint for Render.find().
+# Map artifact type to a name docreg(2) knows its kind by.
 artypehint(art: ref Artifact): string
 {
 	case art.atype {
@@ -1612,7 +1779,7 @@ artdata(art: ref Artifact): array of byte
 	}
 }
 
-# Render an artifact using the Render registry.
+# Render an artifact through its engine (docreg(2)).
 # Falls back to the old rlayout path for markdown if registry unavailable.
 renderart(art: ref Artifact, contentw: int): ref Image
 {
@@ -1629,31 +1796,22 @@ renderart(art: ref Artifact, contentw: int): ref Image
 	if(hint == "")
 		return nil;
 
-	# Try registry first
-	if(rendermod != nil) {
+	# Drawn whole by its engine (docreg(2)): a document set to the
+	# width (larger zoom, narrower, so larger type), a picture scaled
+	# to it
+	if(docreg != nil) {
 		data := artdata(art);
 		if(data == nil)
 			return nil;
-		(renderer, nil) := rendermod->find(data, hint);
-		if(renderer != nil) {
-			# Images: bigger zoom → bigger rendered output (scale up)
-			# Text/document renderers: larger zoom → narrower layout (scale font effect)
-			w := contentw * 100 / artzoom(art);
-			if(art.atype == "image")
-				w = contentw * artzoom(art) / 100;
-			progress := chan of ref Renderer->RenderProgress;
-			# Drain progress (we don't use progressive rendering here)
-			spawn drainprogress(progress);
-			img: ref Image;
-			{
-				(img, nil, nil) = renderer->render(data, hint, w, 0, progress);
-			} exception e {
-			"*" =>
-				sys->fprint(stderr, "lucipres: render %s: %s\n", art.atype, e);
-				return nil;
-			}
-			return img;
-		}
+		w := contentw * 100 / artzoom(art);
+		if(art.atype == "image")
+			w = contentw * artzoom(art) / 100;
+		st := ref Docengine->Style(w, mainfont, monofont_g,
+			textcol, bgcol, accentcol, codebgcol_g, 0);
+		(img, err) := docreg->picture(hint, data, st);
+		if(img == nil)
+			sys->fprint(stderr, "%s: render %s: %s\n", "lucipres", art.atype, err);
+		return img;
 	}
 
 	# Fallback: markdown via rlayout (when registry not loaded)
@@ -1716,15 +1874,6 @@ handlerenderdone(r: ref RenderResult)
 	} else {
 		art.rendimg = r.img;
 		art.rendering = 0;
-	}
-}
-
-drainprogress(ch: chan of ref Renderer->RenderProgress)
-{
-	for(;;) {
-		p := <-ch;
-		if(p == nil)
-			return;
 	}
 }
 
@@ -2328,20 +2477,12 @@ writetosnarf(text: string)
 
 readfile(path: string): string
 {
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
+	# Converted whole: a rune cut by the end of one read is not two
+	# bad ones
+	b := readfilebytes(path);
+	if(b == nil)
 		return nil;
-	result := "";
-	buf := array[8192] of byte;
-	for(;;) {
-		n := sys->read(fd, buf, len buf);
-		if(n <= 0)
-			break;
-		result += string buf[0:n];
-	}
-	if(result == "")
-		return nil;
-	return result;
+	return string b;
 }
 
 readfilebytes(path: string): array of byte

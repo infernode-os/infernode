@@ -301,9 +301,9 @@ mapinit(this: V, kind: int, iterable: V, adder: int)
 					typeerr("iterator value " + show(e) + " is not an entry object");
 				k := getv(e, idxkey(0));
 				v := getv(e, idxkey(1));
-				call(add, this, array[] of {k, v});
+				call2(add, this, k, v);
 			} else
-				call(add, this, array[] of {e});
+				call1(add, this, e);
 		} exception ex {
 		"js:throw" =>
 			saved := thrown;
@@ -464,7 +464,7 @@ map_getorinsertcomputed(this: V, a, n: int, nil: V, nil: int): V
 		return d.vals[i];
 	if(k.t == Tnum && k.n == 0.0)
 		k = num(0.0);
-	v := call(f, undef, array[] of {k});
+	v := call1(f, undef, k);
 	mapput(d, k, v);
 	return v;
 }
@@ -506,9 +506,9 @@ mapforeach(this: V, a, n: int, kind: int, name: string): V
 			if(d.keys[i].t == Tempty)
 				continue;
 			if(kind == Kmap)
-				call(f, t, array[] of {d.vals[i], d.keys[i], this});
+				call3(f, t, d.vals[i], d.keys[i], this);
 			else
-				call(f, t, array[] of {d.keys[i], d.keys[i], this});
+				call3(f, t, d.keys[i], d.keys[i], this);
 		}
 	} exception e {
 	"js:throw" =>
@@ -612,7 +612,7 @@ map_groupby(nil: V, a, n: int, nil: V, nil: int): V
 			break;
 		key: V;
 		{
-			key = call(cb, undef, array[] of {v, num(real k)});
+			key = call2(cb, undef, v, num(real k));
 		} exception ex {
 		"js:throw" =>
 			saved := thrown;
@@ -723,7 +723,7 @@ set_intersection(this: V, a, n: int, nil: V, nil: int): V
 			e := d.keys[i];
 			if(e.t == Tempty)
 				continue;
-			if(truthy(call(r.has, r.obj, array[] of {e})) && mapfind(nd, e) < 0)
+			if(truthy(call1(r.has, r.obj, e)) && mapfind(nd, e) < 0)
 				mapput(nd, e, e);
 		}
 	} else {
@@ -756,7 +756,7 @@ set_difference(this: V, a, n: int, nil: V, nil: int): V
 			e := d.keys[i];
 			if(e.t == Tempty)
 				continue;
-			if(truthy(call(r.has, r.obj, array[] of {e}))) {
+			if(truthy(call1(r.has, r.obj, e))) {
 				j := mapfind(nd, e);
 				if(j >= 0) {
 					nd.keys[j] = empty;
@@ -820,7 +820,7 @@ set_issubsetof(this: V, a, n: int, nil: V, nil: int): V
 		return vfalse;
 	for(i := 0; i < d.n; i++) {
 		e := d.keys[i];
-		if(e.t != Tempty && !truthy(call(r.has, r.obj, array[] of {e})))
+		if(e.t != Tempty && !truthy(call1(r.has, r.obj, e)))
 			return vfalse;
 	}
 	return vtrue;
@@ -857,7 +857,7 @@ set_isdisjointfrom(this: V, a, n: int, nil: V, nil: int): V
 	if(real d.size <= r.size) {
 		for(i := 0; i < d.n; i++) {
 			e := d.keys[i];
-			if(e.t != Tempty && truthy(call(r.has, r.obj, array[] of {e})))
+			if(e.t != Tempty && truthy(call1(r.has, r.obj, e)))
 				return vfalse;
 		}
 		return vtrue;
@@ -940,10 +940,10 @@ promisector(nil: V, a, n: int, nt: V, nil: int): V
 	push(objv(res));
 	push(objv(rej));
 	{
-		call(ex, undef, array[] of {objv(res), objv(rej)});
+		call2(ex, undef, objv(res), objv(rej));
 	} exception e {
 	"js:throw" =>
-		call(objv(rej), undef, array[] of {thrown});
+		call1(objv(rej), undef, thrown);
 	}
 	sp = sp0;
 	return objv(h);
@@ -999,14 +999,14 @@ promise_resolve(this: V, a, n: int, nil: V, nil: int): V
 			return x;
 	}
 	(p, res, nil) := newcapability(this);
-	call(res, undef, array[] of {x});
+	call1(res, undef, x);
 	return p;
 }
 
 promise_reject(this: V, a, n: int, nil: V, nil: int): V
 {
 	(p, nil, rej) := newcapability(this);
-	call(rej, undef, array[] of {arg(a, n, 0)});
+	call1(rej, undef, arg(a, n, 0));
 	return p;
 }
 
@@ -1043,10 +1043,10 @@ promise_try(this: V, a, n: int, nil: V, nil: int): V
 			sp = sp0;
 			return r;
 		}
-		call(res, undef, array[] of {r});
+		call1(res, undef, r);
 	} exception e {
 	"js:throw" =>
-		call(rej, undef, array[] of {thrown});
+		call1(rej, undef, thrown);
 	}
 	sp = sp0;
 	return p;
@@ -1129,7 +1129,7 @@ promiseresolvec(c, x: V): V
 			return x;
 	}
 	(p, res, nil) := newcapability(c);
-	call(res, undef, array[] of {x});
+	call1(res, undef, x);
 	return p;
 }
 
@@ -1170,11 +1170,11 @@ combinator(this: V, a, n: int, kind: int): V
 				if(oalen[remaining] == 0.0) {
 					case kind {
 					0 or 1 =>
-						call(res, undef, array[] of {objv(values)});
+						call1(res, undef, objv(values));
 					2 =>
 						err := newerror(AggregateError, "All promises were rejected");
 						defown(err, aerrors, Awrite|Aconf, objv(values));
-						call(rej, undef, array[] of {objv(err)});
+						call1(rej, undef, objv(err));
 					}
 				}
 				sp = sp0;
@@ -1183,7 +1183,7 @@ combinator(this: V, a, n: int, kind: int): V
 			{
 				if(kind != 3)
 					arrpush(values, undef);
-				np := call(resolve, c, array[] of {x});
+				np := call1(resolve, c, x);
 				case kind {
 				0 =>
 					ef := elementfn(values, idx, remaining, res, 0);
@@ -1218,7 +1218,7 @@ combinator(this: V, a, n: int, kind: int): V
 		}
 	} exception ex {
 	"js:throw" =>
-		call(rej, undef, array[] of {thrown});
+		call1(rej, undef, thrown);
 	}
 	sp = sp0;
 	return p;
@@ -1276,9 +1276,9 @@ resolveelement(nil: V, a, n: int, nil: V, f: int): V
 		if(kind == 3) {
 			err := newerror(AggregateError, "All promises were rejected");
 			defown(err, aerrors, Awrite|Aconf, objv(values));
-			return call(cap, undef, array[] of {objv(err)});
+			return call1(cap, undef, objv(err));
 		}
-		return call(cap, undef, array[] of {objv(values)});
+		return call1(cap, undef, objv(values));
 	}
 	return undef;
 }
@@ -1514,7 +1514,7 @@ afs(this: V, a, n: int, which: int): V
 			0 =>
 				next := get(this.x, intern("%next"), this);
 				if(n > 0)
-					r = call(next, it, array[] of {vs[a]});
+					r = call1(next, it, vs[a]);
 				else
 					r = call(next, it, nil);
 			1 =>
@@ -1525,7 +1525,7 @@ afs(this: V, a, n: int, which: int): V
 					return objv(pr);
 				}
 				if(n > 0)
-					r = call(ret, it, array[] of {vs[a]});
+					r = call1(ret, it, vs[a]);
 				else
 					r = call(ret, it, nil);
 			2 =>
@@ -1543,7 +1543,7 @@ afs(this: V, a, n: int, which: int): V
 					sp = sp0;
 					return objv(pr);
 				}
-				r = call(th, it, array[] of {arg(a, n, 0)});
+				r = call1(th, it, arg(a, n, 0));
 			}
 			if(r.t != Tobj)
 				typeerr("iterator result is not an object");

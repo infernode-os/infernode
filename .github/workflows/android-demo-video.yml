@@ -1,0 +1,269 @@
+name: Android (Play review video)
+
+# Records the demo video Google Play asks for with the foreground
+# service, location and SMS declarations. Builds a release-signed APK
+# (arm64 + x86_64, so the assistant gate behaves as on a phone), runs
+# the first-run flow on a KVM emulator with tools/android-demo-video.sh,
+# and uploads the recording, screenshots and logcat.
+#
+# Runs on pushes to its own branch (claude/play-demo-video) or by hand.
+
+on:
+  push:
+    branches: [claude/play-demo-video]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  demo:
+    name: Build release APK + record review video
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write    # publishes the recording to the play-review-video branch
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install host build prerequisites
+      run: |
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential
+
+    - name: Bootstrap host mk
+      env:
+        # makemk.sh defaults SYSTARG=MacOSX (the upstream Inferno
+        # development host historically). Override for the Linux
+        # runner — without this, lib9.h pulls in <machine/endian.h>
+        # which doesn't exist on glibc.
+        SYSTARG: Linux
+        OBJTYPE: amd64
+      run: |
+        chmod +x makemk.sh
+        ./makemk.sh
+
+    - name: Build host limbo (and the rest of Linux amd64)
+      run: |
+        chmod +x build-linux-amd64.sh
+        ./build-linux-amd64.sh
+
+    - name: Cache Android NDK r29
+      id: cache-ndk
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/Android/Sdk/ndk/android-ndk-r29
+        key: ndk-r29-linux-x86_64
+
+    - name: Download Android NDK r29
+      if: steps.cache-ndk.outputs.cache-hit != 'true'
+      run: |
+        mkdir -p ~/Android/Sdk/ndk
+        cd ~/Android/Sdk/ndk
+        curl -fL --proto '=https' --tlsv1.2 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r29-linux.zip
+        unzip -q ndk.zip
+        rm ndk.zip
+
+    # ── SDL3 cross-build (cached), BOTH ABIs. The gate builds the
+    # `--gui sdl3` variant — the InfernodeSDLActivity launcher users
+    # actually run — so a PR that breaks the shipping app fails HERE,
+    # not at release time. We build arm64-v8a (the phone, what ships)
+    # AND x86_64, because the android-smoke job below launches the app
+    # on a KVM x86_64 emulator (no arm translation on hosted runners),
+    # and that needs x86_64 native libs in the APK. build-sdl3-android.sh
+    # is idempotent; caching both prefixes skips the rebuild on a hit.
+    # Keyed on the SDL3 version the script pins.
+    - name: Cache SDL3 (android arm64 + x86_64)
+      id: cache-sdl3
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/sdks/SDL3-android-arm64
+          ~/sdks/SDL3-android-x86_64
+        key: sdl3-android-both-3.2.16-ndk-r29
+
+    - name: Build SDL3 if not cached
+      if: steps.cache-sdl3.outputs.cache-hit != 'true'
+      run: |
+        export ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/android-ndk-r29
+        chmod +x build-sdl3-android.sh
+        ./build-sdl3-android.sh --abi=arm64-v8a
+        ./build-sdl3-android.sh --abi=x86_64
+
+    - name: Stage APK artefacts (SDL3 variant, both ABIs — libSDL3.so + libemu.so + assets)
+      run: |
+        export ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/android-ndk-r29
+        ./build-android-apk.sh --gui sdl3 --abi=both --skip-gradle
+
+    - name: Verify libemu.so + libSDL3.so + JNI symbols
+      run: |
+        set -e
+        JNILIBS=android-app/app/src/main/jniLibs/arm64-v8a
+        SO=$JNILIBS/libemu.so
+        test -f "$SO" || { echo "::error::libemu.so missing"; exit 1; }
+        # The SDL3 GUI variant must stage libSDL3.so alongside libemu.so —
+        # the launcher's getLibraries() loads SDL3 then emu. A missing
+        # libSDL3.so is the headless build sneaking through.
+        test -f "$JNILIBS/libSDL3.so" || { echo "::error::libSDL3.so missing — built headless, not --gui sdl3"; exit 1; }
+        elfhex=$(head -c 19 "$SO" | od -An -tx1 | tr -d " \n")
+        case "$elfhex" in
+          7f454c46*b7) ;;
+          *) echo "::error::libemu.so is not aarch64 ELF (hex=$elfhex)"; exit 1 ;;
+        esac
+        NM=$HOME/Android/Sdk/ndk/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm
+        # SDL_main is the entry InfernodeSDLActivity invokes (defined in
+        # jni-emu.c under -DGUI_SDL3); its presence proves this is the GUI
+        # build. emu_run / Java_io_infernode_Emu_run back the headless
+        # InfernodeActivity, which still coexists in the APK.
+        for sym in Java_io_infernode_Emu_run emu_run SDL_main; do
+          if ! "$NM" -D --defined-only "$SO" | grep -q " T $sym\$"; then
+            echo "::error::libemu.so missing exported symbol: $sym"
+            exit 1
+          fi
+        done
+        echo "libemu.so OK: aarch64, SDL3 GUI build (emu_run + SDL_main), libSDL3.so staged"
+        # x86_64 variant (consumed by the android-smoke emulator job).
+        X=android-app/app/src/main/jniLibs/x86_64
+        test -f "$X/libemu.so"  || { echo "::error::x86_64 libemu.so missing — --abi=both didn't stage it"; exit 1; }
+        test -f "$X/libSDL3.so" || { echo "::error::x86_64 libSDL3.so missing"; exit 1; }
+        xhex=$(head -c 19 "$X/libemu.so" | od -An -tx1 | tr -d " \n")
+        case "$xhex" in
+          7f454c46*3e) ;;   # ELF, e_machine = 0x3e (x86-64)
+          *) echo "::error::x86_64 libemu.so is not x86-64 ELF (hex=$xhex)"; exit 1 ;;
+        esac
+        echo "x86_64 libs OK: libemu.so + libSDL3.so staged"
+
+    - name: Verify staged runtime tree
+      run: |
+        set -e
+        ASSETS=android-app/app/src/main/assets/inferno-root
+        # fonts/ is load-bearing for the SDL3 GUI — without it Lucifer's
+        # font binds no-op (INFR-115). dis/lib/module are the runtime core.
+        for d in dis lib module fonts; do
+          if [ ! -d "$ASSETS/$d" ]; then
+            echo "::error::$ASSETS/$d missing"
+            exit 1
+          fi
+        done
+        # Empty mount roots are dropped by APK packaging unless they carry a
+        # placeholder; a missing /mnt boots to a blank screen.
+        for d in n mnt mnt/llm tmp; do
+          if [ ! -f "$ASSETS/$d/KEEPDIR" ]; then
+            echo "::error::$ASSETS/$d/KEEPDIR missing — mount root would not ship"
+            exit 1
+          fi
+        done
+        DIS_COUNT=$(find "$ASSETS/dis" -name '*.dis' | wc -l)
+        echo "dis/ files staged: $DIS_COUNT"
+        test "$DIS_COUNT" -gt 100 || { echo "::error::suspiciously few .dis files"; exit 1; }
+
+    # ─────────────────────────────────────────────
+    # Gradle assemble — produces app-debug.apk.
+    #
+    # JDK 17 is mandatory for AGP 8.13 (the version pinned in
+    # android-app/build.gradle.kts). The actions/setup-java action wires
+    # JAVA_HOME automatically. The Android SDK comes from setup-android,
+    # which installs platforms;36 + build-tools;36.0.0 — that pair matches
+    # the compileSdk/targetSdk 36 (Android 16) android-app/app/build.gradle.kts
+    # compiles against.
+    #
+    # The local-property pattern (write a local.properties file with
+    # sdk.dir=...) is the standard way to tell Gradle where the SDK
+    # lives without baking it into the repo. setup-android exports
+    # ANDROID_HOME but Gradle also reads local.properties first, so we
+    # set both.
+    # ─────────────────────────────────────────────
+    - name: Set up JDK 17
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      with:
+        packages: 'platforms;android-36 build-tools;36.0.0'
+
+    - name: Cache Gradle
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ hashFiles('android-app/gradle/wrapper/gradle-wrapper.properties', 'android-app/**/*.gradle.kts') }}
+
+
+    - name: Decode upload keystore
+      env:
+        KEYSTORE_BASE64: ${{ secrets.INFERNODE_UPLOAD_KEYSTORE_BASE64 }}
+      run: |
+        echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+        test -s "$RUNNER_TEMP/upload.jks"
+
+    - name: Build release APK (signed, arm64 + x86_64)
+      working-directory: android-app
+      env:
+        INFERNODE_VERSION_CODE: '77830'
+        INFERNODE_VERSION_NAME: demo
+        INFERNODE_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.jks
+        INFERNODE_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.INFERNODE_UPLOAD_KEYSTORE_PASSWORD }}
+        INFERNODE_UPLOAD_KEY_ALIAS: ${{ secrets.INFERNODE_UPLOAD_KEY_ALIAS }}
+        INFERNODE_UPLOAD_KEY_PASSWORD: ${{ secrets.INFERNODE_UPLOAD_KEY_PASSWORD }}
+      run: |
+        echo "sdk.dir=$ANDROID_HOME" > local.properties
+        chmod +x gradlew
+        # Maven Central rate-limits shared runners (HTTP 429): retry with
+        # a pause, and skip the release lint pass, which pulls the most.
+        for try in 1 2 3 4; do
+          ./gradlew --no-daemon assembleRelease -x lintVitalRelease && break
+          [ "$try" = 4 ] && exit 1
+          sleep $((try * 45))
+        done
+        mkdir -p ../apk
+        cp app/build/outputs/apk/release/app-release.apk ../apk/
+        rm -f "$RUNNER_TEMP/upload.jks"
+
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        command -v ffmpeg || { sudo apt-get -o Acquire::Retries=5 install -y ffmpeg; }
+
+    - name: Record the review video on an emulator
+      uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+      with:
+        api-level: 36
+        arch: x86_64
+        target: google_apis
+        ram-size: 4096M
+        heap-size: 512M
+        force-avd-creation: false
+        emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -skin 720x1600 -camera-back virtualscene
+        disable-animations: false
+        script: bash tools/android-demo-video.sh
+
+    - name: Upload the video, screenshots and log
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: play-review-video
+        path: demo/
+        retention-days: 30
+
+    - name: Publish to the play-review-video branch
+      if: always()
+      env:
+        TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        [ -d demo ] || exit 0
+        cd demo
+        rm -f .stop list.txt
+        [ -s demo.mp4 ] && rm -f rec-*.mp4
+        git init -q -b play-review-video
+        git add -A
+        git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Play review video (run $GITHUB_RUN_ID)"
+        git push -qf "https://x-access-token:${TOKEN}@github.com/${REPO}" play-review-video

@@ -357,6 +357,29 @@ testHeaderLimit(t: ref T)
 	t.assert(sys->fprint(fd, "url http://127.0.0.1:1/") > 0, "the connection still takes a URL");
 }
 
+# A client has nothing of a connection open between reading its number
+# and opening its ctl.  Idle connections past 32 were forgotten, oldest
+# first, whatever their age: a page that sent for forty scripts at once
+# found the first of them gone ("file does not exist") when it came to
+# open them, and its scripts did not run.
+testManyAtOnce(t: ref T)
+{
+	N: con 80;
+	ids := array[N] of int;
+	for(i := 0; i < N; i++) {
+		ids[i] = cloneall();
+		if(ids[i] <= 0)
+			t.fatal(sys->sprint("clone %d: %r", i));
+	}
+	gone := 0;
+	for(i = 0; i < N; i++) {
+		fd := sys->open(sys->sprint("%s/%d/ctl", WEB, ids[i]), Sys->ORDWR);
+		if(fd == nil)
+			gone++;
+	}
+	t.asserteq(gone, 0, sys->sprint("connections of %d made at once that were gone when their ctl was opened", N));
+}
+
 cloner(n: int, done: chan of int)
 {
 	made := 0;
@@ -499,6 +522,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("WebfsClone", testWebfsClone);
 	run("CloneOnce", testCloneOnce);
 	run("HeaderLimit", testHeaderLimit);
+	run("ManyAtOnce", testManyAtOnce);
 	run("CloneWhileListing", testCloneWhileListing);
 
 	if(testing->summary(passed, failed, skipped) > 0)

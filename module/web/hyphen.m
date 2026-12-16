@@ -20,4 +20,9 @@ Hyphen: module
 	# the places word w (letters) may be hyphenated: brk[i] is 1 where a
 	# break may come before w[i]; nil for none
 	points:	fn(w: string, lang: string): array of byte;
+
+	# the same within limits (hyphenate-limit-chars): the letters a word
+	# needs, and those before and after a break; 0 for the default
+	hyphenatelim:	fn(s: string, lang: string, minword, minl, minr: int): string;
+	pointslim:	fn(w: string, lang: string, minword, minl, minr: int): array of byte;
 };

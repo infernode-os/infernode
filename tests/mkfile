@@ -20,6 +20,7 @@ TARG=\
 	gps_capability_test.dis\
 	vision_capability_test.dis\
 	audit_canon_test.dis\
+	speech_capability_test.dis\
 	auditchain_test.dis\
 	auditprov_test.dis\
 	auditsign_test.dis\
@@ -30,7 +31,10 @@ TARG=\
 	layers_test.dis\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
+	charongate.dis\
+	charonsignin.dis\
 	charonsite.dis\
+	formbench.dis\
 	feedrate.dis\
 	idlepoll.dis\
 	trtcheck.dis\
@@ -44,6 +48,10 @@ TARG=\
 	tooluse_test.dis\
 	awk_test.dis\
 	asyncio_test.dis\
+	speechfake.dis\
+	mickeytap.dis\
+	webrefuse.dis\
+	audiodev_test.dis\
 	bthci_test.dis\
 	l2cap_test.dis\
 	sdp_test.dis\
@@ -76,6 +84,8 @@ TARG=\
 	destructor_test.dis\
 	dial_test.dis\
 	dialnorm_test.dis\
+	dialspeech_test.dis\
+	spoken_test.dis\
 	edit_test.dis\
 	editor_test.dis\
 	example_test.dis\
@@ -108,6 +118,7 @@ TARG=\
 	factotum_grant_test.dis\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
+	gc_fdclose_test.dis\
 	killblocked_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
@@ -122,6 +133,7 @@ TARG=\
 	html_test.dis\
 	ics_test.dis\
 	imgload_test.dis\
+	imagpool_compact_test.dis\
 	png_hostile_test.dis\
 	devaudio_read_test.dis\
 	devfs_longpath_test.dis\
@@ -155,6 +167,7 @@ TARG=\
 	realconv_test.dis\
 	jit_big_test.dis\
 	jit_byte_test.dis\
+	jit_movm_test.dis\
 	sysfuzz.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\
@@ -180,6 +193,7 @@ TARG=\
 	cnsa_auth_test.dis\
 	cnsa_mode_test.dis\
 	secstored_test.dis\
+	rcpu_tree_test.dis\
 	wstat_owner_test.dis\
 	file2chan_close_test.dis\
 	export_readonly_test.dis\
@@ -199,6 +213,7 @@ TARG=\
 	mailconn_test.dis\
 	wikifs_test.dis\
 	toolcall.dis\
+	nsprobe.dis\
 	tls_closeread_test.dis\
 	llmclient_edge_test.dis\
 	fetchtools_edge_test.dis\
@@ -230,6 +245,7 @@ TARG=\
 	draw_edge_test.dis\
 	drawwarp_test.dis\
 	drawscope_test.dis\
+	devcursor_test.dis\
 	tk_edge_test.dis\
 	string_edge_test.dis\
 	geom_edge_test.dis\
@@ -257,12 +273,14 @@ TARG=\
 	xenith_fuzz.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
 	jit_retslice_test.dis\
 	kill_escape_test.dis\
 	jit_small_test.dis\
 	jit_callresched_test.dis\
+	slice_time_test.dis\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
@@ -325,7 +343,6 @@ TARG=\
 	sed_test.dis\
 	sort_test.dis\
 	spawn_test.dis\
-	speech9p_say_test.dis\
 	task_concurrent_probe.dis\
 	task_consistency_test.dis\
 	taskparse_test.dis\
@@ -361,6 +378,7 @@ TARG=\
 	readjpg_test.dis\
 	jpeg_test.dis\
 	codec_test.dis\
+	codec_race.dis\
 	vidcodec_test.dis\
 	vidjpeg_test.dis\
 	tls_crypto_test.dis\
@@ -369,6 +387,8 @@ TARG=\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
 	tlsgroup_test.dis\
+	tlssig_test.dis\
+	tlssuite_test.dis\
 	httpd_confine_test.dis\
 	mdhtml_test.dis\
 	webclient_test.dis\
@@ -578,7 +598,10 @@ SYSMODULES=\
 	textwidget.m\
 	tk.m\
 	tls.m\
+	tlsgcm.m\
 	tlsgroup.m\
+	tlssig.m\
+	tlssuite.m\
 	webclient.m\
 	wpakey.m\
 	x509.m\
@@ -593,6 +616,8 @@ SYSMODULES=\
 	convcs.m\
 	dhcp.m\
 	dialnorm.m\
+	dialspeech.m\
+	spoken.m\
 	dis.m\
 	encoding.m\
 	ethcrypto.m\
@@ -664,6 +689,7 @@ SYSMODULES=\
 	wallet.m\
 	debug.m\
 	ics.m\
+	mickey.m\
 
 DISBIN=$ROOT/dis/tests
 

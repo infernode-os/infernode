@@ -1,285 +1,519 @@
 .TH SPEECH 4
 .SH NAME
-speech \- 9P file server for text-to-speech and speech-to-text
+speech, speechcmd \- speech, both ways, for the whole system
 .SH SYNOPSIS
 .B speech9p
 [
-.B \-D
+.B -o
 ] [
-.B \-m
+.B -m
 .I mountpoint
 ] [
-.B \-e
-.I engine
+.B -a
+.I audiodir
 ] [
-.B \-k
-.I apikey
+.B -E
+.I enginedir
 ] [
-.B \-u
-.I apiurl
+.B -s
+.I settingsfile
+]
+.PP
+.B speechcmd
+[
+.B -m
+.I mountpoint
 ] [
-.B \-v
-.I voice
+.B -t
+.I ttscmd
 ] [
-.B \-l
-.I lang
+.B -r
+.I ttsrate
+] [
+.B -s
+.I sttcmd
+] [
+.B -M
+.I sttmodel
 ]
 .SH DESCRIPTION
 .I Speech9p
-is a file server that provides text-to-speech (TTS) and
-speech-to-text (STT) capabilities through a 9P filesystem interface.
-It bridges between the Inferno audio device
-.RI ( audio (3))
-and pluggable speech engine backends.
-.PP
-The server mounts a synthetic filesystem (default
-.BR /mnt/speech )
-containing the following files:
+serves speech to every program at
+.B /mnt/speech
+(or
+.IR mountpoint ):
+what is said, heard as text, and text, said.
+It holds no recogniser or synthesiser of its own: those are an
+.IR engine ,
+a directory of files described below, at
+.B /mnt/speechengine
+(or
+.IR enginedir ).
+Sound goes through the shared audio device
+.RI ( audio (3)'s
+mix): the microphone is a stream of its own at 16 kHz, opened only while
+.B talk
+is on, and what is said is a stream with the role
+.BR speech ,
+so a call lowers it and it lowers media.
 .TP
-.B ctl
-Read to display the current configuration.
-Write configuration commands to change settings.
+.B talk
+.BR start ,
+.B stop
+or
+.BR pause :
+push to talk.
+While talk is on the microphone's sound goes to the engine; at
+.B stop
+the engine is told the utterance has ended.
+.B Pause
+written while talk is on makes it end itself: once something has been
+said, 1.2 seconds of quiet end it as
+.B stop
+would (and the stop chime plays); if nothing is said in 6 seconds it
+ends with nothing given to the engine, an empty
+.B final
+for whoever waits and the error chime; 30 seconds end it whatever is
+said.
+A key held is
+.B start
+and
+.BR stop ;
+a key tapped is
+.B start
+and
+.BR pause .
+A read gives
+.B on
+or
+.BR off ,
+followed by
+.B asked
+while an agent waits on
+.BR ask ,
+and
+.B wake
+while the microphone is open for the wake phrase;
+each later read on the same open file waits until that changes, so a
+program showing whether the microphone is open, or that something
+wants an answer (Lucifer's indicator), reads it and need not poll.
+Lucifer's is the microphone in its header
+.RI ( dictate (1)).
+.TP
+.B listen
+What is heard, a line a record, as the engine gives it:
+.IP
+.BI "partial confidence=" n " " words
+.br
+.BI "final confidence=" n " " words
+.br
+.BI "error " reason
+.br
+.BI "command " words
+.IP
+A partial is a guess while speech goes on; a final is what was said;
+a command is what was said after the wake phrase (below).
+The confidence is the engine's, from 0 to 1, and an engine that has none
+gives none.
+Every reader gets every record from its first read on: dictation, a
+command reader and the dial pad can listen at once.
 .TP
 .B say
-Write UTF-8 text to synthesize and play through
-.BR /dev/audio .
-Read to get the status of the last synthesis operation.
+Text written is queued and spoken, a write an utterance.
+It is said as a person would say it, not as it was written to be read:
+Markdown's marks are dropped and each line of several ends as a
+sentence, a date such as 2026-12-11 is said as the 11th of December
+2026, £5.50 as 5 pounds 50, 21°C as 21 degrees Celsius, and a web
+address by its site's name
+.RI ( spoken (2)'s
+rules, the same for every engine and voice).
+A read gives
+.BI "speaking " text
+or
+.BR idle .
 .TP
-.B hear
-Write
-.B start
-to begin recording from
-.BR /dev/audio .
-Read to get the transcribed text.
-Writing clears any previous transcription and starts a new recording.
+.B cancel
+Any write stops speech now: what is playing and what is queued.
+.TP
+.B chime
+.BR start ,
+.BR stop ,
+.B done
+or
+.BR error :
+a short sound, made here, as a stream with the role
+.BR tone .
+.B Speech9p
+plays none of its own accord; whatever starts or stops talk says so if
+it wants to.
 .TP
 .B voices
-Read to list available voices for the current engine.
-.SS Options
+The engine's voices.
 .TP
-.B \-D
-Enable 9P debug tracing.
-.TP
-.BI \-m " mountpoint"
-Mount the file server at
-.I mountpoint
-(default
-.BR /mnt/speech ).
-.TP
-.BI \-e " engine"
-Select the speech engine backend.
-.B cmd
-(default) uses host OS commands via the cmd device
-.RI ( cmd (3)).
-.B api
-uses an HTTP API (OpenAI-compatible).
-A third backend,
-.BR local ,
-shells out to local ML binaries
-.RB ( piper " for TTS, " whisper-cli " for STT)"
-and is selected automatically on Linux when both binaries are on
-.BR $PATH ;
-the
-.B \-e
-flag itself currently rejects
-.BR local ,
-so set it via
-.B "echo 'engine local' > /mnt/speech/ctl"
-or rely on auto-detection.
-.TP
-.BI \-k " apikey"
-API authentication key (for
-.B api
-engine).
-.TP
-.BI \-u " apiurl"
-Base URL for the API endpoint (default: https://api.openai.com/v1).
-.TP
-.BI \-v " voice"
-Default voice name.
-Platform-specific for the
-.B cmd
-engine;
-.BR alloy ,
-.BR echo ,
-.BR fable ,
-.BR nova ,
-.BR onyx ,
-or
-.B shimmer
-for the
-.B api
-engine.
-.TP
-.BI \-l " lang"
-Language code (default:
-.BR en ).
-.SS Configuration Commands
-Write to
 .B ctl
-to change settings:
+.BI "engine " dir\fR,
+.BI "voice " v\fR,
+.BI "lang " l\fR,
+.BI "model " m
+(the last three passed to the engine),
+.B "duplex half"
+or
+.BR full ,
+and
+.B "agentmic off"
+or
+.BR on ,
+.B "answer aloud"
+(an agent's every answer is said as well as shown),
+.B silent
+(none is) or
+.B voice
+(the default: the answer to what was spoken, by the microphone key or
+after the wake word, is said, and the answer to what was typed is not),
+and
+.B "wake off"
+or
+.BI "wake " phrase\fR.
+With
+.B half
+(the default) the microphone's sound is not given to the engine while
+speech plays, so the system does not hear itself; use
+.B full
+only where the hardware cancels its own echo.
+.B Agentmic
+says whether an
+.B ask
+may open the microphone itself; it is
+.B off
+unless the user turns it on.
+A read gives the settings, whether the engine answers
+.RB ( "engine ok"
+or
+.BR missing ),
+the settings file, the states of talk and speaking, and how many asks
+wait; also
+.BR heard ,
+a count of what the user has said to be acted on (by which an agent's
+bridge tells a spoken message from a typed one), and
+.BR level ,
+the last talk's noise floor and peak (RMS).
+Speech is told from quiet relative to that floor, not by a fixed
+loudness: microphones differ by ten times.
+.B ended
+says how the last talk ended, when something ended it: the microphone's
+own account of the pause (how long it was open, how much was the
+talker's), or who else did
+.RB ( "stop written" ,
+a hearer gone).
+.B keep
+.I file
+written to
+.B ctl
+keeps the microphone's sound, as it came (16 kHz, 16 bits, mono), in
+.I file
+(made, mode 600) while a talk is on, for trying on a bench what went
+wrong in a room;
+.B "keep off"
+ends it.
+It opens no microphone, is not a setting and does not outlast the
+service; while it is on
+.B ctl
+has a
+.B keep
+line naming the file.
+The voice, language, model, duplex, agentmic, answer and wake phrase are kept in the settings file
+.RI ( settingsfile ,
+or
+.BI /usr/ user /lib/speech\fR),
+as ctl lines, read when
+.I speech9p
+starts and written whenever one is set; they are given to the engine
+before each utterance and each thing said, so an engine started later,
+or again, has them.
 .TP
-.BI engine " name"
-Switch engine backend
-.RB ( cmd ", " api ", or " local ).
+.B ask
+An agent's ear: write
+.BI "start " ms
+(30000 if no time is given, at most 120000) and read: the words of the
+next utterance the user begins, then end of file; or end of file alone
+if they begin none in time.
+It does not turn talk on: the user answers by turning it on (a
+microphone key, push to talk), and an utterance begun before the ask is
+not given to it.
+With
+.B "agentmic on"
+it turns talk on for its time, as
+.B hear
+does.
 .TP
-.BI voice " name"
-Set the voice.
-.TP
-.BI lang " code"
-Set the language.
-.TP
-.BI rate " hz"
-Set audio sample rate (8000\-48000, default 22050).
-.TP
-.BI chans " n"
-Set channels (1 or 2).
-.TP
-.BI bits " n"
-Set bits per sample (8 or 16).
-.TP
-.BI cmdtts " command"
-Set the host TTS command (for
-.B cmd
-engine).
-.TP
-.BI cmdstt " command"
-Set the host STT command (for
-.B cmd
-engine).
-.TP
-.BI apiurl " url"
-Set the API endpoint URL.
-.TP
-.BI apikey " key"
-Set the API authentication key.
-.TP
-.BI piperbin " path"
-Path to the
-.I piper
-binary (for the
-.B local
-engine; default
-.IR piper ).
-.TP
-.BI pipermodel " path"
-Path to a Piper
-.I .onnx
-voice model file (for the
-.B local
-engine).
-.TP
-.BI whisperbin " path"
-Path to the
-.I whisper-cli
-binary (for the
-.B local
-engine; default
-.IR whisper-cli ).
-.TP
-.BI whispermodel " path"
-Path to a whisper.cpp
-.I .bin
-GGML model file (for the
-.B local
-engine).
-.SS Platform Support
-The
-.B cmd
-engine auto-detects the host platform:
-.TP
-.B macOS
-Uses the built-in
-.I say
-command for TTS.
-.TP
-.B Linux
-Uses
-.I espeak-ng
-for TTS (install separately).
-Alternatively, set
-.B cmdtts
-to use
-.I piper
-for neural TTS.
-.TP
-.B Windows
-Uses PowerShell
-.I System.Speech
-for TTS.
+.B hear
+The interface before this one, for its programs: write
+.BI "start " ms
+(5000 if no time is given) and read: the words of the next final, then
+end of file.
+Talk is turned on for that long, or until the final, unless it was on
+already.
+It is for a program the user has just asked to listen (a key pressed in
+it), and is not an agent's.
+.SS Lines
+Speech is not only the room's.
+A
+.I speech9p
+serves one audio path: this machine's, the shared device's mix, unless
+.I audiodir
+names another, a directory serving
+.IR audio (3)'s
+.B new
+and its streams (a call's sound, a radio's).
+Each path has a
+.I speech9p
+of its own, mounted where it is wanted
+.RB ( /mnt/voice/ "line, say)"
+with these same files, so what can talk and listen to the user can
+talk and listen to whoever, or whatever agent, is on the line.
+With
+.B -o
+the line is open: nobody there presses a key, so every utterance is
+cut out at its silences (as for the wake phrase) and its final posted
+to
+.BR listen ,
+and to an
+.B ask
+begun before it; talk reads
+.B off
+.BR line .
+.B -o
+and
+.B -a
+are given by whoever starts the line, and cannot be set through
+.BR ctl .
+Whether an agent may use a line is its name space's: a line is
+granted, or not, as
+.B /mnt/speech
+is.
 .PP
-For STT, install
-.I whisper.cpp
-or similar and configure via:
-.IP
-.B "echo 'cmdstt whisper-cli' > /mnt/speech/ctl"
-.SS Veltro Integration
-To give a Veltro agent speech capabilities:
-.IP
-.EX
-# Start speech server
-speech9p -e cmd
-
-# Start tools with say and hear
-tools9p read list say hear
-
-# Run agent with speech tools
-veltro "greet the user verbally"
-.EE
+A
+.I speech9p
+posts only what is of its own utterances: an engine shared by two
+lines gives its text to both, and each takes its own.
+.SS The wake phrase
+It is off unless the user sets it
+.RB ( "wake hey veltro" ,
+a phrase of one to four words); then the microphone opens only for
+talk, at the user's word (a key, a tap).
+Set, and while talk is off, the microphone stays open: what is said
+is cut into utterances at its silences (a 20 ms stretch louder than
+the quiet, a few of them to begin, 800 ms of quiet or 10 s to end) and
+each is given to the engine.
+Of each final only the words after the phrase go anywhere: as
+.BI "command " words
+to the readers of
+.BR listen ;
+a final without the phrase, and any partial, is dropped unread.
+The phrase is heard a little loosely (a word a quarter of its letters
+off), and one beginning
+.BR hey ,
+.BR ok
+or
+.B hi
+is heard without it too
+.RB ( Veltro
+for
+.BR "hey Veltro" ).
+Said alone, a chime answers and the next utterance, within 6 s, is all
+command.
+With
+.B "duplex half"
+nothing is begun while speech plays.
+Talk turned on closes it until talk is off again.
+Every utterance goes to the engine, which on a machine elsewhere means
+what is said in the room goes there; the emulator's own engine
+.RI ( speech (3))
+keeps it on the machine.
+.SS Engines
+An engine is a directory serving:
+.TP
+.B ctl
+.BR start ,
+.B end
+and
+.B cancel
+bracket an utterance;
+.BI "voice " v
+and
+.BI "lang " l\fR;
+and, where the engine can use it,
+.BI "hint " "words"\fR:
+words the recogniser may hear and how they are spelt, given to it as
+what was said before
+.RB ( hint
+alone for none).
+.I Speech9p
+writes the wake phrase there while it is set, as
+.B "Hey Veltro. Veltro."
+for
+.BR "hey veltro" ,
+so that a recogniser which does not know the name does not write
+another word for it; an engine without
+.B hint
+refuses the write, and nothing is lost.
+A read gives
+.BI "name " n\fR,
+.BI "rate " r
+(the rate of
+.BR tts 's
+sound) and the engine's settings.
+.TP
+.B audio
+The utterance's sound, written between
+.B start
+and
+.BR end :
+16 kHz, mono, 16-bit little-endian.
+.TP
+.B text
+Records, as
+.B listen
+gives them; every reader from its first read on.
+A final comes at
+.BR end ;
+partials, if the engine makes them, while the audio comes.
+.TP
+.B tts
+Write text, then read its sound on the same open file to end of file:
+mono, 16-bit little-endian, at
+.BR ctl 's
+rate.
+.TP
+.B voices
+A voice a line.
+.PP
+An engine can be anything that serves these files: the one built into
+the emulator
+.RI ( speech (3),
+.BR #W ),
+a desktop's own programs
+.RI ( speechcmd ,
+below), or a machine elsewhere, its engine mounted over authenticated
+9P, which is how a device without the computing for recognition (a
+phone, a board) can use one its owner runs.
+.SS Speechcmd
+.I Speechcmd
+is an engine of the host's programs, mounted at
+.B /mnt/speechengine
+(or
+.IR mountpoint ).
+Recognition is whisper.cpp's
+.B whisper-cli
+.RI ( sttcmd ,
+with
+.I sttmodel
+its model) run on a WAV of the utterance written to the host's
+.BR /tmp ;
+it gives finals only.
+Synthesis is, by host: macOS's
+.BR say ,
+.B espeak-ng
+on Linux, or
+.I ttscmd
+(for Piper,
+.BR "piper --model" " " \fImodel\fP,
+whose raw sound is at
+.IR ttsrate ,
+22050 by default).
+Text reaches the synthesiser on its standard input, never in a shell
+line, and a voice or language is letters, digits,
+.BR . ,
+.B -
+and
+.B _
+only.
+The programs are chosen by these options when it starts and cannot be
+changed through
+.BR ctl ,
+which an agent may hold: whoever has
+.B ctl
+cannot choose what runs on the host.
+.PP
+The boot profile
+.RB ( /lib/sh/profile )
+starts both on a desktop, unless the emulator's own engine can hear and speak,
+when it is the engine instead.
 .SH EXAMPLE
+Say something, and listen to what is said:
+.IP
 .EX
-# Start speech server with default settings
-speech9p
-
-# Configure voice
-echo 'voice samantha' > /mnt/speech/ctl
-
-# Speak text
-echo 'Hello from Inferno' > /mnt/speech/say
-
-# Listen and transcribe
-echo 'start' > /mnt/speech/hear
-cat /mnt/speech/hear
-
-# Check configuration
-cat /mnt/speech/ctl
-
-# Use API engine with OpenAI
-speech9p -e api -k sk-...
-echo 'voice nova' > /mnt/speech/ctl
-echo 'Hello from the cloud' > /mnt/speech/say
+echo 'Hello.' > /mnt/speech/say
+cat /mnt/speech/listen &
+echo start > /mnt/speech/talk
+# ... speak ...
+echo stop > /mnt/speech/talk
+.EE
+.PP
+The old way, from a program that wants one answer:
+.IP
+.EX
+{echo start 3000 >[1=0]; cat} <> /mnt/speech/hear
 .EE
 .SH FILES
+.TF /mnt/speechengine
 .TP
 .B /mnt/speech
-Default mount point.
 .TP
-.B /dev/audio
-Audio data device (see
-.IR audio (3)).
-.TP
-.B /dev/audioctl
-Audio control device.
-.TP
-.B /cmd
-Host command device (see
-.IR cmd (3)).
+.B /mnt/speechengine
+.SS Agents
+The Veltro tools
+.B say
+and
+.B hear
+are given /mnt/speech's
+.B say
+and
+.BR voices ,
+and
+.BR ask ,
+and nothing else of it: not
+.B listen
+(everything said, to anything),
+.B talk
+(the microphone's switch),
+.B hear
+(which turns it on) or
+.B ctl
+(the engine, and so where the microphone's sound goes).
+A path grant of /mnt/speech gives nothing.
 .SH SOURCE
 .B /appl/veltro/speech9p.b
+.br
+.B /appl/veltro/speechcmd.b
+.br
+.B /appl/veltro/tools/say.b
+.br
+.B /appl/veltro/tools/hear.b
 .SH SEE ALSO
+.IR dictate (1),
+.IR speech (3),
 .IR audio (3),
-.IR cmd (3),
-.IR auplay (1),
-.IR audio (6)
+.IR wm-dialpad (1),
+.IR dialspeech (2)
 .SH BUGS
-The audio device is exclusive-use; speech9p cannot share
-.B /dev/audio
-with other audio clients simultaneously.
-.PP
-The
-.B cmd
-engine requires host-side TTS/STT software to be installed.
-.PP
-HTTPS support requires
-.B /net/ssl
-to be available.
+A phone has speech of its own only where its emulator was built with
+whisper.cpp and flite
+.RI ( speech (3));
+otherwise from an engine mounted from elsewhere.
+.br
+Every reader of
+.B listen
+hears an utterance a user makes for an agent's
+.BR ask ,
+as it hears every other.
+.br
+An agent hears only what is said once the microphone is opened: by
+the user, by the agent with agentmic on, or, with the wake phrase set,
+what follows the phrase, as a command.
+.br
+An engine has one utterance at a time: two lines sharing one engine
+must not hear at once.
+.br
+Speech playing over the wake phrase is not heard (there is no
+barge-in), under duplex half.

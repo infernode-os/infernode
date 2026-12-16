@@ -285,8 +285,33 @@ an account's
 or a message's
 .BR draft-reply ,
 which are not found, listed or created there.
-It reads and searches mail, marks it, selects and archives, and cannot
-send mail or connect an account.
+Through it a box's
+.B ctl
+takes
+.B search
+alone
+.RB ( move
+and
+.B archive
+are refused), and a message's
+.B flags
+only
+.BR +Seen ,
+.BR -Seen ,
+.B +Flagged
+and
+.BR -Flagged :
+every other flag
+.RB ( \e\eDeleted ,
+which removes the message on a server that expunges,
+.B \e\eDraft
+and
+.BR \e\eAnswered )
+and a bare flag set, which clears the flags it does not name, are refused
+before anything is sent to the server.
+It reads and searches mail, selects a box, marks a message seen or
+flagged, and cannot move, archive or delete mail, send it, or connect
+an account.
 The agents' mail tool is given this view, bound over
 .B /mnt/mail
 in its name space; a path grant of

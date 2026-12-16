@@ -80,11 +80,21 @@ to a port on the loopback
 any by default), where
 .I oauth
 takes the code and checks the state it sent.
+The port is one any program on the machine can send to.
+Only a request carrying that state is the redirect: any other is
+answered 400 and passed over, whatever it says, a connection that
+sends no request within ten seconds or more than 16K of one is hung
+up, and
+.I oauth
+goes on waiting, for ten minutes from showing the address.
 .B -n
 only prints the address.
 .B -d
 is the device grant (RFC 8628): a code to type at an address, on any
 device, for a machine with no browser.
+The address the service gives must be
+.BR https ,
+and neither it nor the code may hold a control character.
 .PP
 .B -u
 names the user (the address, for mail), which a key's

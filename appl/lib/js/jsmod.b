@@ -133,13 +133,25 @@ loadmodule(url, src: string): ref Mod
 	if(len url > 5 && url[len url-5:] == ".json")
 		src = "export default " + jsonmodulesource(src) + ";";
 	mt0 := sys->millisec();
-	(prog, err) := jsparse->parse(src, 1, 1);
-	mt1 := sys->millisec();
-	tparse += mt1 - mt0;
 	nscripts++;
 	scriptchars += len src;
-	if(err != nil)
-		throwerr(SyntaxError, url + ": " + err);
+	# its code, if the session has kept it (jspagecode.b)
+	keeps := pgkeeps(src);
+	kc: ref Code;
+	kents: array of string;
+	prog: ref Node;
+	if(keeps)
+		(kc, kents) = pgmodule(src, url, nmod + (nmod == 0));
+	if(kc == nil) {
+		err: string;
+		(prog, err) = jsparse->parse(src, 1, 1);
+		if(err != nil) {
+			tparse += sys->millisec() - mt0;
+			throwerr(SyntaxError, url + ": " + err);
+		}
+	}
+	mt1 := sys->millisec();
+	tparse += mt1 - mt0;
 	if(nmod == 0) {
 		mods = array[16] of ref Mod;
 		nmod = 1;
@@ -152,6 +164,11 @@ loadmodule(url, src: string): ref Mod
 	id := nmod++;
 	m = ref Mod(id, url, nil, nil, -1, Mstatus_new, undef, 0, nil, nil, nil, nil, nil, nil, -1, -1, -1, 0);
 	mods[id] = m;
+	if(kc != nil) {
+		m.code = kc;
+		m.async = (kc.flags & Casync) != 0;
+		pgsetents(m, kents);
+	} else
 	pick p := prog {
 	Program =>
 		m.code = compilemodule(p, src, id);
@@ -160,6 +177,17 @@ loadmodule(url, src: string): ref Mod
 		setmodid(m.code, id);
 		m.async = (m.code.flags & Casync) != 0;
 		entries(m, p.body);
+		if(keeps) {
+			pgkeepmod(m.code, src, url, pgmodents(m));
+			# (mode 3: what runs is what was kept, read back)
+			if(pgmode >= 3 && m.code.pg != nil) {
+				(rc, rents) := pgmodule(src, url, id);
+				if(rc != nil) {
+					m.code = rc;
+					pgsetents(m, rents);
+				}
+			}
+		}
 	}
 	if(prefetcher != nil && m.requested != nil)
 		prefetcher(url, revstrs(m.requested));
@@ -713,8 +741,7 @@ dynimport(spec, opts: V): V
 				for(i := 0; i < len ks; i++) {
 					if(issymkey(ks[i]))
 						continue;
-					(found, d) := getown(w.x, ks[i]);
-					if(found && (d.attrs & Aenum)) {
+					if(ownenum(w.x, ks[i])) {
 						v := get(w.x, ks[i], w);
 						if(v.t != Tstr)
 							typeerr("import attribute values must be strings");

@@ -28,6 +28,27 @@ cp /tests/debug_target.sbl $r/up/t.sbl
 	echo event: `{read < $d/event}
 	echo kill > $d/ctl
 } < $r/debug/clone
+# first of the refusals, while listen still takes connections from this
+# address: this one authenticates, and is refused by svc/debug itself
+# another user the same signer certifies: refused. The signer certifies
+# every account of the realm; the debugger is the owner's (whoever is
+# served runs code as the owner)
+mkdir -p /n/mal
+if {mount -k $keys/mallory $addr /n/mal >[2] /dev/null} {
+	echo mallory: `{ls /n/mal >[2=1]}
+} {
+	echo mallory: refused
+}
+# and served by a board started with -u mallory
+if {! ~ $#addr2 0} {
+	mkdir -p /n/mal2
+	if {mount -k $keys/mallory $addr2 /n/mal2 >[2] /dev/null} {
+		echo named: `{ls /n/mal2 >[2=1]}
+	} {
+		echo named: refused
+	}
+}
+
 # refusals after (a refused exchange stays open until listen's deadline,
 # and listen allows only a few from one address at once)
 # no authentication: refused

@@ -1483,7 +1483,7 @@ erasekey(a: array of byte)
 # moves to a newer version.  A line of one field is version 1's.
 readverifiers(user: string): list of (string, string)
 {
-	if(!safename(user))
+	if(!isaccount(user))
 		return nil;
 	path := storedir + "/" + user + "/PAK";
 	fd := sys->open(path, Sys->OREAD);
@@ -1522,6 +1522,50 @@ readverifiers(user: string): list of (string, string)
 		}
 	}
 	return vl;
+}
+
+# An account's name is its directory's own name in the store, byte for
+# byte, as the store lists it.  The name claimed was only opened: on a
+# host whose file names fold case (macOS, Windows) alice, Alice and
+# aLICE open one directory, and on Windows so do alice. and alice..,
+# its 8.3 name and alice::$INDEX_ALLOCATION.  Each spelling had a
+# guard of its own (they are kept by name), so the attempts allowed
+# before the lock were Maxfail times the spellings, and a right guess
+# under any of them opened alice's files.  A stat would not tell: its
+# name is the last element walked, the one asked for.  The listing has
+# the names the host keeps.  A name that is not there is no account,
+# answered and uncounted as any other that is none.
+isaccount(user: string): int
+{
+	if(!accountname(user))
+		return 0;
+	fd := sys->open(storedir, Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	for(;;){
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			if(d[i].name == user)
+				return (d[i].mode & Sys->DMDIR) != 0;
+	}
+	return 0;
+}
+
+# What an account can be called: one safe name that no host reads as
+# another's (a final dot is dropped by Windows, a colon names a stream
+# of the same file there).
+accountname(name: string): int
+{
+	if(!safename(name))
+		return 0;
+	if(name[len name-1] == '.')
+		return 0;
+	for(i := 0; i < len name; i++)
+		if(name[i] == ':')
+			return 0;
+	return 1;
 }
 
 userpath(user: string, name: string): string

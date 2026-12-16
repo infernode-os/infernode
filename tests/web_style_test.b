@@ -411,7 +411,7 @@ testShorthands(t: ref T)
 	t.assert(e.grow == 0.0, "flex item default grow");
 	p = page("<style>#x { flex: 2 } #y { flex: none } #z { flex: 1 1 100px }</style><div style=display:flex><i id=x>x</i><i id=y>y</i><i id=z>z</i></div>");
 	x := st(p, "x");
-	t.assert(x.grow == 2.0 && x.shrink == 1.0 && x.basis.kind == Style->Lpx && x.basis.pct == 0.0, "flex: 2");
+	t.assert(x.grow == 2.0 && x.shrink == 1.0 && x.basis.kind == Style->Lcalc && x.basis.e != nil, "flex: 2 (a basis of 0%, which stays a percentage)");
 	t.asserteq(x.display, Style->Dblock, "flex items are blockified");
 	y := st(p, "y");
 	t.assert(y.grow == 0.0 && y.shrink == 0.0 && y.basis.kind == Style->Lauto, "flex: none");
@@ -566,7 +566,8 @@ testHints(t: ref T)
 	p = page("<style>p { margin: 0; color: red } #r { margin-top: revert; color: revert } .f { align-content: safe center; justify-content: unsafe end }</style><p id=r>x<div class=f id=f></div>");
 	t.assert(px(st(p, "r").mt) == 16.0, sys->sprint("margin: revert restores the UA margin: %g", px(st(p, "r").mt)));
 	t.assertseq(col(st(p, "r").color), "000000ff", "color: revert with no UA value is unset (inherited)");
-	t.asserteq(st(p, "f").safe, 1, "safe recorded for align-content only");
+	t.asserteq(st(p, "f").safe & 16rf, 1, "safe recorded for align-content only");
+	t.asserteq(st(p, "f").safe & 16rf0, 2 << 4, "justify-content: end is the writing mode's");
 	t.asserteq(st(p, "f").aligncontent, Style->ALcenter, "safe center is center");
 	p = page("<div id=a style='transform: translateX(100%)'></div><div id=b style='transform: translate(10px, 2em) rotate(45deg)'></div><div id=c style='transform: none'></div>");
 	t.assert(st(p, "a").translated && st(p, "a").tx.pct == 100.0 && st(p, "a").ty.px == 0.0, "translateX(100%): a percentage of the box's width");

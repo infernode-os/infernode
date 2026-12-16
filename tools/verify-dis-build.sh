@@ -28,7 +28,7 @@
 #
 # Exit codes:
 #   0  — the build produced everything the manifest lists
-#   1  — modules missing
+#   1  — modules missing, or dis/ holding a piece a bridge holds
 #   2  — setup error (wrong directory, missing toolchain, build failure)
 #
 set -e
@@ -106,6 +106,12 @@ find dis acme/dis xenith/dis bridge -name '*.dis' -type f 2>/dev/null | sed 's|^
 # added in the wrong place should be a harmless diff, not a CI failure.
 sort "$MANIFEST" > "$want"
 
+# A name in dis/ that a bridge holds is the core's copy of a piece that
+# moved into the bridge: it comes first in boot's union, so a machine
+# with no bridge still speaks it.  appl/bridge's install removes such
+# copies; one still here fails.
+shadow=$(find bridge -type f -path 'bridge/*/dis/*' 2>/dev/null | sed 's|^bridge/[^/]*/||' | while read r; do [ -e "$r" ] && echo "$r"; done || true)
+
 missing=$(comm -23 "$want" "$built")
 extra=$(comm -13 "$want" "$built")
 rm -f "$built" "$want"
@@ -119,6 +125,13 @@ if [ -n "$missing" ]; then
 	echo "  A module is usually missing because it is not in its mkfile TARG." >&2
 	echo "  If it was removed on purpose, drop its line from" >&2
 	echo "  tools/dis-manifest.txt in the same commit." >&2
+	rc=1
+fi
+if [ -n "$shadow" ]; then
+	echo "" >&2
+	echo "dis/ holds what a bridge holds (the core would still speak it):" >&2
+	echo "$shadow" | sed 's/^/    /' >&2
+	echo "  appl/bridge's mk install removes these; remove them or rerun it." >&2
 	rc=1
 fi
 if [ -n "$extra" ]; then

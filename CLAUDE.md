@@ -108,7 +108,10 @@ tree beside it, `bridge/<name>/dis/...`, laid out as `dis/` is and built by
 path and untracked like `dis/`). Boot unions each bridge the root carries over
 `/dis` (`emuinit`, the native `osinit`, through `rootunion(2)`): a machine has a
 bridge by carrying it, with no list and no switch, and an image with none is
-strict. Today the bridges hold TLS's pieces: `cnsa1` (P-384, TLS 1.2's AES-256
+strict. A piece moved from the core into a bridge leaves its old copy in a
+built tree's `dis/`, which would shadow the bridge; `appl/bridge`'s `mk install`
+(and so the post-merge hook) removes from `dis/` every name a bridge holds, and
+`tools/verify-dis-build.sh` fails on one left. Today the bridges hold TLS's pieces: `cnsa1` (P-384, TLS 1.2's AES-256
 ECDHE suites) and `web` (the public Internet's groups, suites and signature
 schemes); the core's are SecP384r1MLKEM1024, `TLS_AES_256_GCM_SHA384` and the
 P-384 and RSA-3072 schemes. TLS has no mode, and `CNSAMODE` does not decide it.

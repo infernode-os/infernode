@@ -7,3 +7,22 @@ DIRS=\
 	web\
 
 <$ROOT/mkfiles/mksubdirs
+
+# A piece that moves from the core into a bridge leaves its old copy in
+# dis/ on a tree built before the move: mk installs and never removes,
+# and a pull rebuilds the bridge without touching what the core's mkfile
+# no longer names.  The core's copy comes first in the union and keeps
+# the machine speaking what its image no longer carries, so no name a
+# bridge holds may stay in dis/: each is removed once the bridges are
+# installed.  The core never holds a bridge's name by design.
+install:V: prunecore
+
+prunecore:QV: install-$SHELLTYPE
+	cd $ROOT/bridge 2>/dev/null || exit 0
+	find . -type f -path './*/dis/*' | while read f; do
+		r=${f#./*/dis/}
+		if [ -e "$ROOT/dis/$r" ]; then
+			echo "rm $ROOT/dis/$r (now in bridge ${f#./})"
+			rm -f "$ROOT/dis/$r"
+		fi
+	done

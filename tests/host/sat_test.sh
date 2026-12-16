@@ -8,9 +8,12 @@
 # by check.py), every unsatisfiable answer's DRAT proof is verified by
 # drat; hand-made proofs: a RUP step, a RAT step on a fresh variable, a
 # deletion that leaves a later step unproved, a step neither RUP nor
-# RAT (refused, its line named), a proof with no empty clause, an empty
+# RAT (refused, its line named), a proof whose last step leaves a
+# conflict by unit propagation and no empty clause written (verified, as
+# drat-trim takes it), proofs that stop short of one (refused), an empty
 # clause for clauses that can be true; malformed input refused with its
-# line.  With drat-trim on PATH, sat's proofs are checked by it too.
+# line.  With drat-trim on PATH, sat's proofs are checked by it too, and its
+# verdict on each hand-made proof must be drat's.
 #
 
 . "$(dirname "$0")/common.sh"
@@ -52,12 +55,17 @@ sat bad2.cnf > /dev/null >[2] bad2.err$mode
 done
 if command -v drat-trim >/dev/null; then
 	ok=1
+	# drat-trim's verdict on each hand-made proof, beside drat's
+	while read n want; do
+		r=$(drat-trim "$dir/$n.cnf" "$dir/$n.drat" 2>&1 | grep -o 's VERIFIED\|s NOT VERIFIED' | head -1)
+		case "$want:$r" in verified:"s VERIFIED"|refused:"s NOT VERIFIED") ;; *) echo "drat-trim: $n $r, drat $want"; ok=0;; esac
+	done < "$dir/proofs"
 	for f in "$dir"/*.drat; do
 		b=${f%.drat}; case $b in */h_*) continue;; esac
 		grep -q UNSAT "$b.out-c1" 2>/dev/null || continue
 		drat-trim "$b.cnf" "$f" | grep -q 's VERIFIED' || { echo "drat-trim refuses $f"; ok=0; }
 	done
-	[ $ok = 1 ] && echo "PASS: sat: drat-trim verifies sat's proofs too" || { echo "FAIL: sat: drat-trim"; fail=1; }
+	[ $ok = 1 ] && echo "PASS: sat: drat-trim verifies sat's proofs too, and agrees with drat on every hand-made proof" || { echo "FAIL: sat: drat-trim"; fail=1; }
 else
 	echo "SKIP: sat: no drat-trim on PATH for a second checker"
 fi

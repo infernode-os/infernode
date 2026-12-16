@@ -75,7 +75,11 @@ It shares no code with
 .IR sat .
 It prints
 .B "s VERIFIED"
-when the proof adds the empty clause, every step checked; otherwise
+when the proof adds the empty clause, every step checked, or ends where
+unit propagation over the clauses and its own makes a conflict, the
+empty clause not written (as
+.I drat-trim
+takes it); otherwise
 .B "s NOT VERIFIED"
 and, on standard error, the first step that fails, by its line in
 .IR proof ,

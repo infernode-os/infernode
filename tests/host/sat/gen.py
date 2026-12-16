@@ -78,7 +78,9 @@ hand = [
     ("rat", xor, "c a fresh variable: RAT, not RUP\n3 0\n1 0\n0\n", "verified"),
     ("deleted", xor, "d 1 -2 0\n1 0\n0\n", "refused"),
     ("neither", [[1, 2], [-1, 2]], "-2 0\n0\n", "refused"),
-    ("noempty", xor, "1 0\n", "refused"),
+    ("noempty", xor, "1 0\n", "verified"),
+    ("short", xor, "c no step: the clauses alone propagate nothing\n", "refused"),
+    ("cutshort", xor, "3 0\n", "refused"),
     ("bogus", [[1, 2]], "0\n", "refused"),
     ("multi", xor, "1\n0\n0\n", "verified"),
 ]

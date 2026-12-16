@@ -13,7 +13,8 @@ implement Drat;
 # clause is RUP.  A line beginning d deletes a clause, unless unit
 # propagation at the top level rests on it (as drat-trim, those are
 # ignored and counted).  The proof is verified when it adds the empty
-# clause, which is RUP once the top level has a conflict.
+# clause, which is RUP once the top level has a conflict, or ends with
+# that conflict and the empty clause not written (as drat-trim takes it).
 #
 
 include "sys.m";
@@ -121,7 +122,17 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	if(cur != nil || del)
 		notverified(out, sys->sprint("%s:%d: the last clause is not ended by 0", prf, n));
-	notverified(out, sys->sprint("%s: the proof does not add the empty clause", prf));
+	# no empty clause, but the clauses and the proof's make a conflict by
+	# unit propagation: the empty clause is RUP, and drat-trim takes it so
+	if(conflict){
+		if(ignored)
+			out.puts(sys->sprint("c %d deletions of clauses the top level rests on ignored\n", ignored));
+		out.puts("c the empty clause not written, and RUP\n");
+		out.puts("s VERIFIED\n");
+		out.flush();
+		return;
+	}
+	notverified(out, sys->sprint("%s: the proof does not reach the empty clause: unit propagation after its last step finds no conflict", prf));
 }
 
 notverified(out: ref Iobuf, why: string)

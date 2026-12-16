@@ -89,7 +89,7 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `T` | touch (native) | lm78 |  | cerf, ipaq, lm78, touch | in use | as Inferno (lm78 in Plan 9) |
 | `U` | fs (hosted) |  |  | fs, usb | in use | as Inferno |
 | `V` | cam (native) | tv | tv | tv | in use | video in, as tv in all three; the Dis VMs, which had it on their branch, moved to #X |
-| `W` | pwm (native) |  |  |  | in use | PWM, free in all three: Pi 5 |
+| `W` | pwm (native), speech (hosted) |  |  |  | in use | PWM, free in all three: Pi 5. The emulators' speech engine (speech(3)) has it in hosted builds, which have no PWM; a native kernel that wants both moves speech to a letter of its own |
 | `X` | vm (native) | loopback | vmx | loopback | in use | the Dis VMs (#944, #1038): 9front's vmx is its virtual machines. Plan 9 and Inferno had loopback here, which 9front moved to #λ |
 | `Y` |  | cardbus | cardbus | cardbus | free here |  |
 | `Z` | opus (hosted) |  |  | test | divergence | Inferno's test device |

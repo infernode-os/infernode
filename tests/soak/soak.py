@@ -21,7 +21,7 @@ removed from the board, so none is overwritten.
 Output: ~/soak/runs/<board>-<start>-<kernel>/ (soak.log, samples.tsv,
 memtags/, fails/, summary.txt), and one row in ~/soak/ledger.tsv.
 """
-import argparse, fcntl, glob, hashlib, json, os, re, signal, socket, shutil, subprocess, sys, threading, time
+import argparse, errno, fcntl, glob, hashlib, json, os, re, signal, socket, shutil, subprocess, sys, threading, time
 
 HOME = os.path.expanduser('~')
 PITOOLS = os.path.join(HOME, 'pitools')
@@ -959,9 +959,19 @@ class Run:
                 except socket.timeout:
                     progress()
             return r
+        def connect(sock, a):
+            # a connect not answered in the socket's second is still going: a
+            # second connect() on it is EALREADY, which was taken for a failed
+            # transfer whenever a SYN was lost (two in an hour on the Zero)
+            e = sock.connect_ex(a)
+            if e in (0, errno.EISCONN):
+                return
+            if e in (errno.EINPROGRESS, errno.EALREADY, errno.EAGAIN, errno.EWOULDBLOCK):
+                raise socket.timeout()
+            raise OSError(e, os.strerror(e))
         try:
             c = socket.socket(socket.AF_INET, socket.SOCK_STREAM); c.settimeout(1)
-            watch(lambda: c.connect((addr, 8702)), 'connect in', c)
+            watch(lambda: connect(c, (addr, 8702)), 'connect in', c)
             data = memoryview(b'\xa5' * (1 << 20)); total = mb << 20; t0 = time.time()
             while st['bytes'] < total:
                 off = st['bytes'] % len(data); end = min(len(data), off + total - st['bytes'])
@@ -974,7 +984,7 @@ class Run:
             c.close(); rin = mb * 8 / (time.time() - t0)
             phase('between', None); st['bytes'] = 0
             c = socket.socket(socket.AF_INET, socket.SOCK_STREAM); c.settimeout(1)
-            watch(lambda: c.connect((addr, 8703)), 'connect out', c)
+            watch(lambda: connect(c, (addr, 8703)), 'connect out', c)
             t0 = time.time()
             while True:
                 b = watch(lambda: c.recv(1 << 20), 'recv', c)

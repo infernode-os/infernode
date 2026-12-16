@@ -437,7 +437,7 @@ cannot choose what runs on the host.
 .PP
 The boot profile
 .RB ( /lib/sh/profile )
-starts both on a desktop, unless the emulator's own engine can hear,
+starts both on a desktop, unless the emulator's own engine can hear and speak,
 when it is the engine instead.
 .SH EXAMPLE
 Say something, and listen to what is said:

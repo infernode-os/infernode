@@ -208,7 +208,7 @@ and a write of
 is refused.
 The boot profile makes the device
 .IR speech (4)'s
-engine when it can hear; a phone's boot makes it the engine whenever
+engine when it can hear and speak; a phone's boot makes it the engine whenever
 it has either half.
 .SH SOURCE
 .B /emu/port/devspeech.c

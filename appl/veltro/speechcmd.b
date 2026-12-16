@@ -149,6 +149,59 @@ defaults()
 		ttscmd = "espeak-ng";
 		sttcmd = "whisper-cli";
 	}
+	# a model fetched into /lib/speech/models (speechmodel(1), the Speech
+	# panel of Settings) before the host's own: that is where the user
+	# was told to put one
+	for(l := "ggml-base.en.bin" :: "ggml-tiny.en.bin" :: nil; l != nil; l = tl l)
+		if((m := fetchedmodel(hd l)) != nil){
+			sttmodel = m;
+			break;
+		}
+}
+
+# the host's name for /lib/speech/models/name, or nil: it is under the
+# emulator's root, which $emuroot names (relative to $emuwdir when it
+# is relative), in double quotes for the host's shell (the command
+# line is inside run's single quotes); one with a character the shell
+# would read inside them is not put in a command line
+fetchedmodel(name: string): string
+{
+	if(sys->stat("/lib/speech/models/" + name).t0 < 0)
+		return nil;
+	root := envval("emuroot");
+	if(root == nil)
+		return nil;
+	if(root[0] != '/'){
+		wdir := envval("emuwdir");
+		if(wdir == nil || wdir[0] != '/')
+			return nil;
+		if(root == ".")
+			root = wdir;
+		else
+			root = wdir + "/" + root;
+	}
+	path := root + "/lib/speech/models/" + name;
+	for(i := 0; i < len path; i++)
+		case path[i] {
+		'\'' or '"' or '$' or '`' or '\\' =>
+			return nil;
+		* =>
+			if(path[i] < ' ')
+				return nil;
+		}
+	return "\"" + path + "\"";
+}
+
+envval(name: string): string
+{
+	fd := sys->open("/env/" + name, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	b := array[1024] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		return nil;
+	return string b[0:n];
 }
 
 serve(f: array of ref Sys->FileIO)

@@ -443,10 +443,13 @@ if {~ $emuhost MacOSX Linux Nt}{
 
 	# Speech, both ways (speech(4)): /mnt/speech over the shared audio
 	# device and an engine.  The engine is the emulator's own (#W) when
-	# it was built able to hear (whisper.cpp), else the host's programs
-	# (speechcmd(4), at /mnt/speechengine).  Each returns once mounted.
+	# it was built able to hear and to speak (whisper.cpp and flite),
+	# else the host's programs (speechcmd(4), at /mnt/speechengine): an
+	# emulator built with whisper.cpp alone (Homebrew's whisper-cpp
+	# without flite) could not speak, and said nothing about it.  Each
+	# returns once mounted.
 	mkdir -p /mnt/speechengine /mnt/speech >[2] /dev/null
-	if {grep -s '^stt whisper' '#W/ctl' >[2] /dev/null} {
+	if {grep -s '^stt whisper' '#W/ctl' >[2] /dev/null && grep -s '^tts flite' '#W/ctl' >[2] /dev/null} {
 		/dis/veltro/speech9p.dis -E '#W' >[2] /dev/null
 	}{
 		/dis/veltro/speechcmd.dis >[2] /dev/null

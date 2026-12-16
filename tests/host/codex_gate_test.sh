@@ -569,6 +569,61 @@ assert features == {"plugins": False, "shell_tool": False, "web_search": True}, 
 PY
 pass "hardening flags and home preflight"
 
+# 11b. Daybreak is a CLI setting, not a model name (the gpt-daybreak-*-latest
+#     aliases end 2026-12-18): CODEX_GATE_DAYBREAK passes -c daybreak=... to
+#     exec and app-server alike, nothing when unset, and a value that is
+#     neither on nor off refuses to start.  /health reports it.
+python3 - "$ROOT" <<'PY' || fail "Daybreak setting"
+import importlib.util, os, sys
+root = sys.argv[1]
+
+def load(value):
+    if value is None:
+        os.environ.pop("CODEX_GATE_DAYBREAK", None)
+    else:
+        os.environ["CODEX_GATE_DAYBREAK"] = value
+    os.environ["CODEX_GATE_MOCK"] = "1"
+    spec = importlib.util.spec_from_file_location(
+        "codex_gate_db", root + "/tools/codex-gate/codex_gate.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+def setting(argv):
+    return [argv[i + 1] for i, a in enumerate(argv)
+            if a == "-c" and argv[i + 1].startswith("daybreak=")]
+
+m = load(None)
+assert m.DAYBREAK is None
+assert setting(m.build_argv("gpt-6-sol", None, "/l", "P")) == []
+assert setting(m.appserver_argv()) == []
+assert m.gate_profile()["daybreak"] is None
+
+for value, want in (("1", True), ("true", True), ("0", False), ("off", False)):
+    m = load(value)
+    assert m.DAYBREAK is want, (value, m.DAYBREAK)
+    word = "daybreak=" + ("true" if want else "false")
+    argv = m.build_argv("gpt-6-sol", None, "/l", "P")
+    assert setting(argv) == [word], argv
+    assert argv[argv.index("-m") + 1] == "gpt-6-sol", argv
+    flags = m.profile_flags()
+    assert flags == argv[2:2 + len(flags)] and setting(flags) == [word], flags
+    asv = m.appserver_argv()
+    assert asv[1] == "app-server" and setting(asv) == [word], asv
+    assert "--strict-config" in asv, asv
+    p = m.gate_profile()
+    assert p["daybreak"] is want and setting(p["appserver_flags"]) == [word], p
+
+for bad in ("2", "maybe", "daybreak"):
+    try:
+        load(bad)
+    except SystemExit as e:
+        assert "CODEX_GATE_DAYBREAK" in str(e), e
+    else:
+        raise AssertionError("CODEX_GATE_DAYBREAK=%s accepted" % bad)
+os.environ.pop("CODEX_GATE_DAYBREAK", None)
+PY
+pass "CODEX_GATE_DAYBREAK reaches exec and app-server and the profile"
+
 # 12. The pinned feature names must exist in the installed CLI. This is the
 #     forward-compatibility gate: a renamed flag would otherwise silently stop
 #     disabling anything. Deterministic and offline — `codex features list`
@@ -595,6 +650,16 @@ else:
     raise AssertionError("an unknown feature name was accepted silently")
 PY
     pass "pinned feature names validate against the installed codex CLI"
+    # The installed CLI takes the Daybreak key under --strict-config (it
+    # refuses an unknown key there, so the control proves the check bites).
+    init='{"id":1,"method":"initialize","params":{"clientInfo":{"name":"t","version":"1"},"capabilities":{}}}'
+    for kv in daybreak=true daybreak=false; do
+        out="$(echo "$init" | timeout 30 codex app-server --strict-config -c "$kv" 2>&1 || true)"
+        echo "$out" | grep -q 'unknown configuration field' && fail "installed CLI refuses $kv: $out"
+    done
+    out="$(echo "$init" | timeout 30 codex app-server --strict-config -c no_such_key_xyz=true 2>&1 || true)"
+    echo "$out" | grep -q 'unknown configuration field' || fail "strict-config accepted an unknown key: $out"
+    pass "installed codex CLI takes -c daybreak under --strict-config"
 else
     echo "skip: codex CLI not on PATH — pinned feature names not validated"
 fi
@@ -607,6 +672,8 @@ echo "$out" | grep -q '"shell_tool"' || fail "health: shell_tool not pinned ($ou
 echo "$out" | grep -q '"exec_flags"' || fail "health: no exec flags ($out)"
 echo "$out" | grep -q '"adapter_instructions_sha256"' || fail "health: adapter contract unhashed ($out)"
 echo "$out" | grep -q '"session_stateless": true' || fail "health: session statelessness not explicit ($out)"
+echo "$out" | grep -q '"daybreak": null' || fail "health: Daybreak setting not reported ($out)"
+echo "$out" | grep -q '"appserver_flags"' || fail "health: no app-server flags ($out)"
 pass "health reports the pinned CLI profile"
 
 # 14. App-server mode (CODEX_GATE_APPSERVER=1) against a scripted app-server

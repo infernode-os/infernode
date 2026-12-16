@@ -3111,30 +3111,37 @@ beginturn(s: ref Session, q: list of (int, string))
 }
 
 # What of a response's text the page still lacks, given what streamed.
-# text is the parsed reply (stripped; it may carry the prefill marker the
-# stream never did); streamed is on the page already and cannot be taken
-# back, so the reply is never shown twice: when the two disagree beyond a
-# lost tail, what streamed stands.
+# text is the parsed reply (it may carry the prefill marker, "[Veltro]",
+# that the stream never did); streamed is on the page already and cannot
+# be taken back, so the reply is never shown twice: when the two disagree
+# beyond a lost tail, what streamed stands.  Both are compared without
+# their surrounding blanks and the reply without the marker: compared as
+# they came, a chat-only reply ("ping", then "[Veltro] ping") was shown
+# again whole.
 unstreamed(streamed, text: string): string
 {
 	st := strip(streamed);
 	if(st == "")
 		return text;
-	if(text == st)
+	t := strip(text);
+	marker := "[" + agentname + "]";
+	if(hasprefix(t, marker) && !hasprefix(st, marker))
+		t = strip(t[len marker:]);
+	if(t == st)
 		return "";
-	if(hasprefix(text, st))
-		return text[len st:];
-	if(len text > len st && text[len text - len st:] == st)
+	if(hasprefix(t, st))
+		return t[len st:];
+	if(len t > len st && t[len t - len st:] == st)
 		return "";
 	# They part somewhere: if most of the reply is on the page, it stands
 	# (the rest differs only in what was parsed out of it); otherwise the
 	# stream was not the reply, and the reply follows it.
 	i := 0;
-	while(i < len st && i < len text && st[i] == text[i])
+	while(i < len st && i < len t && st[i] == t[i])
 		i++;
 	if(i >= len st / 2)
 		return "";
-	return "\n" + text;
+	return "\n" + t;
 }
 
 # Where the namespace manifest of the agent on a tool mount goes:

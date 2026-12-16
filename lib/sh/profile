@@ -6,8 +6,9 @@
 # machine does: a host's files, home and environment, a board's card.
 load std
 
-# Set command search path
-path=(/dis .)
+# Set command search path: /dis/veltro for the agent's commands (veltro,
+# veltrosrv, tools9p), as docs/VELTRO.md types them
+path=(/dis /dis/veltro .)
 
 # Get username
 user=`{cat /dev/user}

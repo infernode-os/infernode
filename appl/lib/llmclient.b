@@ -37,13 +37,19 @@ include "encoding.m";
 
 include "llmclient.m";
 
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: a copy taken at
+# load is a descriptor number of its own, which a caller making a new
+# descriptor group (llmsrv's serve loop) frees, and the next connection
+# dialled then takes; messages went into the model service's connection.
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 debugseq := 0;
 
 init()
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 
 	str = load String String->PATH;
 	if(str == nil)
@@ -146,7 +152,10 @@ retrydelay(err: string, attempt: int): int
 			}
 		}
 	}
-	if(contains(err, "overloaded") || contains(err, "cannot connect"))
+	# An error that is a status is tried again, or not, by its status
+	# alone: the words after it are the server's, and a 400 whose body
+	# said "overloaded" was sent again four times.
+	if(st == nil && (contains(err, "overloaded") || contains(err, "cannot connect")))
 		retry = 1;
 	# A backend that went quiet before any of the answer, once: a gateway
 	# that starts a model per conversation stalls now and then, and the
@@ -162,7 +171,9 @@ retrydelay(err: string, attempt: int): int
 	(nil, ra) := str->splitstrl(err, "retry-after=");
 	if(ra != nil) {
 		(secs, nil) := str->toint(ra[len "retry-after=":], 10);
-		if(secs > 0)
+		if(secs > RETRYMAXMS / 1000)
+			ms = RETRYMAXMS;	# (not multiplied: 3000000 s came out negative, "not worth retrying")
+		else if(secs > 0)
 			ms = secs * 1000;
 	}
 	if(ms > RETRYMAXMS)
@@ -212,7 +223,7 @@ askanthropic(apikey, apiurl: string, req: ref AskRequest): (ref AskResponse, str
 		ms := retrydelay(err, attempt);
 		if(ms < 0)
 			return (resp, err);
-		sys->fprint(stderr, "llmclient: %s; trying again in %d ms\n", err, ms);
+		sys->fprint(stderr(), "llmclient: %s; trying again in %d ms\n", err, ms);
 		sys->sleep(ms);
 	}
 }
@@ -353,7 +364,7 @@ buildanthropicrequest(req: ref AskRequest): string
 			s += ",";
 		first = 0;
 		msg := buildanthropicmessage(m);
-		sys->fprint(stderr, "llmclient: msg[%d] role=%s sc=%d content=%d\n",
+		sys->fprint(stderr(), "llmclient: msg[%d] role=%s sc=%d content=%d\n",
 			mi, m.role, len m.sc, len m.content);
 		s += msg;
 		mi++;
@@ -367,13 +378,13 @@ buildanthropicrequest(req: ref AskRequest): string
 		if(!first)
 			s += ",";
 		s += buildtoolresultsmessage(req.toolresults, 1);
-		sys->fprint(stderr, "llmclient: msg[%d] appended tool_results\n", mi);
+		sys->fprint(stderr(), "llmclient: msg[%d] appended tool_results\n", mi);
 	} else if(req.prompt != "") {
 		if(!first)
 			s += ",";
 		s += "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + jquote(req.prompt) +
 			",\"cache_control\":{\"type\":\"ephemeral\"}}]}";
-		sys->fprint(stderr, "llmclient: msg[%d] appended prompt (%d bytes)\n", mi, len req.prompt);
+		sys->fprint(stderr(), "llmclient: msg[%d] appended prompt (%d bytes)\n", mi, len req.prompt);
 	}
 
 	# Prefill, where the model takes one (legacy, and no tools)
@@ -486,10 +497,18 @@ newantstate(): ref AntState
 	return ref AntState(array[4] of ref AntBlock, 0, "", 0, 0, nil, 0);
 }
 
+# The most content blocks, or tool calls, one answer has.  The number
+# is the API's (a block's "index"), and blocks up to it were made as
+# asked: an index of 5000000 in one event filled the heap, which every
+# program shares.  An answer has a handful.
+MAXBLOCKS: con 1024;
+
 antblock(st: ref AntState, idx: int): ref AntBlock
 {
 	if(idx < 0)
 		idx = 0;
+	if(idx >= MAXBLOCKS)
+		return ref AntBlock("", "", "", "", "", "");	# no block of the answer: what is said of it is dropped
 	if(idx >= len st.blocks) {
 		nb := array[2 * idx + 4] of ref AntBlock;
 		nb[0:] = st.blocks[0:st.nblocks];
@@ -682,8 +701,39 @@ antbuild(st: ref AntState, req: ref AskRequest): (ref AskResponse, string)
 	response += joinrev(toollines, "\n");
 	if(toollines != nil)
 		response += "\n";
-	response += text;
+	response += textafter(text);
 	return (ref AskResponse(response, structjson, tokens), nil);
+}
+
+# A tool call's arguments as they go into the stored turn: the JSON
+# object they are, written out again, or {} if they are not one.  The
+# model's text was put into the turn's JSON as it came, so arguments
+# that were not JSON made the stored turn unreadable, and ones that
+# closed the object early added blocks of their own to it.
+objectjson(args: string): string
+{
+	if(args == "")
+		return "{}";
+	(jv, err) := readjsonstring(args);
+	if(err != nil || jv == nil)
+		return "{}";
+	pick o := jv {
+	Object =>
+		return o.text();
+	}
+	return "{}";
+}
+
+# The answer's text, as it follows the STOP: line and the TOOL: lines.
+# The tool calls are the TOOL: lines before the first line that is not
+# one, so text that itself begins "TOOL:" (a model quoting what it
+# read) was one more call to whoever parsed the answer.  It is put
+# after an empty line, which ends the calls.
+textafter(text: string): string
+{
+	if(hasprefix(text, "TOOL:"))
+		return "\n" + text;
+	return text;
 }
 
 parseanthropicresponse(body: string, req: ref AskRequest): (ref AskResponse, string)
@@ -813,7 +863,7 @@ ERRBODYMAX: con 4096;
 
 _sseconsume(r: ref HResp, req: ref AskRequest, ant: ref AntState): (ref AskResponse, string, int)
 {
-	st := ref _SseState("", 0, "", nil, nil, nil, 0);
+	st := ref _SseState("", 0, "", nil, nil, nil, 0, "");
 	bodybuf := array[0] of byte;
 	status := r.status;
 	httperr := "";
@@ -940,7 +990,7 @@ askopenai(baseurl, apikey: string, req: ref AskRequest): (ref AskResponse, strin
 		ms := retrydelay(err, attempt);
 		if(ms < 0)
 			return (resp, err);
-		sys->fprint(stderr, "llmclient: %s; trying again in %d ms\n", err, ms);
+		sys->fprint(stderr(), "llmclient: %s; trying again in %d ms\n", err, ms);
 		sys->sleep(ms);
 	}
 }
@@ -1392,9 +1442,7 @@ parseopenairesponse(body: string, req: ref AskRequest): (ref AskResponse, string
 		(id, name, rawargs) := hd revtc;
 		# JSON verbatim; wirefmt escapes; flatten for legacy /tool is in calltool.
 		toolentries = wirefmt->encodetool(id, name, rawargs) :: toolentries;
-		inputjson := rawargs;
-		if(inputjson == "")
-			inputjson = "{}";
+		inputjson := objectjson(rawargs);
 		structblocks = ("{\"type\":\"tool_use\",\"id\":" + jquote(id) +
 			",\"name\":" + jquote(name) +
 			",\"input\":" + inputjson + "}") :: structblocks;
@@ -1408,7 +1456,7 @@ parseopenairesponse(body: string, req: ref AskRequest): (ref AskResponse, string
 	response += joinrev(toolentries, "\n");
 	if(toolentries != nil)
 		response += "\n";
-	response += joinrev(textparts, "");
+	response += textafter(joinrev(textparts, ""));
 
 	return (ref AskResponse(response, structjson, tokens), nil);
 }
@@ -1428,6 +1476,7 @@ _SseState: adt {
 	tcnames:  list of string;
 	tcargs:   list of string;
 	shown:    int;	# some of the answer reached the stream
+	err:      string;	# an error event in the stream: the answer is that
 };
 
 # Process one parsed SSE event JSON value into the running state.
@@ -1435,6 +1484,15 @@ _SseState: adt {
 # because the adt itself is shared).
 _ssehandle_event(jv: ref JValue, st: ref _SseState, req: ref AskRequest)
 {
+	# An error in the stream ({"error": {...}} in place of a chunk), as
+	# OpenAI sends one that comes after the 200 and as the CLI gates send
+	# a refused login or a spent quota: the answer is the error.  Taken
+	# for a chunk with no choices, it was an empty reply, which the agent
+	# was nudged to answer twice, and the user never told why.
+	if((errv := jv.get("error")) != nil) {
+		st.err = errtext(errv);
+		return;
+	}
 	# Usage
 	usagev := jv.get("usage");
 	if(usagev != nil) {
@@ -1496,6 +1554,8 @@ _ssehandle_event(jv: ref JValue, st: ref _SseState, req: ref AskRequest)
 					idxv := tc.get("index");
 					idx := 0;
 					if(idxv != nil) pick iv := idxv { Int => idx = int iv.value; }
+					if(idx < 0 || idx >= MAXBLOCKS)
+						continue;	# (see MAXBLOCKS)
 					while(listlen(st.tcids) <= idx) {
 						st.tcids = append(st.tcids, "");
 						st.tcnames = append(st.tcnames, "");
@@ -1519,8 +1579,25 @@ _ssehandle_event(jv: ref JValue, st: ref _SseState, req: ref AskRequest)
 # Build the final AskResponse from the accumulated SSE state.
 # Shared between the streaming driver (askopenaistream) and the
 # buffered fallback (parseopenaisseresponse).
+# An error value's words: its message, else its type, else its JSON.
+errtext(errv: ref JValue): string
+{
+	pick es := errv { String => return es.s; }
+	m := jstr(errv, "message");
+	t := jstr(errv, "type");
+	if(m != "" && t != "")
+		return t + ": " + m;
+	if(m != "")
+		return m;
+	if(t != "")
+		return t;
+	return "API error: " + errv.text();
+}
+
 _ssebuild_response(st: ref _SseState, req: ref AskRequest): (ref AskResponse, string)
 {
+	if(st.err != "")
+		return (nil, st.err);
 	if(st.tokens == 0)
 		st.tokens = estimatetokens(st.fulltext);
 
@@ -1563,9 +1640,7 @@ _ssebuild_response(st: ref _SseState, req: ref AskRequest): (ref AskResponse, st
 		rawargs := listget(st.tcargs, i);
 		# JSON verbatim; wirefmt escapes; flatten for legacy /tool is in calltool.
 		toolentries = wirefmt->encodetool(id, name, rawargs) :: toolentries;
-		inputjson := rawargs;
-		if(inputjson == "")
-			inputjson = "{}";
+		inputjson := objectjson(rawargs);
 		structblocks = ("{\"type\":\"tool_use\",\"id\":" + jquote(id) +
 			",\"name\":" + jquote(name) +
 			",\"input\":" + inputjson + "}") :: structblocks;
@@ -1579,7 +1654,7 @@ _ssebuild_response(st: ref _SseState, req: ref AskRequest): (ref AskResponse, st
 	response += joinrev(toolentries, "\n");
 	if(toolentries != nil)
 		response += "\n";
-	response += joinrev(textparts, "");
+	response += textafter(joinrev(textparts, ""));
 
 	return (ref AskResponse(response, structjson, st.tokens), nil);
 }
@@ -1622,6 +1697,10 @@ _ssedrain_lines(buf: array of byte, st: ref _SseState, req: ref AskRequest, ant:
 			continue;
 		}
 		_ssehandle_event(jv, st, req);
+		if(st.err != "") {
+			done = 1;
+			break;
+		}
 	}
 	# Anything from `start` onwards is the trailing partial line —
 	# return it so the caller carries it forward to the next read.
@@ -1652,7 +1731,7 @@ parseopenaisseresponse(body: string, req: ref AskRequest): (ref AskResponse, str
 	# in one go (askopenaistream's non-streaming peer, error fallback,
 	# or the existing fallback tests). For true incremental streaming,
 	# askopenaistream uses _ssehandle_event + _ssebuild_response directly.
-	st := ref _SseState("", 0, "", nil, nil, nil, 0);
+	st := ref _SseState("", 0, "", nil, nil, nil, 0, "");
 	lines := splitlines(body);
 	for(; lines != nil; lines = tl lines) {
 		line := hd lines;
@@ -1668,6 +1747,8 @@ parseopenaisseresponse(body: string, req: ref AskRequest): (ref AskResponse, str
 		if(jerr != nil)
 			continue;
 		_ssehandle_event(jv, st, req);
+		if(st.err != "")
+			break;
 	}
 	return _ssebuild_response(st, req);
 }
@@ -1748,7 +1829,7 @@ extracttexttoolcalls(content: string, tooldefs: list of ref ToolDef): (string, l
 	count := 0;
 	for(cl := calls; cl != nil; cl = tl cl)
 		count++;
-	sys->fprint(stderr, "llmclient: fallback tool parser: extracted %d tool calls from text\n", count);
+	sys->fprint(stderr(), "llmclient: fallback tool parser: extracted %d tool calls from text\n", count);
 
 	# Reverse calls to preserve original order
 	rev: list of (string, string, string);
@@ -2048,14 +2129,17 @@ extracttextcontent(response: string): string
 	if(!hasprefix(response, "STOP:"))
 		return response;
 
-	lines := splitlines(response);
+	# The STOP: line, the TOOL: lines after it, and then the text, all
+	# of it.  (Every line beginning STOP: or TOOL: was left out, so the
+	# answer's own lines that began so were lost from it.)
+	lines := tl splitlines(response);
+	while(lines != nil && hasprefix(hd lines, "TOOL:"))
+		lines = tl lines;
+	if(lines != nil && hd lines == "" && tl lines != nil && hasprefix(hd tl lines, "TOOL:"))
+		lines = tl lines;	# textafter's empty line
 	textlines: list of string;
-	for(; lines != nil; lines = tl lines) {
-		line := hd lines;
-		if(hasprefix(line, "STOP:") || hasprefix(line, "TOOL:"))
-			continue;
-		textlines = line :: textlines;
-	}
+	for(; lines != nil; lines = tl lines)
+		textlines = hd lines :: textlines;
 	return joinrev(textlines, "\n");
 }
 

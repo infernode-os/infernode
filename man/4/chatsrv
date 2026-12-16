@@ -1,0 +1,78 @@
+.TH CHATSRV 4
+.SH NAME
+chatsrv \- a chat room as a file: lines written reach everyone reading
+.SH SYNOPSIS
+.B mount {chatsrv}
+.I dir
+.SH DESCRIPTION
+.I Chatsrv
+serves a directory of two files through which the processes that have
+it mounted talk to each other.
+It serves 9P on its standard input, takes no arguments, keeps nothing
+on disk, dials nothing and runs nothing.
+.TF users
+.PD
+.TP
+.B msgs
+Opening it joins the room, under the user name the mount attached with.
+Each write is a message, sent to every open of the file, the writer's
+included, as
+.IB name ": " text \fR.
+Each read gives one message, waiting until there is one; nothing is
+added to the text, so a line break is the writer's.
+An open first reads the last few messages (six or seven) sent before
+it, its own arrival last.
+Arrivals and departures are messages too:
+.BI "+++ " name " has arrived"
+and
+.BI "--- " name " has left" \fR,
+with no line break after them.
+A second read on an open that already has one waiting is an error.
+.TP
+.B users
+Read-only: the names of the opens of
+.BR msgs ,
+a line each, a name as often as it has the file open.
+.PP
+Anyone who can open
+.B msgs
+(mode 666) reads everything said and writes under the name of their
+attach;
+.I chatsrv
+checks nothing more.
+An open that does not read misses nothing: its messages are kept until
+it does, for as long as it stays open.
+.SH EXAMPLES
+A room, a listener, and something said:
+.IP
+.EX
+mkdir -p /mnt/chat
+mount {chatsrv} /mnt/chat
+cat /mnt/chat/msgs &
+echo hello there > /mnt/chat/msgs
+cat /mnt/chat/users
+.EE
+.PP
+The listener prints
+.IP
+.EX
++++ inferno has arrived+++ inferno has arrivedinferno: hello there
+--- inferno has left
+.EE
+.PP
+The second arrival and the departure are
+.IR echo 's:
+a writer opens the file too.
+.SH SOURCE
+.B /appl/cmd/chatsrv.b
+.SH SEE ALSO
+.IR post (1),
+.IR styxservers (2)
+.SH BUGS
+The files' owner is always
+.BR inferno .
+.br
+A message is cut to the size of the read that takes it.
+.br
+Every message is kept in memory while any open that has not read it
+remains.

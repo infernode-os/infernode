@@ -127,6 +127,7 @@ struct RWlock
 	QLock	x;			/* Mutual exclusion lock */
 	QLock	k;			/* Lock for waiting writers */
 	int	readers;		/* Count of readers in lock */
+	int	writers;		/* writers holding or waiting, under l */
 };
 
 struct Talarm
@@ -320,10 +321,12 @@ struct Mnt
 	Chan	*c;		/* Channel to file service */
 	Proc	*rip;		/* Reader in progress */
 	Mntrpc	*queue;		/* Queue of pending requests on this channel */
+	Mntrpc	*held;		/* answered, their tags named by flushes still out (mntfree) */
 	ulong	id;		/* Multiplexer id for channel check */
 	Mnt	*list;		/* Free list */
 	int	flags;		/* cache */
 	int	msize;		/* data + IOHDRSZ */
+	int	deaf;		/* a dying Prog's call went unanswered: the next is not waited for (devmnt.c) */
 	char	*version;			/* 9P version */
 	Queue	*q;		/* input queue */
 };
@@ -630,8 +633,49 @@ extern  Queue	*kbdq;
 extern  Queue	*kscanq;
 extern  Ref	noteidalloc;
 extern  Queue	*printq;
+extern  Queue	*klogq;
 extern	uint	qiomaxatomic;
 extern	char*	statename[];
+
+/* The process table (sched.c), which proc.c and error.c read too. */
+typedef struct Procalloc Procalloc;
+struct Procalloc
+{
+	Lock	l;
+	Proc*	arena;
+	Proc*	free;
+};
+extern	Procalloc	procalloc;
+
+/* The kernel print queue (/dev/kprint): print.c writes it, devcons.c serves it. */
+typedef struct Kprintq Kprintq;
+struct Kprintq
+{
+	RWlock	rw;
+	Queue*	q;
+};
+extern	Kprintq	kprintq;
+extern	int	kbdraw;
+
+/* The debug keys (dbgkey.c), which devcons.c's keyboard runs. */
+typedef struct Dbgkey Dbgkey;
+struct Dbgkey
+{
+	Rune	r;
+	char	*m;
+	void	(*f)(Rune);
+	int	i;	/* function called at interrupt time */
+};
+typedef struct Dbg Dbg;
+struct Dbg
+{
+	Rendez	r;
+	Dbgkey	*work;
+	Dbgkey	keys[50];
+	int	nkeys;
+	int	on;
+};
+extern	Dbg	dbg;
 extern	char*	sysname;
 extern	Talarm	talarm;
 

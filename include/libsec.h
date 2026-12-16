@@ -15,15 +15,23 @@ enum
 	AESmaxrounds=	14
 };
 
+/*
+ * What setupAESstate leaves in a state's setup: unsigned, not an enum
+ * constant, which MSVC makes an int; 0xcafebabe then sign-extended into
+ * the 64-bit ulong (Windows' ulong) and matched aes.c's own check but
+ * not aesgcm.c's literal, so every AES-GCM state was refused there.
+ */
+#define	AESset	0xcafebabeU
+
 typedef struct AESstate AESstate;
 struct AESstate
 {
 	ulong	setup;
 	int	rounds;
 	int	keybytes;
-	uchar	key[AESmaxkey];		/* unexpanded key */
 	u32int	ekey[4*(AESmaxrounds + 1)];	/* encryption key */
-	u32int	dkey[4*(AESmaxrounds + 1)];	/* decryption key */
+	u32int	dkey[4*(AESmaxrounds + 1)];	/* decryption key (the equivalent inverse cipher's) */
+	u64int	bkey[8*(AESmaxrounds + 1)];	/* encryption key as bit planes (aes.c) */
 	uchar	ivec[AESbsize];	/* initialization vector */
 };
 
@@ -31,12 +39,8 @@ void	setupAESstate(AESstate *s, uchar key[], int keybytes, uchar *ivec);
 void	aesCBCencrypt(uchar *p, int len, AESstate *s);
 void	aesCBCdecrypt(uchar *p, int len, AESstate *s);
 void	aesEncryptBlock(AESstate *s, uchar pt[16], uchar ct[16]);
-
-/* ===================================================== */
-/* AES-CTR */
-/* ===================================================== */
-void	aesCTRencrypt(uchar *p, int len, AESstate *s);
-void	aesCTRdecrypt(uchar *p, int len, AESstate *s);
+void	aesCTR32(AESstate *s, const uchar ctr[16], uchar *p, ulong n);
+void	clearAESstate(AESstate *s);	/* when done with one: it holds the key */
 
 /* ===================================================== */
 /* AES-GCM */
@@ -47,7 +51,6 @@ struct AESGCMstate
 	AESstate	a;
 	uchar	hkey[AESbsize];		/* GHASH subkey */
 	uchar	J0[AESbsize];		/* pre-counter block */
-	u64int	htable[16*2];		/* precomputed GHASH table */
 };
 
 void	setupAESGCMstate(AESGCMstate *s, uchar *key, int keylen, uchar *iv, int ivlen);
@@ -130,7 +133,7 @@ int	p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen);
 int	p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen);
 
 /* ===================================================== */
-/* P-384 (secp384r1) ECDH + ECDSA verify */
+/* P-384 (secp384r1) ECDH + ECDSA */
 /* ===================================================== */
 typedef struct ECpoint384 ECpoint384;
 struct ECpoint384 {
@@ -138,6 +141,7 @@ struct ECpoint384 {
 	uchar y[48];
 };
 
+int	p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen);
 int	p384_ecdsa_verify(uchar sig[96], ECpoint384 *pub, uchar *hash, int hashlen);
 int	p384_keygen(uchar priv[48], ECpoint384 *pub);
 int	p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub);
@@ -153,112 +157,6 @@ int	secp256k1_recover(uchar pub[65], uchar *hash, int hashlen, uchar sig[65]);
 int	secp256k1_verify(uchar sig[64], uchar pub[65], uchar *hash, int hashlen);
 
 /* ===================================================== */
-/* Keccak-256 (Ethereum, pre-NIST padding) */
-/* ===================================================== */
-void	keccak256(const uchar *in, ulong inlen, uchar out[32]);
-
-/* ===================================================== */
-/* Blowfish Definitions */
-/* ===================================================== */
-
-enum
-{
-	BFbsize	= 8,
-	BFrounds	= 16
-};
-
-/* 16-round Blowfish */
-typedef struct BFstate BFstate;
-struct BFstate
-{
-	ulong	setup;
-
-	uchar	key[56];
-	uchar	ivec[8];
-
-	u32int 	pbox[BFrounds+2];
-	u32int	sbox[1024];
-};
-
-void	setupBFstate(BFstate *s, uchar key[], int keybytes, uchar *ivec);
-void	bfCBCencrypt(uchar*, int, BFstate*);
-void	bfCBCdecrypt(uchar*, int, BFstate*);
-void	bfECBencrypt(uchar*, int, BFstate*);
-void	bfECBdecrypt(uchar*, int, BFstate*);
-
-/* ===================================================== */
-/* DES definitions */
-/* ===================================================== */
-
-enum
-{
-	DESbsize=	8
-};
-
-/* single des */
-typedef struct DESstate DESstate;
-struct DESstate
-{
-	ulong	setup;
-	uchar	key[8];		/* unexpanded key */
-	ulong	expanded[32];	/* expanded key */
-	uchar	ivec[8];	/* initialization vector */
-};
-
-void	setupDESstate(DESstate *s, uchar key[8], uchar *ivec);
-void	des_key_setup(uchar[8], ulong[32]);
-void	block_cipher(ulong*, uchar*, int);
-void	desCBCencrypt(uchar*, int, DESstate*);
-void	desCBCdecrypt(uchar*, int, DESstate*);
-void	desECBencrypt(uchar*, int, DESstate*);
-void	desECBdecrypt(uchar*, int, DESstate*);
-
-/* for backward compatibility with 7 byte DES key format */
-void	des56to64(uchar *k56, uchar *k64);
-void	des64to56(uchar *k64, uchar *k56);
-void	key_setup(uchar[7], ulong[32]);
-
-/* triple des encrypt/decrypt orderings */
-enum {
-	DES3E=		0,
-	DES3D=		1,
-	DES3EEE=	0,
-	DES3EDE=	2,
-	DES3DED=	5,
-	DES3DDD=	7
-};
-
-typedef struct DES3state DES3state;
-struct DES3state
-{
-	ulong	setup;
-	uchar	key[3][8];		/* unexpanded key */
-	ulong	expanded[3][32];	/* expanded key */
-	uchar	ivec[8];		/* initialization vector */
-};
-
-void	setupDES3state(DES3state *s, uchar key[3][8], uchar *ivec);
-void	triple_block_cipher(ulong keys[3][32], uchar*, int);
-void	des3CBCencrypt(uchar*, int, DES3state*);
-void	des3CBCdecrypt(uchar*, int, DES3state*);
-void	des3ECBencrypt(uchar*, int, DES3state*);
-void	des3ECBdecrypt(uchar*, int, DES3state*);
-
-/* IDEA */
-typedef struct IDEAstate IDEAstate;
-struct IDEAstate
-{
-	uchar	key[16];
-	ushort	edkey[104];
-	uchar	ivec[8];
-};
-
-void	setupIDEAstate(IDEAstate*, uchar*, uchar*);
-void	idea_key_setup(uchar*, ushort*);
-void	idea_cipher(ushort*, uchar*, int);
-
-
-/* ===================================================== */
 /* digests */
 /* ===================================================== */
 
@@ -266,7 +164,6 @@ enum
 {
 	/* digest lengths */
 	SHA1dlen=	20,
-	MD4dlen=	16,
 	MD5dlen=	16,
 
 	SHA224dlen=	28,
@@ -297,11 +194,9 @@ struct DigestState
 typedef struct DigestState SHAstate;	/* obsolete name */
 typedef struct DigestState SHA1state;
 typedef struct DigestState MD5state;
-typedef struct DigestState MD4state;
 typedef struct DigestState SHA256state;
 typedef struct DigestState SHA512state;
 
-DigestState* md4(uchar*, ulong, uchar*, DigestState*);
 DigestState* md5(uchar*, ulong, uchar*, DigestState*);
 DigestState* sha1(uchar*, ulong, uchar*, DigestState*);
 DigestState* sha224(uchar*, ulong, uchar*, DigestState*);
@@ -312,11 +207,34 @@ DigestState* hmac_md5(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 DigestState* hmac_sha1(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 DigestState* hmac_sha256(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 DigestState* hmac_sha384(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
+
+/* a signature's nonce: RFC 6979 3.2 with 3.6's additional data (nonce.c) */
+typedef struct Noncestate Noncestate;
+struct Noncestate
+{
+	int	hlen;
+	int	used;
+	uchar	k[SHA512dlen];
+	uchar	v[SHA512dlen];
+};
+int	noncehlen(int nbits);
+void	noncestart(Noncestate*, int hlen, uchar *x, int nx, uchar *h1, int nh, uchar *extra, int nextra);
+void	noncenext(Noncestate*, uchar *t, int n);
+void	nonceclear(Noncestate*);
+int	mpnoncestart(Noncestate*, mpint *x, mpint *m, mpint *q, uchar *extra, int nextra);
+int	mpnoncenext(Noncestate*, mpint *q, mpint *k);
+
+/* HMAC_DRBG, SHA-512, SP 800-90A 10.1.2 (hmacdrbg.c): K and V the caller's */
+enum
+{
+	HMACDRBGlen	= SHA512dlen,	/* K and V, each */
+	HMACDRBGmax	= 64*1024,	/* the most one Generate gives (2^19 bits) */
+};
+void	hmacdrbginit(uchar *k, uchar *v, uchar *e, int ne, uchar *nonce, int nn, uchar *ps, int nps);
+void	hmacdrbgreseed(uchar *k, uchar *v, uchar *e, int ne);
+void	hmacdrbggen(uchar *k, uchar *v, uchar *p, int n);
+int	hmacdrbgcheck(void);
 DigestState* hmac_sha512(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
-char* md5pickle(MD5state*);
-MD5state* md5unpickle(char*);
-char* sha1pickle(SHA1state*);
-SHA1state* sha1unpickle(char*);
 
 /* ===================================================== */
 /* SHA-3 / SHAKE (FIPS 202) */
@@ -332,13 +250,22 @@ typedef struct SHA3state SHA3state;
 struct SHA3state
 {
 	u64int	a[25];		/* Keccak state (5x5 x 64-bit) */
-	uchar	buf[200];	/* rate buffer */
 	int	rate;		/* rate in bytes */
-	int	pt;		/* buffer position */
+	int	pt;		/* position in the block */
 	int	mdlen;		/* output length (0 for XOF) */
+	int	phase;		/* absorbing, or padded and squeezing */
 };
 
+/*
+ * A SHAKE is init, absorb any number of times, finalize, squeeze any
+ * number of times.  Out of turn: a squeeze with no finalize finalizes
+ * first, and an absorb after it takes nothing.  A state that absorbed a
+ * secret is the caller's to clear (secureZero): Keccak's permutation
+ * runs backwards.  The one-call forms clear their own.
+ */
+
 void	sha3_256(const uchar *in, ulong inlen, uchar out[32]);
+void	keccak256(const uchar *in, ulong inlen, uchar out[32]);	/* Ethereum's: SHA3-256 with the Keccak submission's padding */
 void	sha3_512(const uchar *in, ulong inlen, uchar out[64]);
 void	shake128_init(SHA3state *s);
 void	shake128_absorb(SHA3state *s, const uchar *in, ulong inlen);
@@ -418,12 +345,29 @@ enum
 	MLDSA87_SIGLEN=		4627,
 };
 
+/*
+ * FIPS 204's external interface (Algorithms 1, 2, 3): the pure, hedged
+ * signature, of msg under an empty context string, or (_ctx) under one
+ * of up to 255 bytes.  sign: 0, or -1 with nothing in sig; verify: 1 or 0.
+ */
 int	mldsa65_keygen(uchar *pk, uchar *sk);
 int	mldsa65_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk);
+int	mldsa65_sign_ctx(uchar *sig, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *sk);
 int	mldsa65_verify(const uchar *sig, const uchar *msg, ulong msglen, const uchar *pk);
+int	mldsa65_verify_ctx(const uchar *sig, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *pk);
 int	mldsa87_keygen(uchar *pk, uchar *sk);
 int	mldsa87_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk);
+int	mldsa87_sign_ctx(uchar *sig, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *sk);
 int	mldsa87_verify(const uchar *sig, const uchar *msg, ulong msglen, const uchar *pk);
+int	mldsa87_verify_ctx(const uchar *sig, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *pk);
+/*
+ * its internal one (Algorithms 6, 7, 8), for known-answer tests only:
+ * set is 65 or 87, the randomness is an argument, mp is M' whole, and
+ * mu, when not nil, is used in place of H(tr || mp)
+ */
+int	mldsa_keygen_internal(int set, uchar *pk, uchar *sk, const uchar xi[32]);
+int	mldsa_sign_internal(int set, uchar *sig, const uchar *mp, ulong mplen, const uchar *mu, const uchar rnd[32], const uchar *sk);
+int	mldsa_verify_internal(int set, const uchar *sig, const uchar *mp, ulong mplen, const uchar *mu, const uchar *pk);
 
 /* internal NTT/poly functions used across mldsa_*.c files */
 int32	mldsa_barrett_reduce(int32 a);
@@ -452,12 +396,30 @@ enum
 	SLHDSA256S_SIGLEN=	29792,
 };
 
+/*
+ * FIPS 205's external interface (Algorithms 21, 22, 24): the pure,
+ * hedged signature, of msg under an empty context string, or (_ctx)
+ * under one of up to 255 bytes.  sign: 0, or -1 with sig cleared;
+ * verify: 1 or 0.
+ */
 int	slhdsa192s_keygen(uchar *pk, uchar *sk);
 int	slhdsa192s_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk);
+int	slhdsa192s_sign_ctx(uchar *sig, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *sk);
 int	slhdsa192s_verify(const uchar *sig, ulong siglen, const uchar *msg, ulong msglen, const uchar *pk);
+int	slhdsa192s_verify_ctx(const uchar *sig, ulong siglen, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *pk);
 int	slhdsa256s_keygen(uchar *pk, uchar *sk);
 int	slhdsa256s_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk);
+int	slhdsa256s_sign_ctx(uchar *sig, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *sk);
 int	slhdsa256s_verify(const uchar *sig, ulong siglen, const uchar *msg, ulong msglen, const uchar *pk);
+int	slhdsa256s_verify_ctx(const uchar *sig, ulong siglen, const uchar *msg, ulong msglen, const uchar *ctx, int ctxlen, const uchar *pk);
+/*
+ * its internal one (Algorithms 18, 19, 20), for known-answer tests
+ * only: set is 192 or 256, the seeds and addrnd are n bytes (24 or 32),
+ * mp is M' whole, and with addrnd nil the signature is deterministic
+ */
+int	slhdsa_keygen_internal(int set, uchar *pk, uchar *sk, const uchar *skseed, const uchar *skprf, const uchar *pkseed);
+int	slhdsa_sign_internal(int set, uchar *sig, const uchar *mp, ulong mplen, const uchar *addrnd, const uchar *sk);
+int	slhdsa_verify_internal(int set, const uchar *sig, ulong siglen, const uchar *mp, ulong mplen, const uchar *pk);
 
 /* internal SLH-DSA functions used across slhdsa_*.c files */
 void	slhdsa_adrs_init(uchar*);
@@ -474,30 +436,30 @@ void	slhdsa_F(uchar*, int, const uchar*, int, const uchar*, const uchar*, int);
 void	slhdsa_H(uchar*, int, const uchar*, int, const uchar*, const uchar*, int, const uchar*, int);
 void	slhdsa_Tl(uchar*, int, const uchar*, int, const uchar*, const uchar*, int);
 void	slhdsa_PRF(uchar*, int, const uchar*, int, const uchar*, int, const uchar*);
-void	slhdsa_PRF_msg(uchar*, int, const uchar*, int, const uchar*, int, const uchar*, ulong);
-void	slhdsa_H_msg(uchar*, int, const uchar*, int, const uchar*, int, const uchar*, int, const uchar*, ulong);
-void	slhdsa_wots_pkgen(uchar*, int, const uchar*, int, const uchar*, int, uchar*);
-void	slhdsa_wots_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, uchar*);
-void	slhdsa_wots_pk_from_sig(uchar*, int, const uchar*, const uchar*, const uchar*, int, uchar*);
+void	slhdsa_PRF_msg(uchar*, int, const uchar*, int, const uchar*, int, const uchar*, int, const uchar*, ulong);
+void	slhdsa_H_msg(uchar*, int, const uchar*, int, const uchar*, int, const uchar*, int, const uchar*, int, const uchar*, ulong);
+int	slhdsa_wots_pkgen(uchar*, int, const uchar*, int, const uchar*, int, uchar*);
+int	slhdsa_wots_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, uchar*);
+int	slhdsa_wots_pk_from_sig(uchar*, int, const uchar*, const uchar*, const uchar*, int, uchar*);
 int	slhdsa_wots_len(int);
-void	slhdsa_fors_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, uchar*, int, int);
-void	slhdsa_fors_pk_from_sig(uchar*, int, const uchar*, const uchar*, const uchar*, int, uchar*, int, int);
+int	slhdsa_fors_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, uchar*, int, int);
+int	slhdsa_fors_pk_from_sig(uchar*, int, const uchar*, const uchar*, const uchar*, int, uchar*, int, int);
 int	slhdsa_treehash(uchar*, uchar*, int, const uchar*, int, const uchar*, int, u32int, u64int, int, int);
-void	slhdsa_xmss_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, u32int, u64int, int, int);
-void	slhdsa_xmss_root_from_sig(uchar*, int, const uchar*, int, const uchar*, const uchar*, int, u32int, u64int, int);
-void	slhdsa_ht_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, u64int, u32int, int, int);
+int	slhdsa_xmss_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, u32int, u64int, int, int);
+int	slhdsa_xmss_root_from_sig(uchar*, int, const uchar*, int, const uchar*, const uchar*, int, u32int, u64int, int);
+int	slhdsa_ht_sign(uchar*, int, const uchar*, const uchar*, int, const uchar*, int, u64int, u32int, int, int);
 int	slhdsa_ht_verify(const uchar*, int, const uchar*, const uchar*, int, const uchar*, u64int, u32int, int, int);
 
 /* ===================================================== */
 /* random number generation */
 /* ===================================================== */
 void	genrandom(uchar *buf, int nbytes);
+int	genrandomtry(uchar *buf, int nbytes);	/* 0 ok, -1 no secure source and nothing given (never aborts, never waits for ever) */
 void	_genrandomqlock(void);
 void	_genrandomqunlock(void);
 void	prng(uchar *buf, int nbytes);
 int	prngtry(uchar *buf, int nbytes);	/* 0 ok, -1 no secure source (never aborts) */
 ulong	fastrand(void);
-ulong	nfastrand(ulong);
 
 /* ===================================================== */
 /* secure memory clearing */
@@ -508,15 +470,20 @@ void	secureZero(void *buf, ulong nbytes);
 /* primes */
 /* ===================================================== */
 void	genprime(mpint *p, int n, int accuracy); /* generate an n bit probable prime */
-void	gensafeprime(mpint *p, mpint *alpha, int n, int accuracy);	/* prime and generator */
+/* the searches for a prime, stopped when stop() says so (-1): genprime.c */
+extern int	(*secstop)(void);
+int	genprimestop(mpint *p, int n, int accuracy, int (*stop)(void));
+int	gensafeprimestop(mpint *p, mpint *alpha, int n, int accuracy, int (*stop)(void));
+int	genstrongprimestop(mpint *p, int n, int accuracy, int (*stop)(void));
+int	gensafeprime(mpint *p, mpint *alpha, int n, int accuracy);	/* prime and generator; -1 if none was found, or secstop said to stop */
 int	getdhparams(int bits, mpint *p, mpint *alpha);	/* get pre-computed RFC 3526 params */
-void	genstrongprime(mpint *p, int n, int accuracy);	/* generate an n bit strong prime */
+int	genstrongprime(mpint *p, int n, int accuracy);	/* generate an n bit strong prime; -1 if secstop said to stop */
 void	DSAprimes(mpint *q, mpint *p, uchar seed[SHA1dlen]);
 int	probably_prime(mpint *n, int nrep);	/* miller-rabin test */
 int	smallprimetest(mpint *p);		/* returns -1 if not prime, 0 otherwise */
 
 /* ===================================================== */
-/* rc4 */
+/* rc4: kept for PDFs encrypted with it (appl/lib/pdf.b), and for nothing else */
 /* ===================================================== */
 typedef struct RC4state RC4state;
 struct RC4state
@@ -536,7 +503,6 @@ void	rc4back(RC4state*, int);
 /* ===================================================== */
 typedef struct RSApub RSApub;
 typedef struct RSApriv RSApriv;
-typedef struct PEMChain PEMChain;
 
 /* public/encryption key */
 struct RSApub
@@ -560,12 +526,6 @@ struct RSApriv
 	mpint	*c2;	/* (inv p) mod q */
 };
 
-struct PEMChain{
-	PEMChain *next;
-	uchar *pem;
-	int pemlen;
-};
-
 RSApriv*	rsagen(int nlen, int elen, int rounds);
 RSApriv*	rsafill(mpint *n, mpint *e, mpint *d, mpint *p, mpint *q);
 mpint*		rsaencrypt(RSApub *k, mpint *in, mpint *out);
@@ -575,15 +535,6 @@ void		rsapubfree(RSApub*);
 RSApriv*	rsaprivalloc(void);
 void		rsaprivfree(RSApriv*);
 RSApub*		rsaprivtopub(RSApriv*);
-RSApub*		X509toRSApub(uchar*, int, char*, int);
-RSApriv*	asn1toRSApriv(uchar*, int);
-void		asn1dump(uchar *der, int len);
-uchar*		decodePEM(char *s, char *type, int *len, char **new_s);
-PEMChain*	decodepemchain(char *s, char *type);
-uchar*		X509gen(RSApriv *priv, char *subj, ulong valid[2], int *certlen);
-uchar*		X509req(RSApriv *priv, char *subj, int *certlen);
-char*		X509verify(uchar *cert, int ncert, RSApub *pk);
-void		X509dump(uchar *cert, int ncert);
 
 /* ===================================================== */
 /* elgamal */
@@ -614,10 +565,12 @@ struct EGsig
 };
 
 EGpriv*		eggen(int nlen, int rounds);
-mpint*		egencrypt(EGpub *k, mpint *in, mpint *out);	/* deprecated */
-mpint*		egdecrypt(EGpriv *k, mpint *in, mpint *out);
 EGsig*		egsign(EGpriv *k, mpint *m);
+EGsig*		egsignrnd(EGpriv *k, mpint *m, uchar *rnd, int nrnd);	/* the nonce's random bytes given: none, RFC 6979's own */
 int		egverify(EGpub *k, EGsig *sig, mpint *m);
+int		egpubvalid(EGpub *k);		/* 0 if signatures may be checked with k: see egverify.c */
+int		egsafeprime(mpint *p);		/* 0 if p and (p-1)/2 are prime */
+void		egsecret(EGpriv *k);		/* a secret and public value for k's p and alpha */
 EGpub*		egpuballoc(void);
 void		egpubfree(EGpub*);
 EGpriv*		egprivalloc(void);
@@ -655,8 +608,10 @@ struct DSAsig
 	mpint	*r, *s;
 };
 
-DSApriv*	dsagen(DSApub *opub);	/* opub not checked for consistency! */
+DSApriv*	dsagen(DSApub *opub);
+int		dsaparamsok(mpint *p, mpint *q);	/* 0 if p and q can be a key's: see dsagen.c */	/* opub not checked for consistency! */
 DSAsig*		dsasign(DSApriv *k, mpint *m);
+DSAsig*		dsasignrnd(DSApriv *k, mpint *m, uchar *rnd, int nrnd);	/* the nonce's random bytes given: none, RFC 6979's own */
 int		dsaverify(DSApub *k, DSAsig *sig, mpint *m);
 DSApub*		dsapuballoc(void);
 void		dsapubfree(DSApub*);
@@ -665,33 +620,3 @@ void		dsaprivfree(DSApriv*);
 DSAsig*		dsasigalloc(void);
 void		dsasigfree(DSAsig*);
 DSApub*		dsaprivtopub(DSApriv*);
-
-/* ===================================================== */
-/* TLS */
-/* ===================================================== */
-typedef struct Thumbprint{
-	struct Thumbprint *next;
-	uchar sha1[SHA1dlen];
-} Thumbprint;
-
-typedef struct TLSconn{
-	char dir[40];  /* connection directory */
-	uchar *cert;   /* certificate (local on input, remote on output) */
-	uchar *sessionID;
-	int certlen, sessionIDlen;
-	int (*trace)(char*fmt, ...);
-	PEMChain *chain; /* optional extra certificate evidence for servers to present */
-} TLSconn;
-
-/* tlshand.c */
-int tlsClient(int fd, TLSconn *c);
-int tlsServer(int fd, TLSconn *c);
-
-/* thumb.c */
-Thumbprint* initThumbprints(char *ok, char *crl);
-void	freeThumbprints(Thumbprint *ok);
-int		okThumbprint(uchar *sha1, Thumbprint *ok);
-
-/* readcert.c */
-uchar	*readcert(char *filename, int *pcertlen);
-PEMChain *readcertchain(char *filename);

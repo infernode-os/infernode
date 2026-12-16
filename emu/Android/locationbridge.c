@@ -130,7 +130,10 @@ Java_io_infernode_InfernodeLocationBridge_nativeFix(JNIEnv *env, jclass cls,
 	jboolean hasalt, jdouble alt,
 	jboolean hasspeed, jdouble speed,
 	jboolean hascourse, jdouble course,
-	jdouble hacc, jdouble vacc, jlong utcms)
+	jdouble hacc, jdouble vacc, jlong utcms,
+	jboolean hasheading, jdouble heading,
+	jboolean hasmheading, jdouble mheading,
+	jboolean hasbaro, jdouble baroalt)
 {
 	LocFix f;
 
@@ -148,6 +151,12 @@ Java_io_infernode_InfernodeLocationBridge_nativeFix(JNIEnv *env, jclass cls,
 	f.hacc = hacc;
 	f.vacc = vacc;
 	f.utcms = utcms;
+	f.hasheading = hasheading;
+	f.heading = heading;
+	f.hasmheading = hasmheading;
+	f.mheading = mheading;
+	f.hasbaro = hasbaro;
+	f.baroalt = baroalt;
 	locationbridge_post_fix(&f);
 }
 

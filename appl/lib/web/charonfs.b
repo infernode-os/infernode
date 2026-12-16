@@ -33,14 +33,14 @@ include "post9p.m";
 include "web/charonfs.m";
 
 Qroot, Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent,
-Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors: con iota;
+Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden: con iota;
 
-rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors};
+rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden};
 nodefiles := array[] of {Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren};
 
 names := array[] of {
 	"/", "ctl", "url", "title", "status", "text", "links", "forms", "find", "image", "event",
-	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors",
+	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors", "selection", "history", "request", "hidden",
 };
 
 # an open event file
@@ -48,6 +48,7 @@ Evq: adt {
 	srv:	ref Styxserver;	# the connection it is open on
 	fid:	int;
 	lines:	list of string;	# reversed
+	n:	int;	# of them
 	reads:	list of ref Tmsg.Read;	# waiting, reversed
 };
 
@@ -55,7 +56,19 @@ sess: ref Session;
 display: ref Display;
 user: string;
 query: string;	# the last thing written to find
+seltext: string;	# the text selected, by ctl's select
 evqs: list of ref Evq;
+
+# A command is one write to ctl, and a write longer than a 9P message
+# reaches us as several: the rest of a long "set" was run as a command
+# of its own ("open ..." in a value typed for a page went there).  A
+# command longer than any client's message is cut short of is refused,
+# so the first piece of a cut write is, and the writer told.
+Maxctl: con 8000;
+# Lines kept for a reader of event that is not reading.
+Maxevents: con 1024;
+# A view's sides: image is this many pixels, four bytes each.
+Maxside: con 4096;
 
 init(): string
 {
@@ -210,7 +223,10 @@ Serve:
 			q := hd l;
 			if(q.srv != srv)
 				continue;
+			if(q.n >= Maxevents)
+				dropoldest(q);
 			q.lines = e :: q.lines;
+			q.n++;
 			drain(srv, q);
 		}
 	}
@@ -233,8 +249,8 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			break;
 		t := ftype(f.path);
 		if(t == Qevent)
-			evqs = ref Evq(srv, f.fid, nil, nil) :: evqs;
-		else if(t != Qctl && t != Qfind && (f.qtype & Sys->QTDIR) == 0)
+			evqs = ref Evq(srv, f.fid, nil, 0, nil) :: evqs;
+		else if(t != Qctl && t != Qfind && t != Qreq && (f.qtype & Sys->QTDIR) == 0)
 			f.data = contents(t, fnode(f.path));
 	Read =>
 		(f, err) := srv.canread(m);
@@ -270,6 +286,10 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			srv.reply(ref Rmsg.Error(m.tag, err));
 			break;
 		}
+		if(len m.data > Maxctl) {
+			srv.reply(ref Rmsg.Error(m.tag, sys->sprint("write too long: %d bytes at most", Maxctl)));
+			return;
+		}
 		s := string m.data;
 		while(len s > 0 && (s[len s - 1] == '\n' || s[len s - 1] == ' '))
 			s = s[0:len s - 1];
@@ -281,6 +301,9 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			}
 		Qfind =>
 			query = s;
+		Qreq =>
+			# this fid's answer: the request the command would post
+			f.data = array of byte sess.request(s);
 		* =>
 			srv.reply(ref Rmsg.Error(m.tag, Eperm));
 			return;
@@ -343,6 +366,7 @@ drain(srv: ref Styxserver, q: ref Evq)
 		m := hd reads;
 		b := array of byte (hd lines + "\n");
 		lines = tl lines;
+		q.n--;
 		if(len b > m.count)
 			b = b[0:m.count];
 		srv.reply(ref Rmsg.Read(m.tag, b));
@@ -353,6 +377,18 @@ drain(srv: ref Styxserver, q: ref Evq)
 	q.lines = nil;
 	for(; lines != nil; lines = tl lines)
 		q.lines = hd lines :: q.lines;
+}
+
+# The oldest line goes.
+dropoldest(q: ref Evq)
+{
+	r: list of string;
+	for(l := q.lines; l != nil && tl l != nil; l = tl l)
+		r = hd l :: r;
+	q.lines = nil;
+	for(; r != nil; r = tl r)
+		q.lines = hd r :: q.lines;
+	q.n--;
 }
 
 ctl(s: string): string
@@ -367,6 +403,11 @@ ctl(s: string): string
 		return sess.goback();
 	"forward" =>
 		return sess.goforward();
+	"history" =>
+		n := int arg;
+		if(n == 0)
+			return "usage: history n (n < 0 back, n > 0 forward)";
+		return sess.gohistory(n);
 	"reload" =>
 		sess.reload();
 	"stop" =>
@@ -374,24 +415,48 @@ ctl(s: string): string
 	"follow" =>
 		return sess.follow(num(arg));
 	"click" =>
-		return sess.click(num(arg));
+		(n, a) := split(arg);
+		sess.approve(a);
+		e := sess.click(num(n));
+		sess.approve(nil);
+		return e;
 	"set" =>
 		(n, v) := split(arg);
 		return sess.set(num(n), v);
 	"submit" =>
-		(f, b) := split(arg);
-		return sess.submit(num(f), num(b));
+		(f, rest) := split(arg);
+		(b, a) := split(rest);
+		sess.approve(a);
+		e := sess.submit(num(f), num(b));
+		sess.approve(nil);
+		return e;
+	"signin" =>
+		(f, user) := split(arg);
+		return sess.signin(num(f), user);
+	"gate" =>
+		if(arg != "on")
+			return "usage: gate on";
+		sess.gateon();
 	"width" =>
-		if(num(arg) <= 0)
+		if(num(arg) <= 0 || num(arg) > Maxside)
 			return "bad width";
 		sess.resize(num(arg), sess.height);
 	"size" =>
 		(nil, l) := sys->tokenize(arg, "x ");
 		if(len l != 2 || num(hd l) <= 0 || num(hd tl l) <= 0)
 			return "usage: size <w>x<h>";
+		if(num(hd l) > Maxside || num(hd tl l) > Maxside)
+			return sys->sprint("size: %d pixels a side at most", Maxside);
 		sess.resize(num(hd l), num(hd tl l));
 	"scroll" =>
 		sess.scrollto(num(arg));
+	"select" =>
+		return select(arg);
+	"zoom" =>
+		r := real arg;
+		if(r <= 0.0)
+			return "usage: zoom ratio";
+		sess.zoom(r);
 	"images" or "fonts" or "effects" or "scripts" =>
 		return sess.configure(cmd + " " + arg);
 	"loadimages" =>
@@ -400,6 +465,52 @@ ctl(s: string): string
 		return browser->savesettings();
 	* =>
 		return "unknown command " + cmd;
+	}
+	return nil;
+}
+
+# the pages back (-n) and forward (n) of this one (0), a line each,
+# the furthest back first
+histtext(): string
+{
+	# back is nearest first: each line goes before the ones after it
+	s := "";
+	i := -1;
+	for(l := sess.back; l != nil; l = tl l)
+		s = sys->sprint("%d %s\n", i--, (hd l).t0) + s;
+	if(sess.url != "")
+		s += "0 " + sess.url + "\n";
+	i = 1;
+	for(l = sess.fwd; l != nil; l = tl l)
+		s += sys->sprint("%d %s\n", i++, (hd l).t0);
+	return s;
+}
+
+# select x0 y0 x1 y1, select word x y, select all, select none:
+# points in the page's coordinates, as box and find give them
+select(arg: string): string
+{
+	(nil, l) := sys->tokenize(arg, " \t");
+	n := array[len l] of int;
+	w := "";
+	if(l != nil)
+		w = hd l;
+	for(i := 0; l != nil; l = tl l)
+		n[i++] = num(hd l);
+	case w {
+	"all" =>
+		(seltext, nil) = sess.selection((0, 0), (0, 0), 0, 1);
+	"none" =>
+		seltext = nil;
+	"word" =>
+		if(len n != 3)
+			return "usage: select word x y";
+		p := Point(n[1], n[2]);
+		(seltext, nil) = sess.selection(p, p, 1, 0);
+	* =>
+		if(len n != 4)
+			return "usage: select x0 y0 x1 y1 | word x y | all | none";
+		(seltext, nil) = sess.selection((n[0], n[1]), (n[2], n[3]), 0, 0);
 	}
 	return nil;
 }
@@ -416,6 +527,8 @@ contents(t, n: int): array of byte
 		s = sess.status + "\n";
 	Qtext =>
 		s = sess.text();
+	Qhidden =>
+		s = sess.hidden();
 	Qlinks =>
 		s = browser->linkstext(sess.links());
 	Qforms =>
@@ -430,12 +543,18 @@ contents(t, n: int): array of byte
 	Qerrors =>
 		if(sess.pg != nil)
 			s = lines(sess.pg.errors);
+	Qsel =>
+		s = seltext;
+	Qhist =>
+		s = histtext();
 	Qtag or Qattrs or Qntext or Qstyle or Qbox or Qchildren =>
 		(r, nil) := sess.dom(n, names[t]);
 		s = r;
 	}
 	return array of byte s;
 }
+
+IMAGEWAIT: con 100;	# paints tried, each waiting up to 100ms for the page
 
 # the viewport as an image(6)
 image(): array of byte
@@ -445,7 +564,12 @@ image(): array of byte
 	img := display.newimage(Rect((0, 0), (sess.width, sess.height)), Draw->RGB24, 0, Draw->White);
 	if(img == nil)
 		return nil;
-	sess.paint(img, Point(0, sess.scroll));
+	# the page's scripts may hold it: the window keeps what it showed
+	# then, but a reader of this file has nothing else, and was given a
+	# blank page (usa.gov's, while its scripts ran on after it loaded).
+	# It waits for them, a while.
+	for(i := 0; !sess.paint(img, Point(0, sess.scroll)) && i < IMAGEWAIT; i++)
+		;
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0)
 		return nil;
@@ -519,7 +643,7 @@ dirgen(p: big): (ref Sys->Dir, string)
 		return (dir(p, string n, 8r555), nil);
 	Qctl =>
 		return (dir(p, names[t], 8r222), nil);
-	Qfind =>
+	Qfind or Qreq =>
 		return (dir(p, names[t], 8r666), nil);
 	}
 	if(t < len names)

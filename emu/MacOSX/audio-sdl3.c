@@ -169,9 +169,15 @@ ensure_sdl_audio(void)
 	 * this, SDL3 sometimes silently falls back to a dummy driver
 	 * when run from a non-GUI process on macOS, which then surfaces
 	 * as "No default audio device available" instead of the more
-	 * obvious "no audio backend available."
+	 * obvious "no audio backend available."  Only where there is
+	 * CoreAudio: this file is Android's driver too (emu/Android
+	 * includes it), and there the hint left no driver at all
+	 * ("Audio target 'coreaudio' not available"): every open of
+	 * the microphone or the speaker was "permission denied".
 	 */
+#ifdef __APPLE__
 	SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "coreaudio");
+#endif
 	if(!SDL_Init(SDL_INIT_AUDIO)) {
 		fprint(2, "audio-sdl3: SDL_Init(SDL_INIT_AUDIO) failed: %s\n",
 			SDL_GetError());
@@ -214,7 +220,9 @@ open_stream(SDL_AudioDeviceID dev, Audio_d *fmt)
 			 */
 			SDL_QuitSubSystem(SDL_INIT_AUDIO);
 			sdl_audio_inited = 0;
+#ifdef __APPLE__
 			SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "coreaudio");
+#endif
 			if(SDL_Init(SDL_INIT_AUDIO)) {
 				sdl_audio_inited = 1;
 				s = SDL_OpenAudioDeviceStream(dev, &spec, NULL, NULL);
@@ -407,9 +415,10 @@ audio_ctl_write(Chan *c, void *va, long n, vlong off)
 	 * leaves the live av untouched. audioparse mutates only the
 	 * fields the verb mentions, so we start from a copy of av. */
 	tmp = av;
+	/* audioparse says 1 or 0, never less: a bad line was taken as a good one */
 	r = audioparse((char*)va, (int)n, &tmp);
-	if(r < 0)
-		error("audio ctl: bad verb");
+	if(r == 0)
+		error(Ebadarg);
 
 	/* Apply: if rate/chan/bits changed on the input side and a stream
 	 * is open, we'd need to reopen it. For v0 we only reopen on

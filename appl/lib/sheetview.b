@@ -478,8 +478,11 @@ fg(v: ref View): ref Image
 # Sheet n, at sr on dst, the part of it in fr
 paintsheet(v: ref View, n: int, sr, fr: Rect)
 {
+	# nothing to paint where the two only touch, or the view has no
+	# room (a window squeezed to its tag): its images were asked for
+	# with no area and refused ("bad rectangle")
 	(vis, ok) := sr.clip(fr);
-	if(!ok)
+	if(!ok || vis.dx() <= 0 || vis.dy() <= 0)
 		return;
 	dst := v.dst;
 	scalable := v.eng->scalable(v.h);

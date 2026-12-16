@@ -1,0 +1,32 @@
+agentcampaign codex, model default: 30 scenarios, 144 checks, 0 failed, 1083s
+research   ok     16s  3 requests
+edit       ok     32s  19 requests
+fanout     ok     25s  8 requests
+compact    ok    437s  42 requests
+midturn    ok     93s  15 requests
+huge       ok     13s  2 requests
+errors     ok     19s  5 requests
+cancel     ok     33s  3 requests
+restart    ok     19s  3 requests
+revoked    ok     20s  4 requests
+crowd      ok     18s  12 requests
+think      ok      9s  3 requests
+unicode    ok     13s  3 requests
+long       ok     14s  2 requests
+steps      ok     13s  5 requests
+inject     ok     10s  2 requests
+bigprompt  ok      9s  2 requests
+protocol   ok     10s  2 requests
+reset      ok     11s  2 requests
+persona    ok     25s  6 requests
+brief      ok     11s  3 requests
+sweep      ok    805s  61 requests
+gauntlet   ok    177s  31 requests
+window     ok     31s  5 requests
+recall     ok     78s  10 requests
+parallel   ok     14s  2 requests
+hostile    ok     12s  3 requests
+spawnmany  ok     35s  12 requests
+spawnrestart ok     43s  3 requests
+deeptree   ok     16s  3 requests
+gate at the end: {"status": "ok", "backend": "codex-cli", "held_turns": 0, "conversations": 1, "busy": 0, "stateless": false, "session_stateless": false, "mode": "app-server", "effort": "cli", "turn_timeout_seconds": 900.0, "idle_timeout_seconds": 300.0, "hardened": true, "sandbox": "read-only", "exec_flags": ["--sa

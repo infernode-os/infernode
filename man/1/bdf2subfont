@@ -1,0 +1,99 @@
+.TH BDF2SUBFONT 1
+.SH NAME
+bdf2subfont \- convert a range of a BDF bitmap font to a subfont file
+.SH SYNOPSIS
+.B bdf2subfont
+.B -start
+.I n
+.B -end
+.I n
+[
+.B -dw
+.I width
+] [
+.B -info
+]
+.I in.bdf
+.I out.subfont
+.SH DESCRIPTION
+.I Bdf2subfont
+reads a font in Adobe's Bitmap Distribution Format (the text format X11
+bitmap fonts are published in) and writes the characters whose
+.B ENCODING
+lies from
+.B -start
+to
+.B -end
+inclusive, both required, as one subfont in the format of
+.IR font (6):
+an uncompressed
+.IR image (6)
+strip of the glyphs, 8 bits a pixel
+.RB ( k8 ,
+ink 255 and background 0), then the subfont header and the table of
+character positions.
+The ascent is the font's
+.B FONT_ASCENT
+and the height that plus its
+.BR FONT_DESCENT ;
+each glyph's place, bearing and advance come from its
+.B BBX
+and
+.BR DWIDTH .
+.PP
+The numbers
+.I n
+are decimal, or hexadecimal after
+.BR 0x .
+A code in the range with no glyph in the file gets no ink and an
+advance of
+.I width
+pixels (default 0).
+.PP
+It reports the range, how many of its codes had glyphs, and the height
+and ascent on its standard error.
+With
+.B -info
+it stops there and writes no file, though the output's name must still
+be given.
+.PP
+A font of several ranges is made by running it once for each and
+listing the subfonts in a font file.
+.SH EXAMPLES
+See what a BDF file holds of Latin-1, then make subfonts of ASCII and
+of Latin-1's upper half, and a font of them (height 16, ascent 13, as
+the first command reported):
+.IP
+.EX
+bdf2subfont -start 0 -end 255 -info unifont.bdf /dev/null
+bdf2subfont -start 0x20 -end 0x7e unifont.bdf /fonts/uni/latin.16
+bdf2subfont -start 0xa0 -end 0xff unifont.bdf /fonts/uni/latin1.16
+echo '16 13
+0x0020 0x007e latin.16
+0x00a0 0x00ff latin1.16' > /fonts/uni/uni.16.font
+.EE
+.SH SOURCE
+.B /appl/cmd/bdf2subfont.b
+.SH SEE ALSO
+.IR draw-font (2),
+.IR font (6),
+.IR image (6)
+.SH DIAGNOSTICS
+Missing
+.B -start
+or
+.BR -end ,
+an end before the start, or a missing file name print the usage and
+return
+.BR fail:usage ;
+an input that cannot be opened,
+.BR fail:open ;
+a font with no ascent and descent,
+.BR fail:metrics .
+.SH BUGS
+A range's strip is at most 65535 pixels wide and its glyphs at most
+255 high, the limits of the subfont format; neither is checked.
+.PP
+Properties other than the two named, and a glyph's rows beyond its
+.BR BBX ,
+are ignored.

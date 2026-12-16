@@ -50,6 +50,8 @@ with_timeout() {
     fi
 }
 
+. "$ROOT/tests/host/freeport.sh"
+
 emu_timeout_ok() {
     case "$1" in
         0|124|137) return 0 ;;

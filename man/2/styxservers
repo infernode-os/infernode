@@ -681,7 +681,9 @@ as defined in
 .IR open (5),
 based on the message size negotiated by the initial
 .IR version (5)
-message.
+message: the size the client offers, up to a megabyte (the most
+.IR mnt (3)
+takes).
 .PP
 The remaining functions are normally used only by servers that need to
 override default actions.

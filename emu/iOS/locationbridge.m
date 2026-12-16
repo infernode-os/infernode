@@ -10,6 +10,8 @@
  *
  * Permission is "when in use" (NSLocationWhenInUseUsageDescription in
  * app/Info.plist), asked for the first time something reads #o/nmea.
+ * Updates begun in front go on while the phone is locked (the location
+ * background mode, below).
  * Until it is answered the device says waiting; refused, denied.
  *
  * CLLocation's altitude is above mean sea level, as NMEA's is.  A
@@ -20,6 +22,7 @@
 
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
+#import <CoreMotion/CoreMotion.h>
 
 #include <string.h>
 #include <dispatch/dispatch.h>
@@ -28,6 +31,13 @@
 @interface InfernodeLocationDelegate : NSObject <CLLocationManagerDelegate>
 @property (nonatomic, strong) CLLocationManager *manager;
 @property (nonatomic, assign) BOOL running;	/* main queue only */
+@property (nonatomic, strong) CMAltimeter *altimeter;
+/* the compass and the barometer's latest, put with each fix (main queue) */
+@property (nonatomic, assign) BOOL hasheading;
+@property (nonatomic, assign) double heading, mheading;
+@property (nonatomic, assign) BOOL hasmheading;
+@property (nonatomic, assign) BOOL hasbaro;
+@property (nonatomic, assign) double baroalt;
 @end
 
 static InfernodeLocationDelegate *delegate;	/* main queue only */
@@ -63,7 +73,42 @@ authstatus(CLLocationManager *m)
 	default:
 		locationbridge_post_state("waiting");
 		[self.manager startUpdatingLocation];
+		if([CLLocationManager headingAvailable])
+			[self.manager startUpdatingHeading];
+		[self startbaro];
 		break;
+	}
+}
+
+/* The barometer: its pressure as pressure altitude, the standard
+ * atmosphere's (ICAO), as an aircraft's encoder gives it. */
+- (void)startbaro
+{
+	if(![CMAltimeter isRelativeAltitudeAvailable])
+		return;
+	if(self.altimeter == nil)
+		self.altimeter = [[CMAltimeter alloc] init];
+	[self.altimeter startRelativeAltitudeUpdatesToQueue:[NSOperationQueue mainQueue]
+		withHandler:^(CMAltitudeData *d, NSError *e){
+			if(d == nil || !self.running)
+				return;
+			double hpa = d.pressure.doubleValue * 10.0;	/* kPa */
+			if(hpa <= 0)
+				return;
+			self.baroalt = 44330.77 * (1.0 - pow(hpa / 1013.25, 0.190263));
+			self.hasbaro = YES;
+		}];
+}
+
+- (void)locationManager:(CLLocationManager *)m didUpdateHeading:(CLHeading *)h
+{
+	if(h.headingAccuracy < 0)
+		return;
+	self.mheading = h.magneticHeading;
+	self.hasmheading = YES;
+	if(h.trueHeading >= 0){
+		self.heading = h.trueHeading;
+		self.hasheading = YES;
 	}
 }
 
@@ -106,6 +151,12 @@ authstatus(CLLocationManager *m)
 			f.course = loc.course;
 		}
 		f.utcms = (long long)(loc.timestamp.timeIntervalSince1970 * 1000.0);
+		f.hasheading = self.hasheading;
+		f.heading = self.heading;
+		f.hasmheading = self.hasmheading;
+		f.mheading = self.mheading;
+		f.hasbaro = self.hasbaro;
+		f.baroalt = self.baroalt;
 		locationbridge_post_fix(&f);
 	}
 }
@@ -138,6 +189,21 @@ locationbridge_start(char *err, int errlen)
 			delegate.manager.delegate = delegate;
 			delegate.manager.desiredAccuracy = kCLLocationAccuracyBest;
 			delegate.manager.distanceFilter = kCLDistanceFilterNone;
+			/*
+			 * Go on while the phone is locked. iOS suspends an
+			 * app when it is locked, and with it everything
+			 * InferNode serves; with the location background mode
+			 * (app/Info.plist) updates begun while the app was in
+			 * front keep it running, so a board given the phone's
+			 * position and clock keeps them. Only while something
+			 * reads #o/nmea: iOS shows the arrow in the status
+			 * bar meanwhile. The camera is not had in the
+			 * background on iOS at all.
+			 */
+			delegate.manager.allowsBackgroundLocationUpdates = YES;
+			delegate.manager.pausesLocationUpdatesAutomatically = NO;
+			if(@available(iOS 11.0, *))
+				delegate.manager.showsBackgroundLocationIndicator = YES;
 		}
 		delegate.running = YES;
 		[delegate resume];
@@ -153,5 +219,8 @@ locationbridge_stop(void)
 			return;
 		delegate.running = NO;
 		[delegate.manager stopUpdatingLocation];
+		[delegate.manager stopUpdatingHeading];
+		[delegate.altimeter stopRelativeAltitudeUpdates];
+		delegate.hasheading = delegate.hasmheading = delegate.hasbaro = NO;
 	});
 }

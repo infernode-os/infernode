@@ -56,6 +56,9 @@ SYSLIBS= \
 	-lpthread\
 	-framework CoreFoundation\
 	-framework IOKit\
+	-framework VideoToolbox\
+	-framework CoreMedia\
+	-framework CoreVideo\
 
 default:V:	$O.$CONF
 

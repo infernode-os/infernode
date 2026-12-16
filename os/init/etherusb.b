@@ -277,6 +277,7 @@ Lrxerr:		con 16r00400000;	# RX_CMD_A: receive error
 Maxframe:	con 1514;	# an Ethernet frame, header included
 Rnisdata:	con 16r00000001;
 Rnishdr:	con 44;		# RNDIS_PACKET_MSG, before the frame
+Rnisburst:	con 3116;	# two RNDIS messages' worth: what is read of a transfer, and so what the device is told
 
 #
 # THE DRIVER FAMILY TABLE.
@@ -352,6 +353,7 @@ ctl: ref Sys->FD;		# #u/usb/<dev>/ctl
 ep0: ref Sys->FD;		# #u/usb/<dev>/data -- the control endpoint
 ipifc: ref Sys->FD;		# the ipifc netconfig bound /net/ether0 to; the link watcher's
 ipaddr, ipmask: string;		# the address on it now; nil when there is none
+invented := 0;			# ipaddr is QEMU's, invented when no DHCP server answered at boot
 ipifcno: string;		# its number, for the messages
 kernelnif := 0;			# -k: the link is a kernel driver's, reported in its stats
 reqid := 1;
@@ -368,6 +370,10 @@ init(nil: ref Draw->Context, argv: list of string)
 		return;
 	}
 	dev = hd argv;
+	if(dev == "-t"){
+		selftest();
+		return;
+	}
 
 	#
 	# -k: the kernel already has the link. A machine whose Ethernet is
@@ -423,7 +429,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	for(i := 0; i < len families; i++)
 		if(families[i].vid != Byclass &&
 		   (families[i].vid < 0 || families[i].vid == vid) &&
-		   (families[i].pid < 0 || families[i].pid == pid)){
+		   (families[i].pid < 0 || families[i].pid == pid) &&
+		   (families[i].name != "lan78xx" || lanpid(pid))){
 			family = families[i];
 			found = 1;
 			break;
@@ -676,7 +683,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		#
 		bulkfd = nil;
 		bulkoutfd = nil;
-		burst := 3116;			# two RNDIS messages' worth
+		burst := Rnisburst;
 		extra := "";
 		case family.name {
 		"lan78xx" =>
@@ -919,6 +926,12 @@ dumpendpoints(cfg: array of byte)
 # port and a disk in one configuration -- has several bulk pairs, and
 # the first is not necessarily the chosen function's.
 #
+# a bulk endpoint's packet size: full speed's, high speed's 512, SuperSpeed's 1024
+bulkszok(sz: int): int
+{
+	return sz == 8 || sz == 16 || sz == 32 || sz == 64 || sz == 512 || sz == 1024;
+}
+
 bulkeps(cfg: array of byte, iface, setting: int): (int, int, int)
 {
 	total := len cfg;
@@ -928,13 +941,17 @@ bulkeps(cfg: array of byte, iface, setting: int): (int, int, int)
 	mine := iface < 0;
 	for(i := 0; i + 2 <= total; ){
 		dlen := int cfg[i];
-		if(dlen < 2)
+		if(dlen < 2 || dlen > total - i)
 			break;
-		if(iface >= 0 && int cfg[i+1] == Diface && i + 4 <= total)
+		if(iface >= 0 && int cfg[i+1] == Diface && dlen >= 4)
 			mine = int cfg[i+2] == iface && int cfg[i+3] == setting;
-		if(mine && int cfg[i+1] == 5 && i + 6 < total && (int cfg[i+3] & 3) == 2){
+		# an endpoint descriptor is seven bytes; endpoint 0 is the
+		# control endpoint; and the packet size goes to the kernel's
+		# framing, which divides by it, so it is one a bulk endpoint has
+		if(mine && int cfg[i+1] == 5 && dlen >= 7 && (int cfg[i+3] & 3) == 2
+		&& (int cfg[i+2] & 16rF) != 0 && bulkszok((int cfg[i+4] | (int cfg[i+5] << 8)) & 16r7FF)){
 			addr := int cfg[i+2];
-			sz := int cfg[i+4] | (int cfg[i+5] << 8);
+			sz := (int cfg[i+4] | (int cfg[i+5] << 8)) & 16r7FF;
 			if(addr & 16r80){
 				if(inep < 0){
 					inep = addr & 16rF;
@@ -1189,7 +1206,9 @@ ifcup(first: int, ifcno: string): int
 		addr = "10.0.2.15";
 		mask = "255.255.255.0";
 		gw = "10.0.2.2";
-	}
+		invented = 1;
+	}else
+		invented = 0;
 
 	sys->fprint(ifc, "remove 0.0.0.0 %s", nullmask);
 	if(sys->fprint(ifc, "add %s %s", addr, mask) < 0){
@@ -1303,6 +1322,7 @@ Linkpoll:	con 2000;
 linkwatch(ifcno: string)
 {
 	up := !nocarrier && ipaddr != nil;
+	sinceask := 0;
 	for(;;){
 		sys->sleep(Linkpoll);
 		if(!ours(ifcno)){
@@ -1322,6 +1342,23 @@ linkwatch(ifcno: string)
 			sys->print("etherusb: link watch ended: %r\n");
 			return;
 		}
+		#
+		# An address invented at boot is not a lease. A board that
+		# booted while its router was off kept QEMU's 10.0.2.15 for
+		# good: this loop saw an address and never asked again, so the
+		# wired network stayed gone after the router came back
+		# (2026-10-14). Ask now and then; a failed ask holds UDP port 68
+		# for about 45 s, which the radio's client also needs, so not
+		# at every poll.
+		#
+		if(st && up && invented){
+			sinceask += Linkpoll;
+			if(sinceask >= Inventedretry){
+				sinceask = 0;
+				relet(ifcno);
+			}
+			continue;
+		}
 		if(st == up && (!up || ipaddr != nil))
 			continue;
 		if(st){
@@ -1335,6 +1372,35 @@ linkwatch(ifcno: string)
 			ifcdown();
 		}
 	}
+}
+
+Inventedretry:	con 120*1000;
+
+#
+# Ask for a lease while the invented address stays, and only when one is
+# offered swap it in: the invented address and the default route through
+# QEMU's gateway go, and the boot's configuration runs again -- the lease,
+# the route, the clock, the path check.
+#
+relet(ifcno: string)
+{
+	(dc, dconv) := dhcpconn();
+	if(dc == nil)
+		return;
+	sys->fprint(ipifc, "add 0.0.0.0 0.0.0.0");
+	(addr, nil, nil) := dhcp(dc, dconv);
+	dc = nil;
+	sys->fprint(ipifc, "remove 0.0.0.0 0.0.0.0");
+	if(addr == nil)
+		return;
+	sys->print("etherusb: a DHCP server answers now; replacing the invented %s\n", ipaddr);
+	sys->fprint(ipifc, "remove %s %s", ipaddr, ipmask);
+	r := sys->open("/net/iproute", Sys->OWRITE);
+	if(r != nil)
+		sys->fprint(r, "remove 0.0.0.0 0.0.0.0");
+	ipaddr = ipmask = nil;
+	invented = 0;
+	ifcup(1, ifcno);
 }
 
 # is ipifc n still bound to /net/ether0 (the first line of its status)
@@ -1503,6 +1569,27 @@ v4map(a: array of byte, off: int, b0, b1, b2, b3: int)
 	a[off+13] = byte b1;
 	a[off+14] = byte b2;
 	a[off+15] = byte b3;
+}
+
+# an address a host can be given: not 0.x, not loopback, not multicast or beyond
+hostaddr(a: array of byte, off: int): int
+{
+	if(off < 0 || off + 4 > len a)
+		return 0;
+	b := int a[off];
+	return b != 0 && b != 127 && b < 224;
+}
+
+# a mask: ones, then zeros, and at least one of each side's ones
+maskok(m: array of byte): int
+{
+	if(len m < 4)
+		return 0;
+	v := (int m[0] << 24) | (int m[1] << 16) | (int m[2] << 8) | int m[3];
+	if(v == 0)
+		return 0;
+	inv := ~v;			# zeros then ones: one less than a power of two
+	return (inv & (inv + 1)) == 0;
 }
 
 dotted(a: array of byte, off: int): string
@@ -1755,6 +1842,21 @@ dhcp(c: ref Sys->FD, conv: string): (string, string, string)
 		if(g != nil && len g >= 4)
 			gw = dotted(g, 0);
 		#
+		# Whoever answers first is believed, which is DHCP; but what
+		# it says goes into "add" and the default route as it stands,
+		# so it must at least be an address a host can have and a
+		# mask that is one. A router that could not be one is left
+		# out rather than the lease refused.
+		#
+		if(!hostaddr(ack, 16) || (m != nil && len m >= 4 && !maskok(m))){
+			sys->print("etherusb: DHCP offered %s mask %s, which no host has; asking again\n", addr, mask);
+			continue;
+		}
+		if(gw != "" && (!hostaddr(g, 0) || gw == addr)){
+			sys->print("etherusb: DHCP named %s as the router; no default route from it\n", gw);
+			gw = "";
+		}
+		#
 		# The time servers, if the lease named any.
 		#
 		# Asked for here rather than hardcoding an address because
@@ -1985,8 +2087,11 @@ pingout(dest: string)
 
 	alt {
 	rep := <-rc =>
+		typ := -1;
+		if(len rep > 20)
+			typ = int rep[20];
 		sys->print("etherusb: ICMP echo reply from %s (%d bytes, type %d)\n",
-			dest, len rep, int rep[20]);
+			dest, len rep, typ);
 	<-tc =>
 		sys->print("etherusb: no echo reply from %s\n", dest);
 	}
@@ -2098,7 +2203,7 @@ rndisinit(): int
 	put4(msg, 8, reqid++);
 	put4(msg, 12, 1);		# major version
 	put4(msg, 16, 0);		# minor version
-	put4(msg, 20, 16r4000);		# max transfer size
+	put4(msg, 20, Rnisburst);	# max transfer size: what the kernel reads at a time
 
 	reply := array[Maxctl] of byte;
 	n := rndis(msg, reply);
@@ -2145,13 +2250,28 @@ rndisquery(oid: int, out: array of byte): int
 	# start -- a detail that silently yields the wrong eight bytes if
 	# it is taken as absolute.
 	#
-	inlen := int get4(reply, 16);
-	off := int get4(reply, 20) + 8;
-	if(inlen < len out || off + len out > n)
+	off := rndisinfo(reply, n, len out);
+	if(off < 0)
 		return -1;
-
 	out[0:] = reply[off:off + len out];
 	return 0;
+}
+
+#
+# Where want bytes of a query's answer are in its n-byte reply, or -1.
+# The length and the offset are the device's, 32 bits each: compared
+# as they came, before anything is added to them, or an offset near
+# 2^32 becomes a small negative one and passes.
+#
+rndisinfo(reply: array of byte, n, want: int): int
+{
+	if(n < 24 || n > len reply || want < 0)
+		return -1;
+	inlen := get4(reply, 16);
+	off := get4(reply, 20);
+	if(inlen < big want || off > big (n - 8 - want))
+		return -1;
+	return int off + 8;
 }
 
 rndisset(oid: int, val: array of byte): int
@@ -2311,10 +2431,13 @@ rndisunwrap(buf: array of byte, n, nil: int): (int, array of byte)
 	if(msglen > n)
 		return (0, nil);
 
-	dataoff := 8 + int get4(buf, 8);
-	datalen := int get4(buf, 12);
-	if(datalen < 14 || dataoff + datalen > n)
+	# the device's 32 bits each, compared before they are added
+	doff := get4(buf, 8);
+	dlen := get4(buf, 12);
+	if(dlen < big 14 || dlen > big n || doff > big (n - 8) - dlen)
 		return (msglen, nil);	# consume it; there is no frame in it
+	dataoff := 8 + int doff;
+	datalen := int dlen;
 
 	frame := array[datalen] of byte;
 	frame[0:] = buf[dataoff:dataoff+datalen];
@@ -2560,6 +2683,44 @@ ecmunwrap(buf: array of byte, n, nil: int): (int, array of byte)
 # posts. The parameters are read in setting 0, as the spec has it,
 # before the data interface is brought up.
 #
+#
+# What the device says of the NTBs it takes, into ntboutmax, ndpdiv,
+# ndprem, ndpalign and ndpmaxdg: the kernel builds every frame sent by
+# them. The largest NTB is 32 bits, and one with its top bit set is not
+# a negative size; the least the specification allows is 2048. The
+# modulus and the alignment are held to what the kernel takes (512),
+# a device asking for more being one it cannot send to. nil, or why not.
+#
+ncmparams(p: array of byte): string
+{
+	if(len p < 28)
+		return "short";
+	out := get4(p, 16);
+	if(out < big 2048)
+		return sys->sprint("largest NTB taken is %bd bytes; the least allowed is 2048", out);
+	if(out > big Ncmtxmax)
+		out = big Ncmtxmax;
+	div := int p[20] | (int p[21] << 8);
+	rem := int p[22] | (int p[23] << 8);
+	align := int p[24] | (int p[25] << 8);
+	if(div < 1)
+		div = 4;
+	if(div > 512)
+		return sys->sprint("datagrams at a multiple of %d", div);
+	if(rem >= div)
+		rem %= div;
+	if(align < 4 || (align & (align - 1)) != 0)
+		align = 4;
+	if(align > 512)
+		return sys->sprint("NDP alignment %d", align);
+	ntboutmax = int out;
+	ndpdiv = div;
+	ndprem = rem;
+	ndpalign = align;
+	ndpmaxdg = int p[26] | (int p[27] << 8);
+	return nil;
+}
+
 ncmsetup(): int
 {
 	if(cdcmac() < 0){
@@ -2578,19 +2739,11 @@ ncmsetup(): int
 		return -1;
 	}
 	inmax := int get4(p, 4);
-	ntboutmax = int get4(p, 16);
-	ndpdiv = int p[20] | (int p[21] << 8);
-	ndprem = int p[22] | (int p[23] << 8);
-	ndpalign = int p[24] | (int p[25] << 8);
-	ndpmaxdg = int p[26] | (int p[27] << 8);
-	if(ndpdiv < 1)
-		ndpdiv = 4;
-	if(ndprem >= ndpdiv)
-		ndprem %= ndpdiv;
-	if(ndpalign < 4 || (ndpalign & (ndpalign - 1)) != 0)
-		ndpalign = 4;
-	if(ntboutmax > Ncmtxmax)
-		ntboutmax = Ncmtxmax;
+	why := ncmparams(p);
+	if(why != nil){
+		sys->print("etherusb: %s: GET_NTB_PARAMETERS: %s\n", dev, why);
+		return -1;
+	}
 	ntbinmax = inmax;
 	if(inmax > Ncmrxmax || inmax <= 0){
 		v := array[4] of byte;
@@ -2855,6 +3008,277 @@ lanflow()
 # Called once the endpoint is open, which loopback needs and lanphy()
 # runs too early to have.
 #
+#
+# etherusb -t: what a device or a network says, at the edges.
+#
+selftest()
+{
+	ok := 1;
+	# RNDIS: a query's answer of 6 bytes in a 64-byte reply
+	r := array[Maxctl] of {* => byte 0};
+	put4(r, 16, 6);
+	put4(r, 20, 16);
+	if(rndisinfo(r, 64, 6) != 24){
+		sys->print("etherusb: selftest: a query's answer at offset 16 found at %d\n", rndisinfo(r, 64, 6));
+		ok = 0;
+	}
+	put4(r, 20, int 16rFFFFFF00);
+	if(rndisinfo(r, 64, 6) != -1){
+		sys->print("etherusb: selftest: an answer offset of ffffff00 taken\n");
+		ok = 0;
+	}
+	put4(r, 20, 16r7FFFFFF4);
+	if(rndisinfo(r, 64, 6) != -1){
+		sys->print("etherusb: selftest: an answer offset of 7ffffff4 taken\n");
+		ok = 0;
+	}
+	put4(r, 20, 64 - 8 - 6);
+	if(rndisinfo(r, 64, 6) != 58 || rndisinfo(r, 63, 6) != -1){
+		sys->print("etherusb: selftest: an answer at the very end of its reply\n");
+		ok = 0;
+	}
+	put4(r, 20, 16);
+	put4(r, 16, 5);
+	if(rndisinfo(r, 64, 6) != -1){
+		sys->print("etherusb: selftest: an answer shorter than asked taken\n");
+		ok = 0;
+	}
+	# RNDIS data: a 14-byte frame in a message
+	d := array[128] of {* => byte 0};
+	put4(d, 0, Rnisdata);
+	put4(d, 4, Rnishdr + 14);
+	put4(d, 8, Rnishdr - 8);
+	put4(d, 12, 14);
+	(used, fr) := rndisunwrap(d, Rnishdr + 14, 0);
+	if(used != Rnishdr + 14 || len fr != 14){
+		sys->print("etherusb: selftest: a frame in an RNDIS message not found\n");
+		ok = 0;
+	}
+	put4(d, 8, int 16rFFFFFF00);
+	(used, fr) = rndisunwrap(d, Rnishdr + 14, 0);
+	if(fr != nil){
+		sys->print("etherusb: selftest: an RNDIS data offset of ffffff00 gave a frame\n");
+		ok = 0;
+	}
+	put4(d, 8, 16r7FFFFFF0);
+	(used, fr) = rndisunwrap(d, Rnishdr + 14, 0);
+	if(fr != nil){
+		sys->print("etherusb: selftest: an RNDIS data offset of 7ffffff0 gave a frame\n");
+		ok = 0;
+	}
+	put4(d, 8, Rnishdr - 8);
+	put4(d, 12, int 16rFFFFFFF0);
+	(used, fr) = rndisunwrap(d, Rnishdr + 14, 0);
+	if(fr != nil){
+		sys->print("etherusb: selftest: an RNDIS data length of fffffff0 gave a frame\n");
+		ok = 0;
+	}
+
+	# NCM: what the device says of what it takes
+	np := array[28] of {* => byte 0};
+	np[2] = byte 1;
+	put4(np, 16, 16384);
+	np[20] = byte 4;
+	np[24] = byte 4;
+	if(ncmparams(np) != nil || ntboutmax != 16384 || ndpdiv != 4 || ndpalign != 4){
+		sys->print("etherusb: selftest: ordinary NTB parameters refused: %s\n", ncmparams(np));
+		ok = 0;
+	}
+	put4(np, 16, int 16r80000000);
+	if(ncmparams(np) != nil || ntboutmax != Ncmtxmax){
+		sys->print("etherusb: selftest: a largest NTB of 2^31 became %d\n", ntboutmax);
+		ok = 0;
+	}
+	put4(np, 16, 16);
+	if(ncmparams(np) == nil){
+		sys->print("etherusb: selftest: a largest NTB of 16 bytes taken\n");
+		ok = 0;
+	}
+	put4(np, 16, 16384);
+	np[20] = np[21] = byte 16rFF;
+	if(ncmparams(np) == nil){
+		sys->print("etherusb: selftest: datagrams at a multiple of 65535 taken\n");
+		ok = 0;
+	}
+	np[20] = byte 4;
+	np[21] = byte 0;
+	np[24] = byte 0;
+	np[25] = byte 16r80;
+	if(ncmparams(np) == nil){
+		sys->print("etherusb: selftest: an NDP alignment of 32768 taken\n");
+		ok = 0;
+	}
+
+	# the parts the LAN78xx register map is for
+	if(!lanchip(16r78000001) || !lanchip(16r78500001) || !lanchip(16r78010000)
+	|| lanchip(int 16rEC000002) || lanchip(16r75000001) || lanpid(16rEC00) || !lanpid(16r7800)){
+		sys->print("etherusb: selftest: which parts are a LAN78xx\n");
+		ok = 0;
+	}
+
+	# bulk endpoints
+	eps := array[] of {
+		byte 9, byte 4, byte 1, byte 0, byte 2, byte 10, byte 0, byte 0, byte 0,
+		byte 7, byte 5, byte 16r81, byte 2, byte 0, byte 2, byte 0,
+		byte 7, byte 5, byte 16r02, byte 2, byte 0, byte 2, byte 0,
+	};
+	(ie, oe, mp) := bulkeps(eps, 1, 0);
+	if(ie != 1 || oe != 2 || mp != 512){
+		sys->print("etherusb: selftest: bulk endpoints in %d out %d maxpkt %d\n", ie, oe, mp);
+		ok = 0;
+	}
+	bad := array[len eps] of byte;
+	bad[0:] = eps;
+	bad[13] = bad[14] = byte 0;
+	(ie, nil, nil) = bulkeps(bad, 1, 0);
+	if(ie != -1){
+		sys->print("etherusb: selftest: a bulk endpoint with a packet size of 0 taken\n");
+		ok = 0;
+	}
+	bad[13] = byte 3;
+	(ie, nil, nil) = bulkeps(bad, 1, 0);
+	if(ie != -1){
+		sys->print("etherusb: selftest: a bulk endpoint with a packet size of 3 taken\n");
+		ok = 0;
+	}
+	bad[0:] = eps;
+	bad[14] = byte 16rFA;		# 512 with the reserved bits above it set
+	(ie, nil, mp) = bulkeps(bad, 1, 0);
+	if(ie != 1 || mp != 512){
+		sys->print("etherusb: selftest: a packet size's reserved bits kept: %d\n", mp);
+		ok = 0;
+	}
+	bad[0:] = eps;
+	bad[11] = byte 16r80;
+	(ie, nil, nil) = bulkeps(bad, 1, 0);
+	if(ie != -1){
+		sys->print("etherusb: selftest: endpoint 0 taken for a bulk endpoint\n");
+		ok = 0;
+	}
+	(ie, oe, nil) = bulkeps(eps[0:12], 1, 0);
+	if(ie != -1 || oe != -1){
+		sys->print("etherusb: selftest: an endpoint descriptor cut short read\n");
+		ok = 0;
+	}
+
+	# a lease
+	if(!hostaddr(array[] of {byte 192, byte 168, byte 8, byte 20}, 0)
+	|| hostaddr(array[] of {byte 0, byte 0, byte 0, byte 0}, 0)
+	|| hostaddr(array[] of {byte 127, byte 0, byte 0, byte 1}, 0)
+	|| hostaddr(array[] of {byte 224, byte 0, byte 0, byte 1}, 0)
+	|| hostaddr(array[] of {byte 255, byte 255, byte 255, byte 255}, 0)
+	|| hostaddr(array[] of {byte 10, byte 0}, 0)){
+		sys->print("etherusb: selftest: which addresses a host can have\n");
+		ok = 0;
+	}
+	if(!maskok(array[] of {byte 255, byte 255, byte 255, byte 0})
+	|| !maskok(array[] of {byte 255, byte 255, byte 255, byte 255})
+	|| !maskok(array[] of {byte 128, byte 0, byte 0, byte 0})
+	|| maskok(array[] of {byte 0, byte 0, byte 0, byte 0})
+	|| maskok(array[] of {byte 255, byte 0, byte 255, byte 0})
+	|| maskok(array[] of {byte 0, byte 255, byte 255, byte 255})){
+		sys->print("etherusb: selftest: which masks are masks\n");
+		ok = 0;
+	}
+
+	# SNTP: a server's answer to a request, for 2027-01-01 00:00:00 UTC
+	rq := array[48] of {* => byte 0};
+	rq[0] = byte (4 << 3 | 3);
+	for(i := 0; i < 8; i++)
+		rq[40+i] = byte (16rA1 + i);
+	nt := array[48] of {* => byte 0};
+	nt[0] = byte (4 << 3 | 4);
+	nt[1] = byte 2;
+	nt[24:] = rq[40:48];
+	T27: con big 1798761600;
+	secs := T27 + big 2208988800;
+	nt[40] = byte (secs >> 24);
+	nt[41] = byte (secs >> 16);
+	nt[42] = byte (secs >> 8);
+	nt[43] = byte secs;
+	if(ntpanswer(nt, rq) != T27){
+		sys->print("etherusb: selftest: a time server's answer read as %bd\n", ntpanswer(nt, rq));
+		ok = 0;
+	}
+	# an answer to another request, or to none
+	nt[27] ^= byte 1;
+	if(ntpanswer(nt, rq) > big 0){
+		sys->print("etherusb: selftest: an answer whose originate timestamp is not the request's taken\n");
+		ok = 0;
+	}
+	nt[27] ^= byte 1;
+	zr := array[48] of {* => byte 0};
+	zr[0] = rq[0];
+	if(ntpanswer(nt, zr) > big 0){
+		sys->print("etherusb: selftest: an answer taken for a request it does not answer\n");
+		ok = 0;
+	}
+	nt[1] = byte 0;
+	if(ntpanswer(nt, rq) > big 0){
+		sys->print("etherusb: selftest: a stratum 0 answer taken for the time\n");
+		ok = 0;
+	}
+	nt[1] = byte 2;
+	# modes: a client's request, a broadcast, a control message
+	modes := array[] of {3, 5, 6, 0};
+	for(i = 0; i < len modes; i++){
+		nt[0] = byte (4 << 3 | modes[i]);
+		if(ntpanswer(nt, rq) > big 0){
+			sys->print("etherusb: selftest: mode %d taken for an answer\n", modes[i]);
+			ok = 0;
+		}
+	}
+	nt[0] = byte (3 << 6 | 4 << 3 | 4);
+	if(ntpanswer(nt, rq) > big 0){
+		sys->print("etherusb: selftest: a server whose clock is not set (LI 3) taken\n");
+		ok = 0;
+	}
+	nt[0] = byte (7 << 3 | 4);
+	if(ntpanswer(nt, rq) > big 0){
+		sys->print("etherusb: selftest: version 7 taken\n");
+		ok = 0;
+	}
+	nt[0] = byte (1 << 6 | 3 << 3 | 4);
+	if(ntpanswer(nt, rq) != T27){
+		sys->print("etherusb: selftest: a version 3 answer with a leap second pending refused\n");
+		ok = 0;
+	}
+	nt[0] = byte (4 << 3 | 4);
+	if(ntpanswer(nt[0:47], rq) > big 0 || ntpanswer(nil, rq) > big 0 || ntpanswer(nt, nil) > big 0){
+		sys->print("etherusb: selftest: a short answer taken\n");
+		ok = 0;
+	}
+	nt[40] = nt[41] = nt[42] = nt[43] = byte 0;
+	if(ntpanswer(nt, rq) > big 0){
+		sys->print("etherusb: selftest: an answer with no time taken\n");
+		ok = 0;
+	}
+	# what an answer may do to the clock
+	fl := big Ntpwritten;
+	if(nostep(big 0, T27, fl) != nil || nostep(big 86400, T27, fl) != nil){
+		sys->print("etherusb: selftest: a clock that starts in 1970 not set\n");
+		ok = 0;
+	}
+	if(nostep(big 0, fl - big 1, fl) == nil || nostep(T27, big 1700000000, fl) == nil){
+		sys->print("etherusb: selftest: a time before this was written taken\n");
+		ok = 0;
+	}
+	if(nostep(T27, T27 + big 86400, fl) != nil || nostep(T27, T27 - big 86400, fl) != nil){
+		sys->print("etherusb: selftest: a clock already set not moved by a day\n");
+		ok = 0;
+	}
+	if(nostep(T27, T27 + big 86401, fl) == nil || nostep(T27 + big 86401, T27, fl) == nil ||
+	   nostep(T27, T27 + big 315360000, fl) == nil){
+		sys->print("etherusb: selftest: a clock already set moved by more than a day\n");
+		ok = 0;
+	}
+
+	if(ok)
+		sys->print("etherusb: selftest OK\n");
+	else
+		sys->print("etherusb: selftest FAILED\n");
+}
+
 lanselftest()
 {
 	(e, sr) := lanmiird(Mbmsr);
@@ -3243,6 +3667,18 @@ macusable(m: array of byte): int
 	return (int m[0] & 1) == 0;
 }
 
+# The LAN78xx parts by USB product: the 7800 (the 3B+'s LAN7515 too), 7801 and 7850.
+lanpid(pid: int): int
+{
+	return pid == 16r7800 || pid == 16r7801 || pid == 16r7850;
+}
+
+# and by the chip id in the top half of ID_REV
+lanchip(idrev: int): int
+{
+	return lanpid((idrev >> 16) & 16rFFFF);
+}
+
 lansetup(): int
 {
 	#
@@ -3262,6 +3698,16 @@ lansetup(): int
 	if(idrev == 0 || idrev == -1){		# -1 is 0xFFFFFFFF as an int
 		sys->print("etherusb: LAN78xx ID_REV reads %8.8ux -- refusing\n",
 			idrev);
+		return -1;
+	}
+	#
+	# And that it is one of the parts this register map is for. The
+	# maker's other Ethernet parts (the LAN9514 of an older Pi) answer
+	# the same requests and have an ID_REV in the same place, with
+	# other registers behind it.
+	#
+	if(!lanchip(idrev)){
+		sys->print("etherusb: ID_REV %8.8ux is not a LAN7800, LAN7801 or LAN7850 -- refusing\n", idrev);
 		return -1;
 	}
 	sys->print("etherusb: LAN78xx ID_REV %8.8ux\n", idrev);
@@ -3598,7 +4044,7 @@ setclock(servers: list of string)
 		if(trytime(s) == 0)
 			return;
 	}
-	sys->print("etherusb: no time server answered; the clock stays at 1970\n");
+	sys->print("etherusb: no time server answered; the clock is left as it is\n");
 }
 
 #
@@ -3642,13 +4088,22 @@ trytime(server: string): int
 		return -1;
 
 	#
-	# A 48-byte SNTP client request: leap 0, version 4, mode 3. Every
-	# other field may be zero -- the server fills in what matters.
+	# A 48-byte SNTP client request: leap 0, version 4, mode 3, and 64
+	# random bits as its transmit timestamp, which the server gives
+	# back as its reply's originate timestamp (RFC 4330 section 5).
+	# The request was all zeros and any datagram in server mode was
+	# the answer: whoever could send one to this port from the
+	# server's address, without having seen the request, set the
+	# clock, and this runs at every boot with nobody watching.
 	#
-	req := array[48] of byte;
-	for(i := 0; i < len req; i++)
-		req[i] = byte 0;
+	req := array[48] of {* => byte 0};
 	req[0] = byte (4 << 3 | 3);
+	rfd := sys->open("/dev/random", Sys->OREAD);
+	if(rfd == nil || sys->read(rfd, req[40:], 8) != 8){
+		sys->print("etherusb: no random numbers for a time request: %r\n");
+		return -1;
+	}
+	rfd = nil;
 	if(sys->write(d, req, len req) != len req)
 		return -1;
 
@@ -3669,52 +4124,124 @@ trytime(server: string): int
 	rpid := <-pc;
 	tc := chan[1] of int;	# see dhcpwait
 	spawn ntptimer(tc, 3000);
-	rep: array of byte;
-	alt {
-	rep = <-rc =>
-		;
+	unix := big -1;
+	# a datagram that is not the answer does not use up the wait: the
+	# answer may be the next
+Wait:
+	for(;;) alt {
+	rep := <-rc =>
+		if(rep == nil)
+			break Wait;
+		unix = ntpanswer(rep, req);
+		if(unix > big 0)
+			break Wait;
 	<-tc =>
-		killproc(rpid);
-		return -1;
+		break Wait;
 	}
-	if(rep == nil || len rep < 48)
-		killproc(rpid);
+	killproc(rpid);
+	if(unix <= big 0)
 		return -1;
 
-	#
-	# Transmit timestamp, bytes 40-43: seconds since 1900.
-	#
-	# NTP counts from 1900 and Unix from 1970, so the difference is
-	# the 2208988800 seconds between them -- seventy years including
-	# seventeen leap days. Getting that constant wrong is the classic
-	# way to be exactly 70 years out.
-	#
-	secs := big 0;
-	for(i = 40; i < 44; i++)
-		secs = (secs << 8) | big (int rep[i] & 16rFF);
-	if(secs == big 0)
-		killproc(rpid);
+	why := nostep(clocknow(), unix, clockfloor());
+	if(why != nil){
+		sys->print("etherusb: %s says %bd: %s\n", server, unix, why);
 		return -1;
-	unix := secs - big 2208988800;
-	if(unix <= big 0)
-		killproc(rpid);
-		return -1;
+	}
 
 	t := sys->open("/dev/time", Sys->OWRITE);
 	if(t == nil)
-		killproc(rpid);
 		return -1;
 	#
 	# The kernel keeps time in MICROseconds.
 	#
 	if(sys->fprint(t, "%bd", unix * big 1000000) < 0){
 		sys->print("etherusb: cannot set the clock: %r\n");
-		killproc(rpid);
 		return -1;
 	}
 	sys->print("etherusb: clock set from %s\n", server);
-	killproc(rpid);
 	return 0;
+}
+
+#
+# The time in the answer to request req, in seconds since 1970; -1 if
+# rep is not that: its originate timestamp (bytes 24-31) is not the
+# request's transmit timestamp (40-47), it is not in server mode, its
+# version is none, its server's clock is not set (leap indicator 3), it
+# is a kiss-of-death (stratum 0), or it holds no time.
+#
+# Transmit timestamp, bytes 40-43: seconds since 1900. NTP counts from
+# 1900 and Unix from 1970, so the difference is the 2208988800 seconds
+# between them -- seventy years including seventeen leap days. Getting
+# that constant wrong is the classic way to be exactly 70 years out.
+#
+ntpanswer(rep, req: array of byte): big
+{
+	if(rep == nil || len rep < 48 || req == nil || len req < 48)
+		return big -1;
+	for(i := 0; i < 8; i++)
+		if(rep[24+i] != req[40+i])
+			return big -1;
+	b := int rep[0];
+	if((b & 7) != 4)		# a server's answer: not a broadcast, a control message, our own request
+		return big -1;
+	vn := (b >> 3) & 7;
+	if(vn == 0 || vn > 4)
+		return big -1;
+	if((b >> 6) == 3)		# its own clock is not set
+		return big -1;
+	if(int rep[1] == 0)		# stratum 0: "go away", with a reason where the time would be
+		return big -1;
+	secs := big 0;
+	for(i = 40; i < 44; i++)
+		secs = (secs << 8) | big (int rep[i] & 16rFF);
+	if(secs == big 0)
+		return big -1;
+	unix := secs - big 2208988800;
+	if(unix <= big 0)
+		return big -1;
+	return unix;
+}
+
+#
+# SNTP is not authenticated, so what an answer may do to the clock is
+# bounded, as timesync(8) bounds a GPS receiver's: a time before this
+# was written, or before the kernel was built, is none; and a clock
+# that already says a time since then is moved by at most a day.  A
+# board with no clock of its own starts in 1970 and is set once,
+# freely.
+#
+Ntpwritten: con 1793491200;	# 2026-11-01
+Ntpmaxstep: con 86400;
+
+clockfloor(): big
+{
+	f := big Ntpwritten;
+	(ok, d) := sys->stat("#c/time");
+	if(ok >= 0 && big d.mtime > f)
+		f = big d.mtime;	# the kernel's build date
+	return f;
+}
+
+clocknow(): big
+{
+	fd := sys->open("/dev/time", Sys->OREAD);
+	if(fd == nil)
+		return big 0;
+	buf := array[32] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return big 0;
+	return big string buf[0:n] / big 1000000;
+}
+
+# why the clock, at cur, is not to be set to t; nil if it may be
+nostep(cur, t, floor: big): string
+{
+	if(t < floor)
+		return "a time before this system was built: not a time";
+	if(cur >= floor && (t - cur > big Ntpmaxstep || cur - t > big Ntpmaxstep))
+		return "more than a day from the clock, which is already set: the clock is left";
+	return nil;
 }
 
 ntpreader(d: ref Sys->FD, rc: chan of array of byte, pids: chan of int)
@@ -3729,12 +4256,20 @@ ntpreader(d: ref Sys->FD, rc: chan of array of byte, pids: chan of int)
 	#
 	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: d.fd :: nil);
 	pids <-= sys->pctl(0, nil);
-	buf := array[128] of byte;
-	n := sys->read(d, buf, len buf);
-	if(n <= 0)
-		rc <-= nil;
-	else
-		rc <-= buf[0:n];
+	for(;;){
+		buf := array[128] of byte;
+		n := sys->read(d, buf, len buf);
+		if(n <= 0){
+			rc <-= nil;
+			return;
+		}
+		alt{
+		rc <-= buf[0:n] =>
+			;
+		* =>
+			;	# more datagrams than anyone is reading: dropped
+		}
+	}
 }
 
 ntptimer(c: chan of int, ms: int)

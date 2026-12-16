@@ -11,7 +11,11 @@
 #     those groups without shares, the server asks by HelloRetryRequest
 #     and the second ClientHello carries the share (checked in OpenSSL's
 #     trace: an HRR sent, a key_share of the group's length after it)
-#   - TLS 1.2 with ECDHE over P-256, and with RSA key exchange
+#   - TLS 1.2 with ECDHE over P-256; RSA key exchange (no forward secrecy)
+#     refused, as the default config no longer offers it
+#   - a server of either version that asks for a client certificate and
+#     does not insist (-verify 1): the client has none and says so, with
+#     an empty Certificate (RFC 5246 7.4.6, RFC 8446 4.4.2)
 #   - ECDSA certificates: a P-256 server key under an RSA root, and a
 #     P-384 chain (root and server), over TLS 1.3 and 1.2
 #   - refused: a certificate for another name, one from a root not trusted,
@@ -68,20 +72,19 @@ for f in rsa wrongname untrusted ec256 ec384 forged; do
 	[ -s "$f.pem" ] || { echo "FAIL: could not make $f.pem"; exit 1; }
 done
 
-PORT=$((20000 + $$ % 20000))
 fails=0
 
+sserver() { exec openssl s_server -accept "$1" -cert "$ss_cert.pem" -key "$ss_key.key" -www -trace $ss_args; }
 # run NAME CERT KEY WANT(OK|FAIL) HRR(group length expected after an HRR, or -) s_server args...
 run() {
 	local name=$1 cert=$2 key=$3 want=$4 hrr=$5
 	shift 5
-	PORT=$((PORT+1))
-	openssl s_server -accept "$PORT" -cert "$cert.pem" -key "$key.key" -www -trace "$@" >ss.log 2>&1 &
-	sp=$!
-	for _ in $(seq 1 50); do
-		grep -q ACCEPT ss.log 2>/dev/null && break
-		sleep 0.1
-	done
+	# on a port that is its own (hostserve, freeport.sh)
+	ss_cert=$cert ss_key=$key ss_args="$*"
+	if ! hostserve sserver '^ACCEPT' 'Address already in use|unable to bind' ss.log; then
+		echo "FAIL: $name: s_server could not bind a port"; fails=$((fails+1)); return
+	fi
+	PORT=$SERVE_PORT sp=$SERVE_PID
 	with_timeout 120 "$EMU" -c1 -r"$ROOT" sh -c "bind '#U*'$TMP/certs /lib/certs; /dis/tlsperf.dis -n $N https://127.0.0.1:$PORT/" </dev/null >out.log 2>&1
 	kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; sp=
 	local ok med got=FAIL
@@ -115,7 +118,13 @@ run tls13-default		rsa	rsa	OK -	-tls1_3
 run tls13-p256-hrr		rsa	rsa	OK 71	-tls1_3 -groups P-256
 run tls13-p384-hrr		rsa	rsa	OK 103	-tls1_3 -groups P-384
 run tls12-ecdhe-p256		rsa	rsa	OK -	-tls1_2 -groups P-256
-run tls12-rsa-kx		rsa	rsa	OK -	-tls1_2 -cipher AES128-GCM-SHA256
+# a server with RSA key exchange alone: refused (defaultconfig offers no
+# TLS_RSA_* suite: a recording is read by whoever gets the server's key)
+run tls12-rsa-kx-refused	rsa	rsa	FAIL -	-tls1_2 -cipher AES128-GCM-SHA256
+# a TLS 1.2 server that asks for a client certificate and does not insist:
+# the client has none and says so (it said nothing, and was refused)
+run tls12-asks-client-cert	rsa	rsa	OK -	-tls1_2 -verify 1
+run tls13-asks-client-cert	rsa	rsa	OK -	-tls1_3 -verify 1
 run tls13-ecdsa-p256-cert	ec256	ec256	OK -	-tls1_3
 run tls12-ecdsa-p256-cert	ec256	ec256	OK -	-tls1_2 -cipher ECDHE-ECDSA-AES128-GCM-SHA256
 run tls13-ecdsa-p384-chain	ec384	ec384	OK 103	-tls1_3 -groups P-384

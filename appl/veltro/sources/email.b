@@ -10,6 +10,17 @@ implement EmailSrc;
 #   server=imap.example.com
 #   folder=INBOX                   (default: INBOX)
 #   smtpserver=smtp.example.com    (default: same as server)
+# A server is a host, or host!port.
+#
+# A message's id is "<uidvalidity>.<uid>": the mailbox's UIDVALIDITY and
+# the message's UID, which name one message for as long as the mailbox
+# keeps that UIDVALIDITY (RFC 3501 2.3.1.1). It was the sequence number,
+# which every expunge moves: a reply drafted against message 7 and
+# approved after the user had deleted an earlier message was addressed to
+# the sender of what had become message 7, and a flag set there too.
+# Each use finds the message's sequence number afresh (SEARCH UID), and
+# refuses if the message has gone or the mailbox's ids are no longer the
+# ones the id was made from.
 #
 
 include "sys.m";
@@ -102,13 +113,13 @@ init(config: string): string
 	factotum = load Factotum Factotum->PATH;
 	if(factotum != nil) {
 		factotum->init();
-		(u, nil) := factotum->getuserpasswd("proto=pass service=imap dom=" + imapserver);
+		(u, nil) := factotum->getuserpasswd("proto=" + proto("imap", imapserver) + " service=imap dom=" + hostof(imapserver));
 		if(u != nil)
 			fromaddr = u;
 	}
 
 	# Connect
-	err := imap->open(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+	err := imapopen();
 	if(err != nil)
 		return "IMAP connect: " + err;
 
@@ -170,7 +181,8 @@ watch(updates: chan of ref Notification, stop: chan of int): string
 
 	for(;;) {
 		# Ensure connected
-		if(!imapconnected) {
+		if(!imapconnected || !imap->isup()) {
+			imapconnected = 0;
 			err := reconnect();
 			if(err != nil) {
 				updates <-= ref Notification("error", nil, "reconnect: " + err);
@@ -197,8 +209,10 @@ watch(updates: chan of ref Notification, stop: chan of int): string
 		timer := chan of int;
 		spawn idletimer(timer, IDLE_TIMEOUT);
 
-		# Start IDLE in background
-		idledone := chan of string;
+		# Start IDLE in background.  Its result waits in the channel:
+		# idle returns by itself when the connection fails, with
+		# nobody yet asking how it went.
+		idledone := chan[1] of string;
 		spawn idlewrapper(imapupdates, imapstop, idledone);
 
 		# Multiplex: IMAP updates, timer, stop
@@ -322,7 +336,7 @@ fetchandnotify(seq: int, updates: chan of ref Notification)
 imaptomsg(m: ref Msg): ref Message
 {
 	msg := ref Message;
-	msg.id = string m.seq;
+	msg.id = msgid(m);
 	msg.source = "email";
 	msg.channel = folder;
 	msg.flags = 0;
@@ -349,9 +363,34 @@ imaptomsg(m: ref Msg): ref Message
 	return msg;
 }
 
+# An account signed in with OAuth (auth/oauth(8)) has a proto=oauth key
+# in factotum for the server, whose token it signs in with (XOAUTH2);
+# else a proto=pass key, as before.  Asked at each connection, so the
+# token is a current one.
+proto(service, server: string): string
+{
+	if(factotum != nil && factotum->haskey("proto=oauth service=" + service + " dom=" + hostof(server)))
+		return "oauth";
+	return "pass";
+}
+
+imapopen(): string
+{
+	if(proto("imap", imapserver) == "oauth")
+		return imap->openbearer(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+	return imap->open(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+}
+
+smtpopen(user, secret: string): (int, string)
+{
+	if(proto("smtp", smtpserver) == "oauth")
+		return smtp->authopenbearer(user, secret, smtpserver, Smtp->IMPLICIT_TLS);
+	return smtp->authopen(user, secret, smtpserver, Smtp->IMPLICIT_TLS);
+}
+
 reconnect(): string
 {
-	err := imap->open(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+	err := imapopen();
 	if(err != nil)
 		return err;
 	imapconnected = 1;
@@ -409,9 +448,9 @@ fetch(id: string): (ref Message, string)
 	if(err != nil)
 		return (nil, err);
 
-	seq := int id;
-	if(seq <= 0)
-		return (nil, "invalid message id");
+	(seq, rerr) := resolve(id);
+	if(rerr != nil)
+		return (nil, rerr);
 
 	# Get envelope
 	(msgs, merr) := imap->msglist(seq, seq);
@@ -508,13 +547,13 @@ send(msg: ref Message): string
 	smtpuser := sender;
 	smtppass := "";
 	if(factotum != nil) {
-		(su, sp) := factotum->getuserpasswd("proto=pass service=smtp dom=" + smtpserver);
+		(su, sp) := factotum->getuserpasswd("proto=" + proto("smtp", smtpserver) + " service=smtp dom=" + hostof(smtpserver));
 		if(su != nil) {
 			smtpuser = su;
 			smtppass = sp;
 		}
 	}
-	(ok, serr) := smtp->authopen(smtpuser, smtppass, smtpserver, Smtp->IMPLICIT_TLS);
+	(ok, serr) := smtpopen(smtpuser, smtppass);
 	if(ok < 0)
 		return "SMTP connect: " + serr;
 
@@ -527,6 +566,81 @@ send(msg: ref Message): string
 	return nil;
 }
 
+#
+# The id of a message: "<uidvalidity>.<uid>", or nil if the server gave
+# no UID for it (then it cannot be named, and so not answered or flagged).
+#
+msgid(m: ref Msg): string
+{
+	if(m.uid <= 0 || currentmbox == nil || currentmbox.uidvalidity <= big 0)
+		return nil;
+	return string currentmbox.uidvalidity + "." + string m.uid;
+}
+
+#
+# The sequence number, now, of the message an id names. The two FETCHes
+# and the SEARCH a caller makes with it are commands during which a
+# server may not renumber (RFC 3501 7.4.1), so the number holds for them.
+#
+resolve(id: string): (int, string)
+{
+	(vs, us) := str->splitl(id, ".");
+	if(us == nil || !alldigits(vs) || !alldigits(us[1:]))
+		return (0, "invalid message id (it is <uidvalidity>.<uid>, as the message's notification gave it)");
+	# the validity is 32 bits unsigned: as an int, one past 2^31 was
+	# negative or another's
+	if(len vs > 10)
+		return (0, "invalid message id");
+	uv := big vs;
+	uid := int us[1:];
+	if(uv <= big 0 || uid <= 0)
+		return (0, "invalid message id");
+	if(currentmbox == nil || currentmbox.uidvalidity != uv)
+		return (0, "message " + id + " cannot be named any more: the mailbox's ids have changed");
+	(seqs, serr) := imap->search("UID " + string uid);
+	if(serr != nil)
+		return (0, serr);
+	if(seqs == nil)
+		return (0, "message " + id + " is no longer in " + folder);
+	seq := hd seqs;
+	(msgs, merr) := imap->msglist(seq, seq);
+	if(merr != nil)
+		return (0, merr);
+	if(msgs == nil || (hd msgs).uid != uid)
+		return (0, "message " + id + " is no longer in " + folder);
+	return (seq, nil);
+}
+
+alldigits(s: string): int
+{
+	if(s == nil || len s > 10)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return 1;
+}
+
+# the host of host!port
+hostof(server: string): string
+{
+	(h, nil) := str->splitl(server, "!");
+	return h;
+}
+
+# The address in a From header: what is between < and >, else the header.
+addrof(from: string): string
+{
+	for(i := 0; i < len from; i++)
+		if(from[i] == '<') {
+			for(j := i + 1; j < len from; j++)
+				if(from[j] == '>')
+					return from[i+1:j];
+			break;
+		}
+	return from;
+}
+
 # reply: reply to a message preserving threading
 reply(origid, body: string): string
 {
@@ -537,9 +651,9 @@ reply(origid, body: string): string
 	if(err != nil)
 		return err;
 
-	seq := int origid;
-	if(seq <= 0)
-		return "invalid message id";
+	(seq, rerr) := resolve(origid);
+	if(rerr != nil)
+		return "reply not sent: " + rerr;
 
 	# Fetch original headers for threading
 	(hdr, herr) := imap->fetchhdr(seq);
@@ -552,6 +666,11 @@ reply(origid, body: string): string
 	origrefs := extractheader(hdr, "References");
 
 	if(origfrom == nil || origfrom == "")
+		return "cannot determine sender of original message";
+	# the envelope's recipient is an address, not the header's text
+	# ("Name <user@host>" went into RCPT TO whole)
+	rcpt := addrof(origfrom);
+	if(rcpt == "" || hasctl(rcpt))
 		return "cannot determine sender of original message";
 
 	# Build reply subject
@@ -571,8 +690,10 @@ reply(origid, body: string): string
 		refs += origmsgid;
 	}
 
-	# Get sender identity
-	sender := readfile("/dev/user");
+	# Get sender identity: the account's address, as send uses
+	sender := fromaddr;
+	if(sender == nil || sender == "")
+		sender = readfile("/dev/user");
 	if(sender == nil)
 		sender = "inferno";
 
@@ -595,20 +716,43 @@ reply(origid, body: string): string
 	for(; lines != nil; lines = tl lines)
 		rlines = hd lines :: rlines;
 
-	(ok, serr) := smtp->open(smtpserver);
+	# Submitted as send submits: authenticated, over TLS. It was a
+	# connection in clear to port 25 with nothing to authenticate it,
+	# which the servers send's comment names refuse.
+	smtpuser := sender;
+	smtppass := "";
+	if(factotum != nil) {
+		(su, sp) := factotum->getuserpasswd("proto=" + proto("smtp", smtpserver) + " service=smtp dom=" + hostof(smtpserver));
+		if(su != nil) {
+			smtpuser = su;
+			smtppass = sp;
+		}
+	}
+	(ok, serr) := smtpopen(smtpuser, smtppass);
 	if(ok < 0)
 		return "SMTP connect: " + serr;
 
-	(ok, serr) = smtp->sendmail(sender, origfrom :: nil, nil, rlines);
+	(ok, serr) = smtp->sendmail(smtpuser, rcpt :: nil, nil, rlines);
 	smtp->close();
 
 	if(ok < 0)
 		return "reply failed: " + serr;
 
-	# Mark as answered
-	imap->store(seq, Imap->FANSWERED, 1);
+	# Mark as answered: the message's number is found again, as other
+	# commands have been issued since
+	(seq, rerr) = resolve(origid);
+	if(rerr == nil)
+		imap->store(seq, Imap->FANSWERED, 1);
 
 	return nil;
+}
+
+hasctl(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] <= ' ' || s[i] == 16r7f)
+			return 1;
+	return 0;
 }
 
 # setflag: set/clear message flags
@@ -618,9 +762,9 @@ setflag(id: string, flag, add: int): string
 	if(err != nil)
 		return err;
 
-	seq := int id;
-	if(seq <= 0)
-		return "invalid message id";
+	(seq, rerr) := resolve(id);
+	if(rerr != nil)
+		return rerr;
 
 	# Map MsgSrc flags to IMAP flags
 	imapflags := 0;
@@ -638,10 +782,13 @@ setflag(id: string, flag, add: int): string
 
 # --- Helpers ---
 
+# imap(2) closes its connection when the server stops answering, hangs
+# up or sends more than is taken: it is asked, and connected to again.
 ensureconnected(): string
 {
-	if(imapconnected)
+	if(imapconnected && imap->isup())
 		return nil;
+	imapconnected = 0;
 	return reconnect();
 }
 

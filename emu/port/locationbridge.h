@@ -47,6 +47,13 @@ struct LocFix
 	double	hacc;		/* horizontal accuracy, metres, 68%; < 0 unknown */
 	double	vacc;		/* vertical accuracy, metres; < 0 unknown */
 	long long	utcms;	/* milliseconds since 1970-01-01T00:00:00Z */
+	/* from the compass and the barometer, where the phone has them */
+	int	hasheading;
+	double	heading;	/* degrees true, where the device faces */
+	int	hasmheading;
+	double	mheading;	/* degrees magnetic */
+	int	hasbaro;
+	double	baroalt;	/* pressure altitude, metres (standard atmosphere) */
 };
 
 void	locationbridge_init(void);

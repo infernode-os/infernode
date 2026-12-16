@@ -88,5 +88,5 @@ in
 .SH DIAGNOSTICS
 If the text is not a valid public key or uses an algorithm that is not configured,
 a write to
-.B signer
+.B signerkey
 fails and sets the error string.

@@ -1,0 +1,16 @@
+# Gmail: IMAP and SMTP with an OAuth 2.0 token (auth/oauth(8)).
+#
+# Google signs in only clients it knows.  Make one, of type "Desktop
+# app", in a Google Cloud project of your own (APIs & Services,
+# Credentials), with the Gmail API enabled and yourself as a test user,
+# then give its client id and secret with -c and -s, or put them in
+# $home/lib/connectors/gmail as client_id and client_secret lines.
+# A desktop client's secret is not secret: Google says so.
+about Google signs in only clients it knows: make a "Desktop app" OAuth client in a Google Cloud project of your own and give its id with -c and its secret with -s (see /lib/connectors/gmail).
+authorize https://accounts.google.com/o/oauth2/v2/auth
+token https://oauth2.googleapis.com/token
+scope https://mail.google.com/
+param access_type offline
+param prompt consent
+key service=imap dom=imap.gmail.com
+key service=smtp dom=smtp.gmail.com

@@ -21,11 +21,15 @@ dev
 
 	ip	ipif6-posix ipaux
 	eia
-	audio	audio-sdl3
+	audio	audio-sdl3 audiomix
 	opus
 	mem
 	tfa	fido2bridge
 	location	locationbridge-stub
+	sensor	sensorbridge-stub
+	video	videobridge-stub
+	codec	codecbridge-vt
+	speech
 
 lib
 	interp
@@ -53,6 +57,7 @@ mod
 	srv	srv
 	keyring
 	i420
+	tensor
 	bayer
 #	loader
 #	freetype
@@ -61,6 +66,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	devtab
 	dial

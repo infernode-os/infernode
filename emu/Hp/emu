@@ -21,7 +21,7 @@ dev
 	ip	ipif-posix ipaux
 #	eia
 #	audio	audio
-	audio
+	audio audiomix
 	mem
 
 lib
@@ -56,6 +56,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	dial
 	dis

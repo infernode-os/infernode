@@ -1,7 +1,11 @@
-# jsjit.m - what the engine and its compiled code share (jsjit.b): a
-# value, the state a compiled function runs on, and the module each
-# compiled function is.  appl/lib/js/jsjitt.b is a module of the same
-# type that limbo compiles, read for the signature a generated one needs.
+# jsjit.m - what the engine, the compiled tier (jsjit.b, a module of its
+# own: Jsjit) and the code it makes share: a value, the state a compiled
+# function runs on, the module each compiled function is, and what the
+# engine gives the tier of a function to compile.  appl/lib/js/jsjitt.b
+# is a module of Jitcode's type that limbo compiles, read for the
+# signature a generated one needs.
+
+Tundef, Tnull, Tbool, Tnum, Tstr, Tsym, Tobj, Tbig, Tempty, Tacc, Timport: con iota;
 
 V: adt {
 	t:	int;
@@ -20,6 +24,7 @@ Shape: adt {
 	gen:	int;	# an owned shape's changes: an inline cache of one holds its gen too
 	ntrans:	int;	# transitions in trans
 	transtab:	array of list of (int, int, ref Shape);	# trans by key, when there are many
+	id:	int;	# a shape that never changes has a number of its own; an owned one 0
 };
 
 Jitst: adt {
@@ -54,4 +59,50 @@ Jitsites: adt {
 Jitcode: module
 {
 	run:	fn(st: ref Jitst, pc: int): int;
+};
+
+# an object's kind (Jitst.okind)
+Kord, Karray, Kfunc, Knative, Kbound, Kerror, Kprim, Kdate, Kregexp,
+Kmap, Kset, Kweakmap, Kweakset, Kpromise, Kproxy, Kargs, Kenv, Kgen,
+Kiter, Kforin, Kabuf, Ktyped, Kdview, Kweakref, Kfinreg, Kmodns: con iota;
+
+Immmax: con 1 << 29;	# a number put in an instruction is within this
+Inlmax: con 1024;	# the registers an inlined function may have
+Inlops: con 256;	# and its code's length (an exit's pc is a byte)
+
+# A function as the tier is given it: its operations and constants, and
+# for each call the interpreter has seen reach one plain function, that
+# function.  Nothing else of the engine is the tier's to read.
+Jitfn: adt {
+	name:	string;
+	ops:	array of int;
+	consts:	array of V;
+	nregs:	int;
+	nparams:	int;
+	flags:	int;	# the code's (Cstrict...)
+	hasics:	int;	# it has inline caches
+	calls:	array of ref Jitinl;	# by pc, or nil
+};
+
+Jitinl: adt {
+	h:	int;	# the function's handle
+	env:	int;	# its environment's, or -1
+	code:	ref Jitfn;
+};
+
+# The compiled tier.  The engine loads it only when its embedder asks
+# for compiled code (Js->jit with a count); an engine that runs a
+# page's scripts never does, and has no such code in it.
+Jsjit: module
+{
+	PATH:	con "/dis/lib/js/jsjit.dis";
+
+	# nil, or why nothing can be compiled here
+	init:	fn(): string;
+	# f compiled: its module, where it is compiled (by pc: 1), and the
+	# pcs of the calls with their function in line, by site; a nil
+	# module if nothing was made
+	compile:	fn(f: ref Jitfn): (Jitcode, array of byte, array of int);
+	# functions compiled, and made but refused by the verifier
+	stats:	fn(): (int, int);
 };

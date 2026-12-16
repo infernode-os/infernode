@@ -135,9 +135,10 @@ startprog(dis, dir: string, ctxt: ref Draw->Context, argv: list of string): (ref
 
 	fd := sys->open("/prog/"+string kid+"/dbgctl", sys->ORDWR);
 	if(fd == nil){
+		err := sprint("can't open debug ctl file: %r");
 		spin.spin = -1;
-		<- end;
-		return (nil, sprint("can't open debug ctl file: %r"));
+		reap(ack, end);
+		return (nil, err);
 	}
 	done := chan of string;
 	spawn stepper(done, fd, spin);
@@ -148,7 +149,8 @@ wait:	for(;;){
 			sys->sleep(0);
 		err := <-done =>
 			if(err != ""){
-				<- end;
+				spin.spin = -1;
+				reap(ack, end);
 				return(nil, err);
 			}
 			break wait;
@@ -175,6 +177,20 @@ wait:	for(;;){
 
 	<- end;
 	return prog(kid);
+}
+
+# Wait for execer to go. It may be offering its pid on ack, which nobody
+# else will take: waiting on end alone, as this did, waited for ever
+# whenever the debug file could not be opened or written (as when the
+# kernel refuses debugging).
+reap(ack, end: chan of int)
+{
+	for(;;) alt{
+	<-ack =>
+		;
+	<-end =>
+		return;
+	}
 }
 
 stepper(done: chan of string, ctl: ref FD, spin: ref Spin)
@@ -205,43 +221,39 @@ execer(ack: chan of int, dir: string, c: Command, ctxt: ref Draw->Context, args:
 }
 
 # format of each line is
-# fp pc mp prog compiled path
-# fp, pc, mp, and prog are %.8lux
-# compile is  or 1
-# path is a string
+#	fp pc mp prog compiled path
+# fp, mp and prog are hexadecimal addresses, as wide as the host's
+# (they were taken as 8 digits at fixed columns, which a 64-bit
+# address is not); pc is a hexadecimal Dis pc; compiled is 0 or 1.
 Prog.stack(p: self ref Prog): (array of ref Exp, string)
 {
 	buf := array[8192] of byte;
 	sys->seek(p.stk, big 0, 0);
-	n := sys->read(p.stk, buf, len buf - 1);
+	n := sys->read(p.stk, buf, len buf);
 	if(n < 0)
 		return (nil, sprint("can't read stack file: %r"));
-	buf[n] = byte 0;
 
-	t := 0;
+	frames: list of ref Exp;
 	nf := 0;
-	for(s := 0; s < n; s = t+1){
-		t = strchr(buf, s, '\n');
-		if(buf[t] != byte '\n' || t-s < 40)
+	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	for(; lines != nil; lines = tl lines){
+		(nw, w) := sys->tokenize(hd lines, " \t");
+		if(nw < 6)
 			continue;
+		fp := bighex(hd w); w = tl w;
+		pc := int bighex(hd w); w = tl w;
+		mp := bighex(hd w); w = tl w;
+		code := bighex(hd w); w = tl w;
+		comp := hd w != "0"; w = tl w;
+		path := hd w;
+		for(w = tl w; w != nil; w = tl w)
+			path += " "+hd w;
+		frames = ref Exp("unknown fn", fp, pc, mkmod(mp, code, comp, path), p, nil) :: frames;
 		nf++;
 	}
-
 	e := array[nf] of ref Exp;
-	nf = 0;
-	for(s = 0; s < n; s = t+1){
-		t = strchr(buf, s, '\n');
-		if(buf[t] != byte '\n' || t-s < 40)
-			continue;
-		e[nf] = ref Exp("unknown fn",
-				hex(buf[s+0:s+8]), 
-				hex(buf[s+9:s+17]),
-				mkmod(hex(buf[s+18:s+26]), hex(buf[s+27:s+35]), buf[36] != byte '0', string buf[s+38:t]),
-				p,
-				nil);
-		nf++;
-	}
-
+	for(; frames != nil; frames = tl frames)
+		e[--nf] = hd frames;
 	return (e, "");
 }
 
@@ -511,12 +523,12 @@ Exp.expand(e: self ref Exp): array of ref Exp
 		(s, err) := pdata(e.p, off, "M");
 		if(s == "nil" || err != "")
 			return nil;
-		off = hex(array of byte s);
+		off = bighex(s);
 	Tref =>
 		(s, err) := pdata(e.p, off, "P");
 		if(s == "nil" || err != "")
 			return nil;
-		off = hex(array of byte s);
+		off = bighex(s);
 		et := t.Of;
 		if(et.kind == Tid)
 			et = e.m.sym.adts[int et.name];
@@ -527,17 +539,17 @@ Exp.expand(e: self ref Exp): array of ref Exp
 			if(tg < 0 || tg > len et.tags || err != "" )
 				return nil;
 			k := array[1 + len ids + len et.tags[tg].ids] of ref Exp;
-			k[0] = ref Exp(et.tags[tg].name, off+0, e.pc, e.m, e.p, ref Id(et.src, et.tags[tg].name, 0, 0, tint));
+			k[0] = ref Exp(et.tags[tg].name, off, e.pc, e.m, e.p, ref Id(et.src, et.tags[tg].name, 0, 0, tint));
 			x := 1;
 			for(i := 0; i < len ids; i++){
 				id := ids[i];
-				k[i+x] = ref Exp(id.name, off+id.offset, e.pc, e.m, e.p, id);
+				k[i+x] = ref Exp(id.name, off+big id.offset, e.pc, e.m, e.p, id);
 			}
 			x += len ids;
 			ids = et.tags[tg].ids;
 			for(i = 0; i < len ids; i++){
 				id := ids[i];
-				k[i+x] = ref Exp(id.name, off+id.offset, e.pc, e.m, e.p, id);
+				k[i+x] = ref Exp(id.name, off+big id.offset, e.pc, e.m, e.p, id);
 			}
 			return k;
 		}
@@ -548,8 +560,8 @@ Exp.expand(e: self ref Exp): array of ref Exp
 		(tloff, hdoff) := str->splitl(s, ".");
 		hdoff = hdoff[1:];
 		k := array[2] of ref Exp;
-		k[0] = ref Exp("hd", hex(array of byte hdoff), e.pc, e.m, e.p, ref Id(nil, "hd", H, H, t.Of));
-		k[1] = ref Exp("tl", hex(array of byte tloff), e.pc, e.m, e.p, ref Id(nil, "tl", H, H, t));
+		k[0] = ref Exp("hd", bighex(hdoff), e.pc, e.m, e.p, ref Id(nil, "hd", H, H, t.Of));
+		k[1] = ref Exp("tl", bighex(tloff), e.pc, e.m, e.p, ref Id(nil, "tl", H, H, t));
 		return k;
 	Tarray =>
 		(s, nil) := pdata(e.p, e.offset, "A");
@@ -559,7 +571,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 		n := int sn;
 		if(sa == "" || n <= 0)
 			return nil;
-		(off, nil) = str->toint(sa[1:], 16);
+		off = bighex(sa[1:]);
 		et := t.Of;
 		if(et.kind == Tid)
 			et = e.m.sym.adts[int et.name];
@@ -568,7 +580,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 			k := array[n] of ref Exp;
 			for(i := 0; i < n; i++){
 				name := string i;
-				k[i] = ref Exp(name, off+i*esize, e.pc, e.m, e.p, ref Id(nil, name, H, H, et));
+				k[i] = ref Exp(name, off+big(i*esize), e.pc, e.m, e.p, ref Id(nil, name, H, H, et));
 			}
 			return k;
 		}
@@ -583,7 +595,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 				if (--r >= 0)
 					ub++;
 				name := string lb + ".." + string ub;
-				k[i] = ref Exp(name, off+lb*esize, e.pc, e.m, e.p, ref Id(nil, name, H, H, st));
+				k[i] = ref Exp(name, off+big(lb*esize), e.pc, e.m, e.p, ref Id(nil, name, H, H, st));
 				lb = ub+1;
 			}
 			return k;	
@@ -601,7 +613,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 			k := array[n] of ref Exp;
 			for(i := 0; i < n; i++){
 				name := string (i+lb);
-				k[i] = ref Exp(name, off+i*esize, e.pc, e.m, e.p, ref Id(nil, name, H, H, et));
+				k[i] = ref Exp(name, off+big(i*esize), e.pc, e.m, e.p, ref Id(nil, name, H, H, et));
 			}
 			return k;
 		}
@@ -616,7 +628,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 				if (--r >= 0)
 					ub++;
 				name := string lb + ".." + string ub;
-				k[i] = ref Exp(name, off+(lb-lb0)*esize, e.pc, e.m, e.p, ref Id(nil, name, H, H, st));
+				k[i] = ref Exp(name, off+big((lb-lb0)*esize), e.pc, e.m, e.p, ref Id(nil, name, H, H, st));
 				lb = ub+1;
 			}
 			return k;
@@ -629,7 +641,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 		n := int sn;
 		if(sa == "" || n <= 0)
 			return nil;
-		(off, nil) = str->toint(sa[1:], 16);
+		off = bighex(sa[1:]);
 		(nil, sa) = str->splitl(sa[1:], ".");
 		(sn, sa) = str->splitl(sa[1:], ".");
 		f := int sn;
@@ -642,7 +654,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 		for(i := 0; i < sz; i++){
 			name := string i;
 			j := (f+i)%n;
-			k[i] = ref Exp(name, off+j*esize, e.pc, e.m, e.p, ref Id(nil, name, H, H, et));
+			k[i] = ref Exp(name, off+big(j*esize), e.pc, e.m, e.p, ref Id(nil, name, H, H, et));
 		}
 		return k;
 	* =>
@@ -651,7 +663,7 @@ Exp.expand(e: self ref Exp): array of ref Exp
 	k := array[len ids] of ref Exp;
 	for(i := 0; i < len k; i++){
 		id := ids[i];
-		k[i] = ref Exp(id.name, off+id.offset, e.pc, e.m, e.p, id);
+		k[i] = ref Exp(id.name, off+big id.offset, e.pc, e.m, e.p, id);
 	}
 	return k;
 }
@@ -704,7 +716,7 @@ Exp.val(e: self ref Exp): (string, int)
 		w = 1;
 	Tslice =>
 		(lb, ub) := bounds(e.name);
-		s = sys->sprint("[:%d] @ %x", ub-lb+1, e.offset);
+		s = sys->sprint("[:%d] @ %bx", ub-lb+1, e.offset);
 		w = 1;
 	Tstring =>
 		n : int;
@@ -859,7 +871,7 @@ Module.stdsym(m: self ref Module)
 	(m.sym, nil) = sym(path);
 }
 
-mkmod(data, code, comp: int, dis: string): ref Module
+mkmod(data, code: big, comp: int, dis: string): ref Module
 {
 	h := 0;
 	for(i := 0; i < len dis; i++)
@@ -879,9 +891,9 @@ mkmod(data, code, comp: int, dis: string): ref Module
 	return m;
 }
 
-pdata(p: ref Prog, a: int, fmt: string): (string, string)
+pdata(p: ref Prog, a: big, fmt: string): (string, string)
 {
-	b := array of byte sprint("0x%ux.%s1", a, fmt);
+	b := array of byte sprint("0x%bux.%s1", a, fmt);
 	if(sys->write(p.heap, b, len b) != len b)
 		return ("", sprint("can't write heap: %r"));
 
@@ -893,9 +905,9 @@ pdata(p: ref Prog, a: int, fmt: string): (string, string)
 	return (string buf[:n-1], "");
 }
 
-pstring0(p: ref Prog, a: int, blen: int): (int, string, string)
+pstring0(p: ref Prog, a: big, blen: int): (int, string, string)
 {
-	b := array of byte sprint("0x%ux.C1", a);
+	b := array of byte sprint("0x%bux.C1", a);
 	if(sys->write(p.heap, b, len b) != len b)
 		return (-1, "", sprint("can't write heap: %r"));
 
@@ -911,7 +923,7 @@ pstring0(p: ref Prog, a: int, blen: int): (int, string, string)
 	return (int string buf[0:m], string buf[m:n], "");
 }
 
-pstring(p: ref Prog, a: int): (int, string, string)
+pstring(p: ref Prog, a: big): (int, string, string)
 {
 	m, n: int;
 	s, err: string;
@@ -1457,16 +1469,21 @@ strtoi(a: array of byte, start: int): (int, int)
 	return (n, p);
 }
 
-hex(a: array of byte): int
+# The leading hexadecimal digits of s, as wide as an address.
+bighex(s: string): big
 {
-	n := 0;
-	for(i := 0; i < len a; i++){
-		c := int a[i];
+	n := big 0;
+	for(i := 0; i < len s; i++){
+		c := s[i];
 		if(c >= '0' && c <= '9')
 			c -= '0';
-		else
+		else if(c >= 'a' && c <= 'f')
 			c -= 'a' - 10;
-		n = (n << 4) + (c & 15);
+		else if(c >= 'A' && c <= 'F')
+			c -= 'A' - 10;
+		else
+			break;
+		n = (n << 4) | big c;
 	}
 	return n;
 }

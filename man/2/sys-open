@@ -62,7 +62,13 @@ of the creating process group,
 the group to that of the containing directory,
 and the permissions to
 .I perm
-ANDed with the permissions of the containing directory.
+masked by those of the containing directory as
+.IR open (5)
+gives it:
+.B "perm & (~8r666 | (dir.perm & 8r666))"
+for a file and
+.B "perm & (~8r777 | (dir.perm & 8r777))"
+for a directory.
 The bits in 
 .I perm
 are the same as those

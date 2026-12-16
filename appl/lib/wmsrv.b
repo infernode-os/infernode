@@ -38,6 +38,8 @@ Squeue: adt {
 # that have the same button state.
 Ptrqueue: adt {
 	last: ref Pointer;
+	lastb: int;	# the buttons of the last event put
+	lastmove: int;	# last was a motion, not a change of buttons
 	h, t: list of ref Pointer;
 	put:			fn(q: self ref Ptrqueue, s: ref Pointer);
 	get:			fn(q: self ref Ptrqueue): ref Pointer;
@@ -368,10 +370,27 @@ Client.image(c: self ref Client, tag: string): ref Draw->Image
 	return nil;
 }
 
+# A window the window manager has let go of leaves the screen at once.
+# Its layer stays on the screen while anything holds its image, and the
+# client holds it until it takes the next or exits: a reshaped window's
+# old area, a deleted window's, showed what was last drawn there (a
+# phone's keyboard hidden left its area dark for up to a second, other
+# apps' closed windows longer). Moved off the screen, as rio hides a
+# window, what is under it is shown now, whoever still holds it.
+offscreen(i: ref Draw->Image)
+{
+	if(i == nil || i.screen == nil)
+		return;
+	sr := i.screen.image.r;
+	i.origin(i.r.min, (sr.max.x + 16, sr.max.y + 16));
+	i.flush(Draw->Flushnow);
+}
+
 Client.setimage(c: self ref Client, tag: string, img: ref Draw->Image): int
 {
 	# if img is nil, remove window from list.
 	if(img == nil){
+		offscreen(c.image(tag));
 		# usual case:
 		if(c.wins != nil && (hd c.wins).tag == tag){
 			c.wins = tl c.wins;
@@ -396,11 +415,15 @@ Client.setimage(c: self ref Client, tag: string, img: ref Draw->Image): int
 		win = ref Window(tag, ZR, nil);
 		c.wins = win :: c.wins;
 	}
+	old := win.img;
 	win.img = img;
 	win.r = img.r;			# save so clients can set logical origin
 	rc := chan of int;
 	c.images <-= (nil, img, rc);
-	return <-rc;
+	r := <-rc;
+	if(r != -1 && old != img)
+		offscreen(old);		# the client has the new one
+	return r;
 }
 
 # tell a client about a window that's moved to screen coord o.
@@ -606,13 +629,20 @@ Squeue.nonempty(q: self ref Squeue): int
 	return q.h != nil || q.t != nil;
 }
 
+# A motion (buttons as the event before it) is merged into the last
+# event queued only if that was a motion too: merged into a press or a
+# release it moved where the buttons changed (a drag's second press,
+# queued behind a client still drawing, arrived where the drag ended).
 Ptrqueue.put(q: self ref Ptrqueue, s: ref Pointer)
 {
-	if(q.last != nil && s.buttons == q.last.buttons)
+	move := s.buttons == q.lastb;
+	q.lastb = s.buttons;
+	if(q.last != nil && move && q.lastmove)
 		*q.last = *s;
 	else{
 		q.t = s :: q.t;
 		q.last = s;
+		q.lastmove = move;
 	}
 }
 Ptrqueue.get(q: self ref Ptrqueue): ref Pointer
@@ -651,6 +681,7 @@ Ptrqueue.nonempty(q: self ref Ptrqueue): int
 Ptrqueue.flush(q: self ref Ptrqueue)
 {
 	q.h = q.t = nil;
+	q.last = nil;
 }
 
 # ── wsys: the windows as a read-only file tree ──────────────────────

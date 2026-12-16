@@ -1,0 +1,261 @@
+#!/bin/bash
+#
+# charon-fuzz — grind Charon in a window with random use until it breaks.
+#
+#	charon-fuzz [-n runs] [-s seed] [-t secs] [-p pages] [-j jobs] [-i]
+#		[-o] [-k] [-u urls] [-m port] [-P pool]
+#
+# Each run starts wm/wm (the SDL dummy driver) and wm/charon in it, with
+# scripts on (-o: off), and for each of some pages chosen by the seed
+# opens it and gives the window random input through the pointer and
+# keyboard devices (tests/wmapp_fuzz.b: clicks, double clicks, drags,
+# buttons 2 and 3, the wheel, keys, typing) for secs seconds, while
+# reading the session's files as an agent does.  After each page it
+# looks for what went wrong:
+#
+#	BROKEN	a process died of an exception (dereference of nil, array
+#		bounds error, ...): its stack is in the log, as source lines
+#	HUNG	the session's files no longer answer
+#	GONE	the window or Charon left, with a process dead or an
+#		allocation refused (its own menu has Quit, and random
+#		clicks find it: that alone is said and not a failure)
+#	NOMEM	the pool refused an allocation (a page's scripts stopped for
+#		want of memory is not a failure: the log says so)
+#
+#	-n	runs (8); their seeds are seed, seed+1, ...
+#	-s	the first seed (the time)
+#	-t	seconds of input on each page (20)
+#	-p	pages in each run (6)
+#	-j	runs at once (the CPUs, at most 6)
+#	-i	the interpreter (emu -c0); the JIT (-c1) otherwise
+#	-o	scripts off
+#	-k	keep the log of a run that passed
+#	-u	a file of URLs, one a line (# comments); tools/charon-fuzz.urls
+#	-m	fetch through tools/ref/mirror.py at that port (started with
+#		--scripts, so that a site's own chunks come from it and its
+#		POSTs go nowhere): http://127.0.0.1:port/host/path
+#	-P	the heap, as emu's -pheap takes it (1024m)
+#
+# Random input follows links and submits forms: against live sites, give
+# it a mirror (-m).  Without one, forms reach the sites (the session is
+# not gated: gating refuses a script's post, which is half of what a
+# page does).  Logs are in $ROOT/tmp/charon-fuzz/logs/<seed>.log; a run
+# that failed keeps its log.  Exit status 1 if any run failed.
+#
+# Needs the SDL GUI emulator and the tests built (cd tests; mk install).
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tests/host/common.sh"
+cd "$ROOT"
+
+runs=8
+seed=$(date +%s)
+secs=20
+pages=6
+jobs=$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 2)
+[ "$jobs" -gt 6 ] && jobs=6
+flag=-c1
+scripts=on
+keep=0
+urls=$ROOT/tools/charon-fuzz.urls
+mirror=
+pool=1024m
+while getopts n:s:t:p:j:iokmu:m:P: c; do
+	case $c in
+	n)	runs=$OPTARG ;;
+	s)	seed=$OPTARG ;;
+	t)	secs=$OPTARG ;;
+	p)	pages=$OPTARG ;;
+	j)	jobs=$OPTARG ;;
+	i)	flag=-c0 ;;
+	o)	scripts=off ;;
+	k)	keep=1 ;;
+	u)	urls=$OPTARG ;;
+	m)	mirror=$OPTARG ;;
+	P)	pool=$OPTARG ;;
+	*)	sed -n '3,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+	esac
+done
+
+[ -x "$EMU" ] || { echo "charon-fuzz: no emulator at $EMU" >&2; exit 2; }
+if command -v nm >/dev/null 2>&1 && ! nm "$EMU" 2>/dev/null | grep -q sdl3_mainloop; then
+	echo "charon-fuzz: $EMU is a headless build; the SDL GUI emulator is needed" >&2
+	exit 2
+fi
+[ -f dis/tests/wmapp_fuzz.dis ] || { echo "charon-fuzz: build the tests first (cd tests; mk install)" >&2; exit 2; }
+[ -f "$urls" ] || { echo "charon-fuzz: no URLs at $urls" >&2; exit 2; }
+
+top=$ROOT/tmp/charon-fuzz
+logs=$top/logs
+mkdir -p "$logs"
+
+# The stacks in a log (lines "fp pc mp prog type path") as source lines,
+# through the .sbl files mk leaves beside each .b
+mapstacks() {
+	command -v python3 >/dev/null 2>&1 || { cat "$1"; return; }
+	python3 - "$ROOT" "$1" <<'PY'
+import re, sys, os, glob
+root, log = sys.argv[1], sys.argv[2]
+cache = {}
+def sbl(dis):
+	if dis in cache:
+		return cache[dis]
+	m = dis.replace('/dis/', '', 1)[:-4]
+	b = os.path.basename(m)
+	pcs = None
+	cands = [root+'/appl/'+m+'.sbl', root+'/appl/'+m+'/'+b+'.sbl', root+'/appl/charon/'+b+'.sbl',
+		root+'/appl/cmd/'+b+'.sbl', root+'/'+m+'.sbl'] + glob.glob(root+'/appl/*/'+b+'.sbl') + glob.glob(root+'/appl/lib/*/'+b+'.sbl')
+	for c in cands:
+		try:
+			L = open(c, errors='replace').read().split('\n')
+		except OSError:
+			continue
+		n = int(L[2]); files = L[3:3+n]; i = 3+n; npc = int(L[i]); i += 1
+		lf = ll = 0; pcs = []
+		for k in range(npc):
+			a, b2 = L[i+k].rsplit(' ', 1)[0].split(',')
+			def part(x, f, l):
+				if ':' in x: f, x = x.split(':'); f = int(f)
+				if '.' in x: l, x = x.split('.'); l = int(l)
+				return f, l
+			sf, sl = part(a, lf, ll); ef, el = part(b2, sf, sl)
+			pcs.append('%s:%d' % (files[sf], sl)); lf, ll = ef, el
+		break
+	cache[dis] = pcs
+	return pcs
+for line in open(log, errors='replace'):
+	m = re.match(r'^\S+ ([0-9a-f]{8}) \S+ \S+ \S+ (\S+\.dis)\s*$', line)
+	if m:
+		pcs = sbl(m.group(2)); pc = int(m.group(1), 16)
+		print('\t' + (pcs[pc] if pcs and pc < len(pcs) else '%s pc %d' % (m.group(2), pc)))
+	else:
+		print(line, end='')
+PY
+}
+
+one() {
+	s=$1
+	r=$top/r$s
+	rm -rf "${r:?}"
+	mkdir -p "$r"
+	R=/tmp/charon-fuzz/r$s
+	# this run's pages, by its seed
+	list=$(grep -v '^#' "$urls" | grep . | awk -v seed="$s" -v n="$pages" 'BEGIN{srand(seed)}{a[NR]=$1}END{for(i=0;i<n;i++)print a[int(rand()*NR)+1]}')
+	if [ -n "$mirror" ]; then
+		list=$(printf '%s\n' "$list" | sed "s|^https\\{0,1\\}://|http://127.0.0.1:$mirror/|")
+	fi
+	{
+		cat <<SH
+load std
+fn heap { grep heap /dev/memory | sed 's/^ *//; s/ .*//' }
+fn check {
+	echo 'fuzz: page' \$1 heap \`{heap}
+	if {! ftest -e '#scharon/fs'} {echo 'fuzz: GONE (the session is no longer posted)' \$1}
+	ps > $R/ps
+	if {grep -s broken $R/ps} {
+		echo 'fuzz: BROKEN' \$1
+		grep broken $R/ps
+		for p in \`{grep broken $R/ps | sed 's/^ *//; s/ .*//'} {echo stack \$p \`{cat /prog/\$p/exception >[2=1]}; cat /prog/\$p/stack >[2=1]}
+	}
+	rm -f $R/title
+	{cat /n/cc/title > $R/title} &
+	sleep 4
+	if {! ftest -e $R/title} {sleep 10}
+	if {! ftest -e $R/title} {
+		echo 'fuzz: HUNG' \$1
+		for p in \`{grep 'WebBrowser|Browser|Page|Charon|Js|Style|Layout' $R/ps | sed 's/^ *//; s/ .*//'} {echo stack \$p \`{cat /prog/\$p/exception >[2=1]}; cat /prog/\$p/stack >[2=1]}
+	}
+	grep -i 'were stopped|internal error' /n/cc/console >[2] /dev/null | sed 3q
+	# what holds the heap, when it is most of it: the types of 8 MB and more
+	if {~ \`{heap} [5-9]???????? 1?????????} {
+		echo 'fuzz: heap by type'
+		grep '^ *[0-9]+ +[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]|^heap objects|^gc runs' /dev/heaptypes
+		grep heap /dev/memory
+		echo 'fuzz: processes' \`{wc -l < $R/ps} of them, Js \`{grep Js $R/ps | wc -l}
+	}
+}
+# an open the session does not take is a session that has stopped
+fn nav {
+	rm -f $R/opened
+	{echo open \$1 > /n/cc/ctl; echo y > $R/opened} &
+	n=x
+	while {! ftest -e $R/opened && ! ~ \$n xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx} {sleep 1; n=\$n^x}
+	if {! ftest -e $R/opened && ftest -e '#scharon/fs'} {
+		echo 'fuzz: HUNG (an open not taken in 45 s)' \$1
+		ps > $R/ps
+		cat $R/ps
+		for p in \`{grep 'WebBrowser|Browser|Page|Charon|Js|Style|Layout|Webfs' $R/ps | sed 's/^ *//; s/ .*//'} {echo stack \$p \`{cat /prog/\$p/exception >[2=1]}; cat /prog/\$p/stack >[2=1]}
+		echo 'fuzz: DONE'
+		echo halt > /dev/sysctl
+	}
+}
+wm/charon about:blank >[2=1] &
+n=x
+while {! ftest -e '#scharon/fs' && ! ~ \$n xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx} {sleep 1; n=\$n^x}
+mkdir -p /n/cc
+mount -A '#scharon/fs' /n/cc
+echo scripts $scripts > /n/cc/ctl
+sleep 2
+(id x0 y0 x1 y1) := \`{sed 1q /chan/wmwindows}
+echo 'fuzz: window' \$x0 \$y0 \$x1 \$y1
+SH
+		i=0
+		for u in $list; do
+			i=$((i+1))
+			cat <<SH
+echo 'fuzz: open' '$u'
+nav '$u'
+sleep 6
+{for k in 1 2 3 4 5 6 {sleep 3; cat /n/cc/text /n/cc/links /n/cc/forms > /dev/null >[2=1]; echo 'fuzz: at' \`{cat /n/cc/url >[2] /dev/null} heap \`{heap}}} &
+/dis/tests/wmapp_fuzz.dis -s $((s * 100 + i)) -t $secs \$x0 \$y0 \$x1 \$y1 >[2=1]
+w=\`{cat /chan/wmwindows}
+if {~ \$#w 0} {echo 'fuzz: GONE (no window)' '$u'}
+check '$u'
+SH
+		done
+		echo "echo 'fuzz: DONE'"
+		echo "echo halt > /dev/sysctl"
+	} > "$r/run"
+	log=$logs/$s.log
+	SDL_VIDEODRIVER=dummy with_timeout $((pages * (secs + 40) + 120)) "$EMU" $flag \
+		-pheap=$pool -pmain=1024m -pimage=1024m -g1280x900 -r"$ROOT" /dis/sh.dis -c "load std
+bind -a '#I' /net
+ndb/cs
+webfs
+wm/wm sh $R/run" </dev/null > "$log" 2>&1
+	# Charon gone with nothing having died or been refused is the
+	# fuzzer's own doing (its menu has Quit): said, and not a failure
+	gone='|GONE'
+	left=
+	if ! grep -qE 'Broken: |^fuzz: BROKEN|^pool [a-z]+: cannot allocate|:killed' "$log" && grep -q '^fuzz: GONE' "$log"; then
+		gone=
+		left=', left by its own Quit'
+	fi
+	bad=$(grep -E "^fuzz: (HUNG|BROKEN$gone)|^pool [a-z]+: cannot allocate|Broken: " "$log" | sed 's/^pool .*/fuzz: NOMEM &/' | sort | uniq -c | sort -rn | head -6)
+	if [ -z "$bad" ] && ! grep -q '^fuzz: DONE' "$log"; then
+		bad="no outcome: $(grep -v '^fs: fsqid' "$log" | tail -2 | tr '\n' ' ')"
+	fi
+	if [ -n "$bad" ]; then
+		mapstacks "$log" > "$log.map" && mv "$log.map" "$log"
+		echo "seed $s: FAIL"; printf '%s\n' "$bad" | cut -c1-200 | sed 's/^/	/'
+		rm -rf "${r:?}"
+		return 1
+	fi
+	echo "seed $s: ok ($(grep -c '^fuzz: page' "$log") pages, $(grep -c 'were stopped' "$log") stopped for memory$left)"
+	rm -rf "${r:?}"
+	[ $keep = 1 ] || rm -f "${log:?}"
+	return 0
+}
+
+failed=0
+pids=
+for i in $(seq 0 $((runs - 1))); do
+	one $((seed + i)) &
+	pids="$pids $!"
+	while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 1; done
+done
+for p in $pids; do
+	wait $p || failed=$((failed + 1))
+done
+echo "charon-fuzz: $runs runs, $failed failed (logs in $logs)"
+[ $failed = 0 ]

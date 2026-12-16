@@ -8,12 +8,17 @@ InferNode is a mixed C, Limbo, and shell repository — where "shell" means two 
 
 Prefer Inferno / Plan 9 style solutions. Keep interfaces simple, file-oriented, and composable; avoid unnecessary JSON, policy layers, or framework-heavy mediation. Namespace boundaries are the primary capability mechanism, so changes to Veltro, `tools9p`, mounts, and exported services should preserve truthful namespace restriction, attenuation, and direct text protocols.
 
+Compose in space, in time, or both: a stream with one consumer and nothing to steer is a pipeline; anything with several consumers, control, late joiners, another machine, or that others must see is served as files and composed by `mount` and `bind`; most designs are both (a name space wiring stages that pipe inside). See "Compose in space, in time, and in both" in DESIGN-PRINCIPLES.md.
+
 Before designing any new service, tool, or interface, read [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md) — the reasoning behind these principles, with a wrong/right catalogue drawn from real decisions in this tree. Its companions: [docs/TUTORIAL-9P-SERVICE.md](docs/TUTORIAL-9P-SERVICE.md) (the worked example — design, build, test, and document a real service, `countfs`, that ships in this tree), [docs/9p-data-conventions.md](docs/9p-data-conventions.md) (text data formats; no JSON inside the namespace), [docs/NAMESPACE-LAYOUT.md](docs/NAMESPACE-LAYOUT.md) (`/mnt` vs `/n` placement), [appl/veltro/SECURITY.md](appl/veltro/SECURITY.md) (the agent capability model), and [docs/LIMBO-FOR-GO-PROGRAMMERS.md](docs/LIMBO-FOR-GO-PROGRAMMERS.md) if Limbo is new to you.
 
-A new service or tool starts with a namespace sketch — the file tree it serves, each file's read/write behavior, an example shell session — proposed in an issue *before* implementation ("Proposing a new service or tool" in DESIGN-PRINCIPLES.md). The file interface is the design; review happens there first.
+Compose first. Solve a problem by finding the right primitive operations and putting them in the right place; here most primitives exist already, as commands, modules, file servers and other machines. Before building, adding to or extending anything, sketch the name space the job needs, as `ns` prints one: the mounts and binds the user will have when it is done, the machine each comes from, and whether it exists now. If every line exists, the job is a composition: run it and show it. A line nobody serves is the missing piece and the only thing to consider writing. If the sketch has one machine in it and you do not know what others there are, look (`ns`, the registry) and ask the user; where part of the job would plainly sit better elsewhere (hardware this machine lacks, work that must go on while it sleeps, data that is large and already somewhere, state two machines share), propose it and what it would cost, and let them decide. Then: existing tools do it (compose them); it is a variation on a job some program already has (an option there); or it is a new function (write it, general, cooperating, where everything else can use it). What every program would want (another machine, a key, encryption, selecting, sorting, saving) belongs in the name space or the pipeline, not in a flag. Answer in stages (now, next, only if), show what ran and what it trusts, and ask first only for what costs the user: new software, a dependency, the kernel, a bind in boot, an export. The `compose-first` skill is the procedure; [docs/PIECES.md](docs/PIECES.md) lists the pieces by job, `tools/whatis | grep -i <word>` searches the manual, and [docs/UNIX-HABITS.md](docs/UNIX-HABITS.md) says where the commands differ from Unix's. [docs/COMPOSITION-CASES.md](docs/COMPOSITION-CASES.md) has a dozen such decisions as they were made; read the nearest before deciding. The reasons are in "Compose before you write" and "Write programs that compose" in DESIGN-PRINCIPLES.md.
+
+A new service or tool starts with that sketch and the tree the missing piece would serve (each file's read/write behavior, an example shell session), proposed in an issue *before* implementation ("Proposing a new service or tool" in DESIGN-PRINCIPLES.md). The file interface is the design; review happens there first.
 
 Task-specific playbooks live in `.claude/skills/<name>/SKILL.md` — plain markdown, useful to any agent or human, not only Claude:
 
+- `compose-first` — before building or extending anything: the name-space sketch, composing what exists, and writing only the missing piece
 - `ninep-server` — authoring a 9P file server or Veltro tool the canonical way
 - `limbo-dev` — the compile loop, the wrong-target trap, stale bytecode
 - `limbo-test` — the three test tiers, skip conventions, what CI gates
@@ -232,8 +237,8 @@ comes back under a different name than you created — a file written as
 it did not. `/usr` is `MREPL` and writable. `/dis/lib/wpakey.dis` and friends
 resolve to the *card*, not the image, so replacing bytecode there does take
 effect; `/lib/sh/profile` resolves to the read-only image copy, so it cannot be
-the hook for boot-time changes. `/lib/lucifer/boot-baremetal.sh` comes from the
-card and can.
+the hook for boot-time changes. `/lib/lucifer/boot-baremetal.sh` and the boot it
+runs, `/lib/lucifer/boot.sh` (every build's), come from the card and can.
 
 **factotum runs unlocked, and that is deliberate.** `osinit.b` starts it with no
 arguments, so neither persistence backend is configured, `allkeys` starts empty

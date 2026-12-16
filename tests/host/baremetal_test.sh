@@ -108,11 +108,14 @@ find_objcopy() {
 }
 
 QEMU="$(command -v qemu-system-aarch64 2>/dev/null)"
-# QMP listens on TCP. Every QEMU this harness talks to through QMP gets a
-# port from a per-run base, so two harness runs on one host (a verifier
-# beside a build, say) cannot bind the same socket -- or worse, connect
-# to each other's QEMU and take the other kernel's answer for their own.
-export QMPBASE=$((10000 + $$ % 40000))
+# Every QEMU this harness talks to through QMP (or a socket chardev)
+# listens on a Unix socket in a directory of this run's own, so neither
+# another harness run on the host (a verifier beside a build, say) nor
+# anything else can bind it first, or be connected to in its place and
+# have its answer taken for this kernel's.  (TCP ports from a per-run
+# base were chosen free and could be taken before QEMU bound them.)  A
+# short path under /tmp: a Unix socket's path is held to ~104 bytes.
+export QMPDIR="$(mktemp -d /tmp/qmp.XXXXXX)"
 
 CC="$(command -v clang 2>/dev/null)"
 LLD="$(find_lld)"
@@ -169,9 +172,10 @@ if [ -n "${BAREMETAL_BUILD_DIR:-}" ]; then
 	BUILD="$BAREMETAL_BUILD_DIR"
 	mkdir -p "$BUILD"
 	info "build:   $BUILD (kept: BAREMETAL_BUILD_DIR)"
+	trap 'rm -rf "$QMPDIR"' EXIT
 else
 	BUILD="$(mktemp -d)"
-	trap 'rm -rf "$BUILD"' EXIT
+	trap 'rm -rf "$BUILD" "$QMPDIR"' EXIT
 fi
 
 # Inferno/arm64/include supplies u.h -- the same per-objtype type header
@@ -260,6 +264,9 @@ build_kernel() {
         # draw: appl/wm/clock.b loads it for sin and cos, and a module
         # that fails to load is a window that never opens.
         "$LIMBO" -t Math -I"$ROOT/module" "$ROOT/module/runt.m" > "$BUILD/mathmod.h" 2>>"$BUILD/cc.log" || return 1
+        # $Tensor, a network's arithmetic for vision(4) (#1086).
+        "$LIMBO" -a -I"$ROOT/module" "$ROOT/libinterp/tensorif.m" > "$BUILD/tensorif.h" 2>>"$BUILD/cc.log" || return 1
+        "$LIMBO" -t Tensor -I"$ROOT/module" "$ROOT/libinterp/tensorif.m" > "$BUILD/tensormod.h" 2>>"$BUILD/cc.log" || return 1
     fi
 
 
@@ -383,17 +390,27 @@ build_kernel() {
             # os/port and os/ip, and byte-identical to the copy in the
             # local hellaphone tree.
             "/dis/dossrv.dis=$ROOT/dis/dossrv.dis"
+            # The gefs(4) file server, for a root on a disk (rootpath
+            # "gefs part"): what the machine lives on must be reachable,
+            # checkable and repairable from the recovery shell however
+            # the card is, and must be the build that matches the disk.
+            # Everything it loads is here already (arg, daytime, styx).
+            "/dis/disk/gefs.dis=$ROOT/dis/disk/gefs.dis"
             "/dev="
             "/net="
             "/prog="
             "/usb="
             "/chan="
             "/env="
-            # Empty, like /usr: a mount point for the card's artwork.
+            # Empty, like /usr: mount points for the card's artwork and
+            # for Acme's and Xenith's commands (win, adiff, Mail, ...,
+            # each binds /acme/dis or /xenith/dis before /dis).
             # /dis, /lib and /fonts exist because files are compiled
-            # into them; /icons has none, so it has to be declared or
-            # init has nothing to bind the card's icons over.
+            # into them; these have none, so they have to be declared or
+            # init has nothing to bind the card's over.
             "/icons="
+            "/acme="
+            "/xenith="
             "/dis/sh.dis=$ROOT/dis/sh.dis"
             "/dis/lib/filepat.dis=$ROOT/dis/lib/filepat.dis"
             "/dis/lib/string.dis=$ROOT/dis/lib/string.dis"
@@ -422,6 +439,11 @@ build_kernel() {
             # (the listener boot-baremetal.sh starts when the card has
             # cpulisten; docs/REMOTE-DESKTOP.md)
             "/n/client="
+            # ...and a gefs root's three: the file system, its adm tree,
+            # every snapshot -- 9front's places for them
+            "/n/gefs="
+            "/n/gefs.adm="
+            "/n/dump="
             # ...and where diskusb mounts a USB disk's FAT: one per disk
             "/n/usb0="
             "/n/usb1="
@@ -467,6 +489,9 @@ build_kernel() {
             # read, for taking a bounded number of bytes off a serial
             # port: cat would wait for an EOF a UART never sends.
             "/dis/read.dis=$ROOT/dis/read.dis"
+            # rngdump, the hardware generator's bytes for SP 800-90B's
+            # assessment (docs/ENTROPY-ASSESSMENT.md; rngassess boots).
+            "/dis/rngdump.dis=$ROOT/dis/rngdump.dis"
             # rm, for removing a file through dossrv and looking at
             # what it left on the card afterwards.
             "/dis/rm.dis=$ROOT/dis/rm.dis"
@@ -511,6 +536,16 @@ build_kernel() {
             "/dis/mount.dis=$ROOT/dis/mount.dis"
             # a TCP client for the network-console interface check
             "/dis/dial.dis=$ROOT/dis/dial.dis"
+            # bt9p and what it loads, to bring up a controller through #H
+            # (section 3b: a fake one on QEMU's PL011)
+            "/dis/bt9p.dis=$ROOT/dis/bt9p.dis"
+            "/dis/lib/bthci.dis=$ROOT/dis/lib/bthci.dis"
+            "/dis/lib/att.dis=$ROOT/dis/lib/att.dis"
+            "/dis/lib/audit.dis=$ROOT/dis/lib/audit.dis"
+            "/dis/lib/rfcomm.dis=$ROOT/dis/lib/rfcomm.dis"
+            "/dis/lib/sdp.dis=$ROOT/dis/lib/sdp.dis"
+            "/dis/lib/smp.dis=$ROOT/dis/lib/smp.dis"
+            "/dis/lib/l2cap.dis=$ROOT/dis/lib/l2cap.dis"
 
             # An authenticated 9P connection, both ends on this kernel:
             # listen serves export / after Keyring->auth, mount takes it
@@ -613,6 +648,9 @@ build_kernel() {
             "/dis/tests/fltfmt_test.dis=$ROOT/dis/tests/fltfmt_test.dis"
             # NaN and infinity in the kernel's own VM (libkernfp/nan.c)
             "/dis/tests/nan_test.dis=$ROOT/dis/tests/nan_test.dis"
+            # AES-GCM, AES-CBC and SHA-256 against answers made elsewhere, in
+            # the kernel's libsec (the ARMv8 instructions where the core has them)
+            "/dis/tests/libsec_kat_test.dis=$ROOT/dis/tests/libsec_kat_test.dis"
             # 150 threads blocked in sys->sleep at once -- 150 concurrent
             # kprocs (os/port/dis.c release()) -- proves conf.nproc holds
             # more than the 100 that hung the board under a real GUI
@@ -637,6 +675,13 @@ build_kernel() {
             "/fonts/vera/Vera/unicode.14.font=$BUILD/unicode.14.font"
             "/fonts/vera/Vera/Vera.14.0000=$ROOT/fonts/vera/vera/vera.14.0000"
         )
+
+        # BAREMETAL_EXTRA_ROOT: more files for the root, as
+        # "/path/in/root=/host/file" words, for an experiment's own
+        # programs kept outside this tree.
+        for x in ${BAREMETAL_EXTRA_ROOT:-}; do
+            rootmanifest+=("$x")
+        done
 
         python3 "$ROOT/tools/mkrootfs.py" "$BUILD/rootfs.c" \
             "${rootmanifest[@]}" 2>>"$BUILD/cc.log" || return 1
@@ -831,7 +876,7 @@ SBEOF
     # It used to be four files, because memdraw alone needs only the
     # rectangle arithmetic (Rect, rectclip, rectXrect, rectinrect,
     # bytesperline) and the channel descriptors (chantostr, chantodepth).
-    for f in "$ROOT"/libmemdraw/{aa,aapath,arc,cmap,defont,ellipse,fillpoly,icossin,icossin2,line,poly,string,subfont,alloc,cload,draw,load,unload}.c \
+    for f in "$ROOT"/libmemdraw/{aa,aapath,arc,cmap,defont,ellipse,fillpoly,icossin,icossin2,line,poly,string,subfont,warp,alloc,cload,draw,load,unload}.c \
              "$ROOT"/libmemlayer/*.c \
              "$ROOT"/libdraw/*.c; do
         # test.c is a PROGRAM, not part of the library -- it has its
@@ -946,7 +991,7 @@ SBEOF
         case "$(basename "$f")" in
         comp-arm64.c) ;;			# the one we want
         comp-*.c) continue;;			# every other code generator
-        gpu.c|crypt.c) continue;;
+        gpu.c) continue;;
         # ipint.c stays: keyring's public-key paths stand on IPint_*.
         esac
         o="$BUILD/libinterp-$(basename "$f").o"
@@ -964,12 +1009,23 @@ SBEOF
     for f in "$ROOT"/libmp/*.c "$ROOT"/libsec/*.c "$ROOT"/libkeyring/*.c; do
         [[ -e "$f" ]] || continue
         case "$(basename "$f")" in
-        # standalone test programs and demo mains, not library members
-        bigtest.c|crttest.c|mtest.c|test.c|egtest.c|hmactest.c|md4test.c|p384ecdhtest.c|rsatest.c|primetest.c) continue;;
-        decodepem.c) continue;;		# wants Plan 9 libc.h; PEM is not a kernel concern
         prng.c) continue;;		# host entropy (getentropy/urandom); the kernel's own random.c stands in
         esac
         o="$BUILD/crypto-$(basename "$f").o"
+        case "$(basename "$f")" in
+        aesarm64.c|ghasharm64.c|sha256arm64.c)
+            # The ARMv8 instructions (AES, PMULL, SHA-256): built with
+            # NEON, as libinterp is, and used only where
+            # ID_AA64ISAR0_EL1 says the core has them (a Pi 5; not a
+            # Pi 3 or 4). Only processes call them -- devssl, Keyring,
+            # the generator -- and procsave keeps a process's FP/SIMD
+            # registers across every switch; no interrupt path reaches
+            # them, and interrupts are built general-regs-only.
+            "$CC" "${IFLAGS[@]}" -I"$ROOT/libmp" -I"$ROOT/libsec" -I"$BUILD" -Wno-everything \
+                 -c "$f" -o "$o" 2>>"$BUILD/cc.log" || return 1
+            libobjs+=("$o")
+            continue;;
+        esac
         "$CC" "${CFLAGS[@]}" -I"$ROOT/libmp" -I"$ROOT/libsec" -I"$BUILD" -Wno-everything              -c "$f" -o "$o" 2>>"$BUILD/cc.log" || return 1
         libobjs+=("$o")
     done
@@ -1200,25 +1256,53 @@ pl011_session() {
 import subprocess, sys, time, threading, socket, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
 cmds = sys.argv[4:]
-PORT = int(os.environ["QMPBASE"]) + 12   # per-run base: two harnesses on one host must not share sockets
+QMP = os.path.join(os.environ["QMPDIR"], "12")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img,
                       "-display", "none",
-                      "-chardev", "socket,id=pl011,host=127.0.0.1,port=%d,server=on,wait=off" % PORT,
+                      "-chardev", "socket,id=pl011,path=%s,server=on,wait=off" % QMP,
                       "-serial", "chardev:pl011", "-serial", "stdio"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 
 seen = bytearray()
+HCI = os.environ.get("PL011PEER") == "hci"
+# PL011PEER=hci: the peer is a Bluetooth controller, as on a board, not an
+# echo. Each H4 command (01, opcode, length, parameters) is answered with
+# a Command Complete event (04 0e) carrying status 0 and the return
+# parameters bt9p reads for it; anything else is kept and not answered.
+RET = {
+    0x1001: bytes([8, 0, 0, 8, 0x0f, 0, 0, 0]),	# Read_Local_Version: 4.2, Broadcom (15)
+    0x1009: bytes([0x42, 0, 0, 0xeb, 0x27, 0xb8]),	# Read_BD_ADDR: b8:27:eb:00:00:42
+    0x1005: bytes([0xfd, 0x03, 0x40, 8, 0, 0, 0]),	# Read_Buffer_Size: ACL 1021 x8
+    0x2002: bytes([0, 0, 0]),			# LE_Read_Buffer_Size: the ACL pool
+    0x1002: bytes(64),				# Read_Local_Supported_Commands
+    0x1003: bytes(8),				# Read_Local_Supported_Features
+    0x0c14: bytes(248),				# Read_Local_Name
+}
+ncmds = 0
+def answer(s, pend):
+    global ncmds
+    while len(pend) >= 4 and pend[0] == 0x01 and len(pend) >= 4 + pend[3]:
+        op = pend[1] | pend[2] << 8
+        del pend[:4 + pend[3]]
+        r = bytes([1, op & 0xff, op >> 8, 0]) + RET.get(op, b"")
+        s.sendall(bytes([0x04, 0x0e, len(r)]) + r)
+        ncmds += 1
+    if pend and pend[0] != 0x01:
+        del pend[:]		# not a command: kept in seen, not answered
 def peer():
     s = None
     for _ in range(100):
         try:
-            s = socket.create_connection(("127.0.0.1", PORT))
+            s = qmpconn()
             break
         except OSError:
             time.sleep(0.1)
     if s is None:
         return
+    pend = bytearray()
     while True:
         try:
             d = s.recv(4096)
@@ -1227,7 +1311,11 @@ def peer():
         if not d:
             return
         seen.extend(d)
-        s.sendall(d)
+        if HCI:
+            pend.extend(d)
+            answer(s, pend)
+        else:
+            s.sendall(d)
 threading.Thread(target=peer, daemon=True).start()
 
 buf = bytearray()
@@ -1277,7 +1365,10 @@ time.sleep(0.3)
 p.kill()
 p.wait()
 sys.stdout.write(bytes(buf).decode(errors="replace"))
-sys.stdout.write("\nPL011-PEER-SAW: " + bytes(seen).decode(errors="replace") + "\n")
+if HCI:
+    sys.stdout.write("\nPL011-PEER-ANSWERED: %d commands, %d bytes\n" % (ncmds, len(seen)))
+else:
+    sys.stdout.write("\nPL011-PEER-SAW: " + bytes(seen).decode(errors="replace") + "\n")
 PYEOF
 }
 
@@ -1651,6 +1742,8 @@ check "lbl:  setlabel/gotolabel OK"     "context switch restores sp AND callee-s
 check "gcpc: getcallerpc OK"            "getcallerpc names the caller from both the macro and the asm"
 check "proc: procinit/newproc OK"       "os/port/proc allocates processes with distinct pids and stacks"
 check "qlok: qlock/rwlock OK"           "os/port/qlock blocking locks work uncontended"
+check "qlok: canrlock punts for a writer only" \
+                                      "canrlock fails for a writer, not beside another reader (os/ip dropped packets)"
 check "pgrp: newpgrp OK"                "os/port/pgrp allocates a process group"
 check "chan: newchan/cname OK"          "os/port/chan allocates channels and composes paths"
 check "root: devattach/walk/cclose OK"   "root device attaches, walks to /dev, and closes cleanly"
@@ -1830,7 +1923,7 @@ check "init: starting the shell"        "the initial Dis program hands over to /
 # hardware that never answers -- a bounded wait, exercised.
 check "ether4330: no radio"             "the radio probe reports an absent radio in one line under QEMU, and the boot went on to a shell"
 check "init: radio: ether4330: no radio" "osinit's attempt to name the firmware files is refused with the driver's words, and init carries on"
-refute "init: radio: firmware loaded"   "nothing claims a firmware load under emulation"
+refute "init: radio: firmware"   "nothing claims a firmware load under emulation"
 
 #
 # The shell, driven for real.
@@ -1854,6 +1947,7 @@ SHOUT="$(shell_session "$BUILD/$PLAT-kernel.img" \
         'echo 0 > /dev/jit; /dis/tests/fltfmt_test.dis; echo 1 > /dev/jit' \
         '/dis/tests/nan_test.dis' \
         'echo 0 > /dev/jit; /dis/tests/nan_test.dis; echo 1 > /dev/jit' \
+        '/dis/tests/libsec_kat_test.dis -v' \
         '/dis/procstorm.dis 150' \
         'echo env-round-trip > /env/probe' \
         'cat /env/probe' \
@@ -2086,6 +2180,18 @@ if [[ "$(grep -c '^8 passed$' <<<"$SHOUT")" -ge 2 ]]; then
     pass "fltfmt_test: %g, %f, %e, string and real of a string are right in the kernel, JIT and interpreter (8 passed twice)"
 else
     fail "fltfmt_test did not report 8 passed with the JIT and without: $(grep -E 'passed|got ' <<<"$SHOUT" | head -4 | tr '\n' ' ')"
+fi
+
+# libsec in the kernel against answers made elsewhere (OpenSSL's for
+# AES-GCM, NIST's for CBC and SHA-256). The kernel takes the ARMv8 AES,
+# PMULL and SHA-256 instructions where ID_AA64ISAR0_EL1 says the core
+# has them (QEMU's cortex-a53 and the Pi 5 do; the Pi 3 and 4 do not),
+# so this is what checks those paths as the kernel builds them.
+if grep -q -- '--- PASS: Libsec/AESGCM' <<<"$SHOUT" && grep -q -- '--- PASS: Libsec/AESCBC' <<<"$SHOUT" \
+        && grep -q -- '--- PASS: Libsec/SHA256' <<<"$SHOUT" && ! grep -q -- '--- FAIL: Libsec/' <<<"$SHOUT"; then
+    pass "libsec_kat_test: the kernel's AES-GCM, AES-CBC and SHA-256 give OpenSSL's and NIST's answers"
+else
+    fail "libsec_kat_test did not pass in the kernel: $(grep -aE 'Libsec/|passed' <<<"$SHOUT" | head -6 | tr '\n' ' ')"
 fi
 
 # NaN and infinity in the kernel's VM. libkernfp/nan.c took a double as
@@ -2468,17 +2574,19 @@ qemu, img, ppm = sys.argv[1], sys.argv[2], sys.argv[3]
 
 # A free-ish high port; QMP over TCP because the AF_UNIX path limit
 # (~104 chars) is easy to exceed under a temp dir.
-PORT = int(os.environ["QMPBASE"]) + 0   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "0")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu, "-M", "raspi3b", "-kernel", img,
                       "-display", "none", "-serial", "null",
-                      "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                      "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     deadline = time.time() + 15
     s = None
     while time.time() < deadline:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1); break
+            s = qmpconn(1); break
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -2729,21 +2837,21 @@ else
 fi
 
 #
-# 3b. Serial ports as files: #t, and the console that now comes in
-#     through it.
+# 3b. Serial ports as files, and the radio's UART as #H.
 #
-#     eia1 is the mini-UART the shell above was typed at; this session
-#     was typed at it too, byte by byte through the receive interrupt
-#     rather than the 10ms poll it replaced. eia0 is the PL011, which
-#     on a Pi 3 is wired to the radio and here to a socket with an echo
-#     peer on it (pl011_session), so a write comes back as a read.
+#     #t has the board's serial ports. Its eia0 is the mini-UART the
+#     shell above was typed at; this session was typed at it too, byte
+#     by byte through the receive interrupt rather than the 10ms poll it
+#     replaced. The PL011 is not in #t: on a Pi 3, a 3B+ and a Zero 2 W
+#     it is wired to the radio, and it is #H's (#1330, hci(3)). Until
+#     then it was eia0, and a program opening eia0 for a GPS took the
+#     radio's line.
 #
-#     The port is held open by a background sleep for the duration:
-#     #t enables a UART on its first open and disables it on its last
-#     close, and a receiver disabled between two shell commands would
-#     lose the peer's echo in the gap. That is not a bug to work around
-#     -- a program that owns the port keeps it open -- it is how the
-#     test has to hold the port to stand in for one.
+#     Here the PL011 goes to a socket with a fake controller on it
+#     (pl011_session, PL011PEER=hci) that answers each H4 command with a
+#     Command Complete. bt9p runs on /dev/hci0/data and brings it up:
+#     whole packets out through #H, whole events back, the line set to
+#     the ROM's rate first, and no byte lost or out of frame.
 #
 #     The long echo is the burst check. The old polled console lost
 #     everything past the 16-byte FIFO of anything a script sent at it
@@ -2752,91 +2860,67 @@ fi
 #     whole line, and it is the assertion to run on the board.
 #
 LONGLINE="burst-0123456789abcdefghijklmnopqrstuvwxyz-0123456789abcdefghijklmnopqrstuvwxyz-0123456789abcdefghijklmnopqrstuvwxyz-0123456789abcdefghijklmnopqrstuvwxyz-end"
+export PL011PEER=hci
 PLOUT="$(pl011_session "$BUILD/$PLAT-kernel.img" \
         "bind -a '#t' /dev" \
-        'ls /dev/eia0 /dev/eia0ctl /dev/eia0status /dev/eia1 /dev/eia1ctl /dev/eia1status' \
-        'cat /dev/eia1status' \
+        'ls /dev/eia0 /dev/eia0ctl /dev/eia0status' \
+        'ls /dev/eia1' \
         'cat /dev/eia0status' \
-        'sleep 120 <> /dev/eia0 &' \
-        'sleep 1' \
-        'echo b921600 > /dev/eia0ctl' \
-        'echo m1 > /dev/eia0ctl' \
-        'cat /dev/eia0status' \
-        'echo zzz > /dev/eia0ctl' \
-        '@7 echo -n PL011-LOOPBACK-42 > /dev/eia0; sleep 3; echo; {for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 {read 1}} < /dev/eia0; echo' \
-        '@7 echo -n second-frame > /dev/eia0; sleep 3; echo; {for i in 1 2 3 4 5 6 7 8 9 10 11 12 {read 1}} < /dev/eia0; echo' \
-        'cat /dev/eia0status' \
+        "bind -a '#H' /dev" \
+        'ls /dev/hci0' \
+        '@4 bt9p -t /dev/hci0/data' \
+        '@8 echo up > /net/bt/ctl' \
+        'cat /net/bt/status' \
+        'cat /dev/hci0/status' \
         "echo $LONGLINE" \
         'echo 0 > /dev/jit; /dis/echo.dis JIT-TO-INTERP-HANDOFF-OK; echo 1 > /dev/jit' \
         'ls -d /mnt/mntprobe; /dis/echo.dis MNT-PROBE-DONE')"
+unset PL011PEER
 PLOUT="$(tr -d '\r' <<<"$PLOUT")"
 printf '%s\n' "$PLOUT" > "$BUILD/$PLAT-shell-pl011.txt"
-[[ "$VERBOSE" -eq 1 ]] && { echo "  --- #t session ---"; echo "$PLOUT"; }
+[[ "$VERBOSE" -eq 1 ]] && { echo "  --- #t and #H session ---"; echo "$PLOUT"; }
 
 OUT_SAVED="$OUT"; OUT="$PLOUT"
-check "/dev/eia1status"                 "#t binds at /dev: eia0 (PL011) and eia1 (mini-UART) with ctl and status files"
-# The three status lines asserted here differ from one another (r1; r0;
-# b921600 m1), so each is looked for wherever it is. They used to be
-# required on the line after the command that asked for them, and on a
-# busy host the next command's echo can get there first.
+check "/dev/eia0status"                 "#t binds at /dev: eia0 (the mini-UART) with ctl and status files"
+if grep -q "eia1.*does not exist" <<<"$PLOUT"; then
+    pass "#t has no second port: the PL011 is not in #t (#1330)"
+else
+    fail "#t still serves an eia1: the PL011 is in #t as well as #H"
+fi
 if grep -q '^b115200 c0 d0 e0 l8 m0 pn r1 s1' <<<"$PLOUT"; then
-    pass "eia1status describes the console: 115200 8n1, no flow control"
+    pass "eia0status describes the console: 115200 8n1, no flow control"
 else
-    fail "eia1status did not read back as the console's settings"
+    fail "eia0status did not read back as the console's settings"
 fi
-if grep -q '^b115200 c0 d0 e0 l8 m0 pn r0 s1' <<<"$PLOUT"; then
-    pass "eia0status reads before the port is ever opened: 115200 8n1, nothing asserted"
+if grep -q '^/dev/hci0/data' <<<"$PLOUT" && grep -q '^/dev/hci0/ctl' <<<"$PLOUT" && grep -q '^/dev/hci0/status' <<<"$PLOUT"; then
+    pass "#H serves hci0: data, ctl and status"
 else
-    fail "eia0status did not read back sensibly before the first open"
+    fail "#H did not list hci0's data, ctl and status"
 fi
-check "clock(default)"                  "the PL011 disbelieved QEMU's 3MHz UART clock and used the firmware default (48MHz)"
-if grep -q '^b921600 c0 d0 e0 l8 m1 pn r1 s1' <<<"$PLOUT"; then
-    pass "eia0ctl took b921600 and m1: baud and hardware flow control are set through the file"
+if grep -q '^transport pl011' <<<"$PLOUT" && grep -q '^baud 115200' <<<"$PLOUT" && grep -q '^flow on' <<<"$PLOUT"; then
+    pass "hci0's status: the PL011 at the ROM's 115200, flow control on"
 else
-    fail "eia0ctl's b921600/m1 did not show in eia0status"
+    fail "hci0's status did not say pl011, 115200 and flow on: $(grep -E '^(transport|baud|flow) ' <<<"$PLOUT" | tr '\n' ' ')"
 fi
-check "bad arg"                         "an unknown ctl verb is refused with an error, not swallowed"
-# Each round trip is ONE command line: write, wait for the echo to be
-# back and staged, print a newline, read, print a newline. It used to be
-# a write typed at one second and a read typed at the next, which left
-# two things to the pace of whatever machine ran it. The reply might
-# not be back when the read began, and the read's output might land in
-# the middle of the next line being typed rather than at column 0. On
-# a CI runner it did: every byte made the trip (rx(29) tx(29), and the
-# peer saw both frames) and the check still failed, with the second
-# frame staged and never read -- staged(29) read(17) qlen(12).
-#
-# And each frame is read by COUNT, a byte at a time (read 1, as many
-# times as the frame is long: dd is not in the image), not with one read.
-# A read of the device returns one staging pass's worth, which is what
-# a serial line owes its reader and no more; on a busy host the echo
-# comes back in pieces (a transcript under load: "PL011-LOOPBACK", then
-# "-42" to the read that was meant for the second frame), and "one read
-# is one frame" was the test's assumption, never the driver's promise.
-if grep -q '^PL011-LOOPBACK-42' <<<"$PLOUT"; then
-    pass "bytes written to /dev/eia0 came back through the PL011's receive interrupt"
+if grep -q '^clock 48000000' <<<"$PLOUT"; then
+    pass "the PL011 disbelieved QEMU's 3MHz UART clock and used the firmware default (48MHz)"
 else
-    fail "the loopback through /dev/eia0 did not return PL011-LOOPBACK-42"
+    fail "hci0's clock is not the firmware default 48MHz: $(grep -E '^clock ' <<<"$PLOUT")"
 fi
-if grep -q '^second-frame' <<<"$PLOUT"; then
-    pass "a second write/read round trip on the still-open port"
+if grep -q '^up 1' <<<"$PLOUT" && grep -q '^addr b8:27:eb:00:00:42' <<<"$PLOUT"; then
+    pass "bt9p brought the controller up through #H: up, and the address the controller gave"
 else
-    fail "the second /dev/eia0 round trip did not return"
+    fail "bt9p on /dev/hci0/data did not come up with the controller's address: $(grep -E '^(up|addr) ' <<<"$PLOUT" | tr '\n' ' ')"
 fi
-if grep 'PL011-PEER-SAW' <<<"$PLOUT" | grep -q 'PL011-LOOPBACK-42second-frame'; then
-    pass "the peer on the PL011 saw exactly the bytes written, in order, with nothing between"
+# every command bt9p wrote was one packet out, and each Command Complete
+# one packet in: the device's counts and the peer's agree, nothing lost
+TX=$(grep -o '^tx [0-9]*' <<<"$PLOUT" | tail -1 | cut -d' ' -f2)
+RX=$(grep -o '^rx [0-9]*' <<<"$PLOUT" | tail -1 | cut -d' ' -f2)
+NP=$(grep -o 'PL011-PEER-ANSWERED: [0-9]*' <<<"$PLOUT" | grep -o '[0-9]*$')
+if [[ -n "$TX" && "$TX" -ge 5 && "$TX" == "$NP" && "$RX" == "$NP" ]] && grep -q '^lost 0' <<<"$PLOUT" && grep -q '^badtype 0' <<<"$PLOUT"; then
+    pass "#H framed every packet: $TX commands out, $RX events in, the peer answered $NP; none lost, none out of frame"
 else
-    fail "the PL011 peer did not see PL011-LOOPBACK-42 then second-frame back to back"
-fi
-# The status file's third and fourth lines count the bytes at each hop:
-# interrupt handler, staging into the queue, out to readers. After two
-# round trips of 17 and 12 bytes all three must say 29, and so must tx.
-# On the board these are what told a reply eaten by another reader from
-# a reply that never came; here they prove the counters count.
-if grep -q 'intrs([1-9][0-9]*) rx(29) tx(29)' <<<"$PLOUT" && grep -q 'staged(29) read(29)' <<<"$PLOUT"; then
-    pass "eia0status counts the bytes at every hop: 29 in through the interrupt, 29 staged, 29 read, 29 out"
-else
-    fail "eia0status byte counters did not all read 29 after the two round trips: $(grep -o 'intrs.*' <<<"$PLOUT" | tail -1; grep -o 'staged.*' <<<"$PLOUT" | tail -1)"
+    fail "#H's counts and the peer's disagree: tx=$TX rx=$RX peer=$NP; $(grep -E '^(lost|badtype) ' <<<"$PLOUT" | tr '\n' ' ')"
 fi
 if [[ "$(grep -c "$LONGLINE" <<<"$PLOUT")" -ge 2 ]]; then
     pass "a ${#LONGLINE}-byte line typed at the console arrived intact through the receive interrupt (echo and output)"
@@ -3008,10 +3092,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-keys.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 2   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "2")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-device", "usb-kbd",
                      "-kernel", img, "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3028,7 +3114,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -3100,10 +3186,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-mouse.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 4   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "4")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-device", "usb-mouse",
                      "-kernel", img, "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3119,7 +3207,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -3193,10 +3281,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-tablet.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os, re
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 5
+QMP = os.path.join(os.environ["QMPDIR"], "5")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-device", "usb-tablet",
                      "-kernel", img, "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3212,7 +3302,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -3308,14 +3398,17 @@ make_sd_image "$SDIMG"
 #     serial output.
 #
 sd_boot() {
-    local img="$1" sdimg="$2" port="$3"
-    python3 - "$QEMU" "$img" "$QEMUARGS" "$sdimg" "$port" <<'PYEOF'
-import subprocess, socket, json, time, sys, threading
-qemu, img, extra, sd, port = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+    local img="$1" sdimg="$2" sock="$3"
+    python3 - "$QEMU" "$img" "$QEMUARGS" "$sdimg" "$sock" <<'PYEOF'
+import subprocess, socket, json, time, sys, threading, os
+qemu, img, extra, sd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+QMP = os.path.join(os.environ["QMPDIR"], sys.argv[5])   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img,
                      "-drive", "file=%s,if=sd,format=raw" % sd,
                      "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -3332,7 +3425,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", port), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
 
@@ -3381,7 +3474,7 @@ PYEOF
 }
 
 SAVEDARGS="$QEMUARGS"
-SDOUT="$(sd_boot "$BUILD/$PLAT-kernel.img" "$SDIMG" $((QMPBASE+8)))"
+SDOUT="$(sd_boot "$BUILD/$PLAT-kernel.img" "$SDIMG" sd8)"
 [[ "$VERBOSE" -eq 1 ]] && { echo "  --- sd ---"; grep 'sd\|gpio: pin48\|QTREE' <<<"$SDOUT"; }
 
 OUT_SAVED="$OUT"; OUT="$SDOUT"
@@ -3523,16 +3616,16 @@ fi
 #     The card image is the FAT16 one, attached so that #S has a card
 #     to bind and /dev/sdcard is there to take away.
 #
-BOOTSH="$ROOT/lib/lucifer/boot-baremetal.sh"
+BOOTSH="$ROOT/lib/lucifer/boot.sh"
 NARROW=()
 while IFS= read -r l; do NARROW+=("$l"); done \
-    < <(sed -n '/^pctl forkns$/,/^bind \/dev\/null \/dev\/hostowner$/p' "$BOOTSH")
+    < <(sed -n $'/^\tpctl forkns$/,/^\tbind \\/dev\\/null \\/dev\\/hostowner$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')
 # The check block, from narrowed=1 to the close of the if that refuses
 # the desktop. Leading tabs are dropped: the shell does not need them
 # and the serial line discipline should not be asked about them here.
 NARROWCHK=()
 while IFS= read -r l; do NARROWCHK+=("$l"); done \
-    < <(sed -n '/^narrowed=1$/,/^}$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')
+    < <(sed -n $'/^\tnarrowed=1$/,/^\t}$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')
 
 if [[ ${#NARROW[@]} -ge 5 && "${NARROW[0]}" == 'pctl forkns' ]] \
    && printf '%s\n' "${NARROW[@]}" | grep -q "^unmount '#S' /dev$" \
@@ -3540,9 +3633,9 @@ if [[ ${#NARROW[@]} -ge 5 && "${NARROW[0]}" == 'pctl forkns' ]] \
    && printf '%s\n' "${NARROW[@]}" | grep -q '^bind /dev/null /dev/sysctl$' \
    && [[ ${#NARROWCHK[@]} -ge 6 && "${NARROWCHK[0]}" == 'narrowed=1' ]] \
    && printf '%s\n' "${NARROWCHK[@]}" | grep -q '^exit$'; then
-    pass "boot-baremetal.sh carries the narrowing (forkns, unmount #S #G, null over sysctl) and a fail-closed check after it"
+    pass "boot.sh carries a board's narrowing (forkns, unmount #S #G, null over sysctl) and a fail-closed check after it"
 else
-    fail "could not read the narrowing or its check out of boot-baremetal.sh (${#NARROW[@]} and ${#NARROWCHK[@]} lines)"
+    fail "could not read the narrowing or its check out of boot.sh (${#NARROW[@]} and ${#NARROWCHK[@]} lines)"
 fi
 
 QEMUARGS="$SAVEDARGS -drive file=$SDIMG,if=sd,format=raw"
@@ -3595,7 +3688,7 @@ else
 fi
 
 if grep -q '^narrowed 1$' <<<"$NSIN"; then
-    pass "boot-baremetal.sh's own fail-closed check (ftest on the card and the pins, an empty sysctl) passes in the narrowed namespace"
+    pass "boot.sh's own fail-closed check (ftest on the card and the pins, an empty sysctl) passes in the narrowed namespace"
 else
     fail "the script's narrowed= check did not come out 1 in the narrowed namespace (or its exit fired)"
 fi
@@ -3654,7 +3747,7 @@ fi
 
 #
 #     The remote-desktop listener (docs/REMOTE-DESKTOP.md). boot-baremetal.sh
-#     starts auxi/rstyxd under listen -a aes_256_cbc when, and only when,
+#     starts auxi/rstyxd under listen -a aes_256_gcm when, and only when,
 #     the card has /n/dos/cpulisten and this machine has a certificate.
 #     Its block is read out of the script, as the narrowing above is, and
 #     typed three times into child shells:
@@ -3662,7 +3755,8 @@ fi
 #       no cpulisten        nothing is started and nothing is said
 #       cpulisten, a key    it listens; an encrypted cpu(1) session from
 #                           this same kernel runs a command through it,
-#                           and a cleartext one (-C none) is refused
+#                           and a cleartext one (-C none) and a MAC-only
+#                           one (-C hmac_sha384) are refused
 #       cpulisten, no key   it refuses to start, and says why
 #
 #     The first is the one that matters for every card in the field: the
@@ -3672,11 +3766,11 @@ fi
 #
 CPUL=()
 while IFS= read -r l; do CPUL+=("$l"); done \
-    < <(sed -n '/^if {ftest -f \/n\/dos\/cpulisten} {$/,/^}$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')
-if [[ ${#CPUL[@]} -ge 8 ]] && printf '%s\n' "${CPUL[@]}" | grep -q 'listen -a aes_256_cbc -a sha256 \$cpuaddr auxi/rstyxd &'; then
-    pass "boot-baremetal.sh gates the cpu listener on /n/dos/cpulisten and requires AES-256 + SHA-256"
+    < <(sed -n $'/^\tif {ftest -f \\/n\\/dos\\/cpulisten} {$/,/^\t}$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')
+if [[ ${#CPUL[@]} -ge 8 ]] && printf '%s\n' "${CPUL[@]}" | grep -q 'listen -a aes_256_gcm \$cpuaddr auxi/rstyxd &'; then
+    pass "boot.sh gates the cpu listener on /n/dos/cpulisten and requires AES-256-GCM"
 else
-    fail "could not read the cpu listener block out of boot-baremetal.sh (${#CPUL[@]} lines)"
+    fail "could not read the cpu listener block out of boot.sh (${#CPUL[@]} lines)"
 fi
 QEMUARGS="$SAVEDARGS -drive file=$SDIMG,if=sd,format=raw"
 CLOUT="$(shell_session "$BUILD/$PLAT-kernel.img" \
@@ -3704,7 +3798,7 @@ CLOUT="$(shell_session "$BUILD/$PLAT-kernel.img" \
         'exit' \
         'sleep 1' \
         "cpu -C none tcp!127.0.0.1!17031 echo CLEAR-GOT-IN; echo CLEAR-DONE" \
-        "cpu -C aes_256_cbc tcp!127.0.0.1!17031 echo CIPHERONLY-GOT-IN; echo CIPHERONLY-DONE" \
+        "cpu -C hmac_sha384 tcp!127.0.0.1!17031 echo MACONLY-GOT-IN; echo MACONLY-DONE" \
         "cpu tcp!127.0.0.1!17031 echo CPU-RAN-REMOTELY &" \
         'sleep 8' \
         'rm -f /n/dos/cpulisten' \
@@ -3720,7 +3814,7 @@ if grep -q '^CPUL-NOKEY$' <<<"$CLOUT" && ! grep -q '^boot: cpu listener\|^boot: 
 else
     fail "cpu listener: started, or spoke, without /n/dos/cpulisten"
 fi
-if grep -q '^boot: cpu listener on tcp!\*!17031 (AES-256 + SHA-256' <<<"$CLON" && grep -q '^CPU-RAN-REMOTELY$' <<<"$CLON"; then
+if grep -q '^boot: cpu listener on tcp!\*!17031 (AES-256-GCM' <<<"$CLON" && grep -q '^CPU-RAN-REMOTELY$' <<<"$CLON"; then
     pass "cpu listener: with cpulisten and a certificate, an encrypted and MAC'd cpu(1) session runs a command"
 else
     fail "cpu listener: no encrypted session -- $(grep -a -E 'boot: cpu|cpu:|CPU-RAN' <<<"$CLON" | head -2 | tr '\n' ' ')"
@@ -3730,10 +3824,10 @@ if grep -q '^CLEAR-DONE$' <<<"$CLON" && ! grep -q '^CLEAR-GOT-IN$' <<<"$CLON"; t
 else
     fail "cpu listener: cleartext was not refused -- $(grep -a -E 'CLEAR|cpu:' <<<"$CLON" | head -2 | tr '\n' ' ')"
 fi
-if grep -q '^CIPHERONLY-DONE$' <<<"$CLON" && ! grep -q '^CIPHERONLY-GOT-IN$' <<<"$CLON"; then
-    pass "cpu listener: a cipher-only session (AES without the SHA-256 MAC) is refused"
+if grep -q '^MACONLY-DONE$' <<<"$CLON" && ! grep -q '^MACONLY-GOT-IN$' <<<"$CLON"; then
+    pass "cpu listener: a MAC-only session (hmac_sha384, the data in clear) is refused"
 else
-    fail "cpu listener: cipher-only was not refused -- $(grep -a -E 'CIPHERONLY|cpu:' <<<"$CLON" | head -2 | tr '\n' ' ')"
+    fail "cpu listener: MAC-only was not refused -- $(grep -a -E 'MACONLY|cpu:' <<<"$CLON" | head -2 | tr '\n' ' ')"
 fi
 if grep -q '^boot: /n/dos/cpulisten is set but /usr/.*/keyring/default is missing; NOT starting' <<<"$CLNOKEY"; then
     pass "cpu listener: with cpulisten but no certificate it refuses to start, and says why"
@@ -3793,7 +3887,12 @@ NC2="$(shell_session "$BUILD/$PLAT-kernel.img" \
 # A host loop waits for the console to answer, sends the token and one
 # command, and goes. The pre-token resource bounds are exercised above
 # over guest loopback, so they do not depend on QEMU's USB network model.
-NCFWD=17110
+# The forwarded port is the host's: one freeport chose.  QEMU exits at
+# once if it cannot bind it ("Could not set up host forwarding rule"),
+# printing nothing on the console, and is run again on another port.
+. "$ROOT/tests/host/freeport.sh"
+for nctry in 1 2 3 4 5; do
+NCFWD=$(freeport)
 QEMUARGS="${SAVEDARGS/user,id=n0/user,id=n0,hostfwd=tcp:127.0.0.1:$NCFWD-:17010} -drive file=$NCIMG,if=sd,format=raw"
 NCHOSTOUT="$BUILD/$PLAT-netcons-host.txt"; rm -f "$NCHOSTOUT"
 python3 - "$NCFWD" "$NCHOSTOUT" <<'PYEOF' &
@@ -3829,6 +3928,8 @@ NC3="$(shell_session "$BUILD/$PLAT-kernel.img" \
         'echo NC3-END')"
 unset SESSION_DRAIN
 kill $NCHOST 2>/dev/null; wait $NCHOST 2>/dev/null
+[ -n "$NC3" ] && break
+done
 NC2="$(tr -d '\r' <<<"$NC2")"; NC3="$(tr -d '\r' <<<"$NC3")"
 tr -d '\r' <<<"$NC1" > "$BUILD/$PLAT-shell-netcons1.txt"
 printf '%s\n' "$NC2" > "$BUILD/$PLAT-shell-netcons2.txt"
@@ -3895,11 +3996,13 @@ if [[ "${BAREMETAL_QEMU_PATCHED:-}" == 1 ]]; then
     HPOUT="$(python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$BUILD/$PLAT-hotplug-sd.img" <<'PYEOF'
 import subprocess, socket, time, json, os, sys, threading
 qemu, img, sd = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 14   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "14")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu, "-M", "raspi3b", "-netdev", "user,id=n0", "-device", "usb-net,netdev=n0,id=usbnet0",
                       "-drive", "file=%s,if=sd,format=raw" % sd, "-kernel", img, "-display", "none",
                       "-append", "etherusb=rndis",   # the link watcher asks RNDIS; ECM has no link to ask
-                      "-qmp", "tcp:127.0.0.1:%d,server=on,wait=off" % PORT, "-serial", "null", "-serial", "stdio"],
+                      "-qmp", "unix:%s,server=on,wait=off" % QMP, "-serial", "null", "-serial", "stdio"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 buf = bytearray()
 def rd():
@@ -3915,7 +4018,7 @@ def waitfor(t, deadline):
         time.sleep(0.3)
     return False
 def setlink(up):
-    s = socket.create_connection(("127.0.0.1", PORT), timeout=5); f = s.makefile("rw")
+    s = qmpconn(5); f = s.makefile("rw")
     f.readline(); f.write(json.dumps({"execute": "qmp_capabilities"}) + "\n"); f.flush(); f.readline()
     f.write(json.dumps({"execute": "set_link", "arguments": {"name": "usbnet0", "up": up}}) + "\n"); f.flush(); f.readline()
     s.close()
@@ -4273,7 +4376,7 @@ fi
 #     check is not telling the controllers apart.
 #
 if build_kernel "$BUILD/$PLAT-sdarasan.img" "" "-DSDCARD_ARASAN"; then
-    SDAOUT="$(sd_boot "$BUILD/$PLAT-sdarasan.img" "$SDIMG" $((QMPBASE+10)))"
+    SDAOUT="$(sd_boot "$BUILD/$PLAT-sdarasan.img" "$SDIMG" sd10)"
     [[ "$VERBOSE" -eq 1 ]] && { echo "  --- sd (arasan) ---"; grep 'sd\|gpio: pin48\|QTREE' <<<"$SDAOUT"; }
     OUT_SAVED="$OUT"; OUT="$SDAOUT"
     check "sd: emmc: card ready, standard capacity (byte addressed), 64 MB" \
@@ -4311,10 +4414,12 @@ fi
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$QEMUARGS" <<'PYEOF' > "$BUILD/$PLAT-hotplug.txt" 2>&1
 import subprocess, socket, json, time, sys, threading, os
 qemu, img, extra = sys.argv[1], sys.argv[2], sys.argv[3]
-PORT = int(os.environ["QMPBASE"]) + 6   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "6")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img,
                      "-display", "none", "-serial", "null", "-serial", "stdio",
-                     "-qmp", f"tcp:127.0.0.1:{PORT},server=on,wait=off"],
+                     "-qmp", f"unix:{QMP},server=on,wait=off"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.DEVNULL)
 buf = bytearray()
@@ -4330,7 +4435,7 @@ try:
     deadline = time.time() + 20
     while time.time() < deadline and s is None:
         try:
-            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s = qmpconn(1)
         except OSError:
             time.sleep(0.3)
     if s is None:
@@ -5009,7 +5114,7 @@ PLAT=virt
 SRC="$ROOT/os/$PLAT"
 QEMUARGS="$VIRTARGS"
 SERIALARGS="-serial stdio"
-PORTSKIP="devaudio.c ethermii.c"
+PORTSKIP="devaudio.c devhci.c ethermii.c"
 SHARED="$ROOT/os/virtio"
 SHAREDSKIP=""
 ARCHSKIP=""
@@ -5247,6 +5352,9 @@ try:
     typed("cat /net/ether0/ifstats")
     typed("iplocktest", 3)
     typed("niltest", 2)
+    # libsec against OpenSSL's and NIST's answers on a cortex-a53, which
+    # has the AES, PMULL and SHA-256 instructions the kernel then takes
+    typed("/dis/tests/libsec_kat_test.dis -v", 6)
     # CNSA strict mode on before anything authenticates, as osinit does
     # from the card's cnsamode file: the mount below is then ML-KEM-1024
     # both ways, on kernel stacks (the bcm2837 boot keeps ML-KEM-768)
@@ -5353,11 +5461,13 @@ cp "$VSD" "$BUILD/$PLAT-hotplug-sd.img"
 python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-hotplug-sd.img" <<'PYEOF' > "$BUILD/$PLAT-hotplug.txt"
 import subprocess, socket, time, json, os, sys, threading
 qemu, img, extra, sd = sys.argv[1:5]
-PORT = int(os.environ["QMPBASE"]) + 16   # per-run base: two harnesses on one host must not share QEMU's QMP sockets
+QMP = os.path.join(os.environ["QMPDIR"], "16")   # this run's own socket
+def qmpconn(timeout=None):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(timeout); s.connect(QMP); return s
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
                       "-drive", "file=%s,if=none,format=raw,id=sd" % sd, "-device", "virtio-blk-device,drive=sd",
                       "-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0",
-                      "-qmp", "tcp:127.0.0.1:%d,server=on,wait=off" % PORT],
+                      "-qmp", "unix:%s,server=on,wait=off" % QMP],
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 buf = bytearray()
 def rd():
@@ -5373,7 +5483,7 @@ def waitfor(t, deadline):
         time.sleep(0.3)
     return False
 def setlink(up):
-    s = socket.create_connection(("127.0.0.1", PORT), timeout=5); f = s.makefile("rw")
+    s = qmpconn(5); f = s.makefile("rw")
     f.readline(); f.write(json.dumps({"execute": "qmp_capabilities"}) + "\n"); f.flush(); f.readline()
     f.write(json.dumps({"execute": "set_link", "arguments": {"name": "n0", "up": up}}) + "\n"); f.flush(); f.readline()
     s.close()
@@ -5429,11 +5539,110 @@ else
     fail "virt: screen -- '$scr'"
 fi
 vrefute "nothing panics with every device attached" "panic:"
+if grep -aq -- '--- PASS: Libsec/AESGCM' <<<"$OUT" && grep -aq -- '--- PASS: Libsec/AESCBC' <<<"$OUT" \
+        && grep -aq -- '--- PASS: Libsec/SHA256' <<<"$OUT" && ! grep -aq -- '--- FAIL: Libsec/' <<<"$OUT"; then
+    pass "virt: libsec_kat_test: AES-GCM, AES-CBC and SHA-256 by the ARMv8 instructions give OpenSSL's and NIST's answers"
+else
+    fail "virt: libsec_kat_test did not pass: $(grep -aE 'Libsec/|passed' <<<"$OUT" | head -6 | tr '\n' ' ')"
+fi
+
 # the shell's prompt can land on the line before the output: "; VIRT-DATE ..."
 if grep -aqE '^(; )*VIRT-DATE.* 20[2-9][0-9]' <<<"$OUT"; then
     pass "virt: date(1) has the PL031's year, with no time server"
 else
     fail "virt: date -- $(grep -aE '^(; )*VIRT-DATE' <<<"$OUT" | head -1)"
+fi
+
+#
+# The generator's own bytes, for SP 800-90B's assessment
+# (docs/ENTROPY-ASSESSMENT.md): on a boot whose command line says
+# rngassess, eve reads #c/hwrandom and this boot's first 4096 bytes in
+# #c/hwrandomboot (the same on every read), rngdump writes exactly what
+# it is asked for, and keys are still made; on a boot without the word
+# (the one above) both refuse to open, saying why.
+#
+RNGOUT="$(QEMUARGS="$VIRTARGS -append rngassess" shell_session "$BUILD/$PLAT-kernel.img" \
+        'rngdump -n 300000 /tmp/raw.bin' \
+        'rngdump -b /tmp/b1.bin' \
+        'rngdump -b /tmp/b2.bin' \
+        'ls -l /tmp/raw.bin /tmp/b1.bin' \
+        'read 32 < /dev/random > /tmp/r32' \
+        'ls -l /tmp/r32')"
+printf '%s\n' "$RNGOUT" > "$BUILD/$PLAT-rngassess.txt"
+NORNG="$(shell_session "$BUILD/$PLAT-kernel.img" 'rngdump -n 10 /tmp/x' 'rngdump -b /tmp/y')"
+if grep -aq 'src=/dev/hwrandom bytes=300000 .* throttled0=none cputemp0=none throttled1=none cputemp1=none' <<<"$RNGOUT" && grep -aq ' 300000 .*/tmp/raw.bin' <<<"$RNGOUT"; then
+    pass "virt: rngassess: rngdump writes exactly the bytes of #c/hwrandom asked for, and says this board has no #P"
+else
+    fail "virt: rngassess: #c/hwrandom -- $(grep -a 'rngdump\|hwrandom' <<<"$RNGOUT" | head -3)"
+fi
+B1="$(grep -ao 'src=/dev/hwrandomboot bytes=4096 [^ ]* [^ ]* sha256=[0-9a-f]*' <<<"$RNGOUT" | sed 's/.*sha256=//' | sort -u)"
+if [[ -n "$B1" && "$(wc -l <<<"$B1")" -eq 1 ]] && [[ "$(grep -ac 'src=/dev/hwrandomboot bytes=4096 ' <<<"$RNGOUT")" -eq 2 ]]; then
+    pass "virt: rngassess: #c/hwrandomboot is this boot's first 4096 bytes, the same on each read"
+else
+    fail "virt: rngassess: #c/hwrandomboot -- $(grep -a 'hwrandomboot' <<<"$RNGOUT" | head -3)"
+fi
+if grep -aqE ' 32 .*/tmp/r32' <<<"$RNGOUT"; then
+    pass "virt: rngassess: /dev/random still gives keys on an assessment boot"
+else
+    fail "virt: rngassess: /dev/random gave nothing on an assessment boot"
+fi
+if [[ "$(grep -ac 'does not say rngassess' <<<"$NORNG")" -ge 2 ]] && ! grep -aq 'src=/dev/hwrandom' <<<"$NORNG"; then
+    pass "virt: without rngassess neither file opens, and says why"
+else
+    fail "virt: without rngassess -- $(grep -a 'rngdump' <<<"$NORNG" | head -3)"
+fi
+
+# The restart collection, unattended, as a board runs it: the command
+# line's rngrestart=2 and a card, nothing typed. Each boot appends its
+# first bytes and a line of the board's health, the first resets, the
+# second says it is done and boots on; a third (reset by hand) finds two
+# and adds nothing. (A file written at the shell and
+# followed at once by a reset was not on the card after it, which is why
+# the command line starts it.)
+cp "$VSD" "$BUILD/$PLAT-rng-sd.img"
+RSTOUT="$(python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-rng-sd.img" <<'PYEOF'
+import os, select, subprocess, sys, time
+qemu, img, extra, sd = sys.argv[1:5]
+p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
+    "-drive", "file=%s,if=none,format=raw,id=sd" % sd, "-device", "virtio-blk-device,drive=sd",
+    "-append", "rngassess rngrestart=2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+out = b""
+def until(pat, n, secs):
+    global out
+    end = time.time() + secs
+    while time.time() < end and out.count(pat) < n:
+        r, _, _ = select.select([p.stdout], [], [], 0.2)
+        if r:
+            d = os.read(p.stdout.fileno(), 65536)
+            if not d:
+                break
+            out += d
+until(b"init: starting the shell", 1, 300)     # the second boot, done, boots on
+time.sleep(2)
+p.stdin.write(b"echo reboot > /dev/sysctl\r")
+p.stdin.flush()
+until(b"init: starting the shell", 2, 200)     # a third, which must add nothing
+time.sleep(2)
+p.stdin.write(b"cat /n/dos/rngboot.log; ls -l /n/dos/rngboot.bin; echo rNgDoNe\r")
+p.stdin.flush()
+until(b"rNgDoNe", 2, 30)
+p.kill()
+sys.stdout.write(out.decode(errors="replace"))
+PYEOF
+)"
+printf '%s\n' "$RSTOUT" > "$BUILD/$PLAT-rngrestart.txt"
+if grep -aq 'rngrestart: boot 1 of 2 kept; resetting' <<<"$RSTOUT" \
+   && grep -aq 'rngrestart: 2 boots collected' <<<"$RSTOUT" \
+   && grep -aq 'rngboot.bin already holds 2 boots' <<<"$RSTOUT" \
+   && grep -aqE ' 8192 .*/n/dos/rngboot.bin' <<<"$RSTOUT"; then
+    pass "virt: rngassess: rngrestart=2 collects two boots unattended, and a third adds nothing"
+else
+    fail "virt: rngassess: restart collection -- $(grep -a 'rngrestart' <<<"$RSTOUT" | head -4)"
+fi
+if [[ "$(grep -ac '^boot [12] throttled=none cputemp=none' <<<"$(tr -d '\r' <<<"$RSTOUT")")" -eq 2 ]]; then
+    pass "virt: rngassess: each boot's line in rngboot.log, and this board has no #P"
+else
+    fail "virt: rngassess: rngboot.log -- $(grep -a '^boot ' <<<"$RSTOUT" | head -3)"
 fi
 
 #
@@ -5946,6 +6155,85 @@ fi
 vrefute "hotplug: nothing panics"                      "panic:"
 
 #
+# A device that drops off the bus and comes back between two of the
+# watcher's looks (one a second): present before, present after, and
+# the port it left disabled -- so every transfer after is a Transaction
+# Error and, until the watcher looked at the port's enable as well as
+# its presence, nothing ever set it up again. A Pi 5 soak lost its USB
+# Ethernet that way for the rest of the boot. Here a keyboard in a root
+# port is pulled and put back within a few milliseconds.
+#
+python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-bqmp.sock" <<'PYEOF' > "$BUILD/$PLAT-blip.txt" 2>&1
+import json, os, socket, subprocess, sys, threading, time
+qemu, img, extra, qmp = sys.argv[1:5]
+if os.path.exists(qmp):
+    os.unlink(qmp)
+args = [qemu] + extra.split() + [
+    "-kernel", img, "-display", "none", "-serial", "stdio",
+    "-device", "usb-mouse,port=4", "-qmp", "unix:%s,server,nowait" % qmp]
+p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+buf = bytearray()
+def reader():
+    while True:
+        d = p.stdout.read(1)
+        if not d:
+            return
+        buf.extend(d)
+threading.Thread(target=reader, daemon=True).start()
+def waitfor(what, secs, start=0):
+    end = time.time() + secs
+    while time.time() < end:
+        if buf.find(what, start) >= 0:
+            return True
+        time.sleep(0.2)
+    return False
+def q(f, o):
+    f.write(json.dumps(o) + "\n"); f.flush()
+    while True:
+        r = json.loads(f.readline())
+        if "return" in r or "error" in r:
+            return r
+QCODE = {" ": "spc", "-": "minus", "\n": "ret"}
+def keys(f, text):
+    for ch in text:
+        q(f, {"execute": "send-key", "arguments": {"keys": [{"type": "qcode", "data": QCODE.get(ch, ch.lower())}], "hold-time": 40}})
+        time.sleep(0.12)
+try:
+    waitfor(b"init: starting the shell", 90)
+    waitfor(b"mouseusb: ep", 30)
+    time.sleep(3)
+    s = socket.socket(socket.AF_UNIX); s.connect(qmp)
+    f = s.makefile("rw"); f.readline()
+    q(f, {"execute": "qmp_capabilities"})
+    mark = len(buf)
+    q(f, {"execute": "device_add", "arguments": {"driver": "usb-kbd", "id": "b1", "bus": "usb-bus.0", "port": "3"}})
+    waitfor(b"kbdusb: ep", 25, mark); time.sleep(1.5)
+    keys(f, "echo before-blip\n"); time.sleep(2)
+    mark = len(buf)
+    q(f, {"execute": "device_del", "arguments": {"id": "b1"}})
+    r = q(f, {"execute": "device_add", "arguments": {"driver": "usb-kbd", "id": "b2", "bus": "usb-bus.0", "port": "3"}})
+    print("BLIP-READD %s" % ("ok" if "return" in r else r))
+    waitfor(b"setting it up again", 20, mark)
+    waitfor(b"kbdusb: ep", 25, buf.find(b"setting it up again", mark) if buf.find(b"setting it up again", mark) >= 0 else mark)
+    time.sleep(1.5)
+    keys(f, "echo after-blip\n"); time.sleep(2)
+    s.close()
+finally:
+    p.kill(); p.communicate()
+sys.stdout.write(buf.decode(errors="replace"))
+PYEOF
+OUT="$(cat "$BUILD/$PLAT-blip.txt")"
+[[ "$VERBOSE" -eq 1 ]] && echo "$OUT"
+vcheck "hotplug: a keyboard in a root port works before the blip" "before-blip"
+if grep -aq '^BLIP-READD ok' <<<"$OUT"; then
+    vcheck "hotplug: a device gone and back between two looks is noticed" "fell off the bus and came back; setting it up again"
+    vcheck "hotplug: and set up again: keys typed on it reach the shell" "after-blip"
+else
+    skip "hotplug: QEMU would not put the keyboard back at once ($(grep -a '^BLIP-READD' <<<"$OUT"))"
+fi
+vrefute "hotplug: the blip panics nothing" "panic:"
+
+#
 # A keyboard in report protocol. Every boot keyboard is read with the
 # boot protocol unless it is asked otherwise, and QEMU offers no other
 # kind; "kbdusb=report" on the command line asks, so the report-
@@ -6057,9 +6345,14 @@ vrefute "modern: nothing panics"                   "panic:"
 VCARD="$BUILD/$PLAT-card.img"
 printf 'local\n' > "$BUILD/rootpath"
 : > "$BUILD/skiplogon"
+# An LLM configured, as the first run's setup leaves it (lib/ndb/llm): an
+# OpenAI-compatible server nothing answers at, so llmsrv starts and serves
+# /mnt/llm with no key.  With nothing configured llmsrv is not started on
+# any machine (it wants a key), here or hosted.
+printf 'backend=openai\nurl=http://10.0.2.2:9/v1\nmodel=test\n' > "$BUILD/llm"
 if python3 "$ROOT/tools/mkcard.py" "$VCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
-        /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" > "$BUILD/mkcard.txt" 2>&1; then
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
+        /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /lib/ndb/llm="$BUILD/llm" > "$BUILD/mkcard.txt" 2>&1; then
     pass "virt: mkcard builds a populated FAT32 card ($(sed 's/^mkcard: [^:]*: //' "$BUILD/mkcard.txt"))"
     FSCK="$(command -v fsck.fat 2>/dev/null || ls /usr/sbin/fsck.fat /sbin/fsck.fat 2>/dev/null | head -1)"
     if [[ -n "$FSCK" ]]; then
@@ -6158,6 +6451,12 @@ try:
         w, h = map(int, parts[1].split()); px = parts[3]
         cmoved = max(arrow(px, w, h, w//2 + dx, h//2 + dy) for dx in range(-3, 3) for dy in range(-3, 3))
         corigin = arrow(px, w, h, 0, 0)
+    # What the boot started, from the serial console: ps lists every
+    # Prog, whatever its name space.  Typed a character at a time, CR
+    # for Enter, as shell_session does.
+    for c in "ps\r":
+        p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
+    time.sleep(8)
     s.close()
 finally:
     p.kill(); p.communicate()
@@ -6170,8 +6469,23 @@ PYEOF
     vcheck "the card's FAT32 partition mounts"         "init: /dev/sd0: type 0x0c"
     vcheck "userspace comes off the card (rootpath local)" "init: /dis grown from /n/dos/dis"
     vcheck "/usr is the card's, writable"              "init: /usr from /n/dos/usr (writable)"
+    vcheck "Acme's commands come off the card"        "init: /acme grown from /n/dos/acme"
+    vcheck "Xenith's commands come off the card"      "init: /xenith grown from /n/dos/xenith"
     vcheck "boot-baremetal.sh narrows the namespace and starts the desktop" "boot: skiplogon"
     vcheck "Lucifer starts"                            "lucifer: INIT"
+    #
+    # The Assistant a board starts is the hosted one, agent and all: the
+    # boards ran a boot of their own that started Lucifer and nothing it
+    # works with, so a Pi's chat had no model, no tools and no plumber.
+    # Module names as ps prints them.
+    #
+    for m in Llmsrv Wallet9p Msg9p Tools9p LuciBridge Plumber Luciuisrv; do
+        if grep -qE "[[:space:]]$m(\[\\\$Sys\])?[[:space:]]*\$" <<<"$OUT"; then
+            pass "virt: the board's Assistant runs $m, as a hosted one does"
+        else
+            fail "virt: no $m among the board's Progs (ps)"
+        fi
+    done
     desk="$(grep -a '^DESKTOP' <<<"$OUT" | tail -1)"
     read -r _ ddim _ dacc <<<"$desk"
     if [[ "$ddim" == "1280x720" && "${dacc:-0}" -ge 1000 ]]; then
@@ -6231,6 +6545,234 @@ PYEOF
     vrefute "headless: nothing panics"                      "panic:"
 
     #
+    # The login screen a board shows, and the Desktop chosen on it.
+    #
+    # The boards had a boot of their own, and every change to the login
+    # screen went into the hosted one alone: four releases of card images
+    # shipped with no choice of interface.  This boots a card with no
+    # skiplogon, as a Pi's first boot is, and drives the screen with a
+    # USB keyboard, as a Pi's is: the picker is found under the password field (the
+    # second line of ink below it, as tests/host/interface_test.sh finds
+    # it), Down changes it and Up puts it back; then Down, the first
+    # password typed twice, and the board must log in and start the
+    # Desktop -- wm/wm, which only that choice starts.
+    #
+    LUSR="$BUILD/$PLAT-loginusr"
+    rm -rf "$LUSR"; mkdir -p "$LUSR/inferno/secstore" "$LUSR/inferno/keyring" "$LUSR/inferno/lib" "$LUSR/inferno/tmp"
+    LCARD="$BUILD/$PLAT-card-login.img"
+    if python3 "$ROOT/tools/mkcard.py" "$LCARD" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
+            /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr="$LUSR" \
+            /rootpath="$BUILD/rootpath" > "$BUILD/mkcard-login.txt" 2>&1; then
+        rm -f "$VQMP"
+        python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$LCARD" "$VQMP" "$BUILD/$PLAT-login.ppm" <<'PYEOF' > "$BUILD/$PLAT-login.txt" 2>&1
+import json, os, socket, subprocess, sys, threading, time
+qemu, img, extra, sd, qmp, ppm = sys.argv[1:7]
+p = subprocess.Popen([qemu] + extra.split() + [
+    "-kernel", img, "-display", "none", "-serial", "stdio",
+    "-drive", "file=%s,if=none,format=raw,id=sd" % sd, "-device", "virtio-blk-device,drive=sd",
+    "-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0",
+    "-device", "ramfb", "-device", "usb-kbd", "-device", "virtio-tablet-device",
+    "-qmp", "unix:%s,server,nowait" % qmp],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+buf = bytearray()
+def reader():
+    while True:
+        d = p.stdout.read(1)
+        if not d:
+            return
+        buf.extend(d)
+threading.Thread(target=reader, daemon=True).start()
+def say(*a):
+    buf.extend(("\n" + " ".join(str(x) for x in a) + "\n").encode())
+def waitbuf(what, secs):
+    end = time.time() + secs
+    while time.time() < end and what.encode() not in buf:
+        time.sleep(0.5)
+    return what.encode() in buf
+try:
+    waitbuf("init: starting the shell", 120)
+    waitbuf("kbdusb: ep", 120)
+    for _ in range(100):
+        try:
+            s = socket.socket(socket.AF_UNIX); s.connect(qmp); break
+        except OSError:
+            time.sleep(0.2)
+    f = s.makefile("rw"); f.readline()
+    def cmd(c, a=None):
+        m = {"execute": c}
+        if a is not None:
+            m["arguments"] = a
+        f.write(json.dumps(m) + "\n"); f.flush()
+        while True:
+            r = json.loads(f.readline())
+            if "return" in r or "error" in r:
+                return r
+    cmd("qmp_capabilities")
+    def dump():
+        if os.path.exists(ppm):
+            os.unlink(ppm)
+        cmd("screendump", {"filename": ppm})
+        time.sleep(1)
+        d = open(ppm, "rb").read()
+        parts = d.split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        return w, h, parts[3]
+    def picker(w, h, px):
+        def at(x, y):
+            o = (y*w + x)*3
+            return px[o:o+3]
+        bg = at(w - 4, 4)	# not (4,4): the pointer's arrow is drawn at 0,0
+        def ink(y):
+            return [x for x in range(0, w, 2) if at(x, y) != bg]
+        field = None
+        for y in range(h):
+            xs = ink(y)
+            if len(xs) > 125 and len(set(at(x, y) for x in xs)) <= 3:
+                field = y
+                break
+        if field is None:
+            return None
+        y = field
+        while y < h and ink(y):
+            y += 1
+        rows = []
+        while y < h and len(rows) < 2:
+            while y < h and not ink(y):
+                y += 1
+            y0 = y
+            while y < h and ink(y):
+                y += 1
+            rows.append((y0, y))
+        if len(rows) < 2 or rows[1][0] >= h:
+            return None
+        return rows[1]
+    def band(px, w, y0, y1):
+        return px[(y0 - 4)*w*3:(y1 + 4)*w*3]
+    # a press and a release, on the USB keyboard: kbdusb types what it
+    # reads through /dev/keyboard, which the login screen holds.  (The
+    # virtio keyboard is a kernel driver whose keys go only to the
+    # console's queue: a QEMU board's, never a Pi's.)
+    def key(k):
+        for down in (True, False):
+            cmd("input-send-event", {"events": [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": k}}}]})
+            time.sleep(0.05)
+        time.sleep(0.3)
+    # the login screen: the picker found, the same in two dumps
+    prev = None
+    rows = None
+    end = time.time() + 300
+    while time.time() < end:
+        time.sleep(3)
+        w, h, px = dump()
+        r = picker(w, h, px)
+        if r and prev and r == prev[0] and band(px, w, *r) == prev[1]:
+            rows = r
+            break
+        prev = (r, band(px, w, *r)) if r else None
+    if not rows:
+        say("LOGIN no picker under the field")
+        rows = (0, 0)
+    else:
+        say("LOGIN picker rows %d-%d" % rows)
+    start = band(px, w, *rows)
+    key("down"); time.sleep(2)
+    w, h, px = dump()
+    say("LOGIN down", "changed" if band(px, w, *rows) != start else "same")
+    key("up"); time.sleep(2)
+    w, h, px = dump()
+    say("LOGIN up", "back" if band(px, w, *rows) == start else "different")
+    key("down"); time.sleep(1)
+    for _ in range(2):
+        for c in "hunter22":
+            key(c)
+        key("ret")
+        time.sleep(4)
+    waitbuf("boot: interface", 120)
+    time.sleep(20)
+    for c in "ps\r":
+        p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
+    time.sleep(8)
+    s.close()
+finally:
+    p.kill(); p.communicate()
+sys.stdout.write(buf.decode(errors="replace"))
+PYEOF
+        OUT="$(cat "$BUILD/$PLAT-login.txt")"
+        [[ "$VERBOSE" -eq 1 ]] && echo "$OUT"
+        vcheck "login: a board's login screen offers the interfaces (the picker under the field)" "LOGIN picker rows"
+        vcheck "login: Down chooses the next interface"         "LOGIN down changed"
+        vcheck "login: Up chooses the one before"               "LOGIN up back"
+        vcheck "login: the first password set logs in"          "boot: logged in"
+        vcheck "login: the interface chosen, Desktop, is started" "boot: interface Desktop"
+        if grep -qE '[[:space:]]Wm(\[\$Sys\])?[[:space:]]*$' <<<"$OUT"; then
+            pass "virt: login: the Desktop is wm/wm"
+        else
+            fail "virt: login: no wm/wm among the board's Progs (ps)"
+        fi
+        vrefute "login: Lucifer is not started on the Desktop"  "lucifer: INIT"
+        vrefute "login: logon does not fail"                    "wm/logon failed"
+        vrefute "login: nothing panics"                         "panic:"
+    else
+        fail "virt: mkcard could not build the login card: $(tail -2 "$BUILD/mkcard-login.txt" | tr '\n' ' ')"
+    fi
+    rm -rf "$LUSR" "$LCARD"
+
+    #
+    # The collector frees cycles with the desktop up. An object in a
+    # cycle -- every sh, which holds itself -- is freed only at the end
+    # of a collector epoch, and with the keyboard's lexicon in the heap
+    # (wm/osk, some 250000 objects) an epoch took 54 traversals of it:
+    # on the Pi 4 one ended every 4.5 minutes at idle and a load left a
+    # backlog, and here, under TCG, none ended at all. gc_cycle_test drops
+    # 1000 cycles and waits two minutes (twice Idlegcgap) for them to go, at the console of
+    # this desktop, osk's lexicon and all.
+    #
+    python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$VCARD" <<'PYEOF' > "$BUILD/$PLAT-gccycle.txt" 2>&1
+import re, subprocess, sys, threading, time
+qemu, img, extra, card = sys.argv[1:5]
+p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
+    "-drive", "file=%s,if=none,format=raw,id=sd" % card, "-device", "virtio-blk-device,drive=sd",
+    "-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0",
+    "-device", "ramfb", "-device", "virtio-keyboard-device", "-device", "virtio-tablet-device"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+buf = bytearray()
+def rd():
+    while True:
+        d = p.stdout.read(1)
+        if not d:
+            return
+        buf.extend(d)
+threading.Thread(target=rd, daemon=True).start()
+def waitfor(pat, secs, start=0):
+    end = time.time() + secs
+    while time.time() < end:
+        if re.search(pat, bytes(buf[start:])):
+            return True
+        time.sleep(0.3)
+    return False
+def typed(line, settle=1.5):
+    p.stdin.write(line.encode() + b"\r"); p.stdin.flush(); time.sleep(settle)
+try:
+    waitfor(rb"lucifer: INIT", 180)
+    time.sleep(30)		# the desktop up, osk's lexicon loaded
+    typed("echo OSKPROCS `{ps | grep Osk | wc -l}")
+    m = len(buf)
+    typed("/dis/tests/gc_cycle_test.dis -v", 0.5)
+    waitfor(rb"\n(PASS|FAIL)\r?\n", 240, m)
+    time.sleep(1)
+finally:
+    p.kill()
+sys.stdout.write(buf.decode("utf-8", "replace"))
+PYEOF
+    OUT="$(tr -d '\r' < "$BUILD/$PLAT-gccycle.txt")"
+    [[ "$VERBOSE" -eq 1 ]] && echo "$OUT"
+    # without osk the heap is small and the old collector passed too
+    if grep -qE '(^|; )OSKPROCS [1-9]' <<<"$OUT"; then pass "virt: gc: osk is up, its lexicon in the heap"
+    else fail "virt: gc: osk is up, its lexicon in the heap -- $(grep -a OSKPROCS <<<"$OUT" | tail -1)"; fi
+    vcheck "gc: 1000 cycles are freed with the desktop up" "PASS: CyclesFreed"
+    vrefute "gc: nothing panics"                        "panic:"
+
+    #
     # More than one Dis VM (#944): #X, the vm command, programs in VMs 1
     # and 2 at once, and the two places the kernel crosses between VMs --
     # a VM 1 client of a file a VM 0 program serves through file2chan
@@ -6242,7 +6784,7 @@ PYEOF
     # at boot and naming one that is not there
     printf '# boot placement (#944)\n1 sleep 600\n3 nosuchprogram\n' > "$BUILD/vms"
     python3 "$ROOT/tools/mkcard.py" "$BUILD/$PLAT-card-vm.img" 192 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" /vms="$BUILD/vms" > "$BUILD/mkcard-vm.txt" 2>&1
     python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-card-vm.img" <<'PYEOF' > "$BUILD/$PLAT-vm.txt" 2>&1
 import re, subprocess, sys, threading, time
@@ -6287,7 +6829,8 @@ try:
     m = len(buf)
     typed("load std; for(n in 1 2 3) { vm $n sh -c 'load std; for(i in 1 2 3 4 5 6 7 8){ sleep 0 }; echo CONCSH-ok' & }", 0.5)
     end = time.time() + 60
-    while bytes(buf[m:]).count(b"\nCONCSH-ok") < 3 and time.time() < end:
+    # a shell's "; " prompt can come out ahead of one on its line
+    while len(re.findall(rb"(?m)^(?:; )*CONCSH-ok\r?$", bytes(buf[m:]))) < 3 and time.time() < end:
         time.sleep(0.5)
     time.sleep(1)
     typed("ramfile /chan/vmrf served-from-vm0", 1)
@@ -6335,7 +6878,11 @@ PYEOF
         fail "virt: vm: jitbench2 in VMs 1 and 2 finished $nt time(s), not 2"
     fi
     vcheck "vm: with VM 2, four"                              "vms 4 max 4"
-    nc="$(tr -d '\r' <<<"$OUT" | grep -ac '^CONCSH-ok')"
+    # each on a line of its own, or after the prompts of the shell that
+    # started them: "; CONCSH-ok" was not counted, and three that had
+    # finished were reported as two (the typed command's own echo of
+    # the word is in the middle of its line and never counted)
+    nc="$(tr -d '\r' <<<"$OUT" | grep -acE '^(; )*CONCSH-ok$')"
     if [[ "$nc" -ge 3 ]]; then
         pass "virt: vm: sh started in VMs 1, 2 and 3 at the same instant -- three loads contending for the compiler -- all three run to the end"
     else
@@ -6516,9 +7063,10 @@ else
 fi
 [[ -n "$BUILDONLY" ]] && return
 
-# A blank USB disk on the DWC OTG: this controller is not an xHCI, so the
-# walker must name it and leave it alone (os/init/osinit.b, the gate on
-# diskusb), which is what is checked.
+# A blank USB disk on the DWC OTG. diskusb is started on any controller
+# now (os/init/osinit.b: it has run on a Zero 2 W's OTG socket), so the
+# walker must hand it over and diskusb must serve it -- blank, so with no
+# FAT to mount -- which is what is checked.
 dd if=/dev/zero of="$BUILD/$PLAT-usbdisk.img" bs=1M count=4 status=none
 QEMUARGS="$PI4ARGS -drive if=none,id=ud,file=$BUILD/$PLAT-usbdisk.img,format=raw -device usb-storage,drive=ud"
 OUT="$(boot_kernel "$BUILD/$PLAT-kernel.img" 90)"
@@ -6563,7 +7111,7 @@ pcheck "the missing GENET is noticed, not faulted on" "genet: NO ETHERNET MAC AT
 # Likewise the PCIe bridge (os/bcm2711/pcibcm.c). The code above it --
 # os/port/pci.c -- is run on the virt machine, which has a bridge.
 pcheck "the missing PCIe bridge is noticed, not faulted on" "pci: NO PCIe BRIDGE AT"
-pcheck "a USB disk on the DWC OTG is enumerated and, with no xHCI, left alone" "is a USB disk; diskusb is not started on this machine"
+pcheck "a USB disk on the DWC OTG is enumerated and served by diskusb" "(4 MB), served as /chan/usbdisk0"
 prefute "nothing panics"                            "panic:"
 prefute "no exception goes unhandled"               "unhandled exception"
 pcheck "init reaches the shell"                     "init: starting the shell"
@@ -6592,7 +7140,7 @@ PCARD="$BUILD/$PLAT-card.img"
 printf 'local\n' > "$BUILD/rootpath"
 : > "$BUILD/skiplogon"
 if python3 "$ROOT/tools/mkcard.py" "$PCARD" 256 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /usr= \
+        /fonts="$ROOT/fonts" /icons="$ROOT/icons" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
         /rootpath="$BUILD/rootpath" /skiplogon="$BUILD/skiplogon" > "$BUILD/$PLAT-mkcard.txt" 2>&1; then
     PQMP="$BUILD/$PLAT-qmp.sock"
     rm -f "$PQMP"
@@ -6718,6 +7266,35 @@ echo ""
 if want_platform bcm2711; then
 run_bcm2711
 fi
+
+# The fourth machine: a Raspberry Pi 5 (os/bcm2712). No emulator models
+# it, so this only builds; it is asked for by name.
+run_bcm2712() {
+PLAT=bcm2712
+SRC="$ROOT/os/$PLAT"
+SHARED="$ROOT/os/bcm"
+SHAREDSKIP="audiopwm.c devcam.c devi2c.c devtouch.c dma.c emmc.c gpio.c sdhost.c timers.c uart.c.none uartmini.c uartpl011.c usbdwc.c"
+ARCHSKIP=""
+PORTSKIP="ethermii.c pci.c usbxhcipci.c"
+platform_flags
+echo -e "${BOLD}--- $PLAT (build only) ---${NC}"
+rm -f "$BUILD/serialboot.img"
+if "$ROOT/os/bcm2712/loader/mkserialboot.sh" "$BUILD/serialboot.img" 2>>"$BUILD/cc.log"; then
+    pass "bcm2712: serialboot builds and is $(wc -c < "$BUILD/serialboot.img" | tr -d ' ') bytes"
+else
+    fail "bcm2712: serialboot failed to build"
+    return
+fi
+if build_kernel "$BUILD/$PLAT-kernel.img" "" "-DCOREAFF=8 -DPSCICORES -DEARLYWDOG -mstrict-align"; then
+    pass "bcm2712: kernel cross-builds for aarch64-elf"
+else
+    fail "bcm2712: kernel failed to build"
+    grep -m 40 'error:\|undefined symbol\|duplicate symbol' "$BUILD/cc.log"
+    tail -5 "$BUILD/cc.log"
+fi
+}
+
+case " ${BAREMETAL_PLATFORMS:-} " in *" bcm2712 "*) run_bcm2712;; esac
 
 echo ""
 echo -e "${BOLD}Passed: $PASSED  Failed: $FAILED  Skipped: $SKIPPED${NC}"

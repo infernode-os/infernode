@@ -3,20 +3,44 @@
 audio \- digital audio input and output
 .SH SYNOPSIS
 .B bind -a '#A' /dev
+.br
+.B bind -a '#A1' /dev
 .PP
 .B /dev/audio
 .br
 .B /dev/audioctl
 .br
 .B /dev/audiostat
+.br
+.B /dev/mix/new
+.br
+.BI /dev/mix/ n /data
+.br
+.BI /dev/mix/ n /ctl
 .SH DESCRIPTION
 The
 .I audio
-device serves a one-level directory containing two files
-(three on the native Raspberry Pi kernels; see
+device serves the host or native audio device in a platform-independent way:
+.BR audio ,
+.BR audioctl ,
+and on the native Raspberry Pi kernels
+.B audiostat
+(see
 .B Audiostat
-below),
-giving access to the host or native audio device in a platform-independent way.
+below).
+In the emulator it is shared: every open of
+.BR audio ,
+and every stream made in
+.BR mix ,
+is a stream of its own.
+What the streams write is mixed into what the speaker plays, each converted
+from its own format; every stream reading gets the whole of the microphone,
+in its own format, from its open on.
+The native kernels have no
+.BR mix :
+their
+.B audio
+is one program's at a time.
 .PP
 .B Audio
 is the data file, which can be read or written to exchange data with the device. Audio
@@ -78,7 +102,8 @@ is
 .BR rate ,
 .I value
 represents the
-rate at which the data was recorded in Hz. The default is 22050.
+rate at which the data was recorded in Hz: 8000, 11025, 22050, 32000, 44100
+or 48000, of which each output plays those it can, refusing the rest. The default is 22050.
 If the
 .I source
 is
@@ -147,6 +172,114 @@ is one of
 .BR line ,
 .BR aux1 ,
 .BR loop .
+.SS Streams
+Opening
+.B mix/new
+makes a stream,
+.IR n ,
+and the open file becomes its
+.BR ctl ;
+a read of it gives
+.I n
+on its first line.
+The stream's directory,
+.BI mix/ n\fR,
+holds
+.B data
+and
+.BR ctl ,
+and lasts while any of them is open.
+.B Data
+written is played; read, it is the microphone.
+.B Ctl
+takes the format lines
+.B audioctl
+takes
+.RB ( rate ,
+.BR chans ,
+.BR bits ,
+.BR enc ,
+after
+.BR in ,
+.B out
+or neither, for the rest of the line), and:
+.TP
+.BI role " name"
+.BR media ,
+.BR tone ,
+.BR notify ,
+.B speech
+or
+.BR call .
+While a stream of a higher role sounds,
+.B media
+is played at a quarter under
+.BR notify ,
+.B speech
+and
+.BR call ,
+and
+.B speech
+at a third under
+.BR call ;
+the others are never lowered.
+Changes are ramped, not stepped.
+.TP
+.BI "[in out] queue" " ms"
+How much of the stream is held, 0 to 2000.
+With 0, the default, the output holds two seconds and a writer waits for
+room, so a file copied to the stream plays at the speaker's pace;
+with
+.I ms
+a write never waits and only the newest
+.I ms
+are kept, the oldest dropped: what a call fed over a network needs, or it
+drifts behind the speaker.
+The input keeps the newest two seconds, or
+.IR ms .
+.TP
+.B "[in out] flush"
+Drop what the stream holds and has not yet played (or not yet been read):
+a cancel.
+A close plays what is queued to its end instead.
+.PP
+A read of
+.B ctl
+gives the stream's number, role, queues, formats and how many milliseconds
+of output it holds.
+A line with any part that is not understood, or a format that cannot be
+played, is refused and changes nothing.
+.PP
+.B Audio
+is a stream in
+.BR audioctl 's
+format, which its streams follow as they change.
+.B Audioctl
+also takes
+.BR role ,
+and
+.B play_buffer_ms
+and
+.B rec_buffer_ms
+for the output and input queues of
+.BR audio 's
+streams.
+.PP
+What a stream writes before it is closed is played to its end.
+The host's device is opened when a stream first needs it, in the mixer's
+format (48 kHz, stereo, 16-bit), and let go when the streams have drained,
+or the last reader has gone.
+A stream whose direction cannot open it is refused at its open.
+.PP
+With
+.B $INFERNODE_AUDIO_FAKE
+set when the emulator starts there is no host device: what the speaker would
+play is read from
+.B fakeout
+(the newest 30 seconds, at its pace) and what is written to
+.B fakein
+is the microphone, both in the mixer's format.
+For tests.
 .PP
 .B Audiostat
 is read-only, and says what the device has done rather than what it is
@@ -178,10 +311,95 @@ and written to since), each a gap of
 seconds that was heard.
 The counts only go up: a program that wants a rate compares two readings.
 Only the native Raspberry Pi kernels serve it.
+.SS Outputs
+A native kernel serves each of its board's outputs as a device of its own:
+.B #A
+is the first,
+.B #A1
+the second, each with its own three files, opened and stopped apart from
+the other. Nothing mixes them or moves a stream from one to the other;
+which one is
+.B /dev/audio
+is the profile's
+.BR bind .
+.TP
+Raspberry Pi 3B+, 3A+
+.B #A
+is the 3.5 mm jack and
+.B #A1
+HDMI.
+.TP
+Raspberry Pi Zero 2 W
+.B #A
+is HDMI; the board has no jack.
+.TP
+Raspberry Pi 4
+.B #A
+is the jack,
+.B #A1
+HDMI0 (the socket beside the USB-C) and
+.B #A2
+HDMI1.
+.TP
+Raspberry Pi 5
+.B #A
+is HDMI0 (the socket beside the USB-C) and
+.B #A1
+HDMI1; the board has no jack.
+.PP
+HDMI plays 16-bit stereo at 32000, 44100 or 48000 Hz
+(a native kernel's
+.B audioctl
+takes all three) into the
+mode the firmware set up. A sink the firmware
+drove as DVI carries no sound, and the open is refused saying so;
+.B hdmi_drive=2
+in
+.B config.txt
+makes it drive HDMI. HDMI's
+.B audiostat
+line has more after
+.BR underruns :
+.B mode
+.RB ( hdmi
+or
+.BR dvi ),
+the audio FIFO's clock and the pixel clock in Hz
+.RB ( hsm ,
+.BR pixel ),
+where the pixel clock was found
+.RB ( from :
+.B mbox
+the firmware,
+.B phy
+the HDMI PHY's PLL on a Pi 4),
+the
+.B n
+and
+.B cts
+sent for the sink to make its audio clock from, and the audio FIFO's
+divider and control register
+.RB ( smp ,
+.BR mai ).
+While the port is running a second line,
+.BR regs ,
+gives its HDMI registers as they stand.
 .SH SOURCE
 .B /emu/port/devaudio*.c
 .br
+.B /emu/port/audiomix.c
+.br
 .B /emu/*/devaudio.c
+.br
+.B /os/port/devaudio.c
+.br
+.B /os/bcm/audiopwm.c
+.br
+.B /os/bcm/audiohdmi.c
+.br
+.B /os/bcm2837/audioout.c
+.br
+.B /os/bcm2711/audioout.c
 .br
 .B /os/*/devaudio.c
 .br
@@ -202,4 +420,6 @@ not
 .BR audioctl ,
 and supports a subset of the commands described above.
 .br
-The device is exclusive-use and cannot mix streams from several clients.
+The native kernel's device
+.RB ( os/ )
+is still exclusive-use and cannot mix streams from several clients.

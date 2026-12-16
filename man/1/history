@@ -1,0 +1,104 @@
+.TH HISTORY 1
+.SH NAME
+history \- list the versions of a file kept in a dump file system
+.SH SYNOPSIS
+.B history
+[
+.B -vuDb
+] [
+.B -d
+.I dumpname
+] [
+.B -s
+.I yymmdd
+]
+.I file ...
+.SH DESCRIPTION
+.I History
+prints, newest first, the versions of each
+.I file
+found in a tree of daily copies laid out as Plan 9's dump file system
+is:
+.BI /n/dump/ yyyy / mmdd / path\fR,
+with second and later copies of a day in
+.IB mmdd 1\fR,
+.IB mmdd 2
+and so on.
+.I Path
+is the file's full name; a relative name is taken from the current
+directory.
+Nothing in this system makes such a tree by itself; one must be mounted
+or bound at
+.B /n/dump
+first.
+.PP
+It prints the file as it is now, then, working back from today, each
+copy that is older than the one before, as two lines: the name it is
+about to look at, then that file's modification time, name and length.
+It stops at the first day with no copy (looking back ten days for a
+day's directory), and ends with an empty line.
+.TP
+.B -D
+Run
+.IR diff (1)
+between each version and the one before it in the listing.
+.TP
+.B -b
+With
+.BR -D ,
+give
+.I diff
+its
+.B -b
+option.
+.TP
+.BI -d " dumpname"
+Look in
+.BI /n/ dumpname
+instead of
+.BR /n/dump .
+.TP
+.B -u
+Print times in GMT, not local time.
+.TP
+.B -v
+Print each step of the search.
+.TP
+.BI -s " yymmdd"
+Start from that date instead of today.
+.SH EXAMPLES
+What changed in a file, day by day:
+.IP
+.EX
+history -D /appl/cmd/sed.b
+.EE
+.SH SOURCE
+.B /appl/cmd/history.b
+.SH SEE ALSO
+.IR diff (1),
+.IR gefs (4)
+.SH DIAGNOSTICS
+If
+.BI /n/dump/ yyyy
+for the current year does not exist
+.I history
+exits without a word (with
+.BR -v ,
+.LR "not mounting dump" ).
+A file that does not exist now is warned of, and its copies are still
+looked for.
+.SH BUGS
+.B -s
+compares its two-digit year with the years since 1900, so no date
+since 1999 is taken: the search starts in 1970 and finds nothing.
+.PP
+Unlike Plan 9's
+.I history
+it does not mount the dump and has no
+.B -f
+or
+.BR -a .
+.PP
+The snapshots that
+.IR gefs (4)
+serves are named by their labels, not by date, and are not found.

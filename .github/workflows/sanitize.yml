@@ -58,7 +58,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: ./build-linux-amd64.sh headless
@@ -80,7 +80,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libfido2-dev libudev-dev
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: ./build-linux-amd64.sh headless

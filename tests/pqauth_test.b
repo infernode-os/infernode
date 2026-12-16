@@ -10,6 +10,9 @@ implement PQAuthTest;
 #
 #     SHA3-512("infernode-pq-sts-v2" || dh || kem_lo || kem_hi || ek_lo || ek_hi)
 #
+# (in CNSA mode, with ML-KEM-1024, SHA-512("infernode-pq-sts-v3-cnsa" ||
+# kem_lo || kem_hi || dh || ek_lo || ek_hi): tests/cnsa_nodepair_test.sh)
+#
 # Coverage:
 #   - HybridAuthHandshake        happy path, ed25519 signer
 #   - HybridHandshakeMLDSA        fully post-quantum (ML-DSA-65 signer + ML-KEM)
@@ -297,7 +300,7 @@ encryptedRoundtrip(t: ref T, cfd, sfdForServer: ref Sys->FD,
 	rc := chan of (array of byte, string);
 	spawn serverside(sfdForServer, bob, len msg, rc);
 
-	(wrapped, cerr) := auth->client("aes_256_cbc sha256", alice, cfd);
+	(wrapped, cerr) := auth->client("aes_256_gcm", alice, cfd);
 	if(wrapped == nil)
 		t.fatal("client auth+ssl failed: " + cerr);
 	if(sys->write(wrapped, msg, len msg) != len msg)
@@ -363,7 +366,7 @@ testTcpChannel(t: ref T)
 		return;
 	}
 
-	(wrapped, cerr) := auth->client("aes_256_cbc sha256", alice, dc.dfd);
+	(wrapped, cerr) := auth->client("aes_256_gcm", alice, dc.dfd);
 	if(wrapped == nil)
 		t.fatal("client auth+ssl over tcp failed: " + cerr);
 	if(sys->write(wrapped, msg, len msg) != len msg)

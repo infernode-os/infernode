@@ -1,0 +1,107 @@
+.TH FTRANS 1
+.SH NAME
+ftrans \- find the device or host file that a name in the name space comes from
+.SH SYNOPSIS
+.B ftrans
+[
+.B -d
+]
+.I name ...
+.SH DESCRIPTION
+.I Ftrans
+reads its own name space
+.RB ( /prog/\fIpid\fP/ns ,
+what
+.IR ns (1)
+prints) and works back through the binds that cover each
+.I name
+until it reaches a device.
+It prints the result, one to a line (in
+.IR sh (1)'s
+quotes if it holds a blank): a name beginning
+.B #U
+is a file of the host, under the emulator's root
+.RB ( $emuroot );
+.BR #c ,
+.B #I
+and the rest are the devices of
+.IR intro (3).
+A relative name is taken from the current directory.
+The file need not exist.
+.PP
+The environment variable
+.B ftrans
+may hold a list of pairs of names,
+.I to
+.IR from :
+a name at or under
+.I from
+is answered at once with
+.I to
+in its place, without looking at the name space.
+.PP
+.B -d
+prints each step of the search.
+.PP
+.IR Os (1)
+loads
+.I ftrans
+as a module to turn the names in a host command's arguments into the
+host's.
+.SH EXAMPLES
+Where two names come from:
+.IP
+.EX
+ftrans /dis/sed.dis /dev/cons
+.EE
+.PP
+prints
+.B #U/dis/sed.dis
+and
+.BR #c/cons .
+The host's name for a file, when the root is the host directory
+.BR $emuroot :
+.IP
+.EX
+ftrans=($emuroot /); ftrans /dis/sed.dis
+.EE
+.SH SOURCE
+.B /appl/cmd/ftrans.b
+.SH SEE ALSO
+.IR ns (1),
+.IR os (1),
+.IR bind (1),
+.IR names (2)
+.SH DIAGNOSTICS
+A name it cannot place is reported with the reason, the others are
+still printed, and the exit status is
+.BR fail:error .
+The reasons are
+.LR "ambiguous candidates"
+with the places it could be, when the name lies under a union directory
+(a bind with
+.B -a
+or
+.BR -b )
+whose members are different devices or directories of one device;
+.LR "cannot determine origin of mounted device"
+when it lies under a mount, which is a 9P connection and not a
+device; and
+.LR "no possible candidates" .
+A list in
+.B $ftrans
+that is not pairs is
+.LR "unevenly paired stoplist" .
+.SH BUGS
+Under the login profile's name space
+.RB ( "sh -l" )
+.B /tmp
+and
+.B /usr
+are unions over a mount, and names there are ambiguous.
+.PP
+The usage message offers options
+.B -a
+and
+.B -i
+that do not exist.

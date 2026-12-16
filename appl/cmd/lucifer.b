@@ -48,6 +48,11 @@ include "softkbd.m";
 include "keyboard.m";
 	softkbd: Softkbd;
 
+include "tk.m";
+include "icon.m";
+	icon: Icon;
+include "mickey.m";
+
 Lucifer: module {
 	init: fn(ctxt: ref Draw->Context, args: list of string);
 };
@@ -562,7 +567,12 @@ init(ctxt: ref Draw->Context, args: list of string)
 	luciStatusCh= chan[1] of string;
 
 	convMouseCh = chan[16] of ref Pointer;
-	convKbdCh   = chan[16] of int;
+	# Room for what arrives all at once: an utterance dictated (dictate(1)
+	# writes its words to /dev/keyboard in one write) or a paste.  The
+	# key router does not wait for the conversation (a send that would
+	# block is dropped), and with 16 here a dictated sentence reached the
+	# chat as its first 17 characters: "What is the batte".
+	convKbdCh   = chan[4096] of int;
 	convEvCh    = chan[16] of string;
 	convRszCh   = chan[1] of ref Draw->Image;
 
@@ -708,6 +718,8 @@ init(ctxt: ref Draw->Context, args: list of string)
 	spawn themewatcher();
 	blinkwake = chan[1] of int;
 	spawn tileblinker();
+	spawn micwatcher();
+	spawn commandwatcher();
 
 	# Main loop (header redraws + quit/resize)
 	mainloop();
@@ -986,6 +998,14 @@ drawchrome(r: Rect)
 		}
 		tiley := headerr.min.y + (headerh - tileh) / 2;
 		tilestripx := textx;	# start of tile strip (after logo)
+		logox1 = textx;
+		# the microphone, at the right, while there is speech
+		stripend := r.max.x;
+		if(micstate != nil) {
+			micx0 = r.max.x - headerh;
+			stripend = micx0;
+		} else
+			micx0 = -1;
 
 		if(ntiles > 0) {
 			tx := tilestripx - tilescrollx;
@@ -1012,7 +1032,7 @@ drawchrome(r: Rect)
 				t.w = tw;
 
 				# Only draw if visible in the strip
-				if(tx + tw > tilestripx && tx < r.max.x) {
+				if(tx + tw > tilestripx && tx < stripend) {
 					# Determine tile colors
 					tilefg: ref Image;
 					tilebg: ref Image;
@@ -1070,7 +1090,7 @@ drawchrome(r: Rect)
 			}
 			# Cache total tile width for scroll cap
 			totalw := tx - (tilestripx - tilescrollx);
-			visiblew := r.max.x - tilestripx;
+			visiblew := stripend - tilestripx;
 			if(totalw > visiblew)
 				tiletotalw = totalw - visiblew;
 			else
@@ -1087,6 +1107,9 @@ drawchrome(r: Rect)
 			mainwin.text((textx, texty), textcol, (0, 0), mainfont, title);
 		}
 	}
+
+	if(micx0 >= 0)
+		drawmic(Rect((micx0, headerr.min.y), (r.max.x, headerr.max.y)));
 
 	# Header/zone separator — drawn with headercol so it blends with the
 	# header bar above instead of standing out as a brighter line.
@@ -1115,6 +1138,150 @@ drawchrome(r: Rect)
 	}
 
 	mainwin.flush(Draw->Flushnow);
+}
+
+#
+# The microphone: speech(4)'s talk, shown and switched.  Dim while off,
+# red while on, yellow while it listens for the wake phrase (an opt-in
+# setting: talk reads "off wake"), and on the accent while an agent
+# waits for an answer (talk reads "off asked").  A command said after
+# the wake phrase is the current activity's next message.
+#
+
+micstate: string;	# talk's state; nil while there is no speech
+micx0 := -1;		# where the microphone's square begins, -1 if not drawn
+speechdir := "/mnt/speech";
+
+drawmic(r: Rect)
+{
+	mainwin.draw(r, headercol, nil, (0, 0));
+	col := dimcol;
+	if(hasprefix(micstate, "on"))
+		col = redcol;
+	else if(mickey != nil && mickey->state() == Mickey->Waiting && !contains(micstate, "asked"))
+		col = accentcol;	# what was said is being made words
+	else if(contains(micstate, "wake") && !contains(micstate, "asked"))
+		col = yellowcol;
+	else if(contains(micstate, "asked")) {
+		# something wants an answer: the square lit
+		pad := r.dy() / 8;
+		mainwin.draw(r.inset(pad), accentcol, nil, (0, 0));
+		col = headercol;
+	}
+	if(icon == nil) {
+		icon = load Icon Icon->PATH;
+		if(icon != nil && icon->init(display) != nil)
+			icon = nil;
+	}
+	if(icon == nil)
+		return;
+	size := r.dy() * 5 / 8;
+	(m, nil) := icon->mask("microphone", size);
+	if(m == nil)
+		return;
+	o := Point(r.min.x + (r.dx() - size) / 2, r.min.y + (r.dy() - size) / 2);
+	mainwin.draw(Rect(o, o.add((size, size))), col, m, (0, 0));
+}
+
+contains(s, t: string): int
+{
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i + len t] == t)
+			return 1;
+	return 0;
+}
+
+# talk's state, read as it changes (each read waits for a change); while
+# there is no speech, looked for again now and then
+micwatcher()
+{
+	b := array[64] of byte;
+	for(;;) {
+		fd := sys->open(speechdir + "/talk", Sys->OREAD);
+		while(fd != nil && (n := sys->read(fd, b, len b)) > 0) {
+			micstate = strip(string b[0:n]);
+			alt { uievent <-= 1 => ; * => ; }
+		}
+		if(micstate != nil) {
+			micstate = nil;
+			alt { uievent <-= 1 => ; * => ; }
+		}
+		sys->sleep(5000);
+	}
+}
+
+# commands said after the wake phrase (speech's listen: "command
+# words"), each the current activity's message, as if typed and sent
+commandwatcher()
+{
+	b := array[8192] of byte;
+	for(;;) {
+		fd := sys->open(speechdir + "/listen", Sys->OREAD);
+		part := "";
+		while(fd != nil && (n := sys->read(fd, b, len b)) > 0) {
+			part += string b[0:n];
+			for(;;) {
+				i := 0;
+				while(i < len part && part[i] != '\n')
+					i++;
+				if(i == len part)
+					break;
+				line := part[0:i];
+				part = part[i+1:];
+				if(hasprefix(line, "command ") && actid >= 0)
+					writefile(sys->sprint("%s/activity/%d/conversation/input", mountpt, actid),
+						line[len "command ":]);
+			}
+		}
+		sys->sleep(5000);
+	}
+}
+
+# The microphone is not a mode.  Held, it hears while it is held and
+# what was said is sent when it is let go; tapped (or Ctrl+Space), it
+# hears until the speaker pauses, and sends then; a tap while it is on
+# ends it there.  What is heard is the current activity's next message,
+# or the agent's answer if one asked.
+mickey: Mickey;
+micpressed := 0;	# the press on the microphone has not been let go
+
+logox1 := 0;	# the header's logo ends here
+
+# Settings as an app in the current activity's workspace, and the
+# workspace shown (a phone shows one zone at a time)
+opensettings()
+{
+	if(actid < 0)
+		return;
+	ctl := sys->sprint("%s/activity/%d/presentation/ctl", mountpt, actid);
+	writetofile(ctl, "create id=settings type=app dis=/dis/wm/settings.dis label=Settings");
+	writetofile(ctl, "center id=settings");
+	if(mobile)
+		setexpandedzone(1);
+}
+
+micdown(held: int, ms: int)
+{
+	if(micstate == nil)
+		return;
+	if(mickey == nil) {
+		mickey = load Mickey Mickey->PATH;
+		if(mickey == nil) {
+			sys->fprint(sys->fildes(2), "lucifer: cannot load %s: %r\n", Mickey->PATH);
+			return;
+		}
+		mickey->init(speechdir, uievent);
+	}
+	path: string;
+	if(actid >= 0)
+		path = sys->sprint("%s/activity/%d/conversation/input", mountpt, actid);
+	mickey->down(held, path, ms);
+}
+
+micup(ms: int)
+{
+	if(mickey != nil)
+		mickey->up(ms);
 }
 
 # KLUDGE-MOBILE-ACCORDION-INFR-119
@@ -1222,24 +1389,27 @@ reqkbd(on: int)
 }
 
 # 1 if the focused activity's active workspace app subscribed to the
-# keyboard, else 0. Used to restore the keyboard when the Workspace zone
-# is brought back on screen.
+# keyboard or has a field typed into focused, else 0. Used to restore the
+# keyboard when the Workspace zone is brought back on screen.
 activeappwantskbd(): int
 {
 	if(curtaskpres == nil)
 		return 0;
-	return istextapp(curtaskpres.activeappid);
+	return istextapp(curtaskpres.activeappid) || appkbdwant;
 }
+
+# A workspace app's Tk focus is on a field typed into ("kbd 1"): the
+# keyboard on the screen comes back with the Workspace.
+appkbdwant := 0;
 
 # Whether a workspace app should auto-raise the soft keyboard when it
 # becomes the active app. Many wm apps call startinput("kbd") as
 # boilerplate without actually being text editors (about, fractals, …),
 # so the kbd subscription is NOT a reliable signal — it popped the
 # keyboard over non-text apps. Gate on a small allowlist of apps that own
-# a full-window text area instead. (Form apps like settings use widget
-# Textfields, which raise the keyboard on field focus via widget.b, so
-# they are deliberately NOT here — otherwise the keyboard would pop on
-# open before any field is tapped.) The artifact id is the app basename.
+# a full-window text area instead. (A form's fields raise it when one has
+# Tk's focus: libtk sends "kbd 1", appkbdwant.) The artifact id is the
+# app basename.
 istextapp(id: string): int
 {
 	case id {
@@ -1341,66 +1511,6 @@ mountosk(fd: ref Sys->FD)
 }
 
 # the keyboard's window server: one client, its window the strip
-# appcursor: a "cursor" request from an app, made the cursor.  The form
-# is wmlib's: "cursor" alone for the default, or "cursor hotx hoty
-# width height bits", the bits in hex (clear then set, width/8*height
-# bytes each), written to /dev/cursor as wmlib's wptrproc writes it.
-appcursor(s: string): string
-{
-	(nf, f) := sys->tokenize(s, " ");
-	buf: array of byte;
-	if(nf == 1)
-		buf = array[0] of byte;
-	else if(nf == 6){
-		hx := int hd tl f;
-		hy := int hd tl tl f;
-		w := int hd tl tl tl f;
-		h := int hd tl tl tl tl f;
-		bits := hd tl tl tl tl tl f;
-		if(w <= 0 || h <= 0 || w > 64 || h > 64 || w % 8 != 0)
-			return "bad cursor size";
-		nb := w/8*h;
-		if(len bits != 2*nb)
-			return "inconsistent cursor image data";
-		buf = array[4*4 + nb] of byte;
-		j := 0;
-		for(l := hx :: hy :: w :: h :: nil; l != nil; l = tl l){
-			v := hd l;	# low byte first, as wmlib's bplong
-			buf[j++] = byte v;
-			buf[j++] = byte (v >> 8);
-			buf[j++] = byte (v >> 16);
-			buf[j++] = byte (v >> 24);
-		}
-		for(i := 0; i < len bits; i += 2){
-			hi := hexval(bits[i]);
-			lo := hexval(bits[i+1]);
-			if(hi < 0 || lo < 0)
-				return "bad cursor image data";
-			buf[j++] = byte ((hi << 4) | lo);
-		}
-	}else
-		return "usage: cursor [hotx hoty width height bits]";
-	fd := sys->open("/dev/cursor", Sys->OWRITE);
-	if(fd == nil)
-		return sys->sprint("cannot open /dev/cursor: %r");
-	if(sys->write(fd, buf, len buf) != len buf)
-		return sys->sprint("%r");
-	return nil;
-}
-
-hexval(c: int): int
-{
-	case c {
-	'0' to '9' =>
-		return c - '0';
-	'a' to 'f' =>
-		return c - 'a' + 10;
-	'A' to 'F' =>
-		return c - 'A' + 10;
-	}
-	return -1;
-}
-
 dockloop(join: chan of (ref Client, chan of string), req: chan of (ref Client, array of byte, Sys->Rwrite))
 {
 	for(;;) alt {
@@ -1734,6 +1844,12 @@ preswmloop(scr: ref Screen, zoner: Rect,
 	curzone := zoner;
 	ptrgrab: ref Client;	# the window a press in the content area began in
 	ptrbuttons := 0;	# the buttons down at the last pointer event there
+	# Cursors: each window's last "cursor" request, and the one shown,
+	# that of the window the pointer goes to (wm/wm's gunsight for
+	# Delete, its box, its cross).  Out of the zone, the arrow.
+	cursors: list of (ref Client, string);
+	ptrto: ref Client;	# where the pointer went; nil out of the zone
+	shown := "cursor";
 	for(;;) alt {
 	(c, rc) := <-join =>
 		if(lucipresclient == nil && c.token == lucipretoken) {
@@ -1800,6 +1916,10 @@ preswmloop(scr: ref Screen, zoner: Rect,
 			# Client disconnected — clear from lucipres slot or app slot.
 			# MUST NOT fall through to the reply code below: rc is nil,
 			# and alt send on a nil channel is a fatal Dis error.
+			cursors = dropcursor(cursors, c);
+			if(c == ptrto)
+				ptrto = nil;
+			shown = showcursor(cursorof(cursors, ptrto), shown);
 			if(c == lucipresclient) {
 				lucipresclient = nil;
 				break;	# lucipres gone — presentation zone dead, exit loop
@@ -1834,6 +1954,24 @@ preswmloop(scr: ref Screen, zoner: Rect,
 			oshown := 0;
 			if(c != lucipresclient && c != presrenderclient)
 				(oa, oshown) = otherslot(c);
+			# "cursor ..." (wmlib's request; "cursor" alone, the
+			# arrow): kept for the window, shown while the pointer
+			# goes to it.  Lucifer's own window changes the screen's.
+			if(s == "cursor" || len s > 7 && s[0:7] == "cursor ") {
+				cursors = setcursor(cursors, c, s);
+				if(c == ptrto)
+					shown = showcursor(s, shown);
+			}
+			# "kbd 1" / "kbd 0": Tk's focus moved onto a field typed
+			# into, or off one (libtk's tksetkeyfocus).  On a phone the
+			# keyboard on the screen follows it while the Workspace is
+			# shown: a form's fields (Keyring's, Settings') could not
+			# be typed into by touch.
+			if(s == "kbd 1" || s == "kbd 0") {
+				appkbdwant = s == "kbd 1";
+				if(mobile && expanded_zone == 1)
+					reqkbd(appkbdwant || activeappwantskbd());
+			}
 			if(len s >= 8 && s[0:8] == "!reshape" ||
 			   len s >= 9 && s[0:9] == "!onscreen") {
 				if(c == lucipresclient) {
@@ -2024,13 +2162,6 @@ preswmloop(scr: ref Screen, zoner: Rect,
 			if((len s >= 5 && s[0:5] == "!move" || len s >= 5 && s[0:5] == "!size") &&
 			   (existimg := c.image("app")) != nil)
 				c.setimage("app", existimg);
-			# "cursor": the app's cursor made the pointer's, as wmlib makes
-			# it with no window manager (wm/wm's cross, box and gunsight).
-			# Answered OK and dropped, it was never seen under Lucifer.
-			if(len s >= 6 && s[0:6] == "cursor" && (len s == 6 || s[6] == ' ')) {
-				if((err = appcursor(s)) != nil)
-					n = -1;
-			}
 			# "embedded" (wmlib->embedded): yes, the zone frames and places
 			# its windows, so the client draws no frame of its own.  The OK
 			# below is the answer.
@@ -2117,8 +2248,14 @@ preswmloop(scr: ref Screen, zoner: Rect,
 		tabh_m := 0;
 		if(mainfont != nil) tabh_m = mainfont.height + 13;
 		if(touch && tabh_m < MOBILE_TAPMIN) tabh_m = MOBILE_TAPMIN;
-		if(p.xy.y < curzone.min.y + tabh_m) {
+		if(p.buttons < 0) {
+			# mouseproc: the pointer has left the zone
+			ptrto = nil;
+			shown = showcursor("cursor", shown);
+		} else if(p.xy.y < curzone.min.y + tabh_m) {
 			# Tab strip: always deliver to lucipres
+			ptrto = lucipresclient;
+			shown = showcursor(cursorof(cursors, ptrto), shown);
 			if(lucipresclient != nil)
 				alt { lucipresclient.ptr <-= p => ; * => ; }
 		} else {
@@ -2161,10 +2298,51 @@ preswmloop(scr: ref Screen, zoner: Rect,
 				else
 					actclient = lucipresclient;
 			}
+			ptrto = actclient;
+			shown = showcursor(cursorof(cursors, ptrto), shown);
 			if(actclient != nil)
 				alt { actclient.ptr <-= p => ; * => ; }
 		}
 	}
+}
+
+# A window's cursor in the zone: its last "cursor" request, else the
+# arrow ("cursor" alone).
+cursorof(l: list of (ref Client, string), c: ref Client): string
+{
+	if(c != nil)
+		for(; l != nil; l = tl l)
+			if((hd l).t0 == c)
+				return (hd l).t1;
+	return "cursor";
+}
+
+setcursor(l: list of (ref Client, string), c: ref Client, s: string): list of (ref Client, string)
+{
+	l = dropcursor(l, c);
+	if(s != "cursor")
+		l = (c, s) :: l;
+	return l;
+}
+
+dropcursor(l: list of (ref Client, string), c: ref Client): list of (ref Client, string)
+{
+	r: list of (ref Client, string);
+	for(; l != nil; l = tl l)
+		if((hd l).t0 != c)
+			r = hd l :: r;
+	return r;
+}
+
+# The screen's cursor made want, through Lucifer's own window, if it
+# is not already; the cursor now shown.
+showcursor(want, shown: string): string
+{
+	if(want == shown)
+		return shown;
+	if(wmclient->win.wmctl(want) != nil)
+		return shown;
+	return want;
 }
 
 # --- Main loop ---
@@ -2976,8 +3154,34 @@ mouseproc()
 	tilepressed := 0;	# a button-1 press is active in the tile strip
 	SLOP: con 20;
 	prevb := 0;
+	inpres := 0;	# the last event went to the presentation zone
 	for(;;) {
 		p := <-win.ctxt.ptr;
+		# the microphone let go: what was said while it was held is sent
+		# (a finger held still becomes button 3 after half a second:
+		# the key is down until every button is up, and nothing else
+		# sees that press)
+		if(micpressed) {
+			prevb = p.buttons;
+			if(p.buttons == 0) {
+				micpressed = 0;
+				micup(p.msec);
+			}
+			continue;
+		}
+		# Leaving the zone, buttons up: its cursor goes (preswmloop
+		# shows the cursor of the app the pointer is in).  A press
+		# begun there keeps it until let go, as a window's grab does.
+		if(inpres && p.buttons == 0 &&
+		   (!p.xy.in(preszone) || mobile && expanded_zone != 1 ||
+		    dockclient != nil && dockscr != nil && p.xy.in(dockr))) {
+			alt {
+			presMouseCh <-= ref Pointer(-1, p.xy, p.msec) =>
+				inpres = 0;
+			* =>
+				;	# full: told with the next event
+			}
+		}
 		# the keyboard on the screen's: a press in its strip and the
 		# rest of that press.  Not taken as where the mouse is, which
 		# decides (on a desktop) which zone has the keyboard.
@@ -3016,6 +3220,20 @@ mouseproc()
 					setexpandedzone(2);
 					continue;
 				}
+			}
+			# The logo: a press on it opens Settings in the workspace
+			# (on a phone there is no other way to it that needs no agent)
+			if(touch && (p.buttons & 1) && (wasdown & 1) == 0 &&
+			   p.xy.y < mainwin.r.min.y + headerh && p.xy.x < logox1) {
+				opensettings();
+				continue;
+			}
+			# The microphone: a press on it switches talk
+			if(micx0 >= 0 && (p.buttons & 1) && (wasdown & 1) == 0 &&
+			   p.xy.y < mainwin.r.min.y + headerh && p.xy.x >= micx0) {
+				micpressed = 1;
+				micdown(1, p.msec);
+				continue;
 			}
 			# Touch: tile-strip (activity bar) touch gesture.  A press
 			# in the header arms; a horizontal drag scrolls the strip; a
@@ -3127,7 +3345,7 @@ mouseproc()
 				# zone gets pointer events; the collapsed ones have
 				# zero body height anyway.
 				case expanded_zone {
-				1 => alt { presMouseCh <-= p => ; * => ; }
+				1 => alt { presMouseCh <-= p => inpres = 1; * => ; }
 				2 => alt { ctxMouseCh  <-= p => ; * => ; }
 				*  => alt { convMouseCh <-= p => ; * => ; }
 				}
@@ -3136,7 +3354,7 @@ mouseproc()
 				if(pres_zone_minx > 0 && p.xy.x >= pres_zone_minx &&
 						p.xy.x < pres_zone_maxx) {
 					# Presentation zone
-					alt { presMouseCh <-= p => ; * => ; }
+					alt { presMouseCh <-= p => inpres = 1; * => ; }
 				} else if(ctx_zone_minx > 0 && p.xy.x >= ctx_zone_minx) {
 					# Context zone
 					alt { ctxMouseCh <-= p => ; * => ; }
@@ -3157,6 +3375,12 @@ kbdproc()
 
 	for(;;) {
 		c := <-win.ctxt.kbd;
+
+		# Ctrl+Space, anywhere: the microphone (togglemic)
+		if(c == 0 && escstate == 0) {
+			micdown(0, 0);
+			continue;
+		}
 
 		# Decode ANSI escape sequences (a serial console's) to
 		# keyboard.h's keys, as the emulator and the native kernel send
@@ -4380,6 +4604,7 @@ handleprescurrent()
 	# but only while the Workspace zone is the one on screen, else the
 	# chat zone owns the keyboard. Only genuine text apps raise it (not
 	# every kbd-subscribing app — see istextapp). reqkbd no-ops off mobile.
+	appkbdwant = 0;		# the new app says again if a field of its has focus
 	if(!mobile || expanded_zone == 1) {
 		if(atype == "app" && istextapp(newid))
 			reqkbd(1);

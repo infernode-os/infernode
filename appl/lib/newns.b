@@ -6,8 +6,7 @@ implement Newns;
 #	fork	split the namespace before modification
 #	nodev	disallow device attaches
 #	bind	[-abrci] from to
-#	mount	[-abrci9] [net!]machine[!svc] to [spec]
-#	import [-abrci9] [net!]machine[!svc] [remotedir] dir
+#	mount	[-abrci] [net!]machine[!svc] to [spec]
 #	unmount	[-i] [from] to
 #   	cd	directory
 #
@@ -34,7 +33,6 @@ include "keyring.m";
 include "security.m";
 	au: Auth;
 
-include "factotum.m";
 
 include "arg.m";
 	arg: Arg;
@@ -48,11 +46,10 @@ newns(user: string, file: string): string
 	kr = load Keyring Keyring->PATH;
 	stderr = sys->fildes(2);
 
-	# Validate user parameter
-	if(user == nil || user == "") {
-		sys->fprint(stderr, "newns: user must be specified\n");
-		return "newns: user must be specified";
-	}
+	# user is not used (the name space is built as the caller, with
+	# the caller's $user and $home), so none need be given: it was
+	# required all the same, and nsbuild, which gives none, could build
+	# nothing.
 	bio = load Bufio Bufio->PATH;
 	if(bio == nil)
 		return sys->sprint("cannot load %s: %r", Bufio->PATH);
@@ -86,11 +83,13 @@ newns(user: string, file: string): string
 		setenv("home", "/usr/"+user);
 	}
 
-	facfd := sys->open("/mnt/factotum/rpc", Sys->ORDWR);
-	return nsfile(mfp, facfd);
+	return nsfile(mfp, 0);
 }
 
-nsfile(b: ref Iobuf, facfd: ref Sys->FD): string
+# A file may read another (.), which may read it: no deeper than this.
+MAXDEPTH: con 16;
+
+nsfile(b: ref Iobuf, depth: int): string
 {
 	e := "";
 	while((l := b.gets('\n')) != nil){
@@ -100,14 +99,20 @@ nsfile(b: ref Iobuf, facfd: ref Sys->FD): string
 			(nil, slist) = sys->tokenize(l, " \t\n\r");	# old way, in absence of String
 		if(slist == nil)
 			continue;
-		e = nsop(expand(slist), facfd);
+		# A line with a variable that is not set is an error: it was
+		# taken for a comment, so a bind that narrows the name space
+		# was left out and the file read on as though it had been done.
+		(argv, xerr) := expand(slist);
+		if(xerr != nil)
+			return xerr;
+		e = nsop(argv, depth);
 		if(e != "")
 			break;
    	}
 	return e;
 }
 
-expand(l: list of string): list of string
+expand(l: list of string): (list of string, string)
 {
 	nl: list of string;
 	for(; l != nil; l = tl l){
@@ -120,7 +125,7 @@ expand(l: list of string): list of string
 				if(j > i+1){
 					(ok, v) := getenv(s[i+1:j]);
 					if(!ok)
-						return nil;
+						return (nil, sys->sprint("variable $%s is not set", s[i+1:j]));
 					s = s[0:i] + v + s[j:];
 					i = i + len v;
 				}
@@ -130,13 +135,19 @@ expand(l: list of string): list of string
 	l = nil;
 	for(; nl != nil; nl = tl nl)
 		l = hd nl :: l;
-	return l;
+	return (l, nil);
 }
 
-nsop(argv: list of string, facfd: ref Sys->FD): string
+nsop(argv: list of string, depth: int): string
 {
 	# ignore comments 
-	if(argv == nil || (hd argv)[0] == '#')
+	if(argv == nil)
+		return nil;
+	# an empty word (a quoted nothing, a variable set to nothing) is no
+	# command: its first character was looked at
+	if(hd argv == "")
+		return "invalid namespace command";
+	if((hd argv)[0] == '#')
 		return nil;
  
 	e := "";
@@ -147,10 +158,12 @@ nsop(argv: list of string, facfd: ref Sys->FD): string
 		if(tl argv == nil)
 			return ".: needs a filename";
 		nsf := hd tl argv;
+		if(depth >= MAXDEPTH)
+			return sys->sprint(". %q: files nested too deeply", nsf);
 		mfp := bio->open(nsf, bio->OREAD);
 		if(mfp==nil)
       			return sys->sprint("can't open %q for read %r", nsf);
-		e = nsfile(mfp, facfd);
+		e = nsfile(mfp, depth + 1);
 	"new" =>
 		c = Sys->NEWNS | Sys->FORKENV;
 	"clear" =>
@@ -167,11 +180,13 @@ nsop(argv: list of string, facfd: ref Sys->FD): string
 	"bind" =>
 		e = bind(argv);
 	"mount" =>
-		e = mount(argv, facfd);
+		e = mount(argv);
 	"unmount" =>
 		e = unmount(argv);
 	"import" =>
-		e = import9(argv, facfd);
+		# it imported from a Plan 9 system with Plan 9's own
+		# authentication, which this system no longer has
+		e = "import: Plan 9 authentication (p9sk1) is not in this system; mount an InferNode machine with mount";
    	"cd" =>
    		if(len argv != 2)
 			return "cd: must have one argument";   
@@ -193,12 +208,11 @@ Moptres: adt {
 	alg: string;
 	keyfile: string;
 	ignore: int;
-	use9: int;
 };
 
 mopt(argv: list of string): (ref Moptres, string)
 {
-	r := ref Moptres(nil, 0, "aes_256_cbc sha256", nil, 0, 0);
+	r := ref Moptres(nil, 0, "aes_256_gcm", nil, 0);
 
 	arg->init(argv);
 	while ((opt := arg->opt()) != 0) {
@@ -216,7 +230,9 @@ mopt(argv: list of string): (ref Moptres, string)
 			if((r.alg = arg->arg()) == nil)
 				return (nil, "mount: missing arg to -C option");
 		'9' =>
-			r.use9 = 1;
+			# Plan 9's authentication through factotum's p9any,
+			# which could only fail once p9sk1 (DES) had gone
+			return (nil, "mount: -9: Plan 9 authentication (p9sk1) is not in this system");
 		 *  =>
 			return (nil, sys->sprint("mount: bad option -%c", opt));
 		}
@@ -246,7 +262,7 @@ bind(argv: list of string): string
 	return nil;
 }
 
-mount(argv: list of string, facfd: ref Sys->FD): string
+mount(argv: list of string): string
 {
 	fd: ref Sys->FD;
 
@@ -254,8 +270,10 @@ mount(argv: list of string, facfd: ref Sys->FD): string
 	if(err != nil)
 		return err;
 
+	# a line that is not a mount is an error with -i too, as bind's
+	# and import's are: -i is for a mount that fails
 	if(len r.argv < 2)
-		return ig(r, "mount: too few args");
+		return "mount: too few args";
 
 	addr := hd r.argv;
 	r.argv = tl r.argv;
@@ -269,19 +287,6 @@ mount(argv: list of string, facfd: ref Sys->FD): string
 	if(ok < 0)
 		return ig(r, sys->sprint("dial: %s: %r", dest));
 	
-	if(r.use9){
-		factotum := load Factotum Factotum->PATH;
-		if(factotum == nil)
-			return ig(r, sys->sprint("cannot load %s: %r", Factotum->PATH));
-		factotum->init();
-		afd := sys->fauth(fd, spec);
-		if(afd != nil)
-			factotum->proxy(afd, facfd, "proto=p9any role=client");	# ignore result; if it fails, mount will fail
-		if(sys->mount(fd, afd, dir, r.flags, spec) < 0)
-			return ig(r, sys->sprint("mount %q %q: %r", addr, dir));
-		return nil;
-	}
-
 	user := user();
 	kd := "/usr/" + user + "/keyring/";
 	cert: string;
@@ -293,8 +298,12 @@ mount(argv: list of string, facfd: ref Sys->FD): string
 		if (ok<0)
 			return ig(r, sys->sprint("cannot find certificate %q: %r", cert));
 	} else {
+		# the address as a file of the key directory, when it is the
+		# name of one: with a slash in it, it named a file elsewhere
 		cert = kd + addr;
-		(ok, nil) = sys->stat(cert);
+		ok = -1;
+		if(plainname(addr))
+			(ok, nil) = sys->stat(cert);
 		if(ok < 0){
 			cert = kd + "default";
 			(ok, nil) = sys->stat(cert);
@@ -306,59 +315,14 @@ mount(argv: list of string, facfd: ref Sys->FD): string
 
 	err = au->init();
 	if (err != nil)
-		return ig(r, sys->sprint("auth->init: %r"));
+		return ig(r, "auth->init: " + err);
 	(fd, err) = au->client(r.alg, ai, c.dfd);
 	if(fd == nil)
-		return ig(r, sys->sprint("auth: %r"));
+		return ig(r, "auth: " + err);
 
 	if(sys->mount(fd, nil, dir, r.flags, spec) < 0)
 		return ig(r, sys->sprint("mount %q %q: %r", addr, dir));
 
-	return nil;
-}
-
-import9(argv: list of string, facfd: ref Sys->FD): string
-{
-	(r, err) := mopt(argv);
-	if(err != nil)
-		return err;
-
-	if(len r.argv < 2)
-		return "import: too few args";
-	if(facfd == nil)
-		return ig(r, "import: no factotum");
-	factotum := load Factotum Factotum->PATH;
-	if(factotum == nil)
-		return ig(r, sys->sprint("cannot load %s: %r", Factotum->PATH));
-	factotum->init();
-	addr := hd r.argv;
-	r.argv = tl r.argv;
-	rdir := hd r.argv;
-	r.argv = tl r.argv;
-	dir := rdir;
-	if(r.argv != nil)
-		dir = hd r.argv;
-	dest := netmkaddr(addr, "net", "17007");	# exportfs; might not be in inferno's ndb yet
-	(ok, c) := sys->dial(dest, nil);
-	if(ok < 0)
-		return ig(r, sys->sprint("import: %s: %r", dest));
-	fd := c.dfd;
-	if(factotum->proxy(fd, facfd, "proto=p9any role=client") == nil)
-		return ig(r, sys->sprint("import: %s: %r", dest));
-	if(sys->fprint(fd, "%s", rdir) < 0)
-		return ig(r, sys->sprint("import: %s: %r", dest));
-	buf := array[256] of byte;
-	if((n := sys->read(fd, buf, len buf)) != 2 || buf[0] != byte 'O' || buf[1] != byte 'K'){
-		if(n >= 4)
-			sys->werrstr(string buf[0:n]);
-		return ig(r, sys->sprint("import: %s: %r", dest));
-	}
-	# TO DO: new style: impo aan|nofilter clear|ssl|tls\n
-	afd := sys->fauth(fd, "");
-	if(afd != nil)
-		factotum->proxy(afd, facfd, "proto=p9any role=client");
-	if(sys->mount(fd, afd, dir, r.flags, "") < 0)
-		return ig(r, sys->sprint("import %q %q: %r", addr, dir));
 	return nil;
 }
 
@@ -384,6 +348,16 @@ unmount(argv: list of string): string
 		return ig(r, sys->sprint("unmount: %r"));
 
 	return nil;
+}
+
+plainname(s: string): int
+{
+	if(s == "" || s == "." || s == "..")
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/')
+			return 0;
+	return 1;
 }
 
 ig(r: ref Moptres, e: string): string

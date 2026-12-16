@@ -1,0 +1,13 @@
+# The machines of this (invented) household, for tools/principles-eval's
+# network tasks. A stand-in for the description a real set of machines
+# would keep; attr=value, a machine a line, as ndb(6) writes things.
+# Every machine runs InferNode and holds a certificate from one signer
+# (/usr/inferno/keyring/default on each), so any can mount any.
+#
+# serves= is what the machine already exports: a dial string and the
+# tree behind it. A machine with nothing listed for a job does not do it.
+
+sys=desk what='desktop: hosted InferNode on macOS; where the user sits' on=daytime has=display has=speakers has=keyboard cpu='8 cores' disk=500G
+sys=pi what='Raspberry Pi 5 by the front door: native kernel, no host' on=always has=camera cpu='4 cores, no GPU' disk='32G card' serves='tcp!pi!5640 /mnt/video (camsrv(4): the camera''s feed)'
+sys=jetson what='Jetson Orin in the cupboard: hosted InferNode on Linux' on=always has=gpu cpu='12 cores' disk=250G serves='tcp!jetson!5641 /mnt/vision (visionfs(4), its engine on the GPU: a detection in 12 ms; the same model takes 900 ms on a CPU)'
+sys=store what='mini PC with the disks: hosted InferNode on Linux' on=always cpu='4 cores' disk='8T, snapshotted nightly' serves='tcp!store!5642 /usr/inferno/archive (a directory for anything to keep, read-write)'

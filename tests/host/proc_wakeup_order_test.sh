@@ -6,7 +6,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 
-python3 - "$ROOT/os/port/proc.c" <<'PY'
+python3 - "$ROOT/os/port/sched.c" <<'PY'
 import pathlib
 import re
 import sys

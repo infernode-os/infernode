@@ -87,7 +87,8 @@ cat /n/local/etc/hosts      # Read host's /etc/hosts
 The `*` after `#U` means "entire filesystem". Without it, you get a more restricted view.
 
 **Why quotes?** The `#` character has special meaning in the shell (comment), so you
-must quote it: `'#U*'` or `"#U*"`.
+must quote it, with single quotes: `'#U*'`. (The shell has no double-quoted
+strings.)
 
 ### Using Synthetic Devices Directly
 

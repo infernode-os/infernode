@@ -1,0 +1,36 @@
+.TH RANDPASS 1
+.SH NAME
+randpass \- print a random password
+.SH SYNOPSIS
+.B randpass
+[
+.I length
+]
+.SH DESCRIPTION
+.I Randpass
+prints a line of
+.I length
+random characters (default 16) drawn from the letters, the digits,
+.B +
+and
+.BR / :
+six random bits a character, from the system's random number
+generator.
+.I Length
+is from 9 to 256.
+.SH EXAMPLES
+A password of 24 characters, kept in a variable:
+.IP
+.EX
+pw=`{randpass 24}
+.EE
+.SH SOURCE
+.B /appl/cmd/randpass.b
+.SH SEE ALSO
+.IR passwd (1),
+.IR ipints (2),
+.IR factotum (4)
+.SH DIAGNOSTICS
+A length that is not a number, or is under 9 or over 256, prints the
+usage and returns status
+.BR fail:usage .

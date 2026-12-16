@@ -43,8 +43,11 @@ extern Dev ssldevtab;
 extern Dev gpiodevtab;
 extern Dev touchdevtab;
 extern Dev uartdevtab;
+extern Dev hcidevtab;
 extern Dev audiodevtab;
 extern Dev archdevtab;
+extern Dev camdevtab;
+extern Dev i2cdevtab;
 
 Dev*	devtab[] =
 {
@@ -67,8 +70,11 @@ Dev*	devtab[] =
 	&ssldevtab,		/* 'D' -- #D, SSL/TLS record layer; secstore's transport */
 	&gpiodevtab,		/* 'G' -- #G, GPIO pins as files */
 	&touchdevtab,		/* 'T' -- #T, the DSI panel's touch buffer */
-	&uartdevtab,		/* 't' -- #t, serial ports: eia0 the PL011, eia1 the mini-UART */
+	&uartdevtab,		/* 't' -- #t, serial ports: eia0 the mini-UART (the console) */
+	&hcidevtab,		/* 'H' -- #H, the Bluetooth controller on the PL011 (os/port/devhci.c) */
 	&audiodevtab,		/* 'A' -- #A, /dev/audio: the jack, PWM through DMA (os/bcm/audiopwm.c) */
 	&archdevtab,		/* 'P' -- #P, the firmware's temperature and throttling flags (os/bcm/devarch.c) */
+	&camdevtab,		/* 'V' -- #V, the camera receiver (os/bcm/devcam.c) */
+	&i2cdevtab,		/* 'J' -- #J, I2C on the camera connector (os/bcm/devi2c.c) */
 	nil,
 };

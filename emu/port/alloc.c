@@ -78,6 +78,10 @@ enum {
  *
  */
 
+enum {
+	Maxblock	= 1024*1024*1024,	/* no block is this big: for sanity and to avoid overflow */
+};
+
 /* tracing */
 enum {
 	Npadlong	= 2,
@@ -126,6 +130,16 @@ ulong
 heapactivity(void)
 {
 	return heapmem->nalloc + heapmem->nfree;
+}
+
+/*
+ * How many objects the heap holds: what a round of the collector goes
+ * round.  The idle collector measures a change in the heap against it.
+ */
+ulong
+heaplive(void)
+{
+	return heapmem->nalloc - heapmem->nfree;
 }
 
 int
@@ -594,16 +608,37 @@ poolalloc(Pool *p, ulong asize)
 	return pallocpc(p, asize, getcallerpc(&p));
 }
 
+/*
+ * Who freed a block, kept in it while it is free, past the free tree's
+ * pointers: the code that freed it and, for the Dis heap, the Prog it
+ * ran for.  A block freed a second time (alloc:D2B ... in free blk)
+ * then says where the first free came from (_auditmemloc's report), which
+ * the second's own pc does not.
+ */
+#define	Bhdrdata	((ulong)((Bhdr*)0)->u.data)
+#define	Freedpc	((Bhdrdata + 5*sizeof(Bhdr*))/sizeof(ulong))
+#define	Freedmin	((Freedpc+2)*sizeof(ulong) + sizeof(Btail))
+
 void
 poolfree(Pool *p, void *v)
+{
+	poolfreepc(p, v, getcallerpc(&p), 0);
+}
+
+void
+poolfreepc(Pool *p, void *v, ulong pc, ulong who)
 {
 	Bhdr *b, *c;
 	Bhdr **gcp;
 
 	D2B(b, v);
+	if(b->size >= Freedmin){
+		((ulong*)b)[Freedpc] = pc;
+		((ulong*)b)[Freedpc+1] = who;
+	}
 	gcp = (Bhdr**)&VM->gcptr;	/* the collector's place in its sweep (gc.c): moved off a block absorbed here */
 	if(p->monitor)
-		MM(p->pnum|(1<<8), getcallerpc(&p), (ulong)v, b->size);
+		MM(p->pnum|(1<<8), pc, (ulong)v, b->size);
 
 	lock(&p->l);
 	p->nfree++;
@@ -831,7 +866,13 @@ getrealloctag(void *v)
 	return ~0;
 }
 
+#ifdef _WIN32
+/* the C runtime's, which MSVC's AddressSanitizer answers for its blocks */
+extern size_t _msize(void*);
+#define	malloc_usable_size	_msize
+#else
 extern size_t malloc_usable_size(void*);
+#endif
 
 ulong
 msize(void *v)
@@ -878,6 +919,15 @@ smalloc(size_t size)
 	 * and a kill of the Prog waiting interrupts it, as a kill
 	 * interrupts any sleep, where there is an error label to take it.
 	 */
+	/*
+	 * but not for a size no pool gives: that wait had no end. It is
+	 * an error where there is someone to take it.
+	 */
+	if(size >= Maxblock){
+		if(up != nil && up->nerr > 0)
+			error(Enomem);
+		panic("smalloc: %lud bytes asked for, pc=%#lux", (ulong)size, getcallerpc(&size));
+	}
 	for(retries = 0;; retries++){
 		v = malloc(size);
 		if(v != nil)
@@ -905,11 +955,30 @@ smalloc(size_t size)
 	return v;
 }
 
+/*
+ * A size no block has, asked of the main pool. The pools refuse a block
+ * of a gigabyte or more, but were asked only after the tag words were
+ * added to the size: a size within sixteen bytes of the top of a ulong
+ * (malloc(-1), which is what a negative int from a program is) came out
+ * as a few bytes, was given, and was then zeroed for the size asked:
+ * every byte after it, to the end of memory.
+ */
+static int
+toobig(size_t size, ulong pc)
+{
+	if(size < Maxblock)
+		return 0;
+	poolnomem(mainmem, size, pc, "over the 1GB limit on one block");
+	return 1;
+}
+
 void*
 kmalloc(size_t size)
 {
 	void *v;
 
+	if(toobig(size, getcallerpc(&size)))
+		return nil;
 	v = dopoolalloc(mainmem, size+Npadlong*sizeof(ulong), getcallerpc(&size));
 	if(v != nil){
 		ML(v, size, getcallerpc(&size));
@@ -931,6 +1000,8 @@ malloc(size_t size)
 {
 	void *v;
 
+	if(toobig(size, getcallerpc(&size)))
+		return nil;
 	v = pallocpc(mainmem, size+Npadlong*sizeof(ulong), getcallerpc(&size));
 	if(v != nil){
 		ML(v, size, getcallerpc(&size));
@@ -950,6 +1021,8 @@ mallocz(ulong size, int clr)
 {
 	void *v;
 
+	if(toobig(size, getcallerpc(&size)))
+		return nil;
 	v = pallocpc(mainmem, size+Npadlong*sizeof(ulong), getcallerpc(&size));
 	if(v != nil){
 		ML(v, size, getcallerpc(&size));
@@ -997,6 +1070,27 @@ inpool(void *v)
 #if defined(__linux__) && !defined(__BIONIC__)
 extern void __libc_free(void*);
 #endif
+#if defined(__BIONIC__)
+/*
+ * Bionic has no __libc_free, but what is linked into libemu.so beside
+ * the emulator can hold memory that is not from these pools: whisper.cpp
+ * (ggml) takes its aligned blocks from posix_memalign, which is the C
+ * library's, and gives them to free, which is this one: "alloc:D2B ...
+ * not in pools" and the app was gone at the first utterance.  The C
+ * library's own free is the next one after ours.
+ */
+extern void *dlsym(void*, const char*);
+static void (*libcfree)(void*);
+
+static void
+__libc_free(void *v)
+{
+	if(libcfree == nil)
+		libcfree = (void(*)(void*))dlsym((void*)-1L, "free");	/* RTLD_NEXT */
+	if(libcfree != nil)
+		libcfree(v);
+}
+#endif
 
 void
 free(void *v)
@@ -1006,12 +1100,12 @@ free(void *v)
 	if(v != nil) {
 		if(Npadlong)
 			v = (ulong*)v-Npadlong;
-#if defined(__linux__) && !defined(__BIONIC__)
-		/* glibc fallback: pointers not in our pool came from libc's
-		 * own malloc (e.g. via dlopen'd libnss_systemd); bypass the
-		 * Inferno allocator and call glibc's real free directly.
-		 * Bionic has no equivalent symbol and headless Phase 0 has
-		 * no dlopen consumers, so the branch is gated off there. */
+#if defined(__linux__)
+		/* libc fallback: pointers not in our pool came from libc's
+		 * own malloc (e.g. via dlopen'd libnss_systemd, or on
+		 * Android posix_memalign for whisper.cpp); bypass the
+		 * Inferno allocator and call the C library's real free
+		 * (glibc's __libc_free; Bionic's found by dlsym above). */
 		if(!inpool(v)){
 			if(Npadlong)
 				v = (ulong*)v+Npadlong;
@@ -1035,6 +1129,8 @@ realloc(void *v, size_t size)
 		free(v);
 		return nil;
 	}
+	if(toobig(size, getcallerpc(&v)))
+		return nil;
 	if(v != nil)
 		v = (ulong*)v-Npadlong;
 	if(Npadlong!=0 && size!=0)
@@ -1200,6 +1296,14 @@ poolcompact(Pool *pool)
 		if(ptr->magic == MAGIC_A || ptr->magic == MAGIC_I) {
 			if(ptr != end) {
 				memmove(end, ptr, ptr->size);
+				/*
+				 * The tail came with it, naming where the block was:
+				 * poolfree of the block after it joins backward through
+				 * that, and took whatever the old place held now for its
+				 * neighbour (a free block there was joined to it, live
+				 * blocks between them and all).
+				 */
+				B2T(end)->hdr = end;
 				pool->move(B2D(ptr), B2D(end));
 				compacted = 1;
 			}
@@ -1229,11 +1333,36 @@ poolcompact(Pool *pool)
 	return compacted;
 }
 
+/* who freed the block v was in, if poolfreepc's record of it is whole */
+static void
+freedby(void *v, Bhdr *fb, ulong fsz)
+{
+	ulong *ob, pc;
+	char where[128];
+
+	ob = (ulong*)((uchar*)v - Bhdrdata);
+	if((uchar*)ob < (uchar*)fb || (uchar*)ob + Freedmin > (uchar*)fb + fsz)
+		return;
+	pc = ob[Freedpc];
+	if(poolpcwhere == nil || poolpcwhere(pc, where, sizeof(where)) == nil)
+		snprint(where, sizeof(where), "%lux", pc);
+	print("first freed from %lux: %s, for pid %lud\n", pc, where, ob[Freedpc+1]);
+}
+
 static void
 _poolfault(void *v, char *msg, ulong c)
 {
+	char w1[128], w2[128];
+	ulong pc;
+
 	auditmemloc(msg, v);
-	panic("%s %lux (from %lux/%lux)", msg, v, getcallerpc(&v), c);
+	pc = getcallerpc(&v);
+	/* where in the image, which a bare address does not say under ASLR */
+	if(poolpcwhere == nil || poolpcwhere(pc, w1, sizeof(w1)) == nil)
+		snprint(w1, sizeof(w1), "%lux", pc);
+	if(poolpcwhere == nil || poolpcwhere(c, w2, sizeof(w2)) == nil)
+		snprint(w2, sizeof(w2), "%lux", c);
+	panic("%s %lux (from %lux/%lux: %s, %s)", msg, v, pc, c, w1, w2);
 }
 
 static void
@@ -1338,6 +1467,8 @@ badchunk:
 		else
 			print(" in %s at %p'%lux\n", fmsg, fb, fsz);
 		dumpvl("area", (ulong *)((ulong)v & ~7)-4, 20);
+		if(strcmp(fmsg, "free blk") == 0)
+			freedby(v, fb, fsz);
 	}
 }
 

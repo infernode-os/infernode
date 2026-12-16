@@ -19,9 +19,12 @@ cons \- console device
 .B /dev/msec
 .B /dev/null
 .B /dev/notquiterandom
+.B /dev/hwrandom
+.B /dev/hwrandomboot
 .B /dev/pointer
 .B /dev/random
 .B /dev/scancode
+.B /dev/strictlink
 .B /dev/sysctl
 .B /dev/sysname
 .B /dev/time
@@ -167,7 +170,10 @@ The
 file returns, one to a read, the host paths of files the host has asked
 this emulator to open, each ending in a newline: on macOS a document
 opened with the application (Finder's Open With, a file dropped on its
-Dock icon), and on every host with a display, a file dropped on the
+Dock icon); on a phone a file shared to InferNode from another app, which
+the app has already kept in the home's
+.B Shared
+folder (below); and on every host with a display, a file dropped on the
 emulator's window. A read blocks until there is one. What to open a file
 in is left to the reader;
 .IR hostplumb (1)
@@ -175,6 +181,35 @@ in is left to the reader;
 plumbs each, as the standalone Xenith's boot does. Paths the host gives
 while nothing reads are kept until about 16K bytes of them are waiting,
 then dropped.
+.PP
+On Android and iOS what another app shares (a WhatsApp chat exported, a
+PDF, a picture, text) is copied by the app into
+.B Shared
+in the durable home, the host folder the profile keeps
+.B /usr
+in
+.RB ( $home/Shared ),
+before its path is given here, under a name of its own: control
+characters and the characters Windows refuses in a name replaced, no
+leading dot, a number added rather than an older file replaced. Android
+takes at most 32 files of 64MB each from one share, takes only
+.B content:
+URIs (a
+.B file:
+URI would have the app copy out a file of its own), and keeps text shared
+as text as a
+.B .txt
+named from its subject. iOS takes text, PDFs, images and zip files from
+the share sheet, which copies them into the app's
+.BR Documents/Inbox ;
+the app moves them from there, and anything an earlier launch left there
+at the next launch. Lucifer's boot gives this file to
+.IR hostplumb (1)
+.BR -p ,
+so a file shared opens as any plumbed file does; an agent reads it only
+if given
+.B $home/Shared
+or the file.
 .PP
 The
 .B null
@@ -242,6 +277,17 @@ this is typically faster than
 .B random
 but the results are more predictable.
 .PP
+On the native kernel,
+.B hwrandom
+gives the board's hardware generator's bytes as its driver gives them, before
+any deterministic generator, and
+.B hwrandomboot
+the first 4096 it gave on this boot;
+they are for measuring the generator (see
+.IR rngdump (1)).
+Only eve may open them, and only on a boot whose command line holds the word
+.BR rngassess .
+.PP
 The
 .B scancode
 device provides access to the raw scan codes of the primary
@@ -287,7 +333,17 @@ file can be read to return the current Inferno version. Writing the string
 .B reboot
 to it attempts to reboot the system, writing
 .B halt
-attempts to halt the system. Writing
+attempts to halt the system.
+On a native kernel, writing
+.B tryboot
+restarts the machine into the candidate kernel once (see
+.IR boot (3)),
+and
+.B booted
+says the boot is over and releases the boot watchdog
+.RI ( osinit (8)
+writes it).
+Writing
 .B nobroken
 ensures that broken processes have all associated memory freed before
 being destroyed,
@@ -349,6 +405,22 @@ device are all single numbers:
 .B jit
 non-zero if `just in time' compilation is configured (can be written to change the state). Writing 0 turns off JIT compilation, 1 turns it on and larger values give increasingly
 detailed traces of the compilation for debugging purposes.
+.TP
+.B strictlink
+1 if modules are linked only by their type digests, 0 if a module with
+none is still linked by its 32-bit signatures (see
+.IR dis (6)).
+The host owner may write
+.B 1
+to make the system strict; nothing but that is accepted, so it stays strict
+until the system restarts.
+.I Emu
+starts strict when given
+.BR \-L ;
+the native kernel's
+.I init
+writes the file when the boot card has a file
+.BR strictlink .
 .TP
 .B msec
 the value of a millisecond counter

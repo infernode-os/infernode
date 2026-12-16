@@ -65,8 +65,11 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:open";
 	}
 	ctl := sys->open(dev + "ctl", Sys->OWRITE);
-	if(ctl != nil)
-		sys->fprint(ctl, "rate %d chans 2 bits 16", rate);
+	if(ctl != nil && sys->fprint(ctl, "rate %d chans 2 bits 16", rate) < 0){
+		# played anyway, it was at the device's rate: the wrong pitch
+		sys->fprint(sys->fildes(2), "tone: %s: rate %d: %r\n", dev, rate);
+		raise "fail:rate";
+	}
 	mktab();
 
 	case what {

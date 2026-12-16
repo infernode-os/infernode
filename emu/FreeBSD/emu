@@ -20,7 +20,7 @@ dev
 
 	ip	ipif ipaux
 	eia
-	audio	audio
+	audio	audio audiomix
 	mem
 
 lib
@@ -49,6 +49,7 @@ mod
 	srv	srv
 	keyring
 	i420
+	tensor
 	bayer
 	loader
 	freetype
@@ -57,6 +58,10 @@ port
 	alloc
 	cache
 	chan
+	devaux
+	eve
+	kstr
+	ref
 	dev
 	dial
 	dis

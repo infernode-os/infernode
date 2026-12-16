@@ -29,8 +29,8 @@ where
 .I n
 is -1 if the request was rejected, and otherwise
 .I n
-is
-.I bufsize
+is the message size agreed, which is at most
+.IR bufsize ,
 and
 .I useversion
 is a string representing the negotiated, possibly lower, version of the protocol.
@@ -62,10 +62,3 @@ returns a value of -1 for
 .I n
 on error, including failure to negotiate acceptable values,
 and sets the system error string.
-.SH BUGS
-The returned value of
-.I n
-when no error occurs should be the negotiated message size
-but is currently the original
-.I bufsize
-parameter.

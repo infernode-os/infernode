@@ -64,6 +64,8 @@ include "tool.m";
 include "nsconstruct.m";
 	nsc: NsConstruct;
 
+include "audit.m";
+
 Tools9p: module {
 	init: fn(nil: ref Draw->Context, nil: list of string);
 	# A child task's tools9p, started by its parent's provisionrun: ready
@@ -74,7 +76,7 @@ Tools9p: module {
 # Qid types for synthetic files
 Qroot, Qtools, Qhelp, Qregistry, Qctl, Qpaths, Qbudget, Qactivity, Qprovision,
 	Qmeta, Qmetarole, Qmetaxenith, Qmetaactid, Qmetanodevs, Qgrantable,
-	Qns, Qevent, Qview: con iota;
+	Qns, Qevent, Qview, Qmetaaudit, Qsessions, Qstore, Qsessnew: con iota;
 Qtoolbase: con 100;       # Tool qid blocks start at 100
 TOOL_STRIDE: con 5;       # Qids per tool: 0=dir, 1=ctl, 2=doc, 3=schema, 4=run
 Qtool_dir: con 0;         # Offset: tool directory
@@ -124,8 +126,25 @@ vers: int;
 # Must match SHADOW_BASE in nsconstruct.b
 SHADOW_BASE: con "/tmp/.veltro-ns/shadow";
 
-# Buffered channel for async shadow dir cleanup; asyncexec sends PID when done
-cleanupchan: chan of int;
+# Buffered channel for async shadow dir cleanup; asyncexec sends PID when done.
+# Reclaim, with linger set, waits until the call's process group is empty:
+# a spawn call's subagents live in name spaces built on its shadows.
+Reclaim: adt {
+	pid:	int;
+	linger:	int;
+	ack:	chan of int;	# linger: sent to once the group is watched
+};
+cleanupchan: chan of ref Reclaim;
+# The shadows each call's restriction made, by the call's pid
+# (applynsrestriction records them, removepidshadows takes them).  A
+# shadow's name begins with its maker's pid, but another emulator
+# sharing /tmp (Lucifer and a standalone Xenith both use
+# ~/.infernode/tmp) has the same pids: removing every "PID-" name took
+# that emulator's live shadows, and the names its calls were bound
+# through went with them ("'/mnt' file does not exist" in the middle of
+# a call: subagents could not open a model session).
+callshadows: list of (int, list of string);
+shadowlock: chan of int;
 # `activity create` plus the following activity-list read is one allocation
 # transaction. The long-lived dispatcher owns its serialization (INFR-362).
 taskcreatelock: chan of int;
@@ -138,6 +157,15 @@ helpresult: array of byte;  # Last help query result (global, not per-fid)
 manifestgate: chan of int;  # Closed startup manifest phase before tool calls
 provready: chan of string;	# a provisioned child's parent, told when it is ready
 evpostc: chan of string;    # events posted by procs other than serveloop
+# A call's answer goes to its caller through the serve loop, which knows
+# whether the caller has flushed it meanwhile.
+Callanswer: adt {
+	tag:	int;
+	r:	ref Rmsg;
+};
+answerc: chan of ref Callanswer;
+serving := 1;
+nextqid := 0;	# the next tool's block of qids; only grows
 
 # Mapping from tool name to .dis path
 # Veltro tools are in /dis/veltro/tools/
@@ -167,18 +195,19 @@ TOOL_PATHS := array[] of {
 	("todo",    "/dis/veltro/tools/todo.dis"),
 	# Network tools
 	("websearch", "/dis/veltro/tools/websearch.dis"),
-	# Mail: superseded by mail9p (mounts /mnt/mail). See man/4/mail9p.
+	# Mail: read-only client over mail9p's read-only view. See man/4/mail9p.
+	("mail", "/dis/veltro/tools/mail.dis"),
+	# Calendar: read-only client over calendar9p (/mnt/cal)
+	("calendar", "/dis/veltro/tools/calendar.dis"),
 	# Web browsing
 	("browse",    "/dis/veltro/tools/browse.dis"),
 	("charon",    "/dis/veltro/tools/charon.dis"),
 	# Where this machine is (requires gpsfs at /mnt/gps; read only)
 	("gps",     "/dis/veltro/tools/gps.dis"),
-	# GPU inference (requires gpusrv mounted at /mnt/gpu)
-	("gpu",     "/dis/veltro/tools/gpu.dis"),
 	# Speech tools (require /mnt/speech via speech9p)
 	("say",     "/dis/veltro/tools/say.dis"),
 	("hear",    "/dis/veltro/tools/hear.dis"),
-	# Vision (local GPU or Anthropic cloud API)
+	# What is in a picture (requires visionfs at /mnt/vision)
 	("vision",  "/dis/veltro/tools/vision.dis"),
 	("editor", "/dis/veltro/tools/editor.dis"),
 	("shell", "/dis/veltro/tools/shell.dis"),
@@ -256,7 +285,21 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
+	# Not one of the standard three: every call keeps this descriptor
+	# and takes /dev/null as its descriptor 0.
+	held: list of ref Sys->FD;
 	stderr = sys->fildes(2);
+	for(;;) {
+		if(stderr == nil)
+			stderr = sys->open("/dev/null", Sys->OWRITE);
+		if(stderr == nil || stderr.fd > 2)
+			break;
+		held = stderr :: held;
+		stderr = sys->fildes(2);
+	}
+	held = nil;
+	if(stderr == nil)
+		raise "fail:no standard error";
 
 	styx = load Styx Styx->PATH;
 	if(styx == nil)
@@ -345,13 +388,16 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(stderr, "tools9p: no valid tools specified\n");
 		raise "fail:no tools";
 	}
-	# Clean shadow dirs left by previous session (crash or kill).
-	# Current-session dirs are cleaned per-invocation via shadowcleanloop.
-	cleanupchan = chan[32] of int;
+	# Shadow dirs left by a previous session (crash or kill) are swept by
+	# shadowcleanloop when it starts; the current session's are cleaned
+	# per invocation by the same proc.
+	cleanupchan = chan[32] of ref Reclaim;
+	shadowlock = chan[1] of int;
+	calllock = chan[1] of int;
 	taskcreatelock = chan[1] of int;
 	manifestgate = chan[1] of int;
 	evpostc = chan[4] of string;
-	cleanshadows();
+	answerc = chan[64] of ref Callanswer;
 	spawn shadowcleanloop();
 
 	# Write agent name file so the UI can display it.
@@ -455,6 +501,7 @@ inittools(args: list of string)
 		qid += TOOL_STRIDE;
 	}
 
+	nextqid = qid;
 	# Reverse to maintain argument order
 	rev: list of ref ToolInfo;
 	for(t := tools; t != nil; t = tl t)
@@ -559,12 +606,12 @@ ctladd(name: string): string
 		return "unknown tool: " + name;
 	if(ti.mod == nil)
 		return "tool module not loaded: " + name;
-	# Assign new qid block (next stride-aligned slot above max)
-	maxqid := Qtoolbase - TOOL_STRIDE;
-	for(qt := tools; qt != nil; qt = tl qt)
-		if((hd qt).qid > maxqid)
-			maxqid = (hd qt).qid;
-	ti.qid = maxqid + TOOL_STRIDE;
+	# A block of qids no tool has had.  The next above the highest in
+	# use was the block of the tool last removed: a fid opened on that
+	# tool's ctl before it went was then a fid on this one, and a write
+	# to it called a tool its holder was never given.
+	ti.qid = nextqid;
+	nextqid += TOOL_STRIDE;
 	# Remove from alltools
 	newlist: list of ref ToolInfo;
 	for(at := alltools; at != nil; at = tl at)
@@ -585,6 +632,7 @@ ctlremove(name: string)
 		ti := hd t;
 		if(ti.name == lname) {
 			ti.qid = 0;
+			ti.result = nil;
 			alltools = ti :: alltools;
 		} else
 			newlist = hd t :: newlist;
@@ -660,14 +708,31 @@ genpathlist(): string
 	for(ep := extpaths; ep != nil; ep = tl ep) {
 		if(hd ep == "/tmp/veltro/scratch")
 			continue;
-		result += "\n" + hd ep + " ro";
+		result += "\n" + hd ep + " " + effectiveperm(hd ep, "ro");
 	}
 	for(p := boundpaths; p != nil; p = tl p) {
 		bp := hd p;
 		if(bp.path != "/tmp/veltro/scratch")
-			result += "\n" + bp.path + " " + bp.perm;
+			result += "\n" + bp.path + " " + effectiveperm(bp.path, bp.perm);
 	}
 	return result;
+}
+
+# What a grant's permission is in the name space, which is what this
+# list is read for.  A file tree is bound read-only when its grant says
+# ro.  A service under /mnt is not: its files are the service's own
+# protocol (a request is a write), so the bind does not refuse writes,
+# and a grant shown ro there could be written.  It is shown as it is.
+effectiveperm(path, perm: string): string
+{
+	# The message service and the wallet are the exceptions: the name
+	# space narrows each itself, to what an agent may read and the
+	# proposals it may make, whatever the grant's word.
+	if(path == "/mnt/msg" || path == "/mnt/wallet")
+		return perm;
+	if(len path > 5 && path[0:5] == "/mnt/")
+		return "rw";
+	return perm;
 }
 
 # Find a BoundPath by path string, or nil if not found.
@@ -1177,10 +1242,28 @@ exectool(name, args: string): string
 # Namespace restriction is applied HERE (not in serveloop) so each
 # invocation uses the current boundpaths at call time — essential for
 # paths bound via the GUI after the server was already running.
+# What the task tool takes for a create: the verb in any case, or left
+# out before label=, tools= or brief=.  The lock was keyed on the
+# lower-case verb alone, so the other forms ran two creates at once.
 istaskcreate(ti: ref ToolInfo, data: string): int
 {
-	return ti != nil && ti.name == "task" &&
-		(data == "create" || (len data > 7 && data[0:7] == "create "));
+	if(ti == nil || ti.name != "task")
+		return 0;
+	i := 0;
+	while(i < len data && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n'))
+		i++;
+	j := i;
+	while(j < len data && data[j] != ' ' && data[j] != '\t' && data[j] != '\n')
+		j++;
+	word := str->tolower(data[i:j]);
+	if(word == "create")
+		return 1;
+	for(k := 0; k < len word; k++)
+		if(word[k] == '=') {
+			key := word[0:k];
+			return key == "label" || key == "tools" || key == "brief";
+		}
+	return 0;
 }
 
 releasetaskcreate(locked: int)
@@ -1194,20 +1277,30 @@ releasetaskcreate(locked: int)
 # A tool worker must not inherit the launcher's environment group.  /env is
 # narrowed later by restrictns(), but the private #e device otherwise names
 # the inherited group directly.  Preserve only the session pointer that the
-# plan and todo tools consume through the canonical /env path.
+# plan and todo tools consume through the canonical /env path, and the
+# machine's CNSA policy (tls(2)): a worker's fetches are the node's, held
+# to the node's TLS.  (The mode itself does not depend on it: tls(2) asks
+# the machine's switch, Keyring->cnsamode, too.  /env/cnsatls is the
+# environment's alone; the servers the user has allowed are factotum's.)
+KEPTENV := array[] of {"VELTRO_SESSION", "cnsamode", "cnsatls"};
+
 isolateenv(): string
 {
-	session := rf("/env/VELTRO_SESSION");
+	vals := array[len KEPTENV] of string;
+	for(i := 0; i < len KEPTENV; i++)
+		vals[i] = rfall("/env/" + KEPTENV[i], 16384);
 	if(sys->pctl(Sys->NEWENV, nil) < 0)
 		return sys->sprint("cannot create private environment: %r");
-	if(session == nil)
-		return nil;
-	fd := sys->create("/env/VELTRO_SESSION", Sys->OWRITE, 8r600);
-	if(fd == nil)
-		return sys->sprint("cannot restore session environment: %r");
-	b := array of byte session;
-	if(sys->write(fd, b, len b) != len b)
-		return sys->sprint("cannot restore session environment: %r");
+	for(i = 0; i < len KEPTENV; i++) {
+		if(vals[i] == nil)
+			continue;
+		fd := sys->create("/env/" + KEPTENV[i], Sys->OWRITE, 8r600);
+		if(fd == nil)
+			return sys->sprint("cannot restore %s in the environment: %r", KEPTENV[i]);
+		b := array of byte vals[i];
+		if(sys->write(fd, b, len b) != len b)
+			return sys->sprint("cannot restore %s in the environment: %r", KEPTENV[i]);
+	}
 	return nil;
 }
 
@@ -1233,24 +1326,108 @@ Callreply: adt {
 	none:	int;			# clunk: no reply
 };
 
-replyerr(srv: ref Styxserver, cr: ref Callreply, e: string)
+# The serve loop sends a call's answer, and only while the call is still
+# waited for.  A caller killed in its call flushes it: the flush is
+# answered at once and the mount then gives the tag to another request,
+# which took the old call's answer when it came (a write "done" before
+# its tool had run).  Sent from the call's own proc, nothing knew.
+answer(cr: ref Callreply, r: ref Rmsg)
 {
-	if(!cr.none)
-		srv.reply(ref Rmsg.Error(cr.tag, e));
+	if(cr.none || !serving)
+		return;
+	answerc <-= ref Callanswer(cr.tag, r);
 }
 
-replydone(srv: ref Styxserver, cr: ref Callreply, ti: ref ToolInfo, c: ref Fid)
+replyerr(cr: ref Callreply, e: string)
+{
+	answer(cr, ref Rmsg.Error(cr.tag, e));
+}
+
+replydone(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid)
 {
 	if(cr.none)
 		return;
 	if(cr.rd == nil) {
-		srv.reply(ref Rmsg.Write(cr.tag, cr.count));
+		answer(cr, ref Rmsg.Write(cr.tag, cr.count));
 		return;
 	}
 	r := ti.result;
 	if(c != nil && c.data != nil)
 		r = c.data;
-	srv.reply(styxservers->readbytes(cr.rd, r));
+	answer(cr, styxservers->readbytes(cr.rd, r));
+}
+
+# The calls whose answers are awaited, by tag.
+inflight: list of int;
+
+# The proc running each call, by its tag, and whether it leads a process
+# group of its own (a spawn call: its subagents are in groups below it).
+# A call whose caller gave up (its write flushed: veltrosrv's cancel kills
+# the proc waiting on it) is ended: a cancelled spawn ran its subagents
+# to the end, minutes after the user had stopped the turn.
+callprocs: list of (int, int, int);	# tag, pid, own group
+calllock: chan of int;
+
+notecall(tag, pid, owngroup: int)
+{
+	calllock <-= 1;
+	callprocs = (tag, pid, owngroup) :: callprocs;
+	<-calllock;
+}
+
+# Take the call of tag off the list: its pid (0 if none) and whether it
+# leads its own group.
+takecall(tag: int): (int, int)
+{
+	calllock <-= 1;
+	pid := 0;
+	own := 0;
+	rest: list of (int, int, int);
+	for(l := callprocs; l != nil; l = tl l) {
+		(t, p, o) := hd l;
+		if(t == tag && pid == 0) {
+			pid = p;
+			own = o;
+		} else
+			rest = hd l :: rest;
+	}
+	callprocs = rest;
+	<-calllock;
+	return (pid, own);
+}
+
+# End a call whose answer is no longer wanted, and reclaim its shadows
+# (its own proc would have, at its end).
+stopcall(pid, owngroup: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil) {
+		if(owngroup)
+			sys->fprint(fd, "killtree");
+		else
+			sys->fprint(fd, "kill");
+	}
+	fd = nil;
+	cleanupchan <-= ref Reclaim(pid, 0, nil);
+}
+
+callstart(tag: int)
+{
+	inflight = tag :: inflight;
+}
+
+# Take tag off the list: 1 if it was there.
+callend(tag: int): int
+{
+	found := 0;
+	nl: list of int;
+	for(l := inflight; l != nil; l = tl l)
+		if(hd l == tag && !found)
+			found = 1;
+		else
+			nl = hd l :: nl;
+	inflight = nl;
+	return found;
 }
 
 # A tool's arguments can be longer than one message: the mnt device
@@ -1301,7 +1478,12 @@ argstring(b: array of byte): string
 	return data;
 }
 
-asyncexec(srv: ref Styxserver, cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
+# The call's proc holds nothing of the server's connection (its answer
+# goes by answerc): a call that outlives the server, as a spawn call
+# with a scheduled subagent does, would otherwise keep the server's end
+# of the mount open, and what was mounted on it would wait for ever
+# where it should be told the server has gone.
+asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, session: int, data: string)
 {
 	# The trusted startup manifest needs a restricted namespace in which .ns
 	# remains writable. Finish that one-time probe before model-facing workers
@@ -1317,18 +1499,37 @@ asyncexec(srv: ref Styxserver, cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, 
 		taskcreatelock <-= 1;
 		if(verbose) sys->fprint(stderr, "tools9p: task create acquired transaction lock\n");
 	}
+	# A call's descriptors are its own.  Every call shared the serve
+	# loop's table, so a descriptor one call had open was another's by
+	# number: a command exec started kept whatever was in slot 0 at that
+	# moment (another call's open file or directory, a mount's pipe), and
+	# a tool that redirects its output did it to every call's.  The call
+	# keeps the console and nothing else, with /dev/null as its input.
+	if(sys->pctl(Sys->NEWFD, 1 :: 2 :: stderr.fd :: nil) < 0) {
+		setresult(ti, c, "error: cannot isolate descriptors");
+		replyerr(cr, "cannot isolate tool descriptors");
+		releasetaskcreate(locked);
+		return;
+	}
+	null := sys->open("/dev/null", Sys->OREAD);
+	if(null == nil || (null.fd != 0 && sys->dup(null.fd, 0) < 0)) {
+		setresult(ti, c, "error: cannot isolate descriptors");
+		replyerr(cr, "cannot isolate tool descriptors");
+		releasetaskcreate(locked);
+		return;
+	}
 	mypid := sys->pctl(Sys->FORKNS, nil);
 	if(mypid < 0) {
 		setresult(ti, c, "error: cannot fork namespace");
-		replyerr(srv, cr, "cannot fork namespace");
+		replyerr(cr, "cannot fork namespace");
 		releasetaskcreate(locked);
 		return;
 	}
 	enverr := isolateenv();
 	if(enverr != nil) {
 		setresult(ti, c, "error: " + enverr);
-		replyerr(srv, cr, "cannot isolate tool environment");
-		cleanupchan <-= mypid;
+		replyerr(cr, "cannot isolate tool environment");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1349,7 +1550,8 @@ asyncexec(srv: ref Styxserver, cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, 
 	# applies NODEVS before parsing or running model-supplied shell text.
 	if(ti.name != "exec" && sys->pctl(Sys->NODEVS, nil) < 0) {
 		setresult(ti, c, "error: cannot disable device attachment");
-		replyerr(srv, cr, "cannot disable device attachment");
+		replyerr(cr, "cannot disable device attachment");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1362,24 +1564,58 @@ asyncexec(srv: ref Styxserver, cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, 
 	# /tool pointing to the parent instance (wrong activity ID).
 	if(mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0) {
 		setresult(ti, c, "error: cannot bind activity tool service");
-		replyerr(srv, cr, "cannot bind activity tool service");
+		replyerr(cr, "cannot bind activity tool service");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
-	nserr: string;
-	if(!locked)
-		nserr = applynsrestriction(ti.name);
+	# A call made through a session's view (.s/N) is that session's: its
+	# /tool is the view, whose store is the session's, and from which no
+	# other session's is named (.s is not there).
+	if(session != 0 &&
+	   sys->bind(sys->sprint("%s/.s/%d", mountpt_g, session-1), "/tool", Sys->MREPL) < 0) {
+		setresult(ti, c, "error: cannot bind the session's tool view");
+		replyerr(cr, "cannot bind the session's tool view");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		releasetaskcreate(locked);
+		return;
+	}
+	# Every call is restricted.  A task create was not: it ran with the
+	# server's own name space (the host's root, every device's files, the
+	# control tree) on arguments the model wrote, and nothing it does
+	# needs that: the UI's ctl, the provision file and the task files are
+	# the task tool's grants.
+	nserr := applynsrestriction(ti.name);
 	if(nserr != nil) {
 		setresult(ti, c, "error: namespace restriction failed: " + nserr);
-		replyerr(srv, cr, "namespace restriction failed");
-		cleanupchan <-= mypid;
+		replyerr(cr, "namespace restriction failed");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
+	# A spawn call is the parent of the subagents it starts: they, and
+	# all they start, are in process groups below this one, made here
+	# once the call's own servers (its scratch and overlays, which must
+	# outlive them) have been started in the server's.
+	linger := ti.name == "spawn";
+	if(linger && sys->pctl(Sys->NEWPGRP, nil) < 0) {
+		setresult(ti, c, "error: cannot create process group");
+		replyerr(cr, "cannot create process group");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		releasetaskcreate(locked);
+		return;
+	}
+	if(!cr.none)
+		notecall(cr.tag, mypid, linger);
 	result := exectool(ti.name, data);
+	if(!cr.none && takecall(cr.tag).t0 == 0) {
+		# given up and stopped meanwhile: stopcall reclaims
+		releasetaskcreate(locked);
+		return;
+	}
 	# Assign result before replying so it is visible for subsequent reads.
 	setresult(ti, c, result);
-	replydone(srv, cr, ti, c);
+	replydone(cr, ti, c);
 	releasetaskcreate(locked);
 	# Hand this invocation's shadow dirs to the cleanup goroutine.
 	#
@@ -1389,7 +1625,17 @@ asyncexec(srv: ref Styxserver, cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, 
 	# leak: nothing else knows those directories exist, and the startup
 	# sweep only runs on the next process.  The client has already been
 	# replied to above, so blocking here delays only this proc's exit.
-	cleanupchan <-= mypid;
+	#
+	# A spawn call's are kept while anything of the call is left: a
+	# subagent it scheduled runs in a name space built on them, and with
+	# them gone had no file it could name.  The cleanup proc watches the
+	# call's group and reclaims when its last process has gone.
+	if(linger) {
+		ack := chan of int;
+		cleanupchan <-= ref Reclaim(mypid, 1, ack);
+		<-ack;
+	} else
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 }
 
 rf(f: string): string
@@ -1400,6 +1646,21 @@ rf(f: string): string
 	b := array[Sys->NAMEMAX] of byte;
 	n := sys->read(fd, b, len b);
 	if(n < 0)
+		return nil;
+	return string b[0:n];
+}
+
+# The whole of a small file (to max bytes), or nil
+rfall(f: string, max: int): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	b := array[max] of byte;
+	n := 0;
+	while(n < max && (m := sys->read(fd, b[n:], max - n)) > 0)
+		n += m;
+	if(n <= 0)
 		return nil;
 	return string b[0:n];
 }
@@ -1451,25 +1712,11 @@ removeshadowdir(dir: string)
 }
 
 # Remove all shadow dirs created by a specific PID.
-# Named SHADOW_BASE/PID-SEQ; we match by "PID-" prefix.
+# Those its restriction recorded, by name (see callshadows).
 removepidshadows(pid: int)
 {
-	fd := sys->open(SHADOW_BASE, Sys->OREAD);
-	if(fd == nil)
-		return;
-	prefix := sys->sprint("%d-", pid);
-	plen := len prefix;
-	for(;;) {
-		(n, dirs) := sys->dirread(fd);
-		if(n <= 0)
-			break;
-		for(i := 0; i < n; i++) {
-			name := dirs[i].name;
-			if(len name >= plen && name[0:plen] == prefix)
-				removeshadowdir(SHADOW_BASE + "/" + name);
-		}
-	}
-	fd = nil;
+	for(names := takeshadows(pid); names != nil; names = tl names)
+		removeshadowdir(hd names);
 }
 
 # Remove the shadow dirs left by processes that are gone — used at startup to
@@ -1524,12 +1771,39 @@ shadowowneralive(name: string): int
 # reach SHADOW_BASE regardless of what child goroutines have restricted.
 shadowcleanloop()
 {
+	# The sweep of an earlier session's leftovers, here and not before
+	# the server is mounted: it looks at every directory left, and with
+	# thousands of them (a test suite's, say) the server was seconds
+	# late, and whoever started it and then used it found no /tool.
+	cleanshadows();
 	for(;;) {
-		pid := <-cleanupchan;
-		if(pid < 0)
+		r := <-cleanupchan;
+		if(r == nil)
 			break;
-		removepidshadows(pid);
+		# A fork that failed gave no pid: nothing was made to remove.
+		# (It was sent as it came, -1, which ended this loop: no
+		# shadow was reclaimed again.)
+		if(r.pid <= 0)
+			continue;
+		if(r.linger)
+			spawn reclaimwhengone(r);
+		else
+			removepidshadows(r.pid);
 	}
+}
+
+# Reclaim a call's shadows once its process group has no process left
+# (prog(3)'s grpwait).  The call waits for ack: the file must be open
+# before the group's leader has gone.
+reclaimwhengone(r: ref Reclaim)
+{
+	fd := sys->open(sys->sprint("/prog/%d/grpwait", r.pid), Sys->OREAD);
+	r.ack <-= 1;
+	if(fd != nil) {
+		buf := array[64] of byte;
+		sys->read(fd, buf, len buf);
+	}
+	removepidshadows(r.pid);
 }
 
 # Ensure a directory exists
@@ -1705,6 +1979,17 @@ provisionparse(args: string): (int, string, list of string, string)
 	return (id, mpt, rargs, nil);
 }
 
+# An activity being provisioned, or with its agent running, is not
+# provisioned again: that emptied its scratch and mounted a second tool
+# server over the one its agent was using.
+provisionbusy(id: int): string
+{
+	st := getprovisionstate(id);
+	if(st == "starting" || st == "ready")
+		return sys->sprint("activity %d is already provisioned", id);
+	return nil;
+}
+
 setprovisionstate(id: int, state: string)
 {
 	for(ps := provisionstates; ps != nil; ps = tl ps)
@@ -1740,6 +2025,23 @@ provisionstatus(id: int, status: string)
 	sys->write(fd, b, len b);
 }
 
+# A task's memory, plans and todo list (memory/<id>, plans/a<id>,
+# todo/<id>) go when the task
+# is made and when it is closed: its number is given to a later task.
+removetaskstores(id: int)
+{
+	removestores(string id);
+}
+
+# The stores kept under a store key (/tool/store's): an activity's, or a
+# session's of it ("A.N"), which goes when its session closes.
+removestores(key: string)
+{
+	removeshadowdir("/tmp/veltro/memory/" + key);
+	removeshadowdir("/tmp/veltro/plans/a" + key);
+	removeshadowdir("/tmp/veltro/todo/" + key);
+}
+
 provisioncleanup(mpt: string)
 {
 	sys->unmount(nil, controlmount(mpt));
@@ -1760,12 +2062,16 @@ runprovisionedagent(lb: ShCommand, id: int, lbargs: list of string)
 	# the unmount below must happen in this one, where the mount is.
 	done := chan of int;
 	spawn runlucibridge(lb, id, lbargs, done);
-	if(!<-done)
-		return;	# it failed: left as it was, its status says so
+	if(!<-done) {
+		# it failed: its status says so, and it may be provisioned again
+		setprovisionstate(id, "failed: task agent exited");
+		return;
+	}
 	# The task's agent is done, its activity closed: its tool server goes
 	# too, unmounted here, its last reference.
 	setprovisionstate(id, "closed");
 	provisioncleanup("/tool." + string id);
+	removetaskstores(id);
 	if(verbose)
 		sys->fprint(stderr, "tools9p: activity %d closed\n", id);
 }
@@ -1807,6 +2113,10 @@ provisionstart(id: int, mpt: string, rargs: list of string): string
 	# at 1 every session and /tmp persists, so task 1 found the files of
 	# every earlier session's task 1 there, and reported them as its own.
 	removeshadowdir(sys->sprint("/tmp/veltro/scratch/%d", id));
+	# And with no memory and no plans: the stores of an earlier task of
+	# this number.  Done here, where they can be named: the task tool's
+	# own call sees none of the memory and plan directories.
+	removetaskstores(id);
 
 	t9p := load Tools9p "/dis/veltro/tools9p.dis";
 	if(t9p == nil) {
@@ -1905,7 +2215,14 @@ emitmanifestnow(mpath: string, ready: chan of int)
 		return;
 	}
 	nsconstruct->init();
-	sys->pctl(Sys->FORKNS, nil);
+	if(sys->pctl(Sys->FORKNS, nil) < 0) {
+		# not restricted here: it would be the server's own name space
+		sys->fprint(stderr, "tools9p: manifest: cannot fork the name space: %r\n");
+		ready <-= 1;
+		if(provready != nil)
+			provready <-= "cannot fork the name space";
+		return;
+	}
 
 	hasxenith := 0;
 	if(findtool("xenith") != nil)
@@ -1917,9 +2234,6 @@ emitmanifestnow(mpath: string, ready: chan of int)
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if(!strlist_contains(allpaths, (hd bp).path))
 			allpaths = (hd bp).path :: allpaths;
-	if(findtool("say") != nil || findtool("hear") != nil)
-		if(!strlist_contains(allpaths, "/mnt/speech"))
-			allpaths = "/mnt/speech" :: allpaths;
 	if(findtool("wallet") != nil || findtool("payfetch") != nil)
 		if(!strlist_contains(allpaths, "/mnt/wallet"))
 			allpaths = "/mnt/wallet" :: allpaths;
@@ -1928,21 +2242,27 @@ emitmanifestnow(mpath: string, ready: chan of int)
 	caps := ref NsConstruct->Capabilities(
 		toolnames, allpaths, nil, nil, nil, nil, 0, hasxenith, activityid, genwritepaths()
 	, nil);
+	# Why the first name space could not be made, for the parent that
+	# provisioned this server: told "", it reported the child confined
+	# and ready when no call of it would run.
+	why := "";
 	{
 		mfd := nsconstruct->openmanifest(mpath);
 		nserr := nsconstruct->restrictns(caps);
-		if(nserr != nil)
+		if(nserr != nil) {
 			sys->fprint(stderr, "tools9p: manifest restrictns failed: %s\n", nserr);
-		else {
+			why = "namespace restriction failed: " + nserr;
+		} else {
 			nsconstruct->emitmanifest(caps, mfd);
 		}
 	} exception e {
 	"*" =>
 		sys->fprint(stderr, "tools9p: manifest exception: %s\n", e);
+		why = "namespace restriction failed: " + e;
 	}
 	ready <-= 1;
 	if(provready != nil)
-		provready <-= "";
+		provready <-= why;
 	# the first name space is made: a reader of event (lucictx) reads
 	# the manifest now rather than looking for it
 	evpostc <-= "paths";
@@ -1989,36 +2309,67 @@ applynsrestriction(invokedtool: string): string
 		for(bp2 := boundpaths; bp2 != nil; bp2 = tl bp2)
 			if(!strlist_contains(allpaths, (hd bp2).path))
 				allpaths = (hd bp2).path :: allpaths;
-	# Auto-grant /mnt/speech when say or hear tool is registered.
-	# speech9p mounts /mnt/speech in the shared namespace; without this,
-	# restrictns() hides it entirely and say/hear tools fail silently.
-	if(invokedtool == "say" || invokedtool == "hear")
-		if(!strlist_contains(allpaths, "/mnt/speech"))
-			allpaths = "/mnt/speech" :: allpaths;
+	# /mnt/speech is not a path grant: nsconstruct derives it from the say
+	# and hear tools, narrowed to their files (say, voices; ask).
 	# Auto-grant /mnt/wallet when wallet or payfetch tool is registered.
 	if(invokedtool == "wallet" || invokedtool == "payfetch")
 		if(!strlist_contains(allpaths, "/mnt/wallet"))
 			allpaths = "/mnt/wallet" :: allpaths;
 	for(tn := toolnames; tn != nil; tn = tl tn)
 		allpaths = addtoolpaths(allpaths, hd tn);
+	# The install's audit sink, for the spawn tool to hand to each
+	# subagent: the append file alone.  Seen from here it can be found;
+	# from inside the call's name space it could not, so a subagent's
+	# work was never recorded, required or not.
+	if(invokedtool == "spawn" && sys->stat(Audit->LOGFILE).t0 >= 0)
+		allpaths = addpath(allpaths, Audit->LOGFILE);
 	writepaths := genwritepaths();
 	if(invokedtool == "exec")
 		writepaths = execwritepaths();
 	caps := ref NsConstruct->Capabilities(
 		toolnames, allpaths, nil, nil, nil, nil, 0, hasxenith, activityid, writepaths
 	, nil);
+	err: string;
 	{
-		nserr := nsconstruct->restricttoolns(caps);
-		if(nserr != nil) {
-			sys->fprint(stderr, "tools9p: restrictns failed: %s\n", nserr);
-			return nserr;
-		}
+		err = nsconstruct->restricttoolns(caps);
+		if(err != nil)
+			sys->fprint(stderr, "tools9p: restrictns failed: %s\n", err);
 	} exception e {
 	"*" =>
 		sys->fprint(stderr, "tools9p: restrictns exception: %s\n", e);
-		return e;
+		err = e;
 	}
-	return nil;
+	# What it made, made or failed, for the call's reclaim.
+	noteshadows(sys->pctl(0, nil), nsconstruct->shadows());
+	return err;
+}
+
+noteshadows(pid: int, names: list of string)
+{
+	if(names == nil)
+		return;
+	shadowlock <-= 1;
+	callshadows = (pid, names) :: callshadows;
+	<-shadowlock;
+}
+
+# Take the shadows recorded for pid out of the table.
+takeshadows(pid: int): list of string
+{
+	shadowlock <-= 1;
+	names: list of string;
+	rest: list of (int, list of string);
+	for(l := callshadows; l != nil; l = tl l) {
+		(p, n) := hd l;
+		if(p == pid) {
+			for(; n != nil; n = tl n)
+				names = hd n :: names;
+		} else
+			rest = hd l :: rest;
+	}
+	callshadows = rest;
+	<-shadowlock;
+	return names;
 }
 
 addtoolpaths(paths: list of string, tool: string): list of string
@@ -2061,7 +2412,10 @@ addpath(paths: list of string, path: string): list of string
 
 serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navops: chan of ref Navop, mounted: chan of int)
 {
-	pidc <-= sys->pctl(Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	# stderr keeps its number: it is used by every proc of the server,
+	# whichever descriptor table that proc has.  (Left out, its number
+	# named whatever a call later opened there.)
+	pidc <-= sys->pctl(Sys->NEWFD, 1::2::stderr.fd::srv.fd.fd::nil);
 
 	restricted := 0;
 
@@ -2073,6 +2427,11 @@ Serve:
 			;
 		w := <-evpostc =>
 			postevent(srv, w);
+			continue;
+		a := <-answerc =>
+			# not if its caller flushed it
+			if(callend(a.tag))
+				srv.reply(a.r);
 			continue;
 		}
 		if(gm == nil)
@@ -2189,6 +2548,16 @@ Serve:
 			Qactivity =>
 				srv.reply(styxservers->readbytes(m, array of byte string activityid));
 
+			Qstore =>
+				srv.reply(styxservers->readbytes(m, array of byte storekey(sessionkey(c.path))));
+
+			Qsessnew =>
+				# A session's view, numbered by this server: each
+				# open of new is one, read as often as liked.
+				if(c.data == nil)
+					c.data = array of byte (string newsession() + "\n");
+				srv.reply(styxservers->readbytes(m, c.data));
+
 			Qprovision =>
 				srv.reply(styxservers->readbytes(m, array of byte genprovisionstates()));
 
@@ -2207,6 +2576,15 @@ Serve:
 			Qmetanodevs =>
 				srv.reply(styxservers->readbytes(m, array of byte (agentnodevs + "\n")));
 
+			Qmetaaudit =>
+				# Whether this install requires auditing (Audit->ONFILE,
+				# a file of the host's), for the spawn tool, whose name
+				# space has no /usr to look in.
+				av := "off";
+				if(sys->stat(Audit->ONFILE).t0 >= 0)
+					av = "required";
+				srv.reply(styxservers->readbytes(m, array of byte (av + "\n")));
+
 			* =>
 				# Tool directory/subfile reads
 				if(qtype >= Qtoolbase) {
@@ -2220,9 +2598,10 @@ Serve:
 					Qtool_dir =>
 						srv.read(m);  # directory read via navigator
 					Qtool_ctl or Qtool_run =>
-						if((args := takeargs(c.fid)) != nil)
-							spawn asyncexec(srv, ref Callreply(m.tag, 0, m, 0), ti, c, argstring(args));
-						else if(c.data != nil)
+						if((args := takeargs(c.fid)) != nil) {
+							callstart(m.tag);
+							spawn asyncexec(ref Callreply(m.tag, 0, m, 0), ti, c, sessionkey(c.path), argstring(args));
+						} else if(c.data != nil)
 							srv.reply(styxservers->readbytes(m, c.data));
 						else {
 							if(ti.result == nil)
@@ -2356,7 +2735,9 @@ Serve:
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					postevent(srv, "budget");
 				} else if(len data > 14 && data[0:14] == "budget-remove ") {
-					bname := data[14:];
+					# in lower case, as budget-add keeps it: "Exec"
+					# matched nothing, and the revocation was reported done
+					bname := str->tolower(data[14:]);
 					nbl: list of string;
 					for(bbl := budget; bbl != nil; bbl = tl bbl)
 						if(hd bbl != bname)
@@ -2371,6 +2752,8 @@ Serve:
 					# it launches in the UNRESTRICTED parent namespace
 					# (serveloop runs before any restrictns).
 					(pid0, pmpt, prargs, perr0) := provisionparse(data[10:]);
+					if(perr0 == nil)
+						perr0 = provisionbusy(pid0);
 					if(perr0 != nil) {
 						sys->fprint(stderr, "tools9p: provision: %s\n", perr0);
 						srv.reply(ref Rmsg.Error(m.tag, "provision refused: " + perr0));
@@ -2381,8 +2764,20 @@ Serve:
 						spawn provisionbg(pid0, pmpt, prargs);
 						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					}
+				} else if(len data > 7 && data[0:7] == "forget ") {
+					# "forget <n>": session n's stores go (.s/n's,
+					# /tool/store "A.n"); its harness has closed it
+					(fid0, ferr) := parseactivityid(data[7:]);
+					if(ferr == nil && len data[7:] > 9)
+						ferr = "too long";
+					if(ferr != nil) {
+						srv.reply(ref Rmsg.Error(m.tag, "invalid session: " + ferr));
+						break;
+					}
+					removestores(storekey(fid0+1));
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else {
-					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or provision <id>"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or provision <id> or forget <session>"));
 				}
 
 			Qprovision =>
@@ -2394,6 +2789,11 @@ Serve:
 					(cid, cerr) := parseactivityid(data[7:]);
 					if(cerr != nil) {
 						srv.reply(ref Rmsg.Error(m.tag, "invalid cancellation: " + cerr));
+					} else if(getprovisionstate(cid) != "starting") {
+						# Only a provisioning under way is cancelled: for
+						# any other id this took a running task's tool
+						# server away, or marked one never asked for.
+						srv.reply(ref Rmsg.Error(m.tag, sys->sprint("activity %d is not being provisioned", cid)));
 					} else {
 						setprovisionstate(cid, "cancelled");
 						provisionstatus(cid, "failed: provisioning cancelled");
@@ -2402,6 +2802,8 @@ Serve:
 					}
 				} else {
 					(qid0, qmpt, qrargs, qerr) := provisionparse(data);
+					if(qerr == nil)
+						qerr = provisionbusy(qid0);
 					if(qerr != nil) {
 						sys->fprint(stderr, "tools9p: provision: %s\n", qerr);
 						srv.reply(ref Rmsg.Error(m.tag, "provision refused: " + qerr));
@@ -2440,7 +2842,8 @@ Serve:
 						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 						break;
 					}
-					spawn asyncexec(srv, ref Callreply(m.tag, len m.data, nil, 0), ti, c, argstring(args));
+					callstart(m.tag);
+					spawn asyncexec(ref Callreply(m.tag, len m.data, nil, 0), ti, c, sessionkey(c.path), argstring(args));
 				} else {
 					srv.reply(ref Rmsg.Error(m.tag, Eperm));
 				}
@@ -2450,16 +2853,29 @@ Serve:
 			if((args := takeargs(m.fid)) != nil) {
 				f := srv.getfid(m.fid);
 				if(f != nil && (ti := findtoolbyqid(TYPE(f.path))) != nil)
-					spawn asyncexec(srv, ref Callreply(m.tag, 0, nil, 1), ti, nil, argstring(args));
+					spawn asyncexec(ref Callreply(m.tag, 0, nil, 1), ti, nil, sessionkey(f.path), argstring(args));
 			}
 			evclunk(m.fid);
 			viewclunk(m.fid);
 			srv.clunk(m);
 
 		Remove =>
+			# as a clunk, without the call: what the fid held (arguments
+			# not yet run, an event queue, a view's proc and name space)
+			# was kept for the server's life
+			takeargs(m.fid);
+			evclunk(m.fid);
+			viewclunk(m.fid);
 			srv.remove(m);
 
 		Flush =>
+			# a flushed call's answer is not sent when it comes, and the
+			# call is ended: nobody waits for it
+			if(callend(m.oldtag)) {
+				(cpid, own) := takecall(m.oldtag);
+				if(cpid > 0)
+					spawn stopcall(cpid, own);
+			}
 			evflush(m.oldtag);
 			for(vl := views; vl != nil; vl = tl vl)
 				alt {
@@ -2474,6 +2890,7 @@ Serve:
 			srv.default(gm);
 		}
 	}
+	serving = 0;
 	navops <-= nil;  # shut down navigator
 }
 
@@ -2573,7 +2990,14 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 {
 	<-manifestgate;
 	manifestgate <-= 1;
+	# A fork that fails leaves this proc in the server's own name space:
+	# nothing more is done in it (NODEVS and the restriction would have
+	# been the server's from then on).
 	mypid := sys->pctl(Sys->FORKNS, nil);
+	if(mypid < 0) {
+		srv.reply(ref Rmsg.Error(m.tag, sys->sprint("cannot fork the name space: %r")));
+		return;
+	}
 	err := isolateenv();
 	if(err == nil && sys->pctl(Sys->NODEVS, nil) < 0)
 		err = sys->sprint("cannot disable device attachment: %r");
@@ -2593,7 +3017,7 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		c.data = array of byte ns;
 		srv.reply(styxservers->readbytes(m, c.data));
 	}
-	cleanupchan <-= mypid;
+	cleanupchan <-= ref Reclaim(mypid, 0, nil);
 }
 
 #
@@ -2641,7 +3065,11 @@ viewproc(srv: ref Styxserver, v: ref View)
 	manifestgate <-= 1;
 	sys->pctl(Sys->NEWPGRP, nil);
 	mypid := sys->pctl(Sys->FORKNS, nil);
-	err := isolateenv();
+	err: string;
+	if(mypid < 0)
+		err = sys->sprint("cannot fork the name space: %r");
+	if(err == nil)
+		err = isolateenv();
 	if(err == nil && sys->pctl(Sys->NODEVS, nil) < 0)
 		err = sys->sprint("cannot disable device attachment: %r");
 	if(err == nil && mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0)
@@ -2671,6 +3099,15 @@ Loop:
 		b := <-v.wc =>
 			if(dead)
 				break;
+			# A message is at most DEFMSIZE bytes: more than that with
+			# none whole in it is not 9P, and was kept without bound.
+			if(len cin + len b > 2*Styx->DEFMSIZE) {
+				dead = 1;
+				cin = nil;
+				if(err == nil)
+					err = "view: not a 9P message";
+				break;
+			}
 			cin = catbytes(cin, b);
 			while(len cin > 0) {
 				(n, t) := Tmsg.unpack(cin);
@@ -2752,7 +3189,9 @@ Loop:
 			rd = nil;
 		}
 	}
-	cleanupchan <-= mypid;
+	if(mypid < 0)
+		return;
+	cleanupchan <-= ref Reclaim(mypid, 0, nil);
 	# the pipe's reader and this proc: the export hangs up when they go
 	fd := sys->open(sys->sprint("/prog/%d/ctl", mypid), Sys->OWRITE);
 	if(fd != nil)
@@ -2776,7 +3215,7 @@ takeremove(l: list of (int, string), tag: int): (list of (int, string), string)
 
 viewpipe(fd: ref Sys->FD, inq: chan of array of byte)
 {
-	buf := array[Styx->MAXRPC] of byte;
+	buf := array[Styx->DEFMSIZE] of byte;
 	while((n := sys->read(fd, buf, len buf)) > 0)
 		inq <-= buf[0:n];
 	inq <-= nil;
@@ -2839,7 +3278,18 @@ dirgen(p: big): (ref Sys->Dir, string)
 
 	case qtype {
 	Qroot =>
+		if(sessionkey(p) != 0)
+			return (dir(Qid(p, vers, Sys->QTDIR), string (sessionkey(p)-1), big 0, 8r555), nil);
 		return (dir(Qid(p, vers, Sys->QTDIR), "/", big 0, 8r755), nil);
+
+	Qsessions =>
+		return (dir(Qid(p, vers, Sys->QTDIR), ".s", big 0, 8r555), nil);
+
+	Qstore =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "store", big 0, 8r444), nil);
+
+	Qsessnew =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "new", big 0, 8r444), nil);
 
 	Qtools =>
 		return (dir(Qid(p, vers, Sys->QTFILE), "tools", big 0, 8r444), nil);
@@ -2878,6 +3328,8 @@ dirgen(p: big): (ref Sys->Dir, string)
 		return (dir(Qid(p, vers, Sys->QTFILE), "actid", big 0, 8r444), nil);
 	Qmetanodevs =>
 		return (dir(Qid(p, vers, Sys->QTFILE), "nodevs", big 0, 8r444), nil);
+	Qmetaaudit =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "audit", big 0, 8r444), nil);
 
 	Qns =>
 		return (dir(Qid(p, vers, Sys->QTFILE), "ns", big 0, 8r444), nil);
@@ -2921,8 +3373,34 @@ navigator(navops: chan of ref Navop)
 
 		Walk =>
 			qtype := TYPE(n.path);
+			# A session's view (.s/N): the same tree with N in the
+			# high bits of every qid path walked from it, which a call
+			# made on it carries to its name space (sessionkey).
+			key := n.path & ~big 16rFFFF;
 
-			if(qtype == Qroot) {
+			if(qtype == Qroot && key != big 0 &&
+			   (n.name == "ctl" || n.name == "ns" || n.name == "event" || n.name == "view")) {
+				# the control tree's, not a session's
+				n.reply <-= (nil, Enotfound);
+			} else if(qtype == Qsessions) {
+				if(n.name == "..") {
+					n.path = big Qroot;
+					n.reply <-= dirgen(n.path);
+					continue;
+				}
+				if(n.name == "new") {
+					n.path = big Qsessnew;
+					n.reply <-= dirgen(n.path);
+					continue;
+				}
+				(k, rest) := str->toint(n.name, 10);
+				if(rest != "" || k < 0 || (n.name[0] == '0' && n.name != "0") || len n.name > 9) {
+					n.reply <-= (nil, Enotfound);
+					continue;
+				}
+				n.path = big Qroot | (big (k+1) << 32);
+				n.reply <-= dirgen(n.path);
+			} else if(qtype == Qroot) {
 				case n.name {
 				".." =>
 					;  # stay at root
@@ -2942,6 +3420,15 @@ navigator(navops: chan of ref Navop)
 					n.path = big Qbudget;
 				"activity" =>
 					n.path = big Qactivity;
+				"store" =>
+					n.path = big Qstore;
+				".s" =>
+					# one level: no session's view holds another's
+					if(key != big 0) {
+						n.reply <-= (nil, Enotfound);
+						continue;
+					}
+					n.path = big Qsessions;
 				"meta" =>
 					n.path = big Qmeta;
 				"ns" =>
@@ -2965,7 +3452,7 @@ navigator(navops: chan of ref Navop)
 					}
 					n.path = big ti.qid;  # tool directory qid
 				}
-				n.reply <-= dirgen(n.path);
+				n.reply <-= dirgen(n.path | key);
 			} else if(qtype == Qmeta) {
 				# Walk within the meta directory.
 				case n.name {
@@ -2979,11 +3466,13 @@ navigator(navops: chan of ref Navop)
 					n.path = big Qmetaactid;
 				"nodevs" =>
 					n.path = big Qmetanodevs;
+				"audit" =>
+					n.path = big Qmetaaudit;
 				* =>
 					n.reply <-= (nil, Enotfound);
 					continue;
 				}
-				n.reply <-= dirgen(n.path);
+				n.reply <-= dirgen(n.path | key);
 			} else if(qtype >= Qtoolbase) {
 				# Walk within a tool directory
 				suboff := toolqtype(qtype).t1;
@@ -3006,7 +3495,7 @@ navigator(navops: chan of ref Navop)
 					n.reply <-= (nil, Enotfound);
 					continue;
 				}
-				n.reply <-= dirgen(n.path);
+				n.reply <-= dirgen(n.path | key);
 			} else {
 				n.reply <-= (nil, "not a directory");
 			}
@@ -3015,6 +3504,12 @@ navigator(navops: chan of ref Navop)
 			qtype := TYPE(m.path);
 
 			case qtype {
+			Qsessions =>
+				# new; the views are walked by number, not listed
+				if(n.offset == 0 && n.count > 0)
+					n.reply <-= dirgen(big Qsessnew);
+				n.reply <-= (nil, nil);
+
 			Qroot =>
 				# Root contains the audit/control scalars, optional provision,
 				# and the active tool directories.
@@ -3044,8 +3539,10 @@ navigator(navops: chan of ref Navop)
 
 				# Entry 3: ctl
 				if(i <= 3 && count > 0) {
-					n.reply <-= dirgen(big Qctl);
-					count--;
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qctl);
+						count--;
+					}
 					i++;
 				}
 
@@ -3087,31 +3584,43 @@ navigator(navops: chan of ref Navop)
 				# Entries 9 and 10: the name space a tool call gets, and
 				# changes to the lists (#1020)
 				if(i <= 9 && count > 0) {
-					n.reply <-= dirgen(big Qns);
-					count--;
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qns);
+						count--;
+					}
 					i++;
 				}
 				if(i <= 10 && count > 0) {
-					n.reply <-= dirgen(big Qevent);
-					count--;
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qevent);
+						count--;
+					}
 					i++;
 				}
 				if(i <= 11 && count > 0) {
-					n.reply <-= dirgen(big Qview);
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qview);
+						count--;
+					}
+					i++;
+				}
+
+				if(i <= 12 && count > 0) {
+					n.reply <-= dirgen(big Qstore);
 					count--;
 					i++;
 				}
 
-				if(findtool("task") != nil && i <= 12 && count > 0) {
+				if(findtool("task") != nil && i <= 13 && count > 0) {
 					n.reply <-= dirgen(big Qprovision);
 					count--;
 					i++;
 				}
 
 				# Remaining entries: registered tool directories
-				baseoff := 12;
+				baseoff := 13;
 				if(findtool("task") != nil)
-					baseoff = 13;
+					baseoff = 14;
 				idx := 0;
 				for(t := tools; t != nil && count > 0; t = tl t) {
 					ti := hd t;
@@ -3145,6 +3654,11 @@ navigator(navops: chan of ref Navop)
 				}
 				if(i <= 3 && count > 0) {
 					n.reply <-= dirgen(big Qmetanodevs);
+					count--;
+					i++;
+				}
+				if(i <= 4 && count > 0) {
+					n.reply <-= dirgen(big Qmetaaudit);
 					count--;
 				}
 				n.reply <-= (nil, nil);
@@ -3191,6 +3705,36 @@ navigator(navops: chan of ref Navop)
 TYPE(path: big): int
 {
 	return int path & 16rFFFF;
+}
+
+# The session a qid path was walked through (.s/N), as N+1, or 0 for
+# the server's own root.
+sessionkey(path: big): int
+{
+	return int (path >> 32);
+}
+
+# Session views are numbered here, for every harness on this server:
+# each harness numbers its own sessions from 0, and two of them (a
+# veltro command and Xenith's Agent window) would have shared a view.
+# A number's stores are emptied as it is given (/tmp outlives a boot).
+nextsession := 0;
+
+newsession(): int
+{
+	n := nextsession++;
+	removestores(storekey(n+1));
+	return n;
+}
+
+# Whose state a call keeps (/tool/store): the activity's, or a session's
+# of it.  The stores (todo/<key>, memory/<key>, plans/a<key>) are named
+# by it; how each keeps its state is its own.
+storekey(session: int): string
+{
+	if(session == 0)
+		return string activityid;
+	return sys->sprint("%d.%d", activityid, session-1);
 }
 
 # Decompose a tool-range qid into (tool_base_qid, subfile_offset)

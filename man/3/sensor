@@ -1,0 +1,103 @@
+.TH SENSOR 3
+.SH NAME
+sensor \- a phone's compass, barometer, motion and power
+.SH SYNOPSIS
+.EX
+bind '#Θ' /mnt/sensor
+
+/mnt/sensor/status
+/mnt/sensor/heading
+/mnt/sensor/pressure
+/mnt/sensor/motion
+/mnt/sensor/power
+.EE
+.SH DESCRIPTION
+The sensor device serves the sensors of the machine the emulator runs on
+that are not a position (that is
+.IR location (3)):
+a phone's compass, barometer, accelerometer and gyroscope, and its
+battery.
+.PP
+.B status
+has a line for each,
+.BR heading ,
+.BR pressure ,
+.B motion
+and
+.BR power ,
+saying
+.B present
+or
+.BR absent .
+.PP
+.BR heading ,
+.B pressure
+and
+.B motion
+are streams: a read waits for the next lines and returns them.  Each
+line begins with the time, seconds since the epoch to the microsecond.
+.TF pressure
+.TP
+.B heading
+.IB "time true magnetic accuracy" ,
+for each change: degrees true (\fB-\fP when the true north is not
+known), magnetic, and the accuracy in degrees (\fB-\fP when not known).
+.TP
+.B pressure
+.IB "time hPa altitude" ,
+about once a second: the pressure, and the pressure altitude of the
+ICAO standard atmosphere in metres, as an aircraft's encoder gives it.
+.TP
+.B motion
+.IB "time ax ay az gx gy gz" ,
+fifty times a second: acceleration in m/s², gravity included, and
+rotation in rad/s, in the phone's own frame (x to its right, y to its
+top, z out of its screen).
+.PD
+.PP
+The first open of a stream starts its sensor and the last close stops
+it.  Each open has a queue of its own; a reader that falls behind loses
+whole lines, the newest, never part of one.  An open of a sensor the
+machine does not have is refused, saying so.
+.PP
+.B power
+is read whole:
+.IP
+.EX
+battery=0.83 charging=yes thermal=nominal lowpower=no
+.EE
+.PP
+.B battery
+the fraction charged;
+.B thermal
+nominal, fair, serious or critical;
+.B lowpower
+whether the phone's low power mode is on.
+.PP
+A desktop has none of them.  For tests,
+.B $INFERNODE_SENSOR_FAKE
+set when the emulator starts to
+.IB "heading mheading hPa"
+gives a compass turning a degree a second, a barometer, a phone lying
+still and a battery half full.
+.SH EXAMPLES
+A phone serves its sensors to another machine, which mounts them:
+.IP
+.EX
+bind '#Θ' /mnt/sensor
+listen -k /lib/keyring/default 'tcp!*!5650' {export /mnt/sensor &}
+.EE
+.SH SOURCE
+.B /emu/port/devsensor.c
+.br
+.B /emu/port/sensorbridge-stub.c
+.br
+.B /emu/iOS/sensorbridge.m
+.br
+.B /emu/Android/sensorbridge.c
+.SH SEE ALSO
+.IR location (3),
+.IR gpsfs (4),
+.IR listen (1)
+.SH BUGS
+The streams' rates are the phone's to choose, near those given.

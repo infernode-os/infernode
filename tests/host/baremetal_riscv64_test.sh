@@ -147,6 +147,9 @@ build_kernel() {
     "$LIMBO" -t Keyring -I"$ROOT/module" "$ROOT/module/runt.m" > "$BUILD/keyringmod.h" 2>>"$BUILD/cc.log" || return 1
     "$LIMBO" -t IPints -I"$ROOT/module" "$ROOT/module/runt.m" > "$BUILD/ipintsmod.h" 2>>"$BUILD/cc.log" || return 1
     "$LIMBO" -t Math -I"$ROOT/module" "$ROOT/module/runt.m" > "$BUILD/mathmod.h" 2>>"$BUILD/cc.log" || return 1
+    # $Tensor, a network's arithmetic for vision(4) (#1086).
+    "$LIMBO" -a -I"$ROOT/module" "$ROOT/libinterp/tensorif.m" > "$BUILD/tensorif.h" 2>>"$BUILD/cc.log" || return 1
+    "$LIMBO" -t Tensor -I"$ROOT/module" "$ROOT/libinterp/tensorif.m" > "$BUILD/tensormod.h" 2>>"$BUILD/cc.log" || return 1
 
     # init and the programs it may start, then the root filesystem
     for f in osinit etherusb kbdusb mouseusb diskusb touch drawtest tktest isotest; do
@@ -164,7 +167,7 @@ build_kernel() {
         "/dis/tktest.dis=$BUILD/tktest.dis"
         "/dis/isotest.dis=$BUILD/isotest.dis"
         "/dis/dossrv.dis=$ROOT/dis/dossrv.dis"
-        "/dev=" "/net=" "/prog=" "/usb=" "/chan=" "/env=" "/icons="
+        "/dev=" "/net=" "/prog=" "/usb=" "/chan=" "/env=" "/icons=" "/acme=" "/xenith="
         "/dis/sh.dis=$ROOT/dis/sh.dis"
         "/dis/lib/filepat.dis=$ROOT/dis/lib/filepat.dis"
         "/dis/lib/string.dis=$ROOT/dis/lib/string.dis"
@@ -265,7 +268,7 @@ build_kernel() {
         objs+=("$o")
     done
 
-    for f in "$ROOT"/libmemdraw/{aa,aapath,arc,cmap,defont,ellipse,fillpoly,icossin,icossin2,line,poly,string,subfont,alloc,cload,draw,load,unload}.c \
+    for f in "$ROOT"/libmemdraw/{aa,aapath,arc,cmap,defont,ellipse,fillpoly,icossin,icossin2,line,poly,string,subfont,warp,alloc,cload,draw,load,unload}.c \
              "$ROOT"/libmemlayer/*.c "$ROOT"/libdraw/*.c; do
         case "$(basename "$f")" in test.c|mkfont.c|readcolmap.c) continue;; esac
         [[ -e "$f" ]] || continue
@@ -295,7 +298,7 @@ build_kernel() {
         comp-riscv64.c) ;;
         comp-*.c) continue;;
         das-*.c) continue;;
-        gpu.c|crypt.c) continue;;
+        gpu.c) continue;;
         i420.c|bayer.c) continue;;		# $I420, $Bayer: registered by the emulators and the Pi kernels
         esac
         o="$BUILD/libinterp-$(basename "$f").o"
@@ -308,8 +311,7 @@ build_kernel() {
 
     for f in "$ROOT"/libmp/*.c "$ROOT"/libsec/*.c "$ROOT"/libkeyring/*.c; do
         case "$(basename "$f")" in
-        bigtest.c|crttest.c|mtest.c|test.c|egtest.c|hmactest.c|md4test.c|p384ecdhtest.c|rsatest.c|primetest.c) continue;;
-        decodepem.c|prng.c) continue;;
+        prng.c) continue;;
         esac
         o="$BUILD/crypto-$(basename "$f").o"
         "$CC" "${CFLAGS[@]}" -I"$ROOT/libmp" -I"$ROOT/libsec" -I"$BUILD" -Wno-everything -c "$f" -o "$o" 2>>"$BUILD/cc.log" || return 1
@@ -433,14 +435,16 @@ PYEOF
 
 #
 # A card with the userspace on it, as a board's card is: tools/mkcard.py
-# writes dis/, lib/, fonts/ and a writable usr/ into a FAT32 partition,
+# writes dis/, lib/, fonts/, acme/ and xenith/ (their own commands: win,
+# adiff, ...) and a writable usr/ into a FAT32 partition,
 # and rootpath "local" tells osinit to grow /dis and /lib from it. 256MB,
 # a power of two, because QEMU's SD model will not present anything else.
 #
 make_card() {
     printf 'local\n' > "$BUILD/rootpath"
     python3 "$ROOT/tools/mkcard.py" "$1" 256 /dis="$ROOT/dis" /lib="$ROOT/lib" \
-        /fonts="$ROOT/fonts" /usr= /rootpath="$BUILD/rootpath" > "$BUILD/mkcard.txt" 2>&1
+        /fonts="$ROOT/fonts" /acme="$ROOT/acme" /xenith="$ROOT/xenith" /usr= \
+        /rootpath="$BUILD/rootpath" > "$BUILD/mkcard.txt" 2>&1
 }
 
 want_platform() {
@@ -460,7 +464,7 @@ run_riscvvirt() {
     SRC="$ROOT/os/$PLAT"
     QEMUARGS="$RVVIRTARGS"
     BIOS=default
-    PORTSKIP="devaudio.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
+    PORTSKIP="devaudio.c devhci.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
     SHARED="$ROOT/os/virtio"
     SHAREDSKIP=""
     EXTRASRC=""
@@ -513,6 +517,7 @@ run_riscvvirt() {
     rcheck "the card is a virtio disk" "init: /dev/sd0: type 0x0c"
     rcheck "userspace comes off the card" "init: /dis grown from /n/dos/dis"
     rcheck "/usr is the card's, writable" "init: /usr from /n/dos/usr (writable)"
+    rcheck "Xenith's commands come off the card" "init: /xenith grown from /n/dos/xenith"
     rcheck "DHCP answers over virtio-net" "etherusb: 10.0.2.15 mask"
     rcheck "the framebuffer is configured through fw_cfg" "fb:   ramfb 1280x720x32"
     rcheck "the keyboard and the tablet are found" "(absolute pointer)"
@@ -529,8 +534,8 @@ run_riscvvirt() {
         fail "riscvvirt: screen -- '$scr'"
     fi
     rcheck "a default route is installed" "etherusb: default route via 10.0.2.2"
-    rcheck "the JIT's correctness suite passes in the kernel" "=== Results: 182/182 passed ==="
-    rcheck "faults in compiled code reach the right handler" "8 passed"
+    rcheck "the JIT's correctness suite passes in the kernel" "=== Results: 182/182 passed"
+    rcheck "faults in compiled code reach the right handler" "9 passed"
     rrefute "no test fails" "FAIL"
     rrefute "no panic" "panic:"
     rrefute "no unhandled exception" "unhandled exception"
@@ -684,7 +689,7 @@ run_mpfs() {
     SRC="$ROOT/os/$PLAT"
     QEMUARGS="-M microchip-icicle-kit -smp 5 -m 2G -dtb $BUILD/mpfs-icicle.dtb"
     BIOS="$OPENSBI"
-    PORTSKIP="devaudio.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
+    PORTSKIP="devaudio.c devhci.c ethermii.c pci.c usbxhci.c usbxhcipci.c devusb.c usbdwc.c"
     SHARED="$ROOT/os/virtio"
     SHAREDSKIP="virtio.c blkvirtio.c ethervirtio.c inputvirtio.c ramfb.c"
     EXTRASRC="$ROOT/os/bcm/sdmmc.c"
@@ -754,8 +759,10 @@ run_mpfs() {
     mcheck "the link comes up at what the PHY negotiated" "gem: link up, 1000 Mbps full duplex"
     mcheck "DHCP answers over the GEM" "etherusb: 10.0.2.15 mask"
     mcheck "a default route is installed" "etherusb: default route via 10.0.2.2"
-    mcheck "the JIT's correctness suite passes" "=== Results: 182/182 passed ==="
-    mcheck "faults in compiled code reach the right handler" "8 passed"
+    # not the line's closing "===": the console's own messages (DHCP
+    # setting the clock) can land in the middle of it
+    mcheck "the JIT's correctness suite passes" "=== Results: 182/182 passed"
+    mcheck "faults in compiled code reach the right handler" "9 passed"
     mrefute "no test fails" "FAIL"
     mrefute "no panic" "panic:"
     mrefute "no unhandled exception" "unhandled exception"

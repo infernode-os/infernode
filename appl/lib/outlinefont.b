@@ -150,6 +150,8 @@ FaceData: adt {
 	# Type 1: the charstrings, decrypted, by GID, and the subroutines
 	t1cs:	array of array of byte;
 	t1subrs:	array of array of byte;
+	# a format 12 cmap's groups past U+FFFF, sorted: (first, last, its GID)
+	cmap32:	array of (int, int, int);
 };
 
 Axis: adt {
@@ -689,6 +691,12 @@ Face.cidtogid(f: self ref Face, cid: int): int
 Face.lookup(f: self ref Face, charcode: int): int
 {
 	fd := getfacedata(f);
+	if(fd != nil && charcode > 16rFFFF && fd.cmap32 != nil) {
+		g := cmap32gid(fd.cmap32, charcode);
+		if(g <= 0 || g >= fd.nglyphs)
+			return -1;
+		return g;
+	}
 	if(fd == nil || fd.ttfcmap == nil || charcode < 0 || charcode >= len fd.ttfcmap)
 		return -1;
 	gid := fd.ttfcmap[charcode];
@@ -700,6 +708,8 @@ Face.lookup(f: self ref Face, charcode: int): int
 Face.chartogid(f: self ref Face, charcode: int): int
 {
 	fd := getfacedata(f);
+	if(fd != nil && charcode > 16rFFFF && fd.cmap32 != nil && (g := cmap32gid(fd.cmap32, charcode)) > 0 && g < fd.nglyphs)
+		return g;
 	if(fd == nil || fd.ttfcmap == nil)
 		return charcode;	# CFF: identity mapping
 	if(charcode >= 0 && charcode < len fd.ttfcmap){
@@ -785,6 +795,9 @@ glyph(fidx: int, fd: ref FaceData, gid: int, m: array of real, px, py: int): ref
 	outline := getoutline(fd, gid);
 	if(outline == nil)
 		return nil;
+	# rasterised through the key's matrix, not m: a glyph found in the
+	# cache is then the one a miss would make, whatever drew it first
+	m = keymat(k, fd.upem);
 	advpx := int (real outline.width * m[0] + 0.5);
 	gimg: ref Image;
 	ox, oy: int;
@@ -948,6 +961,27 @@ Face.advance(f: self ref Face, gid: int, size: real): real
 	return real outline.width * size / real fd.upem;
 }
 
+Face.vadvance(f: self ref Face, gid: int, size: real): real
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil || gid < 0 || gid >= fd.nglyphs || fd.upem <= 0)
+		return -1.0;
+	d := fd.ttfdata;
+	vh := sfnttable(d, "vhea");
+	vm := sfnttable(d, "vmtx");
+	if(vh <= 0 || vm <= 0 || vh + 36 > len d)
+		return -1.0;
+	n := getu16be(d, vh + 34);	# numOfLongVerMetrics: the last advance goes on for the rest
+	if(n <= 0)
+		return -1.0;
+	i := gid;
+	if(i >= n)
+		i = n - 1;
+	if(vm + i*4 + 2 > len d)
+		return -1.0;
+	return real getu16be(d, vm + i*4) * size / real fd.upem;
+}
+
 Face.ymax(f: self ref Face, gid: int): int
 {
 	fd := getfacedata(f);
@@ -973,6 +1007,17 @@ Face.xmetrics(f: self ref Face): (int, int)
 	if((h := sfnttable(d, "head")) > 0 && h + 44 <= len d)
 		bbox = geti16be(d, h + 40) - geti16be(d, h + 36);
 	return (avg, bbox);
+}
+
+Face.sxheight(f: self ref Face): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0;
+	d := fd.ttfdata;
+	if((o := sfnttable(d, "OS/2")) > 0 && o + 88 <= len d && getu16be(d, o) >= 2)
+		return geti16be(d, o + 86);
+	return 0;
 }
 
 # the offset of an sfnt table, 0 if the font has none
@@ -1176,11 +1221,33 @@ Gsub: adt {
 	data:	array of byte;
 	lookups:	array of ref Lookup;
 	features:	list of (string, array of int);	# tag, lookup indices
+	ftags:	array of string;	# the feature list, by index
+	flk:	array of array of int;	# each feature's lookups
+	fdef:	array of int;	# 1: in a script's default language system (all, if the font has no scripts)
+	plans:	list of ref Plan;	# substitute()'s, by its key
+	off:	int;		# the table
+	langs:	list of (string, array of int);	# fdef for a script and language system named, by the two tags
+	gclass:	int;		# GDEF's glyph classes (1 base, 2 ligature, 3 mark, 4 component), or 0
+	mattach:	int;		# its mark attachment classes, or 0
+	msets:	int;		# its mark glyph sets, or 0
+	fvar:	int;		# its FeatureVariations (GSUB 1.1), or 0
+};
+
+# The lookups a set of features applies, in lookup order, with each
+# one's value (an alternate's number)
+Plan: adt {
+	key:	string;
+	script, lang:	string;
+	vkey:	string;	# the FeatureVariations record taken, or ""
+	lk:	array of int;
+	val:	array of int;
 };
 
 Lookup: adt {
 	kind:	int;		# 1 single, 4 ligature, 0 other (not applied)
 	subs:	array of int;	# subtable offsets, extension lookups resolved
+	flag:	int;		# the lookup flag: which glyphs a context looks past
+	mset:	int;		# its mark filtering set, with flag 16r10
 };
 
 # GSUB and GPOS share a layout: a feature list naming lookups, each
@@ -1200,13 +1267,17 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 	for(i := 0; i < nl; i++) {
 		lo := llist + getu16be(data, llist + 2 + i*2);
 		if(lo + 6 > len data) {
-			lookups[i] = ref Lookup(0, nil);
+			lookups[i] = ref Lookup(0, nil, 0, 0);
 			continue;
 		}
 		kind := getu16be(data, lo);
+		flag := getu16be(data, lo + 2);
 		ns := getu16be(data, lo + 4);
 		if(lo + 6 + ns*2 > len data)
 			ns = 0;
+		mset := 0;
+		if(flag & 16r10 && lo + 6 + ns*2 + 2 <= len data)
+			mset = getu16be(data, lo + 6 + ns*2);
 		subs := array[ns] of int;
 		for(j := 0; j < ns; j++) {
 			so := lo + getu16be(data, lo + 6 + j*2);
@@ -1220,7 +1291,7 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 			if(so + 4 <= len data)
 				kind = getu16be(data, so + 2);
 		}
-		lookups[i] = ref Lookup(kind, subs);
+		lookups[i] = ref Lookup(kind, subs, flag, mset);
 	}
 	nf := getu16be(data, flist);
 	feats: list of (string, array of int);
@@ -1238,7 +1309,103 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 			li[j] = getu16be(data, fo + 4 + j*2);
 		feats = (tag, li) :: feats;
 	}
-	return ref Gsub(data, lookups, feats);
+	ftags := array[nf] of string;
+	flk := array[nf] of array of int;
+	for(i = 0; i < nf && flist + 2 + i*6 + 6 <= len data; i++) {
+		e := flist + 2 + i*6;
+		ftags[i] = string data[e:e+4];
+		fo := flist + getu16be(data, e + 4);
+		if(fo + 4 > len data)
+			continue;
+		cnt := getu16be(data, fo + 2);
+		if(fo + 4 + cnt*2 > len data)
+			continue;
+		li := array[cnt] of int;
+		for(j := 0; j < cnt; j++)
+			li[j] = getu16be(data, fo + 4 + j*2);
+		flk[i] = li;
+	}
+	(gc, ma, ms) := (0, 0, 0);
+	if((gd := sfnttable(data, "GDEF")) > 0 && gd + 12 <= len data) {
+		if((o := getu16be(data, gd + 4)) != 0)
+			gc = gd + o;
+		if((o = getu16be(data, gd + 10)) != 0)
+			ma = gd + o;
+		if(getu16be(data, gd + 2) >= 2 && gd + 14 <= len data && (o = getu16be(data, gd + 12)) != 0)
+			ms = gd + o;
+	}
+	fv := 0;
+	if(getu16be(data, off + 2) >= 1 && off + 14 <= len data && (o := getu32be(data, off + 10)) > 0 && off + o + 8 <= len data)
+		fv = off + o;
+	return ref Gsub(data, lookups, feats, ftags, flk, langfeats(data, off, nf, nil, nil), nil, off, nil, gc, ma, ms, fv);
+}
+
+
+# Which features a script's default language system names (or
+# requires): those a run of text takes when its language is not known.
+# A feature only a language names (locl for Serbian, Romanian) is not
+# one.  The script is the run's (an OpenType tag, "latn ", nil for
+# none known), else DFLT, else latn (as HarfBuzz falls back), else
+# every script; lang (a language system tag, "TRK ") chooses that
+# language's system where the script has one.  With no scripts at all,
+# every feature.
+langfeats(data: array of byte, off, nf: int, script, lang: string): array of int
+{
+	d := array[nf] of {* => 0};
+	sl := off + getu16be(data, off + 4);
+	any := 0;
+	if(getu16be(data, off + 4) != 0 && sl + 2 <= len data) {
+		ns := getu16be(data, sl);
+		# the script to take, by its record
+		sel := -1;
+		for(w := 0; w < 3 && sel < 0; w++) {
+			want := script;
+			case w {
+			1 =>	want = "DFLT";
+			2 =>	want = "latn";
+			}
+			if(want == nil)
+				continue;
+			for(i := 0; i < ns && sl + 2 + i*6 + 6 <= len data; i++)
+				if(string data[sl+2+i*6:sl+2+i*6+4] == want) {
+					sel = i;
+					break;
+				}
+		}
+		for(i := 0; i < ns && sl + 2 + i*6 + 6 <= len data; i++) {
+			if(sel >= 0 && i != sel)
+				continue;
+			so := sl + getu16be(data, sl + 2 + i*6 + 4);
+			if(so + 4 > len data)
+				continue;
+			lso := getu16be(data, so);
+			if(lang != nil) {
+				nls := getu16be(data, so + 2);
+				for(k := 0; k < nls && so + 4 + k*6 + 6 <= len data; k++)
+					if(string data[so+4+k*6:so+4+k*6+4] == lang) {
+						lso = getu16be(data, so + 4 + k*6 + 4);
+						break;
+					}
+			}
+			if(lso == 0)
+				continue;
+			ls := so + lso;
+			if(ls + 6 > len data)
+				continue;
+			any = 1;
+			req := getu16be(data, ls + 2);
+			if(req < nf)
+				d[req] = 1;
+			n := getu16be(data, ls + 4);
+			for(j := 0; j < n && ls + 6 + j*2 + 2 <= len data; j++)
+				if((fi := getu16be(data, ls + 6 + j*2)) < nf)
+					d[fi] = 1;
+		}
+	}
+	if(!any)
+		for(i := 0; i < nf; i++)
+			d[i] = 1;
+	return d;
 }
 
 # the coverage index of gid in the coverage table at off, or -1
@@ -1334,6 +1501,557 @@ Face.ligatures(f: self ref Face, gids: array of int, feats: list of string): (ar
 				(gids, cnt) = applylig(g.data, lk.subs[j], gids, cnt);
 		}
 	return (gids, cnt);
+}
+
+# The plan for a list of feature settings, in order, a later setting
+# of a tag replacing an earlier one: the lookups of the features turned
+# on, each once (with the first value that names it), by index, as
+# OpenType applies them.
+# The FeatureVariations record (OpenType 1.8) whose conditions the
+# normalised coordinates meet, the first: its offset to its feature
+# table substitution, or -1
+fvrecord(g: ref Gsub, coords: array of real): int
+{
+	data := g.data;
+	fv := g.fvar;
+	if(fv <= 0 || fv + 8 > len data)
+		return -1;
+	n := getu32be(data, fv + 4);
+	for(r := 0; r < n && fv + 8 + r*8 + 8 <= len data; r++) {
+		cs := fv + getu32be(data, fv + 8 + r*8);
+		ok := 1;
+		if(cs + 2 > len data)
+			continue;
+		nc := getu16be(data, cs);
+		for(c := 0; c < nc && ok; c++) {
+			if(cs + 2 + c*4 + 4 > len data) {
+				ok = 0;
+				break;
+			}
+			co := cs + getu32be(data, cs + 2 + c*4);
+			if(co + 8 > len data || getu16be(data, co) != 1) {
+				ok = 0;
+				break;
+			}
+			ax := getu16be(data, co + 2);
+			lo := real s16(getu16be(data, co + 4)) / 16384.0;
+			hi := real s16(getu16be(data, co + 6)) / 16384.0;
+			v := 0.0;
+			if(coords != nil && ax < len coords)
+				v = coords[ax];
+			if(v < lo || v > hi)
+				ok = 0;
+		}
+		if(ok)
+			return fv + getu32be(data, fv + 8 + r*8 + 4);
+	}
+	return -1;
+}
+
+s16(v: int): int
+{
+	if(v >= 16r8000)
+		v -= 16r10000;
+	return v;
+}
+
+plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string, coords: array of real): ref Plan
+{
+	vkey := "";
+	flk := g.flk;
+	fts := -1;
+	if(g.fvar > 0 && (fts = fvrecord(g, coords)) >= 0)
+		vkey = string fts;
+	for(pl := g.plans; pl != nil; pl = tl pl)
+		if((hd pl).key == key && (hd pl).script == script && (hd pl).lang == lang && (hd pl).vkey == vkey)
+			return hd pl;
+	if(fts >= 0) {
+		# the alternate feature tables of the record
+		data := g.data;
+		if(fts + 6 <= len data) {
+			flk = array[len g.flk] of array of int;
+			flk[0:] = g.flk;
+			ns := getu16be(data, fts + 4);
+			for(k := 0; k < ns && fts + 6 + k*6 + 6 <= len data; k++) {
+				fi := getu16be(data, fts + 6 + k*6);
+				fo := fts + getu32be(data, fts + 6 + k*6 + 2);
+				if(fi >= len flk || fo + 4 > len data)
+					continue;
+				cnt := getu16be(data, fo + 2);
+				if(fo + 4 + cnt*2 > len data)
+					continue;
+				li := array[cnt] of int;
+				for(j := 0; j < cnt; j++)
+					li[j] = getu16be(data, fo + 4 + j*2);
+				flk[fi] = li;
+			}
+		}
+	}
+	fdef := g.fdef;
+	if(script != nil || lang != nil) {
+		sk := script + "/" + lang;
+		ll: list of (string, array of int);
+		for(ll = g.langs; ll != nil; ll = tl ll)
+			if((hd ll).t0 == sk)
+				break;
+		if(ll == nil) {
+			g.langs = (sk, langfeats(g.data, g.off, len g.ftags, script, lang)) :: g.langs;
+			ll = g.langs;
+		}
+		fdef = (hd ll).t1;
+	}
+	nl := len g.lookups;
+	val := array[nl] of {* => 0};
+	for(i := 0; i < len g.ftags; i++) {
+		if(!fdef[i] || flk[i] == nil)
+			continue;
+		v := 0;
+		if(g.ftags[i] == "rvrn")
+			v = 1;	# required, with variations
+		for(l := feats; l != nil; l = tl l)
+			if((hd l).t0 == g.ftags[i])
+				v = (hd l).t1;
+		if(v <= 0)
+			continue;
+		li := flk[i];
+		for(j := 0; j < len li; j++)
+			if(li[j] < nl && val[li[j]] == 0)
+				val[li[j]] = v;
+	}
+	n := 0;
+	for(i = 0; i < nl; i++)
+		if(val[i] > 0 && applied(g.lookups[i].kind))
+			n++;
+	p := ref Plan(key, script, lang, vkey, array[n] of int, array[n] of int);
+	n = 0;
+	for(i = 0; i < nl; i++)
+		if(val[i] > 0 && applied(g.lookups[i].kind)) {
+			p.lk[n] = i;
+			p.val[n++] = val[i];
+		}
+	g.plans = p :: g.plans;
+	return p;
+}
+
+# the lookup types substitute() applies: single, alternate, ligature
+applied(kind: int): int
+{
+	return kind == 1 || kind == 3 || kind == 4 || kind == 5 || kind == 6;
+}
+
+Face.substitute(f: self ref Face, gids: array of int, feats: list of (string, int), script, lang, key: string): (array of int, array of int)
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.gsub == nil || len gids == 0)
+		return (gids, nil);
+	g := fd.gsub;
+	p := plan(g, feats, script, lang, key, fd.coords);
+	if(len p.lk == 0)
+		return (gids, nil);
+	out := gids;
+	cnt: array of int;
+	data := g.data;
+	for(i := 0; i < len p.lk; i++) {
+		lk := g.lookups[p.lk[i]];
+		case lk.kind {
+		1 or 3 =>
+			# at each glyph, the first subtable that covers it
+			for(k := 0; k < len out; k++)
+				for(j := 0; j < len lk.subs; j++) {
+					ng := single(data, lk.kind, lk.subs[j], out[k], p.val[i]);
+					if(ng < 0)
+						continue;
+					if(ng != out[k]) {
+						if(out == gids) {
+							out = array[len gids] of int;
+							out[0:] = gids;
+						}
+						out[k] = ng;
+					}
+					break;
+				}
+		4 =>
+			for(j := 0; j < len lk.subs && len out > 1; j++) {
+				if(cnt == nil)
+					cnt = array[len out] of {* => 1};
+				(out, cnt) = applylig(data, lk.subs[j], out, cnt);
+			}
+		5 or 6 =>
+			if(out == gids) {
+				out = array[len gids] of int;
+				out[0:] = gids;
+			}
+			if(cnt == nil)
+				cnt = array[len out] of {* => 1};
+			for(k := 0; k < len out; ) {
+				n := 0;
+				if(!skipg(g, lk, out[k]))
+					(out, cnt, n) = context(g, lk, out, cnt, k, p.val[i], 0);
+				if(n > 0)
+					k += n;
+				else
+					k++;
+			}
+		}
+	}
+	if(cnt != nil && len cnt == len gids)
+		cnt = nil;
+	return (out, cnt);
+}
+
+# whether a lookup's flag has a context look past gid
+skipg(g: ref Gsub, lk: ref Lookup, gid: int): int
+{
+	f := lk.flag;
+	if((f & 16rFF1E) == 0 || g.gclass == 0)
+		return 0;
+	c := classof(g.data, g.gclass, gid);
+	if(f & 2 && c == 1 || f & 4 && c == 2 || f & 8 && c == 3)
+		return 1;
+	if(c == 3) {
+		if(f & 16r10) {
+			if(g.msets != 0 && g.msets + 4 + lk.mset*4 + 4 <= len g.data && lk.mset < getu16be(g.data, g.msets + 2))
+				return coverage(g.data, g.msets + getu32be(g.data, g.msets + 4 + lk.mset*4), gid) < 0;
+		} else if(f & 16rFF00 && g.mattach != 0)
+			return classof(g.data, g.mattach, gid) != (f >> 8);
+	}
+	return 0;
+}
+
+
+# The positions of n glyphs from p (not counting p) going dir (1, -1),
+# looking past those the lookup skips, each matched by the u16 at
+# a + 2*j: a glyph (how 0), a class of the class table cd (1), a
+# coverage table at base cd plus the value (2); nil if they are not
+# there or do not match.  With n 0, an empty array.
+seqmatch(g: ref Gsub, lk: ref Lookup, out: array of int, p, dir, n, how, a, cd: int): array of int
+{
+	data := g.data;
+	if(a + n*2 > len data)
+		return nil;
+	r := array[n] of int;
+	for(j := 0; j < n; j++) {
+		p += dir;
+		while(p >= 0 && p < len out && skipg(g, lk, out[p]))
+			p += dir;
+		if(p < 0 || p >= len out)
+			return nil;
+		v := getu16be(data, a + 2*j);
+		case how {
+		0 =>	if(out[p] != v) return nil;
+		1 =>	if(classof(data, cd, out[p]) != v) return nil;
+		* =>	if(coverage(data, cd + v, out[p]) < 0) return nil;
+		}
+		r[j] = p;
+	}
+	return r;
+}
+
+# A contextual (5) or chained contextual (6) lookup at glyph k: its
+# first rule that matches there, its lookups applied to the input's
+# glyphs; the arrays after, and how many glyphs the input took (0: no
+# rule matched).
+context(g: ref Gsub, lk: ref Lookup, out, cnt: array of int, k, val, depth: int): (array of int, array of int, int)
+{
+	data := g.data;
+	for(j := 0; j < len lk.subs; j++) {
+		so := lk.subs[j];
+		if(so + 6 > len data)
+			continue;
+		fmt := getu16be(data, so);
+		pos: array of int;
+		rec := -1;
+		nrec := 0;
+		if(fmt == 3) {
+			if(lk.kind == 5) {
+				ni := getu16be(data, so + 2);
+				nrec = getu16be(data, so + 4);
+				if(ni < 1 || coverage(data, so + getu16be(data, so + 6), out[k]) < 0)
+					continue;
+				pos = seqmatch(g, lk, out, k, 1, ni-1, 2, so + 8, so);
+				rec = so + 6 + ni*2;
+			} else {
+				nb := getu16be(data, so + 2);
+				ia := so + 4 + nb*2;
+				if(ia + 2 > len data)
+					continue;
+				ni := getu16be(data, ia);
+				la := ia + 2 + ni*2;
+				if(ni < 1 || la + 2 > len data || coverage(data, so + getu16be(data, ia + 2), out[k]) < 0)
+					continue;
+				nl := getu16be(data, la);
+				ra := la + 2 + nl*2;
+				if(ra + 2 > len data)
+					continue;
+				if(seqmatch(g, lk, out, k, -1, nb, 2, so + 4, so) == nil)
+					continue;
+				pos = seqmatch(g, lk, out, k, 1, ni-1, 2, ia + 4, so);
+				if(pos == nil)
+					continue;
+				last := k;
+				if(len pos > 0)
+					last = pos[len pos - 1];
+				if(seqmatch(g, lk, out, last, 1, nl, 2, la + 2, so) == nil)
+					continue;
+				nrec = getu16be(data, ra);
+				rec = ra + 2;
+			}
+			if(pos == nil)
+				continue;
+		} else if(fmt == 1 || fmt == 2) {
+			ci := coverage(data, so + getu16be(data, so + 2), out[k]);
+			if(ci < 0)
+				continue;
+			(how, nsets, sets) := (0, 0, 0);
+			(bcd, icd, lcd) := (0, 0, 0);
+			idx := ci;
+			if(lk.kind == 5) {
+				if(fmt == 1)
+					(nsets, sets) = (getu16be(data, so + 4), so + 6);
+				else {
+					icd = so + getu16be(data, so + 4);
+					(nsets, sets, how) = (getu16be(data, so + 6), so + 8, 1);
+				}
+			} else {
+				if(fmt == 1)
+					(nsets, sets) = (getu16be(data, so + 4), so + 6);
+				else {
+					if(so + 12 > len data)
+						continue;
+					bcd = so + getu16be(data, so + 4);
+					icd = so + getu16be(data, so + 6);
+					lcd = so + getu16be(data, so + 8);
+					(nsets, sets, how) = (getu16be(data, so + 10), so + 12, 1);
+				}
+			}
+			if(how == 1)
+				idx = classof(data, icd, out[k]);
+			if(idx < 0 || idx >= nsets || sets + idx*2 + 2 > len data || getu16be(data, sets + idx*2) == 0)
+				continue;
+			rs := so + getu16be(data, sets + idx*2);
+			if(rs + 2 > len data)
+				continue;
+			nr := getu16be(data, rs);
+			for(m := 0; m < nr && rs + 2 + m*2 + 2 <= len data && rec < 0; m++) {
+				ro := rs + getu16be(data, rs + 2 + m*2);
+				if(ro + 4 > len data)
+					continue;
+				if(lk.kind == 5) {
+					ni := getu16be(data, ro);
+					if(ni < 1)
+						continue;
+					pos = seqmatch(g, lk, out, k, 1, ni-1, how, ro + 4, icd);
+					if(pos != nil) {
+						nrec = getu16be(data, ro + 2);
+						rec = ro + 4 + (ni-1)*2;
+					}
+				} else {
+					nb := getu16be(data, ro);
+					ia := ro + 2 + nb*2;
+					if(ia + 2 > len data)
+						continue;
+					ni := getu16be(data, ia);
+					la := ia + 2 + (ni-1)*2;
+					if(ni < 1 || la + 2 > len data)
+						continue;
+					nl := getu16be(data, la);
+					ra := la + 2 + nl*2;
+					if(ra + 2 > len data)
+						continue;
+					if(seqmatch(g, lk, out, k, -1, nb, how, ro + 2, bcd) == nil)
+						continue;
+					pos = seqmatch(g, lk, out, k, 1, ni-1, how, ia + 2, icd);
+					if(pos == nil)
+						continue;
+					last := k;
+					if(len pos > 0)
+						last = pos[len pos - 1];
+					if(seqmatch(g, lk, out, last, 1, nl, how, la + 2, lcd) == nil) {
+						pos = nil;
+						continue;
+					}
+					nrec = getu16be(data, ra);
+					rec = ra + 2;
+				}
+			}
+			if(rec < 0)
+				continue;
+		} else
+			continue;
+		# the input's positions, k first
+		ip := array[len pos + 1] of int;
+		ip[0] = k;
+		ip[1:] = pos;
+		took := ip[len ip - 1] - k + 1;
+		for(m := 0; m < nrec && rec + m*4 + 4 <= len data; m++) {
+			si := getu16be(data, rec + m*4);
+			li := getu16be(data, rec + m*4 + 2);
+			if(si >= len ip || li >= len g.lookups)
+				continue;
+			at := ip[si];
+			if(at >= len out)
+				continue;
+			sub := g.lookups[li];
+			case sub.kind {
+			1 or 3 =>
+				for(q := 0; q < len sub.subs; q++) {
+					ng := single(data, sub.kind, sub.subs[q], out[at], val);
+					if(ng >= 0) {
+						out[at] = ng;
+						break;
+					}
+				}
+			4 =>
+				for(q := 0; q < len sub.subs; q++) {
+					(no, nc, nn) := lig1(g, sub, sub.subs[q], out, cnt, at);
+					if(nn > 1) {
+						(out, cnt) = (no, nc);
+						for(t := si+1; t < len ip; t++)
+							ip[t] -= nn - 1;
+						took -= nn - 1;
+						break;
+					}
+				}
+			5 or 6 =>
+				if(depth < 4) {
+					n0 := len out;
+					(out, cnt, nil) = context(g, sub, out, cnt, at, val, depth+1);
+					took -= n0 - len out;
+				}
+			}
+		}
+		if(took < 1)
+			took = 1;
+		return (out, cnt, took);
+	}
+	return (out, cnt, 0);
+}
+
+ligwith(f: ref Face, gid: int): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.gsub == nil || gid < 0)
+		return 0;
+	g := fd.gsub;
+	data := g.data;
+	# the lookups of the ligature features on by default
+	on := array[len g.lookups] of {* => 0};
+	for(t := 0; t < len g.ftags; t++)
+		if(g.flk[t] != nil && (g.ftags[t] == "liga" || g.ftags[t] == "clig" || g.ftags[t] == "rlig"))
+			for(j := 0; j < len g.flk[t]; j++)
+				if(g.flk[t][j] < len on)
+					on[g.flk[t][j]] = 1;
+	for(i := 0; i < len g.lookups; i++) {
+		lk := g.lookups[i];
+		if(lk == nil || lk.kind != 4 || !on[i])
+			continue;
+		for(j := 0; j < len lk.subs; j++) {
+			so := lk.subs[j];
+			if(so + 6 > len data || getu16be(data, so) != 1)
+				continue;
+			nsets := getu16be(data, so + 4);
+			for(c := 0; c < nsets && so + 6 + c*2 + 2 <= len data; c++) {
+				seto := so + getu16be(data, so + 6 + c*2);
+				if(seto + 2 > len data)
+					continue;
+				nlig := getu16be(data, seto);
+				first := 0;	# the set is the space's: its ligatures begin with it
+				if(coverage(data, so + getu16be(data, so + 2), gid) == c)
+					first = 1;
+				for(k := 0; k < nlig && seto + 4 + k*2 <= len data; k++) {
+					lo := seto + getu16be(data, seto + 2 + k*2);
+					if(lo + 4 > len data)
+						continue;
+					nc := getu16be(data, lo + 2);
+					# (a space and a mark is no ligature of words:
+					# DejaVu's)
+					if(first && nc >= 2 && lo + 6 <= len data && (g.gclass == 0 || classof(data, g.gclass, getu16be(data, lo + 4)) != 3))
+						return 1;
+					for(m := 1; m < nc && lo + 4 + m*2 <= len data; m++)
+						if(getu16be(data, lo + 4 + (m-1)*2) == gid)
+							return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+# a ligature subtable at glyph at alone, looking past what the lookup
+# skips (those glyphs stay, after the ligature): the arrays after and
+# how many glyphs it took (1: none)
+lig1(g: ref Gsub, lk: ref Lookup, so: int, gids, cnt: array of int, at: int): (array of int, array of int, int)
+{
+	data := g.data;
+	if(so + 6 > len data || getu16be(data, so) != 1)
+		return (gids, cnt, 1);
+	ci := coverage(data, so + getu16be(data, so + 2), gids[at]);
+	if(ci < 0 || ci >= getu16be(data, so + 4) || so + 6 + ci*2 + 2 > len data)
+		return (gids, cnt, 1);
+	seto := so + getu16be(data, so + 6 + ci*2);
+	if(seto + 2 > len data)
+		return (gids, cnt, 1);
+	nlig := getu16be(data, seto);
+	for(k := 0; k < nlig && seto + 4 + k*2 <= len data; k++) {
+		lo := seto + getu16be(data, seto + 2 + k*2);
+		if(lo + 4 > len data)
+			continue;
+		nc := getu16be(data, lo + 2);
+		if(nc < 2)
+			continue;
+		pos := seqmatch(g, lk, gids, at, 1, nc-1, 0, lo + 4, 0);
+		if(pos == nil)
+			continue;
+		# the ligature at at; the components gone; skipped glyphs kept
+		out := array[len gids - (nc-1)] of int;
+		oc := array[len out] of int;
+		n := 0;
+		q := 0;
+		for(i := 0; i < len gids; i++) {
+			if(q < len pos && i == pos[q]) {
+				oc[at] += cnt[i];
+				q++;
+				continue;
+			}
+			if(i == at) {
+				out[n] = getu16be(data, lo);
+				oc[n] = cnt[i];
+				at = n;
+			} else {
+				out[n] = gids[i];
+				oc[n] = cnt[i];
+			}
+			n++;
+		}
+		return (out, oc, nc);
+	}
+	return (gids, cnt, 1);
+}
+
+# a single (1) or alternate (3) substitution subtable's glyph for gid,
+# or -1 when it does not cover gid: an alternate's value is its
+# number, from 1 (one past its count leaves the glyph)
+single(data: array of byte, kind, so, gid, val: int): int
+{
+	if(so + 6 > len data)
+		return -1;
+	fmt := getu16be(data, so);
+	ci := coverage(data, so + getu16be(data, so + 2), gid);
+	if(ci < 0)
+		return -1;
+	if(kind == 1) {
+		if(fmt == 1)
+			return (gid + getu16be(data, so + 4)) & 16rFFFF;
+		if(fmt == 2 && ci < getu16be(data, so + 4) && so + 6 + ci*2 + 2 <= len data)
+			return getu16be(data, so + 6 + ci*2);
+		return -1;
+	}
+	if(fmt != 1 || ci >= getu16be(data, so + 4) || so + 6 + ci*2 + 2 > len data)
+		return -1;
+	aset := so + getu16be(data, so + 6 + ci*2);
+	if(aset + 2 > len data || val > getu16be(data, aset) || aset + 2 + val*2 > len data)
+		return gid;
+	return getu16be(data, aset + 2 + (val-1)*2);
 }
 
 # a ligature subtable (format 1) over a run of glyphs: at each glyph
@@ -1448,6 +2166,15 @@ matkey(m: array of real, upem: int): array of int
 	for(i := 0; i < 4; i++)
 		k[i] = int (m[i] * real upem * 64.0);	# int of a real rounds
 	return k;
+}
+
+# The matrix a key stands for
+keymat(k: array of int, upem: int): array of real
+{
+	m := array[4] of real;
+	for(i := 0; i < 4; i++)
+		m[i] = real k[i] / (real upem * 64.0);
+	return m;
 }
 
 cachehash(faceidx, gid: int, k: array of int, phase: int): int
@@ -2921,7 +3648,8 @@ parsecff(data: array of byte): (ref FaceData, string)
 		nil, nil,		# gsub, gpos
 		nil, 0, 0, nil, nil,	# no variations
 		sids, strings, nil, nil,
-		nil, nil
+		nil, nil,
+		nil			# cmap32
 	);
 
 	return (fd, nil);
@@ -3532,8 +4260,9 @@ parsettf(data: array of byte): (ref FaceData, string)
 
 	# Parse cmap table
 	ttfcmap: array of int;
+	cmap32: array of (int, int, int);
 	if(cmapoff != 0 && cmaplen > 0)
-		ttfcmap = parsettfcmap(data, cmapoff, cmaplen);
+		(ttfcmap, cmap32) = parsettfcmap(data, cmapoff, cmaplen);
 
 	# 'kern' (version 0): the first horizontal format 0 subtable
 	kernpairs := 0;
@@ -3598,7 +4327,8 @@ parsettf(data: array of byte): (ref FaceData, string)
 		nil,
 		nil,
 		nil, nil, nil, nil,	# no glyph names
-		nil, nil
+		nil, nil,
+		cmap32			# cmap32
 	);
 
 	return (fd, nil);
@@ -3633,10 +4363,11 @@ parseotf(data: array of byte): (ref FaceData, string)
 	(fd, err) := parsecff(data[cffoff:cffoff + cfflen]);
 	if(fd == nil)
 		return (nil, err);
+	fd.ttfdata = data;	# its tables, for OS/2 (isttf stays 0: the outlines are CFF's)
 	fd.gsub = parsegsub(data, gsuboff, 7);
 	fd.gpos = parsegsub(data, gposoff, 9);
 	if(cmaplen > 0)
-		fd.ttfcmap = parsettfcmap(data, cmapoff, cmaplen);
+		(fd.ttfcmap, fd.cmap32) = parsettfcmap(data, cmapoff, cmaplen);
 	if(headoff != 0 && hheaoff != 0 && hheaoff + 8 <= len data) {
 		upem := getu16be(data, headoff + 18);
 		if(upem > 0) {
@@ -3650,11 +4381,12 @@ parseotf(data: array of byte): (ref FaceData, string)
 	return (fd, nil);
 }
 
-# Parse cmap table — build charcode → GID lookup
-parsettfcmap(data: array of byte, cmapoff, cmaplen: int): array of int
+# Parse cmap table — build charcode → GID lookup: the Basic
+# Multilingual Plane as an array, and a format 12 table's groups past it
+parsettfcmap(data: array of byte, cmapoff, cmaplen: int): (array of int, array of (int, int, int))
 {
 	if(cmapoff + 4 > len data)
-		return nil;
+		return (nil, nil);
 
 	numsubtables := getu16be(data, cmapoff + 2);
 
@@ -3668,8 +4400,13 @@ parsettfcmap(data: array of byte, cmapoff, cmaplen: int): array of int
 		platformID := getu16be(data, recoff);
 		encodingID := getu16be(data, recoff + 2);
 		subtableoff := getu32be(data, recoff + 4);
+		# the whole of Unicode first (format 12, as emoji need)
+		sf := -1;
+		if(subtableoff >= 0 && cmapoff + subtableoff + 2 <= len data)
+			sf = getu16be(data, cmapoff + subtableoff);
 		prio := 0;
-		if(platformID == 3 && encodingID == 1) prio = 4;
+		if(sf == 12 && (platformID == 3 && encodingID == 10 || platformID == 0)) prio = 6;
+		else if(platformID == 3 && encodingID == 1) prio = 4;
 		else if(platformID == 0) prio = 3;
 		else if(platformID == 1 && encodingID == 0) prio = 2;
 		else prio = 1;
@@ -3680,19 +4417,97 @@ parsettfcmap(data: array of byte, cmapoff, cmaplen: int): array of int
 	}
 
 	if(bestoff == 0 || bestoff + 2 > len data)
-		return nil;
+		return (nil, nil);
 
 	format := getu16be(data, bestoff);
 	case format {
 	0 =>
-		return parsecmapfmt0(data, bestoff);
+		return (parsecmapfmt0(data, bestoff), nil);
 	4 =>
-		return parsecmapfmt4(data, bestoff);
+		return (parsecmapfmt4(data, bestoff), nil);
 	6 =>
-		return parsecmapfmt6(data, bestoff);
+		return (parsecmapfmt6(data, bestoff), nil);
+	12 =>
+		return parsecmapfmt12(data, bestoff);
 	* =>
-		return nil;
+		return (nil, nil);
 	}
+}
+
+# cmap format 12: segmented coverage, 32-bit codes in groups of
+# (first, last, first GID); the BMP's in the array, the rest kept as groups
+MAXGROUPS: con 65536;
+parsecmapfmt12(data: array of byte, off: int): (array of int, array of (int, int, int))
+{
+	if(off + 16 > len data)
+		return (nil, nil);
+	ngroups := getu32be(data, off + 12);
+	if(ngroups < 0 || ngroups > MAXGROUPS || off + 16 + ngroups*12 > len data)
+		return (nil, nil);
+	maxcode := 255;
+	nbig := 0;
+	for(i := 0; i < ngroups; i++) {
+		g := off + 16 + i*12;
+		first := getu32be(data, g);
+		last := getu32be(data, g + 4);
+		if(first < 0 || last < first || last > 16r10FFFF)
+			continue;
+		if(first <= 16rFFFF) {
+			e := last;
+			if(e > 16rFFFF)
+				e = 16rFFFF;
+			if(e > maxcode)
+				maxcode = e;
+		}
+		if(last > 16rFFFF)
+			nbig++;
+	}
+	cmap := array[maxcode + 1] of { * => -1 };
+	big32 := array[nbig] of (int, int, int);
+	nb := 0;
+	for(i = 0; i < ngroups; i++) {
+		g := off + 16 + i*12;
+		first := getu32be(data, g);
+		last := getu32be(data, g + 4);
+		gid := getu32be(data, g + 8);
+		if(first < 0 || last < first || last > 16r10FFFF || gid < 0)
+			continue;
+		for(c := first; c <= last && c <= maxcode; c++)
+			if(gid + (c - first) > 0)
+				cmap[c] = gid + (c - first);
+		if(last > 16rFFFF && nb < nbig) {
+			f := first;
+			if(f <= 16rFFFF) {
+				gid += 16r10000 - f;
+				f = 16r10000;
+			}
+			big32[nb++] = (f, last, gid);
+		}
+	}
+	big32 = big32[0:nb];
+	# by first code, for the search (a font should have them so already)
+	for(i = 1; i < nb; i++)
+		for(j := i; j > 0 && big32[j-1].t0 > big32[j].t0; j--)
+			(big32[j-1], big32[j]) = (big32[j], big32[j-1]);
+	return (cmap, big32);
+}
+
+# the GID a format 12 table's groups give a code past U+FFFF, else -1
+cmap32gid(g: array of (int, int, int), c: int): int
+{
+	lo := 0;
+	hi := len g;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		(first, last, gid) := g[m];
+		if(c < first)
+			hi = m;
+		else if(c > last)
+			lo = m + 1;
+		else
+			return gid + (c - first);
+	}
+	return -1;
 }
 
 # cmap format 0: byte encoding table (256 entries)

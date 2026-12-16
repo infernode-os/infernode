@@ -1,0 +1,70 @@
+.TH SPOKEN 2
+.SH NAME
+spoken \- text as it is to be said
+.SH SYNOPSIS
+.EX
+include "spoken.m";
+spoken := load Spoken Spoken->PATH;
+
+spoken: fn(text: string): string;
+.EE
+.SH DESCRIPTION
+.B Spoken
+gives text written to be read as a person would say it, for a voice
+that would otherwise say the marks and the digits.
+.IR Speech (4)
+passes everything it says through it, whatever the engine and voice.
+.PP
+Markdown's marks go: a heading's
+.BR # ,
+a list's
+.B -
+or
+.BR * ,
+a quote's
+.BR > ,
+emphasis
+.RB ( ** ,
+.BR __ ,
+.B *
+or
+.B _
+around a word), backquotes, a table's bars (its cells are said with
+commas between, its rule not at all); a link
+.BI [ text ]( address )
+is its text.
+Each line of several ends as a sentence does.
+.PP
+Within a line: a date written
+.B 2026-12-11
+is
+.BR "the 11th of December 2026" ,
+and a
+.B T
+between it and a time is
+.BR at ;
+money with its small change,
+.BR £5.50 ,
+.B $3.20
+or
+.BR €7.05 ,
+is
+.BR "5 pounds 50" ,
+.B "3 dollars 20"
+and
+.BR "7 euros and 5 cents" ;
+.B 21°C
+is
+.BR "21 degrees Celsius" ;
+a web address is its site's name
+.RB ( https://www.example.com/a/b
+is
+.BR example.com ).
+.PP
+Nothing else is changed: a number, a time of day, a telephone number,
+a sum without small change and a date written with slashes are left
+for the voice, which says them its own way.
+.SH SOURCE
+.B /appl/lib/spoken.b
+.SH SEE ALSO
+.IR speech (4)

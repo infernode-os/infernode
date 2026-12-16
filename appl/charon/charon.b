@@ -124,15 +124,30 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	headless := 0;
 	mnt := "/mnt/charon";
+	spec := Charonfs->SPEC;
 	w := 1024;
 	h := 768;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
-	arg->setusage("web [-h] [-m mountpoint] [-g wxh] [url]");
+	arg->setusage("web [-h] [-m mountpoint] [-n name] [-g wxh] [url]");
 	while((o := arg->opt()) != 0)
 		case o {
 		'h' =>	headless = 1;
 		'm' =>	mnt = arg->earg();
+		'n' =>
+			# a session of its own name, #scharon.name/fs, so a machine
+			# can run several (one per task or agent) side by side
+			name := arg->earg();
+			for(i := 0; i < len name; i++)
+				case name[i] {
+				'a' to 'z' or 'A' to 'Z' or '0' to '9' or '-' or '_' =>
+					;
+				* =>
+					arg->usage();
+				}
+			if(name == "")
+				arg->usage();
+			spec += "." + name;
 		'g' =>
 			(n, l) := sys->tokenize(arg->earg(), "x");
 			if(n != 2)
@@ -156,7 +171,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	if(headless) {
 		display = Display.allocate(nil);
-		start(w, h, mnt);
+		start(w, h, mnt, spec);
 		ev := sess.listen();
 		nodevices();
 		sess.open(url);
@@ -185,7 +200,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tkclient->startinput(top, "kbd" :: "ptr" :: nil);
 	tk->cmd(top, "update");
 	(vw, vh) = viewsize();
-	start(vw, vh, mnt);
+	start(vw, vh, mnt, spec);
 	ev := sess.listen();
 	nodevices();
 	sess.open(url);
@@ -224,7 +239,7 @@ nodevices()
 	sys->pctl(Sys->NODEVS, nil);
 }
 
-start(w, h: int, mnt: string)
+start(w, h: int, mnt, spec: string)
 {
 	if((err := browser->init(display)) != nil || (err = charonfs->init()) != nil)
 		fatal(err);
@@ -233,7 +248,7 @@ start(w, h: int, mnt: string)
 	if((err = charonfs->serve(browser, sess, display, mnt)) != nil)
 		sys->fprint(stderr, "web: %s\n", err);
 	# for name spaces other than this one, Veltro's included
-	(nil, perr) := charonfs->post(Charonfs->SPEC);
+	(nil, perr) := charonfs->post(spec);
 	if(perr != nil)
 		sys->fprint(stderr, "web: post: %s\n", perr);
 }

@@ -1,43 +1,35 @@
 #!/dis/sh.dis
-# speech9p ctl must not let an agent namespace reconfigure host commands,
-# API endpoints, or unsafe command-backed names.
+# speech9p's ctl (speech(4)) takes only its settings: what would choose
+# a host command, an API endpoint or a key is no setting and is refused
+# as an error, a model that is not a plain name is refused, and neither
+# changes what ctl reads.  The host programs are speechcmd's, fixed by
+# its options at start (tests/host/speech_test.sh); agents are given no
+# ctl (speech_capability_test).
 load std
 path=(/dis .)
-/dis/veltro/speech9p.dis -m /tmp/speech9p-security >[2] /dev/null &
+m=/tmp/speech9p-security
+mkdir -p $m
+/dis/veltro/speech9p.dis -s /tmp/speech9p-security.set -m $m >[2] /dev/null &
 sleep 1
 
-echo voice safevoice > /tmp/speech9p-security/ctl
-cfg := `{cat /tmp/speech9p-security/ctl}
-if {! ~ $"cfg *'voice safevoice'*} {
-	echo 'SPEECH9P-SECURITY FAIL: safe voice was not applied'
+fn bad {
+	echo 'SPEECH9P-SECURITY FAIL:' $*
 	kill Speech9p Styx > /dev/null >[2] /dev/null
 	raise fail:speech9p-security
 }
 
-echo 'voice bad;touch' > /tmp/speech9p-security/ctl
-cfg = `{cat /tmp/speech9p-security/ctl}
-if {! ~ $"cfg *'voice safevoice'*} {
-	echo 'SPEECH9P-SECURITY FAIL: unsafe voice replaced safe voice'
-	kill Speech9p Styx > /dev/null >[2] /dev/null
-	raise fail:speech9p-security
-}
-if {~ $"cfg *'bad;touch'*} {
-	echo 'SPEECH9P-SECURITY FAIL: unsafe voice reflected in config'
-	kill Speech9p Styx > /dev/null >[2] /dev/null
-	raise fail:speech9p-security
-}
+echo duplex full > $m/ctl >[2] /dev/null
+cfg := `{cat $m/ctl}
+if {! ~ $"cfg *'duplex full'*} {bad a setting was not applied: $"cfg}
 
-before := `{cat /tmp/speech9p-security/ctl}
-echo 'cmdtts touch /tmp/speech9p-owned' > /tmp/speech9p-security/ctl
-echo 'apiurl https://attacker.invalid/v1' > /tmp/speech9p-security/ctl
-echo 'apikey secret' > /tmp/speech9p-security/ctl
-echo 'piperbin touch' > /tmp/speech9p-security/ctl
-after := `{cat /tmp/speech9p-security/ctl}
-if {! ~ $"before $"after} {
-	echo 'SPEECH9P-SECURITY FAIL: startup-only config changed'
-	kill Speech9p Styx > /dev/null >[2] /dev/null
-	raise fail:speech9p-security
+before := `{cat $m/ctl}
+for c in 'cmdtts touch /tmp/speech9p-owned' 'apiurl https://attacker.invalid/v1' 'apikey secret' 'piperbin touch' 'model bad;touch' 'model ../x' 'duplex sideways' {
+	if {echo $c > $m/ctl >[2] /dev/null} {bad taken: $c}
 }
+after := `{cat $m/ctl}
+if {! ~ $"before $"after} {bad refused commands changed the settings: $"after}
+if {~ $"after *'bad;touch'*} {bad an unsafe model reflected in ctl}
+if {ftest -e /tmp/speech9p-owned} {bad a host command ran}
 
 kill Speech9p Styx > /dev/null >[2] /dev/null
 echo SPEECH9P-SECURITY PASS

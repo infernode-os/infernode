@@ -20,6 +20,7 @@ TARG=\
 	gps_capability_test.dis\
 	vision_capability_test.dis\
 	audit_canon_test.dis\
+	speech_capability_test.dis\
 	auditchain_test.dis\
 	auditprov_test.dis\
 	auditsign_test.dis\
@@ -47,6 +48,10 @@ TARG=\
 	tooluse_test.dis\
 	awk_test.dis\
 	asyncio_test.dis\
+	speechfake.dis\
+	mickeytap.dis\
+	webrefuse.dis\
+	audiodev_test.dis\
 	bthci_test.dis\
 	l2cap_test.dis\
 	sdp_test.dis\
@@ -79,6 +84,8 @@ TARG=\
 	destructor_test.dis\
 	dial_test.dis\
 	dialnorm_test.dis\
+	dialspeech_test.dis\
+	spoken_test.dis\
 	edit_test.dis\
 	editor_test.dis\
 	example_test.dis\
@@ -337,7 +344,6 @@ TARG=\
 	sed_test.dis\
 	sort_test.dis\
 	spawn_test.dis\
-	speech9p_say_test.dis\
 	task_concurrent_probe.dis\
 	task_consistency_test.dis\
 	taskparse_test.dis\
@@ -611,6 +617,8 @@ SYSMODULES=\
 	convcs.m\
 	dhcp.m\
 	dialnorm.m\
+	dialspeech.m\
+	spoken.m\
 	dis.m\
 	encoding.m\
 	ethcrypto.m\
@@ -682,6 +690,7 @@ SYSMODULES=\
 	wallet.m\
 	debug.m\
 	ics.m\
+	mickey.m\
 
 DISBIN=$ROOT/dis/tests
 

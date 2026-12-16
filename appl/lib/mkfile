@@ -13,6 +13,7 @@ DIRS=\
 	web\
 
 TARG=\
+	sat.dis\
 	woff2.dis\
 	parread.dis\
 	sdg.dis\
@@ -207,6 +208,7 @@ TARG=\
 
 MODULES=
 SYSMODULES=\
+	sat.m\
 	bidi.m\
 	mdhtml.m\
 	jpeg.m\

@@ -1510,3 +1510,6 @@ dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
+dis/sat.dis
+dis/drat.dis
+dis/lib/sat.dis

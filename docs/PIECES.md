@@ -82,6 +82,7 @@ there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 | A stamp on each line; how long a command took | timestamp(1); time(1) |
 | Wait | sleep(1) (whole seconds) |
 | Names | basename(1), cleanname(1), ls(1), du(1), fs(1) (walk, filter and copy trees) |
+| Whether clauses can all be true; a proof that they cannot, checked | sat(1) (DIMACS in, an assignment or a DRAT proof out), `drat` in sat(1) |
 
 The shell is a language with modules to load: sh(1), sh-std(1) (`if`,
 `while`, `apply`, `rescue`, `getlines`), sh-expr(1), sh-regex(1),
@@ -167,6 +168,7 @@ pwm(3), eia(3) (serial), sd(3), camera(3), touch(3), ether(3).
 | A network's arithmetic, in C | tensor(2) |
 | GPS and traffic sentences | nmea(2), gdl90(2), garminav(2) |
 | Markdown to HTML | mdhtml(2) |
+| Whether clauses can all be true, for a program that makes its own; under assumptions, again and again; with a DRAT proof | sat(2) |
 | Compression | filter-deflate(2) |
 | Digests, signatures, ciphers | keyring-0intro(2) and its pages |
 | TLS, client and server, under the system's CNSA policy | tls(2) |
@@ -185,7 +187,9 @@ comments are the rest of this table.
 A new piece reads and writes one of these before it invents another:
 image(6) (a picture), audio(6) (sound, and the header a stream of
 samples carries), attrdb(6) and ndb(6) (`attr=value` records),
-namespace(6), plumbing(6), sexprs(6), regexp(6). A video feed's files
+namespace(6), plumbing(6), sexprs(6), regexp(6); for clauses and
+proofs that they cannot all be true, the SAT competitions' DIMACS CNF
+and DRAT, as sat(1) reads and writes them. A video feed's files
 (`ctl`, `fmt`, `frame`, `status`, `layer/`) are camsrv(4)'s; a
 detection's record is visionfs(4)'s; the rest of the conventions are in
 [9p-data-conventions.md](9p-data-conventions.md).

@@ -1,0 +1,30 @@
+# The speech engine built in (#W, devspeech.c) on Android.
+#
+# whisper.cpp (MIT): recognition, where build-whisper-android.sh has put
+# its static libraries (WHISPER_PREFIX, default
+# $HOME/sdks/whisper-android-arm64).  Without them #W says "stt none"
+# and the phone's speech(4) needs an engine from another machine.
+# It is C++: the NDK's static libc++ goes in with it.
+#
+# flite (BSD-style): synthesis, where build-flite-android.sh has put its
+# static libraries (FLITE_PREFIX).  Without them #W says "tts none".
+
+WHISPER_PREFIX=$HOME/sdks/whisper-android-arm64
+FLITE_PREFIX=$HOME/sdks/flite-android-arm64
+
+WHISPER_CFLAGS=`if test -f $WHISPER_PREFIX/lib/libwhisper.a; then echo -DHAVE_WHISPER -I$WHISPER_PREFIX/include; fi`
+WHISPER_LIBS=`if test -f $WHISPER_PREFIX/lib/libwhisper.a; then echo -L$WHISPER_PREFIX/lib -Wl,--start-group -lwhisper -lggml -lggml-cpu -lggml-base -Wl,--end-group -lc++_static -lc++abi -lm; fi`
+FLITE_CFLAGS=`if test -f $FLITE_PREFIX/lib/libflite.a; then echo -DHAVE_FLITE -I$FLITE_PREFIX/include; fi`
+FLITE_LIBS=`if test -f $FLITE_PREFIX/lib/libflite.a; then echo -L$FLITE_PREFIX/lib -lflite_cmu_us_slt -lflite_cmu_us_rms -lflite_cmu_us_awb -lflite_cmu_us_kal16 -lflite_usenglish -lflite_cmulex -lflite -lm; fi`
+
+# ONNX Runtime (MIT): Kokoro's voices (speechkokoro.c), optional.  Its C
+# header is all the build needs ($ONNX_PREFIX/include, from the
+# onnxruntime-android AAR's headers/); the library is opened when a
+# voice is first wanted, and build-android-apk.sh puts
+# $ONNX_PREFIX/lib/libonnxruntime.so beside libemu.so in the APK if it
+# is there.  Without it the app speaks with flite and says why.
+ONNX_PREFIX=$HOME/sdks/onnxruntime-android
+ONNX_CFLAGS=`if test -f $ONNX_PREFIX/include/onnxruntime_c_api.h && test -f $FLITE_PREFIX/lib/libflite.a; then echo -DHAVE_ONNX -I$ONNX_PREFIX/include; fi`
+
+SPEECHFLAGS=$WHISPER_CFLAGS $FLITE_CFLAGS $ONNX_CFLAGS
+SPEECHLIBS=$WHISPER_LIBS $FLITE_LIBS

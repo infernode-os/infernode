@@ -27,6 +27,14 @@ implement DrawEdgeTest;
 # pipe) a builtin holds the display's lock, and one that raised left it
 # held: every other user of the display waited for ever.
 #
+# Screen.allocate, Screen.newwindow, Display.colormix, namedimage,
+# publicscreen and Font.build gave their result to the program before
+# they had filled it in, then let the VM go to lock the display and
+# draw.  "g = Screen.allocate(...)" stores straight into g, so another
+# Prog reading g saw a Screen with no image: Lucifer's keyboard strip,
+# docked while the zones were laid out again, died of it ("dereference
+# of nil"), one boot in a few on a loaded machine.
+#
 
 include "sys.m";
 	sys: Sys;
@@ -603,6 +611,59 @@ testSwept(t: ref T)
 	works(t, display, "after the collector's sweeps");
 }
 
+# results another Prog can see while they are made
+gscr: ref Screen;
+gwin: ref Image;
+gmix: ref Image;
+
+making(base: ref Image, stop: chan of int, done: chan of int)
+{
+	for(;;){
+		alt {
+		<-stop =>
+			done <-= 1;
+			return;
+		* =>
+			;
+		}
+		gscr = Screen.allocate(base, display.white, 0);
+		if(gscr != nil)
+			gwin = gscr.newwindow(Rect((0,0),(20,20)), Draw->Refbackup, Draw->White);
+		gmix = display.colormix(Draw->Red, Draw->Blue);
+	}
+}
+
+testPublished(t: ref T)
+{
+	base := display.newimage(Rect((0,0),(64,64)), display.image.chans, 0, Draw->White);
+	if(base == nil)
+		t.fatal(sys->sprint("newimage: %r"));
+	stop := chan of int;
+	done := chan of int;
+	spawn making(base, stop, done);
+	bad := "";
+	looks := 0;
+	for(t0 := sys->millisec(); sys->millisec() - t0 < 3000 && bad == ""; looks++){
+		s := gscr;
+		if(s != nil && (s.image == nil || s.display == nil))
+			bad = "a Screen with no image";
+		w := gwin;
+		if(w != nil && (w.screen == nil || w.display == nil))
+			bad = "a window with no screen";
+		m := gmix;
+		if(m != nil && m.display == nil)
+			bad = "a colormix with no display";
+	}
+	stop <-= 1;
+	<-done;
+	gscr = nil;
+	gwin = nil;
+	gmix = nil;
+	t.log(sys->sprint("%d looks", looks));
+	t.assertseq(bad, "", "a result is the program's only once it is made");
+	works(t, display, "after making them");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -639,6 +700,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LongName", testLongName);
 	run("RemoteLock", testRemoteLock);
 	run("Swept", testSwept);
+	run("Published", testPublished);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

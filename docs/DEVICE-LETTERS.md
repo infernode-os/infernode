@@ -76,7 +76,7 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `E` |  | sdp |  | mpeg | free here |  |
 | `F` |  | flash | flash | flash, tinyfs | free here | flash in all three; 2fa, which had it, moved to #h (#1040) |
 | `G` | gpio (native) |  | gpio | fpga, gpio | in use |  |
-| `H` |  |  |  | ata | free here |  |
+| `H` | hci (native) |  |  | ata | in use | the Bluetooth controller's HCI packets (hci(3), #1330); Inferno's ata is not here |
 | `I` | ip (hosted/native) | ip | ip | ip | in use |  |
 | `J` | i2c (native) |  | i2c | i2c | in use | I2C, as 9front and Inferno: Pi 4 (camera bus), Pi 5 (header) |
 | `K` | prof (hosted) | kprof | kprof | kprof | in use | the hosted profiler, moved from #P (#1037): kprof in all three |
@@ -89,7 +89,7 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `T` | touch (native) | lm78 |  | cerf, ipaq, lm78, touch | in use | as Inferno (lm78 in Plan 9) |
 | `U` | fs (hosted) |  |  | fs, usb | in use | as Inferno |
 | `V` | cam (native) | tv | tv | tv | in use | video in, as tv in all three; the Dis VMs, which had it on their branch, moved to #X |
-| `W` | pwm (native) |  |  |  | in use | PWM, free in all three: Pi 5 |
+| `W` | pwm (native), speech (hosted) |  |  |  | in use | PWM, free in all three: Pi 5. The emulators' speech engine (speech(3)) has it in hosted builds, which have no PWM; a native kernel that wants both moves speech to a letter of its own |
 | `X` | vm (native) | loopback | vmx | loopback | in use | the Dis VMs (#944, #1038): 9front's vmx is its virtual machines. Plan 9 and Inferno had loopback here, which 9front moved to #λ |
 | `Y` |  | cardbus | cardbus | cardbus | free here |  |
 | `Z` | opus (hosted) |  |  | test | divergence | Inferno's test device |
@@ -128,9 +128,11 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `æ` |  | aoe | aoe |  | free here |  |
 | `Δ` |  |  | dtracy |  | free here |  |
 | `Ι` |  | kbin |  |  | free here |  |
-| `Λ` |  | video | video |  | free here |  |
+| `Λ` | video (hosted) | video | video |  | in use | a phone's camera as a live YUV4MPEG2 stream (video(3)), video in as in Plan 9 and 9front; `#V` is the bare-metal CSI receiver, a sensor's raw samples |
+| `Θ` | sensor (hosted) |  |  |  | in use | the phone's sensors that are not a position (sensor(3)): compass, barometer, motion, power. No ASCII letter is free in all three |
 | `Σ` |  |  |  | sign | free here | Inferno's sign (man/3/sign, no source here) |
 | `Φ` |  |  | mii |  | free here |  |
+| `Ψ` | codec (hosted) |  |  |  | in use | codec(3), the host's video hardware (#1345); free in all three |
 | `κ` |  | kbmap |  |  | free here |  |
 | `λ` |  |  | loopback |  | free here |  |
 | `σ` |  |  | shr |  | free here |  |

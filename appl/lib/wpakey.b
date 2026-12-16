@@ -553,6 +553,23 @@ Supp.recv(s: self ref Supp, frame, snonce: array of byte): (list of ref Action, 
 				#
 				s.gtk = nil;
 				s.gtkkid = -1;
+				#
+				# And the replay counter is the new
+				# association's, which starts again (IEEE
+				# 802.11-2016 12.7.2: it belongs to the
+				# PTKSA). Kept, a re-association the radio
+				# made by itself, with the queue never closed
+				# under us, had its message 3 refused as
+				# stale until the access point's
+				# retransmissions counted past the old
+				# association's last value: an iPhone's
+				# hotspot restarted at 1 where the last
+				# handshake had ended at 4. No replay gets in
+				# by this: a message 3 verifies here only
+				# under our nonce for this handshake, which
+				# no earlier frame was made with.
+				#
+				s.lastrepc = big 0;
 			}
 		}
 	}

@@ -65,6 +65,18 @@ show frame-move
 drag 1 448 250 498 250
 show frame-reshape
 
+# a finger held on the frame, as a phone gives it: button 1, then 3
+# where it was (draw-sdl3.c's long press), then the drag: it moves the
+# window (it reshaped, button 1 having been taken at once); and back
+ptr 300 151 1
+ptr 300 151 4
+drag 4 300 151 250 101
+show frame-held
+ptr 250 101 1
+ptr 250 101 4
+drag 4 250 101 300 151
+show frame-held-back
+
 # Move: the gunsight, then button 3 drags the window chosen
 menu 900 100 136
 drag 4 600 500 650 450
@@ -92,6 +104,26 @@ show menu-delete
 menu 900 100 154
 click 600 400 1
 show delete-cancel
+
+# A finger held still on a touch screen: button 1, then button 3 in its
+# place (touchgest(2), draw-sdl3.c on a phone).  wm/wm took the button 1
+# and ignored the rest of the press, so a hold never showed a menu, and
+# Delete's gunsight took the button 1 for a cancel.
+fn hold { ptr $1 $2 1; ptr $1 $2 4 }
+# New by a held finger, released on it; then a held finger sweeps
+hold 900 700
+ptr 900 700 0
+hold 100 450
+ptr 300 600 4
+ptr 300 600 0
+show touch-new
+# Delete by a held finger, then a held finger on the window chooses it
+hold 900 100
+ptr 900 154 4
+ptr 900 154 0
+hold 150 500
+ptr 150 500 0
+show touch-delete
 
 # an application that gives its window explicit colours (fractals sets
 # the background of "."): its frame must follow a theme switch too

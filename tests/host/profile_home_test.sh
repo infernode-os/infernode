@@ -15,6 +15,7 @@
 #   HOME with a blank      one name, ~/.infernode made in it
 #   no HOME                the passwd entry's home
 #   no home at all         /usr/$user, said once, no concatenation error
+#   EMUHOME (a phone app)  /n/local/$EMUHOME, with no host shell to ask
 #
 . "$(dirname "$0")/common.sh"
 set -u
@@ -110,6 +111,20 @@ if grep -q 'gives no home directory' "$T/none.out"; then
 else
 	fail "no home at all: nothing said"
 fi
+
+# A phone app: no os(1) to ask (no HOME, no shell), its durable home named
+# by EMUHOME, as iOS's Application Support has a blank in its name.
+E="$T/Library/Application Support/InferNode"
+mkdir -p "$E"
+runprofile "$T/emuhome.out" -u HOME PATH=/nonexistent EMUHOME="$E"
+check "$T/emuhome.out" "EMUHOME, no host shell" "/n/local$E"
+[ -d "$E/.infernode/usr" ] && pass "EMUHOME: ~/.infernode made in it" || fail "EMUHOME: no ~/.infernode in it"
+
+# Named, it is taken before the host's HOME; a relative one is not taken.
+runprofile "$T/emuhome2.out" HOME="$H" EMUHOME="$E"
+check "$T/emuhome2.out" "EMUHOME beside HOME" "/n/local$E"
+runprofile "$T/emurel.out" HOME="$H" EMUHOME=rel/home
+check "$T/emurel.out" "relative EMUHOME" "/n/local$H"
 
 [ $status -eq 0 ] && echo "profile_home_test: PASS"
 exit $status

@@ -140,8 +140,8 @@ enum
 };
 
 static Dirtab utab[] = {
-	"ctl",		{Qctl},		0,	0660,
-	"frame",	{Qframe},	0,	0440,
+	"ctl",		{Qctl},		0,	0666,
+	"frame",	{Qframe},	0,	0444,
 };
 
 static struct {

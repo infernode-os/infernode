@@ -892,6 +892,48 @@ The set of TCP/UDP control requests is limited to:
 and
 .BR keepalive .
 .PP
+.B #I0
+is the host's default network: the one its own programs use.
+Where the host reaches another network beside it, the emulator serves
+that as
+.BR #I1 ,
+with TCP and UDP of its own, each conversation's socket bound to that
+network whatever the host's default is.
+On Android and iOS
+.B #I1
+is the phone's cellular data, so that a conversation leaves by the
+carrier while Wi-Fi is up.
+Android brings the cellular network up when
+.B #I1
+is attached; iOS keeps its cellular interface up beside Wi-Fi while
+cellular data is on, and each socket is bound to that interface.
+An attach is refused, saying why, where there is no cellular data to
+be had (no SIM, no data plan, data off, no signal).
+It is used as Plan 9 uses a second network, by binding it where a
+program looks, or by exporting it to another machine:
+.IP
+.EX
+bind '#I1' /net.alt
+listen -k key 'tcp!*!17075' {export '#I1'} &
+.EE
+.PP
+and on the other machine, its connections through the phone's carrier:
+.IP
+.EX
+mount -k key 'tcp!phone!17075' /n/cell
+bind /n/cell /net
+.EE
+.PP
+Elsewhere
+.B #I1
+is refused, as no such network on this host.
+With
+.B INFERNODE_NET1_FAKE
+set in the emulator's environment,
+.B #I1
+is a stack whose sockets are bound to no network in particular, for
+tests.
+.PP
 The write-only
 .B arp
 file is implemented only on some Unix systems, and

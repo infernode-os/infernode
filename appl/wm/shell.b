@@ -252,6 +252,86 @@ usage()
 	raise "fail:usage";
 }
 
+# A key Tk acts on itself (Left, End) or a click moves the caret at
+# once, while a character comes back through the keys channel to be
+# typed: type what is queued there before Tk is given the next key or
+# click, or the caret moves before the characters typed ahead of it
+# land (echo abd, Left, c was typed as adcb when the alt took Left
+# before d).
+typeahead(t: ref Tk->Toplevel, keys: chan of string)
+{
+	for(;;) alt {
+	c := <-keys =>
+		typed(t, c);
+	* =>
+		return;
+	}
+}
+
+# A key from the text's <Key> binding.
+typed(t: ref Tk->Toplevel, c: string)
+{
+	char := c[1];
+	if(char == '\\')
+		char = c[2];
+	# a key that is not a character (an arrow, a function key)
+	# goes to a program reading raw, and otherwise types nothing
+	spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
+	# typed where the caret is, in old output too: a line there is
+	# edited in place and sent by selecting it and the menu's send.
+	# Do not move the caret to the command line here (c92b5c73 did,
+	# for a phone with no End key, and took that editing away).
+	if(char != ESC && !spec)
+		cut(t, 1);
+	if(rawon){
+		if(int cmd(t, ".ft.t compare insert >= outpoint")){
+			rawinput[len rawinput] = char;
+			sendinput(t);
+			return;
+		}
+	}
+	if(spec)
+		return;
+	case char {
+	* =>
+		cmd(t, ".ft.t insert insert "+c);
+	'\n' =>
+		addhistory(t);
+		cmd(t, ".ft.t insert insert "+c);
+		sendinput(t);
+	EOT =>
+		cmd(t, ".ft.t insert insert "+c);
+		sendinput(t);
+	'\b' or BSL or BSW =>
+		delinput(t, char);
+	ETX =>
+		cmd(t, ".ft.t delete outpoint end; .ft.t mark set insert end");
+		histpos = -1;
+	FF =>
+		cmd(t, ".ft.t delete 1.0 {outpoint linestart}");
+	DLE =>
+		if(nhist > 0){
+			if(histpos < 0)
+				histpos = nhist;
+			if(histpos > 0)
+				setinputline(t, history[--histpos]);
+		}
+	SO =>
+		if(histpos >= 0){
+			if(++histpos >= nhist){
+				histpos = -1;
+				setinputline(t, "");
+			}else
+				setinputline(t, history[histpos]);
+		}
+	ESC =>
+		setholding(t, !holding);
+	}
+	cmd(t, ".ft.t see insert;update");
+	reportcaret(t);
+	statechanged();
+}
+
 atend(t: ref Tk->Toplevel, w: string): int
 {
 	s := cmd(t, w+" yview");
@@ -325,8 +405,10 @@ main(ctxt: ref Draw->Context, argv: list of string)
 
 	for(;;) alt {
 	c := <-wm.kbd =>
+		typeahead(t, keys);
 		tk->keyboard(t, c);
 	m := <-wm.ptr =>
+		typeahead(t, keys);
 		tk->pointer(t, *m);
 		if(m.buttons)
 			reportcaret(t);
@@ -349,65 +431,7 @@ main(ctxt: ref Draw->Context, argv: list of string)
 		statechanged();
 
 	c := <-keys =>
-		char := c[1];
-		if(char == '\\')
-			char = c[2];
-		# a key that is not a character (an arrow, a function key)
-		# goes to a program reading raw, and otherwise types nothing
-		spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
-		if(char != ESC && !spec)
-			cut(t, 1);
-		if(rawon){
-			if(int cmd(t, ".ft.t compare insert >= outpoint")){
-				rawinput[len rawinput] = char;
-				sendinput(t);
-				break;
-			}
-		}
-		if(spec)
-			break;
-		case char {
-		* =>
-			cmd(t, ".ft.t insert insert "+c);
-		'\n' =>
-			addhistory(t);
-			cmd(t, ".ft.t insert insert "+c);
-			sendinput(t);
-		EOT =>
-			cmd(t, ".ft.t insert insert "+c);
-			sendinput(t);
-		'\b' =>
-			cmd(t, ".ft.t tkTextDelIns -c");
-		BSL =>
-			cmd(t, ".ft.t tkTextDelIns -l");
-		BSW =>
-			cmd(t, ".ft.t tkTextDelIns -w");
-		ETX =>
-			cmd(t, ".ft.t delete outpoint end; .ft.t mark set insert end");
-			histpos = -1;
-		FF =>
-			cmd(t, ".ft.t delete 1.0 {outpoint linestart}");
-		DLE =>
-			if(nhist > 0){
-				if(histpos < 0)
-					histpos = nhist;
-				if(histpos > 0)
-					setinputline(t, history[--histpos]);
-			}
-		SO =>
-			if(histpos >= 0){
-				if(++histpos >= nhist){
-					histpos = -1;
-					setinputline(t, "");
-				}else
-					setinputline(t, history[histpos]);
-			}
-		ESC =>
-			setholding(t, !holding);
-		}
-		cmd(t, ".ft.t see insert;update");
-		reportcaret(t);
-		statechanged();
+		typed(t, c);
 
 	c := <-but1 =>
 		button1 = (c == "pressed");
@@ -979,6 +1003,47 @@ paste(t: ref Tk->Toplevel)
 	}else{
 		cmd(t, ".ft.t insert insert '"+snarf);
 		cmd(t, ".ft.t tag add sel insert-"+string len snarf+"chars insert");
+	}
+}
+
+# Delete, delete-line and delete-word take back what was typed, not
+# what a program wrote: they stop at outpoint.  They deleted past it,
+# into the output and the prompt: a phone's Delete pressed once too often
+# cut an error message short, and the command typed after it, glued to
+# the output's line, was never sent.
+delinput(t: ref Tk->Toplevel, char: int)
+{
+	if(cmd(t, ".ft.t compare insert > outpoint") != "1"){
+		# at the output point nothing typed is left to take back;
+		# before it (a tap put the caret in the output) the text is
+		# the user's to change, as it was
+		if(cmd(t, ".ft.t compare insert < outpoint") == "1")
+			deltk(t, char);
+		return;
+	}
+	from := "";
+	case char {
+	BSL =>
+		from = "{insert linestart}";
+	BSW =>
+		from = "{insert -1c wordstart}";
+	}
+	if(from != "" && cmd(t, ".ft.t compare "+from+" < outpoint") == "1"){
+		cmd(t, ".ft.t delete outpoint insert");
+		return;
+	}
+	deltk(t, char);
+}
+
+deltk(t: ref Tk->Toplevel, char: int)
+{
+	case char {
+	'\b' =>
+		cmd(t, ".ft.t tkTextDelIns -c");
+	BSL =>
+		cmd(t, ".ft.t tkTextDelIns -l");
+	BSW =>
+		cmd(t, ".ft.t tkTextDelIns -w");
 	}
 }
 

@@ -762,6 +762,27 @@ putfile(f: ref File, q0: int, q1: int, name: string)
 		return;
 	}
 
+	# A file that may never answer (a device's, a server's, a pipe, a
+	# host FIFO): created and written in the background, its writer
+	# killed if the save is cancelled. Written here, a write never
+	# answered (or a FIFO's open, waiting for a reader) held Xenith
+	(sok, sd) := sys->stat(name);
+	if(sok >= 0 && utils->isstream(sd)){
+		if(w.asyncsave != nil){
+			asyncio->asynccancel(w.asyncsave);
+			w.asyncsave = nil;
+		}
+		# marked saved at its end only if it is the whole file, to its
+		# own name (SaveComplete)
+		w.savename = nil;
+		if(name == f.name && q0 == 0 && q1 == f.buf.nc)
+			w.savename = name;
+		w.saveseq = f.seq;
+		w.savenchange = f.buf.nchange;
+		w.asyncsave = asyncio->asyncsavestream(name, w.id, textbytes(f.buf, q0, q1));
+		return;
+	}
+
 	{
 		if(name == f.name){
 			(ok, d) = sys->stat(name);

@@ -1,4 +1,16 @@
-# jsjit.b - the compiled tier (docs/JS-ENGINE.md §5.3, phase 6).
+implement Jsjit;
+
+#
+# jsjit.b - the compiled tier (docs/JS-ENGINE.md §5.3, phase 6), a
+# module of its own.
+#
+# This is the part of the engine that makes Dis code from a script, and
+# it is not part of the engine: js.dis has none of it, and loads this
+# only when its embedder asks for compiled code (Js->jit with a count,
+# as js -J does), which is for scripts the user trusts as they trust a
+# Limbo program.  An engine running a page's scripts (jsdom.b) never
+# loads it, and the name space those scripts run in has no /dis to load
+# it from and no /tmp to write a module in.
 #
 # A function the interpreter has run often enough is translated to a Dis
 # module of its own (Dis->writeobj), loaded, and so compiled by the JIT
@@ -14,12 +26,22 @@
 # collector) has to know about it.
 #
 # A module is written to /tmp, loaded and removed; /tmp is made if it is
-# missing, and where it cannot be (a confined realm with none) nothing is
-# compiled.
+# missing, and where it cannot be nothing is compiled.
+#
+# The engine's half (counting, running a compiled function, leaving an
+# inlined one) is jstier.b.
+#
+
+include "sys.m";
+	sys: Sys;
+include "draw.m";
+include "dis.m";
+	dis: Dis;
+include "jsjit.m";
+include "jsopc.b";
 
 Jittmpl: con "/dis/lib/js/jsjitt.dis";
-Disdata: type Dis->Data;	# (the engine has a Data of its own)
-jitthreshold := -2;	# calls and backward jumps before compiling; -1: never; -2: as /env/jsjit says
+Disdata: type Dis->Data;
 jitsig := 0;		# run's signature, from the template
 jitdig: array of byte;	# and its type digest
 jitsrt := 0;
@@ -27,56 +49,30 @@ jitssize := 0;
 jitok := -1;		# 1 ready, 0 cannot, -1 not tried
 jitseq := 0;
 jitdir: string;
-jitst: ref Jitst;
-jitlast: ref Code;	# whose arrays jitst has
-jitcompiled := 0;	# functions compiled, for -t
+jitcompiled := 0;	# functions compiled
 jitrejected := 0;	# made and not passed by the verifier
 jitdebug := 0;
 jitcorrupt: string;
+jitwhy: string;
 
-# Js->jit: when to compile (calls and loop iterations), -1 for never
-jit(n: int)
-{
-	jitthreshold = n;
-}
-
-# Off unless /env/jsjit is there: the threshold it holds, or 1000.  The
-# compiled tier is still being proven on pages (scripts run interpreted
-# meanwhile); js -J and Js->jit choose for themselves.
-jitenv()
-{
-	jitthreshold = -1;
-	if((fd := sys->open("/env/jsjit", Sys->OREAD)) == nil)
-		return;
-	b := array[16] of byte;
-	k := sys->read(fd, b, len b);
-	jitthreshold = 1000;
-	if(k > 0 && (s := string b[0:k]) != "" && s[0] >= '0' && s[0] <= '9')
-		jitthreshold = int s;
-}
-
-jitstats(): (int, int)
+stats(): (int, int)
 {
 	return (jitcompiled, jitrejected);
 }
 
-jitinit(): int
+init(): string
 {
 	if(jitok >= 0)
-		return jitok;
-	if(jitthreshold == -2)
-		jitenv();
+		return jitwhy;
 	jitok = 0;
-	if(jitthreshold < 0)
-		return 0;
+	sys = load Sys Sys->PATH;
+	dis = load Dis Dis->PATH;
 	if(dis == nil)
-		dis = load Dis Dis->PATH;
-	if(dis == nil)
-		return 0;
+		return jitwhy = sys->sprint("cannot load %s: %r", Dis->PATH);
 	dis->init();
 	(tm, nil) := dis->loadobj(Jittmpl);
 	if(tm == nil || len tm.links != 1)
-		return 0;
+		return jitwhy = "cannot read " + Jittmpl;
 	jitsig = tm.links[0].sig;
 	jitdig = tm.links[0].dig;
 	jitsrt = tm.rt;
@@ -86,7 +82,7 @@ jitinit(): int
 	# nothing compiled at all, and nothing said so)
 	(ok, nil) := sys->stat("/tmp");
 	if(ok < 0 && sys->create("/tmp", Sys->OREAD, Sys->DMDIR|8r777) == nil)
-		return 0;
+		return jitwhy = sys->sprint("no /tmp: %r");
 	(dbg, nil) := sys->stat("/env/jsjitdebug");
 	jitdebug = dbg >= 0;
 	# a test's: each module made is spoilt so, for the verifier to refuse
@@ -97,85 +93,8 @@ jitinit(): int
 			jitcorrupt = string b[0:k];
 	}
 	jitdir = sys->sprint("/tmp/.jsjit.%d", sys->pctl(0, nil));
-	jitst = ref Jitst(vs, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, array[Inlmax] of V, nil, nil, nil);
 	jitok = 1;
-	return 1;
-}
-
-# count toward compiling c; compile it when it is hot
-jithot(c: ref Code)
-{
-	if(c.jitstate != 0)
-		return;
-	if(jitthreshold == -2)
-		jitenv();
-	if(jitthreshold < 0)
-		return;
-	if(++c.jitn < jitthreshold)
-		return;
-	if(jitinit() == 0 || jitcompile(c) == 0)
-		c.jitstate = -1;
-}
-
-# run compiled code from pc, which jitent says is compiled; the pc to go on from
-jitrun(c: ref Code, pc: int, base: int): int
-{
-	# (each assigned only when it has changed: an assignment counts a
-	# reference, a comparison does not)
-	st := jitst;
-	st.base = base;
-	if(jitlast != c) {
-		jitlast = c;
-		st.consts = c.consts;
-		st.ics = c.ics;
-		st.icslot = c.icslot;
-		st.icgen = c.icgen;
-		if(c.jitsites != nil) {
-			st.sics = c.jitsites.ics;
-			st.sicslot = c.jitsites.icslot;
-			st.sicgen = c.jitsites.icgen;
-		}
-	}
-	if(st.vs != vs)
-		st.vs = vs;
-	if(st.oshape != oshape) {
-		st.oshape = oshape;
-		st.oslots = oslots;
-		st.okind = okind;
-		st.onelem = onelem;
-		st.oelems = oelems;
-		st.oproto = oproto;
-	}
-	r := c.jit->run(st, pc);
-	if(r < 0) {
-		# a function inlined at a call left at one of its operations
-		r = -r - 1;
-		return jitdeopt(r >> 8, r & 16rFF);
-	}
-	return r;
-}
-
-# the function inlined at the call at cpc stopped at its pc cp: it gets
-# the frame the call would have made, its registers from st.inl, and the
-# interpreter goes on in it; the pc to go on from
-jitdeopt(cpc, cp: int): int
-{
-	f := vs[base+ops[cpc+2]];
-	pick d := odata[f.x] {
-	Func =>
-		cc := d.code;
-		dst := base + ops[cpc+1];
-		nb := base + code.nregs;
-		need := nb + cc.nregs + 8;
-		if(need > len vs)
-			growvs(need);
-		vs[nb:] = jitst.inl[0:cc.nregs];
-		frames[nframe-1].pc = cpc + 6;
-		pushframe(Frame(cc, nb, cp, dst, 0, nil, 0));
-		resume();
-		return pc;
-	}
-	raise "js: jitdeopt: not a function";
+	return nil;
 }
 
 # ---- generating ----
@@ -237,13 +156,11 @@ Gen: adt {
 	ctx:	int;	# 0 the code's own operations; k an inlined function's, at site k
 	sites:	list of (int, int, array of int);	# (k, the call's pc, the inlined operations' starts)
 	nsites:	int;
-	callees:	list of ref Code;	# the functions in line, the last site's first
+	callpcs:	list of int;	# the calls with their function in line, the last site's first
 };
 
 Ctxmul: con 1 << 20;
 Inlbias: con 1 << 20;	# a register handle past this is an inlined function's
-Inlmax: con 1024;	# the registers an inlined function may have
-Inlops: con 256;	# and its code's length (an exit's pc is a byte)
 
 gemit(g: ref Gen, op, smode, src, mmode, mid, dmode, dst: int): int
 {
@@ -382,8 +299,6 @@ gint32(g: ref Gen, slot, w, pc: int)
 	gexitif(g, Dis->IBLTW, FP, Ft3, MIMM, 0, pc, 0);
 	gexitif(g, Dis->IBGTW, FP, Ft3, MIMM, 1, pc, 0);
 }
-
-Immmax: con 1 << 29;
 
 # whether the operation at pc is one compiled code has
 jitable(ops: array of int, pc: int): int
@@ -693,11 +608,11 @@ genop(g: ref Gen, ops: array of int, pc: int, k: array of V): int
 	return 0;
 }
 
-jitcompile(c: ref Code): int
+compile(c: ref Jitfn): (Jitcode, array of byte, array of int)
 {
 	ops := c.ops;
-	if(ops == nil || len ops > 1 << 16 || c.lazy != nil)
-		return 0;
+	if(jitok != 1 || ops == nil || len ops > 1 << 16)
+		return (nil, nil, nil);
 	ent := array[len ops] of {* => byte 0};
 	start := array[len ops] of {* => -1};
 	ncomp := 0;
@@ -707,7 +622,7 @@ jitcompile(c: ref Code): int
 			ncomp++;
 		}
 	if(ncomp == 0)
-		return 0;
+		return (nil, nil, nil);
 	g := ref Gen(array[256] of ref Dis->Inst, 0, nil, nil, 0, nil, 0, nil);
 	# the prologue: st's fields into the frame, the registers' addresses,
 	# then the case on pc
@@ -762,7 +677,7 @@ jitcompile(c: ref Code): int
 			p %= Ctxmul;
 		}
 		if(p < 0 || p >= len at || at[p] < 0)
-			return 0;
+			return (nil, nil, nil);
 		g.ins[i].dst = at[p];
 	}
 	# a pc not compiled: return it as it is
@@ -801,39 +716,28 @@ jitcompile(c: ref Code): int
 		jitrejected++;
 		if(jitdebug)
 			sys->fprint(sys->fildes(2), "js: compiled %s rejected: %s\n", c.name, verr);
-		return 0;
+		return (nil, nil, nil);
 	}
 	b := dis->writeobj(m);
 	path := sys->sprint("%s.%d.dis", jitdir, jitseq++);
 	fd := sys->create(path, Sys->OWRITE, 8r600);
 	if(fd == nil)
-		return 0;
+		return (nil, nil, nil);
 	if(sys->write(fd, b, len b) != len b) {
 		sys->remove(path);
-		return 0;
+		return (nil, nil, nil);
 	}
 	fd = nil;
 	jc := load Jitcode path;
 	sys->remove(path);
 	if(jc == nil)
-		return 0;
-	c.jit = jc;
-	c.jitent = ent;
-	if(g.nsites > 0) {
-		js := ref Jitsites(array[g.nsites] of array of ref Shape, array[g.nsites] of array of int, array[g.nsites] of array of int);
-		i := g.nsites;
-		for(l := g.callees; l != nil; l = tl l) {
-			i--;
-			js.ics[i] = (hd l).ics;
-			js.icslot[i] = (hd l).icslot;
-			js.icgen[i] = (hd l).icgen;
-		}
-		c.jitsites = js;
-		jitlast = nil;	# (st's arrays are this code's again)
-	}
-	c.jitstate = 1;
+		return (nil, nil, nil);
+	sites := array[g.nsites] of int;
+	i := g.nsites;
+	for(cl := g.callpcs; cl != nil; cl = tl cl)
+		sites[--i] = hd cl;
 	jitcompiled++;
-	return 1;
+	return (jc, ent, sites);
 }
 
 # ---- inlining ----
@@ -846,43 +750,38 @@ jitcompile(c: ref Code): int
 # would have made (jitdeopt) and the interpreter goes on in it.
 
 # the function the call at pc may have in line, or nil
-inlinable(c: ref Code, pc: int): ref Data.Func
+inlinable(c: ref Jitfn, pc: int): ref Jitinl
 {
-	if(c.calltarget == nil || (h := c.calltarget[pc]) <= 0 || h >= Immmax || okind[h] != Kfunc)
+	if(c.calls == nil || (d := c.calls[pc]) == nil || d.h <= 0 || d.h >= Immmax || d.env >= Immmax)
 		return nil;
-	pick d := odata[h] {
-	Func =>
-		cc := d.code;
-		if(cc.lazy != nil || cc == c || (cc.flags & (Cgen|Casync|Cctor)) != 0 || cc.allreg >= 0 ||
-		   cc.ops == nil || len cc.ops > Inlops || cc.nregs > Inlmax || cc.nregs < Rarg0 + cc.nparams ||
-		   d.env >= Immmax)
-			return nil;
-		cops := cc.ops;
-		last := -1;
-		for(p := 0; p < len cops; p += oplen(cops[p])) {
-			last = cops[p];
-			case last {
-			Oret =>
-				;
-			Ogetprop or Osetprop =>
-				if(cc.ics == nil)
-					return nil;
-			Oconst =>
-				v := cc.consts[cops[p+2]];
-				if(v.t <= -Immmax || v.t >= Immmax || v.x <= -Immmax || v.x >= Immmax ||
-				   v.n != real int v.n || v.n <= real -Immmax || v.n >= real Immmax ||
-				   v.n == 0.0 && v.t == Tnum)
-					return nil;	# (not to be put in line; and 0 may be -0)
-			* =>
-				if(!jitable(cops, p))
-					return nil;
-			}
+	cc := d.code;
+	if(cc == nil || cc == c || (cc.flags & (Cgen|Casync|Cctor)) != 0 ||
+	   cc.ops == nil || len cc.ops > Inlops || cc.nregs > Inlmax || cc.nregs < Rarg0 + cc.nparams)
+		return nil;
+	cops := cc.ops;
+	last := -1;
+	for(p := 0; p < len cops; p += oplen(cops[p])) {
+		last = cops[p];
+		case last {
+		Oret =>
+			;
+		Ogetprop or Osetprop =>
+			if(!cc.hasics)
+				return nil;
+		Oconst =>
+			v := cc.consts[cops[p+2]];
+			if(v.t <= -Immmax || v.t >= Immmax || v.x <= -Immmax || v.x >= Immmax ||
+			   v.n != real int v.n || v.n <= real -Immmax || v.n >= real Immmax ||
+			   v.n == 0.0 && v.t == Tnum)
+				return nil;	# (not to be put in line; and 0 may be -0)
+		* =>
+			if(!jitable(cops, p))
+				return nil;
 		}
-		if(last != Oret)
-			return nil;
-		return d;
 	}
-	return nil;
+	if(last != Oret)
+		return nil;
+	return d;
 }
 
 # whether the operations of ops read this
@@ -925,11 +824,11 @@ gsite(g: ref Gen, k: int): (int, array of int)
 
 # the call at cpc, with the function it calls in line if it is the one
 # inlinable gave
-ginline(g: ref Gen, c: ref Code, cpc: int)
+ginline(g: ref Gen, c: ref Jitfn, cpc: int)
 {
 	ops := c.ops;
 	d := inlinable(c, cpc);
-	h := c.calltarget[cpc];
+	h := d.h;
 	cc := d.code;
 	if(jitdebug)
 		sys->fprint(sys->fildes(2), "js: compiled %s has %s in line at %d\n", c.name, cc.name, cpc);
@@ -962,7 +861,7 @@ ginline(g: ref Gen, c: ref Code, cpc: int)
 	} else
 		gsetv(g, greg(g, Rthis, Fc), Tundef, 0);
 	gsetv(g, greg(g, Rfn, Fc), Tobj, h);
-	if(cc.ics != nil) {
+	if(cc.hasics) {
 		# its inline caches
 		gemit(g, Dis->IMOVW, IMM, k - 1, MNONE, 0, FP, Ft);
 		gemit(g, Dis->IINDX, FP, Fsics, MFP, Fp1, FP, Ft);
@@ -972,7 +871,7 @@ ginline(g: ref Gen, c: ref Code, cpc: int)
 		gemit(g, Dis->IINDX, FP, Fsicgen, MFP, Fp1, FP, Ft);
 		gemit(g, Dis->IMOVW, IND, ind(Fp1, 0), MNONE, 0, FP, Ficgen2);
 	}
-	g.callees = cc :: g.callees;
+	g.callpcs = cpc :: g.callpcs;
 	gsetv(g, greg(g, Rnewtarget, Fc), Tundef, 0);
 	if(d.env >= 0)
 		gsetv(g, greg(g, Renv, Fc), Tobj, d.env);

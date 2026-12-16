@@ -1,0 +1,94 @@
+#!/dis/sh.dis
+# confine [command [arguments]] - Charon in a name space of what it is lent
+#
+# With no command, wm/charon.  The command is given a name space made
+# from nothing: its root is one mount, of a tree that holds the names
+# below and no others, served from a name space of its own that it
+# cannot reach.  The list between "lent" and "end of what is lent" is
+# the whole of what it may touch; -R is read-only there, whatever the
+# files' own modes.  See docs/CHARON-CONFINEMENT.md.
+#
+# A machine that only browses (an agent's, #1398) mounts the same tree
+# from the person's machine in place of the pipe.
+load std
+
+fn fail { echo 'confine: '^$"* >[1=2]; raise 'fail:confine' }
+
+user=`{cat /dev/user}
+if {~ $#user 0} {fail no user}
+if {~ $#home 0} {home=/usr/$user}
+h=$"home
+t=/tmp/confine
+scope=confine^${pid}
+cmd=$*
+if {~ $#cmd 0} {cmd=wm/charon}
+
+pctl forkns
+# webfs has the network; Charon is lent its files and not /net.  A webfs
+# of its own: its cookies are not another program's, nor theirs its.
+webfs
+if {! ftest -e /mnt/web/clone} {fail no webfs at /mnt/web}
+mkdir -p $t $h/Downloads $h/Uploads /usr/$user/lib/charon
+if {! ftest -d $t} {fail cannot make $t}
+
+mount {
+	load std
+	pctl forkns
+	fn fail { echo 'confine: '^$"* >[1=2]; raise 'fail:confine' }
+	# -R: read-only.  -c: files may be made there.
+	fn lend {
+		(flag from to) := $*
+		if {ftest -d $from} {mkdir -p $r$to} {mkdir -p `{basename -d $r$to}; > $r$to}
+		if {~ $flag -} {bind $from $r$to} {bind $flag $from $r$to}
+		if {! ~ $status ''} {fail cannot lend $from}
+	}
+	memfs -m 1048576 $t
+	r=$t/r
+	mkdir $r
+	for d in /tmp /env /mnt/charon {mkdir -p $r$d}
+	memfs -m 67108864 $r/tmp
+	if {! ftest -d $r/env} {fail no tree to lend}
+
+	# lent
+	lend -R /dis /dis
+	lend -R /fonts /fonts
+	lend -R /icons /icons
+	lend -R /lib/charon /lib/charon
+	lend -R /lib/web /lib/web
+	lend -R /lib/js /lib/js
+	lend -R /lib/bidi /lib/bidi
+	lend -R /lib/convcs /lib/convcs
+	lend -R /lib/brotli /lib/brotli
+	lend -R /lib/lucifer/theme /lib/lucifer/theme
+	lend -R /dev/user /dev/user
+	lend -R /dev/time /dev/time
+	lend -R /dev/random /dev/random
+	lend - /dev/null /dev/null
+	lend - /mnt/web /mnt/web
+	lend - /prog /prog
+	lend -c /usr/$user/lib/charon /usr/$user/lib/charon
+	lend -c $h/Downloads $h/Downloads
+	lend -R $h/Uploads /n/upload
+	# a display of its own: not the screen, nor another program's images
+	lend - '#i'^$scope^/draw /dev/draw
+	# in a window: its place from the window manager, and the snarf buffer
+	for f in wmctl wmrect snarf {if {ftest -e /chan/$f} {lend - /chan/$f /chan/$f}}
+	# end of what is lent
+
+	# no device from here on, and no host symbolic link followed in
+	# what is lent: a link put in Uploads is not a way to another file
+	pctl nodevs
+	export $t
+} $t
+if {! ftest -d $t/r/dis} {fail nothing lent at $t}
+
+cd $t/r
+if {! ~ `{pwd} $t/r} {fail cannot enter $t/r}
+# The root is now where this shell stands: no mount but that one, no
+# variable but the two set here, no open file but the standard three.
+{
+	pctl newns newenv
+	bind -c '#e' /env
+	(home user cmd) = $*
+	$cmd < /dev/null
+} $h $user $cmd

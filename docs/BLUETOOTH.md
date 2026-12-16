@@ -95,6 +95,46 @@ made the decisions that matter.
    open `/net/<net>/clone`, write `connect addr!service`. A Bluetooth
    service that serves it inherits every program that already dials.
 
+## Decision (#1330): the radio gets its own device, `#H`
+
+Precedent 2 put the radio on `#t` as `eia0`, and that was right for a
+first port: one import, no new device. It left three faults, and #1330
+replaces it with `#H` (`os/port/devhci.c`, hci(3)):
+
+- **Framing was nobody's.** bt9p read a byte stream and found packet
+  boundaries itself. A lost byte (an overrun, a stray open of `eia0`
+  taking half the input) left it reading garbage with nothing to say
+  so. `#H/hci0/data` is one whole packet per read and write, for every
+  H4 type (command, ACL, SCO, event, ISO), and a type byte that is none
+  or a byte the line says it lost stops reads until `ctl` says `reset`.
+  Deciding when to reset is still bt9p's.
+- **Flow control was the program's to remember** (`m1` on `eia0ctl`).
+  At 3 Mbaud the radio overruns a 16-byte FIFO within one event without
+  it. `#H` turns it on and nothing turns it off.
+- **`#t` was not free for serial ports.** A flight controller's MAVLink
+  link, a GPS or a USB adapter belongs on `#t`, and the radio took its
+  first name on every board.
+
+The line between mechanism and protocol has not moved: `#H` frames
+packets and switches the radio, which is mechanism, and every HCI
+command, the firmware patch, Classic and LE stay in bt9p, built once
+for every board. A board gives `#H` its radio through
+`hcitransports[]` (`os/port/hci.h`): the `PhysUart` it is on and how to
+switch it, or nil where the firmware keeps it on. The `PhysUart` is the
+same driver `#t` would use, and leaves `#t`'s table.
+
+The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`). It switches
+the radio with BT_ON (GPIO 29), holding the controller's CTS (the host's
+RTS) deasserted across the rising edge: a Broadcom controller that sees
+CTS asserted as it leaves reset comes up in autobaud mode, and this one
+then answered HCI_Reset and nothing after. The Zero 2 W, 3B+ and 4 have
+moved too (`os/bcm/uart.c`): their PL011 is `#H`'s `hci0` and has left
+`#t`, whose `eia0` is now the mini-UART, the console. They have no
+power switch in `#H` yet: the radio is left on, as the firmware leaves
+it. osinit gives bt9p `/dev/hci0/data` where `#H` has it and
+`/dev/eia0` where it does not. The rest of this document describes the
+`#t` arrangement as it was before.
+
 ## Hardware facts (verified against the Raspberry Pi device tree)
 
 From `bcm2837-rpi-3-b-plus.dts` and `bcm283x-rpi-wifi-bt.dtsi`
@@ -234,6 +274,7 @@ pins; they are a separate proposal.
                                                  boot script says /n/dos/firmware/BCM4345C0.hcd)
                         "baud <n>"               the controller, then the transport's ctl
                         "bdaddr <addr>"          Broadcom Write_BD_ADDR; the patch leaves a default
+                                                 every board shares, so bt9p writes it again at each up
                         "iocap none|display|yesno|keyboard"   default none: Just Works
                         "pairable on|off"        default off: no uninvited pairing
                         "forget <addr>"          the link key, from factotum and the keys file
@@ -317,6 +358,47 @@ grantable (a pipe to one peer); `ctl`, `hci`, `event`, `scan` are
 control plane and are not — `scan` in particular pairs a sensitive read
 (who is nearby) with nothing an agent needs. `#G/gpio/128` is a power
 switch and is never granted.
+
+## Sharing the antenna with Wi-Fi
+
+The CYW43455's Bluetooth and Wi-Fi share one antenna, and the Wi-Fi
+firmware decides when Bluetooth gets it. Two settings of the Wi-Fi
+driver (`ether(3)`) govern that: power save (`pm`) and the coexistence
+mode (`btcmode`). Measured on a Pi 5 with a Bluetooth LE mouse (#1401):
+
+| Wi-Fi | Settings | Mouse connects |
+|---|---|---|
+| associated, idle | power save off (the driver's default) | 0 of 4 |
+| associated, idle | power save 2 | 4 of 4 |
+| receiving 20 Mbit/s | power save 2, the firmware's coexistence mode | 1 of 11 |
+| receiving 20 Mbit/s | power save 2, `btcmode 4` | 6 of 7 |
+| associated, idle | power save 2, `btcmode 4` | 4 of 4 |
+
+So a board whose card sets up Bluetooth (`/n/dos/bt`) with a CYW43455
+radio (the 3B+, Pi 4 and Pi 5) gets `pm 2` and `btcmode 4` from
+`osinit`, and Settings writes them when Bluetooth is turned on.
+
+The Zero 2 W's CYW43436 keeps the firmware's own settings. It makes its
+LE connections with them (its mouse throughout the soaks of 2026-12-03
+to 12-07), and each of the two cost it its Wi-Fi under load
+(2026-12-12): with power save 2 it lost its association 8 times in two
+hours (17 failed reassociations, TCP stalled up to three minutes); with
+mode 4, while Bluetooth scanned, TCP fell to 2-3.6 Mbit/s with gaps up
+to 84 s, against 5.5-7.5 Mbit/s and none in mode 1.
+
+**The cost: while a Bluetooth device is connected, Wi-Fi receives at
+about half its rate** (TCP to a Pi 5: 31 Mbit/s with the firmware's
+mode, 16 with mode 4). Nothing else costs anything measurable: with no
+Bluetooth link the rate is the same in either mode, and power save 2
+measured the same as off.
+
+To have full speed:
+
+- **Use Ethernet.** The coexistence mode touches only the radio. With
+  Ethernet and Wi-Fi on one subnet, the board's own connections go out
+  the interface configured first, which at boot is Ethernet.
+- **Turn Bluetooth off** in Settings (Network, Bluetooth). With no
+  Bluetooth link, Wi-Fi has the antenna to itself.
 
 ## Firmware
 

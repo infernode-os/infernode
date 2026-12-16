@@ -92,6 +92,9 @@ and it changes neither the colour map nor the debugging flag
 Every attach naming the same
 .I scope
 is the same scope while the system runs.
+Scopes are not freed, and there may be 4096 while the system runs; an
+attach that would make another is refused with
+.LR "too many draw scopes" .
 A client attached as plain
 .B #i
 is not in any scope and sees only unscoped names; nothing else is

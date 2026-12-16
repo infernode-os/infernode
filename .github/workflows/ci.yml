@@ -94,7 +94,10 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
+      # update tried three times: a mirror in the middle of a sync serves
+      # an index of the wrong size, which Acquire::Retries does not
+      # retry, and apt gives up (Linux ARM64, PR #1350)
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -261,6 +264,11 @@ jobs:
         chmod +x tests/host/charon_download_test.sh
         ROOT=. bash tests/host/charon_download_test.sh
 
+    - name: Check Charon confined reaches what it is lent and nothing else
+      run: |
+        chmod +x tests/host/charon_confine_test.sh
+        ROOT=. bash tests/host/charon_confine_test.sh
+
     - name: Check a link to audio is saved, not parsed as a page
       run: |
         chmod +x tests/host/charon_notpage_test.sh
@@ -322,8 +330,8 @@ jobs:
       run: |
         # httpd(8) and the TLS client in two emulators, in and out of CNSA
         # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
-        # default ones on it with no setting, a P-256 server refused and
-        # taken once named in CNSATLSEXEMPT, the machine's switch held
+        # default ones on it with no setting, a P-256 server refused
+        # with an error naming the mode, the machine's switch held
         # after NEWENV.  CNSAMODE once left TLS classical.
         chmod +x tests/host/tls_cnsa_policy_test.sh
         ROOT=. bash tests/host/tls_cnsa_policy_test.sh
@@ -357,17 +365,29 @@ jobs:
         # files' sizes and hashes, the reviewed wording, mismatches refused
         ROOT=. bash tests/host/imagerjson_test.sh
 
-    - name: Run codex-gate preflight checks
+    - name: Run the CLI gate tests (claude-gate, codex-gate)
       run: |
-        # INFR-413: the gateway pins the Codex CLI's plugin, app, MCP, skill,
-        # memory and shell-snapshot surface, refuses an isolated Codex home
-        # that holds unsanctioned configuration, and reports what it pinned.
-        # Mock backend — no CLI, no billing; the pinned feature names are
-        # validated against the installed CLI only when one is present.
-        chmod +x tests/host/codex_gate_test.sh
-        # 77 is the suite's skip status (no aiohttp on the runner).
+        # The gates' own dependencies, at the versions their requirements
+        # files pin, in a venv of their own: without aiohttp each of these
+        # tests skips (exit 77), and for a long time CI ran none of them.
+        python3 -m venv "$RUNNER_TEMP/gatevenv"
+        "$RUNNER_TEMP/gatevenv/bin/pip" install --quiet \
+          -r tools/claude-gate/requirements.txt -r tools/codex-gate/requirements.txt
+        export PATH="$RUNNER_TEMP/gatevenv/bin:$PATH"
+        # Mock backends and a scripted Codex app-server: no CLI, no login,
+        # no billing.  Each gate's protocol cases (tests/host/gate/edge.py:
+        # malformed bodies, hang-ups, held tool turns, limits, requests a
+        # web page can make), INFR-413's pinned Codex surface, the gates
+        # under llmsrv, tools9p and veltrosrv (both gates: a tool call held
+        # across requests, effort, two sessions, cancel, the gate going away
+        # and coming back), and llmsrv's retry against a kept connection.
+        # Lucifer's case needs the SDL emulator: it skips here (77).
+        ROOT=. bash tests/host/claude_gate_test.sh
+        ROOT=. bash tests/host/codex_gate_test.sh
+        ROOT=. bash tests/host/gate_stack_test.sh
+        ROOT=. bash tests/host/llmsrv_retry_fd_test.sh
         rc=0
-        ROOT=. bash tests/host/codex_gate_test.sh || rc=$?
+        ROOT=. bash tests/host/gate_lucifer_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
     - name: Run llmsrv session capability checks
@@ -790,6 +810,9 @@ jobs:
         # A recursion gives up the VM: the arm64 and riscv64 JITs checked
         # the time slice only at backward jumps, so fib kept it.
         ROOT=. sh tests/host/jit_callresched_test.sh
+        # A time slice is bounded in time: Progs whose instructions clear
+        # megabytes or free long lists do not hold every system call.
+        ROOT=. sh tests/host/slice_time_test.sh
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
@@ -850,9 +873,9 @@ jobs:
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
-              llmsrv_flush_test llmsrv_models_stall_test location_test sdrfs_test
+              llmsrv_flush_test llmsrv_models_stall_test location_test sensor_test video_test sdrfs_test
               sdr_demod_test
-              timesync_test mail9p_imap_test network_capability_test pathmanage_test
+              timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
               statcheck_bounds_test tools9p_env_isolation_test
               ecc_test secp256k1_test rwlock_test tls_matrix_test
@@ -865,17 +888,18 @@ jobs:
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
               cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
+              websocket_test slack9p_test
           - shard: 2
             tests: >-
-              amd64_jit_code_leak_test audiolevel_test audioring_test kernelpins_test kernrandom_test awk_builtins_test calendar9p_test kfscheck_test gefs_test gefs_crash_test gefsroot_test
+              amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
               cpu_boundary_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
               virtio_used_test ether4330_bounds_test dns_reply_test usbclass_selftest_test
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
-              bt9p_selftest_test
-              export_limits_test devip_conv_test arpadd_test devsd_part_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              bt9p_selftest_test devhci_frame_test
+              export_limits_test codec_race_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
@@ -884,11 +908,11 @@ jobs:
               nsaudit_metadata_test nosystemkeyboard_test prof_test profile_legacykey_test
               refadt_zero_test sdl3_keyboard_test
               secstore_e2e_test secstored_test
-              security_check_test serve_llm_smoke_test stale_dis_test
+              security_check_test serve_llm_smoke_test llmsrv_remote_mount_test speechmodel_test lucibridge_speak_test speech_test speech_room_test dictate_test devspeech_test stale_dis_test
               strcat_test task_provisioning_test tcpseq_test themefs_test
               tls_malformed_server_test tools9p_activity_ns_test
               tools9p_basics_test tools9p_write_exec_view_test
-              write_capability_test xenith_build_test werc_test charon_werc_test
+              write_capability_test xenith_build_test werc_test charon_werc_test charon_remote_test charon_hostile_test charon_formbench_test charon_gate_test charon_signin_test charon_hidden_test csfilter_test charon_upload_test
               git_tool_test exec_fd_test limbo_tool_test lucibridge_promote_test lucibridge_turn_test
               spawn_life_test spawn_provenance_test tools9p_call_test nsaudit_truth_test default_budget_test
               digest_edge_test elgamal_test ipint_nomem_test libmp_edge_test rsa_edge_test
@@ -901,7 +925,7 @@ jobs:
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
-              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test
+              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test
     permissions:
       contents: read
     env:
@@ -911,7 +935,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
+      # flite1-dev: the emulator's own synthesiser (#W, devspeech_test);
+      # espeak-ng: speechcmd's (speech_test's second half)
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography flite1-dev espeak-ng
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1028,7 +1054,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1260,7 +1286,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -1389,7 +1415,7 @@ jobs:
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1515,6 +1541,9 @@ jobs:
         # A recursion gives up the VM: the arm64 and riscv64 JITs checked
         # the time slice only at backward jumps, so fib kept it.
         ROOT=. sh tests/host/jit_callresched_test.sh
+        # A time slice is bounded in time: Progs whose instructions clear
+        # megabytes or free long lists do not hold every system call.
+        ROOT=. sh tests/host/slice_time_test.sh
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
@@ -1608,7 +1637,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y \
           build-essential cmake ninja-build \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
           libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
@@ -1810,7 +1839,7 @@ jobs:
 
     - name: Install the cross compiler and qemu-user
       run: |
-        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update)
         sudo apt-get -o Acquire::Retries=5 install -y build-essential gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
 
     # The host's mk and limbo drive the cross build; dis/ is portable
@@ -1876,7 +1905,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.label }} Build & Test
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read
     strategy:
@@ -1887,7 +1916,8 @@ jobs:
           # the Linux GUI job's parts are: run after the suite in one job,
           # wm's and osk's together ran past its 75 minutes, and from
           # 2026-11-05 every run on master was cancelled in them.  gui
-          # names the half each runs; the osk half runs nothing else.
+          # names the half each runs; the osk half runs nothing else, so
+          # it takes the longest of the others too (Run GUI tests).
           - arch: arm64
             label: ARM64
             runner: macos-15
@@ -1900,11 +1930,13 @@ jobs:
             # job has 75 minutes, as AMD64's does.
             backstop: 2400
             gui: wm
+            timeout: 75
           - arch: arm64
             label: ARM64 GUI (osk)
             runner: macos-15
             backstop: 1500
             gui: osk
+            timeout: 75
           # Intel Macs (#786).  macos-15-intel is GitHub's last Intel
           # macOS image; the job goes when it does.
           - arch: amd64
@@ -1919,9 +1951,15 @@ jobs:
             # finished.  The account secret's PBKDF2-HMAC-SHA-384 (200000
             # iterations, CNSA 2.0 G9) made login 254 s and passwd 59 s
             # (49 s and 5 s before); the derivation now hashes HMAC's pads
-            # once, half the time interpreted.  The backstop bounds a hang;
-            # the build takes about 2 minutes of the job's 75.
-            backstop: 3300
+            # once, half the time interpreted.  At 3300 it was cut off
+            # again on 2026-12-12 in its last 20 modules, nothing hung: the
+            # same modules took 3084 s on one runner and 7% more on another
+            # (bt_ns 310 s and 412 s).  The backstop bounds a hang.  100
+            # minutes: the suite takes 52 to 56 of them, and the first run
+            # with no cache builds Homebrew's formulae from source, 37
+            # (.github/actions/brew-install).
+            backstop: 4200
+            timeout: 100
     env:
       ROOT: ${{ github.workspace }}
       OBJTYPE: ${{ matrix.arch }}
@@ -1929,12 +1967,15 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+    # The emu links SDL3 + opus even in the headless build (audio-sdl3.o /
+    # devopus.o are shared with the sdl3 backend and reference them; the
+    # display still uses no-op stubs).  libfido2 enables /dev/2fa.  On
+    # Intel, Homebrew builds them from source; what it built is cached
+    # (the action says why).
     - name: Install emulator dependencies (SDL3, opus, libfido2)
-      run: |
-        # The emu links SDL3 + opus even in the headless build (audio-sdl3.o /
-        # devopus.o are shared with the sdl3 backend and reference them; the
-        # display still uses no-op stubs).  libfido2 enables /dev/2fa.
-        brew install sdl3 opus libfido2 || brew install sdl3 opus libfido2
+      uses: ./.github/actions/brew-install
+      with:
+        formulae: sdl3 opus libfido2
 
     - name: Stamp build version
       run: |
@@ -2163,6 +2204,9 @@ jobs:
         # A recursion gives up the VM: the arm64 and riscv64 JITs checked
         # the time slice only at backward jumps, so fib kept it.
         ROOT=. sh tests/host/jit_callresched_test.sh
+        # A time slice is bounded in time: Progs whose instructions clear
+        # megabytes or free long lists do not hold every system call.
+        ROOT=. sh tests/host/slice_time_test.sh
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
@@ -2183,6 +2227,20 @@ jobs:
         # C's where the processor has them (arm64 runners), and the C
         # GHASH constant time under valgrind. Host C, no emulator.
         ROOT=. bash tests/host/armcrypto_test.sh
+
+    - name: Run the CLI gate tests (claude-gate, codex-gate)
+      if: matrix.gui != 'osk'
+      run: |
+        # As the Linux job runs them (see there), on macOS's own Python:
+        # the gates run on the user's Mac as often as anywhere.
+        python3 -m venv "$RUNNER_TEMP/gatevenv"
+        "$RUNNER_TEMP/gatevenv/bin/pip" install --quiet \
+          -r tools/claude-gate/requirements.txt -r tools/codex-gate/requirements.txt
+        export PATH="$RUNNER_TEMP/gatevenv/bin:$PATH"
+        ROOT=. bash tests/host/claude_gate_test.sh
+        ROOT=. bash tests/host/codex_gate_test.sh
+        ROOT=. bash tests/host/gate_stack_test.sh
+        ROOT=. bash tests/host/llmsrv_retry_fd_test.sh
 
     - name: Run wallet and secstore integration tests
       if: matrix.gui != 'osk'
@@ -2261,8 +2319,14 @@ jobs:
         # As the Linux GUI job's wm and osk parts; wm_cursor_test and
         # lucifer_cursor_test need LD_PRELOAD and skip here (77).
         case $GUI in
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test" ;;
-        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test" ;;
+        # The wm half's job runs the suite first (about 33 minutes);
+        # the osk half's runs nothing else, so the longest of the rest
+        # are its: lucifer_app_test (571 s), page_test (162),
+        # llmsetup_phone_test and logon_bio_test.  In one list, the wm
+        # half's 1960 s of GUI tests took its job past 75 minutes
+        # (2026-12-12; settings_network_test, 162 s, came with #1407).
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test lucictx_event_test" ;;
+        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
         esac
         failed=
         for t in $tests; do
@@ -2336,7 +2400,7 @@ jobs:
         ./build-sdl3-ios.sh > /tmp/sdl3.log 2>&1 || { tail -40 /tmp/sdl3.log; exit 1; }
         ./build-ios-app.sh --gui
         xcrun simctl terminate booted os.infernode.ios || true
-        ( xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ios-gui.log 2>&1 ) &
+        ( SIMCTL_CHILD_INFERNODE_SKIPLOGON=1 xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ios-gui.log 2>&1 ) &
         for i in $(seq 1 24); do
           grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log && break
           sleep 5
@@ -2344,6 +2408,11 @@ jobs:
         grep -vE '^$' /tmp/ios-gui.log | tail -40
         grep -q 'lucipres: plumb consumer listening' /tmp/ios-gui.log || {
           echo "::error::Lucifer did not finish booting in the iOS Simulator"; exit 1; }
+
+    # The bridges (emu/iOS/*.m) built with ARC, as they are written: under
+    # manual counting a cancelled Face ID faulted the emulator.
+    - name: iOS Objective-C bridges compile under ARC
+      run: SDL3_IOS_INCLUDE=$HOME/sdks/SDL3-ios-sim-arm64/include ./tests/host/ios_objc_arc_test.sh
 
     # iPadOS: the same universal app (UIDeviceFamily 1 and 2) on an iPad
     # simulator. The iPhone is shut down first: build-ios-app.sh installs
@@ -2361,7 +2430,7 @@ jobs:
       run: |
         ./build-ios-app.sh --gui
         xcrun simctl terminate booted os.infernode.ios || true
-        ( xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ipad-gui.log 2>&1 ) &
+        ( SIMCTL_CHILD_INFERNODE_SKIPLOGON=1 xcrun simctl launch --console-pty booted os.infernode.ios > /tmp/ipad-gui.log 2>&1 ) &
         for i in $(seq 1 24); do
           grep -q 'lucipres: plumb consumer listening' /tmp/ipad-gui.log && break
           sleep 5
@@ -2442,6 +2511,14 @@ jobs:
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       shell: powershell
+      # Debug information beside the optimized code (/Z7 in each object,
+      # a .pdb from the link), kept with the emulator when the job fails:
+      # a panic names its callers as o.emu.exe+offset, which the .pdb
+      # turns into source lines (the suite's "alloc:D2B" panics gave bare
+      # addresses of a binary nobody kept).
+      env:
+        INFERNODE_CFLAGS: /Z7
+        INFERNODE_LDFLAGS: /DEBUG /OPT:REF /OPT:ICF
       run: |
         .\build-windows-amd64.ps1
 
@@ -2457,6 +2534,10 @@ jobs:
           Write-Error "Limbo compiler not built"
           exit 1
         }
+        # The volume the tests' files are on: a remove of an open file
+        # leaves its name behind where it does not delete the POSIX way
+        # (emu/Nt/devfs.c fsdelnow).
+        fsutil fsinfo volumeinfo ((Get-Location).Drive.Name + ':') | Select-String 'File System Name|Volume Name|Supports POSIX'
 
     - name: Launchers carry the release's version
       shell: powershell
@@ -2508,6 +2589,23 @@ jobs:
         if ($output -match '(?m)^Total:\s+\d+ passed, 0 failed' -and $output -match '(?m)^PASS\s*\z') {
           Write-Host "Tests passed."
         } else {
+          # each failing test's own lines, from its === RUN (or the
+          # module's === TEST) to its --- FAIL, at most 200 of them: the
+          # tail of the transcript is whatever ran last, not what failed,
+          # and an assertion's message was nowhere in the log
+          $lines = @(Get-Content 'test-output.txt')
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^--- FAIL: (\S+)') {
+              $name = $Matches[1]
+              $pat = "^=== (RUN|TEST)\s+$([regex]::Escape($name))\s*$"
+              $j = $i
+              while ($j -gt 0 -and $lines[$j] -notmatch $pat) { $j-- }
+              if ($i - $j -gt 200) { $j = $i - 200 }
+              Write-Host "::group::$name"
+              $lines[$j..$i] | ForEach-Object { Write-Host $_ }
+              Write-Host "::endgroup::"
+            }
+          }
           Get-Content 'test-output.txt' -Tail 60
           Write-Error "Test suite failed"
           exit 1
@@ -2561,6 +2659,19 @@ jobs:
         & .\tests\host\nt_root_path_test.ps1
         if ($LASTEXITCODE -ne 0) { exit 1 }
 
+    - name: Run the claude-gate protocol cases
+      shell: powershell
+      # Not yet seen to pass on Windows: the gates were written and tested
+      # on Linux and macOS.  Reported here, not yet gating.
+      continue-on-error: true
+      run: |
+        python -m venv "$env:RUNNER_TEMP\gatevenv"
+        & "$env:RUNNER_TEMP\gatevenv\Scripts\pip.exe" install --quiet -r tools\claude-gate\requirements.txt
+        # Mock backend: malformed bodies, hang-ups, held tool turns,
+        # limits, requests a web page can make.
+        & "$env:RUNNER_TEMP\gatevenv\Scripts\python.exe" tests\host\gate\edge.py claude tools\claude-gate\claude_gate.py
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
     - name: Run system call fuzzing (fixed seeds)
       shell: powershell
       run: |
@@ -2610,6 +2721,18 @@ jobs:
 
         Get-Content 'jit-bench.txt'
         Write-Host "JIT benchmarks complete (informational only)."
+
+    - name: Keep the emulator and its symbols
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: failure()
+      with:
+        name: windows-emu-symbols
+        path: |
+          emu\Nt\o.emu.exe
+          emu\Nt\o.emu.pdb
+          test-output.txt
+        if-no-files-found: ignore
+        retention-days: 14
 
     - name: Upload Windows build artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

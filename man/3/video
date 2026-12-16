@@ -1,0 +1,83 @@
+.TH VIDEO 3
+.SH NAME
+video \- a phone's camera as a live YUV4MPEG2 stream
+.SH SYNOPSIS
+.EX
+bind '#Λ' /dev/video
+
+/dev/video/ctl
+/dev/video/y4m
+.EE
+.SH DESCRIPTION
+The video device serves a camera of the machine the emulator runs on: a
+phone's back or front camera.
+.PP
+Writing to
+.B ctl
+sets one thing at a time, each taking effect at the next start of the
+stream:
+.TF "size w h"
+.TP
+.B "camera back\fR|\fPfront
+which camera;
+.TP
+.BI "size " "w h"
+the frames' size, even, at most 3840 by 2160; the camera may give the
+nearest it has;
+.TP
+.BI "fps " n
+frames a second, 1 to 120.
+.PD
+.PP
+A read of
+.B ctl
+gives the settings,
+.BI "streaming " "w h"
+with the size the camera is giving while the stream runs, and
+.B offers
+with what the cameras can give.
+.PP
+.B y4m
+is the stream: a YUV4MPEG2 header,
+.IP
+.EX
+YUV4MPEG2 W640 H480 F30:1 Ip A1:1 C420jpeg
+.EE
+.PP
+then for each frame
+.B FRAME
+and a newline and the frame in I420 (Y, then U, then V, each plane's
+rows unpadded).  The first open starts the camera and the last close
+stops it.  Each open has a queue of its own, beginning with the header;
+a frame is queued whole or not at all, so a reader that falls behind
+skips whole frames.  Frames are as the camera's sensor gives them (a
+back camera's are landscape, whichever way the phone is held); turning
+them is the reader's.
+.PP
+.IR vid9p (4)
+serves the stream as a feed, for
+.IR vision (4),
+.BR wm/camera ,
+layers and
+.IR videnc (1):
+.IP
+.EX
+mount {vid9p -w 10 -f '#Λ/y4m'} /mnt/video
+.EE
+.PP
+A desktop has no camera here.  For tests,
+.B $INFERNODE_VIDEO_FAKE
+set when the emulator starts gives one of colour bars, moving a pixel
+a frame, the front camera's the other way round.
+.SH SOURCE
+.B /emu/port/devvideo.c
+.br
+.B /emu/port/videobridge-stub.c
+.br
+.B /emu/iOS/videobridge.m
+.br
+.B /emu/Android/videobridge.c
+.SH SEE ALSO
+.IR camera (3),
+.IR sensor (3),
+.IR vid9p (4)

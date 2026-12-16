@@ -113,13 +113,13 @@ init(config: string): string
 	factotum = load Factotum Factotum->PATH;
 	if(factotum != nil) {
 		factotum->init();
-		(u, nil) := factotum->getuserpasswd("proto=pass service=imap dom=" + hostof(imapserver));
+		(u, nil) := factotum->getuserpasswd("proto=" + proto("imap", imapserver) + " service=imap dom=" + hostof(imapserver));
 		if(u != nil)
 			fromaddr = u;
 	}
 
 	# Connect
-	err := imap->open(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+	err := imapopen();
 	if(err != nil)
 		return "IMAP connect: " + err;
 
@@ -363,9 +363,34 @@ imaptomsg(m: ref Msg): ref Message
 	return msg;
 }
 
+# An account signed in with OAuth (auth/oauth(8)) has a proto=oauth key
+# in factotum for the server, whose token it signs in with (XOAUTH2);
+# else a proto=pass key, as before.  Asked at each connection, so the
+# token is a current one.
+proto(service, server: string): string
+{
+	if(factotum != nil && factotum->haskey("proto=oauth service=" + service + " dom=" + hostof(server)))
+		return "oauth";
+	return "pass";
+}
+
+imapopen(): string
+{
+	if(proto("imap", imapserver) == "oauth")
+		return imap->openbearer(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+	return imap->open(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+}
+
+smtpopen(user, secret: string): (int, string)
+{
+	if(proto("smtp", smtpserver) == "oauth")
+		return smtp->authopenbearer(user, secret, smtpserver, Smtp->IMPLICIT_TLS);
+	return smtp->authopen(user, secret, smtpserver, Smtp->IMPLICIT_TLS);
+}
+
 reconnect(): string
 {
-	err := imap->open(nil, nil, imapserver, Imap->IMPLICIT_TLS);
+	err := imapopen();
 	if(err != nil)
 		return err;
 	imapconnected = 1;
@@ -522,13 +547,13 @@ send(msg: ref Message): string
 	smtpuser := sender;
 	smtppass := "";
 	if(factotum != nil) {
-		(su, sp) := factotum->getuserpasswd("proto=pass service=smtp dom=" + hostof(smtpserver));
+		(su, sp) := factotum->getuserpasswd("proto=" + proto("smtp", smtpserver) + " service=smtp dom=" + hostof(smtpserver));
 		if(su != nil) {
 			smtpuser = su;
 			smtppass = sp;
 		}
 	}
-	(ok, serr) := smtp->authopen(smtpuser, smtppass, smtpserver, Smtp->IMPLICIT_TLS);
+	(ok, serr) := smtpopen(smtpuser, smtppass);
 	if(ok < 0)
 		return "SMTP connect: " + serr;
 
@@ -697,13 +722,13 @@ reply(origid, body: string): string
 	smtpuser := sender;
 	smtppass := "";
 	if(factotum != nil) {
-		(su, sp) := factotum->getuserpasswd("proto=pass service=smtp dom=" + hostof(smtpserver));
+		(su, sp) := factotum->getuserpasswd("proto=" + proto("smtp", smtpserver) + " service=smtp dom=" + hostof(smtpserver));
 		if(su != nil) {
 			smtpuser = su;
 			smtppass = sp;
 		}
 	}
-	(ok, serr) := smtp->authopen(smtpuser, smtppass, smtpserver, Smtp->IMPLICIT_TLS);
+	(ok, serr) := smtpopen(smtpuser, smtppass);
 	if(ok < 0)
 		return "SMTP connect: " + serr;
 

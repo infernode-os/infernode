@@ -300,9 +300,10 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 		exhausted("mount queue");
 	lock(&mntalloc.l);
 	m = mntalloc.mntfree;
-	if(m != 0)
+	if(m != 0) {
 		mntalloc.mntfree = m->list;
-	else {
+		m->deaf = 0;
+	} else {
 		m = malloc(sizeof(Mnt));
 		if(m == 0) {
 			unlock(&mntalloc.l);
@@ -1141,6 +1142,8 @@ mountio(Mnt *m, Mntrpc *r)
 		 * when no second interrupt arrives.
 		 */
 		if(upkilled() && (armed || fired)){
+			if(fired)
+				m->deaf = 1;
 			mntorphan(m, r);
 			nexterror();
 		}
@@ -1161,6 +1164,8 @@ mountio(Mnt *m, Mntrpc *r)
 		poperror();
 		if(upkilled()){
 			mntwatch(&w);
+		if(m->deaf)
+			w.deadline = TK2MS(MACHP(0)->ticks);	/* see Mnt.deaf, mountmux */
 			watched = 1;
 		}
 	}
@@ -1181,6 +1186,8 @@ mountio(Mnt *m, Mntrpc *r)
 	 */
 	if(!watched && (r->request.type == Tclunk || r->request.type == Tremove) && upkilled()){
 		mntwatch(&w);
+		if(m->deaf)
+			w.deadline = TK2MS(MACHP(0)->ticks);	/* see Mnt.deaf, mountmux */
 		watched = 1;
 	}
 
@@ -1379,6 +1386,16 @@ mountmux(Mnt *m, Mntrpc *r)
 	Mntrpc **l, *q, *hl;
 	ulong n;
 
+	/*
+	 * The server has answered something: it is listening.  One that
+	 * left a dying Prog's clunk unanswered for its whole wait is taken
+	 * to be gone, and the clunks after it are sent and not waited for
+	 * (a killed program with a dozen files open on a server killed
+	 * with it waited a second for each, its killer holding the
+	 * collector's lock throughout: a web page's script engine and its
+	 * file servers, at every page left), until it answers again.
+	 */
+	m->deaf = 0;
 	lock(&m->l);
 	l = &m->queue;
 	for(q = *l; q; q = q->list) {

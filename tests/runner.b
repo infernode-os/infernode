@@ -304,7 +304,11 @@ hasprefix(s, prefix: string): int
 # Run a test, Limbo (mod) or sh (script), in a process of its own: its
 # own namespace, environment and process group.  The result is nil if it
 # passed, else what it raised or the script's status; or, if it ran out
-# of time, that, its process group killed.
+# of time, that.  Either way what it started and left running is killed
+# with its group (killtree: and any group it made).  Only a test that ran
+# out of time was: a server or ticker a finished test left went on for
+# the rest of the suite, taking the VM's time from every test after it
+# (bt_ns, the first sh test, 61 s alone and 110 to 412 s in the suite).
 isolated(mod: TestModule, script: string, args: list of string): string
 {
 	pidc := chan of int;
@@ -317,11 +321,47 @@ isolated(mod: TestModule, script: string, args: list of string): string
 	alt {
 	err := <-done =>
 		kill(tpid, "kill");
+		# runtest waits, once it has answered, to be killed with its
+		# group: the group is reached through a process of its own
+		n := leftover(pid);
+		kill(pid, "killtree");
+		if(n > 0 && verbosemode)
+			sys->fprint(sys->fildes(2), "    (left %d process%s running: killed)\n", n, plural(n));
 		return err;
 	<-tick =>
-		kill(pid, "killgrp");
+		kill(pid, "killtree");
 		return sys->sprint("fail:timed out after %ds", timeout);
 	}
+}
+
+# The processes in group g, runtest's own aside
+leftover(g: int): int
+{
+	(dirs, n) := readdir->init("#p", Readdir->NONE);
+	c := 0;
+	for(i := 0; i < n; i++){
+		pid := int dirs[i].name;
+		if(pid == g)
+			continue;
+		fd := sys->open("#p/" + dirs[i].name + "/status", Sys->OREAD);
+		if(fd == nil)
+			continue;
+		buf := array[256] of byte;
+		m := sys->read(fd, buf, len buf);
+		if(m <= 0)
+			continue;
+		(nf, f) := sys->tokenize(string buf[0:m], " \t");
+		if(nf >= 5 && int hd tl f == g && hd tl tl tl tl f != "exiting")
+			c++;
+	}
+	return c;
+}
+
+plural(n: int): string
+{
+	if(n == 1)
+		return "";
+	return "es";
 }
 
 runtest(mod: TestModule, script: string, args: list of string, pidc: chan of int, done: chan of string)
@@ -342,6 +382,8 @@ runtest(mod: TestModule, script: string, args: list of string, pidc: chan of int
 	if(err == "")
 		err = nil;
 	done <-= err;
+	# killed here, with whatever the test left in the group
+	<-chan of int;
 }
 
 timer(tick: chan of int, secs: int)

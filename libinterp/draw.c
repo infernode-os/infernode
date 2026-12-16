@@ -314,6 +314,28 @@ checkdisplay(Draw_Display *dd)
 	return d;
 }
 
+/*
+ * A builtin's result goes where the program's variable is ("g =
+ * Screen.allocate(...)" stores straight into g).  The old value is
+ * taken out before it is destroyed: freeing an image or screen locks
+ * the display and lets the VM go, and another Prog reading g then took
+ * a reference to what was being freed (a double free: "unknown id for
+ * draw image", then the heap).  A new value goes in only once it is
+ * whole: until then its cell is held with ptradd, so that the
+ * collector, which may run while the VM is let go, does not sweep it.
+ * It was put in g before it was made, and another Prog found a Screen
+ * with no image (Lucifer's keyboard strip, "dereference of nil").
+ */
+static void
+setret(void **ret, void *v)
+{
+	void *old;
+
+	old = *ret;
+	*ret = v;
+	destroy(old);
+}
+
 void
 Display_allocate(void *fp)
 {
@@ -329,8 +351,7 @@ Display_allocate(void *fp)
 	int i;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	if(cacheqlock == nil){
 		cacheqlock = libqlalloc();
 		if(cacheqlock == nil)
@@ -519,16 +540,6 @@ display_dec(void *v)
 		return;
 
 	d = dr->display;
-	/*
-	 * The last reference: nothing else can reach this display, and its
-	 * teardown (its fonts, its subfonts' images, closedisplay) holds the
-	 * VM throughout, as before #1301. Often this is the collector's sweep
-	 * (an image's free dropping the display's last reference), which must
-	 * not let the VM go: freeallsubfonts' freeimage flushed, the flush let
-	 * the VM go, and the sweep paused mid-free with other Progs running.
-	 * Not decremented: closedisplay frees d.
-	 */
-	d->holdvm++;
 	locked = lockdisplay(d);
 	/*
 	 * A display made when there was no room for the default font's
@@ -551,6 +562,7 @@ freedrawdisplay(Heap *h, int swept)
 {
 	DDisplay *dd;
 	Display *d;
+	Dsave ds;
 
 	dd = H2D(DDisplay*, h);
 
@@ -570,7 +582,9 @@ freedrawdisplay(Heap *h, int swept)
 	d->black = nil;
 	d->opaque = nil;
 	d->transparent = nil;
+	destroysave(&ds);	/* lockdisplay and the flush let the VM go: heap.c */
 	display_dec(dd->dref);
+	destroyrestore(&ds);
 	/* Draw_Display header will be freed by caller */
 }
 
@@ -580,8 +594,7 @@ Display_color(void *fp)
 	F_Display_color *f;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	checkdisplay(f->d);
 	color(f->ret, (DDisplay*)f->d, f->color);
 }
@@ -1038,8 +1051,7 @@ Path_new(void *fp)
 	p->n = 0;
 	p->x = 0;
 	p->y = 0;
-	destroy(*f->ret);
-	*f->ret = p;
+	setret((void**)f->ret, p);
 }
 
 void
@@ -1442,8 +1454,7 @@ Display_newimage(void *fp)
 
 	f = fp;
 	checkdisplay(f->d);
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	allocdrawimage(f->ret, (DDisplay*)f->d, f->r, f->chans.desc, f->repl, f->color);
 	if(*f->ret == H){
 		char err[ERRMAX];
@@ -1469,21 +1480,22 @@ Display_colormix(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 	di = newdimage();	/* before the image, which would be lost if this raised */
-	*f->ret = &di->drawimage;
+	ptradd(D2H(di));	/* the collector's, not yet the program's */
 	locked = lockdisplay(disp);
 	i = allocimagemix(disp, f->c1, f->c2);
 	if(locked)
 		unlockdisplay(disp);
 	if(i == nil){		/* the display has gone: a remote one hung up, say */
-		*f->ret = H;
+		ptrdel(D2H(di));
 		destroy(&di->drawimage);
 		return;
 	}
 	filldimage(di, i, H, f->d, nil);
+	ptrdel(D2H(di));
+	*f->ret = &di->drawimage;
 }
 
 void
@@ -1584,8 +1596,7 @@ Display_open(void *fp)
 	F_Display_open *f;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = lookupdisplay(f->d);
 	if(disp == nil)
 		return;
@@ -1611,18 +1622,17 @@ Display_namedimage(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	d = checkdisplay(f->d);
 	name = string2c(f->name);	/* which may raise: before the lock */
 	di = newdimage();	/* before the image, which would be lost if this raised */
-	*f->ret = &di->drawimage;
+	ptradd(D2H(di));	/* the collector's, not yet the program's */
 	locked = lockdisplay(d);
 	i = namedimage(d, name);
 	if(locked)
 		unlockdisplay(d);
 	if(i == nil){
-		*f->ret = H;
+		ptrdel(D2H(di));
 		destroy(&di->drawimage);
 		return;
 	}
@@ -1631,6 +1641,8 @@ Display_namedimage(void *fp)
 		di->drawimage.iname = f->name;
 		D2H(f->name)->ref++;
 	}
+	ptrdel(D2H(di));
+	*f->ret = &di->drawimage;
 }
 
 void
@@ -1643,8 +1655,7 @@ Display_readimage(void *fp)
 	Sys_FD *fd;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	fd = f->fd;
 	if(fd == H)
 		return;
@@ -1688,8 +1699,7 @@ Screen_allocate(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	image = checkimage(f->image);
 	fill = checkimage(f->fill);
 	/*
@@ -1698,13 +1708,13 @@ Screen_allocate(void *fp)
 	 * locked.
 	 */
 	ds = H2D(DScreen*, heap(TScreen));
-	*f->ret = &ds->drawscreen;
+	ptradd(D2H(ds));	/* the collector's, not yet the program's */
 	locked = lockdisplay(image->display);
 	s = allocscreen(image, fill, f->public);
 	if(locked)
 		unlockdisplay(image->display);
 	if(s == nil){
-		*f->ret = H;
+		ptrdel(D2H(ds));
 		destroy(&ds->drawscreen);
 		return;
 	}
@@ -1718,6 +1728,8 @@ Screen_allocate(void *fp)
 	ds->drawscreen.id = s->id;
 	ds->dref = image->display->limbo;
 	ds->dref->ref++;
+	ptrdel(D2H(ds));
+	*f->ret = &ds->drawscreen;
 }
 
 void
@@ -1731,18 +1743,17 @@ Display_publicscreen(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 	h = heap(TScreen);	/* before the screen, as Screen_allocate */
 	ds = H2D(DScreen*, h);
-	*f->ret = &ds->drawscreen;
+	ptradd(D2H(ds));	/* the collector's, not yet the program's */
 	locked = lockdisplay(disp);
 	s = publicscreen(disp, f->id, disp->image->chan);
 	if(locked)
 		unlockdisplay(disp);
 	if(s == nil){
-		*f->ret = H;
+		ptrdel(D2H(ds));
 		destroy(&ds->drawscreen);
 		return;
 	}
@@ -1754,6 +1765,8 @@ Display_publicscreen(void *fp)
 	D2H(f->d)->ref++;
 	ds->dref = disp->limbo;
 	ds->dref->ref++;
+	ptrdel(D2H(ds));
+	*f->ret = &ds->drawscreen;
 }
 
 void
@@ -1763,6 +1776,7 @@ freedrawscreen(Heap *h, int swept)
 	Screen *s;
 	Display *disp;
 	int locked;
+	Dsave dsv;
 
 	ds = H2D(DScreen*, h);
 	if(!swept) {
@@ -1774,15 +1788,13 @@ freedrawscreen(Heap *h, int swept)
 	if(s == nil)	/* a cell no screen was put in; its pointers went above */
 		return;
 	disp = s->display;
-	if(swept)
-		disp->holdvm++;	/* the collector's: the VM is not let go (lockdisplay) */
+	destroysave(&dsv);	/* lockdisplay and the flush let the VM go: heap.c */
 	locked = lockdisplay(disp);
 	freescreen(s);
 	if(locked)
 		unlockdisplay(disp);
-	if(swept)
-		disp->holdvm--;
 	display_dec(ds->dref);
+	destroyrestore(&dsv);
 	/* screen header will be freed by caller */
 }
 
@@ -1824,12 +1836,11 @@ Font_build(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 
 	dfont = newdfont();
-	*f->ret = &dfont->drawfont;
+	ptradd(D2H(dfont));	/* the collector's, not yet the program's */
 	name = string2c(f->name);
 	font = font_open(disp, name);
 	if(font == nil) {
@@ -1862,12 +1873,14 @@ Font_build(void *fp)
 		}
 		free(desc);
 		if(font == nil){
-			*f->ret = H;
+			ptrdel(D2H(dfont));
 			destroy(&dfont->drawfont);
 			return;
 		}
 	}
 	filldfont(dfont, font, f->name, f->d, disp);
+	ptrdel(D2H(dfont));
+	*f->ret = &dfont->drawfont;
 }
 
 Font*
@@ -2008,8 +2021,7 @@ Font_open(void *fp)
 
 	f = fp;
 
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	disp = checkdisplay(f->d);
 
 	df = newdfont();
@@ -2067,6 +2079,8 @@ freedrawfont(Heap*h, int swept)
 {
 	Draw_Font *d;
 	Font *f;
+	Dsave ds;
+
 	d = H2D(Draw_Font*, h);
 	f = lookupfont(d);
 	if(!swept) {
@@ -2075,8 +2089,10 @@ freedrawfont(Heap*h, int swept)
 	}
 	if(f == nil)	/* a cell no font was put in */
 		return;
+	destroysave(&ds);	/* lockdisplay and the flush let the VM go: heap.c */
 	font_close(f);
 	display_dec(((DFont*)d)->dref);
+	destroyrestore(&ds);
 }
 
 void
@@ -2086,8 +2102,7 @@ Chans_text(void *fp)
 	char buf[16];
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	if(chantostr(buf, f->c.desc) != nil)
 		retstr(buf, f->ret);
 }
@@ -2297,7 +2312,6 @@ Screen_newwindow(void *fp)
 	Screen *s;
 	Rectangle r;
 	int locked;
-	void *v;
 
 	f = fp;
 	s = checkscreen(f->screen);
@@ -2306,22 +2320,22 @@ Screen_newwindow(void *fp)
 	if(f->backing != Refnone && f->backing != Refbackup)
 		f->backing = Refbackup;
 
-	v = *f->ret;
-	*f->ret = H;
-	destroy(v);
+	setret((void**)f->ret, H);
 
 	di = newdimage();	/* before the window, which would be lost if this raised */
-	*f->ret = &di->drawimage;
+	ptradd(D2H(di));	/* the collector's, not yet the program's */
 	locked = lockdisplay(s->display);
 	i = allocwindow(s, r, f->backing, f->color);
 	if(locked)
 		unlockdisplay(s->display);
 	if(i == nil){
-		*f->ret = H;
+		ptrdel(D2H(di));
 		destroy(&di->drawimage);
 		return;
 	}
 	filldimage(di, i, f->screen, f->screen->display, 0);
+	ptrdel(D2H(di));
+	*f->ret = &di->drawimage;
 }
 
 static
@@ -2385,6 +2399,7 @@ freedrawimage(Heap *h, int swept)
 	int locked;
 	Display *disp;
 	Draw_Image *d;
+	Dsave ds;
 
 	d = H2D(Draw_Image*, h);
 	i = lookupimage(d);
@@ -2394,15 +2409,21 @@ freedrawimage(Heap *h, int swept)
 		return;
 	}
 	disp = i->display;
-	if(swept)
-		disp->holdvm++;	/* the collector's: the VM is not let go (lockdisplay) */
+	/*
+	 * Since lockdisplay waits by letting the VM go and a flush writes
+	 * with it let go (8cc2e369a), another thread can run destroy and
+	 * the collector meanwhile: this destroy's state is kept across it,
+	 * as heap.c asks of every free routine that lets the VM go. Without
+	 * it, a block queued by a deep destroy can be freed as garbage and
+	 * then destroyed again ("alloc:D2B ... in free blk").
+	 */
+	destroysave(&ds);
 	locked = lockdisplay(disp);
 	freeimage(i);
 	if(locked)
 		unlockdisplay(disp);
-	if(swept)
-		disp->holdvm--;
 	display_dec(((DImage*)d)->dref);
+	destroyrestore(&ds);
 	/* image/layer header will be freed by caller */
 }
 

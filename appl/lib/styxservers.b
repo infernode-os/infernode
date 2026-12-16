@@ -473,6 +473,15 @@ Styxserver.clunk(srv: self ref Styxserver, m: ref Tmsg.Clunk): ref Fid
 	return c;
 }
 
+# The largest message a Tversion is given: the client's own size up to
+# this, the most the mount driver takes (devmnt's fversion).  A message
+# is read into a buffer of its own length, so the limit costs only where
+# large messages are sent.  It was Styx->DEFMSIZE, 8K, whatever the client
+# offered: a 460 KB video frame was 56 round trips through its mount, and
+# on a phone, where each costs about a millisecond, the feed ran at half
+# the camera's rate.
+MAXMSIZE: con 1024*1024;
+
 Styxserver.default(srv: self ref Styxserver, gm: ref Tmsg)
 {
 	if(gm == nil) {
@@ -489,7 +498,7 @@ Styxserver.default(srv: self ref Styxserver, gm: ref Tmsg)
 		# version not known, left the connection as though agreed
 		max := srv.msize;
 		if(max <= 0)
-			max = Styx->DEFMSIZE;
+			max = MAXMSIZE;
 		(msize, version) := styx->compatible(m, max, Styx->VERSION);
 		if(m.msize < 256 || msize < 256){
 			srv.reply(ref Rmsg.Error(m.tag, "message size too small"));

@@ -757,12 +757,9 @@ InferNode server at all. Now:
   P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged nonces, checked
   constant time by `tests/host/ecc_test.sh`), and a server in the mode with
   a P-256 key does not start.
-- **Exceptions are named destinations.** A CNSA node reaches a public
-  server only if it is named in `/env/cnsatlsexempt` (the host's
-  `CNSATLSEXEMPT`, a board's `cnsatlsexempt` card file): host names and
-  `*.domain`s. A connection to an exception is made as one outside the mode
-  is. A server takes no exceptions; a program in an environment of its own
-  has none.
+- **No exceptions.** A CNSA node offers and accepts the mode's TLS and
+  nothing else, for every server: one that does not speak it is refused,
+  and the error says the mode is why. A server takes none either.
 - **Safer defaults outside the mode.** The client offers SecP384r1MLKEM1024
   first, with its share, then X25519MLKEM768 and X25519, and the server
   prefers them in that order: two InferNode machines agree on CNSA 2.0's key

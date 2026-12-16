@@ -245,6 +245,41 @@ testEntryInput(t: ref T)
 # text and leave the selection; they were typed as private-use glyphs
 # wherever no binding of their own took them.  Characters, a brace and
 # a backslash among them, still type, replacing the selection.
+# the kbd requests Tk sent to its window manager since the last call
+kbdreqs(top: ref Toplevel): string
+{
+	s := "";
+	for(;;) alt {
+	r := <-top.wreq =>
+		if(len r >= 3 && r[0:3] == "kbd")
+			s += "[" + r + "]";
+	* =>
+		return s;
+	}
+}
+
+# Focus moving onto a field typed into, or off one, is told to the window
+# manager ("kbd 1", "kbd 0"): Lucifer shows the keyboard on a phone's
+# screen for a form's field (Keyring's, Settings'), which had none.
+testFieldKbd(t: ref T)
+{
+	top := newtop(t);
+	if(top == nil)
+		return;
+	tk->cmd(top, "entry .e; text .t; entry .d -state disabled; button .b -text B; pack .e .t .d .b; update");
+	kbdreqs(top);
+	tk->cmd(top, "focus .e; update");
+	t.assertseq(kbdreqs(top), "[kbd 1]", "focus on an entry asks for the keyboard");
+	tk->cmd(top, "focus .t; update");
+	t.assertseq(kbdreqs(top), "", "from one field to another, nothing");
+	tk->cmd(top, "focus .b; update");
+	t.assertseq(kbdreqs(top), "[kbd 0]", "focus on a button lets it go");
+	tk->cmd(top, "focus .t; update");
+	t.assertseq(kbdreqs(top), "[kbd 1]", "focus on a text widget asks for it");
+	tk->cmd(top, "focus .d; update");
+	t.assertseq(kbdreqs(top), "[kbd 0]", "a disabled entry is no field typed into");
+}
+
 testSpecialKeys(t: ref T)
 {
 	top := newtop(t);
@@ -590,6 +625,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ForegroundRendered", testForegroundRendered);
 	run("DoubleClick",     testDoubleClick);
 	run("SpecialKeys",     testSpecialKeys);
+	run("FieldKbd",        testFieldKbd);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

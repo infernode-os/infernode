@@ -96,6 +96,8 @@ Bthci: module
 	WriteLocalName:		con (3<<10) | 16r13;
 	ReadLocalName:		con (3<<10) | 16r14;
 	WriteScanEnable:	con (3<<10) | 16r1a;
+	WritePageScanActivity:	con (3<<10) | 16r1c;
+	WritePageScanType:	con (3<<10) | 16r47;
 	ReadScanEnable:		con (3<<10) | 16r19;
 	WriteClassOfDevice:	con (3<<10) | 16r24;
 	WriteInquiryMode:	con (3<<10) | 16r45;

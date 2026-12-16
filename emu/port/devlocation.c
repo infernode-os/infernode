@@ -2,7 +2,10 @@
  * #o / `location` — the host's location service as an NMEA receiver.
  *
  *     #o/nmea      (r)  NMEA 0183 sentences, from the open on: an RMC,
- *                       a GST and a GGA for each fix the host gives.
+ *                       a GST and a GGA for each fix the host gives,
+ *                       and HDT, HDM and PGRMZ where the phone's
+ *                       compass and barometer give a heading and a
+ *                       pressure altitude.
  *                       Reads block.  The first open starts the host's
  *                       service, the last close stops it.
  *     #o/status    (r)  the service's state: unavailable (none on this
@@ -163,7 +166,23 @@ locationbridge_post_fix(const LocFix *f)
 	b = seprint(b, be, ",");
 	if(f->hascourse && f->course >= 0)
 		b = seprint(b, be, "%.1f", f->course);
-	seprint(b, be, ",%s,,,A", dmy);
+	/*
+	 * The magnetic variation, where both headings say it: each a
+	 * compass's, 0 to 360 (a NaN is neither side of anything), so the
+	 * difference is within 360 and one step brings it to +-180.  A
+	 * heading of 1e300 from a bridge left the loop that was here
+	 * subtracting 360 for ever.
+	 */
+	if(f->hasheading && f->hasmheading
+	&& f->heading >= 0 && f->heading < 360 && f->mheading >= 0 && f->mheading < 360){
+		double v = f->heading - f->mheading;
+		if(v > 180)
+			v -= 360;
+		else if(v < -180)
+			v += 360;
+		seprint(b, be, ",%s,%.1f,%c,A", dmy, v < 0 ? -v : v, v < 0 ? 'W' : 'E');
+	}else
+		seprint(b, be, ",%s,,,A", dmy);
 	p = sentence(p, e, body);
 
 	if(f->hacc >= 0 || f->vacc >= 0){
@@ -186,6 +205,21 @@ locationbridge_post_fix(const LocFix *f)
 		b = seprint(b, be, "%.1f", f->alt);
 	seprint(b, be, ",M,,M,,");
 	p = sentence(p, e, body);
+
+	/* the compass, true and magnetic, and the barometer's pressure
+	 * altitude as Garmin gives it (feet); gpsfs reads all three */
+	if(f->hasheading && f->heading >= 0 && f->heading < 360){
+		seprint(body, be, "GPHDT,%.1f,T", f->heading);
+		p = sentence(p, e, body);
+	}
+	if(f->hasmheading && f->mheading >= 0 && f->mheading < 360){
+		seprint(body, be, "GPHDM,%.1f,M", f->mheading);
+		p = sentence(p, e, body);
+	}
+	if(f->hasbaro && f->baroalt > -1000 && f->baroalt < 20000){
+		seprint(body, be, "PGRMZ,%d,f,3", (int)(f->baroalt / 0.3048 + (f->baroalt < 0 ? -0.5 : 0.5)));
+		p = sentence(p, e, body);
+	}
 
 	lock(&llock);
 	if(started)

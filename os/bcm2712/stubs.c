@@ -1,6 +1,7 @@
 /*
  * What the family's shared files call that this board has no block
- * for: no DWC OTG on the host side, no second UART, and no timers.c,
+ * for: no DWC OTG on the host side, no UART for #t (the radio's is
+ * #H's), and no timers.c,
  * whose ARM timer is at the old window.
  */
 #include "u.h"
@@ -13,6 +14,7 @@
 #include "../port/uart.h"
 
 PhysUart miniphysuart;		/* no second port: its pnp is nil */
+PhysUart pl011physuart;		/* the radio's UART is #H's (uartbt.c), not #t's */
 
 void	usbdwclink(void) {}
 

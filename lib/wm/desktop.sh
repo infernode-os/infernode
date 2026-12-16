@@ -15,4 +15,13 @@ if {! ~ $noplumber 1} {
 	# leaving it must not take the host's files with it.
 	if {ftest -e /dev/hostopen} {{pctl newpgrp; hostplumb -p < /dev/hostopen} &}
 }
+# The keyboard on the screen, where the screen is the keyboard ($osk on:
+# a phone, a board's touch panel; boot.sh sets it): the system's (-s),
+# docked along the bottom, hidden while a keyboard is attached or typed
+# on and shown when the screen is touched.  Lucifer starts its own; the
+# Desktop started none, so a phone's Desktop with no keyboard had no
+# way to type.
+if {~ $osk on} {
+	if {ftest -f /dis/wm/osk.dis} {wm/osk -s &}
+}
 wm/sh

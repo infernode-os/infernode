@@ -28,6 +28,14 @@ Client: adt{
 DEVWM: con "/mnt/wm";
 Ptrsize: con 1+4*12;		# 'm' plus 4 12-byte decimal integers
 
+# importdrawcontext's proxies, for importwait
+Proxy: adt {
+	wm:	chan of (string, chan of (string, ref Wmcontext));
+	waitc:	chan of chan of int;
+};
+proxies: list of ref Proxy;
+GRACE: con 10*1000;	# for a program's first window, after its init returned
+
 kbdstarted: int;
 ptrstarted: int;
 wptr: chan of Point;		# set mouse position (only if we've opened /dev/pointer directly)
@@ -84,9 +92,15 @@ wmproxy(display: ref Display, dir: string, wc: chan of (ref Draw->Context, strin
 		wc <-= (nil, sys->sprint("%r"));
 		return;
 	}
+	waitc := chan of chan of int;
+	proxies = ref Proxy(wm, waitc) :: proxies;
 	wc <-= (ref Draw->Context(display, nil, wm), nil);
 
 	clients: array of ref Client;
+	nclients := 0;
+	joined := 0;
+	waiters: list of chan of int;
+	grace := chan of int;
 	for(;;) alt{
 	(sc, rc) := <-join =>
 		sync := chan of (ref Client, string);
@@ -97,12 +111,56 @@ wmproxy(display: ref Display, dir: string, wc: chan of (ref Draw->Context, strin
 			if(sc.id >= len clients)
 				clients = (array[sc.id + 1] of ref Client)[0:] = clients;
 			clients[sc.id] = c;
+			nclients++;
+			joined = 1;
 		}
 	(sc, data, rc) := <-req =>
 		clients[sc.id].req <-= (data, rc);
-		if(rc == nil)
+		if(rc == nil){
 			clients[sc.id] = nil;
+			if(--nclients <= 0){
+				nclients = 0;
+				waiters = answer(waiters);
+			}
+		}
+	r := <-waitc =>
+		if(joined && nclients == 0)
+			r <-= 1;
+		else{
+			waiters = r :: waiters;
+			if(!joined)
+				spawn timer(grace, GRACE);
+		}
+	<-grace =>
+		if(!joined)
+			waiters = answer(waiters);
 	}
+}
+
+answer(l: list of chan of int): list of chan of int
+{
+	for(; l != nil; l = tl l)
+		hd l <-= 1;
+	return nil;
+}
+
+timer(c: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	c <-= 1;
+}
+
+importwait(ctxt: ref Draw->Context)
+{
+	if(ctxt == nil)
+		return;
+	for(l := proxies; l != nil; l = tl l)
+		if((hd l).wm == ctxt.wm){
+			r := chan of int;
+			(hd l).waitc <-= r;
+			<-r;
+			return;
+		}
 }
 
 zclient: Client;

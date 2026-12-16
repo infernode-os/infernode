@@ -38,12 +38,14 @@ printf 'service sysmon-svc /\n' > "$H/tmp/comp0"
 printf 'load std\necho ran > /tmp/app-ran\n' > "$H/tmp/app.sh"
 chmod +x "$H/tmp/app.sh"
 # a composition whose second 9P message is one by itself: the app line
-# is the end of the first line, a comment
+# is the end of the first line, a comment; written in one write longer
+# than a message of a mount over a pipe (32K), as a tool writes it (cat's
+# 8K writes are compositions of their own)
 python3 - "$H/tmp" <<'PY'
 import sys
 d = sys.argv[1]
 head = '# '
-text = head + 'p' * (8192 - len(head)) + 'left app /dis/wm/shell.dis -c /tmp/app.sh\nlayout hsplit 50 50\n'
+text = head + 'p' * (40000 - len(head)) + 'left app /dis/wm/shell.dis -c /tmp/app.sh\nlayout hsplit 50 50\n'
 open(d + '/long.tool', 'w').write('compose ' + text)
 open(d + '/long.direct', 'w').write(text)
 PY
@@ -69,9 +71,9 @@ DRV
 	run KEEP 'compose layout hsplit 50 50;left cpu-gauge /tmp/matrix/sysmon-svc;service sysmon-svc /'
 	run WATCH 'compose service sysmon-svc /;watch /tmp/matrix/sysmon-svc/cpu/current;zzz -> notify hello there'
 	run BADREGION 'compose layout hsplit 50 50;top cpu-gauge /tmp/matrix/sysmon-svc;service sysmon-svc /'
-	echo "echo '== LONG-TOOL'; cat /tmp/long.tool > /tool/matrix/run; cat /tool/matrix/run | sed 5q; echo"
+	echo "echo '== LONG-TOOL'; x = \"{cat /tmp/long.tool}; echo -n \$x > /tool/matrix/run; cat /tool/matrix/run | sed 5q; echo"
 	echo "sleep 2; echo '== LIVE1'; grep '^left' /mnt/matrix/composition; echo"
-	echo "echo '== LONG-DIRECT'; cat /tmp/long.direct > /mnt/matrix/composition; sleep 3"
+	echo "echo '== LONG-DIRECT'; x = \"{cat /tmp/long.direct}; echo -n \$x > /mnt/matrix/composition; sleep 3"
 	echo "echo '== LIVE2'; grep '^left' /mnt/matrix/composition; cat /mnt/matrix/composition | wc -c"
 	echo "echo '== DONE'"
 	echo "echo halt > /dev/sysctl"

@@ -43,6 +43,9 @@ INSTALLDIR=$ROOT/$SYSTARG/$OBJTYPE/bin	#path of directory where kernel is instal
 # sets $GUISRC (graphics object), $GUIFLAGS, $GUILIBS
 <mkfile-gui-$GUIBACK
 
+# sets $SPEECHFLAGS: whisper.cpp and flite where they have been built
+<mkfile-speech
+
 OBJ=\
 	asm-$OBJTYPE.$O\
 	os.$O\
@@ -61,7 +64,7 @@ CFLAGS=\
 	-I$ROOT/$SYSTARG/$OBJTYPE/include\
 	-I$ROOT/include\
 	-I$ROOT/libinterp\
-	$CTHREADFLAGS $CFLAGS $EMUOPTIONS $GUIFLAGS\
+	$CTHREADFLAGS $CFLAGS $EMUOPTIONS $GUIFLAGS $SPEECHFLAGS\
 
 KERNDATE=0
 
@@ -75,9 +78,12 @@ SYSLIBS=\
 	-framework CallKit\
 	-framework Contacts\
 	-framework CoreLocation\
+	-framework CoreMotion\
 	-framework LocalAuthentication\
 	-framework Security\
 	-framework AVFoundation\
+	-framework CoreMedia\
+	-framework CoreVideo\
 	-framework AudioToolbox\
 	-framework CoreAudio\
 
@@ -110,8 +116,14 @@ $LIBEMU:	$OBJ $CONF.c $CONF.root.h
 # files go through the same clang with the same CFLAGS (clang infers
 # Obj-C from the extension). Today's user: emu/iOS/phonebridge.m
 # (devphone). Add more as native iOS bridges land.
+#
+# With ARC (-fobjc-arc), as the bridges are written: under manual
+# reference counting an NSString made in a block on the main queue was
+# autoreleased there and read freed by the kproc waiting for it, so a
+# cancelled Face ID (phonebridge's bio_retrieve error path) faulted the
+# emulator and left the login screen dead.
 %.$O: %.m
-	$CC $CFLAGS $stem.m
+	$CC $CFLAGS -fobjc-arc $stem.m
 
 # Phase A source reuse. iOS shares macOS's libc, so most platform
 # sources are reused unchanged via thin forwarding stubs in THIS

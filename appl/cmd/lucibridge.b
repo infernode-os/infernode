@@ -999,11 +999,14 @@ handleslash(cmd: string): int
 		}
 	"voice" =>
 		if(cmdarg == "" || cmdarg == "on") {
-			autospeak = 1;
-			ack = "voice: auto-speak enabled";
+			writefile("/mnt/speech/ctl", "answer aloud");
+			ack = "voice: every answer said aloud";
 		} else if(cmdarg == "off") {
-			autospeak = 0;
-			ack = "voice: auto-speak disabled";
+			writefile("/mnt/speech/ctl", "answer silent");
+			ack = "voice: answers not said";
+		} else if(cmdarg == "voice") {
+			writefile("/mnt/speech/ctl", "answer voice");
+			ack = "voice: answers said to what is spoken";
 		} else {
 			# Set voice name
 			writefile("/mnt/speech/ctl", "voice " + cmdarg);
@@ -1500,6 +1503,10 @@ startharness()
 	args = "-S" :: sys->sprint("%s/%d", AgentLib->SCRATCH_PATH, actid) :: args;
 	args = "-m" :: toolmount :: args;
 	args = "-n" :: string maxsteps :: args;
+	# The activity is the agent: its todo list, plans and memory are the
+	# activity's (a task's go with it, activity 0's are kept), not a
+	# session's of the harness (veltrosrv(4) -A).
+	args = "-A" :: args;
 	if(verbose)
 		args = "-v" :: args;
 	if(toolargs != nil)
@@ -1515,7 +1522,11 @@ startharness()
 	spawn runsrv(srv, args);
 	timeout := chan[1] of int;
 	pidc := chan of int;
-	spawn timer(pidc, timeout, 20000);
+	# A phone under its boot's load took more than the 20 s this once
+	# allowed (a Galaxy A55: veltrosrv said "serving" after the bridge
+	# had given up), and with no bridge every message typed or spoken
+	# into the chat went nowhere, with nothing said.
+	spawn timer(pidc, timeout, 120000);
 	tpid := <-pidc;
 	alt {
 	<-srvdone =>
@@ -1655,6 +1666,7 @@ textfollow(offset: big, done: chan of int)
 						endmessage(role, title, body, idx);
 						(role, title) = splitheader(held[3:len held - 1]);
 						body = "";
+						spokento = 0;
 						idx = beginmessage(role, title);
 						changed = 0;
 					} else {
@@ -1677,6 +1689,8 @@ textfollow(offset: big, done: chan of int)
 		}
 		if(changed && idx >= 0)
 			updateliveconvmsg(idx, trimnl(body));
+		if(changed && role == "veltro")
+			speakstream(body);
 	}
 	if(held != "")
 		body += held;
@@ -1766,6 +1780,144 @@ stepone(): int
 	return 1;
 }
 
+# An answer said through speech(4), not waited for.  What is said is
+# the answer as a person would read it out: no code blocks, no marks of
+# emphasis or headings, and not more than a short paragraph's worth (a
+# long answer is on the screen; the voice gives its beginning).
+Speakmax: con 600;
+Speakfirst: con 24;	# a sentence is at least this long, so "Dr. Patel" is not said in two
+
+# Whether this turn's answer is said: speech(4)'s answer setting (the
+# Speech panel's) -- aloud, every one; silent, none; voice, the answer
+# to what was spoken (its count of what it has heard has gone up since
+# the turn before: the message came by the microphone or the wake word).
+speakturn := 0;
+heardbefore := 0;
+
+turnspoken()
+{
+	speakturn = 0;
+	fd := sys->open("/mnt/speech/ctl", Sys->OREAD);
+	if(fd == nil)
+		return;
+	b := array[2048] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		return;
+	mode := "voice";
+	heard := 0;
+	(nil, lines) := sys->tokenize(string b[0:n], "\n");
+	for(; lines != nil; lines = tl lines) {
+		(k, f) := sys->tokenize(hd lines, " ");
+		if(k != 2)
+			continue;
+		if(hd f == "answer")
+			mode = hd tl f;
+		else if(hd f == "heard")
+			heard = int hd tl f;
+	}
+	spoken := heard > heardbefore;
+	heardbefore = heard;
+	speakturn = mode == "aloud" || mode == "voice" && spoken;
+}
+
+# An answer said as it is written: each sentence that is whole is given
+# to speech(4) when it is, so the answer begins to be heard at the end
+# of its first sentence and not of its last (speech(4) says what is
+# written to say while it speaks as one flow).  On a Galaxy A55 the
+# whole of a short answer was waited for, 8 to 9.5 s after the
+# question's words (2026-12-12).  An answer with a code block in it is
+# left to its end, where speakable drops the block.
+spokento := 0;		# how much of the message being received has been given to speech
+
+speakstream(body: string)
+{
+	if(!autospeak || !speakturn || spokento >= Speakmax)
+		return;
+	for(i := 0; i + 2 < len body; i++)
+		if(body[i] == '`' && body[i+1] == '`' && body[i+2] == '`')
+			return;
+	# the last sentence's end so far, a few words on from what is said
+	end := -1;
+	for(i = len body - 2; i >= spokento + Speakfirst; i--) {
+		c := body[i];
+		if((c == '.' || c == '!' || c == '?') && (body[i+1] == ' ' || body[i+1] == '\n')) {
+			end = i;
+			break;
+		}
+	}
+	if(end < 0)
+		return;
+	piece := body[spokento:end + 1];
+	spokento = end + 1;
+	speaktext(piece);
+}
+
+speaktext(text: string)
+{
+	t := speakable(text);
+	if(t == "")
+		return;
+	fd := sys->open("/mnt/speech/say", Sys->OWRITE);
+	if(fd == nil) {
+		log(sys->sprint("speak: /mnt/speech/say: %r"));
+		return;
+	}
+	b := array of byte t;
+	if(sys->write(fd, b, len b) < 0)
+		log(sys->sprint("speak: %r"));
+}
+
+speakable(text: string): string
+{
+	out := "";
+	incode := 0;
+	(nil, lines) := sys->tokenize(text, "\n");
+	for(; lines != nil; lines = tl lines) {
+		l := hd lines;
+		# a fence is a fence after spaces too: what is left of an answer
+		# whose beginning was said as it came (speakstream) begins with
+		# the space after that sentence, and its block's first fence was
+		# missed, the code said and the words after it left out
+		# (tests/host/lucibridge_speak_test.sh)
+		f := 0;
+		while(f < len l && (l[f] == ' ' || l[f] == '\t'))
+			f++;
+		if(len l >= f + 3 && l[f:f+3] == "```") {
+			incode = !incode;
+			continue;
+		}
+		if(incode)
+			continue;
+		w := "";
+		for(i := 0; i < len l; i++) {
+			c := l[i];
+			if(c == '*' || c == '`' || c == '#' || c == '_' || c == '|' || c == '>')
+				continue;
+			w[len w] = c;
+		}
+		w = agentlib->strip(w);
+		if(w == "")
+			continue;
+		if(out != "")
+			out += " ";
+		out += w;
+		if(len out >= Speakmax)
+			break;
+	}
+	if(len out > Speakmax) {
+		# to the end of a sentence, if one ends in reach
+		cut := Speakmax;
+		for(i := Speakmax - 1; i > Speakmax / 2; i--)
+			if(out[i] == '.' || out[i] == '?' || out[i] == '!') {
+				cut = i + 1;
+				break;
+			}
+		out = out[0:cut];
+	}
+	return out;
+}
+
 endmessage(role, title, body: string, idx: int)
 {
 	body = trimnl(body);
@@ -1773,6 +1925,17 @@ endmessage(role, title, body: string, idx: int)
 	"veltro" =>
 		if(idx >= 0)
 			updateliveconvmsg(idx, body);
+		# auto-speak (-s, /voice on|off): the answer said as well as
+		# shown.  It was set and never used since the session moved to
+		# veltrosrv: Veltro could not be heard at all.
+		# What was said as it came (speakstream) is not said again.
+		if(autospeak && speakturn && body != "") {
+			if(spokento == 0)
+				spawn speaktext(body);
+			else if(spokento < len body && spokento < Speakmax)
+				spawn speaktext(body[spokento:]);
+		}
+		spokento = 0;
 	"note" =>
 		# A titled note is a tile only under a title the harness gives
 		# one.  The text is the session's, the model's words among it: a
@@ -2614,6 +2777,7 @@ init(nil: ref Draw->Context, args: list of string)
 			break;
 		}
 		log("human: " + human);
+		turnspoken();
 
 		# A task's report: a turn for the agent, not words from the human.
 		if(actid == 0 && agentlib->hasprefix(human, MSGEVENT)) {

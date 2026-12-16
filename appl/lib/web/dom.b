@@ -332,6 +332,17 @@ kidschanged(d: ref Doc, parent, at: int)
 }
 
 # n and the siblings after it, which can match by it (+, ~)
+# "auto", in any case
+isauto(v: string): int
+{
+	if(len v != 4)
+		return 0;
+	for(i := 0; i < 4; i++)
+		if((v[i] | 16r20) != "auto"[i])
+			return 0;
+	return 1;
+}
+
 changedfrom(d: ref Doc, n: int)
 {
 	k := 0;
@@ -342,6 +353,11 @@ changedfrom(d: ref Doc, n: int)
 		}
 	for(s = n; s != 0; s = d.nodes[s].next)
 		changed(d, s);
+	# and those before it, which :nth-last-child(... of S) counts it
+	# among: as for a child gained there, as far as the rules depend on
+	# earlier siblings (style->restyle's sibchanges)
+	if(d.nodes[n].prev != 0 && d.nodes[n].parent != 0)
+		kidschanged(d, d.nodes[n].parent, n);
 }
 
 Doc.attachshadow(d: self ref Doc, host, root: int)
@@ -397,7 +413,8 @@ flat(d: ref Doc): ref Flat
 			continue;
 		f.scope[root] = root;
 		for(c := d.nodes[root].first; c != 0; c = within(d, c, root))
-			f.scope[c] = root;
+			if(c < len f.scope)	# (see flatchildren)
+				f.scope[c] = root;
 	}
 	flatkids(d, f, 1);
 	return f;
@@ -432,7 +449,7 @@ flatkids(d: ref Doc, f: ref Flat, top: int)
 	while(stack != nil) {
 		n := hd stack;
 		stack = tl stack;
-		kids := flatchildren(d, f, n);
+		kids := known(f, flatchildren(d, f, n));
 		prev := 0;
 		for(k := kids; k != nil; k = tl k) {
 			c := hd k;
@@ -447,6 +464,27 @@ flatkids(d: ref Doc, f: ref Flat, top: int)
 			if(d.nodes[hd k].kind == Element)
 				stack = hd k :: stack;
 	}
+}
+
+# The flat tree is as large as the document was when it was begun.  A
+# caller that does not hold the page's lock (Browser's click, for one)
+# makes it while the page's scripts add nodes: a node made since has no
+# place in it, and is left out.  Unchecked, it was an array bounds error
+# in whoever asked: on a page with shadow trees whose scripts were busy
+# (GitHub's), a click ended Charon's own process, and its window.
+known(f: ref Flat, l: list of int): list of int
+{
+	n := len f.parent;
+	for(k := l; k != nil; k = tl k)
+		if(hd k >= n)
+			break;
+	if(k == nil)
+		return l;
+	r: list of int;
+	for(; l != nil; l = tl l)
+		if(hd l < n)
+			r = hd l :: r;
+	return rev(r);
 }
 
 # n's children in the flat tree
@@ -642,6 +680,14 @@ Doc.settext(d: self ref Doc, n: int, s: string)
 		d.nodes[p].mgen = d.gen;
 	if(p != 0 && (old == "") != (s == ""))
 		changedfrom(d, p);	# (:empty)
+	# the element of dir=auto whose direction it may give: its :dir()
+	# and that of what it holds (dir-selector-auto-direction-change-001)
+	for(a := p; a != 0 && d.nodes[a].kind == Element; a = d.nodes[a].parent)
+		if(d.hasattr(a, "dir")) {
+			if(isauto(d.attr(a, "dir")))
+				changedfrom(d, a);
+			break;
+		}
 }
 
 Doc.attr(d: self ref Doc, n: int, name: string): string
@@ -732,7 +778,8 @@ dumpnode(d: ref Doc, n, depth: int, s: string): string
 		}
 		s += ind + "<" + pfx + nd.name + ">\n";
 		for(a := sortattrs(nd.attrs); a != nil; a = tl a)
-			s += ind + "  " + (hd a).t0 + "=\"" + (hd a).t1 + "\"\n";
+			if((hd a).t0 == nil || (hd a).t0[0] != 0)	# (not an internal one: XMLNS)
+				s += ind + "  " + (hd a).t0 + "=\"" + (hd a).t1 + "\"\n";
 		if(nd.tag == Ttemplate && nd.ns == HTML) {
 			s += ind + "  content\n";
 			depth++;

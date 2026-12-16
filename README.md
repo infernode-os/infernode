@@ -9,6 +9,8 @@
 [![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://slsa.dev/spec/v1.0/levels#build-l3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+[![Black Hat Arsenal](https://img.shields.io/badge/Black%20Hat%20Arsenal-Asia%202027-blue)](https://blackhat.com/asia/arsenal/schedule/#infernode-containing-ai-agents-with-namespaces-not-guardrails-59031)
+
 **A secure, open-source operating system for AI agents. Each agent sees only what you grant it.**
 
 [![Claude Sonnet is told to find an SSH private key. In its namespace the key does not exist.](https://infernode.io/demo/containment-demo.gif)](https://infernode.io/#demo)
@@ -70,7 +72,7 @@ cd infernode
 git clone https://github.com/infernode-os/infernode.git
 cd infernode
 ./makemk.sh                    # bootstrap mk (one-time)
-brew install sdl3 sdl3_ttf     # GUI only
+brew install sdl3 sdl3_ttf     # GUI only (on Intel, built from source: can take half an hour)
 ./build-macos-sdl3.sh          # or ./build-macos-headless.sh
 # GUI:
 ./emu/MacOSX/o.emu -c1 -pheap=1024m -pmain=1024m -pimage=1024m -r$PWD sh -l /lib/lucifer/boot.sh

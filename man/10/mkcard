@@ -110,7 +110,7 @@ login:
 .IP
 .EX
 printf 'local\en' > /tmp/rootpath;  : > /tmp/skiplogon
-tools/mkcard.py card.img 256 /dis=dis /lib=lib \e
+tools/mkcard.py card.img 256 /dis=dis /acme=acme /xenith=xenith /lib=lib \e
     /fonts=fonts /icons=icons /usr= \e
     /rootpath=/tmp/rootpath /skiplogon=/tmp/skiplogon
 .EE

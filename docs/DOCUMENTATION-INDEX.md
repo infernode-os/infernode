@@ -23,6 +23,7 @@
 | [VELTRO.md](VELTRO.md) | User and operator guide for Veltro, the AI agent system |
 | [PERSISTENCE.md](PERSISTENCE.md) | What survives updates and why: all of `/usr` is durable, snapshots add history |
 | [REMOTE-DESKTOP.md](REMOTE-DESKTOP.md) | Using a headless InferNode from another one's screen |
+| [9FRONT.md](9FRONT.md) | Working with 9front: `rimport` and `rcpu` (dp9ik), its graphical programs in windows here, rio, this machine's fonts |
 | [VOICE.md](VOICE.md) | Voice calls over 9P: each device exports `/dev/audio`, `mount` is the call |
 | [XENITH.md](XENITH.md) | Xenith AI-native text environment |
 | [XEN.md](XEN.md) | `xen`: open host files in a standalone Xenith or sam, from a shell or an agent |
@@ -106,6 +107,7 @@
 | [InferNode Escape Room](https://github.com/infernode-os/infernode-escape-room) | External live adversarial-model protocol and campaign harness for testing namespace containment |
 | [VELTRO-ESCAPE-ROOM.md](VELTRO-ESCAPE-ROOM.md) | Where the escape-room harness lives and what InferNode still owns |
 | [security-standards-roadmap.md](security-standards-roadmap.md) | The standards InferNode aims at and the mechanism that meets each |
+| [REMOTE-SESSIONS-THREAT-MODEL.md](REMOTE-SESSIONS-THREAT-MODEL.md) | Threat model for `cpu`, `rcpu` and `rimport`: what this machine lends another, to whom, and what each restriction is for; tested findings |
 
 ## Cryptography
 

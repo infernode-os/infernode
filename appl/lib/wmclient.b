@@ -78,6 +78,7 @@ window(ctxt: ref Draw->Context, title: string, buts: int): ref Window
 	wmlib->setlabel(w.ctxt, title);
 	w.display = ctxt.display;
 	w.ctl = chan[2] of string;
+	w.buttons = buts;
 	readscreenrect(w);
 
 	# INFR-29 safety net: wm sends kbd events to focused windows on
@@ -179,7 +180,13 @@ putimage(w: ref Window, i: ref Image)
 	# dark, themed colour instead of undefined display memory
 	# (often white). Apps that fill w.image.r themselves overwrite
 	# this and pay nothing.
-	if(w.image != nil)
+	# A Plain window (no frame: osk, Xenith, Lucifer, a nested wm) is
+	# its app's to the last pixel, and is not filled: the fill reached
+	# the screen as soon as the app made any image before its paint
+	# was copied (an image made flushes the display's buffer), so a
+	# keyboard shown on a phone flashed dark before its keys. Not
+	# filled, it shows what the screen had there until the app paints.
+	if(w.image != nil && (w.buttons & Plain) == 0)
 		w.image.draw(w.image.r, w.display.color(screenbg), nil, (0, 0));
 	drawborder(w);
 	w.r = i.r;
@@ -287,6 +294,16 @@ Window.wmctl(w: self ref Window, req: string): string
 		w.saved = w.r.min;
 	"untask" =>
 		wmreq(w, req, next);
+	"delete" =>
+		# the window manager lets go of the window; so must we, or
+		# it stays on the display, over what is drawn after it
+		# (wm/osk hidden left its keys there)
+		e := wmreq(w, req, next);
+		if(e == nil){
+			w.image = nil;
+			w.screen = nil;
+		}
+		return e;
 	* =>
 		return wmreq(w, req, next);
 	}

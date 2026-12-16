@@ -297,12 +297,12 @@ gpiogen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 		}
 		if(s == 0){
 			mkqid(&q, QPATH(pin, Qctl), 0, QTFILE);
-			devdir(c, q, "ctl", 0, eve, 0664, dp);
+			devdir(c, q, "ctl", 0, eve, 0666, dp);
 			return 1;
 		}
 		if(s == 1){
 			mkqid(&q, QPATH(pin, Qlevel), 0, QTFILE);
-			devdir(c, q, "level", 0, eve, 0664, dp);
+			devdir(c, q, "level", 0, eve, 0666, dp);
 			return 1;
 		}
 		/* the expander's lines have no interrupt, so no event file */

@@ -10,8 +10,15 @@
 
 set -eu
 
-ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+ROOT="$(cd "${ROOT:-$(dirname "$0")/../..}" && pwd)"	# absolute: the gate starts its helpers from elsewhere
 GATE="$ROOT/tools/claude-gate/claude_gate.py"
+# Ten seconds at most for a gate expected to refuse to start: macOS has
+# no timeout(1).
+LIMIT10='import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[1:], timeout=10).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)'
 PORT=21435
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -29,7 +36,8 @@ pass() { echo "ok: $*"; }
 
 CLAUDE_GATE_MOCK=1 CLAUDE_GATE_PORT=$PORT python3 "$GATE" >/dev/null 2>&1 &
 GATE_PID=$!
-trap 'kill $GATE_PID 2>/dev/null || true' EXIT
+TMP="$(mktemp -d)"
+trap 'kill $GATE_PID 2>/dev/null || true; rm -rf "${TMP:?}"' EXIT
 
 # Wait for the listener.
 i=0
@@ -153,11 +161,95 @@ asyncio.run(main())
 [ "$out" = "old new newer newest" ] || fail "repeated call: results crossed ($out)"
 pass "identical calls in a turn each get their own result"
 
+# 9. Kept sessions (the default): a request that continues a conversation
+#    the gate answered last sends the model only what is new; one whose
+#    history differs (edited, compacted, other tools) starts afresh.
+req() { curl -sf "$BASE/v1/chat/completions" -H 'Content-Type: application/json' -d "$1"; }
+content() { python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"])'; }
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha"}]}' | content)"
+[ "$r" = "MOCK_REPLY: alpha" ] || fail "session: first turn ($r)"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"}]}' | content)"
+[ "$r" = "MOCK_REPLY: beta" ] || fail "session: continuation sent more than the new text ($r)"
+pass "a continuation sends only the new message"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha (edited)"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"gamma"}]}' | content)"
+echo "$r" | grep -q 'conversation_history' || fail "session: edited history continued ($r)"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9"},{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"},
+    {"role":"assistant","content":"MOCK_REPLY: beta"},{"role":"user","content":"delta"}],
+    "tools":[{"type":"function","function":{"name":"geo","description":"d","parameters":{"type":"object"}}}]}' | content)"
+echo "$r" | grep -q 'conversation_history' || fail "session: other tools continued ($r)"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9b"},{"role":"user","content":"alpha"}]}' | content)"
+r="$(req '{"model":"sonnet","messages":[{"role":"system","content":"S9b"},{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"an answer this gate did not give"},{"role":"user","content":"epsilon"}]}' | content)"
+echo "$r" | grep -q 'conversation_history' || fail "session: another answer continued the session ($r)"
+pass "an edited history, another answer or other tools start a fresh session"
+out="$(curl -sf "$BASE/health")"
+echo "$out" | grep -q '"sessions": true' || fail "health: sessions not reported ($out)"
+echo "$out" | grep -q '"conversations": [1-9]' || fail "health: no conversation kept ($out)"
+pass "health reports kept conversations"
+
+# 10. A tool round trip inside a kept session, then the conversation goes on.
+T='"tools":[{"type":"function","function":{"name":"geo","description":"d","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}]'
+U='{"role":"system","content":"S10"},{"role":"user","content":"MOCK_TOOL_CALL geo {\"q\":\"Rome\"}"}'
+r1="$(req '{"model":"sonnet","messages":['"$U"'],'"$T"'}')"
+tid="$(echo "$r1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["tool_calls"][0]["id"])')"
+A='{"role":"assistant","content":"","tool_calls":[{"id":"'"$tid"'","type":"function","function":{"name":"geo","arguments":"{\"q\":\"Rome\"}"}}]},{"role":"tool","content":"41.9N","tool_call_id":"'"$tid"'"}'
+r2="$(req '{"model":"sonnet","messages":['"$U,$A"'],'"$T"'}' | content)"
+echo "$r2" | grep -q 'TOOL_RESULT_WAS: 41.9N' || fail "session tool: result lost ($r2)"
+r3="$(req '{"model":"sonnet","messages":['"$U,$A"',{"role":"assistant","content":"'"$r2"'"},{"role":"user","content":"next"}],'"$T"'}' | content)"
+[ "$r3" = "MOCK_REPLY: next" ] || fail "session tool: conversation not kept after the round trip ($r3)"
+pass "a tool round trip inside a kept session"
+
+# 11. Reasoning effort: the gate's default (low) unless the request names one.
+r="$(req '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_EFFORT a"}]}' | content)"
+[ "$r" = "MOCK_EFFORT: low" ] || fail "effort: default not low ($r)"
+r="$(req '{"model":"sonnet","reasoning_effort":"high","messages":[{"role":"user","content":"MOCK_EFFORT b"}]}' | content)"
+[ "$r" = "MOCK_EFFORT: high" ] || fail "effort: request's reasoning_effort not taken ($r)"
+r="$(req '{"model":"sonnet","reasoning_effort":"bogus","messages":[{"role":"user","content":"MOCK_EFFORT c"}]}' | content)"
+[ "$r" = "MOCK_EFFORT: low" ] || fail "effort: unknown value not ignored ($r)"
+pass "reasoning_effort taken from the request, low by default"
+
+# 11b. A failed API call (a revoked or expired login): the caller is
+#      answered with the error and its status, not 200 with the CLI's
+#      "Authentication error" as the model's reply, and the conversation
+#      goes on (its history replayed) once the login is good again.
+code="$(curl -s -o "$TMP/apierr" -w '%{http_code}' "$BASE/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_SAY lemur"},{"role":"assistant","content":"MOCK_SAID: lemur"},{"role":"user","content":"MOCK_API_ERROR authentication_failed"}]}')"
+[ "$code" = 401 ] || fail "api error: status $code, not 401 ($(cat "$TMP/apierr"))"
+grep -q '"authentication_error"' "$TMP/apierr" || fail "api error: type not authentication_error ($(cat "$TMP/apierr"))"
+grep -q 'login was refused' "$TMP/apierr" || fail "api error: message does not name the login ($(cat "$TMP/apierr"))"
+code="$(curl -s -o "$TMP/apierr" -w '%{http_code}' "$BASE/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_API_ERROR rate_limit"}]}')"
+[ "$code" = 429 ] || fail "api error: rate_limit status $code, not 429"
+r="$(req '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_SAY lemur"},{"role":"assistant","content":"MOCK_SAID: lemur"},{"role":"user","content":"MOCK_API_ERROR authentication_failed"},{"role":"user","content":"MOCK_SAY okapi"}]}' | content)"
+[ "$r" = "MOCK_SAID: okapi REPLAYED" ] || fail "api error: the next turn not served from the history ($r)"
+pass "a failed API call answered 401/429 with its type, the conversation replayed after"
+
+# 12. CLAUDE_GATE_SESSIONS=0 and CLAUDE_GATE_EFFORT=cli: every request
+#     replays the history, and no effort is passed.
+CLAUDE_GATE_MOCK=1 CLAUDE_GATE_SESSIONS=0 CLAUDE_GATE_EFFORT=cli CLAUDE_GATE_PORT=21498 python3 "$GATE" >/dev/null 2>&1 &
+P2=$!
+i=0
+while ! curl -sf -m 1 "http://127.0.0.1:21498/health" >/dev/null 2>&1; do
+    i=$((i+1)); [ $i -lt 30 ] || { kill $P2; fail "sessionless gate did not come up"; }; sleep 0.2
+done
+B2=http://127.0.0.1:21498
+curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"alpha"}]}' >/dev/null
+r="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"alpha"},
+    {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"}]}' | content)"
+r2="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_EFFORT"}]}' | content)"
+kill $P2 2>/dev/null || true; wait $P2 2>/dev/null || true
+echo "$r" | grep -q 'conversation_history' || fail "SESSIONS=0: history not replayed ($r)"
+[ "$r2" = "MOCK_EFFORT: cli" ] || fail "EFFORT=cli: an effort was passed ($r2)"
+pass "CLAUDE_GATE_SESSIONS=0 replays; CLAUDE_GATE_EFFORT=cli passes none"
+
 # Bind guard: no authentication of its own, so a non-loopback host is
 # refused at start unless CLAUDE_GATE_ALLOW_REMOTE=1, and then warned of.
-out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_PORT=21499 timeout 10 python3 "$GATE" 2>&1 || true)"
+out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_PORT=21499 python3 -c "$LIMIT10" python3 "$GATE" 2>&1 || true)"
 echo "$out" | grep -q "is not a loopback address" || fail "gate started on 0.0.0.0 without the override ($out)"
-out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST= CLAUDE_GATE_PORT=21499 timeout 10 python3 "$GATE" 2>&1 || true)"
+out="$(CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST= CLAUDE_GATE_PORT=21499 python3 -c "$LIMIT10" python3 "$GATE" 2>&1 || true)"
 echo "$out" | grep -q "is not a loopback address" || fail "gate started on every interface (empty host) ($out)"
 CLAUDE_GATE_MOCK=1 CLAUDE_GATE_HOST=0.0.0.0 CLAUDE_GATE_ALLOW_REMOTE=1 CLAUDE_GATE_PORT=21499 \
     python3 "$GATE" >"${TMPDIR:-/tmp}/gate_remote.$$" 2>&1 &
@@ -182,5 +274,10 @@ for h in ("0.0.0.0", "", "::", "192.168.1.5", "10.0.0.1", "example.com", "localh
     assert not g.is_loopback(h), h
 PY
 pass "non-loopback bind refused without CLAUDE_GATE_ALLOW_REMOTE=1, warned of with it"
+
+# 13. Edge cases (tools/gate-bench/CAMPAIGN.md, T1): malformed bodies,
+#     content parts, odd and large content, streaming, tool round trips,
+#     repeated results, races, clients hanging up mid-turn, the limits.
+python3 "$ROOT/tests/host/gate/edge.py" claude "$GATE" || fail "edge cases"
 
 echo "=== claude-gate mock-mode tests: all green ==="

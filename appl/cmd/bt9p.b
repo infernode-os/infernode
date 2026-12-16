@@ -21,6 +21,8 @@ implement Bt9p;
 #                     discoverable on|off | connectable on|off | scan <secs>
 #                     firmware <path> | baud <n> | bdaddr <addr> | iocap none|display|yesno|keyboard
 #                     pairable on|off | forget <addr>
+#     paired    read  the devices bonded with, "<addr> classic|le" per line,
+#                     from factotum's keys at the time of the read
 #     pair      read  pairing prompts, one per line, while held open:
 #                     "confirm <addr> <123456>", "passkey <addr> <123456>",
 #                     "passkey? <addr>", "paired <addr>", "failed <addr> <why>";
@@ -76,7 +78,8 @@ implement Bt9p;
 # it wants a transport that has one: /dev/eia0 does.
 #
 # Usage:
-#   bt9p -t /dev/eia0                    the board
+#   bt9p -t /dev/eia0                    the board, its radio as a serial port
+#   bt9p -t /dev/hci0/data               the board, its radio's own device (#1330)
 #   bt9p -t tcp!host!port                a bridge to a real controller, or a mock
 #   bt9p -t /chan/btmock -m /net         btmock(4)'s file
 #   bt9p -D                              trace every command and event to stderr
@@ -146,7 +149,7 @@ Bt9p: module
 	init:	fn(ctxt: ref Draw->Context, args: list of string);
 };
 
-Qroot, Qbt, Qaddr, Qstatus, Qctl, Qscan, Qlescan, Qevent, Qhci, Qclone, Qpair: con iota;
+Qroot, Qbt, Qaddr, Qstatus, Qctl, Qscan, Qlescan, Qevent, Qhci, Qclone, Qpair, Qpaired: con iota;
 
 # a conversation's files: path is (id+1)<<8 | one of these
 Qcdir, Qcctl, Qcdata, Qcstatus, Qclocal, Qcremote, Qclisten: con 1 + iota;
@@ -180,6 +183,7 @@ Lnk: adt {
 	pairing: ref Pairing;		# an SMP pairing in progress
 	ltk:	array of byte;		# the key encryption was started with, for the record
 	pairtm:	ref Tmsg.Write;		# a "pair <addr>" waiting for this link to be secured
+	pairflushed: int;		# its write was flushed: the pairing goes on, unanswered
 	irk:	array of byte;		# the LE peer's identity resolving key, if it gave one
 	rpa:	string;			# the private address it was found advertising with
 };
@@ -319,6 +323,7 @@ Ctlres: adt {
 };
 ctldone: chan of ref Ctlres;
 busy := 0;			# a worker is talking to the controller
+ctlwrite: ref Tmsg.Write;	# the ctl write that worker is carrying out; nil once flushed
 rfrefused := 0;		# SABMs and PNs we answered with DM, for status
 
 dir(nm: string, perm: int, path: int): Sys->Dir
@@ -444,6 +449,7 @@ init(nil: ref Draw->Context, args: list of string)
 	tree.create(big Qbt, dir("hci", Sys->DMEXCL|8r600, Qhci));
 	tree.create(big Qbt, dir("clone", 8r666, Qclone));
 	tree.create(big Qbt, dir("pair", 8r600, Qpair));
+	tree.create(big Qbt, dir("paired", 8r444, Qpaired));
 	thetree = tree;
 
 	fds := array[2] of ref Sys->FD;
@@ -506,12 +512,47 @@ opentransport(spec: string): ref Sys->FD
 	fd := sys->open(spec, Sys->ORDWR);
 	if(fd == nil)
 		return nil;
+	#
+	# An HCI device keeps its line's rate across opens: a bt9p before
+	# this one may have left it at 3 Mbaud, and the controller, reset
+	# by "up", answers at the ROM's rate. So the host's side goes back
+	# to that rate before the first command.
+	#
+	if((dir := hcidir(spec)) != nil){
+		ctl := sys->open(dir + "ctl", Sys->OWRITE);
+		if(ctl == nil || sys->fprint(ctl, "baud %d", Rombaud) < 0)
+			sys->fprint(stderr, "bt9p: %sctl: baud %d: %r\n", dir, Rombaud);
+		return fd;
+	}
 	if(iseia(spec)){
 		ctl := sys->open(spec + "ctl", Sys->OWRITE);
 		if(ctl == nil || sys->fprint(ctl, "m1") < 0)
 			sys->fprint(stderr, "bt9p: %sctl: m1: %r\n", spec);
 	}
 	return fd;
+}
+
+#
+# An HCI device (#1330): spec names its data file, one packet per read
+# and write, beside a ctl and a status that begins "transport ". The
+# directory, with its trailing slash, or nil. Its framing is the
+# device's and its flow control the driver's, so opentransport touches
+# nothing; Transport.h4's deframer takes whole packets as they come.
+#
+hcidir(spec: string): string
+{
+	n := len spec;
+	if(n < 5 || spec[n-5:] != "/data")
+		return nil;
+	dir := spec[0:n-4];
+	fd := sys->open(dir + "status", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[32] of byte;
+	m := sys->read(fd, buf, len buf);
+	if(m < 10 || string buf[0:10] != "transport ")
+		return nil;
+	return dir;
 }
 
 iseia(spec: string): int
@@ -639,6 +680,8 @@ request(tmsg: ref Tmsg, srv: ref Styxserver): int
 				srv.reply(styxservers->readstr(tm, addr + "\n"));
 		Qstatus =>
 			srv.reply(styxservers->readstr(tm, status()));
+		Qpaired =>
+			srv.reply(styxservers->readstr(tm, paired()));
 		Qctl =>
 			srv.reply(ref Rmsg.Error(tm.tag, Styxservers->Eperm));
 		Qscan =>
@@ -817,6 +860,19 @@ cancelconv(srv: ref Styxserver, tag: int)
 			release(srv, cv);
 		}
 	}
+	# A flushed request is answered by the Rflush alone: a reply after
+	# it carries a tag the client has since used again, and its mount
+	# takes the reply for that request (a "pair" flushed by Settings and
+	# answered when the pairing finished: every call on /net/bt after it
+	# got "mount rpc error").  The pairing or the ctl verb goes on.
+	# Within a link the request is kept, as the pairing asked for.
+	for(ll := links; ll != nil; ll = tl ll){
+		lk := hd ll;
+		if(lk.pairtm != nil && lk.pairtm.tag == tag)
+			lk.pairflushed = 1;
+	}
+	if(ctlwrite != nil && ctlwrite.tag == tag)
+		ctlwrite = nil;
 }
 
 #
@@ -957,7 +1013,7 @@ event(srv: ref Styxserver, e: ref Event)
 		# a peer calls: accept, as a peripheral. The link then completes
 		# like one we asked for.
 		if(linkbyaddr(who) == nil)
-			links = ref Lnk(who, 0, Lconnecting, nil, nil, 0, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil) :: links;
+			links = ref Lnk(who, 0, Lconnecting, nil, nil, 0, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil) :: links;
 		spawn accept(who);
 	Bthci->EvAuthComplete =>
 		if(len e.params < 3)
@@ -1292,8 +1348,14 @@ lescanwork(secs: int)
 		p[5] = byte 0;
 		p[6] = byte 0;
 		(nil, r.err) = must("le set scan parameters", Bthci->LeSetScanParameters, p);
+		# Duplicates are not filtered by the controller: a Broadcom
+		# controller filtering them drops a device's scan response --
+		# the report that carries its name -- as a duplicate of its
+		# advertisement, so a mouse in pairing mode was listed with no
+		# name in every scan (0 of 3 on a Pi 5) and nobody could pick
+		# it. This file already lists each device once.
 		if(r.err == nil)
-			(nil, r.err) = must("le set scan enable", Bthci->LeSetScanEnable, array[] of { byte 1, byte 1 });
+			(nil, r.err) = must("le set scan enable", Bthci->LeSetScanEnable, array[] of { byte 1, byte 0 });
 	}
 	err := r.err;
 	ctldone <-= r;
@@ -1366,6 +1428,8 @@ status(): string
 			s += version.text() + "\n";
 		s += sys->sprint("class 0x%6.6ux\n", class);
 		s += sys->sprint("discoverable %d\nconnectable %d\n", discoverable, connectable);
+		if(pagescan != nil)
+			s += sys->sprint("pagescan %d %d %s\n", (pagescan[0]*5+4)/8, (pagescan[1]*5+4)/8, pagetypes[pagescan[2]]);
 	}
 	s += sys->sprint("transport %s\n", transportname);
 	s += sys->sprint("iocap %s\npairable %d\n", iocapname(iocap), pairable);
@@ -1477,13 +1541,34 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			return;
 		}
 		if(lk == nil){
-			lk = ref Lnk(hd args, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil);
+			lk = ref Lnk(hd args, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil);
 			links = lk :: links;
 			spawn createconn(hd args);
 		}
 		lk.pairtm = tm;
+		lk.pairflushed = 0;
 		if(lk.state == Lup)
 			secure(srv, lk);
+		return;
+	"pin" =>
+		# a legacy device's PIN, into factotum (and the keys file) as
+		# the PIN Code Request will look for it; given no PIN, the one
+		# held for the device is taken out
+		if((nf != 2 && nf != 3) || bthci->parsebdaddr(hd args) == nil || nf == 3 && !pinok(hd tl args)){
+			srv.reply(ref Rmsg.Error(tm.tag, "usage: pin <addr> [pin of 1 to 16 characters]"));
+			return;
+		}
+		err: string;
+		if(nf == 3)
+			err = storepin(hd args, hd tl args);
+		else
+			err = forgetpin(hd args);
+		if(err != nil)
+			srv.reply(ref Rmsg.Error(tm.tag, err));
+		else{
+			auditlog("pin", sys->sprint("peer=%s set=%d", hd args, nf == 3));
+			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
+		}
 		return;
 	"forget" =>
 		if(nf != 2 || bthci->parsebdaddr(hd args) == nil){
@@ -1498,7 +1583,7 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
 		}
 		return;
-	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" =>
+	"up" or "down" or "reset" or "name" or "class" or "discoverable" or "connectable" or "baud" or "bdaddr" or "pagescan" =>
 		;
 	* =>
 		srv.reply(ref Rmsg.Error(tm.tag, "unknown ctl verb: " + verb));
@@ -1533,6 +1618,11 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: " + verb + " on|off"));
 			return;
 		}
+	"pagescan" =>
+		if(pagescanargs(args) == nil){
+			srv.reply(ref Rmsg.Error(tm.tag, "usage: pagescan interval-ms window-ms [standard|interlaced]: 12 <= window <= interval <= 2560"));
+			return;
+		}
 	"bdaddr" =>
 		if(nf != 2 || bthci->parsebdaddr(hd args) == nil){
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: bdaddr <xx:xx:xx:xx:xx:xx>"));
@@ -1554,12 +1644,14 @@ ctl(srv: ref Styxserver, tm: ref Tmsg.Write)
 			srv.reply(ref Rmsg.Error(tm.tag, "usage: baud <9600..4000000>"));
 			return;
 		}
-		if(sys->open(transportname + "ctl", Sys->OWRITE) == nil){
+		# an HCI device's ctl is beside its data file, not after it (transportbaud)
+		if(hcidir(transportname) == nil && sys->open(transportname + "ctl", Sys->OWRITE) == nil){
 			srv.reply(ref Rmsg.Error(tm.tag, sys->sprint("transport has no ctl file: %sctl: %r", transportname)));
 			return;
 		}
 	}
 	busy = 1;
+	ctlwrite = tm;
 	spawn ctlwork(tm, verb, args);
 }
 
@@ -1604,6 +1696,49 @@ must(what: string, op: int, params: array of byte): (array of byte, string)
 	return (ret, nil);
 }
 
+# pagescan's interval and window, in the 0.625 ms slots Write_Page_Scan_Activity
+# takes (7.3.20: 0x12 to 0x1000, the window no longer than the interval), and
+# its type (7.3.52: 0 standard, 1 interlaced). 640 ms and 24 ms interlaced
+# unless ctl says otherwise: the Pis' radios share their antenna with
+# Wi-Fi, and in the controller's own (1280 and 11.25, standard) the Zero 2 W
+# answered 5 to 7 of 12 hosts' pages and the Pi 5 5 of 10, against all of
+# them with this (#1361); about 7% of the radio's time, against 1%
+pagescan := array[] of { 640*8/5, 24*8/5, 1 };
+# the name and class ctl gave, which a controller's reset forgets as it
+# forgets the page scan: put back at every up, so a board turned off and
+# on (Settings' Bluetooth view) is still the name its card gave it, not
+# the chip's own ("BCM43455 37.4MHz Raspberry Pi 3+-0190")
+ctlname: string;
+ctlclass := -1;
+# and the address ctl's bdaddr gave (btboardaddr's, the board's own):
+# the patch a reset loads puts back the chip's default, which every
+# board with this radio shares
+ctlbdaddr: string;
+pagetypes := array[] of {"standard", "interlaced"};
+
+pagescanargs(args: list of string): array of int
+{
+	if(len args != 2 && len args != 3)
+		return nil;
+	(iv, ir) := str->toint(hd args, 10);
+	(wv, wr) := str->toint(hd tl args, 10);
+	if(ir != nil || wr != nil)
+		return nil;
+	iv = iv * 8 / 5;
+	wv = wv * 8 / 5;
+	if(iv > 16r1000 || wv < 16r12 || wv > iv)
+		return nil;
+	t := 0;
+	if(len args == 3){
+		case hd tl tl args {
+		"standard" =>	t = 0;
+		"interlaced" =>	t = 1;
+		* =>	return nil;
+		}
+	}
+	return array[] of { iv, wv, t };
+}
+
 scanenable(): array of byte
 {
 	v := 0;
@@ -1627,6 +1762,7 @@ ctlwork(tm: ref Tmsg.Write, verb: string, args: list of string)
 		# address the controller then reports is what we record
 		(nil, r.err) = must("write bd_addr", Bthci->BcmWriteBdaddr, bthci->parsebdaddr(hd args));
 		if(r.err == nil){
+			ctlbdaddr = hd args;
 			ret: array of byte;
 			(ret, r.err) = must("read bd_addr", Bthci->ReadBdaddr, nil);
 			if(r.err == nil)
@@ -1662,6 +1798,16 @@ ctlwork(tm: ref Tmsg.Write, verb: string, args: list of string)
 		(nil, r.err) = must("class", Bthci->WriteClassOfDevice, p);
 		if(r.err == nil)
 			r.class = v;
+	"pagescan" =>
+		a := pagescanargs(args);
+		p := array[4] of byte;
+		bthci->put2(p, 0, a[0]);
+		bthci->put2(p, 2, a[1]);
+		(nil, r.err) = must("page scan activity", Bthci->WritePageScanActivity, p);
+		if(r.err == nil)
+			(nil, r.err) = must("page scan type", Bthci->WritePageScanType, array[] of { byte a[2] });
+		if(r.err == nil)
+			pagescan = a;
 	"discoverable" or "connectable" =>
 		on := hd args == "on";
 		v := 0;
@@ -1736,6 +1882,8 @@ bringup(r: ref Ctlres): string
 			return err;
 		r.version = Version.parse(ret);
 	}
+	if(ctlbdaddr != nil)
+		must("write bd_addr", Bthci->BcmWriteBdaddr, bthci->parsebdaddr(ctlbdaddr));
 	(ret, err) = must("read bd_addr", Bthci->ReadBdaddr, nil);
 	if(err != nil)
 		return err;
@@ -1747,6 +1895,18 @@ bringup(r: ref Ctlres): string
 	while(n < len ret && ret[n] != byte 0)
 		n++;
 	r.name = string ret[0:n];
+	if(ctlname != nil){
+		p := array[248] of { * => byte 0 };
+		b := array of byte ctlname;
+		if(len b > 247)
+			b = b[0:247];
+		p[0:] = b;
+		(nil, e) := must("name", Bthci->WriteLocalName, p);
+		if(e == nil)
+			r.name = ctlname;
+	}
+	if(ctlclass >= 0)
+		cmd(Bthci->WriteClassOfDevice, array[] of { byte ctlclass, byte (ctlclass >> 8), byte (ctlclass >> 16) });
 	# every event the host understands; reserved bits stay clear
 	mask := array[8] of { * => byte 16rff };
 	mask[5] = byte 16r1f;
@@ -1784,6 +1944,14 @@ bringup(r: ref Ctlres): string
 	cmd(Bthci->WriteInquiryMode, array[] of { byte 1 });
 	# Secure Simple Pairing, if the controller has it; a 2.0 part refuses and pairs with PINs
 	cmd(Bthci->WriteSimplePairingMode, array[] of { byte 1 });
+	# a page scan set by ctl, which the reset above forgot
+	if(pagescan != nil){
+		p := array[4] of byte;
+		bthci->put2(p, 0, pagescan[0]);
+		bthci->put2(p, 2, pagescan[1]);
+		cmd(Bthci->WritePageScanActivity, p);
+		cmd(Bthci->WritePageScanType, array[] of { byte pagescan[2] });
+	}
 	(nil, err) = must("scan enable", Bthci->WriteScanEnable, scanenable());
 	if(err != nil)
 		return err;
@@ -1859,9 +2027,19 @@ setbaud(r: ref Ctlres, n: int): string
 	return nil;
 }
 
-# the host's side of a rate change: the serial port's own
+# the host's side of a rate change: the serial port's own, or an
+# HCI device's (#1330: /dev/hci0/data beside its ctl, "baud <n>")
 transportbaud(n: int): string
 {
+	dir := hcidir(transportname);
+	if(dir != nil){
+		fd := sys->open(dir + "ctl", Sys->OWRITE);
+		if(fd == nil)
+			return sys->sprint("%sctl: %r", dir);
+		if(sys->fprint(fd, "baud %d", n) < 0)
+			return sys->sprint("%sctl: baud %d: %r", dir, n);
+		return nil;
+	}
 	fd := sys->open(transportname + "ctl", Sys->OWRITE);
 	if(fd == nil)
 		return sys->sprint("%sctl: %r", transportname);
@@ -1876,8 +2054,21 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 	case r.kind {
 	"conntimeout" =>
 		cv := conv(int r.who);
+		if(cv == nil || cv.state != "Connecting" || cv.accepted)
+			return;
+		if(cv.lnk != nil && cv.lnk.state == Lup){
+			# the peer answered and its setup is under way --
+			# encryption, then for LE the GATT discovery -- so the
+			# time to reach it is over and the setup has its own
+			spawn timer("setuptimeout", cv.id, Setupms);
+			return;
+		}
+		hangup(srv, cv, "connection timed out");
+		return;
+	"setuptimeout" =>
+		cv := conv(int r.who);
 		if(cv != nil && cv.state == "Connecting" && !cv.accepted)
-			hangup(srv, cv, "connection timed out");
+			hangup(srv, cv, "setup timed out");
 		return;
 	"linkfail" =>
 		lk := linkbyaddr(r.who);
@@ -1948,8 +2139,11 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 			scans++;
 		return;
 	}
+	answer := r.tm != nil && r.tm == ctlwrite;
+	ctlwrite = nil;
 	if(r.err != nil){
-		srv.reply(ref Rmsg.Error(r.tm.tag, r.err));
+		if(answer)
+			srv.reply(ref Rmsg.Error(r.tm.tag, r.err));
 		return;
 	}
 	if(r.setup > 0){
@@ -1977,15 +2171,16 @@ finished(srv: ref Styxserver, r: ref Ctlres)
 		if(r.addr != nil)
 			addr = r.addr;
 		if(r.name != nil)
-			name = r.name;
+			name = ctlname = r.name;
 		if(r.class >= 0)
-			class = r.class;
+			class = ctlclass = r.class;
 		if(r.disc >= 0)
 			discoverable = r.disc;
 		if(r.conn >= 0)
 			connectable = r.conn;
 	}
-	srv.reply(ref Rmsg.Write(r.tm.tag, len r.tm.data));
+	if(answer)
+		srv.reply(ref Rmsg.Write(r.tm.tag, len r.tm.data));
 }
 
 #
@@ -2710,7 +2905,7 @@ connect(srv: ref Styxserver, cv: ref Conv)
 {
 	lk := linkbyaddr(cv.raddr);
 	if(lk == nil){
-		lk = ref Lnk(cv.raddr, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, nil, nil);
+		lk = ref Lnk(cv.raddr, 0, Lconnecting, nil, nil, 1, nil, nil, nil, nil, Snone, 0, 0, nil, nil, nil, nil, 0, nil, nil);
 		links = lk :: links;
 		if(cv.kind == Kgatt || cv.kind == Khid){
 			# an LE peer: its address type is what lescan heard, or
@@ -2840,7 +3035,8 @@ secured(srv: ref Styxserver, lk: ref Lnk, ok: int, why: string)
 		for(; w != nil; w = tl w)
 			closed(srv, hd w, why);
 		if(lk.pairtm != nil){
-			srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
+			if(!lk.pairflushed)
+				srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
 			lk.pairtm = nil;
 		}
 		rfidle(srv, lk);
@@ -2852,7 +3048,8 @@ secured(srv: ref Styxserver, lk: ref Lnk, ok: int, why: string)
 		return;
 	}
 	if(lk.pairtm != nil){
-		srv.reply(ref Rmsg.Write(lk.pairtm.tag, len lk.pairtm.data));
+		if(!lk.pairflushed)
+			srv.reply(ref Rmsg.Write(lk.pairtm.tag, len lk.pairtm.data));
 		lk.pairtm = nil;
 	}
 	w := lk.rfwait;
@@ -3737,7 +3934,8 @@ linkdown(srv: ref Styxserver, lk: ref Lnk, why: string)
 {
 	forgetlink(lk);
 	if(lk.pairtm != nil){
-		srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
+		if(!lk.pairflushed)
+			srv.reply(ref Rmsg.Error(lk.pairtm.tag, why));
 		lk.pairtm = nil;
 	}
 	for(w := lk.waiting; w != nil; w = tl w)
@@ -4084,14 +4282,25 @@ fire(op: int, params: array of byte)
 #
 # A connect that neither completes nor fails -- a peer that never
 # answers the L2CAP request, a link that pages for ever -- is failed
-# from here, so a write to ctl always returns.
+# from here, so a write to ctl always returns. Connms is for reaching
+# the peer. A link that is up by then has Setupms more for what comes
+# after it, which a peer that wakes late in the first span needs: a
+# mouse asleep until moved came up 13 s into a dial and was hung up 2
+# s later, in the middle of its GATT discovery. Setupms is ATT's
+# transaction limit (30 s, Vol 3 Part F 3.3.3) and a margin.
 #
 Connms: con 15000;
+Setupms: con 35000;
 
 conntimer(id: int)
 {
-	sys->sleep(Connms);
-	r := ref Ctlres(nil, nil, 0, "conntimeout", sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
+	timer("conntimeout", id, Connms);
+}
+
+timer(kind: string, id: int, ms: int)
+{
+	sys->sleep(ms);
+	r := ref Ctlres(nil, nil, 0, kind, sys->sprint("%d", id), 0, nil, nil, nil, -1, -1, -1, 0, 0, 0, 0, 0, 0);
 	ctldone <-= r;
 }
 
@@ -4192,6 +4401,61 @@ auditval(s: string): string
 }
 
 # one secret from factotum, or nil with the reason in errstr
+#
+# paired: the devices this machine is bonded with, one per line,
+# "<addr> classic" for a link key (proto=btlink) and "<addr> le" for a
+# long-term key (proto=btltk), as factotum holds them now: forget, a
+# new bond and keys loaded at "up" all show at the next read, and there
+# is no second list to drift. An LE peer's IRK (proto=btirk) is not a
+# bond of its own.
+#
+paired(): string
+{
+	fd := sys->open(factdir + "/ctl", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	txt := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		txt += string buf[0:n];
+	out := "";
+	seen: list of string;
+	(nil, lines) := sys->tokenize(txt, "\n");
+	for(; lines != nil; lines = tl lines){
+		kind := "";
+		peer := "";
+		(nil, f) := sys->tokenize(hd lines, " \t");
+		for(; f != nil; f = tl f){
+			a := hd f;
+			if(a == "proto=btlink")
+				kind = "classic";
+			else if(a == "proto=btltk")
+				kind = "le";
+			else if(len a > 5 && a[0:5] == "addr=")
+				peer = unquote(a[5:]);
+		}
+		if(kind == "" || peer == "")
+			continue;
+		k := peer + " " + kind;
+		dup := 0;
+		for(l := seen; l != nil; l = tl l)
+			if(hd l == k)
+				dup = 1;
+		if(dup)
+			continue;
+		seen = k :: seen;
+		out += k + "\n";
+	}
+	return out;
+}
+
+unquote(s: string): string
+{
+	if(len s >= 2 && s[0] == '\'' && s[len s - 1] == '\'')
+		return s[1:len s - 1];
+	return s;
+}
+
 secret(keyspec: string): string
 {
 	fd := sys->open(factdir + "/rpc", Sys->ORDWR);
@@ -4425,6 +4689,42 @@ attrval(ln: string, attr: string): string
 		if(len hd f > len want && (hd f)[0:len want] == want)
 			return (hd f)[len want:];
 	return nil;
+}
+
+# a PIN is what the controller is given in a PIN Code Request Reply:
+# 1 to 16 bytes; here printable and without blanks, so it is one word
+pinok(p: string): int
+{
+	b := array of byte p;
+	if(len b < 1 || len b > 16)
+		return 0;
+	for(i := 0; i < len b; i++)
+		if(b[i] <= byte ' ' || b[i] >= byte 16r7f)
+			return 0;
+	return 1;
+}
+
+storepin(who, pin: string): string
+{
+	forgetpin(who);
+	line := sys->sprint("key proto=btpin addr=%q !pin=%q", who, pin);
+	fd := sys->open(factdir + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/ctl: %r", factdir);
+	if(sys->fprint(fd, "%s", line) < 0)
+		return sys->sprint("factotum refused the PIN: %r");
+	addkeyline(line);
+	return nil;
+}
+
+forgetpin(who: string): string
+{
+	fd := sys->open(factdir + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/ctl: %r", factdir);
+	if(sys->fprint(fd, "delkey proto=btpin addr=%q", who) < 0)
+		return "no PIN for " + who;
+	return dropkeylines("proto=btpin", who);
 }
 
 # forget a peer: its key out of factotum, and out of the keys file

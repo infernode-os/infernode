@@ -45,12 +45,12 @@ fn step {
 echo 'create id=settings type=app label=settings dis=/dis/wm/settings.dis data=-c theme' > $ui
 echo 'center id=settings' > $ui
 sleep 6
-step theme 300 652 248
-step theme2 300 652 248
+step theme 320 652 248
+step theme2 320 652 248
 step meta 160 637 109
 step task 160 637 161
 step profile 180 637 109
-step email 200 651 128
+step email 200 651 90
 echo 'center id=editor' > $ui
 sleep 2
 click 670 400
@@ -58,7 +58,7 @@ sleep 1
 echo -n 'UNSAVED' > /dev/keyboard
 sleep 2
 report typed
-step dirty 300 652 248
+step dirty 320 652 248
 echo 'kill id=editor' > $ui
 sleep 3
 step reopen 160 637 109

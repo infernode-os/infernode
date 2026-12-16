@@ -151,7 +151,10 @@ struct DName
  *    and unscoped names beginning "<spec>.", which is how what made
  *    the scope gives it a window;
  *  - it attaches only the scope's public screens, and does not change
- *    the colour map or the debugging flag.
+ *    the colour map or the debugging flag;
+ *  - it moves, raises and lowers ('o', 't') only windows on screens
+ *    made in the scope: the window given it stays where, and under
+ *    what, the machine put it.
  * Unscoped clients see only unscoped names; nothing else changes for
  * them.  A channel carries its scope's id in its dev; ids are never
  * used again, so a channel of a scope that is gone reaches nothing.
@@ -598,6 +601,33 @@ drawlookupdscreen(int id)
 	return 0;
 }
 
+/*
+ * May client change where the window di is on its screen, or among the
+ * windows there ('o', 't')?  An unscoped client, any it holds, as ever.
+ * A scoped one, only a window on a screen made in its scope: the window
+ * it was given, which it has by a name of the machine's, is on a screen
+ * of the machine's, where moving or raising it puts it over other
+ * clients' windows.  A window manager run in the scope makes its screen
+ * on that window and moves its own windows there, inside it.
+ */
+static void
+drawplaceok(Client *client, DImage *di)
+{
+	DScreen *ds;
+	Memscreen *scr;
+
+	if(client->scope == 0 || di == nil || di->image->layer == nil)
+		return;
+	if(di->fromname != nil && di->nscope != client->scope)
+		error(Eperm);
+	scr = di->image->layer->screen;
+	for(ds = dscreen; ds != nil; ds = ds->next)
+		if(ds->screen == scr)
+			break;
+	if(ds == nil || ds->scope != client->scope)
+		error(Eperm);
+}
+
 DScreen*
 drawlookupscreen(Client *client, int id, CScreen **cs)
 {
@@ -761,8 +791,11 @@ drawfreedimage(DImage *dimage)
 		goto Return;
 	ds = dimage->dscreen;
 	if(ds){
+		int onscreen;
+
 		l = dimage->image;
-		if(l->data == screenimage->data)
+		onscreen = l->data == screenimage->data;
+		if(onscreen)
 			dstflush(l->layer->screen->image, l->layer->screenr);
 		if(l->layer->refreshfn == drawrefresh)	/* else true owner will clean up */
 			free(l->layer->refreshptr);
@@ -772,6 +805,16 @@ drawfreedimage(DImage *dimage)
 		else
 			memlfree(l);
 		drawfreedscreen(ds);
+		/*
+		 * What was under the window is drawn now: show it.  A window
+		 * freed by a client that had it by name (wm/osk's, from wm/wm)
+		 * is freed with no visible flush after it, so the area waited
+		 * for whatever flushed next: a phone showed the keyboard's keys
+		 * where it had been hidden, though the screen's memory had
+		 * the background.
+		 */
+		if(onscreen)
+			drawflush();
 	}else
 		freememimage(dimage->image);
     Return:
@@ -1107,12 +1150,28 @@ static Chan*
 drawopen(Chan *c, int omode)
 {
 	Client *cl;
+	Client *volatile newcl;	/* set after waserror and used by its handler */
+	uvlong path;
 
 	if(c->qid.type & QTDIR)
 		return devopen(c, omode, 0, 0, drawgen);
 
+	newcl = nil;
+	path = c->qid.path;
 	qlock(&sdraw.l);
 	if(waserror()){
+		/*
+		 * An open of new that fails once its client is made (no
+		 * memory for a scope's image 0) gives the client back: the
+		 * channel was not opened, so no close will, and each try
+		 * kept a slot of the table for good.  Nothing has been
+		 * installed in it: the image is what could not be made.
+		 */
+		if(newcl != nil){
+			sdraw.client[newcl->slot] = 0;
+			free(newcl);
+			c->qid.path = path;
+		}
 		qunlock(&sdraw.l);
 		nexterror();
 	}
@@ -1123,6 +1182,7 @@ drawopen(Chan *c, int omode)
 		cl = drawnewclient();
 		if(cl == 0)
 			error(Enodev);
+		newcl = cl;
 		cl->scope = c->dev;
 		c->qid.path = Qctl|((cl->slot+1)<<QSHIFT);
 	}
@@ -2031,6 +2091,7 @@ drawmesg1(Client *client, void *av, int n)
 				error(Eshortdraw);
 			dst = drawimage(client, a+1);
 			if(dst->layer){
+				drawplaceok(client, drawlookup(client, BGLONG(a+1), 0));
 				drawpoint(&p, a+5);
 				drawpoint(&q, a+13);
 				r = dst->layer->screenr;
@@ -2332,6 +2393,7 @@ drawmesg1(Client *client, void *av, int n)
 					error("images are not windows");
 				if(lp[j]->layer->screen != lp[0]->layer->screen)
 					error("images not on same screen");
+				drawplaceok(client, drawlookup(client, BGLONG(a+1+1+2+j*4), 0));
 			}
 			if(a[1])
 				memltofrontn(lp, nw);

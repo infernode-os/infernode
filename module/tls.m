@@ -40,7 +40,11 @@ TLS: module {
 
 	# Configuration
 	Config: adt {
-		suites:		list of int;	# cipher suite IDs (preference order)
+		# Cipher suite ids, in preference.  Those of them init found
+		# in Tlssuite->DIR are offered and taken.  TLS 1.3 is spoken
+		# only with a TLS 1.3 suite among those, TLS 1.2 only with one
+		# of its own; minver and maxver narrow that.
+		suites:		list of int;
 		minver:		int;		# minimum TLS version
 		maxver:		int;		# maximum TLS version
 		servername:	string;		# SNI hostname
@@ -101,15 +105,10 @@ TLS: module {
 		hsbuf:		array of byte;
 		hsoff:		int;
 
-		# Ephemeral CNSA hybrid (SecP384r1MLKEM1024) private material; nil otherwise
-		eph_p384_priv:	array of byte;
-		eph_mlkem_sk:	array of byte;
-
-		# Ephemeral ML-KEM-768 secret key for the X25519MLKEM768 share; nil otherwise
-		eph_mlkem768_sk:	array of byte;
-
-		# Ephemeral P-256 private key for the TLS 1.3 secp256r1 key share; nil otherwise
-		eph_p256_priv:	array of byte;
+		# The private half of each key share offered, by group
+		# (tlsgroup.m): its group's to read, wiped once the server
+		# has answered or the handshake has ended
+		eph:		list of (int, array of byte);
 
 		# A server's connection (server()): the peer's traffic secret is
 		# then cts, and a KeyUpdate it sends replaces that
@@ -169,11 +168,12 @@ TLS: module {
 	# Primary API
 	client:		fn(fd: ref Sys->FD, config: ref Config): (ref Conn, string);
 	# Answer a client on fd: TLS 1.3 alone, SecP384r1MLKEM1024,
-	# X25519MLKEM768, X25519 or P-256 (by HelloRetryRequest), the
-	# suites the client puts first, an ECDSA P-256 or P-384
-	# certificate.  In CNSA mode SecP384r1MLKEM1024,
-	# TLS_AES_256_GCM_SHA384 and a P-384 certificate alone.  No
-	# resumption, no early data.
+	# X25519MLKEM768, X25519 or P-256 (by HelloRetryRequest), those
+	# of them init found in Tlsgroup->DIR, the suites the client
+	# puts first of TLS 1.3's that it found in Tlssuite->DIR, an
+	# ECDSA P-256 or P-384 certificate.  In CNSA mode
+	# SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384 and a P-384
+	# certificate alone.  No resumption, no early data.
 	server:		fn(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string);
 	# Whether config can serve: the chain parses, the key is P-256 or
 	# P-384 (P-384 in CNSA mode) and is the leaf's (a signature made
@@ -186,7 +186,7 @@ TLS: module {
 	p256key:	fn(der: array of byte): (array of byte, string);
 	# The same for P-256 or P-384: the 32- or 48-byte scalar
 	eckey:		fn(der: array of byte): (array of byte, string);
-	# The TLS 1.3 suites, fastest first on this machine: each times a
+	# The TLS 1.3 suites that are loaded, fastest first on this machine: each times a
 	# few records of its AEAD (AES-GCM is several times slower where the
 	# processor has no AES instructions; ChaCha20-Poly1305 is not), for
 	# ServerConfig.suites

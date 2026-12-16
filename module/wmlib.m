@@ -5,6 +5,11 @@ Wmlib: module
 	init:		fn();
 	makedrawcontext: fn(): ref Draw->Context;
 	importdrawcontext: fn(devdraw, mntwm: string): (ref Draw->Context, string);
+	# Return once the windows a context from importdrawcontext served
+	# have all gone (or none came within a few seconds): a program's
+	# init may return having spawned the process that owns its window
+	# (wm/sh), and wmimport must serve that window as long as it lives.
+	importwait: fn(ctxt: ref Draw->Context);
 	connect:	fn(ctxt: ref Draw->Context): ref Draw->Wmcontext;
 	reshape:	fn(w: ref Draw->Wmcontext, name: string, r: Draw->Rect, i: ref Draw->Image, how: string): ref Draw->Image;
 	startinput:	fn(w: ref Draw->Wmcontext, devs: list of string): string;	# could be part of connect?

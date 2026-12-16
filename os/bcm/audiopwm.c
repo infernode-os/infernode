@@ -3,8 +3,8 @@
  * the board's RC filters, fed by DMA. Served as /dev/audio and
  * /dev/audioctl by os/port/devaudio.c exactly as the hosted emulator
  * serves them (audio(3)), so a program that plays on the emulator plays
- * here; this file is the platform half that file expects
- * (audio_file_open, audio_file_write, audio_ctl_write, ...).
+ * here; this file is the platform half that file expects, one of the
+ * board's outputs (audiopwmout; audio.h's Audioout).
  *
  * HOW THE SOUND IS MADE. A PWM channel in FIFO mode turns each word it
  * is given into one pulse whose width is that word out of a range;
@@ -35,8 +35,8 @@
  * not anyone is writing, which is a steady DC level after the filter
  * and therefore quiet. It keeps running after close for that reason.
  *
- * WHAT IS NOT HERE. Input (the jack has none), HDMI audio (a different
- * path through the VideoCore), and any format but PCM 8/16-bit, 1 or 2
+ * WHAT IS NOT HERE. Input (the jack has none), HDMI audio (audiohdmi.c,
+ * a second output), and any format but PCM 8/16-bit, 1 or 2
  * channels, at the rates audio(3) lists; a write in another format is
  * refused with Ebadarg by the generic layer's tables.
  */
@@ -51,15 +51,6 @@
 #include "../port/error.h"
 #include "../port/audio.h"
 
-#define Audio_Mic_Val		0
-#define Audio_Linein_Val	1
-#define Audio_Speaker_Val	2
-#define Audio_Headphone_Val	3
-#define Audio_Lineout_Val	4
-#define Audio_Pcm_Val		0
-#define Audio_Ulaw_Val		1
-#define Audio_Alaw_Val		2
-#include "../port/audio-tbls.h"
 #include "audioring.h"
 #include "audiolevel.h"
 
@@ -151,6 +142,8 @@ struct Ctlr {
 	u32int	*buf[Nbuf];	/* the ring */
 	Ring	rg;		/* the engine's place, the writer's, what waits: audioring.h */
 	int	woff;		/* words already in the writer's buffer */
+	uchar	part[4];	/* a frame begun by a write that ended in it */
+	int	npart;		/* its bytes */
 	int	frames;		/* stereo frames per buffer now: Maxframes unless audioctl's buf said less (#653) */
 	ulong	played;		/* buffers played out, open or not */
 	ulong	underruns;	/* buffers silenced for want of data while sounding: gaps heard */
@@ -162,8 +155,8 @@ struct Ctlr {
 
 static Ctlr ctlr;
 
-Audio_t*
-getaudiodev(void)
+static Audio_t*
+pwmdev(void)
 {
 	return &ctlr.av;
 }
@@ -246,6 +239,7 @@ static void
 audiointr(void *a)
 {
 	Ctlr *c;
+	int done;
 
 	c = a;
 	c->played++;
@@ -276,6 +270,18 @@ audiointr(void *a)
 			c->underruns++;
 		break;
 	}
+	/*
+	 * And the buffer just played, silenced now, while the engine is
+	 * three buffers from it (audiohdmi.c's fix, heard there first).
+	 * Silenced only when the engine reached it again, it was being
+	 * read as it was cleared: the first of it played what it held
+	 * from last time round, and a sound stopped by a close was
+	 * followed by a click a buffer. A writer still in it (it filled a
+	 * buffer as the engine played it) keeps it.
+	 */
+	done = (c->rg.pbuf + Nbuf - 1) % Nbuf;
+	if(done != c->rg.writing && !c->rg.full[done])
+		fillsilence(c->buf[done]);
 	iunlock(&c->rlk);
 	wakeup(&c->r);
 }
@@ -374,8 +380,8 @@ start(Ctlr *c)
 	c->running = 1;
 }
 
-void
-audio_file_init(void)
+static void
+pwminit(void)
 {
 	audio_info_init(&ctlr.av);
 	ctlr.frames = Maxframes;
@@ -386,8 +392,8 @@ audio_file_init(void)
 	ctlr.av.out.bits = 16;
 }
 
-void
-audio_file_open(Chan *c, int omode)
+static void
+pwmopen(Chan *c, int omode)
 {
 	USED(c);
 	if(omode == OREAD || omode == ORDWR)
@@ -401,18 +407,20 @@ audio_file_open(Chan *c, int omode)
 		error(Einuse);
 	start(&ctlr);
 	ctlr.sounding = 0;
+	ctlr.npart = 0;
 	ctlr.open = 1;
 	poperror();
 	qunlock(&ctlr.lk);
 }
 
-void
-audio_file_close(Chan *c)
+static void
+pwmclose(Chan *c)
 {
 	USED(c);
 	qlock(&ctlr.lk);
 	ctlr.open = 0;
 	ctlr.sounding = 0;
+	ctlr.npart = 0;		/* half a frame at the end is not played */
 	/*
 	 * The last buffer, part written: the rest is silence, and it goes
 	 * to be played. It used to stay as it was -- the end of the sound
@@ -444,8 +452,8 @@ audio_file_close(Chan *c)
 	qunlock(&ctlr.lk);
 }
 
-long
-audio_file_read(Chan *c, void *va, long count, vlong offset)
+static long
+pwmread(Chan *c, void *va, long count, vlong offset)
 {
 	USED(c); USED(va); USED(count); USED(offset);
 	error("audio: the jack has no input");
@@ -474,8 +482,8 @@ level(int s, int gain, int *carry)
 	return audiolevel(s, gain, Audio_Max_Val, ctlr.range, carry);
 }
 
-long
-audio_file_write(Chan *c, void *va, long count, vlong offset)
+static long
+pwmwrite(Chan *c, void *va, long count, vlong offset)
 {
 	uchar *p;
 	long n, ba;
@@ -499,8 +507,6 @@ audio_file_write(Chan *c, void *va, long count, vlong offset)
 	lg = ctlr.av.out.left;
 	rg = ctlr.av.out.right;
 	ba = bits * chans / Bits_Per_Byte;
-	if(count % ba)
-		error(Ebadarg);
 	p = va;
 	/*
 	 * Back: the interrupt leaves a buffer begun alone from here, and
@@ -510,7 +516,18 @@ audio_file_write(Chan *c, void *va, long count, vlong offset)
 	ilock(&ctlr.rlk);
 	ringunpark(&ctlr.rg);
 	iunlock(&ctlr.rlk);
-	for(n = 0; n < count; n += ba){
+	/*
+	 * A write need not be whole frames. It was refused if it was not,
+	 * and sound from a network connection -- cat from a TCP stream,
+	 * whose reads are what arrived -- stopped at the first write with a
+	 * frame cut in two. The part of a frame a write ends with is kept,
+	 * and the next write finishes it.
+	 */
+	for(n = 0; n < count; n++){
+		ctlr.part[ctlr.npart++] = p[n];
+		if(ctlr.npart < ba)
+			continue;
+		ctlr.npart = 0;
 		if(ctlr.woff == 0){
 			ringbegin(&ctlr.rg);	/* where it starts: audioring.h */
 			/* a fresh buffer: wait for the engine to be done with it */
@@ -521,11 +538,11 @@ audio_file_write(Chan *c, void *va, long count, vlong offset)
 			iunlock(&ctlr.rlk);
 		}
 		if(bits == 16){
-			l = (short)(p[n] | (p[n+1] << 8));
-			r = chans == 2? (short)(p[n+2] | (p[n+3] << 8)) : l;
+			l = (short)(ctlr.part[0] | (ctlr.part[1] << 8));
+			r = chans == 2? (short)(ctlr.part[2] | (ctlr.part[3] << 8)) : l;
 		}else{
-			l = ((int)p[n] - 128) << 8;
-			r = chans == 2? ((int)p[n+1] - 128) << 8 : l;
+			l = ((int)ctlr.part[0] - 128) << 8;
+			r = chans == 2? ((int)ctlr.part[1] - 128) << 8 : l;
 		}
 		b = ctlr.buf[ctlr.rg.wbuf];
 		b[ctlr.woff++] = level(l, lg, &ctlr.carry[0]);
@@ -548,8 +565,8 @@ audio_file_write(Chan *c, void *va, long count, vlong offset)
 	return count;
 }
 
-long
-audio_ctl_write(Chan *c, void *va, long count, vlong offset)
+static long
+pwmctl(Chan *c, void *va, long count, vlong offset)
 {
 	Audio_t tmp;
 
@@ -559,8 +576,16 @@ audio_ctl_write(Chan *c, void *va, long count, vlong offset)
 	tmp.out.flags = 0;
 	if(!audioparse(va, count, &tmp))
 		error(Ebadarg);
-	if(tmp.in.flags != 0)
+	/*
+	 * A verb with no "in" or "out" sets both (audioparse), and was
+	 * refused here for the input it named: "rate 48000", as tone -r
+	 * writes it, was an error and the tone never played. Only a line
+	 * that sets input alone is refused; the input half of one that
+	 * sets both is dropped.
+	 */
+	if(tmp.in.flags != 0 && tmp.out.flags == 0)
 		error("audio: the jack has no input");
+	tmp.in = ctlr.av.in;
 	qlock(&ctlr.lk);
 	if(waserror()){
 		qunlock(&ctlr.lk);
@@ -579,6 +604,8 @@ audio_ctl_write(Chan *c, void *va, long count, vlong offset)
 	}
 	if(tmp.out.flags & AUDIO_BUF_FLAG)
 		setframes(&ctlr, framesfor(tmp.out.buf));
+	if(tmp.out.bits != ctlr.av.out.bits || tmp.out.chan != ctlr.av.out.chan)
+		ctlr.npart = 0;		/* a frame begun in the old size is not one in the new */
 	tmp.out.flags = 0;
 	ctlr.av = tmp;
 	poperror();
@@ -595,10 +622,23 @@ audio_ctl_write(Chan *c, void *va, long count, vlong offset)
  * (open, and written to since), each a gap of frames/rate seconds that
  * was heard. Counts only go up: a program compares two readings.
  */
-char*
-audiostatus(char *buf, char *e)
+static char*
+pwmstatus(char *buf, char *e)
 {
 	return seprint(buf, e, "engine %s open %d rate %lud chans %lud bits %lud frames %d ahead %d played %lud underruns %lud\n",
 		ctlr.running? "running" : "idle", ctlr.open, ctlr.av.out.rate, ctlr.av.out.chan, ctlr.av.out.bits,
 		ctlr.frames, ctlr.rg.ahead, ctlr.played, ctlr.underruns);
 }
+
+/* the jack, as one of the board's outputs: os/bcm2837/audioout.c and os/bcm2711's list it */
+Audioout audiopwmout = {
+	.name	= "jack",
+	.init	= pwminit,
+	.open	= pwmopen,
+	.read	= pwmread,
+	.write	= pwmwrite,
+	.ctl	= pwmctl,
+	.close	= pwmclose,
+	.status	= pwmstatus,
+	.dev	= pwmdev,
+};

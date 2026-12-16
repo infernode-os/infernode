@@ -101,6 +101,7 @@
 #define	SOCRADIO	1
 #define	NVME0		1	/* ../port/devsd.c serves #S/nvme0: nvme.c */
 #define	FWRTC		1	/* #P has fan, fanrpm, led, button; devcons sets the clock: rtcfan.c */
+#define	DMA40		1	/* the DMA engines are the 40-bit kind: dma40.c, ../bcm/audiohdmi.c */
 #define	RP1GPIO		1	/* ../bcm/devgpio.c: its interrupts are RP1's */
 #define	SDCARD_EMMC2	1
 #define	SDCARD_HISPEED	1	/* ../bcm/sdmmc.c: CMD6 to 50MHz */

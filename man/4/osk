@@ -25,7 +25,7 @@ Requests, one a write:
 .TP
 .B show
 a text field has the keyboard: show it, unless a keyboard of the
-machine's is attached
+machine's is attached and has typed
 .TP
 .B hide
 none has: hide it
@@ -83,7 +83,9 @@ What it is showing, a line each:
 .BR swipe ,
 .BI height " pixels" \fR,
 .BI keyboards " n"
-(1 when a keyboard of the machine's is taken to be attached),
+(1 when a keyboard of the machine's is taken to be attached: one is,
+and has typed since it was; a device that says it is a keyboard and
+never types, as a mouse may, leaves the keyboard on the screen),
 .BI words " n"
 (the words in the list, 0 until it is read) and
 .BR shift " none" | once | locked .  The first

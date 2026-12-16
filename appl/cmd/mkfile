@@ -63,6 +63,8 @@ TARG=\
 	cut.dis\
 	crypt.dis\
 	date.dis\
+	dictate.dis\
+	speechmodel.dis\
 	debugfs.dis\
 	dbfs.dis\
 	dcr.dis\
@@ -100,6 +102,7 @@ TARG=\
 	llmctl9p.dis\
 	llmsrv.dis\
 	mail9p.dis\
+	slack9p.dis\
 	grep.dis\
 	gunzip.dis\
 	gzip.dis\
@@ -220,6 +223,7 @@ TARG=\
 	ventisrv.dis\
 	vid9p.dis\
 	videnc.dis\
+	vidcodec.dis\
 	vidjpeg.dis\
 	i420.dis\
 	topng.dis\
@@ -232,6 +236,7 @@ TARG=\
 	webfs.dis\
 	wercfs.dis\
 	webgrab.dis\
+	wifi.dis\
 	wmexport.dis\
 	wmimport.dis\
 	xargs.dis\
@@ -359,6 +364,7 @@ SYSMODULES=\
 	garminav.m\
 	gdl90.m\
 	post9p.m\
+	icon.m\
 	sdg.m\
 	bayer.m\
 	layers.m\
@@ -367,6 +373,10 @@ SYSMODULES=\
 	mdhtml.m\
 	sdrdsp.m\
 	visrec.m\
+	websocket.m\
+	ics.m\
+	memfs.m\
+	mickey.m\
 
 DISBIN=$ROOT/dis
 

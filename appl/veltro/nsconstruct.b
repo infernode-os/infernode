@@ -47,6 +47,9 @@ FILE_MODE: con 8r600;              # rw------- file
 # Limbo has no atomic increment, but the ++ is on an int in a single goroutine
 # context — callers that may race should coordinate externally.
 shadowseq := 0;
+# The shadows this instance made, by name, for shadows(): whoever
+# reclaims a call's removes those and nothing else.
+madeshadows: list of string;
 
 # Thread-safe initialization
 inited := 0;
@@ -105,6 +108,7 @@ restrictdirx(target: string, allowed: list of string,
 	}
 	if(shadowdir == "")
 		return sys->sprint("cannot create a shadow directory in %s: %r", SHADOW_BASE);
+	madeshadows = shadowdir :: madeshadows;
 
 	for(a := allowed; a != nil; a = tl a) {
 		item := hd a;
@@ -405,6 +409,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		while(len childactivity > 0 && childactivity[len childactivity - 1] == '\n')
 			childactivity = childactivity[0:len childactivity - 1];
 	}
+	# Whose state this name space keeps: the store key its tool server
+	# gives /tool (an activity's, or a session's of it), read before /tool
+	# is narrowed.  A child's is its parent's.
+	storekey := toolstorekey();
+	if(storekey == nil && caps.actid >= 0)
+		storekey = string caps.actid;
+	if(storekey == nil && kind == Kchild && alldigits(childactivity))
+		storekey = string int childactivity;
 
 	# Set up infrastructure directories first (before any restrictdir calls).
 	# These must exist because: (1) restrictdir creates shadow dirs under
@@ -416,6 +428,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	mkdirp("/tmp/veltro/memory");
 	mkdirp("/tmp/veltro/cow");
 	mkdirp("/tmp/veltro/plans");
+	mkdirp("/tmp/veltro/todo");
 	mkdirp("/tmp/veltro/tasks");
 	mkdirp("/tmp/.veltro-ns");
 	mkdirp(SHADOW_BASE);
@@ -463,8 +476,8 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# All /n/ entries are capability-driven — never auto-exposed by existence:
 	#   /n/pres-* — caps.xenith != 0
 	#   /n/local  — /n/local/ subpaths in caps.paths
-	# NB: speech9p moved to /mnt/speech (INFR-403): a "/mnt/speech" path grant is
-	# handled by the /mnt machinery in step 5b like any other.
+	# NB: speech9p moved to /mnt/speech (INFR-403); it is a fixed-function
+	# grant of the say and hear tools, narrowed in step 5b.
 	# NB: wallet9p moved to /mnt/wallet (INFR-400); its filtered view is built
 	# in step 5b.
 	# NB: the LLM (llm9p) and the UI presentation surface (luciuisrv) are no longer
@@ -587,6 +600,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		   !inlist("wsys", mntpaths))
 			mntpaths = "wsys" :: mntpaths;
 	}
+	# /mnt/mail — the mail tool's, and only mail9p's read-only view
+	# (mail9p -r, /mnt/mailro) bound over it: reading, searching and
+	# marking mail, never compose, draft-reply or the root's ctl.  With no
+	# view mounted the tool gets nothing: the full tree is never given.
+	if(inlist("mail", caps.tools)) {
+		(mrok, nil) := sys->stat("/mnt/mailro");
+		if(mrok >= 0 && sys->bind("/mnt/mailro", "/mnt/mail", Sys->MREPL) >= 0 &&
+		   !inlist("mail", mntpaths))
+			mntpaths = "mail" :: mntpaths;
+	}
 	# /mnt/vision — recognition (visionfs(4)). Fixed-function service
 	# authority: the vision tool receives it per-invocation; generic path
 	# grants cannot. It is a picture's words, not a camera's frames:
@@ -615,6 +638,24 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			gpsmnt = 1;
 		}
 	}
+	# /mnt/speech — speech(4). Fixed-function: the say tool gets say and
+	# voices, the hear tool ask, which waits for the user to choose to speak
+	# and never opens the microphone itself. Never listen (everything the
+	# user says, to anything), talk (the microphone's switch) or ctl (the
+	# engine: point it elsewhere and the microphone goes there). Generic
+	# path grants cannot reach it.
+	speechallow: list of string;
+	if(inlist("say", caps.tools))
+		speechallow = "say" :: "voices" :: speechallow;
+	if(inlist("hear", caps.tools))
+		speechallow = "ask" :: speechallow;
+	if(speechallow != nil) {
+		(spok, nil) := sys->stat("/mnt/speech");
+		if(spok >= 0 && !inlist("speech", mntpaths))
+			mntpaths = "speech" :: mntpaths;
+		else if(spok < 0)
+			speechallow = nil;
+	}
 	# /mnt/git — fixed-function git service (git/fs, mounted by the git tool
 	# during trusted init; migrated from /n/git per docs/NAMESPACE-LAYOUT.md,
 	# INFR-401). Derived only from the git tool; generic path grants cannot
@@ -631,6 +672,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		(wikiaok, nil) := sys->stat("/mnt/wikia");
 		if(wikiaok >= 0 && !inlist("wikia", mntpaths))
 			mntpaths = "wikia" :: mntpaths;
+	}
+	# Calendar is a fixed-function read capability. Derive /mnt/cal from the
+	# tool name so generic filesystem and shell tools cannot request it; the
+	# subtree is narrowed below to the read-only query files.
+	if(inlist("calendar", caps.tools)) {
+		(calok, nil) := sys->stat("/mnt/cal");
+		if(calok >= 0 && !inlist("cal", mntpaths))
+			mntpaths = "cal" :: mntpaths;
 	}
 	# /mnt/ui — presentation surface (luciuisrv), granted only to fixed-function
 	# UI tools. Per-invocation caps prevent unrelated tools from inheriting it.
@@ -686,6 +735,12 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				if(uerr != nil)
 					return sys->sprint("restrict /mnt/ui: %s", uerr);
 			}
+			# /mnt/speech sub-restriction: the tools' files only.
+			if(speechallow != nil) {
+				serr := filterdir("/mnt/speech", speechallow, 0);
+				if(serr != nil)
+					return sys->sprint("restrict /mnt/speech: %s", serr);
+			}
 			# /mnt/vision sub-restriction: the models, and for whoever
 			# runs the tool (a call's worker, a subagent) a session.
 			if(vismnt) {
@@ -731,6 +786,18 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				if(werr != nil)
 					return sys->sprint("restrict /mnt/wallet: %s", werr);
 			}
+			# /mnt/cal sub-restriction: the calendar tool (the only way to
+			# /mnt/cal; a path grant of it is refused) exposes only the read-only aggregated query
+			# files and draft, where it proposes an event. Account
+			# management and event creation (ctl), the proposals and
+			# their verdicts (pending, approve, deny) and the reminder
+			# stream (alerts — msg9p's feed, not the agent's) stay with
+			# the trusted controller.
+			if(inlist("cal", mntpaths)) {
+				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: "draft" :: nil, 0);
+				if(cerr != nil)
+					return sys->sprint("restrict /mnt/cal: %s", cerr);
+			}
 		}
 	}
 
@@ -759,6 +826,19 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			if(err != nil)
 				return sys->sprint("restrict /lib/veltro/keys: %s", err);
 		}
+		# Read-only all the way down.  A bind's MREADONLY is its mount
+		# point's: a walk that crosses another mount point below takes
+		# that one's flags instead (chan.c's walk).  The login profile
+		# binds the user's directories into these trees with -c
+		# (/lib/veltro/agents, the prompts every later agent is given),
+		# and beneath such a point a confined program wrote, created
+		# and removed.  So every directory in them is bound onto itself
+		# read-only, parents first.
+		for(sl := "/lib/veltro" :: "/lib/certs" :: nil; sl != nil; sl = tl sl) {
+			err = sealdirs(hd sl);
+			if(err != nil)
+				return sys->sprint("seal %s: %s", hd sl, err);
+		}
 	}
 
 	# 7. Restrict /env to the one application-owned session pointer. Environment
@@ -766,11 +846,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
 	# captures the shared slot that plan/todo legitimately require.  The
 	# machine's CNSA policy (tls(2)) stays too, read-only like the rest: an
-	# agent's fetches are held to the node's TLS, reach the servers the node
-	# names as exceptions, and cannot name more.
+	# agent's fetches are held to the node's TLS.  (The servers the user
+	# has allowed are factotum's keys, not the environment's.)
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: "cnsatlsexempt" :: nil, 0);
+		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: nil, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}
@@ -890,12 +970,12 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# put in files of its own.
 	(toolok, nil) := sys->stat("/tool");
 	if(toolok >= 0 && kind == Kchild) {
-		terr := childtoolview(caps, childactivity, auditrequired);
+		terr := childtoolview(caps, childactivity, storekey, auditrequired);
 		if(terr != nil)
 			return sys->sprint("restrict /tool: %s", terr);
 	} else if(toolok >= 0) {
 		toolallow := "tools" :: "grantable" :: "help" :: "_registry" :: "paths" ::
-			"budget" :: "activity" :: nil;
+			"budget" :: "activity" :: "store" :: nil;
 		if(inlist("task", caps.tools))
 			toolallow = "provision" :: toolallow;
 		# The spawn tool asks the server whether the install audits
@@ -978,25 +1058,32 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("restrict task metadata: %s", err);
 	}
 
-	# The memory and plan tools keep one store an activity
-	# (memory/<id>, plans/a<id>; the id is /tool/activity's), as the
-	# scratch is one an activity: a call of either sees its own
-	# activity's and no other's.  The directories were whole, so one
-	# task's agent read and rewrote another's memory and plans.
-	storeid := caps.actid;
-	if(kind == Kchild && storeid < 0 && alldigits(childactivity))
-		storeid = int childactivity;
-	if(storeid >= 0) {
+	# The memory, todo and plan tools keep one store a store key
+	# (memory/<key>, todo/<key>, plans/a<key>; the key is /tool/store's:
+	# an activity's, or a session's of it), as the scratch is one an
+	# activity: a call of any sees its own key's and no other's.  The
+	# directories were whole, so one task's agent read and rewrote
+	# another's memory and plans; and keyed by activity alone, every
+	# session of the headless harness shared one list (#1403).
+	if(storekey != nil) {
 		if(inlist("memory", caps.tools)) {
-			own := string storeid;
+			own := storekey;
 			err = mkdirp("/tmp/veltro/memory/" + own);
 			if(err == nil)
 				err = restrictdir("/tmp/veltro/memory", own :: nil, 1);
 			if(err != nil)
 				return sys->sprint("restrict agent memory: %s", err);
 		}
+		if(inlist("todo", caps.tools)) {
+			own := storekey;
+			err = mkdirp("/tmp/veltro/todo/" + own);
+			if(err == nil)
+				err = restrictdir("/tmp/veltro/todo", own :: nil, 1);
+			if(err != nil)
+				return sys->sprint("restrict agent todo: %s", err);
+		}
 		if(inlist("plan", caps.tools)) {
-			own := "a" + string storeid;
+			own := "a" + storekey;
 			err = mkdirp("/tmp/veltro/plans/" + own);
 			if(err == nil)
 				err = restrictdir("/tmp/veltro/plans", own :: nil, 1);
@@ -1052,6 +1139,26 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	return nil;
 }
 
+# /tool/store's key, if there is a /tool with one: digits, or digits, a
+# dot and digits (activity.session).  nil otherwise.
+toolstorekey(): string
+{
+	k := readfile("/tool/store");
+	while(len k > 0 && (k[len k - 1] == '\n' || k[len k - 1] == ' '))
+		k = k[0:len k - 1];
+	if(validstorekey(k))
+		return k;
+	return nil;
+}
+
+validstorekey(k: string): int
+{
+	for(i := 0; i < len k; i++)
+		if(k[i] == '.')
+			return alldigits(k[0:i]) && alldigits(k[i+1:]);
+	return alldigits(k);
+}
+
 alldigits(s: string): int
 {
 	if(len s == 0 || len s > 9)
@@ -1093,7 +1200,7 @@ tmpveltroallow(caps: ref Capabilities): list of string
 	if(inlist("plan", caps.tools))
 		allow = "plans" :: allow;
 	if(inlist("todo", caps.tools))
-		allow = "todo.txt" :: allow;
+		allow = "todo" :: "todo.txt" :: allow;
 
 	return allow;
 }
@@ -1113,7 +1220,7 @@ restricttmpveltrogrants(caps: ref Capabilities): string
 		# a tool's own state, whole, when the tool is there to use it
 		if((first == "memory" && inlist("memory", caps.tools)) ||
 		   (first == "plans" && inlist("plan", caps.tools)) ||
-		   (first == "todo.txt" && inlist("todo", caps.tools)) ||
+		   ((first == "todo" || first == "todo.txt") && inlist("todo", caps.tools)) ||
 		   (first == "tasks" && inlist("task", caps.tools)))
 			continue;
 		tops = first :: tops;
@@ -1182,7 +1289,7 @@ readonlygrant(path: string, wpaths: list of string): string
 # A spawned child's /tool: files of its own, saying what it holds, where
 # its parent's tool server was.  Made in the trusted backing tree, which
 # the last step hides.
-childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): string
+childtoolview(caps: ref Capabilities, activity, store: string, auditrequired: int): string
 {
 	base := "/tmp/.veltro-ns/tool";
 	err := mkdirp(base);
@@ -1224,13 +1331,14 @@ childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): str
 		("budget", ""),
 		("grantable", ""),
 		("activity", activity),
+		("store", store),
 		("meta/role", "child\n"),
 		("meta/nodevs", "set\n"),
 		("meta/audit", asw),
 	};
 	for(i := 0; i < len files; i++) {
 		(name, text) := files[i];
-		if(name == "activity" && text == "")
+		if((name == "activity" || name == "store") && text == "")
 			continue;
 		fd = sys->create(dir + "/" + name, Sys->OWRITE, 8r444);
 		if(fd == nil)
@@ -1281,6 +1389,54 @@ hideusercredentials(root: string): string
 				}
 			}
 		}
+	}
+	return nil;
+}
+
+# Bind every directory beneath dir onto itself read-only, parents
+# before children, so that no mount point beneath a read-only bind is
+# left with flags of its own.  For small trees of the system's own: it
+# reads each directory.  One that is not a file of dir's device (a
+# file server mounted there) is bound and not read; and past SEALMAX
+# directories it is an error, so a name space is refused, not left
+# half sealed.
+SEALMAX: con 1024;
+
+sealdirs(dir: string): string
+{
+	(ok, d) := sys->stat(dir);
+	if(ok < 0)
+		return nil;
+	left := array[1] of {SEALMAX};
+	return sealdirs0(dir, d.dtype, left);
+}
+
+sealdirs0(dir: string, dtype: int, left: array of int): string
+{
+	fd := sys->open(dir, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	subs: list of (string, int);
+	for(;;) {
+		(n, dirs) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			if(dirs[i].mode & Sys->DMDIR)
+				subs = (dir + "/" + dirs[i].name, dirs[i].dtype) :: subs;
+	}
+	fd = nil;
+	for(; subs != nil; subs = tl subs) {
+		(p, t) := hd subs;
+		if(--left[0] < 0)
+			return sys->sprint("more than %d directories", SEALMAX);
+		if(sys->bind(p, p, Sys->MREPL|Sys->MREADONLY) < 0)
+			return sys->sprint("cannot bind %s read-only: %r", p);
+		if(t != dtype)
+			continue;
+		err := sealdirs0(p, dtype, left);
+		if(err != nil)
+			return err;
 	}
 	return nil;
 }
@@ -1779,6 +1935,9 @@ privilegedcontrolpath(path: string, tools: list of string): int
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",
@@ -1816,6 +1975,8 @@ privilegedcontrolpath(path: string, tools: list of string): int
 	if(auditcontrolpath(path))
 		return 1;
 	if(calendarcontrolpath(path))
+		return 1;
+	if(slackcontrolpath(path))
 		return 1;
 	if(fixedservicecontrolpath(path))
 		return 1;
@@ -1976,18 +2137,37 @@ auditcontrolpath(path: string): int
 		path == "/mnt/audit/chain" || prefix(path, "/mnt/audit/chain/");
 }
 
+slackcontrolpath(path: string): int
+{
+	# slack9p(4): ctl connects workspaces with the user's tokens; a
+	# workspace's directory, its channels/ and dm/ hold every
+	# conversation's post, so a grant of one would let an agent write
+	# anywhere as the user.  A conversation's own directory, or its
+	# feed, history or post, is granted by name; event is read-only.
+	if(path == "/mnt/slack" || path == "/mnt/slack/ctl")
+		return 1;
+	if(prefix(path, "/mnt/slack/") && componentcount(path) <= 4 &&
+	   !(componentcount(path) == 4 && pathhascomponent(path, "event")))
+		return 1;
+	return 0;
+}
+
 calendarcontrolpath(path: string): int
 {
 	# Calendar depth grants may name exact read/query subtrees, but the scaffold's
 	# root and account roots include writable ctl siblings that configure CalDAV.
 	if(path == "/mnt/cal" || path == "/mnt/cal/ctl" || path == "/mnt/cal/accounts")
 		return 1;
-	if(prefix(path, "/mnt/cal/accounts/")) {
-		if(componentcount(path) <= 4)
-			return 1;
-		if(pathhascomponent(path, "ctl"))
-			return 1;
-	}
+	if(prefix(path, "/mnt/cal/accounts/") && componentcount(path) <= 4)
+		return 1;
+	# Any ctl (root, account, calendar) configures the server or creates
+	# events; alerts is the reminder stream msg9p reads, not the agent's;
+	# pending, approve and deny are the user's verdict on proposals.
+	if(prefix(path, "/mnt/cal/"))
+		return pathhascomponent(path, "ctl") ||
+			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/") ||
+			path == "/mnt/cal/pending" || path == "/mnt/cal/approve" ||
+			path == "/mnt/cal/deny";
 	return 0;
 }
 
@@ -1999,6 +2179,7 @@ fixedservicecontrolpath(path: string): int
 		path == "/n/git" || prefix(path, "/n/git/") ||
 		path == "/mnt/vision" || prefix(path, "/mnt/vision/") ||
 		path == "/mnt/gps" || prefix(path, "/mnt/gps/") ||
+		path == "/mnt/speech" || prefix(path, "/mnt/speech/") ||
 		path == "/mnt/web" || prefix(path, "/mnt/web/") ||
 		path == "/n/web" || prefix(path, "/n/web/") ||
 		path == "/mnt/wiki" || prefix(path, "/mnt/wiki/") ||
@@ -2013,7 +2194,7 @@ fixedservicecontrolpath(path: string): int
 
 directmailsendpath(path: string): int
 {
-	if(path == "/mnt/mail")
+	if(path == "/mnt/mail" || path == "/mnt/mailro" || prefix(path, "/mnt/mailro/"))
 		return 1;
 	if(prefix(path, "/mnt/mail/")) {
 		if(pathhascomponent(path, "compose") || pathhascomponent(path, "draft-reply"))
@@ -2411,6 +2592,9 @@ verifyns(expected: list of string): string
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",
@@ -2605,6 +2789,12 @@ readfd(fd: ref Sys->FD): string
 		result += string buf[0:n];
 	}
 	return result;
+}
+
+# The shadow directories this instance of the module has made.
+shadows(): list of string
+{
+	return madeshadows;
 }
 
 # Clean up shadow directories for the current process

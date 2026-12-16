@@ -1170,6 +1170,119 @@ fswstat(Chan *c, uchar *buf, int n)
 	return n;
 }
 
+/*
+ * Remove a name now, as Inferno's remove does, though it is open.
+ * DeleteFile takes a file another handle holds (ours are opened with
+ * FILE_SHARE_DELETE) and its name goes where the volume deletes the
+ * POSIX way; elsewhere the name stays, "delete pending", until the
+ * last handle is closed: a stat finds it, a create of the name is
+ * refused (export_hostile_test's "the removed file is gone" and
+ * tls_server_test's second clock file, on some of CI's Windows
+ * runners and not others).  So the delete asks for the POSIX way;
+ * refused that, a file is renamed out of the way first, to a name
+ * nothing looks for, and deleted there.  0: the caller's way, then.
+ */
+typedef struct { DWORD flags; } Dispex;
+typedef struct { BOOLEAN delete; } Disp;
+typedef struct {
+	union { BOOLEAN replace; DWORD flags; };
+	HANDLE root;
+	DWORD len;
+	WCHAR name[1];
+} Renameinfo;
+enum
+{
+	FileRenameInfo_ = 3,
+	FileDispositionInfo_ = 4,
+	FileDispositionInfoEx_ = 21,
+	DispDelete = 0x1,
+	DispPosix = 0x2,
+	DispNoRdonly = 0x10,
+};
+
+/* ".inferno-removed-<pid>-<seq>", in hex: 35 characters and a NUL at most */
+static void
+delname(wchar_t *w, DWORD pid, LONG seq)
+{
+	static wchar_t pre[] = L".inferno-removed-";
+	DWORD v[2];
+	int i, j;
+
+	memmove(w, pre, sizeof pre);
+	w += sizeof pre/sizeof pre[0] - 1;
+	v[0] = pid;
+	v[1] = seq;
+	for(i = 0; i < 2; i++){
+		if(i > 0)
+			*w++ = L'-';
+		for(j = 28; j > 0 && (v[i]>>j) == 0; j -= 4)
+			;
+		for(; j >= 0; j -= 4)
+			*w++ = L"0123456789abcdef"[(v[i]>>j)&0xF];
+	}
+	*w = 0;
+}
+
+static int
+fsdelnow(wchar_t *wspath, int isdir)
+{
+	static BOOL (WINAPI *setinfo)(HANDLE, int, LPVOID, DWORD);
+	static LONG seq;
+	HANDLE h;
+	Dispex dx;
+	Disp d;
+	Renameinfo *ri;
+	wchar_t *slash, *w;
+	int ok, n, len, renamed;
+
+	renamed = 0;
+	if(setinfo == nil){
+		setinfo = (void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetFileInformationByHandle");
+		if(setinfo == nil)
+			return 0;
+	}
+	h = CreateFileW(wspath, DELETE, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nil,
+		OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT|(isdir? FILE_FLAG_BACKUP_SEMANTICS: 0), nil);
+	if(h == INVALID_HANDLE_VALUE)
+		return 0;
+	dx.flags = DispDelete|DispPosix|DispNoRdonly;
+	ok = setinfo(h, FileDispositionInfoEx_, &dx, sizeof dx);
+	if(!ok && !isdir && GetLastError() != ERROR_ACCESS_DENIED){
+		/* a directory is not renamed: one not empty would stay renamed */
+		slash = wcsrchr(wspath, L'\\');
+		if(slash != nil){
+			n = slash+1 - wspath;
+			len = n + 40;
+			ri = malloc(sizeof(Renameinfo) + len*sizeof(WCHAR));
+			if(ri != nil){
+				memset(ri, 0, sizeof(Renameinfo));
+				w = ri->name;
+				memmove(w, wspath, n*sizeof(WCHAR));
+				delname(w+n, GetCurrentProcessId(), InterlockedIncrement(&seq));
+				ri->len = wcslen(w)*sizeof(WCHAR);
+				renamed = setinfo(h, FileRenameInfo_, ri, sizeof(Renameinfo) + ri->len);
+				free(ri);
+			}
+		}
+		d.delete = TRUE;
+		ok = setinfo(h, FileDispositionInfo_, &d, sizeof d);
+		if(!ok && renamed){
+			/* not deleted: give it its name back */
+			len = wcslen(wspath)+1;
+			ri = malloc(sizeof(Renameinfo) + len*sizeof(WCHAR));
+			if(ri != nil){
+				memset(ri, 0, sizeof(Renameinfo));
+				memmove(ri->name, wspath, len*sizeof(WCHAR));
+				ri->len = (len-1)*sizeof(WCHAR);
+				setinfo(h, FileRenameInfo_, ri, sizeof(Renameinfo) + ri->len);
+				free(ri);
+			}
+		}
+	}
+	CloseHandle(h);
+	return ok;
+}
+
 static void
 fsremove(Chan *c)
 {
@@ -1190,10 +1303,13 @@ fsremove(Chan *c)
 		seccheck(path, WMODE, FS(c)->srv);
 		*p = '\\';
 	}
-	if(c->qid.type & QTDIR)
-		n = RemoveDirectory(wspath);
-	else
-		n = DeleteFile(wspath);
+	n = fsdelnow(wspath, c->qid.type & QTDIR);
+	if(!n){
+		if(c->qid.type & QTDIR)
+			n = RemoveDirectory(wspath);
+		else
+			n = DeleteFile(wspath);
+	}
 	if (!n) {
 		ulong attr, mode;
 		SECURITY_DESCRIPTOR *sd = nil;

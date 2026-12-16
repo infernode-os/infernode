@@ -24,7 +24,14 @@
 #	an Edit run while a file loads works on all of it;
 #	Put x from a window with no name;
 #	a change by a client with nomark set after an Undo empties the
-#	redo list.
+#	redo list;
+#	a file that never ends (a pipe here; a theme's event file, a
+#	device's) opened by get and by a look, holding a line or not:
+#	Xenith answers, the window shows what comes, an edit and Del come
+#	back, and the window's reader goes with it; Put to a file that
+#	never answers a write, Edit r, e and w on such files, and a host
+#	FIFO opened and Put to (its open waits for the other end): each
+#	comes back.
 #
 # Runs tests/inferno/xenith_race_test.sh (tests/xenith_race_helper.b)
 # inside a headless Xenith (xenith_inside.sh). Needs the SDL GUI
@@ -34,5 +41,12 @@
 . "$(dirname "$0")/xenith_inside.sh"
 cd "$ROOT"
 
+# the stream checks' pipe and misbehaving files, bound before Xenith so
+# it shares them, and a host FIFO with nothing at its other end
+mkdir -p "$ROOT/tmp"
+rm -f "$ROOT/tmp/xrace-fifo"
+mkfifo "$ROOT/tmp/xrace-fifo"
+trap 'rm -f "$ROOT/tmp/xrace-fifo"; rmdir "$ROOT/tmp/xrace-hostile/pipe" "$ROOT/tmp/xrace-hostile" 2>/dev/null' EXIT
+XENITH_INSIDE_SH="bind '#|' /n/client; /dis/tests/xenith_hostile.dis /tmp/xrace-hostile" \
 XENITH_INSIDE_TIMEOUT=${XENITH_INSIDE_TIMEOUT:-180} \
 xenith_inside xenith_race /tests/inferno/xenith_race_test.sh

@@ -231,12 +231,18 @@ if {~ $osk on} {
 # the interface chosen is the one the screen offers next time.  It is
 # the login screen's: with skiplogon the interface is Assistant,
 # whatever was chosen there.  $interface, set before this runs, starts
-# that one either way.  A phone or tablet has Assistant alone: wm/wm's
-# windows are not for a touch screen held in the hand.  Assistant was
-# called Lucia here: a file or $interface naming Lucia is taken for
-# Assistant.
+# that one either way.  A phone or tablet offers both: the Desktop is
+# for one with a keyboard and mouse attached, the screen of a machine
+# that has none (its name space bound in, its programs run with cpu),
+# and comes first, the choice made if none was, when a keyboard is
+# listed in /dev/keyboards (read once: a second read waits for a
+# change).  Android lists none until one types.  Assistant was called
+# Lucia here: a file or $interface naming Lucia is taken for Assistant.
 interfaces=(Assistant Desktop)
-if {~ $infmobile 1} {interfaces=(Assistant)}
+if {~ $infmobile 1} {
+	kbs=`{read 4096 < /dev/keyboards >[2] /dev/null}
+	if {~ $kbs keyboard} {interfaces=(Desktop Assistant)}
+}
 about=(-d 'Assistant=Agent-first. Voice, touch and keyboard input. Adaptive layout.' -d 'Desktop=Overlapping windows, pointer input, command shell.')
 interfacefile=/usr/^$user^/lib/interface
 if {! ftest -d /usr/^$user^/lib} {
@@ -301,9 +307,12 @@ if {~ $loggedin 0} {
 
 # The interface to start: $interface if it was set, else the one chosen
 # at the login screen, else the first; and one of $interfaces
-# whichever it is.
+# whichever it is.  With no login screen it is Assistant, as said
+# above: the first offered is the Desktop on a phone with a keyboard
+# attached (the iOS Simulator has the Mac's), and CI's simulator boot,
+# waiting for Lucifer, waited for ever.
 if {~ $#interface 0} {
-	if {~ $skip 0} {interface=`{cat $interfacefile >[2] /dev/null}}
+	if {~ $skip 0} {interface=`{cat $interfacefile >[2] /dev/null}} {interface=Assistant}
 }
 if {~ $interface Lucia} {interface=Assistant}
 known=0
@@ -348,6 +357,47 @@ if {ftest -f /lib/veltro/sources/email.conf} {
 	echo register email /dis/veltro/sources/email.dis `{cat /lib/veltro/sources/email.conf} > /mnt/msg/ctl
 }
 
+# Slack — only when workspaces are named: /lib/veltro/sources/slack.conf
+# holds their names, each with its tokens in factotum (service=slack and
+# service=slack-socket, dom= the name; slack9p(4)).  slack9p serves them
+# at /mnt/slack; each workspace's event file, bound under /n where
+# ninepsrc reads, is a message source, so a Slack message is a
+# notification as mail is.  A workspace with no key is disconnected
+# saying so, and its source waits.
+if {ftest -f /lib/veltro/sources/slack.conf} {
+	/dis/slack9p.dis
+	bind /mnt/slack /n/slack
+	for ws in `{cat /lib/veltro/sources/slack.conf} {
+		echo connect $ws > /mnt/slack/ctl
+		echo register slack-^$ws /dis/veltro/ninepsrc.dis 'mounted=1' 'mountpt=/n/slack' 'file='^$ws^'/event' 'name=slack-'^$ws > /mnt/msg/ctl
+	}
+}
+
+# Mail depth service — /mnt/mail (IMAP/SMTP as files, man/4/mail9p). Started
+# unconnected; accounts connect on demand via /mnt/mail/ctl (creds come from
+# the same keyring "Email Account" factotum entry the email source uses).
+# -r mounts its read-only view at /mnt/mailro, the one the mail tool is
+# given; compose and draft-reply are never agent-grantable (nsconstruct
+# directmailsendpath).
+/dis/mail9p.dis -r /mnt/mailro >[2] /dev/null &
+
+# Calendar depth service — /mnt/cal (local ICS stores via lib/ics,
+# calendar9p(4)). Connect the default local store when it exists; the
+# reminder stream /mnt/cal/alerts feeds msg9p below.
+/dis/calendar9p.dis >[2] /dev/null &
+sleep 1
+if {ftest -d /lib/veltro/calendar} {
+	echo 'connect local /lib/veltro/calendar' > /mnt/cal/ctl
+}
+
+# Calendar reminders — bridge /mnt/cal/alerts into /mnt/msg via the generic
+# 9P event source. Lines calendar9p prefixes with '!' (imminent start) become
+# FURGENT so msg9p triages them as preempt.  ninepsrc reads only under /n
+# (a source never reads /mnt/msg, its own sink), so the calendar is bound
+# there for it.
+bind /mnt/cal /n/cal
+echo 'register calendar /dis/veltro/ninepsrc.dis mounted=1 mountpt=/n/cal file=alerts name=calendar urgentprefix=!' > /mnt/msg/ctl
+
 # Desktop: windows, the way Inferno always had them.  wm/wm, its first
 # command /lib/wm/desktop.sh: a plumber on the desktop's rules, which
 # start a program for what nobody has open (a file in Xenith, a web
@@ -380,7 +430,7 @@ echo activity create Main > /mnt/ui/ctl
 # it could change the user's files unasked.  Give it to an activity by hand
 # (budget-add git) where that is wanted; tests/host/default_budget_test.sh
 # holds the line.
-/dis/veltro/tools9p -v -m /tool -b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,mail,keyring,present,gap,limbo,sms,dial,contacts -p /dis/wm -p /mnt/msg:ro -p /mnt/msg/draft:rw -p /mnt/msg/flag:rw read list find present say hear task memory gap keyring editor shell limbo sms dial contacts
+/dis/veltro/tools9p -v -m /tool -b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,mail,calendar,keyring,present,gap,limbo,sms,dial,contacts -p /dis/wm -p /mnt/msg:ro -p /mnt/msg/draft:rw -p /mnt/msg/flag:rw read list find present say hear task memory gap keyring editor shell limbo sms dial contacts mail calendar
 # /tmp is bound by lib/sh/profile; on Windows the bind has hit edge
 # cases where it silently failed and the redirect below produced no log
 # file (GH #230 sphynkx report). Force /tmp into existence and pre-create
@@ -426,6 +476,12 @@ if {grep -s '^watch=on' /lib/veltro/messaging.conf} {
 if {! ~ $noplumber 1} {
 	bind -bc '#splumber' /chan
 	sh /lib/sh/plumbrules start /lib/lucifer/plumbing
+	# Files the host hands InferNode arrive on /dev/hostopen and are
+	# plumbed, as the Desktop has them (lib/wm/desktop.sh): one shared to
+	# it from another app on a phone (kept in $home/Shared by the app),
+	# opened with it, or dropped on its window.  A group of its own, so
+	# that nothing ending here takes it with it.
+	if {ftest -e /dev/hostopen} {{pctl newpgrp; hostplumb -p < /dev/hostopen} &}
 }{
 	echo 'boot: noplumber=1 — plumber not started (pickers use the /mnt/ui fallback)'
 }

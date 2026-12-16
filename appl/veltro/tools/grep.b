@@ -51,13 +51,17 @@ MAX_FILES:    con 500;
 MAX_DEPTH:    con 20;
 MAX_LINE_LEN: con 300;
 MAX_SCAN:     con 20000;	# files looked into in one search
-MAX_MATCHLINE: con 16384;	# characters of a line that are matched
+MAX_MATCHLINE: con 16384;	# characters of a line matched at once
+OVERLAP:      con 1024;		# kept from one piece of a long line for the next
+MAX_LONGLINE: con 4*1024*1024;	# characters of one line looked through
 OPEN_TIMEOUT: con 3000;	# ms — skip directories that block
 
 # What one search has done, and may yet: shared by its calls.
 Search: adt {
 	scanned:	int;	# files looked into
 	stopped:	int;	# the search gave up at MAX_SCAN or MAX_DEPTH
+	nfailed:	int;	# files that could not be opened or read to their end
+	failed:	string;	# the first of them, and why
 };
 
 init(): string
@@ -184,10 +188,17 @@ exec(args: string): string
 		return "error: cannot search " + path + ": " + serr;
 
 	# Dispatch
-	srch := ref Search(0, 0);
+	srch := ref Search(0, 0, 0, nil);
 	(results, nmatches, nfiles, truncated) := searchpath(re, path, rflag, lflag, iflag, 0, srch);
 
+	failnote := "";
+	if(srch.nfailed == 1)
+		failnote = "could not search " + srch.failed;
+	else if(srch.nfailed > 1)
+		failnote = sys->sprint("could not search %d files, the first %s", srch.nfailed, srch.failed);
 	if(nmatches == 0 && nfiles == 0) {
+		if(failnote != nil)
+			return "error: " + failnote + "; no matches in what was searched";
 		if(srch.stopped)
 			return sys->sprint("no matches found in the %d files looked into; the search stopped there, with more not looked into: search a smaller part", srch.scanned);
 		return "no matches found";
@@ -214,6 +225,8 @@ exec(args: string): string
 	else if(truncated)
 		out += sys->sprint("\n... (stopped at %d matches; there may be more)", nmatches);
 
+	if(failnote != nil)
+		out += "\n... (" + failnote + ")";
 	if(lflag)
 		return sys->sprint("%d files:\n%s", nfiles, out);
 	return sys->sprint("%d matches:\n%s", nmatches, out);
@@ -243,9 +256,14 @@ searchfile(re: Re, path, display: string, listonly, icase, max: int, srch: ref S
 	if(!istext(path))
 		return (nil, 0, 0, 0);
 
+	# A file that cannot be opened or read to its end is said to be so:
+	# it was "no matches found", and an agent searching a 6 MB file it
+	# could not finish took the line it was looking for not to be there.
 	f := bufio->open(path, Sys->OREAD);
-	if(f == nil)
+	if(f == nil) {
+		readfailed(srch, display, sys->sprint("%r"));
 		return (nil, 0, 0, 0);
+	}
 
 	results: list of string;
 	nmatches := 0;
@@ -253,16 +271,37 @@ searchfile(re: Re, path, display: string, listonly, icase, max: int, srch: ref S
 	filematched := 0;
 
 	for(;;) {
-		(line, eof) := getline(f);
-		if(eof)
+		(line, eof, more) := getline(f);
+		if(eof) {
+			if(eof == Readerr)
+				readfailed(srch, display, sys->sprint("read failed after line %d: %r", lineno));
 			break;
+		}
 		lineno++;
 
-		matchline := line;
-		if(icase)
-			matchline = str->tolower(line);
-
-		m := regex->execute(re, matchline);
+		# A line longer than one piece is matched a piece at a time, each
+		# beginning with the end of the last, so a match across the cut
+		# is found.  Only the first 16384 characters were matched: a
+		# word further along a long line (minified code, a log, a dump)
+		# was not found, and nothing said so.
+		(m, shown, rest) := matchpiece(re, line, icase, 1, more == 0);
+		seen := len line;
+		while(m == nil && more && seen < MAX_LONGLINE) {
+			piece: string;
+			(piece, more) = getpiece(f);
+			if(piece == nil && !more)
+				break;
+			keep := rest;
+			if(len keep > OVERLAP)
+				keep = keep[len keep - OVERLAP:];
+			line = keep + piece;
+			seen += len piece;
+			(m, shown, rest) = matchpiece(re, line, icase, 0, more == 0);
+		}
+		if(more)
+			skiprest(f);
+		if(m != nil)
+			line = shown;
 		if(m != nil) {
 			filematched = 1;
 			if(listonly) {
@@ -276,7 +315,8 @@ searchfile(re: Re, path, display: string, listonly, icase, max: int, srch: ref S
 			}
 			if(len line > MAX_LINE_LEN)
 				line = line[0:MAX_LINE_LEN] + "...";
-			results = sys->sprint("%s:%d: %s", display, lineno, line) :: results;
+			# by concatenation: %s ends at a NUL
+			results = sys->sprint("%s:%d: ", display, lineno) + visible(line) :: results;
 			nmatches++;
 		}
 	}
@@ -375,22 +415,90 @@ hasslash(s: string): int
 	return 0;
 }
 
-# The next line without its newline, to MAX_MATCHLINE characters (the rest
-# of a longer one is read and left out), and whether the file has ended.
+# The next line without its newline, to MAX_MATCHLINE characters; whether
+# the file has ended (1) or a read failed (Readerr); and whether the line
+# goes on past what was returned (getpiece reads on).
 # A line was read whole whatever its length: a file with no newline in it
 # was held in memory entire.
-getline(f: ref Iobuf): (string, int)
+Readerr: con 2;
+
+getline(f: ref Iobuf): (string, int, int)
 {
 	c := f.getc();
-	if(c == Bufio->EOF || c == Bufio->ERROR)
-		return (nil, 1);
+	if(c == Bufio->EOF)
+		return (nil, 1, 0);
+	if(c == Bufio->ERROR)
+		return (nil, Readerr, 0);
+	f.ungetc();
+	(line, more) := getpiece(f);
+	return (line, 0, more);
+}
+
+# The next MAX_MATCHLINE characters of a line, and whether it goes on.
+getpiece(f: ref Iobuf): (string, int)
+{
 	line := "";
-	while(c != '\n' && c != Bufio->EOF && c != Bufio->ERROR) {
-		if(len line < MAX_MATCHLINE)
-			line[len line] = c;
-		c = f.getc();
+	for(;;) {
+		c := f.getc();
+		if(c == '\n' || c == Bufio->EOF || c == Bufio->ERROR)
+			return (line, 0);
+		line[len line] = c;
+		if(len line >= MAX_MATCHLINE)
+			break;
 	}
-	return (line, 0);
+	c := f.getc();
+	if(c == '\n' || c == Bufio->EOF || c == Bufio->ERROR)
+		return (line, 0);
+	f.ungetc();
+	return (line, 1);
+}
+
+# Read past the rest of a line.
+skiprest(f: ref Iobuf)
+{
+	for(;;) {
+		c := f.getc();
+		if(c == '\n' || c == Bufio->EOF || c == Bufio->ERROR)
+			return;
+	}
+}
+
+# Match one piece of a line; bol says it is the line's start (for ^),
+# eol its end (for $).  The piece shown for a match is from a little
+# before it; rest is the piece, for the next to begin with.
+matchpiece(re: Re, piece: string, icase, bol, eol: int): (array of (int, int), string, string)
+{
+	mp := piece;
+	if(icase)
+		mp = str->tolower(piece);
+	m := regex->executese(re, mp, (0, len mp), bol, eol);
+	if(m == nil)
+		return (nil, nil, piece);
+	shown := piece;
+	(st, nil) := m[0];
+	if(!bol || st > MAX_LINE_LEN - 40) {
+		b := st - 60;
+		if(b < 0)
+			b = 0;
+		shown = "..." + piece[b:];
+	}
+	return (m, shown, piece);
+}
+
+# A line as it is shown: a NUL as U+2400, which %s and a C string end at
+# (the rest of the line was lost).
+visible(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == 0)
+			s[i] = 16r2400;
+	return s;
+}
+
+readfailed(srch: ref Search, path, why: string)
+{
+	if(srch.nfailed++ == 0)
+		srch.failed = path + ": " + why;
 }
 
 # Split off one whitespace- or quote-delimited token from s

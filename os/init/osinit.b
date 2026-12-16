@@ -145,6 +145,15 @@ init()
 	sys->bind("#l3", "/net", Sys->MAFTER);
 
 	#
+	# And the Wi-Fi radio, #l1, for the same reason: everything that
+	# forks from here -- the console, the desktop, Settings, wifi(1) --
+	# finds the radio as /net/ether1. Bound only in the boot join's own
+	# namespace, it was in none of theirs: Settings said there was no
+	# Wi-Fi radio and wifi(1) could not join. No radio, no bind.
+	#
+	sys->bind("#l1", "/net", Sys->MAFTER);
+
+	#
 	# And the process device on /prog. sh reaches it as #p directly
 	# for its wait file, so nothing has needed the conventional path
 	# until now -- but a system you cannot list the processes of is
@@ -1723,6 +1732,18 @@ netshell(fd: ref Sys->FD, tok, remote: string)
 	sys->dup(fd.fd, 1);
 	sys->dup(fd.fd, 2);
 
+	#
+	# The connection server and DNS, which the boot's shell starts
+	# (lib/sh/profile's ndb/cs) and which post themselves in #s, bound
+	# in /net as that shell has them. The session's namespace is a copy
+	# of init's, made before them: without /net/cs a dial of a name
+	# (getauthinfo's net!signer!inflogin) went to /net/net/clone, and
+	# enrolment from the console failed. Neither is there yet early in
+	# a boot: then the session is as it was.
+	#
+	sys->bind("#scs", "/net", Sys->MBEFORE);
+	sys->bind("#sdns", "/net", Sys->MBEFORE);
+
 	sh := load Command "/dis/sh.dis";
 	if(sh == nil){
 		sys->fprint(fd, "cannot load /dis/sh.dis: %r\n");
@@ -1938,8 +1959,14 @@ btsetup()
 	(txt, found) := slurp(Btfile);
 	if(!found)
 		return;
-	if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
-		sys->print("init: bt: no serial ports (#t): %r\n");
+	btradiopm();
+	# the radio's own device where the board has one (#H, #1330), its
+	# UART as a serial port where it has not yet
+	transport := "/dev/eia0";
+	if(sys->bind("#H", "/dev", Sys->MAFTER) >= 0 && sys->stat("/dev/hci0/data").t0 == 0)
+		transport = "/dev/hci0/data";
+	else if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
+		sys->print("init: bt: no radio (#H) and no serial ports (#t): %r\n");
 		return;
 	}
 	# the srv entry binds whether or not factotum has posted to it yet;
@@ -1953,13 +1980,60 @@ btsetup()
 		return;
 	}
 	{
-		bt->init(nil, "bt9p" :: "-t" :: "/dev/eia0" :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
+		bt->init(nil, "bt9p" :: "-t" :: transport :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
 	} exception e {
 	"fail:*" =>
 		sys->print("init: bt: bt9p: %s\n", e[5:]);
 		return;
 	}
 	spawn btjoin(txt);
+}
+
+#
+# A board using Bluetooth has its Wi-Fi's power save on, if its radio
+# needs it (below). The two share
+# one antenna, and with power save off the Wi-Fi half never yields it:
+# every LE connection failed to be established while Wi-Fi was
+# associated (a Pi 5, 0 of 4; on, 4 of 4). Off is the driver's default
+# for its latency, so only a board whose card configures Bluetooth pays
+# it. The driver keeps the setting for the radio's bring-up, whenever
+# that comes; no radio, nothing done.
+#
+# Its coexistence mode is 4 as well: with the firmware's own, under
+# heavy Wi-Fi traffic an LE connection was made 1 time in 11; with 4,
+# 6 in 7. It costs about half the Wi-Fi's receive rate while a
+# Bluetooth link is up (31 Mbit/s to 16 on a Pi 5), nothing while none
+# is (#1401).
+#
+# Both are the CYW43455's alone (the 3B+, Pi 4 and Pi 5), where LE
+# needs them. The Zero 2 W's CYW43436 makes its LE connections with the
+# firmware's own settings, and each of these costs it its Wi-Fi under
+# load (2026-12-12): with power save 2 it lost its association 8 times
+# in two hours (17 failed reassociations, TCP stalled up to three
+# minutes); with coexistence mode 4, while Bluetooth scanned, TCP fell
+# to 2-3.6 Mbit/s with gaps up to 84 s (mode 1: 5.5-7.5, none). So there
+# the firmware's are left alone.
+#
+btradiopm()
+{
+	if(radiochip() != "0x4345")
+		return;
+	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
+	if(fd != nil){
+		sys->fprint(fd, "pm 2");
+		sys->fprint(fd, "btcmode 4");
+	}
+}
+
+# the radio's chip id as ifstats gives it ("0x4345", "0xa9a6"), or nil
+radiochip(): string
+{
+	(st, nil) := slurp("#l1/ether1/ifstats");
+	(nil, ws) := sys->tokenize(st, " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws)
+		if(hd ws == "chip:")
+			return hd tl ws;
+	return nil;
 }
 
 btjoin(txt: string)
@@ -2173,7 +2247,8 @@ wifijoin(essid, pass: string)
 	}
 	fd = nil;
 	pass = nil;
-	if(sys->bind("#l1", "/net", Sys->MAFTER) < 0){
+	# bound on /net before the namespace was forked; once is enough
+	if(sys->stat(Wifidev + "/clone").t0 < 0 && sys->bind("#l1", "/net", Sys->MAFTER) < 0){
 		sys->print("init: wifi: no radio: %r\n");
 		return;
 	}
@@ -2201,11 +2276,14 @@ wifijoin(essid, pass: string)
 	# one in-loop recovery, with margin.
 	#
 	pids := chan of int;
+	pid := 0;
 	for(try := 0; try < 3; try++){
 		spawn wparun(wpa, essid, pids);
-		pid := <-pids;
+		pid = <-pids;
 		for(w := 0; w < 90; w++){
 			sys->sleep(1000);
+			if(stooddown(essid))
+				return;
 			if(keyed())
 				break;
 		}
@@ -2230,10 +2308,26 @@ wifijoin(essid, pass: string)
 	# keeps re-joining by itself, at a widening interval -- and the
 	# address is asked for whenever it gets there.
 	#
+	#
+	# And if that one exits (it does when a join is refused outright,
+	# or the network is not there), another is started: waiting on
+	# keyed() alone waited for good on a supplicant that had gone,
+	# and a Pi 5 whose three had each exited, and a Pi 4 whose card
+	# named a network that had gone, had no Wi-Fi until rebooted.
+	#
 	if(!keyed()){
 		sys->print("init: wifi: %s did not authenticate yet; still trying (see %s)\n", essid, Wpalog);
-		while(!keyed())
+		gone := 0;
+		while(!keyed()){
 			sys->sleep(10*1000);
+			if(stooddown(essid))
+				return;
+			if(!running(pid) && ++gone >= 3){
+				spawn wparun(wpa, essid, pids);
+				pid = <-pids;
+				gone = 0;
+			}
+		}
 	}
 	sys->print("init: wifi: authenticated to %s\n", essid);
 	sys->sleep(1000);
@@ -2268,6 +2362,8 @@ wifiwatch(ifcno, essid: string)
 	for(;;){
 		sys->sleep(Livepoll);
 		sincejoin += Livepoll;
+		if(stooddown(essid))
+			return;
 
 		#
 		# A radio can be associated and hear nothing. An access point
@@ -2347,6 +2443,36 @@ wifistatus(): string
 			return hd tl f;
 	}
 	return nil;
+}
+
+#
+# Whether another join has the radio: its essid is set and is not the
+# one the card names. Settings' Join and wifi(1) take the radio by
+# leaving and joining their own network; the boot's join then stands
+# down. It went on restarting its supplicant for the card's network,
+# and re-joined it whenever the link went quiet, so a network chosen
+# after boot lost the radio to one that, often, was not even in range.
+#
+taken(essid: string): int
+{
+	(st, nil) := slurp(Wifidev + "/ifstats");
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		l := hd lines;
+		if(len l > 7 && l[0:7] == "essid: "){
+			e := l[7:];
+			return e != "" && e != essid;
+		}
+	}
+	return 0;
+}
+
+stooddown(essid: string): int
+{
+	if(!taken(essid))
+		return 0;
+	sys->print("init: wifi: another join has the radio; leaving %s to it\n", essid);
+	return 1;
 }
 
 # frames the radio has delivered: "in: n" in its stats; -1 if unreadable
@@ -2506,6 +2632,13 @@ keyed(): int
 		if(log[i:i+9] == "group key")
 			return 1;
 	return 0;
+}
+
+# whether a process is still there
+running(pid: int): int
+{
+	(ok, nil) := sys->stat("/prog/" + string pid + "/status");
+	return ok >= 0;
 }
 
 killproc(pid: int)
@@ -3031,12 +3164,10 @@ dosmount(dos: string)
 # emulator sets it, for the programs that read it there
 # (createsignerkey, signer). No file, no change: ML-KEM-768.
 #
-# A file /n/dos/cnsatlsexempt names the servers this board may reach
-# with TLS that is not the mode's (names and *.domains, as the hosted
-# emulator's CNSATLSEXEMPT): it goes to /env/cnsatlsexempt.
+# In the mode the board reaches no TLS server that does not speak
+# CNSA's TLS (tls(2)), as on any machine.
 #
 Cnsafile: con "/n/dos/cnsamode";
-Cnsaexemptfile: con "/n/dos/cnsatlsexempt";
 
 cnsasetup()
 {
@@ -3051,26 +3182,6 @@ cnsasetup()
 	if(fd == nil || sys->fprint(fd, "1") < 0)
 		sys->print("init: cnsamode: /env/cnsamode: %r\n");
 	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
-	cnsaexempt();
-}
-
-cnsaexempt()
-{
-	fd := sys->open(Cnsaexemptfile, Sys->OREAD);
-	if(fd == nil)
-		return;
-	buf := array[16384] of byte;
-	n := 0;
-	while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
-		n += m;
-	if(n <= 0)
-		return;
-	fd = sys->create("/env/cnsatlsexempt", Sys->OWRITE, 8r664);
-	if(fd == nil || sys->write(fd, buf, n) != n) {
-		sys->print("init: cnsatlsexempt: /env/cnsatlsexempt: %r\n");
-		return;
-	}
-	sys->print("init: cnsamode: TLS exceptions from %s\n", Cnsaexemptfile);
 }
 
 #
@@ -3369,6 +3480,15 @@ rootbind(base: string)
 	#
 	if(rootunion(base + "/icons", "/icons"))
 		sys->print("init: /icons grown from %s/icons\n", base);
+	#
+	# Acme's and Xenith's own commands (win, adiff, Mail, Agent, ...):
+	# each binds /acme/dis or /xenith/dis before /dis at start, as on
+	# the hosted emulator. Without these, win was "not found" in both.
+	#
+	if(rootunion(base + "/acme", "/acme"))
+		sys->print("init: /acme grown from %s/acme\n", base);
+	if(rootunion(base + "/xenith", "/xenith"))
+		sys->print("init: /xenith grown from %s/xenith\n", base);
 
 	#
 	# /usr is not a union and not read-only: it is the machine's

@@ -166,6 +166,25 @@ if {! ~ $"v 'discoverable 1'} {
 	raise 'fail:discoverable after write: '^$"v
 }
 
+# pagescan: 640 24 interlaced until set; then what was set, kept
+# across a reset and up (the radio forgets it); out of range refused
+v=`{cat $BT/status | grep '^pagescan '}
+if {! ~ $"v 'pagescan 640 24 interlaced'} {
+	raise 'fail:pagescan before one was set: '^$"v
+}
+for(bad in '10 22' '2600 22' '100 200' '640 24 sideways' '640') {
+	if {echo pagescan $bad > $BT/ctl >[2] /dev/null} {
+		raise 'fail:pagescan '^$bad^' accepted'
+	}
+}
+echo pagescan 1280 12 standard > $BT/ctl
+echo reset > $BT/ctl
+echo up > $BT/ctl
+v=`{cat $BT/status | grep '^pagescan '}
+if {! ~ $"v 'pagescan 1280 12 standard'} {
+	raise 'fail:pagescan after a reset and up: '^$"v
+}
+
 # bdaddr: the vendor write, then what the controller reports is what
 # addr says. A malformed address is refused before anything is sent.
 if {echo bdaddr not-an-address > $BT/ctl >[2] /dev/null} {
@@ -240,6 +259,10 @@ if {echo reset > $BT/ctl >[2] /dev/null} {
 	raise 'fail:ctl talked to the controller while hci was held'
 }
 sleep 3
+# An address set by bdaddr (btboardaddr's) is written again after the
+# patch, whose Launch_RAM puts back the chip's own, as a turn off and on
+# in Settings does; the board kept the default every board shares.
+echo bdaddr b8:27:eb:ca:4c:8e > $BT/ctl
 echo reset > $BT/ctl
 v=`{cat $BT/status | grep '^up '}
 if {! ~ $"v 'up 0'} {
@@ -260,9 +283,10 @@ if {! ~ $"v 'firmware '^$HCD^' (uploaded 3 records)'} {
 	raise 'fail:after up with firmware, status says: '^$"v
 }
 v=`{cat $BT/addr}
-if {! ~ $"v 'b8:27:eb:00:00:42'} {
+if {! ~ $"v 'b8:27:eb:ca:4c:8e'} {
 	raise 'fail:addr after patched up: '^$"v
 }
+echo bdaddr b8:27:eb:00:00:42 > $BT/ctl
 rm -f $HCD
 
 # Conversations. clone yields a directory; connect to the mock's echo
@@ -491,8 +515,26 @@ if {~ $#v 0} {
 	raise 'fail:the SSP link key did not reach the keys file'
 }
 
+# paired: both bonds, as factotum holds them
+v=`{grep '^aa:aa:aa:aa:aa:01 classic$' $BT/paired}
+if {~ $#v 0} {
+	raise 'fail:paired did not list the PIN-paired peer: '^"{cat $BT/paired}
+}
+v=`{grep '^bb:bb:bb:bb:bb:02 classic$' $BT/paired}
+if {~ $#v 0} {
+	raise 'fail:paired did not list the SSP-paired peer: '^"{cat $BT/paired}
+}
+
 # forget: out of factotum and out of the file.
 echo forget aa:aa:aa:aa:aa:01 > $BT/ctl
+v=`{grep 'aa:aa:aa:aa:aa:01' $BT/paired}
+if {! ~ $#v 0} {
+	raise 'fail:paired still listed a forgotten peer'
+}
+v=`{grep '^bb:bb:bb:bb:bb:02 classic$' $BT/paired}
+if {~ $#v 0} {
+	raise 'fail:forget took another peer out of paired'
+}
 v=`{cat $FACT/ctl | grep 'proto=btlink addr=aa:aa:aa:aa:aa:01'}
 if {! ~ $#v 0} {
 	raise 'fail:forget left the key in factotum'
@@ -508,6 +550,37 @@ if {! ~ $"v 'bt9p forget peer=aa:aa:aa:aa:aa:01'*} {
 v=`{cat $KEYS | grep 'bb:bb:bb:bb:bb:02'}
 if {~ $#v 0} {
 	raise 'fail:forget took the wrong key with it'
+}
+
+# pin: a legacy device's PIN given through ctl goes to factotum and
+# the keys file, one for the device, never echoed; a PIN that is no PIN
+# is refused; pin with no PIN takes it away again, from both.
+echo pin cc:cc:cc:cc:cc:09 4711 > $BT/ctl
+echo pin cc:cc:cc:cc:cc:09 8642 > $BT/ctl
+v=`{cat $FACT/ctl | grep 'proto=btpin addr=cc:cc:cc:cc:cc:09'}
+if {! ~ $#v 3} {
+	raise 'fail:pin did not leave one PIN in factotum: '^$"v
+}
+if {~ $"v *8642* *4711*} {
+	raise 'fail:factotum showed a PIN: '^$"v
+}
+v=`{grep 'cc:cc:cc:cc:cc:09' $KEYS}
+if {! ~ $"v 'key proto=btpin addr=cc:cc:cc:cc:cc:09 !pin=8642'} {
+	raise 'fail:the keys file did not hold the newer PIN alone: '^$"v
+}
+for (bad in 'pin cc:cc:cc:cc:cc:09 12345678901234567' 'pin nonsense 1234' 'pin cc:cc:cc:cc:cc:09 a b') {
+	if {echo $bad > $BT/ctl >[2] /dev/null} {
+		raise 'fail:a bad pin command was taken: '^$bad
+	}
+}
+echo pin cc:cc:cc:cc:cc:09 > $BT/ctl
+v=`{cat $FACT/ctl | grep 'cc:cc:cc:cc:cc:09'}
+if {! ~ $#v 0} {
+	raise 'fail:pin with no PIN left it in factotum'
+}
+v=`{grep 'cc:cc:cc:cc:cc:09' $KEYS}
+if {! ~ $#v 0} {
+	raise 'fail:pin with no PIN left it in the keys file'
 }
 
 # The keys file has a limit, and a pairing does not take it past it:
@@ -752,6 +825,33 @@ if {! ~ $"v 'links 0'} {
 if {echo pair 00:11:22:33:44:55 > $BT/ctl >[2] /dev/null} {
 	raise 'fail:pairing with a device that is not there succeeded'
 }
+
+# a pair whose writer is killed while it waits (Settings kills its
+# writer once the pair file says "paired", before the link is
+# encrypted): the flush is its answer, and nothing after it.  bt9p
+# answered the write as well, when the pairing finished, under a tag
+# the mount had used again, and every call on the mount after it
+# failed ("mount rpc error").
+for (i in 1 2 3 4 5) {
+	sleep 1		# the last one's pairing done
+	echo forget cc:cc:cc:cc:cc:03 > $BT/ctl
+	{echo pair cc:cc:cc:cc:cc:03 > $BT/ctl} &
+	pid=$apid
+	sleep 0
+	echo kill > /prog/$pid/ctl >[2] /dev/null
+	for (j in 1 2 3 4 5 6 7 8 9 10) {
+		v=`{cat $BT/status >[2=1] | grep '^links '}
+		if {~ $#v 0} {
+			raise 'fail:after a killed pair, /net/bt/status: '^"{cat $BT/status >[2=1]}
+		}
+		sleep 0
+	}
+}
+sleep 1
+v=`{cat $FACT/ctl | grep 'proto=btlink addr=cc:cc:cc:cc:cc:03'}
+if {~ $#v 0} {
+	raise 'fail:a killed pair did not go on to pair: '^`{cat $FACT/ctl}
+}
 echo pairable off > $BT/ctl
 
 # LE: a mouse. lescan hears it; connect <addr>!hid pairs (Just Works,
@@ -782,6 +882,10 @@ if {! ~ $"v 'ee:ee:ee:ee:ee:05 random -55 mockmouse'} {
 	v=`{cat $KEYS | grep 'proto=btltk addr=ee:ee:ee:ee:ee:05 type=1 ediv=4660 rand=030405060708090a'}
 	if {~ $#v 0} {
 		raise 'fail:the LTK did not reach the keys file with its EDIV and Rand: '^`{cat $KEYS}
+	}
+	v=`{grep '^ee:ee:ee:ee:ee:05 le$' $BT/paired}
+	if {~ $#v 0} {
+		raise 'fail:paired did not list the LE peer: '^"{cat $BT/paired}
 	}
 	echo 'notify ee:ee:ee:ee:ee:05 01 05 fb' > $MNT/chan/btmockctl
 	v=`{read 100 < $BT/$id/data | xd -1x}

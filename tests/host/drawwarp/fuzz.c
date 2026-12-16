@@ -12,7 +12,11 @@
  *
  * With -l, the same through layers (memlaffinewarp, which the draw device
  * calls): windows on a screen, some covering others, saved or not, warped
- * onto, from and within one another and the screen.
+ * onto, from and within one another and the screen; and then what a
+ * window is read through (confined): on a red screen, blue windows warped
+ * into an image and onto themselves by any matrix from any source point
+ * give nothing red.  A clear window was read from its screen's image, all
+ * of it, so a client read the rest of the screen through its window.
  *
  *	fuzz [-l] [-n iterations] [-s seed]
  */
@@ -310,6 +314,92 @@ layers(long n)
 	print("%ld warps through layers\n", done);
 }
 
+static void
+nored(uchar *p, long npix, char *what, long k)
+{
+	long i;
+
+	for(i = 0; i < npix; i++)
+		if(p[4*i+2] != 0){
+			fprint(2, "FAIL: confined %ld: %s has the screen's pixel %.2ux%.2ux%.2ux at %ld\n",
+				k, what, p[4*i+2], p[4*i+1], p[4*i], i);
+			exit(1);
+		}
+}
+
+/*
+ * A window is read only inside the window.  The screen is red, every
+ * window on it blue and its save area with it; a window warped into a
+ * black image, or onto itself, by any matrix from any source point and
+ * under any clip of the client's, leaves no red there: a pixel with red
+ * in it came from the screen outside the window (smoothing mixes only
+ * blue and the 0 past an edge).
+ */
+static void
+confined(long n)
+{
+	Memimage *screen, *fill, *l[5], *dst, *src;
+	Memscreen *scr;
+	Warp w;
+	Rectangle r;
+	uchar *buf;
+	long k, done, nb;
+	int i, nl;
+
+	done = 0;
+	for(k = 0; k < n; k++){
+		screen = allocmemimage(Rect(0, 0, pick(40, 220), pick(40, 160)), XRGB32);
+		fill = allocmemimage(Rect(0, 0, 1, 1), XRGB32);
+		dst = allocmemimage(Rect(0, 0, 48, 48), XRGB32);
+		if(screen == nil || fill == nil || dst == nil)
+			continue;
+		memfillcolor(screen, DRed);
+		memfillcolor(fill, DRed);
+		fill->flags |= Frepl;
+		fill->clipr = Rect(-0x3FFFFFFF, -0x3FFFFFFF, 0x3FFFFFFF, 0x3FFFFFFF);
+		scr = calloc(1, sizeof(Memscreen));
+		scr->image = screen;
+		scr->fill = fill;
+		nl = pick(1, nelem(l));
+		for(i = 0; i < nl; i++){
+			r.min = Pt(pick(-20, screen->r.max.x), pick(-20, screen->r.max.y));
+			r.max = addpt(r.min, Pt(pick(1, 120), pick(1, 90)));
+			l[i] = memlalloc(scr, r, nil, nil, DBlue);
+			if(l[i] == nil){
+				nl = i;
+				break;
+			}
+			if(rnd() % 3 == 0)
+				l[i]->clipr = Rect(r.min.x+pick(-30, 30), r.min.y+pick(-30, 30), r.max.x+pick(-30, 30), r.max.y+pick(-30, 30));
+		}
+		for(i = 0; i < 8 && nl > 0; i++){
+			src = l[rnd() % nl];
+			w = mkwarp();
+			memfillcolor(dst, DBlack);
+			memlaffinewarp(dst, pt(dst), dst->r, src, pt(src), nil, ZP, &w, rnd() % 2, (rnd()%2)? SoverD: S);
+			nored(byteaddr(dst, dst->r.min), 48*48, "an image warped from a window", k);
+			w = mkwarp();
+			r = src->r;
+			memlaffinewarp(src, pt(src), r, src, pt(src), nil, ZP, &w, rnd() % 2, (rnd()%2)? SoverD: S);
+			nb = 4*(long)Dx(r)*Dy(r);
+			buf = malloc(nb);
+			if(buf != nil && memunload(src, r, buf, nb) == nb)
+				nored(buf, nb/4, "a window warped onto itself", k);
+			free(buf);
+			done += 2;
+			if(rnd() % 4 == 0)
+				memltofront(l[rnd() % nl]);
+		}
+		for(i = nl-1; i >= 0; i--)
+			memldelete(l[i]);
+		free(scr);
+		freememimage(dst);
+		freememimage(fill);
+		freememimage(screen);
+	}
+	print("%ld warps from windows read nothing outside them\n", done);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -342,6 +432,7 @@ main(int argc, char **argv)
 	memimageinit();
 	if(lflag){
 		layers(n);
+		confined(n/4);
 		return 0;
 	}
 	done = refused = 0;

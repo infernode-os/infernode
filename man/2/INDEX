@@ -37,6 +37,7 @@ devpointer devpointer
 dialog dialog
 getstring dialog
 prompt dialog
+dialspeech dialspeech
 dict dict
 dis dis
 block diskblocks
@@ -93,6 +94,7 @@ geodesy geodesy
 hash hash
 hashtable hash
 i420 i420
+ics ics
 rgb24 i420
 imagefile imagefile
 jpegenc jpegenc
@@ -237,6 +239,7 @@ relative names
 rooted names
 newns newns
 nmea nmea
+oauth oauth
 plumbmsg plumbmsg
 mailconn mailconn
 pop3 pop3
@@ -284,6 +287,7 @@ valid spki
 spki-verifier spki-verifier
 verifier spki-verifier
 verify spki-verifier
+spoken spoken
 srv srv
 append string
 drop string

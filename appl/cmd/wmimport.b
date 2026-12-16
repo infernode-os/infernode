@@ -60,5 +60,10 @@ init(nil: ref Draw->Context, argv: list of string)
 	e := sh->run(ctxt, argv);
 	if(e != nil)
 		raise "fail:" + e;
+	# The command's init may have returned leaving the process that owns
+	# its window (wm/sh spawns its main and returns): serve the window
+	# until it goes, or the session ends under it and the program waits
+	# for ever on a proxy that has gone.
+	wmlib->importwait(ctxt);
 }
 

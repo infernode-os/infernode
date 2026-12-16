@@ -30,6 +30,13 @@ include "pkcs.m";
 
 include "x509.m";
 
+include "readdir.m";
+
+include "tlssig.m";
+
+include "sigalg.m";
+	sigalg				: Sigalg;
+
 X509_DEBUG 				: con 0;
 logfd 					: ref Sys->FD;
 
@@ -52,7 +59,7 @@ VCtx: adt {
 	stores:	int;	# the stores and /dev/time, not these
 	work:	int;	# signatures left to check in the search for a path
 	usage:	int;	# Usage_*: what the path is for
-	cnsa:	int;	# Usage_CNSA was asked: CNSA's algorithms alone (cnsasig)
+	cnsa:	int;	# Usage_CNSA was asked: the mode's signature schemes alone (Tlssig->CNSA)
 };
 
 # A path search may check at most this many signatures: a chain of
@@ -182,6 +189,14 @@ init(): string
 		return sys->sprint("load %s: %r", PKCS->PATH);
 	if((e := pkcs->init()) != nil)
 		return sys->sprint("pkcs: %s", e);
+
+	sigalg = load Sigalg Sigalg->PATH;
+	if(sigalg == nil)
+		return sys->sprint("load %s: %r", Sigalg->PATH);
+	if((e = sigalg->init()) != nil)
+		return e;
+
+	loadsigs();
 
 	return nil;
 }
@@ -402,7 +417,7 @@ check_revoked(cert: ref Certificate, issuer: ref Certificate, ix: ref Xinfo, ctx
 					return (1, "CRL signed by a CA whose keyUsage lacks cRLSign: " + entry.crl.issuer.tostring());
 				if(--ctx.work < 0)
 					return (1, "certificate path: too many signatures to check");
-				(ok, nil) := verify_issued(entry.signed, issuer);
+				(ok, nil) := verify_issued(entry.signed, issuer, 0);
 				if(!ok)
 					return (1, "CRL not signed by its issuer: " + entry.crl.issuer.tostring());
 			}
@@ -448,7 +463,7 @@ crlof(crlder: array of byte, cader: array of byte): (int, string)
 			return (0, "certificate: " + xerr);
 		if(x.ku && !(x.usage & KeyUsage_CRLSign))
 			return (0, "CRL signed by a CA whose keyUsage lacks cRLSign: " + crl.issuer.tostring());
-		(ok, nil) := verify_issued(s, c);
+		(ok, nil) := verify_issued(s, c, 0);
 		if(!ok)
 			return (0, "CRL not signed by its issuer: " + crl.issuer.tostring());
 		return (1, nil);
@@ -473,7 +488,7 @@ rootsigned(entry: ref CRLEntry, ctx: ref VCtx): (int, string)
 			continue;
 		if(--ctx.work < 0)
 			return (0, "certificate path: too many signatures to check");
-		(ok, nil) := verify_issued(entry.signed, tr.cert);
+		(ok, nil) := verify_issued(entry.signed, tr.cert, 0);
 		if(ok)
 			return (1, nil);
 	}
@@ -558,52 +573,12 @@ parse:
 }
 
 
-# [private]
-# RSA PKCS#1 v1.5 verification: decrypt signature and compare DigestInfo suffix
-rsa_pkcs1_verify(signature: array of byte, pk: ref PKCS->RSAKey, digestinfo: array of byte): int
-{
-	# signature is the BIT STRING content: unused-bits byte, then the octets
-	if(len signature < 2 || int signature[0] != 0)
-		return 0;
-	return pkcs1v15_verify(signature[1:], pk, digestinfo);
-}
-
-# [private]
-# EMSA-PKCS1-v1_5 verification (RFC 8017 section 8.2.2): recompute the
-# whole encoded message 00 01 FF..FF 00 DigestInfo and compare it
-# exactly. Comparing only a suffix, or accepting short or non-FF
-# padding, admits Bleichenbacher-style forgeries.
-
-pkcs1v15_verify(sig: array of byte, pk: ref PKCS->RSAKey, digestinfo: array of byte): int
-{
-	k := pk.modlen;
-	if(len sig != k || len digestinfo > k - 11)
-		return 0;
-	x := IPint.bebytestoip(sig);
-	if(x.cmp(pk.modulus) >= 0)
-		return 0;
-	yb := x.expmod(pk.exponent, pk.modulus).iptobebytes();
-	if(len yb > k)
-		return 0;
-	em := array [k] of {* => byte 0};
-	em[k - len yb:] = yb;
-	if(em[0] != byte 0 || em[1] != byte 1)
-		return 0;
-	pad := k - 3 - len digestinfo;
-	for(i := 2; i < 2 + pad; i++)
-		if(em[i] != byte 16rFF)
-			return 0;
-	if(em[2 + pad] != byte 0)
-		return 0;
-	return bytesequal(em[3 + pad:], digestinfo);
-}
-
 # [public]
 
 Signed.verify(s: self ref Signed, pk: ref PublicKey): int
 {
 	{
-		(ok, nil) := sigverify(s, pk);
+		(ok, nil) := sigverify(s, pkspki(pk), 0);
 		return ok;
 	} exception {
 	"*" =>
@@ -611,157 +586,182 @@ Signed.verify(s: self ref Signed, pk: ref PublicKey): int
 	}
 }
 
-# DigestInfo's bytes before the digest (RFC 8017 9.2 note 1)
-DI_SHA256 := array [] of {
-	byte 16r30, byte 16r31, byte 16r30, byte 16r0d,
-	byte 16r06, byte 16r09, byte 16r60, byte 16r86,
-	byte 16r48, byte 16r01, byte 16r65, byte 16r03,
-	byte 16r04, byte 16r02, byte 16r01, byte 16r05,
-	byte 16r00, byte 16r04, byte 16r20
-};
-DI_SHA384 := array [] of {
-	byte 16r30, byte 16r41, byte 16r30, byte 16r0d,
-	byte 16r06, byte 16r09, byte 16r60, byte 16r86,
-	byte 16r48, byte 16r01, byte 16r65, byte 16r03,
-	byte 16r04, byte 16r02, byte 16r02, byte 16r05,
-	byte 16r00, byte 16r04, byte 16r30
-};
-DI_SHA512 := array [] of {
-	byte 16r30, byte 16r51, byte 16r30, byte 16r0d,
-	byte 16r06, byte 16r09, byte 16r60, byte 16r86,
-	byte 16r48, byte 16r01, byte 16r65, byte 16r03,
-	byte 16r04, byte 16r02, byte 16r03, byte 16r05,
-	byte 16r00, byte 16r04, byte 16r40
-};
+# [private]
+# The SubjectPublicKeyInfo a key would have come in: a scheme takes a
+# key as those bytes.
+
+pkspki(pk: ref PublicKey): array of byte
+{
+	if(pk == nil)
+		return nil;
+	pick k := pk {
+	RSA =>
+		if(k.pk == nil || k.pk.modulus == nil || k.pk.exponent == nil)
+			return nil;
+		return sigalg->rsaspki(k.pk.modulus.iptobebytes(), k.pk.exponent.iptobebytes());
+	EC =>
+		return sigalg->ecspki(k.point);
+	}
+	return nil;
+}
 
 DERNULL := array [] of {byte 16r05, byte 16r00};
 
 # [private]
-# Is s's signature pk's?  The one place a signature is checked, for
-# Signed.verify and for the path: (1, "") or (0, why).  The algorithm
-# is the one s names: RSA PKCS #1 v1.5 or ECDSA, with SHA-256, SHA-384
-# or SHA-512, under a key of the same kind.  Anything else does not
-# verify.  (Signed.verify had its own copy, with a hash argument it
-# did not read, arms for DSS and DH keys, and no SHA-512.)
+# The signature schemes: a module each (tlssig.m), whatever
+# Tlssig->DIR holds when init is called, as tls.b finds them there
+# and its key-exchange groups beside them.  A signature is checked by
+# the schemes that are there for its algorithm, each with its own
+# rule for the key; one whose scheme is not there does not verify,
+# and nothing here knows an algorithm, a hash, a curve or the size of
+# a key.
+
+Sig: adt {
+	name:	string;		# its file's, for messages
+	oid:	string;		# the signature algorithm it verifies, as text; nil if none
+	cnsa:	int;		# CNSA mode takes it (Tlssig->CNSA)
+	m:	Tlssig;
+};
+sigs: list of ref Sig;		# in the order of their names
+nosigwhy: string;	# why the directory could not be listed, if it could not
+
+loadsigs()
+{
+	sigs = nil;
+	nosigwhy = nil;
+	readdir := load Readdir Readdir->PATH;
+	if(readdir == nil) {
+		nosigwhy = sys->sprint(": cannot load %s: %r", Readdir->PATH);
+		return;
+	}
+	(dirs, nil) := readdir->init(Tlssig->DIR, Readdir->NAME|Readdir->COMPACT);
+	for(i := len dirs - 1; i >= 0; i--) {
+		n := dirs[i].name;
+		if(len n <= 4 || n[len n-4:] != ".dis")
+			continue;
+		m := load Tlssig Tlssig->DIR + "/" + n;
+		if(m == nil)
+			continue;
+		e: string;
+		{
+			e = m->init();
+		} exception ex {
+		"*" =>
+			e = "exception " + ex;
+		}
+		if(e != nil)
+			continue;
+		n = n[0:len n-4];
+		sigs = ref Sig(n, m->oid(), named(Tlssig->CNSA, n), m) :: sigs;
+	}
+}
+
+# Is word one of the words of s, which blanks separate?
+named(s, word: string): int
+{
+	for(i := 0; i < len s; i++) {
+		for(j := i; j < len s && s[j] != ' '; j++)
+			;
+		if(s[i:j] == word)
+			return 1;
+		i = j;
+	}
+	return 0;
+}
+
+# The schemes that verify algorithm oid, in their order: in CNSA mode
+# (Usage_CNSA) the mode's alone.
+sigsfor(oid: string, cnsa: int): list of ref Sig
+{
+	r, l: list of ref Sig;
+	for(l = sigs; l != nil; l = tl l)
+		if((hd l).oid == oid && (!cnsa || (hd l).cnsa))
+			r = hd l :: r;
+	for(l = nil; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+nosig(oid: string, cnsa: int): string
+{
+	s := "no signature scheme is available for ";
+	if(cnsa)
+		s = "CNSA mode: no signature scheme of the mode's (" + Tlssig->CNSAWHAT + ") is available for ";
+	return s + oid + ": none loaded from " + Tlssig->DIR + nosigwhy;
+}
+
+# A scheme's answers: nil, or why not.  Whatever a scheme does with
+# the bytes of a certificate, the answer is one of those.
+sigask(p: ref Sig, spki, msg, sig: array of byte): string
+{
+	e: string;
+	{
+		e = p.m->verify(spki, msg, sig);
+	} exception ex {
+	"*" =>
+		e = "exception " + ex;
+	}
+	return e;
+}
+
+keyask(p: ref Sig, spki: array of byte): string
+{
+	e: string;
+	{
+		e = p.m->key(spki);
+	} exception ex {
+	"*" =>
+		e = "exception " + ex;
+	}
+	return e;
+}
+
+# [private]
+# Is s's signature the key's whose SubjectPublicKeyInfo is spki?  The
+# one place a signature is checked, for Signed.verify and for the
+# path: (1, "") or (0, why).  The algorithm is the one s names, and
+# the signature good if a scheme that is there for it says so (in
+# CNSA mode, a scheme of the mode's).  Anything else does not verify.
 #
 # The algorithm's parameters are NULL or absent: RFC 4055 5 has NULL
 # for the RSA ones, RFC 5758 3.2 none for ECDSA, and CAs have written
 # each both ways; anything else there is refused.
 
-sigverify(s: ref Signed, pk: ref PublicKey): (int, string)
+sigverify(s: ref Signed, spki: array of byte, cnsa: int): (int, string)
 {
-	if(s == nil || s.alg == nil || s.alg.oid == nil || pk == nil)
+	if(s == nil || s.alg == nil || s.alg.oid == nil || spki == nil)
 		return (0, "nothing to verify");
+	oid := s.alg.oid.tostring();
 	if(s.alg.parameter != nil && !bytesequal(s.alg.parameter, DERNULL))
-		return (0, "signature algorithm " + s.alg.oid.tostring() + " with parameters");
-	algid := asn1->oid_lookup(s.alg.oid, pkcs->objIdTab);
-	rsa := 0;
-	hash := 0;
-	case algid {
-	PKCS->id_sha256WithRSAEncryption =>	rsa = 1; hash = 256;
-	PKCS->id_sha384WithRSAEncryption =>	rsa = 1; hash = 384;
-	PKCS->id_sha512WithRSAEncryption =>	rsa = 1; hash = 512;
-	PKCS->id_ecdsa_sha256 =>	hash = 256;
-	PKCS->id_ecdsa_sha384 =>	hash = 384;
-	PKCS->id_ecdsa_sha512 =>	hash = 512;
-	* =>
-		return (0, "unsupported signature algorithm " + s.alg.oid.tostring());
-	}
-	digest, pfx: array of byte;
-	case hash {
-	256 =>
-		digest = array [Keyring->SHA256dlen] of byte;
-		keyring->sha256(s.tobe_signed, len s.tobe_signed, digest, nil);
-		pfx = DI_SHA256;
-	384 =>
-		digest = array [Keyring->SHA384dlen] of byte;
-		keyring->sha384(s.tobe_signed, len s.tobe_signed, digest, nil);
-		pfx = DI_SHA384;
-	512 =>
-		digest = array [Keyring->SHA512dlen] of byte;
-		keyring->sha512(s.tobe_signed, len s.tobe_signed, digest, nil);
-		pfx = DI_SHA512;
-	}
-	pick key := pk {
-	RSA =>
-		if(!rsa)
-			return (0, "an RSA key and signature algorithm " + s.alg.oid.tostring());
-		if((e := rsasane(key.pk)) != nil)
-			return (0, e);
-		di := array [len pfx + len digest] of byte;
-		di[0:] = pfx;
-		di[len pfx:] = digest;
-		if(rsa_pkcs1_verify(s.signature, key.pk, di))
+		return (0, "signature algorithm " + oid + " with parameters");
+	l := sigsfor(oid, cnsa);
+	if(l == nil)
+		return (0, nosig(oid, cnsa));
+	# the signature is a BIT STRING's content: its count of unused
+	# bits, none, then the signature as its scheme has it
+	if(len s.signature < 2 || int s.signature[0] != 0)
+		return (0, "signature: bad bit string");
+	sig := s.signature[1:];
+	# Why not, if no scheme says so: by one that takes the key (the
+	# signature is not the key's), else by the first (the key is none
+	# of theirs: in CNSA mode, none of the mode's)
+	first, taken: string;
+	for(c := l; c != nil; c = tl c) {
+		p := hd c;
+		e := sigask(p, spki, s.tobe_signed, sig);
+		if(e == nil)
 			return (1, "");
-		return (0, "RSA signature verification failure");
-	EC =>
-		if(rsa)
-			return (0, "an EC key and signature algorithm " + s.alg.oid.tostring());
-		# ECDSA takes the hash truncated or zero-extended to the curve
-		# size; the libsec verifiers do that for any hash length.  The
-		# key's length is its curve (getPublicKey).
-		case len key.point {
-		65 =>
-			(serr, raw) := decode_ecdsa_sig(s.signature, 32);
-			if(serr != nil)
-				return (0, serr);
-			pt := keyring->p256_make_point(key.point);
-			if(pt == nil)
-				return (0, "bad P-256 key");
-			if(keyring->p256_ecdsa_verify(pt, digest, raw))
-				return (1, "");
-		97 =>
-			(serr, raw) := decode_ecdsa_sig(s.signature, 48);
-			if(serr != nil)
-				return (0, serr);
-			if(keyring->p384_ecdsa_verify(key.point, digest, raw))
-				return (1, "");
-		* =>
-			return (0, "unsupported EC key size");
-		}
-		return (0, "ECDSA signature verification failure");
+		e = p.name + ": " + e;
+		if(first == nil)
+			first = e;
+		if(taken == nil && (tl l != nil || cnsa) && keyask(p, spki) == nil)
+			taken = e;
 	}
-	return (0, "unsupported key");
-}
-
-# [private]
-# An ECDSA signature as X.509 carries it, a BIT STRING holding the DER
-# of ECDSA-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER } (RFC 5480
-# appendix A), as r and s of fieldlen bytes each (32 for P-256, 48 for
-# P-384).
-#
-# DER, and only that: the two INTEGERs in the fewest bytes (asn1), both
-# positive, nothing after them.  A signature in a second encoding of
-# the same two numbers (a padded r, a longer length) verified, so a
-# certificate's bytes could be changed without its signature failing.
-
-decode_ecdsa_sig(sig: array of byte, fieldlen: int): (string, array of byte)
-{
-	# sig[0] is unused-bits count from BIT STRING
-	if(len sig < 2 || int sig[0] != 0)
-		return ("ECDSA signature: bad bit string", nil);
-	(err, e) := asn1->decode(sig[1:]);
-	if(err != "" || e == nil)
-		return ("ECDSA signature: " + err, nil);
-	(ok, el) := e.is_seq();
-	if(!ok || len el != 2)
-		return ("ECDSA signature: not a SEQUENCE of two", nil);
-	rawsig := array [fieldlen * 2] of {* => byte 0};
-	for(k := 0; k < 2; k++) {
-		b: array of byte;
-		(ok, b) = (hd el).is_bigint();
-		el = tl el;
-		# positive: the first byte's top bit clear, and a leading 00
-		# only where the next byte needs it (asn1 has refused others)
-		if(!ok || len b == 0 || (int b[0] & 16r80))
-			return ("ECDSA signature: r or s not a positive INTEGER", nil);
-		if(b[0] == byte 0)
-			b = b[1:];
-		if(len b > fieldlen)
-			return ("ECDSA signature: r or s too large", nil);
-		rawsig[(k+1)*fieldlen - len b:] = b;
-	}
-	return ("", rawsig);
+	if(taken != nil)
+		return (0, taken);
+	if(cnsa)
+		return (0, "CNSA mode: " + first);
+	return (0, first);
 }
 
 # [public]
@@ -1628,6 +1628,7 @@ parse:
 		(ok, unused, p.subject_pk) = (hd tl el).is_bitstring();
 		if(!ok || unused != 0)
 			break parse;
+		p.der = der;
 		return (1, p);
 	}
 	if(X509_DEBUG)
@@ -1900,49 +1901,18 @@ SubjectPKInfo.getPublicKey(pkinfo: self ref SubjectPKInfo): (string, int, ref Pu
 {
 	if(pkinfo == nil || pkinfo.alg_id == nil || pkinfo.alg_id.oid == nil)
 		return ("subject public key: syntax error", -1, nil);
-	params := pkinfo.alg_id.parameter;
-	id := asn1->oid_lookup(pkinfo.alg_id.oid, pkcs->objIdTab);
-	case id {
-	PKCS->id_pkcs_rsaEncryption =>
-		# RFC 3279 2.3.1: "the parameters field MUST have ASN.1 type
-		# NULL for this algorithm identifier".  (The OIDs of three
-		# signature algorithms, MD2, MD4 and MD5 with RSA, were taken
-		# for a key's as well.)
-		if(!bytesequal(params, DERNULL))
-			return ("subject public key: rsaEncryption without NULL parameters", -1, nil);
-		(err, k) := pkcs->decode_rsapubkey(pkinfo.subject_pk);
+	(err, kind, bits) := sigalg->keyof(pkinfo.alg_id.oid.tostring(), pkinfo.alg_id.parameter, pkinfo.subject_pk);
+	if(err != nil)
+		return (err, -1, nil);
+	case kind {
+	Sigalg->RSA =>
+		k: ref PKCS->RSAKey;
+		(err, k) = pkcs->decode_rsapubkey(bits);
 		if(err != nil)
 			return ("subject public key: " + err, -1, nil);
-		return ("", id, ref PublicKey.RSA(k));
-	PKCS->id_ec_publicKey =>
-		# RFC 5480 2.1.1: the parameters are the curve's name
-		# (namedCurve: "implicitCurve and specifiedCurve MUST NOT be
-		# used in PKIX"), and 2.2: the key is a point of it,
-		# uncompressed here.  The curve was not read: a point was
-		# taken to be on whichever curve its length suggested, P-256
-		# for 65 bytes and P-384 for 97, whatever the certificate
-		# said.  The named curve is the rule, and a point of another
-		# length is refused.
-		if(params == nil)
-			return ("subject public key: EC key with no curve named", -1, nil);
-		(err, e) := asn1->decode(params);
-		oid: ref Oid;
-		ok := 0;
-		if(err == "" && e != nil)
-			(ok, oid) = e.is_oid();
-		if(!ok)
-			return ("subject public key: EC parameters are not a named curve", -1, nil);
-		need := 0;
-		case asn1->oid_lookup(oid, pkcs->objIdTab) {
-		PKCS->id_prime256v1 =>	need = 65;
-		PKCS->id_secp384r1 =>	need = 97;
-		* =>
-			return ("subject public key: unsupported curve " + oid.tostring(), -1, nil);
-		}
-		pt := pkinfo.subject_pk;
-		if(len pt != need || pt[0] != byte 4)
-			return ("subject public key: not an uncompressed point of its curve", -1, nil);
-		return ("", id, ref PublicKey.EC(pt));
+		return ("", PKCS->id_pkcs_rsaEncryption, ref PublicKey.RSA(k));
+	Sigalg->EC =>
+		return ("", PKCS->id_ec_publicKey, ref PublicKey.EC(bits));
 	}
 	return ("subject public key: unsupported algorithm " + pkinfo.alg_id.oid.tostring(), -1, nil);
 }
@@ -2091,7 +2061,7 @@ verify_roots(cs: list of array of byte, roots: list of array of byte,
 				(x, xerr) := certinfo((hd t).cert, (hd t).signed.tobe_signed);
 				if(xerr != nil || x.ku && !(x.usage & KeyUsage_CRLSign))
 					continue;
-				(ok, nil) := verify_issued(s, (hd t).cert);
+				(ok, nil) := verify_issued(s, (hd t).cert, 0);
 				signed = ok;
 			}
 		ctx.crls = ref CRLEntry(s, crl, signed) :: ctx.crls;
@@ -2216,9 +2186,7 @@ findpath(n: ref Node, pool: list of ref Node, depth: int, path: list of ref Node
 		}
 		if(--ctx.work < 0)
 			return (0, "certificate path: too many signatures to check");
-		(ok, err) := verify_issued(n.s, tr.cert);
-		if(ok && ctx.cnsa && (err = cnsasig(n.s, tr.cert)) != nil)
-			ok = 0;
+		(ok, err) := verify_issued(n.s, tr.cert, ctx.cnsa);
 		if(ok) {
 			# n's revocation, by the CRLs of the issuer just found
 			# (the leaf's was asked before any issuer was known, of
@@ -2248,11 +2216,9 @@ findpath(n: ref Node, pool: list of ref Node, depth: int, path: list of ref Node
 		if(err == nil) {
 			if(--ctx.work < 0)
 				return (0, "certificate path: too many signatures to check");
-			(ok, e) := verify_issued(n.s, cand.c);
+			(ok, e) := verify_issued(n.s, cand.c, ctx.cnsa);
 			if(!ok)
 				err = e;
-			else if(ctx.cnsa)
-				err = cnsasig(n.s, cand.c);
 		}
 		if(err == nil) {
 			# cand's own revocation is asked when its issuer is found
@@ -3174,52 +3140,51 @@ gn_text(g: ref GName): string
 	return "a name of form " + gn_form(g.form);
 }
 
-# Verify that child was signed by the key in issuer. Fails closed.
-# The issuer's key is one getPublicKey takes: for RSA, at least 2048
-# bits with an odd exponent of 3 or more (PKCS->decode_rsapubkey),
-# whether the issuer is an intermediate or a root of the store.
-# CNSA mode's rule for one signature on a path: SHA-384 or SHA-512
-# under RSA or ECDSA, by a key cnsakey takes (RFC 9151 5: P-384, RSA of
-# 3072 bits or more).  The signature is verify_issued's to check; this
-# says only whether its algorithms are the mode's.
-cnsasig(child: ref Signed, issuer: ref Certificate): string
-{
-	case asn1->oid_lookup(child.alg.oid, pkcs->objIdTab) {
-	PKCS->id_sha384WithRSAEncryption or PKCS->id_sha512WithRSAEncryption or
-	PKCS->id_ecdsa_sha384 or PKCS->id_ecdsa_sha512 =>
-		;
-	* =>
-		return "CNSA mode: a signature not over SHA-384 or SHA-512 (" + child.alg.oid.tostring() + ") by " + issuer.subject.tostring();
-	}
-	if((e := cnsakey(issuer)) != nil)
-		return "CNSA mode: " + e + ": " + issuer.subject.tostring();
-	return nil;
-}
-
+# CNSA mode's rule for a key on a path that signs nothing on it, the
+# leaf's: one that a scheme of the mode's takes (Tlssig->CNSA).  nil,
+# or why not.  The issuers' keys are held to the same by the schemes
+# that check their signatures.
 cnsakey(c: ref Certificate): string
 {
-	(err, nil, pk) := c.subject_pkinfo.getPublicKey();
-	if(err != "")
-		return "key: " + err;
-	pick k := pk {
-	RSA =>
-		if(k.pk == nil || k.pk.modulus == nil || k.pk.modulus.bits() < 3072)
-			return "an RSA key under 3072 bits";
-	EC =>
-		if(len k.point != 97)
-			return "an EC key not on P-384";
-	* =>
-		return "a key that is not P-384 or RSA";
+	spki: array of byte;
+	if(c.subject_pkinfo != nil)
+		spki = c.subject_pkinfo.der;
+	why: list of string;
+	n := 0;
+	for(l := sigs; l != nil; l = tl l) {
+		if(!(hd l).cnsa)
+			continue;
+		n++;
+		e := keyask(hd l, spki);
+		if(e == nil)
+			return nil;
+		for(w := why; w != nil && hd w != e; w = tl w)
+			;
+		if(w == nil)
+			why = e :: why;
 	}
-	return nil;
+	if(n == 0)
+		return "no signature scheme of the mode's (" + Tlssig->CNSAWHAT + ") is loaded from " + Tlssig->DIR + nosigwhy;
+	s := "";
+	for(; why != nil; why = tl why) {
+		if(s != "")
+			s = "; " + s;
+		s = hd why + s;
+	}
+	return "a key no signature scheme of the mode's takes (" + s + ")";
 }
 
-verify_issued(child: ref Signed, issuer: ref Certificate): (int, string)
+# Verify that child was signed by the key in issuer, whether the
+# issuer is an intermediate or a root of the store. Fails closed.
+# The signature's scheme has the rule for the issuer's key (for RSA,
+# one PKCS->decode_rsapubkey takes: at least 2048 bits with an odd
+# exponent of 3 or more).  With cnsa, CNSA mode's rule for one
+# signature on a path: by a scheme of the mode's.
+verify_issued(child: ref Signed, issuer: ref Certificate, cnsa: int): (int, string)
 {
-	(err, nil, pk) := issuer.subject_pkinfo.getPublicKey();
-	if(err != "")
-		return (0, "issuer key: " + err);
-	return sigverify(child, pk);
+	if(issuer == nil || issuer.subject_pkinfo == nil)
+		return (0, "issuer key: none");
+	return sigverify(child, issuer.subject_pkinfo.der, cnsa);
 }
 
 ## Certificate Revocation List (CRL)
@@ -3992,21 +3957,4 @@ bastr(a: array of byte) : string
 		ans += sys->sprint("%2x ", int a[i]);
 	}
 	return ans;
-}
-
-
-# An RSA key a signature is worth checking with: a chain's keys may be
-# anyone's, and one of 16384 bits with a 4096-bit exponent costs
-# seconds a signature
-rsasane(k: ref PKCS->RSAKey): string
-{
-	if(k == nil || k.modulus == nil || k.exponent == nil)
-		return "RSA key missing";
-	if(k.modulus.bits() < 2048)
-		return "RSA key under 2048 bits";
-	if(k.modulus.bits() > 8192)
-		return "RSA key past 8192 bits";
-	if(k.exponent.bits() > 32)
-		return "RSA exponent past 32 bits";
-	return nil;
 }

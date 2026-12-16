@@ -85,6 +85,15 @@ echo '=exit'; rcpu -h tcp!127.0.0.1!$RCPU -c 'exit oops'; echo 'exit status' \$s
 echo '=create'; rcpu -h tcp!127.0.0.1!$RCPU -c 'echo x > /mnt/term/evil'
 rcpu -h tcp!127.0.0.1!$RCPU -c 'mkdir /mnt/term/mnt/d'
 echo '=left' \`{ls /tmp | grep rcpu | wc -l}
+echo '=captured' \`{rcpu -h tcp!127.0.0.1!$RCPU -c 'echo captured'}
+rcpu -h tcp!127.0.0.1!$RCPU -c 'sleep 1000' > /dev/null >[2=1] &
+pid=\$apid
+sleep 6
+echo '=sleeping' \`{rcpu -h tcp!127.0.0.1!$RCPU -c 'ps | grep sleep | wc -l'}
+kill \$pid
+sleep 6
+echo '=slept' \`{rcpu -h tcp!127.0.0.1!$RCPU -c 'ps | grep sleep | wc -l'}
+echo '=helpers' \`{ps | grep Rcpu | wc -l}
 echo 'delkey proto=dp9ik' > /mnt/factotum/ctl
 echo 'key proto=dp9ik dom=9front user=glenda !password=wrong auth=tcp!127.0.0.1!$AUTH' > /mnt/factotum/ctl
 mkdir -p /tmp/9g
@@ -113,11 +122,42 @@ check '^exit status .*oops' "the remote's exit status"
 check '^rimport: .*wrong password' "a wrong password refused"
 check "can't create: /mnt/term/evil: permission denied" "the far end makes no file in rcpu's tree"
 check "can't create /mnt/term/mnt/d: permission denied" "nor a directory"
+check '^=captured captured$' "rcpu's output captured whole (its helpers no longer hold it open)"
+check '^=sleeping *1$' "a command running there"
+check '^=slept *0$' "ends when rcpu is killed, the InferNode way to stop it"
+check '^=helpers *0$' "and rcpu leaves no process behind"
 before=$(echo "$out" | sed -n 's/^=before *//p')
 check "^=left *${before:-0}\$" "and rcpu leaves no scratch tree behind"
 if echo "$out" | grep -q "^/mnt/term/\(bin\|dis\|usr\|n\|net\)"; then echo "FAIL: more than rcpu's tree served"; rc=1; fi
 echo "$out" | awk '/^=/{w=$1} /^[0-9.]+l [0-9.]+r [0-9.]+t$/{print "\ttime " w ": " $2}'
 [ $rc = 0 ] || echo "$out" | grep -v '^fs: ' | head -60
+
+# The password prompt, as 9front's factotum asks at the terminal: no key,
+# a wrong password (refused, and its key dropped so the next try asks
+# again), the right one (kept, so a third session asks nothing).
+cat > "$s" <<EOF
+load std
+auth/factotum
+auth='tcp!127.0.0.1!$AUTH'
+rcpu -h tcp!127.0.0.1!$RCPU -c 'echo first'
+echo '=pkeys0' \`{cat /mnt/factotum/ctl | grep dp9ik | wc -l}
+rcpu -h tcp!127.0.0.1!$RCPU -c 'echo prompted \$user'
+echo '=pkeys1' \`{cat /mnt/factotum/ctl | grep dp9ik | wc -l}
+rcpu -h tcp!127.0.0.1!$RCPU -c 'echo kept'
+echo '=pdone'; echo halt > /dev/sysctl
+EOF
+pout=$(printf 'glenda\nwrong\nglenda\nglendapass9f\n' | SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis /tmp/dp9ik_live.sh 2>&1)
+rm -f "$s"
+pcheck() {
+	if echo "$pout" | grep -q -- "$1"; then echo "PASS: $2"; else echo "FAIL: $2"; rc=1; fi
+}
+pcheck '^!Adding key: dom=9front proto=dp9ik' "no key: asked for one, as 9front's factotum asks"
+pcheck 'wrong password' "a wrong password refused"
+pcheck '^=pkeys0 *0$' "and its key dropped"
+pcheck '^prompted glenda$' "asked again, the right password taken"
+pcheck '^=pkeys1 *1$' "and its key kept"
+pcheck '^kept$' "so the next session asks nothing"
+[ $rc = 0 ] || echo "$pout" | tail -20
 
 # The graphical half (#1270): rcpu under wm/wm, 9front's programs in
 # windows here (tests/rcpu/drive.sh), the pictures checked by pixel.
@@ -161,6 +201,7 @@ gcheck $(yes [ "$(step keysdone)" = 0 ]) "its window gone when it is"
 gcheck $(yes [ "$(step colors | cut -d' ' -f1)" = 1 ]) "colors has a window"
 gcheck $(yes has "$ROOT/$G/colors.img" FFFF00 FF0000) "colors drawn in it (its yellow and red, by pixel)"
 gcheck $(yes [ "$(step colorsgone)" = 0 ]) "the window gone with colors"
+gcheck $(yes [ "$(step del)" = GOT-INTERRUPT ]) "DEL in the window an interrupt there, as rio sends one"
 gcheck $(yes [ "$(step fonts)" = 1 ]) "acme with this machine's font has a window"
 grey() { python3 -I -c '
 import sys; sys.path.insert(0, sys.argv[1])

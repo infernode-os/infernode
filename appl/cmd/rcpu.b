@@ -11,7 +11,8 @@ implement Rcpu;
 #	fd/10 fd/11 fd/12	this command's input, output, error
 #	dev/cons		input and output; a window's keys once a
 #				program there has it raw
-#	mnt/cpunote/data	notes for the far end (none are sent)
+#	mnt/cpunote/data	notes for the far end: interrupt, from DEL in
+#				the window, as rio sends it
 #	env/rstatus		where the far end leaves its exit status
 #
 # and, where this machine has a display, what a 9front graphical program
@@ -56,6 +57,8 @@ include "factotum.m";
 include "rconnect.m";
 	rcon: Rconnect;
 
+include "memfs.m";
+
 Rcpu: module
 {
 	init:	fn(ctxt: ref Draw->Context, args: list of string);
@@ -89,10 +92,13 @@ SERVER: con "fn server {\n" +
 
 stderr: ref Sys->FD;
 rstatus := "";
+notes: chan of string;		# to the far end's notes file (noteserve)
 drawctxt: ref Draw->Context;	# where windows go; made if none was given
 scope := "";			# this session's draw scope (draw(3))
 title := "rcpu";
-gfxpids: list of int;		# the display's processes, stopped with the session
+helpers: list of int;		# the session's processes, stopped with it (their files
+				# hold this command's output: left, a pipeline reading it
+				# never ended, and each session left them running)
 gfxquit: chan of int;		# to the display: the session is over
 gfxdone: chan of int;		# from it: the window is closed
 
@@ -106,21 +112,24 @@ init(ctxt: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	drawctxt = ctxt;
+	ending = chan[1] of int;
 	stderr = sys->fildes(2);
 	arg := load Arg Arg->PATH;
 	arg->init(args);
-	arg->setusage("rcpu [-k keypattern] [-u user] [-h host] [-c cmd arg ...]");
+	arg->setusage("rcpu [-k keypattern] [-u user] [-h host] [-d dir] [-c cmd arg ...]");
 	keyspec := "";
 	host := readenv("cpu");
 	cmd: list of string;
 	dir := "";
 	cflag := 0;
+	tflag := 0;
 	while(!cflag && (o := arg->opt()) != 0)
 		case o {
 		'k' =>	keyspec += " "+arg->earg();
 		'u' =>	keyspec += " user="+arg->earg();
 		'h' =>	host = arg->earg();
 		'd' =>	dir = arg->earg();
+		't' =>	tflag = 1;
 		'c' =>
 			cmd = arg->argv();
 			if(cmd == nil)
@@ -130,6 +139,18 @@ init(ctxt: ref Draw->Context, args: list of string)
 		}
 	if(!cflag && arg->argv() != nil)
 		arg->usage();
+	if(tflag){
+		# the tree alone, served on standard input to whoever is there,
+		# as it is to a cpu server: no connection made, no command run
+		fd := sys->fildes(sys->dup(0, -1));
+		null := sys->open("/dev/null", Sys->OREAD);
+		if(fd == nil || null == nil)
+			fail(sys->sprint("-t: %r"));
+		sys->dup(null.fd, 0);
+		null = nil;
+		session(fd);
+		return;
+	}
 	if(host == nil)
 		fail("no host: -h host, or $cpu");
 	title = "rcpu "+host;
@@ -159,29 +180,31 @@ init(ctxt: ref Draw->Context, args: list of string)
 	(fd, nil, err) := rcon->connect(host, keyspec, script);
 	if(fd == nil)
 		fail(err);
+	session(fd);
+}
+
+# The tree served on the connection until the far end hangs up.
+session(fd: ref Sys->FD)
+{
 	# the tree once there is a connection to serve it on: the server's
 	# mount waits for its answers until then
 	sys->pctl(Sys->FORKNS, nil);
 	root := mktree();
+	# A lifeline: this process holds one end of a pipe and nothing else
+	# does, so when it goes -- killed alone, as kill(1) does, not with its
+	# group -- the other end's reader is told, and ends the session in
+	# its place.
+	life := array[2] of ref Sys->FD;
+	if(sys->pipe(life) == 0){
+		spawn lifewatch(life[1], root, pidc := chan of int);
+		helpers = <-pidc :: helpers;
+		life[1] = nil;
+	}
 	xerr := "";
 	if(sys->export(fd, root, Sys->EXPWAIT) < 0)
 		xerr = sys->sprint("export: %r");
-	# the session is over: its window goes with it (the window's own
-	# processes hold its connection, so it is closed, not left to them)
-	if(gfxquit != nil){
-		gfxquit <-= 1;
-		t := chan[1] of int;	# buffered: the timer never waits
-		spawn timer(t, 2000);
-		alt{
-		<-gfxdone =>
-			;
-		<-t =>
-			;	# the display is stuck: it is stopped below all the same
-		}
-	}
-	for(; gfxpids != nil; gfxpids = tl gfxpids)
-		kill(hd gfxpids);
-	rmtree(root);
+	endsession(root);
+	life = nil;
 	if(xerr != "")
 		fail(xerr);
 	if(rstatus != nil && rstatus != "")
@@ -200,24 +223,93 @@ readenv(name: string): string
 	return string b[0:n];
 }
 
-# the tree served to the far end: directories made in a scratch place of
-# this name space's own, each a #s of its own with its files in it
+# The tree served to the far end: directories, each a #s of its own with
+# its files in it, in a file system that is this session's alone and
+# held in memory (memfs(4)), mounted in this name space (forked for the
+# session) and nowhere else.  They were host directories,
+# /tmp/rcpu.<pid> and its mnt, made read-only: the export serves as
+# their owner, so the far end gave mnt its write permission back with a
+# wstat and made files of any size and name under it on this machine's
+# disk, and renamed the tree itself to any free name in /tmp, where it
+# then stayed.  What the far end makes, renames or removes now is in
+# the memory file system: at most Treesize bytes of it, gone with the
+# session, and nothing of the host's.
+Treesize: con 64*1024;
+Treeat: con "/tmp";	# covered in this name space alone; nothing here uses it
+
 mktree(): string
 {
-	root := "/tmp/rcpu."+string sys->pctl(0, nil);
+	memfs := load MemFS MemFS->PATH;
+	if(memfs == nil)
+		fail(sys->sprint("cannot load %s: %r", MemFS->PATH));
+	if((e := memfs->init()) != nil)
+		fail(e);
+	mfd := memfs->newfs(Treesize);
+	if(mfd == nil)
+		fail(sys->sprint("memfs: %r"));
+	if(sys->mount(mfd, nil, Treeat, Sys->MREPL|Sys->MCREATE, nil) < 0)
+		fail(sys->sprint("mount memfs on %s: %r", Treeat));
+	mfd = nil;
+	root := Treeat;
 	{
 		mktree1(root);
 	} exception {
 	"fail:*" =>
+		stophelpers();
 		rmtree(root);
 		raise;
 	}
 	return root;
 }
 
+stophelpers()
+{
+	me := sys->pctl(0, nil);
+	for(; helpers != nil; helpers = tl helpers)
+		if(hd helpers != me)
+			kill(hd helpers);
+}
+
+# The session is over, by its end or by this process's: its window goes
+# (the window's own processes hold its connection, so it is closed, not
+# left to them), then its processes and its scratch tree.  Once, whoever
+# comes first.
+ending: chan of int;	# holds one: whoever puts it there ends the session
+endsession(root: string)
+{
+	alt{
+	ending <-= 1 =>
+		;
+	* =>
+		return;	# already ended
+	}
+	if(gfxquit != nil){
+		gfxquit <-= 1;
+		t := chan[1] of int;	# buffered: the timer never waits
+		spawn timer(t, 2000);
+		alt{
+		<-gfxdone =>
+			;
+		<-t =>
+			;	# the display is stuck: it is stopped below all the same
+		}
+	}
+	stophelpers();
+	rmtree(root);
+}
+
+lifewatch(fd: ref Sys->FD, root: string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	b := array[1] of byte;
+	while(sys->read(fd, b, len b) > 0)
+		;
+	endsession(root);
+}
+
 mktree1(root: string)
 {
-	for(d := list of {"", "/fd", "/dev", "/mnt", "/mnt/cpunote", "/env"}; d != nil; d = tl d)
+	for(d := list of {"/fd", "/dev", "/mnt", "/mnt/cpunote", "/env"}; d != nil; d = tl d)
 		if(sys->create(root + hd d, Sys->OREAD, Sys->DMDIR|8r700) == nil && sys->stat(root + hd d).t0 < 0)
 			fail(sys->sprint("cannot make %s: %r", root + hd d));
 	for(d = list of {"/fd", "/dev", "/mnt/cpunote", "/env"}; d != nil; d = tl d)
@@ -234,17 +326,21 @@ mktree1(root: string)
 	note := sys->file2chan(root+"/mnt/cpunote", "data");
 	if(note == nil)
 		fail(sys->sprint("file2chan: %r"));
-	spawn noteserve(note);
+	notes = chan[8] of string;
+	spawn noteserve(note, notes, pidc := chan of int);
+	helpers = <-pidc :: helpers;
 	st := sys->file2chan(root+"/env", "rstatus");
 	if(st == nil)
 		fail(sys->sprint("file2chan: %r"));
-	spawn statusserve(st);
+	spawn statusserve(st, pidc);
+	helpers = <-pidc :: helpers;
 	# this machine's fonts, for a program there to choose; read-only
 	if(sys->stat("/fonts").t0 >= 0
 	&& sys->create(root+"/fonts", Sys->OREAD, Sys->DMDIR|8r500) != nil)
 		sys->bind("/fonts", root+"/fonts", Sys->MREPL|Sys->MREADONLY);
-	# the far end makes nothing on this machine's disk: the two
-	# directories that are the scratch place's own are made read-only
+	# The far end makes nothing on this machine's disk: the directories
+	# are the memory file system's (mktree).  Its own two are read-only
+	# all the same, for a far end that only blunders.
 	ro := sys->nulldir;
 	ro.mode = Sys->DMDIR|8r500;
 	sys->wstat(root+"/mnt", ro);
@@ -253,15 +349,10 @@ mktree1(root: string)
 
 rmtree(root: string)
 {
-	for(l := list of {"/fd", "/dev", "/mnt/cpunote", "/env"}; l != nil; l = tl l)
+	for(l := list of {"/fd", "/dev", "/mnt/cpunote", "/env", "/fonts"}; l != nil; l = tl l)
 		sys->unmount(nil, root + hd l);
-	d := sys->nulldir;
-	d.mode = Sys->DMDIR|8r700;
-	sys->wstat(root, d);
-	sys->wstat(root+"/mnt", d);
-	sys->unmount(nil, root+"/fonts");
-	for(l = list of {"/fd", "/dev", "/mnt/cpunote", "/mnt", "/env", "/fonts", ""}; l != nil; l = tl l)
-		sys->remove(root + hd l);
+	# the memory file system goes with its mount: nothing to remove
+	sys->unmount(nil, root);
 }
 
 file(dir, name: string, in, out: ref Sys->FD)
@@ -269,11 +360,13 @@ file(dir, name: string, in, out: ref Sys->FD)
 	f := sys->file2chan(dir, name);
 	if(f == nil)
 		fail(sys->sprint("file2chan %s/%s: %r", dir, name));
-	spawn serve(f, in, out);
+	spawn serve(f, in, out, pidc := chan of int);
+	helpers = <-pidc :: helpers;
 }
 
-serve(f: ref Sys->FileIO, in, out: ref Sys->FD)
+serve(f: ref Sys->FileIO, in, out: ref Sys->FD, pidc: chan of int)
 {
+	pidc <-= sys->pctl(0, nil);
 	for(;;) alt {
 	(nil, n, nil, rc) := <-f.read =>
 		if(rc == nil)
@@ -304,22 +397,55 @@ serve(f: ref Sys->FileIO, in, out: ref Sys->FD)
 	}
 }
 
-# reads of the notes file wait: no note is sent from here
-noteserve(f: ref Sys->FileIO)
+# The notes file: the far end's server function reads it with cat and
+# writes each read to its command's note group, so each read gives one
+# note, and waits until there is one.  A note no read has taken waits
+# for the next.
+noteserve(f: ref Sys->FileIO, notes: chan of string, pidc: chan of int)
 {
-	held: list of Sys->Rread;
+	pidc <-= sys->pctl(0, nil);
+	waiting: list of Sys->Rread;
+	queued: list of string;
 	for(;;) alt {
 	(nil, nil, nil, rc) := <-f.read =>
-		if(rc != nil)
-			held = rc :: held;
+		if(rc == nil)
+			break;
+		if(queued != nil && give(rc, array of byte hd queued))
+			queued = tl queued;
+		else
+			waiting = appendr(waiting, rc);
 	(nil, nil, nil, wc) := <-f.write =>
 		if(wc != nil)
 			wc <-= (0, "permission denied");
+	n := <-notes =>
+		for(; waiting != nil; waiting = tl waiting)
+			if(give(hd waiting, array of byte n)){
+				n = nil;
+				waiting = tl waiting;
+				break;
+			}
+		if(n != nil)
+			queued = appends(queued, n);
 	}
 }
 
-statusserve(f: ref Sys->FileIO)
+appendr(l: list of Sys->Rread, r: Sys->Rread): list of Sys->Rread
 {
+	if(l == nil)
+		return r :: nil;
+	return hd l :: appendr(tl l, r);
+}
+
+appends(l: list of string, s: string): list of string
+{
+	if(l == nil)
+		return s :: nil;
+	return hd l :: appends(tl l, s);
+}
+
+statusserve(f: ref Sys->FileIO, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
 	for(;;) alt {
 	(off, n, nil, rc) := <-f.read =>
 		if(rc == nil)
@@ -376,14 +502,14 @@ gfxfiles(dir: string, in, out: ref Sys->FD): int
 	f.kbd = mkfile(dir, "kbd");
 	f.label = mkfile(dir, "label");
 	f.snarf = mkfile(dir, "snarf");
-	inq := chan of (int, Sys->Rread);
+	inq := chan[32] of (int, Sys->Rread);	# console reads for stdinproc, which reads one at a time
 	pidc := chan of int;
 	spawn stdinproc(in, inq, pidc);
-	gfxpids = <-pidc :: gfxpids;
+	helpers = <-pidc :: helpers;
 	gfxquit = chan[1] of int;
 	gfxdone = chan[1] of int;
 	spawn gfx(f, inq, out, pidc);
-	gfxpids = <-pidc :: gfxpids;
+	helpers = <-pidc :: helpers;
 	return 1;
 }
 
@@ -545,7 +671,12 @@ gfx(f: ref Gfiles, inq: chan of (int, Sys->Rread), out: ref Sys->FD, pidc: chan 
 				}else
 					cwait = append(cwait, ref Wait(fid, n, rc));
 			}else
-				spawn readin(inq, n, rc);
+				alt{
+				inq <-= (n, rc) =>
+					;
+				* =>
+					rc <-= (nil, "too many reads waiting");
+				}
 		(nil, d, nil, wc) := <-f.cons.write =>
 			if(wc == nil)
 				break;
@@ -658,6 +789,19 @@ gfx(f: ref Gfiles, inq: chan of (int, Sys->Rread), out: ref Sys->FD, pidc: chan 
 			}
 		k := <-wkbd =>
 			r := p9key(k);
+			if(r == 16r7F && raw == nil && kbds == nil){
+				# DEL, with no program there taking keys raw: an
+				# interrupt for the far end's command, as rio sends
+				# one to its window's (a program with keys raw gets
+				# DEL as a key, as there)
+				alt{
+				notes <-= "interrupt" =>
+					;
+				* =>
+					;	# eight unread already: one more says nothing new
+				}
+				break;
+			}
 			if(kbds != nil){
 				ks := sys->sprint("%c", r);
 				kq = cat(kq, array of byte ("k"+ks+"\0c"+ks+"\0K\0"));
@@ -695,10 +839,6 @@ give(rc: Sys->Rread, b: array of byte): int
 	}
 }
 
-readin(q: chan of (int, Sys->Rread), n: int, rc: Sys->Rread)
-{
-	q <-= (n, rc);
-}
 
 mkwin(): (ref Window, string)
 {

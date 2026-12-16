@@ -32,6 +32,13 @@ implement SecstoredTest;
 #     SHA-384 (secstore(2)'s PAK5); version 4's exchange is not spoken,
 #     and in CNSA mode version 6, with version 5's exchange only to
 #     move an account at version 4 (one at 3 is refused, saying how).
+#   - an account was whatever directory the claimed name opened: on a
+#     host whose file names fold case alice, Alice and aLICE are one
+#     directory, and each spelling had its own count of attempts.  An
+#     account's name is now its directory's name as the store lists
+#     it.  Linux folds nothing, so Alias serves the store through a 9P
+#     view of the test's own that opens a name in any case, and with
+#     dots after it, and lists the names kept, as such a host does.
 #   - the lockout counted an attempt when it failed, after the reads
 #     that wait on the client: connections opened together all passed
 #     the check before any had failed, and as many guesses were had a
@@ -48,6 +55,12 @@ include "keyring.m";
 	IPint: import kr;
 include "encoding.m";
 	base64: Encoding;
+include "styx.m";
+	styx: Styx;
+	Tmsg, Rmsg: import styx;
+include "styxservers.m";
+	styxservers: Styxservers;
+	Styxserver, Navigator, Navop: import styxservers;
 include "secstore.m";
 	secstore: Secstore;
 include "testing.m";
@@ -643,6 +656,250 @@ testVault(t: ref T)
 	secstore->bye(conn);
 }
 
+# The store as a host whose file names fold case serves it (macOS,
+# Windows): a directory of the root is opened by its name in any case,
+# and with dots after it; a listing has the names as they are kept.
+# Read only.  A file's qid path is its place in foldnames.
+foldnames := array[64] of string;
+nfold := 1;	# 0 is the root, ""
+
+foldpath(rel: string): int
+{
+	for(i := 0; i < nfold; i++)
+		if(foldnames[i] == rel)
+			return i;
+	if(nfold >= len foldnames)
+		return 0;
+	foldnames[nfold] = rel;
+	return nfold++;
+}
+
+fold(s: string): string
+{
+	while(len s > 1 && s[len s-1] == '.')
+		s = s[0:len s-1];
+	r := "";
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(c >= 'A' && c <= 'Z')
+			c += 'a' - 'A';
+		r[len r] = c;
+	}
+	return r;
+}
+
+listing(d: string): list of string
+{
+	l: list of string;
+	fd := sys->open(d, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	for(;;){
+		(n, dirs) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			l = dirs[i].name :: l;
+	}
+	return l;
+}
+
+folddir(idx: int): (ref Sys->Dir, string)
+{
+	(ok, d) := sys->stat(store + "/" + foldnames[idx]);
+	if(ok < 0)
+		return (nil, Styxservers->Enotfound);
+	d.qid.path = big idx;
+	if(d.mode & Sys->DMDIR)
+		d.mode = Sys->DMDIR | 8r555;
+	else
+		d.mode = 8r444;
+	return (ref d, nil);
+}
+
+foldnav(c: chan of ref Navop)
+{
+	while((m := <-c) != nil){
+		parent := foldnames[int m.path];
+		pick n := m {
+		Stat =>
+			n.reply <-= folddir(int n.path);
+		Walk =>
+			if(n.name == ".."){
+				n.reply <-= folddir(0);	# the tree is two deep
+				continue;
+			}
+			rel: string;
+			if(parent == ""){
+				for(l := listing(store); l != nil; l = tl l)
+					if(fold(hd l) == fold(n.name))
+						rel = hd l;
+			}else
+				rel = parent + "/" + n.name;
+			if(rel == nil || sys->stat(store + "/" + rel).t0 < 0)
+				n.reply <-= (nil, Styxservers->Enotfound);
+			else
+				n.reply <-= folddir(foldpath(rel));
+		Readdir =>
+			i := 0;
+			for(l := listing(store + "/" + parent); l != nil; l = tl l){
+				if(i >= n.offset && i < n.offset + n.count){
+					rel := hd l;
+					if(parent != "")
+						rel = parent + "/" + rel;
+					(d, nil) := folddir(foldpath(rel));
+					if(d != nil)
+						n.reply <-= (d, nil);
+				}
+				i++;
+			}
+			n.reply <-= (nil, nil);
+		}
+	}
+}
+
+foldserve(fd: ref Sys->FD, c: chan of int)
+{
+	c <-= sys->pctl(Sys->NEWPGRP, nil);
+	navc := chan of ref Navop;
+	spawn foldnav(navc);
+	(tc, srv) := Styxserver.new(fd, Navigator.new(navc), big 0);
+	while((gm := <-tc) != nil)
+		pick m := gm {
+		Read =>
+			f := srv.getfid(m.fid);
+			if(f == nil || (f.qtype & Sys->QTDIR)){
+				srv.default(gm);
+				continue;
+			}
+			b: array of byte;
+			fd2 := sys->open(store + "/" + foldnames[int f.path], Sys->OREAD);
+			if(fd2 != nil){
+				buf := array[8192] of byte;
+				nr := sys->read(fd2, buf, len buf);
+				if(nr > 0)
+					b = buf[0:nr];
+			}
+			srv.reply(styxservers->readbytes(m, b));
+		* =>
+			srv.default(gm);
+		}
+}
+
+killgrp(g: int)
+{
+	fd := sys->open("#p/" + string g + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "killgrp");
+}
+
+# The spellings of an account's name that a folding host opens its
+# directory by are no account, and have no attempts of their own.
+# What this shows: with the store served as such a host serves it, the
+# server tells every spelling but the kept one "no account" however
+# often it is asked, the account's own count is the only one, and the
+# account still logs in.  Before, each spelling was taken into the
+# exchange with the account's verifier and locked by a count of its own
+# (ten more guesses a spelling).  What it does not show: a real macOS
+# or Windows store; that rests on their listings giving the name as it
+# was made, which devfs's directory read does.
+testAlias(t: ref T)
+{
+	if(styx == nil || styxservers == nil)
+		t.skip("no styxservers");
+	account(t, "carol", "carol's password", "secstore4");
+	mnt := store + ".fold";
+	mkdir(mnt);
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		t.fatal(sys->sprint("pipe: %r"));
+	gc := chan of int;
+	spawn foldserve(p[0], gc);
+	fgrp := <-gc;
+	p[0] = nil;
+	if(sys->mount(p[1], nil, mnt, Sys->MREPL, nil) < 0)
+		t.fatal(sys->sprint("mount: %r"));
+	p[1] = nil;
+	saved := addr;
+	sgrp := -1;
+	{
+		# the view is what it is meant to be
+		t.assert(readfile(mnt + "/CAROL/PAK") != nil, "the view opens carol's directory as CAROL");
+		t.assert(readfile(mnt + "/carol./PAK") != nil, "and as carol.");
+		t.assert(readfile(mnt + "/dave/PAK") == nil, "and not what is no directory");
+		n := 0;
+		for(l := listing(mnt); l != nil; l = tl l)
+			if(fold(hd l) == "carol"){
+				n++;
+				t.assertseq(hd l, "carol", "listed under the name kept");
+			}
+		t.asserteq(n, 1, "listed once");
+
+		a2 := freeaddr();
+		c := chan of int;
+		spawn server(c, mnt, a2);
+		sgrp = <-c;
+		sys->sleep(1000);
+		addr = a2;
+
+		(conn, diag) := login("carol", "carol's password");
+		t.assert(conn != nil, "carol logs in through the view: " + diag);
+		if(conn != nil)
+			secstore->bye(conn);
+
+		names := array[] of {"Carol", "CAROL", "cAROL", "carol.", "carol..", "Carol."};
+		for(i := 0; i < 36; i++){
+			name := names[i % len names];
+			(conn, diag) = login(name, "a guess");
+			if(i < len names)
+				t.log(name + ": " + diag);
+			t.assert(conn == nil, name + " is not logged in");
+			t.assert(has(diag, "no account"), sys->sprint("attempt %d as %s is told there is no account: %s", i, name, diag));
+			if(conn != nil)
+				secstore->bye(conn);
+		}
+		r := rawdial(t);
+		t.assert(has(rawsay(r, "secstore5\tPAK\nC=Carol\nm=0\n"), "no account"), "the probe says Carol is no account");
+		r = rawdial(t);
+		t.assert(has(rawsay(r, "secstore5\tPAK\nC=carol\nm=0\n"), "account exists"), "and carol is one");
+
+		# the account's own count is whole after them, and the only one
+		(conn, diag) = login("carol", "carol's password");
+		t.assert(conn != nil, "carol still logs in: " + diag);
+		if(conn != nil)
+			secstore->bye(conn);
+		for(i = 0; i < 10; i++){
+			(conn, diag) = login("carol", "wrong");
+			t.assert(conn == nil && !has(diag, "locked"), sys->sprint("carol's wrong attempt %d is an attempt: %s", i, diag));
+		}
+		(conn, diag) = login("carol", "carol's password");
+		t.assert(conn == nil && has(diag, "locked"), "carol is locked after ten: " + diag);
+		(conn, diag) = login("Carol", "carol's password");
+		t.assert(conn == nil && has(diag, "no account"), "and Carol is no way round the lock: " + diag);
+	} exception e {
+	"*" =>
+		addr = saved;
+		if(sgrp >= 0)
+			killgrp(sgrp);
+		sys->unmount(nil, mnt);
+		killgrp(fgrp);
+		sys->remove(mnt);
+		raise e;
+	}
+	addr = saved;
+	killgrp(sgrp);
+	sys->unmount(nil, mnt);
+	killgrp(fgrp);
+	sys->remove(mnt);
+
+	# on the store itself: names no host should be asked for
+	bad := array[] of {"carol.", "carol:x", "carol::$INDEX_ALLOCATION", "."};
+	for(i := 0; i < len bad; i++){
+		r := rawdial(t);
+		t.assert(has(rawsay(r, "secstore5\tPAK\nC=" + bad[i] + "\nm=0\n"), "no account"), bad[i] + " is no account");
+	}
+}
+
 secstorehex(a: array of byte): string
 {
 	s := "";
@@ -651,7 +908,7 @@ secstorehex(a: array of byte): string
 	return s;
 }
 
-server(c: chan of int)
+server(c: chan of int, store, addr: string)
 {
 	c <-= sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
 	# its log, off the console
@@ -724,6 +981,12 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:cannot load modules";
 	}
 	secstore->init();
+	styx = load Styx Styx->PATH;
+	styxservers = load Styxservers Styxservers->PATH;
+	if(styx != nil && styxservers != nil){
+		styx->init();
+		styxservers->init(styx);
+	}
 
 	sys->pctl(Sys->FORKNS, nil);
 	# the files' nonces are from /dev/random, seconds a read on some hosts
@@ -740,7 +1003,7 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:no port";
 	}
 	c := chan of int;
-	spawn server(c);
+	spawn server(c, store, addr);
 	srvgrp = <-c;
 	sys->sleep(1000);
 
@@ -753,10 +1016,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Verifier", testVerifier);
 	run("Vault", testVault);
 	run("Parallel", testParallel);
+	run("Alias", testAlias);
 
-	fd := sys->open("#p/" + string srvgrp + "/ctl", Sys->OWRITE);
-	if(fd != nil)
-		sys->fprint(fd, "killgrp");
+	killgrp(srvgrp);
 	rmtree(store);
 
 	if(testing->summary(passed, failed, skipped) > 0)

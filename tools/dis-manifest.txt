@@ -140,6 +140,7 @@ dis/cpu.dis
 dis/crypt.dis
 dis/cut.dis
 dis/date.dis
+dis/dictate.dis
 dis/dbfs.dis
 dis/dbm/delete.dis
 dis/dbm/fetch.dis
@@ -362,6 +363,8 @@ dis/lib/devpointer.dis
 dis/lib/dhcpclient.dis
 dis/lib/dial.dis
 dis/lib/dialnorm.dis
+dis/lib/dialspeech.dis
+dis/lib/spoken.dis
 dis/lib/dialog.dis
 dis/lib/dp9ik.dis
 dis/lib/dict.dis
@@ -739,6 +742,7 @@ dis/tests/alpha_test.dis
 dis/tests/alt_edge_test.dis
 dis/tests/arrayinit_test.dis
 dis/tests/asyncio_test.dis
+dis/tests/audiodev_test.dis
 dis/tests/att_test.dis
 dis/tests/auditchain_test.dis
 dis/tests/auditprov_test.dis
@@ -782,6 +786,8 @@ dis/tests/dp9ik_test.dis
 dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
+dis/tests/dialspeech_test.dis
+dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis
 dis/tests/draw_release_test.dis
@@ -815,6 +821,7 @@ dis/tests/gdl90_test.dis
 dis/tests/gps_capability_test.dis
 dis/tests/httpd_confine_test.dis
 dis/tests/mdhtml_test.dis
+dis/tests/speech_capability_test.dis
 dis/tests/handshake_fuzz_test.dis
 dis/tests/hello_test.dis
 dis/tests/hid_test.dis
@@ -991,6 +998,7 @@ dis/tests/sort_test.dis
 dis/tests/spawn_helpers_test.dis
 dis/tests/spawn_test.dis
 dis/tests/libsec_kat_test.dis
+dis/tests/speechfake.dis
 dis/tests/ssl_transport_test.dis
 dis/tests/stderr_test.dis
 dis/tests/strcat_test.dis
@@ -1112,6 +1120,7 @@ dis/veltro/sources/email.dis
 dis/veltro/sources/mockmail.dis
 dis/veltro/sources/sms.dis
 dis/veltro/speech9p.dis
+dis/veltro/speechcmd.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
 dis/veltro/tools/browse.dis
@@ -1193,6 +1202,7 @@ dis/wm/coffee.dis
 dis/wm/colors.dis
 dis/wm/date.dis
 dis/wm/deb.dis
+dis/wm/dialpad.dis
 dis/wm/dir.dis
 dis/wm/edit.dis
 dis/wm/editor.dis
@@ -1348,7 +1358,6 @@ dis/tests/newns_test.dis
 dis/tests/newns_root_test.dis
 dis/tests/ninepsrc_watch_test.dis
 dis/tests/spawnfake.dis
-dis/tests/speech9p_say_test.dis
 dis/tests/subagent_edge_test.dis
 dis/tests/subagent_tool.dis
 dis/tests/taskboard9p_test.dis

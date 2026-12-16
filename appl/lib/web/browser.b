@@ -30,6 +30,11 @@ include "web/page.m";
 include "web/browser.m";
 include "js.m";
 	js: Js;	# a type only: each page loads its own
+include "keyring.m";
+	keyring: Keyring;
+include "security.m";
+	random: Random;
+include "factotum.m";
 	Event: import js;
 
 # how a navigation changes history
@@ -52,6 +57,16 @@ init(d: ref Draw->Display): string
 		locktick = chan of int;
 		spawn lockticker();
 	}
+	if(jsshared == nil) {
+		jsshared = ref Js->Shared(nil, nil, 0);
+		# opened here: later there may be no devices, and no /dev/memory
+		# in the name space (charon.b's nodevices, /lib/charon/confine)
+		mfd := sys->open("/dev/memory", Sys->OREAD);
+		if(mfd == nil)
+			mfd = sys->open("#c/memory", Sys->OREAD);
+		if(mfd != nil)
+			spawn memwatch(mfd, jsshared);
+	}
 	html->init();
 	html->scripting(1);	# what it parses is a running script's (hparse)
 	css->init();
@@ -72,7 +87,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -141,9 +156,17 @@ takeback(s: ref Session)
 # devices (a page's realm) cannot see, and takes it that it is
 alive(pid: int): int
 {
-	if(sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil)
+	if(progstatus(pid))
 		return 1;
-	return sys->open(sys->sprint("#p/%d/status", sys->pctl(0, nil)), Sys->OREAD) == nil;
+	return !progstatus(sys->pctl(0, nil));
+}
+
+# by name first: a browser that has given up devices (charon.b's
+# nodevices) still has /prog, and cannot attach #p
+progstatus(pid: int): int
+{
+	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
+		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
 }
 
 event(s: ref Session, e: string)
@@ -298,7 +321,18 @@ Session.close(s: self ref Session)
 left(old, now: ref Pg)
 {
 	if(old != nil && old != now)
-		old.close();
+		closepg(old);
+}
+
+# A page done with.  Each module that loads Style has an instance of
+# its own, and this one's keeps the matcher a page's scripts' selectors
+# were last matched with (hmatch, hselect), which holds the document:
+# Page's close cannot reach it, and a page left for one whose scripts
+# ask nothing stayed, every node (five pages visited: 35000 nodes).
+closepg(pg: ref Pg)
+{
+	pg.close();
+	style->forgetdoc(pg.doc);
 }
 
 Session.resize(s: self ref Session, width, height: int)
@@ -464,7 +498,15 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
-		return;	# superseded or stopped
+		# superseded or stopped.  The page made is closed, as one that
+		# is left is: unclosed, its boxes (which point at their parents)
+		# and through them its document wait for the collector, and
+		# twenty links clicked one after another held twenty pages.
+		if(pg != nil)
+			closepg(pg);
+		if(ep != nil)
+			closepg(ep);
+		return;
 	}
 	if(pg == nil) {
 		old := s.pg;
@@ -575,6 +617,18 @@ fetchpics(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 	n := len urls;
 	if(n == 0)
 		return;
+	s.fetching++;
+	{
+		fetchpics0(s, g, pg, urls, n);
+	} exception {
+	"*" =>
+		;
+	}
+	s.fetching--;
+}
+
+fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
+{
 	(ok, nil) := sys->stat("/env/pagetime");
 	imgtime = ok >= 0;
 	# the sizes the layout shows them at, where it knows them: each is
@@ -894,37 +948,81 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
+	a := ref Acc(nil, nil);
+	blocktext(pg, pg.root, nil, a);
 	r := "";
-	for(l := rev(blocktext(pg, pg.root, nil)); l != nil; l = tl l)
+	for(l := rev(a.vis); l != nil; l = tl l)
 		r += hd l + "\n";
 	return r;
 }
 
-# The text of b and its descendants, one string per block, reversed.
-blocktext(pg: ref Pg, b: ref Box, acc: list of string): list of string
+# What text cannot show a person: so a page cannot put words before an
+# agent reading text that its reader would not see (a prompt in white
+# on white, behind opacity 0, off the page).  They are kept here, each
+# with why, for an agent that wants them.
+Session.hidden(s: self ref Session): string
 {
+	freshen(s);
+	pg := s.pg;
+	if(pg == nil)
+		return "";
+	a := ref Acc(nil, nil);
+	blocktext(pg, pg.root, nil, a);
+	r := "";
+	for(l := rev(a.hid); l != nil; l = tl l)
+		r += hd l + "\n";
+	return r;
+}
+
+# text a walk finds, reversed: what is seen, and what is not ("why\ttext")
+Acc: adt {
+	vis:	list of string;
+	hid:	list of string;
+};
+
+# The text of b and its descendants, one string per block.  why, if not
+# nil, is why b's content cannot be seen (an ancestor's).
+blocktext(pg: ref Pg, b: ref Box, why: string, a: ref Acc)
+{
+	if(why == nil)
+		why = boxhidden(pg, b);
+	if(b.orth != nil) {
+		# laid out across its parent: its text is its inner box's
+		blocktext(pg, b.orth, why, a);
+		return;
+	}
 	if(b.st != nil && b.st.visibility != Style->Vvisible && b.kids == nil)
-		return acc;
+		return;
 	if(b.kind == Layout->Krow) {
 		row := "";
 		for(i := 0; i < len b.kids; i++) {
-			t := join(rev(blocktext(pg, b.kids[i], nil)), " ");
+			c := ref Acc(nil, nil);
+			blocktext(pg, b.kids[i], why, c);
+			t := join(rev(c.vis), " ");
 			if(row != "")
 				row += "\t";
 			row += t;
+			for(hl := rev(c.hid); hl != nil; hl = tl hl)
+				a.hid = hd hl :: a.hid;
 		}
 		if(trim(row) != "")
-			acc = row :: acc;
-		return acc;
+			a.vis = row :: a.vis;
+		return;
 	}
 	if(len b.lines > 0) {
 		pre := b.st != nil && (b.st.whitespace == Style->Wpre ||
 			b.st.whitespace == Style->Wprewrap || b.st.whitespace == Style->Wbreakspaces);
+		bx := absx(b);
+		by := absy(b);
 		t := "";
+		hid: list of (string, string);	# why, its text in this block
 		for(i := 0; i < len b.lines; i++) {
-			lt := linetext(pg, b.lines[i]);
+			(lt, lh) := linetext(pg, b.lines[i], why, bx, by);
+			for(; lh != nil; lh = tl lh)
+				hid = addhid(hid, hd lh);
 			if(pre) {
-				acc = lt :: acc;
+				if(lt != "")
+					a.vis = lt :: a.vis;
 				continue;
 			}
 			if(t != "" && lt != "" && t[len t - 1] != ' ' && lt[0] != ' ')
@@ -933,52 +1031,232 @@ blocktext(pg: ref Pg, b: ref Box, acc: list of string): list of string
 		}
 		t = squash(t);
 		if(t != "")
-			acc = t :: acc;
+			a.vis = t :: a.vis;
+		for(hl := rev2(hid); hl != nil; hl = tl hl)
+			if((ht := squash((hd hl).t1)) != "")
+				a.hid = (hd hl).t0 + "\t" + ht :: a.hid;
 		# floats and positioned boxes among the inline content
 		for(i = 0; i < len b.kids; i++) {
 			k := b.kids[i];
-			if(!k.inl && k.kind != Layout->Ktext && k.kind != Layout->Kmarker)
-				acc = blocktext(pg, k, acc);
+			if(!k.inl && k.kind != Layout->Ktext && k.kind != Layout->Kmarker && k.parent == b)
+				blocktext(pg, k, why, a);
 		}
 	} else
 		for(i := 0; i < len b.kids; i++)
-			acc = blocktext(pg, b.kids[i], acc);
+			if(b.kids[i].parent == b)
+				blocktext(pg, b.kids[i], why, a);
+	# a positioned box is its containing block's (its parent), though
+	# kept among its own parent's kids: there it was read twice
 	for(l := b.pos; l != nil; l = tl l)
-		acc = blocktext(pg, hd l, acc);
-	return acc;
+		blocktext(pg, hd l, why, a);
 }
 
-linetext(pg: ref Pg, ln: ref Line): string
+addhid(l: list of (string, string), h: (string, string)): list of (string, string)
+{
+	return addhidat(l, h, 1);
+}
+
+# sep: whether a blank comes between this and the text before it of
+# the same reason, if neither has one
+addhidat(l: list of (string, string), h: (string, string), sep: int): list of (string, string)
+{
+	(why, t) := h;
+	r: list of (string, string);
+	found := 0;
+	for(; l != nil; l = tl l) {
+		(w, x) := hd l;
+		if(w == why && !found) {
+			if(sep && x != "" && t != "" && x[len x - 1] != ' ' && t[0] != ' ')
+				x += " ";
+			x += t;
+			found = 1;
+		}
+		r = (w, x) :: r;
+	}
+	if(!found)
+		r = h :: r;
+	return rev2(r);
+}
+
+rev2(l: list of (string, string)): list of (string, string)
+{
+	r: list of (string, string);
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+# a line's text that is seen, and what of it is not, by why
+linetext(pg: ref Pg, ln: ref Line, why: string, bx, by: int): (string, list of (string, string))
 {
 	t := "";
+	hid: list of (string, string);
 	end := -1;
+	hend := -1;
 	for(i := 0; i < len ln.frags; i++) {
 		f := ln.frags[i];
 		piece := "";
+		fw := why;
 		case f.kind {
 		Layout->Ftext =>
 			piece = f.text;
+			if(fw == nil)
+				fw = fraghidden(pg, f, bx, by);
 		Layout->Fatomic =>
-			piece = atomtext(pg, f.box);
+			if(fw == nil && f.box != nil)
+				fw = boxhidden(pg, f.box);
+			if(fw == nil) {
+				c := ref Acc(nil, nil);
+				piece = atomtext(pg, f.box, c);
+				for(hl := rev(c.hid); hl != nil; hl = tl hl) {
+					(w, x) := splittab(hd hl);
+					hid = addhid(hid, (w, x));
+				}
+			} else {
+				# all of it, seen there or not, is not seen here
+				c := ref Acc(nil, nil);
+				t0 := atomtext(pg, f.box, c);
+				for(hl := rev(c.hid); hl != nil; hl = tl hl) {
+					(nil, x) := splittab(hd hl);
+					if(t0 != "")
+						t0 += " ";
+					t0 += x;
+				}
+				hid = addhid(hid, (fw, t0));
+			}
+			fw = nil;
 		}
 		if(piece == "")
 			continue;
+		if(fw != nil) {
+			hid = addhidat(hid, (fw, piece), f.x > hend + 1);
+			hend = f.x + f.w;
+			continue;
+		}
 		if(t != "" && f.x > end + 1 && t[len t - 1] != ' ' && piece[0] != ' ')
 			t += " ";
 		t += piece;
 		end = f.x + f.w;
 	}
-	return t;
+	return (t, hid);
 }
 
-atomtext(pg: ref Pg, b: ref Box): string
+splittab(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\t')
+			return (s[0:i], s[i+1:]);
+	return ("", s);
+}
+
+atomtext(pg: ref Pg, b: ref Box, a: ref Acc): string
 {
 	if(b.kind == Layout->Kreplaced) {
 		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Timg)
 			return pg.doc.attr(b.node, "alt");
 		return b.text;
 	}
-	return join(rev(blocktext(pg, b, nil)), " ");
+	blocktext(pg, b, nil, a);
+	return join(rev(a.vis), " ");
+}
+
+# Why a box's content cannot be seen, whatever it holds: nil if it can.
+# Off the page by where it is only if it has an area (a box of none is
+# where its content is not), and only above or left of it: what is
+# past its right or bottom edge is scrolled to.
+boxhidden(pg: ref Pg, b: ref Box): string
+{
+	st := b.st;
+	if(st == nil)
+		return nil;
+	if(st.opacity <= 0.0)
+		return "opacity 0";
+	if(b.node != 0 && b.kind != Layout->Ktext && (b.w <= 1 || b.h <= 1) &&
+	   (st.overflowx != Style->Ovisible || st.overflowy != Style->Ovisible))
+		return "clipped";
+	if(b.w > 0 && b.h > 0 && b.parent != nil) {
+		x := absx(b);
+		y := absy(b);
+		if(x + b.w <= 0 || y + b.h <= 0)
+			return "off the page";
+	}
+	return nil;
+}
+
+# Why a run of text cannot be seen: nil if it can.  bx, by: where its
+# block is on the page.
+fraghidden(pg: ref Pg, f: ref Frag, bx, by: int): string
+{
+	b := f.box;
+	if(b == nil || b.st == nil)
+		return nil;
+	st := b.st;
+	if(st.visibility != Style->Vvisible)
+		return "visibility";
+	if(st.fontsize < 1.0)
+		return "no size";
+	x := bx + f.x;
+	y := by + f.y;
+	if(f.w > 0 && x + f.w <= 0 || f.h > 0 && y + f.h <= 0)
+		return "off the page";
+	if((st.color & 16rff) == 0)
+		return "transparent";
+	(known, bg) := behind(pg, b);
+	if(known && near(st.color, bg))
+		return "background colour";
+	return nil;
+}
+
+# The opaque colour behind a box: its own or an ancestor's background,
+# white at the root; not known where an image or a colour that lets through
+# what is behind it comes first (not known here: 0). Only its ancestors
+# are looked at, so a positioned box another of them holds, which may
+# be drawn under the text (Bootstrap's navigation
+# bar is a gradient in an ::after at z-index -1), makes it unknown.
+behind(nil: ref Pg, b: ref Box): (int, int)
+{
+	from: ref Box;
+	for(; b != nil; (from, b) = (b, b.parent)) {
+		for(pl := b.pos; pl != nil; pl = tl pl)
+			if(hd pl != from && paints(hd pl))
+				return (0, 0);
+		st := b.st;
+		if(st == nil)
+			continue;
+		if(st.bg != nil && len st.bg > 0 && hasimage(st))
+			return (0, 0);
+		a := st.bgcolor & 16rff;
+		if(a == 16rff)
+			return (1, st.bgcolor);
+		if(a != 0)
+			return (0, 0);
+	}
+	return (1, int 16rffffffff);
+}
+
+paints(b: ref Box): int
+{
+	st := b.st;
+	return st != nil && (st.bgcolor & 16rff) != 0 || st != nil && st.bg != nil && hasimage(st);
+}
+
+hasimage(st: ref Style->St): int
+{
+	for(i := 0; i < len st.bg; i++)
+		if(st.bg[i] != nil && st.bg[i].img != nil)
+			return 1;
+	return 0;
+}
+
+# two colours a reader cannot tell apart: every channel within 8 of 255
+near(c1, c2: int): int
+{
+	for(sh := 8; sh <= 24; sh += 8) {
+		d := ((c1 >> sh) & 16rff) - ((c2 >> sh) & 16rff);
+		if(d < -8 || d > 8)
+			return 0;
+	}
+	return 1;
 }
 
 Session.find(s: self ref Session, what: string): string
@@ -1005,25 +1283,75 @@ Session.links(s: self ref Session): array of ref Link
 	r: list of ref Link;
 	for(n := 1; n < d.n; n++) {
 		nd := d.nodes[n];
-		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Ta && nd.tag != Dom->Tarea)
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
-		if(!d.hasattr(n, "href"))
-			continue;
-		u := resolve(d.url, d.attr(n, "href"));
-		if(lower(scheme(u)) == "javascript")
-			continue;
-		t := squash(d.textof(n));
-		if(t == "") {
-			if((img := d.find(n, Dom->Timg)) != 0)
-				t = d.attr(img, "alt");
-			if(t == "")
-				t = d.attr(n, "title");
-			if(t == "")
-				t = d.attr(n, "alt");
+		case nd.tag {
+		Dom->Ta or Dom->Tarea =>
+			if(!d.hasattr(n, "href")) {
+				if(scriptonly(d, n))
+					r = ref Link(n, "-", linktext(d, n)) :: r;
+				continue;
+			}
+			u := resolve(d.url, d.attr(n, "href"));
+			if(lower(scheme(u)) == "javascript") {
+				# a link a script acts on: follow clicks it
+				r = ref Link(n, "-", linktext(d, n)) :: r;
+				continue;
+			}
+			r = ref Link(n, u, linktext(d, n)) :: r;
+		Dom->Tiframe or Dom->Tframe =>
+			# a frame's document is not in text (charon(1), BUGS):
+			# its address is a link to it, so a reader can go there
+			src := d.attr(n, "src");
+			if(src == "")
+				continue;
+			u := resolve(d.url, src);
+			case lower(scheme(u)) {
+			"http" or "https" or "file" =>
+				t := d.attr(n, "title");
+				if(t == "")
+					t = d.attr(n, "name");
+				r = ref Link(n, u, squash("[frame] " + t)) :: r;
+			}
+		* =>
+			if(!iscontrol(d, n) && scriptonly(d, n))
+				r = ref Link(n, "-", linktext(d, n)) :: r;
 		}
-		r = ref Link(n, u, squash(t)) :: r;
 	}
 	return toarray(r);
+}
+
+# A link's or control's text as shown, else its image's alt, its
+# aria-label, its title.
+linktext(d: ref Doc, n: int): string
+{
+	t := squash(d.textof(n));
+	if(t == "") {
+		if((img := d.find(n, Dom->Timg)) != 0)
+			t = d.attr(img, "alt");
+		if(t == "")
+			t = d.attr(n, "aria-label");
+		if(t == "")
+			t = d.attr(n, "title");
+		if(t == "")
+			t = d.attr(n, "alt");
+	}
+	return squash(t);
+}
+
+# An element a person clicks that only a page's script acts on: it has
+# an onclick, or says it is a button or link (an ARIA role) and has no
+# address.  A listener added by addEventListener leaves no attribute
+# and is not seen here.  follow clicks it, as it follows a link.
+scriptonly(d: ref Doc, n: int): int
+{
+	if(d.hasattr(n, "onclick"))
+		return 1;
+	case lower(d.attr(n, "role")) {
+	"button" or "link" or "menuitem" or "tab" or "option" or "switch" =>
+		return 1;
+	}
+	return 0;
 }
 
 toarray(l: list of ref Link): array of ref Link
@@ -1040,7 +1368,29 @@ linkstext(a: array of ref Link): string
 {
 	r := "";
 	for(i := 0; i < len a; i++)
-		r += sys->sprint("%d %s %s\n", i+1, a[i].url, a[i].text);
+		r += sys->sprint("%d %s %s\n", i+1, word(a[i].url), a[i].text);
+	return r;
+}
+
+# A field of a line that the page chose: one word.  Blanks and control
+# characters are written %XX (a name or URL with a newline in it was a
+# line of its own, which a reader took for another link or control;
+# with a blank, the fields after it were anyone's guess).
+word(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] <= ' ' || s[i] == 16r7f)
+			break;
+	if(i == len s)
+		return s;
+	r := s[0:i];
+	for(; i < len s; i++) {
+		c := s[i];
+		if(c <= ' ' || c == 16r7f)
+			r += sys->sprint("%%%.2X", c);
+		else
+			r[len r] = c;
+	}
 	return r;
 }
 
@@ -1049,6 +1399,8 @@ Session.follow(s: self ref Session, n: int): string
 	a := s.links();
 	if(n < 1 || n > len a)
 		return sys->sprint("no link %d", n);
+	if(a[n-1].url == "-")
+		return s.click(a[n-1].node);	# a script acts on it
 	return navigate(s, a[n-1].url, "GET", nil, nil, Hnew);
 }
 
@@ -1232,10 +1584,15 @@ kindof(d: ref Doc, n: int): string
 	return "text";
 }
 
-field(d: ref Doc, form, n: int): ref Field
+field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 {
-	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"));
+	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"),
+		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil);
 	case f.kind {
+	"file" =>
+		for(; chosen != nil; chosen = tl chosen)
+			if((hd chosen).t0 == n)
+				f.value = (hd chosen).t1;
 	"select" =>
 		first := "";
 		got := 0;
@@ -1256,7 +1613,10 @@ field(d: ref Doc, form, n: int): ref Field
 			}
 			ops = (v, label, sel) :: ops;
 		}
-		if(!got)
+		# a select of one choice with none marked shows and sends its
+		# first; one of several with none chosen sends nothing (HTML
+		# 4.10.7, 4.10.21.4: it sent its first, a choice nobody made)
+		if(!got && !f.multiple)
 			f.value = first;
 		for(; ops != nil; ops = tl ops)
 			f.options = hd ops :: f.options;
@@ -1297,10 +1657,12 @@ Session.fields(s: self ref Session): array of ref Field
 	d := pg.doc;
 	(forms, nil, order) := formnumbers(d);
 	fl := dom->flat(d);
+	labels := labelsof(d, fl);
 	r: list of ref Field;
 	for(k := 0; k < len order; k++)
 		if(iscontrol(d, n := order[k])) {
-			f := field(d, forms[n], n);
+			f := field(d, forms[n], n, chosenof(s, pg));
+			f.label = accname(d, n, labels);
 			# a button's label, as shown: a component's is often what
 			# the page put in its slot
 			if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
@@ -1341,13 +1703,16 @@ fieldstext(a: array of ref Field): string
 	r := "";
 	for(i := 0; i < len a; i++) {
 		f := a[i];
-		name := f.name;
+		name := word(f.name);
 		if(name == "")
 			name = "-";
 		v := oneline(f.value);
 		if(f.kind == "password")
 			v = masked(v);
-		r += sys->sprint("%d %d %s %s %s", f.form, f.node, f.kind, name, v);
+		kind := f.kind;
+		if(f.multiple)
+			kind = "select-multiple";	# as HTML's type names it
+		r += sys->sprint("%d %d %s %s %s", f.form, f.node, kind, name, v);
 		if(f.checked)
 			r += " checked";
 		if(f.disabled)
@@ -1355,15 +1720,92 @@ fieldstext(a: array of ref Field): string
 		if(f.readonly)
 			r += " readonly";
 		r += "\n";
+		# what a person reads it as, where that is not already its value
+		if(f.label != "" && f.label != f.value)
+			r += "\tlabel " + oneline(f.label) + "\n";
 		for(o := f.options; o != nil; o = tl o) {
 			(v, label, sel) := hd o;
-			r += "\toption " + oneline(v) + " " + oneline(label);
+			r += "\toption " + word(v) + " " + oneline(label);
 			if(sel)
 				r += " selected";
 			r += "\n";
 		}
 	}
 	return r;
+}
+
+# The labels of a document's controls (HTML 4.10.4): a label's for names
+# a control by its id, in the label's own tree; with none, it labels the
+# first control inside it.  (node, text) pairs.
+labelsof(d: ref Doc, f: ref Dom->Flat): list of (int, string)
+{
+	ids: list of (string, int);
+	for(c := d.n - 1; c >= 1; c--)
+		if(iscontrol(d, c) && (id := d.attr(c, "id")) != "")
+			ids = (id, c) :: ids;	# in document order
+	r: list of (int, string);
+	for(m := d.n - 1; m >= 1; m--) {
+		nd := d.nodes[m];
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Tlabel)
+			continue;
+		c := 0;
+		if(d.hasattr(m, "for")) {
+			id := d.attr(m, "for");
+			for(l := ids; l != nil && c == 0; l = tl l)
+				if((hd l).t0 == id && samescope(f, (hd l).t1, m))
+					c = (hd l).t1;
+		} else
+			for(c = nextin(d, m, m); c != 0 && !iscontrol(d, c); c = nextin(d, c, m))
+				;
+		if(c != 0 && (t := squash(plaintext(d, m))) != "")
+			r = (c, t) :: r;	# in document order
+	}
+	return r;
+}
+
+# The text in n, leaving out what the controls in it show (a select's
+# options, a textarea's text, a button's label), scripts and styles.
+plaintext(d: ref Doc, n: int): string
+{
+	nd := d.nodes[n];
+	if(nd.kind == Dom->Text)
+		return nd.text;
+	if(nd.kind != Dom->Element)
+		return "";
+	case nd.tag {
+	Dom->Tselect or Dom->Ttextarea or Dom->Tbutton or Dom->Tscript or Dom->Tstyle =>
+		return "";
+	}
+	t := "";
+	for(c := nd.first; c != 0; c = d.nodes[c].next)
+		t += plaintext(d, c);
+	return t;
+}
+
+# A control's name as a person reads it, in short from accname 1.2:
+# the text of what aria-labelledby names, aria-label, its labels in
+# document order, then title and placeholder.
+accname(d: ref Doc, n: int, labels: list of (int, string)): string
+{
+	t := "";
+	if((ids := d.attr(n, "aria-labelledby")) != "") {
+		(nil, l) := sys->tokenize(ids, " \t\n");
+		for(; l != nil; l = tl l)
+			if((e := byid(d, hd l)) != 0)
+				t += " " + plaintext(d, e);
+		if((t = squash(t)) != "")
+			return t;
+	}
+	if((t = squash(d.attr(n, "aria-label"))) != "")
+		return t;
+	for(; labels != nil; labels = tl labels)
+		if((hd labels).t0 == n)
+			t += " " + (hd labels).t1;
+	if((t = squash(t)) != "")
+		return t;
+	if((t = squash(d.attr(n, "title"))) != "")
+		return t;
+	return squash(d.attr(n, "placeholder"));
 }
 
 # What a password field holds, as the page's files show it: whether it
@@ -1388,7 +1830,11 @@ Session.set(s: self ref Session, n: int, value: string): string
 	if(disabled(d, n))
 		return sys->sprint("node %d is disabled", n);
 	lock(s);
-	err := setfield(d, n, value);
+	err: string;
+	if(kindof(d, n) == "file")
+		err = choose(s, pg, n, value);
+	else
+		err = setfield(d, n, value);
 	if(err == nil)
 		update(s, pg);
 	unlock(s);
@@ -1437,10 +1883,11 @@ setfield(d: ref Doc, n: int, value: string): string
 			if(v == value && !found) {
 				d.setattr(o, "selected", "");
 				found = 1;
-			} else if(!d.hasattr(n, "multiple"))
+			} else if(!d.hasattr(n, "multiple") || value == "")
 				d.delattr(o, "selected");
 		}
-		if(!found)
+		# several may be chosen: no value is none of them
+		if(!found && !(value == "" && d.hasattr(n, "multiple")))
 			return "no option " + value;
 	"textarea" =>
 		while((c := d.nodes[n].first) != 0)
@@ -1448,12 +1895,72 @@ setfield(d: ref Doc, n: int, value: string): string
 		t := d.create(Dom->Text, nil, Dom->HTML);
 		d.settext(t, value);
 		d.append(n, t);
-	"submit" or "reset" or "button" or "image" or "file" =>
+	"submit" or "reset" or "button" or "image" =>
 		return "cannot set a " + kindof(d, n);
 	* =>
 		d.setattr(n, "value", value);
 	}
 	return nil;
+}
+
+# A file input is given a file by its name in Uploads, the directory
+# the person lends the browser's name space for the purpose (charon(1)).
+# A name is one name: nothing else the browser can read is named by it.
+# The choice is the session's, kept apart from the document, so the
+# page's scripts cannot make it, as HTML has it; it goes with the page.
+# The file is read when the form is sent.
+choose(s: ref Session, pg: ref Pg, n: int, name: string): string
+{
+	if(s.chosenpg != pg) {
+		s.chosen = nil;
+		s.chosenpg = pg;
+	}
+	l: list of (int, string);
+	for(c := s.chosen; c != nil; c = tl c)
+		if((hd c).t0 != n)
+			l = hd c :: l;
+	s.chosen = l;
+	if(name == "")
+		return nil;
+	if(name == "." || name == ".." || contains(name, "/") || name[0] == '#')
+		return "a file is named by its name in " + Uploads + " alone";
+	(ok, dir) := sys->stat(Uploads + "/" + name);
+	if(ok < 0)
+		return sys->sprint("no file %s in %s: %r", name, Uploads);
+	if(dir.mode & Sys->DMDIR)
+		return name + " is a directory";
+	if(dir.length > big Maxupload)
+		return name + " is larger than " + string Maxupload + " bytes";
+	s.chosen = (n, name) :: s.chosen;
+	return nil;
+}
+
+chosenof(s: ref Session, pg: ref Pg): list of (int, string)
+{
+	if(s.chosenpg != pg)
+		return nil;
+	return s.chosen;
+}
+
+Uploads: con "/n/upload";
+Maxupload: con 64*1024*1024;
+
+# a chosen file's bytes, read as the form is sent
+upload(name: string): (array of byte, string)
+{
+	fd := sys->open(Uploads + "/" + name, Sys->OREAD);
+	if(fd == nil)
+		return (nil, sys->sprint("cannot open %s: %r", name));
+	(ok, dir) := sys->fstat(fd);
+	if(ok < 0 || dir.length > big Maxupload)
+		return (nil, name + " is larger than " + string Maxupload + " bytes");
+	b := array[int dir.length] of byte;
+	got := 0;
+	while(got < len b && (m := sys->read(fd, b[got:], len b - got)) > 0)
+		got += m;
+	if(got < len b)
+		return (nil, sys->sprint("%s: read %d of %d bytes: %r", name, got, len b));
+	return (b, nil);
 }
 
 Session.submit(s: self ref Session, form, submitter: int): string
@@ -1462,7 +1969,7 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	if(pg == nil)
 		return "no page";
 	d := pg.doc;
-	(forms, fnode, order) := formnumbers(d);
+	(nil, fnode, nil) := formnumbers(d);
 	if(form < 1 || form >= len fnode)
 		return sys->sprint("no form %d", form);
 	fe := fnode[form];
@@ -1471,6 +1978,166 @@ Session.submit(s: self ref Session, form, submitter: int): string
 		if(ask(s, ref Event.Submit(fe, submitter, reply), reply) || s.pg != pg)
 			return nil;
 	}
+	# read after the page's submit event, which may have changed it
+	(r, err) := formreq(d, form, submitter, chosenof(s, pg));
+	if(err != nil)
+		return err;
+	if((err = secretcheck(s, pg, form, r)) != nil)
+		return err;
+	if(r.method == "POST") {
+		if((err = gatecheck(s, r)) != nil)
+			return err;
+		if(r.enctype == "multipart/form-data") {
+			(ctype, body, merr) := multipart(r.fields);
+			if(merr != nil)
+				return "form not sent: " + merr;
+			return navigate(s, r.url, "POST", ctype, body, Hnew);
+		}
+		return navigate(s, r.url, "POST", r.enctype, array of byte urlencoded(r.fields), Hnew);
+	}
+	return navigate(s, r.url, "GET", nil, nil, Hnew);
+}
+
+Session.signin(s: self ref Session, form: int, user: string): string
+{
+	pg := s.pg;
+	if(pg == nil)
+		return "no page";
+	d := pg.doc;
+	(forms, fnode, order) := formnumbers(d);
+	if(form < 1 || form >= len fnode)
+		return sys->sprint("no form %d", form);
+	(r, err) := formreq(d, form, 0, chosenof(s, pg));
+	if(err != nil)
+		return err;
+	if(r.method != "POST")
+		return "not filled: a password goes only into a form sent by POST";
+	if(lower(scheme(d.url)) != "https" || lower(scheme(r.url)) != "https")
+		return "not filled: a password goes only into an https page's form sent over https";
+	host := urlhost(d.url);
+	if(host == nil || urlhost(r.url) != host)
+		return "not filled: the form is sent to " + urlhost(r.url) + ", not to the page's host " + host;
+	pw := 0;
+	uf := 0;
+	for(i := 0; i < len order; i++) {
+		n := order[i];
+		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
+			continue;
+		case kindof(d, n) {
+		"password" =>
+			if(pw != 0)
+				return "not filled: the form has two password fields (a new password?)";
+			pw = n;
+		"text" or "email" =>
+			if(pw == 0)
+				uf = n;
+		}
+	}
+	if(pw == 0)
+		return "not filled: the form has no password field";
+	for(i = 0; i < len user; i++)
+		if(user[i] <= ' ' || user[i] == '\'' || user[i] == '=' || user[i] == 16r7f)
+			return "not filled: a user name is one word";
+	spec := "proto=pass service=web dom=" + host;
+	if(user != "")
+		spec += " user=" + user;
+	fac := load Factotum Factotum->PATH;
+	if(fac == nil)
+		return sys->sprint("not filled: cannot load factotum: %r");
+	fac->init();
+	(u, p) := fac->getuserpasswd(spec);
+	if(p == nil)
+		return sys->sprint("not filled: no key %s in factotum: %r", spec);
+	if(uf != 0 && u != "") {
+		if((err = s.set(uf, u)) != nil)
+			return err;
+	}
+	if((err = s.set(pw, p)) != nil)
+		return err;
+	lock(s);
+	if(s.filledpg != pg)
+		s.filled = nil;
+	s.filledpg = pg;
+	s.filled = pw :: s.filled;
+	s.filledhost = host;
+	unlock(s);
+	return nil;
+}
+
+# a form holding what signin filled is sent by POST over https to the
+# host whose key it was, and nowhere else (another button's formaction
+# or formmethod could send it elsewhere, or put it in a URL)
+secretcheck(s: ref Session, pg: ref Pg, form: int, r: ref Formreq): string
+{
+	if(s.filledpg != pg || s.filled == nil)
+		return nil;
+	(forms, nil, nil) := formnumbers(pg.doc);
+	for(l := s.filled; l != nil; l = tl l) {
+		n := hd l;
+		if(n >= len forms || forms[n] != form)
+			continue;
+		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost)
+			return "form not sent: it holds the password of " + s.filledhost + ", which goes only to it, by POST over https";
+	}
+	return nil;
+}
+
+# a URL's host, in lower case, without user or port; nil if it has
+# anything a host name or address has not
+urlhost(u: string): string
+{
+	for(i := 0; i + 2 < len u; i++)
+		if(u[i] == ':') {
+			if(u[i+1] != '/' || u[i+2] != '/')
+				return nil;
+			u = u[i+3:];
+			break;
+		}
+	for(i = 0; i < len u; i++)
+		if(u[i] == '/' || u[i] == '?' || u[i] == '#') {
+			u = u[0:i];
+			break;
+		}
+	for(i = len u - 1; i >= 0; i--)
+		if(u[i] == '@') {
+			u = u[i+1:];
+			break;
+		}
+	if(u != nil && u[0] == '[') {
+		for(i = 0; i < len u; i++)
+			if(u[i] == ']')
+				break;
+		u = u[0:i+1];
+	} else
+		for(i = 0; i < len u; i++)
+			if(u[i] == ':') {
+				u = u[0:i];
+				break;
+			}
+	u = lower(u);
+	for(i = 0; i < len u; i++) {
+		c := u[i];
+		if(!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '[' || c == ']' || c == ':'))
+			return nil;
+	}
+	return u;
+}
+
+# A form's submission, as HTML has it made (§4.10.21.3): where, how, and
+# the entries, in the document's order.  A GET's url carries them.
+Formreq: adt {
+	method:	string;	# GET or POST
+	url:	string;
+	enctype:	string;	# a POST's
+	fields:	list of (string, string, string);	# name, value, kind: "file", "password" or ""
+};
+
+formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref Formreq, string)
+{
+	(forms, fnode, order) := formnumbers(d);
+	if(form < 1 || form >= len fnode)
+		return (nil, sys->sprint("no form %d", form));
+	fe := fnode[form];
 	action := d.attr(fe, "action");
 	method := lower(d.attr(fe, "method"));
 	if(submitter > 0 && submitter < d.n) {
@@ -1484,43 +2151,405 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	url := d.url;
 	if(action != "")
 		url = resolve(d.url, action);
-	q := "";
+	enctype := lower(d.attr(fe, "enctype"));
+	if(submitter > 0 && submitter < d.n && d.hasattr(submitter, "formenctype"))
+		enctype = lower(d.attr(submitter, "formenctype"));
+	post := method == "post";
+	multi := post && enctype == "multipart/form-data";
+	q: list of (string, string, string);	# reversed
 	for(i := 0; i < len order; i++) {
 		n := order[i];
 		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
 			continue;
-		f := field(d, form, n);
+		f := field(d, form, n, chosen);
 		if(f.name == "")
 			continue;
 		case f.kind {
 		"submit" or "image" =>
 			if(n != submitter)
 				continue;
-			q = pair(q, f.name, f.value);
-		"reset" or "button" or "file" =>
+			q = (f.name, f.value, "") :: q;
+		"file" =>
+			# multipart: the file, or a part saying none is chosen, as
+			# a browser's does; otherwise its name alone (HTML 4.10.21.4)
+			if(multi)
+				q = (f.name, f.value, "file") :: q;
+			else
+				q = (f.name, f.value, "") :: q;
+		"reset" or "button" =>
 			continue;
 		"checkbox" or "radio" =>
 			if(f.checked)
-				q = pair(q, f.name, f.value);
+				q = (f.name, f.value, "") :: q;
 		"select" =>
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
-					q = pair(q, f.name, (hd o).t0);
-			if(f.options != nil && !anyselected(f.options))
-				q = pair(q, f.name, f.value);
+					q = (f.name, (hd o).t0, "") :: q;
+			if(f.options != nil && !anyselected(f.options) && !f.multiple)
+				q = (f.name, f.value, "") :: q;
+		"password" =>
+			q = (f.name, f.value, "password") :: q;
 		* =>
-			q = pair(q, f.name, f.value);
+			q = (f.name, f.value, "") :: q;
 		}
 	}
-	if(method == "post")
-		return navigate(s, url, "POST", "application/x-www-form-urlencoded", array of byte q, Hnew);
+	fl: list of (string, string, string);
+	for(; q != nil; q = tl q)
+		fl = hd q :: fl;
+	if(post) {
+		if(!multi)
+			enctype = "application/x-www-form-urlencoded";
+		return (ref Formreq("POST", url, enctype, fl), nil);
+	}
 	u := unfrag(url);
 	for(i = 0; i < len u; i++)
 		if(u[i] == '?') {
 			u = u[0:i];
 			break;
 		}
-	return navigate(s, u + "?" + q, "GET", nil, nil, Hnew);
+	return (ref Formreq("GET", u + "?" + urlencoded(fl), nil, fl), nil);
+}
+
+urlencoded(fl: list of (string, string, string)): string
+{
+	qs := "";
+	for(; fl != nil; fl = tl fl)
+		qs = pair(qs, (hd fl).t0, (hd fl).t1);
+	return qs;
+}
+
+# The form a command would submit, and by which control: (0, 0) for one
+# that submits none.  A click as Session.click takes it, up the tree to
+# a submit button of a form, or through a label to its control.
+cmdform(d: ref Doc, cmd: string): (int, int)
+{
+	(nil, w) := sys->tokenize(cmd, " \t");
+	if(w == nil)
+		return (0, 0);
+	case hd w {
+	"submit" =>
+		if(tl w == nil)
+			return (0, 0);
+		f := int hd tl w;
+		b := 0;
+		if(tl tl w != nil)
+			b = int hd tl tl w;
+		return (f, b);
+	"click" =>
+		if(tl w == nil)
+			return (0, 0);
+		return clickform(d, int hd tl w, 0);
+	}
+	return (0, 0);
+}
+
+clickform(d: ref Doc, n, depth: int): (int, int)
+{
+	if(n <= 0 || n >= d.n || depth > 4)
+		return (0, 0);
+	f := dom->flat(d);
+	for(m := n; m > 1; m = shownparent(d, f, m)) {
+		nd := d.nodes[m];
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
+			continue;
+		case nd.tag {
+		Dom->Ta or Dom->Tarea =>
+			if(d.hasattr(m, "href"))
+				return (0, 0);
+		Dom->Tlabel =>
+			if((id := d.attr(m, "for")) != nil) {
+				for(c := 1; c < d.n; c++)
+					if(iscontrol(d, c) && d.attr(c, "id") == id && samescope(f, c, m))
+						return clickform(d, c, depth+1);
+			}
+			for(c := nextin(d, m, m); c != 0; c = nextin(d, c, m))
+				if(iscontrol(d, c))
+					return clickform(d, c, depth+1);
+		Dom->Tinput or Dom->Tbutton =>
+			if(disabled(d, m))
+				return (0, 0);
+			case kindof(d, m) {
+			"submit" or "image" =>
+				(forms, nil, nil) := formnumbers(d);
+				return (forms[m], m);
+			}
+			return (0, 0);
+		Dom->Tsummary =>
+			return (0, 0);
+		}
+	}
+	return (0, 0);
+}
+
+Session.request(s: self ref Session, cmd: string): string
+{
+	pg := s.pg;
+	if(pg == nil)
+		return "";
+	d := pg.doc;
+	(form, submitter) := cmdform(d, cmd);
+	if(form <= 0)
+		return "";
+	(r, err) := formreq(d, form, submitter, chosenof(s, pg));
+	if(err != nil || r.method != "POST")
+		return "";
+	t := "POST " + word(r.url) + "\n" + "enctype " + r.enctype + "\n";
+	for(l := r.fields; l != nil; l = tl l) {
+		(name, value, kind) := hd l;
+		case kind {
+		"password" =>
+			value = masked(value);
+		"file" =>
+			if(value == "")
+				value = "(no file)";
+			else
+				value = "file " + value + " from " + Uploads;
+		}
+		t += "field " + word(name) + " " + oneline(value) + "\n";
+	}
+	lock(s);
+	if(s.gatekey == nil)
+		s.gatekey = newkey();
+	nonce := string ++approvals;
+	s.issued = nonce :: firstn(s.issued, Maxissued-1);
+	a := nonce + "." + reqmac(s.gatekey, nonce, r);
+	unlock(s);
+	return t + "approval " + a + "\n";
+}
+
+approvals := 0;
+Maxissued: con 16;
+
+Session.gateon(s: self ref Session)
+{
+	s.gate = 1;
+}
+
+Session.approve(s: self ref Session, approval: string)
+{
+	setapproval(s, approval, 0);
+}
+
+Session.byperson(s: self ref Session)
+{
+	setapproval(s, nil, 1);
+}
+
+# kept by process: a command's approval is its own, not that of another
+# command running beside it (the window's and the files')
+setapproval(s: ref Session, a: string, person: int)
+{
+	pid := sys->pctl(0, nil);
+	lock(s);
+	l: list of (int, string, int);
+	for(al := s.approvals; al != nil; al = tl al)
+		if((hd al).t0 != pid)
+			l = hd al :: l;
+	if(a != nil || person)
+		l = (pid, a, person) :: l;
+	s.approvals = l;
+	unlock(s);
+}
+
+# A POST of a gated session: let go only with the approval the command
+# carries, issued by request for this request exactly; it is used up.
+gatecheck(s: ref Session, r: ref Formreq): string
+{
+	if(!s.gate)
+		return nil;
+	pid := sys->pctl(0, nil);
+	a := "";
+	lock(s);
+	l: list of (int, string, int);
+	for(al := s.approvals; al != nil; al = tl al) {
+		(p, ap, person) := hd al;
+		if(p != pid)
+			l = hd al :: l;
+		else if(person) {
+			unlock(s);
+			return nil;	# the person at the window sends it
+		} else
+			a = ap;
+	}
+	s.approvals = l;
+	if(a == "") {
+		unlock(s);
+		return "form not sent: a post needs the user's approval (request)";
+	}
+	(nonce, mac) := splitdot(a);
+	found := 0;
+	rest: list of string;
+	for(il := s.issued; il != nil; il = tl il)
+		if(hd il == nonce && !found)
+			found = 1;
+		else
+			rest = hd il :: rest;
+	s.issued = nil;
+	for(; rest != nil; rest = tl rest)
+		s.issued = hd rest :: s.issued;
+	ok := found && s.gatekey != nil && mac == reqmac(s.gatekey, nonce, r);
+	unlock(s);
+	if(!ok)
+		return "form not sent: it is not the request approved";
+	return nil;
+}
+
+splitdot(a: string): (string, string)
+{
+	for(i := 0; i < len a; i++)
+		if(a[i] == '.')
+			return (a[0:i], a[i+1:]);
+	return (a, "");
+}
+
+firstn(l: list of string, n: int): list of string
+{
+	r: list of string;
+	for(; l != nil && n > 0; l = tl l) {
+		r = hd l :: r;
+		n--;
+	}
+	l = nil;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+newkey(): array of byte
+{
+	if(random == nil)
+		random = load Random Random->PATH;
+	if(random == nil)
+		raise "fail:cannot load Random";
+	return random->randombuf(Random->ReallyRandom, 32);
+}
+
+# HMAC-SHA-256 under the session's key of the nonce and the request:
+# every part counted, so none can be moved into another
+reqmac(key: array of byte, nonce: string, r: ref Formreq): string
+{
+	if(keyring == nil)
+		keyring = load Keyring Keyring->PATH;
+	b := array of byte (counted(nonce) + counted(r.method) + counted(r.url) + counted(r.enctype));
+	st := keyring->hmac_sha256(b, len b, key, nil, nil);
+	for(l := r.fields; l != nil; l = tl l) {
+		(name, value, kind) := hd l;
+		b = array of byte (counted(name) + counted(value) + counted(kind));
+		st = keyring->hmac_sha256(b, len b, key, nil, st);
+	}
+	dig := array[Keyring->SHA256dlen] of byte;
+	keyring->hmac_sha256(nil, 0, key, dig, st);
+	h := "";
+	for(i := 0; i < len dig; i++)
+		h += sys->sprint("%.2ux", int dig[i]);
+	return h;
+}
+
+counted(s: string): string
+{
+	return string len array of byte s + ":" + s;
+}
+
+# multipart/form-data (RFC 7578), as HTML has a form encoded: a part a
+# field, its name with quotes and line ends written %XX
+multipart(fl: list of (string, string, string)): (string, array of byte, string)
+{
+	files: list of array of byte;	# each chosen file's, in order
+	for(l := fl; l != nil; l = tl l) {
+		(nil, value, kind) := hd l;
+		if(kind == "file" && value != "") {
+			(b, err) := upload(value);
+			if(err != nil)
+				return (nil, nil, err);
+			files = b :: files;
+		}
+	}
+	files = revbytes(files);
+	bound := "----charon";
+	for(;;) {
+		bound += sys->sprint("%.8ux", sys->millisec() * 40503 + len bound);
+		clash := 0;
+		for(l = fl; l != nil; l = tl l)
+			if(contains((hd l).t1, bound))
+				clash = 1;
+		for(f := files; f != nil; f = tl f)
+			if(contains(string hd f, bound))
+				clash = 1;
+		if(!clash)
+			break;
+	}
+	parts: list of array of byte;
+	n := 0;
+	for(; fl != nil; fl = tl fl) {
+		(name, value, kind) := hd fl;
+		h := "--" + bound + "\r\nContent-Disposition: form-data; name=\"" + partname(name) + "\"";
+		data := array of byte value;
+		if(kind == "file") {
+			h += "; filename=\"" + partname(value) + "\"\r\nContent-Type: " + filetype(value);
+			data = nil;
+			if(value != "") {
+				data = hd files;
+				files = tl files;
+			}
+		}
+		parts = array of byte (h + "\r\n\r\n") :: parts;
+		parts = data :: parts;
+		parts = array of byte "\r\n" :: parts;
+	}
+	parts = array of byte ("--" + bound + "--\r\n") :: parts;
+	for(p := parts; p != nil; p = tl p)
+		n += len hd p;
+	b := array[n] of byte;
+	for(p = parts; p != nil; p = tl p) {
+		n -= len hd p;
+		b[n:] = hd p;
+	}
+	return ("multipart/form-data; boundary=" + bound, b, nil);
+}
+
+revbytes(l: list of array of byte): list of array of byte
+{
+	r: list of array of byte;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+# a file's type by its name, for the sites that look at it
+filetype(name: string): string
+{
+	ext := "";
+	for(i := len name - 1; i >= 0 && name[i] != '.'; i--)
+		;
+	if(i >= 0)
+		ext = lower(name[i+1:]);
+	case ext {
+	"txt" => return "text/plain";
+	"html" or "htm" => return "text/html";
+	"csv" => return "text/csv";
+	"pdf" => return "application/pdf";
+	"png" => return "image/png";
+	"jpg" or "jpeg" => return "image/jpeg";
+	"gif" => return "image/gif";
+	"webp" => return "image/webp";
+	"svg" => return "image/svg+xml";
+	"json" => return "application/json";
+	"zip" => return "application/zip";
+	}
+	return "application/octet-stream";
+}
+
+partname(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'"' =>	r += "%22";
+		'\r' =>	r += "%0D";
+		'\n' =>	r += "%0A";
+		* =>	r[len r] = s[i];
+		}
+	return r;
 }
 
 anyselected(l: list of (string, string, int)): int
@@ -1733,7 +2762,11 @@ pseudo(pg: ref Pg, n: int, b: ref Box): int
 		return 0;
 	return c.before != nil && b.st == c.before[n] ||
 		c.after != nil && b.st == c.after[n] ||
-		c.marker != nil && b.st == c.marker[n];
+		c.marker != nil && b.st == c.marker[n] ||
+		c.scrollmarker != nil && b.st == c.scrollmarker[n] ||
+		c.smgroup != nil && b.st == c.smgroup[n] ||
+		c.colmarker != nil && (cm := c.colmarker[n]) != nil && (b.st == cm[0] || b.st == cm[1]) ||
+		c.sbutton != nil && (sb := c.sbutton[n]) != nil && (b.st == sb[0] || b.st == sb[1] || b.st == sb[2] || b.st == sb[3]);
 }
 
 # An inline box's area, in page coordinates: a box has no extent of its
@@ -2072,8 +3105,11 @@ Session.click(s: self ref Session, n: int): string
 		return nil;
 	}
 	# up the tree as shown: a component's text given to a slot in its
-	# shadow tree is in what holds the slot (a label, a link)
+	# shadow tree is in what holds the slot (a label, a link); made with
+	# the lock, so that the page's scripts are not changing the tree
+	lock(s);
 	f := dom->flat(d);
+	unlock(s);
 	for(m := n; m > 1; m = shownparent(d, f, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
@@ -2468,6 +3504,7 @@ Realm: adt {
 	sels:	list of (string, array of ref Css->Sel);	# selectors parsed, most recent first
 	imaging:	int;	# the page's images are being fetched
 	pics:	list of string;	# the images fetched or being fetched for it
+	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 };
 
 Req: adt {
@@ -2481,6 +3518,7 @@ Req: adt {
 		body:	array of byte;
 	Scroll =>
 		y:	int;
+	Loaded =>
 	Quit =>
 	}
 };
@@ -2547,7 +3585,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, nil);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
@@ -2581,8 +3619,6 @@ jsshared: ref Js->Shared;
 
 realmrun(r: ref Realm, pidc: chan of int)
 {
-	if(jsshared == nil)
-		jsshared = ref Js->Shared(nil, nil);
 	# a group of its own before it is known: endrealm kills r.pid's
 	# group, and until the engine confined the realm (its own new
 	# group, in confine) that was the browser's.  A page left while its
@@ -2596,9 +3632,10 @@ realmrun(r: ref Realm, pidc: chan of int)
 		if(pjs == nil)
 			err = sys->sprint("cannot load %s: %r", Js->PATH);
 		else {
+			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, hnavigate, hscroll, hconsole, jsshared);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -2608,6 +3645,63 @@ realmrun(r: ref Realm, pidc: chan of int)
 	if(err != nil)
 		sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
 	dropealm(r);
+}
+
+# The emulator's heap is one pool, every program's.  A page's scripts
+# that fill it leave none for the page's pictures, the window, or
+# anything else running (bbc.com/news, some loads: 1 GB in ten seconds,
+# then no images, and Tk's own process killed).  The engine cannot see
+# the pool (a realm has no devices), so it is watched here, and realms
+# are told how full it is (Shared.lowmem): tight with less than a third
+# free, when they collect sooner; nearly full with less than a fifth,
+# when the one that holds a great deal collects and, if that was not
+# enough, ends (jsval.b's lowmemcheck); and with less than a twelfth,
+# when it ends at once.  Nearly full, the code kept of the session's
+# scripts for its later pages is let go too (180 MB after one news
+# site's page): the pages shown keep theirs, the next compiles its own.
+Memevery: con 100;	# ms
+Memtight: con 3;
+Memreserve: con 5;
+Memfloor: con 48*1024*1024;
+Memlast: con 12;
+Memlastfloor: con 16*1024*1024;
+
+memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
+{
+	buf := array[2048] of byte;
+	for(;;) {
+		sys->sleep(Memevery);
+		n := sys->pread(fd, buf, len buf, big 0);
+		if(n <= 0)
+			continue;
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines) {
+			(nf, f) := sys->tokenize(hd lines, " \t");
+			if(nf < 8 || hd tl tl tl tl tl tl tl f != "heap")
+				continue;
+			cur := big hd f;
+			max := big hd tl f;
+			if(max <= big 0)
+				continue;
+			free := max - cur;
+			reserve := max / big Memreserve;
+			if(reserve < big Memfloor)
+				reserve = big Memfloor;
+			last := max / big Memlast;
+			if(last < big Memlastfloor)
+				last = big Memlastfloor;
+			lm := 0;
+			if(free < last)
+				lm = 3;
+			else if(free < reserve)
+				lm = 2;
+			else if(free < max / big Memtight)
+				lm = 1;
+			if(lm >= 2 && sh.lowmem < 2)
+				sh.pages = nil;
+			sh.lowmem = lm;
+		}
+	}
 }
 
 # for testing the engine: /env/jsstress, its collector runs every n
@@ -2775,13 +3869,13 @@ endrealm(s: ref Session)
 		return;
 	alt {
 	r.events <-= ref Event.Quit =>
-		spawn reap(r.pid);
+		;
 	* =>
 		# if it holds the session's lock, or takes it before it
 		# goes, the next to want it takes it back (lock)
 		killgrp(r.pid);
-		rmshadow(r.pid);
 	}
+	spawn reap(r);
 	dropealm(r);
 }
 
@@ -2796,16 +3890,44 @@ endrealm(s: ref Session)
 # group, which was the reaper's: the realm quit, but its sleepers, each
 # stuck telling it of a timer, were never killed, and held the page's
 # heap (130 MB of bbc.com's) for as long as emu ran.
-reap(g: int)
+#
+# A realm that was killed, there or here (its page left while a task of
+# its scripts ran, which is most pages left while they load), ran none
+# of its engine's shutdown, and an engine holds itself: its tables of
+# its own functions refer to the module, the module to them.  Nothing
+# but the collector frees that, three times round the whole heap, and
+# until then everything the page's scripts made stays: pages clicked
+# through one after another, each left busy, filled 1 GB with engines
+# nothing ran.  Once its processes are gone its engine is shut down
+# from here, which lets go all it made at once.
+reap(r: ref Realm)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
+	g := r.pid;
 	for(i := 0; i < 50 && alive(g); i++)
 		sys->sleep(100);
 	if(alive(g))
 		killgrp(g);
-	else if((m := ingroup(g)) > 0)
-		killgrp(m);
+	else {
+		m := ingroup(g);
+		if(m > 0)
+			killgrp(m);
+	}
 	rmshadow(g);
+	# Whatever was left of it was killed just now, and a killed process
+	# runs no more of the engine: it is gone, or it is in a system call
+	# (a fetch waiting on the network, for as long as that takes) and
+	# goes when that returns.  So the engine is not waited for.
+	js := r.js;
+	r.js = nil;
+	if(js != nil) {
+		{
+			js->shutdown();
+		} exception {
+		"*" =>
+			;
+		}
+	}
 }
 
 # a process in group g, or 0
@@ -2906,15 +4028,31 @@ realmhelper(r: ref Realm)
 		q := <-r.reqs;
 		pick rq := q {
 		Quit =>
+			# what the realm started (its timers' sleepers, its
+			# fetches) goes with it, however it ended: a realm that
+			# ended itself (out of memory) is not endrealm's to reap,
+			# and while one of them lives so does all it made
+			spawn reap(r);
 			return;
 		Changed =>
+			# laid out now rather than at the next paint, so images
+			# its scripts asked for (an img's src set) are sent for
+			if(r.imaging && trylock(s, 100)) {
+				if(r.pg == s.pg)
+					laidout(r);
+				unlock(s);
+			}
 			event(s, "update");
+		Loaded =>
+			event(s, "loaded " + r.pg.url);
 		Navigate =>
 			hist := Hnew;
 			if(rq.replace)
 				hist = Hnone;
 			e: string;
-			if(rq.method == "POST")
+			if(rq.method == "POST" && s.gate)
+				e = "a script's post is not sent: a gated session posts only a form the user approved";
+			else if(rq.method == "POST")
 				e = navigate(s, rq.url, "POST", rq.ctype, rq.body, hist);
 			else
 				e = navigate(s, rq.url, "GET", nil, nil, hist);
@@ -3081,6 +4219,53 @@ isalnum(c: int): int
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '-';
 }
 
+# a script focused element n (0: none): :focus and :focus-within match
+# otherwise, which the journal of changes does not say; the whole
+# document is restyled (focus moves seldom)
+hfocus(id, n: int)
+{
+	r := realmbyid(id);
+	if(r == nil || n < 0 || n >= r.pg.doc.n || r.pg.env.focus == n)
+		return;
+	r.pg.env.focus = n;
+	d := r.pg.doc;
+	d.changed = nil;
+	d.kids = nil;
+	d.nchanged = -1;
+	d.gen++;
+}
+
+# Element n's image as the page has it: 0, not here yet; 1, here, with
+# its natural size; 2, it failed.  From the tree as last laid out, and
+# not yet when the document has changed since (the element's source may
+# have: the helper lays the page out after each task that changed it,
+# and sends for what is new).  A page's scripts wait for an image's load
+# event, or look at its complete and naturalWidth, before they show it:
+# BBC lays a grey placeholder over each picture until then, and with
+# complete true and a natural width of 0, which is a broken image's,
+# left it there.
+himage(id, n: int): (int, int, int)
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n || r.pg.root == nil || r.pg.doc.gen != r.laidout)
+		return (0, 0, 0);
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+		b := hd l;
+		if(b.url == nil)
+			continue;
+		for(pl := r.pg.pics; pl != nil; pl = tl pl) {
+			pic := hd pl;
+			if(pic.url != b.url)
+				continue;
+			if(pic.img != nil || pic.svg != nil)
+				return (1, pic.nw, pic.nh);
+			return (2, 0, 0);
+		}
+		return (0, 0, 0);
+	}
+	return (0, 0, 0);
+}
+
 hbox(id, n: int): (int, int, int, int, int)
 {
 	r := realmbyid(id);
@@ -3102,9 +4287,50 @@ hbox(id, n: int): (int, int, int, int, int)
 				u = u.combine(hd fr);
 			return (1, cssn(u.min.x), cssn(u.min.y), cssn(u.dx()), cssn(u.dy()));
 		}
-		return (1, cssn(absx(b)), cssn(absy(b)), cssn(b.w), cssn(b.h));
+		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
+		return (1, cssn(x), cssn(y), cssn(w), cssn(h));
 	}
 	return (0, 0, 0, 0, 0);
+}
+
+# a rectangle of a box's tree in the page's coordinates: a box inside an
+# orthogonal shell's content is laid out turned, in a tree of its own
+# (the content's root has no parent), so it is turned back as the shell
+# paints it, out through each shell it is in
+physrect(root, b: ref Layout->Box, x, y, w, h: int): (int, int, int, int)
+{
+	for(;;) {
+		t := b;
+		while(t.parent != nil)
+			t = t.parent;
+		if(t == root)
+			break;
+		s := shellof(root, t);
+		if(s == nil)
+			break;
+		ox := absx(s) + s.bl + s.pl;
+		oy := absy(s) + s.bt + s.pt;
+		if(t.st.wmode != Style->WMhtb)
+			(x, y, w, h) = (ox + t.h - (y + h), oy + x, h, w);
+		else
+			(x, y, w, h) = (ox + y, oy + t.w - (x + w), h, w);
+		b = s;
+	}
+	return (x, y, w, h);
+}
+
+# the shell whose content is the tree t
+shellof(b, t: ref Layout->Box): ref Layout->Box
+{
+	if(b.orth == t)
+		return b;
+	s: ref Layout->Box;
+	if(b.orth != nil && (s = shellof(b.orth, t)) != nil)
+		return s;
+	for(i := 0; i < len b.kids; i++)
+		if((s = shellof(b.kids[i], t)) != nil)
+			return s;
+	return nil;
 }
 
 hcomputed(id, n: int, prop: string): string
@@ -3133,6 +4359,17 @@ hcomputed(id, n: int, prop: string): string
 		return "";
 	if(prefix(prop, "--"))
 		return css->tostring(st.vars.get(prop));
+	# a grid's track listing is its used one (Grid 2 §7.2.6)
+	if(prop == "grid-template-columns" || prop == "grid-template-rows") {
+		laidout(r);
+		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+			if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
+				v := layout->gridlisting(hd l, prop == "grid-template-columns", page->dpr());
+				if(v != nil)
+					return v;
+				break;
+			}
+	}
 	# a side's margin, padding or border width: one of the dump's four
 	# (top, right, bottom, left)
 	short := prop;
@@ -3160,12 +4397,28 @@ hcomputed(id, n: int, prop: string): string
 			for(k := 0; k < side; k++)
 				vl = tl vl;
 			x := hd vl;
+			if(short == "margin" && (len x < 2 || x[len x - 2:] != "px") && (u := usedmargin(r, n, side)) != nil)
+				return u;	# auto or a percentage: the used value (CSSOM �9's resolved value; auto-margins-001)
 			if(short == "border-width")
 				x += "px";
 			return csspx(x);
 		}
 	}
 	return "";
+}
+
+# element n's used margin on a side, nil when it has no box
+usedmargin(r: ref Realm, n, side: int): string
+{
+	laidout(r);
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+		b := hd l;
+		if(pseudo(r.pg, n, b))
+			continue;
+		m := array[] of {b.mt, b.mr, b.mb, b.ml};
+		return csspx(sys->sprint("%dpx", m[side]));
+	}
+	return nil;
 }
 
 sidenames := array[] of {"top", "right", "bottom", "left"};
@@ -3325,11 +4578,79 @@ hviewport(id: int): (int, int, int, int)
 	return (cssn(r.s.width), cssn(r.s.height), 0, cssn(r.s.scroll));
 }
 
+# element n's scroll container (CSSOM View's scrollTop and the like):
+# its box scrolled now, and the offset kept for the next layout
+helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n)
+		return (-1, -1, -1, -1, -1, -1);
+	laidout(r);
+	b: ref Layout->Box;
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+		if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
+			if(b == nil)
+				b = hd l;
+			(nil, nil, cw, nil, sw, nil) := layout->scrollof(hd l);
+			if(cw != 0 || sw != 0) {
+				b = hd l;	# the one that scrolls, not a box around it and its ::scroll-marker-group (scroll-buttons-disabled-vertical-ltr)
+				break;
+			}
+		}
+	if(b == nil)
+		return (-1, -1, -1, -1, -1, -1);
+	if(set) {
+		d := page->dpr();
+		if(!isscrollbox(b))
+			return (-1, -1, -1, -1, -1, -1);
+		# (negative where its origin is at its right or bottom: rtl)
+		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));
+		sl: list of (int, int, int);
+		for(o := r.pg.scrolls; o != nil; o = tl o)
+			if((hd o).t0 != n)
+				sl = hd o :: sl;
+		if(ax != 0 || ay != 0)
+			sl = (n, ax, ay) :: sl;
+		r.pg.scrolls = sl;
+		if(b.st.ellipsis)
+			r.pg.doc.gen++;	# its text-overflow is where its lines end as scrolled: laid out again (text-overflow-string-in-textarea-scrolled)
+		r.pg.scrolled();
+		hchanged(id);
+	}
+	(sx, sy, cw, ch, sw, sh) := layout->scrollof(b);
+	if(cw == 0 && sw == 0 && !set && !isscrollbox(b))
+		return (-1, -1, -1, -1, -1, -1);
+	return (cssn(sx), cssn(sy), cssn(cw), cssn(ch), cssn(sw), cssn(sh));
+}
+
+isscrollbox(b: ref Layout->Box): int
+{
+	return b.st.overflowx != Style->Ovisible && b.st.overflowx != Style->Oclip ||
+		b.st.overflowy != Style->Ovisible && b.st.overflowy != Style->Oclip;
+}
+
 hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array of byte)
 {
 	r := realmbyid(id);
 	if(r != nil)
 		r.reqs <-= ref Req.Navigate(url, replace, method, ctype, body);
+}
+
+hloaded(id: int)
+{
+	r := realmbyid(id);
+	if(r != nil)
+		alt {
+		r.reqs <-= ref Req.Loaded =>
+			;
+		* =>
+			spawn sendloaded(r);	# the helper is busy: told when it is not
+		}
+}
+
+sendloaded(r: ref Realm)
+{
+	r.reqs <-= ref Req.Loaded;
 }
 
 hscroll(id, nil, y: int)

@@ -88,8 +88,8 @@ Runnable: module
 # ── Categories ─────────────────────────────────────────────────
 
 # What the system does first, how it looks last.
-CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatTheme, CatNetwork: con iota;
-NCATS: con 13;
+CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork: con iota;
+NCATS: con 14;
 
 catnames := array[] of {
 	"LLM Service",
@@ -103,6 +103,7 @@ catnames := array[] of {
 	"Auditing",
 	"Snapshots",
 	"Web Pages",
+	"Speech",
 	"Theme",
 	"Network",
 };
@@ -122,6 +123,7 @@ catshortnames := array[] of {
 	"audit",
 	"snapshots",
 	"web",
+	"speech",
 	"theme",
 	"network",
 };
@@ -243,12 +245,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	# flags / arguments — launchers should not crash settings if a future
 	# build of lucibridge passes options this version doesn't understand.
 	startcat := CatLLM;
+	asked := 0;
 	if(argv != nil)
 		argv = tl argv;	# drop progname
 	while(argv != nil) {
 		a := hd argv;
 		argv = tl argv;
 		if(a == "-c" && argv != nil) {
+			asked = 1;
 			name := hd argv;
 			argv = tl argv;
 			for(i := 0; i < len catshortnames; i++) {
@@ -274,12 +278,16 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	actch = chan[16] of string;
 	tk->namechan(top, actch, "act");
 	netch = chan[8] of string;
+	speechch = chan[8] of string;
 
 	category = startcat;
+	listfirst = mobile && !asked;
 	buildui();
 
 	tkclient->onscreen(top, nil);
 	tkclient->startinput(top, "kbd" :: "ptr" :: nil);
+	if(mobile && !listfirst)
+		buildpanel(category);	# now that its width is known
 
 	# Listen for live theme changes from /mnt/ui/event
 	themech = chan[1] of int;
@@ -298,11 +306,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		k := <-top.ctxt.kbd =>
 			tk->keyboard(top, k);
 		ptr := <-top.ctxt.ptr =>
-			tk->pointer(top, *ptr);
+			if(!mobile || !dragscroll(ptr))
+				tk->pointer(top, *ptr);
 		a := <-actch =>
 			handleaction(a);
 		r := <-netch =>
 			netresult(r);
+		r := <-speechch =>
+			speechresult(r);
 		<-themech =>
 			reloadcolors();
 		}
@@ -347,28 +358,74 @@ buildui()
 			" -background " + c_bg + " -foreground " + c_fg +
 			" -selectbackground " + c_accent + " -selectforeground " + c_bg,
 		"pack .cats.lb -side top -fill both -expand 1",
-		"pack .cats -side left -fill y",
 		"label .status -anchor w -background " + c_bg + " -foreground " + c_dim,
 		"pack .status -side bottom -fill x",
-		"frame .content -background " + c_bg,
-		"pack .content -side left -fill both -expand 1",
 		"pack propagate . 0",
 		"bind .cats.lb <ButtonRelease-1> {send act cat}",
 	});
 	for(i = 0; i < len catnames; i++)
 		tk->cmd(top, sys->sprint(".cats.lb insert end {%s}", catnames[i]));
 	tk->cmd(top, sys->sprint(".cats.lb selection set %d", category));
+	if(mobile){
+		# A phone is too narrow for the list beside a panel: the list,
+		# then the panel chosen with a way back, scrolled when it is
+		# longer than the screen.
+		tkcmds(array[] of {
+			"button .back -text {< All settings} -command {send act back}",
+			"scrollbar .sb -command {.cv yview}",
+			"canvas .cv -background " + c_bg + " -borderwidth 0 -yscrollcommand {.sb set}",
+		});
+		if(listfirst){
+			showlist();
+			tk->cmd(top, "update");
+			return;
+		}
+	}else
+		tkcmds(array[] of {
+			"pack .cats -side left -fill y",
+			"frame .content -background " + c_bg,
+			"pack .content -side left -fill both -expand 1",
+		});
 	buildpanel(category);
 	tk->cmd(top, "update");
 }
 
-# Rebuild the right-hand content pane for the current category.
+# a phone's list of categories, alone
+showlist()
+{
+	listfirst = 1;
+	tk->cmd(top, ".cv delete all");
+	tk->cmd(top, "destroy .content");
+	tk->cmd(top, "pack forget .back .sb .cv");
+	tk->cmd(top, "pack .cats -side top -fill both -expand 1");
+	tk->cmd(top, "update");
+}
+
+# Rebuild the content pane for the current category: beside the list,
+# or on a phone in its place.
 buildpanel(cat: int)
 {
+	fresh := cat != category || listfirst;
 	category = cat;
-	tk->cmd(top, "destroy .content");
-	tk->cmd(top, "frame .content -background " + c_bg);
-	tk->cmd(top, "pack .content -side left -fill both -expand 1 -padx 8 -pady 6");
+	if(mobile){
+		listfirst = 0;
+		tk->cmd(top, ".cv delete all");
+		tk->cmd(top, "destroy .content");
+		tk->cmd(top, "pack forget .cats");
+		tk->cmd(top, "pack .back -side top -anchor w -padx 4 -pady 4");
+		tk->cmd(top, "pack .sb -side right -fill y");
+		tk->cmd(top, "pack .cv -side left -fill both -expand 1");
+		tk->cmd(top, "update");
+		wrappx = int tk->cmd(top, ".cv cget -actwidth") - 24;	# 0 before the window is up
+		if(wrapfont == nil)
+			wrapfont = Font.open(display_g, tk->cmd(top, ".back cget -font"));
+		tk->cmd(top, "frame .content -background " + c_bg);
+		tk->cmd(top, ".cv create window 4 0 -window .content -anchor nw");
+	}else{
+		tk->cmd(top, "destroy .content");
+		tk->cmd(top, "frame .content -background " + c_bg);
+		tk->cmd(top, "pack .content -side left -fill both -expand 1 -padx 8 -pady 6");
+	}
 	case cat {
 	CatTheme =>	paneltheme();
 	CatLLM =>	panelllm();
@@ -382,9 +439,103 @@ buildpanel(cat: int)
 	CatAudit =>	panelaudit();
 	CatSnapshots =>	panelsnapshots();
 	CatWeb =>	panelweb();
+	CatSpeech =>	panelspeech();
 	CatNetwork =>	panelnetwork();
 	}
 	tk->cmd(top, "update");
+	if(mobile){
+		tk->cmd(top, sys->sprint(".cv configure -scrollregion {0 0 %s %s}",
+			tk->cmd(top, ".content cget -actwidth"), tk->cmd(top, ".content cget -actheight")));
+		if(fresh)
+			tk->cmd(top, ".cv yview moveto 0");
+		tk->cmd(top, "update");
+	}
+}
+
+# A phone's panel is scrolled by dragging it: a finger that moves more
+# than a little is taken from whatever it pressed (which is let go
+# outside itself, so nothing is pressed by a scroll) and moves the panel.
+dragdown := 0;
+dragging := 0;
+dragy := 0;
+dragoff := 0;
+Dragslop: con 24;
+
+dragscroll(p: ref Pointer): int
+{
+	if(listfirst)
+		return 0;
+	if(p.buttons == 0){
+		dragdown = 0;
+		if(dragging){
+			dragging = 0;
+			return 1;
+		}
+		return 0;
+	}
+	if(!dragdown){
+		dragdown = 1;
+		dragy = p.xy.y;
+		return 0;
+	}
+	h := int tk->cmd(top, ".content cget -actheight");
+	v := int tk->cmd(top, ".cv cget -actheight");
+	if(!dragging){
+		dy := p.xy.y - dragy;
+		if(dy < 0)
+			dy = -dy;
+		if(dy < Dragslop || h <= v)
+			return 0;
+		dragging = 1;
+		tk->pointer(top, Pointer(0, Point(-10000, -10000), p.msec));
+		(nil, f) := sys->tokenize(tk->cmd(top, ".cv yview"), " ");
+		dragoff = 0;
+		if(f != nil)
+			dragoff = int (real hd f * real h);
+	}
+	dragoff -= p.xy.y - dragy;
+	dragy = p.xy.y;
+	if(dragoff > h - v)
+		dragoff = h - v;
+	if(dragoff < 0)
+		dragoff = 0;
+	tk->cmd(top, sys->sprint(".cv yview moveto %g; update", real dragoff / real h));
+	return 1;
+}
+
+listfirst := 0;		# a phone is showing its list, not a panel
+wrappx := 0;		# a phone's panel width: text is broken to fit it
+wrapfont: ref Font;
+
+# text broken into lines no wider than a phone's panel (Tk's labels and
+# buttons do not wrap); as given anywhere else
+wrap(text: string, less: int): string
+{
+	if(!mobile || wrappx <= 0)
+		return text;
+	max := wrappx - less;
+	out := "";
+	line := "";
+	(nil, words) := sys->tokenize(text, " ");
+	for(; words != nil; words = tl words){
+		t := line;
+		if(t != "")
+			t += " ";
+		t += hd words;
+		if(line != "" && textpx(t) > max){
+			out += line + "\n";
+			line = hd words;
+		}else
+			line = t;
+	}
+	return out + line;
+}
+
+textpx(t: string): int
+{
+	if(wrapfont != nil)
+		return wrapfont.width(t);
+	return len t * 22;
 }
 
 # header label helper
@@ -398,14 +549,14 @@ hdr(name, text: string)
 lbl(name, text: string)
 {
 	tk->cmd(top, sys->sprint("label .content.%s -anchor w -background %s -foreground %s -text %s",
-		name, c_bg, c_dim, tk->quote(text)));
+		name, c_bg, c_dim, tk->quote(wrap(text, 0))));
 	tk->cmd(top, sys->sprint("pack .content.%s -side top -anchor w", name));
 }
 
 btn(name, text, verb: string)
 {
 	tk->cmd(top, sys->sprint("button .content.%s -text %s -command {send act %s}",
-		name, tk->quote(text), verb));
+		name, tk->quote(wrap(text, 24)), verb));
 	tk->cmd(top, sys->sprint("pack .content.%s -side top -anchor w -pady 3", name));
 }
 
@@ -861,6 +1012,703 @@ panelweb()
 	lbl("webnote", "Pages opened from now on follow these.");
 }
 
+# ── Speech panel ───────────────────────────────────────────────
+# speech(4) at /mnt/speech: its own ctl, read and written; speech9p keeps
+# what is set (its settings file).  The engine is shown, not set: it
+# names a mount, which the boot profile makes.  What an agent or a
+# program does (talk, say) is not here.
+
+speechget(): list of (string, string)
+{
+	st := tread("/mnt/speech/ctl", Waitfile);
+	if(st == nil)
+		return nil;
+	l: list of (string, string);
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		(n, f) := sys->tokenize(hd lines, " ");
+		if(n >= 2){
+			v := hd tl f;	# the rest of the line: a wake phrase is words
+			for(r := tl tl f; r != nil; r = tl r)
+				v += " " + hd r;
+			l = (hd f, v) :: l;
+		}
+	}
+	return l;
+}
+
+speechval(l: list of (string, string), k: string): string
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == k)
+			return (hd l).t1;
+	return "";
+}
+
+# ctl gives engine twice: its directory, then ok or missing
+speechengine(l: list of (string, string)): (string, int)
+{
+	dir := "";
+	ok := 0;
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == "engine")
+			case (hd l).t1 {
+			"ok" =>	ok = 1;
+			"missing" =>	;
+			* =>	dir = (hd l).t1;
+			}
+	return (dir, ok);
+}
+
+panelspeech()
+{
+	hdr("sph", "Speech (/mnt/speech)");
+	st := speechget();
+	if(st == nil){
+		lbl("spnone", "Speech is not running here (/mnt/speech is not mounted).");
+		return;
+	}
+	(eng, ok) := speechengine(st);
+	if(ok)
+		lbl("spe", "Engine: " + eng + ".");
+	else
+		lbl("spe", "Engine: " + eng + ": not answering.");
+	# what the engine has, where nothing was set here
+	ectl := tread(eng + "/ctl", Waitfile);
+	if((voice := speechval(st, "voice")) == "")
+		voice = ctlval(ectl, "voice");
+	if((lang := speechval(st, "lang")) == "")
+		lang = ctlval(ectl, "lang");
+	hdr("spvh", "Voice");
+	# the engine's own, then the catalogue's (fetched, or to fetch)
+	(nil, evl) := sys->tokenize(tread(eng + "/voices", Waitfile), "\n");
+	vmissing: big;
+	(speechvcat, vmissing) = speechvoicecat();
+	speechvoices = array[len evl + len speechvcat] of string;
+	nv := 0;
+	for(; evl != nil; evl = tl evl){
+		incat := 0;
+		for(i := 0; i < len speechvcat; i++)
+			if(voicename(speechvcat[i].t0) == hd evl)
+				incat = 1;
+		if(incat)
+			continue;
+		speechvoices[nv] = hd evl;
+		if(hd evl == voice)
+			modelrow("spv" + string nv, hd evl + " (in use)", builtinvoice(hd evl), nil);
+		else
+			modelrow("spv" + string nv, hd evl, builtinvoice(hd evl), ("Use", "spvoice " + string nv) :: nil);
+		nv++;
+	}
+	# a voice this machine makes more slowly than it is spoken says so, in its row
+	slow := "";
+	if((pace := int ctlval(ectl, "ttspace")) > 100)
+		slow = sys->sprint("This machine takes %d.%d times as long to make this voice as to say it: answers will come late. A built-in voice keeps up.", pace/100, pace%100/10);
+	if(eng == "#W" && hasline(ectl, "tts onnx")){
+		for(i := 0; i < len speechvcat; i++){
+			(vfile, vtitle, vwhat) := speechvcat[i];
+			(vok, nil) := sys->stat("/lib/speech/voices/" + vfile);
+			speechvoices[nv] = voicename(vfile);
+			if(vok < 0){
+				ftext := "Fetch";
+				if(vmissing > big (1024*1024))
+					ftext = sys->sprint("Fetch (%bd MB)", vmissing / big (1024*1024));
+				modelrow("spc" + string nv, vtitle, vwhat, (ftext, "spvfetch " + string i) :: nil);
+			}else if(voicename(vfile) == voice){
+				if(slow != "")
+					vwhat = slow;
+				modelrow("spc" + string nv, vtitle + " (in use)", vwhat, ("Remove", "spvremove " + string i) :: nil);
+			}
+			else
+				modelrow("spc" + string nv, vtitle, vwhat,
+					("Use", "spvoice " + string nv) :: ("Remove", "spvremove " + string i) :: nil);
+			nv++;
+		}
+	}
+	# a voice that could not speak, and what spoke for it
+	(nil, el) := sys->tokenize(ectl, "\n");
+	vwhy := "";
+	for(; el != nil; el = tl el)
+		if(len hd el > 6 && (hd el)[0:6] == "voice " && len hd el > 20)
+			for(j := 0; j < len hd el - 7; j++)
+				if((hd el)[j:j+7] == "; using")
+					vwhy = hd el;
+	lbl("spvp", vwhy);
+	speechrow("spl", "Language", lang, "Set", "splang");
+	# the engine's own models, where it has them (#W built with whisper.cpp)
+	if(eng != "#W" && hasline(tread(eng + "/ctl", Waitfile), "stt whisper")){
+		# the models here are this machine's: an engine elsewhere has its own
+		hdr("spmh", "Recognition model");
+		lbl("spm", "The engine is not this machine's: its models are kept where it is.");
+	}else if(hasline(ectl, "stt whisper") || hasline(ectl, "stt onnx")){
+		onnxstt := hasline(ectl, "stt onnx");
+		speechmodels = modelfiles();
+		cur := speechval(st, "model");
+		hdr("spmh", "Recognition model");
+		if(len speechmodels == 0)
+			lbl("spm", "None yet: nothing is heard until one is fetched.");
+		# what can be fetched (speechmodel(1), /lib/speech/catalog), none
+		# of it shipped: each with what it is and what can be done with it
+		speechcat = speechcatalog();
+		listed := array[len speechmodels] of {* => 0};
+		for(i := 0; i < len speechcat; i++){
+			(name, mb, what) := speechcat[i];
+			# a model for a recogniser this engine was built without is not offered
+			if(onnxmodel(name) && !onnxstt)
+				continue;
+			mi := -1;
+			for(j := 0; j < len speechmodels; j++)
+				if(speechmodels[j] == name){
+					mi = j;
+					listed[j] = 1;
+				}
+			t := modelshort(name) + ", " + mb + " MB";
+			if(mi < 0)
+				modelrow("spc" + string i, t, what, ("Fetch", "spfetch " + string i) :: nil);
+			else if(modelinuse(name, cur))
+				modelrow("spc" + string i, t + " (in use)", what, ("Remove", "spremove " + string i) :: nil);
+			else
+				modelrow("spc" + string i, t, what,
+					("Use", "spmodel " + string mi) :: ("Remove", "spremove " + string i) :: nil);
+		}
+		# and what is there that the catalogue does not know
+		for(i = 0; i < len speechmodels; i++){
+			if(listed[i])
+				continue;
+			if(modelinuse(speechmodels[i], cur))
+				modelrow("spo" + string i, modelshort(speechmodels[i]) + " (in use)", "", nil);
+			else
+				modelrow("spo" + string i, modelshort(speechmodels[i]), "", ("Use", "spmodel " + string i) :: nil);
+		}
+		if(speechfetching != nil)
+			lbl("spfp", "Fetching " + speechfetching + "...");
+		else
+			lbl("spfp", "");
+	}
+	if(speechval(st, "duplex") == "full")
+		btn("spd", "Listens while speaking: stop that", "spduplex");
+	else
+		btn("spd", "Listen while speaking (echo cancelled)", "spduplex");
+	hdr("spah", "Agents");
+	if(speechval(st, "agentmic") == "on"){
+		lbl("spas", "Agents may open the microphone themselves.");
+		btn("spa", "Only when I press its key", "spagentmic");
+	}else{
+		lbl("spas", "Agents hear you only after you press the key.");
+		btn("spa", "Let agents open the microphone", "spagentmic");
+	}
+	hdr("spnh", "Answers");
+	ans := speechval(st, "answer");
+	case ans {
+	"aloud" =>	lbl("spns", "Every answer is said aloud.");
+	"silent" =>	lbl("spns", "Answers are shown, never said.");
+	* =>
+		ans = "voice";
+		lbl("spns", "Answers are said when you spoke, shown when you typed.");
+	}
+	if(ans != "voice")
+		btn("spnv", "Say answers when I speak", "spanswer 1");
+	if(ans != "aloud")
+		btn("spna", "Say every answer", "spanswer 0");
+	if(ans != "silent")
+		btn("spnq", "Never say answers", "spanswer 2");
+	hdr("spwh", "Wake word");
+	wk := speechval(st, "wake");
+	if(wk == "" || wk == "off"){
+		if(mobile)
+			lbl("spws", "Off: only the microphone key opens it.");
+		else
+			lbl("spws", "Off: only the key (Ctrl+Space) opens it.");
+		speechrow("spw", "Wake word", "Hey Veltro", "Listen for it", "spwake");
+	}else{
+		lbl("spws", "On: always listening for \"" + wk + "\" (yellow).");
+		if(mobile)
+			lbl("spws2", "Speech goes to the engine; only what follows the wake word is kept, as a command.");
+		else {
+			lbl("spws2", "Speech goes to the engine; only what follows");
+			lbl("spws3", "the wake word is kept, as a command.");
+		}
+		if((why := speechval(st, "standby")) != "")
+			lbl("spws4", "Not listening yet: " + why);
+		btn("spwb", "Turn it off", "spwakeoff");
+	}
+	btn("spt", "Say a test sentence", "sptest");
+	lbl("spres", "");
+}
+
+# the rest of the line of a ctl file that begins with key
+ctlval(text, key: string): string
+{
+	(nil, lines) := sys->tokenize(text, "\n");
+	for(; lines != nil; lines = tl lines){
+		l := hd lines;
+		if(len l > len key + 1 && l[0:len key] == key && l[len key] == ' ')
+			return l[len key + 1:];
+	}
+	return "";
+}
+
+# a model of the onnx backend's recogniser (Parakeet), by its name
+onnxmodel(name: string): int
+{
+	return len name > 5 && name[len name - 5:] == ".onnx";
+}
+
+modelinuse(name, cur: string): int
+{
+	return name == cur || cur == "" && name == "ggml-base.en.bin";
+}
+
+# ggml-base.en.bin is "base.en" to a person
+modelshort(name: string): string
+{
+	if(len name > 5 && name[0:5] == "ggml-")
+		name = name[5:];
+	if(len name > 4 && name[len name - 4:] == ".bin")
+		name = name[0:len name - 4];
+	if(onnxmodel(name))
+		name = name[0:len name - 5];
+	return name;
+}
+
+# a model: its name, what it is, and the buttons for it on one row
+modelrow(id, title, what: string, buttons: list of (string, string))
+{
+	tk->cmd(top, sys->sprint("label .content.%st -anchor w -background %s -foreground %s -text %s",
+		id, c_bg, c_fg, tk->quote(wrap(title, 0))));
+	tk->cmd(top, sys->sprint("pack .content.%st -side top -anchor w -pady 2", id));
+	if(what != "")
+		lbl(id + "w", what);
+	if(buttons == nil)
+		return;
+	f := ".content." + id + "f";
+	tk->cmd(top, "frame " + f + " -background " + c_bg);
+	for(n := 0; buttons != nil; buttons = tl buttons){
+		(text, verb) := hd buttons;
+		tk->cmd(top, sys->sprint("button %s.b%d -text %s -command {send act %s}", f, n, tk->quote(text), verb));
+		tk->cmd(top, sys->sprint("pack %s.b%d -side left -padx 2", f, n));
+		n++;
+	}
+	tk->cmd(top, "pack " + f + " -side top -anchor w -pady 3");
+}
+
+# a label, an entry and its button on one row: .content.<name>f.e is the entry
+speechrow(name, prompt, val, btext, verb: string)
+{
+	f := ".content." + name + "f";
+	tk->cmd(top, "frame " + f + " -background " + c_bg);
+	tk->cmd(top, sys->sprint("label %s.l -width 9w -anchor w -background %s -foreground %s -text %s",
+		f, c_bg, c_dim, tk->quote(prompt)));
+	tk->cmd(top, sys->sprint("entry %s.e -width 10w -background %s -foreground %s", f, c_bg, c_fg));
+	tk->cmd(top, sys->sprint("%s.e insert 0 %s", f, tk->quote(val)));
+	tk->cmd(top, sys->sprint("button %s.b -text %s -command {send act %s}", f, tk->quote(btext), verb));
+	tk->cmd(top, "pack " + f + ".l " + f + ".e " + f + ".b -side left -padx 2");
+	tk->cmd(top, "pack " + f + " -side top -anchor w -pady 2");
+}
+
+speechset(k, v: string)
+{
+	v = strip(v);
+	if(v == ""){
+		setpanellbl("spres", k + ": nothing given");
+		return;
+	}
+	if((e := twrite("/mnt/speech/ctl", k + " " + v, Waitfile)) != nil)
+		setpanellbl("spres", k + ": " + e);
+	else
+		setpanellbl("spres", k + " is " + v);
+}
+
+speechmodels: array of string;
+speechcat: array of (string, string, string);	# name, MB, what it is
+speechfetching: string;		# the model being fetched, nil if none
+speechch: chan of string;	# from the fetch: "progress text", or "done name\nerror"
+Speechprog: con "/tmp/speechmodel.progress";
+
+Cmdmod: module
+{
+	init: fn(ctxt: ref Draw->Context, args: list of string);
+};
+
+# the catalogue's lines: name bytes sha256 url what
+speechcatalog(): array of (string, string, string)
+{
+	(nil, lines) := sys->tokenize(tread("/lib/speech/catalog", Waitfile), "\n");
+	l: list of (string, string, string);
+	n := 0;
+	for(; lines != nil; lines = tl lines){
+		(k, f) := sys->tokenize(hd lines, " \t");
+		if(k < 4 || (hd f)[0] == '#')
+			continue;
+		if(hd f == "voice" || hd f == "part")
+			continue;	# speechvoicecat's
+		if(hd f == "with")
+			continue;	# a file fetched with its model
+		if(hd f == "model"){
+			f = tl f;
+			k--;
+		}
+		what := "";
+		for(w := tl tl tl tl f; w != nil; w = tl w){
+			if(what != "")
+				what += " ";
+			what += hd w;
+		}
+		l = (hd f, string (big hd tl f / big (1024*1024)), what) :: l;
+		n++;
+	}
+	a := array[n] of (string, string, string);
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+# the catalogue's voices (name, title, what it is), and the bytes of
+# the parts they share that are not here yet
+speechvoicecat(): (array of (string, string, string), big)
+{
+	(nil, lines) := sys->tokenize(tread("/lib/speech/catalog", Waitfile), "\n");
+	l: list of (string, string, string);
+	n := 0;
+	missing := big 0;
+	for(; lines != nil; lines = tl lines){
+		(k, f) := sys->tokenize(hd lines, " \t");
+		if(k < 5 || (hd f != "voice" && hd f != "part"))
+			continue;
+		kind := hd f;
+		name := hd tl f;
+		size := big hd tl tl f;
+		if(kind == "part"){
+			(ok, d) := sys->stat("/lib/speech/voices/" + name);
+			if(ok < 0 || d.length != size)
+				missing += size;
+			continue;
+		}
+		what := "";
+		for(w := tl tl tl tl tl f; w != nil; w = tl w){
+			if(what != "")
+				what += " ";
+			what += hd w;
+		}
+		# "Isabella: British, ..."
+		title := name;
+		for(i := 0; i < len what; i++)
+			if(what[i] == ':'){
+				title = what[0:i];
+				what = strip(what[i+1:]);
+				break;
+			}
+		l = (name, title, what) :: l;
+		n++;
+	}
+	a := array[n] of (string, string, string);
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return (a, missing);
+}
+
+# what a person calls a file of the catalogue
+fetchtitle(file: string): string
+{
+	for(i := 0; i < len speechvcat; i++)
+		if(speechvcat[i].t0 == file)
+			return speechvcat[i].t1;
+	if(file == "kokoro-v1.0.onnx")
+		return "the voice model";
+	# a model's smaller files (name.decoder, name.joiner, name.tokens)
+	for(i = len file - 1; i > 0; i--)
+		if(file[i] == '.'){
+			case file[i:] {
+			".decoder" or ".joiner" or ".tokens" =>
+				return file[0:i] + "'s other files";
+			}
+			break;
+		}
+	if(len file > 5 && file[len file - 5:] == ".json")
+		return "the pronouncing dictionary";
+	return modelshort(file);
+}
+
+# the voices flite has built in
+builtinvoice(v: string): string
+{
+	case v {
+	"slt" =>	return "American, a woman's voice (built in)";
+	"rms" =>	return "American, a man's voice (built in)";
+	"awb" =>	return "Scottish, a man's voice (built in)";
+	"kal16" =>	return "American, a man's voice, plain (built in)";
+	}
+	return "";
+}
+
+# foo.bin is the voice foo
+voicename(file: string): string
+{
+	if(len file > 4 && file[len file - 4:] == ".bin")
+		return file[0:len file - 4];
+	return file;
+}
+
+speechvoices: array of string;	# what the Use buttons set, by their number
+speechvcat: array of (string, string, string);
+speechlbl := "spfp";		# where a fetch says how it goes
+
+speechvoiceuse(i: int)
+{
+	if(i < 0 || i >= len speechvoices)
+		return;
+	if((e := twrite("/mnt/speech/ctl", "voice " + speechvoices[i], Waitfile)) != nil){
+		setpanellbl("spvp", "voice: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+	# a voice is chosen by ear: say something in it
+	twrite("/mnt/speech/say", "This is how I sound.", Waitfile);
+}
+
+speechvoicefetch(i: int)
+{
+	if(i < 0 || i >= len speechvcat)
+		return;
+	if(speechfetching != nil){
+		setpanellbl("spvp", "Still fetching " + modelshort(speechfetching) + ".");
+		return;
+	}
+	(name, title, nil) := speechvcat[i];
+	speechfetching = name;
+	speechlbl = "spvp";
+	setpanellbl("spvp", "Fetching " + title + "...");
+	spawn speechfetchproc(name);
+	spawn speechfetchtick(name);
+}
+
+speechvoiceremove(i: int)
+{
+	if(i < 0 || i >= len speechvcat)
+		return;
+	(name, title, nil) := speechvcat[i];
+	if(sys->remove("/lib/speech/voices/" + name) < 0){
+		setpanellbl("spvp", sys->sprint("%s: %r", title));
+		return;
+	}
+	# the voice in use gone, the engine's first speaks
+	if(speechval(speechget(), "voice") == voicename(name)){
+		(nil, vl) := sys->tokenize(tread(speechengine(speechget()).t0 + "/voices", Waitfile), "\n");
+		if(vl != nil)
+			twrite("/mnt/speech/ctl", "voice " + hd vl, Waitfile);
+	}
+	buildpanel(CatSpeech);
+}
+
+speechfetch(i: int)
+{
+	if(i < 0 || i >= len speechcat)
+		return;
+	if(speechfetching != nil){
+		setpanellbl("spfp", "Still fetching " + modelshort(speechfetching) + ".");
+		return;
+	}
+	(name, nil, nil) := speechcat[i];
+	speechfetching = name;
+	speechlbl = "spfp";
+	setpanellbl("spfp", "Fetching " + modelshort(name) + "...");
+	spawn speechfetchproc(name);
+	spawn speechfetchtick(name);
+}
+
+speechfetchproc(name: string)
+{
+	err := "";
+	c := load Cmdmod "/dis/speechmodel.dis";
+	if(c == nil)
+		err = sys->sprint("cannot load speechmodel: %r");
+	else {
+		c->init(nil, "speechmodel" :: "-p" :: Speechprog :: name :: nil);
+	} exception e {
+	"*" =>
+		err = e;
+	}
+	speechch <-= "done " + name + "\n" + err;
+}
+
+speechfetchtick(name: string)
+{
+	while(speechfetching == name){
+		sys->sleep(1000);
+		(k, f) := sys->tokenize(tread(Speechprog, Waitfile), " \n");
+		# a voice's fetch names each file it brings
+		if(k >= 3 && speechfetching == name)
+			speechch <-= sys->sprint("progress Fetching %s: %bd of %bd MB", fetchtitle(hd f),
+				big hd tl f / big (1024*1024), big hd tl tl f / big (1024*1024));
+	}
+}
+
+# in the main loop's process: the only one that draws
+speechresult(r: string)
+{
+	if(len r > 9 && r[0:9] == "progress "){
+		if(category == CatSpeech && speechfetching != nil)
+			setpanellbl(speechlbl, r[9:]);
+		return;
+	}
+	(nil, l) := sys->tokenize(r, "\n");
+	err := "";
+	if(l != nil && tl l != nil)
+		err = hd tl l;
+	name := speechfetching;
+	speechfetching = nil;
+	if(category != CatSpeech)
+		return;
+	# a model fetched when the one set is not here is the one to use: a
+	# new machine's first is used without another press
+	if(err == "" && (onnxmodel(name) && name != "kokoro-v1.0.onnx" || len name > 4 && name[len name - 4:] == ".bin" && len name > 5 && name[0:5] == "ggml-")){
+		cur := speechval(speechget(), "model");
+		if(cur == "")
+			cur = "ggml-base.en.bin";
+		(mok, nil) := sys->stat("/lib/speech/models/" + cur);
+		if(mok < 0)
+			twrite("/mnt/speech/ctl", "model " + name, Waitfile);
+	}
+	buildpanel(CatSpeech);
+	short := fetchtitle(name);
+	if(err != "" && len err > 5 && err[0:5] == "fail:")
+		err = err[5:];
+	if(contains(err, "was not allowed"))
+		setpanellbl(speechlbl, short + " was not fetched: " + err + ".");
+	else if(err != "")
+		setpanellbl(speechlbl, short + " was not fetched: " + err);
+	else
+		setpanellbl(speechlbl, short + " fetched and checked.");
+}
+
+speechremove(i: int)
+{
+	if(i < 0 || i >= len speechcat)
+		return;
+	(name, nil, nil) := speechcat[i];
+	if(sys->remove("/lib/speech/models/" + name) < 0){
+		setpanellbl("spfp", sys->sprint("%s: %r", name));
+		return;
+	}
+	# and the files that are of use only with it
+	if(onnxmodel(name)){
+		base := "/lib/speech/models/" + name[0:len name - 5];
+		sys->remove(base + ".decoder");
+		sys->remove(base + ".joiner");
+		sys->remove(base + ".tokens");
+	}
+	# the one in use gone, another that is here is used: a machine with
+	# a model is not left hearing nothing
+	left := modelfiles();
+	if(len left > 0 && modelinuse(name, speechval(speechget(), "model")))
+		twrite("/mnt/speech/ctl", "model " + left[0], Waitfile);
+	buildpanel(CatSpeech);
+	if(len left > 0 && speechval(speechget(), "model") == left[0])
+		setpanellbl("spfp", modelshort(name) + " removed; " + modelshort(left[0]) + " is used now.");
+}
+
+# the models fetched for the engine's recogniser
+modelfiles(): array of string
+{
+	fd := sys->open("/lib/speech/models", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	l: list of string;
+	n := 0;
+	for(;;){
+		(k, d) := sys->dirread(fd);
+		if(k <= 0)
+			break;
+		for(i := 0; i < k; i++)
+			if(len d[i].name > 4 && d[i].name[len d[i].name-4:] == ".bin" || onnxmodel(d[i].name)){
+				l = d[i].name :: l;
+				n++;
+			}
+	}
+	a := array[n] of string;
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+hasline(s, line: string): int
+{
+	(nil, l) := sys->tokenize(s, "\n");
+	for(; l != nil; l = tl l)
+		if(hd l == line)
+			return 1;
+	return 0;
+}
+
+speechwake(w: string)
+{
+	w = strip(w);
+	if(w == "")
+		w = "Hey Veltro";
+	if((e := twrite("/mnt/speech/ctl", "wake " + w, Waitfile)) != nil){
+		setpanellbl("spres", "wake word: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechmodel(i: int)
+{
+	if(i < 0 || i >= len speechmodels)
+		return;
+	if((e := twrite("/mnt/speech/ctl", "model " + speechmodels[i], Waitfile)) != nil){
+		setpanellbl("spres", "model: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechduplex()
+{
+	d := "full";
+	if(speechval(speechget(), "duplex") == "full")
+		d = "half";
+	if((e := twrite("/mnt/speech/ctl", "duplex " + d, Waitfile)) != nil){
+		setpanellbl("spres", "duplex: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechanswer(i: int)
+{
+	v := "voice";
+	if(i == 0)
+		v = "aloud";
+	else if(i == 2)
+		v = "silent";
+	if((e := twrite("/mnt/speech/ctl", "answer " + v, Waitfile)) != nil){
+		setpanellbl("spres", "answer: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechagentmic()
+{
+	v := "on";
+	if(speechval(speechget(), "agentmic") == "on")
+		v = "off";
+	if((e := twrite("/mnt/speech/ctl", "agentmic " + v, Waitfile)) != nil){
+		setpanellbl("spres", "agentmic: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechtest()
+{
+	if((e := twrite("/mnt/speech/say", "This is how I sound.", Waitfile)) != nil)
+		setpanellbl("spres", "say: " + e);
+	else
+		setpanellbl("spres", "Speaking.");
+}
+
 # ── Snapshots panel ────────────────────────────────────────────
 # Daily vac snapshots of the durable /usr into the local venti store
 # (snapd(8)). Enable/disable persist the marker (daemons start at
@@ -1150,8 +1998,30 @@ mkdirp2(p: string)
 
 setpanellbl(name, text: string)
 {
-	tk->cmd(top, sys->sprint(".content.%s configure -text %s", name, tk->quote(text)));
+	tk->cmd(top, sys->sprint(".content.%s configure -text %s", name, tk->quote(wrap(text, 0))));
 	tk->cmd(top, "update");
+	if(!mobile || listfirst)
+		return;
+	# a phone's panel is scrolled: what was just said is brought into view
+	h := int tk->cmd(top, ".content cget -actheight");
+	v := int tk->cmd(top, ".cv cget -actheight");
+	tk->cmd(top, sys->sprint(".cv configure -scrollregion {0 0 %s %d}",
+		tk->cmd(top, ".content cget -actwidth"), h));
+	if(text == "" || h <= 0)
+		return;
+	y := int tk->cmd(top, sys->sprint(".content.%s cget -acty", name));
+	lh := int tk->cmd(top, sys->sprint(".content.%s cget -actheight", name));
+	(nil, f) := sys->tokenize(tk->cmd(top, ".cv yview"), " ");
+	off := 0;
+	if(f != nil)
+		off = int (real hd f * real h);
+	if(y + lh > off + v)
+		off = y + lh - v;
+	else if(y < off)
+		off = y;
+	else
+		return;
+	tk->cmd(top, sys->sprint(".cv yview moveto %g; update", real off / real h));
 }
 
 # ── Action dispatch ────────────────────────────────────────────
@@ -1170,6 +2040,8 @@ handleaction(a: string)
 		return;
 	}
 	case tok {
+	"back" =>
+		showlist();
 	"cat" =>
 		s := tk->cmd(top, ".cats.lb curselection");
 		if(s != nil && len s > 0 && s[0] >= '0' && s[0] <= '9')
@@ -1232,6 +2104,19 @@ handleaction(a: string)
 	"webfonts" =>	webtoggle("fonts");
 	"webeffects" =>	webtoggle("effects");
 	"weblight" =>	weblight();
+	"spvoice" =>	speechvoiceuse(arg);
+	"spvfetch" =>	speechvoicefetch(arg);
+	"spvremove" =>	speechvoiceremove(arg);
+	"splang" =>	speechset("lang", eget(".content.splf.e"));
+	"spduplex" =>	speechduplex();
+	"spagentmic" =>	speechagentmic();
+	"spmodel" =>	speechmodel(arg);
+	"spfetch" =>	speechfetch(arg);
+	"spremove" =>	speechremove(arg);
+	"spanswer" =>	speechanswer(arg);
+	"spwake" =>	speechwake(eget(".content.spwf.e"));
+	"spwakeoff" =>	speechwake("off");
+	"sptest" =>	speechtest();
 	"snapenable" =>	dosnapenable();
 	"snapdisable" =>	dosnapdisable();
 	"snapnow" =>	dosnapnow();
@@ -2140,11 +3025,13 @@ reloadcolors()
 		return;
 	tkclient->wmctl(top, "retheme");
 	cat := category;
+	tk->cmd(top, ".cv delete all");
 	tk->cmd(top, "destroy .cats");
 	tk->cmd(top, "destroy .content");
 	tk->cmd(top, "destroy .status");
+	tk->cmd(top, "destroy .back .sb .cv");
+	category = cat;
 	buildui();
-	buildpanel(cat);
 }
 
 # ── Helpers ───────────────────────────────────────────────────

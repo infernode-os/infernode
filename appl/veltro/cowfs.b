@@ -394,7 +394,14 @@ writemeta(overlaydir, basepath: string): string
 			if(!(len hd lines >= 9 && (hd lines)[0:9] == "basepath="))
 				keep += hd lines + "\n";
 	}
-	return putfile(path, sys->sprint("basepath=%s\n%s", basepath, keep));
+	text := sys->sprint("basepath=%s\n%s", basepath, keep);
+	# not rewritten unchanged: every call starts a cowfs on the overlay,
+	# at once, and a reader between the create and the write found the
+	# record empty (nsconstruct's setaside, which then took the overlay
+	# for an earlier session's)
+	if(old == text)
+		return nil;
+	return putfile(path, text);
 }
 
 # A record written whole, or the reason it was not.  The records' writes

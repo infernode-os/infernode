@@ -18,6 +18,8 @@
 pgh: ref Js->Host;
 pgd: ref Dom->Doc;
 pghooks := -1;		# the prelude's hooks object
+pgfatal: string;	# why the realm must end (out of memory); the loop returns it
+Nomem: con "out of memory";	# as the Dis VM raises it: "out of memory: heap"
 pgt0 := 0;		# when the page started, for performance.now()
 # where a page's time went (/env/jstime): the preludes, its scripts
 # (parsed, compiled, run), every task, and when the last one ended
@@ -126,6 +128,9 @@ page1(h: ref Js->Host): string
 	if(ierr != nil)
 		return ierr;
 	pgh = h;
+	pgshared = h.shared;
+	pgfatal = nil;
+	lowgc = -1;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
 	cookfd = nil;
@@ -201,7 +206,10 @@ page1(h: ref Js->Host): string
 	hook("start", nil);
 	if(h.profile > 0)
 		pageconsole("profile of the load:\n" + profiled(30));
-	for(;;) alt {
+	for(;;) {
+	if(pgfatal != nil)
+		return pgfatal;
+	alt {
 	e := <-h.events =>
 		pick ev := e {
 		Quit =>
@@ -239,6 +247,7 @@ page1(h: ref Js->Host): string
 		hook("fetched", array[] of {num(real f.id), num(real f.status), strv(f.statustext),
 			strv(tojs(f.url)), strv(f.header), body, strnil(f.err), raw});
 	}
+	}
 }
 
 # what the realm holds, roughly (for /env/jstime): objects and their
@@ -269,8 +278,37 @@ memreport(): string
 	for(i = 0; i < len globalcodes; i++)
 		if(globalcodes[i].whole != nil)
 			nsrc += big len globalcodes[i].whole;
-	return sys->sprint("memory: %d objects (%d with slots): %bd slots, %bd elements (%bd MB); %d strings, %bd characters; %d functions, %bd operations, %bd constants; %bd characters of source",
-		nobj, live, nslots, nelems, (nslots + nelems) * big 24 / big (1024*1024), nlive, nchars, ncode, nops, nconst, nsrc);
+	# shapes: the tree from the root (each with what its arrays and index
+	# cost when they are its own), and objects' own (dictionaries)
+	(nsh, shw, maxtr) := shapesize(rootshape, nil, 0, big 0, 0);
+	ndict := 0;
+	dictw := big 0;
+	for(i = 0; i < nobj && i < len oshape; i++)
+		if(okind[i] != Kfree && oshape[i] != nil && oshape[i].owned) {
+			ndict++;
+			dictw += big (2 * len oshape[i].keys + 2 * len oshape[i].index + 3 * oshape[i].n);
+		}
+	return sys->sprint("memory: %d objects (%d with slots): %bd slots, %bd elements (%bd MB); %d strings, %bd characters; %d functions, %bd operations, %bd constants; %bd characters of source; tables of %d and %d rows; %d shapes of %bd words, most transitions %d; %d dictionaries of %bd words",
+		nobj, live, nslots, nelems, (nslots + nelems) * big 24 / big (1024*1024), nlive, nchars, ncode, nops, nconst, nsrc,
+		len okind, len sflat, nsh, shw, maxtr, ndict, dictw);
+}
+
+shapesize(sh, parent: ref Shape, n: int, w: big, maxtr: int): (int, big, int)
+{
+	n++;
+	w += big 12;
+	if(parent == nil || sh.keys != parent.keys)
+		w += big (2 * len sh.keys);
+	if(sh.index != nil && (parent == nil || sh.index != parent.index))
+		w += big (len sh.index + 3 * sh.n);
+	w += big (4 * sh.ntrans + len sh.transtab);
+	if(sh.ntrans > maxtr)
+		maxtr = sh.ntrans;
+	for(l := sh.trans; l != nil; l = tl l) {
+		(nil, nil, ts) := hd l;
+		(n, w, maxtr) = shapesize(ts, sh, n, w, maxtr);
+	}
+	return (n, w, maxtr);
 }
 
 codesize(c: ref Code, n: int, ops, consts: big): (int, big, big)
@@ -316,6 +354,24 @@ strnil(s: string): V
 	return strv(s);
 }
 
+# The promises a task left rejected with nothing to tell of it: the
+# page's window is told (unhandledrejection), and the console unless a
+# listener there says not to, as an uncaught exception is.
+rejections()
+{
+	for(n := 0; n < 4 && unhandled != nil; n++) {	# (telling of one may reject another)
+		for(l := takeunhandled(); l != nil; l = tl l) {
+			(p, why) := hd l;
+			f := getv(objv(pghooks), intern("rejected"));
+			if(f.t == Tobj)
+				call2(f, objv(pghooks), objv(p), why);
+			else
+				pageconsole("Uncaught (in promise) " + showexc(why));
+		}
+		runjobs();
+	}
+}
+
 # One task: the hook called with the host's lock held, then its
 # microtasks; what it asked of the host is done once the lock is let
 # go.  Its result, as a truth value.
@@ -334,6 +390,7 @@ hook(name: string, args: array of V): int
 		if(f.t == Tobj)
 			r = truthy(call(f, objv(pghooks), args));
 		runjobs();
+		rejections();
 	} exception e {
 	"js:throw" =>
 		sp = sp0;
@@ -350,7 +407,14 @@ hook(name: string, args: array of V): int
 		failcode = nil;
 		sp = sp0;
 		nframe = nf;
-		pageconsole("internal error: " + e + where);
+		# out of memory, the emulator's or nearly: the realm ends
+		# (page1's loop), since what it holds is what there is none of
+		if(e == Lowmem || len e >= len Nomem && e[0:len Nomem] == Nomem) {
+			if(pgfatal == nil)
+				pageconsole("the page's scripts were stopped: they used all the memory there is");
+			pgfatal = "out of memory";
+		} else
+			pageconsole("internal error: " + e + where);
 	}
 	jarflush();
 	ntasks++;
@@ -614,9 +678,11 @@ domnatives(): int
 	method(o, "parse", 2, dn_parse);
 	method(o, "markup", 2, dn_markup);
 	method(o, "box", 1, dn_box);
+	method(o, "image", 1, dn_image);
 	method(o, "computed", 2, dn_computed);
 	method(o, "media", 1, dn_media);
 	method(o, "viewport", 0, dn_viewport);
+	method(o, "elscroll", 4, dn_elscroll);
 	method(o, "now", 0, dn_now);
 	method(o, "timer", 2, dn_timer);
 	method(o, "fetch", 6, dn_fetch);
@@ -635,6 +701,8 @@ domnatives(): int
 	method(o, "hasjar", 0, dn_hasjar);
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
+	method(o, "loaded", 0, dn_loaded);
+	method(o, "focus", 1, dn_focus);
 	value(o, "url", strv(tojs(pgh.url)));
 	return o;
 }
@@ -734,11 +802,14 @@ dn_attrs(nil: V, a, n: int, nil: V, nil: int): V
 	x := nodearg(a, n, 0);
 	l := pgd.nodes[x].attrs;
 	r := array[2 * len l] of V;
-	for(i := 0; l != nil; l = tl l) {
+	i := 0;
+	for(; l != nil; l = tl l) {
+		if((hd l).t0 != nil && (hd l).t0[0] == 0)
+			continue;	# the engine's own (popover-open, a namespace): no attribute of the page's
 		r[i++] = strv(tojs((hd l).t0));
 		r[i++] = strv(tojs((hd l).t1));
 	}
-	return objv(arrayof(r));
+	return objv(arrayof(r[0:i]));
 }
 
 dn_data(nil: V, a, n: int, nil: V, nil: int): V
@@ -1155,6 +1226,16 @@ dn_box(nil: V, a, n: int, nil: V, nil: int): V
 	return objv(arrayof(array[] of {inum(shown), inum(bx), inum(by), inum(bw), inum(bh)}));
 }
 
+# [state, natural width, natural height]: Host.image
+dn_image(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	if(pgh.image == nil)
+		return objv(arrayof(array[] of {inum(0), inum(0), inum(0)}));
+	(st, w, h) := pgh.image(pgh.id, x);
+	return objv(arrayof(array[] of {inum(st), inum(w), inum(h)}));
+}
+
 dn_computed(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
@@ -1174,6 +1255,20 @@ dn_viewport(nil: V, nil, nil: int, nil: V, nil: int): V
 {
 	(w, h, sx, sy) := pgh.viewport(pgh.id);
 	return objv(arrayof(array[] of {inum(w), inum(h), inum(sx), inum(sy)}));
+}
+
+# elscroll(n, x, y, set): element n's scroll container, scrolled to x, y
+# with set: [x, y, clientWidth, clientHeight, scrollWidth, scrollHeight],
+# or null when it is not one
+dn_elscroll(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	if(pgh.elscroll == nil)
+		return null;
+	(sx, sy, cw, ch, sw, sh) := pgh.elscroll(pgh.id, x, toint32(arg(a, n, 1)), toint32(arg(a, n, 2)), truthy(arg(a, n, 3)));
+	if(cw < 0)
+		return null;	# (sx is negative scrolled from a right-hand origin: rtl)
+	return objv(arrayof(array[] of {inum(sx), inum(sy), inum(cw), inum(ch), inum(sw), inum(sh)}));
 }
 
 dn_now(nil: V, nil, nil: int, nil: V, nil: int): V
@@ -1225,6 +1320,23 @@ dn_log(nil: V, a, n: int, nil: V, nil: int): V
 dn_drain(nil: V, nil, nil: int, nil: V, nil: int): V
 {
 	runjobs();
+	return undef;
+}
+
+# the element with the focus (0: none): the host restyles
+dn_focus(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg0(a, n, 0);
+	if(pgh.focus != nil)
+		pgh.focus(pgh.id, x);
+	return undef;
+}
+
+# the window's load event dispatched: the host is told
+dn_loaded(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	if(pgh.loaded != nil)
+		pgh.loaded(pgh.id);
 	return undef;
 }
 

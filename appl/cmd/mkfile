@@ -63,6 +63,8 @@ TARG=\
 	cut.dis\
 	crypt.dis\
 	date.dis\
+	dictate.dis\
+	speechmodel.dis\
 	debugfs.dis\
 	dbfs.dis\
 	dcr.dis\
@@ -362,6 +364,7 @@ SYSMODULES=\
 	garminav.m\
 	gdl90.m\
 	post9p.m\
+	icon.m\
 	sdg.m\
 	bayer.m\
 	layers.m\
@@ -374,6 +377,7 @@ SYSMODULES=\
 	ics.m\
 	rootunion.m\
 	memfs.m\
+	mickey.m\
 
 DISBIN=$ROOT/dis
 

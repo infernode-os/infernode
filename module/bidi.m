@@ -27,6 +27,10 @@ Bidi: module
 	class:	fn(c: int): int;
 	mirror:	fn(c: int): int;	# the mirrored character, or c
 
+	# the canonical composite of a letter a and the character b after
+	# it (UAX 15's composition), or 0
+	compose:	fn(a, b: int): int;
+
 	# Joining_Type (Unicode chapter 9, ArabicShaping.txt): how a cursive
 	# letter connects to its neighbours
 	JU, JC, JD, JR, JL, JT: con iota;	# none, join-causing, dual, right, left, transparent

@@ -27,6 +27,11 @@ include "nsconstruct.m";
 include "cowfs.m";
 include "daytime.m";
 
+include "bufio.m";
+include "attrdb.m";
+	attrdb: Attrdb;
+	Db, Dbentry: import attrdb;
+
 include "keyring.m";
 	kr: Keyring;
 
@@ -488,8 +493,8 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# All /n/ entries are capability-driven — never auto-exposed by existence:
 	#   /n/pres-* — caps.xenith != 0
 	#   /n/local  — /n/local/ subpaths in caps.paths
-	# NB: speech9p moved to /mnt/speech (INFR-403): a "/mnt/speech" path grant is
-	# handled by the /mnt machinery in step 5b like any other.
+	# NB: speech9p moved to /mnt/speech (INFR-403); it is a fixed-function
+	# grant of the say and hear tools, narrowed in step 5b.
 	# NB: wallet9p moved to /mnt/wallet (INFR-400); its filtered view is built
 	# in step 5b.
 	# NB: the LLM (llm9p) and the UI presentation surface (luciuisrv) are no longer
@@ -650,6 +655,24 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			gpsmnt = 1;
 		}
 	}
+	# /mnt/speech — speech(4). Fixed-function: the say tool gets say and
+	# voices, the hear tool ask, which waits for the user to choose to speak
+	# and never opens the microphone itself. Never listen (everything the
+	# user says, to anything), talk (the microphone's switch) or ctl (the
+	# engine: point it elsewhere and the microphone goes there). Generic
+	# path grants cannot reach it.
+	speechallow: list of string;
+	if(inlist("say", caps.tools))
+		speechallow = "say" :: "voices" :: speechallow;
+	if(inlist("hear", caps.tools))
+		speechallow = "ask" :: speechallow;
+	if(speechallow != nil) {
+		(spok, nil) := sys->stat("/mnt/speech");
+		if(spok >= 0 && !inlist("speech", mntpaths))
+			mntpaths = "speech" :: mntpaths;
+		else if(spok < 0)
+			speechallow = nil;
+	}
 	# /mnt/git — fixed-function git service (git/fs, mounted by the git tool
 	# during trusted init; migrated from /n/git per docs/NAMESPACE-LAYOUT.md,
 	# INFR-401). Derived only from the git tool; generic path grants cannot
@@ -729,6 +752,12 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				if(uerr != nil)
 					return sys->sprint("restrict /mnt/ui: %s", uerr);
 			}
+			# /mnt/speech sub-restriction: the tools' files only.
+			if(speechallow != nil) {
+				serr := filterdir("/mnt/speech", speechallow, 0);
+				if(serr != nil)
+					return sys->sprint("restrict /mnt/speech: %s", serr);
+			}
 			# /mnt/vision sub-restriction: the models, and for whoever
 			# runs the tool (a call's worker, a subagent) a session.
 			if(vismnt) {
@@ -799,11 +828,25 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("deny mcp tools: %s", derr);
 	}
 
-	# 6. Restrict /lib to: veltro/, certs/
+	# 6. Restrict /lib to: veltro/, certs/, plus any /lib/ subdirectories
+	# granted via caps.paths (a tool's data, as its manifest's paths=
+	# names: /lib/<tool>), read-only as the rest of /lib is.
 	# certs/ is the TLS root CA store; required by x509->verify_certchain().
 	(libok, nil) := sys->stat("/lib");
 	if(libok >= 0) {
-		err = restrictdir("/lib", "veltro" :: "certs" :: nil, 0);
+		liballow := "veltro" :: "certs" :: nil;
+		libsealed := "/lib/veltro" :: "/lib/certs" :: nil;
+		for(lp := filterpaths(caps.paths, "/lib/"); lp != nil; lp = tl lp) {
+			(first, nil) := splitfirst(hd lp);
+			if(first == "" || inlist(first, liballow) || ambientauthoritypath("/lib/" + first))
+				continue;
+			(lok, nil) := sys->stat("/lib/" + first);
+			if(lok < 0)
+				continue;
+			liballow = first :: liballow;
+			libsealed = "/lib/" + first :: libsealed;
+		}
+		err = restrictdir("/lib", liballow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /lib: %s", err);
 		# Legacy setup instructions stored API keys here. Keep the application
@@ -822,7 +865,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		# and beneath such a point a confined program wrote, created
 		# and removed.  So every directory in them is bound onto itself
 		# read-only, parents first.
-		for(sl := "/lib/veltro" :: "/lib/certs" :: nil; sl != nil; sl = tl sl) {
+		for(sl := libsealed; sl != nil; sl = tl sl) {
 			err = sealdirs(hd sl);
 			if(err != nil)
 				return sys->sprint("seal %s: %s", hd sl, err);
@@ -1822,6 +1865,41 @@ validatechildtools(tools: list of string): string
 	return nil;
 }
 
+TOOLMANIFESTS: con "/lib/veltro/nsaudit/authorities";
+
+toolmanifest(name: string): (string, list of string, list of string)
+{
+	if(!validcapname(name) || asciilower(name) != name)
+		return (sys->sprint("%s is not a tool name", name), nil, nil);
+	if(attrdb == nil) {
+		attrdb = load Attrdb Attrdb->PATH;
+		if(attrdb == nil)
+			return (sys->sprint("cannot load %s: %r", Attrdb->PATH), nil, nil);
+		if((e := attrdb->init()) != nil) {
+			attrdb = nil;
+			return ("attrdb: " + e, nil, nil);
+		}
+	}
+	path := TOOLMANIFESTS + "/" + name;
+	if(sys->stat(path).t0 < 0)
+		return (sys->sprint("no authority manifest %s", path), nil, nil);
+	db := Db.open(path);
+	if(db == nil)
+		return (sys->sprint("cannot read %s: %r", path), nil, nil);
+	(e, nil) := db.find(nil, "tool");
+	if(e == nil)
+		return (sys->sprint("%s has no tool= entry", path), nil, nil);
+	if(e.findfirst("tool") != name)
+		return (sys->sprint("%s describes tool %s, not %s", path, e.findfirst("tool"), name), nil, nil);
+	return (nil, manifestwords(e.findfirst("authorities")), manifestwords(e.findfirst("paths")));
+}
+
+manifestwords(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, " \t\n");
+	return l;
+}
+
 gatedtool(name: string): int
 {
 	name = asciilower(name);
@@ -2167,6 +2245,7 @@ fixedservicecontrolpath(path: string): int
 		path == "/n/git" || prefix(path, "/n/git/") ||
 		path == "/mnt/vision" || prefix(path, "/mnt/vision/") ||
 		path == "/mnt/gps" || prefix(path, "/mnt/gps/") ||
+		path == "/mnt/speech" || prefix(path, "/mnt/speech/") ||
 		path == "/mnt/web" || prefix(path, "/mnt/web/") ||
 		path == "/n/web" || prefix(path, "/n/web/") ||
 		path == "/mnt/wiki" || prefix(path, "/mnt/wiki/") ||
@@ -2286,15 +2365,21 @@ bootstamp(): int
 	return daytime->now() - sys->millisec() / 1000;
 }
 
+# Rewritten only when the stamp is not already there: every call of every
+# tool of the activity stamps its overlay, at once, and a rewrite (create,
+# then write) read in between by another call's setaside had no stamp.
 markboot(overlaydir: string, boot: int)
 {
 	if(boot == 0)
 		return;
 	meta := "";
 	(nil, lines) := sys->tokenize(readfile(overlaydir + "/.cowmeta"), "\n");
-	for(; lines != nil; lines = tl lines)
+	for(; lines != nil; lines = tl lines){
+		if(hd lines == "boot=" + string boot)
+			return;
 		if(!prefix(hd lines, "boot="))
 			meta += hd lines + "\n";
+	}
 	fd := sys->create(overlaydir + "/.cowmeta", Sys->OWRITE, 8r644);
 	if(fd == nil)
 		return;
@@ -2324,6 +2409,15 @@ setaside(overlaydir: string, boot: int): (string, string)
 			was = int (hd lines)[len "boot=":];
 	if(was != 0 && was - boot <= BOOTSLACK && boot - was <= BOOTSLACK)
 		return ("", nil);
+	# No stamp, in an overlay made since this start: another call of
+	# this activity is making it, or rewriting its record, now.  An
+	# earlier start's is older than this start (an unstamped one too:
+	# made before stamps were), and is set aside as before.
+	if(was == 0){
+		(dok, dd) := sys->stat(overlaydir);
+		if(dok >= 0 && dd.mtime + BOOTSLACK >= boot)
+			return ("", nil);
+	}
 	# Nothing staged in it: nothing to keep.
 	staged := 0;
 	fd := sys->open(overlaydir, Sys->OREAD);

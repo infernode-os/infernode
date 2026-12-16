@@ -15,6 +15,11 @@
 llmmode=`{sed -n 's/^mode=//p' /lib/ndb/llm >[2] /dev/null}
 if {~ $llmmode remote} {
 	llmdial=`{sed -n 's/^dial=//p' /lib/ndb/llm}
+	# The mount point may not be there: mnt/ is not in the source (a
+	# checkout, and so an app built from one, has only the few that were
+	# added by name), and mount does not make it.  Without this a phone
+	# set to Remote 9P had no agent at all (iPhone, 2026-12-14).
+	mkdir -p /mnt/llm >[2] /dev/null
 	llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
 	llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
 	if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }
@@ -33,7 +38,16 @@ if {~ $llmmode remote} {
 			}
 		}
 		if {ftest -f $llmkey} {
-			mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null
+			# A phone's way to the server may not be up when the app
+			# starts (a VPN coming up, the network changing): the mount
+			# is tried again for a minute, not once.  This is already in
+			# the boot's background, so nothing waits on it.
+			for try in 1 2 3 4 5 6 7 8 9 10 11 12 {
+				if {! ftest -e /mnt/llm/new} {
+					mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null
+					if {! ftest -e /mnt/llm/new} {sleep 5}
+				}
+			}
 		}{
 			echo 'boot: keyring auth requested but keyfile not found at' $llmkey
 		}

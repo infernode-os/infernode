@@ -937,7 +937,13 @@ old `-N` flag is accepted and ignored.
                  commands require caps.shellcmds.
 
 One file per tool. Adding a tool means adding a file. Reviewed at every
-new tool.
+new tool. A module in `/dis/veltro/tools` that tools9p's table does not
+name is offered only with a manifest naming it: that is how a collection
+of tools outside the tree is bound into an agent's name space, and the
+manifest is still where its authority is written down. `paths=` lists
+what each call of the tool reads beyond the agent's grants (`/dis/<dir>`,
+`/lib/<dir>` read-only, a `/mnt` service); each is checked as an agent's
+grant is, and `/mnt/llm` only with `sends_llm` (tools9p(8)).
 
 **Rules — ndb files at `lib/veltro/nsaudit/rules/<name>`:**
 

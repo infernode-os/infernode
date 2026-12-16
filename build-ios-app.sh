@@ -38,7 +38,11 @@ export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
 
 IOSSDK=${IOSSDK:-iphonesimulator}
 IOSMIN=${IOSMIN:-14.0}
-BUNDLE_ID=os.infernode.ios
+# IOS_BUNDLE_ID: the app under another id (and IOS_APP_NAME, another
+# name), beside the one a phone already has: a test build that does not
+# take the place of its owner's InferNode.  On a device it is signed
+# with a wildcard team profile where there is none for the id itself.
+BUNDLE_ID=${IOS_BUNDLE_ID:-os.infernode.ios}
 APPDIR="$ROOT/iOS/arm64/InferNode.app"
 
 VERIFY=0
@@ -83,7 +87,35 @@ else
 	STAGE_DIRS="dis bridge tests lib"
 fi
 
-echo "=== InferNode iOS app build (Phase 2b) — $MODE ==="
+# The speech engine's two halves (#W, emu/iOS/mkfile-speech): linked
+# where build-whisper-ios.sh and build-flite-ios.sh have put them, by
+# the same test the mkfile makes for the compile flags.
+WHISPER_PREFIX=${WHISPER_PREFIX:-$HOME/sdks/whisper-ios-$SDL3_SLICE-arm64}
+FLITE_PREFIX=${FLITE_PREFIX:-$HOME/sdks/flite-ios-$SDL3_SLICE-arm64}
+SPEECH_LINK=""
+SPEECH_SAYS="stt none, tts none"
+if [ -f "$WHISPER_PREFIX/lib/libwhisper.a" ]; then
+	SPEECH_LINK="$SPEECH_LINK -L$WHISPER_PREFIX/lib -lwhisper -lggml -lggml-cpu -lggml-base -lc++"
+	SPEECH_SAYS="stt whisper"
+else
+	SPEECH_SAYS="stt none"
+fi
+if [ -f "$FLITE_PREFIX/lib/libflite.a" ]; then
+	SPEECH_LINK="$SPEECH_LINK -L$FLITE_PREFIX/lib -lflite_cmu_us_slt -lflite_cmu_us_rms -lflite_cmu_us_awb -lflite_cmu_us_kal16 -lflite_usenglish -lflite_cmulex -lflite"
+	SPEECH_SAYS="$SPEECH_SAYS, tts flite"
+else
+	SPEECH_SAYS="$SPEECH_SAYS, tts none"
+fi
+
+ONNX_PREFIX=${ONNX_PREFIX:-$HOME/sdks/onnxruntime-ios-$SDL3_SLICE-arm64}
+if [ -f "$ONNX_PREFIX/include/onnxruntime_c_api.h" ] && [ -d "$ONNX_PREFIX/onnxruntime.framework" ] && [ -f "$FLITE_PREFIX/lib/libflite.a" ]; then
+	SPEECH_SAYS="$SPEECH_SAYS, onnx (Parakeet, Kokoro)"
+	ONNX_FRAMEWORK="$ONNX_PREFIX/onnxruntime.framework"
+else
+	ONNX_FRAMEWORK=""
+fi
+
+echo "=== InferNode iOS app build (Phase 2b) — $MODE; speech: $SPEECH_SAYS ==="
 
 # --- host / SDK checks --------------------------------------------------
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -112,7 +144,8 @@ cd "$ROOT/emu/iOS"
 find . -maxdepth 1 \( -name '*.o' -o -name 'o.emu' -o -name 'emu.root.*' -o -name 'emu.c' \) -delete 2>/dev/null || true
 # shellcheck disable=SC2086
 mk -f mkfile-g IOSSDK="$IOSSDK" IOSTRIPLE="$IOSTRIPLE" IOSMIN="$IOSMIN" \
-	$MK_GUI EMUOPTIONS=-DEMU_NO_MAIN libemu >/dev/null || {
+	$MK_GUI SPEECH_SLICE="$SDL3_SLICE" WHISPER_PREFIX="$WHISPER_PREFIX" FLITE_PREFIX="$FLITE_PREFIX" ONNX_PREFIX="$ONNX_PREFIX" \
+	EMUOPTIONS=-DEMU_NO_MAIN libemu >/dev/null || {
 		echo "ERROR: libemu.a build failed" >&2; exit 1; }
 
 # --- 2. compile the app entry point ------------------------------------
@@ -142,12 +175,16 @@ mkdir -p "$APPDIR"
 	-framework MessageUI -framework CallKit -framework Contacts -framework CoreLocation -framework CoreMotion \
 	-framework AVFoundation -framework CoreMedia -framework CoreVideo \
 	-framework LocalAuthentication -framework Security \
-	$GUI_LINK -lpthread -lm || {
+	$GUI_LINK $SPEECH_LINK -lpthread -lm || {
 		echo "ERROR: app link failed" >&2; exit 1; }
 
 # --- 4. assemble the bundle --------------------------------------------
 echo "=== assembling $APPDIR (root: $STAGE_DIRS) ==="
 cp "$ROOT/emu/iOS/app/Info.plist" "$APPDIR/Info.plist"
+if [ "$BUNDLE_ID" != os.infernode.ios ]; then
+	/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APPDIR/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${IOS_APP_NAME:-InferNode test}" "$APPDIR/Info.plist"
+fi
 
 # App icon (INFR-149): compile the asset catalog into the bundle and
 # merge actool's CFBundleIcons keys into Info.plist. Best-effort — a
@@ -179,6 +216,31 @@ mkdir -p "$APPDIR/root"
 for d in $STAGE_DIRS; do
 	[ -d "$ROOT/$d" ] && cp -R "$ROOT/$d" "$APPDIR/root/$d"
 done
+# No model and no voice is shipped: what the builder fetched for itself
+# (tools/speech-models.sh, speechmodel(1)) stays here.  The iPhone's user
+# fetches theirs from Settings > Speech, as on Android.
+rm -f "$APPDIR"/root/lib/speech/models/*.bin "$APPDIR"/root/lib/speech/models/.*.part 2>/dev/null || true
+rm -f "$APPDIR"/root/lib/speech/models/*.onnx "$APPDIR"/root/lib/speech/models/*.decoder \
+	"$APPDIR"/root/lib/speech/models/*.joiner "$APPDIR"/root/lib/speech/models/*.tokens 2>/dev/null || true
+rm -rf "$APPDIR"/root/lib/speech/voices
+# ONNX Runtime, for the speech engine's onnx voices and recogniser: the
+# framework inside the app, which the engine opens at first use.
+if [ -n "$ONNX_FRAMEWORK" ]; then
+	mkdir -p "$APPDIR/Frameworks"
+	cp -R "$ONNX_FRAMEWORK" "$APPDIR/Frameworks/"
+fi
+# IOS_RIG_HOOK: a test rig's hook (a shell script started at boot, which
+# mounts the rig at IOS_RIG_ADDR and does what it says), for a phone
+# under test and no other: whatever answers that address is obeyed.
+if [ -n "${IOS_RIG_HOOK:-}" ] && [ -f "$IOS_RIG_HOOK" ] && [ -n "${IOS_RIG_ADDR:-}" ]; then
+	cp "$IOS_RIG_HOOK" "$APPDIR/root/righook.sh"
+	echo "$IOS_RIG_ADDR" > "$APPDIR/root/rigaddr"
+	sed -i '' -e '/righook/d' "$APPDIR/root/lib/lucifer/boot-mobile.sh"
+	awk '/^run \/lib\/lucifer\/boot.sh/ { print "sh -n /righook.sh &" } { print }' \
+		"$APPDIR/root/lib/lucifer/boot-mobile.sh" > "$APPDIR/root/lib/lucifer/boot-mobile.sh.new" &&
+		mv "$APPDIR/root/lib/lucifer/boot-mobile.sh.new" "$APPDIR/root/lib/lucifer/boot-mobile.sh"
+	echo "    a rig's hook is in this app ($IOS_RIG_ADDR): a test build"
+fi
 # Mountpoint dirs the boot mounts/binds onto (/n via mntgen, /tmp, /usr,
 # /mnt). macOS gets these from the full repo it boots from; the bundle
 # must supply them or `mount {mntgen} /n` (and the /usr,/tmp binds) fail
@@ -229,6 +291,22 @@ PY
 			[ -n "$PROFILE" ] && break
 		done
 	fi
+	# none for this id: a wildcard profile of the team's (TEAM.*)
+	if [ -z "$PROFILE" ]; then
+		for d in "$HOME/Library/MobileDevice/Provisioning Profiles" \
+		         "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+			[ -d "$d" ] || continue
+			for p in "$d"/*.mobileprovision; do
+				[ -f "$p" ] || continue
+				security cms -D -i "$p" >/tmp/_ppscan.plist 2>/dev/null || continue
+				aid=$(/usr/libexec/PlistBuddy -c 'Print:Entitlements:application-identifier' /tmp/_ppscan.plist 2>/dev/null)
+				case "$aid" in
+					*".*") PROFILE="$p"; break ;;
+				esac
+			done
+			[ -n "$PROFILE" ] && break
+		done
+	fi
 	if [ -z "$PROFILE" ] || [ ! -f "$PROFILE" ]; then
 		echo "ERROR: no provisioning profile for '$BUNDLE_ID' found." >&2
 		echo "  Create a development profile (in Xcode or the portal) that" >&2
@@ -239,6 +317,11 @@ PY
 	cp "$PROFILE" "$APPDIR/embedded.mobileprovision"
 	ENT=$(mktemp -t infernode-ent-XXXXXX.plist)
 	/usr/libexec/PlistBuddy -x -c 'Print:Entitlements' /tmp/_pp.plist >"$ENT" 2>/dev/null
+	# a wildcard profile's entitlements name TEAM.*: the app's are its own id's
+	aid=$(/usr/libexec/PlistBuddy -c 'Print:application-identifier' "$ENT" 2>/dev/null)
+	case "$aid" in
+		*".*") /usr/libexec/PlistBuddy -c "Set :application-identifier ${aid%.\*}.$BUNDLE_ID" "$ENT" ;;
+	esac
 	# Signing identity = the cert the profile trusts (guaranteed to match).
 	IDENTITY="${IOS_IDENTITY:-$(python3 - /tmp/_pp.plist <<'PY'
 import sys, plistlib, hashlib
@@ -248,6 +331,11 @@ PY
 )}"
 	echo "  profile : $(/usr/libexec/PlistBuddy -c 'Print:Name' /tmp/_pp.plist 2>/dev/null)"
 	echo "  identity: $IDENTITY"
+	# what is inside is signed first
+	if [ -d "$APPDIR/Frameworks/onnxruntime.framework" ]; then
+		codesign --force --sign "$IDENTITY" --timestamp=none "$APPDIR/Frameworks/onnxruntime.framework" || {
+			echo "ERROR: codesign of onnxruntime.framework failed" >&2; rm -f "$ENT"; exit 1; }
+	fi
 	codesign --force --sign "$IDENTITY" --entitlements "$ENT" \
 		--generate-entitlement-der --timestamp=none "$APPDIR" || {
 			echo "ERROR: device codesign failed" >&2; rm -f "$ENT"; exit 1; }

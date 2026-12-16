@@ -296,6 +296,8 @@ Node	*rewrite(Node *n);
 Node	*rewritecomm(Node*, Node*, Node*, Node*);
 Inst	*rewritedestreg(Inst*, int, int);
 Inst	*rewritesrcreg(Inst*, int, int, int);
+Inst	*rewriteind(Inst*, int, int, int);
+int	fixtemps(int);
 void	rmfnptrs(Decl*);
 Node	*rotater(Node*);
 double	rpow(double, int);

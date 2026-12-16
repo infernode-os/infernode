@@ -386,6 +386,12 @@ test('geometry', () => {
 test('forms', () => {
 	const f = document.getElementById('f');
 	check('elements', f.elements.length, 5);
+	check('form.name', f.q, f.querySelector('[name=q]'));
+	check('form.id', f.btn, document.getElementById('btn'));
+	check('elements.name', f.elements.s, f.querySelector('select'));
+	check('forms[0].name', document.forms[0].t.value, 'text');
+	check('no such control', f.nosuch, undefined);
+	check('a method is not shadowed', typeof f.submit, 'function');
 	const q = f.elements.q || f.querySelector('[name=q]');
 	check('value', q.value, 'hi');
 	q.value = 'there';
@@ -436,6 +442,24 @@ test('events', () => {
 	window.addEventListener('ping', (e) => order.push('window'));
 	p.dispatchEvent(new Event('ping', {bubbles: true}));
 	check('order', order, ['capture main 1', 'target 2', 'bubble main 3', 'doc', 'window']);
+	// An event of type "load" in the tree does not reach the window (DOM:
+	// a document's parent is null for one): a picture's or a script's is
+	// not the page's.  web-vitals, while the page loads, adds a capturing
+	// load listener to the window from inside one; given each resource's
+	// load they doubled with every picture (bbc.com/news: 830,000 objects).
+	const loads = [];
+	const wl = (e) => loads.push('window');
+	const dl = (e) => loads.push('doc ' + e.eventPhase);
+	window.addEventListener('load', wl, true);
+	window.addEventListener('load', wl);
+	document.addEventListener('load', dl, true);
+	document.addEventListener('load', dl);
+	p.dispatchEvent(new Event('load', {bubbles: true}));
+	window.removeEventListener('load', wl, true);
+	window.removeEventListener('load', wl);
+	document.removeEventListener('load', dl, true);
+	document.removeEventListener('load', dl);
+	check('load stops at the document', loads, ['doc 1', 'doc 3']);
 	let n = 0;
 	const h = () => n++;
 	p.addEventListener('x', h, {once: true});
@@ -582,6 +606,23 @@ test('timers and promises', () => {
 	const id = setInterval(() => { window.ticks = (window.ticks || 0) + 1; if (window.ticks === 3) clearInterval(id); }, 10);
 	requestAnimationFrame((t) => { window.raf = typeof t; });
 });
+// a promise rejected with nothing to tell of it is told to the window;
+// one that is handled, then or by the end of the task, is not
+test('unhandled rejections', () => {
+	window.rejections = [];
+	window.addEventListener('unhandledrejection', (e) => {
+		if (e.reason && e.reason.mine) {
+			window.rejections.push(e.reason.mine + ' ' + (e.promise instanceof Promise) + ' ' + e.cancelable);
+			e.preventDefault();
+		}
+	});
+	(async () => { throw {mine: 'async'}; })();
+	Promise.reject({mine: 'bare'});
+	Promise.reject({mine: 'caught'}).catch(() => {});
+	const late = Promise.reject({mine: 'late'});
+	Promise.resolve().then(() => late.catch(() => {}));
+	new Promise((ok, no) => setTimeout(() => no({mine: 'timer'}), 20));
+});
 document.addEventListener('DOMContentLoaded', () => {
 	check('DOMContentLoaded readyState', document.readyState, 'interactive');
 	check('later script ran', window.later, true);
@@ -592,6 +633,7 @@ window.addEventListener('load', () => {
 		check('order', window.order, ['sync', 'micro', 'qm', 'timeout']);
 		check('interval', window.ticks, 3);
 		check('raf', window.raf, 'number');
+		check('unhandled rejections', window.rejections.slice().sort(), ['async true true', 'bare true true', 'timer true true']);
 		document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 		console.log(document.title);
 	}, 200);

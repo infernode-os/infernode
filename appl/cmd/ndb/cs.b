@@ -192,31 +192,36 @@ refresh()
 	nets = nil;
 	for(i := 0; i < len cache; i++)
 		cache[i] = nil;
-	if(ndb == nil){
-		ndb2 := Db.open(ndbfile);
-		if(ndb2 == nil){
-			# no site file (lib/ndb/local is made per site, and a
-			# machine booted from a fresh card has none): the
-			# service map the tree ships, the Internet's ports and
-			# Inferno's, so tcp!host!https still means port 443
-			err := sys->sprint("%r");
-			ndb2 = Db.open("/lib/ndb/common");
-			if((inf := Db.open("/lib/ndb/inferno")) != nil){
-				if(ndb2 != nil)
-					ndb2 = ndb2.append(inf);
-				else
-					ndb2 = inf;
-			}
-			if(ndb2 == nil)
-				sys->fprint(sys->fildes(2), "cs: warning: can't open %s: %s\n", ndbfile, err);	# continue without it
+	#
+	# Built afresh each time, as at the start, and put in place whole:
+	# reopening only the files already held never opened a site file
+	# made after cs started (the login profile starts cs before it
+	# binds the user's lib/ndb over the system's), nor followed a
+	# changed database= list.
+	#
+	ndb2 := Db.open(ndbfile);
+	if(ndb2 == nil){
+		# no site file (lib/ndb/local is made per site, and a
+		# machine booted from a fresh card has none): the
+		# service map the tree ships, the Internet's ports and
+		# Inferno's, so tcp!host!https still means port 443
+		err := sys->sprint("%r");
+		ndb2 = Db.open("/lib/ndb/common");
+		if((inf := Db.open("/lib/ndb/inferno")) != nil){
+			if(ndb2 != nil)
+				ndb2 = ndb2.append(inf);
+			else
+				ndb2 = inf;
 		}
-		ndb = Db.open(mntpt+"/ndb");
-		if(ndb != nil)
-			ndb = ndb.append(ndb2);
-		else
-			ndb = ndb2;
-	}else
-		ndb.reopen();
+		if(ndb2 == nil)
+			sys->fprint(sys->fildes(2), "cs: warning: can't open %s: %s\n", ndbfile, err);	# continue without it
+	}
+	db := Db.open(mntpt+"/ndb");
+	if(db != nil)
+		db = db.append(ndb2);
+	else
+		db = ndb2;
+	ndb = db;
 	# a file that cannot be read, or lines of one that are not
 	# attributes, are not left out without a word
 	if(ndb != nil)

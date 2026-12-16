@@ -196,6 +196,10 @@ fn libstate {
 	promptfollow /lib/veltro/agents/task.txt $_ls/veltro-agents/task.txt task.txt
 
 	bind -bc $_ls/ndb              /lib/ndb
+	# cs was started (above) before /lib/ndb had these files over it:
+	# have it read them now, so a site file here (ndb/local) is used
+	# from the first dial
+	echo -n refresh > /net/cs >[2] /dev/null
 	bind -bc $_ls/lucifer/theme    /lib/lucifer/theme
 	bind -bc $_ls/veltro           /lib/veltro
 	bind -bc $_ls/veltro-agents    /lib/veltro/agents

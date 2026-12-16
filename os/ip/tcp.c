@@ -62,6 +62,7 @@ enum
 	SACKOK_LENGTH	= 2,		/* SACK permitted (RFC 2018), in a SYN */
 	SACKOPT		= 5,		/* SACK blocks: 2 + 8 per block */
 	Nsack		= 4,		/* blocks that fit with no timestamp option */
+	Nsb		= 8,		/* SACKed ranges kept for loss recovery (RFC 6675) */
 	MSL2		= 10,
 	MSPTICK		= 50,		/* Milliseconds per timer tick */
 	DEF_MSS		= 1460,		/* Default mean segment */
@@ -201,6 +202,7 @@ struct	Tcp
 	u32int	sackr[Nsack];	/* right edges: the sequence number AFTER the block */
 	uchar	nrsack;	/* SACK blocks this segment brought (apart from nsack, so a
 			 * RST or reply made from it carries none) */
+	u32int	rsackl[Nsack];	/* their left edges */
 	u32int	rsackr[Nsack];	/* their right edges */
 };
 
@@ -240,6 +242,10 @@ struct Tcpctl
 		int	recovery;	/* loss recovery flag */
 		u32int	rxt;		/* right window marker for recovery */
 		u32int	sackhigh;	/* the highest right edge the peer has SACKed */
+		/* the scoreboard: what the peer holds above snd.una, in order, apart */
+		u32int	sbl[Nsb];
+		u32int	sbr[Nsb];
+		int	nsb;
 	} snd;
 	struct {
 		u32int	nxt;		/* Receive pointer to next uchar slot */
@@ -411,7 +417,7 @@ void	tcprcvwin(Conv*);
 void	tcpacktimer(void*);
 void	tcpkeepalive(void*);
 void	tcpsetkacounter(Tcpctl*);
-void	tcprxmit(Conv*);
+void	tcprxmit(Conv*, int);
 void	tcpsettimer(Tcpctl*);
 void	tcpsynackrtt(Conv*);
 void	tcpsetscale(Conv*, Tcpctl*, ushort, ushort);
@@ -1232,10 +1238,12 @@ ntohtcp6(Tcp *tcph, Block **bpp)
 				tcph->sackok = 1;
 			break;
 		case SACKOPT:
-			/* what the peer holds above a hole (RFC 2018): its
-			 * right edges are what loss detection needs */
-			for(i = 2; i + 8 <= optlen && tcph->nrsack < Nsack; i += 8)
+			/* what the peer holds above a hole (RFC 2018): the
+			 * right edges for loss detection, both for recovery */
+			for(i = 2; i + 8 <= optlen && tcph->nrsack < Nsack; i += 8){
+				tcph->rsackl[tcph->nrsack] = nhgetl(optr+i);
 				tcph->rsackr[tcph->nrsack++] = nhgetl(optr+i+4);
+			}
 			break;
 		}
 		n -= optlen;
@@ -1310,10 +1318,12 @@ ntohtcp4(Tcp *tcph, Block **bpp)
 				tcph->sackok = 1;
 			break;
 		case SACKOPT:
-			/* what the peer holds above a hole (RFC 2018): its
-			 * right edges are what loss detection needs */
-			for(i = 2; i + 8 <= optlen && tcph->nrsack < Nsack; i += 8)
+			/* what the peer holds above a hole (RFC 2018): the
+			 * right edges for loss detection, both for recovery */
+			for(i = 2; i + 8 <= optlen && tcph->nrsack < Nsack; i += 8){
+				tcph->rsackl[tcph->nrsack] = nhgetl(optr+i);
 				tcph->rsackr[tcph->nrsack++] = nhgetl(optr+i+4);
+			}
 			break;
 		}
 		n -= optlen;
@@ -1973,6 +1983,127 @@ tcpsynackrtt(Conv *s)
 	tcphalt(tpriv, &tcb->rtt_timer);
 }
 
+/*
+ *  The scoreboard (RFC 6675): the ranges above snd.una the peer has
+ *  SACKed, kept in order and apart, at most Nsb of them (the lowest:
+ *  the holes nearest snd.una are the ones repaired first). Recovery
+ *  resends only what lies between them, and counts what they hold as
+ *  out of the network. Without it a loss was repaired a segment a round
+ *  trip from snd.una, resending what the peer already had: a burst of
+ *  300 lost on the Zero 2 W's Wi-Fi beside Bluetooth took 10 s.
+ */
+static void
+sbclear(Tcpctl *tcb)
+{
+	tcb->snd.nsb = 0;
+}
+
+/* drop what snd.una has passed */
+static void
+sbtrim(Tcpctl *tcb)
+{
+	int i, j;
+
+	for(i = j = 0; i < tcb->snd.nsb; i++){
+		if(seq_le(tcb->snd.sbr[i], tcb->snd.una))
+			continue;
+		tcb->snd.sbl[j] = tcb->snd.sbl[i];
+		tcb->snd.sbr[j] = tcb->snd.sbr[i];
+		if(seq_lt(tcb->snd.sbl[j], tcb->snd.una))
+			tcb->snd.sbl[j] = tcb->snd.una;
+		j++;
+	}
+	tcb->snd.nsb = j;
+}
+
+/* a block the peer SACKed: kept only inside snd.una..snd.nxt, merged with any it meets */
+static void
+sbadd(Tcpctl *tcb, u32int l, u32int r)
+{
+	int i, j;
+
+	if(seq_lt(l, tcb->snd.una))
+		l = tcb->snd.una;
+	if(seq_gt(r, tcb->snd.nxt) || !seq_lt(l, r))
+		return;
+	/* take in every block it meets or touches */
+	for(i = 0; i < tcb->snd.nsb; ){
+		if(seq_gt(tcb->snd.sbl[i], r) || seq_lt(tcb->snd.sbr[i], l)){
+			i++;
+			continue;
+		}
+		if(seq_lt(tcb->snd.sbl[i], l))
+			l = tcb->snd.sbl[i];
+		if(seq_gt(tcb->snd.sbr[i], r))
+			r = tcb->snd.sbr[i];
+		for(j = i; j+1 < tcb->snd.nsb; j++){
+			tcb->snd.sbl[j] = tcb->snd.sbl[j+1];
+			tcb->snd.sbr[j] = tcb->snd.sbr[j+1];
+		}
+		tcb->snd.nsb--;
+	}
+	/* in order; full, the highest gives way */
+	for(i = 0; i < tcb->snd.nsb && seq_lt(tcb->snd.sbl[i], l); i++)
+		;
+	if(i == Nsb)
+		return;
+	j = tcb->snd.nsb;
+	if(j == Nsb)
+		j--;
+	for(; j > i; j--){
+		tcb->snd.sbl[j] = tcb->snd.sbl[j-1];
+		tcb->snd.sbr[j] = tcb->snd.sbr[j-1];
+	}
+	tcb->snd.sbl[i] = l;
+	tcb->snd.sbr[i] = r;
+	if(tcb->snd.nsb < Nsb)
+		tcb->snd.nsb++;
+}
+
+/* the first byte at or after p the peer does not hold */
+static u32int
+sbskip(Tcpctl *tcb, u32int p)
+{
+	int i;
+
+	for(i = 0; i < tcb->snd.nsb; i++)
+		if(seq_le(tcb->snd.sbl[i], p) && seq_lt(p, tcb->snd.sbr[i]))
+			p = tcb->snd.sbr[i];
+	return p;
+}
+
+/* how much may be sent from p before reaching what the peer holds; ~0 for no limit */
+static u32int
+sbroom(Tcpctl *tcb, u32int p)
+{
+	int i;
+
+	for(i = 0; i < tcb->snd.nsb; i++)
+		if(seq_gt(tcb->snd.sbl[i], p))
+			return tcb->snd.sbl[i] - p;
+	return ~0;
+}
+
+/* bytes the peer holds between snd.una and p */
+static u32int
+sbheld(Tcpctl *tcb, u32int p)
+{
+	int i;
+	u32int n, l, r;
+
+	n = 0;
+	for(i = 0; i < tcb->snd.nsb; i++){
+		l = tcb->snd.sbl[i];
+		r = tcb->snd.sbr[i];
+		if(!seq_lt(l, p))
+			break;
+		if(seq_gt(r, p))
+			r = p;
+		n += r - l;
+	}
+	return n;
+}
+
 void
 update(Conv *s, Tcp *seg)
 {
@@ -2027,6 +2158,8 @@ update(Conv *s, Tcp *seg)
 			tcb->snd.sackhigh = seg->rsackr[i];
 			newsack = 1;
 		}
+	for(i = 0; i < seg->nrsack; i++)
+		sbadd(tcb, seg->rsackl[i], seg->rsackr[i]);
 	if(seg->ack == tcb->snd.una
 	&& tcb->snd.una != tcb->snd.nxt
 	&& tcb->snd.wnd != 0
@@ -2052,7 +2185,7 @@ update(Conv *s, Tcp *seg)
 			tcb->snd.recovery = 1;
 			tcb->snd.rxt = tcb->snd.nxt;
 			netlog(s->p->f, Logtcprxmt, "fast rxt %lud, nxt %lud\n", tcb->snd.una, tcb->snd.nxt);
-			tcprxmit(s);
+			tcprxmit(s, 0);
 		} else {
 			/* do reno tcp here. */
 		}
@@ -2140,6 +2273,7 @@ done:
 		tcb->flgcnt--;
 
 	tcb->snd.una = seg->ack;
+	sbtrim(tcb);
 	if(seq_gt(seg->ack, tcb->snd.urg))
 		tcb->snd.urg = seg->ack;
 
@@ -2706,7 +2840,7 @@ tcpoutput(Conv *s)
 	Tcpctl *tcb;
 	Block *hbp, *bp;
 	int sndcnt, n;
-	u32int ssize, dsize, usable, sent;
+	u32int ssize, dsize, usable, sent, pipe, hi, room;
 	Fs *f;
 	Tcppriv *tpriv;
 	uchar version;
@@ -2732,7 +2866,29 @@ tcpoutput(Conv *s)
 		}
 
 		sndcnt = qlen(s->wq)+tcb->flgcnt;
+
+		/*
+		 *  In SACK recovery: past what the peer holds; past the highest
+		 *  block nothing is known lost, so on to new data. What is in
+		 *  flight (pipe) is what is out and not SACKed, less the holes
+		 *  not yet resent (RFC 6675's pipe, NextSeg).
+		 */
+		room = ~0;
+		hi = 0;
+		if(tcb->snd.recovery && tcb->snd.nsb > 0 && seq_lt(tcb->snd.ptr, tcb->snd.nxt)){
+			hi = tcb->snd.sbr[tcb->snd.nsb-1];
+			tcb->snd.ptr = sbskip(tcb, tcb->snd.ptr);
+			if(!seq_lt(tcb->snd.ptr, hi) || seq_gt(tcb->snd.ptr, tcb->snd.nxt))
+				tcb->snd.ptr = tcb->snd.nxt;
+			room = sbroom(tcb, tcb->snd.ptr);
+		}
 		sent = tcb->snd.ptr - tcb->snd.una;
+		pipe = sent;
+		if(tcb->snd.recovery && tcb->snd.nsb > 0){
+			pipe -= sbheld(tcb, tcb->snd.ptr);
+			if(seq_lt(tcb->snd.ptr, hi))
+				pipe += tcb->snd.nxt - hi;
+		}
 
 		/* Don't send anything else until our SYN has been acked */
 		if(tcb->snd.ptr != tcb->iss && (tcb->flags & SYNACK) == 0)
@@ -2764,8 +2920,8 @@ tcpoutput(Conv *s)
 			 *  the receiver, and recovered a segment a round trip.
 			 *  A Pi 4's devssl over loopback ran at 1 MB/s.
 			 */
-			if(usable > sent)
-				usable -= sent;
+			if(usable > pipe)
+				usable -= pipe;
 			else
 				usable = 0;
 		}
@@ -2777,6 +2933,8 @@ tcpoutput(Conv *s)
 			ssize = usable;
 		if(tcb->mss < ssize)
 			ssize = tcb->mss;
+		if(room < ssize)
+			ssize = room;	/* a hole's end: what follows the peer has */
 		dsize = ssize;
 		seg.urg = 0;
 
@@ -3074,7 +3232,7 @@ tcpsetchecksum(Conv *s, char **f, int)
 }
 
 void
-tcprxmit(Conv *s)
+tcprxmit(Conv *s, int timeout)
 {
 	Tcpctl *tcb;
 	u32int flight;
@@ -3096,9 +3254,21 @@ tcprxmit(Conv *s)
 	tcb->snd.ptr = tcb->snd.una;
 
 	/*
-	 *  pull window down to a single packet
+	 *  A timeout ends any recovery and starts again from one segment,
+	 *  sending everything from snd.una: what the peer SACKed may have
+	 *  been reneged (RFC 6675 5.1). A fast retransmit with SACK sends
+	 *  only the holes, half a window of them at once (RFC 6675 5,
+	 *  cwnd = ssthresh); without SACK it pulls the window down to a
+	 *  segment, as it did, since all it can resend is everything.
 	 */
-	tcb->cwind = tcb->mss;
+	if(timeout){
+		sbclear(tcb);
+		tcb->snd.recovery = 0;
+		tcb->cwind = tcb->mss;
+	}else if(tcb->snd.nsb > 0)
+		tcb->cwind = tcb->ssthresh;
+	else
+		tcb->cwind = tcb->mss;
 	tcpoutput(s);
 }
 
@@ -3134,7 +3304,7 @@ tcptimeout(void *arg)
 		}
 		netlog(s->p->f, Logtcprxmt, "timeout rexmit 0x%lux %d/%d\n", tcb->snd.una, tcb->timer.start, NOW);
 		tcpsettimer(tcb);
-		tcprxmit(s);
+		tcprxmit(s, 1);
 		tpriv->stats[RetransTimeouts]++;
 		tcb->snd.dupacks = 0;
 		break;

@@ -48,21 +48,20 @@ export PATH="$ROOT/MacOSX/$OBJTYPE/bin:$PATH"
 export AWK=awk
 export SHELLNAME=sh
 
-missing_tools=""
-for tool in mk limbo; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-        missing_tools="${missing_tools:+$missing_tools }$tool"
-    fi
-done
-if [[ -n "$missing_tools" ]]; then
-    echo "Error: required native build tool(s) not found: $missing_tools" >&2
-    echo "Bootstrap them from the repository root; the whole sequence takes about 30 seconds:" >&2
-    echo '  export ROOT="$PWD" PATH="$PWD/MacOSX/arm64/bin:$PATH"' >&2
-    echo '  SYSTARG=MacOSX OBJTYPE=arm64 ./makemk.sh' >&2
-    echo '  for d in lib9 libbio libmp libsec libmath utils/iyacc limbo; do (cd $d && mk install); done' >&2
-    echo "Then re-run this script." >&2
-    exit 1
+# What a fresh clone lacks, built before the emulator as the Linux
+# scripts build it: mk (makemk.sh, once), then the libraries the emulator
+# links and the limbo compiler libinterp needs.  Each is an mk install,
+# which does nothing when it is up to date.  (A refusal naming mk and
+# limbo, the first answer to this, still left libmemdraw, libmemlayer,
+# libkeyring and libtk missing, and the emulator's link failing.)
+if [[ ! -x "$ROOT/MacOSX/$OBJTYPE/bin/mk" ]]; then
+    echo "Bootstrapping mk..."
+    (cd "$ROOT" && SYSTARG=MacOSX OBJTYPE=$OBJTYPE ./makemk.sh) || { echo "Error: makemk.sh failed" >&2; exit 1; }
 fi
+for d in lib9 libbio libmp libsec libmath limbo libinterp libkeyring libdraw libmemdraw libmemlayer libtk; do
+    echo "Building $d..."
+    (cd "$ROOT/$d" && mk install) || { echo "Error: $d failed to build" >&2; exit 1; }
+done
 
 echo "Building for: SYSHOST=$SYSHOST OBJTYPE=$OBJTYPE"
 echo "GUI Backend: SDL3"
@@ -91,6 +90,12 @@ echo "Building SDL3 GUI emulator..."
 mk GUIBACK=sdl3
 
 if [[ -f o.emu ]]; then
+    # The Dis bytecode (not tracked: CLAUDE.md), as the Linux scripts and
+    # hooks/post-merge build it.  Without it the emulator has no /dis to run.
+    for d in appl appl/mpeg appl/veltro tests; do
+        echo "Building $d..."
+        (cd "$ROOT/$d" && mk install) || echo "WARNING: some modules in $d failed to build"
+    done
     echo ""
     echo "=== Build Successful ==="
     ls -lh o.emu

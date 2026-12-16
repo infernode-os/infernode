@@ -2328,15 +2328,21 @@ bootstamp(): int
 	return daytime->now() - sys->millisec() / 1000;
 }
 
+# Rewritten only when the stamp is not already there: every call of every
+# tool of the activity stamps its overlay, at once, and a rewrite (create,
+# then write) read in between by another call's setaside had no stamp.
 markboot(overlaydir: string, boot: int)
 {
 	if(boot == 0)
 		return;
 	meta := "";
 	(nil, lines) := sys->tokenize(readfile(overlaydir + "/.cowmeta"), "\n");
-	for(; lines != nil; lines = tl lines)
+	for(; lines != nil; lines = tl lines){
+		if(hd lines == "boot=" + string boot)
+			return;
 		if(!prefix(hd lines, "boot="))
 			meta += hd lines + "\n";
+	}
 	fd := sys->create(overlaydir + "/.cowmeta", Sys->OWRITE, 8r644);
 	if(fd == nil)
 		return;
@@ -2366,6 +2372,15 @@ setaside(overlaydir: string, boot: int): (string, string)
 			was = int (hd lines)[len "boot=":];
 	if(was != 0 && was - boot <= BOOTSLACK && boot - was <= BOOTSLACK)
 		return ("", nil);
+	# No stamp, in an overlay made since this start: another call of
+	# this activity is making it, or rewriting its record, now.  An
+	# earlier start's is older than this start (an unstamped one too:
+	# made before stamps were), and is set aside as before.
+	if(was == 0){
+		(dok, dd) := sys->stat(overlaydir);
+		if(dok >= 0 && dd.mtime + BOOTSLACK >= boot)
+			return ("", nil);
+	}
 	# Nothing staged in it: nothing to keep.
 	staged := 0;
 	fd := sys->open(overlaydir, Sys->OREAD);

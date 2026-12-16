@@ -193,9 +193,10 @@ kk_lexload(const char *path)
 					kk_put(l, k, v);
 				else{
 					/* word/TAG */
-					char *tk = malloc(strlen(k) + strlen(tag) + 2);
+					size_t ntk = strlen(k) + strlen(tag) + 2;
+					char *tk = malloc(ntk);
 					if(tk != NULL){
-						sprintf(tk, "%s/%s", k, tag);
+						snprintf(tk, ntk, "%s/%s", k, tag);
 						kk_put(l, tk, v);
 					}
 				}
@@ -1063,7 +1064,7 @@ kk_why(void)
 static int
 kk_fail(const char *fmt, const char *a)
 {
-	snprintf(kk.why, sizeof kk.why, fmt, a);
+	snprintf(kk.why, sizeof kk.why, fmt, a);	/* Flawfinder: ignore — fmt is always a constant of this file */
 	return -1;
 }
 

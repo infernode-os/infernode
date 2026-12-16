@@ -75,7 +75,7 @@ pk_why(void)
 static int
 pk_fail(const char *fmt, const char *a)
 {
-	snprintf(pk.why, sizeof pk.why, fmt, a);
+	snprintf(pk.why, sizeof pk.why, fmt, a);	/* Flawfinder: ignore — fmt is always a constant of this file */
 	return -1;
 }
 
@@ -384,7 +384,7 @@ pk_load(const char *root, const char *model)
 			pk.ndur = dims[nd-1] - pk.ntok;
 		pk.api->ReleaseTypeInfo(ti);
 	}
-	strcpy(pk.loaded, model);
+	snprintf(pk.loaded, sizeof pk.loaded, "%s", model);
 	return 0;
 }
 

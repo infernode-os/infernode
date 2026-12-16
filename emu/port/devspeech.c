@@ -228,11 +228,11 @@ post(char *rec)
 static void
 speechinit(void)
 {
-	strcpy(sp.lang, "en");
-	strcpy(sp.model, "ggml-base.en.bin");
+	kstrcpy(sp.lang, "en", sizeof sp.lang);
+	kstrcpy(sp.model, "ggml-base.en.bin", sizeof sp.model);
 	sp.modelset = 1;
 #ifdef HAVE_FLITE
-	strcpy(sp.voice, "slt");
+	kstrcpy(sp.voice, "slt", sizeof sp.voice);
 #endif
 }
 
@@ -343,7 +343,7 @@ loadmodel(void)
 	qlock(&sp.l);
 	set = sp.modelset;
 	sp.modelset = 0;
-	strcpy(model, sp.model);
+	kstrcpy(model, sp.model, sizeof model);
 	qunlock(&sp.l);
 	if(!set && sp.wctx != nil)
 		return nil;
@@ -361,7 +361,7 @@ loadmodel(void)
 	if(sp.wctx != nil)
 		whisper_free(sp.wctx);
 	sp.wctx = ctx;
-	strcpy(sp.loaded, model);
+	kstrcpy(sp.loaded, model, sizeof sp.loaded);
 	return nil;
 }
 
@@ -392,8 +392,8 @@ recognise(short *pcm, long n)
 	for(i = 0; i < n; i++)
 		f[i] = pcm[i] / 32768.0f;
 	qlock(&sp.l);
-	strcpy(lang, sp.lang);
-	strcpy(hint, sp.hint);
+	kstrcpy(lang, sp.lang, sizeof lang);
+	kstrcpy(hint, sp.hint, sizeof hint);
 	qunlock(&sp.l);
 	p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
 	p.print_progress = false;
@@ -518,7 +518,7 @@ recognisepk(short *pcm, long n)
 	long i;
 
 	qlock(&sp.l);
-	strcpy(model, sp.model);
+	kstrcpy(model, sp.model, sizeof model);
 	sp.modelset = 0;
 	qunlock(&sp.l);
 	f = malloc(n * sizeof(float));
@@ -589,7 +589,7 @@ warm(void)
 		double conf;
 
 		qlock(&sp.l);
-		strcpy(model, sp.model);
+		kstrcpy(model, sp.model, sizeof model);
 		qunlock(&sp.l);
 		if(!pk_isloaded(model)){
 			pkroom();
@@ -691,7 +691,7 @@ voicewarm(void *a)
 
 	USED(a);
 	qlock(&sp.l);
-	strcpy(voice, sp.voice);
+	kstrcpy(voice, sp.voice, sizeof voice);
 	qunlock(&sp.l);
 	qlock(&sp.tl);
 	fliteup();
@@ -767,7 +767,7 @@ say(Said *s, char *text)
 	int i;
 
 	qlock(&sp.l);
-	strcpy(voice, sp.voice);
+	kstrcpy(voice, sp.voice, sizeof voice);
 	qunlock(&sp.l);
 	qlock(&sp.tl);
 	if(waserror()){
@@ -822,7 +822,7 @@ say(Said *s, char *text)
 		 * ctl says so and why (never silently, never another machine)
 		 */
 		snprint(sp.ttswhy, sizeof sp.ttswhy, "voice %s: %s; using %s", voice, kk_why(), voicenames[0]);
-		strcpy(voice, voicenames[0]);
+		kstrcpy(voice, voicenames[0], sizeof voice);
 	}
 #endif
 	v = nil;
@@ -979,7 +979,7 @@ ctlwrite(char *a, long n)
 		{
 			char path[MAXROOT+128];
 			snprint(path, sizeof path, "%s/lib/speech/models/%s", rootdir, sp.model);
-			if(access(path, R_OK) < 0)
+			if(access(path, R_OK) < 0)	/* Flawfinder: ignore — a message for the user; the model is opened, and checked, when loaded */
 				error("no recognition model: fetch one in Settings, Speech");
 		}
 #endif
@@ -1012,16 +1012,16 @@ ctlwrite(char *a, long n)
 			error("no such voice");
 		if(strcmp(sp.voice, cb->f[1]) != 0)
 			sp.ttsmade = sp.ttsspoke = 0;
-		strcpy(sp.voice, cb->f[1]);
+		kstrcpy(sp.voice, cb->f[1], sizeof sp.voice);
 		sp.ttswhy[0] = 0;
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "lang") == 0){
 		if(!safename(cb->f[1], sizeof sp.lang))
 			error("a language is a name");
-		strcpy(sp.lang, cb->f[1]);
+		kstrcpy(sp.lang, cb->f[1], sizeof sp.lang);
 	}else if(cb->nf == 2 && strcmp(cb->f[0], "model") == 0){
 		if(!safename(cb->f[1], sizeof sp.model))
 			error("a model is a name in /lib/speech/models");
-		strcpy(sp.model, cb->f[1]);
+		kstrcpy(sp.model, cb->f[1], sizeof sp.model);
 		sp.modelset = 1;
 	}else if(strcmp(cb->f[0], "hint") == 0){
 		char h[Hintlen];
@@ -1035,10 +1035,10 @@ ctlwrite(char *a, long n)
 				error("a hint is words of letters, digits and full stops, 127 bytes at most");
 			if(k > 0)
 				h[k++] = ' ';
-			strcpy(h+k, cb->f[i]);
+			memmove(h+k, cb->f[i], strlen(cb->f[i])+1);
 			k += strlen(cb->f[i]);
 		}
-		strcpy(sp.hint, h);
+		kstrcpy(sp.hint, h, sizeof sp.hint);
 	}else
 		error(Ebadctl);
 	poperror();

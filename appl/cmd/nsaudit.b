@@ -209,6 +209,19 @@ parseCaps(dir: string): ref Caps
 	c.actid = -1;
 	c.xenith = 0;
 
+	# A directory with neither a tools file nor meta/ holds no
+	# capabilities: most often /tool in a name space where tools9p is
+	# not mounted, an empty directory of the tree.  It was audited as a
+	# toplevel caps with nodevs missing, and every run reported the same
+	# DEVICE_GATE_BYPASS, telling the user to change the kernel's code.
+	(tok, nil) := sys->stat(dir + "/tools");
+	(mok, nil) := sys->stat(dir + "/meta");
+	if(tok < 0 && mok < 0)
+		fatal(sys->sprint("%s holds no capabilities (no tools file, no meta/): " +
+			"nothing is served there.  For a live audit run nsaudit where tools9p " +
+			"serves /tool (ls /tool lists tools, paths and meta); otherwise name a caps directory",
+			dir));
+
 	c.tools = readLines(dir + "/tools");
 	# Fixtures historically stored one path per line (implicitly rw). Live
 	# tools9p stores "path ro|rw" so the same file also describes attenuation.
@@ -251,6 +264,14 @@ parseCaps(dir: string): ref Caps
 		c.nodevsstatus = "valid";
 	} else if(n != "")
 		c.nodevsstatus = "invalid";
+	# Still fail closed, but say why: the finding that follows reads as
+	# though the agent's name space attaches devices, when it may only
+	# be that the metadata was not supplied.
+	if(c.nodevsstatus == "missing")
+		sys->fprint(sys->fildes(2), "nsaudit: %s/meta/nodevs is missing: taken as NODEVS unset\n", dir);
+	else if(c.nodevsstatus == "invalid")
+		sys->fprint(sys->fildes(2), "nsaudit: %s/meta/nodevs is %s, not set or unset: taken as NODEVS unset\n",
+			dir, mquote(n));
 
 	# Optional caps-level constraints (see Caps adt). Missing files leave
 	# the lists nil / the scalar "", which the rules read as unconstrained.
@@ -808,8 +829,11 @@ runReport(inv: ref Inventory, rules: list of ref Rule)
 		runReportMachine(stdout, inv, rules);
 		return;
 	}
+	nodevs := inv.caps.nodevs;
+	if(inv.caps.nodevsstatus == "missing")
+		nodevs = "missing";
 	sys->fprint(stdout, "nsaudit: %s (role=%s, nodevs=%s, actid=%d, xenith=%d)\n\n",
-		inv.caps.dir, inv.caps.role, inv.caps.nodevs, inv.caps.actid, inv.caps.xenith);
+		inv.caps.dir, inv.caps.role, nodevs, inv.caps.actid, inv.caps.xenith);
 
 	sys->fprint(stdout, "authorities\n");
 	for(al := inv.auths; al != nil; al = tl al)

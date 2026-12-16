@@ -15,7 +15,13 @@
 #    whose writable grants are staged, and the durable-write finding
 #    went);
 #  - a tool's name is a name in the manifest directory, not a path to a
-#    manifest elsewhere.
+#    manifest elsewhere;
+#  - a directory with no tools file and no meta/ (/tool where tools9p is
+#    not mounted: an empty directory of the tree) is refused, saying so
+#    (it was audited as a caps directory, and every run reported the same
+#    DEVICE_GATE_BYPASS with a fix telling the user to change code);
+#  - a caps directory with no meta/nodevs says it is missing, and is
+#    still taken as NODEVS unset.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -43,8 +49,10 @@ caps plain toplevel unset 0 read
 caps typo chlid MISSING 0 read
 caps tabrole 'toplevel\tnodevs=set\tnodevs_status=valid' unset 0 read
 caps badactid toplevel set abc write '/n/local/etc rw'
+caps typo2 toplevel MISSING 0 read
 caps toolpath toplevel set 0 "../../../../tmp/nsaudit_truth_test.$$/mine" '/n/local/etc rw'
 printf 'tool=mine\n\tauthorities=\n' > "$D/mine"
+mkdir -p "$D/empty"
 
 mkdir -p "$D/norules" "$D/junkrules" "$D/caserules"
 cp "$ROOT/lib/veltro/nsaudit/rules/device-gate-bypass" "$D/junkrules/"
@@ -64,6 +72,9 @@ out=o.typo; audit -m typo
 out=o.tabrole; audit -m tabrole
 out=o.badactid; audit -m badactid
 out=o.toolpath; audit -m toolpath
+out=o.empty; audit empty
+out=o.empty.m; audit -m empty
+out=o.missing; audit typo2
 bind /$T/norules $R
 out=o.norules; audit plain
 out=o.norules.m; audit -m plain
@@ -129,6 +140,18 @@ if refused o.toolpath && f o.toolpath | grep -q "not a tool's name"; then
 	pass "a tool's name is not a path to a manifest"
 else
 	fail "tool as path: $(one o.toolpath)"
+fi
+
+if refused o.empty && f o.empty | grep -q 'holds no capabilities' && ! f o.empty | grep -q DEVICE_GATE_BYPASS && refused o.empty.m; then
+	pass "a directory holding no capabilities is refused, saying so"
+else
+	fail "empty directory: $(one o.empty) -m: $(one o.empty.m)"
+fi
+
+if f o.missing | grep -q 'meta/nodevs is missing' && f o.missing | grep -q 'nodevs=missing' && f o.missing | grep -q 'DEVICE_GATE_BYPASS'; then
+	pass "a missing meta/nodevs is said, and still fails closed"
+else
+	fail "nodevs missing: $(one o.missing)"
 fi
 
 if [ $failed != 0 ]; then

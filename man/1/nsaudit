@@ -105,7 +105,24 @@ exact agent view; caller-supplied budget text is not accepted as proof.
 For live audit, point
 .I nsaudit
 at
-.BR /tool .
+.BR /tool ,
+in a name space where
+.IR tools9p (8)
+serves it (Lucifer's Assistant starts one; a Desktop boot or a plain
+.B "sh -l"
+does not, and there
+.B /tool
+is an empty directory).
+A directory with neither a
+.B tools
+file nor
+.B meta/
+holds no capabilities and is refused, saying so.
+A caps directory without
+.B meta/nodevs
+is still audited, as NODEVS unset, and
+.I nsaudit
+says on standard error that it is missing.
 For hypothetical analysis or CI fixtures, construct a mock directory
 of the same shape.
 .SH "PATH-DERIVED AUTHORITIES"

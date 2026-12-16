@@ -1,0 +1,255 @@
+diff --git a/emu/Linux/os.c b/emu/Linux/os.c
+index 5c5ea850..00cdcf6f 100644
+--- a/emu/Linux/os.c
++++ b/emu/Linux/os.c
+@@ -370,6 +370,7 @@ cleanexit(int x)
+ 	if(dflag == 0)
+ 		termrestore();
+ 
++	{ extern void trdump(void); trdump(); }
+ 	_exit(x);
+ }
+ 
+diff --git a/emu/port/dat.h b/emu/port/dat.h
+index 69405f55..bea505ab 100644
+--- a/emu/port/dat.h
++++ b/emu/port/dat.h
+@@ -428,6 +428,8 @@ struct Proc
+ 	void	(*func)(void*);	/* saved trampoline pointer for kproc */
+ 	void*	arg;		/* arg for invoked kproc function */
+ 	void*	iprog;		/* work for Prog after release */
++	int	trent;
++	int	trskip;
+ 	void*	prog;		/* fake prog for slaves eg. exportfs */
+ 	Osenv*	env;		/* effective operating system environment */
+ 	Osenv	defenv;		/* default env for slaves with no prog */
+diff --git a/emu/port/dis.c b/emu/port/dis.c
+index fab3361d..6d6ab464 100644
+--- a/emu/port/dis.c
++++ b/emu/port/dis.c
+@@ -1197,9 +1197,27 @@ cblock(Prog *p)
+ 	acquire();
+ }
+ 
++
++/* VM trace (scratch build) */
++extern void trlog(int,int,int);
++extern char *trnames[4096];
++static int trcur;
++static Module *trmods[4096];
++static int ntrmods;
++#define TRENT(p) ((p)->trent ? (p)->trent : -(int)(p)->pid)
++static int
++trmod(Module *m)
++{
++	int i;
++	for(i = 0; i < ntrmods; i++) if(trmods[i] == m && m->name != nil && strcmp(trnames[i], m->name) == 0) return i;
++	if(ntrmods < nelem(trmods)){ trmods[ntrmods] = m; trnames[ntrmods] = strdup(m->name ? m->name : "?"); return ntrmods++; }
++	return 0;
++}
++
+ void
+ addrun(Prog *p)
+ {
++	trlog(6, p->pid, trcur ? trcur : (up ? TRENT(up) : 0));
+ 	if(p->addrun != 0) {
+ 		p->addrun(p);
+ 		return;
+@@ -1429,6 +1447,8 @@ acquire(void)
+ 	int empty;
+ 	Prog *p;
+ 
++	trlog(4, TRENT(up), 0);
++
+ 	lock(&isched.l);
+ 	if(isched.idle) {
+ 		isched.idle = 0;
+@@ -1447,10 +1467,14 @@ acquire(void)
+ 
+ 		unlock(&isched.l);
+ 		strcpy(up->text, "acquire");
++		up->trskip = 1;
+ 		if(empty)
+ 			Wakeup(&isched.irend);
+ 		osblock();
++		up->trskip = 0;
+ 	}
++	trcur = TRENT(up);
++	trlog(5, trcur, 0);
+ 
+ 	vmsetowner();
+ 
+@@ -1487,6 +1511,7 @@ release(void)
+ 
+ 	if(up->type == Interp){
+ 		r = isave();
++		up->trent = r->pid;
+ 		lock(&up->rlock);
+ 		up->iprog = r;
+ 		if(r->kill != nil || (r->flags & Pkilled) != 0)
+@@ -1495,6 +1520,8 @@ release(void)
+ 	}
+ 	else
+ 		delrun(Prelease);
++	trlog(3, TRENT(up), 0);
++	trcur = 0;
+ 
+ 	lock(&isched.l);
+ 	if(*(pq = &isched.vmq) == nil && *(pq = &isched.idlevmq) == nil) {
+@@ -1510,7 +1537,9 @@ release(void)
+ 	*pq = p->qnext;
+ 	unlock(&isched.l);
+ 
++	up->trskip = 1;
+ 	osready(p);		/* wake up thread to run VM */
++	up->trskip = 0;
+ 	strcpy(up->text, "released");
+ }
+ 
+@@ -1540,9 +1569,11 @@ iyield(void)
+ 
+ 	vmclearowner();
+ 	unlock(&isched.l);
++	up->trskip = 1;
+ 	osready(p);		/* wake up acquiring kproc */
+ 	strcpy(up->text, "yield");
+ 	osblock();		/* sleep */
++	up->trskip = 0;
+ 	strcpy(up->text, "dis");
+ }
+ 
+@@ -1569,7 +1600,9 @@ startup(void)
+ 	isched.idlevmq = up;
+ 	unlock(&isched.l);
+ 
++	up->trskip = 1;
+ 	osblock();
++	up->trskip = 0;
+ }
+ 
+ void
+@@ -1788,9 +1821,13 @@ vmachine(void *a)
+ 	cycles = 0;
+ 	for(;;) {
+ 		if(tready(nil) == 0) {
++			trcur = 2000000002; trlog(12, trcur, 0);
+ 			execatidle();
++			trlog(13, trcur, 0); trcur = 0;
+ 			strcpy(up->text, "idle");
++			up->trskip = 1;
+ 			Sleep(&isched.irend, tready, 0);
++			up->trskip = 0;
+ 			strcpy(up->text, "dis");
+ 		}
+ 
+@@ -1811,7 +1848,12 @@ vmachine(void *a)
+ 			if(timed)
+ 				slicet0 = osusectime();
+ 			FPrestore(&o->fpu);
++			up->trent = r->pid; trcur = r->pid;
++			trlog(1, r->pid, 0);
+ 			r->xec(r);
++			trlog(2, up->trent, isched.runhd == r);
++			if(isched.runhd == r && R.M != H && R.M != nil) trlog(14, up->trent, trmod(R.M->m));
++			up->trent = 0; trcur = 0;
+ 			FPsave(&o->fpu);
+ 
+ 			if(isched.runhd != nil)
+@@ -1875,7 +1917,9 @@ vmachine(void *a)
+ 			gcbusy++;
+ 			up->type = BusyGC;
+ 			pushrun(up->prog);
++			trcur = 2000000001; trlog(10, trcur, 0);
+ 			rungc(isched.head);
++			trlog(11, trcur, 0); trcur = 0;
+ 			up->type = Interp;
+ 			delrunq(up->prog);
+ 		}
+diff --git a/emu/port/kproc-pthreads.c b/emu/port/kproc-pthreads.c
+index a6befb69..19601aa7 100644
+--- a/emu/port/kproc-pthreads.c
++++ b/emu/port/kproc-pthreads.c
+@@ -219,14 +219,63 @@ oshostintr(Proc *p)
+ 		pthread_kill(os->self, SIGUSR1);
+ }
+ 
++
++#include <time.h>
++#include <sys/mman.h>
++#include <fcntl.h>
++typedef struct Trev Trev;
++struct Trev { unsigned long long t; int a; int b; int ty; int pad; };
++enum { TRMAX = 100000000 };
++static Trev *trbuf;
++static long trn;
++static char *trfile;
++char *trnames[4096];
++static unsigned long long trtsc0; static long long trns0;
++static inline unsigned long long trtsc(void){ unsigned int lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((unsigned long long)hi<<32)|lo; }
++static long long trnsnow(void){ struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (long long)ts.tv_sec*1000000000LL+ts.tv_nsec; }
++void
++trlog(int ty, int a, int b)
++{
++	long i;
++	if(trbuf == 0) return;
++	i = __sync_fetch_and_add(&trn, 1);
++	if(i >= TRMAX) return;
++	trbuf[i].t = trtsc(); trbuf[i].a = a; trbuf[i].b = b; trbuf[i].ty = ty;
++}
++void
++trinit(void)
++{
++	trfile = getenv("VMTRACE");
++	if(trfile == 0) return;
++	trbuf = mmap(0, (size_t)TRMAX*sizeof(Trev), PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE, -1, 0);
++	if(trbuf == MAP_FAILED){ trbuf = 0; return; }
++	trtsc0 = trtsc(); trns0 = trnsnow();
++}
++void
++trdump(void)
++{
++	int f, i; long n; unsigned long long t1; long long ns1; char buf[256];
++	if(trbuf == 0) return;
++	t1 = trtsc(); ns1 = trnsnow();
++	n = trn; if(n > TRMAX) n = TRMAX;
++	f = open(trfile, O_WRONLY|O_CREAT|O_TRUNC, 0644); if(f < 0) return;
++	write(f, &trtsc0, 8); write(f, &trns0, 8); write(f, &t1, 8); write(f, &ns1, 8); write(f, &n, 8);
++	{ char *q = (char*)trbuf; unsigned long left = (unsigned long)n*sizeof(Trev); long w;
++	  while(left > 0){ w = write(f, q, left > (1<<30) ? (1<<30) : left); if(w <= 0) break; q += w; left -= w; } }
++	for(i = 0; i < 4096 && trnames[i]; i++){ int l = strlen(trnames[i]); buf[0] = i>>8; buf[1] = i; write(f, buf, 2); write(f, trnames[i], l); write(f, "\n", 1); }
++	close(f);
++}
++#define TRENT(p) ((p)->trent ? (p)->trent : -(int)(p)->pid)
+ void
+ osblock(void)
+ {
+ 	Osdep *os;
+ 
+ 	os = up->os;
++	if(!up->trskip) trlog(7, TRENT(up), 0);
+ 	while(sem_wait(&os->sem))
+ 		{}	/* retry on signals (which shouldn't happen) */
++	if(!up->trskip) trlog(8, TRENT(up), 0);
+ }
+ 
+ void
+@@ -235,6 +284,7 @@ osready(Proc *p)
+ 	Osdep *os;
+ 
+ 	os = p->os;
++	if(up == nil || !up->trskip) trlog(9, TRENT(p), up ? TRENT(up) : 0);
+ 	sem_post(&os->sem);
+ }
+ 
+diff --git a/emu/port/main.c b/emu/port/main.c
+index 5a2acdd2..c6670069 100644
+--- a/emu/port/main.c
++++ b/emu/port/main.c
+@@ -440,6 +440,7 @@ emuinit(void *imod)
+ 	}
+ #endif
+ 
++	{ extern void trinit(void); trinit(); }
+ 	kproc("main", disinit, imod, KPDUPFDG|KPDUPPG|KPDUPENVG);
+ 
+ 	for(;;)

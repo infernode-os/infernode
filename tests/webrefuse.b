@@ -3,36 +3,19 @@ implement Webclient;
 #
 # webrefuse -- a webclient(2) that reaches nothing, for
 # tests/host/speechmodel_test.sh: bound over /dis/lib/webclient.dis.
-# Each request adds its URL to /tmp/webcalls and answers as /tmp/webmode
-# says: "refuse", the error of a server the user did not allow (tls(2),
-# CNSA); "allowthenrefuse", the error of one allowed just now the first
-# time and the refusal after.
+# Each request adds its URL to /tmp/webcalls and answers with the error
+# tls(2) gives in CNSA mode for a server that does not speak CNSA's TLS.
 #
 
 include "sys.m";
 	sys: Sys;
 include "webclient.m";
 
-calls := 0;
 
 init(): string
 {
 	sys = load Sys Sys->PATH;
 	return nil;
-}
-
-mode(): string
-{
-	fd := sys->open("/tmp/webmode", Sys->OREAD);
-	if(fd == nil)
-		return "refuse";
-	b := array[64] of byte;
-	n := sys->read(fd, b, len b);
-	while(n > 0 && (b[n-1] == byte '\n' || b[n-1] == byte ' '))
-		n--;
-	if(n <= 0)
-		return "refuse";
-	return string b[0:n];
 }
 
 request(nil, url: string, nil: list of Header, nil: array of byte): (ref Response, string)
@@ -44,9 +27,7 @@ request(nil, url: string, nil: list of Header, nil: array of byte): (ref Respons
 		sys->seek(fd, big 0, Sys->SEEKEND);
 		sys->fprint(fd, "%s\n", url);
 	}
-	if(mode() == "allowthenrefuse" && calls++ == 0)
-		return (nil, "tls: the server is not CNSA's; allowed now, connect again");
-	return (nil, "tls: the server is not CNSA's and is not allowed");
+	return (nil, "tls: alert level=2 desc=40 (CNSA mode: only CNSA's TLS is offered and accepted)");
 }
 
 requestpublic(m, u: string, h: list of Header, b: array of byte): (ref Response, string)
@@ -87,6 +68,10 @@ setidle(nil: int)
 {
 }
 
+setredirects(nil: int)
+{
+}
+
 tlsdial(nil, nil: string): (ref Sys->FD, string)
 {
 	return (nil, "webrefuse dials nothing");
@@ -104,7 +89,7 @@ Response.hdrval(nil: self ref Response, nil: string): string
 
 Jar.new(): ref Jar
 {
-	return ref Jar(nil, chan[1] of int);
+	return ref Jar(nil, chan[1] of int, 0);
 }
 
 Jar.header(nil: self ref Jar, nil: string): string

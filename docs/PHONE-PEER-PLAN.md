@@ -76,17 +76,12 @@ pieces work before a phone is involved.
   (`android-app/app/src/main/cpp/jni-emu.c:356`). `emu/port/main.c:398-419`
   then sets `/env/cnsamode`; `libinterp/keyring.c:2269` reads it.
 - InferNode to InferNode is full CNSA, with no exceptions.
-- Public TLS (llmsrv's backend, Charon, webfs, mail9p) only with the
-  user's consent, one way for every program (decided; sketch in #1337): a
-  factotum key `proto=cnsaexempt server=host`. tls(2) offers the mode alone
-  to a host not yet allowed; when the server refuses it, factotum asks the
-  user through `needkey`, and the allowed host is reached on the next
-  connection (llmclient makes it again by itself). `CNSATLSEXEMPT` and
-  `/env/cnsatlsexempt` are gone. Tests: `tls_cnsa_policy_test.sh`,
-  `llmsrv_cnsa_consent_test.sh`. The reader of `needkey` is
-  `auth/needkeyui` (started by `boot.sh`), its question `wm/needkey`, an app
-  in the presentation zone (`needkeyui_test.sh`). It needs factotum, which
-  comes with the logon: CNSA mode on the phones goes with 1.2.
+- TLS (llmsrv's backend, Charon, webfs, mail9p) is CNSA's or refused, one
+  way for every program and every server: tls(2) offers and accepts the
+  mode alone, and the error of a server that will not says the mode is
+  why. A phone in the mode reaches a model through an InferNode machine
+  (a mounted `/mnt/llm`) or a backend that speaks CNSA's TLS. Test:
+  `tls_cnsa_policy_test.sh`.
 
 ### 1.4 Biometric unlock of secstore (decided: allowed)
 - In `appl/wm/logon.b`, using `appl/lib/bioauth.b`: after a password unlock,

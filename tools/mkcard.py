@@ -2,7 +2,7 @@
 # Build a card image for the bare-metal kernel: an MBR, one FAT32
 # partition, and whatever trees the command line names.
 #
-#   tools/mkcard.py card.img 192 /dis=dis /lib=lib /fonts=fonts /icons=icons /usr= /skiplogon=/dev/null
+#   tools/mkcard.py card.img 192 /dis=dis /acme=acme /xenith=xenith /lib=lib /fonts=fonts /icons=icons /usr= /skiplogon=/dev/null
 #
 # Arguments after the size (in MB) are mkrootfs.py's manifest syntax:
 # /dest=src copies a file or, recursively, a directory; /dest= makes an

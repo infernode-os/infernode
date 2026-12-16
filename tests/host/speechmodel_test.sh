@@ -44,21 +44,17 @@ if [ -n "$net" ]; then
 else
 	echo "SKIP: the fetch itself (SPEECHMODEL_NET=1: 74 MB from the network)"
 fi
-# A server the user did not allow (tls(2): CNSA's question answered no):
-# asked once, not once a try, and said plainly; one allowed just now is
-# connected to again at once.  The web client is tests/webrefuse.b.
+# A server refused in CNSA mode (tls(2)): tried once, not once a try,
+# and said plainly.  The web client is tests/webrefuse.b.
 if [ -f "$ROOT/tests/webrefuse.dis" ]; then
 	mkdir -p "$T/r"
 	SDL_VIDEODRIVER=dummy timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -c '#U*$T' /tmp; bind -c '#U*$T/r' /lib/speech/models; bind /tests/webrefuse.dis /dis/lib/webclient.dis
-		echo refuse > /tmp/webmode; speechmodel ggml-tiny.en.bin > /tmp/refused >[2=1]; cp /tmp/webcalls /tmp/calls.refuse; rm /tmp/webcalls
-		echo allowthenrefuse > /tmp/webmode; speechmodel ggml-tiny.en.bin > /tmp/allowed >[2=1]; cp /tmp/webcalls /tmp/calls.allow
+		speechmodel ggml-tiny.en.bin > /tmp/refused >[2=1]; cp /tmp/webcalls /tmp/calls.refuse
 		echo R done > /tmp/done2; echo halt > /dev/sysctl" </dev/null >"$T/log2" 2>&1
 	if [ -f "$T/done2" ]; then
-		[ "$(wc -l < "$T/calls.refuse")" = 1 ] && grep -q 'comes from huggingface.co, which was not allowed' "$T/refused" &&
-			pass "a server not allowed: asked once, and said which server" ||
+		[ "$(wc -l < "$T/calls.refuse")" = 1 ] && grep -q "comes from huggingface.co, which does not speak CNSA's TLS" "$T/refused" &&
+			pass "a server refused in CNSA mode: tried once, and said which server" ||
 			fail "a refusal: $(wc -l < "$T/calls.refuse") requests, said: $(cat "$T/refused")"
-		[ "$(wc -l < "$T/calls.allow")" = 2 ] && pass "a server allowed just now is connected to again at once" ||
-			fail "allowed now: $(wc -l < "$T/calls.allow") requests"
 		ls -a "$T/r" | grep -q part && fail "a part file left after a refusal" || pass "no part file left after a refusal"
 	else
 		fail "the refusal's driver did not finish"; tail -5 "$T/log2"

@@ -34,6 +34,8 @@ GUID: con "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 RBUFSIZE: con 16*1024;
 MAXCTL: con 125;	# a control frame's payload (section 5.5)
+MAXFRAGS: con 16384;	# the frames of one message
+MAXEMPTY: con 16;	# of them, frames with nothing in them
 
 init(): string
 {
@@ -353,6 +355,8 @@ Conn.read(c: self ref Conn): (ref Msg, string)
 	msgop := -1;
 	parts: list of array of byte;
 	total := 0;
+	nparts := 0;
+	nempty := 0;
 	for(;;){
 		(fin, op, data, code, err) := readframe(c);
 		if(err != nil){
@@ -383,7 +387,14 @@ Conn.read(c: self ref Conn): (ref Msg, string)
 		total += len data;
 		if(total > MAXMSG)
 			return fail(c, Ctoobig, sys->sprint("websocket: a message longer than %d bytes", MAXMSG));
-		parts = data :: parts;
+		# A frame of no bytes adds nothing to total: counted, or a
+		# server that sends them for ever is read for ever, each kept.
+		if(len data == 0 && !fin && ++nempty > MAXEMPTY)
+			return fail(c, Cprotocol, sys->sprint("websocket: more than %d empty fragments in a message", MAXEMPTY));
+		if(++nparts > MAXFRAGS)
+			return fail(c, Ctoobig, sys->sprint("websocket: a message in more than %d fragments", MAXFRAGS));
+		if(len data > 0 || parts == nil)
+			parts = data :: parts;
 		if(fin){
 			m := array[total] of byte;
 			for(; parts != nil; parts = tl parts){

@@ -856,6 +856,11 @@ resolvepcs(Inst *inst)
 		}
 		r = in->s.reg;
 		off = in->s.offset;
+		if(in->sm == Ampind && r >= MaxReg && off < MaxReg && !fixtemps(in->op)){
+			/* a global's pointer past 16 bits: through a temporary */
+			in = rewriteind(in, 0, STemp, pc++);
+			r = in->s.reg;
+		}
 		if((in->sm == Afpind || in->sm == Ampind)
 		&& (r >= MaxReg || off >= MaxReg))
 			fatal("big offset in %I\n", in);
@@ -918,6 +923,10 @@ warn(in->src.start, "possible bug: temp m too big in %I: %ld %ld %d\n", in, in->
 		}
 		r = in->d.reg;
 		off = in->d.offset;
+		if(in->dm == Ampind && r >= MaxReg && off < MaxReg && !fixtemps(in->op)){
+			in = rewriteind(in, 1, DTemp, pc++);
+			r = in->d.reg;
+		}
 		if((in->dm == Afpind || in->dm == Ampind)
 		&& (r >= MaxReg || off >= MaxReg))
 			fatal("big offset in %I\n", in);
@@ -971,6 +980,54 @@ rewritesrcreg(Inst *in, int op, int treg, int pc)
 	in->pc = pc;
 	in->reach = 1;
 	in->block = new->block;
+	return new;
+}
+
+/*
+ * whether an instruction takes operands of its own in STemp and DTemp
+ * (genfixop's fixed-point ones)
+ */
+int
+fixtemps(int op)
+{
+	return op >= IMULX && op <= ICVTXF;
+}
+
+/*
+ * an operand off(r(mp)) whose module data offset r does not fit an
+ * instruction's 16 bits: the pointer moved to treg in the frame first,
+ * and the operand off(treg(fp)); the move takes in's place, so a
+ * branch to in reaches it (d: the destination operand, else the source)
+ */
+Inst*
+rewriteind(Inst *in, int d, int treg, int pc)
+{
+	Inst *new;
+
+	new = allocmem(sizeof(*in));
+	*new = *in;
+
+	*in = zinst;
+	in->src = new->src;
+	in->next = new;
+	in->op = IMOVW;
+	in->sm = Amp;
+	in->dm = Afp;
+	in->d.reg = treg;
+	in->pc = pc;
+	in->reach = 1;
+	in->block = new->block;
+	if(d){
+		in->s.reg = new->d.reg;
+		new->dm = Afpind;
+		new->d.reg = treg;
+		new->d.decl = nil;
+	}else{
+		in->s.reg = new->s.reg;
+		new->sm = Afpind;
+		new->s.reg = treg;
+		new->s.decl = nil;
+	}
 	return new;
 }
 

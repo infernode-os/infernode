@@ -142,4 +142,45 @@ if [ "$gone" -ge 2 ] && grep -q 'e->nproc = 2;' os/port/devether.c && grep -q 'e
 then ok "devether's bind waits for the last reader and writer to go"
 else no "devether's bind can start a data path beside an old writer still sending from the buffer it frees"; fi
 
+# A window on the visible screen freed (memldelete) is flushed at once: a
+# client that had it by name (wm/osk, from wm/wm) frees it with no visible
+# flush after, and the area under it waited on the screen for whatever
+# flushed next (a phone kept the keyboard's keys after it was hidden, the
+# screen's memory already the background).  scap reads that memory, so no
+# test drawing through SDL's dummy driver can see it.
+fd=$(sed -n '/^drawfreedimage(DImage/,/^}/p' port/devdraw.c | grep -v '^[[:space:]]*\*\|/\*')
+if echo "$fd" | grep -A3 'drawfreedscreen(ds);' | grep -q 'drawflush();'
+then ok "a window freed on the screen is flushed at once (devdraw's drawfreedimage)"
+else no "a window freed on the screen waits for some other flush to be shown gone"; fi
+
+# A board's network console session has the connection server and DNS:
+# its namespace is a copy of init's, made before the boot's profile
+# starts ndb/cs and ndb/dns (posted as #scs and #sdns), so it had no
+# /net/cs and a dial of a name went to /net/net/clone (getauthinfo from
+# a Pi 4's console).  The bare-metal test's kernel carries no ndb/cs, so
+# the session is checked by reading netshell; seen on a Pi 4.
+ns=$(sed -n '/^netshell(/,/^}/p' os/init/osinit.b)
+if echo "$ns" | grep -q 'sys->bind("#scs", "/net", Sys->MBEFORE)' &&
+   echo "$ns" | grep -q 'sys->bind("#sdns", "/net", Sys->MBEFORE)' &&
+   [ "$(echo "$ns" | grep -n 'FORKNS' | cut -d: -f1)" -lt "$(echo "$ns" | grep -n '#scs' | head -1 | cut -d: -f1)" ]
+then ok "a network console session binds the connection server and DNS (#scs, #sdns) after forking its namespace"
+else no "a network console session has no /net/cs: a dial of a name fails from the board's console"; fi
+
+# The frame buffer's software cursor is moved and reshaped only with the
+# draw device's lock held.  Moved under its own spin lock, a pointer move
+# painted it in the middle of a draw: a window dragged (the screen copied
+# onto itself, the pointer inside) took the cursor's picture along and
+# left it where the window landed (wm/wm's Move on a Pi, once drawing let
+# the VM go).  No emulator draws a cursor into its screen, so it is held
+# by reading.
+at=$(sed -n '/^swcursorat(int/,/^}/p' os/fb/screen.c)
+pr=$(sed -n '/^swcursorproc(void/,/^}/p' os/fb/screen.c)
+dc=$(sed -n '/^drawcursor(Drawcursor/,/^}/p' os/fb/screen.c | grep -v '^[[:space:]]*\*\|/\*')
+if ! echo "$at" | grep -q 'swcurson\|swcursoff' &&
+   echo "$at" | grep -q 'wakeup(&swcr)' &&
+   [ "$(echo "$pr" | grep -n 'drawqlock()' | cut -d: -f1)" -lt "$(echo "$pr" | grep -n 'swcurson()' | cut -d: -f1)" ] &&
+   [ "$(echo "$dc" | grep -n 'drawqlock()' | head -1 | cut -d: -f1)" -lt "$(echo "$dc" | grep -n 'swcursoff()' | head -1 | cut -d: -f1)" ]
+then ok "the software cursor is moved and reshaped under the draw device's lock (os/fb/screen.c)"
+else no "the software cursor is painted while devdraw may be drawing: a dragged window keeps a copy of it"; fi
+
 exit $fail

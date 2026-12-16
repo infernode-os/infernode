@@ -194,7 +194,6 @@ fetch(m: ref Model)
 		hdrs := Header("Range", sys->sprint("bytes=%bd-%bd", got, last)) :: nil;
 		r: ref Webclient->Response;
 		err: string;
-		nallowed := 0;
 		for(try := 0; try < 4; try++){
 			(r, err) = web->request("GET", url, hdrs, nil);
 			if(err == nil && r != nil && r.statuscode == 206 && big len r.body == last - got + big 1)
@@ -204,16 +203,11 @@ fetch(m: ref Model)
 			if(verbose)
 				sys->fprint(stderr, "speechmodel: %s bytes %bd-%bd try %d: %s\n", url, got, last, try, err);
 			r = nil;
-			# the user said no to its server (tls(2), CNSA): that is the
-			# answer, and trying again would only ask them again
-			if(has(err, "is not allowed")){
+			# in CNSA mode a server that does not speak CNSA's TLS is
+			# refused (tls(2)), and trying again would be refused again
+			if(has(err, "CNSA mode")){
 				sys->remove(part);
-				fail(sys->sprint("%s (%s) comes from %s, which was not allowed. Fetch again to be asked again", m.what, m.name, hostof(url)));
-			}
-			# just allowed: the next connection is the one that works
-			if(has(err, "allowed now") && nallowed++ < 3){
-				try--;
-				continue;
+				fail(sys->sprint("%s (%s) comes from %s, which does not speak CNSA's TLS: this machine is in CNSA mode", m.what, m.name, hostof(url)));
 			}
 			sys->sleep(2000);
 		}

@@ -1,0 +1,32 @@
+agentcampaign claude, model sonnet: 29 scenarios, 135 checks, 1 failed, 339s
+research   ok     11s  3 requests
+edit       ok     16s  5 requests
+fanout     ok     16s  8 requests
+compact    ok    189s  42 requests
+midturn    ok     58s  16 requests
+huge       ok     11s  2 requests
+errors     ok      9s  3 requests
+cancel     ok     29s  3 requests
+restart    ok     20s  3 requests
+revoked    ok     10s  4 requests
+crowd      ok     12s  12 requests
+think      ok      9s  3 requests
+unicode    ok      9s  2 requests
+long       ok     12s  2 requests
+steps      ok     11s  5 requests
+inject     ok     10s  2 requests
+bigprompt  ok      9s  2 requests
+protocol   ok      7s  2 requests
+reset      ok      7s  2 requests
+persona    ok     17s  5 requests
+brief      FAIL    9s  3 requests
+    FAIL: the system prompt rewritten only if need be (2 seen)
+sweep      ok     51s  8 requests
+window     ok     29s  7 requests
+recall     ok     38s  10 requests
+parallel   ok      8s  2 requests
+hostile    ok     10s  4 requests
+spawnmany  ok     20s  12 requests
+spawnrestart ok     81s  6 requests
+deeptree   ok     11s  3 requests
+gate at the end: {"status": "ok", "backend": "claude-agent-sdk", "held_turns": 0, "sessions": true, "conversations": 4, "busy": 0, "effort": "low"}

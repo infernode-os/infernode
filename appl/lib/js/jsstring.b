@@ -107,7 +107,15 @@ string_fromcodepoint(nil: V, a, n: int, nil: V, nil: int): V
 		x := tonumber(vs[a+i]);
 		if(x != trunc(x) || x < 0.0 || x > 1114111.0 || isnan(x))
 			throwerr(RangeError, "invalid code point " + numstr(x));
-		s = jslexputcp(s, int x);
+		{
+			pc := int x;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				s[len s] = 16rD800 + (pc >> 10);
+				s[len s] = 16rDC00 + (pc & 16r3FF);
+			} else
+				s[len s] = pc;
+		}
 	}
 	return strv(s);
 }
@@ -233,9 +241,23 @@ clampint(x: real, lo, hi: int): int
 strindex(s, t: string, from: int): int
 {
 	n := len t;
-	for(i := from; i + n <= len s; i++)
-		if(s[i:i+n] == t)
+	if(n == 0) {
+		if(from <= len s)
+			return from;
+		return -1;
+	}
+	# character by character: a slice at each place to compare it was an
+	# allocation for every character of s passed over
+	c := t[0];
+	for(i := from; i + n <= len s; i++) {
+		if(s[i] != c)
+			continue;
+		for(j := 1; j < n; j++)
+			if(s[i+j] != t[j])
+				break;
+		if(j == n)
 			return i;
+	}
 	return -1;
 }
 
@@ -320,8 +342,8 @@ bysymbol(this: V, a, n: int, sym: int, name: string): (int, V)
 			args[0:] = vs[a:a+n];
 			args[0] = this;
 			if(n > 1)
-				return (1, call(m, r, array[] of {this, vs[a+1]}));
-			return (1, call(m, r, array[] of {this}));
+				return (1, call2(m, r, this, vs[a+1]));
+			return (1, call1(m, r, this));
 		}
 	}
 	return (0, undef);
@@ -508,7 +530,7 @@ replace(this: V, a, n: int, all: int, name: string): V
 		if(sv.t == Tobj)
 			m = getmethod(sv, asymreplace);
 		if(m.t != Tundef)
-			return call(m, sv, array[] of {this, rv});
+			return call2(m, sv, this, rv);
 	}
 	s := tostring(this);
 	t := tostring(sv);
@@ -536,7 +558,7 @@ replace(this: V, a, n: int, all: int, name: string): V
 		pos := hd ps;
 		r += s[end:pos];
 		if(fnrepl)
-			r += tostring(call(rv, undef, array[] of {strv(t), num(real pos), strv(s)}));
+			r += tostring(call3(rv, undef, strv(t), num(real pos), strv(s)));
 		else
 			r += substitution(t, s, pos, nil, undef, repl);
 		end = pos + len t;
@@ -579,7 +601,7 @@ str_split(this: V, a, n: int, nil: V, nil: int): V
 	if(sepv.t == Tobj) {
 		m := getmethod(sepv, asymsplit);
 		if(m.t != Tundef)
-			return call(m, sepv, array[] of {this, limv});
+			return call2(m, sepv, this, limv);
 	}
 	s := tostring(this);
 	lim := 4294967295.0;
@@ -1800,8 +1822,7 @@ internalize(holder: V, k: int, rev: V): V
 			for(i := 0; i < len ks; i++) {
 				if(issymkey(ks[i]) || isprivkey(ks[i]))
 					continue;
-				(found, d) := getown(v.x, ks[i]);
-				if(!found || (d.attrs & Aenum) == 0)
+				if(!ownenum(v.x, ks[i]))
 					continue;
 				nv := internalize(v, ks[i], rev);
 				if(nv.t == Tundef)
@@ -1812,7 +1833,7 @@ internalize(holder: V, k: int, rev: V): V
 		}
 		sp = sp0;
 	}
-	return call(rev, holder, array[] of {keyval(k), v});
+	return call2(rev, holder, keyval(k), v);
 }
 
 Jstate: adt {
@@ -1899,10 +1920,10 @@ serialize(st: ref Jstate, k: int, holder: V): (int, string)
 	if(v.t == Tobj || v.t == Tbig) {
 		tj := getv(v, intern("toJSON"));
 		if(iscallable(tj))
-			v = call(tj, v, array[] of {keyval(k)});
+			v = call1(tj, v, keyval(k));
 	}
 	if(st.replacer.t != Tundef)
-		v = call(st.replacer, holder, array[] of {keyval(k), v});
+		v = call2(st.replacer, holder, keyval(k), v);
 	if(v.t == Tobj) {
 		pt := primtype(v);
 		case pt {
@@ -1987,7 +2008,8 @@ jsonquote(s: string): string
 				r[len r] = c;
 		}
 	}
-	return r + "\"";
+	r[len r] = '"';
+	return r;
 }
 
 jsoncycle(st: ref Jstate, h: int)
@@ -2008,31 +2030,46 @@ serializeobject(st: ref Jstate, v: V): string
 		keys = st.proplist;
 	else {
 		ks := ownkeys(v.x);
-		l: list of int;
+		# kept in the array they came in, which is this call's own
+		# unless a proxy or a module's name space gave it
+		keys = ks;
+		if(okind[v.x] == Kproxy || okind[v.x] == Kmodns)
+			keys = array[len ks] of int;
+		nk := 0;
 		for(i := 0; i < len ks; i++) {
-			if(issymkey(ks[i]) || isprivkey(ks[i]))
+			k := ks[i];
+			if(issymkey(k) || isprivkey(k))
 				continue;
-			(found, d) := getown(v.x, ks[i]);
-			if(found && (d.attrs & Aenum))
-				l = ks[i] :: l;
+			if(ownenum(v.x, k))
+				keys[nk++] = k;
 		}
-		keys = lista(l);
+		if(nk < len keys)
+			keys = keys[0:nk];
 	}
-	parts: list of string;
+	# the text is added to as each member is made: no list of the parts
+	r := "{";
+	n := 0;
 	for(i := 0; i < len keys; i++) {
 		(ok, s) := serialize(st, keys[i], v);
 		if(!ok)
 			continue;
-		m := jsonquote(keystr(keys[i])) + ":";
+		if(n++ > 0)
+			r[len r] = ',';
+		if(st.gap != "") {
+			r[len r] = '\n';
+			r += st.indent;
+		}
+		r += jsonquote(keystr(keys[i]));
+		r[len r] = ':';
 		if(st.gap != "")
-			m += " ";
-		parts = (m + s) :: parts;
+			r[len r] = ' ';
+		r += s;
 	}
-	r: string;
-	if(parts == nil)
-		r = "{}";
-	else
-		r = "{" + joinparts(revs(parts), st, stepback) + "}";
+	if(n > 0 && st.gap != "") {
+		r[len r] = '\n';
+		r += stepback;
+	}
+	r[len r] = '}';
 	st.stack = tl st.stack;
 	st.indent = stepback;
 	return r;
@@ -2045,50 +2082,26 @@ serializearray(st: ref Jstate, v: V): string
 	stepback := st.indent;
 	st.indent += st.gap;
 	l := lengthof(v);
-	parts: list of string;
+	r := "[";
 	for(i := 0.0; i < l; i += 1.0) {
 		(ok, s) := serialize(st, idxk(i), v);
 		if(!ok)
 			s = "null";
-		parts = s :: parts;
+		if(i > 0.0)
+			r[len r] = ',';
+		if(st.gap != "") {
+			r[len r] = '\n';
+			r += st.indent;
+		}
+		r += s;
 	}
-	r: string;
-	if(parts == nil)
-		r = "[]";
-	else
-		r = "[" + joinparts(revs(parts), st, stepback) + "]";
+	if(l > 0.0 && st.gap != "") {
+		r[len r] = '\n';
+		r += stepback;
+	}
+	r[len r] = ']';
 	st.stack = tl st.stack;
 	st.indent = stepback;
-	return r;
-}
-
-joinparts(l: list of string, st: ref Jstate, stepback: string): string
-{
-	r := "";
-	if(st.gap == "") {
-		for(; l != nil; l = tl l) {
-			if(r != "")
-				r += ",";
-			r += hd l;
-		}
-		return r;
-	}
-	sep := ",\n" + st.indent;
-	first := 1;
-	for(; l != nil; l = tl l) {
-		if(!first)
-			r += sep;
-		first = 0;
-		r += hd l;
-	}
-	return "\n" + st.indent + r + "\n" + stepback;
-}
-
-revs(l: list of string): list of string
-{
-	r: list of string;
-	for(; l != nil; l = tl l)
-		r = hd l :: r;
 	return r;
 }
 

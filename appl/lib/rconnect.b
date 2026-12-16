@@ -52,9 +52,12 @@ connect(host, keyspec, script: string): (ref Sys->FD, ref Authinfo, string)
 	dom := needkey(e);
 	if(dom == nil)
 		return (fd, ai, e);
-	user := getkey(host, dom, keyspec);
-	if(user == nil)
+	(user, kerr) := getkey(host, dom, keyspec);
+	if(user == nil){
+		if(kerr != nil)
+			e += "; " + kerr;
 		return (fd, ai, e);
+	}
 	(fd, ai, e) = connect1(host, keyspec, script);
 	if(fd == nil){
 		# the key just given did not do: it goes, so the next try asks
@@ -79,7 +82,8 @@ connect1(host, keyspec, script: string): (ref Sys->FD, ref Authinfo, string)
 	ai := factotum->proxy(c.dfd, afd, "proto=p9any role=client "+keyspec);
 	afd = nil;
 	if(ai == nil)
-		return (nil, nil, sys->sprint("authentication with %s failed: %r", host));
+		# the reason may quote the far end (the domain it offered)
+		return (nil, nil, printable(sys->sprint("authentication with %s failed: %r", host), 512));
 	if(len ai.secret != 256)
 		return (nil, nil, "authentication gave no dp9ik session secret");
 	(fd, err) := tlspsk->client(c.dfd, "p9secret", ai.secret);
@@ -126,65 +130,112 @@ needkey(e: string): string
 	}
 	if(!dp9ik || dom == nil)
 		return nil;
+	# The domain is the far end's word, sent before it has proved
+	# anything (p9any's offer): one that is no domain's name is not
+	# asked for.
+	if(printable(dom, Maxdom) != dom)
+		return nil;
 	return dom;
+}
+
+Maxdom: con 255;	# a domain name's most
+
+# Text that is another machine's, fit to print at the console: control
+# characters, and the characters that reorder or break a line, are
+# replaced, and no more than max characters are given.  A domain was
+# printed as it came, so a cpu server not yet authenticated wrote what
+# it liked on the console, escape sequences among it, around the
+# prompt for the password.
+printable(s: string, max: int): string
+{
+	r := "";
+	for(i := 0; i < len s && i < max; i++){
+		c := s[i];
+		if(c < ' ' || (c >= 16r7f && c < 16ra0) || c == 16rfffd
+		|| (c >= 16r2028 && c <= 16r202e) || (c >= 16r2066 && c <= 16r2069)
+		|| c == 16r200e || c == 16r200f || c == 16r61c)
+			c = '?';
+		r[len r] = c;
+	}
+	if(len s > max)
+		r += "...";
+	return r;
 }
 
 # Ask at the console for the user and password for dom, as 9front's
 # factotum does (factotum(4), "!Adding key"), and give factotum the key.
 # The auth server is $auth, or the domain's in ndb, or else the cpu
-# server itself, drawterm's default.  Not asked when there is no console
-# to ask at, or it is not answered.  The user the key is for, or nil.
-getkey(host, dom, keyspec: string): string
+# server itself, drawterm's default; the prompt says which, since that
+# is where the password's proof goes and the domain is only the far
+# end's word.  Not asked when there is no console to ask at, or it is
+# not answered; and not asked, with the reason, when the console's echo
+# cannot be turned off: the password was then read all the same, and
+# shown as it was typed.  The user the key is for, or nil and why.
+getkey(host, dom, keyspec: string): (string, string)
 {
+	if(dom == nil || printable(dom, Maxdom) != dom)
+		return (nil, "the domain offered is no domain's name");
 	cons := sys->open("/dev/cons", Sys->ORDWR);
 	if(cons == nil)
-		return nil;
+		return (nil, nil);
 	user := attr(keyspec, "user");
 	if(user == nil)
 		user = readfile("/dev/user");
-	sys->fprint(cons, "!Adding key: dom=%s proto=dp9ik\n", dom);
-	sys->fprint(cons, "user[%s]: ", user);
+	auth := "";	# to go in the key
+	asked := attr(keyspec, "auth");
+	if(asked == nil){
+		if(ndbauth(dom))
+			asked = "the one /lib/ndb/local names for authdom=" + dom;
+		else{
+			auth = readfile("/env/auth");
+			if(auth == nil){
+				(n, l) := sys->tokenize(addr(host), "!");
+				if(n >= 2)
+					auth = hd l + "!" + hd tl l + "!567";
+			}
+			if(auth != nil){
+				(n, nil) := sys->tokenize(auth, "!");
+				if(n == 1)
+					auth = "tcp!" + auth + "!567";
+			}
+			asked = auth;
+		}
+	}
+	sys->fprint(cons, "!Adding key: dom=%s proto=dp9ik\n", printable(dom, Maxdom));
+	sys->fprint(cons, "auth server: %s\n", printable(asked, Maxdom));
+	sys->fprint(cons, "user[%s]: ", printable(user, Maxdom));
 	(u, ok) := readline(cons);
 	if(!ok)
-		return nil;
+		return (nil, nil);
 	if(u != nil)
 		user = u;
 	ctl := sys->open("/dev/consctl", Sys->OWRITE);
-	if(ctl != nil)
-		sys->fprint(ctl, "rawon");
+	if(ctl == nil || sys->fprint(ctl, "rawon") < 0){
+		why := sys->sprint("no password asked for: the console's echo cannot be turned off: %r");
+		sys->fprint(cons, "!%s\n", why);
+		return (nil, why);
+	}
 	sys->fprint(cons, "password: ");
 	(pw, pok) := readline(cons);
 	ctl = nil;	# echo back on
 	sys->fprint(cons, "\n!\n");
 	if(!pok || pw == nil)
-		return nil;
+		return (nil, nil);
 	key := sys->sprint("key proto=dp9ik dom=%q user=%q !password=%q", dom, user, pw);
-	if(attr(keyspec, "auth") == nil && !ndbauth(dom)){
-		auth := readfile("/env/auth");
-		if(auth == nil){
-			(n, l) := sys->tokenize(addr(host), "!");
-			if(n >= 2)
-				auth = hd l + "!" + hd tl l + "!567";
-		}
-		if(auth != nil){
-			(n, nil) := sys->tokenize(auth, "!");
-			if(n == 1)
-				auth = "tcp!" + auth + "!567";
-			key += sys->sprint(" auth=%q", auth);
-		}
-	}
+	if(auth != nil)
+		key += sys->sprint(" auth=%q", auth);
 	pw = nil;
 	fd := sys->open("/mnt/factotum/ctl", Sys->OWRITE);
 	if(fd == nil)
-		return nil;
+		return (nil, nil);
 	b := array of byte key;
 	key = nil;
 	r := sys->write(fd, b, len b) == len b;
 	for(i := 0; i < len b; i++)
 		b[i] = byte 0;
 	if(!r)
-		return nil;
-	return user;
+		return (nil, nil);
+	return (user, nil);
 }
 
 # a line typed at the console (echoed by the console unless it is raw)

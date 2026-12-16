@@ -388,14 +388,35 @@ PhysUart btphysuart = {
 };
 
 /*
- * No power switch yet. BT_ON is GPIO 29 (radio.c, btpins), but a
- * cycle of it while the kernel runs, 50 ms or a second off, leaves a
- * controller that answers HCI_Reset and then nothing (Read Local
- * Version times out) until the board is reset; the pulse btpins gives
- * at the first open does not. Until that is understood, #H's reset
- * only empties the line, and bt9p's HCI_Reset does the rest.
+ * BT_ON (GPIO 29, radio.c), with our RTS -- the chip's CTS -- held
+ * deasserted across its rising edge. A Broadcom radio samples CTS as it
+ * comes out of reset, and asserted it chooses autobaud mode (Linux's
+ * binding calls a board that wants that brcm,requires-autobaud-mode),
+ * in which this controller answered HCI_Reset and then nothing. btpins'
+ * pulse at the first open never saw it, because MCR is still at its
+ * reset value then; every later cycle had RTS asserted under automatic
+ * flow control. The FIFO is emptied after, of what the line carried
+ * while the radio was off; the receive timeout that can leave is
+ * interrupt()'s to end.
  */
+static void
+btuartpower(int on)
+{
+	u32int mcr;
+
+	mcr = R(Mcr);
+	R(Mcr) = mcr & ~(u32int)(Rts|Afe);
+	coherence();
+	btpower(on);
+	if(on){
+		microdelay(100000);	/* out of reset, as btpins waits */
+		R(Fcr) = Fifoen | Fiforst | Fifotrig;
+	}
+	R(Mcr) = mcr;
+	coherence();
+}
+
 Hcitransport hcitransports[] = {
-	{ "hci0", &btphysuart, nil },
+	{ "hci0", &btphysuart, btuartpower },
 	{ nil },
 };

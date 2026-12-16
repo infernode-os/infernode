@@ -42,6 +42,18 @@ targets:
         UILaunchScreen: {}
         # SDL needs this for touch/indirect-pointer input.
         UIApplicationSupportsIndirectInputEvents: true
+        # Sharing to InferNode (INFR-548): see emu/iOS/app/Info.plist.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Shared file
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.text
+              - public.plain-text
+              - com.adobe.pdf
+              - public.image
+              - public.zip-archive
+        LSSupportsOpeningDocumentsInPlace: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

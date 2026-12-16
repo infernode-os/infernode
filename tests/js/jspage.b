@@ -4,13 +4,15 @@ implement Jspage;
 # jspage - a page loaded in a browsing session with its scripts on,
 # and its text printed once they have run.
 #
-#	jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url
+#	jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url ...
 #
 # -w: how long to let the page's scripts run after it is shown (1000 ms);
 # -c: click node first; -d: print the document tree, not its text;
 # -k: return, not halt the emulator (for prof(1) around it); -n: scripts
 # off; -q: print neither text nor title, only how long the page took to
-# be shown.
+# be shown.  Several urls are loaded one after another in the one
+# session (the first page's realm compiles the engine's start-up
+# scripts for the rest: Js->Shared).
 # What the page wrote to its console goes to standard error, a line
 # each as "js: url: text", once its scripts have had their time.
 #
@@ -71,14 +73,13 @@ init(nil: ref Draw->Context, args: list of string)
 			args = tl args;
 			click = int hd args;
 		* =>
-			sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url\n");
+			sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url ...\n");
 			raise "fail:usage";
 		}
 	if(args == nil) {
-		sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url\n");
+		sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url ...\n");
 		raise "fail:usage";
 	}
-	url := hd args;
 	disp := Display.allocate(nil);
 	browser = load Browser Browser->PATH;
 	dom = load Dom Dom->PATH;
@@ -99,41 +100,54 @@ init(nil: ref Draw->Context, args: list of string)
 	ev := s.listen();
 	# the page painted at each update, as a window paints it (the page
 	# is laid out when painted)
-	donec := chan of string;
+	donec := chan[8] of string;
 	img := disp.newimage(Rect((0, 0), (1024, 768)), Draw->RGB24, 0, Draw->White);
 	spawn painter(s, ev, img, donec);
-	t0 := sys->millisec();
-	s.open(url);
-	e := <-donec;
-	if(e[0] == 'e')
-		sys->fprint(stderr, "jspage: %s\n", e);
-	sys->fprint(stderr, "jspage: shown in %d ms\n", sys->millisec() - t0);
-	sys->sleep(wait);
-	if(quiet)
-		sys->fprint(stderr, "jspage: memory:\n%s%s", memory(), readall("#%/memgc"));
-	if(click) {
-		if((err := s.click(click)) != nil)
-			sys->fprint(stderr, "jspage: click: %s\n", err);
+	for(; args != nil; args = tl args) {
+		# (what the page before, and leaving it, said is not this page's)
+	Drain:
+		for(;;) alt {
+		<-donec =>
+			;
+		* =>
+			break Drain;
+		}
+		t0 := sys->millisec();
+		s.open(hd args);
+		e := <-donec;
+		if(e[0] == 'e')
+			sys->fprint(stderr, "jspage: %s\n", e);
+		sys->fprint(stderr, "jspage: shown in %d ms\n", sys->millisec() - t0);
 		sys->sleep(wait);
+		if(quiet)
+			sys->fprint(stderr, "jspage: memory:\n%s%s", memory(), readall("#%/memgc"));
+		if(click) {
+			if((err := s.click(click)) != nil)
+				sys->fprint(stderr, "jspage: click: %s\n", err);
+			sys->sleep(wait);
+		}
+		pg := s.pg;
+		if(quiet)
+			;
+		else if(dump)
+			sys->print("%s", s.pg.doc.dump());
+		else
+			sys->print("%s\n", s.text());
+		if(!quiet)
+			sys->print("title: %s\n", pg.title);
+		s.stop();
+		s.open("about:blank");
+		sys->sleep(1500);	# (the page's realm says where its time went as it ends)
+		# the console once the realm has ended, so that its report
+		# (/env/jstime) is in it
+		if(pg != nil) {
+			cl: list of string;
+			for(l := pg.console; l != nil; l = tl l)
+				cl = hd l :: cl;
+			for(; cl != nil; cl = tl cl)
+				sys->fprint(stderr, "js: %s: %s\n", pg.url, hd cl);
+		}
 	}
-	if(s.pg != nil) {
-		cl: list of string;
-		for(l := s.pg.console; l != nil; l = tl l)
-			cl = hd l :: cl;
-		for(; cl != nil; cl = tl cl)
-			sys->fprint(stderr, "js: %s: %s\n", s.pg.url, hd cl);
-	}
-	if(quiet)
-		;
-	else if(dump)
-		sys->print("%s", s.pg.doc.dump());
-	else
-		sys->print("%s\n", s.text());
-	if(!quiet)
-		sys->print("title: %s\n", s.pg.title);
-	s.stop();
-	s.open("about:blank");
-	sys->sleep(1500);	# (the page's realm says where its time went as it ends)
 	if(!keep)
 		halt();
 }
@@ -145,12 +159,15 @@ painter(s: ref Session, ev: chan of string, img: ref Draw->Image, donec: chan of
 {
 	want := chan[1] of int;
 	spawn paint(s, img, want);
-	said := 0;
 	for(;;) {
 		e := <-ev;
-		if(!said && (len e >= 4 && e[0:4] == "done" || len e >= 5 && e[0:5] == "error")) {
-			said = 1;
-			donec <-= e;
+		if(len e >= 4 && e[0:4] == "done" || len e >= 5 && e[0:5] == "error") {
+			alt {
+			donec <-= e =>
+				;
+			* =>
+				;
+			}
 		} else if(!(len e >= 6 && e[0:6] == "update"))
 			continue;
 		alt {

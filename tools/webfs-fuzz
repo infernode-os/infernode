@@ -1,0 +1,122 @@
+#!/bin/bash
+#
+# webfs-fuzz — grind webfs(4) as a page's fetchers use it, all at once
+# and badly, against a server that answers rightly and wrongly.
+#
+#	webfs-fuzz [-n runs] [-s seed] [-t secs] [-w workers] [-j jobs] [-i] [-k]
+#
+# Each run starts tests/host/webfs/hostile.py and an emulator with webfs
+# mounted, and runs tests/webfs_fuzz.b in it with one seed: workers
+# fetching bodies of every kind (a length, chunks, gzip, redirects,
+# slowly, no length) and checking every byte, fetching what is cut
+# short, hung up on or malformed, giving up on what never answers,
+# leaving connections unopened and bodies unread, writing nonsense to
+# ctl, while a killer kills one of them every second or so.  A run fails
+# on a good fetch with a wrong byte or length, an operation that should
+# answer and does not in 30 s, webfs not fetching a hundred bodies right
+# once the workers are gone, a process that died of an exception, or the
+# run not ending.
+#
+#	-n	runs (6); their seeds are seed, seed+1, ...
+#	-s	the first seed (the time)
+#	-t	seconds of use in a run (20)
+#	-w	workers (12)
+#	-j	runs at once (the CPUs, at most 4)
+#	-i	the interpreter (emu -c0); the JIT (-c1) otherwise
+#	-k	keep the log of a run that passed
+#
+# Logs are in $ROOT/tmp/webfs-fuzz/<seed>.log; a run that failed keeps
+# its log.  Exit status 1 if any run failed.  Needs python3 and the
+# tests built (cd tests; mk install).
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tests/host/common.sh"
+cd "$ROOT"
+
+runs=6
+seed=$(date +%s)
+secs=20
+workers=12
+jobs=$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 2)
+[ "$jobs" -gt 4 ] && jobs=4
+flag=-c1
+keep=0
+while getopts n:s:t:w:j:ik o; do
+	case $o in
+	n) runs=$OPTARG;;
+	s) seed=$OPTARG;;
+	t) secs=$OPTARG;;
+	w) workers=$OPTARG;;
+	j) jobs=$OPTARG;;
+	i) flag=-c0;;
+	k) keep=1;;
+	*) sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2;;
+	esac
+done
+
+[ -x "$EMU" ] || { echo "webfs-fuzz: no emulator at $EMU" >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "webfs-fuzz: python3 is needed" >&2; exit 2; }
+[ -f dis/tests/webfs_fuzz.dis ] || { echo "webfs-fuzz: dis/tests/webfs_fuzz.dis is not built (cd tests; mk install)" >&2; exit 2; }
+
+out=$ROOT/tmp/webfs-fuzz
+mkdir -p "$out"
+
+one() {
+	s=$1
+	log=$out/$s.log
+	python3 "$ROOT/tests/host/webfs/hostile.py" >"$out/$s.port" 2>"$out/$s.srv" &
+	srv=$!
+	i=0
+	while [ ! -s "$out/$s.port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+	port=$(cat "$out/$s.port")
+	if [ -z "$port" ]; then
+		echo "seed $s: FAIL (the server did not start)"
+		kill $srv 2>/dev/null
+		return 1
+	fi
+	cat >"$out/$s.sh" <<SH
+load std
+bind -a '#I' /net
+ndb/cs
+webfs
+/dis/tests/webfs_fuzz.dis -s $s -t $secs -w $workers http://127.0.0.1:$port
+echo 'webfs-fuzz: ended' \$status
+SH
+	with_timeout $((secs + 200)) "$EMU" $flag -r"$ROOT" /dis/sh.dis -c \
+		"sh /tmp/webfs-fuzz/$s.sh; echo halt > '#c/sysctl'" >"$log" 2>&1
+	kill $srv 2>/dev/null
+	wait $srv 2>/dev/null
+	rm -f "$out/$s.port" "$out/$s.sh" "$out/$s.srv"
+	bad=$(grep -E '^webfs-fuzz: FAIL|Broken: |panic|SEGV' "$log" | cut -c1-220 | sort | uniq -c | sort -rn | head -6)
+	if [ -z "$bad" ] && grep -q '^webfs-fuzz: PASS' "$log"; then
+		echo "seed $s: ok ($(grep '^webfs-fuzz: seed' "$log" | sed 's/^webfs-fuzz: seed [0-9]*: //'))"
+		[ $keep = 1 ] || rm -f "$log"
+		return 0
+	fi
+	echo "seed $s: FAIL"
+	if [ -n "$bad" ]; then
+		printf '%s\n' "$bad" | sed 's/^/	/'
+	else
+		echo "	the run did not end: $(tail -1 "$log" | cut -c1-160)"
+	fi
+	return 1
+}
+
+failed=0
+running=0
+pids=
+i=0
+while [ $i -lt "$runs" ]; do
+	one $((seed + i)) &
+	pids="$pids $!"
+	running=$((running + 1))
+	i=$((i + 1))
+	if [ $running -ge "$jobs" ]; then
+		for p in $pids; do wait $p || failed=$((failed + 1)); done
+		pids=
+		running=0
+	fi
+done
+for p in $pids; do wait $p || failed=$((failed + 1)); done
+echo "webfs-fuzz: $runs runs, $failed failed (logs in $out)"
+[ $failed = 0 ]

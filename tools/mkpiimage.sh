@@ -49,7 +49,9 @@
 #   - os/<soc>/card/: config.txt, tryboot.txt and tryboot.cmd;
 #   - os/bcm/card/README.txt, LICENSE and NOTICE;
 #   - the kernel as infernode8.img;
-#   - dis/, which must already be built (tools/verify-dis-build.sh);
+#   - dis/, acme/ and xenith/, which must already be built
+#     (tools/verify-dis-build.sh); acme/ and xenith/ hold the commands
+#     each binds before /dis (win, adiff, Mail, Agent, ...);
 #   - lib/, fonts/ and icons/: the files git tracks and nothing else, so
 #     that a developer's own configuration (lib/ndb/llm, keys) cannot
 #     reach an image built from their tree;
@@ -159,7 +161,7 @@ zero2w)
 esac
 
 [ -f "$KERNEL" ] || die "no kernel at $KERNEL"
-for f in dis/sh.dis dis/lucifer.dis dis/wm/logon.dis; do
+for f in dis/sh.dis dis/lucifer.dis dis/wm/logon.dis acme/dis/win.dis xenith/dis/win.dis; do
 	[ -f "$ROOT/$f" ] || die "$f is not built; build dis/ first (CLAUDE.md, 'Dis Files')"
 done
 git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 \
@@ -221,7 +223,8 @@ for f in $CARDFILES; do
 	[ -f "$ROOT/os/$SOC/card/$f" ] || die "no os/$SOC/card/$f"
 	set -- "$@" "/$f=$ROOT/os/$SOC/card/$f"
 done
-set -- "$@" "/dis=$ROOT/dis" "/lib=$STAGE/tree/lib" "/fonts=$STAGE/tree/fonts" \
+set -- "$@" "/dis=$ROOT/dis" "/acme=$ROOT/acme" "/xenith=$ROOT/xenith" \
+	"/lib=$STAGE/tree/lib" "/fonts=$STAGE/tree/fonts" \
 	"/icons=$STAGE/tree/icons" "/usr=$STAGE/tree/usr"
 
 python3 "$ROOT/tools/mkcard.py" "$OUT" "$SIZE" "$@" || die "mkcard failed"

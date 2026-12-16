@@ -9,20 +9,24 @@
 # GGA with good checksums and NMEA's fields (ddmm.mmmmm, hemispheres,
 # the date, knots, accuracy as GST errors), and gpsfs(4) reads it back
 # as the position, altitude, speed and accuracy given; a reader left
-# keeps it running when another stops, and the last to go stops it.  The Android and iOS bridges
+# keeps it running when another stops, and the last to go stops it; a
+# heading far outside a compass's range, or not a number, gives no
+# variation and does not stop the fixes.  LOCATION_EMU for another
+# emulator.  The Android and iOS bridges
 # feed the same device and cannot run here.
 #
 set -e
 . "$(dirname "$0")/common.sh"
 set -u
 
+EMU=${LOCATION_EMU:-$EMU}
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
 [ -f "$ROOT/dis/gpsfs.dis" ] || { echo "SKIP: dis/gpsfs.dis not built"; exit 77; }
 command -v python3 >/dev/null || { echo "SKIP: python3 not found"; exit 77; }
 
 T=tmp/location_test.$$
 D="$ROOT/$T"
-mkdir -p "$D/none" "$D/fake" "$D/sensors"
+mkdir -p "$D/none" "$D/fake" "$D/sensors" "$D/wild" "$D/nan"
 trap 'rm -rf "$D"' EXIT
 cd "$ROOT"
 (unset INFERNODE_LOCATION_FAKE
@@ -36,12 +40,20 @@ with_timeout 30 "$EMU" -r"$ROOT" /dis/sh.dis /tests/gps/location.sh "/$T/fake" f
 with_timeout 30 "$EMU" -r"$ROOT" /dis/sh.dis /tests/gps/location.sh "/$T/sensors" fake \
 	</dev/null >"$D/sensors/log" 2>&1) || true
 
+# headings that are none: far outside a compass's range, and not a number
+(export INFERNODE_LOCATION_FAKE='-33.856800 151.215300 12.5 4.5 1e300 85.0 230'
+with_timeout 30 "$EMU" -r"$ROOT" /dis/sh.dis /tests/gps/location.sh "/$T/wild" fake \
+	</dev/null >"$D/wild/log" 2>&1) || true
+(export INFERNODE_LOCATION_FAKE='-33.856800 151.215300 12.5 4.5 87.5 nan 230'
+with_timeout 30 "$EMU" -r"$ROOT" /dis/sh.dis /tests/gps/location.sh "/$T/nan" fake \
+	</dev/null >"$D/nan/log" 2>&1) || true
+
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 pass() { echo "PASS: $*"; }
 f() { cat "$D/$1" 2>/dev/null || true; }
 
-for r in none fake sensors; do
+for r in none fake sensors wild nan; do
 	grep -q '^R done' "$D/$r/log" || { fail "the $r driver did not finish"; tail -20 "$D/$r/log"; exit 1; }
 done
 
@@ -116,6 +128,28 @@ fi
 sfix=$(f sensors/fix)
 echo "$sfix" | grep -q 'baroalt=23[01]' && echo "$sfix" | grep -q 'heading=87\.5' &&
 	pass "gpsfs reads them: heading and pressure altitude" || fail "fix: '$sfix'"
+
+# a heading that is no compass's (1e300; not a number) gives no variation
+# and no sentence of its own, and the fixes still come.  The variation
+# was brought into range 360 at a time: from 1e300 that never ended, and
+# the service gave nothing more; a NaN was printed as the variation.
+for r in wild nan; do
+if python3 -I - "$D/$r/raw" "$r" <<'PY'
+import sys
+lines = [l.rstrip("\r\n")[1:].split("*")[0] for l in open(sys.argv[1], newline="") if l.strip()]
+kinds = [l.split(",")[0] for l in lines]
+assert kinds.count("GPRMC") >= 2, kinds
+rmc = lines[0].split(",")
+assert rmc[10] == "" and rmc[11] == "", rmc
+if sys.argv[2] == "wild":
+    assert "GPHDT" not in kinds and "GPHDM,85.0,M" in lines, lines[:6]
+else:
+    assert "GPHDM" not in kinds and "GPHDT,87.5,T" in lines, lines[:6]
+PY
+then pass "a heading that is none ($r): no variation, the fixes still coming"
+else fail "$r: raw: $(f $r/raw | head -6)"
+fi
+done
 
 [ $failed = 0 ] && echo "location_test: PASS"
 exit $failed

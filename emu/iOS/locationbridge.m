@@ -10,6 +10,8 @@
  *
  * Permission is "when in use" (NSLocationWhenInUseUsageDescription in
  * app/Info.plist), asked for the first time something reads #o/nmea.
+ * Updates begun in front go on while the phone is locked (the location
+ * background mode, below).
  * Until it is answered the device says waiting; refused, denied.
  *
  * CLLocation's altitude is above mean sea level, as NMEA's is.  A
@@ -187,6 +189,21 @@ locationbridge_start(char *err, int errlen)
 			delegate.manager.delegate = delegate;
 			delegate.manager.desiredAccuracy = kCLLocationAccuracyBest;
 			delegate.manager.distanceFilter = kCLDistanceFilterNone;
+			/*
+			 * Go on while the phone is locked. iOS suspends an
+			 * app when it is locked, and with it everything
+			 * InferNode serves; with the location background mode
+			 * (app/Info.plist) updates begun while the app was in
+			 * front keep it running, so a board given the phone's
+			 * position and clock keeps them. Only while something
+			 * reads #o/nmea: iOS shows the arrow in the status
+			 * bar meanwhile. The camera is not had in the
+			 * background on iOS at all.
+			 */
+			delegate.manager.allowsBackgroundLocationUpdates = YES;
+			delegate.manager.pausesLocationUpdatesAutomatically = NO;
+			if(@available(iOS 11.0, *))
+				delegate.manager.showsBackgroundLocationIndicator = YES;
 		}
 		delegate.running = YES;
 		[delegate resume];

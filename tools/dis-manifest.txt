@@ -78,7 +78,6 @@ dis/auth/passwd.dis
 dis/auth/proto/btlink.dis
 dis/auth/proto/btltk.dis
 dis/auth/proto/dp9ik.dis
-dis/auth/proto/cnsaexempt.dis
 dis/auth/proto/p9any.dis
 dis/auth/proto/btpin.dis
 dis/auth/proto/oauth.dis
@@ -89,7 +88,6 @@ dis/auth/rpc.dis
 dis/auth/rsagen.dis
 dis/auth/secstore-setup.dis
 dis/auth/secstore.dis
-dis/auth/needkeyui.dis
 dis/auth/secstored.dis
 dis/auth/signer.dis
 dis/auth/verify.dis
@@ -321,8 +319,38 @@ dis/lib/convcs/utf16_stob.dis
 dis/lib/convcs/utf8_btos.dis
 dis/lib/convcs/utf8_stob.dis
 dis/lib/crc.dis
+dis/lib/crypt/group/secp256r1.dis
+dis/lib/crypt/group/secp384r1.dis
+dis/lib/crypt/group/secp384r1mlkem1024.dis
+dis/lib/crypt/group/x25519.dis
+dis/lib/crypt/group/x25519mlkem768.dis
 dis/lib/crypt/pkcs.dis
+dis/lib/crypt/sig/ecdsa-p256-sha256.dis
+dis/lib/crypt/sig/ecdsa-p256-sha384.dis
+dis/lib/crypt/sig/ecdsa-p256-sha512.dis
+dis/lib/crypt/sig/ecdsa-p384-sha256.dis
+dis/lib/crypt/sig/ecdsa-p384-sha384.dis
+dis/lib/crypt/sig/ecdsa-p384-sha512.dis
+dis/lib/crypt/sig/rsa-pkcs1-sha256.dis
+dis/lib/crypt/sig/rsa-pkcs1-sha384.dis
+dis/lib/crypt/sig/rsa-pkcs1-sha384-3072.dis
+dis/lib/crypt/sig/rsa-pkcs1-sha512.dis
+dis/lib/crypt/sig/rsa-pkcs1-sha512-3072.dis
+dis/lib/crypt/sig/rsa-pss-sha256.dis
+dis/lib/crypt/sig/rsa-pss-sha384.dis
+dis/lib/crypt/sig/rsa-pss-sha384-3072.dis
+dis/lib/crypt/sigalg.dis
+dis/lib/crypt/suite/aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/aes-256-gcm-sha384.dis
+dis/lib/crypt/suite/chacha20-poly1305-sha256.dis
+dis/lib/crypt/suite/ecdhe-ecdsa-aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/ecdhe-ecdsa-aes-256-gcm-sha384.dis
+dis/lib/crypt/suite/ecdhe-rsa-aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/ecdhe-rsa-aes-256-gcm-sha384.dis
+dis/lib/crypt/suite/rsa-aes-128-gcm-sha256.dis
+dis/lib/crypt/suite/rsa-aes-256-gcm-sha384.dis
 dis/lib/crypt/tls.dis
+dis/lib/crypt/tlsgcm.dis
 dis/lib/crypt/x509.dis
 dis/lib/csv.dis
 dis/lib/daytime.dis
@@ -348,6 +376,7 @@ dis/lib/js/jscheck.dis
 dis/lib/js/jsparse.dis
 dis/lib/js/jsre.dis
 dis/lib/js/js.dis
+dis/lib/js/jsjit.dis
 dis/lib/js/jsjitt.dis
 dis/lib/encoding/base16.dis
 dis/lib/encoding/base32.dis
@@ -610,6 +639,7 @@ dis/mpeg/vidplay9p.dis
 dis/mprof.dis
 dis/mv.dis
 dis/ndb/cs.dis
+dis/ndb/csfilter.dis
 dis/ndb/csquery.dis
 dis/ndb/dns.dis
 dis/ndb/dnsquery.dis
@@ -733,8 +763,12 @@ dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
+dis/tests/charongate.dis
+dis/tests/charonsignin.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
+dis/tests/codec_race.dis
+dis/tests/codec_test.dis
 dis/tests/concurrency_test.dis
 dis/tests/concurrent_auth_test.dis
 dis/tests/contacts_tool_test.dis
@@ -747,6 +781,7 @@ dis/tests/destructor_test.dis
 dis/tests/devprog_nslock_test.dis
 dis/tests/devprog_read_test.dis
 dis/tests/dhcp_test.dis
+dis/tests/dns_answer_test.dis
 dis/tests/dp9ik_test.dis
 dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
@@ -771,8 +806,10 @@ dis/tests/factotum_needkey_test.dis
 dis/tests/factotum_test.dis
 dis/tests/fdclose_test.dis
 dis/tests/gc_cycle_test.dis
+dis/tests/gc_fdclose_test.dis
 dis/tests/fltfmt_test.dis
 dis/tests/font_format_test.dis
+dis/tests/formbench.dis
 dis/tests/fractal_tool_test.dis
 dis/tests/gefs_hash_test.dis
 dis/tests/gentmpl.dis
@@ -793,6 +830,7 @@ dis/tests/html_test.dis
 dis/tests/icon_test.dis
 dis/tests/ics_test.dis
 dis/tests/idlepoll.dis
+dis/tests/imagpool_compact_test.dis
 dis/tests/imap_test.dis
 dis/tests/imgload_test.dis
 dis/tests/inflate_test.dis
@@ -803,6 +841,7 @@ dis/tests/ipint_release_test.dis
 dis/tests/ipint_expmod_test.dis
 dis/tests/jit_big_test.dis
 dis/tests/jit_byte_test.dis
+dis/tests/jit_movm_test.dis
 dis/tests/jit_bounds_test.dis
 dis/tests/jit_real_test.dis
 dis/tests/jit_fault_test.dis
@@ -887,6 +926,7 @@ dis/tests/msg_triage_test.dis
 dis/tests/parread_test.dis
 dis/tests/ninepsrc_config_test.dis
 dis/tests/nmea_test.dis
+dis/tests/nsreadonly_test.dis
 dis/tests/opus_test.dis
 dis/tests/originfs_test.dis
 dis/tests/ninep_bench.dis
@@ -927,6 +967,7 @@ dis/tests/publicnet_host_test.dis
 dis/tests/publicnet_test.dis
 dis/tests/readjpg_test.dis
 dis/tests/jpeg_test.dis
+dis/tests/vidcodec_test.dis
 dis/tests/vidjpeg_test.dis
 dis/tests/readwebp_test.dis
 dis/tests/realconv_test.dis
@@ -983,11 +1024,13 @@ dis/tests/tkrender.dis
 dis/tests/tls_crypto_test.dis
 dis/tests/tls_hrr_test.dis
 dis/tests/tls_server_test.dis
+dis/tests/tlsgroup_test.dis
+dis/tests/tlssig_test.dis
+dis/tests/tlssuite_test.dis
 dis/tests/tls_live_test.dis
 dis/tests/tls_pq_test.dis
 dis/tests/tls_protocol_test.dis
 dis/tests/tlsclient.dis
-dis/tests/needkeyanswer.dis
 dis/tests/fakebio.dis
 dis/tests/tlspinclient.dis
 dis/tests/tool_schema_test.dis
@@ -1031,6 +1074,7 @@ dis/tests/wiki9p_security_probe.dis
 dis/tests/wireformat_test.dis
 dis/tests/wm_apps_test.dis
 dis/tests/wm_frozen.dis
+dis/tests/webfs_fuzz.dis
 dis/tests/wmapp_fuzz.dis
 dis/tests/wmsrv_zorder_test.dis
 dis/tests/wpa_test.dis
@@ -1132,6 +1176,7 @@ dis/veltro/wallet9p.dis
 dis/veltro/wiki9p.dis
 dis/ventisrv.dis
 dis/vid9p.dis
+dis/vidcodec.dis
 dis/videnc.dis
 dis/vidjpeg.dis
 dis/vision/crop.dis
@@ -1164,7 +1209,6 @@ dis/wm/editor.dis
 dis/wm/fractals.dis
 dis/wm/ftree.dis
 dis/wm/keyring.dis
-dis/wm/needkey.dis
 dis/wm/lens.dis
 dis/wm/logon.dis
 dis/wm/man.dis
@@ -1263,6 +1307,7 @@ dis/tests/alt_nilchan_test.dis
 dis/tests/draw_edge_test.dis
 dis/tests/drawwarp_test.dis
 dis/tests/drawscope_test.dis
+dis/tests/devcursor_test.dis
 dis/tests/draw_pools.dis
 dis/tests/errlabel_leak_test.dis
 dis/tests/geom_edge_test.dis
@@ -1288,6 +1333,7 @@ dis/tests/print_edge_test.dis
 dis/tests/print_heapfull.dis
 dis/tests/rfc3339_test.dis
 dis/tests/slice_end_test.dis
+dis/tests/slice_time_test.dis
 dis/tests/spawn_exec_test.dis
 dis/tests/syscall_edge_test.dis
 dis/tests/spawn_schedule_test.dis
@@ -1371,6 +1417,7 @@ dis/tests/tls_record_test.dis
 dis/tests/random_fail_test.dis
 dis/tests/cnsa_mode_test.dis
 dis/tests/secstored_test.dis
+dis/tests/rcpu_tree_test.dis
 dis/tests/wstat_owner_test.dis
 dis/tests/file2chan_gaveup_test.dis
 dis/tests/dial_kernel_test.dis
@@ -1471,3 +1518,4 @@ dis/alphabet/proxy.dis
 dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
+dis/tests/nsprobe.dis

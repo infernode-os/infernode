@@ -258,6 +258,23 @@ init(nil: ref Draw->Context, args: list of string)
 		#
 		if(rsne == nil)
 			rsne = wpakey->rsnie();
+		#
+		# The driver's auth joins the essid it already holds
+		# (ether4330: "if(ctl->essid[0]) wljoin(...)"). Holding
+		# another network's -- the one the boot joined, or failed
+		# to: a card naming a network out of range -- that join is
+		# to the wrong network, and fails "network not found" before
+		# the name below is ever written, so no other network could
+		# be joined until a reboot (Settings' Join, wifi(1) from a
+		# console, on a Pi 5). Holding this network's own name -- a
+		# join again after wifi(1)'s leave, which stops the supplicant
+		# and leaves the name -- the join it fires fails "join error"
+		# and wpa gave up the same way. "essid default" forgets the
+		# name and joins nothing, whichever it was, as the re-join
+		# below does after a drop; the essid write then makes the one
+		# join.
+		#
+		sys->fprint(cfd, "essid default");
 		if(sys->fprint(cfd, "auth %s", wpakey->hex(rsne)) < 0)
 			fatal(sys->sprint("auth: %r"));
 		#
@@ -267,12 +284,14 @@ init(nil: ref Draw->Context, args: list of string)
 		# takes rc-style single quotes, which is what %q emits.
 		#
 		if(sys->fprint(cfd, "essid %q", essid) < 0){
+			# the refusal's own text, before ifstats' reads replace it
+			err := sys->sprint("%r");
 			#
 			# Refused for its group cipher: a network in WPA/WPA2
 			# mixed mode. The same join once more, offering the other.
 			#
 			if(ifstats("assocfail:") != Invalidgroup)
-				fatal(sys->sprint("essid %q: %r", essid));
+				fatal(sys->sprint("essid %q: %s", essid, err));
 			othergroup();
 			sys->fprint(cfd, "essid default");
 			if(sys->fprint(cfd, "auth %s", wpakey->hex(rsne)) < 0)
@@ -298,8 +317,13 @@ init(nil: ref Draw->Context, args: list of string)
 	#
 	pmk := wpakey->pmkfor(pass, essid);
 	pass = nil;
+	#
+	# Not the key itself, even under -d: the log is /tmp/wpa.log on
+	# a board, which anything with the board's files can read, and
+	# with this key it can read the network's traffic.
+	#
 	if(debug)
-		report(sys->sprint("pmk %s", wpakey->hex(pmk)));
+		report(sys->sprint("pmk: %d bytes", len pmk));
 
 	if(rsne == nil)
 		rsne = wpakey->rsnie();
@@ -400,6 +424,8 @@ init(nil: ref Draw->Context, args: list of string)
 				fatal(sys->sprint("%s/%s/data: %r", dev, conv));
 			if(n == 0)
 				break;		# the driver closed the queue: deassociated
+			if(debug)
+				report(sys->sprint("recv %s", wpakey->hex(frame[0:n])));
 			(acts, err) := supp.recv(frame[0:n], nonce());
 			if(err != nil){
 				refused(err);

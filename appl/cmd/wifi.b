@@ -7,7 +7,7 @@ implement Wifi;
 #	wifi [-i ifc] status
 #	wifi [-i ifc] scan [secs]
 #	wifi [-i ifc] [-r] join essid		passphrase on standard input
-#	wifi [-i ifc] -n join essid		an open network: no passphrase
+#	wifi [-i ifc] -n [-f] join essid	an open network: no passphrase
 #	wifi [-i ifc] leave
 #	wifi known
 #	wifi forget essid
@@ -28,6 +28,14 @@ implement Wifi;
 # has logged in or unlocked anything, in the plain text that file has
 # always held.
 #
+# A network's name says nothing of who runs it: anyone in range can
+# offer an open network under a name this machine holds a key for, and
+# stronger.  So scan lists an open and a protected network of one name
+# apart, and -n join of a name factotum holds a key for is refused
+# unless -f says it is meant.  A name is 1 to 32 bytes with no control
+# character in it: it becomes a line of scan's output, of /n/dos/wifi,
+# and of the driver's ctl.
+#
 
 include "sys.m";
 	sys: Sys;
@@ -44,33 +52,42 @@ Wifi: module
 
 ifc := "/net/ether1";
 Wpalog: con "/tmp/wpa.log";
+Dhcplog: con "/tmp/wifidhcp.log";
 Wififile: con "/n/dos/wifi";
 Factotum: con "/mnt/factotum/ctl";
 Joinsecs: con 90;	# init's: one in-loop recovery by the supplicant, with margin
 
-stderr: ref Sys->FD;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 	str = load String String->PATH;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
-	arg->setusage("wifi [-i ifc] status | scan [secs] | [-r|-n] join essid | leave | known | forget essid");
+	arg->setusage("wifi [-i ifc] status | scan [secs] | [-r|-n [-f]] join essid | leave | known | forget essid");
 	remember := 0;
 	open := 0;
+	force := 0;
 	while((c := arg->opt()) != 0)
 		case c {
 		'i' =>	ifc = arg->earg();
 		'r' =>	remember = 1;
 		'n' =>	open = 1;
+		'f' =>	force = 1;
 		* =>	arg->usage();
 		}
 	argv = arg->argv();
 	if(argv == nil)
 		arg->usage();
 	err: string;
+	case hd argv {
+	"join" or "known" or "forget" =>
+		err = havefactotum();
+	}
+	if(err != nil){
+		sys->fprint(sys->fildes(2), "wifi: %s\n", err);
+		raise "fail:" + err;
+	}
 	case hd argv {
 	"status" =>
 		err = status();
@@ -85,10 +102,12 @@ init(nil: ref Draw->Context, argv: list of string)
 		essid := hd tl argv;
 		for(l := tl tl argv; l != nil; l = tl l)
 			essid += " " + hd l;	# a name may have blanks
-		if(open && remember)
+		if(open && remember || force && !open)
 			arg->usage();
-		if(open)
-			err = joinopen(essid);
+		if((err = badessid(essid)) != nil)
+			;
+		else if(open)
+			err = joinopen(essid, force);
 		else
 			err = join(essid, remember);
 	"leave" =>
@@ -102,14 +121,41 @@ init(nil: ref Draw->Context, argv: list of string)
 		essid := hd tl argv;
 		for(l := tl tl argv; l != nil; l = tl l)
 			essid += " " + hd l;
-		err = forget(essid);
+		if((err = badessid(essid)) == nil)
+			err = forget(essid);
 	* =>
 		arg->usage();
 	}
 	if(err != nil){
-		sys->fprint(stderr, "wifi: %s\n", err);
+		sys->fprint(sys->fildes(2), "wifi: %s\n", err);
 		raise "fail:" + err;
 	}
+}
+
+#
+# A factotum at /mnt/factotum, where ip/wpa looks for the key. A desktop
+# session has its own there; one that skipped the login, and a board's
+# console, have none, though init posted the one Bluetooth and the boot
+# join use as #sfactotum: that one, bound here in a namespace of our own
+# (the supplicant started below keeps it), or failing that one started
+# here. Settings' Join said "/mnt/factotum/ctl does not exist" and did
+# nothing.
+#
+havefactotum(): string
+{
+	if(sys->stat(Factotum).t0 >= 0)
+		return nil;
+	sys->pctl(Sys->FORKNS, nil);
+	if(sys->stat("#sfactotum/ctl").t0 >= 0 && sys->bind("#sfactotum", "/mnt/factotum", Sys->MREPL) >= 0 &&
+	   sys->stat(Factotum).t0 >= 0)
+		return nil;
+	fact := load Command "/dis/auth/factotum.dis";
+	if(fact == nil)
+		return sys->sprint("no factotum, and cannot load one: %r");
+	fact->init(nil, "factotum" :: nil);
+	if(sys->stat(Factotum).t0 < 0)
+		return sys->sprint("no factotum at %s, and none would start: %r", Factotum);
+	return nil;
 }
 
 #
@@ -278,14 +324,20 @@ scanline(s: string): ref Net
 	}
 	if(essid == "")
 		return nil;		# a hidden network: nothing to join by name
+	if(badessid(essid) != nil)
+		return nil;		# no name: it could not be a line, or joined by one
 	return ref Net(essid, rssi, ch, auth);
 }
 
-# one entry per name, its strongest access point's
+# One entry for a name and whether it is open, its strongest access
+# point's.  It was one for a name: a stranger's open access point,
+# stronger, under the name of a network this machine has a key for
+# made that network's one row read "open", and joining the row
+# associated in clear.
 merge(l: list of ref Net, n: ref Net): list of ref Net
 {
 	for(p := l; p != nil; p = tl p)
-		if((hd p).essid == n.essid){
+		if((hd p).essid == n.essid && ((hd p).auth == "open") == (n.auth == "open")){
 			if(n.signal > (hd p).signal)
 				*hd p = *n;
 			return l;
@@ -356,11 +408,19 @@ join(essid: string, remember: int): string
 	if(remember){
 		err := keep(essid, pass);
 		if(err != nil)
-			sys->fprint(stderr, "wifi: not remembered: %s\n", err);
+			sys->fprint(sys->fildes(2), "wifi: not remembered: %s\n", err);
 	}
 	pass = nil;
 
+	# from nothing: the supplicant stopped AND the radio off the
+	# network. Stopping the supplicant alone (boot's, joined) left
+	# the radio associated, and the new one's join over that live
+	# association was refused for its group cipher and then failed
+	# "join error". After a leave, joins went through every time.
 	stopwpa();
+	if((lfd := sys->open(ifc + "/clone", Sys->OWRITE)) != nil)
+		sys->fprint(lfd, "leave");
+	lfd = nil;
 	wpa := load Command "/dis/ip/wpa.dis";
 	if(wpa == nil)
 		return sys->sprint("cannot load ip/wpa: %r");
@@ -392,8 +452,12 @@ join(essid: string, remember: int): string
 
 # an open network: no supplicant, the driver told no encryption and the
 # name, its association awaited, then an address as for any other
-joinopen(essid: string): string
+joinopen(essid: string, force: int): string
 {
+	# A name there is a key for is a protected network's.  One offered
+	# open under it is another network, whoever runs it.
+	if(!force && holds(essid))
+		return sys->sprint("factotum holds a key for %q: an open network of that name is not the one that key is for (another's, or an imitation). -n -f joins it all the same; wifi forget drops the key", essid);
 	stopwpa();
 	(cfd, nil, err) := conversation();
 	if(err != nil)
@@ -439,10 +503,34 @@ wparun(wpa: Command, essid: string, pidc: chan of int)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
 	pidc <-= sys->pctl(0, nil);
-	fd := sys->create(Wpalog, Sys->OWRITE, 8r600);
+	detach(Wpalog, nil);
+	wpa->init(nil, "wpa" :: "-s" :: essid :: ifc :: nil);
+}
+
+#
+# What outlives this command -- the supplicant, the DHCP client -- gets
+# descriptors of its own: /dev/null in and out, its errors to a log. It
+# had copies of this command's, so a caller reading this command's
+# output to its end (Settings' Join) never saw the end, said "no answer
+# from wifi" and left the panel waiting, though the join had worked.
+# Nor does this module keep an FD of its own (it had stderr): an FD holds
+# the descriptor group it came from, and the supplicant runs on in this
+# module, so a global FD kept this command's group, and the pipe in it,
+# alive as long as the supplicant ran.
+#
+detach(log: string, keep: list of int)
+{
+	null := sys->open("/dev/null", Sys->ORDWR);
+	if(null != nil){
+		sys->dup(null.fd, 0);
+		sys->dup(null.fd, 1);
+		sys->dup(null.fd, 2);
+	}
+	fd := sys->create(log, Sys->OWRITE, 8r600);
 	if(fd != nil)
 		sys->dup(fd.fd, 2);
-	wpa->init(nil, "wpa" :: "-s" :: essid :: ifc :: nil);
+	null = fd = nil;
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: keep);
 }
 
 keyed(): int
@@ -500,15 +588,31 @@ dhcp(): string
 	return nil;
 }
 
-dhcprun(d: Command, ifcdir: string, nil: ref Sys->FD)
+# The IP interface's ctl stays open while the lease is kept: closing it
+# takes the interface away. It is held here by its number in this
+# process's own group, not as the caller's FD, which would keep the
+# caller's whole group -- its output among it -- for as long as this runs.
+dhcprun(d: Command, ifcdir: string, c: ref Sys->FD)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	n := c.fd;
+	c = nil;
+	detach(Dhcplog, n :: nil);
+	ctl := sys->fildes(n);
 	d->init(nil, "dhcp" :: "-m" :: ifcdir :: nil);
+	ctl = nil;	# held until the client ends
 }
 
 leave(): string
 {
 	stopwpa();
+	# and off the network: the supplicant gone, the radio stayed
+	# associated and holding the name, and the next join failed
+	fd := sys->open(ifc + "/clone", Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s/clone: %r", ifc);
+	if(sys->fprint(fd, "leave") < 0)
+		return sys->sprint("leave: %r");
 	sys->print("left\n");
 	return nil;
 }
@@ -595,11 +699,34 @@ forget(essid: string): string
 # /n/dos/wifi, as init reads it: "essid <name>" and "password <rest of line>"
 keep(essid, pass: string): string
 {
+	# each is a line of the file: a line break in one was the lines after it
+	if(badessid(essid) != nil || ctlchar(pass))
+		return "a name or passphrase with a control character in it is not kept";
 	fd := sys->create(Wififile, Sys->OWRITE, 8r600);
 	if(fd == nil)
 		return sys->sprint("%s: %r", Wififile);
 	if(sys->fprint(fd, "essid %s\npassword %s\n", essid, pass) < 0)
 		return sys->sprint("%s: %r", Wififile);
+	return nil;
+}
+
+ctlchar(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			return 1;
+	return 0;
+}
+
+# why a name is no network's, or nil: 802.11's 1 to 32 bytes, and no
+# control character (it is a line here and there)
+badessid(essid: string): string
+{
+	n := len array of byte essid;
+	if(n < 1 || n > 32)
+		return "a network's name is 1 to 32 bytes";
+	if(ctlchar(essid))
+		return "a network's name has no control character in it";
 	return nil;
 }
 

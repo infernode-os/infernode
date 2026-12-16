@@ -101,8 +101,8 @@ Proposed:
 **Done (branch `claude/pensive-franklin-p0c54m`, December 2026).** Both
 apps start with `wm/logon`; `/usr` (the secstore account, keys) is in a
 durable home the app names (`EMUHOME`), kept across updates; the apps
-run in CNSA mode, public TLS servers allowed by the user at a prompt
-(factotum `proto=cnsaexempt`, `auth/needkeyui`); Face ID or a fingerprint
+run in CNSA mode, where a TLS server that does not speak CNSA's TLS is
+refused (tls(2)); Face ID or a fingerprint
 unlocks secstore (`/usr/<user>/lib/biounlock`, the password sealed in
 the Keychain or the Keystore). Results on both phones in
 `docs/PHONE-PEER.md`.
@@ -259,7 +259,7 @@ later:
 | Piece | Where | Size |
 |-|-|-|
 | The apps' logon, with biometric unlock of secstore | apps, `wm/logon` | done |
-| CNSA mode passed by the apps; public TLS by the user's consent | apps, tls(2), factotum | done |
+| CNSA mode passed by the apps; TLS that is not CNSA's refused | apps, tls(2) | done |
 | Desktop on phones by circumstance; remote desktops at login | `boot.sh`, `wm/logon`'s list | small |
 | Heading and pressure into `#o` | location bridges | done |
 | The phone's power and battery state | `#Θ/power` | done |

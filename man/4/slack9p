@@ -108,6 +108,19 @@ With no Socket Mode key there is no
 or
 .BR feed ,
 only what is fetched.
+The address Slack gives for Socket Mode is dialled only if it is
+.BR wss:// ;
+.B ws://
+is taken only where the API itself is plain HTTP on this machine, as a test's is.
+A message for a conversation not listed at the connection makes one,
+named by its id, if the id is a file's name; a workspace has at most
+4096 conversations, and what is for any more is ignored, which is said once.
+A line of
+.B feed
+or
+.B event
+longer than a read is given over as many reads as it takes, whole.
+.PP
 An app of your own workspace keeps Slack's ordinary rate limits;
 one installed from outside it is held to one history request a minute.
 .PP

@@ -15,7 +15,6 @@ wmprog_how() {
 	page)	echo "wm/page /README.md" ;;		# with nothing named it reads standard input
 	sam)	echo "wm/sam /README.md" ;;
 	view)	echo "wm/view /MacOSX/Xenith.png" ;;	# with nothing named it opens nothing
-	needkey)	echo "wm/needkey -a example.com /tmp/needkey.answer" ;;	# auth/needkeyui's question
 	*)	echo "wm/$1" ;;
 	esac
 }

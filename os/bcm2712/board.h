@@ -7,9 +7,11 @@
 #include "../bcm/bcm.h"
 
 /* radio.c: ../bcm/ether4330.c's pins and power */
+int	socd0(void);
 void	radiopins(void);
 void	radiopower(int);
 void	btpins(void);
+void	btpower(int);
 
 /* rp1.c */
 enum

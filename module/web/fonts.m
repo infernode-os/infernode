@@ -29,11 +29,13 @@ Fonts: module
 		feats:	list of (string, int);	# OpenType features set over the defaults (font-variant, font-feature-settings): (tag, value), later replacing earlier
 		fkey:	string;		# names feats and lang
 		lang:	string;		# font-language-override: the OpenType language system ("TRK "), or nil
+		osize:	list of (ref OutlineFont->Face, real);	# font-size-adjust: a fallback's outlines at a size of their own (px)
 
 		width:	fn(f: self ref Typeface, s: string): real;
 		has:	fn(f: self ref Typeface, c: int): int;	# a glyph for c, in it or its fallbacks (not the bitmap fallback)
 		ligspan:	fn(f: self ref Typeface, a, b: string): int;	# how many characters of b a ligature begun in a takes
 		xheight:	fn(f: self ref Typeface): real;
+		capheight:	fn(f: self ref Typeface): real;	# px: the top of "H" in the first available font
 		kernpair:	fn(f: self ref Typeface, a, b: int): real;	# px between the characters a and b	# px: the top of "x" (the ex unit)
 		draw:	fn(f: self ref Typeface, dst: ref Draw->Image, p: Draw->Point, s: string, src: ref Draw->Image, rtl: int): real;	# p is on the baseline; s in logical order, drawn from the right if rtl
 		drawat:	fn(f: self ref Typeface, dst: ref Draw->Image, p: Draw->Point, dx: real, s: string, src: ref Draw->Image, rtl: int): real;	# as draw, from dx (a fraction) past p: each glyph is placed by its own position from there, rounded once
@@ -46,6 +48,7 @@ Fonts: module
 		ranges:	array of int;
 		feats:	list of (string, int);	# its @font-face font-feature-settings, under the Typeface's
 		fkey:	string;
+		ov:	array of real;	# its ascent-, descent-, line-gap-override and size-adjust (Desc's), or nil
 	};
 
 	face:	fn(family: list of string, weight, italic: int, size: real): ref Typeface;
@@ -55,6 +58,7 @@ Fonts: module
 	# for font-kerning: none (a setting of "kern" replaces it), lang
 	# font-language-override's OpenType language system or nil; the
 	# same Typeface for the same arguments
+	spacelig:	fn(f: ref Typeface): int;	# whether its face for a space has ligatures through spaces
 	features:	fn(f: ref Typeface, feats: list of (string, int), nokern: int, lang: string): ref Typeface;
 	# @font-feature-values (Fonts 4 §6.9.1): the values a family gives
 	# name for a kind of alternate ("styleset", "swash", ...); add
@@ -68,6 +72,11 @@ Fonts: module
 	# synth, font-synthesis's bits (1 weight, 2 style): a bold the
 	# family has no face heavy enough for is made up
 	facevar:	fn(family: list of string, weight, style: int, slant, stretch, size: real, vars: list of (string, real), synth: int): ref Typeface;
+	# font-size-adjust (Fonts 5 §3.2): each font of the chain at the size
+	# at which its own metric (Aex...) is aspect of f's size; aspect < 0
+	# is from-font, the first available font's
+	Aex, Acap, Ach, Aicw, Aich: con iota;	# (Style's FAex... in order)
+	sizeadjust:	fn(f: ref Typeface, kind: int, aspect: real): ref Typeface;
 
 	# what an @font-face rule says of its face (Fonts 4 §4): ranges of
 	# weight and stretch (0, 0 for auto: the font's own), its style
@@ -80,11 +89,16 @@ Fonts: module
 		amin, amax:	real;
 		vars:	list of (string, real);
 		feats:	list of (string, int);	# font-feature-settings
+		ov:	array of real;	# ascent-, descent-, line-gap-override (Fonts 5 §11.1), fractions of the size, and size-adjust (§11.2), a factor; -1.0 for normal; nil for none
 	};
 
 	# the face's average character width (OS/2 xAvgCharWidth) and the
 	# width of its bounding box, in pixels; 0 where the font has none
 	xmetrics:	fn(f: ref Typeface): (real, real);
+
+	# the vertical advance of c's glyph in the face that has it, in
+	# pixels; -1.0 where that font has no vertical metrics
+	vadvance:	fn(f: ref Typeface, c: int): real;
 
 	# @font-face: register a downloaded face (TrueType, OpenType or WOFF;
 	# family lower case) for this module instance's documents.

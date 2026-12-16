@@ -123,14 +123,17 @@ for every board. A board gives `#H` its radio through
 switch it, or nil where the firmware keeps it on. The `PhysUart` is the
 same driver `#t` would use, and leaves `#t`'s table.
 
-The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`), with no power
-switch yet: cycling its BT_ON (GPIO 29) while the kernel runs leaves a
-controller that answers HCI_Reset and nothing after, so `power` reads
-`fixed` there until that is understood. The Zero 2 W, 3B+ and 4 move next, each with its own table entry.
-Until then osinit gives bt9p `/dev/hci0/data` where `#H` has it and
-`/dev/eia0` where it does not, so the boards can move one at a time.
-The rest of this document describes the `#t` arrangement those boards
-still have.
+The Raspberry Pi 5 is the first (`os/bcm2712/uartbt.c`). It switches
+the radio with BT_ON (GPIO 29), holding the controller's CTS (the host's
+RTS) deasserted across the rising edge: a Broadcom controller that sees
+CTS asserted as it leaves reset comes up in autobaud mode, and this one
+then answered HCI_Reset and nothing after. The Zero 2 W, 3B+ and 4 have
+moved too (`os/bcm/uart.c`): their PL011 is `#H`'s `hci0` and has left
+`#t`, whose `eia0` is now the mini-UART, the console. They have no
+power switch in `#H` yet: the radio is left on, as the firmware leaves
+it. osinit gives bt9p `/dev/hci0/data` where `#H` has it and
+`/dev/eia0` where it does not. The rest of this document describes the
+`#t` arrangement as it was before.
 
 ## Hardware facts (verified against the Raspberry Pi device tree)
 
@@ -271,6 +274,7 @@ pins; they are a separate proposal.
                                                  boot script says /n/dos/firmware/BCM4345C0.hcd)
                         "baud <n>"               the controller, then the transport's ctl
                         "bdaddr <addr>"          Broadcom Write_BD_ADDR; the patch leaves a default
+                                                 every board shares, so bt9p writes it again at each up
                         "iocap none|display|yesno|keyboard"   default none: Just Works
                         "pairable on|off"        default off: no uninvited pairing
                         "forget <addr>"          the link key, from factotum and the keys file
@@ -354,6 +358,47 @@ grantable (a pipe to one peer); `ctl`, `hci`, `event`, `scan` are
 control plane and are not — `scan` in particular pairs a sensitive read
 (who is nearby) with nothing an agent needs. `#G/gpio/128` is a power
 switch and is never granted.
+
+## Sharing the antenna with Wi-Fi
+
+The CYW43455's Bluetooth and Wi-Fi share one antenna, and the Wi-Fi
+firmware decides when Bluetooth gets it. Two settings of the Wi-Fi
+driver (`ether(3)`) govern that: power save (`pm`) and the coexistence
+mode (`btcmode`). Measured on a Pi 5 with a Bluetooth LE mouse (#1401):
+
+| Wi-Fi | Settings | Mouse connects |
+|---|---|---|
+| associated, idle | power save off (the driver's default) | 0 of 4 |
+| associated, idle | power save 2 | 4 of 4 |
+| receiving 20 Mbit/s | power save 2, the firmware's coexistence mode | 1 of 11 |
+| receiving 20 Mbit/s | power save 2, `btcmode 4` | 6 of 7 |
+| associated, idle | power save 2, `btcmode 4` | 4 of 4 |
+
+So a board whose card sets up Bluetooth (`/n/dos/bt`) with a CYW43455
+radio (the 3B+, Pi 4 and Pi 5) gets `pm 2` and `btcmode 4` from
+`osinit`, and Settings writes them when Bluetooth is turned on.
+
+The Zero 2 W's CYW43436 keeps the firmware's own settings. It makes its
+LE connections with them (its mouse throughout the soaks of 2026-12-03
+to 12-07), and each of the two cost it its Wi-Fi under load
+(2026-12-12): with power save 2 it lost its association 8 times in two
+hours (17 failed reassociations, TCP stalled up to three minutes); with
+mode 4, while Bluetooth scanned, TCP fell to 2-3.6 Mbit/s with gaps up
+to 84 s, against 5.5-7.5 Mbit/s and none in mode 1.
+
+**The cost: while a Bluetooth device is connected, Wi-Fi receives at
+about half its rate** (TCP to a Pi 5: 31 Mbit/s with the firmware's
+mode, 16 with mode 4). Nothing else costs anything measurable: with no
+Bluetooth link the rate is the same in either mode, and power save 2
+measured the same as off.
+
+To have full speed:
+
+- **Use Ethernet.** The coexistence mode touches only the radio. With
+  Ethernet and Wi-Fi on one subnet, the board's own connections go out
+  the interface configured first, which at boot is Ethernet.
+- **Turn Bluetooth off** in Settings (Network, Bluetooth). With no
+  Bluetooth link, Wi-Fi has the antenna to itself.
 
 ## Firmware
 

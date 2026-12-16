@@ -22,6 +22,9 @@ include "ics.m";
 
 DAY: con 86400;
 MAXITER: con 50000;	# runaway-RRULE bound
+MAXINTERVAL: con 1000;	# an RRULE's INTERVAL; a larger one is not expanded
+MAXYEAR: con 2037;	# the last whole year a 32-bit int of seconds holds
+MAXTIME: con 2145916799;	# 2037-12-31T23:59:59
 
 dmsize := array[] of {31,28,31,30,31,30,31,31,30,31,30,31};
 
@@ -427,9 +430,37 @@ Rule: adt {
 
 daynames := array[] of {"SU", "MO", "TU", "WE", "TH", "FR", "SA"};
 
+# A number of an RRULE: digits only, an optional sign, at most nine
+# digits (so it cannot wrap an int). Returns (value, ok).
+rnum(s: string): (int, int)
+{
+	neg := 0;
+	i := 0;
+	if(len s > 0 && (s[0] == '-' || s[0] == '+')) {
+		neg = s[0] == '-';
+		i = 1;
+	}
+	if(i >= len s || len s - i > 9)
+		return (0, 0);
+	v := 0;
+	for(; i < len s; i++) {
+		if(s[i] < '0' || s[i] > '9')
+			return (0, 0);
+		v = v * 10 + (s[i] - '0');
+	}
+	if(neg)
+		v = -v;
+	return (v, 1);
+}
+
+# Returns nil for a rule whose numbers are not ones this module
+# expands: an INTERVAL that is no number, under 1 or over MAXINTERVAL,
+# a COUNT that is no number or negative, a BYMONTHDAY outside 1..31.
+# The event then has its DTSTART alone (see occurrences).
 parserrule(s: string): ref Rule
 {
 	r := ref Rule("", 1, 0, 0, 0, 0);
+	ok: int;
 	for(parts := splitsep(s, ';'); parts != nil; parts = tl parts) {
 		p := hd parts;
 		eq := -1;
@@ -446,11 +477,15 @@ parserrule(s: string): ref Rule
 		"FREQ" =>
 			r.freq = val;
 		"INTERVAL" =>
-			r.interval = atoi(val);
-			if(r.interval < 1)
-				r.interval = 1;
+			(r.interval, ok) = rnum(val);
+			if(!ok || r.interval < 1 || r.interval > MAXINTERVAL)
+				return nil;
 		"COUNT" =>
-			r.count = atoi(val);
+			(r.count, ok) = rnum(val);
+			if(!ok || r.count < 0)
+				return nil;
+			if(r.count > MAXITER)
+				r.count = MAXITER;	# never reached: the loops stop first
 		"UNTIL" =>
 			(t, nil, nil, err) := parsedt(val);
 			if(err == nil)
@@ -470,7 +505,11 @@ parserrule(s: string): ref Rule
 						r.byday |= 1 << w;
 			}
 		"BYMONTHDAY" =>
-			r.bymonthday = atoi(val);
+			# one day of the month, counted from its start; a
+			# list, or a day counted from the end, is not expanded
+			(r.bymonthday, ok) = rnum(val);
+			if(!ok || r.bymonthday < 1 || r.bymonthday > 31)
+				return nil;
 		}
 	}
 	return r;
@@ -485,12 +524,16 @@ naivewday(naive: int): int
 occurrences(e: ref Event, t0, t1: int): list of int
 {
 	out: list of int;
-	if(e.rrule == nil) {
+	r: ref Rule;
+	if(e.rrule != nil)
+		r = parserrule(e.rrule);
+	# No rule, a rule with numbers this module does not expand, or a
+	# start outside the times an int holds: the start alone.
+	if(r == nil || e.dtstart < 0 || e.dtstart > MAXTIME) {
 		if(e.dtstart >= t0 && e.dtstart < t1)
 			out = e.dtstart :: nil;
 		return out;
 	}
-	r := parserrule(e.rrule);
 	if(r.freq == "")
 		return nil;
 
@@ -501,41 +544,81 @@ occurrences(e: ref Event, t0, t1: int): list of int
 		naive0 = e.dtstart;
 	else
 		naive0 = real2naive(e.dtstart);
+	if(naive0 < 0 || naive0 > MAXTIME)
+		return nil;
 	tm0 := daytime->gmt(naive0);	# gmt() = split naive fields without zone shift
 
 	n := 0;		# occurrences emitted so far (for COUNT)
 	iter := 0;
 
+	# Every candidate is computed in a big and the expansion stops at
+	# the first one past MAXTIME (the end of 2037): seconds are a
+	# 32-bit int, and a sum that wrapped would be a date in the past.
 	case r.freq {
-	"DAILY" or "WEEKLY" =>
+	"DAILY" =>
+		# Begin a few days before the window: the occurrences
+		# before it are counted, not visited.  (If UNTIL or COUNT
+		# ends the rule among them, the first one visited is past
+		# the end, and says so.)
+		j0 := (big t0 - big (3 * DAY) - big naive0) / (big r.interval * big DAY);
+		if(j0 < big 0)
+			j0 = big 0;
+		if(j0 > big MAXITER)
+			j0 = big MAXITER;	# past MAXTIME whatever the interval
+		n = int j0;
+		for(j := int j0; ; j++) {
+			if(iter++ > MAXITER)
+				break;
+			bn := big naive0 + big j * big r.interval * big DAY;
+			if(bn > big MAXTIME)
+				break;
+			done: int;
+			(done, n, out) = emit(e, r, int bn, t0, t1, n, out);
+			if(done)
+				break;
+		}
+
+	"WEEKLY" =>
 		step := r.interval;
 		byday := r.byday;
-		if(r.freq == "WEEKLY" && byday == 0)
+		if(byday == 0)
 			byday = 1 << naivewday(naive0);
-		if(r.freq == "DAILY")
-			byday = 0;
 		# Monday-based start of the week containing naive0, for
 		# WEEKLY interval alignment.
 		wd0 := naivewday(naive0);
 		weekstart0 := (naive0 / DAY) * DAY - ((wd0 + 6) % 7) * DAY;
-		for(j := 0; ; j++) {
-			if(iter++ > MAXITER)
+		# by weeks that recur, a day at a time within each;
+		# with no COUNT to keep, from just before the window
+		w0 := big 0;
+		if(r.count == 0)
+			w0 = (big t0 - big (10 * DAY) - big weekstart0) / (big step * big (7 * DAY));
+		if(w0 < big 0)
+			w0 = big 0;
+		if(w0 > big MAXITER)
+			w0 = big MAXITER;
+		for(w := int w0; ; w++) {
+			bw := big weekstart0 + big w * big step * big (7 * DAY);
+			if(bw > big MAXTIME)
 				break;
-			naive := naive0 + j * DAY;
-			if(r.freq == "DAILY") {
-				if(j % step != 0)
-					continue;
-			} else {
-				daystart := (naive / DAY) * DAY;
-				week := (daystart - weekstart0) / (7 * DAY);
-				if(week % step != 0)
-					continue;
+			stop := 0;
+			for(d := 0; d < 7 && !stop; d++) {
+				if(iter++ > MAXITER) {
+					stop = 1;
+					break;
+				}
+				bn := bw + big d * big DAY + big (naive0 % DAY);
+				if(bn > big MAXTIME) {
+					stop = 1;
+					break;
+				}
+				naive := int bn;
+				if(naive < naive0)
+					continue;	# the first week's days before the start
 				if(!(byday & (1 << naivewday(naive))))
 					continue;
+				(stop, n, out) = emit(e, r, naive, t0, t1, n, out);
 			}
-			done: int;
-			(done, n, out) = emit(e, r, naive, t0, t1, n, out);
-			if(done)
+			if(stop)
 				break;
 		}
 
@@ -548,13 +631,18 @@ occurrences(e: ref Event, t0, t1: int): list of int
 				break;
 			y := tm0.year + 1900;
 			mo := tm0.mon;
+			# j <= MAXITER and interval <= MAXINTERVAL: no wrap
 			if(r.freq == "MONTHLY") {
 				mo += j * r.interval;
 				y += mo / 12;
 				mo %= 12;
 			} else
 				y += j * r.interval;
-			if(mday > daysin(mo, y))
+			# tm2epoch counts a year at a time from 1970, and
+			# past 2037 the seconds do not fit
+			if(y > MAXYEAR)
+				break;
+			if(mo < 0 || mo > 11 || mday > daysin(mo, y))
 				continue;	# no such day this month
 			naive := daytime->tm2epoch(mktm(y, mo, mday, tm0.hour, tm0.min, tm0.sec));
 			done: int;
@@ -577,6 +665,14 @@ occurrences(e: ref Event, t0, t1: int): list of int
 # means stop iterating (window exhausted, COUNT reached, or past UNTIL).
 emit(e: ref Event, r: ref Rule, naive, t0, t1, n: int, out: list of int): (int, int, list of int)
 {
+	# Days before the window (a zone moves a time by hours, never by
+	# a day) and before UNTIL: counted, with no zone looked up.
+	if(big naive < big t0 - big (2 * DAY) && (r.until == 0 || big naive < big r.until - big (2 * DAY))) {
+		n++;
+		if(r.count > 0 && n > r.count)
+			return (1, n, out);
+		return (0, n, out);
+	}
 	rt: int;
 	if(e.isutc)
 		rt = naive;

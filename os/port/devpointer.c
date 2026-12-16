@@ -26,7 +26,12 @@
 #include	"../port/error.h"
 #include	<cursor.h>
 
-static Drawcursor cur;
+/*
+ * One cursor is set at a time.  The message's header was parsed into
+ * a Drawcursor shared by every writer with nothing held: two writes at
+ * once could give drawcursor one's sizes with the other's bytes.
+ */
+static QLock curlk;
 
 /*
  * Little-endian 32-bit, as the cursor message carries them.
@@ -39,7 +44,42 @@ static Drawcursor cur;
 static int
 getl(uchar *p)
 {
-	return p[0] | (p[1]<<8) | (p[2]<<16) | (p[3]<<24);
+	return (int)(p[0] | (p[1]<<8) | (p[2]<<16) | ((u32int)p[3]<<24));
+}
+
+/*
+ * Is this a cursor message a consumer can be given?  n is the bytes
+ * written, the rest its header's.  The bitmaps after the header are
+ * dx/8 * dy bytes, and that product is why the sizes are bounded
+ * before it is taken: it was made in an int, so dx = 8<<17 with
+ * dy = 1<<16 came to 2^33, which is 0, and a write of the header alone
+ * passed; drawcursor then copied its rows from far past the 16 bytes
+ * written (the kernel's memory, painted as the cursor, or a fault).
+ * Negative sizes are refused for the same reason, and a size of none
+ * (no cursor is an empty write; X refuses a bitmap with no width).  A
+ * cursor is small (what draws it takes 32 by 32 at most); the bound
+ * is generous.  The
+ * hot spot is an offset of at most the cursor's size: os/fb/screen.c
+ * adds it to the pointer's position, and one near the largest int put
+ * the cursor's pixels far outside the frame buffer.
+ */
+enum {
+	Maxcurswid	= 1024,
+	Maxcurshgt	= 1024,		/* dy is twice it: clr, then set */
+};
+
+static int
+cursorok(long n, int hotx, int hoty, int dx, int dy)
+{
+	if(n < 4*4)
+		return 0;
+	if(dx <= 0 || dx > Maxcurswid || dy <= 0 || dy > 2*Maxcurshgt)
+		return 0;
+	if(dx%8 != 0 || dy%2 != 0)
+		return 0;
+	if(hotx < -Maxcurswid || hotx > Maxcurswid || hoty < -Maxcurshgt || hoty > Maxcurshgt)
+		return 0;
+	return n - 4*4 == (long)(dx/8) * dy;
 }
 
 enum{
@@ -411,6 +451,7 @@ pointerwrite(Chan* c, void* va, long n, vlong off)
 	char *a;
 	char buf[128];
 	int b, x, y, isdelta;
+	Drawcursor cur;
 
 	USED(off);
 	switch((ulong)c->qid.path){
@@ -515,24 +556,26 @@ pointerwrite(Chan* c, void* va, long n, vlong off)
 		 * program that sets a cursor does not have to know which
 		 * kernel it is talking to. An empty write clears it.
 		 */
-		if(n == 0){
-			cur.data = nil;
-			drawcursor(&cur);
-			break;
+		memset(&cur, 0, sizeof cur);
+		if(n != 0){
+			if(n < 4*4)
+				error(Eshort);
+			cur.hotx = getl((uchar*)va+0*4);
+			cur.hoty = getl((uchar*)va+1*4);
+			cur.maxx = getl((uchar*)va+2*4);
+			cur.maxy = getl((uchar*)va+3*4);
+			if(!cursorok(n, cur.hotx, cur.hoty, cur.maxx, cur.maxy))
+				error(Ebadarg);
+			cur.data = (uchar*)va + 4*4;
 		}
-		if(n < 4*4)
-			error(Eshort);
-		cur.hotx = getl((uchar*)va+0*4);
-		cur.hoty = getl((uchar*)va+1*4);
-		cur.minx = 0;
-		cur.miny = 0;
-		cur.maxx = getl((uchar*)va+2*4);
-		cur.maxy = getl((uchar*)va+3*4);
-		if(cur.maxx%8 != 0 || cur.maxy%2 != 0
-		|| n-4*4 != (cur.maxx/8 * cur.maxy))
-			error(Ebadarg);
-		cur.data = (uchar*)va + 4*4;
+		qlock(&curlk);
+		if(waserror()){
+			qunlock(&curlk);
+			nexterror();
+		}
 		drawcursor(&cur);
+		poperror();
+		qunlock(&curlk);
 		break;
 
 	default:

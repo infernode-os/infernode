@@ -49,6 +49,10 @@ init(): string
 	e := webclient->init();
 	if(e != nil)
 		return "oauth: webclient: " + e;
+	# What is posted here is secrets (the client's, a refresh token, a
+	# code and its verifier): it goes to the endpoint named and no
+	# further.  A 307 or 308 would have sent it wherever the answer said.
+	webclient->setredirects(0);
 	return nil;
 }
 
@@ -143,6 +147,16 @@ devicestart(c: ref Client, deviceurl, scope: string): (ref Device, string)
 	d.interval = jint(jv, "interval");
 	if(d.interval <= 0)
 		d.interval = 5;
+	if(d.interval > 600)
+		d.interval = 600;
+	# what the user is shown and sent to
+	if(hasctl(d.code) || hasctl(d.usercode) || hasctl(d.uri) || hasctl(d.uricomplete))
+		return (nil, "device authorization: a control character in the answer");
+	ue := urlok(d.uri);
+	if(d.uri != nil && ue != nil)
+		return (nil, "device authorization: verification_uri: " + ue);
+	if(d.uricomplete != nil && (ue = urlok(d.uricomplete)) != nil)
+		return (nil, "device authorization: verification_uri_complete: " + ue);
 	ex := jint(jv, "expires_in");
 	if(ex <= 0)
 		ex = 600;
@@ -196,6 +210,17 @@ tokenpost(c: ref Client, l: list of (string, string)): (ref Token, string)
 	t.kind = jstr(jv, "token_type");
 	if(t.access == nil)
 		return (nil, "the token endpoint's answer has no access_token");
+	# A token is kept on a line of factotum's key file and sent in a
+	# header: one with a control character in it is no token.  The
+	# field is named, never the value.
+	if(hasctl(t.access))
+		return (nil, "the token endpoint's answer has a control character in access_token");
+	if(hasctl(t.refresh))
+		return (nil, "the token endpoint's answer has a control character in refresh_token");
+	if(hasctl(t.scope))
+		return (nil, "the token endpoint's answer has a control character in scope");
+	if(hasctl(t.kind))
+		return (nil, "the token endpoint's answer has a control character in token_type");
 	ex := jint(jv, "expires_in");
 	if(ex > 0)
 		t.expires = daytime->now() + ex;
@@ -211,6 +236,8 @@ post(url: string, l: list of (string, string)): (ref JValue, string)
 	(r, err) := webclient->request("POST", url, hdrs, array of byte formencode(l));
 	if(r == nil)
 		return (nil, hostof(url) + ": " + err);
+	if(r.statuscode >= 300 && r.statuscode < 400)
+		return (nil, sys->sprint("%s: %d: a redirect, which is not followed with a secret", hostof(url), r.statuscode));
 	(jv, jerr) := json->readjson(bufio->aopen(r.body));
 	if(jv == nil || !jv.isobject()) {
 		if(r.statuscode != 200)
@@ -219,8 +246,8 @@ post(url: string, l: list of (string, string)): (ref JValue, string)
 	}
 	if((code := jstr(jv, "error")) != nil) {
 		if((desc := jstr(jv, "error_description")) != nil)
-			return (nil, code + ": " + desc);
-		return (nil, code);
+			return (nil, clean(code + ": " + desc));
+		return (nil, clean(code));
 	}
 	if(r.statuscode != 200)
 		return (nil, sys->sprint("%s: %d %s", hostof(url), r.statuscode, r.status));
@@ -231,6 +258,14 @@ post(url: string, l: list of (string, string)): (ref JValue, string)
 # on this machine, as a test runs)
 urlok(url: string): string
 {
+	# no user@, which hostof would read as the host, and nothing a
+	# URL does not have
+	a := authority(url);
+	for(i := 0; i < len a; i++)
+		if(a[i] == '@' || a[i] == '\\')
+			return "not an https URL: " + clean(url);
+	if(hasctl(url) || a == nil)
+		return "not an https URL: " + clean(url);
 	if(prefix(url, "https://"))
 		return nil;
 	if(prefix(url, "http://")) {
@@ -238,7 +273,39 @@ urlok(url: string): string
 		if(h == "127.0.0.1" || h == "localhost" || h == "[::1]")
 			return nil;
 	}
-	return "not an https URL: " + url;
+	return "not an https URL: " + clean(url);
+}
+
+# between :// and the path
+authority(url: string): string
+{
+	for(i := 0; i < len url - 2; i++)
+		if(url[i:i+3] == "://") {
+			url = url[i+3:];
+			for(i = 0; i < len url; i++)
+				if(url[i] == '/' || url[i] == '?' || url[i] == '#')
+					return url[0:i];
+			return url;
+		}
+	return nil;
+}
+
+# whether s has a control character (a line break among them)
+hasctl(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			return 1;
+	return 0;
+}
+
+# s for a message: its control characters blanks
+clean(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			s[i] = ' ';
+	return s;
 }
 
 hostof(url: string): string

@@ -142,6 +142,7 @@ extern void	_memfillpolysc(Memimage*, Point*, int, int, Memimage*, Point, int, i
 extern void	memimagedraw(Memimage*, Rectangle, Memimage*, Point, Memimage*, Point, int);
 extern int	hwdraw(Memdrawparam*);
 extern void	memaffinewarp(Memimage*, Point, Rectangle, Memimage*, Point, Memimage*, Point, Warp*, int, int);
+extern void	memaffinewarpclip(Memimage*, Point, Rectangle, Memimage*, Point, Memimage*, Point, Warp*, int, int, Rectangle*);
 extern void	memlaffinewarp(Memimage*, Point, Rectangle, Memimage*, Point, Memimage*, Point, Warp*, int, int);
 extern int	warpok(Warp*);
 extern void	memimageline(Memimage*, Point, Point, int, int, int, Memimage*, Point, int);

@@ -148,6 +148,12 @@ NsConstruct: module {
 	# removed, so a call made where the binds are live takes the view
 	# apart and leaves the files it showed.
 	cleanup: fn();
+	# The shadow directories (under /tmp/.veltro-ns/shadow) this
+	# instance of the module has made, by full name.  Their names hold
+	# the making process's pid, and the pids of an emulator that boots
+	# as another does are that one's: a sweep by pid removed another
+	# emulator's live shadows where the two share /tmp.
+	shadows: fn(): list of string;
 
 	# An overlay (/tmp/veltro/cow/<actid>-<key>) made in an earlier start
 	# of the emulator, with changes in it, renamed kept-<start>-<name>:

@@ -10,12 +10,9 @@
 #   3. a default client to the CNSA server: the CNSA hybrid too, with no
 #      setting (the default offers it first)
 #   4. a CNSA httpd with a P-256 key does not start, saying why
-#   5. a CNSA client to a default server with a P-256 key: refused
-#   6. the same, the user asked (factotum's needkey, tests/needkeyanswer.b):
-#      allowed, the first connection refused to be made again and the next
-#      taken, the user asked once; denied, refused; a *.localhost key
-#      does not name localhost; nobody to ask, refused
-#   7. two default machines: the CNSA hybrid, with no setting
+#   5. a CNSA client to a default server with a P-256 key: refused, the
+#      error naming the mode
+#   6. two default machines: the CNSA hybrid, with no setting
 #
 set -u
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
@@ -59,18 +56,30 @@ for m in -c1 -c0; do
 	fi
 done
 
-BASE=$((20000 + $$ % 20000))
-# serve <port> <env...>: an httpd on 127.0.0.1!port, with these host variables
+. "$ROOT/tests/host/freeport.sh"
+BASE=$(freeport 10)
+# serve <port> <cert> <key> <env...>: an httpd announced from 127.0.0.1!port
+# (that port, or the next one free: tests/inferno/serveon.rc), with these
+# host variables; SPORT is where
 serve(){
 	local port=$1 cert=$2 key=$3; shift 3
+	rm -f "$W/port$port"
 	cat > "$W/run$port.sh" <<INFERNO
-svc/httpd/httpd -c $T/$cert -k $T/$key -a tcp!127.0.0.1!$port $T/site
+load std expr
+run /tests/inferno/serveon.rc
+fn web { svc/httpd/httpd -c $T/$cert -k $T/$key -a \$1 $T/site }
+serveon $port web
+echo \$port > $T/port$port.new
+mv $T/port$port.new $T/port$port
+sleep 100000
 INFERNO
 	env -u CNSAMODE -u CNSATLS "$@" "$EMU" -c1 -r"$ROOT" sh "$T/run$port.sh" </dev/null >"$W/srv$port.log" 2>&1 &
-	pids="$pids $!"
-	for _ in $(seq 1 100); do
-		python3 -c "import socket; socket.create_connection(('127.0.0.1', $port), timeout=1)" 2>/dev/null && return 0
-		kill -0 $! 2>/dev/null || return 1
+	local epid=$!
+	pids="$pids $epid"
+	SPORT=
+	for _ in $(seq 1 600); do
+		[ -s "$W/port$port" ] && { SPORT=$(cat "$W/port$port"); return 0; }
+		kill -0 $epid 2>/dev/null || return 1
 		sleep 0.1
 	done
 	return 1
@@ -84,13 +93,13 @@ dial(){
 
 P1=$BASE; P2=$((BASE+1)); P3=$((BASE+2))
 if serve $P1 c384.pem k384.pem CNSAMODE=1; then
-	r=$(dial $P1 CNSAMODE=1)
+	r=$(dial $SPORT CNSAMODE=1)
 	if echo "$r" | grep -q "HANDSHAKE-OK version=0304 suite=1302 group=11ed" && echo "$r" | grep -q "DATA-OK"; then
 		pass "two CNSA machines: SecP384r1MLKEM1024, TLS 1.3, AES-256-GCM"
 	else
 		fail "two CNSA machines"; echo "    $r"
 	fi
-	r=$(dial $P1)
+	r=$(dial $SPORT)
 	if echo "$r" | grep -q "HANDSHAKE-OK .*suite=1302 group=11ed"; then
 		pass "a default client to the CNSA server: the CNSA hybrid with no setting"
 	else
@@ -111,68 +120,23 @@ else
 	fail "a CNSA httpd with a P-256 key"; echo "$out" | tail -3 | sed 's/^/    /'
 fi
 
-# 5, 6. a default server with a P-256 key
+# 5. a default server with a P-256 key
 if serve $P2 c256.pem k256.pem; then
-	r=$(dial $P2 CNSAMODE=1)
+	r=$(dial $SPORT CNSAMODE=1)
 	# (the server is refused before it signs: the client takes no
 	# P-256 signature, so the server has no scheme to sign with)
-	if echo "$r" | grep -q "HANDSHAKE-FAIL"; then
-		pass "a CNSA client refuses a P-256 server: $(echo "$r" | sed 's/.*HANDSHAKE-FAIL: //' | cut -c1-90)"
+	if echo "$r" | grep -q "HANDSHAKE-FAIL.*CNSA mode: only CNSA's TLS is offered and accepted"; then
+		pass "a CNSA client refuses a P-256 server, naming the mode: $(echo "$r" | sed 's/.*HANDSHAKE-FAIL: //' | cut -c1-140)"
 	else
 		fail "a CNSA client to a P-256 server"; echo "    $r"
-	fi
-	# consent <answer> <keys>: two dials in one machine in CNSA mode with
-	# factotum, and the user answering needkey as told (none: nobody)
-	consent(){
-		local who=
-		[ "$1" != none ] && who="/dis/tests/needkeyanswer.dis $1 /tmp/cnsaprompts.$$ &"
-		rm -f "$ROOT/tmp/cnsaprompts.$$"
-		cat > "$W/consent.sh" <<INFERNO
-auth/factotum
-$2
-$who
-sleep 1
-/dis/tests/tlsclient.dis tcp!127.0.0.1!$P2
-/dis/tests/tlsclient.dis tcp!127.0.0.1!$P2
-sed 's/^/PROMPT /' /tmp/cnsaprompts.$$ >[2] /dev/null
-echo halt > /dev/sysctl
-INFERNO
-		env -u CNSATLS CNSAMODE=1 timeout 60 "$EMU" -c1 -r"$ROOT" sh "$T/consent.sh" </dev/null 2>&1 |
-			grep -E 'HANDSHAKE|DATA|FAIL|PROMPT'
-		rm -f "$ROOT/tmp/cnsaprompts.$$"
-	}
-	r=$(consent allow "")
-	if echo "$r" | sed -n 1p | grep -q "allowed now: connect again" &&
-	   echo "$r" | grep -q "HANDSHAKE-OK" && echo "$r" | grep -q "DATA-OK" && [ "$(echo "$r" | grep -c '^PROMPT .*cnsaexempt')" -eq 1 ]; then
-		pass "allowed by the user: refused once to be made again, then taken, the user asked once"
-	else
-		fail "allowed by the user"; echo "$r" | sed 's/^/    /'
-	fi
-	r=$(consent deny "")
-	if ! echo "$r" | grep -q "HANDSHAKE-OK" && echo "$r" | grep -q "is not allowed"; then
-		pass "denied by the user: refused"
-	else
-		fail "denied by the user"; echo "$r" | sed 's/^/    /'
-	fi
-	r=$(consent none "echo 'key proto=cnsaexempt server=*.localhost' > /mnt/factotum/ctl")
-	if ! echo "$r" | grep -q "HANDSHAKE-OK"; then
-		pass "a *.localhost key does not name localhost, and nobody to ask: refused"
-	else
-		fail "*.localhost named localhost"; echo "$r" | sed 's/^/    /'
-	fi
-	r=$(consent none "echo 'key proto=cnsaexempt server=localhost' > /mnt/factotum/ctl")
-	if echo "$r" | sed -n 1p | grep -q "HANDSHAKE-OK" && ! echo "$r" | grep -q '^PROMPT'; then
-		pass "a server allowed already: taken at once, nobody asked"
-	else
-		fail "a server allowed already"; echo "$r" | sed 's/^/    /'
 	fi
 else
 	fail "a default httpd with a P-256 key did not start"; sed 's/^/    /' "$W/srv$P2.log"
 fi
 
-# 7. two default machines
+# 6. two default machines
 if serve $P3 c256.pem k256.pem; then
-	r=$(dial $P3)
+	r=$(dial $SPORT)
 	if echo "$r" | grep -q "HANDSHAKE-OK version=0304 .*group=11ed"; then
 		pass "two default machines: the CNSA hybrid with no setting"
 	else

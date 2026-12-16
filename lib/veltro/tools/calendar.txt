@@ -1,14 +1,28 @@
-calendar - Read the user's schedule
+calendar - Read the user's schedule and propose events
 
   calendar today       Today's events, sorted, local time
   calendar upcoming    The next 7 days
+  calendar propose <account> <cal> <start> <end> <summary...>
+      then, on lines of their own, optionally:
+      location <text>
+      note <text>
 
 Events show as: HH:MM-HH:MM  summary [@ location]  [account/calendar]
 Recurring events are already expanded — trust the listing.
 
 Use this to answer "what's on my calendar", "am I free at ...",
-"when is my next meeting". Read-only: you cannot create or modify
-events; if the user asks to schedule something, surface it with gap.
+"when is my next meeting".
+
+propose asks the user to add an event: it is not on the calendar
+until they approve it, so say that it is proposed, never that it is
+booked. Check upcoming for a clash first. <account> and <cal> are as
+shown in brackets in the listings. Times are iCalendar times:
+20261210T140000 (local), 20261210T140000Z (UTC), 20261210 (all
+day, ending the day after). When the time comes from a message, put
+where it came from in the note.
 
   calendar today
   calendar upcoming
+  calendar propose local personal 20261210T140000 20261210T150000 Coffee with Dana
+  location Kopi Tiam, Bras Basah
+  note Agreed in WhatsApp chat with Dana, 8 Dec

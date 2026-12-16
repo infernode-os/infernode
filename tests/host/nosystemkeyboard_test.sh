@@ -53,6 +53,10 @@ grep -q 'inputView = \[\[UIView alloc\] initWithFrame:CGRectZero\]' "$ROOT/emu/i
 	pass "its empty input view" || fail "nokeyboard.m sets no empty input view"
 awk '/^handle_key_down/,/^}/' "$F" | grep -q 'SDL_TextInputActive(sdl_window)' &&
 	pass "printable keys from key-down while text input is off" || fail "handle_key_down takes no printable keys"
+# with their modifiers: a key event's keycode (key_event true) is the
+# unmodified key, and Shift was lost (a Galaxy typed "Gx4" as "gx4")
+awk '/^handle_key_down/,/^}/' "$F" | grep -q 'SDL_GetKeyFromScancode(event->key.scancode, mods, false)' &&
+	pass "a printable key's character taken with its modifiers (Shift)" || fail "handle_key_down drops Shift (SDL_GetKeyFromScancode with key_event true)"
 
 # the Android path compiles (SDL3's headers and a C compiler, when there are some)
 inc=

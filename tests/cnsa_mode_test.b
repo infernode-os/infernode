@@ -161,14 +161,15 @@ testCreatesignerkey(t: ref T)
 		t.assertnil(login->cnsakey(info), what + ": the key file is CNSA's");
 	}
 
-	# outside the mode: as before, and the floor under a modulus
+	# outside the mode: ML-DSA-87 by default (it was Ed25519) with a
+	# 2048-bit group, so not CNSA's key file; the floor under a modulus
 	sys->remove(f);
 	t.assertnil(cmd(0, "createsignerkey" :: "-f" :: f :: "signer" :: nil), "not in the mode: a key is made");
 	info := kr->readauthinfo(f);
 	if(info != nil){
-		t.assertseq(info.mysk.sa.name, "ed25519", "not in the mode: Ed25519");
+		t.assertseq(info.mysk.sa.name, "mldsa87", "not in the mode: ML-DSA-87, the default");
 		t.asserteq(info.p.bits(), 2048, "not in the mode: 2048 bits");
-		t.assert(login->cnsakey(info) != nil, "and that key file is not CNSA's");
+		t.assert(login->cnsakey(info) != nil, "and that key file is not CNSA's (its group)");
 	}else
 		t.error("not in the mode: no key file");
 	refused(t, "-a rsa -b 512", 0, f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "512" :: "-f" :: f :: "signer" :: nil);
@@ -181,7 +182,7 @@ testMkauthinfo(t: ref T)
 	ed := dir + "/sk.ed";
 	pq := dir + "/sk.pq";
 	out := dir + "/ai";
-	t.assertnil(cmd(0, "createsignerkey" :: "-f" :: ed :: "signer" :: nil), "an Ed25519 signer");
+	t.assertnil(cmd(0, "createsignerkey" :: "-a" :: "ed25519" :: "-f" :: ed :: "signer" :: nil), "an Ed25519 signer");
 	t.assertnil(cmd(0, "createsignerkey" :: "-c" :: "-f" :: pq :: "signer" :: nil), "an ML-DSA-87 signer");
 
 	refused(t, "mkauthinfo in the mode with an Ed25519 signer", 1, out, "mkauthinfo" :: "-k" :: "key=" + ed :: "alice" :: out :: nil);

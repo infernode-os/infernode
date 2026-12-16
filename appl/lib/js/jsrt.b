@@ -78,6 +78,8 @@ markroots()
 		markjob(hd l);
 	for(l = running; l != nil; l = tl l)
 		markjob(hd l);
+	for(ul := unhandled; ul != nil; ul = tl ul)
+		marko(hd ul);
 	markv(thrown);
 	markv(genretval);
 	for(i = 0; i < len globalcodes; i++)
@@ -772,8 +774,33 @@ rejectpromise(p: int, v: V)
 	d.state = Prejected;
 	d.result = v;
 	d.reactions = nil;
+	if(!d.handled)
+		unhandled = p :: unhandled;
 	for(l := revreact(rs); l != nil; l = tl l)
 		enqueue(ref Job.React(hd l, 0, v));
+}
+
+# Promises rejected with nothing to tell of it (no then, no catch, no
+# await), most recent first; a host looks when a task's jobs are done
+# (takeunhandled) and reports those still so, as HTML has it (8.1.4.7,
+# unhandled promise rejections).  An async function that throws with
+# nobody awaiting it is one: a page's start-up that failed inside one
+# said nothing at all, and the page stayed as the server sent it.
+unhandled: list of int;
+
+# those still unhandled, oldest first, each with its reason
+takeunhandled(): list of (int, V)
+{
+	r: list of (int, V);
+	for(l := unhandled; l != nil; l = tl l) {
+		d := promisedata(hd l);
+		if(d != nil && d.state == Prejected && !d.handled) {
+			d.handled = 1;	# told of once
+			r = (hd l, d.result) :: r;
+		}
+	}
+	unhandled = nil;
+	return r;
 }
 
 revreact(l: list of ref Reaction): list of ref Reaction

@@ -1046,6 +1046,14 @@ poolcompact(Pool *pool)
 		if(ptr->magic == MAGIC_A || ptr->magic == MAGIC_I) {
 			if(ptr != end) {
 				memmove(end, ptr, ptr->size);
+				/*
+				 * The tail came with it, naming where the block was:
+				 * poolfree of the block after it joins backward through
+				 * that, and took whatever the old place held now for its
+				 * neighbour (a free block there was joined to it, live
+				 * blocks between them and all).
+				 */
+				B2T(end)->hdr = end;
 				pool->move(B2D(ptr), B2D(end));
 				compacted = 1;
 			}

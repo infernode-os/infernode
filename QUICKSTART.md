@@ -172,6 +172,28 @@ powershell -ExecutionPolicy Bypass -File build-windows-amd64.ps1
 
 This builds libraries, the `limbo` compiler, the headless emulator, and all Dis bytecode. For SDL3 GUI support, see [docs/WINDOWS-BUILD.md](docs/WINDOWS-BUILD.md).
 
+### Speech
+
+The emulator's own speech engine (`#W`, speech(3)) is built in where its
+libraries are when the emulator is built: flite for synthesis,
+whisper.cpp for recognition. Install them before building:
+
+```sh
+brew install flite whisper-cpp              # macOS
+sudo apt install flite1-dev                 # Linux; whisper.cpp from source:
+# cmake -B build && cmake --build build && sudo cmake --install build
+# (or set PKG_CONFIG_PATH to its lib/pkgconfig)
+```
+
+Without both, the desktop speaks and listens through the host's programs
+instead (speech(4)'s `speechcmd`: `say` or `espeak-ng`, and
+`whisper-cli`). No model is shipped: fetch one in Settings, Speech, or
+from the shell:
+
+```sh
+speechmodel ggml-base.en.bin
+```
+
 ## Running for Development
 
 Run `emu` directly from a terminal — this is the standard developer launch path on every platform. stdout/stderr stream to the terminal, Ctrl-C exits, and there is no platform packaging or signing in the loop. The runtime tree (`dis/`, `lib/`, `module/`, …) is read live from the working tree, so `mk install` results show up on the next launch with no rebuild step.

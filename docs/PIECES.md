@@ -36,6 +36,7 @@ there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 | An export nobody can write through | `post -r dir &`, mount `#sname/fs`, export the mount: post(1). `Sys->EXPREADONLY`: sys-export(2) |
 | What is mounted where | ns(1); as a diagram of machines, ns2mmd(1) |
 | A name space from a description | nsbuild(1), namespace(6), newns(2) |
+| A program run in a name space of only what it is lent | `/lib/charon/confine` (for Charon, charon(1); the same shape for another program: [CHARON-CONFINEMENT.md](CHARON-CONFINEMENT.md)) |
 | Mount points made as they are named | mntgen(4) |
 | The host's files, the host's programs | fs(3) (`#U`), `/n/local`; os(1), cmd(3). Read "What a composition trusts" first |
 | Find a service by what it is | registry(4), grid-register(1) |

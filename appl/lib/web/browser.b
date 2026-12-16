@@ -57,6 +57,16 @@ init(d: ref Draw->Display): string
 		locktick = chan of int;
 		spawn lockticker();
 	}
+	if(jsshared == nil) {
+		jsshared = ref Js->Shared(nil, nil, 0);
+		# opened here: later there may be no devices, and no /dev/memory
+		# in the name space (charon.b's nodevices, /lib/charon/confine)
+		mfd := sys->open("/dev/memory", Sys->OREAD);
+		if(mfd == nil)
+			mfd = sys->open("#c/memory", Sys->OREAD);
+		if(mfd != nil)
+			spawn memwatch(mfd, jsshared);
+	}
 	html->init();
 	html->scripting(1);	# what it parses is a running script's (hparse)
 	css->init();
@@ -146,9 +156,17 @@ takeback(s: ref Session)
 # devices (a page's realm) cannot see, and takes it that it is
 alive(pid: int): int
 {
-	if(sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil)
+	if(progstatus(pid))
 		return 1;
-	return sys->open(sys->sprint("#p/%d/status", sys->pctl(0, nil)), Sys->OREAD) == nil;
+	return !progstatus(sys->pctl(0, nil));
+}
+
+# by name first: a browser that has given up devices (charon.b's
+# nodevices) still has /prog, and cannot attach #p
+progstatus(pid: int): int
+{
+	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
+		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
 }
 
 event(s: ref Session, e: string)
@@ -303,7 +321,18 @@ Session.close(s: self ref Session)
 left(old, now: ref Pg)
 {
 	if(old != nil && old != now)
-		old.close();
+		closepg(old);
+}
+
+# A page done with.  Each module that loads Style has an instance of
+# its own, and this one's keeps the matcher a page's scripts' selectors
+# were last matched with (hmatch, hselect), which holds the document:
+# Page's close cannot reach it, and a page left for one whose scripts
+# ask nothing stayed, every node (five pages visited: 35000 nodes).
+closepg(pg: ref Pg)
+{
+	pg.close();
+	style->forgetdoc(pg.doc);
 }
 
 Session.resize(s: self ref Session, width, height: int)
@@ -469,7 +498,15 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
-		return;	# superseded or stopped
+		# superseded or stopped.  The page made is closed, as one that
+		# is left is: unclosed, its boxes (which point at their parents)
+		# and through them its document wait for the collector, and
+		# twenty links clicked one after another held twenty pages.
+		if(pg != nil)
+			closepg(pg);
+		if(ep != nil)
+			closepg(ep);
+		return;
 	}
 	if(pg == nil) {
 		old := s.pg;
@@ -2930,8 +2967,11 @@ Session.click(s: self ref Session, n: int): string
 		return nil;
 	}
 	# up the tree as shown: a component's text given to a slot in its
-	# shadow tree is in what holds the slot (a label, a link)
+	# shadow tree is in what holds the slot (a label, a link); made with
+	# the lock, so that the page's scripts are not changing the tree
+	lock(s);
 	f := dom->flat(d);
+	unlock(s);
 	for(m := n; m > 1; m = shownparent(d, f, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
@@ -3326,6 +3366,7 @@ Realm: adt {
 	sels:	list of (string, array of ref Css->Sel);	# selectors parsed, most recent first
 	imaging:	int;	# the page's images are being fetched
 	pics:	list of string;	# the images fetched or being fetched for it
+	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 };
 
 Req: adt {
@@ -3406,7 +3447,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, nil);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
@@ -3440,8 +3481,6 @@ jsshared: ref Js->Shared;
 
 realmrun(r: ref Realm, pidc: chan of int)
 {
-	if(jsshared == nil)
-		jsshared = ref Js->Shared(nil, nil);
 	# a group of its own before it is known: endrealm kills r.pid's
 	# group, and until the engine confined the realm (its own new
 	# group, in confine) that was the browser's.  A page left while its
@@ -3455,9 +3494,10 @@ realmrun(r: ref Realm, pidc: chan of int)
 		if(pjs == nil)
 			err = sys->sprint("cannot load %s: %r", Js->PATH);
 		else {
+			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, jsshared);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -3467,6 +3507,63 @@ realmrun(r: ref Realm, pidc: chan of int)
 	if(err != nil)
 		sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
 	dropealm(r);
+}
+
+# The emulator's heap is one pool, every program's.  A page's scripts
+# that fill it leave none for the page's pictures, the window, or
+# anything else running (bbc.com/news, some loads: 1 GB in ten seconds,
+# then no images, and Tk's own process killed).  The engine cannot see
+# the pool (a realm has no devices), so it is watched here, and realms
+# are told how full it is (Shared.lowmem): tight with less than a third
+# free, when they collect sooner; nearly full with less than a fifth,
+# when the one that holds a great deal collects and, if that was not
+# enough, ends (jsval.b's lowmemcheck); and with less than a twelfth,
+# when it ends at once.  Nearly full, the code kept of the session's
+# scripts for its later pages is let go too (180 MB after one news
+# site's page): the pages shown keep theirs, the next compiles its own.
+Memevery: con 100;	# ms
+Memtight: con 3;
+Memreserve: con 5;
+Memfloor: con 48*1024*1024;
+Memlast: con 12;
+Memlastfloor: con 16*1024*1024;
+
+memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
+{
+	buf := array[2048] of byte;
+	for(;;) {
+		sys->sleep(Memevery);
+		n := sys->pread(fd, buf, len buf, big 0);
+		if(n <= 0)
+			continue;
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines) {
+			(nf, f) := sys->tokenize(hd lines, " \t");
+			if(nf < 8 || hd tl tl tl tl tl tl tl f != "heap")
+				continue;
+			cur := big hd f;
+			max := big hd tl f;
+			if(max <= big 0)
+				continue;
+			free := max - cur;
+			reserve := max / big Memreserve;
+			if(reserve < big Memfloor)
+				reserve = big Memfloor;
+			last := max / big Memlast;
+			if(last < big Memlastfloor)
+				last = big Memlastfloor;
+			lm := 0;
+			if(free < last)
+				lm = 3;
+			else if(free < reserve)
+				lm = 2;
+			else if(free < max / big Memtight)
+				lm = 1;
+			if(lm >= 2 && sh.lowmem < 2)
+				sh.pages = nil;
+			sh.lowmem = lm;
+		}
+	}
 }
 
 # for testing the engine: /env/jsstress, its collector runs every n
@@ -3634,13 +3731,13 @@ endrealm(s: ref Session)
 		return;
 	alt {
 	r.events <-= ref Event.Quit =>
-		spawn reap(r.pid);
+		;
 	* =>
 		# if it holds the session's lock, or takes it before it
 		# goes, the next to want it takes it back (lock)
 		killgrp(r.pid);
-		rmshadow(r.pid);
 	}
+	spawn reap(r);
 	dropealm(r);
 }
 
@@ -3655,16 +3752,44 @@ endrealm(s: ref Session)
 # group, which was the reaper's: the realm quit, but its sleepers, each
 # stuck telling it of a timer, were never killed, and held the page's
 # heap (130 MB of bbc.com's) for as long as emu ran.
-reap(g: int)
+#
+# A realm that was killed, there or here (its page left while a task of
+# its scripts ran, which is most pages left while they load), ran none
+# of its engine's shutdown, and an engine holds itself: its tables of
+# its own functions refer to the module, the module to them.  Nothing
+# but the collector frees that, three times round the whole heap, and
+# until then everything the page's scripts made stays: pages clicked
+# through one after another, each left busy, filled 1 GB with engines
+# nothing ran.  Once its processes are gone its engine is shut down
+# from here, which lets go all it made at once.
+reap(r: ref Realm)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
+	g := r.pid;
 	for(i := 0; i < 50 && alive(g); i++)
 		sys->sleep(100);
 	if(alive(g))
 		killgrp(g);
-	else if((m := ingroup(g)) > 0)
-		killgrp(m);
+	else {
+		m := ingroup(g);
+		if(m > 0)
+			killgrp(m);
+	}
 	rmshadow(g);
+	# Whatever was left of it was killed just now, and a killed process
+	# runs no more of the engine: it is gone, or it is in a system call
+	# (a fetch waiting on the network, for as long as that takes) and
+	# goes when that returns.  So the engine is not waited for.
+	js := r.js;
+	r.js = nil;
+	if(js != nil) {
+		{
+			js->shutdown();
+		} exception {
+		"*" =>
+			;
+		}
+	}
 }
 
 # a process in group g, or 0
@@ -3765,6 +3890,11 @@ realmhelper(r: ref Realm)
 		q := <-r.reqs;
 		pick rq := q {
 		Quit =>
+			# what the realm started (its timers' sleepers, its
+			# fetches) goes with it, however it ended: a realm that
+			# ended itself (out of memory) is not endrealm's to reap,
+			# and while one of them lives so does all it made
+			spawn reap(r);
 			return;
 		Changed =>
 			# laid out now rather than at the next paint, so images
@@ -3965,6 +4095,37 @@ hfocus(id, n: int)
 	d.kids = nil;
 	d.nchanged = -1;
 	d.gen++;
+}
+
+# Element n's image as the page has it: 0, not here yet; 1, here, with
+# its natural size; 2, it failed.  From the tree as last laid out, and
+# not yet when the document has changed since (the element's source may
+# have: the helper lays the page out after each task that changed it,
+# and sends for what is new).  A page's scripts wait for an image's load
+# event, or look at its complete and naturalWidth, before they show it:
+# BBC lays a grey placeholder over each picture until then, and with
+# complete true and a natural width of 0, which is a broken image's,
+# left it there.
+himage(id, n: int): (int, int, int)
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n || r.pg.root == nil || r.pg.doc.gen != r.laidout)
+		return (0, 0, 0);
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+		b := hd l;
+		if(b.url == nil)
+			continue;
+		for(pl := r.pg.pics; pl != nil; pl = tl pl) {
+			pic := hd pl;
+			if(pic.url != b.url)
+				continue;
+			if(pic.img != nil || pic.svg != nil)
+				return (1, pic.nw, pic.nh);
+			return (2, 0, 0);
+		}
+		return (0, 0, 0);
+	}
+	return (0, 0, 0);
 }
 
 hbox(id, n: int): (int, int, int, int, int)

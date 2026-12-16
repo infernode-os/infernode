@@ -265,7 +265,10 @@ hangup(l: list of ref Conn, fid: int): list of ref Conn
 
 kill(pid: int)
 {
-	fd := sys->open("#p/" + string pid + "/ctl", Sys->OWRITE);
+	# by name first: the poster may have given up devices since
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		fd = sys->open("#p/" + string pid + "/ctl", Sys->OWRITE);
 	if(fd != nil)
 		sys->fprint(fd, "kill");
 }

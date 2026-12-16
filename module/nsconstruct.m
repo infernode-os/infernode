@@ -109,6 +109,15 @@ NsConstruct: module {
 	# never reach.
 	gatedtool: fn(name: string): int;
 
+	# A tool's authority manifest, /lib/veltro/nsaudit/authorities/<name>
+	# (ndb(6): tool=, authorities=, paths=, ...): (nil, authorities,
+	# paths), or (why not, nil, nil) when there is none, it names another
+	# tool, or name is no tool's.  paths are what a call of the tool reads
+	# beyond what the agent was granted; tools9p checks each before
+	# granting it.  A tool tools9p finds in /dis/veltro/tools rather than
+	# in its own table is loaded only if it has one.
+	toolmanifest: fn(name: string): (string, list of string, list of string);
+
 	# Emit namespace manifest for the UI to display, one entry per line.
 	# Called AFTER restrictns() from the restricted namespace, on a file
 	# made by openmanifest BEFORE it: an agent granted /tmp has a /tmp of

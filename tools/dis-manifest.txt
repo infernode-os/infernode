@@ -1348,6 +1348,7 @@ dis/tests/newns_test.dis
 dis/tests/newns_root_test.dis
 dis/tests/ninepsrc_watch_test.dis
 dis/tests/spawnfake.dis
+dis/tests/foundtool.dis
 dis/tests/speech9p_say_test.dis
 dis/tests/subagent_edge_test.dis
 dis/tests/subagent_tool.dis

@@ -149,6 +149,7 @@ TARG=\
 	pgrp_race_test.dis\
 	spawn_budget_test.dis\
 	spawnfake.dis\
+	foundtool.dis\
 	plan_test.dis\
 	rfc3339_test.dis\
 	spawn_exec_test.dis\

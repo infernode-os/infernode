@@ -27,6 +27,11 @@ include "nsconstruct.m";
 include "cowfs.m";
 include "daytime.m";
 
+include "bufio.m";
+include "attrdb.m";
+	attrdb: Attrdb;
+	Db, Dbentry: import attrdb;
+
 include "keyring.m";
 	kr: Keyring;
 
@@ -787,11 +792,25 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("deny mcp tools: %s", derr);
 	}
 
-	# 6. Restrict /lib to: veltro/, certs/
+	# 6. Restrict /lib to: veltro/, certs/, plus any /lib/ subdirectories
+	# granted via caps.paths (a tool's data, as its manifest's paths=
+	# names: /lib/<tool>), read-only as the rest of /lib is.
 	# certs/ is the TLS root CA store; required by x509->verify_certchain().
 	(libok, nil) := sys->stat("/lib");
 	if(libok >= 0) {
-		err = restrictdir("/lib", "veltro" :: "certs" :: nil, 0);
+		liballow := "veltro" :: "certs" :: nil;
+		libsealed := "/lib/veltro" :: "/lib/certs" :: nil;
+		for(lp := filterpaths(caps.paths, "/lib/"); lp != nil; lp = tl lp) {
+			(first, nil) := splitfirst(hd lp);
+			if(first == "" || inlist(first, liballow) || ambientauthoritypath("/lib/" + first))
+				continue;
+			(lok, nil) := sys->stat("/lib/" + first);
+			if(lok < 0)
+				continue;
+			liballow = first :: liballow;
+			libsealed = "/lib/" + first :: libsealed;
+		}
+		err = restrictdir("/lib", liballow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /lib: %s", err);
 		# Legacy setup instructions stored API keys here. Keep the application
@@ -810,7 +829,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		# and beneath such a point a confined program wrote, created
 		# and removed.  So every directory in them is bound onto itself
 		# read-only, parents first.
-		for(sl := "/lib/veltro" :: "/lib/certs" :: nil; sl != nil; sl = tl sl) {
+		for(sl := libsealed; sl != nil; sl = tl sl) {
 			err = sealdirs(hd sl);
 			if(err != nil)
 				return sys->sprint("seal %s: %s", hd sl, err);
@@ -1808,6 +1827,41 @@ validatechildtools(tools: list of string): string
 		if(gatedtool(hd tools))
 			return sys->sprint("invalid tool %s: its effect needs the user's approval, which a subagent's calls do not pass", hd tools);
 	return nil;
+}
+
+TOOLMANIFESTS: con "/lib/veltro/nsaudit/authorities";
+
+toolmanifest(name: string): (string, list of string, list of string)
+{
+	if(!validcapname(name) || asciilower(name) != name)
+		return (sys->sprint("%s is not a tool name", name), nil, nil);
+	if(attrdb == nil) {
+		attrdb = load Attrdb Attrdb->PATH;
+		if(attrdb == nil)
+			return (sys->sprint("cannot load %s: %r", Attrdb->PATH), nil, nil);
+		if((e := attrdb->init()) != nil) {
+			attrdb = nil;
+			return ("attrdb: " + e, nil, nil);
+		}
+	}
+	path := TOOLMANIFESTS + "/" + name;
+	if(sys->stat(path).t0 < 0)
+		return (sys->sprint("no authority manifest %s", path), nil, nil);
+	db := Db.open(path);
+	if(db == nil)
+		return (sys->sprint("cannot read %s: %r", path), nil, nil);
+	(e, nil) := db.find(nil, "tool");
+	if(e == nil)
+		return (sys->sprint("%s has no tool= entry", path), nil, nil);
+	if(e.findfirst("tool") != name)
+		return (sys->sprint("%s describes tool %s, not %s", path, e.findfirst("tool"), name), nil, nil);
+	return (nil, manifestwords(e.findfirst("authorities")), manifestwords(e.findfirst("paths")));
+}
+
+manifestwords(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, " \t\n");
+	return l;
 }
 
 gatedtool(name: string): int

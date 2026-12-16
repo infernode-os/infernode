@@ -1118,11 +1118,33 @@ collect(c: ref Call): string
 # had timed out, asked again, and again.
 tooltimeout(name: string): int
 {
-	case str->tolower(name) {
+	name = str->tolower(name);
+	case name {
 	"limbo" or "spawn" or "wiki" =>
 		return LLM_READ_TIMEOUT;
 	}
+	if(asksmodel(name))
+		return LLM_READ_TIMEOUT;
 	return TOOL_TIMEOUT;
+}
+
+# Any other tool whose authority manifest says it sends_llm (one bound
+# into the name space, as tools9p offers them) takes as long as its model.
+askers: list of (string, int);
+asksmodel(name: string): int
+{
+	for(a := askers; a != nil; a = tl a)
+		if((hd a).t0 == name)
+			return (hd a).t1;
+	yes := 0;
+	if(nsconstruct != nil) {
+		(err, auths, nil) := nsconstruct->toolmanifest(name);
+		for(; err == nil && auths != nil; auths = tl auths)
+			if(hd auths == "sends_llm")
+				yes = 1;
+	}
+	askers = (name, yes) :: askers;
+	return yes;
 }
 
 # A result longer than INLINEMAX is put in the workspace, and INLINEKEEP

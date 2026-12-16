@@ -11,6 +11,10 @@ charon \- web browser
 .I mountpoint
 ]
 [
+.B -n
+.I name
+]
+[
 .B -g
 .IB w x h
 ]
@@ -121,6 +125,29 @@ for any other name space of the same user:
 .EX
 mount -A '#scharon/fs' /mnt/charon
 .EE
+.PP
+With
+.BI -n " name"
+it posts
+.BI #scharon. name /fs
+instead, so that several sessions, each its own browser with its own
+page, history and scripts, can run side by side on one machine (one per
+task or agent); a name is letters, digits,
+.B -
+and
+.BR _ .
+They share the machine's
+.B /mnt/web
+and so its cookies.
+In one emulator they share one Dis VM: pages that wait on the network
+overlap, pages that are slow to lay out or script take turns, and each
+needs room in the heap
+.RB ( -pheap
+of
+.IR emu (1)).
+For more cores, run more emulators, or put the sessions of another
+machine in the name space with
+.IR export (4).
 .PP
 The tree:
 .TF forms
@@ -306,13 +333,43 @@ they are the page's, not the user's.
 per link.
 The URL is one word: a blank or control character in it is written
 .BI % XX1.
+A control only a page's script acts on (one with an
+.BR onclick ,
+a
+.B javascript:
+link, an element whose ARIA role is a button, link, menu item, tab,
+option or switch) has the URL
+.BR - :
+.B follow
+clicks it.
+A listener a script added with
+.B addEventListener
+leaves nothing to see, and its element is not listed.
+A frame's document is not shown (see BUGS): the frame is listed as a
+link to it, its text
+.B [frame]
+and its title or name.
 .TP
 .B forms
 .IR form " " node " " kind " " name " " value
 per control, with
 .B checked
 appended to a checked box; a select's options follow it on lines
-beginning with a tab.
+beginning with a tab, and before them a line
+.BI \tlabel " text"
+gives the control's name as a person reads it (the text of what its
+.B aria-labelledby
+names, its
+.BR aria-label ,
+its labels, its title or its placeholder), where it has one other than
+its value.
+A select that takes several choices is of kind
+.B select-multiple
+(HTML's name for it), with no value when none is chosen;
+.B set
+chooses one more, and
+.B set
+with no value takes them all off.
 The name, and an option's value, are each one word, blanks and control
 characters written
 .BI % XX1;

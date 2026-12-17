@@ -121,6 +121,15 @@ sleep 4
 echo R quit `{cat /chan/wmwindows}
 # what is left of it, if its window is: for a failure to say why
 echo R quitps; ps; echo E quitps
+# and, if its window is still there, every process's open files
+if {! ~ `{cat /chan/wmwindows} ()} {
+	echo R quitfd
+	for p in /prog/[0-9]* {
+		echo P $p `{cat $p/status}
+		cat $p/fd
+	}
+	echo E quitfd
+}
 # a web address is a link to the plumber: one whose only rule sends any
 # text to the port open, read into $d/plumbed
 bind -bc '#splumber' /chan

@@ -89,23 +89,43 @@ hh = int(st.get('height', '0') or 0)
 check(st.get('state') == 'handle', 'hidden to its handle (a strip of %d)' % hh)
 back = logoink(im['handle'])
 check(back > logo * 3 // 4, 'the form has the screen back, its logo with it (%d points)' % back)
-# The field's dots: the commonest colour the six taps drew above the strip,
-# counted above the strip when typed and over the screen once it is gone.
+# The field's dots, counted as dots: the band of rows and the left edge
+# the six taps drew in (what changed above the strip), their colour the
+# commonest they drew; in each screen the band where that colour is
+# densest (the form moves as the keyboard comes and goes), and in it the
+# runs of columns holding it, one a dot.  Pixel counts of that colour
+# were the measure, and do not hold for an antialiased face: Go's bullet
+# at 14 pixels has a core of four, the rest shades, and the field's
+# border is near the dots' colour.
 if h > 0:
-    dc = Counter(im['typed'].px(x, y) for y in range(0, top, 1) for x in range(0, W, 1)
-                 if im['typed'].px(x, y) != im['shown'].px(x, y))
+    ch = [(x, y) for y in range(0, top) for x in range(0, W)
+          if im['typed'].px(x, y) != im['shown'].px(x, y)]
+    dc = Counter(im['typed'].px(x, y) for x, y in ch)
     dotc = dc.most_common(1)[0][0] if dc else None
+    x0 = min(x for x, y in ch) if ch else 0
+    bh = (max(y for x, y in ch) - min(y for x, y in ch) + 1) if ch else 1
+    def near(c):
+        return c == dotc
     def dots(i, y1):
-        return sum(1 for y in range(0, y1) for x in range(0, W) if i.px(x, y) == dotc)
+        cols = range(max(0, x0 - 2), min(W, x0 + 300))
+        rows = [sum(1 for x in cols if near(i.px(x, y))) for y in range(0, y1)]
+        best = max(range(0, max(1, y1 - bh)), key=lambda y: sum(rows[y:y + bh]))
+        runs, prev = 0, False
+        for x in cols:
+            on = any(near(i.px(x, y)) for y in range(best, min(y1, best + bh)))
+            if on and not prev:
+                runs += 1
+            prev = on
+        return runs
     six = dots(im['typed'], top)
     kept = dots(im['handle'], H - hh)
-    check(six > 0 and kept >= six * 9 // 10,
-          'the password kept when the keyboard hides (%d points of its dots, %d before)' % (kept, six))
+    check(six == 6 and kept == six,
+          'the password kept when the keyboard hides (%d dots, %d before)' % (kept, six))
     st = status('machine')
     mh = int(st.get('height', '0') or 0)
     seven = dots(im['machine'], H - mh)
-    check(seven >= six * 11 // 10,
-          "a key on the machine's keyboard, the screen's shown, added to the field, not clearing it (%d points, %d for six)" % (seven, six))
+    check(seven == six + 1,
+          "a key on the machine's keyboard, the screen's shown, added to the field, not clearing it (%d dots, %d before)" % (seven, six))
 sys.exit(failed)
 PY
 echo ALL PASS

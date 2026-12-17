@@ -1,59 +1,65 @@
 #!/dis/sh.dis
-# llmsrv.sh — (re-)start the LLM service from /lib/ndb/llm.
+# llmsrv.sh — start the LLM service from /lib/ndb/llm: a remote /mnt/llm
+# mounted over 9P, or a local llmsrv on the configured backend.  Needs
+# std loaded.
 #
-# Run in the background by Lucifer's boot (lib/lucifer/boot.sh) and by a
-# standalone Xenith (tools/xen), so both reach the model the same way:
-# a remote /mnt/llm mounted over 9P, or a local llmsrv on the configured
-# backend.  Needs std loaded.
+# Run once, by the login profile (lib/sh/profile), and so for every
+# login shell's session: Lucifer, the Desktop, a standalone Xenith, a
+# headless shell.  A board, which has its own profile, runs it from its
+# boot.  It was run again after the login screen, because llmsrv exited
+# when its key was still locked in secstore; llmsrv now looks for the key
+# when a request needs it, and one start is all there is.
 #
-# Local boot must NEVER block on remote InferNode availability — see
-# docs/postmortems/2026-05-04-local-boot-decoupled-from-remote-llm.md.
-# A probe of /mnt/llm/new would walk into a potentially-degraded 9P
-# export and block indefinitely (no protocol-level timeout); run this in
-# a backgrounded subshell so the caller comes up regardless.
+# Local: llmsrv in the foreground; it returns once /mnt/llm is mounted
+# (it dials nothing until asked), so what follows can count on it.
+# Remote: in the background, so that nothing waits on another machine:
+# a 9P mount has no timeout of its own, and an export can accept TCP and
+# never answer (docs/postmortems/2026-05-04-local-boot-decoupled-from-
+# remote-llm.md).
 
 llmmode=`{sed -n 's/^mode=//p' /lib/ndb/llm >[2] /dev/null}
 if {~ $llmmode remote} {
-	llmdial=`{sed -n 's/^dial=//p' /lib/ndb/llm}
-	# The mount point may not be there: mnt/ is not in the source (a
-	# checkout, and so an app built from one, has only the few that were
-	# added by name), and mount does not make it.  Without this a phone
-	# set to Remote 9P had no agent at all (iPhone, 2026-12-14).
-	mkdir -p /mnt/llm >[2] /dev/null
-	llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
-	llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
-	if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }
-	if {~ $llmauth keyring} {
-		# Biometric secstore opportunistic unlock (INFR-169
-		# follow-up). If /phone/bio_status reports available
-		# and the on-disk keyfile is missing, ask the OS
-		# secure-element to release the slot. The user sees a
-		# FaceID/TouchID prompt. /tmp/serve-llm is tmpfs in
-		# the per-boot namespace, so it never hits flash.
-		if {! ftest -f $llmkey} {
-			if {~ `{cat /phone/bio_status >[2] /dev/null} available} {
-				if {bioget serve-llm /tmp/serve-llm >[2] /dev/null} {
-					llmkey=/tmp/serve-llm
+	{
+		llmdial=`{sed -n 's/^dial=//p' /lib/ndb/llm}
+		# The mount point may not be there: mnt/ is not in the source (a
+		# checkout, and so an app built from one, has only the few that were
+		# added by name), and mount does not make it.  Without this a phone
+		# set to Remote 9P had no agent at all (iPhone, 2026-12-14).
+		mkdir -p /mnt/llm >[2] /dev/null
+		llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
+		llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
+		if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }
+		if {~ $llmauth keyring} {
+			# Biometric secstore opportunistic unlock (INFR-169
+			# follow-up). If /phone/bio_status reports available
+			# and the on-disk keyfile is missing, ask the OS
+			# secure-element to release the slot. The user sees a
+			# FaceID/TouchID prompt. /tmp/serve-llm is tmpfs in
+			# the per-boot namespace, so it never hits flash.
+			if {! ftest -f $llmkey} {
+				if {~ `{cat /phone/bio_status >[2] /dev/null} available} {
+					if {bioget serve-llm /tmp/serve-llm >[2] /dev/null} {
+						llmkey=/tmp/serve-llm
+					}
 				}
 			}
-		}
-		if {ftest -f $llmkey} {
-			# A phone's way to the server may not be up when the app
-			# starts (a VPN coming up, the network changing): the mount
-			# is tried again for a minute, not once.  This is already in
-			# the boot's background, so nothing waits on it.
-			for try in 1 2 3 4 5 6 7 8 9 10 11 12 {
-				if {! ftest -e /mnt/llm/new} {
-					mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null
-					if {! ftest -e /mnt/llm/new} {sleep 5}
+			if {ftest -f $llmkey} {
+				# A phone's way to the server may not be up when the app
+				# starts (a VPN coming up, the network changing): the mount
+				# is tried again for a minute, not once.
+				for try in 1 2 3 4 5 6 7 8 9 10 11 12 {
+					if {! ftest -e /mnt/llm/new} {
+						mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null
+						if {! ftest -e /mnt/llm/new} {sleep 5}
+					}
 				}
+			}{
+				echo 'llm: keyring auth requested but keyfile not found at' $llmkey
 			}
 		}{
-			echo 'boot: keyring auth requested but keyfile not found at' $llmkey
+			mount -A $llmdial /mnt/llm >[2] /dev/null
 		}
-	}{
-		mount -A $llmdial /mnt/llm >[2] /dev/null
-	}
+	} &
 }{
 	llmbackend=`{sed -n 's/^backend=//p' /lib/ndb/llm >[2] /dev/null}
 	llmurl=`{sed -n 's/^url=//p' /lib/ndb/llm >[2] /dev/null}

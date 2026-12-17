@@ -15,15 +15,21 @@ bind -a '#I' /net >[2] /dev/null
 ndb/cs
 
 # ── Telephony / SMS (devphone) ──────────────────────────────
-# /phone is the radio device tree (#f, emu/port/devphone.c). It only
-# binds on hosts that HAVE a radio — i.e. iOS and Android, set up by
-# lib/lucifer/boot-mobile.sh. Desktop hosts don't get an #f device
+# /phone is the radio device tree (#f, emu/port/devphone.c), on hosts
+# that HAVE a radio: the iOS and Android emulators.  Bound here, where
+# there is one, before the model is started below: a phone's remote
+# model can be unlocked by its biometrics (/phone/bio_status,
+# lib/lucifer/llmsrv.sh).  Desktop hosts don't get an #f device
 # (no stub, no silently-swallowed sends); to use a phone's telephony
 # from a desktop, mount the phone's exported /phone over 9P:
 #   mount -A 'tcp!<phone-ip>!<port>' /phone
 # (the phone exports it via `listen -A 'tcp!*!<port>' {export /phone}`).
 # Same userspace API; bytes travel across the wire to the radio.
 # See docs/HELLAPHONE.md for the desktop-mount recipe.
+if {ftest -d '#f'} {
+	mkdir -p /phone >[2] /dev/null
+	bind -a '#f' /phone >[2] /dev/null
+}
 
 # ── Host filesystem + home directory (early — needed for overlays) ──
 # /n/local is the user-visible root of the host filesystem on every
@@ -394,63 +400,9 @@ if {~ $emuhost Nt} {
 
 # ── LLM + Speech (desktop platforms) ──────────────────────
 if {~ $emuhost MacOSX Linux Nt}{
-	llmmode=`{sed -n 's/^mode=//p' /lib/ndb/llm >[2] /dev/null}
-	if {~ $llmmode remote} {
-		llmdial=`{sed -n 's/^dial=//p' /lib/ndb/llm}
-		# mount does not make its mount point, and a checkout has no mnt/llm
-		mkdir -p /mnt/llm >[2] /dev/null
-		llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
-		llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
-		if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }
-		# Background: 9P mount has no protocol-level timeout, and the
-		# remote export can degrade to "accepts TCP, never reads
-		# TVERSION". A foreground mount in that state wedges boot.
-		# See docs/postmortems/2026-05-04-local-boot-decoupled-from-remote-llm.md
-		if {~ $llmauth keyring} {
-			if {ftest -f $llmkey} {
-				mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null &
-			}{
-				echo 'profile: keyring auth requested but keyfile not found at' $llmkey
-			}
-		}{
-			mount -A $llmdial /mnt/llm >[2] /dev/null &
-		}
-	}{
-		llmbackend=`{sed -n 's/^backend=//p' /lib/ndb/llm >[2] /dev/null}
-		llmurl=`{sed -n 's/^url=//p' /lib/ndb/llm >[2] /dev/null}
-		llmmodel=`{sed -n 's/^model=//p' /lib/ndb/llm >[2] /dev/null}
-		# autocompact=<tokens>: where a session's history is summarised
-		# (llmsrv -c; its own default when unset).  This llmsrv is the one
-		# a session reaches: lib/lucifer/llmsrv.sh's runs in the boot's
-		# background, in a namespace of its own; it reads the same field.
-		llmcompact=`{sed -n 's/^autocompact=//p' /lib/ndb/llm >[2] /dev/null}
-		# window=<tokens>: the model's context window, where the backend
-		# does not report it (llmsrv -C); the mark follows from it.
-		llmwindow=`{sed -n 's/^window=//p' /lib/ndb/llm >[2] /dev/null}
-		llmopts=()
-		if {! ~ $#llmcompact 0} { llmopts=(-c $llmcompact) }
-		if {! ~ $#llmwindow 0} { llmopts=($llmopts -C $llmwindow) }
-		# backend=cli/codex are the host-side CLI gateways (claude-gate,
-		# codex-gate) — OpenAI-shaped on localhost, so llmsrv dials them
-		# the same way.
-		# In the foreground: llmsrv returns once /mnt/llm is mounted (it
-		# dials nothing until asked), so what follows can count on it.
-		# (A field not set is an empty list, which ~ '' does not match:
-		# its length is the test.)
-		if {~ $llmbackend openai cli codex} {
-			if {! ~ $#llmmodel 0} {
-				llmsrv $llmopts -b openai -u $llmurl -M $llmmodel >[2] /dev/null
-			}{
-				llmsrv $llmopts -b openai -u $llmurl >[2] /dev/null
-			}
-		}{
-			if {! ~ $#llmmodel 0} {
-				llmsrv $llmopts -M $llmmodel >[2] /dev/null
-			}{
-				llmsrv $llmopts >[2] /dev/null
-			}
-		}
-	}
+	# The model: the one start (lib/lucifer/llmsrv.sh: a local llmsrv,
+	# in the foreground, or a remote /mnt/llm, in the background).
+	run /lib/lucifer/llmsrv.sh
 
 	# Speech, both ways (speech(4)): /mnt/speech over the shared audio
 	# device and an engine.  The engine is the emulator's own (#W) when

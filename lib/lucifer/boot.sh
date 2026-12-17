@@ -325,12 +325,14 @@ echo 'boot: interface' $interface
 # with a dead panel.
 boardup='boot: the desktop has exited. The machine is still up: a Quit from the panel cannot halt the board (its /dev/sysctl is null). Halt or reboot from the serial console.'
 
-# (Re-)start LLM service in the background: lib/lucifer/llmsrv.sh,
-# which a standalone Xenith runs too.  Backgrounded so the desktop
-# comes up whether or not a remote /mnt/llm answers.
-{
+# The model is started once, by the login profile (lib/lucifer/llmsrv.sh,
+# run from lib/sh/profile).  A board's profile is os/init/profile, which
+# does not: the board starts it here.  (Every boot started it here again,
+# after the login, because llmsrv exited while its key was still locked
+# in secstore; it now looks for the key at each request.)
+if {~ $board 1} {
 	run /lib/lucifer/llmsrv.sh
-} &
+}
 
 # Wallet service.  wallet9p, msg9p and luciuisrv mount themselves and
 # return, serving from the background: run in the foreground, each one's

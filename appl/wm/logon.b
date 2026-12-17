@@ -1282,42 +1282,8 @@ finishunlock()
 {
 	statusmsg = "Unlocked";
 	redraw();
-	ensurellmsrv();
 	statusmsg = "Starting desktop...";
 	redraw();
-}
-
-# Start llmsrv if not already running.
-# llmsrv may have failed during profile because the API key
-# was only in secstore (not yet loaded at profile time).
-ensurellmsrv()
-{
-	(ok, nil) := sys->stat("/mnt/llm");
-	if(ok >= 0)
-		return;	# already running
-
-	sys->fprint(stderr, "logon: /mnt/llm not mounted, starting llmsrv\n");
-	done := chan of int;
-	spawn startllmsrv(done);
-	<-done;	# llmsrv's init returns once /mnt/llm is mounted
-}
-
-# In a process of its own: llmsrv's init takes a new process group.
-startllmsrv(done: chan of int)
-{
-	mod := load Command "/dis/llmsrv.dis";
-	if(mod == nil) {
-		sys->fprint(stderr, "logon: cannot load llmsrv: %r\n");
-		done <-= 0;
-		return;
-	}
-	{
-		mod->init(nil, "llmsrv" :: nil);
-	} exception e {
-	"*" =>
-		sys->fprint(stderr, "logon: llmsrv: %s\n", e);	# no key yet, say
-	}
-	done <-= 1;
 }
 
 connectfactotum(pass, recoverypass, fidopin: string): string

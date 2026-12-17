@@ -413,6 +413,16 @@ jobs:
         ROOT=. bash tests/host/profile_home_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
+    - name: Run user profile check
+      run: |
+        # The user's own profile is run at the end of the login profile,
+        # and the 2006 template once seeded into every home (Acme, then
+        # halt) is replaced where it was never edited.
+        chmod +x tests/host/profile_user_test.sh
+        rc=0
+        ROOT=. bash tests/host/profile_user_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+
     - name: Run agent harness checks
       run: |
         # The one agent loop, veltrosrv, through its files and through its

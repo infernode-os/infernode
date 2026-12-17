@@ -34,12 +34,15 @@ When an app loads a font that is `k1` (or falls back to the system default `*def
 | `/fonts/10646/9x15/9x15.font` and subfonts | k1 | Never for displayed text |
 | `/fonts/misc/latin1.6x10.font` | k1 | Never for displayed text |
 | `/fonts/misc/unicode.6x13.font` | k1 | Never for displayed text |
-| `/fonts/vera/Vera/Vera.14.font` | **no ASCII subfont entry** → falls back to default k1 | Do not use |
 | `*default*` (system default font) | k1 | Never for displayed text |
 
-### Vera trap
+### Vera
 
-`Vera.14.font` has subfonts only for high Unicode ranges (0xfb01+). The ASCII range (0x0020–0x007E) has **no explicit subfont entry**, so Inferno silently falls back to the system default k1 bitmap for every ASCII character. Vera looks fine on a 1× display and broken on a 2× display.
+The Bitstream Vera fonts (`/fonts/vera`), inherited from the 2011 tree,
+are gone: nothing used them but acme's default in the login profile and
+two examples, now Go, and the tree carried no copy of their licence,
+which its terms require.  `Vera.14.font` had no subfont for ASCII, so it
+fell back to the default k1 bitmap and broke on a 2x display.
 
 ---
 
@@ -124,6 +127,6 @@ If you see smeared text:
 ## Rule for New Code
 
 > **Any Inferno app that draws text on a displayed image MUST use `/fonts/combined/go.14.font` (and its bold and italic) or `/fonts/combined/gomono.14.font`.
-> Never use `*default*`, 9x15, 6x10, 6x13, or Vera fonts for displayed text.**
+> Never use `*default*`, 9x15, 6x10 or 6x13 for displayed text.**
 
 If you need a size other than 14pt and no combined font exists for it yet, use 14pt rather than falling back to a k1 bitmap. The size difference is far less jarring than smeared text.

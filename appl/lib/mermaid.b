@@ -412,6 +412,9 @@ cwhite:	ref Image;	# white
 
 # Pie / XY series palette (8 entries)
 cpie:	array of ref Image;
+conpie:	array of ref Image;	# text on each pie fill
+conacc, consect:	ref Image;	# text on the accent and section fills
+cyeltext, cgreentext:	ref Image;	# risk and verify lines on a node
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -483,14 +486,40 @@ init(d: ref Display, mainfont: ref Font, monofont: ref Font)
 	cpie[5] = d.color(th.pie5);
 	cpie[6] = d.color(th.pie6);
 	cpie[7] = d.color(th.pie7);
+
+	# the text on each fill: the page's colour or the text's,
+	# whichever reads on it (a page-coloured label on a pale fill was
+	# 1.2:1 in some themes)
+	on := array[8] of {th.pie0, th.pie1, th.pie2, th.pie3, th.pie4, th.pie5, th.pie6, th.pie7};
+	conpie = array[8] of ref Image;
+	for(i := 0; i < 8; i++)
+		conpie[i] = d.color(ontext(lucitheme, th, on[i]));
+	conacc = d.color(ontext(lucitheme, th, th.diagacc));
+	consect = d.color(ontext(lucitheme, th, th.diaggrid));
+	# the secondary lines of a requirement, as text on its node
+	cyeltext = d.color(lucitheme->readable(th.diagyellow, th.diagnode));
+	cgreentext = d.color(lucitheme->readable(th.diaggreen, th.diagnode));
+}
+
+# the diagram's page colour or its text colour, whichever reads on fill
+ontext(lt: Lucitheme, th: ref Lucitheme->Theme, fill: int): int
+{
+	if(lt->contrast(th.diagbg, fill) >= lt->contrast(th.diagtext, fill))
+		return th.diagbg;
+	return th.diagtext;
 }
 
 # Draw in a document's colours rather than the theme's: its page, the
 # fill of its code, its accent for lines and arrows, its text
 colours(bg, fill, line, text: ref Image)
 {
-	if(bg != nil)
+	if(bg != nil){
 		cbg = bg;
+		# a document's page on its own fills, as before
+		conacc = consect = bg;
+		for(i := 0; i < len conpie; i++)
+			conpie[i] = bg;
+	}
 	if(fill != nil){
 		cnode = fill;
 		csect = fill;
@@ -3010,7 +3039,7 @@ rendermindmap(lines: list of string, width: int): (ref Image, string)
 		if(n.depth == 0) {
 			img.draw(r, cacc, nil, (0,0));
 			drawrectrect(img, r, cbord);
-			img.text(Point(n.x+HPAD, n.y+VPAD), cbg, Point(0,0), mfont, n.label);
+			img.text(Point(n.x+HPAD, n.y+VPAD), conacc, Point(0,0), mfont, n.label);
 		} else {
 			img.draw(r, cnode, nil, (0,0));
 			drawroundrect(img, r, cbord);
@@ -3114,7 +3143,7 @@ rendertimeline(lines: list of string, width: int): (ref Image, string)
 		col := cpie[i % 8];
 		img.draw(Rect((MARGIN, y), (MARGIN+periodw, y+rowh-2)), col, nil, (0,0));
 		lx := MARGIN + HPAD;
-		img.text(Point(lx, y+2), cbg, Point(0,0), mfont, p.label);
+		img.text(Point(lx, y+2), conpie[i % 8], Point(0,0), mfont, p.label);
 		y += rowh;
 		# Events
 		for(el := p.events; el != nil; el = tl el) {
@@ -3703,7 +3732,9 @@ renderreqmt(lines: list of string, width: int): (ref Image, string)
 		img.draw(Rect((bx, by), (bx+bw, by+hdr)), hdrcol, nil, (0,0));
 		img.draw(Rect((bx, by+hdr-1), (bx+bw, by+hdr+1)), cbord, nil, (0,0));
 		lx = bx + bw/2 - mfont.width(nd.name)/2;
-		img.text(Point(lx, by+VPAD), cbg, Point(0,0), mfont, nd.name);
+		hdrtext := conacc;
+		if(nd.ntype == RN_ELEM) hdrtext = consect;
+		img.text(Point(lx, by+VPAD), hdrtext, Point(0,0), mfont, nd.name);
 		ly = by + hdr + 2;
 		if(nd.rid != "") {
 			img.text(Point(bx+HPAD, ly), ctext2, Point(0,0), mfont, "id: "+nd.rid);
@@ -3714,11 +3745,11 @@ renderreqmt(lines: list of string, width: int): (ref Image, string)
 			ly += rowh;
 		}
 		if(nd.risk != "") {
-			img.text(Point(bx+HPAD, ly), cyel, Point(0,0), mfont, "risk: "+nd.risk);
+			img.text(Point(bx+HPAD, ly), cyeltext, Point(0,0), mfont, "risk: "+nd.risk);
 			ly += rowh;
 		}
 		if(nd.verify != "") {
-			img.text(Point(bx+HPAD, ly), cgreen, Point(0,0), mfont, "verify: "+nd.verify);
+			img.text(Point(bx+HPAD, ly), cgreentext, Point(0,0), mfont, "verify: "+nd.verify);
 			ly += rowh;
 		}
 		if(nd.etype != "") {

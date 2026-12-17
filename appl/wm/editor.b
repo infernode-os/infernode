@@ -286,6 +286,7 @@ prompting: int;		# 1 while the status entry is shown
 c_bg:	string;
 c_fg:	string;
 c_sel:	string;
+c_seltext:	string;
 c_dim:	string;
 c_cursor: string;
 
@@ -403,7 +404,7 @@ buildui()
 			" -background " + c_bg +
 			" -foreground " + c_fg +
 			" -selectbackground " + c_sel +
-			" -selectforeground " + c_bg,
+			" -selectforeground " + c_seltext,
 		"pack .main.sb -side left -fill y",
 		"pack .main.t -side left -fill both -expand 1",
 		"pack .main -side top -fill both -expand 1",
@@ -666,13 +667,15 @@ loadcolors()
 		th := lucitheme->gettheme();
 		c_bg = col(th.editbg >> 8);
 		c_fg = col(th.edittext >> 8);
-		c_sel = col(th.accent >> 8);
-		c_dim = col(th.editlineno >> 8);
+		c_sel = col(th.selbg >> 8);
+		c_seltext = col(th.seltext >> 8);
+		c_dim = col(th.editstattext >> 8);	# the status line: editlineno read 2:1 as text
 		c_cursor = col(th.editcursor >> 8);
 	} else {
 		c_bg = col(BG >> 8);
 		c_fg = col(FG >> 8);
 		c_sel = col(SELCOL >> 8);
+		c_seltext = col(BG >> 8);
 		c_dim = col(LNCOL >> 8);
 		c_cursor = col(CURSORCOL >> 8);
 	}
@@ -2386,7 +2389,7 @@ reloadcolors()
 	tkcmds(array[] of {
 		". configure -background " + c_bg,
 		".main.t configure -background " + c_bg + " -foreground " + c_fg +
-			" -selectbackground " + c_sel + " -selectforeground " + c_bg,
+			" -selectbackground " + c_sel + " -selectforeground " + c_seltext,
 		".status configure -background " + c_bg + " -foreground " + c_dim,
 		".prompt configure -background " + c_bg + " -foreground " + c_fg,
 	});

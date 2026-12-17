@@ -75,6 +75,7 @@ NCOL:	con 4;
 BACK, BORD, HIGH, TEXT: con iota;
 maincols := array[NCOL] of {"#ffffeaff", "#99994cff", "#eeee9eff", "#000000ff"};
 cmdcols := array[NCOL] of {"#eaffeaff", "#8888ccff", "#9eeeeeff", "#000000ff"};
+seltext := "#000000ff";
 screenbg := "#ffffffff";
 red := "#ff0000ff";
 
@@ -105,8 +106,13 @@ themecols()
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	if (lucitheme != nil) {
 		th := lucitheme->gettheme();
-		maincols = array[] of {col(th.editbg), col(th.accent), col(th.accent), col(th.edittext)};
-		cmdcols = array[] of {col(th.codebg), col(th.diagborder), col(th.diagborder), col(th.edittext)};
+		# sam's two layers: the body as the editor's, the command
+		# window as a code block's; each with the editor's scroll bar
+		# as its border and the theme's selection (whose text is
+		# SELTEXT, not the layer's)
+		maincols = array[] of {col(th.editbg), col(th.editscroll), col(th.selbg), col(th.edittext)};
+		cmdcols = array[] of {col(th.codebg), col(th.border), col(th.selbg), col(th.edittext)};
+		seltext = col(th.seltext);
 		screenbg = col(th.bg);
 		red = col(th.red);
 	}
@@ -127,7 +133,7 @@ retheme(t: ref Tk->Toplevel)
 			fl.w + ".s configure -background " + c[BORD],
 			fl.w + ".g configure -background " + c[BACK],
 			fl.w + ".t configure -background " + c[BACK] + " -foreground " + c[TEXT]
-				+ " -selectbackground " + c[HIGH] + " -selectforeground " + c[TEXT],
+				+ " -selectbackground " + c[HIGH] + " -selectforeground " + seltext,
 		});
 		flborder(fl, fl == ctxt.which);
 		if ((n := whichtext(fl.tag)) >= 0)
@@ -212,7 +218,7 @@ newflayer(tag, tp: int, r: Rect): ref Flayer
 		"canvas " + w + ".s -borderwidth 0 -width " + string FLSCROLLWID + " -height 1 -background " + c[BORD],
 		"frame " + w + ".g -borderwidth 0 -width " + string FLGAP + " -height 1 -background " + c[BACK],
 		"text " + w + ".t -borderwidth 0 -width 1 -height 1 -background " + c[BACK] + " -foreground " + c[TEXT]
-			+ " -selectbackground " + c[HIGH] + " -selectforeground " + c[TEXT],
+			+ " -selectbackground " + c[HIGH] + " -selectforeground " + seltext,
 		"pack " + w + " -fill both -expand 1",
 		"pack " + w + ".s -side left -fill y",
 		"pack " + w + ".g -side left -fill y",

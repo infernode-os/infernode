@@ -45,8 +45,9 @@ MOBILE_TAPMIN:	con 132;	# 44pt at a 3x device
 mbg:		ref Image;	# menu background
 mborder:	ref Image;	# 1px frame
 mhilit:		ref Image;	# highlighted item background
-mtext:		ref Image;	# normal item text colour
-mdim:		ref Image;	# un-highlighted item text colour
+mtext:		ref Image;	# an item's text
+mhtext:		ref Image;	# the highlighted item's text, on mhilit
+mdim:		ref Image;	# a submenu's arrow
 
 init(d: ref Display, f: ref Font)
 {
@@ -86,6 +87,7 @@ loadcolors(d: ref Display)
 	mborder = d.color(th.menuborder);
 	mhilit  = d.color(th.menuhilit);
 	mtext   = d.color(th.menutext);
+	mhtext  = d.color(th.menuhilittext);
 	mdim    = d.color(th.menudim);
 }
 
@@ -139,9 +141,12 @@ drawitem(win: ref Image, mr: Rect, label: string, itemh, idx, hilite, yoff: int)
 	else
 		win.draw(ir, mbg, nil, (0, 0));
 	# Item text
+	# every item in the menu's text (menudim was for all but the
+	# highlighted one, under 4.5:1 in two themes), the highlighted one
+	# in the text the theme gives its highlight
 	tcol := mtext;
-	if(!hilite)
-		tcol = mdim;
+	if(hilite)
+		tcol = mhtext;
 	ty := y + (itemh - mfont.height) / 2;
 	win.text((mr.min.x + 12, ty), tcol, (0, 0), mfont, label);
 }

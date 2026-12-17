@@ -146,6 +146,8 @@ c_fg:	string;
 c_dim:	string;
 c_accent: string;
 c_border: string;
+c_selbg: string;	# the theme's selection, and its text
+c_seltext: string;
 
 SFONT: con "/fonts/combined/unicode.sans.14.font";
 
@@ -356,7 +358,7 @@ buildui()
 		"frame .cats -background " + c_bg,
 		"listbox .cats.lb -font " + SFONT + " -selectmode browse -width " + string catw + "w" +
 			" -background " + c_bg + " -foreground " + c_fg +
-			" -selectbackground " + c_accent + " -selectforeground " + c_bg,
+			" -selectbackground " + c_selbg + " -selectforeground " + c_seltext,
 		"pack .cats.lb -side top -fill both -expand 1",
 		"label .status -anchor w -background " + c_bg + " -foreground " + c_dim,
 		"pack .status -side bottom -fill x",
@@ -729,7 +731,7 @@ panelllm()
 			tk->cmd(top, sys->sprint("listbox .content.modlsf.lb -height %dh -font %s -selectmode browse" +
 				" -yscrollcommand {.content.modlsf.sb set}" +
 				" -background %s -foreground %s -selectbackground %s -selectforeground %s",
-				nvis, SFONT, c_bg, c_fg, c_accent, c_bg));
+				nvis, SFONT, c_bg, c_fg, c_selbg, c_seltext));
 			tk->cmd(top, "scrollbar .content.modlsf.sb -command {.content.modlsf.lb yview}" +
 				" -background " + c_bg);
 			for(i := 0; i < len llm_models; i++)
@@ -794,7 +796,7 @@ panelpaths()
 	path_items = readlines("/tool/paths");
 	tk->cmd(top, sys->sprint("listbox .content.lb -height 8 -font %s -selectmode browse" +
 		" -background %s -foreground %s -selectbackground %s -selectforeground %s",
-		SFONT, c_bg, c_fg, c_accent, c_bg));
+		SFONT, c_bg, c_fg, c_selbg, c_seltext));
 	for(i := 0; i < len path_items; i++)
 		tk->cmd(top, sys->sprint(".content.lb insert end {%s}", path_items[i]));
 	tk->cmd(top, "pack .content.lb -side top -fill both -expand 1 -pady 2");
@@ -3008,13 +3010,17 @@ loadcolors()
 		c_fg = col(th.edittext >> 8);
 		c_dim = col(th.dim >> 8);
 		c_accent = col(th.accent >> 8);
-		c_border = col(th.editlineno >> 8);
+		c_border = col(th.border >> 8);	# a line, not the editor's line numbers
+		c_selbg = col(th.selbg >> 8);
+		c_seltext = col(th.seltext >> 8);
 	} else {
 		c_bg = col(16r080808);
 		c_fg = col(16rcccccc);
 		c_dim = col(16r999999);
 		c_accent = col(16re8553a);
-		c_border = col(16r131313);
+		c_border = col(16r242424);
+		c_selbg = col(16re8553a);
+		c_seltext = col(16r080808);
 	}
 }
 
@@ -3551,7 +3557,7 @@ slist(name: string, h: int)
 	tk->cmd(top, sys->sprint("frame %s -background %s", w, c_bg));
 	tk->cmd(top, sys->sprint("listbox %s.lb -height %dh -width 40w -font %s -selectmode browse" +
 		" -yscrollcommand {%s.sb set} -background %s -foreground %s" +
-		" -selectbackground %s -selectforeground %s", w, h, SFONT, w, c_bg, c_fg, c_accent, c_bg));
+		" -selectbackground %s -selectforeground %s", w, h, SFONT, w, c_bg, c_fg, c_selbg, c_seltext));
 	tk->cmd(top, sys->sprint("scrollbar %s.sb -command {%s.lb yview} -background %s", w, w, c_bg));
 	tk->cmd(top, sys->sprint("pack %s.sb -side right -fill y; pack %s.lb -side left -fill x -expand 1", w, w));
 	tk->cmd(top, sys->sprint("pack %s -side top -anchor w -fill x -padx 4 -pady 2", w));

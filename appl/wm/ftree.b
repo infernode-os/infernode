@@ -184,6 +184,7 @@ c_bg:		string;
 c_fg:		string;
 c_dir:		string;
 c_accent:	string;
+c_selbg, c_seltext:	string;	# the theme's selection
 c_dim:		string;
 c_mnt:		string;
 c_dev:		string;
@@ -366,8 +367,8 @@ buildui()
 			" -font " + LISTFONT +
 			" -background " + c_bg +
 			" -foreground " + c_fg +
-			" -selectbackground " + c_accent +
-			" -selectforeground " + c_bg,
+			" -selectbackground " + c_selbg +
+			" -selectforeground " + c_seltext,
 		"pack .main.sb -side left -fill y",
 		"pack .main.lb -side left -fill both -expand 1",
 		"pack .main -side top -fill both -expand 1",
@@ -1744,6 +1745,8 @@ loadcolors()
 		c_fg = col(th.edittext >> 8);
 		c_dir = col(th.text >> 8);
 		c_accent = col(th.accent >> 8);
+		c_selbg = col(th.selbg >> 8);
+		c_seltext = col(th.seltext >> 8);
 		c_dim = col(th.dim >> 8);
 		c_mnt = col(th.yellow >> 8);
 		c_dev = col(th.green >> 8);
@@ -1753,6 +1756,8 @@ loadcolors()
 		c_fg = col(FG >> 8);
 		c_dir = col(DIRCOL >> 8);
 		c_accent = col(SELCOL >> 8);
+		c_selbg = col(SELCOL >> 8);
+		c_seltext = col(BG >> 8);
 		c_dim = col(DIMCOL >> 8);
 		c_mnt = col(MNTCOL >> 8);
 		c_dev = col(DEVCOL >> 8);
@@ -1769,7 +1774,7 @@ reloadcolors()
 	tkcmds(array[] of {
 		". configure -background " + c_bg,
 		".main.lb configure -background " + c_bg + " -foreground " + c_fg +
-			" -selectbackground " + c_accent + " -selectforeground " + c_bg,
+			" -selectbackground " + c_selbg + " -selectforeground " + c_seltext,
 		".status configure -background " + c_bg + " -foreground " + c_dim,
 		".prompt configure -background " + c_bg + " -foreground " + c_fg,
 	});

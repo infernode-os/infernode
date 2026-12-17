@@ -107,6 +107,8 @@ redcol: ref Image;
 codebgcol_g: ref Image;
 progbgcol: ref Image;
 progfgcol: ref Image;
+progtextcol: ref Image;	# text on the bar's fill
+onaccentcol: ref Image;	# text on an accent fill (Send, REC)
 bordercol: ref Image;
 
 # Conversation state
@@ -190,6 +192,8 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 	codebgcol_g = dsp.color(th.codebg);
 	progbgcol = dsp.color(th.progbg);
 	progfgcol = dsp.color(th.progfg);
+	progtextcol = dsp.color(lucitheme->readable(th.text, th.progfg));
+	onaccentcol = dsp.color(lucitheme->readable(th.bg, th.accent));
 	bordercol = dsp.color(th.border);
 
 	# Load rlayout for markdown rendering
@@ -542,6 +546,8 @@ reloadcolors()
 	codebgcol_g = display_g.color(th.codebg);
 	progbgcol = display_g.color(th.progbg);
 	progfgcol = display_g.color(th.progfg);
+	progtextcol = display_g.color(lucitheme->readable(th.text, th.progfg));
+	onaccentcol = display_g.color(lucitheme->readable(th.bg, th.accent));
 	bordercol = display_g.color(th.border);
 	# INFR-35: menu.b caches theme colours at init() and has no retheme,
 	# so re-init it here. Dialogue-tile buttons are now drawn inline from
@@ -612,7 +618,7 @@ drawconversation(zone: Rect)
 		sendrect = Rect((sendx, sendy), (inputr.max.x, inputr.max.y));
 		mainwin.draw(sendrect, accentcol, nil, (0, 0));
 		sty := sendy + (inputh - mainfont.height) / 2;
-		mainwin.text((sendx + pad, sty), bgcol, (0, 0), mainfont, "Send");
+		mainwin.text((sendx + pad, sty), onaccentcol, (0, 0), mainfont, "Send");
 	}
 
 	# Mic button at right edge of input (or left of Send on mobile).
@@ -631,11 +637,11 @@ drawconversation(zone: Rect)
 	Mickey->Waiting =>
 		miclabel = "...";
 		micfill = bordercol;
-		miccol  = accentcol;
+		miccol  = textcol;	# accent on border read 2:1 in glenda
 	Mickey->Open =>
 		miclabel = "REC";
 		micfill = accentcol;
-		miccol  = bgcol;
+		miccol  = onaccentcol;
 	* =>
 		miclabel = "mic";
 		micfill = bordercol;	# muted chrome — clearly a button, not the primary action
@@ -921,7 +927,20 @@ drawconversation(zone: Rect)
 					ptw := mainfont.width(pctstr);
 					if(PROGBAR_H >= mainfont.height) {
 						pty := dy + (PROGBAR_H - mainfont.height) / 2;
-						mainwin.text((dx + (dw - ptw) / 2, pty), textcol, (0, 0), mainfont, pctstr);
+						tp := Point(dx + (dw - ptw) / 2, pty);
+						mainwin.text(tp, textcol, (0, 0), mainfont, pctstr);
+						# where the text is over the fill, the fill's text
+						if(pct > 0){
+							oclip := mainwin.clipr;
+							fr := Rect((dx, dy), (dx + dw * pct / 100, dy + PROGBAR_H));
+							ok: int;
+							(fr, ok) = fr.clip(oclip);
+							if(ok){
+								mainwin.clipr = fr;
+								mainwin.text(tp, progtextcol, (0, 0), mainfont, pctstr);
+							}
+							mainwin.clipr = oclip;
+						}
 					}
 				}
 				dy += PROGBAR_H + 6;

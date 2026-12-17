@@ -423,6 +423,15 @@ jobs:
         ROOT=. bash tests/host/profile_user_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
+    - name: Run LLM service start check
+      run: |
+        # The model is started once, by the login profile, and finds a key
+        # unlocked after it started; the boots after it start no other.
+        chmod +x tests/host/llmsrv_once_test.sh
+        rc=0
+        ROOT=. bash tests/host/llmsrv_once_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+
     - name: Run agent harness checks
       run: |
         # The one agent loop, veltrosrv, through its files and through its

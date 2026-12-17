@@ -122,11 +122,15 @@ chmod +x "$DRIVER"
 	printf 'sh /tests/inferno/%s\n' "$(basename "$DRIVER")"
 } > "$DUMP"
 
-# boot.sh's model comes from /lib/ndb/llm: stage one naming the scripted
-# backend and bind it over, then boot as the apps do.
-CMD="mkdir -p /tmp/xenbootndb; echo 'mode=local' > /tmp/xenbootndb/llm; echo 'backend=openai' >> /tmp/xenbootndb/llm; echo 'url=http://127.0.0.1:$PORT/v1' >> /tmp/xenbootndb/llm; echo 'model=mock' >> /tmp/xenbootndb/llm; bind -bc /tmp/xenbootndb /lib/ndb; cd /usr/xenboot; run /lib/xen/boot.sh -l /tmp/$(basename "$DUMP")"
+# The login profile starts the model once, from the user's lib/ndb/llm:
+# a home of the test's own names the scripted backend.  (It was bound
+# over /lib/ndb after the profile, which worked only because boot.sh
+# started the model a second time.)  Then boot as the apps do.
+mkdir -p "$WORK/home/.infernode/lib/ndb"
+printf 'mode=local\nbackend=openai\nurl=http://127.0.0.1:%s/v1\nmodel=mock\n' "$PORT" > "$WORK/home/.infernode/lib/ndb/llm"
+CMD="cd /usr/xenboot; run /lib/xen/boot.sh -l /tmp/$(basename "$DUMP")"
 
-SDL_VIDEODRIVER=dummy OPENAI_API_KEY=test "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g1024x768 \
+HOME="$WORK/home" SDL_VIDEODRIVER=dummy OPENAI_API_KEY=test "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g1024x768 \
 	-r"$ROOT" /dis/sh.dis -l -c "$CMD" </dev/null > "$WORK/emu.log" 2>&1 &
 EMU_PID=$!
 i=0

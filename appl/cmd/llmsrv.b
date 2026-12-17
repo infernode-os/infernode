@@ -306,23 +306,17 @@ init(nil: ref Draw->Context, args: list of string)
 	if(backend == "openai" && !modelset)
 		defaultmodel = "";
 
-	# Factotum is preferred. Environment fallback supports direct headless
-	# daemon startup where no interactive factotum/secstore unlock is possible;
-	# agent namespaces never inherit these environment variables.
-	if(apikey == "" && backend == "api") {
-		apikey = getfactotumkey("anthropic");
-		if(apikey == "")
-			apikey = readenv("ANTHROPIC_API_KEY");
-		if(apikey == "") {
-			sys->fprint(stderr(), "llmsrv: no API key in factotum or ANTHROPIC_API_KEY\n");
-			raise "fail:apikey";
-		}
-	}
-	if(apikey == "" && backend == "openai") {
-		apikey = getfactotumkey("openai");
-		if(apikey == "")
-			apikey = readenv("OPENAI_API_KEY");
-	}
+	# The key is looked for now and, while there is none, again when a
+	# request needs it (key()): at a login screen's boot it is in
+	# secstore until the user unlocks it, and llmsrv is started before
+	# that.  (It was looked for here alone, and llmsrv exited without
+	# one: so it was started again after the login, by two other
+	# scripts, each start mounting over the last and leaving the server
+	# before it running.)
+	if(apikey == "")
+		apikey = findkey();
+	if(apikey == "" && backend == "api")
+		sys->fprint(stderr(), "llmsrv: no API key in factotum or ANTHROPIC_API_KEY yet; each request looks again\n");
 
 	# Initialize pools
 	sessions = array[16] of ref LlmSession;
@@ -590,7 +584,7 @@ modelwindow(model: string, fetch: int): int
 		fallback = OPENAIWINDOW;
 	if(!fetch)
 		return fallback;
-	(w, why) := llmclient->contextwindow(backend, apiurl, apikey, model);
+	(w, why) := llmclient->contextwindow(backend, apiurl, key(), model);
 	if(w <= 0) {
 		sys->fprint(stderr(), "llmsrv: model %#q: window not known (%s); taking %d (set window= in /lib/ndb/llm)\n",
 			model, why, fallback);
@@ -631,9 +625,12 @@ marklimit(sess: ref LlmSession, fetch: int): int
 
 callbackend(req: ref AskRequest): (ref AskResponse, string)
 {
+	k := key();
 	if(backend == "openai")
-		return llmclient->askopenai(apiurl, apikey, req);
-	return llmclient->askanthropic(apikey, apiurl, req);
+		return llmclient->askopenai(apiurl, k, req);
+	if(k == "")
+		return (nil, NOKEY);
+	return llmclient->askanthropic(k, apiurl, req);
 }
 
 # Top-level /mnt/llm/models read: the backend's available models, one id
@@ -642,7 +639,7 @@ callbackend(req: ref AskRequest): (ref AskResponse, string)
 availablemodels(): (string, string)
 {
 	if(backend == "openai")
-		return llmclient->listmodels(apiurl, apikey);
+		return llmclient->listmodels(apiurl, key());
 	return ("claude-opus-5-5\nclaude-sonnet-5-5\nclaude-haiku-5-5\n", nil);
 }
 
@@ -2434,6 +2431,30 @@ rf(f: string): string
 	if(n < 0)
 		return nil;
 	return string b[0:n];
+}
+
+NOKEY: con "no API key: unlock the keys at the login screen, or add one to factotum (proto=pass service=anthropic) or ANTHROPIC_API_KEY";
+
+# The backend's key: factotum's first, the environment's for a headless
+# daemon with neither factotum nor secstore (an agent's name space never
+# inherits these variables).  Kept once found; looked for again while
+# there is none.
+key(): string
+{
+	if(apikey == "")
+		apikey = findkey();
+	return apikey;
+}
+
+findkey(): string
+{
+	(service, env) := ("anthropic", "ANTHROPIC_API_KEY");
+	if(backend == "openai")
+		(service, env) = ("openai", "OPENAI_API_KEY");
+	k := getfactotumkey(service);
+	if(k == "")
+		k = readenv(env);
+	return k;
 }
 
 getfactotumkey(service: string): string

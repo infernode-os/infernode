@@ -38,7 +38,7 @@ From the repository root, run the emulator for your platform with the boot scrip
 Windows uses `.\emu\Nt\o.emu.exe` with `-r%CD%`; see [CLAUDE.md](../CLAUDE.md) and [QUICKSTART.md](../QUICKSTART.md#running-for-development). Add `-g WxH` for a custom window size. The `-p` flags set the memory limits. `sh -l` runs `lib/sh/profile` first, which starts `speech9p` (TTS/STT, mounted at `/mnt/speech`). `lib/lucifer/boot.sh` then:
 
 1. Runs the login screen (`wm/logon`) unless `skiplogon=1`. It offers two interfaces, Assistant (Lucia; "Agent-first. Voice, touch and keyboard input. Adaptive layout.") and Desktop (`wm/wm`; "Overlapping windows, pointer input, command shell."), and keeps the one chosen in `/usr/inferno/lib/interface` (in `~/.infernode`); `interface=Desktop` or `interface=Assistant` set before the boot picks one without it, and `skiplogon=1` alone starts Assistant. A phone or tablet offers Assistant alone and shows no picker. Assistant was called Lucia at the login screen: a kept choice or `interface=` naming `Lucia` starts Assistant.
-2. Starts the LLM service in the background (`lib/lucifer/llmsrv.sh`).
+2. On a board only, starts the LLM service (`lib/lucifer/llmsrv.sh`); elsewhere the login profile has started it, once.
 3. Starts `wallet9p` and `msg9p`. For the Desktop interface it then starts `wm/wm`, whose first command (`lib/wm/desktop.sh`) starts a plumber on `/lib/wm/plumbing` and a shell, and none of the steps below.
 4. Starts `luciuisrv` (the UI 9P filesystem at `/mnt/ui`) and creates the `Main` activity.
 5. Starts `tools9p` (tool registry at `/tool` with the default capability budget — see below).

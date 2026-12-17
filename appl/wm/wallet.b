@@ -10,7 +10,7 @@ implement WmWallet;
 # Two panes: account list (left), details / forms (right). Styled by the
 # brutalist Tk defaults.
 #
-# Mouse:  B1 select / interact   B3 context menu
+# Mouse:  B1 select / interact   B2 menu
 # Keys:   Tab next field, Enter submit, Escape cancel, Ctrl-Q quit
 #
 
@@ -171,7 +171,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	n := <-pendingch =>
 		pendingcount = n;
 		if(n > 0)
-			setstatus(sys->sprint("%d pending payment%s — B3 menu to review", n, plural(n)));
+			setstatus(sys->sprint("%d pending payment%s — button 2 menu to review", n, plural(n)));
 
 	<-themech =>
 		loadtheme();
@@ -208,7 +208,7 @@ buildbase()
 		"pack .status -side bottom -fill x",
 		"pack propagate . 0",
 		"bind .main.list.lb <ButtonRelease-1> {send act selectacct}",
-		"bind .main.list.lb <Button-3> {send act mainmenu %X %Y}",
+		"bind .main.list.lb <ButtonPress-2> {send act mainmenu %X %Y}",
 	};
 	tkcmds(cmds);
 	buildmenus();
@@ -240,7 +240,7 @@ setmode(m: int)
 	tk->cmd(top, "destroy .main.right");
 	tk->cmd(top, "frame .main.right");
 	tk->cmd(top, "pack .main.right -side left -fill both -expand 1");
-	tk->cmd(top, "bind .main.right <Button-3> {send act detailmenu %X %Y}");
+	tk->cmd(top, "bind .main.right <ButtonPress-2> {send act detailmenu %X %Y}");
 
 	case m {
 	ModeView =>

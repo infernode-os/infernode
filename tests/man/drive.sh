@@ -10,7 +10,7 @@
 # wm/wm puts the first window at 0 0: Back is at 22 18, the page's
 # lines of references (ls(1), one a line) are under 60 220 and its
 # lines of plain text "cat(1)" under 60 400; $1/urls has a web address
-# on every line under 100 250.
+# on every line, its address under 200 250.
 #
 load std
 
@@ -64,6 +64,23 @@ scap $d/hover.img
 ptr 620 300 0
 sleep 1
 
+# button 2 posts the menu (taken down by Escape's click elsewhere)
+ptr 300 300 2
+sleep 1
+scap $d/menu.img
+ptr 300 300 0
+sleep 1
+key 001b
+ptr 20 515 1; ptr 20 515 0
+sleep 1
+
+# button 3 on a reference follows it, as button 1 does
+ptr 60 220 4; ptr 60 220 0
+sleep 2
+show look3
+click 22 18
+sleep 2
+
 # a reference written as plain text is a link too; Backspace goes back
 click 60 400
 sleep 2
@@ -114,7 +131,7 @@ plumb -s open -d plumb start
 { cat /chan/plumb.open > $d/plumbed >[2] /dev/null } &
 wm/man -f $d/urls &
 sleep 5
-click 100 250
+click 200 250
 sleep 2
 echo R url `{cat /chan/wmwindows}
 key 0011

@@ -6,7 +6,8 @@
 # Page Down, are shown at once, with no pointer event to bring a repaint
 # (each was drawn only at the next one); a click on a reference follows
 # it and Back returns to the page; with the pointer over one the status
-# line says where it leads; a reference written as plain text is
+# line says where it leads; button 2 posts the menu and button 3 on a
+# reference follows it; a reference written as plain text is
 # a link too, and Backspace goes back; a web address is a link to the
 # plumber, sent without the punctuation after it; the window made narrower, the page is set
 # again for its width; a title
@@ -112,6 +113,9 @@ n=$(differ find down 30 40 600 500)
 
 [ "$(page link)" = "ls(1)" ] && ok "a click on a reference follows it" || bad "after the click: page is '$(page link)'"
 [ "$(page back)" = "/$T/page" ] && ok "Back returns to the page" || bad "after Back: page is '$(page back)'"
+n=$(differ hover menu 290 290 420 480)
+[ "$n" -ge 300 ] && ok "button 2 posts the menu ($n pixels)" || bad "button 2 changed $n pixels where the menu posts"
+[ "$(page look3)" = "ls(1)" ] && ok "button 3 on a reference follows it" || bad "after button 3 on ls(1): page is '$(page look3)'"
 n=$(differ before hover 0 509 300 524)
 [ "$n" -ge 20 ] && ok "the pointer over a reference: the status line says where it leads ($n pixels)" \
 	|| bad "the status line did not change with the pointer over a reference ($n pixels)"

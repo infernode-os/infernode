@@ -8,13 +8,15 @@ implement WmMan;
 # while a long page is set, and going elsewhere stops the layout.
 #
 # The window is Charon's, for manual pages: a bar with Back, Forward
-# and an entry, the page, a status line; the same keys and menu.
+# and an entry, the page, a status line; the same keys, menu and
+# buttons.
 # In the entry:
 #	[section ...] title ...	open the page (several matches: a list)
 #	/text  or  ?text	find forwards or backwards; Enter again, the next
 # In the page, button 1 on a link follows it: a reference (sh(1)) to
-# its page, a web address to the plumber.  A drag selects.  Button 3
-# is the menu.
+# its page, a web address to the plumber.  A drag selects.  Button 2
+# is the menu.  Button 3 is Plan 9's look: it follows the link under
+# it, or plumbs the word or the selection.
 # Keys, at the page: Up/Down, PgUp/PgDn, space, Home/End scroll;
 # Backspace or Left goes back, Right forward; Ctrl-L the entry; Ctrl-F
 # find, Ctrl-G find next; Ctrl-A select all, Ctrl-C copy; Escape back
@@ -290,7 +292,10 @@ buildui()
 		# the pointer coming onto a link, and leaving one
 		".view.t tag bind link <Enter> {send act hover %x %y}",
 		".view.t tag bind link <Leave> {send act hover}",
-		"bind .view.t <Button-3> {send act menu %X %Y}",
+		"bind .view.t <ButtonPress-2> {send act menu %X %Y}",
+		"bind .view.t <Motion-Button-2> {}",
+		"bind .view.t <ButtonRelease-3> {send act look %x %y}",
+		"bind .view.t <Motion-Button-3> {}",
 		"bind .view <Configure> {send act resized}",
 		"focus .view.t",
 	};
@@ -1000,6 +1005,9 @@ action(a: string)
 		# a click on a link follows it; the end of a drag selects
 		if(n == 3 && cmd(".view.t tag ranges sel") == "" && (l := linkat(hd tl f, hd tl tl f)) != nil)
 			follow(l);
+	"look" =>
+		if(n == 3)
+			look(hd tl f, hd tl tl f);
 	"resized" =>
 		resized();
 	}
@@ -1096,6 +1104,36 @@ linkat(x, y: string): string
 			return dests[int t[1:]];
 	}
 	return nil;
+}
+
+# Button 3: the link under it is followed; otherwise the selection, if
+# it is under the pointer, or the word is plumbed.
+look(x, y: string)
+{
+	if((l := linkat(x, y)) != nil){
+		follow(l);
+		return;
+	}
+	at := cmd(".view.t index @" + x + "," + y);
+	if(cmd(".view.t tag ranges sel") != "" &&
+	   cmd(".view.t compare sel.first <= " + at) == "1" &&
+	   cmd(".view.t compare sel.last >= " + at) == "1"){
+		plumb(cmd(".view.t get sel.first sel.last"), "");
+		return;
+	}
+	(nil, w) := sys->tokenize(at, ".");
+	if(len w != 2)
+		return;
+	c := int hd tl w;
+	line := cmd(".view.t get {" + at + " linestart} {" + at + " lineend}");
+	if(c > len line)
+		c = len line;
+	for(i := c; i > 0 && !isspace(line[i-1]); i--)
+		;
+	for(j := c; j < len line && !isspace(line[j]); j++)
+		;
+	if(i < j)
+		plumb(line[i:j], "click=" + string (c - i));
 }
 
 # Where a link leads: a page is shown here; a web address is the

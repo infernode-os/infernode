@@ -9,8 +9,8 @@ implement Fractals;
 #
 # Mouse:
 #   Button 1     drag rectangle to zoom in
-#   Button 2     show Julia set at cursor point (from Mandelbrot view)
-#   Button 3     context menu (zoom out, depth, Julia presets, etc.)
+#   Button 2     menu (zoom out, depth, Julia presets, etc.)
+#   Button 3     show Julia set at cursor point (from Mandelbrot view)
 #
 # Veltro integration: served and posted as #sfractal/fs (appfs(2);
 # tools9p mounts it at /mnt/fractal for the fractal tool):
@@ -328,7 +328,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 						restart = 1;
 					}
 				}
-			"b2" =>
+			"b3" =>
 				if(p.m) {
 					stack = (specr, p) :: stack;
 					julp = pt2real(actpt(toks), p.r);
@@ -514,8 +514,8 @@ buildui()
 		# the partial ones.
 		"bind .top.frac <Motion-Button-1> {send act b1drag %x %y}",
 		"bind .top.frac <ButtonRelease-1> {send act b1up %x %y}",
-		"bind .top.frac <Button-2> {send act b2 %x %y}",
-		"bind .top.frac <Button-3> {send act menu %X %Y}",
+		"bind .top.frac <ButtonPress-2> {send act menu %X %Y}",
+		"bind .top.frac <Button-3> {send act b3 %x %y}",
 		# The wm reshape is absorbed by Tk itself (pure-Tk apps just
 		# repack); an app with a manually sized backing image needs the
 		# geometry change delivered explicitly.  Tk only delivers

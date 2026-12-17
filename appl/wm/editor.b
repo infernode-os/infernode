@@ -49,8 +49,8 @@ implement Editor;
 #   Button 1     place cursor / select text
 #   Double-click select word
 #   Triple-click select line
-#   Button 2     paste (snarf buffer)
-#   Button 3     context menu (undo, redo, save, find, replace, ...)
+#   Button 2     menu (undo, redo, cut, copy, paste, find, save, ...)
+#   Button 3     plumb the word under it, or the selection
 #
 
 include "sys.m";
@@ -83,6 +83,10 @@ include "styxservers.m";
 	Fid, Styxserver, Navigator, Navop: import styxservers;
 
 include "lucitheme.m";
+
+include "plumbmsg.m";
+	plumbmsg: Plumbmsg;
+	Msg: import plumbmsg;
 
 include "keyboard.m";
 
@@ -311,6 +315,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	}
 
 	sys->pctl(Sys->NEWPGRP, nil);
+	plumbmsg = load Plumbmsg Plumbmsg->PATH;
+	if(plumbmsg != nil && plumbmsg->init(1, nil, 0) < 0)
+		plumbmsg = nil;
 	tkclient->init();
 
 	# Initialize document
@@ -412,8 +419,11 @@ buildui()
 		"entry .prompt -background " + c_bg + " -foreground " + c_fg,
 		"pack .status -side bottom -fill x",
 		"pack propagate . 0",
-		# B3 context menu on the text body
-		"bind .main.t <Button-3> {send act menu %X %Y}",
+		# button 2 the menu, button 3 plumbs (Plan 9's look)
+		"bind .main.t <ButtonPress-2> {send act menu %X %Y}",
+		"bind .main.t <Motion-Button-2> {}",
+		"bind .main.t <ButtonRelease-3> {send act look %x %y}",
+		"bind .main.t <Motion-Button-3> {}",
 		"bind .prompt <Key-\n> {send act promptdone}",
 	};
 	tkcmds(cmds);
@@ -452,6 +462,9 @@ handleaction(a: string)
 		endprompt();
 		promptkind = PNONE;
 		rendertext();
+	"look" =>
+		if(tl toks != nil && tl tl toks != nil)
+			look(hd tl toks, hd tl tl toks);
 	"undo" =>	doundo(); rendertext();
 	"redo" =>	doredo(); rendertext();
 	"save" =>	dosave(); rendertext();
@@ -469,6 +482,49 @@ handleaction(a: string)
 			exit;
 		}
 	}
+}
+
+# Button 3: the selection, if it is under the pointer, or the word
+# under it, to the plumber, from the file's directory
+look(x, y: string)
+{
+	if(plumbmsg == nil){
+		setstatusmsg("no plumber");
+		return;
+	}
+	at := tk->cmd(top, ".main.t index @" + x + "," + y);
+	text := "";
+	attr := "";
+	if(tk->cmd(top, ".main.t tag ranges sel") != "" &&
+	   tk->cmd(top, ".main.t compare sel.first <= " + at) == "1" &&
+	   tk->cmd(top, ".main.t compare sel.last >= " + at) == "1")
+		text = tk->cmd(top, ".main.t get sel.first sel.last");
+	else{
+		(nil, w) := sys->tokenize(at, ".");
+		if(len w != 2)
+			return;
+		c := int hd tl w;
+		line := tk->cmd(top, ".main.t get {" + at + " linestart} {" + at + " lineend}");
+		if(c > len line)
+			c = len line;
+		for(i := c; i > 0 && line[i-1] != ' ' && line[i-1] != '\t'; i--)
+			;
+		for(j := c; j < len line && line[j] != ' ' && line[j] != '\t'; j++)
+			;
+		text = line[i:j];
+		attr = "click=" + string (c - i);
+	}
+	if(text == "")
+		return;
+	dir := "";
+	if(doc.filepath != ""){
+		for(k := len doc.filepath - 1; k > 0 && doc.filepath[k] != '/'; k--)
+			;
+		dir = doc.filepath[0:k];
+	}
+	msg := ref Msg("WmEditor", "", dir, "text", attr, array of byte text);
+	if(msg.send() < 0)
+		setstatusmsg(sys->sprint("cannot plumb %s: %r", text));
 }
 
 buildmenu()
@@ -594,6 +650,14 @@ updatestatus()
 		dq = " *";
 	s := sys->sprint("%s%s    -    Ln %d, Col %d", name, dq, doc.curline+1, doc.curcol+1);
 	tk->cmd(top, ".status configure -text " + tk->quote(s));
+}
+
+# a message in the status line, shown now
+setstatusmsg(m: string)
+{
+	if(prompting || top == nil)
+		return;
+	tk->cmd(top, ".status configure -text " + tk->quote(m) + "; update");
 }
 
 # ---------- Status-bar prompt (find / goto / replace / save-as) ----------

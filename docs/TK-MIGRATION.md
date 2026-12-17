@@ -230,7 +230,9 @@ Verified empirically and reusable:
   rows (indent with spaces, prefix an expand/collapse marker); drive
   selection with `.lb curselection` / `selection set` / `see`, expand on
   `<Double-Button-1>`, and reuse the row text for the AI-context dump;
-- menus post at the pointer via `bind <Button-3> {send act menu %X %Y}`,
+- menus post at the pointer on button 2, as in Inferno's own programs
+  and Plan 9 (`bind <ButtonPress-2> {send act menu %X %Y}`); button 3
+  is look or plumb, where there is something to look at;
   with each item carrying its own action verb (`-command {send act foo}`)
   so there is no positional index to keep in sync;
 - a status strip that doubles as a prompt: pack a hidden `entry` into the

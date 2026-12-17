@@ -129,9 +129,12 @@ on a web address it sends the address to
 .IR plumber (8),
 whose rules say what shows it.
 Dragging button 1 selects text.
-Button 3 gives a menu:
+Button 2 gives a menu:
 Back, Forward, Find..., Find next, Copy, Select all, Quit.
-The window, its keys and its menu are those of
+Button 3 follows the link under it, or sends the word, or the
+selection, to
+.IR plumber (8).
+The window, its keys, its menu and its buttons are those of
 .IR charon (1).
 The keys, at the page, are:
 .TF "Backspace, Left"

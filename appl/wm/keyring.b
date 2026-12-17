@@ -16,7 +16,7 @@ implement Keyring;
 #
 # Mouse:
 #   Button 1     select key / interact with fields
-#   Button 3     context menu (add / delete / refresh)
+#   Button 2     menu (add / delete / refresh)
 # Keyboard:
 #   Tab          cycle focus between fields
 #   Enter        save key (in form) / Escape cancel / Ctrl-Q quit
@@ -195,11 +195,11 @@ buildbase()
 		"pack .status -side bottom -fill x",
 		"pack propagate . 0",
 
-		# B1 selects a key (the listbox's own); B3 raises the menu at the
+		# B1 selects a key (the listbox's own); B2 raises the menu at the
 		# pointer.  A B1 binding of {%C} ran the command "C", an error
 		# on every click: %C is no substitution of Tk's
-		"bind .top.lb <Button-3> {send act menu %X %Y}",
-		"bind . <Button-3> {send act menu %X %Y}",
+		"bind .top.lb <ButtonPress-2> {send act menu %X %Y}",
+		"bind . <ButtonPress-2> {send act menu %X %Y}",
 	};
 	tkcmds(cmds);
 	buildmenu();

@@ -2,6 +2,8 @@
 # A TLS key-exchange group (tls(2)): one module for each, loaded by
 # tls.b from DIR by whatever name it has there.  A group whose file
 # is not in the name space is not offered, accepted or chosen.
+# /dis holds SecP384r1MLKEM1024; the rest come with the bridges an
+# image carries (bridge(6)).
 #
 
 Tlsgroup: module {

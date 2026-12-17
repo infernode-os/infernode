@@ -91,6 +91,10 @@ dis/**/*.dis
 acme/dis/**/*.dis
 xenith/dis/**/*.dis
 dis/**/*.sbl
+# A bridge's tree, bridge/<name>/dis (bridge(6)): built by appl/bridge,
+# listed in the manifest by its path.
+bridge/**/*.dis
+bridge/**/*.sbl
 # installed by appl/cmd/git/mkfile
 dis/cmd/git/log.sh
 dis/cmd/git/status.sh

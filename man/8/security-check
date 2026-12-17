@@ -18,9 +18,21 @@ one record per check beginning with
 .BR WARN ,
 or
 .BR FAIL ,
-followed by a stable check identifier.
+followed by a stable check identifier;
+.B INFO
+records report a fact and do not change the result.
 .PP
-The server and agent profiles require CNSA strict mode.  All profiles reject an
+The server and agent profiles require CNSA strict mode for the native
+protocols
+.RB ( CRYPTO-CNSA ).
+TLS is reported apart
+.RB ( CRYPTO-TLS ),
+by what is bound and not by the mode: it passes where
+.B /dis/lib/crypt
+holds the core's groups, signature schemes and suites alone, and
+otherwise names the pieces that bridges add
+.RI ( bridge (6)),
+as a warning for the server and agent profiles.  All profiles reject an
 anonymous remote LLM configuration, missing configured key files, an anonymous
 LLM export mode, and a visible
 .BR /mnt/keys .
@@ -51,15 +63,17 @@ LLM backend and remote-mount authentication configuration.
 .TP
 .B /env/cnsamode
 CNSA strict-mode policy for authentication between nodes.
-TLS has its own,
-.BR /env/cnsatls ,
-which this command does not check: public servers do not offer the
-CNSA group, so strict TLS is a choice for networks whose servers are all
-your own.
+It does not decide TLS.
+.TP
+.B /dis/lib/crypt
+What TLS speaks: the core, and what the image's bridges add.
+Public servers do not offer the core's group, so an image with no
+bridge is a choice for networks whose servers are all your own.
 .TP
 .B /env/SERVE_LLM_AUTH
 Headless LLM export authentication policy, when applicable.
 .SH SEE ALSO
+.IR bridge (6),
 .IR nsaudit (1),
 .IR listen (1),
 .IR mount (1)

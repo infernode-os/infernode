@@ -4,18 +4,22 @@
 Security Systems).
 **Roadmap row:** Cryptographic foundation — CNSA 2.0, Tier 0→1.
 **Tracking:** Program epic [INFR-328]; gaps [INFR-329] (G1), [INFR-330] (G2), [INFR-331] (G3). EPIC 3 — Complete CNSA 2.0 ([`history/security-epics.md`](../history/security-epics.md)).
-**Artifact date:** 2026-06-22; revised 2026-11-23 (G4–G9: the password protocols' key establishment, auth(2)'s confirmation, the native transport's combiner, the signer's digest, the stored secrets); revised 2026-11-30 (G10–G12: TLS under the one CNSA mode, its server, its certificates).
-**Overall status:** **All in-scope CNSA 2.0 algorithm requirements Met under CNSA-strict mode.** Secrets stored in an older form are moved at their next use (§3.7).
+**Artifact date:** 2026-06-22; revised 2026-11-23 (G4–G9: the password protocols' key establishment, auth(2)'s confirmation, the native transport's combiner, the signer's digest, the stored secrets); revised 2026-11-30 (G10–G12: TLS under the one CNSA mode, its server, its certificates); revised 2026-12-07 (§3.9: TLS has no mode; it is CNSA's on an image that carries no bridge).
+**Overall status:** **All in-scope CNSA 2.0 algorithm requirements Met: by the native protocols under CNSA-strict mode, and by TLS on an image that carries no bridge (§3.9).** A machine in CNSA mode whose image carries a bridge speaks that bridge's TLS as well: `CNSAMODE` does not decide what TLS speaks. Secrets stored in an older form are moved at their next use (§3.7).
 Every applicable CNSA 2.0 algorithm is implemented natively at the required security
 category. The parameter-selection gaps are closed under one fleet-wide **CNSA mode**
 (the host `CNSAMODE` env var, or a board's `cnsamode` card file: the machine's switch,
 which Limbo programs read as `Keyring->cnsamode` and the emu also reflects into Inferno
-`/env/cnsamode`; off by default), which governs the native transport, the authentication
-programs and TLS alike (§3.9): **ML-KEM-1024** is negotiated end-to-end on both
-transports (G1 — native STS multi-node-verified; TLS client and server InferNode to
-InferNode and interop-verified vs OpenSSL) and **ML-DSA-87** is the signing default (G2).
-Until 2026-11-30 TLS was a switch of its own (`CNSATLS`, still taken, for TLS's part
-alone), and the TLS server was outside the mode (G10–G12). The **LMS/XMSS firmware-signing** item (G3) is determined **Not Applicable**
+`/env/cnsamode`; off by default), which governs the native transport and the
+authentication programs: **ML-KEM-1024** is negotiated end-to-end (G1 — native STS
+multi-node-verified) and **ML-DSA-87** is the signing default (G2).
+TLS is not under the mode. Its groups, signature schemes and cipher suites are files,
+and what a machine speaks is what its image carries (§3.9): CNSA's pieces are in `/dis`
+on every machine, the rest in bridges (`/bridge/cnsa1`, `/bridge/web`) that boot unions
+over `/dis` where the image has them. An image with no bridge speaks ML-KEM-1024 with
+P-384, TLS 1.3 and AES-256-GCM alone (TLS client and server InferNode to InferNode,
+and interop-verified vs OpenSSL), with no setting. From 2026-11-30 to 2026-12-07 TLS
+followed the mode, and before that a switch of its own; both are gone (G10–G12). The **LMS/XMSS firmware-signing** item (G3) is determined **Not Applicable**
 — InferNode has no firmware and no in-system signed-image verification; distribution
 releases are signed by a hardware YubiKey (with ML-DSA-87 available should a PQ release
 signature be required). See §3.5.
@@ -66,7 +70,7 @@ implementation and the regression test.
 |------|--------|
 | Requirement | AES with 256-bit keys |
 | Implementation | `libsec/aes.c`, AES-GCM in `libsec/aesgcm.c` (`setupAESGCMstate` accepts `keylen`; 32 = AES-256) — decl `include/libsec.h:53` |
-| In use | TLS offers `TLS_AES_256_GCM_SHA384` — `appl/lib/crypt/tls.b:209` (`defaultconfig`); in CNSA mode (§3.9) client and server take it alone (`strictcnsaconfig`, `serversuite`). The login exchange (login(6), version 3) in CNSA mode is suite 2 alone: AES-256 in counter mode for the masked value and the masked ML-KEM seed, HKDF and proofs under SHA-384, ML-KEM-1024, a 3072-bit group or larger, then `aes_256_gcm` records; outside the mode suite 1 (ChaCha20, SHA-256, ML-KEM-768, 2048 bits) is also taken — `appl/lib/login.b`, `appl/cmd/auth/logind.b`. secstore version 5 masks its ML-KEM seed with AES-256 in counter mode and seals its session with `aes_256_gcm` in every mode — `appl/lib/secstore.b` |
+| In use | TLS offers `TLS_AES_256_GCM_SHA384` — `appl/lib/crypt/tls.b:209` (`defaultconfig`); on an image that carries no bridge (§3.9) it is the one suite there is, and client and server take it alone. The login exchange (login(6), version 3) in CNSA mode is suite 2 alone: AES-256 in counter mode for the masked value and the masked ML-KEM seed, HKDF and proofs under SHA-384, ML-KEM-1024, a 3072-bit group or larger, then `aes_256_gcm` records; outside the mode suite 1 (ChaCha20, SHA-256, ML-KEM-768, 2048 bits) is also taken — `appl/lib/login.b`, `appl/cmd/auth/logind.b`. secstore version 5 masks its ML-KEM seed with AES-256 in counter mode and seals its session with `aes_256_gcm` in every mode — `appl/lib/secstore.b` |
 | Evidence | `tests/tls_crypto_test.b` (AES-GCM NIST vectors), `tests/secstore_crypto_test.b` (SGCM file encryption) |
 | Status | **Met** — AES-256-GCM available and negotiated |
 
@@ -87,9 +91,9 @@ implementation and the regression test.
 | Requirement | ML-KEM-1024 (Category 5) |
 | Implementation | `libsec/mlkem.c`, `libsec/mlkem_ntt.c`, `libsec/mlkem_poly.c`. **Both** ML-KEM-768 *and* ML-KEM-1024 keygen/encaps/decaps present (`mlkem1024_*`) — sizes per FIPS 203 (`docs/CRYPTO-MODERNIZATION.md` §8) |
 | Keyring binding | `libinterp/keyring.c` builtins (`Keyring_mlkem768_keygen` at `:3944`, ML-KEM-1024 counterparts) |
-| In use | **Native 9P/Styx STS handshake** — mutual ML-KEM (768 default, **1024 under CNSA mode**) hybridised with classical DH (`libinterp/keyring.c` `Keyring_auth`; the combiner is **SHA-512 under CNSA mode**, the ML-KEM-1024 secrets first, and SHA3-512 outside it). **login(6), version 3** — the password-authenticated exchange that issues every certificate: ML-KEM (768 for suite 1, **1024 for suite 2, the only suite in CNSA mode**) beside its Diffie-Hellman EKE, the client's encapsulation key's seed masked under the password and the DH secret, proofs and session by HKDF-SHA-384 over k ‖ z ‖ pw (`appl/lib/login.b`, `appl/cmd/auth/logind.b`, login(6)). **secstore version 5** — the PAK to the key store: **ML-KEM-1024** in every mode beside the PAK, the seed masked under the PAK's secret and the verifier, proofs and session by HKDF-SHA-384 (`appl/lib/secstore.b` PAK5, `appl/cmd/auth/secstored.b`). **TLS 1.3** — the **X25519MLKEM768** hybrid (`0x11EC`) first by default, with classical X25519/P-256/P-384 for servers without it; under CNSA-strict TLS (`/env/cnsatls`) the client offers the **SecP384r1MLKEM1024** hybrid alone (P-384 ECDH + ML-KEM-1024, `0x11ED`, `appl/lib/crypt/tls.b`). *(Until October 2026 the X25519MLKEM768 constant was `0x4588`, the decimal codepoint read as hex, and the share was never sent.)* |
+| In use | **Native 9P/Styx STS handshake** — mutual ML-KEM (768 default, **1024 under CNSA mode**) hybridised with classical DH (`libinterp/keyring.c` `Keyring_auth`; the combiner is **SHA-512 under CNSA mode**, the ML-KEM-1024 secrets first, and SHA3-512 outside it). **login(6), version 3** — the password-authenticated exchange that issues every certificate: ML-KEM (768 for suite 1, **1024 for suite 2, the only suite in CNSA mode**) beside its Diffie-Hellman EKE, the client's encapsulation key's seed masked under the password and the DH secret, proofs and session by HKDF-SHA-384 over k ‖ z ‖ pw (`appl/lib/login.b`, `appl/cmd/auth/logind.b`, login(6)). **secstore version 5** — the PAK to the key store: **ML-KEM-1024** in every mode beside the PAK, the seed masked under the PAK's secret and the verifier, proofs and session by HKDF-SHA-384 (`appl/lib/secstore.b` PAK5, `appl/cmd/auth/secstored.b`). **TLS 1.3** — the **X25519MLKEM768** hybrid (`0x11EC`) first by default, with classical X25519/P-256/P-384 for servers without it; on an image that carries no bridge (§3.9) the client offers the **SecP384r1MLKEM1024** hybrid alone (P-384 ECDH + ML-KEM-1024, `0x11ED`, `appl/lib/crypt/tls.b`). *(Until October 2026 the X25519MLKEM768 constant was `0x4588`, the decimal codepoint read as hex, and the share was never sent.)* |
 | Evidence | `tests/mlkem_test.b` (KAT + round-trip), `tests/mlkem_stress_test.b`, `tests/pqauth_test.b` (hybrid handshake, downgrade-rejected, tamper-rejected), `tests/handshake_fuzz_test.b`, `tests/cnsa_nodepair_test.sh` (the SHA-512 combiner between two CNSA nodes); `tests/login_test.b` (both suites' ML-KEM lengths, a key that is none refused, a relay changing the key, its seed or the ciphertext refused, *Logarithms*: a signer given the client's exponent, as a quantum adversary would have it, finds the DH secret of every password it tries and matches none against the client's proof but its one guess) with `tests/host/login_test.sh` (key derivation against Python); `tests/secstored_test.b` *Version5* (version 4's exchange refused, bad keys refused, CNSA mode version 5 alone) and `tests/secstore_crypto_test.b` *Pak5Vectors* with `tests/host/secstore_pak5_test.sh` (against Python) |
-| Status | **Met (CNSA mode)** — both transports negotiate **ML-KEM-1024** under CNSA mode (`CNSAMODE` for both; `CNSATLS` asks for TLS's part alone). *TLS between InferNodes:* client and server both speak SecP384r1MLKEM1024 (`tests/host/tls_cnsa_policy_test.sh`, two emulators); by default too, as the client offers it first with its share and the server prefers it. *Native STS:* `Keyring_auth` uses `mlkem1024_*`; **multi-node verified** (`tests/cnsa_nodepair_test.sh`) — two CNSA nodes complete the 1024 handshake over TCP, a mixed 1024/768 pair is rejected (no silent downgrade); `tests/pqauth_test.b` passes 11/11 in both modes. *TLS 1.3:* the client offers **SecP384r1MLKEM1024** (P-384 ECDH + ML-KEM-1024, ECDH-first combiner) — **interop-verified against OpenSSL 3.6** (`tests/tls_cnsa_hybrid_test.sh`): the hybrid handshake + application data succeed, the classical path still works, and a CNSA client refuses an X25519-only server. Default deployments use ML-KEM-768 (native) and, for TLS, SecP384r1MLKEM1024 first, X25519MLKEM768 next, classical X25519 as the fallback. Public servers do not offer SecP384r1MLKEM1024: a CNSA node reaches one only if the policy names it as an exception (§3.9). |
+| Status | **Met (CNSA mode)** — both transports negotiate **ML-KEM-1024** (`CNSAMODE` for the native transport; TLS wherever the image carries no bridge, and by preference elsewhere, §3.9). *TLS between InferNodes:* client and server both speak SecP384r1MLKEM1024 (`tests/host/tls_bound_test.sh`, two emulators); by default too, as the client offers it first with its share and the server prefers it. *Native STS:* `Keyring_auth` uses `mlkem1024_*`; **multi-node verified** (`tests/cnsa_nodepair_test.sh`) — two CNSA nodes complete the 1024 handshake over TCP, a mixed 1024/768 pair is rejected (no silent downgrade); `tests/pqauth_test.b` passes 11/11 in both modes. *TLS 1.3:* the client offers **SecP384r1MLKEM1024** (P-384 ECDH + ML-KEM-1024, ECDH-first combiner) — **interop-verified against OpenSSL 3.6** (`tests/tls_cnsa_hybrid_test.sh`): the hybrid handshake + application data succeed, the classical path still works, and a CNSA client refuses an X25519-only server. Default deployments use ML-KEM-768 (native) and, for TLS, SecP384r1MLKEM1024 first, X25519MLKEM768 next, classical X25519 as the fallback. Public servers do not offer SecP384r1MLKEM1024: a CNSA node reaches one only if the policy names it as an exception (§3.9). |
 
 ### 3.4 Signatures (general) — ML-DSA (FIPS 204) ✅
 
@@ -201,31 +205,61 @@ the system.
 
 ---
 
-### 3.9 TLS under the mode
+### 3.9 TLS: what the image carries
 
-The mode is one policy: TLS follows the switch the native handshake obeys
-(`appl/lib/crypt/tls.b` `cnsapolicy`, `man/2/tls`). It is on when the machine
-is in CNSA mode (`Keyring->cnsamode`: the host's `CNSAMODE`, a board's
-`cnsamode` card file; it holds after `NEWENV`, and no program turns it off), or
-`/env/cnsamode` or `/env/cnsatls` says so.
+TLS has no mode. Each key-exchange group, signature scheme and cipher suite is a
+module in `/dis/lib/crypt/group`, `sig` and `suite`, and `tls(2)` and X.509 offer,
+take and serve those that are there (`appl/lib/crypt/tls.b`, `x509.b`). Which are
+there is a matter of the image (`bridge(6)`):
 
-| Side | In CNSA mode |
-|------|--------------|
-| Client | Offers SecP384r1MLKEM1024 alone, TLS 1.3 alone, `TLS_AES_256_GCM_SHA384` alone, and signature schemes over SHA-384 and SHA-512 alone; refuses a server that picks anything else. The server's chain is held to CNSA's algorithms (RFC 9151 §5) on every signature and key of the path, anchor included (`X509->Usage_CNSA`: ECDSA P-384 or RSA ≥ 3072 bits, SHA-384 or SHA-512), and its CertificateVerify to P-384 with SHA-384 or RSA-PSS with SHA-384 by a key ≥ 3072 bits, a pinned key and an `insecure` config included. A client certificate it sends is P-384. |
-| Server (`tls->server`, httpd(8) `-c -k`) | Serves SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone, whatever its configured preference; signs with P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged, constant time under ctgrind); does not start with a P-256 key (`checkserver`, httpd refuses to start); asks client certificates for SHA-384 schemes alone and holds their chains to `Usage_CNSA`. |
-| Exceptions | None. A CNSA client offers and accepts the mode's TLS and nothing else, for every server; one that does not speak it is refused, and the error says the mode is why (`tls.b` `client`). A program cannot name a server to be reached outside the mode, and nothing asks the user to. The server takes none either. |
-| Outside the mode | The client offers SecP384r1MLKEM1024 first (with its share), X25519MLKEM768, X25519; the server prefers them in that order, so two InferNode machines agree on the CNSA hybrid with no setting. TLS 1.2's RSA key exchange (no forward secrecy) is not offered by default. |
+| Tree | Holds |
+|------|-------|
+| `/dis` (the core, every machine) | group SecP384r1MLKEM1024; suite `TLS_AES_256_GCM_SHA384`; signatures ECDSA P-384 with SHA-384 or SHA-512, RSA-PSS with SHA-384 and RSA PKCS #1 v1.5 with SHA-384 or SHA-512 by keys ≥ 3072 bits |
+| `/bridge/cnsa1` (CNSA 1.0, RFC 9151) | group P-384; TLS 1.2's ECDHE suites with AES-256-GCM and SHA-384 |
+| `/bridge/web` (the public Internet) | groups X25519MLKEM768, X25519, P-256; the AES-128 and ChaCha20 suites, TLS 1.2's RSA key exchange; signatures with P-256, SHA-256 or RSA-2048 |
 
-Evidence: `tests/tls_hrr_test.b` *PolicyDefault*, *PolicyCNSAMode*,
-*PolicyMachine* (what the client offers, by each switch and after
-`NEWENV`); `tests/tls_server_test.b` *P384*, *CNSAMode*,
-*CNSAChains*; `tests/host/tls_cnsa_policy_test.sh` (two emulators: CNSA httpd
-and client agree on 11ed/1302, a CNSA httpd with a P-256 key does not start, a
-CNSA client refuses a P-256 server with an error naming the mode, two default
-machines agree on 11ed); `tests/tls_cnsa_hybrid_test.sh` (against OpenSSL
-3.5+); `tests/host/ecc_test.sh` (P-384 signing, constant time).
+Boot unions each bridge the image carries over `/dis` (`emuinit`, `osinit`, through
+`rootunion(2)`). There is no list of bridges and no switch.
 
-Limit, stated: no CA issues ML-DSA certificates, so the mode's TLS certificates
+| Side | On an image that carries no bridge |
+|------|-----------------------------------|
+| Client | Offers SecP384r1MLKEM1024 alone, TLS 1.3 alone, `TLS_AES_256_GCM_SHA384` alone, and the core's signature schemes alone, whatever its caller's configuration; a server that picks anything else has picked what was not offered and is refused. Every signature on the server's chain, the anchor's included, is checked by the core's schemes (ECDSA P-384 or RSA ≥ 3072 bits, SHA-384 or SHA-512), and its CertificateVerify by P-384 with SHA-384 or RSA-PSS with SHA-384 by a key ≥ 3072 bits, a pinned key included. A client certificate it sends is P-384. |
+| Server (`tls->server`, httpd(8) `-c -k`) | Serves SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone, whatever its configured preference; signs with P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged, constant time under ctgrind); does not start with a P-256 key, there being no scheme that signs with it (`checkserver`, httpd refuses to start); asks client certificates for the core's schemes alone and checks their chains by them. |
+| Exceptions | None, and nothing to make one with: there is no code path to a piece that is not in the name space. Public servers do not offer the group, and such a machine does not reach them. |
+| With `cnsa1` as well | P-384 by HelloRetryRequest, and TLS 1.2 with ECDHE, P-384 and AES-256 (RFC 9151); still no X25519, P-256, AES-128 or ChaCha20. |
+| With every bridge | The client offers SecP384r1MLKEM1024 first (with its share), X25519MLKEM768, X25519; the server prefers them in that order, so two InferNode machines agree on the CNSA hybrid with no setting. TLS 1.2's RSA key exchange (no forward secrecy) is not offered by default. |
+
+What this changed, stated plainly:
+
+- **`CNSAMODE` (a board's `cnsamode` file) no longer decides what TLS speaks.** It is
+  the mode of the native protocols alone. A machine's TLS is CNSA's alone when its
+  image carries no bridge; a machine in CNSA mode whose image carries `web` speaks
+  X25519 and AES-128 to a peer that prefers them. `security-check(8)` reports TLS by
+  what is bound (`CRYPTO-TLS`), apart from the mode.
+- Release packages and card images do not yet copy `bridge/`: what they produce is
+  an image with no bridge. That is the strict posture, and it does not reach public
+  TLS servers until the packaging carries `bridge/web`.
+- A path checked by X.509 alone (`verify_certchain`) is held to the core's schemes for
+  every signature on it. The leaf's own key signs nothing on the path; it is the TLS
+  handshake that has no scheme for a P-256 leaf's CertificateVerify. The mode used to
+  refuse such a leaf in X.509 as well.
+- A client configured `insecure` verifies no signature, so no scheme is asked about
+  the server's key. The mode used to hold such a client to P-384 or RSA-3072 keys.
+  Its key exchange and suite are still the core's.
+
+Evidence: `tests/tls_hrr_test.b` *PolicyDefault*, *ModeNotTLS*, *CoreAlone*,
+*Cnsa1Bridge* (what the client offers by what is bound, with `/env/cnsamode` either
+way); `tests/tls_server_test.b` *P384*, *CoreAlone*, *CoreChains*;
+`tests/host/tls_bound_test.sh` (two emulators: an httpd and a client with the core
+alone agree on 11ed/1302, an httpd with a P-256 key does not start there, a client
+with the core alone refuses a P-256 server, two default machines agree on 11ed,
+`CNSAMODE=1` with every bridge reaches the P-256 server);
+`tests/tls_cnsa_hybrid_test.sh` (against OpenSSL 3.5+: the core alone, with `cnsa1`,
+with everything); `tests/host/bridge_boot_test.sh` (a root with no `bridge/` boots
+with the core alone and does not reach a public server);
+`tests/host/ecc_test.sh` (P-384 signing, constant time).
+
+Limit, stated: no CA issues ML-DSA certificates, so the core's TLS certificates
 are CNSA 1.0's (P-384, RSA-3072), RFC 9151's profile. The key establishment is
 CNSA 2.0's; the server's authentication is not yet quantum-resistant. The
 native transport's certificates are ML-DSA-87 (§3.4).
@@ -258,7 +292,7 @@ stricter, transition-safe posture.
 
 | ID | CNSA 2.0 requirement | Resolution | Tracking |
 |----|----------------------|------------|----------|
-| **G1** | **ML-KEM-1024** (Cat 5) negotiated key exchange | **Closed.** Both transports select ML-KEM-1024 under CNSA mode (native STS `if(cnsa)` keygen/encaps/decaps, `libinterp/keyring.c:1891`–`2177`; TLS client and server `SecP384r1MLKEM1024`, `appl/lib/crypt/tls.b`; the server's half from 2026-11-30, G11). No silent downgrade. Multi-node (`tests/cnsa_nodepair_test.sh`, `tests/host/tls_cnsa_policy_test.sh`) + OpenSSL-interop (`tests/tls_cnsa_hybrid_test.sh`) verified. | INFR-329 |
+| **G1** | **ML-KEM-1024** (Cat 5) negotiated key exchange | **Closed.** The native transport selects ML-KEM-1024 under CNSA mode, and TLS on an image with no bridge (§3.9) (native STS `if(cnsa)` keygen/encaps/decaps, `libinterp/keyring.c:1891`–`2177`; TLS client and server `SecP384r1MLKEM1024`, `appl/lib/crypt/tls.b`; the server's half from 2026-11-30, G11). No silent downgrade. Multi-node (`tests/cnsa_nodepair_test.sh`, `tests/host/tls_bound_test.sh`) + OpenSSL-interop (`tests/tls_cnsa_hybrid_test.sh`) verified. | INFR-329 |
 | **G2** | **ML-DSA-87** (Cat 5) across all signing surfaces | **Closed, and enforced.** Under CNSA mode `createsignerkey` makes ML-DSA-87 and refuses anything else asked for; `logind`, `signer`, `mkauthinfo`, factotum's `genkey` and `proto=sign`, and the login client each refuse a key that is not ML-DSA-87 (§3.7). `auth/signer` no longer makes a key of its own when it finds none: `createsignerkey` is the one maker. `createsignerkey -c` is the mode for that command regardless of the environment. | INFR-330 |
 | **G3** | LMS/XMSS (SP 800-208) firmware signing | **Resolved — Not Applicable** (§3.5): no firmware / in-system signed-image use case; compensating control is hardware (YubiKey) release signing, with ML-DSA-87 / SLH-DSA available. Accreditor to confirm the determination. | INFR-331 |
 | **G4** | ML-KEM-1024 in **login(6)**, which issues every certificate | **Closed.** Version 2 was a classical Diffie-Hellman EKE alone: a party with a quantum computer and a recording of a login whose signer's part it took could test every password. Version 3 runs ML-KEM beside it (1024 in CNSA mode, the mode's only suite), the seed masked under the password and the DH secret, proofs and session from both by HKDF-SHA-384; version 2 is refused at both ends (`appl/lib/login.b`, `appl/cmd/auth/logind.b`, login(6); `tests/login_test.b`, `tests/host/login_test.sh`). | — |
@@ -268,9 +302,9 @@ stricter, transition-safe posture.
 | **G8** | SHA-384 for **signer(8)'s operator digest** | **Closed** for ML-DSA and SLH-DSA signers (`appl/cmd/auth/signer.b`, signer(8)). | — |
 | **G9** | SHA-384 for the **stored secrets** made from passwords | **Closed.** An account's secret (keys(6)) is PBKDF2-HMAC-SHA-384 salted by its name, moved at its next login (`Login->secret`; `tests/login_test.b` *Migration*, `tests/passwd_test.b` *OldForm*). secstore version 6: its verifier and the files' keys from a root of PBKDF2-HMAC-SHA-384, the files SGCM3 (keys by HMAC-SHA-384), second-factor key slots wrapped under HMAC-SHA-384, all moved at the next use (`appl/lib/secstore.b` `connect6`, `openfile`; `appl/lib/twofaslot.b`; `tests/secstored_test.b` *Version6*, `tests/twofaslot_test.b` *OldSlotMoved*, `tests/secstore_crypto_test.b`, `tests/host/secstore_pak5_test.sh` against hashlib). factotum's key file FKEY2 (PBKDF2-HMAC-SHA-384), FKEY1 rewritten when read (`tests/host/factotum_persist_test.sh`). httpd(8)'s password lines `pbkdf2-sha384`, the old refused in CNSA mode (`tests/host/httpd_auth_test.sh`). createuser wrote the password's SHA-1, which no login took; it writes the new form. Secrets still in the old form are moved at their next use (§3.7). | — |
 
-| **G10** | One CNSA mode for **TLS** | **Closed.** `CNSAMODE` alone left TLS classical: a CNSA node spoke X25519 to anyone, its own TLS server included. TLS now follows the machine's switch, `/env/cnsamode` or `/env/cnsatls` (§3.9); a server that does not speak the mode's TLS is refused. | — |
-| **G11** | The **TLS server** in the mode | **Closed.** `tls->server` offered no SecP384r1MLKEM1024, any suite and a P-256 key in every mode, so a CNSA client could not reach an InferNode server at all. It now has the CNSA hybrid (preferred by default), P-384 keys and signatures, and in the mode serves the mode's alone (§3.9). | — |
-| **G12** | CNSA's algorithms for **TLS certificates** | **Closed for CNSA 1.0's algorithms.** Under `CNSATLS` the chain took RSA-2048, P-256 and SHA-256. Paths and CertificateVerify are now held to RFC 9151 §5 (`X509->Usage_CNSA`). ML-DSA in X.509 waits on CAs issuing it (§3.9). | — |
+| **G10** | One CNSA mode for **TLS** | **Closed, by other means.** `CNSAMODE` alone left TLS classical: a CNSA node spoke X25519 to anyone, its own TLS server included. From 2026-11-30 TLS followed the mode; since 2026-12-07 it has none, and is CNSA's alone where the image carries no bridge (§3.9). `CNSAMODE` does not decide it. | — |
+| **G11** | The **TLS server** in the mode | **Closed.** `tls->server` offered no SecP384r1MLKEM1024, any suite and a P-256 key in every mode, so a CNSA client could not reach an InferNode server at all. It now has the CNSA hybrid (preferred by default), P-384 keys and signatures, and on an image with no bridge serves those alone (§3.9). | — |
+| **G12** | CNSA's algorithms for **TLS certificates** | **Closed for CNSA 1.0's algorithms.** A strict client's chain once took RSA-2048, P-256 and SHA-256. With the core alone every signature on a path and the CertificateVerify is checked by RFC 9151 §5's schemes, there being no others (§3.9). ML-DSA in X.509 waits on CAs issuing it (§3.9). | — |
 
 None of G1–G3 require architectural change; G1/G2 are selection of already-implemented
 Category-5 parameters. Per project policy these are scoped and reviewed as their own

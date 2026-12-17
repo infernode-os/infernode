@@ -302,7 +302,10 @@ lines in place of the kernel's, and no section:
 
 **The kernel**: `bcm2837-kernel.img`, on the card as **`infernode8.img`**.
 
-**Userspace**, from a built tree: `dis/`, `lib/`, `fonts/`, `icons/`, and
+**Userspace**, from a built tree: `dis/`, `bridge/` (the tree's bridges,
+`bridge/cnsa1` and `bridge/web`, which boot unions over `/dis`; a card
+without `bridge/web` speaks TLS to no public server: `bridge(6)`),
+`lib/`, `fonts/`, `icons/`, and
 `usr/inferno` (the machine's writable home: secstore accounts,
 keyrings). It must exist: the first boot makes its secstore account in
 `usr/inferno/secstore/`. `mkpiimage.sh` copies the tree's, profile and
@@ -626,7 +629,7 @@ bench machine depending on what these say. All are optional.
 
 | file | format | effect |
 |-|-|-|
-| `rootpath` | lines: `local`, `net tcp!host!port`, or `gefs part` | Where userspace comes from, applied top to bottom. `local` unions the card's `dis/ lib/ fonts/ icons/` *after* the kernel's recovery root and binds `usr/` writable over `/usr`. `net …` mounts a Styx server (**no authentication**) on `/n/remote` and does the same from there. `gefs nvme0p3` starts gefs(4) (in the kernel) on `#S/nvme0p3`, mounts it on `/n/gefs` (adm tree `/n/gefs.adm`, snapshots `/n/dump`) and does the same from there; fill it with `sh -n /n/dos/dis/disk/gefsroot nvme0p3`. The first source with a `usr/` has `/usr`. Absent = `local`. |
+| `rootpath` | lines: `local`, `net tcp!host!port`, or `gefs part` | Where userspace comes from, applied top to bottom. `local` unions the card's `dis/ lib/ fonts/ icons/` *after* the kernel's recovery root, each `bridge/*/dis` it carries after `/dis`, and binds `usr/` writable over `/usr`. `net …` mounts a Styx server (**no authentication**) on `/n/remote` and does the same from there. `gefs nvme0p3` starts gefs(4) (in the kernel) on `#S/nvme0p3`, mounts it on `/n/gefs` (adm tree `/n/gefs.adm`, snapshots `/n/dump`) and does the same from there; fill it with `sh -n /n/dos/dis/disk/gefsroot nvme0p3`. The first source with a `usr/` has `/usr`. Absent = `local`. |
 | `skiplogon` | existence only | The desktop starts without `wm/logon`, factotum or secstore. Keys will not persist. Delete it for the login screen. |
 | `cnsamode` | existence only | CNSA 2.0 strict authentication: every authenticated connection (mount, `listen`, `cpu`, the cpu listener) uses ML-KEM-1024 instead of ML-KEM-768, as `CNSAMODE` does for the hosted emulator, so the board can be one of a CNSA-mode fleet. Every node must agree; a mixed pair fails, and the error says which side is in CNSA mode. Read straight after the card is mounted, before anything can authenticate; it throws the kernel's one-way switch (`cnsamode on` on `/dev/sysctl`) and sets `/env/cnsamode` for `createsignerkey` and `signer`. TLS follows the same switch: SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone, with CNSA's certificate algorithms. Absent = ML-KEM-768. See [CRYPTO-MODERNIZATION.md](CRYPTO-MODERNIZATION.md). |
 | `strictlink` | existence only | Strict linking: the kernel refuses to link a module that has no type digests (dis(6)) instead of checking it by its 32-bit signatures, as `emu -L` does. Everything on a card built from this tree has them; a module copied on from an older build must be rebuilt. Read after `cnsamode`; it writes `1` to `/dev/strictlink`, the kernel's one-way switch. Absent = modules without digests still link. |

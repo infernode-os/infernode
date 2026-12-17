@@ -1,0 +1,9 @@
+<$ROOT/mkconfig
+
+# A bridge is a tree beside /dis that boot unions over it if the image
+# carries it (bridge(6)): bridge/<name>/dis, built here.
+DIRS=\
+	cnsa1\
+	web\
+
+<$ROOT/mkfiles/mksubdirs

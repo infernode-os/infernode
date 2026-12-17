@@ -59,7 +59,6 @@ VCtx: adt {
 	stores:	int;	# the stores and /dev/time, not these
 	work:	int;	# signatures left to check in the search for a path
 	usage:	int;	# Usage_*: what the path is for
-	cnsa:	int;	# Usage_CNSA was asked: the mode's signature schemes alone (Tlssig->CNSA)
 };
 
 # A path search may check at most this many signatures: a chain of
@@ -417,7 +416,7 @@ check_revoked(cert: ref Certificate, issuer: ref Certificate, ix: ref Xinfo, ctx
 					return (1, "CRL signed by a CA whose keyUsage lacks cRLSign: " + entry.crl.issuer.tostring());
 				if(--ctx.work < 0)
 					return (1, "certificate path: too many signatures to check");
-				(ok, nil) := verify_issued(entry.signed, issuer, 0);
+				(ok, nil) := verify_issued(entry.signed, issuer);
 				if(!ok)
 					return (1, "CRL not signed by its issuer: " + entry.crl.issuer.tostring());
 			}
@@ -463,7 +462,7 @@ crlof(crlder: array of byte, cader: array of byte): (int, string)
 			return (0, "certificate: " + xerr);
 		if(x.ku && !(x.usage & KeyUsage_CRLSign))
 			return (0, "CRL signed by a CA whose keyUsage lacks cRLSign: " + crl.issuer.tostring());
-		(ok, nil) := verify_issued(s, c, 0);
+		(ok, nil) := verify_issued(s, c);
 		if(!ok)
 			return (0, "CRL not signed by its issuer: " + crl.issuer.tostring());
 		return (1, nil);
@@ -488,7 +487,7 @@ rootsigned(entry: ref CRLEntry, ctx: ref VCtx): (int, string)
 			continue;
 		if(--ctx.work < 0)
 			return (0, "certificate path: too many signatures to check");
-		(ok, nil) := verify_issued(entry.signed, tr.cert, 0);
+		(ok, nil) := verify_issued(entry.signed, tr.cert);
 		if(ok)
 			return (1, nil);
 	}
@@ -578,7 +577,7 @@ parse:
 Signed.verify(s: self ref Signed, pk: ref PublicKey): int
 {
 	{
-		(ok, nil) := sigverify(s, pkspki(pk), 0);
+		(ok, nil) := sigverify(s, pkspki(pk));
 		return ok;
 	} exception {
 	"*" =>
@@ -619,7 +618,6 @@ DERNULL := array [] of {byte 16r05, byte 16r00};
 Sig: adt {
 	name:	string;		# its file's, for messages
 	oid:	string;		# the signature algorithm it verifies, as text; nil if none
-	cnsa:	int;		# CNSA mode takes it (Tlssig->CNSA)
 	m:	Tlssig;
 };
 sigs: list of ref Sig;		# in the order of their names
@@ -652,42 +650,25 @@ loadsigs()
 		if(e != nil)
 			continue;
 		n = n[0:len n-4];
-		sigs = ref Sig(n, m->oid(), named(Tlssig->CNSA, n), m) :: sigs;
+		sigs = ref Sig(n, m->oid(), m) :: sigs;
 	}
 }
 
-# Is word one of the words of s, which blanks separate?
-named(s, word: string): int
-{
-	for(i := 0; i < len s; i++) {
-		for(j := i; j < len s && s[j] != ' '; j++)
-			;
-		if(s[i:j] == word)
-			return 1;
-		i = j;
-	}
-	return 0;
-}
-
-# The schemes that verify algorithm oid, in their order: in CNSA mode
-# (Usage_CNSA) the mode's alone.
-sigsfor(oid: string, cnsa: int): list of ref Sig
+# The schemes that verify algorithm oid, in their order.
+sigsfor(oid: string): list of ref Sig
 {
 	r, l: list of ref Sig;
 	for(l = sigs; l != nil; l = tl l)
-		if((hd l).oid == oid && (!cnsa || (hd l).cnsa))
+		if((hd l).oid == oid)
 			r = hd l :: r;
 	for(l = nil; r != nil; r = tl r)
 		l = hd r :: l;
 	return l;
 }
 
-nosig(oid: string, cnsa: int): string
+nosig(oid: string): string
 {
-	s := "no signature scheme is available for ";
-	if(cnsa)
-		s = "CNSA mode: no signature scheme of the mode's (" + Tlssig->CNSAWHAT + ") is available for ";
-	return s + oid + ": none loaded from " + Tlssig->DIR + nosigwhy;
+	return "no signature scheme is available for " + oid + ": none loaded from " + Tlssig->DIR + nosigwhy;
 }
 
 # A scheme's answers: nil, or why not.  Whatever a scheme does with
@@ -720,23 +701,23 @@ keyask(p: ref Sig, spki: array of byte): string
 # Is s's signature the key's whose SubjectPublicKeyInfo is spki?  The
 # one place a signature is checked, for Signed.verify and for the
 # path: (1, "") or (0, why).  The algorithm is the one s names, and
-# the signature good if a scheme that is there for it says so (in
-# CNSA mode, a scheme of the mode's).  Anything else does not verify.
+# the signature good if a scheme that is there for it says so.
+# Anything else does not verify.
 #
 # The algorithm's parameters are NULL or absent: RFC 4055 5 has NULL
 # for the RSA ones, RFC 5758 3.2 none for ECDSA, and CAs have written
 # each both ways; anything else there is refused.
 
-sigverify(s: ref Signed, spki: array of byte, cnsa: int): (int, string)
+sigverify(s: ref Signed, spki: array of byte): (int, string)
 {
 	if(s == nil || s.alg == nil || s.alg.oid == nil || spki == nil)
 		return (0, "nothing to verify");
 	oid := s.alg.oid.tostring();
 	if(s.alg.parameter != nil && !bytesequal(s.alg.parameter, DERNULL))
 		return (0, "signature algorithm " + oid + " with parameters");
-	l := sigsfor(oid, cnsa);
+	l := sigsfor(oid);
 	if(l == nil)
-		return (0, nosig(oid, cnsa));
+		return (0, nosig(oid));
 	# the signature is a BIT STRING's content: its count of unused
 	# bits, none, then the signature as its scheme has it
 	if(len s.signature < 2 || int s.signature[0] != 0)
@@ -744,7 +725,7 @@ sigverify(s: ref Signed, spki: array of byte, cnsa: int): (int, string)
 	sig := s.signature[1:];
 	# Why not, if no scheme says so: by one that takes the key (the
 	# signature is not the key's), else by the first (the key is none
-	# of theirs: in CNSA mode, none of the mode's)
+	# of theirs)
 	first, taken: string;
 	for(c := l; c != nil; c = tl c) {
 		p := hd c;
@@ -754,13 +735,11 @@ sigverify(s: ref Signed, spki: array of byte, cnsa: int): (int, string)
 		e = p.name + ": " + e;
 		if(first == nil)
 			first = e;
-		if(taken == nil && (tl l != nil || cnsa) && keyask(p, spki) == nil)
+		if(taken == nil && tl l != nil && keyask(p, spki) == nil)
 			taken = e;
 	}
 	if(taken != nil)
 		return (0, taken);
-	if(cnsa)
-		return (0, "CNSA mode: " + first);
 	return (0, first);
 }
 
@@ -1974,7 +1953,7 @@ verify_certchain(cs: list of array of byte, usage: int): (int, string)
 	# of a handshake with nothing to catch an exception: whatever goes
 	# wrong in here is a chain that did not verify.
 	{
-		return verify_chain(cs, ref VCtx(nil, nil, 0, 1, MAXWORK, usage & ~Usage_CNSA, usage & Usage_CNSA));
+		return verify_chain(cs, ref VCtx(nil, nil, 0, 1, MAXWORK, usage));
 	} exception e {
 	"*" =>
 		return (0, "certificate chain: internal error: " + e);
@@ -2024,7 +2003,7 @@ verify_certchain_roots(cs: list of array of byte, roots: list of array of byte,
 verify_roots(cs: list of array of byte, roots: list of array of byte,
 	crls: list of array of byte, now: int, usage: int): (int, string)
 {
-	ctx := ref VCtx(nil, nil, now, 0, MAXWORK, usage & ~Usage_CNSA, usage & Usage_CNSA);
+	ctx := ref VCtx(nil, nil, now, 0, MAXWORK, usage);
 	for(r := roots; r != nil; r = tl r) {
 		(serr, s) := Signed.decode(hd r);
 		if(serr != "")
@@ -2061,7 +2040,7 @@ verify_roots(cs: list of array of byte, roots: list of array of byte,
 				(x, xerr) := certinfo((hd t).cert, (hd t).signed.tobe_signed);
 				if(xerr != nil || x.ku && !(x.usage & KeyUsage_CRLSign))
 					continue;
-				(ok, nil) := verify_issued(s, (hd t).cert, 0);
+				(ok, nil) := verify_issued(s, (hd t).cert);
 				signed = ok;
 			}
 		ctx.crls = ref CRLEntry(s, crl, signed) :: ctx.crls;
@@ -2145,8 +2124,6 @@ verify_leaf(leaf: ref Node, pool: list of ref Node, ctx: ref VCtx): (int, string
 		return (0, "certificate: " + xerr + ": " + leaf.c.subject.tostring());
 	if(!validat(leaf.c.validity, ctxnow(ctx)))
 		return (0, "certificate expired or not yet valid: " + leaf.c.subject.tostring());
-	if(ctx.cnsa && (e := cnsakey(leaf.c)) != nil)
-		return (0, "CNSA mode: " + e + ": " + leaf.c.subject.tostring());
 	return findpath(leaf, pool, 0, leaf :: nil, ctx);
 }
 
@@ -2186,7 +2163,7 @@ findpath(n: ref Node, pool: list of ref Node, depth: int, path: list of ref Node
 		}
 		if(--ctx.work < 0)
 			return (0, "certificate path: too many signatures to check");
-		(ok, err) := verify_issued(n.s, tr.cert, ctx.cnsa);
+		(ok, err) := verify_issued(n.s, tr.cert);
 		if(ok) {
 			# n's revocation, by the CRLs of the issuer just found
 			# (the leaf's was asked before any issuer was known, of
@@ -2216,7 +2193,7 @@ findpath(n: ref Node, pool: list of ref Node, depth: int, path: list of ref Node
 		if(err == nil) {
 			if(--ctx.work < 0)
 				return (0, "certificate path: too many signatures to check");
-			(ok, e) := verify_issued(n.s, cand.c, ctx.cnsa);
+			(ok, e) := verify_issued(n.s, cand.c);
 			if(!ok)
 				err = e;
 		}
@@ -3140,51 +3117,16 @@ gn_text(g: ref GName): string
 	return "a name of form " + gn_form(g.form);
 }
 
-# CNSA mode's rule for a key on a path that signs nothing on it, the
-# leaf's: one that a scheme of the mode's takes (Tlssig->CNSA).  nil,
-# or why not.  The issuers' keys are held to the same by the schemes
-# that check their signatures.
-cnsakey(c: ref Certificate): string
-{
-	spki: array of byte;
-	if(c.subject_pkinfo != nil)
-		spki = c.subject_pkinfo.der;
-	why: list of string;
-	n := 0;
-	for(l := sigs; l != nil; l = tl l) {
-		if(!(hd l).cnsa)
-			continue;
-		n++;
-		e := keyask(hd l, spki);
-		if(e == nil)
-			return nil;
-		for(w := why; w != nil && hd w != e; w = tl w)
-			;
-		if(w == nil)
-			why = e :: why;
-	}
-	if(n == 0)
-		return "no signature scheme of the mode's (" + Tlssig->CNSAWHAT + ") is loaded from " + Tlssig->DIR + nosigwhy;
-	s := "";
-	for(; why != nil; why = tl why) {
-		if(s != "")
-			s = "; " + s;
-		s = hd why + s;
-	}
-	return "a key no signature scheme of the mode's takes (" + s + ")";
-}
-
 # Verify that child was signed by the key in issuer, whether the
 # issuer is an intermediate or a root of the store. Fails closed.
 # The signature's scheme has the rule for the issuer's key (for RSA,
 # one PKCS->decode_rsapubkey takes: at least 2048 bits with an odd
-# exponent of 3 or more).  With cnsa, CNSA mode's rule for one
-# signature on a path: by a scheme of the mode's.
-verify_issued(child: ref Signed, issuer: ref Certificate, cnsa: int): (int, string)
+# exponent of 3 or more).
+verify_issued(child: ref Signed, issuer: ref Certificate): (int, string)
 {
 	if(issuer == nil || issuer.subject_pkinfo == nil)
 		return (0, "issuer key: none");
-	return sigverify(child, issuer.subject_pkinfo.der, cnsa);
+	return sigverify(child, issuer.subject_pkinfo.der);
 }
 
 ## Certificate Revocation List (CRL)

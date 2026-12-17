@@ -79,6 +79,12 @@ Dis libraries
 Dis commands that run under
 .IR wm (1).
 .TP
+.BI /bridge/ name /dis
+A bridge: Dis modules laid out as
+.B /dis
+is, unioned over it at boot where the image carries them
+.RI ( bridge (6)).
+.TP
 .B /man
 Manual pages.
 .TP

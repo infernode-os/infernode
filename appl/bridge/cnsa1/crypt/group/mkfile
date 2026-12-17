@@ -1,0 +1,15 @@
+<$ROOT/mkconfig
+
+TARG=\
+	secp384r1.dis\
+
+MODULES=
+
+SYSMODULES= \
+	keyring.m\
+	sys.m\
+	tlsgroup.m\
+
+DISBIN=$ROOT/bridge/cnsa1/dis/lib/crypt/group
+
+<$ROOT/mkfiles/mkdis

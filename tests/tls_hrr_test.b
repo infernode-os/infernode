@@ -36,6 +36,12 @@ implement TLSHRRTest;
 # they are looked for; and a client whose versions leave it no suite
 # of those that are there sends nothing, and says that.
 #
+# And what the image carries (bridge(6)): in a name space with the
+# core alone (tests/bridgens.b), the ClientHello offers one group,
+# one suite, TLS 1.3 and the core's signature schemes, whatever
+# /env/cnsamode says; with the cnsa1 bridge as well, P-384 and TLS
+# 1.2's AES-256 suites beside them and nothing of the web's.
+#
 
 include "sys.m";
 	sys: Sys;
@@ -1117,32 +1123,117 @@ testPolicyDefault(t: ref T)
 		t.assert(hd l != 16r009C && hd l != 16r009D, sys->sprint("no RSA key exchange suite offered: %04x", hd l));
 }
 
-# CNSA mode is one switch: /env/cnsamode governs TLS as it governs the
-# native transport, and /env/cnsatls asks for TLS's part alone
-testPolicyCNSAMode(t: ref T)
+# TLS has no mode: /env/cnsamode is the native protocols', and a
+# ClientHello is the same with it set
+testModeNotTLS(t: ref T)
 {
 	setenv("cnsamode", "1");
-	strict(t, hellofor(t, "test.example.com"), "/env/cnsamode");
+	relaxed(t, hellofor(t, "test.example.com"), "/env/cnsamode 1");
 	setenv("cnsamode", nil);
-	setenv("cnsatls", "1");
-	strict(t, hellofor(t, "test.example.com"), "/env/cnsatls");
-	setenv("cnsatls", nil);
-	relaxed(t, hellofor(t, "test.example.com"), "neither");
+	relaxed(t, hellofor(t, "test.example.com"), "without it");
 }
 
-# The machine's switch (the host's CNSAMODE) holds in a program that has
-# made an environment of its own, which has no /env/cnsamode.
-# tests/host/tls_cnsa_policy_test.sh runs this with CNSAMODE=1.
-testPolicyMachine(t: ref T)
+Bridgens: module
 {
-	if(!kr->cnsamode())
-		t.skip("the machine is not in CNSA mode (run with CNSAMODE=1)");
-	sys->pctl(Sys->NEWENV, nil);
-	t.assert(sys->open("/env/cnsamode", Sys->OREAD) == nil, "a new environment has no /env/cnsamode");
-	strict(t, hellofor(t, "test.example.com"), "in a new environment");
-	setenv("cnsatls", "0");
+	init:	fn(nil: ref Draw->Context, argv: list of string);
+};
+
+# In a name space of its own with these bridges alone over /dis
+# (tests/bridgens.b: none, the core alone), a TLS and an X509 loaded
+# there: its ClientHello, its client's and its server's errors, what
+# becomes of the two chains, and of clients held to one version.
+bound(names: list of string, r: chan of ref Absent)
+{
+	a := ref Absent;
+	{
+		if(sys->pctl(Sys->FORKNS, nil) < 0)
+			a.err = sys->sprint("pctl FORKNS: %r");
+		else if((b := load Bridgens "/dis/tests/bridgens.dis") == nil)
+			a.err = sys->sprint("load /dis/tests/bridgens.dis: %r");
+		else {
+			b->init(nil, "bridgens" :: names);
+			(a.rsa, a.ec, a.err) = chains();
+		}
+		if(a.err == nil) {
+			m := load TLS TLS->PATH;
+			if(m == nil)
+				a.err = sys->sprint("load TLS: %r");
+			else
+				a.err = m->init();
+			if(a.err == nil)
+				tryclient(m, a);
+			if(a.err == nil) {
+				(a.sent13, a.only13) = narrowed(m, TLS->TLS13, TLS->TLS13);
+				(a.sent12, a.only12) = narrowed(m, TLS->TLS12, TLS->TLS12);
+				# a server with a P-256 key, and nobody to answer
+				sc := ref TLS->ServerConfig;
+				sc.certs = array [10] of {* => byte 16r30} :: nil;
+				sc.key = array [32] of {* => byte 1};
+				p := array [2] of ref Sys->FD;
+				if(sys->pipe(p) < 0)
+					a.err = sys->sprint("pipe: %r");
+				else {
+					p[1] = nil;
+					(nil, a.serr) = m->server(p[0], sc);
+				}
+			}
+		}
+	} exception e {
+	"*" =>
+		a.err = "exception: " + e;
+	}
+	r <-= a;
+}
+
+bridged(t: ref T, names: list of string): ref Absent
+{
+	r := chan of ref Absent;
+	spawn bound(names, r);
+	a := <-r;
+	if(a.err != nil)
+		t.fatal("could not try it: " + a.err);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	return a;
+}
+
+# The core alone, as a machine whose image carries no bridge has it:
+# SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384, TLS 1.3 and the schemes
+# with SHA-384 or SHA-512, and nothing else offered, with no setting
+# that says so and /env/cnsamode saying otherwise.  A client held to
+# TLS 1.2 sends nothing; a chain with a 2048-bit RSA key or a P-256
+# signature does not verify; a server with a P-256 key does not start.
+testCoreAlone(t: ref T)
+{
 	setenv("cnsamode", "0");
-	strict(t, hellofor(t, "test.example.com"), "with the flags written 0");
+	a := bridged(t, nil);
+	setenv("cnsamode", nil);
+	strict(t, a.h, "the core alone");
+	t.assert(listeq(a.h.versions, TLS->TLS13 :: nil), "supported_versions TLS 1.3 alone:" + groupstr(a.h.versions));
+	t.asserteq(len share(a.h, CNSAHYB), 97 + 1568, "the share: a P-384 point and an ML-KEM-1024 key");
+	t.assert(a.sent13, "a client held to TLS 1.3 sends its ClientHello: " + a.only13);
+	t.assert(!a.sent12 && nosuite(a.only12), "a client held to TLS 1.2 sends nothing, having no suite for it: " + a.only12);
+	t.assert(a.rsa != nil && contains(a.rsa, "under 3072 bits"), "a chain under a 2048-bit RSA root is refused for its key: " + a.rsa);
+	t.assert(nosig(a.ec) && contains(a.ec, "1.2.840.10045.4.3.2"), "one signed by P-256 with SHA-256 has no scheme to be checked by: " + a.ec);
+	t.assert(contains(a.serr, "no signature scheme signs with the server's key"), "a server with a P-256 key does not start: " + a.serr);
+	# and this name space is as it was
+	relaxed(t, hellofor(t, "test.example.com"), "outside it");
+}
+
+# With the cnsa1 bridge as well (CNSA 1.0, RFC 9151): P-384 beside the
+# hybrid, with no share until a server asks for one, and TLS 1.2 with
+# its two AES-256 suites; no X25519, no P-256, no AES-128, no ChaCha20
+testCnsa1Bridge(t: ref T)
+{
+	a := bridged(t, "cnsa1" :: nil);
+	t.assert(listeq(a.h.groups, CNSAHYB :: P384 :: nil), "supported_groups 11ed 0018:" + groupstr(a.h.groups));
+	t.assert(listeq(sharegroups(a.h), CNSAHYB :: nil), "the CNSA hybrid's share alone:" + groupstr(sharegroups(a.h)));
+	t.assert(listeq(suitelist(a.h), AES256 :: 16rC02C :: 16rC030 :: nil), "cipher_suites 1302 c02c c030:" + groupstr(suitelist(a.h)));
+	t.assert(listeq(a.h.versions, TLS->TLS12 :: TLS->TLS13 :: nil), "both versions:" + groupstr(a.h.versions));
+	t.assert(listeq(a.h.sigalgs, 16r0503 :: 16r0805 :: 16r0501 :: 16r0601 :: nil), "the core's signatures alone:" + groupstr(a.h.sigalgs));
+	t.assert(a.sent12, "a client held to TLS 1.2 sends its ClientHello: " + a.only12);
+	t.assert(nosig(a.ec), "a chain signed by P-256 still has no scheme: " + a.ec);
+	t.assert(contains(a.serr, "no signature scheme signs with the server's key"), "a server with a P-256 key still does not start: " + a.serr);
 }
 
 # ================================================================
@@ -1164,7 +1255,6 @@ Absent: adt {
 	v12:	string;		# to a TLS 1.2 server choosing a TLS 1.2 suite
 	v12own:	string;		# to one choosing, under TLS 1.2, the suite the client put first
 	v13:	string;		# to a TLS 1.3 server choosing TLS_AES_128_GCM_SHA256
-	cnsa:	string;		# and in CNSA mode
 	# and of a client whose versions are narrowed: whether it sent a
 	# ClientHello, and its error
 	sent13:	int;		# one that takes nothing below TLS 1.3
@@ -1317,11 +1407,6 @@ trysuites(m: TLS, a: ref Absent)
 		a.v12own = scripted(m, sc);
 	}
 	a.v13 = scripted(m, ref Scenario(0, AES128, 0, nil, 0, 0, 0, 0, X25519, 0, 0));
-	b := ref Absent;
-	setenv("cnsatls", "1");
-	tryclient(m, b);
-	setenv("cnsatls", nil);
-	a.cnsa = b.cerr;
 	(a.sent13, a.only13) = narrowed(m, TLS->TLS13, TLS->TLS13);
 	(a.sent12, a.only12) = narrowed(m, TLS->TLS12, TLS->TLS12);
 }
@@ -1508,8 +1593,6 @@ testSuiteAlone(t: ref T)
 		"a TLS 1.2 ServerHello with the suite offered is refused for the version: " + a.v12own);
 	t.assert(contains(a.v13, "unsupported suite 0x1301"), "TLS_AES_128_GCM_SHA256, not there, is not taken from a TLS 1.3 server: " + a.v13);
 	t.assert(!nosuite(a.serr), "a server has a suite, and gets as far as reading: " + a.serr);
-	# it is CNSA mode's suite: the mode's ClientHello is sent
-	t.assert(!nosuite(a.cnsa), "CNSA mode has its suite: " + a.cnsa);
 	t.assert(a.sent13, "a client held to TLS 1.3 sends its ClientHello: " + a.only13);
 	t.assert(!a.sent12 && nosuite(a.only12) && contains(a.only12, "for the TLS versions the configuration allows (0x0303 to 0x0303)"),
 		"a client held to TLS 1.2 sends nothing, and says no suite is available for its versions: " + a.only12);
@@ -1518,7 +1601,7 @@ testSuiteAlone(t: ref T)
 # Suites of TLS 1.2 alone: offered in the order of preference
 # (TLS_RSA_* is there and not offered), with no TLS 1.3; a TLS 1.3
 # ServerHello is refused; a server, TLS 1.3's alone, has no suite,
-# nor has CNSA mode, nor a client held to TLS 1.3
+# nor has a client held to TLS 1.3
 testSuite12(t: ref T)
 {
 	a := absent(t, Tlssuite->DIR, "rsa-aes-128-gcm-sha256" :: "ecdhe-ecdsa-aes-256-gcm-sha384" ::
@@ -1529,9 +1612,6 @@ testSuite12(t: ref T)
 	t.assert(!member(a.h.versions, TLS->TLS13), "TLS 1.3 is not offered:" + groupstr(a.h.versions));
 	t.assert(contains(a.v13, "unsupported suite 0x1301"), "a TLS 1.3 ServerHello is refused: " + a.v13);
 	t.assert(nosuite(a.serr), "a server says no cipher suite is available, and where they are looked for: " + a.serr);
-	# the mode's words, as its want of a signature scheme has them
-	t.assert(contains(a.cnsa, "CNSA mode: no cipher suite of the mode's (" + Tlssuite->CNSAWHAT + ") is available") &&
-		contains(a.cnsa, Tlssuite->DIR), "CNSA mode says its suite is not there, and where it is looked for: " + a.cnsa);
 	t.assert(a.sent12, "a client held to TLS 1.2 sends its ClientHello: " + a.only12);
 	t.assert(!a.sent13 && nosuite(a.only13) && contains(a.only13, "for the TLS versions the configuration allows (0x0304 to 0x0304)"),
 		"a client held to TLS 1.3 sends nothing, and says no suite is available for its versions: " + a.only13);
@@ -1594,26 +1674,23 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(sys->fildes(2), "TLS init failed: %s\n", terr);
 		raise "fail:TLS init";
 	}
-	# the scripted server's first ClientHello check assumes the default
-	# key shares, which CNSA mode would change
-	sys->remove("/env/cnsatls");
-	sys->remove("/env/cnsamode");
-
-	machine := 0;
+	onlybound := 0;
 	for(a := args; a != nil; a = tl a)
 		if(hd a == "-v")
 			testing->verbose(1);
-		else if(hd a == "-machine")
-			machine = 1;	# the machine's switch alone (tests/host/tls_cnsa_policy_test.sh)
-	if(machine) {
-		run("PolicyMachine", testPolicyMachine);
+		else if(hd a == "-bound")
+			onlybound = 1;	# what is bound alone (tests/host/tls_bound_test.sh)
+	if(onlybound) {
+		run("ModeNotTLS", testModeNotTLS);
+		run("CoreAlone", testCoreAlone);
+		run("Cnsa1Bridge", testCnsa1Bridge);
 		if(testing->summary(passed, failed, skipped) > 0)
 			raise "fail:tests failed";
 		return;
 	}
 
 	run("PolicyDefault", testPolicyDefault);
-	run("PolicyCNSAMode", testPolicyCNSAMode);
+	run("ModeNotTLS", testModeNotTLS);
 	run("HRRP256Cookie", testHRRP256Cookie);
 	run("HRRP384", testHRRP384);
 	run("HRRCookieOnlySHA384", testHRRCookieOnlySHA384);
@@ -1642,8 +1719,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SuiteAlone", testSuiteAlone);
 	run("Suite12", testSuite12);
 	run("SuiteNone", testSuiteNone);
-	# last: it leaves the test in an environment of its own
-	run("PolicyMachine", testPolicyMachine);
+	run("CoreAlone", testCoreAlone);
+	run("Cnsa1Bridge", testCnsa1Bridge);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -1,0 +1,79 @@
+.TH ROOTUNION 2
+.SH NAME
+rootunion \- union a tree after another, level by level; bind an image's bridges
+.SH SYNOPSIS
+.EX
+include "rootunion.m";
+rootunion := load Rootunion Rootunion->PATH;
+
+union:   fn(src, dst: string): (int, string);
+bridges: fn(base, dis: string): list of (string, string);
+.EE
+.SH DESCRIPTION
+.B Rootunion
+is what boot grows the root with: the hosted emulator's
+.B emuinit
+and the native kernel's
+.IR osinit (8)
+both load it, the kernel from its built-in root.
+It needs
+.B Sys
+alone.
+.PP
+.B Union
+binds
+.I src
+after
+.I dst
+.RB ( Sys->MAFTER ),
+and then does the same for each subdirectory that both have.
+A union binds one level: after the first bind the name
+.IB dst /lib
+is still the first
+.B lib
+of the union, the one that was there, and
+.IR src 's
+is out of reach behind it until it is bound after it in turn.
+A directory only
+.I src
+has needs nothing, the first bind reaching it.
+After it nothing can be made in
+.IR dst :
+a union's first directory takes new files only if it was bound with
+.BR Sys->MCREATE ,
+and
+.I dst
+is not.
+The result is 1 if
+.I src
+is bound and 0 if not, with the first bind that failed, at any
+level, as the string; no
+.I src
+is
+.B "(0, nil)"
+and no error.
+.PP
+.B Bridges
+unions
+.IB base /bridge/ name /dis
+over
+.I dis
+for each directory
+.I name
+there, in the order of their names
+.RI ( bridge (6)),
+and returns the source and the error of each, the error nil if it is
+bound.
+With no
+.IB base /bridge
+it returns nil and does nothing.
+.SH SOURCE
+.B /appl/lib/rootunion.b
+.SH SEE ALSO
+.IR sys-bind (2),
+.IR bridge (6),
+.IR osinit (8)
+.SH BUGS
+A directory two bridges have and
+.I dis
+has not is unioned on the first bridge's own directory.

@@ -118,7 +118,7 @@ runner, proving the app-target + libemu + bundled-root mechanics.
   thread; `emu_run()` runs on a detached pthread (headless `libinit()`
   never returns, so it can't sit on the main/UI thread).
 * `emu/iOS/app/Info.plist` + `build-ios-app.sh` assemble the bundle,
-  stage `dis/ tests/ lib/` under `<App>.app/root`, ad-hoc sign, install
+  stage `dis/ bridge/ tests/ lib/` under `<App>.app/root`, ad-hoc sign, install
   and `--verify` (launch + assert `hello_test` passes). No signing
   identity needed for the simulator.
 * **Gotcha gated:** the installed-bundle path (~180 chars) overflowed

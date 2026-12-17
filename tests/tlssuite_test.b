@@ -223,8 +223,19 @@ testPresent(t: ref T)
 		}
 		t.assert(found, k.name + " is in " + Tlssuite->DIR);
 	}
-	# CNSA mode's list names pieces that are there
-	t.assertseq(Tlssuite->CNSA, "aes-256-gcm-sha384", "CNSA mode's suites");
+	# the core's one suite is in /dis itself; the rest are a bridge's
+	# (bridge(6)): cnsa1's the two of TLS 1.2 with ECDHE and AES-256
+	for(i := 0; i < len known; i++) {
+		n := known[i].name;
+		want := "web";
+		if(n == "aes-256-gcm-sha384")
+			want = nil;
+		else if(n == "ecdhe-ecdsa-aes-256-gcm-sha384" || n == "ecdhe-rsa-aes-256-gcm-sha384")
+			want = "cnsa1";
+		for(b := "cnsa1" :: "web" :: nil; b != nil; b = tl b)
+			t.asserteq(sys->stat("/bridge/" + hd b + Tlssuite->DIR + "/" + n + ".dis").t0 >= 0, hd b == want,
+				n + ": whether it is the " + hd b + " bridge's");
+	}
 }
 
 # what is sealed is opened, at every length that matters, and is as

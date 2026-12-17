@@ -52,6 +52,8 @@
 #   - dis/, acme/ and xenith/, which must already be built
 #     (tools/verify-dis-build.sh); acme/ and xenith/ hold the commands
 #     each binds before /dis (win, adiff, Mail, Agent, ...);
+#   - bridge/, the bridges that tree was built with (bridge(6)), if it has
+#     any: the card's TLS reaches a public server only with bridge/web;
 #   - lib/, fonts/ and icons/: the files git tracks and nothing else, so
 #     that a developer's own configuration (lib/ndb/llm, keys) cannot
 #     reach an image built from their tree;
@@ -226,6 +228,7 @@ done
 set -- "$@" "/dis=$ROOT/dis" "/acme=$ROOT/acme" "/xenith=$ROOT/xenith" \
 	"/lib=$STAGE/tree/lib" "/fonts=$STAGE/tree/fonts" \
 	"/icons=$STAGE/tree/icons" "/usr=$STAGE/tree/usr"
+[ -d "$ROOT/bridge" ] && set -- "$@" "/bridge=$ROOT/bridge"
 
 python3 "$ROOT/tools/mkcard.py" "$OUT" "$SIZE" "$@" || die "mkcard failed"
 echo "mkpiimage: $OUT is a card for the $BOARD ($SOC)"

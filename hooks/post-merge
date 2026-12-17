@@ -53,6 +53,7 @@ WM_CHANGED=0     # appl/wm/*.b
 VELTRO_CHANGED=0 # appl/veltro/*.b
 CHARON_CHANGED=0 # appl/charon/*.b
 XENITH_CHANGED=0 # appl/xenith/*.b
+BRIDGE_CHANGED=0 # appl/bridge/*.b: the bridges' trees, bridge/<name>/dis
 TESTS_CHANGED=0  # tests/*.b
 
 for f in $CHANGED; do
@@ -64,6 +65,7 @@ for f in $CHANGED; do
         appl/veltro/*.b|appl/veltro/*.m|appl/veltro/tools/*.b) VELTRO_CHANGED=1 ;;
         appl/charon/*.b|appl/charon/*.m) CHARON_CHANGED=1 ;;
         appl/xenith/*.b|appl/xenith/*.m) XENITH_CHANGED=1 ;;
+        appl/bridge/*.b|appl/bridge/*mkfile) BRIDGE_CHANGED=1 ;;
         tests/*.b|tests/*.m) TESTS_CHANGED=1 ;;
     esac
 done
@@ -71,7 +73,7 @@ done
 # If no source files changed, nothing to rebuild
 if [ $M_CHANGED -eq 0 ] && [ $LIB_CHANGED -eq 0 ] && [ $CMD_CHANGED -eq 0 ] && \
    [ $WM_CHANGED -eq 0 ] && [ $VELTRO_CHANGED -eq 0 ] && [ $CHARON_CHANGED -eq 0 ] && \
-   [ $XENITH_CHANGED -eq 0 ] && [ $TESTS_CHANGED -eq 0 ]; then
+   [ $XENITH_CHANGED -eq 0 ] && [ $BRIDGE_CHANGED -eq 0 ] && [ $TESTS_CHANGED -eq 0 ]; then
     exit 0
 fi
 
@@ -86,6 +88,7 @@ if [ $M_CHANGED -eq 1 ]; then
     VELTRO_CHANGED=1
     CHARON_CHANGED=1
     XENITH_CHANGED=1
+    BRIDGE_CHANGED=1
 fi
 
 # Library changes can affect downstream consumers
@@ -126,6 +129,11 @@ fi
 if [ $XENITH_CHANGED -eq 1 ]; then
     echo "post-merge: rebuilding appl/xenith..."
     (cd "$ROOT/appl/xenith" && "$MK" -k install 2>&1) || FAILURES=$((FAILURES + 1))
+fi
+
+if [ $BRIDGE_CHANGED -eq 1 ]; then
+    echo "post-merge: rebuilding appl/bridge..."
+    (cd "$ROOT/appl/bridge" && "$MK" -k install 2>&1) || FAILURES=$((FAILURES + 1))
 fi
 
 # The tests are built against the interfaces of everything above (the

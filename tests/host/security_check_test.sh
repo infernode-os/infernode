@@ -35,6 +35,35 @@ grep -q 'security-check result=PASS' <<<"$out" || {
     exit 1
 }
 
+# TLS is reported by what the tree holds, not by cnsamode: the core alone
+# passes; a bridge's piece is named, and a server is warned of it.
+grep -q 'INFO CRYPTO-TLS no TLS pieces' <<<"$out" || {
+    echo "FAIL: a tree with no TLS pieces was not reported so"
+    echo "$out"
+    rm -rf "$FIX"
+    exit 1
+}
+mkdir -p "$FIX/dis/lib/crypt/group" "$FIX/dis/lib/crypt/sig" "$FIX/dis/lib/crypt/suite"
+touch "$FIX/dis/lib/crypt/group/secp384r1mlkem1024.dis" "$FIX/dis/lib/crypt/sig/ecdsa-p384-sha384.dis" \
+    "$FIX/dis/lib/crypt/suite/aes-256-gcm-sha384.dis"
+out="$(run_check)"
+grep -q 'PASS CRYPTO-TLS TLS is the core alone' <<<"$out" && grep -q 'security-check result=PASS' <<<"$out" || {
+    echo "FAIL: the core alone was not reported as CNSA's TLS"
+    echo "$out"
+    rm -rf "$FIX"
+    exit 1
+}
+mkdir -p "$FIX/bridge/web/dis/lib/crypt/group"
+touch "$FIX/bridge/web/dis/lib/crypt/group/x25519.dis"
+out="$(run_check)"
+grep -q 'WARN CRYPTO-TLS TLS is not the core alone; bridges add: x25519.dis' <<<"$out" && grep -q 'security-check result=WARN' <<<"$out" || {
+    echo "FAIL: a bridge's group, with cnsamode set, was not reported"
+    echo "$out"
+    rm -rf "$FIX"
+    exit 1
+}
+rm -rf "$FIX/bridge" "$FIX/dis"
+
 printf 'mode=remote\nauth=none\n' > "$FIX/lib/ndb/llm"
 out="$(run_check)"
 grep -q 'FAIL LLM-AUTH remote mount permits anonymous authentication' <<<"$out" || {
@@ -83,4 +112,4 @@ grep -q 'FAIL AGENT-AUTHORITY /cmd is visible' <<<"$out" || {
 }
 
 rm -rf "$FIX"
-echo 'PASS: security-check accepts safe configuration and rejects anonymous mounts, exports, and agent host authority'
+echo 'PASS: security-check accepts safe configuration, reports TLS by what is bound, and rejects anonymous mounts, exports, and agent host authority'

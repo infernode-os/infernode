@@ -345,7 +345,8 @@ loadidentity(certfile, keyfile: string): ref ServerConfig
 		kb = tls->pemblocks(ktext, "EC PRIVATE KEY");
 	if(kb == nil)
 		fatal(keyfile + ": no PEM P-256 or P-384 private key (PRIVATE KEY or EC PRIVATE KEY)");
-	# P-384 in CNSA mode: checkserver says so
+	# P-384 where no bridge is bound (a P-256 key has no scheme
+	# to sign with there): checkserver says so
 	(key, err) := tls->eckey(hd kb);
 	ktext = nil;
 	if(err != nil)

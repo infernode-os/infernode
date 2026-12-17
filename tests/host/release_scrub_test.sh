@@ -25,7 +25,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # the directories every release job copies, as far as this checkout has them
 mkdir -p "$tmp/stage"
-for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
 	[ -d "$d" ] && cp -a "$d" "$tmp/stage/"
 done
 [ -f "$tmp/stage/usr/inferno/keyring/default" ] || { echo "release_scrub_test: SKIP (the tree has no usr/inferno/keyring/default to remove)"; exit 77; }
@@ -60,7 +60,7 @@ fi
 
 # every package job: one scrub after each copy of usr/
 W=.github/workflows/release.yml
-copies=$(grep -c 'for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do' "$W")
+copies=$(grep -c 'for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do' "$W")
 scrubs=$(grep -c 'sh tools/release-scrub.sh "' "$W")
 if [ "$copies" -gt 0 ] && [ "$copies" = "$scrubs" ]; then
 	pass "each of release.yml's $copies shell package jobs scrubs what it copied"

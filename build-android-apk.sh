@@ -224,10 +224,13 @@ done
 # icons/ holds icon(2)'s glyphs (/icons/ui) and Tk's cursors, man/ is
 # for wm/man, as build-ios-app.sh stages them: without icons/ no glyph
 # was drawn (the keyboard on the screen's hide icon among them).
-# Other top-level dirs (appl/, tests/, src, etc.) are not needed at
-# runtime and stay out of the APK to keep it small.
-rm -rf "$ASSETS/dis" "$ASSETS/lib" "$ASSETS/module" "$ASSETS/fonts" "$ASSETS/icons" "$ASSETS/man"
+# bridge/ holds the bridges the tree was built with (bridge(6)), which
+# boot unions over /dis: without it the phone's TLS reaches no public
+# server. Other top-level dirs (appl/, tests/, src, etc.) are not needed
+# at runtime and stay out of the APK to keep it small.
+rm -rf "$ASSETS/dis" "$ASSETS/bridge" "$ASSETS/lib" "$ASSETS/module" "$ASSETS/fonts" "$ASSETS/icons" "$ASSETS/man"
 cp -a "$ROOT/dis"    "$ASSETS/dis"
+[ -d "$ROOT/bridge" ] && cp -a "$ROOT/bridge" "$ASSETS/bridge" || true
 [ -d "$ROOT/lib" ]    && cp -a "$ROOT/lib"    "$ASSETS/lib"    || true
 # No recognition model is shipped: one fetched here for this machine
 # (tools/speech-models.sh) stays here.  The phone's user fetches theirs

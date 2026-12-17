@@ -67,6 +67,12 @@ expect appl/lib/writegif.b dis/lib/writegif.dis
 expect appl/mpeg/remap24.b dis/mpeg/remap24.dis
 expect appl/mpeg/scidct.b dis/mpeg/scidct.dis
 skipped appl/cmd/ls.b "has no PATH constant"
+# A TLS piece is loaded from a directory by whatever name it has there:
+# its mkfile says which tree it is installed in (the core's /dis, or a
+# bridge's), and nothing here may put a bridge's piece in dis/.
+skipped appl/bridge/web/crypt/group/x25519.b "none of them this file's"
+skipped appl/bridge/cnsa1/crypt/suite/ecdhe-rsa-aes-256-gcm-sha384.b "none of them this file's"
+skipped appl/lib/crypt/sig/ecdsa-p384-sha384.b "none of them this file's"
 
 # Files of the test's own, in a directory beside nothing in the tree.
 T=$(mktemp -d)

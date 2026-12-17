@@ -27,7 +27,13 @@
 #
 # If the source has no `implement` (a module-interface file) or no PATH
 # constant, this prints a warning saying which and falls back to mk's
-# behaviour (skip — let `mk` handle it).
+# behaviour (skip — let `mk` handle it).  A piece loaded from a
+# directory by whatever name it has there (a TLS group, signature
+# scheme or cipher suite: tlsgroup.m's DIR and the like) is one of
+# those: its interface names the directory, not the file, and where
+# the file goes is its mkfile's affair, /dis for the core's and
+# bridge/<name>/dis for a bridge's (bridge(6)).  Nothing here can put
+# a bridge's piece in dis/.
 #
 # Use this instead of `limbo -o ...` directly.  CLAUDE.md and the
 # pre-commit hook both refer to this script as the canonical compile
@@ -198,7 +204,7 @@ pick() {
 	if [[ -n "$p" ]]; then
 		echo "$p"
 	elif grep -q '^[^ ]* /dis/' <<<"$4"; then
-		echo "!module $2 ($3) lists several load paths, none named after $(basename "$1")"
+		echo "!module $2 ($3) names paths under /dis, none of them this file's (no single PATH, none named after $(basename "$1"))"
 	else
 		echo "!module $2 ($3) has no PATH constant"
 	fi
@@ -244,7 +250,7 @@ for src in "$@"; do
 	disrel="$(scan_module_path "$src" || true)"
 	if [[ -z "$disrel" || "$disrel" == !* ]]; then
 		echo "compile-limbo: $src: ${disrel#!}; skipping" >&2
-		echo "  (use mk for files that don't declare their own load path)" >&2
+		echo "  (run mk install in $(dirname "$src"): its mkfile says where this file is installed)" >&2
 		continue
 	fi
 

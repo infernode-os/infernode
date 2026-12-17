@@ -2,7 +2,7 @@ implement Tlssig;
 
 #
 # RSA-PSS with SHA-384 by an rsaEncryption key of 3072 bits or more:
-# rsa-pss-sha384 with CNSA's key (RFC 9151 5).  CNSA mode takes it.
+# rsa-pss-sha384 with CNSA's key (RFC 9151 5).  It is the core's.
 # It does not sign.
 #
 

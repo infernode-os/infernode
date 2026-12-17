@@ -94,8 +94,8 @@ EXT_COOKIE:			con 44;
 EXT_KEY_SHARE:			con 51;
 
 # Named groups: the ids alone, for the orders of preference below
-# (clientgroups, clientshares, servergroups, tls12curves) and CNSA
-# mode's check.  What each does is its module's (tlsgroup.m).
+# (clientgroups, clientshares, servergroups, tls12curves).  What each
+# does is its module's (tlsgroup.m).
 GROUP_SECP256R1:	con 16r0017;
 GROUP_SECP384R1:	con 16r0018;
 GROUP_X25519:		con 16r001D;
@@ -163,7 +163,10 @@ randomfd: ref Sys->FD;
 # protocols in /dis/auth/proto.  A group whose file is not there is
 # not offered, not accepted from a server and not chosen for a
 # client: the lists of ids below are read through have(), and there
-# is nothing to refuse.
+# is nothing to refuse.  What is there is what the machine's image
+# carries: the core in /dis, and whatever its bridges union over it
+# (bridge(6)).  A machine with no bridge has SecP384r1MLKEM1024 alone,
+# and its TLS is that with no setting to say so.
 Group: adt {
 	id:	int;		# the NamedGroup
 	name:	string;		# its file's, for messages
@@ -229,13 +232,11 @@ nogroup(): string
 	return "tls: no key-exchange group is available: none loaded from " + Tlsgroup->DIR + nogroupwhy;
 }
 
-# A client's supported_groups, in its preference: in CNSA mode the
-# CNSA hybrid (SecP384r1MLKEM1024) alone; otherwise it first,
-# X25519MLKEM768 next, then X25519, P-256 and P-384.
-clientgroups(cnsa: int): list of int
+# A client's supported_groups, in its preference: the CNSA hybrid
+# (SecP384r1MLKEM1024) first, X25519MLKEM768 next, then X25519, P-256
+# and P-384; of them, those that are loaded.
+clientgroups(): list of int
 {
-	if(cnsa)
-		return have(GROUP_SECP384R1MLKEM1024 :: nil);
 	return have(GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 ::
 		GROUP_SECP256R1 :: GROUP_SECP384R1 :: nil);
 }
@@ -245,10 +246,8 @@ clientgroups(cnsa: int): list of int
 # round trip, and a server that has neither hybrid still has X25519.
 # P-256 and P-384 get a share only when a server asks for one by
 # HelloRetryRequest.
-clientshares(cnsa: int): list of int
+clientshares(): list of int
 {
-	if(cnsa)
-		return have(GROUP_SECP384R1MLKEM1024 :: nil);
 	return have(GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 :: nil);
 }
 
@@ -275,7 +274,7 @@ newshare(cs: ref ConnState, group: int): array of byte
 }
 
 # Why a peer's share gave no secret.  The CNSA hybrid keeps the name
-# the mode's other messages give it.
+# its messages have always given it.
 kexerr(g: ref Group): string
 {
 	if(g.id == GROUP_SECP384R1MLKEM1024)
@@ -296,7 +295,6 @@ Sig: adt {
 	name:	string;		# its file's, for messages
 	id:	int;		# the SignatureScheme
 	tls13:	int;		# a TLS 1.3 CertificateVerify may use it
-	cnsa:	int;		# CNSA mode takes it (Tlssig->CNSA)
 	m:	Tlssig;
 };
 sigs: list of ref Sig;		# in the order of their names
@@ -329,21 +327,8 @@ loadsigs()
 		if(e != nil)
 			continue;
 		n = n[0:len n-4];
-		sigs = ref Sig(n, m->id(), m->tls13(), named(Tlssig->CNSA, n), m) :: sigs;
+		sigs = ref Sig(n, m->id(), m->tls13(), m) :: sigs;
 	}
-}
-
-# Is word one of the words of s, which blanks separate?
-named(s, word: string): int
-{
-	for(i := 0; i < len s; i++) {
-		for(j := i; j < len s && s[j] != ' '; j++)
-			;
-		if(s[i:j] == word)
-			return 1;
-		i = j;
-	}
-	return 0;
 }
 
 # The ids offered, in preference: ECDSA by P-256 and by P-384 (common
@@ -364,12 +349,12 @@ SIGORDER := array[] of {
 
 # The schemes with id, in their order: with tls13, those a TLS 1.3
 # CertificateVerify may use (RFC 8446 4.4.3: no PKCS #1 v1.5, and an
-# ECDSA scheme names its curve); with cnsa, CNSA mode's alone.
-sigsfor(id, tls13, cnsa: int): list of ref Sig
+# ECDSA scheme names its curve).
+sigsfor(id, tls13: int): list of ref Sig
 {
 	r, l: list of ref Sig;
 	for(l = sigs; l != nil; l = tl l)
-		if((hd l).id == id && (!tls13 || (hd l).tls13) && (!cnsa || (hd l).cnsa))
+		if((hd l).id == id && (!tls13 || (hd l).tls13))
 			r = hd l :: r;
 	for(l = nil; r != nil; r = tl r)
 		l = hd r :: l;
@@ -377,12 +362,12 @@ sigsfor(id, tls13, cnsa: int): list of ref Sig
 }
 
 # Those of SIGORDER that a scheme which is there has, in its order
-sigids(tls13, cnsa: int): list of int
+sigids(tls13: int): list of int
 {
 	r, ids: list of int;
 	for(i := 0; i < len SIGORDER; i++)
 		for(l := sigs; l != nil; l = tl l)
-			if((hd l).id == SIGORDER[i] && (!tls13 || (hd l).tls13) && (!cnsa || (hd l).cnsa)) {
+			if((hd l).id == SIGORDER[i] && (!tls13 || (hd l).tls13)) {
 				r = SIGORDER[i] :: r;
 				break;
 			}
@@ -392,12 +377,9 @@ sigids(tls13, cnsa: int): list of int
 }
 
 # No scheme with id (any, if id is negative) is there to ask
-nosig(id, tls13, cnsa: int): string
+nosig(id, tls13: int): string
 {
-	s := "no signature scheme";
-	if(cnsa)
-		s = "CNSA mode: no signature scheme of the mode's (" + Tlssig->CNSAWHAT + ")";
-	s += " is available";
+	s := "no signature scheme is available";
 	if(id >= 0)
 		s += sys->sprint(" for 0x%04x", id);
 	if(tls13)
@@ -480,18 +462,18 @@ leafspki(certs: list of array of byte): (array of byte, string)
 # SignatureAndHashAlgorithm has the same encoding), by the leaf key
 # in certs?  nil if a scheme that is there with the id says so; else
 # why not.  With tls13, the schemes of a TLS 1.3 CertificateVerify
-# alone; with cnsa, CNSA mode's alone.  Fails closed.
-sigverify(certs: list of array of byte, id: int, msg, sig: array of byte, tls13, cnsa: int): string
+# alone.  Fails closed.
+sigverify(certs: list of array of byte, id: int, msg, sig: array of byte, tls13: int): string
 {
-	l := sigsfor(id, tls13, cnsa);
+	l := sigsfor(id, tls13);
 	if(l == nil)
-		return nosig(id, tls13, cnsa);
+		return nosig(id, tls13);
 	(spki, err) := leafspki(certs);
 	if(err != nil)
 		return err;
 	# Why not, if no scheme says so: by one that takes the key (the
 	# signature is not the key's), else by the first (the key is none
-	# of theirs: in CNSA mode, none of the mode's)
+	# of theirs)
 	first, taken: string;
 	for(c := l; c != nil; c = tl c) {
 		p := hd c;
@@ -501,37 +483,11 @@ sigverify(certs: list of array of byte, id: int, msg, sig: array of byte, tls13,
 		e = p.name + ": " + e;
 		if(first == nil)
 			first = e;
-		if(taken == nil && (tl l != nil || cnsa) && keyask(p, spki) == nil)
+		if(taken == nil && tl l != nil && keyask(p, spki) == nil)
 			taken = e;
 	}
 	if(taken != nil)
 		return taken;
-	if(cnsa)
-		return "CNSA mode: " + first;
-	return first;
-}
-
-# Is the leaf key in certs one that a scheme with id takes?  Asked
-# where the signature is not: a client that verifies nothing
-# (Config.insecure) still holds a server to CNSA mode's scheme and key.
-sigkey(certs: list of array of byte, id, tls13, cnsa: int): string
-{
-	l := sigsfor(id, tls13, cnsa);
-	if(l == nil)
-		return nosig(id, tls13, cnsa);
-	(spki, err) := leafspki(certs);
-	if(err != nil)
-		return err;
-	first: string;
-	for(; l != nil; l = tl l) {
-		e := keyask(hd l, spki);
-		if(e == nil)
-			return nil;
-		if(first == nil)
-			first = (hd l).name + ": " + e;
-	}
-	if(cnsa)
-		return "CNSA mode: " + first;
 	return first;
 }
 
@@ -557,7 +513,6 @@ Suite: adt {
 	taglen:	int;
 	soft:	big;		# TLS 1.3: records under one key before it is replaced; 0: no count
 	hard:	big;		# and before a reader stops; 0: no count, and it asks for no new key
-	cnsa:	int;		# CNSA mode takes it (Tlssuite->CNSA)
 	m:	Tlssuite;
 };
 ciphers: list of ref Suite;	# in the order of their names
@@ -607,7 +562,7 @@ loadsuites()
 			if(m->init() == nil)
 				s = ref Suite(m->id(), n, m->tls13() != 0, m->kex(), m->hash(),
 					m->keylen(), m->ivlen(), m->explicitlen(), m->taglen(),
-					m->keysoft(), m->keyhard(), named(Tlssuite->CNSA, n), m);
+					m->keysoft(), m->keyhard(), m);
 		} exception {
 		"*" =>
 			s = nil;
@@ -660,41 +615,23 @@ havesuites(ids: list of int): list of int
 	return l;
 }
 
-# The suites CNSA mode takes, of those that are loaded
-cnsasuites(): list of int
-{
-	r, l: list of int;
-	for(c := ciphers; c != nil; c = tl c)
-		if((hd c).cnsa)
-			r = (hd c).id :: r;
-	for(; r != nil; r = tl r)
-		l = hd r :: l;
-	return l;
-}
-
-# A server's (TLS 1.3 alone): any suite of TLS 1.3's that is loaded,
-# in CNSA mode the mode's alone
-serversuite(id: int, cnsa: int): int
+# A server's (TLS 1.3 alone): any suite of TLS 1.3's that is loaded
+serversuite(id: int): int
 {
 	s := suitefor(id);
-	return s != nil && s.tls13 && (!cnsa || s.cnsa);
+	return s != nil && s.tls13;
 }
 
 # No suite is there: for a client, none of its configuration's; for a
-# server, none of TLS 1.3's; in CNSA mode, none of the mode's, worded
-# as the mode's want of a signature scheme is (nosig)
-nosuite(cnsa, server: int): string
+# server, none of TLS 1.3's
+nosuite(server: int): string
 {
 	s := "tls: no cipher suite is available";
 	which := "none of the configuration's";
-	if(server)
+	if(server) {
 		which = "none of TLS 1.3's";
-	if(cnsa) {
-		s = "tls: CNSA mode: no cipher suite of the mode's (" + Tlssuite->CNSAWHAT + ") is available";
-		which = "none";
-	}
-	if(server)
 		s += " to a server";
+	}
 	return s + ": " + which + " loaded from " + Tlssuite->DIR + nosuitewhy;
 }
 
@@ -805,23 +742,15 @@ client(fd: ref Sys->FD, config: ref Config): (ref Conn, string)
 	cs.hsencrypted = 0;
 	# The caller's config is left as it was.  Its suites are read
 	# through what is loaded, and its versions through the suites
-	# (versions).  In CNSA mode the mode's suites stand in place of
-	# the caller's, and TLS 1.3 in place of its versions whatever
-	# they were.  The mode's suites are TLS 1.3's, so versions alone
-	# would come to the same for every caller but one that had set
-	# maxver below TLS 1.3: it would be refused before anything was
-	# sent, where the mode has always overridden it.
-	cs.cnsa = cnsapolicy();
+	# (versions): on a machine whose image carries the core alone
+	# that is TLS_AES_256_GCM_SHA384 and TLS 1.3, whatever the caller
+	# asked for, and a caller that asked for neither is refused
+	# before anything is sent.
 	config = ref *config;
-	if(cs.cnsa) {
-		config.suites = cnsasuites();
-		config.minver = TLS13;
-		config.maxver = TLS13;
-	} else
-		config.suites = havesuites(config.suites);
+	config.suites = havesuites(config.suites);
 	noway: string;
 	if(config.suites == nil)
-		noway = nosuite(cs.cnsa, 0);
+		noway = nosuite(0);
 	else
 		(config.minver, config.maxver, noway) = versions(config.suites, config.minver, config.maxver);
 	cs.hsbuf = nil;
@@ -842,11 +771,6 @@ client(fd: ref Sys->FD, config: ref Config): (ref Conn, string)
 		clearephemeral(cs);
 		err = "tls: handshake: " + e;
 	}
-	# In the mode the error says so, where it does not already: the
-	# server may be a good one that does not speak CNSA's TLS, and
-	# nothing else is offered or taken.
-	if(err != nil && cs.cnsa && !namescnsa(err))
-		err += " (CNSA mode: only CNSA's TLS is offered and accepted)";
 	if(err != nil)
 		return (nil, err);
 	cs.done = 1;
@@ -1394,53 +1318,6 @@ decrypt_record(cs: ref ConnState, ctype: int, ciphertext: array of byte): (array
 # Handshake
 # ================================================================
 
-# CNSA 2.0 for TLS.  The policy is the system's one CNSA mode
-# (docs/compliance/CNSA-2.0.md): on when the machine is in it
-# (Keyring->cnsamode: the host's CNSAMODE, a board's cnsamode card
-# file), or /env/cnsamode, or /env/cnsatls says so (the emulator sets
-# each from the host variable of its name: CNSATLS asks for TLS's part
-# of the mode alone).  The mode is SecP384r1MLKEM1024 (P-384 ECDH and
-# ML-KEM-1024), TLS 1.3 and TLS_AES_256_GCM_SHA384, and CNSA's
-# certificate algorithms (P-384 or RSA of 3072 bits or more, SHA-384 or
-# SHA-512): a server serves that alone, and a client offers and takes
-# that alone.  Nothing negotiates down: a peer that will not is refused.
-#
-# Public servers do not offer that group, and a machine in the mode
-# does not reach them: there are no exceptions, for a client or a
-# server, and the error says the mode is why.
-#
-# The mode cannot be turned off by a program: the machine's switch is
-# read here whatever the program's environment.  (A program that wants
-# weaker TLS than the policy can always bring its own; the policy is
-# what every program that uses tls(2) gets.)
-cnsapolicy(): int
-{
-	if(keyring->cnsamode())
-		return 1;
-	return envflag("/env/cnsamode") || envflag("/env/cnsatls");
-}
-
-envflag(name: string): int
-{
-	fd := sys->open(name, Sys->OREAD);
-	if(fd == nil)
-		return 0;
-	buf := array[8] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return 0;
-	c := int buf[0];
-	return c != '0' && c != 'n' && c != 'N' && c != '\n';
-}
-
-namescnsa(s: string): int
-{
-	for(i := 0; i + 4 <= len s; i++)
-		if(s[i:i+4] == "CNSA")
-			return 1;
-	return 0;
-}
-
 wipebytes(a: array of byte)
 {
 	if(a == nil)
@@ -1483,17 +1360,16 @@ handshake0(cs: ref ConnState, config: ref Config): string
 	# a key of its own: the X25519 share and X25519MLKEM768's X25519
 	# half were one key (draft-ietf-tls-ecdhe-mlkem allows it, as
 	# browsers do); they are now two, each its group's alone.
-	cnsa := cs.cnsa;
-	groups := clientgroups(cnsa);		# supported_groups, in preference order
+	groups := clientgroups();		# supported_groups, in preference order
 	if(groups == nil)
 		return nogroup();
 	# and the signature schemes that are loaded: a server's signature
 	# is one of theirs, or there is nothing to ask of it
-	if(sigids(0, cnsa) == nil)
-		return "tls: " + nosig(-1, 0, cnsa);
+	if(sigids(0) == nil)
+		return "tls: " + nosig(-1, 0);
 	shares: list of (int, array of byte);	# key_share entries sent
 	rshares: list of (int, array of byte);
-	for(sl := clientshares(cnsa); sl != nil; sl = tl sl) {
+	for(sl := clientshares(); sl != nil; sl = tl sl) {
 		share := newshare(cs, hd sl);
 		if(share == nil)
 			return sys->sprint("tls: %s key generation failed", groupfor(hd sl).name);
@@ -1503,7 +1379,7 @@ handshake0(cs: ref ConnState, config: ref Config): string
 		shares = hd rshares :: shares;
 
 	# Build and send ClientHello
-	hello := buildclienthello(config, client_random, session_id, groups, shares, nil, cnsa);
+	hello := buildclienthello(config, client_random, session_id, groups, shares, nil);
 	err := sendhsmsg(cs, HT_CLIENT_HELLO, hello);
 	if(err != nil)
 		return err;
@@ -1541,7 +1417,7 @@ handshake0(cs: ref ConnState, config: ref Config): string
 				return sys->sprint("tls: %s key generation failed", groupfor(group).name);
 			shares = (group, share) :: nil;
 		}
-		hello = buildclienthello(config, client_random, session_id, groups, shares, cookie, cnsa);
+		hello = buildclienthello(config, client_random, session_id, groups, shares, cookie);
 		err = sendhsmsg(cs, HT_CLIENT_HELLO, hello);
 		if(err != nil)
 			return err;
@@ -1577,15 +1453,6 @@ handshake0(cs: ref ConnState, config: ref Config): string
 		# the server's share must answer one we sent (§4.2.8)
 		if(sharefor(shares, key_share_group) == nil)
 			return sys->sprint("tls: server chose key share group 0x%04x, which we did not send", key_share_group);
-	}
-
-	if(cnsa) {
-		if(cs.version != TLS13)
-			return "tls: CNSA mode requires TLS 1.3";
-		if(!suitefor(cs.suite).cnsa)
-			return "tls: CNSA mode requires " + Tlssuite->CNSAWHAT;
-		if(key_share_group != GROUP_SECP384R1MLKEM1024)
-			return "tls: CNSA mode requires SecP384r1MLKEM1024";
 	}
 
 	if(cs.version == TLS13)
@@ -2086,13 +1953,6 @@ handshake13(cs: ref ConnState, config: ref Config,
 				verr := verifycertverify_hash(cs, mdata, server_certs, pre_read_hash);
 				if(verr != nil)
 					return verr;
-			} else if(cs.cnsa) {
-				# insecure skips the chain and the signature, not the
-				# mode's scheme and key (sigkey)
-				if(len mdata < 2)
-					return "tls: CertificateVerify too short";
-				if((cerr := sigkey(server_certs, get16(mdata, 0), 1, 1)) != nil)
-					return "tls: CertificateVerify: " + cerr;
 			}
 			got_cv = 1;
 
@@ -2152,9 +2012,6 @@ handshake13(cs: ref ConnState, config: ref Config,
 				return "tls: " + nosigner("the client's");
 			if(!certreqsigalg(cert_request, csig.id))
 				return sys->sprint("tls: server does not accept a 0x%04x client signature", csig.id);
-			# the mode signs with its own schemes alone
-			if(cs.cnsa && !csig.cnsa)
-				return "tls: CNSA mode: the client's key is not P-384";
 			# CertificateEntry: cert_data<1..2^24-1>, extensions<0..2^16-1>
 			c := config.clientcert;
 			entry = array [3 + len c + 2] of byte;
@@ -2206,7 +2063,7 @@ handshake13(cs: ref ConnState, config: ref Config,
 
 buildclienthello(config: ref Config, random, session_id: array of byte,
 	groups: list of int, shares: list of (int, array of byte),
-	cookie: array of byte, cnsa: int): array of byte
+	cookie: array of byte): array of byte
 {
 	# Build extensions
 
@@ -2217,8 +2074,8 @@ buildclienthello(config: ref Config, random, session_id: array of byte,
 	else
 		sni = nil;
 
-	# Supported groups + key share: the CNSA hybrid alone, or it and
-	# the X25519MLKEM768 hybrid ahead of the classical groups.
+	# Supported groups + key share: the CNSA hybrid, then the
+	# X25519MLKEM768 hybrid ahead of the classical groups.
 	groupsext := buildsupportedgroups(groups);
 	keyshare := buildkeyshare(shares);
 
@@ -2233,7 +2090,7 @@ buildclienthello(config: ref Config, random, session_id: array of byte,
 	}
 
 	# Signature algorithms extension
-	sigalgs := buildsigalgsext(cnsa);
+	sigalgs := buildsigalgsext();
 
 	# Supported versions extension (for TLS 1.3)
 	suppver: array of byte;
@@ -2323,12 +2180,11 @@ buildsupportedgroups(groups: list of int): array of byte
 }
 
 # signature_algorithms: the ids of the schemes that are there, in
-# SIGORDER's order; in CNSA mode the mode's alone (RFC 9151 5: the
-# server's CertificateVerify by one of them, and its chain's
-# signatures).
-buildsigalgsext(cnsa: int): array of byte
+# SIGORDER's order: the server's CertificateVerify is by one of them,
+# and its chain's signatures.
+buildsigalgsext(): array of byte
 {
-	ids := sigids(0, cnsa);
+	ids := sigids(0);
 	nalgs := len ids;
 	ext := array [4 + 2 + nalgs * 2] of byte;
 	put16(ext, 0, EXT_SIGNATURE_ALGORITHMS);
@@ -2660,7 +2516,7 @@ parseserverkeyexchange(data: array of byte,
 		signed_content[32:] = server_random;
 		signed_content[64:] = data[0:params_len];
 
-		verr := sigverify(server_certs, scheme, signed_content, sig, 0, 0);
+		verr := sigverify(server_certs, scheme, signed_content, sig, 0);
 		if(verr != nil)
 			return (0, nil, "tls: ServerKeyExchange: " + verr);
 	}
@@ -2683,10 +2539,7 @@ verifycerts(cs: ref ConnState, certs: list of array of byte): string
 		return verifyspkipin(cs.pinspki, hd certs);
 
 	# Use X509 to verify certificate chain
-	usage := X509->Usage_ServerAuth;
-	if(cs.cnsa)
-		usage |= X509->Usage_CNSA;
-	(ok, err) := x509->verify_certchain(certs, usage);
+	(ok, err) := x509->verify_certchain(certs, X509->Usage_ServerAuth);
 	if(!ok && !cs.insecure)
 		return "tls: certificate chain verification failed: " + err;
 
@@ -3134,7 +2987,7 @@ verifycertverify_hash(cs: ref ConnState, data: array of byte, certs: list of arr
 
 	if(certs == nil)
 		return "tls: CertificateVerify without a server Certificate";
-	verr := sigverify(certs, sig_alg, content, sig, 1, cs.cnsa);
+	verr := sigverify(certs, sig_alg, content, sig, 1);
 	if(verr != nil)
 		# When this fails on a network where openssl s_client succeeds,
 		# the most likely cause is a TLS-intercepting middlebox presenting
@@ -3681,22 +3534,19 @@ Hello: adt {
 };
 
 # The groups a server takes, in its preference: the CNSA hybrid
-# first, then the other post-quantum one, of those that are loaded;
-# in CNSA mode (cnsapolicy) the CNSA hybrid alone.  Among the suites
-# (serversuite) the client's order decides: it knows whether it has
-# AES instructions.
-servergroups(cnsa: int): list of int
+# first, then the other post-quantum one, of those that are loaded.
+# Among the suites (serversuite) the client's order decides: it knows
+# whether it has AES instructions.
+servergroups(): list of int
 {
-	if(cnsa)
-		return have(GROUP_SECP384R1MLKEM1024 :: nil);
 	return have(GROUP_SECP384R1MLKEM1024 :: GROUP_X25519MLKEM768 :: GROUP_X25519 :: GROUP_SECP256R1 :: nil);
 }
 
 # Is a suite there for a server at all?
-anyserversuite(cnsa: int): int
+anyserversuite(): int
 {
 	for(l := ciphers; l != nil; l = tl l)
-		if(serversuite((hd l).id, cnsa))
+		if(serversuite((hd l).id))
 			return 1;
 	return 0;
 }
@@ -3711,14 +3561,10 @@ server(fd: ref Sys->FD, config: ref ServerConfig): (ref Conn, string)
 	cs := ref ConnState;
 	cs.fd = fd;
 	cs.isserver = 1;
-	cs.cnsa = cnsapolicy();
-	# the mode signs with its own schemes alone
-	if(cs.cnsa && !sig.cnsa)
-		return (nil, "tls: CNSA mode: the server's key is not P-384");
-	if(servergroups(cs.cnsa) == nil)
+	if(servergroups() == nil)
 		return (nil, nogroup());
-	if(!anyserversuite(cs.cnsa))
-		return (nil, nosuite(cs.cnsa, 1));
+	if(!anyserversuite())
+		return (nil, nosuite(1));
 	cs.hsmax = config.maxhello;
 	if(cs.hsmax <= 0)
 		cs.hsmax = 16384;
@@ -3790,10 +3636,10 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 	# ours if we say (the cipher fastest here), else the client's order
 	suite := 0;
 	for(l := config.suites; l != nil && suite == 0; l = tl l)
-		if(serversuite(hd l, cs.cnsa) && member(h.suites, hd l))
+		if(serversuite(hd l) && member(h.suites, hd l))
 			suite = hd l;
 	for(l = h.suites; l != nil && suite == 0; l = tl l)
-		if(serversuite(hd l, cs.cnsa))
+		if(serversuite(hd l))
 			suite = hd l;
 	if(suite == 0)
 		return (ALERT_HANDSHAKE_FAILURE, nil, "tls: no cipher suite in common");
@@ -3821,7 +3667,7 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 	# share: asked for by HelloRetryRequest, once.
 	group := 0;
 	share: array of byte;
-	for(g := servergroups(cs.cnsa); g != nil && group == 0; g = tl g)
+	for(g := servergroups(); g != nil && group == 0; g = tl g)
 		if((d := sharefor(h.shares, hd g)) != nil) {
 			group = hd g;
 			share = d;
@@ -3830,7 +3676,7 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 	cs.version = TLS13;
 	sentccs := 0;
 	if(group == 0) {
-		for(g = servergroups(cs.cnsa); g != nil && group == 0; g = tl g)
+		for(g = servergroups(); g != nil && group == 0; g = tl g)
 			if(member(h.groups, hd g))
 				group = hd g;
 		if(group == 0)
@@ -3924,7 +3770,7 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 	# and the CAs we take, so a browser offers only certificates they
 	# issued (and asks no one else to choose)
 	if(config.clientroots != nil) {
-		if((err = sendhsmsg(cs, HT_CERTIFICATE_REQUEST, certrequest(config.clientroots, cs.cnsa))) != nil)
+		if((err = sendhsmsg(cs, HT_CERTIFICATE_REQUEST, certrequest(config.clientroots))) != nil)
 			return (0, nil, err);
 		cs.hsmax = 65536;	# a client's chain, RSA keys and all
 	}
@@ -3990,12 +3836,9 @@ server0(cs: ref ConnState, config: ref ServerConfig, sig: ref Sig): (int, string
 				return (0, nil, err);
 			if(mtype != HT_CERTIFICATE_VERIFY)
 				return (ALERT_UNEXPECTED_MESSAGE, nil, "tls: expected the client's CertificateVerify");
-			if((err = verifyclientcv(cv, certs, cvhash, cs.cnsa)) != nil)
+			if((err = verifyclientcv(cv, certs, cvhash)) != nil)
 				return (ALERT_DECRYPT_ERROR, nil, err);
-			usage := X509->Usage_ClientAuth;
-			if(cs.cnsa)
-				usage |= X509->Usage_CNSA;
-			(ok, verr) := x509->verify_certchain_roots(certs, config.clientroots, config.clientcrls, clocknow(config.clock), usage);
+			(ok, verr) := x509->verify_certchain_roots(certs, config.clientroots, config.clientcrls, clocknow(config.clock), X509->Usage_ClientAuth);
 			if(!ok)
 				return (ALERT_BAD_CERTIFICATE, nil, "tls: client certificate refused: " + verr);
 			if((err = clientusage(hd certs)) != nil)
@@ -4246,8 +4089,6 @@ checkserver(config: ref ServerConfig): string
 	p := signer(config.key);
 	if(p == nil)
 		return nosigner("the");
-	if(cnsapolicy() && !p.cnsa)
-		return "CNSA mode: the key is not a P-384 private key";
 	for(c := config.certs; c != nil; c = tl c) {
 		(serr, nil) := x509->Signed.decode(hd c);
 		if(serr != nil)
@@ -4432,7 +4273,7 @@ fastsuites(): list of int
 	ss := array[len FASTSUITES] of ref Suite;
 	n := 0;
 	for(i := 0; i < len FASTSUITES; i++)
-		if(serversuite(FASTSUITES[i], 0))
+		if(serversuite(FASTSUITES[i]))
 			ss[n++] = suitefor(FASTSUITES[i]);
 	cost := array[n] of int;
 	for(i = 0; i < n; i++) {
@@ -4469,11 +4310,10 @@ fastsuites(): list of int
 # ================================================================
 
 # The schemes a client's CertificateVerify may use: the ids of those
-# that are there for a TLS 1.3 CertificateVerify (sigids), in CNSA
-# mode the mode's alone
-certrequest(roots: list of array of byte, cnsa: int): array of byte
+# that are there for a TLS 1.3 CertificateVerify (sigids)
+certrequest(roots: list of array of byte): array of byte
 {
-	schemes := sigids(1, cnsa);
+	schemes := sigids(1);
 	sa := array[2 + 2 * len schemes] of byte;
 	put16(sa, 0, 2 * len schemes);
 	for(i := 0; schemes != nil; schemes = tl schemes)
@@ -4577,7 +4417,7 @@ parseclientcerts(m: array of byte): (list of array of byte, string)
 
 # The client's CertificateVerify over the transcript through its
 # Certificate, with the client's context string, by its leaf's key
-verifyclientcv(data: array of byte, certs: list of array of byte, transcript_hash: array of byte, cnsa: int): string
+verifyclientcv(data: array of byte, certs: list of array of byte, transcript_hash: array of byte): string
 {
 	if(len data < 4)
 		return "tls: client CertificateVerify too short";
@@ -4585,14 +4425,14 @@ verifyclientcv(data: array of byte, certs: list of array of byte, transcript_has
 	slen := get16(data, 2);
 	if(4 + slen != len data)
 		return "tls: client CertificateVerify malformed";
-	if(!member(sigids(1, 0), scheme))
+	if(!member(sigids(1), scheme))
 		return sys->sprint("tls: client CertificateVerify by scheme 0x%04x, not asked for", scheme);
 	ctx := "TLS 1.3, client CertificateVerify";
 	content := array[64 + len ctx + 1 + len transcript_hash] of {* => byte 16r20};
 	content[64:] = array of byte ctx;
 	content[64 + len ctx] = byte 0;
 	content[64 + len ctx + 1:] = transcript_hash;
-	err := sigverify(certs, scheme, content, data[4:], 1, cnsa);
+	err := sigverify(certs, scheme, content, data[4:], 1);
 	if(err != nil)
 		return "tls: client CertificateVerify does not verify: " + err;
 	return nil;

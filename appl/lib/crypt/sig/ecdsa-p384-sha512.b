@@ -5,7 +5,7 @@ implement Tlssig;
 # 5758 3.2) under a P-384 issuer, and TLS 1.2's ecdsa with sha512
 # (RFC 5246 7.4.1.4.1), where a scheme names the hash alone.  Not
 # TLS 1.3's, where 0x0603 names P-521 (RFC 8446 4.2.3).  It does not
-# sign.  CNSA mode takes it in a chain (RFC 9151 5).
+# sign.  It is the core's, for a chain (RFC 9151 5).
 #
 
 include "sigalg.m";

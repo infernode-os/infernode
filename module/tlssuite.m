@@ -4,7 +4,9 @@
 # version of TLS it belongs to, its hash and its AEAD.  One whose
 # file is not in the name space is not offered, accepted or chosen;
 # and a version of TLS is spoken only where a suite of that version
-# is there.
+# is there.  /dis holds TLS_AES_256_GCM_SHA384; the rest come with
+# the bridges an image carries (bridge(6)), and with none TLS is
+# TLS 1.3 under that suite.
 #
 
 Tlssuite: module {
@@ -59,12 +61,4 @@ Tlssuite: module {
 	# an exception, which ends the connection).
 	seal:	fn(key, nonce, aad, plaintext: array of byte): array of byte;
 	open:	fn(key, nonce, aad, ciphertext: array of byte): array of byte;
-
-	# CNSA mode, until a later change removes it: the suites the
-	# mode takes, by the names of their files, and what an error
-	# calls them.  In the mode tls.b offers and takes these alone.
-	# This is the one thing that knows the mode's suites; it goes
-	# when the mode does.
-	CNSA: con "aes-256-gcm-sha384";
-	CNSAWHAT: con "TLS_AES_256_GCM_SHA384";
 };

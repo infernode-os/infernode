@@ -45,7 +45,7 @@ cp "$ROOT/MacOSX/arm64/bin/mk" "$MACOS/tools/"
 
 # Runtime tree, as release.yml stages it: acme/ and xenith/ hold the
 # commands each binds before /dis (win, adiff, Mail, Agent, ...)
-for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
+for d in dis bridge acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
 	[ -d "$ROOT/$d" ] && cp -a "$ROOT/$d" "$RESOURCES/"
 done
 # appl: the source, and the .sbl files beside it that the debugger and

@@ -476,14 +476,14 @@ init(ctxt: ref Draw->Context, args: list of string)
 	setcols(th);
 
 	# Load fonts
-	mainfont = Font.open(display, "/fonts/combined/unicode.sans.14.font");
+	mainfont = Font.open(display, "/fonts/combined/go.14.font");
 	if(mainfont == nil)
 		mainfont = Font.open(display, "*default*");
 	if(mainfont == nil) {
 		sys->fprint(stderr, "lucifer: cannot load any font\n");
 		return;
 	}
-	monofont = Font.open(display, "/fonts/combined/unicode.14.font");
+	monofont = Font.open(display, "/fonts/combined/gomono.14.font");
 	if(monofont == nil)
 		monofont = mainfont;
 

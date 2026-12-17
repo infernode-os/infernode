@@ -102,7 +102,9 @@ pastes the snarf buffer (in one line, but in a
 Over a link the cursor is a hand.
 Button 1 follows a link or works a control; dragged, it selects text,
 and a double-click selects a word.
-Button 3 is a menu: History (the pages back and forward, any of them
+Button 3 sends the link under it, or the selection, to
+.IR plumber (8).
+Button 2 is a menu: History (the pages back and forward, any of them
 gone to at once), Copy, Select all, Copy link address and the zoom
 among the rest.  Zoom lays the page out again at another ratio of
 pixels to the CSS px, as a denser or coarser screen would have it, and

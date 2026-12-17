@@ -24,7 +24,7 @@ echo R alive `{cat /tmp/alive}
 scap /tmp/stall-0.img
 # the window's own Exit path, not wm's fallback: wm/settings takes it in
 # its loop, so nothing of it is left
-menu 900 700 754
+menu 900 700 760
 click 100 100 4
 sleep 1
 echo R deleted `{cat /chan/wmwindows}

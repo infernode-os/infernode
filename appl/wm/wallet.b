@@ -10,7 +10,7 @@ implement WmWallet;
 # Two panes: account list (left), details / forms (right). Styled by the
 # brutalist Tk defaults.
 #
-# Mouse:  B1 select / interact   B3 context menu
+# Mouse:  B1 select / interact   B2 menu
 # Keys:   Tab next field, Enter submit, Escape cancel, Ctrl-Q quit
 #
 
@@ -155,23 +155,30 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	c = <-top.wreq =>
 		tkclient->wmctl(top, c);
 
+	# Tk repaints after what it delivers itself; what this loop changes
+	# (a key it handles, a menu item's action, a worker's result) is
+	# shown by an update, or not until the pointer next moves
 	k := <-top.ctxt.kbd =>
 		handlekey(k);
+		tk->cmd(top, "update");
 
 	p := <-top.ctxt.ptr =>
 		tk->pointer(top, *p);
 
 	a := <-actch =>
 		handleaction(a);
+		tk->cmd(top, "update");
 
 	<-balancech =>
 		if(mode == ModeView)
 			showbalance();
+		tk->cmd(top, "update");
 
 	n := <-pendingch =>
 		pendingcount = n;
 		if(n > 0)
-			setstatus(sys->sprint("%d pending payment%s — B3 menu to review", n, plural(n)));
+			setstatus(sys->sprint("%d pending payment%s — button 2 menu to review", n, plural(n)));
+		tk->cmd(top, "update");
 
 	<-themech =>
 		loadtheme();
@@ -196,7 +203,7 @@ buildbase()
 		"frame .main.list",
 		"scrollbar .main.list.sb -command {.main.list.lb yview}",
 		"listbox .main.list.lb -yscrollcommand {.main.list.sb set} -width 20w -selectmode single",
-		"pack .main.list.sb -side right -fill y",
+		"pack .main.list.sb -side left -fill y",
 		"pack .main.list.lb -side left -fill both -expand 1",
 		"frame .main.div -width 1 -background " + accent,
 		"frame .main.right",
@@ -208,7 +215,7 @@ buildbase()
 		"pack .status -side bottom -fill x",
 		"pack propagate . 0",
 		"bind .main.list.lb <ButtonRelease-1> {send act selectacct}",
-		"bind .main.list.lb <Button-3> {send act mainmenu %X %Y}",
+		"bind .main.list.lb <ButtonPress-2> {send act mainmenu %X %Y}",
 	};
 	tkcmds(cmds);
 	buildmenus();
@@ -240,7 +247,7 @@ setmode(m: int)
 	tk->cmd(top, "destroy .main.right");
 	tk->cmd(top, "frame .main.right");
 	tk->cmd(top, "pack .main.right -side left -fill both -expand 1");
-	tk->cmd(top, "bind .main.right <Button-3> {send act detailmenu %X %Y}");
+	tk->cmd(top, "bind .main.right <ButtonPress-2> {send act detailmenu %X %Y}");
 
 	case m {
 	ModeView =>
@@ -287,7 +294,7 @@ buildpending()
 		" -yscrollcommand {" + pv + ".sb set}");
 	tk->cmd(top, "frame " + rows);
 	tk->cmd(top, pv + ".c create window 0 0 -window " + rows + " -anchor nw");
-	tk->cmd(top, "pack " + pv + ".sb -side right -fill y");
+	tk->cmd(top, "pack " + pv + ".sb -side left -fill y");
 	tk->cmd(top, "pack " + pv + ".c -side left -fill both -expand 1");
 	tk->cmd(top, "pack " + pv + " -side top -fill both -expand 1");
 
@@ -508,7 +515,7 @@ buildview()
 	tk->cmd(top, "frame " + r + ".hist");
 	tk->cmd(top, "scrollbar " + r + ".hist.sb -command {" + r + ".hist.lb yview}");
 	tk->cmd(top, "listbox " + r + ".hist.lb -yscrollcommand {" + r + ".hist.sb set}");
-	tk->cmd(top, "pack " + r + ".hist.sb -side right -fill y");
+	tk->cmd(top, "pack " + r + ".hist.sb -side left -fill y");
 	tk->cmd(top, "pack " + r + ".hist.lb -side left -fill both -expand 1");
 	tk->cmd(top, "pack " + r + ".hist -side top -fill both -expand 1 -padx 12 -pady {0 8}");
 	loadhistory(a.name);

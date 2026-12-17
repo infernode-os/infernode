@@ -659,21 +659,21 @@ build_kernel() {
         )
         # A font, so acme has something to draw with.
         #
-        # acme opens /fonts/vera/Vera/unicode.14.font and there was no
-        # /fonts at all in the image, which is why it drew a background
-        # and vanished -- the missing /mnt/acme fixed earlier was real
-        # but was not the whole of it.
+        # acme opens the login profile's acme-font, /fonts/combined/go.14.font,
+        # and there was no /fonts at all in the image, which is why it drew a
+        # background and vanished -- the missing /mnt/acme fixed earlier was
+        # real but was not the whole of it.
         #
         # The stock file references dozens of subfonts out of the 10646
         # set and pulling all of those in would cost far more than the
         # rest of the image. Latin-1 is what a shell session and a
-        # source file need, and Vera.14.0000 covers exactly that in
-        # 12KB, so the font file is trimmed here to the one line that
+        # source file need, and Go.14.0000 covers exactly that in
+        # 26KB, so the font file is trimmed here to the one line that
         # names it rather than checking a second copy into the tree.
-        printf '16\t13\n0x0000\t0x0100\tVera.14.0000\n' > "$BUILD/unicode.14.font"
+        printf '18\t14\n0x0000\t0x00FF\t../go/Go/Go.14.0000\n' > "$BUILD/go.14.font"
         rootmanifest+=(
-            "/fonts/vera/Vera/unicode.14.font=$BUILD/unicode.14.font"
-            "/fonts/vera/Vera/Vera.14.0000=$ROOT/fonts/vera/vera/vera.14.0000"
+            "/fonts/combined/go.14.font=$BUILD/go.14.font"
+            "/fonts/go/Go/Go.14.0000=$ROOT/fonts/go/Go/Go.14.0000"
         )
 
         # BAREMETAL_EXTRA_ROOT: more files for the root, as

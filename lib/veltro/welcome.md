@@ -81,7 +81,7 @@ instead.
 Change Xenith's font at launch:
 
 ```
-xenith -f /fonts/vera/VeraMono/VeraMono.14.font
+xenith -f /fonts/combined/gomono.14.font
 xenith -f /fonts/misc/unicode.6x13.font
 ```
 

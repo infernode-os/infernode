@@ -94,7 +94,7 @@ LOWAT:	con 1500;	# amount to reduce to after high water
 MAXHIST:	con 100;	# lines kept for ^p and ^n
 
 Name:	con "Shell";
-SHFONT:	con "/fonts/combined/unicode.14.font";
+SHFONT:	con "/fonts/combined/gomono.14.font";
 
 Rdreq: adt
 {

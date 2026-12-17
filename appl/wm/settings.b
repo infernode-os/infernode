@@ -149,7 +149,7 @@ c_border: string;
 c_selbg: string;	# the theme's selection, and its text
 c_seltext: string;
 
-SFONT: con "/fonts/combined/unicode.sans.14.font";
+SFONT: con "/fonts/combined/go.14.font";
 
 # Panel data (names/labels — the dispatch tables, kept verbatim)
 theme_names: array of string;
@@ -310,12 +310,18 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		ptr := <-top.ctxt.ptr =>
 			if(!mobile || !dragscroll(ptr))
 				tk->pointer(top, *ptr);
+		# what this loop changes (a menu or button's action, a
+		# worker's result) is shown by an update; Tk repaints only
+		# after what it delivers itself
 		a := <-actch =>
 			handleaction(a);
+			tk->cmd(top, "update");
 		r := <-netch =>
 			netresult(r);
+			tk->cmd(top, "update");
 		r := <-speechch =>
 			speechresult(r);
+			tk->cmd(top, "update");
 		<-themech =>
 			reloadcolors();
 		}
@@ -737,7 +743,7 @@ panelllm()
 			for(i := 0; i < len llm_models; i++)
 				tk->cmd(top, sys->sprint(".content.modlsf.lb insert end {%s}", llm_models[i]));
 			if(len llm_models > nvis)
-				tk->cmd(top, "pack .content.modlsf.sb -side right -fill y");
+				tk->cmd(top, "pack .content.modlsf.sb -side left -fill y");
 			tk->cmd(top, "pack .content.modlsf.lb -side left -fill x -expand 1");
 			tk->cmd(top, "pack .content.modlsf -side top -anchor w -fill x");
 			tk->cmd(top, "bind .content.modlsf.lb <ButtonRelease-1> {send act llmmodel}");
@@ -3559,7 +3565,7 @@ slist(name: string, h: int)
 		" -yscrollcommand {%s.sb set} -background %s -foreground %s" +
 		" -selectbackground %s -selectforeground %s", w, h, SFONT, w, c_bg, c_fg, c_selbg, c_seltext));
 	tk->cmd(top, sys->sprint("scrollbar %s.sb -command {%s.lb yview} -background %s", w, w, c_bg));
-	tk->cmd(top, sys->sprint("pack %s.sb -side right -fill y; pack %s.lb -side left -fill x -expand 1", w, w));
+	tk->cmd(top, sys->sprint("pack %s.sb -side left -fill y; pack %s.lb -side left -fill x -expand 1", w, w));
 	tk->cmd(top, sys->sprint("pack %s -side top -anchor w -fill x -padx 4 -pady 2", w));
 }
 

@@ -7,7 +7,7 @@ implement Keyring;
 # interface, styled by the brutalist Tk defaults. The app never stores
 # keys itself — factotum is the sole key store.
 #
-# Quick-add templates (via the B3 context menu):
+# Quick-add templates (via the button 2 menu):
 #   Email Account    — creates service=imap + service=smtp keys
 #   API Key          — service=<name> key (anthropic, openai, etc.)
 #   Login            — generic service/domain/user/password
@@ -16,7 +16,7 @@ implement Keyring;
 #
 # Mouse:
 #   Button 1     select key / interact with fields
-#   Button 3     context menu (add / delete / refresh)
+#   Button 2     menu (add / delete / refresh)
 # Keyboard:
 #   Tab          cycle focus between fields
 #   Enter        save key (in form) / Escape cancel / Ctrl-Q quit
@@ -143,14 +143,19 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	c = <-top.wreq =>
 		tkclient->wmctl(top, c);
 
+	# Tk repaints after what it delivers itself; what this loop
+	# changes (a key it handles, a menu item's action) is shown by
+	# an update, or not until the pointer next moves
 	k := <-top.ctxt.kbd =>
 		handlekey(k);
+		tk->cmd(top, "update");
 
 	p := <-top.ctxt.ptr =>
 		tk->pointer(top, *p);
 
 	a := <-actch =>
 		handleaction(a);
+		tk->cmd(top, "update");
 
 	<-themech =>
 		loadtheme();
@@ -177,7 +182,7 @@ buildbase()
 		"frame .top",
 		"scrollbar .top.sb -command {.top.lb yview}",
 		"listbox .top.lb -yscrollcommand {.top.sb set} -selectmode single",
-		"pack .top.sb -side right -fill y",
+		"pack .top.sb -side left -fill y",
 		"pack .top.lb -side left -fill both -expand 1",
 
 		# divider
@@ -195,17 +200,17 @@ buildbase()
 		"pack .status -side bottom -fill x",
 		"pack propagate . 0",
 
-		# B1 selects a key (the listbox's own); B3 raises the menu at the
+		# B1 selects a key (the listbox's own); B2 raises the menu at the
 		# pointer.  A B1 binding of {%C} ran the command "C", an error
 		# on every click: %C is no substitution of Tk's
-		"bind .top.lb <Button-3> {send act menu %X %Y}",
-		"bind . <Button-3> {send act menu %X %Y}",
+		"bind .top.lb <ButtonPress-2> {send act menu %X %Y}",
+		"bind . <ButtonPress-2> {send act menu %X %Y}",
 	};
 	tkcmds(cmds);
 	buildmenu();
 }
 
-# The B3 context menu (mirrors the old mainmenu).
+# The button 2 menu (mirrors the old mainmenu).
 buildmenu()
 {
 	tk->cmd(top, "menu .ctx");
@@ -340,7 +345,7 @@ fieldval(i: int): string
 updatehint()
 {
 	if(mode == ModeList)
-		setstatusright("B3: menu");
+		setstatusright("button 2: menu");
 	else
 		setstatusright("Tab: next field   Enter: save");
 }
@@ -349,7 +354,7 @@ updatehint()
 
 handleaction(a: string)
 {
-	# the B3 bind sends "menu <X> <Y>" (screen coords)
+	# the button 2 bind sends "menu <X> <Y>" (screen coords)
 	(n, toks) := sys->tokenize(a, " ");
 	if(n >= 1 && hd toks == "menu"){
 		xy := "20 40";
@@ -534,7 +539,7 @@ repopulate()
 {
 	tk->cmd(top, ".top.lb delete 0 end");
 	if(len keys == 0){
-		tk->cmd(top, ".top.lb insert end {(no keys — right-click to add)}");
+		tk->cmd(top, ".top.lb insert end {(no keys — button 2 to add)}");
 		return;
 	}
 	for(i := 0; i < len keys; i++)

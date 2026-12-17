@@ -42,9 +42,9 @@ implement Ftree;
 #   Button 1     select; click indicator to expand/collapse (the
 #                indicator's target takes in the name's first letters,
 #                for a finger)
-#   Button 2     open selected file in presentation view
-#   Button 3     context menu: open, copy, paste into, remove, bind,
+#   Button 2     menu: open, copy, paste into, remove, bind,
 #                unmount, expand/collapse all, refresh, goto
+#   Button 3     open the file under it (plumbed), as Plan 9's look
 #   Scroll wheel scroll up/down
 #
 
@@ -190,7 +190,7 @@ c_mnt:		string;
 c_dev:		string;
 
 # Listbox row font (pixels are derived by Tk)
-LISTFONT:	con "/fonts/combined/unicode.sans.14.font";
+LISTFONT:	con "/fonts/combined/go.14.font";
 
 # Status / prompt state
 prompting:	int;		# 1 while the status entry is shown
@@ -352,6 +352,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tk->pointer(top, *p);
 	a := <-actch =>
 		handleaction(a);
+		tk->cmd(top, "update");	# Tk repaints only after what it delivers
 	}
 }
 
@@ -379,8 +380,11 @@ buildui()
 		# selection / activation / context bindings on the listbox
 		"bind .main.lb <ButtonRelease-1> {send act sel %x}",
 		"bind .main.lb <Double-Button-1> {send act activate}",
-		"bind .main.lb <Button-2> {send act plumb}",
-		"bind .main.lb <Button-3> {send act menu %X %Y}",
+		"bind .main.lb <ButtonPress-2> {send act menu %X %Y}",
+		"bind .main.lb <Motion-Button-2> {}",
+		# button 3 opens the row under it
+		"bind .main.lb <ButtonRelease-3> {.main.lb selection clear 0 end; .main.lb selection set [.main.lb nearest %y]; send act plumb}",
+		"bind .main.lb <Motion-Button-3> {}",
 		# prompt entry posts its contents back to us on Return
 		"bind .prompt <Key-\n> {send act promptdone}",
 	};
@@ -469,7 +473,7 @@ menuxyt(toks: list of string): string
 
 # ---------- Context menu ----------
 
-# Rebuild the B3 context menu for the current selection.  Items carry an
+# Rebuild the button 2 menu for the current selection.  Items carry an
 # explicit action verb (-command {send act <verb>}), so there is no
 # positional index to keep in sync.
 buildmenu()

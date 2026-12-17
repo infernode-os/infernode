@@ -31,16 +31,16 @@ until opened, when its mark is
 .B ▾
 and what it holds is listed under it.
 Clicking button 1 on the mark, or double-clicking the name, opens or
-closes a folder; double-clicking a file, or button 2, opens it.
+closes a folder; double-clicking a file, or button 3 on it, opens it.
 The mark's target takes in the first letters of the name, wide enough
-for a finger on a touch screen, where a finger held still is button 3.
+for a finger on a touch screen.
 A file opens through the
 .IR plumber (8),
 so in Lucifer it lands in the presentation view, an editor for text and
 a viewer for images and documents; with no plumber, it is put in
 Lucifer's presentation view directly.
 .PP
-Button 3 pops up a menu of operations on the selected file or folder:
+Button 2 pops up a menu of operations on the selected file or folder:
 .BR open ;
 .BR copy ,
 which remembers it, and

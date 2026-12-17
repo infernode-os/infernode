@@ -103,6 +103,103 @@ some detail is lost in conversion to plain text.
 .BI Wm/ man
 displays the pages in a graphical Wm window, providing a more faithful
 reproduction of the intended layout.
+With no arguments it shows this page.
+A bar at the top has Back and Forward buttons, which move through
+the pages seen, each where it was left, and an entry.
+A line typed in the entry is
+.RI [ section " ...] " title " ..."
+to open a page, as on the command line
+(when several pages match, they are listed, each a link to its page);
+or
+.BI / text
+or
+.BI ? text
+to find
+.I text
+forwards or backwards from the last match, ignoring case;
+Enter again finds the next.
+Anything typed while the page has the keyboard goes to the entry.
+.PP
+In the page, a reference to another page, such as
+.IR sh (1),
+and a web address are links, shown in the theme's accent colour;
+over one the pointer is a hand and the status line says where it leads.
+Button 1 on a reference shows its page;
+on a web address it sends the address to
+.IR plumber (8),
+whose rules say what shows it.
+Dragging button 1 selects text.
+Button 2 gives a menu:
+Back, Forward, Find..., Find next, Copy, Select all, Quit.
+Button 3 follows the link under it, or sends the word, or the
+selection, to
+.IR plumber (8).
+The window, its keys, its menu and its buttons are those of
+.IR charon (1).
+The keys, at the page, are:
+.TF "Backspace, Left"
+.PD 0
+.TP
+.B "Up, Down"
+scroll a line
+.TP
+.B "PgUp"
+scroll back a screen
+.TP
+.B "PgDn, space"
+scroll on a screen
+.TP
+.B "Home, End"
+the top and bottom of the page
+.TP
+.B "Backspace, Left"
+go back
+.TP
+.B "Right"
+go forward
+.TP
+.B "Ctrl-L"
+the entry, its text selected
+.TP
+.B "Ctrl-F"
+find: the entry, holding
+.B /
+.TP
+.B "Ctrl-G"
+find the next
+.TP
+.B "Ctrl-A"
+select the page
+.TP
+.B "Ctrl-C"
+copy the selection to the snarf buffer
+.TP
+.B "Escape"
+give the keyboard back to the page
+.TP
+.B "Ctrl-Q"
+quit
+.PD
+.PP
+A page is set for the window's width, up to a comfortable line length,
+and set again when the width changes.
+.I Wm/man
+follows the theme, and serves three files, posted as
+.B #sman/fs
+.RI ( appfs (2)),
+by which another program can drive it:
+.B ctl
+takes
+.BR open ,
+.BR back ,
+.BR forward ,
+.B scroll
+and
+.BR find ;
+.B state
+and
+.B view
+read as the page shown, where it is scrolled to, and the text in the window.
 .PP
 .I Man
 also accepts the following options:

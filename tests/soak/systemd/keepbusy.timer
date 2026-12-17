@@ -1,0 +1,11 @@
+# ~/.config/systemd/user/keepbusy.timer: every 30 minutes, and 5 minutes after boot
+[Unit]
+Description=Keep the bench boards soaking
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

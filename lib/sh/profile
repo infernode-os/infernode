@@ -398,12 +398,15 @@ if {~ $emuhost Nt} {
 	importproxy
 }
 
-# ── LLM + Speech (desktop platforms) ──────────────────────
-if {~ $emuhost MacOSX Linux Nt}{
-	# The model: the one start (lib/lucifer/llmsrv.sh: a local llmsrv,
-	# in the foreground, or a remote /mnt/llm, in the background).
-	run /lib/lucifer/llmsrv.sh
+# ── LLM + Speech ──────────────────────────────────────────
+# The model: the one start (lib/lucifer/llmsrv.sh: a local llmsrv, in
+# the foreground, or a remote /mnt/llm, in the background), on every
+# host.  (Hosts other than these three had a foreground mount of a
+# machine called llmserver in its place: no /lib/ndb/llm, and a boot
+# held for as long as that machine took to answer.)
+run /lib/lucifer/llmsrv.sh
 
+if {~ $emuhost MacOSX Linux Nt}{
 	# Speech, both ways (speech(4)): /mnt/speech over the shared audio
 	# device and an engine.  The engine is the emulator's own (#W) when
 	# it was built able to hear and to speak (whisper.cpp and flite),
@@ -418,9 +421,6 @@ if {~ $emuhost MacOSX Linux Nt}{
 		/dis/veltro/speechcmd.dis >[2] /dev/null
 		/dis/veltro/speech9p.dis >[2] /dev/null
 	}
-}{
-	# Non-desktop: mount remote llm9p
-	mount -A 'tcp!llmserver!5640' /mnt/llm >[2] /dev/null
 }
 
 # ── Dictionaries (dict(7)) ────────────────────────────────

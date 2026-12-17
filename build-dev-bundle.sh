@@ -30,7 +30,7 @@ RESOURCES="$CONTENTS/Resources"
 
 echo "Assembling dev bundle: $APP"
 rm -rf "$APP"
-cp -a "$ROOT/MacOSX/InferNode.app" "$APP"
+cp -a "$ROOT/MacOSX/Infernode.app" "$APP"
 
 mkdir -p "$MACOS" "$RESOURCES"
 

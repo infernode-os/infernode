@@ -257,10 +257,18 @@ runscript(ctxt: ref Context, path: string, args: list of ref Listnode, reporterr
 			runfile(ctxt, fd, path, args);
 		else if (reporterr)
 			ctxt.fail("bad script path", sys->sprint("sh: cannot open %s: %r", path));
-	} exception {
+	} exception e {
 	"fail:*" =>
-		if(!reporterr)
+		if(!reporterr){
+			# The login profile: what it raised ends it, and the
+			# shell goes on; the rest of the profile is not run, so
+			# say so (it was silent, and a login with no services
+			# looked like nothing had gone wrong).
+			for(; len e > 5 && e[0:5] == "fail:"; e = e[5:])
+				;
+			sys->fprint(sys->fildes(2), "sh: %s: %s: the rest of it was not run\n", path, e);
 			return;
+		}
 		raise;
 	}
 }

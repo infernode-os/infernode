@@ -137,6 +137,12 @@ fi
 printf "userprof=raised\nraise 'fail:user profile'\nuserprof=unreached\n" > "$(prof "$H")"
 runprofile "$H" "$T/raise.out"
 alive "$T/raise.out" "a raising profile"
+if grep -q "^sh: /lib/sh/profile: user profile: the rest of it was not run" "$T/raise.out"; then
+	pass "a raise is said on the console (the login profile no longer ends silently)"
+else
+	fail "a raise was not said"
+	tail -8 "$T/raise.out"
+fi
 
 # The old template, never edited: replaced, not run
 H=$T/old

@@ -267,6 +267,12 @@ mainreq: chan of (ref Client, array of byte, Sys->Rwrite);
 
 # Last known mouse X — updated by mouseproc, used by kbdproc for focus-follows-mouse
 lastmousex := 0;
+# Where the last press outside the keyboard on the screen was, and
+# whether the pointer is in its strip now.  Typing on that keyboard,
+# the pointer is on it, and where the mouse crossed into its strip
+# says nothing: the keys go where the last click put the caret.
+lastpressx := 0;
+ptrindock := 0;
 
 # Zone layout percentages (default; modified by ctx expand/restore)
 conv_pct := 30;
@@ -3181,10 +3187,14 @@ mouseproc()
 		# decides (on a desktop) which zone has the keyboard.
 		if(dockclient != nil && (dockgrab || dockscr != nil && p.xy.in(dockr))){
 			dockgrab = p.buttons != 0;
+			ptrindock = 1;
 			alt { dockclient.ptr <-= p => ; * => ; }
 			continue;
 		}
+		ptrindock = 0;
 		lastmousex = p.xy.x;
+		if(p.buttons)
+			lastpressx = p.xy.x;
 		if(wmclient->win.pointer(*p) == 0) {
 			wasdown := prevb;
 			prevb = p.buttons;
@@ -3438,9 +3448,15 @@ kbdproc()
 		if(mobile) {
 			if(expanded_zone == 1 && ktp != nil && ktp.activeappid != "")
 				towkapp = 1;
-		} else if(pres_zone_minx > 0 && lastmousex >= pres_zone_minx &&
-				lastmousex < pres_zone_maxx && ktp != nil && ktp.activeappid != "") {
-			towkapp = 1;
+		} else {
+			# the mouse decides, except on the keyboard on the screen:
+			# then the last click does
+			kx := lastmousex;
+			if(ptrindock && dockscr != nil)
+				kx = lastpressx;
+			if(pres_zone_minx > 0 && kx >= pres_zone_minx &&
+					kx < pres_zone_maxx && ktp != nil && ktp.activeappid != "")
+				towkapp = 1;
 		}
 		if(towkapp) {
 			routed := 0;
@@ -4269,11 +4285,15 @@ launchappns(tp: ref TaskPres, guimod: GuiApp,
 	sys->pctl(Sys->NEWPGRP, nil);
 	grpc <-= sys->open(sys->sprint("/prog/%d/grpwait", pid), Sys->OREAD);
 	setslotpid(tp, id, pid);
-	# Activity 0 uses the default /chan/wmctl — no FORKNS needed.
-	# Child tasks use /chan/wmctl.N and need FORKNS + bind so apps
-	# find the task's wmsrv at the well-known /chan/wmctl path.
+	# A namespace of its own, for every app: what it binds is its own.
+	# wm/wm, run as an app, puts a window server of its own over
+	# /chan/wmctl; in Lucifer's namespace every app started after it
+	# was its client, not Lucifer's (a black tab, no typing, wm/wm
+	# broken when one went).  Activity 0 uses the default /chan/wmctl;
+	# child tasks use /chan/wmctl.N, bound so apps find the task's
+	# wmsrv at the well-known /chan/wmctl path.
+	sys->pctl(Sys->FORKNS, nil);
 	if(tp.actid != 0) {
-		sys->pctl(Sys->FORKNS, nil);
 		wmname := "wmctl." + string tp.actid;
 		srcpath := "/chan/" + wmname;
 		# Verify source file exists before bind

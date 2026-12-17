@@ -197,7 +197,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		sys->sprint("-width %d -height %d", WIDTH, HEIGHT), "Fractals", Tkclient->Appl);
 	display = top.display;
 
-	font = Font.open(display, "/fonts/combined/unicode.sans.14.font");
+	font = Font.open(display, "/fonts/combined/go.14.font");
 	if(font == nil)
 		font = Font.open(display, "*default*");
 

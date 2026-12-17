@@ -140,7 +140,11 @@ step ctlview | grep -q 'CAT(1)' && step ctlview | grep -q NAME \
 grep -q 'no manual page' "$D/refused" 2>/dev/null \
 	&& ok "ctl open of no page is refused, saying so" || bad "ctl open nosuchpageatall: '$(cat "$D/refused" 2>/dev/null)'"
 [ "$(page ctlback)" = "ls(1)" ] && ok "ctl back goes back" || bad "ctl back: page is '$(page ctlback)'"
-[ -z "$(sed -n 's/^R quit *//p' "$LOG")" ] && ok "Ctrl-Q leaves no window" || bad "after Ctrl-Q: $(sed -n 's/^R quit//p' "$LOG")"
+if [ -z "$(sed -n 's/^R quit *//p' "$LOG")" ]; then
+	ok "Ctrl-Q leaves no window"
+else
+	bad "after Ctrl-Q: $(sed -n 's/^R quit//p' "$LOG"); still running: $(step quitps | grep -v '^[RE] ' | tr '\n' '|')"
+fi
 
 if tr '\0' '\n' < "$D/plumbed" 2>/dev/null | grep -qx 'https://example.org/a'; then
 	ok "a click on a web address plumbs it, without the punctuation after"

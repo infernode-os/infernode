@@ -8,7 +8,7 @@
 # anything else bringing a repaint.
 #
 # wm/wm puts each window at 0 0.  wm/keyring's first key is the row at
-# y 14; its button 2 menu, posted at 200 150, has Refresh at y 280.
+# y 14; its button 2 menu, posted at 200 150, has Refresh at y 294.
 # wm/wallet's, posted at 100 100, has New Ethereum Account at y 110.
 #
 load std expr
@@ -43,7 +43,7 @@ key 7f
 shot kdelete
 
 # the menu's Refresh: the status says so
-menu 200 150 280
+menu 200 150 294
 shot krefresh
 
 kill -g $kpid

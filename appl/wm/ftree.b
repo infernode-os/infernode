@@ -190,7 +190,7 @@ c_mnt:		string;
 c_dev:		string;
 
 # Listbox row font (pixels are derived by Tk)
-LISTFONT:	con "/fonts/combined/unicode.sans.14.font";
+LISTFONT:	con "/fonts/combined/go.14.font";
 
 # Status / prompt state
 prompting:	int;		# 1 while the status entry is shown

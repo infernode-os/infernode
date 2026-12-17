@@ -122,7 +122,7 @@ SECSTORE: con "tcp!127.0.0.1!5356";
 secstoreaddr := SECSTORE;
 Minpass: con 8;	# characters in a new account's password
 
-BODYFONT: con "/fonts/combined/unicode.sans.14.font";
+BODYFONT: con "/fonts/combined/go.14.font";
 SMALLFONT: con "/fonts/combined/unicode.sans.12.font";
 FIELDW:   con 300;
 # The longest password the field takes. Not a policy on passwords: a

@@ -50,7 +50,8 @@ migrated app is dark Brimstone or light Halo (or any user theme) to match
   cached on the contents of `current`, so a theme switch re-seeds the
   palette for toplevels created afterward. Flat 1px borders (relief
   light/dark pinned to the one border colour) are applied for *every*
-  theme. Default font is `/fonts/combined/unicode.sans.14.font`.
+  theme. Default font is `/fonts/combined/go.14.font` (Go, as the rest of
+  the system; Go Mono, `gomono.14.font`, for code and terminals).
 - **64-bit fill bug (fixed).** `libmemdraw/memfillcolor` built a 32-bit
   pixel pattern but filled with `memsetl`, which writes native 8-byte
   words on a 64-bit host — zeroing the high half of every word, i.e.

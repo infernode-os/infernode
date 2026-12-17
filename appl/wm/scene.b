@@ -85,7 +85,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	wmclient->init();
 	w := wmclient->window(ctxt, "scene " + dir, Wmclient->Appl);
 	display := w.display;
-	font := Font.open(display, "/fonts/combined/unicode.sans.14.font");
+	font := Font.open(display, "/fonts/combined/go.14.font");
 	if(font == nil)
 		font = Font.open(display, "*default*");
 	scene->init(display, font);

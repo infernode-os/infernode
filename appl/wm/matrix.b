@@ -1302,7 +1302,7 @@ initgui(ctxt: ref Draw->Context)
 	(top, wmctl) = tkclient->toplevel(ctxt, "-width 800 -height 600", "Matrix", Tkclient->Appl);
 	display_g = top.display;
 
-	font_g = Font.open(display_g, "/fonts/combined/unicode.sans.14.font");
+	font_g = Font.open(display_g, "/fonts/combined/go.14.font");
 	if(font_g == nil)
 		font_g = Font.open(display_g, "*default*");
 

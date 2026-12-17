@@ -149,7 +149,7 @@ c_border: string;
 c_selbg: string;	# the theme's selection, and its text
 c_seltext: string;
 
-SFONT: con "/fonts/combined/unicode.sans.14.font";
+SFONT: con "/fonts/combined/go.14.font";
 
 # Panel data (names/labels — the dispatch tables, kept verbatim)
 theme_names: array of string;

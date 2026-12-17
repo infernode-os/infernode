@@ -294,7 +294,7 @@ c_seltext:	string;
 c_dim:	string;
 c_cursor: string;
 
-EDFONT: con "/fonts/combined/unicode.14.font";
+EDFONT: con "/fonts/combined/gomono.14.font";
 
 init(ctxt: ref Draw->Context, argv: list of string)
 {

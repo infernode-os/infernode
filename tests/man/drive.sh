@@ -119,6 +119,8 @@ show ctlback
 key 0011
 sleep 4
 echo R quit `{cat /chan/wmwindows}
+# what is left of it, if its window is: for a failure to say why
+echo R quitps; ps; echo E quitps
 # a web address is a link to the plumber: one whose only rule sends any
 # text to the port open, read into $d/plumbed
 bind -bc '#splumber' /chan

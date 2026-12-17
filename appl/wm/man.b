@@ -79,9 +79,6 @@ WmMan: module
 ROMAN:	con "/fonts/combined/go.14.font";
 BOLD:	con "/fonts/combined/go.bold.14.font";
 ITALIC:	con "/fonts/combined/go.italic.14.font";
-# where Go's roman is another font at another size (a phone's boot binds
-# one over it), the bold that boot scales with it
-BOLD2:	con "/fonts/combined/unicode.sans.bold.14.font";
 MEASURE: con 46;	# ems: the longest line set, however wide the window
 MANDIR:	con "/man";
 FIRST:	con "/man/1/man";	# shown when no page is asked for
@@ -111,7 +108,6 @@ top:	ref Toplevel;
 rfont:	ref Font;
 bfont:	ref Font;
 ifont:	ref Font;	# nil: no italic of the roman's size; italics are a second colour
-bold := BOLD;
 margin := 0;		# pixels left clear each side of the text
 stderr:	ref Sys->FD;
 
@@ -177,12 +173,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	wmctl: chan of string;
 	(top, wmctl) = tkclient->toplevel(ctxt, "-width 680 -height 520", "man", Tkclient->Appl);
 	rfont = openfont(ROMAN);
-	# a face of another height would set the lines it is in apart
-	bfont = Font.open(top.display, BOLD);
-	if(bfont == nil || bfont.height != rfont.height){
-		bold = BOLD2;
-		bfont = openfont(bold);
-	}
+	bfont = openfont(BOLD);
+	# an italic of another height (a phone's boot scales the roman and
+	# not it) would set the lines it is in apart: italics are a colour
 	ifont = Font.open(top.display, ITALIC);
 	if(ifont != nil && ifont.height != rfont.height)
 		ifont = nil;
@@ -324,8 +317,8 @@ glyphs()
 colours()
 {
 	th := gettheme();
-	cmd(".view.t tag configure heading -font " + bold);
-	cmd(".view.t tag configure bold -font " + bold);
+	cmd(".view.t tag configure heading -font " + BOLD);
+	cmd(".view.t tag configure bold -font " + BOLD);
 	if(ifont != nil)
 		cmd(".view.t tag configure italic -font " + ITALIC);
 	else

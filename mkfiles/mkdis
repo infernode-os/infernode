@@ -35,4 +35,4 @@ clean-std:V:
 	rm -f *.dis *.sbl
 
 nuke-std:V:	clean-std
-	cd $DISBIN; rm -f $TARG
+	rm -f $BINTARG

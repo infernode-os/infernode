@@ -140,10 +140,12 @@ step ctlview | grep -q 'CAT(1)' && step ctlview | grep -q NAME \
 grep -q 'no manual page' "$D/refused" 2>/dev/null \
 	&& ok "ctl open of no page is refused, saying so" || bad "ctl open nosuchpageatall: '$(cat "$D/refused" 2>/dev/null)'"
 [ "$(page ctlback)" = "ls(1)" ] && ok "ctl back goes back" || bad "ctl back: page is '$(page ctlback)'"
-if [ -z "$(sed -n 's/^R quit *//p' "$LOG")" ]; then
+# the windows left: the line "R quit" alone (not "R quitps")
+quitwin=$(awk '$1 == "R" && $2 == "quit" { $1 = $2 = ""; print }' "$LOG" | tr -s ' ' | sed 's/^ //')
+if [ -z "$quitwin" ]; then
 	ok "Ctrl-Q leaves no window"
 else
-	bad "after Ctrl-Q: $(sed -n 's/^R quit//p' "$LOG"); still running: $(step quitps | grep -v '^[RE] ' | tr '\n' '|')"
+	bad "after Ctrl-Q: $quitwin; still running: $(step quitps | grep -v '^[RE] ' | tr '\n' '|')"
 fi
 
 if tr '\0' '\n' < "$D/plumbed" 2>/dev/null | grep -qx 'https://example.org/a'; then

@@ -280,6 +280,15 @@ Window.wmctl(w: self ref Window, req: string): string
 	(c, next) := qword(req, 0);
 	case c {
 	"exit" =>
+		# The window goes now: its connection is dropped here, so its
+		# FD is freed and closed at once.  Left to the group's end it
+		# went when the last FD of the program's fd table was freed,
+		# and an FD in a cycle of the program's data is freed only by
+		# the collector's sweep: the window stayed on the screen, its
+		# program gone, until a sweep (wm/man's, now and then).
+		# Before the killgrp, which kills its writer in the write.
+		if(w.ctxt != nil)
+			w.ctxt.connfd = nil;
 		sys->fprint(sys->open("/prog/" + string sys->pctl(0, nil) + "/ctl", Sys->OWRITE), "killgrp");
 		exit;
 	"rect" =>

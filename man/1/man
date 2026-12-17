@@ -122,15 +122,19 @@ Anything typed while the page has the keyboard goes to the entry.
 .PP
 In the page, a reference to another page, such as
 .IR sh (1),
-is shown in the theme's accent colour:
-button 1 on it follows it.
+and a web address are links, shown in the theme's accent colour;
+over one the pointer is a hand and the status line says where it leads.
+Button 1 on a reference shows its page;
+on a web address it sends the address to
+.IR plumber (8),
+whose rules say what shows it.
 Dragging button 1 selects text.
-Button 2 gives a menu (back, forward, find, find next, snarf, top, bottom, exit).
-Button 3 follows the reference under it, marked or not;
-on any other word, or the selection, it sends the text to
-.IR plumber (8).
-The keys are:
-.TF "PgDn, space"
+Button 3 gives a menu:
+Back, Forward, Find..., Find next, Copy, Select all, Quit.
+The window, its keys and its menu are those of
+.IR charon (1).
+The keys, at the page, are:
+.TF "Backspace, Left"
 .PD 0
 .TP
 .B "Up, Down"
@@ -145,6 +149,15 @@ scroll on a screen
 .B "Home, End"
 the top and bottom of the page
 .TP
+.B "Backspace, Left"
+go back
+.TP
+.B "Right"
+go forward
+.TP
+.B "Ctrl-L"
+the entry, its text selected
+.TP
 .B "Ctrl-F"
 find: the entry, holding
 .B /
@@ -152,17 +165,17 @@ find: the entry, holding
 .B "Ctrl-G"
 find the next
 .TP
-.B "Ctrl-L"
-the entry, empty
+.B "Ctrl-A"
+select the page
 .TP
 .B "Ctrl-C"
-snarf the selection
+copy the selection to the snarf buffer
 .TP
-.B "Esc"
+.B "Escape"
 give the keyboard back to the page
 .TP
 .B "Ctrl-Q"
-exit
+quit
 .PD
 .PP
 A page is set for the window's width, up to a comfortable line length,

@@ -7,18 +7,19 @@ implement WmMan;
 # its lines arrive on a channel in the main loop, so the window answers
 # while a long page is set, and going elsewhere stops the layout.
 #
-# The bar holds Back, Forward and an entry.  In the entry:
+# The window is Charon's, for manual pages: a bar with Back, Forward
+# and an entry, the page, a status line; the same keys and menu.
+# In the entry:
 #	[section ...] title ...	open the page (several matches: a list)
 #	/text  or  ?text	find forwards or backwards; Enter again, the next
-# In the page:
-#	Button 1 on a reference (sh(1), in the link colour) follows it;
-#	    a drag selects, Ctrl-C snarfs the selection.
-#	Button 2 is a menu.
-#	Button 3 looks up the reference under it, or plumbs the word
-#	    or the selection.
-# Keys: Up/Down, PgUp/PgDn (space), Home/End scroll; Ctrl-F find,
-# Ctrl-G find next, Ctrl-L the entry, Esc back to the page, Ctrl-Q
-# quit.  Anything else typed at the page goes to the entry.
+# In the page, button 1 on a link follows it: a reference (sh(1)) to
+# its page, a web address to the plumber.  A drag selects.  Button 3
+# is the menu.
+# Keys, at the page: Up/Down, PgUp/PgDn, space, Home/End scroll;
+# Backspace or Left goes back, Right forward; Ctrl-L the entry; Ctrl-F
+# find, Ctrl-G find next; Ctrl-A select all, Ctrl-C copy; Escape back
+# to the page; Ctrl-Q quit.  Anything else typed at the page goes to
+# the entry.
 #
 # Its files (appfs(2): ctl, state, view, posted as #sman/fs) are how
 # Veltro's man tool drives it.  It follows the theme (lucitheme(2)).
@@ -72,14 +73,25 @@ WmMan: module
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-ROMAN:	con "/fonts/combined/unicode.sans.14.font";
-BOLD:	con "/fonts/combined/unicode.sans.bold.14.font";
+# The page is set in Go, as Xenith's and wm/page's documents are.
+ROMAN:	con "/fonts/combined/go.14.font";
+BOLD:	con "/fonts/combined/go.bold.14.font";
+ITALIC:	con "/fonts/combined/go.italic.14.font";
+# where Go's roman is another font at another size (a phone's boot binds
+# one over it), the bold that boot scales with it
+BOLD2:	con "/fonts/combined/unicode.sans.bold.14.font";
 MEASURE: con 46;	# ems: the longest line set, however wide the window
 MANDIR:	con "/man";
 FIRST:	con "/man/1/man";	# shown when no page is asked for
 GAP:	con 12;		# pixels the text widget keeps for itself at its edges
 ICONSZ:	con 16;
 UPDATE:	con 32;		# lines set between repaints
+
+Kbs:	con 8;
+Kesc:	con 16r1b;
+
+# a pointing hand over a link: Charon's, which is wm/wm's own
+HANDCURSOR: con "cursor -5 0 16 32 06000f000f000f000fc00ff86ffeffffffff7ffe7fff3fff3ffe1ffc0ffc0ffc060009000900090009c009386926992588054802400120012002100408040ffc";
 
 # What Parseman asks to measure text.
 W: adt {
@@ -96,6 +108,8 @@ Hist: adt {
 top:	ref Toplevel;
 rfont:	ref Font;
 bfont:	ref Font;
+ifont:	ref Font;	# nil: no italic of the roman's size; italics are a second colour
+bold := BOLD;
 margin := 0;		# pixels left clear each side of the text
 stderr:	ref Sys->FD;
 
@@ -114,7 +128,7 @@ nlines := 0;
 laying := 0;		# lines are still to come
 waiting: chan of string;	# a ctl "open" answered when its page is set
 
-links:	array of string;	# tag L<i> leads to links[i]
+dests:	array of string;	# tag L<i> leads to dests[i]
 nlinks := 0;
 tabtags: list of (string, string);	# tab stops, the tag that sets them
 
@@ -124,6 +138,7 @@ findfrom := "";		# start and end of the last match
 findto := "";
 
 plumbed := 0;
+hover := "";		# the link the pointer is over
 appreqs: chan of ref Appfs->Req;
 tether:	ref Sys->FD;	# the served files go with it (appfs(2))
 
@@ -160,13 +175,21 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	wmctl: chan of string;
 	(top, wmctl) = tkclient->toplevel(ctxt, "-width 680 -height 520", "man", Tkclient->Appl);
 	rfont = openfont(ROMAN);
-	bfont = openfont(BOLD);
+	# a face of another height would set the lines it is in apart
+	bfont = Font.open(top.display, BOLD);
+	if(bfont == nil || bfont.height != rfont.height){
+		bold = BOLD2;
+		bfont = openfont(bold);
+	}
+	ifont = Font.open(top.display, ITALIC);
+	if(ifont != nil && ifont.height != rfont.height)
+		ifont = nil;
 	margin = rfont.width("m");
 	if(icon != nil && icon->init(top.display) != nil)
 		icon = nil;
 
 	# buffered: a send from inside tk->cmd must not wait for this loop
-	act := chan[8] of string;
+	act := chan[16] of string;
 	tk->namechan(top, act, "act");
 	themec := chan[1] of int;
 	appreqs = chan of ref Appfs->Req;
@@ -191,8 +214,6 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tkclient->wmctl(top, s);
 		if(s == "retheme")
 			retheme();
-		else if(s != nil && s[0] == '!')
-			resized();
 	<-themec =>
 		# a theme switch with no window manager to say so (Lucifer's zone)
 		tkclient->wmctl(top, "retheme");
@@ -219,6 +240,8 @@ W.textwidth(nil: self ref W, t: Text): int
 	f := rfont;
 	if(t.heading > 0 || t.font == Parseman->FONT_BOLD)
 		f = bfont;
+	else if(t.font == Parseman->FONT_ITALIC && ifont != nil)
+		f = ifont;
 	return f.width(t.text);
 }
 
@@ -229,6 +252,8 @@ W.textwidth(nil: self ref W, t: Text): int
 buildui()
 {
 	cmds := array[] of {
+		# the window keeps the size it was made at, whatever its parts ask
+		"pack propagate . 0",
 		"frame .bar",
 		"button .bar.back -text {<} -command {send act back}",
 		"button .bar.fwd -text {>} -command {send act forward}",
@@ -240,35 +265,33 @@ buildui()
 		# -state disabled: nothing typed or pasted changes the page
 		"text .view.t -state disabled -wrap none -spacing1 1 -spacing3 2 -font " + ROMAN +
 			" -yscrollcommand {.view.sb set}",
-		"pack .view.sb -side left -fill y",
+		"pack .view.sb -side right -fill y",
 		"pack .view.t -side left -fill both -expand 1",
 		"label .status -anchor w",
 		"pack .bar -side top -fill x",
 		"pack .status -side bottom -fill x",
 		"pack .view -side top -fill both -expand 1",
-		"pack propagate . 0",
 
-		"menu .m",
-		".m add command -label {back} -command {send act back}",
-		".m add command -label {forward} -command {send act forward}",
-		".m add separator",
-		".m add command -label {find} -command {send act find}",
-		".m add command -label {find next} -command {send act next}",
-		".m add command -label {snarf} -command {send act snarf}",
-		".m add separator",
-		".m add command -label {top} -command {send act top}",
-		".m add command -label {bottom} -command {send act bottom}",
-		".m add separator",
-		".m add command -label {exit} -command {send act exit}",
+		"menu .ctx",
+		".ctx add command -label {Back} -command {send act back}",
+		".ctx add command -label {Forward} -command {send act forward}",
+		".ctx add command -label {Find...} -command {send act find}",
+		".ctx add command -label {Find next} -command {send act next}",
+		".ctx add separator",
+		".ctx add command -label {Copy} -command {send act copy}",
+		".ctx add command -label {Select all} -command {send act selectall}",
+		".ctx add separator",
+		".ctx add command -label {Quit} -command {send act quit}",
 
 		"bind .bar.e <Key-\n> {send act enter}",
 		# a disabled text takes no focus of its own: keys follow the click
 		"bind .view.t <Button-1> +{focus .view.t}",
 		"bind .view.t <ButtonRelease-1> +{send act click %x %y}",
-		"bind .view.t <ButtonPress-2> {send act menu %X %Y}",
-		"bind .view.t <Motion-Button-2> {}",
-		"bind .view.t <ButtonRelease-3> {send act look %x %y}",
-		"bind .view.t <Motion-Button-3> {}",
+		# the pointer coming onto a link, and leaving one
+		".view.t tag bind link <Enter> {send act hover %x %y}",
+		".view.t tag bind link <Leave> {send act hover}",
+		"bind .view.t <Button-3> {send act menu %X %Y}",
+		"bind .view <Configure> {send act resized}",
 		"focus .view.t",
 	};
 	for(i := 0; i < len cmds; i++)
@@ -296,10 +319,12 @@ glyphs()
 colours()
 {
 	th := gettheme();
-	cmd(".view.t tag configure heading -font " + BOLD);
-	cmd(".view.t tag configure bold -font " + BOLD);
-	# the fonts have no italic of this size: italics are a second colour
-	cmd(".view.t tag configure italic -foreground " + col(th.text2));
+	cmd(".view.t tag configure heading -font " + bold);
+	cmd(".view.t tag configure bold -font " + bold);
+	if(ifont != nil)
+		cmd(".view.t tag configure italic -font " + ITALIC);
+	else
+		cmd(".view.t tag configure italic -foreground " + col(th.text2));
 	cmd(".view.t tag configure link -foreground " + col(th.accent));
 	cmd(".view.t tag configure match -background " + col(th.accent) + " -foreground " + col(th.bg));
 }
@@ -438,6 +463,8 @@ target(s: string): ref Hist
 show()
 {
 	stoplayout();
+	# the text under the pointer goes with no Leave: no link is under it
+	over(nil);
 	cmd(".view.t delete 1.0 end");
 	nlinks = 0;
 	nlines = 0;
@@ -537,6 +564,7 @@ setline(line: list of (int, Text))
 		changed();
 		return;
 	}
+	line = links(line);
 	# every line starts at a stop, the margin at least
 	stops := "";
 	last := 0;
@@ -555,16 +583,6 @@ setline(line: list of (int, Text))
 	cur := "";
 	for(l = line; l != nil; l = tl l){
 		(off, t) := hd l;
-		# a reference ends at its ")": what follows it is punctuation
-		after := "";
-		if(t.link != nil){
-			for(i := 0; i < len t.text && t.text[i] != ')'; i++)
-				;
-			if(i < len t.text){
-				after = t.text[i+1:];
-				t.text = t.text[0:i+1];
-			}
-		}
 		st := style(t);
 		if(l != line && st != cur){
 			ins += " " + tk->quote(text) + " {" + ttag + cur + "}";
@@ -575,18 +593,109 @@ setline(line: list of (int, Text))
 		if(off != 0 || l == line)
 			text[len text] = '\t';
 		text += t.text;
-		if(after != ""){
-			ins += " " + tk->quote(text) + " {" + ttag + cur + "}";
-			ttag = "";
-			text = after;
-			t.link = nil;
-			cur = style(t);
-		}
 	}
 	ins += " " + tk->quote(text + "\n") + " {" + ttag + cur + "}";
 	cmd(".view.t insert end" + ins);
 	if(++nlines % UPDATE == 0)
 		cmd("update");
+}
+
+# The line with each link a text of its own.  Parseman marks the
+# references written with a font macro (.IR sh (1)) and gives them the
+# punctuation after; one ends at its ")".  In plain text a word that is
+# a reference (sh(1)) or a web address is a link too.
+links(line: list of (int, Text)): list of (int, Text)
+{
+	r: list of (int, Text);
+	for(; line != nil; line = tl line){
+		(off, t) := hd line;
+		rest := t.text;
+		if(t.link != nil){
+			for(i := 0; i < len rest && rest[i] != ')'; i++)
+				;
+			if(i >= len rest - 1){
+				r = (off, t) :: r;
+				continue;
+			}
+			t.text = rest[0:i+1];
+			r = (off, t) :: r;
+			off = 0;
+			rest = rest[i+1:];
+		}
+		for(;;){
+			(i, j, where) := linkin(rest);
+			if(where == nil)
+				i = len rest;
+			if(i > 0 || rest == ""){
+				r = (off, Text(t.font, t.attr, rest[0:i], t.heading, nil)) :: r;
+				off = 0;
+			}
+			if(where == nil)
+				break;
+			r = (off, Text(t.font, t.attr, rest[i:j], t.heading, where)) :: r;
+			off = 0;
+			rest = rest[j:];
+			if(rest == "")
+				break;
+		}
+	}
+	line = nil;
+	for(; r != nil; r = tl r)
+		line = hd r :: line;
+	return line;
+}
+
+# The first word of s that is a link: where it starts and ends, less
+# the punctuation round it, and where it leads; nil if there is none.
+linkin(s: string): (int, int, string)
+{
+	b: int;
+	for(a := 0; a < len s; a = b){
+		while(a < len s && isspace(s[a]))
+			a++;
+		for(b = a; b < len s && !isspace(s[b]); b++)
+			;
+		while(a < b && str->in(s[a], "(<[\"'"))
+			a++;
+		if(isurl(s[a:b])){
+			j := b;
+			while(j > a && str->in(s[j-1], ".,;:!?)]}>\"'"))
+				j--;
+			return (a, j, s[a:j]);
+		}
+		# name(section)
+		for(p := a; p < b && s[p] != '('; p++)
+			if(!(isalnum(s[p]) || str->in(s[p], "-_.+")))
+				break;
+		if(p == a || p >= b || s[p] != '(')
+			continue;
+		for(q := p+1; q < b && s[q] >= '0' && s[q] <= '9'; q++)
+			;
+		# not the page's own name, as its first and last lines have it
+		if(q > p+1 && q < b && s[q] == ')' && str->tolower(s[a:q+1]) != str->tolower(title))
+			return (a, q+1, s[p+1:q] + " " + s[a:p]);
+	}
+	return (0, 0, nil);
+}
+
+isalnum(c: int): int
+{
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9';
+}
+
+isurl(s: string): int
+{
+	return prefix("http://", s) || prefix("https://", s);
+}
+
+prefix(p, s: string): int
+{
+	return len s >= len p && s[0:len p] == p;
+}
+
+isspace(c: int): int
+{
+	return c == ' ' || c == '\t' || c == '\n';
 }
 
 # the tags for a text: its font, and for a reference its colour and the
@@ -610,14 +719,14 @@ style(t: Text): string
 # one binding on the widget follows whichever is under the pointer.
 linktag(where: string): string
 {
-	if(nlinks > 0 && links[nlinks-1] == where)
+	if(nlinks > 0 && dests[nlinks-1] == where)
 		return "L" + string (nlinks-1);
-	if(nlinks >= len links){
+	if(nlinks >= len dests){
 		n := array[2*nlinks + 32] of string;
-		n[0:] = links[0:nlinks];
-		links = n;
+		n[0:] = dests[0:nlinks];
+		dests = n;
 	}
-	links[nlinks] = where;
+	dests[nlinks] = where;
 	return "L" + string nlinks++;
 }
 
@@ -798,7 +907,7 @@ key(k: int)
 	inentry := cmd("focus") == ".bar.e";
 	case k {
 	'q' & 16r1f =>
-		tkclient->wmctl(top, "exit");
+		action("quit");
 		return;
 	'f' & 16r1f =>
 		action("find");
@@ -807,15 +916,10 @@ key(k: int)
 		action("next");
 		return;
 	'l' & 16r1f =>
-		toentry("");
+		cmd("focus .bar.e; .bar.e selection range 0 end; update");
 		return;
-	'c' & 16r1f =>
-		if(!inentry){
-			action("snarf");
-			return;
-		}
-	16r1b =>	# Esc
-		cmd("focus .view.t; update");
+	Kesc =>
+		cmd("focus .view.t; .view.t tag remove sel 1.0 end; update");
 		return;
 	}
 	if(inentry){
@@ -823,12 +927,16 @@ key(k: int)
 		return;
 	}
 	case k {
+	'c' & 16r1f =>		action("copy");
+	'a' & 16r1f =>		action("selectall");
 	Keyboard->Up =>		scroll("scroll -1 units");
 	Keyboard->Down =>	scroll("scroll 1 units");
 	Keyboard->Pgup =>	scroll("scroll -1 pages");
 	Keyboard->Pgdown or ' ' =>	scroll("scroll 1 pages");
 	Keyboard->Home =>	scroll("moveto 0");
 	Keyboard->End =>	scroll("moveto 1");
+	Kbs or Keyboard->Left =>	action("back");
+	Keyboard->Right =>	action("forward");
 	* =>
 		# typed at the page: it is for the entry
 		if(k > ' ' && k != 16r7f && (k < Keyboard->Spec || k > Keyboard->Specend)){
@@ -862,33 +970,60 @@ action(a: string)
 	if(n == 0)
 		return;
 	case hd f {
+	"hover" =>
+		if(n == 3)
+			over(linkat(hd tl f, hd tl tl f));
+		else
+			over(nil);
+		return;
 	"back" =>	move(-1);
 	"forward" =>	move(1);
-	"top" =>	scroll("moveto 0");
-	"bottom" =>	scroll("moveto 1");
 	"find" =>	toentry("/");
 	"next" =>
 		if(findpat == "")
 			toentry("/");
 		else
 			find();
-	"snarf" =>
+	"copy" =>
 		if(cmd(".view.t tag ranges sel") != "")
 			tkclient->snarfput(cmd(".view.t get sel.first sel.last"));
-	"exit" =>
+	"selectall" =>
+		cmd(".view.t tag add sel 1.0 end");
+	"quit" =>
 		tkclient->wmctl(top, "exit");
 	"enter" =>
 		enter(cmd(".bar.e get"));
 	"menu" =>
 		if(n == 3)
-			cmd(".m post " + hd tl f + " " + hd tl tl f);
+			cmd(".ctx post " + hd tl f + " " + hd tl tl f);
 	"click" =>
-		# a click on a reference follows it; the end of a drag selects
+		# a click on a link follows it; the end of a drag selects
 		if(n == 3 && cmd(".view.t tag ranges sel") == "" && (l := linkat(hd tl f, hd tl tl f)) != nil)
-			go(target(l));
-	"look" =>
-		if(n == 3)
-			look(hd tl f, hd tl tl f);
+			follow(l);
+	"resized" =>
+		resized();
+	}
+	cmd("update");
+}
+
+# The pointer is over the link l (nil: none): the hand, and where it
+# leads in the status line.
+over(l: string)
+{
+	if(l == hover)
+		return;
+	if(l != nil && hover == nil)
+		tkclient->wmctl(top, HANDCURSOR);
+	else if(l == nil)
+		tkclient->wmctl(top, "cursor");
+	hover = l;
+	if(l == nil)
+		status(title);
+	else if(isurl(l) || l[0] == '/')
+		status(l);
+	else{
+		(nil, w) := sys->tokenize(l, " ");	# "1 sh" is sh(1)
+		status(hd tl w + "(" + hd w + ")");
 	}
 	cmd("update");
 }
@@ -897,8 +1032,7 @@ action(a: string)
 # again for it, where it was.
 resized()
 {
-	cmd("update");
-	if(textwidth() == pagew)
+	if(hpos < 0 || textwidth() == pagew)
 		return;
 	leave();
 	show();
@@ -941,14 +1075,14 @@ find()
 	at := cmd(".view.t search " + dir + " -nocase -- " + tk->quote(findpat) + " " + from);
 	if(at == "" || at[0] == '!'){
 		findfrom = findto = "";
-		status(title + ": no " + findpat);
+		status(findpat + ": not found");
 		return;
 	}
 	findfrom = at;
 	findto = cmd(".view.t index {" + at + " + " + string len findpat + " chars}");
 	cmd(".view.t tag add match " + findfrom + " " + findto);
 	cmd(".view.t see " + at);
-	status(title);
+	status("Found: " + findpat + "   (Ctrl-G: next)");
 	changed();
 }
 
@@ -959,67 +1093,32 @@ linkat(x, y: string): string
 	for(; tags != nil; tags = tl tags){
 		t := hd tags;
 		if(len t > 1 && t[0] == 'L' && t[1] >= '0' && t[1] <= '9' && int t[1:] < nlinks)
-			return links[int t[1:]];
+			return dests[int t[1:]];
 	}
 	return nil;
 }
 
-# Button 3: a reference, marked as one or just written as name(n), is
-# followed here; any other word, or the selection, is plumbed.
-look(x, y: string)
+# Where a link leads: a page is shown here; a web address is the
+# plumber's to open, in whatever its rules say shows one.
+follow(l: string)
 {
-	if((l := linkat(x, y)) != nil){
+	if(isurl(l))
+		plumb(l, "");
+	else
 		go(target(l));
+}
+
+plumb(text, attr: string)
+{
+	if(!plumbed){
+		status("no plumber to open " + text);
 		return;
 	}
-	at := cmd(".view.t index @" + x + "," + y);
-	text := "";
-	attr := "";
-	if(cmd(".view.t tag ranges sel") != "" &&
-	   cmd(".view.t compare sel.first <= " + at) == "1" &&
-	   cmd(".view.t compare sel.last >= " + at) == "1")
-		text = cmd(".view.t get sel.first sel.last");
-	else{
-		(nil, w) := sys->tokenize(at, ".");
-		if(len w != 2)
-			return;
-		c := int hd tl w;
-		line := cmd(".view.t get {" + at + " linestart} {" + at + " lineend}");
-		if(c > len line)
-			c = len line;
-		for(i := c; i > 0 && !isspace(line[i-1]); i--)
-			;
-		for(j := c; j < len line && !isspace(line[j]); j++)
-			;
-		text = line[i:j];
-		attr = "click=" + string (c - i);
-		if((r := reference(text)) != nil && lookup(r) != nil){
-			go(target(r));
-			return;
-		}
-	}
-	if(text == "" || !plumbed)
-		return;
 	msg := ref Msg("WmMan", "", "", "text", attr, array of byte text);
 	if(msg.send() < 0)
-		status(sys->sprint("cannot plumb: %r"));
-}
-
-isspace(c: int): int
-{
-	return c == ' ' || c == '\t' || c == '\n';
-}
-
-# "sh(1)," is the reference "1 sh"
-reference(s: string): string
-{
-	for(i := 0; i < len s && s[i] != '('; i++)
-		;
-	for(j := i; j < len s && s[j] != ')'; j++)
-		;
-	if(i == 0 || j >= len s || j == i+1)
-		return nil;
-	return s[i+1:j] + " " + s[0:i];
+		status(sys->sprint("cannot plumb %s: %r", text));
+	else
+		status("plumbed " + text);
 }
 
 #

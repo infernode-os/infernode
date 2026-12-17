@@ -8,15 +8,15 @@
 # viewer's own account of itself (its state file, #sman/fs).
 #
 # wm/wm puts the first window at 0 0: Back is at 22 18, the page's
-# lines of references (ls(1), one a line) are under 85 200 and its
-# lines of plain text "cat(1)" under 85 380.
+# lines of references (ls(1), one a line) are under 60 220 and its
+# lines of plain text "cat(1)" under 60 400; $1/urls has a web address
+# on every line under 100 250.
 #
 load std
 
 d=$1
 fn ptr { echo m $1 $2 $3 > /dev/pointer }
 fn click { ptr $1 $2 1; ptr $1 $2 0; sleep 1 }
-fn look { ptr $1 $2 4; ptr $1 $2 0; sleep 1 }
 fn key { unicode -t $1 > /dev/keyboard }
 fn type { echo -n $1 > /dev/keyboard; echo > /dev/keyboard; sleep 2 }
 fn show { echo R $1; cat /mnt/man/state; echo E $1 }
@@ -47,19 +47,30 @@ key e010
 key e013
 sleep 1
 key e010
-click 85 200
+click 60 220
 sleep 2
 show link
 click 22 18
 sleep 2
 show back
 
-# button 3 on a reference written as plain text looks it up
-look 85 380
+# the pointer over a reference: the status line says where it leads
+# (wm/wm gives a window the pointer's motion once it has been clicked:
+# the status line, where a click does nothing)
+click 300 515
+ptr 60 220 0
+sleep 1
+scap $d/hover.img
+ptr 620 300 0
+sleep 1
+
+# a reference written as plain text is a link too; Backspace goes back
+click 60 400
 sleep 2
-show look
-click 22 18
+show plain
+key 0008
 sleep 2
+show bskey
 
 # the window made narrower by its right edge (button 1 on wm/wm's
 # frame): the page is set again for the width
@@ -91,4 +102,21 @@ show ctlback
 key 0011
 sleep 4
 echo R quit `{cat /chan/wmwindows}
+# a web address is a link to the plumber: one whose only rule sends any
+# text to the port open, read into $d/plumbed
+bind -bc '#splumber' /chan
+echo 'kind is text
+data matches ''.*''
+plumb to open' > $d/plumbing
+plumber $d/plumbing &
+sleep 1
+plumb -s open -d plumb start
+{ cat /chan/plumb.open > $d/plumbed >[2] /dev/null } &
+wm/man -f $d/urls &
+sleep 5
+click 100 250
+sleep 2
+echo R url `{cat /chan/wmwindows}
+key 0011
+sleep 3
 echo R done

@@ -26,7 +26,17 @@ Minmodlen:		con 2048;
 # size in bits of modulus for diffie hellman
 DHmodlen:		con 2048;
 
-algs := array[] of {"ed25519", "mldsa65", "mldsa87", "slhdsa192s", "slhdsa256s", "rsa", "elgamal", "dsa"};	# first entry is default (ed25519 for modern security)
+algs := array[] of {"ed25519", "mldsa65", "mldsa87", "slhdsa192s", "slhdsa256s", "rsa", "elgamal", "dsa"};
+
+# The algorithm when none is asked for: ML-DSA-87 (FIPS 204, category 5),
+# the one CNSA mode requires and factotum's genkey makes.  It was
+# Ed25519, whose signatures a quantum computer could forge: the key
+# exchange of every connection was already hybrid, so what is recorded
+# today stays private, but a signer's key lives for years and certifies
+# everyone it signed for.  Only keys made from now on change: a signer
+# made before goes on with the certificates it issued, as every node
+# verifies both.  -a ed25519 still makes the old kind.
+Defaultalg: con "mldsa87";
 
 Createsignerkey: module
 {
@@ -131,7 +141,7 @@ init(nil: ref Draw->Context, argv: list of string)
 			error("CNSA mode: ML-DSA-87 has one size; -b is not taken");
 	}
 	if(alg == nil)
-		alg = algs[0];
+		alg = Defaultalg;
 	if(bits == 0)
 		bits = PKmodlen;
 	else if(alg != "rsa" && alg != "elgamal" && alg != "dsa")

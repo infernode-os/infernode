@@ -74,16 +74,25 @@ writes nothing).
 The
 .B -a
 option specifies the signature algorithm, one of
-.BR ed25519
-(the default),
+.BR mldsa87
+(the default: ML-DSA-87, FIPS 204, a post-quantum signature; its
+certificate is hashed with SHA-384),
 .BR mldsa65 ,
-.BR mldsa87 ,
+.BR ed25519 ,
 .BR slhdsa192s ,
 .BR slhdsa256s ,
 .BR rsa ,
 .B elgamal
 or
 .BR dsa .
+An ML-DSA-87 key and certificate are a few kilobytes where Ed25519's are
+a hundred bytes or so, and a key is made and a certificate signed in
+milliseconds.
+The default changes only keys made from now on: a signer made with
+Ed25519 before it goes on working with the certificates it issued, and
+the certificates
+.IR login (6)
+gives are of the signer's own algorithm.
 .PP
 The
 .B -c

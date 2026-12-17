@@ -386,6 +386,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# resulting cursor and selection back into the document model.
 		tk->pointer(top, *p);
 		syncfromwidget();
+		if(p.buttons)
+			note = "";
 		updatestatus();
 	a := <-actch =>
 		handleaction(a);
@@ -639,10 +641,18 @@ recalcvis()
 		vislines = 1;
 }
 
+# A message for the status line (a find's), shown in place of the
+# position until the next key or click.
+note := "";
+
 updatestatus()
 {
 	if(prompting || top == nil)
 		return;
+	if(note != ""){
+		tk->cmd(top, ".status configure -text " + tk->quote(note));
+		return;
+	}
 	name := doc.filepath;
 	if(name == "")
 		name = "(new)";
@@ -1654,6 +1664,7 @@ titlestr(): string
 
 handlekey(key: int)
 {
+	note = "";
 	ctrl := 0;
 	if(key >= 1 && key <= 26 && key != Kbs && key != '\n' && key != '\t')
 		ctrl = 1;
@@ -2199,10 +2210,22 @@ startfind()
 	beginprompt(PFIND, "Find:");
 }
 
+# Find the search string after the cursor, going round to the top;
+# the status line says what was found, as Charon's and wm/man's do.
 findnext()
 {
-	if(doc.searchstr == "")
+	if(doc.searchstr == ""){
+		startfind();
 		return;
+	}
+	if(findfrom())
+		note = "Found: " + doc.searchstr + "   (Ctrl-G: next)";
+	else
+		note = doc.searchstr + ": not found";
+}
+
+findfrom(): int
+{
 	for(line := doc.curline; line < doc.nlines; line++) {
 		startcol := 0;
 		if(line == doc.curline)
@@ -2217,7 +2240,7 @@ findnext()
 			doc.selendline = line;
 			doc.selendcol = idx + len doc.searchstr;
 			scrolltocursor();
-			return;
+			return 1;
 		}
 	}
 	for(line = 0; line <= doc.curline; line++) {
@@ -2231,9 +2254,10 @@ findnext()
 			doc.selendline = line;
 			doc.selendcol = idx + len doc.searchstr;
 			scrolltocursor();
-			return;
+			return 1;
 		}
 	}
+	return 0;
 }
 
 strindex(s, sub: string, start: int): int

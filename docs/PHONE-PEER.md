@@ -713,7 +713,8 @@ do, before the cipher is pushed), timed by a probe that dials and
 authenticates six times 300 ms apart, against the Pi 4's `listen -k`
 on its pin export; the Pi rebooted with `cnsamode` on its card and
 without, a certificate for each mode from a signer made in that mode
-(CNSA: ML-DSA-87, a 3072-bit group; default: Ed25519, 2048 bits):
+(CNSA: ML-DSA-87, a 3072-bit group; default, as createsignerkey made it
+then: Ed25519, 2048 bits; it makes ML-DSA-87 now):
 
 | Handshake with the Pi 4 | CNSA | default |
 |-|-|-|

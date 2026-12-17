@@ -127,14 +127,17 @@ if [ "$GEN_KEY" -eq 1 ]; then
 	# Signer algorithm follows the resolved CNSA decision. Pass it
 	# explicitly rather than leaning on createsignerkey's /env/cnsamode
 	# default so the keyfile alg is unambiguous from the command alone and
-	# never silently inherits a stray host CNSAMODE: -c forces ML-DSA-87,
-	# -a ed25519 forces classical.
+	# never silently inherits a stray host CNSAMODE: -c makes the mode's
+	# key (ML-DSA-87, SHA-384, a 3072-bit group); outside it -a mldsa87,
+	# createsignerkey's default, names the same post-quantum signature
+	# with a 2048-bit group.  (It was -a ed25519, which a quantum
+	# computer could forge.)
 	if [ "$CNSA" -eq 1 ]; then
 		GEN_ALG_ARGS=(-c)            # ML-DSA-87, FIPS 204, NIST Category 5
 		GEN_ALG_LABEL="ML-DSA-87 (CNSA 2.0 strict)"
 	else
-		GEN_ALG_ARGS=(-a ed25519)
-		GEN_ALG_LABEL="Ed25519 (classical)"
+		GEN_ALG_ARGS=(-a mldsa87)
+		GEN_ALG_LABEL="ML-DSA-87"
 	fi
 
 	echo "serve-llm: generating $GEN_ALG_LABEL signer key for $OWNER -> $KEY_HOSTPATH" >&2

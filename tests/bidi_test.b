@@ -166,6 +166,19 @@ testClasses(t: ref T)
 	t.asserteq(bidi->mirror('a'), 'a', "a has no mirror");
 }
 
+# canonical composition (lib/bidi/compose): what shaping draws as one
+# character, and what it must not compose
+testCompose(t: ref T)
+{
+	t.asserteq(bidi->compose(16r399, 16r308), 16r3AA, "Iota and dialytika: Iota with dialytika");
+	t.asserteq(bidi->compose('e', 16r301), 16rE9, "e and acute: e acute");
+	t.asserteq(bidi->compose(16r3AA, 16r301), 0, "no single character for Iota with dialytika and tonos");
+	t.asserteq(bidi->compose('i', 16r307), 0, "i and dot above: none");
+	t.asserteq(bidi->compose(16r915, 16r93C), 0, "Devanagari ka and nukta: excluded from composition");
+	t.asserteq(bidi->compose('a', 'b'), 0, "two letters: none");
+	t.asserteq(bidi->compose(16r1100, 16r1161), 0, "Hangul jamo are composed by rule, not listed");
+}
+
 testBase(t: ref T)
 {
 	t.asserteq(bidi->basedir(array[] of {'a', 'b'}), 0, "ltr");
@@ -193,6 +206,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	run("Classes", testClasses);
 	run("Base", testBase);
+	run("Compose", testCompose);
 	run("Conformance", testConformance);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

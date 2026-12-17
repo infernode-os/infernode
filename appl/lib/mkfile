@@ -51,6 +51,8 @@ TARG=\
 	dhcpclient.dis\
 	dial.dis\
 	dialnorm.dis\
+	dialspeech.dis\
+	spoken.dis\
 	dialog.dis\
 	dp9ik.dis\
 	selectfile.dis\
@@ -81,6 +83,7 @@ TARG=\
 	oauth.dis\
 	imageremap.dis\
 	icon.dis\
+	mickey.dis\
 	touchgest.dis\
 	imgload.dis\
 	pngload.dis\
@@ -248,6 +251,8 @@ SYSMODULES=\
 	devpointer.m\
 	dial.m\
 	dialnorm.m\
+	dialspeech.m\
+	spoken.m\
 	dict.m\
 	dis.m\
 	diskblocks.m\
@@ -401,6 +406,7 @@ SYSMODULES=\
 	sdg.m\
 	ics.m\
 	oauth.m\
+	mickey.m\
 
 
 

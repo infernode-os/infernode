@@ -1,5 +1,8 @@
 #include "limbo.h"
 
+/* half away from zero exactly, as the VM rounds (libinterp/xec.c) */
+#define RHALF	0.49999999999999994	/* 0x3FDFFFFFFFFFFFFF */
+
 /*
  * The exponent is held in a vlong: -n of the most negative int is itself
  * as an int, and n >>= 1 of a negative n never reaches 0, so 3 ** (-2147483647-1)
@@ -61,7 +64,7 @@ Long
 real2fix(double v, Type *t)
 {
 	v /= scale(t);
-	v = v < 0 ? v-0.5: v+0.5;
+	v = v < 0 ? v-RHALF: v+RHALF;
 	return v;
 }
 
@@ -71,7 +74,7 @@ fix2fix(Long v, Type *f, Type *t)
 	double r;
 
 	r = (double)v * (scale(f)/scale(t));
-	r = r < 0 ? r-0.5: r+0.5;
+	r = r < 0 ? r-RHALF: r+RHALF;
 	return r;
 }
 
@@ -726,7 +729,7 @@ foldcast(Node *n, Node *left)
 		case Tbyte:
 		case Tbig:
 			r = left->rval;
-			left->val = r < 0 ? r - .5 : r + .5;
+			left->val = r < 0 ? r - RHALF : r + RHALF;
 			break;
 		case Tfix:
 			left->val = real2fix(left->rval, n->ty);

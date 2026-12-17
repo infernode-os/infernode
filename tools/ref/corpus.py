@@ -40,7 +40,7 @@ that takes SLOWER times its share and SLOWERMS more fails.  That finds a
 page made slow; a change that slows every page alike shows only as the
 ratio of totals.
 """
-import argparse, hashlib, html, os, re, shutil, subprocess, sys, tarfile, threading, functools
+import argparse, hashlib, html, os, re, shutil, subprocess, sys, tarfile, threading, functools, zipfile
 import http.server, socketserver
 import numpy as np
 from PIL import Image
@@ -115,22 +115,42 @@ def fetcharchive(d, name, url, pin, opts):
     only = [p for p in opts.get('only', '').split(',') if p]
     shutil.rmtree(site, ignore_errors=True)
     os.makedirs(site)
-    with tarfile.open(dl) as tf:
-        keep = []
-        for m in tf.getmembers():
-            n = m.name
-            if strip:
-                if n != strip and not n.startswith(strip + '/'):
+    def kept(n):
+        """The name a member has in the site, or None: not kept."""
+        if strip:
+            if n != strip and not n.startswith(strip + '/'):
+                return None
+            n = n[len(strip) + 1:]
+        if not n:
+            return None
+        if only and not any(n == p or (p.endswith('/') and n.startswith(p)) or p.startswith(n + '/') for p in only):
+            return None
+        return n
+    if zipfile.is_zipfile(dl):
+        with zipfile.ZipFile(dl) as zf:
+            for m in zf.infolist():
+                n = kept(m.filename.rstrip('/'))
+                if n is None or m.is_dir():
                     continue
-                n = n[len(strip) + 1:]
-            if not n:
-                continue
-            if only and not any(n == p or (p.endswith('/') and n.startswith(p)) or p.startswith(n + '/') for p in only):
-                continue
-            m.name = n
-            keep.append(m)
-        # filter='data': no absolute paths, no links out of the site, no devices
-        tf.extractall(site, members=keep, filter='data')
+                # as filter='data' below: nothing outside the site
+                parts = n.split('/')
+                if n.startswith('/') or '..' in parts or '' in parts:
+                    sys.exit('corpus: %s: a member outside the site: %r' % (name, m.filename))
+                out = os.path.join(site, *parts)
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                with zf.open(m) as src, open(out, 'wb') as dst:
+                    shutil.copyfileobj(src, dst)
+    else:
+        with tarfile.open(dl) as tf:
+            keep = []
+            for m in tf.getmembers():
+                n = kept(m.name)
+                if n is None:
+                    continue
+                m.name = n
+                keep.append(m)
+            # filter='data': no absolute paths, no links out of the site, no devices
+            tf.extractall(site, members=keep, filter='data')
     open(stamp, 'w').write(pin)
 
 
@@ -203,11 +223,13 @@ def load(png, w, h):
     return o
 
 
-def ref(d):
+def ref(d, only):
     bases = serve(d)
     tmp = os.path.join(ROOT, 'tmp', 'corpus-ref')
     os.makedirs(tmp, exist_ok=True)
     for site, path in pages():
+        if only and site not in only:
+            continue
         for size, w, h in SIZES:
             png = os.path.join(tmp, 'shot.png')
             r = subprocess.run(['node', os.path.join(HERE, 'shot.js'), '-local', bases[site] + path, png, str(w), str(h)],
@@ -332,11 +354,12 @@ def main():
     ap.add_argument('dir')
     ap.add_argument('out', nargs='?')
     ap.add_argument('--update', action='store_true')
+    ap.add_argument('--site', action='append', default=[], help='ref: only this site (a pin changed); again for more')
     a = ap.parse_args()
     if a.cmd == 'fetch':
         fetch(a.dir)
     elif a.cmd == 'ref':
-        ref(a.dir)
+        ref(a.dir, a.site)
     elif a.cmd == 'run':
         run(a.dir, a.out or os.path.join(ROOT, 'tmp', 'corpus'))
     else:

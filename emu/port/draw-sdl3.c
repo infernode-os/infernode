@@ -846,6 +846,24 @@ touch_finger_to_pixels(const SDL_TouchFingerEvent *ev, float *px, float *py)
  * is all a backend does with fingers: what they mean is for the
  * reader.
  */
+/*
+ * A touch is as old as its own time says (SDL's is the system's for the
+ * touch, UIKit's and Android's), not as old as its arrival here:
+ * mousetrack stamps with that (devpointer.c's mouselate) until the
+ * event has been dealt with.
+ */
+extern ulong mouselate;
+
+static void
+touch_late(Uint64 when)
+{
+	Uint64 now = SDL_GetTicksNS();
+
+	mouselate = 0;
+	if(when != 0 && now > when && now - when < 10000000000ULL)
+		mouselate = (ulong)((now - when) / 1000000);
+}
+
 static SDL_FingerID finger_sdlid[TOUCH_MAX_FINGERS];
 static int finger_used[TOUCH_MAX_FINGERS];
 
@@ -1768,6 +1786,13 @@ handle_key_down(SDL_Event *event)
 	if ((mods & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && kc >= 'a' && kc <= 'z')
 		key = kc - 'a' + 1;
 
+	/* Ctrl+Space -> NUL, as a terminal sends it: Lucifer's microphone
+	 * (speech(4)'s talk).  0 is "no key" below, so it is sent here. */
+	if ((mods & SDL_KMOD_CTRL) && kc == SDLK_SPACE) {
+		gkbdputc(gkbdq, 0);
+		return;
+	}
+
 	/* Special/non-printable keys only */
 	if (key == 0)
 	switch (event->key.scancode) {
@@ -1899,6 +1924,7 @@ sdl3_mainloop(void)
 
 		/* Poll for events (non-blocking) */
 		while (SDL_PollEvent(&event)) {
+			touch_late(event.common.timestamp);
 			switch (event.type) {
 			case SDL_EVENT_QUIT:
 				cleanexit(0);
@@ -2196,6 +2222,7 @@ sdl3_mainloop(void)
 				break;
 			}
 		}
+		mouselate = 0;
 
 		/* Brief sleep to avoid busy-wait */
 		SDL_Delay(16);  /* ~60Hz */

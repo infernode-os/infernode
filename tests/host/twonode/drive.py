@@ -140,8 +140,9 @@ try:
         timed(f"changelogin {u}", dt)
     o, _ = A.cmd("ls -l /mnt/keys/alice/secret")
     report(" 48 " in o, "alice's secret is 48 bytes (PBKDF2-HMAC-SHA-384)")
-    if MODE == "cnsa":
-        report(b"mldsa87" in open(rA + "/keydb/signerkey", "rb").read(), "in CNSA mode the signer's key is ML-DSA-87")
+    # ML-DSA-87 in either mode: the mode requires it, and createsignerkey
+    # makes it by default (it made Ed25519)
+    report(b"mldsa87" in open(rA + "/keydb/signerkey", "rb").read(), f"in {MODE} mode the signer's key is ML-DSA-87")
     SECPORT = serve(A, SECPORT, "auth/secstored -a $1 >[2] /dev/null")
 
     def login(N, who, user, pw, want=True, keyname="default"):

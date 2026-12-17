@@ -43,6 +43,19 @@ All notable changes to InferNode are documented in this file.
   - For programs: `X509->Usage_CNSA`, `Tlssig->CNSA` and
     `Tlssuite->CNSA` are removed, with `TLS->State.cnsa`. An X.509 path
     is checked by the signature schemes that are bound.
+
+- **A signer's key is ML-DSA-87 by default.** `createsignerkey` made
+  Ed25519 keys when no algorithm was asked for, so a node's
+  authentication was classical even though every connection's key
+  exchange was already hybrid: a quantum computer could forge a signer's
+  certificates, and a signer's key lives for years. The default is now
+  ML-DSA-87 (FIPS 204), as CNSA mode requires and factotum's `genkey`
+  already made, its certificates over SHA-384; `serve-llm.sh --gen-key`
+  makes the same. Nothing negotiates, so nothing breaks: a signer made
+  before goes on with the certificates it issued, and `-a ed25519` still
+  makes the old kind. A certificate is about 6 KB where Ed25519's was
+  113 bytes, and a handshake takes about a millisecond more.
+
 - **An agent's prompts are read-only to agents.** `/lib/veltro` is
   given to every agent and tool call read-only, but the login profile
   binds the user's `lib/veltro-agents` inside it, at

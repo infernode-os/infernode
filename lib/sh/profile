@@ -167,6 +167,17 @@ if {! ~ $#ghome 0}{
 		cp /usr/inferno/lib/plumbing $infhome/usr/inferno/lib/plumbing
 	}
 
+	# The user's profile (run at the end of this one) was seeded with
+	# the 2006 tree's, which started Acme on $home/README and halted the
+	# emulator when it exited; this profile did not run it then.  A copy
+	# that is one of those, never edited, becomes the current template.
+	if {ftest -f $infhome/usr/inferno/lib/profile} {
+		h=`{sha1sum < $infhome/usr/inferno/lib/profile}
+		if {~ $h b59d5d75705834b4fe39e3a34239a2f545959b60 516ae01ff24ab4787b92ab8e9a82da78e717417f 394dd8443bd9324e9cee99004958129c972a627e} {
+			cp /usr/inferno/lib/profile $infhome/usr/inferno/lib/profile
+		}
+	}
+
 	# Writable overlay mounts. /usr is bound WHOLE: names present on the
 	# durable side win, creates land durable, and anything only in the
 	# system tree (e.g. the pristine skeleton, the testnode fixture)
@@ -497,3 +508,14 @@ for f in /tmp/*.????xenith /tmp/*.????acme /tmp/*.????blks {
 }
 
 cd $home
+
+# The user's own start-up: /usr/<user>/lib/profile, or for a user with
+# no home of their own /usr/inferno/lib/profile, as the plumbing rules
+# and Xenith's profile are found.  In this shell, so that what it binds
+# and sets is the session's.  A command in it that fails says so itself,
+# and the lines after it run; the login goes on.  (It was run here until
+# 2026-01-21, when a debugging cut of this file dropped the line and
+# nothing put it back: tests/host/profile_user_test.sh.)
+userprofile=/usr/^$user^/lib/profile
+if {! ftest -f $userprofile} {userprofile=/usr/inferno/lib/profile}
+if {ftest -f $userprofile} {run $userprofile}

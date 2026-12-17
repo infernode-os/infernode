@@ -163,7 +163,7 @@ nhist := 0;
 histpos := -1;
 
 # the theme's colours, as Tk takes them
-c_bg, c_fg, c_hold, c_sel: string;
+c_bg, c_fg, c_hold, c_sel, c_seltext: string;
 
 lastcaret := "";
 themepgrp := -1;
@@ -613,21 +613,22 @@ loadcolors()
 {
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	if(lucitheme == nil){
-		(c_bg, c_fg, c_hold, c_sel) =
-			("#FFFDF6FF", "#333333FF", "#000099FF", "#B4D5FEFF");
+		(c_bg, c_fg, c_hold, c_sel, c_seltext) =
+			("#FFFFFFFF", "#000000FF", "#000099FF", "#CCCCCCFF", "#000000FF");
 		return;
 	}
 	th := lucitheme->gettheme();
 	c_bg = col(th.editbg);
 	c_fg = col(th.edittext);
 	c_hold = col(th.edithold);
-	c_sel = col(th.menuhilit);
+	c_sel = col(th.selbg);
+	c_seltext = col(th.seltext);
 }
 
 # The text in the theme's colours, as Xenith's body takes them: its
-# text on its background, a selection in menuhilit with the text as
-# it was, and no dimming without the keyboard; edithold while holding
-# (Xenith has no hold).  The text widget is coloured here, not left to
+# text on its background, the theme's selection (selbg, seltext), and
+# no dimming without the keyboard; edithold while holding (Xenith has
+# no hold).  The text widget is coloured here, not left to
 # Tk's defaults, as Tk keeps colours an app sets through a switch.
 setcols(t: ref Tk->Toplevel)
 {
@@ -636,10 +637,10 @@ setcols(t: ref Tk->Toplevel)
 		fgcol = c_hold;
 	cmd(t, ". configure -background "+c_bg);
 	cmd(t, ".ft.t configure -background "+c_bg+" -foreground "+fgcol+
-		" -selectbackground "+c_sel+" -selectforeground "+fgcol);
+		" -selectbackground "+c_sel+" -selectforeground "+c_seltext);
 	# the sel tag is what Tk draws a selection with, and it keeps the
 	# colours it was made with (the first theme's accent) otherwise
-	cmd(t, ".ft.t tag configure sel -background "+c_sel+" -foreground "+fgcol);
+	cmd(t, ".ft.t tag configure sel -background "+c_sel+" -foreground "+c_seltext);
 }
 
 # The window is done: the shell has gone, and everything that held its

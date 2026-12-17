@@ -112,6 +112,22 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **Themes: each ground has its text, and glenda is Plan 9's.** Programs
+  borrowed `menuhilit` and `accent` for jobs those colours were not
+  chosen for, so glenda put black text on Plan 9's dark menu green under
+  every Tk widget's pointer and in the shells' selections, and blue fills
+  Plan 9 never draws. A theme now has roles for those jobs
+  (`menuhilittext`, `hover`/`hovertext`, `press`/`presstext`,
+  `selbg`/`seltext`, `windowborderdim`, `desktop`; `module/lucitheme.m`),
+  derived from the old ones when a theme does not set them, and Tk,
+  both menu libraries and every program that drew one role's text on
+  another's ground use them. Glenda now does what Plan 9 does: menus
+  inverted, text selected on acme's DDarkyellow, nothing under a
+  pointer that is not pressing, rio's teal borders by keyboard focus.
+  Every shipped theme holds 4.5:1 for text on each ground it is drawn
+  on (`tests/theme_roles_test.b`), and a theme file past 4K is read
+  whole (its last keys were ignored). docs/GLENDA-REVIEW.md.
+
 - **Each agent session's todo list, plans and memory are its own.**
   They were one an activity, and every session of the headless harness
   (and every `veltro` command and Xenith Agent window on the same tool

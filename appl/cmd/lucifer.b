@@ -251,6 +251,7 @@ blinkwake: chan of int;		# a tile became urgent: the blinker starts again
 yellowcol: ref Image;
 redcol: ref Image;
 greencol: ref Image;
+redtextcol, yellowtextcol, accenttextcol: ref Image;	# text on those fills
 
 # Menu module
 menumod: Menu;
@@ -472,15 +473,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 		return;
 	}
 	th := lucitheme_g->gettheme();
-	bgcol    = display.color(th.bg);
-	bordercol= display.color(th.border);
-	headercol= display.color(th.header);
-	accentcol= display.color(th.accent);
-	textcol  = display.color(th.text);
-	dimcol   = display.color(th.dim);
-	yellowcol= display.color(th.yellow);
-	redcol   = display.color(th.red);
-	greencol = display.color(th.green);
+	setcols(th);
 
 	# Load fonts
 	mainfont = Font.open(display, "/fonts/combined/unicode.sans.14.font");
@@ -850,11 +843,10 @@ zonerects(r: Rect): (Rect, Rect, Rect)
 
 # --- Theme reload ---
 
-reloadtheme()
+# The theme's colours, and the text that reads on each fill a tile is
+# drawn in (a status colour is a fill, not a ground for any text).
+setcols(th: ref Lucitheme->Theme)
 {
-	if(lucitheme_g == nil)
-		return;
-	th := lucitheme_g->gettheme();
 	bgcol    = display.color(th.bg);
 	bordercol= display.color(th.border);
 	headercol= display.color(th.header);
@@ -864,6 +856,20 @@ reloadtheme()
 	yellowcol= display.color(th.yellow);
 	redcol   = display.color(th.red);
 	greencol = display.color(th.green);
+	redtextcol = display.color(lucitheme_g->readable(th.text, th.red));
+	yellowtextcol = display.color(lucitheme_g->readable(th.header, th.yellow));
+	accenttextcol = display.color(lucitheme_g->readable(th.header, th.accent));
+}
+
+reloadtheme()
+{
+	if(lucitheme_g == nil)
+		return;
+	th := lucitheme_g->gettheme();
+	setcols(th);
+	# the tiles' menu too, as luciconv's, lucictx's and lucipres's are
+	if(menumod != nil)
+		menumod->retheme(display);
 	# Reload logo variant for the new theme
 	reloadlogo();
 }
@@ -1035,15 +1041,15 @@ drawchrome(r: Rect)
 						# Blinking urgency state
 						if(t.urgency >= 2) {
 							tilebg = redcol;
-							tilefg = textcol;
+							tilefg = redtextcol;
 						} else {
 							tilebg = yellowcol;
-							tilefg = headercol;
+							tilefg = yellowtextcol;
 						}
 					} else if(t.id == actid) {
 						# Active tile: accent background
 						tilebg = accentcol;
-						tilefg = headercol;
+						tilefg = accenttextcol;
 					} else if(t.status == "working" || istool) {
 						# Working tile (or executing a tool): accent underline
 						tilebg = headercol;

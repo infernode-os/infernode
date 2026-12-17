@@ -902,6 +902,7 @@ dis/tests/lucifer_helpers_test.dis
 dis/tests/lucifer_winstart_test.dis
 dis/tests/lucifer_zorder_test.dis
 dis/tests/lucitheme_test.dis
+dis/tests/theme_roles_test.dis
 dis/tests/luciuisrv_test.dis
 dis/tests/mail9p_test.dis
 dis/tests/mail_provision_test.dis

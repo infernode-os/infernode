@@ -1650,25 +1650,27 @@ acmecols()
 }
 
 # Xenith's colours from a theme's roles (lucitheme(2)): the body is the
-# theme's editor, tags its header, selections its menu highlight, and
-# the button 2/3/modified colours its red, green and yellow. Elements
-# are replaced, not the arrays.
+# theme's editor, tags its header, button 1's selection the theme's
+# selection (selbg, seltext; its menu highlight was taken for it, a
+# menu's inverted colour), and the button 2/3/modified colours its red,
+# green and yellow, with the text that reads on each. Elements are
+# replaced, not the arrays.
 palette(th : ref Lucitheme->Theme)
 {
 	textcols[BACK] = display.color(th.editbg);
 	textcols[TEXT] = display.color(th.edittext);
-	textcols[HIGH] = display.color(th.menuhilit);
-	textcols[HTEXT] = display.color(th.edittext);
+	textcols[HIGH] = display.color(th.selbg);
+	textcols[HTEXT] = display.color(th.seltext);
 	textcols[BORD] = display.color(th.accent);
 	tagcols[BACK] = display.color(th.header);
 	tagcols[TEXT] = display.color(th.text);
-	tagcols[HIGH] = display.color(th.menuhilit);
-	tagcols[HTEXT] = display.color(th.text);
+	tagcols[HIGH] = display.color(th.selbg);
+	tagcols[HTEXT] = display.color(th.seltext);
 	tagcols[BORD] = display.color(th.accent);
 	but2col = display.color(th.red);
-	but2colt = display.color(th.editbg);
+	but2colt = display.color(lucitheme->readable(th.editbg, th.red));
 	but3col = display.color(th.green);
-	but3colt = display.color(th.editbg);
+	but3colt = display.color(lucitheme->readable(th.editbg, th.green));
 	modbutcol = display.color(th.yellow);
 	colbordercol = display.color(th.border);
 	rowbordercol = display.color(th.border);

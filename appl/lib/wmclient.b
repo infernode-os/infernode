@@ -11,11 +11,13 @@ include "wmclient.m";
 include "lucitheme.m";
 
 
-# Single subdued window border, applied uniformly to focused and
-# unfocused windows so every wm app shows the same calm frame in
-# Lucifer's presentation zone.  Focus state is signalled elsewhere
-# (cursor, status, content), not by a brighter chrome line.
+# The window border: the theme's windowborder while the window has the
+# keyboard, its windowborderdim while not, as rio draws its two.  A
+# theme that sets no windowborderdim (Brimstone, Halo, Xenith: one calm
+# frame in Lucifer's presentation zone, focus shown by the content)
+# gets windowborder for both.
 windowbordercol: int = int 16r1a1a1aff;
+windowborderdimcol: int = int 16r1a1a1aff;
 screenbg:        int = int 16r000000ff;	# screen fill shown between windows
 
 # INFR-29 kbd safety net.  ctxt.kbd is unbuffered; if the wm sends
@@ -50,6 +52,7 @@ init()
 	if(lucitheme != nil) {
 		th := lucitheme->gettheme();
 		windowbordercol = th.windowborder;
+		windowborderdimcol = th.windowborderdim;
 		screenbg        = th.bg;
 	}
 }
@@ -60,6 +63,7 @@ retheme(w: ref Window)
 	if(lucitheme != nil) {
 		th := lucitheme->gettheme();
 		windowbordercol = th.windowborder;
+		windowborderdimcol = th.windowborderdim;
 		screenbg        = th.bg;
 	}
 	drawborder(w);
@@ -211,13 +215,16 @@ Window.imager(w: self ref Window, r: Rect): Rect
 	return r;
 }
 
-# draw the frame: w.bd wide, in the theme's windowborder whatever the
-# focus, as tkclient's relief solid is.
+# draw the frame: w.bd wide, in the theme's windowborder or, without
+# the keyboard, its windowborderdim, as tkclient's relief solid is.
 drawborder(w: ref Window)
 {
 	if(w.screen == nil)
 		return;
-	col := w.display.color(windowbordercol);
+	c := windowbordercol;
+	if(!w.focused)
+		c = windowborderdimcol;
+	col := w.display.color(c);
 	i := w.screen.image;
 	r := w.screen.image.r;
 	i.draw((r.min, (r.min.x+w.bd, r.max.y)), col, nil, (0, 0));

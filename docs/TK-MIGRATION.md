@@ -33,8 +33,17 @@ migrated app is dark Brimstone or light Halo (or any user theme) to match
 - `libtk/colrs.c` seeds every `TkEnv` from the **active lucitheme**. It
   reads `/lib/lucifer/theme/current` for the theme name and
   `/lib/lucifer/theme/<name>` for the palette (the same flat key/value
-  files `lucitheme` reads), mapping `bg`/`border`/`menuhilit`/`text`/
-  `accent`/`dim` onto the Tk colour slots. Brimstone (dark: surface
+  files `lucitheme` reads), mapping its roles onto the Tk colour slots:
+  `bg`, `border`, `text` and `dim` for every widget, `hover`/`hovertext`
+  for one under the pointer, `press`/`presstext` for a button held down,
+  `selbg`/`seltext` for selected text and a toggle that is on, `accent`
+  for check marks and the focus ring, `cursor` for the caret,
+  `editscroll`/`editthumb` for scroll bars, `windowborder` and
+  `windowborderdim` for a window's frame with and without the keyboard,
+  and a menu's `menubg`/`menutext`/`menuborder`/`menuhilit`/
+  `menuhilittext`/`menudim` for menus (`module/lucitheme.m` has the
+  roles; the ones a theme does not set are derived as `lucitheme.b`
+  derives them). Brimstone (dark: surface
   `#080808`, text `#cccccc`, accent `#e8553a`) and Halo (light: surface
   `#ffffea`, text `#333333`, accent `#2266cc`) both work; an unreadable
   theme falls back to the built-in Brimstone constants. The result is

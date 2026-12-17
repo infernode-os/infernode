@@ -1032,8 +1032,10 @@ drawkey(k: ref Key)
 		if(down)
 			bg = theme.accent;
 		img.draw(r, colour(bg), nil, (0, 0));
-		if(!glyph(name, r, theme.bg))
-			textin(r, font, label, theme.bg);
+		# the glyph in the text that reads on the key's fill
+		on := lucitheme->readable(theme.bg, bg);
+		if(!glyph(name, r, on))
+			textin(r, font, label, on);
 	Kdel =>
 		fg := theme.text2;
 		if(down)
@@ -1045,7 +1047,7 @@ drawkey(k: ref Key)
 		if(listening){
 			# listening: as a recorder's red light
 			img.draw(r, colour(theme.red), nil, (0, 0));
-			fg = theme.bg;
+			fg = lucitheme->readable(theme.bg, theme.red);
 		}else if(down)
 			fg = theme.accent;
 		if(!glyph("microphone", r, fg))

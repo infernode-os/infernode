@@ -887,6 +887,7 @@ buildform(): int
 	dim := int 16r666666ff;
 	text2 := int 16rbbbbbbff;
 	red := int 16rff4444ff;
+	(selbg, seltext) := (accent, bg);
 	if(lucitheme != nil){
 		th := lucitheme->gettheme();
 		if(th != nil){
@@ -897,6 +898,7 @@ buildform(): int
 			dim = th.dim;
 			text2 = th.text2;
 			red = th.red;
+			(selbg, seltext) = (th.selbg, th.seltext);
 		}
 	}
 
@@ -939,7 +941,7 @@ buildform(): int
 		"entry .f.pw -show • -width " + string FIELDW + " -bd 0 -relief flat"
 			+ " -bg " + tkcol(input) + " -fg " + tkcol(text)
 			+ " -highlightthickness 1 -highlightcolor " + tkcol(accent)
-			+ " -selectbackground " + tkcol(accent)
+			+ " -selectbackground " + tkcol(selbg) + " -selectforeground " + tkcol(seltext)
 			+ bodyf,
 		"label .f.status -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
 		"label .f.err -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(red) + bodyf,

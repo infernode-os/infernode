@@ -85,11 +85,15 @@ loadcolors()
 	bgc := int 16r080808FF; brc := int 16r131313FF;
 	txc := int 16rCCCCCCFF; dmc := int 16r444444FF;
 	acc := int 16rE8553AFF;
+	# the series: the accent, then the theme's chart colours (the
+	# fixed cyan, green and amber were 1.6:1 on a light theme)
+	(s1, s2, s3) := (int 16r35C7FFFF, int 16r5BE37AFF, int 16rF2C14EFF);
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	if(lucitheme != nil) {
 		th := lucitheme->gettheme();
 		bgc = th.bg; brc = th.border; txc = th.text; dmc = th.dim;
 		acc = th.accent;
+		(s1, s2, s3) = (th.pie1, th.pie2, th.pie3);
 	}
 	bgcolor = display_g.color(bgc);
 	gridcol = display_g.color(brc);
@@ -97,9 +101,9 @@ loadcolors()
 	dimcol  = display_g.color(dmc);
 	palette = array[] of {
 		display_g.color(acc),
-		display_g.color(int 16r35C7FFFF),	# cyan
-		display_g.color(int 16r5BE37AFF),	# green
-		display_g.color(int 16rF2C14EFF),	# amber
+		display_g.color(s1),
+		display_g.color(s2),
+		display_g.color(s3),
 		display_g.color(txc),
 	};
 }

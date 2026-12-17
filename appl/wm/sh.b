@@ -515,27 +515,28 @@ setholding(t: ref Tk->Toplevel, hold: int)
 }
 
 # The text in the theme's colours (read again each time, so a theme
-# switch is followed): its text with the keyboard, editunfocused
-# without, edithold while holding.  They were rio's black, grey and
-# blues, black on a dark theme's background.
+# switch is followed), as wm/shell's: the editor's ground and text with
+# the keyboard, editunfocused without, edithold while holding, and the
+# theme's selection.  Without the theme, a rio window's: white, black,
+# grey and blue, and its grey selection.
 setcols(t: ref Tk->Toplevel)
 {
-	(fg, unfocused, hold) := ("#000000FF", "#666666FF", "#000099FF");
-	(selbg, selfg) := ("#005DBBFF", "#FFFFFFFF");
+	(bg, fg, unfocused, hold) := ("#FFFFFFFF", "#000000FF", "#666666FF", "#000099FF");
+	(selbg, selfg) := ("#CCCCCCFF", "#000000FF");
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	if(lucitheme != nil){
 		th := lucitheme->gettheme();
-		(fg, unfocused, hold) = (col(th.text), col(th.editunfocused), col(th.edithold));
-		(selbg, selfg) = (col(th.accent), col(th.bg));
+		(bg, fg, unfocused, hold) = (col(th.editbg), col(th.edittext), col(th.editunfocused), col(th.edithold));
+		(selbg, selfg) = (col(th.selbg), col(th.seltext));
 	}
 	fgcol := fg;
 	if(holding)
 		fgcol = hold;
 	else if(!haskbdfocus)
 		fgcol = unfocused;
-	cmd(t, ".ft.t configure -foreground "+fgcol);
-	# the selection the theme's, as Tk draws one: its bg on its
-	# accent.  Tk draws it with the sel tag, which keeps the colours
+	cmd(t, ". configure -background "+bg);
+	cmd(t, ".ft.t configure -background "+bg+" -foreground "+fgcol);
+	# Tk draws the selection with the sel tag, which keeps the colours
 	# it was made with (the first theme's) unless they are set.
 	cmd(t, ".ft.t configure -selectbackground "+selbg+" -selectforeground "+selfg);
 	cmd(t, ".ft.t tag configure sel -background "+selbg+" -foreground "+selfg);

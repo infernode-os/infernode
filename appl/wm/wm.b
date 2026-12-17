@@ -33,7 +33,7 @@ Minheight: con 2*(Wmlib->Border+1)+16;
 wmwin: ref Wmclient->Window;	# wm/wm's own window (for its cursor)
 Sminx, Sminy, Smaxx, Smaxy: con iota;
 Minx, Miny, Maxx, Maxy: con 1<<iota;
-Background: con int 16r777777FF;
+Background: con int 16r777777FF;	# rio's, without the theme
 
 screen: ref Screen;
 display: ref Display;
@@ -918,7 +918,13 @@ sendctl2(ctl: chan of string, msg1, msg2: string)
 
 makescreen(img: ref Image): ref Screen
 {
-	screen = Screen.allocate(img, img.display.color(Background), 0);
+	# the theme's desktop (rio's grey unless it says otherwise), taken
+	# when the screen is made: at start, and when it changes size
+	bg := Background;
+	lt := load Lucitheme Lucitheme->PATH;
+	if(lt != nil)
+		bg = lt->gettheme().desktop;
+	screen = Screen.allocate(img, img.display.color(bg), 0);
 	img.draw(img.r, screen.fill, nil, screen.fill.r.min);
 	return screen;
 }

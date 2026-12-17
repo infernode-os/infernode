@@ -1,6 +1,12 @@
-# Glenda against Plan 9: a review of every colour
+# Glenda against Plan 9, and the roles every theme needed
 
-Status: proposal, for discussion. Nothing here has been changed yet.
+Glenda was meant to be Plan 9's colours and was not: its colours were
+mostly right, but the theme had no role for several jobs, so programs
+borrowed `menuhilit` and `accent` for them, and Plan 9's dark menu
+green ended up behind black text all over the toolkit. This is what
+Plan 9 does, what was wrong (in glenda and, by the same cause, in the
+other themes), and what was changed. `tests/theme_roles_test.b` keeps
+it true.
 
 ## Where Plan 9's colours come from
 
@@ -38,9 +44,9 @@ Three rules hold across the whole system:
    on the rest. DPurpleblue 8888CC is acme's *tag* border, inside a
    window, never around one.
 
-## What glenda gets wrong
+## What glenda got wrong
 
-| # | Where | Now | Plan 9 | Cause |
+| # | Where | Was | Plan 9 | Cause |
 |---|---|---|---|---|
 | 1 | Every Tk widget's hover and active state: buttons, Tk menus, menubuttons, scroll bars (Lucifer, Settings, ftree, everything under wm/wm) | black on 448844 | no hover; a menu item is 448844 with EAFFEA text | `libtk/colrs.c` maps `activebackground` to `menuhilit` and `activeforeground` to `text`. With glenda's `menuhilit`, that is black on dark green |
 | 2 | wm/shell's text selection | black on 448844 | rio CCCCCC (or acme EEEE9E) with black | `appl/wm/shell.b:624` uses `menuhilit` as the selection colour |
@@ -64,91 +70,82 @@ EAFFEA on 448844, is only 4.1:1 by WCAG but Lc 72 by APCA, twice as
 legible, which is the point of inverting it. (Black on 005DBB, wm/sam's
 selection, is Lc 23.)
 
-## Proposed revisions
+## The model
 
-### A. Theme file only (no code)
+Plan 9's rules hold for any theme, in its own colours, once each job has
+a role and each ground has the text that goes on it:
 
-These can go in at once and fix #7 and #8:
-
-```
-windowborder 55AAAA	# rio's titlecol: DGreygreen
-label 666666		# rio's darkgrey (99994C is acme's body border, not a text colour)
-```
-
-and, optionally, the diagram and gauge colours from stats.c's six
-families (pie0-pie7 as stats' dark row: BB5D5D 8888CC 99994C 448844
-0088CC 888888 ...), which is the nearest Plan 9 has to a chart palette.
-
-Fixing #1-#6 from the theme file alone would mean setting `menuhilit` to
-something light (say DMedgreen 88CC88, black on it 11:1) and `accent` to
-EEEE9E. That makes every highlight readable, but loses Plan 9's menu, and
-an `accent` of EEEE9E fails wherever `accent` is used as a foreground (48
-places, Lucifer's headers among them). Not recommended.
-
-### B. Two roles the theme lacks (small code change, recommended)
-
-The real fault is that glenda's colours are right but two roles are
-missing, so programs borrow `menuhilit` and `accent` for jobs those
-colours were never chosen for. Add, at the end of `Lucitheme->Theme` (as
-`windowborder` and `edithold` were added):
-
-| Key | Plan 9 | Default when a theme does not set it (so brimstone, halo and xenith look as they do now) |
+| Job | Plan 9 | Role (text on it) |
 |---|---|---|
-| `menuhilittext` | menuhit.c's `htext`: EAFFEA | `menutext`, or black/white by menuhit.b's existing `dark()` rule when it would not read |
-| `selbg` | text selection: EEEE9E (acme body) | `accent` |
-| `seltext` | text on a selection: 000000 | `bg` (colrs.c's present rule) |
+| Selected text | a quiet tint, the text unchanged | `selbg` (`seltext`) |
+| The menu item a held button would choose | inverted | `menuhilit` (`menuhilittext`) |
+| A control under the pointer, no button | nothing | `hover` (`hovertext`); `hover` = `bg` for none |
+| A control a button is held on | as a menu's choice | `press` (`presstext`) |
+| The window with the keyboard, and the rest | the border | `windowborder`, `windowborderdim` |
+| The screen between windows | 777777 | `desktop` |
+| The insertion tick | the text's colour | `cursor` (already a role) |
+| Scroll bars | the body's border, a pale thumb | `editscroll`, `editthumb` (now read by Tk) |
 
-and use them:
+The new roles are at the end of `Lucitheme->Theme`. A theme that does
+not set one gets it from the role it used to borrow (`menuhilit`,
+`accent`, `windowborder`), with its text made to read on it
+(`Lucitheme->readable`): a theme written before them looks as it did.
+`lucitheme.b`'s `derive` and `libtk/colrs.c`'s make the same colours,
+and `theme_roles_test`'s TkAgrees holds them together.
 
-- `libtk/colrs.c`: `activeforeground` from `menuhilittext`;
-  `selectbackground`/`selectforeground` from `selbg`/`seltext` (#1, #5).
-- `appl/lib/menu.b` and `appl/lib/menuhit.b`: the highlighted item's
-  text in `menuhilittext` (#4; menuhit.b's rule moves into lucitheme's
-  default).
-- `appl/wm/shell.b`, `appl/matrix/proc-list.b`, `appl/wm/samtk.b`:
-  `selbg` with the text colour, not `menuhilit` or `accent` (#2, #3,
-  #6).
+Is Plan 9's way sane? Yes. Every piece of feedback answers a commitment
+the user is making: what they have selected, what releasing the button
+will choose, which window their typing goes to. Nothing flickers under
+a pointer that is only passing. The one place it is thin is a press:
+Plan 9 has almost no buttons, and Tk does, so glenda shows a held button
+as Plan 9 shows a menu's choice, which is the nearest thing Plan 9 has.
 
-glenda then sets:
+## What was changed
 
-```
-menuhilittext EAFFEA	# menuhit.c: htext = back
-selbg EEEE9E		# acme's body selection: DDarkyellow
-seltext 000000
-```
+**The toolkit** (`libtk`). Hover, press, selection, check mark, caret,
+scroll bar and frame each take their own role; a toggle that is on is
+a selection; a button held down is a press; Tk menus take the theme's
+menu colours (a menu's environment, `TkEnv.menu`), so a Tk menu looks
+as a libdraw one does; a window's frame is `windowborderdim` until the
+window manager says it has the keyboard, as rio's.
 
-Result: menus everywhere (libdraw-style and Tk) are Plan 9's exactly,
-dark green with pale text; every text selection is black on DDarkyellow
-as in acme and sam; Tk buttons' hover becomes the same negative green.
+**Programs.** Each that drew one role's text on another role's ground:
+the two menu libraries (`menu.b` drew every item but the highlighted
+one in `menudim`; `menuhit.b`'s highlighted text is now the theme's);
+wm/shell, wm/sh (the two shells were coloured differently; both are
+the editor's colours now), wm/sam, wm/editor, wm/ftree, wm/settings,
+wm/logon and Matrix's process list (their own `-selectbackground`
+accent); Lucifer's tabs on red, yellow and accent, the progress bar's
+figure where it is over the fill, Send and the microphone; the
+dialpad's call key; Xenith's colours for a theme with no `xenith-*`
+keys; Mermaid's labels on its fills; Matrix's line plot (fixed cyan,
+green and amber, 1.6:1 on a light theme: now the theme's chart
+colours); wm/memory, wm/tetris and wm/bounce (white or black whatever
+the theme); wm/wm's desktop; wmclient's frame.
 
-One question this leaves: Plan 9 has no hover on buttons at all. With B,
-a Tk button under the pointer turns dark green with pale text, which is
-faithful to the menu but loud on a button. If that is too much, a third
-key (`hover`, default `menuhilit`) lets glenda give buttons a quiet hover
-(9EEEEE, acme's tag selection) while menus keep 448844.
+**Theme files.** Both readers read the whole file (they read 4K, and
+glenda and xenith were within 40 and 250 bytes of losing their last
+keys). Every theme was held to WCAG 2: text on each ground it is drawn
+on at 4.5:1, marks at 3:1.
 
-### C. Focus in the frame (optional, larger)
+| Theme | Was under | Changed |
+|---|---|---|
+| glenda | label, yellow, line numbers as text; the menu's inverted text 4.1:1; a chart colour 2.7:1; and all of the above | rewritten from Plan 9's practice (header of the file); `menuhilit` 448844 a step darker (427F42) so its pale text reads, the scroll trough a shade darker for its thumb |
+| brimstone | dim, label, red, line numbers, a diagram's secondary text, the scroll thumb | lighter greys and red; the built-in fallbacks now agree with the file |
+| halo | dim, label, yellow, green on the tab bar, line numbers, a chart colour, the scroll thumb | darker |
+| xenith | label (a line colour used for headings), the scroll thumb | its own selection everywhere: Tk had selected in the lavender accent, Xenith in L* 37 with bright text |
 
-rio tells you which window has the keyboard by its border: 55AAAA on it,
-9EEEEE on the rest. wm/wm draws one colour on every frame
-(`appl/lib/wmclient.b:14`, deliberately). A `windowborderdim` key, drawn
-on frames without the keyboard (wmclient already knows: `w.focused`),
-would bring rio's cue back; brimstone and halo would set it equal to
-`windowborder` and look the same.
+Left as they were, deliberately: wm/clock (Plan 9's clock, in Plan 9's
+colours, whatever the theme); `scene.b`'s affiliation colours (the
+convention friend, hostile and neutral are known by); the subtle lines
+between zones in Brimstone and Halo (decoration, not controls); and
+`menudim`, which now marks only what cannot be chosen (WCAG exempts it).
 
-### D. A choice, not a fault
+## Tests
 
-wm/shell and wm/sh take the editor's colours, so in glenda they are
-acme's body (FFFFEA). A rio window is white. Either is Plan 9; keeping
-acme's yellow keeps shell and editor alike. Mentioned only so the choice
-is deliberate.
-
-## Tests that would change
-
-`tests/lucitheme_test.b` (`testGlendaShipped`) pins `menuhilit` and
-`border`; both stay. It would gain the new keys, and a check, for every
-shipped theme, that `menuhilittext` on `menuhilit` and `seltext` on
-`selbg` read (4.5:1, and of opposite lightness where the ground is
-dark). `tests/host/osk_theme_test.sh` and `tests/host/wm_theme_test.sh`
-switch through every theme by pixel and should catch a frame or key
-drawn in the wrong colour.
+`tests/theme_roles_test.b`: every shipped theme's pairs (ShippedContrast),
+glenda's Plan 9 behaviour (GlendaPlan9), derivation for an old theme
+(Derived), a theme past 4K (LongTheme), Tk against lucitheme for every
+theme (TkAgrees). `tests/lucitheme_test.b` pins the rest; the
+`wm_theme_test.sh` and `osk_theme_test.sh` host tests switch through
+every theme by pixel.

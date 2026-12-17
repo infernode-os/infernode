@@ -155,23 +155,30 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	c = <-top.wreq =>
 		tkclient->wmctl(top, c);
 
+	# Tk repaints after what it delivers itself; what this loop changes
+	# (a key it handles, a menu item's action, a worker's result) is
+	# shown by an update, or not until the pointer next moves
 	k := <-top.ctxt.kbd =>
 		handlekey(k);
+		tk->cmd(top, "update");
 
 	p := <-top.ctxt.ptr =>
 		tk->pointer(top, *p);
 
 	a := <-actch =>
 		handleaction(a);
+		tk->cmd(top, "update");
 
 	<-balancech =>
 		if(mode == ModeView)
 			showbalance();
+		tk->cmd(top, "update");
 
 	n := <-pendingch =>
 		pendingcount = n;
 		if(n > 0)
 			setstatus(sys->sprint("%d pending payment%s — button 2 menu to review", n, plural(n)));
+		tk->cmd(top, "update");
 
 	<-themech =>
 		loadtheme();

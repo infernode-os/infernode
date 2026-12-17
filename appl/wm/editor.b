@@ -389,6 +389,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		updatestatus();
 	a := <-actch =>
 		handleaction(a);
+		tk->cmd(top, "update");	# Tk repaints only after what it delivers
 	req := <-editreq =>
 		handleeditreq(req);
 		rendertext();

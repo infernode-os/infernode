@@ -352,6 +352,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tk->pointer(top, *p);
 	a := <-actch =>
 		handleaction(a);
+		tk->cmd(top, "update");	# Tk repaints only after what it delivers
 	}
 }
 
@@ -472,7 +473,7 @@ menuxyt(toks: list of string): string
 
 # ---------- Context menu ----------
 
-# Rebuild the B3 context menu for the current selection.  Items carry an
+# Rebuild the button 2 menu for the current selection.  Items carry an
 # explicit action verb (-command {send act <verb>}), so there is no
 # positional index to keep in sync.
 buildmenu()

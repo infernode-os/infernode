@@ -310,12 +310,18 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		ptr := <-top.ctxt.ptr =>
 			if(!mobile || !dragscroll(ptr))
 				tk->pointer(top, *ptr);
+		# what this loop changes (a menu or button's action, a
+		# worker's result) is shown by an update; Tk repaints only
+		# after what it delivers itself
 		a := <-actch =>
 			handleaction(a);
+			tk->cmd(top, "update");
 		r := <-netch =>
 			netresult(r);
+			tk->cmd(top, "update");
 		r := <-speechch =>
 			speechresult(r);
+			tk->cmd(top, "update");
 		<-themech =>
 			reloadcolors();
 		}

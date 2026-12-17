@@ -527,7 +527,7 @@ buildui()
 	tkcmds(cmds);
 }
 
-# Rebuild the B3 context menu for the current mode / fill state.
+# Rebuild the button 2 menu for the current mode / fill state.
 buildmenu()
 {
 	tk->cmd(top, "destroy .ctx");

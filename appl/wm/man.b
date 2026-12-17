@@ -324,7 +324,9 @@ colours()
 	else
 		cmd(".view.t tag configure italic -foreground " + col(th.text2));
 	cmd(".view.t tag configure link -foreground " + col(th.accent));
-	cmd(".view.t tag configure match -background " + col(th.accent) + " -foreground " + col(th.bg));
+	# a match found is selected text: the selection's ground and text
+	# (lucitheme's selbg and seltext), not the accent borrowed
+	cmd(".view.t tag configure match -background " + col(th.selbg) + " -foreground " + col(th.seltext));
 }
 
 retheme()

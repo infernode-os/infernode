@@ -58,6 +58,8 @@ headcol: ref Image;
 greencol: ref Image;
 redcol: ref Image;
 bordercol: ref Image;
+scrollcol: ref Image;	# the scroll bar's trough and thumb, as Tk's (editscroll, editthumb)
+thumbcol: ref Image;
 
 ROWH: con 20;
 HDRH: con 24;
@@ -89,6 +91,8 @@ loadcolors()
 		greencol = display_g.color(th.green);
 		redcol   = display_g.color(th.red);
 		bordercol= display_g.color(th.border);
+		scrollcol= display_g.color(th.editscroll);
+		thumbcol = display_g.color(th.editthumb);
 	} else {
 		bgcolor  = display_g.color(int 16r1A1A2EFF);
 		textcol  = display_g.color(int 16rDDDDDDFF);
@@ -97,6 +101,8 @@ loadcolors()
 		greencol = display_g.color(int 16r44FF44FF);
 		redcol   = display_g.color(int 16rFF4444FF);
 		bordercol= display_g.color(int 16r333355FF);
+		scrollcol= display_g.color(int 16r1A1A1AFF);
+		thumbcol = display_g.color(int 16r666666FF);
 	}
 }
 
@@ -123,7 +129,7 @@ drawscroll(dst: ref Image, total, visrows: int)
 	# on the left, as every scroll bar in the system
 	sx := r_g.min.x;
 	track := Rect((sx, r_g.min.y + HDRH), (sx + SCROLLW, r_g.max.y));
-	dst.draw(track, bgcolor, nil, (0, 0));
+	dst.draw(track, scrollcol, nil, (0, 0));
 	trough := track.dy();
 	th := trough * visrows / total;
 	if(th < 8)
@@ -133,7 +139,7 @@ drawscroll(dst: ref Image, total, visrows: int)
 		ty = track.max.y - th;
 	if(ty < track.min.y)
 		ty = track.min.y;
-	dst.draw(Rect((sx, ty), (sx + SCROLLW, ty + th)), dimcol, nil, (0, 0));
+	dst.draw(Rect((sx, ty), (sx + SCROLLW, ty + th)), thumbcol, nil, (0, 0));
 }
 
 update(): int

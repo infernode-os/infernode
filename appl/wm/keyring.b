@@ -177,7 +177,7 @@ buildbase()
 		"frame .top",
 		"scrollbar .top.sb -command {.top.lb yview}",
 		"listbox .top.lb -yscrollcommand {.top.sb set} -selectmode single",
-		"pack .top.sb -side right -fill y",
+		"pack .top.sb -side left -fill y",
 		"pack .top.lb -side left -fill both -expand 1",
 
 		# divider

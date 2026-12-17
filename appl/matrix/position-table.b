@@ -114,14 +114,15 @@ visrowsof(): int
 	return v;
 }
 
-# Draw a flat 2D scrollbar (track + proportional thumb) in the right
-# gutter when the content overflows.
+# Draw a flat 2D scrollbar (track + proportional thumb) in the left
+# gutter when the content overflows; the columns start past it.
 drawscroll(dst: ref Image, total, visrows: int)
 {
 	if(total <= visrows)
 		return;
-	sx := r_g.max.x - SCROLLW;
-	track := Rect((sx, r_g.min.y + HDRH), (r_g.max.x, r_g.max.y));
+	# on the left, as every scroll bar in the system
+	sx := r_g.min.x;
+	track := Rect((sx, r_g.min.y + HDRH), (sx + SCROLLW, r_g.max.y));
 	dst.draw(track, bgcolor, nil, (0, 0));
 	trough := track.dy();
 	th := trough * visrows / total;
@@ -132,7 +133,7 @@ drawscroll(dst: ref Image, total, visrows: int)
 		ty = track.max.y - th;
 	if(ty < track.min.y)
 		ty = track.min.y;
-	dst.draw(Rect((sx, ty), (r_g.max.x, ty + th)), dimcol, nil, (0, 0));
+	dst.draw(Rect((sx, ty), (sx + SCROLLW, ty + th)), dimcol, nil, (0, 0));
 }
 
 update(): int
@@ -223,11 +224,12 @@ draw(dst: ref Image)
 columnx(): array of int
 {
 	cols := array[4] of int;
-	w := r_g.dx();
-	cols[0] = r_g.min.x + PAD;
-	cols[1] = r_g.min.x + w * 20 / 100;
-	cols[2] = r_g.min.x + w * 40 / 100;
-	cols[3] = r_g.min.x + w * 65 / 100;
+	x0 := r_g.min.x + SCROLLW;	# the scroll gutter's, whether or not it is drawn
+	w := r_g.dx() - SCROLLW;
+	cols[0] = x0 + PAD;
+	cols[1] = x0 + w * 20 / 100;
+	cols[2] = x0 + w * 40 / 100;
+	cols[3] = x0 + w * 65 / 100;
 	return cols;
 }
 
@@ -250,8 +252,7 @@ pointer(p: ref Draw->Pointer): int
 		return 1;
 	}
 	# Click/drag in the scrollbar gutter → jump proportionally.
-	sx := r_g.max.x - SCROLLW;
-	if(p.xy.x >= sx && (p.buttons & 7)) {
+	if(p.xy.x < r_g.min.x + SCROLLW && (p.buttons & 7)) {
 		trough := r_g.max.y - (r_g.min.y + HDRH);
 		if(trough > 0) {
 			scrolltop = (p.xy.y - (r_g.min.y + HDRH)) * total / trough;

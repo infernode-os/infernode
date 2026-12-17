@@ -196,7 +196,7 @@ buildbase()
 		"frame .main.list",
 		"scrollbar .main.list.sb -command {.main.list.lb yview}",
 		"listbox .main.list.lb -yscrollcommand {.main.list.sb set} -width 20w -selectmode single",
-		"pack .main.list.sb -side right -fill y",
+		"pack .main.list.sb -side left -fill y",
 		"pack .main.list.lb -side left -fill both -expand 1",
 		"frame .main.div -width 1 -background " + accent,
 		"frame .main.right",
@@ -287,7 +287,7 @@ buildpending()
 		" -yscrollcommand {" + pv + ".sb set}");
 	tk->cmd(top, "frame " + rows);
 	tk->cmd(top, pv + ".c create window 0 0 -window " + rows + " -anchor nw");
-	tk->cmd(top, "pack " + pv + ".sb -side right -fill y");
+	tk->cmd(top, "pack " + pv + ".sb -side left -fill y");
 	tk->cmd(top, "pack " + pv + ".c -side left -fill both -expand 1");
 	tk->cmd(top, "pack " + pv + " -side top -fill both -expand 1");
 
@@ -508,7 +508,7 @@ buildview()
 	tk->cmd(top, "frame " + r + ".hist");
 	tk->cmd(top, "scrollbar " + r + ".hist.sb -command {" + r + ".hist.lb yview}");
 	tk->cmd(top, "listbox " + r + ".hist.lb -yscrollcommand {" + r + ".hist.sb set}");
-	tk->cmd(top, "pack " + r + ".hist.sb -side right -fill y");
+	tk->cmd(top, "pack " + r + ".hist.sb -side left -fill y");
 	tk->cmd(top, "pack " + r + ".hist.lb -side left -fill both -expand 1");
 	tk->cmd(top, "pack " + r + ".hist -side top -fill both -expand 1 -padx 12 -pady {0 8}");
 	loadhistory(a.name);

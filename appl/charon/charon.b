@@ -326,7 +326,7 @@ buildui()
 		"canvas .view.c -borderwidth 0 -highlightthickness 0 -background white",
 		"image create bitmap page",
 		".view.c create image 0 0 -anchor nw -image page -tags pageitem",
-		"pack .view.sb -side right -fill y",
+		"pack .view.sb -side left -fill y",
 		"pack .view.c -side left -fill both -expand 1",
 		"label .status -anchor w",
 		"pack .bar -side top -fill x",

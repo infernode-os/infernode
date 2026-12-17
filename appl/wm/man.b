@@ -265,7 +265,7 @@ buildui()
 		# -state disabled: nothing typed or pasted changes the page
 		"text .view.t -state disabled -wrap none -spacing1 1 -spacing3 2 -font " + ROMAN +
 			" -yscrollcommand {.view.sb set}",
-		"pack .view.sb -side right -fill y",
+		"pack .view.sb -side left -fill y",
 		"pack .view.t -side left -fill both -expand 1",
 		"label .status -anchor w",
 		"pack .bar -side top -fill x",

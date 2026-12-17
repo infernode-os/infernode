@@ -180,7 +180,9 @@ on the Veltro agent, granted the directory `xen` was run from unless
 **Deny** answer a request for approval shown in the body, **Delete**
 ends it. `xen` starts the model service the way Lucifer's boot does
 (`lib/lucifer/llmsrv.sh`, from `/lib/ndb/llm`); `Agent` starts the tool
-server and the agent harness itself. See `man 4 veltrosrv` and
+server and the agent harness itself. Its tools read and edit (read, list,
+find, search, grep, write, edit, diff, limbo): no `exec`, and no `git`,
+whose writes are outside the agent's grants. `Agent -t` names others. See `man 4 veltrosrv` and
 [VELTRO.md](VELTRO.md).
 
 ## Browsing

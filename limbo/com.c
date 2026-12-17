@@ -635,7 +635,23 @@ scom(Node *n)
 			if(n->left != nil){
 				n->left = simplify(n->left);
 				sumark(n->left);
-				ecom(&n->left->src, retalloc(&tret, n->left), n->left);
+				/*
+				 * the result's place is the caller's: g = f()
+				 * passes g's.  a tuple or adt built there a
+				 * member at a time, with a call for a later
+				 * member that assigns g, loses the members
+				 * stored before it.  so build it here first.
+				 */
+				if(hascall(n->left)
+				&& (n->left->op == Otuple || n->left->op == Oif || n->left->op == Ocomma)
+				&& (n->left->ty->kind == Ttuple || n->left->ty->kind == Tadt || n->left->ty->kind == Tadtpick)){
+					Node tr;
+
+					ecom(&n->left->src, talloc(&tr, n->left->ty, nil), n->left);
+					ecom(&n->left->src, retalloc(&tret, n->left), &tr);
+					tfree(&tr);
+				}else
+					ecom(&n->left->src, retalloc(&tret, n->left), n->left);
 				tfreenow();
 			}
 			genrawop(&n->src, IRET, nil, nil, nil);

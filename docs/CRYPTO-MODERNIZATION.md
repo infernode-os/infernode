@@ -12,7 +12,8 @@ This document summarizes the cryptographic modernization work done on Inferno/in
 
 ### 1. Ed25519 Signatures (Phase 3)
 
-Ed25519 is now the default signature algorithm for all new keys.
+Ed25519 became the default signature algorithm for new keys. (It is no
+longer: since December 2026 the default is ML-DSA-87; see section 13.)
 
 | Aspect | Before | After |
 |--------|--------|-------|
@@ -243,7 +244,8 @@ HMAC-SHA1 remains where a protocol still names it (HMAC-SHA1 is still considered
 
 ### For New Deployments
 
-No action needed - Ed25519, SHA-256, and login version 2 are the defaults.
+No action needed: a signer made now is ML-DSA-87 with its certificates
+over SHA-384 (section 13), and login is version 3.
 
 ## Testing
 
@@ -370,7 +372,7 @@ auth/createsignerkey -a mldsa87 signer_name
 
 TLS hybrid key exchange is automatic: clients offer SecP384r1MLKEM1024 first,
 then X25519MLKEM768, with X25519 as the fallback. On an image that carries
-no bridge they offer SecP384r1MLKEM1024 alone; see section 13.
+no bridge they offer SecP384r1MLKEM1024 alone; see section 14.
 
 #### Testing
 
@@ -731,7 +733,7 @@ Tests: `tests/login_test.b`, `tests/host/login_test.sh`,
 
 ### 12. TLS under the one CNSA mode (November 2026)
 
-*Superseded in December 2026 by section 13: TLS has no mode, and
+*Superseded in December 2026 by section 14: TLS has no mode, and
 `CNSAMODE` no longer decides it. What follows is the record of the step
 between.*
 
@@ -797,7 +799,30 @@ emulators, httpd and client, in and out of the mode),
 `tests/host/tls_matrix_test.sh` (RSA key exchange refused),
 `tests/host/ecc_test.sh` (P-384 signing).
 
-### 13. TLS by what the image carries (December 2026)
+### 13. ML-DSA-87 is the signer's default (December 2026)
+
+`createsignerkey` made Ed25519 keys when no algorithm was asked for.
+Every connection's key exchange was already hybrid (ML-KEM beside
+Diffie-Hellman), so what is recorded today stays private; but
+authentication was classical. A quantum computer could forge an Ed25519
+signature, and with it a signer's certificates, and a signer's key lives
+for years and certifies everyone it signs for. The default is now
+ML-DSA-87 (FIPS 204, category 5), the algorithm CNSA mode requires and
+factotum's `genkey` already made; its certificates are hashed with
+SHA-384.
+
+Nothing negotiates, so nothing breaks: a signer made before goes on with
+the certificates it issued, and login(6) certifies a user's key in the
+signer's own algorithm, as before. `createsignerkey -a ed25519` still
+makes the old kind. The cost is size (a key and certificate of a few
+kilobytes, against Ed25519's hundred bytes or so) and a few milliseconds
+more for each authentication. ML-KEM-768 stays the default for key
+exchange: 768 and 1024 do not negotiate with each other, so changing it
+would break a fleet of mixed nodes, and 768 is NIST category 3.
+
+`tests/host/keytools_test.sh` checks the default and `-a ed25519`.
+
+### 14. TLS by what the image carries (December 2026)
 
 A mode is a question code asks, and every place that asks it is a place
 that can ask it wrongly or not at all. TLS's key-exchange groups, signature

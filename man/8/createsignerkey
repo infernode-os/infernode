@@ -45,12 +45,36 @@ A date that is not one (month 00, 31 February), one already past,
 and a year from 2038 on, which an expiry time cannot hold, are refused.
 By default the server's certificate never expires.
 .PP
-For the algorithms that take a size, the key will be
-.I bitsize
-long (default: 2048 bits) with a minimum of 2048 bits and a maximum of 4096 bits;
-.B -b
-with an algorithm whose keys have one size is refused.
-(The minimum was once 32 bits, and a 32-bit signer's own certificate did not verify.)
+The key is
+.B mldsa87
+(ML-DSA-87, FIPS 204, a post-quantum signature), its certificate is hashed
+with SHA-384, and the Diffie-Hellman modulus written with it is RFC 3526's
+3072-bit group: CNSA 2.0's form, the one
+.IR keyring-auth (2)
+and
+.IR login (6)
+take.
+There is no other: an
+.B -a
+naming another algorithm, and any
+.BR -b ,
+are refused, saying why, and nothing is written.
+.B -a mldsa87
+is taken, and so is
+.BR -c ,
+which once asked for this form and now changes nothing.
+An ML-DSA-87 key and certificate are a few kilobytes, and a key is made and a
+certificate signed in milliseconds.
+A signer made before with another algorithm (Ed25519, RSA) or a 2048-bit
+group, and the keys it issued, are refused by
+.IR logind (8),
+.IR signer (8),
+.I mkauthinfo
+and every authenticated connection; make the signer's key again with
+.I createsignerkey
+and have the users enrol again
+.RI ( getauthinfo (8)).
+.PP
 .I Keyfile
 is the file in which the server stores its keys;
 the default is
@@ -71,49 +95,6 @@ has the permissions of other users taken from it before the key is written
 .I createsignerkey
 writes nothing).
 .PP
-The
-.B -a
-option specifies the signature algorithm, one of
-.BR mldsa87
-(the default: ML-DSA-87, FIPS 204, a post-quantum signature; its
-certificate is hashed with SHA-384),
-.BR mldsa65 ,
-.BR ed25519 ,
-.BR slhdsa192s ,
-.BR slhdsa256s ,
-.BR rsa ,
-.B elgamal
-or
-.BR dsa .
-An ML-DSA-87 key and certificate are a few kilobytes where Ed25519's are
-a hundred bytes or so, and a key is made and a certificate signed in
-milliseconds.
-The default changes only keys made from now on: a signer made with
-Ed25519 before it goes on working with the certificates it issued, and
-the certificates
-.IR login (6)
-gives are of the signer's own algorithm.
-.PP
-The
-.B -c
-option, or the environment variable
-.B cnsamode
-set, is CNSA 2.0 mode, and the mode is a rule for the key made, not a default:
-the key is
-.BR mldsa87 ,
-its certificate is hashed with SHA-384, and the Diffie-Hellman modulus written
-with it is RFC 3526's 3072-bit group (2048 bits otherwise).
-In the mode an
-.B -a
-naming any other algorithm, before or after
-.BR -c ,
-and any
-.BR -b ,
-are refused, saying why, and nothing is written.
-(The mode once only chose the algorithm when none was given:
-.B "-a rsa -b 512"
-made a 512-bit RSA signer in it.)
-.PP
 .I Mkauthinfo
 makes a key for
 .I user
@@ -130,8 +111,7 @@ or without limit, and writes both to
 (default: standard output) in the form of
 .IR keytext (6),
 mode 600.
-In CNSA mode
-.I mkauthinfo
+.I Mkauthinfo
 signs only with a key file that is CNSA's whole
 (ML-DSA-87 keys, a certificate under SHA-384 or SHA-512, a modulus of 3072 bits or more)
 and says what is wrong with one that is not.

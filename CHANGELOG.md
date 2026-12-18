@@ -6,6 +6,55 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **There is no CNSA mode: one form, and the core view.** `CNSAMODE`,
+  `CNSATLS`, `/env/cnsamode`, `/env/cnsatls`, a board's
+  `/n/dos/cnsamode`, the native kernel's `cnsamode on`,
+  `Keyring->cnsamode`, login(2)'s `cnsamode`, `Tlssig->CNSA`,
+  `Tlssuite->CNSA` and `X509->Usage_CNSA` are gone, and the phone apps no
+  longer set `CNSAMODE`. This replaces the CNSA mode entries below.
+  - InferNode's own protocols have one form, the one the mode chose.
+    `Keyring->auth` is version 3: ML-KEM-1024 beside a Diffie-Hellman
+    group of 3072 bits or more, ML-DSA-87 keys and certificates over
+    SHA-384 or SHA-512, the exchange signed over SHA-384. login(6) has one
+    suite (AES-256-GCM, SHA-384, ML-KEM-1024). `createsignerkey` makes
+    ML-DSA-87 with a 3072-bit group and nothing else (`-c` is taken and
+    changes nothing; another `-a`, and `-b`, are refused). secstore
+    speaks version 6.
+  - TLS speaks what its name space holds. The login profile runs
+    `/lib/sh/core` first, which binds CNSA 2.0's pieces alone over
+    `/dis/lib/crypt/group`, `sig` and `suite` (SecP384r1MLKEM1024; ECDSA
+    P-384 and RSA-3072 with SHA-384/512; `TLS_AES_256_GCM_SHA384`). Every
+    program started from it speaks that TLS; `/prog/n/ns` shows it. The
+    foreign protocols' pieces (dp9ik, TLS-PSK, sdg) moved to
+    `/dis/lib/crypt/proto`, which the core leaves empty. A board's init
+    runs the core before it starts factotum, the radios or the desktop.
+  - Programs that must reach peers that have not moved are exceptions:
+    each takes the core view off its own name space with legacy(2), and
+    `/lib/sh/core` lists them with their reasons (webfs, the agents'
+    fetch tools, webget's https, llmsrv, mc9p, mail9p, slack9p,
+    wallet9p, OAuth, git, speechmodel, rcpu, rimport, factotum's p9any,
+    brick). They reach
+    public servers as before, the hybrid first where offered.
+    `tests/host/crypto_state_test.sh` holds the list to the code and to a
+    booted machine.
+  - **What must be done again.** A node of authentication version 2 is
+    refused: update both ends. A key file that is not ML-DSA-87 over a
+    3072-bit group (Ed25519, RSA, or ML-DSA-87 made outside the mode with
+    2048 bits) is refused: make the signer's key again with
+    `createsignerkey` and the users' with `getauthinfo`. A login client
+    or signer of the ChaCha20 suite is refused: update it. An account
+    whose secret is of the old form (SHA-256) is refused: set it again
+    with `changelogin` (or `passwd` with the old password). A secstore
+    account at version 3 or 1 is refused: make it again on the server; one
+    at version 4 is still moved at its next unlock. An httpd
+    `pbkdf2-sha256` password line is left out: make it again with
+    `svc/httpd/passwd`.
+  - What the name space does not govern: Keyring's primitives, which any
+    program can call (the calls of those that are not CNSA's are listed in
+    `tests/host/crypto_state/primitives`); the radios' ciphers; the random
+    generator and devssl's algorithms, fixed in C. See legacy(2), tls(2)
+    and `docs/compliance/CNSA-2.0.md` §3.9 to §3.11.
+
 - **A signer's key is ML-DSA-87 by default.** `createsignerkey` made
   Ed25519 keys when no algorithm was asked for, so a node's
   authentication was classical even though every connection's key

@@ -11,14 +11,14 @@ Two nodes establish a session over the native Inferno authentication protocol
 plus the `ssl` line-encryption device:
 
 1. **Cert auth.** Each node presents an X.509-style certificate signed by a
-   common signer (`auth/createsignerkey` → `auth/mkauthinfo`). Certs may be
-   classical (ed25519) or post-quantum (ML-DSA-65 / -87, SLH-DSA).
-2. **Hybrid PQ key agreement.** Protocol v2 combines classical Diffie-Hellman
-   with a mutual **ML-KEM-768** encapsulation; the session secret is
-   `SHA3-512("infernode-pq-sts-v2" || dh || kem_lo || kem_hi || ek_lo || ek_hi)`.
+   common signer (`auth/createsignerkey` → `auth/mkauthinfo`). Keys and
+   certificates are ML-DSA-87, over SHA-384 or SHA-512; others are refused.
+2. **Hybrid PQ key agreement.** Protocol version 3 combines classical
+   Diffie-Hellman (3072 bits or more) with a mutual **ML-KEM-1024**
+   encapsulation; the session secret is
+   `SHA-512("infernode-pq-sts-v3-cnsa" || kem_lo || kem_hi || dh || ek_lo || ek_hi)`.
    This closes the harvest-now-decrypt-later gap on node-to-node traffic.
-   With `CNSAMODE=1` in the host environment every node uses
-   **ML-KEM-1024** instead (CNSA 2.0 strict mode; all nodes must agree).
+   It is the one form: a node of version 2 (ML-KEM-768) is refused.
    See [CRYPTO-MODERNIZATION.md §10](CRYPTO-MODERNIZATION.md).
 3. **Line encryption.** The 64-byte secret feeds the `ssl` device; the default
    negotiated by `mount -k` / `styxlisten` is `aes_256_gcm`.
@@ -43,7 +43,7 @@ headless LLM daemon (`serve-llm.sh`) and any node-to-node mount.
 | `tests/handshake_fuzz_test.b` | in-emu unit (auto-discovered) | receiver robustness: 9 malformed inbound handshake streams (empty, garbage, bad/oversized/truncated length headers, zero-length flood, garbage payloads) over real TCP must each make `auth->server` fail closed — no secret, no crash, no hang |
 | `tests/interop/run-interop.sh` | host harness | **cross-binary**: launches two *separate* emu processes (optionally from different InferNode trees) and transfers a file between them, verifying it byte-for-byte |
 | `tests/interop/run-auth-timeout.sh` | host harness | pre-auth admission guards on a real `listen -T` / `styxlisten -T` server: a stalled client is hung up after the deadline (concurrency or rate limit mode) while a normal `mount -k` still succeeds against the same listener |
-| `tests/cnsa_nodepair_test.sh` | host harness | two separate emu processes in CNSA mode complete the ML-KEM-1024 handshake (ed25519 and ML-DSA-87 signers); a mixed 1024/768 pair fails |
+| `tests/cnsa_nodepair_test.sh` | host harness | two separate emu processes complete the ML-KEM-1024 handshake |
 
 ### Running the in-emu tests
 
@@ -233,3 +233,6 @@ handshake is dominated by the shared DH-2048 + ML-KEM-768 key agreement (so
 ed25519/ML-DSA/RSA/DSA land within ~10% of each other), ElGamal verify is ~3×
 heavier, and SLH-DSA signing is in a different league (~2 s, a conservative
 backup not a default); line encryption costs ~7× vs plaintext with AES ≳ IDEA.
+Those figures were taken under authentication version 2; version 3, the one
+form since 2026-12-18, takes ML-DSA-87 keys alone over a 3072-bit group and
+ML-KEM-1024, and has not been measured here.

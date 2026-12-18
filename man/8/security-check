@@ -20,7 +20,17 @@ or
 .BR FAIL ,
 followed by a stable check identifier.
 .PP
-The server and agent profiles require CNSA strict mode.  All profiles reject an
+.B CRYPTO-CNSA
+checks the core: it fails if there is no
+.B /lib/sh/core
+.RI ( legacy (2)),
+and on a running machine looks in its own name space
+.RB ( /prog/ n /ns )
+for the core bound over
+.BR /dis/lib/crypt/suite ;
+without it the server and agent profiles fail and the desktop profile warns.
+There is no mode to read.
+All profiles reject an
 anonymous remote LLM configuration, missing configured key files, an anonymous
 LLM export mode, and a visible
 .BR /mnt/keys .
@@ -49,17 +59,13 @@ Inferno shell implementation.
 .B /lib/ndb/llm
 LLM backend and remote-mount authentication configuration.
 .TP
-.B /env/cnsamode
-CNSA strict-mode policy for authentication between nodes.
-TLS has its own,
-.BR /env/cnsatls ,
-which this command does not check: public servers do not offer the
-CNSA group, so strict TLS is a choice for networks whose servers are all
-your own.
+.B /lib/sh/core
+the core view the common login profile binds, and its exceptions.
 .TP
 .B /env/SERVE_LLM_AUTH
 Headless LLM export authentication policy, when applicable.
 .SH SEE ALSO
 .IR nsaudit (1),
+.IR legacy (2),
 .IR listen (1),
 .IR mount (1)

@@ -11,7 +11,6 @@ login: fn(name, password, addr: string):
 	(string, ref Keyring->Authinfo);
 
 okname:  fn(name: string): string;
-cnsamode: fn(): int;
 cnsaalg:  fn(alg: string): string;
 cnsahash: fn(ha: string): string;
 cnsakey:  fn(info: ref Keyring->Authinfo): string;
@@ -109,23 +108,18 @@ made.
 The exchange's own Diffie-Hellman group is one of the three in
 .IR login (6),
 which the module holds; nothing is taken from the signer on trust.
-In CNSA mode
-.RB ( /env/cnsamode
-set)
+There is one suite (AES-256-GCM, SHA-384, ML-KEM-1024):
 .B login
-offers only the CNSA suite and refuses a group of fewer than 3072 bits,
-a signer whose key is not ML-DSA-87, a signer's modulus of fewer than 3072 bits,
-and a certificate that is not ML-DSA-87's under SHA-384 or SHA-512.
+offers it alone and refuses a signer that answers with the old one, a group of
+fewer than 3072 bits, a signer whose key is not ML-DSA-87, a signer's modulus of
+fewer than 3072 bits, a certificate that is not ML-DSA-87's under SHA-384 or
+SHA-512, and an account whose secret the signer holds in the old form
+(set it again with
+.IR changelogin (8)).
 .PP
-.B Cnsamode
-reports whether CNSA 2.0 mode is on
-.RB ( /env/cnsamode
-holding anything that does not begin with
-.BR 0 ,
-.B n
-or
-.BR N ).
-The mode is a rule for every key made or taken in it, and these state the rule once:
+CNSA 2.0's rule for the keys of InferNode's own authentication holds for every
+key made or taken, always; there is no mode.
+These state it once:
 .B cnsaalg
 returns nil for the one signature algorithm it takes
 .RB ( mldsa87 ,
@@ -196,7 +190,12 @@ a zero byte and
 .IR name .
 .B Oldsecret
 makes the old form, the password's SHA-256 (32 bytes,
-.BR Login->Oldsecretlen ).
+.BR Login->Oldsecretlen ),
+which
+.IR passwd (1)
+proves to
+.IR keysrv (4)
+to set a new password for an account still in it.
 .B Secretform
 says by its length which a stored secret is:
 .BR Login->Newform ,

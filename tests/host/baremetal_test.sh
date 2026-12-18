@@ -6712,6 +6712,9 @@ PYEOF
         vcheck "login: Down chooses the next interface"         "LOGIN down changed"
         vcheck "login: Up chooses the one before"               "LOGIN up back"
         vcheck "login: the first password set logs in"          "boot: logged in"
+        # the login screen loads keys into, and saves through, a factotum
+        # the board did not have: it said "logged in" and saved nothing
+        vcheck "login: a factotum takes the account and saves its keys" "logon: secstore save-back enabled"
         vcheck "login: the interface chosen, Desktop, is started" "boot: interface Desktop"
         if grep -qE '[[:space:]]Wm(\[\$Sys\])?[[:space:]]*$' <<<"$OUT"; then
             pass "virt: login: the Desktop is wm/wm"

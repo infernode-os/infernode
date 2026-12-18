@@ -133,13 +133,12 @@ init(nil: ref Draw->Context, argv: list of string)
 }
 
 #
-# A factotum at /mnt/factotum, where ip/wpa looks for the key. A desktop
-# session has its own there; one that skipped the login, and a board's
-# console, have none, though init posted the one Bluetooth and the boot
-# join use as #sfactotum: that one, bound here in a namespace of our own
-# (the supplicant started below keeps it), or failing that one started
-# here. Settings' Join said "/mnt/factotum/ctl does not exist" and did
-# nothing.
+# A factotum at /mnt/factotum, where ip/wpa looks for the key: the
+# login profile's on a hosted machine, the one osinit starts on a board.
+# Where there is none there (a session that took no profile), the one
+# posted as #sfactotum, bound here in a namespace of our own (the
+# supplicant started below keeps it), or failing that one started here.
+# Settings' Join said "/mnt/factotum/ctl does not exist" and did nothing.
 #
 havefactotum(): string
 {

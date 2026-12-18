@@ -72,6 +72,63 @@ else
 	fail "something else unmounts the core view"; echo "$others" | sed 's/^/    /'
 fi
 
+# 2b. every program that dials TLS, itself or through a library, is an
+#     exception or is reached through one, or is one of the programs
+#     that speak the core on purpose (a server; a measurement)
+tlsok=$(python3 - <<'PY'
+import os, re
+core_on_purpose = {"httpd": "a server: what it offers is the core",
+                   "tlsperf": "a measurement of the TLS module itself"}
+mods, loads, legacy = {}, {}, set()
+for d, _, fs in os.walk('appl'):
+	for f in fs:
+		if not f.endswith('.b'):
+			continue
+		p = os.path.join(d, f)
+		s = open(p, errors='replace').read()
+		m = re.search(r'^implement\s+([A-Za-z0-9_]+)\s*;', s, re.M)
+		if not m:
+			continue
+		name = m.group(1)
+		mods[name] = p
+		loads[name] = set(re.findall(r'\bload\s+([A-Za-z0-9_]+)\b', s)) | set(re.findall(r'\b([A-Za-z0-9_]+)->PATH\b', s))
+		if re.search(r'\bload\s+Legacy\b|Legacy->PATH', s):
+			legacy.add(name)
+users = {n for n, l in loads.items() if 'TLS' in l and not mods[n].startswith('appl/lib/crypt/')}
+bad = []
+def covered(n, seen):
+	if n in legacy or n.lower() in core_on_purpose:
+		return True
+	if n in seen:
+		return True
+	callers = [c for c, l in loads.items() if n in l and c != n]
+	if not callers:
+		return False
+	return all(covered(c, seen | {n}) for c in callers)
+def leaves(n, seen):
+	if n in legacy or n.lower() in core_on_purpose or n in seen:
+		return []
+	callers = [c for c, l in loads.items() if n in l and c != n]
+	if not callers:
+		return [n]
+	out = []
+	for c in callers:
+		out += leaves(c, seen | {n})
+	return out
+for n in sorted(users):
+	if mods[n].startswith('tests/'):
+		continue
+	for leaf in sorted(set(leaves(n, set()))):
+		bad.append('%s (%s) dials TLS through %s' % (leaf, mods[leaf], n))
+print('\n'.join(sorted(set(bad))))
+PY
+)
+if [ -z "$tlsok" ]; then
+	pass "every program that dials TLS is an exception, is reached through one, or speaks the core on purpose"
+else
+	fail "programs dial TLS in the core with no exception (a public server refuses them)"; echo "$tlsok" | sed 's/^/    /'
+fi
+
 # 3. no switch
 sw=$(grep -rn -E 'cnsamode|CNSAMODE|cnsatls|CNSATLS' \
 	--include=*.b --include=*.m --include=*.c --include=*.h --include=*.sh --include=*.mm \

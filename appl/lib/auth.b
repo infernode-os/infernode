@@ -68,9 +68,12 @@ cnsarefuses(ai: ref Keyring->Authinfo): string
 {
 	if(ai == nil)
 		return nil;	# no key at all is Keyring's to say
+	# said here before anything is sent, in login(2)'s words; where
+	# there is no login(2) (a board's built-in root), Keyring's auth
+	# refuses the same, in C, at both ends
 	login := load Login Login->PATH;
 	if(login == nil)
-		return sys->sprint("cannot load %s: %r", Login->PATH);
+		return nil;
 	e := login->cnsakey(ai);
 	if(e != nil)
 		return "the key file is not taken: " + e + "; make it again (createsignerkey, getauthinfo)";

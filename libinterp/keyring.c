@@ -2256,13 +2256,13 @@ Keyring_getmsg(void *fp)
 }
 
 /*
- * The mode's rule for the keys of an authentication, as login(2)'s
- * cnsakey has it for the programs that make and issue them (CNSA 2.0):
- * ML-DSA-87 for every signature, SHA-384 or SHA-512 under one, and a
- * Diffie-Hellman modulus of 3072 bits or more.  The mode chose
- * ML-KEM-1024 below and took whatever key file it was given: a node in
- * it authenticated with an Ed25519 key over a 2048-bit group, and to a
- * peer that had one, and each signed the exchange over SHA-256.
+ * The rule for the keys of an authentication, as login(2)'s cnsakey has
+ * it for the programs that make and issue them (CNSA 2.0): ML-DSA-87 for
+ * every signature, SHA-384 or SHA-512 under one, and a Diffie-Hellman
+ * modulus of 3072 bits or more.  It is the one form's: when it was a
+ * mode's, the mode chose ML-KEM-1024 and took whatever key file it was
+ * given (an Ed25519 key over a 2048-bit group, the exchange signed over
+ * SHA-256).
  */
 enum
 {
@@ -2607,7 +2607,7 @@ Keyring_auth(void *fp)
 	}
 
 	/*
-	 * the peer's key file is held to the mode's rule as ours is (its
+	 * the peer's key file is held to the rule as ours is (its
 	 * certificate is our signer's, but its own key is whatever the
 	 * signer certified)
 	 */
@@ -2739,7 +2739,7 @@ Keyring_auth(void *fp)
 	/*
 	 * We are now mutually authenticated.  Derive the session secret by
 	 * combining the classical Diffie-Hellman secret alpha**(r0*r1) with
-	 * both ML-KEM shared secrets using SHA3-512.  ss_local is keyed
+	 * both ML-KEM shared secrets using SHA-512 (below).  ss_local is keyed
 	 * to his ek (we encapsulated to it); ss_remote is keyed to my ek (he
 	 * encapsulated to it).  Both peers order the two KEM secrets and eks
 	 * identically by comparing the two public keys, so they derive the
@@ -2770,13 +2770,10 @@ Keyring_auth(void *fp)
 		kss_hi = ss_remote; ek_hi = myek;
 	}
 	/*
-	 * In CNSA mode the combiner is SHA-512 (FIPS 180-4), the hash CNSA
-	 * 2.0 takes, with the ML-KEM-1024 secrets first (SP 800-56C rev. 2's
-	 * Z || T, the approved scheme's secret the Z) and its own label;
-	 * SHA3-512, which CNSA 2.0 has only inside ML-KEM and ML-DSA, stays
-	 * the combiner outside it.  Both ends of a connection are in the
-	 * mode or neither (ML-KEM-1024's lengths are refused by an end not in
-	 * it), so they agree on which.
+	 * The combiner is SHA-512 (FIPS 180-4), the hash CNSA 2.0 takes,
+	 * with the ML-KEM-1024 secrets first (SP 800-56C rev. 2's Z || T,
+	 * the approved scheme's secret the Z) and its own label.  There is
+	 * one form: a peer of version 2 is refused at the version.
 	 */
 	{
 		uchar dig[SHA512dlen];

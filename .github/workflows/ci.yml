@@ -971,7 +971,7 @@ jobs:
           - shard: 3
             tests: >-
               tools9p_integration_test activity_switch_test httpd_test httpd_auth_test
-              twonode_auth_test
+              twonode_auth_test crypto_wire_test
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test

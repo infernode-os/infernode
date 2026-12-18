@@ -142,7 +142,7 @@ server(algs: list of string, ai: ref Keyring->Authinfo, fd: ref Sys->FD, setid: 
 		offered = offered[1:];
 	(nl, lines) := sys->tokenize(string msg, "\n");
 	if(nl < 1 || hd lines != VERSION)
-		return (nil, "the client did not confirm its ssl algorithm: it is of a version before \"" + VERSION + "\", and both ends must be of one");
+		return refuse(kr, fd, "the client did not confirm its ssl algorithm: it is of a version before \"" + VERSION + "\", and both ends must be of one");
 	algbuf := "";
 	tag := "";
 	if(nl == 3){
@@ -151,7 +151,7 @@ server(algs: list of string, ai: ref Keyring->Authinfo, fd: ref Sys->FD, setid: 
 	}else if(nl == 2)
 		tag = hd tl lines;	# a choice of no words
 	if(nl > 3 || !sametag(tag, mac(kr, kc, "client\n" + algbuf)))
-		return (nil, "the client's choice of ssl algorithm is not confirmed by its key: changed on the way, or not the client's");
+		return refuse(kr, fd, "the client's choice of ssl algorithm is not confirmed by its key: changed on the way, or not the client's");
 
 	(alg, why) := choose(algs, algbuf);
 	if(why != nil){
@@ -232,6 +232,14 @@ choose(algs: list of string, algbuf: string): (string, string)
 	return (alg, nil);
 }
 
+# The server's refusal, told to the client before it hangs up (it read a
+# hang-up as a version or algorithm the server did not take)
+refuse(kr: Keyring, fd: ref Sys->FD, why: string): (ref Sys->FD, string)
+{
+	kr->senderrmsg(fd, "refused: " + why);
+	return (nil, why);
+}
+
 # The key the two ends confirm the choice with, and the secret ssl's
 # keys are made of: each of the shared secret, the second of what the
 # two ends said as well
@@ -285,8 +293,12 @@ negotiate(kr: Keyring, fd: ref Sys->FD, secret: array of byte, alg: string): (re
 
 	# the server's answer, which only the holder of the secret can make
 	msg := kr->getmsg(fd);
-	if(msg == nil)
-		return (nil, sys->sprint("the server did not confirm the ssl algorithm (%r): it refused it, or is of a version before \"%s\"", VERSION));
+	if(msg == nil){
+		e := sys->sprint("%r");
+		if(len e > 9 && e[0:9] == "refused: ")
+			return (nil, "the server refused: " + e[9:]);
+		return (nil, sys->sprint("the server did not confirm the ssl algorithm (%s): it refused it, or is of a version before \"%s\"", e, VERSION));
+	}
 	text := string msg;
 	(nil, lines) := sys->tokenize(text, "\n");
 	bad := "the server's answer about the ssl algorithm is not confirmed by its key: changed on the way, or not the server's";

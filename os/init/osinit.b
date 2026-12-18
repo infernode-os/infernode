@@ -304,13 +304,6 @@ init()
 	spawn tcpecho();
 	sdsetup();
 
-	#
-	# CNSA 2.0 strict authentication, if the card asks for it: straight
-	# after the card, before anything that could authenticate (the
-	# machine's factotum, Bluetooth, the network console, the desktop's
-	# cpu listener) has had the chance to.
-	#
-	cnsasetup();
 
 	#
 	# Strict linking, if the card asks for it (strictlinksetup).
@@ -366,6 +359,16 @@ init()
 	#
 	tmpsetup();
 	mntsetup();
+
+	#
+	# The core (/lib/sh/core): CNSA 2.0's pieces alone over the
+	# protocols' directories, before anything is started that could
+	# load one -- factotum, the Wi-Fi join, Bluetooth, the network
+	# console, the desktop -- so every program of this machine has it
+	# and only the exceptions it lists take it off (legacy(2)).  The
+	# login profile runs it again, and finds it there.
+	#
+	coresetup();
 
 	#
 	# One factotum for the machine, as Plan 9's boot program starts one
@@ -2941,6 +2944,56 @@ buttonwatch()
 # the moment it is walked to. Nothing of /tmp shows through /mnt,
 # which a bind of the memory filesystem over it would have done.
 #
+# /lib/sh/core, run by the shell in this name space (-n), as the login
+# profile runs it.  sh -c ends the process it runs in when the script
+# is through, so it runs in a process of its own sharing this name
+# space, and the core is waited for: the script's last bind.
+coresetup()
+{
+	if(sys->stat("/lib/sh/core").t0 < 0)
+		return;	# a root with no userspace: nothing to bind over
+	sh := load Command "/dis/sh.dis";
+	if(sh == nil){
+		sys->print("init: core: cannot load sh: %r\n");
+		return;
+	}
+	spawn runcore(sh);
+	for(i := 0; i < 100; i++){
+		if(sys->stat("/mnt/crypt/suite").t0 >= 0 && corebound())
+			return;
+		sys->sleep(50);
+	}
+	sys->print("init: core: /lib/sh/core bound no core in 5 s\n");
+}
+
+runcore(sh: Command)
+{
+	{
+		sh->init(nil, "sh" :: "-n" :: "-c" :: "load std; run /lib/sh/core" :: nil);
+	} exception e {
+	"*" =>
+		sys->print("init: core: %s\n", e);
+	}
+}
+
+# Is /dis/lib/crypt/suite the core's, in this name space?
+corebound(): int
+{
+	fd := sys->open("/prog/" + string sys->pctl(0, nil) + "/ns", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array[16384] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 0;
+	s := string buf[0:n];
+	w := "/mnt/crypt/suite /dis/lib/crypt/suite";
+	for(i := 0; i + len w <= len s; i++)
+		if(s[i:i+len w] == w)
+			return 1;
+	return 0;
+}
+
 factotumsetup()
 {
 	if(sys->stat("/mnt/factotum/ctl").t0 >= 0)
@@ -3154,37 +3207,6 @@ dosmount(dos: string)
 # "local", a bench machine writes "local" and binds a development
 # server over it by hand.
 #
-#
-# CNSA 2.0 strict mode. A file /n/dos/cnsamode (its contents are not
-# read) makes every authentication on this machine use ML-KEM-1024, as
-# CNSAMODE does for the hosted emulator, so a board can be one of a
-# CNSA-mode fleet: every node must agree, and a mixed pair fails, by
-# design. The kernel's switch is what the handshake obeys (one way, for
-# the whole machine: os/port/devcons.c), and TLS too (tls(2) asks it
-# by Keyring->cnsamode); /env/cnsamode is set as well, as the hosted
-# emulator sets it, for the programs that read it there
-# (createsignerkey, signer). No file, no change: ML-KEM-768.
-#
-# In the mode the board reaches no TLS server that does not speak
-# CNSA's TLS (tls(2)), as on any machine.
-#
-Cnsafile: con "/n/dos/cnsamode";
-
-cnsasetup()
-{
-	if(sys->stat(Cnsafile).t0 < 0)
-		return;
-	fd := sys->open("#c/sysctl", Sys->OWRITE);
-	if(fd == nil || sys->fprint(fd, "cnsamode on") < 0){
-		sys->print("init: cnsamode: the kernel refused strict mode: %r\n");
-		return;
-	}
-	fd = sys->create("/env/cnsamode", Sys->OWRITE, 8r664);
-	if(fd == nil || sys->fprint(fd, "1") < 0)
-		sys->print("init: cnsamode: /env/cnsamode: %r\n");
-	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
-}
-
 #
 # The restart test of SP 800-90B (3.1.4; docs/ENTROPY-ASSESSMENT.md):
 # the first bytes the hardware generator gives after each of a thousand

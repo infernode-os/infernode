@@ -3,7 +3,7 @@
 # Two InferNode nodes on one host, each in an emulator of its own with
 # a root, a home and keys of its own, driven at their consoles
 # (tests/host/twonode/drive.py) as an administrator and a user drive
-# them, in default mode and in CNSA mode: on node A a signer set up from
+# them (there is one form: what was CNSA mode): on node A a signer set up from
 # a fresh tree (createsignerkey, svc/auth, changelogin), a secstored and
 # an export; from node B getauthinfo (login(6)), a wrong password
 # refused, a mount of A's export read and written (auth(2)), factotum
@@ -36,7 +36,7 @@ W="$ROOT/tmp/twonode.$$"
 mkdir -p "$W"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$W"; pkill -f "o.emu.*-r$W" 2>/dev/null' EXIT
 rc=0
-for mode in default cnsa; do
+for mode in default; do
 	echo "--- $mode"
 	with_timeout 600 python3 "$(dirname "$0")/twonode/drive.py" "$EMU" "$ROOT" "$W" $mode "$(freeport)" "$(freeport)" || rc=1
 done

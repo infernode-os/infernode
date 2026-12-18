@@ -18,8 +18,8 @@
 #     that does not read back, and said it had worked.
 #   - getpk's exit status was success when a file could not be read.
 #   - A signer's key is ML-DSA-87 when no algorithm is asked for (it was
-#     Ed25519, which a quantum computer could forge), and Ed25519 still
-#     when asked.
+#     Ed25519, which a quantum computer could forge), and nothing else:
+#     -a ed25519 is refused and writes no file.
 #
 # KEYS_EMUFLAGS=-c0 runs it interpreted.
 # Skips (exit 77) with no emulator.
@@ -55,8 +55,10 @@ cd $G
 auth/createsignerkey -f sk.new signer
 echo cs-new: \$status.
 echo cs-alg: \`{auth/getpk -a sk.new | sed 1q}
-auth/createsignerkey -a ed25519 -f sk.ed signer
-echo cs-ed: \$status. \`{auth/getpk -a sk.ed | sed 1q}
+auth/createsignerkey -a ed25519 -f sk.ed signer >[2] /dev/null
+echo cs-ed: \$status.
+ftest -e sk.ed
+echo cs-edfile: \$status.
 auth/createsignerkey -f sk.pre signer
 echo cs-pre: \$status.
 auth/createsignerkey -e 05062030 -f sk.summer signer
@@ -103,7 +105,8 @@ OUT=$(with_timeout 120 "$EMU" -r"$ROOT" ${KEYS_EMUFLAGS:--c1} sh "$G/script" 2>&
 check "createsignerkey makes a key" '^cs-new: \.$' 'cs-new'
 # the default is ML-DSA-87, a post-quantum signature (it was Ed25519)
 check "of ML-DSA-87 when no algorithm is asked for" '^cs-alg: mldsa87$' 'cs-alg'
-check "and of Ed25519 when asked" '^cs-ed: \. ed25519$' 'cs-ed'
+refused "-a ed25519" cs-ed
+refused "and writes no file" cs-edfile
 [ "$(mode sk.new)" = "-rw-------" ] && ok "in a new file of mode 600" || bad "a new signer key file is $(mode sk.new)"
 check "and over a file that is there" '^cs-pre: \.$' 'cs-pre'
 [ "$(mode sk.pre)" = "-rw-------" ] && ok "which is mode 600 afterwards, whatever it was" || bad "a signer key written over a file of mode 644 is $(mode sk.pre)"

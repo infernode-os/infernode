@@ -133,9 +133,8 @@ interaction(attrs: list of ref Attr, io: ref IO): string
 		return nil;
 	}
 
-	# In CNSA mode (/env/cnsamode) a signature is ML-DSA-87's or is
-	# not made: a key of another algorithm, stored before the mode was
-	# set, signed all the same.
+	# A signature is ML-DSA-87's or is not made: a key of another
+	# algorithm, stored before, is not signed with.
 	if((cerr := cnsarefuses(sk.sa.name)) != nil)
 		return "sign: " + cerr;
 
@@ -182,8 +181,8 @@ keycheck(k: ref Key): string
 cnsarefuses(alg: string): string
 {
 	login := load Login Login->PATH;
-	if(login == nil || !login->cnsamode())
-		return nil;
+	if(login == nil)
+		return sys->sprint("cannot load %s: %r", Login->PATH);
 	return login->cnsaalg(alg);
 }
 

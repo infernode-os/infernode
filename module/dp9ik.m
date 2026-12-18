@@ -15,7 +15,7 @@
 #
 Dp9ik: module
 {
-	PATH:	con "/dis/lib/dp9ik.dis";
+	PATH:	con "/dis/lib/crypt/proto/dp9ik.dis";	# a legacy piece (/lib/sh/core)
 
 	init:	fn(): string;
 

@@ -60,23 +60,20 @@ init(): string
 	return nil;	
 }
 
-# In CNSA mode (/env/cnsamode: login(2)) a key file that is not the
-# mode's (ML-DSA-87 keys and certificate, SHA-384 or SHA-512, a modulus
-# of 3072 bits) authenticates nobody: nil, or why it is refused, before
-# anything is sent.  The mode was asked of the programs that make keys
-# and not of the ones that use them, so a node in it went on
-# authenticating with the Ed25519 key file it had.  (Keyring's auth
-# refuses the same, by the emulator's own switch.)
+# A key file that is not CNSA 2.0's (ML-DSA-87 keys and certificate,
+# SHA-384 or SHA-512, a modulus of 3072 bits) authenticates nobody: nil,
+# or why it is refused, before anything is sent.  (Keyring's auth
+# refuses the same.)
 cnsarefuses(ai: ref Keyring->Authinfo): string
 {
-	login := load Login Login->PATH;
-	if(login == nil || !login->cnsamode())
-		return nil;
 	if(ai == nil)
 		return nil;	# no key at all is Keyring's to say
+	login := load Login Login->PATH;
+	if(login == nil)
+		return sys->sprint("cannot load %s: %r", Login->PATH);
 	e := login->cnsakey(ai);
 	if(e != nil)
-		return "CNSA mode: the key file is not taken: " + e;
+		return "the key file is not taken: " + e + "; make it again (createsignerkey, getauthinfo)";
 	return nil;
 }
 

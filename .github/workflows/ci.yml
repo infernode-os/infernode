@@ -326,7 +326,7 @@ jobs:
         chmod +x tests/host/release_scrub_test.sh
         ROOT=. bash tests/host/release_scrub_test.sh
 
-    - name: Check CNSA mode is one policy for TLS
+    - name: Check TLS is what the name space holds
       run: |
         # httpd(8) and the TLS client in two emulators, in the core view
         # the login profile builds (/lib/sh/core) and with every piece:
@@ -335,6 +335,17 @@ jobs:
         # refused by a client in the core and not started in it.
         chmod +x tests/host/tls_core_test.sh
         ROOT=. bash tests/host/tls_core_test.sh
+
+    - name: Check the crypto state is the core's
+      run: |
+        # The record (/lib/sh/core) against the code and a booted
+        # machine: CNSA 2.0's pieces alone in the core, the exceptions
+        # exactly the callers of legacy(2), no CNSA switch read anywhere,
+        # every direct call of a primitive that is not CNSA's listed with
+        # its reason, and every process of a booted login shell either
+        # in the core or a listed exception.  Required in every release.
+        chmod +x tests/host/crypto_state_test.sh
+        ROOT=. bash tests/host/crypto_state_test.sh
 
     - name: Check the tree's icons
       run: |

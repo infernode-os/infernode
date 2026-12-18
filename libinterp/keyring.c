@@ -2256,43 +2256,6 @@ Keyring_getmsg(void *fp)
 }
 
 /*
- * CNSA 2.0 strict mode — fleet-wide policy via the host CNSAMODE env var
- * (the emu also reflects it into Inferno /env/cnsamode for Limbo tools);
- * on bare metal, getenv answers from the kernel's switch, which boot
- * throws when the card has a cnsamode file (os/arm64/notyet.c).
- * When on, the native STS handshake uses ML-KEM-1024 (FIPS 203, NIST
- * Category 5) instead of ML-KEM-768. Every node in a CNSA-mode fleet must
- * agree; a mixed 768/1024 pair fails the public-key length check, by design
- * (no silent downgrade). Cached: the policy is fixed at node launch.
- */
-static int
-cnsamode(void)
-{
-	static int m = -1;
-	char *e;
-
-	if(m < 0){
-		e = getenv("CNSAMODE");
-		m = (e != nil && e[0] != 0 && e[0] != '0' && e[0] != 'n' && e[0] != 'N');
-	}
-	return m;
-}
-
-/*
- * The switch as a builtin, for tls(2) and login(2): a program that has
- * made an environment of its own has no /env/cnsamode, and the machine
- * is in CNSA mode all the same.
- */
-void
-Keyring_cnsamode(void *fp)
-{
-	F_Keyring_cnsamode *f;
-
-	f = fp;
-	*f->ret = cnsamode();
-}
-
-/*
  * The mode's rule for the keys of an authentication, as login(2)'s
  * cnsakey has it for the programs that make and issue them (CNSA 2.0):
  * ML-DSA-87 for every signature, SHA-384 or SHA-512 under one, and a
@@ -2369,9 +2332,8 @@ Keyring_auth(void *fp)
 	uchar *kss_lo, *kss_hi, *ek_lo, *ek_hi;
 	void **k;
 	int cmp;
-	int cnsa = cnsamode();
-	int pklen = cnsa ? MLKEM1024_PKLEN : MLKEM768_PKLEN;
-	int ctlen = cnsa ? MLKEM1024_CTLEN : MLKEM768_CTLEN;
+	int pklen = MLKEM1024_PKLEN;
+	int ctlen = MLKEM1024_CTLEN;
 
 	hispk = H;
 	hiscert = H;
@@ -2432,17 +2394,15 @@ Keyring_auth(void *fp)
 			argerr = "-ve modulus";
 		else if(p->top == 0 || mpsignif(p) > Maxdhbits)
 			argerr = "bad diffie hellman mod";
-		else if(cnsa){
-			/* said to the peer as well, after the versions */
-			if(!cnsasig(mysk->x.sa) || !cnsasig(mypk->x.sa))
-				argerr = "CNSA mode: the key is not ML-DSA-87";
-			else if(!cnsasig(spk->x.sa) || !cnsasig(cert->x.sa))
-				argerr = "CNSA mode: the signer's key or the certificate is not ML-DSA-87";
-			else if(!cnsahash(cert->x.ha))
-				argerr = "CNSA mode: the certificate is not over SHA-384 or SHA-512";
-			else if(mpsignif(p) < CNSAdhbits)
-				argerr = "CNSA mode: the Diffie-Hellman modulus is under 3072 bits";
-		}
+		/* said to the peer as well, after the versions */
+		else if(!cnsasig(mysk->x.sa) || !cnsasig(mypk->x.sa))
+			argerr = "the key is not ML-DSA-87: make it again with createsignerkey and getauthinfo";
+		else if(!cnsasig(spk->x.sa) || !cnsasig(cert->x.sa))
+			argerr = "the signer's key or the certificate is not ML-DSA-87: make it again with createsignerkey and getauthinfo";
+		else if(!cnsahash(cert->x.ha))
+			argerr = "the certificate is not over SHA-384 or SHA-512: make it again with getauthinfo";
+		else if(mpsignif(p) < CNSAdhbits)
+			argerr = "the Diffie-Hellman modulus is under 3072 bits: make the key again with createsignerkey";
 	}
 
 	/*
@@ -2487,8 +2447,14 @@ Keyring_auth(void *fp)
 	ss_local = kem->ss_local;
 	ss_remote = kem->ss_remote;
 
-	/* send auth protocol version number (2 = hybrid PQ; required) */
-	if(sendmsg(fd, "2", 1) <= 0){
+	/*
+	 * send auth protocol version number: 3, the one form (ML-KEM-1024
+	 * beside a Diffie-Hellman group of 3072 bits or more, ML-DSA-87
+	 * keys and certificates over SHA-384 or SHA-512, the exchange
+	 * signed over SHA-384, the secret from SHA-512).  2 was a form with
+	 * ML-KEM-768 and SHA-256 beside it, chosen by a switch.
+	 */
+	if(sendmsg(fd, "3", 1) <= 0){
 		err = MSG;
 		goto out;
 	}
@@ -2501,12 +2467,16 @@ Keyring_auth(void *fp)
 	}
 	buf[n] = 0;
 	/*
-	 * Require the version token to be exactly "2".  atoi() would accept
-	 * non-canonical encodings such as "2abc", "0002", "+2" or " 2",
+	 * Require the version token to be exactly "3".  atoi() would accept
+	 * non-canonical encodings such as "3abc", "0003", "+3" or " 3",
 	 * widening the pre-auth attack surface; demand a single canonical byte.
 	 */
-	if(n != 1 || buf[0] != '2'){
-		err = "incompatible authentication protocol (need hybrid PQ v2)";
+	if(n == 1 && buf[0] == '2'){
+		err = "the peer speaks authentication version 2 (ML-KEM-768): it must be updated";
+		goto out;
+	}
+	if(n != 1 || buf[0] != '3'){
+		err = "incompatible authentication protocol (need version 3)";
 		goto out;
 	}
 
@@ -2528,10 +2498,7 @@ Keyring_auth(void *fp)
 
 	/* generate ephemeral ML-KEM keypair for hybrid PQ key agreement */
 	release();
-	if(cnsa)
-		n = mlkem1024_keygen(myek, mydk);
-	else
-		n = mlkem768_keygen(myek, mydk);
+	n = mlkem1024_keygen(myek, mydk);
 	acquire();
 	if(n != 0){
 		err = "ml-kem key generation failed";
@@ -2644,8 +2611,8 @@ Keyring_auth(void *fp)
 	 * certificate is our signer's, but its own key is whatever the
 	 * signer certified)
 	 */
-	if(cnsa && (!cnsasig(hispk->x.sa) || !cnsasig(hiscert->x.sa) || !cnsahash(hiscert->x.ha))){
-		err = "CNSA mode: the peer's key or certificate is not ML-DSA-87 over SHA-384 or SHA-512";
+	if(!cnsasig(hispk->x.sa) || !cnsasig(hiscert->x.sa) || !cnsahash(hiscert->x.ha)){
+		err = "the peer's key or certificate is not ML-DSA-87 over SHA-384 or SHA-512";
 		goto out;
 	}
 
@@ -2664,13 +2631,10 @@ Keyring_auth(void *fp)
 		goto out;
 	}
 	if(n != pklen){
-		/* say which side is in CNSA mode: the policy is per node, set
-		 * by CNSAMODE where each was started, and a node started
-		 * another way (a terminal's shell, not launchd) can differ */
-		if(n == MLKEM1024_PKLEN)
-			err = "bad ml-kem public key length: the peer is in CNSA mode (ML-KEM-1024), this node is not; set CNSAMODE alike";
-		else if(n == MLKEM768_PKLEN)
-			err = "bad ml-kem public key length: this node is in CNSA mode (ML-KEM-1024), the peer is not; set CNSAMODE alike";
+		/* version 3 has one length; a peer of version 2 is refused at
+		 * the version, before this */
+		if(n == MLKEM768_PKLEN)
+			err = "bad ml-kem public key length: the peer sent ML-KEM-768's, which version 3 does not take";
 		else
 			err = "bad ml-kem public key length";
 		goto out;
@@ -2679,10 +2643,7 @@ Keyring_auth(void *fp)
 
 	/* encapsulate to his ek, send the ciphertext */
 	release();
-	if(cnsa)
-		n = mlkem1024_encaps(myct, ss_local, hisek);
-	else
-		n = mlkem768_encaps(myct, ss_local, hisek);
+	n = mlkem1024_encaps(myct, ss_local, hisek);
 	acquire();
 	if(n != 0){
 		err = "ml-kem encapsulation failed";
@@ -2704,10 +2665,7 @@ Keyring_auth(void *fp)
 		goto out;
 	}
 	memmove(hisct, buf, ctlen);
-	if(cnsa)
-		n = mlkem1024_decaps(ss_remote, hisct, mydk);
-	else
-		n = mlkem768_decaps(ss_remote, hisct, mydk);
+	n = mlkem1024_decaps(ss_remote, hisct, mydk);
 	if(n != 0){
 		err = "ml-kem decapsulation failed";
 		goto out;
@@ -2727,8 +2685,8 @@ Keyring_auth(void *fp)
 	}
 	memmove(buf+n, myek, pklen); n += pklen;
 	memmove(buf+n, hisek, pklen); n += pklen;
-	/* the exchange is signed over SHA-384 in CNSA mode, as the certificates are */
-	alphacert = sign(mysk, cnsa? "sha384": "sha256", 0, (uchar*)buf, n);
+	/* the exchange is signed over SHA-384, as the certificates are */
+	alphacert = sign(mysk, "sha384", 0, (uchar*)buf, n);
 	/*
 	 * sign gives nil when it has no memory for its buffer or the
 	 * algorithm made no signature: it went on to be printed, through
@@ -2761,8 +2719,8 @@ Keyring_auth(void *fp)
 		goto out;
 	}
 	certimmutable(alphacert);		/* hide from the garbage collector */
-	if(cnsa && !cnsahash(alphacert->x.ha)){
-		err = "CNSA mode: the peer signed the exchange over a hash that is not SHA-384 or SHA-512";
+	if(!cnsahash(alphacert->x.ha)){
+		err = "the peer signed the exchange over a hash that is not SHA-384 or SHA-512";
 		goto out;
 	}
 	n = bigtobase64(alphar1, buf, Maxbuf);
@@ -2825,23 +2783,13 @@ Keyring_auth(void *fp)
 		int m;
 
 		m = 0;
-		if(cnsa){
-			memmove(buf+m, "infernode-pq-sts-v3-cnsa", 24); m += 24;
-			memmove(buf+m, kss_lo, MLKEM_SSLEN); m += MLKEM_SSLEN;
-			memmove(buf+m, kss_hi, MLKEM_SSLEN); m += MLKEM_SSLEN;
-			memmove(buf+m, cvb, n); m += n;
-		}else{
-			memmove(buf+m, "infernode-pq-sts-v2", 19); m += 19;
-			memmove(buf+m, cvb, n); m += n;
-			memmove(buf+m, kss_lo, MLKEM_SSLEN); m += MLKEM_SSLEN;
-			memmove(buf+m, kss_hi, MLKEM_SSLEN); m += MLKEM_SSLEN;
-		}
+		memmove(buf+m, "infernode-pq-sts-v3-cnsa", 24); m += 24;
+		memmove(buf+m, kss_lo, MLKEM_SSLEN); m += MLKEM_SSLEN;
+		memmove(buf+m, kss_hi, MLKEM_SSLEN); m += MLKEM_SSLEN;
+		memmove(buf+m, cvb, n); m += n;
 		memmove(buf+m, ek_lo, pklen); m += pklen;
 		memmove(buf+m, ek_hi, pklen); m += pklen;
-		if(cnsa)
-			sha512((uchar*)buf, m, dig, nil);
-		else
-			sha3_512((uchar*)buf, m, dig);
+		sha512((uchar*)buf, m, dig, nil);
 		f->ret->t1 = mem2array(dig, SHA512dlen);
 		memset(dig, 0, sizeof(dig));
 	}

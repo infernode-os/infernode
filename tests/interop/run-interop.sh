@@ -14,7 +14,7 @@
 #
 #   server_root  tree whose emu serves   (default: this repo)
 #   client_root  tree whose emu connects  (default: same as server_root)
-#   alg          signer cert algorithm: ed25519 | mldsa65 (default: ed25519)
+#   alg          signer cert algorithm (default and only one authenticated: mldsa87)
 #
 # Example (one node serves, another connects, fully post-quantum certs):
 #   tests/interop/run-interop.sh /path/to/infernode /path/to/peer mldsa65
@@ -23,7 +23,7 @@ set -u
 
 SERVER_ROOT="${1:-$(cd "$(dirname "$0")/../.." && pwd)}"
 CLIENT_ROOT="${2:-$SERVER_ROOT}"
-ALG="${3:-ed25519}"
+ALG="${3:-mldsa87}"
 PORT="${INTEROP_PORT:-19877}"
 # Transport address for both nodes.  Defaults to IPv4 loopback; override with
 # INTEROP_ADDR to exercise IPv6 (e.g. INTEROP_ADDR='tcp!::1!19877') or a real

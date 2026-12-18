@@ -41,13 +41,16 @@ corepieces=(group/secp384r1mlkem1024 sig/ecdsa-p384-sha384 sig/ecdsa-p384-sha512
 #	oauth oauthcmd	identity providers (factotum's refresh, auth/oauth)
 #	git		git hosts
 #	speechmodel	model downloads
-#   9front, whose dp9ik and TLS-PSK are not CNSA's:
+#   9front, whose dp9ik and TLS-PSK are not CNSA's (their pieces are in
+#   /dis/lib/crypt/proto, which the core leaves empty):
 #	rcpu rimport
+#	authproto	factotum's p9any (proto/p9any.b), which loads dp9ik
 #   a styxbrick, whose microcontroller serves TLS with P-256, or sdg:
 #	brick
-exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mail9p slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport brick)
+exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mail9p slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport authproto brick)
 
-if {ftest -d /mnt/crypt} {
+# once: a board's init runs this before the login profile runs it again
+if {ftest -d /mnt/crypt} {if {! ftest -d /mnt/crypt/suite} {
 	memfs /mnt/crypt
 	for d in group sig suite proto {
 		if {ftest -d /dis/lib/crypt/$d} {
@@ -63,7 +66,7 @@ if {ftest -d /mnt/crypt} {
 			bind /mnt/crypt/$d /dis/lib/crypt/$d
 		}
 	}
-}
+}}
 
 # a directory a machine does not have is no failure
 status ''

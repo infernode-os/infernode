@@ -400,16 +400,6 @@ emuinit(void *imod)
 
 	if(cputype != nil)
 		ksetenv("cputype", cputype, 1);
-	{
-		/* CNSA 2.0 policy: reflect the host CNSAMODE into Inferno
-		 * /env/cnsamode for the Limbo programs that read it there:
-		 * the native handshake (keyring.c's getenv) and the
-		 * authentication programs follow it.  TLS does not: what it
-		 * speaks is what its name space holds (tls(2)). */
-		char *cnsa = getenv("CNSAMODE");
-		if(cnsa != nil && cnsa[0] != 0)
-			ksetenv("cnsamode", cnsa, 1);
-	}
 	putenvqv("emuargs", rebootargv, rebootargc, 1);
 	putenvq("emuroot", rootdir, 1);
 	ksetenv("emuhost", hosttype, 1);

@@ -1421,9 +1421,8 @@ releasetaskcreate(locked: int)
 # A tool worker must not inherit the launcher's environment group.  /env is
 # narrowed later by restrictns(), but the private #e device otherwise names
 # the inherited group directly.  Preserve only the session pointer that the
-# plan and todo tools consume through the canonical /env path, and the
-# machine's CNSA mode.
-KEPTENV := array[] of {"VELTRO_SESSION", "cnsamode"};
+# plan and todo tools consume through the canonical /env path.
+KEPTENV := array[] of {"VELTRO_SESSION"};
 
 isolateenv(): string
 {

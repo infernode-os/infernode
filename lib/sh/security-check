@@ -42,17 +42,25 @@ fn readscalar {
 
 echo 'security-check profile='^$profile 'root='^$root
 
-# Strict crypto policy. An explicitly disabled or missing policy is unsafe for
-# a network server; desktops may legitimately operate in classical mode.
-cnsafile=$root^/env/cnsamode
-cnsa=`{readscalar $cnsafile}
-if {~ $cnsa 1 y Y yes YES on ON true TRUE} {
-	pass CRYPTO-CNSA 'strict mode enabled'
+# The crypto state: what a protocol speaks is what its name space holds,
+# and the common profile binds CNSA 2.0's pieces alone (/lib/sh/core).
+# There is no mode to read: the core script is there, and a running
+# machine (root /) has the core in this shell's name space.
+if {! ftest -f $root^/lib/sh/core} {
+	fail CRYPTO-CNSA 'no /lib/sh/core: nothing binds the core'
 } {
-	if {~ $profile server agent} {
-		fail CRYPTO-CNSA 'strict mode is not enabled'
+	if {~ $root ''} {
+		if {grep -s 'crypt/suite /dis/lib/crypt/suite' /prog/^${pid}^/ns} {
+			pass CRYPTO-CNSA 'the core is bound (/lib/sh/core)'
+		} {
+			if {~ $profile server agent} {
+				fail CRYPTO-CNSA 'this name space does not have the core (/lib/sh/core)'
+			} {
+				warn CRYPTO-CNSA 'this name space does not have the core (/lib/sh/core)'
+			}
+		}
 	} {
-		warn CRYPTO-CNSA 'strict mode is not enabled'
+		pass CRYPTO-CNSA 'the tree has /lib/sh/core'
 	}
 }
 

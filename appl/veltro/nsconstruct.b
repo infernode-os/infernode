@@ -863,11 +863,10 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# 7. Restrict /env to the one application-owned session pointer. Environment
 	# groups are commonly inherited from the launching shell and may contain
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
-	# captures the shared slot that plan/todo legitimately require.  The
-	# machine's CNSA mode stays too, read-only like the rest.
+	# captures the shared slot that plan/todo legitimately require.
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: nil, 0);
+		err = restrictdir("/env", "VELTRO_SESSION" :: nil, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}

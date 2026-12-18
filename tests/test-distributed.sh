@@ -6,9 +6,9 @@
 # encrypted 9P on the same macOS machine.
 #
 # Instance A (client) mounts Instance B's LLM service through an
-# authenticated channel, verifying the Ed25519 + SHA-256 crypto stack.
+# authenticated channel, verifying the ML-DSA-87 + ML-KEM-1024 crypto stack.
 #
-#   Instance A (emu) --[Ed25519 auth + encrypted 9P]--> Instance B (emu)
+#   Instance A (emu) --[ML-DSA-87 auth + encrypted 9P]--> Instance B (emu)
 #       --[plain 9P, localhost]--> LLM 9P service (port 5640)
 #
 # Usage:
@@ -130,24 +130,24 @@ echo -e "${BOLD}Phase 2: Key Generation${NC}"
 if [[ -f "$KEYFILE" ]] && [[ "$FORCE_KEYS" -eq 0 ]]; then
 	pass "Key already exists: $KEYFILE (use -f to regenerate)"
 else
-	info "Generating Ed25519 self-signed key..."
+	info "Generating ML-DSA-87 self-signed key..."
 	mkdir -p "$(dirname "$KEYFILE")"
 
 	# Run emu to generate the key.
 	# Uses pre-computed RFC 3526 DH params so key generation is fast.
 	# The emu process may not exit cleanly, so use a short timeout.
-	info "Generating Ed25519 key with pre-computed DH params..."
+	info "Generating ML-DSA-87 key (RFC 3526 group 15)..."
 	timeout 30 "$EMU" -r"$ROOT" /dis/auth/createsignerkey.dis \
-		-a ed25519 -f /usr/inferno/keyring/default testnode \
+		-f /usr/inferno/keyring/default testnode \
 		</dev/null >/dev/null 2>&1 || true  # timeout returns 124 if emu hangs after writing key
 
 	if [[ ! -f "$KEYFILE" ]] || [[ ! -s "$KEYFILE" ]]; then
 		fail "Key file not created or empty: $KEYFILE"
 		echo "  Try running manually:"
-		echo "  $EMU -r$ROOT /dis/auth/createsignerkey.dis -a ed25519 -f /usr/inferno/keyring/default testnode"
+		echo "  $EMU -r$ROOT /dis/auth/createsignerkey.dis -f /usr/inferno/keyring/default testnode"
 		exit 1
 	fi
-	pass "Ed25519 key generated: $KEYFILE ($(wc -c < "$KEYFILE") bytes)"
+	pass "ML-DSA-87 key generated: $KEYFILE ($(wc -c < "$KEYFILE") bytes)"
 fi
 
 echo ""
@@ -161,7 +161,7 @@ echo -e "${BOLD}Phase 3: Start Instance B (LLM Proxy Server)${NC}"
 #
 # The shell script inside emu:
 #   1. Mount LLM service via plain 9P (localhost, no auth)
-#   2. Listen on SERVER_PORT with Ed25519 auth
+#   2. Listen on SERVER_PORT with ML-DSA-87 auth
 #   3. For each authenticated connection, export /mnt/llm
 
 SERVER_SCRIPT="

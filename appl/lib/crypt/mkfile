@@ -2,6 +2,7 @@
 
 DIRS=\
 	group\
+	proto\
 	sig\
 	suite\
 

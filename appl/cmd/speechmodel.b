@@ -206,12 +206,6 @@ fetch(m: ref Model)
 			if(verbose)
 				sys->fprint(stderr, "speechmodel: %s bytes %bd-%bd try %d: %s\n", url, got, last, try, err);
 			r = nil;
-			# in CNSA mode a server that does not speak CNSA's TLS is
-			# refused (tls(2)), and trying again would be refused again
-			if(has(err, "CNSA mode")){
-				sys->remove(part);
-				fail(sys->sprint("%s (%s) comes from %s, which does not speak CNSA's TLS: this machine is in CNSA mode", m.what, m.name, hostof(url)));
-			}
 			sys->sleep(2000);
 		}
 		if(r == nil){

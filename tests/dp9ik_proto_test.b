@@ -9,8 +9,8 @@ implement Dp9ikProtoTest;
 # refused, each saying why: a wrong password, the auth server's error,
 # an auth server's public key that is no point, a ticket for another
 # conversation, a server naming a domain other than the one negotiated,
-# a server that cannot answer with the ticket key, an offer of p9sk1
-# alone, and any of it in CNSA mode.  tests/host/dp9ik_live_test.sh
+# a server that cannot answer with the ticket key, and an offer of p9sk1
+# alone.  tests/host/dp9ik_live_test.sh
 # does the same against 9front itself.
 #
 
@@ -353,31 +353,6 @@ testBadServer(t: ref T)
 	t.assert(ai == nil && contains(cerr, "auth server"), "an auth server not there: "+cerr);
 }
 
-# CNSA mode is the system's from its start (factotum takes its own
-# environment when it starts): the protocol module and rconnect(2) are
-# each refused when they are started in it, saying why
-testCNSA(t: ref T)
-{
-	fd := sys->create("/env/cnsamode", Sys->OWRITE, 8r666);
-	if(fd == nil)
-		t.skip(sys->sprint("cannot set /env/cnsamode: %r"));
-	sys->fprint(fd, "1");
-	fd = nil;
-	p := load Authproto "/dis/auth/proto/p9any.dis";
-	e := "not loaded";
-	if(p != nil)
-		e = p->init(nil);
-	rc := load Rconnect Rconnect->PATH;
-	re := "not loaded";
-	if(rc != nil)
-		re = rc->init();
-	sys->remove("/env/cnsamode");
-	t.assert(contains(e, "CNSA"), "p9any refused in CNSA mode: "+e);
-	t.assert(contains(re, "CNSA"), "rconnect refused in CNSA mode: "+re);
-	p = load Authproto "/dis/auth/proto/p9any.dis";
-	t.assert(p != nil && p->init(nil) == nil, "and taken out of it");
-}
-
 # A console of the test's own, over /dev: what is written to cons is
 # kept, its reads answer a user's name and then a password, a key at a
 # time, the reads after the name counted; consctl takes rawon or refuses every write.
@@ -594,7 +569,6 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:load";
 	}
 	sys->pctl(Sys->FORKNS|Sys->FORKENV, nil);
-	sys->remove("/env/cnsamode");
 	sys->create("/tmp", Sys->OREAD, Sys->DMDIR | 8r777);
 	sys->create(MNT, Sys->OREAD, Sys->DMDIR | 8r777);
 	c := chan of string;
@@ -620,7 +594,6 @@ init(nil: ref Draw->Context, args: list of string)
 	run("WrongPassword", testWrongPassword);
 	run("ASRefusals", testASRefusals);
 	run("BadServer", testBadServer);
-	run("CNSA", testCNSA);
 	run("AskKey", testAskKey);
 
 	if(testing->summary(passed, failed, skipped) > 0)

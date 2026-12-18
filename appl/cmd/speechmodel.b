@@ -24,6 +24,8 @@ include "webclient.m";
 	web: Webclient;
 	Header: import web;
 
+include "legacy.m";
+
 Speechmodel: module
 {
 	init: fn(nil: ref Draw->Context, args: list of string);
@@ -52,6 +54,7 @@ verbose := 0;
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	legacybind();
 	stderr = sys->fildes(2);
 	arg := load Arg Arg->PATH;
 	if(arg == nil)
@@ -324,4 +327,20 @@ fail(s: string)
 	}
 	sys->fprint(stderr, "speechmodel: %s\n", s);
 	raise "fail:" + s;
+}
+
+# speechmodel is an exception to the core (/lib/sh/core): model hosts speak the public web's TLS.  It takes the
+# core view off its own name space (legacy(2)) before any protocol is
+# loaded.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "speechmodel: cannot load %s: %r\n", Legacy->PATH);
+		raise "fail:legacy";
+	}
+	if((e := legacy->bind()) != nil) {
+		sys->fprint(sys->fildes(2), "speechmodel: %s\n", e);
+		raise "fail:legacy";
+	}
 }

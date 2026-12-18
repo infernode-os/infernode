@@ -44,6 +44,8 @@ include "audit.m";
 include "factotum.m";
 	factotum: Factotum;
 
+include "legacy.m";
+
 Brick: module
 {
 	init:	fn(nil: ref Draw->Context, args: list of string);
@@ -267,10 +269,7 @@ wifi(mnt: string)
 #
 mount(addr, mntpt: string, flags: int)
 {
-	tls = load TLS TLS->PATH;
-	if(tls == nil)
-		fail("load", sys->sprint("can't load %s: %r", TLS->PATH));
-	if((e := tls->init()) != nil)
+	if((e := legacyload("tls")) != nil)
 		fail("load", e);
 
 	(key, cert) := loadkeys(0, 0);
@@ -326,10 +325,7 @@ mount(addr, mntpt: string, flags: int)
 #
 dmount(addr, mntpt: string, flags: int)
 {
-	sdg = load Sdg Sdg->PATH;
-	if(sdg == nil)
-		fail("load", sys->sprint("can't load %s: %r", Sdg->PATH));
-	if((e := sdg->init()) != nil)
+	if((e := legacyload("sdg")) != nil)
 		fail("load", e);
 	k := ref Sdg->Keys;
 	k.key = loadraw("sdg-key", keydir + "/sdg.key", 0);
@@ -1497,5 +1493,49 @@ fetcher(fd: ref Sys->FD, cnt: int, jobs: chan of int, results: chan of (int, arr
 			got += m;
 		}
 		results <-= (k, buf[0:got]);
+	}
+}
+
+# brick is an exception to the core (/lib/sh/core): a styxbrick serves
+# TLS 1.3 with a P-256 certificate, or sdg (Noise over X25519), which
+# its microcontroller can do and CNSA's suite it cannot.  The protocol
+# is loaded in a process with the legacy pieces (legacy(2)), and so
+# speaks them; the brick is mounted here, in the caller's name space,
+# which keeps the core.
+legacyload(what: string): string
+{
+	r := chan of string;
+	spawn legacyload0(what, r);
+	return <-r;
+}
+
+legacyload0(what: string, r: chan of string)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= sys->sprint("can't load %s: %r", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= e;
+		return;
+	}
+	case what {
+	"tls" =>
+		tls = load TLS TLS->PATH;
+		if(tls == nil) {
+			r <-= sys->sprint("can't load %s: %r", TLS->PATH);
+			return;
+		}
+		r <-= tls->init();
+	"sdg" =>
+		sdg = load Sdg Sdg->PATH;
+		if(sdg == nil) {
+			r <-= sys->sprint("can't load %s: %r", Sdg->PATH);
+			return;
+		}
+		r <-= sdg->init();
+	* =>
+		r <-= "no such protocol: " + what;
 	}
 }

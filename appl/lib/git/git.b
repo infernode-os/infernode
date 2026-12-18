@@ -22,6 +22,8 @@ include "dial.m";
 include "url.m";
 	url: Url;
 	ParsedUrl: import url;
+include "legacy.m";
+
 include "webclient.m";
 	webclient: Webclient;
 	Header: import webclient;
@@ -93,6 +95,15 @@ init(): string
 		return sprint("load Url: %r");
 	url->init();
 
+	# git is an exception to the core (/lib/sh/core): git hosts speak
+	# the public web's TLS.  The process that starts git has the legacy
+	# pieces (legacy(2)) before the HTTP client, and the TLS under it,
+	# are loaded.
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil)
+		return sprint("load Legacy: %r");
+	if((lerr := legacy->bind()) != nil)
+		return lerr;
 	webclient = load Webclient Webclient->PATH;
 	if(webclient == nil)
 		return sprint("load Webclient: %r");

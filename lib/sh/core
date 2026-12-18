@@ -25,14 +25,27 @@
 # CNSA 2.0's pieces (CNSA 1.0's for certificates, RFC 9151 5)
 corepieces=(group/secp384r1mlkem1024 sig/ecdsa-p384-sha384 sig/ecdsa-p384-sha512 sig/rsa-pkcs1-sha384-3072 sig/rsa-pkcs1-sha512-3072 sig/rsa-pss-sha384-3072 suite/aes-256-gcm-sha384)
 
-# The exceptions, by the module that calls legacy(2), and why
-#	webfs	the public web (Charon, Xenith, the fetch tools, oauth)
-#	mail9p	mail servers
-#	llmsrv	the LLM backends
-#	rcpu rimport	9front (dp9ik, tlspsk)
-#	brick	a styxbrick's TLS (P-256) and sdg
-#	git	git hosts
-exceptions=(webfs mail9p llmsrv rcpu rimport brick git)
+# The exceptions, by the module that calls legacy(2) (its implement
+# name, lower case), and why.  tests/host/crypto_state_test.sh holds
+# this list to the code and to the processes of a booted machine.
+#   the public web, which has not moved to CNSA's TLS:
+#	webfs		Charon's and Xenith's pages
+#	toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch
+#			the agents' fetch tools
+#	transport	webget's https (svc/webget/http.b)
+#	llmsrv		the LLM backends' APIs
+#	mc9p		MCP servers on the network
+#	mail9p		mail servers
+#	slack9p		Slack
+#	wallet9p	chains' RPC nodes and Stripe
+#	oauth oauthcmd	identity providers (factotum's refresh, auth/oauth)
+#	git		git hosts
+#	speechmodel	model downloads
+#   9front, whose dp9ik and TLS-PSK are not CNSA's:
+#	rcpu rimport
+#   a styxbrick, whose microcontroller serves TLS with P-256, or sdg:
+#	brick
+exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mail9p slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport brick)
 
 if {ftest -d /mnt/crypt} {
 	memfs /mnt/crypt

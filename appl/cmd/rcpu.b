@@ -40,6 +40,8 @@ implement Rcpu;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 	draw: Draw;
 	Image, Pointer, Rect: import draw;
@@ -111,6 +113,7 @@ fail(s: string)
 init(ctxt: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	legacybind();
 	drawctxt = ctxt;
 	ending = chan[1] of int;
 	stderr = sys->fildes(2);
@@ -1085,4 +1088,20 @@ timer(c: chan of int, ms: int)
 {
 	sys->sleep(ms);
 	c <-= 1;
+}
+
+# rcpu is an exception to the core (/lib/sh/core): 9front speaks dp9ik and TLS-PSK, which are not CNSA's.  It takes the
+# core view off its own name space (legacy(2)) before any protocol is
+# loaded.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "rcpu: cannot load %s: %r\n", Legacy->PATH);
+		raise "fail:legacy";
+	}
+	if((e := legacy->bind()) != nil) {
+		sys->fprint(sys->fildes(2), "rcpu: %s\n", e);
+		raise "fail:legacy";
+	}
 }

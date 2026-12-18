@@ -58,6 +58,16 @@ in
 .B aes-256-gcm-sha384
 in
 .BR suite .
+Every one of those binds is read-only
+.RB ( bind (1)'s
+.BR -R ),
+and so is
+.B /mnt/crypt
+itself once the core is made: the memfs is one server for the process
+that made it and every process whose name space was copied from it, so a
+file made in it would be in each one's core, and a write through a
+piece's bind would reach the piece in
+.BR /dis .
 Every program started after the profile has this name space, and its
 TLS offers and takes the core alone.
 The other pieces, the legacy ones (X25519, X25519MLKEM768, P-256,

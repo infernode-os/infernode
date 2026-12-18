@@ -59,13 +59,18 @@ if {ftest -d /mnt/crypt} {if {! ftest -d /mnt/crypt/suite} {
 	}
 	for p in $corepieces {
 		echo -n > /mnt/crypt/$p.dis
-		bind /dis/lib/crypt/$p.dis /mnt/crypt/$p.dis
+		bind -R /dis/lib/crypt/$p.dis /mnt/crypt/$p.dis
 	}
 	for d in group sig suite proto {
 		if {ftest -d /mnt/crypt/$d} {
-			bind /mnt/crypt/$d /dis/lib/crypt/$d
+			bind -R /mnt/crypt/$d /dis/lib/crypt/$d
 		}
 	}
+	# read-only from here on: the memfs is one server for every process
+	# of this name space and its children, so a file made in it would
+	# be in every one's core, and a write through a piece's bind would
+	# reach the piece in /dis
+	bind -R /mnt/crypt /mnt/crypt
 }}
 
 # a directory a machine does not have is no failure

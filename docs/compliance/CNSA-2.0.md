@@ -206,7 +206,12 @@ with the schemes in `sig`.
 `/lib/sh/core`, run first by the common login profile (`/lib/sh/profile`), names
 CNSA 2.0's pieces one by one (`corepieces`), mounts a memfs at `/mnt/crypt`, binds
 each piece into it, and binds `/mnt/crypt/group`, `sig` and `suite` over
-`/dis/lib/crypt/group`, `sig` and `suite`. The core is:
+`/dis/lib/crypt/group`, `sig` and `suite`. Every bind is read-only (`bind -R`),
+and `/mnt/crypt` is covered by a read-only view of itself once the core is made:
+the memfs is one server for every process whose name space was copied from the
+login's, so a file made in it would change every one's core, and a write through
+a piece's bind would change the piece in `/dis`. `tests/host/crypto_state_test.sh`
+checks both are refused on a booted machine. The core is:
 
 | Directory | Pieces |
 |-----------|--------|
@@ -297,7 +302,15 @@ exception has not. security-check(8)'s `CRYPTO-CNSA` reads the same: it fails wi
   algorithms (`aes_256_gcm`, `hmac_sha384`, and `clear`, ssl(3)) are not pieces;
   each has one form.
 - **Which code runs.** Module signing (devsign, sign(3)) would govern it; it is not
-  in this release. A program a user can run can load any module it can read.
+  in this release. A program a user can run can load any module it can read, and
+  on a hosted machine a program of the user's own login can write the tree its
+  modules come from: `/dis` is the host's directory, the emulator runs as the host
+  user, and nothing in the name space makes it read-only. So the core holds every
+  program that is started in it and does not set out to leave it; one that does can
+  replace a piece in `/dis` as easily as it could call a primitive. An agent's tool
+  calls are not such programs: their `/dis` is read-only and they have no `/mnt`
+  (checked by running a probe through tools9p's exec tool from a booted login). Read-only
+  roots and module signing are what would hold the rest.
 
 ---
 

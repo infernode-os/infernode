@@ -18,7 +18,11 @@
 #      session starts them: each process that has the core has exactly
 #      its pieces bound, and each that took the core view off is an
 #      exception the profile lists (a process with no /mnt/crypt at all
-#      was started before the profile ran the core)
+#      was started before the profile ran the core); a process in the
+#      core has nothing else bound or mounted on /dis/lib/crypt/*; and
+#      nothing can be made in the core view, nor opened to write through
+#      it (the memfs is one server for every process, and a piece's bind
+#      reached the piece in /dis)
 #
 set -u
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
@@ -125,6 +129,10 @@ else
 	cat > "$ROOT/$T/look.sh" <<'EOF'
 webfs
 mail9p -r /mnt/mailro >[2] /dev/null
+# opened to write, nothing written: a failure here must not change /dis
+for f in /mnt/crypt/group/probe.dis /dis/lib/crypt/group/probe.dis /mnt/crypt/suite/aes-256-gcm-sha384.dis /dis/lib/crypt/suite/aes-256-gcm-sha384.dis {
+	if {sh -c 'echo -n >> $f' >[2] /dev/null} {echo WRITABLE $f}
+}
 sleep 1
 for d in /prog/* {
 	if {ftest -f $d/ns} {
@@ -157,6 +165,10 @@ for l in open(out, errors='replace'):
 		procs.append(cur)
 		cur = None
 bad = 0
+for l in open(out, errors='replace'):
+	if l.startswith('WRITABLE '):
+		print('FAIL: the core view can be written: %s' % l.split()[1])
+		bad += 1
 ncore = nexc = npre = 0
 for status, ns in procs:
 	mod = status.split()[-1].split('[')[0].lower()
@@ -169,6 +181,11 @@ for status, ns in procs:
 			pieces.add(w[-2][len('/dis/lib/crypt/'):-4])
 	if view:
 		ncore += 1
+		extra = [x for x in view if not (len(x.split()) >= 3 and x.split()[-2] == '/mnt/crypt/' + x.split()[-1][len('/dis/lib/crypt/'):])]
+		extra += [x for x in ns if x.startswith('mount') and x.split()[-1].startswith('/dis/lib/crypt')]
+		if extra:
+			print('FAIL: %s has more than the core on /dis/lib/crypt: %s' % (status, extra))
+			bad += 1
 		if pieces != core:
 			print('FAIL: %s has the core with pieces %s' % (status, sorted(pieces ^ core)))
 			bad += 1

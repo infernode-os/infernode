@@ -975,8 +975,12 @@ testVectors(t: ref T)
 		mrho := xkemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho);
 		t.assertseq(hex(mrho), km, what + ": the masked ML-KEM seed");
 		t.assert(eq(xkemmask(suite, gid, "alice", pw, cnonce, snonce, z, mrho), rho), what + ": masked again it is the seed");
-		# and login(2)'s own, which the signer uses
-		t.assertseq(hex(login->kemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho)), km, what + ": login(2)'s masked seed");
+		# and login(2)'s own, which the signer uses: suite 1's is refused
+		# (login has one form), the page's answer kept for the record
+		if(suite == Chacha)
+			t.assert(login->kemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho) == nil, what + ": login(2) masks nothing for suite 1");
+		else
+			t.assertseq(hex(login->kemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho)), km, what + ": login(2)'s masked seed");
 		hello := xcat(array[] of {byte Version, byte suite}, cnonce);
 		reply := xcat(xcat(array[] of {byte Version, byte suite, byte gid, byte Newform}, snonce), m);
 		share := ramp(5, 3, n+eklen);

@@ -976,6 +976,16 @@ jobs:
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test
+          # the exceptions' tests again with the core run first in every
+          # emu (CORE=1, tests/host/coreemu), as the login profile has
+          # it: each must take the core off and reach a server that has
+          # not moved (legacy(2)); run without the core they cannot tell
+          - shard: 5
+            core: 1
+            tests: >-
+              mail9p_imap_test mail9p_hostile_test mail9p_send_test pop3_tls_test
+              webget_https_test oauth_test slack9p_test git_tool_test charon_netfile_test
+              fetch_tools_test brick_factotum_test speechmodel_test llmsrv_retry_fd_test
     permissions:
       contents: read
     env:
@@ -1060,7 +1070,7 @@ jobs:
         for t in ${{ matrix.tests }}; do
           echo "::group::$t"
           rc=0
-          ROOT=. bash tests/host/$t.sh < /dev/null || rc=$?
+          CORE=${{ matrix.core }} ROOT=. bash tests/host/$t.sh < /dev/null || rc=$?
           echo "::endgroup::"
           [ $rc = 0 ] || { echo "::error::$t exited $rc"; failed="$failed $t"; }
         done

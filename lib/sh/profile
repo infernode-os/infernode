@@ -1,5 +1,9 @@
 #!/dis/sh.dis
-# InferNode shell initialization
+# InferNode shell initialization: the login profile of every InferNode,
+# hosted (an emulator: $emuhost names its host) or a board (the native
+# kernel: no $emuhost, and this file is built into the kernel image as
+# /lib/sh/profile).  What differs between them differs because the
+# machine does: a host's files, home and environment, a board's card.
 load std
 
 # Set command search path
@@ -8,11 +12,24 @@ path=(/dis .)
 # Get username
 user=`{cat /dev/user}
 
+# A board whose root is the kernel's built-in one alone (no card, or a
+# card with no userspace): the shell, with its control flow loaded
+# above, is all there is, and everything below is the card's.
+if {~ $#emuhost 0} {
+	if {! ftest -f /lib/lucifer/boot.sh} {
+		raise 'fail:no userspace on this machine''s root, only the shell'
+	}
+}
+
 
 # ── Networking ──────────────────────────────────────────────
 mount -ac {mntgen} /n >[2] /dev/null
-bind -a '#I' /net >[2] /dev/null
-ndb/cs
+# a board's boot (osinit) has bound it already
+if {! ftest -d /net/tcp} {bind -a '#I' /net >[2] /dev/null}
+# Names: a host resolves them for its emulator; a board asks the name
+# servers its network gave it (DHCP, in /net/ndb) itself.
+if {~ $#emuhost 0} {ndb/dns -r >[2] /dev/null}
+ndb/cs >[2] /dev/null
 
 # ── Telephony / SMS (devphone) ──────────────────────────────
 # /phone is the radio device tree (#f, emu/port/devphone.c), on hosts
@@ -387,11 +404,13 @@ fn importproxy {
 		}
 	}
 }
+# From the host, so not on a board, which has none.
 if {~ $emuhost Nt} {
 	provisionkeyfile anthropic
 	provisionkeyfile brave
 	provisionkeyfile openai
-}{
+}
+if {~ $emuhost MacOSX Linux} {
 	provisionkey anthropic ANTHROPIC_API_KEY
 	provisionkey brave BRAVE_API_KEY
 	provisionkey openai OPENAI_API_KEY
@@ -448,11 +467,15 @@ if {! ~ $#dictdial 0} {
 }
 
 # ── tmp setup ─────────────────────────────────────────────
-if {! ftest -d $home/tmp} {
-	mkdir -p $home/tmp
+# A board's /tmp is the memory file system its boot made (osinit), not
+# a directory of the card.
+if {! ~ $#emuhost 0} {
+	if {! ftest -d $home/tmp} {
+		mkdir -p $home/tmp
+	}
+	mkdir -p /tmp >[2] /dev/null
+	bind -bc $home/tmp /tmp >[2] /dev/null
 }
-mkdir -p /tmp >[2] /dev/null
-bind -bc $home/tmp /tmp >[2] /dev/null
 
 # Clean stale temp files from previous sessions
 for f in /tmp/*.????xenith /tmp/*.????acme /tmp/*.????blks {
@@ -471,3 +494,17 @@ cd $home
 userprofile=/usr/^$user^/lib/profile
 if {! ftest -f $userprofile} {userprofile=/usr/inferno/lib/profile}
 if {ftest -f $userprofile} {run $userprofile}
+
+# A board's desktop, started by its login shell (the console's, which
+# osinit runs) with this session's services, and once: another sh -l
+# typed at the console starts no second one.  In the background, so the
+# console is a shell whatever the card holds; its errors on the console,
+# so a login that dies is seen.  (A board's profile was os/init/profile,
+# a second copy of this one that had drifted: no themefs, no audit, no
+# model, no user profile.)
+if {~ $#emuhost 0} {
+	if {! ftest -e /tmp/.desktop} {
+		> /tmp/.desktop
+		sh /lib/lucifer/boot-baremetal.sh >[2] /dev/cons &
+	}
+}

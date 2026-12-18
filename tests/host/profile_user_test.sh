@@ -15,6 +15,7 @@
 #   the user's profile      what it sets is in the login shell
 #   a profile that fails    the command says so, the lines after it run,
 #                           the login goes on; one that raises, too
+#   the login profile       a raise in it said; a false last test not
 #   the old template        replaced at login (an unedited copy); no Acme,
 #                           no halt
 #   an edited old copy      kept as it is
@@ -137,11 +138,29 @@ fi
 printf "userprof=raised\nraise 'fail:user profile'\nuserprof=unreached\n" > "$(prof "$H")"
 runprofile "$H" "$T/raise.out"
 alive "$T/raise.out" "a raising profile"
-if grep -q "^sh: /lib/sh/profile: user profile: the rest of it was not run" "$T/raise.out"; then
-	pass "a raise is said on the console (the login profile no longer ends silently)"
+
+# The login profile itself: a raise in it ends it, and is said (it ended
+# silently: #737's login had no services and nothing said why); a
+# profile whose last command's status is not empty (a test that is
+# false) is not taken for one that raised.
+R="$ROOT/tmp/profile_user_test.$$"
+mkdir -p "$R"
+printf "load std\necho first\nraise 'fail:boom'\necho unreached\n" > "$R/raises"
+printf "load std\necho first\n~ a b\n" > "$R/ends"
+for p in raises ends; do
+	"$EMU" -c0 -r"$ROOT" /dis/sh.dis -c "bind /tmp/profile_user_test.$$/$p /lib/sh/profile; sh -l -c 'echo after'; echo halt > /dev/sysctl" \
+		</dev/null >"$T/sh-$p.out" 2>&1
+done
+rm -rf "$R"
+if grep -q '^sh: /lib/sh/profile: boom: the rest of it was not run$' "$T/sh-raises.out" && ! grep -q unreached "$T/sh-raises.out" && grep -q '^after$' "$T/sh-raises.out"; then
+	pass "a raise in the login profile is said, the rest of it not run, and the shell goes on"
 else
-	fail "a raise was not said"
-	tail -8 "$T/raise.out"
+	fail "a raise in the login profile"; grep -v fsqid "$T/sh-raises.out" | tail -5
+fi
+if grep -q 'sh: /lib/sh/profile' "$T/sh-ends.out" || ! grep -q '^after$' "$T/sh-ends.out"; then
+	fail "a login profile whose last status is not empty was reported"; grep -v fsqid "$T/sh-ends.out" | tail -5
+else
+	pass "a login profile whose last status is not empty is not reported"
 fi
 
 # The old template, never edited: replaced, not run

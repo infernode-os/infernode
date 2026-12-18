@@ -137,14 +137,24 @@ releasing the boot watchdog, and runs
 .B "sh -l"
 on the console.
 .PP
+Before that it starts the machine's one
+.IR factotum (4),
+at
+.BR /mnt/factotum ,
+as Plan 9's boot program does: the radio's keys from the card go in it,
+and the login screen loads the user's keys into it and saves them through it.
+.PP
 .B Sh -l
 reads
 .BR /lib/sh/profile ,
-which in the kernel image is
-.BR /os/init/profile :
-it starts
+the login profile every InferNode runs, built into the kernel image:
+on a board it starts name service
+.RB ( ndb/dns ,
+.BR ndb/cs ),
+.BR themefs ,
 .B auth/secstored
-and, in the background,
+and the model service as a hosted machine's does, runs the user's
+profile, and then, in the background and once,
 .BR /lib/lucifer/boot-baremetal.sh ,
 which runs
 .BR /lib/lucifer/boot.sh ,
@@ -305,9 +315,8 @@ in the kernel's root
 .B /n/dos
 the card's FAT partition
 .TP
-.B /os/init/profile
 .B /lib/sh/profile
-in the kernel's root
+the login profile, in the kernel's root
 .TP
 .B /lib/lucifer/boot-baremetal.sh
 runs

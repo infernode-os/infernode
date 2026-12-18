@@ -14,8 +14,8 @@
 #
 #   one login shell's session, backend=openai (no key needed):
 #     one Llmsrv (2 procs), a session made
-#   the scripts after the profile start no other: lib/xen/boot.sh none,
-#     lib/lucifer/boot.sh only on a board; wm/logon none
+#   the scripts after the profile start no other: lib/xen/boot.sh,
+#     lib/lucifer/boot.sh and wm/logon none
 #   backend=api with no key anywhere: llmsrv runs and is mounted; a request
 #     is answered "no API key"; the key put in factotum afterwards (as the
 #     login screen does) is found by the next request, which then goes to
@@ -76,17 +76,17 @@ else
 	fail "the login profile's llmsrv"; tail -12 "$T/openai.out"
 fi
 
-# The boots after the profile start no other: Xenith's not at all, the
-# Lucifer boot only on a board (whose profile, os/init/profile, does not)
+# The boots after the profile start no other: Xenith's and the Lucifer
+# boot's not at all (a board's profile is this one too)
 if grep -q 'llmsrv' "$ROOT/lib/xen/boot.sh" && grep -v '^[[:space:]]*#' "$ROOT/lib/xen/boot.sh" | grep -q 'llmsrv'; then
 	fail "lib/xen/boot.sh starts the model again"
 else
 	pass "lib/xen/boot.sh does not start the model again"
 fi
-if awk '/^[[:space:]]*#/ {next} /^if \{~ \$board 1\} \{/ {b=1} b && /^\}/ {b=0} /llmsrv/ && !b {bad=1} END {exit bad}' "$ROOT/lib/lucifer/boot.sh"; then
-	pass "lib/lucifer/boot.sh starts the model only on a board"
+if grep -v '^[[:space:]]*#' "$ROOT/lib/lucifer/boot.sh" | grep -q 'llmsrv'; then
+	fail "lib/lucifer/boot.sh starts the model again"
 else
-	fail "lib/lucifer/boot.sh starts the model again on a hosted machine"
+	pass "lib/lucifer/boot.sh does not start the model again"
 fi
 n=$(grep -v '^[[:space:]]*#' "$ROOT/lib/sh/profile" | grep -c 'llmsrv')
 if [ "$n" = 1 ]; then

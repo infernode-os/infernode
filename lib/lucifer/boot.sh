@@ -7,8 +7,9 @@
 #	phone, tablet			lib/lucifer/boot-mobile.sh, which sets
 #					up the phone (fonts, radio, $infmobile)
 #					and runs this
-#	a board (the Pis, QEMU virt)	os/init/profile, in the background of
-#					the serial console's shell
+#	a board (the Pis, QEMU virt)	lib/sh/profile (in the kernel image),
+#					in the background of the serial
+#					console's shell
 #
 # There was a second copy for the boards, boot-baremetal.sh, and every
 # change to the login screen after it was made went into this one alone:
@@ -326,13 +327,10 @@ echo 'boot: interface' $interface
 boardup='boot: the desktop has exited. The machine is still up: a Quit from the panel cannot halt the board (its /dev/sysctl is null). Halt or reboot from the serial console.'
 
 # The model is started once, by the login profile (lib/lucifer/llmsrv.sh,
-# run from lib/sh/profile).  A board's profile is os/init/profile, which
-# does not: the board starts it here.  (Every boot started it here again,
-# after the login, because llmsrv exited while its key was still locked
-# in secstore; it now looks for the key at each request.)
-if {~ $board 1} {
-	run /lib/lucifer/llmsrv.sh
-}
+# run from lib/sh/profile), on a board as on a hosted machine.  (Every
+# boot started it here again, after the login, because llmsrv exited
+# while its key was still locked in secstore; it now looks for the key at
+# each request.)
 
 # Wallet service.  wallet9p, msg9p and luciuisrv mount themselves and
 # return, serving from the background: run in the foreground, each one's

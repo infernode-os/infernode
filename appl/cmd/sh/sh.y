@@ -257,7 +257,7 @@ loop: while (argv != nil && hd argv != nil && (hd argv)[0] == '-') {
 		if (isconsole(sys->fildes(0)))
 			interactive |= ctxt.INTERACTIVE;
 		ctxt.setoptions(interactive, 1);
-		runfile(ctxt, sys->fildes(0), "stdin", nil);
+		runfile(ctxt, sys->fildes(0), "stdin", nil, 1);
 	} else {
 		ctxt.setoptions(interactive, 1);
 		runscript(ctxt, hd argv, stringlist2list(tl argv), 1);
@@ -332,7 +332,7 @@ runscript(ctxt: ref Context, path: string, args: list of ref Listnode, reporterr
 	{
 		fd := sys->open(path, Sys->OREAD);
 		if (fd != nil)
-			runfile(ctxt, fd, path, args);
+			runfile(ctxt, fd, path, args, reporterr);
 		else if (reporterr)
 			ctxt.fail("bad script path", sys->sprint("sh: cannot open %s: %r", path));
 	} exception e {
@@ -353,7 +353,10 @@ runscript(ctxt: ref Context, path: string, args: list of ref Listnode, reporterr
 
 # run commands from the opened file fd.
 # if interactive is non-zero, print a command prompt at appropriate times.
-runfile(ctxt: ref Context, fd: ref Sys->FD, path: string, args: list of ref Listnode)
+# endstatus: whether the status of the script's last command is raised
+# at its end, as a script's is; the login profile's is not (runscript):
+# it is what a raise in it that is reported is told apart from.
+runfile(ctxt: ref Context, fd: ref Sys->FD, path: string, args: list of ref Listnode, endstatus: int)
 {
 	ctxt.push();
 	{
@@ -395,7 +398,7 @@ runfile(ctxt: ref Context, fd: ref Sys->FD, path: string, args: list of ref List
 					break;
 			}
 		}
-		if (laststatus != nil)
+		if (laststatus != nil && endstatus)
 			raise "fail:" + laststatus;
 		ctxt.pop();
 	}

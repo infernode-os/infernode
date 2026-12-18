@@ -306,9 +306,9 @@ init()
 
 	#
 	# CNSA 2.0 strict authentication, if the card asks for it: straight
-	# after the card, before anything that could authenticate (the Wi-Fi
-	# join's factotum, Bluetooth, the network console, the desktop's cpu
-	# listener) has had the chance to.
+	# after the card, before anything that could authenticate (the
+	# machine's factotum, Bluetooth, the network console, the desktop's
+	# cpu listener) has had the chance to.
 	#
 	cnsasetup();
 
@@ -366,6 +366,20 @@ init()
 	#
 	tmpsetup();
 	mntsetup();
+
+	#
+	# One factotum for the machine, as Plan 9's boot program starts one
+	# (sys/src/9/boot/bootauth.c), before anything asks for a key: the
+	# radio's keys from the card go in it, the login screen loads the
+	# user's from secstore into it and saves through it, and every
+	# program started from here -- the shell, the network console, the
+	# desktop -- finds it at /mnt/factotum.  After mntsetup, which makes
+	# that name.  (The Wi-Fi join started one of its own, in a name
+	# space of its own, for "the desktop's own after login", which
+	# nothing ever started: the login screen found no factotum, and a
+	# board's keys were never saved.)
+	#
+	factotumsetup();
 
 	#
 	# After tmpsetup, not before: the join needs a writable directory
@@ -1938,11 +1952,8 @@ wifisetup()
 #
 # In THIS namespace, not a forked one, unlike the WiFi join: /net/bt
 # is for every session, and the network console forks from here.
-# factotum is the one WiFi started, reached through its global srv
-# entry, or one started here if there is none; either way its files
-# are under /tmp, which is a memory filesystem by now, because /mnt is
-# compiled in read-only and the desktop puts its own factotum under
-# /mnt/factotum after login.
+# factotum is the machine's (factotumsetup), reached through its global
+# srv entry under /tmp as bt9p was given it.
 #
 #
 # The mount is made HERE, before the shell, in milliseconds: bt9p's
@@ -1970,8 +1981,8 @@ btsetup()
 		return;
 	}
 	# the srv entry binds whether or not factotum has posted to it yet;
-	# bt9p reads the keys at its first up, and btjoin waits for the
-	# WiFi join's factotum -- or starts one -- before asking for that
+	# bt9p reads the keys at its first up, and btjoin asks the
+	# machine's factotum (factotumsetup) for that
 	sys->create(Btfactotum, Sys->OREAD, Sys->DMDIR|8r700);
 	sys->bind("#sfactotum", Btfactotum, Sys->MREPL);
 	bt := load Command "/dis/bt9p.dis";
@@ -2039,21 +2050,8 @@ radiochip(): string
 btjoin(txt: string)
 {
 	if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-		(nil, wifi) := slurp(Wififile);
-		for(i := 0; wifi && i < 60 && sys->stat(Btfactotum + "/ctl").t0 < 0; i++)
-			sys->sleep(500);
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			fact := load Command "/dis/auth/factotum.dis";
-			if(fact == nil){
-				sys->print("init: bt: cannot load factotum: %r\n");
-				return;
-			}
-			fact->init(nil, "factotum" :: "-m" :: Btfactotum :: nil);
-		}
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
-			return;
-		}
+		sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
+		return;
 	}
 	fd := sys->open("/net/bt/ctl", Sys->OWRITE);
 	if(fd == nil){
@@ -2214,31 +2212,14 @@ wifikey(txt: string): (string, string)
 wifijoin(essid, pass: string)
 {
 	#
-	# A namespace of its own: factotum binds itself on /mnt/factotum,
-	# and doing that in the shared namespace would put this factotum
-	# where the desktop expects to put its own after login. The mount
-	# point itself appears on reference: mntsetup() put mntgen after
-	# /mnt.
+	# A namespace of its own, for the radio's interface and the
+	# supplicant.  The key goes in the machine's factotum
+	# (factotumsetup), which ip/wpa asks at /mnt/factotum.
 	#
 	sys->pctl(Sys->FORKNS, nil);
-	d := sys->create("/mnt/factotum", Sys->OREAD, Sys->DMDIR|8r700);
-	if(d == nil){
-		(ok, nil) := sys->stat("/mnt/factotum");
-		if(ok < 0){
-			sys->print("init: wifi: no /mnt/factotum: %r\n");
-			return;
-		}
-	}
-	d = nil;
-	fact := load Command "/dis/auth/factotum.dis";
-	if(fact == nil){
-		sys->print("init: wifi: cannot load factotum: %r\n");
-		return;
-	}
-	fact->init(nil, "factotum" :: nil);
 	fd := sys->open("/mnt/factotum/ctl", Sys->OWRITE);
 	if(fd == nil){
-		sys->print("init: wifi: factotum did not start: %r\n");
+		sys->print("init: wifi: no factotum: %r\n");
 		return;
 	}
 	if(sys->fprint(fd, "key proto=wpapsk role=client essid=%q !password=%q", essid, pass) < 0){
@@ -2960,6 +2941,25 @@ buttonwatch()
 # the moment it is walked to. Nothing of /tmp shows through /mnt,
 # which a bind of the memory filesystem over it would have done.
 #
+factotumsetup()
+{
+	if(sys->stat("/mnt/factotum/ctl").t0 >= 0)
+		return;
+	# from the card: a machine running only the built-in root has
+	# none, and says nothing about it (os/init/profile's secstored)
+	fact := load Command "/dis/auth/factotum.dis";
+	if(fact == nil)
+		return;
+	{
+		fact->init(nil, "factotum" :: nil);
+	} exception e {
+	"*" =>
+		sys->print("init: factotum: %s\n", e);
+	}
+	if(sys->stat("/mnt/factotum/ctl").t0 < 0)
+		sys->print("init: no factotum at /mnt/factotum: %r\n");
+}
+
 mntsetup()
 {
 	mg := load Command "/dis/mntgen.dis";

@@ -986,6 +986,7 @@ jobs:
               mail9p_imap_test mail9p_hostile_test mail9p_send_test pop3_tls_test
               webget_https_test oauth_test slack9p_test git_tool_test charon_netfile_test
               fetch_tools_test brick_factotum_test speechmodel_test llmsrv_retry_fd_test
+              dp9ik_core_test
     permissions:
       contents: read
     env:

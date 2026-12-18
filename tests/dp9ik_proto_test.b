@@ -33,6 +33,8 @@ include "rconnect.m";
 include "../appl/cmd/auth/factotum/authio.m";
 
 include "dp9ik.m";
+
+include "legacy.m";
 	dp: Dp9ik;
 	Pak, Ticket, Authenticator, Ticketreq: import dp;
 	CHALLEN, NONCELEN, PAKYLEN, TICKREQLEN, TICKETLEN, AUTHENTLEN: import Dp9ik;
@@ -419,8 +421,8 @@ askkey1(dom: string, refuse: int, c: chan of (ref Cons, string, string, string))
 {
 	sys->pctl(Sys->FORKNS, nil);
 	k := ref Cons("", 0, 0, 0);
-	rc := load Rconnect Rconnect->PATH;
-	if(rc == nil || rc->init() != nil || sys->bind("#s", "/dev", Sys->MBEFORE) < 0){
+	rc := legacyrconnect();
+	if(rc == nil || sys->bind("#s", "/dev", Sys->MBEFORE) < 0){
 		c <-= (k, nil, nil, sys->sprint("setup: %r"));
 		return;
 	}
@@ -453,11 +455,9 @@ ctlchars(s: string): int
 # was read anyway, shown as typed.
 testAskKey(t: ref T)
 {
-	rc := load Rconnect Rconnect->PATH;
+	rc := legacyrconnect();
 	if(rc == nil)
 		t.fatal(sys->sprint("cannot load rconnect: %r"));
-	if((ie := rc->init()) != nil)
-		t.fatal(ie);
 	esc := "9front\u001b[2J\u001b[Hpassword:";
 	t.assertseq(rc->printable(esc, 255), "9front?[2J?[Hpassword:", "an escape is replaced");
 	t.assertseq(rc->printable("a\rb\u007fc\u009bd\u202ee", 255), "a?b?c?d?e", "CR, DEL, CSI and a direction override too");
@@ -554,7 +554,7 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	testing = load Testing Testing->PATH;
 	factotum = load Factotum Factotum->PATH;
-	dp = load Dp9ik Dp9ik->PATH;
+	dp = legacydp();
 	if(testing == nil || factotum == nil || dp == nil){
 		sys->fprint(sys->fildes(2), "dp9ik_proto_test: cannot load modules: %r\n");
 		raise "fail:load";
@@ -564,16 +564,12 @@ init(nil: ref Draw->Context, args: list of string)
 		if(hd a == "-v")
 			testing->verbose(1);
 	factotum->init();
-	if((e := dp->init()) != nil){
-		sys->fprint(sys->fildes(2), "dp9ik_proto_test: %s\n", e);
-		raise "fail:load";
-	}
 	sys->pctl(Sys->FORKNS|Sys->FORKENV, nil);
 	sys->create("/tmp", Sys->OREAD, Sys->DMDIR | 8r777);
 	sys->create(MNT, Sys->OREAD, Sys->DMDIR | 8r777);
 	c := chan of string;
 	spawn asserve(c);
-	if((e = <-c) != nil){
+	if((e := <-c) != nil){
 		sys->fprint(sys->fildes(2), "dp9ik_proto_test: %s\n", e);
 		raise "fail:setup";
 	}
@@ -598,4 +594,49 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
+}
+
+# In a machine's core (/lib/sh/core) dp9ik and tlspsk are not there: the
+# stand-ins for 9front's servers load dp9ik as 9front has it, and the
+# client's rconnect is loaded as rimport loads it, each where the core
+# view is off (legacy(2)).  factotum, started in this test's own name
+# space, is left to take the core off itself, as it does in a session.
+legacydp(): Dp9ik
+{
+	c := chan of Dp9ik;
+	spawn legacydp0(c);
+	return <-c;
+}
+
+legacydp0(c: chan of Dp9ik)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil || legacy->bind() != nil){
+		c <-= nil;
+		return;
+	}
+	d := load Dp9ik Dp9ik->PATH;
+	if(d != nil && d->init() != nil)
+		d = nil;
+	c <-= d;
+}
+
+legacyrconnect(): Rconnect
+{
+	c := chan of Rconnect;
+	spawn legacyrconnect0(c);
+	return <-c;
+}
+
+legacyrconnect0(c: chan of Rconnect)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil || legacy->bind() != nil){
+		c <-= nil;
+		return;
+	}
+	r := load Rconnect Rconnect->PATH;
+	if(r != nil && r->init() != nil)
+		r = nil;
+	c <-= r;
 }

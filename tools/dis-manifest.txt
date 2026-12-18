@@ -418,6 +418,7 @@ dis/lib/keyringinst.dis
 dis/lib/keyset.dis
 dis/lib/l2cap.dis
 dis/lib/layers.dis
+dis/lib/legacy.dis
 dis/lib/libc.dis
 dis/lib/libc0.dis
 dis/lib/lists.dis
@@ -787,6 +788,7 @@ dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
+dis/tests/legacy_test.dis
 dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis

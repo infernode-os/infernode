@@ -51,6 +51,8 @@ include "sys.m";
 	sys: Sys;
 	Qid: import Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -661,6 +663,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver,
 	pidc: chan of int, navops: chan of ref Navop)
 {
 	pidc <-= sys->pctl(Sys->FORKNS|Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	legacybind();
 
 Serve:
 	for(;;) alt {
@@ -2581,4 +2584,19 @@ strip(s: string): string
 jquote(s: string): string
 {
 	return "\"" + llmclient->jsonescapestr(s) + "\"";
+}
+
+# llmsrv is an exception to the core (/lib/sh/core): the LLM backends' APIs speak the public web's TLS.  The core
+# view comes off this process's name space (legacy(2)) before any
+# protocol is loaded here; what it serves is mounted in the caller's,
+# which keeps the core.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "llmsrv: cannot load %s: %r\n", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil)
+		sys->fprint(sys->fildes(2), "llmsrv: %s\n", e);
 }

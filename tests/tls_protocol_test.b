@@ -174,13 +174,6 @@ contains(s, sub: string): int
 	return 0;
 }
 
-setcnsatls(v: string)
-{
-	fd := sys->create("/env/cnsatls", Sys->OWRITE, 8r644);
-	if(fd != nil)
-		sys->fprint(fd, "%s", v);
-}
-
 # Fake server: drain ClientHello, write response, close pipe end
 fakeserver(fd: ref Sys->FD, response: array of byte)
 {
@@ -232,19 +225,6 @@ expecterr(t: ref T, response: array of byte, want: string)
 	}
 
 	t.log("got expected error: " + err);
-}
-
-expecterrcnsa(t: ref T, response: array of byte, want: string)
-{
-	setcnsatls("1");
-	{
-		expecterr(t, response, want);
-	} exception e {
-	* =>
-		setcnsatls("0");
-		raise e;
-	}
-	setcnsatls("0");
 }
 
 # ================================================================
@@ -425,7 +405,7 @@ testCNSABadHybridP384Point(t: ref T)
 	body := mkbadcnsa13serverhello();
 	hsmsg := mkhsmsg(2, body);
 	response := mkrecord(22, hsmsg);
-	expecterrcnsa(t, response, "CNSA hybrid key agreement failed");
+	expecterr(t, response, "CNSA hybrid key agreement failed");
 }
 
 # ================================================================

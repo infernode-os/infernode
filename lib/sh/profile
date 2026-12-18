@@ -21,6 +21,11 @@ if {~ $#emuhost 0} {
 	}
 }
 
+# The core first, before anything is started: every program after it
+# speaks what /lib/sh/core names, and the exceptions it lists are the
+# only programs that take the core view off their own name space.
+run /lib/sh/core
+
 
 # ── Networking ──────────────────────────────────────────────
 mount -ac {mntgen} /n >[2] /dev/null

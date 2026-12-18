@@ -103,6 +103,7 @@ TARG=\
 	smp.dis\
 	hid.dis\
 	libc.dis\
+	legacy.dis\
 	libc0.dis\
 	lists.dis\
 	lock.dis\
@@ -405,6 +406,7 @@ SYSMODULES=\
 	ics.m\
 	oauth.m\
 	mickey.m\
+	legacy.m\
 
 
 

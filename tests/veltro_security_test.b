@@ -3009,8 +3009,8 @@ testEnvironmentAllowlist(t: ref T)
 	oldsession := readfilecontent("/env/VELTRO_SESSION");
 	writefilecontent("/env/VELTRO_SESSION", "/tmp/veltro/test-session");
 	writefilecontent("/env/INFERNODE_NS_CANARY", "synthetic-secret-canary");
-	oldmode := readfilecontent("/env/cnsatls");
-	writefilecontent("/env/cnsatls", "1");
+	oldmode := readfilecontent("/env/cnsamode");
+	writefilecontent("/env/cnsamode", "1");
 
 	result := chan of string;
 	spawn environmentAllowlistWorker(result);
@@ -3018,9 +3018,9 @@ testEnvironmentAllowlist(t: ref T)
 
 	sys->remove("/env/INFERNODE_NS_CANARY");
 	if(oldmode != nil)
-		writefilecontent("/env/cnsatls", oldmode);
+		writefilecontent("/env/cnsamode", oldmode);
 	else
-		sys->remove("/env/cnsatls");
+		sys->remove("/env/cnsamode");
 	if(oldok >= 0)
 		writefilecontent("/env/VELTRO_SESSION", oldsession);
 	else
@@ -3188,13 +3188,13 @@ environmentAllowlistWorker(result: chan of string)
 		result <-= "inherited environment secret remains visible";
 		return;
 	}
-	# the node's TLS policy (tls(2)) stays, and the agent cannot change it
-	if(readfilecontent("/env/cnsatls") != "1") {
-		result <-= "the CNSA TLS policy should remain visible after restriction";
+	# the node's CNSA mode stays, and the agent cannot change it
+	if(readfilecontent("/env/cnsamode") != "1") {
+		result <-= "the CNSA mode should remain visible after restriction";
 		return;
 	}
-	if(sys->open("/env/cnsatls", Sys->OWRITE) != nil) {
-		result <-= "the CNSA TLS policy is writable after restriction";
+	if(sys->open("/env/cnsamode", Sys->OWRITE) != nil) {
+		result <-= "the CNSA mode is writable after restriction";
 		return;
 	}
 	if(sys->create("/env/INFERNODE_NS_NEW", Sys->OWRITE, 8r600) != nil) {

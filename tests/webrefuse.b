@@ -4,7 +4,7 @@ implement Webclient;
 # webrefuse -- a webclient(2) that reaches nothing, for
 # tests/host/speechmodel_test.sh: bound over /dis/lib/webclient.dis.
 # Each request adds its URL to /tmp/webcalls and answers with the error
-# tls(2) gives in CNSA mode for a server that does not speak CNSA's TLS.
+# tls(2) gives for a server that takes none of the TLS offered.
 #
 
 include "sys.m";
@@ -27,7 +27,7 @@ request(nil, url: string, nil: list of Header, nil: array of byte): (ref Respons
 		sys->seek(fd, big 0, Sys->SEEKEND);
 		sys->fprint(fd, "%s\n", url);
 	}
-	return (nil, "tls: alert level=2 desc=40 (CNSA mode: only CNSA's TLS is offered and accepted)");
+	return (nil, "tls: alert level=2 desc=40 (handshake_failure): the peer takes none of the groups, suites, versions or signature schemes offered");
 }
 
 requestpublic(m, u: string, h: list of Header, b: array of byte): (ref Response, string)

@@ -206,6 +206,12 @@ fetch(m: ref Model)
 			if(verbose)
 				sys->fprint(stderr, "speechmodel: %s bytes %bd-%bd try %d: %s\n", url, got, last, try, err);
 			r = nil;
+			# a server that takes none of the TLS offered refuses every
+			# try alike (tls(2) names the alert): say so once
+			if(has(err, "handshake_failure") || has(err, "protocol_version") || has(err, "insufficient_security")){
+				sys->remove(part);
+				fail(sys->sprint("%s (%s) comes from %s, which refused the TLS offered: %s", m.what, m.name, hostof(url), err));
+			}
 			sys->sleep(2000);
 		}
 		if(r == nil){

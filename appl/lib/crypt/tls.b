@@ -1790,8 +1790,7 @@ handshake12(cs: ref ConnState, config: ref Config,
 		return ccserr;
 	if(ccstype == CT_ALERT) {
 		if(len ccspayload >= 2)
-			return sys->sprint("tls: server rejected handshake: alert level=%d desc=%d",
-				int ccspayload[0], int ccspayload[1]);
+			return "tls: server rejected handshake: " + alerttext(int ccspayload[0], int ccspayload[1]);
 		return "tls: server rejected handshake (alert)";
 	}
 	if(ccstype != CT_CHANGE_CIPHER_SPEC)
@@ -3109,8 +3108,7 @@ readhsmsg(cs: ref ConnState): (int, array of byte, string)
 
 		if(ctype == CT_ALERT) {
 			if(len payload >= 2)
-				return (0, nil, sys->sprint("tls: alert level=%d desc=%d",
-					int payload[0], int payload[1]));
+				return (0, nil, "tls: " + alerttext(int payload[0], int payload[1]));
 			return (0, nil, "tls: received alert");
 		}
 
@@ -4548,4 +4546,48 @@ certfingerprint(der: array of byte): string
 	d := array[Keyring->SHA256dlen] of byte;
 	keyring->sha256(der, len der, d, nil);
 	return "sha256:" + hexstr(d);
+}
+
+# A peer's alert, by its number and name (RFC 8446 6), and for one that
+# refuses what was offered, where what was offered comes from: what a
+# program's TLS offers is what its name space holds (tls(2)), and in the
+# core that is CNSA's alone, which most public servers do not take
+alerttext(level, desc: int): string
+{
+	name := "";
+	case desc {
+	0 =>	name = "close_notify";
+	10 =>	name = "unexpected_message";
+	20 =>	name = "bad_record_mac";
+	22 =>	name = "record_overflow";
+	40 =>	name = "handshake_failure";
+	42 =>	name = "bad_certificate";
+	43 =>	name = "unsupported_certificate";
+	44 =>	name = "certificate_revoked";
+	45 =>	name = "certificate_expired";
+	46 =>	name = "certificate_unknown";
+	47 =>	name = "illegal_parameter";
+	48 =>	name = "unknown_ca";
+	49 =>	name = "access_denied";
+	50 =>	name = "decode_error";
+	51 =>	name = "decrypt_error";
+	70 =>	name = "protocol_version";
+	71 =>	name = "insufficient_security";
+	80 =>	name = "internal_error";
+	86 =>	name = "inappropriate_fallback";
+	90 =>	name = "user_canceled";
+	109 =>	name = "missing_extension";
+	110 =>	name = "unsupported_extension";
+	112 =>	name = "unrecognized_name";
+	116 =>	name = "certificate_required";
+	120 =>	name = "no_application_protocol";
+	}
+	t := sys->sprint("alert level=%d desc=%d", level, desc);
+	if(name != nil)
+		t += " (" + name + ")";
+	case desc {
+	40 or 70 or 71 =>
+		t += ": the peer takes none of the groups, suites, versions or signature schemes offered, which are those in " + Tlsgroup->DIR + ", " + Tlssuite->DIR + " and " + Tlssig->DIR + " (in the core, CNSA's alone; a program that must reach a peer that has not moved is an exception, legacy(2))";
+	}
+	return t;
 }

@@ -113,6 +113,19 @@ if b"init: starting the shell" in buf:
     # the echoed command holds "echo SYSCTL-READ"; only its output starts a line with it
     wait([b"\nSYSCTL-READ"], min(end, time.time() + 30))
     time.sleep(1)
+    # the core (/lib/sh/core, run by osinit's coresetup before factotum
+    # and the shell): what the console's name space binds, what the core's
+    # directories hold, and every process against the record
+    try:
+        p.stdin.write(b"ns | grep crypt/suite; ls /dis/lib/crypt/group /dis/lib/crypt/proto; echo CORE-LISTED\r")
+        p.stdin.flush()
+        wait([b"\nCORE-LISTED"], min(end, time.time() + 30))
+        p.stdin.write(b"sh /lib/sh/security-check server | grep CRYPTO; echo CORE-AUDITED\r")
+        p.stdin.flush()
+        wait([b"\nCORE-AUDITED"], min(end, time.time() + 180))
+    except OSError:
+        pass
+    time.sleep(1)
 # The first boot's login, as a person makes it: a new password typed
 # twice on the USB keyboard, at the login screen. A card whose home
 # was missing failed exactly here, on a 4B ("cannot create
@@ -192,6 +205,28 @@ if tr -d '\r' < "$C" | grep -qx 'SYSCTL-READ' && grep -q '(based on Inferno' "$C
 	pass "the shell answers on the serial console ($(grep -m1 '(based on Inferno' "$C" | grep -o 'InferNode [^(]*'))"
 else
 	failed "the shell did not answer on the serial console"
+fi
+# The core on the card: the console's name space has it bound read only,
+# /dis/lib/crypt/group holds CNSA's group alone and proto (9front's
+# pieces) nothing, and security-check finds every process in the core,
+# a listed exception or started before it
+# (the native kernel prints names from its root, #/: mnt/crypt/suite
+# '#/dis/lib/crypt/suite')
+if tr -d '\r' < "$C" | grep -Eq "^bind -R /?mnt/crypt/suite '?#?/dis/lib/crypt/suite'?\$"; then
+	pass "the console's name space has the core bound (osinit's coresetup)"
+else
+	failed "the console's name space has no core"
+fi
+g=$(tr -d '\r' < "$C" | grep '^/dis/lib/crypt/' | sort -u | tr '\n' ' ')
+if [ "$g" = "/dis/lib/crypt/group/secp384r1mlkem1024.dis " ]; then
+	pass "the core's directories on the card: SecP384r1MLKEM1024 alone, no 9front piece"
+else
+	failed "the core's directories on the card: $g"
+fi
+if tr -d '\r' < "$C" | grep -q '^PASS CRYPTO-PROCS' && ! tr -d '\r' < "$C" | grep -q '^FAIL CRYPTO'; then
+	pass "security-check on the booted card: $(tr -d '\r' < "$C" | grep -m1 '^PASS CRYPTO-PROCS' | sed 's/^PASS CRYPTO-PROCS //')"
+else
+	failed "security-check on the booted card: $(tr -d '\r' < "$C" | grep -E '^(PASS|FAIL|WARN) CRYPTO' | tr '\n' ' ')"
 fi
 # The first-boot login made its secstore account on the card: ls names
 # the PAK file on a line of its own (the echoed command, and a "does not

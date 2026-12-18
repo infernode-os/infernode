@@ -50,7 +50,9 @@ if {! ftest -f $root^/lib/sh/core} {
 	fail CRYPTO-CNSA 'no /lib/sh/core: nothing binds the core'
 } {
 	if {~ $root ''} {
-		if {grep -s 'crypt/suite /dis/lib/crypt/suite' /prog/^${pid}^/ns} {
+		# the hosted kernel prints /mnt/crypt/suite /dis/lib/crypt/suite,
+		# the native mnt/crypt/suite '#/dis/lib/crypt/suite'
+		if {grep -s 'crypt/suite ''?#?/dis/lib/crypt/suite' /prog/^${pid}^/ns} {
 			pass CRYPTO-CNSA 'the core is bound (/lib/sh/core)'
 		} {
 			if {~ $profile server agent} {

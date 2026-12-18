@@ -4,21 +4,37 @@
 # each list with a blank either side.  Prints "core", "exception" or
 # "pre", or "bad" and why.  A process is in the core only with every one
 # of the core's directories bound and nothing else on /dis/lib/crypt.
+#
+# Names are as the kernel prints them: the hosted kernel's "/mnt/crypt",
+# the native kernel's "mnt/crypt" and quoted "'#/dis/lib/crypt'" (its
+# root is #/), read alike.
+function name(s) {
+	gsub(/'/, "", s)
+	if (substr(s, 1, 2) == "#/")
+		return substr(s, 2)
+	if (substr(s, 1, 1) != "/" && substr(s, 1, 1) != "#")
+		return "/" s
+	return s
+}
 FILENAME ~ /status$/ {
 	pid = $1
 	m = tolower($NF)
 	sub(/\[.*/, "", m)
 	next
 }
-$NF ~ /^\/dis\/lib\/crypt/ {
-	d = substr($NF, length("/dis/lib/crypt/") + 1)
-	if ($1 == "bind" && $(NF-1) == "/mnt/crypt/" d && index(dirs, " " d " ") > 0)
+$1 == "bind" || $1 == "mount" {
+	to = name($NF)
+	from = name($(NF-1))
+}
+($1 == "bind" || $1 == "mount") && to ~ /^\/dis\/lib\/crypt/ {
+	d = substr(to, length("/dis/lib/crypt/") + 1)
+	if ($1 == "bind" && from == "/mnt/crypt/" d && index(dirs, " " d " ") > 0)
 		have[d] = 1
 	else
 		extra = extra "; " $0
 	next
 }
-$1 == "mount" && $0 ~ /\/mnt\/crypt( |$)/ {
+$1 == "mount" && (to == "/mnt/crypt" || name($(NF-1)) == "/mnt/crypt" || $0 ~ /\/mnt\/crypt'?( |$)/) {
 	mounted = 1
 }
 END {

@@ -2976,22 +2976,49 @@ runcore(sh: Command)
 	}
 }
 
-# Is /dis/lib/crypt/suite the core's, in this name space?
+# Is /dis/lib/crypt/suite the core's, in this name space?  /prog/n/ns
+# as this kernel prints it: its root is #/, so a name is "mnt/crypt/suite"
+# or "'#/dis/lib/crypt/suite'", where the hosted kernel prints
+# "/mnt/crypt/suite /dis/lib/crypt/suite" (it looked only for that, and
+# every boot waited its five seconds and said there was no core)
 corebound(): int
 {
 	fd := sys->open("/prog/" + string sys->pctl(0, nil) + "/ns", Sys->OREAD);
 	if(fd == nil)
 		return 0;
-	buf := array[16384] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return 0;
-	s := string buf[0:n];
-	w := "/mnt/crypt/suite /dis/lib/crypt/suite";
-	for(i := 0; i + len w <= len s; i++)
-		if(s[i:i+len w] == w)
+	s := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		s += string buf[0:n];
+	(nil, lines) := sys->tokenize(s, "\n");
+	for(; lines != nil; lines = tl lines){
+		(nt, toks) := sys->tokenize(hd lines, " \t");
+		if(nt < 3 || hd toks != "bind")
+			continue;
+		a := "";
+		b := "";
+		for(; toks != nil; toks = tl toks){
+			a = b;
+			b = hd toks;
+		}
+		if(nsname(a) == "/mnt/crypt/suite" && nsname(b) == "/dis/lib/crypt/suite")
 			return 1;
+	}
 	return 0;
+}
+
+# a name as /prog/n/ns prints it, as a path from the root
+nsname(s: string): string
+{
+	t := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] != '\'')
+			t[len t] = s[i];
+	if(len t >= 2 && t[0:2] == "#/")
+		return t[1:];
+	if(t != nil && t[0] != '/' && t[0] != '#')
+		return "/" + t;
+	return t;
 }
 
 factotumsetup()

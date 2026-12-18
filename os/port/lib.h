@@ -147,7 +147,7 @@ extern	int	parseether(uchar*, char*);
 #define	MCREATE	0x0004	/* permit creation in mounted directory */
 #define	MCACHE	0x0010	/* cache some data */
 #define	MREADONLY	0x0008	/* the mount is read-only: writes, creates and removes through it are refused (Sys->MREADONLY) */
-#define	MMASK	0x0017	/* all bits on */
+#define	MMASK	0x001f	/* all bits on (MREADONLY among them: with 0x17 the kernel refused every read-only bind) */
 
 #define	OREAD	0	/* open for read */
 #define	OWRITE	1	/* write */

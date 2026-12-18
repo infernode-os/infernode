@@ -64,6 +64,40 @@ if {! ftest -f $root^/lib/sh/core} {
 	}
 }
 
+# Every process of the running machine against the record: one in the
+# core has the core's binds on /dis/lib/crypt and nothing else there;
+# one that took the core view off (/mnt/crypt mounted, the core not
+# bound) is a module /lib/sh/core lists as an exception; one with no
+# /mnt/crypt was started before the core and is counted.  A process can
+# change its own name space: this is what an operator reads to see that
+# none has, beyond what the record allows.
+if {~ $root '' && ftest -f /lib/sh/core && ftest -d /mnt/crypt/suite} {
+	exc=`{grep '^exceptions=' /lib/sh/core | tr -d '()' | sed 's/^exceptions=//'}
+	dirs=()
+	for d in group sig suite proto {
+		if {ftest -d /mnt/crypt/$d} { dirs=($dirs $d) }
+	}
+	ncore=()
+	nexc=()
+	npre=()
+	nbad=()
+	for d in /prog/* {
+		if {ftest -f $d/ns} {
+			r=`{awk -v 'exc= '^$"exc^' ' -v 'dirs= '^$"dirs^' ' -f /lib/sh/cryptoclass $d/status $d/ns >[2] /dev/null}
+			if {! ~ $#r 0} {
+				c=${hd $r}
+				if {~ $c core} { ncore=($ncore x) }
+				if {~ $c exception} { nexc=($nexc x) }
+				if {~ $c pre} { npre=($npre x) }
+				if {~ $c bad} { nbad=($nbad x); fail CRYPTO-PROCS $"{tl $r} }
+			}
+		}
+	}
+	if {~ $#nbad 0} {
+		pass CRYPTO-PROCS $#ncore^' processes in the core, '^$#nexc^' listed exceptions, '^$#npre^' started before the core'
+	}
+}
+
 # Remote LLM mounts must authenticate. Absence of the optional configuration
 # is informational: local llmsrv and dedicated profiles need not use it.
 llmcfg=$root^/lib/ndb/llm

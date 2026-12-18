@@ -22,7 +22,11 @@
 #      core has nothing else bound or mounted on /dis/lib/crypt/*; and
 #      nothing can be made in the core view, nor opened to write through
 #      it (the memfs is one server for every process, and a piece's bind
-#      reached the piece in /dis)
+#      reached the piece in /dis); a process in the core has every one of
+#      its directories bound (one taken off passed as the core); and
+#      security-check (CRYPTO-PROCS, what an operator runs) passes on the
+#      machine, then names each of three processes that change the core
+#      in their own name spaces
 #
 set -u
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
@@ -198,11 +202,22 @@ for d in /prog/* {
 		echo END
 	}
 }
+# what an operator runs: clean, then with three processes that changed
+# their own name spaces (a part of the core taken off, a piece added,
+# all of it taken off by a program not listed)
+sh /lib/sh/security-check server | grep CRYPTO-PROCS | sed 's/^/SC0 /'
+mkdir -p /tmp/extra
+cp /dis/lib/crypt/group/secp384r1mlkem1024.dis /tmp/extra/x.dis
+sh -c 'unmount /mnt/crypt/group /dis/lib/crypt/group; sleep 60' &
+sh -c 'bind -b /tmp/extra /dis/lib/crypt/group; sleep 60' &
+sh -c 'unmount /mnt/crypt/group /dis/lib/crypt/group; unmount /mnt/crypt/sig /dis/lib/crypt/sig; unmount /mnt/crypt/suite /dis/lib/crypt/suite; unmount /mnt/crypt/proto /dis/lib/crypt/proto; sleep 60' &
+sleep 2
+sh /lib/sh/security-check server | grep CRYPTO-PROCS | sed 's/^/SC1 /'
 EOF
 	out="$ROOT/$T/out"
 	env HOME="$ROOT/$T/home" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -l -c "run /$T/look.sh; echo '=== DONE'" </dev/null >"$out" 2>&1 &
 	epid=$!
-	for _ in $(seq 1 60); do grep -q '=== DONE' "$out" && break; sleep 1; done
+	for _ in $(seq 1 90); do grep -q "=== DONE" "$out" && break; sleep 1; done
 	kill $epid 2>/dev/null; wait $epid 2>/dev/null
 	if ! grep -q '=== DONE' "$out"; then
 		fail "the booted shell did not answer"; tail -5 "$out" | sed 's/^/    /'
@@ -236,6 +251,10 @@ for status, ns in procs:
 		w = x.split()
 		if len(w) >= 3 and w[0] == 'bind' and w[-2].startswith('/dis/lib/crypt/') and w[-2].endswith('.dis'):
 			pieces.add(w[-2][len('/dis/lib/crypt/'):-4])
+	dirs = {x.split()[-1][len('/dis/lib/crypt/'):] for x in view if x.split()[0] == 'bind' and x.split()[-2] == '/mnt/crypt/' + x.split()[-1][len('/dis/lib/crypt/'):]}
+	if view and dirs != {'group', 'sig', 'suite', 'proto'}:
+		print('FAIL: %s has the core on only part of /dis/lib/crypt: %s' % (status, sorted(dirs)))
+		bad += 1
 	if view:
 		ncore += 1
 		extra = [x for x in view if not (len(x.split()) >= 3 and x.split()[-2] == '/mnt/crypt/' + x.split()[-1][len('/dis/lib/crypt/'):])]
@@ -255,6 +274,19 @@ for status, ns in procs:
 		npre += 1
 if ncore == 0:
 	print('FAIL: no process has the core')
+	bad += 1
+sc0 = [l[4:].strip() for l in open(out, errors='replace') if l.startswith('SC0 ')]
+sc1 = [l[4:].strip() for l in open(out, errors='replace') if l.startswith('SC1 ')]
+if len(sc0) == 1 and sc0[0].startswith('PASS CRYPTO-PROCS'):
+	print('PASS: security-check on the booted machine: ' + sc0[0][len('PASS CRYPTO-PROCS '):])
+else:
+	print('FAIL: security-check on the booted machine: %s' % sc0)
+	bad += 1
+want = ['the core taken off part of /dis/lib/crypt (group)', 'more than the core on /dis/lib/crypt', 'took the core view off and is not an exception']
+if all(any(w in l and l.startswith('FAIL CRYPTO-PROCS') for l in sc1) for w in want) and len(sc1) == 3:
+	print('PASS: security-check names each process that changed the core in its own name space (3)')
+else:
+	print('FAIL: security-check with three processes that changed the core: %s' % sc1)
 	bad += 1
 if bad == 0:
 	print('PASS: a booted shell: %d processes in the core with its pieces alone, %d exceptions all listed, %d started before it' % (ncore, nexc, npre))

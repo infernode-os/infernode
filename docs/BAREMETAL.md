@@ -677,9 +677,17 @@ card, if there is one (virt) → *spawn* the USB bus walk (keyboard, mouse,
 Ethernet arrive when they arrive) → *spawn* the network console → tell
 the kernel `booted` → **`sh -l` on the serial console.**
 
-**`/lib/sh/profile`** (`os/init/profile`): `load std`; start
-`auth/secstored`; run `/lib/lucifer/boot-baremetal.sh` in the
-background, so the serial console stays an interactive shell.
+Before the shell, osinit starts the machine's one **factotum** at
+`/mnt/factotum`, as Plan 9's boot program does: the Wi-Fi and Bluetooth
+keys from the card go in it, and the login screen loads the user's keys
+into it and saves them through it.
+
+**`/lib/sh/profile`** is the login profile every InferNode runs, built
+into the kernel image: on a board it starts name service, `themefs`,
+`auth/secstored` and the model service, runs the user's profile, and
+then runs `/lib/lucifer/boot-baremetal.sh` in the background, once, so
+the serial console stays an interactive shell. With no card it loads
+the shell's control flow and stops there.
 
 **`boot-baremetal.sh`** runs **`/lib/lucifer/boot.sh`**, the boot every
 build runs (macOS, Linux, Windows, the phones), which does a board's

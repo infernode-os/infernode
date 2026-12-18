@@ -513,7 +513,7 @@ build_kernel() {
             # The login profile. sh reads it only with -l, which is what
             # osinit passes; it is what runs "load std", so without it
             # the shell has no control flow.
-            "/lib/sh/profile=$ROOT/os/init/profile"
+            "/lib/sh/profile=$ROOT/lib/sh/profile"
 
             # Enough commands to use the machine.
             #

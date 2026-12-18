@@ -2946,7 +2946,8 @@ factotumsetup()
 	if(sys->stat("/mnt/factotum/ctl").t0 >= 0)
 		return;
 	# from the card: a machine running only the built-in root has
-	# none, and says nothing about it (os/init/profile's secstored)
+	# none, and says nothing about it (as the login profile's
+	# secstored says nothing)
 	fact := load Command "/dis/auth/factotum.dis";
 	if(fact == nil)
 		return;

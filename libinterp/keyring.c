@@ -2472,7 +2472,7 @@ Keyring_auth(void *fp)
 	 * widening the pre-auth attack surface; demand a single canonical byte.
 	 */
 	if(n == 1 && buf[0] == '2'){
-		err = "the peer speaks authentication version 2 (ML-KEM-768): it must be updated";
+		err = "the peer speaks authentication version 2, an InferNode from before the one form (ML-KEM-768, or ML-KEM-1024 in its CNSA mode): it must be updated";
 		goto out;
 	}
 	if(n != 1 || buf[0] != '3'){

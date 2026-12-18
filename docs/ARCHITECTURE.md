@@ -47,7 +47,7 @@ lib/sh/profile:
 2. factotum starts (with secstore backing if $SECSTORE_PASSWORD set, otherwise empty)
 3. lib/lucifer/llmsrv.sh starts llmsrv, or mounts a remote /mnt/llm (per
    /lib/ndb/llm); speech9p starts
-lib/lucifer/boot.sh:
+lib/lucifer/boot.sh → lib/sh/session (and, for the Assistant, lib/lucifer/start.sh):
 4. wm/logon displays login screen (skipped when $skiplogon=1)
    - First boot: password + confirmation → creates secstore account
    - Normal boot: password → PAK auth → keys loaded into factotum, where

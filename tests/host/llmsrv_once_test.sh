@@ -14,8 +14,9 @@
 #
 #   one login shell's session, backend=openai (no key needed):
 #     one Llmsrv (2 procs), a session made
-#   the scripts after the profile start no other: lib/xen/boot.sh,
-#     lib/lucifer/boot.sh and wm/logon none
+#   the scripts after the profile start no other: lib/xen/boot.sh, the
+#     session (lib/lucifer/boot.sh, lib/sh/session, lib/lucifer/start.sh)
+#     and wm/logon none
 #   backend=api with no key anywhere: llmsrv runs and is mounted; a request
 #     is answered "no API key"; the key put in factotum afterwards (as the
 #     login screen does) is found by the next request, which then goes to
@@ -83,10 +84,10 @@ if grep -q 'llmsrv' "$ROOT/lib/xen/boot.sh" && grep -v '^[[:space:]]*#' "$ROOT/l
 else
 	pass "lib/xen/boot.sh does not start the model again"
 fi
-if grep -v '^[[:space:]]*#' "$ROOT/lib/lucifer/boot.sh" | grep -q 'llmsrv'; then
-	fail "lib/lucifer/boot.sh starts the model again"
+if cat "$ROOT/lib/lucifer/boot.sh" "$ROOT/lib/sh/session" "$ROOT/lib/lucifer/start.sh" | grep -v '^[[:space:]]*#' | grep -q 'llmsrv'; then
+	fail "the session (lib/lucifer/boot.sh, lib/sh/session, lib/lucifer/start.sh) starts the model again"
 else
-	pass "lib/lucifer/boot.sh does not start the model again"
+	pass "the session (lib/lucifer/boot.sh, lib/sh/session, lib/lucifer/start.sh) does not start the model again"
 fi
 n=$(grep -v '^[[:space:]]*#' "$ROOT/lib/sh/profile" | grep -c 'llmsrv')
 if [ "$n" = 1 ]; then

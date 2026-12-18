@@ -171,7 +171,7 @@ echo halo > lib/lucifer/theme/current
 
 ## The default tool budget
 
-`tools9p` is started with these capabilities (see `lib/lucifer/boot.sh`):
+`tools9p` is started with these capabilities (see `lib/lucifer/start.sh`):
 
 ```
 -b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,
@@ -187,7 +187,7 @@ For details on what each tool does and how capability attenuation works, see [VE
 
 ## Multiple activities, scripted setup
 
-You can pre-populate Lucia at launch by adding commands to `lib/lucifer/boot.sh` before `lucifer` runs. Example: open the Veltro tour artifact and a fractal app on startup.
+You can pre-populate Lucia at launch by adding commands to `lib/lucifer/start.sh` before `lucifer` runs. Example: open the Veltro tour artifact and a fractal app on startup.
 
 ```
 echo 'create id=tour    type=markdown   label=Tour'   > /mnt/ui/activity/0/presentation/ctl

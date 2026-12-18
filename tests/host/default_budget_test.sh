@@ -2,7 +2,8 @@
 #
 # default_budget_test.sh -- the tools a task agent can be given by default
 #
-# lib/lucifer/boot.sh starts the tool server with a delegation budget
+# lib/lucifer/start.sh (the Assistant) starts the tool server with a
+# delegation budget
 # (-b): the tools activity 0 may hand to a task or a subagent.  A tool
 # whose manifest (lib/veltro/nsaudit/authorities/NAME) says its effects are
 # not bounded by the call's grants must not be in it: a task given such a
@@ -22,7 +23,7 @@
 #
 set -u
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
-BOOT="$ROOT/lib/lucifer/boot.sh"
+BOOT="$ROOT/lib/lucifer/start.sh"
 AUTH="$ROOT/lib/veltro/nsaudit/authorities"
 [ -f "$BOOT" ] && [ -d "$AUTH" ] || { echo "default_budget_test: SKIP (no boot.sh or manifests)"; exit 77; }
 

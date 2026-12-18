@@ -3624,7 +3624,7 @@ fi
 #     The card image is the FAT16 one, attached so that #S has a card
 #     to bind and /dev/sdcard is there to take away.
 #
-BOOTSH="$ROOT/lib/lucifer/boot.sh"
+BOOTSH="$ROOT/lib/sh/session"
 NARROW=()
 while IFS= read -r l; do NARROW+=("$l"); done \
     < <(sed -n $'/^\tpctl forkns$/,/^\tbind \\/dev\\/null \\/dev\\/hostowner$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')

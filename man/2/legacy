@@ -126,15 +126,14 @@ https, the LLM backends' APIs
 .RB ( llmsrv ),
 MCP servers
 .RB ( mc9p ),
-mail servers
-.RB ( mail9p ,
-and the mail connection library
-.B mailconn
+mail servers (the mail connection library
+.BR mailconn ,
 for every program that dials a mail server through
 .IR imap (2),
 .I pop3
 or
 .IR smtp :
+.BR mail9p ,
 .BR sendmail ,
 the agents' email source, Xenith's and Acme's readers),
 Slack

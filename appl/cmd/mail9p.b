@@ -34,8 +34,6 @@ include "sys.m";
 	sys: Sys;
 	Qid: import Sys;
 
-include "legacy.m";
-
 include "draw.m";
 
 include "arg.m";
@@ -1083,7 +1081,6 @@ dirgen(path: big): (ref Sys->Dir, string)
 serveloop(tchan: chan of ref Tmsg, pidc: chan of int)
 {
 	pidc <-= sys->pctl(0, nil);
-	legacybind();
 
 	for(;;) {
 		m := <-tchan;
@@ -2626,19 +2623,4 @@ splitfield(s: string): (string, string)
 	while(j < len s && (s[j] == ' ' || s[j] == '\t'))
 		j++;
 	return (field, s[j:]);
-}
-
-# mail9p is an exception to the core (/lib/sh/core): mail servers speak the public web's TLS.  The core
-# view comes off this process's name space (legacy(2)) before any
-# protocol is loaded here; what it serves is mounted in the caller's,
-# which keeps the core.
-legacybind()
-{
-	legacy := load Legacy Legacy->PATH;
-	if(legacy == nil) {
-		sys->fprint(sys->fildes(2), "mail9p: cannot load %s: %r\n", Legacy->PATH);
-		return;
-	}
-	if((e := legacy->bind()) != nil)
-		sys->fprint(sys->fildes(2), "mail9p: %s\n", e);
 }

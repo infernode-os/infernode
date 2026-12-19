@@ -239,8 +239,7 @@ The exceptions, as `/lib/sh/core` lists them, by the module that calls legacy(2)
 | `transport` (webget's https, `appl/svc/webget/http.b`) | the public web |
 | `llmsrv` | the LLM backends' APIs |
 | `mc9p` | MCP servers on the network |
-| `mail9p` | mail servers |
-| `mailconn` (the library under imap(2), pop3(2) and smtp(2)) | mail servers, for every mail program: `sendmail`, the agents' email source, Xenith's and Acme's readers |
+| `mailconn` (the library under imap(2), pop3(2) and smtp(2)) | mail servers, for every mail program: `mail9p`, `sendmail`, the agents' email source, Xenith's and Acme's readers |
 | `slack9p` | Slack |
 | `wallet9p` | chains' RPC nodes and Stripe |
 | `oauth` (the library, factotum's token refresh), `oauthcmd` (`auth/oauth`) | identity providers |

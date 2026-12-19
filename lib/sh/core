@@ -35,10 +35,9 @@ corepieces=(group/secp384r1mlkem1024 sig/ecdsa-p384-sha384 sig/ecdsa-p384-sha512
 #	transport	webget's https (svc/webget/http.b)
 #	llmsrv		the LLM backends' APIs
 #	mc9p		MCP servers on the network
-#	mail9p		mail servers
 #	mailconn	mail servers, for every program that dials one through
-#			imap(2), pop3(2) or smtp(2): sendmail, the agents'
-#			email source, Xenith's and Acme's readers
+#			imap(2), pop3(2) or smtp(2): mail9p, sendmail, the
+#			agents' email source, Xenith's and Acme's readers
 #	slack9p		Slack
 #	wallet9p	chains' RPC nodes and Stripe
 #	oauth oauthcmd	identity providers (factotum's refresh, auth/oauth)
@@ -50,7 +49,7 @@ corepieces=(group/secp384r1mlkem1024 sig/ecdsa-p384-sha384 sig/ecdsa-p384-sha512
 #	authproto	factotum's p9any (proto/p9any.b), which loads dp9ik
 #   a styxbrick, whose microcontroller serves TLS with P-256, or sdg:
 #	brick
-exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mail9p mailconn slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport authproto brick)
+exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mailconn slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport authproto brick)
 
 # once: a board's init runs this before the login profile runs it again
 if {ftest -d /mnt/crypt} {if {! ftest -d /mnt/crypt/suite} {

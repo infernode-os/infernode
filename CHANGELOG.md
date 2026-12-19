@@ -31,7 +31,7 @@ All notable changes to InferNode are documented in this file.
   - Programs that must reach peers that have not moved are exceptions:
     each takes the core view off its own name space with legacy(2), and
     `/lib/sh/core` lists them with their reasons (webfs, the agents'
-    fetch tools, webget's https, llmsrv, mc9p, mail9p, slack9p,
+    fetch tools, webget's https, llmsrv, mc9p, mailconn (every mail program), slack9p,
     wallet9p, OAuth, git, speechmodel, rcpu, rimport, factotum's p9any,
     brick). They reach
     public servers as before, the hybrid first where offered.
@@ -60,8 +60,10 @@ All notable changes to InferNode are documented in this file.
       no core. A board's init also looked for the core in the hosted
       kernel's form of `/prog/n/ns` and reported none on every boot.
     - Every mail program but mail9p had no exception (`sendmail`, the
-      agents' email source, Xenith's and Acme's readers). mailconn(2) is
-      now the exception.
+      agents' email source, Xenith's and Acme's readers), and mail9p's,
+      taken in its serve loop, forked its name space, so a factotum
+      started after it was not seen. mailconn(2) is now the exception for
+      every mail program, mail9p included.
     - webclient(2) loaded TLS at the first https request, in the caller's
       process, so exceptions that load it in a helper (factotum's OAuth
       refresh, webget, the fetch tools) spoke the core. It now loads TLS

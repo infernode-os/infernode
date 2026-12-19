@@ -38,7 +38,11 @@ echo RL-KEYR-PIN
 brick key -R -d $root/rlprofile
 if {ftest -e $root/rlprofile/client.key} {echo BAD-RL-KEYR-CLIENT} {echo RL-KEYR-GONE-CLIENT}
 
-# the audit record of wifi: a file stands for the log
+# the audit record of wifi: a file stands for the log (the mount point
+# made here: a checkout that has not run mk's empty directories, as CI's
+# host test jobs, has no /mnt/audit, and a refused redirection ended the
+# script there, its emu waiting out the test's time)
+mkdir -p /mnt/audit
 bind -c $root/rlaudit /mnt/audit
 echo -n > /mnt/audit/log
 echo 'ssid home pass hunter2hunter2' | brick wifi $root/rl

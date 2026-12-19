@@ -15,7 +15,13 @@ bind(): string
 	if(sys->pctl(Sys->FORKNS, nil) < 0)
 		return sys->sprint("legacy: pctl FORKNS: %r");
 	(nil, dirs) := sys->tokenize(DIRS, " ");
-	for(; dirs != nil; dirs = tl dirs)
-		sys->unmount(CORE + "/" + hd dirs, DIR + "/" + hd dirs);	# none there: nothing to take off
+	# a directory the core has not made (a name space it never ran in,
+	# a machine without that directory) has nothing to take off: no
+	# unmount is asked for, and none goes through the kernel's error path
+	for(; dirs != nil; dirs = tl dirs){
+		if(sys->stat(CORE + "/" + hd dirs).t0 < 0)
+			continue;
+		sys->unmount(CORE + "/" + hd dirs, DIR + "/" + hd dirs);
+	}
 	return nil;
 }

@@ -71,6 +71,10 @@ run_case() {
     if ! emu_timeout_ok "$rc"; then
         printf '%s\n' "$CASE_OUTPUT"
         fail "$script exited $rc"
+    elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+        # its emu did not exit by itself within the backstop: where it was
+        echo "    $script ran out its time; its last lines:"
+        printf '%s\n' "$CASE_OUTPUT" | grep -v -e XDG_RUNTIME_DIR -e sdl3_preinit -e fsqid | tail -12 | sed 's/^/      /'
     fi
 }
 

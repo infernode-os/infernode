@@ -42,17 +42,61 @@ fn readscalar {
 
 echo 'security-check profile='^$profile 'root='^$root
 
-# Strict crypto policy. An explicitly disabled or missing policy is unsafe for
-# a network server; desktops may legitimately operate in classical mode.
-cnsafile=$root^/env/cnsamode
-cnsa=`{readscalar $cnsafile}
-if {~ $cnsa 1 y Y yes YES on ON true TRUE} {
-	pass CRYPTO-CNSA 'strict mode enabled'
+# The crypto state: what a protocol speaks is what its name space holds,
+# and the common profile binds CNSA 2.0's pieces alone (/lib/sh/core).
+# There is no mode to read: the core script is there, and a running
+# machine (root /) has the core in this shell's name space.
+if {! ftest -f $root^/lib/sh/core} {
+	fail CRYPTO-CNSA 'no /lib/sh/core: nothing binds the core'
 } {
-	if {~ $profile server agent} {
-		fail CRYPTO-CNSA 'strict mode is not enabled'
+	if {~ $root ''} {
+		# the hosted kernel prints /mnt/crypt/suite /dis/lib/crypt/suite,
+		# the native mnt/crypt/suite '#/dis/lib/crypt/suite'
+		if {grep -s 'crypt/suite ''?#?/dis/lib/crypt/suite' /prog/^${pid}^/ns} {
+			pass CRYPTO-CNSA 'the core is bound (/lib/sh/core)'
+		} {
+			if {~ $profile server agent} {
+				fail CRYPTO-CNSA 'this name space does not have the core (/lib/sh/core)'
+			} {
+				warn CRYPTO-CNSA 'this name space does not have the core (/lib/sh/core)'
+			}
+		}
 	} {
-		warn CRYPTO-CNSA 'strict mode is not enabled'
+		pass CRYPTO-CNSA 'the tree has /lib/sh/core'
+	}
+}
+
+# Every process of the running machine against the record: one in the
+# core has the core's binds on /dis/lib/crypt and nothing else there;
+# one that took the core view off (/mnt/crypt mounted, the core not
+# bound) is a module /lib/sh/core lists as an exception; one with no
+# /mnt/crypt was started before the core and is counted.  A process can
+# change its own name space: this is what an operator reads to see that
+# none has, beyond what the record allows.
+if {~ $root '' && ftest -f /lib/sh/core && ftest -d /mnt/crypt/suite} {
+	exc=`{grep '^exceptions=' /lib/sh/core | tr -d '()' | sed 's/^exceptions=//'}
+	dirs=()
+	for d in group sig suite proto {
+		if {ftest -d /mnt/crypt/$d} { dirs=($dirs $d) }
+	}
+	ncore=()
+	nexc=()
+	npre=()
+	nbad=()
+	for d in /prog/* {
+		if {ftest -f $d/ns} {
+			r=`{awk -v 'exc= '^$"exc^' ' -v 'dirs= '^$"dirs^' ' -f /lib/sh/cryptoclass $d/status $d/ns >[2] /dev/null}
+			if {! ~ $#r 0} {
+				c=${hd $r}
+				if {~ $c core} { ncore=($ncore x) }
+				if {~ $c exception} { nexc=($nexc x) }
+				if {~ $c pre} { npre=($npre x) }
+				if {~ $c bad} { nbad=($nbad x); fail CRYPTO-PROCS $"{tl $r} }
+			}
+		}
+	}
+	if {~ $#nbad 0} {
+		pass CRYPTO-PROCS $#ncore^' processes in the core, '^$#nexc^' listed exceptions, '^$#npre^' started before the core'
 	}
 }
 

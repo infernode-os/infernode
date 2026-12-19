@@ -6,7 +6,7 @@
 #
 #   drive.py EMU ROOT WORKDIR MODE SECPORT EXPORTPORT
 #
-# MODE is default or cnsa (CNSAMODE on both nodes).  Prints a line
+# MODE names the run (default; there is no CNSA mode now).  Prints a line
 # "ok: what" or "FAIL: what" for each check, and the seconds each
 # step a person waits on took ("time: what N.NN").  Passwords are
 # typed the moment their prompt is printed, as a paste or a quick
@@ -112,7 +112,7 @@ def secret(N, pw, pat, timeout=120):
     return out, time.time() - t0
 
 rA, rB = mknode("A"), mknode("B")
-env = {"CNSAMODE": "1"} if MODE == "cnsa" else {}
+env = {}
 A = Node("A", rA, {"HOME": rA + "/home", **env})
 B = Node("B", rB, {"HOME": rB + "/home", **env})
 # distinct words, so that any part of one echoed is found on a console

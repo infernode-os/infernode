@@ -71,7 +71,11 @@ TOOLS9P: con "/dis/veltro/tools9p.dis";
 # document is drawn whole, as one image, and one of a long session's
 # would be hundreds of megabytes (Render still tries).
 MAXTYPESET: con 200000;
-DEFAULT_TOOLS: con "read,list,find,search,grep,write,edit,diff,exec,git,limbo";
+# Xenith is a text editor: its agent reads and edits.  No exec (it runs
+# what the agent writes) and no git (its worker keeps the name space the
+# tool server started in, so its writes are outside the agent's grants:
+# tests/host/default_budget_test.sh).  -t gives others.
+DEFAULT_TOOLS: con "read,list,find,search,grep,write,edit,diff,limbo";
 
 verbose := 0;
 stderr: ref Sys->FD;

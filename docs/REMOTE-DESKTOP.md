@@ -404,11 +404,10 @@ only other way is a new signer and new certificates for everyone.
   carries a SHA-256 MAC, so altered or cut traffic is an error, not a
   surprise. `cpu` asks for both by default; a bare-metal node refuses
   anything less.
-- **The certificates themselves are ed25519**, which is not
-  post-quantum: a future quantum computer could forge one. Post-quantum
-  signatures (`createsignerkey -a mldsa87`, with `CNSAMODE=1` on both
-  ends, which also raises the exchange to ML-KEM-1024) exist, but have
-  not yet been verified on a bare-metal node.
+- **The certificates are ML-DSA-87** (`createsignerkey` makes no other
+  kind, and the exchange is ML-KEM-1024: keyring-auth(2)). An ed25519
+  key file made before is refused; make the keys again. This has not
+  yet been verified on a bare-metal node.
 - **A desktop's powers, no more** (bare-metal node). A session can run
   programs and use ordinary node files, but the server's `/usr` and `/n/dos`
   mounts are absent and fresh

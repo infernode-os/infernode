@@ -81,11 +81,12 @@ where the engine looks
 .IR speech (3),
 .IR speech (4)
 .SH BUGS
-On a machine in CNSA mode (a phone's default) the servers the catalogue
-names are refused: they do not speak CNSA's TLS
-.RI ( tls (2)).
-A model is fetched on a machine outside the mode and copied to
-.BR /lib/speech/models .
+The servers the catalogue names do not speak the core's TLS
+.RI ( tls (2)),
+so
+.I speechmodel
+is an exception to the core: it takes the core view off its own name space
+.RI ( legacy (2)).
 .br
 A fetch interrupted starts again from the beginning.
 .br

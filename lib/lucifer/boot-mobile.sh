@@ -24,13 +24,9 @@
 infmobile = 1
 
 # ── Telephony / SMS (devphone) ──────────────────────────────
-# #f is the radio device — only registered in mobile emu builds
-# (emu/iOS, emu/Android) and only bound here, where we know we have
-# a radio. Desktops don't get this; if they want telephony they
-# mount a phone's exported /phone over 9P (see lib/sh/profile +
-# docs/HELLAPHONE.md).
-mkdir /phone >[2] /dev/null
-bind -a '#f' /phone >[2] /dev/null
+# #f, the radio device, is bound on /phone by the login profile
+# (lib/sh/profile), which finds it on a phone, before the model is
+# started there.
 
 # ── Speech: the emulator's own engine ────────────────────────
 # A phone has no host programs for speechcmd(4) to run, so speech(4)'s

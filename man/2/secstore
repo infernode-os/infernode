@@ -225,18 +225,14 @@ Nothing a server sends raises an exception in these functions: an answer that is
 what the protocol has is an error.
 .PP
 .B Connect4
-is how a client of
-.IR secstored (8)
-logs in.
-.I Pwhash4
-is
-.B mkseckey4
-of the file key's root,
-.BI mkfilekey3( user,\ pass ) :
-the version 4 verifier, whose verifier costs as much to guess against as the files do,
-spoken to in version 5 of the exchange (ML-KEM-1024 and SHA-384 beside the PAK;
-see PAK5 in the source and
-.IR secstored (8)).
+was how a client logged in at version 4 (version 5's exchange, with
+.BR mkseckey4 's
+verifier).
+It now refuses, saying that version 6 alone is spoken, and so do
+.B auth
+and
+.BR connect ,
+which speak version 1.
 .PP
 .B Connect6
 is what a client uses now: version 6, version 5's exchange with a verifier from
@@ -252,8 +248,8 @@ root
 and
 .BR mkfilekey6 );
 .B connect6
-logs in to an account at an older version at its own, gives it its version 6
-verifier and logs in again.
+logs in to an account at version 4 over version 5's exchange, gives it its
+version 6 verifier and logs in again.
 .B Encrypt3
 writes SGCM3 (its file keys HMAC-SHA-384 of the root);
 .B decrypt3
@@ -262,31 +258,11 @@ reads SGCM3 and SGCM2;
 opens a file under either root and says whether it is of the current form, so
 that the caller writes it again under
 .BR root6 .
-In CNSA mode an account at version 4 is moved over version 5's exchange, which
+An account at version 4 is moved over version 5's exchange, which
 is CNSA's (ML-KEM-1024, SHA-384, AES-256): the version 6 verifier goes inside
 it, and the session does nothing else.  An account at version 3 or 1, whose
-exchanges are classical, is refused, saying to start once with
-.B CNSAMODE
-unset and unlock, which moves it.
-.I Pwhash
-.RB ( mkseckey )
-and
-.I pwhash2
-.RB ( mkseckey2 )
-are for an account not yet at version 4:
-it is logged in to at its own version, given its version 4 verifier
-.RB ( setverifier ),
-and logged in to again, so that the connection returned is a version 5 session.
-In such a session
-.B putfile
-and
-.B remove
-are answered by the server and return its refusal;
-in a session of an older version (from
-.BR connect ,
-or from a server that knows no version 4) nothing is said either way, and
-.IR secstored (8)
-stores nothing.
+exchanges are classical, is refused, saying to make the account again on the
+server with the password.
 .B Setverifier
 replaces the account's verifier, with one made by
 .BI mkverifier( user ,\ \&"secstore4" ,\ pwhash4 )

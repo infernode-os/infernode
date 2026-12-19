@@ -24,6 +24,8 @@ include "webclient.m";
 	web: Webclient;
 	Header: import web;
 
+include "legacy.m";
+
 Speechmodel: module
 {
 	init: fn(nil: ref Draw->Context, args: list of string);
@@ -52,6 +54,7 @@ verbose := 0;
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	legacybind();
 	stderr = sys->fildes(2);
 	arg := load Arg Arg->PATH;
 	if(arg == nil)
@@ -203,11 +206,11 @@ fetch(m: ref Model)
 			if(verbose)
 				sys->fprint(stderr, "speechmodel: %s bytes %bd-%bd try %d: %s\n", url, got, last, try, err);
 			r = nil;
-			# in CNSA mode a server that does not speak CNSA's TLS is
-			# refused (tls(2)), and trying again would be refused again
-			if(has(err, "CNSA mode")){
+			# a server that takes none of the TLS offered refuses every
+			# try alike (tls(2) names the alert): say so once
+			if(has(err, "handshake_failure") || has(err, "protocol_version") || has(err, "insufficient_security")){
 				sys->remove(part);
-				fail(sys->sprint("%s (%s) comes from %s, which does not speak CNSA's TLS: this machine is in CNSA mode", m.what, m.name, hostof(url)));
+				fail(sys->sprint("%s (%s) comes from %s, which refused the TLS offered: %s", m.what, m.name, hostof(url), err));
 			}
 			sys->sleep(2000);
 		}
@@ -324,4 +327,20 @@ fail(s: string)
 	}
 	sys->fprint(stderr, "speechmodel: %s\n", s);
 	raise "fail:" + s;
+}
+
+# speechmodel is an exception to the core (/lib/sh/core): model hosts speak the public web's TLS.  It takes the
+# core view off its own name space (legacy(2)) before any protocol is
+# loaded.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "speechmodel: cannot load %s: %r\n", Legacy->PATH);
+		raise "fail:legacy";
+	}
+	if((e := legacy->bind()) != nil) {
+		sys->fprint(sys->fildes(2), "speechmodel: %s\n", e);
+		raise "fail:legacy";
+	}
 }

@@ -7,6 +7,8 @@ implement OAuth;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "bufio.m";
 	bufio: Bufio;
 
@@ -41,12 +43,18 @@ init(): string
 	base64 = load Encoding Encoding->BASE64PATH;
 	daytime = load Daytime Daytime->PATH;
 	json = load JSON JSON->PATH;
-	webclient = load Webclient Webclient->PATH;
 	if(bufio == nil || keyring == nil || random == nil || base64 == nil ||
-	   daytime == nil || json == nil || webclient == nil)
+	   daytime == nil || json == nil)
 		return sys->sprint("oauth: cannot load a module: %r");
 	json->init(bufio);
-	e := webclient->init();
+	# OAuth is an exception to the core (/lib/sh/core): identity
+	# providers speak the public web's TLS.  The HTTP client, and the
+	# TLS under it, are loaded in a process with the legacy pieces
+	# (legacy(2)), and so speak them; the caller (factotum, auth/oauth)
+	# keeps its name space.
+	r := chan of string;
+	spawn legacyweb(r);
+	e := <-r;
 	if(e != nil)
 		return "oauth: webclient: " + e;
 	# What is posted here is secrets (the client's, a refresh token, a
@@ -462,4 +470,23 @@ hex(c: int): int
 	if(c >= 'A' && c <= 'F')
 		return c - 'A' + 10;
 	return -1;
+}
+
+legacyweb(r: chan of string)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= e;
+		return;
+	}
+	webclient = load Webclient Webclient->PATH;
+	if(webclient == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Webclient->PATH);
+		return;
+	}
+	r <-= webclient->init();
 }

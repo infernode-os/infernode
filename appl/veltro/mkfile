@@ -100,7 +100,7 @@ subagent.dis: subagent.b subagent.m tool.m $MODDIR/agentlib.m $MODDIR/auditprov.
 veltrosrv.dis: veltrosrv.b veltrosrv.m $MODDIR/agentlib.m $MODDIR/arg.m $MODDIR/audit.m $MODDIR/auditprov.m $MODDIR/draw.m $MODDIR/nsconstruct.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw veltrosrv.b
 
-mc9p.dis: mc9p.b $MODDIR/arg.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m $MODDIR/tls.m
+mc9p.dis: mc9p.b $MODDIR/arg.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m $MODDIR/tls.m $MODDIR/legacy.m
 	limbo $LIMBOFLAGS -gw mc9p.b
 
 speech9p.dis: speech9p.b $MODDIR/arg.m $MODDIR/draw.m $MODDIR/math.m $MODDIR/sys.m $MODDIR/spoken.m
@@ -121,7 +121,7 @@ ninepsrc.dis: ninepsrc.b $MODDIR/daytime.m $MODDIR/draw.m $MODDIR/msgsrc.m $MODD
 wiki9p.dis: wiki9p.b $MODDIR/arg.m $MODDIR/daytime.m $MODDIR/draw.m $MODDIR/readdir.m $MODDIR/string.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw wiki9p.b
 
-wallet9p.dis: wallet9p.b $MODDIR/arg.m $MODDIR/draw.m $MODDIR/ethcrypto.m $MODDIR/ethrpc.m $MODDIR/factotum.m $MODDIR/keyring.m $MODDIR/string.m $MODDIR/stripe.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m $MODDIR/wallet.m $MODDIR/x402.m
+wallet9p.dis: wallet9p.b $MODDIR/arg.m $MODDIR/draw.m $MODDIR/ethcrypto.m $MODDIR/ethrpc.m $MODDIR/factotum.m $MODDIR/keyring.m $MODDIR/string.m $MODDIR/stripe.m $MODDIR/styx.m $MODDIR/styxservers.m $MODDIR/sys.m $MODDIR/wallet.m $MODDIR/x402.m $MODDIR/legacy.m
 	limbo $LIMBOFLAGS -gw wallet9p.b
 
 # Sources
@@ -177,7 +177,7 @@ tools/diff.dis: tools/diff.b tool.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/strin
 tools/json.dis: tools/json.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/json.dis tools/json.b
 
-tools/webfetch.dis: tools/webfetch.b tool.m $MODDIR/draw.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m
+tools/webfetch.dis: tools/webfetch.b tool.m $MODDIR/draw.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m $MODDIR/legacy.m
 	limbo $LIMBOFLAGS -gw -o tools/webfetch.dis tools/webfetch.b
 
 tools/git.dis: tools/git.b tool.m $MODDIR/daytime.m $MODDIR/draw.m $MODDIR/factotum.m $MODDIR/git.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/url.m
@@ -212,11 +212,11 @@ tools/sms.dis: tools/sms.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
 tools/dial.dis: tools/dial.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/dial.dis tools/dial.b
 
-tools/websearch.dis: tools/websearch.b tool.m $MODDIR/draw.m $MODDIR/factotum.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m
+tools/websearch.dis: tools/websearch.b tool.m $MODDIR/draw.m $MODDIR/factotum.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m $MODDIR/legacy.m
 	limbo $LIMBOFLAGS -gw -o tools/websearch.dis tools/websearch.b
 
 # Browse tool
-tools/browse.dis: tools/browse.b tool.m $MODDIR/draw.m $MODDIR/formatter.m $MODDIR/html.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m $MODDIR/publicnet.m
+tools/browse.dis: tools/browse.b tool.m $MODDIR/draw.m $MODDIR/formatter.m $MODDIR/html.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m $MODDIR/publicnet.m $MODDIR/legacy.m
 	limbo $LIMBOFLAGS -gw -o tools/browse.dis tools/browse.b
 
 # Charon browser tool
@@ -260,7 +260,7 @@ tools/limbo.dis: tools/limbo.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sy
 	limbo $LIMBOFLAGS -gw -o tools/limbo.dis tools/limbo.b
 
 # HTTP client tool
-tools/http.dis: tools/http.b tool.m $MODDIR/draw.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m
+tools/http.dis: tools/http.b tool.m $MODDIR/draw.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m $MODDIR/legacy.m
 	limbo $LIMBOFLAGS -gw -o tools/http.dis tools/http.b
 
 # Manual page viewer control tool
@@ -279,7 +279,7 @@ tools/mount.dis: tools/mount.b tool.m $MODDIR/draw.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/mount.dis tools/mount.b
 
 # x402-aware paid-fetch tool
-tools/payfetch.dis: tools/payfetch.b tool.m $MODDIR/draw.m $MODDIR/encoding.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m $MODDIR/x402.m
+tools/payfetch.dis: tools/payfetch.b tool.m $MODDIR/draw.m $MODDIR/encoding.m $MODDIR/publicnet.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/webclient.m $MODDIR/x402.m $MODDIR/legacy.m
 	limbo $LIMBOFLAGS -gw -o tools/payfetch.dis tools/payfetch.b
 
 # Wallet operations tool

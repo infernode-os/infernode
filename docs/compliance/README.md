@@ -39,7 +39,7 @@ evidence has been reviewed.
 | ✅ **Met** | NIST PQC migration (hybrid) | — |
 | ✅ **Met** | FIDO2 / CTAP2 (authenticator) | — |
 | ✅ **Met** | SLSA Build L3 | SBOM done (CI-validated *and* release-attached, checksummed + cosign-signed); remaining: `attest-sbom` provenance link + hermetic/reproducible L4 (INFR-340) |
-| ✅ **Met** | CNSA 2.0 (CNSA-strict mode) | — (ML-KEM-1024 + ML-DSA-87 under CNSA mode; default deployments classical by design) |
+| ✅ **Met** | CNSA 2.0 | — (ML-KEM-1024 + ML-DSA-87 the one form of InferNode's own protocols; TLS in the core view, listed exceptions for the public web, mail and 9front) |
 | ◐ **Substantially met** | X.509 / mTLS | client-cert over TLS (INFR-344) |
 | ◐ **Partial** | SP 800-63B AAL3 | DK save-back + dual-key (EPIC 1) |
 | ◐ **Partial** | SP 800-53 / 800-171 | itemize the families beyond AC/IA/SC/AU (INFR-340). Since the last roll-up: AC-7 lockout **Met** (#368), `nsaudit` runs as a per-PR gate (#391), and ~100 namespace-hardening fixes strengthen AC/SC |
@@ -58,7 +58,7 @@ Common Criteria — all code- or assessor-gated.
 
 | Standard | Artifact | Tier | Status |
 |----------|----------|------|--------|
-| **CNSA 2.0** (NSA quantum-resistant suite) | [`CNSA-2.0.md`](CNSA-2.0.md) | 1 | **Met (CNSA-strict mode)** — ML-KEM-1024 + ML-DSA-87 negotiated/default under CNSA mode (G1/G2 closed); G3 Not Applicable. Default deployments classical by design |
+| **CNSA 2.0** (NSA quantum-resistant suite) | [`CNSA-2.0.md`](CNSA-2.0.md) | 1 | **Met** — ML-KEM-1024 + ML-DSA-87 with no mode (G1/G2, G13 closed); TLS is CNSA's in the core view the login profile binds, with listed exceptions (legacy(2)); G3 Not Applicable |
 | **NIST SP 800-207** Zero Trust | [`SP800-207-zero-trust.md`](SP800-207-zero-trust.md) | 0 | **Met** (architectural posture; formally verified) |
 | **NIST SP 800-63B AAL3** | [`SP800-63B-AAL3.md`](SP800-63B-AAL3.md) | 1 | Partial — AAL3 verifier shipped & hardware-verified; EPIC 1 remainder open |
 | **NIST SP 800-92** tamper-evident audit log (AU) | [`SP800-92-audit-log.md`](SP800-92-audit-log.md) (evidence) · [design](audit-log-design.md) | 1 | **Substantially met** — AU-3/8/9/9(3)/10 core met; signing key held by factotum (INFR-356 closed); AU-12 covers the veltro agent trajectory (INFR-355). Residual: AU-4 capacity/alerting, AU-6/7 review, AU-8(1) time, bounded unsigned tail |

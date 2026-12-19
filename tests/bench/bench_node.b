@@ -26,6 +26,7 @@ include "draw.m";
 
 include "keyring.m";
 	kr: Keyring;
+	IPint: import kr;
 
 include "security.m";
 	auth: Auth;
@@ -61,8 +62,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk; ai.mypk = pk; ai.cert = cert;
 	ai.spk = signerpk; ai.alpha = alpha; ai.p = p;
@@ -243,8 +244,9 @@ init(nil: ref Draw->Context, args: list of string)
 	if(args != nil){ iters = int hd args; args = tl args; }
 	if(args != nil){ tmib = int hd args; }
 
-	# shared DH group + an ed25519 signer for the throughput section
-	(alpha, p) := kr->dhparams(2048);
+	# shared DH group (3072 bits) + an ML-DSA-87 signer for the throughput
+	# section; only ML-DSA-87 handshakes are taken now (CNSA 2.0)
+	(alpha, p) := cnsagroup();
 	if(alpha == nil || p == nil)
 		fail("dhparams failed");
 
@@ -269,7 +271,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(mode == "all" || mode == "tp"){
 		sys->print("\n== encrypted-channel throughput (%d MiB payload) ==\n", tmib);
-		esk := kr->genSK("ed25519", "tp-signer", 0);
+		esk := kr->genSK("mldsa87", "tp-signer", 0);
 		epk := kr->sktopk(esk);
 		srv := mkauthinfo(esk, epk, alpha, p, "server");
 		cli := mkauthinfo(esk, epk, alpha, p, "client");
@@ -286,4 +288,15 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	sys->print("\nDONE\n");
+}
+
+# RFC 3526's 3072-bit group (generator 2), as createsignerkey gives a
+# signer's realm: Keyring's auth takes no smaller
+cnsagroup(): (ref IPint, ref IPint)
+{
+	login := load Login Login->PATH;
+	if(login == nil)
+		return (nil, nil);
+	(p, nil) := login->group(Login->CNSAgroup);
+	return (IPint.inttoip(2), p);
 }

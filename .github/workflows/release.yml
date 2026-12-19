@@ -178,6 +178,9 @@ jobs:
         PATH="$ROOT/$(uname -s | sed 's/Darwin/MacOSX/')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')/bin:$PATH"
         export PATH
         "$ROOT/tools/verify-dis-build.sh"
+        # the crypto state is the core's (/lib/sh/core): CNSA 2.0's pieces,
+        # the exceptions listed, no switch; every release
+        ROOT="$ROOT" bash "$ROOT/tests/host/crypto_state_test.sh"
 
         # Shared runtime tree
         for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
@@ -479,6 +482,9 @@ jobs:
         PATH="$ROOT/$(uname -s | sed 's/Darwin/MacOSX/')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')/bin:$PATH"
         export PATH
         "$ROOT/tools/verify-dis-build.sh"
+        # the crypto state is the core's (/lib/sh/core): CNSA 2.0's pieces,
+        # the exceptions listed, no switch; every release
+        ROOT="$ROOT" bash "$ROOT/tests/host/crypto_state_test.sh"
 
         # Runtime tree into resources/
         for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
@@ -705,6 +711,9 @@ jobs:
         PATH="$ROOT/$(uname -s | sed 's/Darwin/MacOSX/')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')/bin:$PATH"
         export PATH
         "$ROOT/tools/verify-dis-build.sh"
+        # the crypto state is the core's (/lib/sh/core): CNSA 2.0's pieces,
+        # the exceptions listed, no switch; every release
+        ROOT="$ROOT" bash "$ROOT/tests/host/crypto_state_test.sh"
 
         # Shared runtime tree
         for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
@@ -1004,6 +1013,9 @@ jobs:
         PATH="$ROOT/$(uname -s | sed 's/Darwin/MacOSX/')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')/bin:$PATH"
         export PATH
         "$ROOT/tools/verify-dis-build.sh"
+        # the crypto state is the core's (/lib/sh/core): CNSA 2.0's pieces,
+        # the exceptions listed, no switch; every release
+        ROOT="$ROOT" bash "$ROOT/tests/host/crypto_state_test.sh"
 
         # Runtime tree into resources/
         for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
@@ -1256,6 +1268,9 @@ jobs:
         PATH="$ROOT/$(uname -s | sed 's/Darwin/MacOSX/')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')/bin:$PATH"
         export PATH
         "$ROOT/tools/verify-dis-build.sh"
+        # the crypto state is the core's (/lib/sh/core): CNSA 2.0's pieces,
+        # the exceptions listed, no switch; every release
+        ROOT="$ROOT" bash "$ROOT/tests/host/crypto_state_test.sh"
 
         # Runtime tree goes in Contents/Resources/
         for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
@@ -1563,6 +1578,9 @@ jobs:
         PATH="$ROOT/$(uname -s | sed 's/Darwin/MacOSX/')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')/bin:$PATH"
         export PATH
         "$ROOT/tools/verify-dis-build.sh"
+        # the crypto state is the core's (/lib/sh/core): CNSA 2.0's pieces,
+        # the exceptions listed, no switch; every release
+        ROOT="$ROOT" bash "$ROOT/tests/host/crypto_state_test.sh"
 
         # Shared runtime tree
         for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
@@ -2071,6 +2089,9 @@ jobs:
       run: |
         export PATH="$ROOT/Linux/amd64/bin:$PATH"
         "$ROOT/tools/verify-dis-build.sh"
+        # the crypto state is the core's (/lib/sh/core): CNSA 2.0's pieces,
+        # the exceptions listed, no switch; every release
+        ROOT="$ROOT" bash "$ROOT/tests/host/crypto_state_test.sh"
 
     # The harness skips, and exits 0, when it finds no cross toolchain:
     # a release must not take that for a build. The kernels have to be

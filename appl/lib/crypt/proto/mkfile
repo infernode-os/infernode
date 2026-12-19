@@ -1,0 +1,23 @@
+<$ROOT/mkconfig
+
+# The foreign protocols: legacy pieces, which the core view
+# (/lib/sh/core) leaves out of a name space and an exception
+# (legacy(2)) takes back.
+TARG=\
+	dp9ik.dis\
+	sdg.dis\
+	tlspsk.dis\
+
+MODULES=
+
+SYSMODULES= \
+	dp9ik.m\
+	keyring.m\
+	sdg.m\
+	security.m\
+	sys.m\
+	tlspsk.m\
+
+DISBIN=$ROOT/dis/lib/crypt/proto
+
+<$ROOT/mkfiles/mkdis

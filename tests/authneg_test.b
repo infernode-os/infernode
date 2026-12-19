@@ -28,6 +28,7 @@ include "draw.m";
 
 include "keyring.m";
 	kr: Keyring;
+	IPint: import kr;
 
 include "security.m";
 	auth: Auth;
@@ -102,8 +103,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, exp, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, exp, state, "sha384");
 
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
@@ -117,7 +118,7 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 
 newsigner(t: ref T): (ref Keyring->SK, ref Keyring->PK)
 {
-	sk := kr->genSK("ed25519", "neg-signer", 0);
+	sk := kr->genSK("mldsa87", "neg-signer", 0);
 	if(sk == nil)
 		t.fatal(sys->sprint("genSK signer failed: %r"));
 	return (sk, kr->sktopk(sk));
@@ -125,7 +126,7 @@ newsigner(t: ref T): (ref Keyring->SK, ref Keyring->PK)
 
 dhgroup(t: ref T): (ref Keyring->IPint, ref Keyring->IPint)
 {
-	(alpha, p) := kr->dhparams(2048);	# precomputed RFC 3526, fast
+	(alpha, p) := cnsagroup();	# precomputed RFC 3526, fast
 	if(alpha == nil || p == nil)
 		t.fatal("dhparams failed");
 	return (alpha, p);
@@ -516,4 +517,15 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
+}
+
+# RFC 3526's 3072-bit group (generator 2), as createsignerkey gives a
+# signer's realm: Keyring's auth takes no smaller
+cnsagroup(): (ref IPint, ref IPint)
+{
+	login := load Login Login->PATH;
+	if(login == nil)
+		return (nil, nil);
+	(p, nil) := login->group(Login->CNSAgroup);
+	return (IPint.inttoip(2), p);
 }

@@ -143,11 +143,7 @@ PY
 	local sp=$!
 	sleep 1
 
-	if [ "$mode" = "cnsa" ]; then
-		( export CNSATLS=1; run_emu -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" 2>&1 </dev/null ) >"$out" &
-	else
-		( run_emu -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" 2>&1 </dev/null ) >"$out" &
-	fi
+	( run_emu -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" 2>&1 </dev/null ) >"$out" &
 	local cp=$!
 	local waited=0
 	while kill -0 "$cp" 2>/dev/null && [ "$waited" -lt 20 ]; do
@@ -173,7 +169,7 @@ PY
 	rm -f "$out" "$srvout"
 }
 
-run_case bad-hybrid-point cnsa "CNSA hybrid key agreement failed"
+run_case bad-hybrid-point default "CNSA hybrid key agreement failed"
 run_case serverhello-extlen plain "ServerHello extensions truncated"
 run_case serverhello-extheader plain "ServerHello extension truncated"
 

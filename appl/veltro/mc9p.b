@@ -30,6 +30,8 @@ include "sys.m";
 	sys: Sys;
 	Qid: import Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -520,6 +522,7 @@ readdir(n: ref Navop.Readdir, path: int)
 serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navops: chan of ref Navop)
 {
 	pidc <-= sys->pctl(0, nil);
+	legacybind();
 
 Serve:
 	for(;;) {
@@ -1065,4 +1068,19 @@ splitfirst(s, sep: string): (string, string)
 			return (s[0:i], s[i+len sep:]);
 	}
 	return (s, "");
+}
+
+# mc9p is an exception to the core (/lib/sh/core): MCP servers on the network speak the public web's TLS.  The core
+# view comes off this process's name space (legacy(2)) before any
+# protocol is loaded here; what it serves is mounted in the caller's,
+# which keeps the core.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "mc9p: cannot load %s: %r\n", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil)
+		sys->fprint(sys->fildes(2), "mc9p: %s\n", e);
 }

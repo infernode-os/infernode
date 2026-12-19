@@ -4,18 +4,19 @@ implement PQAuthTest;
 # Tests for the hybrid post-quantum native authentication handshake
 # (Keyring->auth, the Station-to-Station protocol in libinterp/keyring.c).
 #
-# Protocol v2 combines classical Diffie-Hellman with a mutual ML-KEM-768
-# key encapsulation; the session secret returned to the caller (and fed to
-# the ssl device for 9P line encryption) is
+# Protocol version 3 (what was CNSA mode, now the one form) combines
+# classical Diffie-Hellman over a group of 3072 bits or more with a mutual
+# ML-KEM-1024 key encapsulation, keys and certificates ML-DSA-87 over
+# SHA-384; the session secret returned to the caller (and fed to the ssl
+# device for 9P line encryption) is
 #
-#     SHA3-512("infernode-pq-sts-v2" || dh || kem_lo || kem_hi || ek_lo || ek_hi)
+#     SHA-512("infernode-pq-sts-v3-cnsa" || kem_lo || kem_hi || dh || ek_lo || ek_hi)
 #
-# (in CNSA mode, with ML-KEM-1024, SHA-512("infernode-pq-sts-v3-cnsa" ||
-# kem_lo || kem_hi || dh || ek_lo || ek_hi): tests/cnsa_nodepair_test.sh)
+# A version 2 peer (ML-KEM-768) is refused.
 #
 # Coverage:
-#   - HybridAuthHandshake        happy path, ed25519 signer
-#   - HybridHandshakeMLDSA        fully post-quantum (ML-DSA-65 signer + ML-KEM)
+#   - HybridAuthHandshake        happy path, ML-DSA-87 signer
+#   - HybridHandshakeMLDSA        an ML-DSA-65 or Ed25519 signer is refused
 #   - HybridEncryptedChannel      real Auth->client/server + ssl data round-trip (pipe)
 #   - HybridTcpChannel            same, over a real TCP connection (skips w/o network)
 #   - DowngradeRejected           a v1 (classical-only) peer is refused
@@ -154,8 +155,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
@@ -176,9 +177,14 @@ setupPair(t: ref T, signeralg: string, bits: int): (ref Keyring->Authinfo, ref K
 		t.fatal("genSK signer (" + signeralg + ") failed");
 	signerpk := kr->sktopk(signersk);
 
-	(alpha, p) := kr->dhparams(2048);	# 2048 is precomputed (RFC 3526), fast
-	if(alpha == nil || p == nil)
-		t.fatal("dhparams failed");
+	# RFC 3526's 3072-bit group, as createsignerkey gives a realm
+	login := load Login Login->PATH;
+	if(login == nil)
+		t.fatal(sys->sprint("load Login: %r"));
+	(p, nil) := login->group(Login->CNSAgroup);
+	alpha := IPint.inttoip(2);
+	if(p == nil)
+		t.fatal("no 3072-bit group");
 
 	alice := mkauthinfo(signersk, signerpk, alpha, p, "alice");
 	bob := mkauthinfo(signersk, signerpk, alpha, p, "bob");
@@ -253,21 +259,38 @@ handshakeOK(t: ref T, signeralg: string, bits: int)
 
 	t.assertseq(aowner, "bob", "alice authenticates bob");
 	t.assertseq(rb.owner, "alice", "bob authenticates alice");
-	t.asserteq(len asecret, 64, "alice secret is 64 bytes (SHA3-512)");
-	t.asserteq(len rb.secret, 64, "bob secret is 64 bytes (SHA3-512)");
+	t.asserteq(len asecret, 64, "alice secret is 64 bytes (SHA-512)");
+	t.asserteq(len rb.secret, 64, "bob secret is 64 bytes (SHA-512)");
 	t.assert(byteseq(asecret, rb.secret), "both peers derive the same hybrid session secret");
 	t.log(sys->sprint("%s signer: hybrid secret %s", signeralg, hex(asecret)));
 }
 
 testHandshake(t: ref T)
 {
-	handshakeOK(t, "ed25519", 0);
+	handshakeOK(t, "mldsa87", 0);
+}
+
+# key files that are not CNSA 2.0's are refused at both ends, saying why
+handshakeRefused(t: ref T, signeralg: string)
+{
+	(alice, bob) := setupPair(t, signeralg, 0);
+	fds := array[2] of ref Sys->FD;
+	if(sys->pipe(fds) < 0)
+		t.fatal(sys->sprint("pipe failed: %r"));
+	cb := chan of ref Result;
+	spawn authproc(fds[1], bob, cb);
+	(aowner, asecret) := kr->auth(fds[0], alice, 0);
+	fds = nil;
+	(rb, ok) := collect(cb, 20000);
+	t.assert(ok, signeralg + ": bob finishes");
+	t.assert(asecret == nil && (rb == nil || rb.secret == nil), signeralg + ": neither end derives a secret");
+	t.assert(contains(aowner, "ML-DSA-87"), sys->sprint("%s: refused saying why (got %q)", signeralg, aowner));
 }
 
 testHandshakeMLDSA(t: ref T)
 {
-	# ML-DSA-65 signer + ML-KEM-768 KEM = a fully post-quantum handshake
-	handshakeOK(t, "mldsa65", 0);
+	handshakeRefused(t, "mldsa65");
+	handshakeRefused(t, "ed25519");
 }
 
 # ---- encrypted-channel tests (real Auth->client/server + ssl) ------------
@@ -317,7 +340,7 @@ testEncryptedChannel(t: ref T)
 {
 	if(auth == nil || (e := auth->init()) != nil)
 		t.fatal("auth init failed");
-	(alice, bob) := setupPair(t, "ed25519", 0);
+	(alice, bob) := setupPair(t, "mldsa87", 0);
 
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0)
@@ -354,7 +377,7 @@ testTcpChannel(t: ref T)
 		return;
 	}
 
-	(alice, bob) := setupPair(t, "ed25519", 0);
+	(alice, bob) := setupPair(t, "mldsa87", 0);
 
 	msg := array of byte "9P-over-hybrid-PQC across a real TCP socket";
 	rc := chan of (array of byte, string);
@@ -442,7 +465,7 @@ testAuthenticatedConnectionHandoff(t: ref T)
 		t.skip(sys->sprint("network unavailable: %r"));
 		return;
 	}
-	(alice, bob) := setupPair(t, "ed25519", 0);
+	(alice, bob) := setupPair(t, "mldsa87", 0);
 	rc := chan of ref Handoff;
 	spawn handoffserver(ac, bob, rc);
 
@@ -556,7 +579,7 @@ relayedHandshake(t: ref T, alice, bob: ref Keyring->Authinfo, mode: int): (ref R
 testTamperedEk(t: ref T)
 {
 	for(iter := 0; iter < 32; iter++){
-		(alice, bob) := setupPair(t, "ed25519", 0);
+		(alice, bob) := setupPair(t, "mldsa87", 0);
 		(ra, rb) := relayedHandshake(t, alice, bob, FlipByte);
 
 		# The EK is bound into the signed transcript, so flipping a byte must
@@ -570,7 +593,7 @@ testTamperedEk(t: ref T)
 
 testMalformedEk(t: ref T)
 {
-	(alice, bob) := setupPair(t, "ed25519", 0);
+	(alice, bob) := setupPair(t, "mldsa87", 0);
 	(nil, rb) := relayedHandshake(t, alice, bob, Truncate);
 
 	# bob reads alice's (truncated) ek and must reject it on length
@@ -609,7 +632,7 @@ fakev1peer(fd: ref Sys->FD, done: chan of int)
 
 testDowngradeRejected(t: ref T)
 {
-	(alice, nil) := setupPair(t, "ed25519", 0);
+	(alice, nil) := setupPair(t, "mldsa87", 0);
 
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0)
@@ -620,7 +643,7 @@ testDowngradeRejected(t: ref T)
 
 	# the real (v2) peer runs in main and must reject the v1 claim
 	(owner, secret) := kr->auth(fds[0], alice, 0);
-	t.assert(secret == nil, "v2 node must refuse a v1 (classical-only) peer");
+	t.assert(secret == nil, "a node must refuse a v1 (classical-only) peer");
 	t.assert(contains(owner, "incompatible") || contains(owner, "protocol"),
 		sys->sprint("downgrade rejected with protocol error (got %q)", owner));
 }
@@ -633,7 +656,7 @@ testDowngradeRejected(t: ref T)
 # caught rather than silently passing. target is VERFRAME or DHFRAME.
 frameAttack(t: ref T, target: int, repl: array of byte): ref Result
 {
-	(alice, bob) := setupPair(t, "ed25519", 0);
+	(alice, bob) := setupPair(t, "mldsa87", 0);
 
 	pa := array[2] of ref Sys->FD;	# alice <-> relay
 	pb := array[2] of ref Sys->FD;	# relay <-> bob
@@ -704,14 +727,19 @@ testWeakDHShareZero(t: ref T)
 
 # INFR-322 (additional finding): "2abc" gave atoi()==2 with length 4, which
 # slipped past the old `n > 4` length check. The strict parser must require
-# exactly "2".
+# exactly "3".  A version 2 peer (ML-KEM-768) is told it must be updated.
 testNonCanonicalVersion(t: ref T)
 {
-	rb := frameAttack(t, VERFRAME, array of byte "2abc");
+	rb := frameAttack(t, VERFRAME, array of byte "3abc");
 	t.assertsne(rb.err, "victim hung", "non-canonical version must not hang the server");
 	t.assert(rb.secret == nil, "victim must reject a non-canonical version token");
 	t.assert(contains(rb.err, "incompatible") || contains(rb.err, "protocol"),
 		sys->sprint("server rejects non-canonical version (got %q)", rb.err));
+	rb = frameAttack(t, VERFRAME, array of byte "2");
+	t.assertsne(rb.err, "victim hung", "a version 2 peer must not hang the server");
+	t.assert(rb.secret == nil, "victim must reject a version 2 peer");
+	t.assert(contains(rb.err, "version 2"),
+		sys->sprint("server says the peer speaks version 2 (got %q)", rb.err));
 }
 
 # ---- entry point ---------------------------------------------------------

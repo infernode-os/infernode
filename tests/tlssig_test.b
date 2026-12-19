@@ -92,7 +92,7 @@ Known: adt {
 	hash:	int;	# its digest's length
 	pss:	int;	# RSA-PSS, not PKCS #1 v1.5
 	signs:	int;
-	cnsa:	int;	# Tlssig->CNSA names it
+	cnsa:	int;	# CNSA's (RFC 9151 5): one the core holds
 };
 
 ECDSA256: con "1.2.840.10045.4.3.2";
@@ -505,8 +505,12 @@ MSG: con "what a scheme is given to sign: a TLS transcript's hash in its frame, 
 # Tests
 # ================================================================
 
+# CNSA's schemes (RFC 9151 5), as the common profile names them for
+# the core
+CNSASIGS: con "ecdsa-p384-sha384 ecdsa-p384-sha512 rsa-pkcs1-sha384-3072 rsa-pkcs1-sha512-3072 rsa-pss-sha384-3072";
+
 # every scheme the tree builds is there, under its name, with its id,
-# algorithm and place in TLS 1.3; and CNSA's list is of schemes there
+# algorithm and place in TLS 1.3; and CNSA's are all there
 testPresent(t: ref T)
 {
 	for(i := 0; i < len known; i++) {
@@ -515,13 +519,13 @@ testPresent(t: ref T)
 		t.asserteq(p.m->id(), k.id, k.name + ": its id");
 		t.assertseq(p.m->oid(), k.oid, k.name + ": its X.509 algorithm");
 		t.asserteq(p.m->tls13(), k.tls13, k.name + ": whether a TLS 1.3 CertificateVerify may use it");
-		t.asserteq(named(Tlssig->CNSA, k.name), k.cnsa, k.name + ": whether CNSA mode takes it");
+		t.asserteq(named(CNSASIGS, k.name), k.cnsa, k.name + ": whether it is CNSA's");
 	}
 	n := 0;
 	for(l := pieces; l != nil; l = tl l) {
 		if((hd l).k == nil)
 			t.log((hd l).name + ": a scheme this test knows nothing of");
-		n += named(Tlssig->CNSA, (hd l).name);
+		n += named(CNSASIGS, (hd l).name);
 	}
 	t.asserteq(n, 5, "CNSA's five schemes are there");
 }

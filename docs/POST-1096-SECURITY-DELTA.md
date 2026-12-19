@@ -38,6 +38,10 @@ fields; both must be rejected without entering their claimed loops.
 
 ### D2-02 — Low, native multicore: CNSA policy latch could race first use
 
+*Since 2026-12-18 there is no CNSA mode, no `/n/dos/cnsamode` and no
+`cnsamode on`: the handshake has one form (keyring-auth(2)), so this latch is
+gone. The finding is kept as it was made.*
+
 Commit `43dc5e1b` correctly makes `/n/dos/cnsamode` an existence-only policy
 flag, not a credential.  It throws a one-way kernel switch before boot starts
 anything that authenticates.  Keys and passwords remain in factotum/secstore.

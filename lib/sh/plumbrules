@@ -1,7 +1,8 @@
 #!/dis/sh.dis
 # plumbrules — the plumber's rules: the user's own, then the defaults
 #
-#	plumbrules start defaults ...	start the plumber
+#	plumbrules start defaults ...	start the plumber, and plumb the
+#					files the host asks to have opened
 #	plumbrules load defaults ...	give a running plumber the rules again
 #
 # The user's rules are /usr/<user>/lib/plumbing, the file the plumber
@@ -9,9 +10,17 @@
 # (the desktop's, whose home is the default one), /usr/inferno/lib/plumbing,
 # kept in ~/.infernode/usr/inferno.  They come first, so the first rule that
 # fires is the user's and a default applies only where none of theirs
-# does.  The defaults are the system's: /lib/lucifer/plumbing on the
-# desktop (lib/lucifer/boot.sh), /lib/xen/plumbing for a standalone
-# Xenith (lib/xen/boot.sh).
+# does.  The defaults are the system's: /lib/lucifer/plumbing for the
+# Assistant (lib/lucifer/start.sh), /lib/wm/plumbing for the Desktop
+# (lib/wm/desktop.sh), /lib/xen/plumbing for a standalone Xenith
+# (lib/xen/boot.sh).
+#
+# start also plumbs what the host hands InferNode on /dev/hostopen
+# (cons(3)): a file opened with the app, dropped on its window, or shared
+# to it from another app on a phone.  hostplumb does it, in a process
+# group of its own, so that nothing ending in the interface takes it
+# with it.  (Each interface started it itself, and Xenith's had no
+# group of its own.)
 #
 # A user file the plumber cannot parse is reported and left out, so a
 # mistake there never leaves the system without plumbing: start falls
@@ -44,6 +53,7 @@ if {~ $verb start} {
 		echo 'plumbrules: '^$mine^': not used (the error is above); plumbing on the defaults alone' >[1=2]
 		plumber $defaults
 	}
+	if {ftest -e /dev/hostopen} {{pctl newpgrp; hostplumb -p < /dev/hostopen} &}
 } {~ $verb load} {
 	# one write: the plumber takes each write to plumb.rules as the
 	# whole rule set (rules are separated by a blank line, so one

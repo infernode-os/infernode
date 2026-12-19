@@ -240,12 +240,14 @@ The exceptions, as `/lib/sh/core` lists them, by the module that calls legacy(2)
 | `llmsrv` | the LLM backends' APIs |
 | `mc9p` | MCP servers on the network |
 | `mail9p` | mail servers |
+| `mailconn` (the library under imap(2), pop3(2) and smtp(2)) | mail servers, for every mail program: `sendmail`, the agents' email source, Xenith's and Acme's readers |
 | `slack9p` | Slack |
 | `wallet9p` | chains' RPC nodes and Stripe |
 | `oauth` (the library, factotum's token refresh), `oauthcmd` (`auth/oauth`) | identity providers |
 | `git` (the library) | git hosts |
 | `speechmodel` | model downloads |
 | `rcpu`, `rimport` | 9front (§3.8) |
+| `authproto` (factotum's p9any, `proto/p9any.b`, which loads dp9ik) | 9front's auth servers (§3.8) |
 | `brick` | a styxbrick, whose microcontroller serves TLS with P-256, or speaks sdg |
 
 Evidence: `tests/tls_hrr_test.b` *PolicyDefault*, *PolicyCore* (what the client
@@ -280,9 +282,44 @@ exception has not. security-check(8)'s `CRYPTO-CNSA` reads the same: it fails wi
 4. every direct call of a Keyring primitive that is not CNSA's, outside TLS's pieces,
    is listed with its reason in `tests/host/crypto_state/primitives`, and every line
    there is a call the code makes;
-5. in a booted login shell, with webfs and mail9p started as a session starts them,
-   each process that has the core has exactly its pieces bound, and each that has
-   taken the core view off is a listed exception.
+5. every program that loads TLS, itself or through a library, is an exception, is
+   reached through one, or is one that speaks the core on purpose (httpd, tlsperf);
+6. in a booted login shell, with webfs and mail9p started as a session starts them,
+   each process that has the core has every one of its directories and exactly its
+   pieces bound and nothing else on `/dis/lib/crypt`, and each that has taken the
+   core view off is a listed exception;
+7. on that machine nothing can be made in the core view or opened to write through
+   it (every bind of the core is read-only, `bind -R`), and security-check's
+   `CRYPTO-PROCS` passes, then names each of three processes that change the core
+   in their own name spaces.
+
+What an operator runs on a live machine is security-check(8): `CRYPTO-PROCS` reads
+every process's `status` and `ns` (`/lib/sh/cryptoclass`) and fails, naming the pid,
+module and reason, a process with only part of the core, with more than the core on
+`/dis/lib/crypt`, or with the core taken off when it is not a listed exception. It
+reads both kernels' forms of `/prog/n/ns` (the native kernel prints names from its
+root, `#/`).
+
+Beyond the record, the system is checked end to end:
+
+- **Boards.** `tests/host/piimage_boot_test.sh` boots a release's Raspberry Pi card
+  image under QEMU and requires the core: bound in the console's name space,
+  SecP384r1MLKEM1024 alone in `/dis/lib/crypt/group` and no 9front piece, and
+  `CRYPTO-PROCS` passing on the booted board.
+- **The wire.** `tests/host/crypto_wire_test.sh` puts two nodes in the core behind a
+  relay that records and changes what crosses it. An authenticated mount carries
+  version 3's messages (ML-KEM-1024's key and ciphertext each way) and no file
+  content in clear. A channel with no confidentiality (`hmac_sha384`, `clear`,
+  `none`), a version rewritten to 2, and a byte changed in any of the client's first
+  eight messages are each refused. TLS between the two, read off the wire, offers
+  and chooses the core's group, suite, version and signature schemes alone.
+- **The exceptions.** Their own tests run in the core in CI (`CORE=1`,
+  `tests/host/coreemu`): each must take the core off and still reach a server that
+  has not moved. Run without the core, a test of an exception cannot tell whether it
+  works.
+- **Upgrades.** `tests/host/crypto_upgrade_test.sh` (with `OLD=` an older tree) puts
+  a node of each version together. Each refusal names the end to update, or the key
+  to make again, and TLS works between them.
 
 ### 3.11 What the name space does not govern
 

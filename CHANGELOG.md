@@ -49,6 +49,36 @@ All notable changes to InferNode are documented in this file.
     at version 4 is still moved at its next unlock. An httpd
     `pbkdf2-sha256` password line is left out: make it again with
     `svc/httpd/passwd`.
+  - **Found by running two nodes, boards and the exceptions in the
+    core**, and fixed:
+    - The core view was writable from any process. A file made in its
+      memfs went into every process's core, and a write or remove
+      through a piece's bind reached the piece in `/dis`. Every bind is
+      now read-only.
+    - The native kernel refused every read-only bind (its mount-flag mask
+      left out `MREADONLY`), so a Raspberry Pi booted from its card had
+      no core. A board's init also looked for the core in the hosted
+      kernel's form of `/prog/n/ns` and reported none on every boot.
+    - Every mail program but mail9p had no exception (`sendmail`, the
+      agents' email source, Xenith's and Acme's readers). mailconn(2) is
+      now the exception.
+    - webclient(2) loaded TLS at the first https request, in the caller's
+      process, so exceptions that load it in a helper (factotum's OAuth
+      refresh, webget, the fetch tools) spoke the core. It now loads TLS
+      at init.
+    - git(2)'s exception forked its caller's name space, so git/fs's
+      `/mnt/git` mount was lost. It now loads its web client in a helper.
+    - serve-profile (the headless gateway) never ran the core. Now it
+      does.
+    - security-check(8) has `CRYPTO-PROCS`, every process of a running
+      machine against the record.
+    - A TLS refusal names its alert and says what the name space offered.
+    - auth(2)'s server tells the client why it refused the confirmation.
+  - **Upgrading.** A node of an earlier release in its CNSA mode is refused
+    as well: it performs the same exchange, but sends version 2. Both ends
+    of every link are upgraded together. Key files from before this
+    release are refused even where the signer's key is ML-DSA-87, because
+    their group is 2048 bits.
   - What the name space does not govern: Keyring's primitives, which any
     program can call (the calls of those that are not CNSA's are listed in
     `tests/host/crypto_state/primitives`); the radios' ciphers; the random

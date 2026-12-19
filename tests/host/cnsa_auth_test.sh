@@ -2,7 +2,7 @@
 # The key file a connection is authenticated with is CNSA 2.0's, always
 # (tests/cnsa_auth_test.b), under -c1 and -c0.
 #
-# There is no CNSA mode: Keyring's auth and auth(2) refuse Ed25519 key
+# CNSA 2.0's form is the only one: Keyring's auth and auth(2) refuse Ed25519 key
 # files, a 2048-bit group and a certificate over SHA-256, each end told
 # why (auth(2) before a byte is sent), and CNSA's key files authenticate
 # and agree a secret.  (Once a node in the mode took whatever key file

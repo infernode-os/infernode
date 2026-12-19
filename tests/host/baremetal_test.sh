@@ -5346,7 +5346,7 @@ try:
     # has the AES, PMULL and SHA-256 instructions the kernel then takes
     typed("/dis/tests/libsec_kat_test.dis -v", 6)
     # the mount below is ML-KEM-1024 both ways, on kernel stacks: there
-    # is no CNSA mode to turn on, its handshake is the only one
+    # CNSA 2.0's handshake is the only one, with nothing to turn on
     typed("listen 'tcp!*!17030' export / &")
     typed("sleep 1; mount tcp!127.0.0.1!17030 /n/remote; echo AUTHMOUNT-$status; ls /n/remote/dis/sh.dis", 6)
     typed("cat /dev/sdctl")

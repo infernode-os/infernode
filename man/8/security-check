@@ -29,7 +29,7 @@ and on a running machine looks in its own name space
 for the core bound over
 .BR /dis/lib/crypt/suite ;
 without it the server and agent profiles fail and the desktop profile warns.
-There is no mode to read.
+The name space is what is checked; there is no flag beside it.
 .PP
 .B CRYPTO-PROCS
 checks every process of a running machine against that record, by its

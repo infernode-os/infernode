@@ -16,7 +16,7 @@ binds) offers the SecP384r1MLKEM1024 hybrid alone; an exception reaching public 
 server lacks both. Tested end-to-end including negative cases.
 
 > Distinct from [`CNSA-2.0.md`](CNSA-2.0.md): that artifact tracks whether the *parameter
-> sets* meet CNSA 2.0's Category-5 mandate (ML-KEM-1024/ML-DSA-87: Met, with no mode). **This** standard
+> sets* meet CNSA 2.0's Category-5 mandate (ML-KEM-1024/ML-DSA-87: Met, by default). **This** standard
 > asks only whether a *hybrid migration* is deployed and transparent — which it is.
 
 ## 1. Requirement → mechanism → evidence

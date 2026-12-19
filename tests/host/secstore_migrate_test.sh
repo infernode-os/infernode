@@ -10,7 +10,7 @@
 # (PBKDF2-HMAC-SHA-384) and writes the file again as SGCM3; a second
 # factotum then logs in at version 6 and reads the same keys.  The move
 # is over version 5's exchange, which is CNSA's (once a mode, which
-# 0.11.1 refused it in; there is no mode now).
+# 0.11.1 refused it in; now it is the only form).
 #
 # Skips (exit 77) with no emulator or no Python cryptography.
 #

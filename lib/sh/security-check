@@ -44,7 +44,8 @@ echo 'security-check profile='^$profile 'root='^$root
 
 # The crypto state: what a protocol speaks is what its name space holds,
 # and the common profile binds CNSA 2.0's pieces alone (/lib/sh/core).
-# There is no mode to read: the core script is there, and a running
+# The name space is the setting, so that is what is checked: the core
+# script is there, and a running
 # machine (root /) has the core in this shell's name space.
 if {! ftest -f $root^/lib/sh/core} {
 	fail CRYPTO-CNSA 'no /lib/sh/core: nothing binds the core'

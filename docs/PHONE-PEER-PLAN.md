@@ -2,7 +2,8 @@
 
 ## Context
 
-> **Since 2026-12-18 there is no CNSA mode.** `CNSAMODE`, `CNSATLS`,
+> **Since 2026-12-18 CNSA 2.0 comes from the name space, on every machine,
+> phones included, and the mode flag is removed.** `CNSAMODE`, `CNSATLS`,
 > `/env/cnsamode`, `/env/cnsatls`, a board's `/n/dos/cnsamode`, the native
 > kernel's `cnsamode on` and the apps' `setenv("CNSAMODE")` are gone.
 > InferNode's own protocols have one form, the one the mode used to choose
@@ -84,7 +85,7 @@ pieces work before a phone is involved.
 - `boot.sh` (~238-239) keeps `interfaces=(Assistant)` on phones for now.
 
 ### 1.3 CNSA mode, strict
-*Superseded (2026-12-18): there is no mode to set; see the note at the top.*
+*Superseded (2026-12-18): the phone is CNSA 2.0 by its name space, with nothing to set; see the note at the top.*
 - `setenv("CNSAMODE","1",1)` before `emu_run`: iOS in `main()` of
   `main_ios_gui.m`; Android in `SDL_main`
   (`android-app/app/src/main/cpp/jni-emu.c:356`). `emu/port/main.c:398-419`

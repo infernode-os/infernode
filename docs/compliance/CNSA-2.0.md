@@ -4,16 +4,18 @@
 Security Systems).
 **Roadmap row:** Cryptographic foundation — CNSA 2.0, Tier 0→1.
 **Tracking:** Program epic [INFR-328]; gaps [INFR-329] (G1), [INFR-330] (G2), [INFR-331] (G3). EPIC 3 — Complete CNSA 2.0 ([`history/security-epics.md`](../history/security-epics.md)).
-**Artifact date:** 2026-06-22; revised 2026-11-23 (G4–G9: the password protocols' key establishment, auth(2)'s confirmation, the native transport's combiner, the signer's digest, the stored secrets); revised 2026-11-30 (G10–G12: TLS, its server, its certificates); revised 2026-12-18 (G13: no mode; the core view and its exceptions; one form for InferNode's own protocols).
-**Overall status:** **All in-scope CNSA 2.0 algorithm requirements Met, with no mode or switch.**
+**Artifact date:** 2026-06-22; revised 2026-11-23 (G4–G9: the password protocols' key establishment, auth(2)'s confirmation, the native transport's combiner, the signer's digest, the stored secrets); revised 2026-11-30 (G10–G12: TLS, its server, its certificates); revised 2026-12-18 (G13: CNSA 2.0 by name-space construction; the core view and its exceptions; one form for InferNode's own protocols; the mode flag removed).
+**Overall status:** **All in-scope CNSA 2.0 algorithm requirements Met, by default, on every machine.**
 
-There is no CNSA mode. InferNode's own protocols (the native transport
+CNSA 2.0 is built into the name space every machine starts with, rather than
+turned on by a flag; the flag (`CNSAMODE` and its kin) is removed, so nothing
+can turn it off. InferNode's own protocols (the native transport
 `Keyring->auth`, login(6), secstore, auth(2)'s confirmation) have one form each,
 and that form is CNSA 2.0's: **ML-KEM-1024** and **ML-DSA-87**, SHA-384/512,
 AES-256, Diffie-Hellman of 3072 bits or more. A peer of an older form is refused,
 saying so.
 
-TLS has no setting either. It offers and takes the pieces its name space holds in
+TLS gets CNSA 2.0 from the name space. It offers and takes the pieces its name space holds in
 `/dis/lib/crypt/group`, `sig` and `suite` when it is loaded. The common login
 profile runs `/lib/sh/core` first, which binds CNSA 2.0's pieces alone over those
 directories (§3.9): every program started after it speaks CNSA's TLS and nothing
@@ -198,7 +200,7 @@ and none of it has a post-quantum part.
 
 ### 3.9 TLS: the core view
 
-tls(2) has no mode and reads no variable. When it is initialised it loads the
+tls(2) takes its algorithms from the name space, not from a flag or variable. When it is initialised it loads the
 groups, signature schemes and suites it finds in `/dis/lib/crypt/group`, `sig` and
 `suite`, and offers and takes those alone; X.509 verifies each signature on a path
 with the schemes in `sig`.
@@ -466,7 +468,7 @@ PBKDF2 several times over.
 
 - CNSA 2.0 **algorithm primitives: complete** at Category 5 (FIPS 203/204/205/202; AES-256;
   SHA-384/512) — closes EPIC 3 acceptance item *"algorithm inventory documented."*
-- CNSA 2.0 **parameters:** Met with no mode — G1, G2 and G4–G13 Closed (G12 at CNSA
+- CNSA 2.0 **parameters:** Met by default, through the name space — G1, G2 and G4–G13 Closed (G12 at CNSA
   1.0's certificate algorithms, §3.9), G3 Resolved as Not Applicable (§5).
 - Remaining: the accreditor to confirm the G3 applicability determination (LMS/XMSS
   vs. SLH-DSA waiver); ML-DSA-87 certificates for TLS when CAs issue them (§3.9); a

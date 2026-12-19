@@ -186,7 +186,7 @@ What
 .B tls
 offers and takes is the pieces in the three directories when
 .B init
-was called, and nothing else decides it: there is no mode and no variable.
+was called, and nothing else decides it: the name space is the configuration, with no flag or variable beside it.
 The common login profile runs
 .BR /lib/sh/core ,
 which binds CNSA 2.0's pieces alone over those directories (see

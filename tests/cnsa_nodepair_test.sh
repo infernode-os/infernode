@@ -8,7 +8,7 @@
 #   2. ed25519 signer                      -> refused: Keyring's auth takes
 #      ML-DSA-87 key files alone (it used to authenticate with whatever it was
 #      given)
-# There is no CNSA mode: what was its handshake is the only one, so the
+# CNSA 2.0's handshake is the only one now, always on, so the
 # mixed-mode pairs (ML-KEM-1024 against ML-KEM-768) have nothing to mix.
 #
 # Requires a built emu and dis/tests/authnode.dis

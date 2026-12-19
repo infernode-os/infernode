@@ -6,7 +6,8 @@ phases are in the issue; this file is what the bench needs: the
 hardware, the setup, each composition to try in order, and a place to
 record what happened. Nothing here is run yet.
 
-> **Since 2026-12-18 there is no CNSA mode.** `CNSAMODE`, `CNSATLS`,
+> **Since 2026-12-18 CNSA 2.0 comes from the name space, on every machine,
+> phones included, and the mode flag is removed.** `CNSAMODE`, `CNSATLS`,
 > `/env/cnsamode`, `/env/cnsatls`, a board's `/n/dos/cnsamode`, the native
 > kernel's `cnsamode on` and the apps' `setenv("CNSAMODE")` are gone.
 > InferNode's own protocols have one form, the one the mode used to choose

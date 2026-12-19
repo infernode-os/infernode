@@ -58,7 +58,7 @@ Common Criteria — all code- or assessor-gated.
 
 | Standard | Artifact | Tier | Status |
 |----------|----------|------|--------|
-| **CNSA 2.0** (NSA quantum-resistant suite) | [`CNSA-2.0.md`](CNSA-2.0.md) | 1 | **Met** — ML-KEM-1024 + ML-DSA-87 with no mode (G1/G2, G13 closed); TLS is CNSA's in the core view the login profile binds, with listed exceptions (legacy(2)); G3 Not Applicable |
+| **CNSA 2.0** (NSA quantum-resistant suite) | [`CNSA-2.0.md`](CNSA-2.0.md) | 1 | **Met** — ML-KEM-1024 + ML-DSA-87 by default, through the name space (G1/G2, G13 closed); TLS is CNSA's in the core view the login profile binds, with listed exceptions (legacy(2)); G3 Not Applicable |
 | **NIST SP 800-207** Zero Trust | [`SP800-207-zero-trust.md`](SP800-207-zero-trust.md) | 0 | **Met** (architectural posture; formally verified) |
 | **NIST SP 800-63B AAL3** | [`SP800-63B-AAL3.md`](SP800-63B-AAL3.md) | 1 | Partial — AAL3 verifier shipped & hardware-verified; EPIC 1 remainder open |
 | **NIST SP 800-92** tamper-evident audit log (AU) | [`SP800-92-audit-log.md`](SP800-92-audit-log.md) (evidence) · [design](audit-log-design.md) | 1 | **Substantially met** — AU-3/8/9/9(3)/10 core met; signing key held by factotum (INFR-356 closed); AU-12 covers the veltro agent trajectory (INFR-355). Residual: AU-4 capacity/alerting, AU-6/7 review, AU-8(1) time, bounded unsigned tail |

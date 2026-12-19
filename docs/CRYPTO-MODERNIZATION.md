@@ -805,9 +805,12 @@ would break a fleet of mixed nodes, and 768 is NIST category 3.
 
 `tests/host/keytools_test.sh` checks the default and `-a ed25519`.
 
-### 14. No mode: one form, and the core view (December 2026)
+### 14. CNSA 2.0 by name-space construction: one form, and the core view (December 2026)
 
-CNSA 2.0 was a mode: the host's `CNSAMODE`, `CNSATLS`, `/env/cnsamode`,
+CNSA 2.0 is now what every machine speaks by default: InferNode's own
+protocols have CNSA 2.0's form alone, and TLS takes its algorithms from the
+name space, which the login profile builds with CNSA 2.0's pieces. Before
+this, CNSA 2.0 was a mode: the host's `CNSAMODE`, `CNSATLS`, `/env/cnsamode`,
 `/env/cnsatls`, a board's `/n/dos/cnsamode` and the native kernel's
 `cnsamode on`, read by `Keyring->cnsamode`, login(2)'s `cnsamode`, httpd and
 TLS's `cnsapolicy`. A machine started without it spoke the classical forms,

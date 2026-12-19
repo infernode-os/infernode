@@ -118,7 +118,7 @@ SHA-512, and an account whose secret the signer holds in the old form
 .IR changelogin (8)).
 .PP
 CNSA 2.0's rule for the keys of InferNode's own authentication holds for every
-key made or taken, always; there is no mode.
+key made or taken, always; no flag or setting relaxes it.
 These state it once:
 .B cnsaalg
 returns nil for the one signature algorithm it takes

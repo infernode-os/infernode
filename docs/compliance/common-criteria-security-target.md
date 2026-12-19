@@ -353,8 +353,8 @@ reference-monitor property claimed in `SP800-53-controls.md`.
   semantics. See `formal-verification/METHODOLOGY.md` §10 "Threats to Validity".
 - **Configuration dependence.** Audit-service binding, export restriction, authenticator
   lifecycle, and keeping the core view the login profile binds are **operator
-  responsibilities** (§4.2); (unless bound) there is no audit sink. The cryptography has
-  no mode: InferNode's own protocols have CNSA 2.0's form, and TLS's exceptions are listed
+  responsibilities** (§4.2); (unless bound) there is no audit sink. The cryptography is
+  CNSA 2.0's by default, from the name space: InferNode's own protocols have CNSA 2.0's form, and TLS's exceptions are listed
   in `/lib/sh/core`. Keyring's primitives are callable by any program (`CNSA-2.0.md` §3.11).
 
 ---

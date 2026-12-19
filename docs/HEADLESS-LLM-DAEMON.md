@@ -562,8 +562,8 @@ encrypted 9P.
 
 ### `--cnsa`, `--classical`
 
-There is no CNSA mode: the authenticated session has one form, CNSA 2.0's
-(`Keyring->auth` version 3):
+The authenticated session is CNSA 2.0's, always: it has one form
+(`Keyring->auth` version 3), so the old flags have nothing to choose:
 
 - session key agreement: ML-KEM-1024 (FIPS 203) beside a Diffie-Hellman
   group of 3072 bits or more

@@ -8,7 +8,7 @@ implement CnsaAuthTest;
 # the programs that make and issue keys and not by the ones that use
 # them: a node in it went on authenticating with the Ed25519 key file
 # over a 2048-bit group it had from before, and signed the exchange
-# over SHA-256.  There is no mode now: there is one form.
+# over SHA-256.  CNSA 2.0's form is now the only one, always on.
 #
 # - auth(2)'s client, server and auth refuse a key file that is not
 #   CNSA's before a byte is sent, saying which part of it; one that is

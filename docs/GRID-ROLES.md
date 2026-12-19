@@ -388,8 +388,9 @@ can be worked around, at a cost, and should be known.
    decision.
 2. **No raw GPU or neural engine over 9P.** Services built on them only.
 3. **CNSA 2.0's form.** Machines or peers that cannot speak it (old
-   releases, other systems) are refused, by design: there is no mode
-   to turn it off.
+   releases, other systems) are refused, by design: CNSA 2.0 is the
+   name space every machine is built with, and there is no switch to
+   turn it off.
 4. **Nothing must-run on a phone.** A choice that follows from 3 above
    and section 7.
 

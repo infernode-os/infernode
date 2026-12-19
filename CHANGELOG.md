@@ -6,8 +6,13 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
-- **There is no CNSA mode: one form, and the core view.** `CNSAMODE`,
-  `CNSATLS`, `/env/cnsamode`, `/env/cnsatls`, a board's
+- **CNSA 2.0 by construction of the name space, on every machine by
+  default.** The cryptography a program can use is the set of pieces its
+  name space holds, and the login profile and a board's init bind CNSA
+  2.0's set at startup (`/lib/sh/core`). Every program started after that
+  speaks CNSA 2.0, and `/prog/n/ns` and security-check(8) show it. This
+  replaces the CNSA mode flag, which made CNSA optional and is removed:
+  `CNSAMODE`, `CNSATLS`, `/env/cnsamode`, `/env/cnsatls`, a board's
   `/n/dos/cnsamode`, the native kernel's `cnsamode on`,
   `Keyring->cnsamode`, login(2)'s `cnsamode`, `Tlssig->CNSA`,
   `Tlssuite->CNSA` and `X509->Usage_CNSA` are gone, and the phone apps no

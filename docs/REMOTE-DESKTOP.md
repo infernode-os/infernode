@@ -409,8 +409,8 @@ only other way is a new signer and new certificates for everyone.
   key file made before is refused; make the keys again. This has not
   yet been verified on a bare-metal node.
 - **A desktop's powers, no more** (bare-metal node). A session can run
-  programs and use ordinary node files, but the server's `/usr` and `/n/dos`
-  mounts are absent and fresh
+  programs and use ordinary node files, but the server's `/usr`, `/n/dos`
+  and `/n/dos.ro` mounts are absent and fresh
   device attachment is disabled after the caller's `/dev` is installed.
   It therefore has no raw card, GPIO pins or kernel sysctl. The loaded
   listener key has no backing path in the session, and the server's

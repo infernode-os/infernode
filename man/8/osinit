@@ -194,14 +194,48 @@ Where user programs come from; one source a line, applied in order.
 unions the card's
 .BR dis ,
 .BR lib ,
-.B fonts
+.BR fonts ,
+.BR icons ,
+.B acme
 and
-.B icons
+.B xenith
 after the kernel's own and binds its
 .B usr
 over
 .B /usr
 for writing.
+The unions are bound not from
+.B /n/dos
+but from
+.BR /n/dos.ro ,
+the card again through a read-only export (see
+.IR sys-export (2)):
+a FAT file system has no owners, so
+.IR dossrv (4)
+refuses no user anything, and a file server that has owners knows only the user
+.I init
+mounted it as, not the user of each program that comes to use the mount;
+the system's files would be any program's to change.
+Through
+.BR /dis ,
+.B /lib
+and the rest they cannot be written, truncated, removed or renamed by anyone;
+whoever updates them writes
+.B /n/dos/dis
+and
+.BR /n/dos/lib ,
+the card itself.
+What a session keeps of its own over
+.B /lib
+is in the owner's
+.B lib
+under
+.B /usr
+(the login profile binds it there).
+The other sources are lent the same way, from
+.B /n/remote.ro
+and
+.BR /n/gefs.ro .
 .BI "net " addr
 mounts the file server at dial string
 .IR addr ,
@@ -303,6 +337,13 @@ in the kernel's root
 .TP
 .B /n/dos
 the card's FAT partition
+.TP
+.B /n/dos.ro
+the same, through a read-only export: where the system's trees are bound from
+.RB ( /n/remote.ro
+and
+.B /n/gefs.ro
+for the other sources)
 .TP
 .B /lib/sh/profile
 the login profile, in the kernel's root

@@ -3413,6 +3413,51 @@ gefsroot(part: string): int
 	return 1;
 }
 
+#
+# A root source's trees as the session has them: read-only.
+#
+# A file server knows the user of a mount, not of each program that
+# comes to use it: boot mounts the source once, as the owner, and a
+# program that has since become none (a confined agent writes that to
+# /dev/user) reaches the files through that mount, as the owner still.
+# A card's FAT has no owners to check in any case. So what a server
+# cannot tell apart, another refuses: /dis, /lib and the rest are bound
+# not from the source (/n/dos) but from the same tree through a
+# read-only export of it (/n/dos.ro; export(2), EXPREADONLY), where
+# every create, write, remove and wstat, and an open to write or
+# truncate, is answered with an error, whoever asks.
+#
+# The source keeps its own name. Its usr/ is /usr; on the card the
+# files that say what the machine does (rootpath, wifi, bt, ...) are
+# written there, and whoever updates the system writes /n/dos/dis and
+# /n/dos/lib. The session sees the change, as both names are the one
+# server's files.
+#
+# Once, for everyone: made before the shell and everything it starts,
+# which inherit the binds. A source that cannot be lent this way is
+# not used for the system's trees at all.
+#
+lend(base: string): string
+{
+	ro := base + ".ro";
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0){
+		sys->print("init: the trees of %s are not used: pipe: %r\n", base);
+		return nil;
+	}
+	if(sys->export(p[0], base, Sys->EXPASYNC|Sys->EXPREADONLY) < 0){
+		sys->print("init: the trees of %s are not used: export: %r\n", base);
+		return nil;
+	}
+	p[0] = nil;
+	if(sys->mount(p[1], nil, ro, Sys->MREPL, nil) < 0){
+		sys->print("init: the trees of %s are not used: mount %s: %r\n", base, ro);
+		return nil;
+	}
+	sys->print("init: %s lent read-only on %s\n", base, ro);
+	return ro;
+}
+
 usrbound := 0;
 
 #
@@ -3421,8 +3466,14 @@ usrbound := 0;
 # succeeds and then fails at every walk through it, which reads as a
 # corrupt filesystem rather than a missing tree.
 #
-rootbind(base: string)
+# The system's trees come from the source lent read-only (lend), and
+# /usr from the source itself. One that cannot be lent gives neither.
+#
+rootbind(usr: string)
 {
+	base := lend(usr);
+	if(base == nil)
+		return;
 	if(rootunion(base + "/dis", "/dis"))
 		sys->print("init: /dis grown from %s/dis\n", base);
 	if(rootunion(base + "/lib", "/lib"))
@@ -3455,16 +3506,17 @@ rootbind(base: string)
 	#
 	# /usr is not a union and not read-only: it is the machine's
 	# writable home ground -- secstore accounts, keyrings, user state
-	# all live under it. MREPL because the kernel root's /usr is an
-	# empty mount point with nothing to preserve; MCREATE because
+	# all live under it, and what the session keeps of its own over
+	# /lib (lib/sh/profile). MREPL because the kernel root's /usr is
+	# an empty mount point with nothing to preserve; MCREATE because
 	# the entire purpose is that things get created here.
 	#
-	(ok, nil) := sys->stat(base + "/usr");
+	(ok, nil) := sys->stat(usr + "/usr");
 	if(ok >= 0 && !usrbound){
-		if(sys->bind(base + "/usr", "/usr", Sys->MREPL|Sys->MCREATE) < 0)
-			sys->print("init: bind %s/usr: %r\n", base);
+		if(sys->bind(usr + "/usr", "/usr", Sys->MREPL|Sys->MCREATE) < 0)
+			sys->print("init: bind %s/usr: %r\n", usr);
 		else{
-			sys->print("init: /usr from %s/usr (writable)\n", base);
+			sys->print("init: /usr from %s/usr (writable)\n", usr);
 			usrbound = 1;
 		}
 	}

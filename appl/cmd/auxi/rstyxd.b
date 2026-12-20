@@ -237,8 +237,13 @@ serverexport(fd: ref Sys->FD, emptyusr, emptydev: string,
 		sync <-= sys->sprint("cannot seal restricted namespace: %r");
 		return;
 	}
-	# The writable boot filesystem must not be present in the exported tree.
+	# The boot filesystem must not be present in the exported tree: neither
+	# the card itself, writable, nor the read-only export of it a board's
+	# system trees are bound from (osinit), which reads the card's every
+	# file, the Wi-Fi passphrase among them.  What is bound from it (/dis,
+	# /lib, ...) stays.
 	sys->unmount(nil, "/n/dos");
+	sys->unmount(nil, "/n/dos.ro");
 	if(sys->pctl(Sys->NEWFD, fd.fd :: 2 :: nil) < 0) {
 		sync <-= sys->sprint("cannot isolate namespace exporter fds: %r");
 		return;

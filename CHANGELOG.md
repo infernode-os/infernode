@@ -6,6 +6,29 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **On a board the system's files cannot be changed from a session.** A
+  board's `/dis`, `/lib`, `/fonts`, `/icons`, `/acme` and `/xenith` come
+  from its card, which is FAT: it has no owners, so its file server
+  refused nobody, and any program a session ran could overwrite or remove
+  the system's programs. Boot now binds those trees from a read-only
+  export of the card (`/n/dos.ro`; of a `net` or `gefs` root too, whose
+  server knows only the user boot mounted it as): a create, a write, a
+  truncate, a remove or a rename under them is refused, whoever asks. An update is
+  written to the card itself, `/n/dos/dis` and `/n/dos/lib` (from the
+  console, `disk/gefsroot`, or another computer), and `usr/` is written as
+  before. What a session keeps of its own over `/lib` (the model's
+  settings, the theme, the agent prompts Settings edits, Matrix's pinned
+  compositions) is now in the owner's `lib` on the card's `usr/`
+  (`/usr/inferno/lib`), as a hosted machine keeps it in `~/.infernode/lib`;
+  the card's own copies are no longer changed. A remote `cpu` session has
+  neither `/n/dos` nor `/n/dos.ro`.
+- **The host owner can stop any process.** A process that had become
+  another user (one that wrote `none` to `/dev/user`) could not be killed
+  by the machine's owner through `/prog/n/ctl`, and could keep it so by
+  changing the mode of its files. The host owner now opens any process's
+  files as their owner, on the emulator and the native kernel; another
+  user is refused as before (prog(3)).
+
 - **CNSA 2.0 by construction of the name space, on every machine by
   default.** The cryptography a program can use is the set of pieces its
   name space holds, and the directories a protocol loads them from

@@ -282,6 +282,7 @@ progopen(Chan *c, int omode)
 	Prog *p;
 	Osenv *o;
 	Progctl *ctl;
+	char *user;
 	int perm;
 
 	if(c->qid.type & QTDIR)
@@ -297,9 +298,19 @@ progopen(Chan *c, int omode)
 		error(Ethread);
 	o = p->osenv;
 	perm = progdir[QID(c->qid)-1].perm;
-	if((perm & 7) == 0)
+	user = o->user;
+	if(iseve()){
+		/*
+		 * The host owner opens any Prog's files as their owner, by
+		 * the modes above: a Prog that has become another user (a
+		 * confined one is none) is still the host owner's to stop,
+		 * and the mode it gives its own files (progwstat) is no bar,
+		 * as the host owner may set that mode too.
+		 */
+		user = eve;
+	}else if((perm & 7) == 0)
 		perm = (perm|(perm>>3)|(perm>>6)) & o->pgrp->progmode;
-	devpermcheck(o->user, perm, omode);
+	devpermcheck(user, perm, omode);
 	omode = openmode(omode);
 
 	switch(QID(c->qid)){

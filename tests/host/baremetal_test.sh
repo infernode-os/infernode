@@ -6438,8 +6438,10 @@ try:
         corigin = arrow(px, w, h, 0, 0)
     # What the boot started, from the serial console: ps lists every
     # Prog, whatever its name space.  Typed a character at a time, CR
-    # for Enter, as shell_session does.
-    for c in "ps\r":
+    # for Enter, as shell_session does.  Then lucibridge's log, which is
+    # all there is to say why it is not among them (start.sh sends its
+    # errors there and nowhere else).
+    for c in "ps; cat /tmp/lucibridge.log\r":
         p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
     time.sleep(8)
     s.close()

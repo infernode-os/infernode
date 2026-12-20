@@ -403,6 +403,7 @@ extern	int	reject(int, char*, char*);
 #define	MBEFORE	0x0001	/* mount goes before others in union directory */
 #define	MAFTER	0x0002	/* mount goes after others in union directory */
 #define	MCREATE	0x0004	/* permit creation in mounted directory */
+#define	MREADONLY	0x0008	/* the mount is read-only: writes, creates and removes through it are refused (Sys->MREADONLY) */
 #define	MCACHE	0x0010	/* cache some data */
 #define	MMASK	0x001f	/* all bits on (MREADONLY among them: with 0x17 the kernel refused every read-only bind) */
 

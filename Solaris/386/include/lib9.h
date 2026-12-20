@@ -323,7 +323,7 @@ enum
 #define	MCREATE		0x0004		/* permit creation in mounted directory */
 #define	MREADONLY	0x0008		/* reject mutation through this mount */
 #define	MCACHE	0x0010	/* cache some data */
-#define	MMASK		0x000f		/* all bits on */
+#define	MMASK		0x001f		/* all bits on */
 
 #define	OREAD		0		/* open for read */
 #define	OWRITE		1		/* write */

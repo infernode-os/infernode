@@ -358,6 +358,21 @@ sendproc(void *arg)
 		ctlr->txhead = (ctlr->txhead + 1) % Ntx;
 		ctlr->ntx++;
 		edev->nif.outpackets++;
+
+		/*
+		 * The last frame for now: see that it goes. The MAC can
+		 * stop with it given (the stall above) while it is still
+		 * finishing the frame before, so this TSTART and the
+		 * interrupt's txrestart both find it going, and nothing
+		 * else comes to start it: TCP's retransmission did, 480 ms
+		 * later, the original leaving beside the copy (a 9P
+		 * Rwrite, seen so on two clients). A frame takes
+		 * microseconds; its completion interrupt wakes tr.
+		 */
+		if(qlen(edev->oq) == 0){
+			tsleep(&ctlr->tr, txready, (void*)d, 2);
+			txkick(ctlr, d);
+		}
 	}
 }
 

@@ -419,6 +419,28 @@ All notable changes to InferNode are documented in this file.
   digital assistant app. Every merge to master goes to Play's internal
   track, and a release to production as a staged rollout.
 
+- **Tools from the name space** (#1458). A module in
+  `/dis/veltro/tools` is a tool when its authority manifest,
+  `/lib/veltro/nsaudit/authorities/<name>`, names it: a collection of
+  tools kept outside the tree is added by binding its modules,
+  manifests and documentation, at start or later by ctl's `add`. A
+  manifest's `paths=` names what each call reads beyond the agent's
+  grants, checked as a grant is. A tool with no manifest is not
+  offered, and tools9p says why.
+- **Charon for agents** (#1454). `forms` gives each control its label,
+  lists `<select multiple>` as `select-multiple` (an empty one no
+  longer posts its first option); `links` lists controls only a script
+  acts on, and frames; the `charon` tool returns a page's text when it
+  loads; `wm/charon -n name` posts a session as `#scharon.name/fs`, so
+  one name space can hold several. See charon(1).
+- **`CODEX_GATE_DAYBREAK`** (#1457). OpenAI's Daybreak is now a CLI
+  setting rather than a model name; codex-gate passes it to `codex exec`
+  and `codex app-server`, and `/health` reports it. See
+  `docs/CODEX-GATE.md`.
+- **awk conforms to onetrue-awk and Plan 9's awk** (#1419), held there
+  by a conformance suite (onetrue-awk's tests and Plan 9's cases, 342 of
+  344 passing) and a differential fuzzer, both in CI.
+
 ### Fixed
 
 - **Themes: each ground has its text, and glenda is Plan 9's.** Programs
@@ -584,6 +606,19 @@ All notable changes to InferNode are documented in this file.
   `build-macos-headless.sh` and `build-macos-sdl3.sh` now build `mk`,
   the libraries and `limbo` when they are missing, and the Dis bytecode
   after the emulator, as the Linux scripts do.
+- **A real converted to an integer rounds to nearest** (#1419). The
+  Dis VM added .5 and truncated: an odd integer from 2^52 to 2^53 came
+  out one too high, and 0.49999999999999994 became 1. Fixed in the
+  interpreter, the amd64, arm64 and riscv64 JITs, and limbo's constant
+  folding.
+- **limbo keeps a global tuple or adt whole when a call among its
+  members assigns it** (#1419). It was stored a member at a time, and a
+  call that assigned the global lost the members stored before it.
+  Fixed in both compilers.
+- **`mk clean` and `mk nuke` remove builtin tables an older limbo
+  wrote** (#1459), which no longer compile and which mk never made
+  again; and `mk nuke` no longer fails where a Dis directory is missing
+  (#1463).
 
 ## [0.12.1] - 2026-11-24
 

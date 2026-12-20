@@ -6,7 +6,8 @@ traced to a threat here should not exist; a threat here with no control
 is a gap, listed as one.
 
 Status: drafted 2026-11-25; §6.2 and §6.3 decided 2026-12-04, §6.1 open
-(#1356). Each claim about present
+(#1356); §7 revised 2026-12-20 for CNSA 2.0's core and its 9front
+exceptions. Each claim about present
 behaviour is marked **tested** (with the test) or **not tested**.
 
 ## 1. Scope
@@ -19,7 +20,8 @@ behaviour is marked **tested** (with the test) or **not tested**.
 
 Out of scope: the authentication protocols themselves (keyring certificates
 and devssl for `cpu`, [AUTHENTICATION.md](AUTHENTICATION.md); dp9ik and its
-TLS for `rcpu`, [9FRONT.md](9FRONT.md)); what a node protects of itself from
+TLS for `rcpu`, [9FRONT.md](9FRONT.md) and
+[compliance/CNSA-2.0.md](compliance/CNSA-2.0.md) §3.8); what a node protects of itself from
 a caller ([REMOTE-DESKTOP.md](REMOTE-DESKTOP.md) §6, `cpu_boundary_test`);
 programs on this machine (trusted, as in Plan 9; agents are confined by
 their own name spaces, a separate model).
@@ -108,3 +110,29 @@ when that system is not in use. Of the 9front work: `rcpu`, `rimport`,
 given a `dp9ik` key; the draw device's `w` message and its scopes are
 reachable by every program that draws, so each is tested as such
 (`drawwarp_test`, `drawwarp_fuzz_test`, `drawscope_test`).
+
+**CNSA 2.0's core.** Every machine's login profile, and a board's init,
+run `/lib/sh/core`, which leaves `/dis/lib/crypt/proto` (dp9ik, TLS-PSK)
+empty and read-only, so no program started after it can load 9front's
+cryptography. Reaching 9front needs it, so three programs are exceptions,
+listed in `/lib/sh/core`; each takes the core off its own name space
+(legacy(2): `FORKNS`, then the core's binds undone) and no other's:
+
+| Exception | Without the core | Keeps the core |
+|-|-|-|
+| `rcpu` | the whole command, from its start, and the helpers serving its tree | the shell that ran it, and every other program |
+| `rimport` | the process that dials and authenticates | the caller, in whose name space the tree is mounted |
+| factotum's `p9any` | a helper process loading dp9ik, made when a session first asks for `p9any` or a `dp9ik` key is checked | factotum itself and its other protocols |
+
+So the rule holds for the core too: with no 9front session, nothing runs
+without the core on 9front's account. What the exceptions do with the
+legacy pieces is what they did before the core (§4; the far end runs
+nothing here, so it cannot load a piece through them).
+
+Evidence: `dp9ik_live_test` passes with every emulator it starts running the
+core first (`CORE=1`, `tests/host/coreemu`) and without, real 9front 11952
+under QEMU, the graphical half included (**tested**, 2026-12-20, 46 of 46
+each way); `dp9ik_core_test` (factotum's dp9ik in the core, against scripted
+9front servers); `legacy_test` (an exception has every piece, the process
+beside it the core's alone); `crypto_state_test` (the exceptions held to
+the code, and to the processes of a booted machine).

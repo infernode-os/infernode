@@ -250,7 +250,7 @@ address(): string
 # scan: the radio sweeps the channels while a conversation on the
 # interface has asked it to (netif's "scanbs"), and each base station
 # heard is a line on that conversation's data file, as ether4330 prints
-# it: bssid channel - rssi auth [essid]. The lines are gathered for secs
+# it: bssid channel signal noise auth [essid]. The lines are gathered for secs
 # seconds and given one per network, strongest first:
 # signal channel security essid
 #
@@ -329,7 +329,10 @@ after(ms: int, c: chan of int, pidc: chan of int)
 	c <-= 1;
 }
 
-# bssid channel x rssi auth [essid...]; an essid may have blanks
+# ether4330's record: bssid channel signal noise auth [essid...]; an
+# essid may have blanks. The noise floor was read as the signal, which
+# put every network at 0 dBm (the radio reports no floor) and ranked
+# them by nothing.
 scanline(s: string): ref Net
 {
 	(nf, f) := sys->tokenize(s, " ");
@@ -337,8 +340,8 @@ scanline(s: string): ref Net
 		return nil;
 	f = tl f;			# bssid
 	ch := int hd f; f = tl f;
-	f = tl f;			# the driver's third field
 	rssi := int hd f; f = tl f;
+	f = tl f;			# the noise floor
 	auth := hd f; f = tl f;
 	essid := "";
 	for(; f != nil; f = tl f){

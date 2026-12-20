@@ -42,14 +42,14 @@ printf 'radio: present\nchannel: 0\nessid: \ncrypt: none\nstatus: unassociated\n
 cp "$dir/unassoc" "$W/ether1/ifstats"
 printf '0\n' > "$W/ether1/clone"
 {
-	printf '6620e31bd936 5 0 -31 wpa2 Home Net\n'
-	printf 'feedface0001 5 0 -20 open Home Net\n'		# an imitation, stronger
-	printf 'cafe00000001 11 0 -15 wpa2 Stranger\n'		# stronger, no key
-	printf '6620e31bd937 36 0 -45 wpa2 Work\n'
+	printf '6620e31bd936 5 -31 0 wpa2 Home Net\n'
+	printf 'feedface0001 5 -20 0 open Home Net\n'		# an imitation, stronger
+	printf 'cafe00000001 11 -15 0 wpa2 Stranger\n'		# stronger, no key
+	printf '6620e31bd937 36 -45 0 wpa2 Work\n'
 } > "$dir/inrange"
 {
-	printf 'feedface0001 5 0 -20 open Home Net\n'
-	printf 'cafe00000001 11 0 -15 wpa2 Stranger\n'
+	printf 'feedface0001 5 -20 0 open Home Net\n'
+	printf 'cafe00000001 11 -15 0 wpa2 Stranger\n'
 } > "$dir/away"
 cp "$dir/inrange" "$W/ether1/0/data"
 printf 'device /net/ether1 maxtu 1514\n\t10.9.9.149 /120 10.9.9.0 1 1\n' > "$W/ipifc/0/status"

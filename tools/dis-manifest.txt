@@ -1413,6 +1413,7 @@ dis/tests/webclient_origin_test.dis
 dis/tests/webclient_tlsfd_test.dis
 dis/tests/webgetcli.dis
 dis/tests/wikifs_test.dis
+dis/tests/wifi_fakewpa.dis
 dis/tests/wpadrive.dis
 dis/tests/x509_chain.dis
 dis/tests/x509_total_test.dis

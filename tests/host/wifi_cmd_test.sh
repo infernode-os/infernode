@@ -34,13 +34,13 @@ mkdir -p "$W/ether1/0" "$W/ipifc/0"
 printf 'radio: present\nchannel: 5\nessid: Home Net\ncrypt: none\nstatus: associated\n' > "$W/ether1/ifstats"
 printf '0\n' > "$W/ether1/clone"
 {
-	printf '6620e31bd936 5 0 -31 wpa2 Home Net\n'
-	printf 'feedface0001 5 0 -20 open Home Net\n'		# the imitation, stronger
-	printf 'feedface0002 5 0 -60 open Home Net\n'
-	printf 'deadbeef0001 6 0 -55 open Cafe\n'
-	printf 'deadbeef0002 1 0 -40 open Bad\033[2JName\n'
-	printf 'deadbeef0003 1 0 -41 open Bad\rName\n'
-	printf 'deadbeef0004 1 0 -42 wpa2 a-name-of-thirty-three-bytes-long\n'
+	printf '6620e31bd936 5 -31 0 wpa2 Home Net\n'
+	printf 'feedface0001 5 -20 0 open Home Net\n'		# the imitation, stronger
+	printf 'feedface0002 5 -60 0 open Home Net\n'
+	printf 'deadbeef0001 6 -55 0 open Cafe\n'
+	printf 'deadbeef0002 1 -40 0 open Bad\033[2JName\n'
+	printf 'deadbeef0003 1 -41 0 open Bad\rName\n'
+	printf 'deadbeef0004 1 -42 0 wpa2 a-name-of-thirty-three-bytes-long\n'
 } > "$W/ether1/0/data"
 printf 'device /net/ether1 maxtu 1514\n\t192.168.1.149 /120 192.168.1.0 1 1\n' > "$W/ipifc/0/status"
 

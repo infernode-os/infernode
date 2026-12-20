@@ -9,6 +9,7 @@ implement Wifi;
 #	wifi [-i ifc] [-r] join essid		passphrase on standard input
 #	wifi [-i ifc] -n [-f] join essid	an open network: no passphrase
 #	wifi [-i ifc] leave
+#	wifi [-i ifc] auto
 #	wifi known
 #	wifi forget essid
 #
@@ -27,6 +28,19 @@ implement Wifi;
 # the network in /n/dos/wifi, which init reads at boot, before anyone
 # has logged in or unlocked anything, in the plain text that file has
 # always held.
+#
+# A join to another network than the radio held drops the addresses
+# the last one gave the interface and asks for a lease anew: the DHCP
+# client kept the old address until its renewal went unanswered,
+# rebinding was refused, and only then asked the new network -- hours,
+# with a lease of a day. A join to the network the radio holds keeps
+# its lease.
+#
+# auto joins, unless the radio is joined already or a supplicant is at
+# work on a network that is in range, the strongest protected network
+# in range factotum holds a key for, trying the next if one fails. The
+# login runs it once secstore's keys are in factotum (lib/sh/session):
+# without it a key kept in secstore joined nothing until a person asked.
 #
 # A network's name says nothing of who runs it: anyone in range can
 # offer an open network under a name this machine holds a key for, and
@@ -64,7 +78,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	str = load String String->PATH;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
-	arg->setusage("wifi [-i ifc] status | scan [secs] | [-r|-n [-f]] join essid | leave | known | forget essid");
+	arg->setusage("wifi [-i ifc] status | scan [secs] | [-r|-n [-f]] join essid | leave | auto | known | forget essid");
 	remember := 0;
 	open := 0;
 	force := 0;
@@ -81,7 +95,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		arg->usage();
 	err: string;
 	case hd argv {
-	"join" or "known" or "forget" =>
+	"join" or "known" or "forget" or "auto" =>
 		err = havefactotum();
 	}
 	if(err != nil){
@@ -109,9 +123,11 @@ init(nil: ref Draw->Context, argv: list of string)
 		else if(open)
 			err = joinopen(essid, force);
 		else
-			err = join(essid, remember);
+			err = join(essid, readline(sys->fildes(0)), remember);
 	"leave" =>
 		err = leave();
+	"auto" =>
+		err = auto();
 	"known" =>
 		for(k := known(); k != nil; k = tl k)
 			sys->print("%s\n", hd k);
@@ -247,11 +263,24 @@ Net: adt {
 
 scan(secs: int): string
 {
-	(cfd, dfd, err) := conversation();
+	(nets, err) := scannets(secs);
 	if(err != nil)
 		return err;
+	for(; nets != nil; nets = tl nets){
+		n := hd nets;
+		sys->print("%d %d %s %s\n", n.signal, n.channel, n.auth, n.essid);
+	}
+	return nil;
+}
+
+# the networks heard in secs seconds, strongest first
+scannets(secs: int): (list of ref Net, string)
+{
+	(cfd, dfd, err) := conversation();
+	if(err != nil)
+		return (nil, err);
 	if(sys->fprint(cfd, "scanbs %d", secs) < 0)
-		return sys->sprint("%s: scanbs: %r", ifc);
+		return (nil, sys->sprint("%s: scanbs: %r", ifc));
 	# both helpers must be gone when this returns: either left behind
 	# keeps standard output open, and whoever reads it (a backquote,
 	# Settings' pipe) waits for an end that never comes
@@ -275,11 +304,7 @@ loop:	for(;;) alt {
 	}
 	kill(rpid);
 	kill(tpid);
-	for(l := sortnets(nets); l != nil; l = tl l){
-		n := hd l;
-		sys->print("%d %d %s %s\n", n.signal, n.channel, n.auth, n.essid);
-	}
-	return nil;
+	return (sortnets(nets), nil);
 }
 
 scanreader(dfd: ref Sys->FD, lc: chan of string, pidc: chan of int)
@@ -382,9 +407,8 @@ conversation(): (ref Sys->FD, ref Sys->FD, string)
 # and neither finishes, as init found), its "group key" awaited, and an
 # address asked for if IP has none on the interface.
 #
-join(essid: string, remember: int): string
+join(essid, pass: string, remember: int): string
 {
-	pass := readline(sys->fildes(0));
 	fd := sys->open(Factotum, Sys->ORDWR);
 	if(fd == nil)
 		return sys->sprint("%s: %r (factotum is where ip/wpa takes the key from)", Factotum);
@@ -416,6 +440,7 @@ join(essid: string, remember: int): string
 	# the radio associated, and the new one's join over that live
 	# association was refused for its group cipher and then failed
 	# "join error". After a leave, joins went through every time.
+	was := holding();
 	stopwpa();
 	if((lfd := sys->open(ifc + "/clone", Sys->OWRITE)) != nil)
 		sys->fprint(lfd, "leave");
@@ -435,6 +460,8 @@ join(essid: string, remember: int): string
 	if(!keyed())
 		return sys->sprint("%s did not authenticate in %d s; the supplicant keeps trying (%s)", essid, Joinsecs, Wpalog);
 	sys->print("joined %s\n", essid);
+	if(was != essid)
+		dropaddress();
 	if(address() == nil){
 		err := dhcp();
 		if(err != nil)
@@ -457,6 +484,7 @@ joinopen(essid: string, force: int): string
 	# open under it is another network, whoever runs it.
 	if(!force && holds(essid))
 		return sys->sprint("factotum holds a key for %q: an open network of that name is not the one that key is for (another's, or an imitation). -n -f joins it all the same; wifi forget drops the key", essid);
+	was := holding();
 	stopwpa();
 	(cfd, nil, err) := conversation();
 	if(err != nil)
@@ -470,6 +498,8 @@ joinopen(essid: string, force: int): string
 	if(!associated(essid))
 		return sys->sprint("%s did not associate in 30 s", essid);
 	sys->print("joined %s\n", essid);
+	if(was != essid)
+		dropaddress();
 	if(address() == nil){
 		err = dhcp();
 		if(err != nil)
@@ -482,6 +512,182 @@ joinopen(essid: string, force: int): string
 		return "joined, but no address yet; ip/dhcp keeps asking";
 	sys->print("address %s\n", a);
 	return nil;
+}
+
+# the network the radio is joined to, or nil
+holding(): string
+{
+	(st, nil) := slurp(ifc + "/ifstats");
+	e, stat: string;
+	for(l := lines(st); l != nil; l = tl l){
+		(k, v) := keyval(hd l);
+		if(k == "essid")
+			e = v;
+		else if(k == "status")
+			stat = v;
+	}
+	if(stat != "associated" || e == "")
+		return nil;
+	return e;
+}
+
+#
+# The IP interfaces on ifc unbound, which takes their addresses and
+# routes with them, and the DHCP clients keeping their leases stopped:
+# each holds its interface's ctl open for as long as it runs (ip/dhcp),
+# init's and an earlier join's alike, so a Prog with that ctl among its
+# files is one. Only those are killed, not their groups: a client run
+# from a shell would take the shell.
+#
+dropaddress()
+{
+	net := netdir();
+	ifcs: list of string;
+	(n, dir) := readdir(net + "/ipifc");
+	for(i := 0; i < n; i++){
+		nm := dir[i].name;
+		if(nm == "clone" || nm == "stats")
+			continue;
+		(st, ok) := slurp(net + "/ipifc/" + nm + "/status");
+		if(!ok)
+			continue;
+		(nf, f) := sys->tokenize(st, " \t\n");
+		if(nf >= 2 && hd f == "device" && hd tl f == ifc)
+			ifcs = nm :: ifcs;
+	}
+	if(ifcs == nil)
+		return;
+	for(l := ifcs; l != nil; l = tl l){
+		fd := sys->open(net + "/ipifc/" + hd l + "/ctl", Sys->OWRITE);
+		if(fd != nil && sys->fprint(fd, "unbind") >= 0)
+			sys->print("dropped the last network's address on %s/ipifc/%s\n", net, hd l);
+		fd = nil;
+	}
+	me := string sys->pctl(0, nil);
+	(n, dir) = readdir("/prog");
+	for(i = 0; i < n; i++){
+		pid := dir[i].name;
+		if(pid == me)
+			continue;
+		(fds, ok) := slurp("/prog/" + pid + "/fd");
+		if(!ok)
+			continue;
+		for(fl := lines(fds); fl != nil; fl = tl fl)
+			if(holdsctl(hd fl, ifcs)){
+				kill(int pid);
+				break;
+			}
+	}
+}
+
+# a line of /prog/n/fd naming the ctl of one of the interfaces numbered
+holdsctl(ln: string, ifcs: list of string): int
+{
+	for(; ifcs != nil; ifcs = tl ifcs){
+		t := "/ipifc/" + hd ifcs + "/ctl";
+		if(len ln >= len t && ln[len ln - len t:] == t)
+			return 1;
+	}
+	return 0;
+}
+
+# the directory holding ifc: /net for /net/ether1
+netdir(): string
+{
+	for(i := len ifc - 1; i > 0; i--)
+		if(ifc[i] == '/')
+			return ifc[0:i];
+	return "/net";
+}
+
+#
+# auto: nothing if the radio is joined, or a supplicant is at work on a
+# network in range (init's boot join for the card's network, say: a
+# second supplicant on one radio and neither finishes); otherwise the
+# strongest protected network in range factotum holds a key for, then
+# the next if that fails. An open network is never chosen: anyone can
+# offer one under any name.
+#
+auto(): string
+{
+	if(sys->stat(ifc + "/clone").t0 < 0)
+		return sys->sprint("%s: no radio: %r", ifc);
+	if((h := holding()) != nil){
+		sys->print("joined %s already\n", h);
+		return nil;
+	}
+	kn := known();
+	if(kn == nil){
+		sys->print("no network known: factotum holds no Wi-Fi key\n");
+		return nil;
+	}
+	(nets, err) := scannets(6);
+	if(err != nil)
+		return err;
+	busy := joining();
+	if(busy != nil)
+		for(l := nets; l != nil; l = tl l)
+			if((hd l).essid == busy && (hd l).auth != "open"){
+				sys->print("leaving %s to the supplicant joining it\n", busy);
+				return nil;
+			}
+	tried := 0;
+	for(; nets != nil; nets = tl nets){
+		n := hd nets;
+		if(n.auth == "open" || !member(n.essid, kn))
+			continue;
+		# a join made while this scanned has the radio
+		if((h = holding()) != nil){
+			sys->print("joined %s meanwhile\n", h);
+			return nil;
+		}
+		sys->print("joining %s (signal %d)\n", n.essid, n.signal);
+		tried++;
+		if((err = join(n.essid, nil, 0)) == nil)
+			return nil;
+		sys->print("%s: %s\n", n.essid, err);
+	}
+	if(tried)
+		return "no known network in range would join";
+	sys->print("no known network in range\n");
+	return nil;
+}
+
+# the network a running supplicant is joining, from its log, or nil
+joining(): string
+{
+	if(!supplicant())
+		return nil;
+	(log, nil) := slurp(Wpalog);
+	r: string;
+	for(l := lines(log); l != nil; l = tl l){
+		ln := hd l;
+		for(i := 0; i + 10 <= len ln; i++)
+			if(ln[i:i+10] == ": network "){
+				r = ln[i+10:];
+				break;
+			}
+	}
+	# as wpa prints it, %q: quoted when it has a blank
+	u := str->unquoted(r);
+	if(u == nil)
+		return nil;
+	return hd u;
+}
+
+# a Prog whose module is ip/wpa's
+supplicant(): int
+{
+	(n, dir) := readdir("/prog");
+	for(i := 0; i < n; i++){
+		(st, ok) := slurp("/prog/" + dir[i].name + "/status");
+		if(!ok)
+			continue;
+		for((nil, f) := sys->tokenize(st, " \t\n"); f != nil; f = tl f)
+			if(hd f == "Wpa" || hd f == "Wpa[$Sys]")
+				return 1;
+	}
+	return 0;
 }
 
 associated(essid: string): int

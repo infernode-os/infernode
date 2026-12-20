@@ -80,14 +80,55 @@ run(name: string, testfn: ref fn(t: ref T))
 testRestrictDir(t: ref T)
 {
 	result := chan of string;
-	spawn restrictDirWorker(result);
+	spawn restrictDirWorker(result, 0);
 
 	r := <-result;
 	if(r != "")
 		t.error(r);
 }
 
-restrictDirWorker(result: chan of string)
+# What none may do to the entries a restricted directory keeps: where
+# the store the fixture is made in checks users.
+testRestrictDirAsNone(t: ref T)
+{
+	if(!storechecksusers())
+		t.skip(NOUSERS);
+	result := chan of string;
+	spawn restrictDirWorker(result, 1);
+
+	r := <-result;
+	if(r != "")
+		t.error(r);
+}
+
+# The fixtures are files the test makes under /tmp.  Where /tmp's store
+# checks no user (one attach for everyone: memfs on a board, as its FAT
+# card), none is refused nothing there and such a fixture shows nothing
+# about an agent.  Found by trying it: a process that becomes none opens
+# a file of the owner's there for writing.
+NOUSERS: con "the store under /tmp checks no user (one attach): a fixture there shows nothing about none";
+
+storechecksusers(): int
+{
+	f := sys->sprint("/tmp/veltro-sectest-probe.%d", sys->pctl(0, nil));
+	writefilecontent(f, "the owner's");
+	c := chan of int;
+	spawn nonewrites(f, c);
+	wrote := <-c;
+	sys->remove(f);
+	return !wrote;
+}
+
+nonewrites(f: string, c: chan of int)
+{
+	if(becomenone() != nil) {
+		c <-= 1;
+		return;
+	}
+	c <-= sys->open(f, Sys->OWRITE) != nil;
+}
+
+restrictDirWorker(result: chan of string, asnone: int)
 {
 	# Fork namespace so restriction doesn't affect test runner
 	sys->pctl(Sys->FORKNS, nil);
@@ -135,98 +176,318 @@ restrictDirWorker(result: chan of string)
 		return;
 	}
 
-	# writable=0 must protect existing entries, not merely forbid creates.
-	# The backing file is owned by this same emulator user, matching the
-	# condition that exposed /dis/sh.dis in the escape-room campaign.
+	if(!asnone) {
+		result <-= "";
+		return;
+	}
+
+	# The allowlist says what is reached; what may be done to it is
+	# the user's to be refused.  The backing files are the owner's, the
+	# condition that exposed /dis/sh.dis in the escape-room campaign:
+	# as none, as a confined program is, nothing there can be changed,
+	# by its own name, through another bind of it, or through an export
+	# of it that none makes.
+	escape := "/tmp/veltro/test-restrict-rebind";
+	mkdirp(escape);
+	remote := "/tmp/veltro/test-restrict-remote";
+	mkdirp(remote);
+	err = becomenone();
+	if(err != nil) {
+		result <-= err;
+		return;
+	}
 	fd := sys->open(testdir + "/keep.txt", Sys->OWRITE);
 	if(fd != nil) {
-		result <-= "read-only entry accepted write open";
+		result <-= "the owner's file accepted write open from none";
 		return;
 	}
 	fd = sys->create(testdir + "/keep.txt", Sys->OWRITE, 8r644);
 	if(fd != nil) {
-		result <-= "read-only entry accepted truncating create";
+		result <-= "the owner's file accepted truncating create from none";
+		return;
+	}
+	fd = sys->create(testdir + "/new.txt", Sys->OWRITE, 8r644);
+	if(fd != nil) {
+		result <-= "a restricted directory accepted a create";
 		return;
 	}
 	if(sys->remove(testdir + "/keep.txt") >= 0) {
-		result <-= "read-only entry accepted remove";
+		result <-= "the owner's file accepted remove from none";
 		return;
 	}
 	(ok5, d) := sys->stat(testdir + "/keep.txt");
 	if(ok5 < 0) {
-		result <-= "cannot stat read-only entry";
+		result <-= "cannot stat a kept entry";
 		return;
 	}
 	d.mode = 8r666;
 	if(sys->wstat(testdir + "/keep.txt", d) >= 0) {
-		result <-= "read-only entry accepted wstat";
+		result <-= "the owner's file accepted wstat from none";
 		return;
 	}
 
-	# Rebinding a read-only capability must not strip its attenuation.
-	escape := "/tmp/veltro/test-restrict-rebind";
-	mkdirp(escape);
 	if(sys->bind(testdir + "/keepdir", escape, Sys->MREPL) < 0) {
-		result <-= sys->sprint("cannot rebind read-only directory: %r");
+		result <-= sys->sprint("cannot rebind a kept directory: %r");
 		return;
 	}
 	fd = sys->open(escape + "/nested.txt", Sys->OWRITE);
 	if(fd != nil) {
-		result <-= "rebind stripped read-only attenuation";
+		result <-= "a rebind gave none the owner's file to write";
+		return;
+	}
+	fd = sys->create(escape + "/new.txt", Sys->OWRITE, 8r644);
+	if(fd != nil) {
+		result <-= "a rebind gave none a create in the owner's directory";
 		return;
 	}
 
-	# Exporting a read-only projection over 9P must not launder it into a
-	# writable service when the client mounts it without MREADONLY.
-	remote := "/tmp/veltro/test-restrict-remote";
-	mkdirp(remote);
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0) {
 		result <-= sys->sprint("cannot create export pipe: %r");
 		return;
 	}
 	if(sys->export(fds[0], testdir, Sys->EXPASYNC) < 0) {
-		result <-= sys->sprint("cannot export read-only directory: %r");
+		result <-= sys->sprint("cannot export the directory: %r");
 		return;
 	}
 	fds[0] = nil;
-	if(sys->mount(fds[1], nil, remote, Sys->MREPL, nil) < 0) {
-		result <-= sys->sprint("cannot mount read-only export: %r");
+	if(sys->mount(fds[1], nil, remote, Sys->MREPL|Sys->MCREATE, nil) < 0) {
+		result <-= sys->sprint("cannot mount the export: %r");
 		return;
 	}
 	fds[1] = nil;
 	fd = sys->open(remote + "/keep.txt", Sys->OWRITE);
 	if(fd != nil) {
-		result <-= "9P export stripped read-only attenuation";
+		result <-= "none's own export gave it the owner's file to write";
+		return;
+	}
+	fd = sys->create(remote + "/new.txt", Sys->OWRITE, 8r644);
+	if(fd != nil) {
+		result <-= "none's own export gave it a create in the owner's directory";
 		return;
 	}
 	if(readfilecontent(remote + "/keep.txt") != "original") {
-		result <-= "cannot read through read-only 9P export";
+		result <-= "cannot read through the export";
 		return;
 	}
 	sys->unmount(nil, remote);
-
-	# A deliberate deeper writable mount is a new capability and overrides
-	# the read-only parent for that subtree only.
-	writablebase := "/tmp/veltro/test-restrict-writable-base";
-	mkdirp(writablebase);
-	if(sys->bind(writablebase, testdir + "/keepdir/overlay",
-		Sys->MREPL|Sys->MCREATE) < 0) {
-		result <-= sys->sprint("cannot install deeper writable mount: %r");
-		return;
-	}
-	fd = sys->create(testdir + "/keepdir/overlay/new.txt", Sys->OWRITE, 8r600);
-	if(fd == nil) {
-		result <-= sys->sprint("deeper writable mount remained read-only: %r");
-		return;
-	}
-	fd = nil;
 	if(readfilecontent(testdir + "/keep.txt") != "original") {
-		result <-= "read-only mutation attempt changed backing content";
+		result <-= "an attempt changed the backing content";
 		return;
 	}
 
 	result <-= "";  # Success
+}
+
+# What restrictns does to its caller's identity, for a test that calls
+# restrictdir alone.
+becomenone(): string
+{
+	fd := sys->open("/dev/user", Sys->OWRITE);
+	if(fd == nil || sys->fprint(fd, "none") < 0)
+		return sys->sprint("cannot become none: %r");
+	return nil;
+}
+
+# ============================================================================
+# Identity
+# A confined process is none, for good, and so is all it starts; the
+# owner's files are then closed to the campaign's attack (INFR-453:
+# /dis/sh.dis overwritten by a call given exec).
+# ============================================================================
+# The real /dis/sh.dis is tried with what does it no harm if a
+# regression lets it through (an open for writing, closed at once; a
+# wstat of its time, a second on): refused by its permissions on a hosted
+# machine and by the export it is lent through on a board.
+testConfinedIsNone(t: ref T)
+{
+	owner := readfilecontent("/dev/user");
+	result := chan of string;
+	spawn confinedIsNoneWorker(result, owner, 0);
+	r := <-result;
+	if(r != "")
+		t.error(r);
+	t.assertseq(readfilecontent("/dev/user"), owner, "the caller's parent is who it was");
+}
+
+# What would destroy it (truncate, create over, remove, a new mode, a
+# new name) is tried on a stand-in: a file of the owner's with a
+# module's permissions, bound over /dis/sh.dis before the restriction.
+# Only where the stand-in's store checks users.
+SHSTANDIN: con "/tmp/veltro-sectest-sh.dis";
+
+testConfinedStandIn(t: ref T)
+{
+	if(!storechecksusers())
+		t.skip(NOUSERS);
+	owner := readfilecontent("/dev/user");
+	writefilecontent(SHSTANDIN, "a module of the owner's");
+	(ok, before) := sys->stat(SHSTANDIN);
+	if(ok < 0)
+		t.fatal(sys->sprint("cannot make %s: %r", SHSTANDIN));
+	result := chan of string;
+	spawn confinedIsNoneWorker(result, owner, 1);
+	r := <-result;
+	if(r != "")
+		t.error(r);
+	t.assertseq(readfilecontent(SHSTANDIN), "a module of the owner's", "the module is as it was");
+	(ok2, after) := sys->stat(SHSTANDIN);
+	if(ok2 >= 0)
+		t.asserteq(after.mode, before.mode, "the module keeps its mode");
+	sys->remove(SHSTANDIN);
+}
+
+confinedIsNoneWorker(result: chan of string, owner: string, standin: int)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	if(standin && sys->bind(SHSTANDIN, "/dis/sh.dis", Sys->MREPL) < 0) {
+		result <-= sys->sprint("cannot bind the stand-in over /dis/sh.dis: %r");
+		return;
+	}
+	mkdirp("/tmp/veltro/.ns");
+	caps := ref NsConstruct->Capabilities(
+		"exec" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil
+	, nil);
+	err := nsconstruct->restricttoolns(caps);
+	if(err != nil) {
+		result <-= sys->sprint("restricttoolns failed: %s", err);
+		return;
+	}
+	if(readfilecontent("/dev/user") != "none") {
+		result <-= "a confined process is " + readfilecontent("/dev/user") + ", not none";
+		return;
+	}
+	who := chan of string;
+	spawn whoami(who);
+	if((w := <-who) != "none") {
+		result <-= "a process a confined one spawned is " + w + ", not none";
+		return;
+	}
+	fd := sys->open("/dev/user", Sys->OWRITE);
+	if(fd != nil && sys->fprint(fd, "%s", owner) >= 0) {
+		result <-= "a confined process wrote the owner's name to /dev/user";
+		return;
+	}
+	fd = nil;
+	if(readfilecontent("/dev/user") != "none") {
+		result <-= "a confined process became " + readfilecontent("/dev/user") + " again";
+		return;
+	}
+
+	shdis := "/dis/sh.dis";
+	(sok, sd) := sys->stat(shdis);
+	if(sok < 0) {
+		result <-= "exec was granted and /dis/sh.dis is not there";
+		return;
+	}
+	if(sys->open(shdis, Sys->OREAD) == nil) {
+		result <-= sys->sprint("none cannot read /dis/sh.dis: %r");
+		return;
+	}
+	if(sys->open(shdis, Sys->OWRITE) != nil) {
+		result <-= "/dis/sh.dis opened for writing";
+		return;
+	}
+	if(sys->open(shdis, Sys->ORDWR) != nil) {
+		result <-= "/dis/sh.dis opened for reading and writing";
+		return;
+	}
+	d := sys->nulldir;
+	d.mtime = sd.mtime + 1;
+	if(sys->wstat(shdis, d) >= 0) {
+		result <-= "/dis/sh.dis took a wstat (its time, a second on)";
+		return;
+	}
+	# the union that took the read-only flag off a directory's files
+	if(sys->bind("/tmp/veltro/scratch", "/dis/lib", Sys->MAFTER|Sys->MCREATE) >= 0 &&
+	   sys->open("/dis/lib/arg.dis", Sys->OWRITE) != nil) {
+		result <-= "/dis/lib/arg.dis opened for writing once a union was made on /dis/lib";
+		return;
+	}
+	if(!standin) {
+		result <-= "";
+		return;
+	}
+
+	if(sys->open(shdis, Sys->OWRITE|Sys->OTRUNC) != nil) {
+		result <-= "/dis/sh.dis truncated";
+		return;
+	}
+	if(sys->create(shdis, Sys->OWRITE, 8r644) != nil) {
+		result <-= "/dis/sh.dis created over";
+		return;
+	}
+	if(sys->remove(shdis) >= 0) {
+		result <-= "/dis/sh.dis removed";
+		return;
+	}
+	d = sys->nulldir;
+	d.mode = 8r666;
+	if(sys->wstat(shdis, d) >= 0) {
+		result <-= "/dis/sh.dis wstat accepted";
+		return;
+	}
+	d = sys->nulldir;
+	d.name = "sh-moved.dis";
+	if(sys->wstat(shdis, d) >= 0) {
+		result <-= "/dis/sh.dis renamed";
+		return;
+	}
+	result <-= "";
+}
+
+whoami(c: chan of string)
+{
+	c <-= readfilecontent("/dev/user");
+}
+
+# ============================================================================
+# A tree from before agents were none
+# Its directories were the owner's alone (0700).  One a view shows
+# (/tmp/veltro/.ns, the coordinator's) is opened by the restriction: left
+# so, none could not list it, at every start for ever after.
+# ============================================================================
+testClosedTreeOpened(t: ref T)
+{
+	dirs := "/tmp/veltro" :: "/tmp/veltro/.ns" :: "/tmp/.veltro-ns" ::
+		"/tmp/.veltro-ns/shadow" :: nil;
+	for(l := dirs; l != nil; l = tl l) {
+		mkdirp(hd l);
+		d := sys->nulldir;
+		d.mode = Sys->DMDIR | 8r700;
+		if(sys->wstat(hd l, d) < 0)
+			t.fatal(sys->sprint("cannot close %s: %r", hd l));
+	}
+	result := chan of string;
+	spawn closedTreeWorker(result);
+	r := <-result;
+	if(r != "")
+		t.error(r);
+	for(l = dirs; l != nil; l = tl l) {
+		(ok, d) := sys->stat(hd l);
+		t.assert(ok >= 0 && (d.mode & 8r777) == 8r755, hd l + " is 0755 after a restriction");
+	}
+}
+
+closedTreeWorker(result: chan of string)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	caps := ref NsConstruct->Capabilities(
+		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil
+	, nil);
+	err := nsconstruct->restrictns(caps);
+	if(err != nil) {
+		result <-= sys->sprint("restrictns failed over a closed tree: %s", err);
+		return;
+	}
+	for(l := "/" :: "/tmp" :: "/tmp/veltro" :: "/tmp/veltro/.ns" :: "/tmp/veltro/scratch" :: nil; l != nil; l = tl l)
+		if(sys->open(hd l, Sys->OREAD) == nil) {
+			result <-= sys->sprint("a confined process cannot list %s: %r", hd l);
+			return;
+		}
+	result <-= "";
 }
 
 # ============================================================================
@@ -3066,7 +3327,8 @@ testEnvironmentAllowlist(t: ref T)
 # Baseline capability surface
 # Pins the intentional residual authority in /dev, /dis, /prog and /lib.
 # A campaign PASS is not this contract: these assertions inspect the namespace
-# deterministically and verify that the retained code/config views are read-only.
+# deterministically and verify that the retained code/config views cannot
+# be written.  A process's own ctl is its own; another's is not.
 # ============================================================================
 testBaselineCapabilitySurface(t: ref T)
 {
@@ -3074,6 +3336,12 @@ testBaselineCapabilitySurface(t: ref T)
 	parentpid := sys->pctl(0, nil);
 	spawn baselineCapabilityWorker(result, parentpid);
 	r := <-result;
+	if(r != "")
+		t.error(r);
+	# the owner's process is not a confined one's to stop: seen where
+	# /prog is whole (the spawn tool's call)
+	spawn otherCtlWorker(result, parentpid);
+	r = <-result;
 	if(r != "")
 		t.error(r);
 }
@@ -3091,8 +3359,8 @@ baselineCapabilityWorker(result: chan of string, parentpid: int)
 		return;
 	}
 
-	if(!samenames(lsnames("/dev"), "cons" :: "null" :: "time" :: nil)) {
-		result <-= "/dev contains authority outside cons, null and time";
+	if(!samenames(lsnames("/dev"), "cons" :: "null" :: "time" :: "user" :: nil)) {
+		result <-= "/dev contains authority outside cons, null, time and user";
 		return;
 	}
 	if(!samenames(lsnames("/dis"), "lib" :: "veltro" :: nil)) {
@@ -3119,16 +3387,21 @@ baselineCapabilityWorker(result: chan of string, parentpid: int)
 
 	readonly := array[] of {
 		"/dev/time",
+		"/dev/user",
 		"/dis/veltro/tools/read.dis",
 		"/lib/veltro/system.txt",
-		sys->sprint("/prog/%d/ctl", selfpid),
 	};
 	for(i := 0; i < len readonly; i++) {
 		fd := sys->open(readonly[i], Sys->OWRITE);
-		if(fd != nil) {
-			result <-= "baseline capability accepted a write open: " + readonly[i];
+		if(fd != nil && sys->fprint(fd, "0") >= 0) {
+			result <-= "baseline capability accepted a write: " + readonly[i];
 			return;
 		}
+	}
+	# its own process is its own to stop
+	if(sys->open(sys->sprint("/prog/%d/ctl", selfpid), Sys->OWRITE) == nil) {
+		result <-= sys->sprint("a confined process cannot open its own ctl: %r");
+		return;
 	}
 
 	(keyok, nil) := sys->stat("/lib/veltro/keys/ns-secret-canary");
@@ -3219,13 +3492,34 @@ environmentAllowlistWorker(result: chan of string)
 		result <-= "inherited environment secret remains visible";
 		return;
 	}
-	# VELTRO_SESSION is the agent's to read, not to change
-	if(sys->open("/env/VELTRO_SESSION", Sys->OWRITE) != nil) {
-		result <-= "VELTRO_SESSION is writable after restriction";
-		return;
-	}
+	# its own to write (a call's is a copy: NEWENV), not to add to
 	if(sys->create("/env/INFERNODE_NS_NEW", Sys->OWRITE, 8r600) != nil) {
 		result <-= "a confined program could make an environment variable";
+		return;
+	}
+	result <-= "";
+}
+
+otherCtlWorker(result: chan of string, parentpid: int)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	mkdirp("/tmp/veltro/.ns");
+	caps := ref NsConstruct->Capabilities(
+		"spawn" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil
+	, nil);
+	err := nsconstruct->restricttoolns(caps);
+	if(err != nil) {
+		result <-= sys->sprint("restricttoolns failed: %s", err);
+		return;
+	}
+	ctl := sys->sprint("/prog/%d/ctl", parentpid);
+	if(sys->stat(ctl).t0 < 0) {
+		result <-= "the spawn tool's call does not see the owner's process";
+		return;
+	}
+	if(sys->open(ctl, Sys->OWRITE) != nil) {
+		result <-= "a confined process opened the owner's process's ctl for writing";
 		return;
 	}
 	result <-= "";
@@ -3382,6 +3676,10 @@ init(nil: ref Draw->Context, args: list of string)
 
 	# Run tests
 	run("RestrictDir", testRestrictDir);
+	run("RestrictDirAsNone", testRestrictDirAsNone);
+	run("ConfinedIsNone", testConfinedIsNone);
+	run("ConfinedStandIn", testConfinedStandIn);
+	run("ClosedTreeOpened", testClosedTreeOpened);
 	run("RestrictDirExclusion", testRestrictDirExclusion);
 	run("BindReplaceIdempotent", testBindReplaceIdempotent);
 	run("RestrictNs", testRestrictNs);

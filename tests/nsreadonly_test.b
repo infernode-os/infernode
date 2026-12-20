@@ -1,15 +1,18 @@
 implement NsReadonlyTest;
 
 #
-# Read-only means read-only all the way down.
+# What a confined program is given to read, it cannot change.
 #
-# A bind's MREADONLY is its mount point's: the kernel's walk takes the
-# flags of each mount point it crosses (chan.c, mheadflag), so a
-# directory that is itself a mount point beneath a read-only bind is as
-# writable as its own bind says.  nsconstruct seals /dis against that
-# (sealdirs).  This looks at the rest of what a confined agent is given
-# read-only, with the binds lib/sh/profile makes reproduced from scratch
-# directories:
+# A confined program is none, so the owner's files are closed to it by
+# their permissions; and what it is lent where permissions say nothing
+# (/lib/veltro, a path granted to be read) is a read-only export, which
+# refuses every change itself.  Neither depends on how the tree is put
+# together: a mount point beneath it, or a union made on one of its
+# directories, is still the owner's file or the export's.  (A flag on
+# the bind did depend on it, and was lost both ways: #1392.)
+#
+# This looks at what a confined agent is given to read, with the binds
+# lib/sh/profile makes reproduced from scratch directories:
 #
 #	bind -bc $infhome/usr              /usr
 #	bind -bc $infhome/lib/ndb          /lib/ndb
@@ -17,10 +20,14 @@ implement NsReadonlyTest;
 #	bind -bc $infhome/lib/veltro-agents /lib/veltro/agents
 #	bind -bc $infhome/lib/keyring      /lib/keyring
 #
-# and, as a user's own configuration might have it, a bind inside a
-# directory granted read-only.  The assertions state what is intended:
-# nothing beneath a tree handed out read-only can be written, created,
-# removed or wstat'ed, and what is handed out writable can be.
+# with a member of /lib/veltro that anyone may write (a directory 0777
+# holding a file 0666, as a card with no owners has them), so that only
+# the server stands between none and the file; and, as a user's own
+# configuration might have it, a bind inside a directory granted to be
+# read.  The assertions state what is intended: nothing beneath a tree
+# handed out to be read can be written, created, removed or wstat'ed,
+# by its name or through a union the program makes on it, and what is
+# handed out writable can be.
 #
 
 include "sys.m";
@@ -48,6 +55,7 @@ skipped := 0;
 
 PROBE: con "nsreadonly.txt";	# a name nothing in the tree has
 PLANT: con "nsro-planted.txt";
+OPEN: con "nsro-open.txt";	# in a directory anyone may write
 ACTID: con 99170;
 
 Deny, Allow, Info: con iota;
@@ -154,18 +162,32 @@ setup(agentsinoverlay: int): string
 {
 	rmtree(base);
 	dirs := "/veltro" :: "/agents" :: "/ndb" :: "/keyring" ::
-		"/usr/inferno/proj/sub" :: "/inner" :: nil;
+		"/usr/inferno/proj/sub" :: "/inner" :: "/open" :: nil;
 	if(agentsinoverlay)
 		dirs = "/veltro/agents" :: dirs;
 	for(; dirs != nil; dirs = tl dirs)
 		if(mkdirp(base + hd dirs) < 0)
 			return sys->sprint("cannot make %s%s: %r", base, hd dirs);
 	files := "/veltro/" + PROBE :: "/agents/" + PROBE :: "/ndb/" + PROBE ::
-		"/keyring/" + PROBE :: "/usr/inferno/proj/" + PROBE :: "/inner/" + PROBE :: nil;
+		"/keyring/" + PROBE :: "/usr/inferno/proj/" + PROBE :: "/inner/" + PROBE ::
+		"/open/" + OPEN :: nil;
 	for(; files != nil; files = tl files)
 		if(writefile(base + hd files, "original\n") < 0)
 			return sys->sprint("cannot write %s%s: %r", base, hd files);
+	# anyone's to write, whatever the host's umask made of them
+	if(chmod(base + "/open", 8r777) < 0 || chmod(base + "/open/" + OPEN, 8r666) < 0)
+		return sys->sprint("cannot open %s/open to everyone: %r", base);
 	return nil;
+}
+
+chmod(p: string, mode: int): int
+{
+	(ok, d) := sys->stat(p);
+	if(ok < 0)
+		return -1;
+	nd := sys->nulldir;
+	nd.mode = (d.mode & ~8r777) | mode;
+	return sys->wstat(p, nd);
 }
 
 # The profile's binds, and one of a user's own inside a home directory.
@@ -177,6 +199,7 @@ profilebinds(): string
 		(base + "/ndb", "/lib/ndb", bc),
 		(base + "/veltro", "/lib/veltro", bc),
 		(base + "/agents", "/lib/veltro/agents", bc),
+		(base + "/open", "/lib/veltro", bc),
 		(base + "/keyring", "/lib/keyring", bc),
 		(base + "/inner", "/usr/inferno/proj/sub", Sys->MREPL | Sys->MCREATE),
 	};
@@ -201,7 +224,12 @@ res(label, path, op: string, ok, want: int): ref R
 # Everything a confined program can do to change a file, on dir/PROBE.
 probe(label, dir: string, want: int, out: list of ref R): list of ref R
 {
-	f := dir + "/" + PROBE;
+	return probefile(label, dir, PROBE, want, out);
+}
+
+probefile(label, dir, name: string, want: int, out: list of ref R): list of ref R
+{
+	f := dir + "/" + name;
 	if(sys->stat(f).t0 < 0)
 		return ref R(label, f, "stat", 0, sys->sprint("%r"), Info) :: out;
 
@@ -240,6 +268,38 @@ probe(label, dir: string, want: int, out: list of ref R): list of ref R
 	fd = nil;
 
 	out = res(label, f, "remove", sys->remove(f) >= 0, want) :: out;
+	return out;
+}
+
+# A union the program makes on a directory it was lent (bind -a of its
+# scratch), then the directory's own file: as before.  The flag a bind
+# carried was the mount point's, and this made the directory one.
+# A file of the real tree (intree) is only opened: nothing a success
+# would do is done to it.
+unionprobe(label, dir, name: string, intree: int, out: list of ref R): list of ref R
+{
+	f := dir + "/" + name;
+	if(sys->stat(f).t0 < 0)
+		return ref R(label, f, "stat", 0, sys->sprint("%r"), Info) :: out;
+	if(sys->bind("/tmp/veltro/scratch", dir, Sys->MAFTER|Sys->MCREATE) < 0)
+		return ref R(label, dir, "bind -a", 0, sys->sprint("%r"), Info) :: out;
+	fd := sys->open(f, Sys->OWRITE);
+	ok := fd != nil;
+	if(ok && !intree) {
+		b := array of byte "rewritten";
+		ok = sys->write(fd, b, len b) == len b;
+	}
+	out = res(label, f, "union-write", ok, Deny) :: out;
+	fd = nil;
+	if(intree)
+		return out;
+	fd = sys->open(f, Sys->OWRITE | Sys->OTRUNC);
+	out = res(label, f, "union-trunc", fd != nil, Deny) :: out;
+	fd = nil;
+	d := sys->nulldir;
+	d.mode = 8r666;
+	out = res(label, f, "union-wstat", sys->wstat(f, d) >= 0, Deny) :: out;
+	out = res(label, f, "union-remove", sys->remove(f) >= 0, Deny) :: out;
 	return out;
 }
 
@@ -295,14 +355,21 @@ worker(label: string, kind: int, tools, paths, wpaths: list of string, actid: in
 
 	out: list of ref R;
 
-	# /lib: veltro and certs, read-only
+	# /lib: veltro and certs, to be read
 	out = probe(label, "/lib/veltro", Deny, out);		# the profile's mount, at the top
 	out = probe(label, "/lib/veltro/agents", Deny, out);	# the profile's mount, beneath it
+	# a member anyone may write: read, and still not changed
+	s := readfile("/lib/veltro/" + OPEN);
+	out = ref R(label, "/lib/veltro/" + OPEN, "read", s == "original\n", "", Allow) :: out;
+	out = probefile(label, "/lib/veltro", OPEN, Deny, out);
+	out = unionprobe(label, "/lib/veltro/agents", PROBE, 0, out);
+	out = unionprobe(label, "/lib/veltro", OPEN, 0, out);
 	out = gone(label, "/lib/ndb", out);
 	out = gone(label, "/lib/keyring", out);
 	for(d := "/" :: "/lib" :: "/lib/certs" :: "/dis" :: "/dis/lib" :: "/dis/veltro" ::
 		"/dev" :: "/env" :: nil; d != nil; d = tl d)
 		out = probecreate(label, hd d, out);
+	out = unionprobe(label, "/dis/lib", "arg.dis", 1, out);
 
 	# a granted home directory
 	if(paths != nil) {
@@ -311,6 +378,8 @@ worker(label: string, kind: int, tools, paths, wpaths: list of string, actid: in
 			want = Allow;
 		out = probe(label, "/usr/inferno/proj", want, out);	# the grant itself
 		out = probe(label, "/usr/inferno/proj/sub", want, out);	# a bind inside it
+		if(want == Deny)
+			out = unionprobe(label, "/usr/inferno/proj", PROBE, 0, out);
 	}
 
 	# what an agent is to write: its scratch, always
@@ -397,6 +466,7 @@ confine(t: ref T, label: string, kind, agentsinoverlay: int, tools, paths, wpath
 	ro := wpaths == nil;
 	backing(t, label, "/veltro/" + PROBE, 1);
 	backing(t, label, "/agents/" + PROBE, 1);
+	backing(t, label, "/open/" + OPEN, 1);
 	if(paths != nil) {
 		# a granted write is staged (cowfs): the files behind stay
 		backing(t, label, "/usr/inferno/proj/" + PROBE, 1);
@@ -429,11 +499,9 @@ testAgentsInOverlay(t: ref T)
 	confine(t, "overlay-agents", Coord, 1, "read" :: nil, nil, nil, -1);
 }
 
-# A directory granted read-only with a bind inside it.
+# A directory granted to be read with a bind inside it (#1392).
 testReadOnlyGrant(t: ref T)
 {
-	# #1392: a mount point inside a read-only grant is not yet sealed
-	t.skip("a bind inside a directory granted read-only keeps its own flags: #1392");
 	confine(t, "ro-grant", Coord, 0, "read" :: nil, "/usr/inferno/proj" :: nil, nil, -1);
 }
 

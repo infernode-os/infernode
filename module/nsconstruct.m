@@ -1,10 +1,14 @@
 #
 # nsconstruct.m - Namespace construction for Veltro agents (v3)
 #
-# Security Model (v3): FORKNS + bind-replace
+# Security Model (v3): FORKNS + bind-replace, as user none
 #   Fork parent namespace, then restrict directories via bind-replace (MREPL).
 #   restrictdir() replaces a directory's contents with only allowed items.
 #   This is an allowlist operation — anything not explicitly placed is invisible.
+#   That is what a confined process reaches.  What it may do to it is
+#   decided by who it is: restrictns and its kin leave their caller as
+#   none, so the owner's files are read and no more, and what is written
+#   is what a file server gives (appl/veltro/SECURITY.md).
 #
 # Capability attenuation is natural: children fork an already-restricted
 # namespace and can only narrow further.
@@ -62,16 +66,26 @@ NsConstruct: module {
 	init: fn();
 
 	# Restrict a directory to only the allowed entries.
-	# Creates a shadow dir whose entries and outer view are MREADONLY, or uses
-	# MCREATE when writable=1. Service allowlists with writable protocol files
-	# use a separate internal filtering primitive.
+	# Creates a shadow dir of the allowed entries and binds it over
+	# target; with writable=1 the binds have MCREATE, so names can be
+	# made there.  It says nothing else about writing: an entry is as
+	# writable as its owner's permissions or its server make it to the
+	# caller's user.
 	# Items not in allowed list become invisible after the bind-replace.
 	# Returns nil on success, error string on failure.
 	restrictdir: fn(target: string, allowed: list of string, writable: int): string;
 
 	# Apply the full namespace policy, including /dis, /dev, /n, /mnt,
 	# /lib, /env, /prog, /tool, activity scratch, /tmp, and root.
-	# Returns nil on success, error string on failure
+	# Returns nil on success, error string on failure.
+	#
+	# On success the calling process is none (it writes that to
+	# /dev/user), for good, and so is every process it spawns after:
+	# whatever the caller must do as the owner (write the owner's
+	# files, start a server that is to be the owner's) it does before,
+	# or in a process that does not call this.  A caller that cannot
+	# become none is refused, unless it is none already.  The same
+	# holds for restricttoolns and restrictchildns.
 	restrictns: fn(caps: ref Capabilities): string;
 
 	# Apply the model-facing tool policy. This is the same restriction as

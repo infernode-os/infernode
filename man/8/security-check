@@ -68,8 +68,7 @@ binds them, and nothing else is there; then it must be a module
 lists as an exception (a process started by one inherits its name space,
 and is held to the list by its own module's name).
 A directory's own line, which the kernel prints for the directory a union
-was made on and for one bound onto itself read-only (a confined tool's),
-counts as neither.
+was made on, counts as neither.
 Each process that fails is named, with its pid, its module and why: the
 legacy pieces bound by a program that is not an exception, the legacy pieces
 on only some of the four directories, or something else on

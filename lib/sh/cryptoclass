@@ -9,8 +9,7 @@
 # suite and proto, as legacy(2) binds them, and nothing else there; then
 # it must be a module the record lists.  Anything else there is bad.
 # A directory's own line (x bound on x: the kernel prints one for the
-# directory a union was made on, and for one bound onto itself
-# read-only, as a confined tool's are) is neither.
+# directory a union was made on) is neither.
 #
 # Names are as the kernel prints them: the hosted kernel's
 # "/dis/lib/crypt/suite", the native kernel's "dis/legacy/crypt/suite"
@@ -46,9 +45,9 @@ $1 == "bind" && incrypt(name($NF)) {
 	from = name($(NF-1))
 	d = substr(to, length("/dis/lib/crypt/") + 1)
 	four = index(" group sig suite proto ", " " d " ") > 0
-	if (four && from == to && (NF == 3 || $2 == "-R"))
+	if (four && from == to && NF == 3)
 		next
-	if (four && from == "/dis/legacy/crypt/" d && NF == 4 && ($2 == "-a" || $2 == "-aR"))
+	if (four && from == "/dis/legacy/crypt/" d && NF == 4 && $2 == "-a")
 		have[d]++
 	else
 		extra = extra "; " $0

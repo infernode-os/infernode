@@ -6530,23 +6530,20 @@ PYEOF
     vrefute "headless: nothing panics"                      "panic:"
 
     #
-    # Agent confinement, on the kernel (#1472).
+    # Agent confinement, on the kernel (#1472, #1475).
     #
-    # An agent's name space (appl/veltro/nsconstruct.b) is made of
-    # read-only binds, and until December the native kernel refused
-    # every one: os/port/lib.h's MMASK, which a bind's flags are held
-    # against, was 0x17 and left MREADONLY (0x8) out, while every
-    # emulator's lib9.h had 0x1f. The suites that would have said so ran
-    # under the emulator alone. (tests/host/mountflags_test.sh now holds
-    # the copies of the flags to one another; this holds the kernel to
-    # what they mean.)
+    # A confined agent is the user none, and what it is lent to read
+    # is a read-only export (appl/veltro/nsconstruct.b): no kernel has
+    # a read-only bind. The suites that hold an agent to that ran under
+    # the emulator alone until a board's kernel was found to take other
+    # bind flags than every emulator did (os/port/lib.h's MMASK;
+    # tests/host/mountflags_test.sh now holds the copies of the flags
+    # to one another, and this holds the kernel to what they mean).
     #
     # The same card, headless, at the console the boot leaves:
-    #   - the kernel takes a read-only bind and enforces it: a directory
-    #     bound onto itself with bind -R, then a create, an open for
-    #     write and a remove beneath it refused, a read not; before the
-    #     bind and after the unmount the same create succeeds, so it is
-    #     the bind that refused;
+    #   - newns_test's BindFlags: the kernel refuses a bind or a mount
+    #     with a flag that is none (8, which was a read-only mount) as
+    #     a bad argument, and takes the flags there are;
     #   - nsreadonly_test: read-only is read-only all the way down in a
     #     confined name space;
     #   - veltro_security_test, the restriction suite, twice. As a board
@@ -6555,7 +6552,10 @@ PYEOF
     #     /mnt or grant an entry of /n/local skip. Then in a name space
     #     with a plain /mnt holding the tree's mount points and an
     #     /n/local with a directory in it, as a hosted one has, where
-    #     none may skip.
+    #     none of those may skip. Either way the two cases that put a
+    #     stand-in for the owner's files in /tmp skip: a board's /tmp
+    #     is a memfs, which checks no user, so a fixture there shows
+    #     nothing about none.
     # The tests and all they load (nsconstruct, testing, sh, cowfs,
     # /lib/veltro, ...) are on the card, as on a board's.
     #
@@ -6611,14 +6611,8 @@ def typed(line, settle=2):
 try:
     waitfor(b"running headless", 150)
     time.sleep(5)
-    typed("mkdir /tmp/ro; echo one > /tmp/ro/f; if {echo two > /tmp/ro/g} {echo RO^CTL made} {echo RO^CTL refused}")
-    typed("if {bind -R /tmp/ro /tmp/ro} {echo RO^BIND taken} {echo RO^BIND refused}")
-    # a redirection the shell cannot open ends the line with the reason
-    typed("echo x > /tmp/ro/new")
-    typed("echo x >> /tmp/ro/f")
-    typed("if {rm /tmp/ro/g} {echo RO^REMOVE made} {echo RO^REMOVE refused}")
-    typed("echo RO^LS `{ls /tmp/ro}; echo RO^CAT `{cat /tmp/ro/f}")
-    typed("unmount /tmp/ro; if {echo x > /tmp/ro/new} {echo RO^AFTER made} {echo RO^AFTER refused}")
+    typed("/dis/tests/newns_test.dis -v; echo FLAGS^DONE", 1)
+    waitfor(b"FLAGSDONE", 60)
     typed("/dis/tests/nsreadonly_test.dis -v; echo NSRO^DONE", 1)
     waitfor(b"NSRODONE", 120)
     typed("/dis/tests/veltro_security_test.dis -v; echo VSEC^DONE", 1)
@@ -6661,15 +6655,14 @@ PYEOF
     # between <from> and <to>: what one command printed
     between() { awk -v a="$1" -v b="$2" 'index($0, b) { exit } on { print } index($0, a) { on = 1 }' <<<"$CONF"; }
 
-    OUT="$(between 'running headless' 'NSRODONE')"
-    vcheck "a file is made in a directory before it is bound read-only" "ROCTL made"
-    vcheck "the kernel takes a read-only bind (bind -R)"   "ROBIND taken"
-    vcheck "read-only bind: a create beneath it is refused" "cannot open /tmp/ro/new: mounted directory forbids creation"
-    vcheck "read-only bind: an open for write beneath it is refused" "cannot open /tmp/ro/f: permission denied"
-    vcheck "read-only bind: a remove beneath it is refused" "ROREMOVE refused"
-    vcheck "read-only bind: the directory holds what it held, and reads" "ROLS /tmp/ro/f /tmp/ro/g"
-    vcheck "read-only bind: the file was not written"      "ROCAT one"
-    vcheck "unmounted, the same create succeeds"           "ROAFTER made"
+    OUT="$(between 'running headless' 'FLAGSDONE')"
+    if grep -q -- '--- PASS: BindFlags (' <<<"$OUT"; then
+        pass "virt: the kernel refuses a bind or mount with a flag that is none (8, once a read-only mount), and takes the flags there are ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
+    else
+        fail "virt: newns_test's BindFlags did not pass in the kernel: $(grep -E -B3 -- '--- FAIL: BindFlags|cannot load' <<<"$OUT" | head -8 | tr '\n' ' ')"
+    fi
+
+    OUT="$(between 'FLAGSDONE' 'NSRODONE')"
     if grep -q -- '--- PASS: DefaultAgent (' <<<"$OUT" && grep -q -- '--- PASS: WriteToolCall (' <<<"$OUT" \
             && grep -q -- '--- PASS: ExecToolCall (' <<<"$OUT" && grep -q -- '--- PASS: AgentsInOverlay (' <<<"$OUT" \
             && grep -q -- '--- PASS: WritableGrant (' <<<"$OUT" && ! grep -q -- '--- FAIL: ' <<<"$OUT" \
@@ -6688,20 +6681,21 @@ PYEOF
         fail "virt: veltro_security_test did not pass in the kernel: $(grep -A2 -- '--- FAIL' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
     fi
     # what skips there skips for want of a fixture, and for nothing else
-    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vE 'cannot create .*fixture|/n/local is empty' | head -3)"
+    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vE 'cannot create .*fixture|/n/local is empty|the store under /tmp checks no user' | head -3)"
     if [[ -z "$oddskip" ]]; then
-        pass "virt: veltro_security_test: what skips on a board's /mnt and /n/local skips for want of a fixture ($(grep -c -- '--- SKIP: ' <<<"$OUT") cases)"
+        pass "virt: veltro_security_test: what skips on a board's /mnt, /n/local and /tmp skips for want of a fixture ($(grep -c -- '--- SKIP: ' <<<"$OUT") cases)"
     else
         fail "virt: veltro_security_test skipped a case for another reason: $(tr '\n' ' ' <<<"$oddskip")"
     fi
 
     OUT="$(between 'VSECDONE' 'VSEC2DONE')"
     vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
-    if [[ -n "$vsum" ]] && ! grep -qE -- '--- (FAIL|SKIP): ' <<<"$OUT" \
+    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vF 'the store under /tmp checks no user' | head -3)"
+    if [[ -n "$vsum" ]] && ! grep -q -- '--- FAIL: ' <<<"$OUT" && [[ -z "$oddskip" ]] \
             && grep -q -- '--- PASS: RestrictNsCalendarTool (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMailTool (' <<<"$OUT" \
             && grep -q -- '--- PASS: RestrictNsWalletGrant (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMcpDeny (' <<<"$OUT" \
             && grep -q -- '--- PASS: PathsExposure (' <<<"$OUT"; then
-        pass "virt: veltro_security_test: with a plain /mnt and an /n/local to grant from, every case runs and passes ($vsum)"
+        pass "virt: veltro_security_test: with a plain /mnt and an /n/local to grant from, every case runs and passes but the two that want a /tmp that checks users ($vsum)"
     else
         fail "virt: veltro_security_test with a plain /mnt: $(grep -A2 -E -- '--- (FAIL|SKIP)' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
     fi

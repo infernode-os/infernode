@@ -48,11 +48,11 @@ otherwise.
 | F1 | Charon's own process was not confined at all. `FORKNS`, nothing more: the parser, layout, image decoders and session files ran with the user's whole name space (`/net`, `/n/local`, factotum's mount, the keyring, every device). Only a page's script realm confined itself (`jsdom.b`). | the launcher |
 | F2 | Charon could attach any device by its `#`-name, so narrowing its name space alone would have bound nothing: `#U*` is the host's root. | `nodevices()` in `charon.b` |
 | F3 | Narrowing the user's name space (fork it, bind a staged tree over `/`) leaves every old mount in the table, unreachable by name and one kernel bug from reachable. | a new mount table (`NEWNS`) whose root is one mount |
-| F4 | A tree lent by a plain `bind` is as writable as the files' modes allow. A probe removed a file from the upload directory, and could have written `/dis`: code that the user's next command runs, outside any confinement. | every lend `-R` unless it says otherwise |
-| F5 | A host symbolic link in a lent directory was followed, by the kernel, to wherever it pointed. A page that can make Charon save a file cannot make a link, but anything else on the host can, and Uploads is where the user puts things. The guard (`devfs-posix.c`) asks whether the name space doing the file operation has given up devices, and through an export that is the exporter's. | `pctl nodevs` in the block that exports |
+| F4 | A tree lent by a plain `bind` is as writable as the files' modes allow. A probe removed a file from the upload directory, and could have written `/dis`: code that the user's next command runs, outside any confinement. | what is lent to be read (`-r`, every lend unless it says otherwise) comes from a read-only export, which refuses every change |
+| F5 | A host symbolic link in a lent directory was followed, by the kernel, to wherever it pointed. A page that can make Charon save a file cannot make a link, but anything else on the host can, and Uploads is where the user puts things. The guard (`devfs-posix.c`) asks whether the name space doing the file operation has given up devices, and through an export that is the exporter's. | `pctl nodevs` in the block that exports, whose name space the read-only export shares |
 | F6 | The environment is shared with the caller's unless it is replaced. A confined program could read the user's variables and define `fn-` shell functions that the user's shell would later run. | `pctl newenv` |
 | F7 | Charon plumbs what it downloads. A plumb port in the confined name space would hand a hostile file's name to programs outside, which open it in the user's name space. | no plumb port is lent |
-| F8 | `/dev/cons` is not needed by a browser, and reading it takes the user's typing. `/dev/time` and `/dev/user` are needed, and writing the first sets the clock. | `cons` not lent; `time`, `user`, `random` lent `-R` |
+| F8 | `/dev/cons` is not needed by a browser, and reading it takes the user's typing. `/dev/time` and `/dev/user` are needed, and writing the first sets the clock. | `cons` not lent; `time`, `user`, `random` lent `-r` |
 | F9 | With no `/dev/draw` in its name space, headless Charon bound the unscoped draw device itself, and with it the screen and every program's images. | a draw scope of its own is lent (`#i<scope>`, draw(3)) |
 | F10 | A webfs shared with other programs shares its cookie jar: the browser could read their sessions' cookies from `/mnt/web/cookies`, and they its. | the launcher starts a webfs for it |
 
@@ -66,6 +66,14 @@ exports it on a pipe. Then it mounts that pipe, stands in the tree,
 and takes a new mount table and a new environment. The command it
 runs has one mount as its root. Behind the mount is a name space it
 has no name for.
+
+What is lent to be read is read-only whatever the files' own modes,
+and no bind is asked to remember that: those names are bound into a
+second tree, which `post -r` (post(1)) serves as a read-only export
+(`Sys->EXPREADONLY`), and the tree lent takes them from a mount of that
+export. The export refuses a create, a write, a remove and a wstat
+itself, at any depth and across whatever is mounted beneath. `post`
+is killed when the launcher's processes have gone.
 
 **Charon** calls `pctl(NODEVS)` once, after its display, its webfs and
 its session's post in `#s` exist and before the first page is fetched
@@ -165,6 +173,18 @@ Not closed. Each is a decision, or work that is not in this change.
 - **The tree's own directories are writable**, up to the memfs's
   megabyte: a confined program can make `/newname` or `/dev/x`. It
   gains nothing by it, since nothing else looks there.
+- **The launcher's servers outlast the browser.** Its webfs shares the
+  launcher's first name space, which keeps the mount of the tree and
+  the directory the launcher stood in; so the export never sees its
+  client go, and it, the two memfs, webfs, and `post` with its watcher
+  stay until the emulator ends or their group is killed. Nothing can
+  reach them (the posted file is the user's, in `#s`, under a name
+  made from the launcher's pid).
+- **A read through the read-only export is relayed twice**: by the
+  launcher's export and by `post`, whose connections pass through a
+  Limbo relay. The launcher takes some 20 ms longer to start a command
+  for it (75 ms where it took 55); an `export` that could itself be
+  read-only would need no `post`.
 - **Open files are inherited.** The command has the launcher's
   standard output and error, so that its diagnostics are seen. A
   caller that holds other descriptors open passes them on; `sh` cannot

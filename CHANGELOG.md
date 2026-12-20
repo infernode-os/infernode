@@ -46,6 +46,22 @@ All notable changes to InferNode are documented in this file.
   changing the mode of its files. The host owner now opens any process's
   files as their owner, on the emulator and the native kernel; another
   user is refused as before (prog(3)).
+- **`bind -R` and `mount -R` are gone**, and with them the `R` of a
+  name space file (namespace(6)) and `Sys->MREADONLY`: there is no
+  read-only bind or mount, as Inferno and Plan 9 have none. The flag
+  was this system's own (0.4.0), kept in the kernel's mount table, and
+  was lost beneath mount points and unions (#1392, #1472). A bind or
+  mount with it is now a usage error at the shell and `bad arg in
+  system call` from the kernel, on the emulator and on a board. To
+  offer a tree that cannot be changed, export it read-only and mount
+  that: `post -r name dir &` then `mount -A '#sname/fs' there`
+  (post(1)), or `Sys->EXPREADONLY` from Limbo (sys-export(2)); the
+  export refuses every change, at any depth, whoever asks. To keep a
+  program from changing your files, run it as another user (`none`),
+  as a confined agent is. What used the flag has changed with it: the fonts
+  rcpu lends a 9front program, what Charon's launcher
+  (`/lib/charon/confine`) lends to be read, and what a page's script
+  realm may read each come from a read-only export (#1475).
 
 - **CNSA 2.0 by construction of the name space, on every machine by
   default.** The cryptography a program can use is the set of pieces its

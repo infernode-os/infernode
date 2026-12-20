@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 #
 # mountflags.py -- every copy of the mount flags in the tree (MREPL,
-# MBEFORE, MAFTER, MCREATE, MREADONLY, MCACHE and their masks MORDER
-# and MMASK), checked against module/sys.m.
+# MBEFORE, MAFTER, MCREATE, MCACHE and their masks MORDER and MMASK),
+# checked against module/sys.m.
 #
 #   tools/mountflags.py --check     exit 1 if a rule below is broken
 #   tools/mountflags.py --list      each copy and its values
@@ -13,17 +13,19 @@
 # native kernels, include/kern.h for the host's tools. There are some
 # two dozen copies and no compiler sees two of them together. A bind's
 # flags are refused unless they are within MMASK, so a copy whose MMASK
-# leaves a flag out refuses every bind that has it. That happened:
-# os/port/lib.h had MMASK 0x17, without MREADONLY (0x8), so the native
-# kernel refused every read-only bind, which agent confinement
-# (appl/veltro/nsconstruct.b) is made of, while every emulator took
-# them. The rules:
+# leaves a flag out refuses every bind that has it, and one whose MMASK
+# has a bit that is no flag takes a bind the others refuse. That
+# happened: a flag the emulators had (8, a read-only mount, since
+# removed: #1475) was not in os/port/lib.h's MMASK, so the native kernel
+# refused binds that every emulator took (#1472). The rules:
 #
-#   1. a header that defines any of the flags defines all six, and
+#   1. a header that defines any of the flags defines all five, and
 #      MORDER and MMASK;
 #   2. each has the value module/sys.m gives it;
-#   3. MORDER is MBEFORE|MAFTER and MMASK the OR of all six;
-#   4. a header of Limbo's constants for C (#define Sys_MREPL ...,
+#   3. MORDER is MBEFORE|MAFTER and MMASK the OR of all five;
+#   4. nothing else is defined among them, in a header or in
+#      module/sys.m: a flag that only some copies have;
+#   5. a header of Limbo's constants for C (#define Sys_MREPL ...,
 #      libinterp's) agrees with module/sys.m too.
 #
 # Headers are found by what they define, not by a list: any .h under
@@ -33,12 +35,14 @@ import os, re, sys
 
 ROOT = os.environ.get("ROOT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
-FLAGS = ["MREPL", "MBEFORE", "MAFTER", "MCREATE", "MREADONLY", "MCACHE"]
+FLAGS = ["MREPL", "MBEFORE", "MAFTER", "MCREATE", "MCACHE"]
 MASKS = ["MORDER", "MMASK"]
 SKIP = {".git", ".worktrees", "tmp", "node_modules"}
 
 DEFRE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(Sys_)?(%s)[ \t]+(\S+)' % "|".join(FLAGS + MASKS), re.M)
 CONRE = re.compile(r'^[ \t]*(%s)[ \t]*:[ \t]*con[ \t]+(\w+)[ \t]*;' % "|".join(FLAGS), re.M)
+ANYDEF = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+(\S+)', re.M)
+ANYCON = re.compile(r'^[ \t]*(\w+)[ \t]*:[ \t]*con[ \t]+([^;]+);', re.M)
 
 def lineof(src, pos):
     return src.count("\n", 0, pos) + 1
@@ -49,13 +53,21 @@ def num(s):
     except ValueError:
         return None
 
+def among(src, ours, others, known):
+    """[(name, value text, line)] defined between the first and last of ours and not known."""
+    at = [m.start() for m in ours.finditer(src)]
+    if not at:
+        return []
+    return [(m.group(1), m.group(2).strip(), lineof(src, m.start()))
+        for m in others.finditer(src, min(at), max(at)) if m.group(1) not in known]
+
 def sysm():
-    """{flag: value} from module/sys.m."""
+    """{flag: value} from module/sys.m, and what else is defined among them."""
     src = open(os.path.join(ROOT, "module", "sys.m"), errors="replace").read()
-    return {m.group(1): num(m.group(2)) for m in CONRE.finditer(src)}
+    return {m.group(1): num(m.group(2)) for m in CONRE.finditer(src)}, among(src, CONRE, ANYCON, FLAGS)
 
 def headers():
-    """[(file, {name: (value text, line)}, {Sys_ name: (value text, line)})]"""
+    """[(file, {name: (value text, line)}, {Sys_ name: (value text, line)}, [(name, value text, line)] among them)]"""
     out = []
     for d, subs, files in os.walk(ROOT):
         subs[:] = sorted(s for s in subs if s not in SKIP)
@@ -71,12 +83,15 @@ def headers():
             for m in DEFRE.finditer(src):
                 (lim if m.group(1) else c)[m.group(2)] = (m.group(3), lineof(src, m.start()))
             if c or lim:
-                out.append((os.path.relpath(p, ROOT), c, lim))
+                known = FLAGS + MASKS + ["Sys_" + n for n in FLAGS]
+                out.append((os.path.relpath(p, ROOT), c, lim, among(src, DEFRE, ANYDEF, known)))
     return out
 
 def main():
-    want = sysm()
+    want, strays = sysm()
     bad = []
+    for n, txt, line in strays:
+        bad.append("module/sys.m:%d: %s (%s) is among the mount flags, and is none of %s" % (line, n, txt, " ".join(FLAGS)))
     for n in FLAGS:
         if want.get(n) is None:
             bad.append("module/sys.m: no value for %s" % n)
@@ -90,12 +105,14 @@ def main():
         want["MMASK"] |= want[n]
     hs = headers()
     if "--list" in sys.argv:
-        for f, c, lim in hs:
+        for f, c, lim, _ in hs:
             d = c or lim
             print("%-36s %s" % (f, " ".join("%s=%s" % (n, d[n][0]) for n in FLAGS + MASKS if n in d)))
         return 0
     ncopies = 0
-    for f, c, lim in hs:
+    for f, c, lim, strays in hs:
+        for n, txt, line in strays:
+            bad.append("%s:%d: %s (%s) is among the mount flags, and module/sys.m has no such flag" % (f, line, n, txt))
         if c:
             ncopies += 1
             first = min(l for _, l in c.values())

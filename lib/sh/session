@@ -314,6 +314,19 @@ if {~ $loggedin 0} {
 	echo 'boot: continuing without factotum/secstore'
 }
 
+# Wi-Fi, now that the login has put secstore's keys in factotum: wifi(1)'s
+# auto joins the strongest network in range factotum holds a key for,
+# unless the radio is joined already (the card's join at boot, say) or a
+# supplicant is at work on a network in range.  A key kept in secstore
+# joined nothing until a person asked.  In the background: a scan and a
+# join take from seconds to a minute and a half.  A board with a radio
+# only; a hosted machine's network is its host's.
+if {~ $board 1} {
+	if {ftest -e /net/ether1/clone} {
+		{wifi auto >[2=1] | sed 's/^/boot: wifi: /'} &
+	}
+}
+
 # The interface to start: $interface if it was set, else the one chosen
 # at the login screen, else the first; and one of $interfaces
 # whichever it is.  With no login screen it is Assistant, as said

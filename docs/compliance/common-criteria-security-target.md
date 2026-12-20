@@ -136,7 +136,7 @@ isolation property such a model would rest on is, however, already machine-check
 |----|------------|
 | **A.HOST** | In hosted mode, the underlying host OS, hardware, memory allocator, and threading primitives operate correctly (this is the TCB the formal verification explicitly trusts — `formal-verification/README.md` §"Trusted Computing Base"). |
 | **A.PHYSICAL** | The platform is afforded physical protection appropriate to its data; hardware authenticators (FIDO2) are under the legitimate user's control. |
-| **A.ADMIN** | Administrators are trusted, trained, and configure the TOE per its guidance (e.g. enabling CNSA-strict mode, binding the audit service, exporting only intended subtrees). |
+| **A.ADMIN** | Administrators are trusted, trained, and configure the TOE per its guidance (e.g. keeping the core view the login profile binds, binding the audit service, exporting only intended subtrees). |
 | **A.TOOLCHAIN** | The build toolchain (Inferno-native `mk`/`limbo`, host C compiler) and the verification tools (TLC, SPIN, CBMC) are trustworthy. |
 
 ---
@@ -161,7 +161,7 @@ isolation property such a model would rest on is, however, already machine-check
 |----|-----------|
 | **OE.HOST** | The environment provides a correct host OS/hardware/allocator/threading base (A.HOST). |
 | **OE.PHYSICAL** | The environment provides physical protection and safeguards hardware authenticators (A.PHYSICAL). |
-| **OE.ADMIN** | Administrators deploy and configure the TOE per guidance — enable CNSA mode where required, bind `auditfs`, restrict exports, manage authenticator lifecycle (A.ADMIN). |
+| **OE.ADMIN** | Administrators deploy and configure the TOE per guidance — keep the core view (`/lib/sh/core`) and its list of exceptions, bind `auditfs`, restrict exports, manage authenticator lifecycle (A.ADMIN). |
 | **OE.TOOLCHAIN** | Build and verification toolchains are trustworthy (A.TOOLCHAIN). |
 
 ---
@@ -234,7 +234,7 @@ before checkpoint and factotum-held signing-key hardening are tracked, not solve
 | SFR | Element (paraphrased) | InferNode realisation | Evidence | Basis |
 |-----|-----------------------|------------------------|----------|-------|
 | **FCS_CKM.1** Key generation | Generate keys for approved algorithms. | ML-KEM-768/1024 (FIPS 203), ML-DSA-65/87 (FIPS 204), SLH-DSA-SHAKE-192s/256s (FIPS 205), plus classical (AES/ECDH/ed25519). | `libsec/mlkem.c`, `libsec/mldsa.c`, `libsec/slhdsa.c`; `CNSA-2.0.md` | Approved algorithms; **module not CMVP/CAVP validated** |
-| **FCS_CKM.2** Key establishment | Establish shared keys. | **Hybrid** X25519+ML-KEM-768 (TLS 1.3) and DH+ML-KEM (native STS), combined via SHA3-512; CNSA-strict offers SecP384r1MLKEM1024. | `appl/lib/crypt/tls.b` (`GROUP_X25519MLKEM768 = 0x11EC`, `GROUP_SECP384R1MLKEM1024 = 0x11ED`); `CNSA-2.0.md` §3.3, §4 | Configurable (default hybrid TLS with classical fallback; CNSA modes) |
+| **FCS_CKM.2** Key establishment | Establish shared keys. | **Hybrid** DH+ML-KEM-1024 (native STS, combined via SHA-512, the one form); TLS 1.3 SecP384r1MLKEM1024 alone in the core view, and for listed exceptions that first, then X25519+ML-KEM-768, with classical fallback. | `libinterp/keyring.c` (`Keyring_auth`); `appl/lib/crypt/tls.b` (`GROUP_X25519MLKEM768 = 0x11EC`, `GROUP_SECP384R1MLKEM1024 = 0x11ED`); `/lib/sh/core`; `CNSA-2.0.md` §3.3, §3.9, §4 | By construction (exceptions listed in `/lib/sh/core`) |
 | **FCS_CKM.4** Key destruction | Zeroize key material after use. | `securezero`. | `libsec/securezero.c` | By construction (call-sites: needs coverage confirmation) |
 | **FCS_COP.1(SYM)** Symmetric operation | AEAD symmetric encryption. | AES-256-GCM; ChaCha20-Poly1305. | `libsec/aesgcm.c`, `libsec/ccpoly.c` | Approved algorithms |
 | **FCS_COP.1(HASH)** Hashing | SHA-2 / SHA-3. | SHA-384/512 (`sha2.c`); SHA-3/SHAKE (`sha3.c`) — **NIST FIPS 202 known-answer vectors present**. | `libsec/sha2.c`; `libsec/sha3.c`; `tests/sha3_test.b` (22 KAT digests) | **KAT-tested (SHA-3)** |
@@ -351,9 +351,11 @@ reference-monitor property claimed in `SP800-53-controls.md`.
 - **Bounded verification.** TLA+/TLC and CBMC explore finite state spaces; unbounded proofs
   would require interactive theorem proving (Isabelle/HOL). SPIN models abstract lock
   semantics. See `formal-verification/METHODOLOGY.md` §10 "Threats to Validity".
-- **Configuration dependence.** CNSA-strict PQC, audit-service binding, export restriction,
-  and authenticator lifecycle are **operator responsibilities** (§4.2); defaults are classical
-  crypto and (unless bound) no audit sink.
+- **Configuration dependence.** Audit-service binding, export restriction, authenticator
+  lifecycle, and keeping the core view the login profile binds are **operator
+  responsibilities** (§4.2); (unless bound) there is no audit sink. The cryptography is
+  CNSA 2.0's by default, from the name space: InferNode's own protocols have CNSA 2.0's form, and TLS's exceptions are listed
+  in `/lib/sh/core`. Keyring's primitives are callable by any program (`CNSA-2.0.md` §3.11).
 
 ---
 

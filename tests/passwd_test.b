@@ -244,7 +244,7 @@ setup(): string
 	if(csk == nil)
 		return sys->sprint("can't load createsignerkey: %r");
 	{
-		csk->init(nil, "createsignerkey" :: "-a" :: "ed25519" :: "-f" :: "/keydb/signerkey" :: "signer" :: nil);
+		csk->init(nil, "createsignerkey" :: "-f" :: "/keydb/signerkey" :: "signer" :: nil);
 	} exception e {
 	"*" =>
 		return "createsignerkey: " + e;
@@ -335,12 +335,12 @@ loginproc(user, password, addr: string, res: chan of (string, ref Keyring->Authi
 certificate(owner: string): ref Keyring->Authinfo
 {
 	info := ref Keyring->Authinfo;
-	info.mysk = kr->genSK("ed25519", owner, 0);
+	info.mysk = kr->genSK("mldsa87", owner, 0);
 	info.mypk = kr->sktopk(info.mysk);
 	info.mypk.owner = owner;
 	info.mysk.owner = owner;
 	b := array of byte kr->pktostr(info.mypk);
-	info.cert = kr->sign(signer.mysk, 0, kr->sha256(b, len b, nil, nil), "sha256");
+	info.cert = kr->sign(signer.mysk, 0, kr->sha384(b, len b, nil, nil), "sha384");
 	info.spk = signer.mypk;
 	info.alpha = signer.alpha;
 	info.p = signer.p;

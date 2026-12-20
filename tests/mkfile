@@ -389,6 +389,7 @@ TARG=\
 	tls_protocol_test.dis\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
+	legacy_test.dis\
 	tlsgroup_test.dis\
 	tlssig_test.dis\
 	tlssuite_test.dis\
@@ -693,6 +694,7 @@ SYSMODULES=\
 	debug.m\
 	ics.m\
 	mickey.m\
+	legacy.m\
 
 DISBIN=$ROOT/dis/tests
 

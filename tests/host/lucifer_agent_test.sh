@@ -47,11 +47,15 @@ rm -rf "$ROOT/usr/agentloop" "$ROOT/tmp/veltro/cow" "$ROOT/tmp/veltro/scratch"
 mkdir -p "$ROOT/usr/agentloop"
 echo alpha > "$ROOT/usr/agentloop/a.txt"
 
-# boot.sh reads /lib/ndb/llm; stage one naming the scripted backend and
-# bind it over before the boot (the driver runs in the boot's shell).
-DRIVER="mkdir -p /tmp/lucindb; echo 'mode=local' > /tmp/lucindb/llm; echo 'backend=openai' >> /tmp/lucindb/llm; echo 'url=http://127.0.0.1:$PORT/v1' >> /tmp/lucindb/llm; echo 'model=mock' >> /tmp/lucindb/llm; bind -bc /tmp/lucindb /lib/ndb; skiplogon=1; run /lib/lucifer/boot.sh & sleep 45; echo '@@ status'; cat /mnt/ui/activity/0/status; echo; echo 'SCENARIO:read_system go' > /mnt/ui/activity/0/conversation/input; sleep 15; echo '@@ conversation'; for i in 0 1 2 3 4 5 6 7 8 9 { if {ftest -e /mnt/ui/activity/0/conversation/\$i} { echo msg \$i; cat /mnt/ui/activity/0/conversation/\$i; echo } }; echo '@@ msgwatch'; ps | grep Msgwatch; echo '@@ end'; echo DRIVER_DONE"
+# The login profile starts the model once, from the user's lib/ndb/llm:
+# a home of the test's own names the scripted backend, as Settings
+# writes it.  (It was bound over /lib/ndb after the profile, which worked
+# only because boot.sh started the model a second time.)
+mkdir -p "$WORK/home/.infernode/lib/ndb"
+printf 'mode=local\nbackend=openai\nurl=http://127.0.0.1:%s/v1\nmodel=mock\n' "$PORT" > "$WORK/home/.infernode/lib/ndb/llm"
+DRIVER="skiplogon=1; run /lib/lucifer/boot.sh & sleep 45; echo '@@ status'; cat /mnt/ui/activity/0/status; echo; echo 'SCENARIO:read_system go' > /mnt/ui/activity/0/conversation/input; sleep 15; echo '@@ conversation'; for i in 0 1 2 3 4 5 6 7 8 9 { if {ftest -e /mnt/ui/activity/0/conversation/\$i} { echo msg \$i; cat /mnt/ui/activity/0/conversation/\$i; echo } }; echo '@@ msgwatch'; ps | grep Msgwatch; echo '@@ end'; echo DRIVER_DONE"
 
-SDL_VIDEODRIVER=dummy OPENAI_API_KEY=test "$EMU" -c1 -pheap=1024m -pmain=1024m -pimage=1024m -g1024x768 \
+HOME="$WORK/home" SDL_VIDEODRIVER=dummy OPENAI_API_KEY=test "$EMU" -c1 -pheap=1024m -pmain=1024m -pimage=1024m -g1024x768 \
 	-r"$ROOT" /dis/sh.dis -l -c "$DRIVER" </dev/null > "$WORK/emu.log" 2>&1 &
 EMU_PID=$!
 i=0

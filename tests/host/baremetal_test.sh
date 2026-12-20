@@ -513,7 +513,7 @@ build_kernel() {
             # The login profile. sh reads it only with -l, which is what
             # osinit passes; it is what runs "load std", so without it
             # the shell has no control flow.
-            "/lib/sh/profile=$ROOT/os/init/profile"
+            "/lib/sh/profile=$ROOT/lib/sh/profile"
 
             # Enough commands to use the machine.
             #
@@ -1987,7 +1987,6 @@ SHOUT="$(shell_session "$BUILD/$PLAT-kernel.img" \
         "echo PTHROT; cat '#P/throttled'" \
         "listen 'tcp!*!17030' export / &" \
         'sleep 1; mount tcp!127.0.0.1!17030 /n/remote; echo AUTHMOUNT-$status; ls /n/remote/dis/sh.dis' \
-        'echo cnsamode on > /dev/sysctl; echo CNSALATE-$status' \
         'echo console > /dev/sysctl; echo CONSOLEARGS-$status' \
         'echo SHELL-ENDS')"
 
@@ -2076,18 +2075,9 @@ fi
 echo "  #P/throttled under QEMU: $(reply_to "$SHOUT" "echo PTHROT; cat '#P/throttled'" | grep -vx PTHROT | tr '\n' ' ')"
 
 if grep -q '^AUTHMOUNT-$' <<<"$SHOUT" && grep -q '^/n/remote/dis/sh.dis' <<<"$SHOUT"; then
-    pass "an authenticated 9P mount (Keyring->auth both ends, ML-KEM + ed25519) works on the kernel (#725)"
+    pass "an authenticated 9P mount (Keyring->auth both ends: ML-KEM-1024, ML-DSA-87) works on the kernel (#725)"
 else
     fail "authenticated 9P mount failed -- $(grep -a -E 'AUTHMOUNT|mount:|listen:|auth' <<<"$SHOUT" | head -2 | tr '\n' ' ')"
-fi
-# CNSA strict mode is the machine's, fixed before anything authenticates
-# (os/port/devcons.c): after the ML-KEM-768 mount above, turning it on
-# is refused, since the handshake's answer is already given. virt turns
-# it on before its mount, and authenticates in it.
-if grep -q 'too late, an authentication has already run without it' <<<"$SHOUT" && grep -q '^CNSALATE-..*' <<<"$SHOUT"; then
-    pass "cnsamode is refused once an authentication has run without it"
-else
-    fail "cnsamode after an authentication -- $(grep -a -E 'CNSALATE|cnsamode' <<<"$SHOUT" | head -2 | tr '\n' ' ')"
 fi
 # sysctl's console verb takes on or off: lookupcmd counts the verb, and
 # with a count of 1 "console off" was refused and a bare "console" read
@@ -3616,7 +3606,7 @@ fi
 #     The card image is the FAT16 one, attached so that #S has a card
 #     to bind and /dev/sdcard is there to take away.
 #
-BOOTSH="$ROOT/lib/lucifer/boot.sh"
+BOOTSH="$ROOT/lib/sh/session"
 NARROW=()
 while IFS= read -r l; do NARROW+=("$l"); done \
     < <(sed -n $'/^\tpctl forkns$/,/^\tbind \\/dev\\/null \\/dev\\/hostowner$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')
@@ -5355,11 +5345,8 @@ try:
     # libsec against OpenSSL's and NIST's answers on a cortex-a53, which
     # has the AES, PMULL and SHA-256 instructions the kernel then takes
     typed("/dis/tests/libsec_kat_test.dis -v", 6)
-    # CNSA strict mode on before anything authenticates, as osinit does
-    # from the card's cnsamode file: the mount below is then ML-KEM-1024
-    # both ways, on kernel stacks (the bcm2837 boot keeps ML-KEM-768)
-    typed("echo cnsamode off > /dev/sysctl; echo CNSAOFF-$status")
-    typed("echo cnsamode on > /dev/sysctl; echo CNSAON-$status")
+    # the mount below is ML-KEM-1024 both ways, on kernel stacks: there
+    # CNSA 2.0's handshake is the only one, with nothing to turn on
     typed("listen 'tcp!*!17030' export / &")
     typed("sleep 1; mount tcp!127.0.0.1!17030 /n/remote; echo AUTHMOUNT-$status; ls /n/remote/dis/sh.dis", 6)
     typed("cat /dev/sdctl")
@@ -5423,16 +5410,6 @@ vcheck "init finds the kernel link driver"         "init: ether0 is a kernel lin
 # an authenticated 9P mount, both ends on this kernel (#725; the bcm2837
 # check tells the story)
 vcheck "os/ip + keyring: an authenticated 9P mount works on the kernel (#725)" "/n/remote/dis/sh.dis"
-if tr -d '\r' <<<"$OUT" | grep -qx 'CNSAON-'; then
-    pass "cnsamode on is taken before anything has authenticated; the mount above ran in it (ML-KEM-1024)"
-else
-    fail "cnsamode on -- $(tr -d '\r' <<<"$OUT" | grep -a -E 'CNSAON|cnsamode' | head -2 | tr '\n' ' ')"
-fi
-if tr -d '\r' <<<"$OUT" | grep -q 'cnsamode: only on' && tr -d '\r' <<<"$OUT" | grep -qx 'CNSAOFF-..*'; then
-    pass "cnsamode cannot be turned off"
-else
-    fail "cnsamode off was not refused -- $(tr -d '\r' <<<"$OUT" | grep -a -E 'CNSAOFF|cnsamode' | head -2 | tr '\n' ' ')"
-fi
 # os/init/iplocktest.b, typed at the shell: the interface lock is balanced
 # after an ICMPv6 unreachable reply (#721; see the bcm2837 check for the story)
 vcheck "os/ip: the interface lock is balanced after an unanswerable IPv6 datagram (#721)" "iplocktest: PASS"
@@ -6703,6 +6680,9 @@ PYEOF
         vcheck "login: Down chooses the next interface"         "LOGIN down changed"
         vcheck "login: Up chooses the one before"               "LOGIN up back"
         vcheck "login: the first password set logs in"          "boot: logged in"
+        # the login screen loads keys into, and saves through, a factotum
+        # the board did not have: it said "logged in" and saved nothing
+        vcheck "login: a factotum takes the account and saves its keys" "logon: secstore save-back enabled"
         vcheck "login: the interface chosen, Desktop, is started" "boot: interface Desktop"
         if grep -qE '[[:space:]]Wm(\[\$Sys\])?[[:space:]]*$' <<<"$OUT"; then
             pass "virt: login: the Desktop is wm/wm"

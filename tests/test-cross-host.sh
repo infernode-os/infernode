@@ -7,11 +7,11 @@
 #
 # The local machine (macOS) acts as the client.  A remote machine
 # (Linux ARM64, e.g. Jetson) acts as the server, exporting its root
-# namespace over Ed25519-authenticated 9P.
+# namespace over ML-DSA-87-authenticated 9P.
 #
 #   Local (macOS)                        Remote (Linux ARM64)
 #   ┌──────────┐    ZeroTier VPN    ┌──────────────────┐
-#   │ emu      │ ──[Ed25519 auth]──>│ emu              │
+#   │ emu      │ ──[ML-DSA-87 auth]──>│ emu              │
 #   │ (client) │   [encrypted 9P]   │ listen + export /│
 #   └──────────┘                    └──────────────────┘
 #
@@ -19,7 +19,7 @@
 #   - SSH access to the remote host (e.g. ssh hephaestus)
 #   - ZeroTier or other network connectivity between hosts
 #   - InferNode checked out and built on both machines
-#   - Shared Ed25519 key (copied automatically if missing)
+#   - Shared ML-DSA-87 key (copied automatically if missing)
 #
 # Usage:
 #   ./tests/test-cross-host.sh                         # run with defaults
@@ -205,17 +205,17 @@ echo -e "${BOLD}Phase 2: Key Generation & Distribution${NC}"
 if [[ -f "$KEYFILE" ]] && [[ "$FORCE_KEYS" -eq 0 ]]; then
 	pass "Local key exists: $KEYFILE (use -f to regenerate)"
 else
-	info "Generating Ed25519 self-signed key..."
+	info "Generating ML-DSA-87 self-signed key..."
 	mkdir -p "$(dirname "$KEYFILE")"
 	timeout 30 "$EMU" -r"$ROOT" /dis/auth/createsignerkey.dis \
-		-a ed25519 -f /usr/inferno/keyring/default testnode \
+		-f /usr/inferno/keyring/default testnode \
 		</dev/null >/dev/null 2>&1 || true
 
 	if [[ ! -f "$KEYFILE" ]] || [[ ! -s "$KEYFILE" ]]; then
 		fail "Key file not created: $KEYFILE"
 		exit 1
 	fi
-	pass "Ed25519 key generated"
+	pass "ML-DSA-87 key generated"
 fi
 
 # Copy key to remote if missing or forced
@@ -300,7 +300,7 @@ fi
 # ── Test 2: Authenticated mount with the secure default ──
 
 echo ""
-echo "  Test 2: Authenticated, protected mount (Ed25519, AES-256/SHA-256)"
+echo "  Test 2: Authenticated, protected mount (ML-DSA-87, AES-256-GCM)"
 
 OUTPUT=$(run_emu 45 "mount -C aes_256_gcm -k /usr/inferno/keyring/default tcp!${REMOTE_ADDR}!${SERVER_PORT} /n/remote; cat /n/remote/dev/sysname" 2>&1) || true
 info "  Output: $OUTPUT"

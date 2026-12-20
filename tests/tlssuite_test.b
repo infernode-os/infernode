@@ -223,8 +223,12 @@ testPresent(t: ref T)
 		}
 		t.assert(found, k.name + " is in " + Tlssuite->DIR);
 	}
-	# CNSA mode's list names pieces that are there
-	t.assertseq(Tlssuite->CNSA, "aes-256-gcm-sha384", "CNSA mode's suites");
+	# CNSA's suite (RFC 9151), the one the core holds, is there
+	cnsa := 0;
+	for(j = 0; j < len known; j++)
+		if(known[j].name == "aes-256-gcm-sha384")
+			cnsa = 1;
+	t.assert(cnsa, "CNSA's suite, aes-256-gcm-sha384, is built");
 }
 
 # what is sealed is opened, at every length that matters, and is as

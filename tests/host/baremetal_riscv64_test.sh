@@ -190,7 +190,7 @@ build_kernel() {
         "/dis/sh/std.dis=$ROOT/dis/sh/std.dis"
         "/dis/sh/expr.dis=$ROOT/dis/sh/expr.dis"
         "/dis/sh/string.dis=$ROOT/dis/sh/string.dis"
-        "/lib/sh/profile=$ROOT/os/init/profile"
+        "/lib/sh/profile=$ROOT/lib/sh/profile"
         "/dis/cd.dis=$ROOT/dis/cd.dis"
         "/dis/date.dis=$ROOT/dis/date.dis"
         "/dis/ps.dis=$ROOT/dis/ps.dis"

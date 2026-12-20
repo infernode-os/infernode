@@ -2,6 +2,20 @@
 
 ## Context
 
+> **Since 2026-12-18 CNSA 2.0 comes from the name space, on every machine,
+> phones included, and the mode flag is removed.** `CNSAMODE`, `CNSATLS`,
+> `/env/cnsamode`, `/env/cnsatls`, a board's `/n/dos/cnsamode`, the native
+> kernel's `cnsamode on` and the apps' `setenv("CNSAMODE")` are gone.
+> InferNode's own protocols have one form, the one the mode used to choose
+> (ML-KEM-1024, ML-DSA-87 over SHA-384, AES-256-GCM, 3072-bit groups), and
+> TLS speaks what its name space holds: the login profile binds CNSA 2.0's
+> pieces alone (`/lib/sh/core`), and programs that must reach other peers are
+> listed exceptions (legacy(2)). See
+> [compliance/CNSA-2.0.md](compliance/CNSA-2.0.md). Where the records below say
+> a machine was in CNSA mode, every machine now has that form; they are kept
+> as they were made.
+
+
 #1337 proposes the existing InferNode phone apps (`emu/iOS`, `emu/Android`,
 `android-app/`) as peers in a grid. Decided so far: authentication first,
 sensors second, everything else (sdg, NAT rendezvous, USB gadget, engines)
@@ -71,6 +85,7 @@ pieces work before a phone is involved.
 - `boot.sh` (~238-239) keeps `interfaces=(Assistant)` on phones for now.
 
 ### 1.3 CNSA mode, strict
+*Superseded (2026-12-18): the phone is CNSA 2.0 by its name space, with nothing to set; see the note at the top.*
 - `setenv("CNSAMODE","1",1)` before `emu_run`: iOS in `main()` of
   `main_ios_gui.m`; Android in `SDL_main`
   (`android-app/app/src/main/cpp/jni-emu.c:356`). `emu/port/main.c:398-419`

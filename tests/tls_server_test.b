@@ -40,6 +40,10 @@ include "pkcs.m";
 include "x509.m";
 	x509: X509;
 
+include "tlsgroup.m";
+include "tlssig.m";
+include "tlssuite.m";
+
 TLSServerTest: module
 {
 	init: fn(nil: ref Draw->Context, args: list of string);
@@ -389,17 +393,6 @@ contains(s, t: string): int
 	return 0;
 }
 
-setenv(name, val: string)
-{
-	if(val == nil) {
-		sys->remove("/env/" + name);
-		return;
-	}
-	fd := sys->create("/env/" + name, Sys->OWRITE, 8r600);
-	if(fd != nil)
-		sys->fprint(fd, "%s", val);
-}
-
 cnsaserverconfig(t: ref T): ref ServerConfig
 {
 	(key, err) := tls->eckey(hex(N_SRVKEY8));
@@ -440,33 +433,142 @@ testP384(t: ref T)
 	t.assert(same(readn(sc, len m), m), "data under a P-384 certificate");
 }
 
-# CNSA mode is one switch, the server's as the client's:
-# /env/cnsamode (or the machine's CNSAMODE, or /env/cnsatls)
-testCNSAMode(t: ref T)
+# CNSA 2.0's pieces alone in each of TLS's three directories, as the
+# common profile binds them (the core).  Nothing is switched: a TLS and
+# an X509 loaded in that name space have those pieces and no others.
+corepieces(): array of (string, list of string)
 {
-	if(sys->stat("/env").t0 < 0)
-		t.skip("no /env");
-	setenv("cnsamode", "1");
-	{
-		cnsamode(t);
-	} exception e {
-	"*" =>
-		setenv("cnsamode", nil);
-		raise e;
-	}
-	setenv("cnsamode", nil);
+	return array[] of {
+		(Tlsgroup->DIR, "secp384r1mlkem1024" :: nil),
+		(Tlssig->DIR, "ecdsa-p384-sha384" :: "ecdsa-p384-sha512" :: "rsa-pkcs1-sha384-3072" ::
+			"rsa-pkcs1-sha512-3072" :: "rsa-pss-sha384-3072" :: nil),
+		(Tlssuite->DIR, "aes-256-gcm-sha384" :: nil),
+	};
 }
 
-cnsamode(t: ref T)
+copyfile(src, dst: string): string
 {
-	# a P-256 server does not start: refused before anything is read
+	f := sys->open(src, Sys->OREAD);
+	if(f == nil)
+		return sys->sprint("open %s: %r", src);
+	o := sys->create(dst, Sys->OWRITE, 8r644);
+	if(o == nil)
+		return sys->sprint("create %s: %r", dst);
+	buf := array [8192] of byte;
+	while((n := sys->read(f, buf, len buf)) > 0)
+		if(sys->write(o, buf, n) != n)
+			return sys->sprint("write %s: %r", dst);
+	if(n < 0)
+		return sys->sprint("read %s: %r", src);
+	return nil;
+}
+
+# In this process's name space (forked first): the core pieces alone
+# under the three directories, and a TLS and an X509 loaded there as
+# tls and x509.  The scratch directories are returned for removal.
+corens(): (list of string, string)
+{
+	if(sys->pctl(Sys->FORKNS, nil) < 0)
+		return (nil, sys->sprint("pctl FORKNS: %r"));
+	cp := corepieces();
+	dirs: list of string;
+	for(i := 0; i < len cp; i++) {
+		(piecedir, names) := cp[i];
+		dir := sys->sprint("/tmp/tlscore.%d.%d", sys->pctl(0, nil), i);
+		if(sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755) == nil)
+			return (dirs, sys->sprint("mkdir %s: %r", dir));
+		dirs = dir :: dirs;
+		for(l := names; l != nil; l = tl l)
+			if((e := copyfile(piecedir + "/" + hd l + ".dis", dir + "/" + hd l + ".dis")) != nil)
+				return (dirs, e);
+		if(sys->bind(dir, piecedir, Sys->MREPL) < 0)
+			return (dirs, sys->sprint("bind %s %s: %r", dir, piecedir));
+	}
+	tls = load TLS TLS->PATH;
+	if(tls == nil)
+		return (dirs, sys->sprint("load TLS: %r"));
+	if((e := tls->init()) != nil)
+		return (dirs, e);
+	x509 = load X509 X509->PATH;
+	if(x509 == nil)
+		return (dirs, sys->sprint("load X509: %r"));
+	if((e = x509->init()) != nil)
+		return (dirs, e);
+	return (dirs, nil);
+}
+
+uncore(dirs: list of string)
+{
+	for(; dirs != nil; dirs = tl dirs) {
+		(nil, d) := readdirnames(hd dirs);
+		for(; d != nil; d = tl d)
+			sys->remove(hd dirs + "/" + hd d);
+		sys->remove(hd dirs);
+	}
+}
+
+readdirnames(dir: string): (int, list of string)
+{
+	fd := sys->open(dir, Sys->OREAD);
+	if(fd == nil)
+		return (-1, nil);
+	l: list of string;
+	for(;;) {
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			l = d[i].name :: l;
+	}
+	return (0, l);
+}
+
+# A check run in a process whose name space is the core: what it
+# raised, if anything, comes back as an error of the test's
+incore(t: ref T, check: ref fn(t: ref T))
+{
+	r := chan of string;
+	spawn incore0(t, check, r);
+	if((e := <-r) != nil && e != "fail:fatal")
+		t.error(e);
+}
+
+incore0(t: ref T, check: ref fn(t: ref T), r: chan of string)
+{
+	(otls, ox509) := (tls, x509);
+	dirs: list of string;
+	e: string;
+	{
+		(dirs, e) = corens();
+		if(e == nil)
+			check(t);
+	} exception ex {
+	"*" =>
+		e = ex;
+	}
+	(tls, x509) = (otls, ox509);
+	uncore(dirs);
+	r <-= e;
+}
+
+# The server's and the client's TLS in the core: a P-256 server has no
+# scheme to sign with and does not start; a core client and server
+# agree on the hybrid, TLS 1.3 and AES-256 whatever the server would
+# rather; a P-384 client certificate is taken, a P-256 key not signed
+# with
+testCore(t: ref T)
+{
+	incore(t, core);
+}
+
+core(t: ref T)
+{
 	p := array[2] of ref Sys->FD;
 	sys->pipe(p);
 	(nil, err) := tls->server(p[1], serverconfig(t));
-	t.assert(contains(err, "not P-384"), "a P-256 server refused in CNSA mode: " + err);
-	t.assert(contains(tls->checkserver(serverconfig(t)), "CNSA"), "and checkserver says so");
+	t.assert(contains(err, "no signature scheme"), "a P-256 server does not start in the core: " + err);
+	t.assertnotnil(tls->checkserver(serverconfig(t)), "and checkserver says so");
 
-	# a CNSA client and a CNSA server: the hybrid, TLS 1.3, AES-256
 	(cc, sc) := connect(t, cnsaserverconfig(t), cnsaclientconfig());
 	t.asserteq(cc.group, CNSAHYB, "SecP384r1MLKEM1024");
 	t.asserteq(cc.version, TLS->TLS13, "TLS 1.3");
@@ -474,16 +576,15 @@ cnsamode(t: ref T)
 	t.asserteq(sc.suite, AES256, "the server's the same");
 	m := pattern(30000, 9);
 	spawn writer(sc, m, chan[1] of int);
-	t.assert(same(readn(cc, len m), m), "data under CNSA mode");
+	t.assert(same(readn(cc, len m), m), "data in the core");
 
-	# the server's suite preference cannot take it out of the mode
+	# the server's preference names suites that are not there
 	scfg := cnsaserverconfig(t);
 	scfg.suites = AES128 :: CHACHA :: nil;
 	(cc, nil) = connect(t, scfg, cnsaclientconfig());
 	t.asserteq(cc.suite, AES256, "AES-256 whatever the server's preference");
 
-	# client certificates in the mode: a P-384 one from the CA, and the
-	# CertificateRequest asking for SHA-384 schemes alone
+	# client certificates: a P-384 one from the CA taken
 	scfg = cnsaserverconfig(t);
 	scfg.clientroots = hex(N_CA) :: nil;
 	ccfg := cnsaclientconfig();
@@ -492,7 +593,7 @@ cnsamode(t: ref T)
 	(nil, sc) = connect(t, scfg, ccfg);
 	t.assert(sc.peercerts != nil, "a P-384 client certificate taken");
 	t.assertseq(tls->certcn(hd sc.peercerts), "cnsa-client", "its name");
-	# a P-256 one: the client in the mode will not send it
+	# a P-256 key: no scheme there signs with it
 	ccfg.clientcert = hex(C_GOOD);
 	(ccfg.clientkey, nil) = tls->p256key(hex(K_GOOD));
 	p = array[2] of ref Sys->FD;
@@ -503,31 +604,36 @@ cnsamode(t: ref T)
 	(nil, cerr) := tls->client(p[0], ccfg);
 	p[0] = nil;
 	r := <-rc;
-	# the server asks for SHA-384 schemes alone (and a client in the
-	# mode would not sign with P-256 if it asked for more)
-	t.assert(contains(cerr, "0x0403") || contains(cerr, "not P-384"), "a P-256 client key not sent in the mode: " + cerr);
+	t.assertnotnil(cerr, "a P-256 client key not signed with in the core: " + cerr);
 	t.assertnotnil(r.err, "and the server has no client: " + r.err);
 }
 
-# X.509 paths held to CNSA's algorithms (Usage_CNSA)
-testCNSAChains(t: ref T)
+# X.509 paths in the core: a signature over SHA-256 or by P-256 has no
+# scheme there; a P-256 leaf under a P-384 CA is a path (its key is
+# TLS's to refuse, at the CertificateVerify); outside the core all are
+# taken
+testCoreChains(t: ref T)
 {
 	now := 1800000000;
 	srv := X509->Usage_ServerAuth;
-	cn := srv | X509->Usage_CNSA;
-	(ok, err) := x509->verify_certchain_roots(hex(N_SRV) :: nil, hex(N_CA) :: nil, nil, now, cn);
+	(ok, err) := x509->verify_certchain_roots(hex(N_SRV256) :: nil, hex(N_CA) :: nil, nil, now, srv);
+	t.assert(ok, "P-384 over SHA-256 taken outside the core: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(C_GOOD) :: nil, hex(C_CA) :: nil, nil, now, X509->Usage_ClientAuth);
+	t.assert(ok, "a P-256 chain over SHA-256 taken outside the core: " + err);
+	incore(t, corechains);
+}
+
+corechains(t: ref T)
+{
+	now := 1800000000;
+	srv := X509->Usage_ServerAuth;
+	(ok, err) := x509->verify_certchain_roots(hex(N_SRV) :: nil, hex(N_CA) :: nil, nil, now, srv);
 	t.assert(ok, "P-384 over SHA-384 to a P-384 root: " + err);
 	(ok, err) = x509->verify_certchain_roots(hex(N_SRV256) :: nil, hex(N_CA) :: nil, nil, now, srv);
-	t.assert(ok, "the same over SHA-256 outside the mode: " + err);
-	(ok, err) = x509->verify_certchain_roots(hex(N_SRV256) :: nil, hex(N_CA) :: nil, nil, now, cn);
-	t.assert(!ok && contains(err, "SHA-384"), "over SHA-256 refused in the mode: " + err);
-	(ok, err) = x509->verify_certchain_roots(hex(N_P256) :: nil, hex(N_CA) :: nil, nil, now, cn);
-	t.assert(!ok && contains(err, "P-384"), "a P-256 leaf refused in the mode: " + err);
-	(ok, err) = x509->verify_certchain_roots(hex(N_P256) :: nil, hex(N_CA) :: nil, nil, now, srv);
-	t.assert(ok, "and taken outside it: " + err);
-	(ok, err) = x509->verify_certchain_roots(hex(C_GOOD) :: nil, hex(C_CA) :: nil, nil, now, X509->Usage_ClientAuth | X509->Usage_CNSA);
-	t.assert(!ok && contains(err, "CNSA"), "a P-256 chain over SHA-256 refused in the mode: " + err);
-	(ok, err) = x509->verify_certchain_roots(hex(N_CLI) :: nil, hex(N_CA) :: nil, nil, now, X509->Usage_ClientAuth | X509->Usage_CNSA);
+	t.assert(!ok && contains(err, "no signature scheme"), "over SHA-256 refused in the core: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(C_GOOD) :: nil, hex(C_CA) :: nil, nil, now, X509->Usage_ClientAuth);
+	t.assert(!ok, "a P-256 chain over SHA-256 refused in the core: " + err);
+	(ok, err) = x509->verify_certchain_roots(hex(N_CLI) :: nil, hex(N_CA) :: nil, nil, now, X509->Usage_ClientAuth);
 	t.assert(ok, "a P-384 client chain taken: " + err);
 }
 
@@ -811,8 +917,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Preference", testPreference);
 	run("ClientCerts", testClientCerts);
 	run("P384", testP384);
-	run("CNSAMode", testCNSAMode);
-	run("CNSAChains", testCNSAChains);
+	run("Core", testCore);
+	run("CoreChains", testCoreChains);
 	run("MutatedHellos", testMutatedHellos);
 
 	if(testing->summary(passed, failed, skipped) > 0)

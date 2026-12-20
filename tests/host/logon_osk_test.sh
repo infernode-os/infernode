@@ -31,7 +31,7 @@ W=800
 H=480
 T=tmp/logon_osk_test.$$
 mkdir -p "$ROOT/$T"
-trap 'rm -rf "$ROOT/$T"' EXIT
+trap '[ -n "${KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT
 cd "$ROOT"
 SDL_VIDEODRIVER=dummy with_timeout 150 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g${W}x$H -r"$ROOT" \
 	/dis/sh.dis -l -c "osk=on; run /lib/lucifer/boot.sh & bind -c /$T /tmp; run /tests/logon/osk.sh" \
@@ -100,19 +100,36 @@ check(back > logo * 3 // 4, 'the form has the screen back, its logo with it (%d 
 if h > 0:
     ch = [(x, y) for y in range(0, top) for x in range(0, W)
           if im['typed'].px(x, y) != im['shown'].px(x, y)]
+    # their colour: the commonest drawn there that the empty field did
+    # not have (the caret, in the border's colour, blinks, and was the
+    # commonest change in some screens: counted as a dot it gave 1, the
+    # border one long run)
+    old = set(im['shown'].px(x, y) for x, y in ch)
     dc = Counter(im['typed'].px(x, y) for x, y in ch)
+    for c in old:
+        del dc[c]
     dotc = dc.most_common(1)[0][0] if dc else None
-    x0 = min(x for x, y in ch) if ch else 0
-    bh = (max(y for x, y in ch) - min(y for x, y in ch) + 1) if ch else 1
+    # the dots alone, not the caret, whose blink can be either way in a
+    # screen: their left edge, the rows they take, and the field's own
+    # colour beside them (the band is looked for only in the field's
+    # rows: the hint below the field is in text near the dots' colour,
+    # and its letters were counted as dots)
+    dp = [(x, y) for x, y in ch if im['typed'].px(x, y) == dotc]
+    x0 = min(x for x, y in dp) if dp else 0
+    bh = (max(y for x, y in dp) - min(y for x, y in dp) + 3) if dp else 1
+    fx = min(W - 1, x0 + 150)
+    fbg = im['typed'].px(fx, (min(y for x, y in dp) + max(y for x, y in dp)) // 2) if dp else None
     def near(c):
         return c == dotc
     def dots(i, y1):
         cols = range(max(0, x0 - 2), min(W, x0 + 300))
-        rows = [sum(1 for x in cols if near(i.px(x, y))) for y in range(0, y1)]
+        rows = [sum(1 for x in cols if near(i.px(x, y))) if i.px(fx, y) == fbg else -W
+                for y in range(0, y1)]
         best = max(range(0, max(1, y1 - bh)), key=lambda y: sum(rows[y:y + bh]))
         runs, prev = 0, False
         for x in cols:
-            on = any(near(i.px(x, y)) for y in range(best, min(y1, best + bh)))
+            on = any(near(i.px(x, y)) for y in range(best, min(y1, best + bh))
+                     if i.px(fx, y) == fbg)
             if on and not prev:
                 runs += 1
             prev = on

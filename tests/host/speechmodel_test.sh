@@ -44,7 +44,7 @@ if [ -n "$net" ]; then
 else
 	echo "SKIP: the fetch itself (SPEECHMODEL_NET=1: 74 MB from the network)"
 fi
-# A server refused in CNSA mode (tls(2)): tried once, not once a try,
+# A server that takes none of the TLS offered (tls(2)): tried once, not once a try,
 # and said plainly.  The web client is tests/webrefuse.b.
 if [ -f "$ROOT/tests/webrefuse.dis" ]; then
 	mkdir -p "$T/r"
@@ -52,8 +52,8 @@ if [ -f "$ROOT/tests/webrefuse.dis" ]; then
 		speechmodel ggml-tiny.en.bin > /tmp/refused >[2=1]; cp /tmp/webcalls /tmp/calls.refuse
 		echo R done > /tmp/done2; echo halt > /dev/sysctl" </dev/null >"$T/log2" 2>&1
 	if [ -f "$T/done2" ]; then
-		[ "$(wc -l < "$T/calls.refuse")" = 1 ] && grep -q "comes from huggingface.co, which does not speak CNSA's TLS" "$T/refused" &&
-			pass "a server refused in CNSA mode: tried once, and said which server" ||
+		[ "$(wc -l < "$T/calls.refuse")" = 1 ] && grep -q "comes from huggingface.co, which refused the TLS offered" "$T/refused" &&
+			pass "a server refusing the TLS offered: tried once, and said which server" ||
 			fail "a refusal: $(wc -l < "$T/calls.refuse") requests, said: $(cat "$T/refused")"
 		ls -a "$T/r" | grep -q part && fail "a part file left after a refusal" || pass "no part file left after a refusal"
 	else

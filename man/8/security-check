@@ -20,7 +20,45 @@ or
 .BR FAIL ,
 followed by a stable check identifier.
 .PP
-The server and agent profiles require CNSA strict mode.  All profiles reject an
+.B CRYPTO-CNSA
+checks the core: it fails if there is no
+.B /lib/sh/core
+.RI ( legacy (2)),
+and on a running machine looks in its own name space
+.RB ( /prog/ n /ns )
+for the core bound over
+.BR /dis/lib/crypt/suite ;
+without it the server and agent profiles fail and the desktop profile warns.
+The name space is what is checked; there is no flag beside it.
+.PP
+.B CRYPTO-PROCS
+checks every process of a running machine against that record, by its
+.BR status
+and
+.B ns
+in
+.BR /prog
+(the classification is
+.BR /lib/sh/cryptoclass ,
+an
+.IR awk (1)
+program).
+A process in the core must have every one of the core's directories bound
+over
+.B /dis/lib/crypt
+and nothing else there; one that has taken the core view off must be a
+module
+.B /lib/sh/core
+lists as an exception; one with no
+.B /mnt/crypt
+was started before the core and is counted.
+Each process that fails is named, with its pid, its module and why: a part
+of the core taken off, more than the core on
+.BR /dis/lib/crypt ,
+or the core taken off by a program that is not an exception.
+A process can change its own name space; this is how an operator sees that
+none has beyond what the record allows.
+All profiles reject an
 anonymous remote LLM configuration, missing configured key files, an anonymous
 LLM export mode, and a visible
 .BR /mnt/keys .
@@ -49,17 +87,13 @@ Inferno shell implementation.
 .B /lib/ndb/llm
 LLM backend and remote-mount authentication configuration.
 .TP
-.B /env/cnsamode
-CNSA strict-mode policy for authentication between nodes.
-TLS has its own,
-.BR /env/cnsatls ,
-which this command does not check: public servers do not offer the
-CNSA group, so strict TLS is a choice for networks whose servers are all
-your own.
+.B /lib/sh/core
+the core view the common login profile binds, and its exceptions.
 .TP
 .B /env/SERVE_LLM_AUTH
 Headless LLM export authentication policy, when applicable.
 .SH SEE ALSO
 .IR nsaudit (1),
+.IR legacy (2),
 .IR listen (1),
 .IR mount (1)

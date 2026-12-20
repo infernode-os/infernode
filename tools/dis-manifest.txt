@@ -324,6 +324,9 @@ dis/lib/crypt/group/secp384r1.dis
 dis/lib/crypt/group/secp384r1mlkem1024.dis
 dis/lib/crypt/group/x25519.dis
 dis/lib/crypt/group/x25519mlkem768.dis
+dis/lib/crypt/proto/dp9ik.dis
+dis/lib/crypt/proto/sdg.dis
+dis/lib/crypt/proto/tlspsk.dis
 dis/lib/crypt/pkcs.dis
 dis/lib/crypt/sig/ecdsa-p256-sha256.dis
 dis/lib/crypt/sig/ecdsa-p256-sha384.dis
@@ -366,7 +369,6 @@ dis/lib/dialnorm.dis
 dis/lib/dialspeech.dis
 dis/lib/spoken.dis
 dis/lib/dialog.dis
-dis/lib/dp9ik.dis
 dis/lib/dict.dis
 dis/lib/dis.dis
 dis/lib/diskblocks.dis
@@ -418,6 +420,7 @@ dis/lib/keyringinst.dis
 dis/lib/keyset.dis
 dis/lib/l2cap.dis
 dis/lib/layers.dis
+dis/lib/legacy.dis
 dis/lib/libc.dis
 dis/lib/libc0.dis
 dis/lib/lists.dis
@@ -444,7 +447,6 @@ dis/lib/outlinefont.dis
 dis/lib/parseman.dis
 dis/lib/pdf.dis
 dis/lib/pdfenc.dis
-dis/lib/sdg.dis
 dis/lib/sheetview.dis
 dis/lib/plumbing.dis
 dis/lib/plumbmsg.dis
@@ -787,6 +789,7 @@ dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
+dis/tests/legacy_test.dis
 dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis

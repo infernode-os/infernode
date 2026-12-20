@@ -100,17 +100,6 @@ mkdir(name: string): int
 	return 0;
 }
 
-setcnsa(on: int)
-{
-	fd := sys->create("/env/cnsamode", Sys->OWRITE, 8r666);
-	if(fd == nil)
-		return;
-	if(on)
-		sys->fprint(fd, "1");
-	else
-		sys->fprint(fd, "0");
-}
-
 signerkey(alg, file: string): string
 {
 	csk := load Command "/dis/auth/createsignerkey.dis";
@@ -142,18 +131,35 @@ setup(): string
 	testdir = d;
 	if(mkdir(d+"/root") < 0 || mkdir(d+"/root/keydb") < 0 ||
 	   mkdir(d+"/root/keydb/signed") < 0 || mkdir(d+"/root/keydb/countersigned") < 0 ||
-	   mkdir(d+"/pq") < 0 || mkdir(d+"/pq/signed") < 0 || mkdir(d+"/pq/countersigned") < 0)
+	   mkdir(d+"/pq") < 0 || mkdir(d+"/pq/signed") < 0 || mkdir(d+"/pq/countersigned") < 0 ||
+	   mkdir(d+"/ed") < 0 || mkdir(d+"/ed/signed") < 0 || mkdir(d+"/ed/countersigned") < 0)
 		return sys->sprint("can't make %s: %r", d);
 	if(sys->bind(d+"/root", "/", Sys->MBEFORE) < 0)
 		return sys->sprint("can't bind the signer's files: %r");
 	# the signer's pad is from /dev/random, seconds a read: the DRBG
 	if(sys->bind("#c/notquiterandom", "/dev/random", Sys->MREPL) < 0)
 		return sys->sprint("can't bind #c/notquiterandom over /dev/random: %r");
-	setcnsa(0);
-	err := signerkey("ed25519", "/keydb/signerkey");
+	err := signerkey("mldsa87", "/keydb/signerkey");
 	if(err == nil)
 		err = signerkey("mldsa87", d+"/pq/signerkey");
+	if(err == nil)
+		err = edsigner(d+"/ed/signerkey");
 	return err;
+}
+
+# an Ed25519 signer's key file, which createsignerkey no longer makes
+edsigner(f: string): string
+{
+	sk := kr->genSK("ed25519", "signer", 0);
+	if(sk == nil)
+		return "no Ed25519 key";
+	pk := kr->sktopk(sk);
+	b := array of byte kr->pktostr(pk);
+	cert := kr->sign(sk, 0, kr->sha256(b, len b, nil, nil), "sha256");
+	(alpha, p) := kr->dhparams(512);
+	if(kr->writeauthinfo(f, ref Keyring->Authinfo(sk, pk, cert, pk, alpha, p)) < 0)
+		return sys->sprint("can't write %s: %r", f);
+	return nil;
 }
 
 # prog with one end of a pipe as its standard input and output; the
@@ -169,7 +175,6 @@ service(prog, keydb: string): ref Sys->FD
 	return p[0];
 }
 
-svccnsa := 0;	# the services' cnsamode
 svcargs: list of string;	# and arguments
 keepcount := 0;	# leave the throttle's counts between requests
 
@@ -177,7 +182,6 @@ runsvc(prog, keydb: string, fd: ref Sys->FD, done: chan of int)
 {
 	args := svcargs;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP|Sys->FORKNS|Sys->FORKENV, nil);
-	setcnsa(svccnsa);
 	if(keydb != nil)
 		sys->bind(keydb, "/keydb", Sys->MREPL|Sys->MCREATE);
 	if(!keepcount)
@@ -257,7 +261,7 @@ sleeper(c: chan of int, ms: int)
 # the signer's key, the caller's as sent, and the blinded certificate.
 asksigner(owner, keydb: string): (ref Keyring->PK, array of byte, array of byte)
 {
-	(spk, mypk, blinded, nil) := asksignerwith("ed25519", owner, keydb);
+	(spk, mypk, blinded, nil) := asksignerwith("mldsa87", owner, keydb);
 	return (spk, mypk, blinded);
 }
 
@@ -413,7 +417,7 @@ certifies(spk: ref Keyring->PK, mypk, blinded, pad: array of byte): int
 	cert := kr->strtocert(string b);
 	if(cert == nil)
 		return 0;
-	return kr->verify(spk, cert, kr->sha256(mypk, len mypk, nil, nil)) != 0;
+	return kr->verify(spk, cert, kr->sha384(mypk, len mypk, nil, nil)) != 0;
 }
 
 # The flow as signer(8) describes it still works: request, approval,
@@ -518,34 +522,35 @@ testLargeCert(t: ref T)
 # compared the wrong caller's digest.
 testPending(t: ref T)
 {
-	(spk, mypk, blinded, e) := asksignerwith("ed25519", "erin", nil);
+	(spk, mypk, blinded, e) := asksignerwith("mldsa87", "erin", nil);
 	if(blinded == nil)
 		t.fatal("no request for erin: " + e);
 	rec := readfile("/keydb/signed/erin");
 	t.assert(rec != nil, "erin's request is recorded");
-	(nil, nil, b2, e2) := asksignerwith("ed25519", "erin", nil);
+	(nil, nil, b2, e2) := asksignerwith("mldsa87", "erin", nil);
 	t.assert(b2 == nil, "a second request for erin, while the first waits, is not signed");
 	t.assert(contains(e2, "pending"), "and its caller is told one is pending: " + e2);
 	t.assert(eq(readfile("/keydb/signed/erin"), rec), "the first request's record is as it was");
 
-	# the digest the operator and the caller compare: SHA-256 of the
-	# signer's key, the caller's and the blinded certificate
+	# the digest the operator and the caller compare: SHA-384 (an
+	# ML-DSA-87 signer's) of the signer's key, the caller's and the
+	# blinded certificate
 	fd := sys->open("/keydb/signed/erin", Sys->OREAD);
 	kr->getmsg(fd);
 	digest := kr->getmsg(fd);
 	spkb := array of byte kr->pktostr(spk);
-	st := kr->sha256(spkb, len spkb, nil, nil);
-	kr->sha256(mypk, len mypk, nil, st);
-	want := array[Keyring->SHA256dlen] of byte;
-	kr->sha256(blinded, len blinded, want, st);
-	t.assert(eq(digest, want), sys->sprint("the record's digest is the SHA-256 (%d bytes kept)", len digest));
+	st := kr->sha384(spkb, len spkb, nil, nil);
+	kr->sha384(mypk, len mypk, nil, st);
+	want := array[Keyring->SHA384dlen] of byte;
+	kr->sha384(blinded, len blinded, want, st);
+	t.assert(eq(digest, want), sys->sprint("the record's digest is the SHA-384 (%d bytes kept)", len digest));
 	fd = nil;
 
 	# the operator says no: the request is gone, and another is taken
 	verify("erin", "n");
 	t.assert(!exists("/keydb/signed/erin"), "a request the operator rejects is gone from signed/");
 	t.assert(!exists("/keydb/countersigned/erin"), "and is not approved");
-	(nil, nil, b3, e3) := asksignerwith("ed25519", "erin", nil);
+	(nil, nil, b3, e3) := asksignerwith("mldsa87", "erin", nil);
 	t.assert(b3 != nil, "after which a request for erin is taken: " + e3);
 
 	# the operator says yes: approved, and gone from signed/
@@ -554,13 +559,13 @@ testPending(t: ref T)
 	t.assert(!exists("/keydb/signed/erin"), "and gone from signed/");
 
 	# one nobody answered is replaced once it is old
-	(nil, nil, b4, nil) := asksignerwith("ed25519", "frank", nil);
+	(nil, nil, b4, nil) := asksignerwith("mldsa87", "frank", nil);
 	t.assert(b4 != nil, "a request for frank");
 	nd := sys->nulldir;
 	nd.mtime = daytime->now() - 3600;
 	if(sys->wstat("/keydb/signed/frank", nd) < 0)
 		t.fatal(sys->sprint("can't age frank's request: %r"));
-	(nil, nil, b5, e5) := asksignerwith("ed25519", "frank", nil);
+	(nil, nil, b5, e5) := asksignerwith("mldsa87", "frank", nil);
 	t.assert(b5 != nil, "a request left an hour gives way to a new one: " + e5);
 }
 
@@ -570,7 +575,7 @@ testNoKey(t: ref T)
 	keydb := testdir + "/nokey";
 	if(mkdir(keydb) < 0 || mkdir(keydb+"/signed") < 0 || mkdir(keydb+"/countersigned") < 0)
 		t.fatal(sys->sprint("can't make %s: %r", keydb));
-	(spk, nil, blinded, e) := asksignerwith("ed25519", "grace", keydb);
+	(spk, nil, blinded, e) := asksignerwith("mldsa87", "grace", keydb);
 	t.assert(spk == nil && blinded == nil, "a signer with no key file sends no key and signs nothing");
 	t.assert(contains(e, "unavailable"), "and says the service is unavailable: " + e);
 	t.assert(!exists(keydb+"/signerkey"), "it makes no key of its own");
@@ -579,7 +584,7 @@ testNoKey(t: ref T)
 	sys->fprint(fd, "not a key\n");
 	fd = nil;
 	was := readfile(keydb+"/signerkey");
-	(spk, nil, blinded, e) = asksignerwith("ed25519", "grace", keydb);
+	(spk, nil, blinded, e) = asksignerwith("mldsa87", "grace", keydb);
 	t.assert(spk == nil && blinded == nil, "nor with a file that is no key");
 	t.assert(eq(readfile(keydb+"/signerkey"), was), "which it leaves as it was");
 }
@@ -587,7 +592,7 @@ testNoKey(t: ref T)
 # The key certified, and its owner.
 testKeyChecked(t: ref T)
 {
-	(nil, nil, blinded, e) := asksignerwith("ed25519", "*", nil);
+	(nil, nil, blinded, e) := asksignerwith("mldsa87", "*", nil);
 	t.assert(blinded == nil, "a key owned by * is not signed: " + e);
 	t.assert(!exists("/keydb/signed/*"), "and leaves no record");
 	(nil, nil, blinded, e) = asksignerwith("mldsa65", "heidi", nil);
@@ -596,15 +601,14 @@ testKeyChecked(t: ref T)
 	t.assert(!exists("/keydb/signed/heidi"), "and leaves no record");
 }
 
-# CNSA mode: a signer's key that is not CNSA's signs nothing.
+# A signer's key that is not CNSA's signs nothing (it was a mode).
 testCNSA(t: ref T)
 {
-	svccnsa = 1;
-	(spk, nil, blinded, e) := asksignerwith("ed25519", "ivan", nil);
-	svccnsa = 0;
-	t.assert(spk == nil && blinded == nil, "in CNSA mode a signer with an Ed25519 key sends no key and signs nothing");
-	t.assert(contains(e, "CNSA"), "and says its key is not CNSA's: " + e);
-	t.assert(!exists("/keydb/signed/ivan"), "and leaves no record");
+	keydb := testdir + "/ed";
+	(spk, nil, blinded, e) := asksignerwith("ed25519", "ivan", keydb);
+	t.assert(spk == nil && blinded == nil, "a signer with an Ed25519 key sends no key and signs nothing");
+	t.assert(e != nil, "and says why: " + e);
+	t.assert(!exists(keydb+"/signed/ivan"), "and leaves no record");
 }
 
 # Ten requests in a row, and the next are refused for a minute: each
@@ -617,7 +621,7 @@ testThrottle(t: ref T)
 	e: string;
 	for(i := 0; i < 14; i++){
 		spk: ref Keyring->PK;
-		(spk, nil, nil, e) = asksignerwith("ed25519", ".", nil);	# a name refused: cheap
+		(spk, nil, nil, e) = asksignerwith("mldsa87", ".", nil);	# a name refused: cheap
 		if(spk == nil)
 			break;
 		n++;
@@ -626,7 +630,7 @@ testThrottle(t: ref T)
 	t.asserteq(n, 10, "requests answered before the signer refuses them");
 	t.assert(contains(e, "too many requests"), "the next is told there are too many: " + e);
 	sys->remove("/keydb/loginfail");
-	(spk, nil, nil, nil) := asksignerwith("ed25519", ".", nil);
+	(spk, nil, nil, nil) := asksignerwith("mldsa87", ".", nil);
 	t.assert(spk != nil, "and with the count gone the signer answers");
 }
 

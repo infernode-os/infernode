@@ -528,7 +528,7 @@ below describes how to set up the keyfile a fresh install needs.
 ### Authentication (default — keyring)
 
 `serve-llm.sh` listens with Inferno keyring authentication by
-default (an ML-DSA-87 signer key, as createsignerkey(8) makes by default and CNSA mode requires; see below). Clients must dial with `mount -k <keyfile>`. On a fresh
+default (an ML-DSA-87 signer key, the one kind createsignerkey(8) makes; see below). Clients must dial with `mount -k <keyfile>`. On a fresh
 install the daemon refuses to start until you generate the signer
 keyfile:
 
@@ -538,7 +538,7 @@ keyfile:
 # clients dial with: mount -k <keyfile> tcp!<host>!5640 /mnt/llm
 ```
 
-`--gen-key` invokes `auth/createsignerkey -a ed25519` (`-c`, ML-DSA-87, in CNSA mode) inside emu and
+`--gen-key` invokes `auth/createsignerkey -a mldsa87` (or `-c`, with `--cnsa` or a host `CNSAMODE`: the same key) inside emu and
 stages the file under `~/.infernode/lib/keyring/`. `serve-profile`
 binds that directory over `/lib/keyring` inside the namespace, so the
 in-emu path is `/lib/keyring/serve-llm`. The keyfile is mode 600 —
@@ -560,24 +560,22 @@ The pattern is exercised end-to-end by `tests/test-distributed.sh`,
 which sets up two emulator instances communicating over authenticated,
 encrypted 9P.
 
-### CNSA 2.0 strict mode (`--cnsa`, `--classical`)
+### `--cnsa`, `--classical`
 
-CNSA 2.0 strict mode upgrades both crypto layers together:
+The authenticated session is CNSA 2.0's, always: it has one form
+(`Keyring->auth` version 3), so the old flags have nothing to choose:
 
-- session key agreement: ML-KEM-1024 (FIPS 203) instead of ML-KEM-768
-- signer keyfile: ML-DSA-87 (FIPS 204) in both modes; in CNSA mode with
-  its certificate over SHA-384 and RFC 3526's 3072-bit group, which the
-  mode requires
+- session key agreement: ML-KEM-1024 (FIPS 203) beside a Diffie-Hellman
+  group of 3072 bits or more
+- signer keyfile: ML-DSA-87 (FIPS 204), its certificate over SHA-384, RFC
+  3526's 3072-bit group
 
-`serve-llm.sh` reads the mode from the host `CNSAMODE` environment
-variable (on unless unset, `0`, `n` or `N` — the rule `libinterp/keyring.c`
-applies), and `--cnsa` / `--classical` override it. Both ends of a mount
-must agree: a strict listener will not complete a handshake with a
-classical client, and cannot use a keyfile made outside the mode (an
-Ed25519 one, or ML-DSA-87 with a 2048-bit group). The keyfile's
-algorithm is chosen by the mode in force when it is generated, so switching
-modes needs a new keyfile from `--gen-key` (it refuses to overwrite an
-existing one; delete the old file first).
+`--cnsa` passes `-c` to createsignerkey and `--classical` passes `-a mldsa87`;
+both make the same key. The script still reads the host `CNSAMODE` and exports
+it, and nothing reads it. Both ends of a mount must be of this form: a peer of
+authentication version 2, or a keyfile made before (an Ed25519 one, or ML-DSA-87
+with a 2048-bit group), is refused, and needs a new keyfile from `--gen-key` (it
+refuses to overwrite an existing one; delete the old file first).
 
 ### `--anon-lan`: opting out
 

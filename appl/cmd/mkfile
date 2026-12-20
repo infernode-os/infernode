@@ -377,6 +377,7 @@ SYSMODULES=\
 	ics.m\
 	memfs.m\
 	mickey.m\
+	legacy.m\
 
 DISBIN=$ROOT/dis
 

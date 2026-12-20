@@ -22,6 +22,8 @@ include "dial.m";
 include "url.m";
 	url: Url;
 	ParsedUrl: import url;
+include "legacy.m";
+
 include "webclient.m";
 	webclient: Webclient;
 	Header: import webclient;
@@ -93,12 +95,18 @@ init(): string
 		return sprint("load Url: %r");
 	url->init();
 
-	webclient = load Webclient Webclient->PATH;
-	if(webclient == nil)
-		return sprint("load Webclient: %r");
-	err := webclient->init();
+	# git is an exception to the core (/lib/sh/core): git hosts speak
+	# the public web's TLS.  The HTTP client, and the TLS it loads at
+	# init, are loaded in a process whose name space has the core view
+	# off (legacy(2)); the caller's is left as it is (git/fs mounts
+	# /mnt/git in it after this init: a name space forked here took the
+	# mount with it)
+	wr := chan of (Webclient, string);
+	spawn legacyweb(wr);
+	(wc, err) := <-wr;
 	if(err != nil)
-		return "Webclient init: " + err;
+		return err;
+	webclient = wc;
 
 	crcmod = load Crc Crc->PATH;
 	if(crcmod == nil)
@@ -3003,4 +3011,27 @@ sendpack(remoteurl: string, updates: list of ref RefUpdate,
 	}
 
 	return nil;
+}
+
+legacyweb(r: chan of (Webclient, string))
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil){
+		r <-= (nil, sprint("load Legacy: %r"));
+		return;
+	}
+	if((e := legacy->bind()) != nil){
+		r <-= (nil, e);
+		return;
+	}
+	wc := load Webclient Webclient->PATH;
+	if(wc == nil){
+		r <-= (nil, sprint("load Webclient: %r"));
+		return;
+	}
+	if((e = wc->init()) != nil){
+		r <-= (nil, "Webclient init: " + e);
+		return;
+	}
+	r <-= (wc, nil);
 }

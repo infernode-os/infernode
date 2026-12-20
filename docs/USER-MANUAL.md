@@ -394,12 +394,15 @@ When you start a login shell (`sh -l`), it runs `/lib/sh/profile` to set up your
 
 ### Customizing Your Environment
 
-Nothing reads a per-user profile automatically. Keep personal settings in a
-script such as `$home/lib/profile` and load it into the current shell with
-`run`:
+Every login shell (`sh -l`) runs your own profile at the end of
+`/lib/sh/profile`, in the same shell, so what it binds and sets is the
+session's: `/usr/<user>/lib/profile`, or, if you have no home of your own in
+`/usr`, `/usr/inferno/lib/profile` (on a hosted install that is
+`~/.infernode/usr/inferno/lib/profile`). A new home gets a commented one. A
+command in it that fails says so, and the lines after it still run.
 
 ```sh
-; run $home/lib/profile
+; cat /usr/inferno/lib/profile
 ```
 
 ### The `#C` Trap

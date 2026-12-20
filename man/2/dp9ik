@@ -132,9 +132,9 @@ They are
 .BR connect 's
 own steps.
 .SH SOURCE
-.B /appl/lib/dp9ik.b
+.B /appl/lib/crypt/proto/dp9ik.b
 .br
-.B /appl/lib/tlspsk.b
+.B /appl/lib/crypt/proto/tlspsk.b
 .br
 .B /appl/lib/rconnect.b
 .br
@@ -143,8 +143,14 @@ own steps.
 .IR rcpu (1),
 .IR factotum (4)
 .SH BUGS
-Classical cryptography only, for working with 9front: not CNSA 2.0, and
-refused in CNSA mode by everything that uses it.
+Classical cryptography only, for working with 9front: not CNSA 2.0.
+Its callers
+.RB ( rcpu ,
+.BR rimport )
+are exceptions to the core
+.RI ( legacy (2)),
+and its calls of Keyring's primitives are listed in
+.BR tests/host/crypto_state/primitives .
 .PP
 The arithmetic is IPint's, which is not constant time.
 The scalars are a conversation's own; the password's hash is mapped to the curve once a login.

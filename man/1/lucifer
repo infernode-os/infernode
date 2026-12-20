@@ -34,8 +34,12 @@ noticing.
 must be mounted first.
 .I Lucifer
 is normally the last command of
-.BR /lib/lucifer/boot.sh ,
-which starts the services it expects: the model service, the tool
+.BR /lib/lucifer/start.sh ,
+the Assistant interface, which the session
+.RB ( /lib/sh/session ,
+run by
+.BR /lib/lucifer/boot.sh )
+runs after the services it expects: the model service, the tool
 server
 .RI ( tools9p (8)),
 .I luciuisrv
@@ -244,7 +248,10 @@ the interface's state,
 .IR luciuisrv (4).
 .TP
 .B /lib/lucifer/boot.sh
-starts the session.
+starts the session,
+.BR /lib/sh/session ;
+.B /lib/lucifer/start.sh
+the Assistant.
 .TP
 .B /lib/lucifer/theme
 the themes.

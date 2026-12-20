@@ -326,15 +326,26 @@ jobs:
         chmod +x tests/host/release_scrub_test.sh
         ROOT=. bash tests/host/release_scrub_test.sh
 
-    - name: Check CNSA mode is one policy for TLS
+    - name: Check TLS is what the name space holds
       run: |
-        # httpd(8) and the TLS client in two emulators, in and out of CNSA
-        # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
-        # default ones on it with no setting, a P-256 server refused
-        # with an error naming the mode, the machine's switch held
-        # after NEWENV.  CNSAMODE once left TLS classical.
-        chmod +x tests/host/tls_cnsa_policy_test.sh
-        ROOT=. bash tests/host/tls_cnsa_policy_test.sh
+        # httpd(8) and the TLS client in two emulators, in the core view
+        # the login profile builds (/lib/sh/core) and with every piece:
+        # two machines in the core on SecP384r1MLKEM1024 and AES-256,
+        # two with every piece on it with no setting, a P-256 server
+        # refused by a client in the core and not started in it.
+        chmod +x tests/host/tls_core_test.sh
+        ROOT=. bash tests/host/tls_core_test.sh
+
+    - name: Check the crypto state is the core's
+      run: |
+        # The record (/lib/sh/core) against the code and a booted
+        # machine: CNSA 2.0's pieces alone in the core, the exceptions
+        # exactly the callers of legacy(2), no CNSA switch read anywhere,
+        # every direct call of a primitive that is not CNSA's listed with
+        # its reason, and every process of a booted login shell either
+        # in the core or a listed exception.  Required in every release.
+        chmod +x tests/host/crypto_state_test.sh
+        ROOT=. bash tests/host/crypto_state_test.sh
 
     - name: Check the tree's icons
       run: |
@@ -411,6 +422,25 @@ jobs:
         chmod +x tests/host/profile_home_test.sh
         rc=0
         ROOT=. bash tests/host/profile_home_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+
+    - name: Run user profile check
+      run: |
+        # The user's own profile is run at the end of the login profile,
+        # and the 2006 template once seeded into every home (Acme, then
+        # halt) is replaced where it was never edited.
+        chmod +x tests/host/profile_user_test.sh
+        rc=0
+        ROOT=. bash tests/host/profile_user_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+
+    - name: Run LLM service start check
+      run: |
+        # The model is started once, by the login profile, and finds a key
+        # unlocked after it started; the boots after it start no other.
+        chmod +x tests/host/llmsrv_once_test.sh
+        rc=0
+        ROOT=. bash tests/host/llmsrv_once_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
     - name: Run agent harness checks
@@ -884,7 +914,10 @@ jobs:
         # four parts of 25 to 30 minutes, the build's included (its apt-get
         # alone takes 3 to 9): shard 1 of two had grown to 39 of its 40 and
         # failed whenever a runner was slow, and shard 2 to 35. tools9p_
-        # integration takes 9.5 minutes by itself, a fresh emulator a check
+        # integration takes 9.5 minutes by itself, a fresh emulator a check.
+        # Shard 2 had grown past its 40 again (cancelled at its limit on
+        # master too); the speech tests (13 minutes, speech_test 8 of them)
+        # went to shard 4, which took 14
         include:
           - shard: 1
             tests: >-
@@ -928,7 +961,7 @@ jobs:
               nsaudit_metadata_test nosystemkeyboard_test prof_test profile_legacykey_test
               refadt_zero_test sdl3_keyboard_test
               secstore_e2e_test secstored_test
-              security_check_test serve_llm_smoke_test llmsrv_remote_mount_test speechmodel_test lucibridge_speak_test speech_test speech_room_test dictate_test devspeech_test stale_dis_test
+              security_check_test serve_llm_smoke_test llmsrv_remote_mount_test speechmodel_test lucibridge_speak_test stale_dis_test
               strcat_test task_provisioning_test tcpseq_test themefs_test
               tls_malformed_server_test tools9p_activity_ns_test
               tools9p_basics_test tools9p_write_exec_view_test
@@ -941,11 +974,23 @@ jobs:
           - shard: 3
             tests: >-
               tools9p_integration_test activity_switch_test httpd_test httpd_auth_test
-              twonode_auth_test
+              twonode_auth_test crypto_wire_test
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test
+              speech_test speech_room_test dictate_test devspeech_test
+          # the exceptions' tests again with the core run first in every
+          # emu (CORE=1, tests/host/coreemu), as the login profile has
+          # it: each must take the core off and reach a server that has
+          # not moved (legacy(2)); run without the core they cannot tell
+          - shard: 5
+            core: 1
+            tests: >-
+              mail9p_imap_test mail9p_hostile_test mail9p_send_test pop3_tls_test
+              webget_https_test oauth_test slack9p_test git_tool_test charon_netfile_test
+              fetch_tools_test brick_factotum_test speechmodel_test llmsrv_retry_fd_test
+              dp9ik_core_test
     permissions:
       contents: read
     env:
@@ -1030,7 +1075,7 @@ jobs:
         for t in ${{ matrix.tests }}; do
           echo "::group::$t"
           rc=0
-          ROOT=. bash tests/host/$t.sh < /dev/null || rc=$?
+          CORE=${{ matrix.core }} ROOT=. bash tests/host/$t.sh < /dev/null || rc=$?
           echo "::endgroup::"
           [ $rc = 0 ] || { echo "::error::$t exited $rc"; failed="$failed $t"; }
         done

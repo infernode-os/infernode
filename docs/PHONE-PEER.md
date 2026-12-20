@@ -6,6 +6,19 @@ phases are in the issue; this file is what the bench needs: the
 hardware, the setup, each composition to try in order, and a place to
 record what happened. Nothing here is run yet.
 
+> **Since 2026-12-18 CNSA 2.0 comes from the name space, on every machine,
+> phones included, and the mode flag is removed.** `CNSAMODE`, `CNSATLS`,
+> `/env/cnsamode`, `/env/cnsatls`, a board's `/n/dos/cnsamode`, the native
+> kernel's `cnsamode on` and the apps' `setenv("CNSAMODE")` are gone.
+> InferNode's own protocols have one form, the one the mode used to choose
+> (ML-KEM-1024, ML-DSA-87 over SHA-384, AES-256-GCM, 3072-bit groups), and
+> TLS speaks what its name space holds: the login profile binds CNSA 2.0's
+> pieces alone (`/lib/sh/core`), and programs that must reach other peers are
+> listed exceptions (legacy(2)). See
+> [compliance/CNSA-2.0.md](compliance/CNSA-2.0.md). Where the records below say
+> a machine was in CNSA mode, every machine now has that form; they are kept
+> as they were made.
+
 ## Hardware
 
 | Role | Device | Notes |
@@ -44,12 +57,10 @@ Inferno's own pieces only: nothing on the 9front compatibility layer
 (`rcpu`, `rimport`, dp9ik), here or anywhere in this work.
 
 - Today's path: certificates made on a computer (REMOTE-DESKTOP
-  section 1), but with an ML-DSA-87 signer in CNSA mode:
-  `CNSAMODE=1` on every machine, `auth/createsignerkey -a mldsa87`.
+  section 1), with an ML-DSA-87 signer (`auth/createsignerkey`, the one
+  kind it makes).
   REMOTE-DESKTOP says this is not yet verified on a bare-metal node:
   verify it first, on both Pis.
-- The apps in CNSA mode: they do not set `CNSAMODE` today (`emu/port/main.c`
-  reads it from the host). Record how it was set for the bench.
 - Time the handshake on the Pi Zero 2 W (no ARMv8 crypto
   instructions) and the Pi 4, CNSA mode against the default.
 - Enrolment: `getauthinfo` against the machine running `svc/auth`, from

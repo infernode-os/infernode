@@ -1,0 +1,79 @@
+# The core: what this machine speaks, and the exceptions.
+#
+# Run first by the common login profile (/lib/sh/profile), so every
+# program started after it has this name space.  It is the record of
+# the machine's cryptographic state: a protocol loads its pieces from a
+# directory under /dis/lib/crypt (tls(2): group, sig, suite; proto: the
+# foreign protocols), and here each of those directories is bound with
+# CNSA 2.0's pieces alone, named one by one below.  The other pieces,
+# the legacy ones, stay beside them in /dis and are not in this name
+# space.  Nothing is switched: a program speaks what its name space
+# holds.
+#
+# A program that must speak to peers that have not moved is an
+# exception: it takes the core view off its own name space (legacy(2))
+# where it starts.  The exceptions are the programs listed below, and
+# no others; tests/host/crypto_state_test.sh boots this profile and
+# fails on a process without the core that is not one of them.
+#
+# What this does not govern, and why (docs/compliance/CNSA-2.0.md):
+# Keyring's primitives are built in, callable by any program (a static
+# check in CI lists the programs with /net that call a legacy one); the
+# radios' ciphers are their firmware's; the random generator and the
+# formats at rest have one form each.
+
+# CNSA 2.0's pieces (CNSA 1.0's for certificates, RFC 9151 5)
+corepieces=(group/secp384r1mlkem1024 sig/ecdsa-p384-sha384 sig/ecdsa-p384-sha512 sig/rsa-pkcs1-sha384-3072 sig/rsa-pkcs1-sha512-3072 sig/rsa-pss-sha384-3072 suite/aes-256-gcm-sha384)
+
+# The exceptions, by the module that calls legacy(2) (its implement
+# name, lower case), and why.  tests/host/crypto_state_test.sh holds
+# this list to the code and to the processes of a booted machine.
+#   the public web, which has not moved to CNSA's TLS:
+#	webfs		Charon's and Xenith's pages
+#	toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch
+#			the agents' fetch tools
+#	transport	webget's https (svc/webget/http.b)
+#	llmsrv		the LLM backends' APIs
+#	mc9p		MCP servers on the network
+#	mailconn	mail servers, for every program that dials one through
+#			imap(2), pop3(2) or smtp(2): mail9p, sendmail, the
+#			agents' email source, Xenith's and Acme's readers
+#	slack9p		Slack
+#	wallet9p	chains' RPC nodes and Stripe
+#	oauth oauthcmd	identity providers (factotum's refresh, auth/oauth)
+#	git		git hosts
+#	speechmodel	model downloads
+#   9front, whose dp9ik and TLS-PSK are not CNSA's (their pieces are in
+#   /dis/lib/crypt/proto, which the core leaves empty):
+#	rcpu rimport
+#	authproto	factotum's p9any (proto/p9any.b), which loads dp9ik
+#   a styxbrick, whose microcontroller serves TLS with P-256, or sdg:
+#	brick
+exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mailconn slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport authproto brick)
+
+# once: a board's init runs this before the login profile runs it again
+if {ftest -d /mnt/crypt} {if {! ftest -d /mnt/crypt/suite} {
+	memfs /mnt/crypt
+	for d in group sig suite proto {
+		if {ftest -d /dis/lib/crypt/$d} {
+			mkdir /mnt/crypt/$d
+		}
+	}
+	for p in $corepieces {
+		echo -n > /mnt/crypt/$p.dis
+		bind -R /dis/lib/crypt/$p.dis /mnt/crypt/$p.dis
+	}
+	for d in group sig suite proto {
+		if {ftest -d /mnt/crypt/$d} {
+			bind -R /mnt/crypt/$d /dis/lib/crypt/$d
+		}
+	}
+	# read-only from here on: the memfs is one server for every process
+	# of this name space and its children, so a file made in it would
+	# be in every one's core, and a write through a piece's bind would
+	# reach the piece in /dis
+	bind -R /mnt/crypt /mnt/crypt
+}}
+
+# a directory a machine does not have is no failure
+status ''

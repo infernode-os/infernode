@@ -59,7 +59,7 @@
 #     for keyring/default (a test key): it is the machine's writable
 #     home, and the first boot makes its secstore account under it.
 # No file boot reads as a setting (skiplogon, wifi, netconsole, rootpath,
-# cnsamode, camera, cpulisten, bt, btkeys, vms, usbquirks): a new card
+# camera, cpulisten, bt, btkeys, vms, usbquirks): a new card
 # starts the login screen and offers nothing on the network.
 #
 # Needs sh, git, python3, and curl unless --firmware is given.

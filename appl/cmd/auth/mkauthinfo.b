@@ -84,15 +84,14 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:no key";
 	}
 
-	# In CNSA mode the key that signs is CNSA's, all of it (ML-DSA-87,
-	# SHA-384, a modulus of 3072 bits), and so then is the one made,
-	# which is like it.  The mode was not asked: any key signed.
+	# The key that signs is CNSA's, all of it (ML-DSA-87, SHA-384, a
+	# modulus of 3072 bits), and so then is the one made, which is like
+	# it.
 	login = load Login Login->PATH;
 	if(login == nil)
 		nomod(Login->PATH);
-	cnsa := login->cnsamode();
-	if(cnsa && (cerr := login->cnsakey(sai)) != nil)
-		fatal("CNSA mode: the signing key is not taken: " + cerr);
+	if((cerr := login->cnsakey(sai)) != nil)
+		fatal("the signing key is not taken: " + cerr);
 
 	info := ref Keyring->Authinfo;
 	info.alpha = sai.alpha;
@@ -105,8 +104,8 @@ init(nil: ref Draw->Context, args: list of string)
 	info.cert = kr->sign(sai.mysk, expiry, state, certhash(sai.mysk));
 	if(info.cert == nil)
 		fatal("can't sign");
-	if(cnsa && (cerr = login->cnsakey(info)) != nil)
-		fatal("CNSA mode: the key made is not taken: " + cerr);
+	if((cerr = login->cnsakey(info)) != nil)
+		fatal("the key made is not taken: " + cerr);
 	if((err := private(dstfile, args == nil)) != nil)
 		fatal(err);
 	if(kr->writeauthinfo(dstfile, info) < 0){

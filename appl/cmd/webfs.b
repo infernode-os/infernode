@@ -56,6 +56,8 @@ include "styxservers.m";
 	Fid, Styxserver, Navigator, Navop: import styxservers;
 	Enotfound, Eperm, Ebadarg: import styxservers;
 
+include "legacy.m";
+
 include "webclient.m";
 	webclient: Webclient;
 	Response, Header, Jar: import webclient;
@@ -153,6 +155,27 @@ jar: ref Jar;
 done: chan of ref Done;
 inflight: int;	# fetches that have yet to report on done
 
+# webfs is an exception to the core (/lib/sh/core): the public web has
+# not moved to CNSA's TLS.  Its serve loop, and the fetchers it starts,
+# have the legacy pieces (legacy(2)), and its HTTP client is loaded
+# there, as the TLS under it loads its pieces when it is initialised;
+# the caller's name space, where /mnt/web is mounted, keeps the core.
+loadweb(): string
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil)
+		return sys->sprint("cannot load %s: %r", Legacy->PATH);
+	if((e := legacy->bind()) != nil)
+		return e;
+	webclient = load Webclient Webclient->PATH;
+	if(webclient == nil)
+		return sys->sprint("cannot load %s: %r", Webclient->PATH);
+	if((e = webclient->init()) != nil)
+		return e;
+	jar = Jar.new();
+	return nil;
+}
+
 usage()
 {
 	sys->fprint(stderr, "Usage: webfs [-D] [mountpoint]\n");
@@ -181,14 +204,6 @@ init(nil: ref Draw->Context, args: list of string)
 		nomod(Styxservers->PATH);
 	styxservers->init(styx);
 
-	webclient = load Webclient Webclient->PATH;
-	if(webclient == nil)
-		nomod(Webclient->PATH);
-	err := webclient->init();
-	if(err != nil) {
-		sys->fprint(stderr, "webfs: webclient init: %s\n", err);
-		raise "fail:init";
-	}
 
 	urlmod = load Url Url->PATH;
 	if(urlmod == nil)
@@ -217,7 +232,6 @@ init(nil: ref Draw->Context, args: list of string)
 	nconns = 0;
 	nextid = 1;
 	vers = 0;
-	jar = Jar.new();
 	done = chan of ref Done;
 
 	sys->pctl(Sys->FORKFD, nil);
@@ -238,9 +252,14 @@ init(nil: ref Draw->Context, args: list of string)
 	(tchan, srv) := Styxserver.new(fds[0], Navigator.new(navops), big Qroot);
 	fds[0] = nil;
 
-	pidc := chan of int;
-	spawn serveloop(tchan, srv, pidc, navops);
-	<-pidc;
+	# the serve loop loads the HTTP client, in a name space of its own
+	# (see loadweb), and says whether it could
+	errc := chan of string;
+	spawn serveloop(tchan, srv, errc, navops);
+	if((e := <-errc) != nil) {
+		sys->fprint(stderr, "webfs: webclient init: %s\n", e);
+		raise "fail:init";
+	}
 
 	ensuredir(mountpt);
 
@@ -448,9 +467,14 @@ flushpending(tag: int)
 	}
 }
 
-serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navops: chan of ref Navop)
+serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, errc: chan of string, navops: chan of ref Navop)
 {
-	pidc <-= sys->pctl(Sys->FORKNS|Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	sys->pctl(Sys->FORKNS|Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	if((e := loadweb()) != nil) {
+		errc <-= e;
+		return;
+	}
+	errc <-= nil;
 
 Serve:
 	for(;;) alt {

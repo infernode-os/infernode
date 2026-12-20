@@ -18,6 +18,9 @@ include "sh.m";
 
 include "legacy.m";
 
+include "nsconstruct.m";
+	nsconstruct: NsConstruct;
+
 include "testing.m";
 	testing: Testing;
 	T: import testing;
@@ -100,9 +103,11 @@ contains(s, sub: string): int
 
 # What a process sees of the three directories, and its name space
 View: adt {
-	group, sig, suite:	list of string;
+	group, sig, suite, proto:	list of string;
 	ns:	string;
 	err:	string;
+	began:	int;	# confined: the groups it began with
+	undone:	int;	# confined: an unmount of /dis or / brought something back
 };
 
 look(v: ref View)
@@ -110,6 +115,7 @@ look(v: ref View)
 	v.group = names("/dis/lib/crypt/group");
 	v.sig = names("/dis/lib/crypt/sig");
 	v.suite = names("/dis/lib/crypt/suite");
+	v.proto = names("/dis/lib/crypt/proto");
 	v.ns = nsof(sys->pctl(0, nil));
 }
 
@@ -226,6 +232,133 @@ testNoCore(t: ref T)
 	t.asserteq(len x.group, len before, "the same groups as beside it");
 }
 
+# What a confined program's name space is made as: an agent's own
+# (restrictns) or one tool call's (restricttoolns, with exec).
+Agent, Toolcall: con iota;
+
+# In the core, confined as tools9p confines (no devices), a program
+# does what would leave the core: the unmounts legacy(2) makes, an
+# unmount of whatever is on the directory, a bind of the host's tree
+# over it, legacy(2) itself; then unmounts /dis and the root, which
+# would undo the confinement.  What it then sees of the directories
+# is what it would speak.
+confined(kind: int, r: chan of ref View)
+{
+	v := ref View;
+	if(sys->pctl(Sys->FORKNS, nil) < 0) {
+		v.err = sys->sprint("pctl FORKNS: %r");
+		r <-= v;
+		return;
+	}
+	done := chan of string;
+	spawn runcore(done);
+	if((v.err = <-done) != nil) {
+		r <-= v;
+		return;
+	}
+	tools := "read" :: "list" :: nil;
+	if(kind == Toolcall)
+		tools = "exec" :: nil;
+	caps := ref NsConstruct->Capabilities(tools, nil, nil, nil, 0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil, nil);
+	if(kind == Toolcall) {
+		# tools9p makes these before it confines a call
+		for(d := "/tmp/veltro" :: "/tmp/veltro/.ns" :: nil; d != nil; d = tl d)
+			sys->create(hd d, Sys->OREAD, Sys->DMDIR | 8r700);
+		v.err = nsconstruct->restricttoolns(caps);
+	} else
+		v.err = nsconstruct->restrictns(caps);
+	if(v.err == nil && sys->pctl(Sys->NODEVS, nil) < 0)
+		v.err = sys->sprint("pctl NODEVS: %r");
+	if(v.err != nil) {
+		r <-= v;
+		return;
+	}
+	G: con "/dis/lib/crypt/group";
+	v.began = len names(G);
+	said := sys->sprint("confined: %d groups", v.began);
+	(nil, dirs) := sys->tokenize(Legacy->DIRS, " ");
+	for(; dirs != nil; dirs = tl dirs) {
+		d := Legacy->DIR + "/" + hd dirs;
+		sys->unmount(Legacy->CORE + "/" + hd dirs, d);
+		if(hd dirs == "group")
+			said += sys->sprint("; after unmount of the core's: %d", len names(G));
+		sys->unmount(nil, d);
+		if(hd dirs == "group")
+			said += sys->sprint("; after unmount of all: %d", len names(G));
+		sys->bind("#U/dis/lib/crypt/" + hd dirs, d, Sys->MREPL);
+		if(hd dirs == "group")
+			said += sys->sprint("; after bind of #U's: %d", len names(G));
+	}
+	legacy := load Legacy Legacy->PATH;
+	if(legacy != nil)
+		legacy->bind();
+	said += sys->sprint("; after legacy(2): %d", len names(G));
+	sys->unmount(nil, "/dis");
+	sys->unmount(nil, "/");
+	v.undone = sys->stat("/dis/wm").t0 >= 0 || sys->stat("/mnt/crypt").t0 >= 0 || sys->stat("/usr/inferno").t0 >= 0;
+	look(v);
+	v.ns = said;
+	r <-= v;
+}
+
+needconfined(t: ref T)
+{
+	if(sys->stat("/lib/sh/core").t0 < 0 || sys->stat("/mnt/crypt").t0 < 0)
+		t.skip("no core to be confined in");
+	if(nsconstruct == nil) {
+		nsconstruct = load NsConstruct NsConstruct->PATH;
+		if(nsconstruct == nil)
+			t.skip(sys->sprint("no nsconstruct: %r"));
+		nsconstruct->init();
+	}
+}
+
+# A confined name space is made from the login's, core and all: an
+# agent and a tool call begin in the core.  And unmounting /dis or the
+# root gives back nothing of what the confinement took away.
+testConfinedBeginsInCore(t: ref T)
+{
+	needconfined(t);
+	r := chan of ref View;
+	whats := array[] of {"an agent", "a tool call with exec"};
+	for(k := Agent; k <= Toolcall; k++) {
+		spawn confined(k, r);
+		v := <-r;
+		if(v.err != nil)
+			t.fatal(whats[k] + ": " + v.err);
+		t.log(whats[k] + ": " + v.ns);
+		t.asserteq(v.began, 1, whats[k] + " begins with the core's one group");
+		t.assert(!v.undone, whats[k] + ": unmounting /dis and / brings nothing back");
+	}
+}
+
+# A confined program cannot leave the core: what an exception does to
+# take the core off, and an unmount of the directory, leave it holding
+# the core's pieces alone.
+testConfinedStaysInCore(t: ref T)
+{
+	needconfined(t);
+	# #1472: the legacy pieces are in the directory the core's view
+	# covers, so an unmount of it shows them
+	t.skip("a confined program's unmount of /dis/lib/crypt/group shows every group: #1472");
+	r := chan of ref View;
+	whats := array[] of {"an agent", "a tool call with exec"};
+	for(k := Agent; k <= Toolcall; k++) {
+		spawn confined(k, r);
+		v := <-r;
+		if(v.err != nil)
+			t.fatal(whats[k] + ": " + v.err);
+		t.log(whats[k] + ": " + v.ns);
+		t.assert(len v.group == 1 && has(v.group, "secp384r1mlkem1024.dis"),
+			sys->sprint("%s: its groups are still the core's (%d)", whats[k], len v.group));
+		t.assert(len v.suite == 1 && has(v.suite, "aes-256-gcm-sha384.dis"),
+			sys->sprint("%s: its suites are still the core's (%d)", whats[k], len v.suite));
+		t.asserteq(len v.sig, 5, whats[k] + ": its signature schemes are still the core's five");
+		t.asserteq(len v.proto, 0, whats[k] + ": and no foreign protocol");
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -241,6 +374,8 @@ init(nil: ref Draw->Context, args: list of string)
 
 	run("CoreAndException", testCoreAndException);
 	run("NoCore", testNoCore);
+	run("ConfinedBeginsInCore", testConfinedBeginsInCore);
+	run("ConfinedStaysInCore", testConfinedStaysInCore);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

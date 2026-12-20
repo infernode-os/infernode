@@ -54,6 +54,7 @@ printf '0\n' > "$W/ether1/clone"
 cp "$dir/inrange" "$W/ether1/0/data"
 printf 'device /net/ether1 maxtu 1514\n\t10.9.9.149 /120 10.9.9.0 1 1\n' > "$W/ipifc/0/status"
 : > "$W/ipifc/0/ctl"
+mkdir -p "$ROOT/tmp"	# memfs mounts on it; a fresh tree has none
 
 N=/$name/net
 out=$(with_timeout 300 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "
@@ -76,7 +77,7 @@ echo R already \`{wifi auto >[2=1]}
 echo R already-ctl \`{cat $N/ether1/clone}
 
 reset unassoc
-> $N/ether1/hang
+echo -n > $N/ether1/hang
 /dis/ip/wpa.dis -s 'Home Net' /net/ether1 >[2] /tmp/wpa.log &
 busy=\$apid
 sleep 1
@@ -98,7 +99,7 @@ echo R away-alive \`{alive \$away}
 echo R holder-alive \`{alive \$holder}
 echo R ipifc-ctl \`{cat $N/ipifc/0/ctl}
 
-: > $N/ipifc/0/ctl
+echo -n > $N/ipifc/0/ctl
 echo 0 > $N/ether1/clone
 sleep 3600 < $N/ipifc/0/ctl &
 holder2=\$apid
@@ -142,7 +143,7 @@ case "$(line joined-essid)" in *"Home Net"*) ok "the radio holds Home Net" ;; *)
 case "$(line ipifc-ctl)" in *unbind*) ok "the old IP interface unbound" ;; *) bad "the old interface was told: $(line ipifc-ctl)" ;; esac
 
 case "$(line same)" in *"joined Home Net"*) ok "a join to the network held: joined" ;; *) bad "same network: $(line same)" ;; esac
-[ "$(line same-ctl)" = "R same-ctl" ] && ok "and its interface kept" || bad "same network, interface told: $(line same-ctl)"
+printf '%s\n' "$out" | grep -aqx 'R same-ctl' && ok "and its interface kept" || bad "same network, interface told: $(printf '%s\n' "$out" | grep -a '^R same-ctl')"
 [ "$(line same-holder)" = "R same-holder yes" ] && ok "and its DHCP client kept" || bad "same network, client: $(line same-holder)"
 case "$(line other)" in *"joined Work"*"dropped"*) ok "a join to another network: the interface dropped" ;; *) bad "other network: $(line other)" ;; esac
 case "$(line other-ctl)" in *unbind*) ok "and unbound" ;; *) bad "other network, interface told: $(line other-ctl)" ;; esac

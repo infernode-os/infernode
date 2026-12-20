@@ -632,15 +632,19 @@ auto(): string
 				return nil;
 			}
 	tried := 0;
+	last: string;
 	for(; nets != nil; nets = tl nets){
 		n := hd nets;
 		if(n.auth == "open" || !member(n.essid, kn))
 			continue;
-		# a join made while this scanned has the radio
-		if((h = holding()) != nil){
+		# a join made while this scanned or joined has the radio; one
+		# this made that did not authenticate may have left it
+		# associated to the network it tried, which is no other's
+		if((h = holding()) != nil && h != last){
 			sys->print("joined %s meanwhile\n", h);
 			return nil;
 		}
+		last = n.essid;
 		sys->print("joining %s (signal %d)\n", n.essid, n.signal);
 		tried++;
 		if((err = join(n.essid, nil, 0)) == nil)

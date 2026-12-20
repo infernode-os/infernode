@@ -8,8 +8,9 @@ Security Systems).
 **Overall status:** **All in-scope CNSA 2.0 algorithm requirements Met, by default, on every machine.**
 
 CNSA 2.0 is built into the name space every machine starts with, rather than
-turned on by a flag; the flag (`CNSAMODE` and its kin) is removed, so nothing
-can turn it off. InferNode's own protocols (the native transport
+turned on by a flag; the flag (`CNSAMODE` and its kin) is removed, so there is
+no setting to turn it off with. (A program can still set out to leave the core
+itself: §3.11 says which can, and what holds the rest.) InferNode's own protocols (the native transport
 `Keyring->auth`, login(6), secstore, auth(2)'s confirmation) have one form each,
 and that form is CNSA 2.0's: **ML-KEM-1024** and **ML-DSA-87**, SHA-384/512,
 AES-256, Diffie-Hellman of 3072 bits or more. A peer of an older form is refused,
@@ -345,10 +346,28 @@ Beyond the record, the system is checked end to end:
   modules come from: `/dis` is the host's directory, the emulator runs as the host
   user, and nothing in the name space makes it read-only. So the core holds every
   program that is started in it and does not set out to leave it; one that does can
-  replace a piece in `/dis` as easily as it could call a primitive. An agent's tool
-  calls are not such programs: their `/dis` is read-only and they have no `/mnt`
-  (checked by running a probe through tools9p's exec tool from a booted login). Read-only
-  roots and module signing are what would hold the rest.
+  take the view off as an exception does, or replace a piece in `/dis`, as easily
+  as it could call a primitive. Read-only roots and module signing are what would
+  hold the rest.
+- **A confined program, for now.** An agent's name space and a tool call's are made
+  from the login's, so they begin in the core, their `/dis` is read-only, and an
+  unmount of `/dis` or the root brings back nothing the confinement took away
+  (`tests/legacy_test.b` *ConfinedBeginsInCore*). But the legacy pieces are in the
+  directories the core's view covers, and those directories are in what a confined
+  program is given: an unmount of `/dis/lib/crypt/group` there shows every group.
+  What holds a confined program in the core today is that nothing it is given
+  makes that call (the shell has no such builtin, and `unmount` is a command that
+  must be granted), not what its name space holds (#1472; *ConfinedStaysInCore*
+  is skipped until it does).
+- **Where a program's data goes.** The core governs what a process itself speaks.
+  An exception that serves files is there to carry what it is given to peers
+  outside the core: a program in the core that writes a request to `/mnt/web`,
+  `/mnt/llm` or `/mnt/mail` has it leave by the web's, a model API's or a mail
+  server's TLS, one process away. Which programs can do so is a matter of their
+  name spaces: an agent has each of those files only by a grant
+  (`appl/veltro/nsconstruct.b`); a session's own programs have them all. A
+  service that is to stay in the core is started in a name space without them,
+  and an export of this machine's files to another names what it serves.
 
 ---
 

@@ -9,7 +9,7 @@
 #   2. default client vs X25519MLKEM768 server     -> hybrid (group 11ec)
 #   3. default client vs X25519 server             -> classical fallback
 #   4. default client vs TLS 1.2 RSA key exchange  -> FAILS (not offered)
-#   5. a client in the core view (/lib/sh/core) vs SecP384r1MLKEM1024,
+#   5. a client in the core (nothing bound, /lib/sh/core) vs SecP384r1MLKEM1024,
 #      P-384                                       -> CNSA hybrid (group 11ed)
 #   6. in the core vs the same, RSA-2048 key       -> FAILS (no scheme there)
 #   7. in the core vs X25519-only server           -> FAILS (no silent downgrade)
@@ -63,9 +63,9 @@ case_run(){
 	sleep 1
 	local out="$TMP/tc"
 	case $env in
-	core)		env -u CNSAMODE "$EMU" -r"$ROOT" sh -n -c "load std; run /lib/sh/core; /dis/tests/tlsclient.dis tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
-	CNSAMODE)	CNSAMODE=1 "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
-	*)		env -u CNSAMODE "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
+	core)		env -u CNSAMODE "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
+	CNSAMODE)	CNSAMODE=1 "$EMU" -r"$ROOT" /dis/tests/legacyrun.dis /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
+	*)		env -u CNSAMODE "$EMU" -r"$ROOT" /dis/tests/legacyrun.dis /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
 	esac
 	cp=$!
 	# the client prints its verdict and the reply, then exits

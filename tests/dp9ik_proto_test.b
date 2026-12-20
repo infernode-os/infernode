@@ -596,11 +596,12 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:tests failed";
 }
 
-# In a machine's core (/lib/sh/core) dp9ik and tlspsk are not there: the
-# stand-ins for 9front's servers load dp9ik as 9front has it, and the
-# client's rconnect is loaded as rimport loads it, each where the core
-# view is off (legacy(2)).  factotum, started in this test's own name
-# space, is left to take the core off itself, as it does in a session.
+# In a machine's core (/lib/sh/core), which this test runs in, dp9ik and
+# tlspsk are not there: the stand-ins for 9front's servers load dp9ik as
+# 9front has it, and the client's rconnect is loaded as rimport loads
+# it, each in a process with the legacy pieces (legacy(2)).  factotum,
+# started in this test's own name space, is left to bind them itself,
+# as it does in a session.
 legacydp(): Dp9ik
 {
 	c := chan of Dp9ik;

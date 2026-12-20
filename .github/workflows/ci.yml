@@ -328,8 +328,8 @@ jobs:
 
     - name: Check TLS is what the name space holds
       run: |
-        # httpd(8) and the TLS client in two emulators, in the core view
-        # the login profile builds (/lib/sh/core) and with every piece:
+        # httpd(8) and the TLS client in two emulators, in the core every
+        # name space has (/lib/sh/core) and with the legacy pieces bound:
         # two machines in the core on SecP384r1MLKEM1024 and AES-256,
         # two with every piece on it with no setting, a P-256 server
         # refused by a client in the core and not started in it.
@@ -338,8 +338,9 @@ jobs:
 
     - name: Check the crypto state is the core's
       run: |
-        # The record (/lib/sh/core) against the code and a booted
-        # machine: CNSA 2.0's pieces alone in the core, the exceptions
+        # The record (/lib/sh/core) against the build, the code and a
+        # booted machine: CNSA 2.0's pieces alone in /dis/lib/crypt, the
+        # legacy ones in /dis/legacy/crypt, the exceptions
         # exactly the callers of legacy(2), no CNSA switch read anywhere,
         # every direct call of a primitive that is not CNSA's listed with
         # its reason, and every process of a booted login shell either
@@ -978,19 +979,17 @@ jobs:
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
-              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test
+              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
-          # the exceptions' tests again with the core run first in every
-          # emu (CORE=1, tests/host/coreemu), as the login profile has
-          # it: each must take the core off and reach a server that has
-          # not moved (legacy(2)); run without the core they cannot tell
-          - shard: 5
-            core: 1
-            tests: >-
-              mail9p_imap_test mail9p_hostile_test mail9p_send_test pop3_tls_test
-              webget_https_test oauth_test slack9p_test git_tool_test charon_netfile_test
-              fetch_tools_test brick_factotum_test speechmodel_test llmsrv_retry_fd_test
               dp9ik_core_test
+          # Every emu a test starts is in the core, as every process is
+          # (/dis/lib/crypt as built): the exceptions' tests above
+          # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
+          # pop3_tls_test webget_https_test oauth_test slack9p_test
+          # git_tool_test charon_netfile_test fetch_tools_test
+          # brick_factotum_test speechmodel_test llmsrv_retry_fd_test
+          # dp9ik_core_test) each bind the legacy pieces themselves
+          # (legacy(2)) to reach a server that has not moved
     permissions:
       contents: read
     env:
@@ -1075,7 +1074,7 @@ jobs:
         for t in ${{ matrix.tests }}; do
           echo "::group::$t"
           rc=0
-          CORE=${{ matrix.core }} ROOT=. bash tests/host/$t.sh < /dev/null || rc=$?
+          ROOT=. bash tests/host/$t.sh < /dev/null || rc=$?
           echo "::endgroup::"
           [ $rc = 0 ] || { echo "::error::$t exited $rc"; failed="$failed $t"; }
         done

@@ -18,11 +18,6 @@
 load std
 path=(/dis .)
 
-# ── The core: CNSA 2.0's pieces alone, as every profile has them
-#    (/lib/sh/core, legacy(2)); llmsrv, an exception, takes its own
-#    name space off it for the backends' APIs. ─────────────
-run /lib/sh/core
-
 # ── Networking (mntgen + IP stack + connection server) ─────
 mount -ac {mntgen} /n
 bind -a '#I' /net

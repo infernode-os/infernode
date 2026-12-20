@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 FIX="$ROOT/tmp/security-check-fixture"
 rm -rf "$FIX"
 mkdir -p "$FIX/env" "$FIX/lib/ndb" "$FIX/lib/keyring" "$FIX/lib/sh" "$FIX/mnt/audit"
-# the crypto state is the tree's core view (/lib/sh/core), not a mode
+# the crypto state is the tree's core (its record, /lib/sh/core), not a mode
 cp "$ROOT/lib/sh/core" "$FIX/lib/sh/core"
 printf 'keyring\n' > "$FIX/env/serve_llm_auth"
 printf '/lib/keyring/serve-llm\n' > "$FIX/env/serve_llm_key"
@@ -36,7 +36,7 @@ grep -q 'security-check result=PASS' <<<"$out" || {
     exit 1
 }
 
-# a tree with no core view is refused
+# a tree with no record of the core is refused
 mv "$FIX/lib/sh/core" "$FIX/lib/sh/core.away"
 out="$(run_check)"
 grep -q 'FAIL CRYPTO-CNSA' <<<"$out" || {

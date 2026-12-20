@@ -16,8 +16,8 @@ not used, as a transport, a fallback or a fixture. Links are
 post-quantum: CNSA 2.0's form (ML-DSA-87 certificates, ML-KEM-1024,
 AES-256-GCM with SHA-384), the one form InferNode's own authentication has,
 on every machine: the algorithms are libsec's own software. TLS is what
-the name space holds; the login profile binds CNSA 2.0's pieces alone
-(`/lib/sh/core`).
+the name space holds, and as built that is CNSA 2.0's pieces alone
+(`/lib/sh/core` records them).
 
 ## 1. The machines
 
@@ -262,7 +262,7 @@ later:
 | Piece | Where | Size |
 |-|-|-|
 | The apps' logon, with biometric unlock of secstore | apps, `wm/logon` | done |
-| CNSA 2.0's form for authentication everywhere (the apps' mode removed); TLS in the core view, exceptions listed | keyring-auth(2), tls(2), legacy(2) | done |
+| CNSA 2.0's form for authentication everywhere (the apps' mode removed); TLS in the core, exceptions listed | keyring-auth(2), tls(2), legacy(2) | done |
 | Desktop on phones by circumstance; remote desktops at login | `boot.sh`, `wm/logon`'s list | small |
 | Heading and pressure into `#o` | location bridges | done |
 | The phone's power and battery state | `#Θ/power` | done |

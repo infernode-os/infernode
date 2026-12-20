@@ -80,7 +80,9 @@ ARGS="-p $PORT $VERBOSE"
 [[ -n "$BENCH" ]] && ARGS="-b $RELAY 20"
 
 T=$D/transcript
-with_timeout 180 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "
+# with every piece (tests/legacyrun.b), as llmsrv, the exception that
+# loads llmclient, has them: a bare emulator is in the core
+with_timeout 180 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis sh -c "
 bind '#U*'$D/certs /lib/certs
 $BIND
 {/dis/tests/llmclient_pool_test.dis $ARGS} >[2=1]

@@ -1070,8 +1070,8 @@ splitfirst(s, sep: string): (string, string)
 	return (s, "");
 }
 
-# mc9p is an exception to the core (/lib/sh/core): MCP servers on the network speak the public web's TLS.  The core
-# view comes off this process's name space (legacy(2)) before any
+# mc9p is an exception to the core (/lib/sh/core): MCP servers on the network speak the public web's TLS.  The legacy
+# pieces are bound in this process's name space (legacy(2)) before any
 # protocol is loaded here; what it serves is mounted in the caller's,
 # which keeps the core.
 legacybind()

@@ -257,6 +257,7 @@ TARG=\
 	print_heapfull.dis\
 	timerec.dis\
 	wpadrive.dis\
+	wifi_fakewpa.dis\
 	ipint_nomem.dis\
 	mnt_unexpected.dis\
 	tool9call.dis\
@@ -491,6 +492,7 @@ TARG=\
 	llmclient_sse_fallback_test.dis\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
+	legacyrun.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\

@@ -12,8 +12,8 @@ A 9front cpu server that answers its own `rcpu` answers InferNode's.
 | `rcpu -h host` | an interactive `rc` there (`service=cpu`) |
 
 This is **compatibility mode**. It is off until you give factotum a dp9ik
-key, and `rcpu` and `rimport` are exceptions to the core: each takes the
-core view off its own name space (legacy(2); see
+key, and `rcpu` and `rimport` are exceptions to the core: each binds the
+legacy pieces in a name space of its own (legacy(2); see
 [compliance/CNSA-2.0.md §3.8](compliance/CNSA-2.0.md)). dp9ik and its TLS are
 classical cryptography (Ed448, ChaCha20-Poly1305, SHA-256). They are good
 against today's attackers, but they have nothing post-quantum and they are not

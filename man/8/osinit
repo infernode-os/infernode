@@ -140,6 +140,13 @@ at
 .BR /mnt/factotum ,
 as Plan 9's boot program does: the radio's keys from the card go in it,
 and the login screen loads the user's keys into it and saves them through it.
+Once it has, the login runs
+.B "wifi auto"
+(see
+.IR wifi (1)),
+which joins the strongest network in range that factotum holds a key
+for, unless the radio is joined already or the card's join is still at
+work on a network in range.
 .PP
 .B Sh -l
 reads

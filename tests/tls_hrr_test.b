@@ -45,6 +45,8 @@ include "draw.m";
 include "keyring.m";
 	kr: Keyring;
 
+include "legacy.m";
+
 include "tls.m";
 	tls: TLS;
 	Conn, Config: import tls;
@@ -1106,19 +1108,13 @@ testPolicyDefault(t: ref T)
 		t.assert(hd l != 16r009C && hd l != 16r009D, sys->sprint("no RSA key exchange suite offered: %04x", hd l));
 }
 
-# CNSA 2.0's pieces alone in each of the three directories, as the
-# common profile binds them (the core): the hybrid's share alone, TLS 1.3
+# The core: a name space with nothing bound, /dis/lib/crypt as built,
+# CNSA 2.0's pieces alone.  This test starts in it, and a TLS loaded
+# then (coretls: init, before the legacy pieces are bound for the rest)
+# has those pieces and no others: the hybrid's share alone, TLS 1.3
 # and AES-256-GCM alone, P-384 and RSA-3072 schemes with SHA-384 and
 # SHA-512 alone.  Nothing is switched: the name space is the policy.
-corepieces(): array of (string, list of string)
-{
-	return array[] of {
-		(Tlsgroup->DIR, "secp384r1mlkem1024" :: nil),
-		(Tlssig->DIR, "ecdsa-p384-sha384" :: "ecdsa-p384-sha512" :: "rsa-pkcs1-sha384-3072" ::
-			"rsa-pkcs1-sha512-3072" :: "rsa-pss-sha384-3072" :: nil),
-		(Tlssuite->DIR, "aes-256-gcm-sha384" :: nil),
-	};
-}
+coretls: TLS;
 
 testPolicyCore(t: ref T)
 {
@@ -1139,50 +1135,12 @@ incore(r: chan of ref Absent)
 {
 	a := ref Absent;
 	{
-		incore0(a);
+		tryclient(coretls, a);
 	} exception e {
 	"*" =>
 		a.err = "exception: " + e;
 	}
 	r <-= a;
-}
-
-incore0(a: ref Absent)
-{
-	if(sys->pctl(Sys->FORKNS, nil) < 0) {
-		a.err = sys->sprint("pctl FORKNS: %r");
-		return;
-	}
-	cp := corepieces();
-	dirs: list of string;
-	for(i := 0; i < len cp && a.err == nil; i++) {
-		(piecedir, names) := cp[i];
-		dir := sys->sprint("/tmp/tlscore.%d.%d", sys->pctl(0, nil), i);
-		if(sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755) == nil) {
-			a.err = sys->sprint("mkdir %s: %r", dir);
-			break;
-		}
-		dirs = dir :: dirs;
-		for(l := names; l != nil && a.err == nil; l = tl l)
-			a.err = copyfile(piecedir + "/" + hd l + ".dis", dir + "/" + hd l + ".dis");
-		if(a.err == nil && sys->bind(dir, piecedir, Sys->MREPL) < 0)
-			a.err = sys->sprint("bind %s %s: %r", dir, piecedir);
-	}
-	if(a.err == nil) {
-		m := load TLS TLS->PATH;
-		if(m == nil)
-			a.err = sys->sprint("load TLS: %r");
-		else
-			a.err = m->init();
-		if(a.err == nil)
-			tryclient(m, a);
-	}
-	for(i = 0; i < len cp; i++)
-		for(l := (cp[i]).t1; l != nil; l = tl l)
-			for(d := dirs; d != nil; d = tl d)
-				sys->remove(hd d + "/" + hd l + ".dis");
-	for(; dirs != nil; dirs = tl dirs)
-		sys->remove(hd dirs);
 }
 
 # ================================================================
@@ -1603,6 +1561,19 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	kr = load Keyring Keyring->PATH;
 	testing = load Testing Testing->PATH;
+	# in the core, as this process begins: see coretls
+	coretls = load TLS TLS->PATH;
+	# and with every piece, as an exception has them (legacy(2))
+	legacy := load Legacy Legacy->PATH;
+	if(coretls == nil || legacy == nil) {
+		sys->fprint(sys->fildes(2), "cannot load TLS or Legacy: %r\n");
+		raise "fail:cannot load TLS";
+	}
+	cerr := coretls->init();
+	if(cerr == nil)
+		cerr = legacy->bind();
+	if(cerr != nil)
+		raise "fail:" + cerr;
 	tls = load TLS TLS->PATH;
 
 	if(testing == nil) {

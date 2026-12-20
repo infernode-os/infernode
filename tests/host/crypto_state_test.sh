@@ -1,32 +1,43 @@
 #!/bin/bash
 #
-# The machine's cryptographic state is the core the login profile builds
-# (/lib/sh/core), and nothing decides it but the name space:
+# The machine's cryptographic state is the core, /dis/lib/crypt as built
+# (/lib/sh/core is its record), and nothing decides it but the name
+# space:
 #
-#   1. /lib/sh/core names CNSA 2.0's pieces and no others, and each is
-#      built
-#   2. the exceptions it lists are exactly the modules that call
-#      legacy(2), and nothing else takes the core view off
-#      (/dis/lib/crypt unmounted by no other source)
+#   1. dis/lib/crypt/{group,sig,suite,proto} as built holds exactly the
+#      pieces /lib/sh/core names, CNSA 2.0's and no others; every other
+#      piece's .dis is under dis/legacy/crypt; and each piece's source
+#      is in the directory that says which (appl/lib/crypt/<kind> the
+#      core, appl/lib/crypt/legacy/<kind> the rest)
+#   2. the exceptions the record lists are exactly the modules under
+#      appl and os that call legacy(2); nothing else in appl, os or lib
+#      binds, mounts or unmounts on /dis/lib/crypt or names /dis/legacy
+#      (but legacy.b, nsconstruct's grant to a tool given the network,
+#      and the record with the check that reads it)
 #   3. nothing reads a CNSA switch (cnsamode, CNSAMODE, cnsatls,
 #      CNSATLS): there is none
 #   4. every direct call of a Keyring primitive that is not CNSA's,
 #      outside TLS's pieces, is listed with its reason in
 #      tests/host/crypto_state/primitives, and every line there is a
 #      call the code makes
-#   5. a booted login shell, with webfs and mail9p started as the
-#      session starts them: each process that has the core has exactly
-#      its pieces bound, and each that took the core view off is an
-#      exception the profile lists (a process with no /mnt/crypt at all
-#      was started before the profile ran the core); a process in the
-#      core has nothing else bound or mounted on /dis/lib/crypt/*; and
-#      nothing can be made in the core view, nor opened to write through
-#      it (the memfs is one server for every process, and a piece's bind
-#      reached the piece in /dis); a process in the core has every one of
-#      its directories bound (one taken off passed as the core); and
-#      security-check (CRYPTO-PROCS, what an operator runs) passes on the
-#      machine, then names each of three processes that change the core
-#      in their own name spaces
+#   5. every program that dials TLS is an exception, is reached through
+#      one, or speaks the core on purpose
+#   6. a booted login shell, with webfs and mail9p started as the
+#      session starts them: the shell lists exactly the core in the
+#      four directories; every process either has nothing bound on
+#      /dis/lib/crypt (the core) or is an exception the record lists
+#      with exactly the legacy tree's four directories bound after the
+#      core's; security-check (CRYPTO-CNSA and CRYPTO-PROCS, what an
+#      operator runs) passes on the machine, then names each of three
+#      processes that changed their own name spaces: the legacy pieces
+#      bound by a program not listed, a directory bound before group,
+#      a bind over suite
+#   7. (not probed) whether a piece can be written.  On a hosted machine
+#      /dis is the host's directory and a session's program can write
+#      it, as it can the rest of /dis: docs/compliance/CNSA-2.0.md 3.11
+#      says so.  The cover that made the core's directories read-only
+#      is gone with the cover; a confined program's view is read-only
+#      and tests/legacy_test.b holds that.
 #
 set -u
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
@@ -53,13 +64,46 @@ if [ "$got" = "$(echo "$want" | sort)" ]; then
 else
 	fail "the core's pieces"; diff <(echo "$want" | sort) <(echo "$got") | sed 's/^/    /'
 fi
-for p in $got; do
-	[ -f "appl/lib/crypt/$p.b" ] || fail "core piece $p has no source"
-done
+KINDS="group sig suite proto"
+pieces(){ # <tree> <suffix>: kind/name of every file of that suffix in its four directories
+	for k in $KINDS; do
+		for f in "$1/$k"/*."$2"; do
+			[ -f "$f" ] && echo "$k/$(basename "$f" ."$2")"
+		done
+	done | sort
+}
+if [ ! -d dis/lib/crypt/group ] || [ ! -d dis/legacy/crypt/group ]; then
+	fail "dis/lib/crypt and dis/legacy/crypt are not built"
+else
+	built=$(pieces dis/lib/crypt dis)
+	if [ "$built" = "$got" ]; then
+		pass "dis/lib/crypt as built holds exactly the core's pieces ($(echo "$built" | wc -l | tr -d ' '))"
+	else
+		fail "dis/lib/crypt as built is not the core"; diff <(echo "$got") <(echo "$built") | sed 's/^/    /'
+	fi
+	[ -d dis/lib/crypt/proto ] || fail "dis/lib/crypt/proto is not there for the legacy protocols to be bound on"
+	legbuilt=$(pieces dis/legacy/crypt dis)
+	coresrc=$(pieces appl/lib/crypt b)
+	legsrc=$(pieces appl/lib/crypt/legacy b)
+	if [ "$coresrc" = "$got" ]; then
+		pass "the sources in appl/lib/crypt/{group,sig,suite} are the core's pieces and no others"
+	else
+		fail "a source in appl/lib/crypt/<kind> is not a core piece, or a core piece has none there"
+		diff <(echo "$got") <(echo "$coresrc") | sed 's/^/    /'
+	fi
+	if [ -n "$legsrc" ] && [ "$legsrc" = "$legbuilt" ]; then
+		pass "every other piece is built to dis/legacy/crypt from a source in appl/lib/crypt/legacy ($(echo "$legbuilt" | wc -l | tr -d ' '))"
+	else
+		fail "dis/legacy/crypt and the sources in appl/lib/crypt/legacy differ"
+		diff <(echo "$legsrc") <(echo "$legbuilt") | sed 's/^/    /'
+	fi
+	both=$(comm -12 <(echo "$got") <(echo "$legbuilt"))
+	[ -z "$both" ] || { fail "pieces in the core and in the legacy tree"; echo "$both" | sed 's/^/    /'; }
+fi
 
 # 2. the exceptions are the callers of legacy(2), and only legacy.b
-#    takes the core view off
-callers=$(grep -rl --include=*.b 'load Legacy' appl | while read -r f; do
+#    binds the legacy pieces
+callers=$(grep -rl --include=*.b 'load Legacy' appl os | while read -r f; do
 	sed -n 's/^implement \([A-Za-z0-9_]*\);.*/\1/p' "$f" | head -1 | tr 'A-Z' 'a-z'
 done | sort -u)
 listed=$(listof exceptions)
@@ -69,15 +113,39 @@ else
 	fail "the exceptions listed and the callers of legacy(2) differ"
 	diff <(echo "$listed") <(echo "$callers") | sed 's/^/    /'
 fi
-others=$(grep -rn --include=*.b -E 'unmount\(.*(crypt|Legacy->)' appl | grep -v '^appl/lib/legacy\.b:')
+# a bind, mount or unmount whose line names the core's directories or
+# legacy(2)'s constants, in Limbo; the same commands on /dis/lib/crypt
+# in lib's scripts; and any naming of the legacy tree
+others=$(grep -rn --include=*.b -E '(bind|mount|unmount)\(.*(lib/crypt|legacy/crypt|Legacy->|TLSgroup->DIR|TLSsig->DIR|TLSsuite->DIR)' appl os |
+	grep -v '^appl/lib/legacy\.b:')
+others="$others$(grep -rn -E '(bind|mount|unmount) .*dis/lib/crypt' lib 2>/dev/null | grep -v -e '^lib/sh/core:' -e '^lib/sh/cryptoclass:' -e '^lib/sh/security-check:')"
 if [ -z "$others" ]; then
-	pass "nothing but legacy(2) takes the core view off"
+	pass "nothing but legacy(2) binds, mounts or unmounts on /dis/lib/crypt"
 else
-	fail "something else unmounts the core view"; echo "$others" | sed 's/^/    /'
+	fail "something else binds, mounts or unmounts on /dis/lib/crypt"; echo "$others" | sed 's/^/    /'
+fi
+named=$( { grep -rn --include=*.b -E 'dis/legacy|Legacy->TREE' appl os; grep -rn 'dis/legacy' lib 2>/dev/null; } |
+	grep -v -e '^appl/lib/legacy\.b:' -e '^appl/veltro/nsconstruct\.b:' \
+		-e '^lib/sh/core:' -e '^lib/sh/cryptoclass:' -e '^lib/sh/security-check:')
+if [ -z "$named" ]; then
+	pass "nothing names /dis/legacy but legacy(2), nsconstruct's grant, the record and its check"
+else
+	fail "something else names /dis/legacy"; echo "$named" | sed 's/^/    /'
+fi
+# nsconstruct gives it with the network, by the predicate that gives /net
+# (the one place "legacy" is put among /dis's entries, under that predicate;
+# a path grant of it is left out)
+if grep -q 'legacypieces := needsnet(caps.tools)' appl/veltro/nsconstruct.b &&
+   [ "$(grep -c '"legacy" :: ' appl/veltro/nsconstruct.b)" = 1 ] &&
+   grep -B1 '"legacy" :: disallow' appl/veltro/nsconstruct.b | grep -q 'if(legacypieces)' &&
+   grep -q 'first != "legacy"' appl/veltro/nsconstruct.b; then
+	pass "nsconstruct gives /dis/legacy to a tool given the network (needsnet), and nowhere else"
+else
+	fail "nsconstruct's grant of /dis/legacy is not needsnet's alone"; grep -n '"legacy"\|legacypieces' appl/veltro/nsconstruct.b | sed 's/^/    /'
 fi
 
-# 2b. every program that dials TLS, itself or through a library, is an
-#     exception or is reached through one, or is one of the programs
+# 5. every program that dials TLS, itself or through a library, is an
+#    exception or is reached through one, or is one of the programs
 #     that speak the core on purpose (a server; a measurement)
 tlsok=$(python3 - <<'PY'
 import os, re
@@ -136,8 +204,8 @@ fi
 # 3. no switch
 sw=$(grep -rn -E 'cnsamode|CNSAMODE|cnsatls|CNSATLS' \
 	--include=*.b --include=*.m --include=*.c --include=*.h --include=*.sh --include=*.mm \
-	appl module libinterp emu os lib 2>/dev/null | grep -v '^lib/sh/core:')
-sw="$sw$(grep -rln -E 'cnsamode|CNSAMODE|cnsatls|CNSATLS' lib/sh 2>/dev/null | grep -v '^lib/sh/core$' | sed 's/$/: (a script)/')"
+	appl module libinterp emu os lib 2>/dev/null)
+sw="$sw$(grep -rln -E 'cnsamode|CNSAMODE|cnsatls|CNSATLS' lib/sh 2>/dev/null | sed 's/$/: (a script)/')"
 if [ -z "$sw" ]; then
 	pass "nothing reads a CNSA switch"
 else
@@ -177,7 +245,7 @@ else
 	[ -n "$gone" ] && { fail "lines in tests/host/crypto_state/primitives the code no longer has"; echo "$gone" | sed 's/^/    /'; }
 fi
 
-# 5. a booted login shell
+# 6. a booted login shell
 EMU="${EMU:-$ROOT/emu/MacOSX/o.emu}"
 [ -x "$EMU" ] || EMU="$ROOT/emu/Linux/o.emu"
 if [ ! -x "$EMU" ]; then
@@ -190,11 +258,8 @@ else
 	cat > "$ROOT/$T/look.sh" <<'EOF'
 webfs
 mail9p -r /mnt/mailro >[2] /dev/null
-# opened to write, nothing written: a failure here must not change /dis
-for f in /mnt/crypt/group/probe.dis /dis/lib/crypt/group/probe.dis /mnt/crypt/suite/aes-256-gcm-sha384.dis /dis/lib/crypt/suite/aes-256-gcm-sha384.dis {
-	if {sh -c 'echo -n >> $f' >[2] /dev/null} {echo WRITABLE $f}
-}
 sleep 1
+ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto | sed 's/^/LS /'
 for d in /prog/* {
 	if {ftest -f $d/ns} {
 		echo PROC `{cat $d/status}
@@ -203,14 +268,14 @@ for d in /prog/* {
 	}
 }
 # what an operator runs: clean, then with three processes that changed
-# their own name spaces (a part of the core taken off, a piece added,
-# all of it taken off by a program not listed)
-sh /lib/sh/security-check server | grep CRYPTO-PROCS | sed 's/^/SC0 /'
+# their own name spaces (the legacy pieces bound by a program not
+# listed, a directory bound before group, a bind over suite)
+sh /lib/sh/security-check server | grep CRYPTO | sed 's/^/SC0 /'
 mkdir -p /tmp/extra
 cp /dis/lib/crypt/group/secp384r1mlkem1024.dis /tmp/extra/x.dis
-sh -c 'unmount /mnt/crypt/group /dis/lib/crypt/group; sleep 60' &
+sh -c 'load std; for d in group sig suite proto {bind -a /dis/legacy/crypt/$d /dis/lib/crypt/$d}; sleep 60' &
 sh -c 'bind -b /tmp/extra /dis/lib/crypt/group; sleep 60' &
-sh -c 'unmount /mnt/crypt/group /dis/lib/crypt/group; unmount /mnt/crypt/sig /dis/lib/crypt/sig; unmount /mnt/crypt/suite /dis/lib/crypt/suite; unmount /mnt/crypt/proto /dis/lib/crypt/proto; sleep 60' &
+sh -c 'bind /tmp/extra /dis/lib/crypt/suite; sleep 60' &
 sleep 2
 sh /lib/sh/security-check server | grep CRYPTO-PROCS | sed 's/^/SC1 /'
 EOF
@@ -227,6 +292,7 @@ import sys
 out, core, exc = sys.argv[1], set(sys.argv[2].split()), set(sys.argv[3].split())
 procs = []
 cur = None
+ls = set()
 for l in open(out, errors='replace'):
 	l = l.rstrip('\n')
 	if l.startswith('PROC '):
@@ -236,60 +302,56 @@ for l in open(out, errors='replace'):
 	elif l == 'END' and cur is not None:
 		procs.append(cur)
 		cur = None
+	elif l.startswith('LS /dis/lib/crypt/') and l.endswith('.dis'):
+		ls.add(l[len('LS /dis/lib/crypt/'):-4])
 bad = 0
-for l in open(out, errors='replace'):
-	if l.startswith('WRITABLE '):
-		print('FAIL: the core view can be written: %s' % l.split()[1])
-		bad += 1
-ncore = nexc = npre = 0
+if ls == core:
+	print('PASS: the login shell lists exactly the core in /dis/lib/crypt (%d pieces)' % len(ls))
+else:
+	print('FAIL: the login shell lists other than the core in /dis/lib/crypt: %s' % sorted(ls ^ core))
+	bad += 1
+D = '/dis/lib/crypt/'
+kinds = ['group', 'sig', 'suite', 'proto']
+legacy = sorted('bind -a /dis/legacy/crypt/%s %s%s' % (k, D, k) for k in kinds)
+own = ['bind %s%s %s%s' % (D, k, D, k) for k in kinds]
+ncore = nexc = 0
 for status, ns in procs:
 	mod = status.split()[-1].split('[')[0].lower()
-	mounted = any('/mnt/crypt' in x and x.startswith('mount') for x in ns)
-	view = [x for x in ns if x.startswith('bind') and x.split()[-1].startswith('/dis/lib/crypt/')]
-	pieces = set()
-	for x in ns:
-		w = x.split()
-		if len(w) >= 3 and w[0] == 'bind' and w[-2].startswith('/dis/lib/crypt/') and w[-2].endswith('.dis'):
-			pieces.add(w[-2][len('/dis/lib/crypt/'):-4])
-	dirs = {x.split()[-1][len('/dis/lib/crypt/'):] for x in view if x.split()[0] == 'bind' and x.split()[-2] == '/mnt/crypt/' + x.split()[-1][len('/dis/lib/crypt/'):]}
-	if view and dirs != {'group', 'sig', 'suite', 'proto'}:
-		print('FAIL: %s has the core on only part of /dis/lib/crypt: %s' % (status, sorted(dirs)))
-		bad += 1
-	if view:
+	# on or beneath /dis/lib/crypt, less a directory's own line (the one
+	# the kernel prints for the directory a union was made on)
+	on = [' '.join(x.split()) for x in ns if '/dis/lib/crypt' in x or '/dis/legacy' in x]
+	on = sorted(x for x in on if x not in own)
+	if not on:
 		ncore += 1
-		extra = [x for x in view if not (len(x.split()) >= 3 and x.split()[-2] == '/mnt/crypt/' + x.split()[-1][len('/dis/lib/crypt/'):])]
-		extra += [x for x in ns if x.startswith('mount') and x.split()[-1].startswith('/dis/lib/crypt')]
-		if extra:
-			print('FAIL: %s has more than the core on /dis/lib/crypt: %s' % (status, extra))
-			bad += 1
-		if pieces != core:
-			print('FAIL: %s has the core with pieces %s' % (status, sorted(pieces ^ core)))
-			bad += 1
-	elif mounted:
+	elif on == legacy:
 		nexc += 1
 		if mod not in exc:
-			print('FAIL: %s took the core view off and is not an exception' % status)
+			print('FAIL: %s has the legacy pieces and is not an exception' % status)
 			bad += 1
 	else:
-		npre += 1
+		print('FAIL: %s has on /dis/lib/crypt: %s' % (status, on))
+		bad += 1
 if ncore == 0:
-	print('FAIL: no process has the core')
+	print('FAIL: no process is in the core')
+	bad += 1
+if nexc == 0:
+	print('FAIL: no process is an exception: webfs was started, and has the legacy pieces')
 	bad += 1
 sc0 = [l[4:].strip() for l in open(out, errors='replace') if l.startswith('SC0 ')]
 sc1 = [l[4:].strip() for l in open(out, errors='replace') if l.startswith('SC1 ')]
-if len(sc0) == 1 and sc0[0].startswith('PASS CRYPTO-PROCS'):
-	print('PASS: security-check on the booted machine: ' + sc0[0][len('PASS CRYPTO-PROCS '):])
+if len(sc0) == 2 and sc0[0].startswith('PASS CRYPTO-CNSA') and sc0[1].startswith('PASS CRYPTO-PROCS'):
+	print('PASS: security-check on the booted machine: ' + sc0[0][len('PASS CRYPTO-CNSA '):] + '; ' + sc0[1][len('PASS CRYPTO-PROCS '):])
 else:
 	print('FAIL: security-check on the booted machine: %s' % sc0)
 	bad += 1
-want = ['the core taken off part of /dis/lib/crypt (group)', 'more than the core on /dis/lib/crypt', 'took the core view off and is not an exception']
-if all(any(w in l and l.startswith('FAIL CRYPTO-PROCS') for l in sc1) for w in want) and len(sc1) == 3:
-	print('PASS: security-check names each process that changed the core in its own name space (3)')
+want = ['has the legacy pieces and is not an exception', 'bind -b /tmp/extra /dis/lib/crypt/group', 'bind /tmp/extra /dis/lib/crypt/suite']
+if all(any(w in ' '.join(l.split()) and l.startswith('FAIL CRYPTO-PROCS') for l in sc1) for w in want) and len(sc1) == 3:
+	print('PASS: security-check names each process that changed its own name space (3)')
 else:
-	print('FAIL: security-check with three processes that changed the core: %s' % sc1)
+	print('FAIL: security-check with three processes that changed their name spaces: %s' % sc1)
 	bad += 1
 if bad == 0:
-	print('PASS: a booted shell: %d processes in the core with its pieces alone, %d exceptions all listed, %d started before it' % (ncore, nexc, npre))
+	print('PASS: a booted shell: %d processes in the core with nothing bound, %d exceptions all listed with the legacy binds alone' % (ncore, nexc))
 sys.exit(1 if bad else 0)
 PY
 		[ $? -eq 0 ] || fails=$((fails+1))

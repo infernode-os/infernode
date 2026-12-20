@@ -2,8 +2,10 @@
 #
 # What TLS speaks is what its name space holds (tls(2)), InferNode to
 # InferNode with no OpenSSL: an httpd(8) in one emulator and
-# tests/tlsclient.b in another, each in the core view the login profile
-# builds (/lib/sh/core) or in a name space with every piece.
+# tests/tlsclient.b in another, each in the core (a name space with
+# nothing bound: /dis/lib/crypt as built, /lib/sh/core) or with the
+# legacy pieces bound after it, as an exception has them (legacy(2),
+# through tests/legacyrun.b): "every piece".
 #
 #   1. two machines in the core: SecP384r1MLKEM1024, TLS 1.3, AES-256-GCM
 #   2. a client with every piece to a server in the core: the hybrid
@@ -20,7 +22,7 @@ EMU="${EMU:-$ROOT/emu/MacOSX/o.emu}"
 [ -x "$EMU" ] || EMU="$ROOT/emu/Linux/o.emu"
 [ -x "$EMU" ] || { echo "SKIP: no emu built"; exit 0; }
 command -v openssl >/dev/null || { echo "SKIP: no openssl to make certificates"; exit 0; }
-for f in dis/svc/httpd/httpd.dis dis/tests/tlsclient.dis dis/lib/crypt/tls.dis lib/sh/core; do
+for f in dis/svc/httpd/httpd.dis dis/tests/tlsclient.dis dis/tests/legacyrun.dis dis/lib/crypt/tls.dis lib/sh/core; do
 	[ -f "$f" ] || { echo "FAIL: $f not built"; exit 1; }
 done
 
@@ -49,15 +51,15 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -nodes \
 BASE=$(freeport 10)
 # serve <port> <cert> <key> [core]: an httpd announced from
 # 127.0.0.1!port (that port, or the next one free:
-# tests/inferno/serveon.rc), in the core view if asked; SPORT is where
+# tests/inferno/serveon.rc), in the core if asked, else with every
+# piece; SPORT is where
 serve(){
 	local port=$1 cert=$2 key=$3 core=${4:-}
-	local corerun=
-	[ "$core" = core ] && corerun='run /lib/sh/core'
+	local every=/dis/tests/legacyrun.dis
+	[ "$core" = core ] && every=
 	rm -f "$W/port$port"
 	cat > "$W/run$port.sh" <<INFERNO
 load std expr
-$corerun
 run /tests/inferno/serveon.rc
 fn web { svc/httpd/httpd -c $T/$cert -k $T/$key -a \$1 $T/site }
 serveon $port web
@@ -65,7 +67,7 @@ echo \$port > $T/port$port.new
 mv $T/port$port.new $T/port$port
 sleep 100000
 INFERNO
-	env -u CNSAMODE "$EMU" -c1 -r"$ROOT" sh -n "$T/run$port.sh" </dev/null >"$W/srv$port.log" 2>&1 &
+	env -u CNSAMODE "$EMU" -c1 -r"$ROOT" $every sh -n "$T/run$port.sh" </dev/null >"$W/srv$port.log" 2>&1 &
 	local epid=$!
 	pids="$pids $epid"
 	SPORT=
@@ -76,12 +78,13 @@ INFERNO
 	done
 	return 1
 }
-# dial <port> [core]: tlsclient's verdict line, in the core view if asked
+# dial <port> [core]: tlsclient's verdict line, in the core if asked,
+# else with every piece
 dial(){
 	local port=$1 core=${2:-}
-	local corerun=
-	[ "$core" = core ] && corerun='run /lib/sh/core;'
-	env -u CNSAMODE timeout 60 "$EMU" -c1 -r"$ROOT" sh -n -c "load std; $corerun /dis/tests/tlsclient.dis tcp!127.0.0.1!$port" </dev/null 2>&1 |
+	local every=/dis/tests/legacyrun.dis
+	[ "$core" = core ] && every=
+	env -u CNSAMODE timeout 60 "$EMU" -c1 -r"$ROOT" $every sh -n -c "load std; /dis/tests/tlsclient.dis tcp!127.0.0.1!$port" </dev/null 2>&1 |
 		grep -E 'HANDSHAKE|DATA|FAIL' | head -2
 }
 
@@ -106,7 +109,6 @@ fi
 # 3. a P-256 key in the core: httpd does not start
 cat > "$W/bad.sh" <<INFERNO
 load std
-run /lib/sh/core
 svc/httpd/httpd -c $T/c256.pem -k $T/k256.pem -a tcp!127.0.0.1!$((BASE+9)) $T/site
 INFERNO
 out=$(env -u CNSAMODE timeout 30 "$EMU" -c1 -r"$ROOT" sh -n "$T/bad.sh" </dev/null 2>&1)

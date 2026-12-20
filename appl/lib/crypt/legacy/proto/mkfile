@@ -1,0 +1,37 @@
+<$ROOT/mkconfig
+
+# Legacy pieces of this kind: built to /dis/legacy/crypt, a tree of their
+# own, which an exception to the core binds after the core's directory
+# (legacy(2)).  A source in this directory is not in the core.
+
+TARG=\
+	dp9ik.dis\
+	sdg.dis\
+	tlspsk.dis\
+
+MODULES=
+
+SYSMODULES= \
+	dp9ik.m\
+	keyring.m\
+	sdg.m\
+	security.m\
+	sys.m\
+	tlspsk.m\
+
+DISBIN=$ROOT/dis/legacy/crypt/proto
+
+<$ROOT/mkfiles/mkdis
+
+# The core's directory of this kind is there for this one to be bound
+# after (it may hold nothing: git tracks no empty directory), and holds
+# none of these: a tree built before the legacy pieces had a tree of
+# their own has them there, and every install takes them out.
+COREDIR=$ROOT/dis/lib/crypt/proto
+INCORE=${TARG:%=$COREDIR/%}
+
+install:V:	notincore
+
+notincore:V:
+	mkdir -p $COREDIR
+	rm -f $INCORE

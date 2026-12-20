@@ -34,10 +34,10 @@ echo 'link: 1' > $W/ether1/stats
 echo 'b827eb000042' > $W/ether1/addr
 echo 0 > $W/ether1/clone
 {
-	echo '6620e31bd936 5 0 -31 wpa2 Home Net'
-	echo '6620e31bd937 5 0 -45 wpa2 Home Net'
-	echo 'a0b1c2d3e4f5 11 0 -72 wpa Neighbour''s "Net"'
-	echo 'deadbeef0001 6 0 -55 open Cafe'
+	echo '6620e31bd936 5 -31 0 wpa2 Home Net'
+	echo '6620e31bd937 5 -45 0 wpa2 Home Net'
+	echo 'a0b1c2d3e4f5 11 -72 0 wpa Neighbour''s "Net"'
+	echo 'deadbeef0001 6 -55 0 open Cafe'
 } > $W/ether1/0/data
 {
 	echo 'device /net/ether1 maxtu 1514'

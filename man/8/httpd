@@ -513,7 +513,9 @@ has AES instructions; where this one has none, ChaCha20-Poly1305 is
 several times faster); ALPN
 .BR http/1.1 ;
 no resumption or early data).
-That is with every piece; in the core the login profile binds
+That is with every piece; in the core, which is what
+.I httpd
+has unless it is started with the legacy pieces bound
 .RI ( tls (2),
 .IR legacy (2))
 SecP384r1MLKEM1024 and AES-256-GCM alone, a P-384 key, and client

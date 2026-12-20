@@ -6,7 +6,7 @@
 #
 Sdg: module
 {
-	PATH:	con "/dis/lib/crypt/proto/sdg.dis";	# a legacy piece (/lib/sh/core)
+	PATH:	con "/dis/lib/crypt/proto/sdg.dis";	# a legacy piece, built to /dis/legacy/crypt/proto and bound here by legacy(2)
 	PORT:	con "5640";
 
 	init:	fn(): string;

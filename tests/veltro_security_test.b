@@ -2107,6 +2107,19 @@ testPathsExposure(t: ref T)
 		return;
 	}
 
+	# Mounted and empty: there is no host file system behind it (the
+	# native kernel's /n/local is a mount point and nothing more), so
+	# there is no entry to grant.
+	lfd := sys->open("/n/local", Sys->OREAD);
+	if(lfd != nil) {
+		(ln, nil) := sys->dirread(lfd);
+		lfd = nil;
+		if(ln <= 0) {
+			t.skip("/n/local is empty (no host file system) — skipping path exposure test");
+			return;
+		}
+	}
+
 	result := chan of string;
 	spawn pathsExposureWorker(result);
 	r := <-result;
@@ -2559,8 +2572,28 @@ privilegedGrantPathsWorker(result: chan of string)
 # read-only query files of /mnt/cal; control surfaces and the reminder
 # stream stay invisible.
 # ============================================================================
+# Whether a test's fixture can be made beneath dir.  It cannot where the
+# directory is a server's that makes no files: the native kernel's /mnt
+# is mntgen(4), which answers every name with an empty directory to
+# mount on and refuses a create.
+canseed(dir: string): int
+{
+	mkdirp(dir);
+	p := dir + "/.seed-probe";
+	fd := sys->create(p, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		return 0;
+	fd = nil;
+	sys->remove(p);
+	return 1;
+}
+
 testRestrictNsCalendarTool(t: ref T)
 {
+	if(!canseed("/mnt/cal")) {
+		t.skip("cannot create /mnt/cal test fixture");
+		return;
+	}
 	result := chan of string;
 	spawn calendarToolWorker(result);
 	r := <-result;
@@ -2649,6 +2682,10 @@ calendarToolWorker(result: chan of string)
 # ============================================================================
 testRestrictNsMailTool(t: ref T)
 {
+	if(!canseed("/mnt/mail") || !canseed("/mnt/mailro")) {
+		t.skip("cannot create /mnt/mail test fixture");
+		return;
+	}
 	result := chan of string;
 	spawn mailToolWorker(result, 1);
 	r := <-result;

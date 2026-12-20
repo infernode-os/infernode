@@ -6522,6 +6522,145 @@ PYEOF
     vrefute "headless: nothing panics"                      "panic:"
 
     #
+    # Agent confinement, on the kernel (#1472).
+    #
+    # An agent's name space (appl/veltro/nsconstruct.b) is made of
+    # read-only binds, and until December the native kernel refused
+    # every one: os/port/lib.h's MMASK, which a bind's flags are held
+    # against, was 0x17 and left MREADONLY (0x8) out, while every
+    # emulator's lib9.h had 0x1f. The suites that would have said so ran
+    # under the emulator alone. (tests/host/mountflags_test.sh now holds
+    # the copies of the flags to one another; this holds the kernel to
+    # what they mean.)
+    #
+    # The same card, headless, at the console the boot leaves:
+    #   - the kernel takes a read-only bind and enforces it: a directory
+    #     bound onto itself with bind -R, then a create, an open for
+    #     write and a remove beneath it refused, a read not; before the
+    #     bind and after the unmount the same create succeeds, so it is
+    #     the bind that refused;
+    #   - nsreadonly_test: read-only is read-only all the way down in a
+    #     confined name space;
+    #   - veltro_security_test, the restriction suite, twice. As a board
+    #     has it, /mnt is mntgen(4), which makes mount points and no
+    #     files, and /n/local has no host behind it: the cases that seed
+    #     /mnt or grant an entry of /n/local skip. Then in a name space
+    #     with a plain /mnt holding the tree's mount points and an
+    #     /n/local with a directory in it, as a hosted one has, where
+    #     none may skip.
+    # The tests and all they load (nsconstruct, testing, sh, cowfs,
+    # /lib/veltro, ...) are on the card, as on a board's.
+    #
+    cp "$VCARD" "$BUILD/$PLAT-card-confine.img"
+    python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-card-confine.img" <<'PYEOF' > "$BUILD/$PLAT-confine.txt" 2>&1
+import subprocess, sys, threading, time
+qemu, img, extra, sd = sys.argv[1:5]
+p = subprocess.Popen([qemu] + extra.split() + [
+    "-kernel", img, "-display", "none", "-serial", "stdio",
+    "-drive", "file=%s,if=none,format=raw,id=sd" % sd, "-device", "virtio-blk-device,drive=sd",
+    "-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+buf = bytearray()
+def reader():
+    while True:
+        d = p.stdout.read(1)
+        if not d:
+            return
+        buf.extend(d)
+threading.Thread(target=reader, daemon=True).start()
+
+def waitfor(what, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        if what in buf:
+            return True
+        time.sleep(0.2)
+    return False
+
+def typed(line, settle=2):
+    p.stdin.write(line.encode() + b"\r"); p.stdin.flush(); time.sleep(settle)
+
+# What is waited for and looked for is written A^B, which the shell
+# prints as AB: the console echoes what is typed, and the echo must not
+# be taken for the answer.
+try:
+    waitfor(b"running headless", 150)
+    time.sleep(5)
+    typed("mkdir /tmp/ro; echo one > /tmp/ro/f; if {echo two > /tmp/ro/g} {echo RO^CTL made} {echo RO^CTL refused}")
+    typed("if {bind -R /tmp/ro /tmp/ro} {echo RO^BIND taken} {echo RO^BIND refused}")
+    # a redirection the shell cannot open ends the line with the reason
+    typed("echo x > /tmp/ro/new")
+    typed("echo x >> /tmp/ro/f")
+    typed("if {rm /tmp/ro/g} {echo RO^REMOVE made} {echo RO^REMOVE refused}")
+    typed("echo RO^LS `{ls /tmp/ro}; echo RO^CAT `{cat /tmp/ro/f}")
+    typed("unmount /tmp/ro; if {echo x > /tmp/ro/new} {echo RO^AFTER made} {echo RO^AFTER refused}")
+    typed("/dis/tests/nsreadonly_test.dis -v; echo NSRO^DONE", 1)
+    waitfor(b"NSRODONE", 120)
+    typed("/dis/tests/veltro_security_test.dis -v; echo VSEC^DONE", 1)
+    waitfor(b"VSECDONE", 240)
+    typed("mkdir /tmp/mnt /tmp/mnt/^(acme charon crypt editor factotum fractal ftree keysrv man mcp osk shell video wiki xenith)"
+          " /tmp/local /tmp/local/proj; echo x > /tmp/local/proj/f")
+    typed("@{bind -c /tmp/mnt /mnt; bind -c /tmp/local /n/local; /dis/tests/veltro_security_test.dis -v}; echo VSEC2^DONE", 1)
+    waitfor(b"VSEC2DONE", 240)
+    time.sleep(1)
+finally:
+    p.kill(); p.communicate()
+sys.stdout.write(buf.decode(errors="replace"))
+PYEOF
+    rm -f "$BUILD/$PLAT-card-confine.img"
+    CONF="$(tr -d '\r' < "$BUILD/$PLAT-confine.txt")"
+    [[ "$VERBOSE" -eq 1 ]] && echo "$CONF"
+    # between <from> and <to>: what one command printed
+    between() { awk -v a="$1" -v b="$2" 'index($0, b) { exit } on { print } index($0, a) { on = 1 }' <<<"$CONF"; }
+
+    OUT="$(between 'running headless' 'NSRODONE')"
+    vcheck "a file is made in a directory before it is bound read-only" "ROCTL made"
+    vcheck "the kernel takes a read-only bind (bind -R)"   "ROBIND taken"
+    vcheck "read-only bind: a create beneath it is refused" "cannot open /tmp/ro/new: mounted directory forbids creation"
+    vcheck "read-only bind: an open for write beneath it is refused" "cannot open /tmp/ro/f: permission denied"
+    vcheck "read-only bind: a remove beneath it is refused" "ROREMOVE refused"
+    vcheck "read-only bind: the directory holds what it held, and reads" "ROLS /tmp/ro/f /tmp/ro/g"
+    vcheck "read-only bind: the file was not written"      "ROCAT one"
+    vcheck "unmounted, the same create succeeds"           "ROAFTER made"
+    if grep -q -- '--- PASS: DefaultAgent (' <<<"$OUT" && grep -q -- '--- PASS: WriteToolCall (' <<<"$OUT" \
+            && grep -q -- '--- PASS: ExecToolCall (' <<<"$OUT" && grep -q -- '--- PASS: AgentsInOverlay (' <<<"$OUT" \
+            && grep -q -- '--- PASS: WritableGrant (' <<<"$OUT" && ! grep -q -- '--- FAIL: ' <<<"$OUT" \
+            && grep -qE '^[0-9]+ passed' <<<"$OUT"; then
+        pass "virt: nsreadonly_test: read-only is read-only all the way down in a confined name space ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
+    else
+        fail "virt: nsreadonly_test did not pass in the kernel: $(grep -E -- '--- (FAIL|SKIP)|passed|cannot load|restrictns' <<<"$OUT" | head -6 | tr '\n' ' ')"
+    fi
+
+    OUT="$(between 'NSRODONE' 'VSECDONE')"
+    vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
+    if grep -q -- '--- PASS: RestrictNs (' <<<"$OUT" && ! grep -q -- '--- FAIL: ' <<<"$OUT" \
+            && [[ "${vsum%% *}" -ge 39 ]] 2>/dev/null; then
+        pass "virt: veltro_security_test: the agent's name-space restriction holds in the kernel, as a board has it ($vsum)"
+    else
+        fail "virt: veltro_security_test did not pass in the kernel: $(grep -A2 -- '--- FAIL' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
+    fi
+    # what skips there skips for want of a fixture, and for nothing else
+    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vE 'cannot create .*fixture|/n/local is empty' | head -3)"
+    if [[ -z "$oddskip" ]]; then
+        pass "virt: veltro_security_test: what skips on a board's /mnt and /n/local skips for want of a fixture ($(grep -c -- '--- SKIP: ' <<<"$OUT") cases)"
+    else
+        fail "virt: veltro_security_test skipped a case for another reason: $(tr '\n' ' ' <<<"$oddskip")"
+    fi
+
+    OUT="$(between 'VSECDONE' 'VSEC2DONE')"
+    vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
+    if [[ -n "$vsum" ]] && ! grep -qE -- '--- (FAIL|SKIP): ' <<<"$OUT" \
+            && grep -q -- '--- PASS: RestrictNsCalendarTool (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMailTool (' <<<"$OUT" \
+            && grep -q -- '--- PASS: RestrictNsWalletGrant (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMcpDeny (' <<<"$OUT" \
+            && grep -q -- '--- PASS: PathsExposure (' <<<"$OUT"; then
+        pass "virt: veltro_security_test: with a plain /mnt and an /n/local to grant from, every case runs and passes ($vsum)"
+    else
+        fail "virt: veltro_security_test with a plain /mnt: $(grep -A2 -E -- '--- (FAIL|SKIP)' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
+    fi
+    OUT="$CONF"
+    vrefute "agent confinement: nothing panics"             "panic:"
+
+    #
     # The login screen a board shows, and the Desktop chosen on it.
     #
     # The boards had a boot of their own, and every change to the login
